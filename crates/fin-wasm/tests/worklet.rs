@@ -18,7 +18,7 @@ use fin_audio::{Limiter, Mixer, PcmSource, Stereo, Want, peaks, sample_at};
 use fin_core::eval::AudioPlan;
 use fin_core::{CoreError, Rational};
 use fin_wasm::worklet::window::{SLOT_FRAMES, SLOTS};
-use fin_wasm::worklet::{PRIME_STEP, QUANTUM, Rendered, Stats, Worklet};
+use fin_wasm::worklet::{PRIME_STEP, QUANTUM, Rendered, Stats, Worklet, sounded_from};
 use serde_json::{Value, json};
 
 // ---- a counting allocator (armed per thread, so parallel tests do not count) ----
@@ -292,13 +292,13 @@ fn non_silent(s: &Stereo) -> bool {
 
 // ---- the tests ----
 
-/// The 11 A0 plans, fed only through wants → window copies in 128-frame quanta, give the
+/// The 12 A0 plans (`12-pre-roll`'s pre-rolls primed), fed only through wants → window copies in 128-frame quanta, give the
 /// committed A0 hashes (and peaks), with no underrun.
 #[test]
 fn a0_corpus_equal_through_windows() {
     let expected = read_json(a0_dir().join("expected.json"));
     let cases = corpus();
-    assert_eq!(cases.len(), 11, "the A0 corpus has 11 plans");
+    assert_eq!(cases.len(), 12, "the A0 corpus has 12 plans");
     for (name, file) in cases {
         let plan: AudioPlan = serde_json::from_value(file["plan"].clone()).unwrap();
         let srcs = a0::sources(&file["sources"], 1_000);
@@ -598,8 +598,10 @@ fn seek_plan() -> (AudioPlan, BTreeMap<String, Canonical>) {
     (p, srcs)
 }
 
-/// A seek to sample `s` equals a fresh mixer from `s` (stretched items mid-way primed from
-/// their first frame), forwards and back.
+/// A seek to sample `s` equals the mix of the range from `s` (Batch X, D6: each item `s` clips
+/// sounded from there with the pre-roll `PreRoll::at_seek` gives it, primed), forwards and
+/// back, and each clipped item primes about 500 ms of pre-roll, not everything from its
+/// origin.
 #[test]
 fn seek_restarts_items_exactly() {
     let (p, srcs) = seek_plan();
@@ -611,8 +613,7 @@ fn seek_restarts_items_exactly() {
         let before = w.stats().priming;
         let frames = (sample_at(p.to).unwrap() - s).min(96_000) as usize;
         let got = play(&mut w, &list, frames);
-        let mut fresh = p.clone();
-        fresh.from = Rational::new(s, 48_000).unwrap();
+        let fresh = sounded_from(&p, s).unwrap();
         let want = native(&fresh, &srcs, frames, 1_000);
         assert!(non_silent(&want));
         assert_bits_eq(&format!("seek to {s}"), &want, &got);
@@ -620,6 +621,21 @@ fn seek_restarts_items_exactly() {
         eprintln!("seek to {s}: {primed} priming renders");
         if s == 153_611 {
             assert!(primed > 0, "a seek into stretched items primes them");
+            let clipped = sounded_from(&p, s).unwrap();
+            assert!(
+                clipped
+                    .items
+                    .iter()
+                    .filter(|it| it.pre_roll.is_some())
+                    .count()
+                    >= 3
+            );
+            // Four pre-rolls of at most 24,512 frames (their input at most twice that, at 2×)
+            // in budgets of PRIME_STEP: never the seconds of catch-up a run from the origin is.
+            assert!(
+                primed < (4 * 2 * 24_512 / PRIME_STEP) as u64,
+                "{primed} priming renders"
+            );
         }
         assert_eq!(w.stats().underrun_frames, 0);
     }
@@ -681,7 +697,17 @@ fn render_never_allocates() {
     assert!(sound, "the run is not silent");
     assert_eq!((n, bytes), (0, 0), "allocations in 10 s of quanta");
     assert_eq!(w.stats().underrun_frames, 0);
-    // After a seek (which may allocate), priming and playing allocate nothing either.
+    // After a seek (which may allocate), priming and playing allocate nothing either: the
+    // seek clips stretched items (their stretchers built from a later grain region, lent from
+    // the pool) and effect items, whose pre-rolls prime through lent and reserved buffers.
+    let clipped = sounded_from(&p, 3 * 48_000 + 77).unwrap();
+    let pre = |stretched: bool| {
+        clipped.items.iter().any(|it| {
+            (it.speed != Rational::from_int(1)) == stretched
+                && it.pre_roll.as_ref().is_some_and(|pr| pr.from > pr.origin)
+        })
+    };
+    assert!(pre(true) && pre(false), "the seek clips both kinds");
     w.seek(3 * 48_000 + 77).unwrap();
     let (n, bytes, _) = run(&mut w, 2 * 48_000 / QUANTUM);
     assert!(w.stats().priming > 0);
@@ -843,8 +869,11 @@ fn seek_to_first_audio_is_bounded() {
 }
 
 /// Review O4: a render shorter than a quantum decides priming as the wants did (for a whole
-/// quantum), so it never reads what no window holds, here at the start where a quantum's
-/// render primes and a 1-frame one would not.
+/// quantum), so it never reads what no window holds. Since Batch X a seek primes pre-rolls,
+/// which any render length primes alike; the catch-up of an item entered mid-way, whose bound
+/// does depend on the length, is the mixer's alone (a seek never enters an item mid-way), so
+/// the edge where a quantum's catch-up primes and a 1-frame one would not is checked there,
+/// and 1-frame renders after a seek to it are the native mix of the range in 1-frame blocks.
 #[test]
 fn short_render_agrees_with_wants() {
     let srcs: BTreeMap<String, Canonical> = [("s".to_string(), stereo_signal(8.0, 41))].into();
@@ -875,8 +904,7 @@ fn short_render_agrees_with_wants() {
         }
     }
     assert_eq!(w.stats().underrun_frames, 0, "at {edge}: {:?}", w.stats());
-    let mut fresh = p.clone();
-    fresh.from = Rational::new(edge, 48_000).unwrap();
+    let fresh = sounded_from(&p, edge).unwrap();
     let want = native(&fresh, &srcs, 600, 1);
     assert!(non_silent(&want));
     assert_bits_eq(&format!("1-frame renders from {edge}"), &want, &got);
@@ -916,8 +944,7 @@ fn render_error_drops_the_mixer() {
     assert!(!w.wants().is_empty(), "a fresh mixer after the source");
     w.seek(12_000).unwrap();
     let got = play(&mut w, &list, 12_000);
-    let mut fresh = p.clone();
-    fresh.from = Rational::new(12_000, 48_000).unwrap();
+    let fresh = sounded_from(&p, 12_000).unwrap();
     assert_bits_eq(
         "after the seek",
         &native(&fresh, &srcs, 12_000, QUANTUM),
@@ -926,19 +953,20 @@ fn render_error_drops_the_mixer() {
 }
 
 /// RENDER-2 through the worklet: NaN and ±inf source samples are silence, including those a
-/// seek's priming reads (the catch-up of a stretched item entered mid-way), and they are
-/// counted exactly as a fresh mixer reading them in one go counts them.
+/// seek's priming reads (the pre-roll of the stretched item it clips), and they are counted
+/// exactly as the export of the range from there counts them (the played ones: a pre-roll's
+/// are not played, so not counted, Batch X).
 #[test]
 fn non_finite_counted_through_priming() {
     let mut src = stereo_signal(8.0, 61);
     let Canonical::Stereo(s) = &mut src else {
         unreachable!()
     };
-    // Inside the stretched item's catch-up (source 0.1–2.9 s) and after the seek point.
-    for (i, at) in [4_800usize, 30_001, 77_777, 120_000, 139_000, 200_000]
-        .iter()
-        .enumerate()
-    {
+    // Before the pre-roll, inside it (source about 2.25–3 s) and after the seek point.
+    let at = [
+        4_800usize, 30_001, 77_777, 120_000, 139_000, 150_000, 170_000, 200_000,
+    ];
+    for (i, at) in at.iter().enumerate() {
         let v = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY][i % 3];
         s.l[*at] = v;
         if i % 2 == 0 {
@@ -958,8 +986,7 @@ fn non_finite_counted_through_priming() {
     let frames = 48_000;
     let got = play(&mut w, &list, frames);
     assert!(w.stats().priming > 0, "the seek primes");
-    let mut fresh = p.clone();
-    fresh.from = Rational::new(at, 48_000).unwrap();
+    let fresh = sounded_from(&p, at).unwrap();
     let mut m = Mixer::new(&fresh, mem_sources(&srcs)).unwrap();
     let mut want = Stereo::default();
     let mut b = Stereo::default();
@@ -971,10 +998,10 @@ fn non_finite_counted_through_priming() {
     }
     assert!(got.l.iter().chain(&got.r).all(|v| v.is_finite()));
     assert_bits_eq("non-finite through priming", &want, &got);
-    assert!(m.non_finite_total() >= 6, "{:?}", m.non_finite());
+    assert!(m.non_finite_total() >= 3, "{:?}", m.non_finite());
     assert_eq!(
         w.stats().non_finite,
         m.non_finite_total(),
-        "the worklet counts what a fresh mixer counts"
+        "the worklet counts what the range's mixer counts"
     );
 }

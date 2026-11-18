@@ -722,6 +722,493 @@
       ],
       "type": "string"
     },
+    "AnalysisCacheStatus": {
+      "additionalProperties": false,
+      "properties": {
+        "byKind": {
+          "additionalProperties": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": "Entries per kind (kinds with none left out).",
+          "type": "object"
+        },
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "capBytes": {
+          "description": "`analysis.cacheMaxGiB` in bytes (default 2 GiB).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "entries": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pinned": {
+          "description": "Entries held by at least one pin.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "entries",
+        "bytes",
+        "capBytes",
+        "pinned",
+        "byKind"
+      ],
+      "type": "object"
+    },
+    "AnalysisCommitted": {
+      "additionalProperties": false,
+      "description": "A commit's answer: the entry, and whether the ref was cached already (the first commit wins).",
+      "properties": {
+        "entry": {
+          "$ref": "#/$defs/AnalysisEntry"
+        },
+        "existed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "entry",
+        "existed"
+      ],
+      "type": "object"
+    },
+    "AnalysisEntry": {
+      "additionalProperties": false,
+      "description": "One artifact in the host's analysis cache (`<server-data>/cache/analysis/`).",
+      "properties": {
+        "artifact": {
+          "$ref": "#/$defs/ArtifactRef"
+        },
+        "bytes": {
+          "description": "The artifact file's size.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "contentBlake3": {
+          "description": "BLAKE3 of the artifact file (lower-case hex).",
+          "type": "string"
+        },
+        "createdAt": {
+          "description": "Unix ms.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "durationMs": {
+          "description": "The input's duration the artifact was validated against.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "fingerprint": {
+          "description": "The analyzed source's content fingerprint (the recipe's).",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/ArtifactKind"
+        },
+        "lastUseAt": {
+          "description": "Unix ms: eviction is least recently used first.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "recipe": {
+          "$ref": "#/$defs/Recipe"
+        }
+      },
+      "required": [
+        "artifact",
+        "kind",
+        "fingerprint",
+        "recipe",
+        "bytes",
+        "contentBlake3",
+        "durationMs",
+        "createdAt",
+        "lastUseAt"
+      ],
+      "type": "object"
+    },
+    "AnalysisFind": {
+      "additionalProperties": false,
+      "description": "`analysis.find` (reach-checked): the newest artifact of `kind` for the input whose recipe\nmatches this host's runtime class.",
+      "properties": {
+        "fingerprint": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/ArtifactKind"
+        }
+      },
+      "required": [
+        "fingerprint",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "AnalysisFindReply": {
+      "properties": {
+        "ref": {
+          "$ref": "#/$defs/ArtifactRef"
+        }
+      },
+      "type": "object"
+    },
+    "AnalysisGcResult": {
+      "additionalProperties": false,
+      "properties": {
+        "bytes": {
+          "description": "What the cache holds after.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "evicted": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "freedBytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "evicted",
+        "freedBytes",
+        "bytes"
+      ],
+      "type": "object"
+    },
+    "AnalysisGet": {
+      "additionalProperties": false,
+      "description": "`analysis.get` (`project:read` or `media:read`, reach-checked). Inline pages are at most\nthe context's `pageBytes` before base64; page 0's reply carries `contentBlake3`, which every\nlater request sends as `expect` (a changed artifact is `ARTIFACT_STALE`).",
+      "properties": {
+        "delivery": {
+          "$ref": "#/$defs/Delivery",
+          "default": "file"
+        },
+        "expect": {
+          "description": "Inline only: page 0's `contentBlake3`, for every later page.",
+          "type": "string"
+        },
+        "page": {
+          "description": "Inline only: the page (0 when absent).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ref": {
+          "$ref": "#/$defs/ArtifactRef"
+        }
+      },
+      "required": [
+        "ref"
+      ],
+      "type": "object"
+    },
+    "AnalysisGetReply": {
+      "anyOf": [
+        {
+          "properties": {
+            "bytes": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "contentBlake3": {
+              "type": "string"
+            },
+            "file": {
+              "description": "A plain name in this job's `in/` (`artifact-<n>.json`).",
+              "type": "string"
+            }
+          },
+          "required": [
+            "file",
+            "bytes",
+            "contentBlake3"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "bytes": {
+              "description": "The whole artifact's size.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "contentBlake3": {
+              "type": "string"
+            },
+            "data": {
+              "description": "Base64 of this page's bytes.",
+              "type": "string"
+            },
+            "page": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "pages": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "page",
+            "pages",
+            "bytes",
+            "contentBlake3",
+            "data"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "`analysis.get`'s reply: a file in `in/`, or one page."
+    },
+    "AnalyzeInput": {
+      "additionalProperties": false,
+      "description": "What the analyzer reads: the input and what the host knows of it.",
+      "properties": {
+        "durationMs": {
+          "description": "The input's duration in milliseconds: every time in the artifact is within it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "fingerprint": {
+          "description": "The source's content fingerprint (`media.pcm` takes it).",
+          "type": "string"
+        },
+        "language": {
+          "description": "The content language (BCP 47) the request or the project names; absent: detect.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "fingerprint",
+        "durationMs"
+      ],
+      "type": "object"
+    },
+    "AnalyzeResult": {
+      "additionalProperties": false,
+      "description": "An `analyze` v1 job's result.",
+      "properties": {
+        "artifacts": {
+          "items": {
+            "$ref": "#/$defs/ArtifactOut"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "artifacts"
+      ],
+      "type": "object"
+    },
+    "AnalyzeRun": {
+      "additionalProperties": false,
+      "description": "An `analyze` v1 job's params.",
+      "properties": {
+        "analyzer": {
+          "description": "The analyzer contribution's id in the plugin's manifest.",
+          "type": "string"
+        },
+        "artifact": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ArtifactRef"
+            }
+          ],
+          "description": "The artifact this job makes (its recipe's id; the job's dedupe key)."
+        },
+        "input": {
+          "$ref": "#/$defs/AnalyzeInput"
+        },
+        "models": {
+          "items": {
+            "$ref": "#/$defs/ModelPath"
+          },
+          "type": "array"
+        },
+        "params": {
+          "description": "The resolved params, defaults included (the recipe's `spec.params`)."
+        },
+        "recipe": {
+          "$ref": "#/$defs/Recipe"
+        }
+      },
+      "required": [
+        "analyzer",
+        "artifact",
+        "recipe",
+        "input",
+        "params",
+        "models"
+      ],
+      "type": "object"
+    },
+    "AnalyzerContribution": {
+      "additionalProperties": false,
+      "description": "One analyzer.",
+      "properties": {
+        "appliesTo": {
+          "$ref": "#/$defs/AppliesTo"
+        },
+        "artifact": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ArtifactKind"
+            }
+          ],
+          "description": "The kind of artifact it makes (one per job in 8C)."
+        },
+        "defaults": {
+          "description": "The params' defaults: an object of values of `params` (its `required` aside). The host\nmerges a request over them (`resolveAnalyzerParams`) and hashes the resolved values."
+        },
+        "id": {
+          "description": "`[a-z][a-z0-9-]{0,31}`, unique in the plugin.",
+          "type": "string"
+        },
+        "inputs": {
+          "$ref": "#/$defs/AnalyzerInputs"
+        },
+        "kv": {
+          "description": "The version of that kind's format it writes (the transcript is kv 1).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "models": {
+          "description": "Ids of the manifest's `models` this analyzer needs, each once.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "params": {
+          "$ref": "#/$defs/SchemaSubset"
+        },
+        "resources": {
+          "$ref": "#/$defs/AnalyzerResources"
+        },
+        "stage": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/StageDecl"
+            }
+          ],
+          "description": "A library stage (`analyze:<plugin>:<analyzer>`), when it runs over library files."
+        },
+        "version": {
+          "description": "Semver, build metadata allowed (`@finisher/speech` writes `<semver>+s<SPEECH_VERSION>`);\npart of every recipe, so a new version re-keys every artifact.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "artifact",
+        "kv",
+        "inputs",
+        "params",
+        "appliesTo",
+        "resources"
+      ],
+      "type": "object"
+    },
+    "AnalyzerInputs": {
+      "description": "What an analyzer reads.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "PCM through `media.pcm` copies into `in/` (16 kHz mono in 8C: the one feed recipe).",
+          "properties": {
+            "channels": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rate": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "audio",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "rate",
+            "channels"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Other artifacts of the same input, through `analysis.get`. (Frames come with 8D.)",
+          "properties": {
+            "kinds": {
+              "items": {
+                "$ref": "#/$defs/ArtifactKind"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "artifacts",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "kinds"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "AnalyzerResources": {
+      "additionalProperties": false,
+      "description": "What one job of the analyzer needs.",
+      "properties": {
+        "memoryMiB": {
+          "description": "1 to 16,384 MiB: the job's memory limit.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "threads": {
+          "description": "1 to 64: intra-op threads it uses.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "memoryMiB",
+        "threads"
+      ],
+      "type": "object"
+    },
     "Anchor": {
       "description": "The safe-zone edge a caption block is placed against.",
       "enum": [
@@ -868,6 +1355,30 @@
       ],
       "type": "object"
     },
+    "AppliesTo": {
+      "additionalProperties": false,
+      "description": "Which inputs an analyzer covers.",
+      "properties": {
+        "languages": {
+          "description": "Content languages (BCP 47). **Absent: any** language the analyzer reports; **empty:\nnone** (Decision 24: the bundled speech manifest lists no language until one passes\nthe gate).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "media": {
+          "description": "At least one, each once.",
+          "items": {
+            "$ref": "#/$defs/MediaKind"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "media"
+      ],
+      "type": "object"
+    },
     "ApprovalDecision": {
       "enum": [
         "allow",
@@ -942,6 +1453,54 @@
       "enum": [
         "tooLarge"
       ],
+      "type": "string"
+    },
+    "ArtifactKind": {
+      "description": "What an artifact is. A closed enum: `transcript` is made in 8C; the others are reserved by\nname for 8D–8F (they parse, and the host refuses them `ANALYZER_NOT_FOUND` until their batch).",
+      "enum": [
+        "transcript",
+        "scenes",
+        "loudness",
+        "audioClasses",
+        "beats",
+        "tracks",
+        "cropPath"
+      ],
+      "type": "string"
+    },
+    "ArtifactOut": {
+      "additionalProperties": false,
+      "description": "One artifact the analyzer wrote.",
+      "properties": {
+        "bytes": {
+          "description": "The file's size, as written through the SDK's declared-size writer.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "contentBlake3": {
+          "description": "BLAKE3 of the file's bytes, 64 lower-case hex digits.",
+          "type": "string"
+        },
+        "file": {
+          "description": "A plain name in this job's `out/` ([`output_name_ok`]); the host joins it itself.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/ArtifactKind"
+        }
+      },
+      "required": [
+        "kind",
+        "file",
+        "bytes",
+        "contentBlake3"
+      ],
+      "type": "object"
+    },
+    "ArtifactRef": {
+      "description": "An analysis artifact: `ar:<kind>:<hex16>`, the hex being the first 16 lower-case hex digits of BLAKE3 over the recipe's canonical JSON.",
+      "pattern": "^ar:(transcript|scenes|loudness|audioClasses|beats|tracks|cropPath):[0-9a-f]{16}$",
       "type": "string"
     },
     "Asset": {
@@ -1131,6 +1690,13 @@
           },
           "type": "array"
         },
+        "decodeProfiles": {
+          "description": "The profiles beyond the base one it also decodes (of the codecs in `decode`); every\nencoder encodes the base profile only.",
+          "items": {
+            "$ref": "#/$defs/AudioProfile"
+          },
+          "type": "array"
+        },
         "encode": {
           "items": {
             "$ref": "#/$defs/AudioCodec"
@@ -1145,7 +1711,8 @@
         "name",
         "class",
         "decode",
-        "encode"
+        "encode",
+        "decodeProfiles"
       ],
       "type": "object"
     },
@@ -1177,7 +1744,7 @@
       ]
     },
     "AudioCodecCaps": {
-      "description": "One audio codec on this machine: the build's audio backends (6C) that serve it, with\nguidance for a gap (OS AAC on macOS and Windows: 6C Tasks 15–17).",
+      "description": "One audio codec (and profile, when the row is about one: HE-AAC) on this machine: the\nbuild's audio backends (6C) that serve it, with guidance for a gap (6C Tasks 15–17).",
       "properties": {
         "backends": {
           "items": {
@@ -1199,6 +1766,14 @@
             "$ref": "#/$defs/Guidance"
           },
           "type": "array"
+        },
+        "profile": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/AudioProfile"
+            }
+          ],
+          "description": "Absent: the codec as a whole (AAC: AAC-LC)."
         }
       },
       "required": [
@@ -1210,7 +1785,7 @@
       "type": "object"
     },
     "AudioCodecEntry": {
-      "description": "One audio codec on this machine (none before 6C: the rows carry the guidance).",
+      "description": "One audio codec (and profile, for HE-AAC) on this machine.",
       "properties": {
         "backends": {
           "items": {
@@ -1232,6 +1807,14 @@
             "$ref": "#/$defs/GuidanceEntry"
           },
           "type": "array"
+        },
+        "profile": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Name"
+            }
+          ],
+          "description": "The profile the row is about (`MEDIA_PROFILES`: `heAac`); absent, the codec as a whole."
         }
       },
       "required": [
@@ -1335,6 +1918,14 @@
           },
           "type": "array"
         },
+        "preRoll": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/PreRoll"
+            }
+          ],
+          "description": "Where the item really starts, and where the mixer starts its effects and stretch, when\nthe range clips its start (audit RENDER-3, sub-project 6 spec §8.2); absent otherwise,\nso plans of unclipped items hash as before. `effects` then cover `[preRoll.from, to)`."
+        },
         "sourceFrom": {
           "$ref": "#/$defs/Rational"
         },
@@ -1419,6 +2010,16 @@
         "items"
       ],
       "type": "object"
+    },
+    "AudioProfile": {
+      "description": "An audio codec profile a capability row is about, beyond the codec's base one (a row without\none is the codec as a whole: for AAC, AAC-LC).",
+      "oneOf": [
+        {
+          "const": "heAac",
+          "description": "HE-AAC and HE-AAC v2 (SBR, PS): decoded by the OS codec on macOS (AudioToolbox), by the\ncodec plugin on Linux (6C Decision 9).",
+          "type": "string"
+        }
+      ]
     },
     "AudioSpec": {
       "additionalProperties": false,
@@ -2299,7 +2900,7 @@
       "type": "object"
     },
     "CaptionSource": {
-      "description": "The transcript artifact a caption came from, and its word range (`[first, end)`).",
+      "description": "The transcript artifact a caption came from, and its word range (`[first, end)`).\n\n`artifact` is a plain `String` (pl §3.9: the serialised model does not change) holding an\n[`crate::analysis::ArtifactRef`]'s text, `ar:<kind>:<hex16>` (`ar:transcript:` and 16\nlower-case hex digits of the recipe's BLAKE3). It is not parsed on read: values written\nbefore 8C (free strings) load unchanged; code that resolves it parses it with\n`ArtifactRef::parse`.",
       "properties": {
         "artifact": {
           "type": "string"
@@ -3459,6 +4060,13 @@
       "additionalProperties": false,
       "description": "Contributions by kind (spec §4.2): the kinds this host consumes. Validation refuses any\nother key as `PLUGIN_CONTRIBUTION_UNSUPPORTED`.",
       "properties": {
+        "analyzers": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/AnalyzerContribution"
+          },
+          "type": "array"
+        },
         "captionStyles": {
           "default": [],
           "items": {
@@ -3710,6 +4318,21 @@
         "lift"
       ],
       "type": "string"
+    },
+    "Delivery": {
+      "description": "How `analysis.get` delivers an artifact.",
+      "oneOf": [
+        {
+          "const": "file",
+          "description": "A copy in this job's `in/` (cold kinds).",
+          "type": "string"
+        },
+        {
+          "const": "inline",
+          "description": "Pages of its canonical JSON in replies (warm kinds).",
+          "type": "string"
+        }
+      ]
     },
     "DestinationFact": {
       "additionalProperties": false,
@@ -5490,7 +6113,7 @@
               "type": "string"
             },
             "kv": {
-              "const": 3,
+              "const": 4,
               "type": "integer"
             },
             "payload": {
@@ -5871,6 +6494,41 @@
         "planSamples",
         "rev",
         "branch"
+      ],
+      "type": "object"
+    },
+    "FeedRef": {
+      "additionalProperties": false,
+      "description": "The audio (or frame) feed the analyzer read: 6C's `pcm16m` key and stage versions\n(media §7.2: stage version `<recipe>.<RENDER_VERSION>.<AUDIO_VERSION>`) and the decoder\nclass that produced the samples. Shared with `fin-plugin-api`'s host calls.",
+      "properties": {
+        "audioVersion": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "decoderClass": {
+          "type": "string"
+        },
+        "recipe": {
+          "type": "string"
+        },
+        "recipeVersion": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "renderVersion": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "recipe",
+        "recipeVersion",
+        "renderVersion",
+        "audioVersion",
+        "decoderClass"
       ],
       "type": "object"
     },
@@ -7799,7 +8457,7 @@
       "type": "object"
     },
     "HostMethod": {
-      "description": "The host methods of host API 1.1.",
+      "description": "The host methods: host API 1.1's and 8C's.",
       "oneOf": [
         {
           "const": "project.snapshot",
@@ -7824,6 +8482,26 @@
         {
           "const": "log",
           "description": "[`Log`] → `{}`.",
+          "type": "string"
+        },
+        {
+          "const": "media.pcm",
+          "description": "[`MediaPcm`] → [`super::calls_analysis::MediaPcmReply`] (`media:read`; 8C).",
+          "type": "string"
+        },
+        {
+          "const": "analysis.get",
+          "description": "[`AnalysisGet`] → [`super::calls_analysis::AnalysisGetReply`] (8C).",
+          "type": "string"
+        },
+        {
+          "const": "analysis.find",
+          "description": "[`AnalysisFind`] → [`super::calls_analysis::AnalysisFindReply`] (8C).",
+          "type": "string"
+        },
+        {
+          "const": "job.submit",
+          "description": "[`JobSubmit`] → [`super::calls_analysis::JobSubmitReply`] (`jobs:submit`; 8C).",
           "type": "string"
         }
       ]
@@ -9958,6 +10636,33 @@
         "helper"
       ],
       "type": "string"
+    },
+    "JobSubmit": {
+      "additionalProperties": false,
+      "description": "`job.submit` (`jobs:submit`): one of the calling plugin's own kinds (in 8C, `analyze`\nnaming one of its own analyzers), owned by the invoker with invoker ∩ grants; at most\n[`MAX_JOB_SUBMITS`] per job.",
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "params": true
+      },
+      "required": [
+        "kind",
+        "params"
+      ],
+      "type": "object"
+    },
+    "JobSubmitReply": {
+      "properties": {
+        "job": {
+          "description": "The new job's id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "job"
+      ],
+      "type": "object"
     },
     "JobWatch": {
       "additionalProperties": false,
@@ -12387,6 +13092,46 @@
       ],
       "type": "object"
     },
+    "Mark": {
+      "additionalProperties": false,
+      "description": "One mark: the index of its word, segment or silence in the transcript, its span, and for\nwords and fillers the word's display text.",
+      "properties": {
+        "endMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "index": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "startMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "index",
+        "startMs",
+        "endMs"
+      ],
+      "type": "object"
+    },
+    "MarkSet": {
+      "description": "The mark sets of a transcript. 8D reserves [`RESERVED_MARK_SETS`] for its artifacts.",
+      "enum": [
+        "words",
+        "segments",
+        "silences",
+        "fillers"
+      ],
+      "type": "string"
+    },
     "Marker": {
       "properties": {
         "at": {
@@ -12470,6 +13215,51 @@
       "required": [
         "marker",
         "path"
+      ],
+      "type": "object"
+    },
+    "Marks": {
+      "additionalProperties": false,
+      "description": "The marks of one set in `[fromMs, toMs)`: `total` marks are in the window; every `step`-th\nis kept (with the first and the last), at most the caller's `max`.",
+      "properties": {
+        "fromMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "marks": {
+          "items": {
+            "$ref": "#/$defs/Mark"
+          },
+          "type": "array"
+        },
+        "set": {
+          "$ref": "#/$defs/MarkSet"
+        },
+        "step": {
+          "description": "`k = ⌈total / max⌉` (1 when nothing is dropped, 0 when `max` is 0).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "toMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "total": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "set",
+        "fromMs",
+        "toMs",
+        "total",
+        "step",
+        "marks"
       ],
       "type": "object"
     },
@@ -12792,7 +13582,7 @@
       "type": "object"
     },
     "MediaCapabilitiesEvent": {
-      "description": "`media.capabilities` (`kv` 3, 6B-1 plan Decision 19; 6D): once per server run, what the media\nworker can decode and encode per codec, profile and bit depth (with the guidance codes of\nevery gap), its audio rows, the encoders that passed their test clip with their session\nlimits and adapters, the GPU it draws on (with how it was chosen and whether it was pinned)\nand the sandbox it runs in. `kv` 1 (6A) and 2 (6B-1, no choice or pin) are gone, as\n`job.done` 1 went: no upcaster.",
+      "description": "`media.capabilities` (`kv` 4, 6B-1 plan Decision 19; 6D; 6C: audio profile rows): once per server run, what the media\nworker can decode and encode per codec, profile and bit depth (with the guidance codes of\nevery gap), its audio rows, the encoders that passed their test clip with their session\nlimits and adapters, the GPU it draws on (with how it was chosen and whether it was pinned)\nand the sandbox it runs in. `kv` 1 (6A) and 2 (6B-1, no choice or pin) are gone, as\n`job.done` 1 went: no upcaster.",
       "properties": {
         "audio": {
           "items": {
@@ -12874,6 +13664,85 @@
       ],
       "type": "object"
     },
+    "MediaKind": {
+      "description": "The media an analyzer applies to.",
+      "enum": [
+        "audio",
+        "video"
+      ],
+      "type": "string"
+    },
+    "MediaPcm": {
+      "additionalProperties": false,
+      "description": "`media.pcm` (`media:read`): copies a range of the input's decoded audio (`f32`\nlittle-endian) into this job's `in/` as one file. Exactly one of `fingerprint` and `asset`;\nthe whole input when `range` is absent (within [`MAX_PCM_RANGE_MS`]). Only the rate and\nlayout of an existing feed recipe are served (16 kHz mono in 8C).",
+      "properties": {
+        "asset": {
+          "type": "string"
+        },
+        "channels": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "fingerprint": {
+          "type": "string"
+        },
+        "range": {
+          "$ref": "#/$defs/MsRange"
+        },
+        "rate": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "rate",
+        "channels"
+      ],
+      "type": "object"
+    },
+    "MediaPcmReply": {
+      "description": "`media.pcm`'s reply: the file's name in `in/` and the samples it holds.",
+      "properties": {
+        "channels": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "file": {
+          "description": "A plain name in this job's `in/` (`pcm-<n>.f32`).",
+          "type": "string"
+        },
+        "frames": {
+          "description": "Sample frames in the file.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rate": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "startSample": {
+          "description": "The first frame's index in the whole input.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "file",
+        "rate",
+        "channels",
+        "frames",
+        "startSample"
+      ],
+      "type": "object"
+    },
     "MergeReport": {
       "additionalProperties": false,
       "description": "The answer of [`Store::merge`](crate::Store::merge): merge group `merge_id`'s records on\nthe target, in order (or planned and rolled back, `dry_run`); `merged`: the source txIds\nthey copy; `skipped`: the candidates that conflict and were left on the source (with\n`skipConflicting`; they are offered again by the next merge); `excluded`: source records\nnever offered (`DROPPED`, `UNDOES_TARGET_RECORDS`); `not_included`: the origin roots of the\ncandidates the merge's `include` and `sourceUpTo` left on the source, oldest first (plan 5E\nDecision 6; omitted when empty); `source_state`: the source branch's state after\nthe merge; `origins`: `merged` with the records their `origin` chains lead to (a copy of a\ncopy), first seen first (7A Decision 27). A retry of a committed merge answers from the\nlog: its records and their origins, `skipped`, `excluded` and `not_included` empty,\n`dry_run` false.\nNothing left to merge is an empty answer, not an error.",
@@ -12943,9 +13812,69 @@
       ],
       "type": "object"
     },
+    "ModelFile": {
+      "additionalProperties": false,
+      "description": "One file of a model's file set, stored at `name` in the model's directory.",
+      "properties": {
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "A plain name, `[A-Za-z0-9][A-Za-z0-9._-]{0,127}`, unique in the set: the name the\ngraph references.",
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "url",
+        "sha256",
+        "bytes"
+      ],
+      "type": "object"
+    },
+    "ModelPath": {
+      "additionalProperties": false,
+      "description": "One model the job may read: one directory per model, the graph and its external data side\nby side under their manifest names (Decision 10), granted read-only.",
+      "properties": {
+        "dir": {
+          "description": "The verified model directory (absolute).",
+          "type": "string"
+        },
+        "files": {
+          "description": "The file names in `dir`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "description": "The manifest's model id.",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "The model's (or file set's) SHA-256.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "sha256",
+        "dir",
+        "files"
+      ],
+      "type": "object"
+    },
     "ModelRef": {
       "additionalProperties": false,
-      "description": "A model a code plugin needs (spec §8.2); never inside the package.",
+      "description": "A model a code plugin needs (spec §8.2); never inside the package. One file (`url`) or a\nfile set (`files`), exactly one of them (plan 8C Decision 10): for a set, `sha256` is\n`validate::models::set_digest` of its files and `bytes` their total, so a recipe's model\nhashes cover every file.",
       "properties": {
         "attribution": {
           "type": "string"
@@ -12954,6 +13883,13 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "files": {
+          "description": "A file set: an ONNX graph beside its external data, vocabularies.",
+          "items": {
+            "$ref": "#/$defs/ModelFile"
+          },
+          "type": "array"
         },
         "id": {
           "type": "string"
@@ -12972,16 +13908,58 @@
           "type": "string"
         },
         "url": {
+          "description": "One file's HTTPS URL.",
           "type": "string"
         }
       },
       "required": [
         "id",
-        "url",
         "sha256",
         "bytes",
         "license",
         "purpose"
+      ],
+      "type": "object"
+    },
+    "MsRange": {
+      "additionalProperties": false,
+      "description": "A range of source time, `fromMs < toMs`.",
+      "properties": {
+        "fromMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "toMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "fromMs",
+        "toMs"
+      ],
+      "type": "object"
+    },
+    "MsSpan": {
+      "additionalProperties": false,
+      "description": "A span of source time, `[startMs, endMs]`.",
+      "properties": {
+        "endMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "startMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "startMs",
+        "endMs"
       ],
       "type": "object"
     },
@@ -13111,6 +14089,24 @@
       "required": [
         "bytesB64",
         "eof"
+      ],
+      "type": "object"
+    },
+    "OnnxRuntime": {
+      "description": "The host's ONNX Runtime (plan 8C Decision 12): one pinned shared library, granted read-only\nto any job of a plugin whose manifest declares `models`, loaded by absolute path.",
+      "properties": {
+        "lib": {
+          "description": "The library's absolute path.",
+          "type": "string"
+        },
+        "version": {
+          "description": "Its version (part of every recipe's runtime class).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "lib",
+        "version"
       ],
       "type": "object"
     },
@@ -15666,7 +16662,7 @@
     },
     "PlanWarning": {
       "additionalProperties": false,
-      "description": "A warning shown with the plan: `thirdPartyCode {confined}`, `yanked`, `advisory` (from the\nregistry), `lookalikeId {similar}`, `copyleft {spdx}`, `licenceUnknown {spdx}`,\n`registryStale {days}`.",
+      "description": "A warning shown with the plan: `thirdPartyCode {confined}`, `yanked`, `advisory` (from the\nregistry), `lookalikeId {similar}`, `copyleft {spdx}`, `licenceUnknown {spdx}`,\n`modelLicence {model, license}` (a model off pl §18.2's list),\n`registryStale {days}`.",
       "properties": {
         "code": {
           "type": "string"
@@ -15969,6 +16965,14 @@
           "description": "The invoker's locale (a BCP 47 tag) for plugin-facing text.",
           "type": "string"
         },
+        "onnx": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/OnnxRuntime"
+            }
+          ],
+          "description": "The host's ONNX Runtime, for a plugin that declares `models` (8C)."
+        },
         "plugin": {
           "$ref": "#/$defs/PluginRefFull"
         }
@@ -16005,6 +17009,14 @@
       "properties": {
         "data": {
           "description": "The caller's `pluginData` directory, only when `fs pluginData` is granted (spec §5.1):\n`plugins/data/@pub/name/<projectId|_>/` for uniform `person`/`system` rights, else\n`plugins/authdata/@pub/name/<projectId|_>/<authorityKey>/`.",
+          "type": "string"
+        },
+        "input": {
+          "description": "A cold job's `in/` (read-only): host-written inputs such as `media.pcm` copies (8C).",
+          "type": "string"
+        },
+        "output": {
+          "description": "A cold job's `out/`: the files its result names, copied and validated by the host after\nthe process exits (8C).",
           "type": "string"
         },
         "plugin": {
@@ -16597,6 +17609,41 @@
         "crashes",
         "logDropped",
         "stderrDropped"
+      ],
+      "type": "object"
+    },
+    "PreRoll": {
+      "description": "Where an item the range clips really starts, and where its pre-roll does.",
+      "properties": {
+        "from": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Rational"
+            }
+          ],
+          "description": "Where the mixer starts the item's effects and stretch: `origin + k × 512/48000` for the\nlargest `k ≥ 0` that is at least 500 ms before the item's `from`, else `origin`."
+        },
+        "origin": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Rational"
+            }
+          ],
+          "description": "The item's first instant in the full evaluation, on this timeline."
+        },
+        "sourceOrigin": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Rational"
+            }
+          ],
+          "description": "The source time playing at `origin`."
+        }
+      },
+      "required": [
+        "origin",
+        "sourceOrigin",
+        "from"
       ],
       "type": "object"
     },
@@ -18445,6 +19492,83 @@
       ],
       "type": "object"
     },
+    "Recipe": {
+      "additionalProperties": false,
+      "description": "Everything that can change an artifact's content (pl §8.1).",
+      "properties": {
+        "input": {
+          "$ref": "#/$defs/RecipeInput"
+        },
+        "runtime": {
+          "$ref": "#/$defs/RuntimeClass"
+        },
+        "spec": {
+          "$ref": "#/$defs/RecipeSpec"
+        }
+      },
+      "required": [
+        "spec",
+        "input",
+        "runtime"
+      ],
+      "type": "object"
+    },
+    "RecipeInput": {
+      "additionalProperties": false,
+      "description": "Where the analyzed input came from on this machine.",
+      "properties": {
+        "feed": {
+          "$ref": "#/$defs/FeedRef"
+        },
+        "fingerprint": {
+          "description": "The source's content fingerprint.",
+          "type": "string"
+        },
+        "stream": {
+          "description": "The stream index within the source.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "fingerprint",
+        "stream",
+        "feed"
+      ],
+      "type": "object"
+    },
+    "RecipeSpec": {
+      "additionalProperties": false,
+      "description": "The portable part of a recipe: no fingerprint, no runtime class. fc §3.3's effect ABI 2\n`artifact` mode stores it as an item's input; each machine re-derives the full recipe.",
+      "properties": {
+        "analyzer": {
+          "description": "The analyzer contribution's id.",
+          "type": "string"
+        },
+        "analyzerVersion": {
+          "description": "The manifest's analyzer version (for `@finisher/speech`, `<semver>+s<SPEECH_VERSION>`).",
+          "type": "string"
+        },
+        "models": {
+          "description": "The models' SHA-256s (64 lower-case hex digits each); a set: the canonical form sorts it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "params": {
+          "description": "The resolved params, defaults included: an object of integers, strings, booleans,\narrays and objects (no floats)."
+        }
+      },
+      "required": [
+        "analyzer",
+        "analyzerVersion",
+        "models",
+        "params"
+      ],
+      "type": "object"
+    },
     "RecipeUsage": {
       "description": "One recipe's share of the cache.",
       "properties": {
@@ -18800,7 +19924,7 @@
           "type": "integer"
         },
         "freshness": {
-          "description": "`relaxed` for local folders.",
+          "description": "`trust.freshness`: `relaxed` for local folders unless set to `strict`.",
           "type": "string"
         },
         "id": {
@@ -19891,6 +21015,32 @@
         }
       ]
     },
+    "RuntimeClass": {
+      "additionalProperties": false,
+      "description": "The inference runtime that ran the models.",
+      "properties": {
+        "ort": {
+          "description": "The ONNX Runtime version loaded.",
+          "type": "string"
+        },
+        "provider": {
+          "$ref": "#/$defs/RuntimeProvider"
+        }
+      },
+      "required": [
+        "ort",
+        "provider"
+      ],
+      "type": "object"
+    },
+    "RuntimeProvider": {
+      "description": "The runtime's provider class: part of the recipe, since GPU results differ (pl §8.1).",
+      "enum": [
+        "cpu",
+        "gpu"
+      ],
+      "type": "string"
+    },
     "SampleEntry": {
       "additionalProperties": false,
       "description": "One top-level entry of a root, kept to confirm a volume change (Decision 17). No name:\nentries are matched by file id, size and mtime.",
@@ -20889,6 +22039,32 @@
       "required": [
         "undo",
         "redo"
+      ],
+      "type": "object"
+    },
+    "StageDecl": {
+      "additionalProperties": false,
+      "description": "A library stage for the analyzer (5D; Decision 21).",
+      "properties": {
+        "default": {
+          "default": false,
+          "description": "Whether attached libraries run it unless a person turns it off.",
+          "type": "boolean"
+        },
+        "dependsOn": {
+          "description": "Stages that must be done for a file first (`pcm16m` for audio).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "library": {
+          "description": "Always `true` in 8C (the only stage kind).",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "library"
       ],
       "type": "object"
     },
@@ -22851,6 +24027,145 @@
       ],
       "type": "string"
     },
+    "Transcript": {
+      "additionalProperties": false,
+      "description": "The transcript artifact (kv [`TRANSCRIPT_KV`]).",
+      "properties": {
+        "language": {
+          "description": "BCP 47 (`en`, `pt-BR`).",
+          "type": "string"
+        },
+        "models": {
+          "$ref": "#/$defs/TranscriptModels"
+        },
+        "segments": {
+          "items": {
+            "$ref": "#/$defs/TranscriptSegment"
+          },
+          "type": "array"
+        },
+        "silences": {
+          "items": {
+            "$ref": "#/$defs/MsSpan"
+          },
+          "type": "array"
+        },
+        "words": {
+          "items": {
+            "$ref": "#/$defs/TranscriptWord"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "language",
+        "models",
+        "words",
+        "segments",
+        "silences"
+      ],
+      "type": "object"
+    },
+    "TranscriptModels": {
+      "additionalProperties": false,
+      "description": "The models that made the transcript (ids from the analyzer's manifest).",
+      "properties": {
+        "aligner": {
+          "type": "string"
+        },
+        "asr": {
+          "type": "string"
+        },
+        "corrector": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "asr",
+        "aligner",
+        "corrector"
+      ],
+      "type": "object"
+    },
+    "TranscriptSegment": {
+      "additionalProperties": false,
+      "description": "A segment (a sentence or a phrase): its time span and its word range `[first, end)`.",
+      "properties": {
+        "endMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "startMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "words": {
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        }
+      },
+      "required": [
+        "startMs",
+        "endMs",
+        "words"
+      ],
+      "type": "object"
+    },
+    "TranscriptWord": {
+      "additionalProperties": false,
+      "description": "One word: display `text`, its `spoken` form when number verbalisation changed it.",
+      "properties": {
+        "conf": {
+          "description": "Confidence in [0, 1].",
+          "format": "double",
+          "type": "number"
+        },
+        "endMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "filler": {
+          "description": "From the closed per-language filler list (`fin-speech`'s assembler).",
+          "type": "boolean"
+        },
+        "speaker": {
+          "description": "Reserved for diarization (cut from v1, pl §1.3): always absent in kv 1. A present key\nreads as `Some` whatever it holds (`null` included), so [`Transcript::validate`]\nrefuses it and a stored artifact never carries the key.",
+          "type": "string"
+        },
+        "spoken": {
+          "type": "string"
+        },
+        "startMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text": {
+          "type": "string"
+        },
+        "timing": {
+          "$ref": "#/$defs/WordTiming"
+        }
+      },
+      "required": [
+        "text",
+        "startMs",
+        "endMs",
+        "conf",
+        "timing",
+        "filler"
+      ],
+      "type": "object"
+    },
     "Transfer": {
       "oneOf": [
         {
@@ -23950,6 +25265,49 @@
       ],
       "type": "object"
     },
+    "WordEcho": {
+      "additionalProperties": false,
+      "description": "What a resolved word range echoes: its indices, its display text (the words joined by one\nspace), its source span in milliseconds (the first word's start to the last word's end) and,\nfor a clip, that span on the timeline (exact rationals, held inside the clip's extent).",
+      "properties": {
+        "sourceMs": {
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "text": {
+          "type": "string"
+        },
+        "timeline": {
+          "items": {
+            "$ref": "#/$defs/Rational"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "words": {
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        }
+      },
+      "required": [
+        "words",
+        "text",
+        "sourceMs"
+      ],
+      "type": "object"
+    },
     "WordPlan": {
       "description": "One word: item-relative times clamped to the item, whether it is spoken at the plan's\ntime (`start ≤ local < end`), and its animation state (plan 6D Decision 19): `scale` about\nits box's centre, `offset` in frame px, `opacity`, and `color` (absent: the paint's colour,\nor its highlight while the word is active). Each is left out at its default (1, `[0, 0]`,\n1, absent), so a caption without animation has none of them.",
       "properties": {
@@ -24002,6 +25360,47 @@
         "active"
       ],
       "type": "object"
+    },
+    "WordRange": {
+      "additionalProperties": false,
+      "description": "Words `first` to `last` of a transcript, both inclusive.",
+      "properties": {
+        "first": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "last": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "first",
+        "last"
+      ],
+      "type": "object"
+    },
+    "WordTiming": {
+      "description": "How a word's times were found.",
+      "oneOf": [
+        {
+          "const": "aligned",
+          "description": "From the aligner's word span (with the start correction).",
+          "type": "string"
+        },
+        {
+          "const": "interpolated",
+          "description": "Interpolated between aligned neighbours (the aligner gave no span).",
+          "type": "string"
+        },
+        {
+          "const": "asr",
+          "description": "The recogniser's own timing (no aligner for the language).",
+          "type": "string"
+        }
+      ]
     },
     "WorkerExit": {
       "description": "`worker.exit` (`kv` 2: `plugin` is a [`PluginRef`], Decision 22 of sp8b; `kv` 1 had a\n`Hashed` that nothing ever filled).",

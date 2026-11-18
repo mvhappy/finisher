@@ -2,7 +2,7 @@
 // it instantiates with no import object, as an AudioWorkletGlobalScope would.
 // Usage: `import { loadWorklet, Mixer } from "./a0.mjs"`.
 //
-// Run directly, it runs `a0_equal_in_wasm_worklet_build` (the 11 A0 plans through the worklet
+// Run directly, it runs `a0_equal_in_wasm_worklet_build` (the 12 A0 plans through the worklet
 // `.wasm`: wants → JS copies from a SharedArrayBuffer ring into the span slots → render; the
 // output is checked against the committed A0 hashes by the native `a0_corpus verify`, which also
 // applies the export-only limiter), `plan_swap_cost_recorded`, `abi_guards_refuse_bad_pointers`
@@ -158,7 +158,7 @@ export function renderCorpus(dir, mixer = new Mixer()) {
 }
 
 /** The 05-chain item (all four effects over [0, 4)) eight times, `stretched` of them at 3/2. */
-/** One plain item over [0, 90) s at speed 2 (a deep seek's catch-up: 2 × the seek). */
+/** One plain item over [0, 90) s at speed 2: a deep seek into it primes its pre-roll alone (Batch X), not 2 × the seek of catch-up. */
 export function deepPlan() {
   const chain = JSON.parse(readFileSync(join(root, "crates/fin-audio/tests/a0/plans/05-chain.json"), "utf8"));
   const seg = (k) => ({ from: "0", to: "90", [k]: [0, 0], interp: { type: "hold" }, u: [0, 1] });
@@ -274,6 +274,12 @@ async function main() {
       assert.equal(s.lastPrimed, 0, "the stats say the quantum mixed");
       assert.equal(s.underrunFrames, 0);
       const renders = s.priming - before;
+      // Each clipped item primes at most its pre-roll's 24,512 frames through its effects, their
+      // input (× speed) and its region's first read, however deep the seek (Batch X: no
+      // catch-up from the origin), PRIME_STEP frames per render over every item.
+      const speed = (r) => r.split("/").map(Number).reduce((n, d) => n / d);
+      const most = plan.items.reduce((sum, it) => sum + 24512 * (speed(it.speed) + 1) + 2048, 0);
+      assert.ok(renders <= most / PRIME_STEP + plan.items.length, `${name} at ${at}: ${renders} priming renders`);
       prime.sort((a, b) => a - b);
       const sum = prime.reduce((x, v) => x + v, 0);
       rows.push({

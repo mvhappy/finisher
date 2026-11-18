@@ -5,9 +5,9 @@ import type { AudioPlan, BranchView, CommittedTx, CompactReport, FontsPlan, Fram
 import type { FinError, Generation, HistoryLogResult, ProjectEvent, TxGetResult } from "@finisher/contracts";
 import { Engine } from "@finisher/fin-node";
 import { Context, Effect, Layer, type Scope, Semaphore, type Stream } from "effect";
-import { attempt, attemptJson, finError, isEngineDead } from "./errors.ts";
+import { attempt, attemptJson, closedUnder, finError, isEngineDead } from "./errors.ts";
 import type { CallMeta } from "./diagnostics.ts";
-import { callEngine, type HistoryOp, type HistoryPayload, type HistoryResults, metaJson, publishResult } from "./history.ts";
+import { callEngine, type HistoryOp, type HistoryPayload, type HistoryResults, metaJson, publishResult, writeMetaJson, type Written } from "./history.ts";
 import { Hubs } from "./hubs.ts";
 import { routeEngineEvent } from "./engine-events.ts";
 import { engineEvicted, opStream } from "./op-stream.ts";
@@ -53,7 +53,7 @@ export interface ProjectRegistryShape {
   readonly snapshot: (
     projectId: string,
     branch: string,
-  ) => Effect.Effect<{ rev: number; project: unknown; generation?: Generation }, FinError>;
+  ) => Effect.Effect<{ rev: number; project: unknown; generation: Generation }, FinError>;
   /** Every branch (`all`: archived ones too). */
   readonly branches: (projectId: string, all: boolean) => Effect.Effect<{ branches: BranchView[] }, FinError>;
   /**
@@ -134,7 +134,9 @@ export interface ProjectRegistryShape {
   readonly resolveBranch: (projectId: string, branch: string) => Effect.Effect<string, FinError>;
   /** @internal Tests only: how many live fan-out channels exist. */
   readonly hubCount: () => { ops: number; events: number };
-  /** @internal Tests only: the engine currently registered for `projectId`. */
+  /** `f` on the project's engine (opened on demand), its JSON answer parsed; a panic evicts it (NODE-5: never `engineOf`). */
+  readonly on: <A>(projectId: string, f: (engine: Engine) => Promise<string>) => Effect.Effect<A, FinError>;
+  /** @internal Tests only (no production caller: it skips call accounting, the reopen retry and eviction): the engine registered for `projectId`. */
   readonly engineOf: (projectId: string) => Engine | undefined;
 }
 
@@ -154,7 +156,7 @@ export interface RegistryOptions {
    */
   readonly idleCloseMs?: number;
   readonly onOpened?: (projectId: string) => void; // 5E Decision 22: a project was loaded (re-derived reviews)
-  /** A transaction was committed through `commit` (6B-1 Task 14: assets used for the first time get a 1080 proxy). */
+  /** A record was written through `commit` or `history` (6B-1 Task 14: assets used for the first time get a 1080 proxy; NODE-4: merges and picks too). */
   readonly onCommitted?: (projectId: string, committed: CommittedTx) => void;
 }
 
@@ -330,10 +332,6 @@ export function makeProjectRegistry(
         Effect.tapError(attemptJson<A>(() => f(p.engine)), (e) => Effect.sync(() => (isEngineDead(e) ? evict(p) : undefined))),
       );
 
-    /** What a closed engine answers every call (`ENGINE_CLOSED {reason: closed}`). */
-    const closedUnder = (e: FinError): boolean =>
-      e.code === "ENGINE_CLOSED" && (e.details as { reason?: unknown } | null | undefined)?.reason === "closed";
-
     /**
      * `f` on the open project; when the registry closed the engine under it (between `get` and
      * the call: a closed engine refuses a call before doing anything), once more on a reopened one.
@@ -455,6 +453,16 @@ export function makeProjectRegistry(
     const on = <A>(projectId: string, f: (engine: Engine) => Promise<string>): Effect.Effect<A, FinError> =>
       withOpen(projectId, (p) => call<A>(p, f));
 
+    /** `f` on the engine open now, never reopening the project (an op stream's later reads, NODE-9); waits for a relocation. */
+    const onOpen = <A>(projectId: string, f: (engine: Engine) => Promise<string>): Effect.Effect<A, FinError> =>
+      Effect.suspend(() => {
+        const p = byId.get(projectId);
+        if (p !== undefined) return Effect.catchIf(call<A>(p, f), (e) => p.retired && closedUnder(e), () => onOpen<A>(projectId, f));
+        const moving = relocating.get(projectId);
+        if (moving !== undefined) return Effect.flatMap(attempt(() => moving), (q) => call<A>(q, f));
+        return Effect.fail(engineEvicted(projectId, closedHere.has(projectId) ? "closed" : "evicted"));
+      });
+
     /** The status and the last event it covers, from the engine that read it (`project.events`). */
     const statusAt = (projectId: string): Effect.Effect<StatusAt, FinError> =>
       withOpen(projectId, (p) =>
@@ -516,15 +524,11 @@ export function makeProjectRegistry(
         withOpen(projectId, (p) =>
           using(p, p.commitLock.withPermits(1)(
             Effect.uninterruptible(
-              Effect.tap(
-                call<CommittedTx>(p, (e) =>
-                  e.commit(JSON.stringify(tx), generation === undefined ? undefined : JSON.stringify(generation), metaJson(meta)),
+              Effect.map(
+                call<Written<CommittedTx>>(p, (e) =>
+                  e.commit(JSON.stringify(tx), generation === undefined ? undefined : JSON.stringify(generation), writeMetaJson(meta)),
                 ),
-                (committed) =>
-                  Effect.sync(() => {
-                    hubs.publishTx(projectId, committed);
-                    onCommitted?.(projectId, committed);
-                  }),
+                (written) => publishResult(hubs, projectId, written, false, (c) => onCommitted?.(projectId, c)),
               ),
             ),
           )),
@@ -540,16 +544,16 @@ export function makeProjectRegistry(
         withOpen(projectId, (p) =>
           using(p, p.commitLock.withPermits(1)(
             Effect.uninterruptible(
-              Effect.tap(
-                call<HistoryResults[O]>(p, (e) => callEngine(e, op, payload, metaJson(meta))),
-                (result) => Effect.sync(() => publishResult(hubs, projectId, result, payload.dryRun === true)),
+              Effect.map(
+                call<Written<HistoryResults[O]>>(p, (e) => callEngine(e, op, payload, meta)),
+                (written) => publishResult(hubs, projectId, written, payload.dryRun === true, (c) => onCommitted?.(projectId, c)),
               ),
             ),
           )),
         ),
 
       subscribe: (projectId, requested, fromRev, generation) =>
-        opStream({ hubs, resolveBranch, on, released: () => touch(projectId) }, projectId, requested, fromRev, generation),
+        opStream({ hubs, resolveBranch, on, onOpen, released: () => touch(projectId) }, projectId, requested, fromRev, generation),
 
       events: (projectId) => projectEvents({ hubs, capacity: hubCapacity, statusAt, released: () => touch(projectId) }, projectId),
       close: (projectId) =>
@@ -574,6 +578,7 @@ export function makeProjectRegistry(
       openDirs: () => [...byId.values()].map((p) => p.dir).concat([...closedHere.values()]),
       indexedDirOf: (projectId) => (closed ? undefined : index.dirOf(projectId)),
       resolveBranch,
+      on,
       ...branchReads(resolveBranch, on),
 
       hubCount: () => hubs.size,

@@ -1,5 +1,6 @@
 //! Finisher edit domain: model, operations, evaluation, branches.
 
+pub mod analysis;
 pub mod apply;
 pub mod branch;
 pub mod captions;

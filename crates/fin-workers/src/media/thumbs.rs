@@ -121,6 +121,7 @@ fn make(
 ) -> Result<ThumbsRun, Fail> {
     let dir = inputs::job_dir(ctx).map_err(Fail::Job)?;
     inputs::out_dir(ctx, &dir).map_err(Fail::Job)?;
+    bind_gpu(warm);
     let (src, proxy_failed) = open(p, ctx, &dir, warm)?;
     test_crash(&p.fingerprint);
     let key = thumbs_key(&p.fingerprint, &p.mode, src.decoder_class);
@@ -466,3 +467,10 @@ fn test_crash_after(fp: &str, first_run: bool, made: u32) {
 
 #[cfg(not(feature = "test-hooks"))]
 fn test_crash_after(_: &str, _: bool, _: u32) {}
+
+/// Opens the worker's GPU (when it has one) before any decoder, so a platform decoder is bound
+/// to the compositor's adapter (plan 6B-1 Task 6, `Warm::bind_adapter`): a cold job's decoder
+/// is opened before its first picture needs the GPU. No GPU here is the scaling step's error.
+pub(super) fn bind_gpu(warm: &mut Warm) {
+    let _ = look::gpu(warm);
+}

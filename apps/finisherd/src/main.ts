@@ -3,6 +3,7 @@
 // Usage: node apps/finisherd/src/main.ts [serve] [--server-data <dir>] [--plugin-dir <dir>]
 //        node apps/finisherd/src/main.ts <command> …   (the owner's console, `console/main.ts`)
 // Serving logs to stderr only; stdout stays empty. Console commands answer on stdout.
+import "./threadpool.ts"; // First: sizes the libuv pool before anything uses it (NODE-3).
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { runMain } from "@effect/platform-node/NodeRuntime";

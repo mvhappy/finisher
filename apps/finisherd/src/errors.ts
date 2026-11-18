@@ -42,9 +42,19 @@ export function finError(code: string, message: string, details: unknown = {}, f
   return new FinError({ code, message, details, ...(fix === undefined ? {} : { fix }) });
 }
 
-/** True when an engine can no longer be used: a panic (`INTERNAL`) or `ENGINE_CLOSED` after one. */
+/**
+ * True when an engine can no longer be used: a panic (fin-node's `INTERNAL` with
+ * `details.panicked`) or `ENGINE_CLOSED {reason: panicked}` after one. Any other `INTERNAL` (a
+ * bad argument, an answer that does not parse, a non-finite eval) is the call's alone: the
+ * engine and its subscribers stay (NODE-1).
+ */
 export function isEngineDead(e: FinError): boolean {
-  if (e.code === "INTERNAL") return true;
-  const reason = (e.details as { reason?: unknown } | null | undefined)?.reason;
-  return e.code === "ENGINE_CLOSED" && reason === "panicked";
+  const details = e.details as { reason?: unknown; panicked?: unknown } | null | undefined;
+  if (e.code === "INTERNAL") return details?.panicked === true;
+  return e.code === "ENGINE_CLOSED" && details?.reason === "panicked";
+}
+
+/** What a closed engine answers every call (`ENGINE_CLOSED {reason: closed}`). */
+export function closedUnder(e: FinError): boolean {
+  return e.code === "ENGINE_CLOSED" && (e.details as { reason?: unknown } | null | undefined)?.reason === "closed";
 }

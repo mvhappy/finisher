@@ -154,11 +154,12 @@ export function tx(txId: string, baseRev: number, ops: unknown[]): Record<string
   return { txId, author: "test", branch: "main", baseRev, schemaVersion: 2, ops };
 }
 
-export function addAsset(placeholder = "$a"): Record<string, unknown> {
+/** `path`: a principal with roots (an agent) adds only inside its project's folder (readiness audit CTRL-9). */
+export function addAsset(placeholder = "$a", path = "/media/a.mov"): Record<string, unknown> {
   return {
     op: "asset.add",
     id: placeholder,
-    path: "/media/a.mov",
+    path,
     duration: "600",
     video: { width: 1920, height: 1080, rate: "30" },
     audio: null,

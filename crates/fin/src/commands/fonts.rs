@@ -151,7 +151,10 @@ fn catalog_pin(catalog: &Value, entry: &Value, style: &Value) -> Result<FontPin,
     });
     serde_json::from_value(pin).map_err(|e| {
         crate::output::internal(
-            format!("fonts.catalog answered an unexpected style: {e}"),
+            format!(
+                "fonts.catalog answered an unexpected style: {}",
+                crate::error_bounds::error_text(e)
+            ),
             json!({ "entry": entry["id"], "style": style["id"] }),
         )
     })

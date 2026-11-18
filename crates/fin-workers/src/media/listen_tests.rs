@@ -103,6 +103,7 @@ fn cuts(n: i64, len: Rational) -> AudioPlan {
                     add: vec![],
                 }],
                 effects: vec![],
+                pre_roll: None,
             }
         })
         .collect();

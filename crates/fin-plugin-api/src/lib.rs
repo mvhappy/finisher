@@ -13,6 +13,7 @@
 pub mod approval;
 pub mod content_ref;
 pub mod contribution;
+pub mod effect_kinds;
 pub mod licence;
 pub mod manifest;
 pub mod permission;
@@ -26,9 +27,9 @@ pub use approval::{Approval, Reapproval, reapproval_reasons, requires_reapproval
 pub use contribution::{ContributionKind, HOST_API, consumable, host_api};
 pub use licence::{LicenceClass, classify};
 pub use manifest::{
-    CaptionStyleContribution, CommandContribution, Contributes, FontCatalogContribution,
-    HookContribution, IdError, MANIFEST_FILE, Manifest, ModelRef, Platform, PluginId, PluginKind,
-    Publisher, Runtime,
+    AnalyzerContribution, CaptionStyleContribution, CommandContribution, Contributes,
+    FontCatalogContribution, HookContribution, IdError, MANIFEST_FILE, Manifest, ModelFile,
+    ModelRef, Platform, PluginId, PluginKind, Publisher, Runtime,
 };
 pub use permission::{
     FsAccess, FsScope, Origin, Permission, PermissionDiff, SecretMode, Widening, diff,

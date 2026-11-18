@@ -12,17 +12,23 @@
 //! which the native tests drive; the `extern "C"` functions (`abi`, wasm32 only) wrap one
 //! instance of it.
 //!
-//! **Priming.** A stretched item entered mid-way (after a seek or a plan swap) must first run
-//! its WSOLA from the item's first frame. When that catch-up is more than a render from an
-//! item's start reads (a few quanta of WSOLA work), the wants are its catch-up reads (at most
+//! **Seek and priming.** A seek (and a plan or source change, which rebuilds the mixer at the
+//! position) sounds the plan from there as a range from there would (Batch X, D6;
+//! [`sounded_from`]): each item it clips carries the pre-roll [`fin_core::eval::PreRoll::at_seek`]
+//! gives, about 500 ms of source, stretch and effects run before its first sample and dropped,
+//! so preview after a seek is the export of that range (within D6's bound). The mixer primes
+//! that pre-roll before the first quantum it sounds in (`Mixer::prime`, the one path that also
+//! catches up a stretched item a plan enters mid-way): the wants are its reads (at most
 //! [`PRIME_STEP`] frames per render over every item, within the quantum budget) and a render
-//! advances the stretchers without playing: it writes silence, answers [`Rendered::Priming`]
-//! (`1`), sets [`Stats::last_primed`] and the position stays (the scheduler holds video, as for
-//! an underrun). The result is bit-identical to a fresh mixer started at that sample
-//! (`seek_restarts_items_exactly`), and no audible quantum reads more than a few quanta's
-//! worth (`seek_to_first_audio_is_bounded`). A deep seek primes for long: 60 s into a 2× item
-//! is 5.76 M source frames, 11 250 priming quanta (30 s at the quantum rate,
-//! `seek_to_first_audio_recorded`), which Task 14 moves out of the worklet.
+//! runs it without playing: it writes silence, answers [`Rendered::Priming`] (`1`), sets
+//! [`Stats::last_primed`] and the position stays (the scheduler holds video, as for an
+//! underrun). The result is bit-identical to the range's mixer warming in its first render
+//! (`seek_restarts_items_exactly`), and no audible quantum reads more than a few quanta's worth
+//! (`seek_to_first_audio_is_bounded`). A seek however deep primes at most 24,512 frames of
+//! pre-roll per clipped item (`seek_to_first_audio_recorded`, wasm: 60 s into a 2× item is 97
+//! priming quanta, 0.26 s at the quantum rate, where running it from its origin took 11,244;
+//! eight stretched items with four effects each, about 980), not the run from each item's
+//! origin a plan's `from` moved alone would need.
 //!
 //! **Errors.** A render or priming step that fails drops the mixer (its items were partly
 //! advanced): every later render answers the same error and nothing is wanted until a seek, a
@@ -44,7 +50,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use fin_audio::{Mixer, PcmSource, RATE, SourceLayout, Stereo, Want, sample_at};
-use fin_core::eval::AudioPlan;
+use fin_core::eval::{AudioPlan, PreRoll};
 use fin_core::{CoreError, Rational};
 
 use window::{SLOTS, WindowSource, Windows};
@@ -52,7 +58,8 @@ use window::{SLOTS, WindowSource, Windows};
 /// The render quantum: wants answer for this many frames, and a render is at most this long.
 pub const QUANTUM: usize = 128;
 
-/// The catch-up frames one priming render reads, over every item. Measured in wasm (Node 24,
+/// The frames one priming render runs, over every item: source frames pushed through WSOLA or
+/// read, or pre-roll frames run through the effects. Measured in wasm (Node 24,
 /// `seek_to_first_audio_recorded`): 0.33–0.54 µs of WSOLA per source frame, a region (HOP ×
 /// speed source frames) about 0.4 ms. 512 frames is 0.17–0.28 ms on average and at most one
 /// region for speeds ≥ 1, inside the 0.5 ms quantum budget (§14); 1024 can take two regions at
@@ -64,6 +71,31 @@ pub const PRIME_STEP: usize = 512;
 #[unsafe(no_mangle)]
 pub extern "C" fn fin_worklet_version() -> u32 {
     2
+}
+
+/// `plan` sounded from timeline sample `position` (a seek, Batch X: spec §8.2, "Seek"): its
+/// `from` there, and each item that sample clips given the `preRoll` [`PreRoll::at_seek`]
+/// answers and the `from` and `sourceFrom` a range from there gives it, so the mix from a seek
+/// is the export of the range from there (within D6's bound) and each clipped item runs about
+/// 500 ms of pre-roll, not everything from its origin. Gain, pan and effects keep their
+/// segments (the mixer reads them from where it starts).
+pub fn sounded_from(plan: &AudioPlan, position: i64) -> Result<AudioPlan, CoreError> {
+    let t = Rational::new(position, i64::from(RATE))?;
+    let mut p = plan.clone();
+    p.from = t;
+    for it in &mut p.items {
+        if !(it.from < t && t < it.to) {
+            continue;
+        }
+        let Some(pre) = PreRoll::at_seek(it, t)? else {
+            continue;
+        };
+        let local = t.checked_sub(it.from)?;
+        it.source_from = it.source_from.checked_add(local.checked_mul(it.speed)?)?;
+        it.from = t;
+        it.pre_roll = Some(pre);
+    }
+    Ok(p)
 }
 
 fn invalid(message: &str) -> CoreError {
@@ -200,10 +232,7 @@ impl Worklet {
             .map(|a| self.sources.iter().position(|s| &s.asset == a))
             .collect::<Option<_>>()
             .expect("every mapped asset is a registered source");
-        let from = self.plan.from;
-        self.plan.from = Rational::new(self.position, i64::from(RATE))?;
-        let mixer = Mixer::new(&self.plan, map);
-        self.plan.from = from;
+        let mixer = Mixer::new(&sounded_from(&self.plan, self.position)?, map);
         let mut mixer = mixer?;
         mixer.prepare(QUANTUM, PRIME_STEP);
         for (ix, &id) in ids.iter().enumerate() {

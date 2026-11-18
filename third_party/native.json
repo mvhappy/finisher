@@ -93,6 +93,14 @@
       "version": "1.19",
       "license": "ISC AND (Apache-2.0 OR ISC)",
       "note": "its `links` key only ties it to one `aws-lc-sys` version; it compiles no C of its own"
+    },
+    {
+      "name": "ONNX Runtime",
+      "package": "ort-sys",
+      "version": "2.0.0-rc.15",
+      "tag": "v1.31.0",
+      "license": "MIT",
+      "note": "sub-project 8C (plan Decision 12): ort-sys carries `links = \"onnxruntime\"`, but with `ort`'s `load-dynamic` (which turns on ort-sys's `disable-linking`) it compiles and links nothing: no build-time download, no copy, no pkg-config. The library itself is Microsoft's prebuilt ONNX Runtime 1.31.0 (MIT, Microsoft Corporation; tag v1.31.0, commit 402979ac), one shared library per platform pinned by archive and library SHA-256 in third_party/onnxruntime.json, placed by scripts/fetch-onnxruntime.mjs with its LICENSE and ThirdPartyNotices.txt, loaded at run time by absolute path from the plugin context (third_party/runtime.json, check-runtime-libs). Its third-party components are read in THIRD_PARTY_NOTICES.md (no GPL-family code)"
     }
   ],
   "allow": [

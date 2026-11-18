@@ -69,7 +69,7 @@ async function setup(opts: { timeoutS?: number; memory?: MemoryRule; rssSampleMs
   engine = t;
   // Checks submitted: distinct jobs of the kind the engine published a state for.
   const submitted = () => new Set(t.events.filter((e) => e.type === "state" && e.job.kind === MEDIA_SVG_CHECK).map((e) => e.job.id)).size;
-  const deps = { registry: { ensure: () => Effect.void, snapshot: () => Effect.succeed({ rev: 1, project: {} }) }, projects, svgChecks: checks };
+  const deps = { registry: { ensure: () => Effect.void, snapshot: () => Effect.succeed({ rev: 1, project: {}, generation: { incarnation: "i", n: 0 } }) }, projects, svgChecks: checks };
   const probe = (path: string) => Effect.runPromise(assetProbe(deps, LOCAL, "p1", path));
   const fail = (path: string) => Effect.runPromise(Effect.flip(assetProbe(deps, LOCAL, "p1", path))) as Promise<FinError>;
   return { t, checks, serverData, probe, fail, submitted };
@@ -286,7 +286,7 @@ describe("the check in a real worker", () => {
   }, 60_000);
 
   test("without media checks an SVG is SVG_UNCHECKED", async () => {
-    const deps = { registry: { ensure: () => Effect.void, snapshot: () => Effect.succeed({ rev: 1, project: {} }) }, projects };
+    const deps = { registry: { ensure: () => Effect.void, snapshot: () => Effect.succeed({ rev: 1, project: {}, generation: { incarnation: "i", n: 0 } }) }, projects };
     const e = (await Effect.runPromise(Effect.flip(assetProbe(deps, LOCAL, "p1", write(svg("")))))) as FinError;
     expect([e.code, (e.details as { reason: string }).reason]).toEqual(["SVG_UNCHECKED", "workerUnavailable"]);
     expect(exitCodeOf("SVG_UNCHECKED")).toBe(5);
@@ -469,7 +469,7 @@ describe("the verdict store", () => {
   test("without server data there is no store and no staging: every SVG is SVG_UNCHECKED", async () => {
     const checks = makeSvgChecks({});
     expect(checks.stagePath()).toBeUndefined();
-    const deps = { registry: { ensure: () => Effect.void, snapshot: () => Effect.succeed({ rev: 1, project: {} }) }, projects, svgChecks: checks };
+    const deps = { registry: { ensure: () => Effect.void, snapshot: () => Effect.succeed({ rev: 1, project: {}, generation: { incarnation: "i", n: 0 } }) }, projects, svgChecks: checks };
     const e = (await Effect.runPromise(Effect.flip(assetProbe(deps, LOCAL, "p1", write(svg("")))))) as FinError;
     expect([e.code, (e.details as { reason: string }).reason]).toEqual(["SVG_UNCHECKED", "workerUnavailable"]);
   });

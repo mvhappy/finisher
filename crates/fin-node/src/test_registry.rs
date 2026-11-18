@@ -120,6 +120,25 @@ fn full(p: &PackageSpec) -> Result<FullPackage> {
 
 /// A font catalog of copies of the built-in catalog's first entry, one per id, each with a
 /// family and a file of its own (a pack may not reuse the built-in catalog's families, review H1).
+/// The lowest `hostApi` range that admits every feature `contributes` uses
+/// (`fin_plugin_api::contribution::FEATURES`; `hostApiTooLow` otherwise, audit PLUG-4).
+fn host_api_for(contributes: &Value) -> String {
+    use fin_plugin_api::contribution::{FEATURES, Feature};
+    let on_timeout = contributes["hooks"]
+        .as_array()
+        .is_some_and(|h| h.iter().any(|h| h.get("onTimeout").is_some()));
+    let minor = FEATURES
+        .iter()
+        .filter(|(_, f)| match f {
+            Feature::Kind(k) => contributes.get(k.key()).is_some(),
+            Feature::Field(f) => *f == "hooks[].onTimeout" && on_timeout,
+        })
+        .map(|(m, _)| *m)
+        .max()
+        .unwrap_or(0);
+    format!("^1.{minor}")
+}
+
 fn font_catalog(ids: &[String]) -> Result<Vec<u8>> {
     let builtin = fin_fonts::FontCatalog::builtin();
     let first = builtin
@@ -191,6 +210,7 @@ fn pack(p: &FullPackage, scratch: &Path) -> Result<std::path::PathBuf> {
         write("dist/plugin.mjs", b"export {};\n")?;
     } else if let Some(contributes) = &p.contributes {
         manifest["contributes"] = contributes.clone();
+        manifest["hostApi"] = json!(host_api_for(contributes));
     } else {
         let mut contributes = serde_json::Map::new();
         if !p.fonts.is_empty() {

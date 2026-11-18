@@ -35,12 +35,11 @@ export interface DropIndex {
 export const NO_DROPS: DropIndex = { newest: () => undefined, since: () => [] };
 
 /**
- * Reads the target's lineage once (`opsSince(target, 0)` answers every ancestor's records up to
- * each fork, then the target's own) and indexes its drop records per origin.
+ * Reads the drop records of the target's lineage (every ancestor's up to each fork, then the
+ * target's own; a page at a time, NODE-5) and indexes them per origin.
  */
 export function dropIndex(w: ReviewWorkflow, item: ReviewItem): Effect.Effect<DropIndex, FinError> {
-  return Effect.map(w.engine.records(item.projectId, item.target!), (records) => {
-    const drops = records.filter((r) => r.link?.kind === "drop");
+  return Effect.map(w.engine.drops(item.projectId, item.target!), (drops) => {
     const since = (origin: string): ReadonlyArray<CancelledDrop> => {
       const out: CancelledDrop[] = [];
       for (let i = drops.length - 1; i >= 0; i--) {

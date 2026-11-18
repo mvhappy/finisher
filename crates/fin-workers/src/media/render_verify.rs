@@ -24,10 +24,11 @@
 //!    noisier than the template's bitrate holds, never a failure.
 //! 4. **The whole audio track** is decoded (the edit list applied by `AudioReader`), counted
 //!    (the range's samples exactly, else `what: samples`) and metered. Its integrated loudness
-//!    minus pass 2's is `loudnessLu`; more than [`A1_LU`] off is the **warning**
-//!    `EXPORT_QUALITY_LOW {what: loudness, lu}` (owner question 13 (a): A1 is a test tier, and a
-//!    retry would repeat a deterministic miss). Cancel is checked and progress (`done / total`
-//!    samples) sent between decoded packets, at most every 250 ms, and at the end.
+//!    minus pass 2's is `loudnessLu`; more than the encoder's A1 bound ([`a1_lu`]) off is the
+//!    **warning** `EXPORT_QUALITY_LOW {what: loudness, lu}` (owner question 13 (a): A1 is a
+//!    test tier, and a retry would repeat a deterministic miss). Cancel is checked and progress
+//!    (`done / total` samples) sent between decoded packets, at most every 250 ms, and at the
+//!    end.
 
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
@@ -56,6 +57,21 @@ pub const T5_PSNR: f64 = 38.0;
 pub const T5_SSIM: f64 = 0.97;
 /// A1's tolerance (spec §13.2): the decoded track's integrated loudness against pass 2's, LU.
 pub const A1_LU: f64 = 0.1;
+/// A1's tolerance for Microsoft's Media Foundation AAC encoder (owner decision, 2026-11-17).
+/// On Windows 11 it decodes the band-limited programme 0.115 LU quiet at 192 kb/s, 0.105 at
+/// 256 and 0.085 at 320, while tones from 8 to 18 kHz come back flat: the encoder's own
+/// behaviour, not the export's gain stage, so its bound is wider and no other encoder's is.
+pub const A1_LU_MEDIAFOUNDATION_AAC: f64 = 0.15;
+
+/// A1's loudness bound for an export whose `audio` codec the encoder named `encoder` (the
+/// report's `audio.encoder`) wrote: [`A1_LU_MEDIAFOUNDATION_AAC`] for Media Foundation's AAC,
+/// [`A1_LU`] for every other encoder (vo-aacenc, libopus, AudioToolbox, …).
+pub fn a1_lu(audio: AudioCodec, encoder: &str) -> f64 {
+    match (audio, encoder) {
+        (AudioCodec::Aac, "mediafoundation") => A1_LU_MEDIAFOUNDATION_AAC,
+        _ => A1_LU,
+    }
+}
 
 const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 
@@ -64,6 +80,8 @@ const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 pub struct Expected<'a> {
     pub video: VideoCodec,
     pub audio: AudioCodec,
+    /// The audio encoder's name (the report's `audio.encoder`), which sets A1's bound.
+    pub encoder: &'a str,
     /// `N`.
     pub frames: u64,
     /// The template's frame.
@@ -172,12 +190,13 @@ pub fn verify(
         (Some(d), Some(p)) => Some(d - p),
         _ => None,
     };
-    if let Some(lu) = loudness_lu.filter(|lu| lu.abs() > A1_LU) {
+    let bound = a1_lu(e.audio, e.encoder);
+    if let Some(lu) = loudness_lu.filter(|lu| lu.abs() > bound) {
         warnings.push(
             CoreError::new(
                 "EXPORT_QUALITY_LOW",
                 format!(
-                    "the exported audio measures {lu:+.2} LU from the mix (more than {A1_LU} LU)"
+                    "the exported audio measures {lu:+.2} LU from the mix (more than {bound} LU)"
                 ),
             )
             .with_details(json!({ "what": "loudness", "lu": lu })),

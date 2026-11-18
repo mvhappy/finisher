@@ -48,6 +48,16 @@
 //! from frame to frame, so output frame `k` depends on every frame before it: rendering from the
 //! middle of an item means running the stretcher from the item's first output frame. `finish` is
 //! for a source that has simply ended: it pads with zeros and emits up to `output_len(pushed)`.
+//!
+//! **Starting mid-item (audit RENDER-3, D6).** [`Wsola::from_region`] starts the stretcher at
+//! region `j` with `δ_j = 0`, on the same grain grid (anchored at the item's first output
+//! frame) and the same source anchor, reading source frames from `c_j − HOP − SEARCH` on; the
+//! mixer uses it for a pre-roll of about 500 ms before a range that clips the item. Its regions
+//! are then the full run's once their offsets meet (an offset depends on the previous one and
+//! the source alone, so the two runs agree from the first region where both pick the same
+//! frame): on programme material within a few grains. A steady tone may keep the offsets'
+//! phase the restart gave it (each run is a phase-continuous stretch of the tone), so there the
+//! samples can differ while level and spectrum do not.
 
 use fin_core::Rational;
 
@@ -207,6 +217,31 @@ impl Wsola {
         std::mem::swap(&mut h.l, &mut bufs[0]);
         std::mem::swap(&mut h.r, &mut bufs[1]);
         std::mem::swap(&mut h.a, &mut bufs[2]);
+    }
+
+    /// A stretcher that starts at region `j`, output frame `j·HOP` of the item, with
+    /// `δ_j = 0` (as frame 0 starts): the pre-roll start of a range that clips the item (audit
+    /// RENDER-3; module docs, "Starting mid-item"). It reads no source frame before
+    /// [`Wsola::pushed`], so the caller pushes from there; `from_region(speed, 0)` is
+    /// [`Wsola::new`].
+    ///
+    /// # Panics
+    /// As [`Wsola::new`], and when a position does not fit an `i64`.
+    pub fn from_region(speed: Rational, j: u64) -> Wsola {
+        let mut w = Wsola::new(speed);
+        let j = i64::try_from(j).expect("a stretch region fits an i64");
+        let out = j
+            .checked_mul(HOP_I)
+            .expect("a stretch position fits an i64");
+        if w.bypass() {
+            (w.pushed, w.emitted) = (out, out);
+            return w;
+        }
+        // Region `j` and every later one read from `c_j − HOP − SEARCH` on (`emit_region`).
+        let first = (w.centre(j) - HOP_I - SEARCH_I).max(0);
+        (w.region, w.pos, w.emitted) = (j, w.centre(j) - HOP_I, out);
+        (w.pushed, w.held.base) = (first, first);
+        w
     }
 
     pub fn speed(&self) -> Rational {

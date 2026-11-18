@@ -84,12 +84,13 @@ async function pauseRunning(e: Engine, id: string): Promise<void> {
   await e.settled(id);
 }
 
-/** A paused run ended: the job is `paused`; the stopped run is not counted as an attempt. */
-export function pausedAfterRun(e: Engine, id: string): void {
+/** A paused run ended: the job is `paused`; the stopped run is not counted (`refund`: it spent an attempt). */
+export function pausedAfterRun(e: Engine, id: string, refund: boolean): void {
   const row = e.d.store.row(id);
   if (row === undefined) return;
   e.dropProgress(id);
-  e.publish({ type: "state", job: e.transition(id, "paused", { pausedFrom: "running", attempts: Math.max(0, row.attempts - 1), error: null }) });
+  const attempts = refund ? Math.max(0, row.attempts - 1) : row.attempts;
+  e.publish({ type: "state", job: e.transition(id, "paused", { pausedFrom: "running", attempts, error: null }) });
 }
 
 /** Resume: a paused job is `queued` again with its original `createdAt`; `{all}` also restarts dispatch. */

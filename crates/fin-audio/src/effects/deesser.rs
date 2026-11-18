@@ -45,8 +45,14 @@ pub struct DeEsser {
 }
 
 impl DeEsser {
-    /// The de-esser of `plan` over the item's samples `[start, end)`.
-    pub fn new(plan: &AudioEffectPlan, start: i64, end: i64) -> Result<DeEsser, CoreError> {
+    /// The de-esser of `plan` over the item's samples `[start, end)`, its detector starting at
+    /// frame `phase` of the item ([`Detector::at`]).
+    pub fn new(
+        plan: &AudioEffectPlan,
+        start: i64,
+        end: i64,
+        phase: u64,
+    ) -> Result<DeEsser, CoreError> {
         let p = ParamsAt::new(plan, start, end)?;
         Ok(DeEsser {
             curves: [
@@ -64,7 +70,7 @@ impl DeEsser {
             attack: coeff(ATTACK_MS),
             release: coeff(RELEASE_MS),
             split: [Biquad::default(); 2],
-            det: Detector::new(Measure::Rms),
+            det: Detector::at(Measure::Rms, phase),
             gain: Smoother { g: 0.0 },
         })
     }

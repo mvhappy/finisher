@@ -147,7 +147,11 @@ fn video_decodes(view: &CapsView, os: Os, codec: VideoCodec) -> bool {
 /// worker is the same build).
 fn audio_decodes(view: &CapsView, codec: AudioCodec) -> bool {
     let row = match view {
-        CapsView::V2(c) => c.audio.iter().find(|r| r.codec == codec),
+        // The codec's base row (AAC: AAC-LC), not a profile's (HE-AAC).
+        CapsView::V2(c) => c
+            .audio
+            .iter()
+            .find(|r| r.codec == codec && r.profile.is_none()),
         CapsView::Static => None,
     };
     match row {
