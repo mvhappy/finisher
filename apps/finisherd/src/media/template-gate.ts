@@ -1,10 +1,12 @@
 // The template commit gate (6D Decision 27, owner 2026-11-14, Owner question 9 (b)): the server's
 // commit path (`ProjectRegistry.commit`: `tx.commit`, and every RPC that commits ops through it)
-// refuses to commit an `asset.add` of kind `lottieTemplate` whose fingerprint has no passing
-// `media.templateCheck` verdict. A kept verdict answers at once (`asset.probe` checked the file
-// before `fin asset add` commits it); on a miss the gate probes the op's file into a staging copy
-// (the probe's own bytes: the fingerprint it reads is the one checked), runs the check and waits.
-// It runs before the commit lock is taken, so a check never holds up other commits.
+// refuses to commit an `asset.add` of kind `lottieTemplate` whose file has no passing
+// `media.templateCheck` verdict. The gate always probes the op's file into a staging copy and
+// asks the verdict of those bytes (their BLAKE3, `template-check.ts`; 6D Decision 29, owner
+// 2026-11-17): a kept one answers at once (`asset.probe` checked the file before `fin asset add`
+// commits it), else the check runs and the gate waits. There is no lookup by fingerprint: two
+// files that share one (it samples a file of 192 KiB or more) are each checked. It runs before
+// the commit lock is taken, so a check never holds up other commits.
 // - The probe is `asset.probe`'s, for the committing principal (`probeFor`): a catalogued library
 //   file through the library opener with its row (5D Decisions 20 and 47), a principal with roots
 //   beneath its root without following any symlink, anything else `PATH_NOT_ALLOWED` before the
@@ -62,7 +64,7 @@ export function templateAdds(tx: unknown): TemplateAdd[] {
 }
 
 export interface TemplateGateDeps {
-  readonly checks: Pick<TemplateChecks, "known" | "stagePath" | "discard" | "check">;
+  readonly checks: Pick<TemplateChecks, "stagePath" | "discard" | "check">;
   /** `probeFor` (tests watch it). */
   readonly probeFor?: typeof chainProbe;
 }
@@ -83,12 +85,6 @@ export function templateGate(deps: TemplateGateDeps): CommitGate {
       if (add.path === "" || add.fingerprint === "") {
         const field = add.path === "" ? "path" : "fingerprint";
         return yield* Effect.fail(finError("INVALID_OP", `an asset.add of a template names no ${field}`, { asset: add.id, field }, "add the template with fin asset add, which names its file and fingerprint"));
-      }
-      const kept = yield* Effect.promise(() => deps.checks.known(add.fingerprint));
-      if (kept?.ok === true) return;
-      if (kept !== undefined && !kept.ok) {
-        const e = kept.error;
-        return yield* Effect.fail(finError(e.code, e.message, { ...((e.details as object | undefined) ?? {}), asset: add.id, fingerprint: add.fingerprint }, e.fix));
       }
       const stage = deps.checks.stagePath();
       if (stage === undefined) return yield* Effect.fail(templateUnchecked(add.fingerprint, "workerUnavailable", undefined, add.id));

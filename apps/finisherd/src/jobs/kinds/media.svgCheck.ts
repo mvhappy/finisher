@@ -32,7 +32,10 @@
 //   owed: a counting allocator in check mode would make it exact. The verdict key
 //   names the host's memory policy, so no verdict crosses hosts or policies. One attempt: a crash
 //   is the verdict, not a reason to retry.
-// - Identity (`dedupe`): the fingerprint, so concurrent probes of one file share one check.
+// - Identity (`dedupe`): the staged bytes' BLAKE3 (`params.blake3`, 6D Decision 29, owner 2026-11-17:
+//   never the probe's sampled fingerprint), so concurrent probes of the same bytes share one check
+//   and two files that only share a fingerprint do not. The worker refuses an input whose BLAKE3 is
+//   not `params.blake3` (`JOB_INPUT_INVALID`). v2: v1's params had no `blake3`.
 import { open } from "node:fs/promises";
 import type { SvgCheckParams, SvgCheckResult } from "@finisher/core-types";
 import { Effect } from "effect";
@@ -41,8 +44,8 @@ import type { KindSpec, MemoryRule } from "../kinds.ts";
 import { mediaJournal } from "./media.journal.ts";
 
 export const MEDIA_SVG_CHECK = "media.svgCheck";
-/** The kind's version: part of a verdict's key (`media/svg-check.ts`). */
-export const MEDIA_SVG_CHECK_VERSION = 1;
+/** The kind's version: part of a verdict's key (`media/svg-check.ts`). 2: params carry `blake3` (6D Decision 29). */
+export const MEDIA_SVG_CHECK_VERSION = 2;
 /** The check's time limit (s). */
 export const SVG_CHECK_TIMEOUT_S = 10;
 /**
@@ -54,14 +57,14 @@ export const SVG_CHECK_MEMORY: MemoryRule = { fixedMiB: 512, sampledMiB: 1024 };
 const MAX_BYTES = 256 * 1024 * 1024;
 
 export interface SvgCheckKindDeps {
-  /** The staged bytes of a check of `fingerprint` (`SvgChecks.staged`). */
-  readonly staged: (fingerprint: string) => string | undefined;
+  /** The staged bytes of a check of the bytes whose BLAKE3 is `blake3` (`SvgChecks.staged`). */
+  readonly staged: (blake3: string) => string | undefined;
   /** Tests shorten the limits. */
   readonly timeoutS?: number;
   readonly memory?: MemoryRule;
 }
 
-/** `media.svgCheck` v1. */
+/** `media.svgCheck` v2. */
 export function mediaSvgCheckKind(deps: SvgCheckKindDeps): KindSpec<SvgCheckParams, SvgCheckResult> {
   return {
     kind: MEDIA_SVG_CHECK,
@@ -76,12 +79,12 @@ export function mediaSvgCheckKind(deps: SvgCheckKindDeps): KindSpec<SvgCheckPara
     maxAttempts: 1,
     files: [{ name: "in/svg.svg", mode: "read" }],
     memory: deps.memory ?? SVG_CHECK_MEMORY,
-    dedupe: (p) => JSON.stringify([MEDIA_SVG_CHECK, p.fingerprint]),
+    dedupe: (p) => JSON.stringify([MEDIA_SVG_CHECK, p.blake3]),
     journal: mediaJournal,
     prepare: (ctx) =>
       Effect.tryPromise({
         try: async () => {
-          const from = deps.staged(ctx.job.params.fingerprint);
+          const from = deps.staged(ctx.job.params.blake3);
           if (from === undefined) {
             throw finError("JOB_INPUT_INVALID", "the SVG to check is no longer staged", { file: "in/svg.svg" }, "probe the SVG again");
           }

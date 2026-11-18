@@ -11406,14 +11406,18 @@ export interface StripTile {
   frame: number;
 }
 /**
- * `media.svgCheck` v1: check the SVG in `in/svg.svg`, whose probe fingerprint is
- * `fingerprint` (the identity the host caches the verdict under; the worker answers the
- * bytes' BLAKE3 beside it).
+ * `media.svgCheck` v2: check the SVG in `in/svg.svg`, whose BLAKE3 is `blake3` (the identity
+ * the host keeps the verdict and dedupes the job under, 6D Decision 29; v1 had none; the worker
+ * refuses other bytes and answers it again) and whose probe fingerprint is `fingerprint`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "SvgCheckParams".
  */
 export interface SvgCheckParams {
+  /**
+   * The BLAKE3 (hex) of the whole input, as the host staged it.
+   */
+  blake3: string;
   fingerprint: string;
 }
 /**
@@ -11504,15 +11508,20 @@ export interface TargetCustom {
   yanked?: boolean;
 }
 /**
- * `media.templateCheck` v1: check the dotLottie in `in/template.lottie`, whose probe
- * fingerprint is `fingerprint` (the identity the host keeps the verdict under). `asset`: the
- * asset id the commit gate checks it for (absent for `asset.probe`: no id yet), for its errors.
+ * `media.templateCheck` v2: check the dotLottie in `in/template.lottie`, whose BLAKE3 is
+ * `blake3` (the identity the host keeps the verdict and dedupes the job under; v1 had none) and
+ * whose probe fingerprint is `fingerprint` (for errors). `asset`: the asset id the commit gate
+ * checks it for (absent for `asset.probe`: no id yet), for its errors.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "TemplateCheckParams".
  */
 export interface TemplateCheckParams {
   asset?: string;
+  /**
+   * The BLAKE3 (hex) of the whole input, as the host staged it: the worker refuses other bytes.
+   */
+  blake3: string;
   fingerprint: string;
 }
 /**

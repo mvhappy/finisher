@@ -12,7 +12,10 @@
 //   kernel enforces it, else the sampler's 1 GiB backstop) with, on Linux, the worker's own 1 GiB
 //   address space (`RLIMIT_AS`); the frame's own plan is Task 23's `lottie::budget`. One attempt:
 //   a crash is the verdict, not a reason to retry.
-// - Identity (`dedupe`): the fingerprint, so concurrent probes and commits of one file share one check.
+// - Identity (`dedupe`): the staged bytes' BLAKE3 (`params.blake3`, 6D Decision 29, owner 2026-11-17:
+//   never the probe's sampled fingerprint), so concurrent probes and commits of the same bytes share
+//   one check and two files that only share a fingerprint do not. The worker refuses an input whose
+//   BLAKE3 is not `params.blake3` (`JOB_INPUT_INVALID`). v2: v1's params had no `blake3`.
 import { open } from "node:fs/promises";
 import type { TemplateCheckParams, TemplateCheckResult } from "@finisher/core-types";
 import { testHooks } from "@finisher/fin-node";
@@ -23,8 +26,8 @@ import { mediaJournal } from "./media.journal.ts";
 import { SVG_CHECK_MEMORY } from "./media.svgCheck.ts";
 
 export const MEDIA_TEMPLATE_CHECK = "media.templateCheck";
-/** The kind's version: part of a verdict's key (`media/template-check.ts`). */
-export const MEDIA_TEMPLATE_CHECK_VERSION = 1;
+/** The kind's version: part of a verdict's key (`media/template-check.ts`). 2: params carry `blake3` (6D Decision 29). */
+export const MEDIA_TEMPLATE_CHECK_VERSION = 2;
 /** The check's time limit (s, spec §11.1). */
 export const TEMPLATE_CHECK_TIMEOUT_S = 15;
 /** The check's memory limit: the SVG check's (Task 24: "bound the check's memory like the SVG check"). */
@@ -40,14 +43,14 @@ export function templateCheckTimeoutS(env: Readonly<Record<string, string | unde
 }
 
 export interface TemplateCheckKindDeps {
-  /** The staged bytes of a check of `fingerprint` (`TemplateChecks.staged`). */
-  readonly staged: (fingerprint: string) => string | undefined;
+  /** The staged bytes of a check of the bytes whose BLAKE3 is `blake3` (`TemplateChecks.staged`). */
+  readonly staged: (blake3: string) => string | undefined;
   /** Tests shorten the limits. */
   readonly timeoutS?: number;
   readonly memory?: MemoryRule;
 }
 
-/** `media.templateCheck` v1. */
+/** `media.templateCheck` v2. */
 export function mediaTemplateCheckKind(deps: TemplateCheckKindDeps): KindSpec<TemplateCheckParams, TemplateCheckResult> {
   return {
     kind: MEDIA_TEMPLATE_CHECK,
@@ -62,12 +65,12 @@ export function mediaTemplateCheckKind(deps: TemplateCheckKindDeps): KindSpec<Te
     maxAttempts: 1,
     files: [{ name: INPUT, mode: "read" }],
     memory: deps.memory ?? TEMPLATE_CHECK_MEMORY,
-    dedupe: (p) => JSON.stringify([MEDIA_TEMPLATE_CHECK, p.fingerprint]),
+    dedupe: (p) => JSON.stringify([MEDIA_TEMPLATE_CHECK, p.blake3]),
     journal: mediaJournal,
     prepare: (ctx) =>
       Effect.tryPromise({
         try: async () => {
-          const from = deps.staged(ctx.job.params.fingerprint);
+          const from = deps.staged(ctx.job.params.blake3);
           if (from === undefined) {
             throw finError("JOB_INPUT_INVALID", "the template to check is no longer staged", { file: INPUT }, "probe the template again");
           }

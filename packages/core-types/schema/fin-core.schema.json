@@ -21177,14 +21177,19 @@
     },
     "SvgCheckParams": {
       "additionalProperties": false,
-      "description": "`media.svgCheck` v1: check the SVG in `in/svg.svg`, whose probe fingerprint is\n`fingerprint` (the identity the host caches the verdict under; the worker answers the\nbytes' BLAKE3 beside it).",
+      "description": "`media.svgCheck` v2: check the SVG in `in/svg.svg`, whose BLAKE3 is `blake3` (the identity\nthe host keeps the verdict and dedupes the job under, 6D Decision 29; v1 had none; the worker\nrefuses other bytes and answers it again) and whose probe fingerprint is `fingerprint`.",
       "properties": {
+        "blake3": {
+          "description": "The BLAKE3 (hex) of the whole input, as the host staged it.",
+          "type": "string"
+        },
         "fingerprint": {
           "type": "string"
         }
       },
       "required": [
-        "fingerprint"
+        "fingerprint",
+        "blake3"
       ],
       "type": "object"
     },
@@ -21356,9 +21361,13 @@
     },
     "TemplateCheckParams": {
       "additionalProperties": false,
-      "description": "`media.templateCheck` v1: check the dotLottie in `in/template.lottie`, whose probe\nfingerprint is `fingerprint` (the identity the host keeps the verdict under). `asset`: the\nasset id the commit gate checks it for (absent for `asset.probe`: no id yet), for its errors.",
+      "description": "`media.templateCheck` v2: check the dotLottie in `in/template.lottie`, whose BLAKE3 is\n`blake3` (the identity the host keeps the verdict and dedupes the job under; v1 had none) and\nwhose probe fingerprint is `fingerprint` (for errors). `asset`: the asset id the commit gate\nchecks it for (absent for `asset.probe`: no id yet), for its errors.",
       "properties": {
         "asset": {
+          "type": "string"
+        },
+        "blake3": {
+          "description": "The BLAKE3 (hex) of the whole input, as the host staged it: the worker refuses other bytes.",
           "type": "string"
         },
         "fingerprint": {
@@ -21366,7 +21375,8 @@
         }
       },
       "required": [
-        "fingerprint"
+        "fingerprint",
+        "blake3"
       ],
       "type": "object"
     },

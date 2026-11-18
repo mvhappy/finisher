@@ -1,8 +1,8 @@
 // `media.templateCheck` and the template commit gate (6D Decisions 17 and 27): the kind's shape
-// (cold, cpu, one attempt, 15 s, the SVG check's memory rule, identity by fingerprint); the whole
+// (cold, cpu, one attempt, 15 s, the SVG check's memory rule, identity by content); the whole
 // path through a real test-hooks `fin-workers media`: `asset.probe` stages the bytes the probe
-// read, submits the check and waits, and the verdict is kept by fingerprint (a second probe submits
-// nothing). A crash and a hang, made by the test-hooks marker, end only that worker and become
+// read, submits the check and waits, and the verdict is kept by the staged bytes' BLAKE3 (a second
+// probe submits nothing; a template that only shares another's fingerprint is checked on its own). A crash and a hang, made by the test-hooks marker, end only that worker and become
 // `TEMPLATE_INVALID {reason: crashed|hung}`. The commit path (`ProjectRegistry.commit` with the
 // gate) waits for one check before it commits a client's `asset.add` of kind `lottieTemplate`,
 // refuses a failed one with nothing committed, and answers `TEMPLATE_UNCHECKED` (exit 5) when no
@@ -24,6 +24,7 @@ import { type CommitGate, type CommitReach, templateAdds, templateGate } from ".
 import type { CataloguedFile } from "../src/library/reach.ts";
 import { makeProjectRegistry, type ProjectRegistryShape, type RegistryOptions } from "../src/projects.ts";
 import { lottieTemplate, writeDotLottie } from "./support/dotlottie.ts";
+import { templateTwins } from "./support/fingerprint-twins.ts";
 import { libraryExpect } from "./support/library-expect.ts";
 import { closeTestEngines, type TestEngine, testEngine } from "./support/jobs.ts";
 
@@ -49,6 +50,13 @@ const write = (animation: unknown = lottieTemplate()) => {
   return path;
 };
 const reasonOf = (e: FinError) => [e.code, (e.details as { reason?: string }).reason];
+/** Two templates with one fingerprint: the first passes, the second crashes the check (`templateTwins`). */
+const twins = (): [string, string] => {
+  const paths: [string, string] = [join(work, `t${n++}.lottie`), join(work, `t${n++}.lottie`)];
+  templateTwins(paths);
+  return paths;
+};
+const fingerprintOf = async (path: string) => (JSON.parse(await fileProbe(path)) as { fingerprint: string }).fingerprint;
 
 /** A test engine whose media family runs `media.templateCheck`, and the server's checks over it. */
 async function setup(opts: { timeoutS?: number; serverData?: string; engine?: boolean } = {}) {
@@ -94,11 +102,11 @@ const assetsOf = async (r: ProjectRegistryShape, projectId: string) =>
   Object.keys(((await Effect.runPromise(r.snapshot(projectId, "main"))).project as { assets?: Record<string, unknown> }).assets ?? {});
 
 describe("the kind", () => {
-  test("cold, cpu, one attempt, 15 s, the SVG check's memory rule, one check per fingerprint", () => {
+  test("cold, cpu, one attempt, 15 s, the SVG check's memory rule, one check per content (v2)", () => {
     const k = mediaTemplateCheckKind({ staged: () => undefined });
     expect(k).toMatchObject({
       kind: MEDIA_TEMPLATE_CHECK,
-      version: 1,
+      version: 2,
       family: "media",
       resources: ["cpu"],
       warm: false,
@@ -111,9 +119,14 @@ describe("the kind", () => {
     // A test env shortens it in test-hooks builds only.
     expect(templateCheckTimeoutS({ FIN_TEST_TEMPLATE_CHECK_TIMEOUT_S: "2" }, true)).toBe(2);
     expect(templateCheckTimeoutS({ FIN_TEST_TEMPLATE_CHECK_TIMEOUT_S: "2" }, false)).toBe(15);
-    expect(k.dedupe?.({ fingerprint: "fp1:a" })).toBe(JSON.stringify([MEDIA_TEMPLATE_CHECK, "fp1:a"]));
-    expect(validateJobParams(MEDIA_TEMPLATE_CHECK, 1, { asset: "a1", fingerprint: "fp1:a" })).toMatchObject({ ok: true });
-    expect(validateJobParams(MEDIA_TEMPLATE_CHECK, 1, { fingerprint: "fp1:a", path: "/etc/passwd" })).toMatchObject({ ok: false });
+    // By the staged bytes' BLAKE3, never the fingerprint (6D Decision 29, owner 2026-11-17).
+    const blake3 = "b".repeat(64);
+    expect(k.dedupe?.({ fingerprint: "fp1:a", blake3 })).toBe(JSON.stringify([MEDIA_TEMPLATE_CHECK, blake3]));
+    expect(validateJobParams(MEDIA_TEMPLATE_CHECK, 2, { asset: "a1", fingerprint: "fp1:a", blake3 })).toMatchObject({ ok: true });
+    expect(validateJobParams(MEDIA_TEMPLATE_CHECK, 2, { asset: "a1", fingerprint: "fp1:a" })).toMatchObject({ ok: false });
+    expect(validateJobParams(MEDIA_TEMPLATE_CHECK, 2, { fingerprint: "fp1:a", blake3, path: "/etc/passwd" })).toMatchObject({ ok: false });
+    // v1 is gone (no shim).
+    expect(validateJobParams(MEDIA_TEMPLATE_CHECK, 1, { fingerprint: "fp1:a" })).toMatchObject({ ok: false });
   });
 
   test("TEMPLATE_INVALID is exit 3 (validation), TEMPLATE_UNCHECKED exit 5 (unavailable)", () => {
@@ -186,6 +199,31 @@ describe("asset.probe through a real worker", () => {
     expect(s.submitted()).toBe(2);
   }, 60_000);
 
+  // Owner decision 2026-11-17: the verdict is the whole file's (its BLAKE3), not the fingerprint's.
+  test("verdict_keyed_by_content: a template sharing another's fingerprint is checked on its own", async () => {
+    const s = await setup();
+    const [a, b] = twins();
+    expect(await fingerprintOf(a)).toBe(await fingerprintOf(b));
+    expect((await s.probe(a)).kind).toBe("lottieTemplate");
+    expect(s.submitted()).toBe(1);
+    const e = await s.fail(b);
+    expect(reasonOf(e), JSON.stringify(e)).toEqual(["TEMPLATE_INVALID", "crashed"]);
+    expect(s.submitted()).toBe(2);
+    // Each verdict is kept for its own bytes.
+    await s.probe(a);
+    expect((await s.fail(b)).code).toBe("TEMPLATE_INVALID");
+    expect(s.submitted()).toBe(2);
+  }, 60_000);
+
+  test("verdict_keyed_by_content: twins probed at once are two checks, each of its own bytes", async () => {
+    const s = await setup();
+    const [a, b] = twins();
+    const [pa, eb] = await Promise.all([s.probe(a), s.fail(b)]);
+    expect(pa.kind).toBe("lottieTemplate");
+    expect(reasonOf(eb), JSON.stringify(eb)).toEqual(["TEMPLATE_INVALID", "crashed"]);
+    expect(s.submitted()).toBe(2);
+  }, 60_000);
+
   test("without template checks a template is TEMPLATE_UNCHECKED", async () => {
     const deps = { registry: { ensure: () => Effect.void, snapshot: () => Effect.succeed({ rev: 1, project: {} }) }, projects };
     const e = (await Effect.runPromise(Effect.flip(assetProbe(deps, LOCAL, "p1", write())))) as FinError;
@@ -228,6 +266,22 @@ describe("the commit gate", () => {
     await Effect.runPromise(r.commit(projectId, await addTemplate(r, projectId, path, "tx-2"), undefined, undefined, AS_LOCAL));
     expect(s.submitted()).toBe(1);
     expect(await assetsOf(r, projectId)).toHaveLength(2);
+  }, 60_000);
+
+  test("gate_keyed_by_content: a template sharing a checked one's fingerprint is checked before it commits", async () => {
+    const s = await setup();
+    const r = await gated(s.checks);
+    const { projectId } = await Effect.runPromise(r.create(join(work, `p${n++}`), "Demo", "30"));
+    const [a, b] = twins();
+    await Effect.runPromise(r.commit(projectId, await addTemplate(r, projectId, a, "tx-1"), undefined, undefined, AS_LOCAL));
+    expect(s.submitted()).toBe(1);
+    const tx = await addTemplate(r, projectId, b, "tx-2");
+    expect(tx.ops[0]?.fingerprint).toBe((await addTemplate(r, projectId, a, "tx-x")).ops[0]?.fingerprint);
+    const e = await Effect.runPromise(Effect.flip(r.commit(projectId, tx, undefined, undefined, AS_LOCAL)));
+    expect(reasonOf(e), JSON.stringify(e)).toEqual(["TEMPLATE_INVALID", "crashed"]);
+    expect(e.details).toMatchObject({ asset: "$t", fingerprint: tx.ops[0]?.fingerprint });
+    expect(s.submitted()).toBe(2);
+    expect(await assetsOf(r, projectId)).toHaveLength(1);
   }, 60_000);
 
   test("commit_of_failed_template_refused: TEMPLATE_INVALID, nothing committed", async () => {
@@ -364,7 +418,7 @@ describe("the commit gate", () => {
 
   test("synced_record_not_gated: a template another server committed is imported without a check", async () => {
     // The writer passes every template (its own gate is not under test here).
-    const pass: TemplateChecks = { ...makeTemplateChecks({}), known: async () => ({ ok: true, result: { frames: 4, millis: 1 } }) };
+    const pass: TemplateChecks = { ...makeTemplateChecks({}), stagePath: () => join(work, `stage-${n++}.lottie`), check: () => Effect.succeed({ frames: 4, millis: 1 }) };
     const writer = await gated(pass);
     const calls: string[] = [];
     const follower = await gated(makeTemplateChecks({}), { calls });

@@ -56,11 +56,18 @@ fn start(p: &mut Proc, animation: &Value) -> Job {
     p.hello();
     let start = job.start(
         "media.templateCheck",
-        json!({ "asset": "a1", "fingerprint": "fp1:x" }),
+        json!({ "asset": "a1", "fingerprint": "fp1:x", "blake3": blake3_of(&job, TEMPLATE_CHECK_INPUT) }),
         &[TEMPLATE_CHECK_INPUT],
     );
     p.send(&HostMsg::Start(start));
     job
+}
+
+/// The BLAKE3 (hex) of the job's input `file`: the params' key (6D Decision 29).
+fn blake3_of(job: &Job, file: &str) -> String {
+    blake3::hash(&std::fs::read(job.path(file)).unwrap())
+        .to_hex()
+        .to_string()
 }
 
 fn cold() -> Proc {
@@ -182,13 +189,36 @@ fn a_file_that_is_no_dotlottie_is_template_invalid() {
     p.hello();
     let start = job.start(
         "media.templateCheck",
-        json!({ "fingerprint": "fp1:x" }),
+        json!({ "fingerprint": "fp1:x", "blake3": blake3_of(&job, TEMPLATE_CHECK_INPUT) }),
         &[TEMPLATE_CHECK_INPUT],
     );
     p.send(&HostMsg::Start(start));
     let run = p.drive(no_calls);
     assert_eq!(run.error().code, "TEMPLATE_INVALID", "{:?}", run.error());
     assert_eq!(run.error().details["reason"], "loadFailed");
+}
+
+/// The params name the bytes' BLAKE3 (6D Decision 29): other bytes are refused, never loaded.
+#[test]
+fn other_bytes_than_the_params_blake3_are_refused() {
+    let mut p = cold();
+    let job = Job::new();
+    fin_probe::fixtures::write_dotlottie(
+        &job.path(TEMPLATE_CHECK_INPUT),
+        &template("ok", false),
+        true,
+    );
+    p.hello();
+    let other = blake3::hash(b"other").to_hex().to_string();
+    let start = job.start(
+        "media.templateCheck",
+        json!({ "fingerprint": "fp1:x", "blake3": other }),
+        &[TEMPLATE_CHECK_INPUT],
+    );
+    p.send(&HostMsg::Start(start));
+    let run = p.drive(no_calls);
+    assert_eq!(run.error().code, "JOB_INPUT_INVALID", "{:?}", run.error());
+    assert_eq!(run.error().details["expected"], other);
 }
 
 #[cfg(all(unix, feature = "test-hooks"))]

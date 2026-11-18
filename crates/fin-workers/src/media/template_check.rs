@@ -124,11 +124,12 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: bool) -> Result<Value, Jo
             "media.templateCheck runs only in a cold, single-use worker",
         ));
     }
-    let _p: TemplateCheckParams = serde_json::from_value(job.params.clone())
+    let p: TemplateCheckParams = serde_json::from_value(job.params.clone())
         .map_err(|e| JobError::new("JOB_PARAMS_INVALID", format!("params: {e}")))?;
     limit_address_space(svg_check::ADDRESS_SPACE)?;
     let dir = inputs::job_dir(ctx)?;
     let bytes = inputs::read_bytes(ctx, &dir, TEMPLATE_CHECK_INPUT, READ_LIMIT)?;
+    svg_check::same_bytes(&bytes, &p.blake3, TEMPLATE_CHECK_INPUT)?;
     let size = bytes.len() as u64;
     let json = fin_probe::lottie::read_animation(
         &mut Cursor::new(bytes),
