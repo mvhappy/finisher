@@ -9,6 +9,7 @@ import type { CommittedTx } from "@finisher/core-types";
 import type { FinError, Generation } from "@finisher/contracts";
 import { Effect, PubSub, Stream } from "effect";
 import type { Engine } from "@finisher/fin-node";
+import { retryBusy } from "./busy-retry.ts";
 import { finError } from "./errors.ts";
 import { type Ending, follower, type Hubs, type Stamped } from "./hubs.ts";
 
@@ -123,8 +124,9 @@ export function opStream(
       // The head is read before the backlog; a rewind landing in between is caught by the
       // generation check below. This first read may reopen the project; every later one is on
       // the engine open now (`onOpen`, NODE-9), and every one re-resolves it.
-      const head = yield* on<number>(projectId, async (e) => String(await e.head(branch)));
-      const page = (after: number): Effect.Effect<Read, FinError> => onOpen<Read>(projectId, (e) => e.opsSinceAt(branch, after, PAGE_RECORDS));
+      // Every read retries a brief ENGINE_BUSY (a long call has the store; NODE-3 review).
+      const head = yield* retryBusy(on<number>(projectId, async (e) => String(await e.head(branch))));
+      const page = (after: number): Effect.Effect<Read, FinError> => retryBusy(onOpen<Read>(projectId, (e) => e.opsSinceAt(branch, after, PAGE_RECORDS)));
       const first = yield* page(fromRev);
       if (generation !== undefined && !sameAs(first.generation, generation)) {
         return yield* Effect.fail(

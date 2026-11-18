@@ -7,6 +7,7 @@ import type { FinError } from "@finisher/contracts";
 import type { CommittedTx } from "@finisher/core-types";
 import { Effect } from "effect";
 import { describe, expect, test } from "vitest";
+import { finError } from "../src/errors.ts";
 import { dropsOf, RECORDS_PAGE } from "../src/reviews/plan.ts";
 
 const SRC = join(import.meta.dirname, "..", "src");
@@ -22,16 +23,21 @@ const rec = (rev: number, drop: boolean): CommittedTx =>
   ({ rev, tx: { txId: `t${rev}`, branch: "main" }, bindings: {}, ...(drop ? { link: { kind: "drop", drops: [`o${rev}`] } } : {}) }) as unknown as CommittedTx;
 
 /** A registry `on` over a lineage of `n` records (every third a drop), recording each read. */
-function fakeOn(n: number, generations: (call: number) => number = () => 0) {
+function fakeOn(n: number, generations: (call: number) => number = () => 0, busy = 0) {
   const reads: Array<{ after: number; limit: number | undefined }> = [];
   const engine = {
     opsSinceAt: async (_b: string, after: number, limit?: number) => {
       reads.push({ after, limit });
+      if (busy > 0) {
+        busy -= 1;
+        throw finError("ENGINE_BUSY", "a long call has the project");
+      }
       const ops = Array.from({ length: Math.max(0, Math.min(limit ?? n, n - after)) }, (_, i) => rec(after + i + 1, (after + i + 1) % 3 === 0));
       return JSON.stringify({ generation: { incarnation: "i", n: generations(reads.length) }, ops });
     },
   };
-  const on = <A>(_p: string, f: (e: never) => Promise<string>): Effect.Effect<A, FinError> => Effect.promise(async () => JSON.parse(await f(engine as never)) as A);
+  const on = <A>(_p: string, f: (e: never) => Promise<string>): Effect.Effect<A, FinError> =>
+    Effect.tryPromise({ try: async () => JSON.parse(await f(engine as never)) as A, catch: (e) => e as FinError });
   return { on, reads };
 }
 
@@ -59,5 +65,13 @@ describe("engine calls (NODE-5)", () => {
     const always = fakeOn(RECORDS_PAGE + 1, (call) => call);
     const e = await Effect.runPromise(Effect.flip(dropsOf({ on: always.on as never }, "p", "main")));
     expect(e.code).toBe("HISTORY_REWOUND");
+  });
+
+  test("a lineage read answered ENGINE_BUSY once is read again (NODE-3 review)", async () => {
+    const f = fakeOn(10, () => 0, 1);
+    const drops = await Effect.runPromise(dropsOf({ on: f.on as never }, "p", "main"));
+    expect(drops.map((d) => d.rev)).toEqual([3, 6, 9]);
+    expect(f.reads[0]!.after).toBe(0);
+    expect(f.reads[1]!.after).toBe(0);
   });
 });

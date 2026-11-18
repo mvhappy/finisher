@@ -12,6 +12,7 @@ import { Effect } from "effect";
 import type { CallMeta } from "../diagnostics.ts";
 import type { HistoryOp, HistoryPayload } from "../history.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
+import { retryBusy } from "../busy-retry.ts";
 import { finError } from "../errors.ts";
 
 /** Change lists kept in memory (Decision 9). */
@@ -47,7 +48,7 @@ export function dropsOf(registry: Pick<ProjectRegistryShape, "on">, projectId: s
     let after = 0;
     let first: Page["generation"] | undefined;
     for (;;) {
-      const page = yield* registry.on<Page>(projectId, (e) => e.opsSinceAt(branch, after, RECORDS_PAGE));
+      const page = yield* retryBusy(registry.on<Page>(projectId, (e) => e.opsSinceAt(branch, after, RECORDS_PAGE)));
       first ??= page.generation;
       if (page.generation.incarnation !== first.incarnation || page.generation.n !== first.n) return undefined;
       if (page.ops.length === 0) return drops;

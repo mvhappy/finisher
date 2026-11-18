@@ -8,6 +8,7 @@ import type { FinError, Generation } from "@finisher/contracts";
 import type { CommittedTx } from "@finisher/core-types";
 import { Effect, Exit, Fiber, Scope, Stream } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { finError } from "../src/errors.ts";
 import { Hubs } from "../src/hubs.ts";
 import { BATCH_CHARS, BATCH_RECORDS, engineEvicted, historyRewound, opStream, PAGE_RECORDS, takeBatch } from "../src/op-stream.ts";
 import { makeProjectRegistry, type ProjectRegistryShape, type RegistryOptions } from "../src/projects.ts";
@@ -83,7 +84,7 @@ describe("batches (NODE-2)", () => {
  * An op stream over a hub and a fake engine at generation `at` with records 1..`head` (txIds
  * `<tag><rev>`, `t` by default). `at` may change under the stream (a rewind).
  */
-function fakeStream(at: { generation: Generation; head: number; tag?: string }) {
+function fakeStream(at: { generation: Generation; head: number; tag?: string; busy?: number }) {
   const hubs = new Hubs(16);
   const answer = (after: number) => {
     const ops = Array.from({ length: Math.max(0, at.head - after) }, (_, i) => recAs(after + i + 1, at.tag ?? "t")).slice(0, PAGE_RECORDS);
@@ -91,13 +92,21 @@ function fakeStream(at: { generation: Generation; head: number; tag?: string }) 
   };
   const engine = {
     head: async () => at.head,
-    opsSinceAt: async (_b: string, after: number) => answer(after),
+    opsSinceAt: async (_b: string, after: number) => {
+      // `busy`: that many reads answer ENGINE_BUSY first (a long call holds the store).
+      if ((at.busy ?? 0) > 0) {
+        at.busy! -= 1;
+        throw finError("ENGINE_BUSY", "a long call has the project");
+      }
+      return answer(after);
+    },
   } as never;
+  const call = <A>(f: (e: never) => Promise<string>) => Effect.tryPromise({ try: async () => JSON.parse(await f(engine)) as A, catch: (e) => e as FinError });
   const deps = {
     hubs,
     resolveBranch: (_p: string, b: string) => Effect.succeed(b),
-    on: <A>(_p: string, f: (e: never) => Promise<string>) => Effect.promise(async () => JSON.parse(await f(engine)) as A),
-    onOpen: <A>(_p: string, f: (e: never) => Promise<string>) => Effect.promise(async () => JSON.parse(await f(engine)) as A),
+    on: <A>(_p: string, f: (e: never) => Promise<string>) => call<A>(f),
+    onOpen: <A>(_p: string, f: (e: never) => Promise<string>) => call<A>(f),
     released: () => {},
   };
   const seen: number[] = [];
@@ -161,6 +170,22 @@ describe("a write that overtakes its rewind (NODE-6)", () => {
     f.hubs.publishTx("p", recAs(11, "new"), g1);
     await sleep(100);
     expect(f.ids).toEqual(["new10", "new11"]);
+    await Effect.runPromise(Fiber.interrupt(f.fiber));
+  });
+});
+
+describe("ENGINE_BUSY on the stream's reads (NODE-3 review)", () => {
+  test("a gap fill answered ENGINE_BUSY once is read again, not the stream's end", async () => {
+    const g0 = { incarnation: "i", n: 0 };
+    const at = { generation: g0, head: 3, busy: 0 };
+    const f = fakeStream(at);
+    await sleep(50);
+    // Rev 4 never reached this subscriber's hub: rev 5 opens a gap, and the first read is busy.
+    Object.assign(at, { head: 5, busy: 1 });
+    f.hubs.publishTx("p", rec(5), g0);
+    await sleep(400);
+    expect(f.seen).toEqual([4, 5]);
+    expect(at.busy).toBe(0);
     await Effect.runPromise(Fiber.interrupt(f.fiber));
   });
 });

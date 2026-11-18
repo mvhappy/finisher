@@ -28,6 +28,7 @@ import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import type { EntryMeta, ProxyParams, ProxyResult, ProxyStatus, ProxyTierStatus } from "@finisher/core-types";
 import { type MediaCache, mediaProxyPlan, probe as probeFile } from "@finisher/fin-node";
 import { Context, Effect } from "effect";
+import { retryBusy } from "../busy-retry.ts";
 import { attempt, finError } from "../errors.ts";
 import type { JobEngine } from "../jobs/api.ts";
 import { MEDIA_PROXY, decodersOf, encodeRefusal, intraOk, proxyCodec, withGuidance } from "../jobs/kinds/media.proxy.ts";
@@ -453,8 +454,9 @@ export function makeProxyService(deps: ProxyServiceDeps): ProxyService {
       Effect.gen(function* () {
         // Dedupe first (NODE-4): a commit's assets all asked for already read no snapshot.
         if (only !== undefined && only.every((id) => usedIds.has(`${projectId}\0${id}`))) return;
-        // The branch the commit wrote on: an asset added on a branch is found there.
-        const assets = yield* assetsOf(projectId, branch);
+        // The branch the commit wrote on: an asset added on a branch is found there. A brief
+        // ENGINE_BUSY is retried; a longer one fails the run, whose ids are kept (`coalesce.ts`).
+        const assets = yield* retryBusy(assetsOf(projectId, branch));
         const ids = only === undefined ? Object.keys(assets) : only.filter((id) => Object.hasOwn(assets, id));
         for (const id of ids) {
           const a = assets[id]!;

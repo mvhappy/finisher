@@ -24,6 +24,7 @@ import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import type { CommittedTx, EntryMeta, PcmParams, PcmResult } from "@finisher/core-types";
 import { type MediaCache, mediaPcmPlan, mediaVersions, probe as probeFile } from "@finisher/fin-node";
 import { Effect } from "effect";
+import { retryBusy } from "../busy-retry.ts";
 import { attempt, finError } from "../errors.ts";
 import type { JobEngine } from "../jobs/api.ts";
 import { MEDIA_PCM } from "../jobs/kinds/media.pcm.ts";
@@ -244,7 +245,8 @@ export function makePcmService(deps: PcmServiceDeps): PcmService {
     Effect.runPromise(
       Effect.gen(function* () {
         // The branch the commit wrote on (NODE-4): its items and assets, not `main`'s.
-        const project = yield* assetsOf(projectId, branch);
+        // A brief ENGINE_BUSY is retried; a longer one fails the run, whose ids are kept (`coalesce.ts`).
+        const project = yield* retryBusy(assetsOf(projectId, branch));
         const assets = project.assets ?? {};
         for (const id of audioAssetsOf(project, items === undefined ? undefined : new Set(items))) {
           const a = Object.hasOwn(assets, id) ? assets[id] : undefined;

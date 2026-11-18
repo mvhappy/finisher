@@ -554,15 +554,16 @@ const SNAP = {
 };
 
 /** A proxy service over fakes: the submits, the snapshots and probes it made, and the jobs' views. */
-function fakeService(over: { submit?: (n: number) => JobView; capabilities?: ProxyServiceDeps["capabilities"]; cache?: MediaCache; onWait?: (id: string) => void } = {}) {
+function fakeService(over: { submit?: (n: number) => JobView; capabilities?: ProxyServiceDeps["capabilities"]; cache?: MediaCache; onWait?: (id: string) => void; busy?: number } = {}) {
   const submitted: Array<{ owner: unknown; req: { params: ProxyParams; priority?: string } }> = [];
   const views = new Map<string, JobView>();
-  const counts = { snapshots: 0, probes: 0, branches: [] as string[] };
+  const counts = { snapshots: 0, probes: 0, branches: [] as string[], busy: over.busy ?? 0 };
   const proxies = makeProxyService({
     registry: {
       ensure: () => Effect.void,
       resolveBranch: (_, b) => Effect.succeed(b),
-      snapshot: (_, b) => Effect.sync(() => (counts.snapshots++, counts.branches.push(b), SNAP)),
+      // `busy`: that many snapshots answer ENGINE_BUSY first (a long call has the project).
+      snapshot: (_, b) => Effect.suspend(() => (counts.busy > 0 ? (counts.busy--, Effect.fail(finErrorOf("ENGINE_BUSY"))) : Effect.sync(() => (counts.snapshots++, counts.branches.push(b), SNAP)))),
       dirOf: () => work,
     },
     engine: {
@@ -640,6 +641,13 @@ describe("first use, scanned", () => {
     expect(counts.snapshots).toBe(2);
     expect(counts.probes).toBe(probes);
     expect(submitted).toHaveLength(2);
+  });
+
+  test("a first-use snapshot answered ENGINE_BUSY once is read again (NODE-3 review)", async () => {
+    const { proxies, submitted, counts } = fakeService({ busy: 1 });
+    await proxies.used("p1", ["a1"], "br7");
+    expect(counts.busy).toBe(0);
+    expect(submitted.map((s) => s.req.params.asset)).toEqual(["a1"]);
   });
 
   test("a commit's assets are looked up on the branch it wrote on (NODE-4)", async () => {
