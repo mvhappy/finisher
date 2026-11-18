@@ -597,6 +597,8 @@ A harness that runs a plugin against a fake host: fixture snapshots, generated P
 | Alignment | wav2vec2-base-960h CTC (fp32 ONNX), Viterbi word spans in Rust; accents stripped, Cyrillic transliterated | Apache-2.0 | word spans |
 | Boundaries | **starts:** learned correction (gradient-boosted trees, evaluated in Rust from a data file); **ends:** raw CTC span end, until 8C re-selects the rule (below) | ours | aligned word times |
 
+**Decided (owner, 2026-11-18; Gitea #158), text normalisation before alignment:** Ukrainian is romanised by the official 2010 rules (`Київ` → `KYIV`: `ї` is `yi` only at the start of a word); a price is read in spoken order (German `5,50 €` → "fünf Euro fünfzig"); German bare `ab`/`seit`/`bis` with a number is an ordinal only before a month; `1.000.003.` reads "eine Million dritte".
+
 - **Excluded:** MMS (CC-BY-NC), CrisperWhisper (NC weights) and whisper-timestamped (AGPL) on licence; Qwen3-ForcedAligner and NeMo Forced Aligner (80 ms steps) and Parakeet v3 for non-English (cannot force the language) on quality (arch §27.4). **WhisperX** is BSD-2-Clause; it is not used because it needs Python, PyTorch, pyannote's gated models and ffmpeg (through torchcodec), not because of its own licence.
 - **Diarization** is cut from v1; `speaker?` stays reserved in the artifact.
 - **Quality gate** (arch §27.4): ≥ 95 % of word starts and of word ends within [−125, +45] ms of human labels per supported language; p95 against MFA references ≤ 50 ms tracked, not gated; WER tracked.
