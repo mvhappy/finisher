@@ -22,6 +22,8 @@ use std::path::Path;
 use fin_speech::SPEECH_VERSION;
 use serde_json::{Map, Value, json};
 
+#[path = "a0/assemble.rs"]
+mod assemble_case;
 #[path = "a0/boundary.rs"]
 mod boundary_case;
 #[path = "a0/ctc.rs"]
@@ -56,6 +58,7 @@ fn cases() -> Vec<Case> {
             "11-features-parakeet-mel-speechlike",
             features::a0_parakeet_mel_speechlike(),
         ),
+        ("12-assemble-fixture", assemble_case::a0_assemble_fixture()),
     ]
 }
 

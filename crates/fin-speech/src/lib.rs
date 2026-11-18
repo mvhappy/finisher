@@ -10,8 +10,12 @@
 /// re-keys every speech artifact. `scripts/check-a0-history.mjs` refuses a moved hash without it.
 pub const SPEECH_VERSION: u32 = 4;
 
+pub mod assemble;
 pub mod boundary;
 pub mod ctc;
 pub mod features;
 pub mod normalise;
+pub mod tdt;
+pub mod vad;
 pub mod verbalise;
+pub mod whisper;
