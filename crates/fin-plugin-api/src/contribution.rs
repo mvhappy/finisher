@@ -15,14 +15,25 @@ pub fn host_api() -> Version {
     Version::new(HOST_API.0, HOST_API.1, HOST_API.2)
 }
 
-/// `(minor, schema)`: host API `1.<minor>` serves fin-core model schema `schema`. The model's
-/// vocabulary (its closed enums: asset kinds, item kinds, blend modes, …) is part of the host
-/// API (owner decision D5, audit PLUG-1): a model schema bump takes the next minor and a row
-/// here in the same commit, a plugin that needs what a bump adds declares that minor, and an
-/// SDK built against an older schema reads a newer snapshot tolerantly (`fin-plugin-sdk`'s
+/// `(minor, schema)`: from host API `1.<minor>` on, the host serves fin-core model schema
+/// `schema`, until the next row. The model's vocabulary (its closed enums: asset kinds, item
+/// kinds, blend modes, …) is part of the host API (owner decision D5, audit PLUG-1): a model
+/// schema bump takes the next minor and a row here in the same commit, a minor that bumps no
+/// schema adds no row, a plugin that needs what a bump adds declares that minor, and an SDK built
+/// against an older schema reads a newer snapshot by whole entities (`fin-plugin-sdk`'s
 /// `snapshot`). Rows start where the rule was made (Batch W part 2); hosts 1.0 to 1.3 served
 /// schema 7 or older.
 pub const MODEL_SCHEMAS: &[(u64, u32)] = &[(4, 7)];
+
+/// The model schema host API `1.<minor>` serves by `table` (a [`MODEL_SCHEMAS`]): the schema of
+/// the last row at or below `minor`; `None` below the first row.
+pub fn model_schema(table: &[(u64, u32)], minor: u64) -> Option<u32> {
+    table
+        .iter()
+        .take_while(|(m, _)| *m <= minor)
+        .last()
+        .map(|(_, schema)| *schema)
+}
 
 /// Every key of spec §4.2, consumed or not. The UI kinds sit under `contributes.ui`, one key
 /// per surface (first-class spec §3.13, §5.3), and are named `ui.<surface>`; `fileCommands`
