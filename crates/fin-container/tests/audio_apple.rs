@@ -64,13 +64,13 @@ fn five_one_channels_come_from_the_config() {
 }
 
 /// `channelConfiguration` 0: the program config element counts (afconvert's layouts without a
-/// configuration of their own).
+/// configuration of their own). afconvert's are complete: the comment's length (0) is there.
 #[test]
 fn a_program_config_element_counts_the_channels() {
     for (layout, asc, n) in [
         ("AAC_Quadraphonic", "118004c40400211000", 4),
         ("AAC_7_0", "118004c844000108c800", 7),
-        ("AAC_Octagonal", "118004c848000108c820", 8),
+        ("AAC_Octagonal", "118004c848000108c82000", 8),
     ] {
         assert_eq!(channels_of(&hex(asc), 2), n, "{layout}");
     }
@@ -82,8 +82,10 @@ fn a_program_config_element_counts_the_channels() {
 fn the_entry_count_is_the_fallback() {
     // channelConfiguration 8 (reserved).
     assert_eq!(channels_of(&[0x11, 0xC0], 3), 3);
-    // channelConfiguration 0 with the PCE cut short.
+    // channelConfiguration 0 with the PCE cut short; afconvert's Octagonal without the
+    // comment's length byte.
     assert_eq!(channels_of(&hex("118004c4"), 2), 2);
+    assert_eq!(channels_of(&hex("118004c848000108c820"), 3), 3);
     // A reserved sampling frequency index (13).
     assert_eq!(channels_of(&[0x16, 0x98], 5), 5);
 }
@@ -250,6 +252,18 @@ fn broken_metadata_is_ignored() {
     item[..4].copy_from_slice(&len.to_be_bytes());
     spec.udta = Some(udta(&[item], true));
     untrimmed(&open(m4a(&spec)), 49);
+    // A `meta` too short for its version and flags (empty, or 2 bytes), a box after it.
+    for body in [&[][..], &[0u8, 0][..]] {
+        let meta = boxed(b"meta", body);
+        let next = boxed(b"XXXX", &[0u8; 16]);
+        spec.udta = Some(boxed(b"udta", &[meta, next].concat()));
+        untrimmed(&open(m4a(&spec)), 49);
+    }
+}
+
+fn boxed(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    let len = (body.len() + 8) as u32;
+    [&len.to_be_bytes()[..], kind, body].concat()
 }
 
 /// `iTunSMPB` is AAC's (Apple's encoders): an Opus track keeps its `dOps` pre-skip.

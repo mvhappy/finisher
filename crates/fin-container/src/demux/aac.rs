@@ -195,11 +195,8 @@ fn pce(bits: &mut Bits) -> Option<u16> {
     bits.take(4 * (lfe + assoc) as usize)?;
     bits.take(5 * cc as usize)?; // cc_element_is_ind_sw, valid_cc_element_tag_select
     bits.take((8 - bits.1 % 8) % 8)?;
-    // afconvert's AAC_Octagonal config ends at the alignment, without the comment's length.
-    if bits.left() > 0 {
-        let comment = bits.take(8)?;
-        bits.take(8 * comment as usize)?;
-    }
+    let comment = bits.take(8)?; // comment_field_bytes
+    bits.take(8 * comment as usize)?;
     Some(count)
 }
 

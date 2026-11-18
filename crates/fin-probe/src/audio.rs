@@ -4,7 +4,10 @@
 //! come from the track's parameters; the duration is the playable frames (delay and padding
 //! excluded) over the rate:
 //!
-//! - AIFF, CAF, FLAC: the length the container states (symphonia's `num_frames`);
+//! - AIFF, CAF, FLAC: the length the container states (symphonia's `num_frames`); for AAC in
+//!   CAF, the `pakt`'s valid frames as `fin_container::caf` validates them (what `fin-codecs`'
+//!   reader presents; a table it refuses is refused here, and a CAF whose `pakt` chunks it
+//!   cannot read is refused whatever its codec, as the reader refuses it);
 //! - Ogg: the last page's granule position (for Opus, less the pre-skip it counts); the
 //!   file must end on a complete end-of-stream page (RFC 3533; as `fin-codecs`' reader rules, a
 //!   cut file is corrupt, not short);
@@ -23,7 +26,7 @@ use std::path::Path;
 use fin_core::{AssetKind, AudioInfo, CoreError, Rational};
 use serde_json::json;
 use symphonia::core::codecs::CodecParameters;
-use symphonia::core::codecs::audio::well_known::CODEC_ID_OPUS;
+use symphonia::core::codecs::audio::well_known::{CODEC_ID_AAC, CODEC_ID_OPUS};
 use symphonia::core::errors::Error as SymError;
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, TrackType};
@@ -179,6 +182,12 @@ pub(crate) fn probe<R: Read + Seek + Send + Sync>(
     // As `fin-codecs`' reader decides it: an MP3 states its length when its first frame is an
     // accepted Xing/Info (with a count) or VBRI frame, or when symphonia found a LAME tag.
     let exact = kind == AudioKind::Mp3 && mp3_exact(file, path)?;
+    let pakt = match kind {
+        AudioKind::Caf => {
+            fin_container::caf::pakt(file, size).map_err(|e| crate::with_path(e, path))?
+        }
+        _ => None,
+    };
     file.seek(SeekFrom::Start(0))
         .map_err(|e| io_error(path, &e))?;
     let src = Src {
@@ -206,7 +215,13 @@ pub(crate) fn probe<R: Read + Seek + Send + Sync>(
         return Err(corrupt(path, kind, "no sample rate or channels"));
     }
     let channels = u16::try_from(channels).map_err(|_| corrupt(path, kind, "channels"))?;
-    let (id, stated) = (track.id, track.num_frames);
+    let (id, mut stated) = (track.id, track.num_frames);
+    if kind == AudioKind::Caf && params.codec == CODEC_ID_AAC {
+        let read_one = track.delay.is_some() || track.padding.is_some() || stated.is_some();
+        stated = fin_container::caf::aac_presented(pakt.as_ref(), read_one)
+            .map_err(|e| crate::with_path(e, path))?
+            .map(|(_, valid, _)| valid);
+    }
     let delay = u64::from(track.delay.unwrap_or(0));
     let opus = params.codec == CODEC_ID_OPUS;
     let estimated =
