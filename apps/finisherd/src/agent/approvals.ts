@@ -62,10 +62,12 @@
 // - **Answers (Decision 12).** `answer` records a person's decision on a `rule` or `provider`
 //   card through the runtime (`approve`: the journal, the watchers, a provider request's
 //   `respond`), after a `remember` wrote its rule (`remember.ts`); a refused answer takes the
-//   rule back. A `budget` card is the runtime's own (`Runtime.approve` with its `add`).
+//   rule back. A card whose subject says `remember: false` (a shell under the managed
+//   `sandbox.notEnforced` rule, plan 7D/7E auto modes AM-2: no rule could lift it) refuses an
+//   answer with `remember` (`INVALID_REQUEST {reason: notRememberable}`) and writes nothing. A `budget` card is the runtime's own (`Runtime.approve` with its `add`).
 import { createHmac, randomBytes } from "node:crypto";
 import { join } from "node:path";
-import { type Approval, type ApprovalDecision, type FinError, FinRpcs, type FinRpcTag, type ListedRule, type Principal, type RememberScope, type RuleLayer, type Session } from "@finisher/contracts";
+import { type Approval, type ApprovalDecision, type Escalation, type FinError, FinRpcs, type FinRpcTag, type ListedRule, type Principal, type RememberScope, type RuleLayer, type Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import { authDir, readKeyFile, writeKeyFile } from "../auth/keys.ts";
 import type { AgentAsk } from "../chain/chain.ts";
@@ -115,6 +117,10 @@ export interface Subject {
   readonly text: string;
   /** `args` is the first `ARGS_DISPLAY_MAX` bytes of their canonical JSON (module docs). */
   readonly truncated?: true;
+  /** Why the CLI asked (a provider card; plan 7D/7E auto modes, AM-0), as the CLI said it. */
+  readonly escalation?: Escalation;
+  /** `false`: no rule could lift this card, so no "remember" is offered and an answer with one is refused (module docs). */
+  readonly remember?: false;
 }
 
 export interface Asked {
@@ -149,6 +155,14 @@ export interface Approvals {
   restoreGrant(sessionId: string, idem: string): Effect.Effect<void>;
   wait(id: string, timeoutMs: number, signal?: AbortSignal): Effect.Effect<WaitOutcome, FinError>;
   answer(id: string, decision: ApprovalDecision, by: Principal, remember?: RememberScope): Effect.Effect<Answered, FinError>;
+}
+
+/** Whether a card offers "remember": not when its server-written subject says `remember: false` (module docs). */
+export const rememberable = (a: Pick<Approval, "subject">): boolean => (a.subject as { remember?: unknown } | null)?.remember !== false;
+
+/** `INVALID_REQUEST {reason: notRememberable}`: an answer with `remember` on a card no rule could lift. */
+export function notRememberable(a: Pick<Approval, "id">): FinError {
+  return finError("INVALID_REQUEST", `approval ${a.id} cannot be remembered: no rule could lift it (the session's shell is unconfined)`, { field: "remember", reason: "notRememberable", approval: a.id }, "answer without remember");
 }
 
 /** What a `remember` wrote, and how to take it back when the answer is refused. */
@@ -197,13 +211,13 @@ export function canonicalJson(v: unknown): string {
 }
 
 /** The card of a request (module docs): the server's words only. */
-export function subjectOf(r: { command: string; tag: FinRpcTag | string; payload: unknown; rule: string; layer: RuleLayer; branches?: readonly string[] }): Subject {
+export function subjectOf(r: { command: string; tag: FinRpcTag | string; payload: unknown; rule: string; layer: RuleLayer; branches?: readonly string[]; escalation?: Escalation; remember?: false }): Subject {
   const args = requestArgs(r.tag, r.payload);
   const json = canonicalJson(args);
   const branches = [...(r.branches ?? [])];
   const full = `${r.command} ${json.slice(0, TEXT_MAX)}${branches.length === 0 ? "" : ` on ${branches.join(", ")}`}`;
   const text = full.length > TEXT_MAX ? `${full.slice(0, TEXT_MAX - 1)}…` : full;
-  const base = { command: r.command, rpc: r.tag, branches, rule: r.rule, layer: r.layer, text };
+  const base = { command: r.command, rpc: r.tag, branches, rule: r.rule, layer: r.layer, text, ...(r.escalation === undefined ? {} : { escalation: r.escalation }), ...(r.remember === false ? { remember: false as const } : {}) };
   if (Buffer.byteLength(json, "utf8") <= ARGS_DISPLAY_MAX) return { ...base, args };
   // A cut through a multi-byte character decodes as U+FFFD: dropped.
   const shown = Buffer.from(json, "utf8").subarray(0, ARGS_DISPLAY_MAX).toString("utf8").replace(/\uFFFD+$/, "");
@@ -383,6 +397,7 @@ export class AgentApprovals implements Approvals {
       if (remember !== undefined && a.kind !== "rule" && a.kind !== "provider") {
         return yield* Effect.fail(finError("INVALID_REQUEST", "only a rule or provider approval can be remembered as a rule", { field: "remember", reason: "notARuleApproval", kind: a.kind }, "answer without remember"));
       }
+      if (remember !== undefined && !rememberable(a)) return yield* Effect.fail(notRememberable(a));
       if (d.approve === undefined) return yield* Effect.die(new Error("approvals have no runtime to answer through"));
       // An answer that cannot be recorded (answered, past its deadline) writes no rule.
       const written = remember !== undefined && a.status === "open" && a.expiresAt > d.clock.now() && d.remember !== undefined

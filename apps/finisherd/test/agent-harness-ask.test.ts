@@ -1,0 +1,222 @@
+// A CLI harness's request that no rule decides asks a person (plan 7D/7E auto modes, AM-0:
+// AM-2, AM-7; owner, 2026-11-18, Q2(a)): the synthetic rule `harness.ask`, which only a proven
+// remembered allow of exactly the request's name, applying to the session's project, lifts.
+// Wiring `layered.lifts` also lets a remembered allow lift a matching `ask tool:*` rule (R9).
+// A native shell's request while the CLI process is unconfined asks under the managed
+// `sandbox.notEnforced` rule, which nothing lifts; Codex's `shell` shares `Bash`'s rules.
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Rule, Session } from "@finisher/contracts";
+import { Effect } from "effect";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { cliHomeRule, encodeProjectPath, resolveCliHome } from "../src/agent/cli-home.ts";
+import { manualClock, systemIds } from "../src/agent/clock.ts";
+import { providerPermissions, type ProviderRequest } from "../src/agent/permissions.ts";
+import type { Role } from "../src/agent/roles.ts";
+import { RuleStore } from "../src/agent/rule-store.ts";
+import { AgentStore } from "../src/agent/store.ts";
+import { harnessAsk, LayeredRules, type RuleSource } from "../src/agent/rules.ts";
+import { hashOf } from "../src/agent/trust.ts";
+import { type ControlStore, openControlStore } from "../src/control/db.ts";
+
+const HOST = process.platform;
+const WIN = HOST === "win32";
+
+let dir: string;
+let serverData: string;
+let control: ControlStore;
+let ruleStore: RuleStore;
+let roleRules: Rule[];
+let n = 0;
+const dirs = new Map<string, string>();
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "harness-ask-"));
+  serverData = join(dir, "server-data");
+  mkdirSync(serverData, { recursive: true, mode: 0o700 });
+  control = openControlStore(serverData, { serverId: "sid", checkpoint: false });
+  // The agent store runs the agent migrations (the rule tables among them).
+  const clock = manualClock(1_794_571_200_000);
+  new AgentStore(control, serverData, clock, systemIds(clock));
+  ruleStore = new RuleStore(control.db);
+  roleRules = [];
+  dirs.clear();
+  for (const p of ["P1", "P2"]) {
+    const d = join(dir, p);
+    mkdirSync(join(d, "workspace", "S1"), { recursive: true });
+    dirs.set(p, d);
+  }
+});
+
+afterEach(async () => {
+  await control.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const session = (o: Partial<Session> = {}) => ({ id: "S1", projectId: "P1", mode: "draft", role: "editor", harness: "codex", ...o }) as unknown as Session;
+const layered = () => new LayeredRules({ serverData, store: ruleStore, roles: new Map([["editor", { rules: roleRules } as unknown as Role]]), dirOf: (id) => dirs.get(id) });
+const explain = (req: ProviderRequest, s = session()) => Effect.runPromise(providerPermissions({ rules: layered(), dirOf: (id) => dirs.get(id) }).explain(s, req));
+/** A codex request (a CLI harness: `finalAsk`, as `provider-requests.ts` derives it). */
+const cli = (tool: string, input: unknown, more: Partial<ProviderRequest> = {}): ProviderRequest => ({ tool, input, finalAsk: true, ...more });
+const READ = cli("Read", { file_path: "/data/notes.md" });
+const NAME = "tool:Read(/data/notes.md)";
+
+/** A remembered allow, as `remember.ts` writes one: the local rule and its record. */
+const remembered = (command: string, o: { projectId?: string; sessionId?: string } = {}) =>
+  ruleStore.add({ id: `rem${++n}`, effect: "allow", command, projectId: o.projectId ?? "P1", ...(o.sessionId === undefined ? {} : { sessionId: o.sessionId }), source: `approval:A${n}`, createdAt: 1 }, `A${n}`);
+const plain = (command: string, effect: Rule["effect"] = "allow") => ruleStore.add({ id: `loc${++n}`, effect, command, projectId: "P1", source: "test", createdAt: 1 });
+const settingsRules = (file: string, rules: unknown[]) => writeFileSync(join(serverData, file), JSON.stringify({ agents: { rules } }));
+const projectFile = (projectId: string, rules: unknown[]) => writeFileSync(join(dirs.get(projectId)!, "finisher.rules.json"), JSON.stringify({ rules }));
+const trust = (projectId: string) => ruleStore.trust(projectId, hashOf(readFileSync(join(dirs.get(projectId)!, "finisher.rules.json"))), "console:owner", 1);
+
+const HARNESS_ASK = { decision: "ask", reason: "harness", rule: "harness.ask", layer: "local" } as const;
+
+describe("harness.ask (AM-2)", () => {
+  test("harnessAsk builds the synthetic local ask and its project binding", () => {
+    const { rule, projectOf } = harnessAsk(NAME, "P1");
+    expect(rule).toMatchObject({ id: "harness.ask", layer: "local", effect: "ask", command: NAME });
+    expect(projectOf.get(rule)).toBe("P1");
+  });
+
+  test("cli_request_with_no_rule_asks: a codex request no rule names asks under harness.ask, on its most specific name", async () => {
+    expect(await explain(READ)).toEqual({ ...HARNESS_ASK, command: NAME });
+    expect(await explain(cli("WebFetch", null))).toMatchObject({ ...HARNESS_ASK, command: "tool:WebFetch" });
+    // Every mode, the policy's allow included.
+    for (const mode of ["plan", "draft", "auto"] as const) expect(await explain(READ, session({ mode })), mode).toMatchObject(HARNESS_ASK);
+    const decide = await Effect.runPromise(providerPermissions({ rules: layered(), dirOf: (id) => dirs.get(id) }).decideProviderRequest(session(), READ));
+    expect(decide).toEqual({ ask: "harness.ask" });
+  });
+
+  test("plain_allow_rule_does_not_lift_harness_ask: an exact allow in the user, project, local or role layer lifts nothing", async () => {
+    const allow = { id: "a", effect: "allow", command: NAME };
+    settingsRules("settings.json", [allow]);
+    expect(await explain(READ)).toMatchObject(HARNESS_ASK);
+    projectFile("P1", [allow]);
+    trust("P1");
+    expect(await explain(READ)).toMatchObject(HARNESS_ASK);
+    plain(NAME);
+    expect(await explain(READ)).toMatchObject(HARNESS_ASK);
+    roleRules.push({ id: "r", effect: "allow", command: NAME, layer: "role", source: "role", createdAt: 0 });
+    expect(await explain(READ)).toMatchObject(HARNESS_ASK);
+  });
+
+  test("remembered_allow_lifts_harness_ask: a proven projectLocal allow of exactly the name", async () => {
+    remembered(NAME);
+    expect(await explain(READ)).toEqual({ decision: "allow", reason: "sandbox", command: "tool:Read" });
+  });
+
+  test("harness_ask_bound_to_session_project: the session project's remembered allow lifts it, whatever projects the layering names", async () => {
+    const allow: Rule = { id: "rem", effect: "allow", command: NAME, layer: "local", source: "approval:A", createdAt: 0 };
+    const src = (projectId: string): RuleSource => ({ layers: () => ({ rules: [allow], projects: new Map(), lifts: { remembered: new Map([[allow, { projectId }]]), projectIds: ["P1", "P2"] } }) });
+    const ex = (rules: RuleSource) => Effect.runPromise(providerPermissions({ rules, dirOf: (id) => dirs.get(id) }).explain(session(), READ));
+    expect(await ex(src("P1"))).toMatchObject({ decision: "allow" });
+    expect(await ex(src("P2"))).toMatchObject(HARNESS_ASK);
+  });
+
+  test("remembered_allow_other_name_does_not_lift: another path, the plain tool name or a glob", async () => {
+    remembered("tool:Read(/data/other.md)");
+    remembered("tool:Read");
+    remembered("tool:Read(*)");
+    remembered("tool:WebFetch(/data/notes.md)");
+    expect(await explain(READ)).toMatchObject(HARNESS_ASK);
+  });
+
+  test("remembered_allow_other_project_does_not_lift", async () => {
+    remembered(NAME, { projectId: "P2" });
+    expect(await explain(READ)).toMatchObject(HARNESS_ASK);
+    expect(await explain(READ, session({ projectId: "P2" }))).toMatchObject({ decision: "allow" });
+  });
+
+  test("session_remembered_lifts_only_its_session", async () => {
+    remembered(NAME, { sessionId: "S1" });
+    expect(await explain(READ)).toMatchObject({ decision: "allow" });
+    expect(await explain(READ, session({ id: "S2" }))).toMatchObject(HARNESS_ASK);
+  });
+
+  test("agent_written_project_rules_cannot_lift: an appended allow leaves the file untrusted; a reused remembered id is unproven", async () => {
+    projectFile("P1", [{ id: "base", effect: "deny", command: "render" }]);
+    trust("P1");
+    // The agent appends an allow of the exact name: the file no longer matches its trust.
+    projectFile("P1", [{ id: "base", effect: "deny", command: "render" }, { id: "mine", effect: "allow", command: NAME }]);
+    expect(await explain(READ)).toMatchObject(HARNESS_ASK);
+    // Even trusted, a file rule reusing a remembered local rule's id matches no record of its layer.
+    const local = remembered(NAME, { projectId: "P2" });
+    projectFile("P1", [{ id: local.id, effect: "allow", command: NAME }]);
+    trust("P1");
+    expect(await explain(READ)).toMatchObject(HARNESS_ASK);
+  });
+
+  test("remembered_allow_now_lifts_user_ask_tool_rule: the wired lifts reach an ask tool:* rule (R9)", async () => {
+    settingsRules("settings.json", [{ id: "fetch", effect: "ask", command: "tool:WebFetch" }]);
+    const fetch = { tool: "WebFetch", input: { url: "https://a.example" } };
+    expect(await explain(fetch)).toMatchObject({ decision: "ask", reason: "rule", rule: "fetch", layer: "user" });
+    remembered("tool:WebFetch");
+    expect(await explain(fetch)).toMatchObject({ decision: "allow", reason: "sandbox" });
+  });
+
+  test("managed_ask_still_not_lifted", async () => {
+    settingsRules("managed-settings.json", [{ id: "m", effect: "ask", command: "tool:Read" }]);
+    remembered("tool:Read");
+    remembered(NAME);
+    expect(await explain(READ)).toMatchObject({ decision: "ask", reason: "rule", rule: "m", layer: "managed" });
+  });
+
+  test("deny_rule_beats_harness_ask", async () => {
+    plain(NAME, "deny");
+    remembered(NAME);
+    expect(await explain(READ)).toMatchObject({ decision: "deny", reason: "rule", layer: "local" });
+  });
+
+  test("cli_home_beats_harness_ask", async () => {
+    const home = join(dir, "home", ".claude");
+    const ws = join(dirs.get("P1")!, "workspace", "S1");
+    mkdirSync(join(home, "projects", encodeProjectPath(ws)), { recursive: true });
+    writeFileSync(join(home, ".credentials.json"), "{}");
+    const h = (await resolveCliHome("claudeCode", HOST, WIN ? { USERPROFILE: join(dir, "home") } : { HOME: join(dir, "home") }))!;
+    const req = cli("Read", { file_path: join(home, ".credentials.json") }, { cliHome: cliHomeRule(h, ws, HOST) });
+    remembered(`tool:Read(${join(home, ".credentials.json")})`);
+    expect(await explain(req)).toMatchObject({ decision: "deny", reason: "cliHome", layer: "managed" });
+  });
+
+  test("plan_write_check_beats_harness_ask", async () => {
+    const req = cli("Write", { file_path: "/etc/passwd", content: "x" });
+    remembered("tool:Write(/etc/passwd)");
+    expect(await explain(req, session({ mode: "plan" }))).toMatchObject({ decision: "deny", reason: "mode" });
+    expect(await explain(cli("Write", { file_path: "notes.md" }), session({ mode: "plan" }))).toMatchObject(HARNESS_ASK);
+  });
+
+  test("builtin_has_no_harness_ask: without finalAsk no match is still allow", async () => {
+    expect(await explain({ tool: "Read", input: { file_path: "/data/notes.md" } })).toEqual({ decision: "allow", reason: "sandbox", command: "tool:Read" });
+    expect(await explain({ tool: "Read", input: { file_path: "/data/notes.md" }, finalAsk: false })).toMatchObject({ decision: "allow" });
+  });
+});
+
+describe("native shells (AM-2, AM-7)", () => {
+  const UNCONFINED = { decision: "ask", reason: "unconfined", rule: "sandbox.notEnforced", layer: "managed" } as const;
+
+  test("native_shell_cli_unconfined_asks: unconfined cli + nativeShell is Q3a's ask for Bash and Codex's shell, before harness.ask", async () => {
+    for (const tool of ["Bash", "shell"]) {
+      const req = cli(tool, { command: "ls -la" }, { unconfined: "cli", nativeShell: true });
+      expect(await explain(req), tool).toMatchObject(UNCONFINED);
+      // Nothing lifts it: a remembered allow of the exact name, a user ask beside it.
+      remembered(`tool:${tool}(ls -la)`);
+      expect(await explain(req), tool).toMatchObject(UNCONFINED);
+      expect(await explain({ ...req, finalAsk: false }), tool).toMatchObject(UNCONFINED);
+    }
+    // Finisher's own confined shell under "cli" (no nativeShell): today's reading stands.
+    expect(await explain({ tool: "Bash", input: { command: "pwd" }, unconfined: "cli" })).toMatchObject({ decision: "allow" });
+    // Confined (no unconfined): the native shell meets harness.ask.
+    expect(await explain(cli("shell", { command: "pwd" }, { nativeShell: true }))).toMatchObject(HARNESS_ASK);
+    // A user ask beside it changes nothing: the managed ask comes first.
+    settingsRules("settings.json", [{ id: "u", effect: "ask", command: "tool:Bash(*)" }]);
+    expect(await explain(cli("shell", { command: "ls" }, { unconfined: "cli", nativeShell: true }))).toMatchObject(UNCONFINED);
+  });
+
+  test("codex_shell_shares_bash_rules: tool:Bash(...) rules hold for Codex's shell", async () => {
+    settingsRules("settings.json", [{ id: "curl", effect: "ask", command: "tool:Bash(curl *)" }, { id: "rm", effect: "deny", command: "tool:Bash(rm *)" }]);
+    expect(await explain(cli("shell", { command: "curl https://x.example" }))).toMatchObject({ decision: "ask", reason: "rule", rule: "curl", layer: "user" });
+    expect(await explain(cli("shell", { command: "rm -rf /" }))).toMatchObject({ decision: "deny", reason: "rule", rule: "rm" });
+    expect(await explain({ tool: "shell", input: { command: "curl https://x.example" } })).toMatchObject({ rule: "curl" });
+  });
+});

@@ -449,7 +449,7 @@ export const ProviderInfo = Schema.Struct({
   planType: Schema.optionalKey(Schema.String),
   /** Facts about the sign-in that are not failures (`accountUnidentified`, 7E Owner Q7a). */
   warnings: Schema.optionalKey(Schema.Array(AgentWarning)),
-  /** Whether sessions may start on the harness (`agents.<harness>.enabled`, default off). */
+  /** Whether sessions may start on the harness (`agents.<harness>.enabled`, on by default since the owner's 2026-11-16 "ship"; only an explicit `false` turns it off). */
   enabled: Schema.optionalKey(Schema.Boolean),
   /** Why detection failed, as `{code, message, details, fix?}`. */
   problem: Schema.optionalKey(Schema.Struct({ code: Schema.String, message: Schema.String, fix: Schema.optionalKey(Schema.String) })),

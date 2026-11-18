@@ -3,7 +3,8 @@
 // approval's command (its subject's, as the server wrote it), visible in `agent.rules.list`
 // with its source (`approval:<id>`), revocable like any rule, audited `agent.rule.add {from:
 // <approval id>, layer}`. Only a person answers (`agent.approve`, human-only), so only a
-// person remembers. Where it is written (owner decision 2026-11-08):
+// person remembers. A card whose subject says `remember: false` (a shell under the managed
+// `sandbox.notEnforced` rule: no rule could lift it) is refused `notRememberable`. Where it is written (owner decision 2026-11-08):
 //
 // - `session`: the user's `local` layer (`control.db`, never travels), for that session only;
 // - `projectLocal`: the `local` layer, for the session's project;
@@ -37,7 +38,7 @@ import { Schema } from "effect";
 import type { Audit } from "../control/audit.ts";
 import { ulid } from "../control/ulid.ts";
 import { finError } from "../errors.ts";
-import type { Remembered } from "./approvals.ts";
+import { notRememberable, type Remembered, rememberable } from "./approvals.ts";
 import type { Clock } from "./clock.ts";
 import type { ProjectTrust, RuleStore } from "./rule-store.ts";
 import { hashOf, NO_FILE, RULES_FILE, RULES_FILE_MAX } from "./trust.ts";
@@ -129,6 +130,8 @@ const NOTICE_UNTRUSTED = "The rule is written to finisher.rules.json and does no
 
 /** The rule a `remember` asks for, written where its scope says (module docs). */
 export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecision, scope: RememberScope, by: Principal): Remembered {
+  // A card no rule could lift offers no remember (plan 7D/7E auto modes AM-2; `approvals.ts` refuses first).
+  if (!rememberable(a)) throw notRememberable(a);
   const command = isObject(a.subject) && typeof a.subject.command === "string" ? a.subject.command : undefined;
   if (command === undefined) throw finError("INVALID_REQUEST", "this approval names no command to remember", { field: "remember", reason: "noCommand" }, "answer without remember");
   // Exactly the card's command: one a rule cannot hold, or holding a `*` (a rule would read it as

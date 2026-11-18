@@ -17,13 +17,28 @@
 //   not matched at all and is never allowed: denied when a `deny` rule names the tool (its
 //   pattern before `(` matches `tool:<Tool>`), else asked (the `ask` rule that names the tool,
 //   else the server's `tool.oversized`).
-// - **The shell's two names** (7D Decision 21): Claude Code's `Bash` and Finisher's brokered
-//   `mcp__finisher__shell` are one shell, so a request of either is evaluated under both tool
-//   names: a rule written for `tool:Bash(...)` holds for the brokered shell and the reverse.
+// - **The shell's names** (7D Decision 21; plan 7D/7E auto modes AM-7): Claude Code's `Bash` and
+//   Finisher's brokered `mcp__finisher__shell` are one shell, so a request of either is evaluated
+//   under both tool names: a rule written for `tool:Bash(...)` holds for the brokered shell and
+//   the reverse. Codex's own `shell` is a shell too (`SHELL_TOOLS`) and is evaluated under both of
+//   those names as well, so `tool:Bash(...)` rules hold for it; the reverse (a `tool:shell(...)`
+//   rule for Claude Code's shell) waits on 7D Task 20, which drops the brokered name.
+// - **A CLI harness's request no rule decided asks** (plan 7D/7E auto modes AM-2; owner,
+//   2026-11-18, Q2(a)): where the order below ends in "allow", a request whose `finalAsk` is set
+//   (the runtime sets it for the harnesses of `HARNESS_POLICY`, `provider-requests.ts`) asks a
+//   person under the synthetic `harness.ask` (`rules.ts` `harnessAsk`), which only a proven
+//   remembered allow of exactly its most specific name, applying to the session's project (or
+//   session), lifts. A plain `allow` rule never does. The built-in agent and `fake` keep "no
+//   match → allow".
+// - **Remembered allows lift asks here too** (7B Decision 12, wired by AM-0): the rule layers'
+//   `lifts` are passed to the rule set, so a person's remembered allow of exactly a request's name
+//   lifts a matching user, project, local or role `ask tool:*` rule (never a managed one).
 // - **While the `agent` profile is not enforced** (owner Q3a, 2026-11-12; the request's
 //   `unconfined`: its session sandbox runs `direct`, or under a launcher that confines nothing;
 //   `"cli"` when only the CLI process starts `direct`, owner question O5, and then only the
-//   write check below applies, since Finisher's shell is still confined),
+//   write check below applies, since Finisher's shell is still confined; for a CLI's own shell,
+//   `nativeShell`, the shell is the CLI's child, so `"cli"` reads as unconfined (AM-7), and its
+//   request asks under the managed rule before any other ask, since nothing could lift it),
 //   a managed-layer rule applies: a write tool's path outside `workspace/<session>/` is denied in
 //   every mode (as `plan` denies it always), and a shell command is asked (`UNCONFINED_SHELL_RULE`,
 //   layer `managed`: no remembered allow lifts it), so a person sees every shell command until
@@ -60,12 +75,12 @@ import { cliHomeVerdict, hostEnv, insideAsOpened } from "./cli-paths.ts";
 import { inventory } from "./cli-inventory.ts";
 import { overlapOf } from "./cli-overlap.ts";
 import { globMatch } from "./glob.ts";
-import { type Layer, NOTHING_RESOLVED, type RuleSource, RuleSet } from "./rules.ts";
+import { HARNESS_ASK_RULE, harnessAsk, type Layer, type Lifts, NOTHING_RESOLVED, type RuleSource, RuleSet } from "./rules.ts";
 
 /** The file tools that write (Claude Code's, Codex's patch, the built-in loop's). */
 export const WRITE_TOOLS: ReadonlySet<string> = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit", "apply_patch", "workspace_write"]);
-/** The shell's names (7D Decision 21): the CLI's own and Finisher's brokered one. */
-export const SHELL_TOOLS: readonly string[] = ["Bash", "mcp__finisher__shell"];
+/** The shell's names (7D Decision 21, AM-7): Claude Code's, Finisher's brokered one and Codex's. */
+export const SHELL_TOOLS: readonly string[] = ["Bash", "mcp__finisher__shell", "shell"];
 /**
  * The shell tools a harness's own CLI runs commands with, by its tool name, whose commands
  * `cli/attribution.ts` matches (inferred attribution): Claude Code's `Bash`; Codex's `shell`
@@ -105,12 +120,16 @@ export interface ProviderRequest {
   readonly unconfined?: boolean | "cli";
   /** The instance's CLI home (`cli-home.ts`): a file tool's path in it is denied (module docs). */
   readonly cliHome?: CliHomeRule;
+  /** A CLI harness's request: no match asks under `harness.ask` (module docs; set by the runtime). */
+  readonly finalAsk?: boolean;
+  /** The CLI's own shell (`shellToolsOf`): `unconfined: "cli"` reads as unconfined (module docs; set by the runtime). */
+  readonly nativeShell?: boolean;
 }
 
 /** A decision and why: the rule and layer that decided, or the mode. */
 export interface Explained {
   readonly decision: "allow" | "deny" | "ask";
-  readonly reason: "rule" | "mode" | "unconfined" | "sandbox" | "size" | "cliHome";
+  readonly reason: "rule" | "mode" | "unconfined" | "sandbox" | "size" | "cliHome" | "harness";
   readonly rule?: string;
   readonly layer?: Layer;
   /** The name the rules decided on (`tool:<Tool>…`), for a card. */
@@ -131,8 +150,10 @@ function textOf(input: unknown): string {
   return input === undefined || input === null ? "" : canonicalJson(input);
 }
 
-/** The tool names a request of `tool` is evaluated under: both of the shell's, else its own. */
-const aliasesOf = (tool: string): readonly string[] => (SHELL_TOOLS.includes(tool) ? [tool, ...SHELL_TOOLS.filter((t) => t !== tool)] : [tool]);
+/** The shell names rules are written under (7D Decision 21): every shell request is evaluated under them. */
+const SHELL_RULE_NAMES: readonly string[] = ["Bash", "mcp__finisher__shell"];
+/** The tool names a request of `tool` is evaluated under: its own, then the shell's rule names (module docs), else its own. */
+const aliasesOf = (tool: string): readonly string[] => (SHELL_TOOLS.includes(tool) ? [tool, ...SHELL_RULE_NAMES.filter((t) => t !== tool)] : [tool]);
 
 /** Every name a request is evaluated under (module docs), the plain tool name first. */
 export function toolNames(tool: string, input: unknown): string[] {
@@ -161,6 +182,19 @@ export function insideWorkspace(workspace: string, path: string): boolean {
   const rel = relative(workspace, resolve(workspace, path));
   return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
 }
+/**
+ * Whether `harness.ask` stands for a request no rule decided (module docs): the synthetic ask of
+ * its most specific name (the last name of its own tool), bound to the session's project, over
+ * the layers' rules and lifts. The name it asks on, or undefined when a remembered allow lifts it.
+ */
+function harnessAsked(rules: readonly Rule[], lifts: Lifts | undefined, names: readonly string[], s: Session): string | undefined {
+  const own = names.filter((n) => n === names[0] || n.startsWith(`${names[0]}(`));
+  const { rule, projectOf } = harnessAsk(own[own.length - 1]!, s.projectId);
+  const bound: Lifts = { remembered: lifts?.remembered ?? new Map(), projectOf: new Map([...(lifts?.projectOf ?? []), ...projectOf]), projectIds: lifts?.projectIds ?? [s.projectId] };
+  const o = new RuleSet([...rules, rule], bound).decide(names, s, NOTHING_RESOLVED);
+  return o.effect === "ask" && o.rule === rule ? (o.command ?? rule.command) : undefined;
+}
+
 export interface PermissionsDeps {
   readonly rules: RuleSource;
   /** The OS whose file system the paths are on (case folding); default this process's. */
@@ -184,7 +218,8 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
       const text = textOf(req.input);
       const big = text.length > TOOL_TEXT_MAX;
       const names = namesOf(req.tool, big ? "" : text);
-      const o = new RuleSet(big ? naming(layered.rules, req.tool) : layered.rules).decide(names, s, NOTHING_RESOLVED);
+      // The lifts are the layers' own (a big input's renamed rules match no remembered allow).
+      const o = new RuleSet(big ? naming(layered.rules, req.tool) : layered.rules, layered.lifts).decide(names, s, NOTHING_RESOLVED);
       const command = o.command ?? names[0]!;
       if (o.effect === "deny") return { decision: "deny", reason: "rule", rule: o.rule.id, layer: o.layer, command } satisfies Explained;
       const unconfined = req.unconfined === true || req.unconfined === "cli";
@@ -220,9 +255,17 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
         const inside = dir !== undefined && written !== undefined && insideAsOpened(join(dir, "workspace", s.id), written, req.cliHome?.home, unconfined, d.platform);
         if (!inside) return { decision: "deny", reason: s.mode === "plan" ? "mode" : "unconfined", command } satisfies Explained;
       }
+      // A CLI's own shell is its child: under "cli" it is unconfined too (AM-7), and nothing lifts
+      // its managed ask, so it is decided there before any other ask (AM-2).
+      const shell = SHELL_TOOLS.includes(req.tool);
+      if (shell && req.nativeShell === true && unconfined) return { decision: "ask", reason: "unconfined", rule: UNCONFINED_SHELL_RULE, layer: "managed", command } satisfies Explained;
       if (o.effect === "ask") return { decision: "ask", reason: "rule", rule: o.rule.id, layer: o.layer, command } satisfies Explained;
       if (big) return { decision: "ask", reason: "size", rule: OVERSIZED_RULE, layer: "managed", command } satisfies Explained;
-      if (req.unconfined === true && SHELL_TOOLS.includes(req.tool)) return { decision: "ask", reason: "unconfined", rule: UNCONFINED_SHELL_RULE, layer: "managed", command } satisfies Explained;
+      if (req.unconfined === true && shell) return { decision: "ask", reason: "unconfined", rule: UNCONFINED_SHELL_RULE, layer: "managed", command } satisfies Explained;
+      if (req.finalAsk === true) {
+        const asked = harnessAsked(layered.rules, layered.lifts, names, s);
+        if (asked !== undefined) return { decision: "ask", reason: "harness", rule: HARNESS_ASK_RULE, layer: "local", command: asked } satisfies Explained;
+      }
       return { decision: "allow", reason: "sandbox", command } satisfies Explained;
     });
   return {

@@ -29,6 +29,7 @@ import { budgetError, errorShape, harnessUnknown, limitsOf, NO_JOURNAL, parseRef
 import { call, closeLive, closeScope, type Live, openLive } from "./runtime-live.ts";
 import { OutboxDrainer } from "./runtime-outbox.ts";
 import { UsageAccounting } from "./runtime-usage.ts";
+import { harnessDecisionNode } from "./engine-harness.ts";
 import { handleRequest } from "./provider-requests.ts";
 import { type SessionSandboxes, unconfinedOf } from "./sandbox.ts";
 import type { SessionEvent } from "./session.ts";
@@ -403,6 +404,8 @@ export abstract class RuntimeEngine {
         }, e);
       case "requestCancelled":
         return this.deps.requests?.withdraw(sessionId, e.id);
+      case "harnessDecision": // A CLI's own decision: a session node only (`engine-harness.ts`).
+        return void (await node("approval", harnessDecisionNode(e, live.calls.get(e.providerId)?.callId)));
       case "usage":
         return this.#charge(live, runId, e);
       case "turnCompleted":

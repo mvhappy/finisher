@@ -12,13 +12,20 @@
 // - `agents.subagents.maxDepth` (1–8, default 3) and `.maxLive` (1–64, default 8): children per
 //   root session (7B Decision 17); `agents.maxLiveProviders` (1–64, default 4) and
 //   `agents.maxLiveBuiltin` (1–256, default 8): sessions in a run at once (Decision 19);
-// - `agents.claudeCode`: `{path?, enabled, chargePlanMoney?, idleCloseS?}` (idle close 1–86400 s, default 300, Decision 12) (plan 7D Decision 22): the Claude Code CLI to use (an
+// - `agents.claudeCode`: `{path?, enabled, chargePlanMoney?, idleCloseS?, autoMode?, bashSandbox?}` (idle close 1–86400 s, default 300, Decision 12) (plan 7D Decision 22): the Claude Code CLI to use (an
 //   absolute path; else `claude` on the server's `PATH`) and whether sessions may start on it,
 //   **on by default** (owner 2026-11-16 "ship", spec §8.6.4; it replaced "off until counsel");
-//   `agents.codex` likewise (`{enabled, chargePlanMoney?, idleCloseS?}`, on by default). Only an
+//   `agents.codex` likewise (`{enabled, chargePlanMoney?, idleCloseS?, guardian?}`, on by default). Only an
 //   explicit `false` turns a CLI off; an unusable `enabled`, section, `agents` or file reads as
 //   off (fail closed: a mistyped "off" never turns one on). The documented residuals
 //   (`claude/residuals.ts`) only warn;
+// - the CLIs' own modes (plan 7D/7E auto modes, AM-1 and AM-18; owner 2026-11-16 and 2026-11-18):
+//   `agents.claudeCode.autoMode` (Claude Code's auto mode, else manual), `agents.codex.guardian`
+//   (Codex's guardian reviews, else manual) and `agents.claudeCode.bashSandbox` (Claude Code's
+//   own Bash sandbox), each a boolean, **default `true`**, read per use (`claudeAutoMode`,
+//   `codexGuardian`, `claudeBashSandbox`): an instance takes the value at its launch. Only an
+//   explicit `false` is kept on the settings object; anything but a boolean is a reported problem
+//   and reads as the default (it never turns the CLI itself off);
 // - `agents.savedPrompts`: the owner's saved prompts (7B Task 10), a list read as-is here and
 //   decoded one by one by `saved-prompts.ts` (a bad one is reported, never the whole list);
 // - `training.closedModelTargets`: the counsel gate, default `pendingCounsel` (an unusable value
@@ -67,6 +74,10 @@ export interface ClaudeCodeSettings {
   readonly chargePlanMoney?: boolean;
   /** Seconds a session's CLI process may sit with no turn before it is closed (plan 7D Decision 12; default 300). */
   readonly idleCloseS?: number;
+  /** `false`: manual mode, every call asked (module docs; absent is auto mode, `claudeAutoMode`). */
+  readonly autoMode?: false;
+  /** `false`: Claude Code's own Bash sandbox off (module docs; absent is on, `claudeBashSandbox`). */
+  readonly bashSandbox?: false;
 }
 
 export const CLAUDE_CODE_DEFAULT: ClaudeCodeSettings = { enabled: true };
@@ -81,9 +92,25 @@ export interface CodexSettings {
   readonly chargePlanMoney?: boolean;
   /** As `ClaudeCodeSettings.idleCloseS` (default 300). */
   readonly idleCloseS?: number;
+  /** `false`: manual mode, `approvalsReviewer: "user"` (module docs; absent is the guardian, `codexGuardian`). */
+  readonly guardian?: false;
 }
 
 export const CODEX_DEFAULT: CodexSettings = { enabled: true };
+
+/** Whether Claude Code runs in its own auto mode (`agents.claudeCode.autoMode`, default `true`). */
+export const claudeAutoMode = (s: ClaudeCodeSettings): boolean => s.autoMode !== false;
+/** Whether Claude Code's own Bash sandbox is on (`agents.claudeCode.bashSandbox`, default `true`). */
+export const claudeBashSandbox = (s: ClaudeCodeSettings): boolean => s.bashSandbox !== false;
+/** Whether Codex's guardian reviews its approvals (`agents.codex.guardian`, default `true`). */
+export const codexGuardian = (s: CodexSettings): boolean => s.guardian !== false;
+
+/** A mode key (module docs): `{[key]: false}` for an explicit `false`, nothing otherwise (a non-boolean reported). */
+function readFlag<K extends string>(v: Record<string, unknown>, key: K, name: string, problems: string[]): { [k in K]?: false } {
+  const x = v[key];
+  if (x !== undefined && typeof x !== "boolean") problems.push(`${name}.${key} must be true or false`);
+  return (x === false ? { [key]: false } : {}) as { [k in K]?: false };
+}
 
 /** The keys both CLIs share, each checked on its own (`name` is `agents.<key>` in a problem). */
 function readCliKeys(v: Record<string, unknown>, name: string, problems: string[]): { enabled: boolean; chargePlanMoney?: true; idleCloseS?: number } {
@@ -106,7 +133,12 @@ function readClaudeCode(v: unknown, problems: string[]): ClaudeCodeSettings {
   }
   const path = typeof v.path === "string" && v.path !== "" ? v.path : undefined;
   if (v.path !== undefined && path === undefined) problems.push("agents.claudeCode.path must be a path");
-  return { ...(path === undefined ? {} : { path }), ...readCliKeys(v, "agents.claudeCode", problems) };
+  return {
+    ...(path === undefined ? {} : { path }),
+    ...readCliKeys(v, "agents.claudeCode", problems),
+    ...readFlag(v, "autoMode", "agents.claudeCode", problems),
+    ...readFlag(v, "bashSandbox", "agents.claudeCode", problems),
+  };
 }
 
 /** `agents.codex`, as `readClaudeCode` without a path. */
@@ -116,7 +148,7 @@ function readCodex(v: unknown, problems: string[]): CodexSettings {
     problems.push("agents.codex must be an object");
     return CLI_OFF;
   }
-  return readCliKeys(v, "agents.codex", problems);
+  return { ...readCliKeys(v, "agents.codex", problems), ...readFlag(v, "guardian", "agents.codex", problems) };
 }
 
 /** How far sessions spread (7B Decisions 17, 19). */

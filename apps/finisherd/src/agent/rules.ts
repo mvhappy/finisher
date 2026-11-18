@@ -174,6 +174,23 @@ export class RuleSet {
   }
 }
 
+/** The synthetic rule a CLI harness's request no rule decided asks under (`harnessAsk`). */
+export const HARNESS_ASK_RULE = "harness.ask";
+
+/**
+ * The synthetic ask of a CLI harness's request that no rule decided (plan 7D/7E auto modes,
+ * AM-2; owner, 2026-11-18, Q2(a)): a `local` ask of exactly `command` (the request's most
+ * specific name), bound to the session's project so that only a proven remembered allow of
+ * exactly that name, applying to that project (or its session), lifts it (`RuleSet.#lifted`).
+ * Built per request by `permissions.ts`, never stored or listed; `managed` could not carry it,
+ * since a managed ask is never lifted. A `*` in `command` is a glob that still matches the
+ * literal name it came from, and only the request's own names are evaluated against it.
+ */
+export function harnessAsk(command: string, projectId: string): { readonly rule: Rule; readonly projectOf: ReadonlyMap<Rule, string> } {
+  const rule: Rule = { id: HARNESS_ASK_RULE, layer: "local", effect: "ask", command, source: "harness", createdAt: 0 };
+  return { rule, projectOf: new Map([[rule, projectId]]) };
+}
+
 /** Where a call stands for the rule layers. */
 export interface RuleContext {
   readonly session?: Session;
