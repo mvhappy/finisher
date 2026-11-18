@@ -215,8 +215,9 @@ mod tests {
     /// 3,200 bytes of JSON print as 3,201 with the newline: 801 tokens, so it is cut.
     #[test]
     fn fit_counts_the_newline() {
-        let base = json!({ "tries": ["", "b"] }).to_string().len();
-        let v = json!({ "tries": ["a".repeat(MAX_TOKENS * 4 - base), "b"] });
+        let entry = "b".repeat(40);
+        let base = json!({ "pad": "", "tries": [entry] }).to_string().len();
+        let v = json!({ "pad": "a".repeat(MAX_TOKENS * 4 - base), "tries": [entry] });
         assert_eq!(v.to_string().len(), MAX_TOKENS * 4);
         let cut = fit(v, MAX_TOKENS);
         assert_eq!(cut["truncated"]["tries"], 1, "{cut}");
