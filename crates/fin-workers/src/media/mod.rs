@@ -45,6 +45,9 @@
 //! - `media.svgCheck` v1 (6D Decision 13, cold and single-use): an SVG converted and drawn once
 //!   at its largest raster under the host's time and memory limits, so a look may draw it
 //!   (`svg_check.rs`; the conversion is `svgs::draw`, the look's own).
+//! - `media.encoderQuality` v1 (6E Task 30, cold): the per-machine quality check of each
+//!   hardware video encoder the probe lists (`encoder_quality.rs`), whose answer `finisherd`
+//!   keeps in its server data for the export's encoder choice.
 //! - `media.matteEncode` v1 (6D Task 17, cold and single-use): a producer's alpha chunks encoded
 //!   as a full-range luma AV1 at the source's sample table (`matte_encode.rs`); test-hooks
 //!   builds add `media.testMatteProducer`, the producer that writes such chunks
@@ -66,6 +69,7 @@ mod caps;
 mod captions_src;
 mod diag;
 mod encode_pipeline;
+mod encoder_quality;
 #[cfg(feature = "test-hooks")]
 mod escape;
 mod fonts;
@@ -127,6 +131,7 @@ static KINDS: &[KindVersion] = &[
     #[cfg(feature = "test-hooks")]
     KindVersion::new("media.testMatteProducer", 1),
     KindVersion::new(render::KIND, 1),
+    KindVersion::new("media.encoderQuality", 1),
 ];
 
 /// The GPU state a warm worker keeps.
@@ -281,6 +286,7 @@ impl Family for MediaFamily {
                 crate::test_family::matte_producer::run(job, ctx, self.warm)
             }
             (render::KIND, 1) => render::run(job, ctx, &mut self.state),
+            ("media.encoderQuality", 1) => encoder_quality::run(job, ctx, &mut self.state),
             (kind, version) => Err(JobError::new(
                 "JOB_KIND_UNKNOWN",
                 format!("family media has no kind {kind} v{version}"),

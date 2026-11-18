@@ -35,6 +35,7 @@ import type { MediaCacheService } from "./cache.ts";
 import { CapTokens } from "./cap-tokens.ts";
 import { makeMediaHttp, type MediaRequestHandler } from "./http.ts";
 import { adapterMissingOf, type CapabilitiesCache, mediaCapabilities, pinFirst } from "./caps.ts";
+import { encoderQuality } from "./encoder-quality.ts";
 import { itemsOf, makePcmService, type PcmService, pcm16mStage } from "./pcm.ts";
 import { MEDIA_SYSTEM_OWNER, type ProxyService, makeProxyService } from "./proxy.ts";
 import { type ThumbsService, makeThumbsService } from "./thumbs.ts";
@@ -139,6 +140,8 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       const capabilities = mediaCapabilities({
         engine,
         log,
+        // 6E Task 30: the hardware encoders' export quality, kept in server data only.
+        ...(serverData === undefined ? {} : { quality: encoderQuality({ serverData, engine, log }) }),
         onAnswer: () => {
           if (staged) return;
           staged = true;

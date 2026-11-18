@@ -1659,6 +1659,13 @@ export type ExclusionReason = "openFailed" | "failed" | "hung";
  */
 export type EffectDomain = "visual" | "audio";
 /**
+ * Why a check failed.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "QualifyFailure".
+ */
+export type QualifyFailure = "psnr" | "ssim" | "frameCount" | "frameId" | "keyframes" | "size" | "encode" | "decode";
+/**
  * `auto`: a hardware encoder that passed this machine's quality check, else software;
  * `software`: software encoders only, for when the same encoder on every machine matters more
  * than speed. A class of capability, never a backend (Decision 2); output is still not
@@ -7271,6 +7278,7 @@ export interface EncoderCaps {
   backend: string;
   class: VendorClass;
   codec: VideoCodec;
+  exportQuality?: ExportQuality;
   /**
    * Runs on hardware (VideoToolbox, a hardware MFT, Microsoft's own hardware MFT); the
    * `hwenc` pool and the proxy kind's resources key on it (Tasks 9, 14).
@@ -7288,6 +7296,89 @@ export interface EncoderCaps {
    * Concurrent sessions that opened, up to 4; absent when not counted.
    */
   sessionLimit?: number;
+}
+/**
+ * An encoder row's export quality in the capability answer `finisherd` serves (filled from its
+ * server data, never by the worker): whether it passed this machine's current check, its worst
+ * frame and when it ran (RFC 3339). A failure carries `gpuDriver` guidance.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ExportQuality".
+ */
+export interface ExportQuality {
+  at: string;
+  guidance?: Guidance;
+  pass: boolean;
+  psnr: number;
+  ssim: number;
+}
+/**
+ * One encoder's check.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "EncoderCheck".
+ */
+export interface EncoderCheck {
+  adapter?: AdapterId;
+  backend: string;
+  /**
+   * Stream bytes.
+   */
+  bytes: number;
+  class: VendorClass;
+  /**
+   * The error code of an `encode` or `decode` failure.
+   */
+  code?: string;
+  codec: VideoCodec;
+  failure?: QualifyFailure;
+  /**
+   * Frames encoded a second (encode only).
+   */
+  fps: number;
+  /**
+   * The first frame at fault, when one is.
+   */
+  frame?: number;
+  /**
+   * Frames that came back.
+   */
+  frames: number;
+  pass: boolean;
+  /**
+   * Absent when no frame came back to measure.
+   */
+  worst?: QualityWorst;
+}
+/**
+ * The worst frame's measures (PSNR in dB, capped at [`PSNR_CAP`]; SSIM of luma).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "QualityWorst".
+ */
+export interface QualityWorst {
+  psnr: number;
+  ssim: number;
+}
+/**
+ * `media.encoderQuality` params: the encoders to check (`backend`, `codec`); empty checks every
+ * hardware video encoder the worker's own probe lists.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "EncoderQualityParams".
+ */
+export interface EncoderQualityParams {
+  encoders?: BackendRef[];
+}
+/**
+ * What `media.encoderQuality` answers: one check per encoder, made by `checkVersion`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "EncoderQualityResult".
+ */
+export interface EncoderQualityResult {
+  checkVersion: number;
+  checks: EncoderCheck[];
 }
 /**
  * A project's status as fin-node serves it (`status()`, `takeover()` and the `status` event:
@@ -10355,6 +10446,11 @@ export interface MediaCapabilities {
  * via the `definition` "WorkerInfo".
  */
 export interface WorkerInfo {
+  /**
+   * The worker's [`QUALITY_CHECK_VERSION`](super::QUALITY_CHECK_VERSION) (6E Task 30): a kept
+   * result of another version is stale. An answer from before it has none.
+   */
+  qualityCheck?: number;
   /**
    * [`RENDER_VERSION`](crate::RENDER_VERSION): part of every cache key (spec §2.5).
    */

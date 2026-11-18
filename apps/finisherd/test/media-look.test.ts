@@ -228,7 +228,7 @@ describe("media.capabilities", () => {
       expect(vt?.sessionLimit).toBeGreaterThanOrEqual(1);
     }
     // No profile is applied here (the worker profile is not ready by default): `none` (6B-1 Task 18).
-    expect(c.worker).toEqual({ version: expect.stringMatching(/^\d+\.\d+\.\d+/), renderVersion: 4, sandbox: "none", shaderDigest: expect.stringMatching(/^[0-9a-f]{16}$/) });
+    expect(c.worker).toEqual({ version: expect.stringMatching(/^\d+\.\d+\.\d+/), renderVersion: 4, sandbox: "none", shaderDigest: expect.stringMatching(/^[0-9a-f]{16}$/), qualityCheck: 1 });
     expect(c.gpu === null || typeof c.gpu?.vendor === "number").toBe(true);
     const jobs = s.t.engine.list({}).jobs.filter((j) => j.kind === "media.capabilities").length;
     expect(await Effect.runPromise(caps(OWNER))).toEqual(first);

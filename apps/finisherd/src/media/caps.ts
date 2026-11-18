@@ -33,6 +33,10 @@
 //   Unless `FIN_GPU=software`, a look waits for
 //   the first answer before it is submitted (`pinFirst`, 6D review S1). A pin that stays missing
 //   through a media job's retries gets a notice and stays (SF1): never dropped for the run.
+// - **Export quality** (6E Task 30): given `quality` (`encoder-quality.ts`), each answer kept is
+//   handed to it (it checks the hardware encoders without a current result), and every answer
+//   served carries each hardware encoder's `exportQuality` from the server's data; `requalify`
+//   (`fin media caps --requalify`) checks them again.
 import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import type { MediaCapabilities } from "@finisher/core-types";
 import { Cause, Effect, Exit, Option } from "effect";
@@ -40,6 +44,7 @@ import { finError } from "../errors.ts";
 import { MEDIA_CAPABILITIES } from "../jobs/kinds/media.capabilities.ts";
 import { MEDIA_FAMILY } from "../jobs/kinds/media.look.ts";
 import type { JobEngine } from "../jobs/api.ts";
+import type { EncoderQuality } from "./encoder-quality.ts";
 import type { MediaRpcDeps } from "./look.ts";
 import { BUDGETS } from "@finisher/contracts/budgets";
 
@@ -131,6 +136,8 @@ export type CapabilitiesCache = ((owner: JobOwner) => Effect.Effect<MediaCapabil
   readonly adapterMissing: (wanted: string) => void;
   /** Cancels the pending re-probe and schedules no more (server shutdown). */
   readonly dispose: () => void;
+  /** The answer, with its hardware encoders' export quality checked again (6E Task 30): `requalifying` names the check's job when one started. */
+  readonly requalify: (owner: JobOwner) => Effect.Effect<MediaCapabilities & { requalifying?: string }, FinError>;
 };
 
 /** A probe: its number (in start order) and the wait on its job that its callers share now. */
@@ -150,6 +157,8 @@ export function mediaCapabilities(deps: {
   readonly now?: () => number;
   /** Runs `f` after `ms` and answers its cancel (default: an unref'd timer; tests run it themselves). */
   readonly schedule?: (f: () => void, ms: number) => () => void;
+  /** The hardware encoders' export quality (6E Task 30); absent: answers carry none. */
+  readonly quality?: EncoderQuality;
 }): CapabilitiesCache {
   const now = deps.now ?? Date.now;
   let cached: MediaCapabilities | undefined;
@@ -206,6 +215,7 @@ export function mediaCapabilities(deps: {
     // A re-probe's answer keeps the run's pin; it pins only while the run has none (see the header).
     if (hostPin === undefined) pin(answer);
     if (first) deps.onAnswer?.(answer);
+    deps.quality?.answered(answer);
     if (!final) later();
   };
   /** Probe `flight`'s end: its answer applied, else its failure kept. */
@@ -252,7 +262,8 @@ export function mediaCapabilities(deps: {
       if (!disposed) void probe(REPROBE_OWNER);
     }, ms);
   };
-  const ask = (owner: JobOwner): Effect.Effect<MediaCapabilities, FinError> =>
+  const served = (a: MediaCapabilities): MediaCapabilities => (deps.quality === undefined ? a : deps.quality.annotate(a));
+  const raw = (owner: JobOwner): Effect.Effect<MediaCapabilities, FinError> =>
     Effect.suspend(() => {
       if (cached !== undefined) return Effect.succeed(cached);
       // Kept whether or not a timed-out job runs on: a call past the keep waits on that job.
@@ -274,5 +285,12 @@ export function mediaCapabilities(deps: {
     cancel?.();
     cancel = undefined;
   };
-  return Object.assign(ask, { current: () => cached, adapterMissing, dispose });
+  const ask = (owner: JobOwner): Effect.Effect<MediaCapabilities, FinError> => Effect.map(raw(owner), served);
+  const requalify = (owner: JobOwner): Effect.Effect<MediaCapabilities & { requalifying?: string }, FinError> =>
+    Effect.gen(function* () {
+      const answer = yield* raw(owner);
+      const job = deps.quality === undefined ? undefined : yield* deps.quality.requalify(answer);
+      return { ...served(answer), ...(job === undefined ? {} : { requalifying: job }) };
+    });
+  return Object.assign(ask, { current: () => (cached === undefined ? undefined : served(cached)), adapterMissing, dispose, requalify });
 }

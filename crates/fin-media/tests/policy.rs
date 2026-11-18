@@ -25,21 +25,25 @@ const TABLE: &[(VendorClass, EncodePurpose, &str)] = &[
     (VendorClass::Os,       EncodePurpose::Matte,       "..H...."),
     (VendorClass::Os,       EncodePurpose::Proxy,       "..H...."),
     (VendorClass::Os,       EncodePurpose::TestFixture, "......."),
+    (VendorClass::Os,       EncodePurpose::Qualify,     "..H...."),
     (VendorClass::Software, EncodePurpose::Export,      "..H...."),
     (VendorClass::Software, EncodePurpose::QaRender,    "..H...."),
     (VendorClass::Software, EncodePurpose::Matte,       "..H...."),
     (VendorClass::Software, EncodePurpose::Proxy,       "..H...."),
     (VendorClass::Software, EncodePurpose::TestFixture, "......."),
+    (VendorClass::Software, EncodePurpose::Qualify,     "..H...."),
     (VendorClass::Plugin,   EncodePurpose::Export,      "......."),
     (VendorClass::Plugin,   EncodePurpose::QaRender,    "......."),
     (VendorClass::Plugin,   EncodePurpose::Matte,       "......."),
     (VendorClass::Plugin,   EncodePurpose::Proxy,       "......."),
     (VendorClass::Plugin,   EncodePurpose::TestFixture, "......."),
+    (VendorClass::Plugin,   EncodePurpose::Qualify,     "......."),
     (VendorClass::Gpu,      EncodePurpose::Export,      "GGGGGGG"),
     (VendorClass::Gpu,      EncodePurpose::QaRender,    "GGGGGGG"),
     (VendorClass::Gpu,      EncodePurpose::Matte,       "GGGGGGG"),
     (VendorClass::Gpu,      EncodePurpose::Proxy,       "..H...."),
     (VendorClass::Gpu,      EncodePurpose::TestFixture, "......."),
+    (VendorClass::Gpu,      EncodePurpose::Qualify,     "..H...."),
 ];
 
 fn outcome(class: VendorClass, codec: VideoCodec, purpose: EncodePurpose) -> char {
@@ -86,6 +90,21 @@ fn gpu_never_for_export_qa_matte() {
     }
     assert!(!EncodePurpose::Proxy.distributed());
     assert!(encoder_allowed(VendorClass::Gpu, VideoCodec::H264, EncodePurpose::Proxy).is_ok());
+}
+
+#[test]
+fn qualify_takes_every_class_and_is_never_distributed() {
+    // 6E Task 30: the per-machine quality check encodes a pattern that never leaves the machine;
+    // any class may run it, and HEVC's rule holds.
+    assert!(!EncodePurpose::Qualify.distributed());
+    assert!(!EncodePurpose::Qualify.test_fixture());
+    assert!(EncodePurpose::ALL.contains(&EncodePurpose::Qualify));
+    for class in VendorClass::ALL {
+        assert!(encoder_allowed(class, VideoCodec::H264, EncodePurpose::Qualify).is_ok());
+    }
+    let r =
+        encoder_allowed(VendorClass::Gpu, VideoCodec::Hevc, EncodePurpose::Qualify).unwrap_err();
+    assert_eq!(r.reason, PolicyReason::HevcBuiltIn);
 }
 
 #[test]

@@ -297,6 +297,7 @@ fn v2(codecs: Vec<CodecCaps>, audio: Vec<AudioCodecCaps>) -> MediaCapabilities {
             render_version: 2,
             sandbox: WorkerSandbox::None,
             shader_digest: None,
+            quality_check: None,
         },
     }
 }
@@ -311,6 +312,7 @@ fn enc(backend: &str, class: VendorClass, codec: VideoCodec, hw: bool) -> Encode
         intra_fps: None,
         session_limit: None,
         adapter: None,
+        export_quality: None,
     }
 }
 

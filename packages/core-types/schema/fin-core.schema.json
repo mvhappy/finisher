@@ -4912,6 +4912,9 @@
         "codec": {
           "$ref": "#/$defs/VideoCodec"
         },
+        "exportQuality": {
+          "$ref": "#/$defs/ExportQuality"
+        },
         "hw": {
           "description": "Runs on hardware (VideoToolbox, a hardware MFT, Microsoft's own hardware MFT); the\n`hwenc` pool and the proxy kind's resources key on it (Tasks 9, 14).",
           "type": "boolean"
@@ -4939,6 +4942,75 @@
         "codec",
         "hw",
         "intraOnly"
+      ],
+      "type": "object"
+    },
+    "EncoderCheck": {
+      "description": "One encoder's check.",
+      "properties": {
+        "adapter": {
+          "$ref": "#/$defs/AdapterId"
+        },
+        "backend": {
+          "type": "string"
+        },
+        "bytes": {
+          "description": "Stream bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "class": {
+          "$ref": "#/$defs/VendorClass"
+        },
+        "code": {
+          "description": "The error code of an `encode` or `decode` failure.",
+          "type": "string"
+        },
+        "codec": {
+          "$ref": "#/$defs/VideoCodec"
+        },
+        "failure": {
+          "$ref": "#/$defs/QualifyFailure"
+        },
+        "fps": {
+          "description": "Frames encoded a second (encode only).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "frame": {
+          "description": "The first frame at fault, when one is.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "frames": {
+          "description": "Frames that came back.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pass": {
+          "type": "boolean"
+        },
+        "worst": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/QualityWorst"
+            }
+          ],
+          "description": "Absent when no frame came back to measure."
+        }
+      },
+      "required": [
+        "backend",
+        "class",
+        "codec",
+        "pass",
+        "fps",
+        "frames",
+        "bytes"
       ],
       "type": "object"
     },
@@ -4990,6 +5062,40 @@
         "codec",
         "hw",
         "intraOnly"
+      ],
+      "type": "object"
+    },
+    "EncoderQualityParams": {
+      "additionalProperties": false,
+      "description": "`media.encoderQuality` params: the encoders to check (`backend`, `codec`); empty checks every\nhardware video encoder the worker's own probe lists.",
+      "properties": {
+        "encoders": {
+          "items": {
+            "$ref": "#/$defs/BackendRef"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "EncoderQualityResult": {
+      "description": "What `media.encoderQuality` answers: one check per encoder, made by `checkVersion`.",
+      "properties": {
+        "checkVersion": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "checks": {
+          "items": {
+            "$ref": "#/$defs/EncoderCheck"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "checkVersion",
+        "checks"
       ],
       "type": "object"
     },
@@ -6383,6 +6489,35 @@
       },
       "required": [
         "lines"
+      ],
+      "type": "object"
+    },
+    "ExportQuality": {
+      "description": "An encoder row's export quality in the capability answer `finisherd` serves (filled from its\nserver data, never by the worker): whether it passed this machine's current check, its worst\nframe and when it ran (RFC 3339). A failure carries `gpuDriver` guidance.",
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "guidance": {
+          "$ref": "#/$defs/Guidance"
+        },
+        "pass": {
+          "type": "boolean"
+        },
+        "psnr": {
+          "format": "double",
+          "type": "number"
+        },
+        "ssim": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "pass",
+        "psnr",
+        "ssim",
+        "at"
       ],
       "type": "object"
     },
@@ -19122,6 +19257,69 @@
       "type": "array",
       "uniqueItems": true
     },
+    "QualifyFailure": {
+      "description": "Why a check failed.",
+      "oneOf": [
+        {
+          "const": "psnr",
+          "description": "A frame's PSNR is below [`PSNR_FLOOR`].",
+          "type": "string"
+        },
+        {
+          "const": "ssim",
+          "description": "A frame's SSIM is below [`SSIM_FLOOR`].",
+          "type": "string"
+        },
+        {
+          "const": "frameCount",
+          "description": "More or fewer frames came back than went in.",
+          "type": "string"
+        },
+        {
+          "const": "frameId",
+          "description": "A frame came back with another id, none, or another size.",
+          "type": "string"
+        },
+        {
+          "const": "keyframes",
+          "description": "A keyframe missing where asked, or one where not asked.",
+          "type": "string"
+        },
+        {
+          "const": "size",
+          "description": "The stream is over [`size_cap`].",
+          "type": "string"
+        },
+        {
+          "const": "encode",
+          "description": "The encoder did not open, failed or hung (`code` says which).",
+          "type": "string"
+        },
+        {
+          "const": "decode",
+          "description": "This machine's decoder could not read the stream back (`code`).",
+          "type": "string"
+        }
+      ]
+    },
+    "QualityWorst": {
+      "description": "The worst frame's measures (PSNR in dB, capped at [`PSNR_CAP`]; SSIM of luma).",
+      "properties": {
+        "psnr": {
+          "format": "double",
+          "type": "number"
+        },
+        "ssim": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "psnr",
+        "ssim"
+      ],
+      "type": "object"
+    },
     "QuarantineSummary": {
       "description": "Records set aside now (`current` quarantine rows).",
       "properties": {
@@ -25506,6 +25704,12 @@
     "WorkerInfo": {
       "description": "The worker binary's versions and confinement (v2).",
       "properties": {
+        "qualityCheck": {
+          "description": "The worker's [`QUALITY_CHECK_VERSION`](super::QUALITY_CHECK_VERSION) (6E Task 30): a kept\nresult of another version is stale. An answer from before it has none.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "renderVersion": {
           "description": "[`RENDER_VERSION`](crate::RENDER_VERSION): part of every cache key (spec §2.5).",
           "format": "uint32",

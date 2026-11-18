@@ -157,6 +157,10 @@ fn main() {
         // The export preflight (6E Task 8a): its facts and its report.
         g.subschema_for::<fin_media::export::preflight::PreflightFacts>();
         g.subschema_for::<fin_media::export::preflight::PreflightReport>();
+        // `media.encoderQuality` (6E Task 30): params and result (`ExportQuality` rides the
+        // capability answer).
+        g.subschema_for::<fin_media::jobs::EncoderQualityParams>();
+        g.subschema_for::<fin_media::jobs::EncoderQualityResult>();
         g.subschema_for::<fin_library::RawRel>();
         g.subschema_for::<fin_library::Expect>();
         g.subschema_for::<fin_library::ScanEntry>();

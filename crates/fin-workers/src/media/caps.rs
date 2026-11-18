@@ -61,6 +61,7 @@ pub(crate) fn answer(
             render_version: RENDER_VERSION,
             sandbox,
             shader_digest: Some(fin_compositor::shader_digest().to_string()),
+            quality_check: Some(fin_media::jobs::QUALITY_CHECK_VERSION),
         },
     }
 }
@@ -99,7 +100,7 @@ fn gpu_of(opened: Result<GpuAdapter, JobError>) -> Result<Option<GpuAdapter>, Jo
 
 /// The report `slot` holds, else a fresh one from `probe`, kept in `slot` unless it is
 /// provisional ([`Report::provisional`]).
-fn kept(slot: &mut Option<Report>, probe: impl FnOnce() -> Report) -> Report {
+pub(crate) fn kept(slot: &mut Option<Report>, probe: impl FnOnce() -> Report) -> Report {
     if let Some(r) = slot {
         return r.clone();
     }

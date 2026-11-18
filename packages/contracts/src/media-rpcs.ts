@@ -11,7 +11,8 @@ import { AssetReprobePayload, AssetReprobeSuccess, MediaCacheGcPayload, MediaCac
 export const MEDIA_RPCS = [
   /** Plan 6A Task 13: looks at a timeline, and what this machine's media worker can do. */
   Rpc.make("media.look", { payload: MediaLookPayload, success: MediaLookSuccess, error: FinError }),
-  Rpc.make("media.capabilities", { payload: Schema.Struct({}), success: MediaCapabilitiesSuccess, error: FinError }),
+  /** 6E Task 30: `requalify` checks the hardware encoders' export quality again (`fin media caps --requalify`). */
+  Rpc.make("media.capabilities", { payload: Schema.Struct({ requalify: Schema.optional(Schema.Boolean) }), success: MediaCapabilitiesSuccess, error: FinError }),
   /** 6B-1 Task 13: the media cache's status, and an eviction down to the cap or lower. */
   Rpc.make("media.cache.status", { payload: Schema.Struct({}), success: MediaCacheStatusSuccess, error: FinError }),
   Rpc.make("media.cache.gc", { payload: MediaCacheGcPayload, success: MediaCacheGcSuccess, error: FinError }),

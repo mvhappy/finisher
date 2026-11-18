@@ -6,18 +6,23 @@ Plan `docs/superpowers/plans/2026-11-14-sub-project-6e-export.md` Batch J: Task 
 (chooser + `encoder_allowed` under OD4). Gitea #145, #143, #144.
 
 ## Status
-- Task 32: done (Rust tests green; TS tests pending the fin-node napi build)
-- Task 30: not started
-- Task 31: not started
+- Task 32: committed (Rust green; TS tests pending the fin-node test build)
+- Task 30: committed
+- Task 31: in progress
 
 ## Next step
-Task 30: frame-id pattern out of `testing` (shipped check needs it), Qualify purpose, worker kind,
-server-data store + caps annotation in finisherd.
+Task 31: policy, chooser (qualified hw first, softwareOnly, notQualified), worker backstop,
+report `qualified`, render params from finisherd.
 
 ## Blockers/questions
 - Task 32 takes host API 1.5 (`formatTemplates[].video.encoder`); a branch landing first that
   also takes 1.5 needs renumbering at merge.
+- Task 30: the worker's quality key can only check adapter ids + check version (driver and OS
+  build are server-side, in server data); `requalify` rides `server.read` like caps.
 
 ## Last verification
-- cargo test --no-fail-fast -p fin-media -p fin-plugin-api -p fin (fin-media/testing): all pass
-  but fin's server-test guard (no fin-node napi binary built yet)
+- Task 30: cargo test -p fin-media -p fin-workers --features testing green but family_test
+  sleep_echo_and_flood under flock (inherited lock fd; passes without flock); vitest 5 files
+  green; gates 40/40.
+- Task 32: cargo test -p fin-media -p fin-plugin-api -p fin: green except fin's server-test guard
+  (needs the fin-node build)

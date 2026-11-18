@@ -25,6 +25,7 @@ fn answer(r: &fin_codecs::probe::Report) -> MediaCapabilities {
             render_version: fin_media::RENDER_VERSION,
             sandbox: WorkerSandbox::None,
             shader_digest: None,
+            quality_check: None,
         },
     }
 }

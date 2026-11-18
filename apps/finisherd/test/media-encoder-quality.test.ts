@@ -1,0 +1,152 @@
+// The hardware export encoders' per-machine quality check (6E Task 30, OD4): its results kept in
+// server data only, keyed by the driver and the OS build, and the `exportQuality` they put on
+// the capability answer the server serves.
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { EncoderCaps, EncoderQualityResult, MediaCapabilities } from "@finisher/core-types";
+import { Effect } from "effect";
+import { afterEach, describe, expect, test } from "vitest";
+import { mediaCapabilities } from "../src/media/caps.ts";
+import { ENCODER_QUALITY_FILE, encoderQuality, FAILED_GUIDANCE, MEDIA_ENCODER_QUALITY } from "../src/media/encoder-quality.ts";
+import { mediaEncoderQualityKind } from "../src/jobs/kinds/media.encoderQuality.ts";
+
+const OWNER = { kind: "system", id: "test" } as const;
+const dirs: string[] = [];
+afterEach(() => {
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+const serverData = (): string => {
+  const d = mkdtempSync(join(tmpdir(), "fin-eq-"));
+  dirs.push(d);
+  return d;
+};
+
+const encoder = (backend: string, cls: EncoderCaps["class"], hw: boolean, adapter = true): EncoderCaps => ({
+  backend,
+  class: cls,
+  codec: backend === "svt-av1" ? "av1" : "h264",
+  hw,
+  intraOnly: false,
+  ...(adapter ? { adapter: { vendorId: 0x1002, deviceId: 0x7550, driverMajor: 32 } } : {}),
+});
+
+const answer = (driverId = "d1", qualityCheck: number | null = 1): MediaCapabilities =>
+  ({
+    codecs: [],
+    audio: [],
+    encoders: [encoder("mf-hw", "gpu", true), encoder("mf-ms", "os", false, false), encoder("svt-av1", "software", false, false)],
+    gpu: { backend: "dx12", deviceType: "discrete", name: "GPU", vendor: 0x1002, device: 0x7550, software: false, adaptersSeen: 1, pick: "best", pinned: false, pinSource: "probe", driverId },
+    worker: { version: "0.0.0", renderVersion: 4, sandbox: "none", ...(qualityCheck === null ? {} : { qualityCheck }) },
+  }) as unknown as MediaCapabilities;
+
+const result = (pass: boolean, psnr = pass ? 50.4 : 31.2): EncoderQualityResult => ({
+  checkVersion: 1,
+  checks: [{ backend: "mf-hw", class: "gpu", codec: "h264", pass, worst: { psnr, ssim: pass ? 0.997 : 0.9 }, fps: 342, frames: 60, bytes: 1_900_000, ...(pass ? {} : { failure: "psnr", frame: 3 }) }],
+});
+
+const row = (a: MediaCapabilities, backend: string) => a.encoders.find((e) => e.backend === backend);
+const AT = new Date("2026-11-18T16:00:00Z");
+
+describe("media.encoderQuality (6E Task 30)", () => {
+  test("the kind is cold, in the hwenc pool, the server's own", () => {
+    const k = mediaEncoderQualityKind();
+    expect(k).toMatchObject({ kind: MEDIA_ENCODER_QUALITY, version: 1, family: "media", warm: false, resources: ["hwenc"], maxAttempts: 1 });
+    expect(k.files ?? []).toEqual([]);
+  });
+
+  test("unchecked_encoder_has_no_quality", () => {
+    const q = encoderQuality({ serverData: serverData(), osBuild: "os 1" });
+    const a = q.annotate(answer());
+    for (const e of a.encoders) expect(e.exportQuality).toBeUndefined();
+    // Only the hardware encoder is checked: software and the OS's software MFT never are.
+    expect(q.unchecked(answer())).toEqual([{ backend: "mf-hw", codec: "h264" }]);
+    // An older worker (no check version) is neither annotated nor checked.
+    expect(q.unchecked(answer("d1", null))).toEqual([]);
+  });
+
+  test("caps_answer_carries_export_quality", () => {
+    const q = encoderQuality({ serverData: serverData(), osBuild: "os 1", now: () => AT });
+    q.record(answer(), result(true));
+    const a = q.annotate(answer());
+    expect(row(a, "mf-hw")?.exportQuality).toEqual({ pass: true, psnr: 50.4, ssim: 0.997, at: "2026-11-18T16:00:00.000Z" });
+    expect(row(a, "mf-ms")?.exportQuality).toBeUndefined();
+    expect(row(a, "svt-av1")?.exportQuality).toBeUndefined();
+    expect(q.unchecked(answer())).toEqual([]);
+    // A failure carries gpuDriver guidance.
+    q.record(answer(), result(false));
+    expect(row(q.annotate(answer()), "mf-hw")?.exportQuality).toEqual({ pass: false, psnr: 31.2, ssim: 0.9, at: "2026-11-18T16:00:00.000Z", guidance: FAILED_GUIDANCE });
+    expect(FAILED_GUIDANCE.code).toBe("gpuDriver");
+  });
+
+  test("result_keyed_by_driver_and_os", () => {
+    const sd = serverData();
+    const q = encoderQuality({ serverData: sd, osBuild: "os 1", now: () => AT });
+    q.record(answer("d1"), result(true));
+    expect(row(q.annotate(answer("d1")), "mf-hw")?.exportQuality?.pass).toBe(true);
+    // A new driver: stale, checked again.
+    expect(row(q.annotate(answer("d2")), "mf-hw")?.exportQuality).toBeUndefined();
+    expect(q.unchecked(answer("d2"))).toEqual([{ backend: "mf-hw", codec: "h264" }]);
+    // A new check version: stale.
+    expect(q.unchecked(answer("d1", 2))).toEqual([{ backend: "mf-hw", codec: "h264" }]);
+    // Another OS build reading the same file: stale.
+    const other = encoderQuality({ serverData: sd, osBuild: "os 2" });
+    expect(row(other.annotate(answer("d1")), "mf-hw")?.exportQuality).toBeUndefined();
+    // The same build in a later run: kept.
+    const again = encoderQuality({ serverData: sd, osBuild: "os 1" });
+    expect(row(again.annotate(answer("d1")), "mf-hw")?.exportQuality?.pass).toBe(true);
+    // A new driver's result replaces the old one (one entry per encoder).
+    q.record(answer("d2"), result(true));
+    const kept = JSON.parse(readFileSync(join(sd, ENCODER_QUALITY_FILE), "utf8")) as { entries: Array<{ key: { driver: string } }> };
+    expect(kept.entries.map((e) => e.key.driver)).toEqual(["d2"]);
+  });
+
+  test("result_kept_in_server_data_only", () => {
+    const sd = serverData();
+    const q = encoderQuality({ serverData: sd, osBuild: "os 1", now: () => AT });
+    q.record(answer(), result(true));
+    // One file, under the server's own data.
+    expect(readdirSync(sd)).toEqual(["media"]);
+    expect(readdirSync(join(sd, "media"))).toEqual(["encoder-quality.json"]);
+    const doc = JSON.parse(readFileSync(join(sd, ENCODER_QUALITY_FILE), "utf8")) as { entries: Array<{ key: unknown }> };
+    expect(doc.entries[0]?.key).toEqual({ backend: "mf-hw", codec: "h264", adapter: { vendorId: 0x1002, deviceId: 0x7550 }, driver: "d1", osBuild: "os 1", checkVersion: 1 });
+    // The answer served carries no driver or OS string.
+    const text = JSON.stringify(q.annotate(answer()).encoders);
+    expect(text).not.toContain("os 1");
+    expect(row(q.annotate(answer()), "mf-hw")?.exportQuality).not.toHaveProperty("driver");
+  });
+
+  test("the capability cache checks unchecked hardware encoders and serves the result", async () => {
+    const sd = serverData();
+    const submitted: Array<{ kind: string; params: unknown }> = [];
+    const engine = {
+      submit: (_o: unknown, spec: { kind: string; params: unknown }) =>
+        Effect.sync(() => {
+          submitted.push(spec);
+          return { id: `j${submitted.length}` };
+        }),
+      wait: (ids: ReadonlyArray<string>) =>
+        Effect.sync(() => {
+          const spec = submitted[Number(ids[0]?.slice(1)) - 1];
+          const res = spec?.kind === MEDIA_ENCODER_QUALITY ? result(true) : answer();
+          return [{ id: ids[0], kind: spec?.kind, state: "succeeded", result: res }];
+        }),
+    } as never;
+    const quality = encoderQuality({ serverData: sd, engine, osBuild: "os 1", now: () => AT });
+    const caps = mediaCapabilities({ engine, quality });
+    const first = await Effect.runPromise(caps(OWNER));
+    expect(submitted.map((s) => s.kind)).toEqual(["media.capabilities", MEDIA_ENCODER_QUALITY]);
+    expect(submitted[1]?.params).toEqual({ encoders: [{ backend: "mf-hw", codec: "h264" }] });
+    expect(first.encoders.map((e) => e.backend)).toEqual(["mf-hw", "mf-ms", "svt-av1"]);
+    await quality.settled();
+    expect(row(caps.current()!, "mf-hw")?.exportQuality).toMatchObject({ pass: true, psnr: 50.4 });
+    expect(row(await Effect.runPromise(caps(OWNER)), "mf-hw")?.exportQuality?.pass).toBe(true);
+    // `--requalify` drops the result and checks again.
+    const re = await Effect.runPromise(caps.requalify(OWNER));
+    expect(re.requalifying).toBe("j3");
+    expect(row(re, "mf-hw")?.exportQuality).toBeUndefined();
+    expect(submitted.map((s) => s.kind)).toEqual(["media.capabilities", MEDIA_ENCODER_QUALITY, MEDIA_ENCODER_QUALITY]);
+    await quality.settled();
+    expect(row(caps.current()!, "mf-hw")?.exportQuality?.pass).toBe(true);
+  });
+});

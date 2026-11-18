@@ -27,6 +27,7 @@ import { mkdirSafe } from "../fsafe.ts";
 import { type KindRegistry, type KindSpec, type MemoryRule, projectOfJob } from "../kinds.ts";
 import { inside, lookDestination } from "../../media/destination.ts";
 import { avoidExtra } from "../../media/avoid.ts";
+import { mediaEncoderQualityKind } from "./media.encoderQuality.ts";
 import { type ShaderCache, mediaShaderCacheKind } from "../../media/shader-cache.ts";
 import { type SvgChecks, writeLookSvgChecks } from "../../media/svg-check.ts";
 import { mediaCapabilitiesKind } from "./media.capabilities.ts";
@@ -351,6 +352,7 @@ export function registerMediaKinds(registry: KindRegistry, deps: MediaKindDeps):
   registerMediaFamily(registry, deps);
   registry.registerKind(mediaLookKind(deps));
   registry.registerKind(mediaCapabilitiesKind());
+  registry.registerKind(mediaEncoderQualityKind());
   if (deps.shaderCache !== undefined) registry.registerKind(mediaShaderCacheKind(deps.shaderCache, deps.jobsRoot ?? join(deps.serverData, "jobs")));
   if (deps.svgChecks !== undefined) registry.registerKind(mediaSvgCheckKind({ staged: deps.svgChecks.staged, ...deps.svgCheckLimits }));
   const { onBranch } = deps.projects;

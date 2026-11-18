@@ -60,6 +60,10 @@ pub enum EncodePurpose {
     Matte,
     /// An internal preview proxy (F3): any hardware encoder, `gpu` included.
     Proxy,
+    /// The per-machine quality check of a hardware encoder (6E Task 30, OD4): a frame-id pattern
+    /// encoded and decoded on this machine, never kept or distributed; any class (HEVC's rule
+    /// holds). Opened only by `fin-workers`' `encoder_quality.rs` (`check-encoder-call-sites`).
+    Qualify,
     /// Test clips made at test time (spec §13.3): the only purpose besides the codec plugin
     /// that may encode HEVC. Behind the `testing` feature, never in a shipped build.
     #[cfg(feature = "testing")]
@@ -68,18 +72,20 @@ pub enum EncodePurpose {
 
 impl EncodePurpose {
     #[cfg(not(feature = "testing"))]
-    pub const ALL: [EncodePurpose; 4] = [
-        EncodePurpose::Export,
-        EncodePurpose::QaRender,
-        EncodePurpose::Matte,
-        EncodePurpose::Proxy,
-    ];
-    #[cfg(feature = "testing")]
     pub const ALL: [EncodePurpose; 5] = [
         EncodePurpose::Export,
         EncodePurpose::QaRender,
         EncodePurpose::Matte,
         EncodePurpose::Proxy,
+        EncodePurpose::Qualify,
+    ];
+    #[cfg(feature = "testing")]
+    pub const ALL: [EncodePurpose; 6] = [
+        EncodePurpose::Export,
+        EncodePurpose::QaRender,
+        EncodePurpose::Matte,
+        EncodePurpose::Proxy,
+        EncodePurpose::Qualify,
         EncodePurpose::TestFixture,
     ];
 
@@ -153,7 +159,7 @@ impl PolicyRefusal {
 
 /// Whether an encoder of `class` may encode `codec` for `purpose` (plan 6B-1 Decision 2):
 /// - `Export`, `QaRender` and `Matte` take `os`, `software` and `plugin` encoders, never `gpu`;
-/// - `Proxy` takes every class;
+/// - `Proxy` and `Qualify` (the quality check, 6E Task 30) take every class;
 /// - HEVC only from the `plugin` class, or for a `TestFixture`;
 /// - `TestFixture` takes everything.
 ///
