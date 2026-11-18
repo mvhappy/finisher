@@ -108,6 +108,9 @@ fn main() {
         g.subschema_for::<fin_media::jobs::SvgCheckParams>();
         g.subschema_for::<fin_media::jobs::SvgCheckResult>();
         g.subschema_for::<fin_media::jobs::SvgChecks>();
+        // `media.templateCheck` (6D Task 24): params and result.
+        g.subschema_for::<fin_media::jobs::TemplateCheckParams>();
+        g.subschema_for::<fin_media::jobs::TemplateCheckResult>();
         // `media.matteEncode` (6D Task 17) and its test-hooks producer.
         g.subschema_for::<fin_media::jobs::MatteEncodeParams>();
         g.subschema_for::<fin_media::jobs::MatteEncodeResult>();

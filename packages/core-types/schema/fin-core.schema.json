@@ -21354,6 +21354,50 @@
       ],
       "type": "object"
     },
+    "TemplateCheckParams": {
+      "additionalProperties": false,
+      "description": "`media.templateCheck` v1: check the dotLottie in `in/template.lottie`, whose probe\nfingerprint is `fingerprint` (the identity the host keeps the verdict under). `asset`: the\nasset id the commit gate checks it for (absent for `asset.probe`: no id yet), for its errors.",
+      "properties": {
+        "asset": {
+          "type": "string"
+        },
+        "fingerprint": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "fingerprint"
+      ],
+      "type": "object"
+    },
+    "TemplateCheckResult": {
+      "description": "What a passing check answers.",
+      "properties": {
+        "frames": {
+          "description": "The frames drawn ([`TEMPLATE_CHECK_FRAMES`]).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "millis": {
+          "description": "Wall time of the check inside the worker (read, load, frames).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "peakRssBytes": {
+          "description": "The worker's own resident high-water mark when it answered (`ru_maxrss`), as\n`media.svgCheck`'s: where memory is only sampled (macOS), finisherd keeps a pass only when\nthis is at most half the sampler's limit. None on Windows.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "frames",
+        "millis"
+      ],
+      "type": "object"
+    },
     "TemplatePack": {
       "additionalProperties": false,
       "description": "The content pack a template came from (Decision 2 as amended 2026-11-15).",

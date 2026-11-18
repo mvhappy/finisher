@@ -27,11 +27,14 @@
 //! too. Every such default leaves; the assets keep their own pictures, so nothing drawn
 //! changes. Without text slots this is a splice of the `slots` text, not a parse of the
 //! template. **Image slots** are those defaults' ids and every asset's `sid` (read without a
-//! tree of the assets).
+//! tree of the assets). **Bound slots** are those some `sid` under `layers` or `assets` names
+//! (`sids.rs`, read as a stream).
 //!
 //! **Memory.** Only a template with text slots is parsed whole (a JSON tree is ~16 times the
 //! text), and only up to [`REWRITE_LIMIT`]; otherwise only `slots` and `fonts` are read, each
 //! up to [`TREE_LIMIT`], the rest skipped as it is read.
+
+use std::collections::BTreeSet;
 
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -75,6 +78,10 @@ pub struct Prepared {
     /// ones an image goes to, and the only ones it may (thorvg reads a slot as its property's
     /// type).
     pub image_slots: Vec<String>,
+    /// The slots of `slots` some property or asset under `layers` or `assets` names (`sid`):
+    /// the only ones thorvg applies (`check::bound_values`). A declared slot nothing binds is
+    /// not here.
+    pub bound: BTreeSet<String>,
     pub texts: Vec<TextSlot>,
     pub fonts: Vec<TemplateFont>,
 }
@@ -157,6 +164,8 @@ pub fn invalid(why: &str) -> CoreError {
 struct Top<'a> {
     #[serde(borrow, default)]
     slots: Option<&'a RawValue>,
+    #[serde(borrow, default)]
+    layers: Option<&'a RawValue>,
     #[serde(borrow, default)]
     fonts: Option<&'a RawValue>,
     #[serde(borrow, default)]
@@ -270,6 +279,7 @@ pub fn prepare(json: &[u8]) -> Result<Prepared, CoreError> {
             ids.push(sid);
         }
     }
+    let bound = super::sids::bound(&[top.layers, top.assets], &ids);
     let prepared = |json| Prepared {
         json,
         fr: top.fr.filter(|f| f.is_finite()),
@@ -280,6 +290,7 @@ pub fn prepare(json: &[u8]) -> Result<Prepared, CoreError> {
             .map(|(w, h)| [w, h]),
         slots: ids.clone(),
         image_slots: image_slots.clone(),
+        bound: bound.clone(),
         texts: texts.clone(),
         fonts: fonts.clone(),
     };

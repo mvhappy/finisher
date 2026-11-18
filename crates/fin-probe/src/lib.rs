@@ -407,7 +407,17 @@ fn probe_kind<R: Read + Seek>(
         }
         Sniffed::Image => image::probe(file, path),
         Sniffed::Wav => wav::probe(file, size, path),
-        Sniffed::Zip => lottie::probe(file, size, path),
+        Sniffed::Zip => {
+            let probed = lottie::probe(file, size, path)?;
+            // A template's whole file, from the handle the fingerprint read, for
+            // `media.templateCheck` (6D Task 24): the check loads the bytes the probe accepted.
+            if let Some(w) = stage {
+                file.seek(SeekFrom::Start(0))
+                    .and_then(|_| io::copy(&mut file.take(size), w))
+                    .map_err(|e| io_error(path, &e))?;
+            }
+            Ok(probed)
+        }
         Sniffed::Font(format) => font::probe(file, size, format, path),
         Sniffed::Woff => Err(unsupported(path, "WOFF and WOFF2 fonts are not supported")),
         Sniffed::Text => probe_text(file, size, path, stage),

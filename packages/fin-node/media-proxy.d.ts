@@ -29,4 +29,4 @@ export declare function mediaProxyPlan(request: MediaProxyPlanRequest): {
 };
 
 /** 6B-1 Task 14: this build's `RENDER_VERSION`, `AUDIO_VERSION` (6C), the SVG stack and pre-pass version a `media.svgCheck` verdict holds for (6D) and its cache recipes' versions (`proxy-540`: 1, …). */
-export declare function mediaVersions(): { renderVersion: number; audioVersion: number; svgStack: string; svgPrepass: number; recipes: Record<string, number> };
+export declare function mediaVersions(): { renderVersion: number; audioVersion: number; svgStack: string; svgPrepass: number; templateStack: string; recipes: Record<string, number> };

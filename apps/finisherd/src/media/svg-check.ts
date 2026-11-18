@@ -31,9 +31,9 @@
 // so a pass is kept only when the worker's own high-water mark (`peakRssBytes`, `ru_maxrss`: it
 // sees every peak) is at most half the sampler's limit (`SAMPLED_KEEP_PEAK_BYTES`); otherwise it
 // answers this check but is not kept, and looks back off it (second review of 455bb558, B).
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { mkdirSync, rmSync } from "node:fs";
-import { mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { FinError, FinErrorData, JobOwner, JobView } from "@finisher/contracts";
 import type { RenderManifest, SvgCheckResult, SvgChecked, SvgChecks as SvgChecksFile } from "@finisher/core-types";
@@ -42,6 +42,7 @@ import { Context, Effect } from "effect";
 import { finError, toFinError } from "../errors.ts";
 import type { JobEngine } from "../jobs/api.ts";
 import { MEDIA_SVG_CHECK, MEDIA_SVG_CHECK_VERSION, SVG_CHECK_MEMORY } from "../jobs/kinds/media.svgCheck.ts";
+import { crashOf, makeVerdictStore } from "./verdict-store.ts";
 
 /** How long `asset.probe` waits for a check: its queue time and its own few seconds. */
 export const SVG_CHECK_WAIT_MS = 60_000;
@@ -49,10 +50,6 @@ export const SVG_CHECK_WAIT_MS = 60_000;
 export const SVG_HUNG_BACKOFF_MS = 10 * 60_000;
 /** Verdict files kept on disk (about 400 B each): past it the least recently used go. */
 export const SVG_VERDICTS_KEPT = 20_000;
-/** Verdicts kept in memory (the rest are read from disk when asked). */
-const KEPT = 4096;
-/** Verdicts stored between prunes of the directory. */
-const PRUNE_EVERY = 256;
 /** Back-offs kept (past it the oldest go; expired ones go as they are met). */
 const BACKOFFS_KEPT = 4096;
 /** Under the `sampled` memory policy, the highest worker peak whose pass is kept: half the sampler's limit. */
@@ -60,11 +57,6 @@ export const SAMPLED_KEEP_PEAK_BYTES = ((SVG_CHECK_MEMORY.sampledMiB ?? 1024) * 
 
 /** A verdict: a passing check's answer, or the error a failed one is. */
 export type SvgVerdict = { readonly ok: true; readonly result: SvgCheckResult } | { readonly ok: false; readonly error: FinErrorData };
-
-interface StoredVerdict {
-  readonly key: string;
-  readonly verdict: SvgVerdict;
-}
 
 type UncheckedReason = "workerUnavailable" | "cancelled" | "timeout" | "failed" | "interrupted";
 
@@ -82,17 +74,6 @@ function unchecked(fingerprint: string, reason: UncheckedReason, cause?: FinErro
 }
 
 const asError = (e: FinErrorData): FinError => finError(e.code, e.message, e.details, e.fix);
-
-/** What a file can make the worker die of: an abort (Rust's, or a failed allocation) and a stack overflow. */
-const CONTENT_SIGNALS = new Set(["abrt", "segv"]);
-/**
- * The same on Windows, where an exit has no signal, only its NTSTATUS: `STATUS_STACK_BUFFER_OVERRUN`
- * (0xC0000409, a `__fastfail`: Rust's `abort`, its failed-allocation handler and `panic = abort`
- * end there), `STATUS_STACK_OVERFLOW` (0xC00000FD) and `STATUS_ACCESS_VIOLATION` (0xC0000005,
- * the Unix `segv`). A kill from outside ends with the code its killer chose (the job host's 137,
- * 1, `STATUS_CONTROL_C_EXIT`), never these.
- */
-const CONTENT_NTSTATUS = new Set([0xc0000409, 0xc00000fd, 0xc0000005]);
 
 /**
  * The verdict a finished `media.svgCheck` job is, and whether it is kept (`keep: false` for a hang,
@@ -127,11 +108,11 @@ export function verdictOf(
       return fail("SVG_UNSAFE", "memory", "the SVG needs more memory than Finisher gives one SVG", !sampled);
     }
     case "WORKER_CRASHED": {
-      const d = (e.details ?? {}) as { stderrTail?: unknown; signal?: unknown; exitCode?: unknown; resourceFault?: unknown; abandoned?: unknown; killed?: unknown; protocol?: unknown };
-      const outside = d.resourceFault === true || d.abandoned === true || d.killed !== undefined || d.protocol !== undefined;
-      const content = CONTENT_SIGNALS.has(String(d.signal)) || (typeof d.exitCode === "number" && CONTENT_NTSTATUS.has(d.exitCode >>> 0));
-      if (outside || !content) return { unchecked: unchecked(fingerprint, "interrupted", e), backoff: true };
-      return /memory allocation of \d+ bytes failed/.test(String(d.stderrTail ?? ""))
+      // What a file can make the worker die of (`crashOf`: an abort, a stack overflow, and on
+      // Windows their NTSTATUS), else an interruption.
+      const crash = crashOf(e.details);
+      if (crash === "outside") return { unchecked: unchecked(fingerprint, "interrupted", e), backoff: true };
+      return crash === "memory"
         ? fail("SVG_UNSAFE", "memory", "the SVG needs more memory than Finisher gives one SVG")
         : fail("SVG_INVALID", "crashed", "the SVG crashed the worker that checked it");
     }
@@ -206,7 +187,7 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
   const owner: JobOwner = deps.owner ?? { kind: "system", id: "media" };
   const hungBackoffMs = deps.hungBackoffMs ?? SVG_HUNG_BACKOFF_MS;
   const keepFiles = deps.keep ?? SVG_VERDICTS_KEPT;
-  const kept = new Map<string, SvgVerdict>();
+  const verdicts = makeVerdictStore<SvgVerdict>(dir, keepFiles, deps.log, "svg check");
   /** Each fingerprint's staged copies, one per waiting check: any of them is the job's input. */
   const stagedBy = new Map<string, Set<string>>();
   const ensuring = new Map<string, Promise<void>>();
@@ -217,8 +198,6 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
   let staging: Promise<unknown> = Promise.resolve();
   let versions: ReturnType<typeof mediaVersions> | undefined;
   let bound: CheckEngine | undefined;
-  let stores = 0;
-  let pruning: Promise<void> = Promise.resolve();
 
   let policy: string | undefined;
   /** The host's memory policy, once an engine with caps is known (`unknown` before: nothing is checked then). */
@@ -233,55 +212,8 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
     versions ??= mediaVersions();
     return JSON.stringify([fingerprint, versions.renderVersion, versions.svgStack, MEDIA_SVG_CHECK, MEDIA_SVG_CHECK_VERSION, versions.svgPrepass, policyNow()]);
   };
-  const fileOf = (key: string) => join(dir, `${createHash("sha256").update(key).digest("hex")}.json`);
-  const remember = (key: string, v: SvgVerdict) => {
-    kept.delete(key);
-    kept.set(key, v);
-    if (kept.size > KEPT) kept.delete(kept.keys().next().value as string);
-  };
-
-  async function lookup(fingerprint: string): Promise<SvgVerdict | undefined> {
-    const key = keyOf(fingerprint);
-    const hit = kept.get(key);
-    if (hit !== undefined) return hit;
-    try {
-      const file = fileOf(key);
-      const stored = JSON.parse(await readFile(file, "utf8")) as StoredVerdict;
-      if (stored.key !== key) return undefined;
-      remember(key, stored.verdict);
-      // Used now: the prune keeps the most recently used.
-      const now = new Date();
-      await utimes(file, now, now).catch(() => undefined);
-      return stored.verdict;
-    } catch {
-      return undefined;
-    }
-  }
-
-  /** Keeps the `keepFiles` most recently used verdicts on disk. */
-  async function prune(): Promise<void> {
-    const names = (await readdir(dir).catch(() => [] as string[])).filter((n) => n.endsWith(".json"));
-    if (names.length <= keepFiles) return;
-    const aged = await Promise.all(names.map(async (n) => ({ n, t: await stat(join(dir, n)).then((s) => s.mtimeMs, () => 0) })));
-    aged.sort((a, b) => a.t - b.t);
-    for (const { n } of aged.slice(0, aged.length - keepFiles)) await rm(join(dir, n), { force: true });
-  }
-
-  async function store(fingerprint: string, v: SvgVerdict): Promise<void> {
-    const key = keyOf(fingerprint);
-    remember(key, v);
-    try {
-      await mkdir(dir, { recursive: true, mode: 0o700 });
-      const to = fileOf(key);
-      const tmp = `${to}.${randomUUID()}.tmp`;
-      await writeFile(tmp, JSON.stringify({ key, verdict: v } satisfies StoredVerdict), { mode: 0o600 });
-      await rename(tmp, to);
-      stores += 1;
-      if (stores % PRUNE_EVERY === 1 || keepFiles < PRUNE_EVERY) pruning = pruning.then(prune, prune).catch(() => undefined);
-    } catch (e) {
-      deps.log?.(`svg check: the verdict for ${fingerprint} was not kept on disk: ${toFinError(e).message}`);
-    }
-  }
+  const lookup = (fingerprint: string): Promise<SvgVerdict | undefined> => verdicts.lookup(keyOf(fingerprint));
+  const store = (fingerprint: string, v: SvgVerdict): Promise<void> => verdicts.store(keyOf(fingerprint), v);
 
   const settle = (v: SvgVerdict): Effect.Effect<SvgCheckResult, FinError> => (v.ok ? Effect.succeed(v.result) : Effect.fail(asError(v.error)));
   const backOff = (fingerprint: string) => {
@@ -389,7 +321,7 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
       return v?.ok === true ? { fingerprint, blake3: v.result.blake3, raster: v.result.raster } : undefined;
     },
     ensure,
-    settled: () => pruning,
+    settled: () => verdicts.settled(),
   };
 }
 

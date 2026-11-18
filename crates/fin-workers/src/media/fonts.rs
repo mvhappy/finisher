@@ -143,9 +143,9 @@ impl Fonts {
         &self.measurer
     }
 
-    /// The bytes the measurer reads (the job's font sources), for the rasters drawn with them.
+    /// The bytes the measurer reads (a caption's raster draws the same files).
     pub fn bytes(&self) -> &dyn FontBytes {
-        &*self.provider
+        self.provider.as_ref()
     }
 }
 

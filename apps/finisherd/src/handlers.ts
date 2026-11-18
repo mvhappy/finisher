@@ -60,6 +60,7 @@ import { libraryHandlers } from "./library/rpc.ts";
 import { pluginHandlers } from "./plugins/rpc.ts";
 import { commandHandlers, PluginCommandsTag } from "./plugins/host/command-rpc.ts";
 import { SvgChecksTag } from "./media/svg-check.ts";
+import { TemplateChecksTag } from "./media/template-check.ts";
 import { txToCommit } from "./plugins/host/commit-channel.ts";
 import type { PluginCommandRunRequest } from "@finisher/core-types";
 import { PluginsTag } from "./plugins/registries.ts";
@@ -119,6 +120,7 @@ export const HandlersLive = FinRpcs.toLayer(
     const pluginCommands = Option.getOrUndefined(yield* Effect.serviceOption(PluginCommandsTag));
     // `media.svgCheck`'s verdicts (6D Decision 13): served where the job engine runs media checks.
     const svgChecks = Option.getOrUndefined(yield* Effect.serviceOption(SvgChecksTag));
+    const templateChecks = Option.getOrUndefined(yield* Effect.serviceOption(TemplateChecksTag)); // 6D Decision 17
     const admin: AdminDeps = {
       control: yield* ServerControlTag,
       audit,
@@ -386,13 +388,13 @@ export const HandlersLive = FinRpcs.toLayer(
       // SVG checked in `media.svgCheck`'s throwaway worker and its unpinned fonts refused
       // (`handlers-asset.ts`).
       "asset.probe": ({ projectId, path, as, branch }, options) =>
-        guard("asset.probe", assetProbe({ registry, projects, ...(svgChecks === undefined ? {} : { svgChecks }) }, chainOf(options)?.principal, projectId, path, as, branch)),
+        guard("asset.probe", assetProbe({ registry, projects, ...(svgChecks === undefined ? {} : { svgChecks }), ...(templateChecks === undefined ? {} : { templateChecks }) }, chainOf(options)?.principal, projectId, path, as, branch)),
       // The chain already strips a client's `via`; this is the backstop for a chainless caller.
       // The plugin host's own commit (sp8b Task 9, `commit-channel.ts`) adds its `via`, or checks
       // everything and commits nothing for a dry run.
       "tx.commit": ({ projectId, tx, generation }, options) => {
         const sent = txToCommit(tx, options, withoutVia);
-        return guard("tx.commit", withMeta(options, (m) => ("dryRun" in sent ? Effect.succeed(sent as never) : registry.commit(projectId, sent.tx, generation, m))));
+        return guard("tx.commit", withMeta(options, (m) => ("dryRun" in sent ? Effect.succeed(sent as never) : registry.commit(projectId, sent.tx, generation, m, { principal: chainOf(options)?.principal, projects }))));
       },
       "snapshot.get": ({ projectId, branch }) => guard("snapshot.get", registry.snapshot(projectId, branch)),
       // Errors (unknown project, bad range) travel in the stream's error channel.

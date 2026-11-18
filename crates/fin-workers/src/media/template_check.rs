@@ -1,0 +1,152 @@
+//! `media.templateCheck` v1 (6D Decisions 17 and 27, spec §11.1): the dotLottie in
+//! `in/template.lottie` read by fin-probe's bounded reader (as a look reads it), prepared as a
+//! look prepares it (`fin_graphics::lottie::prepare`), loaded by thorvg, and its first, middle
+//! and last frames drawn, then the middle one again with every slot a property of the template
+//! binds at a value other than its default (`fin_graphics::lottie::{check_values,
+//! bound_values}` over `Prepared::bound`: a declared slot no property or asset names is skipped; each text slot a picture of the
+//! check's own, written into the template as a look writes `fin-captions`' raster), at
+//! [`TEMPLATE_CHECK_SIDE`] px on the longer side. **Cold and single-use:** a worker started for
+//! it serves this one job and exits (a warm worker refuses it), so a template that crashes
+//! thorvg, hangs it or exhausts memory ends only this process; `finisherd` maps that end to the
+//! verdict (`TEMPLATE_INVALID {reason: crashed|hung|memory}`).
+//!
+//! **Limits**, as `media.svgCheck`'s (`svg_check.rs`): the host's (the kind's `timeoutS` and its
+//! memory rule) and on Linux the worker's own address-space limit
+//! ([`svg_check::ADDRESS_SPACE`], set before the input is read: an allocation past it aborts
+//! with "memory allocation of N bytes failed"); and the frame's own plan, a
+//! [`Budget`](fin_graphics::lottie::budget::Budget) of [`lotties::PLAN_LIMIT`] (the raster and
+//! canvas, the template's JSON, the instantiated template and the slot document), refused
+//! before drawing as a look refuses it (`MEDIA_LIMIT {limit: lottieBytes}`).
+//!
+//! What thorvg or the reader refuse is `TEMPLATE_INVALID` (a file that is no dotLottie, an
+//! unreadable animation: `{reason: loadFailed}`; a slot document thorvg refuses: `{reason:
+//! slots}`; a frame it cannot draw: `{reason: renderFailed}`).
+//!
+//! `test-hooks` builds read a marker in the animation's JSON (`fin-test:templateCheck:…`,
+//! `test_family/template_hooks.rs`) that makes the check crash, hang or burst past a lowered
+//! address-space limit, so the host's mapping is tested without a real exploit.
+
+use std::io::Cursor;
+use std::path::Path;
+use std::time::Instant;
+
+use fin_core::CoreError;
+use fin_graphics::lottie::budget::{self, Budget};
+use fin_graphics::lottie::{self, Template, TextImage};
+use fin_jobs::worker::JobCtx;
+use fin_jobs::{JobError, StartJob};
+use fin_media::Size;
+use fin_media::jobs::{
+    TEMPLATE_CHECK_FRAMES, TEMPLATE_CHECK_INPUT, TEMPLATE_CHECK_SIDE, TemplateCheckParams,
+    TemplateCheckResult,
+};
+use serde_json::Value;
+
+use super::svg_check::{self, limit_address_space};
+use super::{inputs, job_error, lotties};
+
+/// The largest dotLottie read (as the probe's whole-file limit and a look's).
+const READ_LIMIT: u64 = 256 << 20;
+
+/// `e` as a template's verdict: what the reader refuses is `TEMPLATE_INVALID {reason:
+/// loadFailed}` (the file is no template thorvg may load).
+fn verdict(e: CoreError) -> JobError {
+    if e.code == "UNSUPPORTED_CONTAINER" {
+        let why = e.details["reason"]
+            .as_str()
+            .unwrap_or(&e.message)
+            .to_string();
+        return job_error(lottie::invalid_template(&why));
+    }
+    job_error(e)
+}
+
+/// The raster a check draws: the composition's aspect at [`TEMPLATE_CHECK_SIDE`] on the longer
+/// side (each side at least 1 px).
+fn check_size(prepared: &lottie::Prepared) -> Result<Size, CoreError> {
+    let [w, h] = prepared
+        .size
+        .filter(|[w, h]| *w > 0.0 && *h > 0.0)
+        .ok_or_else(|| lottie::invalid_template("it has no size"))?;
+    let side = f64::from(TEMPLATE_CHECK_SIDE);
+    let k = side / w.max(h);
+    let px = |v: f64| ((v * k).round().clamp(1.0, side)) as u32;
+    Ok(Size::new(px(w), px(h)))
+}
+
+/// Draws the four frames of a check of the animation `json` (module docs).
+fn draw(json: &[u8]) -> Result<u32, CoreError> {
+    let prepared = lottie::prepare(json)?;
+    let original: &[u8] = if prepared.json.is_none() { json } else { &[] };
+    let size = check_size(&prepared)?;
+    let json_len = prepared.json.as_ref().map_or(json.len(), Vec::len);
+    let texts = lottie::check_texts(&prepared);
+    let text_sizes: Vec<Size> = texts.iter().map(|(_, t)| t.image.size).collect();
+    let mut b = Budget::new(lotties::PLAN_LIMIT);
+    b.reserve(budget::canvas_cost(size), "raster")?;
+    b.reserve(json_len as u64, "template")?;
+    b.reserve(budget::instantiated_cost(json_len, &text_sizes), "template")?;
+    let refs: Vec<(&str, &TextImage)> = texts.iter().map(|(id, t)| (id.as_str(), t)).collect();
+    let body = prepared.instantiate(original, &refs)?;
+    let mut template = Template::load(&body)?;
+    drop(body);
+    b.reserve(budget::kept_cost(json_len, &text_sizes), "template")?;
+    let count = template.info().count();
+    let middle = count / 2;
+    let mut frames = 0;
+    for frame in [0, middle, count - 1] {
+        drop(template.render(frame, size)?);
+        frames += 1;
+    }
+    // Only the slots some property or asset of the template binds: thorvg applies no others, and
+    // its refusal of these is the template's (`TEMPLATE_INVALID {reason: slots}`).
+    let values = lottie::bound_values(lottie::check_values(json, &prepared), &prepared.bound);
+    let images: Vec<Size> = values
+        .values()
+        .filter_map(|v| match v {
+            lottie::SlotValue::Image(i) => Some(i.size),
+            _ => None,
+        })
+        .collect();
+    b.reserve(budget::slot_doc_cost(&images), "slot document")?;
+    if let Some(doc) = lottie::slots_json(&values, &prepared.slots)? {
+        template.set_slots(&doc)?;
+    }
+    drop(template.render(middle, size)?);
+    Ok(frames + 1)
+}
+
+pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: bool) -> Result<Value, JobError> {
+    let started = Instant::now();
+    if warm {
+        return Err(JobError::new(
+            "JOB_KIND_UNKNOWN",
+            "media.templateCheck runs only in a cold, single-use worker",
+        ));
+    }
+    let _p: TemplateCheckParams = serde_json::from_value(job.params.clone())
+        .map_err(|e| JobError::new("JOB_PARAMS_INVALID", format!("params: {e}")))?;
+    limit_address_space(svg_check::ADDRESS_SPACE)?;
+    let dir = inputs::job_dir(ctx)?;
+    let bytes = inputs::read_bytes(ctx, &dir, TEMPLATE_CHECK_INPUT, READ_LIMIT)?;
+    let size = bytes.len() as u64;
+    let json = fin_probe::lottie::read_animation(
+        &mut Cursor::new(bytes),
+        size,
+        Path::new(TEMPLATE_CHECK_INPUT),
+    )
+    .map_err(verdict)?;
+    #[cfg(feature = "test-hooks")]
+    crate::test_family::template_hooks::run(&json)?;
+    if ctx.cancelled().is_some() {
+        return Err(JobError::cancelled());
+    }
+    let frames = draw(&json).map_err(verdict)?;
+    debug_assert_eq!(frames, TEMPLATE_CHECK_FRAMES);
+    let result = TemplateCheckResult {
+        frames,
+        millis: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        peak_rss_bytes: svg_check::peak_rss_bytes(),
+    };
+    serde_json::to_value(result).map_err(|e| JobError::new("INTERNAL", e.to_string()))
+}

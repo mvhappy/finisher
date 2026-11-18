@@ -17,7 +17,9 @@
 //! not caught here: `media.templateCheck` runs it in a throwaway worker first (Decision 17).
 
 pub mod budget;
+mod check;
 mod prepare;
+mod sids;
 pub mod slots;
 mod text;
 
@@ -30,6 +32,7 @@ use fin_media::Size;
 use fin_thorvg_sys as sys;
 use serde_json::json;
 
+pub use check::{bound_values, check_picture, check_texts, check_values};
 pub use prepare::{
     Prepared, REWRITE_LIMIT, TemplateFont, TextSlot, image_sid, invalid as invalid_template,
     prepare,

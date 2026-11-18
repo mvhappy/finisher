@@ -7,6 +7,7 @@ import { Engine } from "@finisher/fin-node";
 import { Context, Effect, Layer, type Scope, Semaphore, type Stream } from "effect";
 import { attempt, attemptJson, finError, isEngineDead } from "./errors.ts";
 import type { CallMeta } from "./diagnostics.ts";
+import type { CommitGate, CommitReach } from "./media/template-gate.ts";
 import { callEngine, type HistoryOp, type HistoryPayload, type HistoryResults, metaJson, publishResult } from "./history.ts";
 import { Hubs } from "./hubs.ts";
 import { routeEngineEvent } from "./engine-events.ts";
@@ -47,8 +48,11 @@ export interface ProjectRegistryShape {
    * an engine open here already answers (the caller was not checked for loading one).
    */
   readonly open: (dir: string, relocate?: boolean, expect?: OpenExpect) => Effect.Effect<ProjectRef, FinError>;
-  /** With `generation`, refused with `HISTORY_REWOUND` when the branch moved under the caller. */
-  readonly commit: (projectId: string, tx: unknown, generation?: Generation, meta?: CallMeta) => Effect.Effect<CommittedTx, FinError>;
+  /**
+   * With `generation`, refused with `HISTORY_REWOUND` when the branch moved under the caller.
+   * `reach`: who commits, for the `commitGate`'s reads (none: the server's own commit).
+   */
+  readonly commit: (projectId: string, tx: unknown, generation?: Generation, meta?: CallMeta, reach?: CommitReach) => Effect.Effect<CommittedTx, FinError>;
   /** `branch`: an id, a name or `<name>#<id>`; resolved to the id first. */
   readonly snapshot: (
     projectId: string,
@@ -156,6 +160,8 @@ export interface RegistryOptions {
   readonly onOpened?: (projectId: string) => void; // 5E Decision 22: a project was loaded (re-derived reviews)
   /** A transaction was committed through `commit` (6B-1 Task 14: assets used for the first time get a 1080 proxy). */
   readonly onCommitted?: (projectId: string, committed: CommittedTx) => void;
+  /** Asked before `commit` takes the commit lock; a failure commits nothing (6D Decision 27: `media/template-gate.ts`). */
+  readonly commitGate?: CommitGate;
 }
 
 /** 10 minutes. */
@@ -166,7 +172,7 @@ const MAIN = "main";
 
 export function makeProjectRegistry(
   serverData: string,
-  { hubCapacity = DEFAULT_HUB_CAPACITY, libraryUse, idleCloseMs = DEFAULT_IDLE_CLOSE_MS, onOpened, onCommitted }: RegistryOptions = {},
+  { hubCapacity = DEFAULT_HUB_CAPACITY, libraryUse, idleCloseMs = DEFAULT_IDLE_CLOSE_MS, onOpened, onCommitted, commitGate }: RegistryOptions = {},
 ): Effect.Effect<ProjectRegistryShape, never, Scope.Scope> {
   return Effect.gen(function* () {
     const index = yield* Effect.acquireRelease(
@@ -512,9 +518,9 @@ export function makeProjectRegistry(
           return Effect.flatMap(attempt(() => openDir(resolve(dir), relocate, expect.projectId)), ref);
         }),
 
-      commit: (projectId, tx, generation, meta) =>
+      commit: (projectId, tx, generation, meta, reach) =>
         withOpen(projectId, (p) =>
-          using(p, p.commitLock.withPermits(1)(
+          using(p, Effect.andThen(commitGate?.(projectId, p.dir, tx, reach) ?? Effect.void, p.commitLock.withPermits(1)(
             Effect.uninterruptible(
               Effect.tap(
                 call<CommittedTx>(p, (e) =>
@@ -527,7 +533,7 @@ export function makeProjectRegistry(
                   }),
               ),
             ),
-          )),
+          ))),
         ),
 
       snapshot: (projectId, requested) =>

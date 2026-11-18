@@ -75,7 +75,7 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: bool) -> Result<Value, Jo
 
 /// This process's resident high-water mark (`ru_maxrss`: KiB on Linux, bytes on macOS).
 #[cfg(unix)]
-fn peak_rss_bytes() -> Option<u64> {
+pub(super) fn peak_rss_bytes() -> Option<u64> {
     // SAFETY: `rusage` is a plain C struct (zeros are valid) that `getrusage` fills.
     let (r, usage) = unsafe {
         let mut usage: libc::rusage = std::mem::zeroed();
@@ -95,14 +95,14 @@ fn peak_rss_bytes() -> Option<u64> {
 
 /// Windows' job object limits commit charge exactly; nothing is sampled there.
 #[cfg(not(unix))]
-fn peak_rss_bytes() -> Option<u64> {
+pub(super) fn peak_rss_bytes() -> Option<u64> {
     None
 }
 
 /// Lowers this process's address-space limit to `bytes` (soft and hard: a single-use worker
 /// never needs it back).
 #[cfg(target_os = "linux")]
-pub(super) fn limit_address_space(bytes: u64) -> Result<(), JobError> {
+pub(crate) fn limit_address_space(bytes: u64) -> Result<(), JobError> {
     let r = libc::rlimit {
         rlim_cur: bytes as libc::rlim_t,
         rlim_max: bytes as libc::rlim_t,
@@ -121,7 +121,7 @@ pub(super) fn limit_address_space(bytes: u64) -> Result<(), JobError> {
 /// Elsewhere the host's limit is the only one (a Windows job object is kernel-enforced; macOS
 /// has the host's sampler, 6D Task 14's validation item).
 #[cfg(not(target_os = "linux"))]
-pub(super) fn limit_address_space(_bytes: u64) -> Result<(), JobError> {
+pub(crate) fn limit_address_space(_bytes: u64) -> Result<(), JobError> {
     Ok(())
 }
 
