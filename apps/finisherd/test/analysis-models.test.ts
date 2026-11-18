@@ -5,13 +5,13 @@
 // against a loopback HTTPS server with a per-run certificate that only a test-hooks build of
 // fin-node may reach.
 import { createHash } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:https";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaultScopes, type FinError, type ModelWatchEvent, type Principal, type Scope } from "@finisher/contracts";
-import type { ModelInfo, ModelRef } from "@finisher/core-types";
+import type { ModelEvent, ModelInfo, ModelRef } from "@finisher/core-types";
 import { generateIdentityKey, ModelStore, selfSignedCert } from "@finisher/fin-node";
 import { Effect, Exit, Fiber, Stream } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
@@ -236,7 +236,7 @@ describe("models", () => {
     expect(store.status().map((s) => s.sha256)).toEqual([vad.sha256]);
     const e = await failure(manager.remove(["vad"]));
     expect(e.code).toBe("MODEL_IN_USE");
-    expect(e.details).toMatchObject({ stage: "model.fetch" });
+    expect(e.details).toEqual({ model: "vad", reason: "fetching" });
     await until(() => stateOf("vad") === "ready");
   });
 
@@ -317,4 +317,74 @@ test("rows survive a restart and a changed file is checked again", async () => {
   expect(failed).toEqual([vad.sha256]);
   expect(store.modelJson(vad.sha256)).toBeNull();
   expect(readFileSync(join(tmp, "sd", "control.db")).length).toBeGreaterThan(0);
+});
+
+/** A ready `vad` whose file is then swapped for a 64 MiB one (zeros), so its check takes a while and fails its digest. */
+async function slowCheck(): Promise<{ vad: ModelRef; file: string }> {
+  const vad = model("vad", 8000);
+  manager.register("@finisher/speech", "bundled", [vad]);
+  await run(manager.fetch(["vad"]));
+  await until(() => stateOf("vad") === "ready");
+  manager.close();
+  const file = join(tmp, "sd", "plugins", "models", vad.sha256, "vad.onnx");
+  chmodSync(join(file, ".."), 0o755);
+  chmodSync(file, 0o644);
+  truncateSync(file, 64 * 1024 * 1024);
+  chmodSync(file, 0o444);
+  chmodSync(join(file, ".."), 0o555);
+  return { vad, file };
+}
+
+describe("start-up checks", () => {
+  test("a model registered after start is checked, and its check is joined, not raced", async () => {
+    const { vad } = await slowCheck();
+    autoFetch = false;
+    manager = new ModelManager({ db: control.db, store, autoFetch: () => autoFetch });
+    const failed: string[] = [];
+    manager.onFailed((sha256) => failed.push(sha256));
+    await manager.start();
+    const before = hits.get("/vad.onnx");
+    manager.register("@finisher/speech", "bundled", [vad]);
+    // The check is registered at once: it is in flight, so ...
+    expect(store.status().map((s) => [s.sha256, s.state])).toEqual([[vad.sha256, "verifying"]]);
+    // ... an analysis waits for it instead of answering MODEL_MISSING (auto-fetch is off) ...
+    expect(await run(manager.need("@finisher/speech", ["vad"]))).toMatchObject({ state: "making" });
+    // ... `models.fetch` joins it instead of starting another ...
+    await run(manager.fetch(["vad"]));
+    // ... and `models.rm` is refused while it runs.
+    const e = await failure(manager.remove(["vad"]));
+    expect(e.code).toBe("MODEL_IN_USE");
+    expect(e.details).toEqual({ model: "vad", reason: "verifying" });
+    await manager.checks();
+    await until(() => stateOf("vad") === "failed");
+    expect(failed).toEqual([vad.sha256]);
+    expect(store.modelJson(vad.sha256)).toBeNull();
+    expect(hits.get("/vad.onnx")).toBe(before);
+  });
+
+  test("a failed event for a removed model does not bring its row back", async () => {
+    const vad = model("vad", 8000);
+    manager.close();
+    let emit: (e: ModelEvent) => void = () => {};
+    const fake = {
+      onEvent: (f: (e: ModelEvent) => void) => {
+        emit = f;
+        store.onEvent(f);
+      },
+      fetch: (s: never) => store.fetch(s),
+      reverify: (s: never, v?: string | null) => store.reverify(s, v),
+      remove: (sha: string) => store.remove(sha),
+      status: () => store.status(),
+      modelJson: (sha: string) => store.modelJson(sha),
+    } as unknown as ModelStore;
+    manager = new ModelManager({ db: control.db, store: fake, autoFetch: () => true });
+    manager.register("@finisher/speech", "bundled", [vad]);
+    await run(manager.fetch(["vad"]));
+    await until(() => stateOf("vad") === "ready");
+    expect(await run(manager.remove(["vad"]))).toEqual({ removed: ["vad"] });
+    // A late end of a check or fetch of the model, after the row went.
+    emit({ sha256: vad.sha256, id: "vad", bytes: 8000, state: "failed", received: 0, error: { code: "IO_ERROR", message: "late", details: {} } });
+    expect(control.db.prepare("SELECT COUNT(*) AS n FROM models").get()).toEqual({ n: 0 });
+    expect(stateOf("vad")).toBeUndefined();
+  });
 });

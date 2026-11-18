@@ -19,7 +19,7 @@ export type ModelsList = { readonly models: ReadonlyArray<ModelInfo> };
 /**
  * `models.fetch {models}` (`jobs.submit`: anyone who may run an analysis may fetch what it needs,
  * owner question 5 (a)): starts fetching the named models (ids or SHA-256s) and answers at once
- * with their rows; `models.watch` follows them. An unknown name is `MODEL_NOT_FOUND`.
+ * with their rows; `models.watch` follows them. An unknown name is `MODEL_UNKNOWN`.
  */
 export const ModelsFetchPayload = Schema.Struct({ models: Models });
 
@@ -31,7 +31,9 @@ export type ModelWatchEvent = Omit<ModelEvent, "verified">;
 /**
  * `models.rm {models}` (human-only, `plugin.admin`, with the console's challenge): deletes the
  * named models' files. A model a registered stage or a running job uses is `MODEL_IN_USE
- * {stage}` (exit 5). Its row goes too; the next analysis that needs it fetches it again.
+ * {model, stage}` (exit 5; the stage's name, Decision 21); one being fetched or checked is
+ * `MODEL_IN_USE {model, reason: fetching | verifying}`. Its row goes too; the next analysis
+ * that needs it fetches it again.
  */
 // `auth.ts`'s `ChallengeField`, spelled out: `scopes.ts` imports this file, and `auth.ts` it.
 export const ModelsRmPayload = Schema.Struct({ models: Models, challenge: Schema.optional(Schema.String) });

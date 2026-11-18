@@ -227,10 +227,21 @@ impl Resolver for PolicyResolver {
     }
 }
 
+/// Whether `loc` starts with a scheme and `://` (RFC 3986: a letter, then letters, digits, `+`,
+/// `-` or `.`): only such a reference is absolute; a later `://` (in a query) is not.
+fn has_scheme(loc: &str) -> bool {
+    let Some((scheme, _)) = loc.split_once("://") else {
+        return false;
+    };
+    let mut b = scheme.bytes();
+    b.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && b.all(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'-' | b'.'))
+}
+
 /// `location` read against `base` (an absolute URL, `//host/…`, `/path` or a relative path).
 pub(crate) fn join(base: &str, location: &str) -> Option<String> {
     let loc = location.trim();
-    if loc.contains("://") {
+    if has_scheme(loc) {
         return Some(loc.to_string());
     }
     let uri: Uri = base.parse().ok()?;
@@ -271,6 +282,19 @@ mod tests {
         assert_eq!(
             join(base, "w.bin").as_deref(),
             Some("https://a.test/x/y/w.bin")
+        );
+        // A `://` later in the reference does not make it absolute.
+        assert_eq!(
+            join(base, "/r?to=https://evil.test/f").as_deref(),
+            Some("https://a.test/r?to=https://evil.test/f")
+        );
+        assert_eq!(
+            join(base, "w.bin#x://y").as_deref(),
+            Some("https://a.test/x/y/w.bin#x://y")
+        );
+        assert_eq!(
+            join(base, "HTTPS://b.test/f").as_deref(),
+            Some("HTTPS://b.test/f")
         );
     }
 

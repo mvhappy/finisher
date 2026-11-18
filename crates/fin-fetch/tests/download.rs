@@ -303,6 +303,9 @@ fn refuses_hash_mismatch() {
         (e.code.as_str(), &e.details["reason"]),
         ("MODEL_DOWNLOAD_FAILED", &serde_json::json!("http404"))
     );
+    let fix = e.fix.as_deref().unwrap_or_default();
+    assert!(fix.contains("proxies are not used"), "{fix}");
+    assert!(fix.contains("finisherd models fetch silero-vad"), "{fix}");
 }
 
 /// A client whose resolver answers `ips` for every name and admits nothing extra.

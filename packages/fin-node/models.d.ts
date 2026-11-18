@@ -1,7 +1,10 @@
 // The model store (8C Task 13): `crates/fin-node/src/models`.
-import type { ModelEvent, ModelFile, ModelRef } from "@finisher/core-types";
+import type { ModelEvent, ModelFile, ModelPath, ModelRef } from "@finisher/core-types";
 
-/** A model to fetch: a manifest `ModelRef` with its files spelled out. */
+/**
+ * A model to fetch: a manifest `ModelRef` with its files spelled out (fin-node's own value,
+ * passed back to it unchanged; not part of fin-core's schema).
+ */
 export interface ModelSpec {
   id: string;
   sha256: string;
@@ -10,8 +13,8 @@ export interface ModelSpec {
   licence: string;
   attribution?: string;
   provenance?: string;
-  /** `bundled`, `registry` or `dev`: picks the fetch policy's origins. */
-  source: string;
+  /** Picks the fetch policy's origins; any other source is refused. */
+  source: "bundled" | "registry" | "dev";
   plugin: string;
 }
 
@@ -35,13 +38,16 @@ export declare class ModelStore {
   onEvent(callback: (event: ModelEvent) => void): void;
   /** Fetches (or joins the fetch of, or verifies a placed) model: `ready` or `failed`. */
   fetch(spec: ModelSpec): Promise<ModelEvent>;
-  /** Checks a placed model against its recorded identities; a failure deletes its files. */
+  /**
+   * Checks a placed model against its recorded identities (or joins its running fetch or
+   * check; `status()` shows it at once); a failed digest deletes its files, an I/O error keeps them.
+   */
   reverify(spec: ModelSpec, verified?: string | null): Promise<ModelEvent>;
   /** Throws `ANALYSIS_FAILED {stage: model}` when a file changed while a job used it. */
   afterJob(spec: ModelSpec, verified: string): void;
   remove(sha256: string): void;
   status(): ModelEvent[];
   grants(shas: Iterable<string>): Array<{ path: string; mode: "read" }>;
-  paths(spec: ModelSpec): { id: string; sha256: string; dir: string; files: string[] };
+  paths(spec: ModelSpec): ModelPath;
   modelJson(sha256: string): Record<string, unknown> | null;
 }

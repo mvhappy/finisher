@@ -279,10 +279,13 @@ fn external_data_beside_graph() {
     );
     ready(&fx.fetcher.fetch(spec.clone()).wait());
     let p = fx.store.paths(&spec);
-    assert_eq!(p.dir, fx.root.join(&spec.sha256));
+    assert_eq!(Path::new(&p.dir), fx.root.join(&spec.sha256));
     assert_eq!(p.files, ["model.onnx", "model.onnx.data"]);
     for f in &p.files {
-        assert!(p.dir.join(f).is_file(), "{f} sits beside the graph");
+        assert!(
+            Path::new(&p.dir).join(f).is_file(),
+            "{f} sits beside the graph"
+        );
     }
 }
 
@@ -651,5 +654,93 @@ fn at_most_two_downloads() {
         fx.srv.max_active.load(Ordering::SeqCst),
         2,
         "two downloads at once, never more"
+    );
+}
+
+#[test]
+fn reverify_is_registered_and_joined_by_a_fetch() {
+    let mut fx = Fx::new();
+    let spec = fx.model("j", &[("m.onnx", bytes(40, 30_000))], plain);
+    ready(&fx.fetcher.fetch(spec.clone()).wait());
+    // A listener that holds the re-verify at its `verifying` event until released.
+    let (at_gate, reached) = std::sync::mpsc::channel::<()>();
+    let (release, gate) = std::sync::mpsc::channel::<()>();
+    let gate = Mutex::new(gate);
+    let events = fx.events.clone();
+    let held = std::sync::atomic::AtomicBool::new(false);
+    let h = hooks(&fx.srv);
+    fx.fetcher = Fetcher::new(
+        fx.store.clone(),
+        FetchConfig {
+            backoff: vec![Duration::from_millis(1); 3],
+            max_downloads: 2,
+            http: Arc::new(move |_spec: &ModelSpec| model_http(Origins::Any, h.clone())),
+        },
+        Arc::new(move |s: &ModelStatus| {
+            events.lock().unwrap().push(s.clone());
+            if s.state == ModelState::Verifying && !held.swap(true, Ordering::SeqCst) {
+                at_gate.send(()).unwrap();
+                gate.lock().unwrap().recv().unwrap();
+            }
+        }),
+    );
+    fx.events.lock().unwrap().clear();
+    let first = fx.fetcher.start_reverify(&spec, None);
+    // Registered before the call returns: `status()` shows it, a fetch joins it.
+    let now = fx.fetcher.status();
+    assert_eq!(now.len(), 1);
+    assert_eq!(now[0].state, ModelState::Verifying);
+    reached.recv().unwrap();
+    let joined = fx.fetcher.fetch(spec.clone());
+    let again = fx.fetcher.start_reverify(&spec, None);
+    release.send(()).unwrap();
+    for s in [first.wait(), joined.wait(), again.wait()] {
+        ready(&s);
+    }
+    let verifying = fx
+        .events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|e| e.state == ModelState::Verifying)
+        .count();
+    assert_eq!(verifying, 1, "one check, the others joined it");
+    assert_eq!(fx.srv.hits("/j/m.onnx").len(), 1, "nothing downloaded");
+    assert!(fx.fetcher.status().is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn io_error_on_reverify_keeps_the_files() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = Fx::new();
+    let spec = fx.model("io", &[("m.onnx", bytes(41, 20_000))], plain);
+    ready(&fx.fetcher.fetch(spec.clone()).wait());
+    let file = fx.root.join(&spec.sha256).join("m.onnx");
+    // An unreadable file: the hash fails with an I/O error, not a digest.
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+    let s = fx.fetcher.reverify(&spec, None);
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o444)).unwrap();
+    assert_eq!(s.state, ModelState::Failed);
+    assert_eq!(s.error.as_ref().unwrap().code, "IO_ERROR", "{s:?}");
+    assert!(file.is_file(), "an I/O error deletes nothing");
+    // Once readable again it checks out without a download.
+    ready(&fx.fetcher.reverify(&spec, None));
+    assert_eq!(fx.srv.hits("/io/m.onnx").len(), 1);
+}
+
+#[test]
+fn unknown_manifest_source_refused() {
+    let fx = Fx::new();
+    let mut spec = fx.model("u", &[("m.onnx", bytes(42, 1000))], plain);
+    for ok in ["bundled", "registry", "dev"] {
+        spec.source = ok.into();
+        assert!(spec.check().is_ok(), "{ok}");
+    }
+    spec.source = "elsewhere".into();
+    assert_eq!(spec.check().unwrap_err().code, "INVALID_REQUEST");
+    assert!(
+        matches!(fetch::origins_for(&spec), Origins::Listed(h) if h.is_empty()),
+        "an unknown source admits no origin"
     );
 }

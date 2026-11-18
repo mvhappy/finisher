@@ -29,6 +29,7 @@ use fin_core::CoreError;
 use fin_jobhost::spawner::PathGrant;
 use fin_jobs::FileMode;
 use fin_plugin_api::manifest::{ModelFile, ModelRef};
+use fin_plugin_api::protocol::ModelPath;
 use fin_plugin_api::validate::models::{file_name_ok, set_digest};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -170,7 +171,7 @@ impl ModelSpec {
         Ok(spec)
     }
 
-    /// Hashes are lowercase hex, names plain and unique, sizes add up.
+    /// Hashes are lowercase hex, names plain and unique, sizes add up, the source known.
     pub fn check(&self) -> Result<(), CoreError> {
         let mut names = HashSet::new();
         if !is_hex64(&self.sha256) || self.files.is_empty() {
@@ -187,6 +188,12 @@ impl ModelSpec {
             {
                 return Err(invalid(&self.id, format!("bad file {:?}", f.name)));
             }
+        }
+        if !matches!(self.source.as_str(), "bundled" | "registry" | "dev") {
+            return Err(invalid(
+                &self.id,
+                format!("unknown manifest source {:?}", self.source),
+            ));
         }
         let total = self
             .files
@@ -239,16 +246,6 @@ pub struct FileIdentity {
 pub struct Verified {
     pub identities: Vec<FileIdentity>,
     pub rehashed: Vec<String>,
-}
-
-/// Where a job finds a model: one directory, the graph and its external data side by side.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ModelPath {
-    pub id: String,
-    pub sha256: String,
-    pub dir: PathBuf,
-    pub files: Vec<String>,
 }
 
 #[cfg(unix)]
@@ -460,8 +457,9 @@ impl Store {
     }
 
     /// Checks a placed model: each file whose identity is not the recorded one is hashed,
-    /// its identity taken before and after; a wrong digest, a missing file or a file that
-    /// changed while it was hashed is `MODEL_HASH_MISMATCH`.
+    /// its identity taken before and after; a wrong digest, a missing (or not regular) file or
+    /// a file that changed while it was hashed is `MODEL_HASH_MISMATCH`; a file that cannot be
+    /// read is `IO_ERROR`.
     pub fn verify(
         &self,
         spec: &ModelSpec,
@@ -492,8 +490,12 @@ impl Store {
         };
         for f in &spec.files {
             let path = dir.join(&f.name);
-            let before = identity(&f.name, &path)
-                .map_err(|e| mismatch(spec, &f.name, "missing", format!("{}: {e}", f.name)))?;
+            let before = identity(&f.name, &path).map_err(|e| match e.kind() {
+                io::ErrorKind::NotFound | io::ErrorKind::InvalidData => {
+                    mismatch(spec, &f.name, "missing", format!("{}: {e}", f.name))
+                }
+                _ => io_error("read", &path, &e),
+            })?;
             if recorded.is_some_and(|r| r.contains(&before)) {
                 out.identities.push(before);
                 continue;
@@ -563,11 +565,12 @@ impl Store {
             .collect()
     }
 
+    /// Where a job finds a model (the generated `ModelPath`).
     pub fn paths(&self, spec: &ModelSpec) -> ModelPath {
         ModelPath {
             id: spec.id.clone(),
             sha256: spec.sha256.clone(),
-            dir: self.dir(&spec.sha256),
+            dir: self.dir(&spec.sha256).to_string_lossy().into_owned(),
             files: spec.files.iter().map(|f| f.name.clone()).collect(),
         }
     }

@@ -8,9 +8,12 @@
 //! - Transport and disk errors are retried with the backoff, resuming from each file's
 //!   `part.json`; anything else fails at once (fin-fetch's model policy). A temp directory is
 //!   kept after a failure so the next fetch resumes; a failed digest leaves nothing.
-//! - [`Fetcher::reverify`]: a placed model checked again (at start, before a job is granted it,
-//!   after a job that changed it); a failure deletes its files and reports `failed`, so the
-//!   caller unregisters its stages and the next trigger fetches it again.
+//! - [`Fetcher::start_reverify`]: a placed model checked again (at start, before a job is
+//!   granted it, after a job that changed it). It is registered like a fetch, so a fetch or
+//!   another check of the model joins it. A failed digest (`MODEL_HASH_MISMATCH`, or
+//!   `MODEL_MISSING`) deletes its files and reports `failed`, so the caller unregisters its
+//!   stages and the next trigger fetches it again; any other error (`IO_ERROR`) reports
+//!   `failed` and keeps the files, which the next trigger checks again.
 //!
 //! napi-free (the tests include it by path).
 
@@ -111,10 +114,13 @@ const CDN_HOSTS: [(&str, &[&str]); 2] = [
 ];
 
 /// A model's origins: a bundled manifest's, the hosts of its files' URLs and their CDN hosts;
-/// any other's, any origin the rest of the policy admits.
+/// a registry or dev manifest's, any origin the rest of the policy admits; any other source
+/// (refused by [`ModelSpec::check`]), none.
 pub fn origins_for(spec: &ModelSpec) -> Origins {
-    if spec.source != "bundled" {
-        return Origins::Any;
+    match spec.source.as_str() {
+        "bundled" => {}
+        "registry" | "dev" => return Origins::Any,
+        _ => return Origins::Listed(Vec::new()),
     }
     let mut hosts: Vec<String> = Vec::new();
     for f in &spec.files {
@@ -149,8 +155,16 @@ fn now_ms() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
+/// What a registered job does.
+enum Op {
+    Fetch,
+    /// Check the placed model against these identities.
+    Reverify(Option<Vec<FileIdentity>>),
+}
+
 struct Job {
     spec: ModelSpec,
+    op: Op,
     status: Mutex<ModelStatus>,
     done: Mutex<bool>,
     cv: Condvar,
@@ -212,7 +226,7 @@ impl Shared {
         (self.listener)(&s);
     }
 
-    /// Checks a placed model; on failure deletes it.
+    /// Checks a placed model; a failed digest deletes it, any other error keeps it.
     fn check(
         &self,
         spec: &ModelSpec,
@@ -229,7 +243,9 @@ impl Shared {
                 ..ModelStatus::new(spec, ModelState::Ready, spec.bytes)
             },
             Err(e) => {
-                let _ = self.store.remove(&spec.sha256);
+                if matches!(e.code.as_str(), "MODEL_HASH_MISMATCH" | "MODEL_MISSING") {
+                    let _ = self.store.remove(&spec.sha256);
+                }
                 ModelStatus::failed(spec, 0, e)
             }
         }
@@ -237,6 +253,9 @@ impl Shared {
 
     fn run(&self, job: &Job) -> ModelStatus {
         let spec = &job.spec;
+        if let Op::Reverify(recorded) = &job.op {
+            return self.check(spec, recorded.as_deref(), Some(job));
+        }
         if self.store.dir(&spec.sha256).is_dir() {
             return self.check(spec, None, Some(job));
         }
@@ -319,16 +338,39 @@ impl Fetcher {
         &self.shared.store
     }
 
-    /// Starts fetching `spec` (a placed model is verified instead), or joins its running fetch.
+    /// Starts fetching `spec` (a placed model is verified instead), or joins its running fetch
+    /// or check.
     pub fn fetch(&self, spec: ModelSpec) -> Handle {
+        self.start(spec, Op::Fetch)
+    }
+
+    /// Starts checking a placed model again (see the module documentation), or joins its
+    /// running fetch or check; it ends `ready` with the identities to record, or `failed`.
+    /// Registered before this returns, so [`Fetcher::status`] shows it and a fetch joins it.
+    pub fn start_reverify(&self, spec: &ModelSpec, recorded: Option<&[FileIdentity]>) -> Handle {
+        self.start(spec.clone(), Op::Reverify(recorded.map(<[_]>::to_vec)))
+    }
+
+    /// [`Fetcher::start_reverify`], waited for.
+    #[allow(dead_code)] // tests/models.rs waits on its checks with it
+    pub fn reverify(&self, spec: &ModelSpec, recorded: Option<&[FileIdentity]>) -> ModelStatus {
+        self.start_reverify(spec, recorded).wait()
+    }
+
+    fn start(&self, spec: ModelSpec, op: Op) -> Handle {
         let job = {
             let mut running = lock(&self.shared.running);
             if let Some(j) = running.get(&spec.sha256) {
                 return Handle { job: j.clone() };
             }
+            let first = match op {
+                Op::Fetch => ModelState::Fetching,
+                Op::Reverify(_) => ModelState::Verifying,
+            };
             let job = Arc::new(Job {
-                status: Mutex::new(ModelStatus::new(&spec, ModelState::Fetching, 0)),
+                status: Mutex::new(ModelStatus::new(&spec, first, 0)),
                 spec,
+                op,
                 done: Mutex::new(false),
                 cv: Condvar::new(),
             });
@@ -340,7 +382,9 @@ impl Fetcher {
         let started = std::thread::Builder::new()
             .name("fin-node-model-fetch".into())
             .spawn(move || {
-                shared.emit(Some(&j), ModelStatus::new(&j.spec, ModelState::Fetching, 0));
+                if matches!(j.op, Op::Fetch) {
+                    shared.emit(Some(&j), ModelStatus::new(&j.spec, ModelState::Fetching, 0));
+                }
                 let end = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| shared.run(&j)))
                     .unwrap_or_else(|_| {
                         ModelStatus::failed(
@@ -365,19 +409,7 @@ impl Fetcher {
         Handle { job }
     }
 
-    /// Checks a placed model again (see the module documentation); `ready` with the
-    /// identities to record, or `failed` with its files deleted. A model being fetched is not
-    /// checked: its running fetch's status is returned.
-    pub fn reverify(&self, spec: &ModelSpec, recorded: Option<&[FileIdentity]>) -> ModelStatus {
-        if let Some(j) = lock(&self.shared.running).get(&spec.sha256) {
-            return lock(&j.status).clone();
-        }
-        let s = self.shared.check(spec, recorded, None);
-        (self.shared.listener)(&s);
-        s
-    }
-
-    /// The models being fetched now.
+    /// The models being fetched or checked now.
     pub fn status(&self) -> Vec<ModelStatus> {
         let running = lock(&self.shared.running);
         let mut out: Vec<ModelStatus> = running.values().map(|j| lock(&j.status).clone()).collect();

@@ -12,6 +12,7 @@ export * from "./hooks.ts";
 export * from "./diagnostics.ts";
 export * from "./auth.ts";
 export * from "./credentials.ts";
+export * from "./scope-checks.ts";
 export * from "./scopes.ts";
 export * from "./jobs.ts";
 export * from "./job-rpcs.ts";

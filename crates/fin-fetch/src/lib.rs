@@ -53,7 +53,8 @@ impl Failure {
 
     /// The model manager's error for this failure (plan 8C Global Constraints):
     /// `MODEL_HASH_MISMATCH {model}` for a body with another digest, else
-    /// `MODEL_DOWNLOAD_FAILED {model, reason}`.
+    /// `MODEL_DOWNLOAD_FAILED {model, reason}`, whose fix says that model downloads use no
+    /// proxy (the model policy checks the addresses it connects to; [`crate::policy`]).
     pub fn model_error(&self, model: &str) -> CoreError {
         if self.reason == "hashMismatch" {
             return CoreError::new(
@@ -67,6 +68,11 @@ impl Failure {
             format!("model {model}: {}", self.message),
         )
         .with_details(json!({ "model": model, "reason": self.reason }))
+        .with_fix(format!(
+            "model downloads connect directly: proxies are not used (HTTPS_PROXY and the system \
+             proxy are ignored). Check that this machine reaches the model's host, then: \
+             finisherd models fetch {model}"
+        ))
     }
 }
 

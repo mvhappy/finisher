@@ -251,8 +251,8 @@ impl ModelStore {
         off_thread(env, move || wire(&handle.wait()))
     }
 
-    /// Checks a placed model against its recorded identities (the `verified` JSON); a failure
-    /// deletes its files.
+    /// Checks a placed model against its recorded identities (the `verified` JSON), or joins
+    /// its running fetch or check; a failed digest deletes its files.
     #[napi(ts_return_type = "Promise<string>")]
     pub fn reverify<'e>(
         &self,
@@ -261,12 +261,12 @@ impl ModelStore {
         recorded: Option<String>,
     ) -> Result<Object<'e>> {
         let spec: ModelSpec = parse("spec", &spec)?;
+        spec.check().map_err(reject)?;
         let recorded: Option<Vec<FileIdentity>> =
             recorded.map(|r| parse("recorded", &r)).transpose()?;
-        let fetcher = self.fetcher.clone();
-        off_thread(env, move || {
-            wire(&fetcher.reverify(&spec, recorded.as_deref()))
-        })
+        // Registered now, so `status()` sees it and a fetch joins it before this call returns.
+        let handle = self.fetcher.start_reverify(&spec, recorded.as_deref());
+        off_thread(env, move || wire(&handle.wait()))
     }
 
     /// After a job that used the model: `ANALYSIS_FAILED {stage: model}` when a file changed.

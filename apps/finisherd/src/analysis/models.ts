@@ -1,7 +1,8 @@
 // The model manager (plan 8C Decisions 10, 11 and 21; Task 13): which models the enabled
 // plugins name, their rows in control.db (`models`, `model_uses`, plugins 0007), fetching on
 // demand and the `analysis.models.autoFetch` switch, the `models.watch` stream, removal (refused
-// while a registered stage or a running job uses the model) and the checks at start. Downloads,
+// while a registered stage or a running job uses the model, or while it is fetched or checked)
+// and the start-up checks (each `ready` model the first time this process sees it). Downloads,
 // hashes and file identities are fin-node's `ModelStore`, inside this process (Decision 10:
 // never a job). A row's `verified` is fin-node's JSON text, stored and handed back unparsed.
 import type { DatabaseSync, StatementSync } from "node:sqlite";
@@ -60,6 +61,11 @@ export class ModelManager {
   readonly #holds = new Map<string, Map<number, ModelUse>>();
   readonly #watchers = new Set<(e: ModelWatchEvent) => void>();
   readonly #failed = new Set<(sha256: string) => void>();
+  /** Models whose start-up check has begun in this process. */
+  readonly #checked = new Set<string>();
+  /** The start-up checks still running. */
+  readonly #checks = new Set<Promise<void>>();
+  #started = false;
   readonly #q: Record<"get" | "all" | "upsert" | "used" | "del" | "use" | "unuse", StatementSync>;
   #holdSeq = 0;
   #closed = false;
@@ -107,6 +113,9 @@ export class ModelManager {
   #onEvent(e: ModelEvent): void {
     if (this.#closed) return;
     const row = this.#row(e.sha256);
+    // A fetch or a check writes its row before it starts: the end of one with no row left is of a
+    // model removed meanwhile, and must not bring its row back.
+    if (row === undefined && (e.state === "ready" || e.state === "failed")) return;
     const moved = row?.state !== e.state || e.received - row.received >= ROW_EVERY || e.received === e.bytes;
     if (moved) this.#write(e, e.state === "ready" ? (e.verified ?? null) : null);
     const { verified: _verified, ...wire } = e;
@@ -126,7 +135,25 @@ export class ModelManager {
       k.plugins.add(plugin);
       this.#known.set(spec.sha256, k);
       this.#q.use.run(spec.sha256, plugin);
+      if (this.#started) this.#check(k);
     }
+  }
+
+  /** The start-up check of a model this process has not checked yet, if its row is `ready`. */
+  #check(k: Known): void {
+    const sha = k.spec.sha256;
+    if (this.#checked.has(sha)) return;
+    this.#checked.add(sha);
+    const row = this.#row(sha);
+    if (row?.state !== "ready") return;
+    // fin-node registers the check before `reverify` returns: a fetch joins it, `need` waits for
+    // it and `models.rm` is refused meanwhile. Its events update the row.
+    const p: Promise<void> = this.#deps.store.reverify(k.spec, row.verified).then(
+      () => {},
+      (e: unknown) => this.#deps.log?.(`finisherd: model check of ${k.spec.id} failed: ${toFinError(e).message}`),
+    );
+    this.#checks.add(p);
+    void p.finally(() => this.#checks.delete(p));
   }
 
   /** A plugin disabled, revoked or removed: its models are no longer named by it. */
@@ -203,14 +230,15 @@ export class ModelManager {
     });
   }
 
-  /** Whether fin-node is fetching or verifying it now (a row left `fetching` by a restart is not). */
-  #inFlight(sha256: string): boolean {
-    return this.#deps.store.status().some((s) => s.sha256 === sha256);
+  /** What fin-node is doing with it now, if anything (a row left `fetching` by a restart is idle). */
+  #inFlight(sha256: string): "fetching" | "verifying" | undefined {
+    const s = this.#deps.store.status().find((x) => x.sha256 === sha256);
+    return s === undefined ? undefined : s.state === "verifying" ? "verifying" : "fetching";
   }
 
   #start(k: Known): void {
     const row = this.#row(k.spec.sha256);
-    if (row?.state === "ready" || this.#inFlight(k.spec.sha256)) return;
+    if (row?.state === "ready" || this.#inFlight(k.spec.sha256) !== undefined) return;
     this.#write({ sha256: k.spec.sha256, id: k.spec.id, bytes: k.spec.bytes, state: "fetching", received: 0, error: undefined }, null);
     this.#deps.store.fetch(k.spec).catch((e: unknown) => {
       const err = toFinError(e);
@@ -230,16 +258,19 @@ export class ModelManager {
   /**
    * What an analysis of `plugin` needs before it runs (Decision 11): `ready`; or, with
    * `autoFetch` on, the fetch starts and the answer names what downloads; off, `MODEL_MISSING`
-   * with the fetch command.
+   * with the fetch command. A model fetched or checked now is waited for (`making`), whatever
+   * `autoFetch` says.
    */
   need(plugin: string, ids: ReadonlyArray<string>): Effect.Effect<{ readonly state: "ready" } | MakingModels, FinError> {
     type Need = { readonly state: "ready" } | MakingModels;
     return Effect.flatMap(this.#resolve(ids, plugin), (ks): Effect.Effect<Need, FinError> => {
-      const missing = ks.filter((k) => this.#row(k.spec.sha256)?.state !== "ready");
+      // A `ready` model being checked again is waited for too (its check may yet fail).
+      const missing = ks.filter((k) => this.#row(k.spec.sha256)?.state !== "ready" || this.#inFlight(k.spec.sha256) !== undefined);
       // A row left `fetching` by a restart restarts here (fin-node resumes from part.json).
       if (missing.length === 0) return Effect.succeed({ state: "ready" as const });
-      const names = missing.map((k) => k.spec.id);
-      if (!this.#deps.autoFetch()) {
+      const absent = missing.filter((k) => this.#inFlight(k.spec.sha256) === undefined);
+      const names = absent.map((k) => k.spec.id);
+      if (absent.length > 0 && !this.#deps.autoFetch()) {
         return Effect.fail(
           finError(
             "MODEL_MISSING",
@@ -249,7 +280,7 @@ export class ModelManager {
           ),
         );
       }
-      for (const k of missing) this.#start(k);
+      for (const k of absent) this.#start(k);
       return Effect.succeed({
         state: "making" as const,
         models: missing.map((k) => ({ id: k.spec.id, bytes: k.spec.bytes, licence: k.spec.licence, ...(k.spec.attribution === undefined ? {} : { attribution: k.spec.attribution }) })),
@@ -283,10 +314,13 @@ export class ModelManager {
         targets.push({ sha256, id: k?.spec.id ?? row!.id });
       }
       for (const t of targets) {
-        const fetching = this.#inFlight(t.sha256) ? "model.fetch" : undefined;
-        const stage = this.#deps.stageOf?.(t.sha256) ?? [...(this.#holds.get(t.sha256)?.values() ?? [])][0]?.stage ?? fetching;
+        const stage = this.#deps.stageOf?.(t.sha256) ?? [...(this.#holds.get(t.sha256)?.values() ?? [])][0]?.stage;
         if (stage !== undefined) {
           return Effect.fail(finError("MODEL_IN_USE", `model ${t.id} is in use by ${stage}`, { stage, model: t.id }, "wait for its jobs to end, or disable the plugin that runs the stage, then remove it"));
+        }
+        const reason = this.#inFlight(t.sha256);
+        if (reason !== undefined) {
+          return Effect.fail(finError("MODEL_IN_USE", `model ${t.id} is being ${reason === "verifying" ? "checked" : "fetched"}`, { model: t.id, reason }, "wait for it to end (finisherd models ls), then remove it"));
         }
       }
       for (const t of targets) {
@@ -298,15 +332,20 @@ export class ModelManager {
   }
 
   /**
-   * At start: every `ready` model a plugin names is checked against its recorded identities
-   * (hashed again only when one changed); a failure turns it `failed` and deletes its files.
+   * Starts the start-up checks: each `ready` model a plugin names, now or when `register` first
+   * sees it in this process, is checked against its recorded identities (hashed again only when
+   * one changed); a failed digest turns it `failed` and deletes its files, an I/O error turns it
+   * `failed` and keeps them. Resolves when the checks of the models named so far end.
    */
-  async start(): Promise<void> {
-    for (const row of this.#q.all.all() as unknown as Row[]) {
-      const k = this.#known.get(row.sha256);
-      if (row.state !== "ready" || k === undefined) continue;
-      await this.#deps.store.reverify(k.spec, row.verified);
-    }
+  start(): Promise<void> {
+    this.#started = true;
+    for (const k of this.#known.values()) this.#check(k);
+    return this.checks();
+  }
+
+  /** Resolves when the start-up checks running now end. */
+  async checks(): Promise<void> {
+    await Promise.all([...this.#checks]);
   }
 
   close(): void {
