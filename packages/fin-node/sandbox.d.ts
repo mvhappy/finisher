@@ -2,6 +2,8 @@
 import type { AclGrant, AgentInput, HookInput, SandboxMechanism, SandboxStatus } from "@finisher/core-types";
 
 export type { AclGrant, SandboxMechanism, SandboxStatus };
+// The agent-process check's reads (`peer.d.ts`, Task AM-Q6 of the auto-modes plan).
+export { type ProcessFacts, processInfo, unixPeerPid } from "./peer.js";
 
 /**
  * Every sandbox profile's status on this host (`fin_sandbox::status::all`): `enforced`,

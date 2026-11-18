@@ -146,7 +146,8 @@ describe("the handshake on a real server", () => {
     expect(details.map(({ peer: _, ...rest }) => JSON.stringify(rest)).join()).not.toMatch(/[A-Za-z0-9_-]{43}/);
     for (const d of details) {
       if (WIN) expect(d.peer).toEqual({ pid: process.pid, sid: expect.stringMatching(/^S-1-5-21(-\d+)+$/) });
-      else expect(d.peer).toBeUndefined();
+      // A Unix socket client's `peer` is its pid (AM-Q6: the socket's peer credentials).
+      else expect(d.peer).toEqual({ pid: process.pid });
     }
   });
 

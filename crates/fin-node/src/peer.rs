@@ -87,6 +87,7 @@ fn positive(pid: i32) -> std::io::Result<u32> {
 
 /// The parent and start time of process `pid`, while it runs.
 #[cfg(target_os = "linux")]
+#[allow(clippy::disallowed_methods)] // `/proc`, never a library path
 pub fn process_info(pid: u32) -> Option<ProcessInfo> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     // After the command name (which may hold spaces and parentheses): the state is field 3, the
@@ -111,15 +112,8 @@ pub fn process_info(pid: u32) -> Option<ProcessInfo> {
     let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
     let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
     // SAFETY: the kernel writes at most `size` bytes into `info`.
-    let got = unsafe {
-        libc::proc_pidinfo(
-            pid,
-            libc::PROC_PIDTBSDINFO,
-            0,
-            (&raw mut info).cast(),
-            size,
-        )
-    };
+    let got =
+        unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
     if got != size || info.pbi_status == SZOMB {
         return None;
     }
@@ -189,8 +183,7 @@ mod windows {
         };
         let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
         // SAFETY: `h` is a live process handle; each out pointer is a `FILETIME`.
-        if unsafe { GetProcessTimes(h.0, &mut created, &mut exited, &mut kernel, &mut user) } == 0
-        {
+        if unsafe { GetProcessTimes(h.0, &mut created, &mut exited, &mut kernel, &mut user) } == 0 {
             return None;
         }
         Some((u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime))

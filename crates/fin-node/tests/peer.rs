@@ -54,7 +54,12 @@ fn unix_peer_pid_is_the_client() {
     let c = child(path.as_os_str());
     let (conn, _) = listener.accept().expect("accept");
     let got = peer::unix_peer_pid(conn.as_raw_fd()).expect("the peer pid");
-    assert_eq!(got, c.id(), "the connecting process, not this one ({})", std::process::id());
+    assert_eq!(
+        got,
+        c.id(),
+        "the connecting process, not this one ({})",
+        std::process::id()
+    );
     end(c);
 }
 
@@ -76,9 +81,15 @@ fn parent_and_start_time_read() {
     let c = child(std::ffi::OsStr::new(""));
     let theirs = peer::process_info(c.id()).expect("the child");
     assert_eq!(theirs.ppid, me, "the child's parent is this process");
-    assert!(theirs.start >= mine.start, "a child starts after its parent: {theirs:?} {mine:?}");
+    assert!(
+        theirs.start >= mine.start,
+        "a child starts after its parent: {theirs:?} {mine:?}"
+    );
     // Read twice, the same start (it identifies the process).
-    assert_eq!(peer::process_info(c.id()).expect("the child").start, theirs.start);
+    assert_eq!(
+        peer::process_info(c.id()).expect("the child").start,
+        theirs.start
+    );
     let pid = c.id();
     end(c);
     // Gone (reaped): nothing to read.

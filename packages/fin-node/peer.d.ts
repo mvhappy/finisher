@@ -1,4 +1,4 @@
-// Types of `peer.js` (re-exported by `index.d.ts`).
+// Types of `peer.js` (re-exported by `sandbox.d.ts`, and so by `index.d.ts`).
 
 /**
  * The pid of the process that connected the accepted Unix socket `fd`, as the kernel recorded it
