@@ -5,10 +5,11 @@ Plan docs/superpowers/plans/2026-11-17-sub-project-7h-eval-harness.md Batch A; l
 
 ## Status
 - Tasks 1-4 merged; review of 1-4 done; JS fixes (6f2879de) and Rust fixes (0a4d8bb1) merged
-- Task 5: first session died in the 2026-11-18 outage (21:06 CET), never pushed; worktree salvaged as 023a4d5e (unverified) on sp7h-t5-report; resumed 23:35 CET on the VM; its delta needs a short review pass
+- Task 5 merged (7c5c7613, verified after the outage salvage); its delta needs a short review pass
+- Integration merged in (48fd57be): TASKS.md retired; 7H tracker is Gitea #168
 - Spring dropped (sign-in-only download); reframe-9x16 on generated media; film excerpts = pinned source + setup clip range
 - Task 6 agreed with 7E-2: branch sp7h-t6-trigger from integration after AM-0 lands (est. 2026-11-20/21); 7E-2 reviews; migration number after AM-0; contract types beside AM-0's
-- Shared files: scripts/gates.mjs append-only; TASKS.md 7H section only
+- Shared files: scripts/gates.mjs append-only
 
 ## Notes for later tasks
 - Tasks 4/7: approvalsAsked counts person-facing cards only (not by "harness"); control.db only grows
@@ -22,7 +23,7 @@ Plan docs/superpowers/plans/2026-11-17-sub-project-7h-eval-harness.md Batch A; l
 - VM lacks nasm/meson: fin-node vitest builds fail there; run them on olhapi-t3code
 
 ## Next step
-Merge Task 5; review its delta; full set (olhapi-t3code, session cap 4); land.
+Review Task 5 delta; full set (olhapi-t3code, cap 4); remove .work; fast-forward integration; comment on #168.
 
 ## Blockers/questions
 - none
