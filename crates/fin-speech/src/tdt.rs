@@ -12,9 +12,16 @@
 //! bound the loop: a blank with duration 0 advances by 1 (it would otherwise repeat forever), and
 //! after [`TdtConfig::max_symbols`] queries at one frame the frame advances by 1.
 //!
+//! **Open against NeMo (Task 11).** How the `max_symbols` guard counts (every query here, a
+//! blank included) and whether a non-blank token with duration 0 at the bound advances by 1 are
+//! read from the paper, not confirmed against `GreedyTDTInfer`'s source; Task 11 checks the
+//! loop against the real model's output and changes it, with a `SPEECH_VERSION` bump, if they
+//! differ.
+//!
 //! **Words.** The tokens are SentencePiece pieces: `▁` starts a word, `<0xHH>` is one raw
-//! byte. [`words`] turns them into [`AsrWord`]s with the recogniser's own times (a token at
-//! frame `f` with duration `d` spans `[f, f + max(d, 1))` frames of [`FRAME_MS`]), which the
+//! byte, and the control pieces (`<unk>`, `<s>`, `</s>`, `<pad>`) are no bytes. [`words`]
+//! turns them into [`AsrWord`]s with the recogniser's own times (a token at frame `f` with
+//! duration `d` spans `[f, f + max(d, 1))` frames of [`FRAME_MS`]), which the
 //! transcript uses only when the aligner failed for the whole chunk (`timing: asr`).
 //!
 //! **Determinism (A0).** Arg-max compares `f32`s; a token's probability is the softmax of its
@@ -179,6 +186,9 @@ pub struct Vocab {
     pieces: Vec<Vec<u8>>,
 }
 
+/// SentencePiece's control pieces (unknown, start, end, padding): they carry no text.
+pub const CONTROL_PIECES: [&str; 4] = ["<unk>", "<s>", "</s>", "<pad>"];
+
 /// `<0xHH>`'s byte.
 fn byte_piece(p: &str) -> Option<u8> {
     let hex = p.strip_prefix("<0x")?.strip_suffix('>')?;
@@ -189,7 +199,8 @@ fn byte_piece(p: &str) -> Option<u8> {
 }
 
 impl Vocab {
-    /// The pieces in id order. `▁` (U+2581) becomes a space; `<0xHH>` one byte.
+    /// The pieces in id order. `▁` (U+2581) becomes a space; `<0xHH>` one byte; the control
+    /// pieces [`CONTROL_PIECES`] none.
     pub fn new<S: AsRef<str>>(pieces: &[S]) -> Vocab {
         let pieces = pieces
             .iter()
@@ -197,6 +208,7 @@ impl Vocab {
                 let p = p.as_ref();
                 match byte_piece(p) {
                     Some(b) => vec![b],
+                    None if CONTROL_PIECES.contains(&p) => Vec::new(),
                     None => p.replace('\u{2581}', " ").into_bytes(),
                 }
             })

@@ -41,6 +41,12 @@ fn punctuation(c: char) -> bool {
 
 /// Whether `text` is one of `lang`'s fillers: folded (Task 7's case folding) with the
 /// punctuation around it dropped.
+///
+/// **Not normalised.** The lists are NFC, and so is what the recognisers' vocabularies spell
+/// (`ä`, `ã`, `ö` precomposed), but a decomposed spelling (`a` + U+0308) is not matched: NFC
+/// would need a Unicode-tables crate, and this crate links only `libm` and `serde`
+/// (`check-crate-deps`, Decision 6). Of the listed fillers only German's and Portuguese's carry
+/// a diacritic.
 pub fn is_filler(lang: Lang, text: &str) -> bool {
     let folded: String = text.chars().map(fold_char).collect();
     let core = folded.trim_matches(punctuation);

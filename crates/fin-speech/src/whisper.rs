@@ -11,7 +11,12 @@
 //! **Greedy loop** ([`greedy`]): the decoder gets the whole sequence so far (the prompt, then
 //! the tokens decoded) and answers the next token's logits; every special token but
 //! `<|endoftext|>` is suppressed, and at the first step `<|endoftext|>` and the bare space are
-//! too (whisper's `SuppressBlank`); the token is the arg-max (ties: the lower id). It stops at
+//! too (whisper's `SuppressBlank`); the token is the arg-max (ties: the lower id). whisper's
+//! default `suppress_tokens="-1"` set (the non-speech symbols: `♪`, brackets, speaker dashes
+//! and the like) is **not** suppressed: it is a list of token ids built from the tokenizer, not
+//! from the vocabulary file alone, and these symbols at worst add a word with low confidence
+//! that the boundary and caption stages handle as any other; Task 11 compares against the real
+//! model and adds it, with a `SPEECH_VERSION` bump, if the A1 fixtures need it. It stops at
 //! `<|endoftext|>`, after [`MAX_TOKENS`] tokens (whisper's `sample_len`, half the text
 //! context), or at a **repetition**: when the tokens end with `r` copies of one block of
 //! `p ≤` [`REPEAT_MAX_PERIOD`] tokens and `r ≥ max(`[`REPEAT_MIN_COPIES`]`, ⌈`[`REPEAT_TOKENS`]`
@@ -190,7 +195,8 @@ pub struct Decoded {
     pub stop: Stop,
 }
 
-/// One decoder answer, checked: `vocab.len()` logits, none NaN.
+/// One decoder answer, checked: `vocab.len()` logits, all finite (as `tdt::greedy` checks
+/// the joint's).
 fn ask(vocab: &Vocab, decoder: &mut Decoder<'_>, seq: &[u32]) -> Result<Vec<f32>, CoreError> {
     let logits = decoder(seq)?;
     if logits.len() != vocab.len() {
@@ -200,8 +206,8 @@ fn ask(vocab: &Vocab, decoder: &mut Decoder<'_>, seq: &[u32]) -> Result<Vec<f32>
             vocab.len()
         )));
     }
-    if logits.iter().any(|x| x.is_nan()) {
-        return Err(failed("a decoder logit is NaN"));
+    if let Some(i) = logits.iter().position(|x| !x.is_finite()) {
+        return Err(failed(format!("decoder logit {i} is {}", logits[i])));
     }
     Ok(logits)
 }
@@ -225,8 +231,8 @@ fn repetition(ids: &[u32]) -> Option<usize> {
 }
 
 /// The greedy decode after `prompt` (the module docs give the rule). A logit count other than
-/// the vocabulary's or a NaN logit is `ANALYSIS_FAILED {stage: "asr"}`; the callback's own
-/// errors pass through.
+/// the vocabulary's or a non-finite logit is `ANALYSIS_FAILED {stage: "asr"}`; the callback's
+/// own errors pass through.
 pub fn greedy(
     vocab: &Vocab,
     prompt: &[u32],

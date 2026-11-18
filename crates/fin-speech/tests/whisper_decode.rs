@@ -163,6 +163,20 @@ fn whisper_forced_language_prompt() {
         stage(&whisper::greedy(&v, &prompt, &mut nan).unwrap_err()),
         "asr"
     );
+    // So is an infinite logit, either sign.
+    for inf in [f32::INFINITY, f32::NEG_INFINITY] {
+        let mut infinite = |_: &[u32]| {
+            let mut l = ranked(&[THE]);
+            l[3] = inf;
+            Ok(l)
+        };
+        let e = whisper::greedy(&v, &prompt, &mut infinite).unwrap_err();
+        assert_eq!(
+            (e.code.as_str(), stage(&e)),
+            ("ANALYSIS_FAILED", "asr"),
+            "{inf}"
+        );
+    }
 }
 
 /// A decoder that answers `script(step)` as the top token.

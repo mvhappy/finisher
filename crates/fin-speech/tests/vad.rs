@@ -239,12 +239,12 @@ fn chunks_cut_at_longest_pause_and_never_exceed_30s() {
     );
     check_cover(&rs, &got, MAX_CHUNK_MS);
 
-    // Uniform probabilities: the earliest allowed window (a cut leaving the rest exactly 30 s
-    // when that is allowed).
+    // Uniform probabilities: the latest allowed window (window 937, 29,984 ms; the first side
+    // is never shorter than half a chunk).
     let probs = vec![0.9f32; 45_000 / 32 + 1];
     let rs = [region(0, 45_000)];
     let got = vad::chunks(&rs, &probs, MAX_CHUNK_MS).unwrap();
-    assert_eq!(got, vec![chunk(0, 15_008), chunk(15_008, 45_000)]);
+    assert_eq!(got, vec![chunk(0, 29_984), chunk(29_984, 45_000)]);
     check_cover(&rs, &got, MAX_CHUNK_MS);
 
     // Ten minutes of generated regions, every chunk within a smaller maximum.
@@ -282,4 +282,77 @@ fn chunks_cut_at_longest_pause_and_never_exceed_30s() {
     assert_eq!(stage(&e), "vad");
     let e = vad::chunks(&[region(0, 40_000)], &none, MAX_CHUNK_MS).unwrap_err();
     assert_eq!(stage(&e), "vad");
+}
+
+/// A region over two chunks long with equal probabilities is cut into chunks of at least half
+/// a chunk each (the last one excepted), not into windows.
+#[test]
+fn chunks_of_a_long_flat_region_are_at_least_half_a_chunk() {
+    for (len, max) in [
+        (70_000u64, MAX_CHUNK_MS),
+        (61_000, MAX_CHUNK_MS),
+        (600_000, MAX_CHUNK_MS),
+        (50_000, 12_000),
+    ] {
+        let probs = vec![0.9f32; (len / WINDOW_MS + 1) as usize];
+        let rs = [region(0, len)];
+        let got = vad::chunks(&rs, &probs, max).unwrap();
+        check_cover(&rs, &got, max);
+        for (k, c) in got.iter().enumerate().take(got.len() - 1) {
+            let d = c.end_ms - c.start_ms;
+            assert!(
+                (max / 2..=max).contains(&d),
+                "len {len}, max {max}: chunk {k} {c:?} is {d} ms"
+            );
+        }
+    }
+    // The 70 s case by hand: the latest window at or before 30 s each time.
+    let probs = vec![0.9f32; 70_000 / 32 + 1];
+    assert_eq!(
+        vad::chunks(&[region(0, 70_000)], &probs, MAX_CHUNK_MS).unwrap(),
+        vec![
+            chunk(0, 29_984),
+            chunk(29_984, 59_968),
+            chunk(59_968, 70_000)
+        ]
+    );
+}
+
+/// Params whose arithmetic would overflow are refused, not wrapped.
+#[test]
+fn vad_refuses_params_out_of_range() {
+    let probs = script(&[(10, 0.9), (10, 0.1), (10, 0.9)]);
+    let base = VadParams::default();
+    for p in [
+        VadParams {
+            min_speech_ms: u64::MAX,
+            ..base
+        },
+        VadParams {
+            min_silence_ms: u64::MAX,
+            ..base
+        },
+        VadParams {
+            speech_pad_ms: u64::MAX,
+            ..base
+        },
+        VadParams {
+            speech_pad_ms: vad::MAX_PARAM_MS + 1,
+            ..base
+        },
+    ] {
+        let e = vad::regions(&probs, samples(&probs), &p).unwrap_err();
+        assert_eq!(
+            (e.code.as_str(), stage(&e)),
+            ("ANALYSIS_FAILED", "vad"),
+            "{p:?}"
+        );
+    }
+    let edge = VadParams {
+        min_speech_ms: vad::MAX_PARAM_MS,
+        min_silence_ms: vad::MAX_PARAM_MS,
+        speech_pad_ms: vad::MAX_PARAM_MS,
+        ..base
+    };
+    assert!(vad::regions(&probs, samples(&probs), &edge).is_ok());
 }

@@ -484,3 +484,26 @@ fn assemble_output_validates() {
         ("assemble", Some("wordOrder"))
     );
 }
+
+/// The words drop exactly the characters `Transcript::validate` refuses (fin-core's one list).
+#[test]
+fn asr_words_drop_what_the_transcript_refuses() {
+    for c in (0..=0x10FFFFu32).filter_map(char::from_u32) {
+        if c.is_ascii_whitespace() || c == '\u{0B}' {
+            continue;
+        }
+        let text = format!("a{c}b");
+        let got = assemble::asr_words(&[AsrPiece {
+            bytes: text.clone().into_bytes(),
+            prob: 1.0,
+            time: None,
+        }]);
+        let want = if fin_core::analysis::forbidden_char(c) {
+            "ab".to_string()
+        } else {
+            text
+        };
+        assert_eq!(got.len(), 1, "U+{:04X}", c as u32);
+        assert_eq!(got[0].text, want, "U+{:04X}", c as u32);
+    }
+}

@@ -1,6 +1,6 @@
 //! The display words of a decoder's pieces (the module docs of [`super`] give the rule).
 
-use fin_core::analysis::MAX_WORD_BYTES;
+use fin_core::analysis::{MAX_WORD_BYTES, forbidden_char};
 
 use super::AsrWord;
 use crate::ctc::WordTime;
@@ -63,26 +63,10 @@ impl Building {
     }
 }
 
-/// C0 and C1 controls and the bidi marks, embeddings, overrides and isolates, and the line and
-/// paragraph separators (as `Transcript::validate` refuses them).
-fn forbidden(c: char) -> bool {
-    c.is_control()
-        || matches!(
-            c,
-            '\u{061C}'
-                | '\u{200E}'
-                | '\u{200F}'
-                | '\u{202A}'..='\u{202E}'
-                | '\u{2066}'..='\u{2069}'
-                | '\u{2028}'
-                | '\u{2029}'
-        )
-}
-
-/// The word without forbidden characters and surrounding whitespace, cut to
+/// The word without the characters `Transcript::validate` refuses ([`forbidden_char`]) and surrounding whitespace, cut to
 /// [`MAX_WORD_BYTES`] at a character boundary.
 fn clean(s: &str) -> String {
-    let kept: String = s.chars().filter(|&c| !forbidden(c)).collect();
+    let kept: String = s.chars().filter(|&c| !forbidden_char(c)).collect();
     let mut out = String::new();
     for c in kept.trim().chars() {
         if out.len() + c.len_utf8() > MAX_WORD_BYTES {

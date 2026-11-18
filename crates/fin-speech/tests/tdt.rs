@@ -214,3 +214,19 @@ fn tdt_words_from_pieces() {
     let e = tdt::words(&[tok(7, 0, 1, 1.0)], &vocab, 0).unwrap_err();
     assert_eq!(stage(&e), "asr", "the blank is not a piece");
 }
+
+/// SentencePiece's control pieces carry no text.
+#[test]
+fn tdt_control_pieces_give_no_bytes() {
+    let vocab = Vocab::new(&["<unk>", "<s>", "</s>", "<pad>", "▁hi"]);
+    let tok = |id: u32, frame: u32| TdtToken {
+        id,
+        frame,
+        duration: 1,
+        prob: 1.0,
+    };
+    let tokens = [tok(4, 0), tok(0, 1), tok(1, 2), tok(2, 3), tok(3, 4)];
+    let words = tdt::words(&tokens, &vocab, 0).unwrap();
+    let got: Vec<&str> = words.iter().map(|w| w.text.as_str()).collect();
+    assert_eq!(got, vec!["hi"]);
+}

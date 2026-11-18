@@ -18,8 +18,10 @@
 //! one's end; a longer run of regions is cut at its **longest pause** (ties: the pause nearest
 //! the run's middle, then the earlier), and each side again, until every chunk fits. A single
 //! region longer than a chunk is cut inside, at the start of the window with the lowest speech
-//! probability among those that leave both sides short enough (or, for a region more than twice
-//! a chunk, the first side; ties: the earlier window).
+//! probability among those that leave the first side between half a chunk and a chunk and, for
+//! a region at most twice a chunk, the rest at most a chunk (ties: the later window). So every
+//! piece of a cut region but its last is at least half a chunk: flat probabilities cut it into
+//! near-full chunks, never into windows.
 //!
 //! **Determinism (A0).** Probabilities are compared as given (`f32`); every time is integer ms
 //! (a window is exactly 32 ms; the input's end is its last sample's millisecond, rounded up).
@@ -34,6 +36,9 @@ pub const SAMPLE_RATE_HZ: u64 = 16_000;
 pub const WINDOW_SAMPLES: u64 = 512;
 /// Milliseconds per window (512 samples at 16 kHz).
 pub const WINDOW_MS: u64 = 32;
+/// The largest [`VadParams`] duration [`regions`] accepts (10 minutes): far past any useful
+/// value, and small enough that no sum or product of the regions' times overflows.
+pub const MAX_PARAM_MS: u64 = 600_000;
 
 /// `ANALYSIS_FAILED {stage: "vad"}`.
 fn failed(message: impl Into<String>) -> CoreError {
@@ -107,7 +112,8 @@ fn check_probs(probs: &[f32], total_samples: u64) -> Result<(), CoreError> {
 
 /// The speech regions of an input of `total_samples` samples from Silero's probabilities, one
 /// per window ([`windows_for_samples`]); the module docs give the rule. A wrong count, a
-/// probability that is not in [0, 1] or inconsistent params are `ANALYSIS_FAILED`.
+/// probability that is not in [0, 1], inconsistent params or a duration param over
+/// [`MAX_PARAM_MS`] are `ANALYSIS_FAILED {stage: "vad"}`.
 pub fn regions(
     probs: &[f32],
     total_samples: u64,
@@ -124,6 +130,15 @@ pub fn regions(
     if !(0.0..=1.0).contains(&threshold) || !(0.0..=threshold).contains(&neg_threshold) {
         return Err(failed(format!(
             "thresholds {threshold} / {neg_threshold} are not 0 ≤ neg ≤ threshold ≤ 1"
+        )));
+    }
+    if [min_speech_ms, min_silence_ms, speech_pad_ms]
+        .iter()
+        .any(|&ms| ms > MAX_PARAM_MS)
+    {
+        return Err(failed(format!(
+            "params {min_speech_ms} / {min_silence_ms} / {speech_pad_ms} ms exceed \
+             {MAX_PARAM_MS} ms"
         )));
     }
     let end_ms = duration_ms(total_samples);
@@ -249,10 +264,13 @@ fn split_region(
     let mut start = r.start_ms;
     while r.end_ms - start > max_ms {
         let len = r.end_ms - start;
+        // The first side between half a chunk (at least 1 ms) and a chunk; within two chunks,
+        // the rest at most a chunk too (`end - max ≤ start + max`, so the range is never empty).
+        let min_side = start + (max_ms / 2).max(1);
         let (lo, hi) = if len <= 2 * max_ms {
-            (r.end_ms - max_ms, start + max_ms)
+            ((r.end_ms - max_ms).max(min_side), start + max_ms)
         } else {
-            (start + 1, start + max_ms)
+            (min_side, start + max_ms)
         };
         // Windows whose start lies in [lo, hi].
         let (first, last) = (lo.div_ceil(WINDOW_MS), hi / WINDOW_MS);
@@ -264,7 +282,7 @@ fn split_region(
                 )));
             }
             let quietest = (first..=last).fold(first, |best, i| {
-                if probs[i as usize] < probs[best as usize] {
+                if probs[i as usize] <= probs[best as usize] {
                     i
                 } else {
                     best
