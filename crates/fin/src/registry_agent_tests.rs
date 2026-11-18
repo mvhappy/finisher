@@ -48,9 +48,27 @@ const TABLE: &[Row] = &[
     row("guide", false, false, false, false),
 ];
 
-/// Each row of `AGENT7G_COMMANDS` is in the table and says what the table says; the table's
-/// rows not built yet are skipped (their task adds the command, and the row is checked from
-/// then on).
+/// The flags a registry row must carry for its table row.
+fn check(c: &Command, r: &Row) {
+    assert_eq!(c.write, r.write, "{}: write", c.name);
+    assert_eq!(c.mutates, r.mutates, "{}: mutates", c.name);
+    assert_eq!(
+        flag_guard::PLANS_DRY_RUN.contains(&c.name),
+        r.plans_dry_run,
+        "{}: PLANS_DRY_RUN",
+        c.name
+    );
+    assert_eq!(
+        flag_guard::honours_idem_key(c),
+        r.honours_idem_key,
+        "{}: honours_idem_key",
+        c.name
+    );
+}
+
+/// Each row of `AGENT7G_COMMANDS` is in the table and says what the table says; and each table
+/// row, wherever its command is registered (`asset.update` may sit beside `asset.add` in
+/// `registry.rs`), is checked once its task adds it. Rows not built yet are skipped.
 #[test]
 fn new_7g_rows_flags() {
     for c in AGENT7G_COMMANDS {
@@ -60,20 +78,12 @@ fn new_7g_rows_flags() {
                 c.name
             )
         });
-        assert_eq!(c.write, r.write, "{}: write", c.name);
-        assert_eq!(c.mutates, r.mutates, "{}: mutates", c.name);
-        assert_eq!(
-            flag_guard::PLANS_DRY_RUN.contains(&c.name),
-            r.plans_dry_run,
-            "{}: PLANS_DRY_RUN",
-            c.name
-        );
-        assert_eq!(
-            flag_guard::honours_idem_key(c),
-            r.honours_idem_key,
-            "{}: honours_idem_key",
-            c.name
-        );
+        check(c, r);
+    }
+    for r in TABLE {
+        if let Some(c) = registry::commands().find(|c| c.name == r.name) {
+            check(c, r);
+        }
     }
 }
 
