@@ -1,0 +1,25 @@
+# sp6e-i — 6E Batch I, Tasks 24–25 (issues #138, #139)
+
+## Goal
+- T24: an agent's/MCP's `tx.commit` cannot record an asset path outside its roots.
+- T25: the server's vetted-originals record (control DB), probe ledger, unconfined stamp.
+
+## Status
+- T24: the commit half was already closed by CTRL-9 (`5cb91a8c`, resolver `txPaths`) before
+  this batch, so the plan's three "fails today" rows pass before the change. T24 adds the named
+  pins and the `PATH_OPS` op table (`chain/resolve.ts`); resolver name kept as `txPaths`.
+- T25: `media/vetted.ts` + control chain `media` 0001; ledger filled in `handlers-asset.ts`
+  (asset.probe's handler), consumed after `tx.commit` in `handlers.ts`; rows dropped by the
+  registry's `onCommitted` (`media/wiring.ts`); stamp in `runtime-engine.ts` `ensureLive`.
+
+## Next step
+- Run red/green under the lock, commit T24 then T25, push.
+
+## Blockers/questions
+- 7G Task 9: add `"asset.update"` to `PATH_OPS` and un-skip
+  `agent_commit_asset_update_outside_roots_refused` when it lands (vetted.ts already handles it).
+- Plan wording: "the project folder holds neither the path nor the fingerprint" cannot hold
+  (the model's `asset.add` keeps both); the test pins that the record itself is not there.
+
+## Last verification
+- `tsc --noEmit -p apps/finisherd`: clean.
