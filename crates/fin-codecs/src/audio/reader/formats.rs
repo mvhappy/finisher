@@ -1,9 +1,11 @@
 //! `AudioReader` over symphonia's format readers (WAV, AIFF, CAF, FLAC, Ogg, MP3): the track's
 //! parameters, its stated length, and which decoder takes its packets. symphonia decodes what
 //! its table row lists, trimmed by the reader's own per-packet trims (gapless). Opus goes to
-//! libopus and, where symphonia has no AAC decoder (macOS, Windows: Decision 9), AAC to the OS
-//! codec (`open_audio_decoder`), both untrimmed by their decoders: the reader's `Trim` cuts the
-//! pre-skip (Ogg) or the CAF `pakt` chunk's priming (`fin_container::caf`) and stops at the stated length.
+//! libopus and AAC to the platform's AAC backend (`open_audio_decoder`: the OS codec on macOS
+//! and Windows, Decision 9; on Linux symphonia's decoder behind the HE-AAC refusal), both
+//! untrimmed by their decoders (symphonia's CAF reader sets no packet trims either): the
+//! reader's `Trim` cuts the pre-skip (Ogg) or the CAF `pakt` chunk's priming
+//! (`fin_container::caf`) and stops at the stated length.
 
 use std::io::{Read, Seek, SeekFrom};
 
@@ -100,10 +102,10 @@ impl AudioReader {
         let estimated =
             kind == Kind::Mp3 && !exact && track.delay.is_none() && track.padding.is_none();
         let (id, mut declared) = (track.id, track.num_frames.filter(|_| !estimated));
-        // AAC where symphonia does not decode it goes to the OS codec, as Opus to libopus.
-        let os_aac = codec == AudioCodec::Aac && symphonia_decodes(codec).is_err();
-        let (packets, trim) = if codec == AudioCodec::Opus || os_aac {
-            let skip = if os_aac {
+        // AAC goes to the platform's AAC backend, as Opus to libopus, trimmed here.
+        let aac = codec == AudioCodec::Aac;
+        let (packets, trim) = if codec == AudioCodec::Opus || aac {
+            let skip = if aac {
                 let extra = params.extra_data.as_deref();
                 let (skip, left) = present_aac(&mut info, declared, kind, pakt, extra);
                 declared = left;
@@ -165,7 +167,7 @@ impl AudioReader {
     }
 }
 
-/// AAC for the OS codec, as it is presented: `info`'s rate, channels, priming and padding are
+/// AAC for the AAC backend, as it is presented: `info`'s rate, channels, priming and padding are
 /// set, and the frames to skip and the length returned.
 ///
 /// A CAF `pakt` whose priming, valid and remainder frames add up to its packets' frames is used
