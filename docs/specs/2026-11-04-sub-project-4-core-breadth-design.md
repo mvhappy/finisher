@@ -42,7 +42,7 @@ These follow the research summarised in §7.
    - Replay applies the stored intent with the recorded bindings feeding id allocation, which is equivalent to applying the resolved ops (plan Decision 2, §3.2).
    - Rebase, merge, cherry-pick and undo create *new* edits: they re-run intent through the rebase engine with full policy checks.
 4. **Single writer, fenced on both sides.**
-   - *Superseded (owner decision 2026-11-16, D1); Batch U part 2 builds it:* leases and logs become **per branch**, and each device gets its own id namespace, so an offline device (a phone, sub-project 12) writes its own branch and merges it on reconnect. This is a record-format change, made while there are no users. The bullets below (one lease and epochs per project) are 4A as built until then; how epochs and fencing follow per branch is Batch U part 2's design (§4.9, proposed).
+   - *Superseded (owner decision 2026-11-16, D1); Batch U part 2 builds it:* leases and logs become **per branch**, and each device gets its own id namespace, so an offline device (a phone, sub-project 12) writes its own branch and merges it on reconnect. This is a record-format change, made while there are no users. The bullets below (one lease and epochs per project) are 4A as built until then. The decided design (2026-11-18) is §4.9: epochs per branch, a per-branch lease record written only on acquire, release and takeover, and one beat per server that carries liveness and the fence (§4.9.3).
    - The lease (v3) decides who writes; epochs are per project.
    - Every segment carries an epoch: the highest lease epoch its records were committed at (§3.4 "Export").
    - Where two lines of history continue from the same point, readers keep the higher-epoch one and set the other aside. §3.6.2 step 6 is the exact rule.
@@ -167,7 +167,7 @@ These follow the research summarised in §7.
 - **Canonical encoding:** stored bytes are never re-encoded, so the hash needs no canonical-JSON rules. Times stay rational strings, never floats.
 - **Genesis:** the rev-0 project is built from `genesis = {name, rate}` (in `finisher.project.json`, §3.4). Its hash, `genesisHash` (BLAKE3 of that JSON), is in `meta`, in every segment header and in every snapshot header. A segment written under another genesis is never imported (`GENESIS_MISMATCH`, §3.6) and never used by a rebuild (§3.8): an edited `genesis.rate` would otherwise silently change a rebuilt history.
 - **Entity ids after import:** replay doesn't mint ids. After every import that adds or removes rows, and on each store's first pass, every `ids` counter (including branch ids) is raised past the highest id in the log. Counters never go down: ids used by records that were later set aside (a diverged tail, a rewind) are never handed out again. **4B** also raises them from `branches.id` and from the targets of `branch`/`branchSet` records, and past every id a **quarantine** row binds or names (`Counters::raise_to_quarantine`, plan Decision 28): it scans the rows added since `meta` `quarantineIdsScannedThrough` (by `quarantine.id`, which only grows) on every pass, reading bindings, resolved-op ids and `branchId` (from the raw JSON when the record does not decode). So this server never hands out an id a set-aside record used; ids another server handed out first are remapped by recovery (§4.5).
-  - *Superseded (owner decision 2026-11-16, D1); Batch U part 2 builds it:* each device gets its own id namespace, so ids minted on two devices never collide and merge and pick can keep a source branch's literal ids (CORE-4). The project-wide counters above are 4A/4B as built until then; the namespace format is Batch U part 2's design (§4.9, proposed).
+  - *Superseded (owner decision 2026-11-16, D1); Batch U part 2 builds it:* each device gets its own id namespace, so ids minted on two devices never collide and merge and pick can keep a source branch's literal ids (CORE-4). The project-wide counters above are 4A/4B as built until then. The decided format (2026-11-18) is §4.9.1: every device tags its ids (`c12_7kq3`), bare ids are only the genesis ones, and counters are per namespace, raised only by their own tag.
 
 ### 3.4 Project folder layout and file formats
 
@@ -246,7 +246,7 @@ A truncated file always decodes as *incomplete* (not arrived); any single damage
 
 This implements arch §27.9 "v3" in `fin-store::lease`. The module docs there hold a table mapping every rule to its source. The spike code was not available, so the lease was written from §27.9 and this section; §3.13 lists what the cross-host runs must still confirm.
 
-*Superseded in part (owner decision 2026-11-16, D1); Batch U part 2 builds it:* a lease covers one branch, not the whole project (arch §6.5). The parameters and mechanism below are 4A as built; the per-branch file layout is Batch U part 2's design (§4.9, proposed).
+*Superseded in part (owner decision 2026-11-16, D1); Batch U part 2 builds it:* a lease covers one branch, not the whole project (arch §6.5). The parameters and mechanism below are 4A as built. The decided design (2026-11-18, §4.9.3) keeps them per branch: leases are acquired on demand and released when idle, and liveness and the fence ride on one beat file per server.
 
 | Parameter | NAS / network | Local disk | Sync folder |
 |---|---|---|---|
@@ -518,7 +518,7 @@ This replaces "build each branch's chain from the DB's last known segment hash".
   - (a) the storage isn't a sync folder (there `AppliedLineLost` can't occur; checked anyway);
   - (b) this server doesn't hold the lease, **or** holds it at epoch `E` and every lost row is below `E`. The relaxation for a holder: a server that applied a late line and then acquired the lease, before the winner's files reached it, rewinds rather than freezing the project while heartbeating;
   - (c) the winner's epoch is backed by the lease state: `lease.json`'s epoch or a claim is at or above it. A higher epoch nobody claimed looks like a hand copy or a bug;
-  - (d) no branch **without an index row** (a root made by hand) is based inside the lost range: it is based where `meta` `branchBase.<b>` says, else inside. In 4A this refused any branch based inside; **4B replaces the refusal with a cascade** (plan Decision 7): a branch with an index row whose `branch` record is among the lost rows is rewound whole with them, recursively (below), and one whose `branch` record survives forks below the lost range and is untouched. *Why:* followers must converge whatever the arrival order; refusing would bring back the permanent `CHAIN_FORK` that this step removes. For (b) the cascaded children's rows count as lost rows, so a holder whose own edits at its epoch sit on a child that would cascade stays `CHAIN_FORK`.
+  - (d) no branch **without an index row** (a root made by hand) is based inside the lost range: it is based where `meta` `branchBase.<b>` says, else inside. In 4A this refused any branch based inside; **4B replaces the refusal with a cascade** (plan Decision 7): a branch with an index row whose `branch` record is among the lost rows is rewound whole with them, recursively (below), and one whose `branch` record survives forks below the lost range and is untouched. *Why:* followers must converge whatever the arrival order; refusing would bring back the permanent `CHAIN_FORK` that this step removes. For (b) the cascaded children's rows count as lost rows, so a holder whose own edits at its epoch sit on a child that would cascade stays `CHAIN_FORK`. *Superseded (owner decision 2026-11-18):* with `branch` records on the child's own log, (d) and the cascade become the orphan rule of §4.9.2 (stage 2).
 - **What:**
   1. Lost exported rows go to quarantine as **`SUPERSEDED`**: origin `local` when this server wrote them (judged by its `segments` rows or by `writerId` ∈ `serverIds`; packs never count), else `folder`. Lost unexported rows go as `DIVERGED_TAIL`.
   2. The rows, the DB snapshots at or above the fork seq, and the `segments` rows whose last record is lost are deleted. This includes a pack spanning the fork; the pack *file* stays, and the winner resolves through its `replaces`.
@@ -895,7 +895,7 @@ All landed (plan Tasks 16–17):
 
 ### 3.13 Validation results (Task 19) — partly run
 
-Task 19 ran in part on 2026-11-05: the dated results below. An item without one, or whose result names what was not tested, is still open (TASKS.md 4A lists the open rows). 4A was merged before Task 19 finished: on 2026-11-06 `36fe7e04` merged `sp4a-durable-storage` into `sp4b-history`, the commit the integration branch `sp4c-edit-breadth` was started from (TASKS.md 4A records the merge). The open sync-folder items (11 beyond iCloud Drive and a File Provider folder, 12, the sync-folder half of 15, and 16 across devices) block calling sync folders validated. Each item was first written from the spec and §27.9 without being exercised on the real systems, and Task 19 measures or confirms it. Results go here as durable conclusions; raw runs stay in `archive/`.
+Task 19 ran in part on 2026-11-05: the dated results below. An item without one, or whose result names what was not tested, is still open (TASKS.md 4A lists the open rows). 4A was merged before Task 19 finished: on 2026-11-06 `36fe7e04` merged `sp4a-durable-storage` into `sp4b-history`, the commit the integration branch `sp4c-edit-breadth` was started from (TASKS.md 4A records the merge). The open sync-folder items (11 beyond iCloud Drive and a File Provider folder, 12, the sync-folder half of 15, and 16 across devices) block calling sync folders validated. Each item was first written from the spec and §27.9 without being exercised on the real systems, and Task 19 measures or confirms it. Results go here as durable conclusions; raw runs stay in `archive/`. Stage 3 of Batch U part 2 (§4.9.6) re-runs the lease items (2, 4, 5, 7 and 18) per branch with the shared beat on the real mounts, and records the results here.
 
 1. **Full suites** on Windows 11 and the Linux VM: `cargo test --workspace`, `pnpm test`, `pnpm gates`, `pnpm e2e`. macOS code paths have so far only been type-checked from Linux.
    - *Linux VM, 2026-11-05:* all pass (555 Rust, 85 JS, 32 gate tests, `pnpm gates`, both e2e scenarios).
@@ -1003,13 +1003,13 @@ Task 19 ran in part on 2026-11-05: the dated results below. An item without one,
 
 **Names and references** (Decisions 11–13)
 - Display names match `[A-Za-z0-9._-]{1,64}`, do not start with `-` or `.`, and are neither `main` nor like an id (`br\d+`), case-insensitively. A bad name is `INVALID_NAME` (`details {kind, name, reason}`).
-- Names are unique, case-insensitively, among **non-archived** branches; `merged` branches keep theirs. A taken name is `NAME_TAKEN` (`details {name, branch: <holder>}`). Duplicates can still arrive through import: the lower numeric id holds the name (`br9` before `br10`), the others list as `<name>#<id>`.
+- Names are unique, case-insensitively, among **non-archived** branches; `merged` branches keep theirs. A taken name is `NAME_TAKEN` (`details {name, branch: <holder>}`). Duplicates can still arrive through import: the lower numeric id holds the name (`br9` before `br10`), the others list as `<name>#<id>`. *Superseded (owner decision 2026-11-18, §4.9.1):* an ambiguous name is `BRANCH_AMBIGUOUS` and every holder lists as `<name>#<id>`; the default `try-<n>` name carries the tag.
 - A **reference** in every API is an id, the name of the branch that holds it, or `<name>#<id>` (which also reaches an archived branch). The store resolves it under the write lock; intents, records and hubs hold the id. An unknown reference is `BRANCH_NOT_FOUND`.
 - `main` (any root) cannot be renamed or archived (`INVALID_OP`).
 
 **Storage: all branch state is derived from the log, so it syncs.**
 - **Creation:** a `branch` record on the **parent's** log at head + 1, `{branchId, name, forkSeq, forkHash, epoch}`, no ops (`intent.ops == []`). The fork is the requested seq (default: the parent's head) or a checkpoint (§4.5), also below the parent's own fork (`main@v1` from `br1`); past the head is `INVALID_OP`. The id is allocated inside the write, after the parent is checked, so a refused create consumes none. Without a name the branch is `try-<digits of its id>` (`-2`, `-3`, … when taken). An archived parent is `BRANCH_ARCHIVED`.
-  - *Superseded (owner decision 2026-11-16, D1); Batch U part 2 builds it:* each branch gets its own log and lease, and branch ids come from the creating device's namespace, so a device can create and write a branch while offline. Today the creation record sits on the parent's log and needs the parent's writer lease, and `br<n>` comes from the project-wide counter (SYNC-1); where creation is recorded instead is Batch U part 2's design (§4.9, proposed: on the child's own log).
+  - *Superseded (owner decision 2026-11-16, D1); Batch U part 2 builds it:* each branch gets its own log and lease, and branch ids come from the creating device's namespace, so a device can create and write a branch while offline. Today the creation record sits on the parent's log and needs the parent's writer lease, and `br<n>` comes from the project-wide counter (SYNC-1); decided (2026-11-18, §4.9.2): the `branch` record is the first record of the child's own log and `branchSet` is on the branch's own log, so creation needs only the new branch's lease (§4.9.3), and branch ids carry the creator's tag (`br3_7kq3`, §4.9.1).
 - **Rename, archive, restore:** a `branchSet` record `{branchId, name?, archived?}` on the branch's parent, also when the parent is archived (Decision 13 as built: an archived parent still takes `branchSet` records, so its child can be renamed, archived or restored, but refuses `branch` records and content). An archived branch can be renamed without restoring it. `NAME_TAKEN` is checked for the state after the set; restoring onto a taken name needs `--restore --as <new>`, which the `fix` says. A `branchSet` that changes nothing is `INVALID_OP`.
 - **The index** (m0002 tables, Decision 5):
   - `branches (id, name, parent, fork_seq, fork_hash, created_seq, created_by, created_at, record, epoch, archived, merged)`: `record` and `epoch` are the `branch` record that holds the id (Decision 33);
@@ -1235,6 +1235,13 @@ Each `proptest!` sets its cases explicitly and honours `PROPTEST_CASES`.
 4. **Undo/redo:** 2–4 interleaved authors on `main` and a side branch (edit, undo, redo, cherry-pick, merges both ways) match a list-op reference model per track, with predicted conflict reasons, plus an independent oracle from clip lists and per-edge trim histories (`props_history`, 64; 15,000 cases on three seeds pass).
 5. **Replay:** a generated log with branches (forked at a checkpoint or an earlier seq), merges and picks in any direction, archive and restore, revert and `undo --to`: each branch replays from its first snapshot to its head, and a follower importing the folder (partially along the way, then whole) has equal heads, index rows (`merged` included) and stacks, and both verify (`props_replay`, 16).
 6. **Validation soundness:** `apply_tx` never panics for any op, ids and times (overflow included) in every mode, and success keeps the invariants (`props_apply`, 512).
+7. **Devices** (Batch U part 2, §4.9; planned, not built): `props_devices` (fin-store, 32). The test uses random server ids, so tags are random, and it forces a tag collision in some cases. It runs 2–4 devices (stores with their own server data), each creating branches and items offline. It then merges and picks in both directions in a random order, with undo and revert of the copies. Checks:
+   - every op lands on the entity it named;
+   - no `ID_COLLISION` or `DUPLICATE_ID` appears except in the forced-collision cases, which the collision machinery settles the same way in every arrival order;
+   - followers importing the folder converge (heads, index, quarantine);
+   - every store verifies.
+
+   Stage 1 runs it on ids alone. Stage 2 adds per-branch logs and the orphan rule (a parent rewound under a child). Stage 3 runs the devices as servers holding different branches' leases on one folder.
 
 **4C** (plan Task 26) repeats the six over every 4C op, on a generated base holding every entity kind (`common/gen4c`: media and caption tracks, effects with keyframes, links, transitions, captions, a style, a bin, a marker, LUT and font assets, catalog and asset pins), with abstract ops realised at the current state into every client and internal op (`generators_reach_every_op_kind` checks the coverage):
 - `props_ops_4c`: 1 (256; the inverse is exact and involutive, its shifts mirror in reverse order, replay reproduces state, diff and inverse, and every op, resolved op and inverse op passes `ids_cover_every_id_in_json`), 2 (256) and 6 (512; no-shift ops past their policy limits in `Replay` mode);
@@ -1280,49 +1287,245 @@ Run 2026-11-06 on `sp4b-history` (c4ef8db plus the harness rows) and the 4A setu
 
 ---
 
-### 4.9 Multi-device record format (D1, Batch U part 2) — proposed, waiting on owner choices
+### 4.9 Multi-device record format (D1, Batch U part 2) — decided
 
-**State (2026-11-17):** design only; nothing below is built. Owner decision D1 (2026-11-16) settles *that* each device gets its own id namespace and that logs and leases become per branch (SYNC-1, CORE-4). Sub-project 12 has no design document yet, so the design lives here and the mobile decisions note §2 points to it. Four choices D1 does not settle are listed at the end (U2-a to U2-d) with a recommendation each; building waits on them. SYNC-4 and SYNC-5 (the sticky storage kind, §3.5) are built and do not depend on this section.
+**State (2026-11-18):** decided; nothing below is built. Owner decision D1 (2026-11-16) settled *that* each device gets its own id namespace and that logs and leases become per branch (SYNC-1, CORE-4). On 2026-11-18 the owner decided the four open choices, aiming at a long-term fit for many agents on one project, with no backward compatibility:
 
-**Device.** A device is a server data directory: its id is the existing server id (§3.5 "Server identity", a ULID in `<server-data>/server-id`). A clone mints a new id (`SERVER_ID_RENEWED`) and so is a new device; a rebuilt database keeps the device. The namespace a device mints in is recorded in the project folder (namespace claims, below), never only in its database, so a rebuild recovers it.
+| Choice | Decided |
+|---|---|
+| U2-a, id shape | **(b) every device tags.** There is no home device. |
+| U2-b, which leases a server holds | **(c) on-demand per-branch leases with one heartbeat per server.** |
+| U2-c, old layouts | **(a)** projects in the current layout open read-only with `OLD_LAYOUT`; fixtures are re-blessed. |
+| U2-d, scope | **(a)** all three stages now, as separate merges (§4.9.6). Per-branch logs help single-server agents too. |
 
-**Device tag.** Per project, `tag(n) = crockford32(blake3("fin-device\0" ‖ projectId ‖ "\0" ‖ serverId ‖ "\0" ‖ n))[..4]` (lowercase, 20 bits), for a namespace number `n` starting at 0. Derived, so it needs no coordination and works offline; per project, so tags do not link a device across projects. Two devices of one project share a tag with probability about d²/2²¹ (5·10⁻⁵ for 10 devices).
+Sub-project 12 has no design document yet, so the design lives here and the mobile decisions note §2 points to it. SYNC-4 and SYNC-5 (the sticky storage kind, §3.5) are built and do not depend on this section. Sections that this design supersedes carry a mark pointing here (§2 principle 4, §3.3, §3.5, §3.13, §4.1, arch §6.5 and §6.7).
 
-**Namespace claims (durable, in the folder).** Before it allocates its first id under namespace `n`, a device writes the claim `.finisher/devices/<deviceHash12>-<n:04>.json` = `{"device": blake3(projectId ‖ serverId), "n", "tag"}` with `write_once` (the hash, not the server id, so the folder does not publish it). A claim is the device's own write-once file, like its probe file: it needs no lease, is never rewritten, compacted or deleted, and syncs like any other file; a device that cannot write it allocates nothing (it could not export either). `fin-store::names` learns the name (strict, canonical spelling only, §3.4); to an older reader the directory is a foreign file (§3.7), and the folder is format 3 anyway (U2-c). The device's **current namespace** is its highest `n` among its claims in the folder, cached in `meta` (`namespaceN`); the cache is never the authority:
-- **Reconstruction:** at open and at the start of every rebuild, before any write can allocate, the device lists `.finisher/devices/`, takes its highest claimed `n`, and keeps `max(that, meta namespaceN)` (the cache can only be ahead when the claim was written and the folder listing does not show it yet: the directory-cache windows of §3.6; the claim is then re-read by name, and written again by name if truly missing, which `write_once` makes idempotent). A rebuild from the folder alone (no `meta`) therefore restores the same namespace.
-- **Collision:** two claims of different `device` hashes with one `tag` collide. Both devices see the same listing, so the rule is clock-free and deterministic: the device with the greater `device` hash moves to the smallest `n' > n` whose `tag(n')` no claim in the listing holds, writes that claim, and allocates there from then on (status warning `DEVICE_TAG_COLLISION` with both hashes, for 24 h). Claims are seen as soon as the folder syncs, usually before any record minted under the shared tag; ids both devices minted before they saw each other are handled by `ID_COLLISION` and recovery's remap (§4.5).
-- The **home namespace** (bare ids, U2-a) is the exact `homeDevice` hash, so it never collides and never moves; a home device writes no claim for it.
+#### 4.9.1 Devices, tags and namespaced ids (stage 1)
 
-**Id format.** `<kind prefix><digits>` stays the shape for the project's **home namespace**; every other device mints `<kind prefix><digits>_<tag>` (`c12_7kq3`, `br3_7kq3`). `_` because `.` separates param paths (`effects.fx3.amount`), `#` references (`<name>#<id>`), `-` mergeId suffixes and `try-<n>` names, `:`/`/` other syntaxes; `_` appears in none of them and is legal in segment directory names. `check_literal`, `ids::suffix`, the counters, `events::refs::is_branch_id`, the "like an id" name rule (§4.1) and every numeric id order (`br9` before `br10`) learn the suffix: order is (number, tag), bare first. Branch ids follow the same rule, so a phone's branch directory is `segments/br3_7kq3/`.
-- **Home namespace (recommendation for U2-a):** `finisher.project.json` gains `homeDevice: blake3(projectId ‖ serverId)` (64 hex), written by `create`. The device whose hash matches mints bare ids; every other device tags. A project file without `homeDevice` (every project made before this) has no home: all devices tag from then on, and the bare ids already in it stay valid literals. No backfill, so two offline devices can never both become home.
-- **Counters** are per namespace: the `ids` table is keyed by `(tag, kind)` (the empty tag for the home namespace) and the device allocates only under its **current** namespace. They are raised past the highest id *with that namespace's tag* in the log, quarantine included (§3.3's rules, restricted to one namespace), so a rebuild that reconstructs the namespace from the claims also restores its counters from the log. The device's **earlier namespaces** are the tags of its lower claims: retired, never minted under again (their ids stay valid literals and are never counted for the current one). Ids of other devices' namespaces never move a counter.
-- **Merge, cherry-pick and revert keep literal ids** (CORE-4): two namespaces never mint the same id, so no remap is needed. Test: two stores on different devices, each creating a branch and items offline, merged both ways and picked, with no `ID_COLLISION`, no `DUPLICATE_ID` and every op landing on the entity it named.
+**Device.** A device is a server data directory. Its id is the server id (§3.5 "Server identity", a ULID in `<server-data>/server-id`). A clone mints a new id (`SERVER_ID_RENEWED`) and so is a new device; a rebuilt database keeps the device. The namespace a device mints in is recorded in the project folder (claims, below), never only in its database, so a rebuild recovers it.
 
-**Per-branch logs.** A branch's whole life is on its own log:
-- the `branch` record becomes the **first record of the child's log** (`seq = forkSeq + 1`, `parentHash = forkHash`), not a record on the parent's log; creating a branch therefore needs only the new branch's lease, which nobody else can hold (its id is fresh in the creator's namespace). A child segment's `branchRecord` header names that first record, so import classifies a branch directory by its own first segment; a child waits (`unknownBranches`) until the parent's chain reaches `forkSeq` with `forkHash`.
-- `branchSet` (rename, archive, restore) is written on **the branch's own log**, under its lease; name uniqueness stays an index rule (§4.1 "Names": duplicates from import list as `<name>#<id>`).
-- `merge`, `pick`, `drop`, `undo`/`redo` and checkpoints are already on their target branch's log; `merged` stays derived (Decision 21).
-- Decision 33's id-collision machinery (two servers minting one `br<n>` across a takeover) remains only for tag collisions and legacy folders.
+**Tag.** Per project, `tag(n) = crockford32(blake3("fin-device\0" ‖ projectId ‖ "\0" ‖ serverId ‖ "\0" ‖ n))[..4]`: lowercase, 20 bits, for a namespace number `n` from 0. It is derived, so it needs no coordination and works offline. It is per project, so tags do not link a device across projects.
 
-**Per-branch leases.** The lease of §3.5 (v3: claims, epochs, heartbeat, self-fence, release, takeover, restart shortcut) is unchanged; only what one lease covers changes.
-- **Layout:** `.finisher/leases/<branch>/lease.json` and `.finisher/leases/<branch>/lease.claim-<epoch:08>`. Probe files stay per folder (`.finisher/lease.probe-<serverId>`): server time is a property of the file server, so one probe serves every lease. `<server-data>/projects/<id>/lease.lock` becomes `lease-<branch>.lock`.
-- **Epochs are per branch.** A segment's `epoch` is its branch's lease epoch; the epoch rule (§3.6.2 step 6) already compares lines of one branch, so it is unchanged. `base` for a claim is the highest of that branch's record, claims and segment names.
-- **Which leases a server holds (recommendation for U2-b):** on demand. A write to a branch acquires its lease (free, released or new: at once; held: the branch is read-only for this server, `LEASE_HELD` with `details.branch`); a lease idle for 60 s with nothing unexported is released (§3.5 "Release on a clean close"). So a server heartbeats only the branches it is writing (typically `main` and a few agent drafts), not every branch it has ever touched, and a phone that went offline holding only its own branch blocks nobody.
-- **Read-only becomes partly per branch.** Lease reasons (`LEASE_HELD`, `LEASE_LOST`, `CATCHING_UP`) are per branch; folder reasons (`NEWER_FORMAT`, `CONFLICT_COPY`, a fork, `PROJECT_COPY`) stay per project. `status.lease` becomes a map by branch; `fin project takeover` takes `--branch <ref>` (default `main`). These are RPC and contract changes (`packages/contracts`, fin-node, finisherd, `fin`), with generated TS types regenerated.
-- **Merging a phone's branch** needs only the target's lease (normally the server's `main`); the source is read like any branch.
+**Claims (durable, in the folder).**
+- **The claim.** Before its first id in namespace `n`, a device writes `.finisher/devices/<deviceHash12>-<n:04>.json` = `{"device": blake3(projectId ‖ serverId), "n", "tag", "nonce"}` with `write_once`. The file holds the hash, not the server id, so the folder does not publish the server id. `nonce` is fresh per write, so a twin that writes the same name is detected on read-back (clones, below).
+- **Writing it.** Claims are lazy: followers, verifiers and read-only openers never write one, and a worker that only reads never does either. A claim needs no lease and is never rewritten. A device that cannot write it allocates nothing; it could not export either.
+- **Names and old readers.** `fin-store::names` learns the strict, canonical names (§3.4). To an older reader the directory is a foreign file, but the project file's version (§4.9.5) makes it read-only first.
+- **First claim.** The device takes the smallest `n` whose `tag(n)` no listed claim, claim set or log id holds. "Listed" means the union of `devices/*.json` and the claim sets.
+- **Current namespace.** It is the device's highest `n` among its listed claims, cached in `meta` `namespaceN`; the cache is never the authority. At open, and at the start of every rebuild, the device lists `devices/` before any write can allocate. It keeps `max(listed, meta namespaceN)`. The cache can be ahead only inside the directory-cache windows of §3.6. Then the claim is re-read by name, and written again by name if it is truly missing; `write_once` makes that idempotent. A rebuild from the folder alone therefore restores the namespace.
+- **Collision.** Two claims with different `device` hashes and one `tag` collide. Both devices see the same listing, so the rule is clock-free: the greater `device` hash moves to the smallest `n' > n` whose tag nothing holds. It writes that claim and allocates there from then on. Status shows the warning `DEVICE_TAG_COLLISION` with both hashes for 24 h. Ids both devices minted before they saw each other are handled by the collision machinery below.
+- **Bounded for ephemeral workers.** When `devices/` holds more than 64 files, compaction (§3.9, the only code that deletes from the folder; run by `main`'s lease holder) folds the claims into `devices/set-<ulid>.json`. That file is write-once and holds the union of the previous set and the folded claims. The folded claims and older sets are deleted after §3.9's grace. Readers take the union of claims and sets, so a device that was away for months still finds its own namespace. The file count stays at most 64 plus two sets. The bytes grow by about 100 per device ever, so 10,000 ephemeral workers make 1 MB. A tag is never reused, because ids that carry it may be in the log.
 
-**Existing projects and versions (recommendation for U2-c).** There are no users, so no upcaster and no dual write path:
-- segments of non-`main` branches, and `main` segments holding a new-style `branch`/`branchSet`, become `formatVersion 3, minReaderVersion 3` (`segment::version_for_branch`); a reader-version-2 binary goes read-only `NEWER_FORMAT` (principle 6);
-- `finisher.project.json` goes to `formatVersion 2, minReaderVersion 2` when it records `homeDevice` or `leases/` exists;
-- a folder written by the 4B layout (branch records on the parent's log, one `lease.json`) is **opened read-only** with `NEWER_FORMAT`-style reason `OLD_LAYOUT` and a fix ("export to a new project"), and the checked-in fixtures (`fixture_4c_opens_identically` and the other 4A/4B/4C fixtures) are re-blessed in the new layout, each with the reason in its commit. D5's rule holds: the `branch` record changes meaning (where it lives), so it is a new layout under a new format version, not a reinterpretation of old records.
+**Id format.** Every store-minted id is `<kind prefix><digits>_<tag>` (`c12_7kq3`, `br3_7kq3`).
+- **Bare ids.** `<kind prefix><digits>` exists only for the genesis entities (`t1`, `t2`, `tl1`, §5.1) and for `MemIds` (tests, WASM, and the rebase and history planners' frames). A `MemIds` id never reaches a committed record; stage 1 tests that.
+- **Why `_`.** `.` separates param paths (`effects.fx3_7kq3.amount`), `#` starts references (`<name>#<id>`), `-` starts mergeId suffixes and `try-<n>` names, and `:` and `/` belong to other syntaxes. `_` appears in none of them, and it is legal in segment directory names.
+- **Who learns the suffix.** `check_literal`, `ids::suffix`, `MemIds::after` and the counters learn it. So do `events::refs::is_branch_id`, the "like an id" name rule (`br\d+(_[0-9a-hjkmnp-tv-z]{4})?`, §4.1) and every numeric id order: order is (number, tag), bare first.
+- **Branch ids.** They follow the same rule, so a phone's branch directory is `segments/br3_7kq3/`. `main` stays `main`.
 
-**Staging (recommendation for U2-d).** Three merges, each with its own tests and review: (1) device tags and namespaced ids (CORE-4; fin-core, fin-store counters and references; small fixture churn under U2-a's home rule); (2) per-branch logs (`branch`/`branchSet` on the child's log, import classification, format 3); (3) per-branch leases (lease layout, per-branch read-only, status/takeover RPC and contracts). Estimated (1) ~1–2, (2) ~2–3, (3) ~4–6 agent-days including finisherd and `fin`.
+**Counters** are per namespace.
+- **The table.** The `ids` counters are keyed by `(tag, kind)`. A device allocates only under its **current** namespace.
+- **Seeding.** Each namespace's counters start past the project's bare ids of that kind. Today those are the genesis ids, so tracks start at `t3_<tag>` and timelines at `tl2_<tag>`. A truncated `t3_7kq3` (that is, `t3`) can therefore never resolve to a genesis entity.
+- **Raising.** Counters are raised past the highest id *with that namespace's tag* in the log, quarantine included (§3.3's rules, restricted to one namespace). So a rebuild that reconstructs the namespace from the claims restores its counters from the log.
+- **Earlier namespaces.** A device's lower claims are retired. Nothing is minted under them again, and their ids stay valid literals. Other devices' ids never move a counter.
+- **NOT_FOUND hint.** A literal that names nothing is `NOT_FOUND` with `details.didYouMean`: up to five ids in the state with the same prefix and number under any tag (or the bare id). The `fix` says "ids carry their device tag; copy the whole id".
 
-**Open choices (owner):**
-- **U2-a, id shape.** (a) home device bare, others `_<tag>` *(recommended: ids agents read stay short in the one-device case, and only multi-device tests change)*; (b) every device tags, `c12_7kq3` everywhere (one rule, no home field; every store-minted id in ~200 test and fixture files across fin-store, `fin`, fin-node and finisherd changes, and agents read ~5 more characters per id).
-- **U2-b, which leases a server holds.** (a) on demand with idle release *(recommended)*; (b) every non-archived, non-merged branch, always (simple, but N lease rewrites every 5 s on NAS storage and every 60 s on a sync folder).
-- **U2-c, old layouts.** (a) read-only `OLD_LAYOUT`, fixtures re-blessed *(recommended: there are no users)*; (b) keep reading and writing the 4B layout beside the new one (two import and lease paths to maintain).
-- **U2-d, scope of Batch U part 2.** (a) the three stages above, as separate merges *(recommended)*; (b) stage 1 (CORE-4) now and stages 2–3 in sub-project 12's plan.
+**Merge, cherry-pick and revert keep literal ids** (CORE-4). Two namespaces never mint the same id, so no remap is needed. The property test `props_devices` (§4.6 item 7) checks this.
+
+**Collision machinery stays first-class.** Decision 33 (a `br<n>` made twice is held by `(epoch desc, txHash asc)`, and the loser is inert with its subtree set aside as `ID_COLLISION`) and `DUPLICATE_ID` → `ID_COLLISION` by origin root, with recovery's remap (§4.4, §4.5), remain the backstop. They cover tag collisions and cloned server ids, and they keep their tests.
+
+**Clones mint a server id at first run.** A container or VM clone must not keep the server id of its source:
+- **Images.** finisherd's image ships no server data. Server data is a mounted volume (arch §6.7), so a new container's first run mints an id.
+- **The origin record.** `server-id.origin` adds an instance identity where the OS has one: on Linux, the container id (from `/proc/self/cgroup` or `mountinfo`) and `/sys/class/dmi/id/product_uuid` when it is readable. Hypervisors give a clone a new one. A mismatch is a clone, as today.
+- **Twins detected at run time.** A claim read back with a foreign `nonce`, or (stage 3) a beat file read back with a foreign `run`, means two live servers share one id. Status shows `SERVER_ID_SHARED`. The server drops its leases, allocates nothing more under that tag and renews its server id at the next open. Each twin does this, so neither keeps the shared id.
+- **Limit (Owner check 4).** Twins that never meet, such as two un-sysprepped VM clones in different folders, can only collide later, through the machinery above.
+
+**Branch names.**
+- **Default names carry the tag.** Without a name, a branch is `try-<n>_<tag>` from its id `br<n>_<tag>` (`-2`, `-3`, … when taken). Two devices' default names therefore never clash.
+- **Ambiguous names are errors.** An ambiguous name (two non-archived branches with one name, which only an import from two devices can produce) is no longer resolved to the lowest id. A reference by that name is `BRANCH_AMBIGUOUS` (exit 3, `details {name, candidates: ["<name>#<id>", …]}`, `fix`: use `<name>#<id>` or rename one). Status and `fin branch ls` list each such branch as `<name>#<id>`. `NAME_TAKEN` at create and rename is unchanged.
+
+#### 4.9.2 Per-branch logs (stage 2)
+
+A branch's whole life is on its own log.
+- **The `branch` record** is the **first record of the child's log** (`seq = forkSeq + 1`, `parentHash = forkHash`), not a record on the parent's log at its head (4B as built, `branch::create`).
+  - Creating a branch no longer moves the parent's head. Agents on one server that fork `try` branches off `main` add nothing to `main`'s log, and they do not make other agents' stale commits on `main` rebase over branch records.
+  - The child's head after create is `forkSeq + 1`, and its first edit is at `forkSeq + 2`.
+  - A child segment's `branchRecord` header names that first record, so import classifies a branch directory by its own first segment.
+- **`branchSet`** (rename, archive, restore) is written on **the branch's own log**. An archived branch therefore takes its own `branchSet` records and refuses everything else. This replaces Decision 13's "an archived parent still takes `branchSet` records". Name uniqueness stays an index rule.
+- **Other kinds.** `merge`, `pick`, `drop`, `undo`/`redo` and checkpoints are already on their target branch's log. `merged` stays derived (Decision 21).
+- **Waiting.** A child waits (`unknownBranches`) while its parent is unknown or the parent's resolved chain has not reached `forkSeq`.
+- **The orphan rule.** A child is **orphaned** when its parent's resolved chain holds a record at `forkSeq` other than `forkHash`, or when the `forkHash` record is a current quarantine row. Both happen when the parent's line at the fork was set aside: a rewind, a stale epoch, a diverged tail, an id collision or a malformed ancestor. An orphan is quarantined deterministically:
+  - every exported record of the child is quarantined with reason **`ORPHANED`** (origin by §3.6.2 step 6a's rule 1, detail `fork <hash12> at seq N set aside`), and its unexported records as `DIVERGED_TAIL`;
+  - its descendants follow, recursively, parents first;
+  - the verdict depends only on the parent's resolution, the set of segments, so every follower in any arrival order holds the same set. A follower that never applied the child quarantines the same records with the same reason;
+  - like `SUPERSEDED`, an `ORPHANED` row's `current` follows the verdicts, so if the parent's line comes back (a lying pack, a winner set aside later), the child comes back;
+  - a child whose fork point lies beyond an unsettled `CHAIN_FORK` on its parent is `pending`, not orphaned;
+  - this replaces §3.6.2 step 6a (d) and the cascade (step 6a, 6), whose trigger was a lost `branch` record on the parent's log. Recovery offers orphans as `recovered-*` branches as before (§4.5).
+- **Fork and conflict-copy scope.** A `CHAIN_FORK` on a branch, or a `CONFLICT_COPY` that maps to a branch, makes **only that branch's subtree** read-only. Every other branch stays writable, and export continues for them.
+  - A conflict copy maps to a branch when its name, without the provider's marker, is one of that branch's files: a segment, a snapshot, the branch directory, its compaction manifest, or (stage 3) its lease record or claims.
+  - Any other conflict copy, such as a Finisher file under a name not its own, keeps the project-wide `CONFLICT_COPY`. Copies of per-device or per-server files (claims, sets, probes, beats) are listed only, because each device writes its own.
+  - The manual recovery (§4.5 "`CHAIN_FORK` and `CONFLICT_COPY`") then moves only that branch's files.
+  - `NEWER_FORMAT`, `OLD_LAYOUT` and `IMPORT_ERROR` stay per project.
+
+#### 4.9.3 Per-branch leases with one beat per server (stage 3)
+
+§3.5's lease mechanism (claims, epochs, self-fence, release, takeover, restart shortcut, storage-kind parameters) carries over. What changes is what one lease covers and where liveness comes from.
+
+**Layout** (flat):
+```
+.finisher/leases/<branch>.json             per-branch lease record (512 B): written only on acquire, release and takeover
+.finisher/leases/<branch>.claim-<epoch:08> per-branch claims (§3.5 "Take")
+.finisher/leases/<serverId>.beat           per-server beat (512 B): created once, rewritten in place every beat
+.finisher/lease.probe-<serverId>           probe files, unchanged (server time is a property of the file server)
+```
+- **The record** is `{magic, version: 4, serverId, run, epoch, holder, stampServerMs, released?}`, framed as in §3.5 "Files" (CRC, padding, published by a step the file server decides). `run` is a ULID minted per process.
+- **The beat** is `{magic: "finisher-beat", version: 1, serverId, run, beat, probeServerMs}`; the heartbeat counter moves here.
+- **The OS lock.** The OS lock `<server-data>/projects/<id>/beat.lock` replaces `lease.lock`. One process per server data and project holds it for its whole life, so the beat file has one writer, and a new `run` in it proves the old process is gone.
+
+**Liveness: one beat per server.** A record naming `(S, run r, epoch e)`:
+- not released, with S's beat naming `r` and not stale → **held**;
+- S's beat not stale but naming another run → S restarted. S re-takes the branch at once at a fresh epoch (the restart shortcut, per branch) when it has unexported rows on it, and otherwise releases it at open. Another server treats such a record as stale once the beat has shown the new run for self-fence + beat (25 s), so S has the first chance. On a sync folder taking it still needs `--confirm`;
+- S's beat stale by §3.5's rule → **stale**. Staleness means: age above 45 s (300 s on a sync folder) in two rounds at least 5 s apart, and the identical beat seen for 25 s on the observer's monotonic clock. A stale lease is taken over automatically on local and network storage, and only with `--confirm` on a sync folder;
+- S's beat missing → judged by the record's `stampServerMs`, like a claim beside a missing record (§3.5);
+- released → as §3.5 "Release on a clean close". On a sync folder only its releaser re-takes it without `--confirm`.
+
+**The holder: one scheduler thread per open project.** The thread beats every 5 s (60 s on a sync folder) and runs the shared fence pass. It is not a thread per lease. It is one per project folder, so a hung share fences only its own projects. Each beat:
+1. re-probes if due (§3.5);
+2. runs the **shared fence pass**: one uncached listing of `leases/` and an uncached read of each held record. For each held `(b, e)`, the record must still name `(S, run, e)`, and no claim of `b` above `e` may be younger than 45 s. A branch that fails is lost on its own (evidence, §3.5). The others are unaffected;
+3. checks in memory that the self-fence deadline has not passed;
+4. rewrites the beat with `beat + 1` and reads it back. A foreign `run` is `SERVER_ID_SHARED` (§4.9.1), and every lease is lost;
+5. performs the idle releases that are due, and retries any release whose write failed. Until such a release lands, the lease reads as held.
+
+The self-fence deadline is the last beat that passed every step + 2×TTL, for all held leases at once.
+
+**Fencing rides on the shared beat.** A commit to branch set `B` trusts a shared fence pass that passed within 1 s (§3.5's window) for every branch in `B`. When the last pass is older, it runs one pass, outside the database lock as today. So N branches cost at most one listing and N small reads per second on a NAS, not N checks. An export round runs one fresh pass and writes every branch that pass still holds. Each compaction write and delete runs its own pass, as today.
+
+**Acquisition on demand.**
+- **Acquiring.** A write to a branch this server does not hold acquires its lease first, synchronously and outside the database lock, by §3.5 "Take" over that branch's claims. `base` is the highest of the branch's record, its claims, its segment names' epochs and the last epoch this process held for it.
+- **New branches.** A new branch has no record and no claims, so creating one always gets its lease: its id is fresh in the creator's namespace.
+- **Refusals.** A branch held live elsewhere is read-only for this server: `LEASE_HELD` with `details {branch, holder}`. Reads never need a lease.
+- **Epochs are per branch.** A segment's `epoch` is its branch's lease epoch. The epoch rule (§3.6.2 step 6) compares lines of one branch, so it is unchanged. Claims of different branches never compete.
+- **Decision 33's holder rule.** It still reads the `branch` record's `epoch`, now the new branch's first lease epoch. Two twins' records therefore usually tie on epoch, and `txHash` decides; the rule stays deterministic.
+
+**A write that stages several branches** acquires all their leases up front, all or nothing.
+- **Which writes.** Today the only multi-branch writes are recovery's `--create` (new branches, and `branchSet` records on live ones) and, later, sub-project 7's multi-branch applies. A commit, a merge (its target), a pick, a revert, an undo or redo, a checkpoint and a branch create (the child) each stage one branch.
+- **Acquiring.** The write names its branch set before its transaction and acquires the leases in id order. If any lease is refused, the leases this write acquired are released and the write is refused with `LEASE_HELD` listing every branch it could not get.
+- **Fencing.** At commit, the in-memory check covers the whole set of `(branch, epoch)`. Any change rolls the whole write back (`PROJECT_READ_ONLY`, reason `LEASE_LOST`, `details.branch`). Each `txs` row's `epoch` is its own branch's epoch.
+
+**Idle release.**
+- **When.** A held lease is released (§3.5's release write) after its idle window. Throughout the window, the branch had no commit, no unexported row, no write in flight and no bound session.
+- **The window scales with the storage kind:** 6 beats (30 s) on local disk and network storage, and 10 beats (10 min) on a sync folder, where every release and re-acquisition is an upload to every device.
+- **Bound sessions.** A lease is kept while a live session is bound to the branch. finisherd holds a binding (`Store::bind(branch)`, a guard) for each live sub-project 7 session on its own branch (sub-project 7 §5.1), and for each client that declares it edits a branch. A bound lease is still lost by evidence or by the self-fence, and it is re-acquired at the next write.
+- **The ordering rule.** Re-taking one's own released record needs no directory-cache wait.
+
+**The ordering rule is per branch** (§3.6).
+- **The block.** After acquiring `b`, commits and exports on `b` are blocked (`CATCHING_UP`, `details.branch`) until an import pass that started at the new epoch has resolved `b` with nothing waiting, its fork point included.
+- **The directory-cache wait** (10 s, or 65 s on a macOS share) applies only when `b`'s replaced record, a claim of `b` or a segment of `b` belongs to another server.
+- **The sync gate** looks at `segments/<b>/`.
+
+**Read-only becomes per branch.**
+- **Scopes.** The lease reasons (`LEASE_HELD`, `LEASE_LOST`, `CATCHING_UP`) are per branch. `CHAIN_FORK` and `CONFLICT_COPY` are per subtree (§4.9.2). `NEWER_FORMAT`, `OLD_LAYOUT` and `IMPORT_ERROR` are per project.
+- **Precedence.** A write's reason is the project's, else its branch's subtree reason, else its lease reason (§3.7's order within each).
+- **Status.** `status.readOnly` keeps the project reason, and `branches[].readOnly` gives each branch's. `status.lease` becomes `leases: {<branch>: state}` plus `beat {ageServerMs, check}`.
+- **Takeover.** `fin project takeover` takes `--branch <ref>` (default `main`).
+- **Generated types.** These are RPC and contract changes (`packages/contracts`, fin-node, finisherd, `fin`), and the generated TS types are regenerated.
+
+**Merging a phone's branch** needs only the target's lease, normally the server's `main`. The source is read like any branch.
+
+#### 4.9.4 Transport rule (across folders)
+
+Leases fence writers only within one folder. Across folders, as with a phone's push/pull sync RPC (mobile note §2, sub-project 12), **only the creating device appends to a branch; every other device forks a child**.
+- **The creating device** is the one whose tag a branch id carries. For `main`, it is the side that holds the project folder; a phone never appends to `main`.
+- **A push** carries only branches whose id carries the pushing device's current or earlier tags.
+- **The receiving server** imports them and holds each one's lease in its folder as a relay. The lease record carries `relayFor: <device hash>`, a field reserved in stage 3's record version. Local writes to a relayed branch are refused with `PROJECT_READ_ONLY`, reason `REMOTE_OWNER` (`fix`: fork a child, `fin branch new --from <b>`).
+- **A pull** gives the phone every other branch as a read-only replica.
+- **Why.** Two devices can therefore never extend one branch without a fence. A phone's edits reach `main` by a merge on the server.
+
+Sub-project 12 builds the RPC and the enforcement; stage 3 reserves the record field and the reason.
+
+#### 4.9.5 Versions and old layouts (U2-c)
+
+No upcaster and no dual write path: there are no users. Each stage raises the project file's version. A folder whose `finisher.project.json` is below the version this code writes opens **read-only `OLD_LAYOUT`**.
+- **What still works.** Reads, verify, `tx.get` and `fin project recover --import`'s listing work.
+- **The fix** is "open it with the Finisher version that made it, or re-create the project". No conversion is built (Owner check 3).
+- **Older binaries** read the newer project file as `NEWER_FORMAT` (principle 6) and, as since 4C, never take a lease on it (§3.4). A stage-2 binary therefore never takes the root `lease.json` of a stage-3 folder.
+- **Fixtures.** Each checked-in folder fixture (SP2, 4A, 4B, 4C) keeps one test: it opens read-only `OLD_LAYOUT` with the identical state it has today, so the database migration chain stays tested. The behaviour tests that used them are re-blessed in the new layout, each with the reason in its commit.
+
+| Stage | Records and ops | Segments | Project file | Database | Contracts |
+|---|---|---|---|---|---|
+| 1 | `SCHEMA_VERSION` 7 → 8: literal ids take the tag. The 7 → 8 step is an identity on shapes and a client-tx identity (`CLIENT_TX_IDENTITY_FROM`). An older reader meets schema 8 as `NEWER_FORMAT` | versions follow content, unchanged | `formatVersion`/`minReaderVersion` 2/2; `devices/` | m0010: per-namespace counters (a new table; m0002's create-only rule), `meta` `namespaceN`; `DB_VERSION` and `MIN_READER_VERSION` 10 | `NOT_FOUND.details.didYouMean`, `BRANCH_AMBIGUOUS`, warnings `DEVICE_TAG_COLLISION` and `SERVER_ID_SHARED`; generated TS regenerated |
+| 2 | `branch`/`branchSet` on their own log: `RECORD_FORMAT` 4 for those kinds. **4, not 3:** 3 is `drop`'s (5E Decision 4). Quarantine reason `ORPHANED` | a file holding one is 4/4; non-`main` segments otherwise 2/2 as today; `READER_VERSION` 4 | 3/3 | m0011, version only (as m0003); 11/11 | `branches[].readOnly` (subtree reasons) |
+| 3 | none | `epoch` = its branch's lease epoch (shape unchanged) | 4/4; `leases/` | m0012: lease state keyed by branch (new table); 12/12 | `leases` map, `beat`, `takeover --branch`, reasons `REMOTE_OWNER` (reserved), `LEASE_HELD.details.branch`; generated TS regenerated |
+
+#### 4.9.6 Stage plan
+
+Each stage is its own branch with its own `.work/` handoff file, a fresh review, and the full set (`cargo test --workspace`, `pnpm test`, `pnpm gates`, `pnpm e2e`) on Linux, macOS and Windows before it merges. Each stage marks its part of this section as built.
+
+**Stage 1: tags and namespaced ids, CORE-4** (2–3 agent-days).
+- *Records and formats:* stage 1's row of §4.9.5.
+- *Spec sections:* §3.1 (counters, `meta`), §3.2 (schema 8, the `INVALID_ID` grammar), §3.3, §3.4 (`devices/`, project file 2), §3.5 "Server identity" (instance identity, twins), §3.7 (`OLD_LAYOUT`), §3.9 (claim sets), §3.10 (codes), §4.1 (names, references, the "like an id" rule), §4.4, §4.5 (`try` names, recovery's ids), §4.6.
+- *Tests:*
+  - golden tags for fixed project and server ids;
+  - the first claim takes the smallest free `n`;
+  - reconstruction at open and in a rebuild from the folder alone (with and without `meta`);
+  - the collision rule in both listing orders;
+  - a twin detected by `nonce`;
+  - claim-set compaction with a device returning after its claim was folded;
+  - counters seeded past the genesis ids, and raised only by their own tag;
+  - the `didYouMean` hint;
+  - the id grammar in every parser, and the (number, tag) order;
+  - no `MemIds` id in any committed record (over the property suites' logs);
+  - `BRANCH_AMBIGUOUS` after an import of two same-named branches;
+  - `OLD_LAYOUT` on each old fixture;
+  - `props_devices` (§4.6 item 7, ids half);
+  - the `fin` and RPC contract fixtures re-blessed.
+- *Done:* every store-minted id is tagged; merge and pick both ways between two devices keep literal ids with no `ID_COLLISION`; old folders open `OLD_LAYOUT`; the full set passes.
+
+**Stage 2: per-branch logs, the orphan rule, fork scope, format 4** (3–4 agent-days).
+- *Records and formats:* stage 2's row of §4.9.5. The stage was planned as "format 3"; it is 4 (Owner check 2).
+- *Spec sections:* §3.4 (segment versions, `branchRecord`), §3.6 (import worklist, waiting), §3.6.2 step 6a (the orphan rule replaces (d) and the cascade), §3.7 (subtree scope), §3.8 (rebuild and verify `branch_index`), §4.1 (creation, `branchSet`, import, export order), §4.5 (recovery's `--create` writes `branch` records on the child's log), §4.6.
+- *Tests:*
+  - create records the child's first record and leaves the parent's head alone;
+  - an archived branch takes its own `branchSet` and refuses content;
+  - import classifies a directory by its own first segment and waits for the parent's `forkSeq`;
+  - the orphan rule in every arrival order: the exhaustive three-segment arrival test of §3.12, extended to a parent rewind under a child and a grandchild, with followers converging on the same quarantine set and reasons;
+  - an orphan comes back when the parent's line does;
+  - `CHAIN_FORK` and a conflict copy on `br…` leave `main` and the siblings writable and exporting;
+  - a rebuild from the folder restores every branch;
+  - `props_replay` with branches on their own logs;
+  - `props_devices` extended to per-branch logs;
+  - the §4.8 `history` row re-run on one NAS host pair.
+- *Done:* no `branch` or `branchSet` record on a parent's log; orphans are deterministic; forks and conflict copies scope to their subtree; the full set passes.
+
+**Stage 3: leases with the shared beat, the §3.13 lease fault suite, cross-host runs on real mounts** (5–7 agent-days, finisherd and `fin` included).
+- *Records and formats:* stage 3's row of §4.9.5.
+- *Spec sections:* §3.4 (layout), §3.5 (per-branch records, the beat, the scheduler, the fence pass, idle release, bindings, multi-branch writes, the restart shortcut per branch), §3.6 (per-branch ordering rule, `tick`), §3.7 (lease reasons per branch, status), §3.10 (status and takeover RPCs, contracts, `fin`), §3.12, §3.13, arch §6.5 and §6.7.
+- *Tests:*
+  - contender unit tests per branch (free, held, stale by beat, dead run, released, missing beat);
+  - one scheduler thread for N held leases;
+  - one listing per fence pass whatever N (counted through a test hook);
+  - idle release after its window and never while bound or unexported;
+  - multi-branch writes all or nothing, with a lost lease in the set rolling the write back;
+  - the restart shortcut per branch;
+  - `SERVER_ID_SHARED` from a beat with a foreign run;
+  - finisherd bindings for sessions;
+  - `props_devices` with two or more servers holding different branches of one folder.
+- *Cross-host (§3.13 lease fault suite, re-run per branch with the shared beat, on real mounts):*
+  - the NAS SMB share from Linux cifs, Windows 11 and macOS smbfs, all three pairs;
+  - items 2 (races, stopped-holder takeovers, stalls with writes in flight, skew, follow latency), 4, 5, 7 and 18 per branch;
+  - two servers committing to different branches at once with no `LEASE_HELD` between them;
+  - one sync folder (iCloud Drive) for the advisory rows.
+  Raw runs go in `archive/`, conclusions in §3.13.
+- *Done:* the suites pass; every cross-host row has 0 critical (no double holder of a branch, no unsafe takeover, no stale write applied, no id reuse, no acknowledged write lost); two servers write different branches concurrently; §3.13 records the results.
+
+#### 4.9.7 Owner check
+
+Points where a decision meets existing code or another section in a way the owner should see. None is silently resolved above.
+
+1. **One SQLite writer per server.** `Store::write(&mut self)` runs every write in one IMMEDIATE transaction on the server's one database. Per-branch leases let *different servers* write different branches at once. Many agents on *one* server still commit one at a time, each write short; reads are unaffected. Lifting that would be a store-architecture change (connection pool, per-branch write locks), outside U2.
+2. **"Format 3" in the stage plan.** Segment and record format 3 already means a file holding a `drop` record (5E Decision 4, `segment::DROP_VERSION`), so stage 2 uses 4 for `branch`/`branchSet`. The stage's substance is unchanged.
+3. **`OLD_LAYOUT` has no conversion.** Each stage makes the previous stage's folders read-only, the projects made between two stage merges included. The fix text tells a person to re-create the project. If even dogfood projects should survive, a one-shot "re-export history into a new project" command would be extra scope.
+4. **Clones that never meet.** Instance identity (container id, DMI UUID) catches containers and most VM clones. Run-time detection (claim `nonce`, beat `run`) catches twins that share a folder. Two VM clones with identical machine id and disk, run as non-root (no DMI read) in separate folders, share tags until their projects meet. The collision machinery then sets one side aside; nothing is lost silently, but it is a recovery, not a merge. Provisioning docs could instead require `fin server reset-id` on clones, a small extra command.
+5. **"One scheduler thread" is per open project.** A thread shared by every project would let one hung share fence every project on the server. The design uses one thread per project folder (and still never one per lease).
+6. **Name ambiguity replaces Decision 11's "lower id holds the name".** References that worked before an import can start failing with `BRANCH_AMBIGUOUS` until someone renames a branch or uses `<name>#<id>`. That is intended, but it reaches agents' scripts.
 
 ## 5. Stage 4C — edit breadth
 
