@@ -4,7 +4,7 @@
 // engine and fin-node's real probe; the agent runtime's unconfined stamp over the fake provider.
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import type { FinError, Principal, Probe } from "@finisher/contracts";
 import type { CommittedTx } from "@finisher/core-types";
 import { Engine, probe } from "@finisher/fin-node";
@@ -156,7 +156,7 @@ describe("the vetted-originals record (6E Task 25)", () => {
     // having vetted them is the server's: no file of the folder (`.finisher/` included) is a
     // control database or holds the record's file identity.
     const files = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(d, e.name)) : [join(d, e.name)]));
-    expect(files(dir).filter((f) => /control\.db|vetted/.test(f))).toEqual([]);
+    expect(files(dir).filter((f) => /control\.db|vetted/.test(relative(dir, f)))).toEqual([]);
     expect(controlDbPath(join(work, "sd")).startsWith(dir)).toBe(false);
     for (const f of files(dir)) expect(readFileSync(f).includes(`"ino":"${row.fileId.ino}"`)).toBe(false);
     // The folder carried to another server (its own `control.db`) brings no row.

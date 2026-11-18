@@ -13,7 +13,7 @@
   registry's `onCommitted` (`media/wiring.ts`); stamp in `runtime-engine.ts` `ensureLive`.
 
 ## Next step
-- Run red/green under the lock, commit T24 then T25, push.
+- Fresh review of T24+T25, then merge integration in and land (coordinator).
 
 ## Blockers/questions
 - 7G Task 9: add `"asset.update"` to `PATH_OPS` and un-skip
@@ -22,4 +22,6 @@
   (the model's `asset.add` keeps both); the test pins that the record itself is not there.
 
 ## Last verification
+- 2026-11-18 23:35 CET, VM: vitest chain-asset-paths + media-vetted 12 passed, 1 skipped
+  (asset.update row, waits on 7G Task 9); `cargo test -p fin` all suites ok (agent_paths 7/7).
 - `tsc --noEmit -p apps/finisherd`: clean.
