@@ -4942,6 +4942,14 @@
       ],
       "type": "object"
     },
+    "EncoderChoice": {
+      "description": "`auto`: a hardware encoder that passed this machine's quality check, else software;\n`software`: software encoders only, for when the same encoder on every machine matters more\nthan speed. A class of capability, never a backend (Decision 2); output is still not\nbyte-identical across machines (Decision 14). A pack template that sets it needs host API 1.5.",
+      "enum": [
+        "auto",
+        "software"
+      ],
+      "type": "string"
+    },
     "EncoderEntry": {
       "description": "An encoder that encoded the capability probe's test clip (6B-1 plan Decision 19).",
       "properties": {
@@ -24938,6 +24946,14 @@
             }
           ],
           "description": "Parsed: H.264, AV1, HEVC; produced: H.264 and AV1 (HEVC only with the codec plugin)."
+        },
+        "encoder": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/EncoderChoice"
+            }
+          ],
+          "description": "Which class of encoder may take the export (6E Task 32, OD4); absent is `auto`, and\n`auto` is left out when written so a template without it keeps its bytes."
         },
         "gop": {
           "$ref": "#/$defs/GopRule"

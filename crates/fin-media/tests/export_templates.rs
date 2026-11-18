@@ -103,6 +103,7 @@ fn first_party_parse_and_validate() {
         rc: RcRule::Vbr { bps },
         gop: gop(ms),
         preset: None,
+        encoder: template::EncoderChoice::Auto,
     };
     let aac = |bitrate| AudioSpec {
         codec: AudioCodec::Aac,
@@ -141,6 +142,7 @@ fn first_party_parse_and_validate() {
             },
             gop: gop(2000),
             preset: Some(8),
+            encoder: template::EncoderChoice::Auto,
         }
     );
     assert_eq!(
@@ -523,4 +525,54 @@ fn untrusted_text_and_remaining_bounds() {
     // 10 bits a pixel a frame at most.
     let e = parse(&with("/video/rc", Some(json!({ "vbrPerPixel": { "bppMilli": 10_001, "minBps": 2_000_000, "maxBps": 16_000_000 } })))).unwrap_err();
     assert_eq!(e.details["reason"], "bitrate");
+}
+
+// 6E Task 32 (OD4): `video.encoder: "auto" | "software"`; absent is `auto`.
+
+#[test]
+fn encoder_field_parses() {
+    use template::EncoderChoice;
+    let t = parse(&with("/video/encoder", Some(json!("software")))).unwrap();
+    assert_eq!(t.video.encoder, EncoderChoice::Software);
+    // It serialises back (a pack's template travels in the job's params).
+    let back = serde_json::to_value(&t).unwrap();
+    assert_eq!(back["video"]["encoder"], json!("software"));
+    assert_eq!(parse(&back).unwrap(), t);
+    let t = parse(&with("/video/encoder", Some(json!("auto")))).unwrap();
+    assert_eq!(t.video.encoder, EncoderChoice::Auto);
+    // Absent is `auto`, and `auto` is left out when written, so a template without it keeps
+    // its bytes (and its hash) across the change.
+    let t = parse(&base()).unwrap();
+    assert_eq!(t.video.encoder, EncoderChoice::Auto);
+    let back = serde_json::to_value(&t).unwrap();
+    assert!(back["video"].get("encoder").is_none(), "{back}");
+}
+
+#[test]
+fn bad_encoder_value_refused() {
+    for bad in [
+        json!("hardware"),
+        json!("videotoolbox"),
+        json!("Software"),
+        json!(""),
+        json!(null),
+        json!(1),
+        json!({ "software": true }),
+    ] {
+        let e = parse(&with("/video/encoder", Some(bad.clone()))).unwrap_err();
+        assert_eq!(e.code, "FORMAT_TEMPLATE_INVALID", "{bad}: {e:?}");
+        assert_eq!(e.details["path"], json!("/video/encoder"), "{bad}: {e:?}");
+        assert_eq!(e.details["reason"], json!("encoder"), "{bad}: {e:?}");
+        assert!(e.message.starts_with("/video/encoder: "), "{}", e.message);
+    }
+}
+
+#[test]
+fn first_party_templates_are_auto() {
+    use template::EncoderChoice;
+    for t in template::first_party() {
+        assert_eq!(t.video.encoder, EncoderChoice::Auto, "{}", t.name);
+        let v = serde_json::to_value(t).unwrap();
+        assert!(v["video"].get("encoder").is_none(), "{}: {v}", t.name);
+    }
 }

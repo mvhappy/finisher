@@ -1659,6 +1659,16 @@ export type ExclusionReason = "openFailed" | "failed" | "hung";
  */
 export type EffectDomain = "visual" | "audio";
 /**
+ * `auto`: a hardware encoder that passed this machine's quality check, else software;
+ * `software`: software encoders only, for when the same encoder on every machine matters more
+ * than speed. A class of capability, never a backend (Decision 2); output is still not
+ * byte-identical across machines (Decision 14). A pack template that sets it needs host API 1.5.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "EncoderChoice".
+ */
+export type EncoderChoice = "auto" | "software";
+/**
  * One engine event (`Engine.onEvent`), tagged by `type`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -8161,6 +8171,11 @@ export interface VideoSpec {
    * Parsed: H.264, AV1, HEVC; produced: H.264 and AV1 (HEVC only with the codec plugin).
    */
   codec: VideoCodec;
+  /**
+   * Which class of encoder may take the export (6E Task 32, OD4); absent is `auto`, and
+   * `auto` is left out when written so a template without it keeps its bytes.
+   */
+  encoder?: EncoderChoice;
   gop: GopRule;
   /**
    * The encoder's speed preset where it has one (SVT-AV1: 0–13; `av1-web` runs at 8).

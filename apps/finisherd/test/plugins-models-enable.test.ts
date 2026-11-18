@@ -84,6 +84,6 @@ describe("models and the licence gate", () => {
   });
 
   test("host_api_is_the_analyzers_minor", () => {
-    expect(PLUGIN_HOST_API).toBe("1.4.0");
+    expect(PLUGIN_HOST_API).toBe("1.5.0");
   });
 });
