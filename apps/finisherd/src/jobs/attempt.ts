@@ -120,8 +120,11 @@ export abstract class AttemptBase {
   protected unbind: () => void = () => {};
   #diagnostics = false;
   readonly #gate: ItemGate;
-  /** The job's view, read at the attempt's first item: item events carry it plus their own delta (CTRL-J4). */
-  #view: JobView | undefined;
+  /**
+   * The job's view, read once at the attempt's first item: item events carry it plus their own
+   * delta (CTRL-J4). `null`: not read yet; `undefined`: the row was gone (not read again).
+   */
+  #view: JobView | undefined | null = null;
 
   /** `helperGroup`: the group the job's helpers are spawned in. */
   constructor(a: AttemptSpec, helperGroup: () => number) {
@@ -215,7 +218,7 @@ export abstract class AttemptBase {
     env.host.watch(this.proc, { job: row.id, stallMs: (kind.stallS ?? DEFAULT_STALL_S) * 1000, timeoutMs: kind.timeoutS * 1000 });
   }
 
-  /** A refused item report is a protocol error (the job's processes are ended). */
+  /** A refused item report is a protocol error (the job's processes are ended), deterministic: the job fails at once (`classify`). */
   #refuse(r: ItemRefusal): void {
     this.failWith(finError("WORKER_CRASHED", r.message, r.details), "protocol", "jobEnded");
   }
@@ -232,7 +235,7 @@ export abstract class AttemptBase {
     facts.inFlight.delete(item);
     facts.done.push(item);
     this.items.add(item, outcome);
-    this.#view ??= env.store.get(row.id);
+    if (this.#view === null) this.#view = env.store.get(row.id);
     if (this.#view !== undefined) env.item(this.#view, item, outcome);
     return true;
   }

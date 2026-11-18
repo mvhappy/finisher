@@ -121,6 +121,24 @@ describe("CTRL-J4: item reports are bounded", () => {
     expect(size() - before).toBeLessThan(3 * MAX_JOB_ITEM_BYTES);
   });
 
+  test("a_refusal_in_a_batch_kind_fails_at_once_with_its_details", async () => {
+    // audit-p review S2: a refusal is the same on every try, so a cold batch job fails at once
+    // with the refusal's details: no retry, no isolation run, no `POISON_ITEM`.
+    const big = "x".repeat(70 * 1024);
+    const fake = worker("test.crash", (job) => [{ t: "item", job, item: "a", value: big }]);
+    const t = await testEngine({ jobHost: fake.factory });
+    const v = await t.runJob("test.crash", { items: ["a", "b"], how: "exit" });
+    expect(v).toMatchObject({
+      state: "failed",
+      attempts: 1,
+      error: { code: "WORKER_CRASHED", details: { protocol: "itemTooLarge", scope: "item", limit: MAX_ITEM_BYTES, bytes: big.length + 2 } },
+    });
+    expect(v.priority).not.toBe("interactive");
+    expect(fake.sent.filter((s) => s.msg.t === "start")).toHaveLength(1);
+    expect([...t.jobs.items(v.id).keys()]).toEqual([]);
+    expect(t.events.some((e) => e.type === "item")).toBe(false);
+  });
+
   test("item_events_read_the_job_once_per_attempt", async () => {
     const n = 2000;
     const fake = worker("test.echo", function* (job) {
