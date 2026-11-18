@@ -4,7 +4,10 @@
 //! # One observation ([`Contender::observe`])
 //!
 //! 1. Probe server time ([`ServerClock::probe`]). The round counts towards staleness only if
-//!    the probe moved forward and its round trip is ≤ TTL/4 (spec §3.5 table).
+//!    the probe moved forward and its round trip is ≤ 2.5 s (spec §3.5 table). On a sync
+//!    folder a poll skips the probe while another server's record has been seen unchanged
+//!    for less than [`Params::min_unchanged`] ([`Contender::probe_needless`]): such a round
+//!    could only say "held", and every probe write is an upload.
 //! 2. Read `lease.json` uncached:
 //!    - **missing**, no claims → free;
 //!    - **missing** beside claims → held (spec §3.5). Its age is the newest claim's mtime in
@@ -65,6 +68,7 @@ use std::time::Instant;
 
 use fin_core::CoreError;
 
+mod own_lost;
 mod publish;
 mod take;
 
@@ -73,6 +77,7 @@ use super::record::{self, LeaseRecord, Seen};
 use super::refusal::refused;
 use super::registry::{self, Mine};
 use super::{Lease, LeaseState, Params, ServerLock, claim, server_lock, valid_server_id};
+use own_lost::OwnLost;
 
 /// A server that wants the lease of one folder. Keep one across attempts: staleness needs two
 /// observations ≥ 5 s apart.
@@ -129,49 +134,6 @@ struct Evidence {
 enum Fingerprint {
     Record(LeaseRecord),
     Claims(Vec<u64>),
-}
-
-/// `lease.json` is missing beside our own newest claim at `epoch`, and no lease of this
-/// server holds it: this process held that epoch and lost it (`here`), or the server-data lock
-/// is free, so no process of this server data holds a lease (an earlier run's claim). Others
-/// see the folder as held; this server reports its lease as lost.
-#[derive(Debug, Clone, Copy)]
-struct OwnLost {
-    epoch: u64,
-    here: bool,
-}
-
-impl OwnLost {
-    /// What happened, for status and refusals.
-    fn what(self) -> String {
-        if self.here {
-            format!(
-                "this server's lease at epoch {} was lost (lease.json was deleted)",
-                self.epoch
-            )
-        } else {
-            format!(
-                "lease.json is missing beside this server's claim at epoch {} from an earlier run (no process of this server data holds a lease)",
-                self.epoch
-            )
-        }
-    }
-
-    /// [`OwnLost::what`] and what comes next.
-    fn reason(self, p: &Params) -> String {
-        if p.auto_takeover {
-            format!(
-                "{}; it is re-acquired once that claim is stale (~{} s)",
-                self.what(),
-                p.stale_after.as_secs()
-            )
-        } else {
-            format!(
-                "{}; on a sync folder `fin project takeover --confirm` re-takes it",
-                self.what()
-            )
-        }
-    }
 }
 
 /// What [`Contender::take`] expects to replace.
@@ -248,7 +210,7 @@ impl Contender {
     /// After success, import before writing (module docs of [`super`]).
     pub fn try_acquire(&mut self) -> Result<Lease, LeaseState> {
         match self
-            .observe()
+            .observe(true)
             .map_err(|reason| LeaseState::Lost { reason })?
         {
             Verdict::Free => self.take(Expected::Missing),
@@ -288,7 +250,7 @@ impl Contender {
     pub fn takeover(&mut self, confirm: bool) -> Result<Lease, CoreError> {
         let auto = self.params.auto_takeover;
         let verdict = self
-            .observe()
+            .observe(false)
             .map_err(|r| refused("UNAVAILABLE", &r, None))?;
         // Our own lost claim: the same refusal codes, but no "other server" to speak of.
         let own = self.own_lost.take();
@@ -369,23 +331,31 @@ impl Contender {
         self.dir.join(record::FILE)
     }
 
-    /// One observation (module docs). `Err`: the folder cannot be reached.
-    fn observe(&mut self) -> Result<Verdict, String> {
+    /// One observation (module docs). `Err`: the folder cannot be reached. `quiet`: a poll
+    /// ([`Contender::try_acquire`]), which on a sync folder skips the probe while it could
+    /// not change the verdict ([`Contender::probe_needless`]).
+    fn observe(&mut self, quiet: bool) -> Result<Verdict, String> {
         self.own_lost = None;
         self.own_claim = None;
         if !valid_server_id(&self.server_id) {
             return Err(format!("{:?} is not a valid server id", self.server_id));
         }
-        let probe = self
-            .clock
-            .probe()
-            .map_err(|e| format!("cannot write the probe file in {}: {e}", self.dir.display()))?;
-        let counts = probe.advanced && probe.sample.rtt <= self.params.max_rtt;
-        let server_now = counts.then_some(probe.sample.server_ms);
-        if counts {
-            self.counted = Some(probe.sample);
-        }
-        let at = probe.sample.at;
+        let (counts, server_now, at) = if quiet && self.probe_needless() {
+            (false, None, self.clock.mono())
+        } else {
+            let probe = self.clock.probe().map_err(|e| {
+                format!("cannot write the probe file in {}: {e}", self.dir.display())
+            })?;
+            let counts = probe.advanced && probe.sample.rtt <= self.params.max_rtt;
+            if counts {
+                self.counted = Some(probe.sample);
+            }
+            (
+                counts,
+                counts.then_some(probe.sample.server_ms),
+                probe.sample.at,
+            )
+        };
         let unknown = |holder: String, expected| Verdict::Held {
             holder,
             epoch: 0,
@@ -476,6 +446,30 @@ impl Contender {
                 ))
             }
         }
+    }
+
+    /// On a sync folder (no automatic takeover), whether a poll's probe could change nothing
+    /// (SYNC-8): `lease.json` holds another server's live-looking record that this contender
+    /// has seen unchanged for less than [`Params::min_unchanged`], so the verdict is "held"
+    /// whatever server time says. The probe file is rewritten on every probe, and on a sync
+    /// folder each write is an upload to every device: a follower polling every 10 s would
+    /// upload all day. It probes again once acquisition could proceed (the record unchanged
+    /// that long, missing, released or ours) and on every `takeover`.
+    fn probe_needless(&self) -> bool {
+        if self.params.auto_takeover {
+            return false;
+        }
+        let Ok(Seen::Valid(r)) = record::read(&self.record_path()) else {
+            return false;
+        };
+        if r.server_id == self.server_id || r.released {
+            return false;
+        }
+        let now = self.clock.mono();
+        !self.evidence.as_ref().is_some_and(|e| {
+            e.seen == Fingerprint::Record(r)
+                && now.saturating_duration_since(e.first_seen) >= self.params.min_unchanged
+        })
     }
 
     /// Our own newest claim at `epoch` beside a missing `lease.json`: whether no lease of this

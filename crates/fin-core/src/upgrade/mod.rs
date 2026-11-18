@@ -101,6 +101,23 @@ const SNAPSHOT_STEPS: &[Step] = &[
     },
 ];
 
+/// The schema versions `n` whose step to `n + 1` is an identity for a *client* transaction:
+/// every client tx valid at `n` is valid, with the same meaning, at `n + 1` (CORE-3). 1 → 2 is
+/// not (`ops::normalize` upgrades it); 2 → 3 is, for clients (a client's keyframe ops keep
+/// their time form, spec §5.12), though the stored record step is not; 3 → 4 through 6 → 7 are
+/// identities for records and snapshots too (the module docs). A bump adds its `from` here, or
+/// leaves it out when the step changes what a client tx means (then such a tx is
+/// `SCHEMA_VERSION`, as is any version above the current one).
+const CLIENT_TX_IDENTITY_FROM: &[u32] = &[2, 3, 4, 5, 6];
+
+/// Whether a client tx at `version` is accepted as one at `SCHEMA_VERSION`: it is older and
+/// every step from it up is declared an identity ([`CLIENT_TX_IDENTITY_FROM`]). A plugin's ops
+/// stamped with an older schema are accepted by the same rule (audit PLUG-1).
+pub fn client_tx_upgrades(version: u32) -> bool {
+    version < SCHEMA_VERSION
+        && (version..SCHEMA_VERSION).all(|v| CLIENT_TX_IDENTITY_FROM.contains(&v))
+}
+
 /// A record value of any known schema version, upgraded to `SCHEMA_VERSION`. Upgrading also
 /// stamps `intent.schemaVersion`, which follows the record's. Above `SCHEMA_VERSION`, or an
 /// unknown string `kind`, is `NEWER_FORMAT`; an older version with no step is `SCHEMA_VERSION`;
@@ -212,6 +229,19 @@ fn stamp(v: &mut Value, version: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A schema bump decides whether its step is an identity for client txs: the table names
+    /// every step from 2 up but the new one, which fails here until it is added (or this test
+    /// is changed to leave it out on purpose).
+    #[test]
+    fn client_identity_table_decides_every_step() {
+        assert_eq!(
+            CLIENT_TX_IDENTITY_FROM,
+            (2..SCHEMA_VERSION).collect::<Vec<_>>().as_slice()
+        );
+        assert!(!client_tx_upgrades(1) && !client_tx_upgrades(SCHEMA_VERSION));
+        assert!(!client_tx_upgrades(SCHEMA_VERSION + 1) && client_tx_upgrades(2));
+    }
 
     /// Synthetic v0 → v1: v0 called `author` `actor` and stored `committedAt` in seconds.
     fn v0_to_v1(mut v: Value) -> Result<Value, CoreError> {

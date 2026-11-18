@@ -16,6 +16,9 @@
 //   and a poisoned item fails the job `POISON_ITEM`, which `rememberPoison` keeps); otherwise the
 //   entry `out/<key>/` is committed by `MediaCache.commit` (rename, then insert) for the project
 //   that asked. Other projects with the same content reach it through `serve` on their lookup.
+// - `prepare` hands the worker what the capability report left out (`extra.avoid`,
+//   `media/avoid.ts`): it decodes and encodes with neither a dropped decoder nor an excluded
+//   encoder (the host refuses a codec with no encoder left, `encodeRefusal`).
 import { lstat, realpath } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import type { FinError } from "@finisher/contracts";
@@ -23,6 +26,7 @@ import type { ProxyParams } from "@finisher/core-types";
 import type { MediaCache } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError, toFinError } from "../../errors.ts";
+import { avoidExtra } from "../../media/avoid.ts";
 import { mediaBatchMemory } from "../../media/memory.ts";
 import type { ProjectRegistryShape } from "../../projects.ts";
 import { currentSandboxStatus } from "../../sandbox/status.ts";
@@ -54,6 +58,8 @@ const workerConfined = (): boolean => currentSandboxStatus().worker.kind === "en
 interface EncoderRow {
   readonly codec?: unknown;
   readonly hw?: unknown;
+  readonly intraOnly?: unknown;
+  readonly intraFps?: unknown;
 }
 
 interface CodecRow {
@@ -64,7 +70,7 @@ interface CodecRow {
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** The report's codec rows: v2 `codecs[]`, v1 `codecs.video[]`. */
+/** The report's codec rows (v2 `codecs[]`; a v1 answer's `codecs.video[]` is still read). */
 function codecRows(report: unknown): ReadonlyArray<CodecRow> {
   if (!isObj(report)) return [];
   const c = report.codecs;
@@ -81,6 +87,71 @@ export function hardwareEncoder(report: unknown, codec: string): boolean {
   const encoders = isObj(report) && Array.isArray(report.encoders) ? (report.encoders as ReadonlyArray<EncoderRow>) : undefined;
   if (encoders !== undefined) return encoders.some((e) => isObj(e) && e.codec === codec && e.hw === true);
   return codecRows(report).some((r) => r.codec === codec && r.encode === "hardware");
+}
+
+/**
+ * Decision 8: a `540` proxy may be all-intra when the hardware encoder it will use (the report's
+ * first for the codec: `open_encoder` takes hardware first) encoded the probe's test clip
+ * intra-only at ≥ 8× real time (the clip's 30 fps). Not part of the cache key (a follow-up):
+ * the measurement is this machine's, so an entry made either way serves its frames alike.
+ */
+export const INTRA_MIN_FPS = 8 * 30;
+
+export function intraOk(report: unknown, codec: string): boolean {
+  const encoders = isObj(report) && Array.isArray(report.encoders) ? (report.encoders as ReadonlyArray<EncoderRow>) : [];
+  const first = encoders.find((e) => isObj(e) && e.codec === codec && e.hw === true);
+  return first !== undefined && first.intraOnly === true && typeof first.intraFps === "number" && first.intraFps >= INTRA_MIN_FPS;
+}
+
+/**
+ * The guidance lines (`{code, batch?, fix}`) of the report's rows of `codec` about `direction`,
+ * each once: a line names the direction its gap is about (absent: both, as in an answer from
+ * before the field), so a decode refusal never shows an encode gap and the other way round.
+ */
+export function codecGuidance(report: unknown, codec: string, direction: "decode" | "encode"): ReadonlyArray<{ code: string; batch?: string; fix: string }> {
+  const out: { code: string; batch?: string; fix: string }[] = [];
+  for (const r of codecRows(report)) {
+    if (r.codec !== codec || !Array.isArray((r as { guidance?: unknown }).guidance)) continue;
+    for (const g of (r as { guidance: ReadonlyArray<unknown> }).guidance) {
+      if (!isObj(g) || typeof g.code !== "string" || typeof g.fix !== "string") continue;
+      if (g.direction !== undefined && g.direction !== direction) continue;
+      if (out.some((o) => o.code === g.code && o.fix === g.fix)) continue;
+      out.push({ code: g.code, ...(typeof g.batch === "string" ? { batch: g.batch } : {}), fix: g.fix });
+    }
+  }
+  return out;
+}
+
+/**
+ * A planning refusal with the report's guidance: `CODEC_UNAVAILABLE {direction: decode}` (no
+ * decoder here for the source's codec) gains `details.guidance` (the codec's decode lines) and their
+ * first fix (spec §6.2: gaps get guidance).
+ */
+export function withGuidance(e: FinError, report: unknown, codec: string): FinError {
+  const details = isObj(e.details) ? e.details : {};
+  if (e.code !== "CODEC_UNAVAILABLE" || details.direction !== "decode") return e;
+  const guidance = codecGuidance(report, codec, "decode");
+  if (guidance.length === 0) return e;
+  return finError(e.code, e.message, { ...details, guidance }, guidance[0]!.fix);
+}
+
+/** This OS as the worker's errors name it (Rust's `std::env::consts::OS`: `macos`, `windows`, `linux`). */
+export const WORKER_OS: string = ({ darwin: "macos", win32: "windows" } as Record<string, string>)[process.platform] ?? process.platform;
+
+/**
+ * An asked-for proxy codec the report has no encoder for (v2 `encoders[]`: those that passed
+ * their test clip, and the software ones): `CODEC_UNAVAILABLE {codec, direction: encode, os}`
+ * (spec §17, as the worker's own refusal; a proxy asks for no profile) with the codec rows'
+ * encode guidance, before any job (6B-1 Task 8 review S1). `undefined` when it has one, or for a v1
+ * answer. An encoder the probe left out beside another of the codec that passed is not refused
+ * here: the job's `extra.avoid` keeps the worker from opening it (`media/avoid.ts`).
+ */
+export function encodeRefusal(report: unknown, codec: string): FinError | undefined {
+  if (!isObj(report) || !Array.isArray(report.encoders)) return undefined;
+  if (report.encoders.some((e: unknown) => isObj(e) && e.codec === codec)) return undefined;
+  const guidance = codecGuidance(report, codec, "encode");
+  const fix = guidance[0]?.fix ?? "see `fin media caps` for what this machine encodes; the codec plugin adds more";
+  return finError("CODEC_UNAVAILABLE", `no ${codec} encoder on this machine`, { codec, direction: "encode", os: WORKER_OS, ...(guidance.length === 0 ? {} : { guidance }) }, fix);
 }
 
 /** Decision 5: H.264 where a hardware encoder makes it, else AV1 (SVT-AV1). */
@@ -236,7 +307,7 @@ export function mediaProxyKind(deps: ProxyKindDeps): KindSpec<ProxyParams, unkno
         if (p.file != null) {
           if (unnameable(p.file.rel) && (deps.workerConfined ?? workerConfined)()) return yield* Effect.fail(unnameableError());
           const reads = yield* Effect.promise(() => libraryFileReads(p.file!));
-          return { extra: { reads } };
+          return { extra: { reads, ...avoidExtra(deps.report()) } };
         }
         if (p.projectId == null) return yield* Effect.fail(invalid("projectId", "required for an asset"));
         if (p.asset == null) return yield* Effect.fail(invalid("asset", "required"));
@@ -249,7 +320,7 @@ export function mediaProxyKind(deps: ProxyKindDeps): KindSpec<ProxyParams, unkno
           return yield* Effect.fail(finError("ASSET_CHANGED", `asset ${p.asset} changed since the proxy was asked for`, { asset: p.asset, reason: "fingerprint" }, "ask for the proxy again"));
         }
         const reads = yield* Effect.promise(() => canonical(done.sources));
-        return { extra: { rev: done.rev, reads } };
+        return { extra: { rev: done.rev, reads, ...avoidExtra(deps.report()) } };
       }),
     reads: readsOf,
     onSucceeded: (ctx) =>

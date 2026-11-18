@@ -85,4 +85,6 @@ pub trait AudioEncoder: Send {
     fn priming(&self) -> u32;
     /// Samples a packet carries.
     fn frame_size(&self) -> u32;
+    /// The `fin_media::backend_audio` name of the encoder (an export's report names it).
+    fn backend(&self) -> BackendId;
 }

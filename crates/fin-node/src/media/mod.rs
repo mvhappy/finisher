@@ -18,6 +18,17 @@
 //! - `mediaThumbsPlan` (`thumbs.rs`, 6B-1 Task 15): the same for thumbnails and filmstrips.
 //! - `mediaPcmPlan` (`pcm.rs`, 6C Task 18): the same for the `pcm48` and `pcm16m` feeds.
 //! - `Engine::prepare_listen_job` (`listen.rs`, 6C Task 21): the inputs of a `media.listen`.
+//! - `Engine::matte_source` and `Engine::prepare_matte_job` (`matte_job.rs`, 6D Task 17): a
+//!   matte's shape, and the inputs of a `media.matteEncode` (the source's table, the chunks).
+//! - `Engine::render_facts` (`render_facts.rs` over `facts.rs`, 6E Task 7a): an export's
+//!   pre-submit facts, read-only.
+//! - `Engine::prepare_render_job` (`render.rs` over `render_inputs.rs`, 6E Task 7b): the inputs
+//!   of a `media.render` at the rev preflight checked: a whole-range manifest, originals only.
+//! - `checkExportOutput`, `exportFileMatches`, `exportCommitBound`, `renderFactsDigest`
+//!   (`export_check.rs`, 6E Task 13): the host's demux of an export against its report, the
+//!   commit's idempotence check, the hook timeout's size bound, the facts digest.
+//! - [`CommitCancel`] (6E Task 13): a commit's cancel flag, set by the kind's hook on its
+//!   interruption.
 //! - [`cache`]: the media cache (`MediaCache`, 6B-1 Task 13): its index, commits, pins and
 //!   eviction.
 //!
@@ -26,10 +37,18 @@
 
 mod asset_job;
 pub mod cache;
+pub mod export_check;
+mod facts;
 mod inputs;
 pub mod listen;
+mod locate;
+pub mod matte_job;
+mod matte_stage;
 pub mod pcm;
 pub mod proxy;
+pub mod render;
+pub mod render_facts;
+mod render_inputs;
 pub mod thumbs;
 
 use std::path::{Path, PathBuf};
@@ -191,12 +210,17 @@ impl Engine {
     }
 }
 
-/// [`fin_shm::commit_output`] on the libuv pool.
+/// [`fin_shm::commit_output_with`] on the libuv pool.
 pub struct CommitTask {
     from: PathBuf,
     to: PathBuf,
     cap: u64,
     copy: bool,
+    replace: bool,
+    public_mode: bool,
+    cancel: Option<fin_shm::CommitCancel>,
+    confine: Option<PathBuf>,
+    confine_id: Option<(u64, u64)>,
 }
 
 impl Task for CommitTask {
@@ -204,17 +228,17 @@ impl Task for CommitTask {
     type JsValue = ();
 
     fn compute(&mut self) -> Result<()> {
+        let opts = fin_shm::CommitOptions {
+            copy: self.copy,
+            replace: self.replace,
+            public_mode: self.public_mode,
+            cancel: self.cancel.as_ref(),
+            confine: self.confine.as_deref(),
+            confine_id: self.confine_id,
+        };
         let (from, to, cap): (&Path, &Path, u64) = (&self.from, &self.to, self.cap);
-        let copy = self.copy;
         guarded(
-            || {
-                if copy {
-                    fin_shm::commit_output_copy(from, to, cap)
-                } else {
-                    fin_shm::commit_output(from, to, cap)
-                }
-                .map_err(reject)
-            },
+            || fin_shm::commit_output_with(from, to, cap, &opts).map_err(reject),
             || {},
         )
     }
@@ -224,22 +248,110 @@ impl Task for CommitTask {
     }
 }
 
+/// A commit's cancel flag (6E Decision 16): passed to `commitJobOutput`, set by `cancel()` from
+/// the hook that started the commit when the hook is interrupted (its timeout or a stop). A copy
+/// stops at its next check (every 8 MiB), removes its temporary and renames nothing; the commit
+/// rejects `SHM_REFUSED {reason: cancelled}`.
+#[napi]
+pub struct CommitCancel {
+    inner: fin_shm::CommitCancel,
+}
+
+impl Default for CommitCancel {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[napi]
+impl CommitCancel {
+    #[napi(constructor)]
+    pub fn new() -> Self {
+        CommitCancel {
+            inner: fin_shm::CommitCancel::new(),
+        }
+    }
+
+    #[napi]
+    pub fn cancel(&self) {
+        self.inner.cancel();
+    }
+
+    #[napi(getter)]
+    pub fn cancelled(&self) -> bool {
+        self.inner.is_cancelled()
+    }
+}
+
+impl CommitCancel {
+    /// The shared flag (`exportFileMatches` checks the same one as the copy).
+    pub(crate) fn flag(&self) -> fin_shm::CommitCancel {
+        self.inner.clone()
+    }
+}
+
+/// How `commitJobOutput` commits, beside `copy`.
+#[napi(object)]
+pub struct CommitJobOptions {
+    /// Refuse an existing destination atomically (`SHM_REFUSED {reason: exists}`) instead of
+    /// replacing it.
+    pub no_replace: Option<bool>,
+    /// The file lands `0644 & !umask` (Windows: the destination folder's ACL) instead of 0600.
+    pub public_mode: Option<bool>,
+    /// Confine the commit to this folder (absolute: the project's real root; an agent's or an
+    /// MCP principal's export, 6E Task 14 review): the destination's folder is walked from its
+    /// handle without following a link, missing folders made there, and the file renamed or
+    /// copied relative to the folder walked (`SHM_REFUSED {reason: escapes}` otherwise).
+    pub confine_root: Option<String>,
+    /// With `confineRoot`: its identity when the export was checked, `"<dev>:<ino>"` (Node's
+    /// `stat` with `bigint`; Windows: the volume serial and the file id); another folder there by
+    /// the commit is `SHM_REFUSED {reason: escapes}`.
+    pub confine_root_id: Option<String>,
+}
+
 /// Moves the finished file `from` (inside a job directory, absolute) to `to` (absolute; its
 /// directory must exist), replacing it, with `maxBytes` as the cap. By default
 /// `fin_shm::commit_output` (a rename: the destination is the writer's own inode, so call it
 /// only once the worker has exited); with `copy`, `fin_shm::commit_output_copy`: the bytes of
 /// the checked handle go into a temporary file the host creates beside `to` and that is renamed
-/// over it, so a worker that is still alive (warm) never holds the destination.
+/// over it, so a worker that is still alive (warm) never holds the destination. `options`
+/// (6E Task 13): `noReplace`, `publicMode`; `cancel` stops a copy.
 /// Rejects with `SHM_REFUSED {file, reason}` when `from` is a link, not a regular file, hard
-/// linked or over the cap, or when the arrival is not the file that was checked.
+/// linked or over the cap, or when the arrival is not the file that was checked; `exists`,
+/// `noSpace`, `cancelled`.
 #[napi(catch_unwind)]
 pub fn commit_job_output(
     from: String,
     to: String,
     max_bytes: f64,
     copy: Option<bool>,
-) -> AsyncTask<CommitTask> {
-    AsyncTask::new(CommitTask {
+    options: Option<CommitJobOptions>,
+    cancel: Option<&CommitCancel>,
+) -> Result<AsyncTask<CommitTask>> {
+    let (no_replace, public_mode, confine, confine_id) = match options {
+        None => (false, false, None, None),
+        Some(o) => (
+            o.no_replace.unwrap_or(false),
+            o.public_mode.unwrap_or(false),
+            o.confine_root.map(PathBuf::from),
+            // A malformed identity is refused, never a skipped check.
+            o.confine_root_id
+                .as_deref()
+                .map(|s| {
+                    parse_id(s).ok_or_else(|| {
+                        reject(
+                            fin_core::CoreError::new(
+                                "INVALID_REQUEST",
+                                format!("confineRootId {s:?} is not \"<dev>:<ino>\""),
+                            )
+                            .with_details(serde_json::json!({ "field": "confineRootId" })),
+                        )
+                    })
+                })
+                .transpose()?,
+        ),
+    };
+    Ok(AsyncTask::new(CommitTask {
         from: from.into(),
         to: to.into(),
         cap: if max_bytes.is_finite() && max_bytes >= 0.0 {
@@ -248,5 +360,16 @@ pub fn commit_job_output(
             0
         },
         copy: copy.unwrap_or(false),
-    })
+        replace: !no_replace,
+        public_mode,
+        cancel: cancel.map(|c| c.inner.clone()),
+        confine,
+        confine_id,
+    }))
+}
+
+/// `"<dev>:<ino>"` as two integers; anything else is `None` (the caller refuses it).
+fn parse_id(s: &str) -> Option<(u64, u64)> {
+    let (dev, ino) = s.split_once(':')?;
+    Some((dev.parse().ok()?, ino.parse().ok()?))
 }

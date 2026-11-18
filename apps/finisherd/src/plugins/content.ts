@@ -12,6 +12,13 @@
 //   `fin style add --from @pub/pack:<name>` (Task 12c) through `style.add`. A pack that is not
 //   installed, is disabled or is revoked (a bundled pack whose files no longer match the app
 //   included) serves nothing.
+// - **Format templates** (6E Task 2b, host API 1.3) are read by `plugin.content.get {kind:
+//   formatTemplate}`, listed by `templates()` (`fin render --list-templates`) and resolved from a
+//   `@pub/pack:name` reference by `templateByRef` (`fin render --template`), the reference parsed
+//   by fin-node's `Registry.parseContentRef` (the parser `fin` uses). A template is exactly a
+//   first-party template file, named by its own `name` and served only under its reference, so a
+//   pack can never shadow a first-party template. Every read parses the pack's template files
+//   again (they are small); nothing is cached.
 //
 // Everything is read from the pack's store folder by fin-node, which validates each file again
 // as the install did: `Registry.packContent` for the font catalogs of a sync, and
@@ -26,8 +33,9 @@
 // a pack that is switched off, or revoked, still holds its entry ids and families against a
 // new plan: turning it back on can never find its ids taken. The cost is that removing it is
 // the way to free them.
-import type { FinError, PluginContentGetRequest, PluginContentResult } from "@finisher/contracts";
-import type { Registry } from "@finisher/fin-node";
+import type { FinError, PluginContentGetRequest, PluginContentResult, PluginContentStyle, PluginContentTemplate } from "@finisher/contracts";
+import type { FormatTemplate } from "@finisher/core-types";
+import { Registry } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { attemptJson, finError } from "../errors.ts";
 import type { InstalledFull, PluginTables } from "./tables.ts";
@@ -61,7 +69,7 @@ interface PackContent {
   readonly id: string;
   readonly version: string;
   readonly fontCatalogs: ReadonlyArray<string>;
-  readonly captionStyles: ReadonlyArray<{ readonly name: string; readonly title?: string; readonly style: PluginContentResult["style"] }>;
+  readonly captionStyles: ReadonlyArray<{ readonly name: string; readonly title?: string; readonly style: PluginContentStyle["style"] }>;
 }
 
 export interface ContentDeps {
@@ -81,13 +89,35 @@ interface PackStyle {
   readonly id: string;
   readonly version: string;
   readonly available: ReadonlyArray<string>;
-  readonly found?: { readonly name: string; readonly title?: string; readonly style: PluginContentResult["style"] };
+  readonly found?: { readonly name: string; readonly title?: string; readonly style: PluginContentStyle["style"] };
 }
+
+interface PackTemplate {
+  readonly id: string;
+  readonly version: string;
+  readonly available: ReadonlyArray<string>;
+  readonly found?: FormatTemplate;
+}
+
+interface PackTemplates {
+  readonly id: string;
+  readonly version: string;
+  readonly templates: ReadonlyArray<FormatTemplate>;
+}
+
+const templateOf = (id: string, version: string, template: FormatTemplate): PluginContentTemplate => ({
+  id,
+  version,
+  kind: "formatTemplate",
+  name: template.name,
+  ref: `${id}:${template.name}`,
+  template,
+});
 
 export function makeContent({ native, tables, fonts }: ContentDeps) {
   let problems: ReadonlyArray<ContentProblem> = [];
   // `<store folder>\n<style name>` → the style, least recently used first.
-  const served = new Map<string, PluginContentResult>();
+  const served = new Map<string, PluginContentStyle>();
   // What the font manager has now: the packs and their folders, so an unchanged set costs nothing.
   let applied: string | undefined;
 
@@ -124,15 +154,16 @@ export function makeContent({ native, tables, fonts }: ContentDeps) {
       applied = key;
     });
 
-  /** `plugin.content.get`: why a pack serves nothing, or the style. */
-  const get = (req: PluginContentGetRequest): Effect.Effect<PluginContentResult, FinError> =>
+  /** The serving content pack `req.id`, or why it serves nothing (8A's codes). */
+  const servingPack = (req: PluginContentGetRequest): Effect.Effect<InstalledFull, FinError> =>
     Effect.gen(function* () {
       const row = tables.installedFull(req.id);
       if (row === undefined) {
         return yield* Effect.fail(finError("PLUGIN_NOT_INSTALLED", `${req.id} is not installed`, { id: req.id }, "Check the plugin's id in the list of installed plugins."));
       }
       if (row.kind !== "content") {
-        return yield* Effect.fail(finError("NOT_FOUND", `${req.id} is a code plugin and has no caption styles`, { kind: "captionStyle", id: req.id, name: req.name }, "Name a content pack."));
+        const what = req.kind === "captionStyle" ? "caption styles" : "format templates";
+        return yield* Effect.fail(finError("NOT_FOUND", `${req.id} is a code plugin and has no ${what}`, { kind: req.kind, id: req.id, name: req.name }, "Name a content pack."));
       }
       if (row.state === "revoked") {
         const bundled = row.source === "bundled";
@@ -148,6 +179,28 @@ export function makeContent({ native, tables, fonts }: ContentDeps) {
       if (!row.enabled) {
         return yield* Effect.fail(finError("PLUGIN_DISABLED", `${req.id} is disabled`, { id: req.id }, "An owner can enable it."));
       }
+      return row;
+    });
+
+  /** One format template of a serving pack, its files parsed again. */
+  const getTemplate = (req: PluginContentGetRequest): Effect.Effect<PluginContentTemplate, FinError> =>
+    Effect.gen(function* () {
+      const row = yield* servingPack(req);
+      const pack = yield* attemptJson<PackTemplate>(() => native.packTemplate(row.dir, req.name));
+      if (pack.found === undefined) {
+        return yield* Effect.fail(
+          finError("NOT_FOUND", `${req.id} has no format template ${req.name}`, { kind: "formatTemplate", id: req.id, name: req.name, available: pack.available }, "Name one of the pack's templates."),
+        );
+      }
+      return templateOf(pack.id, pack.version, pack.found);
+    });
+
+  /** `plugin.content.get`: why a pack serves nothing, or the style or template. */
+  const get = (req: PluginContentGetRequest): Effect.Effect<PluginContentResult, FinError> => (req.kind === "formatTemplate" ? getTemplate(req) : getStyle(req));
+
+  const getStyle = (req: PluginContentGetRequest): Effect.Effect<PluginContentStyle, FinError> =>
+    Effect.gen(function* () {
+      const row = yield* servingPack(req);
       const key = `${row.dir}\n${req.name}`;
       const hit = served.get(key);
       if (hit !== undefined) {
@@ -162,7 +215,7 @@ export function makeContent({ native, tables, fonts }: ContentDeps) {
           finError("NOT_FOUND", `${req.id} has no caption style ${req.name}`, { kind: "captionStyle", id: req.id, name: req.name, available: pack.available }, "Name one of the pack's styles."),
         );
       }
-      const result: PluginContentResult = {
+      const result: PluginContentStyle = {
         id: pack.id,
         version: pack.version,
         kind: "captionStyle" as const,
@@ -175,7 +228,30 @@ export function makeContent({ native, tables, fonts }: ContentDeps) {
       return result;
     });
 
-  return { sync, get, problems: (): ReadonlyArray<ContentProblem> => problems };
+  /** Every serving pack's format templates, by pack id then manifest order; a damaged pack is left out (`get` names why). */
+  const templates = (): Effect.Effect<ReadonlyArray<PluginContentTemplate>> =>
+    Effect.gen(function* () {
+      const rows = tables.installed().flatMap((r) => {
+        const full = tables.installedFull(r.id);
+        return full !== undefined && serving(full) ? [full] : [];
+      });
+      rows.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+      const out: PluginContentTemplate[] = [];
+      for (const r of rows) {
+        const read = yield* Effect.result(attemptJson<PackTemplates>(() => native.packTemplates(r.dir)));
+        if (read._tag === "Success") out.push(...read.success.templates.map((t) => templateOf(read.success.id, read.success.version, t)));
+      }
+      return out;
+    });
+
+  /** The template a `@pub/pack:name` reference names; a bare name is refused (`INVALID_OP {reason: refShape}`): it is first-party. */
+  const templateByRef = (ref: string): Effect.Effect<PluginContentTemplate, FinError> =>
+    Effect.flatMap(
+      Effect.try({ try: () => JSON.parse(Registry.parseContentRef(ref)) as { readonly id: string; readonly name: string }, catch: (e) => e as FinError }),
+      ({ id, name }) => getTemplate({ id, kind: "formatTemplate", name }),
+    );
+
+  return { sync, get, templates, templateByRef, problems: (): ReadonlyArray<ContentProblem> => problems };
 }
 
 export type Content = ReturnType<typeof makeContent>;

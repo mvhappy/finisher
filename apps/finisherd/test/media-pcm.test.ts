@@ -25,6 +25,7 @@ import { MEDIA_SYSTEM_OWNER } from "../src/media/proxy.ts";
 import { mediaWiring } from "../src/media/wiring.ts";
 import { makeProjectRegistry } from "../src/projects.ts";
 import { libraryExpect } from "./support/library-expect.ts";
+import { inProject } from "./support/media.ts";
 import { closeCaches, openCache } from "./support/media-caches.ts";
 import { closeTestEngines, testEngine, until } from "./support/jobs.ts";
 
@@ -155,11 +156,16 @@ describe("the kind and the plan", () => {
 const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: 2, ops });
 
 /** A project with asset `a1` (fingerprint `fp`) on `path`. */
+/** Each project's folder by id: its asset's stored path is relative to it. */
+const dirs = new Map<string, string>();
+
 async function project(serverData: string, fp: string, path = stereo, duration = "50"): Promise<Engine> {
   const dir = join(mkdtempSync(join(work, "proj-")), "p");
   const engine = await Engine.create(serverData, dir, "Pcm", "30");
   engines.push(engine);
-  await engine.commit(tx("t1", 0, [{ op: "asset.add", id: "$a1", path, duration, audio: { sampleRate: 48000, channels: 2 }, fingerprint: fp }]));
+  dirs.set(engine.projectId, dir);
+  // Inside the project folder: granted whatever its made-up (or `test-*`) fingerprint.
+  await engine.commit(tx("t1", 0, [{ op: "asset.add", id: "$a1", path: inProject(dir, path), duration, audio: { sampleRate: 48000, channels: 2 }, fingerprint: fp }]));
   return engine;
 }
 
@@ -171,8 +177,8 @@ async function setup(fp = "fp-a1", serverData = realpathSync(mkdtempSync(join(wo
   const registry = {
     ensure: () => Effect.void,
     resolveBranch: (_: string, b: string) => Effect.succeed(b),
-    snapshot: (_: string, b: string) => Effect.tryPromise({ try: async () => JSON.parse(await engine.snapshot(b)) as { rev: number; project: unknown }, catch: toFinError }),
-    dirOf: () => work,
+    snapshot: (_: string, b: string) => Effect.tryPromise({ try: async () => JSON.parse(await engine.snapshot(b)) as { rev: number; project: unknown; generation: { incarnation: string; n: number } }, catch: toFinError }),
+    dirOf: (id: string) => dirs.get(id) ?? work,
   };
   const pcm = makePcmService({ registry, engine: t.engine, cache: () => c });
   // The id the project gave asset `$a1`.
@@ -185,7 +191,7 @@ async function engineOver(serverData: string, engine: Engine, cache: MediaCache)
     onBranch: <A>(projectId: string, branch: string, f: (e: Engine, b: string) => Promise<string>) =>
       projectId !== engine.projectId ? Effect.fail(toFinError(new Error("unknown project"))) : Effect.tryPromise({ try: async () => JSON.parse(await f(engine, branch)) as A, catch: toFinError }),
     prepareMediaJob: () => Effect.die("unused"),
-    dirOf: () => work,
+    dirOf: (id: string) => dirs.get(id) ?? work,
   };
   return testEngine({ serverData, register: (r) => registerMediaKinds(r, { serverData, projects, proxy: { cache: () => cache, report: () => undefined } }) });
 }
@@ -462,7 +468,7 @@ describe("a client request while the first use makes the feed", () => {
   }, 180_000);
 
   /** A PCM service over fakes: asset `a1` on an audio track; the server's job's state is `state()` when looked up. */
-  function faked(onGet: (id: string) => JobView["state"], over: { failQueued?: (id: string) => JobView["state"]; waitTimesOut?: boolean } = {}) {
+  function faked(onGet: (id: string) => JobView["state"], over: { failQueued?: (id: string) => JobView["state"]; waitTimesOut?: boolean; busy?: number } = {}) {
     const p = plan("fp-f");
     const held = new Set<string>();
     const states = new Map<string, JobView["state"]>();
@@ -505,10 +511,27 @@ describe("a client request while the first use makes the feed", () => {
       assets: { a1: { kind: "media", path: "/a.wav", fingerprint: "fp-f", duration: "1", audio: { channels: 2 } } },
       timelines: [{ tracks: [{ kind: "audio", items: [{ id: "i1", asset: "a1" }] }] }],
     };
-    const registry = { ensure: () => Effect.void, resolveBranch: (_: string, b: string) => Effect.succeed(b), snapshot: () => Effect.succeed({ rev: 1, project }), dirOf: () => undefined };
+    const branches: string[] = [];
+    // `busy`: that many snapshots answer ENGINE_BUSY first (a long call has the project).
+    let busy = over.busy ?? 0;
+    const registry = { ensure: () => Effect.void, resolveBranch: (_: string, b: string) => Effect.succeed(b), snapshot: (_: string, b: string) => Effect.suspend(() => (busy > 0 ? (busy--, Effect.fail(finError("ENGINE_BUSY", "a long call has the project"))) : Effect.sync(() => (branches.push(b), { rev: 1, project })))), dirOf: () => undefined };
     const pcm = makePcmService({ registry: registry as never, engine: engine as never, cache: () => cache, probe: async () => "{}", afterPcm48: (q, job) => void after.push([q.key, job]) });
-    return { pcm, submitted, failedQueued, after, key: p.key };
+    return { pcm, submitted, failedQueued, after, key: p.key, branches };
   }
+
+  test("a first-use snapshot answered ENGINE_BUSY once is read again (NODE-3 review)", async () => {
+    const f = faked(() => "running", { busy: 1 });
+    await f.pcm.used("p1", ["i1"], "br7");
+    expect(f.branches).toEqual(["br7"]);
+    expect(f.submitted.map((s) => s.owner)).toEqual([MEDIA_SYSTEM_OWNER]);
+  });
+
+  test("a commit's items are looked up on the branch it wrote on (NODE-4)", async () => {
+    const f = faked(() => "running");
+    await f.pcm.used("p1", ["i1"], "br7");
+    expect(f.branches).toEqual(["br7"]);
+    expect(f.submitted.map((s) => s.owner)).toEqual([MEDIA_SYSTEM_OWNER]);
+  });
 
   test("the background job ending between the cache lookup and the join: succeeded is the entry", async () => {
     const f = faked(() => "succeeded");

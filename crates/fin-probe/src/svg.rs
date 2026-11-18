@@ -1,123 +1,147 @@
-//! SVG: the root `<svg>`'s `width`, `height` and `viewBox`, in px. Sanitising is
-//! sub-project 6; nothing here renders or follows references. A DOCTYPE is accepted, but an
-//! `<!ENTITY` declaration is refused before parsing: entity expansion is the "billion laughs"
-//! bomb (a few hundred KB expanding to gigabytes), and SVGs do not need entities.
+//! SVG: a **sniff**, nothing more (6D Decision 13; owner decision 2026-11-15, Task 14 review of
+//! 34c18953 B1). A text file whose first element, past white space, a byte-order mark and the
+//! prolog (comments, processing instructions, a DOCTYPE), is `<svg` or `<PREFIX:svg` within its
+//! first 64 KiB (re-review of fd583fd4 S4, follow-up review of 6b3cffbb) is kind `svg`.
+//! fin-probe never parses XML or CSS: the pre-pass (`fin_graphics::svg::sanitise`) and usvg's
+//! conversion run only inside `media.svgCheck`'s throwaway worker, whose answer gives the size
+//! (`image`) and the font families. What is not an SVG after all (another root, no
+//! size in px, an `<!ENTITY`) is that check's `SVG_INVALID`/`SVG_UNSAFE`.
+//!
+//! With a stage (`probe_svg`, `probe_with_svg`) the exact bytes are copied there from the same
+//! handle the fingerprint read, in chunks (nothing is held whole): the check's input.
 
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
-use fin_core::{AssetKind, CoreError, ImageInfo};
+use fin_core::{AssetKind, CoreError};
 
-use crate::{MAX_DIMENSION, Probe, unsupported};
+use crate::{Probe, READ_LIMIT, io_error, unsupported};
 
-const SVG_NS: &str = "http://www.w3.org/2000/svg";
-/// Element and attribute nodes a probe parses at most.
-const NODES_LIMIT: u32 = 1_000_000;
+/// Where an accepted SVG's bytes go.
+pub type Stage<'a> = Option<&'a mut dyn Write>;
 
-/// A `width` or `height`: px (a non-negative number, unitless or `px`), or a percentage,
-/// which is of the viewport and so says nothing about the image's own size.
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Length {
-    Px(f64),
-    Percent,
+/// How far into the file `<svg` is looked for.
+pub(crate) const SNIFF_BYTES: usize = 64 * 1024;
+
+/// What a text file's first markup says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Markup {
+    /// Markup whose first element, after the prolog (white space, comments, processing
+    /// instructions and a DOCTYPE), is `<svg` or `<PREFIX:svg`, within the first
+    /// [`SNIFF_BYTES`]: kind `svg`.
+    Svg,
+    /// Other markup (XML, HTML, XMP; an HTML page with an inline `<svg>`): no kind.
+    Other,
+    /// Not markup first (a `.cube` may be).
+    None,
 }
 
-/// `Err` names what is wrong.
-fn length(v: &str) -> Result<Length, String> {
-    let v = v.trim();
-    if let Some(num) = v.strip_suffix('%')
-        && num.trim_end().parse::<f64>().is_ok_and(f64::is_finite)
-    {
-        return Ok(Length::Percent);
+/// What the text file's first [`SNIFF_BYTES`] are (read once, then the file is seeked back to
+/// the start). A bounded walk over the prolog, no parse (6D Task 14 re-review of fd583fd4, S4: a
+/// lone `<` catalogued every XML, HTML and XMP file of a `kinds: "all"` library as an SVG;
+/// follow-up review of 6b3cffbb: a `<svg` anywhere still took an HTML page with an icon, and
+/// missed `<s:svg>`).
+pub(crate) fn markup<R: Read + Seek>(file: &mut R, path: &Path) -> Result<Markup, CoreError> {
+    let mut head = Vec::with_capacity(SNIFF_BYTES);
+    file.by_ref()
+        .take(SNIFF_BYTES as u64)
+        .read_to_end(&mut head)
+        .map_err(|e| io_error(path, &e))?;
+    file.seek(SeekFrom::Start(0))
+        .map_err(|e| io_error(path, &e))?;
+    let body = head.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&head);
+    Ok(first_element(body))
+}
+
+fn space(b: u8) -> bool {
+    b" \t\r\n\x0c".contains(&b)
+}
+
+/// Past `pat` from `at`, or `None` when it is not in `t`.
+fn past(t: &[u8], at: usize, pat: &[u8]) -> Option<usize> {
+    t.get(at..)?
+        .windows(pat.len())
+        .position(|w| w == pat)
+        .map(|i| at + i + pat.len())
+}
+
+/// Past a `<!DOCTYPE …>` from `at` (after its `<!`): quoted identifiers and an internal subset.
+fn doctype(t: &[u8], mut at: usize) -> Option<usize> {
+    let (mut quote, mut depth) = (None, 0u32);
+    while let Some(&b) = t.get(at) {
+        at += 1;
+        match (quote, b) {
+            (Some(q), b) if b == q => quote = None,
+            (Some(_), _) => {}
+            (None, b'"' | b'\'') => quote = Some(b),
+            (None, b'[') => depth += 1,
+            (None, b']') => depth = depth.saturating_sub(1),
+            (None, b'>') if depth == 0 => return Some(at),
+            _ => {}
+        }
     }
-    let num = v.strip_suffix("px").unwrap_or(v).trim_end();
-    match num.parse::<f64>() {
-        Ok(n) if n.is_finite() && n >= 0.0 => Ok(Length::Px(n)),
-        _ => Err(format!("size {v:?} is not in px")),
+    None
+}
+
+/// What the first element of `t` is, past its prolog.
+fn first_element(t: &[u8]) -> Markup {
+    let mut at = 0;
+    let mut markup = false;
+    loop {
+        while t.get(at).copied().is_some_and(space) {
+            at += 1;
+        }
+        let rest = &t[at.min(t.len())..];
+        let next = if rest.starts_with(b"<?") {
+            past(t, at + 2, b"?>")
+        } else if rest.starts_with(b"<!--") {
+            past(t, at + 4, b"-->")
+        } else if rest.starts_with(b"<!") {
+            doctype(t, at + 2)
+        } else if rest.first() == Some(&b'<') {
+            let name: &[u8] = &rest[1..];
+            let end = name
+                .iter()
+                .position(|&b| space(b) || b == b'>' || b == b'/')
+                .unwrap_or(name.len());
+            let svg = end < name.len()
+                && (&name[..end] == b"svg"
+                    || name[..end]
+                        .strip_suffix(b":svg")
+                        .is_some_and(|p| !p.is_empty()));
+            return if svg { Markup::Svg } else { Markup::Other };
+        } else if markup {
+            return Markup::Other;
+        } else {
+            return Markup::None;
+        };
+        markup = true;
+        match next {
+            Some(n) => at = n,
+            None => return Markup::Other,
+        }
     }
 }
 
-/// `min-x min-y width height`, separated by spaces and/or commas; width and height > 0.
-fn view_box(v: &str) -> Result<(f64, f64), String> {
-    let parts: Vec<&str> = v
-        .split(|c: char| c == ',' || c.is_ascii_whitespace())
-        .filter(|p| !p.is_empty())
-        .collect();
-    let nums: Option<Vec<f64>> = parts
-        .iter()
-        .map(|p| p.parse::<f64>().ok().filter(|n| n.is_finite()))
-        .collect();
-    match nums.as_deref() {
-        Some(&[_, _, w, h]) if w > 0.0 && h > 0.0 => Ok((w, h)),
-        _ => Err(format!(
-            "viewBox {v:?} is not four numbers with a positive size"
-        )),
+/// An SVG probe: kind `svg` and nothing else (no size: the check answers it). With `stage`, the
+/// file's `size` bytes are copied there; a file over [`READ_LIMIT`] is refused unread.
+pub(crate) fn probe<R: Read + Seek>(
+    file: &mut R,
+    size: u64,
+    path: &Path,
+    stage: Stage<'_>,
+) -> Result<Probe, CoreError> {
+    if size > READ_LIMIT {
+        return Err(unsupported(path, "file too large"));
     }
-}
-
-fn px(v: f64) -> Option<u32> {
-    let r = (v + 0.5).floor();
-    (r >= 1.0 && r <= f64::from(u32::MAX)).then_some(r as u32)
-}
-
-/// The size `width`/`height` give, else what `viewBox` gives (a single one of `width` and
-/// `height` scales the `viewBox`'s aspect ratio, as browsers do). A percentage defers to the
-/// `viewBox`; with no `viewBox` it is not a size.
-fn size(
-    width: Option<Length>,
-    height: Option<Length>,
-    vb: Option<(f64, f64)>,
-) -> Result<(f64, f64), &'static str> {
-    let percent = |l: Option<Length>| l == Some(Length::Percent);
-    if vb.is_none() && (percent(width) || percent(height)) {
-        return Err("a size in % is not in px and there is no viewBox");
+    if let Some(stage) = stage {
+        file.seek(SeekFrom::Start(0))
+            .map_err(|e| io_error(path, &e))?;
+        let copied = io::copy(&mut file.take(size), stage).map_err(|e| io_error(path, &e))?;
+        if copied != size {
+            let e = io::Error::new(io::ErrorKind::UnexpectedEof, "the file changed while read");
+            return Err(io_error(path, &e));
+        }
     }
-    let px = |l: Option<Length>| match l {
-        Some(Length::Px(n)) => Some(n),
-        _ => None,
-    };
-    match (px(width), px(height), vb) {
-        (Some(w), Some(h), _) => Ok((w, h)),
-        (Some(w), None, Some((vw, vh))) => Ok((w, w * vh / vw)),
-        (None, Some(h), Some((vw, vh))) => Ok((h * vw / vh, h)),
-        (None, None, Some(vb)) => Ok(vb),
-        _ => Err("no width and height or viewBox"),
-    }
-}
-
-pub(crate) fn probe(text: &str, path: &Path) -> Result<Probe, CoreError> {
-    if text.contains("<!ENTITY") {
-        return Err(unsupported(path, "the SVG declares XML entities"));
-    }
-    let opts = roxmltree::ParsingOptions {
-        allow_dtd: true,
-        nodes_limit: NODES_LIMIT,
-        ..roxmltree::ParsingOptions::default()
-    };
-    let doc = roxmltree::Document::parse_with_options(text, opts)
-        .map_err(|e| unsupported(path, &format!("malformed XML: {e}")))?;
-    let root = doc.root_element();
-    let tag = root.tag_name();
-    if tag.name() != "svg" || tag.namespace().is_some_and(|ns| ns != SVG_NS) {
-        return Err(unsupported(path, "the XML root is not <svg>"));
-    }
-    let attr = |name: &str| root.attribute(name).map(length).transpose();
-    let bad = |why: String| unsupported(path, &why);
-    let width = attr("width").map_err(bad)?;
-    let height = attr("height").map_err(bad)?;
-    let vb = root
-        .attribute("viewBox")
-        .map(view_box)
-        .transpose()
-        .map_err(bad)?;
-    let (w, h) = size(width, height, vb).map_err(|why| unsupported(path, why))?;
-    let (Some(width), Some(height)) = (px(w), px(h)) else {
-        return Err(unsupported(path, "the SVG has no pixels"));
-    };
-    if width > MAX_DIMENSION || height > MAX_DIMENSION {
-        return Err(unsupported(path, &crate::too_large(width, height)));
-    }
-    Ok(Probe {
-        image: Some(ImageInfo { width, height }),
-        ..Probe::of(AssetKind::Svg)
-    })
+    Ok(Probe::of(AssetKind::Svg))
 }

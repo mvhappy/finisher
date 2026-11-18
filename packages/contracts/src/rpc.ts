@@ -260,8 +260,15 @@ export const ProjectRefSuccess = Schema.Struct({
  * Protocol 2: the probe is for `projectId` (reach: in that project's folder for an agent or MCP
  * principal; a device's allowed roots, 5B Decision 32). `as: "matte"` (6D Decision 22) probes a
  * video file as a `matte` asset (its video stream; audio ignored; no video is refused).
+ * `branch` (6D Task 14): the branch the asset will be added on (an id, a name or
+ * `<name>#<id>`; default `main`), whose font pins an SVG's text families must all be in.
  */
-export const AssetProbePayload = Schema.Struct({ projectId: Schema.String, path: Schema.String, as: Schema.optional(Schema.Literal("matte")) });
+export const AssetProbePayload = Schema.Struct({
+  projectId: Schema.String,
+  path: Schema.String,
+  as: Schema.optional(Schema.Literal("matte")),
+  branch: Schema.optional(Schema.String),
+});
 /**
  * What `asset.probe` answers: fin-probe's `Probe` (generated, as its schema): the asset kind
  * its bytes show and that kind's fields, absent ones omitted; for MP4/MOV `media`, fin-media's
@@ -301,8 +308,8 @@ export const SnapshotGetPayload = Schema.Struct({
 export const SnapshotGetSuccess = Schema.Struct({
   rev: Schema.Number,
   project: Schema.Unknown,
-  /** Read together with `rev`: pass it to `tx.commit`. */
-  generation: Schema.optional(GenerationSchema),
+  /** Read together with `rev`: pass it to `tx.commit` and `ops.subscribe` (required since protocol 2, NODE-8). */
+  generation: GenerationSchema,
 });
 
 /** Every project-scoped storage RPC takes just the project. */
@@ -369,6 +376,11 @@ export type TxGetResult = CommittedTx | TxSetAside | null;
  * `generation`: what the caller read `fromRev` at (from `snapshot.get`). When the branch was
  * rewound or the database rebuilt since, the stream ends at once with `HISTORY_REWOUND`
  * instead of continuing a history the caller never saw. Required since protocol 2.
+ *
+ * The items (`CommittedTx`, every rev once, in order) arrive in bounded batches (owner decision
+ * D6, NODE-2): each RPC `Chunk` holds at most 256 records and about 1 MiB of JSON, far below
+ * `MAX_FRAME`, and the client acknowledges each chunk (`Ack`) as for any stream. The server reads
+ * the backlog and any gap a page at a time. The item type is unchanged.
  */
 export const OpsSubscribePayload = Schema.Struct({
   projectId: Schema.String,

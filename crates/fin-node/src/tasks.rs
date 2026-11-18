@@ -24,9 +24,11 @@ pub(crate) enum Call {
         branch: String,
         after: f64,
     },
+    /// `limit`: at most that many records (a page; NODE-2), else every one.
     OpsSinceAt {
         branch: String,
         after: f64,
+        limit: Option<f64>,
     },
     /// `at`: with the last event number the status covers (`statusAt`).
     Status {
@@ -148,8 +150,9 @@ impl StoreTask {
     }
 }
 
-/// A client's tx. Decoding normalises rationals (stored data is read leniently), so times
-/// not in canonical form are refused here: `INVALID_TIME` naming the canonical form.
+/// A client's tx. Decoding normalises rationals and ignores unknown keys (stored data is read
+/// leniently), so times not in canonical form are refused here (`INVALID_TIME` naming the
+/// canonical form), and so are keys nothing decodes (`INVALID_OP` naming the path).
 fn parse_tx(json: &str) -> Result<Tx> {
     let bad = |e: serde_json::Error| {
         reject(
@@ -163,6 +166,8 @@ fn parse_tx(json: &str) -> Result<Tx> {
     let tx: Tx = serde_json::from_value(input.clone()).map_err(bad)?;
     let decoded = serde_json::to_value(&tx).map_err(bad)?;
     fin_core::check_canonical_times(&input, &decoded).map_err(reject)?;
+    // A key decoding ignored (a typo) is refused, not dropped (CORE-2).
+    fin_core::check_tx_fields(&input, &decoded).map_err(reject)?;
     Ok(tx)
 }
 
@@ -335,7 +340,12 @@ fn run(store: &Shared, call: Call) -> Result<Reply> {
                     |s, c| store.fonts.committed(s, c),
                 )
                 .map_err(reject)?;
-                Ok(Reply::Json(json))
+                // NODE-6: with its branch's generation when finisherd asks.
+                Ok(Reply::Json(crate::generations::answer(
+                    s,
+                    meta_json.as_deref(),
+                    json,
+                )?))
             })
         }
         Call::Snapshot { branch } => with_store(store, |s| {
@@ -353,10 +363,19 @@ fn run(store: &Shared, call: Call) -> Result<Reply> {
                 )?))
             })
         }
-        Call::OpsSinceAt { branch, after } => {
+        Call::OpsSinceAt {
+            branch,
+            after,
+            limit,
+        } => {
             let after = parse_count("rev", after)?;
+            let limit = limit.map(|l| parse_count("limit", l)).transpose()?;
             with_store(store, |s| {
-                let (generation, ops) = s.ops_since_at(&branch, after).map_err(reject)?;
+                let (generation, ops) = match limit {
+                    Some(limit) => s.ops_page_at(&branch, after, limit),
+                    None => s.ops_since_at(&branch, after),
+                }
+                .map_err(reject)?;
                 Ok(Reply::Json(encode(
                     &json!({ "generation": generation, "ops": ops }),
                 )?))
@@ -424,6 +443,22 @@ fn run(store: &Shared, call: Call) -> Result<Reply> {
 }
 
 impl Call {
+    /// The `metaJson` of a branch or history write (`None` for any other call).
+    pub(crate) fn meta_json(&self) -> Option<&str> {
+        match self {
+            Call::BranchCreate { meta_json, .. }
+            | Call::BranchSet { meta_json, .. }
+            | Call::Undo { meta_json, .. }
+            | Call::Redo { meta_json, .. }
+            | Call::Checkpoint { meta_json, .. }
+            | Call::Merge { meta_json, .. }
+            | Call::CherryPick { meta_json, .. }
+            | Call::Revert { meta_json, .. }
+            | Call::Drop { meta_json, .. } => meta_json.as_deref(),
+            _ => None,
+        }
+    }
+
     /// The RPC method this call serves (`error.internal.call`; `other` for none).
     fn rpc(&self) -> &'static str {
         match self {

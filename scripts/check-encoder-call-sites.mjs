@@ -17,7 +17,8 @@
 // - audio (6C plan Decision 10): `fin_media::backend_audio::audio_encoder_allowed` decides and
 //   `fin_codecs::audio::registry::open_audio_encoder` opens; an audio encoder backend's `open`
 //   takes an `AudioOpenToken`, which is made (`AudioOpenToken(())`) only in `audio/registry.rs`,
-//   so that file is the only audio encoder opener. Tasks 13–16 add their encoder primitives here;
+//   so that file is the only audio encoder opener; AudioToolbox's encoder type (Task 15) stays in
+//   its backend file (and the test-only HE-AAC fixture helper). Task 16 adds Media Foundation's;
 // - video likewise (6B-1 Task 5 review): the `OpenToken` an `EncoderBackend::open` takes is made
 //   (`OpenToken(())`) only in `hung.rs` (the session's thread; its field is private there), and
 //   an `EncoderSession` starts (`EncoderSession::start`, which takes the policy-filtered
@@ -26,7 +27,12 @@
 //   variant (its config's `purpose`, or the purpose argument); neither is renamed (`as`) or taken
 //   as a value, so every call is seen; and `EncoderConfig` has no `Default`, so its `purpose`
 //   field (required, no default) is always written out at the literal: the compiler holds the
-//   per-call rule, this gate the per-file one.
+//   per-call rule, this gate the per-file one;
+// - the distributed purposes (6E plan Task 1): a non-test source file (under a crate's or app's
+//   `src/`, outside `#[cfg(test)]` modules and the files they load, and outside `fin-codecs`'
+//   `testing/` fakes) that calls an opener and names `EncodePurpose::Export`, `QaRender` or
+//   `Matte` is one of `DISTRIBUTED_CALLERS`; and a `render_*.rs` file never names
+//   `EncodePurpose::Proxy` (the proxy pipeline, `encode_pipeline.rs`, keeps naming it).
 // Rust sources under `crates/` and `apps/`, comments and (but for `VTCompressionSession*`) string
 // literals ignored. Each finding
 // is `ENCODER_CALL_SITE <path>:<line>: <what>`.
@@ -54,10 +60,35 @@ export const PRIMITIVES = [
   { name: "SVT-AV1's bindings", re: /\bfin_svt_sys\b/, files: [`${CODECS}av1/svt_ffi.rs`] },
   { name: "SVT-AV1's encoder wrapper", re: /\bsvt_ffi\b/, files: [`${CODECS}av1/svt.rs`, `${CODECS}av1/mod.rs`] },
   { name: "SVT-AV1's opener (use open_encoder)", re: /\bopen_av1_encoder\b/, files: [`${CODECS}av1/svt.rs`, `${CODECS}av1/backends.rs`] },
+  // Microsoft's AAC encoder MFT (6C Task 16): its CLSID (not in the SDK bindings, written as a
+  // GUID literal) only in the Media Foundation AAC module.
+  { name: "Microsoft's AAC encoder MFT", re: /\b0x93af0c51_2275_45d2_a35b_f2ba21caed00\b|\bCLSID_AACMFTEncoder\b/i, files: [`${CODECS}audio/os/mf.rs`] },
   { name: "the audio encoder token (use open_audio_encoder)", re: /\bAudioOpenToken\s*\(\s*\(\s*\)\s*\)/, files: [`${CODECS}audio/registry.rs`] },
+  // 6C Task 15: AudioToolbox's AAC encoder is opened only by its registry backend (`toolbox.rs`)
+  // and, for HE-AAC decode fixtures that never reach `open_audio_encoder`, by `audio/testing/`.
+  { name: "AudioToolbox's AAC encoder (use open_audio_encoder)", re: /\bToolboxAacEncoder\b/, files: [`${CODECS}audio/os/toolbox.rs`, `${CODECS}audio/testing/mod.rs`] },
 ];
 /** The policy-filtered openers: video (6B-1) and audio (6C). */
 export const OPENERS = ["open_encoder", "open_audio_encoder"];
+/** The only non-test files that open an encoder for a distributed purpose. */
+export const DISTRIBUTED_CALLERS = [
+  "crates/fin-workers/src/media/render_encode.rs",
+  "crates/fin-workers/src/media/render_audio.rs",
+  // 6D Task 17's `media.matteEncode` (`EncodePurpose::Matte`): `matte_encode.rs` builds the config
+  // and opens through the shared pipeline, whose `encode_with_audio` refuses every purpose but
+  // `Proxy` and `Matte` (re-read at 6D's merge, as planned).
+  "crates/fin-workers/src/media/encode_pipeline.rs",
+];
+const DISTRIBUTED = /\bEncodePurpose\s*::\s*(Export|QaRender|Matte)\b/;
+const RENDER_FILE = /(^|\/)render_[^/]*\.rs$/;
+const PROXY = /\bEncodePurpose\s*::\s*Proxy\b/;
+// Ways to name a purpose without writing `EncodePurpose::<Variant>`: importing the variants
+// (`use …::EncodePurpose::*` / `::{Export}`), renaming the type (`as`, `type X = EncodePurpose`) or
+// `Self::` inside `impl EncodePurpose`. Refused in a file that opens an encoder, so the two purpose
+// rules below always see the literal variant. A purpose passed in a variable or deserialised is
+// out of a text gate's reach: `encoder_allowed` is the run-time backstop.
+const INDIRECT = /\bEncodePurpose\s*::\s*(?:\*|\{)|\bEncodePurpose\s+as\b|\btype\s+\w+\s*=\s*(?:[\w:]+::)?EncodePurpose\b|\bimpl\s+EncodePurpose\b/;
+const CFG_TEST_MOD = /#\[\s*cfg\s*\(\s*test\s*\)\s*\]\s*((?:#\[[^\]]*\]\s*)*)(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+(\w+)\s*([;{])/g;
 const PURPOSE = /\bEncodePurpose\s*::\s*\w+/;
 const DEFAULT = /#\[derive\([^)]*\bDefault\b[^)]*\)\]\s*(?:#\[[^\]]*\]\s*)*pub\s+struct\s+EncoderConfig\b|\bimpl\s+Default\s+for\s+EncoderConfig\b/;
 
@@ -71,8 +102,43 @@ export function scanned(path) {
   return path.endsWith(".rs") && !path.startsWith("crates/fin-svt-sys/");
 }
 
-/** The findings in one file's text. */
-export function findings(path, text) {
+/** Whether `path` is test-only by where it lives: not under a `src/` (a crate's `tests/`,
+ * `benches/`, `examples/`), or `fin-codecs`' `testing/` fakes. A `tests/` directory inside `src/`
+ * is ordinary code unless a `#[cfg(test)] mod` loads it (`testModules`). */
+function testPath(path) {
+  return !/^(crates|apps)\/(.+\/)?src\//.test(path) || path.startsWith(`${CODECS}testing/`);
+}
+
+/** `body` (comments and strings blanked) with its inline `#[cfg(test)]` modules blanked too, and
+ * the files its out-of-line `#[cfg(test)] mod x;` declarations load (`#[path]` read from `text`). */
+export function testModules(path, text, body = code(text)) {
+  let kept = body;
+  const files = [];
+  const dir = path.slice(0, path.lastIndexOf("/") + 1);
+  // A module file other than `mod.rs`/`lib.rs`/`main.rs` owns the directory named after it.
+  const base = path.slice(dir.length).replace(/\.rs$/, "");
+  const owned = ["mod", "lib", "main"].includes(base) ? dir : `${dir}${base}/`;
+  for (const m of body.matchAll(CFG_TEST_MOD)) {
+    if (m[3] === ";") {
+      const attrs = text.slice(m.index, m.index + m[0].length);
+      const at = /#\[\s*path\s*=\s*"([^"]+)"\s*\]/.exec(attrs);
+      if (at) files.push(`${dir}${at[1]}`);
+      else files.push(`${owned}${m[2]}.rs`, `${owned}${m[2]}/mod.rs`);
+      continue;
+    }
+    let depth = 0;
+    let j = m.index + m[0].length - 1;
+    for (; j < body.length; j++) {
+      if (body[j] === "{") depth++;
+      else if (body[j] === "}" && --depth === 0) break;
+    }
+    kept = kept.slice(0, m.index) + kept.slice(m.index, j + 1).replace(/[^\n]/g, " ") + kept.slice(j + 1);
+  }
+  return { body: kept, files };
+}
+
+/** The findings in one file's text; `testOnly` when a `#[cfg(test)]` module elsewhere loads it. */
+export function findings(path, text, testOnly = false) {
   const out = [];
   const body = code(text);
   // Comments blanked, literals kept: what the `raw` primitives are matched over.
@@ -105,12 +171,33 @@ export function findings(path, text) {
   }
   const at = body.search(new RegExp(DEFAULT.source));
   if (at !== -1) out.push(`ENCODER_CALL_SITE ${path}:${lineOf(at)}: EncoderConfig with a Default (its purpose must be written out)`);
+  if (testOnly || testPath(path)) return out;
+  const live = testModules(path, text, body).body;
+  if (OPENERS.some((name) => new RegExp(`(?<!fn\\s+)\\b${name}\\s*\\(`).test(live))) {
+    const ind = live.search(INDIRECT);
+    if (ind !== -1) out.push(`ENCODER_CALL_SITE ${path}:${lineOf(ind)}: EncodePurpose imported, renamed or aliased in a file that opens an encoder (write EncodePurpose::<Variant>)`);
+  }
+  if (RENDER_FILE.test(path)) {
+    const p = live.search(PROXY);
+    if (p !== -1) out.push(`ENCODER_CALL_SITE ${path}:${lineOf(p)}: EncodePurpose::Proxy in a render file (export opens for Export or QaRender)`);
+  }
+  const purpose = DISTRIBUTED.exec(live);
+  if (purpose && !DISTRIBUTED_CALLERS.includes(path)) {
+    for (const name of OPENERS) {
+      const call = live.search(new RegExp(`(?<!fn\\s+)\\b${name}\\s*\\(`));
+      if (call !== -1) out.push(`ENCODER_CALL_SITE ${path}:${lineOf(call)}: ${name} for EncodePurpose::${purpose[1]} outside ${DISTRIBUTED_CALLERS.join(", ")}`);
+    }
+  }
   return out;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const root = rootArg();
   const violations = [];
-  for (const path of walk(root)) if (scanned(path)) violations.push(...findings(path, readFileSync(join(root, path), "utf8")));
+  const paths = [...walk(root)].filter(scanned);
+  const texts = new Map(paths.map((p) => [p, readFileSync(join(root, p), "utf8")]));
+  // Files loaded by an out-of-line `#[cfg(test)] mod x;` are test-only.
+  const testOnly = new Set(paths.flatMap((p) => testModules(p, texts.get(p)).files));
+  for (const path of paths) violations.push(...findings(path, texts.get(path), testOnly.has(path)));
   report(violations);
 }

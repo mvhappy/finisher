@@ -16,7 +16,8 @@ use common::pictures::{PictureCase, picture_cases};
 use common::{COLOUR_CASES, Case, cases, write_png};
 use fin_compositor::compare::{diff_image, passes, t1};
 use fin_compositor::stages::testing::{BOXED, IDENTITY, NEAREST, ORIGINAL};
-use fin_compositor::{AdapterChoice, Compositor, Gpu, Stage, reference};
+use fin_compositor::{AdapterChoice, Compositor, Gpu, GpuRequest, Stage, reference};
+use fin_core::events::payloads::AdapterPick;
 
 fn gpu() -> Option<Gpu> {
     let choice = AdapterChoice::from_env().expect("FIN_GPU");
@@ -219,6 +220,72 @@ fn every_blend_mode_builds_on_this_backend() {
             "Blend({m}) in {stages:?}"
         );
     }
+}
+
+/// The adapter is chosen from the enumerated list by a total order, so every open on one
+/// machine lands on the same adapter (spec §5.2), and the report says how it was chosen.
+#[test]
+fn the_adapter_choice_is_stable() {
+    let Some(first) = gpu() else { return };
+    let choice = AdapterChoice::from_env().expect("FIN_GPU");
+    let info = first.info();
+    assert!(info.adapters_seen >= 1, "{info:?}");
+    match choice {
+        AdapterChoice::Software => {
+            assert!(info.software, "{info:?}");
+            assert_eq!(info.pick, AdapterPick::Software);
+        }
+        AdapterChoice::Backend(_) => assert_eq!(info.pick, AdapterPick::Forced),
+        AdapterChoice::Auto if info.adapters_seen == 1 => {
+            assert_eq!(info.pick, AdapterPick::OnlyOne)
+        }
+        AdapterChoice::Auto => {}
+    }
+    for _ in 0..3 {
+        assert_eq!(Gpu::new(choice).expect("opened once").info(), info);
+    }
+}
+
+/// Eight opens at once from parallel threads, as twenty parallel looks open their workers'
+/// devices: every one lands on the same (backend, vendor, device) and enumerated the same
+/// adapters. Trivial on one adapter; on the reported Windows PC (an RX 9070 XT and a Radeon
+/// iGPU) it is the check that no open lost the dGPU, with `FIN_REQUIRE_GPU=1` and
+/// `FIN_GPU_ADAPTER` set or unset (`FIN_GPU_ADAPTER` is honoured as a worker honours it).
+#[test]
+fn parallel_opens_land_on_one_adapter() {
+    let request = match GpuRequest::from_env() {
+        Ok(r) => r,
+        Err(e) => panic!("FIN_GPU / FIN_GPU_ADAPTER: {e}"),
+    };
+    if gpu().is_none() {
+        return;
+    }
+    let opens: Vec<_> = std::thread::scope(|s| {
+        let handles: Vec<_> = (0..8)
+            .map(|_| s.spawn(move || Gpu::open(request, false).map(|g| g.info())))
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().expect("no panic"))
+            .collect()
+    });
+    let infos: Vec<_> = opens
+        .into_iter()
+        .map(|r| r.expect("every parallel open finds its adapter"))
+        .collect();
+    for info in &infos {
+        eprintln!(
+            "open: {} {:x}:{:x} adaptersSeen {} pick {:?} pinned {}",
+            info.backend, info.vendor, info.device, info.adapters_seen, info.pick, info.pinned
+        );
+    }
+    let id = |i: &fin_compositor::AdapterSummary| {
+        (i.backend.clone(), i.vendor, i.device, i.adapters_seen)
+    };
+    for info in &infos[1..] {
+        assert_eq!(id(info), id(&infos[0]), "{infos:#?}");
+    }
+    assert_eq!(infos[0].pinned, request.pin.is_some());
 }
 
 /// `FIN_GPU=auto` on Windows renders on D3D12, not on Vulkan (spec §5.2).
@@ -604,27 +671,32 @@ fn identity_stage_bit_exact_gpu() {
 }
 
 /// The stage inputs on the GPU (6D Task 3): the inputs stage's LUT (an `rgba16float` 3D
-/// texture) and matte (`r8unorm`) at bindings 2 and 3, uploaded once per frame and reused by
-/// the next, within T1 of the reference.
+/// texture) and matte (`r8unorm`) at bindings 2 and 3, within T1 of the reference; each is an
+/// upload from the texture pool (Task 16: the frame cap counts it), once per frame however many
+/// passes read it (the matte: the inputs stage and the mask's alpha pass), and the pool makes
+/// nothing new after the first frame.
 #[test]
 fn stage_inputs_within_t1() {
     let Some(gpu) = gpu() else { return };
     let mut c = Compositor::new(&gpu);
     let (plan, src, out, _) = inputs_case();
     let want = reference::render(&plan, &mut src.clone(), out);
+    let mut created = Vec::new();
     for _ in 0..3 {
         let got = c.render(&gpu, &plan, &mut src.clone(), out).unwrap();
         assert_eq!(got.skipped, want.skipped);
         let m = t1(&want.rgba8, &got.rgba8);
         assert!(passes(&m), "outside T1 on {:?}: {m:?}", gpu.info());
+        created.push(c.pool_stats().created);
     }
+    assert_eq!(created[0], created[2], "nothing new after the first frame");
     assert!(
         c.pipeline_stages()
             .iter()
             .any(|s| matches!(s, Stage::Effect(sh) if sh.entry == "fs_inputs"))
     );
-    // The same LUT and matte across frames: uploaded once, and nothing more is allocated.
-    assert_eq!(c.stage_inputs_uploaded(), 2);
+    // The LUT and the matte, once each a frame.
+    assert_eq!(c.stage_inputs_uploaded(), 6);
 }
 
 /// Passes of other sizes on the GPU (6D Decision 8): a box-down pass, a pass at `Level(1)` and
@@ -716,6 +788,43 @@ fn warm_reaches_every_pipeline() {
     // The shader modes (multiply, overlay, darken, lighten); the fused ones never reach
     // blend.wgsl outside `set_shader_blends`.
     want.extend([1, 3, 5, 6].map(Stage::Blend));
+    // 6D: the RGBA ingest, the adjustment mix and each effect stage's passes (keyed by module
+    // and entry).
+    want.extend([
+        Stage::IngestRgba,
+        Stage::Adjust,
+        Stage::AdjustMasked,
+        Stage::BlendFrames,
+        Stage::MipSingle,
+    ]);
+    let shader = |module, entry| fin_compositor::stages::StageShader {
+        module,
+        source: "",
+        entry,
+    };
+    want.extend(
+        [
+            ("stage colour adjust", "fs_colour_adjust"),
+            ("stage lut", "fs_lut"),
+            ("stage blur", "fs_blur_h"),
+            ("stage blur", "fs_blur_v"),
+            ("stage matte", "fs_matte_apply"),
+        ]
+        .map(|(module, entry)| Stage::Effect(shader(module, entry))),
+    );
+    // A mask's single-value passes (Task 16 review O2): its alpha, choke, feather and an
+    // adjustment layer's weight.
+    want.extend(
+        [
+            ("stage matte", "fs_matte"),
+            ("stage matte", "fs_matte_apply"),
+            ("stage choke", "fs_choke_h"),
+            ("stage choke", "fs_choke_v"),
+            ("stage blur", "fs_blur_h"),
+            ("stage blur", "fs_blur_v"),
+        ]
+        .map(|(module, entry)| Stage::EffectSingle(shader(module, entry))),
+    );
     let stages = c.pipeline_stages();
     for s in &want {
         assert!(stages.contains(s), "{s:?} in {stages:?}");

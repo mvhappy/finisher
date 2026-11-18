@@ -598,3 +598,56 @@ fn mp3_xing_after_several_id3_tags() {
     let e = decode(full[..full.len() - 1].to_vec()).unwrap_err();
     assert_eq!(e.code, "MEDIA_CORRUPT", "{e:?}");
 }
+
+/// 6C Task 17 review: what the reader decodes for MP3s without a stated length, the lengths
+/// `fin-probe`'s `probe_mp3_without_xing_scans` and `probe_mp3_unaccepted_tags_count_frames`
+/// report for the same constructions (the probe must present what decodes).
+#[test]
+fn mp3_lengths_the_probe_reports() {
+    let frames = |file: Vec<u8>| decode(file).unwrap().1.len() as u64 / 2;
+    let n = mp3::FRAME_SAMPLES;
+    // Untagged VBR behind two ID3v2 tags, an ID3v1 tag after.
+    let mut vbr = mp3::id3(100);
+    vbr.extend(mp3::id3(7));
+    vbr.extend(mp3::vbr(2, &[(128, 40), (320, 7), (32, 33)]));
+    vbr.extend(b"TAG");
+    vbr.extend([0u8; 125]);
+    assert_eq!(frames(vbr), 80 * n);
+    // A version 2 VBRI frame is no tag: it decodes as audio.
+    let mut vbri = mp3::frame(2);
+    vbri[36..40].copy_from_slice(b"VBRI");
+    vbri[40..42].copy_from_slice(&[0, 2]);
+    vbri[50..54].copy_from_slice(&1_000u32.to_be_bytes());
+    vbri.extend(mp3::mp3(2, 30, false));
+    assert_eq!(frames(vbri), 31 * n);
+    // A Xing frame without a count is consumed as a tag.
+    let mut xing = mp3::xing(2, 1_000, 0);
+    xing[36 + 7] &= !1;
+    xing.extend(mp3::mp3(2, 30, false));
+    assert_eq!(frames(xing), 30 * n);
+    // A LAME tag without a count: its delay is still trimmed.
+    // Flags: bytes only; the frame-count field is removed, so the bytes field and the LAME
+    // extension follow the flags directly (as symphonia reads them).
+    let mut lame = mp3::xing_lame(2, 1_000, 576, 1000);
+    let frame_len = lame.len();
+    lame[40..44].copy_from_slice(&2u32.to_be_bytes());
+    lame.drain(44..48);
+    lame.resize(frame_len, 0);
+    lame.extend(mp3::mp3(2, 30, false));
+    assert_eq!(frames(lame), 30 * n - 576);
+    // A FLAC whose STREAMINFO states 0 samples decodes its frames (`probe_flac_unknown_length`).
+    let pcm: Vec<f32> = (0..20_000)
+        .map(|i| (0.4 * (i as f64 * 0.01).sin()) as f32)
+        .collect();
+    let mut f = flac::flac(&pcm, 2, 48_000, 16, 4096);
+    f[21] &= 0xF0;
+    f[22..26].fill(0);
+    assert_eq!(frames(f), 10_000);
+    // Junk between frames is skipped; the frames after it decode.
+    for junk in [&[0u8][..], &[0x12, 0x34, 0x56]] {
+        let mut gap = mp3::mp3(2, 10, false);
+        gap.extend_from_slice(junk);
+        gap.extend(mp3::mp3(2, 5, false));
+        assert_eq!(frames(gap), 15 * n, "{junk:?}");
+    }
+}

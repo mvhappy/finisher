@@ -23,11 +23,11 @@ use fin_media::colour::{ChromaSiting, Matrix, Primaries, Range, Transfer};
 use fin_media::jobs::{
     MANIFEST_VERSION, ManifestAsset, ManifestFonts, ManifestProxy, OriginalFile, ProxyCodec,
     ProxyParams, ProxyResult, ProxyTier, RenderManifest, StripIndex, ThumbItem, ThumbsMode,
-    ThumbsParams, ThumbsRun, ToneMapped, proxy_key, thumbs_key,
+    ThumbsParams, ThumbsRun, proxy_key, thumbs_key,
 };
 use fin_media::testing::{Rect, read_id_rgba, read_id_y};
 use fin_media::{ColourTags, Rotation, SampleTable, Size, frame_at};
-use media_support::{gpu_or_skip, read_png, worker_env};
+use media_support::{av1_decoder, gpu_or_skip, hdr_mapping, read_png, worker_env};
 use serde_json::{Value, json};
 use support::{End, Ev, Job, Proc, Run, expect_of, no_calls, spawn_with};
 
@@ -92,6 +92,7 @@ fn job_with(fp: &str, path: Option<&Path>, proxy: Option<&Filed>) -> Job {
             fingerprint: fp.into(),
             original: path.map(original),
             proxies: proxy.map(|f| vec![f.listed.clone()]).unwrap_or_default(),
+            refused: None,
         }],
         fonts: ManifestFonts::default(),
         pcm: Default::default(),
@@ -108,9 +109,9 @@ fn params(fp: &str, mode: ThumbsMode) -> ThumbsParams {
     ThumbsParams {
         fingerprint: fp.into(),
         asset: "a1".into(),
-        key: thumbs_key(fp, &mode, VendorClass::Software).to_string(),
+        key: thumbs_key(fp, &mode, av1_decoder().1).to_string(),
         mode,
-        decoder_class: VendorClass::Software,
+        decoder_class: av1_decoder().1,
         only: None,
         project_id: None,
         branch: None,
@@ -276,7 +277,7 @@ fn thumb_frame_ids_follow_frame_at() {
             .map(|i| format!("t{i}.png"))
             .collect::<Vec<_>>()
     );
-    assert_eq!(m.decoder_class, VendorClass::Software);
+    assert_eq!(m.decoder_class, av1_decoder().1);
 }
 
 #[test]
@@ -461,7 +462,7 @@ fn made_proxy(c: &Clip) -> (Job, String) {
         FP,
         tier,
         ProxyCodec::Av1,
-        VendorClass::Software,
+        av1_decoder().1,
         fin_media::jobs::ProxySourceAudio::None,
     )
     .to_string();
@@ -469,7 +470,7 @@ fn made_proxy(c: &Clip) -> (Job, String) {
         fingerprint: FP.into(),
         tier,
         codec: ProxyCodec::Av1,
-        decoder_class: VendorClass::Software,
+        decoder_class: av1_decoder().1,
         audio: fin_media::jobs::ProxySourceAudio::None,
         key: key.clone(),
         asset: Some("a1".into()),
@@ -578,7 +579,7 @@ fn reads_proxy_when_present() {
     // original would.
     let m = meta(&job, &p.key);
     m.check().unwrap();
-    assert_eq!(m.decoder_class, VendorClass::Software);
+    assert_eq!(m.decoder_class, av1_decoder().1);
 
     // The same request without the proxy needs the original, which is missing.
     let job = job_for(FP, None);
@@ -729,6 +730,25 @@ fn dolby_vision_profile_5_is_codec_unavailable() {
 }
 
 #[test]
+fn the_planned_decoder_class_is_the_one_opened() {
+    // The key was planned for dav1d (`software`: the report's first AV1 decoder once the probe
+    // dropped a platform one, 6B-1 Task 8 review S1): the worker decodes with dav1d for it, not
+    // with the platform decoder it would try first (VideoToolbox on an M3 or later).
+    if !gpu_or_skip("the_planned_decoder_class_is_the_one_opened") {
+        return;
+    }
+    let c = clip(&spec(8, Size::new(320, 180)));
+    let mut p = params(FP, times_mode(vec![r(0, 1)], 256));
+    p.decoder_class = VendorClass::Software;
+    p.key = thumbs_key(FP, &p.mode, VendorClass::Software).to_string();
+    let job = job_for(FP, Some(&c.path));
+    let run = go(&job, &p);
+    assert!(failed(&run).is_empty(), "{:?}", run.events);
+    assert_eq!(items(&run).len(), 1, "{:?}", run.events);
+    assert_eq!(meta(&job, &p.key).decoder_class, VendorClass::Software);
+}
+
+#[test]
 fn typed_refusals() {
     if !gpu_or_skip("typed_refusals") {
         return;
@@ -743,8 +763,9 @@ fn typed_refusals() {
 
     // The key was planned for another decoder class.
     let mut p = params(FP, times_mode(vec![r(0, 1)], 256));
-    p.decoder_class = VendorClass::Os;
-    p.key = thumbs_key(FP, &p.mode, VendorClass::Os).to_string();
+    // A GPU vendor's decoder: none decodes AV1 here (dav1d, or VideoToolbox: `os`).
+    p.decoder_class = VendorClass::Gpu;
+    p.key = thumbs_key(FP, &p.mode, VendorClass::Gpu).to_string();
     let job = job_for(FP, Some(&c.path));
     let run = go(&job, &p);
     assert_eq!(failed(&run)[0].1, "PLAN_MISMATCH", "{:?}", run.events);
@@ -791,5 +812,43 @@ fn hdr_source_is_tone_mapped() {
     let job = job_for(FP, Some(&c.path));
     let run = go(&job, &p);
     assert_eq!(items(&run).len(), 1, "{:?}", run.end);
-    assert_eq!(meta(&job, &p.key).tone_mapped, Some(ToneMapped::Shader));
+    assert_eq!(meta(&job, &p.key).tone_mapped, Some(hdr_mapping()));
+}
+
+#[test]
+fn a_proxy_is_not_decoded_with_an_avoided_decoder() {
+    if !gpu_or_skip("a_proxy_is_not_decoded_with_an_avoided_decoder") {
+        return;
+    }
+    // The proxy (AV1) is made by an ordinary worker; the thumbnails' worker has a
+    // VideoToolbox-named AV1 decoder first that fails every packet (`FIN_TEST_FAKE_DECODER`),
+    // which the report would have dropped (review round 2, 3).
+    let c = clip(&spec(12, Size::new(640, 360)));
+    let (proxy_job, key) = made_proxy(&c);
+    let filed = file_proxy(&proxy_job, &key);
+    let p = params(FP, times_mode(vec![r(0, 1)], 256));
+    let run = |extra: Option<Value>| {
+        let mut env = worker_env();
+        env.push(("FIN_TEST_FAKE_DECODER", "videotoolbox:av1".into()));
+        let mut w: Proc = spawn_with(&["media"], &env);
+        w.hello();
+        // The original is not on this machine: only the proxy can answer.
+        let job = job_with(FP, None, Some(&filed));
+        let mut start = job.start(
+            "media.thumbs",
+            serde_json::to_value(&p).unwrap(),
+            &["in/manifest.json", "out/"],
+        );
+        start.job.extra = extra;
+        w.send(&HostMsg::Start(start));
+        w.drive(no_calls)
+    };
+    // Without the avoid set the fake opens the proxy and the item fails.
+    let plain = run(None);
+    assert!(!failed(&plain).is_empty(), "{:?}", plain.events);
+    let avoid = json!({ "avoid": { "decoders": [{ "backend": "videotoolbox", "codec": "av1" }] } });
+    let told = run(Some(avoid));
+    assert!(failed(&told).is_empty(), "{:?}", told.events);
+    let r = result(&told);
+    assert_eq!((r.source.as_str(), r.made), ("proxy", 1), "{:?}", told.end);
 }

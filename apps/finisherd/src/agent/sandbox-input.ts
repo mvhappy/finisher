@@ -6,7 +6,7 @@ import { realpath } from "node:fs/promises";
 import { isAbsolute, relative, sep } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import type { AgentInput, FinEndpoint } from "@finisher/core-types";
-import { sandboxAgentCheck, type sandboxAgentGrants } from "@finisher/fin-node";
+import { sandboxAgentCheck, type sandboxAgentDenyRead, type sandboxAgentGrants } from "@finisher/fin-node";
 import type { Effect } from "effect";
 import { canonicalEndpoint } from "../auth/crypto.ts";
 import { finError } from "../errors.ts";
@@ -97,6 +97,13 @@ export interface SessionSandboxDeps {
   /** Server data, links resolved. */
   readonly serverData: string;
   readonly projectDirOf: (projectId: string) => string | undefined;
+  /**
+   * Every project folder the server knows (the registry and `app.db`), read afresh at each check:
+   * their workspaces are every session's writable area (review 7D codexo-14, `cli-overlap.ts`).
+   */
+  readonly projectDirs?: () => readonly string[];
+  /** Every session folder an agent can write (each session that has not ended: `<project>/workspace/<id>`), from the server's metadata (review 7D codexo-15 S2). */
+  readonly sessionRoots?: () => readonly string[];
   /** Our own `fin`, readable inside the sandbox. */
   readonly finPath: string;
   /** The local socket (or the pipe on Windows): `FIN_SERVER` where no listener is used. */
@@ -118,6 +125,8 @@ export interface SessionSandboxDeps {
   readonly allowPipe?: (sid: string) => void;
   /** The ACEs a launch needs (default: fin-node's `sandboxAgentGrants`). */
   readonly agentGrants?: typeof sandboxAgentGrants;
+  /** The profile's deny-read list for the unconfined guard (default: fin-node's `sandboxAgentDenyRead`). */
+  readonly agentDenyRead?: typeof sandboxAgentDenyRead;
   /** A container's SID by name (default: fin-node's `sandboxContainerSid`; tests). */
   readonly containerSid?: (name: string) => string | null;
   /** The open scopes per session owner (default: one per broker). */

@@ -95,6 +95,11 @@ pub(super) fn with_detail(mut e: CoreError, key: &str, value: Value) -> CoreErro
 }
 
 impl<'a> Builder<'a> {
+    /// The branch reference the tx is committed to.
+    pub fn branch(&self) -> &str {
+        &self.branch
+    }
+
     pub fn new(backend: &'a dyn Backend, globals: &Globals) -> Result<Builder<'a>, CoreError> {
         let branch = target_branch(backend, globals)?;
         let base = backend.snapshot(&branch)?;
@@ -230,6 +235,20 @@ impl<'a> Builder<'a> {
     }
 
     /// Whether `id` (a commit's branch, always an id) is the branch this plan read.
+    /// The branch this attempt's reference resolves to when that is another branch than `id`
+    /// (the one its key committed to, D3, review of NODE-7): a keyed retry after the default
+    /// branch moved. A reference the listing cannot resolve (renamed or archived since, or no
+    /// listing) leaves the key's own branch standing, as the store does.
+    fn other_branch(&self, id: &str) -> Option<String> {
+        if id == self.branch {
+            return None;
+        }
+        let views = super::branch::list(self.backend, true).ok()?;
+        let view = super::branch::find(&views, &self.branch).ok()?;
+        let mine = view["id"].as_str()?;
+        (mine != id).then(|| mine.to_string())
+    }
+
     fn names_branch(&self, id: &str) -> bool {
         id == self.branch
             || super::branch::list(self.backend, true)
@@ -341,6 +360,12 @@ impl<'a> Builder<'a> {
         };
         if reused {
             return Err(idem_key_reused(&committed));
+        }
+        // A commit found under the key (not the one just sent) is bound to its branch too, as
+        // the store binds it (D3): the default branch is not hashed, so a retry after it moved
+        // hashes the same but is another command.
+        if !fresh && let Some(requested) = self.other_branch(&committed.tx.branch) {
+            return Err(super::idem_key_on_another_branch(&committed, &requested));
         }
         let mut resolved = resolved;
         // A retry answered from the log, a lost answer found again or a rebased commit: the

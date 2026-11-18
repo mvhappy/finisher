@@ -25,7 +25,7 @@ import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 // The fin-node-free modules (review 7D-4: the Windows PC loads this file without fin-node).
 import { resolveCliHome } from "../src/agent/cli-home-core.ts";
-import { cliHomeRule, type CliHomeRule, encodeProjectPath } from "../src/agent/cli-home-rule.ts";
+import { cliHomeRule, type CliHomeRule, encodeProjectPath, ruleFor } from "../src/agent/cli-home-rule.ts";
 import { cliHomeDenied, cliHomeVerdict, homeLike, insideAsOpened } from "../src/agent/cli-paths.ts";
 
 const OS = process.platform;
@@ -71,6 +71,7 @@ beforeAll(async () => {
     join(HOME, ".codex"),
     join(HOME, ".cache", "claude-cli-nodejs"),
     join(HOME, ".local", "state", "claude"),
+    join(HOME, ".config", "anthropic", "credentials"),
     join(HOME, "dotfiles", "skill2"),
     join(ws, "sub", "deep"),
     join(root, "elsewhere"),
@@ -90,6 +91,7 @@ beforeAll(async () => {
     join(HOME, ".codex", "auth.json"),
     join(HOME, ".cache", "claude-cli-nodejs", "log"),
     join(HOME, ".local", "state", "claude", "lock"),
+    join(HOME, ".config", "anthropic", "credentials", "work.json"),
     join(HOME, "dotfiles", "skill2", "SKILL.md"),
     join(HOME, "notes.txt"),
     join(ws, "a.txt"),
@@ -138,10 +140,12 @@ function oracleP(e: string, r: string): string | null {
   return path.isAbsolute(o) ? path.normalize(o) : path.resolve(r, o);
 }
 
-const id = (p: string) => {
-  const s = lstatSync(p);
-  return `${s.dev}:${s.ino}`;
-};
+/**
+ * A file's identity as the oracle keys it: **bigint** device and inode (the Windows PC run at
+ * a5ca841a: NTFS file ids pass 2^53, and 65 of 400 new files collided as Numbers).
+ */
+const idKey = (s: { dev: bigint; ino: bigint }) => `${s.dev}:${s.ino}`;
+const id = (p: string) => idKey(lstatSync(p, { bigint: true }));
 
 /** The inodes under `dirs` (and they), links not followed; and `HOME`'s `.claude.json*` files. */
 function inodes(dirs: readonly string[], prefixFiles = false): Set<string> {
@@ -149,11 +153,11 @@ function inodes(dirs: readonly string[], prefixFiles = false): Set<string> {
   const visit = (p: string) => {
     let st;
     try {
-      st = lstatSync(p);
+      st = lstatSync(p, { bigint: true });
     } catch {
       return;
     }
-    out.add(`${st.dev}:${st.ino}`);
+    out.add(idKey(st));
     if (st.isDirectory()) for (const e of readdirSync(p)) visit(join(p, e));
   };
   dirs.forEach(visit);
@@ -165,7 +169,7 @@ let homeIds: Set<string>;
 let readOkIds: Set<string>;
 let writeOkIds: Set<string>;
 function ids() {
-  homeIds ??= inodes([CLAUDE, join(HOME, ".codex"), join(HOME, ".cache", "claude-cli-nodejs"), join(HOME, ".local", "state", "claude")], true);
+  homeIds ??= inodes([CLAUDE, join(HOME, ".codex"), join(HOME, ".cache", "claude-cli-nodejs"), join(HOME, ".local", "state", "claude"), join(HOME, ".config", "anthropic")], true);
   readOkIds ??= inodes([join(CLAUDE, "skills"), join(CLAUDE, "plugins"), join(CLAUDE, "projects", enc)]);
   writeOkIds ??= inodes([join(CLAUDE, "projects", enc, "memory")]);
 }
@@ -318,9 +322,10 @@ function oracleReaches(tool: string, input: Record<string, unknown>): boolean {
       if (abs === null) return false;
       const segs = abs.split(/[\\/]/);
       const lit = segs.findIndex((s) => /[*?[\]{}]/.test(s));
-      const from = lit < 0 ? abs : segs.slice(0, lit).join("/") || "/";
-      const re = globRe(lit < 0 ? "" : segs.slice(lit).join("/"));
-      if (lit < 0) return reachesTarget(abs, "read");
+      // No wildcard (review 7D opt2 S1): 2.1.321's `xar` searches `dirname(abs)` with the basename
+      // as a slash-free glob matching at any depth, so model it as `dirname` + `**/basename`.
+      const from = lit < 0 ? path.dirname(abs) : segs.slice(0, lit).join("/") || "/";
+      const re = globRe(lit < 0 ? `**/${path.basename(abs)}` : segs.slice(lit).join("/"));
       if (land(from)?.anything === true) return true;
       return visits(from).some((v) => re.test(v.rel) && bad(v));
     }
@@ -351,6 +356,7 @@ const targets = () => [
   join(CLAUDE, "out", "x"),
   join(CLAUDE, "planted"),
   join(HOME, ".codex", "auth.json"),
+  join(HOME, ".config", "anthropic", "credentials", "work.json"),
   join(HOME, ".cache", "claude-cli-nodejs", "log"),
   join(HOME, ".local", "state", "claude", "lock"),
   HOME,
@@ -414,7 +420,7 @@ const pathArb = fc.tuple(fc.nat(), fc.nat(), fc.array(mutation, { maxLength: 3 }
   return m.reduce((s, f) => f(s), forms[a % forms.length]!);
 });
 const text = fc.oneof(fc.string({ maxLength: 12 }), pathArb);
-const TAILS = ["**", "*", ".c*/.cred*", "**/.credentials.json", "{..,x}/**", "*/../..", "*/../../.c*", ".claude/*", "x", ".claude.json*", "**/*.ts", "**/auth.json"];
+const TAILS = ["**", "*", ".c*/.cred*", "**/.credentials.json", "{..,x}/**", "*/../..", "*/../../.c*", ".claude/*", "x", ".claude.json*", "**/*.ts", "**/auth.json", ".credentials.json", "auth.json", "credentials.json"];
 const GREP_GLOBS = ["*.json", ".credentials.json", "**/.credentials.json", ".claude/*", "*", "auth.json"];
 
 type Req = { tool: string; input: Record<string, unknown> };
@@ -571,6 +577,21 @@ describe("the CLI-home guard as a property (spec §7.4)", () => {
     if (made.has("leak")) expect(cliHomeVerdict(rule, ws, "Read", { file_path: join(CLAUDE, "skills", "x", "leak") }, OS)).toBe("linkOut");
   });
 
+  // Seeded from the Windows PC run at a5ca841a (seed 20261115, run 36): a workspace link into
+  // `~/.claude`, then `skills/linked` into the dotfiles. The walk passes through the home's read-only
+  // `skills/`, so a write is refused by the guard itself (not only by Q3a or the OS), in both modes,
+  // and a read leaves an exception (`linkOut`).
+  for (const mode of [false, true]) test(`a write whose walk passes through the CLI home's skills/ is refused (seeded; ${mode ? "unconfined" : "confined"})`, () => {
+    if (!made.has("toClaude") || !made.has("linked")) return;
+    const r = ruleFor(rule, mode);
+    for (const tool of ["Write", "Edit", "MultiEdit"]) for (const file_path of ["toClaude/skills/linked/SKILL.md", "toClaude/skills/linked/new.md", join(ws, "toClaude", "skills", "linked", "SKILL.md")]) {
+      expect(cliHomeVerdict(r, ws, tool, { file_path, content: "x" }, OS), `${tool} ${file_path}`).toBe("home");
+    }
+    expect(cliHomeVerdict(r, ws, "Read", { file_path: "toClaude/skills/linked/SKILL.md" }, OS)).toBe("linkOut");
+    // The way to an exception it lands in stays open: a skill read through the workspace link.
+    expect(cliHomeVerdict(r, ws, "Read", { file_path: "toClaude/skills/x/SKILL.md" }, OS)).toBe(false);
+  });
+
   test("the guard is not deny-all: the workspace and the exceptions stay open", () => {
     for (const [tool, input] of [
       ["Read", { file_path: join(ws, "a.txt") }],
@@ -585,7 +606,8 @@ describe("the CLI-home guard as a property (spec §7.4)", () => {
       ["Glob", { pattern: "**", path: join(CLAUDE, "skills") }],
       ["Read", { file_path: join(CLAUDE, "projects", enc, "t.jsonl") }],
       ["Write", { file_path: join(CLAUDE, "projects", enc, "memory", "M.md") }],
-      ["Read", { file_path: join(root, "elsewhere", "x") }],
+      // (`elsewhere` is the target of `~/.claude/out`, a subfolder no table classifies, so it is walked
+      // whole and its real subtree is the secret's: review 7D codexo-7's fail-closed default.)
       ["Read", { file_path: join(HOME, "notes.txt") }],
       ["WebFetch", { url: "https://example.com/x", prompt: "p" }],
       ["WebSearch", { query: "~/.claude/.credentials.json" }],
@@ -617,4 +639,11 @@ describe("the CLI-home guard as a property (spec §7.4)", () => {
     if (made.has("loop")) expect(insideAsOpened(ws, "loop/x", HOME, true, OS)).toBe(false);
     expect(insideAsOpened(ws, "a".repeat(5000), HOME, false, OS)).toBe(false);
   });
+});
+
+test("the oracle's identities are bigint: file ids past 2^53 do not collide (Windows PC run at a5ca841a)", () => {
+  const a = { dev: 7n, ino: 2n ** 60n }, b = { dev: 7n, ino: 2n ** 60n + 1n };
+  expect(idKey(a)).not.toBe(idKey(b));
+  // As Numbers they would: the failure the PC run found.
+  expect(`${Number(a.dev)}:${Number(a.ino)}`).toBe(`${Number(b.dev)}:${Number(b.ino)}`);
 });

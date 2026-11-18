@@ -38,6 +38,24 @@ export type IdRef = string;
  */
 export type ActorKind = "user" | "agent" | "plugin" | "system" | "unknown";
 /**
+ * How the compositor chose its GPU adapter among those it enumerated (spec §5.2): the choice
+ * is deterministic, so the same machine always draws on the same adapter.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AdapterPick".
+ */
+export type AdapterPick = "onlyOne" | "preferredType" | "tieBreak" | "software" | "forced" | "pinned";
+/**
+ * Where the adapter's identity came from (6D): `none` when the worker chose by [`AdapterPick`]
+ * alone, `env` when `FIN_GPU_ADAPTER` named it (set by `finisherd` from the first capability
+ * answer, or by whoever started it), `probe` when the capability probe chose it as the best
+ * of up to three enumerations (the identity `finisherd` then pins).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AdapterPinSource".
+ */
+export type AdapterPinSource = "none" | "env" | "probe";
+/**
  * A GPU adapter's type (`wgpu::DeviceType`).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -205,6 +223,79 @@ export type StopReason = "endTurn" | "toolUse" | "maxTokens" | "stopSequence" | 
  * via the `definition` "Align".
  */
 export type Align = "left" | "center" | "right";
+/**
+ * An analysis artifact: `ar:<kind>:<hex16>`, the hex being the first 16 lower-case hex digits of BLAKE3 over the recipe's canonical JSON.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ArtifactRef".
+ */
+export type ArtifactRef = string;
+/**
+ * What an artifact is. A closed enum: `transcript` is made in 8C; the others are reserved by
+ * name for 8D–8F (they parse, and the host refuses them `ANALYZER_NOT_FOUND` until their batch).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ArtifactKind".
+ */
+export type ArtifactKind = "transcript" | "scenes" | "loudness" | "audioClasses" | "beats" | "tracks" | "cropPath";
+/**
+ * The runtime's provider class: part of the recipe, since GPU results differ (pl §8.1).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RuntimeProvider".
+ */
+export type RuntimeProvider = "cpu" | "gpu";
+/**
+ * `analysis.get`'s reply: a file in `in/`, or one page.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AnalysisGetReply".
+ */
+export type AnalysisGetReply =
+  | {
+      bytes: number;
+      contentBlake3: string;
+      /**
+       * A plain name in this job's `in/` (`artifact-<n>.json`).
+       */
+      file: string;
+    }
+  | {
+      /**
+       * The whole artifact's size.
+       */
+      bytes: number;
+      contentBlake3: string;
+      /**
+       * Base64 of this page's bytes.
+       */
+      data: string;
+      page: number;
+      pages: number;
+    };
+/**
+ * The media an analyzer applies to.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MediaKind".
+ */
+export type MediaKind = "audio" | "video";
+/**
+ * What an analyzer reads.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AnalyzerInputs".
+ */
+export type AnalyzerInputs =
+  | {
+      channels: number;
+      rate: number;
+      type: "audio";
+    }
+  | {
+      kinds: ArtifactKind[];
+      type: "artifacts";
+    };
 /**
  * The safe-zone edge a caption block is placed against.
  *
@@ -1157,6 +1248,14 @@ export type VendorClass = "os" | "gpu" | "software" | "plugin";
  */
 export type AudioCodec = ("aac" | "opus" | "mp3" | "flac" | "alac" | "pcm" | "ac3" | "eac3") | "vorbis" | "other";
 /**
+ * An audio codec profile a capability row is about, beyond the codec's base one (a row without
+ * one is the codec as a whole: for AAC, AAC-LC).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AudioProfile".
+ */
+export type AudioProfile = "heAac";
+/**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "Direction".
  */
@@ -1210,6 +1309,11 @@ export type PlanValue =
  * via the `definition` "ShapeKind".
  */
 export type ShapeKind = "fadeIn" | "fadeOut" | "crossIn" | "crossOut";
+/**
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "VideoCodec".
+ */
+export type VideoCodec = ("av1" | "h264" | "hevc" | "vp9" | "vp8" | "proRes") | "other";
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "BranchState".
@@ -1287,13 +1391,6 @@ export type Link =
  */
 export type CancelReason = "cancel" | "pause";
 /**
- * How a codec direction is served on this machine (spec §6.2).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "CapSupport".
- */
-export type CapSupport = "hardware" | "software" | "none";
-/**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "UnmeasuredReason".
  */
@@ -1320,11 +1417,6 @@ export type Chroma = "mono" | "yuv420" | "yuv422" | "yuv444";
  */
 export type ChromaSiting = "unknown" | "left" | "center" | "topLeft";
 /**
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "VideoCodec".
- */
-export type VideoCodec = ("av1" | "h264" | "hevc" | "vp9" | "vp8" | "proRes") | "other";
-/**
  * A codec profile a capability row is about (absent: the codec as a whole).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -1343,6 +1435,13 @@ export type Profile =
   | "proRes422"
   | "proRes4444"
   | "other";
+/**
+ * The container family, from `ftyp`'s brands or the EBML `DocType`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ContainerKind".
+ */
+export type ContainerKind = "mp4" | "mov" | "webm" | "matroska";
 /**
  * A project's collection policy (Decision 13): `finisher.project.json` `collect`, read by
  * `fin-store` and fed to the journal. `never` binds every collaborator's server: no entry of
@@ -1386,6 +1485,13 @@ export type CommandOut =
   | {
       kind: "tx";
       ops: Op[];
+      /**
+       * The model schema the ops are written in: the plugin's own fin-core (or core-types),
+       * which the SDKs stamp (audit PLUG-1). The host accepts its own schema and an older
+       * one whose steps up are identities for client ops, as for a client's transaction;
+       * any other is `SCHEMA_VERSION`. Absent: the host's own.
+       */
+      schemaVersion?: number;
     }
   | {
       kind: "data";
@@ -1414,12 +1520,10 @@ export type Switch = "on" | "off";
  */
 export type TrainingState = "on" | "off" | "undecided";
 /**
- * The container family, from `ftyp`'s brands or the EBML `DocType`.
- *
  * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "ContainerKind".
+ * via the `definition` "Container".
  */
-export type ContainerKind = "mp4" | "mov" | "webm" | "matroska";
+export type Container = "mp4";
 /**
  * An event a hook can subscribe to (arch §10 without `PreOp`/`PostOp`, spec §9.1).
  * `PreRender` and `PostRender` are accepted and inert until a render job kind exists.
@@ -1442,7 +1546,18 @@ export type HookEvent =
   | "Approval"
   | "Notification";
 /**
- * Every key of spec §4.2, consumed or not.
+ * What a hook's timeout or other failure answers (Decision 3; `HookSpec.onTimeout` in
+ * `@finisher/contracts` for a command hook, `HookContribution.onTimeout` for a
+ * plugin handler).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "HookOnTimeout".
+ */
+export type HookOnTimeout = "allow" | "block";
+/**
+ * Every key of spec §4.2, consumed or not. The UI kinds sit under `contributes.ui`, one key
+ * per surface (first-class spec §3.13, §5.3), and are named `ui.<surface>`; `fileCommands`
+ * replaced the cut `importers` (§3.11; audit PLUG-6).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ContributionKind".
@@ -1470,10 +1585,19 @@ export type ContributionKind =
   | "qaProfiles"
   | "duckingRules"
   | "editPresets"
-  | "ui"
+  | "ui.surfaces"
+  | "ui.inspectors"
+  | "ui.overlays"
+  | "ui.railItems"
+  | "ui.menus"
+  | "ui.keybindings"
+  | "ui.keymaps"
+  | "ui.themes"
+  | "ui.layouts"
+  | "ui.panels"
   | "agentProviders"
   | "slots"
-  | "importers"
+  | "fileCommands"
   | "embedders";
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -1488,6 +1612,20 @@ export type ProjectId = string;
  * via the `definition` "DefaultValue".
  */
 export type DefaultValue = null | boolean | number | [number, number] | string;
+/**
+ * How `analysis.get` delivers an artifact.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Delivery".
+ */
+export type Delivery = "file" | "inline";
+/**
+ * `EXPORT_DESTINATION`'s reasons other than `space`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "DestinationProblem".
+ */
+export type DestinationProblem = "exists" | "protected" | "notWritable" | "name";
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "DeviceAccess".
@@ -1505,6 +1643,13 @@ export type ProjectPolicy = "default" | "never" | "unknown";
  * via the `definition` "JournalState".
  */
 export type JournalState = "off" | "on" | "suspended";
+/**
+ * Why the probe left a hardware encoder out (plan 6B-1 Decision 19).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ExclusionReason".
+ */
+export type ExclusionReason = "openFailed" | "failed" | "hung";
 /**
  * What an effect kind processes: pictures (on items of video tracks) or sound (on clips of
  * audio tracks).
@@ -1820,7 +1965,7 @@ export type EventPayload =
     }
   | {
       kind: "media.capabilities";
-      kv: 2;
+      kv: 4;
       payload: MediaCapabilitiesEvent;
     }
   | {
@@ -1838,6 +1983,24 @@ export type EventPayload =
       kv: 0;
       payload: RenderSample;
     };
+/**
+ * Where an export may be committed (6E Task 14 review B1): set for an agent's or an MCP
+ * principal's export, whose destination's real folder must lie inside the project's real
+ * folder (no library root, no link out), at preflight and again at the commit; absent: a
+ * person's, anywhere but the protected folders (Decision 17).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ExportConfine".
+ */
+export type ExportConfine = "project";
+/**
+ * Why a render runs (Decision 1): the policy purpose, the default destination
+ * (`workspace/shared/exports/` or `workspace/shared/qa/`) and the journal.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RenderPurpose".
+ */
+export type RenderPurpose = "export" | "qaRender";
 /**
  * A catalog file's state in this server (Decision 34).
  *
@@ -1872,6 +2035,41 @@ export type FileState =
  */
 export type PixelFormat =
   ("rgba8" | "rgba16f") | "nv12" | "p010" | "i420" | "i420p10" | "i422" | "i422p10" | "i444" | "i444p10";
+/**
+ * Rate control: a VBR target (100 kb/s – 400 Mb/s), or one from the output's pixels a second
+ * (`bppMilli / 1000 × width × height × rate`) clamped to `[minBps, maxBps]`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RcRule".
+ */
+export type RcRule =
+  | {
+      vbr: {
+        bps: number;
+      };
+    }
+  | {
+      vbrPerPixel: {
+        bppMilli: number;
+        maxBps: number;
+        minBps: number;
+      };
+    };
+/**
+ * The template frame: a fixed even size (64–8192 each way), or the timeline's resolution
+ * rounded down to even (`export/fit.rs`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SizeRule".
+ */
+export type SizeRule =
+  | "timeline"
+  | {
+      fixed: {
+        height: number;
+        width: number;
+      };
+    };
 /**
  * The item kinds, as they appear in plans.
  *
@@ -1925,6 +2123,22 @@ export type HelloRole = "worker" | "helper";
  */
 export type PlacementOutcome = "clean" | "relocated" | "conflict";
 /**
+ * The session's harness as the hook protocol carries it: one this build knows, or a newer
+ * host's kept as sent (review of audit PLUG-1: a new harness must not fail an older plugin's
+ * decode, which would fail its blocking hooks closed). fin-core's [`Harness`] stays closed.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "HookHarness".
+ */
+export type HookHarness = Harness | string;
+/**
+ * The session's mode as the hook protocol carries it: as [`HookHarness`], for [`AgentMode`].
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "HookMode".
+ */
+export type HookMode = AgentMode | string;
+/**
  * A hook's answer (Decision 2): one JSON object on stdout, or a `plugin.hook` job's result.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -1943,12 +2157,21 @@ export type HookReply =
       text: string;
     };
 /**
- * The host methods of host API 1.1.
+ * The host methods: host API 1.1's and 8C's.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "HostMethod".
  */
-export type HostMethod = "project.snapshot" | "project.view" | "net.fetch" | "net.read" | "log";
+export type HostMethod =
+  | "project.snapshot"
+  | "project.view"
+  | "net.fetch"
+  | "net.read"
+  | "log"
+  | "media.pcm"
+  | "analysis.get"
+  | "analysis.find"
+  | "job.submit";
 /**
  * A message from the host to a worker or a helper.
  *
@@ -2358,6 +2581,11 @@ export type ListenNote =
       effect: string;
       item: string;
       kind: string;
+    }
+  | {
+      asset: string;
+      code: "nonFinite";
+      samples: number;
     };
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -2430,12 +2658,33 @@ export type ProxyCodec = "h264" | "av1";
  */
 export type ProxyTier = "540" | "1080";
 /**
+ * The mark sets of a transcript. 8D reserves [`RESERVED_MARK_SETS`] for its artifacts.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MarkSet".
+ */
+export type MarkSet = "words" | "segments" | "silences" | "fillers";
+/**
  * The OS confinement the worker applied to itself (spec §3.5.1).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "WorkerSandbox".
  */
 export type WorkerSandbox = "none" | "landlock" | "worker";
+/**
+ * The state of an asset's original file, as the worker's opener would find it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "OriginalState".
+ */
+export type OriginalState = "ok" | "missing" | "link" | "cloudOnly" | "escapes" | "changed" | "io";
+/**
+ * An OS a build targets: what a build has code for differs by OS (6E plan Task 3).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Os".
+ */
+export type Os = "linux" | "macos" | "windows";
 /**
  * Where a parameter lives. An effect's paths are `<kind>.<param>`; on an item they are
  * addressed as `effects.<fx>.<param>`.
@@ -2760,6 +3009,13 @@ export type ThumbsMode =
       };
     };
 /**
+ * How a word's times were found.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "WordTiming".
+ */
+export type WordTiming = "aligned" | "interpolated" | "asr";
+/**
  * Where the peaks were made from.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -3078,6 +3334,411 @@ export interface AgentTurn {
   weights: Weights;
 }
 /**
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AnalysisCacheStatus".
+ */
+export interface AnalysisCacheStatus {
+  /**
+   * Entries per kind (kinds with none left out).
+   */
+  byKind: {
+    [k: string]: number;
+  };
+  bytes: number;
+  /**
+   * `analysis.cacheMaxGiB` in bytes (default 2 GiB).
+   */
+  capBytes: number;
+  entries: number;
+  /**
+   * Entries held by at least one pin.
+   */
+  pinned: number;
+}
+/**
+ * A commit's answer: the entry, and whether the ref was cached already (the first commit wins).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AnalysisCommitted".
+ */
+export interface AnalysisCommitted {
+  entry: AnalysisEntry;
+  existed: boolean;
+}
+/**
+ * One artifact in the host's analysis cache (`<server-data>/cache/analysis/`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AnalysisEntry".
+ */
+export interface AnalysisEntry {
+  artifact: ArtifactRef;
+  /**
+   * The artifact file's size.
+   */
+  bytes: number;
+  /**
+   * BLAKE3 of the artifact file (lower-case hex).
+   */
+  contentBlake3: string;
+  /**
+   * Unix ms.
+   */
+  createdAt: number;
+  /**
+   * The input's duration the artifact was validated against.
+   */
+  durationMs: number;
+  /**
+   * The analyzed source's content fingerprint (the recipe's).
+   */
+  fingerprint: string;
+  kind: ArtifactKind;
+  /**
+   * Unix ms: eviction is least recently used first.
+   */
+  lastUseAt: number;
+  recipe: Recipe;
+}
+/**
+ * Everything that can change an artifact's content (pl §8.1).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Recipe".
+ */
+export interface Recipe {
+  input: RecipeInput;
+  runtime: RuntimeClass;
+  spec: RecipeSpec;
+}
+/**
+ * Where the analyzed input came from on this machine.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RecipeInput".
+ */
+export interface RecipeInput {
+  feed: FeedRef;
+  /**
+   * The source's content fingerprint.
+   */
+  fingerprint: string;
+  /**
+   * The stream index within the source.
+   */
+  stream: number;
+}
+/**
+ * The audio (or frame) feed the analyzer read: 6C's `pcm16m` key and stage versions
+ * (media §7.2: stage version `<recipe>.<RENDER_VERSION>.<AUDIO_VERSION>`) and the decoder
+ * class that produced the samples. Shared with `fin-plugin-api`'s host calls.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FeedRef".
+ */
+export interface FeedRef {
+  audioVersion: number;
+  decoderClass: string;
+  recipe: string;
+  recipeVersion: number;
+  renderVersion: number;
+}
+/**
+ * The inference runtime that ran the models.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RuntimeClass".
+ */
+export interface RuntimeClass {
+  /**
+   * The ONNX Runtime version loaded.
+   */
+  ort: string;
+  provider: RuntimeProvider;
+}
+/**
+ * The portable part of a recipe: no fingerprint, no runtime class. fc §3.3's effect ABI 2
+ * `artifact` mode stores it as an item's input; each machine re-derives the full recipe.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RecipeSpec".
+ */
+export interface RecipeSpec {
+  /**
+   * The analyzer contribution's id.
+   */
+  analyzer: string;
+  /**
+   * The manifest's analyzer version (for `@finisher/speech`, `<semver>+s<SPEECH_VERSION>`).
+   */
+  analyzerVersion: string;
+  /**
+   * The models' SHA-256s (64 lower-case hex digits each); a set: the canonical form sorts it.
+   */
+  models: string[];
+  /**
+   * The resolved params, defaults included: an object of integers, strings, booleans,
+   * arrays and objects (no floats).
+   */
+  params: unknown;
+}
+/**
+ * `analysis.find` (reach-checked): the newest artifact of `kind` for the input whose recipe
+ * matches this host's runtime class.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AnalysisFind".
+ */
+export interface AnalysisFind {
+  fingerprint: string;
+  kind: ArtifactKind;
+}
+/**
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AnalysisFindReply".
+ */
+export interface AnalysisFindReply {
+  ref?: ArtifactRef;
+}
+/**
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AnalysisGcResult".
+ */
+export interface AnalysisGcResult {
+  /**
+   * What the cache holds after.
+   */
+  bytes: number;
+  evicted: number;
+  freedBytes: number;
+}
+/**
+ * `analysis.get` (`project:read` or `media:read`, reach-checked). Inline pages are at most
+ * the context's `pageBytes` before base64; page 0's reply carries `contentBlake3`, which every
+ * later request sends as `expect` (a changed artifact is `ARTIFACT_STALE`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AnalysisGet".
+ */
+export interface AnalysisGet {
+  /**
+   * How `analysis.get` delivers an artifact.
+   */
+  delivery?: "file" | "inline";
+  /**
+   * Inline only: page 0's `contentBlake3`, for every later page.
+   */
+  expect?: string;
+  /**
+   * Inline only: the page (0 when absent).
+   */
+  page?: number;
+  ref: ArtifactRef;
+}
+/**
+ * What the analyzer reads: the input and what the host knows of it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AnalyzeInput".
+ */
+export interface AnalyzeInput {
+  /**
+   * The input's duration in milliseconds: every time in the artifact is within it.
+   */
+  durationMs: number;
+  /**
+   * The source's content fingerprint (`media.pcm` takes it).
+   */
+  fingerprint: string;
+  /**
+   * The content language (BCP 47) the request or the project names; absent: detect.
+   */
+  language?: string;
+}
+/**
+ * An `analyze` v1 job's result.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AnalyzeResult".
+ */
+export interface AnalyzeResult {
+  artifacts: ArtifactOut[];
+}
+/**
+ * One artifact the analyzer wrote.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ArtifactOut".
+ */
+export interface ArtifactOut {
+  /**
+   * The file's size, as written through the SDK's declared-size writer.
+   */
+  bytes: number;
+  /**
+   * BLAKE3 of the file's bytes, 64 lower-case hex digits.
+   */
+  contentBlake3: string;
+  /**
+   * A plain name in this job's `out/` ([`output_name_ok`]); the host joins it itself.
+   */
+  file: string;
+  kind: ArtifactKind;
+}
+/**
+ * An `analyze` v1 job's params.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AnalyzeRun".
+ */
+export interface AnalyzeRun {
+  /**
+   * The analyzer contribution's id in the plugin's manifest.
+   */
+  analyzer: string;
+  /**
+   * The artifact this job makes (its recipe's id; the job's dedupe key).
+   */
+  artifact: ArtifactRef;
+  input: AnalyzeInput;
+  models: ModelPath[];
+  /**
+   * The resolved params, defaults included (the recipe's `spec.params`).
+   */
+  params: unknown;
+  recipe: Recipe;
+}
+/**
+ * One model the job may read: one directory per model, the graph and its external data side
+ * by side under their manifest names (Decision 10), granted read-only.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ModelPath".
+ */
+export interface ModelPath {
+  /**
+   * The verified model directory (absolute).
+   */
+  dir: string;
+  /**
+   * The file names in `dir`.
+   */
+  files: string[];
+  /**
+   * The manifest's model id.
+   */
+  id: string;
+  /**
+   * The model's (or file set's) SHA-256.
+   */
+  sha256: string;
+}
+/**
+ * One analyzer.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AnalyzerContribution".
+ */
+export interface AnalyzerContribution {
+  appliesTo: AppliesTo;
+  /**
+   * The kind of artifact it makes (one per job in 8C).
+   */
+  artifact: ArtifactKind;
+  /**
+   * The params' defaults: an object of values of `params` (its `required` aside). The host
+   * merges a request over them (`resolveAnalyzerParams`) and hashes the resolved values.
+   */
+  defaults?: unknown;
+  /**
+   * `[a-z][a-z0-9-]{0,31}`, unique in the plugin.
+   */
+  id: string;
+  inputs: AnalyzerInputs;
+  /**
+   * The version of that kind's format it writes (the transcript is kv 1).
+   */
+  kv: number;
+  /**
+   * Ids of the manifest's `models` this analyzer needs, each once.
+   */
+  models?: string[];
+  params: SchemaSubset;
+  resources: AnalyzerResources;
+  /**
+   * A library stage (`analyze:<plugin>:<analyzer>`), when it runs over library files.
+   */
+  stage?: StageDecl;
+  /**
+   * Semver, build metadata allowed (`@finisher/speech` writes `<semver>+s<SPEECH_VERSION>`);
+   * part of every recipe, so a new version re-keys every artifact.
+   */
+  version: string;
+}
+/**
+ * Which inputs an analyzer covers.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AppliesTo".
+ */
+export interface AppliesTo {
+  /**
+   * Content languages (BCP 47). **Absent: any** language the analyzer reports; **empty:
+   * none** (Decision 24: the bundled speech manifest lists no language until one passes
+   * the gate).
+   */
+  languages?: string[];
+  /**
+   * At least one, each once.
+   */
+  media: MediaKind[];
+}
+/**
+ * A command's argument schema: the JSON Schema subset of 8B Decision 13 (an object schema with `additionalProperties: false` at every object).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SchemaSubset".
+ */
+export interface SchemaSubset {
+  [k: string]: unknown;
+}
+/**
+ * What one job of the analyzer needs.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AnalyzerResources".
+ */
+export interface AnalyzerResources {
+  /**
+   * 1 to 16,384 MiB: the job's memory limit.
+   */
+  memoryMiB: number;
+  /**
+   * 1 to 64: intra-op threads it uses.
+   */
+  threads: number;
+}
+/**
+ * A library stage for the analyzer (5D; Decision 21).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "StageDecl".
+ */
+export interface StageDecl {
+  /**
+   * Whether attached libraries run it unless a person turns it off.
+   */
+  default?: boolean;
+  /**
+   * Stages that must be done for a file first (`pcm16m` for audio).
+   */
+  dependsOn?: string[];
+  /**
+   * Always `true` in 8C (the only stage kind).
+   */
+  library: boolean;
+}
+/**
  * The process run began (the journal opened with a purpose on, or one turned on). Platform
  * facts only (Decision 5): no host, user, IP, serial or hardware model.
  *
@@ -3341,6 +4002,12 @@ export interface DisplaySize {
 }
 /**
  * The transcript artifact a caption came from, and its word range (`[first, end)`).
+ *
+ * `artifact` is a plain `String` (pl §3.9: the serialised model does not change) holding an
+ * [`crate::analysis::ArtifactRef`]'s text, `ar:<kind>:<hex16>` (`ar:transcript:` and 16
+ * lower-case hex digits of the recipe's BLAKE3). It is not parsed on read: values written
+ * before 8C (free strings) load unchanged; code that resolves it parses it with
+ * `ArtifactRef::parse`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "CaptionSource".
@@ -4524,7 +5191,9 @@ export interface JobDone {
  * decoded nothing). Kinds (6B-1 Task 19): `media.look`; `media.proxy` (frames encoded, the
  * proxy's size; its encoder is in `encoder` and in `render.stats`' `encode` rows);
  * `media.thumbs` (thumbnails or sprites made, from the proxy or the original it decoded);
- * `media.probeDeep` (its first frame).
+ * `media.probeDeep` (its first frame); `media.render` (6E Task 16: an export's first source
+ * decoded, its video encoder in `encoder`, the template's frame, `N` frames, and the output's
+ * seconds over the whole job's wall seconds).
  * The audio kinds (6C plan Task 22: `media.pcm`, `media.waveform`, `media.listen`) name the
  * audio codec they decoded, with `hw` false, `resolution` `sd` and `frames` samples ÷ 1,024.
  *
@@ -4541,8 +5210,8 @@ export interface JobMedia {
   copyPath: CopyPath;
   /**
    * The encode that made the job's output (owner answer 6, 2026-11-14; spec 6 §26.7):
-   * `media.proxy`'s video encoder. Absent for the kinds that encode nothing and on entries
-   * written before the field (additive, no `kv` bump).
+   * `media.proxy`'s and `media.render`'s video encoder. Absent for the kinds that encode
+   * nothing and on entries written before the field (additive, no `kv` bump).
    */
   encoder?: JobEncoder;
   /**
@@ -4697,10 +5366,11 @@ export interface ReviewVerdict {
   via?: VerdictVia;
 }
 /**
- * `media.capabilities` (`kv` 2, 6B-1 plan Decision 19): once per server run, what the media
+ * `media.capabilities` (`kv` 4, 6B-1 plan Decision 19; 6D; 6C: audio profile rows): once per server run, what the media
  * worker can decode and encode per codec, profile and bit depth (with the guidance codes of
  * every gap), its audio rows, the encoders that passed their test clip with their session
- * limits and adapters, the GPU it draws on and the sandbox it runs in. `kv` 1 (6A) is gone, as
+ * limits and adapters, the GPU it draws on (with how it was chosen and whether it was pinned)
+ * and the sandbox it runs in. `kv` 1 (6A) and 2 (6B-1, no choice or pin) are gone, as
  * `job.done` 1 went: no upcaster.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -4719,7 +5389,7 @@ export interface MediaCapabilitiesEvent {
   sandbox: Sandbox;
 }
 /**
- * One audio codec on this machine (none before 6C: the rows carry the guidance).
+ * One audio codec (and profile, for HE-AAC) on this machine.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "AudioCodecEntry".
@@ -4730,6 +5400,10 @@ export interface AudioCodecEntry {
   decode: SupportClass;
   encode: SupportClass;
   guidance?: GuidanceEntry[];
+  /**
+   * The profile the row is about (`MEDIA_PROFILES`: `heAac`); absent, the codec as a whole.
+   */
+  profile?: Name;
 }
 /**
  * A backend, who provides it (spec §6.1's vendor class), which way it serves the row and
@@ -4803,6 +5477,11 @@ export interface EncoderEntry {
  */
 export interface GpuEntry {
   adapterType: AdapterType;
+  /**
+   * The adapters the compositor enumerated: the backend sets it read until one had a GPU,
+   * or the pinned adapter's backend at the last attempt.
+   */
+  adaptersSeen: number;
   backend: Name;
   /**
    * The PCI device id.
@@ -4812,6 +5491,15 @@ export interface GpuEntry {
    * The driver's major version, when its version string has one.
    */
   driverMajor?: number;
+  /**
+   * Why this adapter was chosen.
+   */
+  pick: AdapterPick;
+  pinSource: AdapterPinSource;
+  /**
+   * Whether the adapter was opened by its identity (its `pinSource` is not `none`).
+   */
+  pinned: boolean;
   /**
    * A CPU adapter (lavapipe, WARP).
    */
@@ -5138,12 +5826,17 @@ export interface FileGrant {
 export interface AudioBackendEntry {
   class: VendorClass;
   decode: AudioCodec[];
+  /**
+   * The profiles beyond the base one it also decodes (of the codecs in `decode`); every
+   * encoder encodes the base profile only.
+   */
+  decodeProfiles: AudioProfile[];
   encode: AudioCodec[];
   name: string;
 }
 /**
- * One audio codec on this machine (none decode or encode before 6C; the rows carry the
- * guidance, plan 6B-1 Decision 1).
+ * One audio codec (and profile, when the row is about one: HE-AAC) on this machine: the
+ * build's audio backends (6C) that serve it, with guidance for a gap (6C Tasks 15–17).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "AudioCodecCaps".
@@ -5154,6 +5847,10 @@ export interface AudioCodecCaps {
   decode: CapLevel;
   encode: CapLevel;
   guidance?: Guidance[];
+  /**
+   * Absent: the codec as a whole (AAC: AAC-LC).
+   */
+  profile?: AudioProfile;
 }
 /**
  * A backend that serves a codec row, by its `fin_media::backend` name.
@@ -5179,7 +5876,19 @@ export interface CapBackend {
 export interface Guidance {
   batch?: Batch;
   code: GuidanceCode;
+  /**
+   * The direction the gap is about (absent: both), so a refusal of one direction passes on
+   * its own lines only (6E: an export's encode refusal never shows a decode gap).
+   */
+  direction?: Direction;
   fix: string;
+}
+/**
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AudioCodecFact".
+ */
+export interface AudioCodecFact {
+  codec: AudioCodec;
 }
 /**
  * One effect of an audio item: `numbers` cover the item's span `[from, to)` without gaps, in
@@ -5241,6 +5950,12 @@ export interface AudioItem {
   gain: GainSegment[];
   item: string;
   pan: PanSegment[];
+  /**
+   * Where the item really starts, and where the mixer starts its effects and stretch, when
+   * the range clips its start (audit RENDER-3, sub-project 6 spec §8.2); absent otherwise,
+   * so plans of unclipped items hash as before. `effects` then cover `[preRoll.from, to)`.
+   */
+  preRoll?: PreRoll;
   sourceFrom: Rational;
   speed: Rational;
   to: Rational;
@@ -5251,12 +5966,18 @@ export interface AudioItem {
  * Gain over `[from, to)` in dB: `db` are the end values of the keyframe span the segment
  * lies in, `u` the segment's progress range through that span, so the dB at progress `x` of
  * the segment is `lerp(db[0], db[1], ease(lerp(u[0], u[1], x)))` with `ease` from `interp`
- * (`hold`: `db[0]` throughout). The `shapes` multiply the amplitude.
+ * (`hold`: `db[0]` throughout), plus each of the `add` terms at `x`. The `shapes` multiply
+ * the amplitude.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "GainSegment".
  */
 export interface GainSegment {
+  /**
+   * The keyframed gains of the nested items the segment sounds through, innermost first
+   * (audit RENDER-1); absent when none, so other plans hash as before.
+   */
+  add?: CurveTerm[];
   /**
    * @minItems 2
    * @maxItems 2
@@ -5271,6 +5992,28 @@ export interface GainSegment {
    * @maxItems 2
    */
   u: [number, number];
+}
+/**
+ * A curve added to a segment's own value, read like it over the same progress `x`:
+ * `lerp(v[0], v[1], ease(lerp(u[0], u[1], x)))` with `ease` from `interp`. A nested item's
+ * keyframed gain (dB) or pan over its contents: one `interp`/`u` cannot hold two eased curves,
+ * so their sum is kept exact as terms.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CurveTerm".
+ */
+export interface CurveTerm {
+  interp: Interp;
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  u: [number, number];
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  v: [number, number];
 }
 /**
  * A fade or crossfade side over a segment: `p` is its progress at the segment's ends (0 → 1
@@ -5291,12 +6034,17 @@ export interface Shape {
   p: [number, number];
 }
 /**
- * Pan over `[from, to)` (−1 left … 1 right; the mixer clamps), read like [`GainSegment`].
+ * Pan over `[from, to)` (−1 left … 1 right; the mixer clamps the sum with the `add` terms),
+ * read like [`GainSegment`].
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "PanSegment".
  */
 export interface PanSegment {
+  /**
+   * The keyframed pans of the nested items the segment sounds through, innermost first.
+   */
+  add?: CurveTerm[];
   from: Rational;
   interp: Interp;
   /**
@@ -5312,6 +6060,27 @@ export interface PanSegment {
   u: [number, number];
 }
 /**
+ * Where an item the range clips really starts, and where its pre-roll does.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PreRoll".
+ */
+export interface PreRoll {
+  /**
+   * Where the mixer starts the item's effects and stretch: `origin + k × 512/48000` for the
+   * largest `k ≥ 0` that is at least 500 ms before the item's `from`, else `origin`.
+   */
+  from: Rational;
+  /**
+   * The item's first instant in the full evaluation, on this timeline.
+   */
+  origin: Rational;
+  /**
+   * The source time playing at `origin`.
+   */
+  sourceOrigin: Rational;
+}
+/**
  * The items sounding in `[from, to)` of one timeline, in track then time order.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -5322,6 +6091,18 @@ export interface AudioPlan {
   items: AudioItem[];
   timeline: string;
   to: Rational;
+}
+/**
+ * AAC-LC (32–320 kb/s) or Opus (6–510 kb/s), stereo at 48 kHz.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AudioSpec".
+ */
+export interface AudioSpec {
+  bitrate: number;
+  channels: number;
+  codec: AudioCodec;
+  rate: number;
 }
 /**
  * The first audio track.
@@ -5343,6 +6124,37 @@ export interface AudioTrackInfo {
    */
   priming: number;
   sampleRate: number;
+  /**
+   * Samples of silence before the first presented one: an initial empty edit puts the
+   * track's audio this late on the source's timeline (readiness audit MEDIAIO-1). The reader
+   * pads it, so sample 0 of its output is at source time 0. 0 (not serialised) without one.
+   */
+  start?: number;
+}
+/**
+ * The backends a media job must not open (6B-1 Task 8 review round 2): what the capability
+ * report the host planned with left out (its `dropped` decoders and `excluded` encoders). The
+ * kinds' `prepare` hands it to the worker as `start.job.extra.avoid`; the worker opens
+ * decoders and encoders from the rest without probing again (a cold worker's probe costs about
+ * 0.5 s and, under load, could answer otherwise). Absent or empty: the worker's full set (no
+ * report yet).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "BackendAvoid".
+ */
+export interface BackendAvoid {
+  decoders?: BackendRef[];
+  encoders?: BackendRef[];
+}
+/**
+ * A backend, by its `fin_media::backend` name, for one codec.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "BackendRef".
+ */
+export interface BackendRef {
+  backend: string;
+  codec: VideoCodec;
 }
 /**
  * The answer of [`Store::create_branch`](crate::Store::create_branch): the new branch and
@@ -5543,7 +6355,7 @@ export interface CallLimits {
   timeoutS: number;
 }
 /**
- * `media.capabilities` v1 takes no params.
+ * `media.capabilities` takes no params (v1 and v2 alike).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "CapabilitiesParams".
@@ -5890,30 +6702,6 @@ export interface Check {
   ok: boolean;
 }
 /**
- * What this machine can decode and encode: the shape of `fin-codecs`' `Capabilities`.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "CodecCapabilities".
- */
-export interface CodecCapabilities {
-  video: LegacyCodecCaps[];
-}
-/**
- * v1: one codec's support, the shape of `fin-codecs`' `CodecSupport`.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "LegacyCodecCaps".
- */
-export interface LegacyCodecCaps {
-  /**
-   * The backends that would be used, decode first.
-   */
-  backends: string[];
-  codec: VideoCodec;
-  decode: CapSupport;
-  encode: CapSupport;
-}
-/**
  * One codec (and profile and bit depth, when the row is about one) on this machine.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -5930,6 +6718,26 @@ export interface CodecCaps {
   encode: CapLevel;
   guidance?: Guidance[];
   profile?: Profile;
+}
+/**
+ * What an opened media original holds (its shallow probe's `media`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CodecFact".
+ */
+export interface CodecFact {
+  asset: string;
+  audio?: AudioCodecFact;
+  container: ContainerKind;
+  video?: VideoCodecFact;
+}
+/**
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "VideoCodecFact".
+ */
+export interface VideoCodecFact {
+  codec: VideoCodec;
+  profile?: number;
 }
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -5967,15 +6775,6 @@ export interface CommandContribution {
    * Whether the command returns a transaction (`project.write` for the invoker).
    */
   writes?: boolean;
-}
-/**
- * A command's argument schema: the JSON Schema subset of 8B Decision 13 (an object schema with `additionalProperties: false` at every object).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "SchemaSubset".
- */
-export interface SchemaSubset {
-  [k: string]: unknown;
 }
 /**
  * A command run: the host has checked `args` against the command's schema and pinned `rev`
@@ -6139,9 +6938,14 @@ export interface ContentLight {
  * via the `definition` "Contributes".
  */
 export interface Contributes {
+  analyzers?: AnalyzerContribution[];
   captionStyles?: CaptionStyleContribution[];
   commands?: CommandContribution[];
   fontCatalogs?: FontCatalogContribution[];
+  /**
+   * Format template files (package paths), from host API 1.3.
+   */
+  formatTemplates?: string[];
   hooks?: HookContribution[];
 }
 /**
@@ -6156,7 +6960,7 @@ export interface FontCatalogContribution {
 }
 /**
  * A hook handler (agent §9; 7F Decision 20), run through a `plugin.hook` v1 job in the
- * hook engine's `plugin` layer. Consumed from host API 1.2.
+ * hook engine's `plugin` layer. Consumed from host API 1.2; `onTimeout` needs host API 1.3.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "HookContribution".
@@ -6172,8 +6976,13 @@ export interface HookContribution {
    */
   handler: string;
   /**
-   * Seconds, 1 to 60; 10 when absent. A failure or timeout follows the event's default
-   * `onTimeout` (a plugin cannot loosen `PreMerge`).
+   * What a timeout or other failure of the handler answers. Absent: `block` on every
+   * blocking-before event (owner, 2026-11-15: an agent must not get a call through by
+   * crashing a plugin's guard), else `allow`; `allow` marks an advisory handler.
+   */
+  onTimeout?: HookOnTimeout;
+  /**
+   * Seconds, 1 to 60; 10 when absent.
    */
   timeoutS?: number;
 }
@@ -6202,6 +7011,46 @@ export interface Ctx {
   branch?: BranchId;
   project?: ProjectId;
   txId?: IdRef;
+}
+/**
+ * Where the export would be written and the room there (Decision 17; `finisherd` checks the
+ * rules and measures the volumes).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "DestinationFact".
+ */
+export interface DestinationFact {
+  file: ExportFile;
+  /**
+   * Free bytes on the destination's volume.
+   */
+  freeBytes: number;
+  /**
+   * What is wrong with the destination itself, when anything is.
+   */
+  problem?: DestinationProblem;
+  /**
+   * Free bytes on the server-data volume (the job's `out/`).
+   */
+  serverDataFreeBytes: number;
+}
+/**
+ * Where the export was written (Decision 17): inside the project by its project-relative
+ * path, outside it by the file name only (never a path).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ExportFile".
+ */
+export interface ExportFile {
+  external: boolean;
+  /**
+   * The file name, when `external`.
+   */
+  name?: string;
+  /**
+   * The project-relative path, when not `external`.
+   */
+  path?: string;
 }
 /**
  * A device node a profile may open (spec §8.10 GPU rows).
@@ -6369,6 +7218,23 @@ export interface DropReq {
   into: string;
   txId: string;
   undrops?: string[];
+}
+/**
+ * A platform decoder the probe dropped from every row of a codec: its one-frame fixture did
+ * not decode (`failed`: it did not open, erred or gave no frame) or passed the decode deadline
+ * (`hung`). Names only (owner decision 7).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "DroppedDecoder".
+ */
+export interface DroppedDecoder {
+  backend: string;
+  class: VendorClass;
+  codec: VideoCodec;
+  /**
+   * `failed` or `hung` (a decoder that did not open is `failed`).
+   */
+  reason: ExclusionReason;
 }
 /**
  * One enabled effect with its parameters resolved at the plan's time. `params` holds the
@@ -6792,6 +7658,24 @@ export interface ExcludeSpec {
   include?: string[];
 }
 /**
+ * A hardware encoder the probe found but left out: it failed its test clip, so neither the
+ * proxy codec choice nor `hwenc` counts it. Names and the error's code only (owner decision
+ * 7: no OS string).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ExcludedEncoder".
+ */
+export interface ExcludedEncoder {
+  backend: string;
+  class: VendorClass;
+  /**
+   * The error's code (`ENCODE_FAILED`, `ENCODER_HUNG`, `CODEC_UNAVAILABLE`, …).
+   */
+  code: string;
+  codec: VideoCodec;
+  reason: ExclusionReason;
+}
+/**
  * What an open must find (Decision 19 step 3): the catalogued size, mtime and, when the
  * catalog has one, file id. TS `ExpectWire`.
  *
@@ -6822,6 +7706,274 @@ export interface ExportPage {
   lines: Envelope[];
   next?: string;
   redacted?: boolean;
+}
+/**
+ * The export report (spec §9.3, Decision 20): the job's result, printed by `fin render`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ExportReport".
+ */
+export interface ExportReport {
+  audio: ReportAudio;
+  audioVersion: number;
+  /**
+   * `|sample_at(from) − from × 48000|`, at most 0.5.
+   */
+  avOffsetSamples: number;
+  /**
+   * BLAKE3 of the file, lowercase hex (the commit's idempotence check, Decision 16).
+   */
+  blake3: string;
+  branch: string;
+  bytes: number;
+  digests: ReportDigests;
+  /**
+   * The video's duration, `frames / rate`.
+   */
+  duration: Rational;
+  fellBack: FellBack[];
+  file: ExportFile;
+  frames: number;
+  planSamples: PlanSample[];
+  purpose: RenderPurpose;
+  range: ReportRange;
+  rate: Rational;
+  renderVersion: number;
+  rev: number;
+  /**
+   * The encoded frame.
+   */
+  size: Size;
+  template: TemplateRef;
+  /**
+   * The text measurer's fingerprint, when captions were measured.
+   */
+  textEngine?: string;
+  verify: ReportVerify;
+  video: ReportVideo;
+  /**
+   * `EXPORT_ASPECT_FIT`, `LOUDNESS_TARGET_UNREACHABLE`, `EXPORT_QUALITY_LOW`,
+   * `SOURCE_OUT_OF_RANGE`, …
+   */
+  warnings: CoreError[];
+}
+/**
+ * The audio track and the encoder that made it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ReportAudio".
+ */
+export interface ReportAudio {
+  bitrate: number;
+  channels: number;
+  codec: AudioCodec;
+  encoder: string;
+  loudness: ReportLoudness;
+  /**
+   * The encoder's priming samples, cut by the edit list.
+   */
+  priming: number;
+  rate: number;
+}
+/**
+ * The two-pass loudness of Decision 12: pass 1's measurement, the gain and limiter decided,
+ * and pass 2's measurement after them.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ReportLoudness".
+ */
+export interface ReportLoudness {
+  after: LoudnessMeasured;
+  before: LoudnessMeasured;
+  /**
+   * The ceiling the limiter holds, in dBTP: the template's `truePeak`, or 0 dBTP for a
+   * target without one (a gain never clips); absent for `loudness: null` (no limiter).
+   */
+  ceiling?: number;
+  gainDb: number;
+  /**
+   * The true-peak limiter ran.
+   */
+  limited: boolean;
+  /**
+   * The template's target; absent for `loudness: null` (measured and reported only).
+   */
+  target?: LoudnessTarget;
+}
+/**
+ * A loudness measurement (`fin_audio::loudness::Measured`); levels that are minus infinity
+ * (silence) are absent, never NaN.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "LoudnessMeasured".
+ */
+export interface LoudnessMeasured {
+  /**
+   * Integrated loudness, LUFS.
+   */
+  integrated?: number;
+  /**
+   * Loudness range, LU.
+   */
+  range: number;
+  /**
+   * dBFS.
+   */
+  samplePeak?: number;
+  /**
+   * dBTP.
+   */
+  truePeak?: number;
+}
+/**
+ * The integrated loudness target (−40…0 LUFS) and the true-peak ceiling (−9…0 dBTP); at least
+ * one is given. Only a ceiling (the masters): no gain, the limiter runs only above it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "LoudnessTarget".
+ */
+export interface LoudnessTarget {
+  integrated?: number;
+  truePeak?: number;
+}
+/**
+ * The three digests of Decision 14, BLAKE3 lowercase hex.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ReportDigests".
+ */
+export interface ReportDigests {
+  /**
+   * Over the post-limiter `f32` samples handed to the audio encoder.
+   */
+  mix: string;
+  /**
+   * Over the plan samples.
+   */
+  plan: string;
+  /**
+   * Over the NV12 planes handed to the encoder, in frame order.
+   */
+  render: string;
+}
+/**
+ * One `ENCODER_HUNG` fallback (Decision 5): the render restarted from frame 0 on `to`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FellBack".
+ */
+export interface FellBack {
+  code: string;
+  from: string;
+  to: string;
+}
+/**
+ * The BLAKE3 of a frame plan at one time (plan 6A Decision 4): lowercase hex of the plan's
+ * compact JSON, as `fin-core`'s eval corpus hashes it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PlanSample".
+ */
+export interface PlanSample {
+  at: Rational;
+  blake3: string;
+}
+/**
+ * The range rendered, `[from, to)`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ReportRange".
+ */
+export interface ReportRange {
+  from: Rational;
+  to: Rational;
+}
+/**
+ * The template a render used, as the report names it: a first-party name bare, a pack's
+ * `@<pub>/<pack>:<name>` with the pack beside it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TemplateRef".
+ */
+export interface TemplateRef {
+  name: string;
+  pack?: TemplatePack;
+  version: number;
+}
+/**
+ * The content pack a template came from (Decision 2 as amended 2026-11-15).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TemplatePack".
+ */
+export interface TemplatePack {
+  /**
+   * `@<pub>/<pack>`.
+   */
+  id: string;
+  /**
+   * The installed pack's version.
+   */
+  version: string;
+}
+/**
+ * The worker's verification of the file it wrote (Decision 15).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ReportVerify".
+ */
+export interface ReportVerify {
+  first: FrameQuality;
+  /**
+   * Video frames in the file (`N`).
+   */
+  frames: number;
+  last: FrameQuality;
+  /**
+   * The decoded audio's integrated loudness minus pass 2's, LU; absent for silence.
+   */
+  loudnessLu?: number;
+  /**
+   * Audio samples the edit list presents.
+   */
+  samples: number;
+}
+/**
+ * A decoded frame against the one sent to the encoder.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FrameQuality".
+ */
+export interface FrameQuality {
+  /**
+   * dB; absent when infinite (the frames are identical).
+   */
+  psnr?: number;
+  ssim: number;
+}
+/**
+ * The video track and the encoder that made it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ReportVideo".
+ */
+export interface ReportVideo {
+  /**
+   * The target bitrate, bit/s.
+   */
+  bitrate: number;
+  class: VendorClass;
+  codec: VideoCodec;
+  /**
+   * The `fin_media::backend` name of the encoder that wrote the file.
+   */
+  encoder: string;
+  hw: boolean;
+  /**
+   * H.264 only: `level_idc` (10 × the level: 42 is 4.2).
+   */
+  level?: number;
+  profile: Profile;
 }
 /**
  * Which entries to read. Empty fields match everything.
@@ -6967,6 +8119,68 @@ export interface FontsStatus {
   files: FontFileStatus[];
 }
 /**
+ * A format template (spec §9.2).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FormatTemplate".
+ */
+export interface FormatTemplate {
+  audio: AudioSpec;
+  container: Container;
+  /**
+   * `null`: no gain, no limiter; the loudness is measured and reported. The key must be
+   * present ([`parse`] refuses a template without it), so a pack author cannot drop the
+   * loudness contract by omission.
+   */
+  loudness?: LoudnessTarget | null;
+  /**
+   * `[a-z0-9][a-z0-9-]{0,63}`; a first-party name is bare, a pack's is addressed
+   * `@<pub>/<pack>:<name>` (Task 2b).
+   */
+  name: string;
+  /**
+   * A caption safe-zone preset (`fin_core::captions::safe_zones`).
+   */
+  safeZone?: string;
+  /**
+   * 1–120 characters, no control characters.
+   */
+  title: string;
+  /**
+   * ≥ 1.
+   */
+  version: number;
+  video: VideoSpec;
+}
+/**
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "VideoSpec".
+ */
+export interface VideoSpec {
+  /**
+   * Parsed: H.264, AV1, HEVC; produced: H.264 and AV1 (HEVC only with the codec plugin).
+   */
+  codec: VideoCodec;
+  gop: GopRule;
+  /**
+   * The encoder's speed preset where it has one (SVT-AV1: 0–13; `av1-web` runs at 8).
+   */
+  preset?: number;
+  profile: Profile;
+  rc: RcRule;
+  size: SizeRule;
+}
+/**
+ * A keyframe every `secondsMilli / 1000` s (0.1–10 s); GOPs are always closed.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "GopRule".
+ */
+export interface GopRule {
+  closed: boolean;
+  secondsMilli: number;
+}
+/**
  * The layers of one timeline at `t`, bottom first.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -7066,16 +8280,39 @@ export interface GraphicPlan {
   time: Rational;
 }
 /**
- * The mask with its values resolved (`feather` and `choke` at least 0).
+ * The mask with its values resolved and the time its matte is read at.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "MaskPlan".
  */
 export interface MaskPlan {
+  /**
+   * The choke in timeline px, −1000…1000: a **positive** choke shrinks (erodes) the mask's
+   * edge by that much, a **negative** one grows (dilates) it by `|choke|` (owner,
+   * 2026-11-15, as After Effects' Mask Expansion and Resolve's Shrink/Grow). The edge is
+   * moved first, then feathered, then inverted.
+   */
   choke: number;
+  /**
+   * The feather in timeline px, at least 0: a Gaussian of `σ = feather / 3` centred on the
+   * (choked) edge.
+   */
   feather: number;
   invert: boolean;
+  /**
+   * The `matte` asset whose luma is the mask's alpha (sub-project 6 spec §11.3).
+   */
   matte: string;
+  /**
+   * **The matte time** (plan 6D Decision 9): the time on the matte's own sample table its
+   * frame is read at, by the nearest-frame rule (`frame_at`). Per layer kind: a **`clip`**
+   * reads it at its source time (`source.time`: a producer writes one matte frame per
+   * source frame, so a speed change or a slip follows the source); **every other kind**
+   * (`image`, `caption`, `graphic`, `nested`, `adjustment`) at its `local` time (an image's
+   * source time is always 0 and a graphic's is its template time, neither of which a
+   * producer's frames follow). The engine reads it from the plan, never choosing itself.
+   */
+  time: Rational;
 }
 /**
  * The nested timeline of a group layer, the time evaluated on it (`sourceIn + local`) and
@@ -7097,6 +8334,19 @@ export interface NestedPlan {
  */
 export interface SourceRef {
   asset: string;
+  /**
+   * A blended clip's source in-point, its `sourceIn` (plan 6D Decision 26, Owner question
+   * 14): with `out`, the source range `[in, out)` its pair of frames stays inside while
+   * `time` is in it. Written only when the layer's `frameBlend` is `blend`, so other plans
+   * keep their bytes.
+   */
+  in?: Rational;
+  /**
+   * A blended clip's source out-point, `sourceIn + duration × speed` (plan 6D Decision 26,
+   * owner amendment 2026-11-15): the end of the source range `in` starts. Written only
+   * when the layer's `frameBlend` is `blend`, so other plans keep their bytes.
+   */
+  out?: Rational;
   time: Rational;
 }
 /**
@@ -7178,6 +8428,11 @@ export interface Generation {
  * via the `definition` "GpuAdapter".
  */
 export interface GpuAdapter {
+  /**
+   * The adapters the compositor enumerated (the backend sets read until one had a GPU, or
+   * the pinned backend's).
+   */
+  adaptersSeen: number;
   backend: string;
   device: number;
   deviceType: string;
@@ -7193,6 +8448,13 @@ export interface GpuAdapter {
    */
   driverMajor?: number;
   name: string;
+  pick: AdapterPick;
+  pinSource: AdapterPinSource;
+  /**
+   * Opened by identity: `FIN_GPU_ADAPTER` (`pinSource: env`) or the capability probe
+   * (`probe`).
+   */
+  pinned: boolean;
   /**
    * A CPU adapter (lavapipe, WARP).
    */
@@ -7434,9 +8696,9 @@ export interface HookRequest {
  * via the `definition` "HookSession".
  */
 export interface HookSession {
-  harness: Harness;
+  harness: HookHarness;
   id: string;
-  mode: AgentMode;
+  mode: HookMode;
   /**
    * The session's role name.
    */
@@ -7695,6 +8957,7 @@ export interface PlanSource {
 /**
  * A warning shown with the plan: `thirdPartyCode {confined}`, `yanked`, `advisory` (from the
  * registry), `lookalikeId {similar}`, `copyleft {spdx}`, `licenceUnknown {spdx}`,
+ * `modelLicence {model, license}` (a model off pl §18.2's list),
  * `registryStale {days}`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -8017,6 +9280,28 @@ export interface JobSpawnRequest {
   role: JobSpawnRole;
 }
 /**
+ * `job.submit` (`jobs:submit`): one of the calling plugin's own kinds (in 8C, `analyze`
+ * naming one of its own analyzers), owned by the invoker with invoker ∩ grants; at most
+ * [`MAX_JOB_SUBMITS`] per job.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "JobSubmit".
+ */
+export interface JobSubmit {
+  kind: string;
+  params: unknown;
+}
+/**
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "JobSubmitReply".
+ */
+export interface JobSubmitReply {
+  /**
+   * The new job's id.
+   */
+  job: string;
+}
+/**
  * `watch`'s argument: `stallMs` without `begin`, `item` or `progress`; `timeoutMs` from now.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -8115,43 +9400,21 @@ export interface KnownDir {
   volume?: VolumeIdentity;
 }
 /**
- * What `media.capabilities` v1 answers (plan 6A Task 13): codecs, the GPU a render would use
- * (`null` when no adapter, not even a software one, can be opened) and the worker's versions.
+ * One layer verdict: a skip code an export would meet, for an item or an asset.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "LegacyMediaCapabilities".
+ * via the `definition` "LayerFact".
  */
-export interface LegacyMediaCapabilities {
-  codecs: CodecCapabilities;
-  gpu?: GpuAdapter | null;
-  worker: LegacyWorkerInfo;
-}
-/**
- * v1: the worker binary's versions.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "LegacyWorkerInfo".
- */
-export interface LegacyWorkerInfo {
+export interface LayerFact {
+  asset?: string;
+  code: string;
   /**
-   * [`RENDER_VERSION`](crate::RENDER_VERSION): part of every cache key (spec §2.5).
+   * The code's own details (`reason`, `matte`, `line`, …).
    */
-  renderVersion: number;
-  /**
-   * The OS confinement the worker applied to itself (spec §3.5.1, plan 6B-1 Task 18); an
-   * answer from before it has none: `none`.
-   */
-  sandbox?: "none" | "landlock" | "worker";
-  /**
-   * The compositor's pipeline set (`fin_compositor::shader_digest`: its WGSL and pipeline
-   * code, 16 hex digits): part of the GPU shader cache's key (sp6 §26.7 answer 8). An answer
-   * from before it has none.
-   */
-  shaderDigest?: string;
-  /**
-   * The `fin-workers` crate's version.
-   */
-  version: string;
+  details?: {
+    [k: string]: unknown;
+  };
+  item?: string;
 }
 /**
  * The `library.batch` call's params.
@@ -8320,6 +9583,14 @@ export interface Probe {
    */
   media?: MediaInfo;
   size: number;
+  /**
+   * `svg`: the font families its text uses, as usvg resolves them. Never filled here: the
+   * probe only runs the sanitiser's pre-pass, and `finisherd` fills it from `media.svgCheck`'s
+   * answer (the conversion runs only in that throwaway worker, 6D Decision 13). In the
+   * `asset.probe` answer only, never stored: `asset.probe` with a project refuses an SVG
+   * whose families the project does not all pin (`FONT_UNPINNED`).
+   */
+  svgFonts?: string[];
   video?: VideoInfo;
 }
 /**
@@ -8482,17 +9753,6 @@ export interface ListenParams {
   rev?: number;
   timeline: string;
   to: Rational;
-}
-/**
- * The BLAKE3 of a frame plan at one time (plan 6A Decision 4): lowercase hex of the plan's
- * compact JSON, as `fin-core`'s eval corpus hashes it.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "PlanSample".
- */
-export interface PlanSample {
-  at: Rational;
-  blake3: string;
 }
 /**
  * What `media.listen` v1 answers.
@@ -8831,7 +10091,10 @@ export interface Manifest {
   version: string;
 }
 /**
- * A model a code plugin needs (spec §8.2); never inside the package.
+ * A model a code plugin needs (spec §8.2); never inside the package. One file (`url`) or a
+ * file set (`files`), exactly one of them (plan 8C Decision 10): for a set, `sha256` is
+ * `validate::models::set_digest` of its files and `bytes` their total, so a recipe's model
+ * hashes cover every file.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ModelRef".
@@ -8839,6 +10102,10 @@ export interface Manifest {
 export interface ModelRef {
   attribution?: string;
   bytes: number;
+  /**
+   * A file set: an ONNX graph beside its external data, vocabularies.
+   */
+  files?: ModelFile[];
   id: string;
   license: string;
   provenance?: string;
@@ -8846,6 +10113,25 @@ export interface ModelRef {
    * A message key in the `en` catalogue.
    */
   purpose: string;
+  sha256: string;
+  /**
+   * One file's HTTPS URL.
+   */
+  url?: string;
+}
+/**
+ * One file of a model's file set, stored at `name` in the model's directory.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ModelFile".
+ */
+export interface ModelFile {
+  bytes: number;
+  /**
+   * A plain name, `[A-Za-z0-9][A-Za-z0-9._-]{0,127}`, unique in the set: the name the
+   * graph references.
+   */
+  name: string;
   sha256: string;
   url: string;
 }
@@ -8869,7 +10155,7 @@ export interface ManifestAsset {
   kind: AssetKind;
   /**
    * The file on this machine (plan 6A Decision 5: the model's stored path), `null` when it
-   * is missing.
+   * is missing or may not be granted.
    */
   original?: OriginalFile | null;
   /**
@@ -8879,6 +10165,12 @@ export interface ManifestAsset {
    * does not ask for originals; [`ManifestAsset::proxy_for`]).
    */
   proxies?: ManifestProxy[];
+  /**
+   * Why `original` is `null` when the host refused it rather than found nothing there: 6A's
+   * reason (`escapes`: a stored relative path that leaves the project folder, never granted
+   * to a worker). The worker's `ORIGINALS_MISSING {reason}` says it; absent, `missing`.
+   */
+  refused?: string;
 }
 /**
  * One proxy entry of the media cache (`cache/media/<key[0..2]>/<key>/`): `proxy.mp4`,
@@ -8932,9 +10224,90 @@ export interface ManifestPcm {
   key: string;
 }
 /**
+ * One mark: the index of its word, segment or silence in the transcript, its span, and for
+ * words and fillers the word's display text.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Mark".
+ */
+export interface Mark {
+  endMs: number;
+  index: number;
+  startMs: number;
+  text?: string;
+}
+/**
+ * The marks of one set in `[fromMs, toMs)`: `total` marks are in the window; every `step`-th
+ * is kept (with the first and the last), at most the caller's `max`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Marks".
+ */
+export interface Marks {
+  fromMs: number;
+  marks: Mark[];
+  set: MarkSet;
+  /**
+   * `k = ⌈total / max⌉` (1 when nothing is dropped, 0 when `max` is 0).
+   */
+  step: number;
+  toMs: number;
+  total: number;
+}
+/**
+ * `media.matteEncode` v1: encode the chunks in `in/` against `in/table.bin`. `source` is the
+ * asset whose frames the alpha follows; the host's fields (`branch`, `txId`, `producer`, `author`) say
+ * where the result is committed and whose chunks `prepare` copies; the worker reads only
+ * `frames`, `width` and `height`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MatteEncodeParams".
+ */
+export interface MatteEncodeParams {
+  /**
+   * The author of the commit (the caller's, as a `tx.commit`'s).
+   */
+  author?: string;
+  branch?: string;
+  frames: number;
+  height: number;
+  /**
+   * The finished producer job whose chunks the host staged (`prepare` copies them into `in/`).
+   */
+  producer?: string;
+  projectId: string;
+  /**
+   * The source asset (kind `media`, with video).
+   */
+  source: string;
+  /**
+   * The transaction the host commits the matte's `asset.add` under.
+   */
+  txId?: string;
+  width: number;
+}
+/**
+ * What a `media.matteEncode` answers.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MatteEncodeResult".
+ */
+export interface MatteEncodeResult {
+  /**
+   * The encoder that made it (`svt-av1`).
+   */
+  backend: string;
+  codec: VideoCodec;
+  frames: number;
+  height: number;
+  width: number;
+}
+/**
  * What `media.capabilities` v2 answers: per codec, profile and bit depth what this machine
  * decodes and encodes and through which backend (with guidance for every gap), the audio
- * codecs, the encoders that passed their test clip, the GPU a render would use and the worker.
+ * codecs, the encoders that passed their test clip (and those left out), the decoders the
+ * probe dropped, whether a timeout made the answer provisional, the GPU a render would use and
+ * the worker.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "MediaCapabilities".
@@ -8942,8 +10315,22 @@ export interface ManifestPcm {
 export interface MediaCapabilities {
   audio: AudioCodecCaps[];
   codecs: CodecCaps[];
+  /**
+   * Platform decoders whose fixture failed or timed out (absent when none did).
+   */
+  dropped?: DroppedDecoder[];
   encoders: EncoderCaps[];
+  /**
+   * Hardware encoders that failed their test clip (absent when none did).
+   */
+  excluded?: ExcludedEncoder[];
   gpu?: GpuAdapter | null;
+  /**
+   * A timeout left something out (an encoder's clip or intra-only clip hung, a decoder's
+   * fixture passed its deadline): perhaps the machine's load, so `finisherd` asks again
+   * later. Absent when the answer is final.
+   */
+  provisional?: boolean;
   worker: WorkerInfo;
 }
 /**
@@ -8968,6 +10355,54 @@ export interface WorkerInfo {
    * The `fin-workers` crate's version.
    */
   version: string;
+}
+/**
+ * `media.pcm` (`media:read`): copies a range of the input's decoded audio (`f32`
+ * little-endian) into this job's `in/` as one file. Exactly one of `fingerprint` and `asset`;
+ * the whole input when `range` is absent (within [`MAX_PCM_RANGE_MS`]). Only the rate and
+ * layout of an existing feed recipe are served (16 kHz mono in 8C).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MediaPcm".
+ */
+export interface MediaPcm {
+  asset?: string;
+  channels: number;
+  fingerprint?: string;
+  range?: MsRange;
+  rate: number;
+}
+/**
+ * A range of source time, `fromMs < toMs`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MsRange".
+ */
+export interface MsRange {
+  fromMs: number;
+  toMs: number;
+}
+/**
+ * `media.pcm`'s reply: the file's name in `in/` and the samples it holds.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MediaPcmReply".
+ */
+export interface MediaPcmReply {
+  channels: number;
+  /**
+   * A plain name in this job's `in/` (`pcm-<n>.f32`).
+   */
+  file: string;
+  /**
+   * Sample frames in the file.
+   */
+  frames: number;
+  rate: number;
+  /**
+   * The first frame's index in the whole input.
+   */
+  startSample: number;
 }
 /**
  * The answer of [`Store::merge`](crate::Store::merge): merge group `merge_id`'s records on
@@ -9002,6 +10437,16 @@ export interface MergeReport {
   placements?: Placement[];
   skipped: Conflict[];
   sourceState: BranchState;
+}
+/**
+ * A span of source time, `[startMs, endMs]`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MsSpan".
+ */
+export interface MsSpan {
+  endMs: number;
+  startMs: number;
 }
 /**
  * `net.fetch`: brokered HTTPS egress (Decision 10). `grant` names a secret grant; in 8B
@@ -9058,6 +10503,50 @@ export interface NetReadPage {
    * Whether the page reaches the end of the body.
    */
   eof: boolean;
+}
+/**
+ * The host's ONNX Runtime (plan 8C Decision 12): one pinned shared library, granted read-only
+ * to any job of a plugin whose manifest declares `models`, loaded by absolute path.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "OnnxRuntime".
+ */
+export interface OnnxRuntime {
+  /**
+   * The library's absolute path.
+   */
+  lib: string;
+  /**
+   * Its version (part of every recipe's runtime class).
+   */
+  version: string;
+}
+/**
+ * One original of the range.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "OriginalFact".
+ */
+export interface OriginalFact {
+  asset: string;
+  /**
+   * The file's fast fingerprint now (`ok` only).
+   */
+  fingerprint?: string;
+  /**
+   * Whether `fingerprint` is the model's (`ok` only): `false` is `ASSET_CHANGED`.
+   */
+  fingerprintMatches?: boolean;
+  /**
+   * Absent for an asset id the project does not have.
+   */
+  kind?: AssetKind;
+  /**
+   * The shallow probe's error code for a media original that opened but does not parse
+   * (`ok` only; the source cannot be decoded).
+   */
+  probeError?: string;
+  state: OriginalState;
 }
 /**
  * One parameter: its path in its scope, type, whether keyframes may animate it, default, unit
@@ -9287,6 +10776,10 @@ export interface PluginContext {
    * The invoker's locale (a BCP 47 tag) for plugin-facing text.
    */
   locale: string;
+  /**
+   * The host's ONNX Runtime, for a plugin that declares `models` (8C).
+   */
+  onnx?: OnnxRuntime;
   plugin: PluginRefFull;
 }
 /**
@@ -9302,6 +10795,15 @@ export interface PluginDirs {
    * `plugins/authdata/@pub/name/<projectId|_>/<authorityKey>/`.
    */
   data?: string;
+  /**
+   * A cold job's `in/` (read-only): host-written inputs such as `media.pcm` copies (8C).
+   */
+  input?: string;
+  /**
+   * A cold job's `out/`: the files its result names, copied and validated by the host after
+   * the process exits (8C).
+   */
+  output?: string;
   /**
    * The installed package (read-only).
    */
@@ -9459,6 +10961,143 @@ export interface PluginInput {
    * A private temporary directory.
    */
   tmp: string;
+}
+/**
+ * What the preflight decides from (Decision 9).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PreflightFacts".
+ */
+export interface PreflightFacts {
+  /**
+   * The cached `media.capabilities` answer (v2); absent: the static tables.
+   */
+  caps?: MediaCapabilities;
+  destination: DestinationFact;
+  /**
+   * What `finisherd` knows about the range's layers without rendering (6D's template-check
+   * verdicts and the like), each classed by `export::severity`.
+   */
+  layers?: LayerFact[];
+  /**
+   * The OS the export runs on (this build's when absent): what the static tables hold.
+   */
+  os?: Os;
+  /**
+   * Assets with a proxy in the cache: never used by an export, named in its refusal.
+   */
+  proxies?: string[];
+  purpose: RenderPurpose;
+  /**
+   * `renderFacts` at the rev the job will render.
+   */
+  render: RenderFacts;
+  /**
+   * The resolved template (first-party, or a content pack's, copied in).
+   */
+  template: FormatTemplate;
+}
+/**
+ * What `renderFacts` answers for `[from, to)` of a timeline at `rev`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RenderFacts".
+ */
+export interface RenderFacts {
+  branch: string;
+  codecs: CodecFact[];
+  originals: OriginalFact[];
+  range: RangeFacts;
+  refs: RangeRefs;
+  /**
+   * The timeline's resolution at `rev`: the preflight's output size and frame fit
+   * (`export::fit`).
+   */
+  resolution: Resolution;
+  /**
+   * The rev the facts were read at: the head when none was asked for.
+   */
+  rev: number;
+  timeline: string;
+  /**
+   * The `txHash` of the record at `rev` (absent at rev 0): the rev alone does not name a
+   * state, since an import rewind can give the same seq to another record (4B).
+   */
+  txHash?: string;
+}
+/**
+ * The range and its frame and sample counts (`jobs::RenderRange`), with the timeline's end.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RangeFacts".
+ */
+export interface RangeFacts {
+  /**
+   * The timeline's end.
+   */
+  end: Rational;
+  firstSample: number;
+  frames: number;
+  from: Rational;
+  /**
+   * The timeline's rate (every template's, spec §9.2).
+   */
+  rate: Rational;
+  samples: number;
+  to: Rational;
+}
+/**
+ * What `[from, to)` of a timeline reaches (see the module doc).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RangeRefs".
+ */
+export interface RangeRefs {
+  /**
+   * Every asset an item in the range draws or sounds, through nested timelines.
+   */
+  assets: string[];
+  /**
+   * The sha256s of the faces the range's caption blocks are measured and drawn with.
+   */
+  fonts: string[];
+  items: RangeItem[];
+  /**
+   * The caption blocks in the range that do not measure, in the order met.
+   */
+  unmeasured: UnmeasuredCaption[];
+}
+/**
+ * An item the range reaches, with the assets it reaches itself, sorted.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RangeItem".
+ */
+export interface RangeItem {
+  assets: string[];
+  item: string;
+  kind: ItemKind;
+}
+/**
+ * A caption block in the range without a layout: why, and the font keys concerned.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "UnmeasuredCaption".
+ */
+export interface UnmeasuredCaption {
+  item: string;
+  keys: string[];
+  reason: UnmeasuredReason;
+}
+/**
+ * What the preflight answers: empty refusals means the export may be submitted.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PreflightReport".
+ */
+export interface PreflightReport {
+  refusals: CoreError[];
+  warnings: CoreError[];
 }
 /**
  * `settings.json` `privacy` (Decision 8). Absent keys fall through to the defaults; unknown
@@ -10082,7 +11721,7 @@ export interface RegistryStatus {
    */
   advisories: number;
   /**
-   * `relaxed` for local folders.
+   * `trust.freshness`: `relaxed` for local folders unless set to `strict`.
    */
   freshness: string;
   id: string;
@@ -10161,6 +11800,97 @@ export interface ManifestFonts1 {
    */
   cache?: string;
   files?: FontFileRef[];
+}
+/**
+ * `media.render` v1: render `[from, to)` of `timeline` at `rev` with `template`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RenderParams".
+ */
+export interface RenderParams {
+  /**
+   * The audio plan's hash over the range (`audio_plan_hash`), filled as `plan_samples` is.
+   */
+  audioPlan?: string;
+  /**
+   * The branch of the snapshot (an id, a name or `<name>#<id>`).
+   */
+  branch: string;
+  /**
+   * The destination's confinement (`project` for an agent's or an MCP principal's export);
+   * read by `finisherd` only, at preflight and at the commit.
+   */
+  confine?: ExportConfine;
+  /**
+   * BLAKE3 (lowercase hex) of the preflight facts' canonical JSON; `prepare` recomputes the
+   * facts at `rev` and refuses when they moved.
+   */
+  factsDigest: string;
+  from: Rational;
+  /**
+   * Where `finisherd` commits the file (`--out`, Decision 17): absolute, or relative to the
+   * project folder; absent: `workspace/shared/exports/<timeline>-<template>.mp4` (QA renders:
+   * `workspace/shared/qa/`). Never read by the worker, which writes `out/` only.
+   */
+  out?: string;
+  /**
+   * The file the worker writes in `out/` (`export.mp4`).
+   */
+  outName: string;
+  /**
+   * Replace an existing file at the destination (Owner question 9); without it the commit
+   * refuses one atomically (`EXPORT_DESTINATION {reason: exists}`).
+   */
+  overwrite?: boolean;
+  /**
+   * The content pack `template` came from; absent for a first-party template.
+   */
+  pack?: TemplatePack;
+  /**
+   * The plan samples of Decision 8. A submitter leaves them out: the kind's `prepare`
+   * computes them from the snapshot it writes and hands them to the worker as
+   * `start.job.extra.planSamples` (and in `in/params.json` for `--replay`).
+   */
+  planSamples?: PlanSample[];
+  projectId: string;
+  purpose: RenderPurpose;
+  /**
+   * The timeline's rate at `rev` (the preflight facts' `range.rate`), when the submitter names
+   * it: the commit hook's bound counts the range's frames at it (`preflight::commit_bound`),
+   * so it holds below 1 fps; `prepare` refuses one that is not the timeline's, and params
+   * without one when the timeline runs below 1 fps (`JOB_PARAMS_INVALID {field: rate}`).
+   */
+  rate?: Rational;
+  /**
+   * The timeline's resolution at `rev` (the preflight facts' `resolution`), when the submitter
+   * names it: `finisherd` sizes the job's memory by the frame a `size: timeline` template
+   * renders; `prepare` refuses one that is not the timeline's (`JOB_PARAMS_INVALID`).
+   */
+  resolution?: Size;
+  /**
+   * The rev preflight checked; the kind's `prepare` snapshots the branch at it (Decision 9).
+   */
+  rev: number;
+  /**
+   * The resolved template, copied in.
+   */
+  template: FormatTemplate;
+  timeline: string;
+  to: Rational;
+}
+/**
+ * What `media.render` v1 answers.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RenderResult".
+ */
+export interface RenderResult {
+  /**
+   * `job.done`'s `media` object (6E Task 16), only with `start.diagnostics` on: `finisherd`
+   * keeps it through the commit for the journal. No path, no file name.
+   */
+  media?: JobMedia;
+  report: ExportReport;
 }
 /**
  * One entry of a review plan: a source record (`tx_id` on `branch` at `seq`) and its origin
@@ -10440,6 +12170,79 @@ export interface StripTile {
   frame: number;
 }
 /**
+ * `media.svgCheck` v1: check the SVG in `in/svg.svg`, whose probe fingerprint is
+ * `fingerprint` (the identity the host caches the verdict under; the worker answers the
+ * bytes' BLAKE3 beside it).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SvgCheckParams".
+ */
+export interface SvgCheckParams {
+  fingerprint: string;
+}
+/**
+ * What a passing check answers.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SvgCheckResult".
+ */
+export interface SvgCheckResult {
+  /**
+   * BLAKE3 of the bytes checked (hex): a look draws only these bytes.
+   */
+  blake3: string;
+  fingerprint: string;
+  /**
+   * The font families usvg asked for (`svgFonts`), sorted.
+   */
+  fonts: string[];
+  /**
+   * Wall time of the check inside the worker (read, pre-pass, conversion, raster).
+   */
+  millis: number;
+  /**
+   * The worker's own resident high-water mark when it answered (`getrusage`'s `ru_maxrss`:
+   * every peak, also one the job host's 1 s sampler misses); none on Windows. Where memory is
+   * only sampled (macOS), finisherd keeps a pass only when this is at most half the sampler's
+   * limit (second review of 455bb558, B; `apps/finisherd/src/media/svg-check.ts`).
+   */
+  peakRssBytes?: number;
+  /**
+   * The raster drawn: the largest any look can ask for (`fin_graphics::svg::largest_raster`).
+   */
+  raster: Size;
+  /**
+   * The root's size in px.
+   */
+  size: Size;
+}
+/**
+ * One passing check, as the look needs it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SvgChecked".
+ */
+export interface SvgChecked {
+  blake3: string;
+  fingerprint: string;
+  /**
+   * The raster the check drew: a look's raster is at most this on each axis.
+   */
+  raster: Size;
+}
+/**
+ * `in/svg-checks.json` of a `media.look`: the passing checks of the manifest's SVG assets.
+ * An SVG asset whose fingerprint is not listed (or whose bytes' BLAKE3 differs) is skipped
+ * `LAYER_UNAVAILABLE {reason: svgUnchecked}`. A missing file lists nothing.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SvgChecks".
+ */
+export interface SvgChecks {
+  checks: SvgChecked[];
+  version: number;
+}
+/**
  * A package target's signed custom metadata (`custom` in its publisher's delegated role): one
  * type for the editor that signs it, the TUF client that reads it and the plan that checks it.
  *
@@ -10671,6 +12474,30 @@ export interface TestHelperParams {
  */
 export interface TestHelperResult {
   helpers: string[];
+}
+/**
+ * `media.testMatteProducer` v1 (test-hooks builds only): a moving circle's alpha as chunks in
+ * the job's `out/`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TestMatteProducerParams".
+ */
+export interface TestMatteProducerParams {
+  frames: number;
+  height: number;
+  width: number;
+}
+/**
+ * What the test producer answers.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TestMatteProducerResult".
+ */
+export interface TestMatteProducerResult {
+  chunks: number;
+  frames: number;
+  height: number;
+  width: number;
 }
 /**
  * `test.oom`: allocates and touches `mib` MiB, maps `mapFile` (if given) read-only and
@@ -10963,6 +12790,75 @@ export interface ThumbsRun {
   source: string;
 }
 /**
+ * The transcript artifact (kv [`TRANSCRIPT_KV`]).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Transcript".
+ */
+export interface Transcript {
+  /**
+   * BCP 47 (`en`, `pt-BR`).
+   */
+  language: string;
+  models: TranscriptModels;
+  segments: TranscriptSegment[];
+  silences: MsSpan[];
+  words: TranscriptWord[];
+}
+/**
+ * The models that made the transcript (ids from the analyzer's manifest).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TranscriptModels".
+ */
+export interface TranscriptModels {
+  aligner: string;
+  asr: string;
+  corrector: string;
+}
+/**
+ * A segment (a sentence or a phrase): its time span and its word range `[first, end)`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TranscriptSegment".
+ */
+export interface TranscriptSegment {
+  endMs: number;
+  startMs: number;
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  words: [number, number];
+}
+/**
+ * One word: display `text`, its `spoken` form when number verbalisation changed it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TranscriptWord".
+ */
+export interface TranscriptWord {
+  /**
+   * Confidence in [0, 1].
+   */
+  conf: number;
+  endMs: number;
+  /**
+   * From the closed per-language filler list (`fin-speech`'s assembler).
+   */
+  filler: boolean;
+  /**
+   * Reserved for diarization (cut from v1, pl §1.3): always absent in kv 1. A present key
+   * reads as `Some` whatever it holds (`null` included), so [`Transcript::validate`]
+   * refuses it and a stored artifact never carries the key.
+   */
+  speaker?: string;
+  spoken?: string;
+  startMs: number;
+  text: string;
+  timing: WordTiming;
+}
+/**
  * `tx.get` for a transaction that is not (or no longer) on its branch.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -11039,6 +12935,42 @@ export interface WaveResult {
   levels: number;
 }
 /**
+ * What a resolved word range echoes: its indices, its display text (the words joined by one
+ * space), its source span in milliseconds (the first word's start to the last word's end) and,
+ * for a clip, that span on the timeline (exact rationals, held inside the clip's extent).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "WordEcho".
+ */
+export interface WordEcho {
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  sourceMs: [number, number];
+  text: string;
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  timeline?: [Rational, Rational];
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  words: [number, number];
+}
+/**
+ * Words `first` to `last` of a transcript, both inclusive.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "WordRange".
+ */
+export interface WordRange {
+  first: number;
+  last: number;
+}
+/**
  * A media worker (spec §8.10; sp6 §3.5; plan 7C Decisions 8 and 19).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -11083,3 +13015,8 @@ export interface WriteGuard {
    */
   denyBranches?: string[];
 }
+
+/**
+ * The schema version of the model and ops (fin-core's `SCHEMA_VERSION`): a client's `Tx.schemaVersion`.
+ */
+export const SCHEMA_VERSION = 7;

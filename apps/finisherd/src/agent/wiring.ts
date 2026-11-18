@@ -21,6 +21,7 @@ import { childEnv } from "../env.ts";
 import { finError } from "../errors.ts";
 import type { Audit } from "../control/audit.ts";
 import type { ControlStore } from "../control/db.ts";
+import type { RenderHooks } from "../media/render-hooks.ts";
 import type { SecretBox } from "../secrets/box.ts";
 import { ModelGateway, type RunningSessions } from "../secrets/gateway.ts";
 import { FileSecretStore, type SecretStore } from "../secrets/store.ts";
@@ -60,6 +61,7 @@ import { RuleStore } from "./rule-store.ts";
 import type { AclBroker } from "../sandbox/broker.ts";
 import { ClaudeCodeAdapter } from "./claude/adapter.ts";
 import { claudeProviderInfo } from "./claude/detect.ts";
+import { CLAUDE_CODE_RESIDUALS, type ClaudeCodeResidual, residualStartWarnings } from "./claude/residuals.ts";
 import { codexProviderInfo } from "./codex/detect.ts";
 import { type CodexAccess, CodexModelCache, codexAccess, withCodexPricing } from "./codex/models.ts";
 import { remainingIn } from "./claude/usage.ts";
@@ -98,6 +100,8 @@ export interface AgentServeOptions {
   readonly autoMerge?: AutoMergeTriggerOptions;
   /** Tests (7F Task 4): the hook processes' sandbox status or launcher. */
   readonly hooks?: HookServeOptions;
+  /** Tests: the Claude Code residuals to warn about (default `CLAUDE_CODE_RESIDUALS`, spec §8.6.4). */
+  readonly claudeResiduals?: readonly ClaudeCodeResidual[];
 }
 
 /** What the handlers and the console RPCs use. */
@@ -163,7 +167,7 @@ export function fakeScriptsOf(options: readonly FakeScript[] | undefined, env: N
 export interface AgentWiringDeps {
   readonly serverData: string;
   readonly core: AgentCore;
-  readonly registry: BranchRegistry & RollbackRegistry & { readonly dirOf: (projectId: string) => string | undefined; readonly indexedDirOf?: (projectId: string) => string | undefined };
+  readonly registry: BranchRegistry & RollbackRegistry & { readonly dirOf: (projectId: string) => string | undefined; readonly indexedDirOf?: (projectId: string) => string | undefined; readonly knownDirs?: () => ReadonlyArray<string> };
   /** `control.db` (the store's), for the lookups `AgentStore` does not offer. */
   readonly db: ConstructorParameters<typeof AgentLookup>[0];
   /** `control.db` itself, for the approvals' check-and-insert transactions (7B Task 4). */
@@ -269,6 +273,14 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const sandboxDeps: SessionSandboxDeps = {
       serverData: realData,
       projectDirOf: d.registry.dirOf,
+      // Every project folder the server knows, read at each check (review 7D codexo-14).
+      projectDirs: () => d.registry.knownDirs?.() ?? [],
+      // Every session folder an agent can write, from the server's own metadata (review 7D codexo-15 S2).
+      sessionRoots: () =>
+        core.store.tree.live().flatMap(({ id, projectId }) => {
+          const dir = d.registry.dirOf(projectId) ?? d.registry.indexedDirOf?.(projectId);
+          return dir === undefined ? [] : [join(dir, "workspace", id)];
+        }),
       finPath,
       localEndpoint: d.endpoint,
       ...(d.agentListener === undefined ? {} : { agentListener: d.agentListener }),
@@ -279,7 +291,8 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
       onViolation: (v) =>
         d.audit.append({ kind: "sandbox.violation", principal: { kind: "agent", id: v.sessionId }, outcome: "denied", details: { session: v.sessionId, op: v.op, profile: v.profile, rootKind: v.rootKind } }),
     };
-    const claudeInfo = () => claudeProviderInfo({ sandbox: sandboxDeps });
+    const residuals = d.options?.claudeResiduals ?? CLAUDE_CODE_RESIDUALS;
+    const claudeInfo = () => claudeProviderInfo({ sandbox: sandboxDeps, residuals });
     const codexInfo = () => codexProviderInfo({ sandbox: sandboxDeps });
     const codex = codexWiring(() => Effect.runPromise(codexInfo()), serverData);
     const admin = new AgentAdmin({
@@ -388,6 +401,8 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const runtime = new Runtime({
       core,
       requests,
+      // The documented residuals on each start on Claude Code, logged once (spec §8.6.4).
+      startWarnings: residualStartWarnings(residuals, log),
       registry: d.registry,
       rollbacks: new Rollbacks({ store: core.store, registry: d.registry, outcomes: core.outcomes, ids: core.ids }),
       adapters: [...adapters.values()],
@@ -445,6 +460,8 @@ export interface AgentReviewsDeps {
   readonly jobs: Pick<JobEngine, "onDone" | "kinds">;
   /** Tests (7B Task 12): the trigger's availability, verdicts and observer. */
   readonly autoMerge?: AutoMergeTriggerOptions;
+  /** `media.render`'s `PostRender` binder (6E Task 13), bound to the hook engine here. */
+  readonly renderHooks?: Pick<RenderHooks, "bind">;
 }
 
 /**
@@ -467,6 +484,8 @@ export function startAgentReviews(d: AgentReviewsDeps): ReturnType<typeof startR
   const creds = d.core.credentials.base.credentials;
   const pluginHooks = pluginHooksOf(d.jobs.kinds);
   if (pluginHooks !== undefined) d.hooks.bindPlugins(pluginHooks);
-  d.jobs.onDone(jobDoneHooks({ engine: d.hooks.engine, invoker: liveInvokers({ credential: (ref) => creds.lookup(ref)?.principal }) }));
+  const invoker = liveInvokers({ credential: (ref) => creds.lookup(ref)?.principal });
+  d.jobs.onDone(jobDoneHooks({ engine: d.hooks.engine, invoker }));
+  d.renderHooks?.bind(d.hooks.engine, invoker);
   return started;
 }

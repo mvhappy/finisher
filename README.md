@@ -19,12 +19,31 @@ rtk pnpm gates
 rtk pnpm e2e    # slow: builds fin and fin-node, then runs the end-to-end check
 ```
 
+Vitest: run it from the repository root. The root `vitest.config.ts` builds the `test-hooks`
+addon into `packages/fin-node/test/native/` first and points `FIN_NODE_BINARY_DIR` there; a
+per-package run or a config of your own must set `FIN_NODE_BINARY_DIR=packages/fin-node/test/native/`
+(after `pnpm --filter @finisher/fin-node build:test`), or it loads whatever older
+`packages/fin-node/fin-node.*.node` is lying around (a stale one fails, for example, the
+`media-svg-check` tests: it still parsed SVGs in-process). CI builds both fresh.
+
 Lints: `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings`, and also
 with `--all-features`; both are clean. Every build of the workspace compiles SVT-AV1 (`fin-svt-sys`,
 needs cmake and, on x86_64, nasm) and rav1d (needs nasm): without nasm on `PATH` they fail in
 their build scripts, not in clippy. A check-only run can skip the SVT-AV1 C build with
 `FIN_SVT_CHECK_ONLY=1`, but rav1d still needs nasm, so install it (`apt install nasm`, or extract
 the `.deb` into a user directory and add its `usr/bin` to `PATH`).
+
+Commit messages: `pnpm gates` checks every subject in the commits not yet landed against
+Conventional Commits (`merge: <what> into <where>` for merges; git's own `Merge branch '…'`,
+`Merge remote-tracking branch '…'` and `Merge commit '…'` pass too) and refuses `wip` commits
+(`scripts/check-commit-messages.mjs`). The range is
+`$FIN_GATE_BASE..$FIN_GATE_HEAD`; FIN_GATE_HEAD defaults to `HEAD` and FIN_GATE_BASE to the first
+of `home/sp4c-edit-breadth`, `origin/sp4c-edit-breadth` and `origin/main` that exists, so history
+already on the integration branch never fails a run. CI sets both to the push's or the PR's range.
+
+Timing: tests assert their absolute latency budgets only with `FIN_STRICT_TIMING=1` (a quiet
+machine; it also shrinks vitest's timeouts to 5 s and 10 s). The nightly `strict-timing` job
+(`.github/workflows/nightly.yml`) runs every test file that reads it with it set.
 
 Secrets: a server keeps its identity key and the data key of stored provider keys in the OS
 keychain when it answers without a prompt, else in files in its private data folder
@@ -568,11 +587,16 @@ fin merge <branch>                           # take its work into your branch
   sandbox, until Node ships libuv's fix. Warm media workers run cold there under the sandbox.
 
 **Claude Code.** A session can instead drive the Claude Code CLI you already have installed
-(version 2.1.321 or later; Finisher never bundles it), on **your own sign-in**. It is off until
-you set `agents.claudeCode.enabled` to `true` in `settings.json` (and `agents.claudeCode.path` if
-`claude` is not on the server's `PATH`). Sign in once, in a terminal on the server: the command
+(version 2.1.321 or later; Finisher never bundles it), on **your own sign-in**. It is on by
+default; set `agents.claudeCode.enabled` to `false` in `settings.json` to turn it off (and
+`agents.claudeCode.path` if `claude` is not on the server's `PATH`). The bundled Codex has the same
+switch, `agents.codex.enabled`, also on by default. Off, a harness's `finisherd agent providers`
+line says so, detection never runs the CLI, and sessions refuse to start on it; a value other
+than `true` or `false` counts as off. While Claude Code has documented residual risks, its
+providers line and each session start on it list them as a warning. Sign in once, in a terminal on the server: the command
 below only prints what to run, runs nothing, and Finisher never reads, copies or stores the
-credential (the CLI keeps its own sign-in store in a folder under the server's data).
+credential. Detection and sign-in use the CLI's own home, as the plain CLI does: `~/.claude`
+(or `CLAUDE_CONFIG_DIR` if you set it) for Claude Code, `~/.codex` (or `CODEX_HOME`) for Codex.
 
 ```bash
 finisherd provider signin claudeCode             # prints the command; run it yourself, then answer the CLI's login

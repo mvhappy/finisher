@@ -345,3 +345,38 @@ fn none_preset_word_fields_absent() {
     assert!(close(w[0].scale, 1.15));
     assert!(keys(&w)[0].contains(&"scale".to_string()));
 }
+
+/// [`FakeMeasurer`] that records each request whole.
+struct Requests(Mutex<Vec<TextRequest>>);
+
+impl TextMeasurer for Requests {
+    fn measure(&self, req: &TextRequest) -> Result<Measured, CoreError> {
+        self.0.lock().unwrap().push(req.clone());
+        FAKE.measure(req)
+    }
+    fn fingerprint(&self) -> String {
+        FAKE.fingerprint()
+    }
+}
+
+#[test]
+fn every_frame_of_a_caption_asks_the_same_request() {
+    // The measurer's memo is keyed by request (audit RENDER-4): the frames of one caption,
+    // animated or not, spoken word or not, must ask the same one to hit it.
+    let st1 = CaptionStyle {
+        animation: Some(fin_core::CaptionAnimation::Pop),
+        ..CaptionStyle::default()
+    };
+    for p in [
+        project("preset:bold", &[], CaptionStyle::default()),
+        project("st1", &[], st1),
+    ] {
+        let m = Requests(Mutex::new(Vec::new()));
+        for t in ["0", "3/40", "1", "5/2", "399/100"] {
+            plan_with(&p, t, &m);
+        }
+        let asked = m.0.lock().unwrap().clone();
+        assert_eq!(asked.len(), 5);
+        assert!(asked.iter().all(|r| *r == asked[0]), "{asked:?}");
+    }
+}

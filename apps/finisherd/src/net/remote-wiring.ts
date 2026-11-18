@@ -98,6 +98,8 @@ export const wireRemoteAccess = (d: RemoteWiringDeps) =>
       rewriteInfo: d.rewriteInfo,
     });
     const pairing = new Pairing({ store: d.store, devices: d.devices, audit: d.audit, env: environment, journal: d.journal });
+    // A reset's or rotation's committed change ends the offers and requests it outdated.
+    environment.onReset((cause) => pairing.endAll(cause));
     yield* every(10_000, "pairing expiry sweep", () => pairing.sweep());
     const verifier = new DpopVerifier(d.nonces);
     // A proof names the origin of the listener it came in on: loopback's own, or the remote

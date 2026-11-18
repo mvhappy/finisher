@@ -336,37 +336,35 @@ fn corpus_provider_deterministic() {
 
 /// The stage inputs (a 3D LUT and a matte) reach a stage at bindings 2 and 3 and are read the
 /// same way by the reference: the inputs stage writes `src × lut[x mod 3, y mod 3, (x + y) mod
-/// 3] × m` with the matte stretched (nearest) to the picture. The mask's own stage has not
-/// landed: its skip says the layer is drawn.
+/// 3] × m` with the matte stretched (nearest) to the picture. The mask's own stage (6D Task 16)
+/// then multiplies by the mask, as the layer with the mask alone shows it.
 #[test]
 fn stage_inputs_reach_the_stage() {
     let (plan, src, out, want) = inputs_case();
     let r = reference::render(&plan, &mut src.clone(), out);
-    for (i, (px, w)) in r.rgba8.chunks(4).zip(&want).enumerate() {
+    let mut mask_only = plan.clone();
+    mask_only.layers[0].effects.clear();
+    let masked = reference::render(&mask_only, &mut src.clone(), out);
+    assert!(masked.skipped.is_empty(), "{:?}", masked.skipped);
+    for (i, ((px, w), m)) in r
+        .rgba8
+        .chunks(4)
+        .zip(&want)
+        .zip(masked.rgba8.chunks(4))
+        .enumerate()
+    {
         for k in 0..3 {
-            let v = (w[k] * 255.0).round() as i32;
+            let v = (w[k] * f32::from(m[k])).round() as i32;
             assert!(
-                (i32::from(px[k]) - v).abs() <= 1,
+                (i32::from(px[k]) - v).abs() <= 2,
                 "pixel {i} channel {k}: {} for {v}",
                 px[k]
             );
         }
     }
-    let skips: Vec<_> = r
-        .skipped
-        .iter()
-        .map(|s| (s.code.as_str(), &s.details, s.drawn))
-        .collect();
-    assert_eq!(
-        skips,
-        [(
-            "LAYER_UNAVAILABLE",
-            &json!({ "reason": "notYet", "mask": "m1" }),
-            true
-        )]
-    );
+    assert!(r.skipped.is_empty(), "{:?}", r.skipped);
     // Without the LUT the stage is left out, with the provider's issue, and the picture is
-    // drawn as it is (white).
+    // drawn as it is (white), masked.
     let mut no_lut = plan.clone();
     no_lut.layers[0].effects[0].params.insert(
         "asset".into(),
@@ -375,7 +373,8 @@ fn stage_inputs_reach_the_stage() {
         },
     );
     let r = reference::render(&no_lut, &mut src.clone(), out);
-    assert!(r.rgba8.iter().all(|&b| b == 255));
+    assert_eq!(r.rgba8, masked.rgba8);
+    assert_eq!(r.skipped.len(), 1, "{:?}", r.skipped);
     assert_eq!(
         (
             r.skipped[0].code.as_str(),
@@ -398,6 +397,8 @@ fn chain_of(kinds: &[&str]) -> StageChain {
         processed: Size::new(32, 20),
         axis_scale: [1.0, 1.0],
         input_level: 0,
+        rotation: fin_media::Rotation::R0,
+        part: None,
     };
     let (chain, issues) = StageChain::build(&plan.layers[0], context, &Resources::default());
     assert!(issues.is_empty(), "{issues:?}");

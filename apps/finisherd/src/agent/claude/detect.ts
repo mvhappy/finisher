@@ -22,6 +22,7 @@
 // the profile its own login wrote; `--version` keeps the host directory's throwaway `HOME`.
 // **Finisher opens nothing in the CLI's home**: only the CLI reads it; the sign-in commands
 // below are printed for a person to run, and are the plain CLI's own.
+import { homeOverlapProblem } from "../cli-overlap.ts";
 import { realpathSync, statSync, accessSync, constants } from "node:fs";
 import { posix, win32 } from "node:path";
 import type { FinError, ProviderInfo } from "@finisher/contracts";
@@ -34,6 +35,7 @@ import { type ClaudeCodeSettings, claudeCodeSettings } from "../settings.ts";
 import { installTreeRead } from "./install.ts";
 import { accountChanged, accountCheck, accountIdentified, accountKey, accountProblem, accountsOf } from "../cli/account.ts";
 import { labelOfOutput } from "./account.ts";
+import { CLAUDE_CODE_RESIDUALS, type ClaudeCodeResidual, residualsOffFix, residualsWarning } from "./residuals.ts";
 
 /**
  * The lowest supported version (Decision 9): at least 2.1.314 (the `--setting-sources` leak fix)
@@ -108,6 +110,8 @@ export interface ClaudeDetectDeps {
   readonly sandbox: SessionSandboxDeps;
   /** `agents.claudeCode` (default: read from `settings.json` at each call). */
   readonly settings?: () => ClaudeCodeSettings;
+  /** The documented residuals the line warns about (default `CLAUDE_CODE_RESIDUALS`; tests). */
+  readonly residuals?: readonly ClaudeCodeResidual[];
   /** The server's `PATH` (default: this process's). */
   readonly pathEnv?: string;
   readonly platform?: NodeJS.Platform;
@@ -417,14 +421,16 @@ const problemOf = (e: FinError) => ({ code: e.code, message: e.message, ...(e.fi
  * signed in and how (one word), the account's keyed hash, and whether sessions may start on it.
  * Never a label or token (`account` stays unset). Each fresh answer is recorded (`account.ts`): an
  * account other than the recorded one, unconfirmed, is the problem `PROVIDER_ACCOUNT_CHANGED`,
- * which stops new sessions. Off (`agents.claudeCode.enabled`, the default): the CLI is looked
- * for but not run.
+ * which stops new sessions. Off (`agents.claudeCode.enabled: false`; on by default, owner
+ * 2026-11-16): the CLI is looked for but not run, and the fix names the documented residuals. On
+ * with residuals (`residuals.ts`), whatever detection found, the line warns `claudeCodeResiduals`.
  */
 export function claudeProviderInfo(deps: ClaudeDetectDeps): Effect.Effect<ProviderInfo> {
   const platform = deps.platform ?? deps.sandbox.platform ?? process.platform;
   return Effect.suspend(() => {
     const settings = (deps.settings ?? (() => claudeCodeSettings(deps.sandbox.serverData)))();
     const base = { harness: HARNESS, capabilities: CLAUDE_CAPABILITIES, floor: CLAUDE_FLOOR, enabled: settings.enabled } as const;
+    const residuals = deps.residuals ?? CLAUDE_CODE_RESIDUALS;
     if (!settings.enabled) {
       let found = false;
       try {
@@ -436,7 +442,7 @@ export function claudeProviderInfo(deps: ClaudeDetectDeps): Effect.Effect<Provid
       return Effect.succeed<ProviderInfo>({
         ...base,
         detected: found,
-        problem: { code: "PROVIDER_UNAVAILABLE", message: "Claude Code is off on this server", fix: "set agents.claudeCode.enabled to true in settings.json" },
+        problem: { code: "PROVIDER_UNAVAILABLE", message: "Claude Code is off on this server", fix: residualsOffFix(residuals) },
       });
     }
     return detectClaude({ ...deps, settings: () => settings }).pipe(
@@ -468,6 +474,15 @@ export function claudeProviderInfo(deps: ClaudeDetectDeps): Effect.Effect<Provid
           ...(problem === undefined ? {} : { problem: problemOf(problem) }),
         };
       }),
+      // The server-wide overlap (review 7D codexo-13): a CLI-home inventory source in any session's
+      // writable area is the user's layout, so the line says so with the fix, for every session alike.
+      Effect.flatMap((info) =>
+        info.problem !== undefined
+          ? Effect.succeed(info)
+          : Effect.promise(() => homeOverlapProblem("claudeCode", deps.sandbox.serverData, platform, deps.sandbox.parent ?? process.env, deps.sandbox.projectDirs?.() ?? [], deps.sandbox.sessionRoots?.()).catch(() => undefined)).pipe(
+              Effect.map((o): ProviderInfo => (o === undefined ? info : { ...info, problem: { code: o.code, message: o.message, ...(o.fix === undefined ? {} : { fix: o.fix }) } })),
+            ),
+      ),
       Effect.catch((e: FinError) => {
         const version = (e.details as { version?: unknown } | null)?.version;
         // Found but unusable (too old, garbled, a shim) is detected; not found or no sandbox is not.
@@ -483,6 +498,11 @@ export function claudeProviderInfo(deps: ClaudeDetectDeps): Effect.Effect<Provid
       }),
       // A sandbox that cannot open, or any other failure, is a problem on the line, never a failed RPC.
       Effect.catchCause((c) => Effect.succeed<ProviderInfo>({ ...base, detected: false, problem: { code: "INTERNAL", message: `detection failed: ${String(c).slice(0, 200)}` } })),
+      // On with residuals (spec §8.6.4): the warning, whatever detection found; never an off switch.
+      Effect.map((info): ProviderInfo => {
+        const w = residualsWarning(residuals);
+        return w === undefined ? info : { ...info, warnings: [...(info.warnings ?? []), w] };
+      }),
     );
   });
 }

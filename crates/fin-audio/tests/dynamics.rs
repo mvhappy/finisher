@@ -113,6 +113,7 @@ fn item(asset: &str, from: Rational, to: Rational, effects: Vec<AudioEffectPlan>
             interp: Interp::Linear,
             u: [0.0, 1.0],
             shapes: vec![],
+            add: vec![],
         }],
         pan: vec![PanSegment {
             from,
@@ -120,16 +121,18 @@ fn item(asset: &str, from: Rational, to: Rational, effects: Vec<AudioEffectPlan>
             pan: [0.0, 0.0],
             interp: Interp::Linear,
             u: [0.0, 1.0],
+            add: vec![],
         }],
         effects,
+        pre_roll: None,
     }
 }
 
 /// `x` (mono, from the item's first sample) through `effect`'s chain in calls of 1,000 samples.
 fn run_mono(effect: AudioEffectPlan, x: &[f32]) -> Vec<f32> {
     let it = item("a", s(0), s(100), vec![effect]);
-    let mut chain = Chain::new(&it, SourceLayout::Mono).unwrap();
     let start = sample_at(it.from).unwrap();
+    let mut chain = Chain::new(&it, SourceLayout::Mono, start, start).unwrap();
     let mut out = Vec::with_capacity(x.len());
     for (k, piece) in x.chunks(1_000).enumerate() {
         let mut buf = Canonical::Mono(piece.to_vec());
@@ -145,7 +148,7 @@ fn run_mono(effect: AudioEffectPlan, x: &[f32]) -> Vec<f32> {
 /// `(l, r)` through `effect`'s chain in one call.
 fn run_stereo(effect: AudioEffectPlan, l: &[f32], r: &[f32]) -> Stereo {
     let it = item("a", s(0), s(100), vec![effect]);
-    let mut chain = Chain::new(&it, SourceLayout::Stereo).unwrap();
+    let mut chain = Chain::new(&it, SourceLayout::Stereo, 0, 0).unwrap();
     let mut buf = Canonical::Stereo(Stereo {
         l: l.to_vec(),
         r: r.to_vec(),
@@ -597,7 +600,7 @@ fn golden_hash() {
         }
         got.push((kind, h.finalize().to_hex().to_string()));
     }
-    assert_eq!(fin_audio::AUDIO_VERSION, 2);
+    assert_eq!(fin_audio::AUDIO_VERSION, 5);
     for ((kind, h), (_, w)) in got.iter().zip(want) {
         assert_eq!(h, w, "{kind}");
     }

@@ -463,7 +463,7 @@ fn mismatch(c: &Case, o: &Output, want: &Value) -> Option<String> {
 /// The cross-machine check: every plan's output (and peaks) hash equals the committed one.
 fn corpus_matches_expected() {
     let all = computed();
-    assert_eq!(all.len(), 11, "the A0 corpus has 11 plans");
+    assert_eq!(all.len(), 12, "the A0 corpus has 12 plans");
     if env_is("FIN_A0_BLESS") {
         bless(all);
         return;

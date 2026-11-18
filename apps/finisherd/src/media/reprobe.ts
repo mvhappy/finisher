@@ -21,7 +21,8 @@ import type { CallMeta } from "../diagnostics.ts";
 import { finError } from "../errors.ts";
 import { probeFor } from "../probe.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
-import { type ProbeDeepDeps, probeDeep } from "./probe-deep.ts";
+import { deadlineIn } from "./deadline.ts";
+import { PROBE_WAIT_MS, type ProbeDeepDeps, probeDeep } from "./probe-deep.ts";
 
 export interface ReprobeRequest {
   readonly projectId: string;
@@ -103,6 +104,9 @@ export function reprobe(
       const logged = fromLog(req, yield* deps.registry.txGet(req.projectId, req.txId));
       if (logged !== undefined) return yield* logged;
     }
+    // `--deep`: one deadline for the file's probe and the deep probe after it (D4), the one
+    // fin reads the call with (plus slack).
+    const deadline = deadlineIn(deps.waitMs ?? PROBE_WAIT_MS);
     const branch = yield* deps.registry.resolveBranch(req.projectId, req.branch);
     const snap = yield* deps.registry.snapshot(req.projectId, branch);
     const project = (snap.project ?? {}) as { schemaVersion?: unknown; assets?: Record<string, AssetJson> };
@@ -130,7 +134,7 @@ export function reprobe(
     }
     let deep: unknown;
     if (req.deep === true) {
-      deep = yield* probeDeep(deps, owner, { projectId: req.projectId, asset: req.asset, branch });
+      deep = yield* probeDeep({ ...deps, deadline }, owner, { projectId: req.projectId, asset: req.asset, branch });
       const d = deep as ProbeDeepAnswer;
       if (d.decodable !== true) {
         return yield* Effect.fail(

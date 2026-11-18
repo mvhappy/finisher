@@ -4,11 +4,11 @@
 // (a CLI file tool's path in the home is denied in every mode, textually and resolved, with
 // Claude Code's exceptions) and the file-tool backstop (a file tool that completes without an
 // approval Finisher answered stops the instance). Every home here is under the test's temp root.
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Rule, Session } from "@finisher/contracts";
-import { sandboxStatus } from "@finisher/fin-node";
+import { sandboxAgentDenyRead, sandboxStatus } from "@finisher/fin-node";
 import { Effect, Exit, Scope } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { LineMapper } from "../src/agent/claude/map.ts";
@@ -22,9 +22,31 @@ import { openSessionSandbox, type SessionSandboxDeps, unconfinedOf } from "../sr
 import type { SandboxStatus } from "../src/sandbox/status.ts";
 
 const WIN = process.platform === "win32";
+/** This host's platform: the guard's path functions and the real file system agree (PC run at 3963230d). */
+const HOST = process.platform;
+/** finisherd's home variable on this host. */
+const homeVar = (home: string): NodeJS.ProcessEnv => (WIN ? { USERPROFILE: home } : { HOME: home });
+/** A directory link: a junction on Windows, which needs no privilege. */
+const dirLink = (target: string, at: string) => symlinkSync(target, at, WIN ? "junction" : "dir");
+/** A file link, or false where this host may not make one (Windows without the symlink privilege). */
+const fileLink = (target: string, at: string): boolean => {
+  try {
+    symlinkSync(target, at, "file");
+    return true;
+  } catch (e) {
+    if (WIN && (e as NodeJS.ErrnoException).code === "EPERM") return false;
+    throw e;
+  }
+};
+/** The Claude state paths the grant names on this host (`resolveCliHome`'s `stateAt`). */
+const grantState = (home: string) =>
+  WIN ? [] : HOST === "darwin" ? [join(home, "Library", "Caches", "claude-cli-nodejs"), join(home, "Library", "Logs", "claude-cli-nodejs"), join(home, ".local", "state", "claude")] : [join(home, ".cache", "claude-cli-nodejs"), join(home, ".local", "state", "claude")];
+/** The Anthropic store the grant names on this host (none on Windows, O10). */
+const grantAnthropic = (home: string) => (WIN ? [] : [join(home, ".config", "anthropic")]);
 let tmp: string;
 beforeEach(() => {
-  tmp = realpathSync(mkdtempSync(join(tmpdir(), "agent-cli-home-")));
+  // `.native`, as `resolveCliHome`'s `realpath` (a Windows temp folder may be an 8.3 name).
+  tmp = realpathSync.native(mkdtempSync(join(tmpdir(), "agent-cli-home-")));
 });
 afterEach(() => {
   rmSync(tmp, { recursive: true, force: true });
@@ -43,45 +65,51 @@ describe("which home, and how it is resolved (spec §8.6.1)", () => {
     // An empty variable is unset, as for the CLI.
     expect(cliEnv("claudeCode", "linux", { ...parent, CLAUDE_CONFIG_DIR: "" })).not.toHaveProperty("CLAUDE_CONFIG_DIR");
 
-    // The home itself: `~/.claude` with `~/.claude.json`, or the variable's directory alone.
+    // The home itself: `~/.claude` with `~/.claude.json`, or the variable's directory alone. On
+    // this host's own platform, so its paths join as the real file system does (PC run at 3963230d).
     const home = join(tmp, "u");
     mkdirSync(join(home, ".claude"), { recursive: true });
-    const plain = await resolveCliHome("claudeCode", "linux", { HOME: home });
-    expect(plain).toMatchObject({ dir: join(home, ".claude"), roots: [join(home, ".claude"), join(home, ".claude.json")], unconfinable: "O5" });
-    expect(plain!.grant).toEqual([join(home, ".claude"), join(home, ".claude.json"), join(home, ".cache", "claude-cli-nodejs"), join(home, ".local", "state", "claude")]);
+    const plain = await resolveCliHome("claudeCode", HOST, homeVar(home));
+    expect(plain).toMatchObject({ dir: join(home, ".claude"), roots: [join(home, ".claude"), join(home, ".claude.json")], unconfinable: WIN ? "O10" : "O5" });
+    // The grant: the roots, this OS's state paths and the Anthropic store the child resolves
+    // (owner 2026-11-15, review 7D opus-r3 S1, nit 8).
+    expect(plain!.grant).toEqual([join(home, ".claude"), join(home, ".claude.json"), ...grantState(home), ...grantAnthropic(home)]);
+    // What the variables name is never granted: the child never sees them (review 7D opus-r3 S1).
+    const odd = await resolveCliHome("claudeCode", HOST, { ...homeVar(home), ANTHROPIC_CONFIG_DIR: home, XDG_CONFIG_HOME: join(tmp, "xdg"), CLAUDE_CODE_FEDERATION_CACHE_DIR: join(tmp, "fed") });
+    expect(odd!.grant).toEqual(plain!.grant);
     const cfg = join(tmp, "cfg");
     mkdirSync(cfg);
-    const moved = await resolveCliHome("claudeCode", "linux", { HOME: home, CLAUDE_CONFIG_DIR: cfg });
+    const moved = await resolveCliHome("claudeCode", HOST, { ...homeVar(home), CLAUDE_CONFIG_DIR: cfg });
     expect(moved).toMatchObject({ dir: cfg, roots: [cfg] });
-    expect(moved!.unconfinable).toBeUndefined();
+    expect(moved!.unconfinable).toBe(WIN ? "O10" : undefined);
     // Resolved once (a link to the home resolves to it); a missing one stays as written.
     const link = join(tmp, "link");
-    symlinkSync(cfg, link);
-    expect((await resolveCliHome("claudeCode", "linux", { HOME: home, CLAUDE_CONFIG_DIR: link }))!.real).toEqual([cfg]);
-    expect((await resolveCliHome("codex", "linux", { HOME: join(tmp, "nobody") }))!.real).toEqual([join(tmp, "nobody", ".codex")]);
-    expect((await resolveCliHome("codex", "linux", { HOME: home, CODEX_HOME: cfg }))!.roots).toEqual([cfg]);
+    dirLink(cfg, link);
+    expect((await resolveCliHome("claudeCode", HOST, { ...homeVar(home), CLAUDE_CONFIG_DIR: link }))!.real).toEqual([cfg]);
+    expect((await resolveCliHome("codex", HOST, homeVar(join(tmp, "nobody"))))!.real).toEqual([join(tmp, "nobody", ".codex")]);
+    expect((await resolveCliHome("codex", HOST, { ...homeVar(home), CODEX_HOME: cfg }))!.roots).toEqual([cfg]);
     // A `HOME` reached through a link (Fedora Silverblue's `/home -> var/home`): the grant names
     // only resolved paths, the state paths and a missing root by their nearest existing ancestor
     // (Landlock refuses a path through a link; review 7D-1 S6).
     const realHome = join(tmp, "var", "home", "u");
     mkdirSync(join(realHome, ".cache"), { recursive: true });
     mkdirSync(join(realHome, "cfg"));
-    symlinkSync(join(tmp, "var", "home"), join(tmp, "linked"));
-    const viaLink = (await resolveCliHome("claudeCode", "linux", { HOME: join(tmp, "linked", "u"), CLAUDE_CONFIG_DIR: join(tmp, "linked", "u", "cfg") }))!;
-    expect(viaLink.grant).toEqual([join(realHome, "cfg"), join(realHome, ".cache", "claude-cli-nodejs"), join(realHome, ".local", "state", "claude")]);
-    const plainLinked = (await resolveCliHome("claudeCode", "linux", { HOME: join(tmp, "linked", "u") }))!;
+    dirLink(join(tmp, "var", "home"), join(tmp, "linked"));
+    const viaLink = (await resolveCliHome("claudeCode", HOST, { ...homeVar(join(tmp, "linked", "u")), CLAUDE_CONFIG_DIR: join(tmp, "linked", "u", "cfg") }))!;
+    expect(viaLink.grant).toEqual([join(realHome, "cfg"), ...grantState(realHome), ...grantAnthropic(realHome)]);
+    const plainLinked = (await resolveCliHome("claudeCode", HOST, homeVar(join(tmp, "linked", "u"))))!;
     expect(plainLinked.real).toEqual([join(realHome, ".claude"), join(realHome, ".claude.json")]);
     // Windows: never granted until O10, for both CLIs.
     expect((await resolveCliHome("claudeCode", "win32", { USERPROFILE: "C:\\Users\\u", CLAUDE_CONFIG_DIR: "C:\\cfg" }, async (p) => p))!.unconfinable).toBe("O10");
     expect((await resolveCliHome("codex", "win32", { USERPROFILE: "C:\\Users\\u" }, async (p) => p))!.unconfinable).toBe("O10");
     // The built-in agent has no home; the fake one only in a test-hooks build with `FIN_FAKE_HOME`.
-    expect(await resolveCliHome("builtin", "linux", { HOME: home })).toBeUndefined();
+    expect(await resolveCliHome("builtin", HOST, homeVar(home))).toBeUndefined();
     expect(cliHomeHarness("fake", { FIN_FAKE_HOME: cfg }, false)).toBe(false);
     expect(cliHomeHarness("fake", { FIN_FAKE_HOME: cfg }, true)).toBe(true);
     expect(cliHomeHarness("fake", {}, true)).toBe(false);
   });
 
-  test.skipIf(WIN)("windows_has_no_cli_home_grant", async () => {
+  test("windows_has_no_cli_home_grant", async () => {
     // Owner question O10 (spec §8.6.3): on Windows the grant would have the ACL broker rewrite
     // the DACL of every object in the home. Stubbed Windows, the profile enforced: the sandbox
     // opens `direct` with the warning, and the broker is handed no grant at all (so none under
@@ -143,24 +171,25 @@ describe("the cliHome rule (spec §7.4)", () => {
     mkdirSync(join(home, "projects", encodeProjectPath(join(project, "workspace", "S2"))), { recursive: true });
     mkdirSync(ws, { recursive: true });
     writeFileSync(join(home, ".credentials.json"), "{}");
-    symlinkSync(home, join(ws, "into-home"));
+    dirLink(home, join(ws, "into-home"));
     // A link inside the home that leads out of it: its text is in the home, its target not.
     mkdirSync(join(tmp, "elsewhere"));
-    symlinkSync(join(tmp, "elsewhere"), join(home, "out"));
-    // A workspace link to the token, and one whose `..` the kernel and the CLI read differently.
-    symlinkSync(join(home, ".credentials.json"), join(ws, "evil"));
+    dirLink(join(tmp, "elsewhere"), join(home, "out"));
+    // A workspace link to the token (a file link: Windows needs the privilege for it), and one
+    // whose `..` the kernel and the CLI read differently.
+    const evil = fileLink(join(home, ".credentials.json"), join(ws, "evil"));
     mkdirSync(join(ws, "a", "b"), { recursive: true });
-    symlinkSync(join(ws, "a", "b"), join(ws, "d"));
-    const h = (await resolveCliHome("claudeCode", "linux", { HOME: join(tmp, "home") }))!;
-    const rule = cliHomeRule(h, ws, "linux");
-    const perms = providerPermissions({ rules: source([allowAll]), dirOf: () => project, platform: "linux" });
+    dirLink(join(ws, "a", "b"), join(ws, "d"));
+    const h = (await resolveCliHome("claudeCode", HOST, homeVar(join(tmp, "home"))))!;
+    const rule = cliHomeRule(h, ws, HOST);
+    const perms = providerPermissions({ rules: source([allowAll]), dirOf: () => project, platform: HOST });
     const decide = (mode: Session["mode"], tool: string, input: unknown, unconfined = false) =>
       Effect.runPromise(perms.explain(session(mode), { tool, input, cliHome: rule, ...(unconfined ? { unconfined } : {}) }));
-    return { home, ws, project, rule, decide };
+    return { home, ws, project, rule, decide, evil };
   }
 
-  test.skipIf(WIN)("cli_home_paths_denied_every_mode", async () => {
-    const { home, ws, project, decide } = await world();
+  test("cli_home_paths_denied_every_mode", async () => {
+    const { home, ws, project, decide, evil } = await world();
     // The managed rule `cliHome`, or one of its finer names (`cliHome.unresolvable`, `.linkOut`).
     const denied = { decision: "deny", reason: "cliHome", rule: expect.stringMatching(new RegExp(`^${CLI_HOME_RULE}(\\.|$)`)), layer: "managed" };
     for (const mode of ["plan", "draft", "auto"] as const) {
@@ -212,6 +241,8 @@ describe("the cliHome rule (spec §7.4)", () => {
           ["Read", { file_path: "d/../evil" }],
           ["Grep", { pattern: "x", path: " ~/.claude" }],
         ] as const) {
+          // Spellings through the workspace's file link need it on this host (module helpers).
+          if (!evil && JSON.stringify(input).includes("evil")) continue;
           expect(await decide(mode, tool, input, unconfined), `${mode} ${tool} ${JSON.stringify(input)}`).toMatchObject(denied);
         }
         // The exceptions: reads of the user's skills and plugins, reads and writes of this
@@ -231,7 +262,7 @@ describe("the cliHome rule (spec §7.4)", () => {
     }
     // `~` with no CLI home known is outside the workspace for the write checks (plan mode,
     // unconfined): it names the CLI process's home, never a folder `~` in the workspace.
-    const perms = providerPermissions({ rules: source([allowAll]), dirOf: () => project, platform: "linux" });
+    const perms = providerPermissions({ rules: source([allowAll]), dirOf: () => project, platform: HOST });
     for (const file_path of ["~/notes.md", "~", "~/../x"]) {
       expect((await Effect.runPromise(perms.explain(session("plan"), { tool: "Write", input: { file_path, content: "x" } }))).decision, file_path).toBe("deny");
       expect((await Effect.runPromise(perms.explain(session("draft"), { tool: "Write", input: { file_path, content: "x" }, unconfined: true }))).decision, file_path).toBe("deny");
@@ -265,12 +296,12 @@ describe("the cliHome rule (spec §7.4)", () => {
     expect(await decide("draft", "Read", { file_path: "a/".repeat(300_000) })).toMatchObject({ decision: "deny", reason: "cliHome" });
     expect(await decide("draft", "Read", { file_path: `${home}/${"a/".repeat(300_000)}` })).toMatchObject({ decision: "deny", reason: "cliHome" });
     expect(Date.now() - t0).toBeLessThan(5_000);
-        // An unresolvable target (a dangling link) is denied, failing closed.
-    symlinkSync(join(tmp, "nowhere", "x"), join(ws, "dangling"));
+    // An unresolvable target (a dangling link) is denied, failing closed.
+    dirLink(join(tmp, "nowhere", "x"), join(ws, "dangling"));
     expect(await decide("draft", "Read", { file_path: "dangling/y" })).toMatchObject({ decision: "deny", reason: "cliHome" });
   });
 
-  test.skipIf(WIN)("every_known_cli_home_guarded_whatever_the_harness", async () => {
+  test("every_known_cli_home_guarded_whatever_the_harness", async () => {
     // Review 7D-3 S1: a Claude Code session read `~/.codex/auth.json`, the state paths and the
     // CLI's `.claude.json` staging file; a Codex session `~/.claude`. Every session's rule covers
     // every known CLI home (and one a variable names), its state paths and `.claude.json*`.
@@ -281,10 +312,10 @@ describe("the cliHome rule (spec §7.4)", () => {
     const cfg = join(tmp, "cfg-claude");
     const cdx = join(tmp, "cfg-codex");
     for (const [harness, parent] of [
-      ["claudeCode", { HOME: home, CODEX_HOME: cdx }],
-      ["codex", { HOME: home, CLAUDE_CONFIG_DIR: cfg }],
+      ["claudeCode", { ...homeVar(home), CODEX_HOME: cdx }],
+      ["codex", { ...homeVar(home), CLAUDE_CONFIG_DIR: cfg }],
     ] as const) {
-      const rule = cliHomeRule((await resolveCliHome(harness, "linux", parent))!, ws, "linux");
+      const rule = cliHomeRule((await resolveCliHome(harness, HOST, parent))!, ws, HOST);
       for (const file_path of [
         join(home, ".codex", "auth.json"),
         "~/.codex/auth.json",
@@ -295,41 +326,122 @@ describe("the cliHome rule (spec §7.4)", () => {
         join(home, ".local", "state", "claude", "x"),
         join(harness === "claudeCode" ? cdx : cfg, "auth.json"),
       ]) {
-        expect(cliHomeDenied(rule, ws, "Read", { file_path }, "linux"), `${harness} ${file_path}`).toBe(true);
+        expect(cliHomeDenied(rule, ws, "Read", { file_path }, HOST), `${harness} ${file_path}`).toBe(true);
       }
       // Not a CLI home: the rest of `HOME` is the sandbox's to bound, and a near name is not `.claude.json`.
-      expect(cliHomeDenied(rule, ws, "Read", { file_path: join(home, "notes.txt") }, "linux")).toBe(false);
-      expect(cliHomeDenied(rule, ws, "Read", { file_path: join(home, ".claude.jso") }, "linux")).toBe(false);
+      expect(cliHomeDenied(rule, ws, "Read", { file_path: join(home, "notes.txt") }, HOST)).toBe(false);
+      expect(cliHomeDenied(rule, ws, "Read", { file_path: join(home, ".claude.jso") }, HOST)).toBe(false);
     }
   });
 
-  test.skipIf(WIN)("relative_home_variables: the session's own refuses the start, another CLI's is guarded both ways", async () => {
+  test("anthropic_console_store_and_state_paths_guarded (review 7D opt2 B1, S5; opus-r3 B2; PC run at 3963230d)", async () => {
+    // 2.1.321's second sign-in store `M()`: `ANTHROPIC_CONFIG_DIR`, else `$XDG_CONFIG_HOME/anthropic`,
+    // else `$HOME/.config/anthropic` on every OS (no Windows branch), and the SDK's `%APPDATA%\Anthropic`;
+    // Claude Code's state paths as the union of every OS's. All guarded on every host.
+    const home = join(tmp, "u");
+    const ws = join(tmp, "P", "workspace", "S1");
+    mkdirSync(ws, { recursive: true });
+    let rule = cliHomeRule((await resolveCliHome("claudeCode", HOST, homeVar(home)))!, ws, HOST);
+    for (const file_path of [
+      join(home, ".config", "anthropic", "credentials", "work.json"),
+      join(home, ".config", "anthropic", "credentials", "federation"),
+      join(home, "AppData", "Roaming", "Anthropic", "credentials", "work.json"),
+      join(home, ".cache", "claude-cli-nodejs", "x"),
+      join(home, "Library", "Caches", "claude-cli-nodejs", "x"),
+      join(home, "Library", "Logs", "claude-cli-nodejs", "x"),
+      join(home, "AppData", "Local", "claude-cli-nodejs", "Log", "x"),
+    ]) {
+      expect(cliHomeDenied(rule, ws, "Read", { file_path }, HOST), file_path).toBe(true);
+    }
+    // `$XDG_CONFIG_HOME`, `%APPDATA%` and `ANTHROPIC_CONFIG_DIR` add theirs; the defaults stay.
+    const xdg = join(tmp, "xdg");
+    const appData = join(tmp, "roaming");
+    const anthropic = join(tmp, "anthropic-dir");
+    rule = cliHomeRule((await resolveCliHome("claudeCode", HOST, { ...homeVar(home), XDG_CONFIG_HOME: xdg, APPDATA: appData, ANTHROPIC_CONFIG_DIR: anthropic }))!, ws, HOST);
+    for (const file_path of [join(xdg, "anthropic", "credentials", "x.json"), join(appData, "Anthropic", "credentials", "x.json"), join(anthropic, "credentials", "x.json"), join(home, ".config", "anthropic", "credentials", "x.json"), join(home, "AppData", "Roaming", "Anthropic", "x")]) {
+      expect(cliHomeDenied(rule, ws, "Read", { file_path }, HOST), file_path).toBe(true);
+    }
+    // Windows spelled out (the platform-stub file judges them): every store the CLI or the SDK uses.
+    const local = "C:\\Users\\u\\AppData\\Local";
+    const winHome = (await resolveCliHome("claudeCode", "win32", { USERPROFILE: "C:\\Users\\u", LOCALAPPDATA: local, APPDATA: "D:\\roam" }, async (p) => p))!;
+    for (const g of [`${local}\\claude-cli-nodejs\\Config`, "D:\\roam\\Anthropic", "C:\\Users\\u\\AppData\\Roaming\\Anthropic", "C:\\Users\\u\\.config\\anthropic", "C:\\Users\\u\\.cache\\claude-cli-nodejs"]) {
+      expect(winHome.guarded, g).toContain(g);
+    }
+  });
+
+  test("glob_without_a_wildcard_searches_its_parent (review 7D opt2 S1)", async () => {
+    // 2.1.321's `xar` with no wildcard searches `dirname(pattern)` with the basename as a
+    // slash-free glob that matches at any depth, so a bare absolute pattern lists the home.
+    const home = join(tmp, "u");
+    const ws = join(tmp, "P", "workspace", "S1");
+    mkdirSync(join(home, ".claude"), { recursive: true });
+    mkdirSync(ws, { recursive: true });
+    const rule = cliHomeRule((await resolveCliHome("claudeCode", HOST, homeVar(home)))!, ws, HOST);
+    for (const pattern of [join(home, ".credentials.json"), `${home}/.claude/.credentials.json`, "/auth.json", join(home, ".codex", "auth.json")]) {
+      expect(cliHomeDenied(rule, ws, "Glob", { pattern }, HOST), pattern).toBe(true);
+    }
+    // A wildcard-free pattern inside the workspace still searches the workspace, allowed.
+    expect(cliHomeDenied(rule, ws, "Glob", { pattern: "notes.txt" }, HOST)).toBe(false);
+  });
+
+  test("hardlink_alias_to_a_credential_is_denied (review 7D codex-o S1)", async () => {
+    const home = join(tmp, "u");
+    const ws = join(tmp, "P", "workspace", "S1");
+    const cred = join(home, ".claude", ".credentials.json");
+    mkdirSync(join(home, ".claude", "skills", "x"), { recursive: true });
+    mkdirSync(join(ws, "sub"), { recursive: true });
+    writeFileSync(cred, "{}");
+    const rule = cliHomeRule((await resolveCliHome("claudeCode", HOST, homeVar(home)))!, ws, HOST);
+    // No alias yet: an ordinary workspace file is allowed, and the credential has nlink 1.
+    writeFileSync(join(ws, "invoice.txt"), "x");
+    expect(cliHomeDenied(rule, ws, "Read", { file_path: "invoice.txt" }, HOST)).toBe(false);
+    // Hardlink the credential into the workspace, and into a read exception (a skill file).
+    rmSync(join(ws, "invoice.txt"));
+    linkSync(cred, join(ws, "invoice.txt"));
+    linkSync(cred, join(ws, "sub", "deep.txt"));
+    linkSync(cred, join(home, ".claude", "skills", "x", "SKILL.md"));
+    expect(statSync(join(ws, "invoice.txt")).ino).toBe(statSync(cred).ino);
+    expect(cliHomeDenied(rule, ws, "Read", { file_path: "invoice.txt" }, HOST)).toBe(true);
+    expect(cliHomeDenied(rule, ws, "Read", { file_path: join(home, ".claude", "skills", "x", "SKILL.md") }, HOST)).toBe(true);
+    // A search whose folder holds the alias, at any depth, is denied.
+    expect(cliHomeDenied(rule, ws, "Grep", { pattern: "accessToken", output_mode: "content" }, HOST)).toBe(true);
+    expect(cliHomeDenied(rule, ws, "Glob", { pattern: "**/*.txt" }, HOST)).toBe(true);
+    // An ordinary workspace file with nlink 1 stays allowed.
+    writeFileSync(join(ws, "plain.txt"), "x");
+    expect(cliHomeDenied(rule, ws, "Read", { file_path: "plain.txt" }, HOST)).toBe(false);
+  });
+
+  test("relative_home_variables: the session's own refuses the start, another CLI's is guarded both ways", async () => {
     // Review 7D-4: a relative `CLAUDE_CONFIG_DIR`/`CODEX_HOME` is the CLI's cwd's (the workspace,
     // which the agent writes) to the CLI, and `finisherd`'s cwd's to `finisherd`.
     const home = join(tmp, "u");
     const ws = join(tmp, "P", "workspace", "S1");
     mkdirSync(ws, { recursive: true });
-    await expect(resolveCliHome("claudeCode", "linux", { HOME: home, CLAUDE_CONFIG_DIR: "cfg" })).rejects.toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "relativeHome", name: "CLAUDE_CONFIG_DIR" } });
-    await expect(resolveCliHome("codex", "linux", { HOME: home, CODEX_HOME: "./cdx" })).rejects.toMatchObject({ details: { reason: "relativeHome" } });
-    const h = (await resolveCliHome("claudeCode", "linux", { HOME: home, CODEX_HOME: "cdx" }, undefined, join(tmp, "server-cwd")))!;
-    const rule = cliHomeRule(h, ws, "linux");
+    await expect(resolveCliHome("claudeCode", HOST, { ...homeVar(home), CLAUDE_CONFIG_DIR: "cfg" })).rejects.toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "relativeHome", name: "CLAUDE_CONFIG_DIR" } });
+    await expect(resolveCliHome("codex", HOST, { ...homeVar(home), CODEX_HOME: "./cdx" })).rejects.toMatchObject({ details: { reason: "relativeHome" } });
+    const h = (await resolveCliHome("claudeCode", HOST, { ...homeVar(home), CODEX_HOME: "cdx" }, undefined, join(tmp, "server-cwd")))!;
+    const rule = cliHomeRule(h, ws, HOST);
     for (const file_path of [join(ws, "cdx", "auth.json"), join("cdx", "auth.json"), join(tmp, "server-cwd", "cdx", "auth.json")]) {
-      expect(cliHomeDenied(rule, ws, "Read", { file_path }, "linux"), file_path).toBe(true);
+      expect(cliHomeDenied(rule, ws, "Read", { file_path }, HOST), file_path).toBe(true);
     }
   });
 
-  test.skipIf(WIN)("plugin_data_is_not_read: the plugins/ exception leaves out each plugin's persistent data", async () => {
+  test("plugin_data_is_not_read: the plugins/ exception leaves out each plugin's persistent data", async () => {
     // Review 7D-4: `${CLAUDE_PLUGIN_DATA}` is `~/.claude/plugins/data/{id}/` (2.1.321), which may
     // hold a plugin's secrets; the plugins themselves stay readable.
     const home = join(tmp, "u");
     const ws = join(tmp, "P", "workspace", "S1");
     mkdirSync(join(home, ".claude", "plugins", "data", "p"), { recursive: true });
+    mkdirSync(join(home, ".claude", "plugins", "marketplaces", "acme", ".git"), { recursive: true });
+    writeFileSync(join(home, ".claude", "plugins", "marketplaces", "acme", ".git", "config"), "x");
     mkdirSync(ws, { recursive: true });
-    const rule = cliHomeRule((await resolveCliHome("claudeCode", "linux", { HOME: home }))!, ws, "linux");
-    expect(cliHomeDenied(rule, ws, "Read", { file_path: join(home, ".claude", "plugins", "data", "p", "token") }, "linux")).toBe(true);
-    expect(cliHomeDenied(rule, ws, "Glob", { pattern: "**", path: join(home, ".claude", "plugins", "data") }, "linux")).toBe(true);
-    expect(cliHomeDenied(rule, ws, "Grep", { pattern: "token", path: join(home, ".claude", "plugins") }, "linux")).toBe(true);
-    expect(cliHomeDenied(rule, ws, "Read", { file_path: join(home, ".claude", "plugins", "cache", "p", "plugin.json") }, "linux")).toBe(false);
+    const rule = cliHomeRule((await resolveCliHome("claudeCode", HOST, homeVar(home)))!, ws, HOST);
+    expect(cliHomeDenied(rule, ws, "Read", { file_path: join(home, ".claude", "plugins", "data", "p", "token") }, HOST)).toBe(true);
+    expect(cliHomeDenied(rule, ws, "Glob", { pattern: "**", path: join(home, ".claude", "plugins", "data") }, HOST)).toBe(true);
+    expect(cliHomeDenied(rule, ws, "Grep", { pattern: "token", path: join(home, ".claude", "plugins") }, HOST)).toBe(true);
+    // A marketplace checkout's .git/config may hold a tokenised remote URL (review 7D opt2 nit).
+    expect(cliHomeDenied(rule, ws, "Read", { file_path: join(home, ".claude", "plugins", "marketplaces", "acme", ".git", "config") }, HOST)).toBe(true);
+    expect(cliHomeDenied(rule, ws, "Read", { file_path: join(home, ".claude", "plugins", "cache", "p", "plugin.json") }, HOST)).toBe(false);
   });
 
   test("paths_spelled_as_the_cli_opens_them", () => {
@@ -351,12 +463,16 @@ describe("the cliHome rule (spec §7.4)", () => {
     // The kernel's view: links of the longest existing prefix followed; a dangling link, null.
     const real = join(tmp, "real");
     mkdirSync(real);
-    symlinkSync(real, join(tmp, "link"));
-    symlinkSync(join(tmp, "nowhere"), join(tmp, "dangling"));
+    dirLink(real, join(tmp, "link"));
     expect(kernelPath(join(tmp, "link", "missing", "x"))).toBe(join(real, "missing", "x"));
-    expect(kernelPath(join(tmp, "dangling", "x"))).toBeNull();
+    // A dangling link: a file link off Windows; Windows without the symlink privilege cannot make
+    // one (PC run at 3963230d, non-elevated `EPERM`), so that case is skipped there, as elsewhere.
+    if (fileLink(join(tmp, "nowhere"), join(tmp, "dangling"))) expect(kernelPath(join(tmp, "dangling", "x"))).toBeNull();
   });
 
+  // macOS's folding over this host's real paths with the posix path functions: a Windows host's
+  // paths are not posix. The platform-stub file (`agent-cli-paths-platforms.test.ts`) and the Mac's
+  // native probes cover macOS folding on every host.
   test.skipIf(WIN)("unicode_forms_fold_on_macos", async () => {
     // On macOS the file system opens an NFD spelling of an NFC name (review 7D-2 nit).
     const nfc = join(tmp, "Jos\u00e9");
@@ -367,6 +483,169 @@ describe("the cliHome rule (spec §7.4)", () => {
     const rule = cliHomeRule(h, ws, "darwin");
     expect(cliHomeDenied(rule, ws, "Read", { file_path: join(tmp, "Jose\u0301", ".claude", ".credentials.json") }, "darwin")).toBe(true);
     expect(cliHomeDenied(rule, ws, "Read", { file_path: join(tmp, "JOS\u00c9", ".CLAUDE", ".credentials.json") }, "darwin")).toBe(true);
+  });
+
+  test("unconfined_guard_is_the_profiles_list_resolved (owner 2026-11-15; review 7D opus-r3 B1, S2, S6)", async () => {
+    // Wiring, on this host's OS: `openSessionSandbox` takes the profile's own deny-read list for the
+    // session input (`sandboxAgentDenyRead`, the Rust drift test holds the policy to it), resolves
+    // every entry, and leaves the session's own folders usable. A linked `HOME`, a linked `~/.ssh`
+    // (a dotfiles folder) and linked server data are refused by every spelling.
+    const real = join(tmp, "real");
+    const realHome = join(real, "u");
+    const dots = join(tmp, "dotfiles", "ssh");
+    const realData = join(real, "data");
+    const project = join(tmp, "P");
+    for (const d of [join(realHome, ".claude"), dots, join(realData, "auth"), join(realData, "agents", "OTHER"), project]) mkdirSync(d, { recursive: true });
+    dirLink(dots, join(realHome, ".ssh"));
+    dirLink(realHome, join(tmp, "home-link"));
+    dirLink(realData, join(tmp, "data-link"));
+    writeFileSync(join(dots, "id_ed25519"), "k");
+    writeFileSync(join(realData, "auth", "local.key"), "k");
+    writeFileSync(join(realData, "agents", "OTHER", "credential.json"), "{}");
+    const home = join(tmp, "home-link");
+    const serverData = join(tmp, "data-link");
+    const status = sandboxStatus();
+    const calls: { os: string; home: string; serverData: string }[] = [];
+    const deps: SessionSandboxDeps = {
+      serverData,
+      projectDirOf: () => project,
+      finPath: process.execPath,
+      localEndpoint: WIN ? "\\\\.\\pipe\\finisher-test" : join(tmp, "fin.sock"),
+      // `direct`: the CLI's file tools are the only bound.
+      status: () => ({ ...status, agent: { kind: "disabled", reason: "profileNotReady" } }),
+      platform: HOST,
+      parent: homeVar(home),
+      agentDenyRead: (os, input) => (calls.push({ os, home: input.home!, serverData: input.serverData! }), sandboxAgentDenyRead(os, input)),
+    };
+    const s = { id: "01S0000000000000000000000B", projectId: "P1", harness: "claudeCode", mode: "draft" } as unknown as Session;
+    const scope = await Effect.runPromise(Scope.make());
+    try {
+      const box = await Effect.runPromise(Scope.provide(scope)(openSessionSandbox(s, "claudeCode", deps)));
+      expect(box.mode).toBe("direct");
+      const rule = box.cliHome!;
+      // The profile's list for this host's OS, the CLI's home and this server's data.
+      expect(calls.length).toBeGreaterThan(0);
+      for (const c of calls) expect(c).toMatchObject({ os: status.os, serverData });
+      expect(calls.map((c) => c.home)).toContain(home);
+      // Every entry of the profile's list, as written, is refused (or left to the CLI-home rule).
+      const listed = sandboxAgentDenyRead(status.os, { sessionId: s.id, mode: "draft", harness: "claudeCode", projectDir: project, workspaceDir: box.workspace, sessionDir: join(serverData, "agents", s.id), serverData, home, libraryRoots: [], toolchains: [] });
+      for (const d of listed) expect(rule.unconfined!.roots.includes(d) || rule.roots.includes(d) || rule.prefixes.includes(d), d).toBe(true);
+      const ws = box.workspace;
+      const perms = providerPermissions({ rules: source([allowAll]), dirOf: () => project, platform: HOST });
+      const ask = (tool: string, input: unknown, unconfined?: true | "cli") => Effect.runPromise(perms.explain(session("draft"), { tool, input, cliHome: rule, ...(unconfined === undefined ? {} : { unconfined }) }));
+      const own = join(realData, "agents", s.id);
+      for (const uc of [true, "cli"] as const) {
+        for (const file_path of [
+          join(home, ".ssh", "id_ed25519"),
+          join(realHome, ".ssh", "id_ed25519"),
+          join(dots, "id_ed25519"),
+          join(serverData, "auth", "local.key"),
+          join(realData, "auth", "local.key"),
+          join(realData, "projects", "x", "project.fdb"),
+          join(realData, "agents", "OTHER", "credential.json"),
+          join(own, "credential.json"),
+          join(project, "CLAUDE.md"),
+        ]) {
+          expect(await ask("Read", { file_path }, uc), `${uc} ${file_path}`).toMatchObject({ decision: "deny", reason: "cliHome", rule: "cliHome.protected" });
+        }
+        // A search over a refused folder too, or above one (the dotfiles folder holding `ssh/`).
+        expect(await ask("Grep", { pattern: "k", path: dots }, uc)).toMatchObject({ decision: "deny", rule: "cliHome.protected" });
+        expect(await ask("Grep", { pattern: "k", path: join(tmp, "dotfiles") }, uc)).toMatchObject({ decision: "deny", rule: "cliHome.protected" });
+        // The session's own folders the profile lets it use (`CLAUDE_CODE_TMPDIR` is in `tmp/`).
+        for (const d of [join(own, "tmp"), join(serverData, "agents", s.id, "tmp")]) {
+          expect((await ask("Read", { file_path: join(d, "x") }, uc)).decision, `${uc} read ${d}`).toBe("allow");
+          expect((await ask("Write", { file_path: join(d, "x"), content: "x" }, uc)).reason, `${uc} write ${d}`).not.toBe("cliHome");
+        }
+        expect((await ask("Read", { file_path: join(own, "settings", "x") }, uc)).decision).toBe("allow");
+        expect(await ask("Write", { file_path: join(own, "settings", "x"), content: "x" }, uc)).toMatchObject({ decision: "deny", rule: "cliHome.protected" });
+        // A hardlink to a key (one link only until now, so the inventory needs `auth/` listed).
+        const alias = join(ws, `keyalias-${uc}`);
+        linkSync(join(realData, "auth", "local.key"), alias);
+        expect(await ask("Read", { file_path: alias }, uc), `${uc} key alias`).toMatchObject({ decision: "deny", rule: "cliHome.aliased" });
+        rmSync(alias);
+      }
+      // Confined (the launcher bounds these): not this rule's; the workspace readable either way.
+      expect((await ask("Read", { file_path: join(realData, "auth", "local.key") })).reason).not.toBe("cliHome");
+      expect((await ask("Read", { file_path: join(ws, "a.txt") }, true)).decision).toBe("allow");
+    } finally {
+      await Effect.runPromise(Scope.close(scope, Exit.void));
+    }
+  });
+
+  test("two layers (owner 2026-11-15): confined, the guard is the CLI home's; unconfined, the whole list", async () => {
+    // With `CLAUDE_CONFIG_DIR` the CLI process runs under the launcher with its grant, so another
+    // CLI's home, a store it does not resolve and a workspace alias are the OS's to bound (the
+    // agent's own shell reads the workspace as the CLI does); unconfined, the guard refuses them.
+    const home = join(tmp, "u");
+    const cfg = join(home, ".claude-work");
+    const project = join(tmp, "P");
+    const ws = join(project, "workspace", "S1");
+    for (const d of [join(cfg, "skills", "x"), join(home, ".codex"), ws]) mkdirSync(d, { recursive: true });
+    const cred = join(cfg, ".credentials.json");
+    writeFileSync(cred, "{}");
+    writeFileSync(join(home, ".codex", "auth.json"), "{}");
+    linkSync(cred, join(ws, "alias.json"));
+    const rule = cliHomeRule((await resolveCliHome("claudeCode", HOST, { ...homeVar(home), CLAUDE_CONFIG_DIR: cfg }))!, ws, HOST);
+    const perms = providerPermissions({ rules: source([allowAll]), dirOf: () => project, platform: HOST });
+    const ask = (input: unknown, unconfined?: true | "cli") => Effect.runPromise(perms.explain(session("draft"), { tool: "Read", input, cliHome: rule, ...(unconfined === undefined ? {} : { unconfined }) }));
+    for (const file_path of [join(home, ".codex", "auth.json"), join(ws, "alias.json"), join(home, "AppData", "Roaming", "Anthropic", "credentials", "w.json")]) {
+      expect((await ask({ file_path })).decision, `confined ${file_path}`).toBe("allow");
+      for (const uc of [true, "cli"] as const) expect(await ask({ file_path }, uc), `${uc} ${file_path}`).toMatchObject({ decision: "deny", reason: "cliHome" });
+    }
+    for (const uc of [undefined, true, "cli"] as const) {
+      expect(await ask({ file_path: cred }, uc), `${uc}`).toMatchObject({ decision: "deny", reason: "cliHome" });
+      expect((await ask({ file_path: join(cfg, "skills", "x", "SKILL.md") }, uc)).decision).toBe("allow");
+    }
+  });
+
+  test("a CLI-home folder the inventory walks that lies in an agent-writable root refuses the session at its start (review 7D codexo-12 C)", async () => {
+    // `~/.claude/unknown-folder` linked to the session's own workspace: the agent could plant a
+    // link there and lock every reader of the shared home out (`incomplete`). The layout is refused
+    // when the sandbox opens, naming the folder and the fix; an ordinary home opens.
+    const home = join(tmp, "u");
+    const project = join(tmp, "P");
+    const serverData = join(tmp, "data");
+    for (const d of [join(home, ".claude"), project, serverData]) mkdirSync(d, { recursive: true });
+    const status = sandboxStatus();
+    const deps: SessionSandboxDeps = {
+      serverData,
+      projectDirOf: () => project,
+      finPath: process.execPath,
+      localEndpoint: WIN ? "\\\\.\\pipe\\finisher-test" : join(tmp, "fin.sock"),
+      status: () => ({ ...status, agent: { kind: "disabled", reason: "profileNotReady" } }),
+      platform: HOST,
+      parent: homeVar(home),
+    };
+    const s = { id: "01S0000000000000000000000C", projectId: "P1", harness: "claudeCode", mode: "draft" } as unknown as Session;
+    const open = async () => {
+      const scope = await Effect.runPromise(Scope.make());
+      try {
+        return await Effect.runPromiseExit(Scope.provide(scope)(openSessionSandbox(s, "claudeCode", deps)));
+      } finally {
+        await Effect.runPromise(Scope.close(scope, Exit.void));
+      }
+    };
+    const first = await open();
+    expect(Exit.isSuccess(first), JSON.stringify(Exit.isFailure(first) ? first.cause : null)).toBe(true);
+    const store = join(project, "workspace", s.id, "store");
+    mkdirSync(store, { recursive: true });
+    dirLink(store, join(home, ".claude", "unknown-folder"));
+    const refused = await open();
+    expect(Exit.isFailure(refused)).toBe(true);
+    const cause = JSON.stringify(Exit.isFailure(refused) ? refused.cause : null);
+    expect(cause).toContain("PROVIDER_UNAVAILABLE");
+    expect(cause).toContain("inventoryWritable");
+    expect(cause).toContain("unknown-folder");
+  });
+
+  test("an unknown project folder denies a CLI file tool (review 7D opt2 S3)", async () => {
+    const home = join(tmp, "u");
+    mkdirSync(join(home, ".claude"), { recursive: true });
+    const rule = cliHomeRule((await resolveCliHome("claudeCode", HOST, homeVar(home)))!, join(tmp, "P", "workspace", "S1"), HOST);
+    const perms = providerPermissions({ rules: source([allowAll]), dirOf: () => undefined, platform: HOST });
+    for (const input of [{ file_path: "notes.md" }, { file_path: join(home, ".claude", ".credentials.json") }, { file_path: "../../.claude/.credentials.json" }]) {
+      expect((await Effect.runPromise(perms.explain(session("draft"), { tool: "Read", input, cliHome: rule }))), JSON.stringify(input)).toMatchObject({ decision: "deny", reason: "cliHome", rule: "cliHome.unresolvable" });
+    }
   });
 
   test("encoded_workspace_as_the_cli_names_it", () => {
@@ -411,4 +690,19 @@ describe("the backstop (spec §7.4, owner question O3)", () => {
     port.respond("r4#2", { kind: "approval", allow: false });
     expect(m.unapproved(result("t4"))).toEqual({ tool: "Read", toolUseId: "t4" });
   });
+});
+
+test("the production wiring gives the guard darwin's mount table, and no other OS's (review 7D codexo-16 A1)", async () => {
+  const { hostMountTableFor } = await import("../src/agent/cli-home.ts");
+  const table = () => ["/"];
+  expect(hostMountTableFor("darwin", table)).toBe(table);
+  expect(hostMountTableFor("linux", table)).toBeUndefined();
+  expect(hostMountTableFor("win32", table)).toBeUndefined();
+  const { hostEnv } = await import("../src/agent/cli-kernel.ts");
+  if (process.platform === "darwin") {
+    // Loaded with fin-node (`cli-home.ts`): the host env reads getfsstat's table.
+    expect(hostEnv("darwin").mounts?.()).toContain("/");
+  } else {
+    expect(hostEnv("darwin").mounts).toBeUndefined();
+  }
 });

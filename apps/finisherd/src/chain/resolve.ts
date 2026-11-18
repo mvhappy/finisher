@@ -11,6 +11,7 @@ import type { FinError, Principal, RpcRule, RuleFacts, Scope } from "@finisher/c
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
 import type { CataloguedFile } from "../library/reach.ts";
+import { resolveThroughLinks } from "../fs-links.ts";
 import { requireAbsolute, requireAbsoluteOpt } from "../paths.ts";
 
 export { libraryReach } from "../library/reach.ts";
@@ -263,6 +264,47 @@ export function resolve(
         if (typeof out.projectId === "string") pathsIn = out.projectId;
       }
     }
+    if (want.has("outFile")) {
+      // An export's `out` (6E Task 14): a file, absolute or relative to its project's folder, that
+      // need not exist yet. Its canonical path is checked for reach (an agent or MCP principal:
+      // inside the project's folder; a device: the allowed roots); the handler gets it as sent,
+      // and the destination rules (`media/destination.ts`) resolve and report it themselves.
+      const file = out.out;
+      if (typeof file === "string") {
+        const pid = typeof out.projectId === "string" ? out.projectId : undefined;
+        const dir = pid === undefined ? undefined : (deps.dirOf(pid) ?? deps.indexedDirOf?.(pid));
+        if (!isAbsolute(file) && dir === undefined) {
+          return yield* Effect.fail(finError("INVALID_PATH", "out is relative to the project's folder, which is not known here", { field: "out", path: file }, "send an absolute path, or open the project first"));
+        }
+        // Resolved as the writer resolves it: a dangling link counts as its target (review addendum).
+        const target = isAbsolute(file) ? file : join(dir as string, file);
+        // A loop or too many links: the writer could not write there either; refused, never guessed.
+        const real = yield* Effect.tryPromise({ try: () => resolveThroughLinks(target), catch: () => finError("INVALID_PATH", "out cannot be resolved: a loop or too many links", { field: "out", path: file }, "name a folder of the project") });
+        paths.push(real);
+        if (pid !== undefined) pathsIn = pid;
+      }
+    }
+    // A commit's `asset.add` files (readiness audit CTRL-9): reached as a probe's path is, inside
+    // the committing project's folder (or a library row the principal reaches), checked and
+    // never rewritten (the model keeps the path as sent). A relative path is the project
+    // folder's, followed through `..` and links; one whose folder is not known is inside no
+    // root. An unrestricted principal has no roots: nothing is resolved for it.
+    if (want.has("txPaths")) {
+      const p = job?.principal;
+      const restricted = p === undefined || p.kind === "device" || p.projects !== "*";
+      const added = restricted ? assetAddPaths(field(out, "tx.ops")) : [];
+      if (added.length > 0) {
+        const pid = typeof out.projectId === "string" ? out.projectId : undefined;
+        const dir = pid === undefined ? undefined : (deps.dirOf(pid) ?? deps.indexedDirOf?.(pid));
+        for (const path of added) {
+          const abs = isAbsolute(path) ? path : dir === undefined ? undefined : join(dir, path);
+          const real = abs === undefined ? path : yield* canonical(abs);
+          paths.push(real);
+          probePaths.push(real);
+        }
+        if (pid !== undefined) pathsIn = pid;
+      }
+    }
     // `library.add`'s root is checked, never rewritten: the library canonicalises it natively
     // (a network share's form). A relative one stays as given: it is inside no root.
     const checkOnly = (p: unknown) => (typeof p !== "string" ? Effect.void : Effect.map(isAbsolute(p) ? canonical(p) : Effect.succeed(p), (c) => void paths.push(c)));
@@ -312,6 +354,12 @@ export function resolveWrites(rule: RpcRule, payload: unknown, deps: ChainProjec
   const refs = [...(rule.writes ?? []), ...(rule.targets ?? [])].map((f) => field(payload, f)).filter((v): v is string => typeof v === "string");
   if (typeof projectId !== "string" || refs.length === 0) return Effect.succeed([]);
   return Effect.forEach(refs, (ref) => deps.resolveBranch(projectId, ref));
+}
+
+/** The file paths a tx's `ops` name: each `asset.add`'s `path` (the only op that names a file). */
+export function assetAddPaths(ops: unknown): string[] {
+  if (!Array.isArray(ops)) return [];
+  return ops.flatMap((o) => (field(o, "op") === "asset.add" && typeof field(o, "path") === "string" ? [field(o, "path") as string] : []));
 }
 
 /** Whether `path` is `root` or inside it. */

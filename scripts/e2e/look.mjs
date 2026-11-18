@@ -7,17 +7,23 @@
 // clip picks the earlier frame); every PNG against the CPU reference over a copy of the same job
 // directory (tolerance T1; its hashes against `look-golden/t0.json` when this machine's fixtures
 // have an entry); the same directory replayed by `fin-workers media --replay`; `skipped` naming
-// the caption; a look whose worker is killed mid-job, which the job engine retries; and (6B-1
-// Task 16) the same frames read through the `1080` proxies, which name their source and pick the
-// same original frames. Every look above is `--originals`: a first-use proxy may land at any time.
-// `E2E_LOOK_BLESS=1` rewrites the goldens (refused under CI). Needs a GPU adapter (`FIN_GPU`);
-// without one the scenario is skipped, unless `FIN_REQUIRE_GPU=1`.
+// the caption, unmeasured on this font-less server (`CAPTIONS_UNMEASURED fontMissing`); a look
+// whose worker is killed mid-job, which the job engine retries; and (6B-1 Task 16) the same
+// frames read through the `1080` proxies, which name their source and pick the same original
+// frames. Every look above is `--originals`: a first-use proxy may land at any time. Then (6D
+// Task 20) the same captions on a second server whose font cache is seeded from the warmed
+// `FIN_FONT_CACHE` are drawn: nothing skipped, text on the frame. `E2E_LOOK_BLESS=1` rewrites
+// the goldens (refused under CI). Needs a GPU adapter (`FIN_GPU`); without one the scenario is
+// skipped, unless `FIN_REQUIRE_GPU=1`.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { ROOT, WIN, assertEqual, fin, live, log, removeTmp, scenarioTmp, startServer, stopServer, storedEntries, waitFor } from "./lib.mjs";
 import { checkGolden } from "./reel-lib.mjs";
+import { realCache, seedFonts } from "./reel-real.mjs";
 import { GOLDEN_DIR, blessing, copyJobAside, filesDigest, finAsync, machineClass, mediaWorkers, nearestFrame, placeFlat, placeRotated, pngsBelow, readFrameId, readPng, vfrPts } from "./look-lib.mjs";
+import { withAgentsOff } from "./cli-guard.mjs";
 
 const step = (n, text) => log(`step ${n}: ${text}`);
 
@@ -85,8 +91,9 @@ export async function run() {
     log(`fixtures sha256 ${fixtures.slice(0, 16)}… (${machineClass()})`);
 
     mkdirSync(sd, { recursive: true });
-    // No font fetching: the caption stays unmeasured (and its plan free of the text engine's version).
-    writeFileSync(join(sd, "settings.json"), JSON.stringify({ fonts: { autoFetch: false } }));
+    // No font fetching: the caption stays unmeasured (and its plan free of the text engine's
+    // version), so the worker skips it; step 13 draws it on a server with fonts.
+    writeFileSync(join(sd, "settings.json"), JSON.stringify(withAgentsOff({ fonts: { autoFetch: false } })));
     server = await startServer(sd);
     const f = (args) => fin(sd, project, args);
     const caps = fin(sd, tmp, ["media", "caps"]);
@@ -139,11 +146,13 @@ export async function run() {
     assertEqual(result.frames.map((fr) => [fr.width, fr.height]), AT.map(() => [1080, 1920]), "frame sizes");
     const pngs = result.frames.map((fr) => fr.file);
 
-    step(4, "skipped: the caption, not yet drawn");
-    if (result.skipped.length === 0) throw new Error("no layer was skipped: the caption should be");
+    step(4, "skipped: the caption, unmeasured without its font (CAPTIONS_UNMEASURED fontMissing)");
+    if (result.skipped.length === 0) throw new Error("no layer was skipped: the unmeasured caption should be");
     for (const s of result.skipped) {
-      if (s.kind !== "caption" || s.code !== "LAYER_UNAVAILABLE" || s.details.reason !== "notYet") throw new Error(`unexpected skipped entry ${JSON.stringify(s)}`);
+      const want = { at: s.at, code: "CAPTIONS_UNMEASURED", details: { items: [s.item], keys: ["Inter|700|normal"], reason: "fontMissing" }, item: s.item, kind: "caption" };
+      if (!isDeepStrictEqual(s, want) || !["cap1", "cap2"].includes(s.item)) throw new Error(`unexpected skipped entry ${JSON.stringify(s)}`);
     }
+    assertEqual(result.skipped.find((s) => s.at === "0")?.item, "cap1", "the caption skipped at 0");
 
     step(5, "plan hashes equal plans.json");
     checkGolden("plans.json", result.frames.map((fr, i) => ({ at: AT[i], blake3: fr.plan })), { dir: GOLDEN_DIR, bless: blessing() });
@@ -180,16 +189,19 @@ export async function run() {
     }
 
     step(9, "a look whose worker is killed mid-job is retried and succeeds, leaving no strays");
-    await killedLook(sd, project, tmp, jobs);
+    await killedLook(sd, project, tmp, jobs, server.info.pid);
 
     step(10, "diagnostics: job.done carries the media object; media.capabilities and render.stats name no adapter");
-    await diagnostics(server);
+    await diagnostics(server, caps);
 
     step(11, "fin look reads the 1080 proxies through the originals' tables: same frame ids at the CFR times and the VFR midpoints, named for their source");
     await proxyLook(f, result, cfr0());
 
     step(12, "an edit-listed clip (a gap, a cut, a repeated frame) looks the same through its proxy as through the original");
     proxyLookEdits(sd, tmp);
+
+    step(13, "with the font cache seeded from FIN_FONT_CACHE, the captions are drawn: nothing skipped, text on the frame");
+    await captionsDrawn(tmp);
 
     log(`PASS look in ${((Date.now() - started) / 1000).toFixed(1)}s`);
   } finally {
@@ -199,6 +211,68 @@ export async function run() {
       removeTmp(tmp);
     }
   }
+}
+
+/**
+ * A second server, offline on the built-in catalog, its font cache seeded from the warmed
+ * `FIN_FONT_CACHE` (as the reel's real-font pass), and a project of the same two caption blocks
+ * alone on a black frame. `fin look` at a time in each block skips nothing (6D Task 20: the
+ * worker shapes and draws the caption), each frame holds text, and the two blocks' text differs.
+ * The CPU reference draws no captions, so T1 is not compared here (the worker's
+ * `look_draws_captions` test does). Without the cache it is skipped, unless `FIN_REQUIRE_FONTS=1`.
+ */
+const DRAWN_AT = ["0.3s", "3.5s"];
+
+async function captionsDrawn(tmp) {
+  const cache = realCache();
+  if (!cache) return;
+  const sd = join(tmp, "server-fonts");
+  const project = join(tmp, "captions");
+  log(`seeded ${seedFonts(cache, join(sd, "fonts"))} font cache files from ${cache}`);
+  const server = await startServer(sd, { FIN_FONTS_OFFLINE: "1" });
+  try {
+    const f = (args) => fin(sd, project, args);
+    fin(sd, tmp, ["project", "create", project, "--name", "Captions"]);
+    assertEqual(f(["track", "add", "--kind", "caption"]).bindings.$track, "t3", "C1");
+    writeFileSync(join(project, "words.json"), JSON.stringify(WORDS));
+    const imported = f(["caption", "import", "--track", "t3", "--words", "words.json", "--style", "preset:bold"]);
+    assertEqual(imported.resolved.fonts.planned.map((p) => p.key), ["Inter|700|normal"], "the pinned face");
+    const inter = (st) => st.files.find((x) => x.keys.includes("Inter|700|normal"))?.state.state;
+    await waitFor("Inter Bold cached", () => inter(f(["fonts", "status"])) === "cached" || undefined, 15_000, () => `: ${inter(f(["fonts", "status"]))}`, 200);
+    const look = f(["look", "--at", DRAWN_AT.join(",")]);
+    assertEqual(look.skipped, [], "skipped with the font cached");
+    assertEqual(look.frames.map((fr) => [fr.width, fr.height]), DRAWN_AT.map(() => [1080, 1920]), "frame sizes");
+    const pictures = look.frames.map((fr) => readPng(fr.file));
+    for (const [i, pic] of pictures.entries()) {
+      const { ink, box } = inkOf(pic);
+      log(`caption at ${DRAWN_AT[i]}: ${ink} text pixels in ${JSON.stringify(box)}`);
+      // A block of bold words at 1080 px wide: thousands of pixels, well inside the frame.
+      if (ink < 2000 || box.x0 <= 0 || box.y0 <= 0 || box.x1 >= pic.width - 1 || box.y1 >= pic.height - 1) {
+        throw new Error(`the caption at ${DRAWN_AT[i]} is not drawn: ${ink} text pixels in ${JSON.stringify(box)}`);
+      }
+    }
+    if (pictures[0].rgba.equals(pictures[1].rgba)) throw new Error("the two caption blocks drew the same picture");
+  } finally {
+    await stopServer(server);
+  }
+}
+
+/** Pixels far from black (the empty frame) and their bounding box `{x0, y0, x1, y1}`. */
+function inkOf({ width, height, rgba }) {
+  let ink = 0;
+  const box = { x0: width, y0: height, x1: -1, y1: -1 };
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      if (rgba[i] + rgba[i + 1] + rgba[i + 2] < 96) continue;
+      ink++;
+      box.x0 = Math.min(box.x0, x);
+      box.y0 = Math.min(box.y0, y);
+      box.x1 = Math.max(box.x1, x);
+      box.y1 = Math.max(box.y1, y);
+    }
+  }
+  return { ink, box };
 }
 
 const cfr0 = () => Array.from({ length: 90 }, (_, i) => i);
@@ -264,8 +338,19 @@ function proxyLookEdits(sd, tmp) {
   assertEqual(ids(proxied), EDITS_IDS, "the proxy's frame ids across the cut and the repeat");
 }
 
+/**
+ * The decoder this machine's report lists first for 8-bit AV1 (6B-1 Task 8: the worker opens the
+ * same backends, so VideoToolbox on an Apple M3 or later, else dav1d): `{name, hw}`.
+ */
+function av1Decoder(caps) {
+  const row = (Array.isArray(caps?.codecs) ? caps.codecs : []).find((r) => r?.codec === "av1" && r?.bitDepth === 8);
+  const first = (row?.backends ?? []).find((b) => b?.direction === "decode");
+  if (typeof first?.name !== "string") throw new Error(`fin media caps lists no AV1 decoder: ${JSON.stringify(row)}`);
+  return { name: first.name, hw: first.hw === true };
+}
+
 /** The journal's `job.done` of the two `media.look` jobs (the 7-frame look; the killed 64-frame one, run twice), and the media kinds. */
-async function diagnostics(server) {
+async function diagnostics(server, caps) {
   const lookDone = async () => {
     const done = (await storedEntries(server, { kinds: ["job.done"] })).filter((e) => e.payload.kind === "media.look");
     return done.length >= 2 ? done : undefined;
@@ -279,7 +364,8 @@ async function diagnostics(server) {
   const [first, killed] = done.slice(-2);
   assertEqual([first.kv, first.payload.outcome, first.payload.attempts], [2, "succeeded", 1], "the first look's job.done");
   const m = first.payload.media;
-  assertEqual([m.codec, m.backend, m.hw, m.frames, m.cacheHit, m.copyPath, typeof m.resolution], ["av1", "dav1d", false, AT.length, false, "copy", "string"], "job.done.media");
+  const decoder = av1Decoder(caps);
+  assertEqual([m.codec, m.backend, m.hw, m.frames, m.cacheHit, m.copyPath, typeof m.resolution], ["av1", decoder.name, decoder.hw, AT.length, false, "copy", "string"], "job.done.media");
   if (!Number.isInteger(m.rtFactorMilli) || m.rtFactorMilli <= 0) throw new Error(`job.done.media.rtFactorMilli: ${m.rtFactorMilli}`);
   assertEqual([killed.payload.outcome, killed.payload.attempts, killed.payload.media?.frames], ["succeeded", 2, 64], "the killed look's job.done: two attempts");
   const kinds = await storedEntries(server, { kinds: ["media.capabilities", "render.stats"] });
@@ -315,17 +401,17 @@ function t0(ref, at, fixtures) {
 const T0_NOTE =
   "T0 hashes (BLAKE3 of the CPU reference's RGBA8) of the e2e look scenario, per fixture set. An entry is keyed by the SHA-256 of the two clips make_fixture wrote: SVT-AV1's bytes may differ between machine classes (see fin-codecs/tests/golden/encode.json), and the reference is only comparable over identical decoded pixels. dav1d is bit-exact, so entries with the same fixtures digest must agree on every OS. A machine whose digest has no entry compares nothing (E2E_LOOK_REQUIRE_T0=1 fails instead); E2E_LOOK_BLESS=1 records one.";
 
-/** 64 frames at a quarter of the pixels, the worker killed after the first PNG: the job engine retries it on a fresh worker. */
-async function killedLook(sd, project, tmp, jobs) {
+/** 64 frames at a quarter of the pixels, the worker (below `root`, the scenario's finisherd) killed after the first PNG: the job engine retries it on a fresh worker. */
+async function killedLook(sd, project, tmp, jobs, root) {
   const out = join(tmp, "killed-look");
   const at = Array.from({ length: 64 }, (_, i) => `f${i}`);
   // The warm worker the earlier steps left is the one that takes the job: listed before it starts,
   // since listing processes takes about a second on Windows (a CIM query), and a fast GPU renders
   // all 64 frames in that time.
-  const warm = mediaWorkers();
+  const warm = mediaWorkers(root);
   const pending = finAsync(sd, project, ["look", "--at", at.join(","), "--size", "540x960", "--out", out, "--originals"]);
   await waitFor("the first PNG of the job", () => pngsBelow(jobs).length > 0, 60_000, () => `: ${pngsBelow(jobs).length} found`, 5);
-  const workers = warm.length > 0 ? warm : mediaWorkers();
+  const workers = warm.length > 0 ? warm : mediaWorkers(root);
   if (workers.length === 0) throw new Error("no fin-workers media process to kill");
   for (const pid of workers) process.kill(pid, "SIGKILL");
   log(`killed media worker(s) ${workers.join(", ")}`);

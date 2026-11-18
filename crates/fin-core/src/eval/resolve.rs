@@ -6,10 +6,20 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::eval::interp::{ValueType, interpolate};
+use crate::eval::plan::SourceRef;
 use crate::eval::plan::{EffectPlan, MaskPlan, PlanCrop, PlanTransform, PlanValue};
-use crate::model::{Effect, Item, Keyframe, LottieInfo, ParamValue};
-use crate::params::{DefaultValue, ParamSpec, effect_specs};
+use crate::model::{Effect, Item, ItemBody, Keyframe, LottieInfo, ParamValue};
+use crate::params::{DefaultValue, MASK_CHOKE, ParamSpec, effect_specs};
 use crate::time::Rational;
+
+/// The time a mask's matte is read at (plan 6D Decision 9, [`MaskPlan::time`]): a clip's
+/// source time, every other kind's `local` time.
+pub(crate) fn matte_time(body: &ItemBody, local: Rational, source: Option<&SourceRef>) -> Rational {
+    match (body, source) {
+        (ItemBody::Clip { .. }, Some(s)) => s.time,
+        _ => local,
+    }
+}
 
 pub(crate) struct Resolver<'a> {
     pub item: &'a Item,
@@ -104,13 +114,20 @@ impl Resolver<'_> {
             .clamp(0.0, 1.0)
     }
 
-    pub fn mask(&self) -> Option<MaskPlan> {
+    /// The mask, its matte read at [`matte_time`] (`source` is the layer's source, eval's
+    /// [`source_of`](crate::eval::source::source_of)): `feather` at least 0, `choke` signed
+    /// (negative grows the edge) and clamped to its `±MASK_CHOKE` domain, which a bézier
+    /// ease can overshoot.
+    pub fn mask(&self, source: Option<&SourceRef>) -> Option<MaskPlan> {
         let m = self.item.common.mask.as_ref()?;
         Some(MaskPlan {
             matte: m.matte.clone(),
             feather: self.number("mask.feather", m.feather).max(0.0),
-            choke: self.number("mask.choke", m.choke).max(0.0),
+            choke: self
+                .number("mask.choke", m.choke)
+                .clamp(-MASK_CHOKE, MASK_CHOKE),
             invert: self.flag("mask.invert", m.invert),
+            time: matte_time(&self.item.body, self.local, source),
         })
     }
 

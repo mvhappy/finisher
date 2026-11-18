@@ -4,8 +4,11 @@
 // The handler reads the branch head once (`rev`, the timelines, their extents), resolves the
 // timeline to its id, refuses times outside `[0, extent]` (`INVALID_RANGE`: `eval_frame` past
 // the end answers an empty plan, which is not an error there), and submits the job with the
-// head it read, so equal looks of one head coalesce (`lookDedupe`). Everything else (the plan
-// hashes, the inputs, the render, moving the PNGs) is the kind's (`jobs/kinds/media.look.ts`).
+// head it read, so equal looks of one head coalesce (`lookDedupe`). Unless `FIN_GPU=software` it
+// first waits for the capability answer (6D review S1): the answer pins the media GPU adapter
+// and retires the workers spawned before it, so the look runs on a pinned worker. Everything
+// else (the plan hashes, the inputs, the render, moving the PNGs) is the kind's
+// (`jobs/kinds/media.look.ts`).
 import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import type { LookParams } from "@finisher/core-types";
 import { Effect } from "effect";
@@ -13,17 +16,29 @@ import { finError } from "../errors.ts";
 import type { JobEngine } from "../jobs/api.ts";
 import { MEDIA_LOOK } from "../jobs/kinds/media.look.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
+import { beforeGpuJob } from "./caps.ts";
+import { deadlineIn, waitLeft, within } from "./deadline.ts";
+import { BUDGETS } from "@finisher/contracts/budgets";
 
 /** At most this many times in one look (`LOOK_MAX_TIMES`). */
 export const LOOK_MAX_TIMES = 64;
 /** The longest side of a frame (`LOOK_MAX_SIDE`). */
 export const LOOK_MAX_SIDE = 8192;
-/** How long `wait` waits for the job. */
-export const LOOK_WAIT_MS = 60_000;
+/** How long a look is held, the capability answer it waits for first included (the budget
+ * table, D4; one deadline, `deadline.ts`): with `wait`, for the job too; without, for the
+ * capability answer alone. */
+export const LOOK_WAIT_MS = BUDGETS.serverWaitMs.look;
 
 export interface MediaRpcDeps {
   readonly registry: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch">;
   readonly engine: Pick<JobEngine, "submit" | "wait">;
+}
+
+/** `look`'s: the cached capability answer (`media/caps.ts`), which a look waits for ([`beforeGpuJob`]). */
+export interface LookDeps extends MediaRpcDeps {
+  readonly capabilities?: (owner: JobOwner) => Effect.Effect<unknown, FinError>;
+  /** The deadline's length (tests); default [`LOOK_WAIT_MS`]. */
+  readonly waitMs?: number;
 }
 
 export interface LookRequest {
@@ -126,7 +141,7 @@ function resultOf(job: JobView): Effect.Effect<unknown, FinError> {
  * `INVALID_TIME` (a time that is not a rational), `EXPORT_DESTINATION`, then the job's own
  * (`CODEC_UNAVAILABLE` is not one: it travels in `skipped`; `GPU_UNAVAILABLE`, `WORKER_*`, …).
  */
-export function look(deps: MediaRpcDeps, owner: JobOwner, req: LookRequest): Effect.Effect<unknown, FinError> {
+export function look(deps: LookDeps, owner: JobOwner, req: LookRequest): Effect.Effect<unknown, FinError> {
   return Effect.gen(function* () {
     const bad = checkRequest(req);
     if (bad !== undefined) return yield* Effect.fail(bad);
@@ -169,9 +184,14 @@ export function look(deps: MediaRpcDeps, owner: JobOwner, req: LookRequest): Eff
       ...(req.out === undefined ? {} : { outDir: req.out }),
       ...(req.originals === true ? { originals: true } : {}),
     };
+    // One deadline for the capability answer and the job (D4): a slow answer leaves the job
+    // the rest, and one past the deadline is not waited for (the look runs unpinned, as after
+    // a failed ask).
+    const deadline = deadlineIn(deps.waitMs ?? LOOK_WAIT_MS);
+    yield* within(beforeGpuJob(deps.capabilities, owner), deadline, () => Effect.void);
     const job = yield* deps.engine.submit(owner, { kind: MEDIA_LOOK, params, project: req.projectId });
     if (req.wait === false) return { job };
-    const [done] = yield* deps.engine.wait([job.id], { timeoutMs: LOOK_WAIT_MS }).pipe(
+    const [done] = yield* deps.engine.wait([job.id], { timeoutMs: waitLeft(deadline) }).pipe(
       Effect.mapError((e) => (e.code === "WAIT_TIMEOUT" ? finError(e.code, e.message, { ...(e.details as object), job: job.id }, "the look keeps running: ask for its result with its job id") : e)),
     );
     return yield* resultOf(done as JobView);

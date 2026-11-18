@@ -37,8 +37,9 @@
 //   normal order above applies.
 // - **The CLI's own home** (spec §7.4 as amended 2026-11-14, plan 7D Task 19; the request's
 //   `cliHome`, `cli-home.ts`): the CLI process may read and write its home, so the OS sandbox no
-//   longer stops a CLI file tool there (owner decision 2026-11-15: until the profile is
-//   validated, this check is the guard). A file tool (`CLI_HOME_TOOLS`) reaching the home is
+//   longer stops a CLI file tool there (final owner decision 2026-11-15, two layers: confined, the
+//   OS bounds everything else and this check is the home's; unconfined, it is the only bound,
+//   `ruleFor`). A file tool (`CLI_HOME_TOOLS`) reaching the home is
 //   denied in every mode, as the managed rule `cliHome` that no allow rule or remembered allow
 //   lifts, right after a `deny` rule. One function decides it for every tool and field
 //   (`cli-paths.ts` `cliHomeDenied`, whose module docs give the design): each path normalised
@@ -49,13 +50,15 @@
 //   decision) is there too.
 // - A layer that cannot be read denies (its synthetic `deny **`, `trust.ts`), so a broken file
 //   never opens a tool.
-import { isAbsolute, join, parse, relative, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import type { FinError, Harness, Rule, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
 import { canonicalJson } from "./approvals.ts";
-import type { CliHomeRule } from "./cli-home.ts";
-import { cliHomeVerdict, insideAsOpened } from "./cli-paths.ts";
+import { type CliHomeRule, ruleFor } from "./cli-home-rule.ts";
+import { cliHomeVerdict, hostEnv, insideAsOpened } from "./cli-paths.ts";
+import { inventory } from "./cli-inventory.ts";
+import { overlapOf } from "./cli-overlap.ts";
 import { globMatch } from "./glob.ts";
 import { type Layer, NOTHING_RESOLVED, type RuleSource, RuleSet } from "./rules.ts";
 
@@ -78,6 +81,7 @@ const NO_TOOLS: ReadonlySet<string> = new Set();
 export const CLI_HOME_TOOLS: ReadonlySet<string> = new Set(["Read", "Glob", "Grep", "LS", "Edit", "Write", "MultiEdit", "NotebookEdit", "WebFetch"]);
 /** The managed rule a CLI file tool in the CLI's home is denied under (module docs). */
 export const CLI_HOME_RULE = "cliHome";
+
 /** The managed rule a shell command asks under while the `agent` profile is not enforced (module docs). */
 export const UNCONFINED_SHELL_RULE = "sandbox.notEnforced";
 /** The input fields that hold a request's text, in order. */
@@ -111,6 +115,8 @@ export interface Explained {
   readonly layer?: Layer;
   /** The name the rules decided on (`tool:<Tool>…`), for a card. */
   readonly command: string;
+  /** `cliHome.inventoryWritable`: the CLI-home folder that reaches where a session can write (review 7D codexo-13). */
+  readonly folder?: string;
 }
 
 const field = (input: unknown, key: string): unknown => (input !== null && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>)[key] : undefined);
@@ -181,17 +187,33 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
       const o = new RuleSet(big ? naming(layered.rules, req.tool) : layered.rules).decide(names, s, NOTHING_RESOLVED);
       const command = o.command ?? names[0]!;
       if (o.effect === "deny") return { decision: "deny", reason: "rule", rule: o.rule.id, layer: o.layer, command } satisfies Explained;
+      const unconfined = req.unconfined === true || req.unconfined === "cli";
       if (req.cliHome !== undefined && CLI_HOME_TOOLS.has(req.tool)) {
         const dir = d.dirOf(s.projectId);
-        const ws = dir === undefined ? parse(process.cwd()).root : join(dir, "workspace", s.id);
-        const verdict = cliHomeVerdict(req.cliHome, ws, req.tool, req.input, d.platform);
+        // An unknown project folder would judge the path against `/` and fail open (review 7D opt2
+        // S3): deny instead, since the CLI still resolves against its workspace.
+        if (dir === undefined) return { decision: "deny", reason: "cliHome", rule: `${CLI_HOME_RULE}.unresolvable`, layer: "managed", command } satisfies Explained;
+        // Two layers (owner 2026-11-15, spec §8.6.2): confined, the OS bounds the CLI process and the
+        // guard is its home's alone; unconfined, the guard is the only bound and also refuses the
+        // profile's deny-read list (`ruleFor`, spec §8.6.4 trade-off 9).
+        const rule = ruleFor(req.cliHome, unconfined);
+        const verdict = cliHomeVerdict(rule, join(dir, "workspace", s.id), req.tool, req.input, d.platform);
+        if (verdict === "inventoryWritable") {
+          let writable: readonly string[] | undefined;
+          try {
+            writable = rule.writableNow?.() ?? rule.writable;
+          } catch {
+            writable = undefined;
+          }
+          const o = writable === undefined ? undefined : overlapOf(inventory(rule, hostEnv(d.platform)), writable, hostEnv(d.platform), true);
+          return { decision: "deny", reason: "cliHome", rule: `${CLI_HOME_RULE}.inventoryWritable`, layer: "managed", command, ...(o === undefined ? {} : { folder: o.folder }) } satisfies Explained;
+        }
         if (verdict !== false) return { decision: "deny", reason: "cliHome", rule: verdict === "home" ? CLI_HOME_RULE : `${CLI_HOME_RULE}.${verdict}`, layer: "managed", command } satisfies Explained;
       }
       // `plan`: the path as the CLI opens it (`insideAsOpened`), textually (7C's sandbox is the
       // real bound). Unconfined (either way, the CLI process holds its file tools' writes to the
       // workspace): its kernel path too, since nothing else stops a link. A shell command is
       // asked only where Finisher's shell is unconfined too.
-      const unconfined = req.unconfined === true || req.unconfined === "cli";
       if ((s.mode === "plan" || unconfined) && WRITE_TOOLS.has(req.tool)) {
         const dir = d.dirOf(s.projectId);
         const written = PATH_FIELDS.map((k) => field(req.input, k)).find((v) => v !== undefined && v !== null && v !== "");

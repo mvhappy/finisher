@@ -38,14 +38,17 @@ pub fn is_placeholder(_path: &Path, meta: &fs::Metadata) -> bool {
             | FILE_ATTRIBUTE_OFFLINE;
         meta.file_attributes() & mask != 0
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     {
+        #[cfg(target_os = "ios")]
+        use std::os::ios::fs::MetadataExt;
+        #[cfg(target_os = "macos")]
         use std::os::macos::fs::MetadataExt;
         /// `<sys/stat.h>`: the file's data is not local.
         const SF_DATALESS: u32 = 0x4000_0000;
         meta.st_flags() & SF_DATALESS != 0
     }
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(not(any(windows, target_os = "macos", target_os = "ios")))]
     {
         let _ = meta;
         false

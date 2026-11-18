@@ -105,16 +105,7 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
         &i.session_dir,
         &under(&i.server_data, "agents").join(&i.session_id),
     )?;
-    let mut deny = vec![i.server_data.clone()];
-    deny.extend(sensitive_home(os, &i.home));
-    if i.harness == Harness::ClaudeCode {
-        deny.extend(
-            CLAUDE_PROJECT_FILES
-                .iter()
-                .map(|f| under(&i.project_dir, f)),
-        );
-    }
-    let deny = cli_home(i, deny)?;
+    let deny = cli_home(i, agent_deny_read(os, i))?;
     // Only the session's own files (and a CLI process's home) are holes in the denied paths.
     not_under("projectDir", [&i.project_dir], &deny)?;
     not_under("toolchains", &i.toolchains, &deny)?;
@@ -177,6 +168,23 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
         devices: headless_devices(os),
         limits: Limits::default(),
     })
+}
+
+/// The `agent` profile's `deny_read` before a CLI process's own home is lifted: server data,
+/// the sensitive home paths of `os` and, for Claude Code, the project's `CLAUDE.md`,
+/// `CLAUDE.local.md` and `.claude/`. Finisher's file-tool guard refuses exactly this list while a
+/// session is unconfined (napi `sandboxAgentDenyRead`, owner decision 2026-11-15): one source.
+pub fn agent_deny_read(os: Os, i: &AgentInput) -> Vec<PathBuf> {
+    let mut deny = vec![i.server_data.clone()];
+    deny.extend(sensitive_home(os, &i.home));
+    if i.harness == Harness::ClaudeCode {
+        deny.extend(
+            CLAUDE_PROJECT_FILES
+                .iter()
+                .map(|f| under(&i.project_dir, f)),
+        );
+    }
+    deny
 }
 
 /// The harness's own CLI reads (`data/<os>/toolchain-<harness>.txt`, plan 7D Task 14), as the
@@ -302,6 +310,60 @@ mod tests {
         ] {
             i.toolchains = vec![ok.clone()];
             assert!(agent_on(os, &i).is_ok(), "{ok:?}");
+        }
+    }
+
+    #[test]
+    fn the_guards_deny_list_is_the_policys_on_every_os() {
+        // Drift test (review 7D opus-r3 S6): Finisher's unconfined file-tool guard takes
+        // `agent_deny_read` (napi `sandboxAgentDenyRead`); the policy's `deny_read` must be that
+        // list exactly, less only what a CLI process's own home lifts.
+        let root = PathBuf::from(if cfg!(windows) { "C:\\r" } else { "/r" });
+        for os in [Os::Linux, Os::Macos, Os::Windows] {
+            if cfg!(windows) != (os == Os::Windows) {
+                continue;
+            }
+            for harness in [Harness::ClaudeCode, Harness::Codex, Harness::Fake] {
+                let mut i = input(&root);
+                i.harness = harness;
+                // `finish` sorts the policy's lists: compared as sorted.
+                let sorted = |mut v: Vec<PathBuf>| {
+                    v.sort();
+                    v.dedup();
+                    v
+                };
+                let list = agent_deny_read(os, &i);
+                assert_eq!(
+                    sorted(agent_on(os, &i).unwrap().deny_read),
+                    sorted(list.clone()),
+                    "{os:?} {harness:?}"
+                );
+                assert!(list.contains(&i.server_data), "{os:?}");
+                for f in CLAUDE_PROJECT_FILES {
+                    let p = under(&i.project_dir, f);
+                    assert_eq!(
+                        list.contains(&p),
+                        harness == Harness::ClaudeCode,
+                        "{os:?} {harness:?} {f}"
+                    );
+                }
+                if os != Os::Windows && harness != Harness::Fake {
+                    i.cli_home = cli_homes(harness)
+                        .iter()
+                        .map(|f| under(&i.home, f))
+                        .collect();
+                    let lifted: Vec<PathBuf> = list
+                        .iter()
+                        .filter(|d| !i.cli_home.iter().any(|r| d.starts_with(r)))
+                        .cloned()
+                        .collect();
+                    assert_eq!(
+                        sorted(agent_on(os, &i).unwrap().deny_read),
+                        sorted(lifted),
+                        "{os:?} {harness:?} lifted"
+                    );
+                }
+            }
         }
     }
 

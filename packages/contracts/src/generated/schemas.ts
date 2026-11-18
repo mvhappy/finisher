@@ -29,6 +29,7 @@ export const AudioTrackInfoSchema = Schema.Struct({
   padding: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   priming: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   sampleRate: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  start: Schema.optionalKey(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
 });
 export const audioTrackInfoMatches: Same<typeof AudioTrackInfoSchema.Type, T.AudioTrackInfo> = true;
 export const BranchStateSchema = Schema.Literals(["active", "archived", "merged"]);
@@ -261,6 +262,10 @@ export const HistoryResultSchema = Schema.Struct({
 export const historyResultMatches: Same<typeof HistoryResultSchema.Type, T.HistoryResult> = true;
 export const HookEventSchema = Schema.Literals(["SessionStart", "SessionEnd", "UserPrompt", "PreCommand", "PostCommand", "BranchReady", "PreMerge", "PostMerge", "PreRender", "PostRender", "JobDone", "Approval", "Notification"]);
 export const hookEventMatches: Same<typeof HookEventSchema.Type, T.HookEvent> = true;
+export const HookHarnessSchema = Schema.Union([HarnessSchema, Schema.String]);
+export const hookHarnessMatches: Same<typeof HookHarnessSchema.Type, T.HookHarness> = true;
+export const HookModeSchema = Schema.Union([AgentModeSchema, Schema.String]);
+export const hookModeMatches: Same<typeof HookModeSchema.Type, T.HookMode> = true;
 export const HookProjectSchema = Schema.Struct({
   dir: Schema.String,
   id: Schema.String,
@@ -277,9 +282,9 @@ export const HookReplySchema = Schema.Union([Schema.Struct({
 })], { mode: "oneOf" });
 export const hookReplyMatches: Same<typeof HookReplySchema.Type, T.HookReply> = true;
 export const HookSessionSchema = Schema.Struct({
-  harness: HarnessSchema,
+  harness: HookHarnessSchema,
   id: Schema.String,
-  mode: AgentModeSchema,
+  mode: HookModeSchema,
   role: Schema.String,
   rootBranch: Schema.optionalKey(Schema.String),
 });
@@ -407,6 +412,7 @@ export const ProbeSchema = Schema.Struct({
   lut: Schema.optionalKey(LutInfoSchema),
   media: Schema.optionalKey(MediaInfoSchema),
   size: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  svgFonts: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
   video: Schema.optionalKey(VideoInfoSchema),
 });
 export const probeMatches: Same<typeof ProbeSchema.Type, T.Probe> = true;

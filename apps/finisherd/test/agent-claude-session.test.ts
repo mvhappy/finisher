@@ -15,6 +15,7 @@ import type { CallGate, ProviderSession, SessionSpec } from "../src/agent/adapte
 import { ClaudeCodeAdapter, sessionUuid } from "../src/agent/claude/adapter.ts";
 import { accountCheck, accountKey, CliAccounts } from "../src/agent/cli/account.ts";
 import { CLAUDE_FLOOR } from "../src/agent/claude/detect.ts";
+import type { ClaudeCodeResidual } from "../src/agent/claude/residuals.ts";
 import { ClaudeModelCache } from "../src/agent/claude/models.ts";
 import { readProbeCache } from "../src/agent/claude/probe.ts";
 import { spawn } from "node:child_process";
@@ -118,7 +119,7 @@ interface Running {
   readonly projectDir: string;
 }
 
-async function claudeServer(script: Record<string, unknown>, opts: { status?: () => SandboxStatus; enabled?: boolean; path?: string } = {}): Promise<Running> {
+async function claudeServer(script: Record<string, unknown>, opts: { status?: () => SandboxStatus; enabled?: boolean; path?: string; residuals?: readonly ClaudeCodeResidual[] } = {}): Promise<Running> {
   const previous = setSandboxStatusSource(opts.status ?? NOT_READY);
   restore ??= previous;
   const serverData = join(tmp, "server-data");
@@ -126,7 +127,7 @@ async function claudeServer(script: Record<string, unknown>, opts: { status?: ()
   const binary = opts.path ?? install(script);
   writeFileSync(join(serverData, "settings.json"), JSON.stringify({ agents: { claudeCode: { enabled: opts.enabled ?? true, path: binary } } }));
   signInClaude(serverData);
-  server = new AgentServer(serverData, { timers: false });
+  server = new AgentServer(serverData, { timers: false, ...(opts.residuals === undefined ? {} : { claudeResiduals: opts.residuals }) });
   await server.start();
   const local = await server.local();
   const projectDir = join(tmp, "P");
@@ -253,6 +254,31 @@ describe("a turn through the runtime", () => {
   // Verified on 2.1.321 (7D Task 0, s1b/s1d): a steer never joins the running turn, whose
   // `result` has `queued_turn_count: 0` (as the fake's now). The session holds the steer and
   // writes it at that `result` as the next CLI turn of the same run.
+  withFake("residuals_warn_at_session_start: listed residuals are on the start's answer and the providers line, never an off switch (owner 2026-11-16)", async () => {
+    const residual: ClaudeCodeResidual = { id: "codexo-17-A1", class: "A", summary: "a probe still let through", spec: "§8.6.4" };
+    const r = await claudeServer({ steps: [{ expect: "user", cumulativeUsage: { inputTokens: 1, outputTokens: 1 } }] }, { residuals: [residual] });
+    // No `enabled` in settings.json: on by default, whatever the list says.
+    writeFileSync(join(r.serverData, "settings.json"), JSON.stringify({ agents: { claudeCode: { path: r.binary } } }));
+    const answer = ok<{ session: Session; warnings?: { code: string; message: string; details: Record<string, unknown> }[] }>(
+      await r.local.call("agent.session.start", { projectId: r.projectId, harness: "claudeCode", prompt: "go" }),
+    );
+    expect((await settle(r, answer.session.id)).status).toBe("idle");
+    const warned = (answer.warnings ?? []).filter((w) => w.code === "claudeCodeResiduals");
+    expect(warned).toHaveLength(1);
+    expect(warned[0]!.message).toContain("codexo-17-A1 (class A): a probe still let through");
+    const providers = ok<{ providers: { harness: string; enabled?: boolean; warnings?: { code: string }[] }[] }>(await r.local.call("agent.providers", {}));
+    const line = providers.providers.find((p) => p.harness === "claudeCode")!;
+    expect(line.enabled).toBe(true);
+    expect(line.warnings?.map((w) => w.code)).toContain("claudeCodeResiduals");
+  });
+
+  withFake("residuals_empty_no_start_warning: an empty list leaves the start's answer as it was", async () => {
+    const r = await claudeServer({ steps: [{ expect: "user", cumulativeUsage: { inputTokens: 1, outputTokens: 1 } }] }, { residuals: [] });
+    const answer = ok<{ session: Session; warnings?: { code: string }[] }>(await r.local.call("agent.session.start", { projectId: r.projectId, harness: "claudeCode", prompt: "go" }));
+    expect((await settle(r, answer.session.id)).status).toBe("idle");
+    expect((answer.warnings ?? []).map((w) => w.code)).not.toContain("claudeCodeResiduals");
+  });
+
   withFake("steer_stays_in_run: two results, one Finisher run", async () => {
     const r = await claudeServer({
       steps: [

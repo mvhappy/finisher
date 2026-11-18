@@ -22,7 +22,7 @@ import { AuditTag } from "./control/audit.ts";
 import { ConnectionRegistryTag, ConnectionsTag } from "./connections.ts";
 import { issueChallenge, mayChallenge, noteMinted } from "./auth/challenges.ts";
 import { actorFor, type CallMeta, Diagnostics } from "./diagnostics.ts";
-import { attemptJson, finError, toFinError } from "./errors.ts";
+import { finError, toFinError } from "./errors.ts";
 import { agentAsk as agentAskPort } from "./agent/approvals.ts";
 import { AgentCoreTag } from "./agent/core.ts";
 import { withOutcomes } from "./agent/outcomes.ts";
@@ -44,10 +44,14 @@ import { MediaCacheTag } from "./media/cache.ts";
 import { CapTokensTag, mediaUrl } from "./media/cap-tokens.ts";
 import { mediaCapabilities } from "./media/caps.ts";
 import { listen as mediaListen } from "./media/listen.ts";
+import { cacheProxyOf, render as mediaRender } from "./media/render.ts";
+import { templates as mediaTemplates } from "./media/templates.ts";
 import { look as mediaLook } from "./media/look.ts";
 import { probeDeep } from "./media/probe-deep.ts";
 import { MediaProxyTag, type ProxyService } from "./media/proxy.ts";
 import { reprobe } from "./media/reprobe.ts";
+import { matteEncode } from "./media/matte.ts";
+import { testHooks } from "@finisher/fin-node";
 import { requireAbsolute, requireAbsoluteOpt } from "./paths.ts";
 import { dropPayload, metaJson } from "./history.ts";
 import { LibraryServiceTag } from "./library/layer.ts";
@@ -55,10 +59,11 @@ import { cataloguedAt } from "./library/reach.ts";
 import { libraryHandlers } from "./library/rpc.ts";
 import { pluginHandlers } from "./plugins/rpc.ts";
 import { commandHandlers, PluginCommandsTag } from "./plugins/host/command-rpc.ts";
+import { SvgChecksTag } from "./media/svg-check.ts";
 import { txToCommit } from "./plugins/host/commit-channel.ts";
 import type { PluginCommandRunRequest } from "@finisher/core-types";
 import { PluginsTag } from "./plugins/registries.ts";
-import { probeFor } from "./probe.ts";
+import { assetProbe } from "./handlers-asset.ts";
 import { ProjectRegistry } from "./projects.ts";
 import { type AdminDeps, auditList, auditPurge, ServerControlTag, serverStatus, serverStop } from "./server-admin.ts";
 import { reporterFor } from "./sandbox/status.ts";
@@ -112,6 +117,8 @@ export const HandlersLive = FinRpcs.toLayer(
     const capTokens = yield* CapTokensTag;
     // Plugin commands (sp8b Task 9): served only where the plugin host runs.
     const pluginCommands = Option.getOrUndefined(yield* Effect.serviceOption(PluginCommandsTag));
+    // `media.svgCheck`'s verdicts (6D Decision 13): served where the job engine runs media checks.
+    const svgChecks = Option.getOrUndefined(yield* Effect.serviceOption(SvgChecksTag));
     const admin: AdminDeps = {
       control: yield* ServerControlTag,
       audit,
@@ -375,18 +382,11 @@ export const HandlersLive = FinRpcs.toLayer(
             Effect.tap(() => Effect.ignore(engine.warm("media"))),
           ),
         ),
-      // Protocol 2: the probe is for `projectId` (opened on demand, `PROJECT_NOT_FOUND` otherwise).
-      // For a principal with roots the file is opened beneath its project's folder, through no
-      // symlink: one swapped in after the chain's check, or a dangling one, is refused (`probe.ts`).
-      // `as: "matte"` probes a video file as a matte asset (6D Decision 22).
-      "asset.probe": ({ projectId, path, as }, options) =>
-        guard(
-          "asset.probe",
-          Effect.andThen(
-            registry.ensure(projectId),
-            Effect.flatMap(requireAbsolute("path", path), (p) => probeFor(chainOf(options)?.principal, projects, projectId, p, as)),
-          ),
-        ),
+      // Protocol 2, beneath the project's folder for a principal with roots, `as: "matte"`, an
+      // SVG checked in `media.svgCheck`'s throwaway worker and its unpinned fonts refused
+      // (`handlers-asset.ts`).
+      "asset.probe": ({ projectId, path, as, branch }, options) =>
+        guard("asset.probe", assetProbe({ registry, projects, ...(svgChecks === undefined ? {} : { svgChecks }) }, chainOf(options)?.principal, projectId, path, as, branch)),
       // The chain already strips a client's `via`; this is the backstop for a chainless caller.
       // The plugin host's own commit (sp8b Task 9, `commit-channel.ts`) adds its `via`, or checks
       // everything and commits nothing for a dry run.
@@ -456,7 +456,7 @@ export const HandlersLive = FinRpcs.toLayer(
         guard("eval.frame", registry.evalFrame(projectId, branch ?? "main", timeline, at, rev)),
       "eval.audio": ({ projectId, branch, timeline, from, to, rev }) =>
         guard("eval.audio", registry.evalAudio(projectId, branch ?? "main", timeline, from, to, rev)),
-      "media.look": (req, options) => guard("media.look", mediaLook(mediaDeps, ownerOf(options), req)),
+      "media.look": (req, options) => guard("media.look", mediaLook({ ...mediaDeps, capabilities: capabilitiesOf }, ownerOf(options), req)),
       "media.capabilities": (_, options) => guard("media.capabilities", capabilitiesOf(ownerOf(options))),
       // The media cache (6B-1 Task 13): its state, and an eviction down to the cap or `toGiB`.
       "media.cache.status": () => guard("media.cache.status", mediaCache.status()),
@@ -481,6 +481,14 @@ export const HandlersLive = FinRpcs.toLayer(
         guard("media.waveform", mediaProxy?.wave === undefined ? Effect.fail(finError("SERVER_UNAVAILABLE", "waveforms are not served here", { feature: "mediaWaveform" })) : mediaProxy.wave.request(ownerOf(options), req)),
       // 6C Task 21: `fin listen`'s measurements of a range.
       "media.listen": (req, options) => guard("media.listen", mediaListen(mediaDeps, ownerOf(options), req)),
+      // 6E Task 14: an export, after its preflight and `PreRender`; server data holds its commit record.
+      "media.render": (req, options) =>
+        guard("media.render", admin.control.serverData === undefined ? Effect.fail(finError("SERVER_UNAVAILABLE", "exports need the server's data folder", { feature: "mediaRender" })) : mediaRender({ serverData: admin.control.serverData, registry, engine, caps: () => mediaProxy?.capabilities.current(), packs: plugins.content.templateByRef, proxyOf: cacheProxyOf(() => mediaCache.cache), hooks: { engine: agentRuntime.hookWiring.engine, notices: agentRuntime.hookWiring.notices, sessions: agents.store } }, { owner: ownerOf(options), principal: principalOf(options) }, req)),
+      // 6E Task 15: `fin render --list-templates`.
+      "media.templates": (req) => guard("media.templates", mediaTemplates({ caps: () => mediaProxy?.capabilities.current(), packs: plugins.content.templates }, req)),
+      // 6D Task 17: a matte asset for a video asset (a producer, then `media.matteEncode`).
+      "media.matte.encode": (req, options) =>
+        guard("media.matte.encode", withMeta(options, (m) => matteEncode({ ...mediaDeps, stagings: mediaProxy?.mattes }, ownerOf(options), m, req, testHooks !== undefined))),
       "asset.reprobe": (req, options) =>
         guard(
           "asset.reprobe",
@@ -506,11 +514,8 @@ export const HandlersLive = FinRpcs.toLayer(
       "diagnostics.project": ({ projectId, collect }, options) =>
         guard(
           "diagnostics.project",
-          Effect.andThen(registry.ensure(projectId), () => {
-            const engine = registry.engineOf(projectId);
-            if (engine === undefined) return Effect.fail(finError("PROJECT_NOT_FOUND", `project ${projectId} is not open`, { projectId }));
-            return withCredential(options, (meta) => attemptJson<{ project: string; collect: "default" | "never" }>(() => engine.setCollect(collect, metaJson(meta))));
-          }),
+          // Through the registry's `on` (NODE-5): counted as a call, retried on a reopened engine, evicting a dead one.
+          withCredential(options, (meta) => registry.on<{ project: string; collect: "default" | "never" }>(projectId, (engine) => engine.setCollect(collect, metaJson(meta)))),
         ),
       "diagnostics.consent": ({ purpose, value }, options) =>
         guard(
@@ -535,7 +540,17 @@ export const HandlersLive = FinRpcs.toLayer(
       // 5B: pairing, devices, settings writes and the environment.
       ...reviewHandlers({ guard, reviews, projects, audit, transport: connections.transport, roles: () => new Set(agentRuntime.roles.keys()) }),
       ...deviceHandlers({ guard, pairing, access: deviceAccess, connections }),
-      ...settingsHandlers({ guard, serverData: admin.control.serverData ?? "", remote: remoteListener, audit }),
+      ...settingsHandlers({
+        guard,
+        serverData: admin.control.serverData ?? "",
+        remote: remoteListener,
+        audit,
+        transport: connections.transport,
+        afterReply: (clientId, requestId) => {
+          const link = connections.link(clientId);
+          return link?.afterReply === undefined ? undefined : (f) => link.afterReply!(f, requestId);
+        },
+      }),
       ...envHandlers({ guard, env: environment }),
     }), {
       connections,

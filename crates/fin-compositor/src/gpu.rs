@@ -19,7 +19,7 @@
 
 use fin_core::CoreError;
 use fin_core::eval::{FramePlan, Layer};
-use fin_media::Size;
+use fin_media::{Rotation, Size};
 
 use crate::accum::Start;
 use crate::blend;
@@ -28,17 +28,58 @@ pub(crate) use crate::gpu_pass::{ACC, OUT, bind, bind_from, pass, too_large, uni
 use crate::gpu_pass::{Frame, clear};
 use crate::ingest;
 use crate::layer;
+use crate::memory;
 use crate::mipgen::{chain_sizes, pick};
 use crate::output::RenderOutput;
-use crate::picture::{Picture, PictureProvider};
+use crate::picture::{FramePair, PartPicture, Picture, PictureProvider};
 use crate::pipelines::Pipelines;
 pub use crate::pipelines::Stage;
-use crate::placement::place;
+use crate::placement::place_in;
 use crate::pool::{Key, Pool, PoolStats};
 use crate::readback::{self, Readback};
 use crate::source::{Draw, walk};
 use crate::stage_inputs::InputCache;
 use crate::stages::StageChain;
+
+/// What a layer pass samples: a provider's picture (ingested into level 0; a blended clip's
+/// two frames ingested and mixed, 6D Decision 26), or a group's accumulation (level 0 as it is,
+/// shown at its display size; 6D Decision 11).
+#[derive(Clone, Copy)]
+pub(crate) enum Source<'a, 'p> {
+    Picture(&'a FramePair<'p>),
+    Group(&'a wgpu::Texture, Size),
+}
+
+impl Source<'_, '_> {
+    fn size(&self) -> Size {
+        match self {
+            Source::Picture(p) => p.a.size(),
+            Source::Group(t, _) => Size::new(t.width(), t.height()),
+        }
+    }
+
+    fn display(&self) -> Size {
+        match self {
+            Source::Picture(p) => p.a.display(),
+            Source::Group(_, d) => *d,
+        }
+    }
+
+    fn rotation(&self) -> Rotation {
+        match self {
+            Source::Picture(p) => p.a.rotation(),
+            Source::Group(..) => Rotation::R0,
+        }
+    }
+
+    /// Where a caption's raster lies in its base box (6D Task 20).
+    fn part(&self) -> Option<crate::RectF64> {
+        match self {
+            Source::Picture(p) => p.a.part(),
+            Source::Group(..) => None,
+        }
+    }
+}
 
 /// The GPU compositor: pipelines, the texture pool, the sampler and the readback buffer.
 pub struct Compositor {
@@ -103,7 +144,7 @@ impl Compositor {
     }
 
     /// How many stage inputs (LUT and matte textures) were uploaded since the compositor was
-    /// made: once per `Arc` while consecutive frames use it.
+    /// made: once per `Arc` a frame (pooled uploads, `stage_inputs.rs`).
     pub fn stage_inputs_uploaded(&self) -> usize {
         self.inputs.uploaded
     }
@@ -133,14 +174,14 @@ impl Compositor {
         gpu.check_lost()?;
         let _ = gpu.take_uncaptured();
         if out.width == 0 || out.height == 0 {
-            let skipped = walk(plan, src, out, |_| Ok::<(), CoreError>(()))?;
+            let (skipped, _) = walk(plan, src, out, |_| Ok::<(), CoreError>(()))?;
             return Ok(RenderOutput {
                 size: out,
                 rgba8: Vec::new(),
                 skipped,
             });
         }
-        let (skipped, buffer) = self.scoped(gpu, |c| c.encode(gpu, plan, src, out, start))?;
+        let (skipped, buffer) = self.scoped(gpu, out, |c| c.encode(gpu, plan, src, out, start))?;
         let started = std::time::Instant::now();
         let rgba8 = readback::read(gpu, &buffer, out.width, out.height)?;
         self.last_readback_micros =
@@ -152,15 +193,17 @@ impl Compositor {
         })
     }
 
-    /// Runs `f` (which records and submits GPU work) inside out-of-memory, internal and
-    /// validation error scopes and ends the pool's frame; the first error a scope caught, or a
-    /// lost device, wins over `f`'s own answer. Anything but `INTERNAL` clears the pool and the
-    /// readback buffer.
+    /// Runs `f` (which records and submits GPU work for an output of `out`) inside
+    /// out-of-memory, internal and validation error scopes, as a frame of the pool (its caps,
+    /// [`crate::memory`]); the first error a scope caught, or a lost device, wins over `f`'s own
+    /// answer. Anything but `INTERNAL` clears the pool and the readback buffer.
     pub(crate) fn scoped<T>(
         &mut self,
         gpu: &Gpu,
+        out: Size,
         f: impl FnOnce(&mut Self) -> Result<T, CoreError>,
     ) -> Result<T, CoreError> {
+        self.pool.begin_frame(memory::frame_cap(out));
         let oom = gpu
             .device()
             .push_error_scope(wgpu::ErrorFilter::OutOfMemory);
@@ -172,7 +215,7 @@ impl Compositor {
         let invalid = pollster::block_on(validation.pop());
         let broken = pollster::block_on(internal.pop());
         let no_memory = pollster::block_on(oom.pop());
-        self.pool.end_frame();
+        self.pool.end_frame(memory::retained_cap(out));
         self.inputs.end_frame();
         let failed = gpu
             .check_lost()
@@ -213,10 +256,11 @@ impl Compositor {
                 .union(wgpu::TextureUsages::COPY_SRC)
                 .union(wgpu::TextureUsages::COPY_DST),
             mips: 1,
+            depth: 1,
         };
         let acc = [
-            self.pool.acquire(device, acc_key),
-            self.pool.acquire(device, acc_key),
+            self.pool.acquire(device, acc_key)?,
+            self.pool.acquire(device, acc_key)?,
         ];
         let mut f = Frame {
             gpu,
@@ -227,26 +271,27 @@ impl Compositor {
             acc_key,
             resolution: plan.resolution,
             out,
+            parents: Vec::new(),
         };
         let colour = match start {
             Start::OpaqueBlack => wgpu::Color::BLACK,
             Start::Transparent => wgpu::Color::TRANSPARENT,
         };
         clear(&mut f.enc, &f.acc[0], colour);
-        let skipped = walk(plan, src, out, |d| match d {
-            Draw::Layer(l, frame, chain, onto) => {
-                self.onto(&mut f, onto, |c, f| c.draw(f, l, frame, chain))
-            }
+        let (skipped, bound) = walk(plan, src, out, |d| match d {
+            Draw::Layer(l, pic, chain, onto) => self.onto(&mut f, onto, |c, f| {
+                c.draw(f, l, Source::Picture(pic), chain)
+            }),
             Draw::Adjust(a, onto) => self.onto(&mut f, onto, |c, f| c.adjust(f, a)),
-            Draw::Open => {
-                self.open(&mut f);
-                Ok(())
-            }
+            Draw::Open => self.open(&mut f),
             Draw::Close(c) => {
                 self.close(&mut f, c);
                 Ok(())
             }
+            Draw::Push(g) => self.push(&mut f, g),
+            Draw::Pop(l, g, chain, onto) => self.pop(&mut f, l, g, chain, onto),
         })?;
+        debug_assert!(f.parents.is_empty(), "every group closed");
         let target = self.pool.acquire(
             device,
             Key {
@@ -255,7 +300,14 @@ impl Compositor {
                 format: OUT,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
                 mips: 1,
+                depth: 1,
             },
+        )?;
+        // The walk's bound holds what the pool handed out (`memory::Ledger`).
+        debug_assert!(
+            self.pool.stats().peak <= bound,
+            "the pool held {} bytes, past the walk's bound {bound}",
+            self.pool.stats().peak
         );
         let p = self.pipelines.get(device, Stage::Output);
         let acc_view = view(&f.acc[f.cur]);
@@ -281,18 +333,23 @@ impl Compositor {
     }
 
     /// Ingests `pic` into level 0 of `levels`.
-    fn ingest(&mut self, f: &mut Frame<'_>, pic: &Picture, level0: &wgpu::Texture) {
+    pub(crate) fn ingest(
+        &mut self,
+        f: &mut Frame<'_>,
+        pic: &Picture,
+        level0: &wgpu::Texture,
+    ) -> Result<(), CoreError> {
         let (device, queue) = (f.gpu.device(), f.gpu.queue());
         let (stage, uniforms, planes) = match pic {
             Picture::Yuv(src) => (
                 ingest::stage(src.format),
                 ingest::uniforms(src).to_vec(),
-                ingest::upload(device, queue, &mut self.pool, src),
+                ingest::upload(device, queue, &mut self.pool, src)?,
             ),
-            Picture::Rgba(r) => (
+            Picture::Rgba(r) | Picture::Part(PartPicture { raster: r, .. }) => (
                 Stage::IngestRgba,
                 ingest::rgba_uniforms(r).to_vec(),
-                vec![ingest::upload_rgba(device, queue, &mut self.pool, r)],
+                vec![ingest::upload_rgba(device, queue, &mut self.pool, r)?],
             ),
         };
         let pi = self.pipelines.get(device, stage);
@@ -309,17 +366,43 @@ impl Compositor {
             &g,
             None,
         );
+        Ok(())
     }
 
-    fn draw(
+    /// Draws layer `l` from `src` (a picture, ingested; or a group's accumulation, sampled as
+    /// it is) with its stage chain onto the current accumulation. The draw's intermediates
+    /// (levels, stage passes, blend scratch) go back to the pool once its passes are recorded
+    /// (`memory`: one draw's at a time); its uploads stay out until the frame ends.
+    pub(crate) fn draw(
         &mut self,
         f: &mut Frame<'_>,
         l: &Layer,
-        pic: &Picture,
+        src: Source<'_, '_>,
         chain: &StageChain,
     ) -> Result<(), CoreError> {
-        let size = pic.size();
-        let Some(p) = place(l, size, pic.display(), pic.rotation(), f.resolution, f.out) else {
+        let mark = self.pool.mark();
+        let drawn = self.draw_once(f, l, src, chain);
+        self.pool.release_since(mark);
+        drawn
+    }
+
+    fn draw_once(
+        &mut self,
+        f: &mut Frame<'_>,
+        l: &Layer,
+        src: Source<'_, '_>,
+        chain: &StageChain,
+    ) -> Result<(), CoreError> {
+        let size = src.size();
+        let Some(p) = place_in(
+            l,
+            size,
+            src.display(),
+            src.rotation(),
+            src.part(),
+            f.resolution,
+            f.out,
+        ) else {
             return Ok(());
         };
         let Some(edges) = layer::edges(&p.quad) else {
@@ -333,20 +416,27 @@ impl Compositor {
         if size.width > max || size.height > max {
             return Err(too_large("source picture", size, max));
         }
-        // Ingest into level 0, then the levels the sample needs; with stages, the levels down
-        // to the processed one, the stages, and the processed picture's own levels, sampled at
-        // `L − ℓ − level_delta` (6D Decision 5).
+        // Ingest into level 0 (a group's accumulation is level 0), then the levels the sample
+        // needs; with stages, the levels down to the processed one, the stages, and the
+        // processed picture's own levels, sampled at `L − ℓ − level_delta` (6D Decision 5).
         let to = if chain.is_empty() {
             p.level
         } else {
             f64::from(chain.context.level)
         };
         let sizes = chain_sizes(size.width, size.height, to);
-        let mut levels: Vec<wgpu::Texture> = sizes
-            .iter()
-            .map(|&(w, h)| self.scratch(device, w, h))
-            .collect();
-        self.ingest(f, pic, &levels[0]);
+        let mut levels: Vec<wgpu::Texture> = Vec::with_capacity(sizes.len());
+        match src {
+            Source::Picture(pair) => {
+                let level0 = self.scratch(device, size.width, size.height)?;
+                self.ingest_pair(f, pair, &level0)?;
+                levels.push(level0);
+            }
+            Source::Group(t, _) => levels.push(t.clone()),
+        }
+        for &(w, h) in &sizes[1..] {
+            levels.push(self.scratch(device, w, h)?);
+        }
         self.box_levels(f, &levels);
         let mut level = p.level;
         if !chain.is_empty() {
@@ -357,7 +447,7 @@ impl Compositor {
             let sizes = chain_sizes(processed.width(), processed.height(), level);
             levels = vec![processed];
             for &(w, h) in &sizes[1..] {
-                levels.push(self.scratch(device, w, h));
+                levels.push(self.scratch(device, w, h)?);
             }
             self.box_levels(f, &levels);
         }
@@ -393,7 +483,7 @@ impl Compositor {
             );
             return Ok(());
         }
-        let scratch = self.pool.acquire(device, f.acc_key);
+        let scratch = self.pool.acquire(device, f.acc_key)?;
         let clear = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
         pass(&mut f.enc, &scratch, clear, &pl, &g, scissor);
         let pb = self

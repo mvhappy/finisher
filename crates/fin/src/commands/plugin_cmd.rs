@@ -223,14 +223,10 @@ fn write_cache(file: &Path, list: &PluginCommandList) {
 }
 
 /// `plugin.commands`, cached.
-fn fetch(backend: &dyn Backend) -> Result<PluginCommandList, CoreError> {
+pub(super) fn fetch(backend: &dyn Backend) -> Result<PluginCommandList, CoreError> {
     let value = backend.server_call("plugin.commands", json!({}))?;
-    let list: PluginCommandList = serde_json::from_value(value.clone()).map_err(|e| {
-        internal(
-            format!("plugin.commands answered an unexpected shape: {e}"),
-            json!({ "answer": value }),
-        )
-    })?;
+    let list: PluginCommandList = serde_json::from_value(value.clone())
+        .map_err(|e| crate::error_bounds::undecodable("plugin.commands", e, &value))?;
     if let Some(file) = cache_file() {
         write_cache(&file, &list);
     }

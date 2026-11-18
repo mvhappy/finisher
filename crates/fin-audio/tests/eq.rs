@@ -77,6 +77,7 @@ fn item(asset: &str, from: Rational, to: Rational, effects: Vec<AudioEffectPlan>
             interp: Interp::Linear,
             u: [0.0, 1.0],
             shapes: vec![],
+            add: vec![],
         }],
         pan: vec![PanSegment {
             from,
@@ -84,16 +85,18 @@ fn item(asset: &str, from: Rational, to: Rational, effects: Vec<AudioEffectPlan>
             pan: [0.0, 0.0],
             interp: Interp::Linear,
             u: [0.0, 1.0],
+            add: vec![],
         }],
         effects,
+        pre_roll: None,
     }
 }
 
 /// Runs `x` (mono, starting at the item's first sample) through `item`'s chain in calls of
 /// `block` samples.
 fn chain_mono(it: &AudioItem, x: &[f32], block: usize) -> Vec<f32> {
-    let mut chain = Chain::new(it, SourceLayout::Mono).unwrap();
     let start = sample_at(it.from).unwrap();
+    let mut chain = Chain::new(it, SourceLayout::Mono, start, start).unwrap();
     let mut out = Vec::with_capacity(x.len());
     for (k, piece) in x.chunks(block).enumerate() {
         let mut buf = Canonical::Mono(piece.to_vec());
@@ -381,7 +384,7 @@ fn mono_and_stereo_channels_filtered_alike() {
     );
     let it = item("a", s(0), s(1), vec![fx]);
     let mono = chain_mono(&it, &x, 1_000);
-    let mut chain = Chain::new(&it, SourceLayout::Stereo).unwrap();
+    let mut chain = Chain::new(&it, SourceLayout::Stereo, 0, 0).unwrap();
     let mut buf = Canonical::Stereo(Stereo {
         l: x.clone(),
         r: x.clone(),
@@ -439,7 +442,7 @@ fn golden_hash() {
         h.update(&l.to_le_bytes());
         h.update(&r.to_le_bytes());
     }
-    assert_eq!(fin_audio::AUDIO_VERSION, 2);
+    assert_eq!(fin_audio::AUDIO_VERSION, 5);
     assert_eq!(
         h.finalize().to_hex().as_str(),
         "46c0e17d671eacae6f74c9a6e6ae06a5112177aa7af2ebfe8ac2798ef222ca1d"

@@ -85,18 +85,20 @@ enum Visit {
 
 /// The candidate samples of one edit in composition order: binary search over `order`
 /// (sample indices sorted by composition time) for those starting in
-/// `[edit start − longest duration, edit end)`.
+/// `[edit start − longest composition length, edit end)`. `ends` holds each sample's composition
+/// end (by sample index).
 fn shown<'a>(
     samples: &'a [Sample],
     order: &'a [u32],
+    ends: &'a [i64],
     longest: i64,
     (at, mt, end): (i64, i64, i64),
 ) -> impl Iterator<Item = Visit> + 'a {
     let lo = order.partition_point(|&i| samples[i as usize].ct() < mt.saturating_sub(longest));
     let hi = order.partition_point(|&i| samples[i as usize].ct() < end);
     order[lo..hi.max(lo)].iter().map(move |&i| {
-        let s = &samples[i as usize];
-        if s.ce() <= mt {
+        let (s, ce) = (&samples[i as usize], ends[i as usize]);
+        if ce <= mt {
             return Visit::Before;
         }
         let pts = s
@@ -104,11 +106,7 @@ fn shown<'a>(
             .max(mt)
             .checked_sub(mt)
             .and_then(|d| at.checked_add(d));
-        let stop = s
-            .ce()
-            .min(end)
-            .checked_sub(mt)
-            .and_then(|d| at.checked_add(d));
+        let stop = ce.min(end).checked_sub(mt).and_then(|d| at.checked_add(d));
         match pts.zip(stop) {
             Some((p, e)) => Visit::Frame(i, p, e),
             None => Visit::Overflow,
@@ -136,15 +134,25 @@ pub(crate) fn present(
     };
     let mut order: Vec<u32> = (0..samples.len() as u32).collect();
     order.sort_by_key(|&i| (samples[i as usize].ct(), i));
-    let longest = samples
+    // A frame ends where the next one in composition order starts (MEDIAIO-3: with VFR and
+    // B-frames its decode duration is not its composition length), the last after its duration.
+    let mut ends = vec![0i64; samples.len()];
+    for (k, &i) in order.iter().enumerate() {
+        let s = &samples[i as usize];
+        ends[i as usize] = match order.get(k + 1) {
+            Some(&j) => samples[j as usize].ct(),
+            None => s.ct() + i64::from(s.duration),
+        };
+    }
+    let longest = order
         .iter()
-        .map(|s| i64::from(s.duration))
+        .map(|&i| ends[i as usize].saturating_sub(samples[i as usize].ct()))
         .max()
         .unwrap_or(0);
     let overflow = || corrupt("an edit list moves a frame past the time range", 0, "elst");
     let (mut count, mut work) = (0u64, 0u64);
     for &span in &spans {
-        for v in shown(samples, &order, longest, span) {
+        for v in shown(samples, &order, &ends, longest, span) {
             work += 1;
             if work > max.saturating_mul(2) {
                 return Err(limit("maxEditWork", work, max.saturating_mul(2)));
@@ -163,7 +171,7 @@ pub(crate) fn present(
     }
     let mut frames: Vec<(FrameEntry, i64)> = Vec::with_capacity(count as usize);
     for &span in &spans {
-        for v in shown(samples, &order, longest, span) {
+        for v in shown(samples, &order, &ends, longest, span) {
             let Visit::Frame(i, pts, stop) = v else {
                 continue;
             };
@@ -204,25 +212,190 @@ pub(crate) fn present(
     Ok((frames.into_iter().map(|(f, _)| f).collect(), sync))
 }
 
-/// An audio track's priming (media ticks before the first presented sample) and presented
-/// length in media ticks.
+/// One presented run of an audio track, in samples at its rate: output frames
+/// `at..at + (to − from)` are the decoded samples `from..to`, counted from the first decoded
+/// sample (priming included). Runs come in presentation order and never overlap in output;
+/// output frames no run covers are silence (an empty edit).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AudioRun {
+    pub at: u64,
+    pub from: u64,
+    pub to: u64,
+}
+
+/// An audio track's presentation after its edit list (readiness audit MEDIAIO-1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AudioTiming {
+    /// The edits with media in them, in samples.
+    pub runs: Vec<AudioRun>,
+    /// The first run's media start in samples (the encoder delay); without a run, the first
+    /// edit with media's media time.
+    pub priming: u64,
+    /// Where the presentation ends, in samples: after the last edit, an empty one included
+    /// (its silence is presented too). At most `i64::MAX`.
+    pub frames: u64,
+}
+
+/// The presentation of an audio track of `samples` at `rate` under `edits` (not empty).
+///
+/// Every presentation position is the edit list's movie time from its origin, rounded down to
+/// a sample once: a run starts where its edit does and never outlasts it, so rounding never
+/// accumulates and the whole presentation is within one sample of the edit list's length. Each
+/// edit's media is clamped to the track; an edit with none left, or an empty one, presents
+/// silence (its time passes). Two edits that meet in the media can round to one run ending
+/// past the next one's start (by less than a movie tick plus a media tick): the first is cut
+/// where the next starts, so it does not read as going back. A presentation position past
+/// `i64` is `MEDIA_CORRUPT`.
 pub(crate) fn audio_timing(
     samples: &[Sample],
     edits: &[Edit],
     media_ts: u32,
     movie_ts: u32,
-) -> (u64, u64) {
-    let total: u64 = samples.iter().map(|s| s.duration as u64).sum();
-    let spans = spans(edits, media_ts, movie_ts);
-    match spans.first() {
-        None => (0, total),
-        Some(&(_, mt, _)) => {
-            let shown: i64 = spans
-                .iter()
-                .map(|&(_, a, b)| b.min(total as i64) - a.max(0))
-                .filter(|&d| d > 0)
-                .sum();
-            (mt.max(0) as u64, shown.max(0) as u64)
+    rate: u32,
+) -> Result<AudioTiming, CoreError> {
+    let overflow = || corrupt("an audio edit list presents past the time range", 0, "elst");
+    let (rate, media_ts, movie_ts) = (
+        u128::from(rate),
+        u128::from(media_ts.max(1)),
+        u128::from(movie_ts.max(1)),
+    );
+    let ticks: u128 = samples.iter().map(|s| u128::from(s.duration)).sum();
+    let total = (ticks * rate / media_ts).min(u64::MAX as u128) as u64;
+    // A position in the presentation: within `i64`, as the duration it becomes must be.
+    let position = |n: u128| {
+        u64::try_from(n)
+            .ok()
+            .filter(|&n| n <= i64::MAX as u64)
+            .ok_or_else(overflow)
+    };
+    let (mut runs, mut movie, mut frames, mut first) = (Vec::new(), 0u128, 0u64, None);
+    for (k, e) in edits.iter().enumerate() {
+        let at = position(movie * rate / movie_ts)?;
+        // At most 1,024 edits of `u64` ticks: no `u128` overflow.
+        movie += u128::from(e.duration);
+        let end = position(movie * rate / movie_ts)?;
+        let Some(mt) = e.media_time else {
+            frames = frames.max(end);
+            continue;
+        };
+        let from = (mt.max(0) as u128 * rate / media_ts).min(u128::from(total)) as u64;
+        first.get_or_insert(from);
+        // A last edit of duration 0 runs to the end of the media.
+        let open = e.duration == 0 && k + 1 == edits.len();
+        let len = match open {
+            true => total - from,
+            false => (end - at).min(total - from),
+        };
+        let stop = position(u128::from(at) + u128::from(len))?;
+        frames = frames.max(stop).max(end);
+        if len > 0 {
+            runs.push(AudioRun {
+                at,
+                from,
+                to: from + len,
+            });
         }
+    }
+    // Rounding the movie and the media apart: at most a movie tick and a media tick of samples.
+    let slack = (rate.div_ceil(movie_ts) + rate.div_ceil(media_ts)) as u64;
+    for k in 1..runs.len() {
+        let next = runs[k].from;
+        let r = &mut runs[k - 1];
+        if r.from < next && next < r.to && r.to - next <= slack {
+            r.to = next;
+        }
+    }
+    let priming = runs.first().map(|r| r.from).or(first).unwrap_or(0);
+    Ok(AudioTiming {
+        runs,
+        priming,
+        frames,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// MEDIAIO-4: 1,024 edits that each present all of a track of 2.2 M samples of `u32::MAX`
+    /// ticks sum past `i64` (a panic in debug builds and a wrapped length in release ones,
+    /// when the lengths were summed): `MEDIA_CORRUPT`.
+    #[test]
+    fn audio_presentation_past_i64_is_corrupt() {
+        let s = Sample::checked(0, 0, u32::MAX, 1, 0, true).unwrap();
+        let samples = vec![s; 2_200_000];
+        let total: u64 = samples.iter().map(|s| u64::from(s.duration)).sum();
+        let edits = vec![
+            Edit {
+                duration: total,
+                media_time: Some(0),
+            };
+            MAX_EDITS as usize
+        ];
+        let e = audio_timing(&samples, &edits, 1, 1, 1).unwrap_err();
+        assert_eq!(e.code, "MEDIA_CORRUPT", "{e:?}");
+        // One such edit is fine.
+        let t = audio_timing(&samples, &edits[..1], 1, 1, 1).unwrap();
+        assert_eq!(
+            t.runs,
+            [AudioRun {
+                at: 0,
+                from: 0,
+                to: total
+            }]
+        );
+    }
+
+    /// Review of 0479509c (finding 2): 1,000 one-tick edits at movie timescale 1,001 over media
+    /// at 44,100 ticks read at 48,000 Hz. Rounding each run's media ends on its own made runs
+    /// longer than their intervals, and pushing each after the one before drifted the whole
+    /// presentation to 48,000 frames. Runs stay inside their intervals, and the presentation
+    /// ends where the edit list does (1,000/1,001 s, 47,952.05 frames) to within one sample.
+    #[test]
+    fn rounding_never_drifts_the_presentation() {
+        let s = |k: i64| Sample::checked(k * 1024, 0, 1024, 1, 0, true).unwrap();
+        let samples: Vec<Sample> = (0..150).map(s).collect();
+        let edits: Vec<Edit> = (0..1000)
+            .map(|k| Edit {
+                duration: 1,
+                media_time: Some(8 + 147 * k),
+            })
+            .collect();
+        let t = audio_timing(&samples, &edits, 44_100, 1001, 48_000).unwrap();
+        assert_eq!(t.runs.len(), 1000);
+        assert_eq!(t.frames, 47_952);
+        for (k, r) in t.runs.iter().enumerate() {
+            let (start, end) = (k as u64 * 48_000 / 1001, (k as u64 + 1) * 48_000 / 1001);
+            assert!(r.at == start && r.at + (r.to - r.from) <= end, "{k}: {r:?}");
+        }
+        let shown: u64 = t.runs.iter().map(|r| r.to - r.from).sum();
+        assert!(shown.abs_diff(47_952) <= 1, "{shown}");
+    }
+
+    /// Edit intervals that meet in the media meet in the samples too, whatever the rounding:
+    /// contiguous media is never refused as going back (`audioEditOrder`).
+    #[test]
+    fn contiguous_edits_stay_in_media_order() {
+        let s = |k: i64| Sample::checked(k * 1024, 0, 1024, 1, 0, true).unwrap();
+        let samples: Vec<Sample> = (0..150).map(s).collect();
+        // 10 movie ticks at 1,001 are 440.56… media ticks at 44,100: the second edit's media
+        // starts at 440 ticks, sample 478.91…, where the first one's interval ends at 479.52….
+        let edits = [
+            Edit {
+                duration: 10,
+                media_time: Some(0),
+            },
+            Edit {
+                duration: 10,
+                media_time: Some(440),
+            },
+        ];
+        let t = audio_timing(&samples, &edits, 44_100, 1001, 48_000).unwrap();
+        assert!(
+            t.runs.windows(2).all(|w| w[1].from >= w[0].to),
+            "{:?}",
+            t.runs
+        );
+        assert_eq!(t.frames, 20 * 48_000 / 1001);
     }
 }

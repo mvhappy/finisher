@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use fin_codecs::FrameReader;
 use fin_codecs::fixture::{ClipSpec, pattern_clip};
-use fin_compositor::{AdapterChoice, Gpu, LayerIssue, SourceFrame, SourceProvider};
+use fin_compositor::{Gpu, LayerIssue, SourceFrame, SourceProvider};
 use fin_container::{CodecConfig, Limits, Mp4Options, Mp4Writer, VideoTrackConfig};
 use fin_core::eval::{FramePlan, Layer, eval_frame};
 use fin_core::{
@@ -43,7 +43,7 @@ pub fn r(s: &str) -> Rational {
 /// Whether the GPU tests run: an adapter `FIN_GPU` names exists, else a notice and `false`
 /// (`FIN_REQUIRE_GPU=1` fails instead).
 pub fn gpu_or_skip(test: &str) -> bool {
-    match AdapterChoice::from_env().and_then(Gpu::new) {
+    match Gpu::from_env(false) {
         Ok(_) => true,
         Err(e) if std::env::var("FIN_REQUIRE_GPU").as_deref() == Ok("1") => {
             panic!("{test}: FIN_REQUIRE_GPU=1 but {e}")
@@ -55,11 +55,60 @@ pub fn gpu_or_skip(test: &str) -> bool {
     }
 }
 
-/// The environment a host would give the worker: `FIN_GPU` when set, and the Vulkan loader's
-/// ICD variables when the test run names a driver (a software one on a host without a GPU).
+/// [`gpu_or_skip`] for a platform-codec row: `FIN_REQUIRE_PLATFORM_CODECS=1` requires the GPU
+/// too, so a required row cannot pass untested on a machine whose GPU did not open.
+pub fn platform_gpu_or_skip(test: &str) -> bool {
+    if std::env::var("FIN_REQUIRE_PLATFORM_CODECS").as_deref() == Ok("1") {
+        if let Err(e) = Gpu::from_env(false) {
+            panic!("{test}: FIN_REQUIRE_PLATFORM_CODECS=1 but no GPU adapter ({e})")
+        }
+        return true;
+    }
+    gpu_or_skip(test)
+}
+
+/// The decoder the worker opens for the fixtures' 8-bit 4:2:0 AV1 clips (the first of
+/// `fin_codecs::probe::backends()`: VideoToolbox on an Apple M3 or later, Microsoft's Media
+/// Foundation decoder on Windows with the AV1 Video Extension, else dav1d): its
+/// name, vendor class (part of every cache key) and whether it decodes in hardware.
+pub fn av1_decoder() -> (&'static str, fin_media::backend::VendorClass, bool) {
+    av1_decoder_avoiding(None)
+}
+
+/// [`av1_decoder`] of a job told to avoid the backend `avoid` (the first other candidate).
+pub fn av1_decoder_avoiding(
+    avoid: Option<&str>,
+) -> (&'static str, fin_media::backend::VendorClass, bool) {
+    let s = fin_codecs::StreamDesc {
+        codec: fin_media::VideoCodec::Av1,
+        profile: Some(fin_media::jobs::Profile::Main),
+        bit_depth: 8,
+        chroma: fin_media::Chroma::Yuv420,
+    };
+    let backends = fin_codecs::probe::backends();
+    let d = (backends.decoder_candidates(&s, None).into_iter())
+        .find(|d| Some(d.entry().name) != avoid)
+        .expect("an AV1 decoder");
+    (d.entry().name, d.entry().class, d.hw())
+}
+
+/// Who tone-maps an HDR AV1 fixture: the OS when VideoToolbox decodes it (6B-1 Task 4), else
+/// the shader (Task 10; Media Foundation, class `os` too, gives HDR as decoded: Task 6).
+pub fn hdr_mapping() -> fin_media::jobs::ToneMapped {
+    if av1_decoder().0 == "videotoolbox" {
+        fin_media::jobs::ToneMapped::Os
+    } else {
+        fin_media::jobs::ToneMapped::Shader
+    }
+}
+
+/// The environment a host would give the worker: `FIN_GPU` and `FIN_GPU_ADAPTER` when set, and
+/// the Vulkan loader's ICD variables when the test run names a driver (a software one on a host
+/// without a GPU).
 pub fn worker_env() -> Vec<(&'static str, String)> {
     [
         "FIN_GPU",
+        "FIN_GPU_ADAPTER",
         "VK_ICD_FILENAMES",
         "VK_DRIVER_FILES",
         "VK_ADD_DRIVER_FILES",
@@ -230,6 +279,7 @@ impl Fixture {
             fingerprint: fp.into(),
             original: Some(original(p)),
             proxies: Vec::new(),
+            refused: None,
         };
         RenderManifest {
             version: MANIFEST_VERSION,
@@ -405,14 +455,18 @@ impl ProxyEntry {
 /// Runs `media.proxy` (tier `1080`, AV1) on the fixture's AV1 clip and files its output the way
 /// the cache does.
 pub fn make_proxy(fx: &Fixture) -> ProxyEntry {
-    use fin_media::backend::VendorClass;
+    make_proxy_of(fx.manifest().asset(&fx.av1_id).unwrap())
+}
+
+/// [`make_proxy`] of any AV1 manifest asset of fingerprint `fp-av1` (its original present).
+pub fn make_proxy_of(asset: &fin_media::jobs::ManifestAsset) -> ProxyEntry {
     use fin_media::jobs::{ProxyCodec, ProxyParams, ProxyTier, proxy_key};
     let tier = ProxyTier::Preview;
     let key = proxy_key(
         "fp-av1",
         tier,
         ProxyCodec::Av1,
-        VendorClass::Software,
+        av1_decoder().1,
         fin_media::jobs::ProxySourceAudio::None,
     )
     .to_string();
@@ -420,10 +474,10 @@ pub fn make_proxy(fx: &Fixture) -> ProxyEntry {
         fingerprint: "fp-av1".into(),
         tier,
         codec: ProxyCodec::Av1,
-        decoder_class: VendorClass::Software,
+        decoder_class: av1_decoder().1,
         audio: fin_media::jobs::ProxySourceAudio::None,
         key: key.clone(),
-        asset: Some(fx.av1_id.clone()),
+        asset: Some(asset.asset.clone()),
         file: None,
         project_id: None,
         branch: None,
@@ -432,8 +486,10 @@ pub fn make_proxy(fx: &Fixture) -> ProxyEntry {
     };
     let job = Job::new();
     let manifest = RenderManifest {
-        assets: vec![fx.manifest().asset(&fx.av1_id).unwrap().clone()],
-        ..fx.manifest()
+        version: fin_media::jobs::MANIFEST_VERSION,
+        assets: vec![asset.clone()],
+        fonts: Default::default(),
+        pcm: Default::default(),
     };
     std::fs::write(
         job.path("in/manifest.json"),
@@ -490,65 +546,8 @@ impl Fixture {
     }
 }
 
-/// PSNR in dB over the colour channels of two RGBA8 images (infinite when equal).
-pub fn psnr_rgb(a: &[u8], b: &[u8]) -> f64 {
-    assert_eq!(a.len(), b.len());
-    let (mut sq, mut n) = (0f64, 0f64);
-    // Every fourth byte is alpha.
-    for (i, (x, y)) in a.iter().zip(b).enumerate() {
-        if i % 4 != 3 {
-            sq += (f64::from(*x) - f64::from(*y)).powi(2);
-            n += 1.0;
-        }
-    }
-    if sq == 0.0 {
-        f64::INFINITY
-    } else {
-        10.0 * (255.0 * 255.0 / (sq / n)).log10()
-    }
-}
-
-/// Mean SSIM over the luma (BT.709 weights) of two RGBA8 images of `width`, in 8×8 windows
-/// stepped by 4 (Wang et al. 2004, uniform window, `K1` 0.01, `K2` 0.03, `L` 255).
-pub fn ssim_luma(a: &[u8], b: &[u8], width: u32) -> f64 {
-    assert_eq!(a.len(), b.len());
-    let luma = |p: &[u8]| -> Vec<f64> {
-        p.as_chunks::<4>()
-            .0
-            .iter()
-            .map(|px| {
-                0.2126 * f64::from(px[0]) + 0.7152 * f64::from(px[1]) + 0.0722 * f64::from(px[2])
-            })
-            .collect()
-    };
-    let (x, y) = (luma(a), luma(b));
-    let w = width as usize;
-    let h = x.len() / w;
-    let (c1, c2) = ((0.01f64 * 255.0).powi(2), (0.03f64 * 255.0).powi(2));
-    const WIN: usize = 8;
-    let (mut total, mut windows) = (0f64, 0u32);
-    for top in (0..=h - WIN).step_by(4) {
-        for left in (0..=w - WIN).step_by(4) {
-            let (mut sx, mut sy, mut sxx, mut syy, mut sxy) = (0f64, 0f64, 0f64, 0f64, 0f64);
-            for r in top..top + WIN {
-                for c in left..left + WIN {
-                    let (p, q) = (x[r * w + c], y[r * w + c]);
-                    sx += p;
-                    sy += q;
-                    sxx += p * p;
-                    syy += q * q;
-                    sxy += p * q;
-                }
-            }
-            let n = (WIN * WIN) as f64;
-            let (mx, my) = (sx / n, sy / n);
-            let vx = sxx / n - mx * mx;
-            let vy = syy / n - my * my;
-            let cov = sxy / n - mx * my;
-            total += ((2.0 * mx * my + c1) * (2.0 * cov + c2))
-                / ((mx * mx + my * my + c1) * (vx + vy + c2));
-            windows += 1;
-        }
-    }
-    total / f64::from(windows)
-}
+// The PSNR and SSIM moved to `fin_media::quality` (6E plan Task 1), so the export's own
+// verification and these tests share one definition.
+// Not every test binary that loads this module uses them.
+#[allow(unused_imports)]
+pub use fin_media::quality::{psnr_rgb, ssim_luma};

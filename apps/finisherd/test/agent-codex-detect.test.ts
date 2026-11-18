@@ -343,24 +343,39 @@ describe("detection", () => {
     expect(plan.join("\n")).not.toContain("example.invalid");
   });
 
-  test("disabled_by_default", async () => {
+  test("enabled_by_default_explicit_false_turns_it_off", async () => {
     const d = sandboxDeps();
+    const settings = (v: unknown) => writeFileSync(join(d.serverData, "settings.json"), JSON.stringify(v));
+    // Owner 2026-11-16 "ship": both CLIs on when nothing says otherwise.
+    expect(readAgentSettings(d.serverData).settings.codex).toEqual({ enabled: true });
+    expect(readAgentSettings(d.serverData).settings.claudeCode).toEqual({ enabled: true });
+    settings({ agents: { codex: { idleCloseS: 60 } } });
+    expect(readAgentSettings(d.serverData).settings.codex).toEqual({ enabled: true, idleCloseS: 60 });
+    settings({ agents: { codex: { enabled: false } } });
     expect(readAgentSettings(d.serverData).settings.codex).toEqual({ enabled: false });
-    writeFileSync(join(d.serverData, "settings.json"), JSON.stringify({ agents: { codex: { enabled: "yes", idleCloseS: 0, chargePlanMoney: 1 } } }));
+    // An unusable value is reported and fails closed.
+    settings({ agents: { codex: { enabled: "yes", idleCloseS: 0, chargePlanMoney: 1 } } });
     const bad = readAgentSettings(d.serverData);
     expect(bad.settings.codex).toEqual({ enabled: false });
     expect(bad.error).toMatch(/agents\.codex\.enabled.*agents\.codex\.chargePlanMoney.*agents\.codex\.idleCloseS|agents\.codex\.enabled/);
-    writeFileSync(join(d.serverData, "settings.json"), JSON.stringify({ agents: { codex: { enabled: true, idleCloseS: 60, chargePlanMoney: true } } }));
+    settings({ agents: { codex: [] } });
+    expect(readAgentSettings(d.serverData).settings.codex).toEqual({ enabled: false });
+    settings({ agents: { codex: { enabled: true, idleCloseS: 60, chargePlanMoney: true } } });
     expect(readAgentSettings(d.serverData).settings.codex).toEqual({ enabled: true, idleCloseS: 60, chargePlanMoney: true });
-    expect(readAgentSettings(d.serverData).settings.claudeCode).toEqual({ enabled: false });
-    writeFileSync(join(d.serverData, "settings.json"), "{}");
-    // Off: the line says so and the binary is never run.
+    expect(readAgentSettings(d.serverData).settings.claudeCode).toEqual({ enabled: true });
     if (NO_FAKE) return;
+    // Explicitly off: the line says so and the binary is never run.
+    settings({ agents: { codex: { enabled: false } } });
     const { bin, observed } = installFake("off");
     const info = await Effect.runPromise(codexProviderInfo({ sandbox: d, pin: pinDeps(bin) }));
-    expect(info).toMatchObject({ harness: "codex", detected: true, enabled: false, problem: { code: "PROVIDER_UNAVAILABLE", fix: expect.stringContaining("agents.codex.enabled") } });
+    expect(info).toMatchObject({ harness: "codex", detected: true, enabled: false, problem: { code: "PROVIDER_UNAVAILABLE", message: "Codex is off on this server", fix: "set agents.codex.enabled to true in settings.json" } });
     expect(existsSync(observed)).toBe(false);
     expect(info.signedIn).toBeUndefined();
+    // With no setting it is on, and detection runs it.
+    writeFileSync(join(d.serverData, "settings.json"), "{}");
+    const on = await Effect.runPromise(codexProviderInfo({ sandbox: d, pin: pinDeps(bin) }));
+    expect(on).toMatchObject({ harness: "codex", detected: true, enabled: true, version: PIN });
+    expect(existsSync(observed)).toBe(true);
   });
 });
 
@@ -379,6 +394,8 @@ describe("signin", () => {
     const output = { out: (s: string) => void lines.push(s), err: (s: string) => void errs.push(s) };
     expect(await runConsole(["provider", "signin", "codex", "--server-data", data], { output }), errs.join("\n")).toBe(0);
     const text = lines.join("\n");
+    // On by default (owner 2026-11-16 "ship"): no "off" line.
+    expect(text).not.toContain("Codex is off on this server");
     expect(existsSync(marker)).toBe(false);
     expect(existsSync(join(data, "providers"))).toBe(false);
     expect(text).toContain("login");

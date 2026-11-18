@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
+import { checkAgentSwitches } from "./cli-guard.mjs";
 
 export const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 export const WIN = process.platform === "win32";
@@ -127,6 +128,7 @@ export function serverCommand(serverData, entry) {
  * error propagates. `entry`: a script run in place of `main.ts` (it takes the same arguments).
  */
 export async function startServer(serverData, env = {}, { entry } = {}) {
+  checkAgentSwitches(serverData); // both agent CLIs explicit: the run never executes a real one
   const [cmd, args] = serverCommand(serverData, entry);
   rmSync(join(serverData, "finisherd.json"), { force: true }); // a stale file from an earlier run
   const child = spawn(cmd, args, { cwd: ROOT, stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, ...env } });

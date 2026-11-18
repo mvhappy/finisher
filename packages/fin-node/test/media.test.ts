@@ -38,13 +38,22 @@ async function rejection(p: Promise<unknown>): Promise<FinNodeError> {
   throw new Error("expected a rejection");
 }
 
+/** The fast fingerprint of a file under 192 KiB: BLAKE3 of its size, mtime and bytes. */
+function fastFingerprint(path: string): string {
+  const bytes = readFileSync(path);
+  const head = Buffer.alloc(16);
+  head.writeBigUInt64LE(BigInt(bytes.length), 0);
+  head.writeBigInt64LE(statSync(path, { bigint: true }).mtimeNs, 8);
+  return `fp1:${blake3Hex(Buffer.concat([head, bytes]))}`;
+}
+
 interface Manifest {
   version: number;
-  assets: { asset: string; kind: string; fingerprint: string; original: null | { path: string; size: number; mtimeNs: string; fileId?: string } }[];
+  assets: { asset: string; kind: string; fingerprint: string; original: null | { path: string; size: number; mtimeNs: string; fileId?: string }; refused?: string }[];
   fonts: { cache?: string; files: unknown[] };
 }
 
-/** A project: a1 (a file) at 0–5 s, a2 (no file) at 5–10 s, a3 (a file, never used), a4 (a relative path). */
+/** A project: a1 (a file outside the project, with its fingerprint) at 0–5 s, a2 (no file) at 5–10 s, a3 (a file, never used), a4 (a relative path). */
 async function project(): Promise<{ e: Engine; dir: string; a1: string; inDir: string }> {
   const dir = join(tmp, "p");
   const e = (engine = await Engine.create(join(tmp, "sd"), dir, "Demo", "30"));
@@ -55,7 +64,8 @@ async function project(): Promise<{ e: Engine; dir: string; a1: string; inDir: s
   writeFileSync(join(dir, "assets", "rel.mp4"), "relative");
   await e.commit(
     tx("t1", 0, [
-      addAsset("$a1", a1),
+      // An absolute original is granted only with its own fingerprint (6E Task 7b re-check).
+      { ...addAsset("$a1", a1), fingerprint: fastFingerprint(a1) },
       addAsset("$a2", join(tmp, "missing.mp4")),
       addAsset("$a3", join(tmp, "a3.mp4")),
       addAsset("$a4", "assets/rel.mp4"),
@@ -81,7 +91,7 @@ describe("prepareMediaJob", () => {
     let manifest = read<Manifest>(inDir, "manifest.json");
     expect(manifest.version).toBe(1);
     expect(manifest.assets.map((a) => a.asset)).toEqual(["a1"]);
-    expect(manifest.assets[0]).toMatchObject({ kind: "media", fingerprint: "fp-a1", original: { path: a1, size: 12 } });
+    expect(manifest.assets[0]).toMatchObject({ kind: "media", fingerprint: fastFingerprint(a1), original: { path: a1, size: 12 } });
     expect(manifest.fonts).toEqual({ cache: join(tmp, "sd", "fonts"), files: [] });
     // Both clips: the file that is not there is `null`, not an error.
     const both = prepared(await e.prepareMediaJob("main", "tl1", ["1", "6"], inDir));
@@ -198,6 +208,62 @@ describe("prepareMediaJob", () => {
     }
     expect(read<Manifest>(inDir, "manifest.json").version).toBe(1);
     expect(readdirSync(inDir).sort()).toEqual(["manifest.json", "snapshot.json"]);
+  });
+});
+
+// 6E Task 7b re-check: an original inside the project with no link on the way is walked and
+// granted; one reached by resolving links (a linked folder, a leaf link, an absolute path)
+// needs its own fingerprint, for looks, listens and the asset jobs alike.
+describe("which originals a worker is granted", () => {
+  test.skipIf(process.platform === "win32")("one reached through a link or by absolute path only with its own fingerprint", async () => {
+    const dir = join(tmp, "p");
+    const e = (engine = await Engine.create(join(tmp, "sd"), dir, "Contain", "30"));
+    const outside = join(tmp, "outside");
+    mkdirSync(outside);
+    const secret = join(outside, "id_rsa");
+    writeFileSync(secret, "PRIVATE KEY");
+    const clipFile = join(outside, "clip.mp4");
+    writeFileSync(clipFile, "a real clip");
+    mkdirSync(join(dir, "assets"), { recursive: true });
+    symlinkSync(outside, join(dir, "linked"));
+    symlinkSync(secret, join(dir, "assets", "leaf.mp4"));
+    const audio = { sampleRate: 48000, channels: 2 };
+    const add = (id: string, path: string, fingerprint: string) => ({ ...addAsset(id, path), audio, fingerprint });
+    await e.commit(
+      tx("t1", 0, [
+        add("$a1", "linked/id_rsa", "fp-a1"),
+        add("$a2", "assets/leaf.mp4", "fp-a2"),
+        add("$a3", secret, "fp1:0000"),
+        add("$a4", clipFile, fastFingerprint(clipFile)),
+        clip("$c1", "a1", "0"),
+        clip("$c2", "a2", "5"),
+        clip("$c3", "a3", "10"),
+        clip("$c4", "a4", "15"),
+        // A listen reads the audio track.
+        ...["a1", "a2", "a3", "a4"].map((asset, i) => ({ op: "item.insert", id: `$i${i}`, track: "t2", at: String(5 * i), duration: "5", mode: "overwrite", kind: "clip", asset, sourceIn: "0" })),
+      ]),
+    );
+    const inDir = join(tmp, "job", "in");
+    mkdirSync(inDir, { recursive: true });
+    const want = [
+      ["a1", null, "changed"],
+      ["a2", null, "changed"],
+      ["a3", null, "changed"],
+      ["a4", clipFile, undefined],
+    ] as const;
+    const verdicts = () => read<Manifest>(inDir, "manifest.json").assets.map((a) => [a.asset, a.original?.path ?? null, a.refused]);
+    const look = prepared(await e.prepareMediaJob("main", "tl1", ["1", "6", "11", "16"], inDir));
+    expect(look.sources).toEqual([clipFile]);
+    expect(verdicts()).toEqual(want);
+    const listen = prepared(await e.prepareListenJob("main", "tl1", "0", "20", inDir));
+    expect(listen.sources).toEqual([clipFile]);
+    expect(verdicts()).toEqual(want);
+    // Thumbs, proxy, pcm, waveform and probeDeep all prepare through `prepareAssetJob`.
+    for (const [id, path, refused] of want) {
+      const r = JSON.parse(await e.prepareAssetJob("main", id, inDir)) as { sources: string[] };
+      expect(r.sources).toEqual(path === null ? [] : [path]);
+      expect(verdicts()).toEqual([[id, path, refused]]);
+    }
   });
 });
 

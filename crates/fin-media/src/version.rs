@@ -5,10 +5,27 @@
 /// 3: sub-project 6D (layers): premultiplied RGBA pictures and accumulation, effects, masks,
 /// nested groups, images, SVG, Lottie and captions render (6A's opaque-frame renders keep their
 /// bytes).
-pub const RENDER_VERSION: u32 = 3;
+///
+/// 4: the `dissolve` mixes premultiplied linear light, each side weighed by its alpha
+/// (RENDER-5): mixes of sides with different alpha move; opaque and equal-alpha mixes keep
+/// their bytes.
+pub const RENDER_VERSION: u32 = 4;
 
 /// The audio version (6C plan Global Constraints): to audio what [`RENDER_VERSION`] is to
 /// frames, a copy of `fin_audio::AUDIO_VERSION` (which the A0 golden test guards; `fin-audio`
 /// fails to build while the two differ), kept here so the hosts, which never link `fin-audio`,
 /// put it into audio cache keys (Decision 7).
-pub const AUDIO_VERSION: u32 = 2;
+///
+/// 3: effect states flush to zero below 1e-30 (readiness audit RENDER-7), which moved A0 hashes;
+/// it also retires `pcm48`, `pcm16m` and `wave` entries decoded before MP4 audio edit lists were
+/// read run by run (MEDIAIO-1).
+///
+/// 4: a range that clips an item's start mixes it as the full mix does (readiness audit
+/// RENDER-3, D6): the source anchor and the grids from the item's origin, a ~500 ms pre-roll
+/// for its effects and stretch. Full mixes keep their bytes; the A0 range plan `01-eq` moved.
+///
+/// 5: Apple AAC files are trimmed by their `iTunSMPB` (stereo `.m4a` files from afconvert and
+/// Music lose their 2,112 priming and padding samples), and AAC in CAF decodes through the OS
+/// codec trimmed by its `pakt`: their `pcm48`, `pcm16m` and `wave` entries moved. No A0 hash
+/// moved.
+pub const AUDIO_VERSION: u32 = 5;

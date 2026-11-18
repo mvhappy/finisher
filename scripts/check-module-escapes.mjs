@@ -5,6 +5,10 @@
 // Each finding is `MODULE_ESCAPE <path>:<line>: <text>`. Since plan 7D Task 19 (spec §8.6.2) the
 // CLIs' credential files (`.credentials.json`, `auth.json`) are named nowhere in its code either,
 // comments aside (`CREDENTIAL_FILE <path>:<line>: <text>`): Finisher never opens them, only the CLI.
+// Since review 7D-5 the guard `stat`s the credential files to protect them by inode (a hardlink
+// alias; `cli-home-rule.ts` `protectedFiles`, `cli-paths.ts` `protectedIds`) — never opening or
+// reading them. Those lines carry the marker `GUARD-STAT-ONLY` and are allowed; the spy confirms
+// Finisher makes only `stat`/`lstat`/`realpath`/`readlink` on a path in the home.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,7 +29,7 @@ export function findings(path, text) {
   text.split("\n").forEach((line, n) => {
     if (/^\s*(?:\/\/|\*)/.test(line)) return;
     if (FORBIDDEN.some((re) => re.test(line))) out.push(`MODULE_ESCAPE ${path}:${n + 1}: ${line.trim().slice(0, 120)}`);
-    if (CREDENTIAL_FILES.some((re) => re.test(line))) out.push(`CREDENTIAL_FILE ${path}:${n + 1}: ${line.trim().slice(0, 120)}`);
+    if (CREDENTIAL_FILES.some((re) => re.test(line)) && !line.includes("GUARD-STAT-ONLY")) out.push(`CREDENTIAL_FILE ${path}:${n + 1}: ${line.trim().slice(0, 120)}`);
   });
   return out;
 }

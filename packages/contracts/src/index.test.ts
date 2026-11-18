@@ -18,6 +18,12 @@ test("generation_is_required, probe_requires_project_id (protocol 2)", () => {
   expect(decode("asset.probe", { projectId: "p", path: "/m/a.mov" })).toBe("Success");
 });
 
+test("snapshot_generation_is_required (NODE-8): protocol 2 commits and subscribes with it", () => {
+  const decode = (payload: unknown) => Schema.decodeUnknownExit(FinRpcs.requests.get("snapshot.get")!.successSchema as Schema.Codec<unknown>)(payload)._tag;
+  expect(decode({ rev: 3, project: {} })).toBe("Failure");
+  expect(decode({ rev: 3, project: {}, generation: { incarnation: "i", n: 0 } })).toBe("Success");
+});
+
 test("the group exposes exactly the protocol 2 RPC tags", () => {
   expect([...FinRpcs.requests.keys()].sort()).toEqual(
     [
@@ -127,10 +133,13 @@ test("the group exposes exactly the protocol 2 RPC tags", () => {
       "media.capabilities",
       "media.listen",
       "media.look",
+      "media.matte.encode",
       "media.pcm",
       "media.probeDeep",
       "media.proxy",
       "media.proxy.status",
+      "media.render",
+      "media.templates",
       "media.thumbs",
       "media.url",
       "media.waveform",

@@ -400,7 +400,7 @@ describe("rules on a server", () => {
 
   test("an ask asks a person (a session with no run keeps 5A's ask: Task 4); the editor's inert asset.add ask lets an add through", async () => {
     const { owner, projectId, session, a } = await setUp();
-    const add = () => commit(a, projectId, { ...tx(id(), 1, [addAsset(`$b${n}`)]), branch: session.rootBranch! });
+    const add = () => commit(a, projectId, { ...tx(id(), 1, [addAsset(`$b${n}`, "media/a.mov")]), branch: session.rootBranch! });
     expect(code(await add())).toBeUndefined();
     ok(await confirmed(owner, "agent.rules.add", { effect: "ask", command: "asset.add", sessionId: session.id }));
     const e = await add();

@@ -20,6 +20,9 @@ const TAG = "asset.probe";
  * `as: "matte"` (6D Decision 22): the probe of a video file as a `matte` asset (fin-probe's
  * `Probe::matte`: its video stream, audio ignored; a file with no video is
  * `UNSUPPORTED_CONTAINER`).
+ *
+ * `stage` (6D Decision 13): where a sniffed SVG's bytes are copied, for `media.svgCheck` (from the
+ * probe's own handle, so the check sees exactly what was probed; fin-node parses no SVG).
  */
 export function probeFor(
   principal: Principal | undefined,
@@ -27,12 +30,13 @@ export function probeFor(
   projectId: string | undefined,
   path: string,
   as?: "matte",
+  stage?: string,
 ): Effect.Effect<Probe, FinError> {
-  const probed = probeFile(principal, deps, projectId, path);
+  const probed = probeFile(principal, deps, projectId, path, as === "matte" ? undefined : stage);
   return as === "matte" ? Effect.flatMap(probed, (p) => attemptJson<Probe>(async () => probeAsMatte(JSON.stringify(p), path))) : probed;
 }
 
-function probeFile(principal: Principal | undefined, deps: ChainProjects, projectId: string | undefined, path: string): Effect.Effect<Probe, FinError> {
+function probeFile(principal: Principal | undefined, deps: ChainProjects, projectId: string | undefined, path: string, stage: string | undefined): Effect.Effect<Probe, FinError> {
   return Effect.gen(function* () {
     // 5D Decision 47: a catalogued library file is read through the opener with its row, for
     // every principal that reaches its library; `probe(path)` never opens a library file.
@@ -46,15 +50,15 @@ function probeFile(principal: Principal | undefined, deps: ChainProjects, projec
       if (row.offline) {
         return yield* Effect.fail(finError("LIBRARY_OFFLINE", "the file's library is offline", { library: row.library }, "Wait for the library to come back, or ask the owner of this Finisher server to check its folder."));
       }
-      return yield* attemptJson<Probe>(() => libraryProbeFile(row.root, row.rel, row.expect, row.hydrate, path));
+      return yield* attemptJson<Probe>(() => libraryProbeFile(row.root, row.rel, row.expect, row.hydrate, path, stage));
     }
     // "Restricted" is decided by `rootsOf` alone, as the chain decides it (review of Task 7, L3).
     const roots = principal === undefined ? [] : yield* rootsOf(principal, deps, projectId);
-    if (roots === undefined) return yield* attemptJson<Probe>(() => probe(path));
+    if (roots === undefined) return yield* attemptJson<Probe>(() => probe(path, stage));
     // The innermost root that holds it (projects' folders may nest).
     const root = roots.filter((r) => inside(path, r)).sort((a, b) => b.length - a.length)[0];
     if (root === undefined) return yield* Effect.fail(pathNotAllowed(TAG, path));
-    return yield* Effect.mapError(attemptJson<Probe>(() => probeBeneath(root, path)), (e) =>
+    return yield* Effect.mapError(attemptJson<Probe>(() => probeBeneath(root, path, stage)), (e) =>
       e.code === "PATH_NOT_ALLOWED" ? pathNotAllowed(TAG, path) : e,
     );
   });

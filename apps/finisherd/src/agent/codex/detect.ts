@@ -20,6 +20,7 @@
 // `SpawnOptions.cliHome`, plan 7D Task 19), `--version` on the throwaway `HOME`. **Finisher opens
 // nothing in the CLI's home**: only the CLI reads it; the sign-in commands are printed for a
 // person, the CLI's own `login` with no variable or directory (Decision 21 as amended).
+import { homeOverlapProblem } from "../cli-overlap.ts";
 import { realpathSync, statSync } from "node:fs";
 import type { FinError, ProviderInfo } from "@finisher/contracts";
 import { Cause, Effect, Exit } from "effect";
@@ -325,8 +326,8 @@ export function detectCodex(deps: CodexDetectDeps): Effect.Effect<CodexDetection
 /**
  * Codex's line in `agent.providers`: what detection found, the pin, whether it is signed in and
  * how (one word), the plan type, the account's keyed hash and whether sessions may start on it.
- * Never a label or token. Off (`agents.codex.enabled`, the default): the binary is looked for but
- * not run. Each fresh answer is recorded (`cli/account.ts`; a cached one is not): an account
+ * Never a label or token. Off (`agents.codex.enabled: false`; on by default, owner 2026-11-16):
+ * the binary is looked for but not run. Each fresh answer is recorded (`cli/account.ts`; a cached one is not): an account
  * other than the recorded one, unconfirmed, is the problem `PROVIDER_ACCOUNT_CHANGED`.
  */
 export function codexProviderInfo(deps: CodexDetectDeps): Effect.Effect<ProviderInfo> {
@@ -378,6 +379,15 @@ export function codexProviderInfo(deps: CodexDetectDeps): Effect.Effect<Provider
           ...(problem === undefined ? {} : { problem: problemOf(problem) }),
         };
       }),
+      // The server-wide overlap (review 7D codexo-13): a CLI-home inventory source in any session's
+      // writable area is the user's layout, so the line says so with the fix, for every session alike.
+      Effect.flatMap((info) =>
+        info.problem !== undefined
+          ? Effect.succeed(info)
+          : Effect.promise(() => homeOverlapProblem("codex", deps.sandbox.serverData, deps.sandbox.platform ?? process.platform, deps.sandbox.parent ?? process.env, deps.sandbox.projectDirs?.() ?? [], deps.sandbox.sessionRoots?.()).catch(() => undefined)).pipe(
+              Effect.map((o): ProviderInfo => (o === undefined ? info : { ...info, problem: { code: o.code, message: o.message, ...(o.fix === undefined ? {} : { fix: o.fix }) } })),
+            ),
+      ),
       Effect.catch((e: FinError) => {
         const version = (e.details as { version?: unknown } | null)?.version;
         const detected = e.code === "PROVIDER_VERSION" || e.code === "PROVIDER_PROTOCOL";

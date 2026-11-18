@@ -839,7 +839,10 @@ describe("the CLI's own home", () => {
   /** What finisherd may not have done in the CLI's home (both spellings of it), and its sign-in untouched. */
   const expectUntouched = () => {
     const roots = [...new Set([cliHome(), realpathSync(cliHome())])];
-    expect(forbiddenTouches(roots, spy.touched)).toEqual([]);
+    // The configured home's top level is listed for its state file's `.claude.json.tmp.*` staging
+    // siblings (review 7D codexo-3 S1), as HOME is: that folder itself, never below it.
+    const topLevel = (t: { fn: string; path: string }) => /^(readdir|opendir)(Sync)?$/.test(t.fn) && roots.includes(t.path);
+    expect(forbiddenTouches(roots, spy.touched.filter((t) => !topLevel(t)))).toEqual([]);
     expect(readFileSync(join(cliHome(), ".credentials.json"), "utf8")).toBe(CREDENTIAL);
     // The test's own home, never the user's (plan 7D Task 19).
     expect(cliHome().startsWith(tmp)).toBe(true);
@@ -934,7 +937,10 @@ describe("the CLI's own home", () => {
     const h = "/x/home";
     const t = (fn: string, path: string) => ({ fn, path });
     expect(forbiddenTouches([h], [t("realpath", h), t("lstatSync", `${h}/a`), t("statSync", h), t("native", h), t("readFileSync", "/x/other")])).toEqual([]);
-    for (const fn of ["readFileSync", "openSync", "readdirSync", "chmodSync", "copyFileSync", "writeFile", "rm", "spawn.cwd", "existsSync"]) {
+    // A listing only inside a folder the guard lists for inodes (review 7D opus-r3 S4).
+    expect(forbiddenTouches([h], [t("readdirSync", `${h}/credentials`), t("opendirSync", `${h}/credentials/federation`)], [`${h}/credentials`])).toEqual([]);
+    expect(forbiddenTouches([h], [t("opendirSync", `${h}/projects`)], [`${h}/credentials`])).toHaveLength(1);
+    for (const fn of ["readFileSync", "openSync", "readdirSync", "opendirSync", "chmodSync", "copyFileSync", "writeFile", "rm", "spawn.cwd", "existsSync"]) {
       expect(forbiddenTouches([h], [t(fn, `${h}/.credentials.json`)]), fn).toHaveLength(1);
     }
     expect(forbiddenTouches([h], [t("readFileSync", "/x/home2/a")])).toEqual([]);

@@ -24,6 +24,7 @@ test-hooks = [
     "fin-journal/test-hooks",
     "fin-library/test-hooks",
     "fin-sandbox/test-hooks",
+    "fin-shm/test-hooks",
     "fin-store/test-hooks",
     "dep:fin-testfonts",
 ]
@@ -36,6 +37,9 @@ required-features = ["test-hooks"]
 [dependencies]
 blake3 = "1"
 fin-core = { path = "../fin-core" }
+# The host's own demux of an export before its commit (`checkExportOutput`, 6E Task 13,
+# Decision 15); allowed by `scripts/check-crate-deps.mjs`.
+fin-container = { path = "../fin-container" }
 fin-fonts = { path = "../fin-fonts" }
 fin-jobhost = { path = "../fin-jobhost" }
 fin-jobs = { path = "../fin-jobs" }
@@ -115,6 +119,8 @@ napi-build = "2"
 serde_json = "1"
 
 [dev-dependencies]
+# `tests/render_facts.rs` measures captions with fin-core's fake measurer (tests only).
+fin-core = { path = "../fin-core", features = ["test-measurer"] }
 # `tests/bundled.rs` copies a bundled tree to tamper with it (already in the tree).
 tempfile = "3"
 # `tests/cert.rs` decodes the pairing QR code back to its link (MIT OR Apache-2.0; tests only).

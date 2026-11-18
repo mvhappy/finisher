@@ -1,0 +1,111 @@
+// The `media.svgCheck` kind (6D Decision 13, owner decision 2026-11-15): an SVG parsed and
+// sanitised (the pre-pass: fin-node parses no SVG), converted by usvg, its font families scanned
+// and its largest raster drawn in `fin-workers media`, **cold**: a cold spawn runs one job and
+// exits, and the worker refuses the kind when warm, so every check has a process of its own that
+// nothing else ever reuses (the throwaway worker of spec §11.1). The worker's sandbox profile
+// applies as to every cold media job (its grant is the job's `in/svg.svg`, nothing else).
+// - `prepare` copies the bytes `asset.probe` staged (`media/svg-check.ts`: the bytes its sniff
+//   copied) into `in/svg.svg`; a check whose staging is gone fails `JOB_INPUT_INVALID` (the caller
+//   answers the joined verdict, or checks once more).
+// - Limits, set from measurements at the 4096² raster in release (plan 6D Decision 13): **10 s**
+//   (`timeoutS`; the heaviest benign files measured took 2.4 s of CPU (a full-frame blur) and
+//   3.5 s (a full-frame drop shadow) on a loaded 12-core machine; a hang costs one CPU for 10 s,
+//   and looks back off for 10 min). Memory: **1 GiB of address space, hard, on Linux** (the
+//   worker's own `RLIMIT_AS`, set before it reads its input: deterministic, an allocation past it
+//   aborts, `SVG_UNSAFE {reason: memory}`, kept), and **512 MiB where cgroups or a job object
+//   exist** (`fixedMiB`; exact, kept): resident (charged) memory under cgroup `memory.max`, but
+//   **commit charge** under a Windows job object (`JOB_OBJECT_LIMIT_JOB_MEMORY`), which counts
+//   resvg's zero-filled layers when they are allocated, touched or not (on Linux 8 nested
+//   full-frame opacity groups map 665 MB for 133 MB resident, 8 nested masks 829 MB), so files
+//   that pass on Linux may be refused `{memory}` on Windows (validation owed: measure their
+//   commit charge, size Windows' limit from it; plan 6D Decision 13). Where the job host only
+//   samples memory once a second (no delegated cgroups, macOS) its limit is a **1 GiB backstop**
+//   (`sampledMiB`): above the worst accepted mapping measured (829 MB of address space for 8
+//   nested full-frame masks at 4096², 705–730 MB for full-frame filter chains), and on Linux
+//   equal to the address-space limit, which a resident figure can never pass, so there the
+//   sampler never decides; its kill (macOS) is not kept but backed off like a
+//   hang (`media/svg-check.ts`; Task 14 re-review of fd583fd4, S2: 8 identical files near 512 MiB
+//   got 7 passes and 1 refusal). **On macOS a pass can depend on sampling:** with no address-space
+//   limit there, a file whose brief peak the sampler misses passes, so a pass is kept only when
+//   the worker's own high-water mark (`peakRssBytes`) is at most half the sampler's limit
+//   (`media/svg-check.ts` `SAMPLED_KEEP_PEAK_BYTES`; second review of 455bb558, B); validation
+//   owed: a counting allocator in check mode would make it exact. The verdict key
+//   names the host's memory policy, so no verdict crosses hosts or policies. One attempt: a crash
+//   is the verdict, not a reason to retry.
+// - Identity (`dedupe`): the fingerprint, so concurrent probes of one file share one check.
+import { open } from "node:fs/promises";
+import type { SvgCheckParams, SvgCheckResult } from "@finisher/core-types";
+import { Effect } from "effect";
+import { finError, toFinError } from "../../errors.ts";
+import type { KindSpec, MemoryRule } from "../kinds.ts";
+import { mediaJournal } from "./media.journal.ts";
+
+export const MEDIA_SVG_CHECK = "media.svgCheck";
+/** The kind's version: part of a verdict's key (`media/svg-check.ts`). */
+export const MEDIA_SVG_CHECK_VERSION = 1;
+/** The check's time limit (s). */
+export const SVG_CHECK_TIMEOUT_S = 10;
+/**
+ * The check's memory limit: 512 MiB where the kernel enforces it (resident under cgroups, commit
+ * charge under a Windows job object), else the sampler's 1 GiB backstop.
+ */
+export const SVG_CHECK_MEMORY: MemoryRule = { fixedMiB: 512, sampledMiB: 1024 };
+/** The largest SVG staged (the probe's whole-file limit). */
+const MAX_BYTES = 256 * 1024 * 1024;
+
+export interface SvgCheckKindDeps {
+  /** The staged bytes of a check of `fingerprint` (`SvgChecks.staged`). */
+  readonly staged: (fingerprint: string) => string | undefined;
+  /** Tests shorten the limits. */
+  readonly timeoutS?: number;
+  readonly memory?: MemoryRule;
+}
+
+/** `media.svgCheck` v1. */
+export function mediaSvgCheckKind(deps: SvgCheckKindDeps): KindSpec<SvgCheckParams, SvgCheckResult> {
+  return {
+    kind: MEDIA_SVG_CHECK,
+    version: MEDIA_SVG_CHECK_VERSION,
+    family: "media",
+    scopes: ["project.read"],
+    resources: ["cpu"],
+    warm: false,
+    defaultPriority: "normal",
+    qos: "normal",
+    timeoutS: deps.timeoutS ?? SVG_CHECK_TIMEOUT_S,
+    maxAttempts: 1,
+    files: [{ name: "in/svg.svg", mode: "read" }],
+    memory: deps.memory ?? SVG_CHECK_MEMORY,
+    dedupe: (p) => JSON.stringify([MEDIA_SVG_CHECK, p.fingerprint]),
+    journal: mediaJournal,
+    prepare: (ctx) =>
+      Effect.tryPromise({
+        try: async () => {
+          const from = deps.staged(ctx.job.params.fingerprint);
+          if (from === undefined) {
+            throw finError("JOB_INPUT_INVALID", "the SVG to check is no longer staged", { file: "in/svg.svg" }, "probe the SVG again");
+          }
+          const src = await open(from, "r");
+          try {
+            const size = (await src.stat()).size;
+            if (size > MAX_BYTES) throw finError("JOB_INPUT_INVALID", "the staged SVG is too large", { file: "in/svg.svg", size });
+            const dst = await ctx.open("in/svg.svg", "w");
+            try {
+              const buf = Buffer.alloc(Math.min(size, 1 << 20) || 1);
+              for (let at = 0; at < size; ) {
+                const { bytesRead } = await src.read(buf, 0, Math.min(buf.length, size - at), at);
+                if (bytesRead === 0) break;
+                await dst.write(buf, 0, bytesRead);
+                at += bytesRead;
+              }
+            } finally {
+              await dst.close();
+            }
+          } finally {
+            await src.close();
+          }
+        },
+        catch: toFinError,
+      }),
+  };
+}

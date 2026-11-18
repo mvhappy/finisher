@@ -199,7 +199,7 @@ describe("agent session RPCs", () => {
     const local = await server.local();
     const projectId = await project(local);
     const r = ok<{ providers: { harness: string }[] }>(await local.call("agent.providers", {}));
-    // Claude Code and Codex are listed (off by default, 7D Task 6, 7E Task 6) but are no harness a session can start on.
+    // Claude Code and Codex are listed (on by default since owner 2026-11-16 "ship"; this test starts the `fake` harness).
     expect(r.providers.map((p) => p.harness).sort()).toEqual(["builtin", "claudeCode", "codex"]);
     expect(code(await start(local, projectId))).toBe("HARNESS_UNKNOWN");
   });

@@ -52,7 +52,7 @@
 // project, no credential; the CLI's home for detection only (its spawn is the CLI's), never for
 // the probe. Non-spawning parts live in `sandbox-input.ts`.
 import { mkdir, rm } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, type Readable } from "node:stream";
 import type { FinError, Harness, Session } from "@finisher/contracts";
@@ -64,7 +64,10 @@ import { grantTable, sessionOwner } from "../sandbox/broker.ts";
 import { resolveSandboxExecPath } from "../sandbox/exec.ts";
 import { killAll, startProcess } from "../sandbox/launch.ts";
 import { currentSandboxStatus, profileWarning, type SandboxWarning } from "../sandbox/status.ts";
-import { type CliHome, cliEnv, cliHomeRule, resolveCliHome, type Unconfinable } from "./cli-home.ts";
+import { type CliHome, cliEnv, cliHomeRule, ownHome, resolveCliHome, type Unconfinable } from "./cli-home.ts";
+import { unconfinedGuard } from "./cli-unconfined.ts";
+import { bothSpellings, refuseWritableInventory, serverWideRoots } from "./cli-overlap.ts";
+import { hostEnv as guardFs } from "./cli-paths.ts";
 import { assertSessionEnv, assertSpawnEnv, harnessExtra, hostEnv, sessionEnv } from "./sandbox-env.ts";
 import {
   canonical,
@@ -159,7 +162,7 @@ export function openSessionSandbox(s: Session, harness: Harness, deps: SessionSa
           sessionDir: dirs.dir,
           toolchains: [...sandboxToolchainBase(), await canonical(deps.finPath)],
           serverData: deps.serverData,
-          home: await canonical(homedir()),
+          home: await canonical(ownHome(platform, deps.parent ?? process.env)),
           ...(server.fin === undefined ? {} : { fin: server.fin }),
         };
         // The project's container reaches `fin` over the pipe (spec §8.11): its SID is allowed
@@ -224,7 +227,7 @@ export function openHostSandbox(purpose: "detect" | "probe", harness: Harness, d
             sessionDir: dirs.dir,
             toolchains: sandboxToolchainBase(),
             serverData: deps.serverData,
-            home: await canonical(homedir()),
+            home: await canonical(ownHome(platform, deps.parent ?? process.env)),
           };
           return { env, workspace, roots: [workspace], input };
         },
@@ -331,7 +334,19 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
       const launcher = mode === "launcher" ? (deps.launcher ?? resolveSandboxExecPath)() : "";
       // A profile that confines nothing anyway keeps its own warning (it says more).
       const warning = unconfinable !== undefined && status.agent.kind === "enforced" ? cliHomeWarning(status.os, unconfinable) : profileWarning("agent", status.os, status.agent);
-      const rule = home === undefined ? undefined : cliHomeRule(home, workspace, platform);
+      // Refused besides while the session is unconfined (O5, direct, Windows): the profile's own
+      // deny-read list, resolved, less the session's own folders (`cli-unconfined.ts`).
+      const built = home === undefined ? undefined : cliHomeRule(home, workspace, platform, await unconfinedGuard(base, status.os, home, platform, deps.agentDenyRead));
+      // No inventory source may lie where a session can write (reviews 7D codexo-12 C, codexo-13):
+      // this session's own roots and the server-wide ones (`cli-overlap.ts`), at the start (a clear
+      // refusal) and at every check (`CliHomeRule.writable`). A host sandbox runs no agent: no check.
+      // The server-wide roots are read afresh (the known projects, their sessions): review 7D codexo-14.
+      const writableNow = () =>
+        built === undefined || home === undefined
+          ? []
+          : bothSpellings([...p.roots, join(base.sessionDir, "tmp"), join(base.sessionDir, "provider"), ...built.write, ...serverWideRoots(deps.serverData, home, deps.projectDirs?.() ?? [], guardFs(platform), deps.sessionRoots?.())], guardFs(platform));
+      if (built !== undefined && !b.host) refuseWritableInventory(built, writableNow(), b.harness, guardFs(platform));
+      const rule = built === undefined || b.host ? built : { ...built, writableNow };
       return {
         env,
         status: status.agent,

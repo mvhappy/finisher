@@ -19,6 +19,7 @@ import { BATCH_MEMORY } from "../src/media/memory.ts";
 import { makePcmService } from "../src/media/pcm.ts";
 import type { MediaCacheService } from "../src/media/cache.ts";
 import { mediaWiring } from "../src/media/wiring.ts";
+import { inProject } from "./support/media.ts";
 import { closeCaches, openCache } from "./support/media-caches.ts";
 import { closeTestEngines, testEngine } from "./support/jobs.ts";
 
@@ -103,7 +104,8 @@ async function setup(fp = "fp-tone") {
   const dir = join(mkdtempSync(join(work, "proj-")), "p");
   const engine = await Engine.create(serverData, dir, "Listen", "30");
   engines.push(engine);
-  await engine.commit(tx("t1", 0, [{ op: "asset.add", id: "$a1", path: tone, duration: "4", audio: { sampleRate: 48000, channels: 2 }, fingerprint: fp }]));
+  // Inside the project folder: granted whatever its made-up fingerprint.
+  await engine.commit(tx("t1", 0, [{ op: "asset.add", id: "$a1", path: inProject(dir, tone), duration: "4", audio: { sampleRate: 48000, channels: 2 }, fingerprint: fp }]));
   const snap = JSON.parse(await engine.snapshot("main")) as { rev: number; project: { assets: object } };
   const asset = Object.keys(snap.project.assets)[0]!;
   await engine.commit(tx("t2", snap.rev, [{ op: "item.insert", id: "$i1", track: "t2", at: "0", duration: "3", mode: "overwrite", kind: "clip", asset, sourceIn: "0" }]));
@@ -112,14 +114,14 @@ async function setup(fp = "fp-tone") {
     onBranch: <A>(projectId: string, branch: string, f: (e: Engine, b: string) => Promise<string>) =>
       projectId !== engine.projectId ? Effect.fail(toFinError(new Error("unknown project"))) : Effect.tryPromise({ try: async () => JSON.parse(await f(engine, branch)) as A, catch: toFinError }),
     prepareMediaJob: () => Effect.die("unused"),
-    dirOf: () => work,
+    dirOf: () => dir,
   };
   const t = await testEngine({ serverData, register: (r) => registerMediaKinds(r, { serverData, projects, proxy: { cache: () => cache, report: () => undefined } }) });
   const registry = {
     ensure: () => Effect.void,
     resolveBranch: (_: string, b: string) => Effect.succeed(b),
-    snapshot: (_: string, b: string) => Effect.tryPromise({ try: async () => JSON.parse(await engine.snapshot(b)) as { rev: number; project: unknown }, catch: toFinError }),
-    dirOf: () => work,
+    snapshot: (_: string, b: string) => Effect.tryPromise({ try: async () => JSON.parse(await engine.snapshot(b)) as { rev: number; project: unknown; generation: { incarnation: string; n: number } }, catch: toFinError }),
+    dirOf: () => dir,
   };
   return { t, cache, engine, registry, pid: engine.projectId, asset };
 }

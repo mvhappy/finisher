@@ -1,7 +1,7 @@
 //! Pattern clips in MP4 (spec §13.3): frame-id patterns encoded and muxed by `fin-container`,
 //! for tests, `make_fixture` and the e2e scenario. AV1 by SVT-AV1 on every OS; H.264 and HEVC
 //! (Main, Main 10) by the OS encoder where there is one (VideoToolbox on macOS, plan 6B-1
-//! Task 5), always through `open_encoder` with `EncodePurpose::TestFixture`, the one purpose
+//! Task 5; H.264 by Media Foundation on Windows, Task 7), always through `open_encoder` with `EncodePurpose::TestFixture`, the one purpose
 //! the policy lets encode HEVC. Feature `testing`.
 
 use std::io::Cursor;
@@ -142,6 +142,10 @@ pub fn encode_all(
 fn fixture_backends(codec: VideoCodec) -> ProbeResult {
     match codec {
         VideoCodec::Av1 => ProbeResult::software_only(),
+        // Media Foundation's encoders (Task 7) until Task 8 makes them the platform's.
+        #[cfg(windows)]
+        _ => crate::mf::platform(None),
+        #[cfg(not(windows))]
         _ => ProbeResult::platform(),
     }
 }
@@ -166,6 +170,15 @@ pub fn pattern_frame(spec: &ClipSpec, i: u32) -> RawFrame {
 /// Encodes `spec.frames` pattern frames (`pattern(i, …)` carries frame id `i`) as
 /// `spec.codec` and muxes them: AV1 with SVT-AV1, H.264 and HEVC with the OS encoder.
 pub fn pattern_clip(spec: &ClipSpec) -> Result<Vec<u8>, CoreError> {
+    pattern_clip_with(spec, |i| pattern_frame(spec, i))
+}
+
+/// [`pattern_clip`] with picture `i` from `picture` (a sync clip's flash frames in place of
+/// some patterns; the e2e `render` scenario's `make_fixture --flash`).
+pub fn pattern_clip_with(
+    spec: &ClipSpec,
+    picture: impl FnMut(u32) -> RawFrame,
+) -> Result<Vec<u8>, CoreError> {
     let mut enc = open_encoder(
         &fixture_config(spec, spec.codec),
         &fixture_backends(spec.codec),
@@ -182,7 +195,7 @@ pub fn pattern_clip(spec: &ClipSpec) -> Result<Vec<u8>, CoreError> {
                 1
             };
     }
-    let packets = encode_all(&mut enc, spec.frames, |i| pattern_frame(spec, i))?;
+    let packets = encode_all(&mut enc, spec.frames, picture)?;
     let mut w = Mp4Writer::new(Cursor::new(Vec::new()), Mp4Options::default())?;
     let track = w.add_video(VideoTrackConfig {
         config: enc.config()?,

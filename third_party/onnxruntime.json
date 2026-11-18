@@ -1,0 +1,67 @@
+{
+  "name": "ONNX Runtime",
+  "version": "1.31.0",
+  "tag": "v1.31.0",
+  "commit": "402979ac1bef89dcd55add41eaa7277c407599eb",
+  "releaseDate": "2026-10-09T04:51:32Z",
+  "apiVersion": 31,
+  "ortCrate": "=2.0.0-rc.15",
+  "license": "MIT",
+  "readAt": "2026-11-16",
+  "note": "Microsoft's CPU release archives (github.com/microsoft/onnxruntime releases, tag v1.31.0, published 2026-10-09 06:51 CEST; GIT_COMMIT_ID 402979ac). 1.31 is the release whose C API version (31) ort 2.0.0-rc.15 targets: its default feature api-31 and ort-sys's own prebuilt list (build/download/dist.tsv, ms@1.31.0). 1.31.1 (2026-10-26) only fixes an OpenVINO-with-Python build and WASM debug tests (no runtime change), and 1.32.0 (2026-11-13) is under 7 days old and API 32, which rc.15 does not know; so 1.31.0 is pinned. sha256 per archive is the digest GitHub publishes for the asset, re-computed from a download on 2026-11-16; lib and notices hashes are of the extracted files. LICENSE is MIT (Microsoft Corporation); ThirdPartyNotices.txt read on 2026-11-16: no GPL-family component is used (Mbed TLS is taken under Apache-2.0, pthreads4w is Apache-2.0, Eigen is MPL-2.0, see THIRD_PARTY_NOTICES.md).",
+  "telemetry": "Microsoft's official 1.31 builds send trace events to Microsoft (the 1DS SDK over HTTPS on Linux, macOS and these Windows builds; Privacy.md in each archive) and telemetry is on by default. ORT_DISABLE_TELEMETRY=1 set before ONNX Runtime initialises prevents the uploader, the events and the persistent device identifier for the process lifetime; the C API call alone can come after a minimal initialisation event. The host sets ORT_DISABLE_TELEMETRY=1 in every analyzer job's environment and the Rust SDK's onnx feature disables telemetry before init (Tasks 11, 15; an owner question in the 8C Task 1 report).",
+  "platforms": {
+    "darwin-arm64": {
+      "archive": "onnxruntime-osx-arm64-1.31.0.tgz",
+      "url": "https://github.com/microsoft/onnxruntime/releases/download/v1.31.0/onnxruntime-osx-arm64-1.31.0.tgz",
+      "sha256": "1031b36dd3bdaa8d976a6130d9cf2a05e9be320b93ae804f8427b91dc3432afc",
+      "bytes": 36549009,
+      "lib": "onnxruntime-osx-arm64-1.31.0/lib/libonnxruntime.1.31.0.dylib",
+      "libSha256": "2a50a63e7f41f8d4d551d3ee47248df3864f6540109fce8ad520ca3b51af4b70",
+      "libBytes": 44830288,
+      "notices": {
+        "onnxruntime-osx-arm64-1.31.0/LICENSE": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c",
+        "onnxruntime-osx-arm64-1.31.0/ThirdPartyNotices.txt": "143764b952fdb1a7c69ce653bfba74a7744d6a8a573bfb73e235fba356c83de3"
+      }
+    },
+    "linux-arm64": {
+      "archive": "onnxruntime-linux-aarch64-1.31.0.tgz",
+      "url": "https://github.com/microsoft/onnxruntime/releases/download/v1.31.0/onnxruntime-linux-aarch64-1.31.0.tgz",
+      "sha256": "c5b8b3cca31f3d643a3b313b8f42e2d0f16a4fcefd02cda343d97bd5306afaab",
+      "bytes": 10331104,
+      "lib": "onnxruntime-linux-aarch64-1.31.0/lib/libonnxruntime.so.1.31.0",
+      "libSha256": "595c7f7a6775f5c7b3d567c3ed94c04f722092575abcc092560f5208a54daf99",
+      "libBytes": 25266408,
+      "notices": {
+        "onnxruntime-linux-aarch64-1.31.0/LICENSE": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c",
+        "onnxruntime-linux-aarch64-1.31.0/ThirdPartyNotices.txt": "143764b952fdb1a7c69ce653bfba74a7744d6a8a573bfb73e235fba356c83de3"
+      }
+    },
+    "linux-x64": {
+      "archive": "onnxruntime-linux-x64-1.31.0.tgz",
+      "url": "https://github.com/microsoft/onnxruntime/releases/download/v1.31.0/onnxruntime-linux-x64-1.31.0.tgz",
+      "sha256": "cc5c72baf5ae5c8238a6841f0897227be2d02826b9cf98eaf02fdefaeeb03a57",
+      "bytes": 11408003,
+      "lib": "onnxruntime-linux-x64-1.31.0/lib/libonnxruntime.so.1.31.0",
+      "libSha256": "469849977cb60744ea160927e1a3a0643fd4c55c0aff743251c6d293402e334e",
+      "libBytes": 29345384,
+      "notices": {
+        "onnxruntime-linux-x64-1.31.0/LICENSE": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c",
+        "onnxruntime-linux-x64-1.31.0/ThirdPartyNotices.txt": "143764b952fdb1a7c69ce653bfba74a7744d6a8a573bfb73e235fba356c83de3"
+      }
+    },
+    "win32-x64": {
+      "archive": "onnxruntime-win-x64-1.31.0.zip",
+      "url": "https://github.com/microsoft/onnxruntime/releases/download/v1.31.0/onnxruntime-win-x64-1.31.0.zip",
+      "sha256": "3958d8a44984160692c1b4ffd0de3cb48f8c39f9d34bb31e433db06e30b82195",
+      "bytes": 82887349,
+      "lib": "onnxruntime-win-x64-1.31.0/lib/onnxruntime.dll",
+      "libSha256": "0c42dc4e278f0968fdf9ebf1b1e54a74c657a9942e70803e453c91993451cf4c",
+      "libBytes": 17253176,
+      "notices": {
+        "onnxruntime-win-x64-1.31.0/LICENSE": "c250d6278f0b47a6439fb7592b08b58a55eb9f535aa49a1db63211c3f982b674",
+        "onnxruntime-win-x64-1.31.0/ThirdPartyNotices.txt": "c53a76501ef60db6f865f20599f220761201ac4057683acefdab37d861b86622"
+      }
+    }
+  }
+}

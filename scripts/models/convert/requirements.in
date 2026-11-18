@@ -1,0 +1,8 @@
+# Top-level inputs of requirements.lock (see README.md for the compile command).
+nemo_toolkit[asr]==3.0.0
+torch==2.13.*
+transformers==5.22.*
+safetensors
+onnx==1.23.*
+onnxruntime==1.31.*
+numpy

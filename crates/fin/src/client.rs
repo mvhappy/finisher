@@ -21,7 +21,8 @@ use crate::deadline::{self, Deadline};
 use crate::endpoint::Endpoint;
 use crate::output::unavailable;
 
-/// Connect, read and write timeout for one server conversation.
+/// Connect, read and write timeout for one server conversation (`finCallTimeoutMs` of the
+/// budget table, D4; the table's test pins it).
 pub const TIMEOUT: Duration = Duration::from_secs(30);
 
 /// [`TIMEOUT`], or `FIN_TEST_CALL_TIMEOUT_MS` (test hook: lowers an ordinary conversation's
@@ -30,6 +31,24 @@ pub fn call_timeout() -> Duration {
     crate::backend::test_hook("FIN_TEST_CALL_TIMEOUT_MS")
         .and_then(|v| v.to_str()?.parse::<u64>().ok())
         .map_or(TIMEOUT, Duration::from_millis)
+}
+
+/// `FRAME_TOO_LARGE {max, size}` (exit 2) for a frame over the server's limit (`MAX_LINE`,
+/// finisherd's `MAX_FRAME`, the `\n` excluded), checked before anything is written (CLI-6, D3):
+/// sent, it would break the pipe and read as `SERVER_UNAVAILABLE`, "may have landed".
+pub(crate) fn frame_size_check(line: &str) -> Result<(), CoreError> {
+    if line.len() <= MAX_LINE {
+        return Ok(());
+    }
+    Err(CoreError::new(
+        "FRAME_TOO_LARGE",
+        format!(
+            "the request is {} bytes, over the server's {MAX_LINE}-byte limit; nothing was sent",
+            line.len()
+        ),
+    )
+    .with_details(json!({ "max": MAX_LINE, "size": line.len() }))
+    .with_fix("send smaller requests: split the batch or the transaction into several commands"))
 }
 
 /// One decoded server frame.
@@ -350,6 +369,8 @@ impl Client {
     /// Bounds the next operation by what is left of the deadline.
     fn arm(&mut self) -> Result<(), CoreError> {
         let Some(d) = self.deadline else {
+            self.limited = false;
+            self.conn.set_timeout(self.timeout);
             return Ok(());
         };
         let left = d.at.saturating_duration_since(std::time::Instant::now());
@@ -383,6 +404,7 @@ impl Client {
 
     fn send(&mut self, frame: &Value) -> Result<(), CoreError> {
         let mut line = frame.to_string();
+        frame_size_check(&line)?;
         line.push('\n');
         self.arm()?;
         self.conn
@@ -469,6 +491,21 @@ impl Client {
     }
 
     fn answer(&mut self, tag: &str, payload: Value) -> Result<Result<Value, CoreError>, CoreError> {
+        // A call the server holds for its own wait is read with that wait plus slack (CLI-3).
+        let Some(hold) = crate::budget::held(tag, &payload).filter(|h| *h > self.timeout) else {
+            return self.answer_now(tag, payload);
+        };
+        let ordinary = std::mem::replace(&mut self.timeout, hold);
+        let answer = self.answer_now(tag, payload);
+        self.timeout = ordinary;
+        answer
+    }
+
+    fn answer_now(
+        &mut self,
+        tag: &str,
+        payload: Value,
+    ) -> Result<Result<Value, CoreError>, CoreError> {
         let id = self.next_id.to_string();
         self.next_id += 1;
         self.send(&request_frame(&id, tag, &payload, &self.headers))?;
@@ -495,6 +532,11 @@ impl Client {
         }
     }
 }
+
+// The streaming call (6E Task 15): a child module, so it reads the connection itself.
+#[path = "client_stream.rs"]
+mod stream;
+pub use stream::{Flow, StreamEnd};
 
 #[cfg(test)]
 #[path = "client_tests.rs"]

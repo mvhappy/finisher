@@ -1,5 +1,5 @@
 //! The media engine's diagnostics (sub-project 6 spec §15, 6A plan Task 14, 6B-1 plan Task 19):
-//! the optional `media` object of `job.done` (`kv` 2), `media.capabilities` (`kv` 2) and
+//! the optional `media` object of `job.done` (`kv` 2), `media.capabilities` (`kv` 4) and
 //! `render.stats`.
 //!
 //! Every field is `meta`: numbers, booleans, closed enums, or a [`Name`] from the tables in
@@ -96,6 +96,37 @@ impl AdapterType {
     }
 }
 
+/// How the compositor chose its GPU adapter among those it enumerated (spec §5.2): the choice
+/// is deterministic, so the same machine always draws on the same adapter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum AdapterPick {
+    /// `FIN_GPU=auto` and one GPU (or, without one, one CPU adapter) qualified.
+    OnlyOne,
+    /// `FIN_GPU=auto`: won on the device type (discrete, integrated, virtual, other).
+    PreferredType,
+    /// `FIN_GPU=auto`: equal on type, won on PCI vendor id, device id, backend, then name.
+    TieBreak,
+    /// `FIN_GPU=software`: a CPU adapter (lavapipe, WARP).
+    Software,
+    /// `FIN_GPU` named a backend.
+    Forced,
+    /// `FIN_GPU_ADAPTER` named it (`<backend>:<vendor>:<device>`, hex ids).
+    Pinned,
+}
+
+/// Where the adapter's identity came from (6D): `none` when the worker chose by [`AdapterPick`]
+/// alone, `env` when `FIN_GPU_ADAPTER` named it (set by `finisherd` from the first capability
+/// answer, or by whoever started it), `probe` when the capability probe chose it as the best
+/// of up to three enumerations (the identity `finisherd` then pins).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum AdapterPinSource {
+    None,
+    Env,
+    Probe,
+}
+
 /// A stage of a render, for [`RenderStats`].
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
@@ -120,7 +151,9 @@ pub enum RenderPhase {
 /// decoded nothing). Kinds (6B-1 Task 19): `media.look`; `media.proxy` (frames encoded, the
 /// proxy's size; its encoder is in `encoder` and in `render.stats`' `encode` rows);
 /// `media.thumbs` (thumbnails or sprites made, from the proxy or the original it decoded);
-/// `media.probeDeep` (its first frame).
+/// `media.probeDeep` (its first frame); `media.render` (6E Task 16: an export's first source
+/// decoded, its video encoder in `encoder`, the template's frame, `N` frames, and the output's
+/// seconds over the whole job's wall seconds).
 /// The audio kinds (6C plan Task 22: `media.pcm`, `media.waveform`, `media.listen`) name the
 /// audio codec they decoded, with `hw` false, `resolution` `sd` and `frames` samples ÷ 1,024.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -147,8 +180,8 @@ pub struct JobMedia {
     pub cache_hit: bool,
     pub copy_path: CopyPath,
     /// The encode that made the job's output (owner answer 6, 2026-11-14; spec 6 §26.7):
-    /// `media.proxy`'s video encoder. Absent for the kinds that encode nothing and on entries
-    /// written before the field (additive, no `kv` bump).
+    /// `media.proxy`'s and `media.render`'s video encoder. Absent for the kinds that encode
+    /// nothing and on entries written before the field (additive, no `kv` bump).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "JobEncoder")]
     pub encoder: Option<JobEncoder>,
@@ -284,13 +317,20 @@ approx_struct!(CodecEntry {
     guidance
 });
 
-/// One audio codec on this machine (none before 6C: the rows carry the guidance).
+/// One audio codec (and profile, for HE-AAC) on this machine.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioCodecEntry {
     // `MEDIA_AUDIO_CODECS`.
     #[serde(deserialize_with = "names_media::media_audio_codec")]
     pub codec: Name,
+    /// The profile the row is about (`MEDIA_PROFILES`: `heAac`); absent, the codec as a whole.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "names_media::opt_media_profile"
+    )]
+    pub profile: Option<Name>,
     pub decode: SupportClass,
     pub encode: SupportClass,
     pub backends: Vec<BackendEntry>,
@@ -299,6 +339,7 @@ pub struct AudioCodecEntry {
 }
 approx_struct!(AudioCodecEntry {
     codec,
+    profile,
     decode,
     encode,
     backends,
@@ -379,6 +420,14 @@ pub struct GpuEntry {
     pub driver_major: Option<u32>,
     /// A CPU adapter (lavapipe, WARP).
     pub software: bool,
+    /// The adapters the compositor enumerated: the backend sets it read until one had a GPU,
+    /// or the pinned adapter's backend at the last attempt.
+    pub adapters_seen: u32,
+    /// Why this adapter was chosen.
+    pub pick: AdapterPick,
+    /// Whether the adapter was opened by its identity (its `pinSource` is not `none`).
+    pub pinned: bool,
+    pub pin_source: AdapterPinSource,
 }
 approx_struct!(GpuEntry {
     backend,
@@ -386,13 +435,18 @@ approx_struct!(GpuEntry {
     vendor_id,
     device_id,
     driver_major,
-    software
+    software,
+    adapters_seen,
+    pick,
+    pinned,
+    pin_source
 });
 
-/// `media.capabilities` (`kv` 2, 6B-1 plan Decision 19): once per server run, what the media
+/// `media.capabilities` (`kv` 4, 6B-1 plan Decision 19; 6D; 6C: audio profile rows): once per server run, what the media
 /// worker can decode and encode per codec, profile and bit depth (with the guidance codes of
 /// every gap), its audio rows, the encoders that passed their test clip with their session
-/// limits and adapters, the GPU it draws on and the sandbox it runs in. `kv` 1 (6A) is gone, as
+/// limits and adapters, the GPU it draws on (with how it was chosen and whether it was pinned)
+/// and the sandbox it runs in. `kv` 1 (6A) and 2 (6B-1, no choice or pin) are gone, as
 /// `job.done` 1 went: no upcaster.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -439,6 +493,8 @@ approx_struct!(RenderStats {
 });
 
 approx_fixed!(10 =>
-    ResolutionBucket, CopyPath, Sandbox, SupportClass, AdapterType, RenderPhase, BackendClass,
+    ResolutionBucket, CopyPath, Sandbox, SupportClass, AdapterType, AdapterPick, AdapterPinSource,
+    RenderPhase,
+    BackendClass,
     CodecDirection, GapCode, GuidanceBatch,
 );

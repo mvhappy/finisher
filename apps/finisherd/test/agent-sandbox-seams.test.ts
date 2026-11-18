@@ -12,6 +12,7 @@ import type { Harness, Session } from "@finisher/contracts";
 import { sandboxStatus } from "@finisher/fin-node";
 import { Effect, Exit, Scope } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { resolveNearest } from "../src/agent/cli-home-core.ts";
 import { assertSessionEnv, openHostSandbox, openSessionSandbox, type SandboxedChild, type SessionSandbox, type SessionSandboxDeps, unconfinedOf } from "../src/agent/sandbox.ts";
 import { assertSpawnEnv, CLAUDE_CODE_ENV, harnessExtra, NEVER_IN_SESSION, sessionKeys } from "../src/agent/sandbox-env.ts";
 import { ensureHostDirs, hostProjectDir, removeHostDirs, sweepHostSandboxes } from "../src/agent/session-dirs.ts";
@@ -47,6 +48,10 @@ const ENFORCED_STUB = withAgent({ kind: "enforced", detail: "stub" });
 const SESSION_ID = "01S0000000000000000000000A";
 /** The CLI's own home `finisherd` names in these tests (`CLAUDE_CONFIG_DIR`, plan 7D Task 19). */
 const cliHome = () => join(tmp, "claude-home");
+// The grant's paths as the code resolves them (`resolveNearest`): on macOS `/home` is a firmlink, so
+// `/home/u/...` comes back as `/System/Volumes/Data/home/u/...` (Mac run at f5d0799d).
+const STATE = process.platform === "darwin" ? ["Library/Caches/claude-cli-nodejs", "Library/Logs/claude-cli-nodejs", ".local/state/claude"] : [".cache/claude-cli-nodejs", ".local/state/claude"];
+const grantedPaths = () => Promise.all([...STATE, ".config/anthropic"].map((p) => resolveNearest(join("/home/u", p))));
 const parent = () =>
   WIN
     ? { Path: process.env.Path ?? process.env.PATH ?? "", SystemRoot: process.env.SystemRoot ?? "C:\\Windows", CLAUDE_CONFIG_DIR: cliHome() }
@@ -439,6 +444,31 @@ describe("the host sandbox (detection and the probe)", () => {
     expect(hostDirs(d)).toEqual([]);
   });
 
+  test.skipIf(WIN)("the_cli_process_is_granted_only_its_home_beyond_the_shells (owner 2026-11-15, two layers)", async () => {
+    // Layer 1: under the launcher a session's Claude Code process gets the input every process of
+    // the session gets, plus its CLI home (the config dir, its state paths on this OS, the
+    // Anthropic store the child resolves), and nothing else; Finisher's shell gets no home.
+    const stub = join(tmp, "launcher.sh");
+    const request = join(tmp, "request.json");
+    writeFileSync(stub, `#!/bin/sh\ncat <&3 > '${request}'\nshift 3\nexec "$@"\n`, { mode: 0o755 });
+    const read = () => (JSON.parse(readFileSync(request, "utf8")) as { profile: string; input: Record<string, unknown> });
+    await within(openSessionSandbox(session("claudeCode"), "claudeCode", deps({ status: ENFORCED_STUB, launcher: () => stub, agentListener: async () => "tcp:127.0.0.1:9" })), async (box) => {
+      expect(box.mode).toBe("launcher");
+      expect(unconfinedOf(box)).toBe(false);
+      await collect(await Effect.runPromise(box.spawn(["/bin/true"], { cwd: box.workspace, stdio: "pipe", cliHome: true })));
+      const cli = read();
+      await run(box, ["/bin/true"]);
+      const shell = read();
+      expect(cli.profile).toBe("agent");
+      expect(shell.input.cliHome).toBeUndefined();
+      const { cliHome: granted, ...rest } = cli.input;
+      expect(rest).toEqual(shell.input);
+      expect(granted).toEqual([cliHome(), ...(await grantedPaths())]);
+      // Confined, the guard is the home's own: its roots are the grant's, as written and resolved.
+      expect(box.cliHome?.own?.roots).toEqual(expect.arrayContaining(granted as string[]));
+    });
+  });
+
   test.skipIf(WIN)("probe_host_sandbox_never_has_store", async () => {
     const stub = join(tmp, "launcher.sh");
     const request = join(tmp, "request.json");
@@ -474,7 +504,7 @@ describe("the host sandbox (detection and the probe)", () => {
       const cli = await collect(await Effect.runPromise(box.spawn(printEnv("HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR"), { cwd: box.workspace, stdio: "pipe", cliHome: true })));
       expect(lines(cli.stdout)).toEqual({ HOME: "/home/u", CLAUDE_CONFIG_DIR: cliHome(), CLAUDE_SECURESTORAGE_CONFIG_DIR: "-" });
       const req = JSON.parse(readFileSync(request, "utf8")) as { input: Record<string, unknown> };
-      expect(req.input.cliHome).toEqual([cliHome(), "/home/u/.cache/claude-cli-nodejs", "/home/u/.local/state/claude"]);
+      expect(req.input.cliHome).toEqual([cliHome(), ...(await grantedPaths())]);
       expect(req.input.fin).toBeUndefined();
       expect(req.input.signInStore).toBeUndefined();
       // The same sandbox's other process: the throwaway home, no variable, no grant.
@@ -497,7 +527,9 @@ describe("the host sandbox (detection and the probe)", () => {
       expect(box.warning).toMatchObject({ code: "SANDBOX_DISABLED", details: { profile: "agent", reason: "cliHomeNotGranted", cliHome: "notGranted", question: "O5" } });
       expect(box.warning?.fix).not.toMatch(/CLAUDE_CONFIG_DIR for finisherd and sign/);
       // The rule guards every known CLI home and state path, the session's own first (review 7D-3 S1).
-      expect(box.cliHome?.roots).toEqual(["/home/u/.claude", "/home/u/.claude.json", "/home/u/.codex", "/home/u/.cache/claude-cli-nodejs", "/home/u/.local/state/claude"]);
+      // The Anthropic stores and Claude's state paths as the union of every OS's (review 7D opus-r3 B2, PC run at 3963230d).
+      expect(box.cliHome?.roots.slice(0, 3)).toEqual(["/home/u/.claude", "/home/u/.claude.json", "/home/u/.codex"]);
+      expect(box.cliHome?.roots).toEqual(expect.arrayContaining(["/home/u/.config/anthropic", "/home/u/.config/anthropic/credentials/federation", "/home/u/AppData/Roaming/Anthropic", "/home/u/.cache/claude-cli-nodejs", "/home/u/.local/state/claude", "/home/u/Library/Caches/claude-cli-nodejs", "/home/u/AppData/Local/claude-cli-nodejs/Log"]));
       expect(box.cliHome?.prefixes).toEqual(["/home/u/.claude.json"]);
       rmSync(request, { force: true });
       const cli = await collect(await Effect.runPromise(box.spawn(printEnv("HOME", "CLAUDE_CONFIG_DIR"), { cwd: box.workspace, stdio: "pipe", cliHome: true })));

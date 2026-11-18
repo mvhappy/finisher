@@ -14,6 +14,19 @@ export interface MemoryRule {
   readonly fixedMiB?: number;
   readonly ramFraction?: number;
   readonly capMiB?: number;
+  /**
+   * The limit where the host only samples memory (no delegated cgroups, no Windows job object:
+   * `caps().cgroupMemory` false), in place of the rest: a sampler that looks once a second may
+   * miss a brief peak, so a kind whose verdict must not depend on when it looked sets a backstop
+   * above what it accepts and treats the sampler's kill as not kept (`media.svgCheck`, 6D Task 14).
+   */
+  readonly sampledMiB?: number;
+}
+
+/** The rule `rule` is on a host whose memory limits the kernel enforces (`kernelMemory`) or not. */
+export function hostMemoryRule(rule: MemoryRule, kernelMemory: boolean): MemoryRule {
+  const { sampledMiB, ...rest } = rule;
+  return !kernelMemory && sampledMiB !== undefined ? { fixedMiB: sampledMiB } : rest;
 }
 
 type OrFn<P, T> = T | ((params: P) => T);
@@ -93,7 +106,12 @@ export interface KindSpec<P = unknown, R = unknown> {
   readonly spawnEnv?: (dirs: { readonly job: string; readonly tmp: string }) => Readonly<Record<string, string>>;
   /** At least once; must be idempotent (Decision 40). */
   readonly onSucceeded?: (ctx: SucceededCtx<P, R>) => Effect.Effect<R | void, FinError>;
-  readonly hookTimeoutS?: number;
+  /**
+   * The bound of `prepare`, `onSucceeded` and `resourceHealthy`, in seconds (default 60): a
+   * number, or a function of the job's params (6E Task 13: `media.render`'s commit scales with
+   * the file), which every reader resolves on the params (`hookTimeoutOf`).
+   */
+  readonly hookTimeoutS?: OrFn<P, number>;
   /** Extra `job.done` fields. */
   readonly journal?: (job: JobView) => Readonly<Record<string, unknown>>;
 }
@@ -115,6 +133,8 @@ export interface PrepareCtx<P> {
    */
   open(name: string, how?: "r" | "w" | "rw"): Promise<FileHandle>;
   readonly attempt: number;
+  /** What the submitter left for the hooks (`SubmitSpec.host`; persisted, never a worker's). */
+  readonly host?: unknown;
 }
 
 export interface SucceededCtx<P, R> extends PrepareCtx<P> {
@@ -279,6 +299,15 @@ export interface KindRegistry {
    * for `Program::Path` plugin processes too. Throws for an unknown family.
    */
   program(family: string, job: JobView, mode: SpawnMode, key?: string): ProgramSpec;
+  /**
+   * Sets a variable of `family`'s processes that `finisherd` decides (6D: the media family's
+   * `FIN_GPU_ADAPTER`, from the first capability answer): one of the family's `env` names, so of
+   * `FAMILY_ENV`. Spawns after this get it; the parent's own value, when set, wins; `undefined`
+   * unsets it (a dropped pin, 6D review O4). Throws for an unknown family or another name.
+   */
+  setFamilyEnv(family: string, name: string, value: string | undefined): void;
+  /** The variables `setFamilyEnv` set for `family`. */
+  familyEnv(family: string): Readonly<Record<string, string>>;
 }
 
 /** A job's project: its `project`, else its params' `projectId` (`media.look`): what a confined warm key and its read roots name. */
@@ -326,9 +355,11 @@ export const MAX_PLUGIN_WARM_SLOTS = 16;
  * `FIN_GPU` (the adapter) and the Vulkan loader's ICD variables (`VK_ICD_FILENAMES`, and the newer
  * loaders' `VK_DRIVER_FILES` and `VK_ADD_DRIVER_FILES`: its driver, set by whoever started
  * `finisherd`, never by a client; 6B-1 Task 14). Under the worker profile the manifests they name
- * and their libraries are granted read-only (`fin_sandbox::linux::gpu::devices`).
+ * and their libraries are granted read-only (`fin_sandbox::linux::gpu::devices`). `FIN_GPU_ADAPTER`
+ * (6D) pins the adapter by identity: the operator's when set, else `finisherd`'s own from its first
+ * capability answer (`KindRegistry.setFamilyEnv`).
  */
-export const FAMILY_ENV: ReadonlySet<string> = new Set(["FIN_GPU", "VK_ICD_FILENAMES", "VK_DRIVER_FILES", "VK_ADD_DRIVER_FILES"]);
+export const FAMILY_ENV: ReadonlySet<string> = new Set(["FIN_GPU", "FIN_GPU_ADAPTER", "VK_ICD_FILENAMES", "VK_DRIVER_FILES", "VK_ADD_DRIVER_FILES"]);
 
 const KNOWN_SCOPES: ReadonlySet<string> = new Set(SCOPES);
 const FAMILY = /^[a-z][a-z0-9]{0,31}$/;
@@ -412,6 +443,7 @@ export function makeKindRegistry(): KindRegistry {
   const families = new Map<string, FamilySpec>();
   const kinds = new Map<string, KindSpec>();
   const helpers = new Map<string, HelperProgram>();
+  const setEnv = new Map<string, Record<string, string>>();
   return {
     registerFamily(f) {
       if (!FAMILY.test(f.family)) refuse(`family name ${JSON.stringify(f.family)} must match ${FAMILY}`);
@@ -466,6 +498,13 @@ export function makeKindRegistry(): KindRegistry {
       const f = families.get(name) ?? refuse(`unknown family ${name}`);
       return programFor(typeof f.program === "function" ? f.program(job, key) : f.program, mode);
     },
+    setFamilyEnv(name, variable, value) {
+      const f = families.get(name) ?? refuse(`unknown family ${name}`);
+      if (!(f.env ?? []).includes(variable)) refuse(`family ${name}: env ${variable} is not one of ${(f.env ?? []).join(", ")}`);
+      const { [variable]: _old, ...rest } = setEnv.get(name) ?? {};
+      setEnv.set(name, value === undefined ? rest : { ...rest, [variable]: value });
+    },
+    familyEnv: (name) => setEnv.get(name) ?? {},
   };
 }
 

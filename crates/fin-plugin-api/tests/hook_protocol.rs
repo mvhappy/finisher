@@ -126,11 +126,24 @@ fn classes_are_decision_1() {
 }
 
 #[test]
-fn pre_merge_defaults_to_block() {
+fn pre_merge_and_pre_render_default_to_block() {
+    // `PreRender` too (owner, 2026-11-15; 6E owner question 10): a command hook's default.
     for e in HookEvent::ALL {
         assert_eq!(
             e.default_on_timeout_blocks(),
-            e == HookEvent::PreMerge,
+            e == HookEvent::PreMerge || e == HookEvent::PreRender,
+            "{e:?}"
+        );
+    }
+}
+
+#[test]
+fn plugin_handlers_fail_closed_on_every_blocking_event() {
+    // A plugin handler's default (owner, 2026-11-15): every `BlockingBefore` event blocks.
+    for e in HookEvent::ALL {
+        assert_eq!(
+            e.plugin_default_on_timeout_blocks(),
+            e.class() == HookClass::BlockingBefore,
             "{e:?}"
         );
     }
@@ -144,8 +157,8 @@ fn request_v_is_1() {
         Some(HookSession {
             id: "01J00000000000000000000000".into(),
             role: "editor".into(),
-            mode: AgentMode::Draft,
-            harness: Harness::Fake,
+            mode: AgentMode::Draft.into(),
+            harness: Harness::Fake.into(),
             root_branch: Some("main".into()),
         }),
         Some(HookProject {
@@ -256,4 +269,49 @@ fn reply_limits_after_stripping_control_characters() {
             .is_err()
     );
     assert_eq!(HookReply::Allow {}.checked(), Ok(HookReply::Allow {}));
+}
+
+#[test]
+fn a_newer_harness_or_mode_decodes() {
+    // Review of Batch W part 2 (PLUG-1): a host that adds a harness or a session mode must not
+    // fail an older plugin's hook decode, or every blocking hook it guards fails closed. The
+    // protocol's own types keep a value they do not know, as sent.
+    use fin_plugin_api::protocol::hook::{HookHarness, HookMode};
+    let req = |harness: &str, mode: &str| {
+        json!({
+            "event": "PreCommand", "v": 1,
+            "session": { "id": "s1", "role": "editor", "mode": mode, "harness": harness },
+            "payload": {},
+        })
+    };
+    let r: HookRequest = serde_json::from_value(req("gemini", "review")).unwrap();
+    let s = r.session.unwrap();
+    assert_eq!(s.harness, HookHarness::Other("gemini".into()));
+    assert_eq!(s.mode, HookMode::Other("review".into()));
+    let r: HookRequest = serde_json::from_value(req("codex", "plan")).unwrap();
+    let s = r.session.unwrap();
+    assert_eq!(s.harness, HookHarness::Known(Harness::Codex));
+    assert_eq!(s.mode, HookMode::Known(AgentMode::Plan));
+    // Both write back exactly as sent.
+    let sent = req("gemini", "review");
+    let r: HookRequest = serde_json::from_value(sent.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&r).unwrap(), sent);
+    // A value that is not a string is still refused.
+    assert!(
+        serde_json::from_value::<HookRequest>(
+            req("x", "plan").tap(|v| v["session"]["harness"] = json!(3))
+        )
+        .is_err()
+    );
+}
+
+trait Tap: Sized {
+    fn tap(self, f: impl FnOnce(&mut Self)) -> Self;
+}
+
+impl Tap for Value {
+    fn tap(mut self, f: impl FnOnce(&mut Self)) -> Self {
+        f(&mut self);
+        self
+    }
 }

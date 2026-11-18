@@ -13,7 +13,9 @@
 // promote them (`secrets/vault.ts`): a crash leaves the old state or the new one.
 // - `rotateIdentity(reason)`: a new identity key with the same `envId`; every device revoked
 //   (they pair again); audited `identity.rotate {reason, count}`.
-// Each change notifies `onChange` (the certificate is remade, the descriptor sent).
+// Each change notifies `onChange` (the certificate is remade, the descriptor sent); a reset or
+// rotation first notifies `onReset` once it committed (pairing ends its offers and requests,
+// CTRL-5).
 import type { EnvState, Environment as EnvironmentView, WellKnown } from "@finisher/contracts";
 import { PROTOCOL_VERSION } from "@finisher/contracts";
 import { Context } from "effect";
@@ -77,6 +79,7 @@ const noIdentity = () =>
 export class Environment {
   readonly #d: EnvironmentDeps;
   readonly #listeners = new Set<() => void>();
+  readonly #resetListeners = new Set<(cause: "reset" | "rotation") => void>();
 
   constructor(deps: EnvironmentDeps) {
     this.#d = deps;
@@ -123,6 +126,22 @@ export class Environment {
   onChange(f: () => void): () => void {
     this.#listeners.add(f);
     return () => void this.#listeners.delete(f);
+  }
+
+  /** Called after a reset or a rotation committed, before `onChange`'s listeners. */
+  onReset(f: (cause: "reset" | "rotation") => void): () => void {
+    this.#resetListeners.add(f);
+    return () => void this.#resetListeners.delete(f);
+  }
+
+  #resetDone(cause: "reset" | "rotation"): void {
+    for (const f of [...this.#resetListeners]) {
+      try {
+        f(cause);
+      } catch (e) {
+        process.stderr.write(`finisherd: warning: an environment reset listener failed: ${String(e)}\n`);
+      }
+    }
   }
 
   #changed(): void {
@@ -178,6 +197,7 @@ export class Environment {
       this.#d.audit.append({ kind: "identity.rotate", principal: by, outcome: "ok", details: { reason, count: ended } });
     });
     this.#d.secrets.promoteIdentity(fresh);
+    this.#resetDone("rotation");
     this.#changed();
     return { spki: fresh.spki, revoked: ended };
   }
@@ -205,6 +225,7 @@ export class Environment {
     this.#d.store.useEnvId(envId);
     this.#d.secrets.promoteEnv(next, fresh);
     this.#d.rewriteInfo();
+    this.#resetDone("reset");
     this.#changed();
     return { envId, devices, credentials };
   }

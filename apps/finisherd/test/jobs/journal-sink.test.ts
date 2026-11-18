@@ -174,8 +174,8 @@ test("a_malformed_media_object_costs_the_job_only_its_media_object", async () =>
   expect(logs).toEqual([expect.stringContaining("refused job 01BADMEDIA's job.done")]);
 });
 
-// `media.capabilities` v2 (6B-1 Task 19), as the worker sends it.
-const capsV2 = {
+// `media.capabilities` v4 (6C: audio profile rows; v3 was 6D's, v2 6B-1 Task 19's), as the worker sends it.
+const capsV4 = {
   codecs: [
     {
       codec: "av1",
@@ -190,9 +190,13 @@ const capsV2 = {
     },
     { codec: "h264", profile: "high", bitDepth: 8, decode: "none", encode: "none", backends: [], guidance: [{ code: "laterBatch", batch: "6B-2" }] },
   ],
-  audio: [{ codec: "aac", decode: "none", encode: "none", backends: [], guidance: [{ code: "laterBatch", batch: "6C" }] }],
+  audio: [
+    { codec: "aac", decode: "none", encode: "none", backends: [], guidance: [{ code: "laterBatch", batch: "6C" }] },
+    // kv 4 (6C Tasks 15 and 17): a profile row.
+    { codec: "aac", profile: "heAac", decode: "sw", encode: "none", backends: [{ name: "audiotoolbox", class: "os", direction: "decode", hw: false }] },
+  ],
   encoders: [{ backend: "svt-av1", class: "software", codec: "av1", hw: false, intraOnly: false }],
-  gpu: { backend: "vulkan", adapterType: "cpu", vendorId: 65541, deviceId: 0, driverMajor: 25, software: true },
+  gpu: { backend: "vulkan", adapterType: "cpu", vendorId: 65541, deviceId: 0, driverMajor: 25, software: true, adaptersSeen: 1, pick: "software", pinned: false, pinSource: "none" },
   copyPath: "copy",
   sandbox: "none",
   renderVersion: 2,
@@ -203,32 +207,33 @@ test("worker_media_diagnostics_are_forwarded_to_their_kinds", async () => {
   const logs: string[] = [];
   const sink = journalSink(j, (_l, m) => logs.push(m));
   const origin = { family: "media", job: "j1" };
-  sink.forward(origin, "media.capabilities", capsV2);
+  sink.forward(origin, "media.capabilities", capsV4);
   const histogram = { start: 1_794_571_200_000, windowMs: 60_000, count: 2, maxMicros: 900, buckets: [0, 0, 0, 0, 0, 0, 0, 0, 0, 2] };
   sink.forward(origin, "render.stats", { phase: "decode", backend: "dav1d", histogram });
   const [c] = await entries(j, ["media.capabilities"]);
-  expect(c).toMatchObject({ kv: 2, source: "finisherd", payload: { gpu: { vendorId: 65541, deviceId: 0, driverMajor: 25 }, sandbox: "none" } });
+  expect(c).toMatchObject({ kv: 4, source: "finisherd", payload: { gpu: { vendorId: 65541, deviceId: 0, driverMajor: 25, adaptersSeen: 1, pick: "software", pinned: false, pinSource: "none" }, sandbox: "none" } });
   expect(c?.payload).toMatchObject({ codecs: [{ codec: "av1", profile: "main", bitDepth: 8 }, { codec: "h264", guidance: [{ code: "laterBatch", batch: "6B-2" }] }], encoders: [{ backend: "svt-av1" }] });
+  expect(c?.payload).toMatchObject({ audio: [{ codec: "aac" }, { codec: "aac", profile: "heAac", decode: "sw", backends: [{ name: "audiotoolbox", class: "os" }] }] });
   const [r] = await entries(j, ["render.stats"]);
   expect(r).toMatchObject({ kv: 1, source: "finisherd", payload: { phase: "decode", backend: "dav1d", histogram: { count: 2 } } });
   expect(logs).toEqual([]);
 });
 
-test("media_capabilities_v2_keeps_no_name_or_path_of_a_hostile_report", async () => {
+test("media_capabilities_keeps_no_name_or_path_of_a_hostile_report", async () => {
   const j = open({ diagnostics: "on" });
   const logs: string[] = [];
   const sink = journalSink(j, (_l, m) => logs.push(m));
   // An adapter whose name is a path, an MFT's friendly name, a profile and a codec outside the
   // tables: each reads as `other`, and a free-text field the kind does not have is not kept.
   const hostile = {
-    ...capsV2,
-    codecs: [{ ...capsV2.codecs[0], codec: "/home/someone/clip.mp4", profile: "C:\\Users\\someone\\High" }],
+    ...capsV4,
+    codecs: [{ ...capsV4.codecs[0], codec: "/home/someone/clip.mp4", profile: "C:\\Users\\someone\\High" }],
     encoders: [{ backend: "NVIDIA H.264 Encoder MFT", class: "gpu", codec: "h264", hw: true, intraOnly: true, adapter: { vendorId: 4318, deviceId: 9860 } }],
-    gpu: { ...capsV2.gpu, name: "llvmpipe (/usr/lib/x86_64-linux-gnu/libvulkan_lvp.so)" },
+    gpu: { ...capsV4.gpu, name: "llvmpipe (/usr/lib/x86_64-linux-gnu/libvulkan_lvp.so)" },
   };
   sink.forward({ family: "media", job: "j2" }, "media.capabilities", hostile);
   const [c] = await entries(j, ["media.capabilities"]);
-  expect(c).toMatchObject({ kv: 2, payload: { codecs: [{ codec: "other", profile: "other" }], encoders: [{ backend: "other", adapter: { vendorId: 4318, deviceId: 9860 } }] } });
+  expect(c).toMatchObject({ kv: 4, payload: { codecs: [{ codec: "other", profile: "other" }], encoders: [{ backend: "other", adapter: { vendorId: 4318, deviceId: 9860 } }] } });
   const text = JSON.stringify(c);
   for (const banned of ["someone", "Users", "NVIDIA", "MFT", "llvmpipe", "libvulkan"]) expect(text).not.toContain(banned);
   expect(logs).toEqual([]);

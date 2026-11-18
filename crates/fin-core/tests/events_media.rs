@@ -1,5 +1,5 @@
 //! The media diagnostics kinds (6A plan Task 14, 6B-1 plan Task 19): the optional `media` object
-//! of `job.done` (`kv` 2), `media.capabilities` (`kv` 2), `render.stats`, the reserved
+//! of `job.done` (`kv` 2), `media.capabilities` (`kv` 4), `render.stats`, the reserved
 //! `preview.stats` and `render.sample`, and the `MEDIA_CODECS` / `MEDIA_BACKENDS` /
 //! `MEDIA_PROFILES` / `MEDIA_AUDIO_CODECS` tables. The emitters are the
 //! `media` worker family (`crates/fin-workers/tests/media_diag.rs`).
@@ -32,8 +32,9 @@ fn walk<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
 
 #[test]
 fn media_kinds_are_registered() {
-    // `media.capabilities` is `kv` 2 (6B-1 Decision 19) with no upcaster, as `job.done` 1 went.
-    for (name, v) in [("media.capabilities", 2), ("render.stats", 1)] {
+    // `media.capabilities` is `kv` 4 (6C Tasks 15 and 17: an audio row's profile, HE-AAC; 3 was
+    // 6D's adapter choice and pin) with no upcaster, as `job.done` 1 went.
+    for (name, v) in [("media.capabilities", 4), ("render.stats", 1)] {
         let k = kind(name, v).unwrap_or_else(|| panic!("{name} v{v}"));
         assert!(!k.reserved && !k.training_only, "{name}");
         // No new `Source` variant: workers' diagnostics go through `finisherd` (spec §15).
@@ -44,6 +45,8 @@ fn media_kinds_are_registered() {
         );
     }
     assert!(kind("media.capabilities", 1).is_none());
+    assert!(kind("media.capabilities", 2).is_none());
+    assert!(kind("media.capabilities", 3).is_none());
     let preview = kind("preview.stats", 0).expect("preview.stats v0");
     assert!(preview.reserved && !preview.training_only);
     let sample = kind("render.sample", 0).expect("render.sample v0");
@@ -51,6 +54,41 @@ fn media_kinds_are_registered() {
     // `job.done` moved to `kv` 2 with no upcaster.
     assert!(kind("job.done", 1).is_none());
     assert!(kind("job.done", 2).is_some());
+}
+
+/// `kv` 3's (and 4's) GPU entry: how the adapter was chosen and whether it was pinned are required (a
+/// changed payload is a new `kv`, never optional fields).
+#[test]
+fn the_gpu_entry_requires_the_choice_and_the_pin() {
+    let spec = kind("media.capabilities", 4).unwrap();
+    let gpu = json!({
+        "backend": "dx12", "adapterType": "discrete", "vendorId": 0x1002, "deviceId": 0x7550,
+        "driverMajor": 32, "software": false, "adaptersSeen": 3, "pick": "pinned",
+        "pinned": true, "pinSource": "env",
+    });
+    let event = |gpu: serde_json::Value| {
+        json!({
+            "codecs": [], "audio": [], "encoders": [], "gpu": gpu,
+            "copyPath": "copy", "sandbox": "none", "renderVersion": 2,
+        })
+    };
+    let AnyPayload::MediaCapabilities(e) = decode_payload(spec, &event(gpu.clone())).unwrap()
+    else {
+        panic!("not a capabilities payload")
+    };
+    let g = e.gpu.unwrap();
+    assert_eq!(
+        (g.adapters_seen, g.pick, g.pinned, g.pin_source),
+        (3, AdapterPick::Pinned, true, AdapterPinSource::Env)
+    );
+    for field in ["adaptersSeen", "pick", "pinned", "pinSource"] {
+        let mut without = gpu.clone();
+        without.as_object_mut().unwrap().remove(field);
+        assert!(
+            decode_payload(spec, &event(without)).is_err(),
+            "{field} is required"
+        );
+    }
 }
 
 #[test]
@@ -173,6 +211,14 @@ fn media_capabilities_v2_wire_shape() {
         json!({ "codec": "aac", "decode": "none", "encode": "none", "backends": [],
                 "guidance": [{ "code": "laterBatch", "batch": "6C" }] })
     );
+    // kv 4: a profile row (HE-AAC) names its profile.
+    assert_eq!(
+        v["audio"][1],
+        json!({ "codec": "aac", "profile": "heAac", "decode": "sw", "encode": "none",
+                "backends": [
+                    { "name": "audiotoolbox", "class": "os", "direction": "decode", "hw": false },
+                ] })
+    );
     assert_eq!(
         v["encoders"][0],
         json!({
@@ -202,7 +248,7 @@ fn media_capabilities_names_outside_the_tables_read_as_other() {
         }],
         "copyPath": "copy", "sandbox": "none", "renderVersion": 2,
     });
-    let spec = kind("media.capabilities", 2).unwrap();
+    let spec = kind("media.capabilities", 4).unwrap();
     let p = decode_payload(spec, &hostile).unwrap();
     let text = serde_json::to_string(&p).unwrap();
     for banned in ["someone", "Users", "NVIDIA", "Intel", "MFT", "tmp"] {
@@ -246,7 +292,8 @@ fn media_tables_are_registered_and_unknown_values_read_as_other() {
     assert_eq!((media.codec, media.backend), (Name::OTHER, Name::OTHER));
     let gpu: GpuEntry = serde_json::from_value(json!({
         "backend": "Quantum Adapter", "adapterType": "discrete", "vendorId": 4318,
-        "deviceId": 9999, "software": false,
+        "deviceId": 9999, "software": false, "adaptersSeen": 1, "pick": "onlyOne",
+        "pinned": false, "pinSource": "none",
     }))
     .unwrap();
     assert_eq!(gpu.backend, Name::OTHER);
@@ -431,4 +478,51 @@ fn job_done_with_an_audio_media_object_round_trips() {
         };
         assert_eq!(d.media.unwrap().codec.as_str(), want, "{codec}");
     }
+}
+
+/// 6E Task 16: `media.render` fills `encoder`; every entry of a kind that encodes nothing (here
+/// a `media.thumbs`) keeps the bytes it had before the field: no `encoder` key, not even `null`.
+#[test]
+fn job_done_media_without_encoder_unchanged() {
+    let media = JobMedia {
+        codec: MEDIA_CODECS.get("av1").unwrap(),
+        backend: MEDIA_BACKENDS.get("dav1d").unwrap(),
+        hw: false,
+        resolution: ResolutionBucket::Sd,
+        frames: 12,
+        rt_factor_milli: 4_000,
+        cache_hit: false,
+        copy_path: CopyPath::Copy,
+        encoder: None,
+    };
+    // The object's bytes as they were written before `encoder` existed.
+    assert_eq!(
+        serde_json::to_string(&media).unwrap(),
+        r#"{"codec":"av1","backend":"dav1d","hw":false,"resolution":"sd","frames":12,"rtFactorMilli":4000,"cacheHit":false,"copyPath":"copy"}"#
+    );
+    let thumbs = JobDone {
+        kind: names_jobs::JOB_KINDS.get("media.thumbs").unwrap(),
+        family: names_jobs::WORKER_FAMILIES.get("media").unwrap(),
+        outcome: JobOutcome::Succeeded,
+        code: None,
+        media: Some(media),
+        ..samples::job_done_failed()
+    };
+    let any: AnyPayload = thumbs.into();
+    let v = serde_json::to_value(&any).unwrap();
+    assert!(v["media"].get("encoder").is_none(), "{v}");
+    assert_eq!(decode_payload(any.kind(), &v).unwrap(), any);
+    // A render's names its video encoder, after the fields before it.
+    let render = JobMedia {
+        encoder: Some(JobEncoder {
+            codec: MEDIA_CODECS.get("av1").unwrap(),
+            backend: MEDIA_BACKENDS.get("svt-av1").unwrap(),
+            hw: false,
+        }),
+        ..media
+    };
+    assert_eq!(
+        serde_json::to_string(&render).unwrap(),
+        r#"{"codec":"av1","backend":"dav1d","hw":false,"resolution":"sd","frames":12,"rtFactorMilli":4000,"cacheHit":false,"copyPath":"copy","encoder":{"codec":"av1","backend":"svt-av1","hw":false}}"#
+    );
 }

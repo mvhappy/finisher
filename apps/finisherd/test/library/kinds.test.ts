@@ -1,10 +1,10 @@
 // The library kinds on the shared engine (plan 5D Task 9; Decisions 26, 27, 32–34, 38): a real
 // engine, the test-hooks `fin-workers`, real catalog threads and overlay roots.
-import { appendFileSync, rmSync } from "node:fs";
+import { appendFileSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { JobView } from "@finisher/contracts";
 import type { LibraryScanResult } from "@finisher/core-types";
-import { libraryProbeVersion } from "@finisher/fin-node";
+import { libraryProbeVersion, testHooks } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
 import { probeParams } from "../../src/library/kind-params.ts";
@@ -184,6 +184,42 @@ describe("library.probe and library.hash", () => {
     expect([...rig.t.jobs.items(v.id).values()].some((o) => "error" in o && o.error.code === "POISON_ITEM")).toBe(false);
     expect((await run(rig.catalogs.reader.files(lib.id, { limit: 500 }))).files.every((f) => f.code !== "POISON_ITEM")).toBe(true);
     await run(rig.t.engine.cancel(v.id));
+  });
+
+  // 6C Task 17: a `PROBE_VERSION` bump re-queues the probe stage (and only it) for every file
+  // catalogued by the previous probe, and a FLAC refused then becomes a media asset.
+  test("probed_assets_requeued", { timeout: 120_000 }, async () => {
+    const roots = rootsDir();
+    const root = join(roots, "audio");
+    mkdirSync(root, { recursive: true });
+    testHooks!.writeFixture("flac", join(root, "a.flac"));
+    tree(root, { "": ["b.png"] });
+    const rig = await libraryRig();
+    const lib = await rig.library(root);
+    expect((await rig.t.wait((await rig.scan(lib, {})).id, WAIT)).state).toBe("succeeded");
+    const v = libraryProbeVersion();
+    // As the previous probe left them: the FLAC refused (no audio-container probe before 6C),
+    // the PNG present with a later stage done.
+    const listed = (await run(rig.catalogs.reader.files(lib.id, { limit: 10 }))).files;
+    const flac = listed.find((f) => f.nameNfc === "a.flac")!;
+    const png = listed.find((f) => f.nameNfc === "b.png")!;
+    await run(
+      rig.catalogs.indexer.applyProbed(lib.id, [
+        { fileId: flac.id, size: flac.size, mtimeNs: flac.mtimeNs, fp: "fp1:flac", probeVersion: v - 1, state: "probeFailed", code: "UNSUPPORTED_CONTAINER" },
+        { fileId: png.id, size: png.size, mtimeNs: png.mtimeNs, fp: "fp1:png", probeVersion: v - 1, state: "present", kind: "image", width: 1, height: 1 },
+      ]),
+    );
+    await run(rig.catalogs.indexer.stagesSet(lib.id, [{ fp: "fp1:png", stage: "proxy540", version: "v1", state: "done", at: 5 }]));
+    const before = await run(rig.catalogs.reader.stageCounts(lib.id));
+    // Both are the probe stage's again, and nothing else moved.
+    expect((await pendingIds(rig, lib.id)).sort()).toEqual([flac.id, png.id].sort());
+    const job = await probeAll(rig, lib);
+    expect(job.state).toBe("succeeded");
+    const rows = (await run(rig.catalogs.reader.files(lib.id, { limit: 10 }))).files;
+    expect(rows.find((f) => f.id === flac.id)).toMatchObject({ state: "present", kind: "media", durationMs: 2000, code: null, probeVersion: v });
+    expect(rows.find((f) => f.id === png.id)).toMatchObject({ state: "present", kind: "image", probeVersion: v });
+    expect(await pendingIds(rig, lib.id)).toEqual([]);
+    expect(await run(rig.catalogs.reader.stageCounts(lib.id))).toEqual(before);
   });
 
   test("hash_items_land_in_the_catalog", { timeout: 60_000 }, async () => {

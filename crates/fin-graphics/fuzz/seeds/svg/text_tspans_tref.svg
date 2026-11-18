@@ -1,0 +1,1 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><defs><text id="s">ab</text><g id="d"><title>cd</title></g></defs><text font-family="X" y="10"><tspan x="0 6 12">kern</tspan><tspan x="30" y="10">ed</tspan><tref href="#s"/><tref href="#d"/></text><path id="q" d="M0 15L40 15"/><text font-family="X"><textPath href="#q">on a path</textPath></text></svg>

@@ -7,6 +7,8 @@ mod agent_paths;
 mod agent_session;
 mod auth;
 mod backend;
+mod budget;
+mod busy_retry;
 mod client;
 mod client_fonts;
 mod commands;
@@ -14,8 +16,12 @@ mod config;
 mod conn;
 mod deadline;
 mod diag;
+mod durations;
 mod endpoint;
+mod error_bounds;
+mod flag_guard;
 mod follow;
+mod interrupt;
 mod map;
 mod output;
 mod paths;
@@ -70,6 +76,7 @@ use commands::media_caps::MediaCmd;
 use commands::param::ParamCmd;
 use commands::plugin::{PluginCmd, RegistryCmd};
 use commands::project::ProjectCmd;
+use commands::render::RenderArgs;
 use commands::review::ReviewCmd;
 use commands::search::SearchArgs;
 use commands::style::StyleCmd;
@@ -131,6 +138,7 @@ enum Cmd {
     Eval(EvalCmd),
     Look(LookArgs),
     Listen(ListenArgs),
+    Render(RenderArgs),
     #[command(subcommand)]
     Job(JobCmd),
     Wait(WaitArgs),
@@ -282,7 +290,14 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
         let backend = backend::select(inv.project.as_deref())?;
         return commands::plugin_cmd::run(backend.as_ref(), &inv);
     }
+    // `--help` (or `-h`) anywhere before `--`: the help of the command or group it follows
+    // (CLI-8), never a USAGE error.
+    if let Some(help) = help_for(&args) {
+        return help;
+    }
     let (mut cli, name) = parse_named(args)?;
+    // `--dry-run` and `--idem-key` only where the command honours them (D3, CLI-1).
+    flag_guard::check(&cli.globals, name.as_deref())?;
     agent_env::apply(&mut cli.globals, name.as_deref())?;
     follow::set(&cli.globals);
     let g = &cli.globals;
@@ -323,12 +338,6 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
         Some(Cmd::Project(ProjectCmd::Create(a))) => {
             commands::project::create(backend()?.as_ref(), g, &a)
         }
-        // Not a write: `--dry-run` would be silently ignored, so it is refused (SP2 follow-up).
-        Some(Cmd::Project(ProjectCmd::Open(_))) if g.dry_run => Err(output::usage(
-            "project open is not a write and takes no --dry-run",
-            json!({ "command": "project.open", "flag": "dry-run" }),
-            "run fin project open <dir> without --dry-run (it only registers the folder)",
-        )),
         Some(Cmd::Project(ProjectCmd::Open(a))) => commands::project::open(backend()?.as_ref(), &a),
         Some(Cmd::Project(cmd)) => commands::project::storage(backend()?.as_ref(), g, &cmd),
         Some(Cmd::Asset(AssetCmd::Add(a))) => {
@@ -372,6 +381,7 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
         Some(Cmd::Eval(c)) => commands::eval::run(backend()?.as_ref(), g, &c),
         Some(Cmd::Look(a)) => commands::look::run(backend()?.as_ref(), g, &a),
         Some(Cmd::Listen(a)) => commands::listen::run(backend()?.as_ref(), g, &a),
+        Some(Cmd::Render(a)) => commands::render::run(backend()?.as_ref(), g, &a),
         Some(Cmd::Job(c)) => commands::job::run(backend()?.as_ref(), &c),
         Some(Cmd::Wait(a)) => commands::job::wait(backend()?.as_ref(), &a),
         Some(Cmd::Approval(c)) => commands::approval::run(backend()?.as_ref(), &c),
@@ -416,6 +426,37 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
     }
 }
 
+/// `fin … --help`: `fin help <command or group>` for the longest run of words naming one (the
+/// map when none does). `None` without `--help`/`-h` before `--`.
+fn help_for(args: &[OsString]) -> Option<Result<Value, CoreError>> {
+    let words: Vec<&str> = args
+        .iter()
+        .skip(1)
+        .filter_map(|a| a.to_str())
+        .take_while(|a| *a != "--")
+        .collect();
+    if !words.iter().any(|w| *w == "--help" || *w == "-h") {
+        return None;
+    }
+    let plain: Vec<&str> = words
+        .iter()
+        .copied()
+        .filter(|w| !w.starts_with('-'))
+        .collect();
+    let named = (0..plain.len()).find_map(|start| {
+        (start + 1..=plain.len()).rev().find_map(|end| {
+            let topic = plain[start..end].join(" ");
+            let dotted = topic.replace(' ', ".");
+            (registry::find(&dotted).is_some() || registry::groups().contains(&dotted.as_str()))
+                .then_some(topic)
+        })
+    });
+    Some(match named {
+        Some(topic) => commands::schema::help(&topic),
+        None => Ok(map::map()),
+    })
+}
+
 /// Runs one 4C edit command.
 fn edit(g: &Globals, step: Edit) -> Result<Value, CoreError> {
     let backend = backend::select(g.project.as_deref())?;
@@ -430,7 +471,17 @@ fn main() {
     diag::test_panic();
     let result = deadline::start().and_then(|()| run(std::env::args_os().collect()));
     let code = match &result {
+        // Ctrl-C while following a job (`fin render`, 6E Decision 21): 130 whatever the answer,
+        // also when the job had already finished and its report is printed.
+        Ok(doc) if interrupt::requested() => {
+            output::ok(doc);
+            interrupt::EXIT
+        }
         Ok(doc) => output::ok(doc),
+        Err(e) if interrupt::requested() => {
+            output::error(e);
+            interrupt::EXIT
+        }
         Err(e) => output::error(e),
     };
     diag::finish(&result, code);

@@ -65,6 +65,7 @@ struct ReviewPlanReq {
 pub(crate) fn run(store: &Shared, call: Call) -> Result<Reply> {
     with_store(store, |s| {
         let j = &store.diag;
+        let meta = call.meta_json().map(str::to_owned);
         let json = match call {
             Call::Branches { all } => {
                 return Ok(Reply::Json(encode(&s.branches(all).map_err(reject)?)?));
@@ -185,7 +186,11 @@ pub(crate) fn run(store: &Shared, call: Call) -> Result<Reply> {
         .map_err(reject)?;
         // A branch or history write may change any branch's pins (Decision 34).
         store.fonts.rescan_all(s);
-        Ok(Reply::Json(json))
+        Ok(Reply::Json(crate::generations::answer(
+            s,
+            meta.as_deref(),
+            json,
+        )?))
     })
 }
 
@@ -197,11 +202,14 @@ fn recover(s: &mut Store, j: &Journal, req_json: &str, meta: Option<&str>) -> Re
         // A listing, an import or a dry run with them: under the guard too (a dry run plans
         // through `Store::write`).
         let guard = crate::journal::ctx::guard_of_meta(meta).map_err(reject)?;
-        return encode(&s.with_guard(guard, |s| s.recover(r)).map_err(reject)?);
+        let json = encode(&s.with_guard(guard, |s| s.recover(r)).map_err(reject)?)?;
+        return crate::generations::answer(s, meta, json);
     }
     // The recovery's first record, `<id>-1`, on every path (what `fin` reports).
     let q = req(j, &format!("{}-1", r.tx_id), &r.author, None);
-    commit_log::history(s, j, CommitRecord::Recover, meta, q, |s| s.recover(r)).map_err(reject)
+    let json = commit_log::history(s, j, CommitRecord::Recover, meta, q, |s| s.recover(r))
+        .map_err(reject)?;
+    crate::generations::answer(s, meta, json)
 }
 
 #[napi]

@@ -46,6 +46,7 @@ use napi_derive::napi;
 use serde_json::json;
 
 mod acl_broker;
+mod analysis;
 mod auto;
 mod bundled;
 mod cert;
@@ -53,6 +54,7 @@ mod commit_log;
 mod engine;
 mod eval;
 mod fonts;
+mod generations;
 mod hash;
 mod history;
 mod identity;
@@ -62,6 +64,8 @@ mod kinds;
 mod library;
 mod maintenance;
 mod media;
+mod mounts;
+mod pipe_client;
 #[cfg(windows)]
 mod pipe_loop;
 #[cfg(windows)]
@@ -77,6 +81,7 @@ mod registry;
 mod sandbox;
 mod sandbox_acl;
 mod server_lock;
+mod svg_stage;
 mod tasks;
 #[cfg(feature = "test-hooks")]
 mod test_hooks;
@@ -86,6 +91,7 @@ mod tls;
 mod vault;
 mod worker;
 
+pub use analysis::{AnalysisCache, analysis_artifact_ref, analysis_cache_open};
 pub use engine::Engine;
 pub use fonts::napi::FontManager;
 pub use jobhost::{
@@ -101,9 +107,11 @@ pub use library::{
 pub use library::{library_probe_hang_for_test, library_probe_started_for_test};
 pub use media::cache::{MediaCache, media_cache_open};
 pub use media::commit_job_output;
+pub use media::matte_job::place_content_once;
 pub use media::pcm::{media_pcm_plan, media_wave_plan};
 pub use media::proxy::{media_proxy_plan, media_versions};
 pub use media::thumbs::media_thumbs_plan;
+pub use pipe_client::{PipeClient, PipeOpenFlags, pipe_client_open_flags};
 pub use pipe_server::{PipeOptions, PipeServer};
 pub use private_dir::{PrivateDirReport, check_private_dir, make_private_dir};
 pub use private_file::{PrivateFile, create_private_file};
@@ -148,9 +156,11 @@ fn panic_error(payload: &(dyn Any + Send)) -> CoreError {
         .downcast_ref::<&str>()
         .map(|s| s.to_string())
         .or_else(|| payload.downcast_ref::<String>().cloned());
+    // `panicked`: the marker finisherd evicts an engine on (NODE-1); any other `INTERNAL`
+    // (a bad argument, an answer that does not encode) leaves the engine and its streams be.
     let details = match text {
-        Some(t) => json!({ "panic": t }),
-        None => json!({}),
+        Some(t) => json!({ "panic": t, "panicked": true }),
+        None => json!({ "panicked": true }),
     };
     CoreError::new("INTERNAL", "internal error in fin-node").with_details(details)
 }
@@ -188,22 +198,28 @@ pub fn end_credential(credential: String) -> Result<()> {
 }
 
 /// Probes a file of any asset kind; resolves to `Probe` JSON (`{kind, duration?, video?,
-/// audio?, image?, lottie?, font?, lut?, fingerprint, size}`). Never blocks on a FIFO.
+/// audio?, image?, lottie?, font?, lut?, fingerprint, size}`). Never blocks on a FIFO. An SVG is
+/// only sniffed (markup first and `<svg` in the first 64 KiB; no size: fin-node parses no SVG,
+/// 6D Decision 13). With `stage`,
+/// an SVG's bytes are copied there (`svg_stage.rs`: `media.svgCheck`'s input); nothing is kept
+/// for another kind.
 #[napi(catch_unwind)]
-pub fn probe(path: String) -> AsyncTask<ProbeTask> {
+pub fn probe(path: String, stage: Option<String>) -> AsyncTask<ProbeTask> {
     AsyncTask::new(ProbeTask {
         root: None,
         path: path.into(),
+        stage: stage.map(PathBuf::from),
     })
 }
 
 /// [`probe`] of a file that must be inside `root` (canonical), reached without a symlink
-/// (`fin_probe::probe_beneath`): otherwise `PATH_NOT_ALLOWED`.
+/// (`fin_probe::probe_beneath`): otherwise `PATH_NOT_ALLOWED`. `stage` as [`probe`]'s.
 #[napi(catch_unwind)]
-pub fn probe_beneath(root: String, path: String) -> AsyncTask<ProbeTask> {
+pub fn probe_beneath(root: String, path: String, stage: Option<String>) -> AsyncTask<ProbeTask> {
     AsyncTask::new(ProbeTask {
         root: Some(root.into()),
         path: path.into(),
+        stage: stage.map(PathBuf::from),
     })
 }
 
@@ -229,6 +245,7 @@ pub fn probe_as_matte(probe: String, path: String) -> Result<String> {
 pub struct ProbeTask {
     root: Option<PathBuf>,
     path: PathBuf,
+    stage: Option<PathBuf>,
 }
 
 impl Task for ProbeTask {
@@ -236,15 +253,21 @@ impl Task for ProbeTask {
     type JsValue = String;
 
     fn compute(&mut self) -> Result<String> {
-        let (root, path) = (self.root.as_deref(), &self.path);
+        let (root, path, stage) = (self.root.as_deref(), &self.path, self.stage.as_deref());
         guarded(
             // `Probe`'s serde form: the `Probe` type of `@finisher/core-types`.
             || {
-                let probed = match root {
-                    Some(root) => fin_probe::probe_beneath(root, path),
-                    None => fin_probe::probe(path),
-                };
-                encode(&probed.map_err(reject)?)
+                let mut staging = stage
+                    .map(svg_stage::Staging::open)
+                    .transpose()
+                    .map_err(reject)?;
+                let probed = fin_probe::probe_svg(root, path, staging.as_mut().map(|s| s.writer()));
+                let probed = probed.map_err(reject)?;
+                if let Some(s) = staging {
+                    s.keep(probed.kind == fin_core::AssetKind::Svg)
+                        .map_err(reject)?;
+                }
+                encode(&probed)
             },
             || {},
         )

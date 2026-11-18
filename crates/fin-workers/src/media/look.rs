@@ -4,17 +4,17 @@
 //! worker's sources, the PNG in `out/`, then `item {item: i, value: LookFrame}`. The result is
 //! a [`LookResult`]. A cancel is seen between frames.
 
-use fin_compositor::{AdapterChoice, AdapterSummary, Compositor, Gpu};
+use fin_compositor::{AdapterChoice, AdapterSummary, Compositor, Gpu, GpuRequest};
 use std::time::Instant;
 
 use fin_core::eval::{FramePlan, eval_frame};
-use fin_core::events::payloads::RenderPhase;
+use fin_core::events::payloads::{AdapterPinSource, RenderPhase};
 use fin_jobs::worker::JobCtx;
 use fin_jobs::{JobError, StartJob};
 use fin_media::Size;
 use fin_media::jobs::{
     GpuAdapter, JobSnapshot, LayerReads, LookFrame, LookParams, LookResult, LookSkipped, LookStats,
-    MANIFEST_VERSION, RenderManifest,
+    MANIFEST_VERSION, RenderManifest, SVG_CHECKS_FILE, SvgChecks,
 };
 use serde_json::{Value, json};
 
@@ -39,17 +39,35 @@ pub(super) fn adapter(a: AdapterSummary) -> GpuAdapter {
         device: a.device,
         driver_major: a.driver_major,
         software: a.software,
+        adapters_seen: a.adapters_seen,
+        pick: a.pick,
+        pinned: a.pinned,
+        pin_source: a.pin_source,
         driver_id: Some(a.driver_id),
     }
 }
 
-/// The worker's GPU, made on first use (`FIN_GPU` picks the adapter).
+/// The worker's GPU, made on first use: `FIN_GPU` picks the backend family and
+/// `FIN_GPU_ADAPTER` the adapter (`finisherd` sets it from its first capability answer).
 pub(super) fn gpu(warm: &mut Warm) -> Result<&mut GpuState, JobError> {
+    open_gpu(warm, false)
+}
+
+/// [`gpu`], with `probe` the capability probe's: without a pin, the best of up to three
+/// enumerations, so one that dropped the dGPU does not become the pin. A GPU this worker
+/// opened without a pin or probe (a look before the capabilities) is replaced by the probe's.
+pub(super) fn open_gpu(warm: &mut Warm, probe: bool) -> Result<&mut GpuState, JobError> {
+    let request = GpuRequest::from_env().map_err(job_error)?;
+    let unchosen = |s: &GpuState| s.gpu.info().pin_source == AdapterPinSource::None;
+    let probing = probe && request.pin.is_none() && request.choice != AdapterChoice::Software;
+    if probing && warm.gpu.as_ref().is_some_and(unchosen) {
+        warm.gpu = None;
+    }
     if warm.gpu.is_none() {
-        let choice = AdapterChoice::from_env().map_err(job_error)?;
-        let gpu = Gpu::new(choice).map_err(job_error)?;
+        let gpu = Gpu::open(request, probing).map_err(job_error)?;
         let compositor = Compositor::new(&gpu);
         warm.gpu = Some(GpuState { gpu, compositor });
+        warm.bind_adapter();
     }
     Ok(warm.gpu.as_mut().expect("just made"))
 }
@@ -87,6 +105,10 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
         )
         .with_details(json!({ "file": "in/manifest.json", "version": manifest.version })));
     }
+    // The passing `media.svgCheck`s of the manifest's SVG assets (6D Decision 13): none
+    // listed, none drawn.
+    let svg_checks: SvgChecks =
+        inputs::read_json_if_granted(ctx, &dir, SVG_CHECKS_FILE, MANIFEST_CAP)?.unwrap_or_default();
     inputs::out_dir(ctx, &dir)?;
     warm.fonts.set(&manifest.fonts);
     warm.sources.forget_failures();
@@ -131,9 +153,11 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
             .effective_size(Size::new(plan.resolution.width, plan.resolution.height))
             .map_err(job_error)?;
         let mut pics = Pictures::new(
-            Sources::new(&manifest, &mut warm.sources, &warm.probe),
+            Sources::new(&manifest, &mut warm.sources, &warm.backends),
             &warm.fonts,
+            &snapshot.project,
             &mut warm.pictures,
+            &svg_checks,
             size,
             plan.resolution,
         );
@@ -141,6 +165,11 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
         let state = warm.gpu.as_mut().expect("made above");
         let started = Instant::now();
         let rendered = state.compositor.render(&state.gpu, &plan, &mut pics, size);
+        // A caption whose glyphs are not the plan's fails the look (6D Decision 18).
+        if let Some(mut e) = pics.take_fatal() {
+            e.details["at"] = json!(t);
+            return Err(job_error(e));
+        }
         let src = &mut pics.sources;
         let frame_micros = micros_since(started);
         let (source, proxy_fallbacks, notices) = (
@@ -210,7 +239,8 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
         );
         frames.push(frame);
     }
-    let hw = first_decode.is_some_and(|(codec, _)| diag::decodes_in_hardware(&warm.caps, codec));
+    let hw =
+        first_decode.is_some_and(|(codec, _)| diag::decodes_in_hardware(&warm.backends, codec));
     if diagnostics {
         stats.media = Some(diag::job_media(&JobFacts {
             frames: &frames,

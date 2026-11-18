@@ -20,7 +20,22 @@ const fn cmd(
         args,
         summary,
         write,
+        mutates: write,
         schema,
+    }
+}
+
+/// A command that is no project write but changes something (`mutates`, D4).
+const fn act(
+    name: &'static str,
+    group: &'static str,
+    args: &'static str,
+    summary: &'static str,
+    schema: fn() -> serde_json::Value,
+) -> Command {
+    Command {
+        mutates: true,
+        ..cmd(name, group, args, summary, false, schema)
     }
 }
 
@@ -52,7 +67,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
     cmd(
         "effect.add",
         "effect",
-        "<i> <colorAdjust|lut|blur|eq|compressor|gate|deEsser> [--at <n>] [--set p=v]...",
+        "<i> <colorAdjust|lut|blur|eq|compressor|gate|deEsser> [--index <n>] [--set p=v]...",
         "add an effect to an item; binds $fx",
         true,
         || schema_of::<effect::AddArgs>("effect.add"),
@@ -68,7 +83,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
     cmd(
         "effect.move",
         "effect",
-        "<i> <fxN> --to <n>",
+        "<i> <fxN> --index <n>",
         "reorder an item's effects",
         true,
         || schema_of::<effect::MoveArgs>("effect.move"),
@@ -199,12 +214,11 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
         false,
         || schema_of::<project::NoArgs>("cache.status"),
     ),
-    cmd(
+    act(
         "cache.gc",
         "cache",
         "[--to <GiB>]",
         "evict unpinned media cache entries down to the cap or lower (human-only: the server refuses fin, HUMAN_ONLY exit 7)",
-        false,
         || schema_of::<cache::GcArgs>("cache.gc"),
     ),
     cmd(
@@ -263,12 +277,11 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
         false,
         || schema_of::<fonts::LsArgs>("fonts.ls"),
     ),
-    cmd(
+    act(
         "fonts.fetch",
         "fonts",
         "<key|entry|sha256> | --pinned",
         "download now and wait (progress on stderr; FONT_FETCH_FAILED exit 5)",
-        false,
         || schema_of::<fonts::FetchArgs>("fonts.fetch"),
     ),
     cmd(
@@ -319,28 +332,25 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
         false,
         || schema_of::<diagnostics::ExportArgs>("diagnostics.export"),
     ),
-    cmd(
+    act(
         "diagnostics.purge",
         "diagnostics",
         "(--all|--project <id>|--before <date>)",
         "delete recorded entries (and their blobs); --all also deletes the key",
-        false,
         || schema_of::<diagnostics::PurgeArgs>("diagnostics.purge"),
     ),
-    cmd(
+    act(
         "diagnostics.project",
         "diagnostics",
         "never|default [--project <dir|id>]",
         "never: record nothing about the project (its entries are purged); default: follow settings",
-        false,
         || schema_of::<diagnostics::ProjectArgs>("diagnostics.project"),
     ),
-    cmd(
+    act(
         "diagnostics.consent",
         "diagnostics",
         "<diagnostics|training> <on|off|unset> (training: off|unset only)",
         "set what is recorded; opting in to training is a person's choice, not a command's",
-        false,
         || schema_of::<diagnostics::ConsentArgs>("diagnostics.consent"),
     ),
 ];

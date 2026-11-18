@@ -166,6 +166,82 @@ fn a_retry_with_an_idem_key_is_answered_by_tx_get() {
     );
 }
 
+/// `tx.get` finds the key on `b2` ("feature"); the default moved back to main since.
+struct Moved(Rejecting);
+
+impl Backend for Moved {
+    fn snapshot(&self, branch: &str) -> Result<Snapshot, CoreError> {
+        self.0.snapshot(branch)
+    }
+    fn commit(&self, tx: &Tx, generation: Option<&Value>) -> Result<CommittedTx, CoreError> {
+        self.0.commit(tx, generation)
+    }
+    fn tx_get(&self, tx_id: &str) -> Result<TxLookup, CoreError> {
+        let mut c = landed(tx_id);
+        c.tx.branch = "b2".into();
+        Ok(TxLookup::Committed(Box::new(c)))
+    }
+    fn project_call(&self, tag: &str, _payload: Value) -> Result<Value, CoreError> {
+        assert_eq!(tag, "branch.list");
+        Ok(json!({ "branches": [
+            { "id": "main", "name": "main", "display": "main", "state": "live" },
+            { "id": "b2", "name": "feature", "display": "feature", "state": "live" },
+        ] }))
+    }
+    fn rebuild(&self) -> Result<(Value, bool), CoreError> {
+        self.0.rebuild()
+    }
+    fn probe(&self, path: &Path) -> Result<Probed, CoreError> {
+        self.0.probe(path)
+    }
+    fn create_project(
+        &self,
+        d: &Path,
+        n: &str,
+        r: Rational,
+        k: Option<&str>,
+    ) -> Result<Value, CoreError> {
+        self.0.create_project(d, n, r, k)
+    }
+    fn open_project(&self, d: &Path, relocate: bool) -> Result<Value, CoreError> {
+        self.0.open_project(d, relocate)
+    }
+}
+
+/// D3 (NODE-7 review): a key committed on another branch (the default moved; it is not
+/// hashed) is `IDEM_KEY_REUSED`, as in the store; nothing is sent.
+#[test]
+fn a_keyed_retry_on_another_branch_is_idem_key_reused() {
+    let backend = Moved(rejecting(CoreError::new("CONFLICT", "unused")));
+    let globals = Globals {
+        idem_key: Some("k".into()),
+        ..Globals::default()
+    };
+    let step = || {
+        Write::ClipDelete(clip::DeleteArgs {
+            clip: "c9".into(),
+            mode: None,
+        })
+    };
+    let e = write(&backend, &globals, step()).unwrap_err();
+    assert_eq!(e.code, "IDEM_KEY_REUSED", "{e:?}");
+    assert_eq!(
+        e.details,
+        json!({ "txId": "k", "rev": 2, "branch": "b2", "requestedBranch": "main" })
+    );
+    assert!(e.fix.unwrap().contains("new --idem-key"));
+    assert!(backend.0.sent.borrow().is_none(), "never sent");
+    let on_feature = Globals {
+        branch: Some("feature".into()),
+        ..globals.clone()
+    };
+    let doc = write(&backend, &on_feature, step()).unwrap();
+    assert_eq!(
+        (doc["rev"].clone(), doc["txId"].clone()),
+        (json!(2), json!("k"))
+    );
+}
+
 #[test]
 fn an_idem_key_whose_tx_was_set_aside_is_reported_not_resent() {
     let mut backend = rejecting(CoreError::new("CONFLICT", "unused"));
@@ -505,4 +581,20 @@ fn args_hash_of_4c_keyframe_inputs_is_unchanged() {
         assert_eq!(input(&step), json!({ "cmd": cmd, "args": args }));
         assert_eq!(args_hash(&[input(&step)]), hash, "{cmd}");
     }
+}
+
+/// 6D Task 14 review S1: `asset.probe` names the branch the asset is added on, so an SVG's
+/// fonts are checked against that branch's pins; without one (a plain probe) none is sent.
+#[test]
+fn asset_probe_payload_names_the_add_branch() {
+    let p = crate::probed::probe_payload("p1", "/m/a.svg", None, Some("try-1"));
+    assert_eq!(
+        p,
+        json!({ "projectId": "p1", "path": "/m/a.svg", "branch": "try-1" })
+    );
+    let m = crate::probed::probe_payload("p1", "/m/a.mp4", Some("matte"), None);
+    assert_eq!(
+        m,
+        json!({ "projectId": "p1", "path": "/m/a.mp4", "as": "matte" })
+    );
 }

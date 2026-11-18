@@ -1,7 +1,7 @@
 //! `media.look` v1 (plan 6A Task 11): params, frames, the adapter and the reuse counts.
 
 use fin_core::eval::ItemKind;
-use fin_core::events::payloads::JobMedia;
+use fin_core::events::payloads::{AdapterPick, AdapterPinSource, JobMedia};
 use fin_core::{CoreError, Rational};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -255,6 +255,16 @@ pub struct GpuAdapter {
     pub driver_major: Option<u32>,
     /// A CPU adapter (lavapipe, WARP).
     pub software: bool,
+    /// The adapters the compositor enumerated (the backend sets read until one had a GPU, or
+    /// the pinned backend's).
+    pub adapters_seen: u32,
+    // Why this adapter was chosen, and where its identity came from (a doc comment here
+    // would make the generator copy the enums).
+    pub pick: AdapterPick,
+    /// Opened by identity: `FIN_GPU_ADAPTER` (`pinSource: env`) or the capability probe
+    /// (`probe`).
+    pub pinned: bool,
+    pub pin_source: AdapterPinSource,
     /// The driver's identity: 16 hex digits of a digest of its name and full version text, so
     /// a driver update shows (the GPU shader cache's key, sp6 §26.7 answer 8) without the text.
     /// An answer from before it has none.
