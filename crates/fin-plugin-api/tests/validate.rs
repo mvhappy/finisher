@@ -628,6 +628,12 @@ fn ui_contributions_are_keyed_by_surface() {
             &json!("ui.themes")
         ]
     );
+    // An empty `ui` names no surface, so it contributes nothing and asks for no kind: the
+    // pack is valid, as an empty `fontCatalogs` is.
+    let v = set(fixture("content-pack"), "/contributes/ui", json!({}));
+    let m = check(&v).unwrap();
+    assert!(m.contributes.unsupported().is_empty());
+    assert!(!m.contributes.kinds().iter().any(|k| k.key().starts_with("ui.")));
     // `ui` is not a list: the manifest does not parse.
     let v = set(fixture("content-pack"), "/contributes/ui", json!([]));
     let errs = check(&v).unwrap_err();
