@@ -24,7 +24,8 @@ the source with a `Finisher patch` comment). All three come from the 6B-2 softwa
      entries, never sees them. Test: `film_grain_point_counts_refused`.
   3. **Low-overhead OBUs only.** `read_obu` probed the first data for Annex B framing and could
      switch the whole stream to it (an MP4 or WebM AV1 track is low-overhead, spec §6.1); the
-     probe is removed (`should_probe_for_annexb` starts and stays `false`), and the two
+     probe is off (`Parser::default()` sets `should_probe_for_annexb` to `false` and nothing sets
+     it again; the unreachable probe code stays, keeping the diff small), and the two
      `assert!`s that hostile input reached (an OBU without `obu_has_size_field`, a set
      `obu_reserved_1bit`) are errors. Finisher's framing checks refuse both before the parser
      (`fin-codecs` `stateless/guard.rs`); the patch keeps the parser safe on its own. Tests:

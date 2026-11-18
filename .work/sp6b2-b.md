@@ -9,6 +9,6 @@ Status: implemented; targeted tests green (fin-codecs stateless_core, decoder_se
   fin-workers media_look warm_worker_retired_after_decoder_hang on lavapipe).
 Next step: full verification (clippy, all fin-codecs/fin/fin-jobs tests, media_look, vitest
   console, gates, test:gates), Windows cross-check; then stop for review (Tasks 6-7 follow).
-Blockers/questions: none.
+Blockers/questions: VM disk at 3 GB free (2026-11-18 ~20:45 CET); full verification not run.
 Open: job kinds do not yet pass their cancel token to FrameReader::set_cancel (Task 12).
 Last verification: targeted tests above, 2026-11-18 evening CET.
