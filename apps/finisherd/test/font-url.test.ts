@@ -427,4 +427,59 @@ describe("faces pinned from a font asset", () => {
     expect(late.details).toEqual({ key: ASSET_KEY, waitedMs: 50 });
     expect(stagedIn(stalled)).toEqual([]);
   });
+
+  test("asset_pin_open_deadline: an open that never answers is SERVER_TIMEOUT too", async () => {
+    const neverOpens = await rig({ copyDeadlineMs: 50, openOriginal: () => new Promise(() => undefined) });
+    const notOpened = await neverOpens.fail(LOCAL, sha(FROM_ASSET));
+    expect(notOpened.code).toBe("SERVER_TIMEOUT");
+    expect(notOpened.details).toEqual({ key: ASSET_KEY, waitedMs: 50 });
+    expect(stagedIn(neverOpens)).toEqual([]);
+  });
+
+  test("asset_pin_stat_deadline: a stat that never answers is SERVER_TIMEOUT; a handle opened late is closed", async () => {
+    const neverStats = await rig({ copyDeadlineMs: 50, openOriginal: async (path, flags) => wrap(await open(path, flags), { stat: () => new Promise(() => undefined) }) });
+    expect((await neverStats.fail(LOCAL, sha(FROM_ASSET))).details).toEqual({ key: ASSET_KEY, waitedMs: 50 });
+    let closed = 0;
+    let opened = false;
+    const lateOpen = await rig({
+      copyDeadlineMs: 50,
+      openOriginal: async (path, flags) => {
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        const fh = await open(path, flags);
+        opened = true;
+        return wrap(fh, { close: async () => (closed++, fh.close()) });
+      },
+    });
+    expect((await lateOpen.fail(LOCAL, sha(FROM_ASSET))).code).toBe("SERVER_TIMEOUT");
+    expect(opened).toBe(false);
+    await until(() => opened && closed === 1);
+  });
+
+  test("asset_pin_copy_stops_at_deadline: a slow copy reads no further once the deadline has answered", async () => {
+    let reads = 0;
+    let closed = 0;
+    const slow = await rig({
+      copyDeadlineMs: 50,
+      openOriginal: async (path, flags) => {
+        const fh = await open(path, flags);
+        return wrap(fh, {
+          // One byte every 5 ms: 6000 bytes would take 30 s.
+          read: async (buf: Buffer, off: number, _len: number, at: number) => {
+            reads++;
+            await new Promise((resolve) => setTimeout(resolve, 5));
+            return fh.read(buf, off, 1, at);
+          },
+          close: async () => (closed++, fh.close()),
+        });
+      },
+    });
+    expect((await slow.fail(LOCAL, sha(FROM_ASSET))).code).toBe("SERVER_TIMEOUT");
+    // The loop stops at its next chunk and gives the handle back.
+    await until(() => closed === 1);
+    const stopped = reads;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(reads).toBe(stopped);
+    expect(stopped).toBeLessThan(100);
+    expect(stagedIn(slow)).toEqual([]);
+  });
 });

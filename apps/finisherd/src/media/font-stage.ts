@@ -16,12 +16,17 @@
 // bytes are `hashMismatch` (the native reasons). The last hash of each file is kept by its
 // identity (device, inode, size, mtime, ctime): an unchanged file is not read again (a mismatch
 // is answered at once, a match mints on its staged copy while one lives), and concurrent calls
-// on the same changed file share one copy. A copy runs outside the lock and within
-// `FONT_COPY_DEADLINE_MS` (past it: `timeout`, its `.tmp` removed); only the sweep (staged files
-// no live token names and no call is about to mint on, and `.tmp` files no copy owns), the
-// rename and the mint run one at a time. The start sweeps too (no token outlives a run).
+// on the same changed file share one copy. Opening the file, its stat and the copy run outside
+// the lock and within `FONT_COPY_DEADLINE_MS` of the call (past it: `timeout`; a handle opened
+// late is closed, the copy stops at its next chunk and its `.tmp` is removed); only the sweep,
+// the rename and the mint run one at a time. The sweep runs at startup and before each rename
+// (not when a token expires): it removes the staged files no live token names and no call is
+// about to mint on, and the `.tmp` files no copy owns.
+//
+// `fonts.url` reads only the file of the asset the face was pinned from: narrower than native,
+// where any open project's font asset whose bytes hash to the pin serves.
 import { createHash, randomUUID } from "node:crypto";
-import { constants } from "node:fs";
+import { type BigIntStats, constants } from "node:fs";
 import { type FileHandle, mkdir, open, readdir, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Principal } from "../principal.ts";
@@ -72,6 +77,32 @@ export interface FontStage {
 /** A copy's answer: the SHA-256 of the bytes read (staged when a call waits for it), or why not. */
 type Copied = { readonly sha: string } | Exclude<StageOutcome, { url: string }>;
 
+/**
+ * `work`'s answer within `ms`, else `"late"`: whatever `work` answers after that goes to `drop`
+ * (a late handle is closed there), and a late failure is ignored.
+ */
+const within = <A>(work: Promise<A>, ms: number, drop: (a: A) => void): Promise<A | "late"> =>
+  new Promise((resolve, reject) => {
+    let late = false;
+    const timer = setTimeout(() => {
+      late = true;
+      resolve("late");
+    }, Math.max(0, ms));
+    timer.unref?.();
+    work.then(
+      (a) => {
+        if (late) return drop(a);
+        clearTimeout(timer);
+        resolve(a);
+      },
+      (e: unknown) => {
+        if (late) return;
+        clearTimeout(timer);
+        reject(e);
+      },
+    );
+  });
+
 const exists = (path: string): Promise<boolean> => stat(path).then(() => true, () => false);
 const codeOf = (e: unknown): string => String((e as { code?: unknown }).code ?? "unknown");
 
@@ -118,6 +149,8 @@ export function makeFontStage(deps: FontStageDeps): FontStage {
       try {
         const buf = Buffer.alloc(Math.min(CHUNK, Number(before.size) + 1));
         for (let at = 0; ; ) {
+          // The deadline has answered: whatever this copy says is dropped, so it reads no further.
+          if (gone.late) return { failed: "timeout", waitedMs: deadline };
           const read = await fh.read(buf, 0, buf.length, at).catch((e: unknown) => ({ error: codeOf(e) }));
           if ("error" in read) {
             deps.log(`fonts.url: the font asset file ${path} could not be read (${read.error}): notFound`);
@@ -159,7 +192,7 @@ export function makeFontStage(deps: FontStageDeps): FontStage {
   };
 
   /** The copy of `fh` (whose identity is `key`), shared with every call on the same file meanwhile. */
-  const shared = (key: string, start: (tmpName: string, gone: { late: boolean }) => Promise<Copied>, close: () => void): Promise<Copied> => {
+  const shared = (key: string, start: (tmpName: string, gone: { late: boolean }) => Promise<Copied>, close: () => void, ms: number): Promise<Copied> => {
     const running = copies.get(key);
     if (running !== undefined) {
       close();
@@ -168,14 +201,7 @@ export function makeFontStage(deps: FontStageDeps): FontStage {
     const tmpName = `.${randomUUID()}.tmp`;
     inFlight.add(tmpName);
     const gone = { late: false };
-    const copied = start(tmpName, gone);
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<"late">((resolve) => {
-      timer = setTimeout(() => resolve("late"), deadline);
-      timer.unref?.();
-    });
-    const answer = Promise.race([copied, late]).then(async (first): Promise<Copied> => {
-      clearTimeout(timer);
+    const answer = within(start(tmpName, gone), ms, () => undefined).then(async (first): Promise<Copied> => {
       if (first !== "late") return first;
       // The copy may never end (a stalled mount): its file goes now, and whatever it answers later is dropped.
       gone.late = true;
@@ -190,26 +216,42 @@ export function makeFontStage(deps: FontStageDeps): FontStage {
     return answer;
   };
 
+  /** The asset's file `path`, opened, and its handle's stat: a regular file within the limit, or why not. */
+  const openChecked = async (path: string): Promise<{ readonly fh: FileHandle; readonly st: BigIntStats } | { readonly refused: AssetReason }> => {
+    const fh = await openOriginal(path, ORIGINAL).catch((e: unknown) => {
+      deps.log(`fonts.url: the font asset file ${path} cannot be opened (${codeOf(e)}): notFound`);
+      return undefined;
+    });
+    if (fh === undefined) return { refused: "notFound" };
+    const st = await fh.stat({ bigint: true }).catch(() => undefined);
+    if (st === undefined || !st.isFile()) {
+      void fh.close().catch(() => undefined);
+      deps.log(`fonts.url: the font asset file ${path} is not a regular file: notFound`);
+      return { refused: "notFound" };
+    }
+    if (st.size > BigInt(MAX_FONT_FILE_BYTES)) {
+      void fh.close().catch(() => undefined);
+      deps.log(`fonts.url: the font asset file ${path} is larger than ${MAX_FONT_FILE_BYTES} bytes: hashMismatch`);
+      return { refused: "hashMismatch" };
+    }
+    return { fh, st };
+  };
+
   const stageAndMint = async (principal: Principal, path: string, sha256: string): Promise<StageOutcome> => {
     held.set(sha256, (held.get(sha256) ?? 0) + 1);
+    const started = Date.now();
     try {
-      const fh = await openOriginal(path, ORIGINAL).catch((e: unknown) => {
-        deps.log(`fonts.url: the font asset file ${path} cannot be opened (${codeOf(e)}): notFound`);
-        return undefined;
+      // A stalled mount may never answer the open or the stat: they are timed with the copy.
+      const opened = await within(openChecked(path), deadline, (o) => {
+        if ("fh" in o) void o.fh.close().catch(() => undefined);
       });
-      if (fh === undefined) return { refused: "notFound" };
+      if (opened === "late") {
+        deps.log(`fonts.url: the font asset file ${path} did not open within ${deadline} ms: timeout`);
+        return { failed: "timeout", waitedMs: deadline };
+      }
+      if ("refused" in opened) return opened;
+      const { fh, st } = opened;
       const close = () => void fh.close().catch(() => undefined);
-      const st = await fh.stat({ bigint: true }).catch(() => undefined);
-      if (st === undefined || !st.isFile()) {
-        close();
-        deps.log(`fonts.url: the font asset file ${path} is not a regular file: notFound`);
-        return { refused: "notFound" };
-      }
-      if (st.size > BigInt(MAX_FONT_FILE_BYTES)) {
-        close();
-        deps.log(`fonts.url: the font asset file ${path} is larger than ${MAX_FONT_FILE_BYTES} bytes: hashMismatch`);
-        return { refused: "hashMismatch" };
-      }
       const ident = identOf(st);
       const seen = known.get(path);
       if (seen?.ident === ident) {
@@ -224,7 +266,7 @@ export function makeFontStage(deps: FontStageDeps): FontStage {
           return reused;
         }
       }
-      const got = await shared(`${path}\0${ident}`, (tmpName, gone) => copy(path, fh, st, tmpName, gone), close);
+      const got = await shared(`${path}\0${ident}`, (tmpName, gone) => copy(path, fh, st, tmpName, gone), close, deadline - (Date.now() - started));
       if (!("sha" in got)) return got;
       if (got.sha !== sha256) {
         deps.log(`fonts.url: the font asset file ${path} hashes to ${got.sha}, not ${sha256}: hashMismatch`);
