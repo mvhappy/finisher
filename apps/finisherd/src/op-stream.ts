@@ -179,10 +179,16 @@ export function opStream(
         if (ended !== undefined) return ended;
         const c = item.value;
         if (c === undefined || c.rev <= last) return undefined;
-        // NODE-6: a record written at a generation this subscriber has not seen the ending
-        // for (a write's answer can reach the loop before the rewind event that preceded it).
-        if (item.generation !== undefined && !covered(item.generation, known)) {
-          return historyRewound({ branch, rev: 0, reason: "GENERATION", generation: item.generation, expected: known });
+        if (item.generation !== undefined && !sameAs(item.generation, known)) {
+          // NODE-6: a record written at a generation this subscriber has not seen the ending
+          // for (a write's answer can reach the loop before the rewind event that preceded it).
+          if (!covered(item.generation, known)) {
+            return historyRewound({ branch, rev: 0, reason: "GENERATION", generation: item.generation, expected: known });
+          }
+          // A record of the history before a rewind this subscriber passed (written before it,
+          // delivered after): its rev holds something else now, so the log supplies it.
+          fillTo = c.rev;
+          return undefined;
         }
         if (c.rev === last + 1) {
           out.push(c);

@@ -33,6 +33,8 @@ async function registry(options?: RegistryOptions): Promise<ProjectRegistryShape
 
 const run = <A>(e: Effect.Effect<A, FinError>) => Effect.runPromise(e);
 const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
+/** A record whose txId names where it came from (`tag`): the hub or the log, old or new history. */
+const recAs = (rev: number, tag: string): CommittedTx => ({ ...rec(rev), tx: { txId: `${tag}${rev}`, branch: "main" } }) as unknown as CommittedTx;
 const rec = (rev: number, pad = 0): CommittedTx => ({ rev, tx: { txId: `t${rev}`, branch: "main", pad: "x".repeat(pad) }, bindings: {}, diff: { changes: [], shifts: [] } }) as unknown as CommittedTx;
 
 describe("batches (NODE-2)", () => {
@@ -77,11 +79,14 @@ describe("batches (NODE-2)", () => {
   }, 180_000);
 });
 
-/** An op stream over a hub and a fake engine at generation `at` with records 1..`head`. */
-function fakeStream(at: { generation: Generation; head: number }) {
+/**
+ * An op stream over a hub and a fake engine at generation `at` with records 1..`head` (txIds
+ * `<tag><rev>`, `t` by default). `at` may change under the stream (a rewind).
+ */
+function fakeStream(at: { generation: Generation; head: number; tag?: string }) {
   const hubs = new Hubs(16);
   const answer = (after: number) => {
-    const ops = Array.from({ length: Math.max(0, at.head - after) }, (_, i) => rec(after + i + 1)).slice(0, PAGE_RECORDS);
+    const ops = Array.from({ length: Math.max(0, at.head - after) }, (_, i) => recAs(after + i + 1, at.tag ?? "t")).slice(0, PAGE_RECORDS);
     return JSON.stringify({ generation: at.generation, ops });
   };
   const engine = {
@@ -96,9 +101,10 @@ function fakeStream(at: { generation: Generation; head: number }) {
     released: () => {},
   };
   const seen: number[] = [];
-  const fiber = Effect.runFork(Stream.runForEach(opStream(deps as never, "p", "main", at.head, at.generation), (c) => Effect.sync(() => seen.push(c.rev))));
+  const ids: string[] = [];
+  const fiber = Effect.runFork(Stream.runForEach(opStream(deps as never, "p", "main", at.head, at.generation), (c) => Effect.sync(() => (seen.push(c.rev), ids.push(c.tx.txId)))));
   const ended = () => Effect.runPromise(Effect.flip(Fiber.join(fiber)));
-  return { hubs, seen, fiber, ended };
+  return { hubs, seen, ids, fiber, ended };
 }
 
 describe("a write that overtakes its rewind (NODE-6)", () => {
@@ -129,14 +135,32 @@ describe("a write that overtakes its rewind (NODE-6)", () => {
     await Effect.runPromise(Fiber.interrupt(f.fiber));
   });
 
-  test("records without a generation (imports) and of the read generation are delivered as before", async () => {
-    const f = fakeStream({ generation: g1, head: 0 });
+  test("records without a generation (imports) and of the read generation are delivered; an older generation's record is read from the log", async () => {
+    const at = { generation: g1, head: 0, tag: "log" };
+    const f = fakeStream(at);
     await sleep(50);
-    f.hubs.publishTx("p", rec(1));
-    f.hubs.publishTx("p", rec(2), g1);
-    f.hubs.publishTx("p", rec(3), g0);
+    f.hubs.publishTx("p", recAs(1, "hub"));
+    f.hubs.publishTx("p", recAs(2, "hub"), g1);
+    // Rev 3 of the history before the rewind (n 0) reached the hub late: rev 3 now is the log's.
+    at.head = 3;
+    f.hubs.publishTx("p", recAs(3, "hub"), g0);
     await sleep(100);
-    expect(f.seen).toEqual([1, 2, 3]);
+    expect(f.ids).toEqual(["hub1", "hub2", "log3"]);
+    await Effect.runPromise(Fiber.interrupt(f.fiber));
+  });
+
+  test("a record of the old history after a rewind the subscriber passed is replaced by the log's (review repro)", async () => {
+    const at = { generation: g0, head: 9, tag: "old" };
+    const f = fakeStream(at);
+    await sleep(50);
+    // Revs from 10 on were rewound (n 1); this subscriber (at rev 9) reported none of them.
+    Object.assign(at, { generation: g1, head: 11, tag: "new" });
+    f.hubs.rewind("p", "main", 10, historyRewound({ branch: "main", rev: 10 }), g1);
+    // The old history's rev 10 reaches the hub after the rewind, then the new history's rev 11.
+    f.hubs.publishTx("p", recAs(10, "old"), g0);
+    f.hubs.publishTx("p", recAs(11, "new"), g1);
+    await sleep(100);
+    expect(f.ids).toEqual(["new10", "new11"]);
     await Effect.runPromise(Fiber.interrupt(f.fiber));
   });
 });
