@@ -10,7 +10,7 @@ All review items fixed; deferred items filed as Gitea issues #11-#16. Ready for 
 Coordinator: review and merge into `sp8c-v2`.
 
 ## Blockers/questions
-None.
+None. Model downloads ship direct-only (owner, 2026-11-18); proxy support is Gitea #17.
 
 ## Last verification
 cargo test (fin-fetch, fin-fonts, fin-node, fin-plugin-api, fin-core, fin): 1892 passed, 0 failed.
