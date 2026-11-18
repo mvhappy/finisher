@@ -25,8 +25,8 @@ export interface Engine extends EngineMediaJobs {}
  * order, on the engine's own worker thread. Automatic maintenance never holds the store that
  * way: once the engine has been quiet for 30 s, the daily backup runs off the store (calls go
  * on; a long call cancels it) and compaction one short step at a time. While a
- * long call runs, a short call waits up to 250 ms and then rejects with `ENGINE_BUSY`
- * (`details: { operation, sinceMs }`, transient); `status()` answers at once from a cached
+ * long call runs, a short call rejects with `ENGINE_BUSY` at once, parking no pool thread
+ * (`details: { operation, sinceMs }`, transient: the caller retries); `status()` answers at once from a cached
  * status with `busy` set. Every method rejects with a
  * `FinNodeError`. JSON payloads follow the fin-core schema (`@finisher/core-types`) and the
  * fin-store `ProjectStatus` / report shapes (camelCase).
