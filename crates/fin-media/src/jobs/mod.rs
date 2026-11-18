@@ -13,10 +13,11 @@
 //! (`media.capabilities` v2, 6B-1), [`probe`] (`media.probeDeep`, 6B-1),
 //! [`manifest`] (the job inputs), [`proxy`] (`media.proxy`, 6B-1), [`thumbs`] (`media.thumbs`, 6B-1), [`pcm`]
 //! (`media.pcm`, 6C), [`wave`] (`media.waveform`, 6C), [`listen`] (`media.listen`, 6C),
-//! [`svg_check`] (`media.svgCheck`, 6D), [`matte`] (`media.matteEncode`, 6D), [`render`]
+//! [`svg_check`] (`media.svgCheck`, 6D), [`matte`] (`media.matteEncode`, 6D), [`frames`] (`media.frames`, 6B-2), [`render`]
 //! (`media.render`, 6E).
 
 pub mod caps;
+pub mod frames;
 pub mod listen;
 pub mod look;
 pub mod manifest;
@@ -32,6 +33,7 @@ pub mod thumbs;
 pub mod wave;
 
 pub use caps::*;
+pub use frames::*;
 pub use listen::*;
 pub use look::*;
 pub use manifest::*;
