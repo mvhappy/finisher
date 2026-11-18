@@ -334,6 +334,7 @@ pub fn plan(b: &mut Builder<'_>, step: &Write, n: Option<usize>) -> Result<Value
     crate::diag::note_input(&hashed);
     b.inputs.push(hashed);
     let suffix = n.map(|n| n.to_string()).unwrap_or_default();
+    let held = b.holds_error();
     let resolved = match step {
         Write::AssetAdd(a) => asset::plan_add(b, a, &builder::suffixed("$asset", &suffix)),
         Write::ClipInsert(a) => clip::plan_insert(b, a, &suffix),
@@ -353,6 +354,12 @@ pub fn plan(b: &mut Builder<'_>, step: &Write, n: Option<usize>) -> Result<Value
             Value::Null
         }
     };
+    // A lenient build holds an op's validation error for the server: it names its line too.
+    if let Some(n) = n
+        && !held
+    {
+        b.detail_held("line", json!(n));
+    }
     Ok(resolved)
 }
 

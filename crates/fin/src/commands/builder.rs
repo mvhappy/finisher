@@ -139,6 +139,18 @@ impl<'a> Builder<'a> {
         Err(e)
     }
 
+    /// Whether a local validation error is held for [`Builder::finish`] (a lenient build).
+    pub(super) fn holds_error(&self) -> bool {
+        self.deferred.is_some()
+    }
+
+    /// Adds `key: value` to the held validation error (the batch line whose op made it).
+    pub(super) fn detail_held(&mut self, key: &str, value: Value) {
+        if let Some(e) = self.deferred.take() {
+            self.deferred = Some(with_detail(e, key, value));
+        }
+    }
+
     /// Pushes the ops of a `fin_core::compose` builder, planned against [`Builder::work`] (so
     /// naming working ids): ids this tx bound go back to the placeholders that bound them, and
     /// the builder's own placeholders (`$clip`, `$split`, …) gain `suffix` (a batch line's
