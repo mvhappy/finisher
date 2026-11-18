@@ -1,8 +1,11 @@
+import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { Cause, Effect, Exit } from "effect";
+import { Cause, Effect, Exit, Option } from "effect";
 import { describe, expect, test } from "vitest";
-import { claimSocketPath, isPeerClose } from "../src/transport.ts";
+import { ConnectionPeer, type Peer } from "../src/connections.ts";
+import { claimSocketPath, isPeerClose, makeLocalServer } from "../src/transport.ts";
 
 const socketError = (code: string) => ({ _tag: "SocketError", reason: { _tag: "SocketReadError", cause: { code } } });
 
@@ -55,6 +58,39 @@ describe("claimSocketPath", () => {
       const error = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined;
       expect(error).toMatchObject({ code: "SOCKET_PATH_TOO_LONG", details: { path: realpathSync(dirname(path)) + "/fin.sock", bytes: 107, max: 103 } });
     } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+// Plan 7D/7E auto modes, Task AM-Q6: a Unix connection carries its peer's pid, as a pipe
+// connection does (`pipe.ts`), read from the socket when it is accepted.
+describe.runIf(process.platform !== "win32")("the Unix socket's peer", () => {
+  test("unix_connection_has_peer_pid", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fin-peer-"));
+    const path = join(dir, "fin.sock");
+    let child: ReturnType<typeof spawn> | undefined;
+    try {
+      const peer = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const server = yield* makeLocalServer(path);
+            // A process of its own connects, once the socket listens.
+            child = spawn(process.execPath, ["-e", `require("node:net").connect(${JSON.stringify(path)}); setTimeout(() => {}, 30000)`], { stdio: "ignore" });
+            let seen!: (p: Peer | undefined) => void;
+            const got = new Promise<Peer | undefined>((r) => (seen = r));
+            yield* Effect.forkScoped(server.run(() => Effect.map(Effect.serviceOption(ConnectionPeer), (p) => seen(Option.getOrUndefined(p)))));
+            const peer = yield* Effect.promise(() => got);
+            // The listener closes with the scope once its connections end.
+            child.kill();
+            return peer;
+          }),
+        ),
+      );
+      expect(peer).toEqual({ pid: child!.pid });
+      expect(peer?.pid).not.toBe(process.pid);
+    } finally {
+      child?.kill();
       rmSync(dir, { recursive: true, force: true });
     }
   });

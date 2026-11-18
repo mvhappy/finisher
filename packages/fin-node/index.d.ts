@@ -523,6 +523,8 @@ export interface LibraryWatch {
 export declare function libraryWatchStart(root: string, maxWatches: number, callback: (json: string) => void): LibraryWatch;
 // The job host and the job params helpers (`jobhost.js`).
 export * from "./jobhost.js";
+// A socket's peer and a process's parent (`peer.js`, AM-Q6).
+export * from "./peer.js";
 // The sandbox status (`sandbox.js`).
 export * from "./sandbox.js";
 // `asset.probe` of a catalogued library file (`library.js`).

@@ -22,6 +22,7 @@ export { checkExportOutput, exportCommitBound, exportFileMatches, exportPrefligh
 export { PipeClient, PipeServer, pipeClientOpenFlags } from "./pipe.js";
 export { decodePluginCall, permissionRisks, PluginCommandArgs, pluginCommandOutcome, pluginProjectView } from "./plugin-calls.js";
 export { checkServerDataLocal, serverId } from "./server-data.js";
+export * from "./peer.js"; // AM-Q6: a socket's peer pid, a process's parent and start time
 export * from "./sandbox.js";
 export * from "./vault.js"; // 5B: the vault, the identity key; certificates and QR codes (`tls.js`)
 

@@ -3,13 +3,15 @@
 import { chmodSync, existsSync, realpathSync, rmSync } from "node:fs";
 import { connect } from "node:net";
 import { basename, dirname, join } from "node:path";
+import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer";
 import { FinRpcs } from "@finisher/contracts";
-import { Effect, Layer } from "effect";
+import { unixPeerPid } from "@finisher/fin-node";
+import { Effect, Layer, Option } from "effect";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 import { SocketServer } from "effect/socket/SocketServer";
 import { ServerStartError, startFailure } from "./config.ts";
-import { type Connections, ConnectionsTag } from "./connections.ts";
+import { ConnectionPeer, type Connections, ConnectionsTag } from "./connections.ts";
 import { HandlersLive } from "./handlers.ts";
 import { makePipeSocketServer, type PipeServerOptions } from "./pipe.ts";
 import { makeFinProtocol } from "./protocol.ts";
@@ -80,9 +82,40 @@ function resolvedSocketPath(path: string): string {
   }
 }
 
+/** The pid of the process that connected `conn` (SO_PEERCRED, LOCAL_PEERPID); none when it cannot be read. */
+function peerPidOf(conn: unknown, read: (fd: number) => number): number | undefined {
+  const fd = (conn as { _handle?: { fd?: unknown } } | undefined)?._handle?.fd;
+  if (typeof fd !== "number" || fd < 0) return undefined;
+  try {
+    return read(fd);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * `server` whose connections carry their peer's pid as `ConnectionPeer`, as a pipe connection
+ * does (`pipe.ts`): read from the accepted socket before anything else (plan 7D/7E auto modes,
+ * Task AM-Q6; the agent-process check, `agent/cli-lineage.ts`). The kernel records the peer at
+ * `connect`: a socket handed to another process keeps its identity.
+ */
+export function withUnixPeer(server: SocketServer["Service"], read: (fd: number) => number = unixPeerPid): SocketServer["Service"] {
+  return SocketServer.of({
+    address: server.address,
+    run: (handler) =>
+      server.run((socket) =>
+        Effect.flatMap(Effect.serviceOption(NodeSocket.NetSocket), (net) => {
+          const pid = peerPidOf(Option.getOrUndefined(net), read);
+          return pid === undefined ? handler(socket) : Effect.provideService(handler(socket), ConnectionPeer, { pid });
+        }),
+      ),
+  });
+}
+
 /**
  * Unix socket server at `path`. The socket is created under umask 0177 (so it is 0600 from
- * the start) and chmod'ed 0600 again once listening; `EADDRINUSE` means `SERVER_RUNNING`.
+ * the start) and chmod'ed 0600 again once listening; `EADDRINUSE` means `SERVER_RUNNING`. Each
+ * connection carries its peer's pid (`withUnixPeer`).
  */
 export const makeLocalSocketServer = (path: string, platform: NodeJS.Platform = process.platform) =>
   Effect.acquireUseRelease(
@@ -102,6 +135,7 @@ export const makeLocalSocketServer = (path: string, platform: NodeJS.Platform = 
             catch: startFailure,
           }),
         ),
+        Effect.map((server) => withUnixPeer(server)),
       ),
     (previous) =>
       Effect.sync(() => {

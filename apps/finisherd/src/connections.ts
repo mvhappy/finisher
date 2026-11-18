@@ -17,6 +17,7 @@
 // - **Closing:** `Protocol.end` is a no-op for sockets and `RpcServer.disconnect` only
 //   interrupts fibers; closing the socket ends the protocol's per-socket scope, so the link
 //   `protocol.ts` registers here closes it.
+import type { AgentMatch, Lineage } from "./agent/cli-lineage.ts";
 import type { FinError } from "@finisher/contracts";
 import { Context } from "effect";
 import { ANONYMOUS, isProved, type Principal } from "./principal.ts";
@@ -63,9 +64,11 @@ export interface Connection {
   hello?: Hello | undefined;
   failures: number;
   peer?: Peer;
+  /** The session the peer process was last matched to (`agentSessionOf`). */
+  agentMatch?: AgentMatch | undefined;
 }
 
-/** Who is at the other end, as the OS reports it (the native pipe listener, Task 11). */
+/** Who is at the other end, as the OS reports it (the native pipe listener, Task 11; the Unix socket's peer credentials, AM-Q6). */
 export interface Peer {
   readonly pid?: number;
   readonly sid?: string;
@@ -98,6 +101,8 @@ export class Connections {
   readonly #timers = new Map<number, unknown>();
   /** Whether a principal's credential was revoked (`ConnectionRegistry.add` sets it). */
   #revoked: (p: Principal) => boolean = () => false;
+  /** Which sessions' CLI processes a peer descends from (AM-Q6). */
+  #lineage: Lineage | undefined;
 
   /** `initial`: the principal a new connection carries unless `attach` names one (`anonymous`). */
   readonly transport: Transport;
@@ -186,6 +191,25 @@ export class Connections {
     this.#revoked = revoked;
   }
 
+  /** Sets how this transport tells an agent's process (`ConnectionRegistry.useLineage`). */
+  useLineage(l: Lineage | undefined): void {
+    this.#lineage = l;
+  }
+
+  /**
+   * The session whose CLI process this connection's peer process descends from (Task AM-Q6):
+   * one parent walk, its match kept on the connection while the session's record lives. A
+   * connection with no peer process (a WebSocket) has none.
+   */
+  agentSessionOf(clientId: number): string | undefined {
+    const c = this.#byId.get(clientId);
+    const pid = c?.peer?.pid;
+    if (c === undefined || pid === undefined || this.#lineage === undefined) return undefined;
+    if (c.agentMatch !== undefined && this.#lineage.lives(c.agentMatch)) return c.agentMatch.session;
+    c.agentMatch = this.#lineage.match(pid);
+    return c.agentMatch?.session;
+  }
+
   /** Whether the connection proved a credential that has since been revoked. */
   revoked(clientId: number): boolean {
     const c = this.#byId.get(clientId);
@@ -248,8 +272,10 @@ export class ConnectionRegistry {
   readonly #revoked = new Set<string>();
   /** Whether an `agent`/`mcp` credential is still live in the store (Task 9: not expired). */
   #live: (p: Principal) => boolean = () => true;
+  #lineage: Lineage | undefined;
 
   add(c: Connections): Connections {
+    c.useLineage(this.#lineage);
     c.useRevocations(
       (p) =>
         (p.kind === "agent" || p.kind === "mcp" || p.kind === "device") &&
@@ -265,6 +291,12 @@ export class ConnectionRegistry {
    */
   useLiveness(live: (p: Principal) => boolean): void {
     this.#live = live;
+  }
+
+  /** Sets how every transport tells an agent's process (`agent/cli-lineage.ts`, Task AM-Q6). */
+  useLineage(l: Lineage): void {
+    this.#lineage = l;
+    for (const c of this.#all) c.useLineage(l);
   }
 
   /** Marks a credential revoked for every transport, before its live connections are ended. */
@@ -286,7 +318,7 @@ export class ConnectionRegistry {
 /** Every transport's connections (revocation reaches them all). */
 export class ConnectionRegistryTag extends Context.Service<ConnectionRegistryTag, ConnectionRegistry>()("finisherd/ConnectionRegistry") {}
 
-/** The peer of the connection being set up (provided per pipe connection, `pipe.ts`). */
+/** The peer of the connection being set up (provided per pipe connection, `pipe.ts`, and per Unix socket connection, `transport.ts`). */
 export class ConnectionPeer extends Context.Service<ConnectionPeer, Peer>()("finisherd/ConnectionPeer") {}
 
 /** The connections of the transport a handler serves (provided per transport, `transport.ts`). */

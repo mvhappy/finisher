@@ -1,15 +1,17 @@
 // When a process started, as the OS records it (plan 7D Decision 17): the orphan sweep
-// (`agent/provider-pid.ts`) tells a recycled pid by it. It starts nothing for a session: on
-// macOS it asks `ps` about one pid.
+// (`agent/provider-pid.ts`) tells a recycled pid by it, and so does the agent-process check
+// (`agent/cli-lineage.ts`, Task AM-Q6). It starts nothing for a session: on macOS it asks `ps`
+// about one pid.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { type ProcessFacts, processInfo } from "@finisher/fin-node";
 
 /**
  * Linux: `/proc/<pid>/stat`'s start time (clock ticks since boot); macOS: `ps -o lstart=` (to
- * the second). Null when the process is gone or a zombie, and on Windows (TODO(7D Task 13/18):
- * the job object; nothing is swept there yet).
+ * the second); Windows: the process's creation time (fin-node's `processInfo`, `GetProcessTimes`;
+ * AM-Q6). Null when the process is gone or a zombie. `facts`: fin-node's reader (tests inject one).
  */
-export function processStart(pid: number, platform: NodeJS.Platform = process.platform): string | null {
+export function processStart(pid: number, platform: NodeJS.Platform = process.platform, facts: (pid: number) => ProcessFacts | null = processInfo): string | null {
   if (!Number.isInteger(pid) || pid <= 0) return null;
   try {
     if (platform === "linux") {
@@ -21,6 +23,10 @@ export function processStart(pid: number, platform: NodeJS.Platform = process.pl
     if (platform === "darwin") {
       const out = execFileSync("/bin/ps", ["-o", "stat=,lstart=", "-p", String(pid)], { encoding: "utf8", timeout: 5_000, stdio: ["ignore", "pipe", "ignore"] }).trim();
       return out === "" || out.startsWith("Z") ? null : `darwin:${out.slice(out.indexOf(" ") + 1).trim()}`;
+    }
+    if (platform === "win32") {
+      const f = facts(pid);
+      return f === null ? null : `win32:${f.start}`;
     }
   } catch {
     // Gone (or `ps` found nothing).

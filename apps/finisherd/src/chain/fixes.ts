@@ -28,6 +28,21 @@ export function humanOnly(tag: string, scope: Scope, principal: Principal): FinE
   );
 }
 
+/**
+ * A human principal whose connection's peer process descends from a live agent session's CLI
+ * process (plan 7D/7E auto modes, Task AM-Q6; AM-16, owner 2026-11-18): whatever key it proved,
+ * the request is a program's, not a person's. `scope`: the human-only scope it needed (none for
+ * `auth.ticket`).
+ */
+export function agentProcess(tag: string, scope: Scope | undefined, principal: Principal, session: string): FinError {
+  return finError(
+    "HUMAN_ONLY",
+    `${tag} needs a person: this request came from a process agent session ${session} started`,
+    { tag, ...(scope === undefined ? {} : { scope }), principal: principal.kind, reason: "agentProcess", session, where: "console" satisfies Where },
+    "This request came from a program an agent session started; answer it from the Finisher app or the server's console.",
+  );
+}
+
 export function scopeDenied(tag: string, missing: ReadonlyArray<Scope>, principal: Principal): FinError {
   return finError(
     "SCOPE_DENIED",
