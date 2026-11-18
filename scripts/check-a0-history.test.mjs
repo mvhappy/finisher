@@ -198,3 +198,92 @@ test("a root commit holding the file is the baseline", () => {
   const r = gate(root);
   assert.equal(r.code, 0, r.out);
 });
+
+// ---- The speech corpus (plan 8C Task 5): crates/fin-speech/tests/a0/expected.json, SPEECH_VERSION.
+
+const SFILE = "crates/fin-speech/tests/a0/expected.json";
+const SLIB = "crates/fin-speech/src/lib.rs";
+
+function sExpected(speechVersion, cases) {
+  return JSON.stringify({ speechVersion, cases }, null, 2) + "\n";
+}
+
+function sLib(version) {
+  return `//! fin-speech\n\n/// Bumped when any hashed speech output changes.\npub const SPEECH_VERSION: u32 = ${version};\n`;
+}
+
+/// Writes the speech expected.json (its speechVersion goes into lib.rs too unless `lib` is given).
+function sWrite(root, v) {
+  const { json, rust } = typeof v === "string" ? { json: v, rust: JSON.parse(v).speechVersion } : { json: v.json, rust: v.lib };
+  if (json !== undefined) put(root, SFILE, json);
+  if (rust !== undefined) put(root, SLIB, sLib(rust));
+}
+
+function sHistory(...versions) {
+  const root = fixtureRoot({ "README.md": "x\n" });
+  git(root, "init", "-q", "-b", "main");
+  git(root, "add", ".");
+  git(root, "commit", "-q", "-m", "init");
+  versions.forEach((v, i) => {
+    sWrite(root, v);
+    git(root, "add", ".");
+    git(root, "commit", "-q", "-m", `s${i}`);
+  });
+  return root;
+}
+
+const S1 = { "00-seed": { hash: "aa" } };
+const S1_MOVED = { "00-seed": { hash: "bb" } };
+
+test("speech_hash_move_needs_version_bump", () => {
+  const root = sHistory(sExpected(1, S1), sExpected(1, S1_MOVED));
+  const r = gate(root);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /A0_HASH_WITHOUT_BUMP: .*speech.*case 00-seed: hash changed under speechVersion 1; bump SPEECH_VERSION/);
+  assert.match(r.out, new RegExp(git(root, "rev-parse", "--short", "HEAD")));
+});
+
+test("a speech hash move with a SPEECH_VERSION bump passes", () => {
+  const r = gate(sHistory(sExpected(1, S1), sExpected(2, S1_MOVED)));
+  assert.equal(r.code, 0, r.out);
+});
+
+test("adding a speech case needs no bump, removing one does", () => {
+  const more = { ...S1, "01-new": { hash: "cc" } };
+  assert.equal(gate(sHistory(sExpected(1, S1), sExpected(1, more))).code, 0);
+  const r = gate(sHistory(sExpected(1, more), sExpected(1, S1)));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /case 01-new: removed/);
+});
+
+test("lowering speechVersion is a finding", () => {
+  const r = gate(sHistory(sExpected(2, S1), sExpected(1, S1)));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /A0_VERSION_LOWERED: .*speechVersion went from 2 to 1/);
+});
+
+test("an uncommitted speech hash change is checked against HEAD", () => {
+  const root = sHistory(sExpected(1, S1));
+  sWrite(root, sExpected(1, S1_MOVED));
+  const r = gate(root);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /working tree.*case 00-seed/);
+});
+
+test("speechVersion in the JSON must equal SPEECH_VERSION in lib.rs", () => {
+  const r = gate(sHistory(sExpected(1, S1), { json: sExpected(2, S1), lib: 1 }));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /A0_VERSION_MISMATCH: .*speechVersion 2.*SPEECH_VERSION 1/);
+});
+
+test("the audio and speech corpora are checked independently", () => {
+  const root = history(expected(1, P1));
+  sWrite(root, sExpected(1, S1));
+  git(root, "add", ".");
+  git(root, "commit", "-q", "-m", "speech baseline");
+  assert.equal(gate(root).code, 0);
+  sWrite(root, sExpected(1, S1_MOVED));
+  const r = gate(root);
+  assert.equal(r.code, 1, r.out);
+  assert.doesNotMatch(r.out, /01-eq/);
+});

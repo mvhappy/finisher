@@ -56,7 +56,7 @@
 - **Paid variants** (OpenRouter, CLIs on API keys): owner decision 1. The runner refuses them (Decision 17).
 - **Paired bootstrap, verdicts, n ≥ 3, ≥ 20 tasks** (spec §14.3): owner decision 2. Recorded as a deviation in spec 7 §14 as built (Task 14); the task and result formats keep everything a later comparison would need (per-task scores keyed by variant), so a statistical comparison can be added later over the same result files.
 - **Cut F1, the judge, human references, creative tasks** (highlights, paper edits): owner decision 5.
-- **Tool-mode variants** (`fin mcp` against shell, per-command tools): adapter work owned by 7G; the variant keeps a `toolMode` field (only `fin`).
+- **Tool-mode variants** (`fin mcp` against shell, per-command tools): adapter work owned by 7G (*`fin mcp` deferred 2026-11-17, plan 7G OD8*); the variant keeps a `toolMode` field (only `fin`).
 - **The QA scorer** (sub-project 10), **render-based checks** (6E), **a UI**, **training on eval output**.
 
 ---

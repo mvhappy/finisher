@@ -5,6 +5,7 @@
 - **Scope:** Top-level architecture for the Finisher rewrite. Every numbered sub-project in §24 gets its own spec → plan → implementation cycle. This document fixes the boundaries between them.
 - **Predecessor:** `video-creater` (working name, now the legacy reference app).
 - **Amended 2026-11-07:** the owner decisions for sub-projects 5–8 (each sub-project spec's "Owner decisions (2026-11-07)" section) change D7, D8, D13, D14, D28, D30, D31 and D34 and add D35 and D36; §8, §12.1, §14, §15, §16, §18, §21, §21.1 and §26 follow them. **Follow-up decisions of the same day** (local models for the built-in agent, Landlock-disabled hosts, proxy encoders, the desktop shell's ffmpeg) change D10, D13, D30 and D36 and §8.2, §8.4 and §18.
+- **Amended 2026-11-17 (owner): hardware export encoders.** D13, §12.1 and §18's codec-patents line: an export uses a hardware encoder that passed a quality check on that machine, else software; a template can force software. This reverses the OS-vendor-only export rule of 2026-11-07 (sub-project 6 decision 9). Plan: sub-project 6E, Batch J.
 
 ---
 
@@ -60,7 +61,7 @@ Finisher is a commercial, agent-first video editor for creators. It ships to ext
 | D10 | Desktop shell | Electron, **provisionally**: whether it stays (with a documented ffmpeg exception and the open-codecs build), or the desktop app moves to Tauri or the OS webviews or a custom build, is decided in sub-project 9 (§18) |
 | D11 | Rendering | One Rust/wgpu compositor, native for export and WASM/WebGPU for preview |
 | D12 | Timeline model | Own versioned model, OTIO-shaped, native `.otio` adapters |
-| D13 | Codecs | Decode through OS/hardware codecs plus royalty-free software (AV1/VP9; AAC on Linux through symphonia). Export of H.264 only through **OS-vendor encoders** (VideoToolbox; Microsoft's own H.264 encoder MFT), never GPU-vendor encoders. That rule covers **exports** (QA renders and mattes follow it); internal preview proxies, which are never distributed, may use any hardware encoder, GPU-vendor ones included. Elsewhere AV1, or H.264 through the codec plugin. No built-in HEVC export template: HEVC export only through a plugin. AAC export on Linux through vendored vo-aacenc. **No LGPL/GPL in Finisher's code**; Electron's bundled ffmpeg is a **provisional** exception that affects the desktop app only; the desktop shell is decided in sub-project 9 (§18). Patents: counsel (§26) |
+| D13 | Codecs | Decode through OS/hardware codecs plus royalty-free software (AV1/VP9; AAC on Linux through symphonia). Export of H.264 through the encoders the OS or the GPU driver provides: ~~only **OS-vendor encoders** (VideoToolbox; Microsoft's own H.264 encoder MFT), never GPU-vendor encoders~~ *(amended 2026-11-17, owner)* a hardware encoder (a GPU vendor's MFT, Microsoft's AVC DX12 encoder, VideoToolbox's hardware encoder) once it has passed a PSNR/SSIM quality check on that machine, else software (Microsoft's H.264 MFT, VideoToolbox's software encoder where the OS has one); a template can force software. QA renders follow exports; mattes keep the 2026-11-07 rule. Internal preview proxies, which are never distributed, may use any hardware encoder, GPU-vendor ones included. No H.264 code of Finisher's own. Elsewhere AV1, or H.264 through the codec plugin. No built-in HEVC export template: HEVC export only through a plugin. AAC export on Linux through vendored vo-aacenc. **No LGPL/GPL in Finisher's code**; Electron's bundled ffmpeg is a **provisional** exception that affects the desktop app only; the desktop shell is decided in sub-project 9 (§18). Patents: counsel (§26) |
 | D14 | Agent edits | Live draft branches + review/merge. An `auto` session may merge into `main` only under a per-project owner policy: off by default, enabled by a human-only setting, merging only when the QA gate and the critic pass, every merge audited (§8.3) |
 | D15 | State model | Server-authoritative append-only op log with branches |
 | D16 | CLI | `fin`: agent-only, a thin client, the primary agent interface; MCP is a thin adapter |
@@ -348,20 +349,20 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 ### 8.5 Workspace artifacts
 
 - Agents write SVG, PNG, Lottie JSON, downloads, scripts and notes under `workspace/`.
-- `fin asset add` hashes the file, copies it into `assets/` (write-once) and records `asset.add`. `fin asset update` creates a new version.
+- `fin asset add` hashes the file, copies it into `assets/` (write-once) and records `asset.add`. `fin asset update` creates a new version. *Amended 2026-11-17 (owner, plan 7G OD3, OD4): a file the user owns is linked in place, as professional editors link media; only a file from an agent's `workspace/` is copied into `assets/`, stored by content. `fin asset update` replaces the asset's file in place (same id); undo restores the old one.*
 - **Validation:**
   - SVG: sanitised, rendered by resvg.
   - Lottie: validated against the template-slot schema in v1. Raw Lottie comes after v1.
   - Media: probed, then proxied.
   - Limits on size and type.
-- **Provenance:** author, prompt, tool; for downloads, source URL and licence. QA flags assets with unknown licence.
+- ~~**Provenance:** author, prompt, tool; for downloads, source URL and licence. QA flags assets with unknown licence.~~ *Withdrawn 2026-11-17 (owner, plan 7G OD2): Finisher records no provenance or licence; the files users edit are their own business. Who added an asset is the commit's author and tool call, as for every write.*
 - `finisherd` shows unregistered files live in a drafts bin. Network roots are polled.
 - `fin workspace gc` deletes only after user confirmation.
 
 ### 8.6 Approvals, cost, saved prompts
 
 - Approval cards can be answered from any device.
-- Budgets cover tokens, money and render minutes.
+- Budgets cover tokens, money and render minutes. *Amended 2026-11-17 (owner, plan 7G OD10): no render-minute budget; a render over 10 minutes of output asks first in `draft` (sp7 §7.2).*
 - Cancel keeps the branch.
 - **Saved prompts** (`/make-shorts 5`) are the human shortcuts; the CLI stays agent-only.
 
@@ -430,7 +431,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
    - caption safe zones, overlaps, timing and **alignment drift** (§13)
    - cuts in the middle of a word
    - export spec
-   - unknown-licence assets
+   - ~~unknown-licence assets~~ (*withdrawn 2026-11-17, plan 7G OD2: no licence is recorded*)
    - QA profiles are presets.
 2. **Critic** (optional per run; on by default in `auto` mode):
    - a read-only session with sampled frames, contact sheet, transcript, QA report and brief;
@@ -452,7 +453,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
   - Linux: VA-API (decode; encode for proxies only); NVIDIA on Linux arrives in 6G
   - software: dav1d, SVT-AV1, libvpx; on Linux, AAC decode through symphonia and AAC export through vendored vo-aacenc
 - Muxing is in Rust.
-- **Export encoders (owner decision of 2026-11-07, sub-project 6 decision 9):** H.264 export uses OS-vendor encoders only (VideoToolbox on macOS, Microsoft's own H.264 encoder MFT on Windows), never a GPU vendor's encoder (NVENC, AMD's or Intel's MFTs, VA-API drivers) even where present. GPU vendors' encoders serve proxies only, which never leave the cache; QA renders and mattes follow the export rule. Elsewhere, export is AV1, or H.264 through the codec plugin, so Linux has no built-in H.264 export. There is no built-in HEVC encoding or HEVC export template; HEVC export comes only through the codec plugin.
+- **Export encoders (owner decision of 2026-11-07, sub-project 6 decision 9):** H.264 export uses OS-vendor encoders only (VideoToolbox on macOS, Microsoft's own H.264 encoder MFT on Windows), never a GPU vendor's encoder (NVENC, AMD's or Intel's MFTs, VA-API drivers) even where present. GPU vendors' encoders serve proxies only, which never leave the cache; QA renders and mattes follow the export rule. **Amended (owner, 2026-11-17): exports use a hardware encoder that passed a quality check on that machine, else software.** Allowed: a GPU vendor's MFT, Microsoft's AVC DX12 encoder (`VEN_1414`), VideoToolbox's hardware encoder; each must reach a PSNR/SSIM floor (T5's 38 dB / 0.97, sub-project 6 §13.2) on a check the machine runs and keeps in server data, re-run when the driver or OS changes. A template setting forces software, for when the same encoder on every machine matters. Royalty-free and OS- or driver-provided codecs only, and no H.264 code of Finisher's own, so VA-API H.264 export stays out and Linux keeps no built-in H.264 export. QA renders follow exports; mattes keep the 2026-11-07 rule. Work built under the old rule is not rebuilt; sub-project 6E Batch J changes it. Elsewhere, export is AV1, or H.264 through the codec plugin, so Linux has no built-in H.264 export. There is no built-in HEVC encoding or HEVC export template; HEVC export comes only through the codec plugin.
 - No software H.264/HEVC encoders are shipped.
 - **Process-based backend trait** for plugin codecs (FFmpeg plugin interface plus conformance suite).
 - **Capability report** per machine drives presets and import decisions.
@@ -570,7 +571,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 - **Catalog as data:** models, parameter schemas, cost, terms, output licence.
 - **Calls:** submit, poll, cancel, fetch. The job ID is persisted before waiting, so a paid call is never re-submitted.
 - Credentials are passed per call via `ModelGateway`.
-- Outputs go to `workspace/` and are registered with provenance.
+- Outputs go to `workspace/` and are registered with provenance. *Amended 2026-11-17 (owner, plan 7G OD2): registered as assets with no provenance record; who made them is the commit's author and tool call.*
 - Budgets and approval rules apply.
 
 ### 14.4 Data, permissions, lifecycle
@@ -696,7 +697,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
   - sentrysearch (Apache-2.0, but uses ffmpeg)
   - RVM-based matting (GPL-3.0)
   - an FFmpeg codec backend
-- **Codec patents:** H.264/HEVC decode via OS or hardware only; H.264 export via OS-vendor encoders only, never GPU-vendor encoders; no built-in HEVC export (D13). AAC on Linux (symphonia, vendored vo-aacenc) waits on counsel's patent check.
+- **Codec patents:** H.264/HEVC decode via OS or hardware only; H.264 export via OS- or driver-provided encoders only, a hardware one after a per-machine quality check (amended 2026-11-17; was "OS-vendor encoders only, never GPU-vendor encoders"); no built-in HEVC export (D13). AAC on Linux (symphonia, vendored vo-aacenc) waits on counsel's patent check.
 - **`THIRD_PARTY_NOTICES`:** T3 Code (MIT, vendored paths), Uncut (MIT, skills/rubrics), PySceneDetect (BSD-3, ported), TransNetV2 (MIT), sentrysearch (design reference), thorvg, resvg, whisper.cpp, sherpa-onnx, ONNX Runtime, LanceDB, dav1d, SVT-AV1, libvpx, OTIO.
 - **Model licences** are recorded and shown at download; non-commercial models are excluded.
 - **Fonts:** bundled caption fonts are OFL or similarly permissive only, with licences shipped. User fonts are referenced, not redistributed. Project bundles embed only fonts whose licence allows it.

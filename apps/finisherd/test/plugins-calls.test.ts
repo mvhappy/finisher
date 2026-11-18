@@ -243,7 +243,7 @@ describe("host calls", () => {
   test("reserved_methods_name_their_batch; unknown methods are refused", async () => {
     const r = await rig();
     const job = r.jobOf();
-    const want: Record<string, string> = { "analysis.get": "8C", "analysis.find": "8C", "media.pcm": "8C", "media.frames": "8C", "job.submit": "8C", "media.file": "8H", "secret.grant": "8G" };
+    const want: Record<string, string> = { "analysis.get": "8C", "analysis.find": "8C", "media.pcm": "8C", "media.frames": "8D", "job.submit": "8C", "media.file": "8H", "secret.grant": "8G" };
     for (const [method, batch] of Object.entries(want)) {
       const e = await direct(r, job, method, {});
       expect(e._tag).toBe("Left");
