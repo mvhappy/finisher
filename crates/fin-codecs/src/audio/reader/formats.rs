@@ -173,8 +173,10 @@ impl AudioReader {
 /// `fin-probe` reports), from the decoder's own first frame: neither OS decoder trims any
 /// priming itself, so nothing is skipped. Any other reader's own delay, padding and length
 /// stand. HE-AAC decodes at its SBR rate, twice the core rate a CAF `desc` states (and its
-/// `pakt` counts in), and HE-AAC v2's mono core to stereo: the counts are scaled to the
-/// decoder's rate (the duration `fin-probe` reports at the core rate is unchanged).
+/// `pakt` counts in), and HE-AAC v2's mono core to stereo: the rate and channels are what
+/// `fin-probe` reports (both read `fin-container`'s `AacOutput::decoded` of the
+/// AudioSpecificConfig, symphonia's extra data) and the counts are scaled to that rate (the
+/// duration is unchanged).
 fn present_aac(
     info: &mut AudioTrackInfo,
     declared: Option<u64>,
@@ -189,31 +191,14 @@ fn present_aac(
         },
         _ => (info.priming as u64, info.padding as u64, declared),
     };
-    let (rate, out) = (info.sample_rate, aac_out(asc));
-    let k = match out {
-        Some((out, _)) if rate > 0 && out > rate && out % rate == 0 => u64::from(out / rate),
-        _ => 1,
-    };
-    if out.is_some_and(|(_, ch)| ch == 2) && info.channels == 1 {
-        info.channels = 2;
+    let out = asc.and_then(fin_container::demux::aac::from_asc);
+    let k = u64::from(out.map_or(1, |o| o.sbr_factor(info.sample_rate)));
+    if let Some(o) = out {
+        (info.sample_rate, info.channels) = o.decoded(info.sample_rate, info.channels);
     }
     let scale = |n: u64| n.saturating_mul(k);
-    info.sample_rate = u32::try_from(scale(rate.into())).unwrap_or(0);
     // A `pakt`'s counts are `i32`, symphonia's `u32`: doubled, they still fit.
     info.priming = u32::try_from(scale(skip)).unwrap_or(u32::MAX);
     info.padding = u32::try_from(scale(padding)).unwrap_or(u32::MAX);
     (scale(skip), left.map(scale))
-}
-
-/// The rate and channels the OS codec decodes an AudioSpecificConfig (symphonia's extra data)
-/// to: HE-AAC's SBR rate and HE-AAC v2's stereo, else the core's; `None` without one that
-/// parses.
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
-fn aac_out(asc: Option<&[u8]>) -> Option<(u32, u32)> {
-    super::super::aac_config::parse_asc(asc?).map(|a| (a.out_rate, a.out_channels()))
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-fn aac_out(_: Option<&[u8]>) -> Option<(u32, u32)> {
-    None
 }

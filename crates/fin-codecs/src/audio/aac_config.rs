@@ -27,22 +27,6 @@ pub(crate) struct Asc {
     /// SBR or PS is signalled explicitly (hierarchical object type 5/29, or the backward
     /// compatible sync extension): HE-AAC.
     pub(crate) he_aac: bool,
-    /// The rate a decoder outputs: the SBR extension's for HE-AAC, else `rate`.
-    pub(crate) out_rate: u32,
-    /// Parametric stereo is signalled (HE-AAC v2: a mono core decodes to stereo).
-    pub(crate) ps: bool,
-}
-
-impl Asc {
-    /// The channels a decoder outputs: two for a mono core with parametric stereo, else the
-    /// `channelConfiguration`'s.
-    pub(crate) fn out_channels(&self) -> u32 {
-        if self.ps && self.channels == 1 {
-            2
-        } else {
-            self.channels
-        }
-    }
 }
 
 /// A descriptor's (tag, body) at `b[at..]`, and where the next one starts. The length is the
@@ -188,10 +172,10 @@ pub(crate) fn parse_asc(asc: &[u8]) -> Option<Asc> {
     let mut object = object_type(&mut bits)?;
     let rate = frequency(&mut bits)?;
     let channels = bits.take(4)?;
-    let (mut he_aac, mut out_rate, mut ps) = (false, rate, object == AOT_PS);
+    let mut he_aac = false;
     if matches!(object, AOT_SBR | AOT_PS) {
         he_aac = true;
-        out_rate = frequency(&mut bits)?; // extensionSamplingFrequency
+        frequency(&mut bits)?; // extensionSamplingFrequency
         object = object_type(&mut bits)?;
     }
     // Backward-compatible signalling (14496-3 §1.6.2.1, §1.6.5.2): after the GASpecificConfig,
@@ -202,12 +186,6 @@ pub(crate) fn parse_asc(asc: &[u8]) -> Option<Asc> {
             let ext = object_type(&mut bits)?;
             if ext == AOT_SBR && bits.take(1)? == 1 {
                 he_aac = true;
-                // extensionSamplingFrequency; SBR doubles the core when it is cut.
-                out_rate = frequency(&mut bits).unwrap_or(rate.saturating_mul(2));
-                // The PS sync extension 0x548 and psPresentFlag (14496-3 §1.6.5.2).
-                if bits.left() >= 12 && bits.take(11)? == 0x548 {
-                    ps = bits.take(1)? == 1;
-                }
             }
         }
     }
@@ -216,8 +194,6 @@ pub(crate) fn parse_asc(asc: &[u8]) -> Option<Asc> {
         rate,
         channels,
         he_aac,
-        out_rate,
-        ps,
     })
 }
 
@@ -278,9 +254,7 @@ mod tests {
                 object: AOT_LC,
                 rate: 48_000,
                 channels: 2,
-                he_aac: false,
-                out_rate: 48_000,
-                ps: false,
+                he_aac: false
             }
         );
         assert_eq!(lc_asc(44_000, 2), None);
@@ -291,25 +265,22 @@ mod tests {
         // Hierarchical: object 5, core index 6 (24 kHz), stereo, extension index 3, then LC.
         let p = parse_asc(&[0x2B, 0x11, 0x88, 0x00]).unwrap();
         assert!(p.he_aac && p.object == AOT_LC && p.rate == 24_000, "{p:?}");
-        assert_eq!(p.out_rate, 48_000);
         // PS (29): 11101 0110 0001 0011 00010 ...
         let p = parse_asc(&[0xEB, 0x09, 0x88, 0x00]).unwrap();
-        assert!(p.he_aac && p.ps, "{p:?}");
+        assert!(p.he_aac, "{p:?}");
         // Backward compatible: LC 24 kHz stereo, GASpecificConfig 000, then 0x2b7, SBR (00101),
         // sbrPresentFlag 1, extension index 3.
         // 00010 0110 0010 000 | 01010110111 | 00101 | 1 | 0011
         // (What `afconvert -d aach` writes in a CAF's `kuki`.)
         let p = parse_asc(&[0x13, 0x10, 0x56, 0xE5, 0x98]).unwrap();
-        assert!(p.he_aac && p.object == AOT_LC, "{p:?}");
-        assert_eq!((p.rate, p.out_rate), (24_000, 48_000));
+        assert!(p.he_aac && p.object == AOT_LC && p.rate == 24_000, "{p:?}");
         // The same with sbrPresentFlag 0 is plain LC.
         let p = parse_asc(&[0x13, 0x10, 0x56, 0xE5, 0x18]).unwrap();
-        assert!(!p.he_aac && p.out_rate == 24_000, "{p:?}");
+        assert!(!p.he_aac, "{p:?}");
         // HE-AAC v2 as `afconvert -d aacp` writes it: mono LC 24 kHz, the SBR sync extension,
         // then the PS one (0x548, psPresentFlag 1).
         let p = parse_asc(&[0x13, 0x08, 0x56, 0xE5, 0x9D, 0x48, 0x80]).unwrap();
-        assert!(p.he_aac && p.ps && p.out_rate == 48_000, "{p:?}");
-        assert_eq!((p.channels, p.out_channels()), (1, 2));
+        assert!(p.he_aac && p.channels == 1, "{p:?}");
     }
 
     /// A big-endian bit writer for hand-built configs.

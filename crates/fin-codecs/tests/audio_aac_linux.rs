@@ -317,6 +317,22 @@ fn he_aac_refused_with_plugin_fix() {
     assert!(open_esds(&[0x11, 0x90]).is_ok());
 }
 
+/// Apple's HE-AAC M4A (`afconvert -d aach`: the entry at the 24 kHz core, the config signalling
+/// SBR at 48 kHz): the reader refuses it typed before any decode, as the decoder does.
+#[test]
+fn apple_he_aac_m4a_refused_with_plugin_fix() {
+    use fin_container::testing::apple::{AppleM4a, m4a, smpb};
+    let aach = [0x13, 0x10, 0x56, 0xE5, 0x98];
+    let mut spec = AppleM4a::new(&aach, 26, Some(&smpb(2112, 512, 24_000)));
+    spec.rate = 24_000;
+    let r = AudioReader::open(Cursor::new(m4a(&spec)), &AudioLimits::default());
+    let e = r.err().expect("HE-AAC is refused");
+    assert_eq!(e.code, "CODEC_UNAVAILABLE");
+    assert_eq!(e.details["profile"], "he-aac");
+    assert_eq!(e.details["os"], "linux");
+    assert_eq!(e.details["fix"], "codecPlugin");
+}
+
 #[test]
 fn aac_corrupt_typed() {
     // A cut or foreign configuration record.

@@ -381,10 +381,37 @@ fn probe_caf_aac_valid_frames() {
     }
 }
 
+/// HE-AAC v2 in CAF (afconvert's `aacp` config, its `desc` at the 24 kHz mono core): the probe
+/// reports what the decoder outputs, 48 kHz stereo, for the stated duration. On every OS (the
+/// config is read, not decoded).
+#[test]
+fn probe_caf_he_aac_reports_the_decoders_rate() {
+    let dir = tempfile::tempdir().unwrap();
+    let asc = [0x13, 0x08, 0x56, 0xE5, 0x9D, 0x48, 0x80];
+    let cookie = [
+        &[0x03, 0x1E, 0, 0, 0, 0x04, 0x16, 0x40, 0x15][..],
+        &[0; 11],
+        &[0x05, 0x07],
+        &asc,
+        &[0x06, 0x01, 0x02],
+    ]
+    .concat();
+    let table = PacketTable {
+        valid: 24_000,
+        priming: 2112,
+        remainder: 512,
+    };
+    let bytes = caf_aac(&vec![vec![0x21; 200]; 26], &cookie, 24_000, 1, 1024, table);
+    let p = probe(&write(dir.path(), "he.caf", &bytes)).unwrap();
+    let a = p.audio.clone().unwrap();
+    assert_eq!((a.sample_rate, a.channels), (48_000, 2));
+    assert_eq!(p.duration, Some(Rational::from_int(1)));
+}
+
 /// CAFs from macOS's own `afconvert -f caff -d aac` probe as the source's frames: what the
 /// reader decodes from the same files (`fin-codecs`' `toolbox_caf_from_afconvert`). HE-AAC's
-/// `desc` states its 24 kHz core (mono for v2): the probe reports that rate and those channels
-/// for the same duration, where the reader presents the decoder's 48 kHz stereo.
+/// `desc` states its 24 kHz core (mono for v2): the probe reports what the decoder outputs and
+/// the reader presents, the SBR rate (and PS's stereo), for the same duration.
 #[cfg(target_os = "macos")]
 #[test]
 fn probe_caf_from_afconvert() {
@@ -393,6 +420,7 @@ fn probe_caf_from_afconvert() {
         ("aac", 2u16, 48_001usize),
         ("aac", 1, 30_000),
         ("aach", 2, 48_000),
+        ("aach", 1, 48_000),
         ("aacp", 2, 48_000),
     ] {
         let src = write(
@@ -424,11 +452,7 @@ fn probe_caf_from_afconvert() {
             want.num() * d.den(),
             "{format}: {d:?}"
         );
-        let core = match format {
-            "aac" => (48_000, channels),
-            "aach" => (24_000, 2),
-            _ => (24_000, 1),
-        };
-        assert_eq!((a.sample_rate, a.channels), core, "{format}");
+        // afconvert's `aacp` is stereo from a stereo source (a mono core with PS).
+        assert_eq!((a.sample_rate, a.channels), (48_000, channels), "{format}");
     }
 }

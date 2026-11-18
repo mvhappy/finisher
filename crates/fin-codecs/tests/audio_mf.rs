@@ -10,6 +10,7 @@ use std::io::Cursor;
 use std::sync::Mutex;
 
 use fin_audio::testing::{analyse, signals};
+use fin_codecs::audio::testing::caf::{PacketTable, caf_aac};
 use fin_codecs::{
     AudioConfig, AudioEncoderConfig, AudioLimits, AudioReader, EncodedLength, EncodedPacket,
     open_audio_decoder, open_audio_encoder,
@@ -484,6 +485,63 @@ fn mf_he_aac_decodes() {
         let level = analyse::rms_dbfs(&mid(&pcm)) - analyse::rms_dbfs(&mid(&src));
         eprintln!("{name}: level {level:+.2} dB");
         assert!(level.abs() <= 1.0, "{name}: level {level:.2} dB");
+    }
+}
+
+/// HE-AAC as Apple's tools store it, from Microsoft's encoder's packets: afconvert `-d aach`'s
+/// backward-compatible config (AAC-LC 24 kHz stereo, sync 0x2b7 SBR at 48 kHz) in an M4A whose
+/// sample entry and timescale state the 24 kHz core, and in a CAF whose `desc` and `pakt` do.
+/// The reader presents the SBR rate (what `fin-probe` reports for the same files): Media
+/// Foundation must decode at 48 kHz throughout (no `DECODE_FAILED` "changed its channels or
+/// rate"), 2,048 frames a packet. (Run on a Windows host; this Mac cannot.)
+#[test]
+fn mf_he_aac_in_apple_containers_reads_at_the_sbr_rate() {
+    let _h = hooks();
+    if !available() {
+        return;
+    }
+    let src = stereo_sine(1000.0, -12.0, RATE as usize);
+    fin_codecs::mf::testing::aac_encoder_profile(0x2c);
+    let enc = std::panic::catch_unwind(|| he_aac(&src));
+    fin_codecs::mf::testing::aac_encoder_profile(0);
+    let enc = enc.unwrap();
+    let esds = fin_container::testing::apple::esds(&[0x13, 0x10, 0x56, 0xE5, 0x98]);
+    let packets: Vec<Vec<u8>> = enc.packets.iter().map(|p| p.data.clone()).collect();
+    let n = packets.len();
+    let mut w = Mp4Writer::new(Cursor::new(Vec::new()), Default::default()).unwrap();
+    let a = w
+        .add_audio(AudioTrackConfig {
+            config: CodecConfig::Aac { esds: esds.clone() },
+            sample_rate: 24_000,
+            channels: 2,
+            priming: 0,
+            presented: None,
+        })
+        .unwrap();
+    for (k, p) in packets.iter().enumerate() {
+        let t = k as i64 * 1024;
+        w.write(a, p, t, t, 1024, true).unwrap();
+    }
+    let m4a = w.finish().unwrap().into_inner();
+    let table = PacketTable {
+        valid: n as i64 * 1024,
+        priming: 0,
+        remainder: 0,
+    };
+    let caf = caf_aac(&packets, &esds[4..], 24_000, 2, 1024, table);
+    for (name, bytes) in [("m4a", m4a), ("caf", caf)] {
+        let (r, pcm, layout) = read(bytes).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        eprintln!("{name}: {:?}, {} frames", r.info(), pcm.len() / 2);
+        assert_eq!(
+            (r.info().sample_rate, layout.channels()),
+            (RATE, 2),
+            "{name}"
+        );
+        assert_eq!(
+            pcm.len() / 2,
+            n * 2048,
+            "{name}: every packet's 2,048 frames"
+        );
     }
 }
 

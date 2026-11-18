@@ -33,6 +33,20 @@ fn without_itunsmpb_the_length_is_the_track() {
     assert_eq!(p.audio.unwrap().channels, 2);
 }
 
+/// afconvert `-d aacp` (HE-AAC v2): the entry and the `iTunSMPB` state the 24 kHz mono core;
+/// the probe reports what the decoder outputs and the reader presents, 48 kHz stereo, for the
+/// same 1 s.
+#[test]
+fn apple_he_aac_probes_the_sbr_rate() {
+    let aacp = [0x13, 0x08, 0x56, 0xE5, 0x9D, 0x48, 0x80];
+    let mut spec = AppleM4a::new(&aacp, 26, Some(&smpb(2112, 512, 24_000)));
+    spec.rate = 24_000;
+    let p = probe_bytes(m4a(&spec));
+    let a = p.audio.unwrap();
+    assert_eq!((a.sample_rate, a.channels), (48_000, 2));
+    assert_eq!(p.duration, Some(Rational::from_int(1)));
+}
+
 /// The version moved on from 8 (6C Task 17's audio containers): AAC channels and the
 /// `iTunSMPB` trim change the probe's output for the same bytes.
 #[test]

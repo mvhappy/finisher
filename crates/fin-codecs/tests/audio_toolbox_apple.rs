@@ -61,13 +61,14 @@ fn source(channels: u16, frames: usize) -> Vec<f32> {
     pcm
 }
 
-/// `afconvert -f m4af -d aac [-c channels]` of a WAV of [`source`]; `None` without afconvert.
-fn afconvert(dir: &Path, channels: u16, frames: usize) -> Option<PathBuf> {
+/// `afconvert -f m4af -d <format> [-c channels]` of a WAV of [`source`]; `None` without
+/// afconvert.
+fn afconvert(dir: &Path, format: &str, channels: u16, frames: usize) -> Option<PathBuf> {
     let (src, out) = (dir.join("in.wav"), dir.join("out.m4a"));
     let pcm = source(channels, frames);
     std::fs::write(&src, wav(&pcm, channels, RATE, WavFormat::Pcm16, None)).unwrap();
     let ok = Command::new("/usr/bin/afconvert")
-        .args(["-f", "m4af", "-d", "aac", "-c", &channels.to_string()])
+        .args(["-f", "m4af", "-d", format, "-c", &channels.to_string()])
         .arg(&src)
         .arg(&out)
         .status()
@@ -76,6 +77,7 @@ fn afconvert(dir: &Path, channels: u16, frames: usize) -> Option<PathBuf> {
 }
 
 struct Read {
+    rate: u32,
     channels: u16,
     entry_priming: u32,
     entry_padding: u32,
@@ -99,6 +101,7 @@ fn read(path: &Path) -> Read {
         .chunks(n)
         .position(|f| f.iter().any(|x| x.abs() > 0.025));
     Read {
+        rate: r.info().sample_rate,
         channels: n as u16,
         entry_priming: a.priming,
         entry_padding: a.padding,
@@ -109,7 +112,7 @@ fn read(path: &Path) -> Read {
 
 fn check(channels: u16, frames: usize) {
     let dir = Scratch::new(&format!("{channels}ch"));
-    let Some(path) = afconvert(&dir.0, channels, frames) else {
+    let Some(path) = afconvert(&dir.0, "aac", channels, frames) else {
         return skip("afconvert did not run");
     };
     let got = read(&path);
@@ -143,4 +146,36 @@ fn afconvert_stereo_reads_gapless() {
     check(2, 48_000);
     // A length that ends inside a packet.
     check(2, 30_001);
+}
+
+/// afconvert `-d aach` (stereo and mono) and `-d aacp`: the sample entry and the `iTunSMPB`
+/// state the 24 kHz core, the config signals SBR (and PS); AudioToolbox decodes at 48 kHz (a
+/// mono core with PS to stereo) and the trim, scaled to that rate, presents exactly the
+/// source's frames.
+#[test]
+fn afconvert_he_aac_reads_at_the_sbr_rate_gapless() {
+    for (format, channels) in [("aach", 2u16), ("aach", 1), ("aacp", 2)] {
+        let dir = Scratch::new(&format!("{format}-{channels}ch"));
+        let Some(path) = afconvert(&dir.0, format, channels, 48_000) else {
+            return skip("afconvert did not run");
+        };
+        let got = read(&path);
+        eprintln!(
+            "afconvert {format} {channels} ch: {} Hz, {} channels, priming {}, padding {}, \
+             {} frames decoded, first loud frame {:?} (source {ONSET})",
+            got.rate, got.channels, got.entry_priming, got.entry_padding, got.frames, got.onset
+        );
+        assert_eq!((got.rate, got.channels), (RATE, channels), "{format}");
+        // afconvert's core-rate 2,112, at the SBR rate.
+        assert_eq!(got.entry_priming, 2 * PRIMING, "{format}");
+        assert_eq!(
+            got.frames, 48_000,
+            "{format} {channels} ch: the source's frames"
+        );
+        let onset = got.onset.expect("audible");
+        assert!(
+            (ONSET - 1024..=ONSET + 8).contains(&onset),
+            "{format}: first loud frame {onset}, source {ONSET}"
+        );
+    }
 }
