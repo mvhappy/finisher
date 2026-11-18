@@ -89,7 +89,7 @@ async function afterAttempt(e: Engine, id: string, row: JobRow, kind: KindSpec, 
   if (control.requested !== undefined && stoppedRun(outcome)) {
     // Only what the run spent is refunded: an isolation run spent nothing (readiness audit CTRL-J7).
     if (control.pauseRequested) pausedAfterRun(e, id, control.spent); // a pause asked before a close holds (9b review M2)
-    else await interruptRow(e, e.d.store.row(id) ?? row, kind, control.spent);
+    else await interruptRow(e, e.d.store.row(id) ?? row, kind, { refund: control.spent });
     return;
   }
   await afterFailure(e, row, kind, outcome, items, control);

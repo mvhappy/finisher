@@ -74,14 +74,17 @@ export function cancelled(e: Engine, id: string): Promise<void> {
 }
 
 /**
- * Back to `queued`: after `delayMs` (`nextRunAt`), or at once. The attempt count stays: the
- * run's dispatch counted it, and an isolation run's dispatch counts none (readiness audit
- * CTRL-J7). A stop asked of the run meanwhile is honoured before anything is dispatched
- * (readiness audit CTRL-J1, CTRL-J2): a cancel ends the job instead, a pause leaves it `paused`.
+ * Back to `queued`: after `delayMs` (`nextRunAt`), or at once. A run's dispatch counted its
+ * attempt; an isolation run's counted none (readiness audit CTRL-J7), so `spend` counts it
+ * here: a retry of an isolation run spends one, only isolation going on is free (audit-p
+ * review B1; else a failing isolation run would retry for ever). A stop asked of the run
+ * meanwhile is honoured before anything is dispatched (readiness audit CTRL-J1, CTRL-J2): a
+ * cancel ends the job instead, a pause leaves it `paused`.
  */
-async function requeue(e: Engine, row: JobRow, kind: KindSpec, o: { error: FinError | null; delayMs: number; memo: RetryMemo }, control: RunControl): Promise<void> {
+async function requeue(e: Engine, row: JobRow, kind: KindSpec, o: { error: FinError | null; delayMs: number; memo: RetryMemo; spend?: boolean }, control: RunControl): Promise<void> {
   if (control.requested === "cancel") return cancelled(e, row.id);
   const view = e.transition(row.id, "queued", {
+    ...(o.spend === true ? { attempts: row.attempts + 1 } : {}),
     error: o.error === null ? null : data(o.error),
     nextRunAt: o.delayMs > 0 ? e.d.now() + o.delayMs : null,
     isolation: isEmpty(o.memo) ? null : o.memo,
@@ -186,8 +189,11 @@ export async function afterFailure(e: Engine, row: JobRow, kind: KindSpec, outco
     case "fail":
       await e.end(row.id, "failed", { error: data(c.error) });
       return;
-    case "retry":
-      return requeue(e, cur, kind, { error: c.error, delayMs: step.delayMs, memo: { ...memo, ...(c.cls === "fresh" || c.cls === "oomWarm" ? { fresh: true } : {}) } }, control);
+    case "retry": {
+      // The isolation state stays: the retry resumes where isolation was, as an attempt of its own.
+      const fresh = c.cls === "fresh" || c.cls === "oomWarm" ? { fresh: true } : {};
+      return requeue(e, cur, kind, { error: c.error, delayMs: step.delayMs, memo: { ...memo, ...fresh }, spend: !control.spent }, control);
+    }
     case "isolate": {
       const state = memo.isolation ?? startIsolation(items, kind.batch?.items(row.params as never).length ?? items.length);
       const next = afterRun(state, { items, done: outcome.done, inFlight: outcome.inFlight, crashed: true });
