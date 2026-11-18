@@ -5,13 +5,13 @@ XCUT-6: merge integration (`sp4c-edit-breadth`, 7D landed) into 7E Task 9R; keep
 `homeOverlapProblem`; no `TODO(7E Task 9R)` markers left; land 9R as built.
 
 ## Status
-- Branch created from the four 9R commits; integration not merged yet.
+- Integration merged (`9ec1131c`); XCUT-6 ticked; tsc, Codex tests, fmt, gates pass.
 
 ## Next step
-- Merge `home/sp4c-edit-breadth`; resolve guard files on 7D's side, Codex own-home on 9R's side.
+- Run the full set (clippy, cargo test, pnpm test, gates, e2e, sandbox:suite).
 
 ## Blockers/questions
 - None.
 
 ## Last verification
-- None yet on this branch after the merge.
+- `9ec1131c`: tsc 0; agent-codex-* 129/129 (FIN_REQUIRE_SERVER=1); fmt 0; gates 40/40.
