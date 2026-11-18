@@ -1,10 +1,11 @@
 // No approval answers from an agent's process (plan 7D/7E auto modes, Task AM-Q6; AM-16, owner
 // 2026-11-18), end to end on a real server: a stand-in for a session's CLI process is recorded in
-// the session's `provider.pid`; its child reads the server's `console.key`, proves `console`
-// over the local socket (the pipe on Windows), and asks for a confirmation code, answers the
-// session's approval with it and mints a WebSocket ticket. Each is `HUMAN_ONLY {reason:
-// agentProcess}` and the approval stays open. Control: the same three calls with the same key
-// from the test's own process (the stand-in's parent, so not its descendant) go through.
+// the session's `provider.pid`; its grandchild (through a shell) reads the server's
+// `console.key`, proves `console` over the local socket (the pipe on Windows), and asks for a
+// confirmation code, answers the session's approval with it and mints a WebSocket ticket. Each
+// is `HUMAN_ONLY {reason: agentProcess}` and the approval stays open. Control: the same three
+// calls with the same key from the test's own process (the stand-in's parent, so not its
+// descendant) go through.
 import { type ChildProcess, spawn } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
