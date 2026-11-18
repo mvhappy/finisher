@@ -87,7 +87,7 @@ describe("bundled roles", () => {
     }
     expect(invalid(broken("critic.json", (r) => { r.defaultMode = "auto"; })).details).toMatchObject({ file: "critic.json", field: "defaultMode" });
     expect(invalid(broken("critic.json", (r) => { r.tools = { allow: ["fin", "agent.approve"] }; })).details).toMatchObject({ file: "critic.json", field: "tools.allow[1]" });
-    expect(invalid(broken("critic.json", (r) => { (r.rules as unknown[]).push({ id: "x", effect: "allow", command: "agent.approve" }); })).details).toMatchObject({ file: "critic.json", field: "rules[4].command" });
+    expect(invalid(broken("critic.json", (r) => { (r.rules as unknown[]).push({ id: "x", effect: "allow", command: "agent.approve" }); })).details).toMatchObject({ file: "critic.json", field: "rules[3].command" });
     // A role cannot claim another layer or source for its rules.
     expect(invalid(broken("critic.json", (r) => { (r.rules as Record<string, unknown>[])[0]!.layer = "managed"; })).details).toMatchObject({ file: "critic.json", field: "rules[0].layer" });
   });

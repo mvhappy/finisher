@@ -253,9 +253,11 @@ describe("sessions on a server", () => {
     const { projectId, as } = await setUp(3 * 3600);
     const { client, session: s } = await as("auto");
     const exit = await client.call("media.render", { projectId, template: "av1-web", wait: false });
-    expect(forbids(exit)?.code, JSON.stringify(forbids(exit))).toBeUndefined();
-    const job = jobOf(exit);
-    await client.call("jobs.cancel", { job: job.id });
+    // Past the mode, the rules and any budget: what may still refuse it is the preflight's own
+    // destination check (a 3-hour export needs tens of GB free), never a budget or an approval.
+    const refused = forbids(exit);
+    expect([undefined, "EXPORT_DESTINATION"], JSON.stringify(refused)).toContain(refused?.code);
+    if (refused === undefined) ok(await client.call("jobs.cancel", { job: jobOf(exit).id }));
     // Nothing reserved or charged for it on any kind the ledger has (it has no other).
     const ledger = server.core.store.ledger();
     for (const kind of BUDGET_KINDS) expect(ledger.read(s.id, kind), kind).toMatchObject({ used: 0, reserved: 0 });
