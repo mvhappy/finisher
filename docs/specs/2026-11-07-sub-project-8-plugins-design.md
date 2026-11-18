@@ -583,6 +583,7 @@ A harness that runs a plugin against a fake host: fixture snapshots, generated P
 
 - **ONNX Runtime** (MIT) is one pinned shared library per platform, loaded through `ort` 2 (MIT OR Apache-2.0; still `2.0.0-rc.15`, pinned exactly and wrapped in `fin-analyze::onnx`). The CPU provider is the default everywhere (the spike measured DirectML 3–4× slower than CPU for speech, arch §27.4). CoreML (an OS framework) is used for vision on macOS when it passes the tolerance tests; GPU providers on Windows and Linux are user-installed (CUDA), and DirectML is not bundled until its redistributable terms are checked.
 - **Models** are downloaded on demand into `<server-data>/models/<sha256>/` with `model.json {id, sha256, bytes, licence, attribution, provenance, source, plugin}`: resumable, verified, pausable, through `model.fetch` jobs on the `net` pool (run by the host, not the plugin), from commit-pinned upstream URLs in the signed or bundled manifest. Gated upstream weights are mirrored by Finisher, pinned by SHA-256, when their licence permits redistribution. Attribution is shown in the model manager and the notices (§18.2).
+- **Decided (owner, 2026-11-15; 8C plan question 3 (c)):** a model ships as upstream's official ONNX where one exists (Silero VAD); Parakeet-TDT 0.6B v2, wav2vec2-base-960h and whisper large-v3-turbo are converted by us with the committed, reproducible `scripts/models/convert/` and published, pinned by SHA-256, in an owner-controlled repository. Attribution and the 7-day publication rule apply to the converted files as to upstream ones.
 
 ### 8.3 Speech: VAD, transcription, alignment (`@finisher/speech`, 8C)
 
@@ -599,6 +600,7 @@ A harness that runs a plugin against a fake host: fixture snapshots, generated P
 - **Diarization** is cut from v1; `speaker?` stays reserved in the artifact.
 - **Quality gate** (arch §27.4): ≥ 95 % of word starts and of word ends within [−125, +45] ms of human labels per supported language; p95 against MFA references ≤ 50 ms tracked, not gated; WER tracked.
 - **Re-selection on permissive labels.** Arch §27.4 chose "raw CTC ends" from about 40 candidates measured against labels on the owner's reel and generated TTS clips. Those clips are not permissively licensed, and choosing a rule on them is tuning; they are retired from selection and gating (owner decision 6). 8C rebuilds the human-labelled reference set from permissive speech (Common Voice CC0, LibriSpeech and MLS CC BY 4.0), labelled for Finisher, re-runs the candidate selection and the gate on it, and records both results.
+- **Decided (owner, 2026-11-15; 8C plan question 1 (b)):** the owner labels the permissive reference set alone, about 600 words per supported language (en, uk, de, es, fr, pt-BR), once, with no double labelling or agreement measure, and gives the times to the project under CC0. The gate scores the ≈ 300-word gate half and records `n` with the Wilson and speaker-bootstrap intervals (about ±1.7 points over the whole set); a language the owner cannot label stays unsupported until labels exist. The 8C plan's other questions (2, 4–10) were answered with its recommended option (a).
 - **Retraining the start correction** (8C):
   - data: LibriSpeech train-clean-100/360 and MLS (de, es, fr, pt; both CC BY 4.0) and Common Voice (CC0; the release, its archive SHA-256 and the download terms accepted for it are pinned in the data card); references from our own Montreal Forced Aligner runs (MFA: MIT; each acoustic model's licence checked, else trained by us on the same data);
   - augmentation: music under speech at 0–20 dB SNR from **MUSAN, filtered per file**. MUSAN's corpus page states CC BY 4.0, but its music comes from several sources and each file's own licence is listed in the corpus's per-directory LICENSE files; only files whose own licence is public domain, CC0 or CC BY are used and the file list is in the data card; the owner reads the AGENTS.md rule as applying to the files used (owner decision 6);
@@ -989,6 +991,7 @@ Agent §8 defines `SandboxPolicy` and its use for agents and hooks, with a worke
 **Excluded:** MMS (CC-BY-NC), CrisperWhisper (NC), RMBG-2.0 (NC), InsightFace weights (NC), madmom models (CC BY-NC-SA), RVM (GPL-3.0), Ultralytics YOLO (AGPL-3.0).
 
 - **Model gate** (bundled and first-party manifests): weights under `MIT`, `Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`, `CC0-1.0` or `CC-BY-4.0`, **with no acceptable-use restriction** (OpenRAIL-style use clauses, Llama-style AUPs and NC, ND or SA terms are refused); third-party registries show the licence and flag anything off the list. Training-data notes are shown; the weight licence governs, and models whose authors warn that their training data is copyrighted or licensed are not defaults (owner decision 4).
+- **Decided (owner, 2026-11-17; readiness audit PLUG-3):** the model gate keeps the licence split as built: non-commercial weights are refused from every source (bundled, registry and dev); ND and SA terms are refused for plugins bundled with Finisher and are only a warning for third-party plugins.
 - **Package licences** (`fin-plugin-api` `licence.rs`, `validate/mod.rs`; *amended, readiness audit PLUG-9, 2026-11-17*): `CC-BY-4.0` (attribution only) is `permissive` for packages, as it is for weights above (it was `unknown`, so a CC-BY bundled pack was refused); a **bundled** plugin whose licence is `copyleft` or `weakCopyleft` is refused at validation (`PLUGIN_MANIFEST_INVALID {path: /license, reason: licenceCopyleft, class}`), with `fin-node`'s `bundled_trees_validate_as_bundled_plugins` as the build gate (before, it validated and then failed at first server start with only a warning, since nobody is asked to accept copyleft for a bundled install). Registry and dev sources keep the plan's `copyleft` warning and acceptance. `nonCommercial` stays refused for every source; `unknown` for bundled ones.
 - `THIRD_PARTY_NOTICES` gains ONNX Runtime, each default model with its attribution, the boundary model's data card, PySceneDetect (BSD-3, ported), `tough` and `aws-lc-rs`.
 
@@ -1155,7 +1158,7 @@ Items the plan listed that 8A did **not** build: the packaging-list gate that ex
 
 ### 23.2 Review fixes
 
-Each is a `fix(…)` commit with tests that fail without it. `TASKS.md` has the full lists; these are the durable ones.
+Each is a `fix(…)` commit with tests that fail without it. the commit messages have the full lists; these are the durable ones.
 
 **Tasks 1–7** (TUF, packages, tooling, registries).
 - A trust generation is numbered past every `gen-*` on disk and opening a store deletes generations `current` does not name, so a crash between the rename and `current` no longer wedges refreshes.
@@ -1223,7 +1226,7 @@ Each is a `fix(…)` commit with tests that fail without it. `TASKS.md` has the 
 - Windows-reserved package names refused and a bundled tree edited after the build ending `revoked` on macOS (on Windows: `store_files_are_read_only`, `reserved_names_and_trailing_dots` and the e2e `plugins` step 12 pass; Linux too).
 - A key ring on a FAT/exFAT stick refused with the NTFS hint (no such volume on the Windows host).
 
-Record the results here and in `TASKS.md` under 8A Task 15.
+Record the results here.
 
 
 ---
@@ -1263,7 +1266,7 @@ Plan tasks not built: Task 16 (confinement, waits for 7C). Task 17 (hook handler
 
 ### 24.2 Review fixes
 
-Each is a `fix(…)` commit with tests that fail without it; `TASKS.md` has the full lists.
+Each is a `fix(…)` commit with tests that fail without it; the commit messages have the full lists.
 
 **Processes and lifecycle (Tasks 4-5 and the authority keying).**
 - `FamilySpec.usable(job)` is checked when a warm job is handed to a ready worker: a plugin disabled, revoked or crash-looped while its process idled fails the job with the family's error and the worker is retired without seeing it. `JOB_TIMEOUT` maps to `PLUGIN_TIMEOUT` too. A warm spawn's `TMPDIR` comes from the key the engine tagged the worker with.
@@ -1289,7 +1292,7 @@ Each is a `fix(…)` commit with tests that fail without it; `TASKS.md` has the 
 
 ### 24.4 Measured results, residuals and follow-ups
 
-**Verified.** On Linux x64: the unit, integration and e2e suites of the tasks above (the `plugin-code` scenario included) and the repository gates; see `TASKS.md` for the commands and counts. **Not measured yet (Task 19):** the command round trip (p95 ≤ 20 ms over 5C's warm hand-off), process start cost, memory per warm process, the egress broker's throughput, and every result on macOS arm64 and Windows 11 x64 and on a Landlock-disabled Linux host.
+**Verified.** On Linux x64: the unit, integration and e2e suites of the tasks above (the `plugin-code` scenario included) and the repository gates. **Not measured yet (Task 19):** the command round trip (p95 ≤ 20 ms over 5C's warm hand-off), process start cost, memory per warm process, the egress broker's throughput, and every result on macOS arm64 and Windows 11 x64 and on a Landlock-disabled Linux host.
 
 **Open owner question.** A plugin command that returns an empty transaction (for example `trim-silence` with no silence markers) is refused `INVALID_OP {field: ops}` by the commit, not treated as a no-op. Should the host answer `{outcome: data}` with no ops instead?
 

@@ -234,7 +234,7 @@ Arch §14.2: "typed data validated in Rust against plugin JSON Schema". Pl §1.3
 - **The schema travels with the project:** a slot is usable only once its plugin is pinned (`plugin.pin`), and the pin stores the slot schemas in `Project.plugins` beside the effect ParamSpecs (pl §3.9). Validation is therefore identical on every machine whether or not the plugin is installed, and slot data survives its plugin's removal.
 - **Opaque to eval:** the kernel never reads a slot's value when it evaluates, lays out or renders. A value reaches a picture only as an effect param, set by an ordinary op.
 - **Caps:** 16 KiB a value, 1 MiB of slot data per pinned plugin per project (`SLOT_TOO_LARGE`).
-- **Schema version:** slots are a model change, so by the owner's **"bump per change"** rule (2026-11-09; TASKS.md, review batch J and 6B-1 Task 11) they take the next free model version when they merge. No number is reserved here: the one reserved for pins and mattes has already moved from 3 to 7 as other changes landed first (pl §3.9), and moves again if another does. Folding slots into the pins-and-mattes bump would be an exception to that rule (§14 question 5).
+- **Schema version:** slots are a model change, so by the owner's **"bump per change"** rule (2026-11-09; review batch J and 6B-1 Task 11) they take the next free model version when they merge. No number is reserved here: the one reserved for pins and mattes has already moved from 3 to 7 as other changes landed first (pl §3.9), and moves again if another does. Folding slots into the pins-and-mattes bump would be an exception to that rule (§14 question 5).
 
 ### 3.8 Commands, menus and keybindings
 
@@ -895,7 +895,7 @@ Warnings added to `InstallPlan.warnings` (pl §5.4): `previewApi {kinds}`, `chan
 
 Applied only as each batch lands, except the two pointers marked *now*.
 
-- **Arch §14** (*now*): a pointer to this document for the principle, the catalogue, customisation and UI surfaces. **TASKS.md**, sub-project 8 (*now*): a pointer line.
+- **Arch §14** (*now*): a pointer to this document for the principle, the catalogue, customisation and UI surfaces.
 - **Arch §8.3** "Layered settings: `managed` > `project` > `user` > `local`": replaced by §4.2–4.3 when 8I lands (three classes; the built rule order for values; `managed` a ceiling).
 - **Arch §14.2**: the table gains settings, profiles, keymaps, themes, layouts, workflows and file commands; "external tools" is read as `commands` (§3.2).
 - **Arch §17**: the left rail's feature entries become contributions (§5.2).
@@ -939,7 +939,7 @@ Applied only as each batch lands, except the two pointers marked *now*.
 3. **"External tools"** (arch §14.2, Agent row) has no manifest key in pl §4.2. §3.2 reads it as `commands`.
 4. **"Export presets" and "edit-style presets"** are named in arch §14.2 and pl §4.2 and defined nowhere; media §9.2 defines only format templates. §3.5 sketches both.
 5. **Host API minors are promised twice**: `job.submit` "takes the next minor" (pl §3.6, §24.4) and 6E's `formatTemplates` is a minor bump. Decision P3.
-6. **Stale schema numbers.** Pl §19 Decision 30 ends "ships with the schema-5 plugins format" where pl §3.9 and §10.4 say version 7; TASKS.md's sub-project 8 owner-decision line says mattes are "schema version 3". Both name a number that has since moved. Under the owner's bump-per-change rule the text should name the change ("the pins-and-mattes bump") and leave the number to the merge.
+6. **Stale schema numbers.** Pl §19 Decision 30 ends "ships with the schema-5 plugins format" where pl §3.9 and §10.4 say version 7; an earlier sub-project 8 owner-decision line said mattes are "schema version 3". Both name a number that has since moved. Under the owner's bump-per-change rule the text should name the change ("the pins-and-mattes bump") and leave the number to the merge.
 7. **Pl §7.4's profile list** omits `hook`, which 7F built (agent §27).
 8. **Pl §5.5** says developer mode loads "one unpacked plugin" and, as built, refuses content packs; a content-only dev loop therefore does not exist. §7.2 adds it.
 9. **Arch §17's "Plugins" rail entry** and pl §1.2 imply a plugin browser, but nothing says where plugin *feature* UI goes. §5.2.

@@ -20,7 +20,7 @@
 // first closes those that have waited longer than `AT_CAP_GRACE_MS` (a short header timeout
 // at the cap; review of Tasks 8–9): the slots are not reserved for anyone, so any local user
 // can still hold them by reopening sockets faster than that, which blocks new app WebSockets
-// meanwhile (TASKS records the residual); WebSockets are capped per ticket owner
+// meanwhile (an accepted residual); WebSockets are capped per ticket owner
 // (`MAX_WS_PER_OWNER`: a credential, or one `local` connection), for `local` as a whole and in
 // all, with `RESERVED_WS` of them only for `device` and `console` principals (the app and the
 // owner), so a principal minting tickets cannot lock out the UI.

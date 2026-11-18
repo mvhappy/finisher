@@ -110,7 +110,7 @@ jobs:
         run: cargo run --release -p fin-fonts --example warm_cache -- "${{ runner.temp }}/fin-font-cache"
       - name: Clippy (the whole workspace, tests and examples included; warnings fail)
         # Linux only: that is where the workspace is verified clean; the macOS and Windows
-        # `cfg` code has not been linted yet (TASKS.md).
+        # `cfg` code has not been linted yet.
         if: runner.os == 'Linux'
         run: |
           cargo clippy --workspace --all-targets -- -D warnings

@@ -298,7 +298,7 @@ fn only_newer_revisions_apply_in_rev_order() {
     assert_eq!(none.applied, try_apply(&p1, b.ops.clone()).unwrap());
 }
 
-/// The TASKS follow-up: a stale insert of an asset removed since is `CONFLICT` `REMOVED`, not
+/// The 4B follow-up: a stale insert of an asset removed since is `CONFLICT` `REMOVED`, not
 /// the head's `NOT_FOUND`.
 #[test]
 fn stale_insert_of_removed_asset_conflicts_removed() {
