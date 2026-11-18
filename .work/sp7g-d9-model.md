@@ -11,12 +11,11 @@ spec 7 §11.1, arch §8.5 and the plan's Decision 11.
   predicted at the second hop (`br`'s copy of the undo re-runs as `Client`: `INVALID_OP
   pins`, `streamsMissing`); kept `#[ignore]` for sp7g-d9h-rerun-mode.
 - Update over an unpin: `REMOVED`, then `SAME_PARAM` (unpin touches `sha256`);
-  `Footprint.follows` now covers both; rerun pending.
+  `Footprint.follows` now covers both (verified).
 
 ## Next step
-- Rerun `asset_update_history -- --include-ignored`; keep the two-hop tests ignored if they
-  fail as predicted; then the full set and the `fix(core): 7G batch D Task 9 OD review`
-  commit.
+- Full set running (part 1: fmt, clippy, workspace tests; part 2: pnpm test, gates,
+  test:gates, e2e); then the `fix(core): 7G batch D Task 9 OD review` commit.
 - After sp7g-d9h-rerun-mode passes review: merge it, un-ignore the two-hop tests, rerun.
 
 ## Blockers/questions
@@ -25,5 +24,5 @@ spec 7 §11.1, arch §8.5 and the plan's Decision 11.
 - Probe gaps (channel layout, pre-schema-5 rotation): Gitea issue #9.
 
 ## Last verification
-- At 26db36aa: clippy PASS; `asset_update` PASS (24); workspace tests PASS (551) before the
-  clippy fix. Nothing built since the merge.
+- At 526c19d4: `asset_update` 24, `asset_update_history` 2 (+4 ignored), `conflict_rules`
+  23, `ops_fonts` 10: PASS. Full set pending.
