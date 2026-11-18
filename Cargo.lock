@@ -757,6 +757,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "cros-codecs"
+version = "0.0.6"
+dependencies = [
+ "log",
+]
+
+[[package]]
 name = "crossbeam-utils"
 version = "0.8.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1212,6 +1219,7 @@ name = "fin-codecs"
 version = "0.0.0"
 dependencies = [
  "blake3",
+ "cros-codecs",
  "fin-aacenc-sys",
  "fin-audio",
  "fin-codecs",
@@ -1230,6 +1238,7 @@ dependencies = [
  "objc2-video-toolbox",
  "serde",
  "serde_json",
+ "sha1",
  "symphonia",
  "windows",
 ]
