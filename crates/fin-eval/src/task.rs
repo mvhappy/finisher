@@ -136,9 +136,12 @@ fn default_duration_tol_us() -> i64 {
 )]
 pub enum Pred {
     // Over the final snapshot.
-    /// The number of items of `kind` (on `track`, when given) compares with `n`.
+    /// The number of items of `kind` (or of transitions, with `transition`) on `timeline` (the
+    /// main one when absent; an id or a name), on `track` when given, compares with `n`.
     ItemCount {
         kind: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeline: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         track: Option<String>,
         op: CmpOp,
@@ -167,7 +170,9 @@ pub enum Pred {
         width: u32,
         height: u32,
     },
-    /// Every cut on the track carries a transition of `kind`, `duration_frames` long.
+    /// Every cut on the track (absent: on every track that can carry `kind`, audio for
+    /// `crossfade` and video for `dissolve`) carries a transition of `kind`, `duration_frames`
+    /// long (to the nearest frame).
     TransitionAll {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         track: Option<String>,
@@ -216,7 +221,9 @@ pub enum Pred {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         range: Option<TimeRange>,
     },
-    /// Nothing but items of `kinds` differs from the project after setup.
+    /// Nothing differs from the project after setup but changes of `kinds`: item kinds
+    /// (`clip`, `graphic`, ...), `gain`, `effect`, `transition`, `track`, `timeline`, `marker`,
+    /// `asset`, `style`, `font`, `bin` or `project` (`checks_diff.rs`).
     UnchangedExcept { kinds: Vec<String> },
     /// The only transaction the session undid is the one labelled `label`.
     OnlyUndone { label: String },
