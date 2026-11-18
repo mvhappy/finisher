@@ -3,6 +3,7 @@
 
 mod argv;
 mod config;
+mod home;
 mod loads;
 pub(crate) mod observed;
 mod runner;

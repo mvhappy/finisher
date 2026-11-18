@@ -128,8 +128,9 @@ pub struct EncodedPacket {
     /// The pts its frame was sent with.
     pub pts: i64,
     /// Its decode time, in `pts`'s units: equal to `pts` from every encoder that does not
-    /// reorder (all but test fixtures, Decision 8). VideoToolbox with B-frames (test fixtures)
-    /// counts it in frames back from `pts`, right only when `pts` counts frames (0, 1, 2 …).
+    /// reorder (all but test fixtures, Decision 8). VideoToolbox and Media Foundation with
+    /// B-frames (test fixtures) count it in frames back from `pts`, right only when `pts` counts
+    /// frames (0, 1, 2 …).
     pub dts: i64,
     pub keyframe: bool,
 }

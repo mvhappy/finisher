@@ -3,7 +3,15 @@
 //!
 //! Every font has 1000 units per em, ascender 800, descender −200, no line gap, a `.notdef`
 //! glyph, and one glyph per code point of [`Spec::chars`] whose advance is [`Spec::advance`].
-//! Glyphs are plain rectangles (empty for the space); there is no GSUB or GPOS.
+//! Glyphs are plain rectangles (empty for the space); there is no GSUB, and no GPOS but in
+//! [`test_kerned`].
+
+mod emoji;
+mod shaped;
+
+pub use emoji::{EMOJI, EmojiStrike, emoji_glyph_id, test_emoji, test_emoji_strikes};
+
+pub use shaped::{ARABIC, KERN, KERN_PAIR, KERN_VALUE, glyph_id, test_arabic, test_kerned};
 
 use write_fonts::FontBuilder;
 use write_fonts::tables::cmap::Cmap;

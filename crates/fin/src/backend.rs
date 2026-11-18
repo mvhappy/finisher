@@ -231,11 +231,7 @@ fn no_project() -> CoreError {
 }
 
 fn unexpected(tag: &str, e: impl std::fmt::Display, value: &Value) -> CoreError {
-    internal(
-        format!("finisherd answered {tag} with an unexpected shape: {e}"),
-        json!({ "tag": tag, "value": value }),
-    )
-    .with_fix("use fin and finisherd from the same Finisher release")
+    crate::error_bounds::undecodable(tag, e, value)
 }
 
 /// Test hook: `FIN_TEST_COMMIT_GATE=<file>` makes `commit` create `<file>.ready.<pid>` and wait
@@ -299,8 +295,9 @@ impl Online {
         result
     }
 
+    /// A read-only call retries a brief `ENGINE_BUSY` (`crate::busy_retry`); a write never.
     fn call(&self, tag: &str, payload: Value) -> Result<Value, CoreError> {
-        self.with_client(|c| c.call(tag, payload))
+        crate::busy_retry::retry_busy(tag, || self.with_client(|c| c.call(tag, payload.clone())))
     }
 
     fn call_as<T: DeserializeOwned>(&self, tag: &str, payload: Value) -> Result<T, CoreError> {

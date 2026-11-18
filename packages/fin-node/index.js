@@ -77,8 +77,8 @@ export class Engine {
     return call(this.#native.opsSince(branch, rev));
   }
 
-  opsSinceAt(branch, rev) {
-    return call(this.#native.opsSinceAt(branch, rev));
+  opsSinceAt(branch, rev, limit) {
+    return call(this.#native.opsSinceAt(branch, rev, limit ?? null));
   }
 
   status() {

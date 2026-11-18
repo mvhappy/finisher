@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 
 use super::Runner;
 use super::lines::{defaults, fresh_uuid, merge};
+use crate::claude::home;
 use crate::claude::script::{Script, Usage};
 use crate::claude::transcript::ModelTotals;
 use std::collections::BTreeMap;
@@ -271,12 +272,9 @@ pub(super) fn resume_missing(id: &str) -> Value {
 /// `auth status`: JSON by default, `--text` the alternative; exit 1 when signed out.
 pub(super) fn auth_status(script: &Script, text: bool) -> i32 {
     let over = script.auth.clone().unwrap_or_default();
-    // Verified on 2.1.321 (7D Task 0 Step 4, A/C): the store variable decides the sign-in; a store
-    // that is not there (no sign-in home) is signed out. An existing store folder stands in for a
-    // sign-in here (the real CLI also needs its `.credentials.json`).
-    let no_store = std::env::var_os("CLAUDE_SECURESTORAGE_CONFIG_DIR")
-        .is_some_and(|d| !std::path::Path::new(&d).is_dir());
-    let signed_out = over.get("loggedIn") == Some(&Value::Bool(false)) || no_store;
+    // The home's `.credentials.json` is the sign-in (Linux's file store, 7D Task 0 Step 4); a
+    // home without one is signed out, as the real CLI is.
+    let signed_out = over.get("loggedIn") == Some(&Value::Bool(false)) || !home::signed_in();
     // Verified on 2.1.321 (7D Task 0): both answers name the config dir; signed in under a
     // fresh one, the label fields are `null` (`defaults.json`).
     let shape = if signed_out {
@@ -285,9 +283,7 @@ pub(super) fn auth_status(script: &Script, text: bool) -> i32 {
         "authSignedIn"
     };
     let mut status = defaults()[shape].clone();
-    let config = std::env::var_os("CLAUDE_CONFIG_DIR")
-        .map(std::path::PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".claude")));
+    let config = home::config_dir();
     if let (Value::Object(o), Some(c)) = (&mut status, config) {
         o.insert(
             "projectsDirectory".into(),
@@ -295,11 +291,11 @@ pub(super) fn auth_status(script: &Script, text: bool) -> i32 {
         );
         o.insert("configDirectory".into(), json!(c.to_string_lossy()));
         // Verified on 2.1.321 (7D Task 0, 04-auth-status B/D): the label fields come from the
-        // config dir's `.claude.json` `oauthAccount` (the sign-in home's, which `auth login`
-        // writes); a fresh dir has none, so they stay `null`.
+        // home's `.claude.json` `oauthAccount` (`$CLAUDE_CONFIG_DIR/.claude.json`, else
+        // `$HOME/.claude.json`: Task 19 Step 0); a fresh home has none, so they stay `null`.
         if !signed_out {
-            let profile = std::fs::read_to_string(c.join(".claude.json"))
-                .ok()
+            let profile = home::state_file()
+                .and_then(|f| std::fs::read_to_string(f).ok())
                 .and_then(|t| serde_json::from_str::<Value>(&t).ok())
                 .map(|v| v["oauthAccount"].clone())
                 .unwrap_or(Value::Null);

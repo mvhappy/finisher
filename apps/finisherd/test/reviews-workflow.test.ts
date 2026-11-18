@@ -170,7 +170,7 @@ describe("request, get, refresh", () => {
       resolveBranch: (_, r) => Effect.succeed(r),
       branches: () => Effect.succeed([]),
       plan: () => Effect.succeed(plan(hash)),
-      records: () => Effect.succeed([]),
+      drops: () => Effect.succeed([]),
       write: () => Effect.die("no writes"),
     };
     const item = {
@@ -610,7 +610,7 @@ describe("the workflow on a fake engine", () => {
       resolveBranch: (_, r) => Effect.succeed(r),
       branches: () => Effect.succeed([]),
       plan: () => Effect.succeed(plan),
-      records: () => Effect.succeed([]),
+      drops: () => Effect.succeed([]),
       write: (_, op) => {
         writes.push(op);
         return Effect.succeed({ rev: 3, tx: { txId: "d", branch: "main" }, bindings: {} });
@@ -673,7 +673,7 @@ describe("the workflow on a fake engine", () => {
     const plan: ReviewPlan = { source: { branch: "s", seq: 4, hash: "h1" }, target: { branch: "main", seq: 2, hash: "t" }, entries: [{ ...entry("f1", 3), status: "dropped" }], conflicts: [], truncated: false };
     const { w, item, writes } = setup(plan);
     const dropRecord = { rev: 2, tx: { txId: "bob-1", author: "agent:01jc0000000000000000000bob", branch: "main" }, link: { kind: "drop", from: "s", drops: ["f1"] }, bindings: {} };
-    (w.engine as { records: ReviewEngine["records"] }).records = () => Effect.succeed([dropRecord as never]);
+    (w.engine as { drops: ReviewEngine["drops"] }).drops = () => Effect.succeed([dropRecord as never]);
     const reviewer = { ...LOCAL, kind: "agent" as const, id: "01jc0000000000000000000rev", scopes: [...LOCAL.scopes] };
     for (const guard of [{ denyBranches: [], allowBranches: ["s"] }, { denyBranches: ["main"] }]) {
       const caller = callerOf(reviewer, { actor: { kind: "agent" }, guard }, "pipe");

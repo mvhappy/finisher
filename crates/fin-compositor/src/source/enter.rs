@@ -93,8 +93,15 @@ pub(super) fn enter<'a>(
         return None;
     }
     let res = Resources::fetch(l, &mut *st.nesting.src);
-    let Some(context) = context(l, group.size, group.display, Rotation::R0, at.frame, at.out)
-    else {
+    let Some(context) = context(
+        l,
+        group.size,
+        group.display,
+        Rotation::R0,
+        None,
+        at.frame,
+        at.out,
+    ) else {
         st.budget.give(group.size, charged);
         return None;
     };

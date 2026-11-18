@@ -26,10 +26,33 @@ pub struct CommandRun {
 /// under the invoker with `baseRev = rev` and `via` set by the host only; plugins propose,
 /// fin-core decides (spec §2.5).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 pub enum CommandOut {
     /// A transaction of fin-core ops (only from a command whose manifest says `writes`).
-    Tx { ops: Vec<fin_core::Op> },
+    Tx {
+        ops: Vec<fin_core::Op>,
+        /// The model schema the ops are written in: the plugin's own fin-core (or core-types),
+        /// which the SDKs stamp (audit PLUG-1). The host accepts its own schema and an older
+        /// one whose steps up are identities for client ops, as for a client's transaction;
+        /// any other is `SCHEMA_VERSION`. Absent: the host's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        schema_version: Option<u32>,
+    },
     /// Data returned to the caller as is.
     Data { value: Value },
+}
+
+impl CommandOut {
+    /// A transaction of `ops` stamped with this build's model schema.
+    pub fn tx(ops: Vec<fin_core::Op>) -> CommandOut {
+        CommandOut::Tx {
+            ops,
+            schema_version: Some(fin_core::model::SCHEMA_VERSION),
+        }
+    }
 }

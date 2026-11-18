@@ -105,7 +105,7 @@ impl Judge<'_> {
                     );
                 }
                 Ok(CommandOut::Data { .. }) => summary.outcome = "data",
-                Ok(CommandOut::Tx { ops }) => {
+                Ok(CommandOut::Tx { ops, .. }) => {
                     summary.outcome = "tx";
                     summary.ops = Some(ops.len());
                     if let Some((code, message, details)) =

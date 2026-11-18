@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import type { FinError, JobView, Principal } from "@finisher/contracts";
 import { defaultScopes } from "@finisher/contracts";
 import type { CommittedTx, PluginCommandList, PluginCommandRunResult } from "@finisher/core-types";
+import { SCHEMA_VERSION } from "@finisher/core-types";
 import { Effect, Exit, Fiber } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
 import { commandsOf } from "../src/agent/command-of.ts";
@@ -183,6 +184,30 @@ describe("plugin commands", () => {
     const lost = value(await conflicting);
     expect(lost).toEqual({ outcome: "conflict", rev: now, ops: [{ op: "clip.delete", clip: "c1" }] });
     expect(r.runs.at(-1)).toMatchObject({ outcome: "conflict" });
+  });
+
+  test("ops_carry_the_plugins_model_schema: older identity schemas commit, a newer one is SCHEMA_VERSION (PLUG-1)", async () => {
+    const r = await rig();
+    const at = (schemaVersion: number, start: number): string => JSON.stringify({ kind: "tx", ops: [insert(start, 1)], schemaVersion });
+    expect(value(await r.runCommand("edit", { out: at(SCHEMA_VERSION, 5) }))).toMatchObject({ outcome: "accepted" });
+    // A plugin built against schema 6 (whose step up is an identity for client ops) is read as such.
+    expect(value(await r.runCommand("edit", { out: at(6, 6) }))).toMatchObject({ outcome: "accepted" });
+    const head = await r.head();
+    const newer = errorOf(await r.runCommand("edit", { out: at(SCHEMA_VERSION + 1, 7) }));
+    expect(newer?.code).toBe("PLUGIN_TX_INVALID");
+    expect((newer?.details as { problems: Array<{ code: string; details: unknown }> }).problems[0]).toMatchObject({ code: "SCHEMA_VERSION", details: { expected: SCHEMA_VERSION, actual: SCHEMA_VERSION + 1 } });
+    // A plugin at a newer schema whose ops this host cannot even decode (a new op, or a new
+    // value in a known one) gets the same answer, not PLUGIN_PROTOCOL.
+    for (const op of [{ op: "hologram.add", id: "$h" }, { op: "item.delete", item: "c1", mode: "warp" }]) {
+      const e = errorOf(await r.runCommand("edit", { out: JSON.stringify({ kind: "tx", ops: [op], schemaVersion: SCHEMA_VERSION + 1 }) }));
+      expect(e?.code).toBe("PLUGIN_TX_INVALID");
+      const problem = (e?.details as { problems: Array<{ code: string; details: unknown; fix?: string }> }).problems[0];
+      expect(problem).toMatchObject({ code: "SCHEMA_VERSION", details: { expected: SCHEMA_VERSION, actual: SCHEMA_VERSION + 1 } });
+      expect(problem?.fix).toMatch(/rebuild/);
+    }
+    // Schema 1 predates plugins and its step up is not an identity.
+    expect((errorOf(await r.runCommand("edit", { out: at(1, 8) }))?.details as { problems: Array<{ code: string }> }).problems[0]?.code).toBe("SCHEMA_VERSION");
+    expect(await r.head()).toBe(head);
   });
 
   test("invalid_ops_are_plugin_tx_invalid (and an undecodable result is PLUGIN_PROTOCOL)", async () => {

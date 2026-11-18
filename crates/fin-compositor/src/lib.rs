@@ -5,6 +5,9 @@
 //! for WASI, where only the reference runs. An export's frame (6E): `export_nv12` (CPU NV12 of
 //! a render) and `letterbox` (the picture in the template's frame on black).
 
+#![deny(unsafe_code)]
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 pub mod accum;
 pub mod adjust;
 #[cfg(not(target_os = "wasi"))]
@@ -29,6 +32,9 @@ mod ingest;
 #[cfg(not(target_os = "wasi"))]
 mod layer;
 pub mod letterbox;
+#[cfg(not(target_os = "wasi"))]
+#[allow(unsafe_code)]
+mod luid;
 pub mod lut_cube;
 pub mod memory;
 #[cfg(not(target_os = "wasi"))]
@@ -82,7 +88,9 @@ pub use geometry::{RectF64, base_box, crop_quad, invert, layer_matrix, transform
 pub use mips::mip_level;
 pub use nv12::Nv12Frame;
 pub use output::{RenderOutput, Skipped};
-pub use picture::{FramePair, Picture, PictureProvider, RgbaColour, RgbaPicture};
+pub use picture::{
+    FramePair, PartPicture, Picture, PictureProvider, RgbaColour, RgbaPicture, caption_quads,
+};
 pub use scale::scale_level;
 pub use source::{LayerIssue, SourceFrame, SourceProvider};
 pub use stages::{Lut3d, MattePicture};

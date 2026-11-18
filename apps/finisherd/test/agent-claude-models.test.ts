@@ -2,7 +2,7 @@
 // installed CLI's `initialize` list, never hardcoded; a model is accepted by `value` or
 // `resolvedModel`; no price needed (the CLI reports its cost); the harness is absent unless
 // detected and enabled. Synthetic ids throughout.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -14,7 +14,11 @@ import { probeCachePath, probeFlagsHash } from "../src/agent/claude/probe.ts";
 import { sessionPlanner } from "../src/agent/planner.ts";
 import { BUNDLED_ROLES } from "../src/agent/roles.ts";
 import { cataloguePricing, type StartRequest } from "../src/agent/runtime-deps.ts";
-import { claudeWiring } from "../src/agent/wiring.ts";
+import { claudeWiring, codexWiring } from "../src/agent/wiring.ts";
+import { Effect } from "effect";
+import { claudeProviderInfo } from "../src/agent/claude/detect.ts";
+import { codexProviderInfo } from "../src/agent/codex/detect.ts";
+import type { SessionSandboxDeps } from "../src/agent/sandbox.ts";
 import { PEOPLE } from "./support/runtime-doubles.ts";
 import { agentEntries, agentJournal, flush, openStores, P1, session, usage } from "./support/agent-journal.ts";
 
@@ -163,6 +167,37 @@ describe("the harness is present only when usable", () => {
     expect(claudeHarnessAvailable({ detected: true })).toBe(false);
     expect(claudeHarnessAvailable({ detected: true, enabled: true })).toBe(true);
     expect(await failure(planner({ models: async () => (claudeHarnessAvailable({ detected: true, enabled: false }) ? [] : undefined) }).plan(start(), PEOPLE))).toMatchObject({ code: "HARNESS_UNKNOWN" });
+  });
+});
+
+describe("an explicit false refuses through the planner (owner 2026-11-16 \"ship\")", () => {
+  // The setting, the providers line and the planner chained as `wiring.ts` chains them; the CLIs
+  // are markers that record a run, so "never run while off" is seen, not assumed.
+  const marker = (name: string) => {
+    const bin = join(dir, name);
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, name), `#!/bin/sh\necho "$@" >> '${join(bin, "ran")}'\n`, { mode: 0o755 });
+    return { bin, ran: join(bin, "ran") };
+  };
+  const plannerOver = (o: { claude?: () => Promise<never>; codex?: () => Promise<never> }) =>
+    sessionPlanner({ roles: BUNDLED_ROLES, catalogue: Catalogue.load(BUNDLED_CATALOGUE), harnesses: () => new Set(["builtin", "claudeCode", "codex"] as never[]), hasKey: () => false, local: () => undefined, localModels: async () => [], ...o });
+
+  test.skipIf(process.platform === "win32")("off_setting_is_harness_unknown_and_runs_nothing", async () => {
+    writeFileSync(join(dir, "settings.json"), JSON.stringify({ agents: { claudeCode: { enabled: false }, codex: { enabled: false } } }));
+    const sandbox = { serverData: dir } as SessionSandboxDeps;
+    const claude = marker("claude");
+    const codex = marker("codex");
+    const claudeInfo = () => Effect.runPromise(claudeProviderInfo({ sandbox, pathEnv: claude.bin }));
+    const codexInfo = () =>
+      Effect.runPromise(codexProviderInfo({ sandbox, pin: { env: { FIN_CODEX_BIN: join(codex.bin, "codex") }, testHooks: true, devCheckout: false, platform: process.platform, arch: process.arch, resourcesDir: join(dir, "none"), cacheRoot: join(dir, "none"), version: "0.0.0", exists: () => true } }));
+    const p = plannerOver({ claude: claudeWiring(claudeInfo, dir).planning as never, codex: codexWiring(codexInfo, dir).planning as never });
+    expect(await failure(p.plan(start(), PEOPLE))).toMatchObject({ code: "HARNESS_UNKNOWN", details: { harness: "claudeCode" } });
+    expect(await failure(p.plan(start({ harness: "codex" } as never), PEOPLE))).toMatchObject({ code: "HARNESS_UNKNOWN", details: { harness: "codex" } });
+    expect((await claudeInfo()).problem).toMatchObject({ code: "PROVIDER_UNAVAILABLE", message: "Claude Code is off on this server" });
+    expect((await codexInfo()).problem).toMatchObject({ code: "PROVIDER_UNAVAILABLE", message: "Codex is off on this server" });
+    // Detection never ran either CLI while off.
+    expect(existsSync(claude.ran)).toBe(false);
+    expect(existsSync(codex.ran)).toBe(false);
   });
 });
 

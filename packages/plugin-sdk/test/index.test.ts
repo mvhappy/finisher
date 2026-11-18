@@ -4,11 +4,12 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, truncateSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
+import { SCHEMA_VERSION } from "@finisher/core-types";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { decodeLine, EXIT_HOST_GONE, Envelope, encodeLine, type Incoming, LineTooLong, MAX_LINE_BYTES } from "../src/envelope.ts";
 import { fromJobError } from "../src/errors.ts";
 import { refuseLink } from "../src/files.ts";
-import { ENVELOPE_VERSION, EXIT_PROTOCOL, InputFile, OutputFile, openGrant, PluginError, toCommandOut, toPluginError } from "../src/index.ts";
+import { ENVELOPE_VERSION, EXIT_PROTOCOL, InputFile, MODEL_SCHEMA, OutputFile, openGrant, PluginError, toCommandOut, toPluginError } from "../src/index.ts";
 import { bundle } from "../tools/bundle.mjs";
 
 let tmp: string;
@@ -138,7 +139,9 @@ describe("errors", () => {
 
 describe("results", () => {
   test("{tx} and {data} become a CommandOut; nothing is null data", () => {
-    expect(toCommandOut({ tx: [] })).toEqual({ kind: "tx", ops: [] });
+    // Ops are stamped with the model schema this SDK was built against (PLUG-1).
+    expect(MODEL_SCHEMA).toBe(SCHEMA_VERSION);
+    expect(toCommandOut({ tx: [] })).toEqual({ kind: "tx", ops: [], schemaVersion: SCHEMA_VERSION });
     expect(toCommandOut({ data: { a: 1 } })).toEqual({ kind: "data", value: { a: 1 } });
     expect(toCommandOut(undefined)).toEqual({ kind: "data", value: null });
     expect(() => toCommandOut(7 as never)).toThrow(PluginError);
