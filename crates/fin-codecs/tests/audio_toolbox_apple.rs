@@ -76,7 +76,10 @@ fn afconvert(dir: &Path, format: &str, channels: u16, frames: usize) -> Option<P
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => panic!("afconvert did not start: {e}"),
         Ok(s) => {
-            assert!(s.success(), "afconvert -d {format} -c {channels} failed: {s}");
+            assert!(
+                s.success(),
+                "afconvert -d {format} -c {channels} failed: {s}"
+            );
             Some(out)
         }
     }
