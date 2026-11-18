@@ -41,8 +41,8 @@ export const RECIPES = {
   amiWords: { keys: ["kind", "asset", "speakers", "fillers"] },
 };
 
-/** Media and corpus files that never sit in a tracked path (TypeScript `.ts` is not media). */
-const MEDIA = /\.(mp4|m4v|mov|mkv|webm|avi|mxf|mts|m2ts|ogv|mpg|mpeg|3gp|y4m|ivf|obu|h264|264|h265|265|hevc|wav|flac|mp3|m4a|aac|ogg|oga|opus|aif|aiff|caf|wma|sph|zip|tar|gz|tgz|xz|bz2|7z|textgrid|stm)$|\.words\.xml$|\.trans\.txt$|(^|\/)(transcripts|segments)\.txt$/i;
+/** Media and corpus files that never sit in a tracked path (TypeScript `.ts` and `.d.mts` are not media). */
+const MEDIA = /(?<!\.d)\.mts$|\.(mp4|m4v|mov|mkv|webm|avi|mxf|m2ts|ogv|mpg|mpeg|3gp|y4m|ivf|obu|h264|264|h265|265|hevc|wav|flac|mp3|m4a|aac|ogg|oga|opus|aif|aiff|caf|wma|sph|zip|tar|gz|tgz|xz|bz2|7z|textgrid|stm)$|\.words\.xml$|\.trans\.txt$|(^|\/)(transcripts|segments)\.txt$/i;
 /** No tracked file outside `archive/` is bigger (no allow-list: the largest tracked file is far below). */
 export const MAX_TRACKED_BYTES = 5 * 1024 * 1024;
 

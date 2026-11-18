@@ -196,3 +196,8 @@ test("gate_refuses_large_file: a tracked file over 5 MB fails outside archive/, 
   assert.equal(errs.length, 1);
   assert.match(errs[0], /^data\/blob\.bin: .*over 5 MB/);
 });
+
+test("gate_allows_declaration_files: .d.mts is TypeScript, an .mts transport stream is still media", () => {
+  const root = fixtureRoot({ "evals/fixtures.json": goodManifest, "scripts/check-eval-fixtures.d.mts": "export {};", "testdata/clip.mts": "x" });
+  assert.deepEqual(checkEvalFixtures(root, { today: "2026-11-18" }).map((e) => e.split(":")[0]), ["testdata/clip.mts"]);
+});
