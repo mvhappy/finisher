@@ -62,17 +62,24 @@ fn source(channels: u16, frames: usize) -> Vec<f32> {
 }
 
 /// `afconvert -f m4af -d aac [-c channels]` of a WAV of [`source`]; `None` without afconvert.
+/// An afconvert that runs and fails is a failure, never a skip.
 fn afconvert(dir: &Path, channels: u16, frames: usize) -> Option<PathBuf> {
     let (src, out) = (dir.join("in.wav"), dir.join("out.m4a"));
     let pcm = source(channels, frames);
     std::fs::write(&src, wav(&pcm, channels, RATE, WavFormat::Pcm16, None)).unwrap();
-    let ok = Command::new("/usr/bin/afconvert")
+    let status = Command::new("/usr/bin/afconvert")
         .args(["-f", "m4af", "-d", "aac", "-c", &channels.to_string()])
         .arg(&src)
         .arg(&out)
-        .status()
-        .is_ok_and(|s| s.success());
-    ok.then_some(out)
+        .status();
+    match status {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => panic!("afconvert did not start: {e}"),
+        Ok(s) => {
+            assert!(s.success(), "afconvert -c {channels} failed: {s}");
+            Some(out)
+        }
+    }
 }
 
 struct Read {
@@ -110,7 +117,7 @@ fn read(path: &Path) -> Read {
 fn check(channels: u16, frames: usize) {
     let dir = Scratch::new(&format!("{channels}ch"));
     let Some(path) = afconvert(&dir.0, channels, frames) else {
-        return skip("afconvert did not run");
+        return skip("afconvert is not installed");
     };
     let got = read(&path);
     eprintln!(

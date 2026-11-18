@@ -487,3 +487,42 @@ fn probe_caf_from_afconvert() {
         assert_eq!((a.sample_rate, a.channels), core, "{format}");
     }
 }
+
+/// The fixture writers are a `fin-codecs`-free copy of `fin-codecs`' `audio::testing` ones
+/// (`fin-probe` must not link `fin-codecs`): the copies stay byte for byte the same.
+#[test]
+fn fixture_writers_match_fin_codecs() {
+    let pairs = [
+        (
+            "aiff",
+            include_str!("../src/fixtures/audio/aiff.rs"),
+            include_str!("../../fin-codecs/src/audio/testing/aiff.rs"),
+        ),
+        (
+            "caf",
+            include_str!("../src/fixtures/audio/caf.rs"),
+            include_str!("../../fin-codecs/src/audio/testing/caf.rs"),
+        ),
+        (
+            "flac",
+            include_str!("../src/fixtures/audio/flac.rs"),
+            include_str!("../../fin-codecs/src/audio/testing/flac.rs"),
+        ),
+        (
+            "mp3",
+            include_str!("../src/fixtures/audio/mp3.rs"),
+            include_str!("../../fin-codecs/src/audio/testing/mp3.rs"),
+        ),
+        (
+            "ogg",
+            include_str!("../src/fixtures/audio/ogg.rs"),
+            include_str!("../../fin-codecs/src/audio/testing/ogg.rs"),
+        ),
+    ];
+    for (name, probe, codecs) in pairs {
+        assert!(
+            probe == codecs,
+            "fixtures/audio/{name}.rs differs from fin-codecs' copy"
+        );
+    }
+}
