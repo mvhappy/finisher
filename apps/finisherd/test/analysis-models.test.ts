@@ -362,7 +362,7 @@ describe("start-up checks", () => {
     expect(hits.get("/vad.onnx")).toBe(before);
   });
 
-  test("a failed event for a removed model does not bring its row back", async () => {
+  test("late events for a removed model do not bring its row back", async () => {
     const vad = model("vad", 8000);
     manager.close();
     let emit: (e: ModelEvent) => void = () => {};
@@ -384,6 +384,10 @@ describe("start-up checks", () => {
     expect(await run(manager.remove(["vad"]))).toEqual({ removed: ["vad"] });
     // A late end of a check or fetch of the model, after the row went.
     emit({ sha256: vad.sha256, id: "vad", bytes: 8000, state: "failed", received: 0, error: { code: "IO_ERROR", message: "late", details: {} } });
+    expect(control.db.prepare("SELECT COUNT(*) AS n FROM models").get()).toEqual({ n: 0 });
+    // A check's events still queued when models.rm ran: its `verifying`, then its `ready`.
+    emit({ sha256: vad.sha256, id: "vad", bytes: 8000, state: "verifying", received: 8000 });
+    emit({ sha256: vad.sha256, id: "vad", bytes: 8000, state: "ready", received: 8000, verified: "[]" });
     expect(control.db.prepare("SELECT COUNT(*) AS n FROM models").get()).toEqual({ n: 0 });
     expect(stateOf("vad")).toBeUndefined();
   });

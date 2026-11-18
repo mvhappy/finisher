@@ -113,9 +113,9 @@ export class ModelManager {
   #onEvent(e: ModelEvent): void {
     if (this.#closed) return;
     const row = this.#row(e.sha256);
-    // A fetch or a check writes its row before it starts: the end of one with no row left is of a
-    // model removed meanwhile, and must not bring its row back.
-    if (row === undefined && (e.state === "ready" || e.state === "failed")) return;
+    // A fetch or a check writes its row before it starts: any event with no row left is of a
+    // model removed meanwhile (a check's queued `verifying` too), and must not bring its row back.
+    if (row === undefined) return;
     const moved = row?.state !== e.state || e.received - row.received >= ROW_EVERY || e.received === e.bytes;
     if (moved) this.#write(e, e.state === "ready" ? (e.verified ?? null) : null);
     const { verified: _verified, ...wire } = e;
