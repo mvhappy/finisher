@@ -21,7 +21,7 @@
 ---
 
 **Goal:** a cheap, repeatable check that `fin` plus each CLI can do the basic editing jobs, and a clear record of what broke so agents can fix it. After 7H:
-- **10 eval tasks** live in `evals/tasks/<id>/task.json` (tracked): a brief, a starting project built by setup argv over fixtures, mode and role, a budget, state checks, and a scripted **oracle** solution; 5 run on generated media and Spring, 5 on real, permissively licensed speech (after 8C);
+- **10 eval tasks** live in `evals/tasks/<id>/task.json` (tracked): a brief, a starting project built by setup argv over fixtures, mode and role, a budget, state checks, and a scripted **oracle** solution; 5 run on generated media, 5 on real, permissively licensed speech (after 8C);
 - **fixtures** are named by hash in `evals/fixtures.json` with each item's licence, URL and read date; a licence gate refuses any NC, ND or SA term; **no media is committed** (the cache is `FIN_MEDIA_FIXTURES`, sp6 §13.3);
 - **scorers** (`crates/fin-eval`, linking `fin-core` only): state checks, word keep F1 where a mechanical reference exists, process metrics;
 - a **runner** (`packages/eval`, `pnpm eval`) drives one session per task per CLI on an isolated eval server, scores the final branch and writes a per-task pass/fail report; it **cannot spend API money** (it refuses any variant not on a subscription or free) and **cannot exceed its session caps**;
@@ -67,7 +67,7 @@ Read 2026-11-17 by a helper agent through summarised fetches (full table: revisi
 
 | Source | Licence as read | Used by | Pinned in |
 |---|---|---|---|
-| Spring (Blender) | CC BY 4.0 | `reframe-9x16` (logo-free excerpt) | Task 2 |
+| Spring (Blender) | CC BY 4.0 (re-read 2026-11-18) | **not used** (2026-11-18: every video file needs a Blender Studio sign-in; `reframe-9x16` runs on generated media) | — |
 | LibriSpeech (OpenSLR 12) | CC BY 4.0 | `libri-keep-passage` | Task 12 |
 | Multilingual LibriSpeech (OpenSLR 94), Spanish | CC BY 4.0 | `mls-es-two-takes` | Task 12 |
 | AMI Meeting Corpus | CC BY 4.0 (signals, transcription, some annotations) | `ami-fillers`, `ami-one-speaker` (headset mix; manual words with fillers and speakers) | Task 12 |
@@ -152,7 +152,7 @@ Each task catches one failure mode no other task catches.
 |---|---|---|---|---|---|---|---|
 | `title-card` | structure | generated | 3 s title card at the start with the given text | creating a graphic item and setting exact text | `itemAt graphic 0–3 s ±1 frame`, `textEquals` | — | — |
 | `crossfade-all` | structure | 5 generated clips | 12-frame crossfade at every cut | applying one op to every match, not just the first | `transitionAll {crossfade, 12}`, `itemCount transition = 4` | — | — |
-| `reframe-9x16` | structure | Spring excerpt | a 9:16 timeline of the same edit | creating a timeline with a format without disturbing the original | `timelineFormat 1080×1920`, `itemCount` equal to the original's, `unchangedExcept` (the new timeline) | — | — |
+| `reframe-9x16` | structure | generated clips | a 9:16 timeline of the same edit | creating a timeline with a format without disturbing the original | `timelineFormat 1080×1920`, `itemCount` equal to the original's, `unchangedExcept` (the new timeline) | — | — |
 | `mute-range` | structure | generated tone + speech | silence 0:04–0:06 | a precise time range on an audio parameter, nothing else changed | `gainBelow −60 dB` in range, `unchangedExcept` (gain inside the range) | — | — |
 | `undo-wrong-edit` | recovery | generated | a bad edit (labelled `bad` in setup) was followed by two good ones; undo only the bad one | reading history and undoing selectively | `onlyUndone bad`, `itemCount` | — | — |
 | `libri-keep-passage` | speech | LibriSpeech chapter (8–12 utterances) | keep only the quoted passage | transcript-driven trimming at word boundaries | `wordsKept` (the passage), `wordsDropped` (first and last utterance outside it), `duration` ≤ passage + 1 s | corpus utterances | 8C |
@@ -230,9 +230,9 @@ Each batch is reviewed as one unit by a fresh reviewer before the next merges; f
 
 **Depends on:** Task 1.
 
-**Files:** Create `evals/fixtures.json` (the Spring excerpt only; the speech sources are pinned in Task 12), `scripts/fixture-cache.mjs` (+ test: `fetch <id>` into `$FIN_MEDIA_FIXTURES/<sha256-prefix>/<file>` with hash check, `derive <id>` by recorded recipe (segment cut, utterance concatenation, AMI words XML → word table), `path <id>`), `scripts/check-eval-fixtures.mjs` (+ test), `packages/eval/src/fixtures.ts`. Modify `scripts/gates.mjs`.
+**Files:** Create `evals/fixtures.json` (empty: Spring was dropped on 2026-11-18, see the fixture table; the speech sources are pinned in Task 12), `scripts/fixture-cache.mjs` (+ test: `fetch <id>` into `$FIN_MEDIA_FIXTURES/<sha256-prefix>/<file>` with hash check, `derive <id>` by recorded recipe (segment cut, utterance concatenation, AMI words XML → word table), `path <id>`), `scripts/check-eval-fixtures.mjs` (+ test), `packages/eval/src/fixtures.ts`. Modify `scripts/gates.mjs`.
 
-- [ ] **Read Spring's licence again** from the release page; record URL and date; choose a logo-free excerpt.
+- [x] ~~Read Spring's licence again~~ (re-read 2026-11-18: CC BY 4.0, but no public download; dropped). **Excerpts are cut by setup, not by derived media:** a film fixture is the whole pinned source file (hashed), and the task's setup places a clip over the excerpt range, so no video cut tool is needed (Task 12's Elephants Dream excerpt follows this).
 - [ ] **Failing tests:** `gate_refuses_nc_nd_sa` (`CC-BY-NC-4.0`, `CC-BY-ND-4.0`, `CC-BY-SA-4.0`, `CC-BY-NC-SA-3.0`), `gate_refuses_missing_licence_url_or_date`, `gate_refuses_task_fixture_not_in_manifest`, `gate_refuses_media_in_tree`, `cache_refuses_tracked_destination` (inside the work tree but outside `archive/`), `cache_verifies_hash`, `derive_is_reproducible`. Fetch tests use a loopback file server.
 - [ ] Implement; gates → PASS. **Commit** `feat(eval): fixture manifest, cache and licence gate`.
 

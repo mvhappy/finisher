@@ -6,7 +6,8 @@ Plan docs/superpowers/plans/2026-11-17-sub-project-7h-eval-harness.md Batch A: t
 ## Status
 - Task 1 merged (2a62b95b)
 - Split change: Task 3 also owns words.rs (word table, 50% coverage, word keep F1); Task 4 owns process.rs + record.ts only
-- Task 3 (+ words half of 4) merged (c863d04d); Tasks 2, 4 running; Task 5 after 4
+- Task 3 (+ words half of 4) merged (c863d04d); Task 2 merged (5be6461c, manifest empty); Task 4 running; Task 5 after 4
+- Spring dropped (sign-in-only download): reframe-9x16 on generated media; film excerpts = whole pinned source + setup clip range (plan edited)
 - Review note: eval-types.ts optional fields are `T | null` (fin-core strips null via omitted_not_null)
 - Task 6 agreed with 7E-2: option (b), branch sp7h-t6-trigger cut from integration only after AM-0 lands (est. 2026-11-20/21 CET); 7E-2 reviews the diff before landing; take the agent store migration number after AM-0; add contract types beside AM-0's, no reordering
 - Shared files: scripts/gates.mjs append-only (7E-2 may add a gate); TASKS.md new 7H section only
@@ -21,6 +22,9 @@ Plan docs/superpowers/plans/2026-11-17-sub-project-7h-eval-harness.md Batch A: t
 - Task 11: crossfade is audio-only in fin-core (dissolve is video); crossfade-all must use dissolve on video or check the audio track
 - Task 7: fin has no tx --label; runner writes setup.json {snapshot, labels: {label: txId}}
 - Task 5: call fin_eval::checks::score_state; export SetupInput/LayoutsInput/HistoryInput/WordTable/Reference schemas if TS needs them
+
+- Task 5/cli: `pnpm eval fixtures` still a stub (cli.ts); wire it to scripts/fixture-cache.mjs
+- Task 12: AMI recipe refuses words without times; may need relaxing
 
 ## Next step
 Merge Tasks 2, 3, 4 as they report; then Task 5.
