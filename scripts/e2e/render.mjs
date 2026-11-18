@@ -395,9 +395,12 @@ async function journal(sd, tmp, project, report, h264) {
   };
   const done = await waitFor("the renders' job.done entries", () => {
     const e = entries();
-    return e.filter((x) => x.payload.outcome === "succeeded").length >= 1 && e.some((x) => x.payload.outcome === "cancelled") ? e : undefined;
+    const want = h264 ? 2 : 1;
+    return e.filter((x) => x.payload.outcome === "succeeded").length >= want && e.some((x) => x.payload.outcome === "cancelled") ? e : undefined;
   }, 60_000, () => `: ${JSON.stringify(entries().map((e) => e.payload.outcome))}`, 100);
-  const succeeded = (codec) => done.find((e) => e.payload.outcome === "succeeded" && e.payload.media?.codec === codec)?.payload.media;
+  // `media.codec` is what the render decoded (the AV1 clips, for both exports); the encoder's
+  // own codec tells the exports apart.
+  const succeeded = (codec) => done.find((e) => e.payload.outcome === "succeeded" && e.payload.media?.encoder?.codec === codec)?.payload.media;
   const ok = succeeded("av1");
   assertEqual(ok?.encoder, { codec: "av1", backend: "svt-av1", hw: false }, "job.done.media.encoder");
   assertEqual([ok.codec, ok.frames, ok.cacheHit], ["av1", FRAMES, false], "job.done.media");
