@@ -149,16 +149,16 @@ fn merge_then_merge(genesis: &Project, u: Op) -> Project {
     log.state("third")
 }
 
-/// `u1` on `main`, `br` and `third` forked after it; `u1`'s undo `z1` on `main` picked into
-/// `br`, then `br` merged into `third`. The merge carries the pick copy of the undo.
+/// `u1` and its undo `z1` on `main`, both picked into `br`, then `br` merged into `third`;
+/// both branches forked before `u1`. The merge carries the pick copy of the undo.
 fn pick_then_merge(genesis: &Project, u: Op) -> Project {
     let mut log = MemLog::new(genesis.clone());
+    log.fork("br", "main", 0);
+    log.fork("third", "main", 0);
     log.commit("main", "u1", "alice", vec![u]);
-    let at = log.head_seq("main");
-    log.fork("br", "main", at);
-    log.fork("third", "main", at);
     log.undo("main", "alice", "z1").unwrap();
-    log.pick("z1", "br", "dave", "k1").unwrap().unwrap();
+    log.pick("u1", "br", "dave", "k1").unwrap().unwrap();
+    log.pick("z1", "br", "dave", "k2").unwrap().unwrap();
     log.merge("br", "third", "carol", "m2", false).unwrap();
     log.state("third")
 }

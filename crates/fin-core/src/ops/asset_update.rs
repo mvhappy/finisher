@@ -526,6 +526,9 @@ pub(crate) fn apply(
 /// moved pins' `font/<key>` `sha256`).
 pub(crate) fn footprint(op: &Op, op_diff: &Diff) -> Footprint {
     let mut f = Footprint::on(None, op_diff);
+    // The pins it moved follow the file: an unpin of one since is no conflict.
+    let moved = op_diff.changes.iter().filter(|c| c.kind == EntityKind::Font);
+    f.follows.extend(moved.map(|c| c.id.clone()));
     if let Op::AssetUpdate(u) = op {
         let probed = present(&as_add(u, u.kind));
         for param in FILE.into_iter().chain(probed) {
