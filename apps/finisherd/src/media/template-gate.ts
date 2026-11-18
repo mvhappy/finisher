@@ -6,7 +6,10 @@
 // 2026-11-17): a kept one answers at once (`asset.probe` checked the file before `fin asset add`
 // commits it), else the check runs and the gate waits. There is no lookup by fingerprint: two
 // files that share one (it samples a file of 192 KiB or more) are each checked. It runs before
-// the commit lock is taken, so a check never holds up other commits.
+// the commit lock is taken, so a check never holds up other commits. Every template a commit
+// adds is checked within one deadline (`TEMPLATE_CHECK_WAIT_MS`, the budget table's
+// `serverWaitMs.svgCheck`), and `fin` reads a `tx.commit` that adds one with that wait plus its
+// slack (`crates/fin/src/budget.rs`, `held`), so a slow check is never a false `SERVER_TIMEOUT`.
 // - The probe is `asset.probe`'s, for the committing principal (`probeFor`): a catalogued library
 //   file through the library opener with its row (5D Decisions 20 and 47), a principal with roots
 //   beneath its root without following any symlink, anything else `PATH_NOT_ALLOWED` before the
@@ -33,7 +36,8 @@ import { Effect } from "effect";
 import type { ChainProjects } from "../chain/resolve.ts";
 import { finError } from "../errors.ts";
 import { probeFor as chainProbe } from "../probe.ts";
-import { type TemplateChecks, templateUnchecked } from "./template-check.ts";
+import { type Deadline, deadlineIn } from "./deadline.ts";
+import { TEMPLATE_CHECK_WAIT_MS, type TemplateChecks, templateUnchecked } from "./template-check.ts";
 
 /** Who commits: the chain's principal and its view of projects (`probeFor`'s). */
 export interface CommitReach {
@@ -67,6 +71,8 @@ export interface TemplateGateDeps {
   readonly checks: Pick<TemplateChecks, "stagePath" | "discard" | "check">;
   /** `probeFor` (tests watch it). */
   readonly probeFor?: typeof chainProbe;
+  /** Tests shorten the commit's one deadline (`TEMPLATE_CHECK_WAIT_MS`). */
+  readonly waitMs?: number;
 }
 
 /** No principal: `probeFor` refuses before it asks anything of these. */
@@ -80,7 +86,7 @@ const NO_PROJECTS: ChainProjects = {
 /** The gate (module docs). */
 export function templateGate(deps: TemplateGateDeps): CommitGate {
   const probeFor = deps.probeFor ?? chainProbe;
-  const one = (projectId: string, dir: string, add: TemplateAdd, reach: CommitReach | undefined): Effect.Effect<void, FinError> =>
+  const one = (projectId: string, dir: string, add: TemplateAdd, reach: CommitReach | undefined, deadline: Deadline): Effect.Effect<void, FinError> =>
     Effect.gen(function* () {
       if (add.path === "" || add.fingerprint === "") {
         const field = add.path === "" ? "path" : "fingerprint";
@@ -101,8 +107,13 @@ export function templateGate(deps: TemplateGateDeps): CommitGate {
             ),
           );
         }
-        yield* deps.checks.check(add.fingerprint, stage, add.id);
+        yield* deps.checks.check(add.fingerprint, stage, add.id, deadline);
       }).pipe(Effect.ensuring(Effect.promise(() => deps.checks.discard(stage))));
     });
-  return (projectId, dir, tx, reach) => Effect.forEach(templateAdds(tx), (add) => one(projectId, dir, add, reach), { discard: true });
+  // One deadline for the commit's checks, the wait `fin` holds such a `tx.commit` for (`held`).
+  return (projectId, dir, tx, reach) =>
+    Effect.suspend(() => {
+      const deadline = deadlineIn(deps.waitMs ?? TEMPLATE_CHECK_WAIT_MS);
+      return Effect.forEach(templateAdds(tx), (add) => one(projectId, dir, add, reach, deadline), { discard: true });
+    });
 }

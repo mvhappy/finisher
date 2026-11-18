@@ -35,15 +35,22 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { FinError, FinErrorData, JobOwner, JobView } from "@finisher/contracts";
 import type { TemplateCheckResult } from "@finisher/core-types";
+import { BUDGETS } from "@finisher/contracts/budgets";
 import { mediaVersions, stagedBlake3 } from "@finisher/fin-node";
 import { Context, Effect } from "effect";
 import { finError, toFinError } from "../errors.ts";
 import { MEDIA_TEMPLATE_CHECK, MEDIA_TEMPLATE_CHECK_VERSION, TEMPLATE_CHECK_MEMORY } from "../jobs/kinds/media.templateCheck.ts";
+import { type Deadline, deadlineIn, waitLeft } from "./deadline.ts";
 import { type CheckEngine, memoryPolicy } from "./svg-check.ts";
 import { crashOf, makeVerdictStore } from "./verdict-store.ts";
 
-/** How long a probe or a commit waits for a check: its queue time and its own second or so. */
-export const TEMPLATE_CHECK_WAIT_MS = 60_000;
+/**
+ * How long a probe or a commit waits for its checks, as one deadline over every run (a second
+ * run after a lost staging, every template a commit adds; `deadline.ts`): the budget table's
+ * `serverWaitMs.svgCheck`, the wait `fin` holds `asset.probe` and a `tx.commit` adding a template
+ * for (`crates/fin/src/budget.rs`, `held`). A probe is of one kind, so never both checks.
+ */
+export const TEMPLATE_CHECK_WAIT_MS = BUDGETS.serverWaitMs.svgCheck;
 /** Verdict files kept on disk (about 300 B each): past it the least recently used go. */
 export const TEMPLATE_VERDICTS_KEPT = 20_000;
 /** Under the `sampled` memory policy, the highest worker peak whose pass is kept: half the sampler's limit. */
@@ -130,6 +137,8 @@ export interface TemplateCheckDeps {
   readonly log?: (message: string) => void;
   /** Tests shorten the store's bound (`TEMPLATE_VERDICTS_KEPT`). */
   readonly keep?: number;
+  /** Tests shorten the wait (`TEMPLATE_CHECK_WAIT_MS`). */
+  readonly waitMs?: number;
 }
 
 export interface TemplateChecks {
@@ -143,9 +152,10 @@ export interface TemplateChecks {
   /**
    * The verdict for the bytes staged at `stage` (the probe of a file whose fingerprint is
    * `fingerprint`), by their BLAKE3: kept, else checked now. Fails with a failed verdict's error
-   * or `TEMPLATE_UNCHECKED`, naming `asset` and `fingerprint`.
+   * or `TEMPLATE_UNCHECKED`, naming `asset` and `fingerprint`. Every run waits within `deadline`
+   * (the commit gate's, shared by a commit's templates; else one of `TEMPLATE_CHECK_WAIT_MS`).
    */
-  check(fingerprint: string, stage: string, asset?: string): Effect.Effect<TemplateCheckResult, FinError>;
+  check(fingerprint: string, stage: string, asset?: string, deadline?: Deadline): Effect.Effect<TemplateCheckResult, FinError>;
   /** Resolves when the store's prunes so far are done (tests). */
   settled(): Promise<void>;
 }
@@ -194,12 +204,12 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
   };
 
   /** One job's end, waited for while `stage` is held for it. */
-  const run = (engine: CheckEngine, fingerprint: string, blake3: string, stage: string, asset?: string): Effect.Effect<JobView, FinError> =>
+  const run = (engine: CheckEngine, fingerprint: string, blake3: string, stage: string, deadline: Deadline, asset?: string): Effect.Effect<JobView, FinError> =>
     Effect.gen(function* () {
       hold(blake3, stage);
       const params = { ...(asset === undefined ? {} : { asset }), fingerprint, blake3 };
       const job = yield* engine.submit(owner, { kind: MEDIA_TEMPLATE_CHECK, params, maxAttempts: 1 });
-      const [done] = yield* engine.wait([job.id], { timeoutMs: TEMPLATE_CHECK_WAIT_MS });
+      const [done] = yield* engine.wait([job.id], { timeoutMs: waitLeft(deadline) });
       return done as JobView;
     }).pipe(
       Effect.catch((e: FinError) =>
@@ -208,8 +218,9 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
       Effect.ensuring(Effect.sync(() => letGo(blake3, stage))),
     );
 
-  const check = (fingerprint: string, stage: string, asset?: string): Effect.Effect<TemplateCheckResult, FinError> =>
+  const check = (fingerprint: string, stage: string, asset?: string, deadline?: Deadline): Effect.Effect<TemplateCheckResult, FinError> =>
     Effect.gen(function* () {
+      const d = deadline ?? deadlineIn(deps.waitMs ?? TEMPLATE_CHECK_WAIT_MS);
       // The key: the whole staged file's BLAKE3 (module docs). A stage that cannot be read is no verdict.
       const blake3 = yield* Effect.tryPromise({ try: () => stagedBlake3(stage), catch: toFinError }).pipe(
         Effect.mapError((e) => templateUnchecked(fingerprint, "failed", { code: e.code, message: e.message, details: e.details }, asset)),
@@ -218,13 +229,13 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
       if (kept !== undefined) return yield* settle(kept, fingerprint, asset);
       const engine = engineNow();
       if (engine === undefined) return yield* Effect.fail(templateUnchecked(fingerprint, "workerUnavailable", undefined, asset));
-      let done = yield* run(engine, fingerprint, blake3, stage, asset);
+      let done = yield* run(engine, fingerprint, blake3, stage, d, asset);
       // A deduped job that started after every owner's staging was gone: the joined result, when
       // another owner's job kept one, else once more with these bytes.
       if (done.state === "failed" && done.error?.code === "JOB_INPUT_INVALID") {
         const joined = yield* Effect.promise(() => known(blake3));
         if (joined !== undefined) return yield* settle(joined, fingerprint, asset);
-        done = yield* run(engine, fingerprint, blake3, stage, asset);
+        done = yield* run(engine, fingerprint, blake3, stage, d, asset);
       }
       const v = templateVerdictOf(done, fingerprint, policyNow());
       if ("unchecked" in v) return yield* Effect.fail(asset === undefined ? v.unchecked : naming(v.unchecked, fingerprint, asset));
