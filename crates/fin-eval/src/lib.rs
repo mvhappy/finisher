@@ -7,6 +7,7 @@
 
 pub mod checks;
 pub mod checks_inputs;
+pub mod process;
 pub mod task;
 pub mod words;
 
