@@ -121,7 +121,7 @@ async function rig(options: RigOptions = {}): Promise<Rig> {
     snapshot: (_: string, b: string) =>
       Effect.tryPromise({
         try: async () => {
-          const main = JSON.parse(await engine.snapshot("main")) as { rev: number; project: { fonts: { pins: Record<string, unknown> } } };
+          const main = JSON.parse(await engine.snapshot("main")) as { rev: number; project: { fonts: { pins: Record<string, unknown> } }; generation: { incarnation: string; n: number } };
           if (b !== "alt") return main;
           // `alt`: main's pins and one more (no branch API needed by the service).
           const p = pin("Alt", ON_ALT);
@@ -441,10 +441,13 @@ describe("faces pinned from a font asset", () => {
     expect((await neverStats.fail(LOCAL, sha(FROM_ASSET))).details).toEqual({ key: ASSET_KEY, waitedMs: 50 });
     let closed = 0;
     let opened = false;
+    // The open answers only once the call has been answered (never on the clock: no race on a busy host).
+    let openLate = () => undefined as void;
+    const late = new Promise<void>((resolve) => (openLate = resolve));
     const lateOpen = await rig({
       copyDeadlineMs: 50,
       openOriginal: async (path, flags) => {
-        await new Promise((resolve) => setTimeout(resolve, 150));
+        await late;
         const fh = await open(path, flags);
         opened = true;
         return wrap(fh, { close: async () => (closed++, fh.close()) });
@@ -452,6 +455,7 @@ describe("faces pinned from a font asset", () => {
     });
     expect((await lateOpen.fail(LOCAL, sha(FROM_ASSET))).code).toBe("SERVER_TIMEOUT");
     expect(opened).toBe(false);
+    openLate();
     await until(() => opened && closed === 1);
   });
 
