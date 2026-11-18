@@ -1234,7 +1234,7 @@ Plan `docs/superpowers/plans/2026-11-17-sub-project-7h-eval-harness.md` (from th
 - [ ] Task 2: fixture manifest, cache and the licence gate (branch `sp7h-t2-fixtures`)
 - [x] Task 3: state predicates and the word keep coverage and F1 (branch `sp7h-t3-checks`)
 - [x] Task 4: word keep F1, the run record and process metrics (words half in Task 3; process half, `process.rs` and `packages/eval/src/record.ts`, branch `sp7h-t4-process`)
-- [ ] Task 5: results and the report (branch `sp7h-t5-report`)
+- [x] Task 5: results and the report (branch `sp7h-t5-report`)
 - [ ] Task 6: `trigger: eval` on sessions (branch `sp7h-t6-trigger`)
 - [ ] Task 7: the eval server and the run driver, on the fake harness (branch `sp7h-t7-runner`)
 - [ ] Task 8: the subscription guard and ledger (branch `sp7h-t8-guard`)
