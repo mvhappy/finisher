@@ -17,15 +17,16 @@ data-rate limit in the VideoToolbox session, e2e `render` H.264 rows on macOS.
   `h264_peak`; the e2e oracle decodes H.264 with platform decoders). Red run: check out the
   test commit (`test(media): macOS H.264 export rows`), run, then back to the head.
 
+- Preflight refuses an H.264 level past VideoToolbox's 5.2 (`fit::h264_level_within`),
+  committed test-first, unbuilt.
+
 ## Next step
 - Under the lock: red run at the test commit, green run at the head; fix what fails; then
   fmt, clippy, `cargo test -p fin-workers -p fin-media -p fin-codecs`, `pnpm e2e render`.
 
 ## Blockers/questions
-- Full-set lock owned by `sp7g-c6-context` since 09:36 CET; no cargo/pnpm running at 12:20
-  (stale?); not removed. Nothing built or run yet.
-- Open: VideoToolbox names H.264 High 3.0–5.2 only; a level past 5.2 fails at open
-  (`ENCODE_FAILED {reason: level}`), preflight does not refuse it.
+- Full-set lock: queued 17:03 CET behind `sp7e2-am0` (since 16:04). Nothing built or run yet.
+- No `FIN_MEDIA_FIXTURES` cache on the Mac: the iPhone portrait row skips.
 
 ## Last verification
 - None yet.
