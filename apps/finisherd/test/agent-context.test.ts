@@ -144,6 +144,15 @@ describe("agent.context", () => {
     expect(got.approvals).toEqual({ open: 1, newest: [{ id: live.id, kind: "rule", command: "checkpoint" }] });
   });
 
+  test("context_held_budget_card: an interrupted session's budget card past its expiresAt still counts, as the approvals' own rule", async () => {
+    const { session } = await open(server.core, local, projectId, { mode: "draft" });
+    store().apply(session.id, { kind: "interrupted", reason: "BUDGET_EXCEEDED" });
+    const held = store().openApproval({ sessionId: session.id, kind: "budget", subject: { kind: "tokens", used: 10, limit: 10 }, argsHash: "budget:tokens", expiresAt: Date.now() - 1_000 }).approval;
+    expect(store().get(session.id)!.status).toBe("interrupted");
+    const got = await context(await clientOf(session));
+    expect(got.approvals).toEqual({ open: 1, newest: [{ id: held.id, kind: "budget" }] });
+  });
+
   test("context_budget_left: left is limit − used − reserved, never below 0", async () => {
     const { session } = await open(server.core, local, projectId, { mode: "draft" });
     const ledger = store().ledger();

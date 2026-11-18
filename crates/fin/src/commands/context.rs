@@ -6,9 +6,10 @@
 //!   the newest five of each), and its tries (the branch is the server's: a session's
 //!   `--branch` is `USAGE`); for a person, the project, the default branch
 //!   (`--branch`, else `fin-config.json`'s, else `main`) and the tries `fin try` recorded. The
-//!   answer is printed in at most [`MAX_TOKENS`] tokens (its bytes and newline ÷ 4, rounded up): when it
-//!   is longer, whole entries are left out of the lists, the longest list first, never a cut
-//!   inside a field, and `truncated` says how many each list lost (`open`/`count` stay totals).
+//!   answer is printed in at most [`MAX_TOKENS`] tokens (its bytes and newline ÷ 4, rounded up):
+//!   when it is longer, whole entries are left out of the lists, the longest list first, never a
+//!   cut inside a field, and `truncated` says how many each list lost (`open`/`count` stay
+//!   totals).
 //! - `fin budget`: the budget part in full (`agent.context {only: "budget"}`): `limit`, `used`,
 //!   `reserved` and `left` of tokens, money (micros), wall clock (ms) and the run's model and
 //!   tool calls. There is no render-minute budget (OD10): renders are bounded by the
@@ -109,7 +110,7 @@ fn person(backend: &dyn Backend, g: &Globals, v: &mut Value) -> Result<(), CoreE
     Ok(())
 }
 
-/// Tokens as printed: compact JSON and its newline, bytes ÷ 4 rounded up (as `fin view`).
+/// Tokens as printed: compact JSON and its newline, bytes ÷ 4 rounded up (bytes, newline included).
 fn size(v: &Value) -> usize {
     (v.to_string().len() + 1).div_ceil(4)
 }

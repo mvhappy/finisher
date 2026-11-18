@@ -3,9 +3,10 @@
 // of. `project.read`, any principal.
 //
 // - **A session sees its own:** its default branch and tries (`session_state`), its own open
-//   cards (open and not past `expiresAt`, as the approvals' own rule, `approvals.ts`), its own children and its own notes, never its parent's or a sibling's (each read is
-//   by the caller's session id). Its project only: another one is `PROJECT_NOT_FOUND`, as reach
-//   answers for a project it cannot see.
+//   cards (open and not past `expiresAt`, as the approvals' own rule, `approvals.ts`), its own
+//   children and its own notes, never its parent's or a sibling's (each read is by the caller's
+//   session id). Its project only: another one is `PROJECT_NOT_FOUND`, as reach answers for a
+//   project it cannot see.
 // - **A person** (or an agent credential that is no session's) gets the project and `main`:
 //   a person's default branch and tries are `fin`'s own `fin-config.json`, so `fin` puts them in.
 // - **Budget:** the ledger's tokens, money and wall clock (`limit`, `used`, `reserved`, `left`)
