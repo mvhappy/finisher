@@ -10355,6 +10355,10 @@ export interface PreflightReport {
 export interface PreviewFrame {
   at: Rational;
   /**
+   * The WebP's size in bytes (6F Owner question 6 (a): bytes and time per frame).
+   */
+  bytes: number;
+  /**
    * The entry's file (lossless WebP).
    */
   file: string;
@@ -10369,6 +10373,10 @@ export interface PreviewFrame {
    */
   plan: string;
   proxyFallbacks?: LookProxyFallback[];
+  /**
+   * Decode, composite and readback of this frame, in microseconds (the WebP encode excluded).
+   */
+  renderMicros: number;
   source: LookSource;
   width: number;
 }
@@ -10439,7 +10447,8 @@ export interface PreviewFramesParams {
   keys: string[];
   /**
    * Draw these items alone on transparent black (sorted, distinct, 1 to
-   * [`PREVIEW_MAX_LAYERS`]); every layer when absent.
+   * [`PREVIEW_MAX_LAYERS`]); every layer when absent. Top-level layers only: an item inside a
+   * nested timeline is not selectable (select its group item instead).
    */
   layers?: string[];
   /**

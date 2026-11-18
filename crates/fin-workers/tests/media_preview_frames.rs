@@ -244,6 +244,54 @@ fn layers_only_on_transparent() {
     );
 }
 
+/// A layer at half opacity is drawn on transparent black with partial alpha, written straight:
+/// its colour times its alpha is the full frame's premultiplied colour over black (one step of
+/// rounding each way, a colour above the alpha clipped to it), through the GPU readback and the
+/// WebP.
+#[test]
+fn layers_only_partial_alpha_is_straight() {
+    if !gpu_or_skip("layers_only_partial_alpha_is_straight") {
+        return;
+    }
+    let mut fx = Fixture::new();
+    for track in &mut fx.project.timelines[0].tracks {
+        for item in &mut track.items {
+            item.common.opacity = 0.5;
+        }
+    }
+    let t = r("1");
+    let clip = fx.plan(t).layers[0].item.clone();
+    let mut p = warm_worker();
+    let job = fx.job(None);
+    let full = result(&preview(&mut p, &job, &params(&fx, &[t], 640, None)));
+    let only = result(&preview(
+        &mut p,
+        &job,
+        &params(&fx, &[t], 640, Some(vec![clip])),
+    ));
+    let (_, _, full_rgba) = entry(&job, &full.frames[0].key, &full.frames[0].file);
+    let (_, _, only_rgba) = entry(&job, &only.frames[0].key, &only.frames[0].file);
+    let mut partial = 0;
+    for (o, f) in only_rgba.chunks(4).zip(full_rgba.chunks(4)) {
+        let a = u32::from(o[3]);
+        assert!((120..=135).contains(&a), "alpha {a} at half opacity");
+        partial += 1;
+        for c in 0..3 {
+            let premultiplied = (u32::from(o[c]) * a + 127) / 255;
+            // The accumulation may hold a colour above its alpha (a video's super-white, out of
+            // YUV→RGB at more than 1.0): straight 8-bit alpha cannot carry it, so it clips at
+            // the alpha, as the full frame's own clamp at 1.0 does over black for an opaque one.
+            let want = u32::from(f[c]).min(a);
+            assert!(
+                premultiplied.abs_diff(want) <= 1,
+                "straight {} × {a} vs {want}",
+                o[c]
+            );
+        }
+    }
+    assert_eq!(partial, OUT.width * OUT.height);
+}
+
 #[test]
 fn plan_mismatch_refused() {
     if !gpu_or_skip("plan_mismatch_refused") {

@@ -13,9 +13,9 @@ import type { PreviewFramesParams } from "@finisher/core-types";
 import { Engine, type MediaCache, mediaPreviewFramesPlan } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
-import { toFinError } from "../src/errors.ts";
+import { finError, toFinError } from "../src/errors.ts";
 import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
-import { MEDIA_PREVIEW_FRAMES, previewFramesDedupe } from "../src/jobs/kinds/media.previewFrames.ts";
+import { MEDIA_PREVIEW_FRAMES, mediaPreviewFramesKind, previewFramesDedupe } from "../src/jobs/kinds/media.previewFrames.ts";
 import type { MediaCacheService } from "../src/media/cache.ts";
 import { CapTokens, mediaUrl } from "../src/media/cap-tokens.ts";
 import { mediaCapabilities, pinFirst } from "../src/media/caps.ts";
@@ -42,18 +42,30 @@ const SNAPSHOT = {
   },
 };
 
+/** How a fake job ends: its view after `wait`, the `wait`'s own failure, or a job that leaves no entry. */
+interface FakeJob {
+  readonly ends?: (n: number) => Partial<JobView> | undefined;
+  readonly waitFails?: FinError;
+  readonly makesNothing?: boolean;
+  readonly noCache?: boolean;
+}
+
 /** The RPC over fakes: what it submits, in what order it asked, and an in-memory cache the fake job fills. */
-function fakes() {
+function fakes(fake: FakeJob = {}) {
   const order: string[] = [];
   const submitted: PreviewFramesParams[] = [];
   const made = new Map<string, string>();
-  const job = { id: "j1", state: "succeeded", result: { frames: [] } } as unknown as JobView;
+  let jobs = 0;
+  let job = { id: "j1", state: "succeeded", result: { frames: [] } } as unknown as JobView;
   const engine = {
     submit: (_o: unknown, spec: { kind: string; params: unknown }) =>
       Effect.sync(() => {
         order.push(spec.kind);
         const p = spec.params as PreviewFramesParams;
         submitted.push(p);
+        jobs += 1;
+        job = { id: `j${jobs}`, state: "succeeded", result: { frames: [] }, ...fake.ends?.(jobs) } as unknown as JobView;
+        if (fake.makesNothing === true || job.state !== "succeeded") return { ...job, state: "queued" } as JobView;
         // The job makes each planned entry (the plan is a pure function of these inputs).
         for (const at of p.at) {
           const planned = mediaPreviewFramesPlan({ at, planJson: planJson(String(at)), assets: { a1: "fp-a1" }, maxSide: p.maxSide, ...(p.layers == null ? {} : { layers: [...p.layers] }) });
@@ -61,7 +73,7 @@ function fakes() {
         }
         return job;
       }),
-    wait: () => Effect.succeed([job]),
+    wait: () => (fake.waitFails === undefined ? Effect.succeed([job]) : Effect.fail(fake.waitFails)),
     get: () => Effect.succeed(job),
   };
   const cache = {
@@ -75,9 +87,9 @@ function fakes() {
   };
   const evalFrame = (_p: string, _b: string, _tl: string, at: string) => Effect.succeed(planJson(at));
   const capabilities = () => Effect.sync(() => (order.push("caps"), {}));
-  const service = makePreviewFramesService({ registry, evalFrame, engine, capabilities, cache: () => cache });
+  const service = makePreviewFramesService({ registry, evalFrame, engine, capabilities, cache: () => (fake.noCache === true ? undefined : cache) });
   const ask = (over: Record<string, unknown> = {}) => service.request(OWNER, { projectId: "p1", timeline: "tl1", at: ["0", "1/2"], ...over });
-  return { order, submitted, ask, made };
+  return { order, submitted, ask, made, jobs: () => jobs };
 }
 
 describe("the RPC on fakes", () => {
@@ -124,6 +136,62 @@ describe("the RPC on fakes", () => {
     expect(b.frames[0]).toMatchObject({ key: a.frames[0]!.key, file: a.frames[0]!.file, cached: true });
     expect(f.submitted).toHaveLength(1);
     expect(await fail(f.ask({ layers: [] }))).toMatchObject({ code: "INVALID_RANGE", details: { field: "layers" } });
+  });
+
+  test("a branch that moved before the job's prepare is planned again once, then retryable", async () => {
+    // `prepare` snapshots the head it finds: a commit between the RPC's snapshot and it makes the
+    // worker's plan or key another than the RPC's (`PLAN_MISMATCH`), as an edit during a scrub does.
+    const movedOnce = fakes({ ends: (n) => (n === 1 ? { state: "failed", error: { code: "PLAN_MISMATCH", message: "moved", details: { reason: "cacheKey" } } } : undefined) } as FakeJob);
+    const done = await run(movedOnce.ask({ at: ["1"] }));
+    expect(movedOnce.jobs()).toBe(2);
+    expect(done.frames[0]).toMatchObject({ cached: false });
+    const movedTwice = fakes({ ends: () => ({ state: "failed", error: { code: "PLAN_MISMATCH", message: "moved", details: { reason: "hash" } } }) } as FakeJob);
+    expect(await fail(movedTwice.ask({ at: ["1"] }))).toMatchObject({ code: "PLAN_MISMATCH", details: { reason: "hash", retryable: true } });
+    expect(movedTwice.jobs()).toBe(2);
+    // Any other failure is the job's, answered as it came, never retried.
+    const gpu = fakes({ ends: () => ({ state: "failed", error: { code: "GPU_UNAVAILABLE", message: "no adapter", details: { reason: "noAdapter" } } }) } as FakeJob);
+    expect(await fail(gpu.ask({ at: ["1"] }))).toMatchObject({ code: "GPU_UNAVAILABLE" });
+    expect(gpu.jobs()).toBe(1);
+    // A job that ended without an error of its own is `JOB_FAILED` with its state.
+    const cancelled = fakes({ ends: () => ({ state: "cancelled" }) } as FakeJob);
+    expect(await fail(cancelled.ask({ at: ["1"] }))).toMatchObject({ code: "JOB_FAILED", details: { state: "cancelled" } });
+  });
+
+  test("the failure paths: a wait that times out, no cache, a job that left no entry", async () => {
+    const slow = fakes({ waitFails: finError("WAIT_TIMEOUT", "not yet", { timeoutMs: 1 }) });
+    const e = await fail(slow.ask({ at: ["1"] }));
+    expect(e).toMatchObject({ code: "WAIT_TIMEOUT", details: { job: "j1" } });
+    expect(e.fix).toMatch(/ask again/);
+    expect(await fail(fakes({ noCache: true }).ask({ at: ["1"] }))).toMatchObject({ code: "CACHE_IO", details: { reason: "io" } });
+    expect(await fail(fakes({ makesNothing: true }).ask({ at: ["1"] }))).toMatchObject({ code: "JOB_FAILED", details: { job: "j1" } });
+  });
+
+  test("times, timelines and ids are checked before anything is drawn", async () => {
+    const f = fakes();
+    expect(await fail(f.ask({ at: ["half"] }))).toMatchObject({ code: "INVALID_TIME", details: { field: "at", value: "half" } });
+    expect(await fail(f.ask({ timeline: "tl9" }))).toMatchObject({ code: "NOT_FOUND", details: { kind: "timeline", id: "tl9", known: ["tl1"] } });
+    expect(await fail(f.ask({ at: ["5/2"] }))).toMatchObject({ code: "INVALID_RANGE", details: { field: "at", at: "5/2", duration: "2" } });
+    expect(await fail(f.ask({ at: ["-1"] }))).toMatchObject({ code: "INVALID_RANGE", details: { field: "at" } });
+    expect(await fail(f.ask({ layers: ["x".repeat(129)] }))).toMatchObject({ code: "INVALID_RANGE", details: { field: "layers", bytes: 129, max: 128 } });
+    expect(await fail(f.ask({ layers: ["é".repeat(65)] }))).toMatchObject({ code: "INVALID_RANGE", details: { field: "layers", bytes: 130 } });
+    expect((await run(f.ask({ at: ["1"], layers: ["x".repeat(128)] }))).frames).toHaveLength(1);
+    expect(f.submitted).toHaveLength(1);
+  });
+
+  test("the kind commits only the entries it asked for", async () => {
+    const committed: string[] = [];
+    const cache = { commit: async (_out: string, key: string) => (committed.push(key), {}) } as unknown as MediaCache;
+    const kind = mediaPreviewFramesKind({ serverData: "/sd", projects: { prepareMediaJob: () => Effect.die(0) }, cache: () => cache });
+    const keys = ["a".repeat(64), "b".repeat(64)];
+    const params = { timeline: "tl1", at: ["0", "1"], maxSide: 640, keys, planSamples: [], projectId: "p1" } as unknown as PreviewFramesParams;
+    const ctx = (frames: Array<{ key: string }>) => ({ job: { id: "j1", params }, result: { frames }, extra: undefined, rerun: false, items: new Map() }) as never;
+    const other = await Effect.runPromise(Effect.flip(kind.onSucceeded!(ctx([{ key: keys[0]! }, { key: "c".repeat(64) }]))));
+    expect(other).toMatchObject({ code: "JOB_FAILED" });
+    const fewer = await Effect.runPromise(Effect.flip(kind.onSucceeded!(ctx([{ key: keys[0]! }]))));
+    expect(fewer).toMatchObject({ code: "JOB_FAILED" });
+    expect(committed).toEqual([]);
+    await Effect.runPromise(kind.onSucceeded!(ctx(keys.map((key) => ({ key })))) as Effect.Effect<unknown, FinError>);
+    expect(committed).toEqual(keys);
   });
 
   test("waits_for_the_adapter_pin", async () => {

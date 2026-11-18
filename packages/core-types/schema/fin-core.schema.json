@@ -16694,6 +16694,12 @@
         "at": {
           "$ref": "#/$defs/Rational"
         },
+        "bytes": {
+          "description": "The WebP's size in bytes (6F Owner question 6 (a): bytes and time per frame).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "file": {
           "description": "The entry's file (lossless WebP).",
           "type": "string"
@@ -16723,6 +16729,12 @@
           },
           "type": "array"
         },
+        "renderMicros": {
+          "description": "Decode, composite and readback of this frame, in microseconds (the WebP encode excluded).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "source": {
           "$ref": "#/$defs/LookSource"
         },
@@ -16739,7 +16751,9 @@
         "width",
         "height",
         "plan",
-        "source"
+        "source",
+        "bytes",
+        "renderMicros"
       ],
       "type": "object"
     },
@@ -16849,7 +16863,7 @@
           "type": "array"
         },
         "layers": {
-          "description": "Draw these items alone on transparent black (sorted, distinct, 1 to\n[`PREVIEW_MAX_LAYERS`]); every layer when absent.",
+          "description": "Draw these items alone on transparent black (sorted, distinct, 1 to\n[`PREVIEW_MAX_LAYERS`]); every layer when absent. Top-level layers only: an item inside a\nnested timeline is not selectable (select its group item instead).",
           "items": {
             "type": "string"
           },

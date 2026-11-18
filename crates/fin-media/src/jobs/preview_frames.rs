@@ -69,7 +69,8 @@ pub struct PreviewFramesParams {
     /// inside, never enlarged ([`preview_size`]).
     pub max_side: u32,
     /// Draw these items alone on transparent black (sorted, distinct, 1 to
-    /// [`PREVIEW_MAX_LAYERS`]); every layer when absent.
+    /// [`PREVIEW_MAX_LAYERS`]); every layer when absent. Top-level layers only: an item inside a
+    /// nested timeline is not selectable (select its group item instead).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layers: Option<Vec<String>>,
     /// The cache key of each frame, in `at` order, as the host planned it.
@@ -331,6 +332,10 @@ pub struct PreviewFrame {
     /// The plan's BLAKE3 (lowercase hex).
     pub plan: String,
     pub source: LookSource,
+    /// The WebP's size in bytes (6F Owner question 6 (a): bytes and time per frame).
+    pub bytes: u64,
+    /// Decode, composite and readback of this frame, in microseconds (the WebP encode excluded).
+    pub render_micros: u64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub proxy_fallbacks: Vec<LookProxyFallback>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

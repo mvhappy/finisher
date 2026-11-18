@@ -223,7 +223,8 @@ export const MediaUrlSuccess = Schema.Struct({ url: Schema.String, expiresAt: Sc
  * the timeline) drawn by the server through the look pipeline (proxies first), each a lossless WebP
  * whose longest side is `maxSide` (1 to 960, 640 by default; never enlarged) in its own media cache
  * entry. `layers`: draw only these items, on transparent black with straight alpha (the Lottie
- * rasters of the preview); every layer when absent. `branch` defaults to `main`. Cached frames
+ * rasters of the preview); every layer when absent. Only top-level items (an item inside a nested
+ * timeline is drawn by selecting its group item); each id is 1 to 128 bytes. `branch` defaults to `main`. Cached frames
  * answer at once; the others are drawn by a `media.previewFrames` job (after the capability answer
  * that pins the GPU adapter) and waited for. Needs `project.read`.
  */
@@ -235,5 +236,10 @@ export const MediaPreviewFramesPayload = Schema.Struct({
   maxSide: Schema.optional(Schema.Number),
   layers: Schema.optional(Schema.Array(Schema.String)),
 });
-/** `{timeline, rev, frames: [{at, key, file, width, height, plan, cached}], job?, skipped?}`: `media.url {key, file}` fetches a frame. */
+/**
+ * `{timeline, rev, frames: [{at, key, file, width, height, plan, cached, bytes?, renderMicros?}], job?, skipped?}`:
+ * `media.url {key, file}` fetches a frame; a frame the job drew carries its WebP `bytes` and its
+ * `renderMicros`. A branch that moves twice while frames are drawn is `PLAN_MISMATCH {retryable:
+ * true}`: ask again.
+ */
 export const MediaPreviewFramesSuccess = Schema.Unknown;

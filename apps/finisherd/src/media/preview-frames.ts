@@ -32,6 +32,8 @@ export const PREVIEW_MAX_SIDE = 960;
 export const PREVIEW_DEFAULT_SIDE = 640;
 /** The most items one layer-only render selects (`PREVIEW_MAX_LAYERS`). */
 export const PREVIEW_MAX_LAYERS = 64;
+/** The longest item id a selection may name, in UTF-8 bytes (`ITEM_ID_MAX`). */
+export const PREVIEW_ITEM_ID_MAX = 128;
 
 export interface PreviewFramesRequest {
   readonly projectId: string;
@@ -56,6 +58,9 @@ export interface PreviewFrameAnswer {
   readonly plan: string;
   /** In the cache before this call. */
   readonly cached: boolean;
+  /** A frame this call's job drew: its WebP's size and its render time (Owner question 6 (a)). */
+  readonly bytes?: number;
+  readonly renderMicros?: number;
 }
 
 export interface PreviewFramesAnswer {
@@ -108,8 +113,12 @@ function checkRequest(r: PreviewFramesRequest): FinError | undefined {
   if (!Number.isInteger(side) || side < 1 || side > PREVIEW_MAX_SIDE) {
     return range("maxSide", `maxSide ${side} is outside 1 to ${PREVIEW_MAX_SIDE}`, { maxSide: side, min: 1, max: PREVIEW_MAX_SIDE }, `a preview frame's longest side is 1 to ${PREVIEW_MAX_SIDE} pixels`);
   }
-  if (r.layers !== undefined && (r.layers.length < 1 || r.layers.length > PREVIEW_MAX_LAYERS || r.layers.some((l) => l.length === 0))) {
+  if (r.layers !== undefined && (r.layers.length < 1 || r.layers.length > PREVIEW_MAX_LAYERS)) {
     return range("layers", `layers names 1 to ${PREVIEW_MAX_LAYERS} item ids`, { count: r.layers.length, min: 1, max: PREVIEW_MAX_LAYERS }, "leave layers out for the whole frame");
+  }
+  const long = r.layers?.find((l) => l.length === 0 || Buffer.byteLength(l, "utf8") > PREVIEW_ITEM_ID_MAX);
+  if (long !== undefined) {
+    return range("layers", `an item id in layers is 1 to ${PREVIEW_ITEM_ID_MAX} bytes`, { bytes: Buffer.byteLength(long, "utf8"), min: 1, max: PREVIEW_ITEM_ID_MAX }, "name the items by their ids");
   }
   return undefined;
 }
@@ -127,11 +136,27 @@ async function held(cache: MediaCache, key: string, file: string, projects: Read
   return true;
 }
 
+/**
+ * A job's `PLAN_MISMATCH` because the branch moved between the RPC's snapshot and the job's
+ * `prepare` (which snapshots the head it finds): the plan or a key the RPC planned is not the
+ * worker's. The RPC plans again from the new head, once.
+ */
+const moved = (e: FinError): boolean => e.code === "PLAN_MISMATCH" && ["hash", "cacheKey", "noSample"].includes(String((e.details as { reason?: unknown } | undefined)?.reason));
+
 export function makePreviewFramesService(deps: PreviewFramesDeps): PreviewFramesService {
   const request = (owner: JobOwner, req: PreviewFramesRequest): Effect.Effect<PreviewFramesAnswer, FinError> =>
     Effect.gen(function* () {
       const bad = checkRequest(req);
       if (bad !== undefined) return yield* Effect.fail(bad);
+      // The branch may move while a job is prepared (an edit during a scrub): planned again from
+      // the new head once; a second move is the caller's to retry (`retryable`).
+      return yield* once(owner, req).pipe(
+        Effect.catchIf(moved, () => once(owner, req)),
+        Effect.mapError((e) => (moved(e) ? finError(e.code, "the branch moved while the preview frames were drawn", { ...(e.details as object), retryable: true }, "ask for the frames again") : e)),
+      );
+    });
+  const once = (owner: JobOwner, req: PreviewFramesRequest): Effect.Effect<PreviewFramesAnswer, FinError> =>
+    Effect.gen(function* () {
       const maxSide = req.maxSide ?? PREVIEW_DEFAULT_SIDE;
       yield* deps.registry.ensure(req.projectId);
       const branch = yield* deps.registry.resolveBranch(req.projectId, req.branch ?? "main");
@@ -165,10 +190,14 @@ export function makePreviewFramesService(deps: PreviewFramesDeps): PreviewFrames
       const projects = [req.projectId];
       const cached: boolean[] = [];
       for (const p of planned) cached.push(yield* attempt(() => held(cache, p.key, p.file, projects)));
-      const answer = (made: { job?: string; skipped?: ReadonlyArray<unknown> } = {}): PreviewFramesAnswer => ({
+      const answer = (made: { job?: string; skipped?: ReadonlyArray<unknown> } = {}, drawn: ReadonlyArray<{ key?: unknown; bytes?: unknown; renderMicros?: unknown }> = []): PreviewFramesAnswer => ({
         timeline: tl.id,
         rev: snap.rev,
-        frames: planned.map((p, i) => ({ at: String(p.at), key: p.key, file: p.file, width: p.width, height: p.height, plan: p.plan, cached: cached[i] === true })),
+        frames: planned.map((p, i) => {
+          const d = drawn.find((f) => f.key === p.key);
+          const cost = typeof d?.bytes === "number" && typeof d.renderMicros === "number" ? { bytes: d.bytes, renderMicros: d.renderMicros } : {};
+          return { at: String(p.at), key: p.key, file: p.file, width: p.width, height: p.height, plan: p.plan, cached: cached[i] === true, ...cost };
+        }),
         ...made,
       });
       const todo = planned.filter((_, i) => cached[i] !== true);
@@ -199,8 +228,8 @@ export function makePreviewFramesService(deps: PreviewFramesDeps): PreviewFrames
           return yield* Effect.fail(finError("JOB_FAILED", "the preview frames job did not leave the entry it was asked for", { job: job.id, key: p.key }));
         }
       }
-      const skipped = (view.result as { skipped?: ReadonlyArray<unknown> } | null | undefined)?.skipped ?? [];
-      return answer({ job: job.id, skipped });
+      const result = view.result as { skipped?: ReadonlyArray<unknown>; frames?: ReadonlyArray<{ key?: unknown }> } | null | undefined;
+      return answer({ job: job.id, skipped: result?.skipped ?? [] }, result?.frames ?? []);
     });
   return { request };
 }

@@ -47,7 +47,8 @@ fn key_mismatch(t: fin_core::Rational, want: &str, got: &str) -> JobError {
     .with_details(json!({ "at": t, "reason": "cacheKey", "want": want, "got": got }))
 }
 
-/// Premultiplied RGBA8 as straight alpha (WebP's), in place: `round(c × 255 / a)`.
+/// Premultiplied RGBA8 as straight alpha (WebP's), in place: `round(c × 255 / a)`. A colour
+/// above its alpha (a super-white the accumulation holds above 1.0) clips at 255.
 fn unpremultiply(rgba: &mut [u8]) {
     let (pixels, _) = rgba.as_chunks_mut::<4>();
     for px in pixels {
@@ -208,7 +209,8 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
         let rendered = state
             .compositor
             .render_with(&state.gpu, &drawn, &mut pics, size, start);
-        render_micros += micros_since(started);
+        let frame_micros = micros_since(started);
+        render_micros += frame_micros;
         let src = &mut pics.sources;
         let (source, proxy_fallbacks, notices) = (
             src.source(),
@@ -231,13 +233,8 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
             unpremultiply(&mut rendered.rgba8);
         }
         let file = preview_file_name(t, size, &hash);
-        write_entry(
-            &dir,
-            key.as_str(),
-            &file,
-            &webp(size, &rendered.rgba8)?,
-            input,
-        )?;
+        let encoded = webp(size, &rendered.rgba8)?;
+        write_entry(&dir, key.as_str(), &file, &encoded, input)?;
         skipped.extend(rendered.skipped.into_iter().map(|s| LookSkipped {
             at: t,
             item: s.item,
@@ -254,6 +251,8 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
             height: size.height,
             plan: hash,
             source,
+            bytes: encoded.len() as u64,
+            render_micros: frame_micros,
             proxy_fallbacks,
             notices,
         };
