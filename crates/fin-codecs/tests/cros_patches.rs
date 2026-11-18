@@ -21,7 +21,7 @@ struct Bits {
 impl Bits {
     fn put(&mut self, v: u32, bits: usize) -> &mut Self {
         for i in (0..bits).rev() {
-            if self.n % 8 == 0 {
+            if self.n.is_multiple_of(8) {
                 self.out.push(0);
             }
             if (v >> i) & 1 == 1 {
@@ -35,7 +35,7 @@ impl Bits {
     /// `trailing_bits()`: a 1, then 0s to the byte.
     fn trailing(mut self) -> Vec<u8> {
         self.put(1, 1);
-        while self.n % 8 != 0 {
+        while !self.n.is_multiple_of(8) {
             self.put(0, 1);
         }
         self.out

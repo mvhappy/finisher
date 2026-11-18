@@ -12,9 +12,12 @@ pub const MAX_PACKETS: usize = 600;
 /// The most bytes kept.
 pub const MAX_BYTES: usize = 64 << 20;
 
+/// A kept packet and its pts.
+pub(super) type Packet = (Arc<[u8]>, i64);
+
 #[derive(Debug, Default)]
 pub(super) struct Replay {
-    packets: VecDeque<(Arc<[u8]>, i64)>,
+    packets: VecDeque<Packet>,
     bytes: usize,
     /// The pts of the sync sample the packets start at (`None` before the first packet).
     key: Option<i64>,
@@ -50,7 +53,7 @@ impl Replay {
     }
 
     /// The packets to replay, or `Err(pts)` of the sync sample to restart from.
-    pub fn packets(&self) -> Result<Vec<(Arc<[u8]>, i64)>, i64> {
+    pub fn packets(&self) -> Result<Vec<Packet>, i64> {
         match (self.overflow, self.key) {
             (true, Some(key)) => Err(key),
             _ => Ok(self.packets.iter().cloned().collect()),
