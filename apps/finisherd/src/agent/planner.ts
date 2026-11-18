@@ -80,10 +80,11 @@ export function sessionPlanner(deps: PlannerDeps): SessionPlanner {
         throw finError("MODE_INVALID", `the ${role.name} role works in ${role.modeCeiling} mode at most`, { mode, ceiling: role.modeCeiling, role: role.name }, `start it in ${role.modeCeiling} mode or below`);
       }
       const harness = req.harness ?? parent?.harness ?? "builtin";
-      if (!deps.harnesses().has(harness)) harnessUnknown(harness);
       // The plan's provider, decided once: the plan below and a child's check both use it.
       const provider = harness === "claudeCode" ? "anthropic" : harness === "codex" ? "openai" : harness === "fake" || (req.provider ?? (parent?.provider === "local" ? "local" : "openrouter")) === "local" ? "local" : "openrouter";
+      // A child's reach first: whether another harness is installed is no business of an agent's child.
       if (parent !== undefined && by.human !== true) childReach(parent, harness, provider);
+      if (!deps.harnesses().has(harness)) harnessUnknown(harness);
       const budget = budgetFor(role, req.budget);
       const base = { harness, role: role.name, mode, budget, tools: role.tools.allow };
       if (harness === "fake") {
