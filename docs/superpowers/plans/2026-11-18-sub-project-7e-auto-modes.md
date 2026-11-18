@@ -156,6 +156,17 @@ The owner's decisions fix the shape; these fix the details. Each is cited by the
     today no remembered allow lifts any provider ask. AM-0 passes `layered.lifts` (plus the
     synthetic binding). Consequence, intended by 7B Decision 12: a person's remembered allow now
     also lifts a matching user, project, local or role `ask tool:*` rule for provider requests.
+  - **Native-shell cards are not liftable while unconfined.** For a native shell request
+    (`nativeShell`, AM-7) whose `unconfined` is set, the managed `UNCONFINED_SHELL_RULE` ask
+    (`permissions.ts:225`, `sandbox.notEnforced`) still applies after a lifted `harness.ask`, and a
+    managed ask is never lifted. So a remembered allow never lifts a native-shell card there, and
+    for Claude Code's `Bash` that is always the case off Windows under O5 (its CLI process runs
+    `direct`). AM-0 therefore decides such a request under `sandbox.notEnforced` directly (before
+    `harness.ask`), and the card **offers no "remember"**: its server-written subject carries
+    `remember: false` (`approvals.ts` `subjectOf`), clients hide the option, and
+    `agent.approval.answer` with `remember` on it is refused `INVALID_REQUEST {reason:
+    notRememberable}` (`approvals-rpc.ts`, `remember.ts`), so a person is never offered a rule that
+    could not apply. The lift tests use a non-shell tool (`Read`, `WebFetch`).
 - **AM-3 A CLI's own decisions are recorded, never invented.** A new `ProviderEvent`
   `harnessDecision {providerId, decision: "allow" | "deny", by: "classifier" | "guardian" |
   "harness", reason?, code?, risk?}` (control-plane schema in `packages/contracts/src/agent-events.ts`,
@@ -341,12 +352,21 @@ The owner's decisions fix the shape; these fix the details. Each is cited by the
   agent listener's loopback TCP), and which allowance makes it reach it; whether a call can ask to
   run outside it (any such per-call escape is turned off, or asked of a person); whether it changes
   what auto mode's classifier sees; whether it exists on Windows. **Task 20 wires it** (item 12)
-  when Task 18 confirms it: on by default, the instance's `notice {bashSandbox: "on" | "off" |
-  "unavailable"}`, and its keys checked back from `system/init` or the settings Claude Code
-  reports where it reports them. **If 2.1.321 has none** (or it cannot start on this host, the
-  same outcome), `Bash` runs unconfined: a recorded residual (R1, trade-off 11, `CLAUDE_CODE_RESIDUALS`)
-  and `notice {bashSandbox: "unavailable"}`, not a refused session. The setting off is the user's
-  choice to run `Bash` unconfined, with the same notice.
+  when Task 18 confirms it: on by default, its keys checked back from `system/init` or the
+  settings Claude Code reports where it reports them, and the instance's `notice {bashSandbox:
+  "on" | "off" | "unavailable"}`. **`"on"` needs proof, not the setting:** the probe, on this host
+  and per flags hash, runs one sandboxed `Bash` call that writes inside the workspace, tries a
+  write outside it and reaches `FIN_SERVER` (as 9S's proof does for Codex), and only a recorded
+  pass makes an instance report `"on"`; with no proof the instance reports `"unavailable"`. Task
+  18 also records **what 2.1.321 does itself when its sandbox fails to start**: a silent fallback
+  to running unsandboxed, or an error. Finisher detects the first by the probe's proof failing
+  (the outside write succeeds) and the second by the CLI's error (a `tool_result` error or a
+  stream notice, whichever Task 18 sees); either way the instance reports `"unavailable"`. **If
+  2.1.321 has none**, `Bash` runs unconfined: a recorded residual (R1, trade-off 11,
+  `CLAUDE_CODE_RESIDUALS`) and `notice {bashSandbox: "unavailable"}`, not a refused session
+  (owner, 2026-11-18, Q-B). *The plan author's call, not the owner's:* a sandbox that exists but
+  cannot start on this host is treated the same way (notice plus residual), not as a refusal. The
+  setting off is the user's choice to run `Bash` unconfined, with `"off"`.
 
 ---
 
@@ -367,7 +387,8 @@ deviations recorded, spec §28 for 7D Task 20) is plan 7E Task 19's, after both 
   `Explained.reason` gains `"harness"`; AM-7's reading of `unconfined: "cli"` for a native shell
   (the check at `:225`); `SHELL_TOOLS` gains Codex's `shell` (so Lane B never edits this file;
   7D Task 20 later drops `mcp__finisher__shell`).
-- `apps/finisherd/src/agent/provider-requests.ts`: derives `finalAsk` and `nativeShell` (below);
+- `apps/finisherd/src/agent/provider-requests.ts`: derives `finalAsk` and `nativeShell` for the
+  harnesses in `HARNESS_POLICY` (below);
   copies the request's `escalation` into the card's subject; `ShellAttribution.allowed` only as
   AM-5's fallback.
 - `apps/finisherd/src/agent/cli/attribution.ts`: AM-5's `announced`, `bind`, pending windows, the
@@ -380,6 +401,8 @@ deviations recorded, spec §28 for 7D Task 20) is plan 7E Task 19's, after both 
   field `attribution` (the one line of `claude/adapter.ts` that declares it is AM-0's; Task 20
   calls it); the Codex registration Task 10 adds takes the same field. No other lane edits
   `wiring.ts` before Task 10.
+- `apps/finisherd/src/agent/{approvals,approvals-rpc,remember}.ts`: the card subject's
+  `remember: false` and the `notRememberable` refusal (AM-2, native-shell cards).
 - `packages/contracts/src/agent-events.ts` with its test: `harnessDecision`; the `Request` event
   gains `escalation?: {type, reason?, code?, classifierApprovable?}` (capped strings).
   `packages/contracts/src/agent.ts` does not change: its `Approval.by` is a card's answering
@@ -394,14 +417,26 @@ mode, and `nativeShell` is `shellToolsOf(harness).has(tool)`. They are Finisher'
 adapter cannot drop them. `escalation` is the CLI's data, so it travels on the `Request` event as
 an optional field (Claude Code's `can_use_tool` fields; Codex sends none).
 
+**Switched on per harness, so nothing changes before each CLI's task lands.** On integration
+Claude Code runs in manual mode until 7D Task 20, and its tests expect today's policy allow for a
+request no rule names (`agent-claude-permissions.test.ts:465`, a `Read` allowed `by: "policy",
+reason: "sandbox"`, and `:482`), as do `scripts/e2e/claude*`. So the derivation reads one set in
+`provider-requests.ts`, `HARNESS_POLICY: ReadonlySet<Harness>`, which AM-0 ships as `{codex}`
+(inert until 7E Task 10 registers the Codex adapter; 9S and Task 10 rely on it). Claude Code is
+not in it: its requests get neither `harness.ask` nor `nativeShell`, exactly as today. **7D Task 20
+adds `claudeCode`** (the one line of `provider-requests.ts` it edits) when it turns auto mode on,
+and owns the Claude Code test updates that follow. AM-0 edits no Lane A test. Wiring
+`layered.lifts` (AM-2) is not switched: it is the intended change of R9 for every harness, and
+AM-0's tests cover it.
+
 - [ ] **Step 1: Failing tests.** The agent settings tests (`agent-adapter-switch.test.ts`, which
   reads `claudeCodeSettings`/`codexSettings`; or a new `agent-settings.test.ts`):
   `auto_mode_defaults_true`, `guardian_defaults_true`, `bash_sandbox_defaults_true`,
   `auto_keys_reject_non_boolean` (problem reported, default read). `agent-permissions.test.ts`:
-  `cli_request_with_no_rule_asks`
+  `cli_request_with_no_rule_asks` (a `codex` request)
   (`harness.ask` card), `plain_allow_rule_does_not_lift_harness_ask` (an `allow` of the exact name
-  in each of the user, project, local and role layers), `remembered_allow_lifts_harness_ask` (a
-  proven `projectLocal` remembered allow of the exact name), `remembered_allow_other_name_does_not_lift`,
+  in each of the user, project, local and role layers), `remembered_allow_lifts_harness_ask` (on
+  a `Read`: a proven `projectLocal` remembered allow of the exact name), `remembered_allow_other_name_does_not_lift`,
   `remembered_allow_other_project_does_not_lift`, `session_remembered_lifts_only_its_session`,
   `agent_written_project_rules_cannot_lift` (an allow of the exact name the agent appends to
   `finisher.rules.json`: the file untrusted, ignored; a file rule reusing a remembered id:
@@ -414,17 +449,24 @@ an optional field (Claude Code's `can_use_tool` fields; Codex sends none).
   `harness_decision_round_trips`, `request_escalation_round_trips`. `agent-runtime.test.ts`
   (fake harness): `harness_decision_becomes_session_node` (`by: "harness"`, `reviewer`, no card,
   no wait, nothing journaled), `harness_decision_before_its_call` (joined by `providerId`),
-  `final_ask_derived_per_harness` (not read from the event). `agent-attribution.test.ts`:
+  `final_ask_derived_per_harness` (not read from the event), `harness_policy_is_codex_only`
+  (a `claudeCode` request with no rule is still allowed `by: "policy", reason: "sandbox"`, no
+  `harness.ask`; a `codex` one asks), `native_shell_card_offers_no_remember` and
+  `remember_on_managed_card_refused`. **Claude Code unchanged:** `agent-claude-permissions.test.ts`
+  (its `:465` and `:482` cases included) and `scripts/e2e/claude*` run unmodified and pass after
+  AM-0; the task's Step 3 names them. `agent-attribution.test.ts`:
   `window_opens_at_announcement` (a session write with no `FIN_CALL` after `announced` and before
   any allow is `inferred`), `window_keyed_by_provider_id_then_bound`,
   `match_before_bind_names_txids_on_result`, `pending_window_is_ambiguous_not_inferred`,
   `window_closes_at_result`, `announced_then_denied_closes_window`,
   `allowed_does_not_open_a_second_window`.
   Mutants: `autoMode` default false; `finalAsk` ignored; the synthetic ask placed in `managed`; a
-  plain `allow` consulted; `layered.lifts` not passed; the synthetic rule bound to no project; a
+  plain `allow` consulted; `layered.lifts` not passed; `claudeCode` in `HARNESS_POLICY` (fails
+  the unmodified Claude Code suite); a native-shell card under `harness.ask` offering remember; the synthetic rule bound to no project; a
   remembered allow not lifting it; `"cli"` kept as confined for a native shell; the window opened
   at the allow only; a pending window matched as `inferred`; `harnessDecision` dropped.
-- [ ] **Step 2: Implement.** **Step 3:** `rtk pnpm test`, `rtk pnpm gates`, `rtk pnpm e2e` → PASS.
+- [ ] **Step 2: Implement.** **Step 3:** `rtk pnpm test` (with `agent-claude-permissions.test.ts`
+  unmodified), `rtk pnpm gates`, `rtk pnpm e2e` (with `scripts/e2e/claude*` unmodified) → PASS.
   **Commit** `feat(agent): seams for the CLIs' auto modes (owner, 2026-11-16)`, with the docs in a
   separate `docs(spec): …` commit on the same branch. Review: codex-o.
 
@@ -460,8 +502,10 @@ and a new `runner/auto.rs` holding all new fake logic (`runner.rs` is 593 lines 
 dispatch lines, moving code out if it must); `crates/fin-agent-fakes/tests/fake_claude_auto.rs`
 (and the existing `fake_claude_mcp_tools.rs`, `fake_claude_bash_transcript.rs` where the shell
 moves); `scripts/e2e/claude{,-lib,-script}.mjs`; plan 7D (Task 20's line, the Decision notes);
-`TASKS.md` 7D section. **Not** the spec or the README (AM-0 wrote them), `wiring.ts` or
-`provider-requests.ts`.
+`TASKS.md` 7D section; one line of `agent/provider-requests.ts` (`claudeCode` joins
+`HARNESS_POLICY`, AM-0) with the Claude Code test updates it causes (`agent-claude-permissions.test.ts`
+`:465`, `:482` and every other policy-allow expectation, `scripts/e2e/claude*`). **Not** the spec or
+the README (AM-0 wrote them) or `wiring.ts`.
 
 ### 2.1 What changes
 
@@ -562,7 +606,8 @@ moves); `scripts/e2e/claude{,-lib,-script}.mjs`; plan 7D (Task 20's line, the De
     time before this item). Where 2.1.321 has the sandbox: `launch.ts` writes its keys into the
     session settings file when `agents.claudeCode.bashSandbox` is on (the default), with the
     allowance `fin` needs to reach `FIN_SERVER` and any per-call escape turned off; the probe and
-    `checkInit` read back what the CLI reports of it; the instance emits `notice {bashSandbox}`;
+    `checkInit` read back what the CLI reports of it; the probe runs AM-18's proof on this host,
+    and only a recorded pass lets the instance emit `notice {bashSandbox: "on"}`;
     `fake-claude` models the keys as 2.1.321 has them. Where it has none: no keys, `notice
     {bashSandbox: "unavailable"}`, and item 11's residual. No Windows sandbox is built here (Q-C).
     If Task 18 has not reported when the rest of Task 20 is done, Task 20 lands without this item
@@ -628,7 +673,10 @@ whether a prompt is sent the way 2.1.321 does, in this order:
   `classifier_block_is_an_approval_node_not_a_notice`, `permission_check_status_is_silent`,
   `escalation_reaches_7b_with_reason` (card subject names `decision_reason`),
   `escalation_asks_a_person_by_default`, `escalation_deny_rule_denies`,
-  `escalation_cli_home_denied`, `escalation_remembered_allow_lifts`,
+  `escalation_cli_home_denied`, `escalation_remembered_allow_lifts` (a `WebFetch` escalation: a
+  shell card is not liftable while unconfined, AM-2), `bash_escalation_card_offers_no_remember`,
+  `harness_policy_on_for_claude_code` (the policy allows of the manual suite become cards; the
+  updated `:465`/`:482` cases),
   `bash_escalation_unconfined_asks` (AM-7), `denied_escalation_that_completes_kills` (stray (i)),
   `pending_escalation_completed_by_hook_kills`, `tool_outside_launch_set_kills` (stray (ii)),
   `denial_limit_fallback_asks_a_person`, `rules_advisory_notice_once`,
@@ -650,7 +698,9 @@ whether a prompt is sent the way 2.1.321 does, in this order:
   `agent-claude-residuals.test.ts`: the new entries, the unconfined-`Bash` one only when the
   sandbox is not on. `agent-claude-launch.test.ts` (item 12, when Task 18 confirms the sandbox):
   `bash_sandbox_keys_written_by_default`, `bash_sandbox_off_by_setting`,
-  `bash_sandbox_allows_fin_server`, `bash_sandbox_escape_disabled`; else
+  `bash_sandbox_allows_fin_server`, `bash_sandbox_escape_disabled`, `bash_sandbox_on_needs_probe_proof`
+  (the setting on and the proof failed or absent → `"unavailable"`), `bash_sandbox_silent_fallback_detected`,
+  `bash_sandbox_start_error_detected`; else
   `no_bash_sandbox_is_a_notice_and_residual`. `agent-claude-session.test.ts`:
   `bash_sandbox_notice_per_instance`.
   `fake_claude_auto.rs`: one test per item of §2.2. `scripts/e2e/claude.mjs`: the scenario in
@@ -674,7 +724,9 @@ whether a prompt is sent the way 2.1.321 does, in this order:
   whether the classifier's own model calls show in `result.usage`, `modelUsage` and
   `total_cost_usd`; and **the Bash-sandbox check of AM-18** (does 2.1.321 have one, per OS; its
   keys; what it confines and how; any host helper it needs; `fin`'s reach to each `FIN_SERVER`
-  kind from inside it; per-call escapes; its effect on the classifier; Windows). `TASKS.md`'s 7D section: this task's line, and 7C Task 16's line gains R6.
+  kind from inside it; per-call escapes; its effect on the classifier; Windows; and what it does itself
+  when the sandbox fails to start: falls back to running unsandboxed silently, or errors, with the
+  stream lines of each, so the probe's proof and the instance can tell them apart). `TASKS.md`'s 7D section: this task's line, and 7C Task 16's line gains R6.
 - **Review focus (codex-o):** (1) no `ask` rule in an auto-mode settings file and no path back to
   one; (2) every request that reaches Finisher meets 7B, the guard and then a person by default;
   (3) the backstop kills exactly AM-4's stray set and never a classifier allow; (4) manual mode's
@@ -1072,7 +1124,9 @@ human-only scope.) This task refuses both by the caller's OS identity, not its k
   is also what the record match uses on every OS.
 - `apps/finisherd/src/chain/authorize.ts`: both human-only checks (`checkScopes`, `:39`, and
   `authorize`, `:59`); `apps/finisherd/src/chain/fixes.ts` (the fix text);
-  `apps/finisherd/src/handlers.ts` (`auth.ticket`, `:237`: the mint refusal).
+  the mint refusal's logic in `chain/authorize.ts` (a `ticketRefused(principal, peer)` beside the
+  human-only checks) over `agent/cli-lineage.ts`, with only a call site in
+  `apps/finisherd/src/handlers.ts` (`auth.ticket`, `:237`; the file is 574 lines).
 - Tests: `crates/fin-node/tests/peer.rs`, `apps/finisherd/test/agent-cli-lineage.test.ts`,
   `chain.test.ts`, `transport.test.ts`, `pipe.test.ts`, and a new
   `apps/finisherd/test/agent-process-approval.test.ts` (the end-to-end case).
@@ -1105,8 +1159,15 @@ human-only scope.) This task refuses both by the caller's OS identity, not its k
    lanes that add the shells: Task 20's `bash_cannot_answer_approval` and Task 12N's
    `command_cannot_answer_approval`, both with `console.key`.
 6. **AGENT-1** becomes `fixed-by` only when AM-Q6 and 7D Task 20 have both landed (§6).
-7. **Residuals** (recorded in the spec's §7.3 paragraph): a daemon that double-forks out of the
-   tree outside a PID namespace (`direct`, macOS, Windows) is not matched; a human principal that
+7. **Residuals** (recorded in the spec's §7.3 paragraph): **under `direct`, which is every session
+   while `READY` is empty** (and Claude Code's CLI process off Windows under O5 even after), a
+   process that leaves the tree (`( cmd & )`, `setsid` with a parent that exits, a double fork) is
+   re-parented to init or the nearest subreaper and escapes the parent walk; it can then use
+   `console.key` unmatched. Only Linux `launcher` mode holds: the launcher, the recorded process, is
+   a child subreaper (`crates/fin-sandbox/src/linux/reaper.rs`), so an orphan is re-parented to it
+   and still matches (and a session PID namespace matches too). So **AM-Q6 does not close AGENT-1
+   in practice until the sessions are confined**; AGENT-1's gating (§6) stays as written, and the
+   row says so. Also: a human principal that
    reaches the server over TCP by another route than a ticket (a paired device's own keys, which
    are not in `<server-data>`) is out of scope; **resolving the owner of a loopback TCP connection
    is deferred** (`/proc/net/tcp` plus an fd scan on Linux, `proc_pidfdinfo` on macOS,
@@ -1127,10 +1188,14 @@ human-only scope.) This task refuses both by the caller's OS identity, not its k
   end-to-end case, a stand-in CLI: a test process recorded in a session's `provider.pid`, whose
   grandchild reads `console.key`): the grandchild proves `console`, calls `console.challenge` and
   `agent.approval.answer` with the code → `HUMAN_ONLY {reason: agentProcess}`, the approval still
-  open; it calls `auth.ticket` → refused the same way; the same three calls from the test process
-  itself succeed. Mutants (each must fail the end-to-end case): the agent-process check removed
-  from `authorize`; the ticket mint not checked; the walk stopped after one step; the start-time
-  check dropped; the Unix peer pid not attached.
+  open; it calls `auth.ticket` → refused the same way. **Control:** the same three calls, with the
+  same `console.key`, from the stand-in's parent process (the test runner, which started the
+  stand-in and so is not its descendant) succeed. Mutants, each failing at least the named test:
+  the agent-process check removed from `authorize` (the end-to-end case,
+  `human_only_refused_for_agent_process`); the ticket mint not checked (the end-to-end case); the
+  walk stopped after one step (`grandchild_matches`, the end-to-end case); the start-time check
+  dropped (`recycled_pid_does_not_match`); the Unix peer pid not attached
+  (`unix_connection_has_peer_pid`, the end-to-end case).
 - [ ] **Step 2: Implement.** **Step 3:** `rtk cargo test -p fin-node`, `rtk cargo clippy -p fin-node
   --all-targets -- -D warnings`, fin-node's `build:test`, `FIN_REQUIRE_SERVER=1 rtk pnpm test`,
   `rtk pnpm gates`, `rtk pnpm e2e` → PASS. **Commit** `feat(auth): refuse human-only calls and
@@ -1309,7 +1374,8 @@ Code's `Bash` `tool_use`, Codex's `item/started`) to its result."
 AM-0: "A `provider` card opened by rule `harness.ask` (a CLI request no rule decided) is answered
 like any other. A remembered allow made from it names exactly the card's command and, proven by
 the server's record (`agent_remembered`), lifts that ask for its project (or session) next time; a
-plain `allow` rule never does." AM-Q6 then adds: "*Owner, 2026-11-18 (Q6(b)):* a human-only call
+plain `allow` rule never does. A shell card decided under the managed `sandbox.notEnforced` rule
+(the session unconfined) offers no "remember": no rule could lift it." AM-Q6 then adds: "*Owner, 2026-11-18 (Q6(b)):* a human-only call
 (an approval answer included) or an `auth.ticket` from a human principal whose connection's peer
 process descends from a live session's CLI process is refused `HUMAN_ONLY {reason: agentProcess}`,
 whatever key it proved (`console.key` is the one an agent could read; Unix socket peer
@@ -1394,7 +1460,8 @@ is set for the server."
   for reads cannot apply there: accepted residual (spec §8.6.4 trade-off 11). In manual mode every
   call asks a person (AM-0). Self-approval: the vector is `console.key` (human), not `local.key`
   (already refused human-only scopes); AM-Q6 (owner, 2026-11-18, Q6(b)) refuses human-only calls
-  and WebSocket tickets from a session CLI's descendants. `fixed-by` only once AM-Q6 and 7D Task 20
+  and WebSocket tickets from a session CLI's descendants; under `direct` a process that leaves the
+  tree escapes it, so it holds in practice only under Linux `launcher`. `fixed-by` only once AM-Q6 and 7D Task 20
   (which moves Claude Code's commands under the CLI) have both landed. Open: `READY` per OS (7C
   Task 16; Windows waits on the research into permissively licensed Windows sandboxes); off
   Windows under O5 Claude Code's `Bash` is confined only by its own Bash sandbox where 2.1.321 has
@@ -1454,8 +1521,11 @@ is set for the server."
 - **R7** The rc exports (trade-off 12) may carry a variable that changes `fin`'s behaviour or
   target (`FIN_*`); Task 12N and Task 20 test that the session's keys win, and a pin where they do
   not is refused.
-- **R8** AM-Q6's residuals (§4 item 7): a reparented daemon outside a PID namespace, and loopback
-  TCP owners not resolved.
+- **R8** AM-Q6's residuals (§4 item 7): under `direct`, every session while `READY` is empty, a
+  process that leaves the tree (`( cmd & )`, `setsid`) is re-parented away from the CLI and escapes
+  the parent walk; only Linux `launcher` mode holds, because the launcher is a child subreaper. So
+  AM-Q6 does not close AGENT-1 in practice until confinement. Loopback TCP owners are not resolved
+  either.
 - **R9** Wiring `layered.lifts` into `permissions.ts` changes today's behaviour: a person's
   remembered allow now lifts a matching `ask tool:*` rule of the user, project, local or role
   layer for provider requests (as 7B Decision 12 intended for commands). AM-0 tests it.
@@ -1496,18 +1566,20 @@ below is built from these sets.
   `scripts/gen-codex-protocol.mjs`, `TASKS.md` (its 7E lines and XCUT-6's row); the merge commit
   deletes its `.work/` handoff.
 - **AM-0:** `agent/{settings,rules,permissions,provider-requests,runtime-engine,engine-harness,wiring}.ts`,
+  `agent/{approvals,approvals-rpc,remember}.ts`,
   `agent/cli/attribution.ts`, the deps line of `agent/claude/adapter.ts`,
   `packages/contracts/src/agent-events.ts` (+ test), their tests, **all of `README.md`'s and the
   spec's text in §5** and arch §27.6, `TASKS.md` (the audit rows and its own line).
 - **AM-Q6:** `crates/fin-node/{Cargo.toml, src/peer.rs, src/lib.rs}` and its binding,
-  `transport.ts`, `protocol.ts`, `connections.ts`, `handlers.ts` (`auth.ticket`),
+  `transport.ts`, `protocol.ts`, `connections.ts`, `handlers.ts` (one call site in `auth.ticket`),
   `chain/{authorize,fixes}.ts`, `agent/cli-lineage.ts`, `agent/provider-pid.ts`,
   `sandbox/process-start.ts`, their tests; spec §7.3's paragraph (after AM-0's docs land);
   `TASKS.md` (its own line).
 - **Lane A, 7D Task 20:** `agent/claude/*` (but the deps line AM-0 added), the new
   `claude/{auto,protocol-auto,git-bash}.ts`, `agent/cli/shell-tool.ts` (deleted),
   `agent/sandbox-env.ts`, `agent/sandbox-input.ts` (a docs line), `agent/permissions.ts`
-  (`SHELL_TOOLS` and its docs), `test/agent-claude-*`, `crates/fin-agent-fakes/src/claude/*` and
+  (`SHELL_TOOLS` and its docs), one line of `agent/provider-requests.ts` (`HARNESS_POLICY` gains
+  `claudeCode`), `test/agent-claude-*`, `crates/fin-agent-fakes/src/claude/*` and
   `tests/fake_claude*`, `scripts/e2e/claude*`, plan 7D, the 7D section of `TASKS.md`.
 - **Lane B, 9S → 10 → 11 → 12N → 13 → 14:** `agent/codex/*` (new modules
   `codex/{known-safe,backstop,commands}.ts`), `agent/wiring.ts` and `agent/cli/instances.ts` (from
@@ -1528,7 +1600,7 @@ target dir per worktree; worktrees and target dirs removed after each merge):
 | Phase | Machine 1 | Machine 2 | Why it is safe |
 |---|---|---|---|
 | 1 | AM-0 (code and docs); 7D Task 18's Bash-sandbox check alongside (controller, no repo files) | AM-Q6 (code), then land 9R | AM-0's, AM-Q6's and 9R's file sets above are disjoint; in `TASKS.md` each touches only its own lines |
-| 2 | 7D Task 20 (Lane A), after AM-0 lands | AM-Q6's §7.3 paragraph (rebased on AM-0's docs), then 7E Task 9S (Lane B), after AM-0 and 9R land | Lane A's and Lane B's sets are disjoint; `permissions.ts` is Lane A's alone in this phase; neither lane touches the spec, the README, `wiring.ts` or `provider-requests.ts` |
+| 2 | 7D Task 20 (Lane A), after AM-0 lands | AM-Q6's §7.3 paragraph (rebased on AM-0's docs), then 7E Task 9S (Lane B), after AM-0 and 9R land | Lane A's and Lane B's sets are disjoint; `permissions.ts` and `provider-requests.ts` are Lane A's alone in this phase (one line each after AM-0); neither lane touches the spec, the README or `wiring.ts` |
 | 3 | spare: Lane B's reviews, or 7D Task 18's other signed-in checks | 7E Tasks 10 → 11 → 12N → 13 → 14, in order | Task 10 takes `wiring.ts` and `cli/instances.ts` only now, with Lane A done or not touching them; Lane B is sequential inside |
 | 4 | 7E Tasks 15–18 split per plan 7E (15 needs a Windows host) | 7E Task 19 (as-built pass, both CLIs) after 18 | as plan 7E |
 
