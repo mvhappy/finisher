@@ -184,6 +184,26 @@ fn h264_peak_within_level() {
     assert_eq!(fit::h264_peak(l(51), 45_000_000), 67_500_000);
 }
 
+/// VideoToolbox names H.264 High 3.0 to 5.2 only (6E Task 20): a level past 5.2 is a level
+/// refusal when it is the only encoder, and no refusal while another candidate signals it.
+#[test]
+fn h264_level_beyond_videotoolbox_refused() {
+    let l = |idc| fit::H264Level { idc };
+    assert_eq!(fit::h264_ceiling("videotoolbox"), 52);
+    assert_eq!(fit::h264_ceiling("mf-ms"), fit::H264_MAX_LEVEL);
+    assert!(fit::h264_level_within(l(52), &["videotoolbox"]).is_ok());
+    assert!(fit::h264_level_within(l(60), &["videotoolbox", "x264"]).is_ok());
+    assert!(fit::h264_level_within(l(60), &[]).is_ok());
+    let e = fit::h264_level_within(l(60), &["videotoolbox"]).unwrap_err();
+    assert_eq!(e.code, "EXPORT_TEMPLATE_UNSUPPORTED");
+    assert_eq!(e.details["reason"], "level");
+    assert_eq!(e.details["needs"], 60);
+    assert_eq!(e.details["missing"][0]["level"], 52);
+    assert_eq!(e.details["backends"], json!(["videotoolbox"]));
+    assert!(e.message.contains("5.2") && e.message.contains("6.0"), "{}", e.message);
+    assert!(e.fix.is_some());
+}
+
 #[test]
 fn h264_level_table() {
     let level = |w, h, rate, bps| fit::h264_level(size(w, h), rate, bps);
