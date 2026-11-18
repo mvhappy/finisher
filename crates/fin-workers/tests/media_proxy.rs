@@ -812,7 +812,7 @@ fn proxy_v2_has_opus_audio() {
         assert_eq!(best_lag(&got, gch, &want, wch, 96), 0, "{name}: lag");
         let m = meta(&job, &r.key);
         m.check().unwrap();
-        assert_eq!(m.recipe_version, 3, "{name}");
+        assert_eq!(m.recipe_version, PROXY_540.version, "{name}");
         assert_eq!(
             m.params["audio"],
             json!({ "decoded": "software" }),
