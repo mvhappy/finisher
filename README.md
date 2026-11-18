@@ -644,7 +644,8 @@ command and patch approval to you (Codex's own short list of read-only commands 
 unasked, and is recorded). In auto mode a call the CLI approves itself is not checked by
 Finisher (owner decision 2026-11-16). A card from a CLI is lifted next time only by your own
 "remember" answer. If auto mode is not available for your sign-in, plan or model, sessions are
-refused until you turn the setting off.
+refused until you turn the setting off. A value other than `true` or `false` in either setting
+counts as manual mode, and the server warns about it.
 
 **Agents' commands see your shell's exports.** Codex runs commands with a snapshot of your shell
 and Claude Code's shell is a login shell, so both read your shell startup files (`.bashrc`,
