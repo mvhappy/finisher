@@ -7,11 +7,16 @@
 #![allow(clippy::disallowed_methods)]
 
 use std::fs::{File, OpenOptions};
-use std::io::{BufWriter, Write};
+use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
 use fin_core::CoreError;
+use napi::bindgen_prelude::AsyncTask;
+use napi::{Env, Task};
+use napi_derive::napi;
 use serde_json::json;
+
+use crate::{guarded, reject};
 
 /// Whether a probe of `kind` stages its bytes: an SVG (`media.svgCheck`) and a Lottie template
 /// (`media.templateCheck`, 6D Task 24: the probe copies the whole dotLottie it read).
@@ -96,5 +101,66 @@ impl Drop for Staging {
         if self.file.take().is_some() {
             let _ = std::fs::remove_file(&self.tmp);
         }
+    }
+}
+
+/// The BLAKE3 (hex) of the staged file at `stage`, streamed: the key of `media.svgCheck`'s and
+/// `media.templateCheck`'s verdicts (6D Decision 29, owner 2026-11-17: the whole file's hash, not
+/// the probe's sampled fingerprint). `stage` is a copy under the server's own data that only
+/// `finisherd` writes (looks also hash an SVG's original, only to skip bytes with a kept
+/// refusal); it is opened without following a link (Unix), and a missing or unreadable one is
+/// `IO_ERROR`.
+#[cfg_attr(test, allow(dead_code))] // called from JS only
+#[napi(catch_unwind)]
+pub fn staged_blake3(stage: String) -> AsyncTask<StagedBlake3> {
+    AsyncTask::new(StagedBlake3 {
+        stage: stage.into(),
+    })
+}
+
+#[cfg_attr(test, allow(dead_code))] // called from JS only
+pub struct StagedBlake3 {
+    stage: PathBuf,
+}
+
+/// [`staged_blake3`]'s work.
+#[cfg_attr(test, allow(dead_code))] // called from JS only
+fn blake3_of(stage: &Path) -> std::result::Result<String, CoreError> {
+    let read = |stage: &Path| -> std::io::Result<String> {
+        let mut opts = OpenOptions::new();
+        opts.read(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::custom_flags(&mut opts, libc::O_NOFOLLOW);
+        let mut file = opts.open(stage)?;
+        let mut hasher = blake3::Hasher::new();
+        let mut buf = vec![0u8; 1 << 20];
+        loop {
+            let n = file.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+        }
+        Ok(hasher.finalize().to_hex().to_string())
+    };
+    read(stage).map_err(|e| {
+        CoreError::new(
+            "IO_ERROR",
+            format!("the staged copy could not be hashed: {e}"),
+        )
+        .with_details(json!({ "path": stage.to_string_lossy() }))
+    })
+}
+
+impl Task for StagedBlake3 {
+    type Output = String;
+    type JsValue = String;
+
+    fn compute(&mut self) -> napi::Result<String> {
+        guarded(|| blake3_of(&self.stage).map_err(reject), || {})
+    }
+
+    fn resolve(&mut self, _env: Env, output: String) -> napi::Result<String> {
+        Ok(output)
     }
 }

@@ -1,8 +1,9 @@
 // `media.svgCheck` (6D Decision 13, owner decision 2026-11-15): the kind's shape (cold, cpu, one
-// attempt, its time and memory limits, identity by fingerprint), and the whole path through a real
-// test-hooks `fin-workers media`: `asset.probe` stages the bytes its pre-pass read, submits the
-// check and waits; the verdict is kept by fingerprint (a second probe, or a restarted server over
-// the same data, submits nothing). A crash, a hang and an exhausted memory limit, made by the
+// attempt, its time and memory limits, identity by the staged bytes' BLAKE3), and the whole path
+// through a real test-hooks `fin-workers media`: `asset.probe` stages the bytes its pre-pass read, submits the
+// check and waits; the verdict is kept by the staged bytes' BLAKE3 (a second probe, or a restarted
+// server over the same data, submits nothing; an SVG that only shares another's fingerprint is
+// checked on its own). A crash, a hang and an exhausted memory limit, made by the
 // test-hooks marker comments, end only that worker and become `SVG_INVALID {reason: crashed}`,
 // `SVG_INVALID {reason: hung}` and `SVG_UNSAFE {reason: memory}`; a server with no media checks
 // answers `SVG_UNCHECKED`. A look lists only passing verdicts in `in/svg-checks.json` and starts
@@ -12,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError, JobView, Principal } from "@finisher/contracts";
 import type { SvgChecks as SvgChecksFile } from "@finisher/core-types";
-import { mediaVersions, validateJobParams } from "@finisher/fin-node";
+import { mediaVersions, stagedBlake3, validateJobParams } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import type { ChainProjects } from "../src/chain/resolve.ts";
@@ -23,6 +24,7 @@ import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
 import { MEDIA_SVG_CHECK, mediaSvgCheckKind, SVG_CHECK_MEMORY, SVG_CHECK_TIMEOUT_S } from "../src/jobs/kinds/media.svgCheck.ts";
 import { hostMemoryRule, type MemoryRule } from "../src/jobs/kinds.ts";
 import { makeSvgChecks, memoryPolicy, SAMPLED_KEEP_PEAK_BYTES, type SvgChecks, verdictOf, writeLookSvgChecks } from "../src/media/svg-check.ts";
+import { svgTwins } from "./support/fingerprint-twins.ts";
 import { closeTestEngines, type TestEngine, testEngine } from "./support/jobs.ts";
 
 let work: string;
@@ -76,11 +78,11 @@ async function setup(opts: { timeoutS?: number; memory?: MemoryRule; rssSampleMs
 }
 
 describe("the kind", () => {
-  test("cold, cpu, one attempt, 10 s and 512 MiB (a 1 GiB backstop where memory is only sampled), one check per fingerprint", () => {
+  test("cold, cpu, one attempt, 10 s and 512 MiB (a 1 GiB backstop where memory is only sampled), one check per content (v2)", () => {
     const k = mediaSvgCheckKind({ staged: () => undefined });
     expect(k).toMatchObject({
       kind: MEDIA_SVG_CHECK,
-      version: 1,
+      version: 2,
       family: "media",
       resources: ["cpu"],
       warm: false,
@@ -96,10 +98,15 @@ describe("the kind", () => {
     expect(hostMemoryRule(SVG_CHECK_MEMORY, true)).toEqual({ fixedMiB: 512 });
     expect(hostMemoryRule(SVG_CHECK_MEMORY, false)).toEqual({ fixedMiB: 1024 });
     expect(hostMemoryRule({ ramFraction: 0.5, capMiB: 4096 }, false)).toEqual({ ramFraction: 0.5, capMiB: 4096 });
-    expect(k.dedupe?.({ fingerprint: "fp1:a" })).toBe(JSON.stringify([MEDIA_SVG_CHECK, "fp1:a"]));
-    expect(validateJobParams(MEDIA_SVG_CHECK, 1, { fingerprint: "fp1:a" })).toMatchObject({ ok: true });
+    // By the staged bytes' BLAKE3, never the fingerprint (6D Decision 29, owner 2026-11-17).
+    const blake3 = "b".repeat(64);
+    expect(k.dedupe?.({ fingerprint: "fp1:a", blake3 })).toBe(JSON.stringify([MEDIA_SVG_CHECK, blake3]));
+    expect(validateJobParams(MEDIA_SVG_CHECK, 2, { fingerprint: "fp1:a", blake3 })).toMatchObject({ ok: true });
+    expect(validateJobParams(MEDIA_SVG_CHECK, 2, { fingerprint: "fp1:a" })).toMatchObject({ ok: false });
     // No path or anything else a submitter could point elsewhere.
-    expect(validateJobParams(MEDIA_SVG_CHECK, 1, { fingerprint: "fp1:a", path: "/etc/passwd" })).toMatchObject({ ok: false });
+    expect(validateJobParams(MEDIA_SVG_CHECK, 2, { fingerprint: "fp1:a", blake3, path: "/etc/passwd" })).toMatchObject({ ok: false });
+    // v1 is gone (no shim).
+    expect(validateJobParams(MEDIA_SVG_CHECK, 1, { fingerprint: "fp1:a" })).toMatchObject({ ok: false });
   });
 
   test("SVG_UNCHECKED is exit 5 (unavailable), the verdicts exit 3", () => {
@@ -132,6 +139,13 @@ describe("verdictOf", () => {
   // Second review of 455bb558, B: where memory is only sampled a brief peak past the limit can
   // pass between two samples, so a pass is kept only when the worker's own peak is at most half
   // the sampler's limit; past it (or unknown) it answers this check, is not kept, and looks back off.
+  test("a pass of other bytes than the key's BLAKE3 is SVG_UNCHECKED {failed}, not kept (6D Decision 29)", () => {
+    const ok = Object.assign(job("succeeded"), { result: { fingerprint: "f", blake3: "a".repeat(64), size: { width: 1, height: 1 }, fonts: [], raster: { width: 1, height: 1 }, millis: 1 } }) as JobView;
+    expect("verdict" in verdictOf(ok, "f", "cgroup", "a".repeat(64))).toBe(true);
+    const other = verdictOf(ok, "f", "cgroup", "b".repeat(64));
+    expect("unchecked" in other ? [other.unchecked.code, (other.unchecked.details as { reason: string }).reason] : other).toEqual(["SVG_UNCHECKED", "failed"]);
+  });
+
   test("where memory is only sampled, a pass is kept only up to half the sampler's limit", () => {
     expect(SAMPLED_KEEP_PEAK_BYTES).toBe(512 * 1024 * 1024);
     const passed = (peakRssBytes?: number) =>
@@ -274,15 +288,38 @@ describe("the check in a real worker", () => {
       return v.ok ? "accepted" : `${v.error?.code} ${v.error?.details.reason}`;
     });
     // Where memory is only sampled (macOS) a 600 MiB peak is past half the sampler's limit: each
-    // check passes and none is kept, the same for all 8 (second review of 455bb558, B).
+    // check passes and none is kept, the same for all 8 (second review of 455bb558, B). Elsewhere
+    // the 8 are one verdict: it is the bytes' (6D Decision 29), checked once.
     const sampledOnly = memoryPolicy(s.t.engine.workers().caps) === "sampled";
-    expect(kept).toEqual(sampledOnly ? [] : Array(8).fill("accepted"));
+    expect(kept).toEqual(sampledOnly ? [] : ["accepted"]);
+    expect(s.submitted()).toBe(sampledOnly ? 8 : 1);
   }, 120_000);
 
   test.runIf(process.platform === "linux")("the worker's address-space limit is SVG_UNSAFE {reason: memory}", async () => {
     const s = await setup();
     const e = await s.fail(write(svg("<!--fin-test:svgCheck:burst-->")));
     expect([e.code, (e.details as { reason: string }).reason, (e.details as { cause: string }).cause], JSON.stringify(e)).toEqual(["SVG_UNSAFE", "memory", "WORKER_CRASHED"]);
+  }, 60_000);
+
+  // Owner decision 2026-11-17: the verdict is the whole file's (its BLAKE3), not the fingerprint's.
+  test("a file sharing another's fingerprint is checked on its own (keyed by content)", async () => {
+    const s = await setup();
+    const paths: [string, string] = [join(work, `f${n++}.svg`), join(work, `f${n++}.svg`)];
+    svgTwins(paths);
+    const [a, b] = paths;
+    expect(await fingerprintOf(a)).toBe(await fingerprintOf(b));
+    expect((await s.probe(a)).kind).toBe("svg");
+    expect(s.submitted()).toBe(1);
+    const e = await s.fail(b);
+    expect(e.code, JSON.stringify(e)).toBe("SVG_UNSAFE");
+    expect(s.submitted()).toBe(2);
+    // Each verdict is kept for its own bytes; at once, twins are two checks.
+    await s.probe(a);
+    expect(s.submitted()).toBe(2);
+    const t = await setup();
+    const [pa, eb] = await Promise.all([t.probe(a), t.fail(b)]);
+    expect([pa.kind, eb.code]).toEqual(["svg", "SVG_UNSAFE"]);
+    expect(t.submitted()).toBe(2);
   }, 60_000);
 
   test("without media checks an SVG is SVG_UNCHECKED", async () => {
@@ -334,7 +371,7 @@ describe("a look's background check (ensure)", () => {
     expect(readdirSync(join(s.serverData, "tmp", "svg-check"))).toEqual([]);
   }, 60_000);
 
-  test("a refusal is kept by fingerprint: looks do not check it again", async () => {
+  test("a refusal is kept: looks do not check it again", async () => {
     const s = await setup();
     const path = write(svg("<g onclick='x()'/>"));
     const fp = await fingerprintOf(path);
@@ -410,6 +447,81 @@ describe("a look's background check (ensure)", () => {
   }, 60_000);
 });
 
+// Re-review of 13c4f520 S2 and O1: looks reach a verdict through the fingerprint index. A refused
+// file sharing a passing one's fingerprint is never listed, and never stops the pass being listed.
+describe("fingerprint twins in looks (svg-check-index)", () => {
+  const twins = () => {
+    const paths: [string, string] = [join(work, `f${n++}.svg`), join(work, `f${n++}.svg`)];
+    svgTwins(paths);
+    return paths;
+  };
+  /** The BLAKE3s a look over one SVG asset (`original` its file) lists. */
+  const listed = async (checks: SvgChecks, fingerprint: string, original: string) => {
+    const inDir = mkdtempSync(join(work, "in-"));
+    const asset = { asset: "a1", kind: "svg", fingerprint, original: { path: original, size: 1, mtimeNs: "0" }, proxies: [] };
+    writeFileSync(join(inDir, "manifest.json"), JSON.stringify({ version: 1, assets: [asset], fonts: {}, pcm: [] }));
+    await writeLookSvgChecks(inDir, checks);
+    return (JSON.parse(readFileSync(join(inDir, "svg-checks.json"), "utf8")) as SvgChecksFile).checks.map((c) => c.blake3);
+  };
+
+  test("A passes, then B is refused: looks list A's bytes, never B's, and start nothing", async () => {
+    const [a, b] = twins();
+    const fp = await fingerprintOf(a);
+    const [hashA, hashB] = await Promise.all([stagedBlake3(a), stagedBlake3(b)]);
+    expect(hashA).not.toBe(hashB);
+    const s = await setup();
+    expect((await s.probe(a)).kind).toBe("svg");
+    expect((await s.fail(b)).code).toBe("SVG_UNSAFE");
+    expect(s.submitted()).toBe(2);
+    expect((await s.checks.passing(fp))?.blake3).toBe(hashA);
+    // A look whose file is either twin lists A's pass (the worker refuses B's bytes, `otherBytes`).
+    expect(await listed(s.checks, fp, a)).toEqual([hashA]);
+    expect(await listed(s.checks, fp, b)).toEqual([hashA]);
+    await s.checks.ensure(fp, a);
+    await s.checks.ensure(fp, b);
+    expect(s.submitted()).toBe(2);
+    // The same after a restart over the same data.
+    await closeTestEngines();
+    const r = await setup({ serverData: s.serverData });
+    expect((await r.checks.passing(fp))?.blake3).toBe(hashA);
+    expect(await listed(r.checks, fp, b)).toEqual([hashA]);
+    expect(r.submitted()).toBe(0);
+  }, 60_000);
+
+  test("B is refused first: a look over A still checks it, then lists it", async () => {
+    const [a, b] = twins();
+    const fp = await fingerprintOf(a);
+    const hashA = await stagedBlake3(a);
+    const s = await setup();
+    expect((await s.fail(b)).code).toBe("SVG_UNSAFE");
+    expect(await s.checks.passing(fp)).toBeUndefined();
+    // A look over B's file lists nothing and starts nothing: its bytes have a kept refusal.
+    expect(await listed(s.checks, fp, b)).toEqual([]);
+    await s.checks.ensure(fp, b);
+    expect(s.submitted()).toBe(1);
+    // A look over A's file checks A (B's refusal is not A's verdict) and the next look lists it.
+    await s.checks.ensure(fp, a);
+    expect(s.submitted()).toBe(2);
+    expect((await s.checks.passing(fp))?.blake3).toBe(hashA);
+    expect(await listed(s.checks, fp, a)).toEqual([hashA]);
+    // A later refusal of B does not take A's place.
+    await closeTestEngines();
+    const r = await setup({ serverData: s.serverData });
+    expect((await r.fail(b)).code).toBe("SVG_UNSAFE");
+    expect((await r.checks.passing(fp))?.blake3).toBe(hashA);
+  }, 60_000);
+
+  test("probed at once, A is listed and B never", async () => {
+    const [a, b] = twins();
+    const fp = await fingerprintOf(a);
+    const hashA = await stagedBlake3(a);
+    const s = await setup();
+    const [pa, eb] = await Promise.all([s.probe(a), s.fail(b)]);
+    expect([pa.kind, eb.code]).toEqual(["svg", "SVG_UNSAFE"]);
+    expect(await listed(s.checks, fp, b)).toEqual([hashA]);
+  }, 60_000);
+});
+
 describe("the verdict store", () => {
   test("the key names the kind's and the pre-pass's versions", async () => {
     const s = await setup();
@@ -417,10 +529,12 @@ describe("the verdict store", () => {
     const dir = join(s.serverData, "media", "svg-checks");
     const [file] = readdirSync(dir);
     const key = JSON.parse((JSON.parse(readFileSync(join(dir, file as string), "utf8")) as { key: string }).key) as unknown[];
+    // The bytes' BLAKE3, not the fingerprint (6D Decision 29).
+    expect(key[0]).toMatch(/^[0-9a-f]{64}$/);
     const v = mediaVersions();
     // The host's memory policy too: the test engine has no cgroups (follow-up review of 6b3cffbb).
     const policy = process.platform === "linux" ? "addressSpace" : process.platform === "win32" ? "jobObject" : "sampled";
-    expect(key.slice(1)).toEqual([v.renderVersion, v.svgStack, MEDIA_SVG_CHECK, 1, v.svgPrepass, policy]);
+    expect(key.slice(1)).toEqual([v.renderVersion, v.svgStack, MEDIA_SVG_CHECK, 2, v.svgPrepass, policy]);
     // 4: the follow-up review of 6b3cffbb's rules (bare `@`, prefixed `style` and `id`, the cost model).
     expect(v.svgPrepass).toBeGreaterThanOrEqual(5);
   }, 60_000);
@@ -486,10 +600,10 @@ describe("a deduped check's staging", () => {
             return Effect.promise(async () => {
               await release.p;
               // The kind's `prepare` reads the staging when the job starts, after the first owner left.
-              const staged = checks.staged("fp1:x");
+              const staged = checks.staged(blake3);
               const v = (staged === undefined
                 ? { id: "j1", state: "failed", error: { code: "JOB_INPUT_INVALID", message: "the SVG to check is no longer staged", details: {} } }
-                : { id: "j1", state: "succeeded", result: { fingerprint: "fp1:x", blake3: "b".repeat(64), size: { width: 1, height: 1 }, fonts: [], raster: { width: 1, height: 1 }, millis: 1 } }) as unknown as JobView;
+                : { id: "j1", state: "succeeded", result: { fingerprint: "fp1:x", blake3, size: { width: 1, height: 1 }, fonts: [], raster: { width: 1, height: 1 }, millis: 1 } }) as unknown as JobView;
               views.push(v);
               return [v];
             });
@@ -500,6 +614,7 @@ describe("a deduped check's staging", () => {
     const b = checks.stagePath() as string;
     writeFileSync(a, "<svg/>");
     writeFileSync(b, "<svg/>");
+    const blake3 = await stagedBlake3(a);
     const pa = Effect.runPromise(Effect.flip(checks.check("fp1:x", a)));
     await aWaits.p;
     const pb = Effect.runPromise(checks.check("fp1:x", b));
@@ -508,7 +623,7 @@ describe("a deduped check's staging", () => {
     const ea = await pa;
     expect([ea.code, (ea.details as { reason: string }).reason]).toEqual(["SVG_UNCHECKED", "timeout"]);
     release.open();
-    expect((await pb).blake3).toBe("b".repeat(64));
+    expect((await pb).blake3).toBe(blake3);
     expect(views.map((v) => v.state)).toEqual(["succeeded"]);
   });
 });

@@ -3,8 +3,8 @@
 // beneath its project's folder, through no symlink (`probe.ts`). `as: "matte"` probes a video file
 // as a matte asset (6D Decision 22). An SVG (6D Decision 13, owner decision 2026-11-15) is only
 // sniffed and staged in-process (fin-node parses no SVG); `media.svgCheck` sanitises, converts and
-// draws it in a cold, single-use worker (the verdict cached by fingerprint, so a re-add is
-// instant): a refusal, crash, hang or memory blow-up there is `SVG_UNSAFE`/`SVG_INVALID`, a check
+// draws it in a cold, single-use worker (the verdict cached by the staged bytes' BLAKE3, so a
+// re-add is instant): a refusal, crash, hang or memory blow-up there is `SVG_UNSAFE`/`SVG_INVALID`, a check
 // that cannot run `SVG_UNCHECKED`. The check's size is the answer's `image` and its font families
 // the answer's `svgFonts`; a family the project does not pin is refused, `FONT_UNPINNED`: the
 // worker draws SVG text with pinned faces only. A Lottie template (6D Decisions 17 and 27) is

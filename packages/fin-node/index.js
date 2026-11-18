@@ -541,6 +541,11 @@ export function probeBeneath(root, path, stage) {
   return call(native.probeBeneath(root, path, stage ?? null));
 }
 
+/** The BLAKE3 (hex) of a probe's staged copy; see `index.d.ts`. */
+export function stagedBlake3(stage) {
+  return call(native.stagedBlake3(stage));
+}
+
 export async function commitJobOutput(from, to, maxBytes, copy, options, cancel) {
   // Options it refuses (a malformed `confineRootId`) throw before the task starts: a rejection too.
   return call(sync(() => native.commitJobOutput(from, to, maxBytes, copy ?? null, options ?? null, cancel ?? null)));

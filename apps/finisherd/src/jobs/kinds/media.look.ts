@@ -85,7 +85,7 @@ export interface MediaKindDeps {
   /** Tests shorten `media.svgCheck`'s limits. */
   readonly svgCheckLimits?: Pick<SvgCheckKindDeps, "timeoutS" | "memory">;
   /** `media.templateCheck`'s staged inputs (6D Decisions 17 and 27); absent: no `media.templateCheck`. */
-  readonly templateChecks?: { readonly staged: (fingerprint: string) => string | undefined };
+  readonly templateChecks?: { readonly staged: (blake3: string) => string | undefined };
   /** Tests shorten `media.templateCheck`'s limits. */
   readonly templateCheckLimits?: Pick<TemplateCheckKindDeps, "timeoutS" | "memory">;
   /** `media.render`'s `PostRender` binder (6E Task 13); absent: no hooks fire. */

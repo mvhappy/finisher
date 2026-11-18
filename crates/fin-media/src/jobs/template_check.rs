@@ -1,4 +1,4 @@
-//! `media.templateCheck` v1 (6D Decisions 17 and 27, spec §11.1): a Lottie template loaded by
+//! `media.templateCheck` v2 (6D Decisions 17, 27 and 29, spec §11.1): a Lottie template loaded by
 //! thorvg and drawn **in a cold, single-use worker** under a time and a memory limit, so a
 //! template that crashes thorvg, hangs it or exhausts memory takes down only that worker. It
 //! draws the first, middle and last frames and one frame with every slot at a value other than
@@ -6,8 +6,10 @@
 //!
 //! `finisherd` submits it from `asset.probe` and from the commit gate (an `asset.add` of kind
 //! `lottieTemplate` from a client commits only with a passing verdict), and keeps the verdict by
-//! ([`TemplateCheckParams::fingerprint`], `RENDER_VERSION`, [`TEMPLATE_STACK`], the kind's
-//! version, the host's memory policy), so a re-add is instant.
+//! ([`TemplateCheckParams::blake3`], `RENDER_VERSION`, [`TEMPLATE_STACK`], the kind's version,
+//! the host's memory policy), so a re-add is instant. The key is the whole file's BLAKE3, never the
+//! probe's sampled fingerprint (6D Decision 29, owner 2026-11-17), and the worker refuses an
+//! input of another BLAKE3, so a verdict is always of the bytes its key names.
 //!
 //! The input is the dotLottie's bytes, copied by the host into the job's `in/template.lottie`
 //! (the bytes the probe read); the worker reads nothing else.
@@ -29,15 +31,18 @@ pub const TEMPLATE_CHECK_SIDE: u32 = 256;
 /// The frames a passing check draws: first, middle, last, and the middle one with every slot set.
 pub const TEMPLATE_CHECK_FRAMES: u32 = 4;
 
-/// `media.templateCheck` v1: check the dotLottie in `in/template.lottie`, whose probe
-/// fingerprint is `fingerprint` (the identity the host keeps the verdict under). `asset`: the
-/// asset id the commit gate checks it for (absent for `asset.probe`: no id yet), for its errors.
+/// `media.templateCheck` v2: check the dotLottie in `in/template.lottie`, whose BLAKE3 is
+/// `blake3` (the identity the host keeps the verdict and dedupes the job under; v1 had none) and
+/// whose probe fingerprint is `fingerprint` (for errors). `asset`: the asset id the commit gate
+/// checks it for (absent for `asset.probe`: no id yet), for its errors.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TemplateCheckParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset: Option<String>,
     pub fingerprint: String,
+    /// The BLAKE3 (hex) of the whole input, as the host staged it: the worker refuses other bytes.
+    pub blake3: String,
 }
 
 /// What a passing check answers.

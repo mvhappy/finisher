@@ -464,6 +464,14 @@ export declare function commitJobOutput(from: string, to: string, maxBytes: numb
 export declare function probe(path: string, stage?: string): Promise<string>;
 
 /**
+ * The BLAKE3 (64 hex digits) of the file at `stage` (a probe's copy under the server's data; looks
+ * also hash an SVG's original, only to skip bytes with a kept refusal): the key of the
+ * `media.svgCheck` and `media.templateCheck` verdicts (6D Decision 29, owner 2026-11-17: the whole
+ * file's hash, not the sampled fingerprint). Streamed on the libuv pool; opened without following a link.
+ */
+export declare function stagedBlake3(stage: string): Promise<string>;
+
+/**
  * `probe` of a file that must be inside `root` (a canonical folder): `path` is `root` joined
  * with plain components, none of them a symlink, decided on the open file (Linux `openat2`
  * `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS`; elsewhere one no-follow open per component, or on

@@ -98,13 +98,13 @@ static MEDIA: &[KindParams] = &[
     },
     KindParams {
         kind: "media.svgCheck",
-        version: 1,
+        version: 2,
         validate: validate_as::<SvgCheckParams>,
         schema: schema_as::<SvgCheckParams>,
     },
     KindParams {
         kind: "media.templateCheck",
-        version: 1,
+        version: 2,
         validate: validate_as::<TemplateCheckParams>,
         schema: schema_as::<TemplateCheckParams>,
     },

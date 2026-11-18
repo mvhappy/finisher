@@ -2,10 +2,14 @@
 // by thorvg only in a cold, single-use `fin-workers media` job before anything commits it, never
 // in finisherd (fin-node links no thorvg). `asset.probe` stages the bytes the probe read and
 // submits a check on a cache miss, then waits; the commit gate (`template-gate.ts`) does the same
-// for an `asset.add` of kind `lottieTemplate` from a client. The verdict is kept by (fingerprint,
-// `RENDER_VERSION`, the thorvg linked: `mediaVersions().templateStack`, the kind's version, and the
-// host's memory policy), in memory and in `<server-data>/media/template-checks/`
+// for an `asset.add` of kind `lottieTemplate` from a client. The verdict is kept by (the staged
+// bytes' BLAKE3, `RENDER_VERSION`, the thorvg linked: `mediaVersions().templateStack`, the kind's
+// version, and the host's memory policy), in memory and in `<server-data>/media/template-checks/`
 // (`verdict-store.ts`, pruned to `TEMPLATE_VERDICTS_KEPT` files), so a re-add is instant.
+// The BLAKE3 is of the whole file as the probe staged it (fin-node's `stagedBlake3`; 6D Decision
+// 29, owner 2026-11-17), never the probe's fingerprint, which samples a file of 192 KiB or more:
+// two templates sharing a fingerprint are each checked. The job's params carry it, its `dedupe`
+// is it, and the worker refuses an input of another BLAKE3, so a verdict is of the bytes it names.
 //
 // A job's end becomes a verdict (`templateVerdictOf`), as `media.svgCheck`'s (`svg-check.ts`):
 // - the worker's own `TEMPLATE_INVALID` (the reader, thorvg's load, its slots, a frame): as is;
@@ -31,9 +35,9 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { FinError, FinErrorData, JobOwner, JobView } from "@finisher/contracts";
 import type { TemplateCheckResult } from "@finisher/core-types";
-import { mediaVersions } from "@finisher/fin-node";
+import { mediaVersions, stagedBlake3 } from "@finisher/fin-node";
 import { Context, Effect } from "effect";
-import { finError } from "../errors.ts";
+import { finError, toFinError } from "../errors.ts";
 import { MEDIA_TEMPLATE_CHECK, MEDIA_TEMPLATE_CHECK_VERSION, TEMPLATE_CHECK_MEMORY } from "../jobs/kinds/media.templateCheck.ts";
 import { type CheckEngine, memoryPolicy } from "./svg-check.ts";
 import { crashOf, makeVerdictStore } from "./verdict-store.ts";
@@ -134,13 +138,12 @@ export interface TemplateChecks {
   /** A fresh path for a probe to stage a template's bytes at (`probe(path, stage)`), or none without server data; `discard` removes it. */
   stagePath(): string | undefined;
   discard(stage: string): Promise<void>;
-  /** The staged bytes of a queued check of `fingerprint` (the kind's `prepare`). */
-  staged(fingerprint: string): string | undefined;
-  /** The kept verdict of `fingerprint` (never runs a check). */
-  known(fingerprint: string): Promise<TemplateVerdict | undefined>;
+  /** The staged bytes of a queued check of the bytes whose BLAKE3 is `blake3` (the kind's `prepare`). */
+  staged(blake3: string): string | undefined;
   /**
-   * The verdict for `fingerprint`, whose bytes are staged at `stage`: kept, else checked now.
-   * Fails with a failed verdict's error or `TEMPLATE_UNCHECKED`, naming `asset` when given.
+   * The verdict for the bytes staged at `stage` (the probe of a file whose fingerprint is
+   * `fingerprint`), by their BLAKE3: kept, else checked now. Fails with a failed verdict's error
+   * or `TEMPLATE_UNCHECKED`, naming `asset` and `fingerprint`.
    */
   check(fingerprint: string, stage: string, asset?: string): Effect.Effect<TemplateCheckResult, FinError>;
   /** Resolves when the store's prunes so far are done (tests). */
@@ -158,7 +161,7 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
   rmSync(stageDir, { recursive: true, force: true });
   const owner: JobOwner = deps.owner ?? { kind: "system", id: "media" };
   const verdicts = makeVerdictStore<TemplateVerdict>(join(serverData, "media", "template-checks"), deps.keep ?? TEMPLATE_VERDICTS_KEPT, deps.log, "template check");
-  /** Each fingerprint's staged copies, one per waiting check: any of them is the job's input. */
+  /** Each BLAKE3's staged copies, one per waiting check: any of them is the job's input. */
   const stagedBy = new Map<string, Set<string>>();
   let versions: ReturnType<typeof mediaVersions> | undefined;
   let bound: CheckEngine | undefined;
@@ -172,29 +175,29 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
     policy = memoryPolicy(engine.workers().caps);
     return policy;
   };
-  const keyOf = (fingerprint: string): string => {
+  const keyOf = (blake3: string): string => {
     versions ??= mediaVersions();
-    return JSON.stringify([fingerprint, versions.renderVersion, versions.templateStack, MEDIA_TEMPLATE_CHECK, MEDIA_TEMPLATE_CHECK_VERSION, policyNow()]);
+    return JSON.stringify([blake3, versions.renderVersion, versions.templateStack, MEDIA_TEMPLATE_CHECK, MEDIA_TEMPLATE_CHECK_VERSION, policyNow()]);
   };
-  const known = (fingerprint: string) => verdicts.lookup(keyOf(fingerprint));
+  const known = (blake3: string) => verdicts.lookup(keyOf(blake3));
   const settle = (v: TemplateVerdict, fingerprint: string, asset?: string): Effect.Effect<TemplateCheckResult, FinError> =>
     v.ok ? Effect.succeed(v.result) : Effect.fail(naming(v.error, fingerprint, asset));
-  const hold = (fingerprint: string, stage: string) => {
-    const s = stagedBy.get(fingerprint) ?? new Set<string>();
+  const hold = (blake3: string, stage: string) => {
+    const s = stagedBy.get(blake3) ?? new Set<string>();
     s.add(stage);
-    stagedBy.set(fingerprint, s);
+    stagedBy.set(blake3, s);
   };
-  const letGo = (fingerprint: string, stage: string) => {
-    const s = stagedBy.get(fingerprint);
+  const letGo = (blake3: string, stage: string) => {
+    const s = stagedBy.get(blake3);
     s?.delete(stage);
-    if (s?.size === 0) stagedBy.delete(fingerprint);
+    if (s?.size === 0) stagedBy.delete(blake3);
   };
 
   /** One job's end, waited for while `stage` is held for it. */
-  const run = (engine: CheckEngine, fingerprint: string, stage: string, asset?: string): Effect.Effect<JobView, FinError> =>
+  const run = (engine: CheckEngine, fingerprint: string, blake3: string, stage: string, asset?: string): Effect.Effect<JobView, FinError> =>
     Effect.gen(function* () {
-      hold(fingerprint, stage);
-      const params = { ...(asset === undefined ? {} : { asset }), fingerprint };
+      hold(blake3, stage);
+      const params = { ...(asset === undefined ? {} : { asset }), fingerprint, blake3 };
       const job = yield* engine.submit(owner, { kind: MEDIA_TEMPLATE_CHECK, params, maxAttempts: 1 });
       const [done] = yield* engine.wait([job.id], { timeoutMs: TEMPLATE_CHECK_WAIT_MS });
       return done as JobView;
@@ -202,26 +205,30 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
       Effect.catch((e: FinError) =>
         Effect.fail(templateUnchecked(fingerprint, e.code === "WAIT_TIMEOUT" ? "timeout" : "workerUnavailable", { code: e.code, message: e.message, details: e.details }, asset)),
       ),
-      Effect.ensuring(Effect.sync(() => letGo(fingerprint, stage))),
+      Effect.ensuring(Effect.sync(() => letGo(blake3, stage))),
     );
 
   const check = (fingerprint: string, stage: string, asset?: string): Effect.Effect<TemplateCheckResult, FinError> =>
     Effect.gen(function* () {
-      const kept = yield* Effect.promise(() => known(fingerprint));
+      // The key: the whole staged file's BLAKE3 (module docs). A stage that cannot be read is no verdict.
+      const blake3 = yield* Effect.tryPromise({ try: () => stagedBlake3(stage), catch: toFinError }).pipe(
+        Effect.mapError((e) => templateUnchecked(fingerprint, "failed", { code: e.code, message: e.message, details: e.details }, asset)),
+      );
+      const kept = yield* Effect.promise(() => known(blake3));
       if (kept !== undefined) return yield* settle(kept, fingerprint, asset);
       const engine = engineNow();
       if (engine === undefined) return yield* Effect.fail(templateUnchecked(fingerprint, "workerUnavailable", undefined, asset));
-      let done = yield* run(engine, fingerprint, stage, asset);
+      let done = yield* run(engine, fingerprint, blake3, stage, asset);
       // A deduped job that started after every owner's staging was gone: the joined result, when
       // another owner's job kept one, else once more with these bytes.
       if (done.state === "failed" && done.error?.code === "JOB_INPUT_INVALID") {
-        const joined = yield* Effect.promise(() => known(fingerprint));
+        const joined = yield* Effect.promise(() => known(blake3));
         if (joined !== undefined) return yield* settle(joined, fingerprint, asset);
-        done = yield* run(engine, fingerprint, stage, asset);
+        done = yield* run(engine, fingerprint, blake3, stage, asset);
       }
       const v = templateVerdictOf(done, fingerprint, policyNow());
       if ("unchecked" in v) return yield* Effect.fail(asset === undefined ? v.unchecked : naming(v.unchecked, fingerprint, asset));
-      if (v.keep) yield* Effect.promise(() => verdicts.store(keyOf(fingerprint), v.verdict));
+      if (v.keep) yield* Effect.promise(() => verdicts.store(keyOf(blake3), v.verdict));
       return yield* settle(v.verdict, fingerprint, asset);
     });
 
@@ -234,8 +241,7 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
       return join(stageDir, `${randomUUID()}.lottie`);
     },
     discard: (stage) => rm(stage, { force: true }).catch(() => undefined),
-    staged: (fingerprint) => stagedBy.get(fingerprint)?.values().next().value,
-    known,
+    staged: (blake3) => stagedBy.get(blake3)?.values().next().value,
     check,
     settled: () => verdicts.settled(),
   };
@@ -248,7 +254,6 @@ function noTemplateChecks(): TemplateChecks {
     stagePath: () => undefined,
     discard: async () => {},
     staged: () => undefined,
-    known: async () => undefined,
     check: (fingerprint, _stage, asset) => Effect.fail(templateUnchecked(fingerprint, "workerUnavailable", undefined, asset)),
     settled: async () => {},
   };
