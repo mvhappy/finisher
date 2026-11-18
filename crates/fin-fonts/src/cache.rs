@@ -222,10 +222,7 @@ impl FontCache {
         self.dir.join(sha256)
     }
 
-    pub(crate) fn part_path(&self, sha256: &str) -> PathBuf {
-        self.dir.join(format!("{sha256}.part"))
-    }
-
+    /// `fin_fetch::json_path` in this cache (a download leaves it until the file is placed).
     pub(crate) fn part_json_path(&self, sha256: &str) -> PathBuf {
         self.dir.join(format!("{sha256}.part.json"))
     }

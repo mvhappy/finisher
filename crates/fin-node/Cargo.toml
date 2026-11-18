@@ -21,6 +21,7 @@ test-hooks = [
     "fin-jobhost/test-hooks",
     "fin-jobs/test-hooks",
     "fin-fonts/test-hooks",
+    "fin-fetch/test-hooks",
     "fin-journal/test-hooks",
     "fin-library/test-hooks",
     "fin-sandbox/test-hooks",
@@ -41,6 +42,8 @@ fin-core = { path = "../fin-core" }
 # Decision 15); allowed by `scripts/check-crate-deps.mjs`.
 fin-container = { path = "../fin-container" }
 fin-fonts = { path = "../fin-fonts" }
+# The model manager's downloads (8C Task 13): 4C's resumable download and the model policy.
+fin-fetch = { path = "../fin-fetch" }
 fin-jobhost = { path = "../fin-jobhost" }
 fin-jobs = { path = "../fin-jobs" }
 fin-journal = { path = "../fin-journal" }
@@ -123,6 +126,10 @@ serde_json = "1"
 fin-core = { path = "../fin-core", features = ["test-measurer"] }
 # `tests/bundled.rs` copies a bundled tree to tamper with it (already in the tree).
 tempfile = "3"
+# `tests/models.rs` runs fin-fetch's loopback HTTPS test server (already in the tree).
+fin-fetch = { path = "../fin-fetch", features = ["test-hooks"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+sha2 = "0.11"
 # `tests/cert.rs` decodes the pairing QR code back to its link (MIT OR Apache-2.0; tests only).
 rqrr = { version = "0.11", default-features = false }
 

@@ -30,6 +30,7 @@ import {
   FramePlanSchema,
 } from "./media.ts";
 import { MEDIA_RPCS } from "./media-rpcs.ts";
+import { MODEL_RPCS } from "./analysis-models.ts";
 import {
   AgentApprovalAnswerPayload,
   AgentApprovalAnswerSuccess,
@@ -569,4 +570,5 @@ export const FinRpcs = RpcGroup.make(
   Rpc.make("training.closedTargets.set", { payload: TrainingClosedTargetsSetPayload, success: TrainingClosedTargetsSuccess, error: FinError }),
   ...DEVICE_RPCS, // 5B: pairing, devices, the environment and settings writes (`device-rpcs.ts`)
   ...REVIEW_RPCS, // 5E: the review workflow, its policy and `history.drop` (`review-rpcs.ts`)
+  ...MODEL_RPCS, // 8C: the model manager (`analysis-models.ts`)
 );
