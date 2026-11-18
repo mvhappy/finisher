@@ -5,6 +5,7 @@
 //! TypeScript the runner (`packages/eval`) uses: `examples/export_schema.rs` prints their JSON
 //! Schema and `packages/eval/scripts/generate.mjs` turns it into `src/generated/eval-types.ts`.
 
+pub mod process;
 pub mod task;
 
 pub use task::{EvalTask, Score, TaskError};

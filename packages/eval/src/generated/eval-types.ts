@@ -1,6 +1,6 @@
 /* eslint-disable */
 /**
- * Generated from the JSON Schema of crates/fin-eval's EvalTask and Score by scripts/generate.mjs.
+ * Generated from the JSON Schema of the fin-eval types crates/fin-eval/examples/export_schema.rs lists, by scripts/generate.mjs.
  * Do not edit by hand: change the Rust types and run `pnpm --filter @finisher/eval generate`.
  */
 
@@ -305,6 +305,150 @@ export interface Process {
    */
   undos: number;
   wallMs: number;
+}
+/**
+ * One approval card. `by` is the answering principal's kind (`console`, `local`, …) or the
+ * store's own value for a decision no principal made (`harness`); absent while unanswered.
+ *
+ * This interface was referenced by `FinEval`'s JSON-Schema
+ * via the `definition` "RecordApproval".
+ */
+export interface RecordApproval {
+  by?: string | null;
+  decision?: string | null;
+  kind: string;
+  status: string;
+}
+/**
+ * A `fin` call without its arguments.
+ *
+ * This interface was referenced by `FinEval`'s JSON-Schema
+ * via the `definition` "RecordFinCall".
+ */
+export interface RecordFinCall {
+  /**
+   * A hash of the whole argv, keyed per record: equal within one record exactly when the
+   * argv is, and never reversible to the text.
+   */
+  argvHash: string;
+  /**
+   * The command words (`item.trim`), when the argv starts with some.
+   */
+  command?: string | null;
+}
+/**
+ * One conversation node: its kind and, for calls and errors, what can be counted.
+ *
+ * This interface was referenced by `FinEval`'s JSON-Schema
+ * via the `definition` "RecordNode".
+ */
+export interface RecordNode {
+  callId?: string | null;
+  /**
+   * A failed `toolResult`'s or an `error` node's code (`OTHER` when it is not one).
+   */
+  code?: string | null;
+  /**
+   * A `toolCall` that runs `fin`.
+   */
+  fin?: RecordFinCall | null;
+  kind: string;
+  /**
+   * A `toolResult`'s outcome.
+   */
+  ok?: boolean | null;
+  seq: number;
+  /**
+   * A `toolCall`'s tool name (`other` when it is not a plain name).
+   */
+  tool?: string | null;
+}
+/**
+ * What became of one of the session's transactions (`via`, `verdict`, `by` as the store has them).
+ *
+ * This interface was referenced by `FinEval`'s JSON-Schema
+ * via the `definition` "RecordOutcome".
+ */
+export interface RecordOutcome {
+  by: string;
+  verdict: string;
+  via: string;
+}
+/**
+ * This interface was referenced by `FinEval`'s JSON-Schema
+ * via the `definition` "RecordRun".
+ */
+export interface RecordRun {
+  endedAt?: number | null;
+  seq: number;
+  startedAt: number;
+  status: string;
+  stopReason?: string | null;
+  trigger: string;
+}
+/**
+ * This interface was referenced by `FinEval`'s JSON-Schema
+ * via the `definition` "RecordSession".
+ */
+export interface RecordSession {
+  createdAt: number;
+  endedAt?: number | null;
+  harness: string;
+  id: string;
+  provider: string;
+  status: string;
+  /**
+   * The code that interrupted or ended it (`BUDGET_EXCEEDED`, `serverRestart`, `userEnded`).
+   */
+  statusReason?: string | null;
+  usage: RecordUsage;
+}
+/**
+ * The session's running total (contracts `Usage`).
+ *
+ * This interface was referenced by `FinEval`'s JSON-Schema
+ * via the `definition` "RecordUsage".
+ */
+export interface RecordUsage {
+  cacheRead: number;
+  cacheWrite: number;
+  costBasis?: string | null;
+  input: number;
+  moneyMicros: number;
+  output: number;
+  reasoning: number;
+}
+/**
+ * This interface was referenced by `FinEval`'s JSON-Schema
+ * via the `definition` "RecordTx".
+ */
+export interface RecordTx {
+  attribution: string;
+  callId?: string | null;
+}
+/**
+ * One session's run record.
+ *
+ * This interface was referenced by `FinEval`'s JSON-Schema
+ * via the `definition` "RunRecord".
+ */
+export interface RunRecord {
+  approvals: RecordApproval[];
+  nodes: RecordNode[];
+  /**
+   * The `session_tx_outcomes` rows of the session's transactions.
+   */
+  outcomes: RecordOutcome[];
+  /**
+   * Oldest first.
+   */
+  runs: RecordRun[];
+  session: RecordSession;
+  /**
+   * The session's `session_txs` rows.
+   */
+  txs: RecordTx[];
+  v: number;
 }
 /**
  * The result of scoring one run of one task.
