@@ -8,6 +8,7 @@
 // `SVG_INVALID {reason: hung}` and `SVG_UNSAFE {reason: memory}`; a server with no media checks
 // answers `SVG_UNCHECKED`. A look lists only passing verdicts in `in/svg-checks.json` and starts
 // checks for the SVGs it meets without one.
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -404,6 +405,21 @@ describe("a look's background check (ensure)", () => {
     expect(submits).toBe(2);
   });
 
+  // Landing review of b8cbee63, S2: a FIFO (size 0) at a look's SVG path is never opened, so its
+  // read cannot block a libuv thread and wedge the look staging every later SVG waits behind.
+  test.skipIf(process.platform === "win32")("a FIFO in an SVG's place stalls nothing", async () => {
+    const s = await setup();
+    const fifo = join(work, `fifo${n++}.svg`);
+    execFileSync("mkfifo", [fifo]);
+    await s.checks.ensure("fp1:fifo", fifo);
+    const path = write(svg('<rect width="3" height="4"/>'));
+    const fp = await fingerprintOf(path);
+    await s.checks.ensure(fp, path);
+    expect(await s.checks.passing(fp)).toBeDefined();
+    // The hash itself refuses a handle that is not a regular file, without blocking on it.
+    await expect(stagedBlake3(fifo)).rejects.toMatchObject({ code: "IO_ERROR" });
+  }, 30_000);
+
   // D4 (Batch Q review of CLI-3): a second run after a lost staging shares the first's deadline,
   // so `asset.probe` is held at most the budget table's wait, not twice it.
   test("a second run of a check gets what is left of one deadline", async () => {
@@ -421,7 +437,9 @@ describe("a look's background check (ensure)", () => {
         },
       }),
     });
-    await Effect.runPromiseExit(checks.check("ab".repeat(32), "stage"));
+    // A real staged file: the check keys it by its BLAKE3 before it runs anything.
+    const stage = write(svg("<g/>"));
+    await Effect.runPromiseExit(checks.check("ab".repeat(32), stage));
     expect(runs).toBe(2);
     expect(waits[0]).toBeLessThanOrEqual(600);
     expect(waits[1]).toBeLessThanOrEqual(600 - 400 + 20);

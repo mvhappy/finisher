@@ -44,7 +44,7 @@
 // answers this check but is not kept, and looks back off it (second review of 455bb558, B).
 import { randomUUID } from "node:crypto";
 import { mkdirSync, rmSync } from "node:fs";
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { FinError, FinErrorData, JobOwner, JobView } from "@finisher/contracts";
 import type { RenderManifest, SvgCheckResult, SvgChecked, SvgChecks as SvgChecksFile } from "@finisher/core-types";
@@ -340,7 +340,12 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
         // One look's read or staging at a time (re-review of fd583fd4: a look meeting several large
         // unchecked SVGs would otherwise copy them all at once on the libuv pool); the checks
         // themselves queue in the job engine.
-        const hashed = staging.then(async () => ((await stat(path)).size <= SVG_CHECK_MAX_BYTES ? stagedBlake3(path) : undefined));
+        // Only a regular file is hashed (`lstat`: a link, a FIFO or a device is never opened here,
+        // so its read cannot hold a pool thread and this queue; the hash refuses one too).
+        const hashed = staging.then(async () => {
+          const st = await lstat(path);
+          return st.isFile() && st.size <= SVG_CHECK_MAX_BYTES ? stagedBlake3(path) : undefined;
+        });
         staging = hashed.catch(() => undefined);
         const now = await hashed.catch(() => undefined);
         const known = now === undefined ? undefined : await lookup(now);
