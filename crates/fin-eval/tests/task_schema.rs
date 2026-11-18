@@ -276,13 +276,14 @@ fn check_task_validates_a_task_directory() {
 }
 
 #[test]
-fn score_is_not_implemented_yet() {
+fn score_without_its_files_is_a_usage_error() {
+    // `score` itself is covered by tests/score.rs; without --task and --record it is usage (2).
     let out = Command::new(env!("CARGO_BIN_EXE_fin-eval"))
         .arg("score")
         .output()
         .unwrap();
-    assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("not implemented until Task 5"));
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--task"));
 }
 
 #[test]
