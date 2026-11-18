@@ -365,12 +365,12 @@ fn session_finish(backend: &dyn Backend, g: &Globals, keep: bool) -> Result<Valu
 
 /// A branch view's id; an empty one would be written to `fin-config.json`, whose check then
 /// refuses the file.
-fn branch_id(view: &Value) -> Result<&str, CoreError> {
+pub(super) fn branch_id(view: &Value) -> Result<&str, CoreError> {
     match view["id"].as_str() {
         Some(id) if !id.is_empty() => Ok(id),
         _ => Err(crate::output::internal(
             "the server answered a branch without an id",
-            json!({ "branch": view }),
+            json!({ "branch": crate::error_bounds::describe(view) }),
         )
         .with_fix("report this as a bug in finisherd")),
     }

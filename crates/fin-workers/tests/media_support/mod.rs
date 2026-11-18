@@ -55,6 +55,18 @@ pub fn gpu_or_skip(test: &str) -> bool {
     }
 }
 
+/// [`gpu_or_skip`] for a platform-codec row: `FIN_REQUIRE_PLATFORM_CODECS=1` requires the GPU
+/// too, so a required row cannot pass untested on a machine whose GPU did not open.
+pub fn platform_gpu_or_skip(test: &str) -> bool {
+    if std::env::var("FIN_REQUIRE_PLATFORM_CODECS").as_deref() == Ok("1") {
+        if let Err(e) = Gpu::from_env(false) {
+            panic!("{test}: FIN_REQUIRE_PLATFORM_CODECS=1 but no GPU adapter ({e})")
+        }
+        return true;
+    }
+    gpu_or_skip(test)
+}
+
 /// The decoder the worker opens for the fixtures' 8-bit 4:2:0 AV1 clips (the first of
 /// `fin_codecs::probe::backends()`: VideoToolbox on an Apple M3 or later, Microsoft's Media
 /// Foundation decoder on Windows with the AV1 Video Extension, else dav1d): its

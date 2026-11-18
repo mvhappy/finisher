@@ -3,8 +3,10 @@
 //! (pass 2, rebuilt here from the same plan and decoded sources and checked against the
 //! report's `mixDigest` before anything is compared):
 //!
-//! - **loudness:** the decoded track's integrated loudness within ±0.1 LU of pass 2's, for Opus
-//!   (`av1-web`) and, on Linux, AAC-LC through vo-aacenc (`test-av1-aac`);
+//! - **loudness:** the decoded track's integrated loudness within the encoder's A1 bound of pass
+//!   2's ([`a1_lu`]: ±0.1 LU, ±0.15 LU for Media Foundation's AAC), with no loudness warning in
+//!   the report, for Opus (`av1-web`), on Linux AAC-LC through vo-aacenc (`test-av1-aac`) and
+//!   on Windows through Media Foundation's AAC encoder at 192, 256 and 320 kb/s;
 //! - **lag 0:** the cross-correlation of each decoded channel with pass 2's peaks at lag 0 over
 //!   the whole range (a priming cut one sample off moves both, one channel delayed moves one);
 //! - **A/V start offset ≤ 1 ms** measured on flash/beep pairs (`fin_media::testing::sync`: a
@@ -34,11 +36,13 @@ use fin_audio::testing::signals::{pink, sine};
 use fin_codecs::audio::testing::flac::flac;
 use fin_codecs::audio::testing::wav::{WavFormat, wav};
 use fin_core::{Op, Project, Rational, TrackAdd, TrackKind};
-use fin_media::Size;
 use fin_media::jobs::RenderParams;
 use fin_media::jobs::render::{ExportReport, audio_sample_at};
 use fin_media::testing::sync::{beep, beep_onsets, flash_frames, mean_luma, sync_picture};
+use fin_media::{AudioCodec, Size};
 use media_support::gpu_or_skip;
+#[cfg(windows)]
+use media_support::platform_gpu_or_skip;
 use render_support::{
     Media, asset_id, av1_clip, clip, decoded_audio, each_frame, integrated, long_tests, params,
     pass2, project, q, range, render,
@@ -47,7 +51,22 @@ use render_support::{
 const SIZE: Size = Size::new(320, 180);
 /// A1's loudness tolerance and the A/V offset bound (spec §13.2).
 const A1_LU: f64 = 0.1;
+/// Media Foundation's AAC encoder's own A1 bound (owner decision, 2026-11-17): on Windows 11 it
+/// decodes this programme 0.115 LU quiet at 192 kb/s, 0.105 at 256 and 0.085 at 320, its own
+/// behaviour rather than the export's gain stage.
+const A1_LU_MEDIAFOUNDATION_AAC: f64 = 0.15;
 const AV_MAX_S: f64 = 0.001;
+
+/// A1's loudness bound for the report's `audio.codec` and `audio.encoder`: a copy of the
+/// worker's `render_verify::a1_lu`, which a test binary cannot import ([`a1`] checks through the
+/// report's warnings that the worker's bound is not stricter; the worker's unit test pins its
+/// values). Only Media Foundation's AAC is wider.
+fn a1_lu(codec: AudioCodec, encoder: &str) -> f64 {
+    match (codec, encoder) {
+        (AudioCodec::Aac, "mediafoundation") => A1_LU_MEDIAFOUNDATION_AAC,
+        _ => A1_LU,
+    }
+}
 /// Lags searched either side of 0 (25 ms: wider than any codec's priming error).
 const MAX_LAG: usize = 1200;
 
@@ -155,14 +174,16 @@ fn best_lag(want: &[f32], got: &[f32], max: usize) -> (i64, f64) {
     (best.0, best.1 / norm)
 }
 
-/// A1 on one export: the decoded track is the range's length, its loudness within ±0.1 LU of
-/// pass 2's and each channel's cross-correlation with pass 2's peaks at lag 0.
+/// A1 on one export: the decoded track is the range's length, its loudness within the
+/// encoder's bound ([`a1_lu`]) of pass 2's with no `EXPORT_QUALITY_LOW` loudness warning in the
+/// report, and each channel's cross-correlation with pass 2's peaks at lag 0.
 ///
 /// The programme is band-limited ([`programme`]): Opus codes nothing above 20 kHz, so pink
 /// noise with its full band up to 24 kHz decodes 0.17–0.18 LU quieter at 160 kb/s (measured:
 /// −14.180 against −14.002 LUFS; vo-aacenc at 192 kb/s −0.07 LU). That is the codec's band, not
 /// the export's loudness, and programme material carries next to nothing there.
 fn a1(row: &str, p: &Project, params: &RenderParams, out: &Path, report: &ExportReport) {
+    let lu = a1_lu(report.audio.codec, &report.audio.encoder);
     let want = pass2(p, params, &sources(p), report);
     let got = decoded_audio(out);
     let samples = range(p, params.from, params.to).samples;
@@ -179,9 +200,14 @@ fn a1(row: &str, p: &Project, params: &RenderParams, out: &Path, report: &Export
         "{row}: the report's pass 2 {after} vs {lw}"
     );
     assert!(
-        (lg - lw).abs() <= A1_LU,
-        "{row}: decoded {lg:.3} LUFS vs pass 2 {lw:.3} (A1: ±{A1_LU} LU)"
+        (lg - lw).abs() <= lu,
+        "{row}: decoded {lg:.3} LUFS vs pass 2 {lw:.3} (bound: ±{lu} LU)"
     );
+    // Within this bound the worker's verify warns of nothing: its bound is not stricter.
+    let warned: Vec<_> = (report.warnings.iter())
+        .filter(|w| w.code == "EXPORT_QUALITY_LOW" && w.details["what"] == "loudness")
+        .collect();
+    assert!(warned.is_empty(), "{row}: {warned:?}");
     // Each channel on its own: a codec or muxer that moves one channel moves only its lag.
     let (lag_l, corr_l) = best_lag(&want.l, &got.l, MAX_LAG);
     let (lag_r, corr_r) = best_lag(&want.r, &got.r, MAX_LAG);
@@ -194,9 +220,10 @@ fn a1(row: &str, p: &Project, params: &RenderParams, out: &Path, report: &Export
         "{row}: the decoded right channel is {lag_r} samples off pass 2"
     );
     eprintln!(
-        "A1 {row}: {samples} samples, decoded {lg:.3} vs pass 2 {lw:.3} LUFS (Δ {:+.3} LU), \
-         lag L {lag_l} R {lag_r}, correlation L {corr_l:.4} R {corr_r:.4}",
-        lg - lw
+        "A1 {row}: {samples} samples, decoded {lg:.3} vs pass 2 {lw:.3} LUFS (Δ {:+.3} LU, \
+         bound ±{lu} LU for {}), lag L {lag_l} R {lag_r}, correlation L {corr_l:.4} R {corr_r:.4}",
+        lg - lw,
+        report.audio.encoder
     );
 }
 
@@ -544,4 +571,69 @@ fn mix_digest_equal_for_pcm_sources() {
     } else {
         eprintln!("mix_digest_equal_for_pcm_sources: no pinned value for this OS yet (Task 22)");
     }
+}
+
+/// Media Foundation's AAC (Windows) at the stereo bitrates from the test template's 192 kb/s
+/// up to the master templates' 320 kb/s, each within its own bound, ±0.15 LU.
+#[cfg(windows)]
+#[test]
+fn a1_aac_mf() {
+    if !platform_gpu_or_skip("a1_aac_mf") {
+        return;
+    }
+    let (_d, root) = dir();
+    let p = noise_project(&root);
+    for kbps in [192, 256, 320] {
+        let mut params = params(&p, "test-av1-aac", q("1/3"), q("2"));
+        params.template.audio.bitrate = kbps * 1000;
+        let (job, report) = render(&p, &params);
+        assert_eq!(report.audio.encoder, "mediafoundation");
+        assert_eq!(report.audio.bitrate, kbps * 1000);
+        let row = format!("aac_mf {kbps} kb/s");
+        a1(&row, &p, &params, &job.out().join("export.mp4"), &report);
+    }
+}
+
+/// Every other encoder keeps A1's ±0.1 LU; only Media Foundation's AAC is wider.
+#[test]
+fn a1_bound_per_encoder() {
+    assert_eq!(a1_lu(AudioCodec::Aac, "mediafoundation"), 0.15);
+    for (codec, encoder) in [
+        (AudioCodec::Aac, "vo-aacenc"),
+        (AudioCodec::Aac, "audiotoolbox"),
+        (AudioCodec::Opus, "libopus"),
+        (AudioCodec::Opus, "mediafoundation"),
+    ] {
+        assert_eq!(a1_lu(codec, encoder), 0.1, "{codec:?} {encoder}");
+    }
+}
+
+/// The export's AAC priming is Media Foundation's measured one (0: the MFT's first packet holds
+/// the first samples), the edit list says so, and the decoded track is the range exactly.
+#[cfg(windows)]
+#[test]
+fn aac_mf_priming_exact() {
+    if !platform_gpu_or_skip("aac_mf_priming_exact") {
+        return;
+    }
+    let (_d, root) = dir();
+    let p = noise_project(&root);
+    let params = params(&p, "test-av1-aac", q("0"), q("1"));
+    let (job, report) = render(&p, &params);
+    assert_eq!(
+        (report.audio.encoder.as_str(), report.audio.priming),
+        ("mediafoundation", 0)
+    );
+    let out = job.out().join("export.mp4");
+    let d = fin_container::Demuxer::open(std::fs::File::open(&out).unwrap(), &Default::default())
+        .unwrap();
+    let a = d.info().audio.clone().unwrap();
+    assert_eq!(a.priming, 0, "the edit's media time");
+    assert!(a.padding < 1024, "{a:?}");
+    let samples = range(&p, params.from, params.to).samples;
+    assert_eq!(
+        decoded_audio(&out).len() as u64,
+        samples,
+        "the decoded track is the range"
+    );
 }
