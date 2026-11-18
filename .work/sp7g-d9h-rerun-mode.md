@@ -5,14 +5,15 @@
 decision 2026-11-18): a copy of an undo, redo or revert re-runs `Internal` at every hop.
 
 ## Status
-- Fix landed: copies re-run by origin root kind; 4 new tests failed first (INVALID_OP
-  `sides` at the second hop), now pass.
+- Done; ready for the coordinator to merge.
 
 ## Next step
-- Full fin-core, workspace, gates verification.
+- Coordinator review and merge.
 
 ## Blockers/questions
 - None.
 
 ## Last verification
-- `cargo test -p fin-core --test merge_rerun_mode`: 4 passed.
+- fmt, clippy `-D warnings`: clean. `cargo test -p fin-core`: 1047 passed.
+- `FIN_REQUIRE_SERVER=1 cargo test --workspace --no-fail-fast`: 5178 passed, 5 ignored.
+- `node scripts/gates.mjs`: 40 passed. `pnpm test:gates`, `pnpm sandbox:suite`: ok.
