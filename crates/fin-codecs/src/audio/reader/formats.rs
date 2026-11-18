@@ -171,14 +171,15 @@ impl AudioReader {
 /// AAC for the AAC backend, as it is presented: `info`'s rate, channels, priming and padding
 /// are set, and the frames to skip and the length returned.
 ///
-/// In CAF, the `pakt` as `fin_container::caf::aac_presented` validates it (the length
-/// `fin-probe` reports): its priming skipped, its valid frames presented, the packets' rest the
-/// padding; `MEDIA_CORRUPT` for a table that does not fit its packets or that symphonia read
-/// (`pakt.1`: it stated a delay, padding or length) where `fin_container::caf` did not. No
-/// decoder trims any priming itself. Any other reader's own delay, padding and length stand.
-/// HE-AAC decodes at its SBR rate, twice the core rate a CAF `desc` states (and its
-/// `pakt` counts in), and HE-AAC v2's mono core to stereo: the counts are scaled to the
-/// decoder's rate (the duration `fin-probe` reports at the core rate is unchanged).
+/// A CAF `pakt` as `fin_container::caf::aac_presented` validates it (the length `fin-probe`
+/// reports): its priming skipped, its valid frames presented, the packets' rest the padding;
+/// `MEDIA_CORRUPT` for a table that does not fit its packets or that symphonia read (`pakt.1`:
+/// it stated a delay, padding or length) where `fin_container::caf` did not. No decoder trims
+/// any priming itself. Any other reader's own delay, padding and length stand. HE-AAC decodes
+/// at its SBR rate, twice the core rate a CAF `desc` states (and its `pakt` counts in), and
+/// HE-AAC v2's mono core to stereo: the rate and channels are what `fin-probe` reports (both
+/// read `fin-container`'s `AacOutput::decoded` of the AudioSpecificConfig, symphonia's extra
+/// data) and the counts are scaled to that rate (the duration is unchanged).
 fn present_aac(
     info: &mut AudioTrackInfo,
     declared: Option<u64>,
@@ -193,31 +194,14 @@ fn present_aac(
         },
         _ => (info.priming as u64, info.padding as u64, declared),
     };
-    let (rate, out) = (info.sample_rate, aac_out(asc));
-    let k = match out {
-        Some((out, _)) if rate > 0 && out > rate && out % rate == 0 => u64::from(out / rate),
-        _ => 1,
-    };
-    if out.is_some_and(|(_, ch)| ch == 2) && info.channels == 1 {
-        info.channels = 2;
+    let out = asc.and_then(fin_container::demux::aac::from_asc);
+    let k = u64::from(out.map_or(1, |o| o.sbr_factor(info.sample_rate)));
+    if let Some(o) = out {
+        (info.sample_rate, info.channels) = o.decoded(info.sample_rate, info.channels);
     }
     let scale = |n: u64| n.saturating_mul(k);
-    info.sample_rate = u32::try_from(scale(rate.into())).unwrap_or(0);
     // A `pakt`'s counts are `i32`, symphonia's `u32`: doubled, they still fit.
     info.priming = u32::try_from(scale(skip)).unwrap_or(u32::MAX);
     info.padding = u32::try_from(scale(padding)).unwrap_or(u32::MAX);
     Ok((scale(skip), left.map(scale)))
-}
-
-/// The rate and channels the OS codec decodes an AudioSpecificConfig (symphonia's extra data)
-/// to: HE-AAC's SBR rate and HE-AAC v2's stereo, else the core's; `None` without one that
-/// parses.
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
-fn aac_out(asc: Option<&[u8]>) -> Option<(u32, u32)> {
-    super::super::aac_config::parse_asc(asc?).map(|a| (a.out_rate, a.out_channels()))
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-fn aac_out(_: Option<&[u8]>) -> Option<(u32, u32)> {
-    None
 }

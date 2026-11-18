@@ -2,7 +2,9 @@
 //! and MP3, read with symphonia's format readers only: no decoder is opened here, so the probe
 //! never decodes audio. WAV keeps its own parser (`wav.rs`). The sample rate and channel count
 //! come from the track's parameters; the duration is the playable frames (delay and padding
-//! excluded) over the rate:
+//! excluded) over the rate. AAC (in CAF) reports what the decoder outputs and `fin-codecs`'
+//! reader presents ([`fin_container::demux::aac::AacOutput::decoded`]): HE-AAC's `desc` states
+//! its core, half the SBR rate and, for HE-AAC v2, mono; the duration is the stated one.
 //!
 //! - AIFF, CAF, FLAC: the length the container states (symphonia's `num_frames`); for AAC in
 //!   CAF, the `pakt`'s valid frames as `fin_container::caf` validates them (what `fin-codecs`'
@@ -23,6 +25,7 @@
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 
+use fin_container::demux::aac;
 use fin_core::{AssetKind, AudioInfo, CoreError, Rational};
 use serde_json::json;
 use symphonia::core::codecs::CodecParameters;
@@ -224,6 +227,11 @@ pub(crate) fn probe<R: Read + Seek + Send + Sync>(
     }
     let delay = u64::from(track.delay.unwrap_or(0));
     let opus = params.codec == CODEC_ID_OPUS;
+    // symphonia's extra data for AAC is the bare AudioSpecificConfig (of a CAF `kuki`).
+    let decoded = match params.codec == CODEC_ID_AAC {
+        true => params.extra_data.as_deref().and_then(aac::from_asc),
+        false => None,
+    };
     let estimated =
         kind == AudioKind::Mp3 && !exact && track.delay.is_none() && track.padding.is_none();
     let frames = match (kind, estimated, stated) {
@@ -273,10 +281,11 @@ pub(crate) fn probe<R: Read + Seek + Send + Sync>(
                 &format!("the {} file has no audio frames", kind.name()),
             )
         })?;
+    let (sample_rate, channels) = decoded.map_or((rate, channels), |o| o.decoded(rate, channels));
     Ok(Probe {
         duration: Some(duration),
         audio: Some(AudioInfo {
-            sample_rate: rate,
+            sample_rate,
             channels,
         }),
         ..Probe::of(AssetKind::Media)

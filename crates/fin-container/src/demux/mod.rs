@@ -4,7 +4,7 @@
 //! A file that starts with the EBML magic is read by the WebM/Matroska demuxer ([`webm`]) into
 //! the same tracks.
 
-mod aac;
+pub mod aac;
 mod audio;
 mod codec_config;
 mod colour;
