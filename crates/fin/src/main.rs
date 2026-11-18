@@ -8,6 +8,7 @@ mod agent_session;
 mod auth;
 mod backend;
 mod budget;
+mod busy_retry;
 mod client;
 mod client_fonts;
 mod commands;

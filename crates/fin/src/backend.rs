@@ -299,8 +299,9 @@ impl Online {
         result
     }
 
+    /// A read-only call retries a brief `ENGINE_BUSY` (`crate::busy_retry`); a write never.
     fn call(&self, tag: &str, payload: Value) -> Result<Value, CoreError> {
-        self.with_client(|c| c.call(tag, payload))
+        crate::busy_retry::retry_busy(tag, || self.with_client(|c| c.call(tag, payload.clone())))
     }
 
     fn call_as<T: DeserializeOwned>(&self, tag: &str, payload: Value) -> Result<T, CoreError> {
