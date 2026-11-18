@@ -1,18 +1,19 @@
 # sp6f-t20 — 6F Task 20: harness page and Playwright runner
 
 ## Goal
-Harness page + Playwright runner (Chromium, Electron, Electron + open-codecs ffmpeg); the six smoke specs pass on Linux.
+Harness page + Playwright runner (Chromium, Electron, Electron + open-codecs ffmpeg); smoke specs pass on Linux.
 
 ## Status
-- Smoke specs: 17 passed, 1 skipped (Electron-only row on Chromium), FIN_GPU=software, no display (Ozone headless).
-- Written: packages/preview/harness/*, scripts/fetch-electron-ffmpeg.{mjs,d.mts,test.mjs}, build-preview.mjs harness step.
+- Done: smoke 17 passed, 1 skipped (Electron-only row on Chromium) via `pnpm --filter @finisher/preview harness -- smoke`.
+- Done: preview vitest 7/7, tsc (src + harness), build-wasm test, 31 non-cargo gate scripts, npm-age.
 
 ## Next step
-- Finish the verify list: pnpm harness -- smoke, preview vitest, tsc, gates, FIN_REQUIRE_WASM build-wasm test; then push.
+- Run the cargo steps of `scripts/gates.mjs` (clippy, wasm checks) once the disk has 25 GB free.
+- Run `pnpm check:crate-age` (534 lookups; timed out at 250 s uncached; no crate changes in this branch).
 
 ## Blockers/questions
-- The fixture-project generator (fixtures.ts) is deferred to Task 13, the first spec that reads a project.
-- Needs packages/fin-node built (`pnpm --filter @finisher/fin-node build`) for finisherd to start.
+- Fixture-project generator (fixtures.ts) deferred to Task 13, the first spec that reads a project.
+- Playwright's Electron launch flaked once under load 48; the fixture now retries it (3 attempts).
 
 ## Last verification
-- playwright test -c harness/playwright.config.ts: 17 passed, 1 skipped.
+- Chromium, electron, electron-open-codecs: 6 rows each, FIN_GPU=software, no display (Ozone headless).
