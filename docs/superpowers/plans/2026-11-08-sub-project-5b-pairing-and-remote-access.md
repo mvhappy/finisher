@@ -21,7 +21,7 @@
 
 **Tech Stack:**
 - Node 24.22 (the repository's Node): `node:https`, `node:crypto` (AES-256-GCM, SHA-256, HMAC), `node:os` `networkInterfaces`; Effect 4.0.6; `ws` 8 (already direct); **`jose` 6** (MIT, no dependencies; exact pin, the newest 6.x at least 7 days old at the start of Task 7); vitest.
-- Rust 2024 in `fin-node`: **`keyring` 3** pinned exactly (`=3.x.y`, the newest 3.x at least 7 days old at the start of Task 2, recorded in `TASKS.md` and in spec §5 as built) with `default-features = false` and `apple-native`, `windows-native`, `async-secret-service`, `async-io`, `crypto-rust` (the pure-Rust `zbus` Secret Service; `zbus` pinned through the lock file and checked by `cargo deny`); **`rcgen` 0.14** with the `ring` provider (`ring` is Apache-2.0 AND ISC, allowed); **`qrcode` 0.14** with only `svg`; `ring` `aead` for the wrapped file store (already in the tree through `rcgen`).
+- Rust 2024 in `fin-node`: **`keyring` 3** pinned exactly (`=3.x.y`, the newest 3.x at least 7 days old at the start of Task 2, recorded in spec §5 as built) with `default-features = false` and `apple-native`, `windows-native`, `async-secret-service`, `async-io`, `crypto-rust` (the pure-Rust `zbus` Secret Service; `zbus` pinned through the lock file and checked by `cargo deny`); **`rcgen` 0.14** with the `ring` provider (`ring` is Apache-2.0 AND ISC, allowed); **`qrcode` 0.14** with only `svg`; `ring` `aead` for the wrapped file store (already in the tree through `rcgen`).
 - **No other new dependency.** No ACME client, no JWT library, no mDNS.
 
 **Spec:** `docs/specs/2026-11-07-sub-project-5-control-plane-design.md` revision 6: §1.2, §2, §3.2–3.5, §3.7, **§5** (all of it), §9, §10, §12 decisions 3, 4, 6, §13, §14 items 4, 5, 9, 10; and the 5A as-built constraints in §4.3 (tickets, Host and Origin, the 16 pre-upgrade slots, the per-owner caps), §4.4 (the chain), §4.7 (the console challenge is the confirmation model), §4.15–4.17 (Decisions as built, owner decisions, the residual that `server.stop` from a device must become confirmable). Parent: arch §5 (`AuthProvider`, `ConnectRelay` as extension points only), §16.
@@ -55,7 +55,7 @@
 - **Before each commit, every task runs** `rtk cargo test --workspace`, `rtk pnpm test` and `rtk pnpm gates`; tasks that touch the server's answers also run `rtk pnpm e2e` once at the end.
 - Commits use Conventional Commits, author `mvhappy <333925574+mvhappy@users.noreply.github.com>`, trailer `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 - Prefix shell commands with `rtk`, after `source .superpowers/env.sh`.
-- **Tracker:** each task ticks its line in `TASKS.md` under "Sub-project 5B", in the same commit.
+- **Tracker:** each task ticks its line in the branch's `.work/` handoff file, in the same commit.
 - **Batches:**
   - A: Task 1, then Tasks 2, 3 and 6 (in any order);
   - B: Tasks 4, 5, 7 (4 needs only Task 1);
@@ -157,7 +157,7 @@
 
 **Files:**
 - Create: `packages/contracts/src/{devices.ts, device-rpcs.ts}`, `apps/finisherd/src/control/migrations/devices/0001.ts`, `apps/finisherd/src/auth/devices.ts`.
-- Modify: `packages/contracts/src/{rpc.ts (spread `DEVICE_RPCS`), scopes.ts (the rules, `unconfirmedIf` on `RuleOf`/`RpcRule`), auth.ts (`defaultScopes("device")`), audit.ts (details for `pair.*`, `device.*`, `listener.*`, `env.*`, `settings.write`, new `identity.rotate`), index.ts}`, `crates/fin/src/output.rs` and `apps/finisherd/src/console/exit-codes.ts` (the codes of Decision 33), `crates/fin-core/src/events/names.rs` (`RPC_METHODS`), `apps/finisherd/src/handlers.ts` (stub handlers answering `INTERNAL {reason: notYet}` until their task, so the mapped types hold), `TASKS.md`.
+- Modify: `packages/contracts/src/{rpc.ts (spread `DEVICE_RPCS`), scopes.ts (the rules, `unconfirmedIf` on `RuleOf`/`RpcRule`), auth.ts (`defaultScopes("device")`), audit.ts (details for `pair.*`, `device.*`, `listener.*`, `env.*`, `settings.write`, new `identity.rotate`), index.ts}`, `crates/fin/src/output.rs` and `apps/finisherd/src/console/exit-codes.ts` (the codes of Decision 33), `crates/fin-core/src/events/names.rs` (`RPC_METHODS`), `apps/finisherd/src/handlers.ts` (stub handlers answering `INTERNAL {reason: notYet}` until their task, so the mapped types hold).
 - Test: `packages/contracts/src/scopes.test.ts`, `packages/contracts/src/audit.test.ts`, `apps/finisherd/test/devices-store.test.ts`.
 
 **Interfaces:**
@@ -193,7 +193,7 @@ Decisions 1–3, 33.
 
 **Files:**
 - Create: `crates/fin-node/src/vault/{mod.rs, keychain.rs, file.rs}`, `crates/fin-node/src/identity.rs`, `apps/finisherd/src/secrets/{vault.ts, vault-box.ts}`.
-- Modify: `crates/fin-node/Cargo.toml` (`keyring` exact pin and features), `crates/fin-node/src/lib.rs`, `packages/fin-node` (typings), `apps/finisherd/src/secrets/store.ts` (Windows through `ensurePrivateDir`; the box from the vault), `apps/finisherd/src/main.ts` (open the vault after the control store; the identity key; `server.status` warnings), `apps/finisherd/src/server-admin.ts`, `THIRD_PARTY_NOTICES.md`, `deny.toml` if a licence needs naming, `TASKS.md` (the pinned versions).
+- Modify: `crates/fin-node/Cargo.toml` (`keyring` exact pin and features), `crates/fin-node/src/lib.rs`, `packages/fin-node` (typings), `apps/finisherd/src/secrets/store.ts` (Windows through `ensurePrivateDir`; the box from the vault), `apps/finisherd/src/main.ts` (open the vault after the control store; the identity key; `server.status` warnings), `apps/finisherd/src/server-admin.ts`, `THIRD_PARTY_NOTICES.md`, `deny.toml` if a licence needs naming, the branch's `.work/` handoff file (the pinned versions).
 - Test: `crates/fin-node/tests/vault.rs`, `apps/finisherd/test/vault.test.ts`, `apps/finisherd/test/secrets.test.ts` (extended).
 
 **Interfaces:**
@@ -216,7 +216,7 @@ export function vaultBox(vault: Vault): SecretBox;   // Sealed v2; opens v1
 Decisions 4–7.
 
 - [ ] **Step 1: Write failing tests:** `file_store_is_private` (0600/0700; Windows DACL through `checkPrivateDir`), `wrapped_file_store_round_trips`, `wrapped_file_with_wrong_key_is_secrets_key_invalid`, `associated_data_binds_name_and_env` (a file renamed or moved to another env does not open), `locked_secret_service_falls_back_without_prompt` (a fake backend that answers `Locked`), `keychain_error_falls_back`, `identity_key_persists`, `identity_spki_mismatch_refuses_start`, `lost_identity_with_devices_is_rotation` (devices revoked, audited), `vault_box_seals_and_opens`, `v1_values_open_and_reseal`, `secret_store_runs_on_windows` (no `SECRET_STORE_UNAVAILABLE`), `no_dbus_feature` (`cargo tree -e features -p fin-node` has no `dbus`); keychain round trips behind `FIN_TEST_KEYCHAIN=1`.
-- [ ] **Step 2: Implement.** Pin `keyring` exactly; record the version, its `zbus` version and the date in `TASKS.md`.
+- [ ] **Step 2: Implement.** Pin `keyring` exactly; record the version, its `zbus` version and the date in the spec.
 - [ ] **Step 3: Run** the gates → PASS. **Commit** `feat(fin-node,finisherd): a vault with keychain and file stores, the identity key, sealed secrets`.
 
 ### Task 3: Certificates, SPKI pins and QR codes — tier: sonnet — after Task 2
@@ -242,7 +242,7 @@ Decisions 6, 8, 9.
 ### Task 4: Confirmations for every human principal — tier: opus — after Task 1
 
 **Files:**
-- Modify: `apps/finisherd/src/chain/chain.ts` (the confirmation stage asks `needsConfirmation` with the principal: devices only for `server.stop`; the `service` opt-out console-only; `unconfirmedIf`), `apps/finisherd/src/auth/challenges.ts` (`console.challenge` for `console` and `device`), `apps/finisherd/src/handlers.ts` (the `console.challenge` handler's principal check), `packages/contracts/src/scopes.ts` (`needsConfirmation(tag, payload, facts, principal)`), `TASKS.md` (ticks the 5B line "make `server.stop` … confirmable by a device").
+- Modify: `apps/finisherd/src/chain/chain.ts` (the confirmation stage asks `needsConfirmation` with the principal: devices only for `server.stop`; the `service` opt-out console-only; `unconfirmedIf`), `apps/finisherd/src/auth/challenges.ts` (`console.challenge` for `console` and `device`), `apps/finisherd/src/handlers.ts` (the `console.challenge` handler's principal check), `packages/contracts/src/scopes.ts` (`needsConfirmation(tag, payload, facts, principal)`), the branch's `.work/` handoff file (ticks the 5B line "make `server.stop` … confirmable by a device").
 - Test: `apps/finisherd/test/chain.test.ts` (the 5A test "a device with auth.admin must confirm it" becomes the positive case), `apps/finisherd/test/challenges-device.test.ts`.
 
 **Interfaces:**
@@ -261,7 +261,7 @@ Decisions 21–23.
 
 **Files:**
 - Create: `apps/finisherd/src/net/routes.ts`, `apps/finisherd/src/env/{descriptor.ts, moved.ts, rpc.ts}`.
-- Modify: `crates/fin-node/src/lib.rs` (`serverIdentity` napi with `renewed`), `apps/finisherd/src/main.ts` (route discovery; the moved check after the control store opens; `finisherd.json` rewrite on reset), `apps/finisherd/src/control/db.ts` (`meta.envState`, `identitySpki`; minting a new `envId` for `env.reset`), `apps/finisherd/src/auth/credentials.ts` (revoke every credential on reset through the one path), `apps/finisherd/src/server-admin.ts` (`server.status` gains `env.state`, `routes`, `spki`), `apps/finisherd/src/handlers.ts` (spread `envHandlers`), `TASKS.md`.
+- Modify: `crates/fin-node/src/lib.rs` (`serverIdentity` napi with `renewed`), `apps/finisherd/src/main.ts` (route discovery; the moved check after the control store opens; `finisherd.json` rewrite on reset), `apps/finisherd/src/control/db.ts` (`meta.envState`, `identitySpki`; minting a new `envId` for `env.reset`), `apps/finisherd/src/auth/credentials.ts` (revoke every credential on reset through the one path), `apps/finisherd/src/server-admin.ts` (`server.status` gains `env.state`, `routes`, `spki`), `apps/finisherd/src/handlers.ts` (spread `envHandlers`).
 - Test: `apps/finisherd/test/routes.test.ts`, `apps/finisherd/test/env.test.ts`.
 
 **Interfaces:**
@@ -287,7 +287,7 @@ Decisions 10, 30, 31.
 
 **Files:**
 - Create: `apps/finisherd/src/http/{front.ts, cors.ts, limits.ts}`.
-- Modify: `apps/finisherd/src/upgrade.ts` (`makeTicketedWebSocketServer` takes a `listener` description: its Host list, Origin list, pool size, per-address cap, and the HTTP handler; `loopbackHosts` stays), `apps/finisherd/src/config.ts` (`server.*` settings read; `cachedOrigins` covers `server.remote.origins`), `TASKS.md`.
+- Modify: `apps/finisherd/src/upgrade.ts` (`makeTicketedWebSocketServer` takes a `listener` description: its Host list, Origin list, pool size, per-address cap, and the HTTP handler; `loopbackHosts` stays), `apps/finisherd/src/config.ts` (`server.*` settings read; `cachedOrigins` covers `server.remote.origins`).
 - Test: `apps/finisherd/test/http-front.test.ts`, `apps/finisherd/test/upgrade-limits.test.ts` (extended).
 
 **Interfaces:**
@@ -313,7 +313,7 @@ Decisions 11–13.
 
 **Files:**
 - Create: `apps/finisherd/src/auth/{dpop.ts, nonces.ts}`, `tests/fixtures/auth/dpop.json` (RFC 9449's examples and generated cases with fixed fake keys).
-- Modify: `apps/finisherd/package.json` (`jose` exact pin), `pnpm-lock.yaml`, `THIRD_PARTY_NOTICES.md`, `TASKS.md`.
+- Modify: `apps/finisherd/package.json` (`jose` exact pin), `pnpm-lock.yaml`, `THIRD_PARTY_NOTICES.md`.
 - Test: `apps/finisherd/test/dpop.test.ts`.
 
 **Interfaces:**
@@ -333,7 +333,7 @@ Decisions 14, 15.
 
 **Files:**
 - Create: `apps/finisherd/src/auth/{pairing.ts, device-rpc.ts}`, `crates/fin-core/src/events/payloads/auth.rs`.
-- Modify: `crates/fin-core/src/events/{kinds.rs (`auth.pair` v1, `Finisherd`), names.rs (`PLATFORMS`, `ROUTE_KINDS`), payloads/mod.rs}`, the regenerated schema and `generated.ts`, `apps/finisherd/src/http/front.ts` (the `/pair/*` routes), `apps/finisherd/src/handlers.ts` (spread `deviceHandlers`), `apps/finisherd/src/main.ts`, `TASKS.md`.
+- Modify: `crates/fin-core/src/events/{kinds.rs (`auth.pair` v1, `Finisherd`), names.rs (`PLATFORMS`, `ROUTE_KINDS`), payloads/mod.rs}`, the regenerated schema and `generated.ts`, `apps/finisherd/src/http/front.ts` (the `/pair/*` routes), `apps/finisherd/src/handlers.ts` (spread `deviceHandlers`), `apps/finisherd/src/main.ts`.
 - Test: `apps/finisherd/test/pairing.test.ts`, `crates/fin-core/tests/events.rs` (golden).
 
 **Interfaces:**
@@ -360,7 +360,7 @@ Decisions 17–21, 33.
 
 **Files:**
 - Create: `apps/finisherd/src/auth/device-tokens.ts`.
-- Modify: `apps/finisherd/src/http/front.ts` (`/auth/token`, `/auth/ws-ticket`), `apps/finisherd/src/auth/{revoke.ts (devices), tickets.ts (device owner keys)}`, `apps/finisherd/src/auth/device-rpc.ts` (`auth.device.*`, `auth.devices.watch`, `auth.revokeSelf` for devices), `apps/finisherd/src/connections.ts` (`DEVICE_REVOKED` for devices; `seen`), `TASKS.md`.
+- Modify: `apps/finisherd/src/http/front.ts` (`/auth/token`, `/auth/ws-ticket`), `apps/finisherd/src/auth/{revoke.ts (devices), tickets.ts (device owner keys)}`, `apps/finisherd/src/auth/device-rpc.ts` (`auth.device.*`, `auth.devices.watch`, `auth.revokeSelf` for devices), `apps/finisherd/src/connections.ts` (`DEVICE_REVOKED` for devices; `seen`).
 - Test: `apps/finisherd/test/device-tokens.test.ts`, `apps/finisherd/test/device-revoke.test.ts`.
 
 **Interfaces:**
@@ -383,7 +383,7 @@ Decisions 16, 24, 25.
 
 **Files:**
 - Create: `apps/finisherd/src/net/remote.ts`.
-- Modify: `apps/finisherd/src/settings-write.ts` (generalised patches), `apps/finisherd/src/config.ts` (`server.remote`, `server.projectRoots`, `server.loopback` schemas), `apps/finisherd/src/main.ts` (the remote listener in the server's scope; `FIN_LISTEN`; `server.loopback.port`; `test` options of Decision 34), `apps/finisherd/src/connections.ts` (`Transport` gains `wss`), `apps/finisherd/src/server-admin.ts` (listeners with `spki` and source), `apps/finisherd/src/handlers.ts` (`settings.write`), `apps/finisherd/src/env.ts` (`FIN_LISTEN`, `FIN_TLS_CERT`, `FIN_TLS_KEY`, `FIN_SECRETS`, `FIN_SECRETS_KEY_FILE` documented and kept out of `childEnv`), `packages/contracts/src/auth.ts` (`ServerStatusSuccess` listeners), `TASKS.md`.
+- Modify: `apps/finisherd/src/settings-write.ts` (generalised patches), `apps/finisherd/src/config.ts` (`server.remote`, `server.projectRoots`, `server.loopback` schemas), `apps/finisherd/src/main.ts` (the remote listener in the server's scope; `FIN_LISTEN`; `server.loopback.port`; `test` options of Decision 34), `apps/finisherd/src/connections.ts` (`Transport` gains `wss`), `apps/finisherd/src/server-admin.ts` (listeners with `spki` and source), `apps/finisherd/src/handlers.ts` (`settings.write`), `apps/finisherd/src/env.ts` (`FIN_LISTEN`, `FIN_TLS_CERT`, `FIN_TLS_KEY`, `FIN_SECRETS`, `FIN_SECRETS_KEY_FILE` documented and kept out of `childEnv`), `packages/contracts/src/auth.ts` (`ServerStatusSuccess` listeners).
 - Test: `apps/finisherd/test/remote-listener.test.ts`, `apps/finisherd/test/settings-write.test.ts` (extended).
 
 **Interfaces:**
@@ -401,7 +401,7 @@ Decisions 26–29, 34.
 ### Task 11: Allowed roots for devices — tier: opus — after Task 1 (Task 10 for `server.projectRoots` writes)
 
 **Files:**
-- Modify: `apps/finisherd/src/chain/resolve.ts` (`rootsOf`: device roots; `ChainProjects.allowedRoots?`), `apps/finisherd/src/chain/authorize.ts` (paths of every resolver for devices), `apps/finisherd/src/main.ts` (the roots source: settings, open projects, 5D's library registry when present), `TASKS.md`.
+- Modify: `apps/finisherd/src/chain/resolve.ts` (`rootsOf`: device roots; `ChainProjects.allowedRoots?`), `apps/finisherd/src/chain/authorize.ts` (paths of every resolver for devices), `apps/finisherd/src/main.ts` (the roots source: settings, open projects, 5D's library registry when present).
 - Test: `apps/finisherd/test/device-roots.test.ts`.
 
 **Interfaces:**
@@ -419,7 +419,7 @@ Decision 32.
 
 **Files:**
 - Create: `apps/finisherd/src/console/commands/{pair.ts, devices.ts, remote.ts, tls.ts, env.ts}`.
-- Modify: `apps/finisherd/src/console/main.ts` (`COMMANDS`, `HELP`), `apps/finisherd/src/console/format.ts` (QR text, pin groups), `TASKS.md`.
+- Modify: `apps/finisherd/src/console/main.ts` (`COMMANDS`, `HELP`), `apps/finisherd/src/console/format.ts` (QR text, pin groups).
 - Test: `apps/finisherd/test/console-remote.test.ts`.
 
 **Commands:** `pair [--label <text>] [--ttl <d>]` (prints the link, `browserLink` when there is one and the QR code; waits on `auth.pair.pending`; for each request shows the device name, platform and safety code and asks approve, reject or skip, each answer through the console's own confirmation (5A §4.7: approving is y/N); Ctrl-C leaves the offer to expire), `devices [--all] [--json]`, `revoke <id>`, `remote enable [--listen <host:port>] [--tls self-signed | --cert <file> --key <file>] [--public-url <url>]`, `remote disable`, `remote status [--json]`, `tls show [--json]`, `tls rotate`, `env show [--json]`, `env name <name>`, `env adopt`, `env reset`. Mutations need a TTY and the console's confirmation (5A §4.7, owner decision of 2026-11-08): y/N (`revoke <id>` too, like `agent revoke`), or the target typed back for what cannot be undone: `env reset` takes the environment's name and `tls rotate` the word `tls`; the console sends the challenge code itself. `tls rotate`, `env reset` and `remote enable` say first what they do (who must pair again, that the server opens to the network, and for `self-signed` that browsers need trusted files or an SSH tunnel on the same port).
@@ -447,10 +447,10 @@ Decision 32.
 
 ### Task 14: Spec as built, architecture pointer, README and tracker — tier: sonnet — after Task 13
 
-**Files:** `docs/specs/2026-11-07-sub-project-5-control-plane-design.md` (§5 rewritten **as built**, with a §5.12 mapping every Decision of this plan to As built or Deviation, §5.13 owner decisions and review fixes, §5.14 residuals; §3.3, §3.4 and §4.17 updated; the pinned versions of `keyring`, `zbus`, `rcgen`, `qrcode` and `jose`), `docs/specs/2026-11-01-finisher-architecture-design.md` (a §27 item "Sub-project 5B as built"; §16's pinning sentence points at owner decision 3), `README.md` ("Remote access": off by default, `remote enable`, trusted certificate files or an SSH tunnel on the same port for browsers, self-signed pins for the app, pairing and safety codes, revoking, `env adopt|reset`, `FIN_LISTEN` and the Docker notes, `FIN_SECRETS` and the keychain; "Security model": devices and their confirmations, what the code does not stop in a compromised renderer, the raw-shell residual for pairing), `TASKS.md`.
+**Files:** `docs/specs/2026-11-07-sub-project-5-control-plane-design.md` (§5 rewritten **as built**, with a §5.12 mapping every Decision of this plan to As built or Deviation, §5.13 owner decisions and review fixes, §5.14 residuals; §3.3, §3.4 and §4.17 updated; the pinned versions of `keyring`, `zbus`, `rcgen`, `qrcode` and `jose`), `docs/specs/2026-11-01-finisher-architecture-design.md` (a §27 item "Sub-project 5B as built"; §16's pinning sentence points at owner decision 3), `README.md` ("Remote access": off by default, `remote enable`, trusted certificate files or an SSH tunnel on the same port for browsers, self-signed pins for the app, pairing and safety codes, revoking, `env adopt|reset`, `FIN_LISTEN` and the Docker notes, `FIN_SECRETS` and the keychain; "Security model": devices and their confirmations, what the code does not stop in a compromised renderer, the raw-shell residual for pairing).
 
 - [ ] **Step 1:** Write the as-built notes from the code; list every deviation.
-- [ ] **Step 2: TASKS:** tick the 5B lines; record residuals (Decision 23's renderer statement, Decision 29's same-port tunnels, the unwrapped file store) and follow-ups for sub-project 9 (the device key in the keychain, the pairing pages, `TLS_PIN_MISMATCH`, the confirmation dialog).
+- [ ] **Step 2: Handoff:** tick the 5B lines; record residuals (Decision 23's renderer statement, Decision 29's same-port tunnels, the unwrapped file store) and follow-ups for sub-project 9 (the device key in the keychain, the pairing pages, `TLS_PIN_MISMATCH`, the confirmation dialog).
 - [ ] **Step 3: Run** the gates → PASS. **Commit** `docs: record sub-project 5B as built`.
 
 ### Task 15: Cross-platform validation (controller-run; needs hosts) — tier: opus (controller)
@@ -460,7 +460,7 @@ On macOS, Windows 11 and the Linux VM, as a non-elevated user; host details in `
 - [ ] **Step 1:** `cargo test --workspace`, `pnpm test`, `pnpm gates`, `pnpm e2e` on each OS.
 - [ ] **Step 2: Secret stores:** `FIN_TEST_KEYCHAIN=1` round trips on the macOS Keychain (a signed build, and the prompt an unsigned one gets, recorded), Windows Credential Manager (the identity PEM under its 2,560-byte limit), the Linux Secret Service unlocked, locked (falls back without a prompt) and absent (headless); the wrapped file store under Docker with `FIN_SECRETS_KEY_FILE`.
 - [ ] **Step 3: Cross-host `remote`:** the e2e scenario's device client on a second host over `lan` (self-signed, pinned) and over `tailscale` with `tailscale cert` files (WebPKI); the macOS and Windows firewall prompts at the first non-loopback listen (expected; recorded); a browser on another host through an SSH tunnel on the same port; a browser on a trusted-certificate route; Docker with `FIN_LISTEN` and `publicUrl`.
-- [ ] **Step 4: Measure** and record (TASKS and spec): DPoP verification p50/p99, token and ticket round trips over TLS on the LAN, the cost of a certificate remake.
+- [ ] **Step 4: Measure** and record (in the spec): DPoP verification p50/p99, token and ticket round trips over TLS on the LAN, the cost of a certificate remake.
 - [ ] **Step 5:** Fix what fails (one commit each, with a test); re-run Step 1.
 
 ---

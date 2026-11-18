@@ -341,7 +341,7 @@ describe("freshness and cost (Decision 5)", () => {
   });
 
   test("no_hooks_costs_a_lookup_and_stats", { timeout: 60_000 }, async () => {
-    // Load-sensitive (TASKS.md pattern): strict p99 bounds only with FIN_STRICT_TIMING=1.
+    // Load-sensitive (the repository pattern): strict p99 bounds only with FIN_STRICT_TIMING=1.
     const strict = process.env.FIN_STRICT_TIMING === "1";
     const f = fixture();
     managed(f, [hook("m", "UserPrompt", [])]);

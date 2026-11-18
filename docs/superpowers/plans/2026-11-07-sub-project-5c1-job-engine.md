@@ -49,7 +49,7 @@
 - **Before each commit, every task runs** `rtk cargo test --workspace`, `rtk pnpm test` and `rtk pnpm gates`. Tasks 6 and 9a–12 also run `rtk pnpm e2e` once at the end (it must stay green; 5C-1 adds no scenario, Task 12 says why).
 - Commits use Conventional Commits, author `mvhappy <333925574+mvhappy@users.noreply.github.com>`, trailer `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 - Prefix shell commands with `rtk`, after `source .superpowers/env.sh`.
-- **Tracker:** Task 1 adds a "Sub-project 5C-1: job engine" section to `TASKS.md` with one line per task; each task ticks its line, with as-built notes, in its own commit.
+- **Tracker:** Task 1 adds its task lines to the branch's `.work/` handoff file with one line per task; each task ticks its line, with as-built notes, in its own commit.
 - **Batches and order:**
   - A: Task 1 → Task 2. Task 7 starts after Task 1; Task 8 after Task 7. Tasks 7 and 8 run beside Tasks 2–6 (they touch only TS files and need only Task 1's generated types).
   - B: Task 3 → Tasks 4 and 5 in parallel (each implements Task 3's `KillDomain` trait in its own files: `unix/`, `linux/` vs `windows/`); Task 6 after Task 3, beside 4 and 5.
@@ -321,7 +321,7 @@
 
 ### Events and plugins
 
-42. **The sink** (spec §6.8): `JobEventSink {jobDone, workerExit, forward}`. **`job.done` is at least once** (9b review M4): a terminal row is marked announced only after the sink took its `job.done`; a sink that throws, or a crash in between, has it sent again at the next start, with the run statistics stored with the terminal row (`jobs.stats`, chain step 2). Consumers dedupe by the job id, which `jobDone(event, job)` passes beside the payload (the journal payload has no id). Until diagnostics D4 wires the journal into `finisherd`, the engine is given `memorySink()` (tests read it; `finisherd` keeps the last 1,000 and logs them at debug). D4 replaces it with a journal sink (a TASKS follow-up).
+42. **The sink** (spec §6.8): `JobEventSink {jobDone, workerExit, forward}`. **`job.done` is at least once** (9b review M4): a terminal row is marked announced only after the sink took its `job.done`; a sink that throws, or a crash in between, has it sent again at the next start, with the run statistics stored with the terminal row (`jobs.stats`, chain step 2). Consumers dedupe by the job id, which `jobDone(event, job)` passes beside the payload (the journal payload has no id). Until diagnostics D4 wires the journal into `finisherd`, the engine is given `memorySink()` (tests read it; `finisherd` keeps the last 1,000 and logs them at debug). D4 replaces it with a journal sink (a Gitea issue).
     - **`job.done`** (`kv` 1), for every job that reaches a terminal state: `kind`, `family`, `outcome: succeeded|failed|cancelled|interrupted`, `code?`, `attempts`, `priority`, `warm`, `queuedMs`, `runMicros`, `items?`, `itemsFailed?`, `isolated`, `helpers`, plus the kind's `journal(job)` extra fields (sub-project 6's `kv` 2).
     - **`worker.exit`**, for every process 5C started, the watchdog excepted: `role`, `family`, `helperKind?`, `pluginId?` (the sink hashes it into `plugin: Hashed`), `reason`, `exitCode?`, `signal?`, `jobsServed`, `lifetimeS`, `sandboxed`. `reason` is one of `done|idleExpired|recycled|cancelled|killed|crashed|hung|stalled|abandoned|spawnFailed|oom|protocolError`; **`oom` and `protocolError` are added** here (the kind is new, so no bump).
     - **Name tables**, in `fin-core/src/events/names_jobs.rs`, with a drift test that keeps the registered kinds and families inside them:
@@ -563,7 +563,7 @@ None. The plan follows spec revision 3. The details it adds are engineering choi
   - `crates/fin-core/src/events/{kinds.rs (two registry lines, kv 1, sources [Finisherd]), names.rs (TABLES), payloads/mod.rs}`;
   - `crates/fin-store/examples/export_schema.rs` and its `Cargo.toml` dev-dependency (export the envelope, the test kinds' params and results, `JobDone` and `WorkerExit`);
   - `packages/core-types` (regenerated);
-  - `TASKS.md` (the new 5C-1 section).
+  - the branch's `.work/` handoff file (the new 5C-1 section).
 - Test: `crates/fin-jobs/tests/{envelope.rs, worker_runtime.rs, calls.rs}`; the fin-core kinds and name-table tests extended.
 
 **Interfaces:** the `fin-jobs` block under **Frozen interfaces**, plus:
@@ -704,7 +704,7 @@ pub(crate) trait KillDomain: Send + Sync {
 ```
 The `Spawner` block under **Frozen interfaces**. Decisions 3, 4, 9–13, 17–19a, 21, 23. Files: `host.rs` ≤ 450 lines (group and process tables, event dispatch), `proc.rs` the reader and waiter threads, `writer.rs` the bounded per-process writer, `timers.rs` one timer thread with a binary heap.
 
-- [ ] **Step 0 (macOS, before anything else):** `sigcont_resumes_start_suspended`: a process made with `POSIX_SPAWN_START_SUSPENDED` writes nothing until `kill(pid, SIGCONT)`, then runs. If it fails, implement Decision 13's fallback and note it in TASKS before going on.
+- [ ] **Step 0 (macOS, before anything else):** `sigcont_resumes_start_suspended`: a process made with `POSIX_SPAWN_START_SUSPENDED` writes nothing until `kill(pid, SIGCONT)`, then runs. If it fails, implement Decision 13's fallback and note it in the branch's `.work/` handoff file before going on.
 - [ ] **Step 1: Write failing tests** (Unix now; Task 5 makes `host_common.rs` run on Windows):
   - `host_common.rs`:
     - `spawn_hello_start_result_exit`, `bundled_program_resolves_only_known_names`;
@@ -875,7 +875,7 @@ Events go through one bounded `ThreadsafeFunction` called with `ThreadsafeFuncti
   - `apps/finisherd/src/control/migrations/jobs/0001.ts`;
   - `apps/finisherd/src/jobs/{store.ts, kinds.ts, events.ts}`;
   - `apps/finisherd/src/jobs/kinds/test.ts` (the `test`, `testbad` and `testplugin` families and kinds; registered only when the engine is built with `testKinds: true`).
-- Modify: `packages/contracts/src/index.ts`, `TASKS.md`.
+- Modify: `packages/contracts/src/index.ts`.
 - Test: `apps/finisherd/test/jobs/{store.test.ts, kinds.test.ts, events.test.ts}`.
 
 Needs only Task 1 (the generated `JobDone`, `WorkerExit` and test-kind types). `test_kinds_match_rust_params` runs against fin-node's `validateJobParams` and so is skipped with a notice until Task 6 is in; Task 9a removes the skip.
@@ -958,7 +958,7 @@ export class QueueIndex { add(j: QueuedJob): void; remove(id: string): void; siz
 
 **Files:**
 - Create: `apps/finisherd/src/jobs/{engine.ts, runner.ts, host.ts, files.ts, layer.ts, view.ts, calls.ts}`.
-- Modify: `apps/finisherd/src/jobs/store.ts` (only if a query is missing), `apps/finisherd/test/jobs/kinds.test.ts` (drop the Task 7 skip), `TASKS.md`.
+- Modify: `apps/finisherd/src/jobs/store.ts` (only if a query is missing), `apps/finisherd/test/jobs/kinds.test.ts` (drop the Task 7 skip).
 - Test: `apps/finisherd/test/jobs/{engine.test.ts, runner.test.ts, files.test.ts, hooks.test.ts, calls.test.ts}`, `apps/finisherd/test/support/jobs.ts` (an engine over a temp server data, the test-hooks `fin-workers`, short `Timing`, `TestClock` where needed).
 
 **Interfaces:** `JobEngine`, `JobEngineTag`, `layerJobEngine` under **Frozen interfaces**. Until later tasks: helpers, pause and abandonment answer `WORKER_UNAVAILABLE {notYet}` (Task 9b); a `warm` kind runs cold and `warm(family)` succeeds doing nothing (Task 11); failures use a minimal "fail" policy (Task 10).
@@ -1087,7 +1087,7 @@ Decisions 31, 32.
   - `apps/finisherd/scripts/jobs-budget.ts`.
 - Modify:
   - `apps/finisherd/src/main.ts`: import `jobs/store.ts` before the store opens; `ensurePrivateDir(<server-data>/jobs)`; `layerJobEngine` after the control store, with `memorySink`; `engine.close()` in the shutdown path before the store closes; one start log line with `caps()`;
-  - `scripts/gates.mjs`, `TASKS.md`.
+  - `scripts/gates.mjs`.
 
 **Why no e2e scenario here:** 5C-1 has no RPC and no `fin` command; the first `fin`-driven job scenario comes with 5C-2 (`fin wait`) and 6A-2 (`fin look`). `kill.test.ts` drives a real engine process instead.
 
@@ -1101,7 +1101,7 @@ Decisions 31, 32.
 - [ ] **Step 2: Budget script** (`jobs-budget.ts`, release builds). It prints a table; Task 14 records it.
   - store statements p99 with 10k jobs and 40k items (≤ 1 ms);
   - warm hand-off p99 under Task 11's load (≤ 5 ms);
-  - spawn → `hello` p50/p95 for `test.echo` (recorded; 6A-2's budget is ≤ 150 ms p95), **also with `finisherd`'s heap grown to 1 GiB resident** (Linux forks with `pre_exec`, so page-table copying scales with the parent; recorded, and if p95 passes 150 ms, a TASKS follow-up for a small spawn helper process);
+  - spawn → `hello` p50/p95 for `test.echo` (recorded; 6A-2's budget is ≤ 150 ms p95), **also with `finisherd`'s heap grown to 1 GiB resident** (Linux forks with `pre_exec`, so page-table copying scales with the parent; recorded, and if p95 passes 150 ms, a Gitea issue for a small spawn helper process);
   - cancel → tree gone p95.
 - [ ] **Step 3: Run** the gates and `rtk pnpm e2e` → PASS. **Commit** `feat(finisherd): start the job engine with the server; host-death tests and the worker spawn gate`.
 
@@ -1114,7 +1114,7 @@ Decisions 31, 32.
   - fold §6.10's interface additions into the sections they amend;
   - §10 rows for `fast-check` and `libc`; §11 decisions referenced.
 - `docs/specs/2026-11-01-finisher-architecture-design.md`: the §27 pointer "Sub-project 5C-1 as built", and §7's `fin-workers` line.
-- `TASKS.md`: tick the line, and add the follow-ups:
+- Tick the line in the branch's `.work/` handoff file, and open Gitea issues for the follow-ups:
   - **D4 replaces `memorySink` with the journal sink**;
   - 5C-2: the RPCs and ownership checks; `server.status` reports `caps()`;
   - sub-project 7: implement `Spawner`, the self-sandbox function and `job_limits` (active process 1 for the `worker` profile), and deny process creation in the `worker` profile;
@@ -1137,7 +1137,7 @@ On macOS (Apple silicon), Windows 11 (non-elevated) and the Linux VM; host detai
   - `test.crash` `segv` and `fastfail` show no WER dialog;
   - Defender does not slow spawn → `hello` beyond the recorded p95 (note it if it does).
 - [ ] **Step 4: macOS specifics:** the watchdog survives `Ctrl-C` in the terminal that runs `finisherd` until `finisherd` exits, then cleans up; QoS read back with `taskinfo` or `ps -o pri`; `ri_phys_footprint` against Activity Monitor's memory column for `test.oom`.
-- [ ] **Step 5: Measure** with `jobs-budget.ts` on each OS and record in TASKS and the spec: statement p99, warm hand-off p99 under load, spawn → `hello` p50/p95 (normal and 1 GiB heap), cancel → tree gone p95, and the watchdog's cleanup time after host death.
+- [ ] **Step 5: Measure** with `jobs-budget.ts` on each OS and record in the spec: statement p99, warm hand-off p99 under load, spawn → `hello` p50/p95 (normal and 1 GiB heap), cancel → tree gone p95, and the watchdog's cleanup time after host death.
 - [ ] **Step 6:** Fix what fails (one commit each, with a test); re-run Step 1.
 
 ## Review findings (revision 2) and where they are resolved

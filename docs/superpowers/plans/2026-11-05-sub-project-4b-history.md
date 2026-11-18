@@ -76,7 +76,7 @@ Everything is driven and tested through `fin` → `finisherd`.
 - Commits use Conventional Commits, author `mvhappy <333925574+mvhappy@users.noreply.github.com>`, trailer `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 - Prefix shell commands with `rtk`, after `source .superpowers/env.sh` (Node 24).
 - **The repo is public:** no host names, IPs, user names or key names in tracked files, fixtures included (Task 2 scrubs and checks them). Cross-host details stay in `archive/hosts.md` (git-ignored).
-- **Tracker:** each task ticks its line in `TASKS.md` under a new section "Sub-project 4B: history", in the same commit.
+- **Tracker:** each task ticks its line in the branch's `.work/` handoff file, in the same commit.
 
 ## Decisions taken here (the spec leaves them open; Task 22 records them in the spec)
 
@@ -203,7 +203,7 @@ Everything is driven and tested through `fin` → `finisherd`.
     - **Name:** `recovered-<server8>-<YYYYMMDD-HHMMSS>`. `<server8>` is the first 8 characters of the writer's server id (ours for `local`/`salvage` rows; the segment header's `writerId` for `folder`/`foreign` rows when the file is present), else `unknown`. The time is the group's first `committedAt`, in UTC. A name already taken gets `-2`, `-3`, ….
     - **Commands:** `fin project recover` lists groups; `--create <group|all>` makes branches; `--import <dir>` reads `.fseg` files moved out of the folder into quarantine (reason `IMPORTED`, origin `foreign`).
 28. **Id counters are raised past quarantined ids too.** `Counters::raise_to_quarantine` scans the bindings and resolved-op ids of quarantine rows added since `meta` `quarantineIdsScannedThrough`, on every pass that added rows. This server therefore never hands out an id a set-aside record used (B5). Remapping in Decision 27 covers ids another server handed out first.
-29. **`CHAIN_FORK` keeps the 4A manual procedure, plus `fin project recover --import <dir>`** (owner decision). In-band fork resolution (a new record kind honoured by chain resolution) is a TASKS follow-up.
+29. **`CHAIN_FORK` keeps the 4A manual procedure, plus `fin project recover --import <dir>`** (owner decision). In-band fork resolution (a new record kind honoured by chain resolution) is a Gitea issue.
 
 ### Interfaces and CLI
 
@@ -501,7 +501,7 @@ pub fn committed_footprints(c: &CommittedTx) -> Result<Vec<Footprint>, CoreError
 impl Op { pub(crate) fn positions_mut(&mut self) -> Vec<(String, &mut Rational)>; }
 ```
 Rules:
-- touching or using X when an unmirrored intervening record removed X → `REMOVED`. This covers a stale insert of an asset that `asset.remove` removed (closes the TASKS follow-up).
+- touching or using X when an unmirrored intervening record removed X → `REMOVED`. This covers a stale insert of an asset that `asset.remove` removed (closes the Gitea issue).
 - the same `Edge` of X → `SAME_EDGE`; the same `Param` → `SAME_PARAM`.
 - disjoint track sets never conflict (entities live on one track; entity rules themselves ignore tracks, so a 4C move between tracks still meets the other track's edits).
 
@@ -565,7 +565,7 @@ pub fn rebase_tx(base: &Project, head: &Project, tx: &Tx, since: &[CommittedTx],
   - `store.rs`: `commit_rebases_after_own_delete_exactly`, `conflict_details_list_conflicts`.
 - [x] **Step 2: Run** `rtk cargo test -p fin-core -p fin-store`. Expected: FAIL.
 - [x] **Step 3: Implement.** Delete `ops::rebase`, the per-op `rebase` fns, `inserted_range`, `removed_clip` and `blind`.
-- [x] **Step 4: Measure the budget (first time):** `rtk proxy bash -c 'time cargo test -p fin-core --test rebase_props --test shift_map'`. Record the time in TASKS.md; it must be < 8 s.
+- [x] **Step 4: Measure the budget (first time):** `rtk proxy bash -c 'time cargo test -p fin-core --test rebase_props --test shift_map'`. Record the time in the spec; it must be < 8 s.
 - [x] **Step 5:** Regenerate `crates/fin/tests/fixtures/rpc/conflict.response.ndjson` with `apps/finisherd/scripts/capture-rpc-fixtures.ts`. Run the three gates. Expected: PASS.
 - [x] **Step 6: Commit** `feat(core): exact rebase engine; per-track conflicts; restore placeholders`.
 - As built: `Step::from_committed` returns `Result` (resolving the record's placeholders can fail) and `Step.ops` are resolved; `invert` steps map through the inverse of `diff` and swap `creates`/`removes` in their footprints. `Rebase` gains `same_origin: &BTreeSet<String>` (ids on the head bound by records of the same origin chain; Task 13/14 fill it, `Rebase::new` leaves it empty), which decides `ALREADY_PRESENT` vs `ID_COLLISION` for a re-run `DUPLICATE_ID`. A bad `mirror_of` is a conflict with code `INVALID_OP`. `rebase_tx` returns a tx's own error when it does not apply at its base. Ops are re-run through a stepwise `apply::Applier`, which `apply_tx_mode` now uses too. Tests added beyond the list: `mirrored_steps_are_not_judged`; the SP2 props now also check that the stored intent replays.
@@ -1250,7 +1250,7 @@ impl Store {
 
 **Files:**
 - Create: `crates/fin-core/tests/props_apply.rs` (properties 1 and 6), `crates/fin-core/tests/props_history.rs` (property 4), `crates/fin-store/tests/props_replay.rs` (property 5)
-- Modify: `crates/fin-core/tests/rebase_props.rs` (properties 2 and 3), `crates/fin-core/tests/common/memlog.rs`, `crates/fin-core/tests/ops_insert.rs`, `crates/fin-core/tests/ops_trim_delete.rs` (move duplicates of property 1), `TASKS.md`
+- Modify: `crates/fin-core/tests/rebase_props.rs` (properties 2 and 3), `crates/fin-core/tests/common/memlog.rs`, `crates/fin-core/tests/ops_insert.rs`, `crates/fin-core/tests/ops_trim_delete.rs` (move duplicates of property 1)
 
 **Properties** (spec §4.6):
 1. `apply_then_inverse_is_exact_for_every_op_kind` (256 cases), internal ops and `$` restore ids included.
@@ -1275,7 +1275,7 @@ impl Store {
 - Note from the review of Task 13: merge planning is O(candidates × (source + target path)): every candidate clones and maps through the inverted source prefix and the whole target path (1.56 s at 800 + 800 records, release). Cheaper: share one mapping prefix across candidates, or map through the target path once per candidate range.
 - Notes from the Task 12 review: undo and stack derivation parse every own record of the branch (about 10 µs a record; 20k records ≈ 190 ms per plan); plan a cheaper read (simulate the stacks from `record_links` plus the author, parse only the unit's records and the interval). Property 4's reference model must allow the ProseMirror tie-break: Bob deletes c3, Alice deletes c2, Bob undoes, Alice undoes → `c1, c3, c2`.
 - [x] **Step 1:** Write the files. Seed a bug locally (flip the recover edge in `map.rs`), confirm that properties 3 and 4 fail, and revert.
-- [x] **Step 2: Measure:** `rtk proxy bash -c 'time cargo test -p fin-core --test props_apply --test props_history --test rebase_props --test shift_map'` plus `rtk proxy bash -c 'time cargo test -p fin-store --test props_replay'`. The total must be < 30 s in debug; record both numbers in TASKS.md.
+- [x] **Step 2: Measure:** `rtk proxy bash -c 'time cargo test -p fin-core --test props_apply --test props_history --test rebase_props --test shift_map'` plus `rtk proxy bash -c 'time cargo test -p fin-store --test props_replay'`. The total must be < 30 s in debug; record both in the spec.
 - [x] **Step 3:** Run the three gates → PASS. **Commit** `test(core): 4B property suite`.
 - As built (commits `perf(history): …`, `fix(history): …`, `test(core): 4B property suite`):
   - **Properties.** `props_apply.rs`: prop 1 (256; chains of 1–6 transactions of 1–4 ops over every client and internal op, `clip.restore` with its own id or a `$` id; the inverse is exact and the inverse of the inverse gives the result again; a fixed-seed test checks the generator reaches all 7 op kinds) and prop 6 (512; any ids and times, overflow values included, in `Client`, `Internal` and `Replay` mode; policy invariants except in `Replay`). The `ops_insert`/`ops_trim_delete` proptests are folded into them. `rebase_props.rs`: prop 3 now has 0–6 committed edits, each sometimes followed by its undo; prop 2 is unchanged. `props_history.rs`: prop 4 (64) with the model as specified. Its conflict reasons come from abstract footprints over the Decision 24 pairs (undo↔units, redo↔undo, copy↔inverted original, same root across paths). A placement it cannot predict (the successor gone, or removed and back since) is checked by membership and durations, then the real order is taken. The ProseMirror tie-break follows from recorded successors and is pinned by `prosemirror_tie_break_is_the_models_order`. Over 500 cases the run sees every reason (REMOVED, SAME_EDGE, DEPENDS_ON_SKIPPED, ALREADY_PRESENT, ID_COLLISION), undos of merge units, and ~45 unpredicted placements. `fin-store/tests/props_replay.rs`: prop 5 (16; every log has a branch, a checkpoint and a final merge; picks, undos and redos are random). Each branch replays from its first snapshot. A follower importing the folder has equal heads, index rows (`merged` included) and undo stacks, and both verify.
@@ -1328,7 +1328,7 @@ impl Store {
   - **§4.2:** `undoes` is a list; `branch` adds `forkSeq`/`forkHash`; `cherryPick` adds `originHash`;
   - **§4.5:** redo as a unit, and dropping only on a `merge` into a non-descendant.
 - `docs/specs/2026-11-01-finisher-architecture-design.md`: a §27 pointer for 4B.
-- `TASKS.md`:
+- the branch's `.work/` handoff file:
   - tick the 4B section;
   - tick the 4A follow-ups this closes: "Rebase: per-track conservatism…", "Rewind rule (d) needs 4B…", and, partially, "A sync folder with losing segments re-reports the fork… until 4B recover";
   - add the follow-up "in-band fork resolution record kind (Decision 29)".
@@ -1342,7 +1342,7 @@ impl Store {
   - an undo whose clip is back already is `ID_COLLISION` (the undo planner does not judge origins); `ALREADY_PRESENT` would say it better.
   - a copy whose clip is gone may answer the re-run's `NOT_FOUND` with no blamed record, where an excluded inverted undo lies between a mirrored pair; naming the excluded record would be clearer.
 - [x] **Step 1:** Write the edits. **Step 2: Run** `rtk pnpm gates` → ok. **Step 3: Commit** `docs: record 4B decisions, formats, RPCs and commands`.
-- As built (commit `docs: record sub-project 4B as built`): spec §4 rewritten as built with the decision table (1–34), the §3 places 4B changed marked "4B", §3.10 RPC/`fin`/code tables, §4.8 the Task 23 checklist (pending); arch §27 item 14; README "Branches and history"; TASKS 4B section (ticked, duplicates merged, follow-ups from 4B). Found while checking the notes against the code: the Task 13 note "merge records never re-merged through an intermediate branch" is superseded by Decision 34 (merges are transitive); Task 9's "unfit records set aside `MALFORMED`" and Task 7's DEFERRED dry runs were superseded (inert rows, IMMEDIATE); `pick.rs`'s `NOT_FOUND` fix names a `fin log` command that does not exist; `fin/src/config.rs`'s module doc still shows flat `tries`.
+- As built (commit `docs: record sub-project 4B as built`): spec §4 rewritten as built with the decision table (1–34), the §3 places 4B changed marked "4B", §3.10 RPC/`fin`/code tables, §4.8 the Task 23 checklist (pending); arch §27 item 14; README "Branches and history"; the 4B Gitea issues (duplicates merged, follow-ups from 4B). Found while checking the notes against the code: the Task 13 note "merge records never re-merged through an intermediate branch" is superseded by Decision 34 (merges are transitive); Task 9's "unfit records set aside `MALFORMED`" and Task 7's DEFERRED dry runs were superseded (inert rows, IMMEDIATE); `pick.rs`'s `NOT_FOUND` fix names a `fin log` command that does not exist; `fin/src/config.rs`'s module doc still shows flat `tries`.
 
 ### Task 23: Cross-platform and cross-host validation (controller-run; needs hosts) — tier: opus (controller)
 
@@ -1361,4 +1361,4 @@ impl Store {
 - [ ] **Step 2:** Run the `history` row for each NAS pair (Mac↔Windows, Mac↔Linux, Windows↔Linux), 5 runs each. Required: 0 lost records, the skipped record reported, and the same `stateHash`/`indexHash` on both hosts after one follow cycle.
 - [ ] **Step 3:** Run a **mixed-version row**: a 4A follower and a 4B holder on one folder. Edit-only use keeps the 4A follower following. The first branch record makes it read-only `NEWER_FORMAT` (Decision 4).
 - [ ] **Step 4:** Re-run the 4A race row (20 per pair) and the stall row: 0 double holders, 0 applied stale writes.
-- [ ] **Step 5:** Fix any defect, each with a regression test in the owning crate, and re-run the affected rows. Record the conclusions in spec §4.8 and TASKS.md. **Commit** `test(storage): cross-host history row; record 4B validation`.
+- [ ] **Step 5:** Fix any defect, each with a regression test in the owning crate, and re-run the affected rows. Record the conclusions in spec §4.8 . **Commit** `test(storage): cross-host history row; record 4B validation`.
