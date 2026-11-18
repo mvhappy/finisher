@@ -25,6 +25,7 @@ export type Pred =
       kind: string;
       n: number;
       op: CmpOp;
+      timeline?: string | null;
       track?: string | null;
       type: "itemCount";
     }
