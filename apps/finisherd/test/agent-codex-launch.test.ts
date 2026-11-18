@@ -4,7 +4,8 @@
 // `--strict-config` on the probe only, the session environment held to the sandbox contract, `thread/start` and
 // `thread/resume` built separately from the generated protocol types, the role's allow-set
 // mapped to Codex's tools, and the granular fallback of Decision 7.
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { FinError, Session } from "@finisher/contracts";
 import { Schema } from "effect";
 import { describe, expect, test } from "vitest";
@@ -21,9 +22,10 @@ import {
   tomlString,
   tomlTable,
 } from "../src/agent/codex/launch.ts";
+import { probeLaunch } from "../src/agent/codex/probe.ts";
 import type { CodexProbe } from "../src/agent/codex/probe-types.ts";
 import { ThreadResumeParams, ThreadStartParams } from "../src/agent/codex/generated/protocol.ts";
-import { assertSessionEnv, harnessExtra, sessionEnv, sessionShell } from "../src/agent/sandbox-env.ts";
+import { assertSessionEnv, harnessExtra, hostEnv, sessionEnv, sessionShell } from "../src/agent/sandbox-env.ts";
 import { sessionDirs } from "../src/agent/session-dirs.ts";
 
 type Os = "linux" | "darwin" | "win32";
@@ -450,4 +452,25 @@ describe("review fixes (Task 7)", () => {
       '{""="e", PATH="/bin", "ProgramFiles(x86)"="C:\\\\Program Files (x86)", "a.b"="1", x-y_9="2"}',
     );
   });
+});
+
+// The fake's tests (`crates/fin-agent-fakes/tests/codex_common`) start `fake-codex` with this
+// file's argv: a session's and the probe's, without the binary. The session table of
+// `shell_environment_policy.set` is the session environment, not a flag (as `flagsHashOf` masks
+// it); a one-entry table stands in for it so the fixture changes only with the flags.
+const ARGV_FIXTURE = join(import.meta.dirname, "../../../crates/fin-agent-fakes/tests/fixtures/codex-argv.json");
+const ENV_STAND_IN = 'shell_environment_policy.set={PATH="/usr/bin:/bin"}';
+
+test("the fake's argv fixture is what codexLaunch builds now (FIN_UPDATE_FIXTURES=1 rewrites it)", () => {
+  const flags = (l: CodexLaunch) => l.argv.slice(1).map((a) => (a.startsWith("shell_environment_policy.set=") ? ENV_STAND_IN : a));
+  const id = `host-${"0".repeat(26)}`;
+  const env = hostEnv({ harness: "codex", dirs: sessionDirs("/fin/agents", id, "linux"), platform: "linux", parent: { PATH: "/usr/bin:/bin" } });
+  const probe = probeLaunch({ env, workspace: `/fin/project/workspace/${id}` }, "linux", "codex");
+  const fixture = { session: flags(launch("linux")), probe: flags(probe) };
+  // Neither role has `WebSearch`: the two differ by `--strict-config` alone (the probe's only).
+  expect(fixture.session).not.toContain("--strict-config");
+  expect(fixture.probe.filter((a) => a !== "--strict-config")).toEqual(fixture.session);
+  const text = `${JSON.stringify(fixture, null, 2)}\n`;
+  if (process.env.FIN_UPDATE_FIXTURES === "1") writeFileSync(ARGV_FIXTURE, text);
+  expect(readFileSync(ARGV_FIXTURE, "utf8")).toBe(text);
 });
