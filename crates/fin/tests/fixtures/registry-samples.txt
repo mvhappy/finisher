@@ -152,6 +152,8 @@ agent stop 01s
 agent rollback 01s --to-run 1
 agent resume 01s go on
 agent interrupt 01s
+context
+budget
 batch
 help clip
 whoami

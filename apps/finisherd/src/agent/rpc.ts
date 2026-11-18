@@ -193,7 +193,7 @@ export function agentHandlers(deps: AgentRpcDeps) {
       guard("agent.providers", Effect.suspend(() => admin.providers(agents.adapters, inReachOf(by(options))))),
     // 7G Task 6: where the caller is (`context.ts`); a session sees its own.
     "agent.context": (req: { projectId: string; only?: "budget" }, options: Options) =>
-      guard("agent.context", agentContext({ store, projects: deps.projects, budget: (s) => runtime.budgetReadings(s) }, by(options), req)),
+      guard("agent.context", agentContext({ store, projects: deps.projects, budget: (s) => runtime.budgetOf(s).readings() }, by(options), req)),
     "agent.self": (_: unknown, options: Options) => guard("agent.self", Effect.flatMap(selfOf(store, options), (s) => sync(() => selfView(store, s)))),
     /**
      * `record` a try (its branch must be in the session's subtree), make one (or the root) the

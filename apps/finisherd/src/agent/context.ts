@@ -28,7 +28,7 @@ export interface ContextProjects {
 export interface ContextDeps {
   readonly store: AgentStore;
   readonly projects: ContextProjects;
-  /** The session's budget readings (`RuntimeEngine.budgetReadings`). */
+  /** The session's budget readings (`RuntimeEngine.budgetOf(s).readings()`). */
   readonly budget: (s: Session) => ReadonlyArray<Reading>;
 }
 

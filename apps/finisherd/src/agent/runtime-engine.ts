@@ -156,14 +156,9 @@ export abstract class RuntimeEngine {
     return b;
   }
 
-  /** The first budget `s` has used up (`Budget.spent`, with this runtime's defaults), or null (7B Task 12). */
-  budgetSpent(s: Session): Reading | null {
-    return (this.#budgets.get(s.id) ?? new Budget(this.store.ledger(), s.id, limitsOf(s.budget, this.deps.defaults ?? DEFAULT_BUDGET), this.clock)).spent();
-  }
-
-  /** Every reading of `s`'s budget (`Budget.readings`, the live run's call counts): `agent.context` (7G Task 6). */
-  budgetReadings(s: Session): Reading[] {
-    return (this.#budgets.get(s.id) ?? new Budget(this.store.ledger(), s.id, limitsOf(s.budget, this.deps.defaults ?? DEFAULT_BUDGET), this.clock)).readings();
+  /** `s`'s budget with this runtime's defaults (the live one, with its run's call counts): `spent` (7B Task 12), `readings` (7G Task 6). */
+  budgetOf(s: Session): Budget {
+    return this.#budgets.get(s.id) ?? new Budget(this.store.ledger(), s.id, limitsOf(s.budget, this.deps.defaults ?? DEFAULT_BUDGET), this.clock);
   }
 
   protected forgetBudget(sessionId: string): void {
