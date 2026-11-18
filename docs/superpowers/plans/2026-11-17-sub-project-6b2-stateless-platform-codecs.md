@@ -1,6 +1,8 @@
-# Sub-project 6B-2: Stateless platform codecs — Implementation Plan (revision 3)
+# Sub-project 6B-2: Stateless platform codecs — Implementation Plan (revision 4)
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task by task. Steps use checkbox (`- [ ]`) syntax for tracking. Each task names a **model tier** for its implementer: `opus` for semantics (the stateless state machines, the DXVA parameter filling, reference-surface management, the frame feed's GPU path and key, the probe rows, every T3 suite), `sonnet` for plumbing (tracker, gates, the vendored copy, guidance, sandbox rows, e2e, docs). **Every task is test-first: write the failing tests, run them and see them fail for the stated reason, then implement.** Each task also names the **hardware** it needs: `software` (any Linux x86_64 host, CI, or a Windows build with no GPU video) or `win-gpu` (the Windows GPU bench, an AMD RDNA4 dGPU, reached through the existing bench access; see "Hardware"). A task marked with hardware is never built blind: its software half lands first, its hardware half on the bench.
+
+**Revision 4 (2026-11-18)** applies Task 3's software spike (go on all three criteria, no decision contradicted): the `PictureDesc` payloads carry per-slot reference sizes and VP9's `use_prev_frame_mvs` (Frozen interfaces), framing checks before the parsers and three recorded patches to the trimmed copy (Task 5), testing-only SVT-AV1 10-bit and grain knobs (Task 7), and the bench checks Task 3 could not make (Task 4). See "Revision 4: spike refinements" below.
 
 **Revision 3 (2026-11-18)** applies the owner's answers of 2026-11-17 to revision 2's five questions (OD10–OD14) and the owner's decision of 2026-11-18 09:15 CET (OD15): **Linux VA-API is deferred** to Gitea issue **#18** (label `MEDIAIO`), and 6B-2 builds the **Windows D3D11VA path** for VP9 and AV1 plus everything software can prove. Revision 2 (`54295682`, `85fffb08`, `e9e943f7`) planned VA-API decode and AV1 encode on Linux and cut D3D11VA; its VA-API tasks are kept as design under "Deferred: Linux VA-API" (full text at `e9e943f7`). Revision 1 (`2c85cc3a`, `8c13da3c`) planned H.264/HEVC, which the owner's royalty-free rule removed.
 
@@ -186,7 +188,10 @@ pub(crate) struct PictureDesc<'a> {
     pub target: SurfaceId,
     pub coded: (u32, u32),
     pub bit_depth: u8,
-    pub codec: CodecPicture<'a>, // Vp9 { header, refs: [Option<SurfaceId>; 8], segmentation, .. } | Av1 { seq, frame, refs: [Option<SurfaceId>; 8], film_grain, .. }
+    pub codec: CodecPicture<'a>,
+    // Vp9 { header, frame: &[u8], refs: [Option<SurfaceId>; 8], ref_sizes: [(u32, u32); 8], use_prev_frame_mvs: bool }
+    // Av1 { seq, frame, refs: [Option<SurfaceId>; 8], ref_sizes: [(u32, u32); 8] }  (film grain is in `frame`)
+    // (revision 4: the parser keeps reference sizes private, and DXVA takes VP9's raw segmentation, so no derived table)
 }
 
 /// Not `Send` (Decision 3a): created and used only on its `DecoderSession`'s thread.
@@ -289,7 +294,7 @@ impl Compositor {
 **Steps:**
 0. **Inventory, read-only:** OS build, the adapter's PCI ids and driver version (DXGI), the DXVA decoder profiles listed by `ID3D11VideoDevice` (VP9 profile 0/2, AV1 profile 0, and whether NV12/P010 are accepted), whether the VP9 and AV1 Video Extensions are installed (`Get-AppxPackage` read-only). Record by GPU class in `TASKS.md`. Nothing is installed; a missing piece is reported to the owner.
 1. Create the device with `D3D11_CREATE_DEVICE_VIDEO_SUPPORT` on the adapter (6B-1's `device_on`), a decoder for the VP9 profile, a texture array, output views.
-2. Hand-feed one libvpx VP9 vector's key frame and first inter frame (trimmed parser → hand-filled `DXVA_PicParams_VP9`/`DXVA_Slice_VPx_Short`), decode, staging copy, compare with the vector's `.md5`. Then an SVT-AV1 key frame and one inter frame (`DXVA_PicParams_AV1`/`DXVA_Tile_AV1`), compared with dav1d; and one grain-on frame (Decision 7's grain output).
+2. Hand-feed one libvpx VP9 vector's key frame and first inter frame (trimmed parser → hand-filled `DXVA_PicParams_VP9`/`DXVA_Slice_VPx_Short`), decode, staging copy, compare with the vector's `.md5`. Then an SVT-AV1 key frame and one inter frame (`DXVA_PicParams_AV1`/`DXVA_Tile_AV1`), compared with dav1d; and one grain-on frame (Decision 7's grain output). Revision 4 adds: a VP9 inter frame with a fixed (non-switchable) interpolation filter, to settle `interp_filter`'s encoding (spec type or coded value); an AV1 frame with no quantizer matrix (`qm_*` = 0xFF).
 3. Confirm Task 3's thread model with the real device inside the session thread; check `D3D11_QUERY_EVENT` waiting and what a removed device returns.
 4. Run the spike inside 6B-1's AppContainer worker profile: does the decoder open? (Input to Task 14.)
 
@@ -305,7 +310,7 @@ impl Compositor {
 
 **Files:** Create `crates/fin-codecs/src/stateless/{mod.rs, decoder.rs, surfaces.rs, output.rs, guard.rs, recording.rs (cfg test/testing)}`, `crates/fin-codecs/src/session_decode.rs` (`DecoderSession`, Decision 9; beside `hung.rs`, sharing its clock helpers). Modify `lib.rs`, `registry.rs` (`d3d11va` decoders open inside a `DecoderSession` with the remaining candidates as fallbacks; every other decoder unchanged), `crates/fin-core` error codes (`DECODER_HUNG`, exit 5 in `crates/fin/src/output_codes_media.rs`; `GPU_UNAVAILABLE` reason `deviceRemoved`).
 
-**What:** `StatelessDecoder<M: CodecMachine, B: StatelessBackend>` implementing `LocalDecoder`; the surface pool (Decision 8); `guard.rs` (limits before parsing; `catch_unwind` around every parser call → `MEDIA_CORRUPT {reason: bitstream}`, then poisoned and rebuilt at the next keyframe); `DecoderSession` (Decisions 3a and 9).
+**What:** `StatelessDecoder<M: CodecMachine, B: StatelessBackend>` implementing `LocalDecoder`; the surface pool (Decision 8); `guard.rs` (limits and **framing checks before the parser** (revision 4): a VP9 chunk is non-empty and any superframe index lies inside it; AV1 is low-overhead OBUs only (forbidden and reserved bits 0, `obu_has_size_field` 1, each leb128 size inside the temporal unit); `catch_unwind` around every parser call → `MEDIA_CORRUPT {reason: bitstream}`, then poisoned and rebuilt at the next keyframe); `DecoderSession` (Decisions 3a and 9). **Patches to the trimmed copy** (revision 4, each a `PATCHES.md` entry with its test): the AV1 tile info's `mi_col_start`/`mi_col_end` read `mi_row_starts`; the film grain Y and Cr point counts are not bounds-checked (refuse > 14 and > 10); the AV1 parser probes Annex B on the first OBU (replace with a low-overhead-only constructor). Evidence: a mutation pass in the spike made VP9 panic on 102 of ~1,400 packets and AV1 on ~1,860 of 8,000 units, mostly an OBU size running past the unit.
 
 **Failing tests first** (`tests/stateless_core.rs`, with a scripted fake machine and `RecordingBackend`): `output_in_presentation_order`, `flush_drops_references`, `finish_drains_everything`, `surfaces_bounded`, `resolution_change_reallocates`, `parser_panic_is_media_corrupt`, `panic_poisons_until_next_keyframe`, `oversized_unit_refused_before_parse`; `tests/decoder_session.rs`: `non_send_decoder_runs_on_its_thread`, `hang_falls_back_and_resumes_at_keyframe`, `device_removed_falls_back_like_a_hang`, `replay_buffer_cap_answers_restart`, `second_hang_is_decoder_hung`, `hang_without_candidate_is_decoder_hung`, `cancel_within_2s`, `drop_never_waits_on_a_hung_thread`, `hang_sets_retire_flag`, `software_decoders_have_no_session`, `mf_and_videotoolbox_have_no_session` (the predicate: only `d3d11va`); `crates/fin-workers/tests/media_look.rs` `warm_worker_retired_after_decoder_hang`.
 
@@ -331,7 +336,7 @@ impl Compositor {
 
 **What:** sequence header, temporal units and OBUs; the eight-slot reference map and `refresh_frame_flags`; `show_existing_frame` (including a key frame's refresh); tile groups (`submit` per group, in order); film grain parameters passed through; `OperatingPoint` 0 only; Main profile 8/10-bit 4:2:0 (High and Professional refused `reason: profile | chroma`); `PictureDesc::Av1`.
 
-**Failing tests first** (`tests/stateless_av1.rs`): over SVT-AV1 clips: `reference_map_follows_refresh`, `film_grain_params_passed`, `ten_bit_accepted`, output order equals the frame ids; over builder streams: `show_existing_key_refreshes`, `tile_groups_submitted_in_order`, `operating_point_0_only`, `high_profile_refused`; `av1w` tests: `sequence_header_round_trip`, `frame_header_round_trip`, `bit_offsets_point_at_fields`, `av1_streams_parse_back`.
+**Failing tests first** (`tests/stateless_av1.rs`): over SVT-AV1 clips: `reference_map_follows_refresh`, `film_grain_params_passed`, `ten_bit_accepted`, output order equals the frame ids; over builder streams: `show_existing_key_refreshes`, `tile_groups_submitted_in_order`, `operating_point_0_only`, `high_profile_refused`, `grain_update_zero_reuses_reference_params` (a builder stream with `update_grain = 0`: SVT-AV1 never signals it); testing-only SVT-AV1 knobs for 10-bit and film grain on the fixture encoder (revision 4: the workspace encoder does 8-bit without grain only); `av1w` tests: `sequence_header_round_trip`, `frame_header_round_trip`, `bit_offsets_point_at_fields`, `av1_streams_parse_back`.
 
 - [ ] Tests → FAIL; implement; `rtk cargo test -p fin-codecs --features testing` → PASS. **Commit** `feat(media): stateless AV1 state machine`.
 
@@ -393,7 +398,7 @@ impl Compositor {
 
 **What:** Decision 7: `D3d11vaDecoderBackend: DecoderBackend` (`entry` = `d3d11va`, `hw` true, `adapter` None, `decodes` from `D3d11vaCaps`) and `StatelessBackend` for D3D11VA: `DecoderBeginFrame` (retry on `E_PENDING` under the deadline), `GetDecoderBuffer`/`ReleaseDecoderBuffer` for picture parameters, slice/tile control and bitstream, `SubmitDecoderBuffers`, `DecoderEndFrame`; reference indices from `SurfaceId`s; AV1 film grain per Decision 7.
 
-**Failing tests first** (`tests/dxva_fill.rs`, every OS): buffers for the VP9 vectors and an SVT-AV1 clip equal the golden dumps (written first by hand for the key frames from the DXVA specifications' semantics, then **re-blessed only from a bench run that is T3-exact**, `FIN_BLESS_DXVA=1`), `refs_by_surface_index`, `tile_offsets_exact`, `struct_sizes_match_dxva_h`, `grain_fields_filled`; Windows hardware: `t3_vp9_equals_libvpx_md5` (profile 0; profile 2 where listed), `t3_av1_equals_dav1d` (8-bit; 10-bit where listed), `t3_av1_film_grain_equals_dav1d`, `t3_real_footage` (`FIN_MEDIA_FIXTURES`, skipped with a notice when absent), `random_access_through_frame_reader` (seek to frames 0, 17, 29 of a 30-frame GOP: ids exact).
+**Failing tests first** (`tests/dxva_fill.rs`, every OS): buffers for the VP9 vectors and an SVT-AV1 clip equal the golden dumps (written first by hand for the key frames from the DXVA specifications' semantics, then **re-blessed only from a bench run that is T3-exact**, `FIN_BLESS_DXVA=1`), `refs_by_surface_index`, `tile_offsets_exact`, `struct_sizes_match_dxva_h` (sizes from the spike: `DXVA_PicParams_VP9` 208 B, `DXVA_Slice_VPx_Short` 10 B, `DXVA_PicParams_AV1` 912 B, `DXVA_PicEntry_AV1` 36 B, `DXVA_Tile_AV1` 16 B; `types.rs` is written from Microsoft's DXVA VP9 and AV1 specifications, never copied from a MinGW/Wine header), `grain_fields_filled`; Windows hardware: `t3_vp9_equals_libvpx_md5` (profile 0; profile 2 where listed), `t3_av1_equals_dav1d` (8-bit; 10-bit where listed), `t3_av1_film_grain_equals_dav1d`, `t3_real_footage` (`FIN_MEDIA_FIXTURES`, skipped with a notice when absent), `random_access_through_frame_reader` (seek to frames 0, 17, 29 of a 30-frame GOP: ids exact).
 
 - [ ] Tests → FAIL; implement; → PASS (software); on `win-gpu`: `FIN_REQUIRE_D3D11VA=1` → PASS, dumps blessed. **Commit** `feat(media): D3D11VA decode of VP9 and AV1`.
 
@@ -483,6 +488,13 @@ Rows run on **the Windows GPU bench**, a **Windows host or VM without VP9/AV1 DX
 
 - [ ] Docs only; `rtk node scripts/gates.mjs` → PASS. **Commit** `docs(media): 6B-2 as built`.
 
+## Revision 4: spike refinements
+
+Task 3 (2026-11-18) went on all three criteria; record in `TASKS.md`. What the implementers must know:
+- **Porting:** upstream's `decoder/stateless/{vp9,av1}.rs` are mostly plumbing (≈ 65 and ≈ 150 lines of logic worth porting; `stateless.rs` none). Tasks 6–7 write fresh machines with upstream as a reference (≈ 300 and ≈ 400 lines); its backend hooks map one to one onto `StatelessBackend`.
+- **Thread model:** the AV1 parser is `!Send` (`Rc` sequence header), the VP9 parser `Send`; Decision 3a stands.
+- **Computed by Finisher, not the parser (Task 12):** surface indices (AV1 `frame_refs[].Index` is the slot, not a texture index); per-slot reference sizes; `ref_frame_update` run by the caller after each frame; VP9 `use_prev_in_find_mv_refs` from the previous frame (libvpx's rule; check around show-existing frames in Task 6), bit depth − 8, the status-report counter; AV1 `width` is the upscaled width, `integer_mv` = `force_integer_mv || FrameIsIntra`, `order_hint_bits` 0 when order hints are off, `log2_restoration_unit_size` from the parser's size, `qm_*` 0xFF without a matrix, CDEF damping − 3 and the secondary strength back to its coded value (DXVA's packing, not VA-API's), film grain `matrix_coeff_is_identity` from the sequence header and raw `ar_coeffs` (+128), tile `DataOffset` rebased onto the bitstream buffer; order hints, sign bias and skip-mode frames are tracked by the driver per surface.
+
 ## Needs hardware (recorded, not built blind)
 
 | Task | Software half (CI) | Hardware half (the Windows GPU bench) |
@@ -520,5 +532,7 @@ Revision 2's five questions are answered (OD10–OD14). One new one follows from
 **Revision 1** (reviewer: a fresh Claude Opus 5.5; on `2c85cc3a`): blockers B1–B3 and 16 should-fix items, taken in `8c13da3c`; B1 and B3's H.264/HEVC parts became moot in revision 2.
 
 **Revision 2** (reviewer: a fresh Claude Opus 5.5 on the "o" account, native subagent; on `85fffb08`): B1 (spike split into software and hardware halves), S1 (own AV1 header writer: now `testing`-only until #18), S2 (GPU identity reused), S3 (packet replay in `DecoderSession`), S4 (session predicate: now `d3d11va`), S5 (film grain on a separate output), S6 (`check-release-binaries` in the release job), S7–S11 and the optional items, all taken in `e9e943f7` and carried into revision 3 where they still apply.
+
+**Revision 4** (2026-11-18): Task 3's spike refinements (below); coordinator, not re-reviewed.
 
 **Revision 3** (2026-11-18): owner answers OD10–OD15 applied; VA-API moved to "Deferred" and #18; D3D11VA re-planned for VP9/AV1 (Batch W); the trimmed `cros-codecs` copy added (Task 2); tasks renumbered 1–19. Not re-reviewed.
