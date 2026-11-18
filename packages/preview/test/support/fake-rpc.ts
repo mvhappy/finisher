@@ -59,8 +59,8 @@ export class FakeRpc implements PreviewRpc {
   readonly snapshotCalls: SnapshotGetParams[] = [];
   readonly streams: FakeStream[] = [];
   readonly urlCalls: MediaUrlParams[] = [];
-  /** Answers of `snapshotGet`, consumed in order (the last one repeats); an `Error`-like is thrown. */
-  snapshots: Array<SnapshotGetResult | FinErrorLike | Error> = [];
+  /** Answers of `snapshotGet`, consumed in order (the last one repeats); an `Error`-like is thrown, `"hang"` never settles. */
+  snapshots: Array<SnapshotGetResult | FinErrorLike | Error | "hang"> = [];
   mintUrl: (p: MediaUrlParams, n: number) => MediaUrlResult | Promise<MediaUrlResult> = () => {
     throw new Error("no mintUrl");
   };
@@ -69,6 +69,7 @@ export class FakeRpc implements PreviewRpc {
     const i = Math.min(this.snapshotCalls.length - 1, this.snapshots.length - 1);
     const answer = this.snapshots[i];
     if (answer === undefined) throw new Error("no snapshot scripted");
+    if (answer === "hang") return new Promise<never>(() => {});
     if (answer instanceof Error || "code" in answer) throw answer;
     return answer;
   }

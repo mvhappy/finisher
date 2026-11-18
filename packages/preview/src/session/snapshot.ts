@@ -19,7 +19,14 @@
  * (a rewind, a rebuild, or `{reason: EVENTS_LAGGED}`, the server's "events were dropped"),
  * `ENGINE_CLOSED`, a stream that ends without an error and a transport error (every reconnect).
  * Any other `FinError` (no access, no such project) is final: the session reports it and stops.
- * Snapshots that fail in a row back off 250 ms, 500 ms … 5 s; so do streams that end before applying anything, from the second one.
+ * Snapshots that fail in a row back off 250 ms, 500 ms … 5 s; so do streams that end within
+ * 10 s of opening (whatever they applied), from the second one in a row. A stream that stayed
+ * open longer reconnects at once.
+ *
+ * Listeners never affect the sync loop: one that throws is reported (`reportError`) and the
+ * others still hear the event. `close()` settles `ready` (rejecting it with
+ * `PREVIEW_SESSION_CLOSED` when no snapshot landed yet) and returns without waiting for a
+ * `snapshot.get` in flight.
  *
  * The handle is a structural subset of the wasm `Session`, so tests (and a Node harness) bring a
  * fake. `current()` handles are freed only by `close()`: a replaced handle may still be in use by
@@ -56,19 +63,50 @@ export interface PreviewSessionOptions<S extends SessionHandle = SessionHandle> 
   readonly fromSnapshot: FromSnapshot<S>;
   /** For tests: resolves after `ms`. */
   readonly sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+  /** For tests: a monotonic clock in ms (default `performance.now`). */
+  readonly now?: () => number;
+  /** Where a listener's exception goes; default the global `reportError`, else rethrown in a microtask. */
+  readonly reportError?: (e: unknown) => void;
 }
 
 export const BACKOFF_FIRST_MS = 250;
 export const BACKOFF_MAX_MS = 5_000;
+/** A stream that ended sooner than this counts towards the reconnect backoff. */
+export const HEALTHY_STREAM_MS = 10_000;
 
 /** Codes after which a new snapshot may help; every other coded error is final. */
 const RETRYABLE = new Set(["SERVER_TIMEOUT", "ENGINE_CLOSED", "HISTORY_REWOUND", "REV_GAP", "REPLAY_FAILED"]);
 
 const sleepFor = (ms: number, signal: AbortSignal): Promise<void> =>
   new Promise((resolve) => {
-    const t = setTimeout(resolve, ms);
-    signal.addEventListener("abort", () => (clearTimeout(t), resolve()), { once: true });
+    const onAbort = (): void => (clearTimeout(t), resolve());
+    const t = setTimeout(() => (signal.removeEventListener("abort", onAbort), resolve()), ms);
+    signal.addEventListener("abort", onAbort, { once: true });
   });
+
+const ABORTED = Symbol("aborted");
+
+/** `p`, or `ABORTED` as soon as `signal` aborts (`p` is then left to settle unobserved). */
+function orAbort<T>(p: Promise<T>, signal: AbortSignal): Promise<T | typeof ABORTED> {
+  if (signal.aborted) return (p.catch(() => {}), Promise.resolve(ABORTED));
+  return new Promise((resolve, reject) => {
+    const onAbort = (): void => resolve(ABORTED);
+    signal.addEventListener("abort", onAbort, { once: true });
+    p.then(
+      (v) => (signal.removeEventListener("abort", onAbort), resolve(v)),
+      (e: unknown) => (signal.removeEventListener("abort", onAbort), reject(e)),
+    );
+  });
+}
+
+const defaultReport = (e: unknown): void => {
+  const report = (globalThis as { reportError?: (e: unknown) => void }).reportError;
+  if (typeof report === "function") report(e);
+  else
+    queueMicrotask(() => {
+      throw e;
+    });
+};
 
 function reasonOf(e: unknown): ResyncReason {
   if (!isFinError(e)) return "reconnect";
@@ -92,6 +130,7 @@ export class PreviewSession<S extends SessionHandle = SessionHandle> {
   #handle: S | null = null;
   #closed = false;
   #done: Promise<void>;
+  readonly #failReady: (e: unknown) => void;
 
   private constructor(o: PreviewSessionOptions<S>) {
     this.#o = o;
@@ -100,6 +139,7 @@ export class PreviewSession<S extends SessionHandle = SessionHandle> {
     this.ready = new Promise<void>((res, rej) => ((resolve = res), (reject = rej)));
     // A caller that only watches events must not trip an unhandled rejection.
     this.ready.catch(() => {});
+    this.#failReady = reject;
     this.#done = this.#run(resolve, reject);
   }
 
@@ -123,26 +163,35 @@ export class PreviewSession<S extends SessionHandle = SessionHandle> {
     if (this.#closed) return this.#done;
     this.#closed = true;
     this.#abort.abort();
+    // A no-op once the first snapshot landed.
+    this.#failReady(finError("PREVIEW_SESSION_CLOSED", "the preview session was closed before its first snapshot", {}));
     await this.#done;
     this.#handle?.free?.();
     this.#handle = null;
   }
 
   #emit(e: SessionEvent): void {
-    for (const l of [...this.#listeners]) l(e);
+    for (const l of [...this.#listeners]) {
+      try {
+        l(e);
+      } catch (err) {
+        (this.#o.reportError ?? defaultReport)(err);
+      }
+    }
   }
 
   async #run(ready: () => void, failed: (e: unknown) => void): Promise<void> {
     const { signal } = this.#abort;
     const sleep = this.#o.sleep ?? sleepFor;
+    const now = this.#o.now ?? (() => performance.now());
     let reason: ResyncReason = "start";
     /** Snapshots that failed in a row: back off from the first. */
     let failures = 0;
-    /** Streams in a row that ended before applying anything: back off from the second. */
-    let quiet = 0;
+    /** Streams in a row that ended within `HEALTHY_STREAM_MS`: back off from the second. */
+    let short = 0;
     let first = true;
     const backoff = async (): Promise<void> => {
-      const n = failures > 0 ? failures : quiet - 1;
+      const n = failures > 0 ? failures : short - 1;
       if (n > 0) await sleep(Math.min(BACKOFF_FIRST_MS * 2 ** (n - 1), BACKOFF_MAX_MS), signal);
     };
     const stop = (e: unknown): void => {
@@ -156,8 +205,8 @@ export class PreviewSession<S extends SessionHandle = SessionHandle> {
       let generation: NonNullable<Awaited<ReturnType<PreviewRpc["snapshotGet"]>>["generation"]>;
       let rev: number;
       try {
-        const snap = await this.#o.rpc.snapshotGet({ projectId: this.#o.projectId, branch: this.#o.branch });
-        if (this.#closed) break;
+        const snap = await orAbort(this.#o.rpc.snapshotGet({ projectId: this.#o.projectId, branch: this.#o.branch }), signal);
+        if (snap === ABORTED || this.#closed) break;
         if (snap.generation === undefined) throw finError("INVALID_FORMAT", "snapshot.get gave no generation; ops.subscribe needs one (protocol 2)", {}, "use a server that speaks protocol 2");
         generation = snap.generation;
         rev = snap.rev;
@@ -175,7 +224,7 @@ export class PreviewSession<S extends SessionHandle = SessionHandle> {
       first = false;
       const epoch = this.epoch;
       failures = 0;
-      let applyCount = 0;
+      const opened = now();
       // One abort per stream, so the old one stops the moment the history is replaced.
       const streamAbort = new AbortController();
       const stopStream = (): void => streamAbort.abort();
@@ -184,7 +233,6 @@ export class PreviewSession<S extends SessionHandle = SessionHandle> {
         for await (const item of this.#o.rpc.opsSubscribe({ projectId: this.#o.projectId, branch: this.#o.branch, fromRev: rev, generation }, streamAbort.signal)) {
           if (this.#closed || this.#handle !== handle) break;
           const applied = handle.apply(JSON.stringify(item satisfies CommittedTx));
-          applyCount++;
           this.#emit({ type: "applied", epoch, rev: applied });
         }
         reason = "reconnect";
@@ -196,7 +244,7 @@ export class PreviewSession<S extends SessionHandle = SessionHandle> {
         streamAbort.abort();
         signal.removeEventListener("abort", stopStream);
       }
-      quiet = applyCount > 0 ? 0 : quiet + 1;
+      short = now() - opened < HEALTHY_STREAM_MS ? short + 1 : 0;
     }
   }
 }

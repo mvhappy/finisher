@@ -138,3 +138,90 @@ describe("PreviewSession", () => {
     expect(() => session.current()).toThrow();
   });
 });
+
+describe("PreviewSession fixes", () => {
+  const closeWithin = (session: { close(): Promise<void> }, ms = 1_000) =>
+    Promise.race([session.close().then(() => "closed"), new Promise((r) => setTimeout(() => r("hung"), ms))]);
+
+  it("close_before_the_first_snapshot_rejects_ready", async () => {
+    const rpc = new FakeRpc();
+    rpc.snapshots = [new Error("offline")]; // every snapshot fails: the session keeps backing off
+    const f = fakeFactory();
+    const session = PreviewSession.start({ rpc, projectId: "p1", branch: "main", fromSnapshot: f.fromSnapshot, sleep: (_ms, signal) => new Promise((r) => signal.addEventListener("abort", () => r(), { once: true })) });
+    await vi.waitFor(() => expect(rpc.snapshotCalls).toHaveLength(1));
+    const settled = Promise.race([session.ready.then(() => "resolved", (e: unknown) => e), new Promise((r) => setTimeout(() => r("pending"), 500))]);
+    await session.close();
+    expect(await settled).toMatchObject({ code: "PREVIEW_SESSION_CLOSED" });
+  });
+
+  it("close_while_snapshot_get_is_in_flight_returns", async () => {
+    const rpc = new FakeRpc();
+    rpc.snapshots = ["hang"];
+    const { session } = open(rpc);
+    await vi.waitFor(() => expect(rpc.snapshotCalls).toHaveLength(1));
+    expect(await closeWithin(session)).toBe("closed");
+    await expect(session.ready).rejects.toMatchObject({ code: "PREVIEW_SESSION_CLOSED" });
+  });
+
+  it("a_listener_that_throws_on_applied_does_not_resnapshot", async () => {
+    const rpc = new FakeRpc();
+    rpc.snapshots = [snap("A", 1), snap("B", 9)];
+    const reported: unknown[] = [];
+    const f = fakeFactory();
+    const session = PreviewSession.start({ rpc, projectId: "p1", branch: "main", fromSnapshot: f.fromSnapshot, sleep: async () => {}, reportError: (e) => void reported.push(e) });
+    const seen: number[] = [];
+    session.on((e) => {
+      if (e.type === "applied") throw new Error("ui bug");
+    });
+    session.on((e) => void (e.type === "applied" && seen.push(e.rev)));
+    await vi.waitFor(() => expect(rpc.streams).toHaveLength(1));
+    rpc.streams[0]?.push(2);
+    rpc.streams[0]?.push(3);
+    await vi.waitFor(() => expect(session.current().rev).toBe(3));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(seen).toEqual([2, 3]); // the listener after the broken one still hears every event
+    expect(rpc.snapshotCalls).toHaveLength(1);
+    expect(reported).toHaveLength(2);
+    await session.close();
+  });
+
+  it("a_listener_that_throws_on_snapshot_does_not_stop_the_session", async () => {
+    const rpc = new FakeRpc();
+    rpc.snapshots = [snap("A", 1)];
+    const reported: unknown[] = [];
+    const f = fakeFactory();
+    const session = PreviewSession.start({ rpc, projectId: "p1", branch: "main", fromSnapshot: f.fromSnapshot, sleep: async () => {}, reportError: (e) => void reported.push(e) });
+    session.on((e) => {
+      if (e.type === "snapshot") throw new Error("ui bug");
+    });
+    await session.ready;
+    await vi.waitFor(() => expect(rpc.streams).toHaveLength(1));
+    rpc.streams[0]?.push(2);
+    await vi.waitFor(() => expect(session.current().rev).toBe(2));
+    expect(reported).toHaveLength(1);
+    expect(await closeWithin(session)).toBe("closed");
+  });
+
+  it("short_streams_that_apply_then_end_back_off_long_ones_reconnect_at_once", async () => {
+    const rpc = new FakeRpc();
+    rpc.snapshots = [snap("A", 1)];
+    const clock = { t: 0 };
+    const delays: number[] = [];
+    const f = fakeFactory();
+    const session = PreviewSession.start({ rpc, projectId: "p1", branch: "main", fromSnapshot: f.fromSnapshot, now: () => clock.t, sleep: async (ms) => void delays.push(ms) });
+    // Four streams in a row each apply one record and lag at once.
+    for (let i = 0; i < 4; i++) {
+      await vi.waitFor(() => expect(rpc.streams).toHaveLength(i + 1));
+      rpc.streams[i]?.push(2);
+      rpc.streams[i]?.fail(finErr("HISTORY_REWOUND", { reason: "EVENTS_LAGGED" }));
+    }
+    await vi.waitFor(() => expect(rpc.streams).toHaveLength(5));
+    expect(delays).toEqual([250, 500, 1_000]);
+    // A stream that stayed healthy for a minute reconnects without a delay.
+    clock.t += 60_000;
+    rpc.streams[4]?.end();
+    await vi.waitFor(() => expect(rpc.streams).toHaveLength(6));
+    expect(delays).toEqual([250, 500, 1_000]);
+    await session.close();
+  });
+});

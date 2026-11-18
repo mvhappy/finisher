@@ -9,8 +9,8 @@
  * failure (a closed socket, a timeout in the client), which the session treats as retryable.
  *
  * Seam for 6F Task 5 (fonts): add `fontsUrl(payload: FontsUrlPayload)` here and a `{fontsSha256}`
- * member to `CapTarget` (`cap-urls.ts`); `CapUrls` mints through [`mintFor`](./cap-urls.ts), so
- * nothing else in the pool changes.
+ * member to `CapTarget` (`cap-urls.ts`); `CapUrls` mints through its `mint` option
+ * (`CapUrlsOptions`, `cap-urls.ts`), so nothing else in the pool changes.
  */
 import type { CommittedTx } from "@finisher/core-types";
 import type { MediaUrlPayload, MediaUrlSuccess, SnapshotGetPayload, SnapshotGetSuccess, OpsSubscribePayload } from "@finisher/contracts";

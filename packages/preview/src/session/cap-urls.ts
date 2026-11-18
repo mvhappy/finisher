@@ -10,7 +10,10 @@
  *   (a stream that already started keeps its token for as long as the server lets it);
  * - a 404 (an expired, dropped or revoked token; the server answers every failure alike) mints a
  *   fresh URL **once** and retries; a second 404 is `NOT_FOUND`;
- * - at most **6** `readRange`/`readAll` streams at once (of 8), the rest waiting in order.
+ * - at most **6** `readRange`/`readAll` streams at once (of 8), the rest waiting in order. The
+ *   cap is per `CapUrls` instance while the server's 8 are per principal, so the engine keeps one
+ *   instance per connection. A read whose `signal` aborts leaves the queue at once, never
+ *   takes a slot and mints no URL.
  *
  * Seam for 6F Task 5 (fonts): a font file is one more [`CapTarget`] (`{projectId, fontSha256}`)
  * minted by `fonts.url`; pass `mint` to route it there. Everything else (cache, renewal, 404
@@ -130,13 +133,26 @@ export class CapUrls {
     return p;
   }
 
-  async #slot(): Promise<void> {
+  async #slot(signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
     if (this.#active < this.maxStreams) {
       this.#active++;
       return;
     }
     // The slot is handed over by `#release` without being freed, so it cannot be stolen.
-    await new Promise<void>((resolve) => this.#waiting.push(resolve));
+    await new Promise<void>((resolve, reject) => {
+      const onAbort = (): void => {
+        const i = this.#waiting.indexOf(take);
+        if (i >= 0) this.#waiting.splice(i, 1);
+        reject(signal?.reason);
+      };
+      const take = (): void => {
+        signal?.removeEventListener("abort", onAbort);
+        resolve();
+      };
+      this.#waiting.push(take);
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
   }
 
   #release(): void {
@@ -149,22 +165,28 @@ export class CapUrls {
     if (range !== null && !(Number.isInteger(range.from) && Number.isInteger(range.to) && range.from >= 0 && range.to > range.from)) {
       throw finError("INVALID_ARGUMENT", "a byte range needs 0 <= from < to", { from: range.from, to: range.to });
     }
-    await this.#slot();
+    await this.#slot(signal);
     try {
+      // An abort that came as the slot was handed over: give it back before minting anything.
+      signal?.throwIfAborted();
       let held = await this.#held(target, false);
       let res = await this.#get(held.url, range, signal);
       if (res.status === 404) {
+        await res.body?.cancel();
+        signal?.throwIfAborted();
         // The token is gone (expired, dropped, revoked): one fresh URL, once.
         const id = targetId(target);
         if (this.#live.get(id)?.url === held.url) this.#live.delete(id);
         held = await this.#held(target, true);
         res = await this.#get(held.url, range, signal);
         if (res.status === 404) {
+          await res.body?.cancel();
           this.#live.delete(targetId(target));
           throw finError("NOT_FOUND", "no such media file", { target: describe(target) }, "the file is out of reach or gone; ask for it again by its media job's key");
         }
       }
       if (res.status !== 200 && res.status !== 206) {
+        await res.body?.cancel();
         throw finError("MEDIA_FETCH_FAILED", `the media server answered ${res.status}`, { status: res.status, target: describe(target) }, res.status === 503 ? "too many streams; try again in a moment" : undefined);
       }
       const bytes = new Uint8Array(await res.arrayBuffer());
@@ -183,5 +205,5 @@ export class CapUrls {
 }
 
 function describe(t: CapTarget): Record<string, unknown> {
-  return "key" in t ? { key: t.key, file: t.file } : { projectId: t.projectId, asset: t.asset };
+  return "key" in t ? { key: t.key, file: t.file } : { projectId: t.projectId, asset: t.asset, ...(t.branch === undefined ? {} : { branch: t.branch }) };
 }

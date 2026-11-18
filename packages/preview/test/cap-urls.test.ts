@@ -125,3 +125,44 @@ describe("CapUrls", () => {
     expect(urls.activeStreams).toBe(0);
   });
 });
+
+describe("CapUrls aborts", () => {
+  it("an_aborted_waiting_read_leaves_the_queue_and_mints_nothing", async () => {
+    const gates: Array<() => void> = [];
+    const rpc = new FakeRpc();
+    rpc.mintUrl = (p, n) => ({ url: `/media/cap/tok${n}/${"file" in p ? p.file : "asset"}`, expiresAt: 1e15 });
+    const urls = new CapUrls({
+      rpc,
+      baseUrl: "http://h.test",
+      maxStreams: 1,
+      fetch: (async () => {
+        await new Promise<void>((r) => gates.push(r));
+        return new Response(new Uint8Array(4), { status: 206 });
+      }) as typeof fetch,
+    });
+    const first = urls.readRange(entry(1), 0, 4);
+    await vi.waitFor(() => expect(gates).toHaveLength(1));
+    const ac = new AbortController();
+    const second = urls.readRange(entry(2), 0, 4, ac.signal);
+    ac.abort(new Error("seeked away"));
+    await expect(second).rejects.toThrow("seeked away");
+    gates.shift()?.();
+    await first;
+    expect(urls.activeStreams).toBe(0);
+    // The aborted read took no slot and minted no URL; the next read starts at once.
+    const third = urls.readRange(entry(3), 0, 4);
+    await vi.waitFor(() => expect(gates).toHaveLength(1));
+    gates.shift()?.();
+    await third;
+    expect(rpc.urlCalls.map((p) => ("key" in p ? p.key : null))).toEqual(["k1", "k3"]);
+  });
+
+  it("a_read_aborted_before_it_starts_mints_nothing", async () => {
+    const { rpc, urls } = setup({ fetch: (async () => new Response(new Uint8Array(4), { status: 206 })) as typeof fetch });
+    const ac = new AbortController();
+    ac.abort(new Error("gone"));
+    await expect(urls.readAll(entry(1), ac.signal)).rejects.toThrow("gone");
+    expect(rpc.urlCalls).toHaveLength(0);
+    expect(urls.activeStreams).toBe(0);
+  });
+});
