@@ -43,9 +43,10 @@
 // hung copy, any other copy is refused the same way, and an abandoned copy that comes back stops
 // at its next step. So asset URLs hold at most `MAX_COPIES` (2) of those threads, never the
 // pool: that bounds this route only (other callers, such as the SVG check's staging and the
-// thumbnails' `realpath`, have no such cap; a process-wide one is a follow-up). Only the sweep (staged files no live
-// token names, and `.tmp` files no copy in flight owns), the rename and the mint run under the
-// lock, so a sweep never removes a file being minted. The start sweeps too.
+// thumbnails' `realpath`, have no such cap; a process-wide one is a follow-up). A handle opened
+// after the deadline is closed as the copy stops. Only the sweep (staged files no live token
+// names, and `.tmp` files no copy in flight owns), the rename and the mint run under the lock, so
+// a sweep never removes a file being minted. The start sweeps too.
 import { createHash, randomUUID } from "node:crypto";
 import { type BigIntStats, constants } from "node:fs";
 import { mkdir, open, readdir, rename, rm, stat, type FileHandle } from "node:fs/promises";
@@ -252,9 +253,19 @@ export function makeAssetUrls(deps: AssetUrlsDeps): AssetUrls {
   /**
    * Stages the original at `path`, checked against `fingerprint`, in `tmp`; or answers the live
    * copy `key` names when the path's stat is the one staged. `onFile` vets the file opened;
-   * `over` says the job was abandoned (checked after every call: the copy then stops).
+   * `over` says the job was abandoned (checked after every call: the copy then stops); `waited`
+   * is the time since the request.
    */
-  const copy = async (asset: string, path: string, fingerprint: string, key: string, tmp: string, onFile: (id: string) => boolean, over: () => boolean): Promise<Copied> => {
+  const copy = async (
+    asset: string,
+    path: string,
+    fingerprint: string,
+    key: string,
+    tmp: string,
+    onFile: (id: string) => boolean,
+    over: () => boolean,
+    waited: () => number,
+  ): Promise<Copied> => {
     let fh: FileHandle | undefined;
     let keep = false;
     let checked = false;
@@ -273,20 +284,27 @@ export function makeAssetUrls(deps: AssetUrlsDeps): AssetUrls {
         // Its staged file is gone (removed by hand): copied again.
         reuse.delete(key);
       }
-      fh = await step(refusing(openOriginal(path, ORIGINAL)));
+      // Held before the check, so a handle opened past the deadline is closed below.
+      fh = await refusing(openOriginal(path, ORIGINAL));
+      if (over()) throw new Abandoned();
       const src = fh;
       const before = await step(refusing(src.stat({ bigint: true })));
       if (!before.isFile()) throw new Refused("notAFile");
-      if (!onFile(idOf(before))) return failed((a) => timedOut(a, 0));
+      if (!onFile(idOf(before))) {
+        const ms = waited();
+        return failed((a) => timedOut(a, ms));
+      }
       // An empty file's fingerprint is its size and mtime alone: nothing a crafted path could not know.
       if (before.size === 0n) throw new Refused("empty");
       // The model's file, or not a byte copied (nor the time a copy takes spent).
       if ((await step(refusing(fastFingerprintOf(src, before.size, before.mtimeNs)))) !== fingerprint) throw new Refused("fingerprint");
       checked = true;
       if (before.size > BigInt(max)) return failed((a) => tooLarge(a, max));
-      const out = await step(openStage(tmp));
+      const out = await openStage(tmp);
       const hash = createHash("sha256");
       try {
+        // Checked once held, so a stage opened past the deadline is closed below.
+        if (over()) throw new Abandoned();
         const size = Number(before.size);
         const buf = Buffer.alloc(Math.min(CHUNK, size + 1));
         let at = 0;
@@ -310,8 +328,9 @@ export function makeAssetUrls(deps: AssetUrlsDeps): AssetUrls {
       keep = true;
       return { tmp, name: hash.digest("hex"), ident: before };
     } catch (e) {
-      // Abandoned: nobody waits for an answer (the job was answered at its deadline).
-      if (e instanceof Abandoned) return failed((a) => timedOut(a, deadline));
+      // Abandoned, or a call failing past the deadline: nobody waits for an answer (the job was
+      // answered at its deadline), and no reason is logged.
+      if (e instanceof Abandoned || over()) return failed((a) => timedOut(a, deadline));
       // Past the check a failure of the stage is the server's own.
       if (!(e instanceof Refused) && checked) return failed((a) => ioError(a, e));
       refusedLog(asset, path, e instanceof Refused ? e.reason : `unreadable (${codeOf(e)})`);
@@ -330,6 +349,7 @@ export function makeAssetUrls(deps: AssetUrlsDeps): AssetUrls {
     let closed = false;
     let holding = false;
     let file: string | undefined;
+    const since = Date.now();
     const tmpName = `.${randomUUID()}.tmp`;
     const tmp = join(deps.stageDir, tmpName);
     const free = () => {
@@ -340,9 +360,10 @@ export function makeAssetUrls(deps: AssetUrlsDeps): AssetUrls {
     /** The answer of every request on the job (none joins after), delivered by the call it returns. */
     const close = (r: (p: Principal, asset: string) => Minted | FinError): (() => void) => {
       if (closed) return () => undefined;
+      // Built first: a mint that throws leaves the job open for the refusal that follows.
+      const out = job.on.map((j) => r(j.principal, j.asset));
       closed = true;
       jobs.delete(key);
-      const out = job.on.map((j) => r(j.principal, j.asset));
       return () => job.on.forEach((j, i) => j.done(out[i]!));
     };
     const refuse = (f: (asset: string) => FinError) => close((_, a) => f(a))();
@@ -398,17 +419,14 @@ export function makeAssetUrls(deps: AssetUrlsDeps): AssetUrls {
       if (over) return free();
       started = true;
       inFlight.add(tmpName);
+      // Called within the deadline only (the copy stops at the call past it, before its file is
+      // known): the file learnt here is the one the deadline registers as hung.
       const onFile = (id: string) => {
         if (hungFiles.has(id)) return false;
         file = id;
-        // Learnt after the deadline: registered as hung now (its end takes this back), and stopped.
-        if (over) {
-          bump(hungFiles, id, 1);
-          return false;
-        }
         return true;
       };
-      void copy(asset, path, fingerprint, key, tmp, onFile, () => over)
+      void copy(asset, path, fingerprint, key, tmp, onFile, () => over, () => Date.now() - since)
         .then(settled)
         .catch((e: unknown) => {
           // A copy or a settle that threw (a log that throws, a rejection with nothing): the slot
