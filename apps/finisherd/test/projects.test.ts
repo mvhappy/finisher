@@ -157,17 +157,19 @@ describe("ProjectRegistry", () => {
     while (seen.length === 0) await new Promise((res) => setTimeout(res, 20));
     renameSync(from, to);
     expect((await run(r.open(to))).projectId).toBe(projectId);
+    expect(r.engineOf(projectId)).not.toBe(old);
+    expect(r.dirOf(projectId)).toBe(to);
+    expect(r.indexedDirOf(projectId)).toBe(to);
+    // Writable at once (the old engine, whose folder went, had lost its lease); the op stream
+    // goes on. (Before the test hook's rewind below: it announces generation 1 without the store
+    // reaching it, so a record written after it would be older history, read from the log.)
+    await run(r.commit(projectId, tx("tx-1", 1, [addAsset("$a1")])));
+    expect((await Effect.runPromise(Fiber.join(ops))).map((c) => c.rev)).toEqual([2]);
     // The events subscriber goes on and hears the new engine.
     r.engineOf(projectId)!.emitRewoundForTest("main", 7);
     while (!seen.some((e) => e.type === "rewound")) await new Promise((res) => setTimeout(res, 20));
     expect(seen.find((e) => e.type === "rewound")).toMatchObject({ fromRev: 7 });
     expect(events.pollUnsafe()).toBeUndefined();
-    expect(r.engineOf(projectId)).not.toBe(old);
-    expect(r.dirOf(projectId)).toBe(to);
-    expect(r.indexedDirOf(projectId)).toBe(to);
-    // Writable at once (the old engine, whose folder went, had lost its lease).
-    await run(r.commit(projectId, tx("tx-1", 1, [addAsset("$a1")])));
-    expect((await Effect.runPromise(Fiber.join(ops))).map((c) => c.rev)).toEqual([2]);
     // A link to the new folder is the same project, the same engine.
     symlinkSync(to, join(tmp, "link"));
     const now = r.engineOf(projectId);
