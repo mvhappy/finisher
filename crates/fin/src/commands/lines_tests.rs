@@ -6,7 +6,7 @@ use fin_core::CoreError;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::commands::{Write, input};
+use crate::commands::{Globals, Write, input};
 use crate::registry;
 
 fn shell(words: &[&str]) -> Vec<OsString> {
@@ -16,24 +16,33 @@ fn shell(words: &[&str]) -> Vec<OsString> {
         .collect()
 }
 
-/// The write a shell command line holds.
-fn shell_write(words: &[&str]) -> Result<Write, CoreError> {
+/// The write a shell command line holds, with the global flags it was given.
+fn shell_call(words: &[&str]) -> Result<(Write, Globals), CoreError> {
     let cli = crate::parse(shell(words))?;
     let cmd = cli.command.expect("a command");
-    Write::from_cmd(cmd).map_err(|c| CoreError::new("NOT_A_WRITE", format!("{c:?}")))
+    let step = Write::from_cmd(cmd).map_err(|c| CoreError::new("NOT_A_WRITE", format!("{c:?}")))?;
+    Ok((step, cli.globals))
+}
+
+fn shell_write(words: &[&str]) -> Result<Write, CoreError> {
+    shell_call(words).map(|(step, _)| step)
+}
+
+fn line_of(cmd: &str, args: Value) -> Result<Line, CoreError> {
+    parse(1, cmd, &args, None)
 }
 
 fn line(cmd: &str, args: Value) -> Result<Write, CoreError> {
-    parse(1, cmd, &args, None)
+    line_of(cmd, args).map(|l| l.step)
 }
 
 fn words(cmd: &str, args: Value) -> Result<Vec<String>, CoreError> {
     argv(&command_line(), cmd, args.as_object().unwrap(), 1)
 }
 
-fn refused(r: Result<Write, CoreError>) -> CoreError {
+fn refused<T: std::fmt::Debug>(r: Result<T, CoreError>) -> CoreError {
     match r {
-        Ok(w) => panic!("accepted: {}", input(&w)),
+        Ok(w) => panic!("accepted: {w:?}"),
         Err(e) => {
             assert_eq!(e.code, "USAGE", "{e:?}");
             e
@@ -83,19 +92,33 @@ fn serde_and_clap_names_join() {
     for c in composable {
         let leaf = leaf(&cli, c.name).unwrap_or_else(|| panic!("{}: no clap command", c.name));
         let props = properties(c.name);
-        assert!(!props.is_empty() || c.name == "asset.add", "{}", c.name);
+        assert!(!props.is_empty(), "{}", c.name);
         for p in &props {
             let n = own_args(leaf)
                 .filter(|a| serde_name(a, &props).as_deref() == Some(p.as_str()))
                 .count();
             assert_eq!(n, 1, "{}: property {p} joins {n} clap arguments", c.name);
+            assert!(!GLOBAL_KEYS.contains(&p.as_str()), "{}: {p}", c.name);
             assert!(
-                !GLOBAL_KEYS.contains(&p.as_str()) || c.name == "timeline.remove",
+                p != "timeline" || c.name == "timeline.remove",
                 "{}: {p}",
                 c.name
             );
         }
         for a in own_args(leaf) {
+            // Options are written `--long=value`, and nothing splits a value at a delimiter.
+            assert!(
+                a.is_positional() || a.get_long().is_some(),
+                "{}: {} has no long name",
+                c.name,
+                a.get_id()
+            );
+            assert!(
+                a.get_value_delimiter().is_none(),
+                "{}: {} splits values",
+                c.name,
+                a.get_id()
+            );
             let name = serde_name(a, &props);
             assert!(
                 name.is_some(),
@@ -226,7 +249,8 @@ fn unknown_arg_refused() {
 
 #[test]
 fn global_flag_in_line_refused() {
-    for key in ["branch", "idemKey", "dryRun", "project", "timeline"] {
+    assert_eq!(GLOBAL_KEYS, ["project", "branch", "idemKey", "dryRun"]);
+    for key in ["branch", "idemKey", "dryRun", "project"] {
         let mut args = json!({ "clip": "c1" });
         args[key] = json!(if key == "dryRun" {
             json!(true)
@@ -334,3 +358,139 @@ fn values_keep_their_grammar() {
 
 #[path = "lines_round_trip_tests.rs"]
 mod round_trip;
+
+#[path = "lines_examples_tests.rs"]
+mod examples;
+
+/// An array outside an argument's value count, or a value that would read as a flag, is
+/// refused: no element of a line can become a flag (review: `--between a b --no-linked`).
+#[test]
+fn arity_and_flag_like_values_refused() {
+    let between = |b: Value| json!({ "between": b, "dur": "1s" });
+    for (b, reason) in [
+        (json!(["c1", "c2", "--no-linked"]), "arity"),
+        (json!(["c1"]), "arity"),
+        (json!(["c1", "--no-linked"]), "flagLike"),
+        (json!(["c1", "--project=/x"]), "flagLike"),
+        (json!(["--timeline=tl9", "c2"]), "flagLike"),
+        (json!(["c1", "-x"]), "flagLike"),
+    ] {
+        let e = refused(line("transition.set", between(b.clone())));
+        assert_eq!(e.details["field"], "between", "{b}: {e:?}");
+        assert_eq!(e.details["reason"], reason, "{b}: {e:?}");
+        assert_eq!(e.details["line"], 1, "{b}: {e:?}");
+    }
+    let e = refused(line("item.link", json!({ "items": ["c1"] })));
+    assert_eq!(e.details["reason"], "arity", "{e:?}");
+    // After `--` and in `--flag=value` a leading dash is a value.
+    let t = line("clip.trim", json!({ "clip": "c1", "start": "-1s" })).unwrap();
+    assert_eq!(input(&t)["args"]["start"], "-1s");
+    let s = line(
+        "caption.set-text",
+        json!({ "item": "cap1", "text": "-x --y" }),
+    )
+    .unwrap();
+    assert_eq!(input(&s)["args"]["text"], "-x --y");
+}
+
+#[test]
+fn null_inside_an_array_refused() {
+    let e = refused(line("item.link", json!({ "items": ["c1", null] })));
+    assert_eq!(e.details["reason"], "null", "{e:?}");
+    assert!(e.message.contains("null"), "{e:?}");
+}
+
+/// `timeline` in a line selects that line's timeline, as `fin --timeline <tl> <cmd>` does; a
+/// command's own `timeline` argument stays its own.
+#[test]
+fn timeline_per_line() {
+    let l = line_of(
+        "marker.add",
+        json!({ "at": "1s", "label": "x", "timeline": "tl2" }),
+    )
+    .unwrap();
+    assert_eq!(l.timeline.as_deref(), Some("tl2"));
+    let (step, g) = shell_call(&[
+        "--timeline",
+        "tl2",
+        "marker",
+        "add",
+        "--at",
+        "1s",
+        "--label",
+        "x",
+    ])
+    .unwrap();
+    assert_eq!(input(&l.step), input(&step));
+    assert_eq!(g.timeline.as_deref(), Some("tl2"));
+    let plain = line_of("marker.add", json!({ "at": "1s", "label": "x" })).unwrap();
+    assert_eq!(plain.timeline, None);
+    let e = refused(line(
+        "marker.add",
+        json!({ "at": "1s", "label": "x", "timeline": ["tl2"] }),
+    ));
+    assert_eq!(e.details["field"], "timeline", "{e:?}");
+    let own = line_of("timeline.remove", json!({ "timeline": "tl2" })).unwrap();
+    assert_eq!(own.timeline, None);
+    assert_eq!(input(&own.step)["args"], json!({ "timeline": "tl2" }));
+}
+
+/// `fin timeline remove tl2` names the timeline it removes, not the one commands act on: the
+/// shell call's globals carry no `--timeline` (they used to, through a shared clap id).
+#[test]
+fn timeline_remove_sets_no_outer_timeline() {
+    let (_, g) = shell_call(&["timeline", "remove", "tl2"]).unwrap();
+    assert_eq!(g.timeline, None);
+}
+
+/// Under an agent credential, a line's file arguments are confined as the command line's are.
+#[test]
+fn line_paths_confined() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = std::fs::canonicalize(tmp.path()).unwrap();
+    let workspace = dir.join("workspace").join("s1");
+    std::fs::create_dir_all(&workspace).unwrap();
+    crate::agent_paths::TEST_ROOTS
+        .with(|r| *r.borrow_mut() = Some((workspace.clone(), dir.clone())));
+    let args = json!({ "track": "t7", "words": "/etc/x.json", "style": "s" });
+    let refusal = parse(9, "caption.import", &args, None);
+    let inside = json!({ "track": "t7", "words": workspace.join("w.json").display().to_string(), "style": "s" });
+    let allowed = parse(9, "caption.import", &inside, None);
+    crate::agent_paths::TEST_ROOTS.with(|r| *r.borrow_mut() = None);
+    let e = refusal.map(|l| input(&l.step)).expect_err("confined");
+    assert_eq!(e.code, "PATH_NOT_ALLOWED", "{e:?}");
+    assert_eq!(e.details["line"], 9, "{e:?}");
+    assert!(allowed.is_ok(), "{:?}", allowed.err());
+}
+
+/// The import step confines its files itself too (as `asset add` does), whatever built it.
+#[test]
+fn caption_import_plan_confines_its_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = std::fs::canonicalize(tmp.path()).unwrap();
+    let workspace = dir.join("workspace").join("s1");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let outside = dir.parent().unwrap().join("x.json");
+    let backend = round_trip::Recording::blank();
+    for (words, srt) in [
+        (Some(outside.display().to_string()), None),
+        (None, Some("/etc/x.srt".to_string())),
+    ] {
+        let step = Write::Edit(crate::commands::Edit::Caption(
+            super::super::caption::CaptionCmd::Import(super::super::caption::ImportArgs {
+                track: "t7".into(),
+                words,
+                srt,
+                style: "s".into(),
+                at: None,
+            }),
+        ));
+        crate::agent_paths::TEST_ROOTS
+            .with(|r| *r.borrow_mut() = Some((workspace.clone(), dir.clone())));
+        let mut b = crate::commands::Builder::new(&backend, &Globals::default()).unwrap();
+        let r = crate::commands::plan(&mut b, &step, None);
+        crate::agent_paths::TEST_ROOTS.with(|r| *r.borrow_mut() = None);
+        let e = r.expect_err("confined");
+        assert_eq!(e.code, "PATH_NOT_ALLOWED", "{e:?}");
+    }
+}

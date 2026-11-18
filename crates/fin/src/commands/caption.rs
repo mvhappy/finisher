@@ -195,6 +195,8 @@ pub fn read_words(file: &str) -> Result<Vec<Word>, CoreError> {
 
 fn plan_import(b: &mut Builder<'_>, a: &ImportArgs, suffix: &str) -> Result<Value, CoreError> {
     let (_, words_file) = one_of("caption.import", ("words", &a.words), ("srt", &a.srt))?;
+    // Confined under an agent credential before it is read, whoever built the step (14c).
+    crate::agent_paths::check(words_file, b.project.as_deref())?;
     let track = b.id(&a.track);
     let rate = addr::rate_of(&b.work, &track);
     addr::track(&b.work, &track)?;

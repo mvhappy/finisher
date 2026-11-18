@@ -93,8 +93,14 @@ pub struct Globals {
     #[arg(long, global = true, value_name = "b")]
     pub branch: Option<String>,
     /// Timeline that commands naming no track, item or timeline act on (track add, marker
-    /// add): an id; default the first timeline.
-    #[arg(long, global = true, value_name = "tl")]
+    /// add): an id; default the first timeline. Its clap id is not `timeline`, so `timeline
+    /// remove <tl>`'s own argument of that name does not fill it too.
+    #[arg(
+        id = "outer_timeline",
+        long = "timeline",
+        global = true,
+        value_name = "tl"
+    )]
     pub timeline: Option<String>,
 }
 
