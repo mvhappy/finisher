@@ -1,0 +1,165 @@
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { checkDestination, deriveItem, fetchItem, itemPath, main, wav } from "./fixture-cache.mjs";
+import { sha256Hex } from "./archive.mjs";
+import { fixtureRoot } from "./gate-helpers.mjs";
+
+// A loopback file server: every fetch in these tests goes to 127.0.0.1, never further.
+const files = new Map();
+let requests = 0;
+const server = createServer((req, res) => {
+  requests++;
+  const body = files.get(req.url);
+  if (!body) {
+    res.writeHead(404).end();
+    return;
+  }
+  res.writeHead(200, { "content-length": body.length }).end(body);
+});
+await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+const base = `http://127.0.0.1:${server.address().port}`;
+after(() => server.close());
+
+/** 16-bit PCM WAV, `rate` Hz, `channels`, with sample values from `f(frame, channel)`. */
+function pcm16(rate, channels, frames, f) {
+  const data = Buffer.alloc(frames * channels * 2);
+  for (let i = 0; i < frames; i++) for (let c = 0; c < channels; c++) data.writeInt16LE(f(i, c), (i * channels + c) * 2);
+  return wav.encode({ format: 1, channels, rate, bits: 16 }, data);
+}
+
+const SRC = pcm16(8000, 2, 8000 * 3, (i, c) => ((i * 7 + c * 1000) % 30000) - 15000); // 3 s stereo
+const meta = { licence: "CC-BY-4.0", licenceUrl: "https://example.org/licence", licenceReadAt: "2026-11-18", attribution: "Example" };
+
+function sourceItem(id, body, over = {}) {
+  files.set(`/${id}.wav`, body);
+  return { id, source: "test", release: "r1", url: `${base}/${id}.wav`, file: `${id}.wav`, sha256: sha256Hex(body), bytes: body.length, ...meta, ...over };
+}
+
+function derivedItem(id, from, recipe, body, over = {}) {
+  return { id, source: "test", release: "r1", file: `${id}.${recipe.kind === "amiWords" ? "json" : "wav"}`, sha256: sha256Hex(body), bytes: body.length, ...meta, derived: { from, recipe }, ...over };
+}
+
+const manifest = (...items) => ({ v: 1, items });
+const outside = () => join(fixtureRoot({}), "cache");
+
+test("cache_verifies_hash: a fetched file lands under its SHA-256 prefix; a wrong body is refused and removed", async () => {
+  const src = sourceItem("src", SRC);
+  const m = manifest(src);
+  const cache = outside();
+  const root = fixtureRoot({});
+  const path = await fetchItem(m, "src", { cacheDir: cache, root });
+  assert.equal(path, join(cache, src.sha256.slice(0, 16), "src.wav"));
+  assert.deepEqual(readFileSync(path), SRC);
+  assert.equal(itemPath(m, "src", { cacheDir: cache }), path);
+
+  // A second fetch finds it by hash and downloads nothing.
+  const before = requests;
+  await fetchItem(m, "src", { cacheDir: cache, root });
+  assert.equal(requests, before);
+
+  // A file in the cache with another hash is deleted, not trusted.
+  writeFileSync(path, Buffer.alloc(SRC.length));
+  await assert.rejects(fetchItem(m, "src", { cacheDir: cache, root, fetchFn: () => assert.fail("cached") }), /SHA-256 mismatch/);
+  assert.equal(existsSync(path), false);
+  assert.throws(() => itemPath(m, "src", { cacheDir: cache }), /not in the cache.*fixture-cache\.mjs fetch src/);
+
+  // The server's body is not the pinned one: refused, nothing left behind.
+  const bad = { ...src, sha256: sha256Hex(Buffer.from("other")) };
+  const cache2 = outside();
+  await assert.rejects(fetchItem(manifest(bad), "src", { cacheDir: cache2, root }), /SHA-256 mismatch/);
+  assert.equal(existsSync(join(cache2, bad.sha256.slice(0, 16), "src.wav")), false);
+  assert.equal(existsSync(join(cache2, bad.sha256.slice(0, 16), "src.wav.part")), false);
+  // A derived item is never fetched.
+  await assert.rejects(fetchItem(manifest(src, derivedItem("d", "src", { kind: "concat" }, SRC)), "d", { cacheDir: cache2, root }), /derived.*fixture-cache\.mjs derive d/);
+});
+
+test("cache_refuses_tracked_destination: inside the work tree only archive/ is allowed", async () => {
+  const root = fixtureRoot({ "evals/README.md": "x", "archive/.keep": "" });
+  assert.throws(() => checkDestination(join(root, "evals", "cache"), root), /inside the work tree/);
+  assert.throws(() => checkDestination(root, root), /inside the work tree/);
+  assert.throws(() => checkDestination(join(root, "archived"), root), /inside the work tree/);
+  checkDestination(join(root, "archive", "fixtures"), root);
+  checkDestination(outside(), root);
+  // A link from outside into the tree is followed to where it really writes.
+  const link = join(fixtureRoot({}), "link");
+  symlinkSync(join(root, "evals"), link);
+  assert.throws(() => checkDestination(join(link, "cache"), root), /inside the work tree/);
+  // fetch and derive refuse before anything is written.
+  const m = manifest(sourceItem("src", SRC));
+  await assert.rejects(fetchItem(m, "src", { cacheDir: join(root, "evals", "cache"), root }), /inside the work tree/);
+  assert.equal(existsSync(join(root, "evals", "cache")), false);
+});
+
+test("derive_is_reproducible: a segment cut gives the same pinned bytes in two fresh caches", async () => {
+  const src = sourceItem("src", SRC);
+  // 0.5 s .. 1.25 s of 8 kHz stereo: frames 4000 .. 10000, cut on whole frames.
+  const want = wav.encode({ format: 1, channels: 2, rate: 8000, bits: 16 }, wav.decode(SRC).data.subarray(4000 * 4, 10000 * 4));
+  const cut = derivedItem("cut", "src", { kind: "segment", method: "wav" }, want, { segment: { startUs: 500_000, endUs: 1_250_000 } });
+  const m = manifest(src, cut);
+  const root = fixtureRoot({});
+  const [a, b] = [outside(), outside()];
+  const pa = await deriveItem(m, "cut", { cacheDir: a, root });
+  const pb = await deriveItem(m, "cut", { cacheDir: b, root });
+  assert.deepEqual(readFileSync(pa), want);
+  assert.deepEqual(readFileSync(pb), want);
+  assert.equal(pa, join(a, cut.sha256.slice(0, 16), "cut.wav"));
+  // The source was fetched on the way; a recipe whose output is not the pin is refused and
+  // names what it got, so a new item can be pinned from the message.
+  assert.ok(existsSync(join(a, src.sha256.slice(0, 16), "src.wav")));
+  const off = { ...cut, segment: { startUs: 500_000, endUs: 1_000_000 } };
+  await assert.rejects(deriveItem(manifest(src, off), "cut", { cacheDir: outside(), root }), /SHA-256 mismatch .*got [0-9a-f]{64}, \d+ bytes/);
+});
+
+test("concat joins WAV utterances in order; mismatched formats are refused", async () => {
+  const u1 = sourceItem("u1", pcm16(16000, 1, 1600, (i) => i));
+  const u2 = sourceItem("u2", pcm16(16000, 1, 800, (i) => -i));
+  const joined = wav.encode({ format: 1, channels: 1, rate: 16000, bits: 16 }, Buffer.concat([wav.decode(files.get("/u1.wav")).data, wav.decode(files.get("/u2.wav")).data]));
+  const both = derivedItem("both", ["u1", "u2"], { kind: "concat" }, joined);
+  const root = fixtureRoot({});
+  assert.deepEqual(readFileSync(await deriveItem(manifest(u1, u2, both), "both", { cacheDir: outside(), root })), joined);
+  const u3 = sourceItem("u3", pcm16(8000, 1, 800, (i) => i));
+  const mixed = derivedItem("mixed", ["u1", "u3"], { kind: "concat" }, joined);
+  await assert.rejects(deriveItem(manifest(u1, u3, mixed), "mixed", { cacheDir: outside(), root }), /format differs/);
+});
+
+test("amiWords turns AMI words XML into a word table, punctuation dropped, fillers marked", async () => {
+  const xml = (who, rows) =>
+    Buffer.from(`<?xml version="1.0" encoding="ISO-8859-1"?>\n<nite:root nite:id="ES2002a.${who}.words" xmlns:nite="http://nite.sourceforge.net/">\n${rows}\n</nite:root>\n`);
+  const a = sourceItem("wa", xml("A", `<w nite:id="ES2002a.A.words0" starttime="0.10" endtime="0.42">Um</w>\n<w nite:id="ES2002a.A.words1" starttime="0.42" endtime="0.9">we&apos;re</w>\n<w nite:id="ES2002a.A.words2" starttime="0.9" endtime="0.9" punc="true">.</w>\n<vocalsound nite:id="x" starttime="1" endtime="2" type="laugh"/>`));
+  const b = sourceItem("wb", xml("B", `<w nite:id="ES2002a.B.words0" starttime="0.20" endtime="0.5">okay</w>`));
+  const table = [
+    { asset: "meeting.wav", id: "ES2002a.A.words0", startUs: 100000, endUs: 420000, text: "Um", filler: true, speaker: "A" },
+    { asset: "meeting.wav", id: "ES2002a.B.words0", startUs: 200000, endUs: 500000, text: "okay", speaker: "B" },
+    { asset: "meeting.wav", id: "ES2002a.A.words1", startUs: 420000, endUs: 900000, text: "we're", speaker: "A" },
+  ];
+  const body = Buffer.from(`${JSON.stringify(table)}\n`);
+  const recipe = { kind: "amiWords", asset: "meeting.wav", speakers: { wa: "A", wb: "B" }, fillers: ["um", "uh"] };
+  const words = derivedItem("words", ["wa", "wb"], recipe, body);
+  const root = fixtureRoot({});
+  const p1 = await deriveItem(manifest(a, b, words), "words", { cacheDir: outside(), root });
+  assert.deepEqual(JSON.parse(readFileSync(p1, "utf8")), table);
+});
+
+test("the CLI: path prints the cached file; fetch needs a cache; a tracked cache is refused", async () => {
+  const root = fixtureRoot({});
+  const src = sourceItem("src", SRC);
+  mkdirSync(join(root, "evals"), { recursive: true });
+  writeFileSync(join(root, "evals", "fixtures.json"), JSON.stringify(manifest(src)));
+  const out = [];
+  const io = { log: (s) => out.push(s), error: (s) => out.push(s) };
+  assert.equal(await main(["fetch", "src", "--root", root], {}, io), 1);
+  assert.match(out.pop(), /FIN_MEDIA_FIXTURES is not set/);
+  const cache = outside();
+  assert.equal(await main(["fetch", "src", "--root", root], { FIN_MEDIA_FIXTURES: cache }, io), 0);
+  assert.equal(out.pop(), join(cache, src.sha256.slice(0, 16), "src.wav"));
+  assert.equal(await main(["path", "src", "--root", root, "--cache", cache], {}, io), 0);
+  assert.equal(out.pop(), join(cache, src.sha256.slice(0, 16), "src.wav"));
+  assert.equal(await main(["path", "nope", "--root", root, "--cache", cache], {}, io), 1);
+  assert.match(out.pop(), /no item nope/);
+  assert.equal(await main(["fetch", "src", "--root", root, "--cache", join(root, "cache")], {}, io), 1);
+  assert.match(out.pop(), /inside the work tree/);
+  assert.equal(await main(["frob"], {}, io), 2);
+});
