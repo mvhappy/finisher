@@ -7,8 +7,8 @@
 //! (`crate::auto`): a long call cancels a running automatic backup and waits for it to stop.
 //!
 //! A long call takes the store out of the shared state (which then reads `Busy`) and puts it
-//! back when done: a short call meanwhile waits up to [`crate::engine::BUSY_WAIT`] and then
-//! fails with `ENGINE_BUSY`; `status()` answers at once from the status cached after the last
+//! back when done: a short call meanwhile fails with `ENGINE_BUSY` at once, never parking a
+//! libuv thread (NODE-3); `status()` answers at once from the status cached after the last
 //! tick or long call, with `busy: {operation, sinceMs}`; the maintenance thread skips its
 //! ticks. `close` queues behind running and queued long calls.
 //!
@@ -230,7 +230,6 @@ fn run_long<T>(
         *g = back;
     }
     drop(g);
-    inner.returned.notify_all();
     out
 }
 

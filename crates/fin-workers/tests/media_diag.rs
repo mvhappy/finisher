@@ -51,8 +51,9 @@ fn decodes(run: &Run) {
         support::Ev::Diag(k, v) => Some((k, v)),
         _ => None,
     }) {
-        // `media.capabilities` is `kv` 3 (6D); `render.stats` is 1.
-        let kv = if k == "media.capabilities" { 3 } else { 1 };
+        // `media.capabilities` is `kv` 4 (6C Tasks 15 and 17: audio profile rows); `render.stats`
+        // is 1.
+        let kv = if k == "media.capabilities" { 4 } else { 1 };
         let spec = kind(k, kv).unwrap_or_else(|| panic!("{k} is not a v{kv} kind"));
         decode_payload(spec, v).unwrap_or_else(|e| panic!("{k}: {e}: {v}"));
     }
@@ -278,6 +279,12 @@ fn capabilities_name_the_gpu_by_numbers_only() {
             (&json!("aac"), &json!("sw"), &json!("sw"))
         );
         assert!(aac.get("guidance").is_none(), "{aac}");
+        // HE-AAC is the codec plugin's on Linux (6C Task 17).
+        assert_eq!(
+            event["audio"][1],
+            json!({ "codec": "aac", "profile": "heAac", "decode": "none", "encode": "none",
+                     "backends": [], "guidance": [{ "code": "codecPlugin" }] })
+        );
     }
     if cfg!(target_os = "macos") {
         assert_eq!(
@@ -291,10 +298,18 @@ fn capabilities_name_the_gpu_by_numbers_only() {
         );
         assert!(vt["sessionLimit"].as_u64().is_some_and(|n| n >= 1), "{vt}");
         assert!(event["encoders"].as_array().unwrap().contains(&svt));
+        // AAC is AudioToolbox's (6C Task 15): LC both ways, HE-AAC decode only.
+        let at =
+            |d: &str| json!({ "name": "audiotoolbox", "class": "os", "direction": d, "hw": false });
         assert_eq!(
             event["audio"][0],
-            json!({ "codec": "aac", "decode": "none", "encode": "none", "backends": [],
-                     "guidance": [{ "code": "laterBatch", "batch": "6C" }] })
+            json!({ "codec": "aac", "decode": "sw", "encode": "sw",
+                     "backends": [at("decode"), at("encode")] })
+        );
+        assert_eq!(
+            event["audio"][1],
+            json!({ "codec": "aac", "profile": "heAac", "decode": "sw", "encode": "none",
+                     "backends": [at("decode")] })
         );
     }
     // Neither the adapter's name nor a path is in anything the family sent.

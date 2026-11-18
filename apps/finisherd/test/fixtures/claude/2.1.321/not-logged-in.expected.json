@@ -10,7 +10,7 @@
         "terminalReason": "api_error",
         "reason": "notLoggedIn"
       },
-      "fix": "finisherd provider signin claudeCode"
+      "fix": "claude auth login"
     }
   }
 ]

@@ -216,13 +216,17 @@ describe("engine events in the registry", () => {
     const r = await registry();
     const { projectId } = await run(r.create(join(tmp, "p"), "Demo", "30"));
     await run(r.commit(projectId, tx("tx-0", 0, [addAsset("$a0")])));
-    // Started at rev 1 and seen nothing past it; a rewind from rev 5 does not touch it.
+    // Started at rev 1 and seen rev 2 at most; a rewind from rev 5 does not touch it. The commit
+    // comes first: the test hook announces generation 1 without the store reaching it, and a
+    // record written after it would be older history, which the stream reads from the log
+    // (NODE-6 review fix); a real rewind bumps the store's generation before it is announced.
     const sub = subscribe(r, projectId, 1);
-    await new Promise((res) => setTimeout(res, 100));
-    r.engineOf(projectId)!.emitRewoundForTest("main", 5);
     await new Promise((res) => setTimeout(res, 100));
     await run(r.commit(projectId, tx("tx-1", 1, [addAsset("$a1")])));
     await until(() => (sub.revs.length === 1 ? true : undefined), 5_000, "rev 2");
+    r.engineOf(projectId)!.emitRewoundForTest("main", 5);
+    const ended = await Promise.race([sub.exit().then(() => true), new Promise((res) => setTimeout(() => res(false), 500))]);
+    expect(ended).toBe(false);
     expect(sub.revs).toEqual([2]);
   });
 

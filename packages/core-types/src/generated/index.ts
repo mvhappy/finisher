@@ -1251,6 +1251,14 @@ export type VendorClass = "os" | "gpu" | "software" | "plugin";
  */
 export type AudioCodec = ("aac" | "opus" | "mp3" | "flac" | "alac" | "pcm" | "ac3" | "eac3") | "vorbis" | "other";
 /**
+ * An audio codec profile a capability row is about, beyond the codec's base one (a row without
+ * one is the codec as a whole: for AAC, AAC-LC).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AudioProfile".
+ */
+export type AudioProfile = "heAac";
+/**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "Direction".
  */
@@ -1480,6 +1488,13 @@ export type CommandOut =
   | {
       kind: "tx";
       ops: Op[];
+      /**
+       * The model schema the ops are written in: the plugin's own fin-core (or core-types),
+       * which the SDKs stamp (audit PLUG-1). The host accepts its own schema and an older
+       * one whose steps up are identities for client ops, as for a client's transaction;
+       * any other is `SCHEMA_VERSION`. Absent: the host's own.
+       */
+      schemaVersion?: number;
     }
   | {
       kind: "data";
@@ -1543,7 +1558,9 @@ export type HookEvent =
  */
 export type HookOnTimeout = "allow" | "block";
 /**
- * Every key of spec §4.2, consumed or not.
+ * Every key of spec §4.2, consumed or not. The UI kinds sit under `contributes.ui`, one key
+ * per surface (first-class spec §3.13, §5.3), and are named `ui.<surface>`; `fileCommands`
+ * replaced the cut `importers` (§3.11; audit PLUG-6).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ContributionKind".
@@ -1571,10 +1588,19 @@ export type ContributionKind =
   | "qaProfiles"
   | "duckingRules"
   | "editPresets"
-  | "ui"
+  | "ui.surfaces"
+  | "ui.inspectors"
+  | "ui.overlays"
+  | "ui.railItems"
+  | "ui.menus"
+  | "ui.keybindings"
+  | "ui.keymaps"
+  | "ui.themes"
+  | "ui.layouts"
+  | "ui.panels"
   | "agentProviders"
   | "slots"
-  | "importers"
+  | "fileCommands"
   | "embedders";
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -1942,7 +1968,7 @@ export type EventPayload =
     }
   | {
       kind: "media.capabilities";
-      kv: 3;
+      kv: 4;
       payload: MediaCapabilitiesEvent;
     }
   | {
@@ -2099,6 +2125,22 @@ export type HelloRole = "worker" | "helper";
  * via the `definition` "PlacementOutcome".
  */
 export type PlacementOutcome = "clean" | "relocated" | "conflict";
+/**
+ * The session's harness as the hook protocol carries it: one this build knows, or a newer
+ * host's kept as sent (review of audit PLUG-1: a new harness must not fail an older plugin's
+ * decode, which would fail its blocking hooks closed). fin-core's [`Harness`] stays closed.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "HookHarness".
+ */
+export type HookHarness = Harness | string;
+/**
+ * The session's mode as the hook protocol carries it: as [`HookHarness`], for [`AgentMode`].
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "HookMode".
+ */
+export type HookMode = AgentMode | string;
 /**
  * A hook's answer (Decision 2): one JSON object on stdout, or a `plugin.hook` job's result.
  *
@@ -3131,12 +3173,20 @@ export interface BlobRef {
   mediaType: Name;
 }
 /**
- * A CLI agent session (spec §8.1, §8.5, §8.6; plan 7C Decision 6).
+ * A CLI agent session (spec §8.1, §8.5, §8.6; plan 7C Decision 6, 7D Task 19).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "AgentInput".
  */
 export interface AgentInput {
+  /**
+   * The CLI's own home (spec §8.6.3, plan 7D Task 19): Claude Code's `~/.claude/` (or
+   * `$CLAUDE_CONFIG_DIR`) and `~/.claude.json`, Codex's `~/.codex/` (or `$CODEX_HOME`), read
+   * and written. Set only on the CLI process's own input (the adapters' CLI spawn and
+   * detection's), never on a process Finisher's shell starts: each root is lifted from
+   * `deny_read` for that process alone. Never on Windows until owner question O10 is answered.
+   */
+  cliHome?: string[];
   fin?: FinEndpoint;
   /**
    * `claudeCode`, `codex` or `fake`; the built-in agent needs no sandbox (spec §8.9).
@@ -3162,17 +3212,6 @@ export interface AgentInput {
    * `<projectDir>/workspace/shared`; written only outside `plan` mode.
    */
   sharedDir?: string;
-  /**
-   * Detection's host sandbox only (plan 7D Decision 19; Claude Code, `host-<ULID>`, `plan`,
-   * no `fin`, not Windows): `<serverData>/providers/claudeCode/home`, **read only** (`auth
-   * status` reads the account's profile there); the store inside it stays read-write.
-   */
-  signInHome?: string;
-  /**
-   * The harness's sign-in store, inside `<serverData>/providers/<harness>/home/` (spec
-   * §8.6): read and written in place (a file, or Claude Code's `store/` directory).
-   */
-  signInStore?: string;
   /**
    * The base toolchain list plus the harness's own (files and directories, read-only).
    */
@@ -5358,7 +5397,7 @@ export interface ReviewVerdict {
   via?: VerdictVia;
 }
 /**
- * `media.capabilities` (`kv` 3, 6B-1 plan Decision 19; 6D): once per server run, what the media
+ * `media.capabilities` (`kv` 4, 6B-1 plan Decision 19; 6D; 6C: audio profile rows): once per server run, what the media
  * worker can decode and encode per codec, profile and bit depth (with the guidance codes of
  * every gap), its audio rows, the encoders that passed their test clip with their session
  * limits and adapters, the GPU it draws on (with how it was chosen and whether it was pinned)
@@ -5381,7 +5420,7 @@ export interface MediaCapabilitiesEvent {
   sandbox: Sandbox;
 }
 /**
- * One audio codec on this machine (none before 6C: the rows carry the guidance).
+ * One audio codec (and profile, for HE-AAC) on this machine.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "AudioCodecEntry".
@@ -5392,6 +5431,10 @@ export interface AudioCodecEntry {
   decode: SupportClass;
   encode: SupportClass;
   guidance?: GuidanceEntry[];
+  /**
+   * The profile the row is about (`MEDIA_PROFILES`: `heAac`); absent, the codec as a whole.
+   */
+  profile?: Name;
 }
 /**
  * A backend, who provides it (spec §6.1's vendor class), which way it serves the row and
@@ -5814,12 +5857,17 @@ export interface FileGrant {
 export interface AudioBackendEntry {
   class: VendorClass;
   decode: AudioCodec[];
+  /**
+   * The profiles beyond the base one it also decodes (of the codecs in `decode`); every
+   * encoder encodes the base profile only.
+   */
+  decodeProfiles: AudioProfile[];
   encode: AudioCodec[];
   name: string;
 }
 /**
- * One audio codec on this machine: the build's audio backends (6C) that serve it, with
- * guidance for a gap (OS AAC on macOS and Windows: 6C Tasks 15–17).
+ * One audio codec (and profile, when the row is about one: HE-AAC) on this machine: the
+ * build's audio backends (6C) that serve it, with guidance for a gap (6C Tasks 15–17).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "AudioCodecCaps".
@@ -5830,6 +5878,10 @@ export interface AudioCodecCaps {
   decode: CapLevel;
   encode: CapLevel;
   guidance?: Guidance[];
+  /**
+   * Absent: the codec as a whole (AAC: AAC-LC).
+   */
+  profile?: AudioProfile;
 }
 /**
  * A backend that serves a codec row, by its `fin_media::backend` name.
@@ -8675,9 +8727,9 @@ export interface HookRequest {
  * via the `definition` "HookSession".
  */
 export interface HookSession {
-  harness: Harness;
+  harness: HookHarness;
   id: string;
-  mode: AgentMode;
+  mode: HookMode;
   /**
    * The session's role name.
    */

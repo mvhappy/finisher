@@ -137,7 +137,7 @@ async function project(serverData: string, journal = false) {
     resolveBranch: (_: string, b: string) => Effect.succeed(b),
     onBranch: <A>(_: string, branch: string, f: (e: Engine, b: string) => Promise<string>) => on<A>(() => f(engine, branch)),
     dirOf: () => dir,
-    snapshot: (_: string, branch: string) => on<{ rev: number; project: unknown }>(() => engine.snapshot(branch)),
+    snapshot: (_: string, branch: string) => on<{ rev: number; project: unknown; generation: { incarnation: string; n: number } }>(() => engine.snapshot(branch)),
     commit: (_: string, tx: unknown, _g?: unknown, meta?: CallMeta) => on<never>(() => engine.commit(JSON.stringify(tx), undefined, meta === undefined ? undefined : JSON.stringify(meta))),
     txGet: (_: string, txId: string) => on<never>(() => engine.txGet(txId)),
     branches: (_: string, all: boolean) => on<BranchView[]>(() => engine.branches(all)).pipe(Effect.map((branches) => ({ branches }))),

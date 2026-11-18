@@ -23,8 +23,10 @@
 //   `roxmltree` or `simplecss` (6D Tasks 1, 14: fin-node parses no SVG).
 // - `fin-speech` (sp8c Task 5) links only `fin-core` of the workspace, besides `libm` and `serde`.
 // - the plugin SDK (`fin-plugin-sdk`, sp8b Task 1) links only `fin-core`, `fin-jobs`,
-//   `fin-plugin-api` and `fin-shm` of the workspace, and never wgpu: a plugin built on it carries
-//   nothing of the server (`fin-node`, `fin-registry`) or the media engine (`fin-codecs`);
+//   `fin-plugin-api` (with its `fin-schema-subset`) and `fin-shm` of the workspace, and never
+//   wgpu: a plugin built on it carries nothing of the server (`fin-node`, `fin-registry`) or the
+//   media engine (`fin-codecs`);
+// - `fin-schema-subset` (audit PLUG-8) links no workspace member: fin-core can call it at replay.
 // - `fin` and `fin-node` link neither the SDK nor the harness (`fin-plugin-test`).
 // - ONNX bindings (`ort`, `ort-sys`; 8C Task 1, plan Global Constraints) are linked only by
 //   `fin-analyze` and by `fin-plugin-sdk`, which takes `ort` as an optional dependency behind
@@ -62,7 +64,9 @@ export const CONFINED = [
   // 8C Task 5 (libm and serde are external crates, not workspace members, so the rule names only fin-core).
   { crate: "fin-speech", may: ["fin-core"], why: "the speech crate is pure: it links fin-core, libm and serde only" },
   { crate: "fin-captions", may: ["fin-core", "fin-text"], why: "the caption raster is pure: it links fin-core and fin-text only" },
-  { crate: "fin-plugin-sdk", may: ["fin-core", "fin-jobs", "fin-plugin-api", "fin-shm"], why: "a plugin built on the SDK carries nothing of the server or the media engine" },
+  { crate: "fin-plugin-sdk", may: ["fin-core", "fin-jobs", "fin-plugin-api", "fin-schema-subset", "fin-shm"], why: "a plugin built on the SDK carries nothing of the server or the media engine" },
+  // Audit PLUG-8: fin-core checks pinned slot schemas at replay, so the checker links no member.
+  { crate: "fin-schema-subset", may: [], why: "the schema subset checker is a leaf: fin-core and fin-plugin-api both call it" },
 ];
 /** External (non-workspace) crates a member may declare as normal or build dependencies;
  * dev-dependencies are free. CONFINED sees only workspace members, so this guards the rest. */

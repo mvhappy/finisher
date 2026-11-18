@@ -83,9 +83,9 @@ fn dangling(text: &str) -> Vec<(String, String, Value)> {
     open
 }
 
-fn projects() -> Option<PathBuf> {
-    let dir = std::env::var_os("CLAUDE_CONFIG_DIR")?;
-    Some(PathBuf::from(dir).join("projects"))
+/// `<config dir>/projects` (`$CLAUDE_CONFIG_DIR`, else `$HOME/.claude`, as the CLI).
+pub fn projects() -> Option<PathBuf> {
+    super::home::config_dir().map(|d| d.join("projects"))
 }
 
 /// `<config dir>/projects/<the working directory, every non-alphanumeric as '-'>`.

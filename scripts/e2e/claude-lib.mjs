@@ -29,20 +29,19 @@ export async function rpc(server, tag, payload, opts) {
  * Installs the fake CLI as Claude Code's native build lays itself out: the fake binary itself is
  * `<dir>/claude/versions/<version>`, and its sidecar (`fake-claude.json`) and the script file
  * (rewritten between processes by `setScript`) sit beside it, inside the one directory the
- * launcher grants the CLI's install (`installTreeRead`, 7D Task 14). Each session keeps its records
- * in its own config dir (`agents/<id>/provider/observed.json`), one per CLI process. Every process
- * (the host's detection runs too) appends `{pid, argv}` to the invocation log: directly, a file
- * beside the install; under the launcher, where a host run may write only its sign-in store,
- * `<sign-in home>/store/fake-invocations.jsonl` (a session's CLI may write the store too).
+ * launcher grants the CLI's install (`installTreeRead`, 7D Task 14). The CLI runs on its own home
+ * (plan 7D Task 19: the scenario's `CLAUDE_CONFIG_DIR`, `home`), where every CLI process records
+ * itself (`observed.json`, one record per process, all sessions') and appends `{pid, argv}` to
+ * the invocation log (`fake-invocations.jsonl`; under the launcher only a process granted the
+ * home may write it: `auth status` and the sessions' CLIs, not `--version`).
  */
-export function installFake(dir, { script, launcher, serverData }) {
+export function installFake(dir, { script, home }) {
   const versions = join(dir, "claude", "versions");
   mkdirSync(versions, { recursive: true });
   const binary = join(versions, VERSION);
   copyFileSync(FAKE_CLAUDE, binary);
-  const invocationLog = launcher ? join(serverData, "providers", "claudeCode", "home", "store", "fake-invocations.jsonl") : join(dir, "invocations.jsonl");
-  const spec = launcher ? "@store/fake-invocations.jsonl" : invocationLog;
-  writeFileSync(join(versions, "fake-claude.json"), JSON.stringify({ script: "script.json", observed: "@config/observed.json", version: VERSION, invocations: [spec] }));
+  const invocationLog = join(home, "fake-invocations.jsonl");
+  writeFileSync(join(versions, "fake-claude.json"), JSON.stringify({ script: "script.json", observed: "@config/observed.json", version: VERSION, invocations: [invocationLog] }));
   const setScript = (s) => writeFileSync(join(versions, "script.json"), JSON.stringify(s));
   setScript(script);
   return {
@@ -57,10 +56,11 @@ export function installFake(dir, { script, launcher, serverData }) {
             .filter(Boolean)
             .map((l) => JSON.parse(l))
         : [],
-    /** One record per CLI process of the session, in start order (`[]` before the first). */
+    /** One record per CLI process of the session, in start order (`[]` before the first): its argv names the session's own settings. */
     records: (serverData, sessionId) => {
-      const file = join(serverData, "agents", sessionId, "provider", "observed.json");
-      return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : [];
+      const file = join(home, "observed.json");
+      const mine = (r) => r.argv.some((a) => a.includes(`${join(serverData, "agents", sessionId)}/`) || a.includes(`/agents/${sessionId}/`));
+      return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")).filter(mine) : [];
     },
   };
 }
@@ -170,13 +170,14 @@ export async function until(what, f, ms) {
 }
 
 /**
- * What a person's sign-in leaves in Claude Code's sign-in home (`<server-data>/providers/claudeCode/home/`):
- * the store folder and `.claude.json` with the account's profile, which `auth status` names the
- * account from. Written by the scenario, never by finisherd (a repeat is the account switching).
+ * What the user's own `claude auth login` leaves in Claude Code's home (plan 7D Task 19; the
+ * scenario's temporary `CLAUDE_CONFIG_DIR`, never the user's): `.credentials.json` and
+ * `.claude.json` with the account's profile, which `auth status` names the account from. Written
+ * by the scenario, never by finisherd (a repeat is the account switching).
  */
-export function signIn(serverData, email) {
-  const home = join(serverData, "providers", "claudeCode", "home");
-  mkdirSync(join(home, "store"), { recursive: true, mode: 0o700 });
+export function signIn(home, email) {
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  writeFileSync(join(home, ".credentials.json"), '{"claudeAiOauth":"e2e-only"}', { mode: 0o600 });
   writeFileSync(join(home, ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: email, organizationUuid: `org-of-${email}` } }), { mode: 0o600 });
 }
 

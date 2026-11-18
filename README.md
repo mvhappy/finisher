@@ -587,11 +587,16 @@ fin merge <branch>                           # take its work into your branch
   sandbox, until Node ships libuv's fix. Warm media workers run cold there under the sandbox.
 
 **Claude Code.** A session can instead drive the Claude Code CLI you already have installed
-(version 2.1.321 or later; Finisher never bundles it), on **your own sign-in**. It is off until
-you set `agents.claudeCode.enabled` to `true` in `settings.json` (and `agents.claudeCode.path` if
-`claude` is not on the server's `PATH`). Sign in once, in a terminal on the server: the command
+(version 2.1.321 or later; Finisher never bundles it), on **your own sign-in**. It is on by
+default; set `agents.claudeCode.enabled` to `false` in `settings.json` to turn it off (and
+`agents.claudeCode.path` if `claude` is not on the server's `PATH`). The bundled Codex has the same
+switch, `agents.codex.enabled`, also on by default. Off, a harness's `finisherd agent providers`
+line says so, detection never runs the CLI, and sessions refuse to start on it; a value other
+than `true` or `false` counts as off. While Claude Code has documented residual risks, its
+providers line and each session start on it list them as a warning. Sign in once, in a terminal on the server: the command
 below only prints what to run, runs nothing, and Finisher never reads, copies or stores the
-credential (the CLI keeps its own sign-in store in a folder under the server's data).
+credential. Detection and sign-in use the CLI's own home, as the plain CLI does: `~/.claude`
+(or `CLAUDE_CONFIG_DIR` if you set it) for Claude Code, `~/.codex` (or `CODEX_HOME`) for Codex.
 
 ```bash
 finisherd provider signin claudeCode             # prints the command; run it yourself, then answer the CLI's login

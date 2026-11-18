@@ -19,6 +19,7 @@ import { getSession, nodesOf, startWatch, waitSession } from "./agent-lib.mjs";
 import { TEST_NATIVE_DIR, writeFixture } from "./fixture.mjs";
 import { auditOf, branchState, childrenOf, contextsOf, hookStats, projectHooks, script, STEPS, trustProject, userHooks } from "./hooks-lib.mjs";
 import { FIN, ROOT, assertEqual, connectWs, consoleRpc, fin, finRaw, live, log, removeTmp, scenarioTmp, startServer, stopServer } from "./lib.mjs";
+import { withAgentsOff } from "./cli-guard.mjs";
 
 export { STEPS };
 
@@ -43,7 +44,7 @@ export async function run() {
   try {
     mkdirSync(sd, { recursive: true, mode: 0o700 });
     copyFileSync(HOOK, join(sd, "hook.mjs"));
-    writeFileSync(join(sd, "settings.json"), `${JSON.stringify({ agents: { finPath: FIN }, fonts: { autoFetch: false }, hooks: userHooks({ project, probe: linux }) })}\n`);
+    writeFileSync(join(sd, "settings.json"), `${JSON.stringify(withAgentsOff({ agents: { finPath: FIN }, fonts: { autoFetch: false }, hooks: userHooks({ project, probe: linux }) }))}\n`);
     const scripts = join(tmp, "fake-scripts.json");
     writeFileSync(scripts, JSON.stringify(script(4)));
     server = await startServer(sd, {

@@ -100,7 +100,8 @@ pub struct Contributes {
 }
 
 impl Contributes {
-    /// Keys present in the manifest that this crate has no type for, sorted.
+    /// Keys present in the manifest that this crate has no type for, sorted (a `ui` surface as
+    /// `ui.<surface>`).
     pub fn unsupported(&self) -> &[String] {
         &self.unsupported
     }
@@ -194,6 +195,17 @@ impl<'de> Deserialize<'de> for Contributes {
                         serde_json::from_value(value)
                             .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?,
                     );
+                }
+                // One key per UI surface (first-class spec §3.13, §5.3; audit PLUG-6), each its
+                // own kind `ui.<surface>`; no host consumes one yet.
+                "ui" => {
+                    let Value::Object(surfaces) = value else {
+                        return Err(D::Error::custom(
+                            "contributes.ui: an object of UI surfaces (`panels`, `themes`, …)",
+                        ));
+                    };
+                    c.unsupported
+                        .extend(surfaces.keys().map(|surface| format!("ui.{surface}")));
                 }
                 _ => c.unsupported.push(key),
             }

@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use fin_plugin_api::schema_subset::{CompiledArgs, SchemaSubset, validate_args};
+use fin_schema_subset::{CompiledArgs, SchemaSubset, validate_args};
 use serde_json::{Value, json};
 
 fn schema(v: Value) -> SchemaSubset {
@@ -567,4 +567,84 @@ fn const_outside_enum_refused() {
         one(json!({ "type": "string", "enum": ["a", "b"], "const": "a" })).check(),
         Ok(())
     );
+}
+
+#[test]
+fn a_pinned_schema_replays_without_the_compile_budget() {
+    // Audit PLUG-8: budgets are checked once, when a schema is pinned (`plugin.pin`, install);
+    // replay compiles a pinned schema with none, so whether a project replays never depends on
+    // the automaton sizes of the regex engine it was built with.
+    let cases = [
+        (
+            many_patterns(65, "^[a-z]{1,8}$"),
+            "budget",
+            "ABC",
+            "abc".to_string(),
+        ),
+        (
+            many_patterns(1, ".{1000}"),
+            "pattern",
+            "short",
+            "x".repeat(1000),
+        ),
+        (
+            many_patterns(64, "a{2000}"),
+            "budget",
+            "b",
+            "a".repeat(2000),
+        ),
+    ];
+    for (s, problem, bad, good) in cases {
+        assert_eq!(s.check().unwrap_err().problem, problem);
+        assert!(CompiledArgs::new(&s).is_err());
+        assert_eq!(s.check_pinned(), Ok(()));
+        let c = CompiledArgs::pinned(&s).unwrap();
+        assert_eq!(c.validate(&json!({ "p0": good })), Ok(()));
+        let e = c.validate(&json!({ "p0": bad })).unwrap_err();
+        assert_eq!(
+            (e[0].path.as_str(), e[0].reason.as_str()),
+            ("/p0", "pattern")
+        );
+    }
+    // Everything else is checked as at pin: the subset, and the syntax of a pattern.
+    for s in [
+        one(json!({ "type": "string", "format": "email" })),
+        one(json!({ "type": "string", "pattern": "\\d+" })),
+        one(json!({ "type": "string", "pattern": "(" })),
+        one(json!({ "type": "string", "pattern": "a".repeat(1025) })),
+    ] {
+        assert_eq!(s.check_pinned(), s.check(), "{:?}", s.as_value());
+        assert!(CompiledArgs::pinned(&s).is_err());
+    }
+}
+
+#[test]
+fn a_pattern_has_a_size_limit_of_its_own() {
+    // Review of PLUG-8: replay compiles a pinned schema with no budget, so nested repetitions
+    // such as this one built a 270 MB automaton. The limit that remains is read from the
+    // pattern's syntax alone (repetitions multiplied out), so it does not depend on the regex
+    // engine's version, and it applies at pin and replay alike.
+    let t = Instant::now();
+    for p in [
+        "(?:(?:a{1000}){1000}){4}",
+        "(?:[a-z]{500}){500}",
+        ".{100000}",
+    ] {
+        let s = one(json!({ "type": "string", "pattern": p }));
+        let e = s.check_pinned().unwrap_err();
+        assert_eq!(e.problem, "pattern", "{p}: {e:?}");
+        assert!(e.message.contains("expands"), "{p}: {e:?}");
+        assert_eq!(s.check().unwrap_err().problem, "pattern", "{p}");
+        assert!(CompiledArgs::pinned(&s).is_err());
+    }
+    assert!(
+        t.elapsed() < Duration::from_secs(2),
+        "took {:?}",
+        t.elapsed()
+    );
+    // Patterns a pin may admit stay well inside it.
+    for p in ["a{4000}", ".{1000}", "^[a-z]{1,8}$", "(?:ab|cd){1,100}"] {
+        let s = one(json!({ "type": "string", "pattern": p }));
+        assert_eq!(s.check_pinned(), Ok(()), "{p}");
+    }
 }

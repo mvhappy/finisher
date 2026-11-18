@@ -42,8 +42,8 @@ export function realCache(env = process.env) {
   return undefined;
 }
 
-/** Links (else copies) every cache file `<sha256>` of `from` into `to`. */
-function seed(from, to) {
+/** Links (else copies) every cache file `<sha256>` of `from` into `to`; returns how many. */
+export function seedFonts(from, to) {
   mkdirSync(to, { recursive: true });
   const files = readdirSync(from).filter((n) => /^[0-9a-f]{64}$/.test(n));
   for (const name of files) {
@@ -62,7 +62,7 @@ export async function realFonts(tmp) {
   if (!cache) return false;
   const sd = join(tmp, "server-real");
   const project = join(tmp, "reel-real");
-  log(`real fonts: seeded ${seed(cache, join(sd, "fonts"))} cache files from ${cache}`);
+  log(`real fonts: seeded ${seedFonts(cache, join(sd, "fonts"))} cache files from ${cache}`);
   // The built-in catalog (no FIN_FONT_CATALOG), and nothing fetched.
   const server = await startServer(sd, { FIN_NODE_BINARY_DIR: TEST_NATIVE_DIR, FIN_FONTS_OFFLINE: "1" });
   try {

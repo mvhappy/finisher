@@ -1,4 +1,4 @@
-//! `media.capabilities` v2 (plan 6B-1 Task 8; its journal event is `kv` 3 since 6D): the
+//! `media.capabilities` v2 (plan 6B-1 Task 8; its journal event is `kv` 4 since 6C Tasks 15 and 17): the
 //! capability probe's report (`fin_codecs::probe`: per codec, profile and bit depth what this
 //! machine decodes and encodes and through which backend, with guidance for every gap; the
 //! encoders that passed their test clip, with intra-only speed and session limit; those left

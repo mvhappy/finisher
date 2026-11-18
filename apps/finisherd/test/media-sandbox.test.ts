@@ -111,7 +111,7 @@ async function setup(opts: { status?: "disabled"; proxyReads?: (extra: unknown) 
   const registry = {
     ensure: () => Effect.void,
     resolveBranch: (_: string, b: string) => Effect.succeed(b),
-    snapshot: (_: string, b: string) => run<{ rev: number; project: unknown }>(() => p.engine.snapshot(b)),
+    snapshot: (_: string, b: string) => run<{ rev: number; project: unknown; generation: { incarnation: string; n: number } }>(() => p.engine.snapshot(b)),
     dirOf: projects.dirOf,
   };
   const proxies = makeProxyService({ registry, engine: t.engine, capabilities: caps, cache: () => cache });

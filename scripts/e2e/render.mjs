@@ -25,6 +25,7 @@ import { ROOT, assertEqual, fin, finRaw, live, log, removeTmp, scenarioTmp, star
 import { trustProject } from "./hooks-lib.mjs";
 import { copyJobAside, finAsync, machineClass, nearestFrame, readPng, vfrPts } from "./look-lib.mjs";
 import { AV_MAX_S, avOffsets, beepOnsets, beepWav, blendPair, blendedLuma, checkRenderGolden, flashFrames, namesPluginAndAv1Web, platformTemplateMode, psnrRgb, readF32, t5Failures, t5Worst } from "./render-lib.mjs";
+import { withAgentsOff } from "./cli-guard.mjs";
 
 const HOOK = join(ROOT, "scripts", "e2e", "fixtures", "hooks", "hook.mjs");
 /** The CFR clip's flash frames: timeline frames too (it starts the timeline from its frame 0), clear of the dissolve. */
@@ -111,7 +112,7 @@ export async function run() {
   let server;
   try {
     mkdirSync(sd, { recursive: true });
-    writeFileSync(join(sd, "settings.json"), JSON.stringify({ fonts: { autoFetch: false } }));
+    writeFileSync(join(sd, "settings.json"), JSON.stringify(withAgentsOff({ fonts: { autoFetch: false } })));
     server = await startServer(sd);
     const caps = fin(sd, tmp, ["media", "caps"]);
     if (!caps.gpu) {

@@ -1,4 +1,5 @@
-// The Claude Code launch plan (plan 7D Task 4; Decisions 1, 2, 4, 5, 7, 10, 12, 15, 21): the argv
+// The Claude Code launch plan (plan 7D Task 4, reworked by Task 19 for the user's own home;
+// Decisions 1, 2, 4, 5, 7, 10, 12, 15, 21): the argv
 // per OS and mode, the role's allow-set as `--tools`, the session settings file written from a
 // typed schema, the role prompt in a file, the money backstop, the extra environment held to
 // the session contract, and the session ULID carried losslessly as the CLI's UUID.
@@ -40,6 +41,7 @@ import {
 import type { ProbeResult } from "../src/agent/claude/probe-types.ts";
 import { FakeAdapter, type FakeScript } from "../src/agent/fake.ts";
 import { assertSessionEnv, sessionEnv } from "../src/agent/sandbox.ts";
+import { cliEnv } from "../src/agent/cli-home.ts";
 import { CLAUDE_CODE_ENV, harnessExtra, NEVER_IN_SESSION, sessionShell } from "../src/agent/sandbox-env.ts";
 import { sessionDirs } from "../src/agent/session-dirs.ts";
 import { AgentStore } from "../src/agent/store.ts";
@@ -66,7 +68,7 @@ const SETTINGS: Record<Os, string> = {
 };
 const sep = (os: Os) => (os === "win32" ? "\\" : "/");
 const DISALLOWED =
-  "Task,Agent,Workflow,SendMessage,Skill,Cron*,ScheduleWakeup,Monitor,EnterWorktree,ExitWorktree,AskUserQuestion,NotebookEdit,ToolSearch," +
+  "Task,Agent,Workflow,SendMessage,Cron*,ScheduleWakeup,Monitor,EnterWorktree,ExitWorktree,AskUserQuestion,NotebookEdit,ToolSearch," +
   "EnterPlanMode,ExitPlanMode,ListAgents,ReportFindings,TaskStop";
 
 const session = { id: SID, harness: "claudeCode" } as Session;
@@ -87,7 +89,6 @@ const spec = (over: Partial<SessionSpec> = {}, os: Os = "linux"): SessionSpec =>
 });
 const ctx = (os: Os, over: Partial<LaunchContext> = {}): LaunchContext => ({
   binary: BIN[os],
-  retentionDays: 90,
   remainingMoneyMicros: null,
   planSignIn: true,
   ...over,
@@ -129,14 +130,12 @@ function golden(os: Os, tools: string, opts: { restricted?: boolean; prompt?: st
     ...(opts.restricted ? ["--restricted"] : ["--setting-sources", "user"]),
     "--settings",
     `${s}claude.json`,
-    "--strict-mcp-config",
     "--mcp-config",
     `${s}mcp.json`,
     "--tools",
     tools,
     "--disallowedTools",
     DISALLOWED,
-    "--disable-slash-commands",
     "--append-system-prompt-file",
     `${s}role.md`,
     "--model",
@@ -145,86 +144,89 @@ function golden(os: Os, tools: string, opts: { restricted?: boolean; prompt?: st
   ];
 }
 
+const EDITOR_TOOLS = "Read,Edit,Write,Glob,Grep,Skill";
+
 describe("Claude Code launch plan", () => {
-  test.each(["linux", "darwin"] as const)("argv_matches_decision_1 (%s)", (os) => {
+  test.each(["linux", "darwin", "win32"] as const)("argv_matches_decision_1 (%s)", (os) => {
+    // Plan 7D Task 19 (Step 0, 2.1.321): `--setting-sources user` alone keeps the workspace's
+    // `.mcp.json` and `CLAUDE.md` out, so no `--strict-mcp-config`; the user's skills and
+    // commands load, so no `--disable-slash-commands`; Finisher's shell on every OS, no `Bash`.
     const p = plan(os);
-    expect(p.argv).toEqual(golden(os, "Read,Edit,Write,Glob,Grep,Bash"));
-    expect(p.argv.some((a) => a.startsWith("--add-dir"))).toBe(false);
-    expect(p.tools).toEqual(["Read", "Edit", "Write", "Glob", "Grep", "Bash"]);
+    expect(p.argv).toEqual(golden(os, EDITOR_TOOLS));
+    expect(p.argv).not.toContain("--strict-mcp-config");
+    expect(p.argv).not.toContain("--disable-slash-commands");
+    expect(p.argv.some((a) => a.startsWith("--add-dir") || a.startsWith("--dangerously"))).toBe(false);
+    expect(p.tools).toEqual(["Read", "Edit", "Write", "Glob", "Grep", "Skill"]);
     expect(JSON.parse(file(p, "mcp.json").body)).toEqual({ mcpServers: { finisher: { type: "sdk", name: "finisher" } } });
-    expect(p.mcpTools).toEqual([]);
-    // The probe's `--restricted` variant replaces `--setting-sources user` and nothing else.
-    expect(plan(os, {}, {}, { restricted: true }).argv).toEqual(golden(os, "Read,Edit,Write,Glob,Grep,Bash", { restricted: true }));
-  });
-
-  test("argv_matches_decision_1 (win32)", () => {
-    // Owner Q2(a): until Task 13 builds the brokered shell, Windows sessions run `direct` and use
-    // the CLI's own `Bash`, exactly as on Linux and macOS; no `mcp__finisher__shell` is offered.
-    const p = plan("win32");
-    expect(p.argv).toEqual(golden("win32", "Read,Edit,Write,Glob,Grep,Bash"));
-    expect(p.argv.some((a) => a.startsWith("--add-dir"))).toBe(false);
-    expect(p.tools).toContain("Bash");
-    // The `finisher` SDK server is declared on every OS (the probe check, Decision 10's fallback).
-    expect(JSON.parse(file(p, "mcp.json").body)).toEqual({ mcpServers: { finisher: { type: "sdk", name: "finisher" } } });
-    expect(p.mcpTools).toEqual([]);
-    expect(ask(p)).toEqual(["Read", "Edit", "Write", "Glob", "Grep", "Bash"]);
-    expect(p.files.map((f) => f.path)).toEqual(["claude.json", "mcp.json", "role.md"].map((n) => `${SETTINGS.win32}\\${n}`));
-    expect(plan("win32", {}, {}, { restricted: true }).argv).toEqual(golden("win32", "Read,Edit,Write,Glob,Grep,Bash", { restricted: true }));
-    expect(plan("win32", {}, {}, { brokeredShell: false }).argv).toEqual(p.argv);
-  });
-
-  test("brokered_shell_shape_behind_its_switch", () => {
-    // Decision 21's shape, kept as data until Task 13 sets `brokeredShell`: no `Bash` (Git Bash
-    // cannot start in an AppContainer); the `finisher` SDK server's `shell` tool instead.
-    const p = plan("win32", {}, {}, { brokeredShell: true });
-    expect(p.argv).toEqual(golden("win32", "Read,Edit,Write,Glob,Grep"));
-    expect(p.tools).not.toContain("Bash");
     expect(p.mcpTools).toEqual(["mcp__finisher__shell"]);
-    expect(ask(p)).toEqual(["Read", "Edit", "Write", "Glob", "Grep", "mcp__finisher__shell"]);
-    // A role with no shell gets none either.
-    const bare = plan("win32", { tools: ["Read"] }, {}, { brokeredShell: true });
-    expect(bare.mcpTools).toEqual([]);
-    expect(ask(bare)).toEqual(["Read"]);
-    // The switch is Windows' only: Linux and macOS keep the CLI's `Bash`.
-    for (const os of ["linux", "darwin"] as const) {
-      const unix = plan(os, {}, {}, { brokeredShell: true });
-      expect(unix.argv).toEqual(golden(os, "Read,Edit,Write,Glob,Grep,Bash"));
-      expect(unix.mcpTools).toEqual([]);
+    expect(ask(p)).toEqual(["Read", "Edit", "Write", "Glob", "Grep", "Skill", "mcp__finisher__shell"]);
+    // The probe's `--restricted` variant replaces `--setting-sources user` and nothing else.
+    expect(plan(os, {}, {}, { restricted: true }).argv).toEqual(golden(os, EDITOR_TOOLS, { restricted: true }));
+    // `ProbeResult.brokeredShell` is ignored: the shape is the same on every OS.
+    expect(plan(os, {}, {}, { brokeredShell: false }).argv).toEqual(p.argv);
+  });
+
+  test("bash_absent_shell_present_every_os", () => {
+    // The decision text (owner question O8): agents' commands go through Finisher's `shell`.
+    for (const os of ["linux", "darwin", "win32"] as const) {
+      for (const tools of [EDITOR, [...CLI_TOOLS, "Bash"], ["Bash"]]) {
+        const p = plan(os, { tools });
+        expect(p.tools).not.toContain("Bash");
+        expect(flag(p.argv, "--tools")!.split(",")).not.toContain("Bash");
+        expect(p.mcpTools).toEqual(["mcp__finisher__shell"]);
+        expect(ask(p)).toContain("mcp__finisher__shell");
+      }
+      // A role with no shell gets none.
+      const bare = plan(os, { tools: ["Read"] });
+      expect(bare.mcpTools).toEqual([]);
+      expect(ask(bare)).toEqual(["Read", "Skill"]);
+    }
+    expect(CLI_TOOLS).not.toContain("Bash");
+  });
+
+  test("skill_tool_asks", () => {
+    // Plan 7D Task 19: `Skill` joins every session's `--tools` (the user's skills) and asks like
+    // every tool; it is off the deny list.
+    for (const tools of [EDITOR, ["Read"], []]) {
+      const p = plan("linux", { tools });
+      expect(p.tools.at(-1)).toBe("Skill");
+      expect(ask(p)).toContain("Skill");
+      expect(flag(p.argv, "--disallowedTools")!.split(",")).not.toContain("Skill");
     }
   });
 
   test("fin_in_allow_set_enables_the_shell", () => {
-    // A CLI reaches `fin` through its shell (Decision 2): a role allowing `fin` but not `Bash`
-    // (critic, colourist, mixer, clip-finder, caption-stylist, fixer) still gets one, at `ask`.
+    // A CLI reaches `fin` through Finisher's shell (Decision 2 as Task 19 amended it): a role
+    // allowing `fin` but not `Bash` (critic, colourist, mixer, ...) still gets it, at `ask`.
     for (const os of ["linux", "darwin", "win32"] as const) {
       const p = plan(os, { tools: ["fin", "workspace_read", "Read", "Grep"] });
-      expect(flag(p.argv, "--tools")).toBe("Read,Grep,Bash");
-      expect(p.tools).toEqual(["Read", "Grep", "Bash"]);
-      expect(ask(p)).toEqual(["Read", "Grep", "Bash"]);
+      expect(flag(p.argv, "--tools")).toBe("Read,Grep,Skill");
+      expect(p.tools).toEqual(["Read", "Grep", "Skill"]);
+      expect(p.mcpTools).toEqual(["mcp__finisher__shell"]);
+      expect(ask(p)).toEqual(["Read", "Grep", "Skill", "mcp__finisher__shell"]);
       expect(p.dropped).toEqual([]);
     }
-    const broker = plan("win32", { tools: ["fin", "Read"] }, {}, { brokeredShell: true });
-    expect(flag(broker.argv, "--tools")).toBe("Read");
-    expect(broker.mcpTools).toEqual(["mcp__finisher__shell"]);
-    expect(ask(broker)).toEqual(["Read", "mcp__finisher__shell"]);
     // Neither `fin` nor `Bash`: no shell.
-    expect(plan("linux", { tools: ["Read", "workspace_read"] }).tools).toEqual(["Read"]);
+    expect(plan("linux", { tools: ["Read", "workspace_read"] }).mcpTools).toEqual([]);
   });
 
   test("tools_is_role_allow_set_intersection", () => {
     const p = plan("linux", { tools: ["WebSearch", "fin", "Read", "NotARealTool", "workspace_write", "Bash", "WebFetch"] });
     // In the CLI's mapped order, whatever the role's order.
-    expect(flag(p.argv, "--tools")).toBe("Read,Bash,WebFetch,WebSearch");
+    expect(flag(p.argv, "--tools")).toBe("Read,WebFetch,WebSearch,Skill");
+    expect(p.mcpTools).toEqual(["mcp__finisher__shell"]);
     // `fin` and `workspace_*` are the built-in agent's names (a CLI reaches `fin` through its
     // shell): not CLI tools, not noticed. Anything else unknown is dropped and noticed.
     expect(p.dropped).toEqual(["NotARealTool"]);
     expect(p.argv.join(" ")).not.toContain("NotARealTool");
     expect(JSON.stringify(p.files)).not.toContain("NotARealTool");
-    // No allow-set recorded: no tool at all (fails closed), never the CLI's default set.
+    // No allow-set recorded: no mapped tool (fails closed), never the CLI's default set; `Skill`
+    // only (Task 19), which asks.
     const { tools: _, ...untooled } = spec();
     const none = launchPlan(session, untooled, PROBE, "linux", ctx("linux"));
-    expect(flag(none.argv, "--tools")).toBe("");
-    expect(CLI_TOOLS).toEqual(["Read", "Edit", "Write", "Glob", "Grep", "Bash", "WebFetch", "WebSearch"]);
+    expect(flag(none.argv, "--tools")).toBe("Skill");
+    expect(none.mcpTools).toEqual([]);
+    expect(CLI_TOOLS).toEqual(["Read", "Edit", "Write", "Glob", "Grep", "WebFetch", "WebSearch"]);
   });
 
   test("disallowed_lists_agentic_tools_without_mcp_wildcard", () => {
@@ -232,12 +234,13 @@ describe("Claude Code launch plan", () => {
       const p = plan(os, { tools: [...CLI_TOOLS] });
       const denied = flag(p.argv, "--disallowedTools")!.split(",");
       expect(denied).toEqual([...DISALLOWED_TOOLS]);
-      for (const t of ["Task", "Agent", "Workflow", "SendMessage", "Skill", "Cron*", "ScheduleWakeup", "Monitor", "EnterWorktree", "ExitWorktree"]) {
+      for (const t of ["Task", "Agent", "Workflow", "SendMessage", "Cron*", "ScheduleWakeup", "Monitor", "EnterWorktree", "ExitWorktree"]) {
         expect(denied).toContain(t);
       }
       for (const t of ["AskUserQuestion", "NotebookEdit", "ToolSearch", "EnterPlanMode", "ExitPlanMode", "ListAgents", "ReportFindings", "TaskStop"]) {
         expect(denied).toContain(t);
       }
+      expect(denied).not.toContain("Skill");
       // Deny beats allow: an `mcp__*` deny would also remove Finisher's own server's tools.
       expect(denied.some((d) => d.startsWith("mcp"))).toBe(false);
       expect(denied.filter((d) => p.tools.includes(d))).toEqual([]);
@@ -245,16 +248,14 @@ describe("Claude Code launch plan", () => {
   });
 
   test("settings_file_contents", async () => {
-    const p = plan("linux", { tools: ["Read", "Bash", "Glob"] }, { retentionDays: 30 });
+    const p = plan("linux", { tools: ["Read", "Bash", "Glob"] });
     const settings = file(p, "claude.json");
     expect(settings.path).toBe(`${SETTINGS.linux}/claude.json`);
+    // Plan 7D Task 19: no `disableAllHooks`, `autoMemoryEnabled`, `attribution` or
+    // `cleanupPeriodDays` (the user's own hooks, memory, attribution and retention apply).
     expect(JSON.parse(settings.body)).toEqual({
-      disableAllHooks: true,
-      autoMemoryEnabled: false,
       crossSessionInbound: "refuse",
-      attribution: { commit: "", pr: "" },
-      cleanupPeriodDays: 30,
-      permissions: { defaultMode: "default", blockWritesOutsideWorkingDirectories: true, ask: ["Read", "Glob", "Bash"] },
+      permissions: { defaultMode: "default", blockWritesOutsideWorkingDirectories: true, ask: ["Read", "Glob", "Skill", "mcp__finisher__shell"] },
       env: {},
     });
     const body = JSON.parse(settings.body) as { permissions: Record<string, unknown> };
@@ -263,11 +264,11 @@ describe("Claude Code launch plan", () => {
     // Every enabled tool asks (Decision 4), whatever the role.
     for (const os of ["linux", "win32"] as const) {
       const all = plan(os, { tools: [...CLI_TOOLS] });
-      expect(ask(all)).toEqual([...CLI_TOOLS]);
+      expect(ask(all)).toEqual([...CLI_TOOLS, "Skill"]);
       expect(ask(all)).toEqual(all.tools);
+      const shell = plan(os, { tools: [...CLI_TOOLS, "fin"] });
+      expect(ask(shell)).toEqual([...shell.tools, "mcp__finisher__shell"]);
     }
-    const brokered = plan("win32", { tools: [...CLI_TOOLS] }, {}, { brokeredShell: true });
-    expect(ask(brokered)).toEqual([...brokered.tools, "mcp__finisher__shell"]);
 
   });
 
@@ -368,9 +369,11 @@ describe("Claude Code launch plan", () => {
     expect(() => checkSettings(good)).not.toThrow();
     const bad = { ...good, permissions: { ...(good.permissions as object), blockWritesOutsideWorkingDirectories: "yes" } };
     expect(caught(() => checkSettings(bad)).code).toBe("INTERNAL");
-    expect(caught(() => checkSettings({ ...good, disableAllHooks: false })).code).toBe("INTERNAL");
-    expect(caught(() => checkSettings({ ...good, cleanupPeriodDays: "90" })).code).toBe("INTERNAL");
-    expect(caught(() => plan("linux", {}, { retentionDays: 0 })).code).toBe("INTERNAL");
+    // The keys the user's own configuration now decides are unknown to the schema: refused.
+    for (const k of [{ disableAllHooks: true }, { autoMemoryEnabled: false }, { cleanupPeriodDays: 90 }, { attribution: { commit: "", pr: "" } }]) {
+      expect(caught(() => checkSettings({ ...good, ...k })).code).toBe("INTERNAL");
+    }
+    expect(caught(() => checkSettings({ ...good, crossSessionInbound: "accept" })).code).toBe("INTERNAL");
     // The probe's canary (Decision 4) is a typed key too.
     expect(() => checkSettings({ ...good, outputStyle: "Explanatory" })).not.toThrow();
     expect(caught(() => checkSettings({ ...good, outputStyle: 1 })).code).toBe("INTERNAL");
@@ -424,29 +427,34 @@ describe("Claude Code launch plan", () => {
     const parent = { PATH: "/usr/bin:/bin", HOME: "/home/u", LANG: "C.UTF-8", CLAUDE_CODE_OAUTH_TOKEN: "tok", ANTHROPIC_API_KEY: "k1", OPENAI_API_KEY: "k2" };
     const sessionOf = (root: string) => {
       const dirs = sessionDirs(root, SID, "linux");
-      const store = { grant: "/srv/data/providers/claudeCode/home/store", env: { name: "CLAUDE_SECURESTORAGE_CONFIG_DIR", value: "/srv/data/providers/claudeCode/home/store" } };
-      return { dirs, env: sessionEnv({ session, server: "/srv/data/run/fin.sock", projectDir: "/p", dirs, store, parent, platform: "linux" }) };
+      return { dirs, env: sessionEnv({ session, server: "/srv/data/run/fin.sock", projectDir: "/p", dirs, parent, platform: "linux" }) };
     };
 
     test("env_passes_assert_session_env", () => {
       const { dirs, env } = sessionOf(ROOT.linux);
       const p = launchPlan(session, spec({ env }), PROBE, "linux", ctx("linux"));
       expect(Object.keys(p.env).sort()).toEqual([...CLAUDE_CODE_ENV].sort());
+      // Plan 7D Task 19: telemetry, auto memory and `CLAUDE.md` are the user's choice.
       expect(p.env).toEqual({
         CLAUDE_CODE_TMPDIR: dirs.tmp,
         DISABLE_AUTOUPDATER: "1",
-        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-        CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
-        CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
         CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
-        BASH_DEFAULT_TIMEOUT_MS: "120000",
       });
       expect(() => assertSessionEnv({ ...env, ...p.env }, session, { extra: harnessExtra("claudeCode"), expect: env, platform: "linux" })).not.toThrow();
-      // Decision 5 (Task 0 signed in): the CLI's own home and an explicit shell, never the
-      // user's (the passwd login shell sourced the user's rc files); a plan cannot move them.
+      // The session environment keeps `tmp/home` and an explicit shell (Finisher's shell
+      // processes); a plan cannot move them, and the removed switches are refused.
       expect([env.HOME, env.SHELL]).toEqual([dirs.home, sessionShell()]);
       expect(() => assertSessionEnv({ ...env, ...p.env, HOME: "/home/u" }, session, { extra: harnessExtra("claudeCode"), platform: "linux" })).toThrow(/not the session's own path/);
       expect(() => assertSessionEnv({ ...env, ...p.env, SHELL: "/usr/bin/zsh" }, session, { extra: harnessExtra("claudeCode"), platform: "linux" })).toThrow(/not a session shell/);
+      for (const k of ["CLAUDE_CODE_DISABLE_CLAUDE_MDS", "CLAUDE_CODE_DISABLE_AUTO_MEMORY", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "BASH_DEFAULT_TIMEOUT_MS"]) {
+        expect(() => assertSessionEnv({ ...env, ...p.env, [k]: "1" }, session, { extra: harnessExtra("claudeCode"), platform: "linux" }), k).toThrow(/the session environment is wrong/);
+      }
+      // The CLI process alone (`cliEnv`, spec §8.6.1): `finisherd`'s `HOME` and `SHELL`, and
+      // `CLAUDE_CONFIG_DIR` only as `finisherd` has it.
+      const cli = cliEnv("claudeCode", "linux", { ...parent, SHELL: "/usr/bin/zsh" });
+      expect(cli).toEqual({ HOME: "/home/u", SHELL: "/usr/bin/zsh" });
+      expect(() => assertSessionEnv({ ...env, ...p.env, ...cli }, session, { extra: harnessExtra("claudeCode"), expect: env, cli, platform: "linux" })).not.toThrow();
+      expect(() => assertSessionEnv({ ...env, ...p.env, ...cli, CLAUDE_CONFIG_DIR: "/x" }, session, { extra: harnessExtra("claudeCode"), cli, platform: "linux" })).toThrow(/CLI home variable/);
       // Windows: the same names, never `CLAUDE_CODE_GIT_BASH_PATH` (Decision 21).
       const win = plan("win32");
       expect(Object.keys(win.env).sort()).toEqual([...CLAUDE_CODE_ENV].sort());
@@ -496,7 +504,7 @@ describe("Claude Code launch plan", () => {
 
   test("resume_uses_equals_form", () => {
     const p = plan("linux", { providerRef: { kind: "claudeCode", id: UUID } });
-    expect(p.argv).toEqual(golden("linux", "Read,Edit,Write,Glob,Grep,Bash", { tail: [`--resume=${UUID}`] }));
+    expect(p.argv).toEqual(golden("linux", EDITOR_TOOLS, { tail: [`--resume=${UUID}`] }));
     expect(p.argv).not.toContain("--resume");
     expect(p.argv).not.toContain("--session-id");
     // A reference that is not this session's Claude Code session never resumes another one.
@@ -507,18 +515,16 @@ describe("Claude Code launch plan", () => {
   test("mcp_fallback_argv", () => {
     // Decision 10: the documented MCP prompt tool, served by the same `finisher` SDK server.
     const p = plan("linux", {}, {}, { permissionPath: "mcp" });
-    expect(p.argv).toEqual(golden("linux", "Read,Edit,Write,Glob,Grep,Bash", { prompt: "mcp__finisher__approve" }));
+    expect(p.argv).toEqual(golden("linux", EDITOR_TOOLS, { prompt: "mcp__finisher__approve" }));
     expect(p.argv).not.toContain("stdio");
-    expect(p.mcpTools).toEqual(["mcp__finisher__approve"]);
+    expect(p.mcpTools).toEqual(["mcp__finisher__shell", "mcp__finisher__approve"]);
     expect(JSON.parse(file(p, "mcp.json").body)).toEqual({ mcpServers: { finisher: { type: "sdk", name: "finisher" } } });
     // The prompt tool itself never asks (it is how asking happens).
     expect(file(p, "claude.json").body).not.toContain("mcp__finisher__approve");
     const win = plan("win32", {}, {}, { permissionPath: "mcp", restricted: true });
-    expect(win.argv).toEqual(golden("win32", "Read,Edit,Write,Glob,Grep,Bash", { prompt: "mcp__finisher__approve", restricted: true }));
-    expect(win.mcpTools).toEqual(["mcp__finisher__approve"]);
-    const brokered = plan("win32", {}, {}, { permissionPath: "mcp", brokeredShell: true });
-    expect(brokered.mcpTools).toEqual(["mcp__finisher__shell", "mcp__finisher__approve"]);
-    expect(ask(brokered)).not.toContain("mcp__finisher__approve");
+    expect(win.argv).toEqual(golden("win32", EDITOR_TOOLS, { prompt: "mcp__finisher__approve", restricted: true }));
+    expect(win.mcpTools).toEqual(["mcp__finisher__shell", "mcp__finisher__approve"]);
+    expect(ask(win)).not.toContain("mcp__finisher__approve");
   });
 });
 
@@ -565,7 +571,8 @@ describe("the session's allow-set across a resume", () => {
     expect(again.tools(s.id)).toEqual(tools);
     const ref = { kind: "claudeCode", id: sessionUuid(SID) };
     const resumed = launchPlan(session, spec({ tools: again.tools(s.id)!, providerRef: ref }), PROBE, "linux", ctx("linux"));
-    expect(flag(resumed.argv, "--tools")).toBe("Read,Bash");
+    expect(flag(resumed.argv, "--tools")).toBe("Read,Skill");
+    expect(resumed.mcpTools).toEqual(["mcp__finisher__shell"]);
     expect(resumed.argv).toContain(`--resume=${UUID}`);
     // A session that recorded no allow-set reads back null, and its spec carries none.
     const bare = await store.createSession({

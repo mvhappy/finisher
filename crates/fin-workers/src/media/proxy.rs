@@ -231,6 +231,7 @@ fn make(
 ) -> Result<(ProxyResult, Option<JobMedia>), Fail> {
     let dir = inputs::job_dir(ctx).map_err(Fail::Job)?;
     inputs::out_dir(ctx, &dir).map_err(Fail::Job)?;
+    super::thumbs::bind_gpu(warm);
     let file = open_source(p, ctx, &dir, warm)?;
     test_crash(&p.fingerprint);
     let mut reader = FrameReader::open_with_limit(

@@ -69,6 +69,8 @@ fn exit_codes_follow_the_contract() {
         "SANDBOX_UNAVAILABLE",
         // 6D Task 17: `media.matte.encode` on a server with no matte producer.
         "MATTE_PRODUCER_UNAVAILABLE",
+        // audit-p review S3: no container-parse permit freed in time.
+        "MEDIA_BUSY",
     ] {
         assert_eq!(exit_code(code), 5, "{code}");
     }
@@ -225,7 +227,7 @@ fn exit_codes_follow_the_contract() {
     ] {
         assert_eq!(exit_code(code), 3, "{code}");
     }
-    for code in VALIDATION_CODES {
+    for code in VALIDATION_CODES.iter().chain(AGENT_VALIDATION_CODES) {
         assert_eq!(exit_code(code), 3, "{code}");
     }
 }

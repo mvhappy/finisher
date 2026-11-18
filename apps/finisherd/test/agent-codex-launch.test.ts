@@ -296,7 +296,11 @@ describe("Codex launch plan", () => {
       const merged = { ...envOf(os), ...l.env };
       expect(() => assertSessionEnv(merged, session, { extra: harnessExtra("codex"), platform: os, expect: envOf(os) })).not.toThrow();
       const d = dirs(os);
-      expect(merged.CODEX_HOME).toBe(d.provider);
+      // No `CODEX_HOME` in a session's environment (plan 7D Task 19); a session launch is the
+      // CLI process (`cliHome`: the sandbox gives it `finisherd`'s at spawn), the probe's is not.
+      expect(merged.CODEX_HOME).toBeUndefined();
+      expect(l.cliHome).toBe(true);
+      void d.provider;
       expect(merged.HOME).toBe(d.home);
       if (os === "win32") expect(merged.USERPROFILE).toBe(d.home);
       else expect(merged.SHELL).toBe(sessionShell());

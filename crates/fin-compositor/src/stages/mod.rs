@@ -130,6 +130,11 @@ pub struct StageContext {
     /// stage samples its display-oriented matte through it ([`crate::placement::matte_mapping`]).
     /// `R0` for rasters, groups and adjustment layers.
     pub rotation: Rotation,
+    /// Where the picture lies in its display box when it is a part of it (a
+    /// [`crate::PartPicture`]'s `rect` over its display size, [`crate::placement::part_in_display`]:
+    /// normalised `[x, y, width, height]`), so the matte stage maps the matte onto the display
+    /// box and not the part; `None`: the picture is the whole box.
+    pub part: Option<[f64; 4]>,
 }
 
 /// The effect kinds whose `asset` param names a `lut` asset the provider is asked for.
