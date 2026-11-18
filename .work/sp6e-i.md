@@ -17,12 +17,11 @@
 
 ## Blockers/questions
 - #247 (owner, before Task 27): all-projects agent/MCP credentials have no path roots and get vetted.
-- Review fixes 2-4 (live unconfined = now, replay keeps the row, asset.update in PATH_OPS):
-  vitest rerun pending under the VM lock.
 - Plan wording: "the project folder holds neither the path nor the fingerprint" cannot hold
   (the model's `asset.add` keeps both); the test pins that the record itself is not there.
 
 ## Last verification
-- 2026-11-18 23:35 CET, VM: vitest chain-asset-paths + media-vetted 12 passed, 1 skipped
-  (asset.update row, waits on 7G Task 9); `cargo test -p fin` all suites ok (agent_paths 7/7).
-- `tsc --noEmit -p apps/finisherd`: clean.
+- 2026-11-19 00:49 CET, VM, at b02ca925: vitest chain-asset-paths + media-vetted 15/15 (review fixes
+  included, asset.update row now runs); `tsc --noEmit -p apps/finisherd` clean.
+- 2026-11-18 23:35 CET, VM: `cargo test -p fin` all suites ok (agent_paths 7/7).
+- Full set: not run yet (needs ~38 GB; VM too small; pc-worker after 09:05 CET).
