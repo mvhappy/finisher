@@ -119,6 +119,20 @@ fn serde_and_clap_names_join() {
                 c.name,
                 a.get_id()
             );
+            // A value written as its own word may start with `-` only when the argument takes
+            // exactly that many: with a range, clap would take a flag-like word as one more.
+            if !a.is_positional()
+                && a.is_allow_hyphen_values_set()
+                && let Some(n) = a.get_num_args().filter(|n| n.max_values() > 1)
+            {
+                assert_eq!(
+                    n.min_values(),
+                    n.max_values(),
+                    "{}: {} takes hyphen values and a range",
+                    c.name,
+                    a.get_id()
+                );
+            }
             let name = serde_name(a, &props);
             assert!(
                 name.is_some(),
@@ -382,6 +396,19 @@ fn arity_and_flag_like_values_refused() {
     }
     let e = refused(line("item.link", json!({ "items": ["c1"] })));
     assert_eq!(e.details["reason"], "arity", "{e:?}");
+    assert!(e.message.contains("at least 2"), "{e:?}");
+    assert!(!e.message.contains(&usize::MAX.to_string()), "{e:?}");
+    let e = refused(line("transition.set", between(json!(["a", "b", "c"]))));
+    assert!(e.message.contains("exactly 2"), "{e:?}");
+    // A scalar is one value: below a multi-value argument's minimum too.
+    for (cmd, args) in [
+        ("transition.set", between(json!("c1"))),
+        ("item.link", json!({ "items": "c1" })),
+    ] {
+        let e = refused(line(cmd, args));
+        assert_eq!(e.details["reason"], "arity", "{cmd}: {e:?}");
+        assert_eq!(e.details["min"], 2, "{cmd}: {e:?}");
+    }
     // After `--` and in `--flag=value` a leading dash is a value.
     let t = line("clip.trim", json!({ "clip": "c1", "start": "-1s" })).unwrap();
     assert_eq!(input(&t)["args"]["start"], "-1s");
@@ -430,6 +457,9 @@ fn timeline_per_line() {
         json!({ "at": "1s", "label": "x", "timeline": ["tl2"] }),
     ));
     assert_eq!(e.details["field"], "timeline", "{e:?}");
+    // `null` is the key left out, here too.
+    let null = line_of("marker.add", json!({ "at": "1s", "label": "x", "timeline": null })).unwrap();
+    assert_eq!(null.timeline, None);
     let own = line_of("timeline.remove", json!({ "timeline": "tl2" })).unwrap();
     assert_eq!(own.timeline, None);
     assert_eq!(input(&own.step)["args"], json!({ "timeline": "tl2" }));
@@ -441,6 +471,32 @@ fn timeline_per_line() {
 fn timeline_remove_sets_no_outer_timeline() {
     let (_, g) = shell_call(&["timeline", "remove", "tl2"]).unwrap();
     assert_eq!(g.timeline, None);
+}
+
+/// No subcommand argument shares a clap id with a global flag: clap would propagate its value
+/// up as that global (`timeline remove <timeline>` once filled `--timeline`).
+#[test]
+fn no_argument_shares_a_global_id() {
+    fn walk(c: &clap::Command, globals: &[String], path: &str) {
+        for a in c.get_arguments().filter(|a| !a.is_global_set()) {
+            assert!(
+                !globals.iter().any(|g| g == a.get_id().as_str()),
+                "{path}: argument {} shares a global's id",
+                a.get_id()
+            );
+        }
+        for s in c.get_subcommands() {
+            walk(s, globals, &format!("{path} {}", s.get_name()));
+        }
+    }
+    let cli = command_line();
+    let globals: Vec<String> = cli
+        .get_arguments()
+        .filter(|a| a.is_global_set())
+        .map(|a| a.get_id().to_string())
+        .collect();
+    assert!(globals.iter().any(|g| g == "outer_timeline"), "{globals:?}");
+    walk(&cli, &globals, "fin");
 }
 
 /// Under an agent credential, a line's file arguments are confined as the command line's are.

@@ -53,29 +53,35 @@ pub(crate) fn values(
             format!("{field} takes text, a number or a boolean"),
         )),
     };
+    let count = match v {
+        Value::Array(items) => items.len(),
+        _ => 1,
+    };
     match (v, arity(a)) {
         _ if takes_json(a) && (v.is_object() || v.is_array()) => Ok(vec![v.to_string()]),
-        (Value::Array(items), Some((min, max))) => {
-            if items.len() < min || items.len() > max {
-                let n = items.len();
-                let mut e = refuse(
-                    line,
-                    field,
-                    "arity",
-                    format!("{field} takes {min} to {max} values, not {n}"),
-                );
-                e.details["min"] = json!(min);
-                e.details["max"] = json!((max != usize::MAX).then_some(max));
-                return Err(e);
-            }
-            items.iter().map(scalar).collect()
-        }
         (Value::Array(_), None) => Err(refuse(
             line,
             field,
             "oneValue",
             format!("{field} takes one value"),
         )),
+        (_, Some((min, max))) if count < min || count > max => {
+            let takes = match (min, max) {
+                (min, max) if min == max => format!("exactly {min}"),
+                (min, usize::MAX) => format!("at least {min}"),
+                (min, max) => format!("{min} to {max}"),
+            };
+            let mut e = refuse(
+                line,
+                field,
+                "arity",
+                format!("{field} takes {takes} values, not {count}"),
+            );
+            e.details["min"] = json!(min);
+            e.details["max"] = json!((max != usize::MAX).then_some(max));
+            Err(e)
+        }
+        (Value::Array(items), Some(_)) => items.iter().map(scalar).collect(),
         (v, _) => Ok(vec![scalar(v)?]),
     }
 }
@@ -112,7 +118,11 @@ fn layout(
     let mut positional: Vec<(&Arg, Vec<String>)> = Vec::new();
     for (key, value) in args {
         let own = own_args(leaf).find(|a| serde_name(a, props).as_deref() == Some(key));
-        if own.is_none() && key == TIMELINE && !value.is_null() {
+        if own.is_none() && key == TIMELINE {
+            // `null` is the key left out, as for every argument.
+            if value.is_null() {
+                continue;
+            }
             let tl = value
                 .as_str()
                 .ok_or_else(|| refuse(line, key, "text", "timeline is a timeline id".into()))?;
