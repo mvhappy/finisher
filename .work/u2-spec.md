@@ -18,4 +18,4 @@ consistent. Docs only.
 - Owner check list at the end of §4.9.
 
 ## Last verification
-- none yet
+- 2026-11-18: `node scripts/gates.mjs` all 40 passed (full run, cargo-deny included).
