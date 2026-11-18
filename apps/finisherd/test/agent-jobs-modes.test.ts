@@ -252,11 +252,11 @@ describe("sessions on a server", () => {
     const exit = await Effect.runPromiseExit(server.jobEngine!.submit({ kind: "agent", id: s.id }, { kind: MEDIA_RENDER, params: {}, project: projectId }));
     const err = exit._tag === "Failure" ? (exit.cause.reasons.find((r) => r._tag === "Fail") as { error: FinError } | undefined)?.error : undefined;
     expect(err).toMatchObject({ code: "MODE_FORBIDS", details: { mode: "plan", command: "render" } });
-    // The plugin host's own job for the session (`via`) passes the mode; it is refused later, on its
-    // rights (a plan session has no root branch, and an agent's job rights must carry one).
+    // The plugin host's own job for the session (`via`) passes the mode; it is refused next, on its
+    // own params (these empty ones name no handler).
     const hosted = await Effect.runPromiseExit(server.jobEngine!.submit({ kind: "agent", id: s.id }, { kind: "plugin.hook", params: {}, project: projectId, via: { plugin: "@p/x@1.0.0" } }));
     const herr = hosted._tag === "Failure" ? (hosted.cause.reasons.find((r) => r._tag === "Fail") as { error: FinError } | undefined)?.error : undefined;
-    expect(herr).toMatchObject({ code: "INVALID_REQUEST", details: { field: "rights" } });
+    expect(herr).toMatchObject({ code: "JOB_PARAMS_INVALID", details: { errors: ["params: missing field `handler`"] } });
   }, 120_000);
 
   test("plan_cannot_submit_other_kinds (the server): every kind of the server's table but the read ones, through jobs.submit; the typed write RPCs too", async () => {
