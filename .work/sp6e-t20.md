@@ -25,8 +25,9 @@ data-rate limit in the VideoToolbox session, e2e `render` H.264 rows on macOS.
   fmt, clippy, `cargo test -p fin-workers -p fin-media -p fin-codecs`, `pnpm e2e render`.
 
 ## Blockers/questions
-- Full-set lock held by `sp7e2-am0` since 16:04 CET; at 19:04 no cargo/rustc/pnpm running
-  (stale?); not removed; coordinator checking. Re-queued 19:12. Nothing built or run yet.
+- Full-set lock held by `sp7e2-am0` since 16:04 CET (11-18); still held 00:06 CET (11-19)
+  after a 30-min wait with no cargo/rustc/pnpm running (stale?); not removed. Nothing
+  built or run yet; needs the coordinator to clear or confirm the lock.
 - `social_export_from_portrait_iphone_fixture` skips: no `FIN_MEDIA_FIXTURES` cache on the Mac
   (coordinator: acceptable, 19:10 CET).
 
