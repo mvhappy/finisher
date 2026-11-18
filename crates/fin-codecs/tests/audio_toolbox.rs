@@ -11,7 +11,7 @@
 use std::io::Cursor;
 
 use fin_audio::testing::{analyse, signals};
-use fin_codecs::audio::testing::caf::{PacketTable, caf_aac};
+use fin_codecs::audio::testing::caf::{PacketTable, caf_aac, insert_chunks};
 use fin_codecs::audio::testing::wav::{WavFormat, wav};
 use fin_codecs::probe;
 use fin_codecs::{
@@ -556,6 +556,13 @@ fn same_bits(a: &[f32], b: &[f32]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
 }
 
+/// Equal within 1e-6 (−120 dBFS): two AudioToolbox decoders of the same packets can differ in
+/// the last bit of a float, with the binary's heap layout (seen on macOS 27); a frame's shift
+/// is orders of magnitude more.
+fn close(a: &[f32], b: &[f32]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() <= 1e-6)
+}
+
 /// AAC in CAF decodes through AudioToolbox, trimmed by its `pakt`: exactly the samples sent, bit
 /// for bit what the same packets in MP4 read as, at the encoder's level (stereo and mono).
 #[test]
@@ -599,32 +606,61 @@ fn toolbox_caf_aac_reads_like_mp4() {
     }
 }
 
-/// A `pakt` whose counts do not add up to its packets' frames: the decoder's output from its
-/// first frame (nothing of ours trims it), for the stated length; a stated length past the
-/// packets is a cut file.
+/// A `pakt` whose remainder does not add up is trimmed by its priming and valid frames alone
+/// (the remainder is not trusted); priming and valid frames past the packets', a second table
+/// (symphonia keeps the last) or one past the chunks `fin_container::caf` walks (symphonia's
+/// counts unvalidated) is `MEDIA_CORRUPT` at open, never a shifted or short read.
 #[test]
 fn toolbox_caf_aac_inconsistent_table() {
     let enc = encode(&stereo_sine(440.0, -6.0, 10_000), 2, 192_000);
     let (all, _, _) = decode_all(&enc, 2);
-    let wrong = PacketTable {
-        remainder: enc.len.padding as i32 + 1,
-        ..table(&enc)
+    let total = (all.len() / 2) as u64;
+    let priming = enc.len.priming as usize;
+    for remainder in [enc.len.padding as i32 + 1, 0, -1] {
+        let wrong = PacketTable {
+            remainder,
+            ..table(&enc)
+        };
+        let (r, pcm, _) = read(caf_of(&enc, 2, wrong)).unwrap();
+        assert_eq!(r.info().priming, enc.len.priming, "{remainder}");
+        assert_eq!(r.info().padding as u64, total - priming as u64 - 10_000);
+        assert!(
+            close(&pcm, &all[priming * 2..(priming + 10_000) * 2]),
+            "{remainder}: trimmed by the priming, the stated length"
+        );
+    }
+    let refused = |bytes: Vec<u8>, what: &str| {
+        let e = read(bytes).expect_err(what);
+        assert_eq!(e.code, "MEDIA_CORRUPT", "{what}: {e:?}");
     };
-    let (r, pcm, _) = read(caf_of(&enc, 2, wrong)).unwrap();
-    assert_eq!(r.info().priming, 0);
-    assert!(
-        same_bits(&pcm, &all[..10_000 * 2]),
-        "untrimmed, the stated length"
-    );
-    let past = PacketTable {
-        valid: (all.len() / 2) as i64 + 1,
-        priming: 0,
-        remainder: 0,
-    };
-    let e = read(caf_of(&enc, 2, past)).expect_err("ends early");
-    assert_eq!(e.code, "MEDIA_CORRUPT", "{e:?}");
-    // A cut file: typed, never a short read.
+    for (valid, priming) in [
+        (total as i64 + 1, 0),
+        (total as i64 - priming as i64 + 1, priming),
+    ] {
+        let past = PacketTable {
+            valid,
+            priming: priming as i32,
+            remainder: 0,
+        };
+        refused(caf_of(&enc, 2, past), "past the packets");
+    }
     let bytes = caf_of(&enc, 2, table(&enc));
+    // A second table, then one behind more chunks than the walk reads.
+    let n = enc.packets.len() as i64;
+    let mut second = n.to_be_bytes().to_vec();
+    second.extend_from_slice(&(total as i64).to_be_bytes());
+    second.extend_from_slice(&[0; 8]);
+    second.extend(enc.packets.iter().flat_map(|_| [0x81, 0x00]));
+    refused(
+        insert_chunks(&bytes, b"data", &[(b"pakt", &second)]),
+        "two tables",
+    );
+    let frees = vec![(b"free", &[][..]); 1100];
+    refused(
+        insert_chunks(&bytes, b"pakt", &frees),
+        "a table past the walk",
+    );
+    // A cut file: typed, never a short read.
     for cut in [bytes.len() / 2, bytes.len() - 1] {
         let e = read(bytes[..cut].to_vec()).expect_err("cut");
         assert!(

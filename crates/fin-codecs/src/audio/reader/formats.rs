@@ -5,7 +5,7 @@
 //! and Windows, Decision 9; on Linux symphonia's decoder behind the HE-AAC refusal), both
 //! untrimmed by their decoders (symphonia's CAF reader sets no packet trims either): the
 //! reader's `Trim` cuts the pre-skip (Ogg) or the CAF `pakt` chunk's priming
-//! (`fin_container::caf`) and stops at the stated length.
+//! (`fin_container::caf`, validated there) and stops at the stated length.
 
 use std::io::{Read, Seek, SeekFrom};
 
@@ -107,7 +107,8 @@ impl AudioReader {
         let (packets, trim) = if codec == AudioCodec::Opus || aac {
             let skip = if aac {
                 let extra = params.extra_data.as_deref();
-                let (skip, left) = present_aac(&mut info, declared, kind, pakt, extra);
+                let stated = track.delay.is_some() || track.padding.is_some() || declared.is_some();
+                let (skip, left) = present_aac(&mut info, declared, kind, (pakt, stated), extra)?;
                 declared = left;
                 skip
             } else {
@@ -167,26 +168,26 @@ impl AudioReader {
     }
 }
 
-/// AAC for the AAC backend, as it is presented: `info`'s rate, channels, priming and padding are
-/// set, and the frames to skip and the length returned.
+/// AAC for the AAC backend, as it is presented: `info`'s rate, channels, priming and padding
+/// are set, and the frames to skip and the length returned.
 ///
-/// A CAF `pakt` whose priming, valid and remainder frames add up to its packets' frames is used
-/// whole; one that does not keeps only its stated length (mNumberValidFrames, the length
-/// `fin-probe` reports), from the decoder's own first frame: neither OS decoder trims any
-/// priming itself, so nothing is skipped. Any other reader's own delay, padding and length
-/// stand. HE-AAC decodes at its SBR rate, twice the core rate a CAF `desc` states (and its
+/// In CAF, the `pakt` as `fin_container::caf::aac_presented` validates it (the length
+/// `fin-probe` reports): its priming skipped, its valid frames presented, the packets' rest the
+/// padding; `MEDIA_CORRUPT` for a table that does not fit its packets or that symphonia read
+/// (`pakt.1`: it stated a delay, padding or length) where `fin_container::caf` did not. No
+/// decoder trims any priming itself. Any other reader's own delay, padding and length stand. HE-AAC decodes at its SBR rate, twice the core rate a CAF `desc` states (and its
 /// `pakt` counts in), and HE-AAC v2's mono core to stereo: the counts are scaled to the
 /// decoder's rate (the duration `fin-probe` reports at the core rate is unchanged).
 fn present_aac(
     info: &mut AudioTrackInfo,
     declared: Option<u64>,
     kind: Kind,
-    pakt: Option<Pakt>,
+    pakt: (Option<Pakt>, bool),
     asc: Option<&[u8]>,
-) -> (u64, Option<u64>) {
-    let (skip, padding, left) = match (kind, pakt) {
-        (Kind::Caf, Some(p)) => match p.consistent() {
-            Some((priming, valid, remainder)) => (priming, remainder, Some(valid)),
+) -> Result<(u64, Option<u64>), CoreError> {
+    let (skip, padding, left) = match kind {
+        Kind::Caf => match fin_container::caf::aac_presented(pakt.0.as_ref(), pakt.1)? {
+            Some((priming, valid, rest)) => (priming, rest, Some(valid)),
             None => (0, 0, declared),
         },
         _ => (info.priming as u64, info.padding as u64, declared),
@@ -204,7 +205,7 @@ fn present_aac(
     // A `pakt`'s counts are `i32`, symphonia's `u32`: doubled, they still fit.
     info.priming = u32::try_from(scale(skip)).unwrap_or(u32::MAX);
     info.padding = u32::try_from(scale(padding)).unwrap_or(u32::MAX);
-    (scale(skip), left.map(scale))
+    Ok((scale(skip), left.map(scale)))
 }
 
 /// The rate and channels the OS codec decodes an AudioSpecificConfig (symphonia's extra data)

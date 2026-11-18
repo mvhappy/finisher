@@ -90,6 +90,23 @@ pub fn caf_aac(
     out
 }
 
+/// `file` (a CAF from this module) with `chunks` (type, body) inserted before its first chunk
+/// of type `before` (at the end without one).
+pub fn insert_chunks(file: &[u8], before: &[u8; 4], chunks: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
+    let mut at = 8;
+    while at + 12 <= file.len() && &file[at..at + 4] != before {
+        let size = i64::from_be_bytes(file[at + 4..at + 12].try_into().expect("8 bytes"));
+        at += 12 + size as usize;
+    }
+    let at = at.min(file.len());
+    let mut out = file[..at].to_vec();
+    for (id, body) in chunks {
+        chunk(&mut out, id, body);
+    }
+    out.extend_from_slice(&file[at..]);
+    out
+}
+
 /// A CAF variable-length integer: seven bits a byte, most significant first, the high bit set
 /// on every byte but the last.
 fn varint(v: u64, out: &mut Vec<u8>) {
