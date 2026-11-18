@@ -8,7 +8,9 @@
 // One block for both entries (they share the module's bindings). `fs_matte`: row0 = a, b, c
 // (mx = a·x + b·y + c), row1 = d, e, f (my = d·x + e·y + f), flags = limited range, centres
 // outside the matte read 0. `fs_matte_apply`: row0 = invert, the alpha is sampled (it lies
-// below the input's size), weight only (an adjustment layer's mask); row1 and flags unused.
+// below the input's size), weight only (an adjustment layer's mask), the alpha is a part's
+// domain; row1 = the domain's texels before the input (x, y), then 1 / 2^k (x, y), k the
+// levels the alpha lies below the input; flags unused.
 struct Matte {
     row0: vec4f,
     row1: vec4f,
@@ -57,14 +59,18 @@ fn fs_matte(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 }
 
 // The alpha at texel `p` of a picture of `size` texels: its own texel, or bilinear at the
-// texel centre in the alpha's texel space (clamped to its edge).
+// texel centre in the alpha's texel space (clamped to its edge); a part's domain at the
+// centre moved by the texels before it, scaled to its level.
 fn alpha_at(p: vec2i, size: vec2f) -> f32 {
-    if u.row0.y < 0.5 {
+    if u.row0.w < 0.5 && u.row0.y < 0.5 {
         return textureLoad(matte, p, 0).r;
     }
     let ms = vec2f(textureDimensions(matte));
     let last = vec2i(ms) - vec2i(1);
-    let q = (vec2f(p) + vec2f(0.5)) * ms / size - vec2f(0.5);
+    var q = (vec2f(p) + vec2f(0.5)) * ms / size - vec2f(0.5);
+    if u.row0.w > 0.5 {
+        q = ((vec2f(p) + vec2f(0.5)) + u.row1.xy) * u.row1.zw - vec2f(0.5);
+    }
     let q0 = floor(q);
     let t = q - q0;
     let i = vec2i(q0);

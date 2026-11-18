@@ -23,7 +23,15 @@ import { report, rootArg } from "./walk.mjs";
 
 /** Root crates and the SIMD features each may hold (package -> feature names). */
 export const ROOTS = {
-  "fin-captions": { known: {} },
+  "fin-captions": {
+    known: {
+      // owner, 2026-11-16 (6D Task 21's colour emoji): png 0.18 always turns on miniz_oxide's
+      // `simd`, which turns on `simd-adler32`, the zlib checksum in integer arithmetic, so the
+      // decoded pixels are the same on every architecture (as for fin-graphics below). A root's
+      // entry replaces the common one for the same package, so `simd` is repeated.
+      miniz_oxide: ["simd", "simd-adler32"],
+    },
+  },
   "fin-compositor": { known: {} },
   "fin-graphics": {
     known: {

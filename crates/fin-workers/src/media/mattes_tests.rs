@@ -97,11 +97,14 @@ fn with_sources<T>(
         pcm: Default::default(),
     };
     let fonts = Fonts::new();
+    let project = fin_core::new_project("p1".into(), "p".into(), fin_core::Rational::from_int(30))
+        .expect("a project");
     let svg_checks = Default::default();
     let ctx = Ctx {
         manifest: &manifest,
         confine: None,
         fonts: &fonts,
+        project: &project,
         reads: LayerReads::Originals,
         svg_checks: &svg_checks,
         out: Size::new(64, 36),

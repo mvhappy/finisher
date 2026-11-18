@@ -30,7 +30,13 @@ pub(crate) fn avoid_of(job: &StartJob) -> Result<BackendAvoid, JobError> {
 /// not decode, on any machine. `<backend>:<codec>:failOpen` makes one whose `open` fails
 /// instead, so the next candidate decodes (6E Task 16 review: the job reports that one).
 pub(crate) fn machine() -> ProbeResult {
-    with_fake(fin_codecs::probe::backends())
+    machine_on(None)
+}
+
+/// [`machine`] for the compositor's adapter: on Windows, Media Foundation's backends of that
+/// GPU (plan 6B-1 Task 8, `fin_codecs::probe::backends_on`); elsewhere the same set.
+pub(crate) fn machine_on(adapter: Option<fin_codecs::AdapterBinding>) -> ProbeResult {
+    with_fake(fin_codecs::probe::backends_on(adapter))
 }
 
 #[cfg(feature = "test-hooks")]

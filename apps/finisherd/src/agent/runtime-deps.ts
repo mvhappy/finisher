@@ -3,7 +3,7 @@
 // and the session environment (Task 12 and 8b fill them from the catalogue, the roles and the
 // `fin` map), the journal (Task 10's `AgentJournal`, `journal.ts`), the tool executors (8b's built-in tools; tests' fakes) and
 // pricing (the catalogue). The journal and pricing have defaults here.
-import type { AgentProvider, AgentSessionStartPayload, Approval, BudgetSpec, CostBasis, FinError, Harness, Mode, Principal, Session, Usage, Weights } from "@finisher/contracts";
+import type { AgentProvider, AgentSessionStartPayload, AgentWarning, Approval, BudgetSpec, CostBasis, FinError, Harness, Mode, Principal, Session, Usage, Weights } from "@finisher/contracts";
 import { finError } from "../errors.ts";
 import type { ProviderAdapter, ProviderRef } from "./adapter.ts";
 import type { AgentCore } from "./core.ts";
@@ -247,6 +247,8 @@ export interface RuntimeDeps {
   readonly environment: SessionEnvironment;
   /** CLI harnesses' session sandboxes (plan 7C Task 11); none: CLI processes are not started. */
   readonly sandboxes?: SessionSandboxes;
+  /** A harness's warnings on each `agent.session.start` answer (Claude Code's residuals, spec §8.6.4). */
+  readonly startWarnings?: (harness: Harness) => AgentWarning[];
   /** The harnesses whose tool calls the runtime runs (8b's built-in tools; a test's fake). */
   readonly tools?: Partial<Record<Harness, ToolExecutor>>;
   readonly journal?: RuntimeJournal;

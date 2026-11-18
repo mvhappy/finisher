@@ -73,7 +73,12 @@ export const JobsListOfViews = Schema.Struct({ jobs: Schema.Array(JobViewSchema)
 /** `jobs.watch`: `ids` (1 to `JOB_IDS_MAX`) first sends each job's current view, then only their events. */
 export const JobsWatchPayload = Schema.Struct({ ids: Schema.optional(Schema.Array(Schema.String)) });
 
-/** One `jobs.watch` item: a job's new state, its progress, or one of its items. */
+/**
+ * One `jobs.watch` item: a job's new state, its progress, or one of its items. An `item` event's
+ * `job` is the view the attempt read once, at its first item (readiness audit CTRL-J4): its
+ * `itemErrors` and other fields are as stored then, not re-read per item; the event's own
+ * `item` and `error` are the delta.
+ */
 export const JobWatchEventSchema = Schema.Union([
   Schema.Struct({ type: Schema.Literals(["state", "progress"]), job: JobViewSchema }),
   Schema.Struct({

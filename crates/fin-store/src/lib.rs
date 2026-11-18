@@ -402,6 +402,32 @@ impl Store {
         Ok((generation, ops))
     }
 
+    /// [`Store::ops_since_at`] a page at a time (NODE-2): at most `limit` committed txs on
+    /// `branch` with `rev > after` (revs `after + 1 ..= after + limit`; a lineage's revs are
+    /// contiguous), with the branch's generation, read together. An empty page: nothing above
+    /// `after`.
+    pub fn ops_page_at(
+        &self,
+        branch: &str,
+        after: u64,
+        limit: u64,
+    ) -> Result<(Generation, Vec<CommittedTx>), StoreError> {
+        let txn = self.conn.unchecked_transaction()?;
+        let id = self.resolve_branch(branch)?;
+        if db::latest_rev(&self.conn, &id)?.is_none() {
+            return Err(branch_not_found(branch).into());
+        }
+        let through = after.saturating_add(limit.max(1)).min(self.head_of(&id));
+        let ops = if through > after {
+            branch::lineage::records_between(&self.conn, &id, after, through)?
+        } else {
+            vec![]
+        };
+        let generation = history::generation(&txn, &id)?;
+        txn.commit()?;
+        Ok((generation, ops))
+    }
+
     /// The rewind count of `branch` in this database: bumped whenever an import takes
     /// records out of its history (module `history`). 0 when it cannot be read. Callers that
     /// commit against it hold [`Store::generation_token`], which names the database too.

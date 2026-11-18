@@ -48,6 +48,7 @@ fn report() -> MediaCapabilities {
         ],
         audio: vec![AudioCodecCaps {
             codec: AudioCodec::Aac,
+            profile: None,
             decode: CapLevel::None,
             encode: CapLevel::None,
             backends: vec![],

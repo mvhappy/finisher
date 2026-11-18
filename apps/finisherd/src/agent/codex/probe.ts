@@ -19,7 +19,7 @@
 // no step here reads the store layout, so a rename finding changes nothing in this file.
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, posix, win32 } from "node:path";
 import type { FinError, Session } from "@finisher/contracts";
 import { Effect, Schema } from "effect";
 import { finError, toFinError } from "../../errors.ts";
@@ -223,8 +223,11 @@ async function within<A>(child: SandboxedChild, ms: number, work: Promise<A>): P
 /** One probe instance in `box`: hygiene, spawn, the exchange, then the group killed. */
 async function runInstance(box: SessionSandbox, deps: CodexProbeDeps, flagsHash: string): Promise<CodexProbeResult> {
   const os = deps.os ?? process.platform;
-  const codexHome = box.env.CODEX_HOME;
-  if (codexHome === undefined) throw finError("SANDBOX_ENV", "the probe sandbox has no CODEX_HOME", { name: "CODEX_HOME" });
+  // The probe's throwaway home (plan 7D Task 19: no `CODEX_HOME` in any sandbox environment):
+  // Codex's default `$HOME/.codex` under the host directory's `tmp/home`.
+  const home = box.env.HOME;
+  if (home === undefined) throw finError("SANDBOX_ENV", "the probe sandbox has no HOME", { name: "HOME" });
+  const codexHome = (os === "win32" ? win32 : posix).join(home, ".codex");
   await providerDirClean({ provider: codexHome });
   const launch = probeLaunch(box, os, deps.binary);
   if (flagsHashOf(launch) !== flagsHash) throw finError("INTERNAL", "the probed Codex launch is not the one its cache key names", { flagsHash });

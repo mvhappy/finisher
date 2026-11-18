@@ -12,7 +12,8 @@ import { Effect } from "effect";
 import type { CallMeta } from "../diagnostics.ts";
 import type { HistoryOp, HistoryPayload } from "../history.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
-import { attemptJson, finError } from "../errors.ts";
+import { retryBusy } from "../busy-retry.ts";
+import { finError } from "../errors.ts";
 
 /** Change lists kept in memory (Decision 9). */
 export const PLAN_CACHE_MAX = 64;
@@ -23,20 +24,50 @@ export interface ReviewEngine {
   /** Every branch, archived ones too. */
   readonly branches: (projectId: string) => Effect.Effect<ReadonlyArray<BranchView>, FinError>;
   readonly plan: (projectId: string, from: string, into: string) => Effect.Effect<ReviewPlan, FinError>;
-  /** The records of a branch's whole lineage (`opsSince(branch, 0)`: each ancestor's up to its fork, then its own), oldest first; `undrop.ts` reads who dropped an origin. */
-  readonly records: (projectId: string, branch: string) => Effect.Effect<ReadonlyArray<CommittedTx>, FinError>;
+  /**
+   * The drop records of a branch's whole lineage (each ancestor's up to its fork, then its own),
+   * oldest first, read a page at a time (NODE-5); `undrop.ts` reads who dropped an origin.
+   */
+  readonly drops: (projectId: string, branch: string) => Effect.Effect<ReadonlyArray<CommittedTx>, FinError>;
   /** A write through the registry's one path (the commit lock, the hubs, the guard in `meta`). */
   readonly write: (projectId: string, op: Extract<HistoryOp, "merge" | "drop" | "branchSet">, payload: HistoryPayload, meta: CallMeta) => Effect.Effect<unknown, FinError>;
 }
 
-export function registryEngine(registry: Pick<ProjectRegistryShape, "resolveBranch" | "branches" | "history" | "ensure" | "engineOf">): ReviewEngine {
+/** Records per read of a lineage (`dropsOf`). */
+export const RECORDS_PAGE = 512;
+
+/**
+ * The drop records of `branch`'s lineage, read `RECORDS_PAGE` at a time through the registry's
+ * `on` (NODE-5: call accounting, the reopen retry, eviction); only the drops are kept. A rewind
+ * between two pages (another generation) reads the lineage again, at most three times.
+ */
+export function dropsOf(registry: Pick<ProjectRegistryShape, "on">, projectId: string, branch: string): Effect.Effect<ReadonlyArray<CommittedTx>, FinError> {
+  type Page = { generation: { incarnation: string; n: number }; ops: CommittedTx[] };
+  const pass = Effect.gen(function* () {
+    const drops: CommittedTx[] = [];
+    let after = 0;
+    let first: Page["generation"] | undefined;
+    for (;;) {
+      const page = yield* retryBusy(registry.on<Page>(projectId, (e) => e.opsSinceAt(branch, after, RECORDS_PAGE)));
+      first ??= page.generation;
+      if (page.generation.incarnation !== first.incarnation || page.generation.n !== first.n) return undefined;
+      if (page.ops.length === 0) return drops;
+      for (const r of page.ops) if (r.link?.kind === "drop") drops.push(r);
+      after = page.ops[page.ops.length - 1]!.rev;
+    }
+  });
+  return Effect.gen(function* () {
+    for (let i = 0; i < 3; i++) {
+      const drops = yield* pass;
+      if (drops !== undefined) return drops;
+    }
+    return yield* Effect.fail(finError("HISTORY_REWOUND", `the history of ${branch} kept changing while it was read`, { branch, rev: 0, reason: "GENERATION" }, "try again"));
+  });
+}
+
+export function registryEngine(registry: Pick<ProjectRegistryShape, "resolveBranch" | "branches" | "history" | "on">): ReviewEngine {
   return {
-    records: (projectId, branch) =>
-      Effect.andThen(registry.ensure(projectId), () => {
-        const engine = registry.engineOf(projectId);
-        if (engine === undefined) return Effect.fail(finError("PROJECT_NOT_FOUND", `project ${projectId} is not open`, { projectId }));
-        return attemptJson<ReadonlyArray<CommittedTx>>(() => engine.opsSince(branch, 0));
-      }),
+    drops: (projectId, branch) => dropsOf(registry, projectId, branch),
     resolveBranch: registry.resolveBranch,
     branches: (projectId) => Effect.map(registry.branches(projectId, true), (r) => r.branches),
     plan: (projectId, from, into) => registry.history(projectId, "reviewPlan", { projectId, from, into }),

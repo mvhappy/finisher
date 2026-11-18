@@ -15,7 +15,29 @@ pub fn host_api() -> Version {
     Version::new(HOST_API.0, HOST_API.1, HOST_API.2)
 }
 
-/// Every key of spec §4.2, consumed or not.
+/// `(minor, schema)`: from host API `1.<minor>` on, the host serves fin-core model schema
+/// `schema`, until the next row. The model's vocabulary (its closed enums: asset kinds, item
+/// kinds, blend modes, …) is part of the host API (owner decision D5, audit PLUG-1): a model
+/// schema bump takes the next minor and a row here in the same commit, a minor that bumps no
+/// schema adds no row, a plugin that needs what a bump adds declares that minor, and an SDK built
+/// against an older schema reads a newer snapshot by whole entities (`fin-plugin-sdk`'s
+/// `snapshot`). Rows start where the rule was made (Batch W part 2); hosts 1.0 to 1.3 served
+/// schema 7 or older.
+pub const MODEL_SCHEMAS: &[(u64, u32)] = &[(4, 7)];
+
+/// The model schema host API `1.<minor>` serves by `table` (a [`MODEL_SCHEMAS`]): the schema of
+/// the last row at or below `minor`; `None` below the first row.
+pub fn model_schema(table: &[(u64, u32)], minor: u64) -> Option<u32> {
+    table
+        .iter()
+        .take_while(|(m, _)| *m <= minor)
+        .last()
+        .map(|(_, schema)| *schema)
+}
+
+/// Every key of spec §4.2, consumed or not. The UI kinds sit under `contributes.ui`, one key
+/// per surface (first-class spec §3.13, §5.3), and are named `ui.<surface>`; `fileCommands`
+/// replaced the cut `importers` (§3.11; audit PLUG-6).
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
@@ -43,15 +65,34 @@ pub enum ContributionKind {
     QaProfiles,
     DuckingRules,
     EditPresets,
-    Ui,
+    #[serde(rename = "ui.surfaces")]
+    UiSurfaces,
+    #[serde(rename = "ui.inspectors")]
+    UiInspectors,
+    #[serde(rename = "ui.overlays")]
+    UiOverlays,
+    #[serde(rename = "ui.railItems")]
+    UiRailItems,
+    #[serde(rename = "ui.menus")]
+    UiMenus,
+    #[serde(rename = "ui.keybindings")]
+    UiKeybindings,
+    #[serde(rename = "ui.keymaps")]
+    UiKeymaps,
+    #[serde(rename = "ui.themes")]
+    UiThemes,
+    #[serde(rename = "ui.layouts")]
+    UiLayouts,
+    #[serde(rename = "ui.panels")]
+    UiPanels,
     AgentProviders,
     Slots,
-    Importers,
+    FileCommands,
     Embedders,
 }
 
 impl ContributionKind {
-    pub const ALL: [ContributionKind; 27] = [
+    pub const ALL: [ContributionKind; 36] = [
         ContributionKind::FontCatalogs,
         ContributionKind::CaptionStyles,
         ContributionKind::Commands,
@@ -74,14 +115,23 @@ impl ContributionKind {
         ContributionKind::QaProfiles,
         ContributionKind::DuckingRules,
         ContributionKind::EditPresets,
-        ContributionKind::Ui,
+        ContributionKind::UiSurfaces,
+        ContributionKind::UiInspectors,
+        ContributionKind::UiOverlays,
+        ContributionKind::UiRailItems,
+        ContributionKind::UiMenus,
+        ContributionKind::UiKeybindings,
+        ContributionKind::UiKeymaps,
+        ContributionKind::UiThemes,
+        ContributionKind::UiLayouts,
+        ContributionKind::UiPanels,
         ContributionKind::AgentProviders,
         ContributionKind::Slots,
-        ContributionKind::Importers,
+        ContributionKind::FileCommands,
         ContributionKind::Embedders,
     ];
 
-    /// The key in `contributes`.
+    /// The key in `contributes`; a UI kind's is `ui.<surface>`, its key in `contributes.ui`.
     pub fn key(self) -> &'static str {
         match self {
             ContributionKind::FontCatalogs => "fontCatalogs",
@@ -106,10 +156,19 @@ impl ContributionKind {
             ContributionKind::QaProfiles => "qaProfiles",
             ContributionKind::DuckingRules => "duckingRules",
             ContributionKind::EditPresets => "editPresets",
-            ContributionKind::Ui => "ui",
+            ContributionKind::UiSurfaces => "ui.surfaces",
+            ContributionKind::UiInspectors => "ui.inspectors",
+            ContributionKind::UiOverlays => "ui.overlays",
+            ContributionKind::UiRailItems => "ui.railItems",
+            ContributionKind::UiMenus => "ui.menus",
+            ContributionKind::UiKeybindings => "ui.keybindings",
+            ContributionKind::UiKeymaps => "ui.keymaps",
+            ContributionKind::UiThemes => "ui.themes",
+            ContributionKind::UiLayouts => "ui.layouts",
+            ContributionKind::UiPanels => "ui.panels",
             ContributionKind::AgentProviders => "agentProviders",
             ContributionKind::Slots => "slots",
-            ContributionKind::Importers => "importers",
+            ContributionKind::FileCommands => "fileCommands",
             ContributionKind::Embedders => "embedders",
         }
     }

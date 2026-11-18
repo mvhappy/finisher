@@ -350,3 +350,35 @@ describe("history", () => {
     expect(real.code).toBe("PROJECT_READ_ONLY");
   }, 60_000);
 });
+
+describe("generations (NODE-6)", () => {
+  // `crates/fin-node` has no native unit tests (`[lib] test = false`: napi symbols resolve only
+  // inside Node), so the answer's shapes are checked here, on the engine itself.
+  const G = JSON.stringify({ generations: true });
+
+  test("a write that asks answers {result, generations} with each written branch's generation, read with it", async () => {
+    const e = await project();
+    // A bare record (`tx.commit`).
+    const committed = await json(e.commit(tx("t-g1", "main", 2, [insert(20)]), undefined, G));
+    expect(committed.result.rev).toBe(3);
+    expect(committed.generations).toEqual({ main: (await json(e.snapshot("main"))).generation });
+    // Not asked: the usual answer.
+    expect((await json(e.commit(tx("t-g2", "main", 3, [insert(30)])))).rev).toBe(4);
+    // A `BranchCreated`: its record is on the parent.
+    const made = await json(e.branchCreate(req({ txId: "b1", name: "feature", from: "main" }), G));
+    expect(made.result.branch.id).toBe("br1");
+    expect(Object.keys(made.generations)).toEqual(["main"]);
+    await e.commit(tx("t-b1", "br1", 4, [insert(40)]));
+    // A `committed` list (a merge's records, on `into`).
+    const merged = await json(e.merge(req({ txId: "m1", from: "feature", into: "main" }), G));
+    expect(merged.result.merged).toEqual(["t-b1"]);
+    expect(merged.result.committed.length).toBeGreaterThan(0);
+    expect(merged.generations).toEqual({ main: (await json(e.snapshot("main"))).generation });
+    // A dry run wrote nothing (finisherd publishes none of it); its planned records' branch reads unchanged.
+    const before = (await json(e.snapshot("main"))).generation;
+    await e.commit(tx("t-b2", "br1", 5, [insert(50)]));
+    const dry = await json(e.merge(req({ txId: "m2", from: "feature", into: "main", dryRun: true }), G));
+    expect(dry.result.dryRun).toBe(true);
+    expect(dry.generations).toEqual({ main: before });
+  });
+});

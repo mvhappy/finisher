@@ -1,0 +1,6 @@
+{
+  "hashes": {
+    "animated-raster": "fa7beb3122b0411584ae7ffebda97c94afe67b86ebacac296fc7ea22a7ed2d60"
+  },
+  "note": "BLAKE3 of animated fin-captions rasters (tests/animate.rs): the block and its word quads, T0 on every architecture and on wasm32-wasip1. Re-bless with FIN_CAPTIONS_BLESS=1 (native) only when RENDER_VERSION moves."
+}

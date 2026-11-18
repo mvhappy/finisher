@@ -196,3 +196,34 @@ fn a_later_reservation_does_not_bind_an_older_range() {
         }
     }
 }
+
+#[test]
+fn the_model_vocabulary_is_part_of_the_host_api() {
+    // Owner decision D5 (audit PLUG-1): a row of MODEL_SCHEMAS is the minor where a model schema
+    // began. A later minor without a schema bump serves the schema of the row before it, so the
+    // newest row is at or below this host's minor and names this fin-core's schema.
+    use fin_plugin_api::contribution::{MODEL_SCHEMAS, model_schema};
+    let last = MODEL_SCHEMAS.last().unwrap();
+    assert!(last.0 <= fin_plugin_api::HOST_API.1, "{last:?}");
+    assert_eq!(
+        last.1,
+        fin_core::model::SCHEMA_VERSION,
+        "a model schema bump takes the next host-API minor and a row in MODEL_SCHEMAS"
+    );
+    assert!(
+        MODEL_SCHEMAS
+            .windows(2)
+            .all(|w| w[0].0 < w[1].0 && w[0].1 < w[1].1)
+    );
+    assert_eq!(
+        model_schema(MODEL_SCHEMAS, fin_plugin_api::HOST_API.1),
+        Some(fin_core::model::SCHEMA_VERSION)
+    );
+    // A later minor with no schema bump (1.5 adds a kind only) still serves 7; a bump at 1.6
+    // serves 8 from there; below the first row the table says nothing.
+    assert_eq!(model_schema(&[(4, 7)], 5), Some(7));
+    assert_eq!(model_schema(&[(4, 7), (6, 8)], 5), Some(7));
+    assert_eq!(model_schema(&[(4, 7), (6, 8)], 6), Some(8));
+    assert_eq!(model_schema(&[(4, 7), (6, 8)], 9), Some(8));
+    assert_eq!(model_schema(&[(4, 7)], 3), None);
+}

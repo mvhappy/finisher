@@ -7,7 +7,7 @@
 // the gate and the managed rule.
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import type { Approval, Node, ProviderEvent, Rule, Session } from "@finisher/contracts";
 import { sandboxStatus } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -22,7 +22,7 @@ import { resolveFinPath } from "../src/agent/settings.ts";
 import { type SandboxStatus, setSandboxStatusSource } from "../src/sandbox/status.ts";
 import { AgentServer } from "./support/agent-server.ts";
 import { addAsset, commit, confirmed, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
-import { signInClaude } from "./support/claude-sign-in.ts";
+import { claudeHomeOf, signInClaude } from "./support/claude-sign-in.ts";
 import { debugBin } from "./support/debug-bin.ts";
 
 const WIN = process.platform === "win32";
@@ -375,6 +375,7 @@ type Observed = {
   controlResponses?: { requestId: string; subtype: string; raw: string }[];
   cliRefused?: { tool: string; toolUseId: string }[];
   bash?: { command: string; shell: string; code: number | null; stdout: string }[];
+  mcpCalls?: { tool: string; result: { content: { type: string; text: string }[]; isError: boolean } }[];
 }[];
 
 interface Running {
@@ -386,7 +387,7 @@ interface Running {
 }
 
 /** Steps of one turn: an `ask` per entry, each its own step, then the turn's `result`. */
-const asks = (...list: { tool: string; input: unknown; cancelAfterMs?: number; run?: boolean }[]) => ({
+const asks = (...list: { tool: string; input: unknown; cancelAfterMs?: number; run?: boolean; mcp?: boolean }[]) => ({
   steps: [...list.map((ask, i) => ({ ...(i === 0 ? { expect: "user" } : {}), ask })), { cumulativeUsage: { inputTokens: 1, outputTokens: 1 } }],
 });
 
@@ -433,8 +434,11 @@ const settle = (id: string) => until(() => (["idle", "interrupted", "ended"].inc
 const nodes = (id: string): Node[] => server!.core.store.nodes(id, 1, 1000) as Node[];
 const approvalNodes = (id: string) => nodes(id).filter((n) => n.kind === "approval").map((n) => n.payload as Record<string, unknown>);
 const observed = (r: Running, id: string): Observed => {
-  const p = join(r.serverData, "agents", id, "provider", "observed.json");
-  return existsSync(p) ? (JSON.parse(readFileSync(p, "utf8")) as Observed) : [];
+  // `@config/` is the CLI's own home (plan 7D Task 19): one file for every process; this session's
+  // name its own `agents/<id>/` settings in their argv.
+  const p = join(claudeHomeOf(r.serverData), "observed.json");
+  const mine = (o: { argv: string[] }) => o.argv.some((a) => a.includes(`${sep}agents${sep}${id}${sep}`));
+  return existsSync(p) ? (JSON.parse(readFileSync(p, "utf8")) as Observed).filter(mine) : [];
 };
 const answers = (r: Running, id: string) => observed(r, id).flatMap((o) => o.answers ?? []);
 const noticesOf = (id: string, name: string) => nodes(id).flatMap((n) => (n.kind === "notice" && Object.hasOwn(n.payload as object, name) ? [(n.payload as Record<string, unknown>)[name]] : []));
@@ -522,11 +526,11 @@ describe("through the runtime", () => {
     expect(server!.core.store.approvals(s.id)).toEqual([]);
   });
 
-  describe("the session's Bash has its own HOME and SHELL (7D Decision 5, Task 0 signed in)", () => {
-    // Verified on 2.1.321 (7D Task 0, s3B): with the server's `HOME` and no `SHELL` the CLI's Bash
-    // started the passwd login shell, which sourced the user's rc files and passed on what they
-    // export. fake-claude runs an allowed Bash call as the CLI does (`$SHELL -l -c`, `/bin/sh`
-    // standing in for the passwd shell), under the session's sandbox.
+  describe("Finisher's shell has its own HOME and SHELL (7D Decision 5, as Task 19 amended it)", () => {
+    // Verified on 2.1.321 (7D Task 0, s3B): with the server's `HOME` the CLI's Bash sourced the
+    // user's rc files. Since plan 7D Task 19 the CLI process runs on `finisherd`'s own `HOME` (its
+    // own home) and offers no `Bash`: the agent's commands go through Finisher's
+    // `mcp__finisher__shell`, a fresh process of the session sandbox whose `HOME` is `tmp/home`.
     const LEAK = "FIN_RC_LEAK_PROBE";
     let userHome: string;
     let saved: string | undefined;
@@ -548,29 +552,31 @@ describe("through the runtime", () => {
         if (card !== null) ok(await confirmed(r.owner, "agent.approval.answer", { id: card.id, decision: "allow" }));
       }
       expect((await settle(s.id)).status).toBe("idle");
-      const [run] = observed(r, s.id).flatMap((o) => o.bash ?? []);
-      expect(run, "the Bash call ran").toBeDefined();
-      const env = Object.fromEntries(run!.stdout.split("\n").filter((l) => l.includes("=")).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
-      return { s, run: run!, env };
+      const [call] = observed(r, s.id).flatMap((o) => o.mcpCalls ?? []);
+      expect(call, "the shell call ran").toBeDefined();
+      const run = JSON.parse(call!.result.content[0]!.text) as { exit: number | null; stdout: string };
+      const env = Object.fromEntries(run.stdout.split("\n").filter((l) => l.includes("=")).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
+      return { s, run, env };
     };
     const check = ({ s, run, env }: Awaited<ReturnType<typeof bashEnv>>, r: Running) => {
       const home = join(r.serverData, "agents", s.id, "tmp", "home");
-      expect(run.code).toBe(0);
+      expect(run.exit).toBe(0);
       expect(env.HOME).toBe(home);
       expect(["/bin/bash", "/bin/sh"]).toContain(env.SHELL);
-      expect(run.shell).toBe(env.SHELL);
       expect(env).not.toHaveProperty(LEAK);
+      expect(env).not.toHaveProperty("CLAUDE_CONFIG_DIR");
       expect(run.stdout).not.toContain(userHome);
     };
+    const SHELL_ENV = { tool: "mcp__finisher__shell", input: { command: "env" }, mcp: true };
 
-    withFake("direct: the login shell reads nothing of the user's home", async () => {
-      const r = await claudeServer(asks({ tool: "Bash", input: { command: "env" }, run: true }));
+    withFake("direct: Finisher's shell reads nothing of the user's home", async () => {
+      const r = await claudeServer(asks(SHELL_ENV));
       check(await bashEnv(r), r);
     });
 
     withFake("enforced (launcher): the same under the agent profile", async () => {
       if (!enforced()) return;
-      const r = await claudeServer(asks({ tool: "Bash", input: { command: "env" }, run: true }), { status: withAgent(sandboxStatus().agent) });
+      const r = await claudeServer(asks(SHELL_ENV), { status: withAgent(sandboxStatus().agent) });
       check(await bashEnv(r), r);
     });
   });
@@ -652,7 +658,9 @@ describe("through the runtime", () => {
   });
 
   withFake("oversized_input_never_allowed: a command past 1 MiB is asked (tool.oversized)", async () => {
-    const r = await claudeServer(asks({ tool: "Read", input: { file_path: `${"a/".repeat(600_000)}x` } }));
+    // Not a file tool: a file tool's path past PATH_MAX is denied by the `cliHome` guard before
+    // any size rule (owner decision 2026-11-15, `agent-cli-paths.test.ts`).
+    const r = await claudeServer(asks({ tool: "WebFetch", input: { url: `https://example.com/${"a".repeat(1_200_000)}`, prompt: "read" } }));
     const s = await start(r);
     const card = await openCard(s.id);
     expect(card.subject).toMatchObject({ rule: "tool.oversized", layer: "managed" });

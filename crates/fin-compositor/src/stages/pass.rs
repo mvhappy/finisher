@@ -48,6 +48,9 @@ pub enum PassSize {
     /// The processed picture's size `k` levels below `ℓ` (each `⌈w/2⌉ × ⌈h/2⌉`, stopping at
     /// 1 × 1; `Level(0)` is the processed size).
     Level(u32),
+    /// This many texels at its binding-1 picture's level (the matte stage's alpha of a part
+    /// picture, its grid extended over the display box, [`super::matte`]).
+    Texels(Size),
 }
 
 /// What a pass's target holds.
@@ -236,6 +239,7 @@ pub(crate) fn execute<T: Clone>(
                 (PassOp::BoxDown, _) => (level_size(size_of(src), 1), level + 1),
                 (PassOp::Shader(_), PassSize::Same) => (size_of(src), *level),
                 (PassOp::Shader(_), PassSize::Level(k)) => (level_size(processed, k), k),
+                (PassOp::Shader(_), PassSize::Texels(s)) => (s, *level),
             };
             let inputs = pass
                 .inputs

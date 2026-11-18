@@ -38,7 +38,7 @@ import { finError } from "../../errors.ts";
 import type { BoundEvent, CallGate, ProjectedUsage, ProviderRef, ProviderSession, RuntimeAnswer, TurnInput, UserInput } from "../adapter.ts";
 import type { SandboxedChild } from "../sandbox.ts";
 import type { LaunchPlan } from "./launch.ts";
-import { type Denial, LineMapper, type UsageSource } from "./map.ts";
+import { type Denial, LineMapper, UNAPPROVED_FIX, type UsageSource } from "./map.ts";
 import { isMcpToolCall, type McpHostPort, mcpHost } from "./mcp-host.ts";
 import { claudePermissions } from "./permissions.ts";
 import { type CheckOptions, firstTurnGate } from "./probe-check.ts";
@@ -74,6 +74,8 @@ export interface RequestPort {
   cancel(requestId: string): readonly ProviderEvent[];
   /** Whether a prompt of this turn named the denied call (else its denial is the CLI's own). */
   asked?(d: Denial): boolean;
+  /** Whether Finisher allowed a prompt for this `tool_use_id` (`map.ts`'s backstop; absent: never). */
+  approved?(toolUseId: string): boolean;
   /** A `result` ended the turn: forget its prompts (the events of those it withdrew, `requestCancelled`). */
   turnEnded?(): readonly ProviderEvent[] | void;
 }
@@ -155,7 +157,7 @@ export class ClaudeInstance implements CliInstance {
     this.#queue = queue;
     this.#gate = firstTurnGate(o.plan, o.check ?? {});
     this.#requests = mcpHost(o.requests ?? claudePermissions(), { mcpTools: o.plan.mcpTools, ...(o.shell === undefined ? {} : { shell: o.shell }) });
-    this.#map = new LineMapper(o.usage, { asked: (d) => this.#requests.asked?.(d) === true, turnEnded: () => this.#requests.turnEnded() });
+    this.#map = new LineMapper(o.usage, { asked: (d) => this.#requests.asked?.(d) === true, approved: (id) => this.#requests.approved?.(id) === true, turnEnded: () => this.#requests.turnEnded() });
     this.#pending = [...(o.notices ?? [])];
     this.#initialized = new Promise((resolve) => (this.#answerInitialize = resolve));
   }
@@ -417,6 +419,12 @@ export class ClaudeInstance implements CliInstance {
       this.#inFlight = [];
     }
     // Held steers after a successful `result`: the run goes on with them as the next CLI turn.
+    // The backstop (spec §7.4, O3): a file tool that ran past Finisher's approval stops the instance.
+    const past = this.#map.unapproved(l);
+    if (past !== null) {
+      this.#deliver([{ type: "notice", name: "unapprovedTool", details: { harness: "claudeCode", tool: past.tool, toolUseId: past.toolUseId.slice(0, 64) } }]);
+      return this.#refuse(finError("PROVIDER_PROTOCOL", `Claude Code ran ${past.tool} without Finisher's approval`, { harness: "claudeCode", reason: "unapprovedTool", tool: past.tool }, UNAPPROVED_FIX));
+    }
     const more = l.kind === "result" && !l.is_error && this.#turnOpen && !this.#interrupting && this.#held.length > 0;
     const mapped = this.#map.map(l, this.#interrupting);
     const events = more ? mapped.filter((e) => e.type !== "turnCompleted") : mapped;

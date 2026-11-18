@@ -264,8 +264,9 @@ impl BackendEntry {
     /// capability answer (`CapsView::Static`). The software pair everywhere. VideoToolbox
     /// (6B-1 Tasks 4–5) **decodes** H.264, HEVC and ProRes on every Mac (VP9 and AV1 depend on
     /// the hardware); its encoder is answer-only, since the probe's test clip decides whether
-    /// it is used, so no answer refuses H.264 export on macOS. Media Foundation waits for 6B-1
-    /// Tasks 6–7 (Windows).
+    /// it is used, so no answer refuses H.264 export on macOS. Media Foundation (Windows, 6B-1
+    /// Tasks 6–8) is answer-only too: its codecs depend on the edition (N, LTSC) and the Store
+    /// extensions installed.
     pub fn serves_without_answer(&self, os: Os, direction: Direction, codec: VideoCodec) -> bool {
         let listed = match direction {
             Direction::Decode => self.decode.contains(&codec),

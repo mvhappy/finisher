@@ -9,7 +9,8 @@
 // pass. What each check reads (0.167.0, Task 0 and Task 7 on the real binary, unsigned):
 //
 // - **Version**: `initialize.userAgent` is `<originator>/<codex version> (…)`; another version than
-//   the pin is `PROVIDER_VERSION {version, pinned}`. `codexHome` is the instance's own `provider/`.
+//   the pin is `PROVIDER_VERSION {version, pinned}`. `codexHome` is the instance's Codex home (the
+//   user's own for a session, resolved once; the probe's throwaway, plan 7D Task 19).
 // - **Decision 4's keys**: the *effective* `config` value of each (`expectedConfig`; `web_search`
 //   per role; `shell_environment_policy.set` equal to the argv's table) **and** every scalar's
 //   origin `sessionFlags`. `forced_login_method` never set.
@@ -60,9 +61,11 @@ export interface InstanceFacts {
   readonly apps: ResultOf<"app/installed">;
   readonly thread: ResultOf<"thread/start">;
   /**
-   * The instance's `CODEX_HOME` (its `provider/`, from the sandbox environment); `initialize.codexHome`
-   * must be it, and the user config layer `<codexHome>/config.toml`. Compared as plain strings:
-   * a canonicalised path (macOS `/private/var/…`) would refuse falsely (Task 20 checks it).
+   * The instance's Codex home (plan 7D Task 19): a session's is the user's own, resolved once
+   * (`cli-home.ts` `resolveCliHome`); the probe's the throwaway `$HOME/.codex` of its host
+   * directory. `initialize.codexHome` must be it, and the user config layer
+   * `<codexHome>/config.toml`. Compared as plain strings: a canonicalised path (macOS
+   * `/private/var/…`) would refuse falsely (Task 20 checks it).
    */
   readonly codexHome: string;
 }

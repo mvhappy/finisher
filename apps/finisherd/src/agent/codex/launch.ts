@@ -51,6 +51,12 @@ export interface CodexLaunch {
   /** The `--disable` features, in `features.txt` order: the probe reads each back (Task 8). */
   readonly disabledFeatures: string[];
   readonly tools: CodexTools;
+  /**
+   * A session's app server runs on the user's own Codex home (plan 7D Task 19, spec §8.6.1): its
+   * spawn sets `SpawnOptions.cliHome`, which gives that process alone `finisherd`'s `HOME` and
+   * `CODEX_HOME` (when set) and the grant. False for the probe's (a throwaway `HOME`).
+   */
+  readonly cliHome: boolean;
 }
 
 /** What the committed pin says beyond the binary (`vendor/codex/pin.json`). */
@@ -269,11 +275,11 @@ export function codexLaunch(s: Session, spec: SessionSpec, probe: CodexProbe, os
   const cwd = workspaceCwd(s, spec.cwd, spec.env, os, o.host === true);
   const tools = codexTools(spec.tools);
   const thread = threadSandbox(probe);
-  // The session environment (Decision 5: `CODEX_HOME` = `provider/`, `HOME` = `tmp/home`, `SHELL`)
-  // is the sandbox's; a Codex process adds `NO_COLOR` only, and the whole is held to the contract.
-  // TODO(7E Task 0 Step 4): Q8(b) fallback if refresh renames. As built, `CODEX_HOME` is the
-  // session's own `provider/`, whose `auth.json` links the shared store (`SIGN_IN_STORES.codex`);
-  // if a refresh replaces `auth.json` by rename, spec §8.6's fallback branches here.
+  // The session environment (`HOME` = `tmp/home`, `SHELL`, no `CODEX_HOME`) is the sandbox's; a
+  // Codex process adds `NO_COLOR` only, and the whole is held to the contract. A session's app
+  // server is the CLI process (`cliHome`, plan 7D Task 19): the sandbox gives it `finisherd`'s
+  // own `HOME` and `CODEX_HOME` at spawn and checks them in CLI mode. TODO(7E Task 9R): the rest
+  // of Decision 4's isolation config on the user's own home.
   const env = { NO_COLOR: "1" };
   assertSpawnEnv(env, s, os);
   assertSessionEnv({ ...spec.env, ...env }, s, { extra: harnessExtra("codex"), platform: os, ...(o.host === true ? { host: true } : {}) });
@@ -298,7 +304,7 @@ export function codexLaunch(s: Session, spec: SessionSpec, probe: CodexProbe, os
     ...(tools.shell ? { dynamicTools: [SHELL_DYNAMIC_TOOL] } : {}),
     config: {},
   };
-  return { argv, env, startParams, disabledFeatures: disabled, tools };
+  return { argv, env, startParams, disabledFeatures: disabled, tools, cliHome: o.host !== true };
 }
 
 /**

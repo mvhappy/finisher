@@ -38,6 +38,7 @@ import { adapterMissingOf, type CapabilitiesCache, mediaCapabilities, pinFirst }
 import { itemsOf, makePcmService, type PcmService, pcm16mStage } from "./pcm.ts";
 import { MEDIA_SYSTEM_OWNER, type ProxyService, makeProxyService } from "./proxy.ts";
 import { type ThumbsService, makeThumbsService } from "./thumbs.ts";
+import { coalesced } from "./coalesce.ts";
 import { type WaveService, makeWaveService } from "./wave.ts";
 import { proxy540Stage } from "./stages.ts";
 import { ShaderCache } from "./shader-cache.ts";
@@ -103,6 +104,8 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
   let pcm: PcmService | undefined;
   /** Projects opened (or committed to) before `start`: scanned whole once the service runs. */
   const early = new Set<string>();
+  const pcmUses = coalesced((id, branch, items) => pcm?.used(id, items, branch) ?? Promise.resolve());
+  const proxyUses = coalesced((id, branch, assets) => proxies?.used(id, assets, branch) ?? Promise.resolve());
   return {
     capTokens,
     http: (policy) => makeMediaHttp({ tokens: capTokens, cache: () => mediaCache.cache }, policy),
@@ -111,16 +114,18 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       else void proxies.used(id);
       if (pcm !== undefined) void pcm.used(id);
     },
+    // NODE-4: on the branch the record was written on (a merge's or pick's too, through the
+    // registry's `history`), coalesced per branch so a burst of commits reads one snapshot.
     onCommitted: (id, committed) => {
       const items = itemsOf(committed);
       if (items.length > 0) {
         if (pcm === undefined) early.add(id);
-        else void pcm.used(id, items);
+        else pcmUses.add(id, committed.tx.branch, items);
       }
       const added = committed.diff.changes.filter((c) => c.kind === "asset" && c.change === "added").map((c) => c.id);
       if (added.length === 0) return;
       if (proxies === undefined) early.add(id);
-      else void proxies.used(id, added);
+      else proxyUses.add(id, committed.tx.branch, added);
     },
     kindDeps: { cache: () => mediaCache.cache, report: () => caps?.current() },
     shaderCache,

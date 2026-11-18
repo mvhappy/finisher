@@ -451,6 +451,9 @@ pub fn capabilities_event(caps: &MediaCapabilities) -> MediaCapabilitiesEvent {
             .iter()
             .map(|a| AudioCodecEntry {
                 codec: MEDIA_AUDIO_CODECS.get_or_other(audio_codec_name(a.codec)),
+                profile: a
+                    .profile
+                    .map(|p| MEDIA_PROFILES.get_or_other(&wire_name(&p))),
                 decode: support(a.decode),
                 encode: support(a.encode),
                 backends: a.backends.iter().map(backend_entry).collect(),

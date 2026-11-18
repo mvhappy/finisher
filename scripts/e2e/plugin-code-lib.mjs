@@ -6,7 +6,7 @@ import { createServer } from "node:https";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ROOT, TARGET_DIR, WIN } from "./lib.mjs";
-import { TEST_NATIVE_DIR } from "./fixture.mjs";
+import { testHooksFinNode } from "./fixture.mjs";
 
 export const EXAMPLES = join(ROOT, "examples", "plugins");
 /** The examples' approved `net` origin's host. */
@@ -79,8 +79,7 @@ export function stageProbe(work) {
  * never answers. `{port, ca, close}`.
  */
 export async function startOrigin() {
-  process.env.FIN_NODE_BINARY_DIR = TEST_NATIVE_DIR;
-  const { generateIdentityKey, selfSignedCert } = await import(pathToFileURL(join(ROOT, "packages", "fin-node", "index.js")).href);
+  const { generateIdentityKey, selfSignedCert } = await testHooksFinNode();
   const id = generateIdentityKey();
   const ca = selfSignedCert(id.pem, [API], 1);
   const page = Buffer.from(`<html><head><title> ${TITLE} </title></head><body>e2e</body></html>`);

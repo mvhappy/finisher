@@ -42,6 +42,32 @@ pub fn sandbox_toolchain_base() -> Vec<String> {
     list
 }
 
+/// The `agent` profile's deny-read list for the session input `input` (`AgentInput` JSON) on
+/// `os` (`"linux"`, `"macos"`, `"windows"`; Node's `"darwin"`/`"win32"` too), before a CLI
+/// process's own home is lifted (`fin_sandbox::profile::agent_deny_read`). Finisher's guard
+/// refuses exactly this list while a session is unconfined (owner decision 2026-11-15), so the
+/// two cannot drift. An unknown OS or an input that does not parse is refused.
+#[napi]
+pub fn sandbox_agent_deny_read(os: String, input: String) -> Result<Vec<String>> {
+    let os = match os.as_str() {
+        "linux" => fin_sandbox::Os::Linux,
+        "macos" | "darwin" => fin_sandbox::Os::Macos,
+        "windows" | "win32" => fin_sandbox::Os::Windows,
+        other => {
+            return Err(Error::new(
+                Status::InvalidArg,
+                format!("no sandbox profile for the OS {other:?}"),
+            ));
+        }
+    };
+    let input: fin_sandbox::AgentInput = serde_json::from_str(&input)
+        .map_err(|e| Error::new(Status::InvalidArg, format!("not an agent input: {e}")))?;
+    Ok(fin_sandbox::profile::agent_deny_read(os, &input)
+        .into_iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect())
+}
+
 /// Checks an `agent` profile input (`AgentInput` JSON) the way the launcher will: `null` when
 /// `fin_sandbox::profile::agent` builds a policy from it, else the reason it does not. So a
 /// session whose input is wrong fails when its sandbox opens, not at each process it starts.
@@ -62,4 +88,17 @@ pub fn sandbox_hook_check(input: String) -> Option<String> {
         Err(e) => Some(format!("the hook input does not parse: {e}")),
         Ok(i) => fin_sandbox::profile::hook(&i).err().map(|e| e.to_string()),
     }
+}
+
+/// Every mount point of this host, for the CLI-home guard's search check (review 7D codexo-16
+/// A1: a search crosses every mount in its tree): macOS's table (`crate::mounts`). Elsewhere an
+/// error: `finisherd` reads Linux's table itself and Windows needs none.
+#[napi]
+pub fn mount_points() -> Result<Vec<String>> {
+    crate::mounts::mount_points_of_host().map_err(|e| {
+        Error::new(
+            Status::GenericFailure,
+            format!("the mount table cannot be read: {e}"),
+        )
+    })
 }

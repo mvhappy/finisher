@@ -279,14 +279,18 @@ fn nv12_of(f: &fin_codecs::DecodedFrame) -> Nv12Frame {
     }
 }
 
-/// Every video frame of the export at `path`, decoded in presentation order (dav1d: the
-/// software decoders), handed to `each` with its index; answers the frame count.
+/// Every video frame of the export at `path`, decoded in presentation order (dav1d, the
+/// software decoders; an H.264 export, which no software decoder of ours reads, by this
+/// machine's platform decoders: 6E Tasks 20–21), handed to `each` with its index; answers the
+/// frame count.
 pub fn each_frame(path: &Path, mut each: impl FnMut(usize, &Nv12Frame)) -> usize {
-    let mut r = FrameReader::open(
-        File::open(path).unwrap(),
-        &Limits::default(),
-        &fin_codecs::ProbeResult::software_only(),
-    )
+    let open = |caps: &fin_codecs::ProbeResult| {
+        FrameReader::open(File::open(path).unwrap(), &Limits::default(), caps)
+    };
+    let mut r = match open(&fin_codecs::ProbeResult::software_only()) {
+        Err(e) if e.code == "CODEC_UNAVAILABLE" => open(&fin_codecs::probe::backends()),
+        other => other,
+    }
     .unwrap();
     let n = r.table().len();
     for i in 0..n {

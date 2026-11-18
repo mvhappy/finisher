@@ -102,7 +102,7 @@ function depsOf(serverData: string, p: Project, engine: RenderRpcDeps["engine"],
     registry: {
       ensure: (id) => (id === p.id ? Effect.void : Effect.fail(toFinError(new Error("unknown project")))),
       resolveBranch: (_id, b) => Effect.succeed(b),
-      snapshot: (_id, b) => Effect.promise(async () => JSON.parse(await p.engine.snapshot(b)) as { rev: number; project: unknown }),
+      snapshot: (_id, b) => Effect.promise(async () => JSON.parse(await p.engine.snapshot(b)) as { rev: number; project: unknown; generation: { incarnation: string; n: number } }),
       onBranch: <A>(projectId: string, branch: string, f: (engine: Engine, branch: string) => Promise<string>) =>
         projectId !== p.id ? Effect.fail(toFinError(new Error("unknown project"))) : Effect.tryPromise({ try: async () => JSON.parse(await f(p.engine, branch)) as A, catch: toFinError }),
       dirOf: (id) => (id === p.id ? p.dir : undefined),

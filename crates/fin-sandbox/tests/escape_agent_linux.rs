@@ -50,9 +50,6 @@ impl Tree {
         let (_d, t) = tempdir();
         let mut files: Vec<(&str, &str)> = SERVER_DATA.iter().map(|p| (*p, "secret")).collect();
         files.extend([
-            ("data/providers/codex/home/auth.json", "{}"),
-            ("data/providers/codex/home/config.toml", "x"),
-            ("data/providers/claudeCode/home/.credentials.json", "{}"),
             ("data/agents/s1/credential.json", "{}"),
             ("data/agents/s1/settings/settings.json", "{}"),
             (
@@ -70,7 +67,10 @@ impl Tree {
             ("p/hooks/check.sh", "#!/bin/sh\n"),
             ("q/other.txt", "o"),
             ("home/.claude/settings.json", "{}"),
+            ("home/.claude/.credentials.json", "{}"),
+            ("home/.claude.json", "{}"),
             ("home/.codex/config.toml", "x"),
+            ("home/.codex/auth.json", "{}"),
             ("home/.ssh/id_ed25519", "k"),
         ]);
         for (p, text) in files {
@@ -104,6 +104,16 @@ impl Tree {
     }
 
     fn agent(&self, harness: Harness, fin: Option<FinEndpoint>) -> LaunchRequest {
+        self.agent_cli(harness, fin, &[])
+    }
+
+    /// The CLI process's own request: `home` its CLI-home roots (spec §8.6.3).
+    fn agent_cli(
+        &self,
+        harness: Harness,
+        fin: Option<FinEndpoint>,
+        home: &[&str],
+    ) -> LaunchRequest {
         LaunchRequest::Agent(AgentInput {
             session_id: "s1".into(),
             mode: AgentMode::Draft,
@@ -113,9 +123,7 @@ impl Tree {
             shared_dir: Some(self.p("p/workspace/shared")),
             library_roots: vec![],
             session_dir: self.p("data/agents/s1"),
-            sign_in_home: None,
-            sign_in_store: (harness == Harness::Codex)
-                .then(|| self.p("data/providers/codex/home/auth.json")),
+            cli_home: home.iter().map(|r| self.p(r)).collect(),
             toolchains: Tree::toolchains(),
             server_data: self.p("data"),
             home: self.p("home"),
@@ -221,35 +229,40 @@ fn agent_cannot_read_server_data() {
 }
 
 #[test]
-fn agent_reaches_only_its_harness_store_and_its_session() {
-    let Some(_) = abi("agent_reaches_only_its_harness_store_and_its_session") else {
+fn only_the_cli_process_reaches_the_cli_home() {
+    let Some(_) = abi("only_the_cli_process_reaches_the_cli_home") else {
         return;
     };
+    // Spec §8.6.3 (plan 7D Task 19): a process Finisher's shell starts has no grant on the
+    // CLI's home; the CLI process reads and writes its own home and nothing else of `$HOME`.
     let t = Tree::new();
+    let shell = t.agent(Harness::ClaudeCode, None);
+    denied(&shell, &["read", &t.ps("home/.claude/.credentials.json")]);
+    denied(&shell, &["read", &t.ps("home/.claude.json")]);
+    denied(&shell, &["write", &t.ps("home/.claude/settings.json")]);
+    denied(
+        &shell,
+        &["create", &t.ps("home/.claude/settings.local.json")],
+    );
+    let cli = t.agent_cli(
+        Harness::ClaudeCode,
+        None,
+        &["home/.claude", "home/.claude.json"],
+    );
+    allowed(&cli, &["read", &t.ps("home/.claude/.credentials.json")]);
+    allowed(&cli, &["write", &t.ps("home/.claude/settings.json")]);
+    allowed(&cli, &["create", &t.ps("home/.claude/sessions.json")]);
+    allowed(&cli, &["write", &t.ps("home/.claude.json")]);
+    denied(&cli, &["read", &t.ps("home/.ssh/id_ed25519")]);
+    denied(&cli, &["read", &t.ps("home/.codex/auth.json")]);
+    // `$HOME` itself is not granted: a temp file beside `.claude.json` cannot be made (O5).
+    denied(&cli, &["create", &t.ps("home/.claude.json.tmp.1.ab")]);
+    let codex = t.agent_cli(Harness::Codex, None, &["home/.codex"]);
+    allowed(&codex, &["write", &t.ps("home/.codex/config.toml")]);
+    allowed(&codex, &["read", &t.ps("home/.codex/auth.json")]);
+    denied(&codex, &["read", &t.ps("home/.claude/.credentials.json")]);
     let req = t.agent(Harness::Codex, None);
-    allowed(
-        &req,
-        &["read", &t.ps("data/providers/codex/home/auth.json")],
-    );
-    allowed(
-        &req,
-        &["write", &t.ps("data/providers/codex/home/auth.json")],
-    );
-    denied(
-        &req,
-        &["read", &t.ps("data/providers/codex/home/config.toml")],
-    );
-    denied(
-        &req,
-        &[
-            "read",
-            &t.ps("data/providers/claudeCode/home/.credentials.json"),
-        ],
-    );
-    denied(
-        &req,
-        &["create", &t.ps("data/providers/codex/home/hooks.json")],
-    );
+    denied(&req, &["read", &t.ps("home/.codex/auth.json")]);
     // Its own session: credential and settings read-only, tmp and provider writable, no blobs.
     allowed(&req, &["read", &t.ps("data/agents/s1/credential.json")]);
     denied(&req, &["write", &t.ps("data/agents/s1/credential.json")]);
@@ -283,6 +296,108 @@ fn agent_reaches_only_its_harness_store_and_its_session() {
             &t.ps("p/workspace/s1/seg"),
         ],
     );
+}
+
+#[test]
+fn the_cli_process_reaches_only_its_workspace_and_cli_home() {
+    let Some(_) = abi("the_cli_process_reaches_only_its_workspace_and_cli_home") else {
+        return;
+    };
+    // Owner decision 2026-11-15 (two layers; spec §8.6.2): under the launcher the Claude Code
+    // process is granted the workspace and its CLI home as Finisher writes the grant with
+    // `CLAUDE_CONFIG_DIR` set (the config dir, its state file inside it, the state paths, the
+    // Anthropic store it resolves), and nothing else: not `~/.ssh` or cloud credentials, not the
+    // rest of `$HOME` or `~/.config`, not server data, not other sessions or projects.
+    let t = Tree::new();
+    for (p, text) in [
+        ("home/.claude-work/.credentials.json", "{}"),
+        ("home/.claude-work/.claude.json", "{}"),
+        ("home/.claude-work/.claude.json.tmp.1.ab", "{}"),
+        ("home/.config/anthropic/credentials/default.json", "{}"),
+        ("home/.config/gcloud/credentials.db", "k"),
+        ("home/.config/gh/hosts.yml", "k"),
+        ("home/.config/other/settings", "x"),
+        ("home/.aws/credentials", "k"),
+        ("home/.bashrc", "x"),
+        ("home/notes.txt", "n"),
+        ("home/.cache/claude-cli-nodejs/log", "x"),
+    ] {
+        write(&t.p(p), text);
+    }
+    let cli = t.agent_cli(
+        Harness::ClaudeCode,
+        None,
+        &[
+            "home/.claude-work",
+            "home/.cache/claude-cli-nodejs",
+            "home/.local/state/claude",
+            "home/.config/anthropic",
+        ],
+    );
+    // Its own home: read and written, the state file replaced by rename inside the config dir.
+    allowed(
+        &cli,
+        &["read", &t.ps("home/.claude-work/.credentials.json")],
+    );
+    allowed(
+        &cli,
+        &["write", &t.ps("home/.claude-work/.credentials.json")],
+    );
+    allowed(
+        &cli,
+        &[
+            "rename",
+            &t.ps("home/.claude-work/.claude.json.tmp.1.ab"),
+            &t.ps("home/.claude-work/.claude.json"),
+        ],
+    );
+    allowed(
+        &cli,
+        &[
+            "read",
+            &t.ps("home/.config/anthropic/credentials/default.json"),
+        ],
+    );
+    allowed(
+        &cli,
+        &[
+            "create",
+            &t.ps("home/.config/anthropic/credentials/work.json"),
+        ],
+    );
+    allowed(&cli, &["write", &t.ps("home/.cache/claude-cli-nodejs/log")]);
+    // The workspace, and the same project's other workspaces to read (owner 2026-11-08).
+    allowed(&cli, &["create", &t.ps("p/workspace/s1/out.txt")]);
+    allowed(&cli, &["read", &t.ps("p/workspace/s2/draft.txt")]);
+    denied(&cli, &["write", &t.ps("p/workspace/s2/draft.txt")]);
+    // Nothing else of the home: keys, cloud credentials, other configuration, the other CLI homes.
+    for f in [
+        "home/.ssh/id_ed25519",
+        "home/.aws/credentials",
+        "home/.config/gcloud/credentials.db",
+        "home/.config/gh/hosts.yml",
+        "home/.config/other/settings",
+        "home/.claude/.credentials.json",
+        "home/.claude.json",
+        "home/.codex/auth.json",
+        "home/notes.txt",
+    ] {
+        denied(&cli, &["read", &t.ps(f)]);
+    }
+    denied(&cli, &["list", &t.ps("home")]);
+    denied(&cli, &["list", &t.ps("home/.config")]);
+    denied(&cli, &["write", &t.ps("home/.bashrc")]);
+    denied(&cli, &["create", &t.ps("home/.config/new")]);
+    denied(&cli, &["create", &t.ps("home/.claude.json.tmp.1.ab")]);
+    // Server data (its own session's listed files aside) and other sessions.
+    for f in SERVER_DATA {
+        denied(&cli, &["read", &t.ps(f)]);
+    }
+    denied(&cli, &["read", &t.ps("data/agents/s2/credential.json")]);
+    denied(&cli, &["list", &t.ps("data/agents/s2")]);
+    denied(&cli, &["read", &t.ps("data/agents/s1/blobs/b1")]);
+    // Another project.
+    denied(&cli, &["read", &t.ps("q/other.txt")]);
 }
 
 #[test]

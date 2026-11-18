@@ -64,6 +64,7 @@ pub fn context(frame: Resolution, target: Size) -> StageContext {
         axis_scale: axis_scale(frame, target),
         input_level: 0,
         rotation: Rotation::R0,
+        part: None,
     }
 }
 
