@@ -116,6 +116,19 @@ jobs:
           # The real-font tests read the warmed cache and fail rather than skip without it.
           FIN_FONT_CACHE: ${{ runner.temp }}/fin-font-cache
           FIN_REQUIRE_FONTS: "1"
+      - name: Release binaries (no H.264 or HEVC symbol, no libva, 6B-2 OD1/OD10)
+        # The shipped artifacts: the `fin` CLI, the media worker and the napi library. Fails when
+        # an artifact is missing, holds a `cros_codecs::codec::h264`/`h265` symbol (`nm -C`;
+        # `llvm-pdbutil dump -publics` over the Windows PDB) or, on Linux, needs libva, libgbm or
+        # libdrm. llvm-pdbutil comes with the Windows runner's LLVM.
+        shell: bash
+        run: |
+          cargo build --release -p fin -p fin-workers -p fin-node
+          case "$RUNNER_OS" in
+            Windows) node scripts/check-release-binaries.mjs --pdbutil "C:/Program Files/LLVM/bin/llvm-pdbutil.exe" --artifact target/release/fin.exe --artifact target/release/fin-workers.exe --artifact target/release/fin_node.dll ;;
+            macOS) node scripts/check-release-binaries.mjs --artifact target/release/fin --artifact target/release/fin-workers --artifact target/release/libfin_node.dylib ;;
+            *) node scripts/check-release-binaries.mjs --artifact target/release/fin --artifact target/release/fin-workers --artifact target/release/libfin_node.so ;;
+          esac
       - name: fin-node's test-hooks native tests (export facts over the library's test overlay)
         # Alone, as the fin-node clippy line above: `test-hooks` must not unify into the default
         # members' build. The overlay marks real files and directories as placeholders, so the

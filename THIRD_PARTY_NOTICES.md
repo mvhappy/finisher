@@ -813,7 +813,7 @@ OTHER DEALINGS IN THE SOFTWARE.
 ```
 
 ## libvpx (BSD-3-Clause)
-status: planned (VP9 decode, sub-batch 6B-2; moved out of 6B-1 by its plan's Decision 16)
+status: planned (VP9 decode on Linux, sub-batch 6B-2 Task 9; moved out of 6B-1 by its plan's Decision 16). Pinned at tag v1.17.0 (2026-08-21, commit 6df3ec34), BSD-3-Clause with the `PATENTS` royalty-free grant (read 2026-11-18 from the tag's `LICENSE` and `PATENTS`); its test vectors under `crates/fin-codecs/tests/data/vp9/` are the project's own, same licence
 
 ## OpenTimelineIO (Apache-2.0) — file format
 status: planned

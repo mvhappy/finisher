@@ -46,6 +46,8 @@ export const steps = [
   // at the upstream commit, nothing unpublished shipped. Ages are check-model-age.mjs (network).
   ["node", ["scripts/check-model-pins.mjs"]],
   ["node", ["scripts/check-crate-deps.mjs"]],
+  // No H.264 or HEVC code in Finisher's Rust (6B-2 OD1); the shipped binaries are check-release-binaries.mjs's (CI).
+  ["node", ["scripts/check-royalty-free.mjs"]],
   // No zeno/std in the caption raster's closure, no unlisted SIMD feature in the layer rasters (6D Task 1).
   ["node", ["scripts/check-media-features.mjs"]],
   ["node", ["scripts/check-clippy-config.mjs"]],
