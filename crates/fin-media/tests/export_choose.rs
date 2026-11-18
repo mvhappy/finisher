@@ -200,7 +200,11 @@ fn h264_level_beyond_videotoolbox_refused() {
     assert_eq!(e.details["needs"], 60);
     assert_eq!(e.details["missing"][0]["level"], 52);
     assert_eq!(e.details["backends"], json!(["videotoolbox"]));
-    assert!(e.message.contains("5.2") && e.message.contains("6.0"), "{}", e.message);
+    assert!(
+        e.message.contains("5.2") && e.message.contains("6.0"),
+        "{}",
+        e.message
+    );
     assert!(e.fix.is_some());
 }
 
