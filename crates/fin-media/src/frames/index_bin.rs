@@ -88,7 +88,8 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<FeedIndexEntry>, CoreError> {
         let den = u32::from_le_bytes(take(bytes, &mut at));
         let chunk = u16::from_le_bytes(take(bytes, &mut at));
         let offset = u32::from_le_bytes(take(bytes, &mut at));
-        let pts = Rational::new(num, den as i64).map_err(|_| corrupt("a pts with denominator 0"))?;
+        let pts =
+            Rational::new(num, den as i64).map_err(|_| corrupt("a pts with denominator 0"))?;
         out.push(FeedIndexEntry {
             original_index,
             pts,

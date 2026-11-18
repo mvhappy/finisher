@@ -101,21 +101,23 @@ fn target_size_rules() {
     // A very wide picture keeps 16 on its short side (never above the source's).
     assert_eq!(s(1920, 40, 256), Size::new(256, 16));
     // The display size (rotation and pixel aspect applied) is what is fitted.
-    let d = fin_media::display_size(
-        Size::new(1440, 1080),
-        fin_media::Rotation::R90,
-        r(4, 3),
-    );
+    let d = fin_media::display_size(Size::new(1440, 1080), fin_media::Rotation::R90, r(4, 3));
     assert_eq!(d, Size::new(1080, 1920));
     assert_eq!(s(d.width, d.height, 256), Size::new(144, 256));
     // Every side even and at least 16.
     for (w, h) in [(17, 4000), (999, 777), (16, 16), (5000, 17)] {
         for m in [16, 100, 256, 1024] {
             let got = s(w, h, m);
-            assert!(got.width % 2 == 0 && got.height % 2 == 0, "{w}x{h}@{m}: {got:?}");
+            assert!(
+                got.width % 2 == 0 && got.height % 2 == 0,
+                "{w}x{h}@{m}: {got:?}"
+            );
             assert!(got.width >= 16 && got.height >= 16, "{w}x{h}@{m}: {got:?}");
             assert!(got.width <= w && got.height <= h, "{w}x{h}@{m}: {got:?}");
-            assert!(got.width.max(got.height) <= m as u32, "{w}x{h}@{m}: {got:?}");
+            assert!(
+                got.width.max(got.height) <= m as u32,
+                "{w}x{h}@{m}: {got:?}"
+            );
         }
     }
     // A source with a side under 16 cannot make a feed.
@@ -149,7 +151,10 @@ fn index_bin_round_trip() {
     let bytes = index_bin::encode(&entries);
     assert_eq!(&bytes[..8], b"FINFRIX\0");
     assert_eq!(u32::from_le_bytes(bytes[8..12].try_into().unwrap()), 1);
-    assert_eq!(bytes.len(), index_bin::HEADER + entries.len() * index_bin::RECORD);
+    assert_eq!(
+        bytes.len(),
+        index_bin::HEADER + entries.len() * index_bin::RECORD
+    );
     assert_eq!(index_bin::RECORD, 22);
     assert_eq!(index_bin::decode(&bytes).unwrap(), entries);
     // Empty is valid (the format allows it; a feed never has none).
@@ -211,7 +216,10 @@ fn stride_and_rate_through_frame_at() {
         assert_eq!(s.index, fin_media::frame_at(&t, at).index, "k {k}");
         assert_eq!(s.pts, t.pts_seconds(s.index));
     }
-    assert_eq!(got.iter().map(|s| s.index).collect::<Vec<_>>(), [0, 2, 4, 6, 8, 9]);
+    assert_eq!(
+        got.iter().map(|s| s.index).collect::<Vec<_>>(),
+        [0, 2, 4, 6, 8, 9]
+    );
     // Rate inside a range: from 1/10 s to 1/5 s at 30 fps is 3 times.
     let range = FramesRange {
         start: r(1, 10),
@@ -238,7 +246,10 @@ fn stride_and_rate_through_frame_at() {
     };
     assert_eq!(sample_count(&times, None, 10, d).unwrap(), 4);
     let got = sample_frames(&t, &times, None, 4).unwrap();
-    assert_eq!(got.iter().map(|s| s.index).collect::<Vec<_>>(), [3, 0, 0, 9]);
+    assert_eq!(
+        got.iter().map(|s| s.index).collect::<Vec<_>>(),
+        [3, 0, 0, 9]
+    );
     // Past the end: the last frame, reported out of range.
     assert!(got[3].out_of_range && !got[0].out_of_range);
 }
@@ -312,17 +323,37 @@ fn limits_refused() {
     let mut p = ok.clone();
     p.frames = MAX_FEED_FRAMES + 1;
     let (c, d) = code(p.check());
-    assert_eq!((c.as_str(), &d["limit"]), ("MEDIA_LIMIT", &json!("frameFeedFrames")));
+    assert_eq!(
+        (c.as_str(), &d["limit"]),
+        ("MEDIA_LIMIT", &json!("frameFeedFrames"))
+    );
     let mut p = ok.clone();
     p.max_side = 1024;
     p.display = Size::new(1024, 1024);
     p.frames = MAX_FEED_FRAMES;
     let (c, d) = code(p.check());
-    assert_eq!((c.as_str(), &d["limit"]), ("MEDIA_LIMIT", &json!("frameFeedBytes")));
+    assert_eq!(
+        (c.as_str(), &d["limit"]),
+        ("MEDIA_LIMIT", &json!("frameFeedBytes"))
+    );
     // The limit is the payload's bytes: exactly 4 GiB passes.
     let frame = 1024u64 * 1024 * 3;
-    assert!(ChunkLayout::of(Size::new(1024, 1024), FeedFormat::Rgb8, (MAX_FEED_BYTES / frame) as u32).is_ok());
-    assert!(ChunkLayout::of(Size::new(1024, 1024), FeedFormat::Rgb8, (MAX_FEED_BYTES / frame) as u32 + 1).is_err());
+    assert!(
+        ChunkLayout::of(
+            Size::new(1024, 1024),
+            FeedFormat::Rgb8,
+            (MAX_FEED_BYTES / frame) as u32
+        )
+        .is_ok()
+    );
+    assert!(
+        ChunkLayout::of(
+            Size::new(1024, 1024),
+            FeedFormat::Rgb8,
+            (MAX_FEED_BYTES / frame) as u32 + 1
+        )
+        .is_err()
+    );
     // Sample counts the host plans are bounded the same way.
     let (c, _) = code(sample_count(
         &FramesSample::Rate { fps: r(60, 1) },
@@ -343,7 +374,10 @@ fn chunks_hold_whole_frames() {
     assert_eq!(l.place(0), (0, 0));
     assert_eq!(l.place(l.per_chunk), (1, 0));
     assert_eq!(l.place(l.per_chunk + 2), (1, 2 * 110_592));
-    assert_eq!(l.chunk_frames(l.chunks - 1), 1000 - (l.chunks as u32 - 1) * l.per_chunk);
+    assert_eq!(
+        l.chunk_frames(l.chunks - 1),
+        1000 - (l.chunks as u32 - 1) * l.per_chunk
+    );
     // gray8 is a third of the bytes.
     let g = ChunkLayout::of(Size::new(256, 144), FeedFormat::Gray8, 1).unwrap();
     assert_eq!((g.frame_bytes, g.chunks), (36_864, 1));
@@ -370,11 +404,24 @@ fn key_includes_gpu_decoder_class_and_params() {
             VendorClass::Software,
         )
     };
-    let key = |(m, f, s, rg, g, c): (u16, FeedFormat, FramesSample, Option<FramesRange>, FeedGpu, VendorClass)| {
-        frames_key("fp", m, f, &s, rg.as_ref(), &g, c)
-    };
+    let key = |(m, f, s, rg, g, c): (
+        u16,
+        FeedFormat,
+        FramesSample,
+        Option<FramesRange>,
+        FeedGpu,
+        VendorClass,
+    )| { frames_key("fp", m, f, &s, rg.as_ref(), &g, c) };
     let k0 = key(base());
-    let input = frames_key_input("fp", 256, FeedFormat::Rgb8, &stride, None, &gpu(), VendorClass::Software);
+    let input = frames_key_input(
+        "fp",
+        256,
+        FeedFormat::Rgb8,
+        &stride,
+        None,
+        &gpu(),
+        VendorClass::Software,
+    );
     assert_eq!(CacheKey::compute(&input), k0);
     assert_eq!(input.recipe, "frames");
     assert_eq!(input.recipe_version, 1);
@@ -382,7 +429,10 @@ fn key_includes_gpu_decoder_class_and_params() {
     assert_eq!(input.params["feedVersion"], 1);
     assert_eq!(input.params["maxSide"], 256);
     assert_eq!(input.params["format"], "rgb8");
-    assert_eq!(input.params["sample"], json!({ "stride": { "everyFrames": 2 } }));
+    assert_eq!(
+        input.params["sample"],
+        json!({ "stride": { "everyFrames": 2 } })
+    );
     assert_eq!(input.params["gpu"]["driverId"], "0123456789abcdef");
     assert!(input.params.get("range").is_none());
 
@@ -429,20 +479,31 @@ fn key_includes_gpu_decoder_class_and_params() {
     assert_eq!(all.len(), others.len() + 1, "every change is another key");
     // The fingerprint.
     assert_ne!(
-        frames_key("fp2", 256, FeedFormat::Rgb8, &stride, None, &gpu(), VendorClass::Software),
+        frames_key(
+            "fp2",
+            256,
+            FeedFormat::Rgb8,
+            &stride,
+            None,
+            &gpu(),
+            VendorClass::Software
+        ),
         k0
     );
     // The params' own key check: the key of its fields.
     let p = params(FramesSample::Stride { every_frames: 1 }, 10);
-    assert_eq!(p.key_input(p.decoder_class, &p.gpu), frames_key_input(
-        "fp",
-        256,
-        FeedFormat::Rgb8,
-        &FramesSample::Stride { every_frames: 1 },
-        None,
-        &gpu(),
-        VendorClass::Software,
-    ));
+    assert_eq!(
+        p.key_input(p.decoder_class, &p.gpu),
+        frames_key_input(
+            "fp",
+            256,
+            FeedFormat::Rgb8,
+            &FramesSample::Stride { every_frames: 1 },
+            None,
+            &gpu(),
+            VendorClass::Software,
+        )
+    );
 }
 
 #[test]

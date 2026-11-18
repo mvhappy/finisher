@@ -65,7 +65,9 @@ pub fn chunk_name(k: u16) -> String {
 pub(crate) fn limit(what: &str, message: String, value: u64, max: u64) -> CoreError {
     CoreError::new("MEDIA_LIMIT", message)
         .with_details(json!({ "limit": what, "value": value, "max": max }))
-        .with_fix("ask for fewer frames (a longer stride, a lower rate, a range) or a smaller maxSide")
+        .with_fix(
+            "ask for fewer frames (a longer stride, a lower rate, a range) or a smaller maxSide",
+        )
 }
 
 /// Where a feed's frames go: `per_chunk` frames of `frame_bytes` each per chunk, in `chunks`

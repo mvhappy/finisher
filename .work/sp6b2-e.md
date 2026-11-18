@@ -1,25 +1,18 @@
 # sp6b2-e — 6B-2 Batch E
 
 ## Goal
-Task 15 of the 6B-2 plan (revision 3): frame feed types, `frames` recipe v1, `Compositor::scale_feed`
-and its CPU twin, the GPU identity in the key. Task 16 waits for the coordinator.
+Task 15 of the 6B-2 plan (revision 5): frame feed types, `frames` recipe v1, `Compositor::scale_feed`
+and its CPU twin, the GPU identity in the key. Task 16 waits for the coordinator's review.
 
 ## Status
-- Moved to a host with lavapipe (this one has no Mesa Vulkan ICD). Nothing built or run yet.
-- Tests (not yet run; red run owed): `fin-media/tests/frames.rs`, `fin-compositor/tests/feed.rs`.
-- fin-media written: `frames/{mod,size,index_bin,sample}.rs`, `jobs/frames.rs`, `cache.rs` FRAMES.
-- fin-compositor written, NOT declared yet: `src/scale/feed.rs`, `src/reference/feed.rs`.
+- Red run done on lavapipe: both test files failed to resolve the Task 15 items.
+- Implemented: fin-media `frames/*`, `jobs/frames.rs`, `cache.rs` FRAMES; fin-compositor
+  `scale/feed.rs`, `reference/feed.rs`, `Planes::{Rgb8, Gray8}` + `scale_feed_coded` in
+  `scale/gpu.rs`, `Stage::{FeedRgb, FeedGray}`, `fs_feed_rgb`/`fs_feed_gray`; schema + TS.
+- fin-media and fin-compositor (lavapipe) tests green; final full verification running.
 
 ## Next step
-- Red run: park the fin-media impl, see both test files fail to resolve, restore it.
-- `scale.rs`: `pub(crate) mod feed;`; `reference/mod.rs`: `pub mod feed;`.
-- `scale/gpu.rs`: `Planes::{Rgb8, Gray8}` (+ Copy), `scale_feed_coded(gpu, src, coded, format)`:
-  one pass from `scaled` into `rgba8unorm` (rgb, 4 bpp, alpha dropped) or `r8unorm` (gray).
-- `pipelines.rs`: `Stage::{FeedRgb, FeedGray}` on the scale module; `scale.wgsl`: `fs_feed_rgb`
-  (`code8(255·c)` per channel of `rgb_at`) and `fs_feed_gray` (`code8(255·luma(c))`).
-- `fin-store/examples/export_schema.rs`: FramesParams, FramesResult, FeedGpu, FeedMeta,
-  FramesPlanRequest, FramesPlan; `pnpm --filter @finisher/core-types generate`.
-- GPU tests (`FIN_GPU=software FIN_REQUIRE_GPU=1`), gates, fmt, clippy; commit `feat(media): frame feed recipe on the GPU colour path`; push.
+- Commit `feat(media): frame feed recipe on the GPU colour path`, push, report.
 
 ## Design decisions (record in the final report)
 - Rotation: GPU scales in coded orientation, CPU permutes after readback (as thumbnails).
@@ -35,6 +28,9 @@ and its CPU twin, the GPU identity in the key. Task 16 waits for the coordinator
 - `index.bin`: 16-byte header (magic, version, count), 22-byte records; pts reduced, den ≤ u32.
 - Chunks `frames-<k>.bin`, 16 MiB, whole frames; items = chunks; `plan_frames` for the host.
 - `FeedGpu::of(GpuAdapter)` is None without `driver_id`; `Gpu::feed_gpu()` from `AdapterSummary`.
+
 ## Blockers/questions: none.
+
 ## Last verification
-- None (no build run for this branch's code).
+- `cargo test -p fin-media --no-fail-fast`, `FIN_GPU=software FIN_REQUIRE_GPU=1 cargo test
+  -p fin-compositor --no-fail-fast`, clippy fin-media/fin-compositor/fin-store: pass.

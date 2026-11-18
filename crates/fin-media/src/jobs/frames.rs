@@ -181,7 +181,8 @@ impl FramesParams {
 
     /// The job's items: `"0"`, `"1"`, … one per chunk (none when the params do not check).
     pub fn items(&self) -> Vec<String> {
-        self.layout().map_or_else(|_| Vec::new(), |l| chunk_items(l.chunks))
+        self.layout()
+            .map_or_else(|_| Vec::new(), |l| chunk_items(l.chunks))
     }
 
     /// The items this run makes: `only`, or every item.
@@ -199,12 +200,7 @@ impl FramesParams {
         if s.fingerprint.is_empty() || s.fingerprint.len() > 256 {
             return Err(invalid("source.fingerprint", "1 to 256 characters".into()));
         }
-        check_request(
-            &self.sample,
-            self.max_side,
-            self.range.as_ref(),
-            &self.gpu,
-        )?;
+        check_request(&self.sample, self.max_side, self.range.as_ref(), &self.gpu)?;
         if self.frames == 0 {
             return Err(invalid("frames", "the sample selects no frame".into()));
         }
@@ -220,7 +216,10 @@ impl FramesParams {
             let all = chunk_items(layout.chunks);
             let mut seen = std::collections::BTreeSet::new();
             if only.iter().any(|i| !all.contains(i) || !seen.insert(i)) {
-                return Err(invalid("only", "each chunk once, and one of the feed's".into()));
+                return Err(invalid(
+                    "only",
+                    "each chunk once, and one of the feed's".into(),
+                ));
             }
         }
         Ok(())

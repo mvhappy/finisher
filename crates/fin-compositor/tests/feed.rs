@@ -115,7 +115,11 @@ fn reference_gray8_is_bt709_luma() {
             Size::new(16, 16),
             FeedFormat::Gray8,
         );
-        assert!(g.iter().all(|&c| c.abs_diff(want) <= 1), "{y}: {:?}", &g[..4]);
+        assert!(
+            g.iter().all(|&c| c.abs_diff(want) <= 1),
+            "{y}: {:?}",
+            &g[..4]
+        );
     }
 }
 
@@ -126,7 +130,11 @@ fn reference_rotation_is_applied_after_the_scale() {
     let p = pattern(9, 320, 180, 3);
     for format in [FeedFormat::Rgb8, FeedFormat::Gray8] {
         let bpp = if format == FeedFormat::Rgb8 { 3 } else { 1 };
-        let upright = scale_feed(&source(&p, ColourTags::BT709, Rotation::R0), Size::new(128, 72), format);
+        let upright = scale_feed(
+            &source(&p, ColourTags::BT709, Rotation::R0),
+            Size::new(128, 72),
+            format,
+        );
         for rotation in [Rotation::R90, Rotation::R180, Rotation::R270] {
             let out = if rotation.swaps() {
                 Size::new(72, 128)
@@ -134,7 +142,11 @@ fn reference_rotation_is_applied_after_the_scale() {
                 Size::new(128, 72)
             };
             let got = scale_feed(&source(&p, ColourTags::BT709, rotation), out, format);
-            assert_eq!(got, turn(&upright, Size::new(128, 72), bpp, rotation), "{rotation:?}");
+            assert_eq!(
+                got,
+                turn(&upright, Size::new(128, 72), bpp, rotation),
+                "{rotation:?}"
+            );
         }
     }
 }
@@ -232,7 +244,12 @@ mod gpu {
             let bpp = if format == FeedFormat::Rgb8 { 3 } else { 1 };
             let coded = Size::new(256, 144);
             let upright = c
-                .scale_feed(&gpu, &source(&p, ColourTags::BT709, Rotation::R0), coded, format)
+                .scale_feed(
+                    &gpu,
+                    &source(&p, ColourTags::BT709, Rotation::R0),
+                    coded,
+                    format,
+                )
                 .unwrap();
             for rotation in [Rotation::R90, Rotation::R180, Rotation::R270] {
                 let out = if rotation.swaps() {
@@ -242,7 +259,11 @@ mod gpu {
                 };
                 let src = source(&p, ColourTags::BT709, rotation);
                 let got = c.scale_feed(&gpu, &src, out, format).unwrap();
-                assert_eq!(got, turn(&upright, coded, bpp, rotation), "{format:?} {rotation:?}");
+                assert_eq!(
+                    got,
+                    turn(&upright, coded, bpp, rotation),
+                    "{format:?} {rotation:?}"
+                );
                 within_t1(
                     &format!("{format:?} {rotation:?}"),
                     format,
@@ -293,7 +314,11 @@ mod gpu {
                 let got = c.scale_feed(&gpu, &src, out, format).unwrap();
                 within_t1(&format!("{name} {format:?}"), format, &want, &got);
                 // The tone mapping ran: the same codes tagged SDR give another picture.
-                assert_ne!(got, c.scale_feed(&gpu, &sdr, out, format).unwrap(), "{name}");
+                assert_ne!(
+                    got,
+                    c.scale_feed(&gpu, &sdr, out, format).unwrap(),
+                    "{name}"
+                );
             }
         }
     }
@@ -338,10 +363,19 @@ mod gpu {
         let g: FeedGpu = gpu.feed_gpu();
         assert_eq!(g.driver_id, info.driver_id);
         assert_eq!(g.driver_id.len(), 16);
-        assert!(g.driver_id.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
+        assert!(
+            g.driver_id
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        );
         assert_eq!(
             (g.backend.as_str(), g.vendor, g.device, g.software),
-            (info.backend.as_str(), info.vendor, info.device, info.software)
+            (
+                info.backend.as_str(),
+                info.vendor,
+                info.device,
+                info.software
+            )
         );
         // The same identity the capability report's `GpuAdapter` gives (Decision 14: nothing
         // new is hashed).
@@ -361,7 +395,10 @@ mod gpu {
         };
         assert_eq!(FeedGpu::of(&adapter), Some(g));
         if std::env::var("FIN_GPU").as_deref() == Ok("software") {
-            assert!(gpu.feed_gpu().software, "lavapipe and WARP have identities too");
+            assert!(
+                gpu.feed_gpu().software,
+                "lavapipe and WARP have identities too"
+            );
         }
     }
 }

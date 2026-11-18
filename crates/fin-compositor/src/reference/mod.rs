@@ -21,6 +21,7 @@ mod adjust;
 mod blend_frames;
 mod blur;
 mod colour_adjust;
+pub mod feed;
 mod group;
 mod ingest;
 mod layer;
@@ -28,7 +29,6 @@ mod lut;
 mod matte;
 mod mipchain;
 mod rgba;
-pub mod feed;
 pub mod scale;
 mod stages;
 #[cfg(feature = "testing")]
