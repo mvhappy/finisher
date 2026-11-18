@@ -9,6 +9,7 @@ const RATES: [u32; 13] = [
 ];
 
 /// AAC-LC's `audioObjectType`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))] // vo-aacenc's (Linux)
 pub(crate) const AOT_LC: u32 = 2;
 /// SBR (HE-AAC) and PS (HE-AAC v2).
 const AOT_SBR: u32 = 5;
@@ -198,6 +199,7 @@ pub(crate) fn parse_asc(asc: &[u8]) -> Option<Asc> {
 
 /// The two-byte AudioSpecificConfig of an AAC-LC stream at a table `rate` with `channels` (1 or
 /// 2), 1,024-sample frames; `None` for a rate the table lacks.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))] // vo-aacenc's (Linux)
 pub(crate) fn lc_asc(rate: u32, channels: u16) -> Option<[u8; 2]> {
     let index = RATES.iter().position(|r| *r == rate)? as u16;
     let v = (AOT_LC as u16) << 11 | index << 7 | (channels & 0xf) << 3;
@@ -239,6 +241,32 @@ pub(crate) fn esds(asc: &[u8], bitrate: u32, buffer: u32) -> Vec<u8> {
 mod tests {
     use super::*;
 
+    /// The demuxer's channel count for `asc` in an Apple-style M4A whose entry says `entry`.
+    fn demuxed_channels(asc: &[u8], entry: u16) -> u16 {
+        use fin_container::testing::apple::{AppleM4a, m4a};
+        let mut spec = AppleM4a::new(asc, 4, None);
+        spec.entry_channels = entry;
+        let bytes = std::io::Cursor::new(m4a(&spec));
+        let d = fin_container::Demuxer::open(bytes, &fin_container::Limits::default()).unwrap();
+        d.info().audio.clone().unwrap().channels
+    }
+
+    /// The demuxer's PCE walk (`fin-container`) and this one agree: afconvert's complete
+    /// Octagonal config (the comment's length present) parses in both, the same bytes without
+    /// the length byte in neither (the demuxer keeps the entry's count).
+    #[test]
+    fn both_pce_parsers_agree_on_afconverts_octagonal() {
+        let full = [
+            0x11, 0x80, 0x04, 0xc8, 0x48, 0x00, 0x01, 0x08, 0xc8, 0x20, 0x00,
+        ];
+        let p = parse_asc(&full).unwrap();
+        assert_eq!((p.object, p.rate, p.channels), (AOT_LC, 48_000, 0), "{p:?}");
+        assert_eq!(demuxed_channels(&full, 2), 8);
+        let cut = &full[..10];
+        assert_eq!(parse_asc(cut), None);
+        assert_eq!(demuxed_channels(cut, 3), 3);
+    }
+
     #[test]
     fn lc_round_trips_through_esds() {
         let asc = lc_asc(48_000, 2).unwrap();
@@ -269,11 +297,16 @@ mod tests {
         // Backward compatible: LC 24 kHz stereo, GASpecificConfig 000, then 0x2b7, SBR (00101),
         // sbrPresentFlag 1, extension index 3.
         // 00010 0110 0010 000 | 01010110111 | 00101 | 1 | 0011
+        // (What `afconvert -d aach` writes in a CAF's `kuki`.)
         let p = parse_asc(&[0x13, 0x10, 0x56, 0xE5, 0x98]).unwrap();
-        assert!(p.he_aac && p.object == AOT_LC, "{p:?}");
+        assert!(p.he_aac && p.object == AOT_LC && p.rate == 24_000, "{p:?}");
         // The same with sbrPresentFlag 0 is plain LC.
         let p = parse_asc(&[0x13, 0x10, 0x56, 0xE5, 0x18]).unwrap();
         assert!(!p.he_aac, "{p:?}");
+        // HE-AAC v2 as `afconvert -d aacp` writes it: mono LC 24 kHz, the SBR sync extension,
+        // then the PS one (0x548, psPresentFlag 1).
+        let p = parse_asc(&[0x13, 0x08, 0x56, 0xE5, 0x9D, 0x48, 0x80]).unwrap();
+        assert!(p.he_aac && p.channels == 1, "{p:?}");
     }
 
     /// A big-endian bit writer for hand-built configs.

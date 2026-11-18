@@ -546,6 +546,7 @@ fn masks_plan_runs_a_strided_choke() {
         axis_scale: axis_scale(&at, processed),
         input_level: 0,
         rotation: fin_media::Rotation::R0,
+        part: None,
     };
     let res = Resources {
         luts: BTreeMap::new(),
@@ -559,6 +560,66 @@ fn masks_plan_runs_a_strided_choke() {
         .map(|p| (p.uniforms[0], p.uniforms[1]))
         .collect();
     assert_eq!(chokes, [(64.0, 1.0), (64.0, 2.0), (48.0, 1.0)]);
+}
+
+/// A part picture's matte (6D Task 20) filters on a domain larger than the part (`stages::matte`,
+/// **Parts**): a 10 × 10 caption block at (90, 40) of a 200 × 100 frame, choked by 3 and
+/// feathered by 4 px (7 texels of reach: a 24 × 24 domain) charges its alpha, choke and
+/// feather passes at the domain's size, not the part's.
+#[test]
+fn a_part_matte_domain_is_charged_at_its_size() {
+    use fin_compositor::memory::stage_bytes;
+    use fin_compositor::placement::part_in_display;
+    use fin_compositor::stages::{
+        PassFormat, PassOp, PassSize, Resources, StageChain, StageContext,
+    };
+    let mut l = clip("cap", "g", 1.0, BlendMode::Normal);
+    l.mask = Some(fin_core::eval::MaskPlan {
+        choke: 3.0,
+        feather: 4.0,
+        ..common::chains::mask("m1")
+    });
+    let frame = Size::new(200, 100);
+    let part = fin_compositor::RectF64 {
+        x: 90.0,
+        y: 40.0,
+        width: 10.0,
+        height: 10.0,
+    };
+    let processed = Size::new(10, 10);
+    let context = StageContext {
+        level: 0,
+        processed,
+        axis_scale: [1.0, 1.0],
+        input_level: 0,
+        rotation: fin_media::Rotation::R0,
+        part: Some(part_in_display(part, frame)),
+    };
+    let res = Resources {
+        luts: BTreeMap::new(),
+        matte: Some(Ok(std::sync::Arc::new(fin_compositor::MattePicture {
+            size: frame,
+            luma: vec![255; 200 * 100],
+            range: fin_media::Range::Full,
+        }))),
+    };
+    let (chain, left) = StageChain::build(&l, context, &res);
+    assert!(left.is_empty(), "{left:?}");
+    let passes = &chain.stages[0].passes;
+    assert_eq!(passes[0].size, PassSize::Texels(Size::new(24, 24)));
+    assert!(passes.iter().all(|p| p.op != PassOp::BoxDown));
+    let single = passes
+        .iter()
+        .filter(|p| p.format == PassFormat::Single)
+        .count() as u64;
+    assert_eq!(
+        single, 5,
+        "alpha, a choke pass each way, a feather pass each way"
+    );
+    assert_eq!(
+        stage_bytes(&chain),
+        single * 24 * 24 * 2 + px(processed) * 8 + chain_bytes(processed)
+    );
 }
 
 /// The provider of the parity plans (with the corpus LUT for `lut1`).

@@ -115,6 +115,36 @@ describe("ProjectRegistry", () => {
     expect(r.engineOf(projectId)).not.toBe(engine);
   });
 
+  test("a non-panic INTERNAL keeps the engine and its subscribers (NODE-1)", async () => {
+    const r = await registry();
+    const { projectId } = await run(r.create(join(tmp, "p"), "Demo", "30"));
+    await run(r.commit(projectId, tx("tx-1", 0, [addAsset("$a1")])));
+    const engine = r.engineOf(projectId)!;
+    const got = Effect.runFork(r.subscribe(projectId, "main", 1).pipe(Stream.take(1), Stream.runCollect));
+    await new Promise((res) => setTimeout(res, 50));
+    // A call that fails in JS (a bad argument, an answer that does not parse): INTERNAL, no panic.
+    const bad = await failure(r.onBranch(projectId, "main", () => Promise.reject(new TypeError("bad argument"))));
+    expect(bad.code).toBe("INTERNAL");
+    const garbled = await failure(r.onBranch(projectId, "main", () => Promise.resolve("not json")));
+    expect(garbled.code).toBe("INTERNAL");
+    expect(r.engineOf(projectId)).toBe(engine);
+    await run(r.commit(projectId, tx("tx-2", 1, [addAsset("$a2")])));
+    expect([...(await Effect.runPromise(Fiber.join(got)))].map((c) => c.rev)).toEqual([2]);
+  });
+
+  test("a panic's INTERNAL evicts the engine and ends its subscribers (NODE-1)", async () => {
+    const r = await registry();
+    const { projectId } = await run(r.create(join(tmp, "p"), "Demo", "30"));
+    await run(r.commit(projectId, tx("tx-1", 0, [addAsset("$a1")])));
+    const got = Effect.runFork(Stream.runCollect(r.subscribe(projectId, "main", 1)));
+    await new Promise((res) => setTimeout(res, 50));
+    const panic = await failure(r.onBranch(projectId, "main", (e) => e.panicForTest().then(() => "null")));
+    expect(panic).toMatchObject({ code: "INTERNAL", details: { panicked: true } });
+    expect(r.engineOf(projectId)).toBeUndefined();
+    const ended = await Effect.runPromise(Effect.flip(Fiber.join(got)));
+    expect(ended).toMatchObject({ code: "ENGINE_CLOSED", details: { reason: "evicted" } });
+  });
+
   test("opening a moved project takes it on at its new folder, writable, its streams going on (review #32)", async () => {
     const r = await registry();
     const [from, to] = [join(tmp, "a"), join(tmp, "b")];
@@ -127,17 +157,19 @@ describe("ProjectRegistry", () => {
     while (seen.length === 0) await new Promise((res) => setTimeout(res, 20));
     renameSync(from, to);
     expect((await run(r.open(to))).projectId).toBe(projectId);
+    expect(r.engineOf(projectId)).not.toBe(old);
+    expect(r.dirOf(projectId)).toBe(to);
+    expect(r.indexedDirOf(projectId)).toBe(to);
+    // Writable at once (the old engine, whose folder went, had lost its lease); the op stream
+    // goes on. (Before the test hook's rewind below: it announces generation 1 without the store
+    // reaching it, so a record written after it would be older history, read from the log.)
+    await run(r.commit(projectId, tx("tx-1", 1, [addAsset("$a1")])));
+    expect((await Effect.runPromise(Fiber.join(ops))).map((c) => c.rev)).toEqual([2]);
     // The events subscriber goes on and hears the new engine.
     r.engineOf(projectId)!.emitRewoundForTest("main", 7);
     while (!seen.some((e) => e.type === "rewound")) await new Promise((res) => setTimeout(res, 20));
     expect(seen.find((e) => e.type === "rewound")).toMatchObject({ fromRev: 7 });
     expect(events.pollUnsafe()).toBeUndefined();
-    expect(r.engineOf(projectId)).not.toBe(old);
-    expect(r.dirOf(projectId)).toBe(to);
-    expect(r.indexedDirOf(projectId)).toBe(to);
-    // Writable at once (the old engine, whose folder went, had lost its lease).
-    await run(r.commit(projectId, tx("tx-1", 1, [addAsset("$a1")])));
-    expect((await Effect.runPromise(Fiber.join(ops))).map((c) => c.rev)).toEqual([2]);
     // A link to the new folder is the same project, the same engine.
     symlinkSync(to, join(tmp, "link"));
     const now = r.engineOf(projectId);
@@ -146,6 +178,21 @@ describe("ProjectRegistry", () => {
     await run(r.commit(projectId, tx("tx-2", 2, [addAsset("$a2")])));
   });
 
+  test("knownDirs lists every project the server knows, and follows a move (review 7D codexo-14 S1)", async () => {
+    const r = await registry();
+    const [from, to, other] = [join(tmp, "a"), join(tmp, "b"), join(tmp, "c")];
+    const { projectId } = await run(r.create(from, "Demo", "30"));
+    await run(r.create(other, "Other", "30"));
+    expect([...r.knownDirs()].sort()).toEqual([from, other].sort());
+    renameSync(from, to);
+    await run(r.open(to));
+    expect(r.dirOf(projectId)).toBe(to);
+    expect([...r.knownDirs()].sort()).toEqual([to, other].sort());
+    // After a restart, before any open: the control store's index still names them.
+    await Effect.runPromise(Scope.close(scope!, Exit.void));
+    const again = await registry();
+    expect([...again.knownDirs()].sort()).toEqual([to, other].sort());
+  });
   test("a moved project is taken on when another project now sits at its old folder (review #32)", async () => {
     const r = await registry();
     const [from, to] = [join(tmp, "a"), join(tmp, "b")];

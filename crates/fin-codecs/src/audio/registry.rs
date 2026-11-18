@@ -33,11 +33,15 @@ pub(crate) trait AudioEncoderBackend: Send + Sync {
 }
 
 /// The audio encoders, in preference order (OS before software, as for video). vo-aacenc is
-/// Linux's AAC-LC encoder (Decision 9).
+/// Linux's AAC-LC encoder and AudioToolbox macOS's (Decision 9).
 static ENCODERS: &[&dyn AudioEncoderBackend] = &[
+    #[cfg(target_os = "macos")]
+    &super::os::toolbox::AudioToolbox,
     &LibOpus,
     #[cfg(target_os = "linux")]
     &super::aac_linux::VoAacEnc,
+    #[cfg(windows)]
+    &super::os::mf::MfAac,
 ];
 
 pub(crate) fn codec_name(codec: AudioCodec) -> String {
@@ -67,8 +71,8 @@ pub(crate) fn symphonia_decodes(codec: AudioCodec) -> Result<(), CoreError> {
 /// A decoder for a track: libopus for Opus (from the MP4 `dOps` or the Ogg `OpusHead`);
 /// symphonia for the codecs its table row lists (from symphonia's own parameters, or for MP3
 /// in MP4 from the track's rate and channels); on Linux, symphonia's AAC-LC decoder from the
-/// AudioSpecificConfig (HE-AAC refused first); `CODEC_UNAVAILABLE` otherwise (AAC on macOS and
-/// Windows arrives with Tasks 15–16).
+/// AudioSpecificConfig (HE-AAC refused first); on macOS, AudioToolbox for AAC (LC, HE-AAC and
+/// HE-AAC v2); `CODEC_UNAVAILABLE` otherwise (AAC on Windows arrives with Task 16).
 pub fn open_audio_decoder(
     info: &AudioTrackInfo,
     config: &AudioConfig,
@@ -87,6 +91,14 @@ pub fn open_audio_decoder(
     #[cfg(target_os = "linux")]
     if info.codec == AudioCodec::Aac {
         return super::aac_linux::open_decoder(info, config);
+    }
+    #[cfg(windows)]
+    if info.codec == AudioCodec::Aac {
+        return super::os::mf::open_decoder(info, config);
+    }
+    #[cfg(target_os = "macos")]
+    if info.codec == AudioCodec::Aac {
+        return super::os::toolbox::open_decoder(info, config);
     }
     symphonia_decodes(info.codec)?;
     match config {
@@ -153,6 +165,7 @@ mod tests {
         class: VendorClass::Gpu,
         decode: &[],
         encode: &[AudioCodec::Aac],
+        decode_profiles: &[],
     };
 
     struct Fake;

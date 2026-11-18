@@ -85,7 +85,7 @@ describe("asset.probe and SVG fonts", () => {
     fonts: { pins: Object.fromEntries(families.map((f) => [`${f}|400|normal`, { family: f, weight: 400, italic: false }])) },
   });
   const deps = (project: unknown) => ({
-    registry: { ensure: () => Effect.void, snapshot: () => Effect.succeed({ rev: 1, project }) },
+    registry: { ensure: () => Effect.void, snapshot: () => Effect.succeed({ rev: 1, project, generation: { incarnation: "i", n: 0 } }) },
     projects,
     svgChecks: checks,
   });
@@ -126,7 +126,7 @@ describe("asset.probe and SVG fonts", () => {
       ensure: () => Effect.void,
       snapshot: (_: string, branch: string) => {
         asked.push(branch);
-        return Effect.succeed({ rev: 1, project: byBranch[branch] });
+        return Effect.succeed({ rev: 1, project: byBranch[branch], generation: { incarnation: "i", n: 0 } });
       },
     };
     const on = (branch?: string) => assetProbe({ registry, projects, svgChecks: checks }, LOCAL, "p1", path, undefined, branch);

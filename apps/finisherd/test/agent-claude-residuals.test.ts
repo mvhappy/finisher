@@ -1,0 +1,86 @@
+// The Claude Code adapter's documented residuals (spec §8.6.4, owner 2026-11-16 "ship"): a list
+// that only warns, on the `agent.providers` line and at a session's start, and never turns the
+// adapter off; and the helper that parks a must-deny probe as a residual. Lists are injected:
+// the shipped `CLAUDE_CODE_RESIDUALS` is never edited by a test.
+import { describe, expect, test } from "vitest";
+import { CLAUDE_CODE_RESIDUALS, type ClaudeCodeResidual, RESIDUALS_WARNING, residualsOffFix, residualsWarning, residualStartWarnings } from "../src/agent/claude/residuals.ts";
+import { pendingMustDeny } from "./support/residual.ts";
+
+const R1: ClaudeCodeResidual = { id: "codexo-17-A1", class: "A", summary: "a probe the sandbox still lets through", spec: "§8.6.4" };
+const R2: ClaudeCodeResidual = { id: "codexo-17-C2", class: "C", summary: "a second one\nwith a second line", spec: "§28.7" };
+
+describe("the residuals list", () => {
+  test("shipped_list_is_well_formed", () => {
+    // Whatever the orchestrator fills in: ids unique, a class A or C, a summary and a spec reference.
+    const ids = CLAUDE_CODE_RESIDUALS.map((r) => r.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const r of CLAUDE_CODE_RESIDUALS) {
+      expect(r.id, r.id).toMatch(/^\S+$/);
+      expect(["A", "C"], r.id).toContain(r.class);
+      expect(r.summary.trim(), r.id).not.toBe("");
+      expect(r.spec.trim(), r.id).not.toBe("");
+    }
+  });
+
+  test("empty_list_warns_nothing", () => {
+    expect(residualsWarning([])).toBeUndefined();
+    expect(residualsOffFix([])).toBe("set agents.claudeCode.enabled to true in settings.json");
+    const log: string[] = [];
+    expect(residualStartWarnings([], (m) => void log.push(m))("claudeCode")).toEqual([]);
+    expect(log).toEqual([]);
+  });
+
+  test("non_empty_list_warns_each_residual_on_one_line", () => {
+    const w = residualsWarning([R1, R2])!;
+    expect(w.code).toBe(RESIDUALS_WARNING);
+    for (const r of [R1, R2]) expect(w.message).toContain(`${r.id} (class ${r.class})`);
+    expect(w.message).toContain("a probe the sandbox still lets through");
+    // One line per residual: a summary's own line break never reaches the message.
+    expect(w.message).not.toContain("\n");
+    expect(w.message).toContain("a second one with a second line");
+    expect(w.details).toEqual({
+      harness: "claudeCode",
+      residuals: [
+        { id: R1.id, class: "A", summary: R1.summary, spec: "§8.6.4" },
+        { id: R2.id, class: "C", summary: "a second one with a second line", spec: "§28.7" },
+      ],
+    });
+    expect(w.fix).toMatch(/agents\.claudeCode\.enabled to false/);
+    // Off: the fix says how to turn it on and what that brings.
+    const fix = residualsOffFix([R1, R2]);
+    expect(fix).toMatch(/^set agents\.claudeCode\.enabled to true in settings\.json/);
+    expect(fix).toContain("codexo-17-A1 (class A)");
+    expect(fix).toContain("codexo-17-C2 (class C)");
+  });
+
+  test("session_start_notice_once_and_on_claude_code_only", () => {
+    const log: string[] = [];
+    const warn = residualStartWarnings([R1], (m) => void log.push(m));
+    expect(warn("builtin")).toEqual([]);
+    expect(warn("codex")).toEqual([]);
+    expect(log).toEqual([]);
+    expect(warn("claudeCode")).toEqual([residualsWarning([R1])]);
+    expect(warn("claudeCode")).toEqual([residualsWarning([R1])]);
+    // The log line is written once per server; the answer carries the warning every time.
+    expect(log).toHaveLength(1);
+    expect(log[0]).toContain("codexo-17-A1 (class A)");
+  });
+});
+
+describe("pending must-deny probes", () => {
+  test("an_unlisted_id_is_refused", () => {
+    expect(() => pendingMustDeny("codexo-17-A9", "nothing parked", undefined, { residuals: [R1] })).toThrow(/not in CLAUDE_CODE_RESIDUALS/);
+  });
+
+  // The two forms the orchestrator uses (injected list): a todo, and an expected failure that
+  // passes while the probe still fails and fails once the probe is fixed.
+  pendingMustDeny("codexo-17-A1", "a todo probe", undefined, { residuals: [R1] });
+  pendingMustDeny(
+    "codexo-17-C2",
+    "an expected-fail probe",
+    () => {
+      throw new Error("still let through");
+    },
+    { residuals: [R2] },
+  );
+});

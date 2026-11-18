@@ -277,6 +277,7 @@ export class JobStore {
       announced: p("UPDATE jobs SET phase = 'done' WHERE id = ? AND finishedAt IS NOT NULL AND phase = 'announce'"),
       unannounced: p(`SELECT ${COLUMNS} FROM jobs WHERE finishedAt IS NOT NULL AND phase = 'announce' ORDER BY finishedAt, id`),
       items: p("SELECT item, value, error FROM job_items WHERE jobId = ? ORDER BY item"),
+      itemSizes: p("SELECT item, COALESCE(LENGTH(CAST(value AS BLOB)), 0) + COALESCE(LENGTH(CAST(error AS BLOB)), 0) AS bytes FROM job_items WHERE jobId = ?"),
       writeItem: p("INSERT INTO job_items (jobId, item, value, error) VALUES (?, ?, ?, ?) ON CONFLICT (jobId, item) DO UPDATE SET value = excluded.value, error = excluded.error"),
       unfinished: p("SELECT COUNT(*) AS n FROM jobs WHERE finishedAt IS NULL"),
       unfinishedByOwner: p("SELECT ownerKind, ownerId, COUNT(*) AS n FROM jobs WHERE finishedAt IS NULL GROUP BY ownerKind, ownerId"),
@@ -457,6 +458,12 @@ export class JobStore {
       else out.set(r.item, r.value === null ? {} : { value: JSON.parse(r.value) });
     }
     return out;
+  }
+
+  /** The job's recorded items with their outcomes' stored bytes (the attempt's item bounds, CTRL-J4). */
+  itemSizes(id: string): Map<string, number> {
+    const rows = this.#s1("itemSizes").all(id) as unknown as Array<{ item: string; bytes: number | bigint }>;
+    return new Map(rows.map((r) => [r.item, Number(r.bytes)]));
   }
 
   /** Writes item outcomes in one transaction (the caller batches per second or 256 rows). */

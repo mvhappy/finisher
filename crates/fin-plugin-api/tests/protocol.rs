@@ -93,10 +93,20 @@ fn command_out_round_trips() {
     let tx =
         json!({ "kind": "tx", "ops": [{ "op": "item.delete", "item": "c1", "mode": "ripple" }] });
     match round::<CommandOut>(tx.clone()) {
-        CommandOut::Tx { ops } => assert_eq!(ops.len(), 1),
+        CommandOut::Tx { ops, .. } => assert_eq!(ops.len(), 1),
         other => panic!("{other:?}"),
     }
     refuses_extra::<CommandOut>(tx);
+    // The model schema the ops are written in (PLUG-1); `tx` stamps this build's.
+    let stamped = json!({ "kind": "tx", "ops": [], "schemaVersion": 6 });
+    match round::<CommandOut>(stamped) {
+        CommandOut::Tx { schema_version, .. } => assert_eq!(schema_version, Some(6)),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        serde_json::to_value(CommandOut::tx(vec![])).unwrap(),
+        json!({ "kind": "tx", "ops": [], "schemaVersion": fin_core::model::SCHEMA_VERSION })
+    );
     let data = json!({ "kind": "data", "value": { "title": "Hello" } });
     assert!(matches!(round::<CommandOut>(data), CommandOut::Data { .. }));
     // An op fin-core does not know is refused at decode.

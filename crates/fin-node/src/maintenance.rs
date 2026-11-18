@@ -279,7 +279,6 @@ pub(crate) fn phased(
             // (`run_long` keeps a `Panicked` it finds).
             let store = std::mem::replace(&mut *guard, State::Panicked);
             drop(guard);
-            inner.returned.notify_all();
             let _ = catch_unwind(AssertUnwindSafe(move || drop(store)));
             let e = panic_error(payload.as_ref());
             inner.events.emit(error_json(&json!(e), true));

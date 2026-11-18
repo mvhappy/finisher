@@ -33,8 +33,8 @@ fn agent_input() -> AgentInput {
         shared_dir: Some(p("/u/proj/workspace/shared")),
         library_roots: vec![p("/u/lib")],
         session_dir: p("/u/data/agents/s1"),
-        sign_in_home: None,
-        sign_in_store: Some(p("/u/data/providers/claudeCode/home/.credentials.json")),
+        // The CLI process's own input (spec §8.6.3, plan 7D Task 19).
+        cli_home: vec![p("/u/home/.claude"), p("/u/home/.claude.json")],
         toolchains: vec![p("/usr"), p("/bin"), p("/private/etc")],
         server_data: p("/u/data"),
         home: p("/u/home"),

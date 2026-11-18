@@ -812,7 +812,7 @@ fn proxy_v2_has_opus_audio() {
         assert_eq!(best_lag(&got, gch, &want, wch, 96), 0, "{name}: lag");
         let m = meta(&job, &r.key);
         m.check().unwrap();
-        assert_eq!(m.recipe_version, 3, "{name}");
+        assert_eq!(m.recipe_version, PROXY_540.version, "{name}");
         assert_eq!(
             m.params["audio"],
             json!({ "decoded": "software" }),
@@ -947,8 +947,9 @@ fn the_audio_pass_reports_progress() {
 #[test]
 fn proxy_v1_keys_invalidated() {
     // Recipe v2 carries audio, so a v1 (video-only) entry of the same source is another key;
-    // v3 places the audio by its edit list (MEDIAIO-1), so a v2 entry is another key too.
-    assert_eq!((PROXY_540.version, PROXY_1080.version), (3, 3));
+    // v3 places the audio by its edit list (MEDIAIO-1), so a v2 entry is another key too; v4
+    // trims Apple AAC by its iTunSMPB and decodes AAC in CAF, so a v3 entry is another key.
+    assert_eq!((PROXY_540.version, PROXY_1080.version), (4, 4));
     for tier in ProxyTier::ALL {
         let now = proxy_key("fp", tier, ProxyCodec::Av1, VendorClass::Software, NO_AUDIO);
         let mut old: KeyInput = fin_media::jobs::key_input(
@@ -958,8 +959,8 @@ fn proxy_v1_keys_invalidated() {
             VendorClass::Software,
             NO_AUDIO,
         );
-        assert_eq!(old.recipe_version, 3, "{tier:?}");
-        for v in [1, 2] {
+        assert_eq!(old.recipe_version, 4, "{tier:?}");
+        for v in [1, 2, 3] {
             old.recipe_version = v;
             assert_ne!(
                 fin_media::cache::CacheKey::compute(&old),

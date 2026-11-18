@@ -39,7 +39,6 @@ use crate::licence::{LicenceClass, classify};
 use crate::manifest::{Manifest, Platform};
 
 pub use files::is_package_path;
-pub(crate) use messages::key_ok as is_message_key;
 
 /// The largest manifest accepted (8A Decision 1).
 pub const MAX_MANIFEST_BYTES: usize = 256 * 1024;

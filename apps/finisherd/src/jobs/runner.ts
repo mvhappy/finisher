@@ -52,7 +52,8 @@ export interface RunnerEnv extends WriterEnv {
   /** Hook fibers in flight (a simulated crash interrupts them). */
   readonly hooks: Set<Fiber.Fiber<unknown, unknown>>;
   progress(job: string, p: JobProgress): void;
-  item(job: string, item: string, outcome: ItemOutcome): void;
+  /** An item event: `job` is the view the attempt read once (CTRL-J4), the item its delta. */
+  item(job: JobView, item: string, outcome: ItemOutcome): void;
   diagDropped(): void;
   /** A process of the job was abandoned (Decision 18). */
   abandoned(proc: number, job: string): void;

@@ -30,7 +30,7 @@ import { call, closeLive, closeScope, type Live, openLive } from "./runtime-live
 import { OutboxDrainer } from "./runtime-outbox.ts";
 import { UsageAccounting } from "./runtime-usage.ts";
 import { handleRequest } from "./provider-requests.ts";
-import type { SessionSandboxes } from "./sandbox.ts";
+import { type SessionSandboxes, unconfinedOf } from "./sandbox.ts";
 import type { SessionEvent } from "./session.ts";
 import type { AgentStore, Appended, Applied, NewNode } from "./store.ts";
 import { sessionNotFound } from "./store-rows.ts";
@@ -398,7 +398,7 @@ export abstract class RuntimeEngine {
           node: async (payload) => void (await node("approval", payload)),
           respond: (a) => call(live.provider.respond(e.id, a)),
           log: (m, d) => this.log(m, { sessionId, ...d }),
-          unconfined: live.sandbox !== undefined && live.sandbox.status.kind !== "enforced",
+          ...{ unconfined: unconfinedOf(live.sandbox), cliHome: live.sandbox?.cliHome },
           callId: e.providerId === undefined ? undefined : live.calls.get(e.providerId)?.callId,
         }, e);
       case "requestCancelled":

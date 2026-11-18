@@ -14,8 +14,11 @@
 //   `agents.maxLiveBuiltin` (1–256, default 8): sessions in a run at once (Decision 19);
 // - `agents.claudeCode`: `{path?, enabled, chargePlanMoney?, idleCloseS?}` (idle close 1–86400 s, default 300, Decision 12) (plan 7D Decision 22): the Claude Code CLI to use (an
 //   absolute path; else `claude` on the server's `PATH`) and whether sessions may start on it,
-//   **off by default** until the counsel item on the CLI's terms is answered (plan 7D, "Decided
-//   here, not asked");
+//   **on by default** (owner 2026-11-16 "ship", spec §8.6.4; it replaced "off until counsel");
+//   `agents.codex` likewise (`{enabled, chargePlanMoney?, idleCloseS?}`, on by default). Only an
+//   explicit `false` turns a CLI off; an unusable `enabled`, section, `agents` or file reads as
+//   off (fail closed: a mistyped "off" never turns one on). The documented residuals
+//   (`claude/residuals.ts`) only warn;
 // - `agents.savedPrompts`: the owner's saved prompts (7B Task 10), a list read as-is here and
 //   decoded one by one by `saved-prompts.ts` (a bad one is reported, never the whole list);
 // - `training.closedModelTargets`: the counsel gate, default `pendingCounsel` (an unusable value
@@ -66,7 +69,10 @@ export interface ClaudeCodeSettings {
   readonly idleCloseS?: number;
 }
 
-export const CLAUDE_CODE_DEFAULT: ClaudeCodeSettings = { enabled: false };
+export const CLAUDE_CODE_DEFAULT: ClaudeCodeSettings = { enabled: true };
+
+/** What a CLI's settings read as when they cannot be used: off (fail closed). */
+const CLI_OFF = { enabled: false } as const;
 
 /** `agents.codex` (plan 7E Task 6): the bundled Codex has no path setting (§4.6), only these. */
 export interface CodexSettings {
@@ -77,7 +83,7 @@ export interface CodexSettings {
   readonly idleCloseS?: number;
 }
 
-export const CODEX_DEFAULT: CodexSettings = { enabled: false };
+export const CODEX_DEFAULT: CodexSettings = { enabled: true };
 
 /** The keys both CLIs share, each checked on its own (`name` is `agents.<key>` in a problem). */
 function readCliKeys(v: Record<string, unknown>, name: string, problems: string[]): { enabled: boolean; chargePlanMoney?: true; idleCloseS?: number } {
@@ -86,15 +92,17 @@ function readCliKeys(v: Record<string, unknown>, name: string, problems: string[
   const idle = v.idleCloseS;
   const idleOk = typeof idle === "number" && Number.isInteger(idle) && idle >= 1 && idle <= 86_400;
   if (idle !== undefined && !idleOk) problems.push(`${name}.idleCloseS must be a whole number of seconds from 1 to 86400`);
-  return { enabled: v.enabled === true, ...(v.chargePlanMoney === true ? { chargePlanMoney: true as const } : {}), ...(idleOk ? { idleCloseS: idle } : {}) };
+  // Absent is on (the default); anything but `true` or `false` is off.
+  const enabled = v.enabled === undefined ? true : v.enabled === true;
+  return { enabled, ...(v.chargePlanMoney === true ? { chargePlanMoney: true as const } : {}), ...(idleOk ? { idleCloseS: idle } : {}) };
 }
 
-/** `agents.claudeCode`, each key checked on its own; a bad one is reported and reads as the default. */
+/** `agents.claudeCode`, each key checked on its own; a bad one is reported and reads as the default (`enabled`: off). */
 function readClaudeCode(v: unknown, problems: string[]): ClaudeCodeSettings {
   if (v === undefined) return CLAUDE_CODE_DEFAULT;
   if (!isObject(v)) {
     problems.push("agents.claudeCode must be an object");
-    return CLAUDE_CODE_DEFAULT;
+    return CLI_OFF;
   }
   const path = typeof v.path === "string" && v.path !== "" ? v.path : undefined;
   if (v.path !== undefined && path === undefined) problems.push("agents.claudeCode.path must be a path");
@@ -106,7 +114,7 @@ function readCodex(v: unknown, problems: string[]): CodexSettings {
   if (v === undefined) return CODEX_DEFAULT;
   if (!isObject(v)) {
     problems.push("agents.codex must be an object");
-    return CODEX_DEFAULT;
+    return CLI_OFF;
   }
   return readCliKeys(v, "agents.codex", problems);
 }
@@ -178,10 +186,11 @@ function readLocal(v: unknown): LocalEndpoint | undefined {
 /** The `agents` section, each key checked on its own (a bad key is dropped, with `error`). */
 export function readAgentSettings(serverData: string): { settings: AgentSettings; error?: string } {
   const { raw, error } = readRaw(serverData);
-  if (error !== undefined) return { settings: { models: [], claudeCode: CLAUDE_CODE_DEFAULT, codex: CODEX_DEFAULT }, error };
+  // A file that cannot be read may hold an explicit `false`: both CLIs read as off.
+  if (error !== undefined) return { settings: { models: [], claudeCode: CLI_OFF, codex: CLI_OFF }, error };
   const agents = raw.agents;
   if (agents === undefined) return { settings: { models: [], claudeCode: CLAUDE_CODE_DEFAULT, codex: CODEX_DEFAULT } };
-  if (!isObject(agents)) return { settings: { models: [], claudeCode: CLAUDE_CODE_DEFAULT, codex: CODEX_DEFAULT }, error: "agents must be an object" };
+  if (!isObject(agents)) return { settings: { models: [], claudeCode: CLI_OFF, codex: CLI_OFF }, error: "agents must be an object" };
   const problems: string[] = [];
   const models = agents.models === undefined ? [] : Array.isArray(agents.models) ? (agents.models as ExtraModel[]) : (problems.push("agents.models must be a list"), []);
   const local = agents.local === undefined ? undefined : readLocal(agents.local);

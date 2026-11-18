@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 use serde_json::{Map, Value, json};
 
 use super::Runner;
-use crate::claude::transcript;
+use crate::claude::{home, transcript};
 
 /// A script `init`/`initialize` key with this value removes the key.
 pub const REMOVE: &str = "$remove";
@@ -89,12 +89,8 @@ impl Runner {
 
     pub(super) fn initialize_body(&self) -> Value {
         let mut body = defaults()["initialize"].clone();
-        let user_styles = std::env::var_os("CLAUDE_CONFIG_DIR").map(|d| {
-            std::path::PathBuf::from(d)
-                .join("output-styles")
-                .to_string_lossy()
-                .into_owned()
-        });
+        let user_styles = crate::claude::home::config_dir()
+            .map(|d| d.join("output-styles").to_string_lossy().into_owned());
         merge(
             &mut body,
             json!({
@@ -190,6 +186,40 @@ impl Runner {
             .expect("an object"),
         );
         if let Value::Object(o) = &mut line {
+            // The user's own home reaches the session (plan 7D Task 19, `home.rs`).
+            let sdk = self.mcp_names();
+            let mut servers = home::mcp_servers(&sdk);
+            if let Some(Value::Array(own)) = o.get("mcp_servers") {
+                servers.extend(own.iter().cloned());
+            }
+            o.insert("mcp_servers".into(), Value::Array(servers));
+            for (key, more) in [
+                (
+                    "skills",
+                    home::skills()
+                        .into_iter()
+                        .map(Value::from)
+                        .collect::<Vec<_>>(),
+                ),
+                (
+                    "agents",
+                    home::agents().into_iter().map(Value::from).collect(),
+                ),
+                ("plugins", home::plugins()),
+            ] {
+                if let Some(Value::Array(list)) = o.get_mut(key) {
+                    let builtin = std::mem::take(list);
+                    *list = more.into_iter().chain(builtin).collect();
+                }
+            }
+            if let Some(Value::Array(list)) = o.get_mut("slash_commands") {
+                let builtin = std::mem::take(list);
+                *list = home::skills()
+                    .into_iter()
+                    .map(Value::from)
+                    .chain(builtin)
+                    .collect();
+            }
             if let Some(m) = self.memory_paths() {
                 o.insert("memory_paths".into(), m);
             }
@@ -201,15 +231,22 @@ impl Runner {
         line
     }
 
-    /// `{auto: <project>/memory/}` only when the settings turn auto memory on and the
-    /// environment does not turn it off (Task 0); absent otherwise.
+    /// `{auto: <config>/projects/<git root or cwd>/memory/}` unless `--settings` or the user's
+    /// settings turn auto memory off or the environment does (Task 0; on by default, Task 19
+    /// Step 0, keyed by the git root); absent otherwise.
     fn memory_paths(&self) -> Option<Value> {
-        let on = self.settings.values.get("autoMemoryEnabled") == Some(&Value::Bool(true));
+        let off = Some(&Value::Bool(false));
+        let user = home::user_settings();
+        let disabled = self.settings.values.get("autoMemoryEnabled") == off
+            || user.get("autoMemoryEnabled") == off;
         let env_off = std::env::var("CLAUDE_CODE_DISABLE_AUTO_MEMORY").is_ok_and(|v| v == "1");
-        if !on || env_off {
+        if disabled || env_off {
             return None;
         }
-        let dir = transcript::project_dir()?.join("memory");
+        let cwd = std::env::current_dir().ok()?;
+        let dir = transcript::projects()?
+            .join(home::encode(&home::memory_root(&cwd)))
+            .join("memory");
         Some(json!({"auto": format!("{}/", dir.to_string_lossy())}))
     }
 

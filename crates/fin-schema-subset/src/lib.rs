@@ -1,6 +1,9 @@
-//! The JSON Schema subset of command arguments (8B plan Decision 13), checked by our own pure
-//! code: the manifest validator checks a command's `args` schema at install, and the host
-//! checks a run's arguments with [`validate_args`] before the job is created.
+//! The JSON Schema subset of command arguments (8B plan Decision 13) and of slot values (plugins
+//! first-class spec §3.7), checked by our own pure code: the manifest validator checks a
+//! command's `args` schema at install, and the host checks a run's arguments with
+//! [`validate_args`] before the job is created. A leaf crate, linking no other Finisher crate,
+//! so `fin-core` can check a pinned schema at replay and `fin-plugin-api` (which re-exports it
+//! as `schema_subset`) at install, without a cycle (audit PLUG-8).
 //!
 //! The subset is exactly: `type` (`object` at the top; `string`, `number`, `integer`,
 //! `boolean`, `array`, `object` below), `properties`, `required`, `additionalProperties`
@@ -17,18 +20,31 @@
 //! [`MAX_PATTERNS`] patterns, [`PATTERN_NFA_BYTES`] of automaton per pattern and
 //! [`MAX_COMPILED_BYTES`] in all. A host compiles a schema once ([`CompiledArgs::new`]) and
 //! reuses it for every run.
+//!
+//! **Budgets apply only where a schema is admitted** (install, `plugin.pin`; audit PLUG-8): the
+//! automaton sizes they measure belong to the `regex-automata` version, so a schema a project
+//! has pinned is compiled at replay by [`CompiledArgs::pinned`], which checks the subset, the
+//! pattern syntax, [`MAX_PATTERN_BYTES`] and [`MAX_EXPANDED`] (a pattern's size with its
+//! repetitions multiplied out, read from its syntax: all independent of the engine's sizes,
+//! and checked at pin too) and no budget; [`REPLAY_NFA_BYTES`] is only a memory backstop. A
+//! project that replayed once replays under every later engine. `pinned` has no production
+//! caller until slots land (sub-project 8H, first-class spec §3.7).
 //! **Deviation from spec §18.1:** no `jsonschema` crate.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use regex_automata::meta::Regex;
-use regex_automata::util::syntax;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Number, Value};
 
 mod args;
+mod pattern;
+
+pub use pattern::{MAX_EXPANDED, REPLAY_NFA_BYTES};
+
+use pattern::{Budget, pattern};
 
 /// The deepest nesting of schema nodes accepted.
 pub const MAX_DEPTH: usize = 16;
@@ -113,10 +129,16 @@ impl SchemaSubset {
         &self.0
     }
 
-    /// Whether the schema is inside the subset; the first problem otherwise. Compiles it:
-    /// call it once (install) and keep [`CompiledArgs`] where arguments are checked.
+    /// Whether the schema is inside the subset and its compile budget; the first problem
+    /// otherwise. Compiles it: call it once (install, pin) and keep [`CompiledArgs`] where
+    /// arguments are checked.
     pub fn check(&self) -> Result<(), SchemaError> {
         CompiledArgs::new(self).map(|_| ())
+    }
+
+    /// [`SchemaSubset::check`] for a schema already pinned (replay): no compile budget.
+    pub fn check_pinned(&self) -> Result<(), SchemaError> {
+        CompiledArgs::pinned(self).map(|_| ())
     }
 
     /// The `description`s that are well-formed message keys, as (pointer into the schema,
@@ -150,16 +172,26 @@ pub struct CompiledArgs {
     root: Node,
 }
 
-/// What a schema's patterns have used of their budget.
-#[derive(Default)]
-struct Budget {
-    patterns: usize,
-    bytes: usize,
-}
-
 impl CompiledArgs {
+    /// A schema being admitted (install, `plugin.pin`, a command's run): the subset and the
+    /// compile budget.
     pub fn new(schema: &SchemaSubset) -> Result<CompiledArgs, SchemaError> {
-        let root = node(&schema.0, "", 0, &mut Budget::default())?;
+        CompiledArgs::compile(schema, true)
+    }
+
+    /// A schema a project has pinned, at replay: the subset, with no compile budget (audit
+    /// PLUG-8), so replay never depends on the regex engine's automaton sizes.
+    pub fn pinned(schema: &SchemaSubset) -> Result<CompiledArgs, SchemaError> {
+        CompiledArgs::compile(schema, false)
+    }
+
+    fn compile(schema: &SchemaSubset, limited: bool) -> Result<CompiledArgs, SchemaError> {
+        let mut budget = Budget {
+            limited,
+            patterns: 0,
+            bytes: 0,
+        };
+        let root = node(&schema.0, "", 0, &mut budget)?;
         if !matches!(root.kind, Kind::Object { .. }) {
             return Err(err(
                 "/type",
@@ -276,7 +308,7 @@ fn node(v: &Value, at: &str, depth: usize, b: &mut Budget) -> Result<Node, Schem
         ));
     }
     if let Some(d) = o.get("description")
-        && !d.as_str().is_some_and(crate::validate::is_message_key)
+        && !d.as_str().is_some_and(is_message_key)
     {
         return Err(err(
             &format!("{at}/description"),
@@ -483,74 +515,14 @@ fn lengths(
     Ok((min, max))
 }
 
-/// A shorthand class or assertion that is Unicode in regex-automata but ASCII in ECMA-262,
-/// or a Unicode property: the first one in `p`, outside an escaped backslash.
-fn unicode_shorthand(p: &str) -> Option<char> {
-    let mut chars = p.chars();
-    while let Some(c) = chars.next() {
-        if c == '\\'
-            && let Some(e @ ('d' | 'D' | 'w' | 'W' | 's' | 'S' | 'b' | 'B' | 'p' | 'P')) =
-                chars.next()
-        {
-            return Some(e);
-        }
-    }
-    None
-}
-
-fn pattern(p: &Value, at: &str, b: &mut Budget) -> Result<(String, Regex), SchemaError> {
-    let Some(s) = p.as_str() else {
-        return Err(err(at, "pattern", "pattern is a string"));
-    };
-    if s.len() > MAX_PATTERN_BYTES {
-        return Err(err(
-            at,
-            "pattern",
-            format!("a pattern is at most {MAX_PATTERN_BYTES} bytes"),
-        ));
-    }
-    if let Some(e) = unicode_shorthand(s) {
-        return Err(err(
-            at,
-            "pattern",
-            format!(
-                "\\{e} is Unicode here, not ECMA-262: spell the class out in ASCII, such as [0-9], [A-Za-z0-9_] or [ \\t\\n\\r]"
-            ),
-        ));
-    }
-    if b.patterns >= MAX_PATTERNS {
-        return Err(err(
-            at,
-            "budget",
-            format!("a schema has at most {MAX_PATTERNS} patterns"),
-        ));
-    }
-    b.patterns += 1;
-    let re = Regex::builder()
-        .syntax(syntax::Config::new().nest_limit(64))
-        .configure(
-            Regex::config()
-                .nfa_size_limit(Some(PATTERN_NFA_BYTES))
-                .onepass_size_limit(Some(0))
-                .hybrid(false),
-        )
-        .build(s)
-        .map_err(|e| {
-            err(
-                at,
-                "pattern",
-                format!("{s:?} is not a supported pattern: {e}"),
-            )
-        })?;
-    b.bytes += re.memory_usage();
-    if b.bytes > MAX_COMPILED_BYTES {
-        return Err(err(
-            at,
-            "budget",
-            format!("a schema's patterns compile to at most {MAX_COMPILED_BYTES} bytes in all"),
-        ));
-    }
-    Ok((s.to_string(), re))
+/// A message key (arch §17.1): `[a-z][A-Za-z0-9]*` segments joined by `.`, at most 128 bytes.
+/// A schema's `description` is one.
+pub fn is_message_key(k: &str) -> bool {
+    k.len() <= 128
+        && k.split('.').all(|seg| {
+            let b = seg.as_bytes();
+            !b.is_empty() && b[0].is_ascii_lowercase() && b.iter().all(u8::is_ascii_alphanumeric)
+        })
 }
 
 fn descriptions(v: &Value, at: &str, depth: usize, out: &mut Vec<(String, String)>) {
@@ -559,7 +531,7 @@ fn descriptions(v: &Value, at: &str, depth: usize, out: &mut Vec<(String, String
         return;
     }
     if let Some(Value::String(d)) = o.get("description")
-        && crate::validate::is_message_key(d)
+        && is_message_key(d)
     {
         out.push((format!("{at}/description"), d.clone()));
     }

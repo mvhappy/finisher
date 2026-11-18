@@ -59,8 +59,9 @@ import { liveInvokers } from "../plugins/host/rights.ts";
 import { LayeredRules } from "./rules.ts";
 import { RuleStore } from "./rule-store.ts";
 import type { AclBroker } from "../sandbox/broker.ts";
-import { BROKERED_SHELL_TEST_ENV, ClaudeCodeAdapter } from "./claude/adapter.ts";
+import { ClaudeCodeAdapter } from "./claude/adapter.ts";
 import { claudeProviderInfo } from "./claude/detect.ts";
+import { CLAUDE_CODE_RESIDUALS, type ClaudeCodeResidual, residualStartWarnings } from "./claude/residuals.ts";
 import { codexProviderInfo } from "./codex/detect.ts";
 import { type CodexAccess, CodexModelCache, codexAccess, withCodexPricing } from "./codex/models.ts";
 import { remainingIn } from "./claude/usage.ts";
@@ -99,6 +100,8 @@ export interface AgentServeOptions {
   readonly autoMerge?: AutoMergeTriggerOptions;
   /** Tests (7F Task 4): the hook processes' sandbox status or launcher. */
   readonly hooks?: HookServeOptions;
+  /** Tests: the Claude Code residuals to warn about (default `CLAUDE_CODE_RESIDUALS`, spec §8.6.4). */
+  readonly claudeResiduals?: readonly ClaudeCodeResidual[];
 }
 
 /** What the handlers and the console RPCs use. */
@@ -164,7 +167,7 @@ export function fakeScriptsOf(options: readonly FakeScript[] | undefined, env: N
 export interface AgentWiringDeps {
   readonly serverData: string;
   readonly core: AgentCore;
-  readonly registry: BranchRegistry & RollbackRegistry & { readonly dirOf: (projectId: string) => string | undefined; readonly indexedDirOf?: (projectId: string) => string | undefined };
+  readonly registry: BranchRegistry & RollbackRegistry & { readonly dirOf: (projectId: string) => string | undefined; readonly indexedDirOf?: (projectId: string) => string | undefined; readonly knownDirs?: () => ReadonlyArray<string> };
   /** `control.db` (the store's), for the lookups `AgentStore` does not offer. */
   readonly db: ConstructorParameters<typeof AgentLookup>[0];
   /** `control.db` itself, for the approvals' check-and-insert transactions (7B Task 4). */
@@ -270,6 +273,14 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const sandboxDeps: SessionSandboxDeps = {
       serverData: realData,
       projectDirOf: d.registry.dirOf,
+      // Every project folder the server knows, read at each check (review 7D codexo-14).
+      projectDirs: () => d.registry.knownDirs?.() ?? [],
+      // Every session folder an agent can write, from the server's own metadata (review 7D codexo-15 S2).
+      sessionRoots: () =>
+        core.store.tree.live().flatMap(({ id, projectId }) => {
+          const dir = d.registry.dirOf(projectId) ?? d.registry.indexedDirOf?.(projectId);
+          return dir === undefined ? [] : [join(dir, "workspace", id)];
+        }),
       finPath,
       localEndpoint: d.endpoint,
       ...(d.agentListener === undefined ? {} : { agentListener: d.agentListener }),
@@ -280,7 +291,8 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
       onViolation: (v) =>
         d.audit.append({ kind: "sandbox.violation", principal: { kind: "agent", id: v.sessionId }, outcome: "denied", details: { session: v.sessionId, op: v.op, profile: v.profile, rootKind: v.rootKind } }),
     };
-    const claudeInfo = () => claudeProviderInfo({ sandbox: sandboxDeps });
+    const residuals = d.options?.claudeResiduals ?? CLAUDE_CODE_RESIDUALS;
+    const claudeInfo = () => claudeProviderInfo({ sandbox: sandboxDeps, residuals });
     const codexInfo = () => codexProviderInfo({ sandbox: sandboxDeps });
     const codex = codexWiring(() => Effect.runPromise(codexInfo()), serverData);
     const admin = new AgentAdmin({
@@ -337,7 +349,7 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     // Claude Code (plan 7D Task 7): always registered, nothing run at boot; planning decides live
     // (detected and `agents.claudeCode.enabled`), and each open checks the setting again.
     const claude = claudeWiring(() => Effect.runPromise(claudeInfo()), serverData);
-    adapters.set("claudeCode", ClaudeCodeAdapter({ sandbox: sandboxDeps, sessions: core.store, nodes: (id) => allNodes(core.store, id), models: claude.cache, ids: core.ids, remaining: remainingIn(() => core.store.ledger()), chargePlanMoney: () => claudeCodeSettings(serverData).chargePlanMoney === true, ...(fakeAllowed() && process.env[BROKERED_SHELL_TEST_ENV] === "1" ? { brokeredShell: true } : {}), ...(settings.retentionDays === undefined ? {} : { retentionDays: settings.retentionDays }), log: (m, x) => log(`${m} ${JSON.stringify(x)}`) }));
+    adapters.set("claudeCode", ClaudeCodeAdapter({ sandbox: sandboxDeps, sessions: core.store, nodes: (id) => allNodes(core.store, id), models: claude.cache, ids: core.ids, remaining: remainingIn(() => core.store.ledger()), chargePlanMoney: () => claudeCodeSettings(serverData).chargePlanMoney === true, log: (m, x) => log(`${m} ${JSON.stringify(x)}`) }));
     const rolePrompt = (role: string) => (roles.get(role) ?? roles.get("editor"))!.prompt.text;
     const builtinEnv = builtinEnvironment({ finPath, server: d.endpoint, projectDirOf: d.registry.dirOf, rolePrompt });
     const environment: SessionEnvironment = {
@@ -389,6 +401,8 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const runtime = new Runtime({
       core,
       requests,
+      // The documented residuals on each start on Claude Code, logged once (spec §8.6.4).
+      startWarnings: residualStartWarnings(residuals, log),
       registry: d.registry,
       rollbacks: new Rollbacks({ store: core.store, registry: d.registry, outcomes: core.outcomes, ids: core.ids }),
       adapters: [...adapters.values()],
