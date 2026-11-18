@@ -8,13 +8,15 @@ Plan 7G Task 6: `agent.context`, `fin context` (<= 800 tokens), `fin budget`.
 - Verified at f2e57fca: the full set is green (see Last verification). Ready for the coordinator to merge.
 
 ## Next step
+- `pnpm sandbox:suite` (now part of the owner's full set) is not run: queued ~5 h behind other jobs
+  on pc-worker (load ~400), then dropped at the 22:30 CET cutoff. Run it on a free host (use `flock -o`).
 - Coordinator: merge decision; open items to Gitea issues at merge.
 
 ## Blockers/questions
-- Running under `flock ... nice <cmd>` leaks the lock fd (3) and, from a backgrounded non-interactive
-  shell, SIGINT is ignored: fin-workers `family_test::sleep_echo_and_flood` ("only stdio is open") and
-  fin-sandbox `reaper_linux::signals_reach_the_program_and_its_exit_passes_through` then fail. Both pass
-  with `exec 3>&-` in the foreground. Not a branch defect; run them that way.
+- Without `flock -o` the lock fd (3) leaks into tests: fin-workers `family_test::sleep_echo_and_flood`
+  ("only stdio is open") fails; it passes with `-o`/`exec 3>&-`. A backgrounded non-interactive shell
+  ignores SIGINT: fin-sandbox `reaper_linux::signals_reach_the_program_and_its_exit_passes_through`
+  fails there, passes in the foreground. Neither is a branch defect.
 - Scripts need MISE_DISABLE_TOOLS=rust and ~/.cargo/bin first (else RUSTUP_TOOLCHAIN=stable, no wasm32 std).
 - pc-worker's Vulkan adapter is llvmpipe (software); no hardware GPU.
 
