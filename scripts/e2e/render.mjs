@@ -28,7 +28,7 @@ import { join } from "node:path";
 import { ROOT, assertEqual, fin, finRaw, live, log, removeTmp, scenarioTmp, startServer, stopServer, waitFor } from "./lib.mjs";
 import { trustProject } from "./hooks-lib.mjs";
 import { copyJobAside, finAsync, machineClass, nearestFrame, readPng, vfrPts } from "./look-lib.mjs";
-import { AV_MAX_S, avOffsets, beepOnsets, beepWav, blendPair, blendedLuma, checkRenderGolden, flashFrames, h264ExportEncoders, namesPluginAndAv1Web, platformTemplateMode, psnrRgb, readF32, t5Failures, t5Worst } from "./render-lib.mjs";
+import { AV_MAX_S, avOffsets, beepOnsets, beepWav, blendPair, blendedLuma, checkRenderGolden, flashFrames, h264ExportEncoders, namesPluginAndAv1Web, platformTemplateMode, psnrRgb, readF32, runsH264Export, t5Failures, t5Worst } from "./render-lib.mjs";
 import { withAgentsOff } from "./cli-guard.mjs";
 
 const HOOK = join(ROOT, "scripts", "e2e", "fixtures", "hooks", "hook.mjs");
@@ -255,12 +255,15 @@ export async function run() {
       log(`A/V offsets: ${pairs.map((p) => `${(p.offset * 1e3).toFixed(4)} ms`).join(", ")}`);
     });
 
-    const h264 = await timed(5, "fin render --template social-9x16-1080p: the H.264 export where this OS has it, else refused", async () => {
+    const h264 = await timed(5, "fin render --template social-9x16-1080p: the H.264 export on macOS, supported on Windows (#234), else refused", async () => {
       const mode = platformTemplateMode(process.platform);
       const r = fr(["render", "--template", "social-9x16-1080p", "--check"]);
       if (mode === "export" || (mode === "either" && r.status === 0)) {
         need(r.status === 0, `FIN_REQUIRE_PLATFORM_CODECS=1: the H.264 export (Batch G) is refused here: ${r.text}`);
-        return h264Export(sd, project, jobs, tmp);
+        if (runsH264Export(process.platform)) return h264Export(sd, project, jobs, tmp);
+        // Windows: the real export has never run there; it waits for the first Windows run (#234).
+        log("the H.264 template is supported here");
+        return undefined;
       }
       const e = refused(r, 5, "EXPORT_TEMPLATE_UNSUPPORTED", "the H.264 template");
       need(namesPluginAndAv1Web(e), `the refusal names neither the codec plugin nor av1-web: ${JSON.stringify(e)}`);

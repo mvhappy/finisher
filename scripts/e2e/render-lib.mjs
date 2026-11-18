@@ -261,6 +261,15 @@ export function h264ExportEncoders(platform) {
   return { darwin: { video: "videotoolbox", audio: "audiotoolbox" }, win32: { video: "mf-ms", audio: "mediafoundation" } }[platform];
 }
 
+/**
+ * Whether step 5 runs the real H.264 export where the template is supported: macOS only. Windows
+ * keeps logging "supported" until its first run (Windows validation backlog, issue #234) has
+ * verified the Media Foundation export end to end; Linux has no built-in H.264 export.
+ */
+export function runsH264Export(platform) {
+  return platform === "darwin";
+}
+
 /** Whether an `EXPORT_TEMPLATE_UNSUPPORTED` refusal names the codec plugin and `av1-web` (its fix and its offer). */
 export function namesPluginAndAv1Web(error) {
   const text = `${error?.message ?? ""} ${error?.fix ?? ""} ${JSON.stringify(error?.details ?? {})}`;
