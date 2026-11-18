@@ -7,10 +7,11 @@ spec 7 §11.1, arch §8.5 and the plan's Decision 11.
 
 ## Status
 - `home/sp7g-a1-groundwork` (d718df8a) merged; no schema or migration collision.
-- Two-hop tests: merge-then-merge fails as predicted (second hop `INVALID_OP pins`,
-  `streamsMissing`); pick-then-merge rewritten (u1 and z1 both picked), rerun pending.
-- Update over an unpin gave a needless `REMOVED`: `Footprint.follows` added (moved pins);
-  rerun pending.
+- Two-hop tests (merge-merge, pick-merge; pin move, stream gain): all four fail as
+  predicted at the second hop (`br`'s copy of the undo re-runs as `Client`: `INVALID_OP
+  pins`, `streamsMissing`); kept `#[ignore]` for sp7g-d9h-rerun-mode.
+- Update over an unpin: `REMOVED`, then `SAME_PARAM` (unpin touches `sha256`);
+  `Footprint.follows` now covers both; rerun pending.
 
 ## Next step
 - Rerun `asset_update_history -- --include-ignored`; keep the two-hop tests ignored if they

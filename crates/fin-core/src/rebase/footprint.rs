@@ -37,8 +37,8 @@
 //!   the range;
 //! - an entity ours changes only if it still exists ([`Footprint::follows`]: the font pins an
 //!   `asset.update` moves with its asset's file, plan 7G OD11) is not needed: a removal of it
-//!   is no conflict (the re-run finds nothing to move), while a change of the same parameter
-//!   still is (`SAME_PARAM`);
+//!   is no conflict, even when the removal also touched the parameter ours changes (the re-run
+//!   finds nothing to move), while a change of the same parameter still is (`SAME_PARAM`);
 //! - an entity an earlier op of our own transaction created is ours: it is never judged. At a
 //!   stale base our placeholders bind the ids the intervening records allocated, and those name
 //!   other entities; the re-run at the head decides whether the creation itself still fits.
@@ -326,7 +326,10 @@ fn same_touch(
 ) -> Option<&'static str> {
     ours.touches.iter().find_map(|(x, t)| {
         let r = change_reason(t)?;
-        (!own.contains(x) && theirs.touches.iter().any(|(y, u)| y == x && u == t)).then_some(r)
+        // An entity ours follows that theirs removed is gone: nothing left to change.
+        let gone = ours.follows.contains(x) && theirs.removes.contains(x);
+        let same = theirs.touches.iter().any(|(y, u)| y == x && u == t);
+        (!own.contains(x) && !gone && same).then_some(r)
     })
 }
 
