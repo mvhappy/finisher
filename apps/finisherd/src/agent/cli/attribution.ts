@@ -217,7 +217,12 @@ export interface ShellAttributionDeps {
   /** The configured `fin` (`agents.finPath`, resolved): a command naming it by this exact path is a `fin` run. */
   readonly finPath?: string;
   readonly shellTools?: ReadonlySet<string>;
+  /** The clock of the index's back-off (ms; default `Date.now`). */
+  readonly now?: () => number;
 }
+
+/** How long a failed index read is not retried (review N6): no `fin schema commands` per announcement. */
+export const INDEX_RETRY_MS = 60_000;
 
 /** The match of one commit: the call it carries and its attribution. */
 export interface Matched {
@@ -232,6 +237,8 @@ export class ShellAttribution {
   /** The index once read (module docs). */
   #index: CommandIndex | undefined;
   #loading: Promise<void> | undefined;
+  /** When the last read failed: none is tried again before `INDEX_RETRY_MS` after it. */
+  #failedAt: number | undefined;
 
   constructor(deps: ShellAttributionDeps) {
     this.#d = deps;
@@ -248,16 +255,17 @@ export class ShellAttribution {
   }
 
   /**
-   * Reads the index once (module docs): an adapter awaits it at its open, so a call it announces
-   * after that derives its hashes at once. Completes the windows announced while it was unread.
-   * A failed read leaves it unread (the next announcement reads again); its pending windows are
-   * completed without it (opaque where they may run `fin`).
+   * Reads the index once and keeps it (module docs): an adapter awaits it at its open, so a call
+   * it announces after that derives its hashes at once. Completes the windows announced while it
+   * was unread. A failed read is not retried for `INDEX_RETRY_MS` (review N6); meanwhile windows
+   * are derived without it (opaque where they may run `fin`), never left pending.
    */
   ready(): Promise<void> {
-    if (this.#index !== undefined) return Promise.resolve();
+    if (this.#index !== undefined || this.#backingOff()) return this.#loading ?? Promise.resolve();
     this.#loading ??= this.#d.index().catch(() => undefined).then((ix) => {
       this.#loading = undefined;
       if (ix !== undefined) this.#index = ix;
+      else this.#failedAt = this.#now();
       for (const calls of this.#open.values()) {
         for (const w of calls.values()) {
           if (!w.pending) continue;
@@ -269,6 +277,14 @@ export class ShellAttribution {
       }
     });
     return this.#loading;
+  }
+
+  #now(): number {
+    return (this.#d.now ?? Date.now)();
+  }
+
+  #backingOff(): boolean {
+    return this.#loading === undefined && this.#failedAt !== undefined && this.#now() - this.#failedAt < INDEX_RETRY_MS;
   }
 
   #calls(sessionId: string): Map<string, Window> {
@@ -293,9 +309,11 @@ export class ShellAttribution {
     const calls = this.#calls(sessionId);
     if (calls.has(`p:${providerId}`)) return;
     const ix = this.#index;
-    const derived = ix === undefined ? { hashes: new Set<string>(), opaque: true } : derive(command, ix, this.#d.finPath);
-    calls.set(`p:${providerId}`, { callId: undefined, command, ...derived, pending: ix === undefined, denied: false, named: [] });
-    if (ix === undefined) void this.ready();
+    // Unread and not backing off: pending until the read resolves; backing off: derived without it.
+    const pending = ix === undefined && !this.#backingOff();
+    const derived = pending ? { hashes: new Set<string>(), opaque: true } : derive(command, ix, this.#d.finPath);
+    calls.set(`p:${providerId}`, { callId: undefined, command, ...derived, pending, denied: false, named: [] });
+    if (pending) void this.ready();
   }
 
   /** The runtime stored call `callId` for `providerId` (module docs): its announced window is bound to it. */
@@ -328,7 +346,8 @@ export class ShellAttribution {
       return;
     }
     if (this.#byCall(sessionId, callId) !== undefined) return;
-    const index = this.#index ?? (await this.#d.index().catch(() => undefined));
+    await this.ready();
+    const index = this.#index;
     if (this.#byCall(sessionId, callId) !== undefined) return;
     const { hashes, opaque } = derive(command, index, this.#d.finPath);
     this.#calls(sessionId).set(`c:${callId}`, { callId, command, hashes, opaque, pending: false, denied: false, named: [] });

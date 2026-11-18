@@ -626,6 +626,50 @@ describe("announced windows (AM-5)", () => {
     expect(results).toEqual([{ callId: "C2", ambiguous: ["T1"] }]);
   });
 
+  test("journal_tool_call_binds_the_window (S2a): the runtime's stored call binds its announced window", async () => {
+    const a = await ready();
+    const j = a.journal(NO_JOURNAL);
+    a.announced("S1", "p1", "Bash", { command: "fin undo" });
+    j.toolCall({ session: { id: "S1" } as Session, runId: "R1", callId: "C1", providerId: "p1", tool: "Bash", input: { command: "fin undo" } });
+    expect(a.match("S1", M(["undo"]), ["t1"])).toEqual({ callId: "C1", attribution: "inferred" });
+    result(j, "C1");
+    expect(a.isOpen("S1", "C1")).toBe(false);
+  });
+
+  test("index_read_once_with_backoff (N6): one read for many calls; a failed read is not retried at every announcement", async () => {
+    let reads = 0;
+    let fail = true;
+    let now = 1_000_000;
+    const a = new ShellAttribution({
+      index: async () => {
+        reads++;
+        if (fail) throw new Error("fin schema commands failed");
+        return MINI;
+      },
+      now: () => now,
+    });
+    await a.ready();
+    expect(reads).toBe(1);
+    for (let i = 0; i < 5; i++) a.announced("S1", `p${i}`, "Bash", { command: "fin undo" });
+    await a.allowed("S1", "C9", "Bash", { command: "fin redo" });
+    await a.ready();
+    expect(reads).toBe(1);
+    // Within the back-off the windows are complete, opaque where they may run `fin`: ambiguous, never pending.
+    a.bind("S1", "p0", "C0");
+    expect(a.match("S1", M(["undo"]), ["t1"]).attribution).toBe("ambiguous");
+    // Past it, one more read; once it succeeds the index is kept.
+    now += 61_000;
+    fail = false;
+    a.announced("S1", "q1", "Bash", { command: "fin undo" });
+    await a.ready();
+    expect(reads).toBe(2);
+    for (let i = 0; i < 5; i++) a.announced("S2", `r${i}`, "Bash", { command: "fin undo" });
+    await a.allowed("S2", "C8", "Bash", { command: "fin redo" });
+    now += 10 * 61_000;
+    await a.ready();
+    expect(reads).toBe(2);
+  });
+
   test("allowed_does_not_open_a_second_window: the fallback opens one only where none was announced", async () => {
     const a = await ready();
     a.announced("S1", "p1", "Bash", { command: "fin undo" });

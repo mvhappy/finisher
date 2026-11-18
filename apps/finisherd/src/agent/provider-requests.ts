@@ -45,9 +45,11 @@
 //   so an adapter cannot drop them. The set ships with Codex alone: Claude Code keeps today's
 //   policy until 7D Task 20 adds it with its auto mode.
 // - **Cards say what the CLI said and what a person may do:** a request's `escalation` (why the
-//   CLI asks) is copied into its card's subject; a card under the managed `sandbox.notEnforced`
-//   rule (a shell while the session is unconfined) carries `remember: false`, since no rule
-//   could lift it (`approvals.ts` refuses an answer with `remember` on it).
+//   CLI asks) is copied into its card's subject (the CLI's words, not Finisher's); a card carries
+//   `remember: false` where no remembered rule could lift it: under the managed
+//   `sandbox.notEnforced` rule (a shell while the session is unconfined), or when its command is
+//   not exactly rememberable (`remember.ts` `exactlyRememberable`: a `*`, a character a rule
+//   cannot hold, past 200 characters). `approvals.ts` refuses an answer with `remember` on it.
 // - `userInput` requests have no one to answer them yet: the provider is told to go on without.
 import type { Approval, FinError, Harness, ProviderEvent, Session } from "@finisher/contracts";
 import { Effect, Exit } from "effect";
@@ -56,6 +58,7 @@ import type { Clock } from "./clock.ts";
 import { argsHash, type AgentApprovals, requestArgs, subjectOf } from "./approvals.ts";
 import type { CliHomeRule } from "./cli-home.ts";
 import { type ProviderPermissions, shellToolsOf, UNCONFINED_SHELL_RULE } from "./permissions.ts";
+import { exactlyRememberable } from "./remember.ts";
 
 /** The harnesses whose requests get the CLI policy (module docs): Codex until 7D Task 20 adds Claude Code. */
 export const HARNESS_POLICY: ReadonlySet<Harness> = new Set<Harness>(["codex"]);
@@ -235,7 +238,7 @@ export class ProviderRequests {
     if (x.decision !== "ask") return answer(x.decision === "allow", why, x.folder);
     const approvals = this.#d.approvals();
     if (approvals === undefined || x.rule === undefined || x.layer === undefined) return answer(false, { reason: "approvalsUnavailable" });
-    const subject = subjectOf({ command: x.command, tag: "provider.request", payload: input, rule: x.rule, layer: x.layer, ...escalation, ...(x.rule === UNCONFINED_SHELL_RULE ? { remember: false as const } : {}) });
+    const subject = subjectOf({ command: x.command, tag: "provider.request", payload: input, rule: x.rule, layer: x.layer, ...escalation, ...(x.rule === UNCONFINED_SHELL_RULE || !exactlyRememberable(x.command) ? { remember: false as const } : {}) });
     const hash = argsHash(this.#d.key, { command: x.command, rpc: "provider.request", args: requestArgs("provider.request", input), branches: [] });
     const asked = await run(approvals.ask(ctx.session, "provider", subject, hash));
     if (Exit.isFailure(asked)) {

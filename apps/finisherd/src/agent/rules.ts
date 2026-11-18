@@ -174,21 +174,25 @@ export class RuleSet {
   }
 }
 
-/** The synthetic rule a CLI harness's request no rule decided asks under (`harnessAsk`). */
+/** The rule a CLI harness's request no rule decided asks under (`harnessLift`; never stored or listed). */
 export const HARNESS_ASK_RULE = "harness.ask";
 
 /**
- * The synthetic ask of a CLI harness's request that no rule decided (plan 7D/7E auto modes,
- * AM-2; owner, 2026-11-18, Q2(a)): a `local` ask of exactly `command` (the request's most
- * specific name), bound to the session's project so that only a proven remembered allow of
- * exactly that name, applying to that project (or its session), lifts it (`RuleSet.#lifted`).
- * Built per request by `permissions.ts`, never stored or listed; `managed` could not carry it,
- * since a managed ask is never lifted. A `*` in `command` is a glob that still matches the
- * literal name it came from, and only the request's own names are evaluated against it.
+ * What lifts `harness.ask` for a CLI harness's request that no rule decided (plan 7D/7E auto
+ * modes, AM-2; owner, 2026-11-18, Q2(a)): only a proven remembered allow (`lifts.remembered`,
+ * `RuleStore.proves`) whose command is exactly `name` (the request's most specific name), with no
+ * `where`, given in the session's project and, when session-scoped, in this session. An exact
+ * lookup, never a glob match (review B-1: a name is the request's whole input, up to 1 MiB, and
+ * matching it as a pattern was quadratic). Answers the remembered rule, else undefined (ask).
  */
-export function harnessAsk(command: string, projectId: string): { readonly rule: Rule; readonly projectOf: ReadonlyMap<Rule, string> } {
-  const rule: Rule = { id: HARNESS_ASK_RULE, layer: "local", effect: "ask", command, source: "harness", createdAt: 0 };
-  return { rule, projectOf: new Map([[rule, projectId]]) };
+export function harnessLift(name: string, s: Session, rules: readonly Rule[], lifts: Lifts | undefined): Rule | undefined {
+  if (lifts === undefined) return undefined;
+  for (const rule of rules) {
+    if (rule.effect !== "allow" || rule.where !== undefined || rule.command !== name) continue;
+    const scope = lifts.remembered.get(rule);
+    if (scope !== undefined && scope.projectId === s.projectId && (scope.sessionId === undefined || scope.sessionId === s.id)) return rule;
+  }
+  return undefined;
 }
 
 /** Where a call stands for the rule layers. */

@@ -10,7 +10,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { FinError, Node, Principal, Session } from "@finisher/contracts";
+import type { Approval, FinError, Node, Principal, Rule, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import type { RuntimeAnswer } from "../src/agent/adapter.ts";
@@ -121,12 +121,12 @@ describe("harnessDecision (AM-3)", () => {
 
 describe("the harness policy (AM-0 carriers)", () => {
   /** A ProviderRequests over no rules, its approvals a stub that keeps each card's subject. */
-  function requests() {
+  function requests(o: { rules?: RuleSource; attribution?: ConstructorParameters<typeof ProviderRequests>[0]["attribution"] } = {}) {
     const subjects: Subject[] = [];
     const approvals = {
       ask: (_s: Session, _kind: string, subject: Subject) => Effect.sync(() => (subjects.push(subject), { id: `A${subjects.length}`, approval: { expiresAt: Number.MAX_SAFE_INTEGER }, reused: false })),
     };
-    const r = new ProviderRequests({ permissions: providerPermissions({ rules: NO_RULES, dirOf: () => dir }), approvals: () => approvals as never, key: KEY, consume: () => {} });
+    const r = new ProviderRequests({ permissions: providerPermissions({ rules: o.rules ?? NO_RULES, dirOf: () => dir }), approvals: () => approvals as never, key: KEY, consume: () => {}, ...(o.attribution === undefined ? {} : { attribution: o.attribution }) });
     return { r, subjects };
   }
   function ctx(harness: Session["harness"], more: Partial<RequestContext> = {}) {
@@ -197,6 +197,48 @@ describe("the harness policy (AM-0 carriers)", () => {
     await other.r.handle(ctx("codex").c, req("shell", { command: "pwd" }));
     expect(other.subjects[0]!.rule).toBe("harness.ask");
     expect(other.subjects[0]).not.toHaveProperty("remember");
+  });
+
+  test("unrememberable_command_card_offers_no_remember (S1): a pipe, a query string or JSON cannot be a rule", async () => {
+    const cases: Array<[string, unknown, string]> = [
+      ["shell", { command: "ls | grep x" }, "tool:shell(ls | grep x)"],
+      ["WebFetch", { url: "https://a.example/p?a=b" }, "tool:WebFetch(https://a.example/p?a=b)"],
+      ["Thing", { b: 1, a: [2] }, 'tool:Thing({"a":[2],"b":1})'],
+    ];
+    for (const [tool, input, command] of cases) {
+      const { r, subjects } = requests();
+      await r.handle(ctx("codex").c, req(tool, input));
+      expect(subjects, command).toEqual([expect.objectContaining({ command, rule: "harness.ask", remember: false })]);
+    }
+    // A command a rule can hold exactly offers it.
+    const ok = requests();
+    await ok.r.handle(ctx("codex").c, req("Read", { file_path: "/data/x" }));
+    expect(ok.subjects[0]).not.toHaveProperty("remember");
+  });
+
+  test("denied_call_marks_its_window (S2b): a policy deny, a person's deny and an expiry each call attribution.denied", async () => {
+    const calls: string[] = [];
+    const attribution = { allowed: async (_s: string, _c: string | undefined, _t: string, _i: unknown, p?: string) => void calls.push(`allowed ${p}`), denied: (s: string, p: string) => void calls.push(`denied ${s} ${p}`) };
+    const deny: Rule = { id: "rm", effect: "deny", command: "tool:Bash(rm *)", layer: "local", source: "test", createdAt: 0 };
+    const rules: RuleSource = { layers: () => ({ rules: [deny], projects: new Map() }) };
+    // By policy.
+    const policy = requests({ rules, attribution });
+    await policy.r.handle(ctx("fake").c, req("Bash", { command: "rm -rf /" }, { providerId: "p1" }));
+    expect(calls).toEqual(["denied S1 p1"]);
+    // A card a person denies, and one that expires.
+    for (const [status, decision] of [["answered", "deny"], ["expired", undefined]] as const) {
+      calls.length = 0;
+      const card = requests({ attribution });
+      await card.r.handle(ctx("codex").c, req("Read", { file_path: "/data/x" }, { providerId: "p2" }));
+      expect(card.r.waiting).toBe(1);
+      await card.r.settle({ id: "A1", status, ...(decision === undefined ? {} : { decision, by: "console:owner" }) } as unknown as Approval);
+      expect(calls, status).toEqual(["denied S1 p2"]);
+    }
+    // An allow opens (the fallback), never denies.
+    calls.length = 0;
+    const allowed = requests({ attribution });
+    await allowed.r.handle(ctx("fake").c, req("Read", { file_path: "/data/x" }, { providerId: "p3" }));
+    expect(calls).toEqual(["allowed p3"]);
   });
 
   test("remember_on_managed_card_refused: an answer with remember on a remember:false card is INVALID_REQUEST notRememberable", async () => {

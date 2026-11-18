@@ -128,6 +128,17 @@ const NEW_MODE = 0o644;
 
 const NOTICE_UNTRUSTED = "The rule is written to finisher.rules.json and does not apply until a person trusts the project (finisherd project trust); this answer's one-time grant still applies.";
 
+/**
+ * Whether `command` can be remembered as an exact rule (module docs): it holds no `*` (a rule
+ * would read it as a glob and match more) and fits `RuleCommand` (at most 200 characters of
+ * `[A-Za-z0-9_.:@/*() -]`). Cards whose command fails it offer no remember (`provider-requests.ts`).
+ */
+export function exactlyRememberable(command: string): boolean {
+  return command.length <= RULE_COMMAND_MAX && !command.includes("*") && Schema.is(RuleCommand)(command);
+}
+/** `RuleCommand`'s length cap, checked first so a long input is never pattern-matched. */
+const RULE_COMMAND_MAX = 200;
+
 /** The rule a `remember` asks for, written where its scope says (module docs). */
 export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecision, scope: RememberScope, by: Principal): Remembered {
   // A card no rule could lift offers no remember (plan 7D/7E auto modes AM-2; `approvals.ts` refuses first).
@@ -136,7 +147,7 @@ export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecisio
   if (command === undefined) throw finError("INVALID_REQUEST", "this approval names no command to remember", { field: "remember", reason: "noCommand" }, "answer without remember");
   // Exactly the card's command: one a rule cannot hold, or holding a `*` (a rule would read it as
   // a glob and match more), is refused, so a remembered rule never breaks a layer or widens.
-  if (command.includes("*") || !Schema.is(RuleCommand)(command)) {
+  if (!exactlyRememberable(command)) {
     throw finError("INVALID_REQUEST", "this approval's command cannot be written as an exact rule", { field: "remember", reason: "notExact" }, "answer without remember, and add a rule by hand if you want one (`finisherd agent rules add`)");
   }
   const s = d.sessions.get(a.sessionId);

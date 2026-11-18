@@ -52,19 +52,32 @@ describe("auto-mode settings", () => {
     expect(read().error).toBeUndefined();
   });
 
-  test("auto_keys_reject_non_boolean: the problem is reported and the default read", () => {
-    for (const bad of ["false", 0, null, {}, "off"]) {
-      write({ claudeCode: { autoMode: bad, bashSandbox: bad }, codex: { guardian: bad } });
+  // Owner decision (2026-11-18, review S3): an unusable mode key fails safe, as `enabled` does.
+  for (const bad of ["false", "off", 0, null] as const) {
+    test(`bad_auto_mode_reads_manual (${JSON.stringify(bad)}): one warning naming the key and that it takes a boolean`, () => {
+      write({ claudeCode: { autoMode: bad } });
       const r = read();
-      expect(claudeAutoMode(r.settings.claudeCode), String(bad)).toBe(true);
-      expect(claudeBashSandbox(r.settings.claudeCode), String(bad)).toBe(true);
-      expect(codexGuardian(r.settings.codex), String(bad)).toBe(true);
-      expect(r.error).toContain("agents.claudeCode.autoMode must be true or false");
-      expect(r.error).toContain("agents.claudeCode.bashSandbox must be true or false");
-      expect(r.error).toContain("agents.codex.guardian must be true or false");
-      // A bad auto key never turns the CLI off.
+      expect(claudeAutoMode(r.settings.claudeCode)).toBe(false);
       expect(r.settings.claudeCode.enabled).toBe(true);
+      expect(r.error).toMatch(/agents\.claudeCode\.autoMode must be a boolean \(true or false\).*manual mode/);
+      expect(r.error!.match(/autoMode/g)).toHaveLength(1);
+    });
+
+    test(`bad_guardian_reads_manual (${JSON.stringify(bad)}): one warning naming the key and that it takes a boolean`, () => {
+      write({ codex: { guardian: bad } });
+      const r = read();
+      expect(codexGuardian(r.settings.codex)).toBe(false);
       expect(r.settings.codex.enabled).toBe(true);
-    }
-  });
+      expect(r.error).toMatch(/agents\.codex\.guardian must be a boolean \(true or false\).*manual mode/);
+      expect(r.error!.match(/guardian/g)).toHaveLength(1);
+    });
+
+    test(`bad_bash_sandbox_reads_on (${JSON.stringify(bad)}): the safe default, reported`, () => {
+      write({ claudeCode: { bashSandbox: bad } });
+      const r = read();
+      expect(claudeBashSandbox(r.settings.claudeCode)).toBe(true);
+      expect(claudeAutoMode(r.settings.claudeCode)).toBe(true);
+      expect(r.error).toContain("agents.claudeCode.bashSandbox must be a boolean (true or false)");
+    });
+  }
 });

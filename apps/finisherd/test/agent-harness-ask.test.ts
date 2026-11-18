@@ -16,7 +16,7 @@ import { providerPermissions, type ProviderRequest } from "../src/agent/permissi
 import type { Role } from "../src/agent/roles.ts";
 import { RuleStore } from "../src/agent/rule-store.ts";
 import { AgentStore } from "../src/agent/store.ts";
-import { harnessAsk, LayeredRules, type RuleSource } from "../src/agent/rules.ts";
+import { harnessLift, LayeredRules, type RuleSource } from "../src/agent/rules.ts";
 import { hashOf } from "../src/agent/trust.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 
@@ -73,10 +73,46 @@ const trust = (projectId: string) => ruleStore.trust(projectId, hashOf(readFileS
 const HARNESS_ASK = { decision: "ask", reason: "harness", rule: "harness.ask", layer: "local" } as const;
 
 describe("harness.ask (AM-2)", () => {
-  test("harnessAsk builds the synthetic local ask and its project binding", () => {
-    const { rule, projectOf } = harnessAsk(NAME, "P1");
-    expect(rule).toMatchObject({ id: "harness.ask", layer: "local", effect: "ask", command: NAME });
-    expect(projectOf.get(rule)).toBe("P1");
+  test("harnessLift: only a proven remembered allow of exactly the name, for the session's project (and session), lifts", () => {
+    const allow = (command: string, extra: Partial<Rule> = {}): Rule => ({ id: `a${++n}`, effect: "allow", command, layer: "local", source: "approval:A", createdAt: 0, ...extra });
+    const exact = allow(NAME);
+    const s1 = session();
+    const lifts = (pairs: Array<[Rule, { projectId: string; sessionId?: string }]>) => ({ remembered: new Map(pairs), projectIds: ["P1", "P2"] });
+    expect(harnessLift(NAME, s1, [exact], lifts([[exact, { projectId: "P1" }]]))).toBe(exact);
+    // Not proven, another project, another session, a glob, a where: none lifts.
+    expect(harnessLift(NAME, s1, [exact], lifts([]))).toBeUndefined();
+    expect(harnessLift(NAME, s1, [exact], lifts([[exact, { projectId: "P2" }]]))).toBeUndefined();
+    expect(harnessLift(NAME, s1, [exact], lifts([[exact, { projectId: "P1", sessionId: "S2" }]]))).toBeUndefined();
+    expect(harnessLift(NAME, s1, [exact], lifts([[exact, { projectId: "P1", sessionId: "S1" }]]))).toBe(exact);
+    const glob = allow("tool:Read(*)");
+    expect(harnessLift(NAME, s1, [glob], lifts([[glob, { projectId: "P1" }]]))).toBeUndefined();
+    const where = allow(NAME, { where: { mode: "draft" } });
+    expect(harnessLift(NAME, s1, [where], lifts([[where, { projectId: "P1" }]]))).toBeUndefined();
+    const deny = allow(NAME, { effect: "deny" });
+    expect(harnessLift(NAME, s1, [deny], lifts([[deny, { projectId: "P1" }]]))).toBeUndefined();
+    expect(harnessLift(NAME, s1, [exact], undefined)).toBeUndefined();
+  });
+
+  test("large_shell_request_decided_in_bounded_time (B-1): a 32 KB Codex command is decided in linear time, not quadratic", async () => {
+    const big = `echo ${"x".repeat(32 * 1024)}`;
+    const rules: RuleSource = { layers: () => ({ rules: [], projects: new Map(), lifts: { remembered: new Map(), projectIds: ["P1"] } }) };
+    const perms = providerPermissions({ rules, dirOf: (id) => dirs.get(id) });
+    const req = cli("shell", { command: big }, { nativeShell: true });
+    await Effect.runPromise(perms.explain(session(), cli("shell", { command: "warm" }, { nativeShell: true })));
+    const t0 = performance.now();
+    const x = await Effect.runPromise(perms.explain(session(), req));
+    const ms = performance.now() - t0;
+    expect(x).toMatchObject({ ...HARNESS_ASK, command: `tool:shell(${big})` });
+    // The glob path took 10.8 s here (review B-1); exact lookups take milliseconds.
+    expect(ms).toBeLessThan(250);
+  });
+
+  test("unrememberable_name_asks_at_once: a name no rule can hold asks, whatever allows exist", async () => {
+    const name = "tool:shell(ls | grep x)";
+    const allow: Rule = { id: "x", effect: "allow", command: name, layer: "local", source: "approval:A", createdAt: 0 };
+    const rules: RuleSource = { layers: () => ({ rules: [allow], projects: new Map(), lifts: { remembered: new Map([[allow, { projectId: "P1" }]]), projectIds: ["P1"] } }) };
+    const x = await Effect.runPromise(providerPermissions({ rules, dirOf: (id) => dirs.get(id) }).explain(session(), cli("shell", { command: "ls | grep x" }, { nativeShell: true })));
+    expect(x).toMatchObject({ ...HARNESS_ASK, command: name });
   });
 
   test("cli_request_with_no_rule_asks: a codex request no rule names asks under harness.ask, on its most specific name", async () => {
@@ -102,15 +138,16 @@ describe("harness.ask (AM-2)", () => {
   });
 
   test("remembered_allow_lifts_harness_ask: a proven projectLocal allow of exactly the name", async () => {
-    remembered(NAME);
-    expect(await explain(READ)).toEqual({ decision: "allow", reason: "sandbox", command: "tool:Read" });
+    const r = remembered(NAME);
+    // N2: the audit names the remembered rule that lifted it, never the sandbox.
+    expect(await explain(READ)).toEqual({ decision: "allow", reason: "remembered", rule: r.id, layer: "local", command: NAME });
   });
 
   test("harness_ask_bound_to_session_project: the session project's remembered allow lifts it, whatever projects the layering names", async () => {
     const allow: Rule = { id: "rem", effect: "allow", command: NAME, layer: "local", source: "approval:A", createdAt: 0 };
     const src = (projectId: string): RuleSource => ({ layers: () => ({ rules: [allow], projects: new Map(), lifts: { remembered: new Map([[allow, { projectId }]]), projectIds: ["P1", "P2"] } }) });
     const ex = (rules: RuleSource) => Effect.runPromise(providerPermissions({ rules, dirOf: (id) => dirs.get(id) }).explain(session(), READ));
-    expect(await ex(src("P1"))).toMatchObject({ decision: "allow" });
+    expect(await ex(src("P1"))).toMatchObject({ decision: "allow", reason: "remembered", rule: "rem" });
     expect(await ex(src("P2"))).toMatchObject(HARNESS_ASK);
   });
 
@@ -125,12 +162,12 @@ describe("harness.ask (AM-2)", () => {
   test("remembered_allow_other_project_does_not_lift", async () => {
     remembered(NAME, { projectId: "P2" });
     expect(await explain(READ)).toMatchObject(HARNESS_ASK);
-    expect(await explain(READ, session({ projectId: "P2" }))).toMatchObject({ decision: "allow" });
+    expect(await explain(READ, session({ projectId: "P2" }))).toMatchObject({ decision: "allow", reason: "remembered" });
   });
 
   test("session_remembered_lifts_only_its_session", async () => {
     remembered(NAME, { sessionId: "S1" });
-    expect(await explain(READ)).toMatchObject({ decision: "allow" });
+    expect(await explain(READ)).toMatchObject({ decision: "allow", reason: "remembered" });
     expect(await explain(READ, session({ id: "S2" }))).toMatchObject(HARNESS_ASK);
   });
 

@@ -23,9 +23,11 @@
 //   `agents.claudeCode.autoMode` (Claude Code's auto mode, else manual), `agents.codex.guardian`
 //   (Codex's guardian reviews, else manual) and `agents.claudeCode.bashSandbox` (Claude Code's
 //   own Bash sandbox), each a boolean, **default `true`**, read per use (`claudeAutoMode`,
-//   `codexGuardian`, `claudeBashSandbox`): an instance takes the value at its launch. Only an
-//   explicit `false` is kept on the settings object; anything but a boolean is a reported problem
-//   and reads as the default (it never turns the CLI itself off);
+//   `codexGuardian`, `claudeBashSandbox`): an instance takes the value at its launch. Only a
+//   `false` is kept on the settings object. Anything but a boolean is one reported problem naming
+//   the key and that it takes a boolean, and fails safe (owner, 2026-11-18, review S3, as
+//   `enabled` does): a bad `autoMode` or `guardian` reads as **manual mode**, a bad `bashSandbox`
+//   as on; it never turns the CLI itself off;
 // - `agents.savedPrompts`: the owner's saved prompts (7B Task 10), a list read as-is here and
 //   decoded one by one by `saved-prompts.ts` (a bad one is reported, never the whole list);
 // - `training.closedModelTargets`: the counsel gate, default `pendingCounsel` (an unusable value
@@ -105,11 +107,15 @@ export const claudeBashSandbox = (s: ClaudeCodeSettings): boolean => s.bashSandb
 /** Whether Codex's guardian reviews its approvals (`agents.codex.guardian`, default `true`). */
 export const codexGuardian = (s: CodexSettings): boolean => s.guardian !== false;
 
-/** A mode key (module docs): `{[key]: false}` for an explicit `false`, nothing otherwise (a non-boolean reported). */
-function readFlag<K extends string>(v: Record<string, unknown>, key: K, name: string, problems: string[]): { [k in K]?: false } {
+/**
+ * A mode key (module docs): `{[key]: false}` for `false`, nothing for `true` or absent; anything
+ * else is reported and reads as `safe` (`false`: manual mode; `true`: the default, on).
+ */
+function readFlag<K extends string>(v: Record<string, unknown>, key: K, name: string, safe: boolean, problems: string[]): { [k in K]?: false } {
   const x = v[key];
-  if (x !== undefined && typeof x !== "boolean") problems.push(`${name}.${key} must be true or false`);
-  return (x === false ? { [key]: false } : {}) as { [k in K]?: false };
+  const bad = x !== undefined && typeof x !== "boolean";
+  if (bad) problems.push(`${name}.${key} must be a boolean (true or false); read as ${safe ? "true" : "false: manual mode"}`);
+  return ((bad ? !safe : x === false) ? { [key]: false } : {}) as { [k in K]?: false };
 }
 
 /** The keys both CLIs share, each checked on its own (`name` is `agents.<key>` in a problem). */
@@ -136,8 +142,8 @@ function readClaudeCode(v: unknown, problems: string[]): ClaudeCodeSettings {
   return {
     ...(path === undefined ? {} : { path }),
     ...readCliKeys(v, "agents.claudeCode", problems),
-    ...readFlag(v, "autoMode", "agents.claudeCode", problems),
-    ...readFlag(v, "bashSandbox", "agents.claudeCode", problems),
+    ...readFlag(v, "autoMode", "agents.claudeCode", false, problems),
+    ...readFlag(v, "bashSandbox", "agents.claudeCode", true, problems),
   };
 }
 
@@ -148,7 +154,7 @@ function readCodex(v: unknown, problems: string[]): CodexSettings {
     problems.push("agents.codex must be an object");
     return CLI_OFF;
   }
-  return { ...readCliKeys(v, "agents.codex", problems), ...readFlag(v, "guardian", "agents.codex", problems) };
+  return { ...readCliKeys(v, "agents.codex", problems), ...readFlag(v, "guardian", "agents.codex", false, problems) };
 }
 
 /** How far sessions spread (7B Decisions 17, 19). */

@@ -26,10 +26,11 @@
 // - **A CLI harness's request no rule decided asks** (plan 7D/7E auto modes AM-2; owner,
 //   2026-11-18, Q2(a)): where the order below ends in "allow", a request whose `finalAsk` is set
 //   (the runtime sets it for the harnesses of `HARNESS_POLICY`, `provider-requests.ts`) asks a
-//   person under the synthetic `harness.ask` (`rules.ts` `harnessAsk`), which only a proven
-//   remembered allow of exactly its most specific name, applying to the session's project (or
-//   session), lifts. A plain `allow` rule never does. The built-in agent and `fake` keep "no
-//   match → allow".
+//   person under `harness.ask`, which only a proven remembered allow of exactly its most specific
+//   name, applying to the session's project (or session), lifts (`rules.ts` `harnessLift`: an
+//   exact lookup, never a glob match, review B-1; a name no rule can hold, `exactlyRememberable`,
+//   asks at once). A plain `allow` rule never does. A lifted request is recorded `reason:
+//   "remembered"` with the remembered rule. The built-in agent and `fake` keep "no match → allow".
 // - **Remembered allows lift asks here too** (7B Decision 12, wired by AM-0): the rule layers'
 //   `lifts` are passed to the rule set, so a person's remembered allow of exactly a request's name
 //   lifts a matching user, project, local or role `ask tool:*` rule (never a managed one).
@@ -75,7 +76,8 @@ import { cliHomeVerdict, hostEnv, insideAsOpened } from "./cli-paths.ts";
 import { inventory } from "./cli-inventory.ts";
 import { overlapOf } from "./cli-overlap.ts";
 import { globMatch } from "./glob.ts";
-import { HARNESS_ASK_RULE, harnessAsk, type Layer, type Lifts, NOTHING_RESOLVED, type RuleSource, RuleSet } from "./rules.ts";
+import { exactlyRememberable } from "./remember.ts";
+import { HARNESS_ASK_RULE, harnessLift, type Layer, NOTHING_RESOLVED, type RuleSource, RuleSet } from "./rules.ts";
 
 /** The file tools that write (Claude Code's, Codex's patch, the built-in loop's). */
 export const WRITE_TOOLS: ReadonlySet<string> = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit", "apply_patch", "workspace_write"]);
@@ -83,9 +85,9 @@ export const WRITE_TOOLS: ReadonlySet<string> = new Set(["Write", "Edit", "Multi
 export const SHELL_TOOLS: readonly string[] = ["Bash", "mcp__finisher__shell", "shell"];
 /**
  * The shell tools a harness's own CLI runs commands with, by its tool name, whose commands
- * `cli/attribution.ts` matches (inferred attribution): Claude Code's `Bash`; Codex's `shell`
- * (7E Decision 9: Finisher's dynamic tool, attributed exactly, so only the Owner question 2(b)
- * fallback would infer through it). Other harnesses run no CLI shell.
+ * `cli/attribution.ts` matches (inferred attribution): Claude Code's `Bash`; Codex's own `shell`
+ * (owner decision 2026-11-16, D2b: Finisher's dynamic `shell` is gone, Codex's commands are its
+ * own and attributed by inference, plan 7E Task 12N). Other harnesses run no CLI shell.
  */
 export function shellToolsOf(harness: Harness): ReadonlySet<string> {
   return CLI_SHELL_TOOLS[harness] ?? NO_TOOLS;
@@ -129,7 +131,7 @@ export interface ProviderRequest {
 /** A decision and why: the rule and layer that decided, or the mode. */
 export interface Explained {
   readonly decision: "allow" | "deny" | "ask";
-  readonly reason: "rule" | "mode" | "unconfined" | "sandbox" | "size" | "cliHome" | "harness";
+  readonly reason: "rule" | "mode" | "unconfined" | "sandbox" | "size" | "cliHome" | "harness" | "remembered";
   readonly rule?: string;
   readonly layer?: Layer;
   /** The name the rules decided on (`tool:<Tool>…`), for a card. */
@@ -182,18 +184,11 @@ export function insideWorkspace(workspace: string, path: string): boolean {
   const rel = relative(workspace, resolve(workspace, path));
   return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
 }
-/**
- * Whether `harness.ask` stands for a request no rule decided (module docs): the synthetic ask of
- * its most specific name (the last name of its own tool), bound to the session's project, over
- * the layers' rules and lifts. The name it asks on, or undefined when a remembered allow lifts it.
- */
-function harnessAsked(rules: readonly Rule[], lifts: Lifts | undefined, names: readonly string[], s: Session): string | undefined {
+/** A request's most specific name (module docs): the last name of its own tool. */
+const specificOf = (names: readonly string[]): string => {
   const own = names.filter((n) => n === names[0] || n.startsWith(`${names[0]}(`));
-  const { rule, projectOf } = harnessAsk(own[own.length - 1]!, s.projectId);
-  const bound: Lifts = { remembered: lifts?.remembered ?? new Map(), projectOf: new Map([...(lifts?.projectOf ?? []), ...projectOf]), projectIds: lifts?.projectIds ?? [s.projectId] };
-  const o = new RuleSet([...rules, rule], bound).decide(names, s, NOTHING_RESOLVED);
-  return o.effect === "ask" && o.rule === rule ? (o.command ?? rule.command) : undefined;
-}
+  return own[own.length - 1]!;
+};
 
 export interface PermissionsDeps {
   readonly rules: RuleSource;
@@ -263,8 +258,10 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
       if (big) return { decision: "ask", reason: "size", rule: OVERSIZED_RULE, layer: "managed", command } satisfies Explained;
       if (req.unconfined === true && shell) return { decision: "ask", reason: "unconfined", rule: UNCONFINED_SHELL_RULE, layer: "managed", command } satisfies Explained;
       if (req.finalAsk === true) {
-        const asked = harnessAsked(layered.rules, layered.lifts, names, s);
-        if (asked !== undefined) return { decision: "ask", reason: "harness", rule: HARNESS_ASK_RULE, layer: "local", command: asked } satisfies Explained;
+        const name = specificOf(names);
+        const lift = exactlyRememberable(name) ? harnessLift(name, s, layered.rules, layered.lifts) : undefined;
+        if (lift === undefined) return { decision: "ask", reason: "harness", rule: HARNESS_ASK_RULE, layer: "local", command: name } satisfies Explained;
+        return { decision: "allow", reason: "remembered", rule: lift.id, layer: lift.layer, command: name } satisfies Explained;
       }
       return { decision: "allow", reason: "sandbox", command } satisfies Explained;
     });
