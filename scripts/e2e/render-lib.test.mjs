@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { avOffsets, beepOnsets, beepWav, blendedLuma, blendPair, blessing, greyLuma, psnrRgb, checkRenderGolden, compareReport, flashFrames, namesPluginAndAv1Web, platformTemplateMode, readF32, reportView, t5Failures, t5Worst } from "./render-lib.mjs";
+import { avOffsets, beepOnsets, beepWav, blendedLuma, blendPair, blessing, h264ExportEncoders, greyLuma, psnrRgb, checkRenderGolden, compareReport, flashFrames, namesPluginAndAv1Web, platformTemplateMode, readF32, reportView, t5Failures, t5Worst } from "./render-lib.mjs";
 
 /** A canned export report, as `fin render --json` prints it. */
 const report = (over = {}) => ({
@@ -149,6 +149,12 @@ test("the platform template rule", () => {
   assert.equal(namesPluginAndAv1Web(refusal), true);
   assert.equal(namesPluginAndAv1Web({ ...refusal, fix: "export with `av1-web`" }), false);
   assert.equal(namesPluginAndAv1Web({ ...refusal, code: "CODEC_UNAVAILABLE" }), false);
+});
+
+test("the H.264 export encoders per OS: VideoToolbox and AudioToolbox, Microsoft's MFT and Media Foundation, none on Linux", () => {
+  assert.deepEqual(h264ExportEncoders("darwin"), { video: "videotoolbox", audio: "audiotoolbox" });
+  assert.deepEqual(h264ExportEncoders("win32"), { video: "mf-ms", audio: "mediafoundation" });
+  assert.equal(h264ExportEncoders("linux"), undefined);
 });
 
 test("the blend rule: pairs and weights from the clip's speed and source start", () => {

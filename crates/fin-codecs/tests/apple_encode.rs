@@ -286,6 +286,96 @@ fn h264_round_trip_t5() {
     round_trip(Size::new(960, 540), 2_000_000, 60);
 }
 
+/// Pseudo-random NV12 frames (an LCG over every byte): far more than any bitrate here carries,
+/// so a rate the encoder could exceed, it does.
+fn noise_frames(size: Size, n: u32) -> Vec<RawFrame> {
+    let mut x = 0x2545_f491_u32;
+    let mut byte = move || {
+        x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (x >> 24) as u8
+    };
+    let (w, h) = (size.width as usize, size.height as usize);
+    (0..n)
+        .map(|_| {
+            let y = (0..w * h).map(|_| byte()).collect();
+            let uv = (0..w * h.div_ceil(2)).map(|_| byte()).collect();
+            RawFrame::nv12(size, y, uv)
+        })
+        .collect()
+}
+
+/// 6E Task 20: an export's session signals the level the export derives (`fit::h264_level` of
+/// its size, rate and bitrate, ITU-T H.264 Table A-1) in its `avcC` record and SPS, not
+/// VideoToolbox's auto level: 4.0 for 1080 × 1920 at 30 fps and 12 Mb/s, 5.1 for 2160p at 45
+/// Mb/s, and 3.0, the lowest VideoToolbox names, for a frame that needs less. A frame past 5.2,
+/// the highest it names, is refused typed before the session starts. A proxy keeps the auto
+/// level (printed). Every one-second window of an export stays within its data-rate limit
+/// (`fit::h264_peak`: 1.5 × the average, never past the level's MaxBR), on noise that would
+/// take far more.
+#[test]
+fn export_signals_its_level_and_caps_its_rate() {
+    let record = |size, bps, purpose| -> Option<(u8, u8)> {
+        let c = cfg(
+            VideoCodec::H264,
+            size,
+            gop(30),
+            RateControl::Vbr { bps },
+            purpose,
+        );
+        let s = open(&c)?;
+        let CodecConfig::Avc { avcc } = s.config().unwrap() else {
+            panic!("not avcC")
+        };
+        assert_eq!(avcc[8] & 0x1f, 7, "the first parameter set is an SPS");
+        assert_eq!(avcc[3], avcc[11], "the record's level is the SPS's");
+        Some((avcc[1], avcc[3]))
+    };
+    let social = Size::new(1080, 1920);
+    let Some(got) = record(social, 12_000_000, EncodePurpose::Export) else {
+        return;
+    };
+    assert_eq!(got, (100, 40), "social: High 4.0");
+    let uhd = Size::new(3840, 2160);
+    assert_eq!(record(uhd, 45_000_000, EncodePurpose::Export), Some((100, 51)));
+    let small = Size::new(320, 180);
+    assert_eq!(record(small, 1_000_000, EncodePurpose::Export), Some((100, 30)));
+    let proxy = record(social, 12_000_000, EncodePurpose::Proxy).unwrap();
+    eprintln!("a proxy's auto level at 1080 × 1920, 12 Mb/s: {}", proxy.1);
+    // 2160p at 120 fps: 3,888,000 macroblocks a second, past 5.2's 2,073,600 (level 6.0).
+    let mut fast = cfg(
+        VideoCodec::H264,
+        uhd,
+        gop(120),
+        RateControl::Vbr { bps: 45_000_000 },
+        EncodePurpose::Export,
+    );
+    fast.rate = Rational::from_int(120);
+    let e = open_encoder(&fast, &ProbeResult::platform()).err().unwrap();
+    assert_eq!(
+        (e.code.as_str(), &e.details["reason"], &e.details["level"]),
+        ("ENCODE_FAILED", &"level".into(), &"6.0".into()),
+        "{e:?}"
+    );
+    // The peak: every 30-frame window of 60 noise frames within 18 Mb/s.
+    let bps = 12_000_000u32;
+    let c = cfg(
+        VideoCodec::H264,
+        social,
+        gop(30),
+        RateControl::Vbr { bps },
+        EncodePurpose::Export,
+    );
+    let mut s = open(&c).unwrap();
+    let (packets, _) = encode(&mut s, &noise_frames(social, 60));
+    let bits: Vec<u64> = packets.iter().map(|p| 8 * p.data.len() as u64).collect();
+    let worst = bits.windows(30).map(|w| w.iter().sum::<u64>()).max().unwrap();
+    eprintln!(
+        "an export at 12 Mb/s on noise: worst one-second window {:.2} Mb/s (limit 18)",
+        worst as f64 / 1e6
+    );
+    assert!(worst <= 18_000_000, "{worst} bit/s in one second");
+}
+
 /// The record VideoToolbox's first real sample carries equals the one taken before any frame
 /// (the primer): `config()` is right whenever it is asked.
 #[test]
