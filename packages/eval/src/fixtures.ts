@@ -6,10 +6,11 @@
 // `scripts/check-eval-fixtures.mjs` in `pnpm gates`.
 import { createHash } from "node:crypto";
 import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
+import { checkManifest, MANIFEST as GATE_MANIFEST } from "../../../scripts/check-eval-fixtures.mjs";
 import type { FixtureUse } from "./generated/eval-types.ts";
 
-export const MANIFEST = "evals/fixtures.json";
+export const MANIFEST: string = GATE_MANIFEST;
 /** Hex digits of the SHA-256 that name an item's cache folder (as `scripts/fixture-cache.mjs`). */
 export const PREFIX = 16;
 
@@ -40,11 +41,23 @@ export interface ResolvedFixture {
   readonly path: string;
 }
 
-/** The manifest's items under `root`. */
+/** A cache file name: one plain name, never a path (no separator, no `..`, not absolute). */
+const plainFile = (f: unknown): boolean => typeof f === "string" && f !== "" && !/[\\/:]/.test(f) && !f.includes("..") && !isAbsolute(f);
+
+/**
+ * The manifest's items under `root`, checked by the gate's own `checkManifest` and with every
+ * `file` a plain name, so a manifest cannot point the runner at a path outside the cache folder.
+ */
 export function readManifest(root: string): FixtureEntry[] {
   const m = JSON.parse(readFileSync(join(root, MANIFEST), "utf8")) as { items?: unknown };
-  if (!Array.isArray(m.items)) throw new Error(`${MANIFEST}: items must be a list`);
-  return m.items as FixtureEntry[];
+  const errs = checkManifest(m);
+  if (Array.isArray(m.items)) {
+    for (const it of m.items as Array<{ id?: unknown; file?: unknown }>) {
+      if (!plainFile(it?.file)) errs.push(`${String(it?.id)}: file must be one plain file name, not a path`);
+    }
+  }
+  if (errs.length > 0) throw new Error(`${MANIFEST} is not valid:\n  ${errs.join("\n  ")}`);
+  return (m as { items: FixtureEntry[] }).items;
 }
 
 /** The fixture cache: `FIN_MEDIA_FIXTURES`, with no default. */

@@ -15,7 +15,7 @@
 //   licence; `derived.recipe` one of RECIPES (a segment cut also names `segment {startUs, endUs}`).
 // Every `evals/tasks/*/task.json` may name only manifest items in `fixtures[].ref`, and no
 // media or corpus file may sit in a tracked (or untracked, unignored) path.
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { report, rootArg, walk } from "./walk.mjs";
@@ -42,7 +42,9 @@ export const RECIPES = {
 };
 
 /** Media and corpus files that never sit in a tracked path (TypeScript `.ts` is not media). */
-const MEDIA = /\.(mp4|m4v|mov|mkv|webm|avi|mxf|mts|m2ts|y4m|ivf|obu|h264|264|h265|265|hevc|wav|flac|mp3|m4a|aac|ogg|oga|opus|aif|aiff|caf|wma|sph|zip|tar|gz|tgz|xz|bz2|7z|textgrid|stm)$|\.words\.xml$|\.trans\.txt$/i;
+const MEDIA = /\.(mp4|m4v|mov|mkv|webm|avi|mxf|mts|m2ts|ogv|mpg|mpeg|3gp|y4m|ivf|obu|h264|264|h265|265|hevc|wav|flac|mp3|m4a|aac|ogg|oga|opus|aif|aiff|caf|wma|sph|zip|tar|gz|tgz|xz|bz2|7z|textgrid|stm)$|\.words\.xml$|\.trans\.txt$|(^|\/)(transcripts|segments)\.txt$/i;
+/** No tracked file outside `archive/` is bigger (no allow-list: the largest tracked file is far below). */
+export const MAX_TRACKED_BYTES = 5 * 1024 * 1024;
 
 const str = (v) => typeof v === "string" && v.trim() !== "";
 const fromList = (from) => (typeof from === "string" ? [from] : from);
@@ -187,7 +189,13 @@ export function checkEvalFixtures(root, opts = {}) {
     }
   }
   for (const f of walk(root)) {
-    if (MEDIA.test(f) && !f.startsWith("archive/")) errs.push(`${f}: media or corpus file in a tracked path (fixtures live in the cache, FIN_MEDIA_FIXTURES)`);
+    if (f.startsWith("archive/")) continue;
+    if (MEDIA.test(f)) errs.push(`${f}: media or corpus file in a tracked path (fixtures live in the cache, FIN_MEDIA_FIXTURES)`);
+    let size = 0;
+    try {
+      size = statSync(join(root, f)).size;
+    } catch {} // listed but gone, or not a file
+    if (size > MAX_TRACKED_BYTES) errs.push(`${f}: ${size} bytes is over 5 MB; large files live in the cache, not in a tracked path`);
   }
   return errs;
 }

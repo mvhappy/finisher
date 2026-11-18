@@ -14,7 +14,7 @@
 // work tree is refused unless it is under `archive/` (git-ignored): media never sits in a
 // tracked path.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { fetchPinned, sha256File, sha256Hex } from "./archive.mjs";
@@ -71,11 +71,41 @@ export function checkDestination(cacheDir, root) {
   }
 }
 
+/** Throws when `p` is a link (even a dangling one) or not a plain file/folder; a missing `p` is fine. */
+function refuseLink(p) {
+  let st;
+  try {
+    st = lstatSync(p);
+  } catch (e) {
+    if (e.code === "ENOENT") return;
+    throw e;
+  }
+  if (st.isSymbolicLink()) throw new Error(`${p} is a symbolic link: the cache never follows one (it could lead into a tracked path)`);
+}
+
+/**
+ * Makes `dest`'s folder and refuses when it, or `dest`, is a link, or when the folder really sits
+ * in the work tree outside `archive/`: `checkDestination` resolves only the cache root, and a
+ * link inside the cache would carry a write anywhere. Run before the folder is written to and
+ * again just before the rename.
+ */
+function guardDest(dest, root) {
+  const dir = dirname(dest);
+  refuseLink(dir);
+  mkdirSync(dir, { recursive: true });
+  refuseLink(dir);
+  checkDestination(realpathSync.native(dir), root);
+  refuseLink(dest);
+  refuseLink(`${dest}.part`);
+}
+
 /** The cached path of `id`, which must be there at its pinned size (the hash is checked by
  * `fetch` and `derive`). */
 export function itemPath(m, id, { cacheDir }) {
   const it = itemOf(m, id);
   const p = cachePath(cacheDir, it);
+  refuseLink(dirname(p));
+  refuseLink(p);
   if (!existsSync(p) || statSync(p).size !== it.bytes) throw new Error(`${id} is not in the cache (${p}): run \`node scripts/fixture-cache.mjs ${verb(it)} ${id}\``);
   return p;
 }
@@ -85,7 +115,20 @@ export async function fetchItem(m, id, { cacheDir, root, fetchFn = fetch }) {
   checkDestination(cacheDir, root);
   const it = itemOf(m, id);
   if (it.derived) throw new Error(`${id} is derived, never fetched: run \`node scripts/fixture-cache.mjs derive ${id}\``);
-  return fetchPinned(it.url, cachePath(cacheDir, it), it.sha256, { fetchFn, label: id, bytes: it.bytes });
+  const dest = cachePath(cacheDir, it);
+  guardDest(dest, root);
+  const opts = { fetchFn, label: id, bytes: it.bytes };
+  if (existsSync(dest)) return fetchPinned(it.url, dest, it.sha256, opts); // verified, never rewritten
+  // Downloaded beside `dest`, moved in only after the folder is checked again.
+  const stage = mkdtempSync(join(dirname(dest), ".stage-"));
+  try {
+    const staged = await fetchPinned(it.url, join(stage, it.file), it.sha256, opts);
+    guardDest(dest, root);
+    renameSync(staged, dest);
+    return dest;
+  } finally {
+    rmSync(stage, { recursive: true, force: true });
+  }
 }
 
 /** Builds `id` from its sources by its recipe (a `url` item is fetched). */
@@ -94,6 +137,7 @@ export async function deriveItem(m, id, opts) {
   const it = itemOf(m, id);
   if (!it.derived) return fetchItem(m, id, opts);
   const dest = cachePath(opts.cacheDir, it);
+  guardDest(dest, opts.root);
   if (existsSync(dest) && (await sha256File(dest)) === it.sha256) return dest;
   const from = typeof it.derived.from === "string" ? [it.derived.from] : it.derived.from;
   const inputs = [];
@@ -103,10 +147,11 @@ export async function deriveItem(m, id, opts) {
   if (got !== it.sha256 || out.length !== it.bytes) {
     throw new Error(`${id}: SHA-256 mismatch (expected ${it.sha256}, ${it.bytes} bytes; got ${got}, ${out.length} bytes); nothing was written`);
   }
-  mkdirSync(dirname(dest), { recursive: true });
+  guardDest(dest, opts.root);
   const part = `${dest}.part`;
   rmSync(part, { force: true });
   writeFileSync(part, out, { flag: "wx" });
+  guardDest(dest, opts.root);
   renameSync(part, dest);
   return dest;
 }
