@@ -397,7 +397,7 @@ The fake speaks Decision 1's argv (it parses and records the flags it receives, 
 
 ### Task 20: Claude Code auto mode and its own `Bash` — tier: opus — after the auto-modes plan's AM-0
 
-*Added 2026-11-16 (owner D2a), widened 2026-11-18 (Q1(b)).* Planned in full in `docs/superpowers/plans/2026-11-18-sub-project-7e-auto-modes.md` §2: `--permission-mode auto` by default (`agents.claudeCode.autoMode`), the launch check and backstop reworked for auto mode, `Bash` in `--tools` in place of `mcp__finisher__shell`, Git Bash checked on Windows.
+*Added 2026-11-16 (owner D2a), widened 2026-11-18 (Q1(b)).* Planned in full in `docs/superpowers/plans/2026-11-18-sub-project-7e-auto-modes.md` §2: `--permission-mode auto` by default (`agents.claudeCode.autoMode`), the launch check and backstop reworked for auto mode, `Bash` in `--tools` and Finisher's brokered shell deleted, Claude Code's own Bash sandbox on by default where 2.1.321 has one (Task 18 checks), Git Bash checked on Windows.
 
 ## What must be verified against the real CLI
 
