@@ -9,7 +9,8 @@ should-fixes 1, 2, 4, the nits; file should-fix 3 as an issue. Test-first, one m
 - Filed #242 (should-fix 3); noted liveRecords cost and Windows residuals on #241.
 
 ## Next step
-- Merge `home/sp4c-edit-breadth`; full verification; workspace `cargo test`; `pnpm e2e`.
+- Final batch on 4087b930 (integration merged): fmt, build, clippy, fin-node tests, tsc,
+  pnpm test, gates, workspace cargo test, FIN_REQUIRE_LANDLOCK=1 pnpm e2e. Then delete this file.
 
 ## Blockers/questions
 - none
