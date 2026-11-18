@@ -91,7 +91,7 @@ function fakes(fake: FakeJob = {}) {
   const registry = {
     ensure: () => Effect.void,
     resolveBranch: (_: string, b: string) => Effect.succeed(b),
-    snapshot: () => Effect.succeed(SNAPSHOT),
+    snapshot: () => Effect.succeed({ ...SNAPSHOT, generation: { incarnation: "i", n: 0 } }),
   };
   const evalFrame = (_p: string, _b: string, _tl: string, at: string) => Effect.succeed(planJson(at));
   const capabilities = () => Effect.sync(() => (order.push("caps"), {}));
@@ -294,7 +294,7 @@ async function setup() {
   const registry = {
     ensure: () => Effect.void,
     resolveBranch: (_: string, b: string) => Effect.succeed(b),
-    snapshot: (_: string, b: string) => Effect.tryPromise({ try: async () => JSON.parse(await p.engine.snapshot(b)) as { rev: number; project: unknown }, catch: toFinError }),
+    snapshot: (_: string, b: string) => Effect.tryPromise({ try: async () => JSON.parse(await p.engine.snapshot(b)) as { rev: number; project: unknown; generation: { incarnation: string; n: number } }, catch: toFinError }),
   };
   const service = makePreviewFramesService({ registry, evalFrame: evalFrameVia(projects.onBranch), engine, capabilities: caps, cache: () => cache });
   const ask = (over: Record<string, unknown> = {}) => Effect.runPromise(Effect.result(service.request(OWNER, { projectId: pid, timeline: "tl1", at: ["0", "1/10"], ...over })));

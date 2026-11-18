@@ -11201,7 +11201,8 @@ export interface PreviewFramesParams {
   /**
    * Draw these items alone on transparent black (sorted, distinct, 1 to
    * [`PREVIEW_MAX_LAYERS`]); every layer when absent. Top-level layers only: an item inside a
-   * nested timeline is not selectable (select its group item instead).
+   * nested timeline is not selectable (select its group item instead). A video layer's
+   * straight-alpha raster clips where its source is out of gamut (RGB above 1.0).
    */
   layers?: string[];
   /**

@@ -197,6 +197,7 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
         let mut pics = Pictures::new(
             Sources::new(&manifest, &mut warm.sources, &warm.backends),
             &warm.fonts,
+            &snapshot.project,
             &mut warm.pictures,
             &svg_checks,
             size,
