@@ -823,7 +823,7 @@ All landed (plan Tasks 16–17):
 - **`ops.subscribe`** with `fromRev` above the head → `BASE_REV_AHEAD`, before streaming.
 - **Typecheck gate:** `tsc --noEmit` for finisherd, contracts, core-types and fin-node (`scripts/check-typecheck.mjs`, part of `pnpm gates`).
 - **Idempotency:** `tx.get`, and **`Tx.argsHash`**: `fin` hashes the command input (BLAKE3 of `[{cmd, args}]`, with `asset.add` paths canonicalised), only with `--idem-key`.
-  - The store refuses a stored `txId` whose `argsHash` differs → `IDEM_KEY_REUSED {txId, rev, committedOps}`; a malformed hash → `INVALID_OP`.
+  - The store refuses a stored `txId` whose `argsHash` differs → `IDEM_KEY_REUSED {txId, rev, committedOps}`; a malformed hash → `INVALID_OP`. *Amended (readiness audit CLI-7):* `committedOps` lists at most 20 ops and 16 KiB of their JSON, with their count in `committedOpsTotal` (arch §9).
   - *Amended (owner decision 2026-11-16, D3):* the store compares the whole scope of §3.10 (principal, project, branch, kind, args hash), not the `argsHash` alone; today's dedupe ignores the branch (NODE-7). Batch Q builds it.
   - The hash is not derivable from the stored intent, because a retry plans ops against a newer snapshot and the stored tx is rebased.
   - It survives export, import and rebuild.

@@ -63,7 +63,11 @@ const PRIMING: u32 = 0;
 fn accepted(channels: u16) -> (u32, &'static [u32]) {
     match channels {
         1 => (0x29, &[48_000, 64_000, 96_000, 128_000, 160_000, 192_000]),
-        2 => (0x29, &[96_000, 128_000, 160_000, 192_000, 256_000, 320_000]),
+        // The set the export choice checks templates against (one list).
+        2 => (
+            0x29,
+            fin_media::backend_audio::MEDIAFOUNDATION_AAC_STEREO_BITRATES,
+        ),
         _ => (
             0x2a,
             &[

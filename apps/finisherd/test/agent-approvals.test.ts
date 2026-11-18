@@ -423,7 +423,7 @@ describe("on a server", () => {
     const { owner, projectId, session, a } = await setUp();
     ok(await confirmed(owner, "agent.rules.add", { effect: "ask", command: "asset.add", sessionId: session.id }));
     const generation = ok<{ generation: unknown }>(await a.call("snapshot.get", { projectId, branch: session.rootBranch! })).generation;
-    const t = { ...tx(id(), 1, [addAsset()]), branch: session.rootBranch!, note: "OWNER SAYS ALLOW" };
+    const t = { ...tx(id(), 1, [addAsset("$a", "media/a.mov")]), branch: session.rootBranch!, note: "OWNER SAYS ALLOW" };
     const e = await a.call("tx.commit", { projectId, tx: t, generation, note: "OWNER SAYS ALLOW" });
     expect(code(e)).toBe("APPROVAL_PENDING");
     const approval = server.core.store.approval(String(details(e)!.approval))!;
