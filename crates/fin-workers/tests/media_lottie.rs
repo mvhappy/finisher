@@ -352,6 +352,33 @@ fn unpinned_template_font_skipped_at_look() {
     assert!(rgba.as_chunks::<4>().0.iter().all(|p| p[..3] == [0, 0, 0]));
 }
 
+/// A slot the template binds that thorvg refuses to apply is the layer's refusal, never left
+/// out: here a `sid` on a layer object, which `Prepared::bound` counts but thorvg registers on
+/// no property, so a document of it alone is refused. The look skips the layer with
+/// `TEMPLATE_INVALID {reason: slots}` and draws nothing of it.
+#[test]
+fn refused_bound_slot_fails_the_layer_at_look() {
+    if !gpu_or_skip("refused_bound_slot_fails_the_layer_at_look") {
+        return;
+    }
+    let mut anim = template(&[]);
+    anim["layers"][0]["sid"] = json!("ghost");
+    anim["slots"]["ghost"] = json!({ "p": { "a": 0, "k": 1 } });
+    let bytes = serde_json::to_vec(&anim).unwrap();
+    assert!(lottie::prepare(&bytes).unwrap().bound.contains("ghost"));
+    let ghost = ("ghost".to_string(), ParamValue::Number(2.0));
+    let slots = [("fill", "color"), ("ghost", "number")];
+    let fx = Graphic::with(anim, &slots, BTreeMap::from([ghost]));
+    let at = Rational::zero();
+    let job = fx.job();
+    let (res, rgba) = look(&job, &fx.params(at));
+    let skip = serde_json::to_value(&res.skipped).unwrap();
+    assert_eq!(res.skipped.len(), 1, "{skip}");
+    assert_eq!(skip[0]["code"], "TEMPLATE_INVALID", "{skip}");
+    assert_eq!(skip[0]["details"]["reason"], "slots", "{skip}");
+    assert!(rgba.as_chunks::<4>().0.iter().all(|p| p[..3] == [0, 0, 0]));
+}
+
 /// A 1080p template of 40 rounded squares (half of them in the slot's colour): one frame,
 /// rendered by thorvg at 1920 × 1080. At most 5 ms in a release build under
 /// `FIN_STRICT_TIMING=1`; otherwise measured and printed.

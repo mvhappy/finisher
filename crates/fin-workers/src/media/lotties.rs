@@ -10,8 +10,11 @@
 //! template's) are laid out by `fin-text` with the pinned faces and drawn by `fin-captions` at
 //! twice the template's raster scale (its own limits are checked before it draws), and
 //! written into the template (`Prepared::instantiate`; a new text is a new load); the other
-//! slots become one thorvg slot document (colours, numbers, vec2s, and image slots decoded by
-//! `fin-graphics::image` and handed over as PNGs Finisher encodes); the frame is
+//! slots some property or asset of the template binds (`Prepared::bound`; a declared slot
+//! nothing binds draws nothing and is left out, as `media.templateCheck` leaves it) become one
+//! thorvg slot document (colours, numbers, vec2s, and image slots decoded by
+//! `fin-graphics::image` and handed over as PNGs Finisher encodes), set in one call, whose
+//! refusal is the layer's `TEMPLATE_INVALID {reason: slots}`; the frame is
 //! `round_half_even(time × fr)` clamped to the template's frames; the raster size is the
 //! ladder size (`fin_media::raster::ladder_size`) of the composition's size at the layer's
 //! effective scale (`fit` base box × transform scale × `out / timeline`), at most
@@ -28,15 +31,13 @@
 //! loops are `fin-graphics`' (`draw_texts`, `decode_images`), so its counted-allocator tests run
 //! the same code. Frames are cached by (fingerprint, slot key, frame,
 //! size) with an LRU bound of [`CACHE_BYTES`]; the slot document is rebuilt only when the slot
-//! key (the plan's slot values, the image slots' fingerprints, the size, the pins) changes.
+//! key (the plan's values of the bound and text slots, the image slots' fingerprints, the size,
+//! the pins) changes.
 //!
 //! thorvg's raster is native C++ and **T1 only** (Decision 25): both compositors get the same
 //! bytes, so the GPU composite is compared with the reference over this raster. A template
 //! that crashes thorvg takes this worker with it; `media.templateCheck` (Task 24) runs it in a
 //! throwaway worker first.
-//!
-//! **Not yet reached:** the compositor's layer walk (`fin-compositor/src/source.rs`) still asks
-//! the provider only for clip and image layers; graphic layers are drawn once it asks for them.
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -348,14 +349,15 @@ fn with_texts(
     Ok(())
 }
 
-/// The layer's other slot values (none: the template's own), within `b`, and what thorvg keeps
-/// of them once applied.
-fn slot_values(
+/// The layer's other slots as one document (`None`: the template's own values), within `b`,
+/// and what thorvg keeps of it once applied. Only the slots the template binds are set
+/// (`lottie::bound_values`): an unbound image slot is not even decoded.
+fn slot_document(
     t: &Loaded,
     g: &GraphicPlan,
     b: &mut Budget,
     ctx: &Ctx<'_>,
-) -> Result<(BTreeMap<String, SlotValue>, u64), LayerIssue> {
+) -> Result<(Option<String>, u64), LayerIssue> {
     let mut values = BTreeMap::new();
     let mut assets = Vec::new();
     for (id, v) in &g.slots {
@@ -373,6 +375,8 @@ fn slot_values(
             _ => {}
         }
     }
+    let mut values = lottie::bound_values(values, &t.prepared.bound);
+    assets.retain(|(id, _)| t.prepared.bound.contains(*id));
     let items: Vec<(&str, &str)> = assets.iter().map(|(id, a)| (*id, a.as_str())).collect();
     let decoded = budget::decode_images(b, &items, |a, max| image_file(a, max, ctx), issue)?;
     let sizes: Vec<Size> = decoded.iter().map(|(_, i)| i.size).collect();
@@ -381,50 +385,22 @@ fn slot_values(
     }
     b.reserve(budget::slot_doc_cost(&sizes), "slot document")
         .map_err(issue)?;
-    Ok((values, budget::kept_slots_cost(&sizes)))
+    let doc = lottie::slots_json(&values, &t.prepared.slots).map_err(issue)?;
+    Ok((doc, budget::kept_slots_cost(&sizes)))
 }
 
-/// Sets `values` (slots of `known`) on `template` as one document, or its own values for none.
-/// A template may declare slots no property of it uses, and thorvg refuses a document naming
-/// only those (`INVALID_ARGUMENT`): then each value is tried alone and the ones it takes are set
-/// together, the rest left out, as nothing draws through them (`media.templateCheck`'s rule,
-/// 6D Task 24). Any other refusal is the error.
-fn apply_slots(
-    template: &mut Template,
-    values: BTreeMap<String, SlotValue>,
-    known: &[String],
-) -> Result<(), CoreError> {
-    let unbound = |e: &CoreError| e.details["result"] == lottie::INVALID_ARGUMENT;
-    let Some(doc) = lottie::slots_json(&values, known)? else {
-        return template.clear_slots();
-    };
-    match template.set_slots(&doc) {
-        Err(e) if unbound(&e) => {}
-        done => return done,
-    }
-    let mut bound = BTreeMap::new();
-    for (id, v) in values {
-        let one = BTreeMap::from([(id, v)]);
-        let Some(doc) = lottie::slots_json(&one, known)? else {
-            continue;
-        };
-        match template.set_slots(&doc) {
-            Ok(()) => bound.extend(one),
-            Err(e) if unbound(&e) => {}
-            Err(e) => return Err(e),
-        }
-    }
-    template.clear_slots()?;
-    match lottie::slots_json(&bound, known)? {
-        Some(doc) => template.set_slots(&doc),
-        None => Ok(()),
-    }
+/// The plan's slot values a frame of `p` depends on: those of the slots it binds and of its
+/// text slots. A declared slot nothing binds, animated or not, changes nothing drawn.
+fn keyed_slots<'a>(p: &Prepared, g: &'a GraphicPlan) -> BTreeMap<&'a String, &'a PlanValue> {
+    let drawn = |id: &String| p.bound.contains(id) || p.texts.iter().any(|t| &t.id == id);
+    g.slots.iter().filter(|(id, _)| drawn(id)).collect()
 }
 
-/// The slot key: what the slot document depends on besides the template.
-fn slot_key(g: &GraphicPlan, raster: Size, ctx: &Ctx<'_>) -> String {
-    let images: Vec<Option<&str>> = g
-        .slots
+/// The slot key: what the frame depends on besides the template and its time: the values of
+/// [`keyed_slots`], the image slots' fingerprints, the size and the pins.
+fn slot_key(t: &Loaded, g: &GraphicPlan, raster: Size, ctx: &Ctx<'_>) -> String {
+    let slots = keyed_slots(&t.prepared, g);
+    let images: Vec<Option<&str>> = slots
         .values()
         .map(|v| match v {
             PlanValue::Asset { asset } => ctx.manifest.asset(asset).map(|a| a.fingerprint.as_str()),
@@ -432,7 +408,7 @@ fn slot_key(g: &GraphicPlan, raster: Size, ctx: &Ctx<'_>) -> String {
         })
         .collect();
     hash(&json!({
-        "slots": g.slots, "images": images, "size": [raster.width, raster.height], "pins": &ctx.project.fonts,
+        "slots": slots, "images": images, "size": [raster.width, raster.height], "pins": &ctx.project.fonts,
     }))
 }
 
@@ -471,7 +447,7 @@ pub(super) fn picture<'a>(
     with_texts(t, g, raster_scale, &mut b, ctx)?;
     let info = t.template.as_ref().expect("loaded above").1;
     let frame = lottie::frame_index(g.time, t.rate, 0, i64::from(info.count())) as u32;
-    let key = slot_key(g, size, ctx);
+    let key = slot_key(t, g, size, ctx);
     let fingerprint = t.fingerprint.clone();
     let cached = s.frames.iter().position(|f| {
         f.fingerprint == fingerprint && f.key == key && f.frame == frame && f.size == size
@@ -482,10 +458,13 @@ pub(super) fn picture<'a>(
             if t.applied.as_deref() != Some(key.as_str()) {
                 // The document applied stays until this one replaces it (reserved in
                 // `with_texts`).
-                let (values, kept) = slot_values(t, g, &mut b, ctx)?;
+                let (doc, kept) = slot_document(t, g, &mut b, ctx)?;
                 let (template, _) = t.template.as_mut().expect("loaded above");
                 t.applied = None;
-                apply_slots(template, values, &t.prepared.slots).map_err(issue)?;
+                match doc {
+                    Some(doc) => template.set_slots(&doc).map_err(issue)?,
+                    None => template.clear_slots().map_err(issue)?,
+                }
                 t.applied = Some(key.clone());
                 t.kept_slots = kept;
             }
@@ -519,6 +498,30 @@ pub(super) fn picture<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only the bound and text slots' values key a frame: an unused slot's value (here moving
+    /// from frame to frame) keeps the frame cache's key, a bound one's changes it.
+    #[test]
+    fn unbound_slots_do_not_key_a_frame() {
+        let layer = json!({ "ty": 3, "ip": 0, "op": 30, "st": 0, "sr": 1,
+            "ks": { "o": { "a": 0, "k": 100, "sid": "fade" } } });
+        let t = json!({ "v": "5.7.0", "fr": 30, "ip": 0, "op": 30, "w": 10, "h": 10,
+            "layers": [layer], "slots": { "fade": { "p": { "a": 0, "k": 100 } },
+                                          "unused": { "p": { "a": 0, "k": 1 } } } });
+        let p = lottie::prepare(t.to_string().as_bytes()).unwrap();
+        assert_eq!(p.bound.iter().collect::<Vec<_>>(), ["fade"]);
+        let plan = |fade: f64, unused: f64| GraphicPlan {
+            asset: "g".into(),
+            time: Rational::zero(),
+            slots: BTreeMap::from([
+                ("fade".to_string(), PlanValue::Number(fade)),
+                ("unused".to_string(), PlanValue::Number(unused)),
+            ]),
+        };
+        let key = |g: &GraphicPlan| hash(&json!(keyed_slots(&p, g)));
+        assert_eq!(key(&plan(50.0, 1.0)), key(&plan(50.0, 2.0)));
+        assert_ne!(key(&plan(50.0, 1.0)), key(&plan(60.0, 1.0)));
+    }
 
     #[test]
     fn the_budget_holds_the_largest_raster_and_refuses_a_huge_slot() {

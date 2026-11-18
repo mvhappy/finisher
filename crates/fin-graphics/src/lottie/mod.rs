@@ -48,9 +48,6 @@ pub use text::{
 pub const THORVG_VERSION: &str = sys::VERSION;
 /// The largest raster side thorvg draws.
 pub const MAX_SIDE: u32 = sys::MAX_SIDE;
-/// thorvg's `INVALID_ARGUMENT`, as a [`Template::set_slots`] refusal's `details.result`: among
-/// others, a document naming only slots no property of the template uses.
-pub const INVALID_ARGUMENT: i32 = sys::INVALID_ARGUMENT;
 
 fn lock() -> MutexGuard<'static, ()> {
     sys::LOCK.lock().unwrap_or_else(|e| e.into_inner())
