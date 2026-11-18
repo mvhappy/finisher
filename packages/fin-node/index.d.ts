@@ -564,10 +564,11 @@ export declare const testHooks:
       libraryProbeStarted(root: string): number;
       /** Writes a small `png`/`jpeg`/`webp` (64x48), `svg` (640x360), `dotlottie`, `cube`
        * (4³), `wav` (1 s, 48 kHz stereo; `wav:<seconds>`, 1–600, for longer), `m4a` (2 s,
-       * 48 kHz stereo) or `mp4-r90` (a portrait clip: 320x180 coded, a 90° `tkhd` matrix)
-       * fixture. */
+       * 48 kHz stereo), `mp4-r90` (a portrait clip: 320x180 coded, a 90° `tkhd` matrix), or an
+       * audio container: `flac`, `aiff`, `caf` (2 s, 48 kHz stereo), `ogg` (Vorbis silence,
+       * 12,800 frames at 48 kHz) or `mp3` (200 frames at 48 kHz behind a Xing frame) fixture. */
       writeFixture(
-        kind: "png" | "jpeg" | "webp" | "svg" | "dotlottie" | "cube" | "wav" | `wav:${number}` | "m4a" | "mp4-r90",
+        kind: "png" | "jpeg" | "webp" | "svg" | "dotlottie" | "cube" | "wav" | `wav:${number}` | "m4a" | "mp4-r90" | "flac" | "aiff" | "caf" | "ogg" | "mp3",
         path: string,
       ): void;
       /** Packs an unpacked plugin into a `.finpkg`; returns the archive's SHA-256. */

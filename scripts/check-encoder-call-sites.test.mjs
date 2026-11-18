@@ -51,6 +51,14 @@ test("the compression session wrapper is called only from apple/encode.rs", () =
   }
 });
 
+test("Microsoft's AAC encoder MFT is named only in the Media Foundation AAC module (6C Task 16)", () => {
+  const guid = "const AAC_ENCODER: GUID = GUID::from_u128(0x93af0c51_2275_45d2_a35b_f2ba21caed00);\n";
+  assert.equal(gate(fixtureRoot({ "crates/fin-codecs/src/audio/os/mf.rs": guid })).code, 0);
+  const r = gate(fixtureRoot({ "crates/fin-codecs/src/audio/registry.rs": guid, "crates/fin-codecs/src/mf/encode.rs": "const C: GUID = CLSID_AACMFTEncoder;\n" }));
+  assert.equal(r.code, 1);
+  assert.equal(r.out.trim().split("\n").filter((l) => l.includes("Microsoft's AAC encoder MFT")).length, 2, r.out);
+});
+
 test("each encoder primitive is allowed only in its backend's file", () => {
   const ok = fixtureRoot({
     "crates/fin-codecs/src/apple/sys/compress.rs": "fn f() { VTCompressionSessionCreate(a); }\n",

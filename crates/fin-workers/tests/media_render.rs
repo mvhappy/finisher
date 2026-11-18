@@ -765,6 +765,17 @@ fn job_media_hw_is_the_decoder_that_opened() {
     assert_eq!(report(&run).frames, 30);
     let media = &run.result()["media"];
     assert_eq!(media["codec"], "av1", "{media}");
-    assert_eq!(media["backend"], "dav1d", "{media}");
-    assert_eq!(media["hw"], false, "{media}");
+    // The next in line opened: Microsoft's decoder on Windows (DXVA, hardware) where its AV1
+    // extension is installed, else dav1d (software).
+    #[cfg(windows)]
+    let mf_av1 = fin_codecs::mf::decodes(fin_media::VideoCodec::Av1);
+    #[cfg(not(windows))]
+    let mf_av1 = false;
+    let (backend, hw) = if mf_av1 {
+        ("mf-ms", true)
+    } else {
+        ("dav1d", false)
+    };
+    assert_eq!(media["backend"], backend, "{media}");
+    assert_eq!(media["hw"], hw, "{media}");
 }

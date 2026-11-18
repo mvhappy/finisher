@@ -40,6 +40,9 @@ objc2-core-foundation = { workspace = true }
 objc2-core-media = { workspace = true }
 objc2-core-video = { workspace = true }
 objc2-video-toolbox = { workspace = true }
+# AudioToolbox (6C Task 15): AAC decode and AAC-LC encode with the OS codec.
+objc2-audio-toolbox = { workspace = true }
+objc2-core-audio-types = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true }

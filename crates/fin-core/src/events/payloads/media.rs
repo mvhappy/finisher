@@ -1,5 +1,5 @@
 //! The media engine's diagnostics (sub-project 6 spec §15, 6A plan Task 14, 6B-1 plan Task 19):
-//! the optional `media` object of `job.done` (`kv` 2), `media.capabilities` (`kv` 3) and
+//! the optional `media` object of `job.done` (`kv` 2), `media.capabilities` (`kv` 4) and
 //! `render.stats`.
 //!
 //! Every field is `meta`: numbers, booleans, closed enums, or a [`Name`] from the tables in
@@ -317,13 +317,20 @@ approx_struct!(CodecEntry {
     guidance
 });
 
-/// One audio codec on this machine (none before 6C: the rows carry the guidance).
+/// One audio codec (and profile, for HE-AAC) on this machine.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioCodecEntry {
     // `MEDIA_AUDIO_CODECS`.
     #[serde(deserialize_with = "names_media::media_audio_codec")]
     pub codec: Name,
+    /// The profile the row is about (`MEDIA_PROFILES`: `heAac`); absent, the codec as a whole.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "names_media::opt_media_profile"
+    )]
+    pub profile: Option<Name>,
     pub decode: SupportClass,
     pub encode: SupportClass,
     pub backends: Vec<BackendEntry>,
@@ -332,6 +339,7 @@ pub struct AudioCodecEntry {
 }
 approx_struct!(AudioCodecEntry {
     codec,
+    profile,
     decode,
     encode,
     backends,
@@ -434,7 +442,7 @@ approx_struct!(GpuEntry {
     pin_source
 });
 
-/// `media.capabilities` (`kv` 3, 6B-1 plan Decision 19; 6D): once per server run, what the media
+/// `media.capabilities` (`kv` 4, 6B-1 plan Decision 19; 6D; 6C: audio profile rows): once per server run, what the media
 /// worker can decode and encode per codec, profile and bit depth (with the guidance codes of
 /// every gap), its audio rows, the encoders that passed their test clip with their session
 /// limits and adapters, the GPU it draws on (with how it was chosen and whether it was pinned)

@@ -4,10 +4,10 @@
 //! [--vfr] [--rotate 0|90|180|270] [--keyint N] [--crf N] [--preset N] [--seed N]
 //! [--edits FRAMES:FROM|-,…] [--flash I,J,…] [--grey BASE,STEP]`.
 //!
-//! `--codec` is AV1 (SVT-AV1, the default) or H.264/HEVC from the OS encoder (VideoToolbox on
-//! macOS, through `EncodePurpose::TestFixture`; elsewhere `CODEC_UNAVAILABLE` until the OS
-//! encoders of Task 7 and 6B-2). `--main10` makes HEVC Main 10; `--b-frames` lets H.264 and
-//! HEVC reorder frames.
+//! `--codec` is AV1 (SVT-AV1, the default) or H.264/HEVC from the OS encoder through
+//! `EncodePurpose::TestFixture` (VideoToolbox on macOS; H.264 from Media Foundation on Windows,
+//! a hardware MFT first; elsewhere `CODEC_UNAVAILABLE` until 6B-2). `--main10` makes HEVC
+//! Main 10; `--b-frames` lets H.264 and HEVC reorder frames.
 //!
 //! `--edits` writes that edit list in place of the computed one, in frame lengths: `5:-,10:5`
 //! is 5 frames of nothing, then 10 frames of the media from its frame 5.
