@@ -92,12 +92,28 @@ const SQL = {
     ON CONFLICT (projectId) DO UPDATE SET rulesHash = excluded.rulesHash, trustedAt = excluded.trustedAt, by = excluded.by`,
 } as const;
 
+/**
+ * A row's `where`, decoded strictly (`RuleWhere`): `null` when it does not decode (a condition
+ * since removed, such as `unlicensedDownload`, 7G Task 13), and the row is refused.
+ */
+function whereOf(json: string): Rule["where"] | null {
+  try {
+    return decodeWhere(JSON.parse(json));
+  } catch {
+    return null;
+  }
+}
+
 function toRule(r: RuleRow): LocalRule {
+  const where = r.where === null ? undefined : whereOf(r.where);
+  // A row whose `where` is refused never applies as written, nor widened without it: it stands as
+  // a deny of everything in its scope (as an unreadable layer does) until a person removes it.
+  const refused = where === null;
   return {
     id: r.id,
-    effect: r.effect as Rule["effect"],
-    command: r.command,
-    ...(r.where === null ? {} : { where: decodeWhere(JSON.parse(r.where)) }),
+    effect: refused ? "deny" : (r.effect as Rule["effect"]),
+    command: refused ? "**" : r.command,
+    ...(where === undefined || where === null ? {} : { where }),
     layer: "local",
     source: r.source,
     ...(r.createdBy === null ? {} : { createdBy: r.createdBy }),
