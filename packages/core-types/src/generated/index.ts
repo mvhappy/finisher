@@ -2123,6 +2123,22 @@ export type HelloRole = "worker" | "helper";
  */
 export type PlacementOutcome = "clean" | "relocated" | "conflict";
 /**
+ * The session's harness as the hook protocol carries it: one this build knows, or a newer
+ * host's kept as sent (review of audit PLUG-1: a new harness must not fail an older plugin's
+ * decode, which would fail its blocking hooks closed). fin-core's [`Harness`] stays closed.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "HookHarness".
+ */
+export type HookHarness = Harness | string;
+/**
+ * The session's mode as the hook protocol carries it: as [`HookHarness`], for [`AgentMode`].
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "HookMode".
+ */
+export type HookMode = AgentMode | string;
+/**
  * A hook's answer (Decision 2): one JSON object on stdout, or a `plugin.hook` job's result.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -8683,9 +8699,9 @@ export interface HookRequest {
  * via the `definition` "HookSession".
  */
 export interface HookSession {
-  harness: Harness;
+  harness: HookHarness;
   id: string;
-  mode: AgentMode;
+  mode: HookMode;
   /**
    * The session's role name.
    */

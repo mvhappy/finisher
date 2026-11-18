@@ -8250,6 +8250,17 @@
       ],
       "type": "object"
     },
+    "HookHarness": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Harness"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "description": "The session's harness as the hook protocol carries it: one this build knows, or a newer\nhost's kept as sent (review of audit PLUG-1: a new harness must not fail an older plugin's\ndecode, which would fail its blocking hooks closed). fin-core's [`Harness`] stays closed."
+    },
     "HookInput": {
       "additionalProperties": false,
       "description": "A hook command (spec §8.10; plan 7C Decision 7).",
@@ -8301,6 +8312,17 @@
         "home"
       ],
       "type": "object"
+    },
+    "HookMode": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AgentMode"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "description": "The session's mode as the hook protocol carries it: as [`HookHarness`], for [`AgentMode`]."
     },
     "HookOnTimeout": {
       "description": "What a hook's timeout or other failure answers (Decision 3; `HookSpec.onTimeout` in\n`@finisher/contracts` for a command hook, `HookContribution.onTimeout` for a\nplugin handler).",
@@ -8446,13 +8468,13 @@
       "description": "The session an event belongs to.",
       "properties": {
         "harness": {
-          "$ref": "#/$defs/Harness"
+          "$ref": "#/$defs/HookHarness"
         },
         "id": {
           "type": "string"
         },
         "mode": {
-          "$ref": "#/$defs/AgentMode"
+          "$ref": "#/$defs/HookMode"
         },
         "role": {
           "description": "The session's role name.",

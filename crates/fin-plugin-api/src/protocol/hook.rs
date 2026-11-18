@@ -211,6 +211,36 @@ impl HookReply {
 /// What a `plugin.hook` v1 job returns.
 pub type HookOut = HookReply;
 
+/// The session's harness as the hook protocol carries it: one this build knows, or a newer
+/// host's kept as sent (review of audit PLUG-1: a new harness must not fail an older plugin's
+/// decode, which would fail its blocking hooks closed). fin-core's [`Harness`] stays closed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum HookHarness {
+    Known(Harness),
+    Other(String),
+}
+
+/// The session's mode as the hook protocol carries it: as [`HookHarness`], for [`AgentMode`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum HookMode {
+    Known(AgentMode),
+    Other(String),
+}
+
+impl From<Harness> for HookHarness {
+    fn from(h: Harness) -> Self {
+        HookHarness::Known(h)
+    }
+}
+
+impl From<AgentMode> for HookMode {
+    fn from(m: AgentMode) -> Self {
+        HookMode::Known(m)
+    }
+}
+
 /// The session an event belongs to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -218,8 +248,8 @@ pub struct HookSession {
     pub id: String,
     /// The session's role name.
     pub role: String,
-    pub mode: AgentMode,
-    pub harness: Harness,
+    pub mode: HookMode,
+    pub harness: HookHarness,
     /// The branch the session's root works on, when it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub root_branch: Option<String>,
