@@ -175,7 +175,8 @@ impl AudioReader {
 /// `fin-probe` reports): its priming skipped, its valid frames presented, the packets' rest the
 /// padding; `MEDIA_CORRUPT` for a table that does not fit its packets or that symphonia read
 /// (`pakt.1`: it stated a delay, padding or length) where `fin_container::caf` did not. No
-/// decoder trims any priming itself. Any other reader's own delay, padding and length stand. HE-AAC decodes at its SBR rate, twice the core rate a CAF `desc` states (and its
+/// decoder trims any priming itself. Any other reader's own delay, padding and length stand.
+/// HE-AAC decodes at its SBR rate, twice the core rate a CAF `desc` states (and its
 /// `pakt` counts in), and HE-AAC v2's mono core to stereo: the counts are scaled to the
 /// decoder's rate (the duration `fin-probe` reports at the core rate is unchanged).
 fn present_aac(

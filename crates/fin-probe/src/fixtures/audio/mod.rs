@@ -1,9 +1,10 @@
 //! Audio container writers for tests (feature `fixtures`): AIFF, CAF (`lpcm`, AAC packets),
-//! FLAC (verbatim subframes), Ogg (Vorbis silence, Opus around given packets) and MP3 (silent Layer III frames,
-//! with or without a Xing/LAME frame). A **`fin-codecs`-free copy** of `fin-codecs`'
-//! `audio::testing` writers (6C plan Task 17: `fin-probe` must not link `fin-codecs`), byte for
-//! byte (`tests/audio_containers.rs`'s `fixture_writers_match_fin_codecs`). Each writer takes interleaved `f32` frames in `[-1, 1]`; nothing is committed,
-//! every fixture is generated at test time.
+//! FLAC (verbatim subframes), Ogg (Vorbis silence, Opus around given packets) and MP3 (silent
+//! Layer III frames, with or without a Xing/LAME frame). A **`fin-codecs`-free copy** of
+//! `fin-codecs`' `audio::testing` writers (6C plan Task 17: `fin-probe` must not link
+//! `fin-codecs`), byte for byte (`tests/audio_containers.rs`'s
+//! `fixture_writers_match_fin_codecs`). Each writer takes interleaved `f32` frames in `[-1, 1]`;
+//! nothing is committed, every fixture is generated at test time.
 
 pub mod aiff;
 pub mod caf;
