@@ -64,7 +64,8 @@
 //   `respond`), after a `remember` wrote its rule (`remember.ts`); a refused answer takes the
 //   rule back. A card whose subject says `remember: false` (a shell under the managed
 //   `sandbox.notEnforced` rule, plan 7D/7E auto modes AM-2: no rule could lift it) refuses an
-//   answer with `remember` (`INVALID_REQUEST {reason: notRememberable}`) and writes nothing. A `budget` card is the runtime's own (`Runtime.approve` with its `add`).
+//   answer with `remember` (`INVALID_REQUEST {reason: notRememberable}`) and writes nothing. A
+//   `budget` card is the runtime's own (`Runtime.approve` with its `add`).
 import { createHmac, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { type Approval, type ApprovalDecision, type Escalation, type FinError, FinRpcs, type FinRpcTag, type ListedRule, type Principal, type RememberScope, type RuleLayer, type Session } from "@finisher/contracts";

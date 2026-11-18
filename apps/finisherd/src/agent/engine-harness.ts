@@ -14,7 +14,12 @@
 // - **Session nodes only** (owner, 2026-11-18, B2): the training journal records approvals from
 //   store cards only and its trace type is fin-core's `DecidedBy {User, Policy}`, so nothing
 //   here reaches the journal; training capture does not see harness decisions for now.
-import type { ProviderEvent } from "@finisher/contracts";
+// - **A request's context** (`requestContext`, moved here from the engine so it keeps call
+//   sites only): what `provider-requests.ts` decides a `request` with, from the live instance.
+import type { ProviderEvent, Session } from "@finisher/contracts";
+import type { RequestContext, RequestEvent } from "./provider-requests.ts";
+import { call, type Live } from "./runtime-live.ts";
+import { unconfinedOf } from "./sandbox.ts";
 
 export type HarnessDecisionEvent = Extract<ProviderEvent, { type: "harnessDecision" }>;
 
@@ -30,5 +35,22 @@ export function harnessDecisionNode(e: HarnessDecisionEvent, callId: string | un
     ...(e.reason === undefined ? {} : { reason: e.reason }),
     ...(e.code === undefined ? {} : { code: e.code }),
     ...(e.risk === undefined ? {} : { risk: e.risk }),
+  };
+}
+
+/**
+ * The context of request `e` of `live`'s run `runId` (module docs): its answer goes back to the
+ * instance; `unconfined` and `cliHome` are its session sandbox's; `callId` is the stored call the
+ * request names, when the provider names one.
+ */
+export function requestContext(live: Live, session: Session, runId: string, e: RequestEvent, node: RequestContext["node"], log: RequestContext["log"]): RequestContext {
+  return {
+    session,
+    runId,
+    node,
+    respond: (a) => call(live.provider.respond(e.id, a)),
+    log,
+    ...{ unconfined: unconfinedOf(live.sandbox), cliHome: live.sandbox?.cliHome },
+    callId: e.providerId === undefined ? undefined : live.calls.get(e.providerId)?.callId,
   };
 }
