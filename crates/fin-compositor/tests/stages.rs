@@ -398,6 +398,7 @@ fn chain_of(kinds: &[&str]) -> StageChain {
         axis_scale: [1.0, 1.0],
         input_level: 0,
         rotation: fin_media::Rotation::R0,
+        part: None,
     };
     let (chain, issues) = StageChain::build(&plan.layers[0], context, &Resources::default());
     assert!(issues.is_empty(), "{issues:?}");

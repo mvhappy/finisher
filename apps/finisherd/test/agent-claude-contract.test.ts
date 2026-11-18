@@ -291,7 +291,7 @@ describe("what each scenario shows (2.1.321)", () => {
 
   test("not_logged_in: the failed turn is PROVIDER_AUTH with the sign-in command as its fix", () => {
     expect(ends("not-logged-in")).toEqual([
-      expect.objectContaining({ type: "turnFailed", error: expect.objectContaining({ code: "PROVIDER_AUTH", fix: "finisherd provider signin claudeCode", details: expect.objectContaining({ reason: "notLoggedIn" }) }) }),
+      expect.objectContaining({ type: "turnFailed", error: expect.objectContaining({ code: "PROVIDER_AUTH", fix: "claude auth login", details: expect.objectContaining({ reason: "notLoggedIn" }) }) }),
     ]);
   });
 

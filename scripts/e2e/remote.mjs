@@ -24,6 +24,7 @@ import { writeFixture } from "./fixture.mjs";
 import { deviceSecrets, httpsCall, newDeviceKey, redeem, RemoteDevice } from "./device-lib.mjs";
 import { assertEqual, consoleRpc, errorCode, fin, live, log, observed, outputs, proveConnection, removeTmp, scenarioTmp, startServer, stopServer, waitFor } from "./lib.mjs";
 import { secretHits } from "./auth-lib.mjs";
+import { withAgentsOff } from "./cli-guard.mjs";
 
 const step = (n, text) => log(`step ${n}: ${text}`);
 const REMOTE_ENV = { FIN_LISTEN: "127.0.0.1:0" };
@@ -57,7 +58,7 @@ export async function run() {
   const project = join(roots, "remote project");
   mkdirSync(sd, { recursive: true, mode: 0o700 });
   mkdirSync(roots);
-  writeFileSync(join(sd, "settings.json"), JSON.stringify({ server: { projectRoots: [roots] } }));
+  writeFileSync(join(sd, "settings.json"), JSON.stringify(withAgentsOff({ server: { projectRoots: [roots] } })));
   const servers = [];
   const stderrs = [];
   const needles = new Set();

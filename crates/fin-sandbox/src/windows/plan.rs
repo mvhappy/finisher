@@ -67,14 +67,12 @@ impl ContainerPlan {
 
     /// The capability of the process's own owner (its session, hook call, job, warm worker or
     /// plugin call), which its process DACL names besides the user (review B1): not the
-    /// toolchain's, a project view's, a sign-in store's or a well-known one.
+    /// toolchain's, a project view's or a well-known one.
     pub fn owner(&self) -> Option<&Capability> {
         self.capabilities.iter().find(|c| {
-            c.name.as_deref().is_some_and(|n| {
-                n != TOOLCHAIN
-                    && !n.starts_with("finisher-signin-")
-                    && !n.starts_with("finisher-pv-")
-            })
+            c.name
+                .as_deref()
+                .is_some_and(|n| n != TOOLCHAIN && !n.starts_with("finisher-pv-"))
         })
     }
 
@@ -97,21 +95,15 @@ pub fn launch(req: &LaunchRequest, policy: &SandboxPolicy) -> Result<ContainerPl
     }
 }
 
-/// `agent`: the project's container; the session's capability, the toolchain's, the harness's
-/// sign-in capability when it has a store, `internetClient` for open egress.
+/// `agent`: the project's container; the session's capability, the toolchain's, the project
+/// view's, `internetClient` for open egress. No capability reaches the CLI's home (spec §8.6.3,
+/// owner question O10).
 pub fn agent(i: &AgentInput, policy: &SandboxPolicy) -> Result<ContainerPlan, String> {
     let mut caps = vec![
         Capability::named(capability::session(&i.session_id)?),
         Capability::named(TOOLCHAIN.into()),
         Capability::named(capability::project_view(&i.project_dir, &policy.deny_read)),
     ];
-    if i.sign_in_store.is_some() {
-        let harness = serde_json::to_value(i.harness)
-            .ok()
-            .and_then(|v| v.as_str().map(str::to_owned))
-            .ok_or("the harness has no name")?;
-        caps.push(Capability::named(capability::sign_in(&harness)?));
-    }
     if matches!(policy.net, Net::Open { .. }) {
         caps.push(Capability::internet());
     }
@@ -216,8 +208,7 @@ mod tests {
             shared_dir: None,
             library_roots: vec![],
             session_dir: r.join("data").join("agents").join("s1"),
-            sign_in_home: None,
-            sign_in_store: None,
+            cli_home: vec![],
             toolchains: vec![],
             server_data: r.join("data"),
             home: r.join("home"),

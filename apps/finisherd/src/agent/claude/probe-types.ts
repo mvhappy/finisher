@@ -31,9 +31,8 @@ export interface ProbeResult {
    */
   readonly restricted?: boolean;
   /**
-   * Windows only (Decision 21): the shell is the `finisher` SDK MCP server's `shell` tool, not
-   * the CLI's `Bash`. Off until Task 13 builds the brokered shell and sets it (owner Q2(a),
-   * 2026-11-12): Windows sessions run `direct` and use the CLI's own `Bash` until then.
+   * Ignored since plan 7D Task 19: Finisher's `shell` is Claude Code's only shell on every OS
+   * (owner question O8). Kept so a probe cache written before it still decodes.
    */
   readonly brokeredShell?: boolean;
   /**

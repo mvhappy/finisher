@@ -26,8 +26,8 @@ pub struct Config {
     pub observed: Option<String>,
     pub version: Option<String>,
     pub account: Option<String>,
-    /// Where each process appends its invocation line (`invocations.rs`): `@store/<name>`,
-    /// `@config/<name>` or a path (`FAKE_CLAUDE_INVOCATIONS`: one).
+    /// Where each process appends its invocation line (`invocations.rs`): `@config/<name>` or a
+    /// path (`FAKE_CLAUDE_INVOCATIONS`: one).
     pub invocations: Vec<String>,
 }
 
@@ -60,17 +60,12 @@ pub fn load() -> Result<Config, String> {
     })
 }
 
-/// `@config/<name>` is `<$CLAUDE_CONFIG_DIR>/<name>`, `@store/<name>` is
-/// `<$CLAUDE_SECURESTORAGE_CONFIG_DIR>/<name>` (the sign-in store: writable in detection's and
-/// every session's sandbox), None when the variable is unset; anything else is a path as given.
+/// `@config/<name>` is `<config dir>/<name>` (`$CLAUDE_CONFIG_DIR`, else `$HOME/.claude`, as the
+/// CLI finds its home: `home.rs`), None when neither is set; anything else is a path as given.
 pub fn observed_path(spec: &str) -> Option<PathBuf> {
-    let under = |var: &str, name: &str| std::env::var_os(var).map(|d| PathBuf::from(d).join(name));
-    if let Some(name) = spec.strip_prefix("@config/") {
-        under("CLAUDE_CONFIG_DIR", name)
-    } else if let Some(name) = spec.strip_prefix("@store/") {
-        under("CLAUDE_SECURESTORAGE_CONFIG_DIR", name)
-    } else {
-        Some(PathBuf::from(spec))
+    match spec.strip_prefix("@config/") {
+        Some(name) => super::home::config_dir().map(|d| d.join(name)),
+        None => Some(PathBuf::from(spec)),
     }
 }
 

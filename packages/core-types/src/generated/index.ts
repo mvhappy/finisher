@@ -3178,12 +3178,20 @@ export interface BlobRef {
   mediaType: Name;
 }
 /**
- * A CLI agent session (spec §8.1, §8.5, §8.6; plan 7C Decision 6).
+ * A CLI agent session (spec §8.1, §8.5, §8.6; plan 7C Decision 6, 7D Task 19).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "AgentInput".
  */
 export interface AgentInput {
+  /**
+   * The CLI's own home (spec §8.6.3, plan 7D Task 19): Claude Code's `~/.claude/` (or
+   * `$CLAUDE_CONFIG_DIR`) and `~/.claude.json`, Codex's `~/.codex/` (or `$CODEX_HOME`), read
+   * and written. Set only on the CLI process's own input (the adapters' CLI spawn and
+   * detection's), never on a process Finisher's shell starts: each root is lifted from
+   * `deny_read` for that process alone. Never on Windows until owner question O10 is answered.
+   */
+  cliHome?: string[];
   fin?: FinEndpoint;
   /**
    * `claudeCode`, `codex` or `fake`; the built-in agent needs no sandbox (spec §8.9).
@@ -3209,17 +3217,6 @@ export interface AgentInput {
    * `<projectDir>/workspace/shared`; written only outside `plan` mode.
    */
   sharedDir?: string;
-  /**
-   * Detection's host sandbox only (plan 7D Decision 19; Claude Code, `host-<ULID>`, `plan`,
-   * no `fin`, not Windows): `<serverData>/providers/claudeCode/home`, **read only** (`auth
-   * status` reads the account's profile there); the store inside it stays read-write.
-   */
-  signInHome?: string;
-  /**
-   * The harness's sign-in store, inside `<serverData>/providers/<harness>/home/` (spec
-   * §8.6): read and written in place (a file, or Claude Code's `store/` directory).
-   */
-  signInStore?: string;
   /**
    * The base toolchain list plus the harness's own (files and directories, read-only).
    */

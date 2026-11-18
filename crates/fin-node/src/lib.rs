@@ -65,6 +65,7 @@ mod library;
 mod maintenance;
 mod media;
 mod models;
+mod mounts;
 mod pipe_client;
 #[cfg(windows)]
 mod pipe_loop;

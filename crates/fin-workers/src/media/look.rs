@@ -155,6 +155,7 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
         let mut pics = Pictures::new(
             Sources::new(&manifest, &mut warm.sources, &warm.backends),
             &warm.fonts,
+            &snapshot.project,
             &mut warm.pictures,
             &svg_checks,
             size,
@@ -164,6 +165,11 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
         let state = warm.gpu.as_mut().expect("made above");
         let started = Instant::now();
         let rendered = state.compositor.render(&state.gpu, &plan, &mut pics, size);
+        // A caption whose glyphs are not the plan's fails the look (6D Decision 18).
+        if let Some(mut e) = pics.take_fatal() {
+            e.details["at"] = json!(t);
+            return Err(job_error(e));
+        }
         let src = &mut pics.sources;
         let frame_micros = micros_since(started);
         let (source, proxy_fallbacks, notices) = (

@@ -28,8 +28,9 @@
 //   card is refused (it is expired) and reaches no one.
 // - **Deny messages.** Every deny carries the server's reason (`denyMessage`), which a provider
 //   shows its model (Claude Code's `deny.message`).
-// - **Unconfined.** `RequestContext.unconfined` (the session sandbox's `agent` profile is not
-//   enforced) is handed to `permissions.ts`, whose managed rule then applies (owner Q3a).
+// - **Unconfined.** `RequestContext.unconfined` (`unconfinedOf`: `true` where the session
+//   sandbox's `agent` profile confines nothing, `"cli"` where only the CLI process runs outside
+//   it, owner question O5) is handed to `permissions.ts`, whose managed rule then applies (owner Q3a).
 // - **Gone.** Requests waiting here are the live instance's: a restart loses them with the
 //   instance (the provider is gone too); an answer then reaches no one and is still recorded.
 // - **Allowed shell calls** (7D Task 12): every allow, by policy or by a person, first opens the
@@ -40,6 +41,7 @@ import { Effect, Exit } from "effect";
 import type { RuntimeAnswer } from "./adapter.ts";
 import type { Clock } from "./clock.ts";
 import { argsHash, type AgentApprovals, requestArgs, subjectOf } from "./approvals.ts";
+import type { CliHomeRule } from "./cli-home.ts";
 import type { ProviderPermissions } from "./permissions.ts";
 
 export type RequestEvent = Extract<ProviderEvent, { type: "request" }>;
@@ -53,8 +55,10 @@ export interface RequestContext {
   /** Answers the provider's request (the error it refused the answer with, if any). */
   readonly respond: (a: RuntimeAnswer) => Promise<FinError | null | undefined>;
   readonly log: (message: string, details: Record<string, unknown>) => void;
-  /** The session's sandbox does not enforce the `agent` profile (`permissions.ts`, owner Q3a). */
-  readonly unconfined?: boolean;
+  /** What of the session confines nothing (`unconfinedOf`; `permissions.ts`, owner Q3a). */
+  readonly unconfined?: boolean | "cli";
+  /** The instance's CLI home (`permissions.ts`'s `cliHome` rule, plan 7D Task 19). */
+  readonly cliHome?: CliHomeRule | undefined;
   /** The Finisher call the request asks about (`request.providerId`'s), when announced. */
   readonly callId?: string | undefined;
 }
@@ -84,7 +88,7 @@ export interface Expiry {
 }
 
 /** Why the runtime denied a request, in words for the provider's model. */
-export function denyMessage(why: { readonly reason: string; readonly rule?: string; readonly layer?: string }): string {
+export function denyMessage(why: { readonly reason: string; readonly rule?: string; readonly layer?: string; readonly folder?: string }): string {
   switch (why.reason) {
     case "rule":
       return `Finisher's rule ${why.rule ?? "?"} (${why.layer ?? "?"} layer) denies this call. Do not retry it.`;
@@ -92,6 +96,19 @@ export function denyMessage(why: { readonly reason: string; readonly rule?: stri
       return "This session is in plan mode: Finisher refuses a write outside the session's workspace.";
     case "unconfined":
       return "The agent sandbox is not enforced on this host: Finisher refuses a write outside the session's workspace.";
+    case "cliHome":
+      // Review 7D-3 S4: a link inside the CLI's skills, plugins or project folder that leads out of it.
+      if (why.rule === "cliHome.linkOut") return "Finisher refuses this path: it is a link inside the CLI's own skills, plugins or project folder that leads outside that folder, which Finisher does not follow (spec §8.6.4). Copy the file into the workspace instead. Do not retry it.";
+      if (why.rule === "cliHome.scheme") return "Finisher refuses a WebFetch URL that is not http or https. Do not retry it.";
+      // Review 7D opus-r3 S5: each refusal says what it is.
+      if (why.rule === "cliHome.protected") return "Finisher refuses this path: this session runs outside the OS sandbox, so its file tools are kept off what the sandbox would deny (credentials, keys, browser profiles, Finisher's own data). Do not retry it.";
+      if (why.rule === "cliHome.aliased") return "Finisher refuses this file, or a search over a folder holding it: it is a hard link to a CLI's sign-in or key file. Do not retry it.";
+      if (why.rule === "cliHome.incomplete") return "Finisher refuses this file tool for now: it could not read, resolve or list a CLI's credential folder in full (unreadable, a link loop, or too many entries), so it cannot tell whether this path leads to a credential. Fix that folder, then retry.";
+      if (why.rule === "cliHome.drift") return "Finisher refuses this file tool for now: a folder on the way to this path changed while it was being checked (review 7D codexo-15). Retry once nothing is moving the folder.";
+      if (why.rule === "cliHome.unscannable") return "Finisher refuses this search: it could not check every folder under it for a link to a sign-in file (a folder it cannot read, or more than 50,000 entries). Search a smaller folder.";
+      if (why.rule === "cliHome.inventoryWritable") return `Finisher refuses this file tool: the CLI home's ${why.folder ?? "folder"} reaches where a Finisher session can write, so the guard cannot rely on it (review 7D codexo-13). A person must move or unlink that folder; do not retry until then.`;
+      if (why.rule === "cliHome.unresolvable") return "Finisher refuses a path it cannot resolve as the CLI would open it (too long, a loop, a dangling link, or a spelling it does not accept). Do not retry it.";
+      return "Finisher refuses a file tool on a CLI's own configuration and sign-in folder. Do not retry it.";
     case "expired":
       return "No one answered this request in time: it is denied.";
     case "user":
@@ -177,17 +194,19 @@ export class ProviderRequests {
     const tool = e.tool ?? "unknown";
     const input = e.input ?? null;
     const base = { requestId: e.id, kind: "provider", tool, input };
-    const answer = async (allow: boolean, node: { readonly reason: string; readonly rule?: string; readonly layer?: string }) => {
+    const answer = async (allow: boolean, node: { readonly reason: string; readonly rule?: string; readonly layer?: string }, folder?: string) => {
       await ctx.node({ ...base, decision: allow ? "allow" : "deny", by: "policy", ...node });
       if (allow) await this.#opened(ctx, tool, input);
-      const err = await ctx.respond(allow ? { kind: "approval", allow, ...callOf(ctx) } : { kind: "approval", allow, message: denyMessage(node) });
+      const err = await ctx.respond(allow ? { kind: "approval", allow, ...callOf(ctx) } : { kind: "approval", allow, message: denyMessage(folder === undefined ? node : { ...node, folder }) });
       if (err) ctx.log("agent runtime: the provider refused an answer", { code: err.code });
     };
-    const decided = await run(this.#d.permissions.explain(ctx.session, { tool, input, ...(ctx.unconfined === true ? { unconfined: true } : {}) }));
+    const decided = await run(this.#d.permissions.explain(ctx.session, { tool, input, ...(ctx.unconfined === true || ctx.unconfined === "cli" ? { unconfined: ctx.unconfined } : {}), ...(ctx.cliHome === undefined ? {} : { cliHome: ctx.cliHome }) }));
     if (Exit.isFailure(decided)) return answer(false, { reason: "rulesUnreadable" });
     const x = decided.value;
     const why = { reason: x.reason, ...(x.rule === undefined ? {} : { rule: x.rule }), ...(x.layer === undefined ? {} : { layer: x.layer }) };
-    if (x.decision !== "ask") return answer(x.decision === "allow", why);
+    // The folder an overlap names, for the person who must fix it (review 7D codexo-13).
+    if (x.folder !== undefined) ctx.log("agent runtime: a CLI-home folder reaches where a session can write", { folder: x.folder, rule: x.rule });
+    if (x.decision !== "ask") return answer(x.decision === "allow", why, x.folder);
     const approvals = this.#d.approvals();
     if (approvals === undefined || x.rule === undefined || x.layer === undefined) return answer(false, { reason: "approvalsUnavailable" });
     const subject = subjectOf({ command: x.command, tag: "provider.request", payload: input, rule: x.rule, layer: x.layer });

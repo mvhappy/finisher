@@ -1,0 +1,43 @@
+{
+  "lines": [
+    {
+      "x": 360,
+      "top": 0,
+      "width": 44682,
+      "height": 5120,
+      "baseline": 4050,
+      "rtl": false,
+      "firstWord": 0,
+      "endWord": 4
+    }
+  ],
+  "words": [
+    {
+      "line": 0,
+      "x": 360,
+      "width": 11040
+    },
+    {
+      "line": 0,
+      "x": 12796,
+      "width": 10474
+    },
+    {
+      "line": 0,
+      "x": 24926,
+      "width": 10234
+    },
+    {
+      "line": 0,
+      "x": 36988,
+      "width": 8054
+    }
+  ],
+  "width": 44682,
+  "height": 5120,
+  "overflow": false,
+  "missing": [],
+  "faces": [
+    "4989b125924991b90d05b2d16e0e388c48f7d5bb8b30539bbf9c755278d0ccaf"
+  ]
+}

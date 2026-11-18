@@ -14,9 +14,10 @@
 // the generated schema" test in `test/library/catalog.test.ts` compares them with the
 // generated JSON schema, so the validator cannot drift from the Rust types. What the names
 // and keys mean is checked later, against the catalog (`core/entry-check.ts`).
-import { type Stats, closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
+import { type BigIntStats, closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import type { DirDone, Placeholder, SampleEntry, ScanBatch, ScanEntry, VolumeIdentity } from "@finisher/core-types";
+import { sameFile } from "../../file-identity.ts";
 import { CatalogFailure } from "./protocol.ts";
 
 export const BATCH_MAX_BYTES = 8 * 1024 * 1024;
@@ -50,7 +51,7 @@ const realpath = (p: string): string => {
 /** Where a checked batch file is: its full path and its `out/` directory's identity. */
 export interface BatchLocation {
   readonly path: string;
-  readonly outDir: Stats;
+  readonly outDir: BigIntStats;
 }
 
 /**
@@ -71,7 +72,7 @@ export function batchPath(ref: BatchFileRef, jobsRoot: string): BatchLocation {
   if (!dir.isDirectory()) throw invalid("outDir");
   const real = realpath(ref.outDir);
   if (!inside(realpath(jobsRoot), real)) throw invalid("outsideJobs");
-  return { path: join(real, ref.file), outDir: lstatSync(real) };
+  return { path: join(real, ref.file), outDir: lstatSync(real, { bigint: true }) };
 }
 
 /** Reads a batch file safely (see the header) and answers its validated lines. */
@@ -79,12 +80,12 @@ export function readBatchFile(ref: BatchFileRef, jobsRoot: string): ScanBatch[] 
   const { path, outDir } = batchPath(ref, jobsRoot);
   let st;
   try {
-    st = lstatSync(path);
+    st = lstatSync(path, { bigint: true });
   } catch {
     throw invalid("missing");
   }
   if (st.isSymbolicLink() || !st.isFile()) throw invalid("notRegular");
-  if (st.size > BATCH_MAX_BYTES) throw invalid("tooLarge", { bytes: st.size });
+  if (Number(st.size) > BATCH_MAX_BYTES) throw invalid("tooLarge", { bytes: Number(st.size) });
   const nofollow = (constants as { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0;
   let fd;
   try {
@@ -94,18 +95,19 @@ export function readBatchFile(ref: BatchFileRef, jobsRoot: string): ScanBatch[] 
   }
   let bytes: Buffer;
   try {
-    const fst = fstatSync(fd);
-    if (!fst.isFile() || fst.ino !== st.ino || fst.dev !== st.dev) throw invalid("replaced");
+    // Bigint identities: Number ones collide past 2^53 (`file-identity.ts`).
+    const fst = fstatSync(fd, { bigint: true });
+    if (!fst.isFile() || !sameFile(fst, st)) throw invalid("replaced");
     let dirNow;
     try {
-      dirNow = lstatSync(dirname(path));
+      dirNow = lstatSync(dirname(path), { bigint: true });
     } catch {
       throw invalid("replaced");
     }
-    if (!dirNow.isDirectory() || dirNow.ino !== outDir.ino || dirNow.dev !== outDir.dev) throw invalid("replaced");
-    if (fst.size > BATCH_MAX_BYTES) throw invalid("tooLarge", { bytes: fst.size });
+    if (!dirNow.isDirectory() || !sameFile(dirNow, outDir)) throw invalid("replaced");
+    if (Number(fst.size) > BATCH_MAX_BYTES) throw invalid("tooLarge", { bytes: Number(fst.size) });
     // One byte more than the cap: a file that grew past it is refused, not truncated.
-    bytes = Buffer.alloc(Math.min(fst.size + 1, BATCH_MAX_BYTES + 1));
+    bytes = Buffer.alloc(Math.min(Number(fst.size) + 1, BATCH_MAX_BYTES + 1));
     let n = 0;
     for (;;) {
       const r = readSync(fd, bytes, n, bytes.length - n, null);

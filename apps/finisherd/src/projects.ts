@@ -129,6 +129,8 @@ export interface ProjectRegistryShape {
   readonly dirOf: (projectId: string) => string | undefined;
   /** The folders of the projects open here now (a device's roots, 5B Decision 32). */
   readonly openDirs: () => ReadonlyArray<string>;
+  /** Every project folder this server knows: open here, closed here, and recorded in `app.db` (read afresh each call). */
+  readonly knownDirs: () => ReadonlyArray<string>;
   /** The folder `app.db` records for a project (where it would be reopened from). */
   readonly indexedDirOf: (projectId: string) => string | undefined;
   readonly resolveBranch: (projectId: string, branch: string) => Effect.Effect<string, FinError>;
@@ -576,6 +578,7 @@ export function makeProjectRegistry(
       isOpen: (projectId) => byId.has(projectId) || closedHere.has(projectId),
       dirOf: (projectId) => byId.get(projectId)?.dir ?? closedHere.get(projectId),
       openDirs: () => [...byId.values()].map((p) => p.dir).concat([...closedHere.values()]),
+      knownDirs: () => [...new Set([...byId.values()].map((p) => p.dir).concat([...closedHere.values()], closed ? [] : index.dirs()))],
       indexedDirOf: (projectId) => (closed ? undefined : index.dirOf(projectId)),
       resolveBranch,
       on,

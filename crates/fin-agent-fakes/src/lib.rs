@@ -20,13 +20,15 @@
 //! `FAKE_CLAUDE_OBSERVED` and `FAKE_CLAUDE_VERSION` win over the sidecar (the crate's own
 //! tests use them). Without a script the fake answers `initialize`, emits `system/init`, and
 //! ends every user turn with a plain `result`. The version defaults to the script's
-//! `version`, else `2.1.321`. `CLAUDE_CONFIG_DIR` is where transcripts live
-//! (`projects/<cwd>/<uuid>.jsonl`); unset, none is kept and `--resume` finds nothing.
+//! `version`, else `2.1.321`. The CLI's home is `CLAUDE_CONFIG_DIR`, else `$HOME/.claude`
+//! (plan 7D Task 19, `claude/home.rs`): transcripts live there (`projects/<cwd>/<uuid>.jsonl`;
+//! with neither variable, none is kept and `--resume` finds nothing), and its skills, agents,
+//! MCP servers (`.claude.json`) and plugins reach `system/init` as the real CLI lists them.
 //!
 //! ## Observed file
 //!
 //! `observed` (else the script's `observed`) is an absolute path, or `@config/<name>` for
-//! `<$CLAUDE_CONFIG_DIR>/<name>` (writable inside the sandbox). The file is a JSON array with
+//! `<the CLI's home>/<name>` (writable by the CLI process inside the sandbox). The file is a JSON array with
 //! one record per process, appended in start order and never removed (a resume test counts
 //! them): `{"id", "pid", "argv", "flags": {"--permission-mode": "manual", "--verbose": true,
 //! "--add-dir": [..], ...}, "envNames": [sorted names, never values], "settings":
@@ -42,17 +44,17 @@
 //! `{"version", "model", "auth", "initialize", "init", "observed", "onInterrupt",
 //! "onSigint", "mcpTimeoutMs", "refuseFlagValues", "steps": [...]}`:
 //!
-//! - `auth` is merged over what `auth status` prints (signed in by default; with
-//!   `"loggedIn": false`, or `CLAUDE_SECURESTORAGE_CONFIG_DIR` naming no folder, the CLI's
-//!   signed-out fields, exit 1). Signed in, `email`/`orgId`/
-//!   `orgName` come from `$CLAUDE_CONFIG_DIR/.claude.json`'s `oauthAccount` (`emailAddress`,
-//!   `organizationUuid`, `organizationName`; the sign-in home's, Decision 19), else `null`.
+//! - `auth` is merged over what `auth status` prints (signed in when the home holds
+//!   `.credentials.json`; with `"loggedIn": false`, or no such file, the CLI's signed-out
+//!   fields, exit 1). Signed in, `email`/`orgId`/`orgName` come from the home's `.claude.json`
+//!   (`$CLAUDE_CONFIG_DIR/.claude.json`, else `$HOME/.claude.json`) `oauthAccount`
+//!   (`emailAddress`, `organizationUuid`, `organizationName`; Decision 19), else `null`.
 //! - `initialize` and `init` are shallow-merged over the `initialize` response and the
 //!   `system/init` line; a value of `"$remove"` deletes that key. Defaults copy the real
 //!   CLI: five built-in `agents`, `capabilities`, the five models (`--model` resolves through
-//!   them, `default` → `claude-opus-5-5`), `memory_paths` absent (present only when
-//!   `--settings` turns `autoMemoryEnabled` on and `CLAUDE_CODE_DISABLE_AUTO_MEMORY` is not
-//!   `1`), `output_style` from `--settings`' `outputStyle`, `tools` from `--tools` (the
+//!   them, `default` → `claude-opus-5-5`), `memory_paths` present (`<home>/projects/<git root,
+//!   else cwd>/memory/`) unless `--settings` or the user's settings turn `autoMemoryEnabled`
+//!   off or `CLAUDE_CODE_DISABLE_AUTO_MEMORY` is `1`, `output_style` from `--settings`' `outputStyle`, `tools` from `--tools` (the
 //!   Linux default set; `--restricted` drops the command tools) less `--disallowedTools`
 //!   (bare names and trailing `*`), plus each connected SDK server's `mcp__<server>__<tool>`.
 //!   A `--settings` file in which a known key has the wrong type is ignored whole.
@@ -135,7 +137,7 @@
 //! schema (`vendor/codex/0.167.0/schema/`) by `tests/fake_codex*.rs`. Every behaviour the real
 //! binary was not seen doing is marked `UNOBSERVED(7E Task 0 Step 3)` in the source.
 //!
-//! **Argv** (Decision 4): `app-server --listen stdio:// --strict-config -c k=v ... --enable F
+//! **Argv** (Decision 4): `app-server --listen stdio:// [--strict-config] -c k=v ... --enable F
 //! ... --disable F ...`, plus `--version` (`codex-cli <version>`). An unknown flag or a missing
 //! subcommand is a usage error (stderr, exit 2). An unknown feature (the rows of the committed
 //! `features.txt`) exits 1 `Unknown feature flag: F`. A `-c` value of the wrong type for a key
