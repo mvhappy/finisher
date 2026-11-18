@@ -538,7 +538,7 @@ struct Speech;
 
 impl Plugin for Speech {
     fn command(&mut self, host: &Host, call: CommandCall) -> Result<CommandOut, PluginError> {
-        let snap = host.snapshot()?;                     // fin_core::model::Project
+        let snap = host.snapshot()?;                     // a Snapshot: derefs to fin_core::model::Project
         let ops = fin_core::compose::caption_import(&snap, /* … */)?;
         Ok(CommandOut::tx(ops))
     }
@@ -968,7 +968,7 @@ Agent §8 defines `SandboxPolicy` and its use for agents and hooks, with a worke
 
 **Rejected or cut:** `tuf` (unmaintained), `gix` (cut with the git transport), `uv` and CPython (cut with Python), LanceDB (not in v1); Ultralytics, aubio, Essentia and whisper-timestamped (copyleft); WhisperX and the original PySceneDetect (Python and ffmpeg dependencies, arch §18).
 
-**As built (8B).** No `jsonschema` crate (Decision 13): command arguments are validated by `fin-plugin-api::schema_subset`, pure and wasm-safe, with no `$ref`, no remote references and no formats. **Deviation:** its `pattern` keyword uses `regex-automata` 0.4.18's meta engine (no lazy DFA, so match memory is fixed; already in the tree through `globset`), not the `regex` crate Decision 13 named, with a compile budget per schema (at most 64 patterns, 64 KiB of automaton each, 2 MiB in all); `\d \w \s \b` and `\p` are refused (spell ASCII classes out). `fin-plugin-api` now depends on `fin-core` (read-only, for `CommandOut::Tx`). The Rust SDK adds `base64` 0.23 (already in the tree). Both SDKs are MIT; no new licence class enters the shipped graph.
+**As built (8B).** No `jsonschema` crate (Decision 13): command arguments are validated by `fin-plugin-api::schema_subset` (since audit PLUG-8 the leaf crate `fin-schema-subset`, re-exported; its budgets apply at install and pin, never at replay: first-class §3.7), pure and wasm-safe, with no `$ref`, no remote references and no formats. **Deviation:** its `pattern` keyword uses `regex-automata` 0.4.18's meta engine (no lazy DFA, so match memory is fixed; already in the tree through `globset`), not the `regex` crate Decision 13 named, with a compile budget per schema (at most 64 patterns, 64 KiB of automaton each, 2 MiB in all); `\d \w \s \b` and `\p` are refused (spell ASCII classes out). `fin-plugin-api` now depends on `fin-core` (read-only, for `CommandOut::Tx`). The Rust SDK adds `base64` 0.23 (already in the tree). Both SDKs are MIT; no new licence class enters the shipped graph.
 
 ### 18.2 Models (v1 defaults)
 
