@@ -113,6 +113,8 @@ export const MEDIA_UNAVAILABLE_CODES: ReadonlyArray<string> = [
   "EXPORT_TEMPLATE_UNSUPPORTED", "ENCODE_FAILED",
   // 6D Task 17: no matte producer runs on this server.
   "MATTE_PRODUCER_UNAVAILABLE",
+  // audit-p review S3: no container-parse permit freed in time (retryable).
+  "MEDIA_BUSY",
 ];
 
 /** The exit code of an error code, in `fin`'s order: denied, pending, usage, conflict, unavailable, validation, else 6. */

@@ -32,7 +32,10 @@ use fin_core::{
     Rational, VideoInfo,
 };
 use fin_media::MediaInfo;
-pub use gate::{PROBE_PERMITS, container_parses_peak};
+pub use gate::{
+    HeldPermit, PERMIT_WAIT, PROBE_PERMITS, container_parses_peak, hold_permit_for_test,
+    set_permit_wait_for_test,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -471,8 +474,9 @@ fn with_path(mut e: CoreError, path: &Path) -> CoreError {
 /// the display geometry (`display`, `rotation`, `pixelAspect`, as `MediaInfo` reads them);
 /// `media` carries the rest and is never stored.
 fn parse<R: Read + Seek>(file: &mut R, path: &Path) -> Result<Probe, CoreError> {
-    // Held until the expanded tables are dropped, at the end of this function (MEDIAIO-2).
-    let _permit = gate::permit();
+    // Held until the expanded tables are dropped, at the end of this function (MEDIAIO-2);
+    // `MEDIA_BUSY` when none frees in time.
+    let _permit = gate::permit().map_err(|e| with_path(e, path))?;
     let d = Demuxer::open(io::BufReader::new(file), &Limits::default())
         .map_err(|e| with_path(e, path))?;
     let info = d.info().clone();
