@@ -7,7 +7,7 @@ Plan docs/superpowers/plans/2026-11-17-sub-project-7h-eval-harness.md Batch A: t
 - Task 1 merged (2a62b95b)
 - Split change: Task 3 also owns words.rs (word table, 50% coverage, word keep F1); Task 4 owns process.rs + record.ts only
 - Task 3 (+ words half of 4) merged (c863d04d); Task 2 merged (5be6461c, manifest empty); Task 4 merged (fef0ca62); Task 5 running
-- Batch A review (1-4) done: 3 blockers (mute-range gain anywhere, timeline kind, cache symlink) + 8 optional; fixes running on sp7h-a-fix-rust, sp7h-a-fix-js; Task 5 delta needs its own review pass
+- Batch A review (1-4) done: 3 blockers (mute-range gain anywhere, timeline kind, cache symlink) + 8 optional; JS fixes merged (6f2879de); Rust fixes running (sp7h-a-fix-rust); Task 5 delta needs its own review pass
 - Spring dropped (sign-in-only download): reframe-9x16 on generated media; film excerpts = whole pinned source + setup clip range (plan edited)
 - Review note: eval-types.ts optional fields are `T | null` (fin-core strips null via omitted_not_null)
 - Task 6 agreed with 7E-2: option (b), branch sp7h-t6-trigger cut from integration only after AM-0 lands (est. 2026-11-20/21 CET); 7E-2 reviews the diff before landing; take the agent store migration number after AM-0; add contract types beside AM-0's, no reordering
