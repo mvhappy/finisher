@@ -26,8 +26,9 @@ data-rate limit in the VideoToolbox session, e2e `render` H.264 rows on macOS.
 
 ## Blockers/questions
 - Full-set lock held by `sp7e2-am0` since 16:04 CET; at 19:04 no cargo/rustc/pnpm running
-  (stale?); not removed. Waited 17:03–19:03. Nothing built or run yet.
-- No `FIN_MEDIA_FIXTURES` cache on the Mac: the iPhone portrait row skips.
+  (stale?); not removed; coordinator checking. Re-queued 19:12. Nothing built or run yet.
+- `social_export_from_portrait_iphone_fixture` skips: no `FIN_MEDIA_FIXTURES` cache on the Mac
+  (coordinator: acceptable, 19:10 CET).
 
 ## Last verification
 - None yet.
