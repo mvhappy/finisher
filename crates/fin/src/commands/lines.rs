@@ -14,9 +14,6 @@
 //! flag. An omitted key (or `null`) is left to clap's default. `timeline` selects the line's
 //! timeline, as `fin --timeline <tl> <cmd>` does.
 
-// `fin batch` reads its lines through here from Task 3 on, `fin apply` from Task 4.
-#![cfg_attr(not(test), allow(dead_code))]
-
 use std::cell::RefCell;
 use std::path::Path;
 

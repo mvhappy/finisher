@@ -65,18 +65,17 @@ fn none() -> Value {
     })
 }
 
-/// Commands a `batch` line may name.
-pub const BATCHABLE: &[&str] = &["asset.add", "clip.insert", "clip.trim", "clip.delete"];
-
-/// One `batch` line.
+/// One `batch` line: `cmd` is any composable command (derived from the rows, plan 7G
+/// Decision 4).
 fn batch_line() -> Value {
+    let composable: Vec<&str> = commands().filter(|c| c.composable).map(|c| c.name).collect();
     json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "batch",
         "description": "One JSONL line on stdin; args follow `fin schema <cmd>`.",
         "type": "object",
         "required": ["cmd"],
-        "properties": { "cmd": { "enum": BATCHABLE }, "args": { "type": "object" } },
+        "properties": { "cmd": { "enum": composable }, "args": { "type": "object" } },
         "additionalProperties": false,
     })
 }
@@ -462,7 +461,7 @@ pub const COMMANDS: &[Command] = &[
         name: "batch",
         group: "batch",
         args: "< JSONL {\"cmd\":\"clip.insert\",\"args\":{...}}",
-        summary: "write commands as one tx; line n binds $clipN/$assetN",
+        summary: "composable writes as one tx; line n binds $clipN, $trackN, …",
         write: true,
         mutates: true,
         composable: false,

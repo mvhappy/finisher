@@ -257,7 +257,7 @@ pub fn plan(b: &mut Builder<'_>, cmd: &CaptionCmd, suffix: &str) -> Result<Value
             Ok(json!({ "item": a.item, "text": a.text, "words": caption_words(b, &a.item) }))
         }
         CaptionCmd::Split(a) => {
-            let id = format!("$cap{suffix}");
+            let id = super::builder::suffixed("$cap", suffix);
             b.push(Op::CaptionSplit(CaptionSplit {
                 item: a.item.clone(),
                 word: a.word,

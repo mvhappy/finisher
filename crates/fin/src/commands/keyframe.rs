@@ -147,7 +147,8 @@ pub fn name(cmd: &KeyframeCmd) -> &'static str {
     }
 }
 
-pub fn plan(b: &mut Builder<'_>, cmd: &KeyframeCmd) -> Result<Value, CoreError> {
+/// Plans the step; `suffix` is a batch line's number (empty for one command).
+pub fn plan(b: &mut Builder<'_>, cmd: &KeyframeCmd, suffix: &str) -> Result<Value, CoreError> {
     match cmd {
         KeyframeCmd::Set(a) => {
             if a.at.is_none() && a.key.is_none() {
@@ -161,17 +162,29 @@ pub fn plan(b: &mut Builder<'_>, cmd: &KeyframeCmd) -> Result<Value, CoreError> 
                     .transpose()?;
             let value = values::parse(spec, &a.path, &a.value, rate)?;
             let interp = interp(a.interp.as_deref().unwrap_or("linear"))?;
+            // A batch line inserting a key binds it as `$kfN`, so later lines can name it
+            // (the time form would bind `$kf<opIndex>`, spec 4 §5.12): the key form of the
+            // insert the time form canonicalises to in this same frame. Not when an earlier
+            // line already bound that name (`--key $kf3`): the time form keeps its meaning.
+            let line_key = Some(super::builder::suffixed("$kf", suffix))
+                .filter(|k| !suffix.is_empty() && b.id(k) == *k);
+            let key = match (&a.key, at, line_key) {
+                (None, Some(_), Some(k)) if find_key(&b.work, &item, &a.path, None, at).is_none() => {
+                    Some(k)
+                }
+                (k, _, _) => k.clone(),
+            };
             b.push(Op::from(KeyframeSet {
                 item: a.item.clone(),
                 path: a.path.clone(),
-                key: a.key.clone(),
+                key: key.clone(),
                 at,
                 value: value.clone(),
                 interp,
             }))?;
             // On the working copy the key is where the op put it (an insert under the id a dry
             // run mints; a commit's own id replaces it).
-            let found = match &a.key {
+            let found = match &key {
                 Some(k) => find_key(&b.work, &item, &a.path, Some(&b.id(k)), None),
                 None => find_key(&b.work, &item, &a.path, None, at),
             };

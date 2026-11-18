@@ -459,7 +459,7 @@ fn args_hash_of_4b_inputs_is_unchanged() {
     assert_eq!(pinned.len(), 3);
     for case in pinned {
         let args = case["args"].clone();
-        let step = batch_step(case["cmd"].as_str().unwrap(), args).unwrap();
+        let step = lines::parse(1, case["cmd"].as_str().unwrap(), &args, None).unwrap().step;
         assert_eq!(
             input(&step),
             json!({ "cmd": case["cmd"], "args": case["args"] })

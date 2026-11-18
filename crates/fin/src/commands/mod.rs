@@ -335,7 +335,7 @@ pub fn plan(b: &mut Builder<'_>, step: &Write, n: Option<usize>) -> Result<Value
     b.inputs.push(hashed);
     let suffix = n.map(|n| n.to_string()).unwrap_or_default();
     let resolved = match step {
-        Write::AssetAdd(a) => asset::plan_add(b, a, &format!("$asset{suffix}")),
+        Write::AssetAdd(a) => asset::plan_add(b, a, &builder::suffixed("$asset", &suffix)),
         Write::ClipInsert(a) => clip::plan_insert(b, a, &suffix),
         Write::ClipTrim(a) => clip::plan_trim(b, a),
         Write::ClipDelete(a) => clip::plan_delete(b, a),
@@ -361,29 +361,6 @@ pub fn write(backend: &dyn Backend, globals: &Globals, step: Write) -> Result<Va
     let mut b = Builder::new(backend, globals)?;
     let resolved = plan(&mut b, &step, None)?;
     b.finish(globals, resolved)
-}
-
-fn batch_step(cmd: &str, args: Value) -> Result<Write, CoreError> {
-    let parse_err = |e: serde_json::Error| {
-        usage(
-            format!("invalid args for {cmd}: {e}"),
-            json!({ "cmd": cmd }),
-            format!("see `fin schema {cmd}`"),
-        )
-    };
-    Ok(match cmd {
-        "asset.add" => Write::AssetAdd(serde_json::from_value(args).map_err(parse_err)?),
-        "clip.insert" => Write::ClipInsert(serde_json::from_value(args).map_err(parse_err)?),
-        "clip.trim" => Write::ClipTrim(serde_json::from_value(args).map_err(parse_err)?),
-        "clip.delete" => Write::ClipDelete(serde_json::from_value(args).map_err(parse_err)?),
-        other => {
-            return Err(usage(
-                format!("{other} cannot be batched"),
-                json!({ "cmd": other, "alternatives": crate::registry::BATCHABLE }),
-                "batch only write commands",
-            ));
-        }
-    })
 }
 
 /// A batch line's envelope, closed as its schema says (`registry::batch_line`: `cmd`, and an
@@ -426,8 +403,11 @@ fn batch_envelope(entry: &Value, n: usize) -> Result<(String, Value), CoreError>
     Ok((cmd.to_string(), args))
 }
 
-/// `fin batch`: JSONL of `{ "cmd", "args" }` on stdin → one transaction. Line `n` binds
-/// `$clipN` / `$assetN`.
+/// `fin batch`: JSONL of `{ "cmd", "args" }` on stdin → one transaction for the whole input
+/// (plan 7G OD1). A line may hold any composable command (the registry's `composable` rows),
+/// parsed as its command line is (`lines.rs`); line `n` binds the ids it creates as `$clipN`,
+/// `$trackN`, `$fxN`, …. Every line is parsed, then every line is planned, before anything is
+/// sent: the first failure names its `line` and nothing is committed.
 pub fn batch(backend: &dyn Backend, globals: &Globals, input: &str) -> Result<Value, CoreError> {
     let mut steps = Vec::new();
     for (i, line) in input.lines().enumerate() {
@@ -444,7 +424,7 @@ pub fn batch(backend: &dyn Backend, globals: &Globals, input: &str) -> Result<Va
             ))
         })?;
         let (cmd, args) = batch_envelope(&entry, n).map_err(at_line)?;
-        let step = batch_step(&cmd, args).map_err(at_line)?;
+        let step = lines::parse(n, &cmd, &args, globals.project.as_deref()).map_err(at_line)?;
         steps.push((n, cmd, step));
     }
     if steps.is_empty() {
@@ -457,7 +437,7 @@ pub fn batch(backend: &dyn Backend, globals: &Globals, input: &str) -> Result<Va
     let mut b = Builder::new(backend, globals)?;
     let mut resolved = Vec::with_capacity(steps.len());
     for (n, cmd, step) in &steps {
-        let r = plan(&mut b, step, Some(*n)).map_err(|e| with_detail(e, "line", json!(n)))?;
+        let r = lines::plan(&mut b, step, Some(*n)).map_err(|e| with_detail(e, "line", json!(n)))?;
         resolved.push(json!({ "line": n, "cmd": cmd, "resolved": r }));
     }
     b.finish(globals, Value::Array(resolved))

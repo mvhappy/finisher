@@ -263,3 +263,63 @@ fn every_composable_command_round_trips() {
         }
     }
 }
+
+/// `batch_bindings_for_every_create` (plan 7G Task 3): every op a batch line plans that creates
+/// an entity binds a placeholder carrying the line's number (`$track3`, `$fx3`, `$kf3`,
+/// `$cap1_3`), so a later line can name it; a placeholder the line names itself is its own.
+#[test]
+fn batch_bindings_for_every_create() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("words.json");
+    let words = r#"[{"text":"one","start":"0","end":"1"},{"text":"two","start":"1","end":"2"}]"#;
+    std::fs::write(&file, words).unwrap();
+    let srt = dir.path().join("subs.srt");
+    std::fs::write(&srt, "1\n00:00:30,000 --> 00:00:31,000\nhello there\n").unwrap();
+    let backend = recording(&file);
+    let mut binds = std::collections::BTreeSet::new();
+    for (cmd, args, _) in examples(&file.display().to_string(), &srt.display().to_string()) {
+        backend.sent.borrow_mut().clear();
+        let line = line_of(cmd, args.clone()).unwrap();
+        let globals = Globals::default();
+        let r = Builder::new(&backend, &globals).and_then(|mut b| {
+            let resolved = plan(&mut b, &line, Some(3))?;
+            b.finish(&globals, resolved)
+        });
+        let Some(tx) = backend.sent.borrow().first().cloned() else {
+            assert!(REFUSED_ALIKE.contains(&cmd), "{cmd} {args}: {r:?}");
+            continue;
+        };
+        for op in &tx.ops {
+            let Some(p) = op.allocates() else { continue };
+            if args.to_string().contains(&format!("\"{p}\"")) {
+                continue;
+            }
+            let base = p.trim_end_matches("_3").trim_end_matches('3');
+            assert!(
+                p.ends_with('3') && crate::commands::builder::suffixed(base, "3") == p,
+                "{cmd}: {} binds {p}, not a line-3 name",
+                op.name()
+            );
+            binds.insert(op.name());
+        }
+    }
+    // Each op kind that creates an id, reached by some composable command.
+    let creates = [
+        "asset.add",
+        "bin.add",
+        "caption.split",
+        "effect.add",
+        "item.insert",
+        "item.link",
+        "item.split",
+        "keyframe.set",
+        "marker.add",
+        "style.add",
+        "timeline.add",
+        "track.add",
+        "transition.set",
+    ];
+    for c in creates {
+        assert!(binds.contains(c), "no example line binds a {c}: {binds:?}");
+    }
+}

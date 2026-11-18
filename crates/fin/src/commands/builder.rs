@@ -45,7 +45,9 @@ pub struct Builder<'a> {
 
 /// `$name` with a batch line's number: `$clip` → `$clip3`, `$split2` → `$split2_3`.
 pub(super) fn suffixed(placeholder: &str, suffix: &str) -> String {
-    if placeholder.ends_with(|c: char| c.is_ascii_digit()) {
+    if suffix.is_empty() {
+        placeholder.to_string()
+    } else if placeholder.ends_with(|c: char| c.is_ascii_digit()) {
         format!("{placeholder}_{suffix}")
     } else {
         format!("{placeholder}{suffix}")
