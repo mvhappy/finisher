@@ -906,7 +906,7 @@ Spec: `docs/specs/2026-11-07-sub-project-6-media-engine-design.md` (§24 maps th
   - Hardware: the Windows GPU bench (AMD RDNA4 dGPU) for Task 4 and Batch W's hardware halves. No Linux GPU host: the KVM guest checked 2026-11-18 shows QXL only and no render node (VA drivers installed, nothing missing); the Hyper-V guest shows no PCI GPU (2026-11-17). Batches A (1–3), B, C, E and W's software halves can start.
   - For counsel (OD12): VP9/AV1 accepted under the licensors' royalty-free grants; third-party pools (Sisvel VP9/AV1, Avanci Video) claim patents on both; review before release.
   - For sub-project 8 (OD4): frame feeds are GPU-dependent within T1; bit-exact detectors must key on the feed key (GPU identity included) or tolerate T1.
-  - Upstream: re-run `scripts/cros-codecs-upstream.mjs` against the trimmed copy at each 6x plan revision and before release (Task 2).
+  - Upstream tracking (Task 2): the trimmed copy `third_party/cros-codecs/` (0.0.6, VP9 and AV1 parsers only; `UPSTREAM.md`, `PATCHES.md`, `MANIFEST`) is owned by the media sub-project; re-run `node scripts/cros-codecs-upstream.mjs <version>` at each 6x plan revision and before release.
   - Linux VA-API hardware decode/encode: issue #18 (`MEDIAIO`); it reuses `stateless/`, `DecoderSession`, the trimmed copy and the gates, and nothing in 6B-2 blocks it. `check-royalty-free` and `check-crate-deps` keep their VA-API rules idle for it.
   - Dependencies, re-read 2026-11-18 (CET) from the primary sources, each at least 7 days old (`{version, date, licence, source}`):
     - `cros-codecs` 0.0.6, 2025-06-18 21:18, BSD-3-Clause, crates.io API (`license`), repository github.com/chromeos/cros-codecs; trimmed copy, no features (Task 2 re-reads the tarball's `LICENSE` before vendoring)

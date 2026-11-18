@@ -48,6 +48,8 @@ export const steps = [
   ["node", ["scripts/check-crate-deps.mjs"]],
   // No H.264 or HEVC code in Finisher's Rust (6B-2 OD1); the shipped binaries are check-release-binaries.mjs's (CI).
   ["node", ["scripts/check-royalty-free.mjs"]],
+  // The trimmed cros-codecs copy is the trim script's output plus the listed patches, with no H.264/HEVC/VP8 (6B-2 Task 2).
+  ["node", ["scripts/check-cros-codecs-trim.mjs"]],
   // No zeno/std in the caption raster's closure, no unlisted SIMD feature in the layer rasters (6D Task 1).
   ["node", ["scripts/check-media-features.mjs"]],
   ["node", ["scripts/check-clippy-config.mjs"]],

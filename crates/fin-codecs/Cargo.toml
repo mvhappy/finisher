@@ -19,6 +19,8 @@ fin-dav1d-sys = { path = "../fin-dav1d-sys" }
 # libopus 1.6.1 (Opus decode and encode, 6C Decision 11) and the shim, built once (no features)
 # from the pinned submodule `third_party/opus` with cc: float, no dnn, intrinsics or assembly.
 fin-opus-sys = { path = "../fin-opus-sys" }
+# The VP9 and AV1 bitstream parsers: Finisher's trimmed copy (workspace [patch.crates-io]).
+cros-codecs = { workspace = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Audio containers and codecs (6C Decision 9 and the tech stack): MPL-2.0, unmodified, no
