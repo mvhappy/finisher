@@ -1,7 +1,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkDestination, deriveItem, fetchItem, itemPath, main, wav } from "./fixture-cache.mjs";
 import { sha256Hex } from "./archive.mjs";
@@ -162,4 +162,39 @@ test("the CLI: path prints the cached file; fetch needs a cache; a tracked cache
   assert.equal(await main(["fetch", "src", "--root", root, "--cache", join(root, "cache")], {}, io), 1);
   assert.match(out.pop(), /inside the work tree/);
   assert.equal(await main(["frob"], {}, io), 2);
+});
+
+test("cache_refuses_link_into_tracked_tree: a link inside an outside cache is not followed into the work tree", async () => {
+  const src = sourceItem("src", SRC);
+  const derived = derivedItem("cut", "src", { kind: "concat" }, wav.encode({ format: 1, channels: 2, rate: 8000, bits: 16 }, wav.decode(SRC).data));
+  const m = manifest(src, derived);
+  const prefix = (it) => it.sha256.slice(0, 16);
+  for (const [id, it] of [["src", src], ["cut", derived]]) {
+    const root = fixtureRoot({ "evals/tracked/keep.txt": "tracked" });
+    const cache = outside();
+    mkdirSync(cache, { recursive: true });
+    // `<cache>/<sha16>` is a link to a tracked folder.
+    symlinkSync(join(root, "evals", "tracked"), join(cache, prefix(it)));
+    for (const run of [fetchItem, deriveItem]) {
+      if (run === fetchItem && id === "cut") continue;
+      await assert.rejects(run(m, id, { cacheDir: cache, root }), /link/);
+    }
+    assert.deepEqual(readdirSync(join(root, "evals", "tracked")), ["keep.txt"]);
+  }
+});
+
+test("cache_refuses_link_destination: a link in place of the cached file is refused, its target untouched", async () => {
+  const src = sourceItem("src", SRC);
+  const derived = derivedItem("cut", "src", { kind: "concat" }, SRC);
+  const m = manifest(src, derived);
+  const root = fixtureRoot({ "evals/tracked/target.wav": "tracked" });
+  const cache = outside();
+  for (const it of [src, derived]) {
+    mkdirSync(join(cache, it.sha256.slice(0, 16)), { recursive: true });
+    symlinkSync(join(root, "evals", "tracked", "target.wav"), join(cache, it.sha256.slice(0, 16), it.file));
+  }
+  await assert.rejects(fetchItem(m, "src", { cacheDir: cache, root }), /link/);
+  await assert.rejects(deriveItem(m, "cut", { cacheDir: cache, root }), /link/);
+  assert.equal(readFileSync(join(root, "evals", "tracked", "target.wav"), "utf8"), "tracked");
+  assert.deepEqual(readdirSync(join(root, "evals", "tracked")), ["target.wav"]);
 });

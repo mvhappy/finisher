@@ -166,3 +166,38 @@ test("a missing manifest fails; the CLI exits 1 with the errors and 0 when clean
   assert.equal(dirty.code, 1);
   assert.match(dirty.out, /a\.mov: media or corpus file/);
 });
+
+test("gate_refuses_more_media: ogv, mpg, mpeg, 3gp and the corpus text files MLS and AMI ship", () => {
+  const root = fixtureRoot({
+    "evals/fixtures.json": goodManifest,
+    "testdata/a.ogv": "x",
+    "testdata/b.MPG": "x",
+    "testdata/c.mpeg": "x",
+    "testdata/d.3gp": "x",
+    "testdata/mls/train/transcripts.txt": "x",
+    "testdata/mls/train/segments.txt": "x",
+    "testdata/ami/ES2002a.A.words.xml": "<w/>",
+    "docs/transcripts.md": "x",
+    "archive/mls/transcripts.txt": "x",
+  });
+  const flagged = checkEvalFixtures(root, { today: "2026-11-18" }).map((e) => e.split(":")[0]);
+  assert.deepEqual(flagged.sort(), ["testdata/a.ogv", "testdata/ami/ES2002a.A.words.xml", "testdata/b.MPG", "testdata/c.mpeg", "testdata/d.3gp", "testdata/mls/train/segments.txt", "testdata/mls/train/transcripts.txt"]);
+});
+
+test("gate_refuses_large_file: a tracked file over 5 MB fails outside archive/, 5 MB itself and archive/ pass", () => {
+  const MB5 = 5 * 1024 * 1024;
+  const root = fixtureRoot({
+    "evals/fixtures.json": goodManifest,
+    "data/blob.bin": Buffer.alloc(MB5 + 1),
+    "data/exactly.bin": Buffer.alloc(MB5),
+    "archive/big.bin": Buffer.alloc(MB5 + 1),
+  });
+  const errs = checkEvalFixtures(root, { today: "2026-11-18" });
+  assert.equal(errs.length, 1);
+  assert.match(errs[0], /^data\/blob\.bin: .*over 5 MB/);
+});
+
+test("gate_allows_declaration_files: .d.mts is TypeScript, an .mts transport stream is still media", () => {
+  const root = fixtureRoot({ "evals/fixtures.json": goodManifest, "scripts/check-eval-fixtures.d.mts": "export {};", "testdata/clip.mts": "x" });
+  assert.deepEqual(checkEvalFixtures(root, { today: "2026-11-18" }).map((e) => e.split(":")[0]), ["testdata/clip.mts"]);
+});

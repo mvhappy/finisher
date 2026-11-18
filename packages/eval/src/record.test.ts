@@ -41,9 +41,9 @@ const SCRIPTS = [
           emit: [
             text(`thinking about ${SECRET}`),
             usage(10),
-            started("p1", "fin", { argv: ["text", "set", "g1", "--text", SECRET] }),
+            started("p1", "fin", { argv: ["caption", "set-text", "g1", "--text", SECRET] }),
             done("p1", false, { exit: 1, stdout: { error: { code: "CAPTION_OVERFLOW", message: SECRET, details: { text: SECRET } } }, stderrTail: SECRET }),
-            started("p2", "fin", { argv: ["text", "set", "g1", "--text", SECRET] }),
+            started("p2", "fin", { argv: ["caption", "set-text", "g1", "--text", SECRET] }),
             // Over 4 KiB: the store keeps it as a blob beside the session.
             done("p2", true, { exit: 0, stdout: { note: `${SECRET} ${"x".repeat(6000)}` } }),
             started("p3", "Bash", { command: `fin item trim c1 --note ${SECRET}` }),
@@ -141,8 +141,8 @@ describe("the run record", () => {
     expect(r.runs.map((x) => [x.seq, x.status, x.stopReason])).toEqual([[1, "completed", "endTurn"]]);
     const calls = r.nodes.filter((n) => n.kind === "toolCall");
     expect(calls.map((c) => [c.tool, c.fin?.command])).toEqual([
-      ["fin", "text.set"],
-      ["fin", "text.set"],
+      ["fin", "caption.set-text"],
+      ["fin", "caption.set-text"],
       ["Bash", "item.trim"],
       ["Read", undefined],
     ]);
