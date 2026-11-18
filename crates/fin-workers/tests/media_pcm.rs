@@ -16,13 +16,17 @@ use fin_audio::{Resampler, resampled_len};
 use fin_codecs::audio::testing::wav::{WavFormat, wav};
 use fin_codecs::audio::{AudioLimits, AudioReader};
 use fin_jobs::HostMsg;
+#[cfg(target_os = "macos")]
 use fin_media::AudioCodec;
 use fin_media::backend::VendorClass;
 use fin_media::cache::{EntryMeta, META_FILE};
 use fin_media::jobs::{
     MANIFEST_VERSION, ManifestAsset, ManifestFonts, OriginalFile, PcmLayout, PcmParams, PcmRecipe,
-    PcmResult, ProxyLibraryFile, RenderManifest, chunk_name, pcm_key, pcm_plan_key,
+    PcmResult, ProxyLibraryFile, RenderManifest, chunk_name, pcm_key,
 };
+// The HE-AAC v2 CAF case plans from the probe (macOS only: its fixture is AudioToolbox's).
+#[cfg(target_os = "macos")]
+use fin_media::jobs::pcm_plan_key;
 use media_support::worker_env;
 use serde_json::{Value, json};
 use support::{End, Job, Proc, Run, expect_of, no_calls, rel, spawn_with};

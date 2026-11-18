@@ -288,15 +288,18 @@ describe("the account record", () => {
 });
 
 const NO_FAKE_CODEX = !existsSync(FAKE_CODEX) && process.env.FIN_REQUIRE_SERVER !== "1";
-const SAVED_ENV = { FIN_RESOURCES_DIR: process.env.FIN_RESOURCES_DIR, FIN_TEST_HOOKS: process.env.FIN_TEST_HOOKS, FIN_TEST_SANDBOX_READY: process.env.FIN_TEST_SANDBOX_READY };
+const SAVED_ENV = { CODEX_HOME: process.env.CODEX_HOME, FIN_RESOURCES_DIR: process.env.FIN_RESOURCES_DIR, FIN_TEST_HOOKS: process.env.FIN_TEST_HOOKS, FIN_TEST_SANDBOX_READY: process.env.FIN_TEST_SANDBOX_READY };
 
 /** `fake-codex` as the bundled Codex (`FIN_RESOURCES_DIR`, a checkout's), signed in to `account`. */
 function installFakeCodex(data: string, account: Record<string, unknown>): void {
   const res = join(tmp, "resources");
   copyFakeCodex(join(res, "codex", `${process.platform}-${process.arch}`), tmp, { observed: join(tmp, "observed.json"), version: pinnedCodexVersion() });
-  const home = join(data, "providers", "codex", "home");
+  // The user's own Codex home (plan 7D Task 19), the test's: `CODEX_HOME` under the fixture root.
+  void data;
+  const home = join(tmp, "codex-home");
   mkdirSync(home, { recursive: true, mode: 0o700 });
   writeFileSync(join(home, "auth.json"), JSON.stringify({ account, tokens: { access_token: "TOKEN" } }));
+  process.env.CODEX_HOME = home;
   writeFileSync(join(data, "settings.json"), JSON.stringify({ agents: { codex: { enabled: true } } }));
   process.env.FIN_RESOURCES_DIR = res;
   process.env.FIN_TEST_HOOKS = "1";

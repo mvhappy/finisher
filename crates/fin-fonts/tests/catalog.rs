@@ -234,3 +234,45 @@ fn rules_json_matches_the_constants() {
             .any(|l| l == "OFL-1.1")
     );
 }
+
+/// The catalog's colour emoji is the Noto Color Emoji **bitmap** (CBDT) build, pinned at one
+/// commit with its licence, which is what `fin-captions` draws (6D Task 21): a COLRv1 build
+/// under this entry would draw as outlines only, so a new pin must keep the bitmap build (the
+/// real file is checked for `CBLC`/`CBDT` in `fin-captions`' `catalog_emoji_font_is_the_cbdt_build`).
+#[test]
+fn colour_emoji_entry_is_the_pinned_bitmap_build() {
+    let c = FontCatalog::builtin();
+    c.validate().unwrap();
+    let e = c
+        .entries
+        .iter()
+        .find(|e| e.id == "noto-color-emoji")
+        .unwrap();
+    assert_eq!(e.family, "Noto Color Emoji");
+    assert_eq!(e.licence.spdx, "OFL-1.1");
+    assert_eq!(e.scripts, ["Zsye"]);
+    let [style] = e.styles.as_slice() else {
+        panic!("one style")
+    };
+    assert_eq!(
+        (style.file.sha256.as_str(), style.file.size),
+        (
+            "15671215ab769fdc7162a045d56fd7d7e477c51b04e6b3c761d914d8fdd6cc44",
+            10_730_124
+        )
+    );
+    assert_eq!(style.file.format, FontFormat::Ttf);
+    assert!(style.file.variable.is_none());
+    for s in &style.sources {
+        assert!(
+            s.url.contains("99701e07d3d1fe1bdbcdb14964547f0fd592966f")
+                && s.url.ends_with("/2D/fonts/NotoColorEmoji.ttf"),
+            "{}",
+            s.url
+        );
+    }
+    assert_eq!(
+        c.fallback.last().map(String::as_str),
+        Some("noto-color-emoji")
+    );
+}

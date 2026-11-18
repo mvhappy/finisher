@@ -103,7 +103,23 @@ fn fake_emits_init_on_first_user_line() {
     for k in ["plugins", "skills", "slash_commands", "capabilities"] {
         assert!(init[k].is_array(), "{k}");
     }
-    assert!(init.get("memory_paths").is_none(), "absent, not null");
+    // Auto memory is on unless the settings turn it off (plan 7D Task 19 Step 0, 2.1.321): keyed by
+    // the git root, else the working directory, under the config dir's `projects/`.
+    let slug: String = dir
+        .0
+        .to_string_lossy()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let auto = dir
+        .path("config")
+        .join("projects")
+        .join(slug)
+        .join("memory");
+    assert_eq!(
+        init["memory_paths"],
+        json!({"auto": format!("{}/", auto.to_string_lossy())})
+    );
     assert_eq!(init["apiKeySource"], "none");
     assert!(init["messaging_socket_path"].is_string() || cfg!(not(unix)));
     let status = f.read_any();
@@ -665,37 +681,73 @@ fn fake_reports_version_and_auth_status() {
         "Not logged in. Run claude auth login to authenticate."
     );
     assert_eq!(text.status.code(), Some(1));
-    let signed = run(&["auth", "status"], None);
+    // A home without a sign-in (no `.credentials.json`) is signed out, as the real CLI (plan 7D
+    // Task 19: the user's own home, `$CLAUDE_CONFIG_DIR` else `$HOME/.claude`); one holding it is
+    // signed in, exit 0.
+    let home = Dir::new("auth-home");
+    home.write(".credentials.json", &json!({}));
+    let signed_out = run(&["auth", "status"], None);
     assert_eq!(
-        serde_json::from_slice::<Value>(&signed.stdout).unwrap()["loggedIn"],
-        true
+        serde_json::from_slice::<Value>(&signed_out.stdout).unwrap()["loggedIn"],
+        false
     );
-    assert!(signed.status.success());
-    // Verified on 2.1.321 (7D Task 0 Step 4, A/C): the store variable decides the sign-in; one
-    // naming no store (no sign-in home: never signed in here) is signed out, exit 1. The fake
-    // keeps an existing store folder signed in (the tests' stand-in for a sign-in).
-    let store = Dir::new("auth-store");
-    for (dir, want) in [(store.path("missing"), false), (store.path(""), true)] {
-        let out = Command::new(BIN)
-            .args(["auth", "status", "--json"])
-            .env("CLAUDE_CONFIG_DIR", "/nonexistent/cfg")
-            .env("CLAUDE_SECURESTORAGE_CONFIG_DIR", &dir)
-            .output()
-            .unwrap();
-        let v: Value = serde_json::from_slice(&out.stdout).unwrap();
-        assert_eq!(v["loggedIn"], want, "{}", dir.display());
-        assert_eq!(out.status.code(), Some(i32::from(!want)));
-    }
+    let in_home = |env: &[(&str, &std::path::Path)]| {
+        let mut c = Command::new(BIN);
+        c.args(["auth", "status", "--json"])
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default());
+        for (k, v) in env {
+            c.env(k, v);
+        }
+        let out = c.output().unwrap();
+        (
+            serde_json::from_slice::<Value>(&out.stdout).unwrap(),
+            out.status.code(),
+        )
+    };
+    let (v, code) = in_home(&[("CLAUDE_CONFIG_DIR", &home.0)]);
+    assert_eq!((v["loggedIn"].clone(), code), (json!(true), Some(0)));
+    // Without the variable the home is `$HOME/.claude` and its state `$HOME/.claude.json`.
+    let user = Dir::new("auth-user");
+    std::fs::create_dir_all(user.path(".claude")).unwrap();
+    user.write(".claude/.credentials.json", &json!({}));
+    user.write(
+        ".claude.json",
+        &json!({"oauthAccount": {"emailAddress": "u@example.invalid"}}),
+    );
+    user.write(
+        ".claude/.claude.json",
+        &json!({"oauthAccount": {"emailAddress": "wrong@example.invalid"}}),
+    );
+    let (v, code) = in_home(&[("HOME", &user.0)]);
+    assert_eq!((v["loggedIn"].clone(), code), (json!(true), Some(0)));
+    assert_eq!(v["email"], "u@example.invalid");
+    assert_eq!(
+        v["configDirectory"],
+        user.path(".claude").to_string_lossy().as_ref()
+    );
+    // The revision 3–11 store variable decides nothing any more.
+    let (v, _) = in_home(&[
+        ("HOME", &user.0),
+        (
+            "CLAUDE_SECURESTORAGE_CONFIG_DIR",
+            std::path::Path::new("/nonexistent"),
+        ),
+    ]);
+    assert_eq!(v["loggedIn"], true);
 }
 
 #[test]
 fn fake_reports_the_configured_account_label() {
     let dir = Dir::new("account");
+    // A signed-in home (its `.credentials.json`) without the profile.
+    let cfg = Dir::new("account-cfg");
+    cfg.write(".credentials.json", &json!({}));
     let status = |script: Option<Value>| {
         let mut c = Command::new(BIN);
         c.args(["auth", "status"])
             .env("FAKE_CLAUDE_ACCOUNT", "person-b@example.invalid")
-            .env("CLAUDE_CONFIG_DIR", "/nonexistent/cfg");
+            .env("CLAUDE_CONFIG_DIR", &cfg.0);
         if let Some(s) = script {
             c.env("FAKE_CLAUDE_SCRIPT", dir.write("script.json", &s));
         }
@@ -708,7 +760,7 @@ fn fake_reports_the_configured_account_label() {
         (&Value::Null, &Value::Null, &Value::Null)
     );
     assert_eq!(signed["subscriptionType"], "max");
-    assert_eq!(signed["configDirectory"], "/nonexistent/cfg");
+    assert_eq!(signed["configDirectory"], cfg.0.to_string_lossy().as_ref());
     // Signed out: no label.
     assert!(status(Some(json!({"auth": {"loggedIn": false}})))["email"].is_null());
     // A script's own label (a config dir holding the profile).
@@ -720,6 +772,7 @@ fn fake_reports_the_configured_account_label() {
     // profile (`.claude.json` `oauthAccount`, which the user's `auth login` writes into the sign-in
     // home) names the account: `email` from `emailAddress`, `orgId` from `organizationUuid`.
     let home = Dir::new("account-home");
+    home.write(".credentials.json", &json!({}));
     home.write(
         ".claude.json",
         &json!({"oauthAccount": {"emailAddress": "home@example.invalid", "organizationUuid": "org-uuid-1", "organizationName": "Org One", "displayName": "x"}}),

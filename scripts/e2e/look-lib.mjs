@@ -156,18 +156,51 @@ export function nearestFrame(pts, ticksNum, ticksDen = 1) {
   return best;
 }
 
-/** Process ids whose command line matches `pattern` (Windows through PowerShell, else `ps`). */
-export function findProcs(pattern) {
+/** Every process as `{pid, ppid, args}` (Windows through PowerShell, else `ps`). */
+function processTable() {
   if (WIN) {
-    const r = spawnSync("powershell", ["-NoProfile", "-Command", "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }"], { encoding: "utf8" });
-    return (r.stdout ?? "").split(/\r?\n/).filter((l) => pattern.test(l)).map((l) => Number(l.trim().split(" ")[0]));
+    const r = spawnSync("powershell", ["-NoProfile", "-Command", "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $($_.CommandLine)\" }"], { encoding: "utf8" });
+    return rows((r.stdout ?? "").split(/\r?\n/));
   }
-  const r = spawnSync("ps", ["-eo", "pid=,args="], { encoding: "utf8" });
-  return (r.stdout ?? "").split("\n").filter((l) => pattern.test(l)).map((l) => Number(l.trim().split(/\s+/)[0]));
+  return rows((spawnSync("ps", ["-eo", "pid=,ppid=,args="], { encoding: "utf8" }).stdout ?? "").split("\n"));
+}
+const rows = (lines) =>
+  lines.flatMap((l) => {
+    const m = /^\s*(\d+)\s+(\d+)\s?(.*)$/.exec(l);
+    return m === null ? [] : [{ pid: Number(m[1]), ppid: Number(m[2]), args: m[3] }];
+  });
+
+/** The pids in `table` that descend from `root` (children, theirs, …; `root` itself never). */
+export function descendantsOf(root, table) {
+  const found = new Set();
+  let frontier = [root];
+  while (frontier.length > 0) {
+    const parents = new Set(frontier);
+    frontier = table.filter((p) => parents.has(p.ppid) && p.pid !== root && !found.has(p.pid)).map((p) => p.pid);
+    for (const pid of frontier) found.add(pid);
+  }
+  return [...found];
 }
 
-/** The warm `fin-workers media` worker processes (not a `--replay` or the watchdog). */
-export const mediaWorkers = () => findProcs(/fin-workers(\.exe)?"?\s+media(\s|$)(?!.*--replay)/);
+/**
+ * Process ids whose command line matches `pattern`, below `root` (a pid) when given. Other runs
+ * share the machine (other checkouts' tests and servers), so anything this harness kills is
+ * found below the server it started, never machine-wide.
+ */
+export function findProcs(pattern, root) {
+  const table = processTable();
+  const below = root === undefined ? undefined : new Set(descendantsOf(root, table));
+  return table.filter((p) => pattern.test(p.args) && (below === undefined || below.has(p.pid))).map((p) => p.pid);
+}
+
+/** A warm `fin-workers media` worker's command line (not a `--replay` or the watchdog). */
+export const MEDIA_WORKER = /fin-workers(\.exe)?"?\s+media(\s|$)(?!.*--replay)/;
+
+/** The warm media workers below `root`, the `finisherd` the scenario started (required: they get killed). */
+export function mediaWorkers(root) {
+  if (!Number.isInteger(root) || root <= 0) throw new Error(`mediaWorkers needs the root finisherd's pid, got ${root}`);
+  return findProcs(MEDIA_WORKER, root);
+}
 
 /** Runs `fin` without blocking the event loop: `{status, json, text}` when it exits. */
 export function finAsync(serverData, cwd, args) {

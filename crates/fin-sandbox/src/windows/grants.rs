@@ -132,12 +132,7 @@ pub fn agent_in(
     project.extend(i.library_roots.iter().cloned());
     // The policy's own write roots (the shared workspace only outside `plan` mode), and
     // `LOCALAPPDATA`, which Windows alone needs.
-    let mut write: Vec<PathBuf> = policy
-        .write
-        .iter()
-        .filter(|w| Some(*w) != i.sign_in_store.as_ref())
-        .cloned()
-        .collect();
+    let mut write: Vec<PathBuf> = policy.write.clone();
     write.extend(plan.local_app_data.iter().cloned());
     let base: Vec<PathBuf> = i
         .toolchains
@@ -145,7 +140,7 @@ pub fn agent_in(
         .filter(|t| !extra.contains(t))
         .cloned()
         .collect();
-    let mut groups = vec![
+    let groups = vec![
         toolchains(&base),
         Group {
             roots: extra.to_vec(),
@@ -175,20 +170,8 @@ pub fn agent_in(
             scope: Scope::Owner,
         },
     ];
-    if let Some(store) = &i.sign_in_store {
-        let name = plan
-            .capabilities
-            .iter()
-            .filter_map(|c| c.name.clone())
-            .find(|n| n.starts_with("finisher-signin-"))
-            .ok_or("a sign-in store without its capability")?;
-        groups.push(Group {
-            roots: vec![store.clone()],
-            trustee: cap(name),
-            mask: MODIFY,
-            scope: Scope::Static,
-        });
-    }
+    // No group under the CLI's home (spec §8.6.3, owner question O10): the policy refuses a
+    // Windows input with `cli_home`, so the broker never walks or rewrites it.
     expand(&policy, groups, tree)
 }
 
@@ -297,13 +280,7 @@ mod tests {
             shared_dir: Some(p.join("workspace").join("shared")),
             library_roots: vec![r.join("lib")],
             session_dir: data.join("agents").join("s1"),
-            sign_in_home: None,
-            sign_in_store: (harness == Harness::Codex).then(|| {
-                data.join("providers")
-                    .join("codex")
-                    .join("home")
-                    .join("auth.json")
-            }),
+            cli_home: vec![],
             toolchains: vec![r.join("tools")],
             server_data: data,
             home: r.join("home"),
@@ -379,12 +356,6 @@ mod tests {
             ("data/agents/s1/tmp", s1.clone(), MODIFY, Scope::Owner),
             ("data/agents/s1/provider", s1.clone(), MODIFY, Scope::Owner),
             ("data/agents/s1/localappdata", s1, MODIFY, Scope::Owner),
-            (
-                "data/providers/codex/home/auth.json",
-                sid("finisher-signin-codex"),
-                MODIFY,
-                Scope::Static,
-            ),
         ]
         .into_iter()
         .map(|(p, w, m, s)| (p.to_string(), w, m, s))
@@ -446,8 +417,20 @@ mod tests {
 
     #[test]
     fn nothing_else_of_server_data_or_home_is_granted() {
+        // Spec §8.6.3 (owner question O10): no `finisher-signin-*` or CLI-home group; a Windows
+        // input naming the CLI's home is refused by the policy, so the broker never walks it.
+        for h in [Harness::Codex, Harness::ClaudeCode] {
+            let mut i = input(h, AgentMode::Draft);
+            i.cli_home = vec![root().join("home").join(".codex")];
+            let windows = crate::profile::for_os::agent(crate::policy::Os::Windows, &i);
+            assert!(windows.is_err(), "{h:?}: {windows:?}");
+            if cfg!(windows) {
+                assert!(agent_in(&i, &[], &model(vec![])).is_err());
+            }
+        }
         let i = input(Harness::Codex, AgentMode::Draft);
-        for (p, _, m, _) in table(&agent_in(&i, &[], &model(vec![])).unwrap()) {
+        for (p, w, m, _) in table(&agent_in(&i, &[], &model(vec![])).unwrap()) {
+            assert_ne!(w, sid("finisher-signin-codex"), "{p}");
             assert!(!p.starts_with("home"), "{p}");
             assert!(
                 p != "data" && p != "data/agents" && !p.starts_with("data/agents/s2"),

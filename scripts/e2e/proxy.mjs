@@ -22,6 +22,7 @@ import { ROOT, assertEqual, consoleLibraryAdd, consoleRpc, errorCode, fin, finRa
 import { AT } from "./look.mjs";
 import { nearestFrame, placeFlat, placeRotated, readFrameId, readPng, vfrPts } from "./look-lib.mjs";
 import { TASK19, TASK8, h264Guidance, h264Mode, h264Row, httpGet, presentDiagnostics, task19Diagnostics, writeH264Stub } from "./proxy-lib.mjs";
+import { withAgentsOff } from "./cli-guard.mjs";
 
 const step = (n, text) => log(`step ${n}: ${text}`);
 
@@ -69,7 +70,7 @@ export async function run() {
   try {
     mkdirSync(sd, { recursive: true });
     mkdirSync(root, { recursive: true });
-    writeFileSync(join(sd, "settings.json"), JSON.stringify({ fonts: { autoFetch: false } }));
+    writeFileSync(join(sd, "settings.json"), JSON.stringify(withAgentsOff({ fonts: { autoFetch: false } })));
     server = await startServer(sd);
     const caps = fin(sd, tmp, ["media", "caps"]);
     if (!caps.gpu) {

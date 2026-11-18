@@ -1,6 +1,7 @@
-//! The invocation log (`invocations`: one line per process, any command), at `@store/` (the
-//! sign-in store a sandboxed CLI may write: detection's and every session's) or a path, so a
-//! test can count CLI processes the host's own runs included (7D Task 16).
+//! The invocation log (`invocations`: one line per process, any command), at `@config/` (the
+//! CLI's own home, which the CLI process alone may write: detection's and every session's, plan
+//! 7D Task 19) or a path, so a test can count CLI processes the host's own runs included (7D
+//! Task 16).
 
 mod common;
 
@@ -18,18 +19,19 @@ fn lines(path: &std::path::Path) -> Vec<Value> {
 }
 
 #[test]
-fn fake_logs_each_invocation_in_the_store() {
-    let dir = Dir::new("invocations-store");
-    let store = dir.path("store");
+fn fake_logs_each_invocation_in_the_home() {
+    let dir = Dir::new("invocations-home");
+    let store = dir.path("home");
     std::fs::create_dir_all(&store).unwrap();
+    std::fs::write(store.join(".credentials.json"), "{}").unwrap();
     let store_s = store.to_string_lossy().into_owned();
     for argv in [&["--version"][..], &["auth", "status", "--json"][..]] {
         let status = std::process::Command::new(BIN)
             .args(argv)
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("CLAUDE_SECURESTORAGE_CONFIG_DIR", &store_s)
-            .env("FAKE_CLAUDE_INVOCATIONS", "@store/invocations.jsonl")
+            .env("CLAUDE_CONFIG_DIR", &store_s)
+            .env("FAKE_CLAUDE_INVOCATIONS", "@config/invocations.jsonl")
             .stdout(Stdio::null())
             .status()
             .unwrap();
@@ -46,13 +48,13 @@ fn fake_logs_each_invocation_in_the_store() {
 }
 
 #[test]
-fn fake_without_the_store_variable_logs_nothing_there() {
-    let dir = Dir::new("invocations-nostore");
+fn fake_without_a_home_logs_nothing_there() {
+    let dir = Dir::new("invocations-nohome");
     let status = std::process::Command::new(BIN)
         .arg("--version")
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("FAKE_CLAUDE_INVOCATIONS", "@store/invocations.jsonl")
+        .env("FAKE_CLAUDE_INVOCATIONS", "@config/invocations.jsonl")
         .current_dir(&dir.0)
         .stdout(Stdio::null())
         .status()

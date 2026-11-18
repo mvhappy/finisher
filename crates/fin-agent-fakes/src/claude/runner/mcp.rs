@@ -200,6 +200,11 @@ impl Runner {
         )
     }
 
+    /// The `--mcp-config` servers' names (a user server of one of them is shadowed).
+    pub(super) fn mcp_names(&self) -> Vec<String> {
+        self.mcp.servers.iter().map(|s| s.name.clone()).collect()
+    }
+
     pub(super) fn mcp_tools(&self) -> Vec<String> {
         self.mcp
             .servers

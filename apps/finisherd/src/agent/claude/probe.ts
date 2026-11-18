@@ -140,9 +140,9 @@ export function probeFlagsHash(os: NodeJS.Platform = process.platform): string {
 
 // ---- the process ----
 
-/** The probe instance's plan: every CLI tool Finisher maps, the canary, a cent of budget. */
+/** The probe instance's plan: every CLI tool Finisher maps and Finisher's shell, the canary, a cent of budget. */
 function probePlan(binary: string, dirs: ReturnType<typeof sessionDirs>, os: NodeJS.Platform, path: "stdio" | "mcp", uuid: string): Omit<LaunchPlan, "dropped"> {
-  const { tools, shell } = cliTools([...CLI_TOOLS], false);
+  const { tools, shell } = cliTools([...CLI_TOOLS, "fin"]);
   return instancePlan({
     binary,
     dirs,
@@ -154,7 +154,6 @@ function probePlan(binary: string, dirs: ReturnType<typeof sessionDirs>, os: Nod
     probe: { permissionPath: path },
     model: "default",
     system: "Finisher capability probe.",
-    retentionDays: 1,
     budgetUsd: PROBE_BUDGET_USD,
     canary: true,
   });

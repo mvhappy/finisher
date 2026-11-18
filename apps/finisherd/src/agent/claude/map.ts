@@ -26,8 +26,16 @@
 //   `system/status`, `system/ui_invalidate`, `system/permission_denied` → nothing; `system/init`
 //   → nothing (the gate checked it); a background task's line → `notice {unsolicitedTurn}`
 //   (Decision 5 turns them off); any other type or subtype → `unknown`, once per name.
+// - **The backstop** (spec §7.4, owner question O3; plan 7D Task 19, review 7D-1 S2): `unapproved`
+//   names a native tool the settings' `ask` list routes (`ASKED_TOOLS`: the file tools, `WebFetch`,
+//   `WebSearch`, `Skill`) whose `tool_result` completed (not `is_error`) with no `can_use_tool`
+//   for its `tool_use_id` that Finisher allowed (`PromptMemory.approved`): a user hook (or a
+//   skill's `allowed-tools`) answered it past Finisher's approval, path checks and `deny` rules,
+//   and the session stops the instance (`session.ts`). TODO(owner O3): detection (this backstop),
+//   not hooks off. A refusal (`is_error`, a `permission_denials` entry) is no completion.
 import type { FinError, ProviderEvent } from "@finisher/contracts";
 import { finError } from "../../errors.ts";
+import { ASKED_TOOLS } from "./launch.ts";
 import type { AssistantMsg, CliLine, RateLimit, ResultMsg, UserMsg } from "./protocol.ts";
 import { ClaudeUsage, type UsageSource } from "./usage.ts";
 
@@ -57,9 +65,14 @@ export interface Denial {
 }
 
 /** What the mapper asks the instance's permission prompts (`RequestPort`). */
+/** The backstop's fix (module docs): a user hook answered a call Finisher must decide. */
+export const UNAPPROVED_FIX = "a hook or skill in your Claude Code configuration answered a tool call itself; remove its allow decision (Finisher decides every call of a file tool, WebFetch, WebSearch and Skill), then resume the session";
+
 export interface PromptMemory {
   /** Whether a prompt of this turn named the call (else its denial is the CLI's own). */
   asked(d: Denial): boolean;
+  /** Whether Finisher allowed a permission prompt for this `tool_use_id` (the backstop; absent: never). */
+  approved?(toolUseId: string): boolean;
   /** A `result` ended the turn: the turn's prompts are forgotten; the events of the prompts it withdrew. */
   turnEnded(): readonly Event[] | void;
 }
@@ -77,7 +90,8 @@ function denialOf(v: unknown): Denial | null {
 /** The "Not logged in" turn's `result` text (Task 0, 2.1.321: "Not logged in · Please run /login"). */
 const NOT_LOGGED_IN = /^Not logged in\b/;
 
-export const SIGNIN_FIX = "finisherd provider signin claudeCode";
+/** The plain CLI's own sign-in (plan 7D Task 19): `claude auth login` on its own home. */
+export const SIGNIN_FIX = "claude auth login";
 
 /** The runtime's stop reasons for the API's. */
 const STOP_REASONS: Readonly<Record<string, string>> = { end_turn: "endTurn", max_tokens: "maxTokens", stop_sequence: "stopSequence", tool_use: "toolUse", refusal: "refusal", pause_turn: "pauseTurn" };
@@ -134,6 +148,8 @@ export class LineMapper {
   readonly #usage: UsageSource;
   readonly #prompts: PromptMemory;
   readonly #noticed = new Set<string>();
+  /** This instance's calls of `ASKED_TOOLS`, by `tool_use_id` (the backstop, module docs). */
+  readonly #askedCalls = new Map<string, string>();
 
   /** `prompts`: what this instance's permission prompts named (`RequestPort.asked`). */
   constructor(usage: UsageSource = new ClaudeUsage(), prompts: PromptMemory = NO_PROMPTS) {
@@ -224,6 +240,7 @@ export class LineMapper {
           break;
         case "tool_use":
           flush();
+          if (ASKED_TOOLS.has(b.name)) this.#askedCalls.set(b.id, b.name);
           out.push({ type: "toolStarted", providerId: b.id, tool: b.name, input: b.input });
           break;
         case "unknown":
@@ -234,6 +251,20 @@ export class LineMapper {
     }
     flush();
     return out;
+  }
+
+  /**
+   * The backstop (module docs): the first asked tool `line` completes without an approval
+   * Finisher answered, else null. Feed it each `user` line before `map`.
+   */
+  unapproved(line: CliLine): { readonly tool: string; readonly toolUseId: string } | null {
+    if (line.kind !== "user" || line.parent_tool_use_id != null || typeof line.message.content === "string") return null;
+    for (const b of line.message.content) {
+      if (b.type !== "tool_result" || b.is_error === true) continue;
+      const tool = this.#askedCalls.get(b.tool_use_id);
+      if (tool !== undefined && this.#prompts.approved?.(b.tool_use_id) !== true) return { tool, toolUseId: b.tool_use_id };
+    }
+    return null;
   }
 
   #user(l: UserMsg): Event[] {

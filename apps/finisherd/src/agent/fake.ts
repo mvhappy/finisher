@@ -36,8 +36,10 @@ export type FakeStep =
    * Starts `argv` in the workspace through the session sandbox (a scripted stand-in for a CLI
    * agent's process, plan 7C Task 11) and emits a `notice` named `child` with its exit and
    * output (each at most 4 KiB): what the process could and could not do under the profile.
+   * With `cliHome` it is the scripted CLI process itself (`SpawnOptions.cliHome`, plan 7D Task
+   * 19: the harness's home and `finisherd`'s `HOME`; the fake's home is `FIN_FAKE_HOME`).
    */
-  | { readonly spawn: readonly string[] }
+  | { readonly spawn: readonly string[]; readonly cliHome?: true }
   /** After `ms`, the held steers handed back (`holdSteers`), in the run. */
   | { readonly returnHeld: number };
 
@@ -149,7 +151,7 @@ export function FakeAdapter(scripts: readonly FakeScript[]): ProviderAdapter & {
             } else if ("awaitAnswer" in step) {
               yield* waitFor(step.awaitAnswer);
             } else if ("spawn" in step) {
-              yield* emit({ type: "notice", name: "child", details: yield* runChild(spec, step.spawn) });
+              yield* emit({ type: "notice", name: "child", details: yield* runChild(spec, step.spawn, step.cliHome === true) });
             } else if ("returnHeld" in step) {
               yield* Effect.sleep(step.returnHeld);
               yield* returnHeld();
@@ -244,10 +246,10 @@ export function FakeAdapter(scripts: readonly FakeScript[]): ProviderAdapter & {
 }
 
 /** Runs one scripted child in `spec`'s sandbox and answers its exit and output. */
-function runChild(spec: SessionSpec, argv: readonly string[]): Effect.Effect<Record<string, unknown>> {
+function runChild(spec: SessionSpec, argv: readonly string[], cliHome = false): Effect.Effect<Record<string, unknown>> {
   const box = spec.sandbox;
   if (box === undefined) return Effect.succeed({ error: "NO_SANDBOX" });
-  return box.spawn(argv, { cwd: spec.cwd, stdio: "pipe" }).pipe(
+  return box.spawn(argv, { cwd: spec.cwd, stdio: "pipe", ...(cliHome ? { cliHome: true as const } : {}) }).pipe(
     Effect.flatMap((child) =>
       Effect.promise(async () => {
         child.stdin.end();

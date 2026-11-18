@@ -294,8 +294,15 @@
     },
     "AgentInput": {
       "additionalProperties": false,
-      "description": "A CLI agent session (spec §8.1, §8.5, §8.6; plan 7C Decision 6).",
+      "description": "A CLI agent session (spec §8.1, §8.5, §8.6; plan 7C Decision 6, 7D Task 19).",
       "properties": {
+        "cliHome": {
+          "description": "The CLI's own home (spec §8.6.3, plan 7D Task 19): Claude Code's `~/.claude/` (or\n`$CLAUDE_CONFIG_DIR`) and `~/.claude.json`, Codex's `~/.codex/` (or `$CODEX_HOME`), read\nand written. Set only on the CLI process's own input (the adapters' CLI spawn and\ndetection's), never on a process Finisher's shell starts: each root is lifted from\n`deny_read` for that process alone. Never on Windows until owner question O10 is answered.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "fin": {
           "$ref": "#/$defs/FinEndpoint"
         },
@@ -337,14 +344,6 @@
         },
         "sharedDir": {
           "description": "`<projectDir>/workspace/shared`; written only outside `plan` mode.",
-          "type": "string"
-        },
-        "signInHome": {
-          "description": "Detection's host sandbox only (plan 7D Decision 19; Claude Code, `host-<ULID>`, `plan`,\nno `fin`, not Windows): `<serverData>/providers/claudeCode/home`, **read only** (`auth\nstatus` reads the account's profile there); the store inside it stays read-write.",
-          "type": "string"
-        },
-        "signInStore": {
-          "description": "The harness's sign-in store, inside `<serverData>/providers/<harness>/home/` (spec\n§8.6): read and written in place (a file, or Claude Code's `store/` directory).",
           "type": "string"
         },
         "toolchains": {
@@ -3619,6 +3618,12 @@
                 "$ref": "#/$defs/Op"
               },
               "type": "array"
+            },
+            "schemaVersion": {
+              "description": "The model schema the ops are written in: the plugin's own fin-core (or core-types),\nwhich the SDKs stamp (audit PLUG-1). The host accepts its own schema and an older\none whose steps up are identities for client ops, as for a client's transaction;\nany other is `SCHEMA_VERSION`. Absent: the host's own.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
             }
           },
           "required": [
@@ -4107,7 +4112,7 @@
       "type": "object"
     },
     "ContributionKind": {
-      "description": "Every key of spec §4.2, consumed or not.",
+      "description": "Every key of spec §4.2, consumed or not. The UI kinds sit under `contributes.ui`, one key\nper surface (first-class spec §3.13, §5.3), and are named `ui.<surface>`; `fileCommands`\nreplaced the cut `importers` (§3.11; audit PLUG-6).",
       "enum": [
         "fontCatalogs",
         "captionStyles",
@@ -4131,10 +4136,19 @@
         "qaProfiles",
         "duckingRules",
         "editPresets",
-        "ui",
+        "ui.surfaces",
+        "ui.inspectors",
+        "ui.overlays",
+        "ui.railItems",
+        "ui.menus",
+        "ui.keybindings",
+        "ui.keymaps",
+        "ui.themes",
+        "ui.layouts",
+        "ui.panels",
         "agentProviders",
         "slots",
-        "importers",
+        "fileCommands",
         "embedders"
       ],
       "type": "string"
@@ -8235,6 +8249,17 @@
       ],
       "type": "object"
     },
+    "HookHarness": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Harness"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "description": "The session's harness as the hook protocol carries it: one this build knows, or a newer\nhost's kept as sent (review of audit PLUG-1: a new harness must not fail an older plugin's\ndecode, which would fail its blocking hooks closed). fin-core's [`Harness`] stays closed."
+    },
     "HookInput": {
       "additionalProperties": false,
       "description": "A hook command (spec §8.10; plan 7C Decision 7).",
@@ -8286,6 +8311,17 @@
         "home"
       ],
       "type": "object"
+    },
+    "HookMode": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AgentMode"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "description": "The session's mode as the hook protocol carries it: as [`HookHarness`], for [`AgentMode`]."
     },
     "HookOnTimeout": {
       "description": "What a hook's timeout or other failure answers (Decision 3; `HookSpec.onTimeout` in\n`@finisher/contracts` for a command hook, `HookContribution.onTimeout` for a\nplugin handler).",
@@ -8431,13 +8467,13 @@
       "description": "The session an event belongs to.",
       "properties": {
         "harness": {
-          "$ref": "#/$defs/Harness"
+          "$ref": "#/$defs/HookHarness"
         },
         "id": {
           "type": "string"
         },
         "mode": {
-          "$ref": "#/$defs/AgentMode"
+          "$ref": "#/$defs/HookMode"
         },
         "role": {
           "description": "The session's role name.",

@@ -19,6 +19,14 @@ export function sandboxToolchainBase() {
   return native.sandboxToolchainBase();
 }
 
+export function mountPoints() {
+  return native.mountPoints();
+}
+
+export function sandboxAgentDenyRead(os, input) {
+  return native.sandboxAgentDenyRead(os, JSON.stringify(input));
+}
+
 export function sandboxAgentCheck(input) {
   return native.sandboxAgentCheck(JSON.stringify(input)) ?? null;
 }

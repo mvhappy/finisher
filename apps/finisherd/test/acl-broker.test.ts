@@ -321,12 +321,16 @@ describe("the session sandbox on Windows", () => {
     await close();
   });
 
-  test("a_sign_in_link_that_cannot_be_made_on_windows_leaves_the_cli_signed_out", async () => {
+  test("no_cli_home_grant_reaches_the_broker_on_windows", async () => {
+    // Plan 7D Task 19 (owner question O10): on Windows the CLI's home is never granted, so the
+    // broker never walks or rewrites it, not even for the CLI process itself (`cliHome`).
     const b = fakeBroker();
-    const eperm = async () => Promise.reject(Object.assign(new Error("EPERM: operation not permitted, symlink"), { code: "EPERM" }));
-    const { box, close } = await openBox(b, { symlink: eperm });
+    const home = join(tmp, "fake-home");
+    mkdirSync(home, { recursive: true });
+    const { box, close } = await openBox(b, { parent: { Path: process.env.Path ?? process.env.PATH ?? "", SystemRoot: "C:\\Windows", USERPROFILE: join(tmp, "u"), FIN_FAKE_HOME: home } });
     expect(box.mode).toBe("launcher");
-    expect(b.grants.some((g) => g.path.includes("providers"))).toBe(false);
+    await Effect.runPromise(Effect.exit(box.spawn(["x"], { cwd: box.workspace, stdio: "pipe", cliHome: true })));
+    expect(b.grants.some((g) => g.path.startsWith(home) || g.path.includes("providers"))).toBe(false);
     await close();
   });
 });

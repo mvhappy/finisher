@@ -8,7 +8,7 @@ mod worker;
 
 use std::path::{Path, PathBuf};
 
-pub use agent::{PROJECT_STATE, agent};
+pub use agent::{PROJECT_STATE, agent, agent_deny_read};
 pub use hook::hook;
 pub use plugin::plugin;
 pub use worker::worker;
