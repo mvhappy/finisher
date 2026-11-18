@@ -137,7 +137,7 @@
 //! schema (`vendor/codex/0.167.0/schema/`) by `tests/fake_codex*.rs`. Every behaviour the real
 //! binary was not seen doing is marked `UNOBSERVED(7E Task 0 Step 3)` in the source.
 //!
-//! **Argv** (Decision 4): `app-server --listen stdio:// --strict-config -c k=v ... --enable F
+//! **Argv** (Decision 4): `app-server --listen stdio:// [--strict-config] -c k=v ... --enable F
 //! ... --disable F ...`, plus `--version` (`codex-cli <version>`). An unknown flag or a missing
 //! subcommand is a usage error (stderr, exit 2). An unknown feature (the rows of the committed
 //! `features.txt`) exits 1 `Unknown feature flag: F`. A `-c` value of the wrong type for a key
