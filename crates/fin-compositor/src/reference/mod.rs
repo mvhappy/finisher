@@ -28,6 +28,7 @@ mod lut;
 mod matte;
 mod mipchain;
 mod rgba;
+pub mod feed;
 pub mod scale;
 mod stages;
 #[cfg(feature = "testing")]

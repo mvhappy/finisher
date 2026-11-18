@@ -203,7 +203,7 @@ mod gpu {
             assert_eq!(from_nv12, got, "{name} nv12");
         }
         // A picture the compositor cannot read is refused, and so is a size under 2.
-        let p = pattern(7, 64, 64, 1);
+        let p = pattern(7, 320, 180, 1);
         let bad = SourceFrame {
             format: PixelFormat::I444,
             ..source(&p, ColourTags::BT709, Rotation::R0)
