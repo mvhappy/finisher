@@ -207,16 +207,16 @@ async function av1Decode(): Promise<Av1Report> {
     frame.close();
   }
   await encoder.flush().catch((e: Error) => (encodeFailure ??= e));
-  encoder.close();
+  if (encoder.state !== "closed") encoder.close(); // the error callback already closed it
   if (encodeFailure !== undefined) throw encodeFailure;
 
   const out: VideoFrame[] = [];
   let failure: Error | undefined;
-  const decoder = new VideoDecoder({ output: (f) => out.push(f), error: (e) => (failure = e) });
+  const decoder = new VideoDecoder({ output: (f) => out.push(f), error: (e) => (failure ??= e) });
   decoder.configure(decoderConfig ?? { codec: AV1, codedWidth: CLIP.width, codedHeight: CLIP.height });
   for (const chunk of chunks) decoder.decode(chunk);
-  await decoder.flush();
-  decoder.close();
+  await decoder.flush().catch((e: Error) => (failure ??= e));
+  if (decoder.state !== "closed") decoder.close();
   if (failure !== undefined) throw failure;
 
   out.sort((a, b) => a.timestamp - b.timestamp);
