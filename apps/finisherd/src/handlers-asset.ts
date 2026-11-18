@@ -14,6 +14,7 @@ import type { ChainProjects } from "./chain/resolve.ts";
 import { finError } from "./errors.ts";
 import { requireAbsolute } from "./paths.ts";
 import type { SvgChecks } from "./media/svg-check.ts";
+import type { VettedOriginals } from "./media/vetted.ts";
 import { probeFor } from "./probe.ts";
 import type { ProjectRegistryShape } from "./projects.ts";
 
@@ -25,6 +26,8 @@ export interface AssetProbeDeps {
   readonly probe?: typeof probeFor;
   /** `media.svgCheck`'s verdicts; absent: an SVG is `SVG_UNCHECKED {reason: workerUnavailable}`. */
   readonly svgChecks?: Pick<SvgChecks, "stagePath" | "discard" | "check">;
+  /** 6E Task 25: a probe that passed the chain joins the vetted-originals ledger; absent: none. */
+  readonly vetted?: Pick<VettedOriginals, "noteProbe">;
 }
 
 const noChecks = (fingerprint: string): FinError =>
@@ -83,7 +86,7 @@ export function assetProbe(
           const missing = unpinnedSvgFonts(probed, project);
           return missing.length === 0 ? Effect.succeed(probed) : Effect.fail(svgFontsUnpinned(missing));
         });
-      }),
+      }).pipe(Effect.tap((probed) => deps.vetted?.noteProbe(principal, projectId, p, probed.fingerprint) ?? Effect.void)),
     ),
   );
   return stage === undefined || checks === undefined ? probed : Effect.ensuring(probed, Effect.promise(() => checks.discard(stage)));

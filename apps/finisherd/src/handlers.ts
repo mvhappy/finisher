@@ -61,7 +61,7 @@ import { pluginHandlers } from "./plugins/rpc.ts";
 import { commandHandlers, PluginCommandsTag } from "./plugins/host/command-rpc.ts";
 import { SvgChecksTag } from "./media/svg-check.ts";
 import { txToCommit } from "./plugins/host/commit-channel.ts";
-import type { PluginCommandRunRequest } from "@finisher/core-types";
+import type { CommittedTx, PluginCommandRunRequest } from "@finisher/core-types";
 import { PluginsTag } from "./plugins/registries.ts";
 import { assetProbe } from "./handlers-asset.ts";
 import { ProjectRegistry } from "./projects.ts";
@@ -168,6 +168,8 @@ export const HandlersLive = FinRpcs.toLayer(
     const mediaDeps = { registry, engine };
     // 6B-1 Task 14: the server's one capability cache and its proxy service, when it has them.
     const mediaProxy = Option.getOrUndefined(yield* Effect.serviceOption(MediaProxyTag));
+    // 6E Task 25: the vetted-originals record (probes noted, commits matched), where media runs.
+    const vetted = mediaProxy?.vetted;
     const capabilitiesOf = mediaProxy?.capabilities ?? mediaCapabilities(mediaDeps);
     const proxiesOf = <A>(f: (p: ProxyService) => Effect.Effect<A, FinError>): Effect.Effect<A, FinError> =>
       mediaProxy === undefined ? Effect.fail(finError("SERVER_UNAVAILABLE", "proxies are not served here", { feature: "mediaProxy" })) : f(mediaProxy.proxies);
@@ -386,13 +388,14 @@ export const HandlersLive = FinRpcs.toLayer(
       // SVG checked in `media.svgCheck`'s throwaway worker and its unpinned fonts refused
       // (`handlers-asset.ts`).
       "asset.probe": ({ projectId, path, as, branch }, options) =>
-        guard("asset.probe", assetProbe({ registry, projects, ...(svgChecks === undefined ? {} : { svgChecks }) }, chainOf(options)?.principal, projectId, path, as, branch)),
+        guard("asset.probe", assetProbe({ registry, projects, ...(svgChecks === undefined ? {} : { svgChecks }), ...(vetted === undefined ? {} : { vetted }) }, chainOf(options)?.principal, projectId, path, as, branch)),
       // The chain already strips a client's `via`; this is the backstop for a chainless caller.
       // The plugin host's own commit (sp8b Task 9, `commit-channel.ts`) adds its `via`, or checks
       // everything and commits nothing for a dry run.
       "tx.commit": ({ projectId, tx, generation }, options) => {
         const sent = txToCommit(tx, options, withoutVia);
-        return guard("tx.commit", withMeta(options, (m) => ("dryRun" in sent ? Effect.succeed(sent as never) : registry.commit(projectId, sent.tx, generation, m))));
+        const vet = (c: CommittedTx) => vetted?.committed(projectId, chainOf(options)?.principal, c, projects.dirOf(projectId)) ?? Effect.void;
+        return guard("tx.commit", withMeta(options, (m) => ("dryRun" in sent ? Effect.succeed(sent as never) : Effect.tap(registry.commit(projectId, sent.tx, generation, m), vet))));
       },
       "snapshot.get": ({ projectId, branch }) => guard("snapshot.get", registry.snapshot(projectId, branch)),
       // Errors (unknown project, bad range) travel in the stream's error channel.

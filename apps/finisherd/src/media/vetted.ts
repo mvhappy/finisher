@@ -1,0 +1,335 @@
+// The server's record of vetted originals (6E Task 25, OD2; spec 6 §26.7): the originals this
+// server probed itself, so a later refresh of a changed file (Tasks 26–29) knows which paths it
+// chose to trust. Kept in `control.db` (chain `media`), never in a project, as `agent/trust.ts`
+// keeps project trust: a project folder opened, copied, imported, merged, pulled or recovered
+// brings no rows, and neither does a raw commit without a probe.
+//
+// - **The probe ledger** (in memory, at most `PROBE_LEDGER_MAX` entries, each for
+//   `PROBE_LEDGER_TTL_MS`): `asset.probe` notes `(projectId, canonical path, fingerprint,
+//   principal)` and the file's identity after a probe that passed the chain's reach check; the
+//   commit consumes it. A probe for another project, by another principal, of another
+//   fingerprint or older than 10 minutes vets nothing.
+// - **A row is written** when a client's `tx.commit` (the handler after the commit) holds an
+//   `asset.add`, or an `asset.update` (7G Task 9), whose canonical path and fingerprint match a
+//   ledger entry of the committing principal for that project. Such an op without a match drops
+//   the asset's row (its file is no longer one this server vetted). A refresh moves the row to
+//   the new fingerprint (`refreshed`, Tasks 27–28).
+// - **A row is dropped** when any record removes its asset (`asset.remove`, the undo of an
+//   `asset.add`, a revert): `recorded`, from the registry's `onCommitted`.
+// - **`lastUnconfinedSessionAt`** (server-wide: an unconfined shell can reach any file): stamped
+//   when an agent session starts or takes a prompt while its sandbox is not enforced (the
+//   runtime's `unconfinedOf`), and at start when the last run left such a session live.
+import { stat } from "node:fs/promises";
+import { isAbsolute, join } from "node:path";
+import type { DatabaseSync, StatementSync } from "node:sqlite";
+import type { Principal } from "@finisher/contracts";
+import type { CommittedTx } from "@finisher/core-types";
+import { Effect } from "effect";
+import { canonicalPath } from "../chain/resolve.ts";
+import { registerChain } from "../control/migrations.ts";
+import { media0001 } from "../control/migrations/media/0001.ts";
+
+registerChain("media", [media0001], { formatVersion: 1, minReaderVersion: 1 });
+
+/** How long a probe can be consumed by a commit: 10 minutes. */
+export const PROBE_LEDGER_TTL_MS = 10 * 60_000;
+/** The most probes the ledger holds; the oldest go first. */
+export const PROBE_LEDGER_MAX = 4096;
+/** The ops whose `path` and `fingerprint` record an asset's original. */
+export const VETTED_OPS: ReadonlySet<string> = new Set(["asset.add", "asset.update"]);
+
+export type VettedBy = "person" | "agent" | "mcp" | "system";
+export type VettedHow = "probe" | "refresh";
+
+/** A file's identity: device and inode (volume serial and file index on Windows), decimal. */
+export interface FileId {
+  readonly dev: string;
+  readonly ino: string;
+}
+
+export interface VettedRow {
+  readonly projectId: string;
+  readonly asset: string;
+  /** Canonical, as `locate` resolves it. */
+  readonly path: string;
+  readonly fileId: FileId;
+  readonly fingerprint: string;
+  readonly vettedAt: number;
+  readonly by: VettedBy;
+  readonly how: VettedHow;
+  /** Fingerprints a person declined or undid: never refreshed to on its own (Tasks 28–29). */
+  readonly declined: ReadonlyArray<string>;
+}
+
+/** Who vetted, from the principal that probed and committed; `undefined`: nobody this record trusts. */
+export function vettedBy(p: Pick<Principal, "kind"> | undefined): VettedBy | undefined {
+  switch (p?.kind) {
+    case "agent":
+    case "mcp":
+      return p.kind;
+    case "console":
+    case "local":
+    case "device":
+      return "person";
+    default:
+      return undefined;
+  }
+}
+
+const principalKey = (p: Pick<Principal, "kind" | "id">): string => `${p.kind}:${p.id}`;
+
+interface Probed {
+  readonly key: string;
+  readonly fileId: FileId;
+  readonly at: number;
+}
+
+/** `asset.probe`'s recent probes, consumed by the commit that adds what was probed. */
+export class ProbeLedger {
+  readonly #entries = new Map<string, Probed>();
+  readonly clock: () => number;
+  readonly ttlMs: number;
+  readonly max: number;
+
+  constructor(clock: () => number = Date.now, ttlMs: number = PROBE_LEDGER_TTL_MS, max: number = PROBE_LEDGER_MAX) {
+    this.clock = clock;
+    this.ttlMs = ttlMs;
+    this.max = max;
+  }
+
+  static key(projectId: string, path: string, fingerprint: string, principal: string): string {
+    return JSON.stringify([projectId, path, fingerprint, principal]);
+  }
+
+  note(projectId: string, path: string, fingerprint: string, principal: Pick<Principal, "kind" | "id">, fileId: FileId): void {
+    this.#prune();
+    const key = ProbeLedger.key(projectId, path, fingerprint, principalKey(principal));
+    this.#entries.delete(key);
+    this.#entries.set(key, { key, fileId, at: this.clock() });
+    for (const k of this.#entries.keys()) {
+      if (this.#entries.size <= this.max) break;
+      this.#entries.delete(k);
+    }
+  }
+
+  /** The probed file's identity, once: the entry is consumed. */
+  take(projectId: string, path: string, fingerprint: string, principal: Pick<Principal, "kind" | "id">): FileId | undefined {
+    this.#prune();
+    const key = ProbeLedger.key(projectId, path, fingerprint, principalKey(principal));
+    const e = this.#entries.get(key);
+    this.#entries.delete(key);
+    return e?.fileId;
+  }
+
+  get size(): number {
+    this.#prune();
+    return this.#entries.size;
+  }
+
+  #prune(): void {
+    const now = this.clock();
+    for (const [k, e] of this.#entries) if (now - e.at > this.ttlMs || now < e.at) this.#entries.delete(k);
+  }
+}
+
+interface Row {
+  projectId: string;
+  asset: string;
+  path: string;
+  dev: string;
+  ino: string;
+  fingerprint: string;
+  vettedAt: number;
+  vettedBy: VettedBy;
+  how: VettedHow;
+  declined: string;
+}
+
+const rowOf = (r: Row): VettedRow => ({
+  projectId: r.projectId,
+  asset: r.asset,
+  path: r.path,
+  fileId: { dev: r.dev, ino: r.ino },
+  fingerprint: r.fingerprint,
+  vettedAt: r.vettedAt,
+  by: r.vettedBy,
+  how: r.how,
+  declined: JSON.parse(r.declined) as string[],
+});
+
+const field = (v: unknown, k: string): unknown => (v !== null && typeof v === "object" ? (v as Record<string, unknown>)[k] : undefined);
+
+/** A regular file's identity, `undefined` for anything else or when it cannot be read. */
+export async function fileIdOf(path: string): Promise<FileId | undefined> {
+  try {
+    const st = await stat(path, { bigint: true });
+    return st.isFile() ? { dev: String(st.dev), ino: String(st.ino) } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export interface VettedOptions {
+  readonly clock?: () => number;
+  readonly ledger?: ProbeLedger;
+  readonly log?: (message: string) => void;
+}
+
+export class VettedOriginals {
+  readonly ledger: ProbeLedger;
+  readonly #clock: () => number;
+  readonly #log: (message: string) => void;
+  readonly #get: StatementSync;
+  readonly #list: StatementSync;
+  readonly #put: StatementSync;
+  readonly #drop: StatementSync;
+
+  constructor(db: DatabaseSync, opts: VettedOptions = {}) {
+    this.#clock = opts.clock ?? Date.now;
+    this.ledger = opts.ledger ?? new ProbeLedger(this.#clock);
+    this.#log = opts.log ?? (() => undefined);
+    this.#get = db.prepare("SELECT * FROM vetted_originals WHERE projectId = ? AND asset = ?");
+    this.#list = db.prepare("SELECT * FROM vetted_originals WHERE projectId = ? ORDER BY asset");
+    this.#put = db.prepare(
+      `INSERT INTO vetted_originals (projectId, asset, path, dev, ino, fingerprint, vettedAt, vettedBy, how, declined)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (projectId, asset) DO UPDATE SET path = excluded.path, dev = excluded.dev, ino = excluded.ino,
+         fingerprint = excluded.fingerprint, vettedAt = excluded.vettedAt, vettedBy = excluded.vettedBy, how = excluded.how, declined = excluded.declined`,
+    );
+    this.#drop = db.prepare("DELETE FROM vetted_originals WHERE projectId = ? AND asset = ?");
+  }
+
+  get(projectId: string, asset: string): VettedRow | undefined {
+    const r = this.#get.get(projectId, asset) as Row | undefined;
+    return r === undefined ? undefined : rowOf(r);
+  }
+
+  list(projectId: string): VettedRow[] {
+    return (this.#list.all(projectId) as unknown as Row[]).map(rowOf);
+  }
+
+  drop(projectId: string, asset: string): void {
+    this.#drop.run(projectId, asset);
+  }
+
+  /** A refresh committed (Tasks 27–28): the row moves to the new file's fingerprint and identity. */
+  refreshed(projectId: string, asset: string, to: { readonly path: string; readonly fileId: FileId; readonly fingerprint: string; readonly by: VettedBy }): void {
+    this.#write({ projectId, asset, ...to, vettedAt: this.#clock(), how: "refresh", declined: this.get(projectId, asset)?.declined ?? [] });
+  }
+
+  /** `asset.probe` succeeded for `principal`: the probe joins the ledger (a regular file only). */
+  noteProbe(principal: Principal | undefined, projectId: string, path: string, fingerprint: string): Effect.Effect<void> {
+    if (principal === undefined || vettedBy(principal) === undefined) return Effect.void;
+    return Effect.promise(async () => {
+      const fileId = await fileIdOf(path);
+      if (fileId !== undefined) this.ledger.note(projectId, path, fingerprint, principal, fileId);
+    });
+  }
+
+  /**
+   * After a client's `tx.commit` by `principal`: each `VETTED_OPS` op whose canonical path and
+   * fingerprint the same principal probed for this project vets its asset; any other drops the
+   * asset's row. Never fails the commit (it has landed): a failure is logged, and vets nothing.
+   */
+  committed(projectId: string, principal: Principal | undefined, c: CommittedTx, dir: string | undefined): Effect.Effect<void> {
+    return Effect.promise(async () => {
+      try {
+        await this.#vet(projectId, principal, c, dir);
+      } catch (e) {
+        this.#log(`media: the vetted-originals record was not updated for a commit: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    });
+  }
+
+  /** Any record written (a commit or a history op): an asset it removed loses its row. */
+  recorded(projectId: string, c: Pick<CommittedTx, "diff">): void {
+    try {
+      for (const ch of c.diff.changes) if (ch.kind === "asset" && ch.change === "removed") this.drop(projectId, ch.id);
+    } catch (e) {
+      this.#log(`media: the vetted-originals record was not updated for a record: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  async #vet(projectId: string, principal: Principal | undefined, c: CommittedTx, dir: string | undefined): Promise<void> {
+    const by = vettedBy(principal);
+    const taken = new Map<string, FileId | undefined>();
+    for (const op of c.tx.ops as unknown[]) {
+      const kind = field(op, "op");
+      if (typeof kind !== "string" || !VETTED_OPS.has(kind)) continue;
+      const ref = field(op, "id");
+      const asset = typeof ref === "string" && kind === "asset.add" ? (c.bindings[ref] ?? ref) : ref;
+      if (typeof asset !== "string") continue;
+      const path = field(op, "path");
+      const fingerprint = field(op, "fingerprint");
+      const abs = typeof path !== "string" ? undefined : isAbsolute(path) ? path : dir === undefined ? undefined : join(dir, path);
+      if (principal === undefined || by === undefined || abs === undefined || typeof fingerprint !== "string") {
+        this.drop(projectId, asset);
+        continue;
+      }
+      const canonical = await canonicalPath(abs);
+      // One probe vets every op of the tx naming that file (a batch adding it twice).
+      const key = JSON.stringify([canonical, fingerprint]);
+      if (!taken.has(key)) taken.set(key, this.ledger.take(projectId, canonical, fingerprint, principal));
+      const fileId = taken.get(key);
+      if (fileId === undefined) {
+        this.drop(projectId, asset);
+        continue;
+      }
+      this.#write({ projectId, asset, path: canonical, fileId, fingerprint, vettedAt: this.#clock(), by, how: "probe", declined: this.get(projectId, asset)?.declined ?? [] });
+    }
+  }
+
+  #write(r: VettedRow): void {
+    this.#put.run(r.projectId, r.asset, r.path, r.fileId.dev, r.fileId.ino, r.fingerprint, r.vettedAt, r.by, r.how, JSON.stringify(r.declined));
+  }
+}
+
+const LAST_UNCONFINED = "lastUnconfinedSessionAt";
+
+/**
+ * The agent sessions live while their sandbox is not enforced, and the server-wide
+ * `lastUnconfinedSessionAt` (Task 27's condition 3: no unconfined session since vetting).
+ */
+export class UnconfinedSessions {
+  readonly #db: DatabaseSync;
+  readonly #clock: () => number;
+
+  constructor(db: DatabaseSync, clock: () => number = Date.now) {
+    this.#db = db;
+    this.#clock = clock;
+  }
+
+  /** A session started or took a prompt unconfined: it is live unconfined, stamped now. */
+  seen(sessionId: string): void {
+    const now = this.#clock();
+    this.#db.prepare("INSERT INTO unconfined_live (sessionId, since) VALUES (?, ?) ON CONFLICT (sessionId) DO NOTHING").run(sessionId, now);
+    this.#stamp(now);
+  }
+
+  /** The session's instance closed. */
+  ended(sessionId: string): void {
+    this.#db.prepare("DELETE FROM unconfined_live WHERE sessionId = ?").run(sessionId);
+  }
+
+  /** At start: a session the last run left live unconfined may have outlived it; stamped now. */
+  atStart(): void {
+    const left = this.#db.prepare("SELECT count(*) AS n FROM unconfined_live").get() as { n: number };
+    if (left.n === 0) return;
+    this.#stamp(this.#clock());
+    this.#db.prepare("DELETE FROM unconfined_live").run();
+  }
+
+  lastAt(): number | undefined {
+    return lastUnconfinedSessionAt(this.#db);
+  }
+
+  #stamp(at: number): void {
+    this.#db.prepare("INSERT INTO media_state (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = max(value, excluded.value)").run(LAST_UNCONFINED, at);
+  }
+}
+
+/** When an agent session last ran unconfined on this server (ms), if ever. */
+export function lastUnconfinedSessionAt(db: DatabaseSync): number | undefined {
+  const r = db.prepare("SELECT value FROM media_state WHERE key = ?").get(LAST_UNCONFINED) as { value: number } | undefined;
+  return r?.value;
+}

@@ -252,7 +252,7 @@ export abstract class RuntimeEngine {
   /** The session's open instance, opened (with its resume reference) when there is none. */
   protected async ensureLive(s: Session): Promise<Live> {
     const open = this.lives.get(s.id);
-    if (open) return open;
+    if (open) return this.#unconfinedSeen(open);
     const adapter = this.adapter(s.harness) ?? harnessUnknown(s.harness);
     const env = await this.deps.environment.prepare(s);
     // The session's own credential, never the starter's (Decision 14b).
@@ -283,6 +283,7 @@ export abstract class RuntimeEngine {
     );
     holder.live = live;
     this.lives.set(s.id, live);
+    this.#unconfinedSeen(live);
     const now = live.provider.ref();
     if (now !== null) this.store.setProviderRef(s.id, JSON.stringify(now));
     return live;
@@ -300,7 +301,23 @@ export abstract class RuntimeEngine {
     await closeLive(live, (m, d) => this.log(m, d));
   }
 
+  /** 6E Task 25: an instance that starts or takes a prompt outside an enforced sandbox stamps `lastUnconfinedSessionAt`. */
+  #unconfinedSeen(live: Live): Live {
+    if (unconfinedOf(live.sandbox) === false) return live;
+    try {
+      this.deps.unconfined?.seen(live.sessionId);
+    } catch (e) {
+      this.log("agent runtime: the unconfined session was not recorded", { sessionId: live.sessionId, error: toFinError(e).code });
+    }
+    return live;
+  }
+
   #release(live: Live): void {
+    try {
+      this.deps.unconfined?.ended(live.sessionId);
+    } catch {
+      // Best effort: a stale row only stamps the next start again.
+    }
     const s = this.store.get(live.sessionId);
     if (s === undefined) return;
     for (const r of live.reservations.splice(0)) this.budget(s).release(r);
