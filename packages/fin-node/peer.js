@@ -9,3 +9,7 @@ export function unixPeerPid(fd) {
 export function processInfo(pid) {
   return native.processInfo(pid) ?? null;
 }
+
+export function processStartTime(pid) {
+  return native.processStartTime(pid) ?? null;
+}

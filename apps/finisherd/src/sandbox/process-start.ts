@@ -4,14 +4,15 @@
 // about one pid.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { type ProcessFacts, processInfo } from "@finisher/fin-node";
+import { processStartTime } from "@finisher/fin-node";
 
 /**
  * Linux: `/proc/<pid>/stat`'s start time (clock ticks since boot); macOS: `ps -o lstart=` (to
- * the second); Windows: the process's creation time (fin-node's `processInfo`, `GetProcessTimes`;
- * AM-Q6). Null when the process is gone or a zombie. `facts`: fin-node's reader (tests inject one).
+ * the second); Windows: the process's creation time (fin-node's `processStartTime`,
+ * `GetProcessTimes`; AM-Q6). Null when the process is gone or a zombie. `created`: fin-node's
+ * reader (tests inject one).
  */
-export function processStart(pid: number, platform: NodeJS.Platform = process.platform, facts: (pid: number) => ProcessFacts | null = processInfo): string | null {
+export function processStart(pid: number, platform: NodeJS.Platform = process.platform, created: (pid: number) => string | null = processStartTime): string | null {
   if (!Number.isInteger(pid) || pid <= 0) return null;
   try {
     if (platform === "linux") {
@@ -25,8 +26,8 @@ export function processStart(pid: number, platform: NodeJS.Platform = process.pl
       return out === "" || out.startsWith("Z") ? null : `darwin:${out.slice(out.indexOf(" ") + 1).trim()}`;
     }
     if (platform === "win32") {
-      const f = facts(pid);
-      return f === null ? null : `win32:${f.start}`;
+      const start = created(pid);
+      return start === null ? null : `win32:${start}`;
     }
   } catch {
     // Gone (or `ps` found nothing).

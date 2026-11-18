@@ -6,10 +6,12 @@
 // proved.
 //
 // The walk: from the peer (the process that connected: Unix socket peer credentials, the pipe's
-// client pid) up its parents, at most `MAX_WALK` steps, until a pid that matches a live
-// `provider.pid` record **with its recorded start time** (`processStart`, the orphan sweep's
-// rule), or pid 1, or a parent that started after its child (a recycled pid: the walk stops, no
-// match). On Linux, where a session's processes get a PID namespace of their own, a peer in that
+// client pid; still the process the server accepted, by the start pinned then) up its parents,
+// at most `MAX_WALK` steps, until a pid that matches a live `provider.pid` record **with its
+// recorded start time** (`processStart`, the orphan sweep's rule), or pid 1, or a parent that
+// started after its child (a recycled pid: the walk stops, no match), or a parent gone with its
+// child not re-parented. While any record lives, a peer the walk cannot clear (gone, a walk
+// that runs out) is refused as an agent's (`Unverified`, review of AM-Q6). On Linux, where a session's processes get a PID namespace of their own, a peer in that
 // namespace matches too (it catches a daemon re-parented out of the tree). The peer itself is
 // matched as well: a CLI process is its own descendant here.
 //
@@ -48,8 +50,28 @@ export interface LineageDeps {
   readonly ownNs?: string | undefined;
 }
 
-/** A session's CLI process that `pid` descends from (or is), by one parent walk. */
-export function agentMatchOf(pid: number, deps: LineageDeps): AgentMatch | undefined {
+/**
+ * Why a peer is not cleared while any session's record lives (review of AM-Q6): the process that
+ * connected is gone, or is not the one the server accepted (`peerGone`: it may have handed its
+ * socket on and exited); its walk ran out of steps or met a loop (`walkTooDeep`); a local
+ * connection has no peer at all (`noPeer`, `connections.ts`). Each is refused as an agent's.
+ */
+export type Unverified = "peerGone" | "walkTooDeep" | "noPeer";
+
+/** A peer the walk cannot clear (`Unverified`). */
+export interface UnverifiedPeer {
+  readonly unverified: Unverified;
+}
+
+/** What one walk finds: the session whose CLI process the peer descends from, or why it cannot tell. */
+export type AgentVerdict = AgentMatch | UnverifiedPeer;
+
+/**
+ * The session whose CLI process `pid` descends from (or is), by one parent walk, while any
+ * session's record lives. `pinned`: the peer's start when the server accepted its connection
+ * (`deps.info`'s unit); `null` when none could be read then; `undefined` skips the check.
+ */
+export function agentMatchOf(pid: number, deps: LineageDeps, pinned?: bigint | null): AgentVerdict | undefined {
   const records = deps.records().filter((r): r is AgentMatch => r.start !== null);
   if (records.length === 0) return undefined;
   const byPid = new Map<number, AgentMatch[]>();
@@ -61,20 +83,36 @@ export function agentMatchOf(pid: number, deps: LineageDeps): AgentMatch | undef
     const start = deps.startOf(p);
     return candidates.find((r) => r.start === start);
   };
-  const seen = new Set<number>();
+  // The process that connected must still be the one the server accepted (review B1).
+  let facts = deps.info(pid);
+  if (facts === undefined || pinned === null || (pinned !== undefined && facts.start !== pinned)) return { unverified: "peerGone" };
+  const seen = new Set<number>([pid]);
   let current = pid;
-  let childStart: bigint | undefined;
-  for (let step = 0; step < MAX_WALK && current > 0 && !seen.has(current); step++) {
-    seen.add(current);
-    const facts = deps.info(current);
-    if (facts === undefined) break;
-    // A parent that started after its child is not its parent: the pid was recycled.
-    if (childStart !== undefined && facts.start > childStart) break;
+  for (let examined = 1; ; examined++) {
     const found = recordOf(current);
     if (found !== undefined) return found;
-    if (current === 1) break;
-    childStart = facts.start;
-    current = facts.ppid;
+    if (current === 1 || facts.ppid <= 0) break;
+    // The bound caps the cost; a walk that reaches it is not cleared (review B2).
+    if (examined >= MAX_WALK) return namespaceMatch(pid, records, recordOf, deps) ?? { unverified: "walkTooDeep" };
+    const child = { pid: current, start: facts.start };
+    let parent = facts.ppid;
+    let next = deps.info(parent);
+    if (next === undefined) {
+      // The parent ended during the walk and its child was re-parented (to init, or to a
+      // subreaper such as the Linux launcher): read the child once more and follow its new
+      // parent (review should-fix 1). Not re-parented (yet): the walk ends here.
+      const again = deps.info(child.pid);
+      if (again === undefined || again.start !== child.start || again.ppid === parent || again.ppid <= 0) break;
+      parent = again.ppid;
+      next = deps.info(parent);
+      if (next === undefined) break;
+    }
+    // A parent that started after its child is not its parent: the pid was recycled.
+    if (next.start > child.start) break;
+    if (seen.has(parent)) return namespaceMatch(pid, records, recordOf, deps) ?? { unverified: "walkTooDeep" };
+    seen.add(parent);
+    current = parent;
+    facts = next;
   }
   return namespaceMatch(pid, records, recordOf, deps);
 }
@@ -90,12 +128,16 @@ function namespaceMatch(pid: number, records: readonly AgentMatch[], recordOf: (
   return undefined;
 }
 
-/** The session whose CLI process `pid` descends from (`agentMatchOf`). */
-export const agentProcessOf = (pid: number, deps: LineageDeps): string | undefined => agentMatchOf(pid, deps)?.session;
+/** The session whose CLI process `pid` descends from (`agentMatchOf`); none for a peer it cannot clear. */
+export function agentProcessOf(pid: number, deps: LineageDeps): string | undefined {
+  const v = agentMatchOf(pid, deps);
+  return v !== undefined && "session" in v ? v.session : undefined;
+}
 
 /** What `Connections` asks (`connections.ts`): a walk, and whether a match still holds. */
 export interface Lineage {
-  match(pid: number): AgentMatch | undefined;
+  /** `pinned`: the peer's start pinned at accept (`processStartTime`), `null` if none was read. */
+  match(pid: number, pinned?: string | null): AgentVerdict | undefined;
   /** The match's record is still there (the session's CLI process has not ended). */
   lives(m: AgentMatch): boolean;
 }
@@ -127,10 +169,12 @@ export function lineageDeps(agentsRoot: string, platform: NodeJS.Platform = proc
   };
 }
 
+const startOrNull = (s: string): bigint | null => (/^\d+$/.test(s) ? BigInt(s) : null);
+
 /** The lineage of the sessions under `agentsRoot`, over the real process table. */
 export function cliLineage(agentsRoot: string, deps: LineageDeps = lineageDeps(agentsRoot)): Lineage {
   return {
-    match: (pid) => agentMatchOf(pid, deps),
+    match: (pid, pinned) => agentMatchOf(pid, deps, pinned === undefined || pinned === null ? pinned : startOrNull(pinned)),
     lives: (m) => recordLives(agentsRoot, m) && deps.startOf(m.pid) === m.start,
   };
 }

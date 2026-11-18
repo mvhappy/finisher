@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { agentMatchOf, agentProcessOf, cliLineage, type LineageDeps, MAX_WALK } from "../src/agent/cli-lineage.ts";
+import { type AgentMatch, agentMatchOf, agentProcessOf, cliLineage, type LineageDeps, MAX_WALK } from "../src/agent/cli-lineage.ts";
 import { forgetProcess, liveRecords, recordLives, recordProcess } from "../src/agent/provider-pid.ts";
 import { processStart } from "../src/sandbox/process-start.ts";
 
@@ -99,8 +99,9 @@ describe("agentProcessOf", () => {
     for (let i = 0; i < MAX_WALK + 5; i++) deep[1000 + i] = { ppid: i === 0 ? 400 : 1000 + i - 1, start: 100n + BigInt(i) };
     const t = table(deep, [CLI]);
     expect(agentMatchOf(1000 + MAX_WALK + 4, t.deps)).toEqual({ unverified: "walkTooDeep" });
-    expect(agentProcessOf(1000 + MAX_WALK + 4, t.deps)).toBeUndefined();
+    // One walk reads at most `MAX_WALK` processes.
     expect(t.walked()).toBeLessThanOrEqual(MAX_WALK);
+    expect(agentProcessOf(1000 + MAX_WALK + 4, t.deps)).toBeUndefined();
     // A loop in a corrupt table ends too, the same way.
     const loop = table({ 10: { ppid: 11, start: 5n }, 11: { ppid: 10, start: 5n } }, [CLI]);
     expect(agentMatchOf(10, loop.deps)).toEqual({ unverified: "walkTooDeep" });
@@ -197,7 +198,7 @@ describe("the records it reads", () => {
 
   test("windows_record_has_start", () => {
     // Windows' start is the process's creation time (fin-node's `processInfo`).
-    expect(processStart(31, "win32", () => ({ ppid: 4, start: "133456789012345678" }))).toBe("win32:133456789012345678");
+    expect(processStart(31, "win32", () => "133456789012345678")).toBe("win32:133456789012345678");
     expect(processStart(31, "win32", () => null)).toBeNull();
     mkdirSync(join(root, "01w"));
     recordProcess(join(root, "01w"), "i1", 31, { platform: "win32", start: () => "win32:133456789012345678" });
@@ -216,13 +217,13 @@ describe("the records it reads", () => {
       // This process stands in for the session's CLI; its child is the command.
       recordProcess(join(root, "01real"), "i1", process.pid, { start: () => processStart(process.pid) });
       const lineage = cliLineage(root);
-      const m = lineage.match(child.pid!);
+      const m = lineage.match(child.pid!) as AgentMatch | undefined;
       expect(m?.session).toBe("01real");
       expect(lineage.lives(m!)).toBe(true);
       expect(lineage.match(process.ppid)).toBeUndefined();
       // The start pinned at accept must still be the process's (review B1).
       const { processInfo } = await import("@finisher/fin-node");
-      expect(lineage.match(child.pid!, processInfo(child.pid!)!.start)?.session).toBe("01real");
+      expect(lineage.match(child.pid!, processInfo(child.pid!)!.start)).toMatchObject({ session: "01real" });
       expect(lineage.match(child.pid!, "1")).toEqual({ unverified: "peerGone" });
       forgetProcess(join(root, "01real"), process.pid);
       expect(lineage.lives(m!)).toBe(false);

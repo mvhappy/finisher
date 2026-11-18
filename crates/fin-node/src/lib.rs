@@ -300,6 +300,13 @@ pub fn unix_peer_pid(fd: i32) -> Result<u32> {
     })
 }
 
+/// `process_info(pid).start` alone, while `pid` runs (Windows: the creation time without a process
+/// snapshot, for the orphan sweep and the start pinned at accept).
+#[napi]
+pub fn process_start_time(pid: u32) -> Option<String> {
+    peer::process_start(pid).map(|s| s.to_string())
+}
+
 /// [`ProcessFacts`] of process `pid` while it runs; `null` for one gone, a zombie, or one this
 /// user cannot read.
 #[napi]

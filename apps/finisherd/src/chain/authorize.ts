@@ -7,8 +7,9 @@
 //      principal, the console too, before the human check;
 //   1. human-only, over every scope the call needs: its refusal tells a person what to do,
 //      which `SCOPE_DENIED` does not. A person's principal is refused too when its connection's
-//      peer process descends from a live agent session's CLI process (Task AM-Q6, AM-16). Which human-only scopes a call needs follows from its
-//      payload alone, never from whether a project is open (`scopes.test.ts` pins it);
+//      peer process descends from a live agent session's CLI process, or cannot be cleared
+//      (Task AM-Q6, AM-16). Which human-only scopes a call needs follows from its payload alone,
+//      never from whether a project is open (`scopes.test.ts` pins it);
 //   2. the RPC's own scopes;
 //   3. reach;
 //   4. the scopes the resolved facts add (attaching or loading, a reopen), so that a refusal
@@ -30,15 +31,17 @@ import {
   type Scope,
 } from "@finisher/contracts";
 import { Effect } from "effect";
+import type { AgentOrigin } from "../connections.ts";
 import type { ChainHooks } from "./hooks.ts";
 import { agentProcess as agentProcessRefusal, consentUiOnly, humanOnly, outOfReach, pathNotAllowed, reachDenied, scopeDenied, wrongKind } from "./fixes.ts";
 import { canonicalPath, type ChainProjects, inside, libraryReach, type Resolved, rootsOf } from "./resolve.ts";
 
 /**
- * The session whose CLI process the caller's peer process descends from (plan 7D/7E auto modes,
- * Task AM-Q6; `Connections.agentSessionOf`), asked only when a human principal needs a person.
+ * Where the caller's peer process comes from (plan 7D/7E auto modes, Task AM-Q6;
+ * `Connections.agentOriginOf`): a session's CLI's, or not cleared. Asked only when a human
+ * principal needs a person.
  */
-export type AgentProcess = () => string | undefined;
+export type AgentProcess = () => AgentOrigin | undefined;
 
 /**
  * The human-only rule: a principal that is not a person is refused; so is a person's principal
@@ -46,18 +49,18 @@ export type AgentProcess = () => string | undefined;
  */
 function humanRefusal(tag: string, scope: Scope, principal: Principal, agentProcess: AgentProcess | undefined): FinError | undefined {
   if (!principal.human) return humanOnly(tag, scope, principal);
-  const session = agentProcess?.();
-  return session === undefined ? undefined : agentProcessRefusal(tag, scope, principal, session);
+  const origin = agentProcess?.();
+  return origin === undefined ? undefined : agentProcessRefusal(tag, scope, principal, origin);
 }
 
 /** One walk per request, however many checks ask (AM-Q6). */
 function once(f: AgentProcess | undefined): AgentProcess | undefined {
   if (f === undefined) return undefined;
   let asked = false;
-  let session: string | undefined;
+  let origin: AgentOrigin | undefined;
   return () => {
-    if (!asked) [asked, session] = [true, f()];
-    return session;
+    if (!asked) [asked, origin] = [true, f()];
+    return origin;
   };
 }
 
@@ -147,6 +150,6 @@ export function authorize(
  */
 export function ticketRefused(principal: Principal, agentProcess?: AgentProcess): FinError | undefined {
   if (!principal.human) return undefined;
-  const session = agentProcess?.();
-  return session === undefined ? undefined : agentProcessRefusal("auth.ticket", undefined, principal, session);
+  const origin = agentProcess?.();
+  return origin === undefined ? undefined : agentProcessRefusal("auth.ticket", undefined, principal, origin);
 }

@@ -244,8 +244,12 @@ export const HandlersLive = FinRpcs.toLayer(
           Effect.try({ try: () => {
             const principal = principalOf(options);
             // No person's ticket for an agent's own process (AM-Q6, `ticketRefused`).
-            const refused = ticketRefused(principal, () => connections.agentSessionOf(options.client.id));
-            if (refused !== undefined) throw refused;
+            const refused = ticketRefused(principal, () => connections.agentOriginOf(options.client.id));
+            if (refused !== undefined) {
+              const details = { rpc: "auth.ticket", transport: connections.transport, rule: "humanOnly", reason: "agentProcess" };
+              audit.append({ kind: "auth.denied", principal: { kind: principal.kind, id: principal.id }, outcome: "denied", code: refused.code, details });
+              throw refused;
+            }
             // `TICKET_LIMIT` past the principal's mint rate or the global cap.
             const minted = tickets.mint(principal, ttlS, `${connections.transport}:${options.client.id}`);
             audit.append({

@@ -2,6 +2,7 @@
 // words: no command line, no backticks (a fix handed to an injected agent must not be a
 // runnable instruction). Human-only refusals say where the person can do it (`details.where`).
 import type { FinError, Principal, Scope } from "@finisher/contracts";
+import type { AgentOrigin } from "../connections.ts";
 import { finError } from "../errors.ts";
 
 /** Where a person does what a human-only refusal names (spec §3.5). */
@@ -30,15 +31,18 @@ export function humanOnly(tag: string, scope: Scope, principal: Principal): FinE
 
 /**
  * A human principal whose connection's peer process descends from a live agent session's CLI
- * process (plan 7D/7E auto modes, Task AM-Q6; AM-16, owner 2026-11-18): whatever key it proved,
- * the request is a program's, not a person's. `scope`: the human-only scope it needed (none for
- * `auth.ticket`).
+ * process (plan 7D/7E auto modes, Task AM-Q6; AM-16, owner 2026-11-18), or cannot be told apart
+ * from one (`cause`: the review's fail-closed cases): whatever key it proved, the request is a
+ * program's, not a person's. `scope`: the human-only scope it needed (none for `auth.ticket`).
  */
-export function agentProcess(tag: string, scope: Scope | undefined, principal: Principal, session: string): FinError {
+export function agentProcess(tag: string, scope: Scope | undefined, principal: Principal, origin: AgentOrigin): FinError {
+  const from = "session" in origin ? { session: origin.session } : { cause: origin.unverified };
   return finError(
     "HUMAN_ONLY",
-    `${tag} needs a person: this request came from a process agent session ${session} started`,
-    { tag, ...(scope === undefined ? {} : { scope }), principal: principal.kind, reason: "agentProcess", session, where: "console" satisfies Where },
+    "session" in origin
+      ? `${tag} needs a person: this request came from a process agent session ${origin.session} started`
+      : `${tag} needs a person: this request came from a local process that could not be told apart from an agent's (${origin.unverified})`,
+    { tag, ...(scope === undefined ? {} : { scope }), principal: principal.kind, reason: "agentProcess", ...from, where: "console" satisfies Where },
     "This request came from a program an agent session started; answer it from the Finisher app or the server's console.",
   );
 }

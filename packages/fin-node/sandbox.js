@@ -3,7 +3,7 @@
 import { sandboxExecPath as pathIn } from "./loader.js";
 import { binaryDir, call, native, sync } from "./native.js";
 
-export { processInfo, unixPeerPid } from "./peer.js";
+export { processInfo, processStartTime, unixPeerPid } from "./peer.js";
 
 /** `fin-sandbox-exec[.exe]` in `dir` (default: the directory the fin-node binary was loaded from). */
 export function sandboxExecPath(dir) {

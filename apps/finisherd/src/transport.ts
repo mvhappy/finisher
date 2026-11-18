@@ -6,7 +6,7 @@ import { basename, dirname, join } from "node:path";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer";
 import { FinRpcs } from "@finisher/contracts";
-import { unixPeerPid } from "@finisher/fin-node";
+import { processStartTime, unixPeerPid } from "@finisher/fin-node";
 import { Effect, Layer, Option } from "effect";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 import { SocketServer } from "effect/socket/SocketServer";
@@ -94,8 +94,8 @@ function peerPidOf(conn: unknown, read: (fd: number) => number): number | undefi
 }
 
 /**
- * `server` whose connections carry their peer's pid as `ConnectionPeer`, as a pipe connection
- * does (`pipe.ts`): read from the accepted socket before anything else (plan 7D/7E auto modes,
+ * `server` whose connections carry their peer's pid and start as `ConnectionPeer`, as a pipe
+ * connection does (`pipe.ts`): read from the accepted socket before anything else (plan 7D/7E auto modes,
  * Task AM-Q6; the agent-process check, `agent/cli-lineage.ts`). The kernel records the peer at
  * `connect`: a socket handed to another process keeps its identity.
  */
@@ -106,7 +106,11 @@ export function withUnixPeer(server: SocketServer["Service"], read: (fd: number)
       server.run((socket) =>
         Effect.flatMap(Effect.serviceOption(NodeSocket.NetSocket), (net) => {
           const pid = peerPidOf(Option.getOrUndefined(net), read);
-          return pid === undefined ? handler(socket) : Effect.provideService(handler(socket), ConnectionPeer, { pid });
+          if (pid === undefined) return handler(socket);
+          // Pinned now (review B1): a peer that exits and leaves its socket to another process
+          // is not taken for a live one later (`agent/cli-lineage.ts`).
+          const start = processStartTime(pid);
+          return Effect.provideService(handler(socket), ConnectionPeer, { pid, ...(start === null ? {} : { start }) });
         }),
       ),
   });

@@ -19,3 +19,6 @@ export interface ProcessFacts {
 
 /** The parent and start time of `pid` while it runs; `null` when it is gone, a zombie or unreadable. */
 export declare function processInfo(pid: number): ProcessFacts | null;
+
+/** `processInfo(pid).start` alone (on Windows without a snapshot of the processes); `null` as there. */
+export declare function processStartTime(pid: number): string | null;

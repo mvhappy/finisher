@@ -144,17 +144,17 @@ pub fn process_info(_pid: u32) -> Option<ProcessInfo> {
 
 #[cfg(windows)]
 mod windows {
-    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE, WAIT_TIMEOUT,
+    };
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
         TH32CS_SNAPPROCESS,
     };
     use windows_sys::Win32::System::Threading::{
-        GetExitCodeProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+        WaitForSingleObject,
     };
-
-    /// `GetExitCodeProcess`'s answer for a process still running.
-    const STILL_ACTIVE: u32 = 259;
 
     struct Handle(HANDLE);
     impl Drop for Handle {
@@ -166,15 +166,21 @@ mod windows {
 
     /// When `pid` was created (100 ns units since 1601), while it runs.
     pub fn creation_time(pid: u32) -> Option<u64> {
-        // SAFETY: plain query access; a null handle is checked.
-        let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        // SAFETY: query and wait access; a null handle is checked.
+        let h = unsafe {
+            OpenProcess(
+                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+                0,
+                pid,
+            )
+        };
         if h.is_null() {
             return None;
         }
         let h = Handle(h);
-        let mut code = 0u32;
-        // SAFETY: `h` is a live process handle; `code` receives the exit code.
-        if unsafe { GetExitCodeProcess(h.0, &mut code) } == 0 || code != STILL_ACTIVE {
+        // SAFETY: `h` is a live process handle; a zero timeout only polls. Signalled: it ended
+        // (an exit code of 259 cannot pass for a running process here).
+        if unsafe { WaitForSingleObject(h.0, 0) } != WAIT_TIMEOUT {
             return None;
         }
         let zero = FILETIME {
@@ -213,7 +219,15 @@ mod windows {
     }
 }
 
-/// Stub (test-first).
-pub fn process_start(_pid: u32) -> Option<u64> {
-    None
+/// The start `process_info` reads, alone: on Windows the creation time, without a snapshot of
+/// the processes (the orphan sweep's and the accepted peer's start).
+#[cfg(windows)]
+pub fn process_start(pid: u32) -> Option<u64> {
+    windows::creation_time(pid)
+}
+
+/// The start `process_info` reads, alone.
+#[cfg(not(windows))]
+pub fn process_start(pid: u32) -> Option<u64> {
+    process_info(pid).map(|p| p.start)
 }
