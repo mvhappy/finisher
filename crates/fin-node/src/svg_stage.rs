@@ -107,8 +107,9 @@ impl Drop for Staging {
 /// The BLAKE3 (hex) of the staged file at `stage`, streamed: the key of `media.svgCheck`'s and
 /// `media.templateCheck`'s verdicts (6D Decision 29, owner 2026-11-17: the whole file's hash, not
 /// the probe's sampled fingerprint). `stage` is a copy under the server's own data that only
-/// `finisherd` writes; it is opened without following a link (Unix), and a missing or unreadable
-/// one is `IO_ERROR`.
+/// `finisherd` writes (looks also hash an SVG's original, only to skip bytes with a kept
+/// refusal); it is opened without following a link (Unix), and a missing or unreadable one is
+/// `IO_ERROR`.
 #[cfg_attr(test, allow(dead_code))] // called from JS only
 #[napi(catch_unwind)]
 pub fn staged_blake3(stage: String) -> AsyncTask<StagedBlake3> {

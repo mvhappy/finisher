@@ -371,7 +371,7 @@ describe("a look's background check (ensure)", () => {
     expect(readdirSync(join(s.serverData, "tmp", "svg-check"))).toEqual([]);
   }, 60_000);
 
-  test("a refusal is kept by fingerprint: looks do not check it again", async () => {
+  test("a refusal is kept: looks do not check it again", async () => {
     const s = await setup();
     const path = write(svg("<g onclick='x()'/>"));
     const fp = await fingerprintOf(path);
@@ -444,6 +444,81 @@ describe("a look's background check (ensure)", () => {
     await new Promise((r) => setTimeout(r, 1600));
     await s.checks.ensure(fp, path);
     expect(s.submitted()).toBe(3);
+  }, 60_000);
+});
+
+// Re-review of 13c4f520 S2 and O1: looks reach a verdict through the fingerprint index. A refused
+// file sharing a passing one's fingerprint is never listed, and never stops the pass being listed.
+describe("fingerprint twins in looks (svg-check-index)", () => {
+  const twins = () => {
+    const paths: [string, string] = [join(work, `f${n++}.svg`), join(work, `f${n++}.svg`)];
+    svgTwins(paths);
+    return paths;
+  };
+  /** The BLAKE3s a look over one SVG asset (`original` its file) lists. */
+  const listed = async (checks: SvgChecks, fingerprint: string, original: string) => {
+    const inDir = mkdtempSync(join(work, "in-"));
+    const asset = { asset: "a1", kind: "svg", fingerprint, original: { path: original, size: 1, mtimeNs: "0" }, proxies: [] };
+    writeFileSync(join(inDir, "manifest.json"), JSON.stringify({ version: 1, assets: [asset], fonts: {}, pcm: [] }));
+    await writeLookSvgChecks(inDir, checks);
+    return (JSON.parse(readFileSync(join(inDir, "svg-checks.json"), "utf8")) as SvgChecksFile).checks.map((c) => c.blake3);
+  };
+
+  test("A passes, then B is refused: looks list A's bytes, never B's, and start nothing", async () => {
+    const [a, b] = twins();
+    const fp = await fingerprintOf(a);
+    const [hashA, hashB] = await Promise.all([stagedBlake3(a), stagedBlake3(b)]);
+    expect(hashA).not.toBe(hashB);
+    const s = await setup();
+    expect((await s.probe(a)).kind).toBe("svg");
+    expect((await s.fail(b)).code).toBe("SVG_UNSAFE");
+    expect(s.submitted()).toBe(2);
+    expect((await s.checks.passing(fp))?.blake3).toBe(hashA);
+    // A look whose file is either twin lists A's pass (the worker refuses B's bytes, `otherBytes`).
+    expect(await listed(s.checks, fp, a)).toEqual([hashA]);
+    expect(await listed(s.checks, fp, b)).toEqual([hashA]);
+    await s.checks.ensure(fp, a);
+    await s.checks.ensure(fp, b);
+    expect(s.submitted()).toBe(2);
+    // The same after a restart over the same data.
+    await closeTestEngines();
+    const r = await setup({ serverData: s.serverData });
+    expect((await r.checks.passing(fp))?.blake3).toBe(hashA);
+    expect(await listed(r.checks, fp, b)).toEqual([hashA]);
+    expect(r.submitted()).toBe(0);
+  }, 60_000);
+
+  test("B is refused first: a look over A still checks it, then lists it", async () => {
+    const [a, b] = twins();
+    const fp = await fingerprintOf(a);
+    const hashA = await stagedBlake3(a);
+    const s = await setup();
+    expect((await s.fail(b)).code).toBe("SVG_UNSAFE");
+    expect(await s.checks.passing(fp)).toBeUndefined();
+    // A look over B's file lists nothing and starts nothing: its bytes have a kept refusal.
+    expect(await listed(s.checks, fp, b)).toEqual([]);
+    await s.checks.ensure(fp, b);
+    expect(s.submitted()).toBe(1);
+    // A look over A's file checks A (B's refusal is not A's verdict) and the next look lists it.
+    await s.checks.ensure(fp, a);
+    expect(s.submitted()).toBe(2);
+    expect((await s.checks.passing(fp))?.blake3).toBe(hashA);
+    expect(await listed(s.checks, fp, a)).toEqual([hashA]);
+    // A later refusal of B does not take A's place.
+    await closeTestEngines();
+    const r = await setup({ serverData: s.serverData });
+    expect((await r.fail(b)).code).toBe("SVG_UNSAFE");
+    expect((await r.checks.passing(fp))?.blake3).toBe(hashA);
+  }, 60_000);
+
+  test("probed at once, A is listed and B never", async () => {
+    const [a, b] = twins();
+    const fp = await fingerprintOf(a);
+    const hashA = await stagedBlake3(a);
+    const s = await setup();
+    const [pa, eb] = await Promise.all([s.probe(a), s.fail(b)]);
+    expect([pa.kind, eb.code]).toEqual(["svg", "SVG_UNSAFE"]);
+    expect(await listed(s.checks, fp, b)).toEqual([hashA]);
   }, 60_000);
 });
 

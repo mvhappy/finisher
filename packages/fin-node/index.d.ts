@@ -464,10 +464,10 @@ export declare function commitJobOutput(from: string, to: string, maxBytes: numb
 export declare function probe(path: string, stage?: string): Promise<string>;
 
 /**
- * The BLAKE3 (64 lower-case hex digits) of the file at `stage`, a copy `probe`, `probeBeneath` or
- * `libraryProbeFile` staged under the server's own data: the key of `media.svgCheck`'s and
- * `media.templateCheck`'s verdicts (6D Decision 29, owner 2026-11-17: the whole file's hash, not
- * the probe's sampled fingerprint). Streamed on the libuv pool; opened without following a link.
+ * The BLAKE3 (64 hex digits) of the file at `stage` (a probe's copy under the server's data; looks
+ * also hash an SVG's original, only to skip bytes with a kept refusal): the key of the
+ * `media.svgCheck` and `media.templateCheck` verdicts (6D Decision 29, owner 2026-11-17: the whole
+ * file's hash, not the sampled fingerprint). Streamed on the libuv pool; opened without following a link.
  */
 export declare function stagedBlake3(stage: string): Promise<string>;
 

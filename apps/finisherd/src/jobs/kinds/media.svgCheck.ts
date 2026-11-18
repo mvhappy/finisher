@@ -54,7 +54,7 @@ export const SVG_CHECK_TIMEOUT_S = 10;
  */
 export const SVG_CHECK_MEMORY: MemoryRule = { fixedMiB: 512, sampledMiB: 1024 };
 /** The largest SVG staged (the probe's whole-file limit). */
-const MAX_BYTES = 256 * 1024 * 1024;
+export const SVG_CHECK_MAX_BYTES = 256 * 1024 * 1024;
 
 export interface SvgCheckKindDeps {
   /** The staged bytes of a check of the bytes whose BLAKE3 is `blake3` (`SvgChecks.staged`). */
@@ -91,7 +91,7 @@ export function mediaSvgCheckKind(deps: SvgCheckKindDeps): KindSpec<SvgCheckPara
           const src = await open(from, "r");
           try {
             const size = (await src.stat()).size;
-            if (size > MAX_BYTES) throw finError("JOB_INPUT_INVALID", "the staged SVG is too large", { file: "in/svg.svg", size });
+            if (size > SVG_CHECK_MAX_BYTES) throw finError("JOB_INPUT_INVALID", "the staged SVG is too large", { file: "in/svg.svg", size });
             const dst = await ctx.open("in/svg.svg", "w");
             try {
               const buf = Buffer.alloc(Math.min(size, 1 << 20) || 1);
