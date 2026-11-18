@@ -67,6 +67,48 @@ fn warm_sends_ready_and_takes_the_next_start() {
     assert_eq!(rig.join_open(), 0);
 }
 
+/// A warm family that asks to retire after its second job (6B-2 Decision 9: a media worker in
+/// which a decoder hung).
+struct Retiring {
+    served: u32,
+}
+
+static RETIRING_KINDS: &[KindVersion] = &[KindVersion::new("toy.run", 1)];
+
+impl worker::Family for Retiring {
+    fn name(&self) -> &'static str {
+        "toy"
+    }
+    fn kinds(&self) -> &'static [KindVersion] {
+        RETIRING_KINDS
+    }
+    fn warm(&self) -> bool {
+        true
+    }
+    fn run(&mut self, _job: &StartJob, _ctx: &mut JobCtx<'_>) -> Result<Value, JobError> {
+        self.served += 1;
+        Ok(json!({ "served": self.served }))
+    }
+    fn retire_after_job(&mut self) -> bool {
+        self.served >= 2
+    }
+}
+
+#[test]
+fn warm_family_retiring_after_its_job_exits_0_without_ready() {
+    let mut rig = Rig::worker(Retiring { served: 0 });
+    rig.recv();
+    rig.send(&start("j1", "toy.run", json!({})));
+    assert!(matches!(rig.recv(), WorkerMsg::Result { .. }));
+    assert_eq!(rig.recv(), WorkerMsg::Ready {});
+    rig.send(&start("j2", "toy.run", json!({})));
+    assert_eq!(
+        rig.recv(),
+        WorkerMsg::Result { job: "j2".into(), value: json!({ "served": 2 }) }
+    );
+    assert_eq!(rig.join_open(), 0, "answered, then exited instead of `ready`");
+}
+
 #[test]
 fn alive_every_interval_from_its_own_thread() {
     let mut rig = Rig::worker(toy(|_, _| {

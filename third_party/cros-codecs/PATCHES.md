@@ -7,8 +7,28 @@ its reason, never silently (6B-2 plan, Global Constraints: untrusted bitstreams)
 
 ## Patches
 
-None. (One item per patch: a backticked path relative to this directory, then the reason. A
-re-trim overwrites the files: re-apply each patch afterwards.)
+One item per patch: a backticked path relative to this directory, then the reason and the test
+that holds it. A re-trim overwrites the files: re-apply each patch afterwards (each is marked in
+the source with a `Finisher patch` comment). All three come from the 6B-2 software spike
+(Task 3) and land with Task 5 (plan revision 4).
+
+- `src/codec/av1/parser.rs` — three changes:
+  1. **Tile column bounds.** `parse_tile_group_obu` filled each `Tile`'s `mi_col_start` and
+     `mi_col_end` from `mi_row_starts`; they now read `mi_col_starts`. Upstream's bounds are
+     wrong for every frame whose tile columns differ from its tile rows (any frame wider than
+     tall with one tile). Test: `crates/fin-codecs/tests/cros_patches.rs`
+     `tile_info_columns_read_column_starts`.
+  2. **Film grain point counts.** `parse_film_grain_parameters` did not bound `num_y_points`
+     (AV1 6.8.20: at most 14) or `num_cr_points` (at most 10; `num_cb_points` was checked);
+     larger counts are now an error, so the DXVA filling (Task 12), whose arrays have 14 and 10
+     entries, never sees them. Test: `film_grain_point_counts_refused`.
+  3. **Low-overhead OBUs only.** `read_obu` probed the first data for Annex B framing and could
+     switch the whole stream to it (an MP4 or WebM AV1 track is low-overhead, spec §6.1); the
+     probe is removed (`should_probe_for_annexb` starts and stays `false`), and the two
+     `assert!`s that hostile input reached (an OBU without `obu_has_size_field`, a set
+     `obu_reserved_1bit`) are errors. Finisher's framing checks refuse both before the parser
+     (`fin-codecs` `stateless/guard.rs`); the patch keeps the parser safe on its own. Tests:
+     `annex_b_probe_gone`, `obu_header_refusals_instead_of_asserts`.
 
 ## Scripted edits
 

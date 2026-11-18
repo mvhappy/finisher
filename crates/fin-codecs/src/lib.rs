@@ -25,6 +25,14 @@ pub mod mf;
 pub mod probe;
 mod reader;
 mod registry;
+mod session_decode;
+// The stateless decoders (6B-2 Tasks 5–7): used by `d3d11va` (Task 12) and, later, `vaapi`
+// (#18); public to tests only.
+#[cfg(feature = "testing")]
+pub mod stateless;
+#[cfg(not(feature = "testing"))]
+#[allow(dead_code)]
+mod stateless;
 #[cfg(feature = "testing")]
 pub mod testing;
 mod traits;
@@ -40,6 +48,10 @@ pub use config::{
 pub use frame::{DecodedFrame, EncodedPacket, Plane, RawFrame};
 pub use hung::{EncoderSession, FallbackNote, FallbackReason, Fed, HUNG_FRAMES, Output};
 pub use reader::FrameReader;
+pub use session_decode::{
+    DeadlineRule, DecoderFactory, DecoderSession, LocalDecoder, OpenLocal, decoder_hung,
+    device_removed, is_device_removed, opens_in_session,
+};
 pub use registry::{
     DecoderBackend, EncoderBackend, OpenToken, ProbeResult, open_decoder, open_encoder,
 };

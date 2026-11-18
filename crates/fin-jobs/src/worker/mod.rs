@@ -46,6 +46,13 @@ pub trait Family: Send {
     }
     fn run(&mut self, job: &StartJob, ctx: &mut JobCtx<'_>) -> Result<Value, JobError>;
 
+    /// Asked after each job of a warm family: `true` ends the process (exit 0) after the job's
+    /// answer instead of `ready`, so the host's next job gets a fresh worker (6B-2 Decision 9:
+    /// a media worker in which a hardware decoder hung).
+    fn retire_after_job(&mut self) -> bool {
+        false
+    }
+
     /// Runs once, after the self-sandbox entry and before `hello` (the `library` family
     /// turns dataless materialisation off here, plan 5D Decision 6). `Err` ends the process
     /// with [`crate::EXIT_FAMILY_INIT`] before anything is sent.

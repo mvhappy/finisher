@@ -2,8 +2,8 @@
 //! corrupt, under the names and classes of `fin_media::backend::BACKENDS`.
 
 use std::collections::VecDeque;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use fin_container::CodecConfig;
@@ -34,6 +34,11 @@ pub enum DecodeBehaviour {
     Corrupt,
     /// `send` blocks for good (a wedged hardware decoder).
     Hang,
+    /// `send` of packet `n` (0-based, per session) and later blocks for good.
+    HangAfter(u32),
+    /// `send` of packet `n` (0-based, per session) fails `GPU_UNAVAILABLE {reason:
+    /// deviceRemoved}` (6B-2 Decision 9).
+    RemovedAfter(u32),
 }
 
 /// A decoder backend named after a `BACKENDS` entry.
@@ -46,6 +51,8 @@ pub struct FakeDecoderBackend {
     pub behaviour: DecodeBehaviour,
     /// Sessions opened.
     pub opened: AtomicU32,
+    /// Every `send`: the thread's name and the packet's pts, over all sessions.
+    pub sent: Arc<Mutex<Vec<(String, i64)>>>,
 }
 
 impl FakeDecoderBackend {
@@ -57,6 +64,7 @@ impl FakeDecoderBackend {
             max_depth: 10,
             behaviour: DecodeBehaviour::Correct,
             opened: AtomicU32::new(0),
+            sent: Arc::default(),
         }
     }
 
@@ -99,8 +107,9 @@ impl DecoderBackend for FakeDecoderBackend {
         Ok(Box::new(FakeDecoder {
             name: self.name,
             hw: self.hw,
-            corrupt: self.behaviour == DecodeBehaviour::Corrupt,
-            hang: self.behaviour == DecodeBehaviour::Hang,
+            behaviour: self.behaviour,
+            packets: 0,
+            sent: self.sent.clone(),
             queue: VecDeque::new(),
         }))
     }
@@ -109,19 +118,30 @@ impl DecoderBackend for FakeDecoderBackend {
 struct FakeDecoder {
     name: &'static str,
     hw: bool,
-    corrupt: bool,
-    hang: bool,
+    behaviour: DecodeBehaviour,
+    /// Packets sent to this session.
+    packets: u32,
+    sent: Arc<Mutex<Vec<(String, i64)>>>,
     queue: VecDeque<i64>,
 }
 
 impl VideoDecoder for FakeDecoder {
     fn send(&mut self, _data: &[u8], pts: i64) -> Result<(), CoreError> {
-        if self.hang {
-            block_forever();
-        }
-        if self.corrupt {
-            return Err(CoreError::new("DECODE_FAILED", "corrupt sample")
-                .with_details(json!({ "backend": self.name })));
+        let n = self.packets;
+        self.packets += 1;
+        let thread = std::thread::current().name().unwrap_or("?").to_owned();
+        self.sent.lock().unwrap_or_else(|p| p.into_inner()).push((thread, pts));
+        match self.behaviour {
+            DecodeBehaviour::Hang => block_forever(),
+            DecodeBehaviour::HangAfter(k) if n >= k => block_forever(),
+            DecodeBehaviour::RemovedAfter(k) if n >= k => {
+                return Err(crate::session_decode::device_removed(self.name));
+            }
+            DecodeBehaviour::Corrupt => {
+                return Err(CoreError::new("DECODE_FAILED", "corrupt sample")
+                    .with_details(json!({ "backend": self.name })));
+            }
+            _ => {}
         }
         self.queue.push_back(pts);
         Ok(())

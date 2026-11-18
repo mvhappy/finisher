@@ -175,7 +175,7 @@ impl Proc {
     }
 
     /// The next message other than `alive`, or `None` when the process ended.
-    fn recv(&mut self) -> Option<WorkerMsg> {
+    pub fn recv(&mut self) -> Option<WorkerMsg> {
         loop {
             match self.lines.recv_timeout(WAIT) {
                 Ok(line) => match self.decode(&line) {

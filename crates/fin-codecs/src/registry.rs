@@ -17,6 +17,7 @@ use serde_json::json;
 
 use crate::config::{AdapterBinding, DecoderConfig, EncoderConfig, StreamDesc};
 use crate::hung::EncoderSession;
+use crate::session_decode::{DeadlineRule, DecoderFactory, DecoderSession, LocalDecoder, opens_in_session};
 pub use crate::hung::OpenToken;
 use crate::traits::{VideoDecoder, VideoEncoder};
 
@@ -42,6 +43,12 @@ pub trait DecoderBackend: Send + Sync {
     /// Decodes `s` (codec, profile and bit depth) on this machine.
     fn decodes(&self, s: &StreamDesc) -> bool;
     fn open(&self, cfg: &DecoderConfig) -> Result<Box<dyn VideoDecoder>, CoreError>;
+    /// Opens a decoder on a [`DecoderSession`]'s thread (6B-2 Decision 3a): a stateless
+    /// hardware decoder (`d3d11va`) is not `Send` and opens only here. Every other decoder
+    /// opens with [`Self::open`] (a session's fallback after a hang).
+    fn open_local(&self, cfg: &DecoderConfig) -> Result<Box<dyn LocalDecoder>, CoreError> {
+        self.open(cfg).map(|d| Box::new(d) as Box<dyn LocalDecoder>)
+    }
 }
 
 /// An encoder this machine has.
@@ -261,7 +268,9 @@ pub(crate) fn codec_name(codec: VideoCodec) -> String {
 
 /// A decoder for `cfg.track`: the first candidate that decodes its codec, profile and bit
 /// depth and opens (one that fails to open gives way to the next); `CODEC_UNAVAILABLE` when
-/// none decodes it, else the last candidate's error.
+/// none decodes it, else the last candidate's error. A `d3d11va` candidate opens inside a
+/// [`DecoderSession`] (6B-2 Decision 9) with the candidates after it as its fallbacks; every
+/// other decoder opens as in 6B-1.
 pub fn open_decoder(
     cfg: &DecoderConfig,
     caps: &ProbeResult,
@@ -276,7 +285,20 @@ pub fn open_decoder(
     let mut cfg = *cfg;
     cfg.adapter = cfg.adapter.or(caps.adapter);
     let mut last = None;
-    for d in caps.decoder_candidates(&s, cfg.adapter) {
+    let candidates = caps.decoder_candidates(&s, cfg.adapter);
+    for (i, d) in candidates.iter().enumerate() {
+        // A stateless hardware decoder opens inside a session, with every candidate after it
+        // as its fallbacks (6B-2 Decision 9): the session tries them all.
+        if opens_in_session(d.entry().name) {
+            let rest = candidates[i..].iter().cloned().map(DecoderFactory::of).collect();
+            match DecoderSession::spawn(rest, &cfg, DeadlineRule::DECODE) {
+                Ok(session) => return Ok(Box::new(session)),
+                Err(e) => {
+                    last = Some(e);
+                    break;
+                }
+            }
+        }
         match d.open(&cfg) {
             Ok(dec) => return Ok(dec),
             Err(e) => last = Some(e),
