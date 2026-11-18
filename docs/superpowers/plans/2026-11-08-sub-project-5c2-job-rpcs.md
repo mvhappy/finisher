@@ -38,7 +38,7 @@
 
 ### Task 2: `fin job …`, `fin wait`, e2e, spec
 
-**Files:** `crates/fin/src/commands/{job.rs (new), mod.rs, look.rs (doc)}`, `crates/fin/src/{main.rs, registry.rs, output.rs}`; `crates/fin/tests/cli_jobs_online.rs` (new); `scripts/e2e/auth.mjs` (or its lib); the spec §6.7/§6.3/§6.12 and `TASKS.md`.
+**Files:** `crates/fin/src/commands/{job.rs (new), mod.rs, look.rs (doc)}`, `crates/fin/src/{main.rs, registry.rs, output.rs}`; `crates/fin/tests/cli_jobs_online.rs` (new); `scripts/e2e/auth.mjs` (or its lib); the spec §6.7/§6.3/§6.12.
 
 **Interfaces:** `commands::job::{run(backend, &JobCmd), wait(&WaitArgs)}`.
 

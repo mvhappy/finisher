@@ -664,7 +664,7 @@
   - `verify --dir D`.
 - `run.mjs` reads host and share access from `archive/hosts.md`-derived env (`XHOST_*` variables, never committed), copies binaries, runs the matrix and summarises.
 
-- [ ] **Step 1:** Run the full suites on Windows 11 and the Linux VM: `cargo test --workspace`, `pnpm test`, `pnpm gates` and `pnpm e2e`. Record the results in TASKS.md.
+- [ ] **Step 1:** Run the full suites on Windows 11 and the Linux VM: `cargo test --workspace`, `pnpm test`, `pnpm gates` and `pnpm e2e`. Record the results in the branch's `.work/` handoff file.
 - [ ] **Step 2:** Run the NAS matrix (spec §3.12). Rows:
   1. lease races, 100 per pair (Mac↔Win, Mac↔Linux, Win↔Linux);
   2. network loss with writes in flight;
@@ -678,7 +678,7 @@
 
 ### Task 20: Docs and tracker
 
-**Files:** `docs/specs/2026-11-01-finisher-architecture-design.md` (§27 pointer), `docs/specs/2026-11-04-sub-project-4-core-breadth-design.md` (record Decisions 1–7 and the measured results), `TASKS.md`, `README.md` (`fin project …` in "Run it")
+**Files:** `docs/specs/2026-11-01-finisher-architecture-design.md` (§27 pointer), `docs/specs/2026-11-04-sub-project-4-core-breadth-design.md` (record Decisions 1–7 and the measured results), `README.md` (`fin project …` in "Run it")
 
 - [ ] **Step 1:** Record the decisions and results; tick the 4A follow-ups; add any new follow-ups found.
 - [ ] **Step 2:** Run `rtk pnpm gates`. Expected: ok.

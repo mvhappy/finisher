@@ -11,7 +11,7 @@ code changed. Read for it: the integration branch `sp4c-edit-breadth` (7D landed
 (7E Task 10, paused WIP `a6e186dc`); spec `docs/specs/2026-11-07-sub-project-7-agent-runtime-design.md`
 §4.5, §4.6, §7.1–7.4, §8.5, §8.6, §12.3; plan 7E Global Constraints, Decisions 4–21, Frozen
 interfaces, Review Focus, Tasks 9R–14; plan 7D Decisions 4, 18, 20, 21 and Tasks 13, 18, 19;
-`TASKS.md` 7E section and "Readiness audit 2026-11-16: backlog"; the code in
+the Gitea issues labelled 7E and AGENT (readiness audit 2026-11-16 rows); the code in
 `apps/finisherd/src/agent/{claude,codex,cli}/*`, `agent/permissions.ts`, `agent/settings.ts`,
 `agent/provider-requests.ts`, `crates/fin-agent-fakes/src/{claude,codex}/*`; the committed schema
 `vendor/codex/0.167.0/schema/` and `features.txt`. Byte offsets below are into the Claude Code
@@ -429,7 +429,7 @@ deviations recorded, spec §28 for 7D Task 20) is plan 7E Task 19's, after both 
   principal, and a CLI's own decision opens no card.
 - `README.md`: all of §5.10. Spec: all of §5 (§4.5, §4.6, §7.1, §7.3 but AM-Q6's paragraph, §7.4,
   §8.5, §8.6.2, §8.6.3, §8.6.4 with trade-offs 11 and 12 and their §22 rows, §8.6.5, §12.3) and
-  arch §27.6's open line. `TASKS.md`: the audit rows of §6 and this task's line.
+  arch §27.6's open line. Gitea: the audit-row issues of §6 (comment or close them).
 
 **Carriers.** `finalAsk` and `nativeShell` are **derived by the runtime per harness**, not sent by
 adapters: `finalAsk` is true for every request of a CLI harness (`claudeCode`, `codex`) in either
@@ -522,7 +522,7 @@ and a new `runner/auto.rs` holding all new fake logic (`runner.rs` is 593 lines 
 dispatch lines, moving code out if it must); `crates/fin-agent-fakes/tests/fake_claude_auto.rs`
 (and the existing `fake_claude_mcp_tools.rs`, `fake_claude_bash_transcript.rs` where the shell
 moves); `scripts/e2e/claude{,-lib,-script}.mjs`; plan 7D (Task 20's line, the Decision notes);
-`TASKS.md` 7D section; one line of `agent/provider-requests.ts` (`claudeCode` joins
+the 7D Gitea issues; one line of `agent/provider-requests.ts` (`claudeCode` joins
 `HARNESS_POLICY`, AM-0) with the Claude Code test updates it causes (`agent-claude-permissions.test.ts`
 `:465`, `:482` and every other policy-allow expectation, `scripts/e2e/claude*`). **Not** the spec or
 the README (AM-0 wrote them) or `wiring.ts`.
@@ -756,8 +756,8 @@ whether a prompt is sent the way 2.1.321 does, in this order:
   keys; what it confines and how; any host helper it needs; `fin`'s reach to each `FIN_SERVER`
   kind from inside it; per-call escapes; its effect on the classifier; Windows; and what it does itself
   when the sandbox fails to start: falls back to running unsandboxed silently, or errors, with the
-  stream lines of each, so the probe's proof and the instance can tell them apart). `TASKS.md`'s
-  7D section: this task's line; 7C Task 16's line gains "*Owner, 2026-11-18 (Q-W):* the agent
+  stream lines of each, so the probe's proof and the instance can tell them apart). Gitea: the 7D
+  issues this task touches; 7C Task 16's issue (#189) gains "*Owner, 2026-11-18 (Q-W):* the agent
   CLIs' processes are not in its Windows AppContainer; on Windows they run `direct` and use their
   own sandbox (Codex) or none (Claude Code's `Bash`), so neither CLI depends on this task (R6)";
   and the S8 line "Claude Code's Bash tool (Git Bash/MSYS) cannot start in an AppContainer →
@@ -784,8 +784,8 @@ unsandboxed-`Bash` residual.
 9R is built (`b41f869c`..`bb5dc41a`) and XCUT-6 is fixed on its branch (`9ec1131c`: integration,
 with 7D landed, merged into it; `homeOverlapProblem` kept; no `TODO(7E Task 9R)` left). **Do not
 rewrite it.** It lands on integration as built (its branch shares no file with AM-0 but
-`TASKS.md`; the merge commit deletes its `.work/` handoff), then the new **Task 9S** (§3.3)
-changes what D2b undoes. 9R's own TASKS.md line stays as built, with one added sentence:
+its handoff file; the merge commit deletes its `.work/` handoff), then the new **Task 9S** (§3.3)
+changes what D2b undoes. 9R stays as built (`9ec1131c`); plan 7E's Task 9R gains one sentence:
 "*Amended 2026-11-16 by Task 9S (owner D2b).*"
 
 **Kept from 9R** (unaffected by D2b): the user's own `~/.codex`; the argv's fixed keys
@@ -998,7 +998,7 @@ execpolicy amendment sent for a command; `approvalId` ignored; `finalAsk` droppe
 *Files:* `apps/finisherd/src/agent/codex/commands.ts` (new: the command items' attribution calls
 to AM-0's `announced`/`bind`, the environment and limit checks), `codex/{map.ts, session.ts}` (call
 sites only),
-`apps/finisherd/test/agent-codex-commands.test.ts`, `fake-codex` (§3.5 items 6, 11), `TASKS.md`.
+`apps/finisherd/test/agent-codex-commands.test.ts`, `fake-codex` (§3.5 items 6, 11), the 7E Gitea issues.
 - **Attribution** (spec §12.3): Codex's commands get no `FIN_CALL` (the environment is fixed per
   instance by `shell_environment_policy.set`), so their `fin` writes are matched by
   `ShellAttribution` with `shellToolsOf("codex")` = `{shell}`: the window opens at `item/started`
@@ -1188,7 +1188,7 @@ human-only scope.) This task refuses both by the caller's OS identity, not its k
 - Tests: `crates/fin-node/tests/peer.rs`, `apps/finisherd/test/agent-cli-lineage.test.ts`,
   `chain.test.ts`, `transport.test.ts`, `pipe.test.ts`, and a new
   `apps/finisherd/test/agent-process-approval.test.ts` (the end-to-end case).
-- Docs: spec §7.3 (its paragraph, after AM-0's text lands), `TASKS.md` (this task's line).
+- Docs: spec §7.3 (its paragraph, after AM-0's text lands), the task's Gitea issue.
 
 1. **Who the peer is.** Unix socket: the pid the kernel reports for the connecting end at accept
    time (a pid in a session's PID namespace is translated to `finisherd`'s namespace by the
@@ -1527,7 +1527,7 @@ is set for the server."
 
 ---
 
-## 6. Audit rows (new status text, `TASKS.md` "Readiness audit 2026-11-16: backlog") — AM-0
+## 6. Audit rows (new status text for their Gitea issues, readiness audit 2026-11-16) — AM-0
 
 - **D2:** "Partly settled (2026-11-16) … **Decided 2026-11-16 (D2a/D2b): owner chose classifier
   auto modes**: Claude Code `--permission-mode auto` and Codex `auto_review` by default; calls the
@@ -1609,7 +1609,7 @@ is set for the server."
   covers macOS, Linux and WSL2 only): the stated residual, in trade-off 11, the README and every
   Windows instance's notice. Why: no sandbox today runs Git Bash with strong isolation. **7C Task
   16 no longer applies to the CLI processes**, and nothing in 7E-2 depends on it for them; Task 20
-  adds that note to 7C Task 16's `TASKS.md` line. Also on Windows AM-Q6's peer check is the only
+  adds that note to 7C Task 16's Gitea issue (#189). Also on Windows AM-Q6's peer check is the only
   guard against self-approval, and an orphan escapes it (R8). Not built now: a user-requested
   strict mode passing `sandbox.failIfUnavailable` (Gitea issue #49); srt-win, MXC or any other
   third-party sandbox (issue #51, revisited when Claude Code ships a Windows sandbox or
@@ -1659,34 +1659,34 @@ below is built from these sets.
   `test/fixtures/codex/captured-0.167.0.jsonl`, `crates/fin-agent-fakes/src/{lib.rs,
   codex/argv.rs}`, `crates/fin-agent-fakes/tests/{codex_common/mod.rs, fake_codex.rs,
   fake_codex_config.rs, fake_codex_review.rs, fake_codex_turns.rs, fixtures/codex-argv.json}`,
-  `scripts/gen-codex-protocol.mjs`, `TASKS.md` (its 7E lines and XCUT-6's row); the merge commit
+  `scripts/gen-codex-protocol.mjs`, the 7E Gitea issues (XCUT-6, #229, is closed); the merge commit
   deletes its `.work/` handoff.
 - **AM-0:** `agent/{settings,rules,permissions,provider-requests,runtime-engine,engine-harness,wiring}.ts`,
   `agent/{approvals,approvals-rpc,remember}.ts`,
   `agent/cli/attribution.ts`, the deps line of `agent/claude/adapter.ts`,
   `packages/contracts/src/agent-events.ts` (+ test), their tests, **all of `README.md`'s and the
-  spec's text in §5** and arch §27.6, `TASKS.md` (the audit rows and its own line).
+  spec's text in §5** and arch §27.6, the audit-row Gitea issues.
 - **AM-Q6:** `crates/fin-node/{Cargo.toml, src/peer.rs, src/lib.rs}` and its binding,
   `transport.ts`, `protocol.ts`, `connections.ts`, `handlers.ts` (one call site in `auth.ticket`),
   `chain/{authorize,fixes}.ts`, `agent/cli-lineage.ts`, `agent/provider-pid.ts`,
   `sandbox/process-start.ts`, their tests; spec §7.3's paragraph (after AM-0's docs land);
-  `TASKS.md` (its own line).
+  its Gitea issue.
 - **Lane A, 7D Task 20:** `agent/claude/*` (but the deps line AM-0 added), the new
   `claude/{auto,protocol-auto,git-bash}.ts`, `agent/cli/shell-tool.ts` (deleted),
   `agent/sandbox-env.ts`, `agent/sandbox-input.ts` (a docs line), `agent/permissions.ts`
   (`SHELL_TOOLS` and its docs), one line of `agent/provider-requests.ts` (`HARNESS_POLICY` gains
   `claudeCode`), `test/agent-claude-*`, `crates/fin-agent-fakes/src/claude/*` and
-  `tests/fake_claude*`, `scripts/e2e/claude*`, plan 7D, the 7D section of `TASKS.md`.
+  `tests/fake_claude*`, `scripts/e2e/claude*`, plan 7D, the 7D Gitea issues.
 - **Lane B, 9S → 10 → 11 → 12N → 13 → 14:** `agent/codex/*` (new modules
   `codex/{known-safe,backstop,commands}.ts`), `agent/wiring.ts` and `agent/cli/instances.ts` (from
   Task 10, after AM-0), `test/agent-codex-*`, `crates/fin-agent-fakes/src/codex/*` and
   `tests/fake_codex*`, `scripts/gen-codex-protocol.mjs`, `THIRD_PARTY_NOTICES.md` (AM-17's notice,
-  Task 10), plan 7E, the 7E section of `TASKS.md`. Never `permissions.ts` (AM-0 added `shell`),
+  Task 10), plan 7E, the 7E Gitea issues. Never `permissions.ts` (AM-0 added `shell`),
   the spec or the README.
 - **Shared files, settled:** `crates/fin-agent-fakes/src/lib.rs` and its `Cargo.toml`: 9R lands
   its `lib.rs` change in phase 1; afterwards neither lane needs them (new modules are declared in
   `claude.rs` / `codex.rs`); if one does, Lane A owns them and B rebases. `crates/fin-node/*` is
-  AM-Q6's alone. `TASKS.md`: each task edits only its own section's lines (the audit rows are
+  AM-Q6's alone. Gitea: each task updates only its own issues (the audit-row issues are
   AM-0's). The spec and `README.md`: AM-0 (and AM-Q6's one §7.3 paragraph after it) until plan 7E
   Task 19.
 
@@ -1695,7 +1695,7 @@ target dir per worktree; worktrees and target dirs removed after each merge):
 
 | Phase | Machine 1 | Machine 2 | Why it is safe |
 |---|---|---|---|
-| 1 | AM-0 (code and docs); 7D Task 18's Bash-sandbox check alongside (controller, no repo files) | AM-Q6 (code), then land 9R | AM-0's, AM-Q6's and 9R's file sets above are disjoint; in `TASKS.md` each touches only its own lines |
+| 1 | AM-0 (code and docs); 7D Task 18's Bash-sandbox check alongside (controller, no repo files) | AM-Q6 (code), then land 9R | AM-0's, AM-Q6's and 9R's file sets above are disjoint; each updates only its own Gitea issues |
 | 2 | 7D Task 20 (Lane A), after AM-0 lands | AM-Q6's §7.3 paragraph (rebased on AM-0's docs), then 7E Task 9S (Lane B), after AM-0 and 9R land | Lane A's and Lane B's sets are disjoint; `permissions.ts` and `provider-requests.ts` are Lane A's alone in this phase (one line each after AM-0); neither lane touches the spec, the README or `wiring.ts` |
 | 3 | spare: Lane B's reviews, or 7D Task 18's other signed-in checks | 7E Tasks 10 → 11 → 12N → 13 → 14, in order | Task 10 takes `wiring.ts` and `cli/instances.ts` only now, with Lane A done or not touching them; Lane B is sequential inside |
 | 4 | 7E Tasks 15–18 split per plan 7E (15 needs a Windows host) | 7E Task 19 (as-built pass, both CLIs) after 18 | as plan 7E |
