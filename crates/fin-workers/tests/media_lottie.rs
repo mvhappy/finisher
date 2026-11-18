@@ -16,8 +16,8 @@ use std::time::Instant;
 use fin_compositor::{LayerIssue, Picture, PictureProvider, RgbaColour, RgbaPicture, compare};
 use fin_core::eval::{FramePlan, Layer, PlanValue, eval_frame};
 use fin_core::{
-    AssetAdd, AssetKind, InsertMode, ItemBody, ItemInsert, LottieInfo, MemIds, Op, ParamValue,
-    Project, Rational, Resolution, SCHEMA_VERSION, SlotSpec, Tx, apply_tx, new_project,
+    AssetAdd, AssetKind, ImageInfo, InsertMode, ItemBody, ItemInsert, LottieInfo, MemIds, Op,
+    ParamValue, Project, Rational, Resolution, SCHEMA_VERSION, SlotSpec, Tx, apply_tx, new_project,
 };
 use fin_graphics::lottie::{self, SlotValue, Template};
 use fin_jobs::HostMsg;
@@ -82,10 +82,21 @@ impl Graphic {
         slots: &[(&str, &str)],
         overrides: BTreeMap<String, ParamValue>,
     ) -> Graphic {
+        Graphic::with_ops(animation, slots, overrides, Vec::new())
+    }
+
+    /// [`Graphic::with`], `extra` applied first (assets the overrides name).
+    fn with_ops(
+        animation: Value,
+        slots: &[(&str, &str)],
+        overrides: BTreeMap<String, ParamValue>,
+        extra: Vec<Op>,
+    ) -> Graphic {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("title.lottie");
         fin_probe::fixtures::write_dotlottie(&path, &animation, true);
-        let ops: Vec<Op> = vec![
+        let mut ops: Vec<Op> = extra;
+        ops.extend::<Vec<Op>>(vec![
             AssetAdd {
                 id: "$g".into(),
                 kind: AssetKind::LottieTemplate,
@@ -127,7 +138,7 @@ impl Graphic {
                 },
             }
             .into(),
-        ];
+        ]);
         let mut p = new_project("p1".into(), "Lottie".into(), Rational::from_int(30)).unwrap();
         p.timelines[0].resolution = Resolution {
             width: 1920,
@@ -144,7 +155,13 @@ impl Graphic {
             ops,
         };
         let project = apply_tx(&p, &tx, &mut MemIds::after(&p)).unwrap().project;
-        let asset = project.assets.values().next().unwrap().id.clone();
+        let asset = project
+            .assets
+            .values()
+            .find(|a| a.kind == AssetKind::LottieTemplate)
+            .unwrap()
+            .id
+            .clone();
         Graphic {
             dir,
             project,
@@ -352,17 +369,22 @@ fn unpinned_template_font_skipped_at_look() {
     assert!(rgba.as_chunks::<4>().0.iter().all(|p| p[..3] == [0, 0, 0]));
 }
 
-/// A slot the template binds that thorvg refuses to apply is the layer's refusal, never left
-/// out: here a `sid` on a layer object, which `Prepared::bound` counts but thorvg registers on
-/// no property, so a document of it alone is refused. The look skips the layer with
-/// `TEMPLATE_INVALID {reason: slots}` and draws nothing of it.
+/// A bound slot thorvg refuses is the layer's refusal, never left out: here a `sid` on a
+/// Twist (`tw`) modifier's angle, a property (so `Prepared::bound` counts it) that thorvg
+/// 1.1.3 skips unparsed (Twist is unsupported), so it registers no slot and a document of it
+/// alone is refused. The look skips the layer with `TEMPLATE_INVALID {reason: slots}` and
+/// draws nothing of it.
 #[test]
 fn refused_bound_slot_fails_the_layer_at_look() {
     if !gpu_or_skip("refused_bound_slot_fails_the_layer_at_look") {
         return;
     }
     let mut anim = template(&[]);
-    anim["layers"][0]["sid"] = json!("ghost");
+    let twist = json!({ "ty": "tw", "a": { "a": 0, "k": 10, "sid": "ghost" } });
+    anim["layers"][0]["shapes"][0]["it"]
+        .as_array_mut()
+        .unwrap()
+        .insert(0, twist);
     anim["slots"]["ghost"] = json!({ "p": { "a": 0, "k": 1 } });
     let bytes = serde_json::to_vec(&anim).unwrap();
     assert!(lottie::prepare(&bytes).unwrap().bound.contains("ghost"));
@@ -377,6 +399,93 @@ fn refused_bound_slot_fails_the_layer_at_look() {
     assert_eq!(skip[0]["code"], "TEMPLATE_INVALID", "{skip}");
     assert_eq!(skip[0]["details"]["reason"], "slots", "{skip}");
     assert!(rgba.as_chunks::<4>().0.iter().all(|p| p[..3] == [0, 0, 0]));
+}
+
+/// A `sid` on a layer object registers no thorvg slot, so it is not bound: an override of it
+/// is left out, alone (the template's red) or beside a bound one (the item's green).
+#[test]
+fn layer_object_sid_left_out_at_look() {
+    if !gpu_or_skip("layer_object_sid_left_out_at_look") {
+        return;
+    }
+    let mut anim = template(&[]);
+    anim["layers"][0]["sid"] = json!("ghost");
+    anim["slots"]["ghost"] = json!({ "p": { "a": 0, "k": 1 } });
+    let bytes = serde_json::to_vec(&anim).unwrap();
+    assert!(!lottie::prepare(&bytes).unwrap().bound.contains("ghost"));
+    let ghost = ("ghost".to_string(), ParamValue::Number(2.0));
+    let green = ("fill".to_string(), ParamValue::Text("#00ff00".into()));
+    for (overrides, left) in [
+        (BTreeMap::from([ghost.clone()]), 0),
+        (BTreeMap::from([ghost, green]), 1),
+    ] {
+        let slots = [("fill", "color"), ("ghost", "number")];
+        let fx = Graphic::with(anim.clone(), &slots, overrides);
+        let at = Rational::zero();
+        let job = fx.job();
+        let (res, rgba) = look(&job, &fx.params(at));
+        assert!(res.skipped.is_empty(), "{:?}", res.skipped);
+        assert_squares(&rgba, left);
+    }
+}
+
+/// An image slot nothing binds is never read: its override names an image the job's manifest
+/// does not hold (reading it would be `MEDIA_MISSING`), and the look draws with no skip.
+#[test]
+fn unbound_image_slot_not_read_at_look() {
+    if !gpu_or_skip("unbound_image_slot_not_read_at_look") {
+        return;
+    }
+    let mut anim = template(&[]);
+    anim["slots"]["logo"] = json!({ "p": { "w": 8, "h": 8, "u": "/i/", "p": "logo.png", "e": 0 } });
+    let bytes = serde_json::to_vec(&anim).unwrap();
+    let p = lottie::prepare(&bytes).unwrap();
+    assert!(p.image_slots.iter().any(|s| s == "logo") && !p.bound.contains("logo"));
+    let dir = tempfile::tempdir().unwrap();
+    let png = dir.path().join("logo.png");
+    std::fs::write(&png, b"not a png").unwrap();
+    let image = AssetAdd {
+        kind: AssetKind::Image,
+        image: Some(ImageInfo {
+            width: 8,
+            height: 8,
+        }),
+        duration: None,
+        ..AssetAdd::media(
+            "$img",
+            png.to_str().unwrap(),
+            Rational::from_int(1),
+            None,
+            None,
+            "fp-png",
+        )
+    };
+    let logo = (
+        "logo".to_string(),
+        ParamValue::Asset {
+            asset: "$img".into(),
+        },
+    );
+    let green = ("fill".to_string(), ParamValue::Text("#00ff00".into()));
+    let slots = [("fill", "color"), ("logo", "image")];
+    let fx = Graphic::with_ops(
+        anim,
+        &slots,
+        BTreeMap::from([logo, green]),
+        vec![image.into()],
+    );
+    let at = Rational::zero();
+    let plan = fx.plan(at);
+    let g = plan.layers[0].graphic.as_ref().unwrap();
+    assert!(
+        matches!(g.slots["logo"], PlanValue::Asset { .. }),
+        "{:?}",
+        g.slots
+    );
+    let job = fx.job();
+    let (res, rgba) = look(&job, &fx.params(at));
+    assert!(res.skipped.is_empty(), "{:?}", res.skipped);
+    assert_squares(&rgba, 1);
 }
 
 /// A 1080p template of 40 rounded squares (half of them in the slot's colour): one frame,

@@ -53,7 +53,8 @@ use fin_graphics::lottie::{
     self, PlanSlot, Prepared, SlotImage, SlotValue, Template, TemplateInfo, TextImage, TextSlot,
 };
 use fin_media::Size;
-use fin_media::jobs::ManifestAsset;
+use fin_media::jobs::{ManifestAsset, RenderManifest};
+use serde::Serialize;
 use serde_json::json;
 
 use super::open_cache::{missing, open_original_in};
@@ -397,18 +398,24 @@ fn keyed_slots<'a>(p: &Prepared, g: &'a GraphicPlan) -> BTreeMap<&'a String, &'a
 }
 
 /// The slot key: what the frame depends on besides the template and its time: the values of
-/// [`keyed_slots`], the image slots' fingerprints, the size and the pins.
-fn slot_key(t: &Loaded, g: &GraphicPlan, raster: Size, ctx: &Ctx<'_>) -> String {
-    let slots = keyed_slots(&t.prepared, g);
+/// [`keyed_slots`], the image slots' fingerprints (from `manifest`), the size and the `pins`.
+fn slot_key(
+    p: &Prepared,
+    g: &GraphicPlan,
+    raster: Size,
+    manifest: &RenderManifest,
+    pins: &impl Serialize,
+) -> String {
+    let slots = keyed_slots(p, g);
     let images: Vec<Option<&str>> = slots
         .values()
         .map(|v| match v {
-            PlanValue::Asset { asset } => ctx.manifest.asset(asset).map(|a| a.fingerprint.as_str()),
+            PlanValue::Asset { asset } => manifest.asset(asset).map(|a| a.fingerprint.as_str()),
             _ => None,
         })
         .collect();
     hash(&json!({
-        "slots": slots, "images": images, "size": [raster.width, raster.height], "pins": &ctx.project.fonts,
+        "slots": slots, "images": images, "size": [raster.width, raster.height], "pins": pins,
     }))
 }
 
@@ -447,7 +454,7 @@ pub(super) fn picture<'a>(
     with_texts(t, g, raster_scale, &mut b, ctx)?;
     let info = t.template.as_ref().expect("loaded above").1;
     let frame = lottie::frame_index(g.time, t.rate, 0, i64::from(info.count())) as u32;
-    let key = slot_key(t, g, size, ctx);
+    let key = slot_key(&t.prepared, g, size, ctx.manifest, &ctx.project.fonts);
     let fingerprint = t.fingerprint.clone();
     let cached = s.frames.iter().position(|f| {
         f.fingerprint == fingerprint && f.key == key && f.frame == frame && f.size == size
@@ -499,28 +506,43 @@ pub(super) fn picture<'a>(
 mod tests {
     use super::*;
 
-    /// Only the bound and text slots' values key a frame: an unused slot's value (here moving
-    /// from frame to frame) keeps the frame cache's key, a bound one's changes it.
+    /// Only the bound and text slots' values key a frame (`slot_key`): an unused slot's value
+    /// (here moving from frame to frame) keeps the frame cache's key; a bound one's changes
+    /// it, and so does a text slot's, even one no layer uses (texts are written in, not set).
     #[test]
     fn unbound_slots_do_not_key_a_frame() {
         let layer = json!({ "ty": 3, "ip": 0, "op": 30, "st": 0, "sr": 1,
             "ks": { "o": { "a": 0, "k": 100, "sid": "fade" } } });
+        let title = json!({ "p": { "k": [{ "s": { "t": "Hi", "f": "Inter-Regular", "s": 48 }, "t": 0 }] } });
         let t = json!({ "v": "5.7.0", "fr": 30, "ip": 0, "op": 30, "w": 10, "h": 10,
             "layers": [layer], "slots": { "fade": { "p": { "a": 0, "k": 100 } },
-                                          "unused": { "p": { "a": 0, "k": 1 } } } });
+                                          "unused": { "p": { "a": 0, "k": 1 } }, "title": title } });
         let p = lottie::prepare(t.to_string().as_bytes()).unwrap();
         assert_eq!(p.bound.iter().collect::<Vec<_>>(), ["fade"]);
-        let plan = |fade: f64, unused: f64| GraphicPlan {
+        assert_eq!(
+            p.texts.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+            ["title"]
+        );
+        let plan = |fade: f64, unused: f64, title: &str| GraphicPlan {
             asset: "g".into(),
             time: Rational::zero(),
             slots: BTreeMap::from([
                 ("fade".to_string(), PlanValue::Number(fade)),
                 ("unused".to_string(), PlanValue::Number(unused)),
+                ("title".to_string(), PlanValue::Text(title.into())),
             ]),
         };
-        let key = |g: &GraphicPlan| hash(&json!(keyed_slots(&p, g)));
-        assert_eq!(key(&plan(50.0, 1.0)), key(&plan(50.0, 2.0)));
-        assert_ne!(key(&plan(50.0, 1.0)), key(&plan(60.0, 1.0)));
+        let manifest = RenderManifest {
+            version: fin_media::jobs::MANIFEST_VERSION,
+            assets: Vec::new(),
+            fonts: Default::default(),
+            pcm: Default::default(),
+        };
+        let key = |g: &GraphicPlan| slot_key(&p, g, Size::new(10, 10), &manifest, &());
+        let base = key(&plan(50.0, 1.0, "a"));
+        assert_eq!(base, key(&plan(50.0, 2.0, "a")));
+        assert_ne!(base, key(&plan(60.0, 1.0, "a")));
+        assert_ne!(base, key(&plan(50.0, 1.0, "b")));
     }
 
     #[test]
