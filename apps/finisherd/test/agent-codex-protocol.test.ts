@@ -337,33 +337,33 @@ describe("client", () => {
   it("responses_correlate_by_id", async () => {
     const h = harness();
     const a = run(h.rpc.request("turn/steer", { threadId: T, expectedTurnId: U, input: [{ type: "text", text: "a" }] }));
-    const b = run(h.rpc.request("app/installed", {}));
+    const b = run(h.rpc.request("hooks/list", { cwds: ["/w"] }));
     const c = run(h.rpc.request("account/read", {}));
     const sent = await h.sentAtLeast(3);
     const idOf = (m: string) => sent.find((s) => s.method === m)!.id;
     // answered last-first, with a stale id and a notification in between
     h.line({ id: idOf("account/read"), result: { account: null, requiresOpenaiAuth: true } });
     h.line({ method: "thread/closed", params: { threadId: T } });
-    h.line({ id: idOf("app/installed"), result: { apps: [] } });
+    h.line({ id: idOf("hooks/list"), result: { data: [] } });
     h.line({ id: idOf("turn/steer"), result: { turnId: "steered" } });
     expect(await a).toEqual({ turnId: "steered" });
-    expect(await b).toEqual({ apps: [] });
+    expect(await b).toEqual({ data: [] });
     expect(await c).toEqual({ account: null, requiresOpenaiAuth: true });
   });
 
   it("an_error_response_fails_its_request_only", async () => {
     const h = harness();
     const a = h.rpc.request("thread/resume", { threadId: T });
-    const b = run(h.rpc.request("app/installed", {}));
+    const b = run(h.rpc.request("hooks/list", { cwds: ["/w"] }));
     const fa = failure(a);
     const sent = await h.sentAtLeast(2);
     const idOf = (m: string) => sent.find((s) => s.method === m)!.id;
     h.line({ id: idOf("thread/resume"), error: { code: -32600, message: `no rollout found for thread id ${T}` } });
-    h.line({ id: idOf("app/installed"), result: { apps: [] } });
+    h.line({ id: idOf("hooks/list"), result: { data: [] } });
     const e = await fa;
     expect(e.code).toBe("PROVIDER_PROTOCOL");
     expect(e.details).toEqual({ method: "thread/resume", reason: "rpcError", rpcError: { code: -32600, message: `no rollout found for thread id ${T}` } });
-    expect(await b).toEqual({ apps: [] });
+    expect(await b).toEqual({ data: [] });
   });
 
   it("a_result_missing_a_needed_field_fails_its_request", async () => {
@@ -432,12 +432,13 @@ describe("client", () => {
   });
 
   it("only_allowed_methods_sent", async () => {
-    // the plan's allow-list (Decision 3), exactly: widening it is a review, not an edit
+    // the plan's allow-list (Decision 3), exactly: widening it is a review, not an edit; Task 9R
+    // dropped `plugin/installed`, `mcpServerStatus/list` and `app/installed` (nothing checks them)
     expect([...ALLOWED_METHODS].sort()).toEqual(
       [
         "initialize", "thread/start", "thread/resume", "thread/revert", "thread/read", "turn/start", "turn/steer", "turn/interrupt",
-        "model/list", "account/read", "config/read", "configRequirements/read", "skills/list", "hooks/list", "plugin/installed",
-        "mcpServerStatus/list", "app/installed", "experimentalFeature/list",
+        "model/list", "account/read", "config/read", "configRequirements/read", "skills/list", "hooks/list",
+        "experimentalFeature/list",
       ].sort(),
     );
     const forbidden = /^(account\/(login|logout|gatewayOAuth|bedrock|gcp|rateLimitResetCredit)|accountSession\/|feedback\/upload|mcpServer\/oauth|plugin\/(reconcile|share)|fs\/|command\/exec|thread\/fork|config\/(value|batchWrite))/;
