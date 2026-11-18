@@ -293,12 +293,19 @@ fn chunks_of_a_long_flat_region_are_at_least_half_a_chunk() {
         (61_000, MAX_CHUNK_MS),
         (600_000, MAX_CHUNK_MS),
         (50_000, 12_000),
+        (30_001, MAX_CHUNK_MS),
+        (45_000, MAX_CHUNK_MS),
+        (60_000, MAX_CHUNK_MS),
+        (60_001, MAX_CHUNK_MS),
+        (90_000, MAX_CHUNK_MS),
+        (90_001, MAX_CHUNK_MS),
     ] {
         let probs = vec![0.9f32; (len / WINDOW_MS + 1) as usize];
         let rs = [region(0, len)];
         let got = vad::chunks(&rs, &probs, max).unwrap();
         check_cover(&rs, &got, max);
-        for (k, c) in got.iter().enumerate().take(got.len() - 1) {
+        // Every piece, the last included: no tail of a few windows.
+        for (k, c) in got.iter().enumerate() {
             let d = c.end_ms - c.start_ms;
             assert!(
                 (max / 2..=max).contains(&d),
@@ -306,14 +313,15 @@ fn chunks_of_a_long_flat_region_are_at_least_half_a_chunk() {
             );
         }
     }
-    // The 70 s case by hand: the latest window at or before 30 s each time.
+    // The 70 s case by hand: the latest window at or before 30 s, then the latest that leaves
+    // the rest at least half a chunk (54,976 ≤ 70,000 − 15,000).
     let probs = vec![0.9f32; 70_000 / 32 + 1];
     assert_eq!(
         vad::chunks(&[region(0, 70_000)], &probs, MAX_CHUNK_MS).unwrap(),
         vec![
             chunk(0, 29_984),
-            chunk(29_984, 59_968),
-            chunk(59_968, 70_000)
+            chunk(29_984, 54_976),
+            chunk(54_976, 70_000)
         ]
     );
 }

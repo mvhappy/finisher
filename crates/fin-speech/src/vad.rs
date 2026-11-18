@@ -19,9 +19,9 @@
 //! the run's middle, then the earlier), and each side again, until every chunk fits. A single
 //! region longer than a chunk is cut inside, at the start of the window with the lowest speech
 //! probability among those that leave the first side between half a chunk and a chunk and, for
-//! a region at most twice a chunk, the rest at most a chunk (ties: the later window). So every
-//! piece of a cut region but its last is at least half a chunk: flat probabilities cut it into
-//! near-full chunks, never into windows.
+//! a region at most twice a chunk, the rest between half a chunk and a chunk (ties: the later
+//! window). So every piece of a cut region, its last included, is at least half a chunk: flat
+//! probabilities cut it into near-full chunks and a balanced tail, never into windows.
 //!
 //! **Determinism (A0).** Probabilities are compared as given (`f32`); every time is integer ms
 //! (a window is exactly 32 ms; the input's end is its last sample's millisecond, rounded up).
@@ -265,10 +265,15 @@ fn split_region(
     while r.end_ms - start > max_ms {
         let len = r.end_ms - start;
         // The first side between half a chunk (at least 1 ms) and a chunk; within two chunks,
-        // the rest at most a chunk too (`end - max ≤ start + max`, so the range is never empty).
-        let min_side = start + (max_ms / 2).max(1);
+        // the rest between half a chunk and a chunk too (`end - max ≤ start + max` and
+        // `start + half ≤ end - half` as `len > max ≥ 2·half`, so the range is never empty).
+        let half = (max_ms / 2).max(1);
+        let min_side = start + half;
         let (lo, hi) = if len <= 2 * max_ms {
-            ((r.end_ms - max_ms).max(min_side), start + max_ms)
+            (
+                (r.end_ms - max_ms).max(min_side),
+                (start + max_ms).min(r.end_ms - half),
+            )
         } else {
             (min_side, start + max_ms)
         };
