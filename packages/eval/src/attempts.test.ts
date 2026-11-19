@@ -98,9 +98,9 @@ describe("harnesses", () => {
   });
 
   it("the fake's oracle runs each oracle line as a fin call; null edits nothing", () => {
-    const steps = oracleScript(FORMAT).turns[0]!;
-    expect(steps.filter((s) => "awaitTool" in (s as object))).toHaveLength(FORMAT.oracle.length);
-    expect(JSON.stringify(steps)).toContain(JSON.stringify(FORMAT.oracle[0]));
+    const steps = oracleScript(FORMAT, "/bin/fin").turns[0]!;
+    expect(steps.filter((s) => "spawn" in (s as object))).toEqual(FORMAT.oracle.map((argv) => ({ spawn: ["/bin/fin", ...argv] })));
+    expect(JSON.stringify(steps)).toContain("fin timeline add --name Vertical --resolution 1080x1920");
     expect(JSON.stringify(nullScript(FORMAT))).not.toContain("toolStarted");
   });
 });

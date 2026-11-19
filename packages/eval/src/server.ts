@@ -6,8 +6,10 @@
 // - **Settings** (`writeSettings`): both agent CLIs off unless a harness turns one on (the e2e
 //   guard `scripts/e2e/cli-guard.mjs` refuses a real one), `privacy` diagnostics and training
 //   off (Decision 12; also `FIN_DIAGNOSTICS=off` and `FIN_TRAINING=off` in its environment), the
-//   `fin` the agent runs, and no provider key: no key is ever stored (OpenRouter is not a
-//   variant, Decision 17).
+//   `fin` the agent runs, font fetching off (`fonts.autoFetch: false`, `FIN_FONTS_OFFLINE=1`: a
+//   run never leaves the machine for a font, and a caption's layout never depends on what a
+//   fetch brought; until a task pins its fonts in a cache, its captions are unmeasured), and no
+//   provider key: no key is ever stored (OpenRouter is not a variant, Decision 17).
 // - **The process** is started as `scripts/e2e/lib.mjs` `startServer` starts one (its command,
 //   its agent-switch guard, its readiness on `finisherd.json`, and its `consoleRpc` and
 //   `socketCall` for every call), with one difference: its stderr goes to `server/server.log`,
@@ -130,11 +132,12 @@ export function evalSettings(o: SettingsOptions): Record<string, unknown> {
       codex: { enabled: false, ...(agents.codex as object | undefined) },
     },
     privacy: { diagnostics: "off", training: "off" },
+    fonts: { autoFetch: false },
   };
 }
 
-/** The environment the eval server starts with, over the runner's: diagnostics and training off. */
-export const EVAL_SERVER_ENV: Readonly<Record<string, string>> = { FIN_DIAGNOSTICS: "off", FIN_TRAINING: "off", FIN_SECRETS: "file" };
+/** The environment the eval server starts with, over the runner's: diagnostics, training and font fetching off; secrets in files. */
+export const EVAL_SERVER_ENV: Readonly<Record<string, string>> = { FIN_DIAGNOSTICS: "off", FIN_TRAINING: "off", FIN_FONTS_OFFLINE: "1", FIN_SECRETS: "file" };
 
 /** Bytes a socket path may take here (macOS's 104 less a margin). */
 const SOCKET_MAX = 100;

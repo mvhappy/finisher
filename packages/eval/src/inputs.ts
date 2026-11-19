@@ -109,7 +109,7 @@ export function readLayouts(c: FinCtx, branch: string, snapshot: unknown): { blo
       for (const item of track.items ?? []) {
         if (item.kind !== "caption") continue;
         const plan = finJson(c, ["eval", "frame", "--at", midpoint(item.start, item.duration), "--branch", branch, "--timeline", tl.id]);
-        const layer = findLayer((plan.layers as Layer[] | undefined) ?? [], item.id);
+        const layer = findLayer(((plan.plan as { layers?: Layer[] } | undefined)?.layers as Layer[] | undefined) ?? [], item.id);
         const cap = layer?.caption;
         if (cap === undefined) blocks[item.id] = { layout: null, unmeasured: { reason: "noMeasurer", keys: [] } };
         else if (cap.layout !== null && cap.layout !== undefined) blocks[item.id] = { layout: cap.layout };

@@ -7,8 +7,8 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { readAttempts } from "./attempts.ts";
-import { FORMAT, makeRoot, type ScriptedRun, sessionCount } from "./drive.fixtures.ts";
-import type { FakeScriptJson } from "./harness/fake.ts";
+import { FIN, FORMAT, makeRoot, type ScriptedRun, sessionCount } from "./drive.fixtures.ts";
+import { type FakeScriptJson, finCallSteps } from "./harness/fake.ts";
 import { readResults } from "./results.ts";
 import { runDirOf } from "./server.ts";
 
@@ -72,7 +72,7 @@ describe("resume after a SIGKILL", () => {
     // The session sleeps 4 s before its edit: the runner is killed while it runs.
     const slow: FakeScriptJson = {
       name: "slow",
-      turns: [[{ returnHeld: 4000 }, { emit: [{ type: "toolStarted", providerId: "o1", tool: "fin", input: { argv: FORMAT.oracle[0] } }] }, { awaitTool: "o1" }]],
+      turns: [[{ returnHeld: 4000 }, ...finCallSteps(FIN, FORMAT.oracle[0]!, "o1")]],
     };
     const s = setup({ [FORMAT.id]: slow });
     try {

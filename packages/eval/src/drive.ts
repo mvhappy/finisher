@@ -56,8 +56,8 @@ export interface Harness {
   afterStart?(server: EvalServer): Promise<void>;
   /** The harness fields of `agent.session.start`. */
   startFields(task: EvalTask): { readonly harness: string; readonly provider?: string; readonly model?: string };
-  /** The fake's script for one session of `task` (`harness/fake.ts`). */
-  fakeScript?(task: EvalTask): FakeScriptJson;
+  /** The fake's script for one session of `task`, its `fin` calls run with `fin` (`harness/fake.ts`). */
+  fakeScript?(task: EvalTask, fin: string): FakeScriptJson;
 }
 
 export interface LoadedTask {
@@ -183,7 +183,7 @@ class Driver {
       const key = resultKey(p.h.cli, p.t.task.id, n);
       if (keyState(lines, key).sessionId !== undefined) return;
       keys.push(key);
-      scripts.push(p.h.fakeScript(p.t.task));
+      scripts.push(p.h.fakeScript(p.t.task, this.o.fin));
     });
     return { keys, scripts };
   }
@@ -320,7 +320,10 @@ class Driver {
         state = keyState(this.lines(), key);
       }
     } catch (e) {
-      if (e instanceof SetupError) return this.infra(p, attempt, "SETUP_FAILED");
+      if (e instanceof SetupError) {
+        this.log(`eval: ${key} setup failed: ${e.message}`);
+        return this.infra(p, attempt, "SETUP_FAILED");
+      }
       if (server.dead()) return this.infra(p, attempt, "SERVER_CRASHED");
       throw e;
     }
@@ -332,7 +335,7 @@ class Driver {
       if (sessionId === undefined) {
         // A session started before its `started` line was written is found here, not started again.
         const listed = await consoleCall<{ sessions: Array<{ id: string }> }>(server, "agent.session.list", { projectId }, false);
-        sessionId = listed.sessions.at(-1)?.id;
+        sessionId = listed.sessions[0]?.id; // newest first
         if (sessionId !== undefined) {
           resumed = true;
           this.log(`eval: ${key} found its session ${sessionId} (started before the runner stopped)`);
@@ -410,7 +413,13 @@ class Driver {
       const open = await consoleCall<{ approvals: Array<{ id: string; kind: string }> }>(server, "agent.approval.list", { sessionId, status: "open" }, false);
       for (const a of open.approvals) {
         const allow = a.kind === "rule" && task.approvals === "allowRules";
-        await consoleCall(server, "agent.approval.answer", { id: a.id, decision: allow ? "allow" : "deny" });
+        try {
+          await consoleCall(server, "agent.approval.answer", { id: a.id, decision: allow ? "allow" : "deny" });
+        } catch (e) {
+          // Settled meanwhile (expired, withdrawn): the card is on the record either way.
+          if (server.dead()) return "crashed";
+          this.log(`eval: card ${a.kind} not answered (${errCode(e) ?? "error"})`);
+        }
       }
       try {
         await consoleCall(server, "agent.session.wait", { ids: [sessionId], timeoutMs: 1000 }, false);

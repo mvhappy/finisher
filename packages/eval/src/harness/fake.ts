@@ -1,7 +1,14 @@
 // The `fake` variant (plan 7H Decision 3): the server's scripted `fake` harness
 // (`apps/finisherd/src/agent/fake.ts`), zero cost, for CI and for proving each task solvable
-// (`fake:oracle`, each oracle line a `fin` tool call the runtime runs on the session branch) and
+// (`fake:oracle`, each oracle line a `fin` call on the session branch) and
 // each check discriminating (`fake:null`, no edits).
+//
+// The fake has no tool runner in a server process (the runtime runs tools only for the built-in
+// agent, and for the fake only when a test wires one in), so an oracle line runs as a CLI agent's
+// command does: a `Bash` tool call (`toolStarted`, so the record counts it and sees its `fin`
+// argv), the fake's `spawn` of `fin <argv>` in the session sandbox with the session's own
+// credential, then `toolCompleted`. A line that fails is not seen as failed by the record; the
+// checks see what it did not do.
 //
 // The fake takes its scripts from the file `FIN_TEST_FAKE_SCRIPTS` names when the server boots,
 // one per session it opens, in order. So the driver writes, at each boot, the scripts of the
@@ -27,9 +34,18 @@ const TEST_BINARY = fileURLToPath(new URL("../../../fin-node/test/native/", impo
 const usage = { type: "usage", input: 10, output: 5, cacheRead: 0, cacheWrite: 0, reasoning: 0 };
 const say = (text: string) => ({ type: "message", role: "assistant", blocks: [{ type: "text", text }] });
 
-/** The script that runs `task`'s oracle lines as `fin` tool calls, one after another. */
-export function oracleScript(task: EvalTask): FakeScriptJson {
-  const steps = task.oracle.flatMap((argv, i) => [{ emit: [usage, { type: "toolStarted", providerId: `o${i + 1}`, tool: "fin", input: { argv } }] }, { awaitTool: `o${i + 1}` }]);
+/** A word as a POSIX shell reads it back (single-quoted unless plain). */
+const shellWord = (w: string): string => (/^[A-Za-z0-9_./:=@%+-]+$/.test(w) ? w : `'${w.replaceAll("'", "'\\''")}'`);
+
+/** The steps that run `fin <argv>` as the session's agent, as one shell tool call. */
+export function finCallSteps(fin: string, argv: readonly string[], id: string): unknown[] {
+  const command = ["fin", ...argv].map(shellWord).join(" ");
+  return [{ emit: [usage, { type: "toolStarted", providerId: id, tool: "Bash", input: { command } }] }, { spawn: [fin, ...argv] }, { emit: [{ type: "toolCompleted", providerId: id, ok: true, output: "" }] }];
+}
+
+/** The script that runs `task`'s oracle lines with `fin`, one after another. */
+export function oracleScript(task: EvalTask, fin: string): FakeScriptJson {
+  const steps = task.oracle.flatMap((argv, i) => finCallSteps(fin, argv, `o${i + 1}`));
   return { name: `oracle:${task.id}`, turns: [[...steps, { emit: [say("done")] }]] };
 }
 
@@ -53,7 +69,7 @@ export function fakeHarness(o: FakeOptions = {}): Harness {
     harness: "fake",
     serverEnv: () => ({ FIN_TEST_HOOKS: "1", FIN_NODE_BINARY_DIR: process.env.FIN_NODE_BINARY_DIR ?? TEST_BINARY }),
     startFields: () => ({ harness: "fake" }),
-    fakeScript: (task) => o.scripts?.[task.id] ?? (solution === "oracle" ? oracleScript(task) : nullScript(task)),
+    fakeScript: (task, fin) => o.scripts?.[task.id] ?? (solution === "oracle" ? oracleScript(task, fin) : nullScript(task)),
   };
 }
 

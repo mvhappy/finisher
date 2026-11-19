@@ -1,8 +1,8 @@
 // The run driver (plan 7H Task 7) against a real `finisherd` with a real `control.db`: the fake
 // harness and the local preset against the loopback fake model server, on tiny synthetic tasks
 // (`drive.fixtures.ts`). No test leaves loopback.
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
-import { join } from "node:path";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { join, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import { readAttempts } from "./attempts.ts";
@@ -10,7 +10,7 @@ import { main } from "./cli.ts";
 import { CAPTION, FIN, FIN_EVAL, FORMAT, BAD_SETUP, NEEDS_FIXTURE, REPO, loaded, makeRoot, sessionCount } from "./drive.fixtures.ts";
 import { type DriveOptions, drive, EVAL_TAG_SUPPORTED, type Harness } from "./drive.ts";
 import type { EvalTask } from "./generated/eval-types.ts";
-import { type FakeScriptJson, fakeHarness } from "./harness/fake.ts";
+import { type FakeScriptJson, fakeHarness, finCallSteps } from "./harness/fake.ts";
 import { localHarness } from "./harness/local.ts";
 import { readResults } from "./results.ts";
 import { EVAL_SERVER_ENV, consoleCall, runDirOf, startServer, stopServer } from "./server.ts";
@@ -18,8 +18,25 @@ import { runFin } from "./setup.ts";
 
 const roots: string[] = [];
 afterAll(() => {
-  for (const r of roots) rmSync(r, { recursive: true, force: true });
+  for (const r of roots) {
+    // A server a failed (timed-out) run left: it outlives its runner by design. Stop it by its pid.
+    for (const f of findServerFiles(r)) {
+      try {
+        process.kill((JSON.parse(readFileSync(f, "utf8")) as { pid: number }).pid, "SIGKILL");
+      } catch {
+        // gone
+      }
+    }
+    rmSync(r, { recursive: true, force: true });
+  }
 });
+
+function findServerFiles(dir: string): string[] {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir, { recursive: true, encoding: "utf8" })
+    .filter((p) => p.endsWith(`server${sep}server.json`))
+    .map((p) => join(dir, p));
+}
 
 let n = 0;
 /** A run of `tasks` on `harnesses` in a checkout of its own; answers the run folder and its results. */
@@ -88,10 +105,10 @@ describe("a run on the fake harness and the local preset", () => {
       name: "asks",
       turns: [
         [
-          { emit: [usage, { type: "request", id: "r1", kind: "approval", tool: "WebFetch", input: { url: "https://example.org" } }] },
+          // A shell command over the 1 MiB a command may hold without asking (`tool.oversized`): a card on every machine, confined or not.
+          { emit: [usage, { type: "request", id: "r1", kind: "approval", tool: "Bash", input: { command: `echo ${"x".repeat(1_100_000)}` } }] },
           { awaitAnswer: "r1" },
-          { emit: [{ type: "toolStarted", providerId: "o1", tool: "fin", input: { argv: FORMAT.oracle[0] } }] },
-          { awaitTool: "o1" },
+          ...finCallSteps(FIN, FORMAT.oracle[0]!, "o1"),
         ],
       ],
     };
@@ -128,10 +145,8 @@ describe("a run on the fake harness and the local preset", () => {
     const layouts = json(join(keyDir(runDir, "fake:tiny-caption:1"), "layouts.json")) as { blocks: Record<string, { layout: unknown; unmeasured?: { reason: string } }> };
     const blocks = Object.values(layouts.blocks);
     expect(blocks.length).toBeGreaterThan(0);
-    for (const b of blocks) {
-      expect(b.layout).toBeNull();
-      expect(typeof b.unmeasured?.reason).toBe("string");
-    }
+    // `eval.frame`'s own reason: the style's font is not in the eval server's cache.
+    for (const b of blocks) expect(b).toEqual({ layout: null, unmeasured: { reason: "fontMissing", keys: [expect.any(String)] } });
     expect(r.score.checks.find((c) => c.id === "fits")).toMatchObject({ pass: false, reason: expect.stringMatching(/unmeasured/i) });
   }, 120_000);
 
@@ -165,8 +180,8 @@ describe("the run folder and the server", () => {
     const dataDir = join(runDirOf(root, "2026-11-19", "srv"), "server");
     const server = await startServer({ dataDir, settings: { finPath: FIN }, env: {} });
     try {
-      expect(json(join(dataDir, "settings.json"))).toMatchObject({ privacy: { diagnostics: "off", training: "off" }, agents: { finPath: FIN, claudeCode: { enabled: false }, codex: { enabled: false } } });
-      expect(EVAL_SERVER_ENV).toMatchObject({ FIN_DIAGNOSTICS: "off", FIN_TRAINING: "off" });
+      expect(json(join(dataDir, "settings.json"))).toMatchObject({ privacy: { diagnostics: "off", training: "off" }, fonts: { autoFetch: false }, agents: { finPath: FIN, claudeCode: { enabled: false }, codex: { enabled: false } } });
+      expect(EVAL_SERVER_ENV).toMatchObject({ FIN_DIAGNOSTICS: "off", FIN_TRAINING: "off", FIN_FONTS_OFFLINE: "1" });
       expect(JSON.parse(readFileSync(join(dataDir, "finisherd.json"), "utf8")).diagnostics).toEqual({ enabled: false });
       const shown = runFin(FIN, server, root, ["diagnostics", "show"]);
       expect(shown.status, shown.stderr).toBe(0);
