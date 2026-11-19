@@ -3,3 +3,7 @@
  * `@finisher/core-types` only; the engine itself lands task by task.
  */
 export const PREVIEW_PACKAGE = "@finisher/preview";
+
+export * from "./session/rpc.ts";
+export * from "./session/snapshot.ts";
+export * from "./session/cap-urls.ts";

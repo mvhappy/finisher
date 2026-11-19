@@ -8,6 +8,8 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@finisher/contracts": "workspace:*",
+    "@finisher/core-types": "workspace:*",
     "@lottiefiles/dotlottie-web": "0.82.1"
   },
   "devDependencies": {
