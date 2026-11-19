@@ -70,3 +70,7 @@ required-features = ["testing"]
 [[example]]
 name = "make_audio_fixture"
 required-features = ["testing"]
+
+[[example]]
+name = "fuzz_seeds"
+required-features = ["testing"]

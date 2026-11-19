@@ -1719,6 +1719,11 @@ impl Parser {
 
             if found_ref {
                 let rf = &self.ref_info[fh.ref_frame_idx[i] as usize];
+                // Finisher patch (PATCHES.md 8): a size taken from an empty slot is 0 × 0, and
+                // the tile info divides by the frame's superblock columns.
+                if rf.ref_upscaled_width == 0 || rf.ref_frame_height == 0 {
+                    return Err("frame size from an empty reference slot".into());
+                }
                 fh.upscaled_width = rf.ref_upscaled_width;
                 fh.frame_width = fh.upscaled_width;
                 fh.frame_height = rf.ref_frame_height;
@@ -2015,7 +2020,13 @@ impl Parser {
             ));
         }
         self.operating_point = operating_point;
-        self.operating_point_idc = self.sequence()?.operating_points[operating_point as usize].idc;
+        let idc = self.sequence()?.operating_points[operating_point as usize].idc;
+        // Finisher patch (PATCHES.md 7): an operating point that names layers names a spatial
+        // one; `highest_operating_point` takes FloorLog2 of those bits, which asserts on 0.
+        if idc != 0 && idc >> 8 == 0 {
+            return Err(format!("operating point {operating_point} has no spatial layer"));
+        }
+        self.operating_point_idc = idc;
         Ok(())
     }
 
@@ -2914,19 +2925,23 @@ impl Parser {
 
         let (div_shift, div_factor) = helpers::resolve_divisor(warp_params[2])?;
 
-        let v = i64::from(warp_params[4] << WARPEDMODEL_PREC_BITS);
-        let v = (v * i64::from(div_factor)) as i32;
-        let gamma0 = helpers::clip3(-32678, 32767, helpers::round2signed(v, div_shift)?);
+        // Finisher patch (PATCHES.md 9): the products in 64 bits, as AV1 7.11.3.6 computes them
+        // (upstream multiplied in i32, overflowing, and truncated gamma's product to i32).
+        let overflow = || String::from("warp parameters overflow");
+        let round2signed64 = |x: i64, n: u32| -> i64 {
+            let half = 1i64 << (n - 1);
+            if x >= 0 { (x + half) >> n } else { -((half - x) >> n) }
+        };
+        let v = i64::from(warp_params[4]) << WARPEDMODEL_PREC_BITS;
+        let v = v.checked_mul(i64::from(div_factor)).ok_or_else(overflow)?;
+        let gamma0 = round2signed64(v, div_shift).clamp(-32768, 32767) as i32;
 
-        let w = warp_params[3] * warp_params[4];
-
-        let delta0 = helpers::clip3(
-            -32768,
-            32767,
-            warp_params[5]
-                - helpers::round2signed(w * div_factor, div_shift)?
-                - (1 << WARPEDMODEL_PREC_BITS),
-        );
+        let w = i64::from(warp_params[3]) * i64::from(warp_params[4]);
+        let w = w.checked_mul(i64::from(div_factor)).ok_or_else(overflow)?;
+        let delta0 = (i64::from(warp_params[5])
+            - round2signed64(w, div_shift)
+            - (1 << WARPEDMODEL_PREC_BITS))
+            .clamp(-32768, 32767) as i32;
 
         let alpha =
             helpers::round2signed(alpha0, WARP_PARAM_REDUCE_BITS)? << WARP_PARAM_REDUCE_BITS;
@@ -3807,6 +3822,11 @@ impl Parser {
         let mut sz: u64 = r.0.num_bits_left() as u64 / 8;
 
         let num_tiles = self.tile_rows * self.tile_cols;
+        // Finisher patch (PATCHES.md 6): a tile group follows a frame header (AV1 7.5), whose
+        // tile info gives at least one tile.
+        if !self.seen_frame_header || num_tiles == 0 {
+            return Err("a tile group without a frame header".into());
+        }
         let start_bit_pos = r.0.position();
 
         if num_tiles > 1 {
@@ -3821,12 +3841,18 @@ impl Parser {
             tg.tg_start = r.0.read_bits::<u32>(tile_bits)?;
             tg.tg_end = r.0.read_bits::<u32>(tile_bits)?;
         }
+        // Finisher patch (PATCHES.md 6): the range lies inside the frame's tiles.
+        if tg.tg_start > tg.tg_end || tg.tg_end >= num_tiles {
+            return Err("tile group range outside the frame's tiles".into());
+        }
 
         r.byte_alignment()?;
 
         let end_bit_pos = r.0.position();
         let header_bytes = (end_bit_pos - start_bit_pos) / 8;
-        sz -= header_bytes;
+        // Finisher patch (PATCHES.md 6): sizes past the tile group are errors, not overflows.
+        let past = || String::from("a tile size runs past the tile group");
+        sz = sz.checked_sub(header_bytes).ok_or_else(past)?;
 
         let mut tile_num = tg.tg_start;
         while tile_num <= tg.tg_end {
@@ -3836,10 +3862,12 @@ impl Parser {
             let tile_size;
 
             if last_tile {
-                tile_size = u32::try_from(sz).unwrap();
+                tile_size = u32::try_from(sz).map_err(|_| past())?;
             } else {
-                tile_size = r.0.read_le::<u32>(self.tile_size_bytes.try_into().unwrap())? + 1;
-                sz -= u64::from(tile_size + self.tile_size_bytes);
+                let size = r.0.read_le::<u32>(self.tile_size_bytes.try_into().unwrap())?;
+                tile_size = size.checked_add(1).ok_or_else(past)?;
+                let used = u64::from(tile_size) + u64::from(self.tile_size_bytes);
+                sz = sz.checked_sub(used).ok_or_else(past)?;
             }
 
             let tile = Tile {
@@ -3884,6 +3912,11 @@ impl Parser {
         }
 
         let frame_header_obu = self.parse_frame_header_obu(&obu)?;
+        // Finisher patch (PATCHES.md 10): a frame OBU while a frame header is pending gets that
+        // header's copy, whose length is another OBU's.
+        if frame_header_obu.header_bytes > obu.data.len() {
+            return Err("a frame OBU shorter than its frame header".into());
+        }
         let obu = Obu {
             header: obu.header,
             data: match obu.data {

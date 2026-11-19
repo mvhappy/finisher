@@ -679,7 +679,9 @@ Chunked parallel export (GOP-aligned segments encoded on several workers and con
 | Media jobs | each kind's params and results against 5C's harness (`test.*` kinds); `fin-shm` refusals (symlinks, hard links, oversize, truncation while reading); the in-flight-item retry of `media.frames` | `fin-workers`, `finisherd` |
 | e2e | the reel scenario (core §5.9) extended: `fin look` samples, `fin render` with its report, `fin listen` | `pnpm e2e` |
 | Preview | parity with native, A/V latency, scrub and playback budgets, in Chromium and Electron | Playwright harness |
-| Fuzzing | `fin-container` (with `mp4-atom` underneath), the SVG sanitiser, the `.cube` parser, `fin-shm` ring headers | `cargo fuzz`, nightly CI job |
+| Fuzzing | `fin-container` (with `mp4-atom` underneath), the SVG sanitiser, the `.cube` parser, `fin-shm` ring headers, the VP9 and AV1 stateless decoders (framing checks, the trimmed `cros-codecs` parsers and the state machines over a recording backend; 6B-2 Task 8) | `cargo fuzz`, nightly CI job; the decoders' bodies also replay their seeds, regressions and a mutation pass in `cargo test` |
+
+*Measured (6B-2 Task 8, 2026-11-19, Linux x64, 60 s each with `-timeout=10 -rss_limit_mb=2048`, `cargo fuzz`'s instrumentation flags on stable with `RUSTC_BOOTSTRAP=1`, no sanitizer):* `stateless_vp9` 2.12 M runs (cov 944, ft 4409), `stateless_av1` 1.80 M runs (cov 2148, ft 8781), no finding. Reaching that took five recorded patches to the trimmed AV1 parser, each found by `stateless_av1` in its first minute and kept as a regression seed: the tile group's bounds, an operating point with no spatial layer, a frame size from an empty reference slot, the warp shear's 32-bit products, and a frame OBU shorter than the frame header it reuses (`third_party/cros-codecs/PATCHES.md` 6–10). VP9 found nothing.
 
 ### 13.2 Tolerance tiers
 

@@ -8,6 +8,8 @@ export const steps = [
   ["node", ["scripts/check-action-pins.mjs"]],
   // Every workspace member with tests is run by some `cargo test` line of ci.yml (audit XCUT-3).
   ["node", ["scripts/check-ci-tests.mjs"]],
+  // Every fuzz target has its nightly step, lockfile fetch and crash printout (6B-2 Task 8).
+  ["node", ["scripts/check-fuzz-targets.mjs"]],
   ["node", ["scripts/check-js-licenses.mjs"]],
   ["node", ["scripts/check-font-catalog.mjs"]],
   ["node", ["scripts/check-eval-floats.mjs"]],

@@ -11,7 +11,9 @@ One item per patch: a backticked path relative to this directory, then the reaso
 that holds it. A re-trim overwrites the files: re-apply each patch afterwards (each is marked in
 the source with a `Finisher patch` comment). The AV1 parser's three come from the 6B-2 software
 spike (Task 3), the VP9 one from the Task 5 review; all land with Task 5. The fifth, the AV1
-parser's drop length, comes from Task 7 and lands with Task 8.
+parser's drop length, comes from Task 7, and the sixth to tenth (the tile group's bounds, an
+operating point with no spatial layer, a frame size from an empty slot, the warp shear's
+products, a frame OBU shorter than its header) from Task 8's fuzzing; all six land with Task 8.
 
 - `src/codec/av1/parser.rs` — three changes:
   1. **Tile column bounds.** `parse_tile_group_obu` filled each `Tile`'s `mi_col_start` and
@@ -44,6 +46,41 @@ parser's drop length, comes from Task 7 and lands with Task 8.
   error before it is dropped or sliced (upstream skipped past the end, or panicked slicing).
   Found by Task 7, whose machine had skipped dropped OBUs by their own framing. Test:
   `dropped_obu_length_covers_the_whole_obu`.
+- `src/codec/av1/parser.rs` — 6. **Tile group bounds.** `parse_tile_group_obu` took a tile
+  group with no frame header before it as a frame of 0 tiles and computed `tg_end` as `0 - 1`;
+  it subtracted each tile's size from the bytes left without checking (a size past the group
+  overflowed, or wrapped and was unwrapped later), and indexed the tile starts with an
+  unchecked `tg_end`. A tile group without a frame header, a range outside the frame's tiles
+  (`tg_start > tg_end` or `tg_end >= NumTiles`, AV1 6.10.1) and a size past the group are now
+  errors. Found by the `stateless_av1` fuzz target in its first minute; the two inputs are its
+  regression seeds (`crates/fin-codecs/fuzz/regressions/stateless_av1/`). Test:
+  `tile_group_bounds_refused`.
+- `src/codec/av1/parser.rs` — 7. **An operating point with no spatial layer.**
+  `highest_operating_point` returns `FloorLog2(operating_point_idc >> 8)`, whose helper asserts
+  its argument is not 0: a sequence header whose chosen operating point names temporal layers
+  but no spatial layer (`idc` 0x001–0x0ff) panicked there. `choose_operating_point` (called
+  for operating point 0 by every sequence header) now refuses such an `idc`. Found by the
+  `stateless_av1` fuzz target; its input is a regression seed. Test:
+  `operating_point_without_spatial_layer_refused`.
+- `src/codec/av1/parser.rs` — 8. **A frame size from an empty reference slot.**
+  `frame_size_with_refs` copied the size of the slot `found_ref` names; a slot no frame has
+  filled gives 0 × 0, and `parse_tile_info` then divided by the frame's 0 superblock columns. A
+  reference size of 0 is now an error (AV1 7.20: the slot must be valid). Found by the
+  `stateless_av1` fuzz target; its input is a regression seed. Test:
+  `frame_size_from_empty_reference_refused`.
+- `src/codec/av1/parser.rs` — 9. **The warp shear in 64 bits.** `setup_shear` multiplied
+  `warpParams[3] * warpParams[4] * divFactor` in `i32` (an overflow on hostile global motion
+  parameters) and truncated gamma's product to `i32` before rounding; AV1 7.11.3.6 (and libaom)
+  compute both in 64 bits. Both are now `i64`, rounded then clamped (gamma to the spec's
+  −32768, where upstream had −32678), and a product past `i64` is an error. Found by the
+  `stateless_av1` fuzz target; its input is a regression seed. Test:
+  `warp_shear_products_in_64_bits`.
+- `src/codec/av1/parser.rs` — 10. **A frame OBU shorter than its header.** While a frame
+  header is pending (after a frame header OBU, before the frame's last tile group),
+  `parse_frame_header_obu` returns that header's copy, and `parse_frame_obu` sliced the frame
+  OBU's payload at the copy's `header_bytes`, another OBU's length: a shorter payload panicked.
+  It is now an error. Found by the `stateless_av1` fuzz target; its input is a regression seed.
+  Test: `frame_obu_shorter_than_its_header_refused`.
 
 ## Scripted edits
 
