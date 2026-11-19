@@ -2394,7 +2394,7 @@
       "type": "object"
     },
     "BranchId": {
-      "pattern": "^(main|br[0-9]+)$",
+      "pattern": "^(main|br[0-9]+(_[0-9a-hjkmnp-tv-z]{4})?)$",
       "type": "string",
       "x-fin-class": "meta"
     },
