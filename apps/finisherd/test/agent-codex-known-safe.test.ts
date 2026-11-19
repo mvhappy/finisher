@@ -44,11 +44,14 @@ describe("Codex's known-safe commands (AM-17)", () => {
   test("a_listed_program_is_safe_only_alone", () => {
     // The shape a list would take on a pin that has one: a plain argv of a listed program is
     // safe; a shell wrapper is not (its script is not parsed until a pin needs it: fail closed).
-    const safe = knownSafeWith(new Set(["ls", "cat"]));
+    // The shells are listed too, so only the wrapper rule keeps a script out.
+    const safe = knownSafeWith(new Set(["ls", "cat", "bash", "sh", "zsh"]));
     expect(safe(["ls", "-la"])).toBe(true);
     expect(safe(["cat", "x"])).toBe(true);
     expect(safe(["/bin/ls"])).toBe(false);
     expect(safe(["touch", "x"])).toBe(false);
-    for (const script of ["ls && cat x", "ls > out", "ls $(pwd)", "ls *", "(ls)"]) expect(safe(["bash", "-lc", script]), script).toBe(false);
+    for (const script of ["ls && cat x", "ls > out", "ls $(pwd)", "ls *", "(ls)"]) {
+      for (const shell of ["bash", "sh", "zsh"]) expect(safe([shell, "-lc", script]), `${shell} ${script}`).toBe(false);
+    }
   });
 });

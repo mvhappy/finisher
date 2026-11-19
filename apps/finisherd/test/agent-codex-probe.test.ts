@@ -758,6 +758,19 @@ describe("requirements, lists, thread", () => {
     expect(verdictOf(checkAgentRoots(skillAt("skills/s/SKILL.md"), none, roots))).toMatchObject({ missing: "isolation", item: "agentLayer" });
   });
 
+  withFake("guardian_off_by_user_in_auto_refused", async () => {
+    // AM-10: in auto mode the guardian's rows must be on; the user's `config.toml` turning
+    // `guardian_approval` off is refused with the fix (manual mode), never run unreviewed.
+    const { binary } = install();
+    const { facts, plan } = await factsOf(binary, undefined, (box) => writeFileSync(join(homeOf(box), "config.toml"), "[features]\nguardian_approval = false\n"));
+    const e = checkInstance(facts, plan);
+    expect(verdictOf(e)).toMatchObject({ code: "PROVIDER_VERSION", missing: "isolation", item: "feature:guardian_approval" });
+    expect(e?.fix).toMatch(/agents\.codex\.guardian to false/);
+    // In manual mode the same row is Finisher's own `--disable`: the user's `false` agrees.
+    const m = await factsOf(binary, undefined, (box) => writeFileSync(join(homeOf(box), "config.toml"), "[features]\nguardian_approval = false\n"), "manual");
+    expect(checkConfig(m.facts.config, m.plan)).toBeNull();
+  });
+
   withFake("thread_answer_matches_plan", async () => {
     // `instructionSources` is no longer checked: the user's `~/.codex/AGENTS.md` loads (O1 keeps
     // the project's out through `project_doc_max_bytes=0`). Per mode (AM-8).
