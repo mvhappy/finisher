@@ -10,7 +10,7 @@ import type { FinError, Principal, ProjectListEntry } from "@finisher/contracts"
 import { Effect } from "effect";
 import { chainOf } from "./chain/chain.ts";
 import { projectFileIn } from "./chain/resolve.ts";
-import { finError } from "./errors.ts";
+import { projectIdMoved, projectIdUnknown } from "./chain/fixes.ts";
 import { requireAbsolute } from "./paths.ts";
 import type { ProjectIndex } from "./project-index.ts";
 
@@ -63,10 +63,8 @@ function listProjects(registry: ProjectListDeps["registry"], principal: Principa
  */
 export function openTarget(dir: string | undefined, projectId: string | undefined, openedProject: string | undefined): Effect.Effect<string, FinError> {
   if (projectId === undefined) return requireAbsolute("dir", dir ?? "");
-  const fix = "Check the project's id with project.list, or open it by its folder (dir).";
-  if (dir === undefined) return Effect.fail(finError("PROJECT_NOT_FOUND", `project ${projectId} is not known to this server`, { projectId }, fix));
-  if (openedProject !== projectId) {
-    return Effect.fail(finError("PROJECT_NOT_FOUND", `the folder ${dir} no longer holds project ${projectId}`, { projectId, reason: "changed" }, fix));
-  }
+  // The chain refused these already (`openDir`); a call that skipped it is refused the same way.
+  if (dir === undefined) return Effect.fail(projectIdUnknown(projectId));
+  if (openedProject !== projectId) return Effect.fail(projectIdMoved(dir, projectId));
   return Effect.succeed(dir);
 }

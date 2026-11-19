@@ -221,6 +221,11 @@ command registry (`crates/fin/src/registry*.rs`) is parked (7G, arch D54).
   `RPC_ONLY` (`agent/command-of.ts`) gain `project.list`; `scopes.ts` stays at 600 lines.
 - **E-7** Decided (design review, 2026-11-19): console `project list [--json]`; `fin` gets a 7G
   follow-up issue.
+- **Review (2026-11-19):** the `openDir` resolver looks nothing up for a caller without the
+  rule's scopes or the id in reach, and refuses an unknown or moved id itself for one that
+  reaches it (before project rules and hooks); E-4's "limited principals get the same answer"
+  holds for ids out of reach. Reopen by id passes `expectId`; concurrent opens share an engine
+  only for the same expectation (`open-share.ts`); `project.list`'s `open` is a live engine.
 
 ### Steps (as corrected by the design review)
 

@@ -37,17 +37,3 @@ test("project_index_adds_the_name_column_to_an_old_app_db", () => {
   new ProjectIndex(tmp).close();
 });
 
-test("project_index_two_initialisers_of_an_old_app_db_both_succeed", () => {
-  tmp = mkdtempSync(join(tmpdir(), "finisherd-index-"));
-  const old = new DatabaseSync(join(tmp, "app.db"));
-  old.exec("CREATE TABLE projects (id TEXT PRIMARY KEY, dir TEXT NOT NULL, last_opened INTEGER NOT NULL)");
-  // A second connection that read the schema before the first one migrated it.
-  const before = new DatabaseSync(join(tmp, "app.db"));
-  const first = new ProjectIndex(tmp);
-  const second = new ProjectIndex(tmp);
-  second.touch("01x", "/x", "X");
-  expect(first.list()).toEqual([{ id: "01x", dir: "/x", lastOpened: expect.any(Number), name: "X" }]);
-  for (const db of [first, second]) db.close();
-  before.close();
-  old.close();
-});

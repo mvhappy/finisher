@@ -175,8 +175,9 @@ describe("project.open by id", () => {
     const errorOf = (e: Exit) => (e.ok ? undefined : e.error);
     expect(errorOf(outside)).toMatchObject({ code: "PROJECT_NOT_FOUND" });
     expect(errorOf(unknown)).toEqual(errorOf(outside));
-    // A's folder now holds B (out of reach): the same answer, so the folder's project is not told.
-    expect(errorOf(moved)).toEqual(errorOf(outside));
+    // A's folder now holds B: the principal reaches A, so it is told A moved, and nothing of B.
+    expect(errorOf(moved)).toMatchObject({ code: "PROJECT_NOT_FOUND", details: { projectId: a.id, reason: "changed" } });
+    expect(JSON.stringify(errorOf(moved))).not.toContain(b.id);
     expect(JSON.stringify(detailsOf(outside))).not.toContain(b.id);
     // Without project.read the scope check answers first, for a known and an unknown id alike.
     const blind = await agentWith({ scopes: ["jobs.read"], projects: [a.id] });

@@ -15,6 +15,7 @@ import { engineEvicted, opStream } from "./op-stream.ts";
 import { projectIdIn } from "./chain/resolve.ts";
 import { holdLibraries, movedFrom, type OpenProject } from "./open-project.ts";
 import { projectEvents, type StatusAt } from "./project-events.ts";
+import { OpenShare } from "./open-share.ts";
 import { ProjectIndex } from "./project-index.ts";
 import { branchReads } from "./branch-reads.ts";
 
@@ -184,7 +185,7 @@ export function makeProjectRegistry(
     const byId = new Map<string, OpenProject>();
     const byDir = new Map<string, string>();
     /** In-flight opens, so concurrent `open(dir)` calls share one Engine. */
-    const opening = new Map<string, Promise<OpenProject>>();
+    const opening = new OpenShare<OpenProject>();
     /** In-flight creates by folder: creates of one folder run one after another. */
     const creating = new Map<string, Promise<OpenProject>>();
     /** Creates with an idempotency key this process made, by folder (`create`'s retries). */
@@ -356,11 +357,10 @@ export function makeProjectRegistry(
         index.touch(known.engine.projectId, known.dir);
         return Promise.resolve(known);
       }
-      let pending = opening.get(dir);
-      if (!pending) {
-        // The store checks the folder still holds `expected` before it locks or leases anything;
-        // a closing engine of the folder lets go of its lease and database first.
-        pending = (closingDirs.get(dir) ?? Promise.resolve())
+      // The store checks the folder still holds `expected` before it locks or leases anything;
+      // a closing engine of the folder lets go of its lease and database first.
+      const start = () =>
+        (closingDirs.get(dir) ?? Promise.resolve())
           .then(() => relocation(dir, relocate, expected))
           .then(async (moved) => {
             if (moved !== undefined) return moved;
@@ -371,15 +371,8 @@ export function makeProjectRegistry(
               throw changed(dir, expected);
             }
             return register(engine, dir);
-          })
-          .finally(() => opening.delete(dir));
-        opening.set(dir, pending);
-      }
-      // A caller joining another's open checks its own expectation.
-      return pending.then((p) => {
-        if (expected !== undefined && p.engine.projectId !== expected) throw changed(dir, expected);
-        return p;
-      });
+          });
+      return opening.run(dir, expected, start, changed);
     };
 
     /**
