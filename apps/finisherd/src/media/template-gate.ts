@@ -103,7 +103,7 @@ export function templateGate(deps: TemplateGateDeps): CommitGate {
               "ASSET_CHANGED",
               "the file is not the template the transaction adds",
               { asset: add.id, path, expected: add.fingerprint, found: probed.fingerprint ?? null, kind: probed.kind ?? null },
-              "probe the file again (fin asset probe) and add it with its current fingerprint",
+              "add the file again with fin asset add, which probes its current fingerprint",
             ),
           );
         }
