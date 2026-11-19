@@ -76,9 +76,10 @@ fn project(test: &str, tall: bool) -> Option<(Server, PathBuf)> {
     if !tall {
         run(&["timeline", "set", "tl1", "resolution", "160x90"]);
     }
-    run(&["asset", "add", "clip.mp4"]);
+    let added = run(&["asset", "add", "clip.mp4"]);
+    let a1 = added["bindings"]["$asset"].as_str().unwrap();
     run(&[
-        "clip", "insert", "--track", "t1", "--at", "0", "--asset", "a1", "--dur", "f15",
+        "clip", "insert", "--track", "t1", "--at", "0", "--asset", a1, "--dur", "f15",
     ]);
     Some((server, dir))
 }
@@ -181,13 +182,14 @@ fn render_check_prints_refusals() {
     media(&dir.join("one.mp4"), 1);
     media(&dir.join("two.mp4"), 1);
     let run = |args: &[&str]| ok(fin(sd, &dir, args));
-    run(&["asset", "add", "one.mp4"]);
-    run(&["asset", "add", "two.mp4"]);
+    let a1 = run(&["asset", "add", "one.mp4"])["bindings"]["$asset"].clone();
+    let a2 = run(&["asset", "add", "two.mp4"])["bindings"]["$asset"].clone();
+    let (a1, a2) = (a1.as_str().unwrap(), a2.as_str().unwrap());
     run(&[
-        "clip", "insert", "--track", "t1", "--at", "0", "--asset", "a1", "--dur", "f10",
+        "clip", "insert", "--track", "t1", "--at", "0", "--asset", a1, "--dur", "f10",
     ]);
     run(&[
-        "clip", "insert", "--track", "t1", "--at", "f10", "--asset", "a2", "--dur", "f10",
+        "clip", "insert", "--track", "t1", "--at", "f10", "--asset", a2, "--dur", "f10",
     ]);
     std::fs::remove_file(dir.join("one.mp4")).unwrap();
     std::fs::remove_file(dir.join("two.mp4")).unwrap();
@@ -206,7 +208,7 @@ fn render_check_prints_refusals() {
         .collect();
     assert_eq!(missing.len(), 2, "one line per asset: {lines:?}");
     assert!(
-        missing[0].contains("a1") && missing[1].contains("a2"),
+        missing[0].contains(a1) && missing[1].contains(a2),
         "{lines:?}"
     );
     // Nothing was submitted.
