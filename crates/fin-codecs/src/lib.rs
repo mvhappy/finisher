@@ -6,7 +6,7 @@
 //! (`session_decode`). Linked only by
 //! `fin-workers`. `unsafe` lives only in `av1/dav1d_ffi.rs`, `av1/svt_ffi.rs`,
 //! `audio/opus.rs`, `audio/aac_linux.rs` (Linux), `apple/sys.rs` with its submodules
-//! (macOS) and `mf/sys.rs` with its submodules (Windows), each module marked
+//! (macOS), `mf/sys.rs` with its submodules and `d3d11va/sys/` (Windows), each module marked
 //! `#[allow(unsafe_code)]`: `unsafe_code` is denied elsewhere, and every `unsafe` block
 //! carries a `// SAFETY:` comment (`clippy::undocumented_unsafe_blocks`).
 
@@ -18,6 +18,14 @@ pub mod apple;
 pub mod audio;
 pub mod av1;
 mod config;
+// D3D11VA (6B-2 Batch W): its device logic is portable and tested with a fake on every OS; the
+// Windows calls live in `d3d11va/sys/` (`#[cfg(windows)]`). Public to tests only until the
+// backend registers (Tasks 12–13).
+#[cfg(feature = "testing")]
+pub mod d3d11va;
+#[cfg(not(feature = "testing"))]
+#[allow(dead_code, unused_imports)]
+mod d3d11va;
 #[cfg(feature = "testing")]
 pub mod fixture;
 mod frame;
