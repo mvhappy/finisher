@@ -27,8 +27,8 @@ pub struct PluginDirs {
     /// The installed package (read-only).
     pub plugin: String,
     /// The caller's `pluginData` directory, only when `fs pluginData` is granted (spec §5.1):
-    /// `plugins/data/@pub/name/<projectId|_>/` for uniform `person`/`system` rights, else
-    /// `plugins/authdata/@pub/name/<projectId|_>/<authorityKey>/`.
+    /// `plugins/pdata/@pub/name/<projectId|_>/<holder>/`, the holder being the server's owner
+    /// (people and host work), the caller's agent session tree, or its credential (arch D53).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<String>,
     /// The process's private temporary directory.
