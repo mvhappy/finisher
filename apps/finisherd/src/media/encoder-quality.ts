@@ -21,9 +21,10 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { release, version } from "node:os";
 import { dirname, join } from "node:path";
-import type { FinError, JobOwner } from "@finisher/contracts";
+import { FinError, type JobOwner } from "@finisher/contracts";
 import type { EncoderCaps, EncoderCheck, EncoderQualityResult, ExportQuality, MediaCapabilities, VideoCodec } from "@finisher/core-types";
 import { Effect, Exit } from "effect";
+import { finError } from "../errors.ts";
 import type { MediaRpcDeps } from "./look.ts";
 
 export const ENCODER_QUALITY_FILE = join("media", "encoder-quality.json");
@@ -172,7 +173,10 @@ export function explainChecking<E extends { readonly code: string; readonly deta
   const names = (details.missing ?? []).flatMap((m) => (m.reason === "notQualified" && typeof m.codec === "string" ? checking(m.codec) : []));
   if (names.length === 0) return e;
   const fix = `a quality check of ${[...new Set(names)].join(", ")} is running; retry in a minute, or \`fin media caps --requalify\``;
-  return { ...e, details: { ...details, checking: true }, fix: e.fix === undefined ? fix : `${fix}; ${e.fix}` };
+  const said = { details: { ...details, checking: true }, fix: e.fix === undefined ? fix : `${fix}; ${e.fix}` };
+  // A `FinError` stays one (a spread would be a plain object, which `toFinError` makes `INTERNAL`).
+  if (e instanceof FinError) return finError(e.code, e.message, said.details, said.fix) as unknown as E;
+  return { ...e, ...said };
 }
 
 export function encoderQuality(deps: {
@@ -270,6 +274,8 @@ export function encoderQuality(deps: {
       return submit(answer, keyed.map(({ row }) => ({ backend: row.backend, codec: row.codec })));
     });
   const checking = (answer: MediaCapabilities, codec: string): ReadonlyArray<string> => {
+    // Only a check this server can submit is "running".
+    if (deps.engine === undefined) return [];
     const encoders = answer.encoders.filter((e) => e.codec === codec);
     if (encoders.length === 0 || !encoders.every(hardware)) return [];
     const pending = rows(answer).flatMap(({ row, key }) => (row.codec === codec && current(key) === undefined && !failedKeys.some((f) => sameKey(f, key)) ? [row.backend] : []));

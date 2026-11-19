@@ -8,8 +8,8 @@
 //   from frame 0 in an emptied `out/`, a server stop ends the job `JOB_INTERRUPTED`, and a pause
 //   lets a running export finish. Identity (`dedupe`): the project, branch, rev, timeline, range,
 //   template (name, version, pack), purpose and destination.
-// - `prepare` makes `in/` and asks the project's engine for the inputs at the rev preflight
-//   checked (`Engine.prepareRenderJob`: the facts re-checked, originals only, the plan samples,
+// - `prepare` (every attempt: its encoder plan follows that attempt's pools) makes `in/` and asks
+//   the project's engine for the inputs at the rev preflight checked (`Engine.prepareRenderJob`: the facts re-checked, originals only, the plan samples,
 //   the audio plan, the commit's size cap). The worker reads exactly the originals and font files
 //   it returned (`reads`), never a cache entry, never the destination.
 // - `onSucceeded` (after the worker exited; at least once, rerun after a server stop) commits the
@@ -234,6 +234,10 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
     dedupe: renderDedupe,
     journal: mediaJournal,
     hookTimeoutS: renderHookTimeoutS,
+    // Every attempt plans by its own pools (`ctx.resources`): a retry or a restart re-resolves
+    // them from a newer answer, and the plan must not keep a hardware encoder without `hwenc`
+    // (6E Task 31 review). At the same rev `prepare` reads the same facts and rewrites `in/`.
+    prepareEachAttempt: true,
     prepare: (ctx) =>
       Effect.gen(function* () {
         const p = ctx.job.params;

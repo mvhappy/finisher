@@ -200,6 +200,14 @@ describe("media.encoderQuality (6E Task 30)", () => {
     expect(explainChecking(other, () => ["mf-hw"])).toBe(other);
   });
 
+  test("no_check_is_running_without_an_engine_to_submit_it", () => {
+    // 6E Task 31 review S2: only a check this server can submit is reported as running.
+    const hwOnly = { ...answer(), encoders: [encoder("mf-hw", "gpu", true)] } as MediaCapabilities;
+    const q = encoderQuality({ serverData: serverData(), osBuild: "os 1", now: () => AT });
+    expect(q.unchecked(hwOnly)).toEqual([{ backend: "mf-hw", codec: "h264" }]);
+    expect(q.checking(hwOnly, "h264")).toEqual([]);
+  });
+
   test("a_check_that_judged_nothing_is_not_retried_this_run", async () => {
     // 6E Task 31 review: a job that succeeded with only open, encode, hang or decode errors
     // marks those keys failed for this run (in memory): no endless retries; requalify clears it.

@@ -31,8 +31,8 @@ Mac run (coordinator): Task 20's rows and `unqualified_videotoolbox_refused_not_
   (should still pass: nothing qualified; its doc names the old rule).
 
 ## Last verification
-- 2026-11-19 14:45 CET: cargo test fin-media --features testing green; fin-workers --bins 137
-  ok; fin-codecs --test registry ok; fin-node --test render_prepare 26 ok; clippy (4 crates,
-  --all-targets, -D warnings, also macOS rows read as unix) clean; fmt ok; vitest media-render
-  + encoder-quality 5 files 95 ok; tsc ok; gates 41/41. `pnpm e2e render` cannot run on this
-  host (no Vulkan ICD): run it on a host with FIN_GPU.
+- 2026-11-19 15:31 CET (third review: typed checking refusal, prepare every attempt, checking
+  needs an engine): vitest media-render + encoder-quality + jobs/ 33 files 400 ok (2 skipped by
+  platform); tsc ok; gates 41/41. Rust unchanged since 14:45: fin-media, fin-workers --bins,
+  fin-codecs registry, fin-node render_prepare, clippy (also macOS rows as unix), fmt green.
+  `pnpm e2e render` cannot run on this host (no Vulkan ICD): run it on a host with FIN_GPU.
