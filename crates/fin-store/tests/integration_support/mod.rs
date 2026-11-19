@@ -335,3 +335,18 @@ pub fn fixture_4c(tmp: &Path) -> (PathBuf, PathBuf) {
     fs::copy(src.join("project.fdb"), &db).unwrap();
     (server_data, folder)
 }
+
+/// The tag `s` mints under (spec 4 §4.9.1): its current namespace, or the one its first claim
+/// would take in a folder where no other device claimed.
+pub fn tag(s: &Store) -> String {
+    s.namespace().map_or_else(
+        || fin_core::ids::device_tag(s.project_id(), s.server_id(), 0),
+        |(_, t)| t,
+    )
+}
+
+/// `id` as `s` mints it: `a1` → `a1_<tag>`. Genesis ids (`t1`, `t2`, `tl1`) stay bare, so
+/// pass only ids the store allocates.
+pub fn tg(s: &Store, id: &str) -> String {
+    format!("{id}_{}", tag(s))
+}
