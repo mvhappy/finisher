@@ -6,15 +6,17 @@ the template-at-look BLAKE3 binding (Task 24c review S1) and a green full set.
 
 ## Status
 - Merges done in b8cbee63 (t23b-r, t24c-r, sp4c-edit-breadth).
-- Open: B1 fin-node index.d.ts over 600 lines; S1 template-check single deadline from
-  budgets and the commit path's bound; S2 FIFO stall in the SVG look's hash; S1 template
-  bytes bound to their verdict at look and export (lotties.rs caches by BLAKE3).
+- Fixed: B1 (library declarations moved to library.d.ts), S1 (one deadline from the budget
+  table; fin holds a tx.commit adding a template), S2 (lstat + O_NONBLOCK regular-file hash),
+  template bytes bound to their verdict at look (in/template-checks.json, caches by BLAKE3),
+  the check result's blake3 compared with the key, rpc.ts doc.
+- Plan Batch F ticked; Decision 29 and spec §11.1–11.2 amended.
 
 ## Next step
-- Fix B1, S1, S2, then template-at-look binding test-first; then the full set.
+- Full set on the final commit; coordinator lands.
 
 ## Blockers/questions
 - None.
 
 ## Last verification
-- None yet on this branch.
+- Targeted finisherd and Rust tests only; full set pending.
