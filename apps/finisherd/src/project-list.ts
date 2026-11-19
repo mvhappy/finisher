@@ -3,8 +3,9 @@
 // The list is the `app.db` index (`project-index.ts`) and the registry's open state, filtered
 // by the caller's reach (`principal.projects`); the rule has no resolver, so the filter is here.
 // A project not open is `available` when its folder's `finisher.project.json` still names it
-// (read as the chain reads it, a few at a time); the name the file gives is shown, and
-// recorded for when the folder cannot be read. Nothing is opened, nothing removed.
+// (read as the chain reads it, a few at a time; an open one is read only for a name not yet
+// recorded); the name the file gives is shown, and recorded for when the folder cannot be
+// read. Nothing is opened, nothing removed.
 import type { FinError, Principal, ProjectListEntry } from "@finisher/contracts";
 import { Effect } from "effect";
 import { chainOf } from "./chain/chain.ts";
@@ -20,7 +21,7 @@ const READS_AT_ONCE = 8;
 
 export interface ProjectListDeps {
   readonly guard: Guard;
-  readonly registry: { readonly isOpen: (id: string) => boolean; readonly index: () => ProjectIndex | undefined };
+  readonly registry: { readonly listing: () => { index: ProjectIndex; live: (id: string) => boolean } | undefined };
 }
 
 export function projectListHandlers({ guard, registry }: ProjectListDeps) {
@@ -32,16 +33,18 @@ export function projectListHandlers({ guard, registry }: ProjectListDeps) {
 
 function listProjects(registry: ProjectListDeps["registry"], principal: Principal | undefined): Effect.Effect<{ projects: ProjectListEntry[] }, FinError> {
   return Effect.gen(function* () {
-    const index = registry.index();
-    if (index === undefined) return { projects: [] };
+    const listing = registry.listing();
+    if (listing === undefined) return { projects: [] };
+    const { index, live } = listing;
     const reach = principal?.projects ?? "*";
     const rows = index.list().filter((r) => reach === "*" || reach.includes(r.id));
     const projects = yield* Effect.forEach(
       rows,
       (r) =>
         Effect.promise(async (): Promise<ProjectListEntry> => {
-          const open = registry.isOpen(r.id);
-          const file = open ? undefined : await projectFileIn(r.dir);
+          // `open`: an engine runs now (one closed here is not open, whatever reopens it later).
+          const open = live(r.id);
+          const file = open && r.name !== undefined ? undefined : await projectFileIn(r.dir);
           const available = open || file?.id === r.id;
           const name = file?.id === r.id && file.name !== undefined ? file.name : r.name;
           if (name !== undefined && name !== r.name) index.setName(r.id, name);

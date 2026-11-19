@@ -234,13 +234,18 @@ export function resolve(
       // By folder or by id (arch D50, #318), exactly one. By id the folder is the recorded one;
       // an unknown id resolves nothing and fails nowhere here: this stage runs before the scope
       // check, and the authoriser answers it as one out of reach (the handler, for the rest).
+      // Nothing is looked up for a caller without the rule's scopes or the id in reach, so how
+      // long it takes and what fails tells it nothing (a stale recorded path is no project).
       const byId = typeof out.projectId === "string" ? out.projectId : undefined;
-      if ((byId === undefined) === (out.dir === undefined) || (byId !== undefined && out.relocate === true)) {
+      if ((byId === undefined) === (out.dir === undefined) || (byId !== undefined && out.relocate !== undefined)) {
         return yield* Effect.fail(finError("INVALID_REQUEST", "project.open takes a folder (dir) or a project id, one of them, and a relocation only a folder", {}, "Send dir or projectId."));
       }
-      const recorded = byId === undefined ? undefined : (deps.dirOf(byId) ?? deps.indexedDirOf?.(byId));
-      if (byId === undefined || recorded !== undefined) {
-        const dir = yield* Effect.flatMap(requireAbsolute("dir", byId === undefined ? String(out.dir) : recorded!), canonical);
+      const p = job?.principal;
+      const reaches = byId !== undefined && p !== undefined && rule.scopes.every((s) => p.scopes.includes(s)) && (p.projects === "*" || p.projects.includes(byId));
+      const found = reaches ? (deps.dirOf(byId) ?? deps.indexedDirOf?.(byId)) : undefined;
+      const recorded = found === undefined ? undefined : yield* Effect.option(requireAbsolute("dir", found));
+      if (byId === undefined || recorded?._tag === "Some") {
+        const dir = yield* Effect.flatMap(byId === undefined ? requireAbsolute("dir", String(out.dir)) : Effect.succeed(found!), canonical);
         out = { ...out, dir };
         openDir = dir;
         const named = yield* Effect.promise(() => projectIdIn(dir));

@@ -1,5 +1,5 @@
 // `project.list` and `project.open {projectId}` (arch D50, #318) on a real server.
-import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ProjectListEntry } from "@finisher/contracts";
@@ -18,7 +18,7 @@ let server: RunningServer | undefined;
 const clients: NdjsonClient[] = [];
 
 beforeEach(() => {
-  tmp = mkdtempSync(join(tmpdir(), "finisherd-project-list-"));
+  tmp = realpathSync(mkdtempSync(join(tmpdir(), "finisherd-project-list-")));
   serverData = join(tmp, "sd");
 });
 afterEach(async () => {
@@ -94,6 +94,15 @@ describe("project.list", () => {
     expect(rows.find((r) => r.projectId === b.id)).toMatchObject({ available: true, name: "Beta Two" });
   });
 
+  test("project_list_closed_here_and_moved_is_neither_open_nor_available", async () => {
+    await start();
+    const c = await as();
+    const a = await create(c, "Alpha");
+    ok(await c.call("project.close", { projectId: a.id }));
+    renameSync(a.dir, `${a.dir}-moved`);
+    expect((await list(c)).find((r) => r.projectId === a.id)).toMatchObject({ open: false, available: false });
+  });
+
   test("project_list_reach: a limited principal sees its own projects only; without project.read it is denied", async () => {
     await start();
     const c = await as();
@@ -107,6 +116,20 @@ describe("project.list", () => {
 });
 
 describe("project.open by id", () => {
+  test("reopen_by_id_never_opens_the_project_that_replaced_it", async () => {
+    await start();
+    const c = await as();
+    const a = await create(c, "Alpha");
+    const b = await create(c, "Beta");
+    await start();
+    rmSync(a.dir, { recursive: true, force: true });
+    renameSync(b.dir, a.dir);
+    const d = await as();
+    expect(codeOf(await d.call("project.status", { projectId: a.id }))).toBe("PROJECT_NOT_FOUND");
+    // Beta was not opened (nor registered) on the way.
+    expect((await list(d)).find((r) => r.projectId === b.id)).toMatchObject({ open: false });
+  });
+
   test("open_by_id_after_a_restart_and_attach_by_id", async () => {
     await start();
     const a = await create(await as(), "Alpha");
@@ -132,7 +155,7 @@ describe("project.open by id", () => {
     const changed = await d.call("project.open", { projectId: a.id });
     expect(codeOf(changed)).toBe("PROJECT_NOT_FOUND");
     expect(detailsOf(changed)).toMatchObject({ projectId: a.id, reason: "changed" });
-    for (const payload of [{}, { dir: a.dir, projectId: a.id }, { projectId: a.id, relocate: true }]) {
+    for (const payload of [{}, { dir: a.dir, projectId: a.id }, { projectId: a.id, relocate: true }, { projectId: a.id, relocate: false }]) {
       expect(codeOf(await d.call("project.open", payload)), JSON.stringify(payload)).toBe("INVALID_REQUEST");
     }
   });
@@ -146,8 +169,14 @@ describe("project.open by id", () => {
     const limited = await agentWith({ scopes: ["project.read", "project.write"], projects: [a.id] });
     const outside = await limited.call("project.open", { projectId: b.id });
     const unknown = await limited.call("project.open", { projectId: "01unknownproject0000000000" });
-    expect([codeOf(outside), codeOf(unknown)]).toEqual(["PROJECT_NOT_FOUND", "PROJECT_NOT_FOUND"]);
-    expect(detailsOf(outside)).toEqual(detailsOf(unknown));
+    rmSync(a.dir, { recursive: true, force: true });
+    renameSync(b.dir, a.dir);
+    const moved = await limited.call("project.open", { projectId: a.id });
+    const errorOf = (e: Exit) => (e.ok ? undefined : e.error);
+    expect(errorOf(outside)).toMatchObject({ code: "PROJECT_NOT_FOUND" });
+    expect(errorOf(unknown)).toEqual(errorOf(outside));
+    // A's folder now holds B (out of reach): the same answer, so the folder's project is not told.
+    expect(errorOf(moved)).toEqual(errorOf(outside));
     expect(JSON.stringify(detailsOf(outside))).not.toContain(b.id);
     // Without project.read the scope check answers first, for a known and an unknown id alike.
     const blind = await agentWith({ scopes: ["jobs.read"], projects: [a.id] });

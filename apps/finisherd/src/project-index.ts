@@ -24,7 +24,14 @@ export class ProjectIndex {
     );
     // #318: an additive column; older servers ignore it.
     const columns = this.#db.prepare("PRAGMA table_info(projects)").all() as { name: string }[];
-    if (!columns.some((c) => c.name === "name")) this.#db.exec("ALTER TABLE projects ADD COLUMN name TEXT");
+    if (!columns.some((c) => c.name === "name")) {
+      try {
+        this.#db.exec("ALTER TABLE projects ADD COLUMN name TEXT");
+      } catch (e) {
+        // Another connection added it since the check.
+        if (!/duplicate column/i.test(String(e))) throw e;
+      }
+    }
   }
 
   /** Records an open or a create; `name` (known at create) replaces the recorded one, else it stays. */

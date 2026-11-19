@@ -134,7 +134,7 @@ export interface ProjectRegistryShape {
   readonly knownDirs: () => ReadonlyArray<string>;
   /** The folder `app.db` records for a project (where it would be reopened from). */
   readonly indexedDirOf: (projectId: string) => string | undefined;
-  readonly index: () => ProjectIndex | undefined; // `app.db` (`project.list`, #318); none once closed
+  readonly listing: () => { index: ProjectIndex; live: (id: string) => boolean } | undefined; // `project.list` (#318): `app.db`, engines open now
   readonly resolveBranch: (projectId: string, branch: string) => Effect.Effect<string, FinError>;
   /** @internal Tests only: how many live fan-out channels exist. */
   readonly hubCount: () => { ops: number; events: number };
@@ -446,7 +446,7 @@ export function makeProjectRegistry(
             finError("PROJECT_NOT_FOUND", `no project with id ${projectId}`, { projectId }, "open the project by its directory first"),
           );
         }
-        return Effect.flatMap(attempt(() => openDir(dir, false)), (p) =>
+        return Effect.flatMap(attempt(() => openDir(dir, false, projectId)), (p) =>
           p.engine.projectId === projectId
             ? Effect.succeed(p)
             : Effect.fail(
@@ -584,7 +584,7 @@ export function makeProjectRegistry(
       openDirs: () => [...byId.values()].map((p) => p.dir).concat([...closedHere.values()]),
       knownDirs: () => [...new Set([...byId.values()].map((p) => p.dir).concat([...closedHere.values()], closed ? [] : index.dirs()))],
       indexedDirOf: (projectId) => (closed ? undefined : index.dirOf(projectId)),
-      index: () => (closed ? undefined : index),
+      listing: () => (closed ? undefined : { index, live: (id: string) => byId.has(id) }),
       resolveBranch,
       on,
       ...branchReads(resolveBranch, on),
