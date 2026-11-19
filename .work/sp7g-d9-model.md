@@ -14,15 +14,18 @@ spec 7 §11.1, arch §8.5 and the plan's Decision 11.
   `Footprint.follows` now covers both (verified).
 
 ## Next step
-- Full set (flock -o slots, pinned 1.99.1): part 1 (fmt, clippy, workspace tests) running;
-  part 2 (pnpm test, `node scripts/gates.mjs`, test:gates, e2e, sandbox:suite) next; then
-  the `fix(core): 7G batch D Task 9 OD review` commit. Only XCUT-17 and #19 may fail.
+- Verify a6d92e60 (`cargo test -p fin-plugin-api`, finisherd plugins-models-enable), then
+  part 2: `pnpm test`, `node scripts/gates.mjs`, `pnpm e2e`, `pnpm sandbox:suite`.
 - After sp7g-d9h-rerun-mode passes review: merge it, un-ignore the two-hop tests, rerun.
 
 ## Blockers/questions
+- `home/sp6e-j` also takes host API 1.5.0 (schema 7): the second to land takes 1.6
+  (`HOST_API`, `PLUGIN_HOST_API`, the `MODEL_SCHEMAS` row) — coordinator's call.
 - Probe gaps (channel layout, pre-schema-5 rotation): Gitea issue #9.
 
 ## Last verification
 - At 526c19d4: `asset_update` 24, `asset_update_history` 2 (+4 ignored), `conflict_rules`
   23, `ops_fonts` 10: PASS.
-- At 1d0ba871 (pinned 1.99.1): fmt PASS, clippy PASS; workspace tests and part 2 pending.
+- At 9c1022e3 (pinned 1.99.1): fmt PASS, clippy PASS; workspace tests 5209 pass, 1 FAIL
+  (`host_api_features::the_model_vocabulary_is_part_of_the_host_api`, branch-caused:
+  schema 8 lacked host API 1.5 and a `MODEL_SCHEMAS` row; fixed in a6d92e60).
