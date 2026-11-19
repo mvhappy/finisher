@@ -282,6 +282,13 @@ describe("ModelGateway", () => {
     expect(audit).toEqual([]);
   });
 
+  it("a store that cannot be read is not ready (no throw from status); an attempt reports the store's error", async () => {
+    const broken = { list: () => { throw Object.assign(new Error("corrupt"), { code: "SECRET_CORRUPT" }); } } as unknown as FileSecretStore;
+    const gw = new LocalModelGateway(broken, { isRunning: () => true }, { record: () => {} }, manualClock(), (p) => keyClient(p, []));
+    expect(gw.status(P1)).toEqual({ ready: false, basis: "none" });
+    expect(await code(drain(gw.client({ projectId: P1, sessionId: "s1", preset: "openrouter" }).stream(REQ)))).toBe("SECRET_CORRUPT");
+  });
+
   it("without a store is not ready and refuses every openrouter attempt", async () => {
     const audit: GrantAudit[] = [];
     const gw = new LocalModelGateway(undefined, { isRunning: () => true }, { record: (e) => audit.push(e) }, manualClock(), (p) => keyClient(p, []));

@@ -291,6 +291,8 @@ export function openAICompatibleClient(opts: ClientOptions): ModelClient {
       const ctl = new AbortController();
       const onAbort = () => ctl.abort(signal?.reason);
       signal?.addEventListener("abort", onAbort, { once: true });
+      // Already aborted: the listener never fires, so the attempt is aborted before it is sent.
+      if (signal?.aborted) ctl.abort(signal.reason);
       let started = clock.now();
       try {
         for await (const step of attempt(body, key, sent, ctl)) {

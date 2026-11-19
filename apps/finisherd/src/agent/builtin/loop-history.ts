@@ -60,7 +60,7 @@ export function boundOutput(output: unknown, max: number): unknown {
   return { truncated: true, bytes, head: Buffer.from(text, "utf8").subarray(0, max).toString("utf8") };
 }
 
-type Slot = { readonly call: ToolCall; readonly index?: number; readonly content?: string };
+type Slot = { readonly call: ToolCall; readonly index?: number; readonly content?: string; images?: ToolImages };
 interface Reply {
   /** The run whose model call this is. */
   readonly run: string;
@@ -96,7 +96,6 @@ export function historyFromNodes(nodes: ReadonlyArray<Node>, limits: CutLimits, 
   };
   let run = "";
   const results = new Map<string, string>();
-  const frames = new Map<string, ToolImages>();
   const steers: string[] = [];
   /** `hookContext` texts of the run whose first message is still to come. */
   const context: { run: string; item: HookContextItem }[] = [];
@@ -142,8 +141,7 @@ export function historyFromNodes(nodes: ReadonlyArray<Node>, limits: CutLimits, 
         ...(r.reasoning === undefined ? {} : { reasoning: r.reasoning }),
       }, r.run);
       for (const s of calls) {
-        const images = frames.get(s.call.id);
-        put({ role: "tool", toolCallId: s.call.id, content: s.content ?? results.get(s.call.id) ?? INTERRUPTED_RESULT, ...(images === undefined ? {} : { images }) }, r.run);
+        put({ role: "tool", toolCallId: s.call.id, content: s.content ?? results.get(s.call.id) ?? INTERRUPTED_RESULT, ...(s.images === undefined ? {} : { images: s.images }) }, r.run);
       }
     }
     pending = [];
@@ -172,8 +170,12 @@ export function historyFromNodes(nodes: ReadonlyArray<Node>, limits: CutLimits, 
         flush();
         break;
       case "notice": {
+        // A result's frames belong to its own call: the newest one with the id (a later reply may reuse it).
         const shown = opts.images === true ? imagesOf(p.toolImages) : undefined;
-        if (shown !== undefined) frames.set(shown.providerId, shown.images);
+        if (shown !== undefined) {
+          const slot = [reply as Reply | null, ...[...pending].reverse()].flatMap((r) => (r === null ? [] : [...r.slots].reverse())).find((x) => x.call.id === shown.providerId);
+          if (slot !== undefined) slot.images = shown.images;
+        }
         const item = contextItem(p.hookContext);
         if (item !== undefined) context.push({ run, item });
         const taken = (p.steersTaken as { count?: unknown } | undefined)?.count;

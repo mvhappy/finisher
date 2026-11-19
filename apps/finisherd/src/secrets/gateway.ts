@@ -94,7 +94,14 @@ export class LocalModelGateway implements ModelGateway {
   }
 
   status(projectId: string): GatewayStatus {
-    const entry = this.pick(projectId);
+    // A store that cannot be read is no key here (the start check's `PROVIDER_AUTH`); an attempt
+    // still reports the store's own error.
+    let entry: { scope: "project" | "server" } | undefined;
+    try {
+      entry = this.pick(projectId);
+    } catch {
+      entry = undefined;
+    }
     return entry === undefined ? { ready: false, basis: "none" } : { ready: true, basis: "userKey", scope: entry.scope };
   }
 

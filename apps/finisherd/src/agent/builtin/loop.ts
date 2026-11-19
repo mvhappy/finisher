@@ -42,7 +42,7 @@ import type { FinIndex } from "./fin-tool.ts";
 import { boundOutput, historyFromNodes, INTERRUPTED_RESULT, renderResult } from "./loop-history.ts";
 import { causeOf, pathFree } from "./path-free.ts";
 import type { ModelMessage, ModelRequest, Preset, ToolCall, ToolImages } from "./request.ts";
-import { attachImages, type FrameReader, type ImageCache, imageTokensOf, materialise } from "./tool-images.ts";
+import { attachImages, type FrameReader, imageTokensOf, materialise } from "./tool-images.ts";
 import { FIN_TOOL, isWrite, TOOL_DEFS, TOOL_NAMES } from "./tools.ts";
 
 export interface LoopLimits {
@@ -131,7 +131,6 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
       // Image tool results only for a model that takes images (read once, at open).
       const frames = info.capabilities.images ? deps.frames : undefined;
       const frameCtx = { projectId: spec.projectId, sessionId: spec.sessionId };
-      const imageCache: ImageCache = new Map();
 
       /** The conversation of the stored nodes, without those of `starting` (its prompt is stored before the session opens). */
       const rebuild = (starting?: string) =>
@@ -150,8 +149,8 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
       const early = new Map<string, ToolAnswer>();
       let running: Promise<void> | null = null;
       let ctl: AbortController | null = null;
-      /** Tokens of the last call's prompt and reply, and the history length they cover. */
-      let known: { tokens: number; covers: number } | null = null;
+      /** Tokens of the last call's prompt and reply, the history length they cover, and the image tokens estimated in them. */
+      let known: { tokens: number; covers: number; images: number } | null = null;
 
       const waitFor = (id: string) =>
         new Promise<ToolAnswer>((resolve, reject) => {
@@ -170,11 +169,15 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
 
       // Images count by their pixels (`imageTokensOf`); the messages hold references, not bytes.
       const freshTokens = (req: ModelRequest) => estimate(JSON.stringify({ s: req.system, t: req.tools, m: req.messages }).length) + imageTokensOf(req.messages);
-      /** The prompt tokens of `req`: the last call's count plus the new messages, else all of it. */
+      /**
+       * The prompt tokens of `req`: the last call's count plus the new messages, else all of it.
+       * The images are counted over the whole request (the window may have moved), in place of
+       * the last call's.
+       */
       const promptTokens = (req: ModelRequest) => {
         if (known !== null && known.covers <= req.messages.length) {
           const fresh = req.messages.slice(known.covers);
-          return known.tokens + estimate(JSON.stringify(fresh).length) + imageTokensOf(fresh);
+          return Math.max(0, known.tokens - known.images) + estimate(JSON.stringify(fresh).length) + imageTokensOf(req.messages);
         }
         return freshTokens(req);
       };
@@ -206,7 +209,9 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
           settle(cost);
         };
         try {
-          const sent = frames === undefined ? req : { ...req, messages: await materialise(frameCtx, req.messages, frames, imageCache) };
+          const sent = frames === undefined ? req : { ...req, messages: await materialise(frameCtx, req.messages, frames) };
+          // An interrupt while the frames were read: nothing is sent.
+          if (signal.aborted) throw new Stopped();
           const it = client.stream(sent, signal)[Symbol.asyncIterator]();
           for (;;) {
             const step = await it.next();
@@ -235,6 +240,8 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
                 break;
               case "done":
                 open = false;
+                // Closed, so a gateway's own cleanup (a metering lease) runs.
+                await it.return?.();
                 return { result: ev.result };
             }
           }
@@ -382,7 +389,7 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
                   ...(r.reasoning.length === 0 ? {} : { reasoning: r.reasoning }),
                 });
               }
-              known = { tokens: tokensNow, covers: history.length };
+              known = { tokens: tokensNow, covers: history.length, images: imageTokensOf(history) };
             };
             if (r.toolCalls.length === 0) {
               reply([]);

@@ -158,9 +158,17 @@ blob cap truncates a larger delta. Storing images as their own blobs (spec §12.
   §12.4 deviation: with training on, a turn adding more than about 4 MiB of images is stored
   `truncated: true`, as is the from-0 delta after a window step or a compaction.
 
+- **Review (Codex, 2026-11-19) fixes:** the reader confines again after the open (real path
+  and the opened file's identity) and by folder identity, not by case-folded names; nothing is
+  cached between requests (live and resume read the same); an interrupt while frames are read
+  sends nothing (the loop checks, and the client aborts an attempt whose signal was already
+  aborted); a result's frames are bound to their own call in the rebuild (a later reply may
+  reuse the id); the estimate replaces the last call's image tokens with the current window's;
+  a finished stream is closed; `status()` treats an unreadable store as no key.
+
 ### Steps (test-first)
 
-- [ ] **1. Interface.** Test (`secrets.test.ts`): `LocalModelGateway` satisfies `ModelGateway`;
+- [x] **1. Interface.** Test (`secrets.test.ts`): `LocalModelGateway` satisfies `ModelGateway`;
   `status()` reports `{ready, basis: "userKey", scope}` and `{ready: false, basis: "none"}`;
   every existing `withKey` behaviour (pick order, refusal codes, audit, zero-fill, scrub) holds
   through `client(ctx).stream`; the local preset needs no key. A fake hosted gateway in
@@ -168,23 +176,23 @@ blob cap truncates a larger delta. Storing images as their own blobs (spec §12.
   `PROVIDER_AUTH {reason: credits}`: gate reservation released, no `usage`. A test helper wraps a
   `ModelClient` and a key into a `ModelGateway` for the existing `drive({client})` tests. Wiring
   builds `LocalModelGateway`; `hasKey` reads `status()`.
-- [ ] **2. Neutral images.** Test (`agent-model-clients.test.ts`): `chatBody` with `tool`
+- [x] **2. Neutral images.** Test (`agent-model-clients.test.ts`): `chatBody` with `tool`
   messages carrying images emits them, then one user message (images, then label), keys in fixed
   order, the breakpoint on the label under `caching: explicit`; `usageOrEstimate` subtracts base64
   characters and adds pixel tokens.
-- [ ] **3. Frames to images** (`tool-images.ts`: detection, reader, window, materialise, label;
+- [x] **3. Frames to images** (`tool-images.ts`: detection, reader, window, materialise, label;
   loop gains about 30 lines). Tests (`agent-builtin-images.test.ts`, fake model server, real PNG
   fixtures): `fin look` / `job show` / `wait` shapes; truncated or non-JSON stdout; a model with
   `images: false`; symlink escape, another session's folder, a non-PNG named `.png`; IHDR size
   differing from the JSON; > 8 frames; the byte and side caps; the window at 21 and 31 images and
   the 12 MiB cap; parallel reads keep call order; an interrupted call; a steer after an image
   message; the compaction request obeys the window; context estimate counts pixels, not base64.
-- [ ] **4. Resume.** Tests: the rebuild sends the same request bytes; rollback; resume under a
+- [x] **4. Resume.** Tests: the rebuild sends the same request bytes; rollback; resume under a
   model with `images: false`; a frame changed or deleted between the result and the next request
   (live and resume) gives `[frame no longer available]`.
-- [ ] **5. Spec.** Record the decisions as "Design (2026-11-19, #324): …" in agent spec §4.4,
+- [x] **5. Spec.** Record the decisions as "Design (2026-11-19, #324): …" in agent spec §4.4,
   §10 (with what `status` and `agent.providers` report under managed credits) and §12.4 (the
   deviation), and media spec §3.3; mark them built.
-- [ ] **6. Follow-up issues:** journal image blobs (§12.4); a per-model image-input setting for
+- [x] **6. Follow-up issues:** journal image blobs (§12.4); a per-model image-input setting for
   local models; look-size guidance or a `fin look` fit flag (a D54 contract change: owner); the
   local-preset grant audit (§10); a `managed` field in `agent.providers` (contracts).

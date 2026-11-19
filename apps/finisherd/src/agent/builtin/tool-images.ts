@@ -14,12 +14,13 @@
 //   N images, those numbered above `10·max(0, ⌈N/10⌉ − 2)` are shown, and the byte cap moves it
 //   by whole steps (then by single images when the newest step alone is too large).
 // - **The conversation holds references** (`ImageRef`); `materialise` reads the shown ones just
-//   before a request (a cache by hash), checks each hash, and gives the tool message its `shown`
-//   parts: the images, then the label. A frame missing or changed when it is first read for a
-//   request is named in the label (`[frame no longer available]`), so the model never sees a
-//   different picture than the result named; once read it is kept while the window shows it.
-import { lstat, open, realpath } from "node:fs/promises";
-import { isAbsolute, join, relative, sep } from "node:path";
+//   before each request, checks each hash, and gives the tool message its `shown` parts: the
+//   images, then the label. A frame missing or changed is named in the label (`[frame no longer
+//   available]`), so the model never sees a different picture than the result named, and a live
+//   request reads the same as a resumed one.
+import { constants } from "node:fs";
+import { lstat, open, realpath, stat } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { blake3Hex } from "@finisher/fin-node";
 import { imageTokens, type ImageRef, type InputBlock, type ModelMessage, type ToolImages } from "./request.ts";
 
@@ -59,14 +60,27 @@ export interface FrameReader {
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
-const within = (real: string, root: string, fold: boolean) => {
-  const [r, b] = fold ? [real.toLowerCase(), root.toLowerCase()] : [real, root];
-  return r.startsWith(b.endsWith(sep) ? b : b + sep);
-};
+type Id = { readonly dev: bigint; readonly ino: bigint };
+const idOf = async (p: string): Promise<Id | undefined> => stat(p, { bigint: true }).then((s) => ({ dev: s.dev, ino: s.ino }), () => undefined);
+const same = (a: Id, b: Id) => a.dev === b.dev && a.ino === b.ino;
 
-/** The open core's reader: the project folder `projectDir(projectId)` resolves. */
-export function localFrameReader(projectDir: (projectId: string) => string | undefined, opts: { fold?: boolean } = {}): FrameReader {
-  const fold = opts.fold ?? (process.platform === "win32" || process.platform === "darwin");
+/** Whether a folder above `real` is one of `roots`, by file identity (no case folding: a case-sensitive volume keeps `S1` and `s1` apart). */
+async function under(real: string, roots: readonly Id[]): Promise<boolean> {
+  for (let cur = dirname(real); ; ) {
+    const id = await idOf(cur);
+    if (id !== undefined && roots.some((r) => same(r, id))) return true;
+    const up = dirname(cur);
+    if (up === cur) return false;
+    cur = up;
+  }
+}
+
+/**
+ * The open core's reader: the project folder `projectDir(projectId)` resolves. The path is
+ * confined before the open and again after it (its real path then, and the opened file's
+ * identity against it), so a link swapped in between cannot point the read elsewhere.
+ */
+export function localFrameReader(projectDir: (projectId: string) => string | undefined): FrameReader {
   return {
     async read(ctx, file, maxBytes) {
       const dir = projectDir(ctx.projectId);
@@ -79,16 +93,23 @@ export function localFrameReader(projectDir: (projectId: string) => string | und
       } catch {
         return { refused: "notFound" };
       }
-      const roots = [join(project, "workspace", ctx.sessionId), join(project, "workspace", "shared")];
-      if (!roots.some((r) => within(real, r, fold))) return { refused: "outside" };
+      const ids = await Promise.all([join(project, "workspace", ctx.sessionId), join(project, "workspace", "shared")].map(idOf));
+      const roots = ids.filter((r): r is Id => r !== undefined);
+      if (!(await under(real, roots))) return { refused: "outside" };
       const st = await lstat(real).catch(() => undefined);
       if (st === undefined) return { refused: "notFound" };
       if (!st.isFile()) return { refused: "notFile" };
       if (st.size > maxBytes) return { refused: "tooLarge" };
-      const fh = await open(real, "r").catch(() => undefined);
+      const fh = await open(real, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)).catch(() => undefined);
       if (fh === undefined) return { refused: "notFound" };
       let data: Buffer;
+      let after: string;
       try {
+        const opened = await fh.stat({ bigint: true });
+        after = await realpath(real).catch(() => "");
+        const there = after === "" ? undefined : await idOf(after);
+        if (there === undefined || !same(there, { dev: opened.dev, ino: opened.ino }) || !(await under(after, roots))) return { refused: "outside" };
+        if (!opened.isFile()) return { refused: "notFile" };
         const buf = Buffer.alloc(maxBytes + 1);
         const { bytesRead } = await fh.read(buf, 0, maxBytes + 1, 0);
         if (bytesRead > maxBytes) return { refused: "tooLarge" };
@@ -97,7 +118,7 @@ export function localFrameReader(projectDir: (projectId: string) => string | und
         await fh.close();
       }
       if (data.length < 24 || !data.subarray(0, 8).equals(PNG) || data.toString("latin1", 12, 16) !== "IHDR") return { refused: "notPng" };
-      const rel = relative(project, real).split(sep).join("/");
+      const rel = relative(project, after).split(sep).join("/");
       return { rel, data, width: data.readUInt32BE(16), height: data.readUInt32BE(20), hash: blake3Hex(data) };
     },
   };
@@ -186,17 +207,13 @@ export function imageTokensOf(messages: readonly ModelMessage[], l: ImageLimits 
   return t;
 }
 
-/** Image bytes by hash, kept while they are shown. */
-export type ImageCache = Map<string, string>;
-
 /**
  * `messages` as a request shows them: each tool message with frames gets `shown` (its shown
- * images read and checked, then its label with what is not shown). The cache keeps the base64
- * of the shown images only.
+ * images read again and checked, then its label with what is not shown). Nothing is kept
+ * between requests, so a live request and a resumed one read the same.
  */
-export async function materialise(ctx: FrameContext, messages: readonly ModelMessage[], reader: FrameReader, cache: ImageCache, l: ImageLimits = IMAGE_LIMITS): Promise<ModelMessage[]> {
+export async function materialise(ctx: FrameContext, messages: readonly ModelMessage[], reader: FrameReader, l: ImageLimits = IMAGE_LIMITS): Promise<ModelMessage[]> {
   const shown = shownRefs(messages, l);
-  const keep = new Set<string>();
   const out: ModelMessage[] = [];
   for (const [i, m] of messages.entries()) {
     if (m.role !== "tool" || m.images === undefined) {
@@ -210,22 +227,15 @@ export async function materialise(ctx: FrameContext, messages: readonly ModelMes
         notes.push(`Frame ${r.n}: not shown in this request (older frames are left out)`);
         continue;
       }
-      let data = cache.get(r.hash);
-      if (data === undefined) {
-        const got = await reader.read(ctx, r.file, l.bytes);
-        if (!("refused" in got) && got.hash === r.hash) data = got.data.toString("base64");
-      }
-      if (data === undefined) {
+      const got = await reader.read(ctx, r.file, l.bytes);
+      if ("refused" in got || got.hash !== r.hash) {
         notes.push(`Frame ${r.n}: [frame no longer available]`);
         continue;
       }
-      keep.add(r.hash);
-      cache.set(r.hash, data);
-      parts.push({ type: "image", mediaType: "image/png", data, width: r.width, height: r.height });
+      parts.push({ type: "image", mediaType: "image/png", data: got.data.toString("base64"), width: r.width, height: r.height });
     }
     const text = notes.length === 0 ? m.images.label : `${m.images.label}\n${notes.join("\n")}`;
     out.push({ ...m, shown: [...parts, { type: "text", text }] });
   }
-  for (const h of [...cache.keys()]) if (!keep.has(h)) cache.delete(h);
   return out;
 }
