@@ -122,7 +122,7 @@ export async function connectConsole(serverData: string): Promise<ConsoleConnect
       protocol: SERVER_PROTOCOL,
     });
     if (!hello.ok) throw untrusted("helloFailed");
-    const answer = hello.value as { protocolVersion?: unknown; envId?: string; endpoint?: string; serverNonce?: string; proof?: string };
+    const answer = (typeof hello.value === "object" && hello.value !== null ? hello.value : {}) as { protocolVersion?: unknown; envId?: string; endpoint?: string; serverNonce?: string; proof?: string };
     // The version before the proof (arch D39): another one is a server of another release.
     const version = answer.protocolVersion;
     if (typeof version !== "number" || version < SERVER_PROTOCOL.min || version > SERVER_PROTOCOL.max) throw mismatch(version);

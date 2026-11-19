@@ -64,4 +64,9 @@ describe.skipIf(WIN)("the console's hello", () => {
     const { serverData } = fake({ serverVersion: "9", capabilities: [] });
     await expect(connectConsole(serverData)).rejects.toMatchObject({ error: { code: "PROTOCOL_MISMATCH", details: { server: null } } });
   });
+
+  test("console_hello_whose_answer_is_not_an_object_is_a_mismatch", async () => {
+    const { serverData } = fake(null);
+    await expect(connectConsole(serverData)).rejects.toMatchObject({ error: { code: "PROTOCOL_MISMATCH", details: { server: null } } });
+  });
 });

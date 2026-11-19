@@ -239,8 +239,8 @@ fn watch(id: &str, out: &mut Progress<'_>, until: Instant) -> Result<Step, CoreE
                 let view = &ev["job"];
                 // A member fin does not know is skipped (arch D39), not taken for a state.
                 match ev["type"].as_str() {
-                    Some("progress") => out.progress(&view["progress"]),
-                    Some("state" | "item") => out.state(view),
+                    Some("progress") if view.is_object() => out.progress(&view["progress"]),
+                    Some("state" | "item") if view.is_object() => out.state(view),
                     _ => return Flow::Continue,
                 }
                 if terminal(view) {

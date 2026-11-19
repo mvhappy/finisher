@@ -251,7 +251,9 @@ export class WebSocketSlots {
  */
 export const makeTicketedWebSocketServer = (options: WebSocketServerOptions) =>
   Effect.gen(function* () {
-    const wss = new WebSocketServer({ noServer: true, maxPayload: options.maxPayload, handleProtocols: (offers) => chooseProtocol(offers) ?? false });
+    // The subprotocol answered is the one the check chose for this request (review of #299).
+    const chosen = new WeakMap<IncomingMessage, WsProtocol>();
+    const wss = new WebSocketServer({ noServer: true, maxPayload: options.maxPayload, handleProtocols: (_offers, req) => chosen.get(req) ?? false });
     type Accepted = { conn: WebSocket; principal: Principal };
     const pending: Accepted[] = [];
     let onConnection = (a: Accepted) => void pending.push(a);
@@ -375,6 +377,7 @@ export const makeTicketedWebSocketServer = (options: WebSocketServerOptions) =>
         return;
       }
       socket.once("close", release);
+      chosen.set(req, result.protocol);
       // Over TLS the upgrade comes on the `TLSSocket`; the pool tracked its raw socket (`_parent`).
       (unauthenticated.get(socket) ?? unauthenticated.get((socket as Duplex & { _parent?: Duplex })._parent as Duplex))?.upgraded();
       wss.handleUpgrade(req, socket, head, (conn) => {

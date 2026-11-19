@@ -753,6 +753,7 @@ fn render_watch_skips_unknown_event_types() {
             ev("state", view("running", None)),
             ev("retried", view("failed", None)),
             json!({ "type": "heartbeat" }),
+            json!({ "type": "state" }),
             ev("state", view("succeeded", Some(report()))),
         ])],
         json!({}),
