@@ -1,5 +1,6 @@
 // Drift gate: regenerates @finisher/core-types into a temp dir and fails if the committed
-// schema, the generated TypeScript or the contracts' generated Effect schemas differ
+// schema, the generated TypeScript or the contracts' generated Effect schemas differ, and
+// regenerates the eval harness's `eval-types.ts` (`packages/eval`, sp7h Task 1) the same way
 // (GENERATED_TYPES_DRIFT). Needs no network.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -13,26 +14,31 @@ const FILES = [
   "packages/contracts/src/generated/schemas.ts",
 ];
 
+/** Each generator, the package it writes into (`--out <tmp>/<package>`) and the files it owns. */
+const GENERATORS = [
+  { script: "packages/core-types/scripts/generate.mjs", out: "packages/core-types", files: FILES, hint: "pnpm --filter @finisher/core-types generate" },
+  // sp7h Task 1: the eval harness's types, from fin-eval's Rust types.
+  { script: "packages/eval/scripts/generate.mjs", out: "packages/eval", files: ["packages/eval/src/generated/eval-types.ts"], hint: "pnpm --filter @finisher/eval generate" },
+];
+
 const root = rootArg();
 const tmp = mkdtempSync(join(tmpdir(), "fin-types-"));
 try {
-  const run = spawnSync(process.execPath, [join(root, "packages/core-types/scripts/generate.mjs"), "--out", join(tmp, "packages/core-types")], {
-    cwd: root,
-    encoding: "utf8",
-  });
-  if (run.status !== 0) {
-    console.log(`GENERATED_TYPES_DRIFT: generation failed\n${run.stdout}${run.stderr}`);
-    process.exitCode = 1;
-  } else {
-    const violations = [];
-    for (const file of FILES) {
+  const violations = [];
+  for (const g of GENERATORS) {
+    const run = spawnSync(process.execPath, [join(root, g.script), "--out", join(tmp, g.out)], { cwd: root, encoding: "utf8" });
+    if (run.status !== 0) {
+      violations.push(`GENERATED_TYPES_DRIFT: generation failed (${g.script})\n${run.stdout}${run.stderr}`);
+      continue;
+    }
+    for (const file of g.files) {
       const committed = existsSync(join(root, file)) ? readFileSync(join(root, file), "utf8") : null;
       if (committed !== readFileSync(join(tmp, file), "utf8")) {
-        violations.push(`GENERATED_TYPES_DRIFT: ${file} differs from the Rust types' output; run \`pnpm --filter @finisher/core-types generate\``);
+        violations.push(`GENERATED_TYPES_DRIFT: ${file} differs from the Rust types' output; run \`${g.hint}\``);
       }
     }
-    report(violations);
   }
+  report(violations);
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }

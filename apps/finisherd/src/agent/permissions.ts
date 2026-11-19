@@ -6,6 +6,10 @@
 //   `tool:<Tool>(<text>)` (a shell command, a URL, a path, a query; else the input's canonical
 //   JSON), so a rule `ask "tool:WebFetch"` or `ask "tool:Bash(curl *)"` in the same rule store
 //   (every layer, `rules.ts`) marks it. Both names are evaluated and the strictest wins.
+// - **File tools' path rules** (readiness audit AGENT-5, spec §7.4 "User path rules"): a `deny`
+//   or `ask` rule on a file tool's path is also matched on the normalised path, by every
+//   spelling, case-folded where the file system folds, a search by its root (`path-rules.ts`).
+//   Shell-text rules stay text, a best effort.
 // - **Order.** A `deny` rule denies; then **what the mode forbids** is denied: in `plan` a write
 //   (a file tool that writes: `WRITE_TOOLS`) whose path is outside `workspace/<session>/` (a
 //   relative path is the workspace's; a write tool naming no path is outside); then an `ask`
@@ -66,16 +70,19 @@
 //   decision) is there too.
 // - A layer that cannot be read denies (its synthetic `deny **`, `trust.ts`), so a broken file
 //   never opens a tool.
+import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import type { FinError, Harness, Rule, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
 import { canonicalJson } from "./approvals.ts";
 import { type CliHomeRule, ruleFor } from "./cli-home-rule.ts";
-import { cliHomeVerdict, hostEnv, insideAsOpened } from "./cli-paths.ts";
+import { envOf, type PathEnv } from "./cli-kernel.ts";
+import { cliHomeVerdict, insideAsOpened } from "./cli-paths.ts";
 import { inventory } from "./cli-inventory.ts";
 import { overlapOf } from "./cli-overlap.ts";
 import { globMatch } from "./glob.ts";
+import { pathRuleHit } from "./path-rules.ts";
 import { exactlyRememberable } from "./remember.ts";
 import { HARNESS_ASK_RULE, harnessLift, type Layer, NOTHING_RESOLVED, type RuleSource, RuleSet } from "./rules.ts";
 
@@ -192,8 +199,10 @@ const specificOf = (names: readonly string[]): string => {
 
 export interface PermissionsDeps {
   readonly rules: RuleSource;
-  /** The OS whose file system the paths are on (case folding); default this process's. */
-  readonly platform?: NodeJS.Platform;
+  /** The OS whose file system the paths are on (case folding), or a test's file system; default this process's. */
+  readonly platform?: NodeJS.Platform | PathEnv;
+  /** The home a path rule's `~` names (`path-rules.ts`); default this process's. */
+  readonly home?: string;
   /** The folder of a project (its session's workspace is `workspace/<sessionId>/` in it). */
   readonly dirOf: (projectId: string) => string | undefined;
 }
@@ -217,6 +226,21 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
       const o = new RuleSet(big ? naming(layered.rules, req.tool) : layered.rules, layered.lifts).decide(names, s, NOTHING_RESOLVED);
       const command = o.command ?? names[0]!;
       if (o.effect === "deny") return { decision: "deny", reason: "rule", rule: o.rule.id, layer: o.layer, command } satisfies Explained;
+      // A file tool's path rules, matched on its normalised path (`path-rules.ts`, AGENT-5).
+      const dirOfSession = d.dirOf(s.projectId);
+      const p = yield* Effect.tryPromise({
+        try: () =>
+          pathRuleHit(layered.rules, s, req.tool, req.input, {
+            workspace: dirOfSession === undefined ? undefined : join(dirOfSession, "workspace", s.id),
+            home: d.home ?? homedir(),
+            requestHome: req.cliHome?.home ?? d.home ?? homedir(),
+            platform: d.platform ?? process.platform,
+            writeTools: WRITE_TOOLS,
+            text,
+          }),
+        catch: (e) => finError("INTERNAL", `path rules cannot be decided: ${String(e)}`),
+      });
+      if (p?.effect === "deny") return { decision: "deny", reason: "rule", rule: p.rule.id, layer: p.rule.layer, command: p.command } satisfies Explained;
       const unconfined = req.unconfined === true || req.unconfined === "cli";
       if (req.cliHome !== undefined && CLI_HOME_TOOLS.has(req.tool)) {
         const dir = d.dirOf(s.projectId);
@@ -235,7 +259,7 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
           } catch {
             writable = undefined;
           }
-          const o = writable === undefined ? undefined : overlapOf(inventory(rule, hostEnv(d.platform)), writable, hostEnv(d.platform), true);
+          const o = writable === undefined ? undefined : overlapOf(inventory(rule, envOf(d.platform)), writable, envOf(d.platform), true);
           return { decision: "deny", reason: "cliHome", rule: `${CLI_HOME_RULE}.inventoryWritable`, layer: "managed", command, ...(o === undefined ? {} : { folder: o.folder }) } satisfies Explained;
         }
         if (verdict !== false) return { decision: "deny", reason: "cliHome", rule: verdict === "home" ? CLI_HOME_RULE : `${CLI_HOME_RULE}.${verdict}`, layer: "managed", command } satisfies Explained;
@@ -255,6 +279,7 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
       const shell = SHELL_TOOLS.includes(req.tool);
       if (shell && req.nativeShell === true && unconfined) return { decision: "ask", reason: "unconfined", rule: UNCONFINED_SHELL_RULE, layer: "managed", command } satisfies Explained;
       if (o.effect === "ask") return { decision: "ask", reason: "rule", rule: o.rule.id, layer: o.layer, command } satisfies Explained;
+      if (p?.effect === "ask") return { decision: "ask", reason: "rule", rule: p.rule.id, layer: p.rule.layer, command: p.command } satisfies Explained;
       if (big) return { decision: "ask", reason: "size", rule: OVERSIZED_RULE, layer: "managed", command } satisfies Explained;
       if (req.unconfined === true && shell) return { decision: "ask", reason: "unconfined", rule: UNCONFINED_SHELL_RULE, layer: "managed", command } satisfies Explained;
       if (req.finalAsk === true) {

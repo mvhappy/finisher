@@ -7,7 +7,7 @@
 // `Link` whose `terminate` answers the open requests and then closes) is the Unix socket's.
 import { Duplex } from "node:stream";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
-import { PipeServer, type PipeEvent } from "@finisher/fin-node";
+import { PipeServer, type PipeEvent, processStartTime } from "@finisher/fin-node";
 import { Cause, Context, Effect, Exit, Fiber, Scope } from "effect";
 import * as NetAddress from "effect/net/NetAddress";
 import type * as Socket from "effect/socket/Socket";
@@ -139,7 +139,9 @@ export const makePipeSocketServer = (name: string, options: PipeServerOptions = 
                 }),
             ),
           );
-          const context = Context.add(services, ConnectionPeer, { pid, sid }) as Context.Context<unknown>;
+          // The client's start, pinned at accept (AM-Q6, review B1: an inherited handle).
+          const start = processStartTime(pid);
+          const context = Context.add(services, ConnectionPeer, { pid, sid, ...(start === null ? {} : { start }) }) as Context.Context<unknown>;
           trackFiber(
             Effect.runForkWith(context)(
               Effect.catchCause(Effect.flatMap(socket, handler), (cause) =>

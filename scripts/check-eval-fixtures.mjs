@@ -1,0 +1,203 @@
+// Eval fixture gate (plan 7H Task 2; in `pnpm gates`, offline). Evaluation data is
+// permissively licensed only (AGENTS.md) and no media is committed (sp6 §13.3): fixtures are
+// pinned by hash in `evals/fixtures.json` and live in the local cache (`FIN_MEDIA_FIXTURES`,
+// filled by `scripts/fixture-cache.mjs`).
+//
+// The manifest is `{v: 1, items: [...]}`; an item (plan Decision 6) is
+//   {id, source, release, file, sha256, bytes, licence, licenceUrl, licenceReadAt, attribution,
+//    url?, segment?, derived?: {from, recipe}}
+// - `id` 1–64 of [a-z0-9-], unique; `file` one plain file name; `sha256` 64 hex; `bytes` > 0;
+// - `licence` an SPDX id on the allow-list; **any NC, ND or SA term fails** (in the id, the
+//   licence URL or spelled out); `licenceUrl` the https page the licence was read on, and
+//   `licenceReadAt` the date it was read (YYYY-MM-DD, not in the future): every pin re-reads it;
+// - exactly one of `url` (https, a fetched item) or `derived` (rebuilt from other items);
+// - `derived.from` one id or a list of ids of other items, no cycle, each with the derived item's
+//   licence; `derived.recipe` one of RECIPES (a segment cut also names `segment {startUs, endUs}`).
+// Every `evals/tasks/*/task.json` may name only manifest items in `fixtures[].ref`, and no
+// media or corpus file may sit in a tracked (or untracked, unignored) path.
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { report, rootArg, walk } from "./walk.mjs";
+
+export const MANIFEST = "evals/fixtures.json";
+/** The SPDX ids a fixture may carry (plan 7H Global Constraints, Data). */
+export const LICENCES = ["CC0-1.0", "CC-BY-2.5", "CC-BY-3.0", "CC-BY-4.0", "LicenseRef-PublicDomain"];
+const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const FILE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const HEX64 = /^[0-9a-f]{64}$/;
+const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const KEYS = ["id", "source", "release", "url", "file", "sha256", "bytes", "licence", "licenceUrl", "licenceReadAt", "attribution", "segment", "derived"];
+/** NC, ND or SA as a licence term: `-nc`, `_SA`, `by-nc-sa`, or spelled out. */
+const RESTRICTED = /(^|[^a-z])(nc|nd|sa)([^a-z]|$)|non-?commercial|no-?deriv|share-?alike/i;
+
+/** The recipe kinds `fixture-cache.mjs derive` runs, and each one's keys. */
+export const RECIPES = {
+  // A cut of [startUs, endUs) of one source (the item's `segment`), by `method`.
+  segment: { keys: ["kind", "method"], methods: ["wav"] },
+  // The sources joined in order (WAV of one format).
+  concat: { keys: ["kind"] },
+  // AMI words XML (one source per speaker) into a word table for `asset`.
+  amiWords: { keys: ["kind", "asset", "speakers", "fillers"] },
+};
+
+/** Media and corpus files that never sit in a tracked path (TypeScript `.ts` and `.d.mts` are not media). */
+const MEDIA = /(?<!\.d)\.mts$|\.(mp4|m4v|mov|mkv|webm|avi|mxf|m2ts|ogv|mpg|mpeg|3gp|y4m|ivf|obu|h264|264|h265|265|hevc|wav|flac|mp3|m4a|aac|ogg|oga|opus|aif|aiff|caf|wma|sph|zip|tar|gz|tgz|xz|bz2|7z|textgrid|stm)$|\.words\.xml$|\.trans\.txt$|(^|\/)(transcripts|segments)\.txt$/i;
+/** No tracked file outside `archive/` is bigger (no allow-list: the largest tracked file is far below). */
+export const MAX_TRACKED_BYTES = 5 * 1024 * 1024;
+
+const str = (v) => typeof v === "string" && v.trim() !== "";
+const fromList = (from) => (typeof from === "string" ? [from] : from);
+
+function validDate(s) {
+  const m = DATE.exec(s ?? "");
+  if (!m) return false;
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3];
+}
+
+function httpsUrl(s) {
+  try {
+    return str(s) && new URL(s).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function checkLicence(it, at, today, errs) {
+  const terms = [it.licence, it.licenceUrl].filter((x) => typeof x === "string");
+  if (terms.some((t) => RESTRICTED.test(t))) errs.push(`${at}: licence ${it.licence} (${it.licenceUrl}) has an NC, ND or SA term; evaluation data is permissive only`);
+  else if (!LICENCES.includes(it.licence)) errs.push(`${at}: licence ${JSON.stringify(it.licence)} is not on the allow-list (${LICENCES.join(", ")})`);
+  if (!httpsUrl(it.licenceUrl)) errs.push(`${at}: licenceUrl must be the https page the licence was read on`);
+  if (!validDate(it.licenceReadAt)) errs.push(`${at}: licenceReadAt must be the date the licence was read (YYYY-MM-DD)`);
+  else if (it.licenceReadAt > today) errs.push(`${at}: licenceReadAt ${it.licenceReadAt} is in the future`);
+  if (!str(it.attribution)) errs.push(`${at}: attribution is missing`);
+}
+
+function checkRecipe(it, at, byId, errs) {
+  const { from, recipe } = it.derived;
+  const ids = fromList(from);
+  if (!Array.isArray(ids) || !ids.length || !ids.every(str)) {
+    errs.push(`${at}: derived.from must be an item id or a list of them`);
+    return;
+  }
+  for (const f of ids) {
+    const src = byId.get(f);
+    if (!src) errs.push(`${at}: derived from unknown item ${f}`);
+    else if (src.licence !== it.licence) errs.push(`${at}: licence ${it.licence} differs from its source ${f} (${src.licence})`);
+  }
+  const kind = RECIPES[recipe?.kind];
+  if (!kind) {
+    errs.push(`${at}: unknown recipe kind ${recipe?.kind} (${Object.keys(RECIPES).join(", ")})`);
+    return;
+  }
+  for (const k of Object.keys(recipe)) if (!kind.keys.includes(k)) errs.push(`${at}: recipe has an unknown key ${k}`);
+  if (recipe.kind === "segment") {
+    if (ids.length !== 1) errs.push(`${at}: a segment is cut from one source`);
+    if (!kind.methods.includes(recipe.method)) errs.push(`${at}: segment method ${recipe.method} is not one of ${kind.methods.join(", ")}`);
+  }
+  if (recipe.kind === "amiWords") {
+    if (!FILE.test(recipe.asset ?? "")) errs.push(`${at}: amiWords needs the asset name the words belong to`);
+    const sp = recipe.speakers ?? {};
+    if (typeof sp !== "object" || Object.keys(sp).sort().join() !== [...ids].sort().join() || !Object.values(sp).every(str)) {
+      errs.push(`${at}: amiWords.speakers must name a speaker for each source`);
+    }
+    if (recipe.fillers !== undefined && !(Array.isArray(recipe.fillers) && recipe.fillers.every(str))) errs.push(`${at}: amiWords.fillers must be a list of words`);
+  }
+}
+
+function checkCycles(items, byId, errs) {
+  const state = new Map(); // id → 1 visiting, 2 done
+  const visit = (id, path) => {
+    if (state.get(id) === 2) return;
+    if (state.get(id) === 1) {
+      errs.push(`${MANIFEST}: derived items form a cycle: ${[...path, id].join(" → ")}`);
+      return;
+    }
+    state.set(id, 1);
+    const it = byId.get(id);
+    for (const f of it?.derived ? (fromList(it.derived.from) ?? []) : []) if (byId.has(f)) visit(f, [...path, id]);
+    state.set(id, 2);
+  };
+  for (const it of items) visit(it.id, []);
+}
+
+/** Every error of a parsed manifest. `today` (YYYY-MM-DD) bounds `licenceReadAt`;
+ * `allowLoopback` admits an `http://127.0.0.1:<port>/` url (the cache's tests; never the gate). */
+export function checkManifest(m, { today = new Date().toISOString().slice(0, 10), allowLoopback = false } = {}) {
+  const errs = [];
+  if (m?.v !== 1) errs.push(`${MANIFEST}: v must be 1`);
+  if (!Array.isArray(m?.items)) return [...errs, `${MANIFEST}: items must be a list`];
+  const byId = new Map();
+  for (const it of m.items) {
+    if (byId.has(it?.id)) errs.push(`${MANIFEST}: item ${it.id} is listed twice`);
+    else byId.set(it?.id, it);
+  }
+  m.items.forEach((it, i) => {
+    const at = `${MANIFEST}: ${ID.test(it?.id ?? "") ? it.id : `items[${i}]`}`;
+    if (!it || typeof it !== "object") return errs.push(`${at}: not an object`);
+    for (const k of Object.keys(it)) if (!KEYS.includes(k)) errs.push(`${at}: unknown key ${k}`);
+    if (!ID.test(it.id ?? "")) errs.push(`${at}: id must be 1–64 of [a-z0-9-]`);
+    if (!str(it.source)) errs.push(`${at}: source is missing`);
+    if (!str(it.release)) errs.push(`${at}: release is missing`);
+    if (!FILE.test(it.file ?? "")) errs.push(`${at}: file must be one plain file name`);
+    if (!HEX64.test(it.sha256 ?? "")) errs.push(`${at}: sha256 must be 64 lower-case hex`);
+    if (!(Number.isSafeInteger(it.bytes) && it.bytes > 0)) errs.push(`${at}: bytes must be a positive integer`);
+    checkLicence(it, at, today, errs);
+    if (it.url !== undefined && it.derived !== undefined) errs.push(`${at}: has both url and derived`);
+    else if (it.derived !== undefined) checkRecipe(it, at, byId, errs);
+    else if (it.url === undefined) errs.push(`${at}: needs a url or derived`);
+    else if (!httpsUrl(it.url) && !(allowLoopback && /^http:\/\/127\.0\.0\.1:\d+\//.test(it.url))) errs.push(`${at}: url must be https`);
+    const seg = it.segment;
+    const isSegment = it.derived?.recipe?.kind === "segment";
+    if (seg !== undefined || isSegment) {
+      const ok = seg && Number.isSafeInteger(seg.startUs) && Number.isSafeInteger(seg.endUs) && seg.startUs >= 0 && seg.startUs < seg.endUs && Object.keys(seg).length === 2;
+      if (!ok) errs.push(`${at}: segment must be {startUs, endUs} with 0 ≤ startUs < endUs`);
+      if (!isSegment) errs.push(`${at}: segment is only for a segment recipe`);
+    }
+  });
+  checkCycles(m.items, byId, errs);
+  return errs;
+}
+
+/** The manifest, the tasks' fixture refs and the tree, under `root`. */
+export function checkEvalFixtures(root, opts = {}) {
+  const errs = [];
+  const path = join(root, MANIFEST);
+  if (!existsSync(path)) return [`${MANIFEST}: missing`];
+  let m;
+  try {
+    m = JSON.parse(readFileSync(path, "utf8"));
+  } catch (e) {
+    return [`${MANIFEST}: not JSON (${e.message})`];
+  }
+  errs.push(...checkManifest(m, opts));
+  const ids = new Set((Array.isArray(m?.items) ? m.items : []).map((it) => it?.id));
+  const tasks = join(root, "evals", "tasks");
+  for (const d of existsSync(tasks) ? readdirSync(tasks, { withFileTypes: true }) : []) {
+    const rel = `evals/tasks/${d.name}/task.json`;
+    if (!d.isDirectory() || !existsSync(join(root, rel))) continue;
+    let t;
+    try {
+      t = JSON.parse(readFileSync(join(root, rel), "utf8"));
+    } catch (e) {
+      errs.push(`${rel}: not JSON (${e.message})`);
+      continue;
+    }
+    for (const f of Array.isArray(t?.fixtures) ? t.fixtures : []) {
+      if (!ids.has(f?.ref)) errs.push(`${rel}: fixture ${f?.ref} is not in ${MANIFEST}`);
+    }
+  }
+  for (const f of walk(root)) {
+    if (f.startsWith("archive/")) continue;
+    if (MEDIA.test(f)) errs.push(`${f}: media or corpus file in a tracked path (fixtures live in the cache, FIN_MEDIA_FIXTURES)`);
+    let size = 0;
+    try {
+      size = statSync(join(root, f)).size;
+    } catch {} // listed but gone, or not a file
+    if (size > MAX_TRACKED_BYTES) errs.push(`${f}: ${size} bytes is over 5 MB; large files live in the cache, not in a tracked path`);
+  }
+  return errs;
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) report(checkEvalFixtures(rootArg()));

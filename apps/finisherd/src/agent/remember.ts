@@ -130,11 +130,12 @@ const NOTICE_UNTRUSTED = "The rule is written to finisher.rules.json and does no
 
 /**
  * Whether `command` can be remembered as an exact rule (module docs): it holds no `*` (a rule
- * would read it as a glob and match more) and fits `RuleCommand` (at most 200 characters of
+ * would read it as a glob and match more), is not a bare tool name (`tool:Read` would cover
+ * every call of the tool, Batch M review) and fits `RuleCommand` (at most 200 characters of
  * `[A-Za-z0-9_.:@/*() -]`). Cards whose command fails it offer no remember (`provider-requests.ts`).
  */
 export function exactlyRememberable(command: string): boolean {
-  return command.length <= RULE_COMMAND_MAX && !command.includes("*") && Schema.is(RuleCommand)(command);
+  return command.length <= RULE_COMMAND_MAX && !command.includes("*") && !/^tool:[^(]*$/.test(command) && Schema.is(RuleCommand)(command);
 }
 /** `RuleCommand`'s length cap, checked first so a long input is never pattern-matched. */
 const RULE_COMMAND_MAX = 200;
@@ -145,8 +146,9 @@ export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecisio
   if (!rememberable(a)) throw notRememberable(a);
   const command = isObject(a.subject) && typeof a.subject.command === "string" ? a.subject.command : undefined;
   if (command === undefined) throw finError("INVALID_REQUEST", "this approval names no command to remember", { field: "remember", reason: "noCommand" }, "answer without remember");
-  // Exactly the card's command: one a rule cannot hold, or holding a `*` (a rule would read it as
-  // a glob and match more), is refused, so a remembered rule never breaks a layer or widens.
+  // Exactly the card's command: one a rule cannot hold, holding a `*` (a rule would read it as a
+  // glob and match more), or a bare tool name (`tool:Read`: every call of the tool, Batch M
+  // review) is refused, so a remembered rule never breaks a layer or widens.
   if (!exactlyRememberable(command)) {
     throw finError("INVALID_REQUEST", "this approval's command cannot be written as an exact rule", { field: "remember", reason: "notExact" }, "answer without remember, and add a rule by hand if you want one (`finisherd agent rules add`)");
   }

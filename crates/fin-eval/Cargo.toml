@@ -1,0 +1,16 @@
+[package]
+name = "fin-eval"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The eval harness's scorers (sub-project 7H): task schema, state predicates, word keep F1 and process metrics. A dev crate: never shipped, links fin-core only."
+
+# `scripts/check-crate-deps.mjs` holds this crate's workspace dependencies to fin-core alone and
+# keeps every shipped member from depending on it.
+[dependencies]
+fin-core = { path = "../fin-core" }
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
