@@ -23451,7 +23451,7 @@
       "type": "object"
     },
     "TextLayout": {
-      "description": "A measured layout, all lengths in 1/64 px. `width` is the widest line's ink, `height` the\nlines' total advance. `overflow` is set when a line's ink box reaches outside\n`0..max_width` (on either side) or there are more lines than `max_lines`. `missing` lists the code points no face maps (ascending);\n`faces` the sha256s whose glyphs the layout uses, in request order.",
+      "description": "A measured layout, all lengths in 1/64 px. `width` is the widest line's ink, `height` the\nlines' total advance. `overflow` is set when a line's ink box reaches outside\n`0..max_width` (on either side) or there are more lines than `max_lines`. `missing` lists the code points no face maps (ascending);\n`faces` the sha256s whose glyphs the layout uses, in request order.\n\nA text with more lines than `max_lines` is laid out to `max_lines + 1` lines only: the\nwords after them are not laid out (each a zero box at `x` 0 on line `lines.len()`, one past\nthe last), and `width`, `height`, `missing` and `faces` are those of the lines laid out.",
       "properties": {
         "faces": {
           "items": {
