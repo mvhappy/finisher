@@ -13,18 +13,19 @@
 //   never values.
 // - **Caps** (`ledger.ts`): `--max-sessions` per CLI per run (default and ceiling 20; more needs
 //   `--allow-more-sessions`, recorded in `guard.json`), `--max-day-sessions` per CLI per
-//   Europe/Berlin day across runs (default 40). Each task's budget is clamped to
-//   `SESSION_LIMITS`, which the server enforces.
+//   Europe/Berlin day across runs (default and ceiling 40; more needs `--allow-more-sessions`
+//   too). Each task's budget is clamped to `SESSION_LIMITS`, which the server enforces.
 // - **After each session**: a cost basis other than a plan's (`subscription`) or free (the fake,
 //   the local preset, no model use) stops the run; a plan limit stops that CLI (`planLimit`); its
-//   first session ending infra, or two infra results in a row, stop that CLI.
+//   first session ending infra, or two infra results in a row, stop that CLI. A resume applies
+//   the cost check and the infra rules to the run's results so far before it starts anything.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { GuardVerdict, RunGuard, SessionContext } from "./drive.ts";
 import type { RunRecord, TaskBudget } from "./generated/eval-types.ts";
-import { acquireLock, countSession, counted, dayCount, type HeldLock, readLedger, runCount } from "./ledger.ts";
+import { acquireLock, countSession, counted, dayCount, deadRunServer, type HeldLock, readLedger, readLockHolder, runCount } from "./ledger.ts";
 import type { ResultEntry } from "./results.ts";
-import { berlinDate } from "./server.ts";
+import { attachServer, berlinDate, stopServer } from "./server.ts";
 
 export type GuardCode = "EVAL_PAID_PROVIDER" | "EVAL_NOT_SUBSCRIPTION" | "EVAL_SESSION_CAP" | "EVAL_NEEDS_YES";
 
@@ -135,7 +136,7 @@ export interface Caps {
   readonly allowMoreSessions: boolean;
 }
 
-/** The caps a run asks for: `--max-sessions` above 20 needs `--allow-more-sessions` (`EVAL_SESSION_CAP`). */
+/** The caps a run asks for: `--max-sessions` above 20, or `--max-day-sessions` above 40, needs `--allow-more-sessions` (`EVAL_SESSION_CAP`). */
 export function capsOf(o: { maxSessions?: number | undefined; maxDaySessions?: number | undefined; allowMoreSessions?: boolean | undefined }): Caps {
   const maxSessions = o.maxSessions ?? MAX_SESSIONS;
   const maxDaySessions = o.maxDaySessions ?? MAX_DAY_SESSIONS;
@@ -143,6 +144,7 @@ export function capsOf(o: { maxSessions?: number | undefined; maxDaySessions?: n
     if (!Number.isInteger(v) || v < 1) throw new GuardError("EVAL_SESSION_CAP", `${n} must be a whole number of sessions, at least 1`);
   }
   if (maxSessions > MAX_SESSIONS && o.allowMoreSessions !== true) throw new GuardError("EVAL_SESSION_CAP", `--max-sessions ${maxSessions} is over the ceiling of ${MAX_SESSIONS} per CLI per run: add --allow-more-sessions (it is recorded)`);
+  if (maxDaySessions > MAX_DAY_SESSIONS && o.allowMoreSessions !== true) throw new GuardError("EVAL_SESSION_CAP", `--max-day-sessions ${maxDaySessions} is over the ceiling of ${MAX_DAY_SESSIONS} per CLI per day: add --allow-more-sessions (it is recorded)`);
   return { maxSessions, maxDaySessions, allowMoreSessions: o.allowMoreSessions === true };
 }
 
@@ -216,8 +218,17 @@ export class SubscriptionGuard implements RunGuard {
     this.#lock = acquireLock(this.o.ledgerDir, this.o.runId);
     const t = this.#lock.tookOver;
     if (t !== undefined) this.log(`eval: took over the ledger lock of ${t === "unreadable" ? "a run that died writing it" : `run ${t.runId} (pid ${t.pid}, not running)`}`);
-    // A resume starts with the infra rules over the results so far (a plan limit is not carried
-    // over: resuming is the owner's call that the plan's window has reset).
+    // A resume starts with the cost check and the infra rules over the results so far (a plan
+    // limit is not carried over: resuming is the owner's call that the plan's window has reset).
+    // A runner killed after a costly session's result, before its stop, stops here.
+    for (const r of this.o.history ?? []) {
+      const cost = costStop(r.record);
+      if (cost !== undefined) {
+        this.log(`eval: the run stays stopped: ${cost}`);
+        this.runStopped = cost;
+        break;
+      }
+    }
     for (const [cli, results] of this.sessions) {
       const why = infraStop(results);
       if (why !== undefined) this.stop(cli, why);
@@ -256,11 +267,12 @@ export class SubscriptionGuard implements RunGuard {
   /** Counts the session before it starts, or stops the CLI at a cap. */
   beforeSession(s: SessionContext): GuardVerdict {
     if (this.#lock === undefined) throw new Error("the guard is not open: it must hold the ledger lock");
+    if (this.runStopped !== undefined) return { stop: "run", reason: this.runStopped };
     const stopped = this.stopped.get(s.cli);
     if (stopped !== undefined) return { stop: "cli", reason: stopped };
     const l = readLedger(this.o.ledgerDir);
-    if (counted(l, this.o.runId, s.key)) return { go: true }; // counted before a crash: once only
     const day = berlinDate(this.now());
+    if (counted(l, this.o.runId, s.key, day)) return { go: true }; // counted today before a crash: once a day only
     if (runCount(l, s.cli, this.o.runId) >= this.o.caps.maxSessions) return this.stop(s.cli, `sessionCap (${this.o.caps.maxSessions} this run)`);
     if (dayCount(l, s.cli, day) >= this.o.caps.maxDaySessions) return this.stop(s.cli, `dayCap (${this.o.caps.maxDaySessions} on ${day}, Europe/Berlin)`);
     countSession(this.o.ledgerDir, { cli: s.cli, runId: this.o.runId, key: s.key }, this.now());
@@ -283,6 +295,23 @@ export class SubscriptionGuard implements RunGuard {
     const why = infraStop(results);
     return why === undefined ? { go: true } : this.stop(s.cli, why);
   }
+}
+
+/**
+ * Before a run takes the ledger's lock: when its holder is dead (another run's runner was
+ * killed) but that run's eval server still runs, attaches to it (proving it by the console's
+ * key), stops it and logs that. A server it cannot prove stays, and the lock refuses the run
+ * (`ledger.ts`): two runs' sessions never overlap. A resume of the holder's own run keeps it.
+ */
+export async function stopDeadRunServer(ledgerDir: string, runId: string, log: (line: string) => void): Promise<void> {
+  const holder = readLockHolder(ledgerDir);
+  if (holder === undefined || holder.alive || holder.runId === runId) return;
+  const server = deadRunServer(ledgerDir, holder.runId);
+  if (server === undefined) return;
+  const live = await attachServer(server.dataDir);
+  if (live === undefined) return;
+  log(`eval: run ${holder.runId}'s runner is gone but its eval server (pid ${live.pid}) still runs: stopping it before this run starts`);
+  await stopServer(live);
 }
 
 // ---- preflight -------------------------------------------------------------------------------

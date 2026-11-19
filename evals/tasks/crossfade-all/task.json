@@ -116,6 +116,16 @@
         "op": "eq",
         "n": 4
       }
+    },
+    {
+      "id": "nothing-else",
+      "required": true,
+      "pred": {
+        "type": "unchangedExcept",
+        "kinds": [
+          "transition"
+        ]
+      }
     }
   ],
   "oracle": [

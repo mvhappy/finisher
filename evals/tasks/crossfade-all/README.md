@@ -18,6 +18,9 @@ right edit.
 - `every-cut` (`transitionAll {track: t2, crossfade, 12 frames}`): each of the four audio cuts
   carries a 12-frame crossfade; one missing or of another length fails, naming the cut.
 - `four-crossfades` (`itemCount transition on t2 = 4`): exactly one transition per cut.
+- `nothing-else` (`unchangedExcept [transition]`): only transitions changed. The linked video
+  dissolves fin sets with the crossfades are transition changes too, so they pass; deleting,
+  moving or trimming a clip, or any other edit, fails.
 
 **Oracle:** `transition set --kind crossfade --dur f12` at each of the four audio cuts.
 **Null solution** fails both checks (no transition).

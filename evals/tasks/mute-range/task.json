@@ -4,7 +4,7 @@
   "title": "Silence a range",
   "kind": "structure",
   "catches": "Changing an audio parameter over an exact time range and nothing else.",
-  "brief": "Silence all the sound from 0:04 to 0:06. Leave everything else as it is.",
+  "brief": "Make all the sound from 0:04 to 0:06 silent. Keep every clip where it is and at its full length, and leave everything else as it is.",
   "fixtures": [],
   "setup": [
     [

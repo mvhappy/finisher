@@ -15,5 +15,11 @@
   the asked text (the template's one text slot), so a card with the template's default text or a
   typo fails.
 
+**Known gaps:**
+- A card nobody sees passes: one at opacity 0, or on a track under an opaque clip. No predicate
+  judges an item's visibility; closing it needs one in `crates/fin-eval`.
+- A title made as a caption fails, though it reads the same on screen: both checks ask for a
+  graphic item (the template's text slot).
+
 **Oracle:** adds a video track and inserts the template on it at 0 for 3 s with the slot set.
 **Null solution** fails both checks (no graphic).

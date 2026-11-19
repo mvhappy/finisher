@@ -6,14 +6,20 @@
 //
 // - **Counted before the session starts**, and synced (the file, then its folder) before the
 //   start goes on: a runner killed after counting over-counts at worst, never under-counts.
-// - **Keyed by run id and key** (`<cli>:<task>:<attempt>`): a key resumed after a crash is counted
-//   once however often it is resumed. An infra retry is another key (attempt 2), so it counts.
+// - **Keyed by run id, key** (`<cli>:<task>:<attempt>`) **and day**: a key resumed after a crash
+//   is counted once a day however often it is resumed, and a resume after midnight counts it on
+//   the new day too (never zero times on a day it may start). An infra retry is another key
+//   (attempt 2), so it counts. A run id is used by one run only (`pnpm eval run` refuses one the
+//   ledger or a run folder has), so an old run's entries never stand in for a new run's sessions.
 // - **`ledger.lock`** beside it is held for the whole of a run (`O_EXCL`, holding the run id and
 //   the pid): one run at a time, so one session at a time. A lock whose holder is no longer
-//   alive is taken over (by an atomic rename, so two takers cannot both win).
-import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
+//   alive is taken over (by an atomic rename, so two takers cannot both win), but only once the
+//   dead run's eval server is gone too (`<date>/<runId>/server/server.json`): a server outlives
+//   a killed runner and may still be running its session. The runner stops it first
+//   (`guard.ts` `stopDeadRunServer`); the lock never overlaps two runs' sessions.
+import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
 import { join } from "node:path";
-import { berlinDate } from "./server.ts";
+import { berlinDate, liveServerPid } from "./server.ts";
 
 export interface LedgerEntry {
   /** The Europe/Berlin day the session was counted on, `YYYY-MM-DD`. */
@@ -108,19 +114,23 @@ function syncDir(dir: string): void {
 /** The sessions `cli` used on `day` (every run's). */
 export const dayCount = (l: LedgerFile, cli: string, day: string): number => l.sessions.filter((e) => e.cli === cli && e.day === day).length;
 
-/** The sessions `cli` used in run `runId` (every day's: a resumed run may cross midnight). */
-export const runCount = (l: LedgerFile, cli: string, runId: string): number => l.sessions.filter((e) => e.cli === cli && e.runId === runId).length;
+/** The sessions `cli` used in run `runId`: its keys, each once (a resumed run may cross midnight and count a key on two days). */
+export const runCount = (l: LedgerFile, cli: string, runId: string): number => new Set(l.sessions.filter((e) => e.cli === cli && e.runId === runId).map((e) => e.key)).size;
 
-export const counted = (l: LedgerFile, runId: string, key: string): boolean => l.sessions.some((e) => e.runId === runId && e.key === key);
+/** Whether the ledger counted `key` of run `runId` on `day` (a Europe/Berlin date). */
+export const counted = (l: LedgerFile, runId: string, key: string, day: string): boolean => l.sessions.some((e) => e.runId === runId && e.key === key && e.day === day);
+
+/** Whether run id `runId` has any entry, on any day. */
+export const runIdCounted = (l: LedgerFile, runId: string): boolean => l.sessions.some((e) => e.runId === runId);
 
 /**
  * Counts the session of `key` in run `runId` for `cli` on today's Europe/Berlin day, synced
- * before it returns; a key the ledger has for this run already is not counted again. Answers
- * whether it was counted now. The caller holds the lock.
+ * before it returns; a key the ledger has for this run on this day already is not counted
+ * again. Answers whether it was counted now. The caller holds the lock.
  */
 export function countSession(dir: string, e: { cli: string; runId: string; key: string }, now: Date = new Date()): boolean {
   const l = readLedger(dir);
-  if (counted(l, e.runId, e.key)) return false;
+  if (counted(l, e.runId, e.key, berlinDate(now))) return false;
   const entry: LedgerEntry = { day: berlinDate(now), cli: e.cli, runId: e.runId, key: e.key, at: now.getTime() };
   checkEntry(entry, join(dir, "ledger.json"));
   writeLedger(dir, { v: 1, sessions: [...l.sessions, entry] });
@@ -129,7 +139,7 @@ export function countSession(dir: string, e: { cli: string; runId: string; key: 
 
 // ---- the lock --------------------------------------------------------------------------------
 
-interface LockHolder {
+export interface LockHolder {
   readonly runId: string;
   readonly pid: number;
 }
@@ -161,6 +171,23 @@ function readHolder(file: string): LockHolder | "unreadable" | undefined {
     // below
   }
   return "unreadable";
+}
+
+/** The holder of `ledger.lock` in `dir` and whether it runs; undefined for none (or one still being written). */
+export function readLockHolder(dir: string): (LockHolder & { readonly alive: boolean }) | undefined {
+  const h = readHolder(join(dir, "ledger.lock"));
+  return h === undefined || h === "unreadable" ? undefined : { ...h, alive: alive(h.pid) };
+}
+
+/** The eval server a dead run `runId` left running under `dir` (`<date>/<runId>/server`): its pid and data folder. */
+export function deadRunServer(dir: string, runId: string): { pid: number; dataDir: string } | undefined {
+  if (!NAME.test(runId) || !existsSync(dir)) return undefined;
+  for (const date of readdirSync(dir).filter((d) => DAY.test(d))) {
+    const dataDir = join(dir, date, runId, "server");
+    const pid = liveServerPid(dataDir);
+    if (pid !== undefined) return { pid, dataDir };
+  }
+  return undefined;
 }
 
 export interface HeldLock {
@@ -200,6 +227,12 @@ export function acquireLock(dir: string, runId: string): HeldLock {
     if (!stale) {
       const who = holder === "unreadable" ? "a run that is still writing it" : `run ${holder.runId} (pid ${holder.pid})`;
       throw new LedgerError("EVAL_LEDGER_LOCKED", `${file} is held by ${who}: one eval run at a time (Decision 17); wait for it to end`);
+    }
+    // The dead run's server may still run its session: not taken over until it is gone. A resume
+    // of that same run waits for its own session instead (`drive.ts` attaches to the server).
+    const server = holder === "unreadable" || holder.runId === runId ? undefined : deadRunServer(dir, holder.runId);
+    if (server !== undefined && holder !== "unreadable") {
+      throw new LedgerError("EVAL_LEDGER_LOCKED", `${file} is held by run ${holder.runId}, whose runner is gone but whose eval server (pid ${server.pid}) still runs: stop that server first (pnpm eval run stops it when it can prove it is that run's)`);
     }
     // Moved aside atomically, then checked: a taker that lost the race to another moved that
     // one's fresh lock, which it puts back (a link never replaces a file) and then stops.

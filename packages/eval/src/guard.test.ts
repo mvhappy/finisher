@@ -1,7 +1,7 @@
 // The subscription guard and the session ledger (plan 7H Task 8; Decision 17), without a server:
 // fake provider reports, fake records and results, a ledger in a temp folder. The runs against a
 // real server and the fake harness are `guard-run.test.ts`.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,7 +23,7 @@ import {
   SESSION_LIMITS,
   SubscriptionGuard,
 } from "./guard.ts";
-import { acquireLock, countSession, readLedger } from "./ledger.ts";
+import { acquireLock, countSession, readLedger, runCount } from "./ledger.ts";
 import type { ResultEntry } from "./results.ts";
 
 const dirs: string[] = [];
@@ -146,10 +146,30 @@ describe("variants and sign-ins", () => {
 describe("the environment and the limits", () => {
   it("names the API-key variables and removes them, never echoing a value", () => {
     for (const n of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY", "OPENROUTER_API_KEY", "FIN_TEST_KEY", "FIN_OPENROUTER_KEY"]) expect(isApiKeyVar(n), n).toBe(true);
-    for (const n of ["FIN_SECRETS_KEY_FILE", "FIN_KEYBOARD", "PATH", "ANTHROPIC_MODEL", "KEY"]) expect(isApiKeyVar(n), n).toBe(false);
-    const env: Record<string, string | undefined> = { PATH: "/bin", OPENAI_API_KEY: "planted", FIN_X_KEY: "planted" };
-    expect(scrubEnv(env)).toEqual(["FIN_X_KEY", "OPENAI_API_KEY"]);
+    // Widened (batch B review): any `*_API_KEY`, the endpoints, the Bedrock and Vertex switches and
+    // token, and what finisherd never passes to an agent (`apps/finisherd/src/env.ts` `secretName`).
+    const widened = [
+      "GEMINI_API_KEY",
+      "AZURE_OPENAI_API_KEY",
+      "some_api_key",
+      "ANTHROPIC_BASE_URL",
+      "OPENAI_BASE_URL",
+      "OPENAI_ORG_ID",
+      "CLAUDE_CODE_USE_BEDROCK",
+      "CLAUDE_CODE_USE_VERTEX",
+      "CLAUDE_CODE_OAUTH_TOKEN",
+      "CLAUDECODE",
+      "AWS_BEARER_TOKEN_BEDROCK",
+      "CODEX_ACCESS_TOKEN",
+    ];
+    for (const n of widened) expect(isApiKeyVar(n), n).toBe(true);
+    for (const n of ["FIN_SECRETS_KEY_FILE", "FIN_KEYBOARD", "PATH", "ANTHROPIC_MODEL", "KEY", "AWS_REGION", "HOME"]) expect(isApiKeyVar(n), n).toBe(false);
+    const env: Record<string, string | undefined> = { PATH: "/bin", OPENAI_API_KEY: "planted", FIN_X_KEY: "planted", ANTHROPIC_BASE_URL: "planted", CLAUDE_CODE_USE_BEDROCK: "1", AWS_BEARER_TOKEN_BEDROCK: "planted", AZURE_OPENAI_API_KEY: "planted" };
+    expect(scrubEnv(env)).toEqual(["ANTHROPIC_BASE_URL", "AWS_BEARER_TOKEN_BEDROCK", "AZURE_OPENAI_API_KEY", "CLAUDE_CODE_USE_BEDROCK", "FIN_X_KEY", "OPENAI_API_KEY"]);
     expect(env).toEqual({ PATH: "/bin" });
+    // The preflight lists every removed name.
+    const p = preflight({ harnesses: [claude], tasks: [], skipped: [], signIns: [], removed: ["ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK"], caps: CAPS, ledgerDir: tmp() });
+    expect(p.lines.join("\n")).toContain("removed from the environment: ANTHROPIC_BASE_URL, CLAUDE_CODE_USE_BEDROCK");
   });
 
   it("clamps every task's budget to the per-session limits", () => {
@@ -189,6 +209,21 @@ describe("the ledger and the caps", () => {
     expect(errs.join("\n")).toContain("--allow-more-sessions");
   });
 
+  it("more_day_sessions_needs_flag: over 40 a day needs --allow-more-sessions, which is recorded", async () => {
+    expect(() => capsOf({ maxDaySessions: 41 })).toThrow(expect.objectContaining({ code: "EVAL_SESSION_CAP", message: expect.stringContaining("--allow-more-sessions") }));
+    expect(() => capsOf({ maxDaySessions: 0 })).toThrow(expect.objectContaining({ code: "EVAL_SESSION_CAP" }));
+    expect(capsOf({ maxDaySessions: 40 })).toMatchObject({ maxDaySessions: 40, allowMoreSessions: false });
+    expect(capsOf({ maxDaySessions: 10 })).toMatchObject({ maxDaySessions: 10 });
+    const caps = capsOf({ maxDaySessions: 60, allowMoreSessions: true });
+    const dir = tmp();
+    const g = guardIn(dir, { caps });
+    expect(JSON.parse(readFileSync(join(dir, "run", "guard.json"), "utf8")).caps).toEqual({ maxSessions: 20, maxDaySessions: 60, allowMoreSessions: true });
+    g.close();
+    const errs: string[] = [];
+    expect(await main(["plan", "--cli", "fake", "--max-day-sessions", "41", "--root", tmp()], { log: () => {}, error: (s) => errs.push(s) })).toBe(2);
+    expect(errs.join("\n")).toContain("--allow-more-sessions");
+  });
+
   it("day_cap_counts_previous_runs: today's sessions of every run count against --max-day-sessions", () => {
     const dir = tmp();
     const now = new Date("2026-11-19T10:00:00Z");
@@ -220,6 +255,27 @@ describe("the ledger and the caps", () => {
     h.close();
   });
 
+  it("resumed_key_across_midnight: a key resumed on a new Berlin day is counted on that day too, once", () => {
+    const dir = tmp();
+    const day1 = new Date("2026-11-19T22:59:59Z"); // 23:59:59 CET on the 19th
+    const day2 = new Date("2026-11-19T23:00:01Z"); // 00:00:01 CET on the 20th
+    const g = guardIn(dir, { now: () => day1 });
+    expect(g.beforeSession(ctx("claude", "a"))).toEqual({ go: true });
+    g.close();
+    // The runner crashed before the start; the resume after midnight starts the session today.
+    const r = guardIn(dir, { now: () => day2 });
+    expect(r.beforeSession(ctx("claude", "a"))).toEqual({ go: true });
+    expect(r.beforeSession(ctx("claude", "a"))).toEqual({ go: true });
+    r.close();
+    const l = readLedger(dir);
+    expect(l.sessions.map((e) => [e.key, e.day])).toEqual([
+      ["claude:a:1", "2026-11-19"],
+      ["claude:a:1", "2026-11-20"],
+    ]);
+    // The run's own cap counts the key once.
+    expect(runCount(l, "claude", "r1")).toBe(1);
+  });
+
   it("counts a key once per run, however often it is resumed, and refuses a ledger it cannot read", () => {
     const dir = tmp();
     const g = guardIn(dir);
@@ -245,6 +301,33 @@ describe("the ledger and the caps", () => {
     const runDir = join(dir, "run");
     mkdirSync(runDir, { recursive: true });
     expect(() => new SubscriptionGuard({ ledgerDir: dir, runId: "x", runDir, caps: CAPS }).beforeSession(ctx("claude", "a"))).toThrow(/not open/);
+  });
+
+  it("stale_lock_waits_for_dead_runs_server: a dead holder's lock is not taken while that run's server runs", async () => {
+    const dir = tmp();
+    const dead = Number(spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" }).stdout);
+    // A stand-in server: a live process whose pid `server.json` and `finisherd.json` both name.
+    const server = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
+    try {
+      const dataDir = join(dir, "2026-11-18", "crashed", "server");
+      mkdirSync(dataDir, { recursive: true });
+      writeFileSync(join(dataDir, "server.json"), JSON.stringify({ pid: server.pid, serverData: "." }));
+      writeFileSync(join(dataDir, "finisherd.json"), JSON.stringify({ pid: server.pid, socket: "x", wsPort: 1 }));
+      writeFileSync(join(dir, "ledger.lock"), JSON.stringify({ runId: "crashed", pid: dead }));
+      expect(() => acquireLock(dir, "next")).toThrow(expect.objectContaining({ code: "EVAL_LEDGER_LOCKED", message: expect.stringContaining(`eval server (pid ${server.pid}) still runs`) }));
+      // A resume of the crashed run itself takes it over: it waits for its own session.
+      const own = acquireLock(dir, "crashed");
+      expect(own.tookOver).toMatchObject({ runId: "crashed", pid: dead });
+      own.release();
+      writeFileSync(join(dir, "ledger.lock"), JSON.stringify({ runId: "crashed", pid: dead }));
+      server.kill("SIGKILL");
+      await new Promise((r) => server.once("exit", r));
+      const next = acquireLock(dir, "next");
+      expect(next.tookOver).toMatchObject({ runId: "crashed" });
+      next.release();
+    } finally {
+      server.kill("SIGKILL");
+    }
   });
 
   it("stale_lock_taken_over: a dead holder's lock, or one left empty, is taken after the check", () => {
@@ -292,6 +375,24 @@ describe("stop rules", () => {
     expect(r.beforeSession(ctx("claude", "d"))).toMatchObject({ stop: "cli", reason: "twoInfra" });
     expect(readLedger(dir).sessions).toEqual([]);
     r.close();
+  });
+
+  it("resume_reapplies_cost_stop: a costly result before a crash stops the resumed run before anything starts", () => {
+    const dir = tmp();
+    const costly = result("claude", "a", "ok", { rec: record({ costBasis: "api", money: 1200 }) });
+    const lines: string[] = [];
+    const g = guardIn(dir, { history: [costly], log: (l) => lines.push(l) });
+    expect(g.runStopped).toMatch(/cost basis api/);
+    expect(JSON.parse(readFileSync(join(dir, "run", "guard.json"), "utf8")).runStopped).toMatch(/cost basis api/);
+    expect(g.beforeSession(ctx("claude", "b"))).toMatchObject({ stop: "run" });
+    expect(g.beforeSession(ctx("codex", "b"))).toMatchObject({ stop: "run" });
+    expect(readLedger(dir).sessions).toEqual([]);
+    expect(lines.join("\n")).toContain("the run stays stopped");
+    g.close();
+    // A plan's or a free result does not.
+    const h = guardIn(tmp(), { history: [result("claude", "a", "ok")] });
+    expect(h.runStopped).toBeUndefined();
+    h.close();
   });
 
   it("plan_limit_stops_cli: a plan limit stops that CLI as planLimit, recorded", () => {

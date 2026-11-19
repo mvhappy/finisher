@@ -17,9 +17,14 @@ one 20 s clip `a1` (2.5 s, 3 s and 1.7 s: 7.2 s in all) on `t1`, with linked aud
 - `original-untouched` (`unchangedExcept [timelineAdded]`): nothing outside the new timeline
   changed; resizing `tl1` itself, editing its clips or importing new media fails.
 
-**Known gap:** no predicate compares two timelines' content, so a new timeline of the right length
-built from other parts of the project's one asset would pass. The setup keeps that unlikely (one
-asset, uneven clip lengths); closing it needs a new predicate in `crates/fin-eval`.
+**Known gaps:** no predicate compares two timelines' content, so any new 1080x1920 timeline
+7.2 s long passes `same-length`, whatever fills it:
+- a timeline of the right length built from other parts of the project's one asset (the setup
+  keeps that unlikely: one asset, uneven clip lengths);
+- a lone 7.2 s item of another kind: a graphic, an image, or a 7.2 s nested item showing a timeline
+  that is empty.
+Closing these needs a predicate in `crates/fin-eval` that compares the new timeline's content
+with `tl1`'s.
 
 **Oracle:** adds `Vertical` (1080x1920 by default), a video track on it, and `tl1` nested at 0.
 Checked by hand with the rebuilt edit too (it passes) and with the whole clip, wrong cuts and an

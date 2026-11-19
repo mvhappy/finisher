@@ -25,11 +25,16 @@
 //   server's data is a real private folder at a short path (`shortServerData`: under the user's
 //   cache folder, else the temp folder) and `<run>/server` is a link to it: everything the runner
 //   reads goes through the link, finisherd sees only the real folder, and `run.json` names it so
-//   `pnpm eval resume` can put the link back.
+//   `pnpm eval resume` can put the link back. That folder holds the session's content (prompts,
+//   model output in `control.db`) outside `archive/`, so it is removed once every key of the run
+//   is scored (`removeServerData`, also `pnpm eval clean <runId>`).
+// - **No host paths in the run folder**: `run.json` and `server.json` name a path under the
+//   checkout relative to it, one under the home folder as `~/…` (`portablePath`), and resolve it
+//   on read (`resolvePortable`).
 import { spawn } from "node:child_process";
-import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const REPO = fileURLToPath(new URL("../../../", import.meta.url));
@@ -144,12 +149,35 @@ export function evalSettings(o: SettingsOptions): Record<string, unknown> {
 export const EVAL_SERVER_ENV: Readonly<Record<string, string>> = { FIN_DIAGNOSTICS: "off", FIN_TRAINING: "off", FIN_FONTS_OFFLINE: "1", FIN_SECRETS: "file" };
 
 /**
- * The API-key variables no eval process may see (plan 7H Decision 17), and any `FIN_*_KEY`: the
- * owner's shell may export them, and a CLI that sees one may bill the API instead of the plan.
+ * The variables no eval process may see (plan 7H Decision 17): the owner's shell may export them,
+ * and a CLI that sees one may bill an API instead of the plan, or send its calls elsewhere. Named
+ * ones here; by pattern (`isApiKeyVar`) also every `*_API_KEY`, any `FIN_*_KEY`, and what
+ * finisherd never passes to an agent (`apps/finisherd/src/env.ts` `secretName`): `CLAUDECODE`,
+ * every `CLAUDE_CODE_*` (Bedrock and Vertex switches, the OAuth token), `CODEX_ACCESS_TOKEN` and
+ * every `OPENAI_*` (the key, the base URL, the organisation and project).
  */
-export const API_KEY_VARS = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY", "OPENROUTER_API_KEY"] as const;
+export const API_KEY_VARS = [
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_AUTH_TOKEN",
+  "ANTHROPIC_BASE_URL",
+  "OPENAI_API_KEY",
+  "OPENAI_BASE_URL",
+  "CODEX_API_KEY",
+  "OPENROUTER_API_KEY",
+  "AZURE_OPENAI_API_KEY",
+  "AWS_BEARER_TOKEN_BEDROCK",
+  "CLAUDE_CODE_USE_BEDROCK",
+  "CLAUDE_CODE_USE_VERTEX",
+] as const;
 
-export const isApiKeyVar = (name: string): boolean => (API_KEY_VARS as readonly string[]).includes(name) || /^FIN_[A-Z0-9_]*_KEY$/.test(name);
+export const isApiKeyVar = (name: string): boolean =>
+  (API_KEY_VARS as readonly string[]).includes(name) ||
+  /_API_KEY$/i.test(name) ||
+  /^FIN_[A-Z0-9_]*_KEY$/.test(name) ||
+  name === "CLAUDECODE" ||
+  name.startsWith("CLAUDE_CODE_") ||
+  /^CODEX_ACCESS_TOKEN$/i.test(name) ||
+  /^OPENAI_/i.test(name);
 
 /** Removes the API-key variables from `env` (in place); answers their names, sorted, never their values. */
 export function scrubEnv(env: Record<string, string | undefined> = process.env): string[] {
@@ -180,6 +208,27 @@ const alive = (pid: number): boolean => {
   }
 };
 
+/**
+ * `p` as the run folder stores it: relative to `base` (the checkout, or the server's own data
+ * folder) when inside it (`.` for `base` itself), `~/…` when under the home folder, else as is
+ * (a temp folder). No user name or checkout path lands in a run folder's files.
+ */
+export function portablePath(p: string, base: string): string {
+  const abs = resolve(p);
+  if (abs === resolve(base)) return ".";
+  if (inside(abs, resolve(base))) return relative(resolve(base), abs);
+  return shownPath(abs);
+}
+
+/** The path `portablePath` stored, back as an absolute one (an absolute one, from an older run folder, as is). */
+export function resolvePortable(p: string, base: string): string {
+  if (p === "~" || p.startsWith("~/")) return join(homedir(), p.slice(2));
+  return isAbsolute(p) ? p : resolve(base, p);
+}
+
+/** `p` for a message: `~/…` under the home folder. */
+export const shownPath = (p: string): string => (inside(resolve(p), homedir()) ? `~/${relative(homedir(), resolve(p)).split(sep).join("/")}` : p);
+
 const socketFits = (serverData: string): boolean => process.platform === "win32" || Buffer.byteLength(join(serverData, "run", "fin.sock")) <= SOCKET_MAX;
 
 /**
@@ -188,24 +237,107 @@ const socketFits = (serverData: string): boolean => process.platform === "win32"
  * module made; else a new private folder at a short path, linked from `dataDir`.
  */
 export function shortServerData(dataDir: string): string {
+  let st;
   try {
-    if (lstatSync(dataDir).isSymbolicLink()) return realpathSync(dataDir);
-    return dataDir;
+    st = lstatSync(dataDir);
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
   }
-  if (socketFits(dataDir)) return dataDir;
-  // The cache folder first (it outlives a reboot, so a resume still finds the data), else temp.
-  const cache = process.env.XDG_CACHE_HOME || join(homedir(), process.platform === "darwin" ? "Library/Caches" : ".cache");
-  const bases = [join(cache, "fin-eval"), existsSync("/tmp") ? realpathSync("/tmp") : tmpdir()];
-  const base = bases.find((b) => socketFits(join(b, "fin-eval-XXXXXX")));
-  if (base === undefined) throw new ServerError("EVAL_SERVER", `no short folder for the server's socket (tried ${bases.join(", ")})`);
+  if (st?.isSymbolicLink() === true) {
+    const target = linkTarget(dataDir);
+    if (!existsSync(target)) throw gone(target);
+    return realpathSync(dataDir);
+  }
+  if (st !== undefined || socketFits(dataDir)) return dataDir;
+  const base = shortBase();
   mkdirSync(base, { recursive: true, mode: 0o700 });
   const real = realpathSync(mkdtempSync(join(base, "fin-eval-")));
   chmodSync(real, 0o700);
   mkdirSync(dirname(dataDir), { recursive: true });
   symlinkSync(real, dataDir, "dir");
   return real;
+}
+
+/** The folder a short server data folder is made in: the cache folder first (it outlives a reboot, so a resume still finds the data), else temp. */
+function shortBase(): string {
+  const cache = process.env.XDG_CACHE_HOME || join(homedir(), process.platform === "darwin" ? "Library/Caches" : ".cache");
+  const bases = [join(cache, "fin-eval"), existsSync("/tmp") ? realpathSync("/tmp") : tmpdir()];
+  const base = bases.find((b) => socketFits(join(b, "fin-eval-XXXXXX")));
+  if (base === undefined) throw new ServerError("EVAL_SERVER", `no short folder for the server's socket (tried ${bases.join(", ")})`);
+  return base;
+}
+
+/** Where a run in `runDir` keeps its server data: `<run>/server`, or a new `fin-eval-*` folder in the short base when the run folder is too deep for a socket. For the preflight. */
+export function serverDataPlace(runDir: string): string {
+  const dataDir = join(runDir, "server");
+  return existsSync(dataDir) || socketFits(dataDir) ? dataDir : join(shortBase(), "fin-eval-XXXXXX");
+}
+
+/** Where the link `link` points, absolute (its target need not exist). */
+const linkTarget = (link: string): string => resolve(dirname(link), readlinkSync(link));
+
+const gone = (target: string): ServerError => new ServerError("EVAL_SERVER", `the run's server data ${shownPath(target)} is gone: start a new run`);
+
+/**
+ * Throws when `<run>/server` is a link whose target is gone (cleaned, or removed with the cache):
+ * the run cannot go on without its server data.
+ */
+export function checkServerLink(runDir: string): void {
+  const link = join(runDir, "server");
+  try {
+    if (!lstatSync(link).isSymbolicLink()) return;
+  } catch {
+    return;
+  }
+  const target = linkTarget(link);
+  if (!existsSync(target)) throw gone(target);
+}
+
+/**
+ * Removes the server data a run keeps outside `archive/` (`shortServerData`'s `fin-eval-*`
+ * folder: the sessions' prompts and model output) and the run folder's link to it, after
+ * stopping a server still running on it. `serverData` is `run.json`'s, for a link already gone.
+ * Answers the folder removed, or undefined when there was none (server data under the run folder
+ * stays in `archive/`, git-ignored).
+ */
+export async function removeServerData(runDir: string, serverData?: string): Promise<string | undefined> {
+  const link = join(runDir, "server");
+  let target: string | undefined;
+  let isLink = false;
+  try {
+    isLink = lstatSync(link).isSymbolicLink();
+  } catch {
+    // no link
+  }
+  if (isLink) target = linkTarget(link);
+  else if (serverData !== undefined) target = resolvePortable(serverData, runDir);
+  if (target === undefined || inside(target, runDir) || target === resolve(link)) return undefined;
+  if (!/^fin-eval-[A-Za-z0-9]{6}$/.test(basename(target))) throw new ServerError("EVAL_SERVER", `${shownPath(target)} is not a folder this runner made (fin-eval-XXXXXX): not removed`);
+  if (isLink && existsSync(target)) {
+    const live = await attachServer(link);
+    if (live !== undefined) await stopServer(live);
+    else if (liveServerPid(link) !== undefined) throw new ServerError("EVAL_SERVER", `a server (pid ${liveServerPid(link)}) still runs on ${shownPath(target)}: not removed`);
+  }
+  const had = existsSync(target);
+  rmSync(target, { recursive: true, force: true });
+  if (isLink) rmSync(link, { force: true });
+  return had || isLink ? target : undefined;
+}
+
+/**
+ * The pid of the server `server.json` in `dataDir` names when it still runs and `finisherd.json`
+ * (the server's own) agrees; undefined otherwise. No proof by key (`attachServer` does that):
+ * enough to refuse a lock takeover while it may be the dead run's.
+ */
+export function liveServerPid(dataDir: string): number | undefined {
+  try {
+    const mine = JSON.parse(readFileSync(join(dataDir, "server.json"), "utf8")) as { pid?: unknown };
+    const info = JSON.parse(readFileSync(join(dataDir, "finisherd.json"), "utf8")) as { pid?: unknown };
+    if (typeof mine.pid === "number" && mine.pid === info.pid && alive(mine.pid)) return mine.pid;
+  } catch {
+    // no server
+  }
+  return undefined;
 }
 
 /** Starts the eval server on `dataDir` and waits until it is ready. */
@@ -249,7 +381,7 @@ export async function startServer(o: StartOptions): Promise<EvalServer> {
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
     throw e;
   }
-  writeFileSync(join(o.dataDir, "server.json"), `${JSON.stringify({ pid: info.pid, serverData })}\n`);
+  writeFileSync(join(o.dataDir, "server.json"), `${JSON.stringify({ pid: info.pid, serverData: portablePath(serverData, o.dataDir) })}\n`);
   return { serverData, dataDir: o.dataDir, info, pid: info.pid, exited, dead: () => child.exitCode !== null || child.signalCode !== null, attached: false };
 }
 
@@ -268,8 +400,9 @@ export async function attachServer(dataDir: string): Promise<EvalServer | undefi
   } catch {
     return undefined;
   }
-  if (info.pid !== mine.pid || !alive(mine.pid) || !existsSync(mine.serverData)) return undefined;
-  const ref: ServerRef = { serverData: mine.serverData, info };
+  const serverData = typeof mine.serverData === "string" ? resolvePortable(mine.serverData, dataDir) : undefined;
+  if (serverData === undefined || info.pid !== mine.pid || !alive(mine.pid) || !existsSync(serverData)) return undefined;
+  const ref: ServerRef = { serverData, info };
   try {
     await lib.consoleRpc(ref, "agent.session.list", { limit: 1 }, { confirm: false });
   } catch {

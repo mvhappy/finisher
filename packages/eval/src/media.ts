@@ -32,11 +32,23 @@ else testHooks.writeFixture(kind, path);
 /** Whether `kind` is one this directive writes (`mp4:` and `wav:` take 1 to 120 seconds). */
 export const mediaKind = (kind: string): boolean => KIND.test(kind);
 
+/** The command that builds what `--generate` runs on. */
+export const GENERATE_BUILD = "pnpm --filter @finisher/fin-node build:test";
+
+/** The folder of fin-node's test-hooks build `--generate` writes with, when it is built; else undefined. */
+export function generateBuild(env: Readonly<Record<string, string | undefined>> = process.env): string | undefined {
+  const dir = env.FIN_NODE_BINARY_DIR ?? TEST_BINARY;
+  return existsSync(dir) ? dir : undefined;
+}
+
+/** Whether `setup` has a `--generate` line (it then needs `generateBuild`). */
+export const generates = (setup: ReadonlyArray<readonly string[]>): boolean => setup.some((l) => l[0] === GENERATE);
+
 /** Writes generated media of `kind` to `path` (absolute); `Error` with the writer's message on failure. */
 export function generateMedia(kind: string, path: string): void {
   if (!mediaKind(kind)) throw new Error(`no generated media kind ${JSON.stringify(kind)} (mp4:<s>, wav:<s>, dotlottie, png)`);
-  const dir = process.env.FIN_NODE_BINARY_DIR ?? TEST_BINARY;
-  if (!existsSync(dir)) throw new Error(`fin-node's test-hooks build is missing at ${dir} (pnpm --filter @finisher/fin-node build:test)`);
+  const dir = generateBuild();
+  if (dir === undefined) throw new Error(`fin-node's test-hooks build is missing at ${process.env.FIN_NODE_BINARY_DIR ?? TEST_BINARY} (${GENERATE_BUILD})`);
   const r = spawnSync(process.execPath, ["--input-type=module", "-e", WRITER, FIN_NODE, kind, path], { encoding: "utf8", env: { ...process.env, FIN_NODE_BINARY_DIR: dir }, timeout: 60_000 });
   if (r.status !== 0) throw new Error(`generating ${kind}: ${(r.stderr || r.error?.message || `exit ${r.status}`).trim().slice(0, 300)}`);
 }
