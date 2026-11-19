@@ -5,12 +5,14 @@ Goal: macOS follow-up issues (#232, #103, #67, #32, #171 recording, #235 free ro
 Status:
 - #232 fixed (test asserts one folder on case-insensitive APFS).
 - #32 fixed in the test's waiting only (settle outlasts FSEvents' report of the start).
-- #103 no change: agent profile enforced on macOS; launcher test runs its after-close check.
-- #67 no change: causes fixed by d15573e7 (auto backup off the long-call path) and b876ef93.
+- #261 fixed (follow-up): the Linux case-sensitivity path-rule test runs over virtualFs.
+- #103, #67: no change needed; evidence in their comments.
+- #171 (macOS facts) and #235 (free rows) recorded as comments.
 
-Next step: #189 on branch mac-hook-ready; #171 recording; #235 free rows.
+Next step: coordinator review, Linux run, merge; then close #232, #32, #261, #67, #103.
 
-Blockers/questions: none.
+Blockers/questions: none on this branch (owner items are on #235 and #189).
 
-Last verification: vitest media-render-preflight, library/watch, storage, fin-node engine,
-agent-sandbox (FIN_REQUIRE_SANDBOX=1) pass on the Mac.
+Last verification (the Mac, 2026-11-19): vitest media-render-preflight, library/watch,
+agent-path-rules, storage, fin-node engine, agent-sandbox (FIN_REQUIRE_SANDBOX=1) pass;
+typecheck gate clean.
