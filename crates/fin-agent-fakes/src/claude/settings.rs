@@ -73,6 +73,18 @@ fn valid(s: &Map<String, Value>) -> bool {
         "attribution" => v
             .as_object()
             .is_some_and(|o| o.values().all(Value::is_string)),
+        // 2.1.322's `sandbox` schema (`enabled`, `autoAllowBashIfSandboxed`,
+        // `allowUnsandboxedCommands`, `failIfUnavailable` booleans; `network`, `filesystem` objects).
+        "sandbox" => v.as_object().is_some_and(|o| {
+            o.iter().all(|(k, v)| match k.as_str() {
+                "enabled"
+                | "failIfUnavailable"
+                | "autoAllowBashIfSandboxed"
+                | "allowUnsandboxedCommands" => v.is_boolean(),
+                "network" | "filesystem" => v.is_object(),
+                _ => true,
+            })
+        }),
         "permissions" => v.as_object().is_some_and(|p| {
             p.iter().all(|(k, v)| match k.as_str() {
                 "allow" | "ask" | "deny" | "additionalDirectories" => is_strs(v),

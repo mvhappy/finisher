@@ -134,7 +134,7 @@ const WRITE_TOOLS: [(&str, &str); 3] = [
 ];
 
 /// `p` without `.` and `..` (lexically: no link is followed).
-fn normal(p: &Path) -> PathBuf {
+pub(super) fn normal(p: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for c in p.components() {
         match c {
