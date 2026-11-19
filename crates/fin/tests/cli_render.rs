@@ -766,8 +766,14 @@ fn render_watch_skips_unknown_event_types() {
     assert_eq!(out.status.code(), Some(0), "{stdout}{stderr}");
     let doc: Value = serde_json::from_str(stdout.trim()).unwrap();
     assert_eq!(doc["frames"], 15, "{doc}");
-    assert!(!stderr.contains("failed"), "the unknown event was shown: {stderr}");
-    assert!(!stderr.contains("\"?\""), "an event without a job was shown: {stderr}");
+    assert!(
+        !stderr.contains("failed"),
+        "the unknown event was shown: {stderr}"
+    );
+    assert!(
+        !stderr.contains("\"?\""),
+        "an event without a job was shown: {stderr}"
+    );
 }
 
 #[cfg(unix)]
