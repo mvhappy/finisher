@@ -28,7 +28,7 @@ import type { PluginTables } from "./tables.ts";
 export type BundledIntegrity = "hashesOnly" | "signed";
 
 /**
- * `hashesOnly` on every build before sub-project 11 (TASKS: its code-signature check over the
+ * `hashesOnly` on every build before sub-project 11 (its code-signature check over the
  * bundled resources reports `signed`): no build is signed yet.
  */
 export const bundledIntegrity = (): BundledIntegrity => "hashesOnly";

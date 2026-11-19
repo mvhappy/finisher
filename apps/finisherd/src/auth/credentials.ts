@@ -392,7 +392,7 @@ export class Credentials {
   /**
    * Writes every ended row not saved yet. A failure (a busy store) is retried after 1 s,
    * doubling up to a minute, until it lands; meanwhile the row is ended in memory. Until then a
-   * restart would bring the credential back (TASKS records it).
+   * restart would bring the credential back (an accepted residual).
    */
   persist(): void {
     if (this.#retry !== undefined) {

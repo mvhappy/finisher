@@ -21,7 +21,9 @@ export const OUT = "apps/finisherd/src/agent/codex/generated/protocol.ts";
 
 /**
  * The client requests the adapter sends: `codex/rpc.ts`'s `ALLOWED_METHODS` must be exactly this
- * list (the gate checks). `thread/inject_items` is not here (Decision 17: only if Task 0 adopts it).
+ * list (the gate checks). `thread/inject_items` is not here (Decision 17: only if Task 0 adopts it);
+ * `plugin/installed`, `mcpServerStatus/list` and `app/installed` left with Task 9R (the user's own
+ * plugins, apps and MCP servers load, so nothing checks them).
  */
 export const CLIENT_METHODS = [
   "initialize",
@@ -38,9 +40,6 @@ export const CLIENT_METHODS = [
   "configRequirements/read",
   "skills/list",
   "hooks/list",
-  "plugin/installed",
-  "mcpServerStatus/list",
-  "app/installed",
   "experimentalFeature/list",
 ];
 

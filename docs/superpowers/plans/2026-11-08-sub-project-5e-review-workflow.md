@@ -22,7 +22,7 @@
 
 **Tech Stack:** Node 24.22 (`node:sqlite`), Effect 4.0.6, vitest, fast-check 4 (already a dev dependency); Rust 2024 (`proptest` as already used by `fin-store`'s property tests). **No new dependency.**
 
-**Spec:** `docs/specs/2026-11-07-sub-project-5-control-plane-design.md` revision 6: §1.2 (live re-planning cut), §2 principles 7 and 9, §3.1 (`reviews` chain), §3.3 (`history.drop`, `review.merge`, `review.policy` audit kinds), §3.4 (`review.verdict`), §3.5, §4.4 stages 5–7 and §4.5 (`branch.protected`, `review.write`, `review.decide`), **§8** (all of it), §11 Decisions 28–32, §12 decisions 1 and 5, §13 (the `drop` and auto-merge risks), §14 items 6–8. Sub-project 4 spec §4.2 (field order), §4.4 (merges, `DEPENDS_ON_SKIPPED`). Agent runtime spec §1.7 items 5–6, §6.5, §12.5. The 7A-2 Task 11 note in `TASKS.md` on `sp7a2-t11` (the verdict fields and `kindVersion("review.verdict", "agent")`). The 8A Task 9b follow-up (`plugin_suggestions` → `pluginSuggestion` items).
+**Spec:** `docs/specs/2026-11-07-sub-project-5-control-plane-design.md` revision 6: §1.2 (live re-planning cut), §2 principles 7 and 9, §3.1 (`reviews` chain), §3.3 (`history.drop`, `review.merge`, `review.policy` audit kinds), §3.4 (`review.verdict`), §3.5, §4.4 stages 5–7 and §4.5 (`branch.protected`, `review.write`, `review.decide`), **§8** (all of it), §11 Decisions 28–32, §12 decisions 1 and 5, §13 (the `drop` and auto-merge risks), §14 items 6–8. Sub-project 4 spec §4.2 (field order), §4.4 (merges, `DEPENDS_ON_SKIPPED`). Agent runtime spec §1.7 items 5–6, §6.5, §12.5. The 7A-2 Task 11 note in the tracker of the time (since retired; open items are Gitea issues) on `sp7a2-t11` (the verdict fields and `kindVersion("review.verdict", "agent")`). The 8A Task 9b follow-up (`plugin_suggestions` → `pluginSuggestion` items).
 
 **Branch:** `sp5e-review`, stacked on `sp4c-edit-breadth` (the integration branch, which holds 4B and 5A). It needs neither 5B nor 5C-2 nor 7A-2:
 - **7A-2** (on `sp7a2-*`, not yet merged) adds `chain/hooks.ts` and the outcome tracker. 5E does not use the chain's `after` hook (it sees successes only, and 5E needs merge conflicts): `history.ts` calls 5E's observer directly (Decision 21). When 7A-2 merges, its tracker finds `review.verdict` at version 1 and starts emitting; `review.merge` is not a history RPC, so the tracker never double-counts it (the 7A note).
@@ -49,7 +49,7 @@
 - **Before each commit, every task runs** `rtk cargo test --workspace`, `rtk pnpm test` and `rtk pnpm gates`; tasks that touch `fin` or the server's answers also run `rtk pnpm e2e` once at the end.
 - Commits use Conventional Commits, author `mvhappy <333925574+mvhappy@users.noreply.github.com>`, trailer `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 - Prefix shell commands with `rtk`, after `source .superpowers/env.sh`.
-- **Tracker:** each task ticks its line in `TASKS.md` under "Sub-project 5E", in the same commit.
+- **Tracker:** each task ticks its line in the branch's `.work/` handoff file, in the same commit.
 - **Batches:**
   - A: Tasks 1 → 2 → 3 (the store layer, in order); Task 4 beside them;
   - B: Task 5, then Task 6;
@@ -77,7 +77,7 @@
 8. **Chain `reviews`, migration `0001`** (spec §3.1, §8.1): `reviews {id, projectId, kind, state, source?, target?, snapshot (JSON), title, summary?, requestedBy (JSON {principal, actor}), createdAt, updatedAt, closedAt?, closedBy?, mergeId?, rederived, subject? (JSON: a conflict list or a plugin id)}`; `review_decisions {itemId, txId, decision: accept|reject, decidedBy, reason?, at}` keyed by `(itemId, txId)`, so decisions survive refreshes (spec §8.2); `review_events {id, itemId, at, kind, by, details}`; `review_comments` (spec §8.1); `branch_policy {projectId, protected (JSON ids), requireReview, autoMerge (JSON)}`; and **`review_verdicts {itemId, kind: qa|critic, snapshot, pass, verdictId, at}`**, reserved for sub-project 10 (5E writes it only in tests). Indexed on `(projectId, state)` and `(projectId, source, target)`.
 9. **Snapshot** `{sourceSeq, sourceHash, targetSeq, targetHash, plannedAt}`: `expect` must match the seqs and hashes (`plannedAt` is ignored), so a rewind to the same seq is caught. The change list is derived, cached in memory per `(itemId, snapshot)` (the newest 64), and re-planned on a miss, never stored. `review.get` reports `stale: true` when either head's seq or hash moved.
 10. **One open `branchReview` per `(projectId, source, target)`**: requesting it again answers the open item with `existing: true` (title and summary unchanged). At most 256 open items per project (`REVIEW_LIMIT`, exit 4). Titles 1–200 characters, summaries ≤ 8 KiB, comments ≤ 16 KiB and ≤ 1,000 per item, reasons ≤ 2 KiB; no control characters but newlines.
-11. **Plugin suggestions** (the 8A follow-up): `plugin.suggest` writes a `pluginSuggestion` item (`subject {pluginId}`, `title` the plugin id, `summary` the reason, `requestedBy` the suggester) instead of a `plugin_suggestions` row. At start, after every chain has migrated, rows still in `plugin_suggestions` are moved in one transaction (inserted if absent by id, then deleted); the table stays, unwritten, and a later `plugins` migration drops it (a `TASKS.md` follow-up: dropping it in this plan's migrations would race the move across chains). A person closes a suggestion with `review.close {state: dismissed | rejected}`; installing the plugin supersedes its open suggestions. `review.decide`, `review.merge` and `review.refresh` on a `pluginSuggestion` or `mergeConflict` item are `INVALID_REQUEST {reason: kind}`. **Decision (2026-11-08, coordinator):** as written.
+11. **Plugin suggestions** (the 8A follow-up): `plugin.suggest` writes a `pluginSuggestion` item (`subject {pluginId}`, `title` the plugin id, `summary` the reason, `requestedBy` the suggester) instead of a `plugin_suggestions` row. At start, after every chain has migrated, rows still in `plugin_suggestions` are moved in one transaction (inserted if absent by id, then deleted); the table stays, unwritten, and a later `plugins` migration drops it (a Gitea issue: dropping it in this plan's migrations would race the move across chains). A person closes a suggestion with `review.close {state: dismissed | rejected}`; installing the plugin supersedes its open suggestions. `review.decide`, `review.merge` and `review.refresh` on a `pluginSuggestion` or `mergeConflict` item are `INVALID_REQUEST {reason: kind}`. **Decision (2026-11-08, coordinator):** as written.
 
 ### The workflow
 
@@ -135,7 +135,7 @@
 
 **Files:**
 - Create: `crates/fin-core/src/history/drops.rs`.
-- Modify: `crates/fin-core/src/record/{mod.rs (`Drop`, `drops`, `undrops`, `record_format`), link.rs (`Link::Drop`)}`, `crates/fin-core/src/history/{candidates.rs (dropped origins → `DROPPED`), merged.rs (`left_to_merge`), mod.rs (`LogView` gains `drops_on(lineage)` with a default that reads records)}`, `crates/fin-core/src/rebase/conflict.rs` (`reasons::DROPPED`), `crates/fin-core/src/lib.rs`, the regenerated types, `TASKS.md`.
+- Modify: `crates/fin-core/src/record/{mod.rs (`Drop`, `drops`, `undrops`, `record_format`), link.rs (`Link::Drop`)}`, `crates/fin-core/src/history/{candidates.rs (dropped origins → `DROPPED`), merged.rs (`left_to_merge`), mod.rs (`LogView` gains `drops_on(lineage)` with a default that reads records)}`, `crates/fin-core/src/rebase/conflict.rs` (`reasons::DROPPED`), `crates/fin-core/src/lib.rs`, the regenerated types.
 - Test: `crates/fin-core/tests/drops.rs`, `crates/fin-core/tests/record.rs` (extended).
 
 **Interfaces:**
@@ -158,7 +158,7 @@ Decisions 1–3.
 
 **Files:**
 - Create: `crates/fin-store/src/history_ops/drop.rs`, `crates/fin-store/src/migrations/m0006_drops.rs` (was `m0004_drops.rs`), `crates/fin-store/tests/drops.rs`, `crates/fin-store/tests/format_v3.rs`.
-- Modify: `crates/fin-store/src/segment.rs` (`version_for`, `version_for_branch`, `READER_VERSION = 3`), `crates/fin-store/src/{derived.rs, rebuild/*, import/*}` (the index maintained and rebuilt), `crates/fin-store/src/history.rs` (`SqlLog` serves `drops_on` from the index), `crates/fin-store/src/wire.rs` (`DropReq`), `crates/fin-node/src/history.rs` (`drop`), `packages/fin-node` (typings), the regenerated types, `TASKS.md`.
+- Modify: `crates/fin-store/src/segment.rs` (`version_for`, `version_for_branch`, `READER_VERSION = 3`), `crates/fin-store/src/{derived.rs, rebuild/*, import/*}` (the index maintained and rebuilt), `crates/fin-store/src/history.rs` (`SqlLog` serves `drops_on` from the index), `crates/fin-store/src/wire.rs` (`DropReq`), `crates/fin-node/src/history.rs` (`drop`), `packages/fin-node` (typings), the regenerated types.
 - Test: the files above; a 4C-era fixture project (checked in under `crates/fin-store/tests/fixtures/`, made by the 4C build beside `fixture_4b.rs`'s) opens with identical state.
 
 **Interfaces:**
@@ -179,7 +179,7 @@ Decisions 4, 5.
 
 **Files:**
 - Create: `crates/fin-core/src/history/{limits.rs, review.rs}`, `crates/fin-store/src/history_ops/review_plan.rs`.
-- Modify: `crates/fin-core/src/history/merge.rs` (call-site lines: the limits and the explain sink), `crates/fin-store/src/history_ops/merge.rs` (`MergeReq.include`, `source_up_to`), `crates/fin-store/src/wire.rs` (`MergeReport.not_included`, `ReviewPlan`), `crates/fin-node/src/history.rs` (`reviewPlan`), `packages/contracts/src/history.ts` (`HistoryMergePayload` gains `include`, `sourceUpTo`), `crates/fin/src/commands/history.rs` (`--include`, `--up-to`), the regenerated types, the RPC fixtures, `TASKS.md`.
+- Modify: `crates/fin-core/src/history/merge.rs` (call-site lines: the limits and the explain sink), `crates/fin-store/src/history_ops/merge.rs` (`MergeReq.include`, `source_up_to`), `crates/fin-store/src/wire.rs` (`MergeReport.not_included`, `ReviewPlan`), `crates/fin-node/src/history.rs` (`reviewPlan`), `packages/contracts/src/history.ts` (`HistoryMergePayload` gains `include`, `sourceUpTo`), `crates/fin/src/commands/history.rs` (`--include`, `--up-to`), the regenerated types, the RPC fixtures.
 - Test: `crates/fin-core/tests/merge_limits.rs`, `crates/fin-store/tests/merge.rs` (extended), `crates/fin/tests/cli_history.rs` (extended).
 
 **Interfaces:**
@@ -199,7 +199,7 @@ Decisions 6, 7.
 
 **Files:**
 - Create: `crates/fin-core/src/events/payloads/review.rs`.
-- Modify: `crates/fin-core/src/events/{kinds.rs (`review.verdict` v 1 [Finisherd, Agent]), names.rs (the tables of Decision 20; `RPC_METHODS` for every 5E RPC), payloads/{mod.rs, reserved.rs (drop `ReviewVerdict`)}}`, the regenerated schema and `generated.ts`, `TASKS.md` (the diagnostics follow-up "Sub-project 10: review verdicts" moves here).
+- Modify: `crates/fin-core/src/events/{kinds.rs (`review.verdict` v 1 [Finisherd, Agent]), names.rs (the tables of Decision 20; `RPC_METHODS` for every 5E RPC), payloads/{mod.rs, reserved.rs (drop `ReviewVerdict`)}}`, the regenerated schema and `generated.ts`, the branch's `.work/` handoff file (the diagnostics follow-up "Sub-project 10: review verdicts" moves here).
 - Test: `crates/fin-core/tests/events.rs` (goldens), `packages/fin-node/test/journal-sources.test.ts` (extended).
 
 **Interfaces:**
@@ -218,7 +218,7 @@ Decision 20.
 
 **Files:**
 - Create: `packages/contracts/src/{reviews.ts, review-rpcs.ts}`, `apps/finisherd/src/control/migrations/reviews/0001.ts`, `apps/finisherd/src/reviews/{store.ts, hub.ts}`, `crates/fin/src/commands/drop.rs`.
-- Modify: `packages/contracts/src/{rpc.ts (spread `REVIEW_RPCS`), history.ts (`history.drop`), scopes.ts (rules; resolver `review`; `RuleFacts.protectedTarget`; `RuleOf.protectedNeeds`), audit.ts (`review.policy`; details of `history.drop`, `review.merge`), index.ts}`, `apps/finisherd/src/history.ts` (`drop` op), `apps/finisherd/src/handlers.ts` (`history.drop`; stub review handlers until Task 7), `apps/finisherd/src/chain/resolve.ts` (the `review` resolver), `crates/fin/src/{output.rs, commands/mod.rs, registry.rs}`, `apps/finisherd/src/console/exit-codes.ts`, `TASKS.md`.
+- Modify: `packages/contracts/src/{rpc.ts (spread `REVIEW_RPCS`), history.ts (`history.drop`), scopes.ts (rules; resolver `review`; `RuleFacts.protectedTarget`; `RuleOf.protectedNeeds`), audit.ts (`review.policy`; details of `history.drop`, `review.merge`), index.ts}`, `apps/finisherd/src/history.ts` (`drop` op), `apps/finisherd/src/handlers.ts` (`history.drop`; stub review handlers until Task 7), `apps/finisherd/src/chain/resolve.ts` (the `review` resolver), `crates/fin/src/{output.rs, commands/mod.rs, registry.rs}`, `apps/finisherd/src/console/exit-codes.ts`.
 - Test: `packages/contracts/src/scopes.test.ts`, `apps/finisherd/test/reviews-store.test.ts`, `crates/fin/tests/cli_drop.rs`.
 
 **Interfaces:**
@@ -246,7 +246,7 @@ Decisions 8–10, 17, 23, 26.
 
 **Files:**
 - Create: `apps/finisherd/src/chain/protected.ts`, `apps/finisherd/src/reviews/{policy.ts, gate.ts}`.
-- Modify: `apps/finisherd/src/chain/policy.ts` (`DEFAULT_POLICIES`), `apps/finisherd/src/chain/chain.ts` (`BRANCH_PROTECTED` → rule `protectedBranches` in `DENIALS` exists; the gate held from the policy stage to the answer for writes), `apps/finisherd/src/handlers.ts` (`review.policy`, `review.policy.get`), `TASKS.md`.
+- Modify: `apps/finisherd/src/chain/policy.ts` (`DEFAULT_POLICIES`), `apps/finisherd/src/chain/chain.ts` (`BRANCH_PROTECTED` → rule `protectedBranches` in `DENIALS` exists; the gate held from the policy stage to the answer for writes), `apps/finisherd/src/handlers.ts` (`review.policy`, `review.policy.get`).
 - Test: `apps/finisherd/test/protected.test.ts`, `apps/finisherd/test/policy-gate.test.ts`, `crates/fin-store/tests/guard.rs` (extended: `deny_branches` with a rename between check and write).
 
 **Interfaces:**
@@ -267,7 +267,7 @@ Decisions 16–19.
 
 **Files:**
 - Create: `apps/finisherd/src/reviews/{plan.ts, workflow.ts, verdicts.ts, rpc.ts}`.
-- Modify: `apps/finisherd/src/handlers.ts` (spread `reviewHandlers`), `apps/finisherd/src/main.ts` (the reviews layer), `apps/finisherd/src/history.ts` (`committedOf` for drops), `TASKS.md`.
+- Modify: `apps/finisherd/src/handlers.ts` (spread `reviewHandlers`), `apps/finisherd/src/main.ts` (the reviews layer), `apps/finisherd/src/history.ts` (`committedOf` for drops).
 - Test: `apps/finisherd/test/reviews-workflow.test.ts`, `apps/finisherd/test/reviews-verdicts.test.ts`.
 
 **Interfaces:**
@@ -293,7 +293,7 @@ Decisions 9, 12–15, 20.
 
 **Files:**
 - Create: `apps/finisherd/src/reviews/{conflicts.ts, rederive.ts, suggestions.ts}`.
-- Modify: `apps/finisherd/src/history.ts` (hand `history.merge` outcomes to `Reviews.observeMerge`; call-site lines), `apps/finisherd/src/projects.ts` (call re-derivation after a project loads; call-site lines), `apps/finisherd/src/plugins/lifecycle.ts` (`suggest` writes an item; installing supersedes), `apps/finisherd/src/main.ts` (the suggestion move after every chain migrated; re-derivation after `control.reset`), `TASKS.md` (the 8A follow-up ticked; a new follow-up to drop `plugin_suggestions` in a later `plugins` migration).
+- Modify: `apps/finisherd/src/history.ts` (hand `history.merge` outcomes to `Reviews.observeMerge`; call-site lines), `apps/finisherd/src/projects.ts` (call re-derivation after a project loads; call-site lines), `apps/finisherd/src/plugins/lifecycle.ts` (`suggest` writes an item; installing supersedes), `apps/finisherd/src/main.ts` (the suggestion move after every chain migrated; re-derivation after `control.reset`), the branch's `.work/` handoff file (the 8A follow-up ticked; a new follow-up to drop `plugin_suggestions` in a later `plugins` migration).
 - Test: `apps/finisherd/test/reviews-conflicts.test.ts`, `apps/finisherd/test/reviews-rederive.test.ts`, `apps/finisherd/test/plugins-lifecycle.test.ts` (`suggest_records_plugin_suggestion` now expects an item).
 
 Decisions 11, 21, 22.
@@ -306,7 +306,7 @@ Decisions 11, 21, 22.
 
 **Files:**
 - Create: `apps/finisherd/src/reviews/auto-merge.ts`.
-- Modify: `apps/finisherd/src/reviews/policy.ts` (`AUTO_MERGE_AVAILABLE = false`), `apps/finisherd/src/diagnostics.ts` (the `policy` actor's `by: policy`, `via: autoMerge`), `TASKS.md` (the sub-project 7 line "Auto merge needs sub-project 10" notes what exists).
+- Modify: `apps/finisherd/src/reviews/policy.ts` (`AUTO_MERGE_AVAILABLE = false`), `apps/finisherd/src/diagnostics.ts` (the `policy` actor's `by: policy`, `via: autoMerge`), the branch's `.work/` handoff file (the sub-project 7 line "Auto merge needs sub-project 10" notes what exists).
 - Test: `apps/finisherd/test/reviews-auto-merge.test.ts`.
 
 **Interfaces:**
@@ -326,7 +326,7 @@ Decision 19.
 
 **Files:**
 - Create: `crates/fin/src/commands/review.rs`, `apps/finisherd/src/console/commands/review.ts`.
-- Modify: `crates/fin/src/{commands/mod.rs, registry.rs, main.rs (call-site lines)}`, `apps/finisherd/src/console/main.ts` (`COMMANDS`, `HELP`), `TASKS.md`.
+- Modify: `crates/fin/src/{commands/mod.rs, registry.rs, main.rs (call-site lines)}`, `apps/finisherd/src/console/main.ts` (`COMMANDS`, `HELP`).
 - Test: `crates/fin/tests/cli_review.rs`, `apps/finisherd/test/console-review.test.ts`.
 
 Decisions 24, 25.
@@ -355,10 +355,10 @@ Decisions 24, 25.
 
 ### Task 12: Spec as built, architecture pointer, README and tracker — tier: sonnet — after Task 11
 
-**Files:** `docs/specs/2026-11-07-sub-project-5-control-plane-design.md` (§8 rewritten **as built**, with a §8.8 mapping every Decision of this plan to As built or Deviation, §8.9 owner decisions and review fixes, §8.10 residuals; §3.1, §3.3 and §3.4 updated), `docs/specs/2026-11-04-sub-project-4-core-breadth-design.md` (§4.2's field order and the `drop` kind; §4.4's `include`/`sourceUpTo` and `DROPPED`; a pointer to sp5 §8.3), `docs/specs/2026-11-01-finisher-architecture-design.md` (a §27 item "Sub-project 5E as built"; §6.4 and §11.3 point at §8), `README.md` ("Reviews": requesting, deciding, merging, `fin drop`, protected branches and the console policy; "Security model": what protected branches bind before 7C), `TASKS.md`.
+**Files:** `docs/specs/2026-11-07-sub-project-5-control-plane-design.md` (§8 rewritten **as built**, with a §8.8 mapping every Decision of this plan to As built or Deviation, §8.9 owner decisions and review fixes, §8.10 residuals; §3.1, §3.3 and §3.4 updated), `docs/specs/2026-11-04-sub-project-4-core-breadth-design.md` (§4.2's field order and the `drop` kind; §4.4's `include`/`sourceUpTo` and `DROPPED`; a pointer to sp5 §8.3), `docs/specs/2026-11-01-finisher-architecture-design.md` (a §27 item "Sub-project 5E as built"; §6.4 and §11.3 point at §8), `README.md` ("Reviews": requesting, deciding, merging, `fin drop`, protected branches and the console policy; "Security model": what protected branches bind before 7C).
 
 - [ ] **Step 1:** Write the as-built notes from the code; list every deviation (at least Decision 3's `excluded`, and Decision 15, which the owner confirmed: the spec's wording changes).
-- [ ] **Step 2: TASKS:** tick the 5E lines, the 8A follow-up and the 7A Task 11 note ("5E registers `review.verdict` v1"); add follow-ups: drop `plugin_suggestions` in a later `plugins` migration; sub-project 10 records `review_verdicts` and flips `AUTO_MERGE_AVAILABLE`; sub-project 7 delivers `changesRequested` as a turn.
+- [ ] **Step 2: Handoff:** tick the 5E lines, the 8A follow-up and the 7A Task 11 note ("5E registers `review.verdict` v1"); add follow-ups: drop `plugin_suggestions` in a later `plugins` migration; sub-project 10 records `review_verdicts` and flips `AUTO_MERGE_AVAILABLE`; sub-project 7 delivers `changesRequested` as a turn.
 - [ ] **Step 3: Run** the gates → PASS. **Commit** `docs: record sub-project 5E as built`.
 
 ### Task 13: Cross-platform validation (controller-run; needs hosts) — tier: opus (controller)
@@ -368,7 +368,7 @@ On macOS, Windows 11 and the Linux VM; host details in `archive/hosts.md`.
 - [ ] **Step 1:** `cargo test --workspace`, `pnpm test`, `pnpm gates`, `pnpm e2e` on each OS.
 - [ ] **Step 2: Mixed versions on a shared folder** (the 4A lease setup, SMB between two OSes): a 5E server writes a `drop` record; a 4C-era build opens the project read-only with `NEWER_FORMAT` and changes nothing; the 5E server keeps writing.
 - [ ] **Step 3: Followers:** a follower on another OS imports the drop and merge records in another order and derives the same `merged` state and the same review plan.
-- [ ] **Step 4: Measure** and record (TASKS and spec): `review_plan` and a limited merge on a branch of 1,000 records (p50/p99), `review.get` from the cache and after a miss, `dropped_for` on a deep lineage.
+- [ ] **Step 4: Measure** and record (in the spec): `review_plan` and a limited merge on a branch of 1,000 records (p50/p99), `review.get` from the cache and after a miss, `dropped_for` on a deep lineage.
 - [ ] **Step 5:** Fix what fails (one commit each, with a test); re-run Step 1.
 
 ---

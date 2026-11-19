@@ -243,6 +243,23 @@ fn asset_add_matte_then_mask_set() {
     assert_eq!(ok(fin(&server.sd, &dir, &["status"]))["rev"], 5);
 }
 
+/// 6D Decisions 17 and 27: `fin asset add` of a Lottie template thorvg refuses (a composition
+/// past the shim's 100,000 px) is refused by `asset.probe`'s `media.templateCheck`, exit 3 with
+/// `TEMPLATE_INVALID {reason: loadFailed}`, and nothing commits.
+#[test]
+fn probe_refuses_invalid_template() {
+    let Some((server, dir)) = project("probe_refuses_invalid_template") else {
+        return;
+    };
+    let mut bad = fin_probe::fixtures::sample_lottie();
+    bad["w"] = json!(200_000);
+    fin_probe::fixtures::write_dotlottie(&dir.join("bad.lottie"), &bad, true);
+    let run = fin(&server.sd, &dir, &["asset", "add", "bad.lottie"]);
+    assert_error(&run, 3, "TEMPLATE_INVALID");
+    assert_eq!(run.json["error"]["details"]["reason"], "loadFailed");
+    assert_eq!(ok(fin(&server.sd, &dir, &["status"]))["rev"], 0);
+}
+
 #[test]
 fn missing_media_is_asset_not_found_with_the_resolved_path() {
     let Some((server, dir)) = project("missing_media_is_asset_not_found_with_the_resolved_path")
