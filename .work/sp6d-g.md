@@ -9,11 +9,12 @@ Plan `docs/superpowers/plans/2026-11-14-sub-project-6d-layers.md` Batch G Task 2
 - No fin command inserts an adjustment layer: the scenario commits that `item.insert` by `tx.commit`.
 
 ## Next step
-- Full set on the final commit; reel goldens re-blessed only if `pnpm e2e` shows they moved.
+- Coordinator lands it; Task 26 reuses the layers scenario (no fin command inserts an adjustment layer yet).
 
 ## Blockers/questions
 - none
 
 ## Last verification
+- Full set: fmt, clippy, cargo test (5345/1 env EAGAIN, host_common 29/29 serial), pnpm test 5322, gates 41, e2e 21 scenarios, sandbox 63.
 - `node scripts/e2e.mjs --skip-build layers` PASS twice (T1 worst 58.2 dB, max 3; T0 equal).
 - `cargo test -p fin-compositor --test corpus_layers` 2/2; fin-workers replay tests 3/3.

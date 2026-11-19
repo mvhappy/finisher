@@ -529,7 +529,7 @@ Also (Decision 27): `apps/finisherd/src/media/template-gate.ts` (the commit gate
 
 **Failing tests first:** the scenario run before the goldens exist fails; `no_layer_unavailable_in_corpus` (every eval corpus project rendered by the reference: no `LAYER_UNAVAILABLE {reason: notYet}`).
 
-- [ ] Tests → FAIL; bless; `rtk pnpm e2e`, the full set → PASS. **Commit** `test(e2e): the layers scenario`.
+- [x] Tests → FAIL; bless; `rtk pnpm e2e`, the full set → PASS. **Commit** `test(e2e): the layers scenario`.
 
 ### Task 26: Performance and Linux validation (controller-run) — tier: opus (controller)
 
