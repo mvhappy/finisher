@@ -24,7 +24,7 @@ use crate::traits::BackendId;
 
 // The codec state machines: VP9 (Task 6) and AV1 (Task 7).
 #[allow(dead_code)]
-pub(crate) mod av1;
+pub mod av1;
 mod decoder;
 mod guard;
 mod output;
