@@ -4,7 +4,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { crc32, deflateSync } from "node:zlib";
+import { crc32 } from "node:zlib";
 import { assertEqual, log } from "./lib.mjs";
 import { machineClass } from "./look-lib.mjs";
 
@@ -26,6 +26,34 @@ const chunk = (type, data) => {
   return Buffer.concat([head, data, crc]);
 };
 
+/**
+ * `data` as a zlib stream of stored (uncompressed) deflate blocks, with its Adler-32: the same
+ * bytes from every Node and zlib version (a compressor's output may change between them, and
+ * the fixtures' digest keys the T0 goldens).
+ */
+export function zlibStored(data) {
+  const parts = [Buffer.from([0x78, 0x01])];
+  for (let at = 0; at < data.length || at === 0; at += 65535) {
+    const block = data.subarray(at, Math.min(data.length, at + 65535));
+    const head = Buffer.alloc(5);
+    head[0] = at + 65535 >= data.length ? 1 : 0;
+    head.writeUInt16LE(block.length, 1);
+    head.writeUInt16LE(~block.length & 0xffff, 3);
+    parts.push(head, block);
+    if (data.length === 0) break;
+  }
+  let a = 1;
+  let b = 0;
+  for (const byte of data) {
+    a = (a + byte) % 65521;
+    b = (b + a) % 65521;
+  }
+  const adler = Buffer.alloc(4);
+  adler.writeUInt32BE(((b << 16) | a) >>> 0, 0);
+  parts.push(adler);
+  return Buffer.concat(parts);
+}
+
 /** An 8-bit RGBA PNG of `width × height` whose pixel `(x, y)` is `pixel(x, y)` (`[r, g, b, a]`). */
 export function pngBytes(width, height, pixel) {
   const raw = Buffer.alloc((width * 4 + 1) * height);
@@ -38,7 +66,7 @@ export function pngBytes(width, height, pixel) {
   ihdr.writeUInt32BE(height, 4);
   ihdr.set([8, 6, 0, 0, 0], 8);
   const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  return Buffer.concat([sig, chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw, { level: 9 })), chunk("IEND", Buffer.alloc(0))]);
+  return Buffer.concat([sig, chunk("IHDR", ihdr), chunk("IDAT", zlibStored(raw)), chunk("IEND", Buffer.alloc(0))]);
 }
 
 /** The image layer's picture: 400 × 300, a warm diagonal ramp, a transparent hole in its middle. */

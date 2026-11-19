@@ -3,7 +3,7 @@
   "entries": [
     {
       "class": "linux-x86_64",
-      "fixtures": "ad6b74a1753f9e1dab041e3dc3a00d83f947846a9b845195237eb27e5352e3fc",
+      "fixtures": "ee08741e5241c930c5e40b479668a71c319626ecf5be197b8c406f8c9c6d70c1",
       "frames": [
         {
           "at": "19/40",

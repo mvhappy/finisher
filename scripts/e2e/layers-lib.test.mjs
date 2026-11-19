@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { crc32 } from "node:zlib";
-import { gradeCube, pngBytes, templateLottie, zipBytes } from "./layers-lib.mjs";
+import { crc32, inflateSync } from "node:zlib";
+import { gradeCube, pngBytes, templateLottie, zipBytes, zlibStored } from "./layers-lib.mjs";
 import { readPng } from "./look-lib.mjs";
 
 // The layers scenario's fixtures are written in code: each writer must make a file its reader
@@ -61,4 +61,11 @@ test("the LUT is a 9³ cube with every value in its domain", () => {
   const rows = lines.filter((l) => /^[0-9.]+ [0-9.]+ [0-9.]+$/.test(l));
   assert.equal(rows.length, 9 ** 3);
   for (const r of rows) for (const v of r.split(" ").map(Number)) assert.ok(v >= 0 && v <= 1, r);
+});
+
+test("stored zlib streams inflate back, across block boundaries", () => {
+  for (const n of [0, 1, 65535, 65536, 200000]) {
+    const data = Buffer.from(Array.from({ length: n }, (_, i) => (i * 7 + (i >> 9)) & 255));
+    assert.deepEqual(inflateSync(zlibStored(data)), data, `${n} bytes`);
+  }
 });
