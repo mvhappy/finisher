@@ -57,6 +57,15 @@ function listProjects(registry: ProjectListDeps["registry"], principal: Principa
 }
 
 /**
+ * A by-id open's own refusals (#318): a folder that changed after the checks (the store's and
+ * the registry's answers name it) is told as `projectIdMoved`, naming no folder.
+ */
+export function byIdAnswer<A, R>(projectId: string | undefined, self: Effect.Effect<A, FinError, R>): Effect.Effect<A, FinError, R> {
+  if (projectId === undefined) return self;
+  return Effect.mapError(self, (e) => (e.code !== "PROJECT_NOT_FOUND" ? e : (e.details as { reason?: unknown } | undefined)?.reason === "changed" ? projectIdMoved(projectId) : projectIdUnknown(projectId)));
+}
+
+/**
  * The folder `project.open` opens: the resolved `dir`, by folder or by id. By id the chain
  * resolved the recorded folder (none for an unknown id) and `openedProject` only when that
  * folder still names the project.

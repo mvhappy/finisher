@@ -131,6 +131,11 @@ describe("a device's roots over a server", () => {
     // Its folder gone stale, the one outside the roots is still refused by the roots, not told it moved.
     renameSync(join(tmp, "Closed"), join(tmp, "Closed-moved"));
     expect(codeOf(await exitOf(ws, "project.open", { projectId: outside }))).toBe("PATH_NOT_ALLOWED");
+    // A link in its place: refused as the recorded folder, never as where the link leads.
+    symlinkSync(join(tmp, "Closed-moved"), join(tmp, "Closed"));
+    const linked = await exitOf(ws, "project.open", { projectId: outside });
+    expect(codeOf(linked)).toBe("PATH_NOT_ALLOWED");
+    expect(JSON.stringify(linked)).not.toContain("Closed-moved");
   });
 
   test("symlink_out_of_root_refused (canonical paths)", async () => {

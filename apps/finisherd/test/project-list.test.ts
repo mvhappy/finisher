@@ -7,6 +7,9 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { b64u, canonicalEndpoint, helloProof, proveMac, sameMac } from "../src/auth/crypto.ts";
 import { runConsole } from "../src/console/main.ts";
 import { confirmed, connectProved, hello, NdjsonClient, ok, type RunningServer, startServer } from "./support/ndjson-client.ts";
+import { Effect, Exit } from "effect";
+import { finError } from "../src/errors.ts";
+import { byIdAnswer } from "../src/project-list.ts";
 
 type Exit = Awaited<ReturnType<NdjsonClient["call"]>>;
 const codeOf = (e: Exit) => (e.ok ? "ok" : e.error.code);
@@ -209,5 +212,19 @@ describe("the console's project list", () => {
     expect(await runConsole(["project", "list", "--json", "--server-data", serverData], { output })).toBe(0);
     expect(JSON.parse(out).projects).toMatchObject([{ projectId: a.id, name: "Alpha", open: true }]);
     expect(await runConsole(["project", "list", "extra", "--server-data", serverData], { output })).toBe(2);
+  });
+});
+
+describe("a by-id open's late refusals", () => {
+  test("by_id_answer_names_no_folder", () => {
+    const late = finError("PROJECT_NOT_FOUND", "the folder /x/B no longer holds project A", { dir: "/x/B", projectId: "A", reason: "changed" });
+    const run = (e: Parameters<typeof Effect.fail>[0], id: string | undefined) => Exit.findErrorOption(Effect.runSyncExit(byIdAnswer(id, Effect.fail(e))));
+    const moved = run(late, "A");
+    expect(moved._tag === "Some" && moved.value).toMatchObject({ code: "PROJECT_NOT_FOUND", details: { projectId: "A", reason: "changed" } });
+    expect(JSON.stringify(moved)).not.toContain("/x/B");
+    const other = run(finError("PROJECT_NOT_FOUND", "project A is not open here", { dir: "/x/A", projectId: "A" }), "A");
+    expect(JSON.stringify(other)).not.toContain("/x/A");
+    // By folder the caller named the path itself: the answer is unchanged.
+    expect(run(late, undefined)).toMatchObject({ value: { details: { dir: "/x/B" } } });
   });
 });

@@ -88,6 +88,8 @@ export interface Resolved {
    * principals with roots are checked by the project it names (a folder is reach by its id).
    */
   readonly openDir?: string;
+  /** By id (#318): the recorded folder, shown in a refusal instead of `openDir` (where a link in its place leads). */
+  readonly openDirShown?: string;
 }
 
 const field = (payload: unknown, path: string): unknown =>
@@ -176,6 +178,7 @@ export function resolve(
     let facts: RuleFacts = {};
     let openedProject: string | undefined;
     let openDir: string | undefined;
+    let openDirShown: string | undefined;
     if (want.has("project")) {
       for (const k of ["projectId", "pinned"]) {
         const v = field(payload, k);
@@ -249,6 +252,7 @@ export function resolve(
         const dir = yield* Effect.flatMap(byId === undefined ? requireAbsolute("dir", String(out.dir)) : Effect.succeed(found!), canonical);
         out = { ...out, dir };
         openDir = dir;
+        if (byId !== undefined) openDirShown = found;
         const named = yield* Effect.promise(() => projectIdIn(dir));
         openedProject = byId === undefined || named === byId ? named : undefined;
         if (openedProject !== undefined) projects.push(openedProject);
@@ -370,6 +374,7 @@ export function resolve(
       ...(openedProject === undefined ? {} : { openedProject }),
       ...(pathsIn === undefined ? {} : { pathsIn }),
       ...(openDir === undefined ? {} : { openDir }),
+      ...(openDirShown === undefined ? {} : { openDirShown }),
     };
   });
 }

@@ -17,7 +17,7 @@ import { settingsHandlers } from "./net/settings-rpc.ts";
 import { EnvironmentTag, envMoved } from "./env/descriptor.ts";
 import { envHandlers } from "./env/rpc.ts";
 import { chainOf, credentialOf, withChain, writeGuardOf } from "./chain/chain.ts";
-import { openTarget, projectListHandlers } from "./project-list.ts";
+import { byIdAnswer, openTarget, projectListHandlers } from "./project-list.ts";
 import { withoutVia } from "./chain/client-via.ts";
 import { AuditTag } from "./control/audit.ts";
 import { ConnectionRegistryTag, ConnectionsTag } from "./connections.ts";
@@ -391,7 +391,7 @@ export const HandlersLive = FinRpcs.toLayer(
           "project.open",
           Effect.flatMap(openTarget(dir, projectId, chainOf(options)?.openedProject), (d) => {
             const c = chainOf(options);
-            return registry.open(d, relocate, { projectId: c?.openedProject, attachOnly: c?.facts.attached === true });
+            return byIdAnswer(projectId, registry.open(d, relocate, { projectId: c?.openedProject, attachOnly: c?.facts.attached === true }));
           }).pipe(
             // A project open means looks are coming: a media worker is started now (a family or
             // a pool that cannot, or an engine that is closing, is nothing the caller needs).

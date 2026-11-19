@@ -109,13 +109,18 @@ export function authorize(
     // A device's `project.open` folder (5B Decision 32), and the recorded folder of a project
     // its call reopens by id (a reopened folder would join its roots; review of Task 11).
     // Other principals' folders are reach by their project's id.
+    // A folder named by id is refused as recorded, never as where a link in its place leads (#318).
     const paths = [...resolved.paths];
+    const shown = new Map<string, string>();
     if (principal.kind === "device") {
       if (resolved.openDir !== undefined) paths.push(resolved.openDir);
+      if (resolved.openDir !== undefined && resolved.openDirShown !== undefined) shown.set(resolved.openDir, resolved.openDirShown);
       if (resolved.facts.reopens === true) {
         for (const id of resolved.projects) {
           const dir = deps.isOpen(id) ? undefined : deps.indexedDirOf?.(id);
-          if (dir !== undefined) paths.push(yield* Effect.promise(() => canonicalPath(dir)));
+          const canonical = dir === undefined ? undefined : yield* Effect.promise(() => canonicalPath(dir));
+          if (canonical !== undefined) paths.push(canonical);
+          if (canonical !== undefined && dir !== undefined) shown.set(canonical, dir);
         }
       }
     }
@@ -132,7 +137,7 @@ export function authorize(
           const row = yield* deps.libraryFile(p);
           if (row !== undefined && libraryReach(principal, row.library)) continue;
         }
-        return yield* Effect.fail(pathNotAllowed(tag, p));
+        return yield* Effect.fail(pathNotAllowed(tag, shown.get(p) ?? p));
       }
     }
     if (hooks.authorize !== undefined) yield* hooks.authorize(tag, principal, resolved);

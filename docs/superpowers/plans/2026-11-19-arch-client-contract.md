@@ -225,8 +225,10 @@ command registry (`crates/fin/src/registry*.rs`) is parked (7G, arch D54).
   rule's scopes or the id in reach, and still never fails on an id (an early refusal would skip
   the device roots and the session refusal); the `changed` answer names no folder. Reopen by
   id passes `expectId`; concurrent opens share an engine only for the same expectation
-  (`open-share.ts`), another expectation's waiter reopens from the top; `project.list`'s
-  `open` is a live engine.
+  (`open-share.ts`): a waiter with another expectation checks a successful open against its
+  own, and reopens from the top after a failed one; `project.list`'s `open` is a live engine;
+  by-id refusals name no folder (a device's root refusal shows the recorded folder, a late
+  store or registry refusal is `projectIdMoved`).
 
 ### Steps (as corrected by the design review)
 
