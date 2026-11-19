@@ -43,7 +43,8 @@
 //!    (`compaction/<ulid>.json`, [`manifest`]). Its grace period starts now.
 //!
 //! Interrupted before the manifest, the packs are duplicates that readers skip by `txHash`;
-//! the next phase 1 plans the same packs again (deterministic bytes, so they are adopted).
+//! the next phase 1 plans the same packs again (deterministic bytes, so they are adopted),
+//! and packs no phase 1 adopts are deleted by [`cleanup`] after a grace period.
 //!
 //! # Phase 2 (per manifest, [`finish`])
 //!
@@ -63,7 +64,8 @@
 //! remembers it (`meta` `compactionAbandoned`, across restarts), and its segments are not
 //! compacted again, until `force` checks it again. Abandoning is per server: the manifest
 //! stays in the folder, and another server that later holds the lease checks it afresh
-//! after its own grace period.
+//! after its own grace period. Still abandoned one more grace period later, it is removed
+//! ([`cleanup`]; never one of another project or a newer format).
 //!
 //! Export and import chain a new segment from an original segment rather than a pack ending
 //! at the same seq, and import never records a pack the resolution sets aside.
@@ -120,6 +122,7 @@ macro_rules! with {
     };
 }
 
+mod cleanup;
 mod finish;
 mod manifest;
 mod pack;
@@ -173,6 +176,8 @@ pub enum CompactFail {
     AfterDelete,
     /// Every replaced segment is deleted; the manifest is not.
     BeforeManifestDelete,
+    /// An orphan pack's file is deleted (cleanup); its `segments` row is not.
+    AfterOrphanDelete,
 }
 
 /// The outcome of a step.

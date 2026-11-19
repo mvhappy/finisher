@@ -30,6 +30,11 @@ export class ProjectIndex {
     return row?.dir;
   }
 
+  /** Every project folder the index records (review 7D codexo-13/14: the server-wide writable roots). */
+  dirs(): string[] {
+    return (this.#db.prepare("SELECT dir FROM projects").all() as { dir: string }[]).map((r) => r.dir);
+  }
+
   close(): void {
     this.#db.close();
   }

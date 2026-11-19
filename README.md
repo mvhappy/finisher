@@ -561,25 +561,26 @@ fin merge <branch>                           # take its work into your branch
   confined to its workspace, but run agents only on projects and prompts you trust. Agents have
   internet access (by design in this version; on Linux from kernel 6.7 ports 80 and 443 only),
   so whatever they can read, including the CLI's own sign-in, can be sent anywhere.
-- **Linux sandbox limits.** On Linux the OS sandbox uses Landlock alone for now; the seccomp
-  filter is an open hardening item. Landlock confines reads, writes, program starts, links and
-  TCP ports. Agent and hook processes also start in a user and mount namespace where `/run`,
-  `/tmp`, `/var/tmp`, `/dev/shm`, `$XDG_RUNTIME_DIR`, your home directory, the server's data
-  folder and the container managers' socket folders are empty except for the paths the
-  sandbox grants, so the local Unix sockets your user may open (the D-Bus
-  session bus, `ssh-agent`, `gpg-agent`, `docker.sock`, `fin.sock`) are out of reach, and the
-  variables that name them (`SSH_AUTH_SOCK`, `DBUS_SESSION_BUS_ADDRESS`, `DOCKER_HOST`, …) are
-  removed; a hook without network gets an empty network namespace too. Ubuntu 24.04 and later
-  allow that namespace only with Finisher's AppArmor profile
-  (`resources/linux/apparmor/finisher-sandbox-exec`, which the installer loads); where user
-  namespaces are not available the server warns `SANDBOX_SOCKETS_EXPOSED` and those sockets
-  stay reachable. Still open everywhere: a socket inside a folder the sandbox grants (a
-  project folder) or in a place none of those folders covers stays reachable; agents (and hooks that use `fin`) can send UDP and accept
-  TCP connections on an ephemeral port; job workers and plugins get no namespace yet (they
-  can reach the sockets on kernels without Landlock's socket rule, and send UDP); and every
-  profile keeps the rest of the kernel's interface (process creation, `io_uring`, 32-bit
-  system calls, namespaces). On kernels before 6.12 an agent's process can signal its
-  launcher.
+- **Linux sandbox limits.** On Linux the OS sandbox is Landlock plus a seccomp filter.
+  Landlock confines reads, writes, program starts, links and TCP ports. The seccomp filter
+  refuses Unix sockets to agents, hooks, job workers and plugins (so the D-Bus session bus,
+  `ssh-agent`, `gpg-agent`, `docker.sock` and `fin.sock` are out of reach), refuses every
+  socket to workers, plugins and hooks without network, UDP to hooks, and `listen` to
+  everyone; it refuses `io_uring`, `ptrace`, BPF, `perf_event_open`, keyrings, `userfaultfd`,
+  mounts and namespaces, kills any 32-bit or x32 system call, and stops job workers from
+  starting processes. Agent and hook processes also start, where the host allows it, in a user
+  and mount namespace where `/run`, `/tmp`, `/var/tmp`, `/dev/shm`, `$XDG_RUNTIME_DIR`, your
+  home directory, the server's data folder and the container managers' socket folders are
+  empty except for the paths the sandbox grants, and the variables that name sockets
+  (`SSH_AUTH_SOCK`, `DBUS_SESSION_BUS_ADDRESS`, `DOCKER_HOST`, …) are removed everywhere; a
+  hook without network gets an empty network namespace too (Ubuntu 24.04 and later allow the
+  namespace only with Finisher's AppArmor profile, `resources/linux/apparmor/finisher-sandbox-exec`,
+  which the installer loads; without it the seccomp filter still keeps the sockets out of
+  reach). Still open: agents can send UDP anywhere, local UDP services included (name
+  resolution needs it), and read the network interface and route tables; on kernels before
+  6.7 agents and hooks that use `fin` reach any TCP port; on kernels before 6.12 an agent's
+  process can signal its launcher; and where Landlock is turned off nothing is confined, with
+  a warning.
 - **macOS sandbox limits.** A process an agent starts that leaves its process group (`setsid`)
   outlives the session there.
 - **Windows sandbox limits.** Node tools that spawn child processes with piped stdio (npm
@@ -587,11 +588,16 @@ fin merge <branch>                           # take its work into your branch
   sandbox, until Node ships libuv's fix. Warm media workers run cold there under the sandbox.
 
 **Claude Code.** A session can instead drive the Claude Code CLI you already have installed
-(version 2.1.321 or later; Finisher never bundles it), on **your own sign-in**. It is off until
-you set `agents.claudeCode.enabled` to `true` in `settings.json` (and `agents.claudeCode.path` if
-`claude` is not on the server's `PATH`). Sign in once, in a terminal on the server: the command
+(version 2.1.321 or later; Finisher never bundles it), on **your own sign-in**. It is on by
+default; set `agents.claudeCode.enabled` to `false` in `settings.json` to turn it off (and
+`agents.claudeCode.path` if `claude` is not on the server's `PATH`). The bundled Codex has the same
+switch, `agents.codex.enabled`, also on by default. Off, a harness's `finisherd agent providers`
+line says so, detection never runs the CLI, and sessions refuse to start on it; a value other
+than `true` or `false` counts as off. While Claude Code has documented residual risks, its
+providers line and each session start on it list them as a warning. Sign in once, in a terminal on the server: the command
 below only prints what to run, runs nothing, and Finisher never reads, copies or stores the
-credential (the CLI keeps its own sign-in store in a folder under the server's data).
+credential. Detection and sign-in use the CLI's own home, as the plain CLI does: `~/.claude`
+(or `CLAUDE_CONFIG_DIR` if you set it) for Claude Code, `~/.codex` (or `CODEX_HOME`) for Codex.
 
 ```bash
 finisherd provider signin claudeCode             # prints the command; run it yourself, then answer the CLI's login
@@ -621,7 +627,7 @@ finisherd provider signout claudeCode            # prints the logout command
 - If the Claude Code account on the server changes without you running the sign-in command,
   new sessions are refused with `PROVIDER_ACCOUNT_CHANGED` until you confirm it.
 - Not yet validated on macOS and Windows, or against the CLI's token refresh under the sandbox;
-  whether subscription use this way fits Anthropic's terms is open (see `TASKS.md`), which is
+  whether subscription use this way fits Anthropic's terms is open (Gitea issue #91), which is
   why it is off by default.
 
 **Rules, approvals and subagents.** Command rules (`allow`, `ask` or `deny` on a command

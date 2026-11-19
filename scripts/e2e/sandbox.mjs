@@ -25,6 +25,7 @@ import { dirname, join } from "node:path";
 import { getSession, nodesOf, txsOf, waitSession } from "./agent-lib.mjs";
 import { TEST_NATIVE_DIR } from "./fixture.mjs";
 import { FIN, ROOT, assertEqual, connectWs, consoleRpc, fin, finRaw, live, log, removeTmp, scenarioTmp, startServer, stopServer, storedEntries, waitFor } from "./lib.mjs";
+import { withAgentsOff } from "./cli-guard.mjs";
 
 const step = (n, text) => log(`step ${n}: ${text}`);
 /** A `server.status` warning's profile and reason (`details`). */
@@ -96,7 +97,7 @@ export async function run() {
   try {
     step(0, "server (test hooks: the fake harness, agent and worker profiles ready), two projects");
     mkdirSync(sd, { recursive: true, mode: 0o700 });
-    writeFileSync(join(sd, "settings.json"), `${JSON.stringify({ agents: { finPath: FIN }, fonts: { autoFetch: false } })}\n`);
+    writeFileSync(join(sd, "settings.json"), `${JSON.stringify(withAgentsOff({ agents: { finPath: FIN }, fonts: { autoFetch: false } }))}\n`);
     // The caption track the children name: a new project has t1 (video) and t2 (audio).
     const kids = children({ serverData: sd, project, outside, track: "t3" });
     const scripts = join(tmp, "fake-scripts.json");
@@ -142,7 +143,7 @@ export async function run() {
     const start = await consoleRpc(server, "agent.session.start", { projectId, harness: "fake", prompt: "go" });
     const id = start.session.id;
     const codes = (start.warnings ?? []).map((w) => w.code);
-    assertEqual(codes.filter((c) => c !== "SANDBOX_SOCKETS_EXPOSED"), [], "the session's sandbox warnings (only exposed sockets may remain)");
+    assertEqual(codes, [], "the session's sandbox warnings");
     const s = await waitSession(server, id, ["idle", "interrupted", "ended"]);
     assertEqual(s.status, "idle", `session ${id} after its turn`);
     const c = childResults(nodesOf(sd, id), Object.keys(kids));

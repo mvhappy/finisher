@@ -284,15 +284,17 @@ export function resolve(
         if (pid !== undefined) pathsIn = pid;
       }
     }
-    // A commit's `asset.add` files (readiness audit CTRL-9): reached as a probe's path is, inside
-    // the committing project's folder (or a library row the principal reaches), checked and
-    // never rewritten (the model keeps the path as sent). A relative path is the project
-    // folder's, followed through `..` and links; one whose folder is not known is inside no
-    // root. An unrestricted principal has no roots: nothing is resolved for it.
+    // A commit's file paths (readiness audit CTRL-9; 6E Task 24, the precondition of refreshing
+    // a vetted original): each `PATH_OPS` op's `path`, reached as a probe's path is, inside the
+    // committing project's folder, a library root its project references (`extraRoots`) or a
+    // library row the principal reaches; checked and never rewritten (the model keeps the path
+    // as sent). A relative path is the project folder's, followed through `..` and links; one
+    // whose folder is not known is inside no root. An unrestricted principal has no roots:
+    // nothing is resolved for it.
     if (want.has("txPaths")) {
       const p = job?.principal;
       const restricted = p === undefined || p.kind === "device" || p.projects !== "*";
-      const added = restricted ? assetAddPaths(field(out, "tx.ops")) : [];
+      const added = restricted ? opPaths(field(out, "tx.ops")) : [];
       if (added.length > 0) {
         const pid = typeof out.projectId === "string" ? out.projectId : undefined;
         const dir = pid === undefined ? undefined : (deps.dirOf(pid) ?? deps.indexedDirOf?.(pid));
@@ -356,10 +358,21 @@ export function resolveWrites(rule: RpcRule, payload: unknown, deps: ChainProjec
   return Effect.forEach(refs, (ref) => deps.resolveBranch(projectId, ref));
 }
 
-/** The file paths a tx's `ops` name: each `asset.add`'s `path` (the only op that names a file). */
-export function assetAddPaths(ops: unknown): string[] {
+/**
+ * The ops whose `path` names a file the model records as an asset's: a principal with roots may
+ * commit one only for a file inside them (`txPaths`). 7G Task 9's `asset.update` is listed
+ * ahead of the op, so its landing cannot reopen the hole.
+ */
+export const PATH_OPS: ReadonlySet<string> = new Set(["asset.add", "asset.update"]);
+
+/** The file paths a tx's `ops` name: each [`PATH_OPS`] op's `path`. */
+export function opPaths(ops: unknown): string[] {
   if (!Array.isArray(ops)) return [];
-  return ops.flatMap((o) => (field(o, "op") === "asset.add" && typeof field(o, "path") === "string" ? [field(o, "path") as string] : []));
+  return ops.flatMap((o) => {
+    const op = field(o, "op");
+    const path = field(o, "path");
+    return typeof op === "string" && PATH_OPS.has(op) && typeof path === "string" ? [path] : [];
+  });
 }
 
 /** Whether `path` is `root` or inside it. */

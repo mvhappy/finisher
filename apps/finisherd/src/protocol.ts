@@ -208,7 +208,8 @@ export const makeFinProtocol = <R extends Rpc.Any>(group: RpcGroup.RpcGroup<R>, 
         const close = () => Deferred.doneUnsafe(closed, Exit.void);
         // A WebSocket carries its ticket's principal (`upgrade.ts`); a socket starts anonymous.
         const ticketed = Option.getOrUndefined(yield* Effect.serviceOption(UpgradePrincipal));
-        // A pipe connection carries its client's pid and token SID (`pipe.ts`).
+        // A local connection carries its peer: a pipe client's pid and token SID (`pipe.ts`), a
+        // Unix socket client's pid (`transport.ts`), each with its start pinned at accept (AM-Q6).
         const peer = Option.getOrUndefined(yield* Effect.serviceOption(ConnectionPeer));
         clients.set(clientId, client);
         connections.attach(clientId, {

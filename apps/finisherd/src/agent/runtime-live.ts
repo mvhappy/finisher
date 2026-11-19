@@ -5,8 +5,10 @@ import type { FinError } from "@finisher/contracts";
 import { Cause, Effect, Exit, Fiber, Option, Scope, Stream } from "effect";
 import type { BoundEvent, Capabilities, ProviderAdapter, ProviderSession, SessionSpec } from "./adapter.ts";
 import type { Reading, Reservation } from "./budget.ts";
-import type { OpenEnvironment } from "./runtime-deps.ts";
+import { toFinError } from "../errors.ts";
+import type { OpenEnvironment, RuntimeDeps } from "./runtime-deps.ts";
 import type { SessionSandbox } from "./sandbox.ts";
+import { unconfinedOf } from "./sandbox-input.ts";
 
 export interface Call {
   readonly callId: string;
@@ -130,6 +132,26 @@ export async function closeLive(live: Live, log?: (message: string, details: Rec
   if (!drained) {
     log?.("agent runtime: an instance's events did not drain; the rest are dropped", { sessionId: live.sessionId, instance: live.instance, drainMs });
     await Effect.runPromise(Fiber.interrupt(pump));
+  }
+}
+
+/** 6E Task 25: an instance that starts or takes a prompt outside an enforced sandbox stamps `lastUnconfinedSessionAt`. */
+export function unconfinedSeen(stamp: RuntimeDeps["unconfined"], live: Live, log: (message: string, details: Record<string, unknown>) => void): Live {
+  if (unconfinedOf(live.sandbox) === false) return live;
+  try {
+    stamp?.seen(live.sessionId);
+  } catch (e) {
+    log("agent runtime: the unconfined session was not recorded", { sessionId: live.sessionId, error: toFinError(e).code });
+  }
+  return live;
+}
+
+/** 6E Task 25: the instance's unconfined row ends with it; best effort (a stale row only stamps the next start again). */
+export function unconfinedEnded(stamp: RuntimeDeps["unconfined"], sessionId: string): void {
+  try {
+    stamp?.ended(sessionId);
+  } catch {
+    // Best effort.
   }
 }
 

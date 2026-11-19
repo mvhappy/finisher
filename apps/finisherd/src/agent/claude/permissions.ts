@@ -50,6 +50,8 @@ const DENIED = "Finisher denied this call.";
 interface Waiting {
   /** The CLI's `request_id` the answer goes to. */
   readonly cli: string;
+  /** The call it asks about, when the prompt names it (the backstop's `approved`). */
+  readonly toolUseId?: string;
   readonly tool: string;
   readonly input: Readonly<Record<string, unknown>>;
   /** The JSON-RPC id of an MCP `approve` call (absent on the `stdio` path). */
@@ -82,6 +84,8 @@ export function claudePermissions(opts: PortOptions = {}): RequestPort {
    */
   const asked = new Set<string>();
   const askedCalls = new Set<string>();
+  /** The `tool_use_id`s Finisher allowed on this instance (`map.ts`'s backstop). */
+  const allowed = new Set<string>();
   let generation = 0;
   const ask = (cli: string, tool: string, input: Readonly<Record<string, unknown>>, toolUseId: unknown, rpc?: { id: unknown }) => {
     if (typeof toolUseId === "string") asked.add(toolUseId);
@@ -102,7 +106,8 @@ export function claudePermissions(opts: PortOptions = {}): RequestPort {
       };
     }
     const id = `${cli}#${++generation}`;
-    waiting.set(id, rpc === undefined ? { cli, tool, input } : { cli, tool, input, rpc });
+    const call = typeof toolUseId === "string" ? { toolUseId } : {};
+    waiting.set(id, rpc === undefined ? { cli, tool, input, ...call } : { cli, tool, input, rpc, ...call });
     byCli.set(cli, id);
     // The call it asks about, so an allowed shell call's window opens on it (Task 12).
     const providerId = typeof toolUseId === "string" ? { providerId: toolUseId } : {};
@@ -149,6 +154,7 @@ export function claudePermissions(opts: PortOptions = {}): RequestPort {
       if (a.kind !== "approval") return finError("PROVIDER_PROTOCOL", "a Claude Code permission prompt takes an approval", { id: clip(id), kind: a.kind });
       waiting.delete(id);
       byCli.delete(w.cli);
+      if (a.allow && w.toolUseId !== undefined) allowed.add(w.toolUseId);
       // The input as the CLI sent it, the same object: never rewritten.
       const body: CanUseToolAnswer = a.allow ? { behavior: "allow", updatedInput: w.input } : { behavior: "deny", message: a.message ?? DENIED };
       return answerAt(w.cli, body, w.rpc);
@@ -166,6 +172,8 @@ export function claudePermissions(opts: PortOptions = {}): RequestPort {
       waiting.delete(runtimeId);
       return [{ type: "requestCancelled", id: runtimeId }];
     },
+
+    approved: (toolUseId: string) => allowed.has(toolUseId),
 
     asked: (d: Denial) => (d.tool_use_id !== undefined && asked.has(d.tool_use_id)) || (d.tool_input !== undefined && askedCalls.has(callKey(d.tool_name, d.tool_input))),
 

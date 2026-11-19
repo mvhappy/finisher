@@ -52,6 +52,7 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: bool) -> Result<Value, Jo
     limit_address_space(ADDRESS_SPACE)?;
     let dir = inputs::job_dir(ctx)?;
     let bytes = inputs::read_bytes(ctx, &dir, SVG_CHECK_INPUT, svgs::READ_LIMIT)?;
+    let blake3 = same_bytes(&bytes, &p.blake3, SVG_CHECK_INPUT)?;
     #[cfg(feature = "test-hooks")]
     hooks::run(&bytes)?;
     let facts = svgs::sanitise(&bytes).map_err(job_error)?;
@@ -63,7 +64,7 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: bool) -> Result<Value, Jo
     drop(rgba);
     let result = SvgCheckResult {
         fingerprint: p.fingerprint,
-        blake3: blake3::hash(&bytes).to_hex().to_string(),
+        blake3,
         size: facts.size,
         fonts,
         raster,
@@ -73,9 +74,24 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: bool) -> Result<Value, Jo
     serde_json::to_value(result).map_err(|e| JobError::new("INTERNAL", e.to_string()))
 }
 
+/// The BLAKE3 (hex) of `bytes`, the job's input `file`, when it is `want` (the params' key: the
+/// host keeps the verdict under it, 6D Decision 29); else `JOB_INPUT_INVALID`, so a verdict is
+/// never of other bytes than its key names.
+pub(super) fn same_bytes(bytes: &[u8], want: &str, file: &str) -> Result<String, JobError> {
+    let got = blake3::hash(bytes).to_hex().to_string();
+    if got != want {
+        return Err(JobError::new(
+            "JOB_INPUT_INVALID",
+            "the input is not the bytes the check was asked for",
+        )
+        .with_details(serde_json::json!({ "file": file, "expected": want, "found": got })));
+    }
+    Ok(got)
+}
+
 /// This process's resident high-water mark (`ru_maxrss`: KiB on Linux, bytes on macOS).
 #[cfg(unix)]
-fn peak_rss_bytes() -> Option<u64> {
+pub(super) fn peak_rss_bytes() -> Option<u64> {
     // SAFETY: `rusage` is a plain C struct (zeros are valid) that `getrusage` fills.
     let (r, usage) = unsafe {
         let mut usage: libc::rusage = std::mem::zeroed();
@@ -95,14 +111,14 @@ fn peak_rss_bytes() -> Option<u64> {
 
 /// Windows' job object limits commit charge exactly; nothing is sampled there.
 #[cfg(not(unix))]
-fn peak_rss_bytes() -> Option<u64> {
+pub(super) fn peak_rss_bytes() -> Option<u64> {
     None
 }
 
 /// Lowers this process's address-space limit to `bytes` (soft and hard: a single-use worker
 /// never needs it back).
 #[cfg(target_os = "linux")]
-pub(super) fn limit_address_space(bytes: u64) -> Result<(), JobError> {
+pub(crate) fn limit_address_space(bytes: u64) -> Result<(), JobError> {
     let r = libc::rlimit {
         rlim_cur: bytes as libc::rlim_t,
         rlim_max: bytes as libc::rlim_t,
@@ -121,7 +137,7 @@ pub(super) fn limit_address_space(bytes: u64) -> Result<(), JobError> {
 /// Elsewhere the host's limit is the only one (a Windows job object is kernel-enforced; macOS
 /// has the host's sampler, 6D Task 14's validation item).
 #[cfg(not(target_os = "linux"))]
-pub(super) fn limit_address_space(_bytes: u64) -> Result<(), JobError> {
+pub(crate) fn limit_address_space(_bytes: u64) -> Result<(), JobError> {
     Ok(())
 }
 

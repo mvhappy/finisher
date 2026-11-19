@@ -53,7 +53,7 @@
   },
   {
     "path": "crates/fin-node/src/svg_stage.rs",
-    "reason": "Writes the SVG bytes a probe read to a staging file under the server's own data (finisherd's tmp/svg-check/), never a library path."
+    "reason": "Writes the SVG or template bytes a probe read to a staging file under the server's own data (finisherd's tmp/svg-check/, tmp/template-check/) and hashes that file (stagedBlake3), never a library path."
   },
   {
     "path": "crates/fin-node/src/test_hooks.rs",
@@ -142,6 +142,10 @@
   {
     "path": "crates/fin-node/src/sandbox_acl.rs",
     "reason": "Canonicalises the server data directory to key the one ACL broker per server (plan 7C Task 10)."
+  },
+  {
+    "path": "crates/fin-node/src/peer.rs",
+    "reason": "Reads /proc/<pid>/stat for a process's parent and start time (the agent-process check, Task AM-Q6); never a library path."
   },
   {
     "path": "crates/fin-node/tests/acl_broker.rs",

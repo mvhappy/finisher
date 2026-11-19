@@ -846,10 +846,9 @@ fn the_real_grant_tables_pass_the_protect_rules() {
     let fake = t.fake();
     let b = t.open(fake, &[]);
     let d = &t.data;
-    for p in ["agents/s1/localappdata", "providers/codex/home", "hooks/c1"] {
+    for p in ["agents/s1/localappdata", "hooks/c1"] {
         std::fs::create_dir_all(d.join(p)).unwrap();
     }
-    std::fs::write(d.join("providers/codex/home/auth.json"), "{}").unwrap();
     std::fs::write(d.join("hooks/c1.cred"), "{}").unwrap();
     std::fs::create_dir_all(t.project.join("workspace/shared")).unwrap();
     let hook_file = t.root.join("hooks/h.cmd");
@@ -872,8 +871,7 @@ fn the_real_grant_tables_pass_the_protect_rules() {
         shared_dir: Some(t.project.join("workspace/shared")),
         library_roots: vec![lib],
         session_dir: d.join("agents/s1"),
-        sign_in_home: None,
-        sign_in_store: Some(d.join("providers/codex/home/auth.json")),
+        cli_home: vec![],
         toolchains: toolchains.clone(),
         server_data: d.clone(),
         home: home.clone(),

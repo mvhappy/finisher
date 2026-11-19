@@ -23,6 +23,7 @@ import { ROOT, WIN, assertEqual, fin, live, log, removeTmp, scenarioTmp, startSe
 import { checkGolden } from "./reel-lib.mjs";
 import { realCache, seedFonts } from "./reel-real.mjs";
 import { GOLDEN_DIR, blessing, copyJobAside, filesDigest, finAsync, machineClass, mediaWorkers, nearestFrame, placeFlat, placeRotated, pngsBelow, readFrameId, readPng, vfrPts } from "./look-lib.mjs";
+import { withAgentsOff } from "./cli-guard.mjs";
 
 const step = (n, text) => log(`step ${n}: ${text}`);
 
@@ -92,7 +93,7 @@ export async function run() {
     mkdirSync(sd, { recursive: true });
     // No font fetching: the caption stays unmeasured (and its plan free of the text engine's
     // version), so the worker skips it; step 13 draws it on a server with fonts.
-    writeFileSync(join(sd, "settings.json"), JSON.stringify({ fonts: { autoFetch: false } }));
+    writeFileSync(join(sd, "settings.json"), JSON.stringify(withAgentsOff({ fonts: { autoFetch: false } })));
     server = await startServer(sd);
     const f = (args) => fin(sd, project, args);
     const caps = fin(sd, tmp, ["media", "caps"]);
@@ -188,7 +189,7 @@ export async function run() {
     }
 
     step(9, "a look whose worker is killed mid-job is retried and succeeds, leaving no strays");
-    await killedLook(sd, project, tmp, jobs);
+    await killedLook(sd, project, tmp, jobs, server.info.pid);
 
     step(10, "diagnostics: job.done carries the media object; media.capabilities and render.stats name no adapter");
     await diagnostics(server, caps);
@@ -400,17 +401,17 @@ function t0(ref, at, fixtures) {
 const T0_NOTE =
   "T0 hashes (BLAKE3 of the CPU reference's RGBA8) of the e2e look scenario, per fixture set. An entry is keyed by the SHA-256 of the two clips make_fixture wrote: SVT-AV1's bytes may differ between machine classes (see fin-codecs/tests/golden/encode.json), and the reference is only comparable over identical decoded pixels. dav1d is bit-exact, so entries with the same fixtures digest must agree on every OS. A machine whose digest has no entry compares nothing (E2E_LOOK_REQUIRE_T0=1 fails instead); E2E_LOOK_BLESS=1 records one.";
 
-/** 64 frames at a quarter of the pixels, the worker killed after the first PNG: the job engine retries it on a fresh worker. */
-async function killedLook(sd, project, tmp, jobs) {
+/** 64 frames at a quarter of the pixels, the worker (below `root`, the scenario's finisherd) killed after the first PNG: the job engine retries it on a fresh worker. */
+async function killedLook(sd, project, tmp, jobs, root) {
   const out = join(tmp, "killed-look");
   const at = Array.from({ length: 64 }, (_, i) => `f${i}`);
   // The warm worker the earlier steps left is the one that takes the job: listed before it starts,
   // since listing processes takes about a second on Windows (a CIM query), and a fast GPU renders
   // all 64 frames in that time.
-  const warm = mediaWorkers();
+  const warm = mediaWorkers(root);
   const pending = finAsync(sd, project, ["look", "--at", at.join(","), "--size", "540x960", "--out", out, "--originals"]);
   await waitFor("the first PNG of the job", () => pngsBelow(jobs).length > 0, 60_000, () => `: ${pngsBelow(jobs).length} found`, 5);
-  const workers = warm.length > 0 ? warm : mediaWorkers();
+  const workers = warm.length > 0 ? warm : mediaWorkers(root);
   if (workers.length === 0) throw new Error("no fin-workers media process to kill");
   for (const pid of workers) process.kill(pid, "SIGKILL");
   log(`killed media worker(s) ${workers.join(", ")}`);

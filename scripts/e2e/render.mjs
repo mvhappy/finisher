@@ -9,7 +9,11 @@
 // nearest-frame rule re-derived here, each blended frame's luma against the pair and weight the
 // blend rule (6D Decision 26, written out in `render-lib.mjs`) gives, and the A/V offset of each
 // flash/beep pair (≤ 1 ms). Then
-// the refusals: the H.264 template on this OS (`EXPORT_TEMPLATE_UNSUPPORTED`), `--out` into
+// the H.264 template: on an OS that exports it (macOS: VideoToolbox and AudioToolbox; Windows:
+// Microsoft's H.264 MFT and Media Foundation's AAC; 6E Tasks 20–21) a `social-9x16-1080p`
+// export whose report names those encoders and the level, T5 on every decoded frame of it and
+// its `job.done` encoder; elsewhere refused (`EXPORT_TEMPLATE_UNSUPPORTED`). Then
+// the refusals: `--out` into
 // `.finisher/`, a trusted project `PreRender` hook that blocks (`HOOK_BLOCKED`); a long render
 // cancelled with `fin job cancel` (no file at the destination); a proxied clip's original moved
 // away (`ORIGINALS_MISSING` from `--check` and from `fin render`, exit 3, while `fin look` still
@@ -24,7 +28,8 @@ import { join } from "node:path";
 import { ROOT, assertEqual, fin, finRaw, live, log, removeTmp, scenarioTmp, startServer, stopServer, waitFor } from "./lib.mjs";
 import { trustProject } from "./hooks-lib.mjs";
 import { copyJobAside, finAsync, machineClass, nearestFrame, readPng, vfrPts } from "./look-lib.mjs";
-import { AV_MAX_S, avOffsets, beepOnsets, beepWav, blendPair, blendedLuma, checkRenderGolden, flashFrames, namesPluginAndAv1Web, platformTemplateMode, psnrRgb, readF32, t5Failures, t5Worst } from "./render-lib.mjs";
+import { AV_MAX_S, avOffsets, beepOnsets, beepWav, blendPair, blendedLuma, checkRenderGolden, flashFrames, h264ExportEncoders, namesPluginAndAv1Web, platformTemplateMode, psnrRgb, readF32, runsH264Export, t5Failures, t5Worst } from "./render-lib.mjs";
+import { withAgentsOff } from "./cli-guard.mjs";
 
 const HOOK = join(ROOT, "scripts", "e2e", "fixtures", "hooks", "hook.mjs");
 /** The CFR clip's flash frames: timeline frames too (it starts the timeline from its frame 0), clear of the dissolve. */
@@ -85,6 +90,52 @@ function oracle(jobDir, file, audioOut) {
   return JSON.parse(out.trim().split("\n").pop()).export;
 }
 
+/**
+ * Runs `fin <args> --json` while copying its job directory aside to `aside` (the oracle's input),
+ * up to three times (`--overwrite` from the second); answers the report.
+ */
+async function renderAside(sd, project, jobs, aside, args) {
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    rmSync(aside, { recursive: true, force: true });
+    let done = false;
+    const pending = finAsync(sd, project, [...args, "--json", ...(attempt > 1 ? ["--overwrite"] : [])]).finally(() => (done = true));
+    const jobDir = await copyJobAside(jobs, aside, () => done);
+    const r = await pending;
+    need(r.status === 0, `fin ${args.join(" ")} exited ${r.status}: ${r.text} ${r.stderr}`);
+    if (jobDir) return r.json;
+    log(`attempt ${attempt}: the render ended before its job directory could be copied; again`);
+  }
+  throw new Error("could not copy the render's job directory aside in 3 attempts");
+}
+
+/** Where step 5's H.264 export goes (in the project). */
+const H264_OUT = "social-h264.mp4";
+
+/**
+ * The H.264 export on an OS that has it: `social-9x16-1080p` (1080×1920, the 640×360 timeline
+ * letterboxed) through this OS's H.264 and AAC export encoders, High 4.0 (Table A-1 for
+ * 1080×1920 at 30 fps and 12 Mb/s), no fallback; T5 on every frame the oracle decodes (with the
+ * platform's decoders: no software decoder of ours reads H.264). Answers the report.
+ */
+async function h264Export(sd, project, jobs, tmp) {
+  const aside = join(tmp, "aside-h264");
+  const report = await renderAside(sd, project, jobs, aside, ["render", "--template", "social-9x16-1080p", "--out", H264_OUT]);
+  const file = join(project, report.file.path);
+  need(!report.file.external && existsSync(file) && statSync(file).size === report.bytes, `the H.264 export at ${file}: ${JSON.stringify(report.file)}`);
+  const want = h264ExportEncoders(process.platform);
+  need(want, `no H.264 export encoders are known for ${process.platform}`);
+  const v = report.video;
+  assertEqual([v.codec, v.encoder, v.class, v.level, report.audio.codec, report.audio.encoder], ["h264", want.video, "os", 40, "aac", want.audio], "the H.264 report");
+  assertEqual([report.frames, report.verify.frames, report.size, report.fellBack], [FRAMES, FRAMES, { width: 1080, height: 1920 }, []], "the H.264 export");
+  const o = oracle(aside, file, join(tmp, "left-h264.f32"));
+  assertEqual([o.frames.length, o.rangeFrames, o.size], [FRAMES, FRAMES, [1080, 1920]], "decoded H.264 frames");
+  const bad = t5Failures(o.frames);
+  need(bad.length === 0, `H.264 T5 fails on ${bad.length} frames: ${JSON.stringify(bad.slice(0, 5))}`);
+  const worst = t5Worst(o.frames);
+  log(`H.264 through ${v.encoder} (hw ${v.hw}) + ${report.audio.encoder}: ${report.bytes} bytes, T5 worst PSNR ${worst.psnr[0].toFixed(2)} dB (frame ${worst.psnr[1]}), SSIM ${worst.ssim[0].toFixed(4)} (frame ${worst.ssim[1]})`);
+  return report;
+}
+
 /** The frame id the nearest-frame rule picks at timeline frame `n`, or `undefined` where none is readable (flash, dissolve, blend). */
 function expectedId(n) {
   if (FLASHES.includes(n) || (n >= DISSOLVE[0] && n <= DISSOLVE[1]) || n >= BLENDED) return undefined;
@@ -111,7 +162,7 @@ export async function run() {
   let server;
   try {
     mkdirSync(sd, { recursive: true });
-    writeFileSync(join(sd, "settings.json"), JSON.stringify({ fonts: { autoFetch: false } }));
+    writeFileSync(join(sd, "settings.json"), JSON.stringify(withAgentsOff({ fonts: { autoFetch: false } })));
     server = await startServer(sd);
     const caps = fin(sd, tmp, ["media", "caps"]);
     if (!caps.gpu) {
@@ -154,18 +205,7 @@ export async function run() {
 
     const { report, aside } = await timed(3, "fin render --template av1-web --json: the report against render-golden/", async () => {
       const asideDir = join(tmp, "aside");
-      for (let attempt = 1; attempt <= 3; attempt++) {
-        rmSync(asideDir, { recursive: true, force: true });
-        let done = false;
-        const args = ["render", "--template", "av1-web", "--json", ...(attempt > 1 ? ["--overwrite"] : [])];
-        const pending = finAsync(sd, project, args).finally(() => (done = true));
-        const jobDir = await copyJobAside(jobs, asideDir, () => done);
-        const r = await pending;
-        need(r.status === 0, `fin render exited ${r.status}: ${r.text} ${r.stderr}`);
-        if (jobDir) return { report: r.json, aside: asideDir };
-        log(`attempt ${attempt}: the render ended before its job directory could be copied; again`);
-      }
-      throw new Error("could not copy the render's job directory aside in 3 attempts");
+      return { report: await renderAside(sd, project, jobs, asideDir, ["render", "--template", "av1-web"]), aside: asideDir };
     });
     const file = join(project, report.file.path);
     need(!report.file.external && existsSync(file) && statSync(file).size === report.bytes, `the export at ${file}: ${JSON.stringify(report.file)}`);
@@ -215,18 +255,21 @@ export async function run() {
       log(`A/V offsets: ${pairs.map((p) => `${(p.offset * 1e3).toFixed(4)} ms`).join(", ")}`);
     });
 
-    await timed(5, "fin render --template social-9x16-1080p: the H.264 template on this OS", () => {
+    const h264 = await timed(5, "fin render --template social-9x16-1080p: the H.264 export on macOS, supported on Windows (#234), else refused", async () => {
       const mode = platformTemplateMode(process.platform);
       const r = fr(["render", "--template", "social-9x16-1080p", "--check"]);
       if (mode === "export" || (mode === "either" && r.status === 0)) {
         need(r.status === 0, `FIN_REQUIRE_PLATFORM_CODECS=1: the H.264 export (Batch G) is refused here: ${r.text}`);
+        if (runsH264Export(process.platform)) return h264Export(sd, project, jobs, tmp);
+        // Windows: the real export has never run there; it waits for the first Windows run (#234).
         log("the H.264 template is supported here");
-        return;
+        return undefined;
       }
       const e = refused(r, 5, "EXPORT_TEMPLATE_UNSUPPORTED", "the H.264 template");
       need(namesPluginAndAv1Web(e), `the refusal names neither the codec plugin nor av1-web: ${JSON.stringify(e)}`);
       // The real submission is refused the same way, and nothing is submitted.
       refused(fr(["render", "--template", "social-9x16-1080p"]), 5, "EXPORT_TEMPLATE_UNSUPPORTED", "the H.264 render");
+      return undefined;
     });
 
     await timed(6, "--out into .finisher/ is refused", () => {
@@ -280,7 +323,7 @@ export async function run() {
       need(e.details?.asset === "a2" || assetsOf(e).includes("a2"), `ASSET_CHANGED does not name a2: ${JSON.stringify(e)}`);
     });
 
-    await timed(11, "the journal: job.done of the render names svt-av1; no path anywhere in events/", () => journal(sd, tmp, project, report));
+    await timed(11, "the journal: job.done of each render names its encoder; no path anywhere in events/", () => journal(sd, tmp, project, report, h264));
 
     log(`PASS render in ${((Date.now() - started) / 1000).toFixed(1)}s`);
   } finally {
@@ -344,21 +387,33 @@ function filesUnder(dir) {
   return out;
 }
 
-/** `job.done` of the export names its video encoder; no path, folder or file name of the run is in `events/`. */
-async function journal(sd, tmp, project, report) {
+/**
+ * `job.done` of the export names its video encoder (and of the H.264 export, when step 5 made
+ * one, the OS encoder with its hardware flag); no path, folder or file name of the run is in
+ * `events/`.
+ */
+async function journal(sd, tmp, project, report, h264) {
   const entries = () => {
     const r = finRaw(sd, tmp, ["diagnostics", "export", "--kind", "job.done"]);
     return r.text.split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.payload?.kind === "media.render");
   };
   const done = await waitFor("the renders' job.done entries", () => {
     const e = entries();
-    return e.filter((x) => x.payload.outcome === "succeeded").length >= 1 && e.some((x) => x.payload.outcome === "cancelled") ? e : undefined;
+    const want = h264 ? 2 : 1;
+    return e.filter((x) => x.payload.outcome === "succeeded").length >= want && e.some((x) => x.payload.outcome === "cancelled") ? e : undefined;
   }, 60_000, () => `: ${JSON.stringify(entries().map((e) => e.payload.outcome))}`, 100);
-  const ok = done.find((e) => e.payload.outcome === "succeeded").payload.media;
+  // `media.codec` is what the render decoded (the AV1 clips, for both exports); the encoder's
+  // own codec tells the exports apart.
+  const succeeded = (codec) => done.find((e) => e.payload.outcome === "succeeded" && e.payload.media?.encoder?.codec === codec)?.payload.media;
+  const ok = succeeded("av1");
   assertEqual(ok?.encoder, { codec: "av1", backend: "svt-av1", hw: false }, "job.done.media.encoder");
   assertEqual([ok.codec, ok.frames, ok.cacheHit], ["av1", FRAMES, false], "job.done.media");
+  if (h264) {
+    const v = succeeded("h264");
+    assertEqual(v?.encoder, { codec: "h264", backend: h264.video.encoder, hw: h264.video.hw }, "the H.264 job.done.media.encoder");
+  }
   const name = report.file.path.split("/").pop();
-  const secrets = [tmp, project, "a.mp4", "b.mp4", "c.mp4", "beeps.wav", "b-away", "long-", "look-online", "look-offline", name, report.file.path];
+  const secrets = [tmp, project, "a.mp4", "b.mp4", "c.mp4", "beeps.wav", "b-away", "long-", "look-online", "look-offline", name, report.file.path, H264_OUT];
   const files = filesUnder(join(sd, "events")).filter(([p]) => !p.endsWith(`${join("/", "key")}`));
   need(files.length > 0, "no events/ files");
   for (const [p, bytes] of files) {

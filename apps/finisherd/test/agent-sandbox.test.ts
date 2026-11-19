@@ -14,7 +14,7 @@ import fs, { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileS
 import { spawnSync } from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
-import { join, win32 } from "node:path";
+import { join, sep, win32 } from "node:path";
 import type { Duplex } from "node:stream";
 import type { Node, Session } from "@finisher/contracts";
 import { aclGrantsForTest, aclRevoke, checkPrivateDir, makePrivateDir, sandboxContainerDeleteForTest, sandboxProjectContainer, sandboxStatus } from "@finisher/fin-node";
@@ -23,7 +23,7 @@ import type { FakeScript } from "../src/agent/fake.ts";
 import { Effect, Exit, Scope } from "effect";
 import { assertSessionEnv, openSessionSandbox, REAP_GRACE_MS, sandboxMode, sessionEnv } from "../src/agent/sandbox.ts";
 import { sessionKeys, sessionShell } from "../src/agent/sandbox-env.ts";
-import { ensureSessionDirs, linkSignInStore, sessionDirs } from "../src/agent/session-dirs.ts";
+import { ensureSessionDirs, sessionDirs } from "../src/agent/session-dirs.ts";
 import { resolveFinPath } from "../src/agent/settings.ts";
 import { childEnv } from "../src/env.ts";
 import { type SandboxStatus, setSandboxStatusSource } from "../src/sandbox/status.ts";
@@ -83,14 +83,16 @@ describe("the session environment (spec §8.5)", () => {
   };
   const make = (over: Partial<Parameters<typeof sessionEnv>[0]> = {}) => {
     const dirs = sessionDirs("/data/agents", SESSION.id, over.platform ?? "linux");
-    return sessionEnv({ session: SESSION, server: "tcp:127.0.0.1:4100", projectDir: "/p/P", dirs, store: { grant: "/data/providers/claudeCode/home/store", env: { name: "CLAUDE_SECURESTORAGE_CONFIG_DIR", value: "/data/providers/claudeCode/home/store" } }, parent, platform: "linux", ...over });
+    return sessionEnv({ session: SESSION, server: "tcp:127.0.0.1:4100", projectDir: "/p/P", dirs, parent, platform: "linux", ...over });
   };
 
   test("session_env_is_exact", () => {
     const env = make();
     expect(env).toEqual({
       PATH: "/usr/bin:/bin",
-      // Claude Code: its own home and shell (7D Decision 5, Task 0 signed in), never the user's.
+      // Claude Code: its own home and shell for Finisher's shell processes (7D Decision 5); no
+      // `CLAUDE_CONFIG_DIR` and no store variable (plan 7D Task 19: the CLI process alone gets
+      // `finisherd`'s own home names at spawn).
       HOME: `/data/agents/${SESSION.id}/tmp/home`,
       SHELL: sessionShell(),
       LANG: "C.UTF-8",
@@ -100,8 +102,6 @@ describe("the session environment (spec §8.5)", () => {
       FIN_PROJECT_DIR: "/p/P",
       FIN_CREDENTIAL: `/data/agents/${SESSION.id}/credential.json`,
       TMPDIR: `/data/agents/${SESSION.id}/tmp`,
-      CLAUDE_CONFIG_DIR: `/data/agents/${SESSION.id}/provider`,
-      CLAUDE_SECURESTORAGE_CONFIG_DIR: "/data/providers/claudeCode/home/store",
       GIT_CONFIG_GLOBAL: `/data/agents/${SESSION.id}/git/config`,
       GIT_CONFIG_NOSYSTEM: "1",
       GIT_CONFIG_COUNT: "2",
@@ -112,16 +112,15 @@ describe("the session environment (spec §8.5)", () => {
       GNUPGHOME: `/data/agents/${SESSION.id}/tmp/gnupg`,
     });
     expect(() => assertSessionEnv(env, SESSION, { expect: env, platform: "linux" })).not.toThrow();
-    // Codex: its own directory variable, no store variable.
-    const codex = make({ session: { id: SESSION.id, harness: "codex" }, store: { grant: "/data/providers/codex/home/auth.json" } });
-    expect(codex.CODEX_HOME).toBe(`/data/agents/${SESSION.id}/provider`);
+    // Codex: no `CODEX_HOME` either.
+    const codex = make({ session: { id: SESSION.id, harness: "codex" } });
+    expect(codex.CODEX_HOME).toBeUndefined();
     expect(codex.CLAUDE_CONFIG_DIR).toBeUndefined();
     // Its own home and shell too (plan 7E Decision 5).
     expect([codex.HOME, codex.SHELL]).toEqual([`/data/agents/${SESSION.id}/tmp/home`, sessionShell()]);
     expect(() => assertSessionEnv(codex, { id: SESSION.id, harness: "codex" }, { expect: codex, platform: "linux" })).not.toThrow();
     // Windows: the session's temp and LOCALAPPDATA (spike S9 point 7).
-    const store = "C:\\data\\providers\\claudeCode\\home\\store";
-    const win = make({ platform: "win32", parent: { ...parent, TEMP: "C:\\T", TMP: "C:\\T", LOCALAPPDATA: "C:\\L" }, store: { grant: store, env: { name: "CLAUDE_SECURESTORAGE_CONFIG_DIR", value: store } } });
+    const win = make({ platform: "win32", parent: { ...parent, TEMP: "C:\\T", TMP: "C:\\T", LOCALAPPDATA: "C:\\L" } });
     expect([win.TEMP, win.TMP, win.LOCALAPPDATA]).toEqual([win.TMPDIR, win.TMPDIR, win32.join(`/data/agents/${SESSION.id}`, "localappdata")]);
     // Spelled for the platform named, whatever the host.
     expect(win.TMPDIR).toBe(`\\data\\agents\\${SESSION.id}\\tmp`);
@@ -150,9 +149,9 @@ describe("the session environment (spec §8.5)", () => {
       ["FIN_CREDENTIAL", { ...good, FIN_CREDENTIAL: `agents/${SESSION.id}/credential.json` }],
       // The session's own paths, and its git settings, exactly (review of Task 11).
       ["TMPDIR", { ...good, TMPDIR: "/tmp" }],
+      // The CLI's home variable belongs to the CLI process alone (plan 7D Task 19).
       ["CLAUDE_CONFIG_DIR", { ...good, CLAUDE_CONFIG_DIR: "/home/u/.claude" }],
-      ["CLAUDE_CONFIG_DIR", { ...good, CLAUDE_CONFIG_DIR: undefined }],
-      ["CLAUDE_SECURESTORAGE_CONFIG_DIR", { ...good, CLAUDE_SECURESTORAGE_CONFIG_DIR: "/home/u/.claude" }],
+      ["CLAUDE_CONFIG_DIR", { ...good, CLAUDE_CONFIG_DIR: `/data/agents/${SESSION.id}/provider` }],
       ["GIT_CONFIG_GLOBAL", { ...good, GIT_CONFIG_GLOBAL: "/home/u/.gitconfig" }],
       ["GIT_CONFIG_NOSYSTEM", { ...good, GIT_CONFIG_NOSYSTEM: undefined }],
       ["GIT_CONFIG_COUNT", { ...good, GIT_CONFIG_COUNT: undefined }],
@@ -174,7 +173,7 @@ describe("the session environment (spec §8.5)", () => {
       ["SHELL", { ...good, SHELL: "/usr/bin/bash" }],
       ["SHELL", { ...good, SHELL: undefined }],
     ];
-    const never = ["FIN_SERVER_DATA", "FIN_AUTHOR", "FIN_TRAINING", "FIN_DIAGNOSTICS", "SSH_AUTH_SOCK", "GPG_AGENT_INFO", "DBUS_SESSION_BUS_ADDRESS", "DOCKER_HOST", "DISPLAY", "WAYLAND_DISPLAY", "CLAUDE_CODE_OAUTH_TOKEN", "FIN_CALL_IDEM"];
+    const never = ["FIN_SERVER_DATA", "FIN_AUTHOR", "FIN_TRAINING", "FIN_DIAGNOSTICS", "SSH_AUTH_SOCK", "GPG_AGENT_INFO", "DBUS_SESSION_BUS_ADDRESS", "DOCKER_HOST", "DISPLAY", "WAYLAND_DISPLAY", "CLAUDE_CODE_OAUTH_TOKEN", "FIN_CALL_IDEM", "CLAUDE_SECURESTORAGE_CONFIG_DIR"];
     for (const k of never) reasons.push([k, { ...good, [k]: "x" }]);
     for (const [name, env, opts] of reasons) {
       let err: { code?: string; details?: { name?: string; reason?: string } } | undefined;
@@ -197,7 +196,7 @@ describe("the session environment (spec §8.5)", () => {
     expect([...sessionKeys("codex", "linux")]).not.toContain("CLAUDE_SECURESTORAGE_CONFIG_DIR");
     // A harness without its own home (the fake; Codex has one since plan 7E Decision 5) has no
     // `SHELL` to set; one there is outside its environment.
-    const fake = make({ session: { id: SESSION.id, harness: "fake" }, store: { grant: "/data/providers/fake/home/sign-in.json" } });
+    const fake = make({ session: { id: SESSION.id, harness: "fake" } });
     expect(() => assertSessionEnv({ ...fake, SHELL: "/bin/sh" }, { id: SESSION.id, harness: "fake" }, { platform: "linux" })).toThrow(/outside the session's/);
     expect(sessionShell((p) => p === "/bin/sh")).toBe("/bin/sh");
     expect(sessionShell(() => false)).toBe("/bin/sh");
@@ -300,30 +299,15 @@ describe("the session's directories (spec §8.5, §8.6)", () => {
     expect(lstatSync(d.gnupg).isDirectory()).toBe(true);
   });
 
-  // Windows without the symlink privilege leaves the CLI signed out (`acl-broker.test.ts`).
-  test.skipIf(WIN)("sign_in_store_is_linked_in_place", async () => {
+  test("no_sign_in_store_link_is_made", async (ctx) => {
+    // Plan 7D Task 19: no CLI's configuration directory is `provider/`, and nothing is linked
+    // into it or made under `providers/`. The folders are made with POSIX modes (`platform:
+    // "linux"`); a Windows host takes ACLs instead (`session-dirs.ts`), which `fh.chmod` refuses.
+    if (process.platform === "win32") return ctx.skip("POSIX folder modes; Windows session folders take ACLs (Windows PC run at f206c76a)");
     const data = join(tmp, "data");
     const d = await ensureSessionDirs(join(data, "agents"), SESSION.id, { platform: "linux" });
-    const target = join(data, "providers", "codex", "home", "auth.json");
-    expect(await linkSignInStore("codex", data, d)).toEqual({ grant: target });
-    expect(readlinkSync(join(d.provider, "auth.json"))).toBe(target);
-    // A file of that name the CLI left (a rename that replaced the link) becomes the link again.
-    rmSync(join(d.provider, "auth.json"));
-    writeFileSync(join(d.provider, "auth.json"), "{}");
-    await linkSignInStore("codex", data, d);
-    expect(lstatSync(join(d.provider, "auth.json")).isSymbolicLink()).toBe(true);
-    // Claude Code: a store-only directory named by its variable (spike S9 B7), no link, and
-    // nothing made under `providers/` (the user's sign-in makes it).
-    const cc = await linkSignInStore("claudeCode", data, d);
-    expect(cc).toEqual({ grant: join(data, "providers", "claudeCode", "home", "store"), env: { name: "CLAUDE_SECURESTORAGE_CONFIG_DIR", value: join(data, "providers", "claudeCode", "home", "store") } });
-    expect(existsSync(join(data, "providers", "claudeCode"))).toBe(false);
-    // Detection's (`home`): the sign-in home is the configuration directory, the store still the
-    // only grant (the home is read only, `signInHome`); never on Windows (review of Decision 19).
-    const home = join(data, "providers", "claudeCode", "home");
-    expect(await linkSignInStore("claudeCode", data, d, { home: true, platform: "linux" })).toEqual({ ...cc, configDir: home });
-    expect(await linkSignInStore("claudeCode", data, d, { home: true, platform: "win32" })).toEqual(cc);
-    expect(existsSync(join(data, "providers", "claudeCode"))).toBe(false);
-    expect(await linkSignInStore("builtin", data, d)).toBeUndefined();
+    expect(fs.readdirSync(d.provider)).toEqual([]);
+    expect(existsSync(join(data, "providers"))).toBe(false);
   });
 });
 
@@ -386,6 +370,24 @@ describe("a CLI session's processes (the fake harness's spawn step)", () => {
     return { started, warnings, local, paths, session: s, nodes, children };
   }
 
+  /** `run`, with whole spawn steps (a `cliHome` one is the scripted CLI process). */
+  async function runSteps(steps: (p: Paths) => FakeScript["turns"][number], status?: () => SandboxStatus) {
+    if (status !== undefined) restore = setSandboxStatusSource(status);
+    const root = mkdtempSync(join(tmp, "run-"));
+    const paths: Paths = { serverData: join(root, "server-data"), key: join(root, "server-data", "auth", "local.key"), dir: join(root, "P"), otherDir: join(root, "Q") };
+    mkdirSync(paths.serverData, { recursive: true, mode: 0o700 });
+    server = new AgentServer(paths.serverData, { timers: false, fakeScripts: [{ name: "steps", turns: [steps(paths)] }] });
+    await server.start();
+    const local = await server.local();
+    const projectId = await project(local, paths.dir, "P");
+    const started = await local.call("agent.session.start", { projectId, harness: "fake", prompt: "go" });
+    const { session } = ok<{ session: Session }>(started);
+    const s = await settle(local, session.id);
+    const nodes = server.core.store.nodes(s.id, 1, 1000) as Node[];
+    const children = nodes.filter((n) => n.kind === "notice" && (n.payload as { child?: unknown }).child !== undefined).map((n) => (n.payload as { child: Child }).child);
+    return { local, paths, session: s, nodes, children };
+  }
+
   async function project(local: NdjsonClient, dir: string, name: string): Promise<string> {
     const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir, name, rate: "30" })).projectId;
     ok(await commit(local, projectId, tx(`01aaaaaaaaaaaaaaaaaaaaaaa${name}`, 0, [addAsset()])));
@@ -418,16 +420,15 @@ describe("a CLI session's processes (the fake harness's spawn step)", () => {
     expect(boxed.children).toHaveLength(2);
     expect(boxed.children[0]).toMatchObject({ code: 1 });
     expect(boxed.children[0]!.stderr).toMatch(DENIED);
-    // `local.key` is unreadable, so `fin` is never `local`: it fails, or (where `fin.sock` is
-    // reachable: no namespace and Landlock below ABI 9, the residual of Tasks 4 and 6) it is
-    // `anonymous`, which holds only the `public` scope.
+    // `local.key` is unreadable, so `fin` is never `local`: it fails (the seccomp filter refuses
+    // `socket(AF_UNIX)`, so `fin.sock` is out of reach), or, if it ever reached the socket, it
+    // would be `anonymous`, which holds only the `public` scope.
     const whoami = boxed.children[1]!;
     expect(whoami.stdout, JSON.stringify(whoami)).not.toMatch(/"kind":"local"/);
     if (whoami.code === 0) expect(whoami.stdout).toMatch(/"kind":"anonymous"/);
-    // The profile was enforced: no `SANDBOX_DISABLED`; only, where this host cannot hide Unix
-    // sockets, `SANDBOX_SOCKETS_EXPOSED`, as warning and notice alike.
+    // The profile was enforced: no warning, as warning and notice alike.
     const codes = ((boxed.warnings ?? []) as Array<{ code: string }>).map((w) => w.code);
-    expect(codes.filter((c) => c !== "SANDBOX_SOCKETS_EXPOSED")).toEqual([]);
+    expect(codes).toEqual([]);
     expect(notices(boxed.nodes, "sandbox").map((n) => (n as { code: string }).code)).toEqual(codes);
     await server!.stop();
     // Control: the same processes, not sandboxed (the profile not ready), read the key and are `local`.
@@ -472,12 +473,49 @@ describe("a CLI session's processes (the fake harness's spawn step)", () => {
     expect(existsSync(join(open.paths.dir, "planted.txt"))).toBe(true);
   });
 
-  test.skipIf(WIN)("sign_in_store_never_opened", async () => {
-    // A spy on every call that opens, reads or inspects a path, over the whole session: start,
-    // a child's run and the end. The store's link is made with `symlink` and `lstat` of the
-    // link's own name in `agents/<id>/provider/`, never under `providers/`.
+  /** The fake harness's CLI home (test-hooks builds, `FIN_FAKE_HOME`): a secret and a state file, made by the test. */
+  function fakeHome(): string {
+    const home = join(mkdtempSync(join(tmp, "fake-home-")), "home");
+    mkdirSync(home, { mode: 0o700 });
+    writeFileSync(join(home, "secret.json"), "cli-only");
+    process.env.FIN_FAKE_HOME = home;
+    onTestFinished(() => void delete process.env.FIN_FAKE_HOME);
+    return home;
+  }
+
+  test.skipIf(WIN)("cli_home_granted_to_cli_spawn_only", async () => {
+    // Spec §8.6.3 (plan 7D Task 19): the CLI process (`cliHome`) reads and writes its home; a
+    // process started without it (what Finisher's shell starts) cannot, under the profile.
+    const home = fakeHome();
+    const argvs = () => [sh(`cat '${join(home, "secret.json")}'; echo x > '${join(home, "state")}'`), sh(`cat '${join(home, "secret.json")}'`)];
+    const steps = (p: Paths) => {
+      void p;
+      return argvs();
+    };
+    // The first child is the CLI process (`cliHome`), the second a plain one.
+    const run2 = (status?: () => SandboxStatus) => runSteps((p) => [{ spawn: steps(p)[0]!, cliHome: true }, { spawn: steps(p)[1]! }], status);
+    if (enforced("cli_home_granted_to_cli_spawn_only")) {
+      const boxed = await run2();
+      expect(boxed.children).toHaveLength(2);
+      expect(boxed.children[0], JSON.stringify(boxed.children[0])).toMatchObject({ code: 0, stdout: "cli-only" });
+      expect(readFileSync(join(home, "state"), "utf8")).toBe("x\n");
+      expect(boxed.children[1]).toMatchObject({ code: 1 });
+      expect(boxed.children[1]!.stderr).toMatch(DENIED);
+      await server!.stop();
+    }
+    // Control: unsandboxed, both read it (only Finisher's permission checks stand there).
+    const open = await run2(NOT_READY);
+    expect(open.children.map((c) => c.stdout)).toEqual(["cli-only", "cli-only"]);
+  });
+
+  test.skipIf(WIN)("finisherd_never_opens_the_cli_home", async () => {
+    // A spy on every call that opens, reads, lists, copies or inspects a path, over the whole
+    // session: start, the CLI process's run, a plain child's and the end. Only `realpath` of the
+    // home root itself (once per sandbox) and its identity (a `stat` or `lstat`, metadata only: the
+    // guard's identity layer, owner 2026-11-16) are allowed (spec §8.6.1).
+    const home = fakeHome();
     const seen: string[] = [];
-    const names = ["open", "openSync", "readFile", "readFileSync", "createReadStream", "stat", "statSync", "access", "accessSync", "existsSync", "opendir", "opendirSync", "readdir", "readdirSync", "realpath", "realpathSync", "copyFile", "copyFileSync", "cp", "cpSync", "readlink", "readlinkSync", "lstat", "lstatSync"] as const;
+    const names = ["open", "openSync", "readFile", "readFileSync", "createReadStream", "stat", "statSync", "access", "accessSync", "existsSync", "opendir", "opendirSync", "readdir", "readdirSync", "realpath", "realpathSync", "copyFile", "copyFileSync", "cp", "cpSync", "readlink", "readlinkSync", "lstat", "lstatSync", "chmod", "chmodSync", "writeFile", "writeFileSync", "rm", "rmSync", "unlink", "unlinkSync"] as const;
     const fsAny = fs as unknown as Record<string, (...a: unknown[]) => unknown>;
     const fsp = fs.promises as unknown as Record<string, (...a: unknown[]) => unknown>;
     const originals: Array<[Record<string, (...a: unknown[]) => unknown>, string, (...a: unknown[]) => unknown]> = [];
@@ -485,9 +523,9 @@ describe("a CLI session's processes (the fake harness's spawn step)", () => {
       const f = target[name];
       if (typeof f !== "function") return;
       originals.push([target, name, f]);
-      // Keeps `realpathSync.native` and the like.
       target[name] = Object.assign(function (this: unknown, ...a: unknown[]) {
-        if (typeof a[0] === "string" && a[0].includes(`${join("server-data", "providers")}`)) seen.push(`${name} ${a[0]}`);
+        const p = typeof a[0] === "string" ? a[0] : undefined;
+        if (p !== undefined && (p === home || p.startsWith(home + sep))) seen.push(`${name} ${p}`);
         return f.apply(this, a);
       }, f);
     };
@@ -496,17 +534,17 @@ describe("a CLI session's processes (the fake harness's spawn step)", () => {
       watch(fsp, n);
     }
     syncBuiltinESMExports();
+    let r: Awaited<ReturnType<typeof runSteps>>;
     try {
-      const r = await run(() => [sh("cat \"$FIN_FAKE_PROVIDER_DIR/sign-in.json\" || true; echo done")], NOT_READY);
-      expect(r.children[0]!.stdout).toMatch(/done/);
-      const store = join(r.paths.serverData, "agents", r.session!.id, "provider", "sign-in.json");
-      expect(readlinkSync(store)).toBe(join(realpathSyncNative(r.paths.serverData), "providers", "fake", "home", "sign-in.json"));
+      r = await runSteps(() => [{ spawn: sh(`cat "$FIN_FAKE_HOME/secret.json"; echo`), cliHome: true }, { spawn: sh("echo done") }], NOT_READY);
       ok(await r.local.call("agent.session.end", { sessionId: r.session!.id }));
     } finally {
       for (const [t, n, f] of originals) t[n] = f;
       syncBuiltinESMExports();
     }
-    expect(seen).toEqual([]);
+    expect(r.children.map((c) => c.stdout)).toEqual(["cli-only\n", "done\n"]);
+    const identity = new Set([`realpath ${home}`, `statSync ${home}`, `stat ${home}`, `lstatSync ${home}`, `lstat ${home}`]);
+    expect(seen.filter((x) => !identity.has(x))).toEqual([]);
   });
 
   test.skipIf(WIN)("a_leaders_group_goes_with_it", async () => {

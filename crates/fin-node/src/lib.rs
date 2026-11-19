@@ -64,6 +64,8 @@ mod kinds;
 mod library;
 mod maintenance;
 mod media;
+mod mounts;
+mod peer;
 mod pipe_client;
 #[cfg(windows)]
 mod pipe_loop;
@@ -200,8 +202,8 @@ pub fn end_credential(credential: String) -> Result<()> {
 /// audio?, image?, lottie?, font?, lut?, fingerprint, size}`). Never blocks on a FIFO. An SVG is
 /// only sniffed (markup first and `<svg` in the first 64 KiB; no size: fin-node parses no SVG,
 /// 6D Decision 13). With `stage`,
-/// an SVG's bytes are copied there (`svg_stage.rs`: `media.svgCheck`'s input); nothing is kept
-/// for another kind.
+/// an SVG's or a Lottie template's bytes are copied there (`svg_stage.rs`: `media.svgCheck`'s and
+/// `media.templateCheck`'s input); nothing is kept for another kind.
 #[napi(catch_unwind)]
 pub fn probe(path: String, stage: Option<String>) -> AsyncTask<ProbeTask> {
     AsyncTask::new(ProbeTask {
@@ -263,8 +265,7 @@ impl Task for ProbeTask {
                 let probed = fin_probe::probe_svg(root, path, staging.as_mut().map(|s| s.writer()));
                 let probed = probed.map_err(reject)?;
                 if let Some(s) = staging {
-                    s.keep(probed.kind == fin_core::AssetKind::Svg)
-                        .map_err(reject)?;
+                    s.keep(svg_stage::stages(probed.kind)).map_err(reject)?;
                 }
                 encode(&probed)
             },
@@ -275,4 +276,42 @@ impl Task for ProbeTask {
     fn resolve(&mut self, _env: Env, output: String) -> Result<String> {
         Ok(output)
     }
+}
+
+/// A live process's parent and start time (`peer::process_info`; plan 7D/7E auto modes, Task
+/// AM-Q6). `start` is decimal (Windows' 100 ns units since 1601 pass 2^53); starts compare only
+/// within one OS.
+#[napi(object)]
+pub struct ProcessFacts {
+    pub ppid: u32,
+    pub start: String,
+}
+
+/// The pid of the process that connected the accepted Unix socket `fd` (`SO_PEERCRED` on Linux,
+/// `LOCAL_PEERPID` on macOS); an error elsewhere and for an fd that is not a connected socket.
+#[napi]
+pub fn unix_peer_pid(fd: i32) -> Result<u32> {
+    peer::unix_peer_pid(fd).map_err(|e| {
+        Error::new(
+            Status::GenericFailure,
+            format!("the socket's peer cannot be read: {e}"),
+        )
+    })
+}
+
+/// `process_info(pid).start` alone, while `pid` runs (Windows: the creation time without a process
+/// snapshot, for the orphan sweep and the start pinned at accept).
+#[napi]
+pub fn process_start_time(pid: u32) -> Option<String> {
+    peer::process_start(pid).map(|s| s.to_string())
+}
+
+/// [`ProcessFacts`] of process `pid` while it runs; `null` for one gone, a zombie, or one this
+/// user cannot read.
+#[napi]
+pub fn process_info(pid: u32) -> Option<ProcessFacts> {
+    peer::process_info(pid).map(|p| ProcessFacts {
+        ppid: p.ppid,
+        start: p.start.to_string(),
+    })
 }

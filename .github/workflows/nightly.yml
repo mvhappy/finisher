@@ -1,8 +1,9 @@
 name: nightly
 
-# Fuzzing that is too slow for every push (sub-project 6 spec §13.5): the MP4 demuxer
-# (`fin-container`, with `mp4-atom` underneath), the shared-memory ring header (`fin-shm`) and
-# the `.cube` LUT parser (`fin-compositor`, plan 6D Task 10), 60 s each with `cargo fuzz`. The
+# Fuzzing that is too slow for every push (sub-project 6 spec §13.5): the MP4 and WebM demuxers
+# (`fin-container`, with `mp4-atom` underneath), the shared-memory ring header (`fin-shm`), the
+# `.cube` LUT parser (`fin-compositor`, plan 6D Task 10) and the SVG sanitiser's pre-pass and
+# raster (`fin-graphics`, plan 6D Task 14), 60 s each with `cargo fuzz`. The
 # targets are not workspace members (crates/*/fuzz has its own `[workspace]`); the stable
 # toolchain from rust-toolchain.toml runs them with RUSTC_BOOTSTRAP=1 and no sanitizer (`-s none`).
 # A crash fails the run and is printed as base64 in the log.

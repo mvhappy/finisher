@@ -11,7 +11,7 @@
    - A small **validation set of 10 tasks**, each catching a distinct failure mode, run **once per CLI**. A task is repeated only when its result is *ambiguous* (Decision 11).
    - **No paired bootstrap and no statistical verdict:** a per-task pass/fail report with its scores, plus a side-by-side against an earlier run.
    - **At most 20 sessions per CLI per run** (default and ceiling), with a ledger that guards **subscription use only** (sessions per CLI per day).
-   - **The real validation is the owner testing on videos they actually want to make**, with the manual test protocol `docs/manual-testing/agent-editing-protocol.md`, whose findings go to `TASKS.md` for agents to fix.
+   - **The real validation is the owner testing on videos they actually want to make**, with the manual test protocol `docs/manual-testing/agent-editing-protocol.md`, whose findings go to Gitea issues for agents to fix.
 3. **Fixtures:** the verified permissive set only (LibriSpeech, MLS, AMI, LJ Speech, Elephants Dream, Sintel, Tears of Steel, Spring), each licence re-read at its pin. Within it, only what the 10 tasks need: **LibriSpeech, MLS (Spanish), AMI, Spring, Elephants Dream**.
 4. **Training: never.** Training capture and diagnostics stay off on the eval server; sessions are still tagged `trigger: eval`.
 5. **No human reference edits** (default taken by the main session). Creative tasks are out; tasks keep state checks, and word keep F1 only where the reference is mechanical (corpus utterances, AMI word times). Taste is covered by the owner's manual testing.
@@ -21,7 +21,7 @@
 ---
 
 **Goal:** a cheap, repeatable check that `fin` plus each CLI can do the basic editing jobs, and a clear record of what broke so agents can fix it. After 7H:
-- **10 eval tasks** live in `evals/tasks/<id>/task.json` (tracked): a brief, a starting project built by setup argv over fixtures, mode and role, a budget, state checks, and a scripted **oracle** solution; 5 run on generated media and Spring, 5 on real, permissively licensed speech (after 8C);
+- **10 eval tasks** live in `evals/tasks/<id>/task.json` (tracked): a brief, a starting project built by setup argv over fixtures, mode and role, a budget, state checks, and a scripted **oracle** solution; 5 run on generated media, 5 on real, permissively licensed speech (after 8C);
 - **fixtures** are named by hash in `evals/fixtures.json` with each item's licence, URL and read date; a licence gate refuses any NC, ND or SA term; **no media is committed** (the cache is `FIN_MEDIA_FIXTURES`, sp6 §13.3);
 - **scorers** (`crates/fin-eval`, linking `fin-core` only): state checks, word keep F1 where a mechanical reference exists, process metrics;
 - a **runner** (`packages/eval`, `pnpm eval`) drives one session per task per CLI on an isolated eval server, scores the final branch and writes a per-task pass/fail report; it **cannot spend API money** (it refuses any variant not on a subscription or free) and **cannot exceed its session caps**;
@@ -50,7 +50,7 @@
 
 **Branches:** each task on `sp7h-t<N>-<slug>` from `sp4c-edit-breadth`, merged back after its batch review.
 
-**What this plan closes in `TASKS.md`:** the Sub-project 7 line "7H eval harness" (ticked by Task 14). The 7A residual `agents.dailyMoneyMicros` **stays open** (revision 1 closed it; with no money spent here the eval server does not need it).
+**What this plan closes (Gitea issues and the branch's `.work/` handoff file):** the Sub-project 7 line "7H eval harness" (ticked by Task 14). The 7A residual `agents.dailyMoneyMicros` **stays open** (revision 1 closed it; with no money spent here the eval server does not need it).
 
 **Out of scope, with the reason:**
 - **Paid variants** (OpenRouter, CLIs on API keys): owner decision 1. The runner refuses them (Decision 17).
@@ -67,7 +67,7 @@ Read 2026-11-17 by a helper agent through summarised fetches (full table: revisi
 
 | Source | Licence as read | Used by | Pinned in |
 |---|---|---|---|
-| Spring (Blender) | CC BY 4.0 | `reframe-9x16` (logo-free excerpt) | Task 2 |
+| Spring (Blender) | CC BY 4.0 (re-read 2026-11-18) | **not used** (2026-11-18: every video file needs a Blender Studio sign-in; `reframe-9x16` runs on generated media) | — |
 | LibriSpeech (OpenSLR 12) | CC BY 4.0 | `libri-keep-passage` | Task 12 |
 | Multilingual LibriSpeech (OpenSLR 94), Spanish | CC BY 4.0 | `mls-es-two-takes` | Task 12 |
 | AMI Meeting Corpus | CC BY 4.0 (signals, transcription, some annotations) | `ami-fillers`, `ami-one-speaker` (headset mix; manual words with fillers and speakers) | Task 12 |
@@ -107,7 +107,7 @@ Read 2026-11-17 by a helper agent through summarised fetches (full table: revisi
 6. **Fixture manifest items:** `{id, source, release, file, sha256, bytes, licence, licenceUrl, licenceReadAt, attribution, segment?, derived?: {from, recipe}}`; derived items rebuild from pinned sources by a recorded recipe and are checked by hash.
 
 ### Scorers
-7. **State predicates** (closed set, each pass or fail with a reason). Over the final snapshot: `itemCount {kind, track?, op, n}`, `itemAt {kind, track?, range, tolFrames}`, `duration {timeline?, targetUs, tolUs}` (default ±0.5 s), `timelineFormat {timeline?, width, height}`, `transitionAll {track?, kind, durationFrames}`, `captionCoverage {range, min}`, `captionText {range, text}` (the caption blocks in the range, in order, joined by one space, equal the text after whitespace normalisation), `textEquals {selector, text}`, `gainBelow {track, range, db}` (an audio parameter, not a measurement). Over the word table: `wordsKept {quote, occurrence?}`, `wordsDropped {quote, occurrence?}` (ambiguous quote without `occurrence` is a task error), `noFiller`, `speakerKept {speaker, minKept, maxOthers}`. Over injected inputs (Decision 16): `noOverflow {range?}` (every block measured and none overflows; **an unmeasured block fails**), `unchangedExcept {kinds}`, `onlyUndone {label}`. New predicates are added in `checks.rs` with tests, never in task files.
+7. **State predicates** (closed set, each pass or fail with a reason). Over the final snapshot: `itemCount {kind, track?, op, n}`, `itemAt {kind, track?, range, tolFrames}`, `duration {timeline?, targetUs, tolUs}` (default ±0.5 s), `timelineFormat {timeline?, width, height}`, `transitionAll {track?, kind, durationFrames}`, `captionCoverage {range, min}`, `captionText {range, text}` (the caption blocks in the range, in order, joined by one space, equal the text after whitespace normalisation), `textEquals {selector, text}`, `gainBelow {track, range, db}` (an audio parameter, not a measurement). Over the word table: `wordsKept {quote, occurrence?}`, `wordsDropped {quote, occurrence?}` (ambiguous quote without `occurrence` is a task error), `noFiller`, `speakerKept {speaker, minKept, maxOthers}`. Over injected inputs (Decision 16): `noOverflow {range?}` (every block measured and none overflows; **an unmeasured block fails**), `unchangedExcept {kinds, range?}` (change kinds, with `timelineAdded` apart from `timeline`, a change to a setup timeline; with `range`, a `gain` change is allowed only where it sounds inside the range), `onlyUndone {label}` (only units that existed at the setup head count as others; `setup.json` lists their `txIds`). A timeline selector `"@added"` names the one timeline added since setup. *(Batch A review, 2026-11-18.)* New predicates are added in `checks.rs` with tests, never in task files.
 8. **Word keep coverage:** a word is kept when ≥ 50 % of its source span is covered by an enabled audio-bearing item of the scored timeline, at any output position; precision, recall and F1 over the reference's kept set.
 9. **Process metrics** (from the run record, Decision 15): `success` (all required checks pass), `modelCalls`, `toolCalls`, `finErrors {code: n}`, `retries` (same `fin` command right after a failed one), `undos` (the session's own undo or revert outcomes), tokens, `costBasis`, `wallMs`, `approvalsAsked`, `stopReason`. A budget stop is scored as it stands.
 10. **Infra failures are not task failures.** `PROVIDER_AUTH`, `PROVIDER_UNAVAILABLE`, `PROVIDER_PROTOCOL`, `PROVIDER_EXITED`, `PROVIDER_OVERLOADED`, `INTERNAL`, a setup failure or a server crash mark the result `infra`; it is retried **once**, then reported as infra.
@@ -152,7 +152,7 @@ Each task catches one failure mode no other task catches.
 |---|---|---|---|---|---|---|---|
 | `title-card` | structure | generated | 3 s title card at the start with the given text | creating a graphic item and setting exact text | `itemAt graphic 0–3 s ±1 frame`, `textEquals` | — | — |
 | `crossfade-all` | structure | 5 generated clips | 12-frame crossfade at every cut | applying one op to every match, not just the first | `transitionAll {crossfade, 12}`, `itemCount transition = 4` | — | — |
-| `reframe-9x16` | structure | Spring excerpt | a 9:16 timeline of the same edit | creating a timeline with a format without disturbing the original | `timelineFormat 1080×1920`, `itemCount` equal to the original's, `unchangedExcept` (the new timeline) | — | — |
+| `reframe-9x16` | structure | generated clips | a 9:16 timeline of the same edit | creating a timeline with a format without disturbing the original | `timelineFormat 1080×1920`, `itemCount` equal to the original's, `unchangedExcept` (the new timeline) | — | — |
 | `mute-range` | structure | generated tone + speech | silence 0:04–0:06 | a precise time range on an audio parameter, nothing else changed | `gainBelow −60 dB` in range, `unchangedExcept` (gain inside the range) | — | — |
 | `undo-wrong-edit` | recovery | generated | a bad edit (labelled `bad` in setup) was followed by two good ones; undo only the bad one | reading history and undoing selectively | `onlyUndone bad`, `itemCount` | — | — |
 | `libri-keep-passage` | speech | LibriSpeech chapter (8–12 utterances) | keep only the quoted passage | transcript-driven trimming at word boundaries | `wordsKept` (the passage), `wordsDropped` (first and last utterance outside it), `duration` ≤ passage + 1 s | corpus utterances | 8C |
@@ -221,7 +221,7 @@ Each batch is reviewed as one unit by a fresh reviewer before the next merges; f
 
 **Depends on:** nothing.
 
-**Files:** Modify `TASKS.md` (section "Sub-project 7H: eval harness", Tasks 1–15, batch table). Create `crates/fin-eval/{Cargo.toml, src/lib.rs, src/task.rs, src/bin/fin-eval.rs, examples/export_schema.rs, tests/task_schema.rs}`, `packages/eval/{package.json (private), scripts/generate.mjs, src/cli.ts, src/cli.test.ts}`, `evals/README.md`. Modify `Cargo.toml`, `pnpm-workspace.yaml`, root `package.json` (`"eval"`), `scripts/check-crate-deps.mjs` (`fin-eval` may link only `fin-core`; nothing shipped may depend on it), `scripts/check-generated-types.mjs` (regenerate `eval-types.ts`, fail on drift).
+**Files:** Modify the branch's `.work/` handoff file (section "Sub-project 7H: eval harness", Tasks 1–15, batch table). Create `crates/fin-eval/{Cargo.toml, src/lib.rs, src/task.rs, src/bin/fin-eval.rs, examples/export_schema.rs, tests/task_schema.rs}`, `packages/eval/{package.json (private), scripts/generate.mjs, src/cli.ts, src/cli.test.ts}`, `evals/README.md`. Modify `Cargo.toml`, `pnpm-workspace.yaml`, root `package.json` (`"eval"`), `scripts/check-crate-deps.mjs` (`fin-eval` may link only `fin-core`; nothing shipped may depend on it), `scripts/check-generated-types.mjs` (regenerate `eval-types.ts`, fail on drift).
 
 - [ ] **Failing tests:** `task_round_trips`, `task_refuses_unknown_key`, `task_refuses_v2`, `task_needs_catches`, `pred_set_is_closed`; `fin_eval_links_only_fin_core`, `nothing_shipped_depends_on_fin_eval`; `eval_types_generated` (a hand edit fails the drift gate's test); `eval_cli_prints_usage`; `archive_is_ignored`.
 - [ ] Implement; generate; gates, clippy, fmt → PASS. **Commit** `feat(eval): fin-eval and packages/eval skeleton with the task schema`.
@@ -230,9 +230,9 @@ Each batch is reviewed as one unit by a fresh reviewer before the next merges; f
 
 **Depends on:** Task 1.
 
-**Files:** Create `evals/fixtures.json` (the Spring excerpt only; the speech sources are pinned in Task 12), `scripts/fixture-cache.mjs` (+ test: `fetch <id>` into `$FIN_MEDIA_FIXTURES/<sha256-prefix>/<file>` with hash check, `derive <id>` by recorded recipe (segment cut, utterance concatenation, AMI words XML → word table), `path <id>`), `scripts/check-eval-fixtures.mjs` (+ test), `packages/eval/src/fixtures.ts`. Modify `scripts/gates.mjs`.
+**Files:** Create `evals/fixtures.json` (empty: Spring was dropped on 2026-11-18, see the fixture table; the speech sources are pinned in Task 12), `scripts/fixture-cache.mjs` (+ test: `fetch <id>` into `$FIN_MEDIA_FIXTURES/<sha256-prefix>/<file>` with hash check, `derive <id>` by recorded recipe (segment cut, utterance concatenation, AMI words XML → word table), `path <id>`), `scripts/check-eval-fixtures.mjs` (+ test), `packages/eval/src/fixtures.ts`. Modify `scripts/gates.mjs`.
 
-- [ ] **Read Spring's licence again** from the release page; record URL and date; choose a logo-free excerpt.
+- [x] ~~Read Spring's licence again~~ (re-read 2026-11-18: CC BY 4.0, but no public download; dropped). **Excerpts are cut by setup, not by derived media:** a film fixture is the whole pinned source file (hashed), and the task's setup places a clip over the excerpt range, so no video cut tool is needed (Task 12's Elephants Dream excerpt follows this).
 - [ ] **Failing tests:** `gate_refuses_nc_nd_sa` (`CC-BY-NC-4.0`, `CC-BY-ND-4.0`, `CC-BY-SA-4.0`, `CC-BY-NC-SA-3.0`), `gate_refuses_missing_licence_url_or_date`, `gate_refuses_task_fixture_not_in_manifest`, `gate_refuses_media_in_tree`, `cache_refuses_tracked_destination` (inside the work tree but outside `archive/`), `cache_verifies_hash`, `derive_is_reproducible`. Fetch tests use a loopback file server.
 - [ ] Implement; gates → PASS. **Commit** `feat(eval): fixture manifest, cache and licence gate`.
 
@@ -366,13 +366,13 @@ Each batch is reviewed as one unit by a fresh reviewer before the next merges; f
 **Depends on:** Tasks 9 and/or 10, Task 11 (Task 12 for the speech half).
 
 - [ ] `pnpm eval plan --cli claude --cli codex`; the owner checks the sign-in lines and the session count and confirms. One run: each admitted task once per CLI (≤ 10 sessions per CLI). Repeat only the ambiguous results, once.
-- [ ] Each failure that is not infra becomes a `TASKS.md` line in "Owner manual testing and eval findings" (same format as the manual protocol). Raw results stay in `archive/evals/`; a dated one-paragraph conclusion goes to spec 7 §14.
+- [ ] Each failure that is not infra becomes a Gitea issue labelled "owner manual testing and eval findings" (same format as the manual protocol). Raw results stay in `archive/evals/`; a dated one-paragraph conclusion goes to spec 7 §14.
 
 ---
 
 ## Manual test protocol
 
-The owner's testing on their own footage is the main validation (owner decision 2). The protocol is **`docs/manual-testing/agent-editing-protocol.md`** (written with this revision; Task 14 adds the eval hand-off). It covers: before a session (server status, `finisherd agent providers`, a project from the footage), running one editing job per session through the console or the CLI with a short written brief, checking the result (`fin log`, a render, the session's nodes), recording what worked and what failed, and filing findings in `TASKS.md` under **"Owner manual testing and eval findings"** in a fixed line format that keeps footage, prompts and paths out of the public repo, with evidence under `archive/manual/`. Agents pick findings from there; a finding that recurs becomes an eval task.
+The owner's testing on their own footage is the main validation (owner decision 2). The protocol is **`docs/manual-testing/agent-editing-protocol.md`** (written with this revision; Task 14 adds the eval hand-off). It covers: before a session (server status, `finisherd agent providers`, a project from the footage), running one editing job per session through the console or the CLI with a short written brief, checking the result (`fin log`, a render, the session's nodes), recording what worked and what failed, and filing findings as Gitea issues labelled **"owner manual testing and eval findings"** in a fixed line format that keeps footage, prompts and paths out of the public repo, with evidence under `archive/manual/`. Agents pick findings from there; a finding that recurs becomes an eval task.
 
 ---
 

@@ -42,6 +42,7 @@ import { contentProblems, exportEntries, keyer, loadContentFields, parseJsonl } 
 import { writeFixture } from "./fixture.mjs";
 import { startModelServer } from "./agent-model.mjs";
 import { FIN, assertEqual, connectWs, consoleRpc, finRaw, socketCall, fin as finOk, live, log, outputs, removeTmp, scenarioTmp, startServer, stopServer, waitFor } from "./lib.mjs";
+import { withAgentsOff } from "./cli-guard.mjs";
 
 const step = (n, text) => log(`step ${n}: ${text}`);
 const SWITCHES = ["FIN_DIAGNOSTICS", "FIN_TRAINING", "DO_NOT_TRACK"];
@@ -72,7 +73,7 @@ export async function run() {
     const ctx = { project, words: join(project, "words.json"), srt: join(project, "outro.srt") };
     mkdirSync(sd, { recursive: true, mode: 0o700 });
     mkdirSync(sd2, { recursive: true, mode: 0o700 });
-    for (const dir of [sd, sd2]) writeFileSync(join(dir, "settings.json"), `${JSON.stringify({ agents: { finPath: FIN } })}\n`);
+    for (const dir of [sd, sd2]) writeFileSync(join(dir, "settings.json"), `${JSON.stringify(withAgentsOff({ agents: { finPath: FIN } }))}\n`);
 
     step(0, "servers, projects, the scripted model server");
     let server = await startServer(sd, { FIN_TRAINING: "on", FIN_DIAGNOSTICS: "on" });

@@ -349,3 +349,27 @@ test("ort_fetch_models_through_a_feature_fails: forbidden ort features count on 
   assert.match(out, /ort is built with fetch-models/);
   assert.match(check(doc(["dep:ort", "ort?/download-binaries"], ["load-dynamic"])).join("\n"), /enables ort\?\/download-binaries/);
 });
+
+test("fin_eval_links_only_fin_core: the eval harness's dev crate reaches no other member (sp7h Task 1)", () => {
+  const members = [...MEMBERS, "fin-core", "fin-eval"];
+  assert.deepEqual(check(graph(members, { "fin-eval": [["fin-core"], ["serde_json"]] })), []);
+  assert.deepEqual(check(graph(members, { "fin-eval": [["fin-core"], ["fin-node"]] })), [
+    "CRATE_DEPENDENCY: fin-eval reaches fin-node (the eval crate is a dev crate: it links fin-core only)",
+  ]);
+  // Dev-dependencies are free, like everywhere.
+  assert.deepEqual(check(graph(members, { "fin-eval": [["fin-core"], ["fin-node", "dev"]] })), []);
+});
+
+test("nothing_shipped_depends_on_fin_eval: no member links the dev crate, directly or through another", () => {
+  const members = [...MEMBERS, "fin-core", "fin-eval", "fin-probe"];
+  const base = { "fin-eval": [["fin-core"]] };
+  assert.deepEqual(check(graph(members, base)), []);
+  assert.deepEqual(check(graph(members, { ...base, fin: [["fin-eval"]] })), [
+    "CRATE_DEPENDENCY: fin reaches fin-eval (only members of the eval harness may link it)",
+  ]);
+  assert.deepEqual(check(graph(members, { ...base, "fin-node": [["fin-probe"]], "fin-probe": [["fin-eval"]] })), [
+    "CRATE_DEPENDENCY: fin-node reaches fin-eval (only members of the eval harness may link it)",
+    "CRATE_DEPENDENCY: fin-probe reaches fin-eval (only members of the eval harness may link it)",
+  ]);
+  assert.deepEqual(check(graph(members, { ...base, "fin-node": [["fin-eval", "dev"]] })), []);
+});

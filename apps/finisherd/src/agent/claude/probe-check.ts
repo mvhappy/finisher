@@ -4,21 +4,23 @@
 // and the `untestedVersion` notice (the `finisher` server's handshake is `mcp-host.ts`'s).
 //
 // Drift fails closed (Review Focus 6): a key the predicate reads that is absent is a failure
-// naming it, never a pass. The isolation items (Decision 6, as Task 0 amended it):
-// - `tools` ⊆ the instance's `--tools` ∪ the `finisher` server's tools, and every tool Finisher
-//   asked for is there;
-// - `mcp_servers` = Finisher's only, and `finisher` is `connected` (an unanswered handshake comes
-//   up `failed`, Task 0);
-// - `plugins` all built-in (`path: "builtin"`, `source` ending `@builtin`);
-// - `skills` and `slash_commands` empty; `memory_paths` absent or `null` (2.1.321 leaves it out
-//   when auto memory is off); `additional_directories` absent or empty;
-// - `agents` only the five built-ins (listed even with `Task`/`Agent` disallowed);
+// naming it, never a pass. Since the owner decision of 2026-11-14 ("the CLI's own home", plan 7D
+// Task 19) the user's own configuration reaches every instance by design: their MCP servers and
+// their tools, plugins, skills, slash commands, subagent definitions, memory paths and
+// additional directories are accepted, not refused. What is still checked (Decision 8 as
+// amended) guards Finisher's own guarantees:
+// - the native tools (`init.tools` without `mcp__*`) ⊆ the instance's `--tools`, and every tool
+//   Finisher asked for is there; a `mcp__finisher__*` tool Finisher did not serve refuses (the
+//   user's own `mcp__<server>__*` tools are admitted: owner question O2, recorded only);
+// - `finisher` is `connected` (an unanswered handshake comes up `failed`, Task 0) and is
+//   Finisher's own: **`finisher` is a reserved server name**, so a `finisher` entry that is not
+//   the `sdk` one refuses, with the fix to rename the user's server (spec §8.6.2);
 // - `session_id` the UUID Finisher passed; `permissionMode` `default`;
 // - an ignored sign-in (`oauth`): decided from the instance's `initialize.account`
 //   (`signInIgnored`), never from `apiKeySource` (verified on 2.1.321, 7D Task 0: a claude.ai
 //   sign-in reports `apiKeySource: "none"`);
 // - every later init of the instance (the CLI sends one before every turn) repeating its first
-//   on the isolation keys (`INIT_ISOLATION_KEYS`);
+//   on the stable keys (`INIT_STABLE_KEYS`: the user's MCP servers may connect late);
 // - with the probe's settings canary, `output_style` shows it (a settings file that fails the
 //   CLI's validation is dropped whole and silently, Task 0).
 import type { FinError, ProviderEvent } from "@finisher/contracts";
@@ -34,13 +36,13 @@ export { isMcpToolCall, mcpReply } from "./mcp-host.ts";
 
 export { CANARY_STYLE } from "./probe-types.ts";
 
-/** The subagents 2.1.321 lists whatever the flags (Task 0): any other name refuses. */
-export const BUILTIN_AGENTS: ReadonlySet<string> = new Set(["claude", "Explore", "general-purpose", "Plan", "statusline-setup"]);
-
 /** `PROVIDER_VERSION {missing, item?}`: what the installed CLI lacks or added. */
-export function versionError(missing: string, message: string, extra: Record<string, unknown> = {}): FinError {
-  return finError("PROVIDER_VERSION", message, { harness: "claudeCode", missing, ...extra });
+export function versionError(missing: string, message: string, extra: Record<string, unknown> = {}, fix?: string): FinError {
+  return finError("PROVIDER_VERSION", message, { harness: "claudeCode", missing, ...extra }, fix);
 }
+
+/** The fix of a user MCP server named `finisher` (spec §8.6.2). */
+export const RENAME_FIX = "rename your own MCP server named finisher in Claude Code's configuration (claude mcp list shows it): Finisher reserves the name";
 
 const isolation = (item: string, version: string | undefined): FinError =>
   versionError("isolation", `the Claude Code instance is not isolated: ${item}`, { item, ...(version === undefined ? {} : { version }) });
@@ -66,15 +68,22 @@ export interface CheckOptions {
 }
 
 /** Init keys the predicate reads that the decoder leaves optional: absent is a failure. */
-const REQUIRED_KEYS = ["permissionMode", "apiKeySource", "mcp_servers", "plugins", "skills", "slash_commands", "agents"] as const;
+const REQUIRED_KEYS = ["permissionMode", "apiKeySource", "mcp_servers"] as const;
+
+/** A tool of an MCP server (`mcp__<server>__<tool>`): the CLI's native tools have no prefix. */
+const isMcpTool = (t: string) => t.startsWith("mcp__");
+/** Finisher's own server's tool prefix (a reserved name, spec §8.6.2). */
+const FINISHER_TOOL = `mcp__${MCP_SERVER}__`;
 
 const label = (v: unknown): string => (typeof v === "string" ? v : JSON.stringify(v) ?? String(v)).slice(0, 80);
 
 /**
  * `init` against the instance `plan` started (Decision 8): null when it holds, else
  * `PROVIDER_VERSION {missing, item}` — `missing` a key's name when the key is absent,
- * `isolation` (with `item`) for anything Finisher did not supply, `oauth` for an ignored
- * sign-in, `mcp` for a `finisher` server that is not connected, `settings` for a missing canary.
+ * `isolation` (with `item`) for a native tool outside `--tools`, a `finisher` tool Finisher did
+ * not serve, a `finisher` server that is not Finisher's or a changed mode or session, `oauth` for
+ * an ignored sign-in, `mcp` for a `finisher` server that is not connected, `settings` for a
+ * missing canary.
  */
 export function checkInit(init: SystemInit, plan: Pick<LaunchPlan, "argv" | "tools" | "mcpTools">, opts: CheckOptions = {}): FinError | null {
   const v = init.claude_code_version;
@@ -84,18 +93,15 @@ export function checkInit(init: SystemInit, plan: Pick<LaunchPlan, "argv" | "too
   if (init.session_id !== planUuid(plan)) return isolation("session_id", v);
   if (init.permissionMode !== "default") return isolation(`permissionMode:${label(init.permissionMode)}`, v);
   const allowed = new Set([...plan.tools, ...plan.mcpTools]);
-  for (const t of init.tools) if (!allowed.has(t)) return isolation(`tool:${label(t)}`, v);
-  for (const s of init.mcp_servers ?? []) if (s.name !== MCP_SERVER) return isolation(`mcp_server:${label(s.name)}`, v);
-  for (const p of init.plugins ?? []) {
-    if (p.path !== "builtin" || p.source === undefined || !p.source.endsWith("@builtin")) return isolation(`plugin:${label(p.name)}`, v);
+  // The user's own MCP tools are admitted (module docs); Finisher's server's only as served.
+  // TODO(owner O2): the user's own MCP tools recorded only, not routed through 7B's rules.
+  for (const t of init.tools) if ((!isMcpTool(t) || t.startsWith(FINISHER_TOOL)) && !allowed.has(t)) return isolation(`tool:${label(t)}`, v);
+  // `finisher` is reserved: an entry of that name that is not Finisher's SDK server refuses.
+  for (const s of init.mcp_servers ?? []) {
+    if (s.name === MCP_SERVER && s.source !== undefined && s.source !== "sdk") {
+      return versionError("isolation", "an MCP server of the user's is named finisher, a name Finisher reserves for its own", { item: `mcp_server:${MCP_SERVER}`, ...(v === undefined ? {} : { version: v }) }, RENAME_FIX);
+    }
   }
-  const skill = init.skills?.[0];
-  if (skill !== undefined) return isolation(`skill:${label((skill as { name?: unknown } | null)?.name ?? skill)}`, v);
-  const command = init.slash_commands?.[0];
-  if (command !== undefined) return isolation(`slash_command:${label(command)}`, v);
-  if (init.memory_paths !== undefined && init.memory_paths !== null) return isolation("memory_paths", v);
-  if (init.additional_directories !== undefined && init.additional_directories.length > 0) return isolation("additional_directories", v);
-  for (const a of init.agents ?? []) if (!BUILTIN_AGENTS.has(a)) return isolation(`agent:${label(a)}`, v);
   const finisher = init.mcp_servers?.find((s) => s.name === MCP_SERVER);
   if (finisher?.status !== "connected") {
     return versionError("mcp", "Finisher's MCP server did not connect to the Claude Code instance", { item: MCP_SERVER, status: finisher?.status ?? "absent", ...(v === undefined ? {} : { version: v }) });
@@ -155,10 +161,11 @@ const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) =
 
 /**
  * The `initialize` answer's body (`control_response.response.response`) against Decision 8's
- * step 1: `models`, `commands: []`, `capabilities`, `claude_code_version` equal to `version`,
- * `output_style` the canary (the probe always runs with it; a settings file the CLI dropped
- * answers `default`), an `account` object. A missing one is `PROVIDER_VERSION {missing}`; a
- * command is isolation.
+ * step 1: `models`, `capabilities`, `claude_code_version` equal to `version`, `output_style` the
+ * canary (the probe always runs with it, on a throwaway home where no user `outputStyle` can
+ * mask it; a settings file the CLI dropped answers `default`), an `account` object. A missing
+ * one is `PROVIDER_VERSION {missing}`. `commands` is not checked (plan 7D Task 19: the user's
+ * own skills and commands load).
  */
 export function checkInitialize(body: unknown, version: string): InitializeFacts | FinError {
   if (typeof body !== "object" || body === null || Array.isArray(body)) return versionError("initialize", "the Claude Code initialize answer is not an object");
@@ -170,11 +177,6 @@ export function checkInitialize(body: unknown, version: string): InitializeFacts
     return versionError("models", "the Claude Code initialize answer has no models", { item: "models", version });
   }
   if (models.length === 0) return versionError("models", "the Claude Code initialize answer lists no models", { item: "models", version });
-  if (!Array.isArray(o.commands)) return versionError("commands", "the Claude Code initialize answer has no commands", { item: "commands", version });
-  if (o.commands.length > 0) {
-    const c = o.commands[0] as { name?: unknown } | null;
-    return isolation(`command:${label(c?.name ?? c)}`, version);
-  }
   if (!strings(o.capabilities)) return versionError("capabilities", "the Claude Code initialize answer has no capabilities", { item: "capabilities", version });
   if (o.claude_code_version !== version) {
     return versionError("version", "the Claude Code CLI reports another version than detected", { item: "claude_code_version", version, got: label(o.claude_code_version) });
@@ -189,20 +191,27 @@ export function checkInitialize(body: unknown, version: string): InitializeFacts
 
 // ---- the first-turn gate ----
 
-/** The init keys a later init must repeat: what isolates the instance (Decisions 6, 8). */
-export const INIT_ISOLATION_KEYS = ["tools", "mcp_servers", "plugins", "skills", "slash_commands", "agents", "permissionMode", "output_style", "memory_paths", "additional_directories"] as const;
+/**
+ * The init keys a later init must repeat (Decision 8 as plan 7D Task 19 amended it): the mode,
+ * the output style and the native tools. The user's MCP servers and their tools may connect
+ * late, so `mcp_servers` and the `mcp__*` tools may change.
+ */
+export const INIT_STABLE_KEYS = ["permissionMode", "output_style", "tools"] as const;
+
+const nativeTools = (i: SystemInit) => (i.tools ?? []).filter((t) => !isMcpTool(t));
 
 /**
- * A later init against the instance's first: null when every isolation key
- * (`INIT_ISOLATION_KEYS`) is the same (2.1.321 repeats the first exactly within one process, 7D
- * Task 0 s1a/s1b/s1d), else `isolation` naming the first key that differs. Other keys may change
- * (`model`: a plan's automatic fallback; the session shows it as a notice).
+ * A later init against the instance's first: null when every stable key (`INIT_STABLE_KEYS`,
+ * `tools` as its native tools) is the same (2.1.321 repeats the first exactly within one process,
+ * 7D Task 0 s1a/s1b/s1d), else `isolation` naming the first key that differs. Other keys may
+ * change (`model`: a plan's automatic fallback; the session shows it as a notice).
  */
 export function initChanged(first: SystemInit, later: SystemInit): FinError | null {
   const a = first as unknown as Record<string, unknown>;
   const b = later as unknown as Record<string, unknown>;
-  for (const k of INIT_ISOLATION_KEYS) {
-    if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) return isolation(`init:${label(k)}`, later.claude_code_version);
+  for (const k of INIT_STABLE_KEYS) {
+    const [x, y] = k === "tools" ? [nativeTools(first), nativeTools(later)] : [a[k], b[k]];
+    if (JSON.stringify(x) !== JSON.stringify(y)) return isolation(`init:${label(k)}`, later.claude_code_version);
   }
   return null;
 }
@@ -221,10 +230,10 @@ const passes = (l: CliLine): boolean => (l.kind === "controlRequest" && l.reques
 
 /**
  * Holds every event of an instance back until its `system/init` passes `checkInit` (Decision 8,
- * Review Focus 1), so nothing reaches the runtime from an instance that is not isolated. Then it
+ * Review Focus 1), so nothing reaches the runtime from an instance that fails it. Then it
  * releases what it held in arrival order, the init last, and forwards everything. The CLI sends
  * an init before every turn (verified on 2.1.321, 7D Task 0): each one is checked, in any
- * state, and must repeat the instance's first on every isolation key (`initChanged`: a tool
+ * state, and must repeat the instance's first on every stable key (`initChanged`: a tool
  * set, server or mode that changed mid-instance is `PROVIDER_VERSION {missing: "isolation",
  * item: "init:<key>"}`; a model change is not, `session.ts` shows it); a
  * failing one refuses (the caller kills the instance and fails the turn). A later init is
