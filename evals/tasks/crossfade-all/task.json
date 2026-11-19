@@ -1,0 +1,167 @@
+{
+  "v": 1,
+  "id": "crossfade-all",
+  "title": "Crossfade at every cut",
+  "kind": "structure",
+  "catches": "Applying one edit to every match instead of only the first one.",
+  "brief": "Add a 12-frame audio crossfade at every cut between the clips.",
+  "fixtures": [],
+  "setup": [
+    [
+      "--generate",
+      "mp4:20",
+      "media/walk.mp4"
+    ],
+    [
+      "asset",
+      "add",
+      "media/walk.mp4"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t1",
+      "--at",
+      "0",
+      "--asset",
+      "a1",
+      "--in",
+      "1s",
+      "--dur",
+      "2s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t1",
+      "--at",
+      "end",
+      "--asset",
+      "a1",
+      "--in",
+      "4s",
+      "--dur",
+      "2s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t1",
+      "--at",
+      "end",
+      "--asset",
+      "a1",
+      "--in",
+      "7s",
+      "--dur",
+      "2s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t1",
+      "--at",
+      "end",
+      "--asset",
+      "a1",
+      "--in",
+      "10s",
+      "--dur",
+      "2s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t1",
+      "--at",
+      "end",
+      "--asset",
+      "a1",
+      "--in",
+      "13s",
+      "--dur",
+      "2s"
+    ]
+  ],
+  "mode": "draft",
+  "role": "editor",
+  "budget": {
+    "wallMs": 600000,
+    "modelCallsPerRun": 40
+  },
+  "approvals": "deny",
+  "checks": [
+    {
+      "id": "every-cut",
+      "required": true,
+      "pred": {
+        "type": "transitionAll",
+        "track": "t2",
+        "kind": "crossfade",
+        "durationFrames": 12
+      }
+    },
+    {
+      "id": "four-crossfades",
+      "required": true,
+      "pred": {
+        "type": "itemCount",
+        "kind": "transition",
+        "track": "t2",
+        "op": "eq",
+        "n": 4
+      }
+    }
+  ],
+  "oracle": [
+    [
+      "transition",
+      "set",
+      "--between",
+      "c2",
+      "c4",
+      "--kind",
+      "crossfade",
+      "--dur",
+      "f12"
+    ],
+    [
+      "transition",
+      "set",
+      "--between",
+      "c4",
+      "c6",
+      "--kind",
+      "crossfade",
+      "--dur",
+      "f12"
+    ],
+    [
+      "transition",
+      "set",
+      "--between",
+      "c6",
+      "c8",
+      "--kind",
+      "crossfade",
+      "--dur",
+      "f12"
+    ],
+    [
+      "transition",
+      "set",
+      "--between",
+      "c8",
+      "c10",
+      "--kind",
+      "crossfade",
+      "--dur",
+      "f12"
+    ]
+  ]
+}
