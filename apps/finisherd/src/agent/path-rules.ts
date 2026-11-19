@@ -27,6 +27,9 @@
 // - **Fail closed:** a request whose path does not normalise (`spell` refuses it, no path where
 //   one is needed, an unknown workspace) meets every path rule of its family that holds; its card
 //   names the request's text (`tool:<Tool>(<text>)`), never the bare tool.
+// - **Lifts:** a remembered allow lifts a path rule's `ask` as `RuleSet` lifts a text rule's: a
+//   proven remembered allow of exactly the card's command (`tool:<Tool>(<path as the CLI
+//   wrote it>)`), for the session's project; never a `deny`, never a managed ask.
 // - **Cost:** a rule's folder is resolved off the event loop (`realpathAsync`), cached for
 //   `RESOLVE_TTL_MS` per file system and folder text, and waited for at most `RESOLVE_WAIT_MS`
 //   from when its resolution started; one that has not answered by then (an offline mount) is
@@ -39,7 +42,7 @@ import type { Rule, Session } from "@finisher/contracts";
 import { cliResolve, globRoot, type Spelled, spell } from "./cli-paths.ts";
 import { envOf, foldFor, type PathEnv } from "./cli-kernel.ts";
 import { globMatch } from "./glob.ts";
-import { holds, NOTHING_RESOLVED, RuleSet } from "./rules.ts";
+import { holds, type Lifts, NOTHING_RESOLVED, RuleSet } from "./rules.ts";
 
 /** The read tools and the field holding each one's path (`search`: its root, the workspace without one). */
 const READS: Readonly<Record<string, { readonly field: string; readonly search: boolean }>> = {
@@ -72,6 +75,8 @@ export interface PathRuleContext {
   readonly writeTools: ReadonlySet<string>;
   /** The request's text (`permissions.ts` `textOf`), for a card when its path does not normalise. */
   readonly text: string;
+  /** What the layers' proven remembered allows may lift (`RuleSet`): an ask whose card's command one names exactly. */
+  readonly lifts?: Lifts;
 }
 
 /** The path rule a request meets. */
@@ -332,7 +337,8 @@ function reaches(p: Pattern, view: string, search: boolean, env: PathEnv): boole
 export async function pathRuleHit(rules: readonly Rule[], s: Session, tool: string, input: unknown, ctx: PathRuleContext): Promise<PathRuleHit | undefined> {
   const family = familyOf(tool, ctx.writeTools);
   if (family === undefined) return undefined;
-  const applicable = new RuleSet(rules).rules.filter((r) => {
+  const set = new RuleSet(rules, ctx.lifts);
+  const applicable = set.rules.filter((r) => {
     if (r.effect === "allow") return false;
     const parts = split(r.command);
     if (parts === undefined) return false;
@@ -370,7 +376,7 @@ export async function pathRuleHit(rules: readonly Rule[], s: Session, tool: stri
     }
     if (command === undefined) continue;
     if (r.effect === "deny") return { effect: "deny", rule: r, command };
-    ask ??= { effect: "ask", rule: r, command };
+    if (ask === undefined && !set.lifts(r, command, s)) ask = { effect: "ask", rule: r, command };
   }
   return ask;
 }

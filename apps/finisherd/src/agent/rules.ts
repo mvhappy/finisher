@@ -139,13 +139,7 @@ export class RuleSet {
    * exactly this name lifts (a managed one never is), else `allow`.
    */
   evaluate(input: { readonly command: string; readonly principal?: Principal; readonly session?: Session; readonly resolved: Resolved }): RuleOutcome {
-    // The projects a remembered allow of exactly this name covers (for its session, if it has one).
-    const covered = new Set<string>();
-    for (const rule of this.rules) {
-      const scope = rule.effect === "allow" ? this.#lifts.remembered.get(rule) : undefined;
-      if (scope === undefined || rule.where !== undefined || rule.command !== input.command) continue;
-      if (scope.sessionId === undefined || scope.sessionId === input.session?.id) covered.add(scope.projectId);
-    }
+    const covered = this.#covered([input.command], input.session);
     let ask: Rule | undefined;
     for (const rule of this.rules) {
       if (rule.effect === "allow" || !globMatch(rule.command, input.command) || !holds(rule.where, input.session, input.resolved)) continue;
@@ -153,6 +147,22 @@ export class RuleSet {
       if (ask === undefined && !this.#lifted(rule, covered)) ask = rule;
     }
     return ask === undefined ? { effect: "allow" } : { effect: "ask", rule: ask, layer: ask.layer };
+  }
+
+  /** The projects a remembered allow of exactly one of `names` covers (for its session, if it has one). */
+  #covered(names: readonly string[], session: Session | undefined): Set<string> {
+    const covered = new Set<string>();
+    for (const rule of this.rules) {
+      const scope = rule.effect === "allow" ? this.#lifts.remembered.get(rule) : undefined;
+      if (scope === undefined || rule.where !== undefined || !names.includes(rule.command)) continue;
+      if (scope.sessionId === undefined || scope.sessionId === session?.id) covered.add(scope.projectId);
+    }
+    return covered;
+  }
+
+  /** Whether a remembered allow of exactly `command` lifts `ask` (`evaluate`'s rule): never a deny or a managed ask. */
+  lifts(ask: Rule, command: string, session: Session | undefined): boolean {
+    return ask.effect === "ask" && this.#lifted(ask, this.#covered([command], session));
   }
 
   /** An ask is lifted when every project it applies to in this call is covered; a managed one never is. */

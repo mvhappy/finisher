@@ -4,7 +4,7 @@
 // Wiring `layered.lifts` also lets a remembered allow lift a matching `ask tool:*` rule (R9).
 // A native shell's request while the CLI process is unconfined asks under the managed
 // `sandbox.notEnforced` rule, which nothing lifts; Codex's `shell` shares `Bash`'s rules.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Rule, Session } from "@finisher/contracts";
@@ -14,11 +14,13 @@ import { cliHomeRule, encodeProjectPath, resolveCliHome } from "../src/agent/cli
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { providerPermissions, type ProviderRequest } from "../src/agent/permissions.ts";
 import type { Role } from "../src/agent/roles.ts";
+import { remember } from "../src/agent/remember.ts";
 import { RuleStore } from "../src/agent/rule-store.ts";
 import { AgentStore } from "../src/agent/store.ts";
 import { harnessLift, LayeredRules, type RuleSource } from "../src/agent/rules.ts";
 import { hashOf } from "../src/agent/trust.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
+import { PEOPLE } from "./support/runtime-doubles.ts";
 
 const HOST = process.platform;
 const WIN = HOST === "win32";
@@ -65,6 +67,15 @@ const NAME = "tool:Read(/data/notes.md)";
 /** A remembered allow, as `remember.ts` writes one: the local rule and its record. */
 const remembered = (command: string, o: { projectId?: string; sessionId?: string } = {}) =>
   ruleStore.add({ id: `rem${++n}`, effect: "allow", command, projectId: o.projectId ?? "P1", ...(o.sessionId === undefined ? {} : { sessionId: o.sessionId }), source: `approval:A${n}`, createdAt: 1 }, `A${n}`);
+/** A person's `remember` (projectLocal) of a card's command, as `agent.approval.answer` writes it. */
+const rememberCard = (command: string, decision: "allow" | "deny" = "allow") =>
+  remember(
+    { ruleStore, sessions: { get: () => session() }, dirOf: (id) => dirs.get(id), audit: { append: () => undefined } as never, clock: manualClock(1) },
+    { id: `A${++n}`, sessionId: "S1", kind: "provider", status: "open", subject: { command }, argsHash: "h", requestedAt: 0, expiresAt: 1 } as never,
+    decision,
+    "projectLocal",
+    PEOPLE,
+  ).rule;
 const plain = (command: string, effect: Rule["effect"] = "allow") => ruleStore.add({ id: `loc${++n}`, effect, command, projectId: "P1", source: "test", createdAt: 1 });
 const settingsRules = (file: string, rules: unknown[]) => writeFileSync(join(serverData, file), JSON.stringify({ agents: { rules } }));
 const projectFile = (projectId: string, rules: unknown[]) => writeFileSync(join(dirs.get(projectId)!, "finisher.rules.json"), JSON.stringify({ rules }));
@@ -255,5 +266,46 @@ describe("native shells (AM-2, AM-7)", () => {
     expect(await explain(cli("shell", { command: "curl https://x.example" }))).toMatchObject({ decision: "ask", reason: "rule", rule: "curl", layer: "user" });
     expect(await explain(cli("shell", { command: "rm -rf /" }))).toMatchObject({ decision: "deny", reason: "rule", rule: "rm" });
     expect(await explain({ tool: "shell", input: { command: "curl https://x.example" } })).toMatchObject({ rule: "curl" });
+  });
+});
+
+describe("a remembered allow lifts a path rule's ask (S-A, AGENT-5)", () => {
+  /** A user ask (or deny) on `<dir>/data/*`, the data folder with a file, and its link `<dir>/alias`. */
+  const setup = (effect: "ask" | "deny" = "ask") => {
+    mkdirSync(join(dir, "data"));
+    writeFileSync(join(dir, "data", "notes.md"), "x");
+    symlinkSync(join(dir, "data"), join(dir, "alias"));
+    settingsRules("settings.json", [{ id: "data", effect, command: `tool:Read(${join(dir, "data")}/*)` }]);
+  };
+  const read = (file_path: string) => ({ tool: "Read", input: { file_path } });
+
+  test("the remembered exact allow of a card's path lifts that path's path-rule ask, and no other path's", async () => {
+    setup();
+    const direct = join(dir, "data", "notes.md");
+    const card = await explain(read(direct));
+    expect(card).toMatchObject({ decision: "ask", reason: "rule", rule: "data", layer: "user", command: `tool:Read(${direct})` });
+    rememberCard(card.command);
+    expect(await explain(read(direct))).toMatchObject({ decision: "allow", reason: "sandbox" });
+    // Through a link the text rule never sees, only the path rule asks; its card's remember lifts it.
+    const linked = join(dir, "alias", "notes.md");
+    const viaLink = await explain(read(linked));
+    expect(viaLink).toMatchObject({ decision: "ask", reason: "rule", rule: "data", command: `tool:Read(${linked})` });
+    rememberCard(viaLink.command);
+    expect(await explain(read(linked))).toMatchObject({ decision: "allow", reason: "sandbox" });
+    expect(await explain(read(join(dir, "alias", "other.md")))).toMatchObject({ decision: "ask", rule: "data" });
+  });
+
+  test("a path rule's deny is never lifted", async () => {
+    setup("deny");
+    const linked = join(dir, "alias", "notes.md");
+    rememberCard(`tool:Read(${linked})`);
+    expect(await explain(read(linked))).toMatchObject({ decision: "deny", reason: "rule", rule: "data" });
+  });
+
+  test("a plain (not remembered) allow of the exact path lifts nothing", async () => {
+    setup();
+    const linked = join(dir, "alias", "notes.md");
+    plain(`tool:Read(${linked})`);
+    expect(await explain(read(linked))).toMatchObject({ decision: "ask", reason: "rule", rule: "data" });
   });
 });

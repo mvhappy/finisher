@@ -36,8 +36,9 @@
 //   asks at once). A plain `allow` rule never does. A lifted request is recorded `reason:
 //   "remembered"` with the remembered rule. The built-in agent and `fake` keep "no match → allow".
 // - **Remembered allows lift asks here too** (7B Decision 12, wired by AM-0): the rule layers'
-//   `lifts` are passed to the rule set, so a person's remembered allow of exactly a request's name
-//   lifts a matching user, project, local or role `ask tool:*` rule (never a managed one).
+//   `lifts` are passed to the rule set and to the path rules, so a person's remembered allow of
+//   exactly a request's name lifts a matching user, project, local or role `ask tool:*` rule
+//   (never a managed one, never a `deny`), a path rule's ask included (`path-rules.ts`).
 // - **While the `agent` profile is not enforced** (owner Q3a, 2026-11-12; the request's
 //   `unconfined`: its session sandbox runs `direct`, or under a launcher that confines nothing;
 //   `"cli"` when only the CLI process starts `direct`, owner question O5, and then only the
@@ -237,6 +238,7 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
             platform: d.platform ?? process.platform,
             writeTools: WRITE_TOOLS,
             text,
+            ...(layered.lifts === undefined ? {} : { lifts: layered.lifts }),
           }),
         catch: (e) => finError("INTERNAL", `path rules cannot be decided: ${String(e)}`),
       });
