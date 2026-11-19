@@ -27,6 +27,12 @@
 //!   A pack whose replaced segments are not all present (a finished compaction, here or on
 //!   another machine) is never an orphan.
 //!
+//! A manifest whose packs have not all arrived a grace period after it was listed, while
+//! every segment it replaces is here, is abandoned (`super::state::PACKS_NEVER_ARRIVED`):
+//! its packs were deleted as orphans before it came (it arrived later than the grace
+//! period), so it could never finish, and it must not block phase 1 of its branch. It is then
+//! removed like any abandoned manifest.
+//!
 //! Safe against a compaction on another machine of a synced folder: its manifest names its
 //! packs, so they are never orphans while it is in the folder, and the grace covers a
 //! manifest that arrives after its packs; its phase 2 deletes originals only while the
@@ -145,19 +151,22 @@ pub(super) fn remove_abandoned<A: StoreAccess>(
     m: &Manifest,
     deleted: &mut u32,
 ) -> Result<Option<Step<bool>>, StoreError> {
-    let project_id = with!(access, |s| s.project_id.clone());
+    let (project_id, dot) = with!(access, |s| (
+        s.project_id.clone(),
+        s.project_dir.join(".finisher")
+    ));
     if m.invalid(&project_id).is_none() {
         match finish::run(access, planned, name, m, deleted)? {
             None => return Ok(None),
             Some(Step::Abandon(_)) => {}
             Some(Step::Done(())) => return Ok(Some(Step::Done(true))),
+            // Its packs are missing and every segment it replaces is here: it still can
+            // never finish (`state::PACKS_NEVER_ARRIVED`).
+            Some(Step::Wait(_)) if never_arrived(&dot, m) => {}
             Some(other) => return Ok(Some(map(other))),
         }
     }
-    let dir = with!(access, |s| s
-        .project_dir
-        .join(".finisher")
-        .join("compaction"));
+    let dir = dot.join("compaction");
     let path = dir.join(name.to_string());
     // Only the lease, never the manifest's epoch: removing a plan deletes no history.
     if let Fence::Lost(why) = planned.check(0) {
@@ -177,6 +186,15 @@ pub(super) fn remove_abandoned<A: StoreAccess>(
     }
     let _ = fsio::sync_dir(&dir);
     Ok(Some(Step::Done(false)))
+}
+
+/// Whether `m`'s packs are not all in the folder while every segment it replaces is.
+fn never_arrived(dot: &std::path::Path, m: &Manifest) -> bool {
+    if !crate::scan::valid_branch(&m.branch) {
+        return false;
+    }
+    let present = state::present_files(&dot.join("segments").join(&m.branch));
+    !m.packs.iter().all(|p| present.contains(p)) && m.replaced.iter().all(|r| present.contains(r))
 }
 
 /// A step that is not `Done` as a step of another result.

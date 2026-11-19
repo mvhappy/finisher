@@ -323,3 +323,53 @@ fn a_server_that_knew_only_the_pack_exports_after_deleting_it() {
         drop(a);
     }
 }
+
+/// Review of #48: a manifest that arrives after its orphan pack was deleted (later than the
+/// grace period) never sees its packs. A grace period after it was listed, with every
+/// segment it replaces here, it is abandoned, then removed like any abandoned manifest, so
+/// it no longer blocks phase 1 of its branch.
+#[test]
+fn a_manifest_arriving_after_its_pack_was_deleted_stops_blocking_the_branch() {
+    let e = env();
+    let mut a = e.create("a");
+    short_grace(&mut a);
+    segs(&e, &mut a, "t", 4);
+    a.compact(true).unwrap();
+    let real = manifests(&e.dir).remove(0);
+    let away = e.root.join("late.json");
+    fs::rename(&real, &away).unwrap();
+    e.poll(&mut a);
+    assert_eq!(after_grace(&e, &mut a).deleted, 1, "the orphan pack goes");
+    assert!(packs(&e.dir).is_empty());
+    // Very late, the manifest arrives: its pack is gone for good.
+    fs::rename(&away, &real).unwrap();
+    e.poll(&mut a);
+    assert_eq!(a.compaction_status().pending[0].state, "arriving");
+    assert!(
+        a.compact(true).unwrap().manifests.is_empty(),
+        "blocks phase 1"
+    );
+    let r = after_grace(&e, &mut a);
+    assert!(r.deleted == 0 && r.finished.is_empty(), "{r:?}");
+    let st = a.compaction_status();
+    assert_eq!(st.pending[0].state, "abandoned", "{st:?}");
+    assert!(
+        st.pending[0]
+            .reason
+            .as_deref()
+            .is_some_and(|w| w.contains("packs never arrived")),
+        "{st:?}"
+    );
+    after_grace(&e, &mut a);
+    assert!(
+        manifests(&e.dir).is_empty(),
+        "removed one grace period later"
+    );
+    assert_eq!(originals(&e.dir).len(), 4);
+    // Phase 1 runs again, and the new compaction finishes.
+    assert_eq!(a.compact(true).unwrap().manifests.len(), 1);
+    e.poll(&mut a);
+    let r = after_grace(&e, &mut a);
+    assert_eq!((r.finished.len(), r.deleted), (1, 4), "{r:?}");
+    assert_verifies(&a.verify());
+}

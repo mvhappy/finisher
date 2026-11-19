@@ -87,7 +87,15 @@ pub(super) struct Seen {
     /// When this server, holding the lease, first saw it abandoned (`super::cleanup`: the
     /// manifest is removed one grace period later if it still does not check out).
     pub(super) abandoned_at: Option<Instant>,
+    /// When this server, holding the lease, first listed it.
+    pub(super) listed_at: Instant,
 }
+
+/// Why a manifest whose packs have not all arrived a grace period after it was listed is
+/// abandoned, when every segment it replaces is here: its packs were deleted as orphans
+/// before it arrived (or never come), so it can never finish and must not block phase 1.
+pub(super) const PACKS_NEVER_ARRIVED: &str =
+    "its packs never arrived, and every segment it replaces is still here";
 
 impl Seen {
     /// A manifest this server just wrote, its packs and snapshot in place.
@@ -99,6 +107,7 @@ impl Seen {
             state: State::Grace,
             retry_at: None,
             abandoned_at: None,
+            listed_at: now,
         }
     }
 
@@ -156,7 +165,7 @@ pub(super) fn grace_of(store: &Store, m: Option<&Manifest>) -> Duration {
 }
 
 /// The regular, downloaded files directly in `dir`.
-fn present_files(dir: &Path) -> HashSet<String> {
+pub(super) fn present_files(dir: &Path) -> HashSet<String> {
     // Nothing is present through a link (`crate::reserved`).
     if crate::reserved::no_links(dir).is_err() {
         return HashSet::new();
@@ -331,6 +340,7 @@ pub(super) fn observe(
                     observed: None,
                     grace_ends_ms: None,
                     abandoned_at: matches!(state, State::Abandoned(_)).then_some(now),
+                    listed_at: now,
                     state,
                     retry_at: None,
                 },
@@ -348,12 +358,21 @@ pub(super) fn observe(
         };
         let complete = m.packs.iter().all(|p| segs.contains(p))
             && m.snapshot.as_ref().is_none_or(|n| snaps.contains(n));
+        let g = grace_of(store, Some(m));
         if complete {
-            let g = grace_of(store, Some(m));
             let s = store.compact.seen.get_mut(name).expect("inserted above");
             s.observed = Some(now);
             s.grace_ends_ms =
                 Some(now_ms.saturating_add(i64::try_from(g.as_millis()).unwrap_or(i64::MAX)));
+        } else if now.saturating_duration_since(s.listed_at) >= g
+            && m.replaced.iter().all(|r| segs.contains(r))
+        {
+            let why = PACKS_NEVER_ARRIVED.to_string();
+            gone.insert(label.clone(), why.clone());
+            set_abandoned(store, &gone)?;
+            let s = store.compact.seen.get_mut(name).expect("inserted above");
+            s.state = State::Abandoned(why);
+            s.abandoned_at = Some(now);
         }
     }
     Ok(Observed::Listed)
