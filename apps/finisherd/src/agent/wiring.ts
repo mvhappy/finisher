@@ -30,7 +30,7 @@ import { AgentAdmin, listLocalModels } from "./admin.ts";
 import { AgentApprovals, approvalKey, type GrantPort, grantPort } from "./approvals.ts";
 import { type AutoMergeTriggerOptions, autoMergeTrigger, registryProjects } from "./auto-merge.ts";
 import { waitingOnApprovals } from "./builtin/approval-wait.ts";
-import { type ProviderPermissions, providerPermissions } from "./permissions.ts";
+import { type ProviderPermissions, providerPermissions, shellToolsOf } from "./permissions.ts";
 import { ProviderRequests } from "./provider-requests.ts";
 import { remember } from "./remember.ts";
 import { builtinEnvironment } from "./builtin/environment.ts";
@@ -350,7 +350,11 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     // Claude Code (plan 7D Task 7): always registered, nothing run at boot; planning decides live
     // (detected and `agents.claudeCode.enabled`), and each open checks the setting again.
     const claude = claudeWiring(() => Effect.runPromise(claudeInfo()), serverData);
-    adapters.set("claudeCode", ClaudeCodeAdapter({ sandbox: sandboxDeps, sessions: core.store, nodes: (id) => allNodes(core.store, id), models: claude.cache, ids: core.ids, remaining: remainingIn(() => core.store.ledger()), chargePlanMoney: () => claudeCodeSettings(serverData).chargePlanMoney === true, log: (m, x) => log(`${m} ${JSON.stringify(x)}`) }));
+    // CLI shells' attribution before the adapters (auto-modes plan AM-5): an adapter opens a
+    // window at a call's announcement; the runtime binds it (its journal) and the chains match.
+    // One instance for every CLI harness: Claude Code's `Bash` and Codex's `shell`.
+    const attribution = new ShellAttribution({ index: indexOf(() => finIndex(finPath)), finPath, shellTools: new Set([...shellToolsOf("claudeCode"), ...shellToolsOf("codex")]) });
+    adapters.set("claudeCode", ClaudeCodeAdapter({ attribution, sandbox: sandboxDeps, sessions: core.store, nodes: (id) => allNodes(core.store, id), models: claude.cache, ids: core.ids, remaining: remainingIn(() => core.store.ledger()), chargePlanMoney: () => claudeCodeSettings(serverData).chargePlanMoney === true, log: (m, x) => log(`${m} ${JSON.stringify(x)}`) }));
     const rolePrompt = (role: string) => (roles.get(role) ?? roles.get("editor"))!.prompt.text;
     const builtinEnv = builtinEnvironment({ finPath, server: d.endpoint, projectDirOf: d.registry.dirOf, rolePrompt });
     const environment: SessionEnvironment = {
@@ -396,7 +400,6 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const permissions = providerPermissions({ rules, dirOf });
     // The approvals need the runtime (their nodes, answers): made after it, looked up late.
     let approvals: AgentApprovals | undefined;
-    const attribution = new ShellAttribution({ index: indexOf(() => finIndex(finPath)), finPath });
     const requests = new ProviderRequests({ permissions, approvals: () => approvals, key, consume: (id) => core.store.consumeApproval(id), attribution });
     const sandboxes = sessionSandboxes(sandboxDeps);
     // 6E Task 25: a session the last run left live unconfined stamps `lastUnconfinedSessionAt` now.

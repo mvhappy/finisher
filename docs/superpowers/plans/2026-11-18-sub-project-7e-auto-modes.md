@@ -120,7 +120,10 @@ The owner's decisions fix the shape; these fix the details. Each is cited by the
 
 - **AM-1 One setting per CLI, read per use.** `agents.claudeCode.autoMode` (boolean, default `true`)
   and `agents.codex.guardian` (boolean, default `true`), in `agent/settings.ts` beside `enabled`,
-  `chargePlanMoney`, `idleCloseS`; a non-boolean is a reported problem and reads as the default.
+  `chargePlanMoney`, `idleCloseS`; a non-boolean is one reported problem (naming the key and that it
+  takes a boolean) and fails safe, as `enabled` does: a bad `autoMode` or `guardian` reads as
+  **manual mode** (*amended owner, 2026-11-18, review S3 of AM-0*; it read as the default before);
+  a bad `bashSandbox` (AM-18) reads as on.
   The mode is fixed per instance at launch (it is in the argv, the probe's flags hash and the
   thread parameters); a change applies to the next instance. The session records the mode it ran
   in on every instance (`notice {permissionMode: "auto" | "manual", harness}` once per instance),

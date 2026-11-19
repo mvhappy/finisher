@@ -34,15 +34,37 @@
 // - **Gone.** Requests waiting here are the live instance's: a restart loses them with the
 //   instance (the provider is gone too); an answer then reaches no one and is still recorded.
 // - **Allowed shell calls** (7D Task 12): every allow, by policy or by a person, first opens the
-//   call's attribution window (`attribution.allowed`), then the answer goes out.
+//   call's attribution window (`attribution.allowed`), then the answer goes out. Since the
+//   auto-modes plan (AM-5) an adapter opens it at the call's announcement, so `allowed` is a
+//   fallback that opens one only where none was announced; a deny marks the announced window
+//   denied (`attribution.denied`: it matches no commit).
+// - **The harness policy** (plan 7D/7E auto modes, AM-0): for a harness in `HARNESS_POLICY`
+//   every request is `finalAsk` (no rule match asks a person, `harness.ask`) and a request of one
+//   of its own shell tools (`shellToolsOf`) is `nativeShell` (`unconfined: "cli"` reads as
+//   unconfined). Both are derived here from the session's harness, never read from the event,
+//   so an adapter cannot drop them. The set ships with Codex alone: Claude Code keeps today's
+//   policy until 7D Task 20 adds it with its auto mode.
+// - **Cards say what the CLI said and what a person may do:** a request's `escalation` (why the
+//   CLI asks) is copied into its card's subject (the CLI's words, not Finisher's); a card carries
+//   `remember: false` where no remembered rule could lift it: under the managed
+//   `sandbox.notEnforced` rule (a shell while the session is unconfined), or when its command is
+//   not exactly rememberable (`remember.ts` `exactlyRememberable`: a `*`, a character a rule
+//   cannot hold, past 200 characters, a bare tool name), or when `permissions.ts` says no
+//   remembered allow could lift it (`Explained.remember`: a search, a file tool's path that does
+//   not normalise or whose `..` walk reaches another file, `path-rules.ts` "Lifts").
+//   `approvals.ts` refuses an answer with `remember` on it.
 // - `userInput` requests have no one to answer them yet: the provider is told to go on without.
-import type { Approval, FinError, ProviderEvent, Session } from "@finisher/contracts";
+import type { Approval, FinError, Harness, ProviderEvent, Session } from "@finisher/contracts";
 import { Effect, Exit } from "effect";
 import type { RuntimeAnswer } from "./adapter.ts";
 import type { Clock } from "./clock.ts";
 import { argsHash, type AgentApprovals, requestArgs, subjectOf } from "./approvals.ts";
 import type { CliHomeRule } from "./cli-home.ts";
-import type { ProviderPermissions } from "./permissions.ts";
+import { type ProviderPermissions, shellToolsOf, UNCONFINED_SHELL_RULE } from "./permissions.ts";
+import { exactlyRememberable } from "./remember.ts";
+
+/** The harnesses whose requests get the CLI policy (module docs): Codex until 7D Task 20 adds Claude Code. */
+export const HARNESS_POLICY: ReadonlySet<Harness> = new Set<Harness>(["codex"]);
 
 export type RequestEvent = Extract<ProviderEvent, { type: "request" }>;
 
@@ -72,8 +94,11 @@ export interface ProviderRequestsDeps {
   readonly consume: (approvalId: string) => void;
   /** Runs `f` in `ms` of real time; answers the cancel (default `setTimeout`, unref'd). */
   readonly schedule?: Schedule;
-  /** Opens an allowed shell call's window before its answer (`cli/attribution.ts`). */
-  readonly attribution?: { allowed(sessionId: string, callId: string | undefined, tool: string, input: unknown): Promise<void> };
+  /** Opens an allowed shell call's window before its answer where none was announced; marks a denied one (`cli/attribution.ts`). */
+  readonly attribution?: {
+    allowed(sessionId: string, callId: string | undefined, tool: string, input: unknown, providerId?: string): Promise<void>;
+    denied?(sessionId: string, providerId: string): void;
+  };
 }
 
 export type Schedule = (ms: number, f: () => void) => () => void;
@@ -132,6 +157,8 @@ interface Pending {
   readonly requestId: string;
   readonly tool: string;
   readonly input: unknown;
+  /** The call it asks about (`request.providerId`), when the provider names it. */
+  readonly providerId?: string | undefined;
 }
 
 const run = <A, E>(e: Effect.Effect<A, E>) => Effect.runPromiseExit(e);
@@ -194,13 +221,18 @@ export class ProviderRequests {
     const tool = e.tool ?? "unknown";
     const input = e.input ?? null;
     const base = { requestId: e.id, kind: "provider", tool, input };
+    const escalation = e.escalation === undefined ? {} : { escalation: e.escalation };
     const answer = async (allow: boolean, node: { readonly reason: string; readonly rule?: string; readonly layer?: string }, folder?: string) => {
-      await ctx.node({ ...base, decision: allow ? "allow" : "deny", by: "policy", ...node });
-      if (allow) await this.#opened(ctx, tool, input);
+      await ctx.node({ ...base, decision: allow ? "allow" : "deny", by: "policy", ...node, ...escalation });
+      if (allow) await this.#opened(ctx, tool, input, e.providerId);
+      else this.#denied(ctx, e.providerId);
       const err = await ctx.respond(allow ? { kind: "approval", allow, ...callOf(ctx) } : { kind: "approval", allow, message: denyMessage(folder === undefined ? node : { ...node, folder }) });
       if (err) ctx.log("agent runtime: the provider refused an answer", { code: err.code });
     };
-    const decided = await run(this.#d.permissions.explain(ctx.session, { tool, input, ...(ctx.unconfined === true || ctx.unconfined === "cli" ? { unconfined: ctx.unconfined } : {}), ...(ctx.cliHome === undefined ? {} : { cliHome: ctx.cliHome }) }));
+    // Finisher's policy for the session's harness, never the event's word (module docs).
+    const cli = HARNESS_POLICY.has(ctx.session.harness);
+    const policy = cli ? { finalAsk: true, ...(shellToolsOf(ctx.session.harness).has(tool) ? { nativeShell: true } : {}) } : {};
+    const decided = await run(this.#d.permissions.explain(ctx.session, { tool, input, ...(ctx.unconfined === true || ctx.unconfined === "cli" ? { unconfined: ctx.unconfined } : {}), ...(ctx.cliHome === undefined ? {} : { cliHome: ctx.cliHome }), ...policy }));
     if (Exit.isFailure(decided)) return answer(false, { reason: "rulesUnreadable" });
     const x = decided.value;
     const why = { reason: x.reason, ...(x.rule === undefined ? {} : { rule: x.rule }), ...(x.layer === undefined ? {} : { layer: x.layer }) };
@@ -209,7 +241,7 @@ export class ProviderRequests {
     if (x.decision !== "ask") return answer(x.decision === "allow", why, x.folder);
     const approvals = this.#d.approvals();
     if (approvals === undefined || x.rule === undefined || x.layer === undefined) return answer(false, { reason: "approvalsUnavailable" });
-    const subject = subjectOf({ command: x.command, tag: "provider.request", payload: input, rule: x.rule, layer: x.layer });
+    const subject = subjectOf({ command: x.command, tag: "provider.request", payload: input, rule: x.rule, layer: x.layer, ...escalation, ...(x.rule === UNCONFINED_SHELL_RULE || x.remember === false || !exactlyRememberable(x.command) ? { remember: false as const } : {}) });
     const hash = argsHash(this.#d.key, { command: x.command, rpc: "provider.request", args: requestArgs("provider.request", input), branches: [] });
     const asked = await run(approvals.ask(ctx.session, "provider", subject, hash));
     if (Exit.isFailure(asked)) {
@@ -218,17 +250,27 @@ export class ProviderRequests {
     }
     if (asked.value === undefined) return answer(false, { reason: "noRun" });
     const list = this.#pending.get(asked.value.id) ?? [];
-    list.push({ ctx, requestId: e.id, tool, input });
+    list.push({ ctx, requestId: e.id, tool, input, providerId: e.providerId });
     this.#pending.set(asked.value.id, list);
     if (!this.#timers.has(asked.value.id)) this.#arm(asked.value.id, asked.value.approval.expiresAt);
   }
 
-  /** An allowed call's attribution window, opened before the answer goes out (never fails the answer). */
-  async #opened(ctx: RequestContext, tool: string, input: unknown): Promise<void> {
+  /** An allowed call's attribution window, opened before the answer goes out where none was announced (never fails the answer). */
+  async #opened(ctx: RequestContext, tool: string, input: unknown, providerId: string | undefined): Promise<void> {
     try {
-      await this.#d.attribution?.allowed(ctx.session.id, ctx.callId, tool, input);
+      await this.#d.attribution?.allowed(ctx.session.id, ctx.callId, tool, input, providerId);
     } catch (e) {
       ctx.log("agent runtime: a shell call's attribution window did not open", { error: String(e) });
+    }
+  }
+
+  /** A denied call's announced window matches nothing from now on (never fails the answer). */
+  #denied(ctx: RequestContext, providerId: string | undefined): void {
+    if (providerId === undefined) return;
+    try {
+      this.#d.attribution?.denied?.(ctx.session.id, providerId);
+    } catch (e) {
+      ctx.log("agent runtime: a denied call's attribution window was not closed", { error: String(e) });
     }
   }
 
@@ -245,7 +287,8 @@ export class ProviderRequests {
     for (const p of list) {
       const node = a.status === "answered" ? { decision: a.decision, by: "user", answeredBy: a.by } : { decision: "deny", by: "policy", reason: "expired" };
       await p.ctx.node({ approvalId: a.id, requestId: p.requestId, kind: "provider", tool: p.tool, ...node });
-      if (allow) await this.#opened(p.ctx, p.tool, p.input);
+      if (allow) await this.#opened(p.ctx, p.tool, p.input, p.providerId);
+      else this.#denied(p.ctx, p.providerId);
       const err = await p.ctx.respond(allow ? { kind: "approval", allow, ...callOf(p.ctx) } : { kind: "approval", allow, message: denyMessage({ reason: a.status === "answered" ? "user" : "expired" }) });
       if (err) p.ctx.log("agent runtime: the provider refused an answer", { code: err.code });
     }

@@ -3670,7 +3670,7 @@
         },
         {
           "const": "data",
-          "description": "The command returned data, or a dry run validated its transaction.",
+          "description": "The command returned data, a dry run validated its transaction, or the transaction had\nno ops (a no-op: nothing was committed).",
           "type": "string"
         }
       ]
@@ -16953,7 +16953,7 @@
           "type": "boolean"
         },
         "ops": {
-          "description": "The proposed ops (dry run, conflict).",
+          "description": "The proposed ops (dry run, conflict, a transaction with no ops: `[]`).",
           "items": {
             "$ref": "#/$defs/Op"
           },
@@ -16963,7 +16963,7 @@
           "$ref": "#/$defs/CommandOutcome"
         },
         "rev": {
-          "description": "The committed revision; for a dry run or a conflict, the revision the plugin saw.",
+          "description": "The committed revision; for a dry run, a conflict or a transaction with no ops, the\nrevision the plugin saw.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
