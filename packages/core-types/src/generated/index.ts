@@ -12017,6 +12017,13 @@ export interface RenderParams {
    */
   rev: number;
   /**
+   * The video encoders the export chooser took as software (6E Task 31): the probe row's `hw`
+   * was false (VideoToolbox gives a software session on a VM), so the worker opens them
+   * without a check; filled as `qualified` is (`start.job.extra.software`). Absent (an older
+   * host): the worker goes by each backend's own `hw()`.
+   */
+  software?: string[];
+  /**
    * The resolved template, copied in.
    */
   template: FormatTemplate;

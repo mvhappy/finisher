@@ -19348,12 +19348,12 @@
         },
         {
           "const": "encode",
-          "description": "The encoder did not open, failed or hung (`code` says which).",
+          "description": "The encoder did not open, failed or hung (`code` says which). Not a verdict.",
           "type": "string"
         },
         {
           "const": "decode",
-          "description": "This machine's decoder could not read the stream back (`code`).",
+          "description": "This machine's decoder could not read the stream back (`code`). Not a verdict.",
           "type": "string"
         }
       ]
@@ -20463,6 +20463,13 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "software": {
+          "description": "The video encoders the export chooser took as software (6E Task 31): the probe row's `hw`\nwas false (VideoToolbox gives a software session on a VM), so the worker opens them\nwithout a check; filled as `qualified` is (`start.job.extra.software`). Absent (an older\nhost): the worker goes by each backend's own `hw()`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "template": {
           "allOf": [
