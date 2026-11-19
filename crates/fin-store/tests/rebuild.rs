@@ -587,10 +587,15 @@ fn sp2_fixture_verifies_old_layout() {
     let mut a = e.open("a");
     // U2 stage 1 re-bless: a sub-project 2 folder is an old layout (spec §4.9.5), so its
     // history is never exported and the folder holds none of it. Verify still passes; the
-    // rebuild from the folder (which would now hold no records) is not exercised here.
+    // rebuild from the folder (which would hold no records) is refused.
     assert_eq!(a.read_only(), Some(fin_store::ReadOnlyReason::OldLayout));
     let v = a.verify();
     assert!(v.ok, "{v:?}");
+    let err = fin_core::CoreError::from(a.rebuild().unwrap_err());
+    assert_eq!(
+        (err.code.as_str(), err.details["reason"].as_str()),
+        ("PROJECT_READ_ONLY", Some("OLD_LAYOUT"))
+    );
     assert_eq!(e.flush(&mut a), 0, "nothing exported");
     let (rev, project) = a.snapshot(MAIN).unwrap();
     assert_eq!(
