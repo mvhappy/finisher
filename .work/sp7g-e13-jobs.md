@@ -9,12 +9,11 @@ Plan 7G Task 13: `jobs.submit` in the modes, the long-render rule live, the unli
 - Follow-ups in Gitea #20 (render minutes at one head) and #21 (plan sessions and plugin guards; separate branch after this merges).
 
 ## Next step
-- On a quiet host: `pnpm test`, gates, build:test, `pnpm e2e`, `pnpm sandbox:suite`; rerun `fin-workers` `family_test` under `flock -o`. Then hand back for merge.
+- Fix or relax `agent-jobs-modes.test.ts` "plan_look_and_listen_with_cold_cache" (races the commit's background first-use pcm job; see Blockers), then rerun that file and finish the set: `pnpm test`, build:test, gates, `pnpm e2e`, `pnpm sandbox:suite`.
 
 ## Blockers/questions
-- None in the code.
+- `plan_look_and_listen_with_cold_cache` (line 241) fails alone, same at 52da3324 and merged 070cc439: first `media.listen` reports sourcesFromCache 1, sourcesDecoded 0 (expected 0/1). Hypothesis (not confirmed): NODE-4's background first-use pcm job (c27c43117) warms the cache before listen runs on a quiet host.
 
 ## Last verification
-- 2026-11-18: fmt, clippy `-D warnings`, fin-node build and build:test pass; the changed test files pass.
-- cargo test --workspace: only `fin-workers` `sleep_echo_and_flood` failed (lock fd leaked by `flock` without `-o`); 14/14 with the fd closed.
-- pnpm test at load ~400: never finished (no summary); its failures were timeouts in suites this branch does not touch. Not a valid result.
+- 2026-11-19 on merged head 070cc439 (sp4c-edit-breadth 2e6883ca in): fmt, clippy -D warnings, fin-node build and build:test PASS; cargo test --workspace --no-fail-fast PASS (5349 passed, 0 failed, 5 ignored).
+- pnpm test: 322/323 files, 5340/5375 tests pass (1 failed, 32 skipped); the one failure is the blocker above. Gates, e2e, sandbox:suite not run.
