@@ -69,12 +69,14 @@ test("prepare at the checked rev writes snapshot, manifest and params; refusals 
   const bytes = wav(4800);
   writeFileSync(a1, bytes);
   const fp = smallFingerprint(bytes, statSync(a1, { bigint: true }).mtimeNs);
-  await e.commit(
+  const committed = await e.commit(
     tx("t1", 0, [
       { op: "asset.add", id: "$a1", path: a1, duration: "10", video: { width: 160, height: 90, rate: "30" }, fingerprint: fp },
-      { op: "clip.insert", id: "$c1", track: "t1", at: "0", asset: "a1", sourceIn: "0", duration: "5" },
+      { op: "clip.insert", id: "$c1", track: "t1", at: "0", asset: "$a1", sourceIn: "0", duration: "5" },
     ]),
   );
+  // The asset's minted id carries the device tag (spec 4 §4.9.1): `a1_<tag>`.
+  const asset: string = JSON.parse(committed).bindings.$a1;
   // The preflight's facts at the head; the digest is BLAKE3 of their compact JSON.
   const factsJson = await e.renderFacts("main", "tl1");
   const facts = JSON.parse(factsJson) as RenderFacts;
@@ -112,7 +114,7 @@ test("prepare at the checked rev writes snapshot, manifest and params; refusals 
   // The marker committed after the preflight is not in the snapshot (empty markers are omitted).
   expect(read("snapshot.json").project.timelines[0].markers ?? []).toEqual([]);
   const manifest = read("manifest.json");
-  expect(manifest.assets).toEqual([expect.objectContaining({ asset: "a1", original: expect.objectContaining({ path: a1 }) })]);
+  expect(manifest.assets).toEqual([expect.objectContaining({ asset, original: expect.objectContaining({ path: a1 }) })]);
   // Originals only: no asset lists a proxy (empty lists are omitted), and no cache entry.
   expect(manifest.assets.every((a: { proxies?: unknown[] }) => (a.proxies ?? []).length === 0)).toBe(true);
   expect(manifest.pcm ?? {}).toEqual({});
