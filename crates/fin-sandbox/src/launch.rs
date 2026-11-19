@@ -7,8 +7,8 @@
 //! the user can read, and never in the environment): a [`LaunchRequest`], the profile and its
 //! typed input, from which [`LaunchRequest::policy`] builds the policy, so nothing outside this
 //! crate assembles one (Decision 1). The launcher reads the descriptor to its end and closes it,
-//! applies the policy (Linux: Landlock, then `RLIMIT_NOFILE` from the policy's limits, in the
-//! forked child; the seccomp filter is deferred, plan Task 4; macOS: Seatbelt through
+//! applies the policy (Linux: Landlock, then the profile's seccomp filter, then `RLIMIT_NOFILE`
+//! from the policy's limits, in the forked child; macOS: Seatbelt through
 //! `sandbox_init` in the forked child, its profile carrying the session's mark, which the
 //! program inherits across `exec`, then `RLIMIT_NOFILE`) and `exec`s the program. Before Landlock, where it
 //! is enforced, the launcher hides Unix sockets in a user and mount namespace (Decision 26,

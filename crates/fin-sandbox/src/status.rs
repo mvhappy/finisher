@@ -78,7 +78,7 @@ pub struct LauncherProbe {
 
 /// The profiles that are the default on an OS, because their escape suite passes there
 /// (Decision 5; Task 16 adds each row as the suites pass on the validation hosts). Empty until
-/// then nothing is applied by default; seccomp (Task 4) completes Linux's profiles.
+/// then nothing is applied by default.
 pub const READY: &[(Profile, Os)] = &[];
 
 /// The variable of the test hook (`test-hooks` builds only).
@@ -147,8 +147,13 @@ const NEED: &str = "an OS sandbox this build implements";
 fn os_mechanism() -> Mechanism {
     use crate::linux::landlock::{MIN_ABI, Support, query};
     match query() {
-        Support::Abi(a) if a.0 >= MIN_ABI => Mechanism::Enforced {
-            detail: format!("landlock abi {}", a.0),
+        // Landlock and the seccomp filter (Decision 11) together; a host that has Landlock but
+        // refuses seccomp filters cannot confine (fail closed), unlike F2's Landlock-off host.
+        Support::Abi(a) if a.0 >= MIN_ABI => match crate::linux::seccomp::available() {
+            Ok(()) => Mechanism::Enforced {
+                detail: format!("landlock abi {}, seccomp", a.0),
+            },
+            Err(need) => Mechanism::Unavailable { need },
         },
         Support::Abi(_) => Mechanism::Unavailable { need: NEED.into() },
         Support::Disabled { .. } => Mechanism::Disabled {

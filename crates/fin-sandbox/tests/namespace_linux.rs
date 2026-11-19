@@ -5,8 +5,10 @@
 //! removes the socket variables from the environment. The test tree lives under
 //! `CARGO_TARGET_TMPDIR`, outside the fixed hidden roots, so the home and denied-directory
 //! rules each have a case that only they decide. A hidden socket is
-//! a denial only after an unsandboxed control connected to it, and the denial is `ENOENT`
-//! (the path does not exist in the namespace). Hosts that refuse user namespaces (Ubuntu's
+//! a denial only after an unsandboxed control saw it, and the denial is `ENOENT` from `lstat`
+//! (the path does not exist in the namespace). The cases look with `stat`, not `connect`:
+//! the seccomp filter (plan 7C Decision 11) refuses `socket(AF_UNIX)` for these profiles
+//! before any path is looked up, so a connect would show the filter, not the namespace. Hosts that refuse user namespaces (Ubuntu's
 //! AppArmor restriction without Finisher's profile) skip the "available" cases with a printed
 //! reason; `FIN_REQUIRE_NAMESPACES=1` makes them fail instead.
 #![cfg(target_os = "linux")]
@@ -206,18 +208,21 @@ fn sockets_in_every_hidden_root_are_hidden() {
         }
     }
     for sock in &socks {
-        control(&["connect-unix", &s(sock)]);
+        control(&["stat", &s(sock)]);
         for req in [t.agent(), t.hook(None)] {
-            let got = t.launched(&req, &["connect-unix", &s(sock)], &[]);
+            let got = t.launched(&req, &["stat", &s(sock)], &[]);
             assert_eq!(got, Outcome::Ran(Some(libc::ENOENT)), "{}", sock.display());
-            // The same launch without the namespace reaches it: the namespace is what hides it.
-            let got = t.launched(&req, &["connect-unix", &s(sock)], &[NS_OFF]);
+            // The same launch without the namespace sees it: the namespace is what hides it
+            // (and the seccomp filter still refuses the connection).
+            let got = t.launched(&req, &["stat", &s(sock)], &[NS_OFF]);
             assert_eq!(
                 got,
                 Outcome::Ran(None),
                 "{} without the namespace",
                 sock.display()
             );
+            let got = t.launched(&req, &["connect-unix", &s(sock)], &[NS_OFF]);
+            assert_eq!(got, Outcome::Ran(Some(libc::EACCES)), "{}", sock.display());
         }
     }
 }
@@ -276,7 +281,7 @@ fn a_hidden_working_directory_is_left_for_the_root() {
                 "--",
                 PROBE,
                 "--none",
-                "connect-unix",
+                "stat",
                 "x.sock",
             ],
             env,
@@ -287,7 +292,7 @@ fn a_hidden_working_directory_is_left_for_the_root() {
         let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
         v["errno"].as_i64()
     };
-    // Control: without the namespace the relative path reaches the socket.
+    // Control: without the namespace the relative path finds the socket.
     assert_eq!(run(&[NS_OFF]), None);
     // With it, the hidden directory is left for `/`, where `x.sock` does not exist.
     assert_eq!(run(&[]), Some(libc::ENOENT as i64));
@@ -300,8 +305,9 @@ fn granted_paths_under_hidden_roots_keep_their_content() {
         return;
     }
     let t = Tree::new();
-    // A socket the user made inside the project (a granted root) stays reachable: the
-    // namespace hides locations, Landlock decides what is inside the grants.
+    // A socket the user made inside the project (a granted root) stays visible: the
+    // namespace hides locations, Landlock decides what is inside the grants (and the seccomp
+    // filter refuses every `AF_UNIX` connection of these profiles).
     let own = t.p("p/workspace/s1/own.sock");
     let _l = UnixListener::bind(&own).unwrap();
     let agent = t.agent();
@@ -311,7 +317,7 @@ fn granted_paths_under_hidden_roots_keep_their_content() {
         ("read", PathBuf::from("/dev/null")),
         // The session's directory in server data, which the denied-directory rule hides.
         ("read", t.p("data/agents/s1/tmp/note")),
-        ("connect-unix", own.clone()),
+        ("stat", own.clone()),
     ] {
         let got = t.launched(&agent, &[op, &s(&path)], &[]);
         assert_eq!(got, Outcome::Ran(None), "{op} {}", path.display());
@@ -352,8 +358,8 @@ fn the_parents_root_does_not_reach_a_hidden_socket() {
     // The launched process's parent is this test, outside the namespace. Landlock's ptrace
     // scoping refuses its `/proc/<pid>/root` (EACCES): a guard, not the namespace's doing.
     let via = format!("/proc/{}/root{}", std::process::id(), s(&sock));
-    control(&["connect-unix", &via]);
-    let got = t.launched(&t.agent(), &["connect-unix", &via], &[]);
+    control(&["stat", &via]);
+    let got = t.launched(&t.agent(), &["stat", &via], &[]);
     assert!(
         matches!(got, Outcome::Ran(Some(e)) if e == libc::EACCES || e == libc::ENOENT),
         "{got:?}"
@@ -374,10 +380,20 @@ fn a_hook_without_network_has_its_own_network_namespace() {
     control(&["send-udp", &port]);
     let mut b = [0u8; 4];
     assert_eq!(udp.recv(&mut b).unwrap(), 1);
-    // Only a downed `lo`: nothing reaches the host's loopback, so UDP, an ephemeral listener
-    // and abstract sockets are the hook's own.
+    // The seccomp filter refuses a hook's UDP socket outright (Decision 11), with `fin` or
+    // without, so the namespace shows in the namespace's identity instead.
     let got = t.launched(&t.hook(None), &["send-udp", &port], &[]);
-    assert_eq!(got, Outcome::Ran(Some(libc::ENETUNREACH)));
+    assert_eq!(got, Outcome::Ran(Some(libc::EACCES)));
+    // SAFETY: a stat into a zeroed buffer.
+    let ino = unsafe {
+        let mut st: libc::stat = std::mem::zeroed();
+        assert_eq!(libc::stat(c"/proc/self/ns/net".as_ptr(), &mut st), 0);
+        st.st_ino.to_string()
+    };
+    control(&["netns-is", &ino]);
+    // Only a downed `lo`: nothing reaches the host's loopback.
+    let got = t.launched(&t.hook(None), &["netns-is", &ino], &[]);
+    assert_eq!(got, Outcome::Ran(Some(libc::EXDEV)));
     // A hook that declares `fin` keeps the host's network (it needs the agent listener).
     let (_tcp, fin) = linux_support::listener();
     let with_fin = t.hook(Some(HookFin {
@@ -385,10 +401,13 @@ fn a_hook_without_network_has_its_own_network_namespace() {
         endpoint: FinEndpoint::Tcp { port: fin },
     }));
     assert_eq!(
-        t.launched(&with_fin, &["send-udp", &port], &[]),
+        t.launched(&with_fin, &["netns-is", &ino], &[]),
         Outcome::Ran(None)
     );
-    assert_eq!(udp.recv(&mut b).unwrap(), 1);
+    assert_eq!(
+        t.launched(&with_fin, &["send-udp", &port], &[]),
+        Outcome::Ran(Some(libc::EACCES))
+    );
 }
 
 #[test]
@@ -433,10 +452,15 @@ fn without_namespaces_landlock_alone_applies_and_probe_says_so() {
     let t = Tree::new();
     let sock = t.xdg.join("bus");
     let _l = UnixListener::bind(&sock).unwrap();
-    // The residual the warning names: the socket is reachable…
+    // The socket is there (not hidden), but the seccomp filter refuses the connection, so
+    // no socket is exposed without the namespace either…
+    assert_eq!(
+        t.launched(&t.agent(), &["stat", &s(&sock)], &[NS_OFF]),
+        Outcome::Ran(None)
+    );
     assert_eq!(
         t.launched(&t.agent(), &["connect-unix", &s(&sock)], &[NS_OFF]),
-        Outcome::Ran(None)
+        Outcome::Ran(Some(libc::EACCES))
     );
     // …and Landlock still applies.
     let key = s(&t.p("data/auth/local.key"));

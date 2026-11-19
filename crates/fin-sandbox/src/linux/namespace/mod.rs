@@ -1,6 +1,8 @@
 //! Unix sockets hidden by a namespace (plan 7C Decision 26, owner decision 2026-11-08). Below
-//! Landlock ABI 9, and with the seccomp filter deferred, nothing refuses `connect()` on a
-//! pathname socket, so the launcher puts `agent` and `hook` processes in a user and mount
+//! Landlock ABI 9 nothing in Landlock refuses `connect()` on a pathname socket; the seccomp
+//! filter (Decision 11) now refuses `socket(AF_UNIX)` for `agent` and `hook`, and this layer
+//! stays as defence in depth (it also covers a socket descriptor a program inherits or
+//! receives): the launcher puts `agent` and `hook` processes in a user and mount
 //! namespace where the usual socket locations are empty `tmpfs` mounts and only the policy's
 //! granted paths keep their real content. A `hook` without network also gets an empty network
 //! namespace.

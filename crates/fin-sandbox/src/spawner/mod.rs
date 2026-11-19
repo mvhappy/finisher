@@ -4,9 +4,10 @@
 //!
 //! - `worker`: the self-sandbox request (`FIN_SELF_SANDBOX {profile: "worker", args:
 //!   WorkerInput}`), applied by `fin-workers` before `hello`, and one active process.
-//! - `plugin` (Linux): the Landlock ruleset is built in `prepare`; the child's `pre_exec`
-//!   steps are `PR_SET_NO_NEW_PRIVS`, `landlock_restrict_self` on the prepared descriptor and
-//!   `RLIMIT_NOFILE`, raw calls that allocate nothing. The seccomp filter is deferred (Task 4).
+//! - `plugin` (Linux): the Landlock ruleset and the seccomp filter are built in `prepare`; the
+//!   child's `pre_exec` steps are `RLIMIT_NOFILE`, `PR_SET_NO_NEW_PRIVS`,
+//!   `landlock_restrict_self` on the prepared descriptor and `seccomp` with the prepared
+//!   programs, raw calls that allocate nothing.
 //!   macOS: the program is rewritten to `sandbox-exec -p <profile>` (Task 8).
 //! - Windows ([`windows`]): both profiles are created by the host in their AppContainer (the
 //!   security-capabilities attribute and a private desktop); the worker keeps its self-sandbox
@@ -277,6 +278,8 @@ fn plugin_steps(policy: &crate::SandboxPolicy, cmd: &mut PlatformCommand) -> Res
     let abi = crate::linux::landlock::query()
         .abi()
         .map_err(|e| e.to_string())?;
+    let filters = crate::linux::seccomp::filters(policy.profile, &policy.net)
+        .map_err(|e| e.to_string())?;
     let rs = crate::linux::landlock::ruleset(policy, abi).map_err(|e| e.to_string())?;
     let fd: Option<OwnedFd> = rs.into();
     let fd = fd.ok_or("the Landlock ruleset has no descriptor")?;
@@ -306,7 +309,8 @@ fn plugin_steps(policy: &crate::SandboxPolicy, cmd: &mut PlatformCommand) -> Res
                 return Err(std::io::Error::last_os_error());
             }
         }
-        Ok(())
+        // The child has one thread: the calling thread's filter is the process's.
+        filters.install()
     }));
     Ok(())
 }
