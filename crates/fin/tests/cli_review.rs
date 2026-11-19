@@ -2,6 +2,7 @@
 //! Task 10, Decisions 24 and 26). Tests that need the server print `SKIPPED <test>: <reason>`
 //! and pass when Node or fin-node is missing.
 
+mod minted;
 mod support;
 
 use std::path::{Path, PathBuf};
@@ -18,6 +19,8 @@ struct World {
     credential: PathBuf,
     wide: PathBuf,
     project_id: String,
+    /// Asset a1's id (`a1_<tag>`).
+    a1: String,
 }
 
 /// Mints an agent credential (the mint defaults plus `extra`) into `<root>/<name>`.
@@ -52,7 +55,8 @@ impl World {
             .to_string();
         let dir = root.join("film");
         media(&dir.join("clip.mp4"), 10);
-        ok(fin(&server.sd, &dir, &["asset", "add", "clip.mp4"]));
+        let added = ok(fin(&server.sd, &dir, &["asset", "add", "clip.mp4"]));
+        let a1 = minted::Tag::find(&added, "a").id("a1");
         let credential = mint(&server, "own.json", json!({ "branches": ["own"] }));
         // Every branch, protected ones included: only the policy keeps it off main.
         let wide = mint(&server, "wide.json", json!({}));
@@ -62,6 +66,7 @@ impl World {
             credential,
             wide,
             project_id,
+            a1,
         };
         ok(w.agent(&["branch", "new", "work"]));
         Some(w)
@@ -98,7 +103,7 @@ impl World {
             "--at",
             "end",
             "--asset",
-            "a1",
+            &self.a1,
             "--no-audio",
             "--dur",
             "1s",
@@ -211,7 +216,7 @@ fn fin_review_decide_merge_and_the_drop() {
             "--at",
             "end",
             "--asset",
-            "a1",
+            &w.a1,
             "--no-audio",
             "--dur",
             "1s",

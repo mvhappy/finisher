@@ -3,17 +3,20 @@
 //! of a commit the server rebased over a concurrent one. Against a real `finisherd`; tests
 //! that need it print `SKIPPED <test>: <reason>` and pass when Node or fin-node is missing.
 
+mod minted;
 mod support;
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use minted::Tag;
 use serde_json::{Value, json};
 use support::{Server, assert_error, fin, fin_cmd, finish, media, media_av, ok};
 
 /// A server and a project `film` holding `av.mp4` (10 s, video and audio) as a1 and `v.mp4`
-/// (10 s, video only) as a2, with c1 (a2, 0–4 s) and c2 (a2, 4–8 s) on t1.
-fn project(test: &str) -> Option<(Server, PathBuf)> {
+/// (10 s, video only) as a2, with c1 (a2, 0–4 s) and c2 (a2, 4–8 s) on t1; and the project's
+/// device tag, which every one of those ids carries (`a1_<tag>`).
+fn project(test: &str) -> Option<(Server, PathBuf, Tag)> {
     let server = Server::start(test)?;
     let dir = server.root.join("film");
     ok(fin(
@@ -23,33 +26,46 @@ fn project(test: &str) -> Option<(Server, PathBuf)> {
     ));
     media_av(&dir.join("av.mp4"), 10);
     media(&dir.join("v.mp4"), 10);
-    for f in ["av.mp4", "v.mp4"] {
-        ok(fin(&server.sd, &dir, &["asset", "add", f]));
-    }
+    let added = ok(fin(&server.sd, &dir, &["asset", "add", "av.mp4"]));
+    let tag = Tag::find(&added, "a");
+    ok(fin(&server.sd, &dir, &["asset", "add", "v.mp4"]));
     for at in ["0", "end"] {
         ok(fin(
             &server.sd,
             &dir,
             &[
-                "clip", "insert", "--track", "t1", "--at", at, "--asset", "a2", "--dur", "4s",
+                "clip",
+                "insert",
+                "--track",
+                "t1",
+                "--at",
+                at,
+                "--asset",
+                &tag.id("a2"),
+                "--dur",
+                "4s",
             ],
         ));
     }
-    Some((server, dir))
+    Some((server, dir, tag))
 }
 
 macro_rules! setup {
     ($name:literal) => {{
-        let Some((server, dir)) = project($name) else {
+        let Some((server, dir, tag)) = project($name) else {
             return;
         };
-        (server, dir)
+        (server, dir, tag)
     }};
 }
 
-struct T<'a>(&'a Server, &'a PathBuf);
+struct T<'a>(&'a Server, &'a PathBuf, &'a Tag);
 
 impl T<'_> {
+    /// `base` in the project's namespace (`c1` → `c1_<tag>`).
+    fn id(&self, base: &str) -> String {
+        self.2.id(base)
+    }
     fn run(&self, args: &[&str]) -> Value {
         ok(fin(&self.0.sd, self.1, args))
     }
@@ -88,22 +104,22 @@ impl T<'_> {
 
 #[test]
 fn keyed_slip_retry_echoes_the_committed_source_in() {
-    let (server, dir) = setup!("keyed_slip_retry_echoes_the_committed_source_in");
-    let t = T(&server, &dir);
-    let first = t.retried(&["--idem-key", "slip-key", "item", "slip", "c1", "+1s"]);
+    let (server, dir, tag) = setup!("keyed_slip_retry_echoes_the_committed_source_in");
+    let t = T(&server, &dir, &tag);
+    let first = t.retried(&["--idem-key", "slip-key", "item", "slip", &t.id("c1"), "+1s"]);
     assert_eq!(first["resolved"]["sourceIn"], "1", "{first}");
 }
 
 #[test]
 fn keyed_trim_retry_echoes_the_committed_edge() {
-    let (server, dir) = setup!("keyed_trim_retry_echoes_the_committed_edge");
-    let t = T(&server, &dir);
+    let (server, dir, tag) = setup!("keyed_trim_retry_echoes_the_committed_edge");
+    let t = T(&server, &dir, &tag);
     let first = t.retried(&[
         "--idem-key",
         "trim-key",
         "item",
         "trim",
-        "c1",
+        &t.id("c1"),
         "--end",
         "+1s",
     ]);
@@ -113,7 +129,7 @@ fn keyed_trim_retry_echoes_the_committed_edge() {
         "clip-trim",
         "clip",
         "trim",
-        "c2",
+        &t.id("c2"),
         "--end",
         "-1s",
     ]);
@@ -122,34 +138,63 @@ fn keyed_trim_retry_echoes_the_committed_edge() {
 
 #[test]
 fn keyed_slide_and_linked_delete_retries_echo_the_commit() {
-    let (server, dir) = setup!("keyed_slide_and_linked_delete_retries_echo_the_commit");
-    let t = T(&server, &dir);
+    let (server, dir, tag) = setup!("keyed_slide_and_linked_delete_retries_echo_the_commit");
+    let t = T(&server, &dir, &tag);
     // c1 0–4, c2 4–8, c3 8–12: sliding c2 trims both neighbours.
     t.run(&[
-        "clip", "insert", "--track", "t1", "--at", "end", "--asset", "a2", "--dur", "4s",
+        "clip",
+        "insert",
+        "--track",
+        "t1",
+        "--at",
+        "end",
+        "--asset",
+        &t.id("a2"),
+        "--dur",
+        "4s",
     ]);
-    let slide = t.retried(&["--idem-key", "slide-key", "item", "slide", "c2", "+1s"]);
+    let slide = t.retried(&[
+        "--idem-key",
+        "slide-key",
+        "item",
+        "slide",
+        &t.id("c2"),
+        "+1s",
+    ]);
     assert_eq!(slide["resolved"]["start"], "5", "{slide}");
     // A linked pair: the retry's echo still names both members the delete took.
     t.run(&[
-        "clip", "insert", "--track", "t1", "--at", "end", "--asset", "a1", "--dur", "2s",
+        "clip",
+        "insert",
+        "--track",
+        "t1",
+        "--at",
+        "end",
+        "--asset",
+        &t.id("a1"),
+        "--dur",
+        "2s",
     ]);
-    let delete = t.retried(&["--idem-key", "del-key", "item", "delete", "c4"]);
-    assert_eq!(delete["resolved"]["items"], json!(["c4", "c5"]), "{delete}");
+    let delete = t.retried(&["--idem-key", "del-key", "item", "delete", &t.id("c4")]);
+    assert_eq!(
+        delete["resolved"]["items"],
+        json!([t.id("c4"), t.id("c5")]),
+        "{delete}"
+    );
 }
 
 #[test]
 fn keyed_batch_retry_echoes_the_commit() {
-    let (server, dir) = setup!("keyed_batch_retry_echoes_the_commit");
-    let t = T(&server, &dir);
-    let lines = concat!(
-        r#"{"cmd":"clip.trim","args":{"clip":"c1","end":"+1s"}}"#,
-        "\n",
-        r#"{"cmd":"clip.insert","args":{"track":"t1","at":"end","asset":"a2","dur":"1s"}}"#,
-        "\n",
-        r#"{"cmd":"clip.trim","args":{"clip":"c2","end":"+1s"}}"#,
-        "\n",
+    let (server, dir, tag) = setup!("keyed_batch_retry_echoes_the_commit");
+    let t = T(&server, &dir, &tag);
+    let lines = format!(
+        "{}\n{}\n{}\n",
+        json!({"cmd": "clip.trim", "args": {"clip": t.id("c1"), "end": "+1s"}}),
+        json!({"cmd": "clip.insert",
+               "args": {"track": "t1", "at": "end", "asset": t.id("a2"), "dur": "1s"}}),
+        json!({"cmd": "clip.trim", "args": {"clip": t.id("c2"), "end": "+1s"}}),
     );
+    let lines = lines.as_str();
     let first = t.batch("batch-key", lines);
     assert_eq!(first["resolved"][0]["resolved"]["edgeAt"], "5", "{first}");
     assert_eq!(first["resolved"][1]["resolved"]["at"], "9", "{first}");
@@ -168,9 +213,10 @@ fn keyed_batch_retry_echoes_the_commit() {
 
 #[test]
 fn rebased_trim_echoes_the_edge_it_committed() {
-    let (server, dir) = setup!("rebased_trim_echoes_the_edge_it_committed");
+    let (server, dir, tag) = setup!("rebased_trim_echoes_the_edge_it_committed");
     let gate = server.root.join("gate");
-    let args = ["--idem-key", "trim-1", "item", "trim", "c1", "--end", "+1s"];
+    let c1 = tag.id("c1");
+    let args = ["--idem-key", "trim-1", "item", "trim", &c1, "--end", "+1s"];
     let writer = fin_cmd(&server.sd, &dir, &args)
         .env("FIN_TEST_COMMIT_GATE", &gate)
         .spawn()
@@ -194,7 +240,16 @@ fn rebased_trim_echoes_the_edge_it_committed() {
         &server.sd,
         &dir,
         &[
-            "clip", "insert", "--track", "t1", "--at", "0", "--asset", "a2", "--dur", "2s",
+            "clip",
+            "insert",
+            "--track",
+            "t1",
+            "--at",
+            "0",
+            "--asset",
+            &tag.id("a2"),
+            "--dur",
+            "2s",
         ],
     ));
     std::fs::write(&gate, b"").unwrap();
@@ -206,17 +261,17 @@ fn rebased_trim_echoes_the_edge_it_committed() {
 
 #[test]
 fn keyed_track_add_retry_echoes_the_track_it_made() {
-    let (server, dir) = setup!("keyed_track_add_retry_echoes_the_track_it_made");
-    let t = T(&server, &dir);
+    let (server, dir, tag) = setup!("keyed_track_add_retry_echoes_the_track_it_made");
+    let t = T(&server, &dir, &tag);
     let first = t.retried(&["--idem-key", "track-key", "track", "add", "--kind", "video"]);
-    assert_eq!(first["bindings"]["$track"], "t3", "{first}");
+    assert_eq!(first["bindings"]["$track"], t.id("t3"), "{first}");
     assert_eq!(first["resolved"]["name"], "V2", "{first}");
 }
 
 #[test]
 fn keyed_image_insert_at_end_retry_echoes_where_it_landed() {
-    let (server, dir) = setup!("keyed_image_insert_at_end_retry_echoes_where_it_landed");
-    let t = T(&server, &dir);
+    let (server, dir, tag) = setup!("keyed_image_insert_at_end_retry_echoes_where_it_landed");
+    let t = T(&server, &dir, &tag);
     fin_probe::fixtures::write_png(&dir.join("logo.png"), 64, 36);
     t.run(&["asset", "add", "logo.png"]);
     let first = t.retried(&[
@@ -229,7 +284,7 @@ fn keyed_image_insert_at_end_retry_echoes_where_it_landed() {
         "--at",
         "end",
         "--asset",
-        "a3",
+        &t.id("a3"),
         "--dur",
         "1s",
     ]);
@@ -238,8 +293,8 @@ fn keyed_image_insert_at_end_retry_echoes_where_it_landed() {
 
 #[test]
 fn keyed_overwrite_insert_retry_echoes_its_split() {
-    let (server, dir) = setup!("keyed_overwrite_insert_retry_echoes_its_split");
-    let t = T(&server, &dir);
+    let (server, dir, tag) = setup!("keyed_overwrite_insert_retry_echoes_its_split");
+    let t = T(&server, &dir, &tag);
     let first = t.retried(&[
         "--idem-key",
         "ow-key",
@@ -250,14 +305,14 @@ fn keyed_overwrite_insert_retry_echoes_its_split() {
         "--at",
         "1s",
         "--asset",
-        "a2",
+        &t.id("a2"),
         "--dur",
         "1s",
         "--mode",
         "overwrite",
         "--no-audio",
     ]);
-    assert_eq!(first["resolved"]["split"]["item"], "c1", "{first}");
+    assert_eq!(first["resolved"]["split"]["item"], t.id("c1"), "{first}");
     // With the linked-audio path the splits are a list.
     let av = t.retried(&[
         "--idem-key",
@@ -269,41 +324,45 @@ fn keyed_overwrite_insert_retry_echoes_its_split() {
         "--at",
         "5s",
         "--asset",
-        "a1",
+        &t.id("a1"),
         "--dur",
         "1s",
         "--mode",
         "overwrite",
     ]);
-    assert_eq!(av["resolved"]["splits"][0]["item"], "c2", "{av}");
+    assert_eq!(av["resolved"]["splits"][0]["item"], t.id("c2"), "{av}");
 }
 
 #[test]
 fn keyed_move_split_and_clip_delete_retries_echo_the_commit() {
-    let (server, dir) = setup!("keyed_move_split_and_clip_delete_retries_echo_the_commit");
-    let t = T(&server, &dir);
+    let (server, dir, tag) = setup!("keyed_move_split_and_clip_delete_retries_echo_the_commit");
+    let t = T(&server, &dir, &tag);
     let split = t.retried(&[
         "--idem-key",
         "split-key",
         "item",
         "split",
-        "c2",
+        &t.id("c2"),
         "--at",
         "6s",
     ]);
     assert_eq!(split["resolved"]["at"], "6", "{split}");
-    assert_eq!(split["resolved"]["splits"][0]["item"], "c2", "{split}");
+    assert_eq!(
+        split["resolved"]["splits"][0]["item"],
+        t.id("c2"),
+        "{split}"
+    );
     let moved = t.retried(&[
         "--idem-key",
         "move-key",
         "item",
         "move",
-        "c1",
+        &t.id("c1"),
         "--to",
         "end",
     ]);
     assert_eq!(moved["resolved"]["at"], "8", "{moved}");
-    let deleted = t.retried(&["--idem-key", "del-key", "clip", "delete", "c2"]);
+    let deleted = t.retried(&["--idem-key", "del-key", "clip", "delete", &t.id("c2")]);
     assert_eq!(deleted["resolved"]["mode"], "ripple", "{deleted}");
 }
 
@@ -313,9 +372,9 @@ fn keyed_move_split_and_clip_delete_retries_echo_the_commit() {
 /// other branch's commit), and back on the key's branch it echoes the commit.
 #[test]
 fn keyed_retry_after_the_default_branch_moved_is_refused_then_echoes_on_its_branch() {
-    let (server, dir) =
+    let (server, dir, tag) =
         setup!("keyed_retry_after_the_default_branch_moved_is_refused_then_echoes_on_its_branch");
-    let t = T(&server, &dir);
+    let t = T(&server, &dir, &tag);
     t.run(&["branch", "new", "side"]);
     t.run(&["branch", "default", "side"]);
     let trim = [
@@ -323,7 +382,7 @@ fn keyed_retry_after_the_default_branch_moved_is_refused_then_echoes_on_its_bran
         "side-trim",
         "item",
         "trim",
-        "c1",
+        &t.id("c1"),
         "--end",
         "+1s",
     ];
@@ -338,7 +397,8 @@ fn keyed_retry_after_the_default_branch_moved_is_refused_then_echoes_on_its_bran
     let refused = fin(&t.0.sd, t.1, &trim);
     assert_error(&refused, 3, "IDEM_KEY_REUSED");
     assert_eq!(
-        refused.json["error"]["details"]["branch"], "br1",
+        refused.json["error"]["details"]["branch"],
+        t.id("br1"),
         "{}",
         refused.stdout
     );

@@ -2,10 +2,12 @@
 //! batch E: #25, #26, #27, #31, #34, #44), against a real `finisherd`. Tests that need the
 //! server print `SKIPPED <test>: <reason>` and pass when Node or fin-node is missing.
 
+mod minted;
 mod support;
 
 use std::path::{Path, PathBuf};
 
+use minted::Tag;
 use serde_json::{Value, json};
 use support::{Run, Server, assert_error, fin, ok};
 
@@ -109,7 +111,8 @@ fn malformed_default_branch_fails_closed() {
 fn explicit_branch_is_part_of_the_idempotency_identity() {
     let (server, dir) = setup!("explicit_branch_is_part_of_the_idempotency_identity");
     let t = T(&server, &dir);
-    t.run(&["branch", "new", "side"]);
+    let made = t.run(&["branch", "new", "side"]);
+    let side = made["branch"]["id"].as_str().unwrap();
     let add = |b: &str| {
         t.raw(&[
             "--idem-key",
@@ -126,8 +129,8 @@ fn explicit_branch_is_part_of_the_idempotency_identity() {
     };
     let first = ok(add("main"));
     assert_eq!(ok(add("main"))["txId"], first["txId"], "a retry answers");
-    assert_error(&add("br1"), 3, "IDEM_KEY_REUSED");
-    assert_eq!(t.rev("br1"), json!(0));
+    assert_error(&add(side), 3, "IDEM_KEY_REUSED");
+    assert_eq!(t.rev(side), json!(0));
 }
 
 /// #27: `fin try` and `fin try drop|keep` retried with their key answer the first attempt,
@@ -137,11 +140,12 @@ fn try_retries_answer_the_first_attempt() {
     let (server, dir) = setup!("try_retries_answer_the_first_attempt");
     let t = T(&server, &dir);
     let first = t.run(&["--idem-key", "same-try", "try"]);
-    assert_eq!(first["branch"]["id"], "br1", "{first}");
+    let br1 = Tag::find(&first, "br").id("br1");
+    assert_eq!(first["branch"]["id"], br1, "{first}");
     let again = t.run(&["--idem-key", "same-try", "try"]);
-    assert_eq!(again["branch"]["id"], "br1", "{again}");
+    assert_eq!(again["branch"]["id"], br1, "{again}");
     assert_eq!(again["txId"], first["txId"]);
-    assert_eq!(t.run(&["branch", "default"])["default"], "br1");
+    assert_eq!(t.run(&["branch", "default"])["default"], br1);
     assert_eq!(
         t.run(&["branch", "ls", "--all"])["branches"]
             .as_array()
@@ -155,7 +159,7 @@ fn try_retries_answer_the_first_attempt() {
     let again = t.run(&["--idem-key", "same-drop", "try", "drop"]);
     assert_eq!(again["txId"], dropped["txId"], "{again}");
     assert_eq!(again["switchedTo"], "main");
-    assert_eq!(again["branch"]["id"], "br1");
+    assert_eq!(again["branch"]["id"], br1);
     assert_eq!(t.run(&["branch", "default"])["default"], Value::Null);
     // The same key with an explicit --branch naming another branch is another command; one
     // naming the try (an archived name, as typed) is the same.
@@ -172,7 +176,7 @@ fn try_retries_answer_the_first_attempt() {
         3,
         "IDEM_KEY_REUSED",
     );
-    let named = t.run(&["--idem-key", "same-drop", "--branch", "br1", "try", "drop"]);
+    let named = t.run(&["--idem-key", "same-drop", "--branch", &br1, "try", "drop"]);
     assert_eq!(named["txId"], dropped["txId"], "{named}");
     // A retry of the first `try` now leaves the default alone: its branch is archived.
     t.run(&["--idem-key", "same-try", "try"]);
@@ -210,9 +214,10 @@ fn try_retries_answer_the_first_attempt() {
 fn try_keep_refuses_a_plain_merge_key() {
     let (server, dir) = setup!("try_keep_refuses_a_plain_merge_key");
     let t = T(&server, &dir);
-    t.run(&["try", "feat"]);
+    let made = t.run(&["try", "feat"]);
+    let br1 = Tag::find(&made, "br").id("br1");
     t.run(&["marker", "add", "--at", "0", "--label", "x"]);
-    let merged = t.run(&["--idem-key", "plain", "merge", "br1", "--into", "main"]);
+    let merged = t.run(&["--idem-key", "plain", "merge", &br1, "--into", "main"]);
     assert!(merged["merge"]["mergeId"].is_string(), "{merged}");
     assert_error(
         &t.raw(&["--idem-key", "plain", "try", "keep"]),
@@ -220,7 +225,7 @@ fn try_keep_refuses_a_plain_merge_key() {
         "IDEM_KEY_REUSED",
     );
     // The try is still the default: nothing was kept or forgotten.
-    assert_eq!(t.run(&["branch", "default"])["default"], "br1");
+    assert_eq!(t.run(&["branch", "default"])["default"], br1);
 }
 
 /// #31: `--dry-run --idem-key K` for a committed `K` answers that commit (not a new plan), and
@@ -246,9 +251,10 @@ fn dry_run_with_a_committed_key_answers_the_commit() {
     assert_eq!(again.get("dryRun"), None, "{again}");
     assert_eq!(again["rev"], first["rev"]);
     assert_eq!(again["bindings"], first["bindings"]);
-    assert_eq!(again["bindings"]["$marker"], "m1");
+    let m1 = Tag::find(&first, "m").id("m1");
+    assert_eq!(again["bindings"]["$marker"], m1);
 
-    let remove = ["--idem-key", "R", "marker", "remove", "m1"];
+    let remove = ["--idem-key", "R", "marker", "remove", &m1];
     let removed = t.run(&remove);
     let mut dry = vec!["--dry-run"];
     dry.extend_from_slice(&remove);
@@ -269,7 +275,7 @@ fn dry_run_with_a_committed_key_answers_the_commit() {
     ]);
     assert_eq!(fresh["dryRun"], true);
     assert_error(
-        &t.raw(&["--dry-run", "--idem-key", "new2", "marker", "remove", "m1"]),
+        &t.raw(&["--dry-run", "--idem-key", "new2", "marker", "remove", &m1]),
         3,
         "NOT_FOUND",
     );
@@ -297,16 +303,20 @@ fn dry_run_with_a_committed_key_answers_the_commit() {
 fn branch_default_by_name_skips_archived_branches() {
     let (server, dir) = setup!("branch_default_by_name_skips_archived_branches");
     let t = T(&server, &dir);
-    t.run(&["branch", "new", "same"]);
+    let made = t.run(&["branch", "new", "same"]);
+    let tag = Tag::find(&made, "br");
+    let (br1, br2) = (tag.id("br1"), tag.id("br2"));
+    assert_eq!(made["branch"]["id"], br1, "{made}");
     t.run(&["branch", "archive", "same"]);
     t.run(&["branch", "new", "same"]);
     let set = t.run(&["branch", "default", "same"]);
-    assert_eq!(set["default"], "br2", "{set}");
+    assert_eq!(set["default"], br2, "{set}");
     t.run(&["marker", "add", "--at", "0", "--label", "x"]);
-    assert_eq!(t.rev("br2"), t.rev("same"));
+    assert_eq!(t.rev(&br2), t.rev("same"));
     // An archived branch is still named by id or `<name>#<id>`.
-    assert_eq!(t.run(&["branch", "default", "same#br1"])["default"], "br1");
-    assert_eq!(t.run(&["branch", "default", "SAME"])["default"], "br2");
+    let archived = format!("same#{br1}");
+    assert_eq!(t.run(&["branch", "default", &archived])["default"], br1);
+    assert_eq!(t.run(&["branch", "default", "SAME"])["default"], br2);
 }
 
 /// #44: a batch line is `{cmd, args}` and nothing else; an unknown field refuses the whole
@@ -316,8 +326,9 @@ fn batch_lines_reject_unknown_envelope_fields() {
     let (server, dir) = setup!("batch_lines_reject_unknown_envelope_fields");
     let t = T(&server, &dir);
     support::media(&dir.join("clip.mp4"), 10);
-    t.run(&["asset", "add", "clip.mp4"]);
-    let insert = r#""args":{"track":"t1","at":"0","asset":"a1","dur":"1s"}"#;
+    let added = t.run(&["asset", "add", "clip.mp4"]);
+    let a1 = Tag::find(&added, "a").id("a1");
+    let insert = format!(r#""args":{{"track":"t1","at":"0","asset":"{a1}","dur":"1s"}}"#);
     let ok_line = format!(r#"{{"cmd":"clip.insert",{insert}}}"#);
     // The reported case: a lone insert marked `dryRun` committed a real clip.
     let run = t.batch(&format!(
@@ -350,25 +361,26 @@ fn batch_line_with_an_unknown_mode_commits_nothing() {
     let (server, dir) = setup!("batch_line_with_an_unknown_mode_commits_nothing");
     let t = T(&server, &dir);
     support::media(&dir.join("clip.mp4"), 10);
-    t.run(&["asset", "add", "clip.mp4"]);
+    let added = t.run(&["asset", "add", "clip.mp4"]);
+    let tag = Tag::find(&added, "a");
+    let (a1, c1, c2) = (tag.id("a1"), tag.id("c1"), tag.id("c2"));
     for _ in 0..2 {
         t.run(&[
-            "clip", "insert", "--track", "t1", "--at", "end", "--asset", "a1", "--dur", "1s",
+            "clip", "insert", "--track", "t1", "--at", "end", "--asset", &a1, "--dur", "1s",
         ]);
     }
     let before = t.rev("main");
-    let run = t.batch(concat!(
-        r#"{"cmd":"clip.delete","args":{"clip":"c2","mode":"lift"}}"#,
-        "\n",
-        r#"{"cmd":"clip.delete","args":{"clip":"c1","mode":"liftt"}}"#,
-        "\n",
+    let run = t.batch(&format!(
+        "{}\n{}\n",
+        json!({"cmd": "clip.delete", "args": {"clip": c2, "mode": "lift"}}),
+        json!({"cmd": "clip.delete", "args": {"clip": c1, "mode": "liftt"}}),
     ));
     assert_error(&run, 2, "USAGE");
     assert_eq!(run.json["error"]["details"]["line"], 2, "{}", run.stdout);
     assert_eq!(t.rev("main"), before, "nothing committed");
-    let run = t.batch(concat!(
-        r#"{"cmd":"clip.trim","args":{"clip":"c1","end":"-0.5s","mode":"rol"}}"#,
-        "\n"
+    let run = t.batch(&format!(
+        "{}\n",
+        json!({"cmd": "clip.trim", "args": {"clip": c1, "end": "-0.5s", "mode": "rol"}}),
     ));
     assert_error(&run, 2, "USAGE");
     assert_eq!(t.rev("main"), before, "nothing committed");
