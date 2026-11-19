@@ -162,7 +162,7 @@ interface Pending {
 
 const run = <A, E>(e: Effect.Effect<A, E>) => Effect.runPromiseExit(e);
 
-/** An allow names the call it decided (an adapter that runs it sets `FIN_CALL`: 7D Task 13). */
+/** An allow names the call it decided (an adapter whose own process runs it would set `FIN_CALL`). */
 const callOf = (ctx: RequestContext) => (ctx.callId === undefined ? {} : { callId: ctx.callId });
 
 /** The 7A answer, kept for a runtime without provider permissions (and for `userInput`). */

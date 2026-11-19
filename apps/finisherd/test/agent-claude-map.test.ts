@@ -299,3 +299,35 @@ describe("system/permission_denied's decision_reason, either form (review S2)", 
     }
   });
 });
+
+describe("the backstop's nits (review of 7D Task 20)", () => {
+  const dec = (o: unknown): CliLine => decodeLine(JSON.stringify(o)) as CliLine;
+  const use = (id: string, name: string, input: Record<string, unknown>) => dec({ type: "assistant", session_id: "s", parent_tool_use_id: null, message: { id: "m", model: "claude-opus-5-5", role: "assistant", content: [{ type: "tool_use", id, name, input }] } });
+  const done = (id: string) => dec({ type: "user", session_id: "s", parent_tool_use_id: null, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "ok", is_error: false }] } });
+
+  test("a tool outside the launch set is stray even when Finisher allowed it", () => {
+    const m = new LineMapper(undefined, { asked: () => false, turnEnded: () => undefined, approved: () => true, prompted: () => true }, { mode: "auto", tools: ["Read"], mcpTools: [], asked: [] });
+    m.map(use("t1", "Task", { prompt: "x" }));
+    expect(m.unapproved(done("t1"))).toEqual({ tool: "Task", toolUseId: "t1", why: "outsideLaunch" });
+  });
+
+  test("an MCP approve prompt with no tool_use_id still names its call by tool and input", async () => {
+    const { claudePermissions } = await import("../src/agent/claude/permissions.ts");
+    const input = { skill: "x" };
+    const approve = (rpc: number) => ({ subtype: "mcp_message" as const, server_name: "finisher", message: { jsonrpc: "2.0", id: rpc, method: "tools/call", params: { name: "approve", arguments: { tool_name: "Skill", input } } } });
+    // Denied, then run anyway (auto mode): stray (i).
+    const port = claudePermissions();
+    const ev = port.request("m1", approve(1)).events!.find((e) => e.type === "request")!;
+    port.respond((ev as { id: string }).id, { kind: "approval", allow: false });
+    const auto = new LineMapper(undefined, port as never, { mode: "auto", tools: ["Skill"], mcpTools: ["mcp__finisher__approve"], asked: [] });
+    auto.map(use("t2", "Skill", input));
+    expect(auto.unapproved(done("t2"))).toEqual({ tool: "Skill", toolUseId: "t2", why: "notAllowed" });
+    // Allowed (manual mode): no stray.
+    const port2 = claudePermissions();
+    const ev2 = port2.request("m2", approve(2)).events!.find((e) => e.type === "request")!;
+    port2.respond((ev2 as { id: string }).id, { kind: "approval", allow: true });
+    const manual = new LineMapper(undefined, port2 as never, { mode: "manual", tools: ["Skill"], mcpTools: ["mcp__finisher__approve"], asked: ["Skill"] });
+    manual.map(use("t3", "Skill", input));
+    expect(manual.unapproved(done("t3"))).toBeNull();
+  });
+});

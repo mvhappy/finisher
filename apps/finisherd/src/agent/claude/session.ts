@@ -73,12 +73,12 @@ export interface RequestPort {
   cancel(requestId: string): readonly ProviderEvent[];
   /** Whether a prompt of this turn named the denied call (else its denial is the CLI's own). */
   asked?(d: Denial): boolean;
-  /** Whether Finisher allowed a prompt for this `tool_use_id` (`map.ts`'s backstop; absent: never). */
-  approved?(toolUseId: string): boolean;
-  /** Whether a prompt of this turn named this `tool_use_id` (`auto.ts`'s backstop; absent: never). */
-  prompted?(toolUseId: string): boolean;
-  /** Whether Finisher denied a prompt for this `tool_use_id` (`auto.ts`'s backstop; absent: never). */
-  refused?(toolUseId: string): boolean;
+  /** Whether Finisher allowed a prompt for this call (`auto.ts`'s backstop; absent: never); `tool`/`input` match an id-less prompt. */
+  approved?(toolUseId: string, tool?: string, input?: unknown): boolean;
+  /** Whether a prompt of this turn named this call (`auto.ts`'s backstop; absent: never). */
+  prompted?(toolUseId: string, tool?: string, input?: unknown): boolean;
+  /** Whether Finisher denied a prompt for this call (`auto.ts`'s backstop; absent: never). */
+  refused?(toolUseId: string, tool?: string, input?: unknown): boolean;
   /** A `result` ended the turn: forget its prompts (the events of those it withdrew, `requestCancelled`). */
   turnEnded?(): readonly ProviderEvent[] | void;
 }
@@ -161,7 +161,7 @@ export class ClaudeInstance implements CliInstance {
     this.#gate = firstTurnGate(o.plan, o.check ?? {});
     this.#requests = mcpHost(o.requests ?? claudePermissions(), { mcpTools: o.plan.mcpTools });
     const r = this.#requests;
-    this.#map = new LineMapper(o.usage, { asked: (d) => r.asked?.(d) === true, approved: (id) => r.approved?.(id) === true, prompted: (id) => r.prompted?.(id) === true, refused: (id) => r.refused?.(id) === true, turnEnded: () => r.turnEnded() }, o.plan, o.announce);
+    this.#map = new LineMapper(o.usage, { asked: (d) => r.asked?.(d) === true, approved: (id, t, i) => r.approved?.(id, t, i) === true, prompted: (id, t, i) => r.prompted?.(id, t, i) === true, refused: (id, t, i) => r.refused?.(id, t, i) === true, turnEnded: () => r.turnEnded() }, o.plan, o.announce);
     this.#pending = [...(o.notices ?? [])];
     this.#initialized = new Promise((resolve) => (this.#answerInitialize = resolve));
   }

@@ -79,7 +79,7 @@ const READS: Readonly<Record<string, { readonly field: string; readonly search: 
 export const READ_TOOLS: ReadonlySet<string> = new Set(Object.keys(READS));
 /** The searches: never lifted by a remembered allow (module docs, "Lifts"). */
 export const SEARCH_TOOLS: ReadonlySet<string> = new Set(Object.keys(READS).filter((t) => READS[t]!.search));
-/** The tools a CLI asks for that name no file (`claude/launch.ts` `ASKED_TOOLS`): lifted by their text. */
+/** The tools a CLI asks for that name no file (Claude Code's `WebFetch`, `WebSearch`, `Skill`): lifted by their text. */
 export const NON_FILE_TOOLS: ReadonlySet<string> = new Set(["WebFetch", "WebSearch", "Skill"]);
 /** The most targets a request may name and still be lifted (module docs, "Cost"). */
 export const MAX_TARGETS = 16;

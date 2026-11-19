@@ -297,10 +297,12 @@ export function assertSessionEnv(env: Readonly<Record<string, string | undefined
     if (host && hasFolded(SESSION_ONLY, k)) fail("a session variable in a host sandbox", k);
     if (homeVar !== undefined && k.toUpperCase() === homeVar.toUpperCase() && (cli?.[homeVar] === undefined || k !== homeVar)) fail("a CLI home variable outside the CLI process", k);
     const value = EXTRA_VALUES[k];
-    if (value !== undefined && (extra.has(k) || k === "FIN_CALL") && !value(v, env)) fail("a wrong value", k);
+    // `FIN_CALL` for every harness but Claude Code, whose calls no process of Finisher's runs (7D Task 20).
+    const callId = k === "FIN_CALL" && s.harness !== "claudeCode";
+    if (value !== undefined && (extra.has(k) || callId) && !value(v, env)) fail("a wrong value", k);
     if (extra.has(k) && !keys.has(k)) continue;
     if (secretName(k)) fail("a secret", k);
-    if (!(ALLOW_LIST.has(k) || k.startsWith("LC_") || keys.has(k) || k === "FIN_CALL")) fail("a variable outside the session's", k);
+    if (!(ALLOW_LIST.has(k) || k.startsWith("LC_") || keys.has(k) || callId)) fail("a variable outside the session's", k);
   }
   const need = (k: string): string => {
     const v = env[k];

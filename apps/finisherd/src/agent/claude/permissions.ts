@@ -94,9 +94,14 @@ export function claudePermissions(opts: PortOptions = {}): RequestPort {
   /** The `tool_use_id`s Finisher allowed, and denied, on this instance (`auto.ts`'s backstop). */
   const allowed = new Set<string>();
   const denied = new Set<string>();
+  /** The same for prompts that named no `tool_use_id` (an MCP `approve`): by `callKey`. */
+  const askedNoId = new Set<string>();
+  const allowedNoId = new Set<string>();
+  const deniedNoId = new Set<string>();
   let generation = 0;
   const ask = (cli: string, tool: string, input: Readonly<Record<string, unknown>>, toolUseId: unknown, rpc?: { id: unknown }, escalation?: ReturnType<typeof escalationOf>) => {
     if (typeof toolUseId === "string") asked.add(toolUseId);
+    else askedNoId.add(callKey(tool, input));
     askedCalls.add(callKey(tool, input));
     if (used.has(cli)) {
       const body: CanUseToolAnswer = { behavior: "deny", message: "Finisher refuses a permission prompt that reuses a request id." };
@@ -163,6 +168,7 @@ export function claudePermissions(opts: PortOptions = {}): RequestPort {
       waiting.delete(id);
       byCli.delete(w.cli);
       if (w.toolUseId !== undefined) (a.allow ? allowed : denied).add(w.toolUseId);
+      else (a.allow ? allowedNoId : deniedNoId).add(callKey(w.tool, w.input));
       // The input as the CLI sent it, the same object: never rewritten.
       const body: CanUseToolAnswer = a.allow ? { behavior: "allow", updatedInput: w.input } : { behavior: "deny", message: a.message ?? DENIED };
       return answerAt(w.cli, body, w.rpc);
@@ -181,17 +187,19 @@ export function claudePermissions(opts: PortOptions = {}): RequestPort {
       return [{ type: "requestCancelled", id: runtimeId }];
     },
 
-    approved: (toolUseId: string) => allowed.has(toolUseId),
+    // A prompt with no `tool_use_id` names its call by tool and input (review nit).
+    approved: (toolUseId: string, tool?: string, input?: unknown) => allowed.has(toolUseId) || (tool !== undefined && allowedNoId.has(callKey(tool, input))),
 
-    prompted: (toolUseId: string) => asked.has(toolUseId),
+    prompted: (toolUseId: string, tool?: string, input?: unknown) => asked.has(toolUseId) || (tool !== undefined && askedNoId.has(callKey(tool, input))),
 
-    refused: (toolUseId: string) => denied.has(toolUseId),
+    refused: (toolUseId: string, tool?: string, input?: unknown) => denied.has(toolUseId) || (tool !== undefined && deniedNoId.has(callKey(tool, input))),
 
     asked: (d: Denial) => (d.tool_use_id !== undefined && asked.has(d.tool_use_id)) || (d.tool_input !== undefined && askedCalls.has(callKey(d.tool_name, d.tool_input))),
 
     turnEnded: () => {
       asked.clear();
       askedCalls.clear();
+      askedNoId.clear();
     },
   };
 }

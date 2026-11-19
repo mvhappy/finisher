@@ -72,12 +72,12 @@ export const UNAPPROVED_FIX = "a hook or skill in your Claude Code configuration
 export interface PromptMemory {
   /** Whether a prompt of this turn named the call (else its denial is the CLI's own). */
   asked(d: Denial): boolean;
-  /** Whether Finisher allowed a permission prompt for this `tool_use_id` (the backstop; absent: never). */
-  approved?(toolUseId: string): boolean;
-  /** Whether a prompt of this turn named this `tool_use_id` (the backstop; absent: never). */
-  prompted?(toolUseId: string): boolean;
-  /** Whether Finisher denied a prompt for this `tool_use_id` (the backstop; absent: never). */
-  refused?(toolUseId: string): boolean;
+  /** Whether Finisher allowed a permission prompt for this call (the backstop; absent: never); `tool`/`input` match an id-less prompt. */
+  approved?(toolUseId: string, tool?: string, input?: unknown): boolean;
+  /** Whether a prompt of this turn named this call (the backstop; absent: never). */
+  prompted?(toolUseId: string, tool?: string, input?: unknown): boolean;
+  /** Whether Finisher denied a prompt for this call (the backstop; absent: never). */
+  refused?(toolUseId: string, tool?: string, input?: unknown): boolean;
   /** A `result` ended the turn: the turn's prompts are forgotten; the events of the prompts it withdrew. */
   turnEnded(): readonly Event[] | void;
 }
@@ -169,7 +169,7 @@ export class LineMapper {
     this.#usage = usage;
     this.#announce = announce;
     this.#prompts = prompts;
-    this.#calls = new AutoCalls(plan, { prompted: (id) => prompts.prompted?.(id) === true, approved: (id) => prompts.approved?.(id) === true, refused: (id) => prompts.refused?.(id) === true });
+    this.#calls = new AutoCalls(plan, { prompted: (id, t, i) => prompts.prompted?.(id, t, i) === true, approved: (id, t, i) => prompts.approved?.(id, t, i) === true, refused: (id, t, i) => prompts.refused?.(id, t, i) === true });
   }
 
   /** `unknown {name}` the first time `name` is seen on this instance, else nothing. */

@@ -44,12 +44,12 @@ export const CLASSIFIER_REASON_MAX = 1024;
 
 /** What the backstop asks the instance's permission prompts. */
 export interface Prompts {
-  /** Finisher was asked about this call this turn (a prompt named its `tool_use_id`). */
-  prompted(toolUseId: string): boolean;
+  /** Finisher was asked about this call this turn (by its `tool_use_id`, or for an id-less prompt by `tool` and `input`). */
+  prompted(toolUseId: string, tool?: string, input?: unknown): boolean;
   /** Finisher allowed a prompt for this call. */
-  approved(toolUseId: string): boolean;
+  approved(toolUseId: string, tool?: string, input?: unknown): boolean;
   /** Finisher denied a prompt for this call (the CLI then never ran it). */
-  refused(toolUseId: string): boolean;
+  refused(toolUseId: string, tool?: string, input?: unknown): boolean;
 }
 
 /** A stray call (module docs). */
@@ -92,7 +92,7 @@ export class AutoCalls {
     if (!isError) return true;
     const call = this.#calls.get(toolUseId);
     if (call?.tool !== "Bash") return false;
-    if (interrupting || this.#denied.has(toolUseId) || this.#prompts.refused(toolUseId)) return false;
+    if (interrupting || this.#denied.has(toolUseId) || this.#prompts.refused(toolUseId, call.tool, call.input)) return false;
     if ((call.input as { run_in_background?: unknown } | undefined)?.run_in_background === true) return false;
     return !notExecuted(line.tool_result_meta, toolUseId);
   }
@@ -107,13 +107,14 @@ export class AutoCalls {
     if (line.parent_tool_use_id != null || typeof line.message.content === "string") return null;
     for (const b of line.message.content) {
       if (b.type !== "tool_result") continue;
-      const tool = this.#calls.get(b.tool_use_id)?.tool;
-      if (tool === undefined) continue;
+      const call = this.#calls.get(b.tool_use_id);
+      if (call === undefined) continue;
+      const { tool, input } = call;
       const id = b.tool_use_id;
       if (!this.completed(line, id, b.is_error === true, interrupting)) continue;
       if (!this.#launched(tool)) return { tool, toolUseId: id, why: "outsideLaunch" };
-      if (this.#prompts.approved(id)) continue;
-      if (this.#prompts.prompted(id)) return { tool, toolUseId: id, why: "notAllowed" };
+      if (this.#prompts.approved(id, tool, input)) continue;
+      if (this.#prompts.prompted(id, tool, input)) return { tool, toolUseId: id, why: "notAllowed" };
       if (this.#plan.mode === "manual" && this.#plan.asked.includes(tool)) return { tool, toolUseId: id, why: "unapproved" };
     }
     return null;
@@ -121,8 +122,9 @@ export class AutoCalls {
 
   /** In auto mode, the CLI's own allow of a call Finisher was never asked about (before its `toolCompleted`). */
   allowed(line: UserMsg, toolUseId: string, isError: boolean, interrupting = false): ProviderEvent[] {
-    if (this.#plan.mode !== "auto" || !this.#calls.has(toolUseId) || !this.completed(line, toolUseId, isError, interrupting)) return [];
-    if (this.#prompts.prompted(toolUseId) || this.#prompts.approved(toolUseId)) return [];
+    const call = this.#calls.get(toolUseId);
+    if (this.#plan.mode !== "auto" || call === undefined || !this.completed(line, toolUseId, isError, interrupting)) return [];
+    if (this.#prompts.prompted(toolUseId, call.tool, call.input) || this.#prompts.approved(toolUseId, call.tool, call.input)) return [];
     return [{ type: "harnessDecision", providerId: toolUseId, decision: "allow", by: "harness" }];
   }
 

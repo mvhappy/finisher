@@ -497,6 +497,17 @@ describe("Claude Code launch plan", () => {
       }
     });
 
+    test("fin_call_refused_for_claude_code (review nit): no process of Finisher's runs a Claude Code call", () => {
+      const { env } = sessionOf(ROOT.linux);
+      for (const extra of [harnessExtra("claudeCode"), undefined]) {
+        expect(() => assertSessionEnv({ ...env, FIN_CALL: "01CALL" }, session, { ...(extra === undefined ? {} : { extra }), expect: env, platform: "linux" })).toThrow(/outside the session's/);
+      }
+      // Codex and the fake keep theirs.
+      const codex = { id: SID, harness: "codex" } as Session;
+      const codexEnv = sessionEnv({ session: codex, server: "/srv/data/run/fin.sock", projectDir: "/p", dirs: sessionDirs(ROOT.linux, SID, "linux"), parent, platform: "linux" });
+      expect(() => assertSessionEnv({ ...codexEnv, FIN_CALL: "01CALL" }, codex, { extra: harnessExtra("codex"), expect: codexEnv, platform: "linux" })).not.toThrow();
+    });
+
     test("env_passes_assert_session_env", () => {
       const { dirs, env } = sessionOf(ROOT.linux);
       const p = launchPlan(session, spec({ env }), PROBE, "linux", ctx("linux"));
