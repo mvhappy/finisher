@@ -76,6 +76,8 @@ pub(crate) struct Device<'a> {
     pub server_id: &'a str,
     /// Wall-clock unix ms, for the warnings.
     pub now: i64,
+    /// The server data, whose id a twin renews at the next open.
+    pub server_data: &'a Path,
 }
 
 impl Device<'_> {
@@ -224,6 +226,7 @@ fn twin(conn: &Connection, d: &Device<'_>, me: &str, tag: &str) -> Result<(), St
         at: d.now,
     };
     set_meta(conn, SHARED, &serde_json::to_string(&s)?)?;
+    crate::server_id::mark_shared(d.server_data)?;
     Err(shared_error(tag))
 }
 

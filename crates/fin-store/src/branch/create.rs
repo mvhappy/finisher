@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use fin_core::branch::{BranchIndex, BranchInfo, id_number, validate_branch_name};
+use fin_core::branch::{BranchIndex, BranchInfo, validate_branch_name};
 use fin_core::{
     CommittedTx, CoreError, Diff, IdAlloc, IdKind, Link, SCHEMA_VERSION, Tx, kind_name,
 };
@@ -308,8 +308,9 @@ pub(crate) fn plan_create_with(
     let name = match &r.name {
         Some(name) => name.clone(),
         None => {
-            // `try-<n>`; when a branch holds that name, `try-<n>-2`, `try-<n>-3`, …
-            let base = format!("try-{}", id_number(&id).unwrap_or_default());
+            // `try-<n>_<tag>` from `br<n>_<tag>` (spec 4 §4.9.1: two devices' default names
+            // never clash); when a branch holds that name, `-2`, `-3`, …
+            let base = format!("try-{}", id.strip_prefix("br").unwrap_or(&id));
             let mut name = base.clone();
             let mut k = 2;
             while ix.holder(&name).is_some() {

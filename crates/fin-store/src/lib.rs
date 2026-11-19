@@ -355,6 +355,12 @@ impl Store {
                 project_id: &self.project_id,
                 server_id: &self.server_id,
                 now: devices_now(),
+                server_data: self
+                    .db_path
+                    .parent()
+                    .and_then(Path::parent)
+                    .and_then(Path::parent)
+                    .unwrap_or(&self.db_path),
             },
         )?;
         self.namespace = Some(ns.clone());

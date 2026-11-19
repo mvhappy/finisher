@@ -192,10 +192,6 @@ pub fn server_identity(server_data: &Path) -> Result<ServerIdentity, StoreError>
 /// Records that this server's current id is shared with another live server (spec §4.9.1
 /// "Twins detected at run time"): the next [`server_identity`] renews it (`sharedId`). The
 /// marker holds the id, written atomically under the `server-id.lock`; no id yet, no marker.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "called by the claim check (U2 stage 1)")
-)]
 pub(crate) fn mark_shared(server_data: &Path) -> Result<(), StoreError> {
     let path = server_data.join(SERVER_ID_FILE);
     if !path.exists() {

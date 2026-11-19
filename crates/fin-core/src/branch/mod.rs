@@ -361,17 +361,27 @@ impl BranchIndex {
         }
     }
 
-    /// The non-archived branch that holds `name` (case-insensitively): of several, the lowest
-    /// numeric id.
-    pub fn holder(&self, name: &str) -> Option<&BranchInfo> {
-        self.by_id
+    /// The non-archived branches that hold `name` (case-insensitively), in id order. More
+    /// than one only after an import from two devices (spec 4 §4.9.1).
+    pub fn holders(&self, name: &str) -> Vec<&BranchInfo> {
+        let mut v: Vec<&BranchInfo> = self
+            .by_id
             .values()
             .filter(|i| !i.archived && i.name.eq_ignore_ascii_case(name))
-            .min_by(|a, b| order_key(&a.id).cmp(&order_key(&b.id)))
+            .collect();
+        v.sort_by(|a, b| order_key(&a.id).cmp(&order_key(&b.id)));
+        v
     }
 
-    /// The branch a reference names: an id, the name a non-archived branch holds
-    /// (case-insensitively), or `<name>#<id>` (any state).
+    /// A non-archived branch that holds `name` (case-insensitively), the first by id when
+    /// several do: whether the name is taken, and by whom.
+    pub fn holder(&self, name: &str) -> Option<&BranchInfo> {
+        self.holders(name).into_iter().next()
+    }
+
+    /// The branch a reference names: an id, the name exactly one non-archived branch holds
+    /// (case-insensitively), or `<name>#<id>` (any state). An ambiguous name names none
+    /// ([`BranchIndex::ambiguity`]).
     pub fn resolve(&self, r: &str) -> Option<&BranchInfo> {
         if let Some(info) = self.by_id.get(r) {
             return Some(info);
@@ -382,7 +392,38 @@ impl BranchIndex {
                 .get(id)
                 .filter(|i| i.name.eq_ignore_ascii_case(name));
         }
-        self.holder(r)
+        match self.holders(r).as_slice() {
+            [one] => Some(one),
+            _ => None,
+        }
+    }
+
+    /// `BRANCH_AMBIGUOUS` when `r` is a name two or more non-archived branches hold (spec 4
+    /// §4.9.1; it replaces Decision 11's "the lower id holds the name"), with the candidates
+    /// as `<name>#<id>`.
+    pub fn ambiguity(&self, r: &str) -> Option<CoreError> {
+        if self.by_id.contains_key(r) || r.contains('#') {
+            return None;
+        }
+        let holders = self.holders(r);
+        if holders.len() < 2 {
+            return None;
+        }
+        let candidates: Vec<String> = holders
+            .iter()
+            .map(|i| format!("{}#{}", i.name, i.id))
+            .collect();
+        Some(
+            CoreError::new(
+                "BRANCH_AMBIGUOUS",
+                format!("{} branches are named {r:?}", candidates.len()),
+            )
+            .with_details(json!({ "name": r, "candidates": candidates }))
+            .with_fix(format!(
+                "name the branch as <name>#<id> ({}), or rename one of them",
+                candidates.join(", ")
+            )),
+        )
     }
 
     /// Whether a non-archived branch (merged ones included) holds `name`.
@@ -391,9 +432,9 @@ impl BranchIndex {
     }
 
     /// The reference a listing shows for `info`: its name while that resolves to it, else
-    /// `<name>#<id>` (an archived branch, or the second holder of a duplicate name).
+    /// `<name>#<id>` (an archived branch, or one of several holding the name).
     pub fn display(&self, info: &BranchInfo) -> String {
-        if self.holder(&info.name).is_some_and(|h| h.id == info.id) {
+        if self.resolve(&info.name).is_some_and(|h| h.id == info.id) {
             info.name.clone()
         } else {
             format!("{}#{}", info.name, info.id)

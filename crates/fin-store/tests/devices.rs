@@ -245,4 +245,20 @@ fn a_twin_is_detected_by_nonce() {
             .iter()
             .any(|w| w.code == "SERVER_ID_SHARED")
     );
+    // The next open renews the server id: a new device, with its own namespace.
+    let old = a.server_id().to_string();
+    a.close().unwrap();
+    let mut a = e.open("a");
+    assert_ne!(a.server_id(), old);
+    // A new server id takes the lease like any other server: it reads the folder first.
+    e.advance(10);
+    e.poll(&mut a);
+    let c = commit(&mut a, "x3", vec![asset("/m/c.mov")]);
+    assert_eq!(c.bindings["$a"], format!("a1_{}", tag(&a, 0)));
+    assert!(
+        !a.status()
+            .warnings
+            .iter()
+            .any(|w| w.code == "SERVER_ID_SHARED")
+    );
 }

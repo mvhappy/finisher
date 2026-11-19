@@ -19,7 +19,7 @@ use crate::StoreError;
 
 pub(super) fn run(txn: &Transaction<'_>) -> Result<(), StoreError> {
     txn.execute_batch(
-        "CREATE TABLE id_counters (
+        "CREATE TABLE IF NOT EXISTS id_counters (
             tag TEXT NOT NULL,
             kind TEXT NOT NULL,
             next INTEGER NOT NULL,

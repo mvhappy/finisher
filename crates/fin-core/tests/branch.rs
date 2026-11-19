@@ -263,18 +263,29 @@ fn parents_first_is_depth_then_numeric_id() {
     assert_eq!(ids, vec!["main", "br2", "br9", "br10", "br11"]);
 }
 
+/// Spec 4 §4.9.1 (replacing Decision 11's "lower id holds the name"): two active branches
+/// with one name (only an import from two devices makes them) make the name ambiguous.
 #[test]
-fn duplicate_names_lower_numeric_id_keeps_name() {
+fn duplicate_names_are_ambiguous() {
     // Arriving through import: both are active under one name (case-insensitively).
     let mut ix = BranchIndex::with_main();
-    ix.absorb("main", 1, &record("main", 1, branch("br10", "Cut", 0)), "h")
+    ix.absorb("main", 1, &record("main", 1, branch("br10_7kq3", "Cut", 0)), "h")
         .unwrap();
-    ix.absorb("main", 2, &record("main", 2, branch("br9", "cut", 0)), "h")
+    ix.absorb("main", 2, &record("main", 2, branch("br9_zzzz", "cut", 0)), "h")
         .unwrap();
-    assert_eq!(ix.resolve("cut").unwrap().id, "br9");
-    assert_eq!(ix.resolve("CUT").unwrap().id, "br9");
-    assert_eq!(ix.resolve("Cut#br10").unwrap().id, "br10");
-    assert_eq!(ix.resolve("cut#br10").unwrap().id, "br10");
+    assert!(ix.resolve("cut").is_none());
+    let e = ix.ambiguity("CUT").expect("ambiguous");
+    assert_eq!(e.code, "BRANCH_AMBIGUOUS");
+    assert_eq!(
+        e.details,
+        serde_json::json!({ "name": "CUT", "candidates": ["cut#br9_zzzz", "Cut#br10_7kq3"] })
+    );
+    assert!(e.fix.is_some());
+    assert!(ix.ambiguity("cut#br10_7kq3").is_none());
+    assert!(ix.ambiguity("br9_zzzz").is_none());
+    assert_eq!(ix.resolve("Cut#br10_7kq3").unwrap().id, "br10_7kq3");
+    assert_eq!(ix.resolve("cut#br10_7kq3").unwrap().id, "br10_7kq3");
+    assert!(ix.name_taken("cut"));
     let display: Vec<(String, String)> = ix
         .list()
         .into_iter()
@@ -284,22 +295,23 @@ fn duplicate_names_lower_numeric_id_keeps_name() {
         display,
         vec![
             ("main".to_string(), "main".to_string()),
-            ("cut".to_string(), "br9".to_string()),
-            ("Cut#br10".to_string(), "br10".to_string()),
+            ("cut#br9_zzzz".to_string(), "br9_zzzz".to_string()),
+            ("Cut#br10_7kq3".to_string(), "br10_7kq3".to_string()),
         ]
     );
 
-    // Archiving the holder hands the name to the other one.
+    // Archiving one leaves the name to the other.
     ix.absorb(
         "main",
         3,
-        &record("main", 3, set("br9", None, Some(true))),
+        &record("main", 3, set("br9_zzzz", None, Some(true))),
         "h",
     )
     .unwrap();
-    assert_eq!(ix.resolve("cut").unwrap().id, "br10");
+    assert!(ix.ambiguity("cut").is_none());
+    assert_eq!(ix.resolve("cut").unwrap().id, "br10_7kq3");
     let display: Vec<String> = ix.list().into_iter().map(|(d, _)| d).collect();
-    assert_eq!(display, vec!["main", "cut#br9", "Cut"]);
+    assert_eq!(display, vec!["main", "cut#br9_zzzz", "Cut"]);
 }
 
 #[test]
