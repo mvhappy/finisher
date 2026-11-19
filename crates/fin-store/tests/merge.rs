@@ -60,7 +60,13 @@ fn asset() -> Op {
     .into()
 }
 
-fn insert(id: &str, at: i64, duration: i64) -> Op {
+/// `id` for `t`'s store: `c1` → `c1_<t>` (spec 4 §4.9.1).
+fn id(t: &str, base: &str) -> String {
+    format!("{base}_{t}")
+}
+
+/// A clip of the asset `a1` the store tagged `t` minted.
+fn insert(t: &str, id: &str, at: i64, duration: i64) -> Op {
     fin_core::ItemInsert {
         id: id.into(),
         track: "t1".into(),
@@ -68,7 +74,7 @@ fn insert(id: &str, at: i64, duration: i64) -> Op {
         duration: secs(duration),
         mode: fin_core::InsertMode::Ripple,
         body: fin_core::ItemBody::Clip {
-            asset: "a1".into(),
+            asset: self::id(t, "a1"),
             source_in: secs(0),
             speed: fin_core::Rational::from_int(1),
         },
@@ -76,17 +82,19 @@ fn insert(id: &str, at: i64, duration: i64) -> Op {
     .into()
 }
 
-fn delete(clip: &str) -> Op {
+/// `item.delete` of the clip `clip` the store tagged `t` minted.
+fn delete(t: &str, clip: &str) -> Op {
     fin_core::ItemDelete {
-        item: clip.into(),
+        item: id(t, clip),
         mode: fin_core::DeleteMode::Ripple,
     }
     .into()
 }
 
-fn trim(clip: &str, delta: i64) -> Op {
+/// `item.trim` of the end of the clip `clip` the store tagged `t` minted.
+fn trim(t: &str, clip: &str, delta: i64) -> Op {
     fin_core::ItemTrim {
-        item: clip.into(),
+        item: id(t, clip),
         edge: Edge::End,
         delta: secs(delta),
         mode: fin_core::TrimMode::Ripple,
@@ -144,10 +152,8 @@ fn starts(p: &Project) -> Vec<(String, Rational)> {
         .collect()
 }
 
-fn at(list: &[(&str, i64)]) -> Vec<(String, Rational)> {
-    list.iter()
-        .map(|(c, s)| (c.to_string(), secs(*s)))
-        .collect()
+fn at(t: &str, list: &[(&str, i64)]) -> Vec<(String, Rational)> {
+    list.iter().map(|(c, s)| (id(t, c), secs(*s))).collect()
 }
 
 /// Everything a write could leave behind, for "nothing was written" checks.
@@ -157,7 +163,7 @@ fn rows(s: &Store) -> Vec<String> {
     for q in [
         "SELECT branch || ':' || seq || ':' || tx_id FROM txs ORDER BY branch, seq",
         "SELECT branch || ':' || seq FROM snapshots ORDER BY branch, seq",
-        "SELECT kind || '=' || next FROM ids ORDER BY kind",
+        "SELECT tag || ':' || kind || '=' || next FROM id_counters ORDER BY tag, kind",
         "SELECT tx_id || ':' || kind || ':' || coalesce(merge_id, '') FROM record_links ORDER BY tx_id",
     ] {
         let mut stmt = c.prepare(q).unwrap();
@@ -167,18 +173,20 @@ fn rows(s: &Store) -> Vec<String> {
     out
 }
 
-/// Main at rev 2: the asset `a1`, then `c1` [0,10), `c2` [10,20), `c3` [20,30).
+/// Main at rev 2: the asset `a1`, then `c1` [0,10), `c2` [10,20), `c3` [20,30) (each with the
+/// store's tag).
 fn setup(s: &mut Store) {
     edit(s, MAIN, "s1", "setup", vec![asset()]);
+    let t = is::tag(s);
     let clips = vec![
-        insert("$x", 0, 10),
-        insert("$y", 10, 10),
-        insert("$z", 20, 10),
+        insert(&t, "$x", 0, 10),
+        insert(&t, "$y", 10, 10),
+        insert(&t, "$z", 20, 10),
     ];
     edit(s, MAIN, "s2", "setup", clips);
 }
 
-/// `br1` ("feature") forked from main at its head.
+/// `br1` ("feature", tagged as the store mints it) forked from main at its head.
 fn branch(s: &mut Store) {
     s.create_branch(BranchCreate {
         tx_id: "b1".into(),
@@ -207,9 +215,11 @@ fn tx_ids(c: &[CommittedTx]) -> Vec<&str> {
 fn merge_child_without_target_edits_applies_all() {
     let e = env();
     let mut s = project(&e);
-    edit(&mut s, "br1", "e1", "alice", vec![insert("$p", 30, 2)]);
-    edit(&mut s, "br1", "e2", "alice", vec![trim("c1", -1)]);
-    edit(&mut s, "br1", "e3", "bob", vec![delete("c2")]);
+    let t = is::tag(&s);
+    let br1 = id(&t, "br1");
+    edit(&mut s, &br1, "e1", "alice", vec![insert(&t, "$p", 30, 2)]);
+    edit(&mut s, &br1, "e2", "alice", vec![trim(&t, "c1", -1)]);
+    edit(&mut s, &br1, "e3", "bob", vec![delete(&t, "c2")]);
     let r = merge(&mut s, "m", "feature", MAIN);
     assert_eq!(r.merged, ["e1", "e2", "e3"]);
     assert!(r.skipped.is_empty() && r.excluded.is_empty() && !r.dry_run);
@@ -218,7 +228,7 @@ fn merge_child_without_target_edits_applies_all() {
         BranchState::Merged,
         "nothing of br1 is left"
     );
-    assert_eq!(state(&s, MAIN), state(&s, "br1"));
+    assert_eq!(state(&s, MAIN), state(&s, &br1));
     assert_eq!(s.head(MAIN), 3 + 3, "after the branch record");
     let v = s.verify();
     assert!(v.ok, "{v:?}");
@@ -228,10 +238,12 @@ fn merge_child_without_target_edits_applies_all() {
 fn merge_rebases_over_target_edits_on_same_track() {
     let e = env();
     let mut s = project(&e);
+    let t = is::tag(&s);
+    let br1 = id(&t, "br1");
     // br1 appends P at 30; main inserts W (5 s) at 0, so P lands at 35, keeping its id.
-    let p = edit(&mut s, "br1", "e1", "alice", vec![insert("$p", 30, 2)]);
-    edit(&mut s, MAIN, "t1", "bob", vec![insert("$w", 0, 5)]);
-    let r = merge(&mut s, "m", "br1", MAIN);
+    let p = edit(&mut s, &br1, "e1", "alice", vec![insert(&t, "$p", 30, 2)]);
+    edit(&mut s, MAIN, "t1", "bob", vec![insert(&t, "$w", 0, 5)]);
+    let r = merge(&mut s, "m", &br1, MAIN);
     let c = &r.committed[0];
     assert_eq!(c.bindings, p.bindings);
     let Op::ItemInsert(i) = &c.tx.ops[0] else {
@@ -240,7 +252,10 @@ fn merge_rebases_over_target_edits_on_same_track() {
     assert_eq!(i.at, secs(35));
     assert_eq!(
         starts(&state(&s, MAIN)),
-        at(&[("c5", 0), ("c1", 5), ("c2", 15), ("c3", 25), ("c4", 35)])
+        at(
+            &t,
+            &[("c5", 0), ("c1", 5), ("c2", 15), ("c3", 25), ("c4", 35)]
+        )
     );
 }
 
@@ -248,13 +263,15 @@ fn merge_rebases_over_target_edits_on_same_track() {
 fn merge_conflict_returns_full_list_and_commits_nothing() {
     let e = env();
     let mut s = project(&e);
-    edit(&mut s, "br1", "e1", "alice", vec![trim("c3", -2)]);
-    edit(&mut s, "br1", "e2", "alice", vec![trim("c2", -1)]);
-    edit(&mut s, "br1", "e3", "alice", vec![insert("$p", 0, 1)]);
-    edit(&mut s, MAIN, "t1", "bob", vec![delete("c3")]);
-    edit(&mut s, MAIN, "t2", "bob", vec![delete("c2")]);
+    let t = is::tag(&s);
+    let br1 = id(&t, "br1");
+    edit(&mut s, &br1, "e1", "alice", vec![trim(&t, "c3", -2)]);
+    edit(&mut s, &br1, "e2", "alice", vec![trim(&t, "c2", -1)]);
+    edit(&mut s, &br1, "e3", "alice", vec![insert(&t, "$p", 0, 1)]);
+    edit(&mut s, MAIN, "t1", "bob", vec![delete(&t, "c3")]);
+    edit(&mut s, MAIN, "t2", "bob", vec![delete(&t, "c2")]);
     let before = rows(&s);
-    let err = code(s.merge(req("m", "br1", MAIN)).unwrap_err());
+    let err = code(s.merge(req("m", &br1, MAIN)).unwrap_err());
     assert_eq!(err.code, "CONFLICT");
     let all: Vec<(&str, &str, Option<&str>)> = err.details["conflicts"]
         .as_array()
@@ -281,20 +298,22 @@ fn merge_conflict_returns_full_list_and_commits_nothing() {
 fn skip_conflicting_merges_rest_and_reoffers_skipped() {
     let e = env();
     let mut s = project(&e);
+    let t = is::tag(&s);
+    let br1 = id(&t, "br1");
     edit(
         &mut s,
-        "br1",
+        &br1,
         "e1",
         "alice",
-        vec![trim("c3", -2), insert("$p", 28, 2)],
+        vec![trim(&t, "c3", -2), insert(&t, "$p", 28, 2)],
     );
-    edit(&mut s, "br1", "e2", "alice", vec![trim("c4", -1)]);
-    edit(&mut s, "br1", "e3", "alice", vec![delete("c1")]);
-    edit(&mut s, MAIN, "t1", "bob", vec![delete("c3")]);
+    edit(&mut s, &br1, "e2", "alice", vec![trim(&t, "c4", -1)]);
+    edit(&mut s, &br1, "e3", "alice", vec![delete(&t, "c1")]);
+    edit(&mut s, MAIN, "t1", "bob", vec![delete(&t, "c3")]);
     let r = s
         .merge(MergeReq {
             skip_conflicting: true,
-            ..req("m", "br1", MAIN)
+            ..req("m", &br1, MAIN)
         })
         .unwrap();
     assert_eq!(r.merged, ["e3"]);
@@ -304,9 +323,9 @@ fn skip_conflicting_merges_rest_and_reoffers_skipped() {
         .map(|c| (c.tx_id.as_str(), c.reason.as_str()))
         .collect();
     assert_eq!(skipped, [("e1", "REMOVED"), ("e2", "DEPENDS_ON_SKIPPED")]);
-    assert_eq!(starts(&state(&s, MAIN)), at(&[("c2", 0)]));
+    assert_eq!(starts(&state(&s, MAIN)), at(&t, &[("c2", 0)]));
     // A later merge offers the skipped records again (and only them).
-    let err = code(s.merge(req("m2", "br1", MAIN)).unwrap_err());
+    let err = code(s.merge(req("m2", &br1, MAIN)).unwrap_err());
     let again: Vec<&str> = err.details["conflicts"]
         .as_array()
         .unwrap()
@@ -320,9 +339,11 @@ fn skip_conflicting_merges_rest_and_reoffers_skipped() {
 fn merge_records_share_merge_id_and_txids_are_derived() {
     let e = env();
     let mut s = project(&e);
-    edit(&mut s, "br1", "e1", "alice", vec![insert("$p", 30, 2)]);
-    edit(&mut s, "br1", "e2", "bob", vec![insert("$q", 32, 2)]);
-    let r = merge(&mut s, "m", "br1", MAIN);
+    let t = is::tag(&s);
+    let br1 = id(&t, "br1");
+    edit(&mut s, &br1, "e1", "alice", vec![insert(&t, "$p", 30, 2)]);
+    edit(&mut s, &br1, "e2", "bob", vec![insert(&t, "$q", 32, 2)]);
+    let r = merge(&mut s, "m", &br1, MAIN);
     assert_eq!(r.merge_id, "m");
     assert_eq!(tx_ids(&r.committed), ["m-1", "m-2"]);
     for (c, origin) in r.committed.iter().zip(["e1", "e2"]) {
@@ -330,7 +351,7 @@ fn merge_records_share_merge_id_and_txids_are_derived() {
             c.link.as_deref(),
             Some(&Link::Merge {
                 merge_id: "m".into(),
-                from: "br1".into(),
+                from: br1.clone(),
                 origin: origin.into(),
             })
         );
@@ -351,12 +372,14 @@ fn merge_records_share_merge_id_and_txids_are_derived() {
 fn merge_retry_same_merge_id_is_idempotent() {
     let e = env();
     let mut s = project(&e);
-    edit(&mut s, "br1", "e1", "alice", vec![insert("$p", 30, 2)]);
+    let t = is::tag(&s);
+    let br1 = id(&t, "br1");
+    edit(&mut s, &br1, "e1", "alice", vec![insert(&t, "$p", 30, 2)]);
     let h = |c: char| Some(format!("blake3:{}", c.to_string().repeat(64)));
     let first = s
         .merge(MergeReq {
             args_hash: h('a'),
-            ..req("m", "br1", MAIN)
+            ..req("m", &br1, MAIN)
         })
         .unwrap();
     assert_eq!(first.committed[0].tx.args_hash, h('a'));
@@ -367,7 +390,7 @@ fn merge_retry_same_merge_id_is_idempotent() {
             .merge(MergeReq {
                 dry_run,
                 args_hash: h('a'),
-                ..req("m", "br1", MAIN)
+                ..req("m", &br1, MAIN)
             })
             .unwrap();
         assert_eq!(again, first);
@@ -376,33 +399,33 @@ fn merge_retry_same_merge_id_is_idempotent() {
     let err = code(
         s.merge(MergeReq {
             args_hash: h('b'),
-            ..req("m", "br1", MAIN)
+            ..req("m", &br1, MAIN)
         })
         .unwrap_err(),
     );
     assert_eq!(err.code, "IDEM_KEY_REUSED");
     // A new mergeId with nothing left merges nothing.
-    let none = merge(&mut s, "m2", "br1", MAIN);
+    let none = merge(&mut s, "m2", &br1, MAIN);
     assert!(none.committed.is_empty() && none.merged.is_empty());
     assert_eq!(rows(&s), before);
     // A mergeId that is a record's txId, or whose `<id>-1` is, is refused.
     for key in ["e1", "b1"] {
-        let err = code(s.merge(req(key, "br1", MAIN)).unwrap_err());
+        let err = code(s.merge(req(key, &br1, MAIN)).unwrap_err());
         assert_eq!(err.code, "IDEM_KEY_REUSED", "{key}");
     }
-    edit(&mut s, "br1", "x-1", "alice", vec![insert("$q", 32, 1)]);
-    edit(&mut s, "br1", "y-2", "alice", vec![insert("$r", 33, 1)]);
-    let err = code(s.merge(req("x", "br1", MAIN)).unwrap_err());
+    edit(&mut s, &br1, "x-1", "alice", vec![insert(&t, "$q", 32, 1)]);
+    edit(&mut s, &br1, "y-2", "alice", vec![insert(&t, "$r", 33, 1)]);
+    let err = code(s.merge(req("x", &br1, MAIN)).unwrap_err());
     assert_eq!(err.code, "IDEM_KEY_REUSED", "x-1 holds an edit");
-    let err = code(s.merge(req("y", "br1", MAIN)).unwrap_err());
+    let err = code(s.merge(req("y", &br1, MAIN)).unwrap_err());
     assert_eq!(err.code, "IDEM_KEY_REUSED", "y-2 would be written");
     assert_eq!(err.details["txId"], "y-2");
     assert_eq!(
-        code(s.merge(req(" ", "br1", MAIN)).unwrap_err()).code,
+        code(s.merge(req(" ", &br1, MAIN)).unwrap_err()).code,
         "INVALID_OP"
     );
     assert_eq!(
-        code(s.merge(req("z", "br1", "br1")).unwrap_err()).code,
+        code(s.merge(req("z", &br1, &br1)).unwrap_err()).code,
         "INVALID_OP"
     );
     assert_eq!(
@@ -415,13 +438,15 @@ fn merge_retry_same_merge_id_is_idempotent() {
 fn merge_is_all_or_nothing_on_crash() {
     let e = env();
     let mut s = project(&e);
-    edit(&mut s, "br1", "e1", "alice", vec![insert("$p", 30, 2)]);
-    edit(&mut s, "br1", "e2", "alice", vec![insert("$q", 32, 2)]);
-    edit(&mut s, "br1", "e3", "alice", vec![delete("c1")]);
+    let t = is::tag(&s);
+    let br1 = id(&t, "br1");
+    edit(&mut s, &br1, "e1", "alice", vec![insert(&t, "$p", 30, 2)]);
+    edit(&mut s, &br1, "e2", "alice", vec![insert(&t, "$q", 32, 2)]);
+    edit(&mut s, &br1, "e3", "alice", vec![delete(&t, "c1")]);
     let before = rows(&s);
     let main_before = state(&s, MAIN);
     s.fail_next_commit_after_apply();
-    let err = code(s.merge(req("m", "br1", MAIN)).unwrap_err());
+    let err = code(s.merge(req("m", &br1, MAIN)).unwrap_err());
     assert_eq!(err.code, "TEST_FAULT");
     assert_eq!(rows(&s), before, "no prefix of the merge is kept");
     assert_eq!(state(&s, MAIN), main_before);
@@ -429,23 +454,25 @@ fn merge_is_all_or_nothing_on_crash() {
     drop(s);
     let mut s = Store::open(&e.data, &e.dir).unwrap();
     assert_eq!(rows(&s), before);
-    let r = merge(&mut s, "m", "br1", MAIN);
+    let r = merge(&mut s, "m", &br1, MAIN);
     assert_eq!(r.merged, ["e1", "e2", "e3"]);
-    assert_eq!(state(&s, MAIN), state(&s, "br1"));
+    assert_eq!(state(&s, MAIN), state(&s, &br1));
 }
 
 #[test]
 fn update_branch_from_main() {
     let e = env();
     let mut s = project(&e);
-    edit(&mut s, MAIN, "t1", "bob", vec![insert("$w", 0, 5)]);
-    edit(&mut s, "br1", "e1", "alice", vec![trim("c3", -2)]);
+    let t = is::tag(&s);
+    let br1 = id(&t, "br1");
+    edit(&mut s, MAIN, "t1", "bob", vec![insert(&t, "$w", 0, 5)]);
+    edit(&mut s, &br1, "e1", "alice", vec![trim(&t, "c3", -2)]);
     let r = merge(&mut s, "m", MAIN, "feature");
     assert_eq!(r.merged, ["t1"]);
-    assert_eq!(r.committed[0].tx.branch, "br1");
+    assert_eq!(r.committed[0].tx.branch, br1);
     assert_eq!(
-        starts(&state(&s, "br1")),
-        at(&[("c4", 0), ("c1", 5), ("c2", 15), ("c3", 25)])
+        starts(&state(&s, &br1)),
+        at(&t, &[("c4", 0), ("c1", 5), ("c2", 15), ("c3", 25)])
     );
     // A merge into a descendant (br1 is main's child) drops nothing: t1 stays undoable.
     assert_eq!(s.undo_stacks(MAIN, "bob").unwrap().undo[0].id, "t1");
@@ -455,19 +482,21 @@ fn update_branch_from_main() {
 fn merge_both_directions() {
     let e = env();
     let mut s = project(&e);
-    edit(&mut s, MAIN, "t1", "bob", vec![insert("$w", 0, 5)]);
-    edit(&mut s, "br1", "e1", "alice", vec![trim("c3", -2)]);
-    merge(&mut s, "m1", MAIN, "br1");
-    edit(&mut s, "br1", "e2", "alice", vec![insert("$p", 33, 1)]);
-    let r = merge(&mut s, "m2", "br1", MAIN);
+    let t = is::tag(&s);
+    let br1 = id(&t, "br1");
+    edit(&mut s, MAIN, "t1", "bob", vec![insert(&t, "$w", 0, 5)]);
+    edit(&mut s, &br1, "e1", "alice", vec![trim(&t, "c3", -2)]);
+    merge(&mut s, "m1", MAIN, &br1);
+    edit(&mut s, &br1, "e2", "alice", vec![insert(&t, "$p", 33, 1)]);
+    let r = merge(&mut s, "m2", &br1, MAIN);
     assert_eq!(r.merged, ["e1", "e2"], "the copy of t1 is not merged back");
-    assert_eq!(state(&s, MAIN), state(&s, "br1"));
+    assert_eq!(state(&s, MAIN), state(&s, &br1));
     // Each record is applied once on each branch: one clip each.
     let count = |p: &Project| p.timelines[0].tracks[0].items.len();
     assert_eq!(count(&state(&s, MAIN)), 5);
     // Nothing is left either way.
-    assert!(merge(&mut s, "m3", "br1", MAIN).committed.is_empty());
-    assert!(merge(&mut s, "m4", MAIN, "br1").committed.is_empty());
+    assert!(merge(&mut s, "m3", &br1, MAIN).committed.is_empty());
+    assert!(merge(&mut s, "m4", MAIN, &br1).committed.is_empty());
     let v = s.verify();
     assert!(v.ok, "{v:?}");
 }
@@ -476,12 +505,14 @@ fn merge_both_directions() {
 fn merge_then_undo_of_the_merge_unit() {
     let e = env();
     let mut s = project(&e);
+    let t = is::tag(&s);
+    let br1 = id(&t, "br1");
     let before = state(&s, MAIN);
-    edit(&mut s, "br1", "e1", "alice", vec![insert("$p", 30, 2)]);
-    edit(&mut s, "br1", "e2", "alice", vec![delete("c1")]);
-    edit(&mut s, MAIN, "t1", "bob", vec![insert("$w", 30, 1)]);
+    edit(&mut s, &br1, "e1", "alice", vec![insert(&t, "$p", 30, 2)]);
+    edit(&mut s, &br1, "e2", "alice", vec![delete(&t, "c1")]);
+    edit(&mut s, MAIN, "t1", "bob", vec![insert(&t, "$w", 30, 1)]);
     let after_t1 = state(&s, MAIN);
-    merge(&mut s, "m", "br1", MAIN);
+    merge(&mut s, "m", &br1, MAIN);
     let u = s
         .undo(HistoryReq {
             tx_id: "u1".into(),
@@ -497,31 +528,33 @@ fn merge_then_undo_of_the_merge_unit() {
     assert_eq!(state(&s, MAIN), after_t1, "the whole group undone, t1 kept");
     assert_ne!(state(&s, MAIN), before);
     // Alice's br1 stack was dropped by the merge into main (its parent).
-    assert!(s.undo_stacks("br1", "alice").unwrap().undo.is_empty());
+    assert!(s.undo_stacks(&br1, "alice").unwrap().undo.is_empty());
 }
 
 #[test]
 fn merge_dry_run_on_follower_plans() {
     let e = env();
     let mut s = project(&e);
-    edit(&mut s, "br1", "e1", "alice", vec![insert("$p", 30, 2)]);
-    edit(&mut s, MAIN, "t1", "bob", vec![insert("$w", 0, 5)]);
+    let t = is::tag(&s);
+    let br1 = id(&t, "br1");
+    edit(&mut s, &br1, "e1", "alice", vec![insert(&t, "$p", 30, 2)]);
+    edit(&mut s, MAIN, "t1", "bob", vec![insert(&t, "$w", 0, 5)]);
     let before = rows(&s);
     let dry = |r: MergeReq| MergeReq { dry_run: true, ..r };
-    let planned = s.merge(dry(req("m", "br1", MAIN))).unwrap();
+    let planned = s.merge(dry(req("m", &br1, MAIN))).unwrap();
     assert!(planned.dry_run);
     assert_eq!(planned.merged, ["e1"]);
     assert_eq!(rows(&s), before);
     let mut f = Store::open(&e.data, &e.dir).unwrap();
     assert!(f.read_only().is_some());
-    let on_f = f.merge(dry(req("m", "br1", MAIN))).unwrap();
+    let on_f = f.merge(dry(req("m", &br1, MAIN))).unwrap();
     assert_eq!(on_f.committed, planned.committed);
     assert_eq!(rows(&f), before);
     assert_eq!(
-        code(f.merge(req("m", "br1", MAIN)).unwrap_err()).code,
+        code(f.merge(req("m", &br1, MAIN)).unwrap_err()).code,
         "PROJECT_READ_ONLY"
     );
-    let real = merge(&mut s, "m", "br1", MAIN);
+    let real = merge(&mut s, "m", &br1, MAIN);
     assert_eq!(real.committed, planned.committed);
     assert!(!real.dry_run);
 }
@@ -533,9 +566,11 @@ fn follower_applies_partial_merge_prefix() {
     let mut b = e.open("b");
     setup(&mut a);
     branch(&mut a);
-    edit(&mut a, "br1", "e1", "alice", vec![insert("$p", 30, 2)]);
-    edit(&mut a, "br1", "e2", "alice", vec![insert("$q", 32, 2)]);
-    edit(&mut a, "br1", "e3", "alice", vec![delete("c1")]);
+    let t = is::tag(&a);
+    let br1 = id(&t, "br1");
+    edit(&mut a, &br1, "e1", "alice", vec![insert(&t, "$p", 30, 2)]);
+    edit(&mut a, &br1, "e2", "alice", vec![insert(&t, "$q", 32, 2)]);
+    edit(&mut a, &br1, "e3", "alice", vec![delete(&t, "c1")]);
     e.flush(&mut a);
     e.poll(&mut b);
     assert_eq!(b.head(MAIN), a.head(MAIN));
@@ -544,7 +579,7 @@ fn follower_applies_partial_merge_prefix() {
 
     // Two records per segment: the three merge records span two segments.
     fin_store::segment::set_max_records_for_test(2);
-    let r = merge(&mut a, "m", "br1", MAIN);
+    let r = merge(&mut a, "m", &br1, MAIN);
     assert_eq!(r.committed.len(), 3);
     e.flush(&mut a);
     let segs = is::segments(&e.dir);
@@ -581,14 +616,16 @@ fn merges_replay_identically_on_follower() {
     let mut b = e.open("b");
     setup(&mut a);
     branch(&mut a);
-    edit(&mut a, MAIN, "t1", "bob", vec![insert("$w", 0, 5)]);
-    edit(&mut a, "br1", "e1", "alice", vec![trim("c3", -2)]);
-    merge(&mut a, "m1", MAIN, "br1");
-    edit(&mut a, "br1", "e2", "alice", vec![insert("$p", 33, 1)]);
-    merge(&mut a, "m2", "br1", MAIN);
+    let t = is::tag(&a);
+    let br1 = id(&t, "br1");
+    edit(&mut a, MAIN, "t1", "bob", vec![insert(&t, "$w", 0, 5)]);
+    edit(&mut a, &br1, "e1", "alice", vec![trim(&t, "c3", -2)]);
+    merge(&mut a, "m1", MAIN, &br1);
+    edit(&mut a, &br1, "e2", "alice", vec![insert(&t, "$p", 33, 1)]);
+    merge(&mut a, "m2", &br1, MAIN);
     e.flush(&mut a);
     e.poll(&mut b);
-    for br in [MAIN, "br1"] {
+    for br in [MAIN, br1.as_str()] {
         assert_eq!(b.head(br), a.head(br), "{br}");
         assert_eq!(state(&b, br), state(&a, br), "{br}");
         assert_eq!(
@@ -602,16 +639,16 @@ fn merges_replay_identically_on_follower() {
         a.undo_stacks(MAIN, "carol").unwrap()
     );
     // A follower's dry run of another merge plans what the leader commits.
-    edit(&mut a, "br1", "e3", "alice", vec![delete("c1")]);
+    edit(&mut a, &br1, "e3", "alice", vec![delete(&t, "c1")]);
     e.flush(&mut a);
     e.poll(&mut b);
     let planned = b
         .merge(MergeReq {
             dry_run: true,
-            ..req("m3", "br1", MAIN)
+            ..req("m3", &br1, MAIN)
         })
         .unwrap();
-    let real = merge(&mut a, "m3", "br1", MAIN);
+    let real = merge(&mut a, "m3", &br1, MAIN);
     assert_eq!(planned.committed, real.committed);
     let v = b.verify();
     assert!(v.ok, "{v:?}");
@@ -647,28 +684,30 @@ fn transitive_merge_and_merged_state() {
     // are merged then, br2 through br1.
     let e = env();
     let mut s = project(&e);
+    let t = is::tag(&s);
+    let br1 = id(&t, "br1");
     let br2 = new_branch(&mut s, "b2", "other");
-    edit(&mut s, &br2, "e1", "bob", vec![insert("$p", 30, 5)]);
-    merge(&mut s, "ma", &br2, "br1");
+    edit(&mut s, &br2, "e1", "bob", vec![insert(&t, "$p", 30, 5)]);
+    merge(&mut s, "ma", &br2, &br1);
     assert_eq!(branch_state(&s, &br2), BranchState::Merged);
-    edit(&mut s, "br1", "e2", "alice", vec![trim("c4", -1)]);
-    let r = merge(&mut s, "mb", "br1", MAIN);
+    edit(&mut s, &br1, "e2", "alice", vec![trim(&t, "c4", -1)]);
+    let r = merge(&mut s, "mb", &br1, MAIN);
     assert_eq!(r.merged, ["ma-1", "e2"]);
     assert_eq!(r.source_state, BranchState::Merged);
-    assert_eq!(state(&s, MAIN), state(&s, "br1"));
+    assert_eq!(state(&s, MAIN), state(&s, &br1));
     assert_eq!(branch_state(&s, &br2), BranchState::Merged);
     // A merge into br1 gives it something to merge on: active again, merged once it does.
     let br3 = new_branch(&mut s, "b3", "third");
-    edit(&mut s, &br3, "e3", "bob", vec![insert("$q", 0, 1)]);
-    merge(&mut s, "mc", &br3, "br1");
-    assert_eq!(branch_state(&s, "br1"), BranchState::Active);
-    merge(&mut s, "md", "br1", MAIN);
-    assert_eq!(branch_state(&s, "br1"), BranchState::Merged);
-    assert_eq!(state(&s, MAIN), state(&s, "br1"));
+    edit(&mut s, &br3, "e3", "bob", vec![insert(&t, "$q", 0, 1)]);
+    merge(&mut s, "mc", &br3, &br1);
+    assert_eq!(branch_state(&s, &br1), BranchState::Active);
+    merge(&mut s, "md", &br1, MAIN);
+    assert_eq!(branch_state(&s, &br1), BranchState::Merged);
+    assert_eq!(state(&s, MAIN), state(&s, &br1));
     // An update from main into a merged branch copies nothing that is left to merge back.
-    edit(&mut s, MAIN, "t1", "carol", vec![delete("c1")]);
-    merge(&mut s, "me", MAIN, "br1");
-    assert_eq!(branch_state(&s, "br1"), BranchState::Merged);
+    edit(&mut s, MAIN, "t1", "carol", vec![delete(&t, "c1")]);
+    merge(&mut s, "me", MAIN, &br1);
+    assert_eq!(branch_state(&s, &br1), BranchState::Merged);
     let v = s.verify();
     assert!(v.ok, "{v:?}");
 }
@@ -677,8 +716,10 @@ fn transitive_merge_and_merged_state() {
 fn txid_equal_to_a_merge_id_is_refused() {
     let e = env();
     let mut s = project(&e);
-    edit(&mut s, "br1", "e1", "alice", vec![insert("$p", 30, 1)]);
-    merge(&mut s, "m", "br1", MAIN);
+    let t = is::tag(&s);
+    let br1 = id(&t, "br1");
+    edit(&mut s, &br1, "e1", "alice", vec![insert(&t, "$p", 30, 1)]);
+    merge(&mut s, "m", &br1, MAIN);
     let before = rows(&s);
     let base = s.head(MAIN);
     let err = code(
@@ -690,7 +731,7 @@ fn txid_equal_to_a_merge_id_is_refused() {
             schema_version: SCHEMA_VERSION,
             args_hash: None,
             via: None,
-            ops: vec![insert("$q", 0, 1)],
+            ops: vec![insert(&t, "$q", 0, 1)],
         })
         .unwrap_err(),
     );
@@ -746,11 +787,13 @@ fn empty_merge_leaves_no_trace() {
     // Nothing to merge writes nothing, so the same key merges what arrives later.
     let e = env();
     let mut s = project(&e);
+    let t = is::tag(&s);
+    let br1 = id(&t, "br1");
     let before = rows(&s);
-    assert!(merge(&mut s, "k", "br1", MAIN).committed.is_empty());
+    assert!(merge(&mut s, "k", &br1, MAIN).committed.is_empty());
     assert_eq!(rows(&s), before);
-    edit(&mut s, "br1", "e1", "alice", vec![insert("$p", 30, 1)]);
-    assert_eq!(merge(&mut s, "k", "br1", MAIN).merged, ["e1"]);
+    edit(&mut s, &br1, "e1", "alice", vec![insert(&t, "$p", 30, 1)]);
+    assert_eq!(merge(&mut s, "k", &br1, MAIN).merged, ["e1"]);
 }
 
 /// [`req`] limited to `include` (origin roots) and `up_to`.
@@ -787,20 +830,20 @@ fn statuses(plan: &ReviewPlan) -> Vec<(&str, EntryStatus)> {
 fn include_and_up_to_limit_a_store_merge() {
     let e = env();
     let mut s = project(&e);
-    edit(&mut s, "br1", "e1", "alice", vec![insert("$p", 30, 2)]);
-    let e2 = edit(&mut s, "br1", "e2", "alice", vec![delete("c1")]);
-    edit(&mut s, "br1", "e3", "alice", vec![delete("c3")]);
+    let t = is::tag(&s);
+    let br1 = id(&t, "br1");
+    edit(&mut s, &br1, "e1", "alice", vec![insert(&t, "$p", 30, 2)]);
+    let e2 = edit(&mut s, &br1, "e2", "alice", vec![delete(&t, "c1")]);
+    edit(&mut s, &br1, "e3", "alice", vec![delete(&t, "c3")]);
     let r = s
-        .merge(limited("m", "br1", MAIN, Some(&["e1", "e3"]), Some(e2.rev)))
+        .merge(limited("m", &br1, MAIN, Some(&["e1", "e3"]), Some(e2.rev)))
         .unwrap();
     assert_eq!(r.merged, ["e1"]);
     assert_eq!(r.not_included, ["e2", "e3"]);
     assert_eq!(r.source_state, BranchState::Active);
     // An empty include merges nothing and writes nothing.
     let before = rows(&s);
-    let none = s
-        .merge(limited("m2", "br1", MAIN, Some(&[]), None))
-        .unwrap();
+    let none = s.merge(limited("m2", &br1, MAIN, Some(&[]), None)).unwrap();
     assert!(none.committed.is_empty() && none.merged.is_empty());
     assert_eq!(none.not_included, ["e2", "e3"]);
     assert_eq!(rows(&s), before);
@@ -811,7 +854,7 @@ fn include_and_up_to_limit_a_store_merge() {
     let err = code(
         s.merge(MergeReq {
             include: Some(many),
-            ..req("m3", "br1", MAIN)
+            ..req("m3", &br1, MAIN)
         })
         .unwrap_err(),
     );
@@ -828,7 +871,7 @@ fn include_and_up_to_limit_a_store_merge() {
             .get("notIncluded")
             .is_some()
     );
-    let plain = merge(&mut s, "m4", "br1", MAIN);
+    let plain = merge(&mut s, "m4", &br1, MAIN);
     assert!(
         serde_json::to_value(&plain)
             .unwrap()
@@ -841,19 +884,21 @@ fn include_and_up_to_limit_a_store_merge() {
 fn commit_between_plan_and_write_not_included() {
     let e = env();
     let mut s = project(&e);
-    edit(&mut s, "br1", "e1", "alice", vec![insert("$p", 30, 2)]);
-    edit(&mut s, "br1", "e2", "alice", vec![delete("c1")]);
+    let t = is::tag(&s);
+    let br1 = id(&t, "br1");
+    edit(&mut s, &br1, "e1", "alice", vec![insert(&t, "$p", 30, 2)]);
+    edit(&mut s, &br1, "e2", "alice", vec![delete(&t, "c1")]);
     let plan = s.review_plan("feature", MAIN).unwrap();
-    assert_eq!(plan.source.seq, s.head("br1"));
+    assert_eq!(plan.source.seq, s.head(&br1));
     assert_eq!(plan.target.seq, s.head(MAIN));
     assert!(plan.source.hash.is_some() && plan.target.hash.is_some());
     let include = origins_with(&plan, EntryStatus::WillMerge);
     assert_eq!(include, ["e1", "e2"]);
     // e3 lands on the source after the review, before the merge's transaction.
-    edit(&mut s, "br1", "e3", "alice", vec![delete("c3")]);
+    edit(&mut s, &br1, "e3", "alice", vec![delete(&t, "c3")]);
     let up_to = Some(plan.source.seq);
     let r = s
-        .merge(limited("m", "br1", MAIN, Some(&include), up_to))
+        .merge(limited("m", &br1, MAIN, Some(&include), up_to))
         .unwrap();
     assert_eq!(r.merged, ["e1", "e2"]);
     assert_eq!(r.not_included, ["e3"]);
@@ -862,16 +907,16 @@ fn commit_between_plan_and_write_not_included() {
         state(&s, MAIN).timelines[0].tracks[0]
             .items
             .iter()
-            .any(|c| c.id == "c3")
+            .any(|c| c.id == id(&t, "c3"))
     );
     // Naming it does not get past the snapshot's seq either.
     let r = s
-        .merge(limited("m2", "br1", MAIN, Some(&["e3"]), up_to))
+        .merge(limited("m2", &br1, MAIN, Some(&["e3"]), up_to))
         .unwrap();
     assert!(r.committed.is_empty() && r.merged.is_empty());
     assert_eq!(r.not_included, ["e3"]);
     // The heads moved: a new plan says so, by seq and hash.
-    let again = s.review_plan("br1", MAIN).unwrap();
+    let again = s.review_plan(&br1, MAIN).unwrap();
     assert_ne!(again.source, plan.source);
     assert_ne!(again.target, plan.target);
     assert_eq!(origins_with(&again, EntryStatus::WillMerge), ["e3"]);
@@ -880,33 +925,37 @@ fn commit_between_plan_and_write_not_included() {
 /// br1: e1 (merged before), e2 (dropped), e3 (conflicts: main deleted c2), e4 (merges),
 /// e5 (trims e2's clip: depends on the dropped e2).
 fn mixed(s: &mut Store) {
-    edit(s, "br1", "e1", "alice", vec![insert("$p", 30, 2)]);
-    edit(s, "br1", "e2", "alice", vec![insert("$q", 0, 2)]);
-    edit(s, "br1", "e3", "alice", vec![trim("c2", -1)]);
-    edit(s, "br1", "e4", "alice", vec![delete("c3")]);
-    edit(s, "br1", "e5", "alice", vec![trim("c5", -1)]);
-    s.merge(limited("m0", "br1", MAIN, Some(&["e1"]), None))
+    let t = is::tag(s);
+    let br1 = id(&t, "br1");
+    edit(s, &br1, "e1", "alice", vec![insert(&t, "$p", 30, 2)]);
+    edit(s, &br1, "e2", "alice", vec![insert(&t, "$q", 0, 2)]);
+    edit(s, &br1, "e3", "alice", vec![trim(&t, "c2", -1)]);
+    edit(s, &br1, "e4", "alice", vec![delete(&t, "c3")]);
+    edit(s, &br1, "e5", "alice", vec![trim(&t, "c5", -1)]);
+    s.merge(limited("m0", &br1, MAIN, Some(&["e1"]), None))
         .unwrap();
     s.drop(DropReq {
         tx_id: "d1".into(),
         author: "rev".into(),
         into: MAIN.into(),
-        from: "br1".into(),
+        from: br1.clone(),
         drops: vec!["e2".into()],
         undrops: vec![],
         dry_run: false,
         args_hash: None,
     })
     .unwrap();
-    edit(s, MAIN, "t1", "bob", vec![delete("c2")]);
+    edit(s, MAIN, "t1", "bob", vec![delete(&t, "c2")]);
 }
 
 #[test]
 fn plan_statuses_match_merge() {
     let e = env();
     let mut s = project(&e);
+    let t = is::tag(&s);
+    let br1 = id(&t, "br1");
     mixed(&mut s);
-    let plan = s.review_plan("br1", MAIN).unwrap();
+    let plan = s.review_plan(&br1, MAIN).unwrap();
     assert_eq!(
         statuses(&plan),
         [
@@ -926,7 +975,7 @@ fn plan_statuses_match_merge() {
     let dry = MergeReq {
         dry_run: true,
         skip_conflicting: true,
-        ..limited("m1", "br1", MAIN, Some(&all), Some(plan.source.seq))
+        ..limited("m1", &br1, MAIN, Some(&all), Some(plan.source.seq))
     };
     let planned = s.merge(dry).unwrap();
     assert_eq!(planned.merged, origins_with(&plan, EntryStatus::WillMerge));
@@ -937,7 +986,7 @@ fn plan_statuses_match_merge() {
     let r = s
         .merge(limited(
             "m2",
-            "br1",
+            &br1,
             MAIN,
             Some(&will),
             Some(plan.source.seq),
@@ -945,7 +994,7 @@ fn plan_statuses_match_merge() {
         .unwrap();
     assert_eq!(r.merged, will);
     assert_eq!(r.not_included, ["e3", "e5"]);
-    let after = s.review_plan("br1", MAIN).unwrap();
+    let after = s.review_plan(&br1, MAIN).unwrap();
     assert_eq!(
         origins_with(&after, EntryStatus::AlreadyPresent),
         ["e1", "e4"]
@@ -956,8 +1005,10 @@ fn plan_statuses_match_merge() {
 fn review_plan_on_follower() {
     let e = env();
     let mut s = project(&e);
+    let t = is::tag(&s);
+    let br1 = id(&t, "br1");
     mixed(&mut s);
-    let plan = s.review_plan("br1", MAIN).unwrap();
+    let plan = s.review_plan(&br1, MAIN).unwrap();
     let before = rows(&s);
     let f = Store::open(&e.data, &e.dir).unwrap();
     assert!(f.read_only().is_some());
@@ -973,22 +1024,24 @@ fn review_plan_on_follower() {
 fn review_plan_truncates() {
     let e = env();
     let mut s = project(&e);
+    let t = is::tag(&s);
+    let br1 = id(&t, "br1");
     for n in 1..=5 {
         edit(
             &mut s,
-            "br1",
+            &br1,
             &format!("e{n}"),
             "alice",
-            vec![insert("$p", 30, 1)],
+            vec![insert(&t, "$p", 30, 1)],
         );
     }
-    let cut = s.review_plan_capped("br1", MAIN, 3).unwrap();
+    let cut = s.review_plan_capped(&br1, MAIN, 3).unwrap();
     assert!(cut.truncated);
     let ids: Vec<&str> = cut.entries.iter().map(|e| e.tx_id.as_str()).collect();
     assert_eq!(ids, ["e1", "e2", "e3"], "the oldest");
-    let whole = s.review_plan_capped("br1", MAIN, 5).unwrap();
+    let whole = s.review_plan_capped(&br1, MAIN, 5).unwrap();
     assert!(!whole.truncated);
     assert_eq!(whole.entries.len(), 5);
-    assert_eq!(s.review_plan("br1", MAIN).unwrap(), whole);
+    assert_eq!(s.review_plan(&br1, MAIN).unwrap(), whole);
     assert_eq!(fin_store::REVIEW_PLAN_MAX, 10_000);
 }
