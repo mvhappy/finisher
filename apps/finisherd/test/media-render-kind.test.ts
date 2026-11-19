@@ -81,7 +81,7 @@ async function project(serverData: string, media: string, seconds: string): Prom
     tx("t1", 0, [
       { op: "timeline.set", timeline: "tl1", path: "resolution", value: [160, 90] },
       { op: "asset.add", id: "$a1", path: media, duration: seconds, video, fingerprint },
-      { op: "clip.insert", id: "$c1", track: "t1", at: "0", asset: "a1", sourceIn: "0", duration: seconds },
+      { op: "clip.insert", id: "$c1", track: "t1", at: "0", asset: "$a1", sourceIn: "0", duration: seconds },
     ]),
   );
   return { engine, dir, id: engine.projectId };
