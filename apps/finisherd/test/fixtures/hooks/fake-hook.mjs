@@ -91,7 +91,14 @@ for (let i = 0; i < args.length; i++) {
       else if (what === "args") seen.args = args;
       else if (what === "stdin") seen.stdin = stdin;
       else if (what === "cwd") seen.cwd = process.cwd();
-      else if (what === "net") seen.net = Object.values(networkInterfaces()).flat().filter((n) => n !== undefined && !n.internal).map((n) => n.address);
+      else if (what === "net") {
+        // Under the `hook` profile the seccomp filter refuses netlink, so the list may be refused.
+        try {
+          seen.net = Object.values(networkInterfaces()).flat().filter((n) => n !== undefined && !n.internal).map((n) => n.address);
+        } catch (e) {
+          seen.net = `refused: ${e.code ?? e.message}`;
+        }
+      }
       break;
     }
     case "--read": {

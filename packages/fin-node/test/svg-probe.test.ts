@@ -4,11 +4,11 @@
 // (roxmltree, simplecss, the reference graph, text) runs only inside `media.svgCheck`'s worker.
 // These are the review's worst inputs (`t14r4/gen/gen.py`): each cost the in-process pre-pass
 // seconds and gigabytes; a sniff costs neither.
-import { closeSync, ftruncateSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, ftruncateSync, mkdtempSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { type FinNodeError, probe } from "../index.js";
+import { blake3Hex, type FinNodeError, probe, stagedBlake3 } from "../index.js";
 
 const H = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">';
 const times = (s: string, n: number) => s.repeat(n);
@@ -82,5 +82,22 @@ describe("an SVG probe is a sniff", () => {
     expect(e.code).toBe("UNSUPPORTED_CONTAINER");
     expect(String(e.details.reason)).toContain("too large");
     expect(maxRssMiB() - before).toBeLessThan(48);
+  });
+});
+
+// 6D Decision 29 (owner, 2026-11-17): the checks' verdicts are keyed by the staged copy's BLAKE3.
+describe("stagedBlake3", () => {
+  test("is the whole file's BLAKE3, streamed; a missing file or a link is IO_ERROR", async () => {
+    const path = join(dir, "staged.svg");
+    // Past the probe's whole-file limit (192 KiB) and past one 1 MiB read.
+    const bytes = Buffer.alloc((3 << 20) + 17);
+    for (let i = 0; i < bytes.length; i++) bytes[i] = i % 251;
+    writeFileSync(path, bytes);
+    expect(await stagedBlake3(path)).toBe(blake3Hex(bytes));
+    expect(((await stagedBlake3(join(dir, "missing")).catch((e: unknown) => e)) as FinNodeError).code).toBe("IO_ERROR");
+    if (process.platform !== "win32") {
+      symlinkSync(path, join(dir, "link.svg"));
+      expect(((await stagedBlake3(join(dir, "link.svg")).catch((e: unknown) => e)) as FinNodeError).code).toBe("IO_ERROR");
+    }
   });
 });
