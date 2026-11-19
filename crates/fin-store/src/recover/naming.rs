@@ -17,11 +17,6 @@ pub(crate) struct Writers {
 }
 
 impl Writers {
-    /// This server's id.
-    pub(super) fn ours(&self) -> &str {
-        &self.ours
-    }
-
     /// Scans the folder now, before any write lock, when a row may be the folder's.
     pub(super) fn new(
         conn: &Connection,

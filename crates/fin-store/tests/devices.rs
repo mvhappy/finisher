@@ -357,3 +357,34 @@ fn a_stale_commit_naming_a_bare_id_gets_the_hint() {
     assert_eq!(err.code, "NOT_FOUND", "{err:?}");
     assert_eq!(err.details["didYouMean"], serde_json::json!([tg(&a, "a1")]));
 }
+
+/// A plan on a device that has not claimed mints under the namespace its claim would take,
+/// so a dry run shows the ids the write then mints, also when `tag(0)` is held.
+#[test]
+fn a_dry_run_plans_under_the_namespace_the_claim_will_take() {
+    let e = env();
+    let mut a = e.create("a");
+    plant(
+        &e.dir,
+        &Claim {
+            device: other_hash(&me(&a), false),
+            n: 0,
+            tag: tag(&a, 0),
+            nonce: "n1".into(),
+        },
+    );
+    let req = |dry_run| fin_store::BranchCreate {
+        tx_id: "b1".into(),
+        author: "test".into(),
+        name: Some("x".into()),
+        from: fin_store::MAIN.into(),
+        at: None,
+        dry_run,
+        args_hash: None,
+    };
+    let planned = a.create_branch(req(true)).unwrap().branch.id;
+    assert!(claim_files(&e.dir).len() == 1, "a plan claims nothing");
+    let made = a.create_branch(req(false)).unwrap().branch.id;
+    assert_eq!(planned, made);
+    assert_eq!(made, format!("br1_{}", tag(&a, 1)));
+}

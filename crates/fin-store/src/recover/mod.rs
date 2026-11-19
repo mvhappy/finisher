@@ -121,20 +121,18 @@ fn listing(
     writers: &Writers,
     author: &str,
     measurer: Option<Arc<dyn TextMeasurer>>,
+    planned: Option<&str>,
 ) -> Result<Listing, StoreError> {
     let forest = Forest::load(conn)?;
     let (groups, order) = forest.groups();
     let (problems, notes, shown) = {
         let mut r = Runner::new(conn, &forest, &groups, author, "plan")?.measuring(measurer);
         // A listing plans on a device that may have claimed no namespace yet (a follower):
-        // it shows ids under the tag its first claim would have (spec 4 §4.9.1).
-        if crate::db::meta(conn, crate::counters::NAMESPACE_TAG)?.is_none() {
-            let project = crate::db::meta(conn, "projectId")?.unwrap_or_default();
-            r.ids = crate::counters::Counters::unclaimed(&fin_core::ids::device_tag(
-                &project,
-                writers.ours(),
-                0,
-            ));
+        // it shows ids under the tag its claim would take (spec 4 §4.9.1).
+        if let Some(tag) = planned
+            && crate::db::meta(conn, crate::counters::NAMESPACE_TAG)?.is_none()
+        {
+            r.ids = crate::counters::Counters::unclaimed(tag);
         }
         r.run(&order)?;
         (r.problems, r.notes, r.shown)
@@ -269,7 +267,15 @@ impl Store {
     /// The quarantined records not recovered (nor dismissed) yet, as groups (module docs),
     /// parents before their children.
     pub fn recover_groups(&self) -> Result<Vec<RecoverGroup>, StoreError> {
-        Ok(listing(&self.conn, &self.writers()?, "", self.measurer.clone())?.out)
+        let planned = crate::devices::planned_tag(&self.conn, &self.device())?;
+        let l = listing(
+            &self.conn,
+            &self.writers()?,
+            "",
+            self.measurer.clone(),
+            Some(&planned),
+        )?;
+        Ok(l.out)
     }
 
     fn writers(&self) -> Result<Writers, StoreError> {
@@ -427,7 +433,7 @@ fn dismiss_group(
     id: &str,
     measurer: Option<Arc<dyn TextMeasurer>>,
 ) -> Result<usize, StoreError> {
-    let l = listing(conn, writers, "", measurer)?;
+    let l = listing(conn, writers, "", measurer, None)?;
     let (g, _) = find(&l, id)?;
     if l.problems[g].is_empty() {
         return Err(CoreError::new(
@@ -455,7 +461,7 @@ fn create(
     writers: &Writers,
 ) -> Result<Created, StoreError> {
     let txn = ctx.txn;
-    let l = listing(txn, writers, &r.author, ctx.measurer.clone())?;
+    let l = listing(txn, writers, &r.author, ctx.measurer.clone(), None)?;
     let Some(sel) = &r.create else {
         return Ok((l.out, vec![], vec![]));
     };

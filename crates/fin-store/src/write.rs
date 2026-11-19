@@ -283,6 +283,13 @@ impl Store {
             // the database write lock is taken; its answer is applied after the dedupe below.
             Some(self.export.lease.check_recent(TRUSTS_CHECK))
         };
+        // A plan on a device that has claimed nothing (a follower) mints under the tag its
+        // claim would take (spec 4 §4.9.1), set in its rolled-back transaction only.
+        let planned = if dry_run && self.namespace.is_none() {
+            Some(crate::devices::planned_tag(&self.conn, &self.device())?)
+        } else {
+            None
+        };
         // IMMEDIATE for dry runs too (module docs).
         let txn = self
             .conn
@@ -292,11 +299,8 @@ impl Store {
             self.write_outcome = Some(WriteOutcome::Deduped);
             return Ok(None);
         }
-        if dry_run && db::meta(&txn, crate::counters::NAMESPACE_TAG)?.is_none() {
-            // A plan on a device that has claimed nothing (a follower) mints under the tag
-            // its first namespace would have, in this rolled-back transaction only.
-            let tag = fin_core::ids::device_tag(&self.project_id, &self.server_id, 0);
-            db::set_meta(&txn, crate::counters::NAMESPACE_TAG, &tag)?;
+        if let Some(tag) = &planned {
+            db::set_meta(&txn, crate::counters::NAMESPACE_TAG, tag)?;
         }
         let epoch = fenced
             .transpose()

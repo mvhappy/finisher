@@ -348,23 +348,25 @@ impl Store {
             .map(|ns| (ns.n, ns.tag))
     }
 
+    /// Who this store is as a device ([`devices`]).
+    pub(crate) fn device(&self) -> devices::Device<'_> {
+        devices::Device {
+            project_dir: &self.project_dir,
+            project_id: &self.project_id,
+            server_id: &self.server_id,
+            now: devices_now(),
+            server_data: self
+                .db_path
+                .parent()
+                .and_then(Path::parent)
+                .and_then(Path::parent)
+                .unwrap_or(&self.db_path),
+        }
+    }
+
     /// Claims (or re-checks) this device's namespace in the folder ([`devices::ensure`]).
     pub(crate) fn ensure_namespace(&mut self) -> Result<devices::Namespace, StoreError> {
-        let ns = devices::ensure(
-            &self.conn,
-            &devices::Device {
-                project_dir: &self.project_dir,
-                project_id: &self.project_id,
-                server_id: &self.server_id,
-                now: devices_now(),
-                server_data: self
-                    .db_path
-                    .parent()
-                    .and_then(Path::parent)
-                    .and_then(Path::parent)
-                    .unwrap_or(&self.db_path),
-            },
-        )?;
+        let ns = devices::ensure(&self.conn, &self.device())?;
         self.namespace = Some(ns.clone());
         Ok(ns)
     }

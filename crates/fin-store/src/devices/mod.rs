@@ -139,14 +139,10 @@ fn free_from(d: &Device<'_>, from: u32, holds: impl Fn(&str) -> bool) -> u32 {
         .expect("20-bit tags leave free namespaces")
 }
 
-/// The device's current namespace, claimed in the folder (module docs).
-pub(crate) fn ensure(conn: &Connection, d: &Device<'_>) -> Result<Namespace, StoreError> {
+/// The namespace [`ensure`] would take (steps 1 and 2 of the module docs), and the collision
+/// it saw, without writing anything.
+fn choose(conn: &Connection, d: &Device<'_>) -> Result<(u32, Option<Collision>), StoreError> {
     let me = d.hash();
-    if let Some(s) = read_json::<Shared>(conn, SHARED)
-        && s.device == me
-    {
-        return Err(shared_error(&s.tag));
-    }
     let listing = claims::list(d.project_dir)?;
     let log: BTreeSet<String> = log_tags(conn)?;
     let mine: BTreeSet<String> = listing.of(&me).map(|c| c.tag.clone()).collect();
@@ -163,20 +159,44 @@ pub(crate) fn ensure(conn: &Connection, d: &Device<'_>) -> Result<Namespace, Sto
         .values()
         .filter(|c| c.tag == tag && c.device != me)
         .collect();
+    let mut collision = None;
     if !rivals.is_empty() {
         let mut devices: Vec<String> = rivals.iter().map(|c| c.device.clone()).collect();
         devices.push(me.clone());
         devices.sort();
         devices.dedup();
-        let c = Collision {
+        collision = Some(Collision {
             devices,
             tag: tag.clone(),
             at: d.now,
-        };
-        set_meta(conn, COLLISION, &serde_json::to_string(&c)?)?;
+        });
         if rivals.iter().any(|r| r.device < me) {
             n = free_from(d, n + 1, |t| listing.holds(t) || log.contains(t));
         }
+    }
+    Ok((n, collision))
+}
+
+/// The tag a plan (a dry run, a recovery listing) mints under on a device that may not have
+/// claimed yet: the namespace [`ensure`] would take, with nothing written.
+pub(crate) fn planned_tag(conn: &Connection, d: &Device<'_>) -> Result<String, StoreError> {
+    if let Some(ns) = cached(conn, d.project_id, d.server_id) {
+        return Ok(ns.tag);
+    }
+    Ok(d.tag(choose(conn, d)?.0))
+}
+
+/// The device's current namespace, claimed in the folder (module docs).
+pub(crate) fn ensure(conn: &Connection, d: &Device<'_>) -> Result<Namespace, StoreError> {
+    let me = d.hash();
+    if let Some(s) = read_json::<Shared>(conn, SHARED)
+        && s.device == me
+    {
+        return Err(shared_error(&s.tag));
+    }
+    let (n, collision) = choose(conn, d)?;
+    if let Some(c) = collision {
+        set_meta(conn, COLLISION, &serde_json::to_string(&c)?)?;
     }
     let tag = d.tag(n);
     claim(conn, d, &me, n, &tag)?;
