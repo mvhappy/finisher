@@ -10792,8 +10792,8 @@ export interface PluginContext {
 export interface PluginDirs {
   /**
    * The caller's `pluginData` directory, only when `fs pluginData` is granted (spec §5.1):
-   * `plugins/data/@pub/name/<projectId|_>/` for uniform `person`/`system` rights, else
-   * `plugins/authdata/@pub/name/<projectId|_>/<authorityKey>/`.
+   * `plugins/pdata/@pub/name/<projectId|_>/<holder>/`, the holder being the server's owner
+   * (people and host work), the caller's agent session tree, or its credential (arch D53).
    */
   data?: string;
   /**

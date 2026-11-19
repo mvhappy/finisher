@@ -1,6 +1,6 @@
 // `FinRpcs` handlers. Every failure reaches the client as `FinError { code, message, details, fix }`.
 import { randomBytes } from "node:crypto";
-import { type FinError, FinRpcs, PROTOCOL_VERSION } from "@finisher/contracts";
+import { type FinError, FinRpcs } from "@finisher/contracts";
 import { Effect, Option, Stream } from "effect";
 import { SERVER_VERSION } from "./config.ts";
 import { HandshakeTag, revokeSelf } from "./auth/handshake.ts";
@@ -233,8 +233,8 @@ export const HandlersLive = FinRpcs.toLayer(
       "server.hello": (req, { client }) =>
         guard(
           "server.hello",
-          Effect.map(handshake.hello(connections.get(client.id), connections.endpoint(), req), (proof) => ({
-            protocolVersion: PROTOCOL_VERSION,
+          Effect.map(handshake.hello(connections.get(client.id), connections.endpoint(), req), ({ protocolVersion, ...proof }) => ({
+            protocolVersion,
             serverVersion: SERVER_VERSION,
             capabilities: CAPABILITIES,
             ...proof,
