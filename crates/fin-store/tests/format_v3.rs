@@ -369,9 +369,11 @@ fn fixture_4c_opens_identically() {
     drop(conn);
     assert_eq!(bytes_of(&files), before, "no segment rewritten");
 
-    // A rebuild from the folder alone gives the same state.
-    store.rebuild().unwrap();
-    assert_matches_4c(&store, &expected, "rebuilt");
+    // A manual rebuild is refused (U2 stage 1: an old layout's folder may not hold its
+    // history, so `Store::rebuild` refuses every `OLD_LAYOUT` project); nothing changed.
+    let err = fin_core::CoreError::from(store.rebuild().unwrap_err());
+    assert_eq!(err.details["reason"], "OLD_LAYOUT", "{err:?}");
+    assert_matches_4c(&store, &expected, "after the refused rebuild");
     assert_eq!(bytes_of(&files), before);
 
     // It takes no drop (U2 stage 1 re-bless: an old layout is never written; drops on a

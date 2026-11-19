@@ -146,3 +146,26 @@ fn not_found_suggests_the_same_number_under_another_tag() {
     assert_eq!(e.code, "NOT_FOUND");
     assert!(e.details.get("didYouMean").is_none());
 }
+
+/// The composers `fin` plans with locally give the same hint as the applier.
+#[test]
+fn composers_suggest_the_tagged_id() {
+    let mut p = fin_core::new_project(PROJECT.into(), "n".into(), fin_core::Rational::from_int(30))
+        .unwrap();
+    p.timelines[0].tracks[0].id = "t1".into();
+    let one = fin_core::Rational::from_int(1);
+    let e = fin_core::compose::clip_with_audio(
+        &p,
+        "t1_7kq3",
+        one,
+        one,
+        "a1",
+        one,
+        one,
+        fin_core::InsertMode::Ripple,
+        None,
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "NOT_FOUND");
+    assert_eq!(e.details["didYouMean"], serde_json::json!(["t1"]));
+}

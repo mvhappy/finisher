@@ -47,8 +47,11 @@ fn is_id(id: &str) -> bool {
         .any(|k| fin_core::ids::parse_id(id, k.prefix()).is_some())
 }
 
-/// Every record of `s`: `(txId, kind, bindings, the ids its resolved ops name)`.
-fn records(s: &Store) -> Vec<(String, String, BTreeMap<String, String>, Vec<String>)> {
+/// `(txId, kind, bindings, the ids its resolved ops name)`.
+type Rec = (String, String, BTreeMap<String, String>, Vec<String>);
+
+/// Every record of `s`.
+fn records(s: &Store) -> Vec<Rec> {
     let conn = Connection::open(s.db_path()).unwrap();
     let mut st = conn.prepare("SELECT record_bytes FROM txs").unwrap();
     let rows: Vec<Vec<u8>> = st
