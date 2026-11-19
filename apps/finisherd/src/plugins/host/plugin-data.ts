@@ -189,14 +189,20 @@ export const endsWithCredential = (holder: string): boolean => holder.startsWith
 
 /**
  * At start: removes the `session-*` and `cred-*` directories whose holder `view` knows has no
- * live credential. Fails closed: what the view cannot tell is kept. How many were removed.
+ * live credential. Fails closed: what the view cannot tell is kept. A directory that cannot be
+ * removed is warned about and left for a later start, never a reason not to start. How many
+ * were removed.
  */
-export function sweepHolderData(serverData: string, view: HolderView | undefined): number {
+export function sweepHolderData(serverData: string, view: HolderView | undefined, warn: (message: string) => void = () => {}): number {
   let n = 0;
   eachHolderDir(join(serverData, ...PLUGIN_DATA), (dir, h) => {
     if (holderLive(view, h) !== false) return;
-    rmSync(dir, { recursive: true, force: true });
-    n++;
+    try {
+      rmSync(dir, { recursive: true, force: true });
+      n++;
+    } catch (e) {
+      warn(`cannot remove the plugin data of an ended holder ${dir}: ${String(e)}`);
+    }
   });
   return n;
 }
@@ -245,6 +251,10 @@ export function migratePluginData(serverData: string, warn: (message: string) =>
       }
   for (const pub of subdirs(old)) for (const name of subdirs(join(old, pub))) pruneEmpty(join(old, pub, name), plugins);
   pruneEmpty(old, plugins);
-  rmSync(join(serverData, ...LEGACY_AUTHDATA), { recursive: true, force: true });
+  try {
+    rmSync(join(serverData, ...LEGACY_AUTHDATA), { recursive: true, force: true });
+  } catch (e) {
+    warn(`cannot remove the plugin data layout before #310 (${join(serverData, ...LEGACY_AUTHDATA)}): ${String(e)}`);
+  }
   return { moved: n, blocked };
 }

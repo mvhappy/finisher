@@ -124,12 +124,17 @@ export function makePluginHost(d: PluginHostDeps) {
   const rootLookup = sessionRootsStrict(d.control);
   /** The credentials the holders' liveness comes from (construction's, then `watch`'s). */
   let creds: LiveCredentials | undefined = d.credentials;
-  /** Their holders, cached until a credential changes (a complete view only; #310 review). */
+  /**
+   * Their holders, cached until a credential changes, the first live one's clock expiry, or a
+   * minute at most (a clock set back revives a credential with no change told; #310 reviews).
+   */
   let cachedView: HolderView | undefined;
+  let cachedUntil = 0;
   const view = (): HolderView | undefined => {
-    if (cachedView !== undefined && clock() < cachedView.validUntil) return cachedView;
+    if (cachedView !== undefined && clock() < cachedUntil) return cachedView;
     const v = creds === undefined ? undefined : holderView(creds, rootLookup);
-    if (v?.sessionsKnown === true) cachedView = v;
+    cachedView = v?.sessionsKnown === true ? v : undefined;
+    if (cachedView !== undefined) cachedUntil = Math.min(cachedView.validUntil, clock() + 60_000);
     return v;
   };
   d.credentials?.onChange?.(() => void (cachedView = undefined));
@@ -148,7 +153,7 @@ export function makePluginHost(d: PluginHostDeps) {
     const v = view();
     if (v === undefined) return;
     swept = true;
-    sweepHolderData(d.serverData, v);
+    sweepHolderData(d.serverData, v, (m) => serverLog("warning", m));
   };
   /**
    * No `pluginData` directory for an ended holder, a `session-`/`cred-` holder known to have no

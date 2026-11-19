@@ -662,4 +662,21 @@ describe("holder liveness (review of #310)", () => {
     expect(s.host.dataDirOf(childJob)?.path).toBe(s.dir(`session-${tree.root}`));
   });
 
+  test("sixth review: a cached view is never older than a minute (a clock set back revives a credential)", () => {
+    let now = 1000;
+    const creds = fake([]);
+    const sd = realpathSync(mkdtempSync(join(tmpdir(), "fin-plugin-cap-")));
+    const control = openControlStore(sd, { serverId: "sid-test", checkpoint: false });
+    cleanups.push(async () => {
+      await control.close();
+      rmSync(sd, { recursive: true, force: true });
+    });
+    const host = makePluginHost({ serverData: sd, control, tables: new PluginTables(control), credentials: creds, clock: () => now });
+    // The clock ran ahead: nothing is live, and that view is cached.
+    expect(host.dataDirOf(mcpJob("M"))).toBeUndefined();
+    // Set back: the credential is live again, without a change event.
+    creds.live = [{ kind: "mcp", id: "M" }];
+    now += 60_001;
+    expect(host.dataDirOf(mcpJob("M"))).toBeDefined();
+  });
 });

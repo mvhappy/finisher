@@ -170,4 +170,22 @@ describe("migration of the layout before #310", () => {
     expect(migratePluginData(sd, () => {}).moved).toBe(1);
     expect(existsSync(join(at(sd, "p1", OWNER_HOLDER), "state.json"))).toBe(true);
   });
+
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a directory the sweep or the migration cannot remove never stops the start (sixth review of #310)", () => {
+    const sd = serverData();
+    const stuck = join(at(sd, "p1", "cred-mcp-GONE"), "ro");
+    plant(stuck);
+    chmodSync(stuck, 0o500);
+    const auth = join(sd, ...LEGACY_AUTHDATA, "@test", "probe", "p1", "k", "ro");
+    plant(auth);
+    chmodSync(auth, 0o500);
+    cleanups.push(() => {
+      for (const d of [stuck, auth]) if (existsSync(d)) chmodSync(d, 0o700);
+    });
+    const warnings: string[] = [];
+    expect(() => sweepHolderData(sd, { holders: new Set(), sessionsKnown: true, validUntil: Infinity }, (m) => warnings.push(m))).not.toThrow();
+    expect(() => migratePluginData(sd, (m) => warnings.push(m))).not.toThrow();
+    expect(warnings.length).toBeGreaterThanOrEqual(2);
+  });
 });
+
