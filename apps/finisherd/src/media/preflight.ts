@@ -13,7 +13,7 @@
 // assets whose original is gone are asked of the media cache (`proxies`, Task 14), so their
 // `ORIGINALS_MISSING` rows say where a proxy exists: an export never uses one (owner answer 4).
 import type { FinError } from "@finisher/contracts";
-import type { FormatTemplate, ItemKind, LayerFact, MediaCapabilities, PreflightFacts, PreflightReport, RangeRefs, RenderFacts, RenderPurpose, TemplatePack, VideoCodec } from "@finisher/core-types";
+import type { FormatTemplate, ItemKind, LayerFact, MediaCapabilities, PreflightFacts, PreflightReport, RangeRefs, RenderFacts, RenderPurpose, TemplatePack } from "@finisher/core-types";
 import { exportPreflight, templateFind } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { dirname } from "node:path";
@@ -90,8 +90,6 @@ export interface ExportPreflightDeps {
   readonly projects: Pick<ProjectRegistryShape, "onBranch" | "dirOf">;
   /** The capability answer cached so far (`CapabilitiesCache.current`); never asked for here. */
   readonly caps?: () => MediaCapabilities | undefined;
-  /** Waits (at most 60 s) for a running check of the template codec's encoders when only hardware ones encode it (`CapabilitiesCache.checked`). */
-  readonly checked?: (codec: VideoCodec) => Promise<void>;
   /** Free bytes on a path's volume (`space.ts` `freeBytes`; tests stub it). */
   readonly freeBytes?: (path: string) => Promise<number>;
   /** Which of `assets` (of `projectId` on `branch`) have a proxy in the media cache; absent: none known. */
@@ -150,7 +148,6 @@ export function exportPreflightOf(deps: ExportPreflightDeps, req: ExportPrefligh
     // one this process cannot enter: not measured. A measure that fails is unknown.
     const measure = (path: string): Promise<number> => (deps.freeBytes ?? freeBytes)(path).catch(() => UNKNOWN_FREE_BYTES);
     const [free, serverDataFree] = yield* attempt(() => Promise.all([destination.problem === undefined ? measure(dirname(destination.path)) : Promise.resolve(UNKNOWN_FREE_BYTES), measure(deps.serverData)]));
-    if (deps.checked !== undefined) yield* Effect.promise(() => deps.checked!(req.template.video.codec));
     const caps = deps.caps?.();
     const layers = layerFacts(render.refs);
     // A proxy is only named in the refusal, never used; a lookup that fails names none.
