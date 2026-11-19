@@ -420,16 +420,15 @@ describe("a CLI session's processes (the fake harness's spawn step)", () => {
     expect(boxed.children).toHaveLength(2);
     expect(boxed.children[0]).toMatchObject({ code: 1 });
     expect(boxed.children[0]!.stderr).toMatch(DENIED);
-    // `local.key` is unreadable, so `fin` is never `local`: it fails, or (where `fin.sock` is
-    // reachable: no namespace and Landlock below ABI 9, the residual of Tasks 4 and 6) it is
-    // `anonymous`, which holds only the `public` scope.
+    // `local.key` is unreadable, so `fin` is never `local`: it fails (the seccomp filter refuses
+    // `socket(AF_UNIX)`, so `fin.sock` is out of reach), or, if it ever reached the socket, it
+    // would be `anonymous`, which holds only the `public` scope.
     const whoami = boxed.children[1]!;
     expect(whoami.stdout, JSON.stringify(whoami)).not.toMatch(/"kind":"local"/);
     if (whoami.code === 0) expect(whoami.stdout).toMatch(/"kind":"anonymous"/);
-    // The profile was enforced: no `SANDBOX_DISABLED`; only, where this host cannot hide Unix
-    // sockets, `SANDBOX_SOCKETS_EXPOSED`, as warning and notice alike.
+    // The profile was enforced: no warning, as warning and notice alike.
     const codes = ((boxed.warnings ?? []) as Array<{ code: string }>).map((w) => w.code);
-    expect(codes.filter((c) => c !== "SANDBOX_SOCKETS_EXPOSED")).toEqual([]);
+    expect(codes).toEqual([]);
     expect(notices(boxed.nodes, "sandbox").map((n) => (n as { code: string }).code)).toEqual(codes);
     await server!.stop();
     // Control: the same processes, not sandboxed (the profile not ready), read the key and are `local`.

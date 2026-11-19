@@ -16,7 +16,7 @@
 - **no command line can opt in to training**; mutating console commands need a TTY and a typed, server-issued challenge;
 - the diagnostics journal takes its **source and actor from the principal** (new `console` and `mcp` sources);
 - **protocol 2**; `fin` exit code **7 = denied**; `fin whoami`;
-- the "Follow-ups for sub-project 5" in `TASKS.md`.
+- the Gitea issues labelled "follow-ups for sub-project 5".
 
 **Architecture:**
 - **`@finisher/contracts`** gains `auth.ts` (`Principal`, credentials, handshake and admin RPC schemas) and `scopes.ts` (every RPC's scopes, escalations, human-only rules, per-kind defaults).
@@ -27,7 +27,7 @@
 - **`fin`** gains `auth.rs` (credential discovery, the handshake, the retry), exit class 7, `fin whoami`, `projectId` on probes, a frame cap and an overall deadline, and its test hooks behind a `test-hooks` feature.
 
 **Tech Stack:**
-- Node 24, the target (owner decision 2026-11-07, spec §1.6: Electron 44/45 embed Node 24.22). The repository moved to Node 24.22.2 on 2026-11-08 (`TASKS.md`); use only APIs present in Node 24 (`node:sqlite`, `node:crypto`); Effect 4.0.6 (`effect/rpc`); `ws` 8 (MIT; already installed under `@effect/platform-node`, now a direct, pinned dependency); vitest.
+- Node 24, the target (owner decision 2026-11-07, spec §1.6: Electron 44/45 embed Node 24.22). The repository moved to Node 24.22.2 on 2026-11-08 (the tracker of the time, since retired); use only APIs present in Node 24 (`node:sqlite`, `node:crypto`); Effect 4.0.6 (`effect/rpc`); `ws` 8 (MIT; already installed under `@effect/platform-node`, now a direct, pinned dependency); vitest.
 - Rust 2024: `hmac` 0.12 and `sha2` 0.10 (MIT OR Apache-2.0) in `fin`; `base64` 0.22 (MIT OR Apache-2.0) if not already in the lock file; `windows-sys` 0.61 (already in the tree) with `Win32_Security`, `Win32_Security_Authorization`, `Win32_System_Pipes`, `Win32_System_Threading`, `Win32_System_IO`, `Win32_Storage_FileSystem` in `fin-node`.
 - **No other new dependency.** No JOSE, TLS, keychain or certificate crates (5B).
 
@@ -61,7 +61,7 @@
 - Commits use Conventional Commits, author `mvhappy <333925574+mvhappy@users.noreply.github.com>`, trailer `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 - Prefix shell commands with `rtk`, after `source .superpowers/env.sh`.
 - **The repo is public:** no host names, IPs, user names or key names in tracked files.
-- **Tracker:** each task ticks its line in `TASKS.md` under "Sub-project 5A: principals, local credentials and scopes", in the same commit.
+- **Tracker:** each task ticks its line in the branch's `.work/` handoff file, in the same commit.
 - **Batches:**
   - A, now: Tasks 1, 2, 10 (in any order; each green alone);
   - B, after D4 and D6: Tasks 3 → 4 → 5 → 6 (strictly in order);
@@ -139,7 +139,7 @@
 
 35. **`INVALID_PATH`** (Task 10): `project.create.dir`, `project.open.dir`, `asset.probe.path` and `project.recover.importDir` must be absolute and normalised; Windows drive-relative (`C:foo`) and rooted-without-drive (`\foo`) forms are refused too.
 36. **`fin` deadline and frame cap** (Task 10): `FIN_DEADLINE_S` (default 300 s, streams excluded) → `SERVER_TIMEOUT {deadline}`; a server line over 16 MiB → `PROTOCOL_ERROR {max}`.
-37. **`fin`'s test hooks** (`FIN_OFFLINE_SNAPSHOT`, `FIN_TEST_COMMIT_GATE`) are read only with `fin`'s `test-hooks` feature, enabled for its own tests through a self dev-dependency; `scripts/check-test-hooks.mjs` covers `fin`. `FIN_NODE_BINARY_DIR` (the JS loader) stays a TASKS item for sub-project 9.
+37. **`fin`'s test hooks** (`FIN_OFFLINE_SNAPSHOT`, `FIN_TEST_COMMIT_GATE`) are read only with `fin`'s `test-hooks` feature, enabled for its own tests through a self dev-dependency; `scripts/check-test-hooks.mjs` covers `fin`. `FIN_NODE_BINARY_DIR` (the JS loader) stays a Gitea issue for sub-project 9.
 38. **The Windows pipe listener** (Task 11, spec §4.3): `fin-node` `PipeServer(name, {allow: [sid]})` creates instances with `PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED`, `FILE_FLAG_FIRST_PIPE_INSTANCE` on the first, `PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_REJECT_REMOTE_CLIENTS`, and the SDDL `D:P(A;;GA;;;<user SID>)(A;;GA;;;SY)` plus `(A;;GRGW;;;<sid>)` per allowed SID; it accepts on a dedicated thread, reads each client's pid and token user SID, closes clients that are neither the user nor an allowed SID, and hands the rest to JS as duplex streams that `transport.ts` wraps as an Effect `Socket`. A first-instance failure at start is `PIPE_SQUATTED` (exit 1).
 
 ## Owner decisions (2026-11-07)
@@ -151,7 +151,7 @@ The owner answered spec §12 as recommended. This plan implements **decisions 2,
 
 Decisions 1, 3 and 4 do not affect 5A (review state is 5E; browsers and the audit log's addresses are 5B; 5A's `auth.fail` rows carry no remote address, since every 5A transport is local).
 
-**Cross-cutting decisions that touch 5A:** Node 24 is the target (Tech Stack above; the switch itself is a `TASKS.md` item, not a task here); the `auto` merge policy adds no scope (it is a server-internal `policy` actor, spec §8.5) and is 5E's and sub-project 7's, so 5A changes nothing for it.
+**Cross-cutting decisions that touch 5A:** Node 24 is the target (Tech Stack above; the switch itself is a Gitea issue, not a task here); the `auto` merge policy adds no scope (it is a server-internal `policy` actor, spec §8.5) and is 5E's and sub-project 7's, so 5A changes nothing for it.
 
 ## Review Focus
 
@@ -181,7 +181,7 @@ Decisions 1, 3 and 4 do not affect 5A (review state is 5E; browsers and the audi
 
 **Files:**
 - Create: `apps/finisherd/src/control/{db.ts, checkpoint-worker.ts, migrations.ts (chains, `registerChain`), migrations/core/0001.ts, audit.ts}`.
-- Modify: `apps/finisherd/src/main.ts` (open the store in `serve` after the server lock and before the transports; a layer; record `server_ids`), `TASKS.md`.
+- Modify: `apps/finisherd/src/main.ts` (open the store in `serve` after the server lock and before the transports; a layer; record `server_ids`).
 - Test: `apps/finisherd/test/control.test.ts`, `apps/finisherd/test/audit.test.ts`, `apps/finisherd/scripts/control-budget.ts`.
 
 **Interfaces:**
@@ -523,7 +523,7 @@ Decisions 32–34.
 
 **Files:**
 - Create: `apps/finisherd/src/paths.ts` (`requireAbsolute`).
-- Modify: `apps/finisherd/src/handlers.ts` (call sites; Task 5's resolvers later call the same helper), `crates/fin/src/{client.rs (frame cap; call-site lines), conn.rs (a bounded `read_line`), main.rs (the overall deadline)}`, `crates/fin/src/backend.rs` and `crates/fin/Cargo.toml` (`test-hooks` feature; self dev-dependency), `scripts/check-test-hooks.mjs` (cover `fin`), `TASKS.md`.
+- Modify: `apps/finisherd/src/handlers.ts` (call sites; Task 5's resolvers later call the same helper), `crates/fin/src/{client.rs (frame cap; call-site lines), conn.rs (a bounded `read_line`), main.rs (the overall deadline)}`, `crates/fin/src/backend.rs` and `crates/fin/Cargo.toml` (`test-hooks` feature; self dev-dependency), `scripts/check-test-hooks.mjs` (cover `fin`).
 - Test: `apps/finisherd/test/paths.test.ts`, `crates/fin/tests/cli_hardening.rs`, `scripts/check-test-hooks.test.mjs`.
 
 **Interfaces:** `requireAbsolute(field: string, path: string, platform?): Effect.Effect<string, FinError>` (`INVALID_PATH {field, path}`); `FIN_DEADLINE_S`. Decisions 35–37. Decode failures as `FinError` are Task 3's (they need the protocol layer).
@@ -589,10 +589,10 @@ Decision 38; spec §4.3, §4.11.
 
 ### Task 13: Spec, architecture pointer, README and tracker — tier: sonnet
 
-**Files:** `docs/specs/2026-11-07-sub-project-5-control-plane-design.md` (§3–4 as built: the Task 3 reading of Effect's RPC server, measured costs, deviations), `docs/specs/2026-11-01-finisher-architecture-design.md` (§27 item 15 "Sub-project 5A as built"; §27.12.5's WebSocket-token sentence superseded), `README.md` ("Security model": principals, key files, `run/`, the console and its confirmations, human-only operations, why they are advisory before sub-project 7, agent and MCP credentials, exit 7), `TASKS.md`.
+**Files:** `docs/specs/2026-11-07-sub-project-5-control-plane-design.md` (§3–4 as built: the Task 3 reading of Effect's RPC server, measured costs, deviations), `docs/specs/2026-11-01-finisher-architecture-design.md` (§27 item 15 "Sub-project 5A as built"; §27.12.5's WebSocket-token sentence superseded), `README.md` ("Security model": principals, key files, `run/`, the console and its confirmations, human-only operations, why they are advisory before sub-project 7, agent and MCP credentials, exit 7).
 
 - [ ] **Step 1:** Write the as-built notes from the code; list every deviation.
-- [ ] **Step 2: TASKS:** tick the closed "Follow-ups for sub-project 5" (pipe squatting and DACL, server-data ACL, graceful stop, decode failures, `INVALID_PATH`, deadline and frame cap, `fin` test hooks); keep open: `childEnv` provider variables (7), `FIN_NODE_BINARY_DIR` (9), the sandbox rules of spec §4.11 (7), approvals behind `APPROVAL_REQUIRED` (7); add 5B–5E headings.
+- [ ] **Step 2: Handoff:** tick the closed "Follow-ups for sub-project 5" (pipe squatting and DACL, server-data ACL, graceful stop, decode failures, `INVALID_PATH`, deadline and frame cap, `fin` test hooks); keep open: `childEnv` provider variables (7), `FIN_NODE_BINARY_DIR` (9), the sandbox rules of spec §4.11 (7), approvals behind `APPROVAL_REQUIRED` (7); add 5B–5E headings.
 - [ ] **Step 3: Run** the gates → PASS. **Commit** `docs: record sub-project 5A as built`.
 
 ### Task 14: Cross-platform validation (controller-run; needs hosts) — tier: opus (controller)
@@ -602,5 +602,5 @@ On macOS, Windows 11 and the Linux VM; host details in `archive/hosts.md`.
 - [ ] **Step 1:** `cargo test --workspace`, `pnpm test`, `pnpm gates`, `pnpm e2e` on each OS.
 - [ ] **Step 2: `node:sqlite` under Electron's Node** on macOS and Windows (Linux x64 was checked on 2026-11-07 with Electron 44.9.3 and 45.0.0: Node 24.22.0, SQLite 3.53.4, FTS5, WAL, no warning): run `apps/finisherd/test/control.test.ts`'s store through `ELECTRON_RUN_AS_NODE=1 <electron> …` with the Electron version the spike used, and record the result.
 - [ ] **Step 3: Windows, as a non-elevated user:** private server data; `PIPE_SQUATTED` when a second account creates the pipe first; that account cannot open the real pipe; a `fin` reading a stale `finisherd.json` that names a squatted pipe exits 7 after one retry, and the squatter sees nothing beyond the hellos; `finisherd stop`.
-- [ ] **Step 4: Measure** and record (TASKS and spec): the handshake's added p50/p99 to `fin view` per OS (budget 1 ms); control-store statement p99 per OS (budget 1 ms); checkpoint-worker WAL size under the e2e load.
+- [ ] **Step 4: Measure** and record (in the spec): the handshake's added p50/p99 to `fin view` per OS (budget 1 ms); control-store statement p99 per OS (budget 1 ms); checkpoint-worker WAL size under the e2e load.
 - [ ] **Step 5:** Fix what fails (one commit each, with a test); re-run Step 1.

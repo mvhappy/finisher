@@ -1,7 +1,7 @@
 // The catalog's size per file with the FTS `dir` column (plan 5D Task 7a, Decision 23): a
 // generated 100k-file tree in 5k directories, scanned through batch files and probed, must
 // stay ≤ 1 KiB per file; otherwise directory tokens move to a `dirnames` table. The figure
-// and the throughput are printed for TASKS.md.
+// and the throughput are printed for the 5D budget record in spec 5.
 import { statSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import type { ScanBatch, ScanEntry } from "@finisher/core-types";

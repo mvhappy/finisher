@@ -3,8 +3,8 @@
 //! refused over the listener, and from inside the `agent` profile (the launcher
 //! `fin-sandbox-exec`) `fin view` works over the listener.
 //!
-//! The seccomp filter is deferred (plan Task 4), so "connecting to `fin.sock` fails" from inside
-//! the profile is not asserted; `fin_sock_is_a_residual_until_seccomp` asserts the residual instead.
+//! Connecting to `fin.sock` from inside the profile fails (`fin_sock_is_refused_inside_the_agent_profile`):
+//! the launcher's seccomp filter refuses `socket(AF_UNIX)` (plan 7C Task 4).
 
 mod support;
 
@@ -186,9 +186,9 @@ mod sandboxed {
     }
 
     #[test]
-    fn fin_sock_is_a_residual_until_seccomp() {
-        let test = "fin_sock_is_a_residual_until_seccomp";
-        let Some((launcher, abi)) = ready(test) else {
+    fn fin_sock_is_refused_inside_the_agent_profile() {
+        let test = "fin_sock_is_refused_inside_the_agent_profile";
+        let Some((launcher, _abi)) = ready(test) else {
             return;
         };
         let Some(host) = AgentHost::start(test) else {
@@ -206,32 +206,13 @@ mod sandboxed {
             ws: &ws,
         };
         let run = sandboxed_fin(&c, &socket, None, &["whoami"]);
-        let probe = std::process::Command::new(&launcher)
-            .arg("--probe")
-            .env_clear()
-            .output()
-            .unwrap();
-        let probe: serde_json::Value = serde_json::from_slice(&probe.stdout).unwrap();
-        if probe["namespaces"]["kind"] == "available" {
-            // Plan 7C Decision 26: server data's `run/` is hidden by the launcher's namespace.
-            assert_eq!(
-                run.json["error"]["code"], "SERVER_UNAVAILABLE",
-                "{}",
-                run.stdout
-            );
-        } else if abi >= 9 {
-            // Landlock `RESOLVE_UNIX`: the socket is not in the policy.
-            assert_eq!(
-                run.json["error"]["code"], "SERVER_UNAVAILABLE",
-                "{}",
-                run.stdout
-            );
-        } else {
-            // Recorded residual (plan Task 4 deferred; `SANDBOX_SOCKETS_EXPOSED` where the
-            // namespace is unavailable): below ABI 9 only the seccomp filter's
-            // `AF_UNIX` refusal would stop this. It runs as the agent (its own credential), not
-            // as `local`: `local.key` stays unreadable. When the filter lands, this must fail.
-            assert_eq!(ok(run)["principal"]["kind"], "agent");
-        }
+        // The seccomp filter refuses `socket(AF_UNIX)` for the `agent` profile (plan 7C
+        // Decision 11) with or without the namespace (which also hides `run/`, Decision 26)
+        // and at every Landlock ABI, so `fin` cannot reach the local socket at all.
+        assert_eq!(
+            run.json["error"]["code"], "SERVER_UNAVAILABLE",
+            "{}",
+            run.stdout
+        );
     }
 }

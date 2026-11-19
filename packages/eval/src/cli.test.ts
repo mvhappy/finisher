@@ -1,0 +1,144 @@
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { catchesOf, main } from "./cli.ts";
+import { appendResult, ResultError } from "./results.ts";
+import { resultOf, runA, runB, skippedOf } from "./report.fixtures.ts";
+
+const CLI = fileURLToPath(new URL("./cli.ts", import.meta.url));
+const run = (...args: string[]) => spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8" });
+
+const COMMANDS = ["plan", "run", "resume", "report", "check", "fixtures"];
+const STUBS = ["plan", "run", "resume", "check"];
+
+describe("pnpm eval", () => {
+  it("eval_cli_prints_usage", () => {
+    for (const args of [[], ["--help"], ["help"]]) {
+      const r = run(...args);
+      expect(r.status, `${args.join(" ")}: ${r.stderr}`).toBe(0);
+      expect(r.stdout).toMatch(/^usage: pnpm eval /);
+      for (const c of COMMANDS) expect(r.stdout).toContain(c);
+    }
+  });
+
+  it("an unknown command is a usage error", () => {
+    const r = run("frobnicate");
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain("unknown command `frobnicate`");
+    expect(r.stderr).toContain("usage: pnpm eval ");
+  });
+
+  it("commands not built yet exit non-zero and say which task builds them", () => {
+    for (const c of STUBS) {
+      const r = run(c);
+      expect(r.status, c).toBe(1);
+      expect(r.stderr).toMatch(new RegExp(`eval ${c}: not implemented yet \\(plan 7H Task \\d+\\)`));
+    }
+  });
+});
+
+describe("pnpm eval report", () => {
+  let root: string;
+  const out = () => {
+    const lines: string[] = [];
+    const errs: string[] = [];
+    return { log: (s: string) => lines.push(s), error: (s: string) => errs.push(s), lines, errs };
+  };
+  const put = (date: string, runId: string, results: ReturnType<typeof runB>) => {
+    const file = join(root, "archive/evals", date, runId, "runs.jsonl");
+    for (const r of results) appendResult(file, r);
+    return join(root, "archive/evals", date, runId);
+  };
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "eval-cli-"));
+  });
+  afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+  it("writes summary.md beside runs.jsonl", () => {
+    const dir = put("2026-11-18", "run-b", runB());
+    const o = out();
+    expect(main(["report", "run-b"], o, { root }), o.errs.join("\n")).toBe(0);
+    const md = readFileSync(join(dir, "summary.md"), "utf8");
+    expect(md).toMatch(/^# Eval report run-b\n/);
+    expect(md).not.toContain("Against:");
+    expect(o.lines.join("\n")).toContain("summary.md");
+  });
+
+  it("--against adds the earlier run's column; catches come from evals/tasks/<id>/task.json", () => {
+    const dir = put("2026-11-18", "run-b", runB());
+    put("2026-11-17", "run-a", runA());
+    mkdirSync(join(root, "evals/tasks/crossfade-all"), { recursive: true });
+    writeFileSync(join(root, "evals/tasks/crossfade-all/task.json"), JSON.stringify({ catches: "Applying one op to every match." }));
+    const o = out();
+    expect(main(["report", "run-b", "--against", "run-a"], o, { root }), o.errs.join("\n")).toBe(0);
+    const md = readFileSync(join(dir, "summary.md"), "utf8");
+    expect(md).toContain("Earlier (run-a)");
+    expect(md).toContain("pass → broke");
+    expect(md).toContain("Catches: Applying one op to every match.");
+  });
+
+  it("a missing run, a bad id or no id is an error, nothing is written", () => {
+    const dir = put("2026-11-18", "run-b", [resultOf({ cli: "claude", task: "t" })]);
+    for (const args of [["report", "nope"], ["report", "../x"], ["report"], ["report", "run-b", "--against", "nope"], ["report", "run-b", "--against"], ["report", "run-b", "--bogus"]]) {
+      const o = out();
+      expect(main(args, o, { root }), args.join(" ")).not.toBe(0);
+      expect(o.errs.join("\n")).toMatch(/eval report/);
+    }
+    expect(existsSync(join(dir, "summary.md"))).toBe(false);
+  });
+
+  it("a run with no results reports nothing to report", () => {
+    mkdirSync(join(root, "archive/evals/2026-11-18/run-b"), { recursive: true });
+    const o = out();
+    expect(main(["report", "run-b"], o, { root })).toBe(1);
+    expect(o.errs.join("\n")).toMatch(/no results/);
+  });
+
+  it("reports a skipped-only run", () => {
+    const dir = put("2026-11-18", "run-s", [skippedOf("fake", "libri-keep-passage", "needs 8C")]);
+    const o = out();
+    expect(main(["report", "run-s"], o, { root })).toBe(0);
+    expect(readFileSync(join(dir, "summary.md"), "utf8")).toContain("- libri-keep-passage: needs 8C");
+  });
+});
+
+describe("catchesOf", () => {
+  it("refuses a task id that is not a plain id before joining it into a path", () => {
+    const root = mkdtempSync(join(tmpdir(), "eval-catches-"));
+    try {
+      mkdirSync(join(root, "evals/tasks/ok-task"), { recursive: true });
+      writeFileSync(join(root, "evals/tasks/ok-task/task.json"), JSON.stringify({ catches: "fine" }));
+      // A file a traversal would reach.
+      writeFileSync(join(root, "task.json"), JSON.stringify({ catches: "planted-secret" }));
+      expect(catchesOf(root, ["ok-task"])).toEqual({ "ok-task": "fine" });
+      for (const id of ["../..", "..", "../../x", "a/b", "A", "", "x".repeat(65), "a b"]) {
+        expect(() => catchesOf(root, [id]), JSON.stringify(id)).toThrowError(ResultError);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("pnpm eval fixtures", () => {
+  it("delegates to scripts/fixture-cache.mjs and passes its exit code and messages through", () => {
+    const root = mkdtempSync(join(tmpdir(), "eval-fixtures-"));
+    try {
+      mkdirSync(join(root, "evals"), { recursive: true });
+      writeFileSync(join(root, "evals/fixtures.json"), JSON.stringify({ v: 1, items: [] }));
+      const lines: string[] = [];
+      const errs: string[] = [];
+      const code = main(["fixtures", "path", "nosuch", "--root", root, "--cache", join(root, "archive/cache")], { log: (s) => lines.push(s), error: (s) => errs.push(s) });
+      expect(code).toBe(1);
+      expect(errs.join("\n")).toMatch(/no item nosuch/);
+      const usage = main(["fixtures"], { log: (s) => lines.push(s), error: (s) => errs.push(s) });
+      expect(usage).toBe(2);
+      expect(errs.join("\n")).toMatch(/usage: pnpm eval fixtures fetch\|derive\|path <id>/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

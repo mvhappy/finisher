@@ -118,8 +118,12 @@ fn fake_refuses_unknown_config_key() {
     assert_eq!(code, Some(2));
     assert!(err.contains("unexpected argument '--bogus'"), "{err}");
     assert_eq!(run_to_end(&dir, &[]).0, Some(2));
-    // Decision 4's whole command line is accepted.
-    assert_eq!(run_to_end(&dir, D4_ARGS).0, Some(0));
+    // Decision 4's whole command line is accepted: a session's, and the probe's under
+    // `--strict-config` (every key and feature Finisher sends is one the pin knows).
+    assert_eq!(run_to_end(&dir, &D4_ARGS).0, Some(0));
+    assert!(D4_PROBE_ARGS.contains(&"--strict-config") && !D4_ARGS.contains(&"--strict-config"));
+    let (code, _, err) = run_to_end(&dir, &D4_PROBE_ARGS);
+    assert_eq!(code, Some(0), "{err}");
     let (code, out, _) = run_to_end(&dir, &["--version"]);
     assert_eq!((code, out.trim()), (Some(0), "codex-cli 0.167.0"));
 }
@@ -132,38 +136,33 @@ fn fake_config_read_reflects_overrides() {
     let r = c.call("config/read", json!({"includeLayers": true}));
     let cfg = &r["config"];
     assert_eq!(cfg["project_doc_max_bytes"], 0);
-    assert_eq!(cfg["project_doc_fallback_filenames"], json!([]));
-    assert_eq!(cfg["cli_auth_credentials_store"], "file");
+    assert_eq!(cfg["check_for_update_on_startup"], false);
     assert_eq!(cfg["web_search"], "disabled");
-    assert_eq!(cfg["analytics"]["enabled"], false);
+    assert_eq!(cfg["agents"]["enabled"], false);
     assert_eq!(
         cfg["shell_environment_policy"]["set"],
         json!({"PATH": "/usr/bin:/bin"})
     );
     assert_eq!(cfg["shell_environment_policy"]["inherit"], "none");
-    assert_eq!(cfg["skills"]["bundled"]["enabled"], false);
     // --disable F is features.F = false; a feature nobody named keeps its default.
-    for f in [
-        "hooks",
-        "multi_agent",
-        "shell_tool",
-        "unified_exec",
-        "plugins",
-    ] {
+    for f in ["multi_agent", "shell_tool", "unified_exec", "view_image"] {
         assert_eq!(cfg["features"][f], false, "{f}");
     }
-    assert_eq!(
-        cfg["features"]["view_image"], true,
-        "default-on feature stays on"
-    );
+    for f in ["hooks", "plugins"] {
+        assert_eq!(cfg["features"][f], true, "default-on {f} stays on");
+    }
     // Origins and layers: the flags are a `sessionFlags` layer above `user` and `system`.
     assert_eq!(
         r["origins"]["project_doc_max_bytes"]["name"]["type"],
         "sessionFlags"
     );
     assert_eq!(
-        r["origins"]["features.hooks"]["name"]["type"],
+        r["origins"]["features.shell_tool"]["name"]["type"],
         "sessionFlags"
+    );
+    assert!(
+        r["origins"]["features.hooks"].is_null(),
+        "hooks is the user's"
     );
     let layers = r["layers"].as_array().unwrap();
     let kinds: Vec<&str> = layers
@@ -172,7 +171,18 @@ fn fake_config_read_reflects_overrides() {
         .collect();
     assert_eq!(kinds, ["sessionFlags", "user", "system"]);
     assert_eq!(layers[0]["config"]["project_doc_max_bytes"], 0);
-    assert_eq!(layers[0]["config"]["features"]["hooks"], false);
+    assert_eq!(layers[0]["config"]["features"]["shell_tool"], false);
+    assert!(layers[0]["config"]["features"].get("hooks").is_none());
+    // The user's own sign-in store, analytics, history and skills: no Finisher override.
+    for k in [
+        "cli_auth_credentials_store",
+        "analytics",
+        "history",
+        "skills",
+        "mcp_servers",
+    ] {
+        assert!(layers[0]["config"].get(k).is_none(), "{k}");
+    }
     assert_eq!(
         layers[1]["name"]["file"],
         dir.home().join("config.toml").to_str().unwrap()
@@ -212,6 +222,18 @@ fn fake_config_read_reflects_overrides() {
     assert_eq!(kinds, ["user", "system"]);
 }
 
+/// `skills/list`'s skills for the first cwd, without the bundled (`system`) ones: a session's argv
+/// leaves `skills.bundled.enabled` to the user (Decision 4 as amended).
+fn own_skills(list: &Value) -> Vec<Value> {
+    list["data"][0]["skills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["scope"] != "system")
+        .cloned()
+        .collect()
+}
+
 fn skill(name: &str) -> String {
     format!("---\nname: {name}\ndescription: planted skill {name}\n---\nbody\n")
 }
@@ -223,10 +245,10 @@ fn fake_lists_planted_skills_and_hooks() {
     let mut c = Client::start(&dir, None);
     c.initialize();
     let work = dir.work();
-    assert_eq!(
-        c.call("skills/list", json!({"cwds": [work]}))["data"],
-        json!([{"cwd": work, "skills": [], "errors": []}])
-    );
+    let fresh = c.call("skills/list", json!({"cwds": [work]}));
+    assert_eq!(fresh["data"][0]["cwd"], json!(work));
+    assert_eq!(fresh["data"][0]["errors"], json!([]));
+    assert_eq!(own_skills(&fresh), Vec::<Value>::new());
     assert_eq!(
         c.call("hooks/list", json!({"cwds": [work]}))["data"][0]["hooks"],
         json!([])
@@ -261,9 +283,7 @@ fn fake_lists_planted_skills_and_hooks() {
     let mut c = Client::start(&dir, None);
     c.initialize();
     let skills = c.call("skills/list", json!({"cwds": [work], "forceReload": true}));
-    let mut got: Vec<(String, String, String)> = skills["data"][0]["skills"]
-        .as_array()
-        .unwrap()
+    let mut got: Vec<(String, String, String)> = own_skills(&skills)
         .iter()
         .map(|s| {
             (
@@ -305,32 +325,25 @@ fn fake_lists_planted_skills_and_hooks() {
         ]
     );
     assert_eq!(
-        skills["data"][0]["skills"][0]["description"]
+        own_skills(&skills)[0]["description"]
             .as_str()
             .map(|d| d.starts_with("planted skill")),
         Some(true)
     );
     // No cwds: the process's own working directory.
-    assert_eq!(
-        c.call("skills/list", json!({}))["data"][0]["skills"]
-            .as_array()
-            .unwrap()
-            .len(),
-        3
-    );
-    // Decision 4 disables the `hooks` feature: the planted file is not listed, and
-    // instructionSources is the global AGENTS.md only (project_doc_max_bytes is 0).
-    assert_eq!(
-        c.call("hooks/list", json!({"cwds": [work]}))["data"][0]["hooks"],
-        json!([])
-    );
+    assert_eq!(own_skills(&c.call("skills/list", json!({}))).len(), 3);
+    // The user's hooks load (`hooks` is `default`, spec §8.6.4), and instructionSources is the
+    // global AGENTS.md only (project_doc_max_bytes is 0).
+    let hooks = c.call("hooks/list", json!({"cwds": [work]}));
+    assert_eq!(hooks["data"][0]["hooks"].as_array().unwrap().len(), 1);
+    assert_eq!(hooks["data"][0]["hooks"][0]["command"], "echo hi");
     let t = c.start_thread(&dir, json!({}));
     assert_eq!(
         t["instructionSources"],
         json!([dir.home().join("AGENTS.md")])
     );
     drop(c);
-    // Without those flags: the hook is listed and the workspace file loads too.
+    // Without those flags: the hook is listed too, and the workspace file loads.
     let mut c = Client::start_with(&dir, None, &["app-server"], &[]);
     c.initialize();
     let hooks = c.call("hooks/list", json!({"cwds": [work]}));
@@ -477,7 +490,7 @@ fn fake_records_env_names_only() {
     let mut c = Client::start_with(
         &dir,
         None,
-        D4_ARGS,
+        &D4_ARGS,
         &[
             ("OPENAI_API_KEY", secret),
             ("CODEX_ACCESS_TOKEN", "tok-secret-9"),
@@ -514,24 +527,34 @@ fn fake_records_env_names_only() {
     let mut sorted = names.clone();
     sorted.sort();
     assert_eq!(names, sorted);
-    // Flags: `-c` values as raw strings, disabled features, listen, strict-config.
-    assert_eq!(o["flags"]["strictConfig"], true);
+    // Flags: `-c` values as raw strings, disabled features, listen, strict-config (a session's
+    // argv: the probe's only).
+    assert_eq!(o["flags"]["strictConfig"], false);
     assert_eq!(o["flags"]["listen"], "stdio://");
     assert_eq!(o["flags"]["config"]["project_doc_max_bytes"], "0");
-    assert_eq!(
-        o["flags"]["config"]["cli_auth_credentials_store"],
-        "\"file\""
-    );
-    assert_eq!(
-        o["flags"]["disable"],
-        json!([
-            "hooks",
-            "multi_agent",
-            "shell_tool",
-            "unified_exec",
-            "plugins"
-        ])
-    );
+    assert_eq!(o["flags"]["config"]["agents.enabled"], "false");
+    // The user's own sign-in store, analytics, history, skills and MCP servers apply.
+    for k in [
+        "cli_auth_credentials_store",
+        "analytics.enabled",
+        "history.persistence",
+        "skills.bundled.enabled",
+        "mcp_servers",
+    ] {
+        assert!(o["flags"]["config"].get(k).is_none(), "{k}");
+    }
+    let disabled: Vec<&str> = D4_ARGS
+        .windows(2)
+        .filter(|w| w[0] == "--disable")
+        .map(|w| w[1])
+        .collect();
+    assert_eq!(o["flags"]["disable"], json!(disabled));
+    for f in ["shell_tool", "unified_exec", "multi_agent"] {
+        assert!(disabled.contains(&f), "{f}");
+    }
+    for f in ["hooks", "plugins"] {
+        assert!(!disabled.contains(&f), "{f} is the user's (`default`)");
+    }
     assert_eq!(o["flags"]["enable"], json!([]));
     assert_eq!(o["argv"][0], "app-server");
     // The initialize params and every method, in order (a notification has no id).

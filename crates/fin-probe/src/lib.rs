@@ -21,7 +21,7 @@ pub mod fixtures;
 mod font;
 mod gate;
 mod image;
-mod lottie;
+pub mod lottie;
 mod lut;
 mod ogg_opus;
 mod open;
@@ -436,7 +436,7 @@ fn probe_kind<R: Read + Seek + Send + Sync>(
                 },
             )
         }
-        Sniffed::Zip => lottie::probe(file, size, path),
+        Sniffed::Zip => lottie::probe_staged(file, size, path, stage),
         Sniffed::Font(format) => font::probe(file, size, format, path),
         Sniffed::Woff => Err(unsupported(path, "WOFF and WOFF2 fonts are not supported")),
         Sniffed::Text => probe_text(file, size, path, stage),
