@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 import type { FinError, JobView } from "@finisher/contracts";
 import type { ExportReport, FormatTemplate, RenderParams, RenderResult } from "@finisher/core-types";
 import { CommitCancel, commitJobOutput, Engine, exportCommitBound, exportFileMatches, probe, renderFactsDigest, templateFind, testHooks, validateJobParams } from "@finisher/fin-node";
-import { Effect, Exit } from "effect";
+import { Cause, Effect, Exit } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { finError, toFinError } from "../src/errors.ts";
 import { DEFAULT_HOOK_TIMEOUT_S, hookTimeoutOf, runHook } from "../src/jobs/hooks.ts";
@@ -926,6 +926,47 @@ describe("review fixes", () => {
     expect(withPlan.software).toEqual(["mf-ms"]);
     expect((await run(base)).extra.qualified).toEqual([]);
     expect((await run(base)).extra.software).toBeUndefined();
+  });
+
+  test("render_prepare_plans_no_hardware_without_an_hwenc_slot", async () => {
+    // 6E Task 31 review: the pools came from an earlier answer; prepare tells the engine
+    // whether the job holds `hwenc`, so a check that passed since cannot run a hardware encoder
+    // without its slot. A `notQualified` refusal while the check runs says so.
+    const sd = realpathSync(mkdtempSync(join(work, "pools-")));
+    mkdirSync(join(sd, "jobs", "01POOL"), { recursive: true });
+    const base = { rev: 1, planSamples: [], audioPlan: "0".repeat(64), sources: [clip], sizeCap: 1 << 20 };
+    const job = { id: "01POOL", params: { projectId: "p1", branch: "main", rev: 1, timeline: "tl1", from: "0", to: "1", template: { video: { codec: "h264" } } } } as never;
+    const asked: Array<{ hardware?: unknown }> = [];
+    let refuse: object | undefined;
+    const engine = {
+      prepareRenderJob: (...args: unknown[]) => {
+        asked.push(args[6] as { hardware?: unknown });
+        return refuse === undefined ? Promise.resolve(JSON.stringify(base)) : Promise.reject(refuse);
+      },
+    };
+    const projects = { onBranch: (_p: string, b: string, f: (e: unknown, b: string) => Promise<string>) => Effect.tryPromise({ try: async () => JSON.parse(await f(engine, b)) as unknown, catch: (e) => e as FinError }), dirOf: () => undefined } as never;
+    const k = mediaRenderKind({ serverData: sd, projects, checking: (codec) => (codec === "h264" ? ["videotoolbox"] : []) }) as Kind;
+    const prepare = (resources?: ReadonlyArray<string>) =>
+      Effect.runPromiseExit((k.prepare as NonNullable<Kind["prepare"]>)({ job, attempt: 1, open: () => Promise.reject(new Error("no")), ...(resources === undefined ? {} : { resources }) } as never));
+    await prepare(["gpu", "hwenc"]);
+    await prepare(["gpu", "cpu"]);
+    await prepare();
+    expect(asked.map((o) => o.hardware)).toEqual([true, false, false]);
+    refuse = { code: "EXPORT_TEMPLATE_UNSUPPORTED", message: "no", details: { reason: "encoder", missing: [{ codec: "h264", reason: "notQualified" }] }, fix: "install the codec plugin" };
+    const exit = await prepare(["gpu", "cpu"]);
+    const e = Exit.isFailure(exit) ? (Cause.squash(exit.cause) as FinError) : undefined;
+    expect(e?.details).toMatchObject({ checking: true });
+    expect(e?.fix).toMatch(/^a quality check of videotoolbox is running; retry in a minute/);
+  });
+
+  test("render_params_never_carry_the_encoder_plan", () => {
+    // `qualified` and `software` are prepare's (6E Task 31): a client's are refused.
+    const p = { projectId: "p1", branch: "main", rev: 3, timeline: "tl1", from: "0", to: "5", template: av1Web(), purpose: "export", outName: "export.mp4", factsDigest: "0".repeat(64) };
+    expect(validateJobParams(MEDIA_RENDER, 1, p)).toMatchObject({ ok: true });
+    const q = { backend: "mf-hw", codec: "h264", checkVersion: 1, psnr: 50, ssim: 0.99 };
+    for (const bad of [{ qualified: [q] }, { software: ["svt-av1"] }, { software: [] }]) {
+      expect(validateJobParams(MEDIA_RENDER, 1, { ...p, ...bad }), JSON.stringify(bad)).toMatchObject({ ok: false });
+    }
   });
 
   test("render_commit_unsupported_fs_typed", { timeout: 600_000 }, async () => {

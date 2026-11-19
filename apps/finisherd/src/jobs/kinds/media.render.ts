@@ -33,6 +33,7 @@ import type { ExportReport, FormatTemplate, RenderParams, RenderResult } from "@
 import { checkExportOutput, CommitCancel, commitJobOutput, exportCommitBound, exportFileMatches, exportVideoHardware } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError, toFinError } from "../../errors.ts";
+import { explainChecking } from "../../media/encoder-quality.ts";
 import { exportDestination, inside, readExportRecord, recordExport } from "../../media/destination.ts";
 import { avoidExtra } from "../../media/avoid.ts";
 import { BATCH_MEMORY_LARGE, mediaBatchMemory } from "../../media/memory.ts";
@@ -65,6 +66,8 @@ export interface RenderKindDeps {
   readonly jobsRoot?: string;
   /** The cached capability answer (v2): the encoder choice, the preflight in `prepare`, `extra.avoid`. */
   readonly report?: () => unknown;
+  /** The encoders of a codec whose check is running or about to, when only hardware ones encode it (`CapabilitiesCache.checking`): a `notQualified` refusal says so. */
+  readonly checking?: (codec: string) => ReadonlyArray<string>;
   /** `PostRender`'s binder (absent: no hooks). */
   readonly hooks?: RenderHooks;
   /** The start-up sweep of commit temporaries (`sweepExportTemporaries`): every commit waits for it. */
@@ -244,8 +247,10 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
             fontCache: join(deps.serverData, "fonts"),
             paramsJson: JSON.stringify(p),
             capsJson: caps === undefined ? null : JSON.stringify(caps),
+            // The pools came from an earlier answer: without an `hwenc` slot the plan keeps no hardware encoder (6E Task 31).
+            hardware: ctx.resources?.includes("hwenc") === true,
           }),
-        );
+        ).pipe(Effect.mapError((e) => (deps.checking === undefined ? e : explainChecking(e, deps.checking))));
         const reads = yield* Effect.promise(() => canonical(done.sources));
         const extra: RenderExtra = { planSamples: done.planSamples, audioPlan: done.audioPlan, rev: done.rev, reads, sizeCap: done.sizeCap };
         // What the capability report left out, which the worker must not open (6B-1 Task 8), and

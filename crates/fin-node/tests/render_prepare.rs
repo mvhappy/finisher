@@ -34,7 +34,7 @@ use fin_media::jobs::{
     audio_plan_hash,
 };
 use fin_store::{MAIN, Store};
-use render_inputs::{Prepared, agrees, prepare};
+use render_inputs::{Prepared, agrees, plan_of, prepare};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -193,7 +193,7 @@ fn job_in(tmp: &TempDir) -> PathBuf {
 }
 
 fn run(r: &Read, p: &RenderParams, dir: &Path) -> Result<Prepared, fin_core::CoreError> {
-    prepare(r, p, dir, None, None, Some(&FakeMeasurer::default()))
+    prepare(r, p, dir, None, None, Some(&FakeMeasurer::default()), true)
 }
 
 fn json_of(dir: &Path, name: &str) -> Value {
@@ -525,6 +525,7 @@ fn sources_are_originals_and_fonts_only() {
         Some(&cache),
         None,
         Some(&FakeMeasurer::default()),
+        true,
     )
     .unwrap();
     let original = tmp.path().join("media").join("a1.mov");
@@ -942,11 +943,11 @@ fn prepare_lists_the_qualified_encoders() {
     let m = FakeMeasurer::default();
     let got = run(&rd, &p, &job_in(&tmp)).unwrap();
     assert!(got.qualified.is_empty(), "no answer, no hardware");
-    assert_eq!(got.software, ["svt-av1"]);
+    assert_eq!(got.software.as_deref(), Some(&["svt-av1".to_string()][..]));
     let caps = av1_caps_with_gpu(true);
     let tmp2 = TempDir::new().unwrap();
     let dir = job_in(&tmp2);
-    let got = prepare(&rd, &p, &dir, None, Some(&caps), Some(&m)).unwrap();
+    let got = prepare(&rd, &p, &dir, None, Some(&caps), Some(&m), true).unwrap();
     let names: Vec<_> = got.qualified.iter().map(|q| q.backend.as_str()).collect();
     assert_eq!(names, ["mf-hw"]);
     let q = &got.qualified[0];
@@ -955,7 +956,7 @@ fn prepare_lists_the_qualified_encoders() {
         q.adapter.map(|a| (a.vendor_id, a.device_id)),
         Some((0x1002, 0x7550))
     );
-    assert_eq!(got.software, ["svt-av1"], "the plan's software encoders");
+    assert_eq!(got.software.as_deref(), Some(&["svt-av1".to_string()][..]));
     let written = json_of(&dir, "params.json");
     assert_eq!(written["qualified"][0]["backend"], "mf-hw");
     assert_eq!(written["software"], json!(["svt-av1"]));
@@ -966,7 +967,74 @@ fn prepare_lists_the_qualified_encoders() {
     // A failed check: nothing qualified, software only.
     let caps = av1_caps_with_gpu(false);
     let tmp3 = TempDir::new().unwrap();
-    let got = prepare(&rd, &p, &job_in(&tmp3), None, Some(&caps), Some(&m)).unwrap();
+    let got = prepare(&rd, &p, &job_in(&tmp3), None, Some(&caps), Some(&m), true).unwrap();
     assert!(got.qualified.is_empty());
-    assert_eq!(got.software, ["svt-av1"]);
+    assert_eq!(got.software.as_deref(), Some(&["svt-av1".to_string()][..]));
+}
+
+/// 6E Task 31 review: the job's pools came from an earlier answer. Without an `hwenc` slot the
+/// plan keeps no hardware encoder that passed its check since: software takes it, or, with no
+/// software encoder, `PLAN_MISMATCH {reason: encoderQuality, pool: hwenc}`.
+#[test]
+fn prepare_without_an_hwenc_slot_plans_no_hardware() {
+    let tmp = TempDir::new().unwrap();
+    let rd = one_clip(tmp.path(), secs(30), secs(2));
+    let p = params(&rd, secs(0), secs(2));
+    let m = FakeMeasurer::default();
+    let caps = av1_caps_with_gpu(true);
+    let tmp2 = TempDir::new().unwrap();
+    let dir = job_in(&tmp2);
+    let got = prepare(&rd, &p, &dir, None, Some(&caps), Some(&m), false).unwrap();
+    assert!(got.qualified.is_empty(), "no hwenc slot, no hardware");
+    assert_eq!(got.software.as_deref(), Some(&["svt-av1".to_string()][..]));
+    assert!(json_of(&dir, "params.json").get("qualified").is_none());
+    // The GPU encoder alone: nothing serves the plan without the slot.
+    let mut gpu_only = av1_caps_with_gpu(true);
+    gpu_only.codecs[0].backends.retain(|b| b.name != "svt-av1");
+    gpu_only.encoders.retain(|e| e.backend != "svt-av1");
+    let tmp3 = TempDir::new().unwrap();
+    let e = prepare(
+        &rd,
+        &p,
+        &job_in(&tmp3),
+        None,
+        Some(&gpu_only),
+        Some(&m),
+        false,
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "PLAN_MISMATCH", "{e:?}");
+    assert_eq!(e.details["reason"], "encoderQuality");
+    assert_eq!(e.details["pool"], "hwenc");
+    // With the slot, the qualified GPU encoder is planned.
+    let tmp4 = TempDir::new().unwrap();
+    let got = prepare(
+        &rd,
+        &p,
+        &job_in(&tmp4),
+        None,
+        Some(&gpu_only),
+        Some(&m),
+        true,
+    )
+    .unwrap();
+    assert_eq!(got.qualified.len(), 1);
+    assert_eq!(got.software.as_deref(), Some(&[][..]));
+}
+
+/// A template the chooser refuses gives no software list (`None`, not an empty one, which
+/// would forbid every software encoder): the worker goes by its own rule.
+#[test]
+fn plan_of_a_refused_template_has_no_software_list() {
+    let tmp = TempDir::new().unwrap();
+    let rd = one_clip(tmp.path(), secs(30), secs(2));
+    let mut p = params(&rd, secs(0), secs(2));
+    let mut caps = av1_caps_with_gpu(false);
+    caps.codecs[0].backends.retain(|b| b.name != "svt-av1");
+    caps.encoders.retain(|e| e.backend != "svt-av1");
+    assert_eq!(plan_of(&p, Some(&caps)), (vec![], None));
+    p.template = template::find("av1-web").unwrap().clone();
+    let (q, software) = plan_of(&p, None);
+    assert!(q.is_empty());
+    assert_eq!(software, Some(vec!["svt-av1".to_string()]));
 }

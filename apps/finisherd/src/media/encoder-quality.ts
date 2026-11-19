@@ -153,6 +153,26 @@ export interface EncoderQuality {
   readonly requalify: (answer: MediaCapabilities) => Effect.Effect<string | undefined, FinError>;
   /** The check in flight settles (tests). */
   readonly settled: () => Promise<void>;
+  /**
+   * The hardware encoders of `codec` in `answer` whose check is running or has not started,
+   * when they are the codec's only encoders (none otherwise); a check is then submitted unless
+   * one is in flight.
+   */
+  readonly checking: (answer: MediaCapabilities, codec: string) => ReadonlyArray<string>;
+}
+
+/**
+ * `e` with `details.checking: true` and a fix that says so when it is an export refused because
+ * a codec's only encoders are hardware ones not yet qualified (`notQualified`) whose check is
+ * running or about to (`checking` names them). Any other error as it is.
+ */
+export function explainChecking<E extends { readonly code: string; readonly details?: unknown; readonly fix?: string | undefined }>(e: E, checking: (codec: string) => ReadonlyArray<string>): E {
+  if (e.code !== "EXPORT_TEMPLATE_UNSUPPORTED") return e;
+  const details = (e.details ?? {}) as { missing?: ReadonlyArray<{ codec?: unknown; reason?: unknown }> };
+  const names = (details.missing ?? []).flatMap((m) => (m.reason === "notQualified" && typeof m.codec === "string" ? checking(m.codec) : []));
+  if (names.length === 0) return e;
+  const fix = `a quality check of ${[...new Set(names)].join(", ")} is running; retry in a minute, or \`fin media caps --requalify\``;
+  return { ...e, details: { ...details, checking: true }, fix: e.fix === undefined ? fix : `${fix}; ${e.fix}` };
 }
 
 export function encoderQuality(deps: {
@@ -221,6 +241,9 @@ export function encoderQuality(deps: {
         if (done?.state === "succeeded") {
           try {
             record(answer, done.result as EncoderQualityResult);
+            // A key the job judged nothing for (an open, encode, hang or decode error) is not
+            // checked again until the next run or a requalify: no endless retries.
+            failedKeys.push(...keys.filter((k) => current(k) === undefined));
             return;
           } catch (e) {
             deps.log?.(`finisherd: the encoder quality results could not be kept: ${e instanceof Error ? e.message : String(e)}`);
@@ -246,5 +269,12 @@ export function encoderQuality(deps: {
       if (inflight !== undefined) return Effect.succeed(undefined);
       return submit(answer, keyed.map(({ row }) => ({ backend: row.backend, codec: row.codec })));
     });
-  return { annotate, unchecked, record, answered, requalify, settled: () => inflight ?? Promise.resolve() };
+  const checking = (answer: MediaCapabilities, codec: string): ReadonlyArray<string> => {
+    const encoders = answer.encoders.filter((e) => e.codec === codec);
+    if (encoders.length === 0 || !encoders.every(hardware)) return [];
+    const pending = rows(answer).flatMap(({ row, key }) => (row.codec === codec && current(key) === undefined && !failedKeys.some((f) => sameKey(f, key)) ? [row.backend] : []));
+    if (pending.length > 0) answered(answer);
+    return pending;
+  };
+  return { annotate, unchecked, record, answered, requalify, settled: () => inflight ?? Promise.resolve(), checking };
 }

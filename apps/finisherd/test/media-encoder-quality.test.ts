@@ -8,7 +8,7 @@ import type { EncoderCaps, EncoderQualityResult, MediaCapabilities } from "@fini
 import { Effect } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
 import { mediaCapabilities } from "../src/media/caps.ts";
-import { ENCODER_QUALITY_FILE, encoderQuality, FAILED_GUIDANCE, isVerdict, MEDIA_ENCODER_QUALITY } from "../src/media/encoder-quality.ts";
+import { ENCODER_QUALITY_FILE, encoderQuality, explainChecking, FAILED_GUIDANCE, isVerdict, MEDIA_ENCODER_QUALITY } from "../src/media/encoder-quality.ts";
 import { mediaEncoderQualityKind } from "../src/jobs/kinds/media.encoderQuality.ts";
 
 const OWNER = { kind: "system", id: "test" } as const;
@@ -168,5 +168,67 @@ describe("media.encoderQuality (6E Task 30)", () => {
     expect(submitted.map((s) => s.kind)).toEqual(["media.capabilities", MEDIA_ENCODER_QUALITY, MEDIA_ENCODER_QUALITY]);
     await quality.settled();
     expect(row(caps.current()!, "mf-hw")?.exportQuality?.pass).toBe(true);
+  });
+
+  test("a_running_check_is_named_and_submitted_once", () => {
+    // 6E Task 31 review: no export waits for a check; `checking` names the codec's only
+    // hardware encoders whose check is running or about to, and submits one if none runs.
+    const hwOnly = (): MediaCapabilities => ({ ...answer(), encoders: [encoder("mf-hw", "gpu", true)] }) as MediaCapabilities;
+    const submitted: string[] = [];
+    const engine = {
+      submit: (_o: unknown, spec: { kind: string }) => Effect.sync(() => (submitted.push(spec.kind), { id: `j${submitted.length}` })),
+      wait: () => Effect.never,
+    } as never;
+    const q = encoderQuality({ serverData: serverData(), engine, osBuild: "os 1", now: () => AT });
+    // A software encoder of the codec beside it: nothing is named, nothing submitted.
+    expect(q.checking(answer(), "h264")).toEqual([]);
+    expect(submitted).toEqual([]);
+    expect(q.checking(hwOnly(), "h264")).toEqual(["mf-hw"]);
+    expect(q.checking(hwOnly(), "h264")).toEqual(["mf-hw"]);
+    expect(submitted).toEqual([MEDIA_ENCODER_QUALITY]);
+    expect(q.checking(hwOnly(), "av1")).toEqual([]);
+    // A verdict kept: nothing running.
+    q.record(hwOnly(), result(false));
+    expect(q.checking(hwOnly(), "h264")).toEqual([]);
+    // The refusal says so only for a `notQualified` codec that is being checked.
+    const refusal = { code: "EXPORT_TEMPLATE_UNSUPPORTED", message: "x", details: { reason: "encoder", missing: [{ codec: "h264", reason: "notQualified" }] }, fix: "install the codec plugin" };
+    const said = explainChecking(refusal, () => ["mf-hw"]);
+    expect(said.details).toMatchObject({ checking: true });
+    expect(said.fix).toBe("a quality check of mf-hw is running; retry in a minute, or `fin media caps --requalify`; install the codec plugin");
+    expect(explainChecking(refusal, () => [])).toBe(refusal);
+    const other = { ...refusal, details: { missing: [{ codec: "h264", reason: "noEncoder" }] } };
+    expect(explainChecking(other, () => ["mf-hw"])).toBe(other);
+  });
+
+  test("a_check_that_judged_nothing_is_not_retried_this_run", async () => {
+    // 6E Task 31 review: a job that succeeded with only open, encode, hang or decode errors
+    // marks those keys failed for this run (in memory): no endless retries; requalify clears it.
+    const sd = serverData();
+    const submitted: string[] = [];
+    const hung = { checkVersion: 1, checks: [{ backend: "mf-hw", class: "gpu", codec: "h264", pass: false, fps: 0, frames: 0, bytes: 0, failure: "encode", code: "ENCODER_HUNG" }] } as EncoderQualityResult;
+    const engine = {
+      submit: (_o: unknown, spec: { kind: string }) => Effect.sync(() => (submitted.push(spec.kind), { id: `j${submitted.length}` })),
+      wait: (ids: ReadonlyArray<string>) => Effect.sync(() => [{ id: ids[0], kind: MEDIA_ENCODER_QUALITY, state: "succeeded", result: hung }]),
+    } as never;
+    const q = encoderQuality({ serverData: sd, engine, osBuild: "os 1", now: () => AT });
+    q.answered(answer());
+    await q.settled();
+    expect(submitted).toHaveLength(1);
+    expect(row(q.annotate(answer()), "mf-hw")?.exportQuality).toBeUndefined();
+    // The next answers check it no more this run, and nothing is stored.
+    q.answered(answer());
+    await q.settled();
+    expect(submitted).toHaveLength(1);
+    expect(q.checking({ ...answer(), encoders: [encoder("mf-hw", "gpu", true)] } as MediaCapabilities, "h264")).toEqual([]);
+    expect((JSON.parse(readFileSync(join(sd, ENCODER_QUALITY_FILE), "utf8")) as { entries: unknown[] }).entries).toEqual([]);
+    // A new run checks it again.
+    const next = encoderQuality({ serverData: sd, engine, osBuild: "os 1", now: () => AT });
+    next.answered(answer());
+    await next.settled();
+    expect(submitted).toHaveLength(2);
+    // Requalify clears the mark.
+    await Effect.runPromise(q.requalify(answer()));
+    await q.settled();
+    expect(submitted).toHaveLength(3);
   });
 });

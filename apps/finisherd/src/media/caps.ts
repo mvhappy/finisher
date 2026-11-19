@@ -138,6 +138,8 @@ export type CapabilitiesCache = ((owner: JobOwner) => Effect.Effect<MediaCapabil
   readonly dispose: () => void;
   /** The answer, with its hardware encoders' export quality checked again (6E Task 30): `requalifying` names the check's job when one started. */
   readonly requalify: (owner: JobOwner) => Effect.Effect<MediaCapabilities & { requalifying?: string }, FinError>;
+  /** The encoders of `codec` whose check is running or about to, when only hardware ones encode it (`EncoderQuality.checking`). */
+  readonly checking: (codec: string) => ReadonlyArray<string>;
 };
 
 /** A probe: its number (in start order) and the wait on its job that its callers share now. */
@@ -292,5 +294,6 @@ export function mediaCapabilities(deps: {
       const job = deps.quality === undefined ? undefined : yield* deps.quality.requalify(answer);
       return { ...served(answer), ...(job === undefined ? {} : { requalifying: job }) };
     });
-  return Object.assign(ask, { current: () => (cached === undefined ? undefined : served(cached)), adapterMissing, dispose, requalify });
+  const checking = (codec: string): ReadonlyArray<string> => (cached === undefined || deps.quality === undefined ? [] : deps.quality.checking(cached, codec));
+  return Object.assign(ask, { current: () => (cached === undefined ? undefined : served(cached)), adapterMissing, dispose, requalify, checking });
 }
