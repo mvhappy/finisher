@@ -20,10 +20,13 @@ fn fixture() -> PathBuf {
 type Dump = (
     Vec<Vec<String>>,
     Vec<(String, i64, String)>,
-    Vec<(String, i64)>,
+    Vec<(String, String, i64)>,
 );
 
 /// Every `txs` row (all columns), the snapshots and the id counters of the database at `db`.
+/// A counter row at or below where its kind starts (1, or past the genesis ids: the `''`
+/// row) allocates as a missing row does, so it is left out: commits save every kind's row,
+/// a rebuild only the rows the log raises.
 fn dump(db: &Path) -> Dump {
     let c = Connection::open(db).unwrap();
     let mut st = c
@@ -53,12 +56,22 @@ fn dump(db: &Path) -> Dump {
         .map(Result::unwrap)
         .collect();
     let mut st = c
-        .prepare("SELECT kind, next FROM ids ORDER BY kind")
+        .prepare("SELECT tag, kind, next FROM id_counters ORDER BY tag, kind")
         .unwrap();
-    let ids = st
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+    let ids: Vec<(String, String, i64)> = st
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         .unwrap()
         .map(Result::unwrap)
+        .collect();
+    let start = |kind: &str| {
+        ids.iter()
+            .find(|(t, k, _)| t.is_empty() && k == kind)
+            .map_or(1, |r| r.2)
+    };
+    let ids = ids
+        .iter()
+        .filter(|(t, k, n)| t.is_empty() || *n > start(k))
+        .cloned()
         .collect();
     (txs, snaps, ids)
 }
@@ -75,7 +88,8 @@ fn commits(s: &mut Store, n: usize) {
         if i % 2 == 0 {
             commit(s, &format!("t{i}"), vec![asset(&format!("/m/{i}.mov"))]);
         } else {
-            commit(s, &format!("t{i}"), vec![insert(0, "a1")]);
+            let a1 = tg(s, "a1");
+            commit(s, &format!("t{i}"), vec![insert(0, &a1)]);
         }
     }
 }
@@ -158,7 +172,8 @@ fn corrupt_db_rebuilds_and_salvages_unexported() {
     let e = env();
     let mut a = e.create("a");
     commit(&mut a, "t1", vec![asset("/m/a.mov")]);
-    commit(&mut a, "t2", vec![insert(0, "a1")]);
+    let a1 = tg(&a, "a1");
+    commit(&mut a, "t2", vec![insert(0, &a1)]);
     e.flush(&mut a);
     for id in ["u1", "u2", "u3"] {
         commit(&mut a, id, vec![asset(&format!("/m/{id}.mov"))]);
@@ -259,7 +274,8 @@ fn corrupt_db_rebuilds_and_salvages_unexported() {
     let c = commit(&mut a, "t3", vec![asset("/m/t3.mov")]);
     assert_eq!(c.rev, 3);
     assert_eq!(
-        c.bindings["$a"], "a5",
+        c.bindings["$a"],
+        tg(&a, "a5"),
         "a2–a4 belong to the salvaged records"
     );
     let ok: String = Connection::open(a.db_path())

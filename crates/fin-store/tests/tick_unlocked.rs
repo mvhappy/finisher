@@ -88,8 +88,9 @@ fn writer_and_follower(e: &Env) -> (Store, Shared) {
 fn a_follower_answers_short_calls_while_its_tick_imports() {
     let e = env();
     let (mut a, b) = writer_and_follower(&e);
-    commit(&mut a, "t2", vec![insert(0, "a1")]);
-    commit(&mut a, "t3", vec![insert(1, "a1")]);
+    let a1 = tg(&a, "a1");
+    commit(&mut a, "t2", vec![insert(0, &a1)]);
+    commit(&mut a, "t3", vec![insert(1, &a1)]);
     e.flush(&mut a);
     let hooks = b.call(|s| s.tick_hooks());
     hooks.hang(TickPoint::ImportRead);
@@ -110,14 +111,14 @@ fn a_follower_answers_short_calls_while_its_tick_imports() {
 fn a_commit_during_an_unlocked_export_goes_into_the_next_segment() {
     let e = env();
     let a = Shared::new(e.create("a"));
-    a.call(|s| commit(s, "t1", vec![asset("/m/a.mov")]));
+    let a1 = a.call(|s| commit(s, "t1", vec![asset("/m/a.mov")]).bindings["$a"].clone());
     a.call(|s| e.poll(s)); // starts the export delay
     e.advance(3);
     let hooks = a.call(|s| s.tick_hooks());
     hooks.hang(TickPoint::ExportWrite);
     let tick = spawn_tick(&e, &a);
     hooks.wait_hung();
-    let c = a.call(|s| commit(s, "t2", vec![insert(0, "a1")]));
+    let c = a.call(|s| commit(s, "t2", vec![insert(0, &a1)]));
     assert_eq!(c.rev, 2);
     hooks.release();
     let r = tick.join().unwrap().unwrap().expect("the tick ran");
@@ -141,7 +142,8 @@ fn a_commit_during_an_unlocked_export_goes_into_the_next_segment() {
 fn closing_during_an_unlocked_import_ends_the_tick() {
     let e = env();
     let (mut a, b) = writer_and_follower(&e);
-    commit(&mut a, "t2", vec![insert(0, "a1")]);
+    let a1 = tg(&a, "a1");
+    commit(&mut a, "t2", vec![insert(0, &a1)]);
     e.flush(&mut a);
     let hooks = b.call(|s| s.tick_hooks());
     hooks.hang(TickPoint::ImportRead);
@@ -162,7 +164,8 @@ fn closing_during_an_unlocked_import_ends_the_tick() {
 fn only_one_tick_runs_at_a_time() {
     let e = env();
     let (mut a, b) = writer_and_follower(&e);
-    commit(&mut a, "t2", vec![insert(0, "a1")]);
+    let a1 = tg(&a, "a1");
+    commit(&mut a, "t2", vec![insert(0, &a1)]);
     e.flush(&mut a);
     let hooks = b.call(|s| s.tick_hooks());
     hooks.hang(TickPoint::ImportRead);
@@ -186,7 +189,8 @@ fn only_one_tick_runs_at_a_time() {
 fn an_import_applied_meanwhile_discards_the_paused_pass() {
     let e = env();
     let (mut a, b) = writer_and_follower(&e);
-    commit(&mut a, "t2", vec![insert(0, "a1")]);
+    let a1 = tg(&a, "a1");
+    commit(&mut a, "t2", vec![insert(0, &a1)]);
     e.flush(&mut a);
     let hooks = b.call(|s| s.tick_hooks());
     hooks.hang(TickPoint::ImportRead);
@@ -194,7 +198,7 @@ fn an_import_applied_meanwhile_discards_the_paused_pass() {
     hooks.wait_hung();
     // The paused pass saw t1..t2; t3 arrives and another pass (a takeover's, a rebuild's)
     // applies it before the paused one gets the lock.
-    commit(&mut a, "t3", vec![insert(1, "a1")]);
+    commit(&mut a, "t3", vec![insert(1, &a1)]);
     e.flush(&mut a);
     let r = b.call(|s| s.import()).unwrap();
     assert_eq!(r.applied.len(), 2);
