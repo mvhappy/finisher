@@ -20,7 +20,9 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::json;
 
-use super::merge::{Binders, Paths, common_point, mode_of, on_skipped, path_after, unit_record_in};
+use super::merge::{
+    Binders, Paths, common_point, on_skipped, path_after, rerun_mode, unit_record_in,
+};
 use super::origin::{Roots, holds, root};
 use super::undo::{intent, try_rebase_over};
 use super::{LogRec, LogView, Outcome, Planned};
@@ -113,7 +115,7 @@ pub fn plan_cherry_pick(
         tx_id: tx_id.to_string(),
         ..r.intent.clone()
     };
-    let mode = mode_of(r, root_rec.as_ref().map(|h| h.record.kind));
+    let mode = rerun_mode(r, root_rec.as_ref().map(|h| h.record.kind));
     let absorbs = super::absorbs::of_ops(log, &rec)?;
     let reads = super::source_frame(log, &rec, &tx, mode)?;
     let rebase = Rebase {

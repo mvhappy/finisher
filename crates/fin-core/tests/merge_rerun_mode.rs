@@ -58,7 +58,38 @@ fn merge_then_merge_of_an_undo_replays_as_an_undo() {
     let plan = log.merge("main", "br", "alice", "mb", false).unwrap();
     assert_eq!(plan.merged, ["s1", "u1"]);
     assert_eq!(kinds(&log, "mb-2"), (RecordKind::Merge, RecordKind::Undo));
+    assert!(has_sides(&log, "mb-2"));
     second_hop(&mut log, &["mb-1", "mb-2"]);
+    assert_eq!(log.state("x"), genesis());
+}
+
+#[test]
+fn merge_then_pick_of_an_undo_replays_as_an_undo() {
+    let mut log = log();
+    log.commit("main", "s1", "bob", vec![slide("c2", secs(1))]);
+    log.undo("main", "bob", "u1").unwrap();
+    log.merge("main", "br", "alice", "mb", false).unwrap();
+    assert_eq!(kinds(&log, "mb-2"), (RecordKind::Merge, RecordKind::Undo));
+    assert!(has_sides(&log, "mb-2"));
+    log.pick("mb-1", "x", "alice", "q1").unwrap().unwrap();
+    log.pick("mb-2", "x", "alice", "q2")
+        .unwrap_or_else(|e| panic!("second hop: {e:?}"))
+        .unwrap();
+    assert_eq!(log.state("x"), genesis());
+}
+
+#[test]
+fn pick_then_pick_of_an_undo_replays_as_an_undo() {
+    let mut log = log();
+    log.commit("main", "s1", "bob", vec![slide("c2", secs(1))]);
+    log.undo("main", "bob", "u1").unwrap();
+    log.pick("s1", "br", "alice", "p1").unwrap().unwrap();
+    log.pick("u1", "br", "alice", "p2").unwrap().unwrap();
+    assert!(has_sides(&log, "p2"));
+    log.pick("p1", "x", "alice", "q1").unwrap().unwrap();
+    log.pick("p2", "x", "alice", "q2")
+        .unwrap_or_else(|e| panic!("second hop: {e:?}"))
+        .unwrap();
     assert_eq!(log.state("x"), genesis());
 }
 
@@ -73,6 +104,7 @@ fn pick_then_merge_of_an_undo_replays_as_an_undo() {
         kinds(&log, "p2"),
         (RecordKind::CherryPick, RecordKind::Undo)
     );
+    assert!(has_sides(&log, "p2"));
     second_hop(&mut log, &["p1", "p2"]);
     assert_eq!(log.state("x"), genesis());
 }
@@ -83,10 +115,11 @@ fn merge_then_merge_of_a_redo_replays_as_a_redo() {
     log.commit("main", "s1", "bob", vec![slide("c2", secs(1))]);
     log.undo("main", "bob", "u1").unwrap();
     log.redo("main", "bob", "r1").unwrap();
-    log.undo("main", "bob", "u2").unwrap();
+    assert!(has_sides(&log, "r1"));
     log.merge("main", "br", "alice", "mb", false).unwrap();
     assert_eq!(kinds(&log, "mb-3"), (RecordKind::Merge, RecordKind::Redo));
-    second_hop(&mut log, &["mb-1", "mb-2", "mb-3", "mb-4"]);
+    assert!(has_sides(&log, "mb-3"));
+    second_hop(&mut log, &["mb-1", "mb-2", "mb-3"]);
 }
 
 #[test]
@@ -101,6 +134,7 @@ fn merge_then_merge_of_a_revert_replays_as_a_revert() {
     assert!(has_sides(&log, "rv"));
     log.merge("main", "br", "alice", "mb", false).unwrap();
     assert_eq!(kinds(&log, "mb-2"), (RecordKind::Merge, RecordKind::Revert));
+    assert!(has_sides(&log, "mb-2"));
     second_hop(&mut log, &["mb-1", "mb-2"]);
     assert_eq!(log.state("x"), genesis());
 }
