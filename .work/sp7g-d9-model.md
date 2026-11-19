@@ -7,14 +7,13 @@ spec 7 §11.1, arch §8.5 and the plan's Decision 11.
 
 ## Status
 - `home/sp7g-a1-groundwork` (d718df8a) merged; no schema or migration collision.
-- Two-hop tests (merge-merge, pick-merge; pin move, stream gain): all four fail as
-  predicted at the second hop (`br`'s copy of the undo re-runs as `Client`: `INVALID_OP
-  pins`, `streamsMissing`); kept `#[ignore]` for sp7g-d9h-rerun-mode.
+- sp7g-d9h-rerun-mode (8358ddd2) merged at 64e72b09; the four two-hop tests run and
+  pass (ef4bf47d).
 - Update over an unpin: `REMOVED`, then `SAME_PARAM` (unpin touches `sha256`);
   `Footprint.follows` now covers both (verified).
 
 ## Next step
-- After sp7g-d9h-rerun-mode passes review: merge it, un-ignore the two-hop tests, rerun.
+- Full set on ef4bf47d (sp7g-d9h-rerun-mode merged at 64e72b09, two-hop tests on).
 
 ## Blockers/questions
 - `home/sp6e-j` also takes host API 1.5.0 (schema 7): the second to land takes 1.6
