@@ -2,20 +2,14 @@
 
 Goal: plan 2026-11-18 auto-modes §3.3 (Task 9S) with §3.2, §3.5, §3.6–3.8, AM-1…AM-18, Q-W.
 
-Status: built and committed (launch/probe/proof/protocol/notices/known-safe/fake/plan 7E);
-#259 decided (no filter variant) and commented; 22 TS mutants killed.
+Status: built; review (B1, S1–S4, nits) fixed in 818fec68 + 25eef85e; #259 decided and
+commented; follow-ups filed (#290–#294). Waiting for the owner's review and landing.
 
-Next step: full Linux set at head; then delete this file, open the Gitea issues below.
+Next step: full Linux set at this head; record it below; land on integration (merge commit
+deletes this file; close #292 then).
 
-Blockers/questions (to become Gitea issues at the end):
-- Codex 0.167.0 has no built-in known-safe list (exec_policy.rs): known-safe.ts is empty; Q4(a)
-  recording is vacuous on the pin. A user's exec-policy allow rule runs a command unasked and
-  unsandboxed in either mode (Task 10's backstop sees it as stray in manual mode).
-- No bwrap on a host → Codex's sandbox unavailable even `direct` (Finisher never ships the LGPL
-  bwrap): every session there takes AM-8's fallback. README/spec trade-off (AM-0/Task 19 text).
-- Probe host sandbox has no `fin` endpoint under the launcher (sandbox.ts): (c) may be refused by
-  Finisher's profile, not Codex's; harmless today (fallback anyway), revisit with READY.
-- cli/shell-words.ts has no general word splitter: bash -lc parsing deferred to a pin with a list.
-- Left to Task 10: session answering manual-mode requests; fileChange → apply_patch {changes}.
+Blockers/questions: none open on this branch (the rest is in #290, #291, #293, #294).
 
-Last verification: Codex TS suites, fake-codex Rust tests, real-binary probe (direct+launcher).
+Last verification: full set at 93982f6f: all PASS but e2e (auth step 7, journal not empty after
+purge --all; failed twice in build-first runs, passed with --skip-build; unrelated files).
+Review head: pending.
