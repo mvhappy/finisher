@@ -16,3 +16,7 @@ test("a landed entry rewritten (a name dropped at the same host API) or removed 
   assert.equal(compare({ entries: [e("1.4.0", ["a", "b"])] }, { entries: [e("1.4.0", ["a"])] }).length, 1);
   assert.equal(compare({ entries: [e("1.4.0", ["a"]), e("1.5.0", ["a", "b"])] }, { entries: [e("1.4.0", ["a"])] }).length, 1);
 });
+
+test("a head that deletes a recorded file fails", () => {
+  assert.equal(compare({ entries: [e("1.4.0", ["a"])] }, undefined).length, 1);
+});

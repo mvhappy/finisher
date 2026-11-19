@@ -10,6 +10,7 @@
 //!   `changelog` line;
 //! - no file of the crate makes `fin_core` reachable but `model.rs` (no public `use`, `extern
 //!   crate`, `type` or nested module naming it).
+//!
 //! Entries already landed are never rewritten: `scripts/check-sdk-surface.mjs` (a gate).
 
 use std::collections::BTreeSet;
@@ -72,6 +73,12 @@ fn current_set() -> BTreeSet<String> {
             name, "*",
             "model.rs re-exports a glob ({path}): name each item (arch D45)"
         );
+        // No rename: the recorded name is the item's own (a module renamed to a recorded name
+        // would expose it unseen).
+        assert!(
+            path.ends_with(&format!("::{name}")),
+            "model.rs renames {path} to {name}: re-export items under their own names"
+        );
         set.insert(format!("model::{name}"));
     }
     for (path, name) in pub_uses(&parse("src/lib.rs")) {
@@ -105,13 +112,18 @@ fn names(e: &Value) -> BTreeSet<String> {
 
 /// Every `.rs` file under `src/`, relative to the crate.
 fn sources(dir: &Path, out: &mut Vec<String>) {
+    sources_under(dir, Path::new(SRC), out);
+}
+
+/// Every `.rs` file under `dir`, relative to `root`.
+fn sources_under(dir: &Path, root: &Path, out: &mut Vec<String>) {
     for e in std::fs::read_dir(dir).unwrap().flatten() {
         let p = e.path();
         if p.is_dir() {
-            sources(&p, out);
+            sources_under(&p, root, out);
         } else if p.extension().is_some_and(|x| x == "rs") {
             out.push(
-                p.strip_prefix(SRC)
+                p.strip_prefix(root)
                     .unwrap()
                     .to_string_lossy()
                     .replace('\\', "/"),
@@ -133,10 +145,16 @@ fn public_items(items: &[syn::Item], out: &mut Vec<String>) {
             }
             syn::Item::Type(t) if public(&t.vis) => out.push(t.to_token_stream().to_string()),
             syn::Item::Mod(m) => {
+                // A module loaded from outside `src/` would escape the scan.
+                if m.attrs.iter().any(|a| a.path().is_ident("path")) {
+                    out.push(format!("#[path] mod {} (outside the scan)", m.ident));
+                }
                 if let Some((_, inner)) = &m.content {
                     public_items(inner, out);
                 }
             }
+            // A macro (its definition or an invocation at item level) may emit any item.
+            syn::Item::Macro(m) => out.push(m.to_token_stream().to_string()),
             _ => {}
         }
     }
@@ -150,6 +168,28 @@ fn names_fin_core(tokens: &str) -> bool {
         .any(|w| w == "fin_core")
 }
 
+/// The crates `lib.rs` re-exports whole must not hand out `fin_core` either: `fin-plugin-api`'s
+/// sources are scanned the same way (`serde_json` is a third-party crate).
+#[test]
+fn reexported_crates_expose_no_fin_core() {
+    let api = Path::new(SRC).join("../fin-plugin-api/src");
+    let mut files = Vec::new();
+    sources_under(&api, &api, &mut files);
+    assert!(!files.is_empty());
+    for rel in &files {
+        let text = std::fs::read_to_string(api.join(rel)).unwrap();
+        let file = syn::parse_file(&text).unwrap_or_else(|e| panic!("{rel}: {e}"));
+        let mut items = Vec::new();
+        public_items(&file.items, &mut items);
+        for tokens in items {
+            assert!(
+                !names_fin_core(&tokens),
+                "fin-plugin-api {rel} makes `fin_core` reachable through the SDK ({tokens})"
+            );
+        }
+    }
+}
+
 #[test]
 fn no_fin_core_outside_model() {
     let mut files = Vec::new();
@@ -160,11 +200,18 @@ fn no_fin_core_outside_model() {
         let mut items = Vec::new();
         public_items(&file.items, &mut items);
         if rel == "src/model.rs" {
-            // Only top-level `pub use` items there, each a named `fin_core` path (checked above).
-            assert!(
-                file.items.iter().all(|i| matches!(i, syn::Item::Use(_))),
-                "src/model.rs holds only `pub use fin_core::…` items"
-            );
+            // Only top-level `pub use` items there, each a named `fin_core` path (checked above),
+            // with no attribute but doc comments (a `cfg` would drop an item the set records).
+            for item in &file.items {
+                let syn::Item::Use(u) = item else {
+                    panic!("src/model.rs holds only `pub use fin_core::…` items")
+                };
+                assert!(
+                    u.attrs.iter().all(|a| a.path().is_ident("doc")),
+                    "src/model.rs: an attribute on a re-export ({})",
+                    quote::ToTokens::to_token_stream(u)
+                );
+            }
             continue;
         }
         for tokens in items {
@@ -189,12 +236,19 @@ fn the_scan_catches_the_bypasses() {
         "#[doc(hidden)] pub use fin_core::Tx;",
         "pub type T = fin_core::Tx;",
         "pub(crate) use fin_core::Tx;",
+        "macro_rules! leak { () => { pub use fin_core as engine; } }",
+        "leak!(fin_core);",
     ] {
         let file = syn::parse_file(src).unwrap();
         let mut items = Vec::new();
         public_items(&file.items, &mut items);
         assert!(items.iter().any(|t| names_fin_core(t)), "{src}");
     }
+    // A `#[path]` module escapes the scan: it is reported whatever it names.
+    let file = syn::parse_file("#[path = \"../engine.rs\"] pub mod engine;").unwrap();
+    let mut items = Vec::new();
+    public_items(&file.items, &mut items);
+    assert!(!items.is_empty());
     let file =
         syn::parse_file("pub use crate::model::Op; use fin_core::Tx; pub use serde_json;").unwrap();
     let mut items = Vec::new();
