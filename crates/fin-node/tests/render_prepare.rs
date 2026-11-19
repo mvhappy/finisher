@@ -594,14 +594,16 @@ fn insert(id: &str, asset: &str, at: i64) -> Op {
     .into()
 }
 
-/// `a1` and a clip of it (rev 2), an original that exists, in a store.
-fn stored(e: &Env) -> Store {
+/// `a1` and a clip of it (rev 2), an original that exists, in a store, and the asset's id (it
+/// carries the device tag, spec 4 §4.9.1).
+fn stored(e: &Env) -> (Store, String) {
     let mut s = Store::create(&e.data, &e.dir, "Render", secs(30), None).unwrap();
     let file = e.dir.join("media").join("a.mov");
     let fp = write(&e.dir, "media/a.mov", 1);
-    s.commit(tx("m1", 0, vec![add("$a", &file, &fp)])).unwrap();
-    s.commit(tx("m2", 1, vec![insert("$c", "a1", 0)])).unwrap();
-    s
+    let added = s.commit(tx("m1", 0, vec![add("$a", &file, &fp)])).unwrap();
+    let a1 = added.bindings["$a"].clone();
+    s.commit(tx("m2", 1, vec![insert("$c", &a1, 0)])).unwrap();
+    (s, a1)
 }
 
 /// The params of a preflight that passed at the head of `s` over `[0, 2)`.
@@ -616,22 +618,23 @@ fn is_empty(dir: &Path) -> bool {
 #[test]
 fn prepare_snapshots_at_checked_rev() {
     let e = env();
-    let mut s = stored(&e);
+    let (mut s, a1) = stored(&e);
     let p = checked(&s);
     assert_eq!(p.rev, 2);
     let at_r = read(&s, MAIN, Some(2)).unwrap();
     // A commit lands between the preflight at 2 and prepare: a second original under the clip.
     let file = e.dir.join("media").join("b.mov");
     let fp = write(&e.dir, "media/b.mov", 2);
-    s.commit(tx("m3", 2, vec![add("$b", &file, &fp)])).unwrap();
-    s.commit(tx("m4", 3, vec![insert("$d", "a2", 0)])).unwrap();
+    let added = s.commit(tx("m3", 2, vec![add("$b", &file, &fp)])).unwrap();
+    let a2 = &added.bindings["$b"];
+    s.commit(tx("m4", 3, vec![insert("$d", a2, 0)])).unwrap();
     let dir = job_in(&e.jobs);
     let got = run(&read(&s, MAIN, Some(p.rev)).unwrap(), &p, &dir).unwrap();
     assert_eq!(got.rev, 2);
     let snap: JobSnapshot = serde_json::from_value(json_of(&dir, "snapshot.json")).unwrap();
     assert_eq!((snap.rev, &snap.project), (2, &at_r.project));
     let ids: Vec<String> = manifest(&dir).assets.into_iter().map(|a| a.asset).collect();
-    assert_eq!(ids, ["a1"]);
+    assert_eq!(ids, [a1]);
     let m = FakeMeasurer::default();
     for sample in &got.plan_samples {
         let plan = eval_frame(&at_r.project, "tl1", sample.at, Some(&m)).unwrap();
@@ -646,7 +649,7 @@ fn prepare_snapshots_at_checked_rev() {
 #[test]
 fn prepare_refuses_changed_fact() {
     let e = env();
-    let s = stored(&e);
+    let (s, a1) = stored(&e);
     let p = checked(&s);
     fs::remove_file(e.dir.join("media").join("a.mov")).unwrap();
     let dir = job_in(&e.jobs);
@@ -654,7 +657,7 @@ fn prepare_refuses_changed_fact() {
     assert_eq!(err.code, "ORIGINALS_MISSING");
     assert_eq!(
         err.details,
-        json!({ "assets": [{ "asset": "a1", "reason": "missing" }] })
+        json!({ "assets": [{ "asset": a1, "reason": "missing" }] })
     );
     assert!(is_empty(&dir), "a refused prepare wrote job inputs");
 }
@@ -663,7 +666,7 @@ fn prepare_refuses_changed_fact() {
 fn prepare_refuses_digest_mismatch() {
     use std::io::{Seek, SeekFrom, Write};
     let e = env();
-    let s = stored(&e);
+    let (s, a1) = stored(&e);
     let p = checked(&s);
     let file = e.dir.join("media").join("a.mov");
     // Bytes the fast fingerprint does not sample change, size and mtime kept: nothing moved.
@@ -691,14 +694,14 @@ fn prepare_refuses_digest_mismatch() {
     let dir = job_in(&tmp);
     let err = run(&read(&s, MAIN, Some(p.rev)).unwrap(), &p, &dir).unwrap_err();
     assert_eq!(err.code, "ASSET_CHANGED");
-    assert_eq!(err.details["asset"], json!("a1"));
+    assert_eq!(err.details["asset"], json!(a1));
     assert!(is_empty(&dir));
 }
 
 #[test]
 fn prepare_rev_unavailable_typed() {
     let e = env();
-    let s = stored(&e);
+    let (s, _) = stored(&e);
     let err = read(&s, MAIN, Some(9)).err().unwrap();
     assert_eq!(err.code, "REV_UNAVAILABLE");
     assert_eq!(err.details["rev"], json!(9));
