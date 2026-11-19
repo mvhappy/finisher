@@ -6,9 +6,9 @@ Plan `docs/superpowers/plans/2026-11-14-sub-project-6e-export.md` Batch J: Task 
 (chooser + `encoder_allowed` under OD4). Gitea #145, #143, #144.
 
 ## Status
-- Tasks 32, 30, 31 verified on Linux; integration (6E Task 20) merged in; review fixes done:
-  one hardware rule (plan's `software` list), verdict-only check results, e2e step 5
-  requalifies on macOS, a 60 s wait for a running check (own commit, owner may overrule)
+- Tasks 32, 30, 31 verified on Linux; integration (6E Task 20) merged in; review fixes done.
+  Second review: the 60 s wait is reverted; a running check is named in the `notQualified`
+  refusal; a check that judged nothing is not retried this run; prepare plans by the job's pools
 
 ## Next step
 Mac run (coordinator): Task 20's rows and `unqualified_videotoolbox_refused_not_qualified`,
@@ -31,9 +31,8 @@ Mac run (coordinator): Task 20's rows and `unqualified_videotoolbox_refused_not_
   (should still pass: nothing qualified; its doc names the old rule).
 
 ## Last verification
-- 2026-11-19 CET, after the integration merge: cargo test fin-media --features testing green;
-  fin-workers --features testing --bins 137 ok; fin-codecs --test registry 15 ok; fin-node
-  --test render_prepare 24 ok; clippy (4 crates, --all-targets, -D warnings) clean, also the
-  macOS-only rows with their cfg read as unix; fmt ok; vitest media-render + encoder-quality
-  5 files 91 ok; tsc finisherd ok; gates 41/41. `pnpm e2e render` skips here (no Vulkan ICD,
-  no lavapipe on this host): run it on a host with FIN_GPU.
+- 2026-11-19 14:45 CET: cargo test fin-media --features testing green; fin-workers --bins 137
+  ok; fin-codecs --test registry ok; fin-node --test render_prepare 26 ok; clippy (4 crates,
+  --all-targets, -D warnings, also macOS rows read as unix) clean; fmt ok; vitest media-render
+  + encoder-quality 5 files 95 ok; tsc ok; gates 41/41. `pnpm e2e render` cannot run on this
+  host (no Vulkan ICD): run it on a host with FIN_GPU.
