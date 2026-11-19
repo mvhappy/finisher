@@ -473,21 +473,10 @@ mod unix {
         Err("no socket namespace on macOS".into())
     }
 
-    /// Whether the kernel refuses a pathname socket the policy does not list, or why not
-    /// (Landlock ABI 9; Seatbelt always does).
+    /// Whether the sandbox refuses a pathname socket the policy does not list, or why not:
+    /// on Linux the seccomp filter refuses `socket(AF_UNIX)` for `agent` and `hook` (plan 7C
+    /// Decision 11), whatever the Landlock ABI; Seatbelt always does.
     pub fn unix_sockets() -> Result<(), String> {
-        #[cfg(target_os = "linux")]
-        {
-            use fin_sandbox::linux::landlock::{Support, query};
-            match query() {
-                Support::Abi(a) if a.0 >= 9 => Ok(()),
-                other => Err(format!(
-                    "Landlock below ABI 9 does not scope pathname sockets ({other:?}); \
-                     SANDBOX_SOCKETS_EXPOSED"
-                )),
-            }
-        }
-        #[cfg(target_os = "macos")]
         Ok(())
     }
 
@@ -646,6 +635,11 @@ fn agent_claude() {
 }
 
 #[test]
+fn seccomp() {
+    suite("seccomp.json", include_str!("cases/seccomp.json"));
+}
+
+#[test]
 fn every_case_file_names_known_profiles_and_oses() {
     // Pure: a typo in a case file would otherwise run nothing for it.
     for (file, text) in [
@@ -653,6 +647,7 @@ fn every_case_file_names_known_profiles_and_oses() {
         ("sessions.json", include_str!("cases/sessions.json")),
         ("links_mounts.json", include_str!("cases/links_mounts.json")),
         ("agent-claude.json", include_str!("cases/agent-claude.json")),
+        ("seccomp.json", include_str!("cases/seccomp.json")),
     ] {
         let parsed: File = serde_json::from_str(text).unwrap();
         assert!(!parsed.cases.is_empty(), "{file}");

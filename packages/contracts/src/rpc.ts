@@ -422,6 +422,17 @@ export const FinRpcs = RpcGroup.make(
     success: AssetProbeSuccess,
     error: FinError,
   }),
+  /**
+   * 6D Decision 27: an `asset.add` of kind `lottieTemplate` commits only with a passing
+   * `media.templateCheck` verdict of the staged bytes' BLAKE3 (6D Decision 29: the gate probes the
+   * op's file; kept from `asset.probe`, else checked now in a throwaway worker while the call
+   * waits, every template of the commit within one `serverWaitMs.svgCheck`, which `fin` holds such
+   * a commit for, plus its slack): a failed check is `TEMPLATE_INVALID {asset,
+   * fingerprint, reason: crashed|hung|memory|loadFailed|slots|renderFailed}` (exit 3), one that
+   * cannot run `TEMPLATE_UNCHECKED {asset, fingerprint, reason}` (exit 5, retryable), a file that is
+   * not the template the op names `ASSET_CHANGED`; nothing commits. Records arriving by sync or
+   * import are not gated.
+   */
   Rpc.make("tx.commit", {
     payload: TxCommitPayload,
     success: CommittedTxSchema,

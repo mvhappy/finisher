@@ -2,6 +2,7 @@
 // file system as the guard sees it (`PathEnv`, `hostEnv`) and how the kernel resolves and walks a
 // path (`kernelPath`, `kernelWalk`, `traversal`, the per-process paths). Split from `cli-paths.ts`
 // to keep it within the file-size limit; fin-node-free.
+import { lstat, realpath } from "node:fs/promises";
 import { lstatSync, opendirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { type PlatformPath, posix } from "node:path";
 import type { FileId } from "./cli-inventory.ts";
@@ -19,6 +20,13 @@ export interface PathEnv {
    * models none (a virtual file system), which leaves that layer to the path rules.
    */
   lstat(p: string): { isSymbolicLink(): boolean; readonly dev?: bigint | number; readonly ino?: bigint | number };
+  /**
+   * `fs.promises.realpath` and `fs.promises.lstat`: the same answers off the event loop (user path
+   * rules' folders, `path-rules.ts`, which never wait on an offline mount). Absent where the env
+   * models none (a virtual file system): the synchronous ones answer.
+   */
+  readonly realpathAsync?: ((p: string) => Promise<string>) | undefined;
+  readonly lstatAsync?: ((p: string) => Promise<unknown>) | undefined;
   /** `fs.readlinkSync`: a link's own text (its target is never opened). */
   readlink(p: string): string;
   /**
@@ -86,6 +94,8 @@ function makeHostEnv(platform: NodeJS.Platform): PathEnv {
     path: pathOf(hostOf(platform)),
     realpath: (p) => realpathSync.native(p),
     lstat: (p) => lstatSync(p, { bigint: true }),
+    realpathAsync: (p) => realpath(p),
+    lstatAsync: (p) => lstat(p),
     readlink: (p) => readlinkSync(p),
     fileId: (p) => {
       try {

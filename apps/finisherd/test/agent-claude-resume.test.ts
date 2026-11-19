@@ -287,14 +287,17 @@ describe("the provider.pid record and its sweep", () => {
     expect(lastBaseline(dir)).toBeUndefined();
   });
 
-  test("third review: no record without a start time outside Windows; a sweep that cannot kill keeps the record; the last result's baseline survives an unseen end", () => {
+  test("third review: no record without a start time (Windows too since AM-Q6); a sweep that cannot kill keeps the record; the last result's baseline survives an unseen end", () => {
     const dir = join(tmp, "t3");
     mkdirSync(dir);
     // S2: a live process whose start time cannot be read is never recorded (the adapter kills it).
     expect(() => recordProcess(dir, "01A", process.pid, { platform: "linux", start: () => null })).toThrow(/start time/);
     expect(existsSync(join(dir, PROVIDER_PID))).toBe(false);
-    recordProcess(dir, "01W", process.pid, { platform: "win32", start: () => null });
-    expect(JSON.parse(readFileSync(join(dir, PROVIDER_PID), "utf8")).processes).toEqual([{ instance: "01W", pid: process.pid, start: null }]);
+    // Windows too (AM-Q6): the creation time, which the agent-process check matches records by.
+    expect(() => recordProcess(dir, "01W", process.pid, { platform: "win32", start: () => null })).toThrow(/start time/);
+    expect(existsSync(join(dir, PROVIDER_PID))).toBe(false);
+    recordProcess(dir, "01W", process.pid, { platform: "win32", start: () => "win32:133456789012345678" });
+    expect(JSON.parse(readFileSync(join(dir, PROVIDER_PID), "utf8")).processes).toEqual([{ instance: "01W", pid: process.pid, start: "win32:133456789012345678" }]);
     rmSync(join(dir, PROVIDER_PID));
     // O1: a process still alive after the wait is not counted killed, and its record is kept.
     const t = (costMicros: number) => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costMicros });

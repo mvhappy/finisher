@@ -256,8 +256,15 @@ fn a_sandboxed_worker_cannot_exec() {
     );
     p.send(&HostMsg::Start(start));
     let run = p.drive(no_calls);
-    // `fin-workers --test-spawn-mid` is its own binary: still not executable.
-    assert_denied(&run, "exec of fin-workers");
+    // Under the `worker` profile the process creation itself is refused, before any exec of
+    // `fin-workers --test-spawn-mid`: seccomp answers the first `clone` `EPERM` (plan 7C
+    // Decision 8), never Landlock's `EACCES`.
+    let e = run.error();
+    assert_eq!(e.code, "IO_ERROR", "exec of fin-workers: {e:?}");
+    assert!(
+        e.message.contains("Operation not permitted"),
+        "exec of fin-workers: {e:?}"
+    );
 }
 
 #[test]

@@ -395,9 +395,10 @@ describe("under the real launcher (Linux)", () => {
       expect(s.fin).toEqual({ code: 0 });
       expect(s.connects[port]).not.toBe("ok");
       // No address at all where the launcher has its namespaces; elsewhere (no user or network
-      // namespace: an AppArmor host) Landlock's TCP rules alone refuse other ports, and the
-      // host warns `SANDBOX_SOCKETS_EXPOSED` (Task 13 runs it on a host with namespaces).
-      if (probeLauncher().kind === "available") expect(s.net).toEqual([]);
+      // namespace: an AppArmor host) Landlock's TCP rules refuse other ports (Task 13 runs it
+      // on a host with namespaces).
+      // The seccomp filter refuses netlink for hooks: a refused list has no address either.
+      if (probeLauncher().kind === "available") expect(typeof s.net === "string" ? [] : s.net).toEqual([]);
     } finally {
       other.close();
     }

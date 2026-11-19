@@ -1,13 +1,16 @@
 //! Applies a policy to the calling process (spec §8.3): the Landlock ruleset, then
-//! `PR_SET_NO_NEW_PRIVS` and `landlock_restrict_self`. The seccomp filter joins in Task 4.
+//! `PR_SET_NO_NEW_PRIVS` and `landlock_restrict_self`, then the profile's seccomp filter
+//! ([`super::seccomp`], Decision 11), compiled before anything is restricted.
 //!
 //! Landlock restricts the calling thread and the threads it creates afterwards. From ABI 8
 //! (`TSYNC`) every thread of the process is restricted at once; below it the process must have
-//! one thread, else the restriction would miss the others and the start is refused.
+//! one thread, else the restriction would miss the others and the start is refused. The
+//! seccomp filter is installed on every thread (`SECCOMP_FILTER_FLAG_TSYNC`) either way.
 
 use ::landlock::{RestrictSelfAttr, RulesetCreated, RulesetStatus};
 
 use super::landlock::{Abi, TSYNC_ABI, query, ruleset};
+use super::seccomp::{self, Filters};
 use crate::error::ApplyError;
 use crate::policy::SandboxPolicy;
 
@@ -19,10 +22,22 @@ pub struct Applied {
     pub all_threads: bool,
 }
 
-/// Restricts the calling process to `policy` at the kernel's ABI.
+/// Restricts the calling process to `policy` at the kernel's ABI: Landlock, then seccomp.
 pub fn restrict_self(policy: &SandboxPolicy) -> Result<Applied, ApplyError> {
     let abi = query().abi()?;
-    enforce(ruleset(policy, abi)?, abi)
+    let filters = seccomp::filters(policy.profile, &policy.net)?;
+    let applied = enforce(ruleset(policy, abi)?, abi)?;
+    install(filters)?;
+    Ok(applied)
+}
+
+/// Installs a profile's seccomp filter on every thread of the calling process, after
+/// Landlock (whose `PR_SET_NO_NEW_PRIVS` it relies on, and sets again).
+pub fn install(filters: &Filters) -> Result<(), ApplyError> {
+    filters.install_all_threads().map_err(|e| ApplyError::Os {
+        call: "seccomp(SECCOMP_SET_MODE_FILTER)".into(),
+        error: e.to_string(),
+    })
 }
 
 /// Restricts the calling process to `policy` using only the rights of `abi` (≤ the
@@ -30,8 +45,11 @@ pub fn restrict_self(policy: &SandboxPolicy) -> Result<Applied, ApplyError> {
 /// shipped caller always applies the kernel's full ABI.
 #[cfg(any(test, feature = "test-hooks"))]
 pub fn restrict_self_at(policy: &SandboxPolicy, abi: Abi) -> Result<Applied, ApplyError> {
+    let filters = seccomp::filters(policy.profile, &policy.net)?;
     let rs = ruleset(policy, abi)?;
-    enforce(rs, abi)
+    let applied = enforce(rs, abi)?;
+    install(filters)?;
+    Ok(applied)
 }
 
 /// `PR_SET_NO_NEW_PRIVS` and `landlock_restrict_self` for a built ruleset; anything short of

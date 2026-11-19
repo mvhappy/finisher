@@ -87,7 +87,8 @@ export interface Resolved {
 
 export const NOTHING_RESOLVED: Resolved = { branches: [], refs: new Map(), bytes: 0 };
 
-function holds(w: RuleWhere | undefined, session: Session | undefined, r: Resolved): boolean {
+/** Whether a rule's `where` holds for one call. */
+export function holds(w: RuleWhere | undefined, session: Session | undefined, r: Resolved): boolean {
   if (w === undefined) return true;
   if (w.mode !== undefined && session?.mode !== w.mode) return false;
   if (w.preset !== undefined && session?.provider !== w.preset) return false;

@@ -85,9 +85,6 @@ export const ALLOWED_METHODS: ReadonlySet<P.ClientMethod> = new Set<P.ClientMeth
   "configRequirements/read",
   "skills/list",
   "hooks/list",
-  "plugin/installed",
-  "mcpServerStatus/list",
-  "app/installed",
   "experimentalFeature/list",
 ]);
 

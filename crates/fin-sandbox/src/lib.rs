@@ -4,7 +4,8 @@
 //! [`self_apply`] is the self-sandbox entry `fin-workers` registers. On macOS, [`macos`]
 //! applies it with Seatbelt (its profile generator, [`macos::sbpl`], is pure and built on every
 //! OS). AppContainer builds on these in a later task, and [`spawner`] is the job host's
-//! `SandboxSpawner`; the seccomp filter is deferred (owner decision 2026-11-08, plan 7C Task 4).
+//! `SandboxSpawner`. On Linux the seccomp filter ([`linux::seccomp`], plan 7C Task 4) follows
+//! Landlock wherever a profile is applied.
 //! [`launch`] is the launcher (`fin-sandbox-exec`) for the programs `finisherd` starts itself:
 //! agents and hooks.
 
