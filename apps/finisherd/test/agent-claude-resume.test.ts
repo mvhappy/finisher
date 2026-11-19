@@ -409,7 +409,7 @@ describe("crash and resume", () => {
     const obs = observed(r.serverData, c.sessionId);
     expect(obs).toHaveLength(2);
     expect(obs[1]!.argv).toContain(`--resume=${sessionUuid(c.sessionId)}`);
-  }, 30_000);
+  });
 
   // The 7A fixture's four points, for a call the CLI runs: the server dies after the call is
   // announced, while its shell runs, after its commit landed, and after its result.

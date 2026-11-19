@@ -496,13 +496,16 @@ describe("over fake-claude", () => {
     expect(store().txsOfSession(s.id)).toEqual([]);
   }, 60_000);
 
-  withFake("enforced (launcher): a policy allow opens the window too", async () => {
+  withFake("enforced (launcher): an allowed call opens the window too", async () => {
+    // 7D Task 20 (AM-2): no policy allow is left for Claude Code; under the launcher a person's
+    // card (`harness.ask`, not the unconfined shell's) is what allows the call.
     if (!enforced()) return;
     const real = sandboxStatus();
     const r = await claudeServer(bashTurn({ command: `${q(FIN)} bin add --name policy` }), () => real);
     const s = await start(r);
+    await allowCards(r, s.id, 1);
     expect((await settle(s.id)).status).toBe("idle");
-    expect(store().approvals(s.id)).toEqual([]);
+    expect(store().approvals(s.id).map((a) => (a.subject as { rule?: string }).rule)).toEqual(["harness.ask"]);
     const [call] = callIds(s.id);
     expect(store().txsOfSession(s.id)).toEqual([expect.objectContaining({ callId: call, attribution: "inferred" })]);
   }, 60_000);

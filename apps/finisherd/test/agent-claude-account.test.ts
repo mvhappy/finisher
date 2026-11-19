@@ -888,7 +888,7 @@ describe("the CLI's own home", () => {
     expect(spy.touched.some((t) => t.path.startsWith(join(serverData, "agents")))).toBe(true);
     expectUntouched();
     expect(existsSync(join(serverData, "providers"))).toBe(false);
-  }, 30_000);
+  });
 
   withFake("finisherd_never_opens_credential_files: a scripted session with a permission prompt, an interrupt, a resume and the end", async () => {
     const turn = { expect: "user", ask: { tool: "Read", input: { file_path: "notes.txt" } }, onAllow: [], cumulativeUsage: { inputTokens: 1, outputTokens: 1 } };
@@ -937,7 +937,7 @@ describe("the CLI's own home", () => {
     }
     expect(spy.touched.some((t) => t.path.startsWith(join(serverData, "agents")))).toBe(true);
     expectUntouched();
-  }, 30_000);
+  });
 
   test("the spy flags what the rule forbids", () => {
     // The spy's own rule: an inspection of the home or a target is allowed, anything else not.

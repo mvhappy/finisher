@@ -545,10 +545,15 @@ describe("through the runtime", () => {
     if (!enforced()) return;
     const r = await claudeServer(asks({ tool: "Bash", input: { command: "git status" } }, { tool: "Edit", input: { file_path: "/tmp/x.txt", old_string: "a", new_string: "b" } }), { status: withAgent(sandboxStatus().agent) });
     const s = await start(r);
+    // Under the launcher the shell is confined (no managed ask); no rule decides it, so a person's
+    // card does (`harness.ask`, 7D Task 20, AM-2).
+    const card = await openCard(s.id);
+    expect(card.subject).toMatchObject({ rule: "harness.ask", layer: "local" });
+    ok(await confirmed(r.owner, "agent.approval.answer", { id: card.id, decision: "allow" }));
     expect((await settle(s.id)).status).toBe("idle");
     expect(answers(r, s.id).map((a) => [a.tool, a.answer.behavior])).toEqual([["Bash", "allow"]]);
     expect(noticesOf(s.id, "cliDenied")).toEqual([expect.objectContaining({ tool: "Edit", path: "/tmp/x.txt" })]);
-    expect(server!.core.store.approvals(s.id)).toEqual([]);
+    expect(server!.core.store.approvals(s.id).map((a) => a.id)).toEqual([card.id]);
   });
 
   withFake("rule_ask_opens_provider_card: waitingApproval; a person's allow answers the CLI; the card is consumed", async () => {

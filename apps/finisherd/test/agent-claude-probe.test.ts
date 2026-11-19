@@ -365,7 +365,7 @@ describe("the probe", () => {
     // The control: the same line with the CLI's own text passes.
     const { binary: ok } = install({ ...UNSIGNED, steps: [{ expect: "user", emit: [errorResult({})] }] });
     expect((await run(probe(detection(), "h6", probeDeps(ok)))).initPending).toBeUndefined();
-  }, 30_000);
+  });
 
   withFake("unsigned_auto_probe_is_pending: an unsigned init that does not show auto is left to the first real instance", async () => {
     const { binary } = install({ ...UNSIGNED, autoMode: "unavailable" });
@@ -488,7 +488,7 @@ describe("the probe", () => {
     expect(probeFlagsHash("linux")).toMatch(/^[0-9a-f]{16}$/);
     expect(probeFlagsHash("linux")).toBe(probeFlagsHash("linux"));
     expect(probeFlagsHash("linux")).not.toBe(probeFlagsHash("win32"));
-  }, 30_000);
+  });
 
   test("flags_hash_covers_argv_settings_and_env", () => {
     const plan = instancePlan({ binary: "claude", dirs: hostDirs({ env: { TMPDIR: "/fin/agents/host-0/tmp" } }, "linux").dirs, os: "linux", uuid: UUID, resume: false, tools: ["Read"], mode: "manual", probe: { permissionPath: "stdio" }, model: "default", system: "s", budgetUsd: "0.01", canary: true });

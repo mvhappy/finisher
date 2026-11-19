@@ -110,16 +110,17 @@ const lines = (s: string) => Object.fromEntries(s.trim().split(/\r?\n/).map((l) 
 
 describe("a process's own environment (SpawnOptions.env)", () => {
   test("spawn_env_merged_and_checked", async () => {
-    // The harness's names: Claude Code's switches (plan 7D Decision 5) and `FIN_CALL`; nothing else.
-    // Plan 7D Task 19: telemetry, auto memory, `CLAUDE.md` and Bash's timeout are gone.
-    expect(harnessExtra("claudeCode")).toEqual(["CLAUDE_CODE_TMPDIR", "DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "FIN_CALL"]);
+    // The harness's names: Claude Code's switches (plan 7D Decision 5) and, since 7D Task 20, its
+    // Git Bash on Windows (AM-14) but no `FIN_CALL` (no process of Finisher's runs its calls);
+    // nothing else. Plan 7D Task 19: telemetry, auto memory, `CLAUDE.md` and Bash's timeout are gone.
+    expect(harnessExtra("claudeCode")).toEqual(["CLAUDE_CODE_TMPDIR", "DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "CLAUDE_CODE_GIT_BASH_PATH"]);
     // Codex: `NO_COLOR` too (plan 7E Decision 5, `agent-codex-seams.test.ts`).
     expect(harnessExtra("codex")).toEqual(["NO_COLOR", "FIN_CALL"]);
     expect(harnessExtra("fake")).toEqual(["FIN_CALL"]);
     for (const h of ["claudeCode", "codex", "fake"] as const) {
       for (const k of harnessExtra(h)) {
         expect(NEVER_IN_SESSION, k).not.toContain(k);
-        expect(k, k).not.toMatch(/_API_KEY$|TOKEN|GIT_BASH_PATH|ENTRYPOINT/);
+        expect(k, k).not.toMatch(/_API_KEY$|TOKEN|ENTRYPOINT/);
       }
     }
     const marker = join(tmp, "started");
@@ -139,7 +140,8 @@ describe("a process's own environment (SpawnOptions.env)", () => {
       for (const [env, reason] of [
         [{ EDITOR: "vi" }, "a variable outside the harness's"],
         [{ PATH: "/tmp/planted" }, "a variable outside the harness's"],
-        [{ CLAUDE_CODE_GIT_BASH_PATH: "C:\\git\\bash.exe" }, "a variable outside the harness's"],
+        // Admitted since 7D Task 20 (AM-14), but only as `finisherd`'s own value of an existing `bash.exe`.
+        [{ CLAUDE_CODE_GIT_BASH_PATH: "C:\\git\\bash.exe" }, "a wrong value"],
         [{ CLAUDE_CODE_ENTRYPOINT: "sdk-ts" }, "a variable outside the harness's"],
         // The CLI's home and the removed switches (plan 7D Task 19): never a process's own name.
         [{ CLAUDE_CONFIG_DIR: "/home/u/.claude" }, "a variable outside the harness's"],
@@ -188,13 +190,21 @@ describe("a process's own environment (SpawnOptions.env)", () => {
   });
 
   test("fin_call_per_spawn", async () => {
-    for (const harness of ["claudeCode", "fake"] as const) {
+    // Claude Code's calls run in its own `Bash` since 7D Task 20: a `FIN_CALL` is no name of its.
+    await within(openSessionSandbox(session("claudeCode"), "claudeCode", deps()), async (box) => {
+      expect(await refusal(box, ["/bin/true"], { FIN_CALL: "01CALLA" })).toEqual({ code: "SANDBOX_ENV", name: "FIN_CALL", reason: "a variable outside the harness's" });
+    });
+    for (const harness of ["codex", "fake"] as const) {
       await within(openSessionSandbox(session(harness), harness, deps()), async (box) => {
         expect(box.env.FIN_CALL).toBeUndefined();
         // Each process its own call id; one started without one has none.
         const [a, b, none] = await Promise.all([run(box, printEnv("FIN_CALL"), { FIN_CALL: "01CALLA" }), run(box, printEnv("FIN_CALL"), { FIN_CALL: "01CALLB" }), run(box, printEnv("FIN_CALL"))]);
         expect([a.stdout.trim(), b.stdout.trim(), none.stdout.trim()]).toEqual(["FIN_CALL=01CALLA", "FIN_CALL=01CALLB", "FIN_CALL=-"]);
         expect(box.env.FIN_CALL).toBeUndefined();
+        // A call id as `fin` takes it (`agent/reach.ts`), nothing else.
+        for (const v of ["", "a b", "a/b", "../x", "x".repeat(129), "a\nb", "é"]) {
+          expect(await refusal(box, ["/bin/true"], { FIN_CALL: v }), JSON.stringify(v)).toEqual({ code: "SANDBOX_ENV", name: "FIN_CALL", reason: "a wrong value" });
+        }
       });
     }
   });
@@ -204,7 +214,7 @@ describe("a process's own environment (SpawnOptions.env)", () => {
     await within(openSessionSandbox(session("claudeCode"), "claudeCode", deps()), async (box) => {
       const tmpDir = box.env.TMPDIR!;
       // Plan 7D Decision 5's values, and a call id as `fin` takes it (`agent/reach.ts`).
-      const good: Record<string, string> = { CLAUDE_CODE_TMPDIR: tmpDir, ...Object.fromEntries(flags.map((k) => [k, "1"])), FIN_CALL: "toolu_01AbC.x:2-y" };
+      const good: Record<string, string> = { CLAUDE_CODE_TMPDIR: tmpDir, ...Object.fromEntries(flags.map((k) => [k, "1"])) };
       const r = await run(box, printEnv(...Object.keys(good)), good);
       expect(r.code, r.stderr).toBe(0);
       expect(lines(r.stdout)).toEqual(good);
@@ -214,7 +224,8 @@ describe("a process's own environment (SpawnOptions.env)", () => {
         ["CLAUDE_CODE_TMPDIR", `${tmpDir}/`],
         ["CLAUDE_CODE_TMPDIR", ""],
         ...flags.flatMap((k) => ["0", "true", "", " 1", "1\n", "01"].map((v) => [k, v] as const)),
-        ...["", "a b", "a/b", "../x", "x".repeat(129), "a\nb", "é"].map((v) => ["FIN_CALL", v] as const),
+        // Git Bash (AM-14): only `finisherd`'s own value, an existing `bash.exe` (none here).
+        ["CLAUDE_CODE_GIT_BASH_PATH", "/usr/bin/bash.exe"],
       ];
       for (const [k, v] of bad) {
         expect(await refusal(box, ["/bin/true"], { ...good, [k]: v }), `${k}=${JSON.stringify(v)}`).toEqual({ code: "SANDBOX_ENV", name: k, reason: "a wrong value" });
@@ -241,8 +252,8 @@ describe("a process's own environment (SpawnOptions.env)", () => {
         expect(await refusal(box, ["/bin/true"], { [k]: "1" }), k).toEqual({ code: "SANDBOX_ENV", name: k, reason });
         expect(() => assertSpawnEnv({ [k]: "1" }, { id: SESSION_ID, harness: "claudeCode" }, "win32"), k).toThrow(new RegExp(reason));
       }
-      // Empty values are refused (O4), the flags' and the call id's alike.
-      for (const k of [...flags, "FIN_CALL", "CLAUDE_CODE_TMPDIR"]) {
+      // Empty values are refused (O4), the flags' alike (the call id's under `fake` below).
+      for (const k of [...flags, "CLAUDE_CODE_TMPDIR"]) {
         expect((await refusal(box, ["/bin/true"], { [k]: "" })).reason, k).toBe("a wrong value");
       }
     });

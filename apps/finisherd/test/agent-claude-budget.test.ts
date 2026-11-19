@@ -381,7 +381,7 @@ describe("through the runtime", () => {
     expect(ledger(s.id, "money").used).toBe(115_000);
     // The backstop: $0.890 left plus the $0.010 the CLI counts against it, not plus $0.110.
     expect(flag(observed(r.serverData, s.id)[2]!.argv)).toBe("0.9");
-  }, 30_000);
+  });
 
   withFake("third review: a resume after an interrupt's exit 1 counts the restored money in the flag (no false budget stop)", async () => {
     // $1 budget, a $0.60 turn interrupted: the CLI exits 1 at stdin's end after its error result
@@ -396,7 +396,7 @@ describe("through the runtime", () => {
     expect(flag(observed(r.serverData, s.id)[1]!.argv)).toBe("1");
     expect(done.status).toBe("idle");
     expect(ledger(s.id, "money").used).toBe(650_000);
-  }, 30_000);
+  });
 
   withFake("interrupted_turn_usage_charged: an interrupt's result is charged to the run it ended", async () => {
     const r = await claudeServer({ ...CONSOLE, steps: [{ expect: "user", hiddenUsage: { inputTokens: 500, outputTokens: 50, costUsd: 0.02 } }, { sleep: 60_000 }] });
@@ -483,7 +483,7 @@ describe("through the runtime", () => {
     await settle(s.id);
     expect(usages(s.id)).toEqual([expect.objectContaining({ moneyMicros: 4200, costBasis: "reported" })]);
     expect(ledger(s.id, "money").used).toBe(4200);
-  }, 30_000);
+  });
 
   withFake("max_budget_backstop_maps_to_budget_exceeded: the CLI's own stop interrupts the session", async () => {
     const r = await claudeServer({ ...CONSOLE, steps: [{ expect: "user", cumulativeUsage: { inputTokens: 10, outputTokens: 1, costUsd: 0.02 } }] });
