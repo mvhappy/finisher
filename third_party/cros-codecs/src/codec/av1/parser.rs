@@ -1719,6 +1719,11 @@ impl Parser {
 
             if found_ref {
                 let rf = &self.ref_info[fh.ref_frame_idx[i] as usize];
+                // Finisher patch (PATCHES.md 8): a size taken from an empty slot is 0 × 0, and
+                // the tile info divides by the frame's superblock columns.
+                if rf.ref_upscaled_width == 0 || rf.ref_frame_height == 0 {
+                    return Err("frame size from an empty reference slot".into());
+                }
                 fh.upscaled_width = rf.ref_upscaled_width;
                 fh.frame_width = fh.upscaled_width;
                 fh.frame_height = rf.ref_frame_height;
@@ -1769,7 +1774,10 @@ impl Parser {
         };
 
         let obu_reserved_1bit = r.0.read_bit()?;
-        assert!(!obu_reserved_1bit); // Must be set to zero as per spec.
+        // Finisher patch (PATCHES.md 3): an error, not an `assert!`, on hostile input.
+        if obu_reserved_1bit {
+            return Err("obu_reserved_1bit is set".into());
+        }
 
         if header.extension_flag {
             header.temporal_id = r.0.read_bits::<u32>(3)?;
@@ -1822,8 +1830,9 @@ impl Parser {
         // Both "low-overhead" and Annex B are now at the same point, i.e.: a
         // open_bitstream_unit() follows.
         let header = Self::parse_obu_header(&mut reader)?;
-        if matches!(self.stream_format, StreamFormat::LowOverhead) {
-            assert!(header.has_size_field);
+        // Finisher patch (PATCHES.md 3): an error, not an `assert!`, on hostile input.
+        if matches!(self.stream_format, StreamFormat::LowOverhead) && !header.has_size_field {
+            return Err("a low-overhead OBU has no obu_size field".into());
         }
 
         let obu_size: usize = if header.has_size_field {
@@ -1849,6 +1858,12 @@ impl Parser {
 
         assert!(reader.0.position() % 8 == 0);
         let start_offset: usize = (reader.0.position() / 8).try_into().unwrap();
+        // Finisher patch (PATCHES.md 5): the OBU fits in `data`, so neither the slice below nor
+        // a caller skipping a dropped OBU runs past it.
+        let obu_end = start_offset
+            .checked_add(obu_size)
+            .filter(|&end| end <= data.len())
+            .ok_or::<String>("obu_size runs past the data".into())?;
 
         log::debug!(
             "Identified OBU type {:?}, data size: {}, obu_size: {}",
@@ -1866,14 +1881,17 @@ impl Parser {
             let in_spatial_layer = ((self.operating_point_idc >> (header.spatial_id + 8)) & 1) != 0;
             if !in_temporal_layer || !in_spatial_layer {
                 log::debug!("Dropping obu as per drop_obu() in the specification",);
-                return Ok(ObuAction::Drop(reader.consumed(0)));
+                // Finisher patch (PATCHES.md 5): the whole OBU, not its header and size field.
+                return Ok(ObuAction::Drop(
+                    u32::try_from(obu_end).map_err(|_| String::from("OBU too large"))?,
+                ));
             }
         }
 
         Ok(ObuAction::Process(Obu {
             header,
-            data: Cow::from(&data[start_offset..start_offset + obu_size]),
-            bytes_used: start_offset + obu_size,
+            data: Cow::from(&data[start_offset..obu_end]),
+            bytes_used: obu_end,
         }))
     }
 
@@ -2002,7 +2020,13 @@ impl Parser {
             ));
         }
         self.operating_point = operating_point;
-        self.operating_point_idc = self.sequence()?.operating_points[operating_point as usize].idc;
+        let idc = self.sequence()?.operating_points[operating_point as usize].idc;
+        // Finisher patch (PATCHES.md 7): an operating point that names layers names a spatial
+        // one; `highest_operating_point` takes FloorLog2 of those bits, which asserts on 0.
+        if idc != 0 && idc >> 8 == 0 {
+            return Err(format!("operating point {operating_point} has no spatial layer"));
+        }
+        self.operating_point_idc = idc;
         Ok(())
     }
 
@@ -2201,6 +2225,9 @@ impl Parser {
         fh.frame_height = rf.ref_frame_height;
         fh.render_width = rf.ref_render_width;
         fh.render_height = rf.ref_render_height;
+        // Finisher patch (PATCHES.md 11): OrderHint = RefOrderHint[frame_to_show_map_idx]
+        // (AV1 7.21); a show-existing key frame saves it into every slot.
+        fh.order_hint = rf.ref_order_hint;
 
         /* Save into the frame header */
         if fh.frame_type == FrameType::KeyFrame {
@@ -2354,6 +2381,10 @@ impl Parser {
             let mut i = 0;
 
             while start_sb < sb_cols {
+                // Finisher patch (PATCHES.md 12): at most MAX_TILE_COLS widths (AV1 5.9.15).
+                if i >= MAX_TILE_COLS {
+                    return Err(format!("more than {MAX_TILE_COLS} tile columns"));
+                }
                 self.mi_col_starts[i] = start_sb << sb_shift;
 
                 let max_width = std::cmp::min(sb_cols - start_sb, max_tile_width_sb);
@@ -2380,6 +2411,10 @@ impl Parser {
             let mut start_sb = 0;
             let mut i = 0;
             while start_sb < sb_rows {
+                // Finisher patch (PATCHES.md 12): at most MAX_TILE_ROWS heights (AV1 5.9.15).
+                if i >= MAX_TILE_ROWS {
+                    return Err(format!("more than {MAX_TILE_ROWS} tile rows"));
+                }
                 self.mi_row_starts[i] = start_sb << sb_shift;
                 let max_height = std::cmp::min(sb_rows - start_sb, max_tile_height_sb);
                 ti.height_in_sbs_minus_1[i] = r.read_ns(max_height.try_into().unwrap())?;
@@ -2901,19 +2936,23 @@ impl Parser {
 
         let (div_shift, div_factor) = helpers::resolve_divisor(warp_params[2])?;
 
-        let v = i64::from(warp_params[4] << WARPEDMODEL_PREC_BITS);
-        let v = (v * i64::from(div_factor)) as i32;
-        let gamma0 = helpers::clip3(-32678, 32767, helpers::round2signed(v, div_shift)?);
+        // Finisher patch (PATCHES.md 9): the products in 64 bits, as AV1 7.11.3.6 computes them
+        // (upstream multiplied in i32, overflowing, and truncated gamma's product to i32).
+        let overflow = || String::from("warp parameters overflow");
+        let round2signed64 = |x: i64, n: u32| -> i64 {
+            let half = 1i64 << (n - 1);
+            if x >= 0 { (x + half) >> n } else { -((half - x) >> n) }
+        };
+        let v = i64::from(warp_params[4]) << WARPEDMODEL_PREC_BITS;
+        let v = v.checked_mul(i64::from(div_factor)).ok_or_else(overflow)?;
+        let gamma0 = round2signed64(v, div_shift).clamp(-32768, 32767) as i32;
 
-        let w = warp_params[3] * warp_params[4];
-
-        let delta0 = helpers::clip3(
-            -32768,
-            32767,
-            warp_params[5]
-                - helpers::round2signed(w * div_factor, div_shift)?
-                - (1 << WARPEDMODEL_PREC_BITS),
-        );
+        let w = i64::from(warp_params[3]) * i64::from(warp_params[4]);
+        let w = w.checked_mul(i64::from(div_factor)).ok_or_else(overflow)?;
+        let delta0 = (i64::from(warp_params[5])
+            - round2signed64(w, div_shift)
+            - (1 << WARPEDMODEL_PREC_BITS))
+            .clamp(-32768, 32767) as i32;
 
         let alpha =
             helpers::round2signed(alpha0, WARP_PARAM_REDUCE_BITS)? << WARP_PARAM_REDUCE_BITS;
@@ -2995,10 +3034,12 @@ impl Parser {
         // parameters.
         if fh.primary_ref_frame == PRIMARY_REF_NONE {
             // setup_past_independence()
+            // Finisher patch (PATCHES.md 13): every reference LAST … ALTREF and every parameter
+            // 0 … 5 (upstream's ranges left ALTREF's and parameter 5's defaults at 0).
             #[allow(clippy::needless_range_loop)]
-            for ref_frame in ReferenceFrameType::Last as usize..ReferenceFrameType::AltRef as usize
+            for ref_frame in ReferenceFrameType::Last as usize..=ReferenceFrameType::AltRef as usize
             {
-                for i in 0..5 {
+                for i in 0..6 {
                     prev_gm_params[ref_frame][i] =
                         if i % 3 == 2 { 1 << WARPEDMODEL_PREC_BITS } else { 0 }
                 }
@@ -3155,6 +3196,10 @@ impl Parser {
         }
 
         fg.num_y_points = r.0.read_bits::<u32>(4)? as u8;
+        // Finisher patch (PATCHES.md 2): at most 14 luma points (AV1 6.8.20).
+        if fg.num_y_points > 14 {
+            return Err(format!("Invalid num_y_points {}", fg.num_y_points));
+        }
         fg.point_y_value
             .iter_mut()
             .zip(fg.point_y_scaling.iter_mut())
@@ -3192,6 +3237,10 @@ impl Parser {
             }
 
             fg.num_cr_points = r.0.read_bits::<u32>(4)? as u8;
+            // Finisher patch (PATCHES.md 2): at most 10 Cr points (AV1 6.8.20).
+            if fg.num_cr_points > 10 {
+                return Err(format!("Invalid num_cr_points {}", fg.num_cr_points));
+            }
             for i in 0..fg.num_cr_points as usize {
                 fg.point_cr_value[i] = r.0.read_bits::<u32>(8)? as u8;
                 if i > 0 && fg.point_cr_value[i - 1] >= fg.point_cr_value[i] {
@@ -3786,6 +3835,11 @@ impl Parser {
         let mut sz: u64 = r.0.num_bits_left() as u64 / 8;
 
         let num_tiles = self.tile_rows * self.tile_cols;
+        // Finisher patch (PATCHES.md 6): a tile group follows a frame header (AV1 7.5), whose
+        // tile info gives at least one tile.
+        if !self.seen_frame_header || num_tiles == 0 {
+            return Err("a tile group without a frame header".into());
+        }
         let start_bit_pos = r.0.position();
 
         if num_tiles > 1 {
@@ -3800,12 +3854,18 @@ impl Parser {
             tg.tg_start = r.0.read_bits::<u32>(tile_bits)?;
             tg.tg_end = r.0.read_bits::<u32>(tile_bits)?;
         }
+        // Finisher patch (PATCHES.md 6): the range lies inside the frame's tiles.
+        if tg.tg_start > tg.tg_end || tg.tg_end >= num_tiles {
+            return Err("tile group range outside the frame's tiles".into());
+        }
 
         r.byte_alignment()?;
 
         let end_bit_pos = r.0.position();
         let header_bytes = (end_bit_pos - start_bit_pos) / 8;
-        sz -= header_bytes;
+        // Finisher patch (PATCHES.md 6): sizes past the tile group are errors, not overflows.
+        let past = || String::from("a tile size runs past the tile group");
+        sz = sz.checked_sub(header_bytes).ok_or_else(past)?;
 
         let mut tile_num = tg.tg_start;
         while tile_num <= tg.tg_end {
@@ -3815,10 +3875,12 @@ impl Parser {
             let tile_size;
 
             if last_tile {
-                tile_size = u32::try_from(sz).unwrap();
+                tile_size = u32::try_from(sz).map_err(|_| past())?;
             } else {
-                tile_size = r.0.read_le::<u32>(self.tile_size_bytes.try_into().unwrap())? + 1;
-                sz -= u64::from(tile_size + self.tile_size_bytes);
+                let size = r.0.read_le::<u32>(self.tile_size_bytes.try_into().unwrap())?;
+                tile_size = size.checked_add(1).ok_or_else(past)?;
+                let used = u64::from(tile_size) + u64::from(self.tile_size_bytes);
+                sz = sz.checked_sub(used).ok_or_else(past)?;
             }
 
             let tile = Tile {
@@ -3828,8 +3890,9 @@ impl Parser {
                 tile_col,
                 mi_row_start: self.mi_row_starts[tile_row as usize],
                 mi_row_end: self.mi_row_starts[tile_row as usize + 1],
-                mi_col_start: self.mi_row_starts[tile_col as usize],
-                mi_col_end: self.mi_row_starts[tile_col as usize + 1],
+                // Finisher patch (PATCHES.md 1): the column bounds read the column starts.
+                mi_col_start: self.mi_col_starts[tile_col as usize],
+                mi_col_end: self.mi_col_starts[tile_col as usize + 1],
             };
 
             tg.tiles.push(tile);
@@ -3862,6 +3925,11 @@ impl Parser {
         }
 
         let frame_header_obu = self.parse_frame_header_obu(&obu)?;
+        // Finisher patch (PATCHES.md 10): a frame OBU while a frame header is pending gets that
+        // header's copy, whose length is another OBU's.
+        if frame_header_obu.header_bytes > obu.data.len() {
+            return Err("a frame OBU shorter than its frame header".into());
+        }
         let obu = Obu {
             header: obu.header,
             data: match obu.data {
@@ -3999,7 +4067,8 @@ impl Default for Parser {
             seen_frame_header: Default::default(),
             last_frame_header: Default::default(),
             operating_point_idc: Default::default(),
-            should_probe_for_annexb: true,
+            // Finisher patch (PATCHES.md 3): low-overhead OBUs only, never probed for Annex B.
+            should_probe_for_annexb: false,
             is_first_frame: Default::default(),
             mi_cols: Default::default(),
             mi_rows: Default::default(),

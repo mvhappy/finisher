@@ -171,7 +171,7 @@ describe("dispatch and connection", () => {
   });
 
   test("6B-1's codes exit as the plan says (Task 19)", () => {
-    for (const code of ["ENCODER_HUNG", "PROXY_UNAVAILABLE", "CACHE_IO"]) expect(exitCodeOf(code), code).toBe(5);
+    for (const code of ["ENCODER_HUNG", "DECODER_HUNG", "PROXY_UNAVAILABLE", "CACHE_IO"]) expect(exitCodeOf(code), code).toBe(5);
     expect(exitCodeOf("ASSET_CHANGED")).toBe(3);
     // 7C's exit: the job host or the platform could not confine a worker.
     expect(exitCodeOf("SANDBOX_UNAVAILABLE")).toBe(5);
