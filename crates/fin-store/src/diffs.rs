@@ -45,8 +45,8 @@ pub(crate) fn fill(conn: &Connection, branch: &str) -> Result<(), StoreError> {
     fill_paged(conn, branch, FILL_PAGE)
 }
 
-/// [`fill`], reading the rows `page` at a time (seqs are dense per branch, so a page of seqs
-/// is at most `page` rows).
+/// [`fill`], reading the rows `page` seqs at a time (seqs are dense per branch, so a page is
+/// at most `page` rows; a gap only makes a page short or empty).
 pub(crate) fn fill_paged(conn: &Connection, branch: &str, page: u64) -> Result<(), StoreError> {
     let page = page.max(1);
     let Some(through) = pending(conn, branch)? else {
@@ -68,10 +68,8 @@ pub(crate) fn fill_paged(conn: &Connection, branch: &str, page: u64) -> Result<(
         let mut after = start;
         while after < through {
             let last = after.saturating_add(page).min(through);
+            // A page may be empty (a gap in seqs): the next one is read all the same.
             let rows = db::record_rows_in(conn, branch, after, Some(last))?;
-            if rows.is_empty() {
-                break;
-            }
             for row in &rows {
                 let applied = db::replay_row(&project, branch, row)?;
                 update.execute(params![

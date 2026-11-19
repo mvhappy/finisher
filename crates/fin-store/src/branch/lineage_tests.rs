@@ -482,3 +482,41 @@ fn a_paged_fill_matches_the_full_replay() {
     assert_eq!(rows(&s.conn, diffs), want_diffs);
     assert_eq!(rows(&s.conn, snaps), want_snaps);
 }
+
+/// Review of #47: a gap in seqs wider than a page leaves a page empty; `fill_paged` reads on
+/// past it and gives what one unpaged read gives.
+#[test]
+fn a_paged_fill_reads_past_a_gap() {
+    let (_tmp, mut s) = store();
+    main_with(&mut s, 40);
+    s.conn
+        .execute(
+            "DELETE FROM txs WHERE branch = 'main' AND seq BETWEEN 10 AND 20",
+            [],
+        )
+        .unwrap();
+    let diffs = |c: &Connection| -> Vec<(i64, String)> {
+        let mut st = c
+            .prepare("SELECT seq, diff FROM txs WHERE branch = 'main' ORDER BY seq")
+            .unwrap();
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    let fill = |page: u64| {
+        s.conn
+            .execute(
+                "UPDATE txs SET diff = 'null' WHERE branch = 'main' AND seq <= 37",
+                [],
+            )
+            .unwrap();
+        crate::diffs::set_pending(&s.conn, MAIN, 37).unwrap();
+        crate::diffs::fill_paged(&s.conn, MAIN, page).unwrap();
+        assert_eq!(crate::diffs::pending(&s.conn, MAIN).unwrap(), None);
+        diffs(&s.conn)
+    };
+    let whole = fill(u64::MAX);
+    assert!(whole.iter().all(|(_, d)| d != "null"), "{whole:?}");
+    assert_eq!(fill(3), whole);
+}
