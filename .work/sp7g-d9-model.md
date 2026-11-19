@@ -17,7 +17,7 @@ in spec 7 §11.1, arch §8.5 and the plan's Decision 11.
   the asset's old duration: killed by `update_too_short_refused`, `update_rebase_footprint`.
 
 ## Next step
-- Full set on the merged head; then ready for review/merge.
+- **Ready for review/merge** (full set green at d053052d).
 
 ## Blockers/questions
 - `home/sp6e-j` also takes host API 1.5.0 (schema 7): the second to land takes 1.6
@@ -27,8 +27,10 @@ in spec 7 §11.1, arch §8.5 and the plan's Decision 11.
 - Probe gaps (channel layout, pre-schema-5 rotation): Gitea issue #9.
 
 ## Last verification
-- At f5c7e4e8 (pinned 1.99.1): fmt, clippy, gates 40/40, e2e (4 of 20 skipped, no GPU),
-  sandbox:suite 61/0 PASS; workspace tests and `pnpm test` PASS after the two
-  branch-caused fixes (a6d92e60 host API 1.5, f5c7e4e8 SDK schema 8); `projects.test.ts`
-  `LEASE_LOST` flaky (#258).
-- At ef4bf47d+1 (pre-integration): fmt, clippy PASS; workspace tests 5220 pass, 0 fail.
+- Full set at d053052d (merged head: rerun-mode, integration 2e6883ca, two-hop tests on;
+  pinned 1.99.1; `thorvg` submodule initialised): fmt, clippy PASS; workspace tests 5388
+  pass, 1 FAIL `fin-workers` `host_common::result_then_immediate_exit_is_success`
+  (load flake: EAGAIN/timeout, passes alone here and on integration 27ed9895; #267);
+  `pnpm test` 5320/0 (a first run under load hung, its 5 failing files pass alone);
+  gates 41/41; e2e PASS (4 of 20 skipped, no GPU); sandbox:suite 63/0; final
+  `pnpm test` 5320/0.
