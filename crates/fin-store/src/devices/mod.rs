@@ -107,7 +107,9 @@ struct Shared {
 fn shared_error(tag: &str) -> StoreError {
     CoreError::new(
         "SERVER_ID_SHARED",
-        format!("another live server uses this server's id: nothing more is allocated under tag {tag}"),
+        format!(
+            "another live server uses this server's id: nothing more is allocated under tag {tag}"
+        ),
     )
     .with_details(json!({ "tag": tag }))
     .with_fix("reopen the project: this server renews its id at the next open")
@@ -230,10 +232,14 @@ fn twin(conn: &Connection, d: &Device<'_>, me: &str, tag: &str) -> Result<(), St
     Err(shared_error(tag))
 }
 
-
 /// Status warnings: `DEVICE_TAG_COLLISION` for 24 h after it was seen, and
 /// `SERVER_ID_SHARED` while this server's id is the shared one.
-pub(crate) fn warnings(conn: &Connection, project_id: &str, server_id: &str, now: i64) -> Vec<Warning> {
+pub(crate) fn warnings(
+    conn: &Connection,
+    project_id: &str,
+    server_id: &str,
+    now: i64,
+) -> Vec<Warning> {
     let mut out = Vec::new();
     if let Some(c) = read_json::<Collision>(conn, COLLISION)
         && now.saturating_sub(c.at) < COLLISION_SHOWN_MS
@@ -256,7 +262,8 @@ pub(crate) fn warnings(conn: &Connection, project_id: &str, server_id: &str, now
     {
         out.push(Warning {
             code: "SERVER_ID_SHARED".into(),
-            message: "another live server uses this server's id (a cloned server data or machine)".into(),
+            message: "another live server uses this server's id (a cloned server data or machine)"
+                .into(),
             details: Some(json!({ "tag": s.tag })),
             fix: Some("reopen the project: this server renews its id at the next open".into()),
         });

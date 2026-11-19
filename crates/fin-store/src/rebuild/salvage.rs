@@ -213,8 +213,10 @@ pub(super) fn run(src: &Path, new: &Connection, now: i64) -> Result<Outcome, Sto
             r.get::<_, i64>(3)?,
         ))
     });
-    out.errors
-        .extend(errs.into_iter().map(|e| format!("{name}: id_counters: {e}")));
+    out.errors.extend(
+        errs.into_iter()
+            .map(|e| format!("{name}: id_counters: {e}")),
+    );
     for (tag, kind, next) in ids {
         new.execute(
             "INSERT INTO id_counters (tag, kind, next) VALUES (?1, ?2, ?3)

@@ -269,10 +269,20 @@ fn parents_first_is_depth_then_numeric_id() {
 fn duplicate_names_are_ambiguous() {
     // Arriving through import: both are active under one name (case-insensitively).
     let mut ix = BranchIndex::with_main();
-    ix.absorb("main", 1, &record("main", 1, branch("br10_7kq3", "Cut", 0)), "h")
-        .unwrap();
-    ix.absorb("main", 2, &record("main", 2, branch("br9_zzzz", "cut", 0)), "h")
-        .unwrap();
+    ix.absorb(
+        "main",
+        1,
+        &record("main", 1, branch("br10_7kq3", "Cut", 0)),
+        "h",
+    )
+    .unwrap();
+    ix.absorb(
+        "main",
+        2,
+        &record("main", 2, branch("br9_zzzz", "cut", 0)),
+        "h",
+    )
+    .unwrap();
     assert!(ix.resolve("cut").is_none());
     let e = ix.ambiguity("CUT").expect("ambiguous");
     assert_eq!(e.code, "BRANCH_AMBIGUOUS");

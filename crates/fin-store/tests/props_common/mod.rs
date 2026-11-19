@@ -2,7 +2,7 @@
 //! edits on a project, the script that runs them through a store, and the replay check.
 #![allow(dead_code)]
 
-
+use crate::integration_support as is;
 use fin_core::{
     AssetKind, CommittedTx, CoreError, Edge, Item, ItemBody, MemIds, Op, ParamValue, Project,
     Rational, SCHEMA_VERSION, Track, TrackKind, Tx, apply_committed,
@@ -10,7 +10,6 @@ use fin_core::{
 use fin_store::{
     BranchCreate, CheckpointReq, CherryPickReq, HistoryReq, MAIN, MergeReq, Store, StoreError,
 };
-use crate::integration_support as is;
 use proptest::prelude::*;
 use rusqlite::{Connection, params};
 
@@ -939,4 +938,3 @@ pub fn assert_replays(s: &Store) -> Result<(), TestCaseError> {
     }
     Ok(())
 }
-

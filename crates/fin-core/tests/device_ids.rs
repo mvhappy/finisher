@@ -27,7 +27,9 @@ fn tags_are_four_lowercase_crockford_characters() {
     for ok in ["0000", "7kq3", "zzzz", "abhj"] {
         assert!(is_tag(ok), "{ok}");
     }
-    for bad in ["", "7kq", "7kq33", "7KQ3", "7kqi", "7kql", "7kqo", "7kqu", "7k_3"] {
+    for bad in [
+        "", "7kq", "7kq33", "7KQ3", "7kqi", "7kql", "7kqo", "7kqu", "7k_3",
+    ] {
         assert!(!is_tag(bad), "{bad}");
     }
 }
@@ -38,8 +40,16 @@ fn ids_parse_bare_and_tagged() {
     assert_eq!(parse_id("c12_7kq3", "c"), Some((12, Some("7kq3"))));
     assert_eq!(parse_id("br3_7kq3", "br"), Some((3, Some("7kq3"))));
     for bad in [
-        "c", "c_7kq3", "c12_", "c12_7kq", "c12_7KQ3", "c12_7kqi", "c12_7kq3_7kq3", "c12-7kq3",
-        "c12.7kq3", "cap1_7kq3",
+        "c",
+        "c_7kq3",
+        "c12_",
+        "c12_7kq",
+        "c12_7KQ3",
+        "c12_7kqi",
+        "c12_7kq3_7kq3",
+        "c12-7kq3",
+        "c12.7kq3",
+        "cap1_7kq3",
     ] {
         assert_eq!(parse_id(bad, "c"), None, "{bad}");
     }
@@ -118,7 +128,10 @@ fn not_found_suggests_the_same_number_under_another_tag() {
     )
     .unwrap_err();
     assert_eq!(e.code, "NOT_FOUND");
-    assert_eq!(e.details["didYouMean"], serde_json::json!(["t1", "t1_7kq3"]));
+    assert_eq!(
+        e.details["didYouMean"],
+        serde_json::json!(["t1", "t1_7kq3"])
+    );
     assert_eq!(
         e.fix.as_deref(),
         Some("ids carry their device tag; copy the whole id")

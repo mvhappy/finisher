@@ -19,8 +19,8 @@ mod props_common;
 use fin_core::AssetKind;
 use fin_store::{MAIN, Store};
 use integration_support as is;
-use proptest::prelude::*;
 use props_common::*;
+use proptest::prelude::*;
 
 proptest! {
     #![proptest_config(config(16))]

@@ -22,8 +22,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use fin_store::{MAIN, Store};
 use integration_support as is;
-use proptest::prelude::*;
 use props_common::*;
+use proptest::prelude::*;
 use rusqlite::Connection;
 
 #[derive(Debug, Clone)]
@@ -59,7 +59,11 @@ fn records(s: &Store) -> Vec<(String, String, BTreeMap<String, String>, Vec<Stri
     rows.into_iter()
         .map(|b| {
             let r = fin_core::upcast_record(serde_json::from_slice(&b).unwrap()).unwrap();
-            let kind = serde_json::to_value(r.kind).unwrap().as_str().unwrap().to_string();
+            let kind = serde_json::to_value(r.kind)
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .to_string();
             let named = r
                 .resolved
                 .iter()

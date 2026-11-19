@@ -117,6 +117,8 @@ impl Store {
         self.conn = db::connect(&db_path, false)?;
         // Another connection: its change counters say nothing about the last summary.
         *self.quarantine_seen.get_mut() = None;
+        // A new database: the next write lists `devices/` and claims again (spec 4 §4.9.1).
+        self.namespace = None;
         let report = match rebuilt {
             Ok(Some(r)) => r,
             Ok(None) => {

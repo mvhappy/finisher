@@ -358,7 +358,10 @@ pub fn tg(s: &Store, id: &str) -> String {
 pub fn bare_minted_id(s: &Store) -> Option<String> {
     let conn = rusqlite::Connection::open(s.db_path()).unwrap();
     let mut rows: Vec<Vec<u8>> = vec![];
-    for sql in ["SELECT record_bytes FROM txs", "SELECT record_bytes FROM quarantine"] {
+    for sql in [
+        "SELECT record_bytes FROM txs",
+        "SELECT record_bytes FROM quarantine",
+    ] {
         let mut st = conn.prepare(sql).unwrap();
         rows.extend(st.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap));
     }

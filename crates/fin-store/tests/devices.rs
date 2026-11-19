@@ -7,9 +7,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use fin_core::ids::device_tag;
+use fin_store::Store;
 use fin_store::devices::{Claim, device_hash};
 use fin_store::names::ClaimName;
-use fin_store::Store;
 use integration_support::*;
 
 fn devices(dir: &Path) -> PathBuf {
@@ -91,11 +91,13 @@ fn the_first_write_claims_and_ids_carry_the_tag() {
         claim_files(&e.dir),
         [ClaimName::new(&me(&a)[..12], 0).unwrap().to_string()]
     );
-    let claim: Claim = serde_json::from_slice(
-        &fs::read(devices(&e.dir).join(&claim_files(&e.dir)[0])).unwrap(),
-    )
-    .unwrap();
-    assert_eq!((claim.device.as_str(), claim.n, claim.tag.as_str()), (me(&a).as_str(), 0, t.as_str()));
+    let claim: Claim =
+        serde_json::from_slice(&fs::read(devices(&e.dir).join(&claim_files(&e.dir)[0])).unwrap())
+            .unwrap();
+    assert_eq!(
+        (claim.device.as_str(), claim.n, claim.tag.as_str()),
+        (me(&a).as_str(), 0, t.as_str())
+    );
     assert_eq!(a.namespace(), Some((0, t.clone())));
     // A track starts past the genesis ids `t1` and `t2`.
     let c = commit(
@@ -201,7 +203,10 @@ fn collide(above: bool) {
     // The greater device hash moves to the smallest n' > n whose tag nothing holds.
     let want = if above { 0 } else { 1 };
     assert_eq!(a.namespace().unwrap().0, want);
-    assert_eq!(c.bindings["$a"], format!("a{}_{}", if above { 2 } else { 1 }, tag(&a, want)));
+    assert_eq!(
+        c.bindings["$a"],
+        format!("a{}_{}", if above { 2 } else { 1 }, tag(&a, want))
+    );
     let w = a
         .status()
         .warnings

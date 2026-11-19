@@ -63,9 +63,7 @@ impl Listing {
 /// A claim file's content when it is well-formed and matches its name.
 fn read_claim(path: &Path, name: &ClaimName) -> Option<Claim> {
     let c: Claim = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
-    (c.device.get(..12) == Some(name.hash12())
-        && c.n == name.n()
-        && fin_core::ids::is_tag(&c.tag))
+    (c.device.get(..12) == Some(name.hash12()) && c.n == name.n() && fin_core::ids::is_tag(&c.tag))
         .then_some(c)
 }
 

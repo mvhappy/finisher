@@ -57,8 +57,12 @@ fn slot(kind: IdKind) -> usize {
 
 /// Where each kind starts in a fresh namespace: past the genesis ids.
 fn genesis_seed() -> [u64; N] {
-    let p = fin_core::new_project(String::new(), String::new(), fin_core::Rational::from_int(1))
-        .expect("a rate of 1 is valid");
+    let p = fin_core::new_project(
+        String::new(),
+        String::new(),
+        fin_core::Rational::from_int(1),
+    )
+    .expect("a rate of 1 is valid");
     let mut mem = MemIds::after(&p);
     ID_KINDS.map(|k| parse_id(&mem.next(k), k.prefix()).map_or(1, |(n, _)| n))
 }
@@ -329,14 +333,17 @@ mod tests {
         let p = fin_core::new_project("p".into(), "n".into(), fin_core::Rational::from_int(30))
             .unwrap();
         Counters::seed(&c, &p).unwrap();
-        assert_eq!(Counters::load(&c).unwrap_err().code(), "NAMESPACE_UNCLAIMED");
+        assert_eq!(
+            Counters::load(&c).unwrap_err().code(),
+            "NAMESPACE_UNCLAIMED"
+        );
         set_meta(&c, NAMESPACE_TAG, "7kq3").unwrap();
         let mut k = Counters::load(&c).unwrap();
         assert_eq!(
             ID_KINDS.map(|x| k.next(x)),
             [
-                "a1", "t3", "c1", "tl2", "br1", "cap1", "g1", "img1", "adj1", "nst1", "m1",
-                "tr1", "b1", "fx1", "lk1", "st1", "kf1"
+                "a1", "t3", "c1", "tl2", "br1", "cap1", "g1", "img1", "adj1", "nst1", "m1", "tr1",
+                "b1", "fx1", "lk1", "st1", "kf1"
             ]
             .map(|s| format!("{s}_7kq3"))
         );
@@ -347,7 +354,9 @@ mod tests {
         let c = db();
         set_meta(&c, NAMESPACE_TAG, "7kq3").unwrap();
         let mut r = Raise::default();
-        for id in ["c9_zzzz", "c4_7kq3", "c2_7kq3", "br3_zzzz", "$x", "fx2_7kq3", "c5"] {
+        for id in [
+            "c9_zzzz", "c4_7kq3", "c2_7kq3", "br3_zzzz", "$x", "fx2_7kq3", "c5",
+        ] {
             r.saw(id);
         }
         r.save(&c).unwrap();
