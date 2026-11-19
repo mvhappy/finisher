@@ -35,15 +35,32 @@ fn is_render_node(p: &Path) -> bool {
             .is_some_and(|n| n.starts_with(RENDER_NODE_PREFIX))
 }
 
+/// Whether `part` is a plain name as finisherd writes one (`[A-Za-z0-9_][A-Za-z0-9._-]*`).
+fn is_plain_part(part: &str) -> bool {
+    let mut chars = part.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+}
+
 /// Whether `p` is exactly a plugin data directory under one of [`PLUGIN_DATA_ROOTS`]: plain
-/// parts only, the first a `@publisher`.
+/// parts only (finisherd's grammar, review of #310), the first a `@publisher`.
 fn is_plugin_data(p: &Path, server_data: &Path) -> bool {
     PLUGIN_DATA_ROOTS.iter().any(|(root, depth)| {
         p.strip_prefix(under(server_data, root)).is_ok_and(|rest| {
             let parts: Vec<_> = rest.components().collect();
             parts.len() == *depth
-                && parts.iter().all(|c| matches!(c, Component::Normal(_)))
-                && rest.to_str().is_some_and(|r| r.starts_with('@'))
+                && parts.iter().enumerate().all(|(i, c)| match c {
+                    Component::Normal(n) => n.to_str().is_some_and(|n| {
+                        if i == 0 {
+                            n.strip_prefix('@').is_some_and(is_plain_part)
+                        } else {
+                            is_plain_part(n)
+                        }
+                    }),
+                    _ => false,
+                })
         })
     })
 }

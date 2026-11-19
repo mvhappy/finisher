@@ -2,7 +2,7 @@
 // each class, the directory path, the removal of an ended holder, the start sweep (fails
 // closed) and the move of the layout before #310 (`data/`, `authdata/`). Pure file-system
 // tests; the host's use of them is in `plugins-authority.test.ts`.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { JobView } from "@finisher/contracts";
@@ -76,6 +76,11 @@ describe("holders", () => {
     const roots = (id: string) => (id === "CHILD" ? "ROOT" : undefined);
     expect(liveHolders({ list: () => [{ kind: "agent", id: "CHILD" }, { kind: "mcp", id: "M" }] }, roots)).toEqual(new Set(["session-ROOT", "cred-mcp-M"]));
     expect(liveHolders({}, roots)).toBeUndefined();
+    // A root lookup that fails is not "no root": the mapping is incomplete.
+    const failing = () => {
+      throw new Error("no sessions table");
+    };
+    expect(liveHolders({ list: () => [{ kind: "agent", id: "CHILD" }] }, failing)).toBeUndefined();
     expect(
       liveHolders(
         {
@@ -118,13 +123,13 @@ describe("migration of the layout before #310", () => {
     plant(old("@test", "probe", "_"), "cache.bin");
     plant(join(sd, ...LEGACY_AUTHDATA, "@test", "probe", "p1", `agent-R.${"a".repeat(32)}.3`));
     const warnings: string[] = [];
-    expect(migratePluginData(sd, (m) => warnings.push(m))).toBe(2);
+    expect(migratePluginData(sd, (m) => warnings.push(m)).moved).toBe(2);
     expect(readFileSync(join(at(sd, "p1", OWNER_HOLDER), "state.json"), "utf8")).toBe("{}");
     expect(existsSync(join(at(sd, "_", OWNER_HOLDER), "cache.bin"))).toBe(true);
     expect(existsSync(join(sd, ...LEGACY_DATA))).toBe(false);
     expect(existsSync(join(sd, ...LEGACY_AUTHDATA))).toBe(false);
     expect(warnings).toEqual([]);
-    expect(migratePluginData(sd, (m) => warnings.push(m))).toBe(0);
+    expect(migratePluginData(sd, (m) => warnings.push(m)).moved).toBe(0);
     expect(existsSync(join(at(sd, "p1", OWNER_HOLDER), "state.json"))).toBe(true);
   });
 
@@ -133,10 +138,29 @@ describe("migration of the layout before #310", () => {
     plant(join(sd, ...LEGACY_DATA, "@test", "probe", "p1"), "old.json");
     plant(at(sd, "p1", OWNER_HOLDER), "new.json");
     const warnings: string[] = [];
-    expect(migratePluginData(sd, (m) => warnings.push(m))).toBe(0);
+    expect(migratePluginData(sd, (m) => warnings.push(m))).toEqual({ moved: 0, blocked: new Set() });
     expect(existsSync(join(at(sd, "p1", OWNER_HOLDER), "new.json"))).toBe(true);
     expect(existsSync(join(at(sd, "p1", OWNER_HOLDER), "old.json"))).toBe(false);
     expect(existsSync(join(sd, ...LEGACY_DATA, "@test", "probe", "p1", "old.json"))).toBe(true);
     expect(warnings).toHaveLength(1);
+  });
+
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a move that fails blocks the destination until it succeeds (review of #310)", () => {
+    const sd = serverData();
+    const parent = join(sd, ...LEGACY_DATA, "@test", "probe");
+    plant(join(parent, "p1"));
+    chmodSync(parent, 0o500);
+    cleanups.push(() => {
+      if (existsSync(parent)) chmodSync(parent, 0o700);
+    });
+    const warnings: string[] = [];
+    const r = migratePluginData(sd, (m) => warnings.push(m));
+    expect(r.moved).toBe(0);
+    expect([...r.blocked]).toEqual([at(sd, "p1", OWNER_HOLDER)]);
+    expect(warnings).toHaveLength(1);
+    // Once it can move, the next start moves it.
+    chmodSync(parent, 0o700);
+    expect(migratePluginData(sd, () => {}).moved).toBe(1);
+    expect(existsSync(join(at(sd, "p1", OWNER_HOLDER), "state.json"))).toBe(true);
   });
 });

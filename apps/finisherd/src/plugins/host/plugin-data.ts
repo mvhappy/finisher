@@ -45,12 +45,19 @@ export function holderOfClass(cls: string): string {
   return `x${createHash("sha256").update(cls).digest("hex").slice(0, 16)}`;
 }
 
-/** What the holders need of the credentials: the live ones, when they can be listed. */
+/**
+ * What the holders need of the credentials: the live ones, when they can be listed, and
+ * whether an end is written yet (`Credentials.endUnsaved`).
+ */
 export interface LiveCredentials {
   list?(): ReadonlyArray<{ readonly kind: string; readonly id: string }>;
+  endUnsaved?(id: string): boolean;
 }
 
-/** The holders of every live credential; `undefined` when the credentials cannot be listed. */
+/**
+ * The holders of every live credential; `undefined` when the mapping is incomplete: the
+ * credentials cannot be listed, or a root lookup throws (pass `sessionRootsStrict`).
+ */
 export function liveHolders(creds: LiveCredentials, rootSessionOf: RootSessionOf): ReadonlySet<string> | undefined {
   if (creds.list === undefined) return undefined;
   try {
@@ -93,14 +100,15 @@ export function pluginDataPath(serverData: string, plugin: string, project: stri
 
 /**
  * `PluginContext.dirs.data` for `job` as `holder`: created (0700) on this first use;
- * `undefined` unless the job's grants hold `fs pluginData`, and for a holder that `ended`
- * (its directory is being removed, or was).
+ * `undefined` unless the job's grants hold `fs pluginData`, and when `refuse` holds for the
+ * holder or the path (an ended holder, a destination the start could not move into).
  */
-export function jobDataDir(serverData: string, job: JobView, holder: string, ended: (holder: string) => boolean = () => false): { readonly path: string; readonly write: boolean } | undefined {
-  if (!isJobRights(job.rights) || job.via === undefined || ended(holder)) return undefined;
+export function jobDataDir(serverData: string, job: JobView, holder: string, refuse: (holder: string, path: string) => boolean = () => false): { readonly path: string; readonly write: boolean } | undefined {
+  if (!isJobRights(job.rights) || job.via === undefined) return undefined;
   const access = pluginDataAccess(job.rights.grants as ReadonlyArray<Permission>);
   if (access === undefined) return undefined;
   const path = pluginDataPath(serverData, job.via.plugin, projectOfJob(job), holder);
+  if (refuse(holder, path)) return undefined;
   mkdirSync(path, { recursive: true, mode: 0o700 });
   if (process.platform !== "win32") chmodSync(path, 0o700);
   return { path, write: access === "readWrite" };
@@ -166,12 +174,14 @@ function pruneEmpty(dir: string, stop: string): void {
  * Moves the layout before #310 (run at host start, before any job): each
  * `data/@pub/name/<project>/` becomes `pdata/@pub/name/<project>/owner/` (one rename each; a
  * target that exists is kept and the source left, with a warning), `authdata/` is removed (it
- * was deleted at every generation change already), and emptied `data/` levels go. How many
- * directories moved.
+ * was deleted at every generation change already), and emptied `data/` levels go. Answers how
+ * many directories moved and the destinations a move failed for: they must not be used (and
+ * so created empty) before a later start moves them (review of #310).
  */
-export function migratePluginData(serverData: string, warn: (message: string) => void): number {
+export function migratePluginData(serverData: string, warn: (message: string) => void): { readonly moved: number; readonly blocked: ReadonlySet<string> } {
   const plugins = join(serverData, "plugins");
   const old = join(serverData, ...LEGACY_DATA);
+  const blocked = new Set<string>();
   let n = 0;
   for (const pub of subdirs(old))
     for (const name of subdirs(join(old, pub)))
@@ -187,11 +197,12 @@ export function migratePluginData(serverData: string, warn: (message: string) =>
           renameSync(from, to);
           n++;
         } catch (e) {
+          blocked.add(to);
           warn(`cannot move plugin data ${from}: ${String(e)}`);
         }
       }
   for (const pub of subdirs(old)) for (const name of subdirs(join(old, pub))) pruneEmpty(join(old, pub, name), plugins);
   pruneEmpty(old, plugins);
   rmSync(join(serverData, ...LEGACY_AUTHDATA), { recursive: true, force: true });
-  return n;
+  return { moved: n, blocked };
 }

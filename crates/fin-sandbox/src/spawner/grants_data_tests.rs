@@ -89,6 +89,13 @@ fn only_the_exact_plugin_data_directories_are_granted() {
         vec![g("/srv/fin/plugins/pdata/@acme/tool/p1/owner/x", FileMode::Read)],
         vec![g("/srv/fin/plugins/pdata/@acme/tool/../p1/owner", FileMode::Read)],
         vec![g("/srv/fin/plugins/pdata/@acme/tool/p1/..", FileMode::Read)],
+        // Names finisherd never writes (review of #310).
+        vec![g(
+            "/srv/fin/plugins/pdata/@acme/tool/p1/session bad",
+            FileMode::ReadWrite,
+        )],
+        vec![g("/srv/fin/plugins/pdata/@acme/tool/p1/.x", FileMode::ReadWrite)],
+        vec![g("/srv/fin/plugins/pdata/@/tool/p1/owner", FileMode::ReadWrite)],
         // The layouts before #310 are no data root any more.
         vec![g("/srv/fin/plugins/data/@acme/tool/p1", FileMode::ReadWrite)],
         vec![g(
