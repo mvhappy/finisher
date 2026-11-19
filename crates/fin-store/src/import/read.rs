@@ -206,12 +206,8 @@ impl ImportPlan {
                     path,
                     why: NotArrivedWhy::Incomplete | NotArrivedWhy::Locked,
                 } => {
-                    let m = std::fs::metadata(path).ok();
-                    Some((
-                        path.clone(),
-                        m.as_ref().map_or(0, |m| m.len()),
-                        m.and_then(|m| m.modified().ok()),
-                    ))
+                    let (len, mtime) = crate::scan::stat_now(path);
+                    Some((path.clone(), len, mtime))
                 }
                 _ => None,
             })

@@ -746,7 +746,8 @@ fn wasm32_hashes_identical() {
 /// median 3.2–3.4 ms (identical runs 2.9–4.7 ms), of which zeno's per-glyph stroker (round
 /// joins, the plan's definition) is 1.4–1.7 ms, fills 0.2–0.3 ms, outlines 0.05 ms,
 /// compositing and quantising the 826 × 180 bitmap the rest; 1.1 ms without a stroke. Accepted
-/// as informational there; Task 26 re-measures on an idle host.
+/// as informational there. Task 26 (2026-11-19, the same VM at load 3.6–6.7): median
+/// 2.9–3.2 ms, p95 3.9–4.2 ms, still over budget (Gitea issue 268).
 #[test]
 fn budget_two_lines_1080() {
     let case = if noto().is_some() {
@@ -769,9 +770,11 @@ fn budget_two_lines_1080() {
     }
     times.sort_by(f64::total_cmp);
     let median = times[times.len() / 2];
+    let p95 = times[(times.len() * 95).div_ceil(100) - 1];
     eprintln!(
-        "budget_two_lines_1080: median {median:.3} ms (min {:.3} ms)",
-        times[0]
+        "budget_two_lines_1080: median {median:.3} ms, p95 {p95:.3} ms (min {:.3} ms, n {})",
+        times[0],
+        times.len()
     );
     let strict = std::env::var("FIN_STRICT_TIMING").is_ok_and(|v| v == "1");
     if strict && !cfg!(debug_assertions) {

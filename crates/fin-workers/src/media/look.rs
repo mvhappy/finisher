@@ -2,13 +2,15 @@
 //! (`eval_frame` over the snapshot, with the worker's measurer), its BLAKE3 against the plan
 //! sample (`PLAN_MISMATCH` on any difference or a missing sample), a GPU render over the
 //! worker's sources, the PNG in `out/`, then `item {item: i, value: LookFrame}`. The result is
-//! a [`LookResult`]. A cancel is seen between frames.
+//! a [`LookResult`]. A cancel is seen between frames. Under `--replay --reference` the frames
+//! are drawn by the CPU reference compositor over the same pictures and no GPU is opened (its
+//! `adapter` is [`reference_adapter`]).
 
-use fin_compositor::{AdapterChoice, AdapterSummary, Compositor, Gpu, GpuRequest};
+use fin_compositor::{AdapterChoice, AdapterSummary, Compositor, Gpu, GpuRequest, RenderOutput};
 use std::time::Instant;
 
 use fin_core::eval::{FramePlan, eval_frame};
-use fin_core::events::payloads::{AdapterPinSource, RenderPhase};
+use fin_core::events::payloads::{AdapterPick, AdapterPinSource, RenderPhase};
 use fin_jobs::worker::JobCtx;
 use fin_jobs::{JobError, StartJob};
 use fin_media::Size;
@@ -44,6 +46,36 @@ pub(super) fn adapter(a: AdapterSummary) -> GpuAdapter {
         pinned: a.pinned,
         pin_source: a.pin_source,
         driver_id: Some(a.driver_id),
+    }
+}
+
+/// The CPU reference's frame (`--replay --reference`, a test-hooks build's: the reference
+/// compositor is test-only, spec §13.2).
+#[cfg(feature = "test-hooks")]
+fn reference_render(plan: &FramePlan, pics: &mut Pictures<'_>, size: Size) -> RenderOutput {
+    fin_compositor::reference::render(plan, pics, size)
+}
+
+#[cfg(not(feature = "test-hooks"))]
+fn reference_render(_: &FramePlan, _: &mut Pictures<'_>, _: Size) -> RenderOutput {
+    unreachable!("`--reference` is refused by a build without test hooks")
+}
+
+/// What a `--reference` look names as its adapter: the CPU reference compositor, no GPU.
+fn reference_adapter() -> GpuAdapter {
+    GpuAdapter {
+        backend: "reference".into(),
+        device_type: "cpu".into(),
+        name: "CPU reference".into(),
+        vendor: 0,
+        device: 0,
+        driver_major: None,
+        software: true,
+        adapters_seen: 0,
+        pick: AdapterPick::Software,
+        pinned: false,
+        pin_source: AdapterPinSource::None,
+        driver_id: None,
     }
 }
 
@@ -119,14 +151,21 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
     warm.fonts.set(&manifest.fonts);
     warm.sources.forget_failures();
     let device_reused = warm.gpu.is_some();
-    gpu(warm)?;
+    let on_reference = warm.reference;
+    if !on_reference {
+        gpu(warm)?;
+    }
     let mut stats = LookStats {
         device_reused,
         worker_jobs: warm.jobs,
         ..LookStats::default()
     };
     let diagnostics = ctx.diagnostics();
-    let gpu_info = warm.gpu.as_ref().expect("made above").gpu.info();
+    let gpu_info = warm.gpu.as_ref().map(|s| s.gpu.info());
+    let backend = gpu_info
+        .as_ref()
+        .map_or("reference", |a| a.backend.as_str())
+        .to_string();
     let rate = snapshot
         .project
         .timelines
@@ -168,9 +207,13 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
             plan.resolution,
         );
         pics.sources.reads = LayerReads::look(params.originals);
-        let state = warm.gpu.as_mut().expect("made above");
         let started = Instant::now();
-        let rendered = state.compositor.render(&state.gpu, &plan, &mut pics, size);
+        let rendered = match warm.gpu.as_mut() {
+            Some(state) if !on_reference => {
+                state.compositor.render(&state.gpu, &plan, &mut pics, size)
+            }
+            _ => Ok(reference_render(&plan, &mut pics, size)),
+        };
         // A caption whose glyphs are not the plan's fails the look (6D Decision 18).
         if let Some(mut e) = pics.take_fatal() {
             e.details["at"] = json!(t);
@@ -190,16 +233,20 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
             // Decode happens inside `render` (the compositor asks the sources for each layer);
             // composite is the rest, less the readback.
             let decode: u64 = src.decodes.iter().map(|d| d.1).sum();
-            let readback = state.compositor.last_readback_micros();
+            let readback = warm
+                .gpu
+                .as_ref()
+                .filter(|_| !on_reference)
+                .map_or(0, |s| s.compositor.last_readback_micros());
             let composite = frame_micros.saturating_sub(decode).saturating_sub(readback);
             for &(backend, micros) in &src.decodes {
                 warm.render_stats
                     .record(RenderPhase::Decode, backend, micros);
             }
             warm.render_stats
-                .record(RenderPhase::Composite, &gpu_info.backend, composite);
+                .record(RenderPhase::Composite, &backend, composite);
             warm.render_stats
-                .record(RenderPhase::Readback, &gpu_info.backend, readback);
+                .record(RenderPhase::Readback, &backend, readback);
             render_micros += frame_micros;
         }
         let rendered = match rendered {
@@ -258,7 +305,7 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
             sources_reused: stats.sources_reused,
         }));
     }
-    let adapter = adapter(gpu_info);
+    let adapter = gpu_info.map_or_else(reference_adapter, adapter);
     let result = LookResult {
         frames,
         skipped,

@@ -20,6 +20,7 @@
 // of export commit temporaries a killed server left, started here, before any job runs; once the
 // engine runs, the export record's entries settle as their jobs end (and at start for those that
 // ended meanwhile), so only settled ones are ever pruned (Task 13 delayed review).
+import type { DatabaseSync } from "node:sqlite";
 import type { CommittedTx } from "@finisher/core-types";
 import { testHooks } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -51,6 +52,7 @@ import { exportRecordSettler, sweepExportTemporaries } from "./destination.ts";
 import { MEDIA_RENDER } from "../jobs/kinds/media.render.ts";
 import { RenderHooks } from "./render-hooks.ts";
 import { type MatteStagings, matteStagings } from "./matte-staging.ts";
+import { VettedOriginals } from "./vetted.ts";
 
 export interface MediaWiring {
   /** The capability URL tokens (Task 17), dropped with their principal. */
@@ -78,7 +80,7 @@ export interface MediaWiring {
     engine: JobEngine,
     library: Pick<LibraryService, "registerStage" | "registry">,
     projects: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf">,
-  ) => { readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs: ThumbsService; readonly frames: FramesService; readonly pcm: PcmService; readonly wave: WaveService; readonly mattes?: MatteStagings };
+  ) => { readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs: ThumbsService; readonly frames: FramesService; readonly pcm: PcmService; readonly wave: WaveService; readonly mattes?: MatteStagings; readonly vetted?: VettedOriginals };
 }
 
 /**
@@ -91,8 +93,10 @@ export function probeAtStart(libraries: number, env: Readonly<Record<string, str
   return libraries > 0 || (!testBuild && pinFirst(env));
 }
 
-export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets, "onDrop">, log: (message: string) => void, serverData?: string): MediaWiring {
+export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets, "onDrop">, log: (message: string) => void, serverData?: string, control?: DatabaseSync): MediaWiring {
   const capTokens = new CapTokens();
+  // 6E Task 25: the originals this server vetted (in `control.db`, never in a project).
+  const vetted = control === undefined ? undefined : new VettedOriginals(control, { log });
   const setting = process.env.FIN_SHADER_CACHE;
   const shaderCache = serverData === undefined ? undefined : new ShaderCache({ serverData, enabled: setting !== "off", warm: testHooks === undefined ? setting !== "off" : setting === "on", log });
   tickets.onDrop((pred) => capTokens.dropWhere(pred));
@@ -126,6 +130,8 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
     // NODE-4: on the branch the record was written on (a merge's or pick's too, through the
     // registry's `history`), coalesced per branch so a burst of commits reads one snapshot.
     onCommitted: (id, committed) => {
+      // 6E Task 25: an asset a record removed (an `asset.remove`, an undo of its add) loses its vetted row.
+      vetted?.recorded(id, committed);
       const items = itemsOf(committed);
       if (items.length > 0) {
         if (pcm === undefined) early.add(id);
@@ -185,7 +191,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       // 6B-2 Task 16: frame feeds; a cached answer without a driver identity is probed again by a
       // capability job of its own (the cache keeps its answer for the run).
       const frames = makeFramesService({ registry: projects, engine, capabilities, reprobe: capabilityReprobe(engine), cache: () => mediaCache.cache });
-      return { capabilities, proxies, thumbs: makeThumbsService({ engine, capabilities, proxies, cache: () => mediaCache.cache }), frames, pcm, wave, ...(mattes === undefined ? {} : { mattes }) };
+      return { capabilities, proxies, thumbs: makeThumbsService({ engine, capabilities, proxies, cache: () => mediaCache.cache }), frames, pcm, wave, ...(mattes === undefined ? {} : { mattes }), ...(vetted === undefined ? {} : { vetted }) };
     },
   };
 }

@@ -14,6 +14,10 @@ import { rootArg, walk } from "./walk.mjs";
 //   `backend::test_hook`, which is off without the feature: a direct `env::var`/`var_os` of
 //   one in `crates/fin/src`, by name or through its `*_ENV` constant, is TEST_HOOK_UNGUARDED.
 const root = rootArg();
+// Test-only features: any crate's `test-hooks` or `test-http`, and `fin-compositor`'s CPU
+// reference (spec 6 §13.2: the oracle never ships; 6D Task 25 review).
+const TEST_ONLY_LINE = /(?: feature "(?:test-hooks|test-http)"|^fin-compositor feature "reference")/;
+const TEST_ONLY = new RegExp(TEST_ONLY_LINE.source, "m");
 let failed = false;
 const r = spawnSync(
   "cargo",
@@ -25,10 +29,8 @@ if (r.error || r.status !== 0) {
   process.stderr.write(r.stderr ?? "");
   console.log(`TEST_HOOKS_IN_BUILD: cargo tree failed${r.error ? ` (${r.error.message})` : ""}`);
   failed = true;
-} else if (/ feature "(test-hooks|test-http)"/.test(r.stdout)) {
-  const lines = r.stdout
-    .split("\n")
-    .filter((l) => l.includes('feature "test-hooks"') || l.includes('feature "test-http"'));
+} else if (TEST_ONLY.test(r.stdout)) {
+  const lines = r.stdout.split("\n").filter((l) => TEST_ONLY_LINE.test(l));
   console.log(`TEST_HOOKS_IN_BUILD: the default members' build enables ${[...new Set(lines)].join(", ")}; keep crates that enable them out of default-members`);
   failed = true;
 }

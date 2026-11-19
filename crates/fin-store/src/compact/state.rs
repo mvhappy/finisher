@@ -1,7 +1,8 @@
-//! What compaction remembers between runs: the manifests seen and their grace periods (in
-//! memory: a grace period is never carried over a restart or a lost lease), and the
-//! abandoned ones (in the database's `meta`, `compactionAbandoned`: an abandoned manifest is
-//! never acted on again, across restarts, until `fin project compact` checks it again).
+//! What compaction remembers between runs: the manifests seen and their grace periods, and
+//! the orphan packs and since when (in memory: a grace period is never carried over a
+//! restart or a lost lease), and the abandoned ones (in the database's `meta`, `compactionAbandoned`: an abandoned manifest is
+//! never acted on again, across restarts, until `fin project compact` checks it again or
+//! `super::cleanup` removes it).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -83,7 +84,18 @@ pub(super) struct Seen {
     pub(super) grace_ends_ms: Option<i64>,
     pub(super) state: State,
     pub(super) retry_at: Option<Instant>,
+    /// When this server, holding the lease, first saw it abandoned (`super::cleanup`: the
+    /// manifest is removed one grace period later if it still does not check out).
+    pub(super) abandoned_at: Option<Instant>,
+    /// When this server, holding the lease, first listed it.
+    pub(super) listed_at: Instant,
 }
+
+/// Why a manifest whose packs have not all arrived a grace period after it was listed is
+/// abandoned, when every segment it replaces is here: its packs were deleted as orphans
+/// before it arrived (or never come), so it can never finish and must not block phase 1.
+pub(super) const PACKS_NEVER_ARRIVED: &str =
+    "its packs never arrived, and every segment it replaces is still here";
 
 impl Seen {
     /// A manifest this server just wrote, its packs and snapshot in place.
@@ -94,6 +106,8 @@ impl Seen {
             grace_ends_ms: Some(ends_ms),
             state: State::Grace,
             retry_at: None,
+            abandoned_at: None,
+            listed_at: now,
         }
     }
 
@@ -112,6 +126,9 @@ impl Seen {
 #[derive(Default)]
 pub(crate) struct CompactState {
     pub(super) seen: BTreeMap<ManifestName, Seen>,
+    /// Packs no manifest names whose replaced segments are all present, by hash, and since
+    /// when (`super::cleanup`; in memory, forgotten with the lease like a grace period).
+    pub(super) orphans: HashMap<String, super::cleanup::Orphan>,
     /// Phase 1 of a branch that had to wait is retried after this.
     pub(super) retry_plan: HashMap<String, Instant>,
     pub(super) last_run_ms: Option<i64>,
@@ -148,7 +165,7 @@ pub(super) fn grace_of(store: &Store, m: Option<&Manifest>) -> Duration {
 }
 
 /// The regular, downloaded files directly in `dir`.
-fn present_files(dir: &Path) -> HashSet<String> {
+pub(super) fn present_files(dir: &Path) -> HashSet<String> {
     // Nothing is present through a link (`crate::reserved`).
     if crate::reserved::no_links(dir).is_err() {
         return HashSet::new();
@@ -322,6 +339,8 @@ pub(super) fn observe(
                     manifest,
                     observed: None,
                     grace_ends_ms: None,
+                    abandoned_at: matches!(state, State::Abandoned(_)).then_some(now),
+                    listed_at: now,
                     state,
                     retry_at: None,
                 },
@@ -339,12 +358,21 @@ pub(super) fn observe(
         };
         let complete = m.packs.iter().all(|p| segs.contains(p))
             && m.snapshot.as_ref().is_none_or(|n| snaps.contains(n));
+        let g = grace_of(store, Some(m));
         if complete {
-            let g = grace_of(store, Some(m));
             let s = store.compact.seen.get_mut(name).expect("inserted above");
             s.observed = Some(now);
             s.grace_ends_ms =
                 Some(now_ms.saturating_add(i64::try_from(g.as_millis()).unwrap_or(i64::MAX)));
+        } else if now.saturating_duration_since(s.listed_at) >= g
+            && m.replaced.iter().all(|r| segs.contains(r))
+        {
+            let why = PACKS_NEVER_ARRIVED.to_string();
+            gone.insert(label.clone(), why.clone());
+            set_abandoned(store, &gone)?;
+            let s = store.compact.seen.get_mut(name).expect("inserted above");
+            s.state = State::Abandoned(why);
+            s.abandoned_at = Some(now);
         }
     }
     Ok(Observed::Listed)
