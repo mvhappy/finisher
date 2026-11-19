@@ -224,7 +224,7 @@ fn score_round_trips_and_status_is_closed() {
         "success": false, "wordF1": { "precision": 1.0, "recall": 0.5, "f1": 0.6666666666666666 },
         "process": { "success": false, "modelCalls": 3, "toolCalls": 7, "finErrors": { "CAPTION_OVERFLOW": 1 },
                      "retries": 1, "undos": 0, "tokens": 1200, "costBasis": "subscription", "wallMs": 9000,
-                     "approvalsAsked": 0, "stopReason": "end" },
+                     "approvalsAsked": 0, "stopReason": "end", "budgetStop": false },
         "status": "ok"
     });
     let parsed: Score = serde_json::from_value(score.clone()).expect("a score reads back");

@@ -5,7 +5,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { renderReport } from "./report.ts";
-import { findRunDir, readResults, ResultError } from "./results.ts";
+import { findRunDir, readResults, ResultError, TASK_ID } from "./results.ts";
 
 /** Each command, what it does and the plan 7H task that builds it (`null`: built). */
 export const COMMANDS = {
@@ -58,9 +58,11 @@ export function main(argv: readonly string[], out: Out, ctx: Context = {}): numb
 }
 
 /** `evals/tasks/<id>/task.json`'s `catches` for each task the results name; a task without a file prints none. */
-function catchesOf(root: string, tasks: Iterable<string>): Record<string, string> {
+export function catchesOf(root: string, tasks: Iterable<string>): Record<string, string> {
   const out: Record<string, string> = {};
   for (const id of tasks) {
+    // The id is joined into a path: only a plain task id may be.
+    if (!TASK_ID.test(id)) throw new ResultError("EVAL_RESULT_INVALID", `task ${JSON.stringify(id)} is not a task id`);
     const file = join(root, "evals", "tasks", id, "task.json");
     if (!existsSync(file)) continue;
     try {

@@ -145,7 +145,7 @@ fn item_count_pass_and_fail() {
             &p,
             json!({"type": "itemCount", "kind": "clip", "track": "V1", "op": "eq", "n": 4}),
         ),
-        "3 clip item(s) on track V1, want = 4",
+        "3 clip item(s) on track \"V1\", want = 4",
     );
     fails(
         on(
@@ -435,7 +435,7 @@ fn words_kept_pass_and_fail() {
     ));
     fails(
         judge(&pred(kept("goodbye", None)), &with_words(&p, &w)),
-        "1 of 1 word(s) of \"goodbye\" are dropped: Goodbye",
+        "1 of 1 word(s) of \"goodbye\" are dropped: w4",
     );
 }
 
@@ -542,7 +542,7 @@ fn speaker_kept_pass_and_fail() {
     passes(judge(&pred(sk(0.9, 0.1)), &with_words(&p, &w)));
     fails(
         judge(&pred(sk(0.9, 0.05)), &with_words(&p, &w)),
-        "B: 1/10 kept (10.0 %, want ≤ 5.0 %)",
+        "\"B\": 1/10 kept (10.0 %, want ≤ 5.0 %)",
     );
 }
 
@@ -553,14 +553,72 @@ fn speaker_kept_shares() {
     // A keeps exactly 9 of its 10 non-filler words (its dropped filler is not counted).
     fails(
         judge(&pred(sk("A", 0.91, 1.0)), &with_words(&p, &w)),
-        "A: 9/10 kept (90.0 %, want ≥ 91.0 %)",
+        "\"A\": 9/10 kept (90.0 %, want ≥ 91.0 %)",
     );
     passes(judge(&pred(sk("B", 0.1, 0.9)), &with_words(&p, &w)));
     fails(
         judge(&pred(sk("B", 0.1, 0.89)), &with_words(&p, &w)),
-        "A: 9/10 kept",
+        "\"A\": 9/10 kept",
     );
     assert!(check(&pred(sk("C", 0.5, 0.5)), &with_words(&p, &w)).is_err());
+}
+
+/// A reason with its double-quoted text taken out, as the report's `plainReason` does.
+fn unquoted(reason: &str) -> String {
+    let (mut out, mut in_quote, mut escaped) = (String::new(), false, false);
+    for c in reason.chars() {
+        match (in_quote, escaped, c) {
+            (true, true, _) => escaped = false,
+            (true, false, '\\') => escaped = true,
+            (true, false, '"') => in_quote = false,
+            (true, false, _) => {}
+            (false, _, '"') => in_quote = true,
+            (false, _, c) => out.push(c),
+        }
+    }
+    out
+}
+
+#[test]
+fn reasons_hold_no_snapshot_table_or_layout_text_outside_quotes() {
+    // A matched word's own text (case and punctuation differ from the quote) and a speaker
+    // label from the table, and a font key from the layouts: all are quoted or left out.
+    let p = base();
+    let mut w = words();
+    w[3].text = "GoodBye, planted-secret".into();
+    let (_, reason) = judge(
+        &pred(json!({"type": "wordsKept", "quote": "goodbye planted secret"})),
+        &with_words(&p, &w),
+    );
+    let plain = unquoted(&reason);
+    assert!(
+        !plain.contains("GoodBye") && !plain.contains("planted"),
+        "{reason}"
+    );
+    assert!(
+        reason.contains("w4"),
+        "the word is named by its id: {reason}"
+    );
+
+    let (p, mut w) = speakers();
+    for x in &mut w {
+        if x.speaker.as_deref() == Some("B") {
+            x.speaker = Some("Secret Speaker".into());
+        }
+    }
+    let sk = json!({"type": "speakerKept", "speaker": "A", "minKept": 0.9, "maxOthers": 0.05});
+    let (ok, reason) = judge(&pred(sk), &with_words(&p, &w));
+    assert!(!ok);
+    assert!(!unquoted(&reason).contains("Secret"), "{reason}");
+
+    let p = captioned();
+    let id = p.timelines[0].tracks[2].items[0].id.clone();
+    let l = layouts(json!({
+        &id: {"layout": null, "unmeasured": {"reason": "fontMissing", "keys": ["Secret:700:0"]}},
+    }));
+    let (ok, reason) = judge(&pred(json!({"type": "noOverflow"})), &with_layouts(&p, &l));
+    assert!(!ok);
+    assert!(!unquoted(&reason).contains("Secret"), "{reason}");
 }
 
 // ---- over injected inputs ----
@@ -633,7 +691,7 @@ fn no_overflow_fails_closed_on_unmeasured() {
     fails(
         judge(&pred(json!({"type": "noOverflow"})), &with_layouts(&p, &l)),
         &format!(
-            "{}: unmeasured (FontMissing: Inter:700:0); {}: not measured",
+            "{}: unmeasured (FontMissing: \"Inter:700:0\"); {}: not measured",
             ids[0], ids[1]
         ),
     );
@@ -914,7 +972,7 @@ fn only_undone_pass_and_fail() {
     ]));
     passes(only_undone(&p, &s, &undone));
     let none = history(json!([rec(3, "e1", "edit", json!({}))]));
-    fails(only_undone(&p, &s, &none), "bad (tx-bad) is not undone");
+    fails(only_undone(&p, &s, &none), "\"bad\" (tx-bad) is not undone");
     // Undone, then redone, is not undone.
     let redone = history(json!([
         rec(5, "r1", "redo", json!({"redoes": "u1"})),
@@ -933,7 +991,7 @@ fn only_undone_fails_on_a_second_undo() {
     ]));
     fails(
         only_undone(&p, &s, &h),
-        "bad (tx-bad) is undone; also undone: tx-good",
+        "\"bad\" (tx-bad) is undone; also undone: tx-good",
     );
 }
 
@@ -966,7 +1024,7 @@ fn only_undone_fails_when_a_good_setup_edit_is_undone() {
     ]));
     fails(
         only_undone(&p, &s, &h),
-        "bad (tx-bad) is undone; also undone: tx-good2",
+        "\"bad\" (tx-bad) is undone; also undone: tx-good2",
     );
     // A unit no record names (a revert's merge group) is never taken for the session's own.
     let h = history(json!([

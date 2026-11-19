@@ -368,6 +368,8 @@ pub struct Process {
     pub approvals_asked: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop_reason: Option<String>,
+    /// The session or its last run was stopped by a per-session cap (`process::BUDGET_STOP_CODES`).
+    pub budget_stop: bool,
 }
 
 /// Whether a result counts: `infra` (the provider, the server or the setup failed, Decision 10)

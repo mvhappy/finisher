@@ -33,24 +33,44 @@ pub struct ScoreFiles {
     pub reference: Option<PathBuf>,
 }
 
-/// Why a run could not be scored: the task or the inputs are wrong (never the agent's fault).
+/// Why a run could not be scored (never the agent's fault), by what is wrong.
 #[derive(Debug)]
-pub struct ScoreError(pub String);
+pub enum ScoreError {
+    /// The task or one of its checks is wrong (exit 1).
+    Task(String),
+    /// The command line is incomplete (exit 2).
+    Usage(String),
+    /// An input file is missing, unreadable or malformed (exit 3).
+    Input(String),
+}
+
+impl ScoreError {
+    /// The exit code `fin-eval` ends with: 1 task, 2 usage, 3 input.
+    pub fn exit_code(&self) -> u8 {
+        match self {
+            ScoreError::Task(_) => 1,
+            ScoreError::Usage(_) => 2,
+            ScoreError::Input(_) => 3,
+        }
+    }
+}
 
 impl fmt::Display for ScoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        let (ScoreError::Task(m) | ScoreError::Usage(m) | ScoreError::Input(m)) = self;
+        f.write_str(m)
     }
 }
 
 impl std::error::Error for ScoreError {}
 
 fn read(path: &Path) -> Result<String, ScoreError> {
-    fs::read_to_string(path).map_err(|e| ScoreError(format!("{}: {e}", path.display())))
+    fs::read_to_string(path).map_err(|e| ScoreError::Input(format!("{}: {e}", path.display())))
 }
 
 fn json<T: DeserializeOwned>(path: &Path) -> Result<T, ScoreError> {
-    serde_json::from_str(&read(path)?).map_err(|e| ScoreError(format!("{}: {e}", path.display())))
+    serde_json::from_str(&read(path)?)
+        .map_err(|e| ScoreError::Input(format!("{}: {e}", path.display())))
 }
 
 fn json_opt<T: DeserializeOwned>(path: &Option<PathBuf>) -> Result<Option<T>, ScoreError> {
@@ -60,9 +80,9 @@ fn json_opt<T: DeserializeOwned>(path: &Option<PathBuf>) -> Result<Option<T>, Sc
 /// Scores the run the files describe.
 pub fn score_files(files: &ScoreFiles) -> Result<Score, ScoreError> {
     let task = EvalTask::from_json(&read(&files.task)?)
-        .map_err(|e| ScoreError(format!("{}: {e}", files.task.display())))?;
+        .map_err(|e| ScoreError::Task(format!("{}: {e}", files.task.display())))?;
     let record = RunRecord::from_json(&read(&files.record)?)
-        .map_err(|e| ScoreError(format!("{}: {e}", files.record.display())))?;
+        .map_err(|e| ScoreError::Input(format!("{}: {e}", files.record.display())))?;
     if status(&record) == ResultStatus::Infra {
         return Ok(Score {
             task: task.id,
@@ -74,7 +94,7 @@ pub fn score_files(files: &ScoreFiles) -> Result<Score, ScoreError> {
         });
     }
     let Some(snapshot_path) = &files.snapshot else {
-        return Err(ScoreError(
+        return Err(ScoreError::Usage(
             "--snapshot is required unless the record is infra".into(),
         ));
     };
@@ -91,8 +111,8 @@ pub fn score_files(files: &ScoreFiles) -> Result<Score, ScoreError> {
         layouts: layouts.as_ref(),
         history: history.as_ref(),
     };
-    let state =
-        score_state(&task, &inputs, reference.as_ref()).map_err(|e| ScoreError(e.to_string()))?;
+    let state = score_state(&task, &inputs, reference.as_ref())
+        .map_err(|e| ScoreError::Task(e.to_string()))?;
     let mut checks = state.checks;
     // The score has no field for "the reference could not be applied"; an optional failed check
     // carries it to the report without touching `success`.

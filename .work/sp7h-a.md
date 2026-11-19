@@ -5,7 +5,7 @@ Plan docs/superpowers/plans/2026-11-17-sub-project-7h-eval-harness.md Batch A; l
 
 ## Status
 - Tasks 1-4 merged; review of 1-4 done; JS fixes (6f2879de) and Rust fixes (0a4d8bb1) merged
-- Task 5 merged (7c5c7613); review 2 (Task 5 + fixes): earlier fixes confirmed; 2 blockers (budget-stop codes, word texts in reasons) + 4 optional on sp7h-a-fix2; full set on 389f7ac8 running (olhapi-t3code)
+- Task 5 merged (7c5c7613); review 2 fixes (budgetStop, word ids, result whitelist, exit codes, per-CLI repeat, readResults check) on sp7h-a-fix2; full set on 389f7ac8 running (olhapi-t3code)
 - Integration merged in (48fd57be): TASKS.md retired; 7H tracker is Gitea #168
 - Spring dropped (sign-in-only download); reframe-9x16 on generated media; film excerpts = pinned source + setup clip range
 - Task 6 agreed with 7E-2: branch sp7h-t6-trigger from integration after AM-0 lands (est. 2026-11-20/21); 7E-2 reviews; migration number after AM-0; contract types beside AM-0's

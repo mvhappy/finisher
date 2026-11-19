@@ -25,6 +25,16 @@ pub const INFRA_CODES: [&str; 7] = [
     "SERVER_RESTART",
 ];
 
+/// The stops by a per-session cap, as the server writes them (Decisions 9, 11): the run caps a
+/// turn completes with (`modelCallCap`, `toolCallCap`: `agent/builtin/loop.ts`,
+/// `agent/claude/session.ts`) and the budget gate's `BUDGET_EXCEEDED` (a session's reason or a
+/// run's stop), compared as codes (`modelCallCap` is `MODEL_CALL_CAP`). A closed list: a code
+/// that merely mentions a timeout or a budget (`TOOL_TIMEOUT`, `JOB_TIMEOUT`, `WAIT_TIMEOUT`,
+/// `MODEL_CONTEXT_EXCEEDED`) is not a cap.
+// Task 8: the wall-clock stop code does not exist on the server yet; add it here (and to the
+// fixture in `packages/eval/src/report.fixtures.ts`) when Task 8's subscription guard writes it.
+pub const BUDGET_STOP_CODES: [&str; 3] = ["MODEL_CALL_CAP", "TOOL_CALL_CAP", "BUDGET_EXCEEDED"];
+
 /// One session's run record.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -197,7 +207,18 @@ pub fn process(record: &RunRecord, success: bool) -> Process {
         stop_reason: last_run(record)
             .and_then(|r| r.stop_reason.clone())
             .or_else(|| record.session.status_reason.clone()),
+        budget_stop: stop_codes(record).any(|c| BUDGET_STOP_CODES.contains(&c.as_str())),
     }
+}
+
+/// The codes that stopped the session: its status reason and the last run's stop.
+fn stop_codes(record: &RunRecord) -> impl Iterator<Item = String> + '_ {
+    record
+        .session
+        .status_reason
+        .iter()
+        .chain(last_run(record).and_then(|r| r.stop_reason.as_ref()))
+        .map(|r| code_of(r))
 }
 
 /// Whether the run is a result (`ok`) or failed for a reason outside the agent (`infra`,
@@ -208,12 +229,7 @@ pub fn process(record: &RunRecord, success: bool) -> Process {
 pub fn status(record: &RunRecord) -> ResultStatus {
     // Task 8: `PROVIDER_RATE_LIMITED` and the CLIs' plan-limit stops are not infra here; the
     // subscription guard maps them (it stops the whole run instead of retrying the result).
-    let infra = record
-        .session
-        .status_reason
-        .iter()
-        .chain(last_run(record).and_then(|r| r.stop_reason.as_ref()))
-        .any(|r| INFRA_CODES.contains(&code_of(r).as_str()));
+    let infra = stop_codes(record).any(|c| INFRA_CODES.contains(&c.as_str()));
     if infra {
         ResultStatus::Infra
     } else {

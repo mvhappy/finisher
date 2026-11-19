@@ -84,6 +84,15 @@ fn shown(item: &Item) -> Option<String> {
     }
 }
 
+/// Texts for a reason, each quoted (a report strips what is quoted).
+fn quoted(texts: &[String]) -> String {
+    texts
+        .iter()
+        .map(|t| format!("{t:?}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 impl Cx<'_> {
     pub(super) fn caption_coverage(&self, range: TimeRange, min: f64) -> Outcome {
         let (a, b) = range_s(range)?;
@@ -197,7 +206,7 @@ impl Cx<'_> {
         } else {
             match all().find(|i| i.id == target) {
                 Some(i) => i,
-                None => return fail(format!("no item {target}")),
+                None => return fail(format!("no item {target:?}")),
             }
         };
         let got = match self.item_text(item, slot) {
@@ -247,9 +256,8 @@ impl Cx<'_> {
                 [] => return Ok(None),
                 _ => {
                     return Err(Err(format!(
-                        "template {asset} has {} text slots ({}); name one with #<slot>",
-                        text_slots.len(),
-                        text_slots.join(", ")
+                        "template {asset} has {} text slots ({text_slots:?}); name one with #<slot>",
+                        text_slots.len()
                     )));
                 }
             },
@@ -257,10 +265,10 @@ impl Cx<'_> {
         match slots.get(&id) {
             Some(ParamValue::Text(s)) => Ok(Some(s.clone())),
             Some(other) => Err(fail(format!(
-                "slot {id} of {} is not text: {other:?}",
+                "slot {id:?} of {} is not text: {other:?}",
                 item.id
             ))),
-            None => Err(fail(format!("slot {id} of {} is not set", item.id))),
+            None => Err(fail(format!("slot {id:?} of {} is not set", item.id))),
         }
     }
 
@@ -357,7 +365,7 @@ impl Cx<'_> {
                         if u.keys.is_empty() {
                             String::new()
                         } else {
-                            format!(": {}", u.keys.join(", "))
+                            format!(": {}", quoted(&u.keys))
                         }
                     )),
                     (None, None) => bad.push(format!("{}: unmeasured (no reason given)", item.id)),
@@ -448,7 +456,7 @@ impl Cx<'_> {
         verdict(
             ok,
             format!(
-                "{label} ({target}) is {}undone{what}",
+                "{label:?} ({target}) is {}undone{what}",
                 if undone.contains(target.as_str()) {
                     ""
                 } else {

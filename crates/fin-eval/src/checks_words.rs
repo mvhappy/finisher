@@ -115,7 +115,7 @@ impl Cx<'_> {
         let wrong: Vec<&str> = idx
             .iter()
             .filter(|&&i| kept[i] != keep)
-            .map(|&i| words[i].text.as_str())
+            .map(|&i| words[i].id.as_str())
             .collect();
         let which = occurrence.map_or_else(String::new, |k| format!(" (occurrence {k})"));
         let (verb, not) = if keep {
@@ -129,11 +129,18 @@ impl Cx<'_> {
                 idx.len()
             ));
         }
+        // By id: a word's text is the transcript's, which a report holds no copy of.
         fail(format!(
-            "{} of {} word(s) of {quote:?}{which} are {not}: {}",
+            "{} of {} word(s) of {quote:?}{which} are {not}: {}{}",
             wrong.len(),
             idx.len(),
-            wrong.join(" ")
+            wrong
+                .iter()
+                .take(10)
+                .copied()
+                .collect::<Vec<_>>()
+                .join(", "),
+            if wrong.len() > 10 { ", …" } else { "" }
         ))
     }
 
@@ -191,7 +198,7 @@ impl Cx<'_> {
         };
         let own = pct(k, n);
         let mut parts = vec![format!(
-            "{speaker}: {k}/{n} kept ({:.1} %, want ≥ {:.1} %)",
+            "{speaker:?}: {k}/{n} kept ({:.1} %, want ≥ {:.1} %)",
             own * 100.0,
             min_kept * 100.0
         )];
@@ -201,7 +208,7 @@ impl Cx<'_> {
             if share > max_others {
                 ok = false;
                 parts.push(format!(
-                    "{s}: {k}/{n} kept ({:.1} %, want ≤ {:.1} %)",
+                    "{s:?}: {k}/{n} kept ({:.1} %, want ≤ {:.1} %)",
                     share * 100.0,
                     max_others * 100.0
                 ));

@@ -24,6 +24,9 @@ export interface Facts {
   readonly stop?: string;
 }
 
+/** The stops `fin-eval` marks `budgetStop` (`crates/fin-eval/src/process.rs`). */
+const BUDGET_STOPS = ["modelCallCap", "toolCallCap", "BUDGET_EXCEEDED"];
+
 const VARIANT: Readonly<Record<string, string>> = { claude: "claudeCode:default", codex: "codex:default" };
 
 /** A record of a session: counts only, as `record.ts` writes them. */
@@ -74,6 +77,7 @@ export function resultOf(f: Facts): ResultEntry {
       wallMs: f.wallMs ?? 10_000,
       approvalsAsked: 0,
       ...(f.stop === undefined ? {} : { stopReason: f.stop }),
+      budgetStop: f.stop !== undefined && BUDGET_STOPS.includes(f.stop),
     },
   };
   return { key: resultKey(f.cli, f.task, attempt), cli: f.cli, variant: f.variant ?? VARIANT[f.cli] ?? `${f.cli}:default`, task: f.task, attempt, score, record: recordFor(f) };
@@ -86,7 +90,7 @@ export function skippedOf(cli: string, task: string, reason: string): ResultEntr
     checks: [],
     success: false,
     status: "skipped",
-    process: { success: false, modelCalls: 0, toolCalls: 0, finErrors: {}, retries: 0, undos: 0, tokens: 0, wallMs: 0, approvalsAsked: 0 },
+    process: { success: false, modelCalls: 0, toolCalls: 0, finErrors: {}, retries: 0, undos: 0, tokens: 0, wallMs: 0, approvalsAsked: 0, budgetStop: false },
   };
   return { key: resultKey(cli, task, 1), cli, variant: VARIANT[cli] ?? `${cli}:default`, task, attempt: 1, score, record: null, reason };
 }
@@ -122,7 +126,7 @@ export function runB(): ResultEntry[] {
     resultOf({ cli: "codex", task: "crossfade-all", failed: { cuts: "3 of 4 cuts have a 12-frame transition" }, undos: 1, tokens: 95_000, wallMs: 155_000 }),
     resultOf({ cli: "claude", task: "mute-range", status: "infra", attempt: 1, stop: "PROVIDER_UNAVAILABLE", tokens: 0, wallMs: 3_000 }),
     resultOf({ cli: "claude", task: "mute-range", status: "infra", attempt: 2, stop: "PROVIDER_UNAVAILABLE", tokens: 0, wallMs: 2_500 }),
-    resultOf({ cli: "codex", task: "mute-range", stop: "BUDGET_EXCEEDED", modelCalls: 60, toolCalls: 140, tokens: 612_000, wallMs: 1_200_000 }),
+    resultOf({ cli: "codex", task: "mute-range", stop: "modelCallCap", modelCalls: 60, toolCalls: 140, tokens: 612_000, wallMs: 1_200_000 }),
     resultOf({ cli: "claude", task: "undo-wrong-edit", status: "infra", attempt: 1, stop: "PROVIDER_OVERLOADED", tokens: 0, wallMs: 1_000 }),
     resultOf({ cli: "claude", task: "undo-wrong-edit", attempt: 2, tokens: 52_000, wallMs: 75_000 }),
     resultOf({ cli: "codex", task: "undo-wrong-edit", tokens: 51_000, wallMs: 70_000 }),

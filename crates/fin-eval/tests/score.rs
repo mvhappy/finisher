@@ -212,3 +212,81 @@ fn score_a_reference_without_words_is_an_optional_failed_check() {
     );
     assert!(s.success, "an optional check never fails the task");
 }
+
+#[test]
+fn score_exit_codes_tell_a_task_error_a_usage_error_and_an_input_error_apart() {
+    let d = Dir::new("exit");
+    let code = |o: &Output| o.status.code();
+    // 3: an input file that is missing or unreadable (the task, the snapshot, the record).
+    let missing = d.0.join("nope.json");
+    let ok_task = d.put("task.json", &task());
+    let ok_snap = d.put("snap.json", &snapshot());
+    let ok_rec = d.put("record.json", &record("endTurn", None));
+    for args in [
+        vec![
+            ("task", &missing),
+            ("record", &ok_rec),
+            ("snapshot", &ok_snap),
+        ],
+        vec![
+            ("task", &ok_task),
+            ("record", &missing),
+            ("snapshot", &ok_snap),
+        ],
+        vec![
+            ("task", &ok_task),
+            ("record", &ok_rec),
+            ("snapshot", &missing),
+        ],
+        vec![("task", &ok_task), ("record", &ok_rec), ("snapshot", &d.0)],
+    ] {
+        let args: Vec<(&str, &Path)> = args.into_iter().map(|(k, v)| (k, v.as_path())).collect();
+        let out = score(&args);
+        assert_eq!(
+            code(&out),
+            Some(3),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(out.stdout.is_empty());
+    }
+    // 1: a task error (a check that is itself wrong).
+    let mut t = task();
+    t["checks"][0]["pred"] = json!({"type": "wordsKept", "quote": "hi"});
+    let words = json!([
+        {"asset": "a1", "id": "w1", "startUs": 0, "endUs": 100, "text": "hi"},
+        {"asset": "a1", "id": "w2", "startUs": 200, "endUs": 300, "text": "hi"},
+    ]);
+    let out = score(&[
+        ("task", &d.put("bad-task.json", &t)),
+        ("words", &d.put("words.json", &words)),
+        ("snapshot", &ok_snap),
+        ("record", &ok_rec),
+    ]);
+    assert_eq!(
+        code(&out),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // 2: a usage error (no --record; an unknown option; a missing snapshot for an ok record).
+    let out = score(&[("task", &ok_task)]);
+    assert_eq!(code(&out), Some(2));
+    let out = score(&[("task", &ok_task), ("record", &ok_rec)]);
+    assert_eq!(
+        code(&out),
+        Some(2),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_fin-eval"))
+        .args(["score", "--bogus", "x"])
+        .output()
+        .unwrap();
+    assert_eq!(code(&out), Some(2));
+    // The help documents all three.
+    let help = String::from_utf8_lossy(&out.stderr);
+    for line in ["1 ", "2 ", "3 "] {
+        assert!(help.contains(&format!("exit {line}")), "{help}");
+    }
+}

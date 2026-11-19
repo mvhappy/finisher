@@ -120,7 +120,7 @@ pub fn us(v: i64) -> Rational {
 }
 
 fn err(e: fin_core::CoreError) -> String {
-    format!("{}: {}", e.code, e.message)
+    format!("{}: {:?}", e.code, e.message)
 }
 
 impl Coverage {
