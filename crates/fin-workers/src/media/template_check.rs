@@ -26,6 +26,10 @@
 //! unreadable animation: `{reason: loadFailed}`; a slot document thorvg refuses: `{reason:
 //! slots}`, with the `slot` refused alone; a frame it cannot draw: `{reason: renderFailed}`).
 //!
+//! A change to which templates pass bumps `TEMPLATE_CHECK_RULES` in finisherd
+//! (`apps/finisherd/src/jobs/kinds/media.templateCheck.ts`), a part of every verdict's key, so the
+//! passes kept under the old rules are checked again (2: each bound slot alone, #239).
+//!
 //! `test-hooks` builds read a marker in the animation's JSON (`fin-test:templateCheck:…`,
 //! `test_family/template_hooks.rs`) that makes the check crash, hang or burst past a lowered
 //! address-space limit, so the host's mapping is tested without a real exploit.
