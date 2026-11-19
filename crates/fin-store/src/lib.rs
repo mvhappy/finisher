@@ -21,6 +21,7 @@ mod create;
 mod db;
 mod dblock;
 mod derived;
+pub mod devices;
 mod diffs;
 mod drops_index;
 mod export;
@@ -121,6 +122,13 @@ pub use wire::{
     RecoverReport, ReviewHead, ReviewPlan, SetAside, SkippedFile, TxSetAside,
 };
 pub use write::WriteOutcome;
+
+/// Wall-clock unix ms, for the device warnings' 24 h window.
+pub(crate) fn devices_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
 
 /// The root branch, which every project has.
 pub const MAIN: &str = fin_core::branch::MAIN;
@@ -269,6 +277,8 @@ pub struct Store {
     measurer: Option<std::sync::Arc<dyn fin_core::layout::TextMeasurer>>,
     /// What the last write did ([`Store::take_write_outcome`]).
     write_outcome: Option<WriteOutcome>,
+    /// The id namespace this device claimed, once a real write needed it ([`devices`]).
+    namespace: Option<devices::Namespace>,
     /// What writes check their target branch against ([`Store::with_guard`]).
     guard: WriteGuard,
     /// What history writes do with an item whose neighbours are both gone
@@ -325,6 +335,30 @@ impl Store {
     /// This server's id, the `writerId` of the segments it exports.
     pub fn server_id(&self) -> &str {
         &self.server_id
+    }
+
+    /// This device's current id namespace `(n, tag)` (spec 4 §4.9.1), once this store has
+    /// claimed it or `meta` caches it; `None` before the first write.
+    pub fn namespace(&self) -> Option<(u32, String)> {
+        self.namespace
+            .clone()
+            .or_else(|| devices::cached(&self.conn, &self.project_id, &self.server_id))
+            .map(|ns| (ns.n, ns.tag))
+    }
+
+    /// Claims (or re-checks) this device's namespace in the folder ([`devices::ensure`]).
+    pub(crate) fn ensure_namespace(&mut self) -> Result<devices::Namespace, StoreError> {
+        let ns = devices::ensure(
+            &self.conn,
+            &devices::Device {
+                project_dir: &self.project_dir,
+                project_id: &self.project_id,
+                server_id: &self.server_id,
+                now: devices_now(),
+            },
+        )?;
+        self.namespace = Some(ns.clone());
+        Ok(ns)
     }
 
     /// The id a branch reference names ([`Store::resolve_branch`]), else `r` itself (for

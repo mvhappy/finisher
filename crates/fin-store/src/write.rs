@@ -275,6 +275,10 @@ impl Store {
             if let Some(reason) = self.read_only() {
                 return Err(crate::import::read_only_error(&self.project_id, reason));
             }
+            // A device claims its id namespace before its first id (spec 4 §4.9.1).
+            if self.namespace.is_none() {
+                self.ensure_namespace()?;
+            }
             // The full fence reads the folder (seconds on a slow share), so it runs before
             // the database write lock is taken; its answer is applied after the dedupe below.
             Some(self.export.lease.check_recent(TRUSTS_CHECK))
@@ -287,6 +291,12 @@ impl Store {
             drop(txn);
             self.write_outcome = Some(WriteOutcome::Deduped);
             return Ok(None);
+        }
+        if dry_run && db::meta(&txn, crate::counters::NAMESPACE_TAG)?.is_none() {
+            // A plan on a device that has claimed nothing (a follower) mints under the tag
+            // its first namespace would have, in this rolled-back transaction only.
+            let tag = fin_core::ids::device_tag(&self.project_id, &self.server_id, 0);
+            db::set_meta(&txn, crate::counters::NAMESPACE_TAG, &tag)?;
         }
         let epoch = fenced
             .transpose()

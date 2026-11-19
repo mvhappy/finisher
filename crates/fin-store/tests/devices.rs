@@ -1,0 +1,248 @@
+//! Devices, claims and namespaced counters (spec 4 §4.9.1, stage 1): the first claim, the
+//! namespace rebuilt from the folder, the collision rule, twins, and counters per namespace.
+
+mod integration_support;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use fin_core::ids::device_tag;
+use fin_store::devices::{Claim, device_hash};
+use fin_store::names::ClaimName;
+use fin_store::Store;
+use integration_support::*;
+
+fn devices(dir: &Path) -> PathBuf {
+    dir.join(".finisher").join("devices")
+}
+
+fn claim_files(dir: &Path) -> Vec<String> {
+    let mut v: Vec<String> = fs::read_dir(devices(dir))
+        .map(|rd| {
+            rd.map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    v.sort();
+    v
+}
+
+/// Writes a claim file as another device would.
+fn plant(dir: &Path, claim: &Claim) {
+    fs::create_dir_all(devices(dir)).unwrap();
+    let name = ClaimName::new(&claim.device[..12], claim.n).unwrap();
+    fs::write(
+        devices(dir).join(name.to_string()),
+        serde_json::to_vec(claim).unwrap(),
+    )
+    .unwrap();
+}
+
+fn tag(s: &Store, n: u32) -> String {
+    device_tag(s.project_id(), s.server_id(), n)
+}
+
+fn me(s: &Store) -> String {
+    device_hash(s.project_id(), s.server_id())
+}
+
+/// A device hash above or below `of` (hex compare).
+fn other_hash(of: &str, above: bool) -> String {
+    let c = if above { 'f' } else { '0' };
+    let h: String = std::iter::repeat_n(c, 64).collect();
+    assert_ne!(h, of);
+    h
+}
+
+#[test]
+fn claim_names_are_strict() {
+    let n = ClaimName::new("0123456789ab", 3).unwrap();
+    assert_eq!(n.to_string(), "0123456789ab-0003.json");
+    assert_eq!(ClaimName::parse("0123456789ab-0003.json"), Some(n));
+    assert_eq!(
+        ClaimName::parse("0123456789ab-12345.json").map(|c| c.n()),
+        Some(12345)
+    );
+    for bad in [
+        "0123456789ab-003.json",
+        "0123456789ab-00003.json",
+        "0123456789AB-0003.json",
+        "0123456789ab-0003 2.json",
+        "0123456789a-0003.json",
+        "0123456789ab-0003.json.tmp",
+    ] {
+        assert_eq!(ClaimName::parse(bad), None, "{bad}");
+    }
+}
+
+/// Readers never claim; the first write claims namespace 0, and every minted id carries its
+/// tag. Counters start past the genesis ids.
+#[test]
+fn the_first_write_claims_and_ids_carry_the_tag() {
+    let e = env();
+    let mut a = e.create("a");
+    assert!(claim_files(&e.dir).is_empty(), "creating claims nothing");
+    let t = tag(&a, 0);
+    let c = commit(&mut a, "x1", vec![asset("/m/a.mov")]);
+    assert_eq!(c.bindings["$a"], format!("a1_{t}"));
+    let c = commit(&mut a, "x2", vec![insert(0, &format!("a1_{t}"))]);
+    assert_eq!(c.bindings["$c"], format!("c1_{t}"));
+    assert_eq!(
+        claim_files(&e.dir),
+        [ClaimName::new(&me(&a)[..12], 0).unwrap().to_string()]
+    );
+    let claim: Claim = serde_json::from_slice(
+        &fs::read(devices(&e.dir).join(&claim_files(&e.dir)[0])).unwrap(),
+    )
+    .unwrap();
+    assert_eq!((claim.device.as_str(), claim.n, claim.tag.as_str()), (me(&a).as_str(), 0, t.as_str()));
+    assert_eq!(a.namespace(), Some((0, t.clone())));
+    // A track starts past the genesis ids `t1` and `t2`.
+    let c = commit(
+        &mut a,
+        "x3",
+        vec![
+            fin_core::TrackAdd {
+                id: "$t".into(),
+                timeline: "tl1".into(),
+                kind: fin_core::TrackKind::Video,
+                index: None,
+                name: None,
+            }
+            .into(),
+        ],
+    );
+    assert_eq!(c.bindings["$t"], format!("t3_{t}"));
+}
+
+/// The smallest `n` whose tag no listed claim holds.
+#[test]
+fn the_first_claim_takes_the_smallest_free_n() {
+    let e = env();
+    let mut a = e.create("a");
+    let held = Claim {
+        device: other_hash(&me(&a), false),
+        n: 7,
+        tag: tag(&a, 0),
+        nonce: "n1".into(),
+    };
+    plant(&e.dir, &held);
+    let c = commit(&mut a, "x1", vec![asset("/m/a.mov")]);
+    assert_eq!(c.bindings["$a"], format!("a1_{}", tag(&a, 1)));
+    assert_eq!(a.namespace(), Some((1, tag(&a, 1))));
+    assert!(claim_files(&e.dir).contains(&ClaimName::new(&me(&a)[..12], 1).unwrap().to_string()));
+}
+
+/// The namespace and its counters come back from the folder alone: after a reopen (with
+/// `meta`), and after the database is deleted and rebuilt (without).
+#[test]
+fn the_namespace_is_rebuilt_from_the_folder_with_and_without_meta() {
+    let e = env();
+    let mut a = e.create("a");
+    plant(
+        &e.dir,
+        &Claim {
+            device: other_hash(&me(&a), false),
+            n: 0,
+            tag: tag(&a, 0),
+            nonce: "n1".into(),
+        },
+    );
+    commit(&mut a, "x1", vec![asset("/m/a.mov")]);
+    let t = tag(&a, 1);
+    a.close().unwrap();
+    // With meta.
+    let mut a = e.open("a");
+    let c = commit(&mut a, "x2", vec![asset("/m/b.mov")]);
+    assert_eq!(c.bindings["$a"], format!("a2_{t}"));
+    let db = a.db_path().to_path_buf();
+    a.close().unwrap();
+    // Without: a rebuild from the folder. The planted claim now holds nothing of ours, but our
+    // own claim of 1 is listed, so 1 stays current and its counters come from the log.
+    fs::remove_dir_all(db.parent().unwrap()).unwrap();
+    let mut a = e.open("a");
+    let c = commit(&mut a, "x3", vec![asset("/m/c.mov")]);
+    assert_eq!(c.bindings["$a"], format!("a3_{t}"));
+    assert_eq!(a.namespace(), Some((1, t)));
+}
+
+/// `meta` ahead of the listing (a directory cache that does not show the claim yet): the
+/// claim is written again by name.
+#[test]
+fn a_missing_claim_is_written_again_by_name() {
+    let e = env();
+    let mut a = e.create("a");
+    commit(&mut a, "x1", vec![asset("/m/a.mov")]);
+    let name = claim_files(&e.dir)[0].clone();
+    a.close().unwrap();
+    fs::remove_file(devices(&e.dir).join(&name)).unwrap();
+    let mut a = e.open("a");
+    commit(&mut a, "x2", vec![asset("/m/b.mov")]);
+    assert_eq!(claim_files(&e.dir), [name]);
+}
+
+fn collide(above: bool) {
+    let e = env();
+    let mut a = e.create("a");
+    commit(&mut a, "x1", vec![asset("/m/a.mov")]);
+    let theirs = other_hash(&me(&a), above);
+    plant(
+        &e.dir,
+        &Claim {
+            device: theirs.clone(),
+            n: 3,
+            tag: tag(&a, 0),
+            nonce: "n1".into(),
+        },
+    );
+    a.close().unwrap();
+    let mut a = e.open("a");
+    let c = commit(&mut a, "x2", vec![asset("/m/b.mov")]);
+    // The greater device hash moves to the smallest n' > n whose tag nothing holds.
+    let want = if above { 0 } else { 1 };
+    assert_eq!(a.namespace().unwrap().0, want);
+    assert_eq!(c.bindings["$a"], format!("a{}_{}", if above { 2 } else { 1 }, tag(&a, want)));
+    let w = a
+        .status()
+        .warnings
+        .into_iter()
+        .find(|w| w.code == "DEVICE_TAG_COLLISION")
+        .expect("DEVICE_TAG_COLLISION");
+    let mut hashes = vec![me(&a), theirs];
+    hashes.sort();
+    assert_eq!(w.details.unwrap()["devices"], serde_json::json!(hashes));
+}
+
+#[test]
+fn a_collision_moves_the_greater_device_hash() {
+    collide(false);
+}
+
+#[test]
+fn a_collision_leaves_the_smaller_device_hash() {
+    collide(true);
+}
+
+/// A claim read back with a foreign `nonce`: two live servers share one id. The server
+/// allocates nothing more under that tag, and status says so.
+#[test]
+fn a_twin_is_detected_by_nonce() {
+    let e = env();
+    let mut a = e.create("a");
+    commit(&mut a, "x1", vec![asset("/m/a.mov")]);
+    let name = claim_files(&e.dir)[0].clone();
+    let path = devices(&e.dir).join(&name);
+    let mut claim: Claim = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    claim.nonce = "twin".into();
+    fs::write(&path, serde_json::to_vec(&claim).unwrap()).unwrap();
+    a.close().unwrap();
+    let mut a = e.open("a");
+    let err = try_commit(&mut a, "x2", vec![asset("/m/b.mov")]).unwrap_err();
+    assert_eq!(err.code, "SERVER_ID_SHARED", "{err:?}");
+    assert!(
+        a.status()
+            .warnings
+            .iter()
+            .any(|w| w.code == "SERVER_ID_SHARED")
+    );
+}

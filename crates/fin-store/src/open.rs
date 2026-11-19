@@ -265,6 +265,7 @@ impl Store {
             phase: tick::Phase::default(),
             #[cfg(any(test, feature = "test-hooks"))]
             fail_after_apply: false,
+            namespace: None,
         }
     }
 
