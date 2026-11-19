@@ -17,7 +17,7 @@ import { accountCheck, accountKey, CliAccounts } from "../src/agent/cli/account.
 import { CLAUDE_FLOOR } from "../src/agent/claude/detect.ts";
 import type { ClaudeCodeResidual } from "../src/agent/claude/residuals.ts";
 import { ClaudeModelCache } from "../src/agent/claude/models.ts";
-import { readProbeCache } from "../src/agent/claude/probe.ts";
+import { readProbeCache, SANDBOX_STATUS_SINCE } from "../src/agent/claude/probe.ts";
 import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import type { KeyFs } from "../src/auth/keys.ts";
@@ -86,13 +86,13 @@ const UUID_VAR = "$session_id";
 /** The fake installed as a CLI of its own, in the native layout (`…/claude/versions/<v>`, the
  * only one whose directory a session reads: `install.ts`): the binary, its sidecar and script;
  * the observations in the session's config dir. */
-function install(script: Record<string, unknown>, observedAt = "@config/observed.json", account = ACCOUNT): string {
+function install(script: Record<string, unknown>, observedAt = "@config/observed.json", account = ACCOUNT, version = VERSION): string {
   const dir = join(mkdtempSync(join(tmp, "cli-")), "claude", "versions");
   mkdirSync(dir, { recursive: true });
-  const binary = join(dir, VERSION);
+  const binary = join(dir, version);
   copyFileSync(FAKE, binary);
   writeFileSync(join(dir, "script.json"), JSON.stringify(script));
-  writeFileSync(join(dir, "fake-claude.json"), JSON.stringify({ script: "script.json", observed: observedAt, version: VERSION, account }));
+  writeFileSync(join(dir, "fake-claude.json"), JSON.stringify({ script: "script.json", observed: observedAt, version, account }));
   return binary;
 }
 
@@ -568,6 +568,8 @@ interface WatchOptions {
   readonly toolRules?: number;
   /** The adapter's OS (default this host's). */
   readonly os?: NodeJS.Platform;
+  /** The CLI's version (default `VERSION`). */
+  readonly version?: string;
   /** Detection's Git Bash (Windows: null is none). */
   readonly gitBash?: { path: string; source: "env" | "git" } | null;
 }
@@ -576,7 +578,7 @@ interface WatchOptions {
 async function openWatched(script: Record<string, unknown>, opts: WatchOptions & { mayFail: true }): Promise<{ failure?: { code: string; details: Record<string, unknown> }; spawns: Watched["spawns"]; w?: Watched }>;
 async function openWatched(script: Record<string, unknown>, opts?: WatchOptions): Promise<Watched>;
 async function openWatched(script: Record<string, unknown>, opts: WatchOptions & { mayFail?: true } = {}): Promise<Watched | { failure?: { code: string; details: Record<string, unknown> }; spawns: Watched["spawns"]; w?: Watched }> {
-  const binary = install(script, undefined, opts.account);
+  const binary = install(script, undefined, opts.account, opts.version);
   const serverData = join(tmp, "data");
   const projectDir = join(tmp, "P");
   mkdirSync(serverData, { recursive: true, mode: 0o700 });
@@ -652,7 +654,7 @@ async function openWatched(script: Record<string, unknown>, opts: WatchOptions &
     ...(opts.toolRules === undefined ? {} : { toolRules: () => opts.toolRules! }),
     ...(opts.os === undefined ? {} : { os: opts.os }),
     ...(opts.initializeTimeoutMs === undefined ? {} : { initializeTimeoutMs: opts.initializeTimeoutMs }),
-    detect: () => Effect.succeed({ path: binary, version: VERSION, floor: CLAUDE_FLOOR, signedIn: opts.signedIn ?? true, ...(opts.accountHash === undefined ? {} : { accountHash: opts.accountHash }), ...(opts.authMethod === undefined ? {} : { authMethod: opts.authMethod }), ...(opts.gitBash === undefined ? {} : { gitBash: opts.gitBash }) }),
+    detect: () => Effect.succeed({ path: binary, version: opts.version ?? VERSION, floor: CLAUDE_FLOOR, signedIn: opts.signedIn ?? true, ...(opts.accountHash === undefined ? {} : { accountHash: opts.accountHash }), ...(opts.authMethod === undefined ? {} : { authMethod: opts.authMethod }), ...(opts.gitBash === undefined ? {} : { gitBash: opts.gitBash }) }),
   });
   const ref = opts.resume === true ? { kind: "claudeCode", id: sessionUuid(s.id) } : null;
   const spec: SessionSpec = { sessionId: s.id, projectId: s.projectId, model: "default", role: "editor", mode: "draft", system: "You edit.", cwd: box.workspace, env: box.env, providerRef: ref, tools: opts.tools ?? ["Read", "Bash"], sandbox: watched, ...(opts.gate === undefined ? {} : { gate: opts.gate }) };
@@ -1279,7 +1281,7 @@ describe("auto mode's start notices and Windows' Git Bash (7D Task 20)", () => {
   });
 
   withFake("bash_sandbox_notice_per_instance: the sandbox starts here (sandbox status) but is unproven: unavailable, with the residual", async () => {
-    const w = await openWatched(oneTurn, { autoMode: true, bashSandbox: true });
+    const w = await openWatched(oneTurn, { autoMode: true, bashSandbox: true, version: SANDBOX_STATUS_SINCE });
     await run(w.provider.startTurn({ runId: "r1", text: "go" }));
     await waitFor(w, "turnCompleted");
     expect(named(w, "bashSandbox")).toEqual([{ harness: "claudeCode", state: "unavailable", reason: "unproven", unconfined: true, residual: "am-qb-bash-unconfined" }]);
@@ -1290,10 +1292,19 @@ describe("auto mode's start notices and Windows' Git Bash (7D Task 20)", () => {
   });
 
   withFake("bash_sandbox_start_error: dependencies missing on this host: no keys, unavailable with the CLI's reason", async () => {
-    const w = await openWatched({ ...oneTurn, bashSandbox: "missingDeps" }, { autoMode: true, bashSandbox: true });
+    const w = await openWatched({ ...oneTurn, bashSandbox: "missingDeps" }, { autoMode: true, bashSandbox: true, version: SANDBOX_STATUS_SINCE });
     await run(w.provider.startTurn({ runId: "r1", text: "go" }));
     await waitFor(w, "turnCompleted");
     expect(named(w, "bashSandbox")).toEqual([expect.objectContaining({ state: "unavailable", reason: "notStarting", detail: expect.stringMatching(/dependencies are missing/) })]);
+    const argv = w.spawns.at(-1)!.argv;
+    expect(JSON.parse(readFileSync(argv[argv.indexOf("--settings") + 1]!, "utf8")).sandbox).toBeUndefined();
+  });
+
+  withFake("bash_sandbox_status_skipped_before_2_1_322 (review S5): no keys, unavailable, the reason named", async () => {
+    const w = await openWatched(oneTurn, { autoMode: true, bashSandbox: true });
+    await run(w.provider.startTurn({ runId: "r1", text: "go" }));
+    await waitFor(w, "turnCompleted");
+    expect(named(w, "bashSandbox")).toEqual([expect.objectContaining({ state: "unavailable", reason: "notStarting", detail: "noStatusCommand" })]);
     const argv = w.spawns.at(-1)!.argv;
     expect(JSON.parse(readFileSync(argv[argv.indexOf("--settings") + 1]!, "utf8")).sandbox).toBeUndefined();
   });

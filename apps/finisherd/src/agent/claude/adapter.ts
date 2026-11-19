@@ -19,7 +19,7 @@
 // The adapter is always registered; planning (live: detected and `agents.claudeCode.enabled`)
 // decides whether a session may start on it, and each open checks the setting again. Nothing
 // runs the CLI at boot.
-import { realpathSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { FinError, Node, ProviderEvent, Session } from "@finisher/contracts";
 import { Effect } from "effect";
@@ -41,7 +41,7 @@ import { gitBashMissing } from "./git-bash.ts";
 import { labelOf } from "./account.ts";
 import { type InstanceAccount, instanceAccount, instanceAccountHash } from "../cli/account.ts";
 import type { ClaudeModelCache } from "./models.ts";
-import { completeProbe, probe, probeFlagsHash } from "./probe.ts";
+import { completeProbe, probe, probeFlagsHash, sandboxHelpers } from "./probe.ts";
 import { signInIgnored, untestedVersionNotices } from "./probe-check.ts";
 import { CliSession, type EventSink, IDLE_CLOSE_MS } from "../cli/instances.ts";
 import { installTreeRead } from "./install.ts";
@@ -196,7 +196,9 @@ export function ClaudeCodeAdapter(deps: ClaudeDeps): ProviderAdapter {
         const underProfile = underFinisherProfile(box);
         const finServer = spec.env.FIN_SERVER;
         const probeKeys = sandboxOn && !underProfile ? sandboxKeys(os, probeServer(finServer)) : undefined;
-        const flags = { mode, ...(probeKeys === undefined ? {} : { bashSandboxKeys: probeKeys }) } as const;
+        // Linux's sandbox helpers decide `sandbox status`'s answer: their presence is in the flags hash.
+        const helpers = probeKeys !== undefined && os === "linux" ? sandboxHelpers((deps.sandbox.parent ?? process.env).PATH ?? "", isFile) : undefined;
+        const flags = { mode, ...(probeKeys === undefined ? {} : { bashSandboxKeys: probeKeys }), ...(helpers === undefined ? {} : { helpers }) } as const;
         const flagsHash = probeFlagsHash(os, flags);
         const found = yield* probe(asDetection(d), flagsHash, { sandbox: deps.sandbox, binary, os, extraRead, ...flags, ...(deps.bashSandboxProof === undefined ? {} : { bashSandboxProof: deps.bashSandboxProof }) });
         const sb = instanceSandbox({ setting: sandboxOn, os, underProfile, ...(found.bashSandbox === undefined ? {} : { probe: found.bashSandbox }), ...(finServer === undefined ? {} : { finServer }) });
@@ -373,6 +375,15 @@ export function ClaudeCodeAdapter(deps: ClaudeDeps): ProviderAdapter {
     });
   }
 }
+
+/** Whether `p` is a file (`sandboxHelpers`). */
+const isFile = (p: string): boolean => {
+  try {
+    return statSync(p).isFile();
+  } catch {
+    return false;
+  }
+};
 
 /** How long a process whose record failed may take to show it had exited already. */
 const GONE_WAIT_MS = 200;

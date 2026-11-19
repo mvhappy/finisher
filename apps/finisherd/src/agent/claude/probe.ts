@@ -18,7 +18,10 @@
 // Since 7D Task 20 the probe runs per permission mode and Bash-sandbox variant (both are in the
 // flags hash): an `auto` launch whose unsigned init says `default` is `autoPending` (completed by
 // the first real instance), and where the flags write Claude Code's own Bash sandbox keys the
-// probe asks the CLI's `sandbox status` whether it starts here (`bash-sandbox.ts`).
+// probe asks the CLI's `sandbox status` whether it starts here (`bash-sandbox.ts`): only a
+// version known to have the command (`SANDBOX_STATUS_SINCE`, review S5; an older one is not
+// asked and its sandbox is unavailable), and the answer is cached per presence of the Linux
+// sandbox's helpers (`bwrap`, `socat` on `PATH`: in the flags hash, so one appearing probes again).
 //
 // The permission path (Decision 10): `stdio` first; a version that refuses the value (it exits
 // before answering `initialize`, naming `--permission-prompt-tool`) is probed again with the
@@ -138,15 +141,39 @@ function writeProbeCache(serverData: string, key: ProbeKey, result: ProbeResult)
 }
 
 /** The hash of one plan's argv (without the binary), file bodies and environment (entries sorted). */
-export function flagsHashOf(plan: Pick<LaunchPlan, "argv" | "files" | "env">): string {
+export function flagsHashOf(plan: Pick<LaunchPlan, "argv" | "files" | "env">, helpers?: readonly string[]): string {
   const env = Object.entries(plan.env).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  return createHash("sha256").update(JSON.stringify({ argv: plan.argv.slice(1), files: plan.files.map((f) => f.body), env })).digest("hex").slice(0, 16);
+  return createHash("sha256").update(JSON.stringify({ argv: plan.argv.slice(1), files: plan.files.map((f) => f.body), env, ...(helpers === undefined ? {} : { helpers }) })).digest("hex").slice(0, 16);
 }
 
 /** The flags a probe runs with beyond the OS: the mode and the Bash-sandbox keys (7D Task 20). */
 export interface ProbeFlags {
   readonly mode?: ClaudeMode;
   readonly bashSandboxKeys?: SandboxSettings;
+  /** The Linux sandbox's helpers on this host's `PATH` (`sandboxHelpers`): `sandbox status`'s answer depends on them. */
+  readonly helpers?: readonly string[];
+}
+
+/** The first version verified to have `sandbox status` (2.1.322, run unsigned on the Linux VM). TODO(7D Task 18): 2.1.321. */
+export const SANDBOX_STATUS_SINCE = "2.1.322";
+
+const triple = (v: string): number[] => v.split(".").map((p) => Number.parseInt(p, 10));
+/** Whether `version` is at least `SANDBOX_STATUS_SINCE` (numerically, part by part). */
+export function sandboxStatusKnown(version: string): boolean {
+  const [a, b] = [triple(version), triple(SANDBOX_STATUS_SINCE)];
+  for (let i = 0; i < 3; i++) {
+    const x = a[i] ?? 0;
+    const y = b[i] ?? 0;
+    if (!Number.isFinite(x)) return false;
+    if (x !== y) return x > y;
+  }
+  return true;
+}
+
+/** Claude Code's Linux sandbox helpers found in `pathEnv`'s absolute entries, sorted. */
+export function sandboxHelpers(pathEnv: string, isFile: (p: string) => boolean): string[] {
+  const dirs = pathEnv.split(":").filter((d) => d.startsWith("/"));
+  return ["bwrap", "socat"].filter((h) => dirs.some((d) => isFile(join(d, h))));
 }
 
 /**
@@ -158,7 +185,7 @@ export interface ProbeFlags {
  */
 export function probeFlagsHash(os: NodeJS.Platform = process.platform, flags: ProbeFlags = {}): string {
   const root = os === "win32" ? "C:\\fin" : "/fin";
-  return flagsHashOf(probePlan("claude", sessionDirs(root, "probe", os), os, "stdio", "00000000-0000-0000-0000-000000000000", flags));
+  return flagsHashOf(probePlan("claude", sessionDirs(root, "probe", os), os, "stdio", "00000000-0000-0000-0000-000000000000", flags), flags.helpers);
 }
 
 // ---- the process ----
@@ -345,7 +372,7 @@ async function runInstance(box: SessionSandbox, detected: string, path: "stdio" 
     const facts = checkInitialize(answer.response.response, detected);
     if (!("models" in facts)) throw facts;
     // The sandbox's posture here, cost-free (`bash-sandbox.ts`); and its proof, where one can run.
-    const found = deps.bashSandboxKeys === undefined ? undefined : await sandboxStatus(box, plan, deps);
+    const found = deps.bashSandboxKeys === undefined ? undefined : sandboxStatusKnown(detected) ? await sandboxStatus(box, plan, deps) : { enabled: false, reason: "noStatusCommand" };
     const proof = found?.enabled === true ? await deps.bashSandboxProof?.(box, plan) : undefined;
     const bashSandbox = found === undefined ? {} : { bashSandbox: { ...found, ...(proof === undefined ? {} : { proof }) } };
     const base = { version: detected, permissionPath: path, models: facts.models, ...bashSandbox };
