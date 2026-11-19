@@ -41,7 +41,7 @@ import { captureOf, compact } from "./compact.ts";
 import type { FinIndex } from "./fin-tool.ts";
 import { boundOutput, historyFromNodes, INTERRUPTED_RESULT, renderResult } from "./loop-history.ts";
 import { causeOf, pathFree } from "./path-free.ts";
-import type { ModelMessage, ModelRequest, Preset, ToolCall, ToolImages } from "./request.ts";
+import { imageWeight, type ModelMessage, type ModelRequest, type Preset, type ToolCall, type ToolImages } from "./request.ts";
 import { attachImages, type FrameReader, imageTokensOf, materialise } from "./tool-images.ts";
 import { FIN_TOOL, isWrite, TOOL_DEFS, TOOL_NAMES } from "./tools.ts";
 
@@ -151,6 +151,8 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
       let ctl: AbortController | null = null;
       /** Tokens of the last call's prompt and reply, the history length they cover, and the image tokens estimated in them. */
       let known: { tokens: number; covers: number; images: number } | null = null;
+      /** The estimated image tokens of the last request sent (the images it carried, not the window's references). */
+      let sentImages = 0;
 
       const waitFor = (id: string) =>
         new Promise<ToolAnswer>((resolve, reject) => {
@@ -212,6 +214,7 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
           const sent = frames === undefined ? req : { ...req, messages: await materialise(frameCtx, req.messages, frames) };
           // An interrupt while the frames were read: nothing is sent.
           if (signal.aborted) throw new Stopped();
+          sentImages = imageWeight(sent.messages).tokens;
           const it = client.stream(sent, signal)[Symbol.asyncIterator]();
           for (;;) {
             const step = await it.next();
@@ -240,8 +243,8 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
                 break;
               case "done":
                 open = false;
-                // Closed, so a gateway's own cleanup (a metering lease) runs.
-                await it.return?.();
+                // Closed, so a gateway's own cleanup (a metering lease) runs; its failure does not undo the result.
+                await it.return?.()?.catch(() => undefined);
                 return { result: ev.result };
             }
           }
@@ -389,7 +392,7 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
                   ...(r.reasoning.length === 0 ? {} : { reasoning: r.reasoning }),
                 });
               }
-              known = { tokens: tokensNow, covers: history.length, images: imageTokensOf(history) };
+              known = { tokens: tokensNow, covers: history.length, images: sentImages };
             };
             if (r.toolCalls.length === 0) {
               reply([]);

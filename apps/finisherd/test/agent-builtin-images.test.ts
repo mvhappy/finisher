@@ -125,6 +125,17 @@ describe("the local frame reader", () => {
     expect(await p.reader.read({ projectId: "P9", sessionId: "S1" }, "workspace/S1/own.png", 1000)).toEqual({ refused: "outside" });
   });
 
+  test("a root that is itself a link is no root", async () => {
+    const p = project();
+    const elsewhere = mkdtempSync(join(tmpdir(), "fin-elsewhere-"));
+    cleanups.push(() => rmSync(elsewhere, { recursive: true, force: true }));
+    writeFileSync(join(elsewhere, "x.png"), png(2, 2));
+    rmSync(join(p.dir, "workspace/shared"), { recursive: true });
+    symlinkSync(elsewhere, join(p.dir, "workspace/shared"));
+    expect(await p.reader.read(CTX, "workspace/shared/x.png", IMAGE_LIMITS.bytes)).toEqual({ refused: "outside" });
+    expect(await p.reader.read(CTX, join(elsewhere, "x.png"), IMAGE_LIMITS.bytes)).toEqual({ refused: "outside" });
+  });
+
   test("confines by folder identity, not by name: a folder differing only in case is another folder", async () => {
     const p = project();
     mkdirSync(join(p.dir, "workspace/s1"));
@@ -208,12 +219,13 @@ describe("the wire form", () => {
 
 // The loop --------------------------------------------------------------------------------
 
-function result(text: string, calls: ToolCall[]): ModelResult {
-  return { text, toolCalls: calls, reasoningText: "", reasoning: [], stopReason: calls.length > 0 ? "toolUse" : "endTurn", usage: { ...ZERO_USAGE, input: 10, output: 5 }, usageEstimated: false, capture: { request: "{}", response: [] }, bodyHash: "blake3:00", latencyMs: 1 };
+function result(text: string, calls: ToolCall[], input = 10): ModelResult {
+  return { text, toolCalls: calls, reasoningText: "", reasoning: [], stopReason: calls.length > 0 ? "toolUse" : "endTurn", usage: { ...ZERO_USAGE, input, output: 5 }, usageEstimated: false, capture: { request: "{}", response: [] }, bodyHash: "blake3:00", latencyMs: 1 };
 }
 
 /** Each request is answered by the next of `replies` (the last repeats); every request is kept. */
-function scripted(replies: Array<ToolCall[]>): ModelClient & { requests: ModelRequest[]; bodies: Record<string, unknown>[] } {
+/** `input`: the usage a request reports (default 10). */
+function scripted(replies: Array<ToolCall[]>, input: (req: ModelRequest) => number = () => 10): ModelClient & { requests: ModelRequest[]; bodies: Record<string, unknown>[] } {
   const requests: ModelRequest[] = [];
   const bodies: Record<string, unknown>[] = [];
   return {
@@ -226,7 +238,7 @@ function scripted(replies: Array<ToolCall[]>): ModelClient & { requests: ModelRe
       requests.push(structuredClone(req));
       bodies.push(chatBody(req, { preset: "openrouter", caching: "none" }));
       const calls = replies[Math.min(requests.length - 1, replies.length - 1)]!;
-      yield { type: "done", result: result(calls.length === 0 ? "Done." : "", calls) };
+      yield { type: "done", result: result(calls.length === 0 ? "Done." : "", calls, input(req)) };
     },
   };
 }
@@ -329,6 +341,25 @@ describe("the loop with frames", () => {
     expect(await end).toEqual({ type: "turnCompleted", stopReason: "interrupted" });
     expect(client.requests).toHaveLength(1);
     expect(d.gate.releases).toBe(1);
+  });
+
+  test("the estimate takes out the images the last request carried, not frames it could not show", async () => {
+    const p = project();
+    const big = png(2000, 2000);
+    // Usage as a server would count it: 1000 text tokens plus the images the request carried.
+    const client = scripted([...Array.from({ length: 21 }, (_, i) => [finCall(`c${i}`)]), []], (req) => 1000 + imageWeight(req.messages).tokens);
+    let n = 0;
+    const files: string[] = [];
+    const d = await drive({ gateway: fixedGateway(() => client), images: true, frames: p.reader }, async () => {
+      // Frames 1–10 are gone by the time the 20th result is in.
+      if (n === 19) for (const f of files.slice(0, 10)) unlinkSync(f);
+      const file = p.put(`workspace/shared/look/f${n++}.png`, big);
+      files.push(file);
+      return look([{ file }]);
+    });
+    expect(await d.turn("R1", "look 21 times")).toEqual({ type: "turnCompleted", stopReason: "endTurn" });
+    // The last request: about 1000 text tokens plus frames 11–21 (58,674), whatever frames 1–10 were.
+    expect(d.gate.projected.at(-1)!).toBeGreaterThan(1000 + 58_674);
   });
 
   test("the estimate counts the images the window shows, not every image the conversation had", async () => {

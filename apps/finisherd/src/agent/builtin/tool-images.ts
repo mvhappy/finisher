@@ -19,7 +19,7 @@
 //   available]`), so the model never sees a different picture than the result named, and a live
 //   request reads the same as a resumed one.
 import { constants } from "node:fs";
-import { lstat, open, realpath, stat } from "node:fs/promises";
+import { lstat, open, readlink, realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { blake3Hex } from "@finisher/fin-node";
 import { imageTokens, type ImageRef, type InputBlock, type ModelMessage, type ToolImages } from "./request.ts";
@@ -77,8 +77,12 @@ async function under(real: string, roots: readonly Id[]): Promise<boolean> {
 
 /**
  * The open core's reader: the project folder `projectDir(projectId)` resolves. The path is
- * confined before the open and again after it (its real path then, and the opened file's
- * identity against it), so a link swapped in between cannot point the read elsewhere.
+ * confined before the open and again after it: on Linux by the opened descriptor's own path
+ * (`/proc/self/fd`), elsewhere by its real path then and the opened file's identity against it,
+ * so a link swapped in between cannot point the read elsewhere. A root that is itself a link
+ * (`workspace/shared` pointing elsewhere) is no root. Residual on macOS and Windows: an
+ * ancestor folder swapped between the two checks after the open (Node has no descriptor path
+ * there).
  */
 export function localFrameReader(projectDir: (projectId: string) => string | undefined): FrameReader {
   return {
@@ -93,8 +97,10 @@ export function localFrameReader(projectDir: (projectId: string) => string | und
       } catch {
         return { refused: "notFound" };
       }
-      const ids = await Promise.all([join(project, "workspace", ctx.sessionId), join(project, "workspace", "shared")].map(idOf));
-      const roots = ids.filter((r): r is Id => r !== undefined);
+      // A root counts only as the project's own folder: its real path is its path (no link on the way).
+      const named = [join(project, "workspace", ctx.sessionId), join(project, "workspace", "shared")];
+      const own = (await Promise.all(named.map(async (r) => ((await realpath(r).catch(() => "")) === r ? r : undefined)))).filter((r): r is string => r !== undefined);
+      const roots = (await Promise.all(own.map(idOf))).filter((r): r is Id => r !== undefined);
       if (!(await under(real, roots))) return { refused: "outside" };
       const st = await lstat(real).catch(() => undefined);
       if (st === undefined) return { refused: "notFound" };
@@ -106,9 +112,15 @@ export function localFrameReader(projectDir: (projectId: string) => string | und
       let after: string;
       try {
         const opened = await fh.stat({ bigint: true });
-        after = await realpath(real).catch(() => "");
-        const there = after === "" ? undefined : await idOf(after);
-        if (there === undefined || !same(there, { dev: opened.dev, ino: opened.ino }) || !(await under(after, roots))) return { refused: "outside" };
+        if (process.platform === "linux") {
+          // The kernel's path of the file this descriptor reads: bound to the open itself.
+          after = await readlink(`/proc/self/fd/${fh.fd}`).catch(() => "");
+          if (!own.some((r) => after.startsWith(r + sep))) return { refused: "outside" };
+        } else {
+          after = await realpath(real).catch(() => "");
+          const there = after === "" ? undefined : await idOf(after);
+          if (there === undefined || !same(there, { dev: opened.dev, ino: opened.ino }) || !(await under(after, roots))) return { refused: "outside" };
+        }
         if (!opened.isFile()) return { refused: "notFile" };
         const buf = Buffer.alloc(maxBytes + 1);
         const { bytesRead } = await fh.read(buf, 0, maxBytes + 1, 0);

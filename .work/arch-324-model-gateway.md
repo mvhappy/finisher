@@ -16,4 +16,4 @@ None.
 
 ## Last verification
 - tsc -p apps/finisherd: clean.
-- vitest apps/finisherd/test/agent- + secrets: 2616 passed, 1 failed (agent-codex-probe: needs target/debug/fake-codex, not built here; unrelated).
+- vitest apps/finisherd/test/agent- + secrets: 2616 passed, 1 failed (agent-codex-probe: needs the fake-codex debug binary built first; unrelated).
