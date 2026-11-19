@@ -27,7 +27,6 @@ Review and merge Batch J (coordinator). Then Tasks 33 (Windows) and 34 (macOS).
   `FIN_REQUIRE_PLATFORM_CODECS=1`) on a machine with a vendor MFT;
   `crates/fin-workers/tests/media_render_t5.rs` `windows_h264::hardware_mft_never_chosen_for_export`
   (should still pass: nothing qualified; its doc names the old rule; plan renames it).
-- macOS: no fin-workers render test on this branch opens VideoToolbox for export; Task 34's.
 
 ## Last verification
 - Task 31 (2026-11-19 CET): cargo test fin-media --features testing green; fin-workers
