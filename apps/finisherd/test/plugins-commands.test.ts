@@ -15,6 +15,7 @@ import { SCHEMA_VERSION } from "@finisher/core-types";
 import { Effect, Exit, Fiber } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
 import { commandsOf } from "../src/agent/command-of.ts";
+import { commandRunOf } from "../src/plugins/host/command-journal.ts";
 import { keyTmpDir } from "../src/plugins/host/keys.ts";
 import { LOCAL } from "../src/principal.ts";
 import { addAsset, insert, tx } from "./support/ndjson-client.ts";
@@ -279,6 +280,37 @@ describe("plugin commands", () => {
     r.as(LOCAL);
     expect(errorOf(await r.runCommand("edit", { out: txOut([{ op: "clip.delete", clip: "c99" }]) }, { dryRun: true }))?.code).toBe("PLUGIN_TX_INVALID");
     expect(await r.head()).toBe(head);
+  });
+
+  test("empty_tx_is_a_no_op: a transaction with no ops succeeds, commits nothing and claims no commit (spec 8 §24.4)", async () => {
+    const r = await rig();
+    const head = await r.head();
+    const log = () => Effect.runPromise(r.projects.historyLog(r.projectId, "main", undefined, 100));
+    const before = await log();
+    // Not `INVALID_OP {field: ops}`: the revision the plugin saw, no `txId`, nothing proposed.
+    expect(value(await r.runCommand("edit", { out: txOut([]) }))).toEqual({ outcome: "data", rev: head, ops: [] });
+    expect(await r.head()).toBe(head);
+    expect(await log()).toEqual(before);
+    // The run's event claims no commit (outcome `data`, no `txId`, no op counts), nor does its
+    // journal entry (`plugin.command` `data`, not `accepted`).
+    const ran = r.runs.at(-1)!;
+    expect(ran).toMatchObject({ outcome: "data", dryRun: false, ops: {} });
+    expect(ran.txId).toBeUndefined();
+    const entry = commandRunOf(ran);
+    expect(entry.outcome).toBe("data");
+    expect(entry).not.toHaveProperty("txId");
+    expect(entry).not.toHaveProperty("ops");
+    // A dry run of it answers the same, as a dry run.
+    expect(value(await r.runCommand("edit", { out: txOut([]) }, { dryRun: true }))).toEqual({ outcome: "data", dryRun: true, rev: head, ops: [] });
+    // Nothing reaches `tx.commit`, so a credential limited to another branch has nothing refused.
+    r.as(mcp({ branches: ["feature"] }));
+    expect(value(await r.runCommand("edit", { out: txOut([]) }))).toEqual({ outcome: "data", rev: head, ops: [] });
+    // The rule is the plugin command's only: a client's own empty `tx.commit` is still refused.
+    r.as(LOCAL);
+    expect(errorOf(await r.call("tx.commit", { projectId: r.projectId, tx: tx("t-empty", head, []) }))).toMatchObject({ code: "INVALID_OP", details: { field: "ops" } });
+    expect(await r.head()).toBe(head);
+    expect(await log()).toEqual(before);
+    expect(r.host.calls.heldSnapshots()).toBe(0);
   });
 
   test("timeout_at_declared_limit", async () => {

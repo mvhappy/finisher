@@ -16,7 +16,10 @@
 //    (`PLUGIN_TX_INVALID {problems}`), then committed through the chain's `tx.commit` as the
 //    live invoker (`commit`, wired in `handlers.ts`): its scopes, branch limits, write guard
 //    and author apply as to any commit of the invoker's. `dryRun` takes the same path and
-//    commits nothing. fin-core's `CONFLICT` is the outcome `conflict`.
+//    commits nothing. fin-core's `CONFLICT` is the outcome `conflict`. A transaction with no
+//    ops is a no-op (owner decision, spec 8 §24.4): it never reaches `tx.commit` (whose
+//    `INVALID_OP {field: ops}` stays every other caller's rule) and answers like a dry run,
+//    `{outcome: data, rev, ops: []}`: the revision the plugin saw, no `txId`.
 // 5. every outcome and refusal reaches `onRun` (the journal's `plugin.command`, Task 15).
 import { FinError, type JobView, type Principal } from "@finisher/contracts";
 import type { CommandRun, CommittedTx, PluginCommandRunRequest, PluginCommandRunResult } from "@finisher/core-types";
@@ -190,6 +193,8 @@ export function makeCommandRun(d: CommandRunDeps) {
           if (denied !== undefined) return yield* Effect.fail(denied);
           const ops = checkedOut.tx.ops;
           seen = { ...seen, ops: opCounts(ops) };
+          // Nothing to commit: no commit is attempted, so no record, event or audit row of one.
+          if (ops.length === 0) return { outcome: "data", ...(dryRun ? { dryRun: true } : {}), rev: pin.rev, ops } satisfies PluginCommandRunResult;
           const committed = yield* d.commit(req.projectId, checkedOut.tx, pin.generation, { via, dryRun }).pipe(
             Effect.map((c) => ({ c }) as const),
             Effect.catchIf(
