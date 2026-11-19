@@ -178,7 +178,7 @@ thread_local! {
 /// `author`, the one this `fin` sends (D3, #305): the store's answer to the same request,
 /// `details {txId, rev, author, requestedAuthor}`. `None` when the record is this author's, when
 /// either author is empty, or when the server stamps this `fin`'s author ([`author_stamped`]:
-/// fin cannot tell, so the store's dedupe decides).
+/// fin cannot tell; #339 asks the owner whether `auth.whoami` should name it).
 pub(crate) fn another_authors(committed: &CommittedTx, author: &str) -> Option<CoreError> {
     let theirs = committed.tx.author.as_str();
     if author_stamped() || author.is_empty() || theirs.is_empty() || author == theirs {

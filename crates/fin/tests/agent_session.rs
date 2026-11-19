@@ -290,11 +290,11 @@ fn author_cannot_be_overridden() {
 }
 
 /// D3 (#305): a key is bound to its principal. The session's keyed retry is answered from the
-/// log (fin cannot know the author the server stamps, so the store decides); the same key a
-/// person used on the session's root is `IDEM_KEY_REUSED` for the session, nothing committed.
+/// log; a key a person used on the session's root is `IDEM_KEY_REUSED` for the session when
+/// the write reaches the store (a history write always does), nothing written.
 #[test]
-fn a_keyed_edit_is_bound_to_its_principal() {
-    let Some(host) = AgentHost::start("a_keyed_edit_is_bound_to_its_principal") else {
+fn a_keyed_write_is_bound_to_its_principal() {
+    let Some(host) = AgentHost::start("a_keyed_write_is_bound_to_its_principal") else {
         return;
     };
     let (dir, project) = host.project();
@@ -308,13 +308,12 @@ fn a_keyed_edit_is_bound_to_its_principal() {
     assert_eq!(again["rev"], first["rev"], "{again}");
     assert_eq!(again["txId"], "e1");
     assert_eq!(items_on(&host, &dir, &root), 1);
-    // A person's key on the root, then the session's retry under it.
-    let mut persons = vec!["--idem-key", "p1", "--branch", root.as_str()];
-    persons.extend(INSERT);
-    ok(host.fin(&dir, &persons));
-    let mut sessions = vec!["--idem-key", "p1"];
-    sessions.extend(INSERT);
-    let run = host.agent(&s, &ws, &sessions);
+    // A person's checkpoint key on the root, then the session's checkpoint under it.
+    ok(host.fin(
+        &dir,
+        &["--idem-key", "p1", "--branch", &root, "checkpoint", "v1"],
+    ));
+    let run = host.agent(&s, &ws, &["--idem-key", "p1", "checkpoint", "v1"]);
     assert_error(&run, 3, "IDEM_KEY_REUSED");
     let details = &run.json["error"]["details"];
     assert_eq!(details["author"], "fin", "{}", run.stdout);
@@ -325,7 +324,6 @@ fn a_keyed_edit_is_bound_to_its_principal() {
         "{}",
         run.stdout
     );
-    assert_eq!(items_on(&host, &dir, &root), 2, "nothing more committed");
 }
 
 #[test]

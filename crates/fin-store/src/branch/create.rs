@@ -14,7 +14,7 @@ use fin_core::{
 use serde_json::json;
 
 use super::{index, lineage};
-use crate::commit::{check_args_hash, same_scope};
+use crate::commit::{check_args_hash, same_author, same_scope};
 use crate::db::{self, Counters};
 use crate::write::{Draft, WriteCtx, writable};
 use crate::{BranchCreated, BranchView, Store, StoreError};
@@ -146,6 +146,8 @@ impl Store {
                 return Ok(c);
             }
             if let Some(existing) = db::find_tx(&self.conn, &r.tx_id)? {
+                // The author first (D3, #305): another principal's record is never described further.
+                let existing = same_author(&r.author, existing)?;
                 return match existing.link.as_deref() {
                     Some(Link::BranchSet { branch_id, .. }) => {
                         // Bound to the branch it set (the record is on its parent's log).

@@ -66,6 +66,19 @@ function canonical(v: unknown): string {
 function fromLog(req: ReprobeRequest, found: unknown): Effect.Effect<unknown, FinError> | undefined {
   const c = found as Partial<CommittedTx> | null;
   if (c === null || typeof c !== "object" || c.tx === undefined || typeof c.rev !== "number") return undefined;
+  // The key is bound to its principal first (D3, #305): `req.author` is the one the chain
+  // stamps; another principal's record is never answered nor described.
+  const theirs = typeof c.tx.author === "string" ? c.tx.author : "";
+  if (theirs !== "" && req.author !== "" && theirs !== req.author) {
+    return Effect.fail(
+      finError(
+        "IDEM_KEY_REUSED",
+        `transaction ${req.txId} was committed by another author at rev ${c.rev}`,
+        { txId: req.txId, rev: c.rev, author: theirs, requestedAuthor: req.author },
+        "run the command with a new --idem-key: this one is another author's",
+      ),
+    );
+  }
   const op = (c.tx.ops?.[0] ?? {}) as ReprobeOp;
   const same = c.tx.ops?.length === 1 && op.op === "asset.reprobe" && op.asset === req.asset && c.tx.argsHash === req.argsHash;
   if (!same) {
@@ -87,7 +100,7 @@ interface ProbeDeepAnswer {
  * `ASSET_TYPE_UNSUPPORTED` (not a `media` asset), the probe's (`ASSET_UNREADABLE`,
  * `PATH_NOT_ALLOWED`, `UNSUPPORTED_CONTAINER`, …), `ASSET_CHANGED` (`reason: fingerprint`, or
  * `kind` for a file that is no longer media), with `deep` `CODEC_UNAVAILABLE` and
- * `media.probeDeep`'s, `IDEM_KEY_REUSED` for a `txId` another command committed, then the
+ * `media.probeDeep`'s, `IDEM_KEY_REUSED` for a `txId` another author (first) or another command committed, then the
  * commit's. Answers `{asset, video?, audio?, deep?, rev, txId}`, `unchanged: true` and the
  * head's `rev` when nothing changed, or `dryRun: true`.
  */

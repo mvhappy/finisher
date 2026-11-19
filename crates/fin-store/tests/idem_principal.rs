@@ -333,3 +333,49 @@ fn branch_create_and_set_keys_are_bound_to_their_author() {
     reused(p.s.set_branch(set("bob")), "s1");
     assert_eq!(p.s.set_branch(set("ann")).unwrap(), renamed);
 }
+
+#[test]
+fn another_authors_key_of_another_kind_names_the_author_first() {
+    // Ann's edit under `k1`; Bob's undo, checkpoint and merge under it: the author answers
+    // first, so Bob learns nothing of Ann's record beyond whose it is.
+    let mut p = project();
+    p.s.commit(tx("k1", "ann", MAIN, 1, vec![asset("$b")]))
+        .unwrap();
+    reused(
+        p.s.undo(HistoryReq {
+            tx_id: "k1".into(),
+            author: "bob".into(),
+            branch: MAIN.into(),
+            dry_run: false,
+            args_hash: None,
+            to: None,
+            after_seq: None,
+        }),
+        "k1",
+    );
+    reused(
+        p.s.checkpoint(CheckpointReq {
+            tx_id: "k1".into(),
+            author: "bob".into(),
+            branch: MAIN.into(),
+            name: "v1".into(),
+            dry_run: false,
+            args_hash: None,
+        }),
+        "k1",
+    );
+    let feature = p.feature.clone();
+    reused(
+        p.s.drop(DropReq {
+            tx_id: "k1".into(),
+            author: "bob".into(),
+            into: MAIN.into(),
+            from: feature,
+            drops: vec!["f1".into()],
+            undrops: vec![],
+            dry_run: false,
+            args_hash: None,
+        }),
+        "k1",
+    );
+}

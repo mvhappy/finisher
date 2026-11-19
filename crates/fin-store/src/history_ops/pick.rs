@@ -12,7 +12,7 @@ use rusqlite::{OptionalExtension, params};
 
 use super::{SqlLog, origins};
 use crate::branch::create::{check_key, key_reused};
-use crate::commit::{check_args_hash, same_scope};
+use crate::commit::{check_args_hash, same_author, same_scope};
 use crate::db::{self, Counters};
 use crate::write::{Draft, WriteCtx};
 use crate::{HistoryResult, Store, StoreError};
@@ -206,6 +206,8 @@ impl Store {
             }
             // Deduped; gone again (an import rewound it since): the operation runs again.
             if let Some(existing) = db::find_tx(&self.conn, c.tx_id)? {
+                // The author first (D3, #305): another principal's record is never described further.
+                let existing = same_author(c.author, existing)?;
                 if existing.link.as_deref().map(Link::kind) != Some(which.kind()) {
                     return Err(key_reused(&existing));
                 }

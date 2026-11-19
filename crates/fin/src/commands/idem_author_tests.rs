@@ -1,7 +1,7 @@
 //! A key is bound to its author (D3, #305), in `fin`'s own answers from `tx.get`: a retry that
 //! finds its key committed before sending, and a commit whose answer was lost. When fin knows
 //! its author (no credential), it compares it; when the server stamps it (an agent or MCP
-//! credential), fin resends so the store's dedupe decides, except for a dry run.
+//! credential), the record is answered as before (#339 asks the owner how fin should learn it).
 
 use std::cell::RefCell;
 use std::path::Path;
@@ -135,66 +135,24 @@ fn a_local_lost_answer_found_as_another_authors_key_is_refused() {
 }
 
 #[test]
-fn a_stamped_retry_lets_the_store_decide() {
-    // The store answers the record (the key is this principal's): the retry succeeds.
-    let backend = scripted(
-        "agent:editor:s1",
-        false,
-        vec![Ok(committed("k", "agent:editor:s1"))],
-    );
-    assert_eq!(run(&backend, true, false).unwrap()["rev"], 2);
-    let sent = backend.sent.borrow();
-    assert_eq!(sent.len(), 1, "one request, for the store's dedupe");
-    assert_eq!(sent[0].tx_id, "k");
-    assert_eq!(sent[0].ops, committed("k", "x").tx.ops, "the record's ops");
-    assert!(sent[0].args_hash.is_some(), "this attempt's argsHash");
-    drop(sent);
-    // The store refuses another principal's key: so does fin.
-    let refused =
-        CoreError::new("IDEM_KEY_REUSED", "another author's").with_details(json!({ "txId": "k" }));
-    let backend = scripted("agent:editor:s2", false, vec![Err(refused)]);
-    assert_eq!(
-        run(&backend, true, false).unwrap_err().code,
-        "IDEM_KEY_REUSED"
-    );
+fn a_stamped_retry_is_answered_from_the_record_as_before() {
+    // Under a credential fin cannot know the author the server stamps (#339): the record is
+    // the answer, real run or dry run, and nothing is sent.
+    for dry_run in [false, true] {
+        let backend = scripted("agent:editor:s2", false, vec![]);
+        assert_eq!(run(&backend, true, dry_run).unwrap()["rev"], 2);
+        assert!(backend.sent.borrow().is_empty());
+    }
 }
 
 #[test]
-fn a_stamped_dry_run_is_answered_from_the_record() {
-    let backend = scripted("agent:editor:s2", false, vec![]);
-    assert_eq!(run(&backend, true, true).unwrap()["rev"], 2);
-    assert!(
-        backend.sent.borrow().is_empty(),
-        "a dry run sends no commit"
-    );
-}
-
-#[test]
-fn a_stamped_lost_answer_is_resent_once() {
-    // Lost, found, resent: the store's answer stands, IDEM_KEY_REUSED included.
-    let refused = CoreError::new("IDEM_KEY_REUSED", "another author's");
-    let backend = scripted("agent:editor:s2", true, vec![Err(lost()), Err(refused)]);
-    assert_eq!(
-        run(&backend, true, false).unwrap_err().code,
-        "IDEM_KEY_REUSED"
-    );
-    assert_eq!(backend.sent.borrow().len(), 2);
-    // Its own: the commit.
-    let own = committed("k", "agent:editor:s1");
-    let backend = scripted("agent:editor:s1", true, vec![Err(lost()), Ok(own)]);
-    assert_eq!(run(&backend, true, false).unwrap()["rev"], 2);
-    // Lost again: the first error stands, and nothing more is sent.
-    let backend = scripted(
-        "agent:editor:s1",
-        true,
-        vec![
-            Err(lost()),
-            Err(CoreError::new("SERVER_UNAVAILABLE", "gone")),
-        ],
-    );
-    assert_eq!(
-        run(&backend, true, false).unwrap_err().code,
-        "SERVER_TIMEOUT"
-    );
-    assert_eq!(backend.sent.borrow().len(), 2);
+fn the_stores_idem_key_reused_stands_over_a_local_error() {
+    // The lookup missed, another principal claimed the key before the send: the store's
+    // verdict is the answer, not this plan's own validation error (c9 is not in the project).
+    let refused = CoreError::new("IDEM_KEY_REUSED", "another author's")
+        .with_details(json!({ "txId": "k", "author": "ann" }));
+    let backend = scripted("ann", true, vec![Err(refused)]);
+    let e = run(&backend, false, false).unwrap_err();
+    assert_eq!(e.code, "IDEM_KEY_REUSED", "{e:?}");
+    assert_eq!(e.details["author"], "ann");
 }

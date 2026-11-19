@@ -105,3 +105,16 @@ replay, if decided below); spec sub-project 4 §3.11 and §4.1, sub-project 5 §
    credential fin resends the same tx (same `txId` and generation) once; a second in-flight
    failure returns the original error; `fresh` stays false, so the echo is rebuilt.
 7. No escalation: all of this implements D3 as recorded; the new details are additive.
+
+**Decided (design review after the independent review, 2026-11-19):** decisions 4–6 are
+replaced. The credentialed resend is dropped: it could commit another writer's ops under the
+caller's author after a rewind between `tx.get` and the send, and it ran the whole chain
+(command rules, approvals, media checks) before the store's dedupe, so a legitimate retry could
+ask again or fail. Under an agent or MCP credential fin's replay of an edit key stays as it was
+before #305; the fix is `auth.whoami` naming the stamped author (one shared function with
+`chain.ts`'s stamp, asked once per run when a keyed lookup found a record, a missing field
+meaning the old answer), which adds a field to a public RPC D3 does not mandate: **escalated
+to the owner on #339**. Also in #305: `asset.reprobe`'s `fromLog` compares the author; every
+history handler checks the author before the record's kind; fin never swaps its own
+validation error for the store's `IDEM_KEY_REUSED`. Follow-up issue: `tx.commit`'s missing
+kind check and reprobe's missing branch check (D3 gaps other than the principal).

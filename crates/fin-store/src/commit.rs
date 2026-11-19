@@ -233,7 +233,7 @@ pub(crate) fn same_scope(
 
 /// `existing`, unless `author` and the record's author are both non-empty and differ: the key
 /// is another principal's (D3, #305). The details name both authors, never the record's ops.
-fn same_author(author: &str, existing: CommittedTx) -> Result<CommittedTx, StoreError> {
+pub(crate) fn same_author(author: &str, existing: CommittedTx) -> Result<CommittedTx, StoreError> {
     let theirs = existing.tx.author.as_str();
     if author.is_empty() || theirs.is_empty() || author == theirs {
         return Ok(existing);
