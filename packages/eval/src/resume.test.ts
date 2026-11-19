@@ -25,24 +25,46 @@ function runner(s: ScriptedRun, crash?: string): { status: number | null; signal
   return { status: r.status, signal: r.signal, out: `${r.stdout}${r.stderr}` };
 }
 
-afterEach(() => {
-  // A server a killed runner left behind and no resume stopped (a failed test): stop it by its pid.
-  for (const runDir of started.splice(0)) {
-    const file = join(runDir, "server", "server.json");
-    if (!existsSync(file)) continue;
-    try {
-      process.kill((JSON.parse(readFileSync(file, "utf8")) as { pid: number }).pid, "SIGKILL");
-    } catch {
-      // gone
-    }
+/** The run's server pid when it still runs. */
+function livePid(runDir: string): number | undefined {
+  const file = join(runDir, "server", "server.json");
+  if (!existsSync(file)) return undefined;
+  const { pid } = JSON.parse(readFileSync(file, "utf8")) as { pid: number };
+  try {
+    process.kill(pid, 0);
+    return pid;
+  } catch {
+    return undefined;
   }
+}
+
+/** A server a killed runner left behind and no resume stopped (a failed test): stop it by its pid. */
+function killLeft(runDir: string): void {
+  const pid = livePid(runDir);
+  if (pid !== undefined) process.kill(pid, "SIGKILL");
+}
+
+afterEach(() => {
+  for (const runDir of started.splice(0)) if (existsSync(runDir)) killLeft(runDir);
 });
 
 function setup(scripts?: Record<string, FakeScriptJson>): ScriptedRun & { cleanup(): void } {
   const { root, cache, tasksDir } = makeRoot([FORMAT]);
   const runDir = runDirOf(root, "2026-11-19", "res");
   started.push(runDir);
-  return { root, cache, tasksDir, runId: "res", runDir, tasks: [FORMAT], ...(scripts ? { scripts } : {}), cleanup: () => rmSync(root, { recursive: true, force: true }) };
+  return {
+    root,
+    cache,
+    tasksDir,
+    runId: "res",
+    runDir,
+    tasks: [FORMAT],
+    ...(scripts ? { scripts } : {}),
+    cleanup: () => {
+      killLeft(runDir);
+      rmSync(root, { recursive: true, force: true });
+    },
+  };
 }
 
 const results = (s: ScriptedRun) => readResults(join(s.runDir, "runs.jsonl"));
@@ -59,6 +81,7 @@ describe("resume after a SIGKILL", () => {
         expect(types(s)).toEqual(["project", "setup"]);
         const again = runner(s);
         expect(again.status, again.out).toBe(0);
+        expect(livePid(s.runDir), "a server left running").toBeUndefined();
         expect(sessionCount(s.runDir), point).toBe(1);
         expect(results(s).map((r) => [r.key, r.score.status, r.score.success])).toEqual([["fake:tiny-format:1", "ok", true]]);
         if (point === "afterStart") expect(again.out).toContain("found its session");
@@ -81,6 +104,7 @@ describe("resume after a SIGKILL", () => {
       expect(types(s)).toEqual(["project", "setup", "started"]);
       const again = runner(s);
       expect(again.status, again.out).toBe(0);
+        expect(livePid(s.runDir), "a server left running").toBeUndefined();
       expect(again.out).toContain("attached to the running server");
       expect(sessionCount(s.runDir)).toBe(1);
       expect(results(s).map((r) => [r.key, r.score.status, r.score.success])).toEqual([["fake:tiny-format:1", "ok", true]]);
@@ -97,6 +121,7 @@ describe("resume after a SIGKILL", () => {
       expect(results(s)).toEqual([]);
       const again = runner(s);
       expect(again.status, again.out).toBe(0);
+        expect(livePid(s.runDir), "a server left running").toBeUndefined();
       expect(sessionCount(s.runDir)).toBe(1);
       expect(results(s).map((r) => [r.key, r.score.success])).toEqual([["fake:tiny-format:1", true]]);
       expect(types(s)).toEqual(["project", "setup", "started", "scored"]);
@@ -115,9 +140,12 @@ describe("resume after a SIGKILL", () => {
         const before = readFileSync(join(s.runDir, "runs.jsonl"), "utf8");
         const again = runner(s);
         expect(again.status, again.out).toBe(0);
+        expect(livePid(s.runDir), "a server left running").toBeUndefined();
         expect(readFileSync(join(s.runDir, "runs.jsonl"), "utf8")).toBe(before);
         expect(sessionCount(s.runDir)).toBe(1);
         expect(types(s).filter((t) => t === "project")).toHaveLength(1);
+        // The resume ran nothing, and still stopped the server the killed runner left.
+        expect(livePid(s.runDir)).toBeUndefined();
       } finally {
         s.cleanup();
       }

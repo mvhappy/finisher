@@ -248,7 +248,9 @@ class Driver {
         }
       }
     } finally {
-      if (this.server !== undefined) await stopServer(this.server);
+      // A resume with nothing left to run still stops the server an earlier runner left running.
+      const left = this.server ?? (await attachServer(this.dataDir));
+      if (left !== undefined) await stopServer(left);
       this.server = undefined;
     }
     return { results: readResults(this.resultsFile), ...(stopped ? { stopped } : {}) };
