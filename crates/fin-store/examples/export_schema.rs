@@ -135,6 +135,13 @@ fn main() {
         g.subschema_for::<fin_media::jobs::ThumbsRun>();
         g.subschema_for::<fin_media::jobs::ThumbsPlanRequest>();
         g.subschema_for::<fin_media::jobs::ThumbsPlan>();
+        // `media.frames` (6B-2 Task 15): params, result, the GPU identity, `feed.json`, the plan.
+        g.subschema_for::<fin_media::jobs::FramesParams>();
+        g.subschema_for::<fin_media::jobs::FramesResult>();
+        g.subschema_for::<fin_media::jobs::FeedGpu>();
+        g.subschema_for::<fin_media::jobs::FeedMeta>();
+        g.subschema_for::<fin_media::jobs::FramesPlanRequest>();
+        g.subschema_for::<fin_media::jobs::FramesPlan>();
         // The audio backend table (6C Task 12).
         g.subschema_for::<fin_media::backend_audio::AudioBackendEntry>();
         // `media.pcm` (6C Task 18): params and an item's value.

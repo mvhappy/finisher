@@ -91,8 +91,17 @@ pub const WAVE: Recipe = Recipe {
     version: 1,
 };
 
+/// Analysis frame feeds, `rgb8` or `gray8` at `maxSide`, keyed by the GPU's identity (6B-2
+/// plan Decision 16; `jobs::frames`, `crate::frames`).
+pub const FRAMES: Recipe = Recipe {
+    name: "frames",
+    version: 1,
+};
+
 /// Every recipe this build makes.
-pub const RECIPES: &[Recipe] = &[PROXY_540, PROXY_1080, THUMBS, STRIP, PCM48, PCM16M, WAVE];
+pub const RECIPES: &[Recipe] = &[
+    PROXY_540, PROXY_1080, THUMBS, STRIP, PCM48, PCM16M, WAVE, FRAMES,
+];
 
 /// The recipe of this build named `name`.
 pub fn recipe(name: &str) -> Option<Recipe> {

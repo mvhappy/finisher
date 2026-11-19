@@ -37,6 +37,7 @@ import { makeMediaHttp, type MediaRequestHandler } from "./http.ts";
 import { adapterMissingOf, type CapabilitiesCache, mediaCapabilities, pinFirst } from "./caps.ts";
 import { itemsOf, makePcmService, type PcmService, pcm16mStage } from "./pcm.ts";
 import { MEDIA_SYSTEM_OWNER, type ProxyService, makeProxyService } from "./proxy.ts";
+import { type FramesService, capabilityReprobe, makeFramesService } from "./frames.ts";
 import { type ThumbsService, makeThumbsService } from "./thumbs.ts";
 import { coalesced } from "./coalesce.ts";
 import { type WaveService, makeWaveService } from "./wave.ts";
@@ -70,7 +71,7 @@ export interface MediaWiring {
     engine: JobEngine,
     library: Pick<LibraryService, "registerStage" | "registry">,
     projects: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf">,
-  ) => { readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs: ThumbsService; readonly pcm: PcmService; readonly wave: WaveService; readonly mattes?: MatteStagings };
+  ) => { readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs: ThumbsService; readonly frames: FramesService; readonly pcm: PcmService; readonly wave: WaveService; readonly mattes?: MatteStagings };
 }
 
 /**
@@ -170,7 +171,10 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       // 6D Task 17 review S4: the matte stagings go with their jobs; an earlier run's at start.
       const mattes = serverData === undefined ? undefined : matteStagings(engine, serverData, log);
       void mattes?.sweep();
-      return { capabilities, proxies, thumbs: makeThumbsService({ engine, capabilities, proxies, cache: () => mediaCache.cache }), pcm, wave, ...(mattes === undefined ? {} : { mattes }) };
+      // 6B-2 Task 16: frame feeds; a cached answer without a driver identity is probed again by a
+      // capability job of its own (the cache keeps its answer for the run).
+      const frames = makeFramesService({ registry: projects, engine, capabilities, reprobe: capabilityReprobe(engine), cache: () => mediaCache.cache });
+      return { capabilities, proxies, thumbs: makeThumbsService({ engine, capabilities, proxies, cache: () => mediaCache.cache }), frames, pcm, wave, ...(mattes === undefined ? {} : { mattes }) };
     },
   };
 }

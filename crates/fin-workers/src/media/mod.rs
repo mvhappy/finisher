@@ -25,6 +25,8 @@
 //!   GPU scale in `scale.rs`, the encoder and muxer in `encode_pipeline.rs`).
 //! - `media.thumbs` v1 (plan 6B-1 Task 15, cold): thumbnails and filmstrips into `out/<key>/`
 //!   (`thumbs.rs`, the frames' source in `thumbs_source.rs`, upright pixels in `pixels.rs`).
+//! - `media.frames` v1 (plan 6B-2 Task 16, cold): an analysis frame feed of an original into
+//!   `out/<key>/` (`frames.rs`, the GPU pass `Compositor::scale_feed`).
 //! - `media.pcm` v1 (plan 6C Task 18, cold): a `pcm48` or `pcm16m` feed into `out/<key>/`
 //!   (`pcm.rs`; decoded audio meets `fin-audio` only in `audio_src.rs`).
 //! - `media.waveform` v1 (plan 6C Task 19, cold): the `wave` peaks of an asset into `out/<key>/`
@@ -69,6 +71,7 @@ mod encode_pipeline;
 #[cfg(feature = "test-hooks")]
 mod escape;
 mod fonts;
+mod frames;
 mod images;
 mod inputs;
 mod listen;
@@ -118,6 +121,7 @@ static KINDS: &[KindVersion] = &[
     KindVersion::new("media.probeDeep", 1),
     KindVersion::new("media.proxy", 1),
     KindVersion::new("media.thumbs", 1),
+    KindVersion::new("media.frames", 1),
     KindVersion::new("media.pcm", 1),
     KindVersion::new("media.waveform", 1),
     KindVersion::new("media.listen", 1),
@@ -266,6 +270,7 @@ impl Family for MediaFamily {
             ("media.probeDeep", 1) => probe_deep::run(job, ctx, &mut self.state),
             ("media.proxy", 1) => proxy::run(job, ctx, &mut self.state),
             ("media.thumbs", 1) => thumbs::run(job, ctx, &mut self.state),
+            ("media.frames", 1) => frames::run(job, ctx, &mut self.state),
             #[cfg(feature = "test-hooks")]
             (escape::KIND, 1) => escape::run(job),
             #[cfg(feature = "test-hooks")]

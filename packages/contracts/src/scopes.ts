@@ -316,8 +316,7 @@ export const RPC_SCOPES: { readonly [T in FinRpcTag]: RuleOf<T> } = {
   },
   // What this machine's media worker can decode and draw on.
   "media.capabilities": { scopes: ["server.read"] },
-  // The media cache (6B-1 Task 13): its status is the server's to read; evicting is the owner's, as
-  // the other server-wide settings are (no new scope).
+  // The media cache (6B-1 Task 13): its status is the server's to read; evicting is the owner's, as the other server-wide settings are (no new scope).
   "media.cache.status": { scopes: ["server.read"] },
   "media.cache.gc": { scopes: ["settings.admin"] },
   // 6B-1 Task 17: reach is the handler's (the entry's projects come from the cache index, not the
@@ -328,8 +327,9 @@ export const RPC_SCOPES: { readonly [T in FinRpcTag]: RuleOf<T> } = {
   // 6B-1 Task 14: a proxy reads the project and may submit a job; its status only reads.
   "media.proxy": { scopes: ["project.read", "jobs.submit"], resolve: BRANCH },
   "media.proxy.status": { scopes: ["project.read"], resolve: BRANCH },
-  // Thumbnails and filmstrips (6B-1 Task 15): read the project, submit the job.
+  // Thumbnails and filmstrips (6B-1 Task 15), analysis frame feeds (6B-2 Task 16): read the project, submit the job.
   "media.thumbs": { scopes: ["project.read", "jobs.submit"], resolve: BRANCH },
+  "media.frames": { scopes: ["project.read", "jobs.submit"], resolve: BRANCH },
   // 6C Task 18: an asset's PCM feed reads the project and may submit a job.
   "media.pcm": { scopes: ["project.read", "jobs.submit"], resolve: BRANCH },
   // 6C Task 19: an asset's waveform peaks, the same.

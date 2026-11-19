@@ -46,6 +46,10 @@ pub enum Stage {
     Scale,
     Luma,
     Chroma,
+    /// A frame feed's quantised `rgb8` and `gray8` of the scaled picture (`scale.wgsl`'s
+    /// `fs_feed_rgb`, `fs_feed_gray`; 6B-2 Task 15).
+    FeedRgb,
+    FeedGray,
     /// A layer stage's pass (6D Decision 5): its WGSL module and entry
     /// ([`crate::stages::StageShader`]), writing the processed `rgba16float` picture.
     Effect(StageShader),
@@ -140,6 +144,8 @@ impl Pipelines {
             Stage::Scale => (&self.scale, "fs_scale", scale::SCALED, None, &[]),
             Stage::Luma => (&self.scale, "fs_luma", scale::LUMA, None, &[]),
             Stage::Chroma => (&self.scale, "fs_chroma", scale::CHROMA, None, &[]),
+            Stage::FeedRgb => (&self.scale, "fs_feed_rgb", scale::FEED_RGB, None, &[]),
+            Stage::FeedGray => (&self.scale, "fs_feed_gray", scale::LUMA, None, &[]),
             Stage::Effect(s) | Stage::EffectSingle(s) => {
                 let (source, m) = self
                     .stages

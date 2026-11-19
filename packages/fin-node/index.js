@@ -15,6 +15,7 @@ export { kindNames, kindVersion, validatePrivacy } from "./events.js";
 export { AnalysisCache, analysisArtifactRef } from "./analysis-cache.js";
 export { MEDIA_READ_MAX, MediaCache } from "./media-cache.js";
 export { mediaThumbsPlan } from "./media-thumbs.js";
+export { mediaFeedGpu, mediaFeedSize, mediaFramesPlan } from "./media-frames.js";
 export { mediaPcmPlan, mediaWavePlan } from "./media-pcm.js";
 export { placeContentOnce, probeAsMatte } from "./media-matte.js";
 export { mediaProxyPlan, mediaVersions } from "./media-proxy.js";

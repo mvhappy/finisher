@@ -473,6 +473,12 @@ export const HandlersLive = FinRpcs.toLayer(
           "media.thumbs",
           mediaProxy?.thumbs === undefined ? Effect.fail(finError("SERVER_UNAVAILABLE", "thumbnails are not served here", { feature: "mediaThumbs" })) : mediaProxy.thumbs.request(ownerOf(options), req),
         ),
+      // 6B-2 Task 16: an analysis frame feed of a video asset's original.
+      "media.frames": (req, options) =>
+        guard(
+          "media.frames",
+          mediaProxy?.frames === undefined ? Effect.fail(finError("SERVER_UNAVAILABLE", "frame feeds are not served here", { feature: "mediaFrames" })) : mediaProxy.frames.request(ownerOf(options), req as never),
+        ),
       // 6C Task 18: an asset's pcm48 or pcm16m feed.
       "media.pcm": (req, options) =>
         guard("media.pcm", mediaProxy?.pcm === undefined ? Effect.fail(finError("SERVER_UNAVAILABLE", "PCM feeds are not served here", { feature: "mediaPcm" })) : mediaProxy.pcm.request(ownerOf(options), req)),

@@ -527,12 +527,12 @@ export * from "./jobhost.js";
 export * from "./sandbox.js";
 // `asset.probe` of a catalogued library file (`library.js`).
 export * from "./library.js";
-// The analysis cache (`analysis-cache.js`, 8C Task 14).
+// The analysis cache (`analysis-cache.js`, 8C Task 14) and the media cache (`media-cache.js`, 6B-1 Task 13).
 export * from "./analysis-cache.js";
-// The media cache (`media-cache.js`, 6B-1 Task 13).
 export * from "./media-cache.js";
-// Thumbnail and filmstrip plans (`media-thumbs.js`, 6B-1 Task 15).
+// Thumbnail and filmstrip plans (`media-thumbs.js`, 6B-1 Task 15); frame feed plans (`media-frames.js`, 6B-2 Task 16).
 export * from "./media-thumbs.js";
+export * from "./media-frames.js";
 // PCM feed plans (`media-pcm.js`, 6C Task 18); proxy plans and the build's versions (`media-proxy.js`, 6B-1 Task 14).
 export * from "./media-pcm.js";
 // Matte assets: the matte probe and the write-once placement (`media-matte.js`, 6D Task 17).

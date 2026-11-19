@@ -2,6 +2,8 @@
 // `fs_scale` samples one box level bilinearly (texel centres, clamped to the edge) into an
 // `rgba32float` picture of the output size; `fs_luma` and `fs_chroma` write its BT.709
 // limited-range NV12 planes (`nv12.rs`: left-sited chroma, ¼ ½ ¼ across, the two rows' mean).
+// A frame feed (6B-2 Task 15): `fs_feed_rgb` writes the clamped R′G′B′ as 8-bit full-range
+// codes, `fs_feed_gray` its BT.709 luma, full range (`scale/feed.rs`).
 
 struct Scale {
     // The level's width and height, the output's width and height.
@@ -75,4 +77,16 @@ fn fs_chroma(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let pb = (c.b - y) / (2.0 * (1.0 - KB));
     let pr = (c.r - y) / (2.0 * (1.0 - KR));
     return vec4f(code8(128.0 + 224.0 * pb), code8(128.0 + 224.0 * pr), 0.0, 1.0);
+}
+
+@fragment
+fn fs_feed_rgb(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+    let c = rgb_at(i32(floor(pos.x)), i32(floor(pos.y)));
+    return vec4f(code8(255.0 * c.r), code8(255.0 * c.g), code8(255.0 * c.b), 1.0);
+}
+
+@fragment
+fn fs_feed_gray(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+    let c = rgb_at(i32(floor(pos.x)), i32(floor(pos.y)));
+    return vec4f(code8(255.0 * luma(c)), 0.0, 0.0, 1.0);
 }
