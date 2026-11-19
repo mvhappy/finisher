@@ -2,7 +2,7 @@
 // base64url without padding on the wire; keys never are.
 import { Schema } from "effect";
 import { AuditEntrySchema, AuditKindSchema } from "./audit.ts";
-import { EnvStateSchema, RouteSchema } from "./devices.ts";
+import { EnvStateSchema, type ProtocolRange, ProtocolRangeSchema, RouteSchema } from "./devices.ts";
 import { HookEvent, HookLayer } from "./hooks.ts";
 import { HUMAN_ONLY, SCOPES, type Scope, ScopeSchema } from "./scopes.ts";
 
@@ -31,19 +31,51 @@ export const CredentialRefSchema = Schema.Union([
 export type CredentialRef = typeof CredentialRefSchema.Type;
 
 /**
+ * The oldest client protocol this server speaks (arch D39); the newest is `PROTOCOL_VERSION`
+ * (`index.ts`, not imported here: `index → rpc → auth` would be a cycle).
+ */
+export const PROTOCOL_MIN = 2;
+
+
+/**
+ * What a hello without `protocol` speaks: every client before arch D39 spoke exactly 2. A
+ * constant, so that a later bump does not reinterpret those clients.
+ */
+export const HELLO_DEFAULT_PROTOCOL: ProtocolRange = { min: 2, max: 2 };
+
+/**
+ * The highest version in both ranges (`client` absent: `HELLO_DEFAULT_PROTOCOL`), or
+ * `undefined` when they do not meet (an inverted range meets nothing). Only a breaking step
+ * bumps the protocol; additive ones (a new RPC, an optional field, a new union or enum member)
+ * do not, and every reader skips stream members it does not know (arch D39).
+ */
+export function negotiateProtocol(server: ProtocolRange, client: ProtocolRange | undefined): number | undefined {
+  const c = client ?? HELLO_DEFAULT_PROTOCOL;
+  const top = Math.min(server.max, c.max);
+  return top >= Math.max(server.min, c.min) ? top : undefined;
+}
+
+/**
  * `server.hello` (Decision 8). Without `clientNonce` it is protocol 1's hello. With one, the
  * answer carries `envId`, the canonical `endpoint`, a `serverNonce` and, when the named
  * credential is live and `env`/`endpoint` (if sent) are this server's, the `proof`.
- * `credential` defaults to `{kind: "local"}`.
+ * `credential` defaults to `{kind: "local"}`. `protocol` is the client's range (arch D39;
+ * absent: `HELLO_DEFAULT_PROTOCOL`), and `protocolVersion` answers the highest version both
+ * speak. When there is none, the answer is `protocolVersion` (the server's newest) and the
+ * server's `protocol` without the handshake fields, and `auth.prove` on that connection fails
+ * `PROTOCOL_MISMATCH`: a client checks the version before the proof, so even one without a
+ * range says "update needed" rather than distrusting the server.
  */
 export const ServerHelloPayload = Schema.Struct({
   clientNonce: Schema.optional(Schema.String),
   env: Schema.optional(Schema.String),
   endpoint: Schema.optional(Schema.String),
   credential: Schema.optional(CredentialRefSchema),
+  protocol: Schema.optional(ProtocolRangeSchema),
 });
 export const ServerHelloSuccess = Schema.Struct({
   protocolVersion: Schema.Number,
+  protocol: Schema.optional(ProtocolRangeSchema),
   serverVersion: Schema.String,
   capabilities: Schema.Array(Schema.String),
   envId: Schema.optional(Schema.String),
@@ -178,8 +210,9 @@ export const AuditPurgePayload = Schema.Struct({
 export const AuditPurgeSuccess = Schema.Struct({ removed: Schema.Number });
 
 /**
- * The WebSocket subprotocols (spec §4.3): a client offers `finisher.v2` and one
- * `finisher.ticket.<ticket>`; the server answers `finisher.v2`.
+ * The WebSocket subprotocols (spec §4.3): a client offers one `finisher.v<n>` per version of its
+ * range and one `finisher.ticket.<ticket>`; the server answers the highest version it speaks
+ * (arch D39), or 426 with its range.
  */
 export const WS_PROTOCOL_PREFIX = "finisher.v";
 export const WS_TICKET_PREFIX = "finisher.ticket.";
