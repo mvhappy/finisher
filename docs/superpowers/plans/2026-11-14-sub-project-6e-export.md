@@ -681,6 +681,8 @@ Royalty-free codecs and the encoders the OS or the GPU driver provides only; **n
 
 **Acceptance:** `rtk cargo test -p fin-media -p fin-workers --features testing` → PASS. **Commit** `feat(media): exports take a qualified hardware encoder, else software`.
 
+**As decided in review (coordinator, 2026-11-19):** no export waits for a quality check. While the check of an export's only (hardware) encoders is running or not yet started, the `notQualified` refusal says so (`details.checking: true`, fix "a quality check of <encoder> is running; retry in a minute, or `fin media caps --requalify`") and a check is submitted if none runs; a check that judged nothing (an open, encode, hang or decode error) stores no verdict and is not retried until the next server run or a requalify. Hardware is the probe row's `hw` for the chooser, the check and the worker alike: `RenderParams.software` carries the chooser's software list to the worker. `prepare` keeps no hardware encoder when the job's pools hold no `hwenc` slot.
+
 ### Task 32: The template's software opt-out — tier: sonnet — J (parallel with 30)
 
 **Depends on:** nothing.
