@@ -244,7 +244,11 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
               case "done":
                 open = false;
                 // Closed, so a gateway's own cleanup (a metering lease) runs; its failure does not undo the result.
-                await it.return?.()?.catch(() => undefined);
+                try {
+                  await it.return?.();
+                } catch {
+                  // A cleanup that throws or rejects does not undo the result.
+                }
                 return { result: ev.result };
             }
           }

@@ -2,7 +2,7 @@
 // how they are read and confined, the limits and the window, the wire form, the loop live and
 // rebuilt, and a hosted gateway with no key.
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
-import { stat } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -136,14 +136,21 @@ describe("the local frame reader", () => {
     expect(await p.reader.read(CTX, join(elsewhere, "x.png"), IMAGE_LIMITS.bytes)).toEqual({ refused: "outside" });
   });
 
-  test("confines by folder identity, not by name: a folder differing only in case is another folder", async () => {
+  test("compares folders by name: a folder differing only in case is not the session's", async () => {
     const p = project();
-    mkdirSync(join(p.dir, "workspace/s1"));
+    mkdirSync(join(p.dir, "workspace/s1"), { recursive: true });
     p.put("workspace/s1/x.png", png(2, 2));
-    // On a case-insensitive volume `s1` is `S1` itself (the same folder), and the read is allowed.
-    const r = await p.reader.read(CTX, "workspace/s1/x.png", IMAGE_LIMITS.bytes);
-    const caseless = (await stat(join(p.dir, "workspace/S1"), { bigint: true })).ino === (await stat(join(p.dir, "workspace/s1"), { bigint: true })).ino;
-    expect(r).toMatchObject(caseless ? { width: 2 } : { refused: "outside" });
+    expect(await p.reader.read(CTX, "workspace/s1/x.png", IMAGE_LIMITS.bytes)).toEqual({ refused: "outside" });
+  });
+
+  test.skipIf(process.platform === "win32")("refuses a FIFO without waiting on it, and a link below the root", async () => {
+    const p = project();
+    execFileSync("mkfifo", [join(p.dir, "workspace/S1/f.png")]);
+    expect(await p.reader.read(CTX, "workspace/S1/f.png", IMAGE_LIMITS.bytes)).toEqual({ refused: "notFile" });
+    const other = p.put("workspace/S2/y.png", png(2, 2));
+    symlinkSync(join(p.dir, "workspace/S2"), join(p.dir, "workspace/shared/look/s2"));
+    expect(await p.reader.read(CTX, "workspace/shared/look/s2/y.png", IMAGE_LIMITS.bytes)).toEqual({ refused: "outside" });
+    expect(other).toContain("S2");
   });
 });
 
@@ -504,6 +511,36 @@ describe("a hosted gateway", () => {
     expect(await d.turn("R2", "again")).toMatchObject({ type: "turnFailed", error: { code: "PROVIDER_AUTH", details: { reason: "credits" } } });
     expect(d.gate.releases).toBe(1);
     expect(d.events.filter((e) => e.type === "usage").length).toBe(before);
+  });
+});
+
+describe("a gateway whose stream cleanup fails", () => {
+  test("the accepted result stands: capture and usage are emitted, the turn ends normally", async () => {
+    for (const how of ["throws", "rejects"] as const) {
+      const inner = scripted([[]]);
+      const gw: ModelGateway = {
+        status: () => ({ ready: true, basis: "managed" }),
+        client: () => ({
+          stream: (req, signal) => {
+            const it = inner.stream(req, async (f) => f(""), signal)[Symbol.asyncIterator]();
+            return {
+              [Symbol.asyncIterator]: () => ({
+                next: () => it.next(),
+                return: () => {
+                  if (how === "throws") throw new Error("lease");
+                  return Promise.reject(new Error("lease"));
+                },
+              }),
+            };
+          },
+        }),
+        forget: () => {},
+      };
+      const d = await drive({ gateway: gw, images: false }, async () => ({ ok: true, output: {} }));
+      expect(await d.turn("R1", "go")).toEqual({ type: "turnCompleted", stopReason: "endTurn" });
+      expect(d.events.map((e) => e.type)).toEqual(expect.arrayContaining(["capture", "usage", "message"]));
+      expect(d.gate.releases).toBe(0);
+    }
   });
 });
 

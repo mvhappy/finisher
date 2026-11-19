@@ -4,10 +4,11 @@
 //   and names frames: `frames` (`fin look`), `result.frames` (`fin job show` of a look job) or
 //   `jobs[].result.frames` (`fin wait`), each `{file, width, height, at?}`. No command list: the
 //   reader's confinement is the boundary.
-// - **Reading** (`FrameReader`; the local one reads the project folder): the real path under the
-//   session's `workspace/<sessionId>/` or `workspace/shared/`, never another session's; a regular
-//   file of at most `bytes`, with the PNG signature; its size from the IHDR, not from the JSON;
-//   its BLAKE3. Neither the bytes in the answer nor a fetch through `media.url`.
+// - **Reading** (`FrameReader`; the local one reads the project folder): a file under the
+//   session's `workspace/<sessionId>/` or `workspace/shared/`, never another session's, opened
+//   beneath that root without a symlink (`localFrameReader`); a regular file of at most `bytes`,
+//   with the PNG signature; its size from the IHDR, not from the JSON; its BLAKE3. Neither the
+//   bytes in the answer nor a fetch through `media.url`.
 // - **Limits:** an image ≤ 3.75 MiB and ≤ 2000 px on its long side, the first 8 of a result; a
 //   request shows at most 20 images and 12 MiB. The window is a function of the conversation
 //   only and steps by 10, so an older message changes once per ten new images, not on each: with
@@ -18,10 +19,9 @@
 //   images, then the label. A frame missing or changed is named in the label (`[frame no longer
 //   available]`), so the model never sees a different picture than the result named, and a live
 //   request reads the same as a resumed one.
-import { constants } from "node:fs";
-import { lstat, open, readlink, realpath, stat } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, sep } from "node:path";
-import { blake3Hex } from "@finisher/fin-node";
+import { realpath } from "node:fs/promises";
+import { isAbsolute, join, relative } from "node:path";
+import { blake3Hex, readBeneath } from "@finisher/fin-node";
 import { imageTokens, type ImageRef, type InputBlock, type ModelMessage, type ToolImages } from "./request.ts";
 
 export interface ImageLimits {
@@ -60,78 +60,44 @@ export interface FrameReader {
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
-type Id = { readonly dev: bigint; readonly ino: bigint };
-const idOf = async (p: string): Promise<Id | undefined> => stat(p, { bigint: true }).then((s) => ({ dev: s.dev, ino: s.ino }), () => undefined);
-const same = (a: Id, b: Id) => a.dev === b.dev && a.ino === b.ino;
-
-/** Whether a folder above `real` is one of `roots`, by file identity (no case folding: a case-sensitive volume keeps `S1` and `s1` apart). */
-async function under(real: string, roots: readonly Id[]): Promise<boolean> {
-  for (let cur = dirname(real); ; ) {
-    const id = await idOf(cur);
-    if (id !== undefined && roots.some((r) => same(r, id))) return true;
-    const up = dirname(cur);
-    if (up === cur) return false;
-    cur = up;
-  }
-}
+const REFUSED_BY: Record<string, FrameRefusal> = { PATH_NOT_ALLOWED: "outside", FILE_TOO_LARGE: "tooLarge", ASSET_UNREADABLE: "notFile" };
 
 /**
- * The open core's reader: the project folder `projectDir(projectId)` resolves. The path is
- * confined before the open and again after it: on Linux by the opened descriptor's own path
- * (`/proc/self/fd`), elsewhere by its real path then and the opened file's identity against it,
- * so a link swapped in between cannot point the read elsewhere. A root that is itself a link
- * (`workspace/shared` pointing elsewhere) is no root. Residual on macOS and Windows: an
- * ancestor folder swapped between the two checks after the open (Node has no descriptor path
- * there).
+ * The open core's reader: the project folder `projectDir(projectId)` resolves. A frame is named
+ * by its path under `workspace/<sessionId>/` or `workspace/shared/` (absolute, or relative to
+ * the project folder), compared by name, so a folder differing only in case is another
+ * folder. The root must be the project's own folder (its real path is its path: no link on the
+ * way), and the file is read through fin-node's `readBeneath`, which opens it from the root's
+ * open folder without following a symlink, decided on the open handle (Linux `openat2`
+ * `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS`, elsewhere one no-follow open per component), and
+ * never blocks on a FIFO. Agents write inside the two roots, never `workspace/` itself, so no
+ * agent can swap a root.
  */
 export function localFrameReader(projectDir: (projectId: string) => string | undefined): FrameReader {
   return {
     async read(ctx, file, maxBytes) {
       const dir = projectDir(ctx.projectId);
       if (dir === undefined || file.includes("\0")) return { refused: "outside" };
-      let project: string;
-      let real: string;
-      try {
-        project = await realpath(dir);
-        real = await realpath(isAbsolute(file) ? file : join(project, file));
-      } catch {
-        return { refused: "notFound" };
-      }
-      // A root counts only as the project's own folder: its real path is its path (no link on the way).
-      const named = [join(project, "workspace", ctx.sessionId), join(project, "workspace", "shared")];
-      const own = (await Promise.all(named.map(async (r) => ((await realpath(r).catch(() => "")) === r ? r : undefined)))).filter((r): r is string => r !== undefined);
-      const roots = (await Promise.all(own.map(idOf))).filter((r): r is Id => r !== undefined);
-      if (!(await under(real, roots))) return { refused: "outside" };
-      const st = await lstat(real).catch(() => undefined);
-      if (st === undefined) return { refused: "notFound" };
-      if (!st.isFile()) return { refused: "notFile" };
-      if (st.size > maxBytes) return { refused: "tooLarge" };
-      const fh = await open(real, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)).catch(() => undefined);
-      if (fh === undefined) return { refused: "notFound" };
+      const project = await realpath(dir).catch(() => undefined);
+      if (project === undefined) return { refused: "notFound" };
+      const inside = (base: string) => {
+        const r = relative(base, isAbsolute(file) ? file : join(base, file));
+        return r === "" || r.startsWith("..") || isAbsolute(r) ? undefined : r;
+      };
+      // An absolute path fin printed may spell the project folder as given, not as resolved.
+      const rel = inside(project) ?? inside(dir);
+      const segs = rel?.split(/[\\/]+/) ?? [];
+      if (segs.length < 3 || segs[0] !== "workspace" || (segs[1] !== ctx.sessionId && segs[1] !== "shared") || segs.some((x) => x === "" || x === "." || x === "..")) return { refused: "outside" };
+      const root = join(project, "workspace", segs[1]!);
+      if ((await realpath(root).catch(() => "")) !== root) return { refused: "outside" };
       let data: Buffer;
-      let after: string;
       try {
-        const opened = await fh.stat({ bigint: true });
-        if (process.platform === "linux") {
-          // The kernel's path of the file this descriptor reads: bound to the open itself.
-          after = await readlink(`/proc/self/fd/${fh.fd}`).catch(() => "");
-          if (!own.some((r) => after.startsWith(r + sep))) return { refused: "outside" };
-        } else {
-          after = await realpath(real).catch(() => "");
-          const there = after === "" ? undefined : await idOf(after);
-          if (there === undefined || !same(there, { dev: opened.dev, ino: opened.ino }) || !(await under(after, roots))) return { refused: "outside" };
-        }
-        if (!opened.isFile()) return { refused: "notFile" };
-        const buf = Buffer.alloc(maxBytes + 1);
-        const { bytesRead } = await fh.read(buf, 0, maxBytes + 1, 0);
-        if (bytesRead > maxBytes) return { refused: "tooLarge" };
-        data = buf.subarray(0, bytesRead);
-      } finally {
-        await fh.close();
+        data = await readBeneath(root, join(root, ...segs.slice(2)), maxBytes);
+      } catch (e) {
+        return { refused: REFUSED_BY[(e as { code?: string }).code ?? ""] ?? "notFound" };
       }
       if (data.length < 24 || !data.subarray(0, 8).equals(PNG) || data.toString("latin1", 12, 16) !== "IHDR") return { refused: "notPng" };
-      const rel = relative(project, after).split(sep).join("/");
-      return { rel, data, width: data.readUInt32BE(16), height: data.readUInt32BE(20), hash: blake3Hex(data) };
+      return { rel: segs.join("/"), data, width: data.readUInt32BE(16), height: data.readUInt32BE(20), hash: blake3Hex(data) };
     },
   };
 }

@@ -78,6 +78,7 @@ mod plugin_calls;
 mod private_dir;
 mod private_file;
 mod qr;
+mod read_beneath;
 mod registry;
 mod sandbox;
 mod sandbox_acl;

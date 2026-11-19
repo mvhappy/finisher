@@ -6,7 +6,8 @@
 
 ## Status
 - Design decided (Fable), no owner question. Steps 1-6 implemented; specs updated; follow-ups #329-#333 filed.
-- Parked file touched (smallest edit): apps/finisherd/test/agent-rollback.test.ts (u2-s1): one import line, `client:` -> `gateway: fixedGateway(...)`.
+- Parked files touched (smallest additive edits): apps/finisherd/test/agent-rollback.test.ts (u2-s1: one import, `client:` -> `gateway:`); crates/fin-node/src/lib.rs (one `mod read_beneath;`); packages/fin-node/index.js and index.d.ts (one `export * from "./beneath.js"` each, at the end).
+- Codex review rounds 1-3 fixed; round 4 pending. #335 resolved by readBeneath: close it with #324.
 
 ## Next step
 Codex review; full verification set; land.
