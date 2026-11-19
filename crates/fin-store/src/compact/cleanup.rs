@@ -18,10 +18,14 @@
 //!   is unread, unreadable or names it; the pack verified, not set aside, every record
 //!   exported; every segment it replaces present, not a pack, not set aside, and holding the
 //!   pack's records byte for byte; and the branch resolving to the same verdicts without it,
-//!   for a fresh reader and for this database ([`super::finish::verdict_changes`]). Then it
-//!   is deleted (a full lease check first, at the pack's epoch; the delete with the store)
-//!   and its `segments` row with it. A pack whose replaced segments are not all present (a
-//!   finished compaction, here or on another machine) is never an orphan.
+//!   for a fresh reader and for this database ([`super::finish::verdict_changes`]). Then,
+//!   with the store, the originals get `segments` rows (a server that applied the range
+//!   through the pack before they were listed has none, and export chains from a known row
+//!   ending right before its first record), and only with a non-pack row ending at the
+//!   pack's last seq is the pack deleted (a full lease check first, at its epoch), then its
+//!   row: a crash between the two leaves a stale pack row that an original's row outranks.
+//!   A pack whose replaced segments are not all present (a finished compaction, here or on
+//!   another machine) is never an orphan.
 //!
 //! Safe against a compaction on another machine of a synced folder: its manifest names its
 //! packs, so they are never orphans while it is in the folder, and the grace covers a
@@ -38,7 +42,10 @@ use super::planned::{Planned, Point};
 use super::state::{self, State};
 use super::view::{self, Scanned, View};
 use super::{Fence, REPLAN, RETRY, Step, finish};
-use crate::chain::Known;
+use rusqlite::{OptionalExtension, params};
+
+use crate::chain::{Known, SegRef};
+use crate::db::{hash_bytes, to_i64};
 use crate::names::ManifestName;
 use crate::storage_kind::StorageKind;
 use crate::{Store, StoreAccess, StoreError, fsio};
@@ -184,9 +191,17 @@ fn map<T, U>(step: Step<T>) -> Step<U> {
     }
 }
 
-/// What the check with the store hands the deletes: the view, the packs to delete with their
-/// epochs, and what the verdicts are resolved with.
-type ToDelete = (View, Vec<(String, u64)>, StorageKind, Known);
+/// A pack to delete: its name, epoch and last seq, and the segments it replaces.
+struct Doomed {
+    name: String,
+    epoch: u64,
+    last_seq: u64,
+    originals: Vec<SegRef>,
+}
+
+/// What the check with the store hands the deletes: the view, the packs to delete, and what
+/// the verdicts are resolved with.
+type ToDelete = (View, Vec<Doomed>, StorageKind, Known);
 
 /// Deletes the due orphan packs of `branch` that a fresh read shows are duplicates (module
 /// docs), through `access`. `Done`: whatever was due is deleted or kept for now. `deleted`
@@ -233,22 +248,33 @@ pub(super) fn orphans<A: StoreAccess>(
     if packs.is_empty() {
         return Ok(Some(Step::Done(())));
     }
-    let names: Vec<String> = packs.iter().map(|(n, _)| n.clone()).collect();
+    let names: Vec<String> = packs.iter().map(|d| d.name.clone()).collect();
     if finish::verdict_changes(kind, &v, &names, ours).is_some() {
         // Something resolves through them: they are not duplicates; kept, looked at later.
         with!(access, |s| keep_until(s, branch, now + REPLAN));
         return Ok(Some(Step::Done(())));
     }
-    for (name, epoch) in &packs {
+    for d in &packs {
         planned.at(Point::CompactDelete);
-        if let Fence::Lost(why) = planned.check(*epoch) {
+        if let Fence::Lost(why) = planned.check(d.epoch) {
             return Ok(Some(Step::Stopped(why)));
         }
-        let path = v.seg_dir.join(name);
-        let hash = v.by_name.get(name).map(|s| s.hash().to_string());
+        let path = v.seg_dir.join(&d.name);
+        let hash = v.by_name.get(&d.name).map(|s| s.hash().to_string());
         let gone = with!(access, |s| -> Result<_, StoreError> {
-            let r = finish::delete_now(s, planned, *epoch, &v.seg_dir, &path, false)?;
+            if !planned.fresh(s) {
+                return Ok(Err(Step::Overtaken));
+            }
+            // Export chains a new segment from a known row ending at the seq before it: the
+            // originals' rows go in first (a server that applied the range through the pack
+            // has none), so the chain stays valid at every step, a crash between the file's
+            // and the row's delete included (an original row wins over a pack's).
+            if !record_originals(s, branch, d)? {
+                return Ok(Ok(false));
+            }
+            let r = finish::delete_now(s, planned, d.epoch, &v.seg_dir, &path, false)?;
             if let (Ok(_), Some(h)) = (&r, &hash) {
+                super::hit(s, super::CompactFail::AfterOrphanDelete)?;
                 s.conn
                     .execute("DELETE FROM segments WHERE hash = ?1 AND pack = 1", [h])?;
                 s.compact.orphans.remove(h);
@@ -270,6 +296,55 @@ pub(super) fn orphans<A: StoreAccess>(
         ))));
     }
     Ok(Some(Step::Done(())))
+}
+
+/// Records a `segments` row for each of `d`'s originals whose last record this database
+/// holds with the same hash (as import records a segment). Whether a non-pack row of
+/// `branch` now ends at the pack's last seq: otherwise the pack is kept.
+fn record_originals(store: &Store, branch: &str, d: &Doomed) -> Result<bool, StoreError> {
+    let txn = store.conn.unchecked_transaction()?;
+    for o in &d.originals {
+        let seg = o.segment();
+        let h = &seg.header;
+        let (Some(last), Some(name)) = (seg.records.last(), view::seg_name(o)) else {
+            continue;
+        };
+        let stored: Option<String> = txn
+            .query_row(
+                "SELECT tx_hash FROM txs WHERE branch = ?1 AND seq = ?2",
+                params![branch, to_i64(h.last_seq)?],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if stored.as_deref() != Some(hash_bytes(last).as_str()) {
+            continue;
+        }
+        let ours = h.writer_id == store.server_id;
+        let added = txn.execute(
+            "INSERT INTO segments (branch, hash, name, epoch, first_seq, last_seq, pack, replaces, state)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, '[]', ?7) ON CONFLICT(hash) DO NOTHING",
+            params![
+                branch,
+                seg.hash,
+                name,
+                to_i64(h.epoch)?,
+                to_i64(h.first_seq)?,
+                to_i64(h.last_seq)?,
+                if ours { "exported" } else { "imported" },
+            ],
+        )?;
+        if added > 0 && !ours {
+            crate::history::note_segment_writer(&txn, &h.writer_id)?;
+        }
+    }
+    let ends: i64 = txn.query_row(
+        "SELECT COUNT(*) FROM segments WHERE branch = ?1 AND last_seq = ?2 AND pack = 0
+         AND state IN ('exported', 'imported')",
+        params![branch, to_i64(d.last_seq)?],
+        |r| r.get(0),
+    )?;
+    txn.commit()?;
+    Ok(ends > 0)
 }
 
 /// Holds off the orphans of `branch` until `at` at least.
@@ -320,8 +395,7 @@ fn check_now(
         .values()
         .filter(|o| o.branch == branch && now.saturating_duration_since(o.since) >= grace)
         .collect();
-    let by_hash: HashMap<&str, &crate::chain::SegRef> =
-        v.segs.iter().map(|s| (s.hash(), s)).collect();
+    let by_hash: HashMap<&str, &SegRef> = v.segs.iter().map(|s| (s.hash(), s)).collect();
     let mut packs = vec![];
     for o in due {
         let Some(p) = v.by_name.get(&o.name) else {
@@ -359,7 +433,17 @@ fn check_now(
             .zip(p.records())
             .all(|(m, b)| held.get(m.tx_hash.as_str()) == Some(&b));
         if all && same {
-            packs.push((o.name.clone(), o.epoch));
+            packs.push(Doomed {
+                name: o.name.clone(),
+                epoch: o.epoch,
+                last_seq: p.header().last_seq,
+                originals: p
+                    .header()
+                    .replaces
+                    .iter()
+                    .filter_map(|r| by_hash.get(r.hash.as_str()).map(|s| (*s).clone()))
+                    .collect(),
+            });
         }
     }
     let kind = store.import.kind;

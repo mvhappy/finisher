@@ -261,3 +261,65 @@ fn a_manifest_that_cannot_be_read_keeps_every_orphan() {
     assert!(packs(&e.dir).is_empty());
     assert_verifies(&a.verify());
 }
+
+fn poll_until_held(e: &Env, s: &mut Store) {
+    let mut waited = 0;
+    while held_epoch(s).is_none() || s.read_only().is_some() {
+        assert!(waited <= 120, "not writable: {:?}", s.read_only());
+        e.advance(2);
+        waited += 2;
+        e.poll(s);
+    }
+}
+
+/// Review of #48: a server that applied the range through the pack before its originals
+/// were listed holds `segments` rows of the pack only (the originals add no records when
+/// they arrive). Once it holds the lease and deletes the orphan pack, its next export still
+/// finds a known segment ending right before it: the originals' rows go in before the pack
+/// and its row go, so the chain is valid at every step, also when the process dies between
+/// the file's delete and the row's.
+#[test]
+fn a_server_that_knew_only_the_pack_exports_after_deleting_it() {
+    for crash in [false, true] {
+        let e = env();
+        let a = crashed_before_the_manifest(&e);
+        let origs = originals(&e.dir);
+        for o in &origs {
+            fin_store::scan::hide_for_test(o);
+        }
+        let mut g = e.open("g");
+        assert_eq!(g.head(MAIN), 4, "applied through the pack");
+        for o in &origs {
+            fin_store::scan::unhide_for_test(o);
+        }
+        e.poll(&mut g);
+        a.lease().expect("holding").fail_heartbeats(u32::MAX);
+        short_grace(&mut g);
+        poll_until_held(&e, &mut g);
+        e.poll(&mut g); // notes the orphan
+        e.advance(GRACE.as_secs() + 1);
+        if crash {
+            g.fail_next_compaction_at(CompactFail::AfterOrphanDelete);
+            let err = fin_core::CoreError::from(g.compact(false).unwrap_err());
+            assert_eq!(err.code, "TEST_FAULT");
+            drop(g);
+            g = e.open("g");
+            poll_until_held(&e, &mut g);
+        } else {
+            assert_eq!(g.compact(false).unwrap().deleted, 1);
+        }
+        assert!(packs(&e.dir).is_empty(), "crash {crash}");
+        commit(&mut g, "after", vec![asset("/m/after.mov")]);
+        assert_eq!(
+            e.flush(&mut g),
+            1,
+            "crash {crash}: {:?}",
+            g.status().export_error
+        );
+        assert_verifies(&g.verify());
+        let h = e.open("h");
+        assert_eq!(h.head(MAIN), 5, "crash {crash}: a fresh reader follows");
+        assert_verifies(&h.verify());
+        drop(a);
+    }
+}

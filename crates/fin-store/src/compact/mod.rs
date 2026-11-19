@@ -176,6 +176,8 @@ pub enum CompactFail {
     AfterDelete,
     /// Every replaced segment is deleted; the manifest is not.
     BeforeManifestDelete,
+    /// An orphan pack's file is deleted (cleanup); its `segments` row is not.
+    AfterOrphanDelete,
 }
 
 /// The outcome of a step.
