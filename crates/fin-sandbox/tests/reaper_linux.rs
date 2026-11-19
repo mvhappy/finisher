@@ -150,6 +150,7 @@ fn signals_reach_the_program_and_its_exit_passes_through() {
             &env,
         );
         cmd.stdout(Stdio::piped());
+        let started = Instant::now();
         let mut child = cmd.spawn().unwrap();
         drop(keep);
         deadline(child.id());
@@ -157,11 +158,21 @@ fn signals_reach_the_program_and_its_exit_passes_through() {
         let mut line = String::new();
         out.read_line(&mut line).unwrap();
         assert_eq!(line, "running\n", "{env:?}");
+        // The program prints `running` after its trap is set, so the signal can't come early.
         // SAFETY: signalling our own child.
         assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGINT) }, 0);
         line.clear();
         out.read_line(&mut line).unwrap();
-        assert_eq!(line, "int\n", "{env:?}");
+        if line != "int\n" {
+            // Flaky under heavy load (#19): say how the launcher ended, and when.
+            let status = child.wait().unwrap();
+            panic!(
+                "{env:?}: read {line:?} after SIGINT, not \"int\\n\"; the launcher ended with \
+                 {status:?} (signal {:?}) {:?} after its start",
+                status.signal(),
+                started.elapsed()
+            );
+        }
         assert_eq!(child.wait().unwrap().code(), Some(5), "{env:?}");
     }
 }
@@ -327,7 +338,9 @@ fn deadline(pid: u32) {
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(30));
         // SAFETY: a process this test started; gone (and not reused so soon) otherwise.
-        unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+        if unsafe { libc::kill(pid as i32, libc::SIGKILL) } == 0 {
+            eprintln!("deadline: killed {pid} after 30 s");
+        }
     });
 }
 

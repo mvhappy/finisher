@@ -75,6 +75,7 @@ import type { ProjectRegistryShape } from "../projects.ts";
 import type { Journal } from "@finisher/fin-node";
 import { journalReviewVerdicts, registryEngine, startReviews } from "../reviews/service.ts";
 import { AgentLookup } from "./store-lookup.ts";
+import { UnconfinedSessions } from "../media/vetted.ts";
 
 /** `serve`'s agent options (tests). */
 export interface AgentServeOptions {
@@ -401,8 +402,16 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     let approvals: AgentApprovals | undefined;
     const requests = new ProviderRequests({ permissions, approvals: () => approvals, key, consume: (id) => core.store.consumeApproval(id), attribution });
     const sandboxes = sessionSandboxes(sandboxDeps);
+    // 6E Task 25: a session the last run left live unconfined stamps `lastUnconfinedSessionAt` now.
+    const unconfined = new UnconfinedSessions(d.control.db);
+    try {
+      unconfined.atStart();
+    } catch (e) {
+      log(`agent sessions: the unconfined-session record could not be read: ${e instanceof Error ? e.message : String(e)}`);
+    }
     const runtime = new Runtime({
       core,
+      unconfined,
       requests,
       // The documented residuals on each start on Claude Code, logged once (spec §8.6.4).
       startWarnings: residualStartWarnings(residuals, log),
