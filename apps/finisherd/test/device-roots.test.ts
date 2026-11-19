@@ -123,6 +123,11 @@ describe("a device's roots over a server", () => {
     const { ws } = await deviceWs();
     expect(codeOf(await exitOf(ws, "project.status", { projectId: outside }))).toBe("PATH_NOT_ALLOWED");
     expect(codeOf(await exitOf(ws, "project.status", { projectId: inside }))).toBe("ok");
+    // #318: the device lists both, and opening by id checks the recorded folder as a `dir`.
+    const listed = (await exitOf(ws, "project.list", {})) as { _tag: "Success"; value: { projects: Array<{ projectId: string }> } };
+    expect(listed.value.projects.map((p) => p.projectId).sort()).toEqual([outside, inside].sort());
+    expect(codeOf(await exitOf(ws, "project.open", { projectId: outside }))).toBe("PATH_NOT_ALLOWED");
+    expect(codeOf(await exitOf(ws, "project.open", { projectId: inside }))).toBe("ok");
   });
 
   test("symlink_out_of_root_refused (canonical paths)", async () => {
