@@ -555,7 +555,7 @@ media.render { projectId, timeline?, branch, from?, to?, template?, purpose?: "e
 
 ## Batch I: refreshing a changed original (OD2, owner, 2026-11-17)
 
-Every task is test-first. Task 24 is the precondition and runs first and alone: automatic refresh is only safe if an agent cannot get an absolute path of its choosing recorded as an asset. Each task re-counts its files (`wc -l`) before editing and splits first if an edit would pass 600 lines. **OD2a (owner, 2026-11-18): there is no `asset.refresh` op.** Every refresh, automatic or confirmed, commits 7G's `asset.update` naming the asset's own path. The batch's progress lives in `.work/sp6e-i.md` and its leftovers in Gitea issues, not in `TASKS.md`.
+Every task is test-first. Task 24 is the precondition and runs first and alone: automatic refresh is only safe if an agent cannot get an absolute path of its choosing recorded as an asset. Each task re-counts its files (`wc -l`) before editing and splits first if an edit would pass 600 lines. **OD2a (owner, 2026-11-18): there is no `asset.refresh` op.** Every refresh, automatic or confirmed, commits 7G's `asset.update` naming the asset's own path. **OD2c (owner, 2026-11-19, #247): allow, as today.** An agent or MCP credential without a project limit has no path roots, so the files it names are vetted like a person's (`by: agent | mcp`) and Task 27 may refresh them; recorded as a residual in spec 6 §9.4. The batch's progress lives in `.work/sp6e-i.md` and its leftovers in Gitea issues, not in `TASKS.md`.
 
 ### Task 24: Precondition: an agent cannot record an original outside its roots — tier: opus — I (first)
 
@@ -612,7 +612,7 @@ An asset that reached the project any other way (a project folder opened or copi
 
 **Depends on:** Tasks 25, 26.
 
-**Behaviour** (`apps/finisherd/src/media/refresh.ts`): the server looks at an asset when `locate.rs` reports `changed` for it (any manifest or the render facts) and, at project open, in a background sweep of that project's vetted rows (one fingerprint at a time, on the libuv pool). It refreshes on its own **only if every condition holds**:
+**Behaviour** (`apps/finisherd/src/media/refresh.ts`): the server looks at an asset when `locate.rs` reports `changed` for it (any manifest or the render facts) and, at project open, in a background sweep of that project's vetted rows (one fingerprint at a time, on the libuv pool). It refreshes on its own **only if every condition holds** (rows vetted by an all-projects agent or MCP credential included, OD2c):
 1. a vetted row exists whose fingerprint is the model's, and the path still resolves to the row's canonical path and `fileId`'s device;
 2. the canonical path is outside every agent write root: every project's `workspace/` (each session's and `shared/`), every session's own folder and the sign-in stores (the grants of `crates/fin-sandbox/src/profile/agent.rs:128-138`);
 3. no unconfined session ran since the row was vetted (`lastUnconfinedSessionAt < vettedAt`);

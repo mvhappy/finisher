@@ -16,7 +16,7 @@
 - Fresh review of T24+T25, then merge integration in and land (coordinator).
 
 ## Blockers/questions
-- #247 (owner, before Task 27): all-projects agent/MCP credentials have no path roots and get vetted.
+- #247 decided (OD2c, allow): close it citing the landing merge.
 - Plan wording: "the project folder holds neither the path nor the fingerprint" cannot hold
   (the model's `asset.add` keeps both); the test pins that the record itself is not there.
 

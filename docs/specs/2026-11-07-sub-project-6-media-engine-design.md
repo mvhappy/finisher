@@ -550,7 +550,11 @@ A text summary of a range for agents (arch §9.6): per track and for the mix, in
 
 `{file, bytes, duration, frames, rate, video: {codec, profile, backend: hw|sw, encoder}, audio: {codec, rate, loudness: {integrated, range, truePeak, before}}, avOffsetSamples (≤ 0.5), warnings, renderVersion, textEngine, planSamples}`. `fin render` prints it; the reviewer's QA gate (sub-project 10) reads it.
 
-### 9.4 Not in v1
+### 9.4 Refreshing a changed original: residual (6E, owner, 2026-11-19)
+
+A changed original refreshes on its own only when the server itself vetted its path (6E plan Batch I, Tasks 24–27): an agent's or MCP credential's commit cannot record a path outside its roots. A credential with no project limit (`projects: "*"`, the default of `mcp setup`) has no path roots, so it may probe and add any file it names, and that file is vetted like a person's (`by: agent | mcp`). **Accepted residual (owner, 2026-11-19, OD2c):** an all-projects agent or MCP credential can get any file it names recorded in a project and refreshed there automatically when it changes. Limit such a credential with `--project` where this matters.
+
+### 9.5 Not in v1
 
 Chunked parallel export (GOP-aligned segments encoded on several workers and concatenated) is designed for but not built: the job format already names its range, so a later version can split it. It needs identical encoder parameter sets across sessions, which not every hardware encoder guarantees.
 
