@@ -475,6 +475,10 @@ fn answer_with_videotoolbox_h264_encode_accepted() {
     let mut social = t("social-9x16-1080p").clone();
     social.audio.codec = AudioCodec::Opus;
     social.audio.bitrate = 160_000;
+    // VideoToolbox's hardware encoder exports once it passed this machine's check (OD4).
+    let e = choose::encoders(&social, &CapsView::V2(&caps), Os::MacOs).unwrap_err();
+    assert_eq!(missing(&e)[0]["reason"], "notQualified");
+    let caps = checked(caps, "videotoolbox", true);
     let e = choose::encoders(&social, &CapsView::V2(&caps), Os::MacOs).unwrap();
     assert_eq!(backends(&e), (vec!["videotoolbox"], vec!["libopus"]));
     assert_eq!(e.video.candidates[0].class, VendorClass::Os);
@@ -507,6 +511,8 @@ fn encoders_come_from_the_templates_profile_row() {
         ],
         vec![vo_aacenc()],
     );
+    // Qualified on this machine (OD4), so only the row decides here.
+    let caps = checked(caps, "videotoolbox", true);
     assert_eq!(
         caps.encoders
             .iter()
@@ -878,6 +884,23 @@ fn software_template_takes_software_only() {
     let caps = checked(hw_and_sw(), "mf-hw", true);
     let e = choose::encoders(&social, &CapsView::V2(&caps), Os::Windows).unwrap();
     assert_eq!(backends(&e).0, vec!["mf-ms"]);
+    // An OS hardware encoder (`os`, `hw`) the policy always allowed is skipped too, qualified
+    // or not; the codec plugin's software encoder takes it.
+    let mac = checked(
+        v2(
+            vec![h264_row(vec![
+                encoder("videotoolbox", VendorClass::Os),
+                encoder("codec-plugin", VendorClass::Plugin),
+            ])],
+            vec![vo_aacenc()],
+        ),
+        "videotoolbox",
+        true,
+    );
+    let e = choose::encoders(t("social-9x16-1080p"), &CapsView::V2(&mac), Os::MacOs).unwrap();
+    assert_eq!(backends(&e).0, vec!["videotoolbox", "codec-plugin"]);
+    let e = choose::encoders(&social, &CapsView::V2(&mac), Os::MacOs).unwrap();
+    assert_eq!(backends(&e).0, vec!["codec-plugin"]);
     // AV1 on every machine: SVT-AV1.
     let mut web = t("av1-web").clone();
     web.video.encoder = template::EncoderChoice::Software;
@@ -910,46 +933,17 @@ fn software_template_without_software_encoder_refused() {
     assert!(e.fix.as_deref().unwrap().contains("av1-web"), "{e:?}");
 }
 
-/// A QA render follows export (spec §6.2): the same candidates, the same check.
+/// A QA render follows export (spec §6.2): the same candidates, the same check (OD4: a
+/// qualified hardware encoder for both, an unchecked or failed one for neither).
 #[test]
 fn qa_render_follows_export() {
-    let social = t("social-9x16-1080p");
-    for caps in [
+    let answers = [
         hw_and_sw(),
         checked(hw_and_sw(), "mf-hw", true),
         checked(hw_and_sw(), "mf-hw", false),
-    ] {
-        let export = choose::encoders_for(
-            social,
-            &CapsView::V2(&caps),
-            Os::Windows,
-            EncodePurpose::Export,
-        )
-        .unwrap();
-        let qa = choose::encoders_for(
-            social,
-            &CapsView::V2(&caps),
-            Os::Windows,
-            EncodePurpose::QaRender,
-        )
-        .unwrap();
-        assert_eq!(export, qa);
-    }
-}
-
-#[test]
-fn qa_render_follows_export() {
-    let caps = v2(
-        vec![
-            h264_row(vec![
-                encoder("mf-hw", VendorClass::Gpu),
-                be("mf-ms", VendorClass::Os, Direction::Encode, false),
-            ]),
-            av1_row(),
-        ],
-        vec![vo_aacenc()],
-    );
-    let views = [CapsView::Static, CapsView::V2(&caps)];
+    ];
+    let mut views = vec![CapsView::Static];
+    views.extend(answers.iter().map(CapsView::V2));
     for name in ["social-9x16-1080p", "av1-web", "test-av1-aac"] {
         for view in &views {
             for os in [Os::Linux, Os::MacOs, Os::Windows] {

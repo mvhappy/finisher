@@ -456,9 +456,11 @@ fn preflight_level_refusal_names_template_and_level() {
                     "backends": [{ "name": "audiotoolbox", "class": "os", "direction": "encode", "hw": true }] },
                   { "codec": "opus", "decode": "sw", "encode": "sw",
                     "backends": [{ "name": "libopus", "class": "software", "direction": "decode", "hw": false }] }],
-        "encoders": [{ "backend": "videotoolbox", "class": "os", "codec": "h264", "hw": true, "intraOnly": true }],
+        // Qualified on this machine (OD4, 6E Task 31), so the level alone refuses.
+        "encoders": [{ "backend": "videotoolbox", "class": "os", "codec": "h264", "hw": true, "intraOnly": true,
+                       "exportQuality": { "pass": true, "psnr": 45.0, "ssim": 0.99, "at": "2026-11-18T16:00:00Z" } }],
         "gpu": null,
-        "worker": { "version": "0", "renderVersion": 2, "sandbox": "none" }
+        "worker": { "version": "0", "renderVersion": 2, "sandbox": "none", "qualityCheck": 1 }
     });
     let r = check(&f);
     assert_eq!(
