@@ -352,9 +352,14 @@ export declare function serverId(serverData: string): string;
 
 /**
  * `serverId` with why it was just renewed (5B): `otherMachine` (a copy from another machine, a
- * cloned machine) or `otherDirectory` (copied or moved to another place); absent otherwise.
+ * cloned machine), `otherInstance` (another container or VM instance, spec 4 §4.9.1),
+ * `otherDirectory` (copied or moved to another place) or `sharedId` (another live server was
+ * found using this id); absent otherwise.
  */
-export declare function serverIdentity(serverData: string): { id: string; renewed?: "otherMachine" | "otherDirectory" };
+export declare function serverIdentity(serverData: string): {
+  id: string;
+  renewed?: "otherMachine" | "otherInstance" | "otherDirectory" | "sharedId";
+};
 
 /**
  * Review #4: throws `SERVER_DATA_NOT_LOCAL` (details `{path, resolved, filesystem, override}`)
