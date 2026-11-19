@@ -276,17 +276,20 @@ export const FontsUrlPayload = Schema.Struct({ projectId: Schema.String, sha256:
  * 6F Task 10 (Decision 16): the `media.svgCheck` verdict of an SVG asset's **current bytes**, for
  * a client that rasterises SVG itself. `blake3` is the BLAKE3 of the asset's file as the server
  * reads it now. The client draws only bytes whose BLAKE3 is a pass's, after sanitising them again.
- * - `pass`: a passing check of the asset's fingerprint checked exactly those bytes (`raster`: the
- *   raster it drew; a client's raster is at most this on each axis);
- * - `fail` with `code`: the check's (`SVG_UNSAFE`, `SVG_INVALID`), or `ASSET_CHANGED` when the
- *   file's bytes are not the checked ones or its fingerprint moved (probe the asset again);
- * - `checking`: no verdict yet; a check of the current file was started (the server's own job):
- *   ask again;
+ * - `pass`: a passing check of the asset's current bytes, by their BLAKE3 (`raster`: the raster
+ *   it drew; a client's raster is at most this on each axis). Other bytes behind a fingerprint a
+ *   check passed are not passed: they answer `checking` while their own check runs;
+ * - `fail` with `code`: a failed check of these bytes (`SVG_UNSAFE`, `SVG_INVALID`; a failure is
+ *   only ever the bytes' own), or `ASSET_CHANGED` when the file's fingerprint moved or a check's
+ *   answer is about other bytes (the file changed while it was staged): probe the asset again;
+ * - `checking`: no verdict of these bytes yet; a check of the current file was started (the
+ *   server's own job): ask again;
  * - a check that ended without a verdict is the error `SVG_UNCHECKED {fingerprint, reason, cause?,
  *   retryable: true, retryAfterMs}` (reason `workerUnavailable`, `timeout`, `interrupted`,
  *   `cancelled`, `failed` or `backedOff`) until `retryAfterMs` passes; then asking starts a check
  *   again. A file that cannot be read is `ORIGINALS_MISSING {asset, reason: notFound|io|timeout}`,
- *   one past 256 MiB `MEDIA_LIMIT {limit: svgBytes}`. `branch` defaults to `main`.
+ *   one past 256 MiB `MEDIA_LIMIT {limit: svgBytes}`; a link, a FIFO or a device is never opened
+ *   (`io`). `branch` defaults to `main`.
  */
 export const MediaSvgVerdictPayload = Schema.Struct({ projectId: Schema.String, asset: Schema.String, branch: Schema.optional(Schema.String) });
 export const MediaSvgVerdictSuccess = Schema.Struct({
