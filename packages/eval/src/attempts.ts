@@ -118,6 +118,8 @@ export interface RunPlan {
   readonly tasks: readonly string[];
   /** The candidate `fin` (`--fin`) and its BLAKE3. */
   readonly fin?: { readonly path: string; readonly blake3: string };
+  /** The server's real data folder when `server/` links to it (a run folder too deep for a socket, `server.ts` `shortServerData`). */
+  readonly serverData?: string;
 }
 
 /** Writes `run.json` for a new run; a run id already used is refused. */

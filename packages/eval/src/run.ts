@@ -9,7 +9,7 @@
 //   guard counting and stopping sessions.
 // - **resume** continues a run under the caps it started with (`guard.json`), with the guard's
 //   infra rules over the results so far; it asks nothing (the run was confirmed when it started).
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { createInterface } from "node:readline/promises";
 import { join, resolve } from "node:path";
 import { blake3Of, findBinary, loadTasks, newRunId, readPlan, writePlan } from "./attempts.ts";
@@ -17,7 +17,7 @@ import { type DriveResult, drive, type Harness, type LoadedTask, MET_NEEDS } fro
 import { type Caps, capsOf, checkSignIn, checkVariant, clampBudget, type GuardRecord, GuardError, needsSignIn, preflight, type ProviderInfo, type SignInCheck, SubscriptionGuard } from "./guard.ts";
 import { ledgerDir } from "./ledger.ts";
 import { findRunDir, readResults } from "./results.ts";
-import { berlinDate, checkRunDir, consoleCall, runDirOf, scrubEnv, startServer, stopServer } from "./server.ts";
+import { berlinDate, checkRunDir, consoleCall, runDirOf, scrubEnv, shortServerData, startServer, stopServer } from "./server.ts";
 import { FixtureMissing, taskFixtures } from "./setup.ts";
 
 export interface CliOut {
@@ -39,6 +39,16 @@ const RUN_USAGE = `usage: pnpm eval run --cli fake[:null]|local:<model> [--cli â
 const RESUME_USAGE = "usage: pnpm eval resume <runId> [--abandon-running] [--local-endpoint <url>] [--root <checkout>]";
 
 class UsageError extends Error {}
+
+/** Whether `p` exists, a dangling link included. */
+const exists = (p: string): boolean => {
+  try {
+    lstatSync(p);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 /** The options of `args`: each `--name value` (repeatable ones collected) and the flags. */
 function options(args: readonly string[], valued: readonly string[], flags: readonly string[]): { values: Map<string, string[]>; flags: Set<string>; rest: string[] } {
@@ -248,7 +258,19 @@ export function evalRun(args: readonly string[], out: CliOut, defaultRoot: strin
     guard.open();
     try {
       const finBlake3 = candidate === undefined ? undefined : await blake3Of(p.fin);
-      writePlan(runDir, { v: 1, runId, date, createdAt: Date.now(), clis, tasksDir, tasks: p.tasks.map((t) => t.task.id), ...(finBlake3 === undefined ? {} : { fin: { path: p.fin, blake3: finBlake3 } }) });
+      // A run folder too deep for a socket keeps its server data at a short path: `run.json` names it.
+      const serverData = shortServerData(join(runDir, "server"));
+      writePlan(runDir, {
+        v: 1,
+        runId,
+        date,
+        createdAt: Date.now(),
+        clis,
+        tasksDir,
+        tasks: p.tasks.map((t) => t.task.id),
+        ...(finBlake3 === undefined ? {} : { fin: { path: p.fin, blake3: finBlake3 } }),
+        ...(serverData === join(runDir, "server") ? {} : { serverData }),
+      });
       out.log(`eval: run ${runId}: ${p.tasks.length} tasks x ${p.harnesses.length} CLIs in ${runDir}`);
       const r = await drive({ root, runId, runDir, tasks: p.tasks, harnesses: p.harnesses, fin: p.fin, finEval: p.finEval, ...(finBlake3 === undefined ? {} : { finBlake3 }), guard, log: out.log });
       return report(out, runDir, r, guard);
@@ -268,6 +290,11 @@ export function evalResume(args: readonly string[], out: CliOut, defaultRoot: st
     const runDir = findRunDir(root, runId);
     checkRunDir(root, runDir);
     const plan = readPlan(runDir);
+    // The link to a short server data folder, put back when it went (a copied or moved run folder).
+    if (plan.serverData !== undefined && !exists(join(runDir, "server"))) {
+      if (!existsSync(plan.serverData)) throw new Error(`the run's server data ${plan.serverData} is gone: start a new run`);
+      symlinkSync(plan.serverData, join(runDir, "server"), "dir");
+    }
     let caps: Caps;
     try {
       caps = capsOf((JSON.parse(readFileSync(join(runDir, "guard.json"), "utf8")) as GuardRecord).caps);
