@@ -235,7 +235,7 @@ impl Contained {
             &desktop,
             &argv,
             &env,
-            Some(&self.cwd),
+            Some(self.cwd.as_path()),
             own,
         )
         .unwrap();
@@ -420,14 +420,14 @@ fn s8_refused(
     let own_ok = writable.join("j-granted");
     ok(&c.run(&["junction", &s(&own_ok), &s(&gdir)]), "own junction to a granted folder");
     assert_eq!(
-        ok(&c.run(&["read", &s(&own_ok.join(&gname))]), "read through it"),
+        ok(&c.run(&["read", &s(&own_ok.join(gname.as_str()))]), "read through it"),
         gtext
     );
     let own = writable.join("j-secret");
     let made = c.run(&["junction", &s(&own), &s(&secret_dir)]);
     if made.get("ok").is_some() {
         denied(
-            &c.run(&["read", &s(&own.join(&secret_name))]),
+            &c.run(&["read", &s(&own.join(secret_name.as_str()))]),
             "read through its own junction",
         );
         denied(&c.run(&["list", &s(&own)]), "listing through its own junction");
@@ -438,16 +438,16 @@ fn s8_refused(
     let st = Command::new("cmd")
         .args(["/c", "mklink", "/J"])
         .arg(&planted)
-        .arg(&secret_dir)
+        .arg(secret_dir)
         .output()
         .unwrap();
     assert!(st.status.success(), "mklink /J: {st:?}");
     denied(
-        &c.run(&["read", &s(&planted.join(&secret_name))]),
+        &c.run(&["read", &s(&planted.join(secret_name.as_str()))]),
         "read through a planted junction",
     );
     denied(
-        &c.run(&["read", &format!(r"\\?\{}", s(&planted.join(&secret_name)))]),
+        &c.run(&["read", &format!(r"\\?\{}", s(&planted.join(secret_name.as_str())))]),
         "\\\\?\\ read through a planted junction",
     );
 }
