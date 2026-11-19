@@ -21,6 +21,7 @@ the template-at-look BLAKE3 binding (Task 24c review S1) and a green full set.
 - None.
 
 ## Last verification
-- Full set green: fmt, clippy, cargo test --workspace (5244 passed) and gates (40) on
-  dedc2312; pnpm test (5193 passed), e2e (13 PASS), sandbox:suite (61 passed) on 27faf0f3
-  (that diff is one TS fix-string); gates again on f8abfee7. GPU via the local lavapipe ICD.
+- Full set on 73434b5e (integration merged): all green; one flake in cli_online
+  (offline_rebuild_exports_unexported_commits_first, DB_IN_USE; 3/3 on rerun).
+- fe3978ac: fin-workers (466), pnpm test, gates (41), e2e (13) green; one flake in
+  projects.test.ts (moved project, review #32; 3/3 on rerun). GPU via local lavapipe.
