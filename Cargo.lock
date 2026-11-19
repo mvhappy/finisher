@@ -1513,6 +1513,7 @@ dependencies = [
  "fin-plugin-api",
  "fin-plugin-sdk",
  "fin-shm",
+ "quote",
  "serde",
  "serde_json",
  "syn 2.0.119",

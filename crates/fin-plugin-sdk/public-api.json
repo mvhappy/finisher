@@ -5,6 +5,7 @@
       "note": "First recorded set (arch D45, #311): fin-core's model, ops, time and error types named in src/model.rs; the whole-crate `pub use fin_core;` is gone.",
       "names": [
         "fin_plugin_api",
+        "model::Align",
         "model::Anchor",
         "model::Asset",
         "model::AssetAdd",
@@ -98,6 +99,7 @@
         "model::StyleAdd",
         "model::StyleRemove",
         "model::StyleSet",
+        "model::TextStyle",
         "model::Timeline",
         "model::TimelineAdd",
         "model::TimelineRemove",

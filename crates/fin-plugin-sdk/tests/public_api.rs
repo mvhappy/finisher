@@ -7,7 +7,10 @@
 //!   so a changed set needs a new entry at a host API above the previous one's (a host-API
 //!   change since then; D39's feature ids replace the version once they exist, #300);
 //! - an entry that drops a name has a higher major or, while 1.x is pre-release (arch D5), a
-//!   `changelog` line.
+//!   `changelog` line;
+//! - no file of the crate makes `fin_core` reachable but `model.rs` (no public `use`, `extern
+//!   crate`, `type` or nested module naming it).
+//! Entries already landed are never rewritten: `scripts/check-sdk-surface.mjs` (a gate).
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -100,16 +103,103 @@ fn names(e: &Value) -> BTreeSet<String> {
         .collect()
 }
 
-#[test]
-fn no_fin_core_outside_model() {
-    for rel in ["src/lib.rs", "src/prelude.rs"] {
-        for (path, _) in pub_uses(&parse(rel)) {
-            assert!(
-                path != "fin_core" && !path.starts_with("fin_core::"),
-                "{rel} re-exports {path}: fin_core items go through `model` (arch D45)"
+/// Every `.rs` file under `src/`, relative to the crate.
+fn sources(dir: &Path, out: &mut Vec<String>) {
+    for e in std::fs::read_dir(dir).unwrap().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            sources(&p, out);
+        } else if p.extension().is_some_and(|x| x == "rs") {
+            out.push(
+                p.strip_prefix(SRC)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/"),
             );
         }
     }
+}
+
+/// The public items of `items`, nested inline modules included, that could hand out a path:
+/// `use`, `extern crate`, `type` and `mod` (an inline module's own items are visited too).
+fn public_items(items: &[syn::Item], out: &mut Vec<String>) {
+    use quote::ToTokens;
+    for item in items {
+        let public = |v: &syn::Visibility| !matches!(v, syn::Visibility::Inherited);
+        match item {
+            syn::Item::Use(u) if public(&u.vis) => out.push(u.to_token_stream().to_string()),
+            syn::Item::ExternCrate(c) if public(&c.vis) => {
+                out.push(c.to_token_stream().to_string())
+            }
+            syn::Item::Type(t) if public(&t.vis) => out.push(t.to_token_stream().to_string()),
+            syn::Item::Mod(m) => {
+                if let Some((_, inner)) = &m.content {
+                    public_items(inner, out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Whether `tokens` name `fin_core` (raw identifiers too).
+fn names_fin_core(tokens: &str) -> bool {
+    tokens
+        .replace("r#", "")
+        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .any(|w| w == "fin_core")
+}
+
+#[test]
+fn no_fin_core_outside_model() {
+    let mut files = Vec::new();
+    sources(&Path::new(SRC).join("src"), &mut files);
+    assert!(files.iter().any(|f| f == "src/model.rs"), "{files:?}");
+    for rel in &files {
+        let file = parse(rel);
+        let mut items = Vec::new();
+        public_items(&file.items, &mut items);
+        if rel == "src/model.rs" {
+            // Only top-level `pub use` items there, each a named `fin_core` path (checked above).
+            assert!(
+                file.items.iter().all(|i| matches!(i, syn::Item::Use(_))),
+                "src/model.rs holds only `pub use fin_core::…` items"
+            );
+            continue;
+        }
+        for tokens in items {
+            assert!(
+                !names_fin_core(&tokens),
+                "{rel} makes `fin_core` reachable ({tokens}): fin_core items go through `model` (arch D45)"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_scan_catches_the_bypasses() {
+    for src in [
+        "pub use fin_core;",
+        "pub use fin_core::apply_tx;",
+        "pub use r#fin_core::apply_tx;",
+        "pub use ::fin_core::*;",
+        "pub extern crate fin_core;",
+        "pub mod engine { pub use fin_core::*; }",
+        "mod hidden { pub use fin_core::Tx; }",
+        "#[doc(hidden)] pub use fin_core::Tx;",
+        "pub type T = fin_core::Tx;",
+        "pub(crate) use fin_core::Tx;",
+    ] {
+        let file = syn::parse_file(src).unwrap();
+        let mut items = Vec::new();
+        public_items(&file.items, &mut items);
+        assert!(items.iter().any(|t| names_fin_core(t)), "{src}");
+    }
+    let file =
+        syn::parse_file("pub use crate::model::Op; use fin_core::Tx; pub use serde_json;").unwrap();
+    let mut items = Vec::new();
+    public_items(&file.items, &mut items);
+    assert!(!items.iter().any(|t| names_fin_core(t)), "{items:?}");
 }
 
 #[test]
@@ -149,7 +239,9 @@ fn check_history(all: &[Value], host: (u64, u64, u64)) -> Result<(), String> {
         let noted = pair[1]["changelog"]
             .as_str()
             .is_some_and(|c| !c.trim().is_empty());
-        if !dropped.is_empty() && b.0 == a.0 && !noted {
+        // The changelog exception is pre-release 1.x's only (arch D5); a stable major needs a
+        // higher major to drop a name.
+        if !dropped.is_empty() && b.0 == a.0 && !(b.0 == 1 && noted) {
             return Err(format!(
                 "entry {b:?} drops {dropped:?}: a removal needs a higher major or, while 1.x is \
                  pre-release (arch D5), a changelog line"

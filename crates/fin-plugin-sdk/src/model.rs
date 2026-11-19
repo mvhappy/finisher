@@ -26,5 +26,7 @@ pub use fin_core::{
     TimelineAdd, TimelineRemove, TimelineRestore, TimelineSet, TrackAdd, TrackMove, TrackRemove,
     TrackRestore, TrackSet, TransitionRemove, TransitionSet, TrimMode,
 };
+// A caption style's text (`CaptionStyle.text`).
+pub use fin_core::layout::{Align, TextStyle};
 // Time and errors.
 pub use fin_core::{CoreError, Rational, frame_duration, ntsc_rate, parse_time};

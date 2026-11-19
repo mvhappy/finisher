@@ -53,8 +53,8 @@ pub fn upcast_client_ops(from: u32, ops: Value) -> Result<Value, CoreError> {
 
 /// A client tx's JSON (`{schemaVersion, ops, …}`) brought to `SCHEMA_VERSION` in place: its
 /// `ops` upcast and its `schemaVersion` stamped; without `schemaVersion`, or at the current
-/// one, it is left as it is. A schema it cannot read is `SCHEMA_VERSION` naming both, and
-/// leaves `tx` untouched.
+/// one, or without `ops`, it is left as it is. A schema it cannot read, or a step that fails,
+/// is an error and leaves `tx` untouched.
 pub fn upcast_client_tx(tx: &mut Value) -> Result<(), CoreError> {
     let Some(at) = tx.get("schemaVersion").and_then(Value::as_u64) else {
         return Ok(());
@@ -73,7 +73,12 @@ pub fn upcast_client_tx(tx: &mut Value) -> Result<(), CoreError> {
     if !client_ops_readable(from) {
         return Err(unread());
     }
-    let ops = upcast_client_ops(from, tx["ops"].take())?;
+    // Without `ops` the tx is left for its decoding to refuse as it would (no field is made);
+    // a step that fails leaves it as it was (review of #311).
+    let Some(ops) = tx.get("ops").cloned() else {
+        return Ok(());
+    };
+    let ops = upcast_client_ops(from, ops)?;
     tx["ops"] = ops;
     tx["schemaVersion"] = json!(SCHEMA_VERSION);
     Ok(())
@@ -200,6 +205,25 @@ mod tests {
             );
             assert_eq!(v["ops"], ops, "a refused tx is left as it was");
         }
+    }
+
+    /// A tx without `ops` is left as it is (its decoding reports the missing field), and a step
+    /// that fails leaves the tx untouched (review of #311).
+    #[test]
+    fn a_malformed_tx_or_a_failing_step_changes_nothing() {
+        let mut no_ops = json!({ "kind": "tx", "schemaVersion": 2 });
+        upcast_client_tx(&mut no_ops).unwrap();
+        assert_eq!(no_ops, json!({ "kind": "tx", "schemaVersion": 2 }));
+        fn fails(_: Value) -> Result<Value, CoreError> {
+            Err(CoreError::new("INVALID_FORMAT", "a step that fails"))
+        }
+        const FAILING: &[ClientOpStep] = &[ClientOpStep {
+            from: 3,
+            run: fails,
+        }];
+        let ops = json!([{ "op": "x" }]);
+        assert!(upcast_with(2, ops.clone(), FAILING, &[2, 4], 5).is_err());
+        assert_eq!(ops, json!([{ "op": "x" }]));
     }
 
     /// The field check runs on the upcast ops: a typo key in an older-schema op is still refused.
