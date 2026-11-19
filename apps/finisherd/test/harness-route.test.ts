@@ -156,7 +156,7 @@ async function stalled(port: number, path: string): Promise<{ socket: Socket; dr
 }
 
 describe("the preview harness route", () => {
-  // Load-sensitive (TASKS.md pattern): this test and the next start a real finisherd, about 1 s idle but minutes at load
+  // Load-sensitive: this test and the next start a real finisherd, about 1 s idle but minutes at load
   // average 200, so they get the 120 s budget the other server-starting tests use (media-cache.test.ts).
   test("harness_off_by_default: no flag, no route", { timeout: 120_000 }, async () => {
     expect(parseArgs(["--server-data", "/sd"])).toEqual({ serverData: resolve("/sd") });
