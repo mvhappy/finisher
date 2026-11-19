@@ -91,8 +91,9 @@ export function claudePermissions(opts: PortOptions = {}): RequestPort {
    */
   const asked = new Set<string>();
   const askedCalls = new Set<string>();
-  /** The `tool_use_id`s Finisher allowed on this instance (`map.ts`'s backstop). */
+  /** The `tool_use_id`s Finisher allowed, and denied, on this instance (`auto.ts`'s backstop). */
   const allowed = new Set<string>();
+  const denied = new Set<string>();
   let generation = 0;
   const ask = (cli: string, tool: string, input: Readonly<Record<string, unknown>>, toolUseId: unknown, rpc?: { id: unknown }, escalation?: ReturnType<typeof escalationOf>) => {
     if (typeof toolUseId === "string") asked.add(toolUseId);
@@ -161,7 +162,7 @@ export function claudePermissions(opts: PortOptions = {}): RequestPort {
       if (a.kind !== "approval") return finError("PROVIDER_PROTOCOL", "a Claude Code permission prompt takes an approval", { id: clip(id), kind: a.kind });
       waiting.delete(id);
       byCli.delete(w.cli);
-      if (a.allow && w.toolUseId !== undefined) allowed.add(w.toolUseId);
+      if (w.toolUseId !== undefined) (a.allow ? allowed : denied).add(w.toolUseId);
       // The input as the CLI sent it, the same object: never rewritten.
       const body: CanUseToolAnswer = a.allow ? { behavior: "allow", updatedInput: w.input } : { behavior: "deny", message: a.message ?? DENIED };
       return answerAt(w.cli, body, w.rpc);
@@ -183,6 +184,8 @@ export function claudePermissions(opts: PortOptions = {}): RequestPort {
     approved: (toolUseId: string) => allowed.has(toolUseId),
 
     prompted: (toolUseId: string) => asked.has(toolUseId),
+
+    refused: (toolUseId: string) => denied.has(toolUseId),
 
     asked: (d: Denial) => (d.tool_use_id !== undefined && asked.has(d.tool_use_id)) || (d.tool_input !== undefined && askedCalls.has(callKey(d.tool_name, d.tool_input))),
 

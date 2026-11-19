@@ -226,3 +226,50 @@ describe("the signed-in CLI's lines (7D Task 0, 2.1.321)", () => {
     }
   });
 });
+
+describe("the backstop and a Bash error result (7D Task 20, review B1)", () => {
+  const dec = (o: unknown): CliLine => decodeLine(JSON.stringify(o)) as CliLine;
+  const use = (id: string, input: Record<string, unknown> = { command: "exit 1" }) => dec({ type: "assistant", session_id: "s", parent_tool_use_id: null, message: { id: "m", model: "claude-opus-5-5", role: "assistant", content: [{ type: "tool_use", id, name: "Bash", input }] } });
+  const result = (id: string, meta?: unknown) => dec({ type: "user", session_id: "s", parent_tool_use_id: null, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "x", is_error: true }] }, ...(meta === undefined ? {} : { tool_result_meta: meta }) });
+  const plan = (mode: "auto" | "manual") => ({ mode, tools: ["Bash", "Skill"], mcpTools: [], asked: mode === "auto" ? [] : ["Bash", "Skill"] });
+  const prompts = (o: { prompted?: string[]; approved?: string[]; refused?: string[] } = {}) => ({
+    asked: () => false,
+    turnEnded: () => undefined,
+    prompted: (id: string) => (o.prompted ?? []).includes(id),
+    approved: (id: string) => (o.approved ?? []).includes(id),
+    refused: (id: string) => (o.refused ?? []).includes(id),
+  });
+
+  test("an error result of a Bash call that ran is a completion: stray in manual mode, recorded in auto mode", () => {
+    const manual = new LineMapper(undefined, prompts(), plan("manual"));
+    manual.map(use("t1"));
+    expect(manual.unapproved(result("t1"))).toEqual({ tool: "Bash", toolUseId: "t1", why: "unapproved" });
+    const hook = new LineMapper(undefined, prompts({ prompted: ["t2"] }), plan("auto"));
+    hook.map(use("t2"));
+    expect(hook.unapproved(result("t2"))).toEqual({ tool: "Bash", toolUseId: "t2", why: "notAllowed" });
+    const auto = new LineMapper(undefined, prompts(), plan("auto"));
+    auto.map(use("t3"));
+    expect(auto.unapproved(result("t3"))).toBeNull();
+    expect(auto.map(result("t3"))[0]).toEqual({ type: "harnessDecision", providerId: "t3", decision: "allow", by: "harness" });
+  });
+
+  test("an error result the CLI marks as no execution, Finisher's own deny, a rejected background call and an interrupt are not", () => {
+    const m = new LineMapper(undefined, prompts({ prompted: ["t5"], refused: ["t5"] }), plan("manual"));
+    // 2.1.321's own mark of a refusal (`tool_result_meta`, recorded s2a).
+    m.map(use("t4"));
+    expect(m.unapproved(result("t4", [{ id: "t4", non_execution_kind: "permission-rule" }]))).toBeNull();
+    // Another call's mark names nothing here.
+    m.map(use("t4b"));
+    expect(m.unapproved(result("t4b", [{ id: "t4", non_execution_kind: "permission-rule" }]))).toMatchObject({ toolUseId: "t4b" });
+    m.map(use("t5"));
+    expect(m.unapproved(result("t5"))).toBeNull();
+    m.map(use("t6", { command: "sleep 9", run_in_background: true }));
+    expect(m.unapproved(result("t6"))).toBeNull();
+    m.map(use("t7"));
+    expect(m.unapproved(result("t7"), true)).toBeNull();
+    // The CLI's own denial line.
+    m.map(dec({ type: "system", subtype: "permission_denied", tool_name: "Bash", tool_use_id: "t8", decision_reason_type: "classifier" }));
+    m.map(use("t8"));
+    expect(m.unapproved(result("t8"))).toBeNull();
+  });
+});

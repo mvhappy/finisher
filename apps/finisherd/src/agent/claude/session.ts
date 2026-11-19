@@ -77,6 +77,8 @@ export interface RequestPort {
   approved?(toolUseId: string): boolean;
   /** Whether a prompt of this turn named this `tool_use_id` (`auto.ts`'s backstop; absent: never). */
   prompted?(toolUseId: string): boolean;
+  /** Whether Finisher denied a prompt for this `tool_use_id` (`auto.ts`'s backstop; absent: never). */
+  refused?(toolUseId: string): boolean;
   /** A `result` ended the turn: forget its prompts (the events of those it withdrew, `requestCancelled`). */
   turnEnded?(): readonly ProviderEvent[] | void;
 }
@@ -159,7 +161,7 @@ export class ClaudeInstance implements CliInstance {
     this.#gate = firstTurnGate(o.plan, o.check ?? {});
     this.#requests = mcpHost(o.requests ?? claudePermissions(), { mcpTools: o.plan.mcpTools });
     const r = this.#requests;
-    this.#map = new LineMapper(o.usage, { asked: (d) => r.asked?.(d) === true, approved: (id) => r.approved?.(id) === true, prompted: (id) => r.prompted?.(id) === true, turnEnded: () => r.turnEnded() }, o.plan, o.announce);
+    this.#map = new LineMapper(o.usage, { asked: (d) => r.asked?.(d) === true, approved: (id) => r.approved?.(id) === true, prompted: (id) => r.prompted?.(id) === true, refused: (id) => r.refused?.(id) === true, turnEnded: () => r.turnEnded() }, o.plan, o.announce);
     this.#pending = [...(o.notices ?? [])];
     this.#initialized = new Promise((resolve) => (this.#answerInitialize = resolve));
   }
@@ -422,7 +424,7 @@ export class ClaudeInstance implements CliInstance {
     }
     // Held steers after a successful `result`: the run goes on with them as the next CLI turn.
     // The backstop (spec §7.4, O3; AM-4): a stray call stops the instance.
-    const past = this.#map.unapproved(l);
+    const past = this.#map.unapproved(l, this.#interrupting);
     if (past !== null) {
       this.#deliver([{ type: "notice", name: "unapprovedTool", details: { harness: "claudeCode", tool: past.tool, toolUseId: past.toolUseId.slice(0, 64), why: past.why } }]);
       return this.#refuse(finError("PROVIDER_PROTOCOL", `Claude Code ran ${past.tool} without Finisher's approval`, { harness: "claudeCode", reason: "unapprovedTool", tool: past.tool }, UNAPPROVED_FIX));

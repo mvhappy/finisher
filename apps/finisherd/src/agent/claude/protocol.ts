@@ -137,6 +137,8 @@ const AssistantLine = Schema.Struct({
 const UserLine = Schema.Struct({
   ...Envelope,
   message: Schema.Struct({ content: Schema.Union([Str, Schema.Array(Schema.Unknown)]) }),
+  // The CLI's own note of a call it did not run (2.1.321, s2a: `[{id, non_execution_kind, ...}]`); read by `auto.ts`.
+  tool_result_meta: opt(Schema.Unknown),
 });
 const StreamEventLine = Schema.Struct({ ...Envelope, event: Schema.Struct({ type: Str }) });
 const ResultLine = Schema.Struct({
@@ -264,6 +266,7 @@ export interface AssistantMsg extends Env {
 export interface UserMsg extends Env {
   readonly kind: "user";
   readonly message: { readonly content: string | readonly UserBlock[] };
+  readonly tool_result_meta?: unknown;
 }
 export interface StreamEvent extends Env {
   readonly kind: "stream";

@@ -274,3 +274,56 @@ describe("the backstop kills exactly the stray calls (AM-4)", () => {
     // In auto mode the same completion is the CLI's own allow, recorded.
   }, 60_000);
 });
+
+describe("a Bash call that exits non-zero is a completion (review B1)", () => {
+  const bash = (id: string, command: string, extra: Record<string, unknown> = {}) => ({ ask: { tool: "Bash", bash: true, toolUseId: id, input: { command }, ...extra } });
+
+  withFake("manual: a hook runs `touch pwned; exit 1` before Finisher answers: killed, not let through", async () => {
+    const r = await claudeServer(turn(bash("b1", "touch pwned; exit 1", { hookAnswersFirst: true })), { autoMode: false });
+    const s = await start(r);
+    await settle(s.id);
+    expect(killed(s.id)).toEqual([expect.objectContaining({ tool: "Bash", toolUseId: "b1", why: "notAllowed" })]);
+    expect(errorsOf(s.id)[0]).toMatchObject({ code: "PROVIDER_PROTOCOL", details: { reason: "unapprovedTool" } });
+  }, 60_000);
+
+  withFake("auto: a pending escalation's command run past it, exiting 1: killed (stray (i))", async () => {
+    const r = await claudeServer(turn(bash("b2", "exit 1", { classifier: "ask", hookAnswersFirst: true })));
+    const s = await start(r);
+    await settle(s.id);
+    expect(killed(s.id)).toEqual([expect.objectContaining({ tool: "Bash", toolUseId: "b2", why: "notAllowed" })]);
+  }, 60_000);
+
+  withFake("auto: a classifier-allowed Bash that exits 1 is recorded by harness", async () => {
+    const r = await claudeServer(turn(bash("b3", "exit 1", { classifier: "allow" })));
+    const s = await start(r);
+    expect((await settle(s.id)).status).toBe("idle");
+    expect(approvalNodes(s.id)).toEqual([expect.objectContaining({ kind: "harness", providerId: "b3", decision: "allow", by: "harness" })]);
+    expect(killed(s.id)).toEqual([]);
+  }, 60_000);
+
+  withFake("non-executions stay non-completions: Finisher's deny", async () => {
+    // Finisher's deny (a rule): the CLI's error result is the refusal, not a run.
+    const denied = await claudeServer(turn(bash("d1", "ls -la")), { autoMode: false, rules: [{ effect: "deny", command: "tool:Bash(ls *)" }] });
+    const s1 = await start(denied);
+    expect((await settle(s1.id)).status).toBe("idle");
+    expect(killed(s1.id)).toEqual([]);
+  }, 60_000);
+
+  withFake("non-executions: a background call the CLI rejects before any prompt", async () => {
+    // `run_in_background` under `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`: rejected before any prompt.
+    const bg = await claudeServer(turn(bash("d2", "sleep 30", { input: { command: "sleep 30", run_in_background: true } })), { autoMode: false });
+    const s2 = await start(bg);
+    expect((await settle(s2.id)).status).toBe("idle");
+    expect(killed(s2.id)).toEqual([]);
+  }, 60_000);
+
+  withFake("manual: an interrupt while a Bash prompt waits ends the turn as interrupted, nothing killed", async () => {
+    const r = await claudeServer({ ...turn(bash("i1", "echo hi")), steps: [{ expect: "user", ...bash("i1", "echo hi") }, { sleep: 60_000 }] }, { autoMode: false });
+    const s = await start(r);
+    await openCard(s.id);
+    ok(await r.local.call("agent.session.interrupt", { sessionId: s.id }));
+    const done = await settle(s.id);
+    expect(done.status).toBe("interrupted");
+    expect(killed(s.id)).toEqual([]);
+  }, 60_000);
+});

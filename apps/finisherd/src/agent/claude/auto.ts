@@ -4,14 +4,21 @@
 // instance's memory of its calls.
 //
 // - **Stray calls** (AM-4; `stray`, fed each `user` line before it is mapped): a call that
-//   completes (a non-error `tool_result`) and (i) Finisher was asked about it (`can_use_tool` or
+//   completes and (i) Finisher was asked about it (`can_use_tool` or
 //   the MCP `approve`) and did not allow it (denied, still waiting, withdrawn, expired: a user
 //   `PermissionRequest` hook won the race, offset 312590400, or the CLI ran past a deny), or
 //   (ii) its tool is outside what the instance was launched with (`--tools`, the served
 //   `mcp__finisher__*` tools, the user's own `mcp__<server>__*` tools), or (iii) in manual mode
 //   no request Finisher allowed preceded it (every `--tools` tool is in the settings' `ask` list).
 //   The session stops the instance (`notice {unapprovedTool}`, the turn failed
-//   `PROVIDER_PROTOCOL {reason: "unapprovedTool"}`, the group killed).
+//   `PROVIDER_PROTOCOL {reason: "unapprovedTool"}`, the group killed). A call of a tool outside the
+//   launch set is stray even when allowed.
+// - **What completes** (review B1 of 7D Task 20): a non-error `tool_result`; for `Bash` an error
+//   one too, since a command that ran and exited non-zero is one, unless the call was not run:
+//   the CLI says so itself (a `system/permission_denied`, or `tool_result_meta`'s
+//   `non_execution_kind` for that id, 2.1.321 s2a), Finisher denied it, it asked to run in the
+//   background (refused under `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, 7D Task 0), or Finisher's
+//   interrupt stopped it. The command's own output is never read for this: it is the model's.
 // - **Not stray in auto mode:** a completion Finisher was never asked about is the CLI's own
 //   allow (a classifier allow, the read-only allowlist, the in-cwd edit shortcut, or a sandboxed
 //   command): `harnessDecision {decision: "allow", by: "harness"}` before its `toolCompleted`
@@ -40,6 +47,8 @@ export interface Prompts {
   prompted(toolUseId: string): boolean;
   /** Finisher allowed a prompt for this call. */
   approved(toolUseId: string): boolean;
+  /** Finisher denied a prompt for this call (the CLI then never ran it). */
+  refused(toolUseId: string): boolean;
 }
 
 /** A stray call (module docs). */
@@ -55,8 +64,8 @@ const FINISHER_TOOL = `mcp__${MCP_SERVER}__`;
 export class AutoCalls {
   readonly #plan: Pick<LaunchPlan, "mode" | "tools" | "mcpTools" | "asked">;
   readonly #prompts: Prompts;
-  /** This instance's calls, by `tool_use_id`. */
-  readonly #calls = new Map<string, string>();
+  /** This instance's calls, by `tool_use_id`: the tool and its input. */
+  readonly #calls = new Map<string, { readonly tool: string; readonly input: unknown }>();
   /** The `tool_use_id`s the CLI denied itself, with the `decision_reason_type`. */
   readonly #denied = new Map<string, string>();
 
@@ -70,8 +79,21 @@ export class AutoCalls {
   }
 
   /** A `tool_use` the instance announced. */
-  announced(toolUseId: string, tool: string): void {
-    this.#calls.set(toolUseId, tool);
+  announced(toolUseId: string, tool: string, input?: unknown): void {
+    this.#calls.set(toolUseId, { tool, input });
+  }
+
+  /**
+   * Whether the call's `tool_result` (in `line`) is a completion (module docs, "What completes"):
+   * a non-error one always; an error one only for `Bash`, and not when it was never run.
+   */
+  completed(line: UserMsg, toolUseId: string, isError: boolean, interrupting: boolean): boolean {
+    if (!isError) return true;
+    const call = this.#calls.get(toolUseId);
+    if (call?.tool !== "Bash") return false;
+    if (interrupting || this.#denied.has(toolUseId) || this.#prompts.refused(toolUseId)) return false;
+    if ((call.input as { run_in_background?: unknown } | undefined)?.run_in_background === true) return false;
+    return !notExecuted(line.tool_result_meta, toolUseId);
   }
 
   #launched(tool: string): boolean {
@@ -79,25 +101,26 @@ export class AutoCalls {
     return this.#plan.tools.includes(tool);
   }
 
-  /** The first stray call `line` completes (module docs), else null. */
-  stray(line: UserMsg): Stray | null {
+  /** The first stray call `line` completes (module docs), else null. `interrupting`: Finisher's interrupt is in flight. */
+  stray(line: UserMsg, interrupting = false): Stray | null {
     if (line.parent_tool_use_id != null || typeof line.message.content === "string") return null;
     for (const b of line.message.content) {
-      if (b.type !== "tool_result" || b.is_error === true) continue;
-      const tool = this.#calls.get(b.tool_use_id);
+      if (b.type !== "tool_result") continue;
+      const tool = this.#calls.get(b.tool_use_id)?.tool;
       if (tool === undefined) continue;
       const id = b.tool_use_id;
+      if (!this.completed(line, id, b.is_error === true, interrupting)) continue;
+      if (!this.#launched(tool)) return { tool, toolUseId: id, why: "outsideLaunch" };
       if (this.#prompts.approved(id)) continue;
       if (this.#prompts.prompted(id)) return { tool, toolUseId: id, why: "notAllowed" };
-      if (!this.#launched(tool)) return { tool, toolUseId: id, why: "outsideLaunch" };
       if (this.#plan.mode === "manual" && this.#plan.asked.includes(tool)) return { tool, toolUseId: id, why: "unapproved" };
     }
     return null;
   }
 
   /** In auto mode, the CLI's own allow of a call Finisher was never asked about (before its `toolCompleted`). */
-  allowed(toolUseId: string, isError: boolean | undefined): ProviderEvent[] {
-    if (this.#plan.mode !== "auto" || isError === true || !this.#calls.has(toolUseId)) return [];
+  allowed(line: UserMsg, toolUseId: string, isError: boolean, interrupting = false): ProviderEvent[] {
+    if (this.#plan.mode !== "auto" || !this.#calls.has(toolUseId) || !this.completed(line, toolUseId, isError, interrupting)) return [];
     if (this.#prompts.prompted(toolUseId) || this.#prompts.approved(toolUseId)) return [];
     return [{ type: "harnessDecision", providerId: toolUseId, decision: "allow", by: "harness" }];
   }
@@ -125,6 +148,12 @@ export class AutoCalls {
   denialType(toolUseId: string | undefined): string | undefined {
     return toolUseId === undefined ? undefined : this.#denied.get(toolUseId);
   }
+}
+
+/** Whether the CLI's `tool_result_meta` marks call `id` as not executed (2.1.321, s2a). */
+function notExecuted(meta: unknown, id: string): boolean {
+  if (!Array.isArray(meta)) return false;
+  return meta.some((m) => typeof m === "object" && m !== null && (m as { id?: unknown }).id === id && typeof (m as { non_execution_kind?: unknown }).non_execution_kind === "string");
 }
 
 /** Whether a rule pattern names a provider tool (`tool:*`). */
