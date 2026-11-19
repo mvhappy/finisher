@@ -14,18 +14,18 @@ data-rate limit in the VideoToolbox session, e2e `render` H.264 rows on macOS.
 - Green at head for fin-media, fin-codecs, fin-workers (also with
   `FIN_REQUIRE_PLATFORM_CODECS=1`) after test fixes (data-rate row on grain,
   `skip_refuses_by_severity` on VideoToolbox); only #233's
-  `job_media_hw_is_the_decoder_that_opened` still fails. fmt, clippy, `pnpm e2e render` green.
+  `job_media_hw_is_the_decoder_that_opened` still fails.
+- Integration merged; e2e step 5 runs the real export on macOS only (Windows: #234).
 
 ## Next step
-- Ready to land into `sp4c-edit-breadth` (coordinator), after the data-rate question below.
+- Ready to land into `sp4c-edit-breadth` (coordinator).
 
 ## Blockers/questions
-- VideoToolbox's `DataRateLimits` is not a hard cap: on heavy grain (±32) the first second
-  reaches 41 Mb/s against an 18 Mb/s limit. Owner: accept, or enforce the level's peak
-  another way (e.g. a QP floor for the first frames)?
 - `social_export_from_portrait_iphone_fixture` skips: no `FIN_MEDIA_FIXTURES` cache on the Mac
   (coordinator: acceptable).
 
 ## Last verification
-- 11-19 CET at the head: `FIN_REQUIRE_PLATFORM_CODECS=1 cargo test -p fin-workers -p fin-media
-  -p fin-codecs` green except #233's row; fmt, clippy -D warnings, `pnpm e2e render` green.
+- 11-19 01:10 CET after merging integration 48fd57be: fmt, clippy -D warnings green;
+  `FIN_REQUIRE_PLATFORM_CODECS=1 cargo test -p fin-workers -p fin-media -p fin-codecs` green
+  except #233's row; rate row 3× green (14.95 Mb/s limited, 18.50 unlimited vs 18);
+  `pnpm e2e render` (real H.264 export) and `node --test scripts/e2e/render-lib.test.mjs` green.
