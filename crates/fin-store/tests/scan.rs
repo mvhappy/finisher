@@ -704,3 +704,151 @@ fn unchanged_folder_is_not_reread_and_changes_are() {
     sc.scan(d.path()).unwrap();
     assert_eq!(scan::reads() - r0, 7);
 }
+
+/// Gitea #50: a foreign file that decodes as a verified Finisher file (a conflict copy of a
+/// segment) is cached like a segment, by path, `(len, mtime)` and identity, so it is not
+/// read again on every pass; it is re-read when it changes or is replaced under its name
+/// with the same length and mtime. A foreign file that is not one stays uncached.
+#[test]
+fn conflict_copies_are_cached_until_they_change_or_are_replaced() {
+    let d = root();
+    let seg = put_segment(d.path(), "main", 1, 1);
+    let dir = seg.parent().unwrap().to_path_buf();
+    let good = fs::read(&seg).unwrap();
+    let copy = dir.join("a (Bob's conflicted copy).fseg");
+    fs::write(&copy, &good).unwrap();
+    let junk = dir.join("notes.txt");
+    fs::write(&junk, b"not ours").unwrap();
+    let mut sc = Scanner::new();
+    let r0 = scan::reads();
+    let first = sc.scan(d.path()).unwrap();
+    assert_eq!(scan::reads() - r0, 3);
+    let second = sc.scan(d.path()).unwrap();
+    assert_eq!(first, second);
+    assert_eq!(
+        scan::reads() - r0,
+        4,
+        "only the file that is not ours is read again"
+    );
+
+    // Same length, new mtime: read again.
+    let bump = |p: &Path, at: std::time::SystemTime| {
+        let f = fs::OpenOptions::new().write(true).open(p).unwrap();
+        f.set_modified(at).unwrap();
+    };
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+    bump(&copy, later);
+    sc.scan(d.path()).unwrap();
+    assert_eq!(scan::reads() - r0, 6);
+    sc.scan(d.path()).unwrap();
+    assert_eq!(scan::reads() - r0, 7);
+
+    // Replaced (renamed over) by another file of the same length and mtime: read again,
+    // and its new content is what the scan reports.
+    let mut other = good.clone();
+    other[60] ^= 1;
+    let tmp = dir.join("incoming.part");
+    fs::write(&tmp, &other).unwrap();
+    bump(&tmp, later);
+    fs::rename(&tmp, &copy).unwrap();
+    let entries = sc.scan(d.path()).unwrap();
+    assert_eq!(scan::reads() - r0, 9);
+    assert!(
+        entries.iter().any(|e| matches!(e,
+            Entry::Foreign { path, content: Some(ForeignContent::Damaged(_)), .. } if *path == copy)),
+        "{entries:?}"
+    );
+}
+
+/// Gitea #50 (spec §3.6.1): a sync client's copy of a branch directory under `segments/` is
+/// entered, one level: each file in it is a conflict copy of the directory's provider and is
+/// decoded, so its segments can reach quarantine. Its subdirectories (skipped, as in a branch
+/// directory), a conflicted `snapshots/` directory and a directory of any other name are
+/// still not entered.
+#[test]
+fn a_conflicted_segments_directory_is_entered_one_level() {
+    let d = root();
+    let seg = put_segment(d.path(), "main", 1, 1);
+    let good = fs::read(&seg).unwrap();
+    let segs = d.path().join(".finisher/segments");
+    let copy = segs.join("main (Bob's conflicted copy 2026-11-04)");
+    fs::create_dir_all(copy.join("deeper")).unwrap();
+    let inside = copy.join(seg.file_name().unwrap());
+    fs::write(&inside, &good).unwrap();
+    fs::write(copy.join("deeper").join("x.fseg"), &good).unwrap();
+    let other = segs.join("old");
+    fs::create_dir_all(&other).unwrap();
+    fs::write(other.join("x.fseg"), &good).unwrap();
+    let snaps = d
+        .path()
+        .join(".finisher/snapshots/main (Bob's conflicted copy 2026-11-04)");
+    fs::create_dir_all(&snaps).unwrap();
+    fs::write(snaps.join("x.fsnap"), b"x").unwrap();
+
+    let entries = scan(d.path()).unwrap();
+    let foreign_at = |p: &Path| {
+        entries.iter().find_map(|e| match e {
+            Entry::Foreign {
+                path,
+                conflict_copy,
+                content,
+            } if path == p => Some((*conflict_copy, content.clone())),
+            _ => None,
+        })
+    };
+    assert_eq!(
+        foreign_at(&copy),
+        Some((Some(Provider::Dropbox), None)),
+        "{entries:?}"
+    );
+    assert!(
+        matches!(
+            foreign_at(&inside),
+            Some((Some(Provider::Dropbox), Some(ForeignContent::Segment(_))))
+        ),
+        "{entries:?}"
+    );
+    assert_eq!(foreign_at(&other), Some((None, None)));
+    assert_eq!(
+        foreign_at(&snaps),
+        Some((Some(Provider::Dropbox), None)),
+        "{entries:?}"
+    );
+    let listed = |e: &Entry| match e {
+        Entry::Foreign { path, .. } => Some(path.clone()),
+        _ => None,
+    };
+    let mut paths: Vec<PathBuf> = entries.iter().filter_map(listed).collect();
+    paths.sort();
+    let mut want = vec![copy.clone(), inside, other, snaps];
+    want.sort();
+    assert_eq!(
+        paths, want,
+        "nothing deeper, nothing in the other directories"
+    );
+}
+
+/// A link in place of a conflicted branch directory is listed, never entered.
+#[cfg(unix)]
+#[test]
+fn a_linked_conflicted_directory_is_not_entered() {
+    let d = root();
+    let seg = put_segment(d.path(), "main", 1, 1);
+    let outside = tempfile::tempdir().unwrap();
+    fs::copy(&seg, outside.path().join(seg.file_name().unwrap())).unwrap();
+    let link = d
+        .path()
+        .join(".finisher/segments/main (Bob's conflicted copy 2026-11-04)");
+    std::os::unix::fs::symlink(outside.path(), &link).unwrap();
+    let r0 = scan::reads();
+    let entries = scan(d.path()).unwrap();
+    assert_eq!(scan::reads() - r0, 1, "only the real segment is read");
+    let foreign: Vec<&Entry> = entries
+        .iter()
+        .filter(|e| matches!(e, Entry::Foreign { .. }))
+        .collect();
+    assert!(
+        matches!(&foreign[..], [Entry::Foreign { path, content: None, .. }] if *path == link),
+        "{entries:?}"
+    );
+}

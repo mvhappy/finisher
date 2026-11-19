@@ -89,23 +89,24 @@ pub(super) fn entry(w: &mut Walk, path: &Path, meta: &fs::Metadata, place: Place
         Place::Root => {
             if !is_lease_name(name) {
                 let decode = name.contains(".fseg") || name.contains(".fsnap");
-                foreign_file(w, path, name, meta, decode);
+                foreign_file(w, path, name, meta, decode, None);
             }
         }
-        Place::Loose => foreign_file(w, path, name, meta, true),
+        Place::Loose => foreign_file(w, path, name, meta, true, None),
+        Place::Conflicted(p) => foreign_file(w, path, name, meta, true, Some(p)),
         Place::Seg(branch) if SegmentName::parse(name).is_some() => {
             canonical(w, path, name, branch, true, meta);
         }
         Place::Snap(branch) if SnapName::parse(name).is_some() => {
             canonical(w, path, name, branch, false, meta);
         }
-        Place::Seg(_) | Place::Snap(_) => foreign_file(w, path, name, meta, true),
+        Place::Seg(_) | Place::Snap(_) => foreign_file(w, path, name, meta, true, None),
         Place::Compaction => match ManifestName::parse(name) {
             Some(name) => w.out.push(Entry::Manifest {
                 path: path.to_path_buf(),
                 name,
             }),
-            None => foreign_file(w, path, name, meta, false),
+            None => foreign_file(w, path, name, meta, false, None),
         },
     }
 }
@@ -117,8 +118,26 @@ fn unreadable(w: &mut Walk, path: &Path, e: &io::Error) {
     });
 }
 
-fn foreign_file(w: &mut Walk, path: &Path, name: &str, meta: &fs::Metadata, decode: bool) {
-    let content = if decode && meta.len() <= SEGMENT_CAP {
+/// A foreign file (`copy_of`: the provider whose copy of a branch directory holds it). One
+/// that decodes as a verified Finisher file is cached like a segment (module docs).
+fn foreign_file(
+    w: &mut Walk,
+    path: &Path,
+    name: &str,
+    meta: &fs::Metadata,
+    decode: bool,
+    copy_of: Option<Provider>,
+) {
+    let decode = decode && meta.len() <= SEGMENT_CAP;
+    if decode
+        && let Some(c) = w.old.remove(path)
+        && c.hit(meta)
+    {
+        w.out.push(c.entry.clone());
+        w.new.insert(path.to_path_buf(), c);
+        return;
+    }
+    let content = if decode {
         match read(path) {
             Read::Bytes(b) => decode_any(&b),
             Read::Gone => return,
@@ -128,12 +147,35 @@ fn foreign_file(w: &mut Walk, path: &Path, name: &str, meta: &fs::Metadata, deco
     } else {
         None
     };
-    let conflict_copy = classify(name).or(content.as_ref().map(|_| Provider::Unknown));
-    w.out.push(Entry::Foreign {
+    let conflict_copy = classify(name)
+        .or(copy_of)
+        .or(content.as_ref().map(|_| Provider::Unknown));
+    let verified = matches!(
+        content,
+        Some(
+            ForeignContent::Segment(_)
+                | ForeignContent::Snapshot(_)
+                | ForeignContent::Newer { .. }
+                | ForeignContent::UnsupportedHash
+        )
+    );
+    let e = Entry::Foreign {
         path: path.to_path_buf(),
         conflict_copy,
         content,
-    });
+    };
+    if verified && let Ok(modified) = meta.modified() {
+        w.new.insert(
+            path.to_path_buf(),
+            Cached {
+                len: meta.len(),
+                modified,
+                id: file_identity(meta),
+                entry: e.clone(),
+            },
+        );
+    }
+    w.out.push(e);
 }
 
 /// Decodes a foreign file as a segment or snapshot. Files without a Finisher magic are not
@@ -181,9 +223,8 @@ fn canonical(w: &mut Walk, path: &Path, name: &str, branch: &str, seg: bool, met
     if meta.len() > if seg { SEGMENT_CAP } else { SNAPSHOT_CAP } {
         return w.out.push(damaged("too large".into()));
     }
-    if let (Some(c), Some(m)) = (w.old.remove(path), modified)
-        && c.len == meta.len()
-        && c.modified == m
+    if let Some(c) = w.old.remove(path)
+        && c.hit(meta)
     {
         w.out.push(c.entry.clone());
         w.new.insert(path.to_path_buf(), c);
@@ -267,9 +308,61 @@ fn canonical(w: &mut Walk, path: &Path, name: &str, branch: &str, seg: bool, met
             Cached {
                 len: meta.len(),
                 modified,
+                id: file_identity(meta),
                 entry: e.clone(),
             },
         );
     }
     w.out.push(e);
+}
+
+impl Cached {
+    /// The cached entry, if `meta` (this listing's) still describes the cached file.
+    fn hit(&self, meta: &fs::Metadata) -> bool {
+        self.len == meta.len()
+            && meta.modified().is_ok_and(|m| m == self.modified)
+            && self.id == file_identity(meta)
+    }
+}
+
+/// The file's identity from its directory entry's metadata, where that carries one: device
+/// and inode on Unix; on Windows the creation time (the listing has no file index, and a
+/// file renamed over the name is created anew). `None`: unknown, which matches only `None`.
+fn file_identity(meta: &fs::Metadata) -> Option<(u64, u64)> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        (meta.ino() != 0).then(|| (meta.dev(), meta.ino()))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        Some((0, meta.creation_time()))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = meta;
+        None
+    }
+}
+
+/// The files of `dir`, a sync client's copy of a branch directory under `segments/`, each a
+/// conflict copy of provider `p` (`Place::Conflicted`). Its subdirectories are not entered.
+/// A copy that cannot be listed, or is a link before or after its files are read, adds
+/// nothing beyond its own entry: nothing is read through a link, and an odd copy never fails
+/// the scan (the project is read-only `CONFLICT_COPY` either way).
+pub(super) fn conflicted_dir(w: &mut Walk, dir: &Path, p: Provider) {
+    let Ok(files) = super::list(dir) else {
+        return;
+    };
+    let before = w.out.len();
+    for (path, meta) in files {
+        if !meta.is_dir() {
+            entry(w, &path, &meta, Place::Conflicted(p));
+        }
+    }
+    if crate::reserved::no_links(dir).is_err() {
+        w.out.truncate(before);
+        w.new.retain(|k, _| !k.starts_with(dir));
+    }
 }

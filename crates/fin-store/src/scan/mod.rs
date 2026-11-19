@@ -23,13 +23,20 @@
 //! `.smbdelete*`. Sync temp files (`.syncthing.*.tmp`, `~syncthing~*.tmp`) are
 //! `NotArrived { Temp }`.
 //!
-//! Decoding is stateless apart from the [`Scanner`] cache: only *verified* segments and
-//! snapshots are cached, keyed by path and `(len, mtime)`. Names are content-addressed and
-//! files are write-once, so a hit needs no read. `NotArrived`, `Damaged`, `Foreign` and
-//! `Unreadable` are never cached, because sync roots hydrate out of order and a file that
-//! looks bad now may be valid on the next poll. Entries whose files leave the listing are
-//! evicted. A placeholder is never read; its status comes from the directory entry's own
-//! metadata.
+//! - `segments/<copy>/*`, where `<copy>` is a sync client's copy of a branch directory: one
+//!   level, every file `Foreign` with the directory's provider as `conflict_copy`, decoded
+//!   like any foreign file, so its segments' records reach quarantine (Gitea #50). A
+//!   conflicted `snapshots/` directory is not entered (snapshots are derived).
+//!
+//! Decoding is stateless apart from the [`Scanner`] cache: only *verified* files are cached,
+//! keyed by path, `(len, mtime)` and the file's identity (`file::file_identity`): segments and
+//! snapshots, and foreign files that decode as a verified segment or snapshot or as a newer
+//! format (a conflict copy is otherwise read again on every pass, Gitea #50). Names are
+//! content-addressed and files are write-once, so a hit needs no read. `NotArrived`,
+//! `Damaged`, `Unreadable` and foreign files that are not a verified Finisher file are never
+//! cached, because sync roots hydrate out of order and a file that looks bad now may be
+//! valid on the next poll. Entries whose files leave the listing are evicted. A placeholder
+//! is never read; its status comes from the directory entry's own metadata.
 //!
 //! Size caps (from `metadata().len()`, before reading): a segment above [`SEGMENT_CAP`] or a
 //! snapshot above [`SNAPSHOT_CAP`] is `Damaged("too large")`; a foreign file above
@@ -148,6 +155,9 @@ pub enum Entry {
 struct Cached {
     len: u64,
     modified: SystemTime,
+    /// `file::file_identity` when cached: a file replaced under the same name (a sync client's
+    /// rename over it, with the remote's length and mtime) is read again.
+    id: Option<(u64, u64)>,
     entry: Entry,
 }
 
@@ -166,6 +176,9 @@ enum Place<'a> {
     Loose,
     Seg(&'a str),
     Snap(&'a str),
+    /// In a sync client's copy of a branch directory under `segments/` (spec §3.6.1, Gitea
+    /// #50): every file is a conflict copy of that provider's.
+    Conflicted(Provider),
     /// Directly in `compaction/`.
     Compaction,
 }
@@ -235,10 +248,15 @@ impl Scanner {
                         .and_then(|n| n.to_str())
                         .and_then(crate::conflict_names::classify_branch_dir);
                     w.out.push(Entry::Foreign {
-                        path,
+                        path: path.clone(),
                         conflict_copy,
                         content: None,
                     });
+                    // A conflicted segments directory is entered, one level, so the
+                    // records of its segments reach quarantine like any conflict copy's.
+                    if let Some(p) = conflict_copy.filter(|_| is_seg) {
+                        file::conflicted_dir(&mut w, &path, p);
+                    }
                     continue;
                 };
                 listed.push(path.clone());
