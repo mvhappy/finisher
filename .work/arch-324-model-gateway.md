@@ -10,11 +10,11 @@
 - Codex review rounds 1-4 fixed; round 5: no blockers. #335 resolved by readBeneath: close it with #324.
 
 ## Next step
-Full verification set (running); land.
+Land.
 
 ## Blockers/questions
 None.
 
 ## Last verification
-- tsc -p apps/finisherd: clean.
-- vitest apps/finisherd/test/agent- + secrets: 2616 passed, 1 failed (agent-codex-probe: needs the fake-codex debug binary built first; unrelated).
+- Full set at the reviewed head: cargo test --workspace (599 suites ok), pnpm test (5456 passed), node scripts/gates.mjs (41/41), pnpm e2e (exit 0).
+- After merging sp4c-edit-breadth (2e20a1687): tsc, fin-node builds, cargo test -p fin-probe -p fin-node, vitest agent-/secrets/fin-node (3016 passed), gates (42/42).
