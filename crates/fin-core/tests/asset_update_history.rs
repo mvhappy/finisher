@@ -166,7 +166,6 @@ fn pick_then_merge(genesis: &Project, u: Op) -> Project {
 /// A copy of an `asset.update` undo that moved a pin back carries `pins`, which only an
 /// inverse may: the second hop must re-run it as the undo it copies.
 #[test]
-#[ignore = "needs sp7g-d9h-rerun-mode: a second-hop copy of an undo re-runs as a client edit"]
 fn two_hop_merge_of_a_pin_moving_undo() {
     let p = pinned_font();
     let third = merge_then_merge(&p, font_update(file_b()));
@@ -175,7 +174,6 @@ fn two_hop_merge_of_a_pin_moving_undo() {
 }
 
 #[test]
-#[ignore = "needs sp7g-d9h-rerun-mode: a second-hop copy of an undo re-runs as a client edit"]
 fn two_hop_pick_of_a_pin_moving_undo() {
     let p = pinned_font();
     let third = pick_then_merge(&p, font_update(file_b()));
@@ -186,7 +184,6 @@ fn two_hop_pick_of_a_pin_moving_undo() {
 /// The undo of an update that gained a stream removes it, which `streamsMissing` refuses for
 /// a client edit only.
 #[test]
-#[ignore = "needs sp7g-d9h-rerun-mode: a second-hop copy of an undo re-runs as a client edit"]
 fn two_hop_merge_of_a_stream_gain_undo() {
     let p = silent();
     let third = merge_then_merge(&p, gain_audio());
@@ -194,7 +191,6 @@ fn two_hop_merge_of_a_stream_gain_undo() {
 }
 
 #[test]
-#[ignore = "needs sp7g-d9h-rerun-mode: a second-hop copy of an undo re-runs as a client edit"]
 fn two_hop_pick_of_a_stream_gain_undo() {
     let p = silent();
     let third = pick_then_merge(&p, gain_audio());
