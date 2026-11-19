@@ -8,7 +8,8 @@ members = ["crates/*", "examples/plugins/rust-tools"]
 # worker links them: their SVT-AV1 and dav1d builds need cmake, nasm on x86_64 and the
 # `third_party/svt-av1`, `third_party/dav1d` and `third_party/opus` submodules (6C adds
 # `fin-opus-sys`, libopus built with cc, and on Linux `fin-aacenc-sys`, vo-aacenc built with cc
-# from `third_party/vo-aacenc`; empty elsewhere). `fin-codecs`' own fixtures:
+# from `third_party/vo-aacenc`; empty elsewhere; 6D adds `fin-thorvg-sys`, thorvg built with cc
+# as C++17 from `third_party/thorvg`). `fin-codecs`' own fixtures:
 # `cargo test -p fin-codecs --features testing`.
 # The plugin SDK, its harness and the example plugins (sub-project 8B) are members outside the
 # defaults, like `fin-plugin-cli`: plugin authors' tooling, not part of the app; `--workspace`
@@ -24,6 +25,7 @@ default-members = [
     "crates/fin-container",
     "crates/fin-core",
     "crates/fin-dataset-inputs",
+    "crates/fin-eval",
     "crates/fin-dav1d-sys",
     "crates/fin-fonts",
     "crates/fin-graphics",
@@ -45,6 +47,7 @@ default-members = [
     "crates/fin-svt-sys",
     "crates/fin-testfonts",
     "crates/fin-text",
+    "crates/fin-thorvg-sys",
     "crates/fin-workers",
 ]
 

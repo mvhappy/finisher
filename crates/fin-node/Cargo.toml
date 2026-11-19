@@ -101,7 +101,8 @@ libc = "0.2.191"
 
 # Private server-data directories (owner-only DACLs) and the native pipe listener (5A Task 11:
 # overlapped pipes, an I/O completion port, the client's token, `FilePipeLocalInformation`)
-# on Windows (MIT OR Apache-2.0).
+# on Windows (MIT OR Apache-2.0); a process's parent from the process snapshot (`peer.rs`,
+# AM-Q6).
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Wdk_Storage_FileSystem",
@@ -109,6 +110,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_IO",
     "Win32_System_Pipes",
     "Win32_System_Threading",
@@ -143,6 +145,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_Security_Authorization",
     "Win32_Security_Isolation",
     "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_IO",
     "Win32_System_Pipes",
     "Win32_System_Threading",

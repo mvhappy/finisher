@@ -1,6 +1,9 @@
-// The sandbox status (plan 7C Task 3), the session wiring's data (Task 11) and the ACL broker (Task 10).
+// The sandbox status (plan 7C Task 3), the session wiring's data (Task 11) and the ACL broker (Task 10);
+// with them the agent-process check's reads (`peer.js`, Task AM-Q6 of the auto-modes plan).
 import { sandboxExecPath as pathIn } from "./loader.js";
 import { binaryDir, call, native, sync } from "./native.js";
+
+export { processInfo, processStartTime, unixPeerPid } from "./peer.js";
 
 /** `fin-sandbox-exec[.exe]` in `dir` (default: the directory the fin-node binary was loaded from). */
 export function sandboxExecPath(dir) {
