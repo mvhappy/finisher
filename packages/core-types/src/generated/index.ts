@@ -10752,12 +10752,13 @@ export interface PluginCommandRunResult {
    */
   dryRun?: boolean;
   /**
-   * The proposed ops (dry run, conflict).
+   * The proposed ops (dry run, conflict, a transaction with no ops: `[]`).
    */
   ops?: Op[];
   outcome: CommandOutcome;
   /**
-   * The committed revision; for a dry run or a conflict, the revision the plugin saw.
+   * The committed revision; for a dry run, a conflict or a transaction with no ops, the
+   * revision the plugin saw.
    */
   rev?: number;
   /**
