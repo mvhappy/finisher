@@ -157,7 +157,7 @@ struct Cached {
     modified: SystemTime,
     /// `file::file_identity` when cached: a file replaced under the same name (a sync client's
     /// rename over it, with the remote's length and mtime) is read again.
-    id: Option<(u64, u64)>,
+    id: Option<(u64, u128)>,
     entry: Entry,
 }
 

@@ -852,3 +852,38 @@ fn a_linked_conflicted_directory_is_not_entered() {
         "{entries:?}"
     );
 }
+
+/// Review of #50 (Windows only; not run on Linux): NTFS tunnelling gives a file created
+/// within 15 s of a delete under the same name the old file's creation time, so a cache keyed
+/// by creation time would serve the old content. The file id differs: the copy is read again.
+#[cfg(windows)]
+#[test]
+fn a_tunnelled_conflict_copy_is_read_again() {
+    let d = root();
+    let seg = put_segment(d.path(), "main", 1, 1);
+    let dir = seg.parent().unwrap().to_path_buf();
+    let good = fs::read(&seg).unwrap();
+    let copy = dir.join("a (Bob's conflicted copy).fseg");
+    fs::write(&copy, &good).unwrap();
+    let at = fs::metadata(&copy).unwrap().modified().unwrap();
+    let mut sc = Scanner::new();
+    sc.scan(d.path()).unwrap();
+    let r0 = scan::reads();
+    fs::remove_file(&copy).unwrap();
+    let mut other = good.clone();
+    other[60] ^= 1;
+    fs::write(&copy, &other).unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&copy)
+        .unwrap()
+        .set_modified(at)
+        .unwrap();
+    let entries = sc.scan(d.path()).unwrap();
+    assert_eq!(scan::reads() - r0, 1);
+    assert!(
+        entries.iter().any(|e| matches!(e,
+            Entry::Foreign { path, content: Some(ForeignContent::Damaged(_)), .. } if *path == copy)),
+        "{entries:?}"
+    );
+}

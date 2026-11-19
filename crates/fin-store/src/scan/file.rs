@@ -131,7 +131,7 @@ fn foreign_file(
     let decode = decode && meta.len() <= SEGMENT_CAP;
     if decode
         && let Some(c) = w.old.remove(path)
-        && c.hit(meta)
+        && c.hit(path, meta)
     {
         w.out.push(c.entry.clone());
         w.new.insert(path.to_path_buf(), c);
@@ -170,7 +170,7 @@ fn foreign_file(
             Cached {
                 len: meta.len(),
                 modified,
-                id: file_identity(meta),
+                id: file_identity(path, meta),
                 entry: e.clone(),
             },
         );
@@ -224,7 +224,7 @@ fn canonical(w: &mut Walk, path: &Path, name: &str, branch: &str, seg: bool, met
         return w.out.push(damaged("too large".into()));
     }
     if let Some(c) = w.old.remove(path)
-        && c.hit(meta)
+        && c.hit(path, meta)
     {
         w.out.push(c.entry.clone());
         w.new.insert(path.to_path_buf(), c);
@@ -308,7 +308,7 @@ fn canonical(w: &mut Walk, path: &Path, name: &str, branch: &str, seg: bool, met
             Cached {
                 len: meta.len(),
                 modified,
-                id: file_identity(meta),
+                id: file_identity(path, meta),
                 entry: e.clone(),
             },
         );
@@ -317,31 +317,34 @@ fn canonical(w: &mut Walk, path: &Path, name: &str, branch: &str, seg: bool, met
 }
 
 impl Cached {
-    /// The cached entry, if `meta` (this listing's) still describes the cached file.
-    fn hit(&self, meta: &fs::Metadata) -> bool {
+    /// The cached entry, if `meta` (this listing's) still describes the cached file at
+    /// `path`.
+    fn hit(&self, path: &Path, meta: &fs::Metadata) -> bool {
         self.len == meta.len()
             && meta.modified().is_ok_and(|m| m == self.modified)
-            && self.id == file_identity(meta)
+            && self.id == file_identity(path, meta)
     }
 }
 
-/// The file's identity from its directory entry's metadata, where that carries one: device
-/// and inode on Unix; on Windows the creation time (the listing has no file index, and a
-/// file renamed over the name is created anew). `None`: unknown, which matches only `None`.
-fn file_identity(meta: &fs::Metadata) -> Option<(u64, u64)> {
+/// The file's identity: device and inode on Unix (from the listing's metadata, no extra
+/// call); on Windows the volume serial number and file id
+/// (`crate::identity::file_identity`; the listing carries no file id, and a creation time
+/// survives NTFS tunnelling and `ReplaceFile`). `None`: unknown, which matches only `None`.
+fn file_identity(path: &Path, meta: &fs::Metadata) -> Option<(u64, u128)> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        (meta.ino() != 0).then(|| (meta.dev(), meta.ino()))
+        let _ = path;
+        (meta.ino() != 0).then(|| (meta.dev(), u128::from(meta.ino())))
     }
     #[cfg(windows)]
     {
-        use std::os::windows::fs::MetadataExt;
-        Some((0, meta.creation_time()))
+        let _ = meta;
+        crate::identity::file_identity(path)
     }
     #[cfg(not(any(unix, windows)))]
     {
-        let _ = meta;
+        let _ = (path, meta);
         None
     }
 }
