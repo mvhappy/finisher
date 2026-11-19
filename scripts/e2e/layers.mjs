@@ -15,11 +15,11 @@
 // --replay --reference` (the test-hooks worker: the CPU reference over the worker's own
 // pictures) gives frames each PNG is within T1 of, and their T0 hashes equal
 // `layers-golden/t0.json`'s entry for these fixtures on this machine class. `E2E_LAYERS_BLESS=1`
-// rewrites the goldens (refused under CI). Needs a GPU adapter (`FIN_GPU`) and the warmed font
+// rewrites the goldens (refused under CI); `E2E_LAYERS_PNG=<dir>` keeps the PNGs. Needs a GPU adapter (`FIN_GPU`) and the warmed font
 // cache (`FIN_FONT_CACHE`, as the look scenario's drawn captions); without either it is skipped,
 // unless `FIN_REQUIRE_GPU=1` or `FIN_REQUIRE_FONTS=1`.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT, WIN, assertEqual, connectWs, fin, live, log, removeTmp, scenarioTmp, startServer, stopServer, waitFor } from "./lib.mjs";
 import { checkGolden } from "./reel-lib.mjs";
@@ -236,6 +236,14 @@ export async function run() {
       if (!c.t1.pass) throw new Error(`T1 at ${AT[i]}: ${JSON.stringify(c.t1)}`);
     }
     log(`T1 worst: PSNR ${Math.min(...compared.map((c) => c.t1.psnr ?? Infinity)).toFixed(1)} dB, max |Δ| ${Math.max(...compared.map((c) => c.t1.maxAbs))}`);
+    // `E2E_LAYERS_PNG=<dir>` keeps the frames and the reference's for a look by eye.
+    if (process.env.E2E_LAYERS_PNG) {
+      mkdirSync(process.env.E2E_LAYERS_PNG, { recursive: true });
+      for (const [i, fr] of result.frames.entries()) {
+        copyFileSync(fr.file, join(process.env.E2E_LAYERS_PNG, `look-${i}.png`));
+        copyFileSync(join(asideDir, "out", reference.frames[i].file), join(process.env.E2E_LAYERS_PNG, `reference-${i}.png`));
+      }
+    }
     const t0 = compared.map((c, i) => ({ at: AT[i], blake3: c.blake3 }));
     if (new Set(t0.map((x) => x.blake3)).size !== AT.length) throw new Error(`two looked-at times drew the same frame: ${JSON.stringify(t0)}`);
     checkT0(t0, fixtures);

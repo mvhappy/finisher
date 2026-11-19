@@ -4,7 +4,7 @@
 // killing the worker and copying a job directory aside.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, readFileSync, readdirSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inflateSync } from "node:zlib";
@@ -257,7 +257,12 @@ export async function copyJobAside(jobsRoot, dest, stop, files = ["snapshot.json
       const inDir = join(jobsRoot, name, "in");
       if (files.every((f) => existsSync(join(inDir, f)))) {
         try {
-          cpSync(inDir, join(dest, "in"), { recursive: true });
+          // File by file: Node's native recursive `cpSync` aborts the whole process (an uncaught
+          // C++ filesystem_error) when the directory goes away mid-copy.
+          mkdirSync(join(dest, "in"), { recursive: true });
+          for (const e of readdirSync(inDir, { withFileTypes: true })) {
+            if (e.isFile()) copyFileSync(join(inDir, e.name), join(dest, "in", e.name));
+          }
           if (files.every((f) => existsSync(join(dest, "in", f)))) return join(jobsRoot, name);
         } catch {
           // The job finished and its directory went away mid-copy: the caller runs the look again.
