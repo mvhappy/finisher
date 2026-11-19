@@ -1,7 +1,7 @@
 # Sub-project 8: Plugins and registry — Design
 
 - **Status:** revision 4 (2026-11-08), amended 2026-11-09 after an external review (findings 2 and 3, validated): warm plugin processes have no per-call directories (§3.2, §3.5, §5.1, §16.1) and process memory, temp state and `pluginData` are keyed by effective authority (§3.3, §5.1, §12, Decision 28). sub-batch 8A is built (see below and §23); sub-batch 8B is built except confinement and hook handlers, and its cross-platform validation has not run (§24, as built 2026-11-12); 8C–8H are design, at revision 3 (2026-11-07). Revision 2 answers the independent review of revision 1 (`848f01f`): the confused-deputy, shared-memory, sandbox-profile and TUF blockers, the high and medium findings, the v1 cuts and the coordinator's ownership decisions (§1.3, §1.6, §22). Revision 3 records the owner's decisions of 2026-11-07 (§20) and revises the body where they differ from revision 2's recommendations: third-party code plugins run before 7C (§3.1, §5.3, §16.1), and the v1 generation providers are OpenRouter and fal.ai (§9.4). Revision 4 (2026-11-08) records **sub-batch 8A, packages, registries and lifecycle, as built** (§3.7, §4–6, §11, §13–15, §17–18 and §20 carry "As built" and "Deviation" marks; §23 maps every decision of the 8A plan, lists the owner decisions and review fixes taken while building it, the measured results and the residuals). Where §23 and an unmarked paragraph differ, §23 wins. §24 does the same for 8B, and wins over an unmarked paragraph where they differ. Sub-batches 8C–8H are not built; their sections are the design. The plan for 8A is `docs/superpowers/plans/2026-11-07-sub-project-8a-packages-and-registries.md`.
-- **Amended 2026-11-19 (owner): architecture audit decisions.** Arch D38, D39, D45, D46, D47, D48 and D53, and the rule that an update keeps the versions a project pins, are marked in §3.2–§3.6, §4.2, §5.1, §5.3, §7.1, §8.1, §10.3, §10.4, §19 (rows 31–38) and §20.
+- **Amended 2026-11-19 (owner): architecture audit decisions.** Arch D38, D39, D45, D46, D47, D48 and D53 are marked in §3.2–§3.6, §4.2, §5.1, §5.3, §7.1, §8.1, §10.3, §10.4, §19 (rows 31–37; row 38 is an open gap) and §20.
 - **Parent:** `docs/specs/2026-11-01-finisher-architecture-design.md` (cited as *arch §n*). This document refines arch §4 rule 6, §6.2–6.3, §8.3, §9.11–9.12, §12.1, §12.6–12.7, §13, §14, §15, §16, §18, §21.1, §22 and §27.4 for sub-project 8. Where the two disagree, this document wins for sub-project 8, and arch §27 gets a pointer when each sub-batch merges.
 - **Builds on:** sub-project 4 (*core §n*: `docs/specs/2026-11-04-sub-project-4-core-breadth-design.md`), the diagnostics hooks D1–D7, and the drafts of sub-project 5 (*cp §n*, branch `sp5-design`: principals, scopes, the console, `fin-jobs`, the library stage framework, review items), sub-project 6 (*media §n*, branch `sp6-design`: the `media` family of `fin-workers`, PCM and frame feeds, the codec traits and their conformance suite, masks) and sub-project 7 (*agent §n*, branch `sp7-design`, under revision: branch subtrees per session §5.1, command rules §7.2, approvals §7.3, `fin-sandbox` and the ACL broker §8, hooks §9, `SecretStore` and `ModelGateway` grants §10, budgets §13). §16 lists exactly what sub-project 8 needs from each; the `plugin` sandbox profile is a **cross-design requirement** on sub-project 7 (§16.1, X1).
 - **House style:** as the sub-project 4 spec. Each sub-batch gets its own plan; each section is rewritten "as built" when its sub-batch lands.
@@ -16,7 +16,7 @@
 Sub-project 8 makes Finisher extensible without trusting what extends it, and ships the analysis that the v1 features stand on:
 - a **package format, manifest and lifecycle** (install, update, enable, permissions, removal) shared by first-party and third-party plugins (arch §14.1);
 - **local-folder registries** verified with **TUF**, with the public registry's protocol implemented in the client (arch §15); a git registry is a local folder the user keeps up to date with `git pull`;
-- a **plugin host**: out-of-process plugins over JSON-RPC, a capability-scoped host API whose every call is checked against the caller's reach, and the `plugin` principal that sub-project 5 reserved (cp §3.2);
+- a **plugin host**: out-of-process plugins over JSON-RPC (*as built, the `fin-jobs` envelope, §3.4; with its own plugin-protocol version, arch D46*), a capability-scoped host API whose every call is checked against the caller's reach, and the `plugin` principal that sub-project 5 reserved (cp §3.2);
 - **SDKs** for Rust and TypeScript, a test harness and conformance suites;
 - the **bundled analyzers**: transcription and alignment, scenes, semantic search, reframe and audio (arch §13), whose results become fin-core data, then annotations or ops;
 - the **generation-provider contract**, the **codec-backend** and **matte-producer** interfaces (with sub-project 6), and media content (WGSL effects, transitions, LUTs).
@@ -413,7 +413,7 @@ control.db: registries, plugins, plugin_grants, plugin_plans (cp §3.1)
 
 **As built (8B).** `plugin.enable` (owner only, as in 8A) validates the code plugin on its store directory, refuses `models` manifests (Decision 18), clears `problem` (and a crash loop), and `PLUGIN_RUNTIME_UNAVAILABLE` remains only where no plugin host is running. Disable, revocation and removal cancel the plugin's running jobs, stop its warm processes (key prefix `<id>@`) and remove its keys' temp directories once the processes are gone. An approved update of an enabled code plugin keeps it enabled (a crash-looped one stays so), drains and stops the old version's key; an unapproved plan changes nothing, so the old version keeps serving. `requires_reapproval` (8A) decides whether an update needs a new approval. `plugin.list` rows gain `problem` and, for code plugins, `confined`.
 
-**Decided (owner, 2026-11-19; the pin rule of arch D40 and D48):** an update that replaces the installed version keeps every version a project pins (`Project.plugins`, §10.4), so a pinned project keeps rendering after the update. **Gap, as built:** `plugins/lifecycle.ts` keeps one installed row per plugin (`replacePlugin`) and removes the replaced version's store directory once the switch is recorded, consulting no pins (pins are 8H's and not built). Design: how the store and `control.db` hold several versions of one plugin, how the host learns which versions projects pin, and when an unpinned old version is removed, in the 8H plan.
+**Gap (2026-11-19, found with arch D48; open, not an owner decision; tracked as a Gitea issue):** an update that replaces the installed version also removes a version a project may pin (`Project.plugins`, §10.4): `plugins/lifecycle.ts` keeps one installed row per plugin (`replacePlugin`) and removes the replaced version's store directory once the switch is recorded, without consulting pins (pins are 8H's and not built). Design, in the 8H plan: whether an update keeps the versions projects pin, how the store and `control.db` hold several versions of one plugin, how the host learns which versions projects pin, and when an unpinned old version is removed.
 
 ### 5.4 The install plan (what the permission prompt shows)
 
@@ -1060,7 +1060,7 @@ Agent §8 defines `SandboxPolicy` and its use for agents and hooks, with a worke
 | 35 | **Decided (owner, 2026-11-19; arch D47):** analysis artifact kinds are publisher-qualified names; packs contribute transitions, masks and generator items; not built | §8.1, §10.3, §10.4 |
 | 36 | **Decided (owner, 2026-11-19; arch D48):** the stage ABI of the built-in effects is the only public effect ABI | §10.4 |
 | 37 | **Decided (owner, 2026-11-19; arch D53):** `pluginData` is keyed by plugin + project + subject or session, not by a rights hash; supersedes Decision 28 for persistent state; not built | §3.3, §5.1 |
-| 38 | **Decided (owner, 2026-11-19; the pin rule of arch D40 and D48):** an update keeps every version a project pins; not built (the lifecycle removes the replaced version) | §5.3 |
+| 38 | **Open (2026-11-19):** whether an update keeps every version a project pins; today the lifecycle removes the replaced version (gap, §5.3) | §5.3 |
 
 ---
 
@@ -1099,7 +1099,6 @@ The owner answered revision 2's seven questions on 2026-11-07. Decisions 1 and 5
 17. **Open vocabularies for packs** (arch D47): qualified artifact kinds, transitions, masks, generator items (§8.1, §10.3, §10.4).
 18. **The stage ABI is the only public effect ABI** (arch D48, §10.4).
 19. **Plugin data by plugin + project + subject or session** (arch D53, §3.3, §5.1).
-20. **Updates keep pinned versions** (the pin rule of arch D40 and D48, §5.3).
 
 ---
 

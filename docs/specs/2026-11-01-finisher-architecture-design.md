@@ -6,7 +6,7 @@
 - **Predecessor:** `video-creater` (working name, now the legacy reference app).
 - **Amended 2026-11-07:** the owner decisions for sub-projects 5–8 (each sub-project spec's "Owner decisions (2026-11-07)" section) change D7, D8, D13, D14, D28, D30, D31 and D34 and add D35 and D36; §8, §12.1, §14, §15, §16, §18, §21, §21.1 and §26 follow them. **Follow-up decisions of the same day** (local models for the built-in agent, Landlock-disabled hosts, proxy encoders, the desktop shell's ffmpeg) change D10, D13, D30 and D36 and §8.2, §8.4 and §18.
 - **Amended 2026-11-17 (owner): hardware export encoders.** D13, §12.1 and §18's codec-patents line: an export uses a hardware encoder that passed a quality check on that machine, else software; a template can force software. This reverses the OS-vendor-only export rule of 2026-11-07 (sub-project 6 decision 9). Plan: sub-project 6E, Batch J.
-- **Amended 2026-11-19 (owner): architecture audit decisions.** D38–D55 join the decision log and mark D5, D7, D8, D12, D14, D15, D16, D18, D21, D24 and D28; §4, §5, §6.2–§6.7, §7, §8.1, §8.2, §8.5, §9, §11, §12.4, §12.6, §14, §16, §17, §19, §24 and §27 items 24 and 26 follow them.
+- **Amended 2026-11-19 (owner): architecture audit decisions.** D38–D55 join the decision log and mark D5, D7, D8, D12, D14, D15, D16, D18, D21, D24 and D28; §4, §5, §6.2–§6.7, §7, §8.1, §8.2, §8.5, §9, §11, §12.4, §12.6, §14, §16, §17, §19, §20, §24 and §27 items 24 and 26 follow them.
 
 ---
 
@@ -168,7 +168,7 @@ Finisher is a commercial, agent-first video editor for creators. It ships to ext
 | `ModelGateway` | User keys, agent CLIs (bundled Codex, user-installed Claude Code) | The built-in loop on managed credits, with metering (D52) | Not an interface: a concrete class in `finisherd` that hands out the pasted key (D52) |
 | Identity (subject and scopes) | Device pairing, single owner | Accounts, OAuth/SSO, orgs | Partly built: principals carry kind, id and scopes (5A); no `subject` (D53) |
 
-- *Superseded (owner decision 2026-11-19, D38):* the earlier rows `AuthProvider`/`Identity`, `ProjectStoreBackend` (its cloud column "Postgres + object storage, multi-tenant" is replaced by cells), `MediaStorage` and `WorkerPool`: the table above replaces them. None of them exists as an interface in code.
+- *Superseded (owner decision 2026-11-19, D38):* the earlier rows, replaced by the table above: `AuthProvider`/`Identity` (local: device pairing, single owner; cloud: accounts, OAuth/SSO, orgs, roles), `ProjectStoreBackend` (local: SQLite in local server data plus project segment export; cloud: "Postgres + object storage, multi-tenant", replaced by cells), `MediaStorage` (local: local disk, NAS, synced folders; cloud: S3-compatible, signed URLs, proxy streaming) and `WorkerPool` (local workers; cloud: a remote GPU fleet). None of them exists as an interface in code.
 - **Unchanged by D38, and not built:** `Metering`/`Entitlements` (local: no-op; cloud: billing, plan limits), `ShareService` (local: exported HTML review folder; cloud: hosted review links, team workspaces), `ConnectRelay` (local: none, LAN/Tailscale/SSH routes; cloud: account-linked relay and managed tunnels) and the frontend extension slots (local: empty; cloud: billing, team, account and share UI). None exists as an interface in code; `connect` is a reserved route kind (contracts `devices.ts`). Design: their interfaces, in the `finisher-cloud` design.
 - Clients discover cloud features as handshake capabilities.
 - **The open-repo CI guard fails on imports of cloud-only packages** (an import-graph check, not name matching).
@@ -435,7 +435,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 10. **Speed:** static binary, local socket, `fin batch` (JSONL), `fin tx begin|commit`, offline validation via the linked `fin-core`.
 11. **Domain commands:** `fin asset`, `fin preset`, `fin gen`, `fin search`, `fin plugin search|info` (install is human-only by default).
 12. **One registry:** MCP tools and plugin command groups are generated into help, schema and MCP.
-    - **Decided (owner, 2026-11-19; D54):** the command registry is the single source of `fin`'s contract: each command has a stable id, optional aliases with a deprecation window, and a declared output schema checked in tests; a gate fails on a rename without an alias. Built as part of 7G.
+    - **Decided (owner, 2026-11-19; D54):** the command registry is the single source of `fin`'s contract: each command has a stable id, optional aliases with a deprecation window, and a declared output schema checked in tests; a gate fails on a rename without an alias. 7G builds it; not built yet.
 13. **Eval harness** scores CLI changes (§22).
 
 **Idempotency, waits and timeouts (owner decisions 2026-11-16, D3 and D4; Batch Q builds them).**
@@ -481,6 +481,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
    - rubrics borrowed from Uncut (intent, stills, motion/jitter, legibility, colour, mix, beat sync) plus hook strength and pacing;
    - fixes come as a child branch; rounds are capped (default 3); a summary lists what is still open.
 3. **Markers** (`open/review/resolved`), per-transaction change list with accept/reject, A/B compare. *As built (5E):* the change list, per-transaction decisions, durable rejections and reviewed-only merges are control-plane spec §8; markers and A/B compare are not built.
+   - *Superseded in part (owner decision 2026-11-19, D42):* on a branch with several writer sessions, review items are per author within the branch (§6.5; sub-project 5 §8.1). Until D42 is built, one item covers the branch.
 4. **Share page:** exported HTML with timecode comments that come back as markers. Hosted links come later through `ShareService`.
 
 ---
@@ -611,7 +612,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 **Plugins cannot define primitive ops.**
 
 - **Decided (owner, 2026-11-19; D47):** primitive ops stay kernel (D24), and four vocabularies open to plugin packs: analysis artifact kinds (publisher-qualified names), transitions (kind name plus parameters, two-input shader ABI), masks (a list per item) and generator items (an item kind whose pixels come from a pack shader) (§6.2). Not built.
-- **Decided (owner, 2026-11-19; D48):** the only public effect ABI for WGSL effects is the stage ABI the built-in effects use (multi-pass, with the pixel scale and input textures beyond the source today; its public form adds time, a seed and output larger than the layer, which no built-in has yet); the narrower `fn effect(uv, src)` form and a separately specified "ABI 2" are superseded by it. Caption styles are copied into the record when applied (§12.4).
+- **Decided (owner, 2026-11-19; D48):** the only public effect ABI for WGSL effects is the stage ABI the built-in effects use (multi-pass, with the pixel scale and input textures beyond the source today; its public form adds time, a seed and output larger than the layer, which no built-in has yet); the narrower `fn effect(uv, src)` form and a separately specified "ABI 2" are superseded by it. Caption presets and safe zones are copied into the record when applied (§12.4).
 
 ### 14.3 Generation providers
 
@@ -626,7 +627,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 ### 14.4 Data, permissions, lifecycle
 
 - **Data:** shared-memory frames and PCM; content-addressed outputs.
-  - **Decided (owner, 2026-11-19; D46, D53):** files, model folders and runtimes reach a plugin as named handles the host resolves (plain local files underneath today), never as absolute host paths. A plugin's stored data is keyed by plugin + project + subject or session, not by a hash of the caller's rights. Not built: plugin data lives under `plugins/authdata/<plugin>/<project>/<authority key>/`, keyed by the authority hash.
+  - **Decided (owner, 2026-11-19; D46, D53):** files, model folders and runtimes reach a plugin as named handles the host resolves (plain local files underneath today), never as absolute host paths. A plugin's stored data is keyed by plugin + project + subject or session, not by a hash of the caller's rights. Not built: plugin data lives under `plugins/data/<plugin>/<project>/` for the uniform `person` and `system` rights and under `plugins/authdata/<plugin>/<project>/<authority key>/` otherwise (`plugins/host/authority.ts`).
 - **Permissions:** `project:read`, `project:write` (ops only), `media:read`, `net`, `gpu`, `fs:<scope>`, `hooks:modify`. Approved at install by a person; re-approved when an update adds permissions.
 - **Isolation:** cleared env, sandbox, scoped credentials (not env), lazy start, crash isolation, timeouts.
 - **Third-party code plugins before sub-project 7C** (D8): allowed. Installing one shows a high-risk warning, its permissions need a person's explicit approval, and it never auto-updates. Until 7C's `plugin` sandbox profile exists, the env allow-list, the absence of credentials, brokered egress and the in/out rules are the boundary; the profile is then enforced on every code plugin automatically, with no reinstall.
@@ -683,7 +684,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
   - public TLS when hosted.
 - **Certificate rotation:** the server signs a new certificate's fingerprint with the old key before rotating. Paired clients accept it automatically. A lost key means re-pairing, with a clear UI explanation.
 - **Handshake:** protocol version (HTTP 426 on mismatch) plus capabilities.
-  - *Superseded (owner decision 2026-11-19, D39):* the client states a min/max protocol range in its hello and the two sides negotiate a version inside it; 426 answers only when the ranges do not meet. Until it is built, the hello names one version (`PROTOCOL_VERSION` 2) and 426 returns the server's range.
+  - *Superseded (owner decision 2026-11-19, D39):* the client states a min/max protocol range in its hello and the two sides negotiate a version inside it. The answer when the ranges do not meet is design (sub-project 5 §3.6). Until it is built, the hello names one version (`PROTOCOL_VERSION` 2) and 426 returns the server's range.
 - **SSH/WSL** launch and forwarding are owned by the desktop shell.
 - **Connect relay** is in `finisher-cloud`; it is not in the data path.
 - **Secrets:** OS keychain (encrypted file on headless servers and NAS); read only by `finisherd` at call time; never sent to clients, env, plugins (except per-call `ModelGateway` grants), logs or projects.
@@ -777,6 +778,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 - **Project folders are portable by sync** (§6.7). Opening on another machine imports segments.
 - **Bundle export** (`.finisher-bundle`): op-log snapshot + segments, assets, optionally sources, and embeddable fonts. Proxies and caches are excluded because they can be regenerated. **Import** rebuilds the database and re-indexes in the background.
 - **Relinking:** sources are matched by fingerprint and then full hash across registered libraries. Library roots are mapped per machine (for example `/Volumes/NAS/Media` ↔ `\\nas\media` ↔ `/mnt/media`), stored per server, not in the project. A library's root belongs to one server; its aliases (the other machines' paths of the same root) resolve paths for the system only (`locate`) and never grant reach: reading a library file from a project needs a catalogued row (control-plane spec §7.8, 5D plan Decision 47).
+  - **Decided (owner, 2026-11-19; D40):** an asset's full BLAKE3 hash is required before it leaves the machine, bundle export included; the sampled fingerprint drops mtime, and records hold `(root, relative path)` locations (§6.2, §6.7). Not built.
 - **Remote ingest:** chunked, resumable uploads from a client to a remote server's project `sources/`, with progress and integrity checks.
 
 ---
@@ -969,7 +971,7 @@ Also reserved: `ui.action` (9) and `review.verdict` (10).
 
 **Client contract gates before sub-project 9** (owner decision 2026-11-19, D49): 6F lands first, then a headless run of the real client path (connect, open, subscribe, edit, preview frame) and a skew test with a client one schema version behind the server. Both are gates. Design: the harness for both, in the plan that precedes sub-project 9.
 
-**U2 stage 1** (Batch U part 2, sub-project 4 §4.9.6) carries D40's asset identity and location and the persisted-format parts of D47 (the mask list, generator items) where they fit its bump (v9; model v8 lands first as planned). D55's traits land in U2 stages 2–3; D54 is built in 7G.
+**U2 stage 1** (Batch U part 2, sub-project 4 §4.9.6) carries D40's asset identity and location and the persisted-format parts of D47 (the mask list, generator items) where they fit its bump (v9; model v8 lands first as planned). D55's traits land in U2 stages 2–3; D54 is built by 7G.
 
 ---
 

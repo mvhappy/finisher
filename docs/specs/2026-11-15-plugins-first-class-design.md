@@ -142,7 +142,7 @@ Each row is something a bundled feature can do and no third-party plugin can. No
 | G6 | **UI** | pl §1.2 | §5, sub-project 9 |
 | G7 | **Cloud embedders** | pl §1.3, D29 | after v1 |
 
-- **G2. Decided (owner, 2026-11-19; arch D52):** Claude Code and Codex are local-only providers; in the cloud the provider is the built-in loop behind a `ModelGateway` interface. The cloud therefore does not wait on G2, which stays an after-v1 debt (superseding §14.0 answer 1's named batch for it).
+- **G2 and arch D52 (2026-11-19):** Claude Code and Codex are local-only providers; in the cloud the provider is the built-in loop behind a `ModelGateway` interface, so the hosted cloud does not depend on G2. §14.0 answer 1 (G2 gets a named batch) stands.
 - **G3.** *Superseded (owner decision 2026-11-19, arch D48):* "effect ABI 2" is not a separate ABI. The one public effect ABI is the stage ABI the built-in effects use (§3.3), which already has multi-pass and input textures beyond the source; where an input's data comes from stays §14.0 answer 9's derived asset. G3 closes when 8H publishes that ABI.
 - **G5** is unchanged by arch D47: slots stay their own model change with 8H (§3.7), classed additive or breaking under arch D39 by their plan.
 - **Open vocabularies (arch D47, 2026-11-19).** Analysis artifact kinds, transitions, masks and generator items were closed to packs while a bundled feature could add a member with a release: a parity gap outside G1–G7. Arch D47 opens them (§2.2, §3.3); designed, not built.
@@ -173,7 +173,7 @@ Each row is something a bundled feature can do and no third-party plugin can. No
 | `agentProviders` | code | agent §4.1's adapter contract, as a protocol | — | high | **reserved**, after v1 (gap G2) |
 
 - **"External tools"** (arch §14.2) has no key of its own: an agent's tool protocol is `fin` (agent §4.3), so a plugin's tools *are* its `commands`, which reach MCP clients through the adapter.
-- **Command names resolve through the registry.** *Decided (owner, 2026-11-19; arch D54), built with 7G:* the command registry is the single source; each command has a stable id and optional aliases with a deprecation window, and a gate fails on a rename without an alias. Every `fin` command name that pack content holds (a role's `tools.allow`, a prompt, a skill, a rule, a keybinding or menu entry, a workflow step, §3.8–§3.9) resolves through those ids and aliases, so a rename does not break installed packs. Design: how registry names such as `plugin:@pub/name/cmd` map to the MCP and model tool-name grammars, in the 7G plan.
+- **Command names and the registry.** *Decided (owner, 2026-11-19; arch D54), 7G builds it; not built:* the command registry is the single source; each command has a stable id and optional aliases with a deprecation window, and a gate fails on a rename without an alias. Design, in the 7G plan: whether the `fin` command names that pack content holds (a role's `tools.allow`, a prompt, a skill, a rule, a keybinding or menu entry, a workflow step, §3.8–§3.9) resolve through those ids and aliases, and how registry names such as `plugin:@pub/name/cmd` map to the MCP and model tool-name grammars.
 - **A plugin command's write follows the same-branch rule.** *Decided (owner, 2026-11-19; arch D41):* its transaction carries the invoking agent's `seenRev`, and the host checks the transaction's conflict footprint over `(seenRev, head]`. As built, the host pins the snapshot when the command starts and sends that rev as the base. Design: how `seenRev` reaches `plugin.command.run`, in the 7G plan.
 - **Agent-facing content from a pack is data to the runtime and text to a model.** §6.3 states the rules that text follows.
 - **A role's authority comes from what it declares and what a person recorded, never from its name.** Built code authorises by the role *string*: the `auto` merge gate asks whether a verdict's session is the critic (`by.role !== CRITIC_ROLE`, `agent/auto-merge.ts`; `CRITIC_ROLE = "critic"`, `agent/outcomes.ts`), admits sessions by `autoMerge.roles`, labels verdicts `by: critic`, places a critic's root under the branch it reviews (`agent/runtime.ts`), applies the critic's branch rule (`agent/credentials.ts`), and checks `autoMerge.roles` against the loaded role names (`reviews/policy.ts`). Once roles are pack content with aliases and `@local` definitions, a session started as `critic` could be a person's own role, an aliased one or an installed pack's. Comparing with the bundled role's id instead would make a capability depend on a plugin's id, which P2 forbids (§2.3) and gate 3 refuses (§2.4). So from 8J:
@@ -555,7 +555,7 @@ All are content under `contributes.ui`. Strings are message keys in the plugin's
 A declarative surface reads two sources:
 
 - **Host context**, evaluated in the client by a closed expression form (paths, comparisons, `and`/`or`/`not`; no calls, loops or arithmetic beyond comparison): selection kinds and ids, the playhead, project and branch ids, job progress by kind, artifact presence, resolved settings of the plugin, slot values. This is what `when` clauses and simple bindings use; it costs no plugin process.
-  - **Decided (owner, 2026-11-19; arch D50):** the server contract gains a `ClientContext` (selection, playhead, visible range) on agent prompts. It is not given to plugin surfaces: they keep this host context and the bridge's `context.get` (§5.9), as designed here. Design: whether host context and `context.get` take `ClientContext`'s shape (the visible range among it), and whether a command run from a surface carries one, in the sub-project 9 plan.
+  - **Decided (owner, 2026-11-19; arch D50):** the server contract gains a `ClientContext` (selection, playhead, visible range) on agent prompts. Plugin surfaces keep this host context and the bridge's `context.get` (§5.9) as designed here. Design, in the sub-project 9 plan: whether surfaces also receive `ClientContext`, whether host context and `context.get` take its shape (the visible range among it), and whether a command run from a surface carries one.
 - **The plugin's state document**, for what only the plugin can compute: a JSON value validated against the surface's declared `state` schema, at most 64 KiB, produced by
   - a **`plugin.ui` job** (`ui.render {surface, context}` → state; warm, interactive, never submittable by RPC, as every plugin kind, pl §3.4), run when the surface becomes visible or a declared dependency changes; or
   - the host call **`ui.state.set {surface, state}`** from a running command, job or hook of the same plugin.
@@ -691,7 +691,7 @@ Every new contribution kind of §3 inherits all of it, because it is a manifest 
 | **UI as an exfiltration path** | panes cannot link or load remote images; panels as the row above; a panel's backend has only brokered egress to approved origins; `media.thumb` returns size-capped bytes, never a URL or path | an approved origin receives what the plugin sends it, as today (pl §12) |
 | **Slot data as a payload** (oversized or hostile values in a shared project) | schema subset validated in `fin-core` against the pinned schema; size caps; opaque to eval and render (§3.7) | a plugin reading its own slot must still treat it as input |
 | **Automation runs away or writes where it should not** | triggered workflows are enabled by a person per project, run with that person's rights ∩ grants, write only to a new branch, are capped (§6.4) and audited; every step is an ordinary command through rules and hooks (§3.9) | a person can enable a foolish workflow; it lands as a branch to review |
-| **Effect ABI 2 widens the GPU surface, or makes renders machine-dependent** | the kernel still owns all bindings; `naga` validation as ABI 1; auxiliary textures come from validated assets or artifacts decoded by the host; render workers keep their GPU watchdog (pl §10.4); `artifact` mode is declared, shown, and refuses export when its data is missing (§3.3) | a driver bug, as today; `artifact`-mode pictures differ between machines within tolerance |
+| **Effect ABI 2 widens the GPU surface, or makes renders machine-dependent** | the kernel still owns all bindings; `naga` validation as ABI 1; auxiliary textures come from validated assets or artifacts decoded by the host; render workers keep their GPU watchdog (pl §10.4); `artifact` mode is declared, shown, and refuses export when its data is missing (§3.3) | a driver bug, as today; `artifact`-mode pictures differ between machines within tolerance *(ABI 2 is superseded by the stage ABI, arch D48, §3.3; the texture-mode question stands.)* |
 | **Plugin-authored text steers a model** | §6.3 | §6.3 |
 | **Many plugins starve the server or the UI** | §6.4, §6.5 | — |
 
@@ -847,7 +847,7 @@ The existing order is untouched: **8C → {8D, 8G} → {8E, 8F} → 8H**, then s
 | **8D** | `duckingRules` as content. *Adoption task, once 8K is in:* scene and beat overlays declared (rendered by sub-project 9) |
 | **8G** | nothing that makes it wait (pl §1.5 lets it run beside 8C). Approvals of kind `plugin` (agent §7.3) for paid calls are its own. *Adoption tasks:* `defaults.provider.<modality>` (§4.5) once 8I is in; the Generate pane as the first real declarative pane once 8K is in |
 | **8H** | `slots`, `slot.set` and `slot.remove` with their own model version (§3.7); the plan for effect ABI 2 (§3.3); `editPresets` for effect chains. *Arch D47, D48 (2026-11-19):* the plan publishes the stage ABI as the one effect ABI in place of ABI 1 and ABI 2, and designs pack transitions (params, a two-input ABI) (§3.3) |
-| **7G** (*arch D54, 2026-11-19*) | the command registry with stable ids and aliases, through which pack content resolves `fin` command names; the mapping of registry names to MCP and model tool-name grammars (§3.2) |
+| **7G** (*arch D54, 2026-11-19*) | the command registry with stable ids and aliases; whether pack content resolves `fin` command names through them, and the mapping of registry names to MCP and model tool-name grammars (§3.2) |
 | **U2 stage 1** (*arch D47, 2026-11-19*; sp4 §4.9.5) | masks as a list per item and the generator item kind, where they can ride its model bump; otherwise each takes its own additive step (§2.2, §3.3) |
 | **Sub-project 9** | everything in §5.11 |
 | **Sub-project 10** | `qaProfiles`, `rubrics` as `@finisher/review` |
@@ -855,7 +855,7 @@ The existing order is untouched: **8C → {8D, 8G} → {8E, 8F} → 8H**, then s
 
 **No existing batch gains a dependency.** Pl §1.5's graph stands: every item marked *adoption* is a follow-up task in whichever of the two batches lands second, so 8C–8H never wait for 8I or 8K, and 8G may still run beside 8C. Until an adoption task is done, the batch ships as pl designs it.
 
-*Arch D52 (2026-11-19):* G2 (agent providers) has no batch; it stays after v1 (§2.6). The batch order of §8.1 is otherwise unchanged by the 2026-11-19 decisions.
+*Arch D52 (2026-11-19):* the batch order of §8.1 is unchanged by the 2026-11-19 decisions.
 
 ### 8.3 What can be built now, on 8B, with no desktop shell
 
@@ -929,10 +929,10 @@ Warnings added to `InstallPlan.warnings` (pl §5.4): `previewApi {kinds}`, `chan
 | arch D46 | **Owner decision (2026-11-19):** the plugin protocol has its own version; files, model folders and runtimes are named handles | the worker envelope and host paths are not a public contract | §2.1, §7.1 |
 | arch D47 | **Owner decision (2026-11-19):** primitive ops stay kernel; artifact kinds, transitions, masks and generator items are open vocabularies | a pack can add members of these as a bundled feature can | §2.2, §2.6, §3.3 |
 | arch D48 | **Owner decision (2026-11-19):** the stage ABI the built-ins use is the one public effect ABI; caption presets and safe zones are copied into the record when applied | one ABI to keep forever; a release must not move existing captions | §2.5, §2.6, §3.3, §4.1 |
-| arch D50 | **Owner decision (2026-11-19):** `ClientContext` is on agent prompts; plugin surfaces keep host context | surfaces already read selection and playhead in the client | §5.4 |
-| arch D52 | **Owner decision (2026-11-19):** the cloud's provider is the built-in loop behind `ModelGateway`; G2 stays after v1 | Claude Code and Codex are local-only providers | §2.6, §14.0 |
+| arch D50 | **Owner decision (2026-11-19):** a `ClientContext` (selection, playhead, visible range) on agent prompts; whether plugin surfaces receive it is open | surfaces already read selection and playhead in the client | §5.4 |
+| arch D52 | **Owner decision (2026-11-19):** Claude Code and Codex are local-only providers; the cloud's provider is the built-in loop behind `ModelGateway` | the hosted cloud cannot run the user's CLIs | §2.6 |
 | arch D53 | **Owner decision (2026-11-19):** plugin data keyed by plugin + project + subject or session; handlers gate on scopes | a hash of rights is not who the data belongs to | §6.1 |
-| arch D54 | **Owner decision (2026-11-19):** `fin` command names in pack content resolve through the registry's ids and aliases (7G) | a rename must not break installed packs | §3.2 |
+| arch D54 | **Owner decision (2026-11-19):** the command registry is `fin`'s contract: stable ids, aliases with a deprecation window, a gate on a rename without an alias (7G) | a rename must not break installed packs | §3.2 |
 
 ---
 
@@ -1063,7 +1063,6 @@ Each has a recommendation (a) and alternatives. Item 16 was decided by the owner
 | 15 | (a), with two rows changed now. **Fail-closed blast radius:** the crash loop is counted and blocks per project (or per authority key), not per plugin across every project, and stays fail-closed. **Agent `data` cap:** no agent-only 256 KiB cap; the limit stays 1 MiB with M2's scrubbing, and oversized `data` spills to a file in the session workspace, returned as a handle. |
 
 *Superseded in part (owner decisions 2026-11-19):*
-- **Answer 1** (arch D52): G2 gets no named batch and stays an after-v1 debt; Claude Code and Codex are local-only providers, and the cloud relies on the built-in loop behind `ModelGateway` (§2.6). G1's named batch and the message-passing adapter seam stand.
 - **Answer 12** (arch D45): the promise holds for writes through the host's upcasting of older plugins' ops, and for reads through the SDK's snapshot handling (§3.14, §7.5).
 - **Design addition 2** (arch D47, D48): generators are generator items whose pixels come from a pack shader, on the stage ABI (§3.3), not on "ABI 2".
 
@@ -1120,7 +1119,7 @@ Each has a recommendation (a) and alternatives. Item 16 was decided by the owner
    - (b) Yes, as a v1 feature ("automation").
    - (c) Drop workflows; keep only file commands for importers and publish targets.
 
-9. **Effect ABI 2 (effects that read analysis data, multi-pass): when, and may a render depend on per-machine analysis?** It decides whether the beautifier can be a plugin (`archive/beautifier/PORT.md` asks the owner to confirm exactly this). The beautifier's rule D12 keeps face data on the device, so its masks cannot be project assets as mattes are; an effect that uses them renders only where the analysis can be re-run, and only equal within tolerance.
+9. **Effect ABI 2 (effects that read analysis data, multi-pass): when, and may a render depend on per-machine analysis?** It decides whether the beautifier can be a plugin (`archive/beautifier/PORT.md` asks the owner to confirm exactly this). The beautifier's rule D12 keeps face data on the device, so its masks cannot be project assets as mattes are; an effect that uses them renders only where the analysis can be re-run, and only equal within tolerance. *(ABI 2 is superseded by the stage ABI, arch D48, §3.3; the texture-mode question stands.)*
    - **(a, recommended)** Both modes of §3.3: `asset` (travels, exact) as the default, `artifact` (machine-local, regenerated, within tolerance, export refused when missing) as a declared, visible exception for data that must not travel. Planned with 8H, built straight after it as its own small batch; the beautifier ships as a bundled plugin on the public ABI.
    - (b) `asset` mode only: every auxiliary input is a project asset. Keeps §4.1 without exception; the beautifier must then either store face masks in the project (reversing D12) or stay out of the plugin ABI.
    - (c) After v1: the beautifier's effect is a kernel effect kind meanwhile, recorded as a parity gap.
