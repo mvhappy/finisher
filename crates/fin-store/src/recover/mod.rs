@@ -126,6 +126,16 @@ fn listing(
     let (groups, order) = forest.groups();
     let (problems, notes, shown) = {
         let mut r = Runner::new(conn, &forest, &groups, author, "plan")?.measuring(measurer);
+        // A listing plans on a device that may have claimed no namespace yet (a follower):
+        // it shows ids under the tag its first claim would have (spec 4 §4.9.1).
+        if crate::db::meta(conn, crate::counters::NAMESPACE_TAG)?.is_none() {
+            let project = crate::db::meta(conn, "projectId")?.unwrap_or_default();
+            r.ids = crate::counters::Counters::unclaimed(&fin_core::ids::device_tag(
+                &project,
+                writers.ours(),
+                0,
+            ));
+        }
         r.run(&order)?;
         (r.problems, r.notes, r.shown)
     };

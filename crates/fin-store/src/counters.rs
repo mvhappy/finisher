@@ -143,6 +143,15 @@ impl Counters {
         Ok(Counters { tag, next })
     }
 
+    /// Counters of a namespace not claimed (and never saved): a listing's plan on a device
+    /// that has written nothing yet. An empty `tag` is replaced before anything mints.
+    pub(crate) fn unclaimed(tag: &str) -> Counters {
+        Counters {
+            tag: tag.to_string(),
+            next: genesis_seed(),
+        }
+    }
+
     pub(crate) fn save(&self, conn: &Connection) -> Result<(), StoreError> {
         for kind in ID_KINDS {
             conn.execute(
