@@ -3,7 +3,8 @@
 // adapter off; and the helper that parks a must-deny probe as a residual. Lists are injected:
 // the shipped `CLAUDE_CODE_RESIDUALS` is never edited by a test.
 import { describe, expect, test } from "vitest";
-import { CLAUDE_CODE_RESIDUALS, type ClaudeCodeResidual, RESIDUALS_WARNING, residualsOffFix, residualsWarning, residualStartWarnings } from "../src/agent/claude/residuals.ts";
+import { instanceSandbox } from "../src/agent/claude/bash-sandbox.ts";
+import { CLAUDE_CODE_RESIDUALS, type ClaudeCodeResidual, instanceResiduals, RESIDUALS_WARNING, residualsOffFix, residualsWarning, residualStartWarnings, UNCONFINED_BASH_RESIDUAL } from "../src/agent/claude/residuals.ts";
 import { pendingMustDeny } from "./support/residual.ts";
 
 const R1: ClaudeCodeResidual = { id: "codexo-17-A1", class: "A", summary: "a probe the sandbox still lets through", spec: "§8.6.4" };
@@ -20,6 +21,38 @@ describe("the residuals list", () => {
       expect(r.summary.trim(), r.id).not.toBe("");
       expect(r.spec.trim(), r.id).not.toBe("");
     }
+  });
+
+  test("auto_mode_and_bash_residuals_are_listed (7D Task 20 item 11)", () => {
+    // The owner's accepted trade-offs, each named: classifier allows bypass Finisher's checks,
+    // `Bash` shares the CLI's grant on its home, the rc's exports reach commands.
+    expect(CLAUDE_CODE_RESIDUALS.map((r) => [r.id, r.class])).toEqual([
+      ["am-d2a-classifier", "A"],
+      ["am-q1b-bash-home", "A"],
+      ["am-qa-rc-exports", "A"],
+    ]);
+    const text = CLAUDE_CODE_RESIDUALS.map((r) => r.summary).join(" | ");
+    expect(text).toMatch(/classifier-approved calls bypass Finisher's checks/);
+    expect(text).toMatch(/Bash runs with the CLI's grant on the Claude home and can read its sign-in token/);
+    expect(text).toMatch(/your shell rc's exports reach agent commands/);
+    // Nowhere does a residual claim the guard covers an auto-approved call or `Bash`.
+    expect(text).not.toMatch(/guard (covers|holds for)/);
+    expect(residualsWarning()!.message).toContain("am-d2a-classifier (class A)");
+  });
+
+  test("unconfined_bash_residual_only_when_the_sandbox_is_not_on", () => {
+    const on = instanceSandbox({ setting: true, os: "linux", underProfile: false, probe: { enabled: true, proof: "pass" }, finServer: "/x.sock" });
+    expect(on.state).toBe("on");
+    expect(instanceResiduals(false)).toEqual(CLAUDE_CODE_RESIDUALS);
+    for (const s of [
+      instanceSandbox({ setting: false, os: "linux", underProfile: false }),
+      instanceSandbox({ setting: true, os: "win32", underProfile: false }),
+      instanceSandbox({ setting: true, os: "linux", underProfile: false, probe: { enabled: true } }),
+    ]) {
+      expect(s.state).not.toBe("on");
+    }
+    expect(instanceResiduals(true).at(-1)).toEqual(UNCONFINED_BASH_RESIDUAL);
+    expect(UNCONFINED_BASH_RESIDUAL.summary).toMatch(/^Bash runs unconfined/);
   });
 
   test("empty_list_warns_nothing", () => {

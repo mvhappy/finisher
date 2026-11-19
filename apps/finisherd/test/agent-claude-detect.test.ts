@@ -7,7 +7,7 @@
 import { symlinkSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir, userInfo } from "node:os";
 import { delimiter, join, sep } from "node:path";
-import { AgentProvidersSuccess, type FinError, type ProviderInfo } from "@finisher/contracts";
+import { AgentProvidersSuccess, type FinError, type ProviderInfo, type Session } from "@finisher/contracts";
 import { sandboxStatus } from "@finisher/fin-node";
 import { Effect, Exit, Schema } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
@@ -26,6 +26,8 @@ import {
 } from "../src/agent/claude/detect.ts";
 import { accountCheck, accountKey } from "../src/agent/cli/account.ts";
 import type { ClaudeCodeResidual } from "../src/agent/claude/residuals.ts";
+import { findGitBash, gitBashMissing } from "../src/agent/claude/git-bash.ts";
+import { assertSpawnEnv, harnessExtra } from "../src/agent/sandbox-env.ts";
 import { providerLine } from "../src/agent/console.ts";
 import type { SessionSandboxDeps } from "../src/agent/sandbox.ts";
 import { readAgentSettings } from "../src/agent/settings.ts";
@@ -583,5 +585,62 @@ describe("the sign-in commands", () => {
     errs.length = 0;
     expect(await runConsole(["provider", "signin", "claudeCode", "--server-data", data], { output })).not.toBe(0);
     expect(errs.join("\n")).toContain("PROVIDER_UNAVAILABLE");
+  });
+});
+
+describe("Git Bash on Windows (7D Task 20, AM-14)", () => {
+  const files = (...present: string[]) => (p: string) => present.includes(p);
+
+  test("windows_git_bash_found_by_env", () => {
+    const env = { CLAUDE_CODE_GIT_BASH_PATH: "D:\\tools\\Git\\bin\\bash.exe", PATH: "C:\\Program Files\\Git\\cmd" };
+    expect(findGitBash({ env, isFile: files("D:\\tools\\Git\\bin\\bash.exe", "C:\\Program Files\\Git\\cmd\\git.exe", "C:\\Program Files\\Git\\bin\\bash.exe") })).toEqual({ path: "D:\\tools\\Git\\bin\\bash.exe", source: "env" });
+    // Set but wrong (not a bash.exe, or missing): none, never a guess elsewhere.
+    expect(findGitBash({ env: { ...env, CLAUDE_CODE_GIT_BASH_PATH: "D:\\tools\\sh.exe" }, isFile: () => true })).toBeNull();
+    expect(findGitBash({ env, isFile: files("C:\\Program Files\\Git\\bin\\bash.exe") })).toBeNull();
+  });
+
+  test("windows_git_bash_found_beside_git", () => {
+    const bash = "C:\\Program Files\\Git\\bin\\bash.exe";
+    for (const dir of ["C:\\Program Files\\Git\\cmd", "C:\\Program Files\\Git\\bin", "C:\\Program Files\\Git\\mingw64\\bin"]) {
+      expect(findGitBash({ env: { Path: `C:\\Windows;relative;${dir}` }, isFile: files(`${dir}\\git.exe`, bash) }), dir).toEqual({ path: bash, source: "git" });
+    }
+    // A relative PATH entry is never looked in.
+    expect(findGitBash({ env: { PATH: "Git\\cmd" }, isFile: () => true })).toBeNull();
+  });
+
+  test("windows_git_bash_missing_reported_with_fix", () => {
+    expect(findGitBash({ env: { PATH: "C:\\Windows" }, isFile: () => false })).toBeNull();
+    const e = gitBashMissing();
+    expect(e).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { harness: "claudeCode", reason: "gitBashMissing", gitBash: "missing" } });
+    expect(e.fix).toBe("install Git for Windows, or set CLAUDE_CODE_GIT_BASH_PATH for the server");
+  });
+
+  test("git_bash_not_checked_off_windows", async () => {
+    // `detectClaude` looks for Git Bash only on win32: elsewhere the detection has no `gitBash`.
+    const src = readFileSync(new URL("../src/agent/claude/detect.ts", import.meta.url), "utf8");
+    expect(src).toMatch(/if \(platform !== "win32"\) return \{ path, version, floor: CLAUDE_FLOOR, \.\.\.auth \}/);
+  });
+
+  test("git_bash_path_admitted_to_cli_env: finisherd's own value only, an existing bash.exe", () => {
+    const dir = mkdtempSync(join(tmpdir(), "git-bash-"));
+    const bash = join(dir, "bash.exe");
+    writeFileSync(bash, "");
+    const prev = process.env.CLAUDE_CODE_GIT_BASH_PATH;
+    process.env.CLAUDE_CODE_GIT_BASH_PATH = bash;
+    try {
+      expect(harnessExtra("claudeCode")).toContain("CLAUDE_CODE_GIT_BASH_PATH");
+      expect(harnessExtra("claudeCode")).not.toContain("FIN_CALL");
+      const s = { id: "01JC8Z5Q3M4N6P7R8S9T0VWXYZ", harness: "claudeCode" } as Session;
+      expect(() => assertSpawnEnv({ CLAUDE_CODE_GIT_BASH_PATH: bash }, s, "win32")).not.toThrow();
+      for (const v of [join(dir, "other.exe"), join(dir, "missing", "bash.exe"), "bash.exe", ""]) {
+        expect(() => assertSpawnEnv({ CLAUDE_CODE_GIT_BASH_PATH: v }, s, "win32"), v).toThrow(/session environment is wrong/);
+      }
+      delete process.env.CLAUDE_CODE_GIT_BASH_PATH;
+      expect(() => assertSpawnEnv({ CLAUDE_CODE_GIT_BASH_PATH: bash }, s, "win32")).toThrow(/session environment is wrong/);
+    } finally {
+      if (prev === undefined) delete process.env.CLAUDE_CODE_GIT_BASH_PATH;
+      else process.env.CLAUDE_CODE_GIT_BASH_PATH = prev;
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

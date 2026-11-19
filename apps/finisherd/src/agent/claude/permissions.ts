@@ -2,7 +2,8 @@
 // Review Focus 3): the `RequestPort` every Claude Code instance dispatches its CLI requests to.
 //
 // - **`can_use_tool`** (`--permission-prompt-tool stdio`, Decision 10's default path) becomes a
-//   `request {id: request_id, kind: approval, tool: tool_name, input}` for the runtime, which
+//   `request {id: request_id, kind: approval, tool: tool_name, input, escalation?}` for the
+//   runtime (in auto mode a call the CLI escalates says why: `protocol-auto.ts`, 7D Task 20), which
 //   decides through 7B's `permissions.ts` and `provider-requests.ts` (policy, a rule's `ask` card,
 //   owner Q3a's managed rule while the `agent` profile is not enforced). Nothing is answered here
 //   until the runtime has decided.
@@ -31,13 +32,14 @@
 //   which denials no prompt named, and each becomes a `notice {cliDenied}` (`map.ts`).
 // - **Anything else** is answered `error` at once: a `hook_callback` (no SDK hooks are registered,
 //   Decision 18) and a request subtype this host does not know, each with a notice; an MCP
-//   `tools/call` of another tool a JSON-RPC error (the brokered shell's `shell` never reaches
-//   this port: `mcp-host.ts` serves it in front of it, Task 13).
+//   `tools/call` of another tool a JSON-RPC error (the `finisher` server serves only `approve`
+//   since 7D Task 20 deleted the brokered shell).
 import type { FinError, ProviderEvent } from "@finisher/contracts";
 import { finError } from "../../errors.ts";
 import type { RuntimeAnswer } from "../adapter.ts";
 import { MCP_SERVER } from "./launch.ts";
 import { callKey, isMcpToolCall, mcpReply } from "./mcp-host.ts";
+import { escalationOf } from "./protocol-auto.ts";
 import { type CanUseToolAnswer, type CliRequest, encodeAnswer } from "./protocol.ts";
 import type { Denial } from "./map.ts";
 import type { RequestPort } from "./session.ts";
@@ -87,7 +89,7 @@ export function claudePermissions(opts: PortOptions = {}): RequestPort {
   /** The `tool_use_id`s Finisher allowed on this instance (`map.ts`'s backstop). */
   const allowed = new Set<string>();
   let generation = 0;
-  const ask = (cli: string, tool: string, input: Readonly<Record<string, unknown>>, toolUseId: unknown, rpc?: { id: unknown }) => {
+  const ask = (cli: string, tool: string, input: Readonly<Record<string, unknown>>, toolUseId: unknown, rpc?: { id: unknown }, escalation?: ReturnType<typeof escalationOf>) => {
     if (typeof toolUseId === "string") asked.add(toolUseId);
     askedCalls.add(callKey(tool, input));
     if (used.has(cli)) {
@@ -111,7 +113,7 @@ export function claudePermissions(opts: PortOptions = {}): RequestPort {
     byCli.set(cli, id);
     // The call it asks about, so an allowed shell call's window opens on it (Task 12).
     const providerId = typeof toolUseId === "string" ? { providerId: toolUseId } : {};
-    return { events: [{ type: "request", id, kind: "approval", tool, input, ...providerId } satisfies ProviderEvent] };
+    return { events: [{ type: "request", id, kind: "approval", tool, input, ...providerId, ...(escalation === undefined ? {} : { escalation }) } satisfies ProviderEvent] };
   };
   const mcpError = (id: unknown, message: string) => ({ mcp_response: { jsonrpc: "2.0", id, error: { code: -32602, message } } });
 
@@ -122,7 +124,7 @@ export function claudePermissions(opts: PortOptions = {}): RequestPort {
           // Verified on 2.1.321 (7D Task 0, s2a): with Decision 4's `ask` list every tested call
           // sent `can_use_tool` (Read in and outside the workspace, Glob, Grep, Bash, WebFetch,
           // Edit and Write in the workspace); a write outside it never does (module docs).
-          return ask(id, r.tool_name, r.input, r.tool_use_id);
+          return ask(id, r.tool_name, r.input, r.tool_use_id, undefined, escalationOf(r));
         case "mcp_message": {
           const m = r.message as { id?: unknown; params?: { name?: unknown; arguments?: unknown } };
           if (r.server_name !== MCP_SERVER || !isMcpToolCall(r.message)) return { answer: encodeAnswer(id, mcpReply(r.server_name, r.message, [])) };
@@ -174,6 +176,8 @@ export function claudePermissions(opts: PortOptions = {}): RequestPort {
     },
 
     approved: (toolUseId: string) => allowed.has(toolUseId),
+
+    prompted: (toolUseId: string) => asked.has(toolUseId),
 
     asked: (d: Denial) => (d.tool_use_id !== undefined && asked.has(d.tool_use_id)) || (d.tool_input !== undefined && askedCalls.has(callKey(d.tool_name, d.tool_input))),
 

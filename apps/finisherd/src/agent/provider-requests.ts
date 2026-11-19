@@ -42,8 +42,7 @@
 //   every request is `finalAsk` (no rule match asks a person, `harness.ask`) and a request of one
 //   of its own shell tools (`shellToolsOf`) is `nativeShell` (`unconfined: "cli"` reads as
 //   unconfined). Both are derived here from the session's harness, never read from the event,
-//   so an adapter cannot drop them. The set ships with Codex alone: Claude Code keeps today's
-//   policy until 7D Task 20 adds it with its auto mode.
+//   so an adapter cannot drop them. Both CLIs are in the set (Claude Code since 7D Task 20).
 // - **Cards say what the CLI said and what a person may do:** a request's `escalation` (why the
 //   CLI asks) is copied into its card's subject (the CLI's words, not Finisher's); a card carries
 //   `remember: false` where no remembered rule could lift it: under the managed
@@ -63,8 +62,8 @@ import type { CliHomeRule } from "./cli-home.ts";
 import { type ProviderPermissions, shellToolsOf, UNCONFINED_SHELL_RULE } from "./permissions.ts";
 import { exactlyRememberable } from "./remember.ts";
 
-/** The harnesses whose requests get the CLI policy (module docs): Codex until 7D Task 20 adds Claude Code. */
-export const HARNESS_POLICY: ReadonlySet<Harness> = new Set<Harness>(["codex"]);
+/** The harnesses whose requests get the CLI policy (module docs): Codex, and Claude Code since 7D Task 20. */
+export const HARNESS_POLICY: ReadonlySet<Harness> = new Set<Harness>(["codex", "claudeCode"]);
 
 export type RequestEvent = Extract<ProviderEvent, { type: "request" }>;
 

@@ -11,6 +11,9 @@
 import type { FinError } from "@finisher/contracts";
 import { Schema } from "effect";
 import { finError } from "../../errors.ts";
+import { ESCALATION_FIELDS, type PermissionCheckStatus, PermissionCheckStatusLine, type PermissionDenied, PermissionDeniedLine } from "./protocol-auto.ts";
+
+export type { PermissionCheckStatus, PermissionDenied } from "./protocol-auto.ts";
 
 /** The longest line accepted either way, in UTF-8 bytes. */
 export const MAX_LINE_BYTES = 16 * 1024 * 1024;
@@ -181,6 +184,7 @@ const CanUseTool = Schema.Struct({
   permission_suggestions: opt(Schema.NullOr(Schema.Array(Schema.Unknown))),
   blocked_path: opt(Schema.NullOr(Str)),
   decision_reason: opt(Schema.Unknown),
+  ...ESCALATION_FIELDS,
 });
 const HookCallback = Schema.Struct({ subtype: Schema.Literal("hook_callback"), callback_id: Str, input: opt(Schema.Unknown), tool_use_id: opt(Schema.NullOr(Str)) });
 const McpMessage = Schema.Struct({ subtype: Schema.Literal("mcp_message"), server_name: Str, message: Schema.Unknown });
@@ -246,7 +250,9 @@ export type SystemInit = { readonly kind: "init" } & Omit<typeof SystemInitLine.
 export type SystemOther =
   | ({ readonly kind: "apiRetry" } & Omit<typeof ApiRetryLine.Type, "subtype">)
   | ({ readonly kind: "compactBoundary" } & Omit<typeof CompactBoundaryLine.Type, "subtype">)
-  /** Any other `system` subtype (`status`, `permission_denied`, a newer CLI's): its name only. */
+  | PermissionDenied
+  | PermissionCheckStatus
+  /** Any other `system` subtype (`status`, a newer CLI's): its name only. */
   | { readonly kind: "system"; readonly subtype: string };
 export interface AssistantMsg extends Env {
   readonly kind: "assistant";
@@ -345,6 +351,15 @@ function systemLine(o: Record<string, unknown>): SystemInit | SystemOther {
     case "compact_boundary": {
       const { subtype: _, ...rest } = must<typeof CompactBoundaryLine.Type>(CompactBoundaryLine, o, "system/compact_boundary");
       return { kind: "compactBoundary", ...rest };
+    }
+    // Auto mode's lines (`protocol-auto.ts`).
+    case "permission_denied": {
+      const { subtype: _, ...rest } = must<typeof PermissionDeniedLine.Type>(PermissionDeniedLine, o, "system/permission_denied");
+      return { kind: "permissionDenied", ...rest };
+    }
+    case "permission_check_status": {
+      const { subtype: _, ...rest } = must<typeof PermissionCheckStatusLine.Type>(PermissionCheckStatusLine, o, "system/permission_check_status");
+      return { kind: "permissionCheckStatus", ...rest };
     }
     default:
       return { kind: "system", subtype: name64(subtype) };

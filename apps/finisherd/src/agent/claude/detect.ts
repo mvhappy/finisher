@@ -20,6 +20,9 @@
 // `CLAUDE_CONFIG_DIR` from `finisherd`'s environment; its spawn sets `SpawnOptions.cliHome`, so
 // that process alone has the grant), where the plain CLI's `auth status` names the account from
 // the profile its own login wrote; `--version` keeps the host directory's throwaway `HOME`.
+// On native Windows detection also looks for the Git Bash the CLI's `Bash` runs through
+// (`git-bash.ts`, plan 7D Task 20, AM-14): none is `gitBash: missing`, the line's problem with
+// its fix, and every session on Windows is refused `PROVIDER_UNAVAILABLE {reason: "gitBashMissing"}`.
 // **Finisher opens nothing in the CLI's home**: only the CLI reads it; the sign-in commands
 // below are printed for a person to run, and are the plain CLI's own.
 import { homeOverlapProblem } from "../cli-overlap.ts";
@@ -36,6 +39,7 @@ import { installTreeRead } from "./install.ts";
 import { accountChanged, accountCheck, accountIdentified, accountKey, accountProblem, accountsOf } from "../cli/account.ts";
 import { labelOfOutput } from "./account.ts";
 import { CLAUDE_CODE_RESIDUALS, type ClaudeCodeResidual, residualsOffFix, residualsWarning } from "./residuals.ts";
+import { findGitBash, type GitBash, gitBashMissing } from "./git-bash.ts";
 
 /**
  * The lowest supported version (Decision 9): at least 2.1.314 (the `--setting-sources` leak fix)
@@ -93,6 +97,8 @@ export interface ClaudeDetection {
   readonly readAt?: number;
   /** This call's run asked it (else the answer is the cache's): only a fresh answer is recorded. */
   readonly fresh?: boolean;
+  /** Windows only: the Git Bash the CLI's `Bash` runs through, or null for none (`git-bash.ts`). */
+  readonly gitBash?: GitBash | null;
 }
 
 export interface ResolveInput {
@@ -121,6 +127,8 @@ export interface ClaudeDetectDeps {
   readonly timeoutMs?: number;
   /** The clock for the `auth status` cache (default `Date.now`; tests). */
   readonly now?: () => number;
+  /** `finisherd`'s environment for the Git Bash lookup (default: this process's; tests). */
+  readonly env?: Readonly<Record<string, string | undefined>>;
 }
 
 const HARNESS = "claudeCode";
@@ -410,7 +418,12 @@ export function detectClaude(deps: ClaudeDetectDeps): Effect.Effect<ClaudeDetect
     const r = yield* Effect.promise(() => flight);
     const d = yield* r;
     const { version, ...auth } = d;
-    return { path, version, floor: CLAUDE_FLOOR, ...auth } satisfies ClaudeDetection;
+    if (platform !== "win32") return { path, version, floor: CLAUDE_FLOOR, ...auth } satisfies ClaudeDetection;
+    // Windows (AM-14): the CLI's `Bash` needs Git Bash; none is a problem that refuses sessions.
+    const env = { ...(deps.env ?? process.env), ...(deps.pathEnv === undefined ? {} : { PATH: deps.pathEnv }) };
+    const gitBash = findGitBash({ env, isFile: deps.isFile ?? defaultIsFile(platform) });
+    const problem = auth.problem ?? (gitBash === null ? gitBashMissing() : undefined);
+    return { path, version, floor: CLAUDE_FLOOR, ...auth, gitBash, ...(problem === undefined ? {} : { problem }) } satisfies ClaudeDetection;
   });
 }
 

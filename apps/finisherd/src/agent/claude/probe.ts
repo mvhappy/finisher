@@ -15,6 +15,11 @@
 //    `is_error` and the `result` text). The init must pass `checkInit` with the settings canary
 //    and `apiKeySource: "none"`; then the CLI is killed.
 //
+// Since 7D Task 20 the probe runs per permission mode and Bash-sandbox variant (both are in the
+// flags hash): an `auto` launch whose unsigned init says `default` is `autoPending` (completed by
+// the first real instance), and where the flags write Claude Code's own Bash sandbox keys the
+// probe asks the CLI's `sandbox status` whether it starts here (`bash-sandbox.ts`).
+//
 // The permission path (Decision 10): `stdio` first; a version that refuses the value (it exits
 // before answering `initialize`, naming `--permission-prompt-tool`) is probed again with the
 // documented MCP form (`mcp__finisher__approve`); a version that refuses both is
@@ -32,7 +37,8 @@ import { finError, toFinError } from "../../errors.ts";
 import type { Detection } from "../adapter.ts";
 import { openHostSandbox, type SandboxedChild, type SessionSandbox, type SessionSandboxDeps } from "../sandbox.ts";
 import { sessionDirs } from "../session-dirs.ts";
-import { APPROVE_TOOL, CLI_TOOLS, cliTools, instancePlan, type LaunchPlan, writeLaunchFiles } from "./launch.ts";
+import { parseSandboxStatus, type SandboxProbe, type SandboxSettings } from "./bash-sandbox.ts";
+import { APPROVE_TOOL, CLI_TOOLS, type ClaudeMode, cliTools, instancePlan, type LaunchPlan, writeLaunchFiles } from "./launch.ts";
 import { checkInit, checkInitialize, type CheckOptions, mcpReply, versionError } from "./probe-check.ts";
 import type { ProbeResult } from "./probe-types.ts";
 import { type CliLine, decodeLine, encodeAnswer, encodeControl, encodeUser, lineFramer, type ResultMsg, type SystemInit } from "./protocol.ts";
@@ -49,6 +55,15 @@ export interface ProbeDeps {
   readonly extraRead?: readonly string[];
   /** How long each answer may take (default 30 s). */
   readonly timeoutMs?: number;
+  /** The flags' permission mode (default `auto`, AM-1). */
+  readonly mode?: ClaudeMode;
+  /** The flags' Bash-sandbox keys (`bash-sandbox.ts`), when they write any. */
+  readonly bashSandboxKeys?: SandboxSettings;
+  /**
+   * The Bash sandbox's confinement proof on this host (`bash-sandbox.ts` module docs): none on
+   * 2.1.321, which runs `Bash` only for a paid model turn. TODO(7D Task 18): a proof route.
+   */
+  readonly bashSandboxProof?: (box: SessionSandbox, plan: Omit<LaunchPlan, "dropped">) => Promise<"pass" | "fail" | undefined>;
 }
 
 /** Where a probe result is cached. */
@@ -75,8 +90,9 @@ const CachedResult = Schema.Struct({
   models: Schema.Array(Schema.Struct({ id: Str, displayName: Str, isDefault: Schema.Boolean, resolvedModel: Schema.optionalKey(Str) })),
   capabilities: Schema.Array(Str),
   restricted: Schema.optionalKey(Schema.Boolean),
-  brokeredShell: Schema.optionalKey(Schema.Boolean),
+  bashSandbox: Schema.optionalKey(Schema.Struct({ enabled: Schema.Boolean, reason: Schema.optionalKey(Str), proof: Schema.optionalKey(Schema.Literals(["pass", "fail"])) })),
   initPending: Schema.optionalKey(Schema.Literal(true)),
+  autoPending: Schema.optionalKey(Schema.Literal(true)),
 });
 const CacheEntry = Schema.Struct({ version: Str, flagsHash: Str, os: Str, result: CachedResult });
 const CacheFile = Schema.Struct({ entries: Schema.Array(CacheEntry) });
@@ -127,22 +143,29 @@ export function flagsHashOf(plan: Pick<LaunchPlan, "argv" | "files" | "env">): s
   return createHash("sha256").update(JSON.stringify({ argv: plan.argv.slice(1), files: plan.files.map((f) => f.body), env })).digest("hex").slice(0, 16);
 }
 
+/** The flags a probe runs with beyond the OS: the mode and the Bash-sandbox keys (7D Task 20). */
+export interface ProbeFlags {
+  readonly mode?: ClaudeMode;
+  readonly bashSandboxKeys?: SandboxSettings;
+}
+
 /**
  * The hash of the launch flags a probe vouches for: the argv, settings and environment
- * `instancePlan` builds for `os`, with paths and the session id fixed. A Finisher release that
+ * `instancePlan` builds for `os`, the mode and the sandbox keys (with a placeholder endpoint,
+ * `bash-sandbox.ts` `probeServer`), with paths and the session id fixed. A Finisher release that
  * changes a flag, the tool lists, the settings or a variable probes again. Only the
  * `--setting-sources user` launch: `restricted` stays off (`ProbeResult.restricted`).
  */
-export function probeFlagsHash(os: NodeJS.Platform = process.platform): string {
+export function probeFlagsHash(os: NodeJS.Platform = process.platform, flags: ProbeFlags = {}): string {
   const root = os === "win32" ? "C:\\fin" : "/fin";
-  return flagsHashOf(probePlan("claude", sessionDirs(root, "probe", os), os, "stdio", "00000000-0000-0000-0000-000000000000"));
+  return flagsHashOf(probePlan("claude", sessionDirs(root, "probe", os), os, "stdio", "00000000-0000-0000-0000-000000000000", flags));
 }
 
 // ---- the process ----
 
-/** The probe instance's plan: every CLI tool Finisher maps and Finisher's shell, the canary, a cent of budget. */
-function probePlan(binary: string, dirs: ReturnType<typeof sessionDirs>, os: NodeJS.Platform, path: "stdio" | "mcp", uuid: string): Omit<LaunchPlan, "dropped"> {
-  const { tools, shell } = cliTools([...CLI_TOOLS, "fin"]);
+/** The probe instance's plan: every CLI tool Finisher maps (`Bash` too), the canary, a cent of budget. */
+function probePlan(binary: string, dirs: ReturnType<typeof sessionDirs>, os: NodeJS.Platform, path: "stdio" | "mcp", uuid: string, flags: ProbeFlags): Omit<LaunchPlan, "dropped"> {
+  const { tools } = cliTools([...CLI_TOOLS, "fin"]);
   return instancePlan({
     binary,
     dirs,
@@ -150,7 +173,8 @@ function probePlan(binary: string, dirs: ReturnType<typeof sessionDirs>, os: Nod
     uuid,
     resume: false,
     tools,
-    shell,
+    mode: flags.mode ?? "auto",
+    ...(flags.bashSandboxKeys === undefined ? {} : { sandbox: flags.bashSandboxKeys }),
     probe: { permissionPath: path },
     model: "default",
     system: "Finisher capability probe.",
@@ -263,13 +287,44 @@ const isResult = (l: CliLine): l is ResultMsg => l.kind === "result";
 
 type RunOutcome = { readonly kind: "refusedPath" } | { readonly kind: "done"; readonly result: ProbeResult };
 
+/** How long `sandbox status` may take. */
+const STATUS_TIMEOUT_MS = 30_000;
+
+/**
+ * `claude --settings <file> sandbox status` in the probe's box (`bash-sandbox.ts`): its one
+ * JSON line, or `noStatus` when it exits non-zero, prints nothing usable or takes too long.
+ */
+async function sandboxStatus(box: SessionSandbox, plan: Omit<LaunchPlan, "dropped">, deps: ProbeDeps): Promise<SandboxProbe> {
+  const settings = plan.argv[plan.argv.indexOf("--settings") + 1]!;
+  const r = await Effect.runPromise(
+    Effect.result(box.spawn([plan.argv[0]!, "--settings", settings, "sandbox", "status"], { cwd: box.workspace, stdio: "pipe", env: plan.env, ...(deps.extraRead === undefined ? {} : { extraRead: deps.extraRead }) })),
+  );
+  if (r._tag === "Failure") return { enabled: false, reason: "noStatus" };
+  const child = r.success;
+  let out = "";
+  child.stdout.on("data", (b: Buffer) => {
+    if (out.length < 65_536) out += String(b);
+  });
+  child.stderr.on("data", () => 0);
+  child.stdin.on("error", () => 0);
+  child.stdin.end();
+  const ended = await Promise.race([child.exited, new Promise<null>((res) => setTimeout(() => res(null), deps.timeoutMs ?? STATUS_TIMEOUT_MS).unref())]);
+  if (ended === null) {
+    child.kill("SIGKILL");
+    return { enabled: false, reason: "noStatus" };
+  }
+  // Its last line after the exit (the pipe may hold it a moment).
+  await new Promise((res) => setTimeout(res, 20));
+  return ended.code === 0 ? parseSandboxStatus(out) : { enabled: false, reason: "noStatus" };
+}
+
 /** One probe instance in `box` with permission path `path`. */
 async function runInstance(box: SessionSandbox, detected: string, path: "stdio" | "mcp", deps: ProbeDeps): Promise<RunOutcome> {
   const os = deps.os ?? process.platform;
   const timeoutMs = deps.timeoutMs ?? 30_000;
   const { dirs } = hostDirs(box, os);
   const uuid = randomUUID();
-  const plan = probePlan(deps.binary, dirs, os, path, uuid);
+  const plan = probePlan(deps.binary, dirs, os, path, uuid, deps);
   await writeLaunchFiles(plan, os);
   const child = await Effect.runPromise(
     Effect.result(box.spawn(plan.argv, { cwd: box.workspace, stdio: "pipe", env: plan.env, ...(deps.extraRead === undefined ? {} : { extraRead: deps.extraRead }) })),
@@ -289,21 +344,27 @@ async function runInstance(box: SessionSandbox, detected: string, path: "stdio" 
     if (answer.response.subtype !== "success") throw versionError("initialize", "the Claude Code CLI refused initialize", { version: detected });
     const facts = checkInitialize(answer.response.response, detected);
     if (!("models" in facts)) throw facts;
-    const base = { version: detected, permissionPath: path, models: facts.models };
+    // The sandbox's posture here, cost-free (`bash-sandbox.ts`); and its proof, where one can run.
+    const found = deps.bashSandboxKeys === undefined ? undefined : await sandboxStatus(box, plan, deps);
+    const proof = found?.enabled === true ? await deps.bashSandboxProof?.(box, plan) : undefined;
+    const bashSandbox = found === undefined ? {} : { bashSandbox: { ...found, ...(proof === undefined ? {} : { proof }) } };
+    const base = { version: detected, permissionPath: path, models: facts.models, ...bashSandbox };
     // Anything but exactly the unsigned account: no user line, ever; the first real instance completes the probe.
     if (!facts.unsigned) return { kind: "done", result: { ...base, tools: [], capabilities: [...facts.capabilities], initPending: true } };
     io.write(encodeUser([PROBE_PROMPT], uuid));
     const init = await io.next(isInit, timeoutMs);
     if ("exited" in init) throw versionError("init", "the Claude Code CLI exited before its init", { version: detected, code: init.exited.code });
-    const bad = checkInit(init, plan, { unsigned: true, canary: true });
+    // An unsigned CLI may not show auto mode: `default` for an `auto` launch is left to the first real instance.
+    const bad = checkInit(init, plan, { unsigned: true, canary: true, autoPending: true });
     if (bad !== null) throw bad;
+    const autoPending = plan.mode === "auto" && init.permissionMode !== "auto" ? { autoPending: true as const } : {};
     const result = await io.next(isResult, timeoutMs);
     if ("exited" in result) throw versionError("result", "the Claude Code CLI exited before its result", { version: detected, code: result.exited.code });
     if (!result.is_error || result.total_cost_usd !== 0 || !NOT_LOGGED_IN.test(result.result ?? "")) {
       throw versionError("unsigned", "the Claude Code probe turn was answered or charged: the CLI is signed in by other means", { version: detected, cost: result.total_cost_usd });
     }
     const capabilities = [...new Set([...facts.capabilities, ...(init.capabilities ?? [])])];
-    return { kind: "done", result: { ...base, tools: [...init.tools], capabilities } };
+    return { kind: "done", result: { ...base, tools: [...init.tools], capabilities, ...autoPending } };
   } finally {
     child.stdin.end();
     child.kill("SIGKILL");
@@ -344,8 +405,8 @@ export function probe(detected: Detection, flagsHash: string, deps: ProbeDeps): 
 }
 
 /**
- * Completes a probe left `initPending` (a CLI signed in by other means) from the first real
- * instance's init: `checkInit` against that instance's plan, then the cached entry loses the
+ * Completes a probe left `initPending` (a CLI signed in by other means) or `autoPending` (its
+ * unsigned init did not show auto mode) from the first real instance's init: `checkInit` against that instance's plan, then the cached entry loses the
  * mark and gains the init's capabilities. `tools` stays empty: it is the CLI's set seen unsigned,
  * never a session's subset. A probe already complete is returned as cached; a missing entry is
  * `INTERNAL`.
@@ -357,10 +418,11 @@ export function completeProbe(serverData: string, key: ProbeKey, init: SystemIni
       if (entry === undefined) throw finError("INTERNAL", "no Claude Code probe to complete", { version: key.version });
       const bad = checkInit(init, plan, opts);
       if (bad !== null) throw bad;
-      if (entry.result.initPending !== true) return entry.result as ProbeResult;
-      const { initPending: _, ...rest } = entry.result;
+      if (entry.result.initPending !== true && entry.result.autoPending !== true) return entry.result as ProbeResult;
+      const { initPending, autoPending: _, ...rest } = entry.result;
       const capabilities = [...new Set([...rest.capabilities, ...(init.capabilities ?? [])])];
-      const result: ProbeResult = { ...rest, tools: [], capabilities };
+      // An `autoPending` probe keeps the tools it saw; an `initPending` one never saw any.
+      const result: ProbeResult = { ...rest, tools: initPending === true ? [] : rest.tools, capabilities };
       await writeProbeCache(serverData, key, result);
       return result;
     },

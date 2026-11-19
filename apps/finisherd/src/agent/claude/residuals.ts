@@ -36,8 +36,30 @@ export interface ClaudeCodeResidual {
   readonly spec: string;
 }
 
-/** The residuals Claude Code ships with: empty at landing (2026-11-17: no class A or C finding open, spec §8.6.4). */
-export const CLAUDE_CODE_RESIDUALS: readonly ClaudeCodeResidual[] = [];
+/**
+ * The residuals Claude Code ships with (spec §8.6.4): none from a review at landing
+ * (2026-11-17); since 7D Task 20 the owner's accepted trade-offs of auto mode and Claude Code's
+ * own `Bash` (auto-modes plan item 11; owner D2a 2026-11-16, Q1(b) and Q-A 2026-11-18). The ids
+ * name the decision, not a review finding: these have no must-deny probe to park.
+ */
+export const CLAUDE_CODE_RESIDUALS: readonly ClaudeCodeResidual[] = [
+  { id: "am-d2a-classifier", class: "A", summary: "classifier-approved calls bypass Finisher's checks: its rules, the CLI-home guard and a person see only the calls Claude Code escalates (trade-off 11)", spec: "§8.6.4" },
+  { id: "am-q1b-bash-home", class: "A", summary: "Bash runs with the CLI's grant on the Claude home and can read its sign-in token", spec: "§8.6.4" },
+  { id: "am-qa-rc-exports", class: "A", summary: "your shell rc's exports reach agent commands (trade-off 12)", spec: "§8.6.4" },
+];
+
+/** The residual of an instance whose `Bash` runs with no sandbox at all (`bash-sandbox.ts` `unconfinedBash`; AM-18, R1). */
+export const UNCONFINED_BASH_RESIDUAL: ClaudeCodeResidual = {
+  id: "am-qb-bash-unconfined",
+  class: "A",
+  summary: "Bash runs unconfined: Claude Code's own Bash sandbox is not on for this instance (not available, not proven, off, or native Windows)",
+  spec: "§8.6.4",
+};
+
+/** An instance's residuals: the shipped list, and the unconfined-`Bash` one when its sandbox is not on. */
+export function instanceResiduals(unconfined: boolean, list: readonly ClaudeCodeResidual[] = CLAUDE_CODE_RESIDUALS): readonly ClaudeCodeResidual[] {
+  return unconfined ? [...list, UNCONFINED_BASH_RESIDUAL] : list;
+}
 
 /** The warning's code on the providers line and the session-start answer. */
 export const RESIDUALS_WARNING = "claudeCodeResiduals";

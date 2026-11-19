@@ -11,7 +11,7 @@
 //   starts before the `initialize` answer); every other CLI request (`can_use_tool`, an MCP
 //   `tools/call`, `hook_callback`, a newer CLI's) goes to one place, `RequestPort` (Task 8's
 //   `claude/permissions.ts`: a `request` the runtime decides), behind the server's host
-//   (`mcp-host.ts`, Task 13: the handshake and the brokered shell); answers to the host's own
+//   (`mcp-host.ts`: the handshake); answers to the host's own
 //   requests (`initialize`, `interrupt`) are matched by id.
 // - **Turns** (Decision 13): `startTurn` writes the user line (the run's facts first) and the
 //   turn ends at its `result` (`map.ts`). Verified on 2.1.321 (7D Task 0, s1b/s1d): a steer never
@@ -43,7 +43,6 @@ import { isMcpToolCall, type McpHostPort, mcpHost } from "./mcp-host.ts";
 import { claudePermissions } from "./permissions.ts";
 import { type CheckOptions, firstTurnGate } from "./probe-check.ts";
 import type { CliInstance, EventSink } from "../cli/instances.ts";
-import type { ShellTool } from "../cli/shell-tool.ts";
 import { type CliLine, type CliRequest, decodeLine, encodeAnswer, encodeControl, encodeUser, lineFramer, type SystemInit } from "./protocol.ts";
 
 /** Decision 16: how long the turn's `result` may take after the `interrupt` request. */
@@ -65,7 +64,7 @@ export const CLOSE_EXIT_WAIT_MS = 5_000;
 export interface RequestPort {
   /**
    * A CLI request: the events it becomes (a `request` for the runtime), an answer line to write
-   * now, or one to write when `later` settles (none when it settles undefined: a brokered shell).
+   * now, or one to write when `later` settles.
    */
   request(requestId: string, r: CliRequest): { readonly events?: readonly ProviderEvent[]; readonly answer?: string; readonly later?: Promise<string | undefined> };
   /** The runtime's answer to a `request` event: the line to write, or why there is none. */
@@ -76,6 +75,8 @@ export interface RequestPort {
   asked?(d: Denial): boolean;
   /** Whether Finisher allowed a prompt for this `tool_use_id` (`map.ts`'s backstop; absent: never). */
   approved?(toolUseId: string): boolean;
+  /** Whether a prompt of this turn named this `tool_use_id` (`auto.ts`'s backstop; absent: never). */
+  prompted?(toolUseId: string): boolean;
   /** A `result` ended the turn: forget its prompts (the events of those it withdrew, `requestCancelled`). */
   turnEnded?(): readonly ProviderEvent[] | void;
 }
@@ -87,7 +88,7 @@ export interface InstanceOptions {
   /** Default: the instance's own stream (`session().events`). */
   readonly sink?: EventSink;
   readonly child: SandboxedChild;
-  readonly plan: Pick<LaunchPlan, "argv" | "tools" | "mcpTools">;
+  readonly plan: Pick<LaunchPlan, "argv" | "tools" | "mcpTools" | "mode" | "asked">;
   /** The session's UUID (`--session-id`/`--resume=`): every user line names it. */
   readonly uuid: string;
   /** The init predicate's options (`signInIgnored` from the `initialize` answer). */
@@ -99,8 +100,8 @@ export interface InstanceOptions {
   /** The first init that passed the gate: the events it adds (an `untestedVersion` notice). */
   readonly onInit?: (init: SystemInit) => readonly ProviderEvent[];
   readonly requests?: RequestPort;
-  /** The brokered shell (Decision 21), when `plan.mcpTools` serves `mcp__finisher__shell`. */
-  readonly shell?: ShellTool;
+  /** Each `tool_use` as `map.ts` decodes it, before the runtime sees it (a shell call's window, AM-5). */
+  readonly announce?: (providerId: string, tool: string, input: unknown) => void;
   readonly usage?: UsageSource;
   /** The runtime's budget check, once per turn (Task 9, Decision 15), with the turn's projection. */
   readonly gate?: CallGate;
@@ -156,8 +157,9 @@ export class ClaudeInstance implements CliInstance {
     this.#o = o;
     this.#queue = queue;
     this.#gate = firstTurnGate(o.plan, o.check ?? {});
-    this.#requests = mcpHost(o.requests ?? claudePermissions(), { mcpTools: o.plan.mcpTools, ...(o.shell === undefined ? {} : { shell: o.shell }) });
-    this.#map = new LineMapper(o.usage, { asked: (d) => this.#requests.asked?.(d) === true, approved: (id) => this.#requests.approved?.(id) === true, turnEnded: () => this.#requests.turnEnded() });
+    this.#requests = mcpHost(o.requests ?? claudePermissions(), { mcpTools: o.plan.mcpTools });
+    const r = this.#requests;
+    this.#map = new LineMapper(o.usage, { asked: (d) => r.asked?.(d) === true, approved: (id) => r.approved?.(id) === true, prompted: (id) => r.prompted?.(id) === true, turnEnded: () => r.turnEnded() }, o.plan, o.announce);
     this.#pending = [...(o.notices ?? [])];
     this.#initialized = new Promise((resolve) => (this.#answerInitialize = resolve));
   }
@@ -419,10 +421,10 @@ export class ClaudeInstance implements CliInstance {
       this.#inFlight = [];
     }
     // Held steers after a successful `result`: the run goes on with them as the next CLI turn.
-    // The backstop (spec §7.4, O3): a file tool that ran past Finisher's approval stops the instance.
+    // The backstop (spec §7.4, O3; AM-4): a stray call stops the instance.
     const past = this.#map.unapproved(l);
     if (past !== null) {
-      this.#deliver([{ type: "notice", name: "unapprovedTool", details: { harness: "claudeCode", tool: past.tool, toolUseId: past.toolUseId.slice(0, 64) } }]);
+      this.#deliver([{ type: "notice", name: "unapprovedTool", details: { harness: "claudeCode", tool: past.tool, toolUseId: past.toolUseId.slice(0, 64), why: past.why } }]);
       return this.#refuse(finError("PROVIDER_PROTOCOL", `Claude Code ran ${past.tool} without Finisher's approval`, { harness: "claudeCode", reason: "unapprovedTool", tool: past.tool }, UNAPPROVED_FIX));
     }
     const more = l.kind === "result" && !l.is_error && this.#turnOpen && !this.#interrupting && this.#held.length > 0;
