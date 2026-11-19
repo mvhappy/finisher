@@ -2,12 +2,13 @@
 
 Goal: plugin data keyed by plugin + project + holder (owner / session-<root> / cred-<kind>-<id>), not by a rights hash. Plan: docs/superpowers/plans/2026-11-19-arch-plugins.md Task 1.
 
-Status: implemented; Codex review 1: 3 blockers + 2 P2 fixed test-first (plan Task 1 review fixes).
+Status: implemented; Codex reviews 1 and 2 fixed test-first (plan Task 1 review fixes); review 3 running.
 
-Next step: full set (cargo test --workspace, pnpm test, gates, e2e), then Codex re-review.
+Next step: full set r2 (cargo, pnpm, gates; logs outside the checkout), e2e, review 3, then land.
+Note: run heavy commands as `flock -o <lock>`: without -o the lock fd leaks into children (fin-workers family_test sees fd 3).
 
 Parked-file edits: apps/finisherd/src/plugins/host/processes.ts (sp7g-d9-model, sp6e-j touch only PLUGIN_HOST_API): call-site edits only; apps/finisherd/src/main.ts (sp6f-int): one line, `credentials` passed to makePluginHost.
 
 Blockers/questions: none.
 
-Last verification: vitest apps/finisherd/test/plugins- (273) green after review fixes; earlier plugins- + console (342, 2 skipped) green; cargo test fin-sandbox grants, fin-registry store green; tsc clean.
+Last verification: vitest apps/finisherd/test/plugins- (275) green after re-review fixes; earlier plugins- + console (342, 2 skipped) green; cargo test fin-sandbox grants, fin-registry store green; tsc clean.
