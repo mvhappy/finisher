@@ -23,7 +23,7 @@ mod transient;
 #[cfg(unix)]
 pub(crate) use place::links_unsupported;
 pub use place::{Placed, blake3_file, place_content_once};
-#[cfg(any(test, feature = "test-hooks"))]
+#[cfg(all(unix, any(test, feature = "test-hooks")))]
 pub use place::{
     between_check_and_rename_for_test, refuse_next_exclusive_renames_for_test,
     refuse_next_links_for_test, refuse_next_links_with_for_test,

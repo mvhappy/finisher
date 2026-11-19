@@ -1,6 +1,6 @@
 // The `media.look` kind (6A plan Task 12): its shape, its params, `prepare` and `onSucceeded`
 // over a real project engine, and the whole job through a real `fin-workers media` (lavapipe
-// with `FIN_GPU=software`; without any adapter the worker tests skip unless `FIN_REQUIRE_GPU=1`).
+// with `FIN_GPU=software` on Linux, the OS adapter elsewhere; without one the worker tests skip unless `FIN_REQUIRE_GPU=1`).
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,7 +24,7 @@ let media: string;
 const engines: Engine[] = [];
 
 beforeAll(() => {
-  process.env.FIN_GPU ??= "software";
+  if (process.platform === "linux") process.env.FIN_GPU ??= "software";
   work = mkdtempSync(join(tmpdir(), "fin-media-kind-"));
   media = join(work, "clip.mp4");
   makeAv1Fixture(media);

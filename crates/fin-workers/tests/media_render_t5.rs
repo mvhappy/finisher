@@ -707,6 +707,18 @@ fn t5_colour_patches() {
     );
 }
 
+/// Every decoded frame's id is the nearest-frame rule's, in the picture's viewport (the OS H.264
+/// rows, 6E Tasks 20–21).
+#[cfg(any(windows, target_os = "macos"))]
+fn ids_exact(fx: &Fx, params: &RenderParams, out: &Path) {
+    let vp = viewport(&fx.p, params);
+    let n = each_frame(out, |n, f| {
+        let got = read_id_y(&picture_y(f, &vp), vp.width, vp.height);
+        assert_eq!(got, Some(fx.expected_at(params, n).0), "frame {n}");
+    });
+    assert_eq!(n as u64, range(&fx.p, params.from, params.to).frames);
+}
+
 /// Windows 11 (6E Task 21): H.264 exports through Microsoft's H.264 encoder MFT (`mf-ms`,
 /// class `os`, software), never a hardware MFT, decoded back by Media Foundation for T5.
 #[cfg(windows)]
@@ -726,16 +738,6 @@ mod windows_h264 {
         );
         eprintln!("notice: {name}: no Media Foundation here; skipped");
         false
-    }
-
-    /// Every decoded frame's id is the nearest-frame rule's, in the picture's viewport.
-    fn ids_exact(fx: &Fx, params: &RenderParams, out: &Path) {
-        let vp = viewport(&fx.p, params);
-        let n = each_frame(out, |n, f| {
-            let got = read_id_y(&picture_y(f, &vp), vp.width, vp.height);
-            assert_eq!(got, Some(fx.expected_at(params, n).0), "frame {n}");
-        });
-        assert_eq!(n as u64, range(&fx.p, params.from, params.to).frames);
     }
 
     fn assert_ms_mft(row: &str, report: &ExportReport) {
@@ -813,5 +815,96 @@ mod windows_h264 {
         let params = params(&fx.p, "social-9x16-1080p", q("0"), q("1"));
         let (_job, report) = render(&fx.p, &params);
         assert_ms_mft("never_hardware", &report);
+    }
+}
+
+/// macOS (6E Task 20): H.264 exports through VideoToolbox (class `os`; on Apple silicon its
+/// hardware encoder, so the job takes the `hwenc` pool), AAC through AudioToolbox, decoded back
+/// by VideoToolbox for T5. The level the session signals is the one the export derives
+/// (`fit::h264_level`, ITU-T H.264 Table A-1), never VideoToolbox's own choice.
+#[cfg(target_os = "macos")]
+mod macos_h264 {
+    use fin_container::{CodecConfig, Demuxer};
+
+    use super::*;
+
+    fn h264_or_skip(name: &str) -> bool {
+        if !media_support::platform_gpu_or_skip(name) {
+            return false;
+        }
+        let caps = fin_codecs::probe::capabilities();
+        if (caps.encoders.iter())
+            .any(|e| e.backend == "videotoolbox" && e.codec == fin_media::VideoCodec::H264)
+        {
+            return true;
+        }
+        assert!(
+            std::env::var("FIN_REQUIRE_PLATFORM_CODECS").as_deref() != Ok("1"),
+            "FIN_REQUIRE_PLATFORM_CODECS=1 but VideoToolbox encodes no H.264 here"
+        );
+        eprintln!("notice: {name}: VideoToolbox encodes no H.264 here; skipped");
+        false
+    }
+
+    fn assert_videotoolbox(row: &str, report: &ExportReport) {
+        let v = &report.video;
+        assert_eq!(v.codec, fin_media::VideoCodec::H264, "{row}");
+        assert_eq!(
+            (v.encoder.as_str(), v.class, v.hw),
+            ("videotoolbox", fin_media::backend::VendorClass::Os, true),
+            "{row}: VideoToolbox on Apple silicon's H.264 encoder"
+        );
+        assert!(report.fell_back.is_empty(), "{row}: {:?}", report.fell_back);
+        assert_eq!(report.audio.encoder, "audiotoolbox", "{row}");
+    }
+
+    /// `(profile_idc, level_idc)` of the export's `avcC` record and of the SPS inside it.
+    fn avcc_levels(out: &Path) -> ((u8, u8), (u8, u8)) {
+        let d = Demuxer::open(File::open(out).unwrap(), &Limits::default()).unwrap();
+        let CodecConfig::Avc { avcc } = &d.video().unwrap().config else {
+            panic!("not an avcC record: {:?}", d.video().unwrap().config);
+        };
+        // ISO/IEC 14496-15 5.3.3.1: version, profile, compatibility, level, length size,
+        // the SPS count, then the first SPS's 16-bit length and its NAL unit (header byte,
+        // profile_idc, constraint flags, level_idc).
+        assert!(avcc.len() > 11 && avcc[5] & 0x1f >= 1, "{avcc:02x?}");
+        assert_eq!(avcc[8] & 0x1f, 7, "the first parameter set is an SPS");
+        ((avcc[1], avcc[3]), (avcc[9], avcc[11]))
+    }
+
+    #[test]
+    fn t5_h264_videotoolbox_social() {
+        if !h264_or_skip("t5_h264_videotoolbox_social") {
+            return;
+        }
+        let fx = two_cuts();
+        let params = params(&fx.p, "social-9x16-1080p", q("0"), q("4"));
+        let (job, report) = render(&fx.p, &params);
+        assert_videotoolbox("social", &report);
+        let out = job.out().join("export.mp4");
+        t5("h264_videotoolbox_social", &fx, &params, &out, &report);
+        ids_exact(&fx, &params, &out);
+    }
+
+    /// The `avcC` record and its SPS carry High profile (100) at the level the export derived
+    /// and reported: 4.0 for `social-9x16-1080p` (1080 × 1920 at 30 fps and 12 Mb/s: 8,160
+    /// macroblocks within 4.0's MaxFS 8,192 and 244,800 a second within its MaxMBPS 245,760),
+    /// 5.1 for `master-16x9-2160p` (32,400 macroblocks: past 5.0's MaxFS 22,080, within 5.1's
+    /// 36,864; 972,000 a second within 983,040). The numbers are Table A-1's, written out here.
+    #[test]
+    fn h264_level_signalled() {
+        if !h264_or_skip("h264_level_signalled") {
+            return;
+        }
+        let fx = two_cuts();
+        for (template, idc) in [("social-9x16-1080p", 40), ("master-16x9-2160p", 51)] {
+            let params = params(&fx.p, template, q("0"), q("1"));
+            let (job, report) = render(&fx.p, &params);
+            assert_videotoolbox(template, &report);
+            assert_eq!(report.video.level.map(|l| l.idc), Some(idc), "{template}");
+            let (record, sps) = avcc_levels(&job.out().join("export.mp4"));
+            assert_eq!(record, (100, idc), "{template}: avcC profile and level");
+            assert_eq!(sps, (100, idc), "{template}: the SPS's profile and level");
+        }
     }
 }

@@ -194,7 +194,10 @@ describe("AGENT-5: case, where the file system folds it", () => {
   });
 
   test("Linux: case is a different file", async () => {
-    expect(await decide([rule("dir", "deny", `tool:Read(${root}/dir/*)`)], "Read", { file_path: `${root}/DIR/x.txt` })).toBe("allow");
+    // Over Linux's file system whatever the host's (a case-insensitive APFS folds `DIR` into `dir`, #261).
+    const env = virtualFs("linux", { "/data/dir/x.txt": "file", "/data/DIR/x.txt": "file", "/p/workspace/S1/n.txt": "file" });
+    expect(await decide([rule("dir", "deny", "tool:Read(/data/dir/*)")], "Read", { file_path: "/data/DIR/x.txt" }, { platform: env, dirOf: "/p" })).toBe("allow");
+    expect(await decide([rule("dir", "deny", "tool:Read(/data/dir/*)")], "Read", { file_path: "/data/dir/x.txt" }, { platform: env, dirOf: "/p" })).toBe("deny");
   });
 });
 
