@@ -1409,3 +1409,50 @@ macOS arm64 (M4), release builds, Task 23 item 3 only:
 4. **Not built, by design:** nested-bus effects (an effect on a container item is refused); the AudioWorklet glue, ring and clock (6F); HE-AAC on Linux (the codec plugin); the 6E export path (`encodeAudio` for `Export`, two-pass loudness with `loudness::verify`).
 5. **Smaller:** `wave.rs` still records a `decodeAudio` sample when peaks come from `pcm48` (backend `none`); stretch CPU (about 40 ms per output second per stretched item) is for 6F to track; `symphonia`'s decoders are not bit-identical across OSes (decision 8); the performance figure is for constant parameters and a test source, not for decoding.
 6. **Counsel:** item 6.1 (the AAC patent pool; vo-aacenc grants no patent rights) is unchanged by 6C.
+
+## 28. 6D Linux validation (plan 6D Task 26, 2026-11-19)
+
+Measured on branch `sp6d-g` (integration `2e6883ca` plus 6D Task 25). The section "Sub-batch 6D as built" (Task 27) takes these rows over.
+
+**Host class.** An x86_64 VM (not a §14 reference machine): 10 vCPUs of an Intel Core i5-12500 (5 cores, 2 threads each), 11 GiB RAM, Linux 6.8. Its only display device is a QXL paravirtual card, so **there is no hardware Vulkan adapter**: every GPU row is lavapipe (`llvmpipe (LLVM 20.1.2, 256 bits)`, Mesa 25, `FIN_GPU=software`). The host is shared; every run held the heavy-build lock so it overlapped none of this branch's builds, at load averages of 1.4–6.7 (given per row). Release builds; each measurement repeated as stated, medians and nearest-rank p95.
+
+### 28.1 Budgets and costs
+
+| Measure | How | Result | Budget |
+|---|---|---|---|
+| Lottie frame at 1080p (40 rounded squares, half in a colour slot; thorvg, 1920 × 1080) | `cargo test --release -p fin-workers --features test-hooks --test media_lottie budget_frame_1080 -- --nocapture`, 3 runs × 58 frames, load 3.6–6.7 | median **2.98–3.20 ms**, p95 **3.15–3.54 ms**, max 4.68–5.09 ms | ≤ 5 ms: **met** |
+| Caption block raster (two lines at 1080p, Noto Sans, stroke, box, highlight) | `cargo test --release -p fin-captions --test raster budget_two_lines_1080 -- --nocapture`, 3 runs × 21 | median **2.88–3.15 ms**, p95 **3.87–4.18 ms** | ≤ 2 ms: **missed** (residual 1) |
+| `fin look` warm on the e2e `layers` scenario, 1080 × 1920, lavapipe | `E2E_LAYERS_PERF=30 node scripts/e2e.mjs layers`, 2 runs, load 4.7–5.9; wall time of `fin` (CLI, RPC, job, frame, PNG) after a warm-up look | one frame a look: median **168–175 ms**, p95 **205–250 ms**; five frames a look, per frame: median **117–122 ms**, p95 **124–135 ms** | ≤ 300 ms p95 with a hardware adapter; lavapipe informational: under it even here. Hardware row owed (residual 2) |
+| Blur, radius 200, on a 1080p layer (GPU, end to end with upload and readback) | `cargo test --release -p fin-compositor --test perf -- --ignored --nocapture --test-threads=1`, 3 runs × 15, load 1.4–4.8 | median **27.2–28.0 ms**, p95 30.5–37.8 ms; the same layer unblurred 12.6–12.7 ms (so the blur costs about **15 ms**); CPU reference 156–164 ms | none set |
+| Groups 16 timelines deep at 1080p (15 nested groups, a 1080p picture each, every group 1920 × 1080) | the same `perf` test | median **245–288 ms**, p95 268–450 ms; the same 15 pictures flat 147–149 ms (so about **6–9 ms a group**); CPU reference 3.6–4.0 s | none set |
+
+The Lottie and caption budget tests assert their budgets only under `FIN_STRICT_TIMING=1` in release builds; the `perf` tests assert nothing about time. The look timing is end to end through `fin`, so it includes the CLI's start and the RPC; a five-frame look amortises those.
+
+### 28.2 T1 on lavapipe
+
+Every GPU T1 test of the new stages, `cargo test -p fin-compositor --test adjust --test blur --test effects_colour --test lut --test mask --test group --test frame_blend --test gpu -- within_t1 --nocapture --test-threads=1`: all pass, the worst case of each:
+
+| Stage (test) | Cases | Min PSNR | Max \|Δ\| | Share over 2 |
+|---|---|---|---|---|
+| Colour adjust (`colour_adjust_within_t1`) | 34 | 55.74 dB | 1 | 0 |
+| LUT (`lut_within_t1`) | 10 | 55.32 dB | 1 | 0 |
+| Blur (`blur_within_t1`) | 14 | 55.89 dB | 1 | 0 |
+| Choke and matte (`mask_within_t1`) | 39 | 55.32 dB | 1 | 0 |
+| RGBA ingest (`rgba_picture_within_t1`) | 4 | 61.82 dB | 1 | 0 |
+| General blend over a transparent backdrop (`transparent_backdrop_within_t1_each_mode`) | 18 | 62.33 dB | 1 | 0 |
+| Groups (`group_within_t1`) | 29 | 56.28 dB | 1 | 0 |
+| Adjustment layers (`adjustment_within_t1`) | 17 | 56.22 dB | 1 | 0 |
+| Frame blending (`blend_within_t1`) | 18 | 57.86 dB | 1 | 0 |
+| The compositor corpus (`every_corpus_case_is_within_t1_of_the_reference`) | 40 | 58.25 dB | 1 | 0 |
+
+End to end (images, SVG, the Lottie graphic, captions, the matte, LUT and nested group drawn by the worker), the e2e `layers` scenario's five frames against `fin-workers media --replay --reference`: worst PSNR 58.2 dB, max |Δ| 3. No hardware Vulkan adapter here: those rows are owed (residual 2).
+
+### 28.3 Recorded for other hosts, not run blind
+
+The plan's "Needs macOS or Windows" rows are tracked on the backlog issues, one comment each listing the 6D items: macOS on Gitea issue 235 (T1 on Metal; thorvg with Apple clang; caption, SVG and image T0 on arm64 and the SVG T0-or-T1 decision; matte H.264 4:0:0 through VideoToolbox; the budget rows on the reference and D31-minimum machines; the `layers` T0 entry; grant tests once 7C's profile is ready), Windows on Gitea issue 234 (T1 on D3D12 and WARP with FXC compiling every new shader; thorvg with MSVC; matte H.264 4:0:0 through Media Foundation; the budget rows; the `layers` T0 entry; grant tests once 7C's profile is ready). The commands to run are in those comments.
+
+### 28.4 Residuals (Gitea, label 6D)
+
+1. The caption raster misses its 2 ms budget on this VM (issue 268); a reference machine decides whether it is the host or the stroker.
+2. No hardware Vulkan adapter: T1 rows, the `fin look` ≤ 300 ms p95 row and the perf rows on one (issue 269).
+3. From Task 25: a `fin` command that inserts an adjustment layer (issue 270); `fin-workers`' `main.rs` usage omits the replay's flags (issue 271); the `layers` T0 entries for other machine classes (issue 272) and the CI digest with `E2E_LAYERS_REQUIRE_T0=1` on the Ubuntu row (issue 273); `corpus_layers` asserting each project's expected skips (issue 274).

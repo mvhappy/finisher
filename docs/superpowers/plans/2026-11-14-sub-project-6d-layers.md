@@ -537,7 +537,7 @@ Also (Decision 27): `apps/finisherd/src/media/template-gate.ts` (the commit gate
 
 Linux x86_64 here (a Linux x86_64 host with lavapipe, and a hardware Vulkan adapter if present): measure and record in the spec: Lottie frame at 1080p (budget ≤ 5 ms), caption block raster (≤ 2 ms), `fin look` warm on the `layers` scenario (≤ 300 ms p95 per frame with a hardware adapter; lavapipe informational), blur at radius 200 on a 1080p layer, group rendering cost for 16-deep nesting; T1 rows on lavapipe and the hardware adapter for every new stage. **Recorded for other hosts, not run blind** (see "Needs macOS or Windows"): every T1 row on Metal, D3D12 and WARP; thorvg builds on Apple clang (arm64) and MSVC (x64); SVG and caption T0 hashes on arm64; matte H.264 4:0:0 through VideoToolbox and Media Foundation; the reference-machine budget rows.
 
-- [ ] Run, record, and file residuals. **Commit** `docs(tasks): 6D Linux validation`.
+- [x] Run, record, and file residuals. **Commit** `docs(tasks): 6D Linux validation`.
 
 ### Task 27: Spec as built, notices and tracker — tier: sonnet — G
 
