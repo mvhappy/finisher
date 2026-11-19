@@ -5,8 +5,9 @@
 // SVG: it reads and hashes the file (cached by file identity, one file at a time). A check that
 // cannot end in a verdict (no worker, the file's fingerprint moved) is a terminal answer, never a
 // `checking` forever (review S2).
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync, truncateSync, utimesSync, writeFileSync, copyFileSync } from "node:fs";
+import { closeSync, constants, copyFileSync, lstatSync, mkdtempSync, openSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError } from "@finisher/contracts";
@@ -14,7 +15,7 @@ import type { SvgCheckResult } from "@finisher/core-types";
 import { Effect, Exit } from "effect";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { finError } from "../src/errors.ts";
-import { type EnsureOutcome, makeSvgChecks, type SvgVerdict } from "../src/media/svg-check.ts";
+import { type CheckEngine, type EnsureOutcome, makeSvgChecks, type SvgVerdict } from "../src/media/svg-check.ts";
 import { makeSvgVerdicts, SVG_READ_LIMIT, type SvgVerdictDeps } from "../src/media/svg-verdict.ts";
 import { stat as statFile } from "node:fs/promises";
 
@@ -86,6 +87,16 @@ async function readUpToForTest(path: string, limit: number): Promise<Uint8Array>
   if (b.length > limit) throw finError("MEDIA_LIMIT", "too big", { limit: "svgBytes" });
   return new Uint8Array(b);
 }
+/** What a writer that will not wait meets at `fifo`: `ENXIO` when no reader holds it or waits in its open. */
+function writerMeets(fifo: string): string {
+  try {
+    closeSync(openSync(fifo, constants.O_WRONLY | constants.O_NONBLOCK));
+    return "aReader";
+  } catch (e) {
+    return String((e as { code?: unknown }).code);
+  }
+}
+const reasonOf = (e: FinError) => [e.code, (e.details as { reason?: string }).reason];
 /** Lets a background `ensure` settle. */
 const settle = () => new Promise((r) => setTimeout(r, 20));
 
@@ -313,5 +324,100 @@ describe("media.svgVerdict", () => {
     expect((await ok(deps, "t")).state).toBe("checking");
     await settle();
     expect((await err(deps, "t")).details).toMatchObject({ reason: "timeout", cause: "WAIT_TIMEOUT", retryable: true });
+  });
+
+  test.skipIf(process.platform === "win32")("svg_verdict_never_opens_a_fifo_or_follows_a_link", async () => {
+    // As 6D's look (`svg-check.ts`): a link, a FIFO or a device is never opened. A FIFO's open
+    // would hold a pool thread past the read deadline (that frees the queue, not the thread), and a
+    // link would be hashed at its target outside the project. Both are refused at once, unread.
+    const fifo = join(dir, "pipe.svg");
+    execFileSync("mkfifo", [fifo]);
+    const outside = mkdtempSync(join(tmpdir(), "fin-svg-outside-"));
+    writeFileSync(join(outside, "target.svg"), svg("#0a0"));
+    symlinkSync(join(outside, "target.svg"), join(dir, "link.svg"));
+    const verdicts = new Map<string, SvgVerdict>([[hashOf(svg("#0a0")), pass(hashOf(svg("#0a0")), "fp1:link")]]);
+    const assets = { pipe: { id: "pipe", kind: "svg", path: "pipe.svg", fingerprint: "fp1:pipe" }, link: { id: "link", kind: "svg", path: "link.svg", fingerprint: "fp1:link" } };
+    const { deps, digested, ensured } = fixture(assets, verdicts);
+    const d: SvgVerdictDeps = { ...deps, readDeadlineMs: 1_500 };
+    try {
+      const started = Date.now();
+      expect(reasonOf(await err(d, "pipe"))).toEqual(["ORIGINALS_MISSING", "io"]);
+      expect(Date.now() - started).toBeLessThan(1_000);
+      expect(writerMeets(fifo)).toBe("ENXIO");
+      expect(reasonOf(await err(d, "link"))).toEqual(["ORIGINALS_MISSING", "io"]);
+      expect(digested).toEqual([]);
+      expect(ensured).toEqual([]);
+    } finally {
+      // Frees a pool thread a failing run left waiting in the FIFO's open.
+      writerMeets(fifo);
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  test.skipIf(process.platform === "win32")("svg_verdict_fifo_swapped_in_after_the_stat_is_refused", async () => {
+    // The stat saw a regular file; a FIFO is there by the open: the open does not wait for a
+    // writer, the handle's own stat refuses it, and the handle is closed.
+    const fifo = join(dir, "swap.svg");
+    execFileSync("mkfifo", [fifo]);
+    const { deps, digested } = fixture({ swap: { id: "swap", kind: "svg", path: "swap.svg", fingerprint: "fp1:swap" } }, new Map());
+    const ident = lstatSync(fifo, { bigint: true });
+    const hooked: SvgVerdictDeps = { ...deps, readDeadlineMs: 1_500, fs: { stat: async () => ({ dev: ident.dev, ino: ident.ino, size: 10n, mtimeNs: ident.mtimeNs, ctimeNs: ident.ctimeNs }) } };
+    try {
+      const started = Date.now();
+      expect(reasonOf(await err(hooked, "swap"))).toEqual(["ORIGINALS_MISSING", "io"]);
+      expect(Date.now() - started).toBeLessThan(1_000);
+      expect(writerMeets(fifo)).toBe("ENXIO");
+      expect(digested).toEqual([]);
+    } finally {
+      writerMeets(fifo);
+    }
+  });
+
+  test("svg_verdict_failure_is_only_the_bytes_own", async () => {
+    // A failed check carries no BLAKE3: one that ended with a failure not kept under these bytes'
+    // (the file changed while it was staged) is never theirs. Only their own kept failure answers.
+    writeFileSync(join(dir, "o2.svg"), svg("#020202"));
+    const failed: SvgVerdict = { ok: false, error: { code: "SVG_UNSAFE", message: "no", details: { reason: "the SVG has a script", fingerprint: "fp1:o2" } } };
+    const { deps, ensured } = fixture({ o2: { id: "o2", kind: "svg", path: "o2.svg", fingerprint: "fp1:o2" } }, new Map(), true, { kind: "verdict", verdict: failed });
+    expect((await ok(deps, "o2")).state).toBe("checking");
+    await settle();
+    expect(await ok(deps, "o2")).toEqual({ state: "checking", blake3: hashOf(svg("#020202")) });
+    expect(ensured).toHaveLength(2);
+  });
+
+  test("svg_verdict_pass_of_other_bytes_is_asset_changed", async () => {
+    // svg-check's own `ensure`: the file changed while it was staged (same fingerprint, other
+    // bytes), so the check passed the staged bytes, not the ones hashed here: `ASSET_CHANGED`.
+    writeFileSync(join(dir, "o3.svg"), svg("#030303"));
+    const staged = svg("#3a3a3a");
+    let submitted = "";
+    const engine = {
+      submit: (_owner: unknown, spec: { params: { blake3: string } }) => {
+        submitted = spec.params.blake3;
+        return Effect.succeed({ id: "j-o3" });
+      },
+      wait: () =>
+        Effect.succeed([
+          { id: "j-o3", state: "succeeded", result: { fingerprint: "fp1:o3", blake3: submitted, size: { width: 64, height: 32 }, fonts: [], raster: { width: 64, height: 32 }, millis: 1 } },
+        ]),
+    } as unknown as CheckEngine;
+    const checks = makeSvgChecks({
+      serverData: mkdtempSync(join(dir, "sd-")),
+      engine: () => engine,
+      stage: async (_from, to) => (writeFileSync(to, staged), JSON.stringify({ kind: "svg", fingerprint: "fp1:o3" })),
+    });
+    const { deps } = fixture({ o3: { id: "o3", kind: "svg", path: "o3.svg", fingerprint: "fp1:o3" } }, new Map());
+    // The production digest (BLAKE3), the one the check keys the staged bytes by.
+    const real: SvgVerdictDeps = { registry: deps.registry, checks };
+    const first = await ok(real, "o3");
+    expect(first.state).toBe("checking");
+    let next = first;
+    for (let i = 0; i < 100 && next.state === "checking"; i++) {
+      await settle();
+      next = await ok(real, "o3");
+    }
+    expect(next).toEqual({ state: "fail", blake3: first.blake3, code: "ASSET_CHANGED" });
+    expect(submitted).not.toBe(first.blake3);
+    expect((await checks.verdict(submitted))?.ok).toBe(true);
   });
 });

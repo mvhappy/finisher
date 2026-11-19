@@ -6,7 +6,8 @@
 // bytes' BLAKE3, 6D Decision 29):
 // - `pass` (with the raster the check drew) only for a pass of exactly these bytes: a fingerprint
 //   samples a large file, so other bytes can share it, and their pass is never these bytes';
-// - `fail` with a failed check's code (`SVG_UNSAFE`, `SVG_INVALID`), starting nothing;
+// - `fail` with a failed check's code (`SVG_UNSAFE`, `SVG_INVALID`), starting nothing: only these
+//   bytes' own kept failure (a failure names no bytes, so one a check of other bytes ended with is not);
 // - `checking` on a miss, after starting the server's own check of the file (`ensure` given these
 //   bytes' BLAKE3: the system owner's job, as for a look, but a pass of other bytes sharing the
 //   fingerprint never stops it), so the client asks again. **A check that ends without a
@@ -20,7 +21,12 @@
 // and hashed one at a time (concurrent polls of one file share one read), each read at most
 // `SVG_READ_LIMIT + 1` bytes and under a deadline that fails that request only and frees the queue
 // (review N1): polling re-reads nothing, and a stalled file system holds up no other verdict.
-import { open, stat } from "node:fs/promises";
+// Only a regular file is read (as 6D's look, `svg-check.ts`): a link, a FIFO or a device is never
+// opened here (`lstat`, then `O_NOFOLLOW | O_NONBLOCK` and the handle's own stat for one swapped
+// in), so no open waits on a pool thread past the deadline and no link is hashed at its target;
+// it is `ORIGINALS_MISSING {reason: io}`, as any file that cannot be read.
+import { constants } from "node:fs";
+import { lstat, open } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import { Effect } from "effect";
@@ -87,18 +93,35 @@ export interface FileId {
 }
 
 export interface SvgFs {
+  /** The file's identity, not following a link; anything but a regular file is refused. */
   readonly stat: (path: string) => Promise<FileId>;
-  /** At most `limit + 1` bytes are read: more is `MEDIA_LIMIT {limit: svgBytes}`. */
-  readonly read: (path: string, limit: number) => Promise<Uint8Array>;
+  /** At most `limit + 1` bytes are read: more is `MEDIA_LIMIT {limit: svgBytes}`. `id`: the file stat'ed, refused if another is opened. */
+  readonly read: (path: string, limit: number, id: FileId) => Promise<Uint8Array>;
+}
+
+/** Not following a link, not waiting on a FIFO (Windows has neither flag: 0, and the lstat refuses both). */
+const ORIGINAL = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+
+/** Read by the request's `unreadable` as `reason: io`. */
+const notRegular = () => Object.assign(new Error("not a regular file"), { code: "ENOTREG" });
+
+/** The default stat: `lstat`, so a link, a FIFO or a device is refused before anything opens it. */
+async function lstatRegular(path: string): Promise<FileId> {
+  const st = await lstat(path, { bigint: true });
+  if (!st.isFile()) throw notRegular();
+  return st;
 }
 
 const tooLarge = (bytes: number | bigint, limit: number): FinError =>
   finError("MEDIA_LIMIT", `the SVG is past ${limit} bytes`, { limit: "svgBytes", value: Number(bytes), maxBytes: limit });
 
 /** The file's bytes, read in chunks, at most `limit + 1` of them (a file that grew after its stat is caught here, review N4). */
-async function readUpTo(path: string, limit: number): Promise<Uint8Array> {
-  const f = await open(path, "r");
+async function readUpTo(path: string, limit: number, id: FileId): Promise<Uint8Array> {
+  const f = await open(path, ORIGINAL);
   try {
+    // What was opened is the regular file stat'ed (a FIFO or another file swapped in is refused).
+    const held = await f.stat({ bigint: true });
+    if (!held.isFile() || held.dev !== id.dev || held.ino !== id.ino) throw notRegular();
     const chunks: Uint8Array[] = [];
     let total = 0;
     for (;;) {
@@ -150,7 +173,7 @@ const unchecked = (fingerprint: string, reason: string, retryAfterMs: number, ca
 
 export function makeSvgVerdicts(deps: SvgVerdictDeps): SvgVerdicts {
   const now = deps.now ?? Date.now;
-  const fs: SvgFs = { stat: deps.fs?.stat ?? ((p) => stat(p, { bigint: true })), read: deps.fs?.read ?? readUpTo };
+  const fs: SvgFs = { stat: deps.fs?.stat ?? lstatRegular, read: deps.fs?.read ?? readUpTo };
   const limit = deps.readLimit ?? SVG_READ_LIMIT;
   const deadline = deps.readDeadlineMs ?? SVG_READ_DEADLINE_MS;
   /** BLAKE3 by file identity, most recently used last. */
@@ -178,7 +201,7 @@ export function makeSvgVerdicts(deps: SvgVerdictDeps): SvgVerdicts {
     const hit = cached(key);
     if (hit !== undefined) return hit;
     if (id.size > BigInt(limit)) throw tooLarge(id.size, limit);
-    const bytes = await fs.read(path, limit);
+    const bytes = await fs.read(path, limit, id);
     const h = (deps.digest ?? (await blake3Digest()))(bytes);
     // Kept only when the file is the one stat'ed before the read.
     if (keyOf(await fs.stat(path)) === key) {
@@ -237,7 +260,9 @@ export function makeSvgVerdicts(deps: SvgVerdictDeps): SvgVerdicts {
         if (ended !== undefined) {
           const o = ended.ended;
           const left = SVG_VERDICT_RETRY_MS - (now() - ended.at);
-          if (o.kind === "verdict") v = o.verdict;
+          // A pass names its bytes (compared below); a failure does not, so only these bytes' own
+          // kept failure (`checks.verdict` above) answers: one that ended with another's starts a check again.
+          if (o.kind === "verdict") v = o.verdict?.ok === true ? o.verdict : undefined;
           else if (o.kind === "unchecked") {
             const d = isObj(o.error.details) ? o.error.details : {};
             // The check's own cause (`WAIT_TIMEOUT`, `WORKER_UNAVAILABLE`, …) when it recorded one (review N7).
