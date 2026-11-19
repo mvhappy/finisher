@@ -65,6 +65,7 @@ mod library;
 mod maintenance;
 mod media;
 mod mounts;
+mod peer;
 mod pipe_client;
 #[cfg(windows)]
 mod pipe_loop;
@@ -277,4 +278,42 @@ impl Task for ProbeTask {
     fn resolve(&mut self, _env: Env, output: String) -> Result<String> {
         Ok(output)
     }
+}
+
+/// A live process's parent and start time (`peer::process_info`; plan 7D/7E auto modes, Task
+/// AM-Q6). `start` is decimal (Windows' 100 ns units since 1601 pass 2^53); starts compare only
+/// within one OS.
+#[napi(object)]
+pub struct ProcessFacts {
+    pub ppid: u32,
+    pub start: String,
+}
+
+/// The pid of the process that connected the accepted Unix socket `fd` (`SO_PEERCRED` on Linux,
+/// `LOCAL_PEERPID` on macOS); an error elsewhere and for an fd that is not a connected socket.
+#[napi]
+pub fn unix_peer_pid(fd: i32) -> Result<u32> {
+    peer::unix_peer_pid(fd).map_err(|e| {
+        Error::new(
+            Status::GenericFailure,
+            format!("the socket's peer cannot be read: {e}"),
+        )
+    })
+}
+
+/// `process_info(pid).start` alone, while `pid` runs (Windows: the creation time without a process
+/// snapshot, for the orphan sweep and the start pinned at accept).
+#[napi]
+pub fn process_start_time(pid: u32) -> Option<String> {
+    peer::process_start(pid).map(|s| s.to_string())
+}
+
+/// [`ProcessFacts`] of process `pid` while it runs; `null` for one gone, a zombie, or one this
+/// user cannot read.
+#[napi]
+pub fn process_info(pid: u32) -> Option<ProcessFacts> {
+    peer::process_info(pid).map(|p| ProcessFacts {
+        ppid: p.ppid,
+        start: p.start.to_string(),
+    })
 }

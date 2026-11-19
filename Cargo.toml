@@ -24,6 +24,7 @@ default-members = [
     "crates/fin-container",
     "crates/fin-core",
     "crates/fin-dataset-inputs",
+    "crates/fin-eval",
     "crates/fin-dav1d-sys",
     "crates/fin-fonts",
     "crates/fin-graphics",

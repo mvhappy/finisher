@@ -6,8 +6,10 @@
 //   0. device-only payloads (training on, Decision 21): `CONSENT_UI_ONLY` for every other
 //      principal, the console too, before the human check;
 //   1. human-only, over every scope the call needs: its refusal tells a person what to do,
-//      which `SCOPE_DENIED` does not. Which human-only scopes a call needs follows from its
-//      payload alone, never from whether a project is open (`scopes.test.ts` pins it);
+//      which `SCOPE_DENIED` does not. A person's principal is refused too when its connection's
+//      peer process descends from a live agent session's CLI process, or cannot be cleared
+//      (Task AM-Q6, AM-16). Which human-only scopes a call needs follows from its payload alone,
+//      never from whether a project is open (`scopes.test.ts` pins it);
 //   2. the RPC's own scopes;
 //   3. reach;
 //   4. the scopes the resolved facts add (attaching or loading, a reopen), so that a refusal
@@ -29,14 +31,44 @@ import {
   type Scope,
 } from "@finisher/contracts";
 import { Effect } from "effect";
+import type { AgentOrigin } from "../connections.ts";
 import type { ChainHooks } from "./hooks.ts";
-import { consentUiOnly, humanOnly, outOfReach, pathNotAllowed, reachDenied, scopeDenied, wrongKind } from "./fixes.ts";
+import { agentProcess as agentProcessRefusal, consentUiOnly, humanOnly, outOfReach, pathNotAllowed, reachDenied, scopeDenied, wrongKind } from "./fixes.ts";
 import { canonicalPath, type ChainProjects, inside, libraryReach, type Resolved, rootsOf } from "./resolve.ts";
 
+/**
+ * Where the caller's peer process comes from (plan 7D/7E auto modes, Task AM-Q6;
+ * `Connections.agentOriginOf`): a session's CLI's, or not cleared. Asked only when a human
+ * principal needs a person.
+ */
+export type AgentProcess = () => AgentOrigin | undefined;
+
+/**
+ * The human-only rule: a principal that is not a person is refused; so is a person's principal
+ * whose connection's peer process an agent session started (AM-16), whatever key it proved.
+ */
+function humanRefusal(tag: string, scope: Scope, principal: Principal, agentProcess: AgentProcess | undefined): FinError | undefined {
+  if (!principal.human) return humanOnly(tag, scope, principal);
+  const origin = agentProcess?.();
+  return origin === undefined ? undefined : agentProcessRefusal(tag, scope, principal, origin);
+}
+
+/** One walk per request, however many checks ask (AM-Q6). */
+function once(f: AgentProcess | undefined): AgentProcess | undefined {
+  if (f === undefined) return undefined;
+  let asked = false;
+  let origin: AgentOrigin | undefined;
+  return () => {
+    if (!asked) [asked, origin] = [true, f()];
+    return origin;
+  };
+}
+
 /** The scope half of stage 4: human-only first, then every required scope. */
-export function checkScopes(tag: string, required: ReadonlyArray<Scope>, principal: Principal): FinError | undefined {
+export function checkScopes(tag: string, required: ReadonlyArray<Scope>, principal: Principal, agentProcess?: AgentProcess): FinError | undefined {
   const human = required.find((s) => HUMAN_ONLY.has(s));
-  if (human !== undefined && !principal.human) return humanOnly(tag, human, principal);
+  const refusal = human === undefined ? undefined : humanRefusal(tag, human, principal, agentProcess);
+  if (refusal !== undefined) return refusal;
   const missing = required.filter((s) => !principal.scopes.includes(s));
   return missing.length > 0 ? scopeDenied(tag, missing, principal) : undefined;
 }
@@ -48,7 +80,9 @@ export function authorize(
   resolved: Resolved,
   deps: ChainProjects,
   hooks: ChainHooks = {},
+  peerAgent?: AgentProcess,
 ): Effect.Effect<void, FinError> {
+  const agentProcess = once(peerAgent);
   return Effect.gen(function* () {
     const kinds = ruleOf(tag).kinds;
     if (kinds !== undefined && !kinds.includes(principal.kind)) return yield* Effect.fail(wrongKind(tag, principal, kinds));
@@ -56,8 +90,9 @@ export function authorize(
       return yield* Effect.fail(consentUiOnly(tag, principal));
     }
     const human = requiredScopes(tag, payload, resolved.facts).find((s) => HUMAN_ONLY.has(s));
-    if (human !== undefined && !principal.human) return yield* Effect.fail(humanOnly(tag, human, principal));
-    const refused = checkScopes(tag, baseScopes(tag), principal);
+    const refusal = human === undefined ? undefined : humanRefusal(tag, human, principal, agentProcess);
+    if (refusal !== undefined) return yield* Effect.fail(refusal);
+    const refused = checkScopes(tag, baseScopes(tag), principal, agentProcess);
     if (refused !== undefined) return yield* Effect.fail(refused);
     if (principal.projects !== "*") {
       const allowed = principal.projects;
@@ -101,8 +136,20 @@ export function authorize(
       }
     }
     if (hooks.authorize !== undefined) yield* hooks.authorize(tag, principal, resolved);
-    const escalated = checkScopes(tag, escalatedScopes(tag, payload, resolved.facts), principal);
+    const escalated = checkScopes(tag, escalatedScopes(tag, payload, resolved.facts), principal, agentProcess);
     if (escalated !== undefined) return yield* Effect.fail(escalated);
     if (principal.projects !== "*" && ruleOf(tag).allProjects?.(payload as never) === true) return yield* Effect.fail(reachDenied(tag, principal));
   });
+}
+
+/**
+ * The ticket mint (`auth.ticket`, called from `handlers.ts`): a human principal in an agent's
+ * process gets no ticket, so it cannot carry a person's principal onto the loopback WebSocket,
+ * which has no peer process to check (AM-16: refused at the mint rather than the ticket tainted).
+ * Every other principal's tickets carry its own principal and are unaffected.
+ */
+export function ticketRefused(principal: Principal, agentProcess?: AgentProcess): FinError | undefined {
+  if (!principal.human) return undefined;
+  const origin = agentProcess?.();
+  return origin === undefined ? undefined : agentProcessRefusal("auth.ticket", undefined, principal, origin);
 }
