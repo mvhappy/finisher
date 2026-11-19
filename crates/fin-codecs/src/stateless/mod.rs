@@ -31,8 +31,7 @@ mod output;
 #[cfg(feature = "testing")]
 mod recording;
 mod surfaces;
-#[allow(dead_code)]
-pub(crate) mod vp9;
+pub mod vp9;
 
 pub use decoder::{Cx, StatelessDecoder};
 pub use guard::{Limits, check_unit};
