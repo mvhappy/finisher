@@ -99,6 +99,8 @@ pub(super) const VALIDATION_CODES: &[&str] = &[
     "PROJECT_EXISTS",
     "PROJECT_INVALID",
     "BRANCH_NOT_FOUND",
+    // A branch name two active branches hold, after an import (spec 4 §4.9.1).
+    "BRANCH_AMBIGUOUS",
     "PROJECT_DB_MISSING",
     "PROJECT_DB_MISMATCH",
     "SERVER_DATA_UNSAFE",
@@ -331,6 +333,9 @@ pub(super) const CONFLICT_CODES: &[&str] = &[
     "BASE_REV_AHEAD",
     "SEGMENT_COLLISION",
     "PROJECT_READ_ONLY",
+    // Another live server uses this server's id: nothing is allocated until the next open
+    // renews it (spec 4 §4.9.1).
+    "SERVER_ID_SHARED",
     "LEASE_TAKEOVER_REFUSED",
     "LEASE_LOST",
     "HISTORY_REWOUND",
