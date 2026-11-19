@@ -10,6 +10,9 @@
 //   run never leaves the machine for a font, and a caption's layout never depends on what a
 //   fetch brought; until a task pins its fonts in a cache, its captions are unmeasured), and no
 //   provider key: no key is ever stored (OpenRouter is not a variant, Decision 17).
+// - **The environment** is the runner's and the harness's without any API-key variable
+//   (`API_KEY_VARS`, any `FIN_*_KEY`; Decision 17), so neither the server nor a child of it
+//   (`fin`, a CLI) sees one.
 // - **The process** is started as `scripts/e2e/lib.mjs` `startServer` starts one (its command,
 //   its agent-switch guard, its readiness on `finisherd.json`, and its `consoleRpc` and
 //   `socketCall` for every call), with one difference: its stderr goes to `server/server.log`,
@@ -139,6 +142,24 @@ export function evalSettings(o: SettingsOptions): Record<string, unknown> {
 /** The environment the eval server starts with, over the runner's: diagnostics, training and font fetching off; secrets in files. */
 export const EVAL_SERVER_ENV: Readonly<Record<string, string>> = { FIN_DIAGNOSTICS: "off", FIN_TRAINING: "off", FIN_FONTS_OFFLINE: "1", FIN_SECRETS: "file" };
 
+/**
+ * The API-key variables no eval process may see (plan 7H Decision 17), and any `FIN_*_KEY`: the
+ * owner's shell may export them, and a CLI that sees one may bill the API instead of the plan.
+ */
+export const API_KEY_VARS = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY", "OPENROUTER_API_KEY"] as const;
+
+export const isApiKeyVar = (name: string): boolean => (API_KEY_VARS as readonly string[]).includes(name) || /^FIN_[A-Z0-9_]*_KEY$/.test(name);
+
+/** Removes the API-key variables from `env` (in place); answers their names, sorted, never their values. */
+export function scrubEnv(env: Record<string, string | undefined> = process.env): string[] {
+  const removed = Object.keys(env).filter(isApiKeyVar).sort();
+  for (const k of removed) delete env[k];
+  return removed;
+}
+
+/** A copy of `env` without the API-key variables. */
+export const withoutApiKeys = (env: Readonly<Record<string, string | undefined>>): Record<string, string | undefined> => Object.fromEntries(Object.entries(env).filter(([k]) => !isApiKeyVar(k)));
+
 /** Bytes a socket path may take here (macOS's 104 less a margin). */
 const SOCKET_MAX = 100;
 
@@ -174,7 +195,7 @@ export async function startServer(o: StartOptions): Promise<EvalServer> {
   rmSync(join(o.dataDir, "finisherd.json"), { force: true });
   const [cmd, args] = lib.serverCommand(serverData);
   const logFd = openSync(join(o.dataDir, "server.log"), "a");
-  const child = spawn(cmd, args, { cwd: REPO, stdio: ["ignore", "ignore", logFd], env: { ...process.env, ...o.env, ...EVAL_SERVER_ENV } });
+  const child = spawn(cmd, args, { cwd: REPO, stdio: ["ignore", "ignore", logFd], env: withoutApiKeys({ ...process.env, ...o.env, ...EVAL_SERVER_ENV }) });
   closeSync(logFd);
   const exited = new Promise<number | string>((done) => child.once("exit", (code, signal) => done(code ?? signal ?? "exit")));
   const file = join(o.dataDir, "finisherd.json");

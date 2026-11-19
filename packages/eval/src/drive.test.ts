@@ -203,7 +203,7 @@ describe("the run folder and the server", () => {
     const errs: string[] = [];
     let code: number;
     try {
-      code = await main(["run", "--cli", "fake", "--fin", candidate, "--root", root, "--tasks", tasksDir, "--run-id", "fb"], { log: () => {}, error: (s) => errs.push(s) });
+      code = await main(["run", "--cli", "fake", "--fin", candidate, "--root", root, "--tasks", tasksDir, "--run-id", "fb", "--yes"], { log: () => {}, error: (s) => errs.push(s) });
     } finally {
       if (prev === undefined) delete process.env.FIN_MEDIA_FIXTURES;
       else process.env.FIN_MEDIA_FIXTURES = prev;
