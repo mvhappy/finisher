@@ -36,7 +36,8 @@ export async function run() {
   live.tmp = tmp;
   const sd = join(tmp, "server");
   const project = join(tmp, "film");
-  const linux = process.platform === "linux";
+  // Linux (Landlock) and macOS (Seatbelt) run every hook under the launcher; Windows does not yet.
+  const launched = process.platform === "linux" || process.platform === "darwin";
   const hooksFile = join(project, "finisher.hooks.json");
   let server;
   let watch;
@@ -44,29 +45,31 @@ export async function run() {
   try {
     mkdirSync(sd, { recursive: true, mode: 0o700 });
     copyFileSync(HOOK, join(sd, "hook.mjs"));
-    writeFileSync(join(sd, "settings.json"), `${JSON.stringify(withAgentsOff({ agents: { finPath: FIN }, fonts: { autoFetch: false }, hooks: userHooks({ project, probe: linux }) }))}\n`);
+    writeFileSync(join(sd, "settings.json"), `${JSON.stringify(withAgentsOff({ agents: { finPath: FIN }, fonts: { autoFetch: false }, hooks: userHooks({ project, probe: launched }) }))}\n`);
     const scripts = join(tmp, "fake-scripts.json");
     writeFileSync(scripts, JSON.stringify(script(4)));
     server = await startServer(sd, {
       FIN_TEST_HOOKS: "1",
       FIN_NODE_BINARY_DIR: TEST_NATIVE_DIR,
       FIN_TEST_FAKE_SCRIPTS: scripts,
-      ...(linux ? { FIN_TEST_SANDBOX_READY: "hook" } : {}),
+      // Linux's READY row is not on by default yet; macOS's is, so this only restates it there.
+      ...(launched ? { FIN_TEST_SANDBOX_READY: "hook" } : {}),
     });
-    // The launcher: enforced unless the host cannot (Landlock disabled or too old).
+    // The launcher: enforced unless the host cannot (Landlock disabled or too old, no
+    // sandbox-exec).
     const warnings = ((await consoleRpc(server, "server.status", {}, { confirm: false })).warnings ?? []).filter((w) => w.details?.profile === "hook");
     const unenforced = warnings;
     // Only a host limit excuses the launcher checks; any other disabled state (`profileNotReady`
-    // with the profile made ready by FIN_TEST_SANDBOX_READY) is a regression. Off Linux the
-    // profile is not made ready, so `profileNotReady` is what it says there. That holds while
-    // fin-sandbox's `READY` (status.rs) names no hook row off Linux: when it does, set
-    // FIN_TEST_SANDBOX_READY there too and drop this exception.
-    const hostLimit = (w) => w.code === "SANDBOX_UNAVAILABLE" || w.details?.reason === "landlockDisabled" || (!linux && w.details?.reason === "profileNotReady");
+    // with the profile made ready) is a regression. On Windows the profile is not made ready, so
+    // `profileNotReady` is what it says there, until fin-sandbox's `READY` (status.rs) names a
+    // Windows hook row: then add Windows to `launched` and drop this exception.
+    const hostLimit = (w) => w.code === "SANDBOX_UNAVAILABLE" || w.details?.reason === "landlockDisabled" || (!launched && w.details?.reason === "profileNotReady");
     const regressions = unenforced.filter((w) => !hostLimit(w));
     need(regressions.length === 0, `the hook profile is not enforced for a reason other than the host: ${JSON.stringify(regressions)}`);
-    const enforced = linux && unenforced.length === 0;
-    if (linux && !enforced) {
-      need(process.env.FIN_REQUIRE_LANDLOCK !== "1", `FIN_REQUIRE_LANDLOCK=1 but the hook profile is not enforced: ${JSON.stringify(unenforced)}`);
+    const enforced = launched && unenforced.length === 0;
+    if (launched && !enforced) {
+      const require = process.env.FIN_REQUIRE_LANDLOCK === "1" || process.env.FIN_REQUIRE_SANDBOX === "1";
+      need(!require, `FIN_REQUIRE_LANDLOCK or FIN_REQUIRE_SANDBOX is 1 but the hook profile is not enforced: ${JSON.stringify(unenforced)}`);
       log(`SKIP hooks under the launcher: the hook profile is not enforced here (${JSON.stringify(unenforced)})`);
     }
 
@@ -92,7 +95,7 @@ export async function run() {
     const own = (nodes) => contextsOf(nodes).filter((c) => c.hooks.includes("style"));
     assertEqual(own(nodesOf(sd, id)), [], "no context from the untrusted project hook");
     const ranBefore = (await hookStats(server)).events;
-    assertEqual([ranBefore.PreCommand.runs, ranBefore.UserPrompt.runs], [0, linux ? 1 : 0], "no project hook ran (only the user layer's probe)");
+    assertEqual([ranBefore.PreCommand.runs, ranBefore.UserPrompt.runs], [0, launched ? 1 : 0], "no project hook ran (only the user layer's probe)");
     const branch = (await getSession(server, id)).rootBranch;
     const state = () => branchState(ws, projectId, branch);
     const afterFirst = await state();
@@ -129,7 +132,8 @@ export async function run() {
     if (enforced) {
       const probe = contextsOf(nodesOf(sd, id)).filter((c) => c.hooks.includes("probe"));
       need(probe.length === 2, `the probe ran for two prompts: ${JSON.stringify(probe)}`);
-      for (const c of probe) assertEqual(JSON.parse(c.text.split("\n\n")[0]).write, "EACCES", "a hook's write into the project folder under the launcher");
+      // Landlock refuses with EACCES, Seatbelt with EPERM.
+      for (const c of probe) assertEqual(JSON.parse(c.text.split("\n\n")[0]).write, process.platform === "darwin" ? "EPERM" : "EACCES", "a hook's write into the project folder under the launcher");
       assertEqual(existsSync(join(project, "planted.txt")), false, "nothing planted in the project");
       assertEqual((await hookStats(server)).events.UserPrompt.failures, 0, "the sandboxed hooks did not fail");
     } else rmSync(join(project, "planted.txt"), { force: true });
@@ -162,7 +166,7 @@ export async function run() {
     // PreCommand: the two trims after trust. UserPrompt: the style hook for prompts two and four, the probe for each of the four.
     assertEqual([stats.PreCommand.runs, stats.PreCommand.blocks], [2, 2], "PreCommand counters");
     assertEqual([stats.PreMerge.runs, stats.PreMerge.blocks], [1, 1], "PreMerge counters");
-    assertEqual(stats.UserPrompt.runs, 2 + (linux ? 4 : 0), "UserPrompt runs");
+    assertEqual(stats.UserPrompt.runs, 2 + (launched ? 4 : 0), "UserPrompt runs");
     assertEqual(stats.UserPrompt.blocks, 0, "UserPrompt blocks");
 
     await consoleRpc(server, "agent.session.end", { sessionId: id });
