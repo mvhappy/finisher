@@ -173,6 +173,28 @@ fn qualify_fails_missing_keyframes_an_oversized_stream_and_a_hang() {
     assert_eq!((c.worst, c.frames), (None, 0));
 }
 
+/// Only quality failures are verdicts kept until the key changes; an encode, open, hang or
+/// decode error judged nothing and is checked again (review of Task 31).
+#[test]
+fn only_quality_failures_are_verdicts() {
+    for f in [
+        QualifyFailure::Psnr,
+        QualifyFailure::Ssim,
+        QualifyFailure::FrameCount,
+        QualifyFailure::FrameId,
+        QualifyFailure::Keyframes,
+        QualifyFailure::Size,
+    ] {
+        assert!(f.verdict(), "{f:?}");
+    }
+    assert!(!QualifyFailure::Encode.verdict());
+    assert!(!QualifyFailure::Decode.verdict());
+    let hung = check(&mf_hw(), &Fake::Hangs, &SMALL);
+    assert!(!hung.failure.unwrap().verdict());
+    let dropped = check(&mf_hw(), &Fake::Drops(4), &SMALL);
+    assert!(dropped.failure.unwrap().verdict());
+}
+
 #[test]
 fn the_check_is_t5s_method() {
     assert_eq!(Spec::T5.size, Size::new(1920, 1080));
@@ -197,6 +219,8 @@ fn only_hardware_encoders_are_checked() {
         row("mf-ms", VendorClass::Os, VideoCodec::H264, false),
         row("videotoolbox", VendorClass::Os, VideoCodec::H264, true),
         row("svt-av1", VendorClass::Software, VideoCodec::Av1, false),
+        // VideoToolbox's software session (a VM): the row's `hw`, as the chooser reads it.
+        row("videotoolbox", VendorClass::Os, VideoCodec::Hevc, false),
     ];
     let all = EncoderQualityParams::default();
     let names: Vec<_> = targets(&rows, &all)

@@ -8,7 +8,7 @@ import type { EncoderCaps, EncoderQualityResult, MediaCapabilities } from "@fini
 import { Effect } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
 import { mediaCapabilities } from "../src/media/caps.ts";
-import { ENCODER_QUALITY_FILE, encoderQuality, FAILED_GUIDANCE, MEDIA_ENCODER_QUALITY } from "../src/media/encoder-quality.ts";
+import { ENCODER_QUALITY_FILE, encoderQuality, FAILED_GUIDANCE, isVerdict, MEDIA_ENCODER_QUALITY } from "../src/media/encoder-quality.ts";
 import { mediaEncoderQualityKind } from "../src/jobs/kinds/media.encoderQuality.ts";
 
 const OWNER = { kind: "system", id: "test" } as const;
@@ -77,6 +77,26 @@ describe("media.encoderQuality (6E Task 30)", () => {
     q.record(answer(), result(false));
     expect(row(q.annotate(answer()), "mf-hw")?.exportQuality).toEqual({ pass: false, psnr: 31.2, ssim: 0.9, at: "2026-11-18T16:00:00.000Z", guidance: FAILED_GUIDANCE });
     expect(FAILED_GUIDANCE.code).toBe("gpuDriver");
+  });
+
+  test("an_encode_or_decode_error_is_no_verdict", () => {
+    // Review of Task 31: a hung, unopened or unreadable check judged nothing; nothing is kept,
+    // so the next capability answer checks it again.
+    const sd = serverData();
+    const q = encoderQuality({ serverData: sd, osBuild: "os 1", now: () => AT });
+    for (const [failure, code] of [["encode", "ENCODER_HUNG"], ["encode", "CODEC_UNAVAILABLE"], ["decode", "MEDIA_CORRUPT"]] as const) {
+      q.record(answer(), { checkVersion: 1, checks: [{ backend: "mf-hw", class: "gpu", codec: "h264", pass: false, fps: 0, frames: 0, bytes: 0, failure, code }] } as EncoderQualityResult);
+      expect(row(q.annotate(answer()), "mf-hw")?.exportQuality).toBeUndefined();
+      expect(q.unchecked(answer())).toEqual([{ backend: "mf-hw", codec: "h264" }]);
+    }
+    const kept = JSON.parse(readFileSync(join(sd, ENCODER_QUALITY_FILE), "utf8")) as { entries: unknown[] };
+    expect(kept.entries).toEqual([]);
+    // A quality failure is a verdict, kept until the key changes.
+    q.record(answer(), result(false));
+    expect(row(q.annotate(answer()), "mf-hw")?.exportQuality?.pass).toBe(false);
+    expect(q.unchecked(answer())).toEqual([]);
+    expect(isVerdict({ pass: false, failure: "ssim" })).toBe(true);
+    expect(isVerdict({ pass: false, failure: "encode" })).toBe(false);
   });
 
   test("result_keyed_by_driver_and_os", () => {

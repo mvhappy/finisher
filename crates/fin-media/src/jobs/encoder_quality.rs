@@ -80,10 +80,20 @@ pub enum QualifyFailure {
     Keyframes,
     /// The stream is over [`size_cap`].
     Size,
-    /// The encoder did not open, failed or hung (`code` says which).
+    /// The encoder did not open, failed or hung (`code` says which). Not a verdict.
     Encode,
-    /// This machine's decoder could not read the stream back (`code`).
+    /// This machine's decoder could not read the stream back (`code`). Not a verdict.
     Decode,
+}
+
+impl QualifyFailure {
+    /// Whether the check judged the encoder's output (PSNR, SSIM, frames, keyframes, size), so
+    /// `finisherd` keeps the failure until the key changes. An encode, open, hang or decode
+    /// error judged nothing: no result is kept and the encoder is checked again at the next
+    /// capability answer (a passing check never carries a failure).
+    pub fn verdict(self) -> bool {
+        !matches!(self, QualifyFailure::Encode | QualifyFailure::Decode)
+    }
 }
 
 /// One encoder's check.

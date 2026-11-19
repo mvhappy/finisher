@@ -94,6 +94,16 @@ export function sameKey(a: QualityKey, b: QualityKey): boolean {
   );
 }
 
+/**
+ * Whether `c` is a verdict to keep: a pass, or a failure of the encoder's output (PSNR, SSIM,
+ * frames, keyframes, size). An encode, open, hang or decode error judged nothing (`failure:
+ * encode | decode`, `QualifyFailure::verdict`): nothing is kept and the encoder is checked
+ * again at the next capability answer.
+ */
+export function isVerdict(c: Pick<EncoderCheck, "pass" | "failure">): boolean {
+  return c.pass || (c.failure !== "encode" && c.failure !== "decode");
+}
+
 /** A failed check's guidance (`gpuDriver`, as the probe's own for a hardware encoder). */
 export const FAILED_GUIDANCE = {
   code: "gpuDriver",
@@ -192,7 +202,7 @@ export function encoderQuality(deps: {
     const keyed = rows(answer);
     for (const c of result.checks as EncoderCheck[]) {
       const k = keyed.find(({ row }) => row.backend === c.backend && row.codec === c.codec)?.key;
-      if (k === undefined || k.checkVersion !== result.checkVersion) continue;
+      if (k === undefined || k.checkVersion !== result.checkVersion || !isVerdict(c)) continue;
       // One entry per encoder: an older key of the same encoder (another driver) is replaced.
       entries = entries.filter((e) => !(e.key.backend === k.backend && e.key.codec === k.codec && e.key.adapter?.vendorId === k.adapter?.vendorId && e.key.adapter?.deviceId === k.adapter?.deviceId));
       entries.push({ key: k, pass: c.pass, worst: c.worst ?? null, fps: c.fps, at });

@@ -275,7 +275,9 @@ pub(crate) struct Verdict {
 
 /// Judges a round trip (module docs). Every frame is measured so the worst is recorded even
 /// when an earlier rule already failed; the first failure found (in the order: count, ids,
-/// keyframes, size, PSNR, SSIM) is the reason.
+/// keyframes, size, PSNR, SSIM) is the reason. A trip that never came back (an encode, open,
+/// hang or decode error) is `encode` or `decode`, which is no verdict
+/// ([`QualifyFailure::verdict`]): `finisherd` keeps nothing for it and checks again.
 pub(crate) fn judge(spec: &Spec, sent: &[RawFrame], trip: Result<Trip, TripError>) -> Verdict {
     let trip = match trip {
         Ok(t) => t,
