@@ -49,8 +49,18 @@ export function holderOfClass(cls: string): string {
  * What the holders need of the credentials: the live ones, when they can be listed, whether an
  * end is written yet (`Credentials.endUnsaved`), and every change (a cached view is dropped).
  */
+/** A live credential as `Credentials.list` gives it: its clock fields bound a cached view. */
+export interface LiveCredential {
+  readonly kind: string;
+  readonly id: string;
+  readonly createdAt?: number | undefined;
+  readonly lastUsedAt?: number | undefined;
+  readonly idleExpiryS?: number | undefined;
+  readonly absoluteExpiryAt?: number | undefined;
+}
+
 export interface LiveCredentials {
-  list?(): ReadonlyArray<{ readonly kind: string; readonly id: string }>;
+  list?(): ReadonlyArray<LiveCredential>;
   endUnsaved?(id: string): boolean;
   onChange?(f: (c: { readonly kind: string; readonly id: string; readonly change: "minted" | "ended" }) => void): () => void;
 }
@@ -60,6 +70,17 @@ export interface HolderView {
   readonly holders: ReadonlySet<string>;
   /** Every agent credential's root was looked up: whether a `session-*` holder is live is known. */
   readonly sessionsKnown: boolean;
+  /**
+   * When the first of them may expire by the clock (no change is told then): a cached view is
+   * stale from that moment (a use since only moves an idle expiry later, never earlier).
+   */
+  readonly validUntil: number;
+}
+
+/** When `c` expires by the clock, as far as its fields tell (`Infinity` when they do not). */
+function expiryOf(c: LiveCredential): number {
+  const idle = c.idleExpiryS === undefined ? Infinity : (c.lastUsedAt ?? c.createdAt ?? 0) + c.idleExpiryS * 1000;
+  return Math.min(idle, c.absoluteExpiryAt ?? Infinity);
 }
 
 /**
@@ -69,7 +90,7 @@ export interface HolderView {
  */
 export function holderView(creds: LiveCredentials, rootSessionOf: RootSessionOf): HolderView | undefined {
   if (creds.list === undefined) return undefined;
-  let live: ReadonlyArray<{ readonly kind: string; readonly id: string }>;
+  let live: ReadonlyArray<LiveCredential>;
   try {
     live = creds.list();
   } catch {
@@ -77,14 +98,16 @@ export function holderView(creds: LiveCredentials, rootSessionOf: RootSessionOf)
   }
   const holders = new Set<string>();
   let sessionsKnown = true;
+  let validUntil = Infinity;
   for (const c of live) {
+    validUntil = Math.min(validUntil, expiryOf(c));
     try {
       holders.add(holderOfClass(principalClass({ kind: c.kind, id: c.id } as never, rootSessionOf)));
     } catch {
       sessionsKnown = false;
     }
   }
-  return { holders, sessionsKnown };
+  return { holders, sessionsKnown, validUntil };
 }
 
 /**

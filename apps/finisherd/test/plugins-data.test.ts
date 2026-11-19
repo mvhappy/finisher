@@ -75,7 +75,9 @@ describe("holders", () => {
   test("holder_view: every live credential's holder; what a failed lookup leaves unknown", () => {
     const roots = (id: string) => (id === "CHILD" ? "ROOT" : undefined);
     const view = holderView({ list: () => [{ kind: "agent", id: "CHILD" }, { kind: "mcp", id: "M" }] }, roots);
-    expect(view).toEqual({ holders: new Set(["session-ROOT", "cred-mcp-M"]), sessionsKnown: true });
+    expect(view).toEqual({ holders: new Set(["session-ROOT", "cred-mcp-M"]), sessionsKnown: true, validUntil: Infinity });
+    // A cached view is valid until the first clock expiry (idle from the last use, or absolute).
+    expect(holderView({ list: () => [{ kind: "mcp", id: "A", createdAt: 0, lastUsedAt: 50, idleExpiryS: 1, absoluteExpiryAt: 5000 }, { kind: "mcp", id: "B", createdAt: 0, idleExpiryS: 10 }] }, roots)?.validUntil).toBe(1050);
     expect([holderLive(view, "session-ROOT"), holderLive(view, "session-X"), holderLive(view, "cred-mcp-M"), holderLive(view, "cred-mcp-X"), holderLive(view, OWNER_HOLDER)]).toEqual([true, false, true, false, true]);
     // No list: nothing is known about credential holders.
     expect(holderView({}, roots)).toBeUndefined();
@@ -115,14 +117,14 @@ describe("removal and the start sweep", () => {
     const sd = serverData();
     const names = ["session-LIVE", "session-GONE", "cred-mcp-LIVE", "cred-mcp-GONE", OWNER_HOLDER, "subject-x", "xabc", "other"];
     for (const n of names) plant(at(sd, "p1", n));
-    expect(sweepHolderData(sd, { holders: new Set(["session-LIVE", "cred-mcp-LIVE"]), sessionsKnown: true })).toBe(2);
+    expect(sweepHolderData(sd, { holders: new Set(["session-LIVE", "cred-mcp-LIVE"]), sessionsKnown: true, validUntil: Infinity })).toBe(2);
     expect(names.filter((n) => existsSync(at(sd, "p1", n)))).toEqual(["session-LIVE", "cred-mcp-LIVE", OWNER_HOLDER, "subject-x", "xabc", "other"]);
     // Fails closed: without a list of live credentials nothing is removed; with unknown
     // session roots, no session holder.
     expect(sweepHolderData(sd, undefined)).toBe(0);
     plant(at(sd, "p1", "session-GONE"));
     plant(at(sd, "p1", "cred-mcp-GONE"));
-    expect(sweepHolderData(sd, { holders: new Set(["cred-mcp-LIVE"]), sessionsKnown: false })).toBe(1);
+    expect(sweepHolderData(sd, { holders: new Set(["cred-mcp-LIVE"]), sessionsKnown: false, validUntil: Infinity })).toBe(1);
     expect([existsSync(at(sd, "p1", "session-GONE")), existsSync(at(sd, "p1", "cred-mcp-GONE"))]).toEqual([true, false]);
     expect(existsSync(at(sd, "p1", "session-LIVE"))).toBe(true);
   });

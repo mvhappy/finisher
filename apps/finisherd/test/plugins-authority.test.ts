@@ -615,4 +615,73 @@ describe("holder liveness (review of #310)", () => {
     await run(r.engine.wait([v.id], { timeoutMs: 20_000 }));
     await until(() => !existsSync(data));
   });
+
+  test("third review: a cached view ends at the first credential's expiry (no change event comes with the clock)", () => {
+    let now = 1000;
+    const creds = fake([{ kind: "mcp", id: "M", createdAt: 0, idleExpiryS: 1_000_000, absoluteExpiryAt: 2000 } as never]);
+    const sd = realpathSync(mkdtempSync(join(tmpdir(), "fin-plugin-clock-")));
+    const control = openControlStore(sd, { serverId: "sid-test", checkpoint: false });
+    cleanups.push(async () => {
+      await control.close();
+      rmSync(sd, { recursive: true, force: true });
+    });
+    const host = makePluginHost({ serverData: sd, control, tables: new PluginTables(control), credentials: creds, clock: () => now });
+    expect(host.dataDirOf(mcpJob("M"))).toBeDefined();
+    // It expires by the clock: the list no longer has it, and no change was told.
+    now = 2500;
+    creds.live = [];
+    expect(host.dataDirOf(mcpJob("M"))).toBeUndefined();
+  });
+
+  test("third review: the drain finds a running job by its rights' class, on every page", async () => {
+    const creds = fake([]);
+    const s = standalone(creds, 300);
+    s.register();
+    s.host.watch({ credentials: creds });
+    mkdirSync(s.dir("session-ROOT"), { recursive: true });
+    // A child's job of tree ROOT still runs; its session row is gone (its class now reads as
+    // its own), and 500 other running jobs come first.
+    const rights = rightsFor({ invoker: { kind: "agent", id: "CHILD", scopes: ["project.read"], projects: "*" }, grants: [DATA_RW], class: "agent:ROOT", sessionRoot: "br2" });
+    const childJob = { id: "c", family: "plugin", state: "running", owner: { kind: "agent", id: "CHILD" }, via: { plugin: `${ID}@1.0.0` }, rights };
+    const others = Array.from({ length: 500 }, (_, i) => ({ id: `o${i}`, family: "other", state: "running", owner: { kind: "mcp", id: "X" } }));
+    let running: unknown[] = [...others, childJob];
+    const list = (o: { cursor?: string; limit: number }) => {
+      const at = o.cursor === undefined ? 0 : Number(o.cursor);
+      const page = running.slice(at, at + o.limit);
+      return { jobs: page, ...(at + o.limit < running.length ? { next: String(at + o.limit) } : {}) };
+    };
+    s.host.bind({ onDone: () => () => {}, list, workers: () => ({ warm: [] }), retireWarm: () => {} } as unknown as JobEngine);
+    for (const f of creds.listeners) f({ kind: "agent", id: "ROOT", change: "ended" });
+    // The drain waits for it (and times out): the directory stays.
+    await Effect.runPromise(s.host.authorityChanged("agent:ROOT"));
+    expect(existsSync(s.dir("session-ROOT"))).toBe(true);
+    // Once it ended, the next drain removes it.
+    running = others;
+    await Effect.runPromise(s.host.authorityChanged("agent:ROOT"));
+    expect(existsSync(s.dir("session-ROOT"))).toBe(false);
+  });
+
+  test("third review: a view that confirms the tree live wins over its mark (a mint whose lookup failed)", async () => {
+    const creds = fake([]);
+    const s = standalone(creds);
+    const tree = await agentTree(s.control, s.sd);
+    s.register();
+    s.host.watch({ credentials: creds });
+    for (const f of creds.listeners) f({ kind: "agent", id: tree.root, change: "ended" });
+    const childJob = {
+      id: "c",
+      owner: { kind: "agent", id: tree.child },
+      via: { plugin: `${ID}@1.0.0` },
+      project: "p1",
+      rights: rightsFor({ invoker: { kind: "agent", id: tree.child, scopes: ["project.read"], projects: "*" }, grants: [DATA_RW], class: `agent:${tree.root}`, sessionRoot: "br2" }),
+    } as unknown as JobView;
+    // The child's credential is minted while the session table cannot be read.
+    s.control.db.exec("ALTER TABLE sessions RENAME TO sessions_away");
+    creds.live = [{ kind: "agent", id: tree.child }];
+    for (const f of creds.listeners) f({ kind: "agent", id: tree.child, change: "minted" });
+    s.control.db.exec("ALTER TABLE sessions_away RENAME TO sessions");
+    // The lookup works again: the tree is live, its data is handed out.
+    expect(s.host.dataDirOf(childJob)?.path).toBe(s.dir(`session-${tree.root}`));
+  });
 });
+

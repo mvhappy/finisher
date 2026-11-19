@@ -127,7 +127,7 @@ export function makePluginHost(d: PluginHostDeps) {
   /** Their holders, cached until a credential changes (a complete view only; #310 review). */
   let cachedView: HolderView | undefined;
   const view = (): HolderView | undefined => {
-    if (cachedView !== undefined) return cachedView;
+    if (cachedView !== undefined && clock() < cachedView.validUntil) return cachedView;
     const v = creds === undefined ? undefined : holderView(creds, rootLookup);
     if (v?.sessionsKnown === true) cachedView = v;
     return v;
@@ -155,7 +155,13 @@ export function makePluginHost(d: PluginHostDeps) {
    * No `pluginData` directory for an ended holder, a `session-`/`cred-` holder known to have no
    * live credential, or an unmoved destination.
    */
-  const refuseData = (holder: string, path: string): boolean => endedHolders.has(holder) || blockedData.has(path) || holderLive(view(), holder) === false;
+  const refuseData = (holder: string, path: string): boolean => {
+    if (blockedData.has(path)) return true;
+    const live = holderLive(view(), holder);
+    // A view that confirms the holder live wins over its mark (a mint whose lookup failed).
+    if (live === true) endedHolders.delete(holder);
+    return live === false || (live === undefined && endedHolders.has(holder));
+  };
   /** Whether every end seen for `holder` is written (a crash cannot bring its credential back). */
   const durable = (holder: string): boolean => [...(endedIds.get(holder) ?? [])].every((id) => creds?.endUnsaved?.(id) !== true);
   /** Cold processes' keys and plugins by job (their calls and stderr), until the job ends. */
@@ -261,9 +267,20 @@ export function makePluginHost(d: PluginHostDeps) {
         const a = authorityOfWarmKey(key);
         return a !== undefined && a.slug === slug && a.generation < target;
       };
-      const busy = (e: JobEngine, target: number) =>
-        e.workers().warm.some((w) => w.family === PLUGIN_FAMILY && older(w.key, target)) ||
-        e.list({ state: ["running"], limit: 500 }).jobs.some((j) => j.family === PLUGIN_FAMILY && principalClass(j.owner, rootSessionOf) === cls && (isJobRights(j.rights) ? j.rights.generation < target : true));
+      // A job's class is the one its rights were stamped with at submit (stable when a session
+      // row goes later), on every page of running jobs (third review of #310).
+      const ofClass = (j: JobView, target: number) =>
+        j.family === PLUGIN_FAMILY && (isJobRights(j.rights) ? j.rights.class === cls && j.rights.generation < target : principalClass(j.owner, rootSessionOf) === cls);
+      const runningOfClass = (e: JobEngine, target: number): boolean => {
+        for (let cursor: string | undefined, page = 0; page < 100; page++) {
+          const l = e.list({ state: ["running"], limit: 500, ...(cursor === undefined ? {} : { cursor }) });
+          if (l.jobs.some((j) => ofClass(j, target))) return true;
+          if (l.next === undefined) return false;
+          cursor = l.next;
+        }
+        return true;
+      };
+      const busy = (e: JobEngine, target: number) => e.workers().warm.some((w) => w.family === PLUGIN_FAMILY && older(w.key, target)) || runningOfClass(e, target);
       const e = engine;
       const holder = holderOfClass(cls);
       let waited = 0;
