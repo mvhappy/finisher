@@ -117,6 +117,9 @@ describe("the local frame reader", () => {
     symlinkSync(join(outside, "x.png"), join(p.dir, "workspace/S1/link.png"));
     expect(await p.reader.read(CTX, join(p.dir, "workspace/S1/link.png"), IMAGE_LIMITS.bytes)).toEqual({ refused: "outside" });
     expect(await p.reader.read(CTX, "workspace/../../x.png", IMAGE_LIMITS.bytes)).toMatchObject({ refused: expect.any(String) });
+    p.put("workspace/shared/x.png", png(2, 2));
+    expect(await p.reader.read(CTX, `${p.dir}/workspace/shared/missing/../x.png`, IMAGE_LIMITS.bytes)).toEqual({ refused: "outside" });
+    expect(await p.reader.read(CTX, "workspace/shared/./x.png", IMAGE_LIMITS.bytes)).toEqual({ refused: "outside" });
     p.put("workspace/S1/fake.png", Buffer.from("GIF89a not a png at all, padded"));
     expect(await p.reader.read(CTX, "workspace/S1/fake.png", IMAGE_LIMITS.bytes)).toEqual({ refused: "notPng" });
     p.put("workspace/S1/big.png", png(2, 2, 2000));

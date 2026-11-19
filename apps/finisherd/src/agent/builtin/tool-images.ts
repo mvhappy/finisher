@@ -87,7 +87,9 @@ export function localFrameReader(projectDir: (projectId: string) => string | und
   return {
     async read(ctx, file, maxBytes) {
       const dir = projectDir(ctx.projectId);
-      if (dir === undefined || file.includes("\0")) return { refused: "outside" };
+      // A `.` or `..` in the name as given is refused before any normalising (`join` would drop it).
+      const given = file.split(process.platform === "win32" ? /[\\/]+/ : "/");
+      if (dir === undefined || file.includes("\0") || given.some((x) => x === "." || x === "..")) return { refused: "outside" };
       const project = await realpath(dir).catch(() => undefined);
       if (project === undefined) return { refused: "notFound" };
       const inside = (base: string) => {
