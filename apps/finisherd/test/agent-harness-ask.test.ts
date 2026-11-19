@@ -383,7 +383,7 @@ describe("a remembered allow lifts a path rule's ask (S-A, AGENT-5)", () => {
     // The bare text rule's ask is not lifted by them either.
     settingsRules("settings.json", [{ id: "bare", effect: "ask", command: "tool:Read" }]);
     expect(await explain(read(realOf("data", "notes.md")))).toMatchObject({ decision: "ask", reason: "rule", rule: "bare", command: name });
-    // Control: the same allow for this session lifts both.
+    // Control: the same allow for this session lifts it (the settings now hold the bare rule alone).
     remembered(name, { sessionId: "S1" });
     expect(await explain(read(realOf("data", "notes.md")))).toMatchObject({ decision: "allow", reason: "sandbox" });
   });
@@ -492,5 +492,18 @@ describe("a file tool's cards and lifts name its resolved path (review B-1 of 87
     expect(card).toMatchObject({ decision: "ask", reason: "rule", rule: "data", command: `tool:Read(${raw})` });
     rememberCard(card.command);
     expect(await explain(read(raw))).toMatchObject({ decision: "ask", reason: "rule", rule: "data" });
+  });
+});
+
+describe("crossed shell aliases, Claude's direction (S-A review S2)", () => {
+  test("a Claude Bash request's bare tool:Bash ask is not lifted by a remembered tool:shell(T) or tool:mcp__finisher__shell(T)", async () => {
+    settingsRules("settings.json", [{ id: "bash", effect: "ask", command: "tool:Bash" }]);
+    const bash = { tool: "Bash", input: { command: "ls -la" } };
+    remembered("tool:shell(ls -la)");
+    remembered("tool:mcp__finisher__shell(ls -la)");
+    expect(await explain(bash)).toMatchObject({ decision: "ask", reason: "rule", rule: "bash", command: "tool:Bash(ls -la)" });
+    // Control: its own most specific name lifts it.
+    remembered("tool:Bash(ls -la)");
+    expect(await explain(bash)).toMatchObject({ decision: "allow" });
   });
 });
