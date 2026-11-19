@@ -18,14 +18,15 @@ use rusqlite::Transaction;
 use crate::StoreError;
 
 pub(super) fn run(txn: &Transaction<'_>) -> Result<(), StoreError> {
+    // The table text matches `db::SCHEMA`'s, so fresh and migrated schemas compare equal.
     txn.execute_batch(
         "CREATE TABLE IF NOT EXISTS id_counters (
-            tag TEXT NOT NULL,
-            kind TEXT NOT NULL,
-            next INTEGER NOT NULL,
-            PRIMARY KEY (tag, kind)
-         );
-         UPDATE meta SET value = '10' WHERE key IN ('formatVersion', 'minReaderVersion');",
+    tag TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    next INTEGER NOT NULL,
+    PRIMARY KEY (tag, kind)
+);
+UPDATE meta SET value = '10' WHERE key IN ('formatVersion', 'minReaderVersion');",
     )?;
     Ok(())
 }

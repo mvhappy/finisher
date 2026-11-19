@@ -45,6 +45,7 @@ fn feature(s: &mut Store, key: &str, name: &str, from: &str) -> String {
 
 fn on(s: &mut Store, id: &str, branch: &str) {
     let base = s.head(branch);
+    let a1 = tg(s, "a1");
     s.commit(Tx {
         tx_id: id.into(),
         author: "test".into(),
@@ -53,7 +54,7 @@ fn on(s: &mut Store, id: &str, branch: &str) {
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via: None,
-        ops: vec![insert(0, "a1")],
+        ops: vec![insert(0, &a1)],
     })
     .unwrap();
 }
@@ -358,9 +359,9 @@ fn fixture_4c_opens_identically() {
     let v: i64 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!((v, DB_VERSION), (9, 9));
-    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("9"));
-    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("9"));
+    assert_eq!((v, DB_VERSION), (10, 10));
+    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("10"));
+    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("10"));
     let rows: i64 = conn
         .query_row("SELECT COUNT(*) FROM drops", [], |r| r.get(0))
         .unwrap();

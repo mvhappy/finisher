@@ -156,8 +156,8 @@ fn sp2_fixture_migrates_to_identical_state() {
     assert_eq!(pragma(&conn, "application_id"), i64::from(APPLICATION_ID));
     assert!(!columns(&conn, "txs").contains(&"json".to_string()));
     // Migrations 0002 to 0009 run after 0001.
-    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("9"));
-    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("9"));
+    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("10"));
+    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("10"));
     assert!(
         meta(&conn, "lastOpenedBy")
             .unwrap()
@@ -304,8 +304,8 @@ fn fresh_and_migrated_schemas_match() {
     for table in ["segments", "lease_state", "quarantine"] {
         assert!(!columns(&a, table).is_empty(), "{table}");
     }
-    assert_eq!(meta(&a, "formatVersion").as_deref(), Some("9"));
-    assert_eq!(meta(&a, "minReaderVersion").as_deref(), Some("9"));
+    assert_eq!(meta(&a, "formatVersion").as_deref(), Some("10"));
+    assert_eq!(meta(&a, "minReaderVersion").as_deref(), Some("10"));
     let created_by = meta(&a, "createdBy").unwrap();
     assert_eq!(
         created_by,
@@ -321,7 +321,7 @@ fn migration_backs_up_first() {
     drop(sp2.open().unwrap());
     let names = backup_names(&sp2.backups());
     assert_eq!(names.len(), 1, "{names:?}");
-    assert!(names[0].starts_with("pre-migrate-0-9-"), "{names:?}");
+    assert!(names[0].starts_with("pre-migrate-0-10-"), "{names:?}");
     assert!(names[0].ends_with(".fdb"), "{names:?}");
     // The backup is the database as it was before the first step.
     let conn = read_only(&sp2.backups().join(&names[0]));
@@ -732,9 +732,9 @@ fn assert_frozen_from(data: &Path, folder: &Path, from: i64, added: &[&str]) {
     };
     drop(Store::open_with(data, folder, opts).unwrap());
     let conn = read_only(&db);
-    assert_eq!(pragma(&conn, "user_version"), 9);
-    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("9"));
-    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("9"));
+    assert_eq!(pragma(&conn, "user_version"), 10);
+    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("10"));
+    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("10"));
     let mut want: Vec<String> = schema_before.iter().map(|(n, _)| n.clone()).collect();
     want.extend(added.iter().map(|n| n.to_string()));
     want.sort();
@@ -754,14 +754,21 @@ fn assert_frozen_from(data: &Path, folder: &Path, from: i64, added: &[&str]) {
         .unwrap();
     assert_eq!(n, 0, "no drop record before 5E");
     let names = backup_names(&db.parent().unwrap().join("backups"));
-    let prefix = format!("pre-migrate-{from}-9-");
+    let prefix = format!("pre-migrate-{from}-10-");
     assert!(
         names.len() == 1 && names[0].starts_with(&prefix),
         "{names:?}"
     );
 }
 
-const DROPS: &[&str] = &["drops", "drops_at", "sqlite_autoindex_drops_1"];
+/// What 0010 adds (U2 stage 1): the per-namespace counters.
+const ADDED: &[&str] = &[
+    "drops",
+    "drops_at",
+    "id_counters",
+    "sqlite_autoindex_drops_1",
+    "sqlite_autoindex_id_counters_1",
+];
 
 /// Migrations 0003 (4C's version bump), 0004 (5E's `drops` index), 0005 (the
 /// stable-keyframe-ids bump), 0006 (the model-v4 bump), 0007 (the model-v5 bump), 0008 (the
@@ -771,7 +778,7 @@ const DROPS: &[&str] = &["drops", "drops_at", "sqlite_autoindex_drops_1"];
 fn migrations_0003_to_0009_are_frozen() {
     let tmp = tempfile::tempdir().unwrap();
     let (data, folder) = integration_support::fixture_4b(tmp.path());
-    assert_frozen_from(&data, &folder, 2, DROPS);
+    assert_frozen_from(&data, &folder, 2, ADDED);
 }
 
 /// Migrations 0004 to 0009 are frozen: on the 4C fixture (a v3 database) they add the
@@ -780,7 +787,7 @@ fn migrations_0003_to_0009_are_frozen() {
 fn migrations_0004_to_0009_are_frozen() {
     let tmp = tempfile::tempdir().unwrap();
     let (data, folder) = integration_support::fixture_4c(tmp.path());
-    assert_frozen_from(&data, &folder, 3, DROPS);
+    assert_frozen_from(&data, &folder, 3, ADDED);
 }
 
 /// Migrations 0005 to 0009: a 5E database (version 4) becomes version 9 with only the
@@ -811,12 +818,20 @@ fn migration_0008_from_a_v7_database() {
     bump_only_from(7);
 }
 
-/// Migration 0009 alone (plan 6D Task 4, version only): a model-v6 database (version 8)
-/// becomes version 9 with only the version keys changed.
+/// Migrations 0009 and 0010 (plan 6D Task 4, version only; U2 stage 1): a model-v6 database
+/// (version 8) becomes version 10 with only the version keys changed (a database with
+/// `id_counters` already, as a fresh one has it).
 #[test]
 fn db_version_only_migration() {
-    assert_eq!(DB_VERSION, 9);
+    assert_eq!(DB_VERSION, 10);
     bump_only_from(8);
+}
+
+/// Migration 0010 alone (U2 stage 1, spec 4 §4.9.5): a layers database (version 9) becomes
+/// version 10.
+#[test]
+fn migration_0010_from_a_v9_database() {
+    bump_only_from(9);
 }
 
 /// A fresh database set back to version `from` (header and `meta`) opens at version 9, with
@@ -840,9 +855,9 @@ fn bump_only_from(from: u32) {
     drop(before);
     drop(Store::open(&data, &dir).unwrap());
     let conn = read_only(&db);
-    assert_eq!(pragma(&conn, "user_version"), 9);
-    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("9"));
-    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("9"));
+    assert_eq!(pragma(&conn, "user_version"), 10);
+    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("10"));
+    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("10"));
     assert_eq!(schema(&conn), schema_before);
     assert_eq!(rows(&conn, "txs"), txs);
     assert_eq!(rows(&conn, "snapshots"), snapshots);
@@ -850,7 +865,7 @@ fn bump_only_from(from: u32) {
     assert!(
         names
             .iter()
-            .any(|n| n.starts_with(&format!("pre-migrate-{from}-9-"))),
+            .any(|n| n.starts_with(&format!("pre-migrate-{from}-10-"))),
         "{names:?}"
     );
 }
@@ -863,23 +878,23 @@ fn bump_only_from(from: u32) {
 fn db_v9_is_refused_by_a_v8_reader() {
     let (_tmp, _data, _dir, db) = fresh();
     let conn = read_only(&db);
-    assert_eq!(pragma(&conn, "user_version"), 9);
-    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("9"));
+    assert_eq!(pragma(&conn, "user_version"), 10);
+    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("10"));
     drop(conn);
-    assert_eq!(DB_VERSION, 9);
-    for e in refused("PRAGMA user_version = 10") {
+    assert_eq!(DB_VERSION, 10);
+    for e in refused("PRAGMA user_version = 11") {
         assert_eq!(e.code, "DB_TOO_NEW");
         assert_eq!(
             (
                 e.details["dbVersion"].clone(),
                 e.details["supported"].clone()
             ),
-            (10.into(), 9.into())
+            (11.into(), 10.into())
         );
     }
-    for e in refused("UPDATE meta SET value = '10' WHERE key = 'minReaderVersion'") {
+    for e in refused("UPDATE meta SET value = '11' WHERE key = 'minReaderVersion'") {
         assert_eq!(e.code, "DB_TOO_NEW");
-        assert_eq!(e.details["minReaderVersion"], 10);
+        assert_eq!(e.details["minReaderVersion"], 11);
     }
 }
 

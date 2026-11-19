@@ -263,7 +263,8 @@ fn edit_only_segment_is_v1() {
     let e = env();
     let mut a = e.create("a");
     commit(&mut a, "t1", vec![asset("/m/a.mov")]);
-    commit(&mut a, "t2", vec![insert(0, "a1")]);
+    let a1 = tg(&a, "a1");
+    commit(&mut a, "t2", vec![insert(0, &a1)]);
     assert_eq!(e.flush(&mut a), 1);
     let all = segments(&e.dir);
     assert_eq!(all.len(), 1);
@@ -487,14 +488,14 @@ fn migration_0002_from_4a_fixture() {
     // 0003 (4C's version bump), 0004 (5E's drops index), 0005 (the keyframe-ids bump), 0006
     // (the model-v4 bump), 0007 (the model-v5 bump), 0008 (the model-v6 bump) and 0009 (the
     // model-v7 bump) run after 0002.
-    assert_eq!((v, DB_VERSION), (9, 9));
-    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("9"));
-    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("9"));
+    assert_eq!((v, DB_VERSION), (10, 10));
+    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("10"));
+    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("10"));
     assert_eq!(branch_rows(&conn), main_only());
     assert!(link_rows(&conn).is_empty());
     let names = backups(store.db_path());
     assert!(
-        names.iter().any(|n| n.starts_with("pre-migrate-1-9-")),
+        names.iter().any(|n| n.starts_with("pre-migrate-1-10-")),
         "{names:?}"
     );
     // The records 4A wrote are kept byte for byte.
@@ -532,14 +533,14 @@ fn sp2_fixture_migrates_through_0002() {
     // 0003 (4C's version bump), 0004 (5E's drops index), 0005 (the keyframe-ids bump), 0006
     // (the model-v4 bump), 0007 (the model-v5 bump), 0008 (the model-v6 bump) and 0009 (the
     // model-v7 bump) run after 0002.
-    assert_eq!(v, 9);
-    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("9"));
-    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("9"));
+    assert_eq!(v, 10);
+    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("10"));
+    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("10"));
     assert_eq!(branch_rows(&conn), main_only());
     assert!(link_rows(&conn).is_empty());
     let names = backups(&db);
     assert_eq!(names.len(), 1, "{names:?}");
-    assert!(names[0].starts_with("pre-migrate-0-9-"), "{names:?}");
+    assert!(names[0].starts_with("pre-migrate-0-10-"), "{names:?}");
 }
 
 #[test]
@@ -548,8 +549,8 @@ fn fresh_project_has_main_branch_row() {
     let a = e.create("a");
     let conn = read_only(a.db_path());
     assert_eq!(branch_rows(&conn), main_only());
-    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("9"));
-    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("9"));
+    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("10"));
+    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("10"));
 }
 
 #[test]
