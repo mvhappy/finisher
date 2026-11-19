@@ -66,11 +66,12 @@ const withDefault = (model: string | undefined): ReadonlyMap<string, Role> =>
   new Map([...BUNDLED_ROLES].map(([k, r]) => [k, { ...r, models: { ...r.models, ...(model === undefined ? { codex: undefined } : { codex: model }) } } as Role]));
 
 /** The probe's cache file as `probeCodex` leaves it. */
-function seedProbe(version: string, models: CliModel[], over: { os?: NodeJS.Platform; flagsHash?: string } = {}): void {
+function seedProbe(version: string, models: CliModel[], over: { os?: NodeJS.Platform; flagsHash?: string; mode?: "auto" | "manual" } = {}): void {
   const file = codexProbeCachePath(dir);
   mkdirSync(dirname(file), { recursive: true });
-  const result = { version, sandbox: "read-only", approval: "on-request", models };
-  writeFileSync(file, JSON.stringify({ entries: [{ version, flagsHash: over.flagsHash ?? codexProbeFlagsHash(over.os ?? process.platform), os: over.os ?? process.platform, result }] }));
+  const result = { version, codexSandbox: "ok", models };
+  const os = over.os ?? process.platform;
+  writeFileSync(file, JSON.stringify({ entries: [{ version, flagsHash: over.flagsHash ?? codexProbeFlagsHash(os, over.mode ?? "auto"), os, finServer: os === "win32" ? "pipe" : "socket", result }] }));
 }
 
 describe("models from the app-server", () => {
@@ -254,6 +255,9 @@ describe("review fixes", () => {
     expect(await new CodexModelCache(dir).models("9.9.9")).toEqual([]);
     expect((await new CodexModelCache(dir, "win32").models("9.9.9")).map((m) => m.id)).toEqual(["synth-unsigned"]);
     seedProbe("9.9.9", one);
+    expect((await new CodexModelCache(dir).models("9.9.9")).map((m) => m.id)).toEqual(["synth-unsigned"]);
+    // Task 9S: a manual-mode probe (its own flags hash) seeds the same unsigned list.
+    seedProbe("9.9.9", one, { mode: "manual" });
     expect((await new CodexModelCache(dir).models("9.9.9")).map((m) => m.id)).toEqual(["synth-unsigned"]);
   });
 

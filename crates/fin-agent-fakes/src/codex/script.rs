@@ -36,7 +36,23 @@ pub struct Script {
     /// FAKE-ONLY (no real binary was seen doing either; for detection's failure paths):
     /// `account/read` is never answered, the process exiting 1 (`crash`) or carrying on (`hang`).
     pub account_read: Option<AccountRead>,
+    /// What Codex's own sandbox does with the probe's `command/exec` (Task 9S item 4; default
+    /// `ok`): see `runner/exec.rs`.
+    pub sandbox: Option<SandboxProof>,
+    /// FAKE-ONLY: `thread/start` and `thread/resume` answer this reviewer whatever was asked
+    /// (AM-11's refusal is tested against it; the real binary was not seen doing so).
+    pub force_reviewer: Option<String>,
     pub turns: Vec<Turn>,
+}
+
+/// The script's `sandbox` (Task 9S, §3.5 item 8).
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SandboxProof {
+    Ok,
+    Unavailable,
+    /// The sandbox starts but a Unix socket is reached only with its folder writable.
+    BlocksSocket,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Deserialize)]

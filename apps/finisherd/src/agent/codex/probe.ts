@@ -1,5 +1,5 @@
-// The Codex capability probe (plan 7E Task 8, Decision 8 as amended by Task 9R), per `(pinned
-// version, flags hash, OS)` and cached in `<server-data>/agents/codex-probe.json` (temp then
+// The Codex capability probe (plan 7E Task 8, Decision 8 as amended by Tasks 9R and 9S), per
+// `(pinned version, flags hash, OS, FIN_SERVER kind)` and cached in `<server-data>/agents/codex-probe.json` (temp then
 // rename, 0600, no account data). It runs the pinned binary with the session's flags
 // (`codexLaunch` of a probe role) plus `--strict-config` through a **host sandbox**
 // (`openHostSandbox("probe", "codex")`: no `CODEX_HOME`, so Codex's default `$HOME/.codex` under
@@ -8,11 +8,13 @@
 // the user's own home (spec §8.6.3). Every method it sends is free:
 //
 // `initialize` (`userAgent` names the pin) · `initialized` · `config/read {includeLayers}` ·
-// `configRequirements/read` · `skills/list {forceReload}` · `hooks/list` · `account/read` ·
-// `model/list` (paged; seeds the models) · `thread/start` (the session's parameters,
+// `configRequirements/read` · `skills/list {forceReload}` · `hooks/list` · `command/exec` (Task
+// 9S's sandbox proof, `probe-proof.ts`; none on Windows, Q-W) · `account/read` · `model/list`
+// (paged; seeds the models) · `thread/start` (the session's parameters for the proof's result,
 // `ephemeral: true`). **No `turn/start`, no login method**, ever (`rpc.ts` would refuse a login
 // anyway). Each answer is checked as it comes (`probe-check.ts`), so the first failure stops the
-// probe.
+// probe. **Per mode** (AM-1): the flags hash covers the guardian's rows and the reviewer, so each
+// mode is its own probe, with its own proof; and per `FIN_SERVER` kind (the proof's endpoint).
 //
 // **Signed in by other means** (`account/read` not `null`: a managed `CODEX_API_KEY`, a keyring):
 // the probe stops there, sends nothing more, and caches `initPending`; the first real instance's
@@ -28,10 +30,13 @@ import type { SessionSpec } from "../adapter.ts";
 import { discoverCodexModels } from "../catalogue/cli-models.ts";
 import { openHostSandbox, type SandboxedChild, type SessionSandbox, type SessionSandboxDeps } from "../sandbox.ts";
 import { hostEnv } from "../sandbox-env.ts";
+import { sandboxMode } from "../sandbox-input.ts";
+import { currentSandboxStatus } from "../../sandbox/status.ts";
 import { sessionDirs } from "../session-dirs.ts";
 import { type CodexLaunch, codexLaunch, codexPinFacts } from "./launch.ts";
+import { finServerKind, type ProofResult, runProof } from "./probe-proof.ts";
 import { agentRoots, checkAgentRoots, checkConfig, checkInitialize, checkInstance, checkRequirements, checkThread, type InstanceFacts, threadStartRefused, versionError } from "./probe-check.ts";
-import type { CodexProbe } from "./probe-types.ts";
+import type { CodexMode, CodexProbe, FinServerKind } from "./probe-types.ts";
 import { type CodexRpc, codexRpc } from "./rpc.ts";
 
 export type { CodexProbe } from "./probe-types.ts";
@@ -44,6 +49,12 @@ export interface CodexProbeResult extends CodexProbe {
 
 export interface CodexProbeDeps {
   readonly sandbox: SessionSandboxDeps;
+  /** The mode probed (AM-1: the sessions' `agents.codex.guardian`). */
+  readonly mode: CodexMode;
+  /** The `FIN_SERVER` kind the proof reaches (default the host sandbox's own, `finServerKind`): tests only. */
+  readonly finServer?: FinServerKind;
+  /** The Node the proof's command runs (default `process.execPath`). */
+  readonly node?: string;
   /** The pinned binary (default `codexBinary()`, through `codexLaunch`). */
   readonly binary?: string;
   readonly os?: NodeJS.Platform;
@@ -55,9 +66,11 @@ export interface ProbeKey {
   readonly version: string;
   readonly flagsHash: string;
   readonly os: NodeJS.Platform;
+  /** The kind of `FIN_SERVER` the proof reached (Task 9S item 4). */
+  readonly finServer: FinServerKind;
 }
 
-/** The probe's role: a shell (so `dynamicTools` are declared and must be taken) and patches. */
+/** The probe's role: commands (so Codex's shell and its snapshot stay on, AM-9) and patches. */
 const PROBE_TOOLS = ["Bash", "Edit"] as const;
 const PROBE_PROMPT = "Finisher capability probe.";
 const CLIENT = { name: "finisher", version: "probe" } as const;
@@ -67,12 +80,12 @@ const CLIENT = { name: "finisher", version: "probe" } as const;
 const Str = Schema.String;
 const CachedResult = Schema.Struct({
   version: Str,
-  sandbox: Schema.Literals(["read-only", "danger-full-access"]),
-  approval: Schema.Literals(["on-request", "granular"]),
+  codexSandbox: Schema.Literals(["ok", "unavailable", "blocksFin", "notProbed"]),
+  finSocketRoot: Schema.optionalKey(Schema.Literal(true)),
   models: Schema.Array(Schema.Struct({ id: Str, displayName: Str, isDefault: Schema.Boolean, alias: Schema.optionalKey(Str) })),
   initPending: Schema.optionalKey(Schema.Literal(true)),
 });
-const CacheEntry = Schema.Struct({ version: Str, flagsHash: Str, os: Str, result: CachedResult });
+const CacheEntry = Schema.Struct({ version: Str, flagsHash: Str, os: Str, finServer: Schema.Literals(["socket", "pipe", "tcp"]), result: CachedResult });
 const CacheFile = Schema.Struct({ entries: Schema.Array(CacheEntry) });
 type CacheEntry = typeof CacheEntry.Type;
 const decodeCache = Schema.decodeUnknownResult(CacheFile);
@@ -91,7 +104,7 @@ export async function readCodexProbeCache(serverData: string): Promise<readonly 
   return r._tag === "Success" ? r.success.entries : [];
 }
 
-const sameKey = (e: Pick<CacheEntry, "version" | "flagsHash" | "os">, k: ProbeKey) => e.version === k.version && e.flagsHash === k.flagsHash && e.os === k.os;
+const sameKey = (e: Pick<CacheEntry, "version" | "flagsHash" | "os" | "finServer">, k: ProbeKey) => e.version === k.version && e.flagsHash === k.flagsHash && e.os === k.os && e.finServer === k.finServer;
 
 /** One read-modify-write at a time in this process, so concurrent probes keep every entry. */
 let cacheWrites: Promise<unknown> = Promise.resolve();
@@ -121,47 +134,58 @@ function writeCodexProbeCache(serverData: string, key: ProbeKey, result: CodexPr
 
 /**
  * The hash of the flags a probe vouches for: the argv without the binary (the per-session
- * `shell_environment_policy.set` table masked: it is the session environment, not a flag), what
- * the process adds to the environment, and the thread parameters that are not per session.
- * Changing a `-c` key, a `--disable`, the sandbox or the dynamic tools probes again.
+ * `shell_environment_policy.set` table masked: it is the session environment, not a flag; the
+ * socket root a proof added left out: it is the probe's result), what the process adds to the
+ * environment, and the thread parameters that are not per session. Changing a `-c` key, a
+ * `--disable`, the sandbox or the reviewer (the mode) probes again.
  */
 export function flagsHashOf(l: Pick<CodexLaunch, "argv" | "env" | "startParams">): string {
-  const argv = l.argv.slice(1).map((a) => (a.startsWith("shell_environment_policy.set=") ? "shell_environment_policy.set=<session>" : a));
+  const flags = l.argv.slice(1).filter((a, i, all) => !(a.startsWith("sandbox_workspace_write.writable_roots=") || (a === "-c" && all[i + 1]?.startsWith("sandbox_workspace_write.writable_roots=") === true)));
+  const argv = flags.map((a) => (a.startsWith("shell_environment_policy.set=") ? "shell_environment_policy.set=<session>" : a));
   const { cwd: _c, model: _m, developerInstructions: _d, ...thread } = l.startParams;
   const env = Object.entries(l.env).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   return createHash("sha256").update(JSON.stringify({ argv, env, thread })).digest("hex").slice(0, 16);
 }
 
-const SEED: CodexProbe = { version: "", sandbox: "read-only", approval: "on-request", models: [] };
+const SEED: CodexProbe = { version: "", codexSandbox: "ok", models: [] };
 
 /**
- * The probe instance's launch in `box` (a host sandbox): the probe role's `codexLaunch`, held to
- * the host environment contract. Decision 7's fallback (`danger-full-access` with granular
- * approvals) is not probed: TODO(7E Task 0 Step 3/5) — whether Codex's read-only sandbox starts
- * inside Finisher's decides it.
+ * The probe instance's launch in `box` (a host sandbox) for `mode`: the probe role's
+ * `codexLaunch`, held to the host environment contract; `proof` (the sandbox proof's result)
+ * decides the thread's sandbox (AM-8's fallback where it is `unavailable` or `blocksFin`). The
+ * argv does not depend on it, so the probe starts before the proof runs.
  */
-export function probeLaunch(box: Pick<SessionSandbox, "env" | "workspace">, os: NodeJS.Platform, binary?: string): CodexLaunch {
+export function probeLaunch(box: Pick<SessionSandbox, "env" | "workspace">, os: NodeJS.Platform, mode: CodexMode, binary?: string, proof: Pick<CodexProbe, "codexSandbox"> = SEED): CodexLaunch {
   const id = box.workspace.split(/[\\/]/).at(-1)!;
   const session = { id, harness: "codex" } as Session;
   const spec: SessionSpec = { sessionId: id, projectId: "probe", model: "", role: "probe", mode: "plan", system: PROBE_PROMPT, cwd: box.workspace, env: box.env, providerRef: null, tools: [...PROBE_TOOLS] };
-  return codexLaunch(session, spec, { ...SEED, version: codexPinFacts().version }, os, { host: true, ...(binary === undefined ? {} : { binary }) });
+  return codexLaunch(session, spec, { ...SEED, codexSandbox: proof.codexSandbox, version: codexPinFacts().version }, os, { host: true, mode, ...(binary === undefined ? {} : { binary }) });
 }
 
-/** The flags hash of this build's probe launch for `os` (paths and the host id fixed). */
-export function codexProbeFlagsHash(os: NodeJS.Platform = process.platform): string {
+/** The flags hash of this build's probe launch for `os` and `mode` (paths and the host id fixed). */
+export function codexProbeFlagsHash(os: NodeJS.Platform, mode: CodexMode): string {
   const root = os === "win32" ? "C:\\fin" : "/fin";
   const id = `host-${"0".repeat(26)}`;
   const dirs = sessionDirs(os === "win32" ? `${root}\\agents` : `${root}/agents`, id, os);
   const parent = os === "win32" ? { Path: "C:\\Windows\\System32", SystemRoot: "C:\\Windows" } : { PATH: "/usr/bin:/bin" };
   const env = hostEnv({ harness: "codex", dirs, platform: os, parent });
   const workspace = os === "win32" ? `${root}\\project\\workspace\\${id}` : `${root}/project/workspace/${id}`;
-  return flagsHashOf(probeLaunch({ env, workspace }, os, os === "win32" ? "codex.exe" : "codex"));
+  return flagsHashOf(probeLaunch({ env, workspace }, os, mode, os === "win32" ? "codex.exe" : "codex"));
 }
 
 // ---- the exchange ----
 
-/** What one probe instance found: the facts and models, or a sign-in it stopped at. */
-export type ProbeOutcome = { readonly kind: "deferred" } | { readonly kind: "done"; readonly facts: InstanceFacts; readonly models: CodexProbe["models"] };
+/** What one probe instance found: the proof, and the facts and models or a sign-in it stopped at. */
+export type ProbeOutcome =
+  | { readonly kind: "deferred"; readonly proof: ProofResult }
+  | { readonly kind: "done"; readonly proof: ProofResult; readonly facts: InstanceFacts; readonly models: CodexProbe["models"] };
+
+/** What the probe needs besides the client: the proof, and the launch its result gives. */
+export interface ProbeSteps {
+  proof(rpc: CodexRpc): Promise<ProofResult>;
+  /** The launch whose `thread/start` the probe sends and checks, for `proof`. */
+  planFor(proof: ProofResult): CodexLaunch;
+}
 
 const run = <A>(e: Effect.Effect<A, FinError>): Promise<A> =>
   Effect.runPromise(Effect.result(e)).then((r) => {
@@ -172,11 +196,16 @@ const ok = (e: FinError | null): void => {
   if (e !== null) throw e;
 };
 
+/** No proof: the thread is the launch's own (tests and callers that do not prove). */
+const NO_PROOF = (launch: CodexLaunch): ProbeSteps => ({ proof: async () => ({ codexSandbox: launch.codexSandbox }), planFor: () => launch });
+
 /**
  * The probe's methods over `rpc`, each answer checked before the next is sent (throws the first
- * failure). `codexHome` is the instance's `CODEX_HOME`. Sends no `turn/start` and no login.
+ * failure). `codexHome` is the instance's `CODEX_HOME`; `steps` runs the sandbox proof (Task 9S)
+ * after the lists and gives the launch the thread is checked against. Sends no `turn/start` and
+ * no login.
  */
-export async function probeInstance(rpc: CodexRpc, launch: CodexLaunch, codexHome: string): Promise<ProbeOutcome> {
+export async function probeInstance(rpc: CodexRpc, launch: CodexLaunch, codexHome: string, steps: ProbeSteps = NO_PROOF(launch)): Promise<ProbeOutcome> {
   const pinned = codexPinFacts().version;
   const initialize = await run(rpc.request("initialize", { clientInfo: CLIENT, capabilities: { experimentalApi: true } }));
   ok(checkInitialize(initialize, pinned, codexHome));
@@ -191,15 +220,18 @@ export async function probeInstance(rpc: CodexRpc, launch: CodexLaunch, codexHom
     hooks: await run(rpc.request("hooks/list", { cwds })),
   };
   ok(checkAgentRoots(lists.skills, lists.hooks, agentRoots(launch)));
+  // Free and unsigned: before the account is read, so a deferred probe still records it.
+  const proof = await steps.proof(rpc);
   const account = await run(rpc.request("account/read", {}));
   // Signed in by something Finisher did not link: nothing more is sent (no thread, no turn).
-  if (account.account !== null && account.account !== undefined) return { kind: "deferred" };
+  if (account.account !== null && account.account !== undefined) return { kind: "deferred", proof };
   const models = await discoverCodexModels((_m, p) => run(rpc.request("model/list", p)));
   const model = models.find((m) => m.isDefault)?.id;
-  const { model: _, ...start } = launch.startParams;
+  const plan = steps.planFor(proof);
+  const { model: _, ...start } = plan.startParams;
   const thread = await run(rpc.request("thread/start", { ...start, ...(model === undefined ? {} : { model }), ephemeral: true }).pipe(Effect.mapError(threadStartRefused)));
-  ok(checkThread(thread, launch));
-  return { kind: "done", facts: { initialize, config, requirements, ...lists, thread, codexHome }, models };
+  ok(checkThread(thread, plan));
+  return { kind: "done", proof, facts: { initialize, config, requirements, ...lists, thread, codexHome }, models };
 }
 
 /** `work` against a clock; on the timeout the child is killed. */
@@ -219,22 +251,30 @@ async function within<A>(child: SandboxedChild, ms: number, work: Promise<A>): P
 }
 
 /** One probe instance in `box`: spawn, the exchange, then the group killed. */
-async function runInstance(box: SessionSandbox, deps: CodexProbeDeps, flagsHash: string): Promise<CodexProbeResult> {
+async function runInstance(box: SessionSandbox, deps: CodexProbeDeps, key: ProbeKey): Promise<CodexProbeResult> {
   const os = deps.os ?? process.platform;
   // The probe's throwaway home (plan 7D Task 19: no `CODEX_HOME` in any sandbox environment):
   // Codex's default `$HOME/.codex` under the host directory's `tmp/home`.
   const home = box.env.HOME;
   if (home === undefined) throw finError("SANDBOX_ENV", "the probe sandbox has no HOME", { name: "HOME" });
   const codexHome = (os === "win32" ? win32 : posix).join(home, ".codex");
-  const launch = probeLaunch(box, os, deps.binary);
-  if (flagsHashOf(launch) !== flagsHash) throw finError("INTERNAL", "the probed Codex launch is not the one its cache key names", { flagsHash });
+  const launch = probeLaunch(box, os, deps.mode, deps.binary);
+  if (flagsHashOf(launch) !== key.flagsHash) throw finError("INTERNAL", "the probed Codex launch is not the one its cache key names", { flagsHash: key.flagsHash });
   const binary = launch.argv[0]!;
-  const child = await run(box.spawn(launch.argv, { cwd: box.workspace, stdio: "pipe", env: launch.env, extraRead: [binary] }));
+  const node = deps.node ?? process.execPath;
+  const child = await run(box.spawn(launch.argv, { cwd: box.workspace, stdio: "pipe", env: launch.env, extraRead: [binary, node] }));
   child.stderr.resume();
-  const rpc = codexRpc({ stdin: child.stdin, stdout: child.stdout });
+  const rpc = codexRpc({ stdin: child.stdin, stdout: child.stdout }, { probe: true });
+  // The host directory (`agents/host-<id>`): `TMPDIR` is its `tmp/` (`session-dirs.ts`).
+  const hostDir = (os === "win32" ? win32 : posix).dirname(box.env.TMPDIR ?? box.env.TEMP ?? home);
+  const steps: ProbeSteps = {
+    // Q-W: no proof on Windows; `runProof` records `notProbed` for the pipe.
+    proof: (r) => runProof({ rpc: r, mode: deps.mode, kind: os === "win32" ? "pipe" : key.finServer, workspace: box.workspace, hostDir, node }, run),
+    planFor: (proof) => probeLaunch(box, os, deps.mode, deps.binary, proof),
+  };
   try {
-    const out = await within(child, deps.timeoutMs ?? 30_000, probeInstance(rpc, launch, codexHome));
-    const base = { version: codexPinFacts().version, sandbox: "read-only", approval: "on-request" } as const;
+    const out = await within(child, deps.timeoutMs ?? 30_000, probeInstance(rpc, launch, codexHome, steps));
+    const base = { version: codexPinFacts().version, ...out.proof };
     return out.kind === "deferred" ? { ...base, models: [], initPending: true } : { ...base, models: out.models };
   } finally {
     rpc.end();
@@ -243,30 +283,36 @@ async function runInstance(box: SessionSandbox, deps: CodexProbeDeps, flagsHash:
 }
 
 /**
- * The capability probe (Decision 8): the cached result for `(pinned version, codexProbeFlagsHash(os), OS)`, else
- * a probe run and cached. `PROVIDER_VERSION {missing}` when the binary lacks what Finisher needs
- * or loads what it did not name; `{version, pinned}` for another version than the pin.
+ * The capability probe (Decision 8): the cached result for `(pinned version,
+ * codexProbeFlagsHash(os, mode), OS, FIN_SERVER kind)`, else a probe run and cached. The kind is
+ * the host sandbox's (`finServerKind` of its mode), which is the sessions' (the same status
+ * decides both). `PROVIDER_VERSION {missing}` when the binary lacks what Finisher needs or loads
+ * what it did not name; `{version, pinned}` for another version than the pin.
  */
 export function probeCodex(deps: CodexProbeDeps): Effect.Effect<CodexProbeResult, FinError> {
   const os = deps.os ?? process.platform;
-  // The key is this build's probe launch's hash; `runInstance` checks the launch it runs has it.
-  const key: ProbeKey = { version: codexPinFacts().version, flagsHash: codexProbeFlagsHash(os), os };
   const serverData = deps.sandbox.serverData;
   const attempt = <A>(f: () => Promise<A>) => Effect.tryPromise({ try: f, catch: toFinError });
   return Effect.gen(function* () {
+    // The mode a host sandbox opens in now (`sandbox.ts`: the probe has no CLI home, so the
+    // status alone decides); a refused one fails the open below, as before.
+    const status = (deps.sandbox.status ?? currentSandboxStatus)();
+    const mode = sandboxMode(status.agent, status.os);
+    const kind = deps.finServer ?? finServerKind(typeof mode === "string" ? mode : "direct", os);
+    // The key is this build's probe launch's hash; `runInstance` checks the launch it runs has it.
+    const key: ProbeKey = { version: codexPinFacts().version, flagsHash: codexProbeFlagsHash(os, deps.mode), os, finServer: kind };
     const cached = (yield* attempt(() => readCodexProbeCache(serverData))).find((e) => sameKey(e, key));
     if (cached !== undefined) return cached.result as CodexProbeResult;
     const result = yield* Effect.scoped(
       Effect.gen(function* () {
         const box = yield* openHostSandbox("probe", "codex", deps.sandbox);
-        return yield* attempt(() => runInstance(box, deps, key.flagsHash));
+        return yield* attempt(() => runInstance(box, deps, key));
       }),
     );
     yield* attempt(() => writeCodexProbeCache(serverData, key, result));
     return result;
   });
 }
-
 /**
  * Completes a probe left `initPending` from the first real instance: `checkInstance` on its facts
  * against its plan, then the entry loses the mark. The entry keeps the probe's own (signed-out)

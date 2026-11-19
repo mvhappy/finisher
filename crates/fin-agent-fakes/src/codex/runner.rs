@@ -2,6 +2,7 @@
 //! script of a turn, the waits for the client's answers) runs on the main thread, which keeps
 //! serving requests while a turn waits.
 
+mod exec;
 mod lists;
 mod read;
 mod requests;
@@ -48,6 +49,7 @@ const METHODS: &[&str] = &[
     "mcpServerStatus/list",
     "app/installed",
     "experimentalFeature/list",
+    "command/exec",
 ];
 
 struct RpcError {
@@ -470,6 +472,7 @@ impl Fake {
             "turn/start" => self.turn_start(p),
             "turn/steer" => self.turn_steer(p),
             "turn/interrupt" => self.turn_interrupt(p),
+            "command/exec" => self.command_exec(p),
             _ => Err(rpc(format!("unhandled {method}"))),
         }
     }

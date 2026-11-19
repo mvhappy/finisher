@@ -1,7 +1,8 @@
-// The Codex launch plan (plan 7E Task 7, reworked by Task 9R; Decisions 4–7, 9, 19, 21 as amended
-// by the owner decision of 2026-11-14, "the CLI's own home"): the `app-server` argv, the one
-// variable a Codex process adds to the session environment, and the `thread/start` and
-// `thread/resume` parameters of one instance. Pure but for reading the committed pin files; the
+// The Codex launch plan (plan 7E Task 7, reworked by Task 9R and Task 9S; Decisions 4–7, 9, 19, 21
+// as amended by the owner decisions of 2026-11-14, "the CLI's own home", and 2026-11-16, D2b,
+// "Codex's own shell and the guardian"): the `app-server` argv, the one variable a Codex process
+// adds to the session environment, and the `thread/start` and `thread/resume` parameters of one
+// instance in its mode (AM-1: `agents.codex.guardian`). Pure but for reading the committed pin files; the
 // session (Task 10) spawns `argv` through the session sandbox with `cwd` = `startParams.cwd` and
 // `SpawnOptions.cliHome`, so the app server runs on the user's own `~/.codex` (or `finisherd`'s
 // `CODEX_HOME`) with the user's configuration (spec §8.6.1).
@@ -14,14 +15,22 @@
 //   not know (written by a newer Codex), which would stop every session; the probe's throwaway
 //   home still turns a misspelt Finisher key into a start failure (Task 0: exit 1 "unknown
 //   configuration field" / "Unknown feature flag").
-// - **Every default-on feature is classified** (`FEATURE_POLICY`, Decision 6 as amended): `off`
-//   where it would bypass Finisher's design (each gets `--disable`, which outranks the user's
-//   `config.toml`), `default` where the user's configuration or Codex decides. A row a re-pin
-//   adds and the table lacks fails the launch: a new feature is decided at the re-pin.
+// - **Every default-on feature is classified** (`FEATURE_POLICY`, Decision 6 as amended by Task
+//   9S): `off` where it would bypass Finisher's design (each gets `--disable`, which outranks the
+//   user's `config.toml`), `default` where the user's configuration or Codex decides, `role` for
+//   Codex's shell and its snapshot (on for a role that runs commands, AM-9), `reviewer` for the
+//   guardian (on in auto mode, AM-10). A row a re-pin adds and the table lacks fails the launch:
+//   a new feature is decided at the re-pin.
 // - **The role prompt goes over the protocol** (`developerInstructions`), never argv or a file in
 //   the workspace (spec §4.6). Budget facts go in each turn's first input item (§4.1), not here.
-// - **Commands are Finisher's** (Decision 9): Codex's shells are off; a role that may run
-//   commands (`fin` or `Bash`) gets the one `shell` dynamic tool `finisherd` runs.
+// - **Commands are Codex's own** (owner D2b, 2026-11-16): a role that may run commands (`fin` or
+//   `Bash`) keeps Codex's shell, which runs in Codex's own sandbox; Finisher declares no dynamic
+//   tool. The modes (AM-8): **auto** `workspace-write` + `on-request` + `auto_review` (the
+//   guardian reviews what the sandbox does not permit); **manual** `read-only` + `untrusted` +
+//   `user` (every command and patch asks a person). Where the probe found Codex's sandbox cannot
+//   start or blocks `fin`'s server: `danger-full-access` + `untrusted` in both modes (non-safe
+//   commands still reach the guardian or a person). On Windows (Q-W) Codex's own Windows sandbox
+//   runs as the plain CLI's: no proof, no fallback, no `[windows]` key set by Finisher.
 // - **No `forced_login_method`**: its values (`chatgpt | api`) would each refuse the other sign-in.
 import { readFileSync } from "node:fs";
 import { posix, win32 } from "node:path";
@@ -29,16 +38,16 @@ import type { Session } from "@finisher/contracts";
 import { finError } from "../../errors.ts";
 import type { SessionSpec } from "../adapter.ts";
 import { assertSessionEnv, assertSpawnEnv, harnessExtra } from "../sandbox-env.ts";
-import type { Closed, DynamicToolSpec, ThreadResumeParams, ThreadStartParams } from "./generated/protocol.ts";
+import type { Closed, ThreadResumeParams, ThreadStartParams } from "./generated/protocol.ts";
 import { codexBinary } from "./pin.ts";
-import type { CodexProbe } from "./probe-types.ts";
+import type { CodexMode, CodexProbe } from "./probe-types.ts";
 
-export type { CodexProbe };
+export type { CodexMode, CodexProbe };
 
 /** The role's allow-set as Codex's tools (`codexTools`). */
 export interface CodexTools {
-  /** The `shell` dynamic tool is declared (`fin` or `Bash`). */
-  readonly shell: boolean;
+  /** The role runs commands (`fin` or `Bash`): Codex's own shell and its snapshot stay on (AM-9). */
+  readonly commands: boolean;
   /**
    * The role may write files (`Edit`, `Write`, `MultiEdit`). No 0.167.0 key removes Codex's
    * `apply_patch` (Task 0), so `codex/permissions.ts` (Task 11) declines every patch when false.
@@ -53,6 +62,10 @@ export interface CodexTools {
 /** One instance's launch (frozen in the plan; `tools` added for Tasks 10–11). */
 export interface CodexLaunch {
   readonly argv: string[];
+  /** The mode (AM-1): the thread's reviewer, sandbox and approval policy follow it (AM-8). */
+  readonly mode: CodexMode;
+  /** The probe's sandbox proof this launch was planned from (`checkSandboxPlan` admits AM-8's fallback only after one). */
+  readonly codexSandbox: CodexProbe["codexSandbox"];
   /** What a Codex process adds to the session environment (`SpawnOptions.env`). */
   readonly env: Record<string, string>;
   /** What Finisher writes is `Closed`: no member this pin does not know. */
@@ -71,14 +84,11 @@ export interface CodexLaunch {
 /** What the committed pin says beyond the binary (`vendor/codex/pin.json`). */
 export interface CodexPinFacts {
   readonly version: string;
-  /**
-   * A resumed thread restores the dynamic `shell` declaration from its rollout (Decision 4),
-   * observed signed in on this pin. Absent or unverified is `false`.
-   */
-  readonly resumeRestoresDynamicTools: boolean;
 }
 
 export interface CodexLaunchOptions {
+  /** The mode (AM-1: `agents.codex.guardian`, read by the caller per instance). */
+  readonly mode: CodexMode;
   /** The bundled binary (default `codexBinary()`). */
   readonly binary?: string;
   /** The pin's `features list` output (default the committed `vendor/codex/<pin>/features.txt`). */
@@ -90,35 +100,39 @@ export interface CodexLaunchOptions {
   readonly host?: boolean;
 }
 
-/** How Finisher treats one default-on feature of the pin (Decision 6 as amended). */
-export type FeaturePolicy = "off" | "default";
+/**
+ * How Finisher treats one default-on feature of the pin (Decision 6 as amended by Task 9S):
+ * `off` always `--disable`d; `default` the user's or Codex's; `role` the Codex default for a role
+ * that runs commands, else `--disable`d (AM-9); `reviewer` the Codex default in auto mode, else
+ * `--disable`d (AM-10).
+ */
+export type FeaturePolicy = "off" | "default" | "role" | "reviewer";
 
 /**
  * Every `true` row of the 0.167.0 pin's `features.txt`, classified (Decision 6 as amended,
- * 2026-11-14). `off` rows get `--disable` (a `sessionFlags` value, above the user's
- * `config.toml`); `default` rows are left to the user's configuration or Codex's default, as in
- * the plain CLI. `every_feature_row_is_classified` fails on a row a re-pin adds.
+ * 2026-11-14 and by Task 9S). `--disable` is a `sessionFlags` value, above the user's
+ * `config.toml`; `every_feature_row_is_classified` fails on a row a re-pin adds.
  *
  * Read back on 0.167.0 (unsigned, Task 7): `config/read` reports every `--disable` as `false`,
- * but `experimentalFeature/list` still reports `unified_exec` and six removed rows enabled.
- * TODO(7E Task 0 Step 3): whether Codex offers `unified_exec` to the model with `shell_tool`
- * off; Task 8's probe must not take `config/read` alone as proof for it.
+ * but `experimentalFeature/list` still reports `unified_exec` and six removed rows enabled;
+ * Task 9S's fake refuses a command when `shell_tool` and `unified_exec` are both disabled.
  */
 export const FEATURE_POLICY: Readonly<Record<string, FeaturePolicy>> = {
-  // Codex's own shell: commands are Finisher's `shell` (Decision 9).
-  shell_tool: "off",
-  unified_exec: "off",
-  unified_exec_tty: "off",
-  write_stdin_approval: "off",
-  shell_snapshot: "off",
-  // Code run outside Finisher's `shell`; the host binary is not shipped.
+  // Codex's own shell and its snapshot (AM-9; `shell_snapshot` on is Q5(b), owner, 2026-11-18):
+  // as in the plain CLI for a role that runs commands, off for one that does not.
+  shell_tool: "role",
+  unified_exec: "role",
+  unified_exec_tty: "role",
+  write_stdin_approval: "role",
+  shell_snapshot: "role",
+  // The guardian follows the reviewer (AM-10): on in auto mode, off in manual mode.
+  guardian_approval: "reviewer",
+  guardian_reuse_parent_compaction: "reviewer",
+  // The code-mode host binary is not shipped.
   code_mode_host: "off",
   code_mode_interrupt: "off",
   // Native subagents bypass Finisher's subagents, budgets and branches (with `agents.enabled=false`).
   multi_agent: "off",
-  // Approvals reviewed by a model, not by Finisher.
-  guardian_approval: "off",
-  guardian_reuse_parent_compaction: "off",
   // Acting on the host outside the tools Finisher routes.
   computer_use: "off",
   browser_use: "off",
@@ -188,8 +202,7 @@ export const FEATURE_POLICY: Readonly<Record<string, FeaturePolicy>> = {
   steer: "default",
   // `model/list` lists an API-key account's models from the API (Decision 10); adds no tool.
   api_key_model_discovery: "default",
-  // Typed content items in tool outputs: Finisher's `shell` answer is a `contentItems` list.
-  // TODO(7E Task 0 Step 3): confirm the signed-in `shell` round trip with it on.
+  // Typed content items in tool outputs: no actor, no tool of its own.
   content_item_kinds: "default",
 };
 
@@ -199,48 +212,41 @@ const PATCH_NAMES: ReadonlySet<string> = new Set(["Edit", "Write", "MultiEdit"])
 /** The built-in agent's own tools: not CLI tools, neither mapped nor noticed (7D's rule). */
 const BUILTIN_ONLY: ReadonlySet<string> = new Set(["workspace_read", "workspace_write", "workspace_list"]);
 
-/** Finisher's `shell` (Decision 9): run by `finisherd` through the session sandbox (Task 12). */
-export const SHELL_DYNAMIC_TOOL: Extract<Closed<DynamicToolSpec>, { type: "function" }> = {
-  type: "function",
-  name: "shell",
-  description:
-    "Run one shell command in the session's workspace through the session's shell and return its exit status, " +
-    "standard output and standard error (the tail, capped). `fin` is on PATH. Every command is checked against the " +
-    "session's rules and may be asked of the person first.",
-  inputSchema: {
-    type: "object",
-    properties: {
-      command: { type: "string", description: "The command line, run by the session's shell." },
-      timeoutMs: { type: "integer", minimum: 1, description: "Stop the command after this many milliseconds." },
-    },
-    required: ["command"],
-    additionalProperties: false,
-  },
-};
-
-/** Decision 7's fallback policy: patches still ask (`sandbox_approval`), nothing else is granted. */
-const GRANULAR = { granular: { sandbox_approval: true, rules: true, mcp_elicitations: false, request_permissions: false, skill_approval: false } } as const;
-
 /** The role's allow-set as Codex's tools; `undefined` (no allow-set) maps to none. */
 export function codexTools(allow: readonly string[] | undefined): CodexTools {
   const named = [...new Set(allow ?? [])];
   const known = (t: string) => SHELL_NAMES.has(t) || PATCH_NAMES.has(t) || t === "WebSearch" || BUILTIN_ONLY.has(t);
   return {
-    shell: named.some((t) => SHELL_NAMES.has(t)),
+    commands: named.some((t) => SHELL_NAMES.has(t)),
     patches: named.some((t) => PATCH_NAMES.has(t)),
     webSearch: named.includes("WebSearch"),
     dropped: named.filter((t) => !known(t)),
   };
 }
 
+/** What decides the `role` and `reviewer` rows (`disabledFeatures`). */
+export interface FeatureContext {
+  /** The role runs commands (`CodexTools.commands`). */
+  readonly commands: boolean;
+  readonly mode: CodexMode;
+}
+
+/** Whether one classified row is `--disable`d for `c` (Decision 6 as amended by Task 9S). */
+export function featureOffFor(policy: FeaturePolicy, c: FeatureContext): boolean {
+  if (policy === "off") return true;
+  if (policy === "role") return !c.commands;
+  if (policy === "reviewer") return c.mode !== "auto";
+  return false;
+}
+
 /**
  * The features of a `features list` output (`name  stage  default`, the stage one or two words)
- * that are on by default and `off` in `FEATURE_POLICY`, in the file's order. Throws `INTERNAL`
- * for a default-on row the table does not classify (decided at the re-pin, never by default),
- * a row whose default is neither `true` nor `false`, or a text with no rows: a list that cannot
- * be read cannot prove anything off.
+ * that are on by default and disabled for `c` (`featureOffFor`), in the file's order. Throws
+ * `INTERNAL` for a default-on row the table does not classify (decided at the re-pin, never by
+ * default), a row whose default is neither `true` nor `false`, or a text with no rows: a list
+ * that cannot be read cannot prove anything off.
  */
-export function disabledFeatures(text: string): string[] {
+export function disabledFeatures(text: string, c: FeatureContext): string[] {
   const out: string[] = [];
   let rows = 0;
   for (const line of text.split("\n")) {
@@ -254,7 +260,7 @@ export function disabledFeatures(text: string): string[] {
     if (last !== "true") continue;
     const policy = Object.hasOwn(FEATURE_POLICY, name) ? FEATURE_POLICY[name] : undefined;
     if (policy === undefined) throw finError("INTERNAL", `the pinned Codex turns on ${name}, which Finisher has not classified`, { feature: name.slice(0, 80) });
-    if (policy === "off") out.push(name);
+    if (featureOffFor(policy, c)) out.push(name);
   }
   if (rows === 0) throw finError("INTERNAL", "the pinned Codex feature list is empty", {});
   return out;
@@ -262,11 +268,10 @@ export function disabledFeatures(text: string): string[] {
 
 const VENDOR = new URL("../../../../../vendor/codex/", import.meta.url);
 
-/** `vendor/codex/pin.json`'s version and `resumeRestoresDynamicTools` (absent: false). */
+/** `vendor/codex/pin.json`'s version. */
 export function codexPinFacts(): CodexPinFacts {
-  const pin = JSON.parse(readFileSync(new URL("pin.json", VENDOR), "utf8")) as { version: string; resumeRestoresDynamicTools?: unknown };
-  // TODO(7E Task 0 Step 3): the signed-in resume run records `resumeRestoresDynamicTools` here.
-  return { version: pin.version, resumeRestoresDynamicTools: pin.resumeRestoresDynamicTools === true };
+  const pin = JSON.parse(readFileSync(new URL("pin.json", VENDOR), "utf8")) as { version: string };
+  return { version: pin.version };
 }
 
 /** The committed `features list` output of `version` (`vendor/codex/<version>/features.txt`). */
@@ -283,6 +288,12 @@ const SUBAGENTS_OFF = "agents.enabled=false";
 
 /** Detection's overrides: the fixed ones and native subagents off. */
 export const DETECT_CONFIG: readonly string[] = [...FIXED_CONFIG, SUBAGENTS_OFF];
+
+/**
+ * Detection's `role` and `reviewer` rows (Task 9S): its short app server runs no turn, so it is a
+ * role without commands in manual mode (Codex's shell, its snapshot and the guardian off).
+ */
+export const DETECT_FEATURES: FeatureContext = { commands: false, mode: "manual" };
 
 /**
  * `app-server` over stdio with each `-c` of `config` and each `--disable` (Decision 4's order);
@@ -307,18 +318,31 @@ export function tomlTable(env: Readonly<Record<string, string>>): string {
   return `{${rows.join(", ")}}`;
 }
 
-/** The thread sandbox and approval policy (Decision 7), from the probe. */
-function threadSandbox(probe: CodexProbe): Pick<Closed<ThreadStartParams>, "sandbox" | "approvalPolicy"> {
-  if (probe.sandbox === "danger-full-access" && probe.approval !== "granular") {
-    // Full access with `on-request` lets every patch through unasked: never launched.
-    throw finError(
-      "PROVIDER_VERSION",
-      "Codex's patches would not ask on this system",
-      { harness: "codex", version: probe.version, missing: "patchApproval" },
-      "use a Finisher build whose Codex asks before every patch on this system",
-    );
-  }
-  return { sandbox: probe.sandbox, approvalPolicy: probe.approval === "granular" ? GRANULAR : "on-request" };
+/** The reviewer of each mode (AM-8). */
+export const REVIEWER: Readonly<Record<CodexMode, "auto_review" | "user">> = { auto: "auto_review", manual: "user" };
+
+/**
+ * The thread's reviewer, sandbox and approval policy for `mode` (AM-8), from the probe's sandbox
+ * proof: AM-8's fallback (`danger-full-access` + `untrusted`) where Codex's own sandbox does not
+ * start or blocks `fin`'s server; never on Windows (Q-W: no proof, no fallback).
+ */
+export function threadPolicy(mode: CodexMode, probe: Pick<CodexProbe, "codexSandbox">, os: NodeJS.Platform): Pick<Closed<ThreadStartParams>, "sandbox" | "approvalPolicy" | "approvalsReviewer"> {
+  const approvalsReviewer = REVIEWER[mode];
+  const fallback = os !== "win32" && (probe.codexSandbox === "unavailable" || probe.codexSandbox === "blocksFin");
+  if (fallback) return { sandbox: "danger-full-access", approvalPolicy: "untrusted", approvalsReviewer };
+  return mode === "auto" ? { sandbox: "workspace-write", approvalPolicy: "on-request", approvalsReviewer } : { sandbox: "read-only", approvalPolicy: "untrusted", approvalsReviewer };
+}
+
+/**
+ * The `-c` that adds `fin`'s socket folder to the workspace sandbox's writable roots (auto mode,
+ * where the proof's re-run needed it, Task 9S item 4); none otherwise. The socket is the
+ * session's `FIN_SERVER` (an absolute path; a `tcp:` or pipe endpoint has no folder).
+ */
+function socketRoot(mode: CodexMode, probe: Pick<CodexProbe, "codexSandbox" | "finSocketRoot">, env: Readonly<Record<string, string>>, os: NodeJS.Platform): string[] {
+  if (mode !== "auto" || probe.finSocketRoot !== true || probe.codexSandbox !== "ok" || os === "win32") return [];
+  const server = env.FIN_SERVER;
+  if (server === undefined || !posix.isAbsolute(server)) throw finError("INTERNAL", "the session's FIN_SERVER is not a socket path", {});
+  return [`sandbox_workspace_write.writable_roots=[${tomlString(posix.dirname(server))}]`];
 }
 
 /**
@@ -350,14 +374,14 @@ function workspaceCwd(s: Session, cwd: string, env: Readonly<Record<string, stri
  * a secret…), `INTERNAL` for a cwd outside `workspace/<sessionId>/` or an unreadable feature list,
  * `PROVIDER_UNAVAILABLE` when no binary is bundled.
  */
-export function codexLaunch(s: Session, spec: SessionSpec, probe: CodexProbe, os: NodeJS.Platform, o: CodexLaunchOptions = {}): CodexLaunch {
+export function codexLaunch(s: Session, spec: SessionSpec, probe: CodexProbe, os: NodeJS.Platform, o: CodexLaunchOptions): CodexLaunch {
   const pinned = codexPinFacts().version;
   if (probe.version !== pinned) {
     throw finError("PROVIDER_VERSION", `Codex ${probe.version} is not the pinned ${pinned}`, { harness: "codex", version: probe.version, pinned }, "reinstall Finisher");
   }
   const cwd = workspaceCwd(s, spec.cwd, spec.env, os, o.host === true);
   const tools = codexTools(spec.tools);
-  const thread = threadSandbox(probe);
+  const thread = threadPolicy(o.mode, probe, os);
   // The session environment (`HOME` = `tmp/home`, `SHELL`, no `CODEX_HOME`) is the sandbox's; a
   // Codex process adds `NO_COLOR` only, and the whole is held to the contract. A session's app
   // server is the CLI process (`cliHome`, plan 7D Task 19): the sandbox gives it `finisherd`'s
@@ -366,15 +390,17 @@ export function codexLaunch(s: Session, spec: SessionSpec, probe: CodexProbe, os
   const env = { NO_COLOR: "1" };
   assertSpawnEnv(env, s, os);
   assertSessionEnv({ ...spec.env, ...env }, s, { extra: harnessExtra("codex"), platform: os, ...(o.host === true ? { host: true } : {}) });
-  const disabled = disabledFeatures(o.features ?? pinnedFeatures(pinned));
+  const disabled = disabledFeatures(o.features ?? pinnedFeatures(pinned), { commands: tools.commands, mode: o.mode });
   const config = [
     ...FIXED_CONFIG,
     `web_search="${tools.webSearch ? "live" : "disabled"}"`,
     'shell_environment_policy.inherit="none"',
-    // Only for commands Codex would run itself, which Decision 9 removes: the session's own
-    // environment (`HOME` = `tmp/home`, no `CODEX_HOME`), never the app server's.
+    // The environment of Codex's own commands (load-bearing since D2b): the session's own
+    // (`HOME` = `tmp/home`, no `CODEX_HOME`), never the app server's. `shell_snapshot` adds the
+    // user's shell rc exports on top (Q5(b), owner, 2026-11-18; AM-15).
     `shell_environment_policy.set=${tomlTable(spec.env)}`,
     SUBAGENTS_OFF,
+    ...socketRoot(o.mode, probe, spec.env, os),
   ];
   // TODO(owner O6): the pinned Codex on a home the user's own (maybe newer) Codex also uses.
   const argv = [o.binary ?? codexBinary(), ...appServerArgs(config, disabled, o.host === true)];
@@ -382,39 +408,23 @@ export function codexLaunch(s: Session, spec: SessionSpec, probe: CodexProbe, os
     cwd,
     model: spec.model,
     ...thread,
-    approvalsReviewer: "user",
     developerInstructions: spec.system,
     ephemeral: false,
     serviceName: "finisher",
-    ...(tools.shell ? { dynamicTools: [SHELL_DYNAMIC_TOOL] } : {}),
     config: {},
   };
-  return { argv, env, startParams, disabledFeatures: disabled, tools, cliHome: o.host !== true };
+  return { argv, mode: o.mode, codexSandbox: probe.codexSandbox, env, startParams, disabledFeatures: disabled, tools, cliHome: o.host !== true };
 }
 
 /**
- * `thread/resume`'s parameters (Decision 4): the settings common with `l.startParams`, never the
- * start-only `dynamicTools`, `ephemeral` or `serviceName` (the pin's `ThreadResumeParams` has
- * none). A thread that declared `shell` resumes only on a pin that recorded it restores the
- * declaration from its rollout, else `PROVIDER_VERSION {missing: "resumeDynamicTools"}`.
- *
- * The decision reads today's role (`l`, built from the session's current allow-set), not the
- * tools the thread was started with: a thread started with `shell` whose role no longer allows it
- * resumes here, and its rollout may still declare `shell`.
- * TODO(7E Task 12): the `shell` handler refuses every `item/tool/call` for `shell` when
- * `l.tools.shell` is false (a call the role does not allow is never run, whatever the thread says).
+ * `thread/resume`'s parameters (Decision 4): the settings common with `l.startParams` (the mode's
+ * reviewer, sandbox and approval policy among them, AM-8), never the start-only `ephemeral` or
+ * `serviceName` (the pin's `ThreadResumeParams` has none). No dynamic tool is declared (D2b), so
+ * none needs restoring.
  */
-export function threadResumeParams(l: CodexLaunch, threadId: string, pin: CodexPinFacts = codexPinFacts()): Closed<ThreadResumeParams> {
+export function threadResumeParams(l: CodexLaunch, threadId: string): Closed<ThreadResumeParams> {
   if (threadId === "") throw finError("INVALID_REQUEST", "a Codex thread id is empty", {});
   const s = l.startParams;
-  if ((s.dynamicTools ?? []).some((t) => t.type === "function" && t.name === SHELL_DYNAMIC_TOOL.name) && !pin.resumeRestoresDynamicTools) {
-    throw finError(
-      "PROVIDER_VERSION",
-      `Codex ${pin.version} is not known to restore the session's shell tool on resume`,
-      { harness: "codex", version: pin.version, missing: "resumeDynamicTools" },
-      "start a new session",
-    );
-  }
   return {
     threadId,
     cwd: s.cwd ?? null,
