@@ -78,7 +78,7 @@ function showOffer(ctx: CommandContext, offer: Offer): void {
 }
 
 /** The requests to ask about, in order: the snapshot's (old), then each one added (fresh). */
-class Requests {
+export class Requests {
   readonly queue: Array<{ view: PendingView; fresh: boolean }> = [];
   readonly #seen = new Set<string>();
   readonly #ended = new Set<string>();
@@ -91,7 +91,8 @@ class Requests {
       for (const p of item.pending) this.#push(p, false);
       this.#snapshot();
     } else if (item.kind === "added") this.#push(item.pending, true);
-    else this.#ended.add(item.pendingId);
+    else if (item.kind === "ended") this.#ended.add(item.pendingId);
+    // Any other kind is a member this console does not know: skipped (arch D39).
     this.#wake?.();
   }
 
