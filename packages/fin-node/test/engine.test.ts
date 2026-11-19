@@ -151,14 +151,21 @@ describe("Engine", () => {
     // scheduler noise to single gaps (a preempted process loses 100+ ms at load average 20),
     // so assert on the distribution (median, p90, share of slow gaps: commits that block turn
     // most gaps long) and give the worst gap a bound that only a stall of half a second or more
-    // breaks. FIN_STRICT_TIMING=1 restores the strict 20 ms on every gap.
+    // breaks. The distribution's strict figures (a 10 ms median, a 20 ms p90, under 5% of gaps
+    // over 20 ms, every gap under 20 ms) hold only on a quiet machine with a fine timer: under a
+    // full suite, or on Windows, whose default timer tick is 15.6 ms, every gap is a tick or
+    // more. So they are asked only with FIN_STRICT_TIMING=1; otherwise the bounds are generous
+    // (a 50 ms median, a 100 ms p90, under 5% of gaps over 100 ms), which commits that each
+    // block the thread for 50 ms or more still break.
+    const strict = process.env.FIN_STRICT_TIMING === "1";
     const sorted = [...gaps].sort((a, b) => a - b);
     const pct = (p: number) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))] ?? 0;
-    const slow = gaps.filter((g) => g > 20).length;
-    expect(pct(0.5)).toBeLessThan(10);
-    expect(pct(0.9)).toBeLessThan(20);
+    const slowGap = strict ? 20 : 100;
+    const slow = gaps.filter((g) => g > slowGap).length;
+    expect(pct(0.5)).toBeLessThan(strict ? 10 : 50);
+    expect(pct(0.9)).toBeLessThan(strict ? 20 : 100);
     expect(slow / gaps.length).toBeLessThan(0.05);
-    expect(sorted[sorted.length - 1]).toBeLessThan(process.env.FIN_STRICT_TIMING === "1" ? 20 : 500);
+    expect(sorted[sorted.length - 1]).toBeLessThan(strict ? 20 : 500);
   }, 120_000);
 });
 
