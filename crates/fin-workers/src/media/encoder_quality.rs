@@ -235,19 +235,31 @@ fn tight_nv12(
 ) -> Result<Nv12, CoreError> {
     let (w, h) = (size.width, size.height);
     let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
-    let rows = |p: &fin_codecs::Plane, width: usize, height: u32| -> Vec<u8> {
-        (0..height)
-            .flat_map(|r| p.row(r, 1)[..width].to_vec())
-            .collect()
+    // `bytes`: a sample's bytes (an NV12 UV plane's `width` counts sample pairs, two bytes each).
+    // A plane smaller than the picture is a decode failure, not a panic.
+    let rows = |p: &fin_codecs::Plane, width: u32, height: u32, bytes: usize| {
+        let fits = p.width >= width
+            && p.height >= height
+            && (height == 0
+                || p.data.len() >= (height as usize - 1) * p.stride + p.width as usize * bytes);
+        if !fits {
+            return Err(CoreError::new(
+                "DECODE_FAILED",
+                format!(
+                    "the quality check read back a {}x{} plane for {width}x{height}",
+                    p.width, p.height
+                ),
+            ));
+        }
+        Ok((0..height)
+            .flat_map(|r| p.row(r, bytes)[..width as usize * bytes].to_vec())
+            .collect::<Vec<u8>>())
     };
-    let y = rows(&planes[0], w as usize, h);
+    let y = rows(&planes[0], w, h, 1)?;
     let uv = match format {
-        PixelFormat::Nv12 => rows(&planes[1], 2 * cw as usize, ch),
+        PixelFormat::Nv12 => rows(&planes[1], cw, ch, 2)?,
         PixelFormat::I420 => {
-            let (u, v) = (
-                rows(&planes[1], cw as usize, ch),
-                rows(&planes[2], cw as usize, ch),
-            );
+            let (u, v) = (rows(&planes[1], cw, ch, 1)?, rows(&planes[2], cw, ch, 1)?);
             u.iter().zip(&v).flat_map(|(a, b)| [*a, *b]).collect()
         }
         other => {
