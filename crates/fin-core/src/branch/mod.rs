@@ -117,30 +117,25 @@ impl BranchInfo {
     }
 }
 
-/// The number of a `br<n>` id (`"br10"` → 10), for numeric ordering; `None` for `main` and
+/// The number of a `br<n>` or `br<n>_<tag>` id (`"br10_7kq3"` → 10); `None` for `main` and
 /// anything else.
 pub fn id_number(id: &str) -> Option<u64> {
-    let digits = id.strip_prefix("br")?;
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    digits.parse().ok()
+    crate::ids::parse_id(id, "br").map(|(n, _)| n)
 }
 
-/// `main` first, then `br<n>` by number, then anything else by text.
-fn order_key(id: &str) -> (u8, u64, &str) {
-    match (id == MAIN, id_number(id)) {
-        (true, _) => (0, 0, id),
-        (false, Some(n)) => (1, n, id),
-        (false, None) => (2, 0, id),
+/// `main` first, then branch ids by (number, tag) with the bare id first (spec 4 §4.9.1),
+/// then anything else by text.
+fn order_key(id: &str) -> (u8, u64, Option<&str>, &str) {
+    match (id == MAIN, crate::ids::parse_id(id, "br")) {
+        (true, _) => (0, 0, None, id),
+        (false, Some((n, tag))) => (1, n, tag, id),
+        (false, None) => (2, 0, None, id),
     }
 }
 
-/// Whether `name` reads as a branch id (`br` and digits, any case).
+/// Whether `name` reads as a branch id, any case: `br\d+(_[0-9a-hjkmnp-tv-z]{4})?`.
 fn looks_like_id(name: &str) -> bool {
-    name.len() > 2
-        && name.get(..2).is_some_and(|p| p.eq_ignore_ascii_case("br"))
-        && name[2..].bytes().all(|b| b.is_ascii_digit())
+    id_number(&name.to_ascii_lowercase()).is_some()
 }
 
 fn invalid_name(kind: &str, name: &str, why: &str) -> CoreError {
@@ -186,7 +181,7 @@ fn name_rules(kind: &str, name: &str) -> Result<(), CoreError> {
 }
 
 /// A branch display name (Decision 11): `[A-Za-z0-9._-]{1,64}`, not starting with `-` or `.`,
-/// not `main` and not like an id (`br\d+`), all case-insensitively. `INVALID_NAME`
+/// not `main` and not like an id (`br\d+`, tagged or not, §4.9.1), all case-insensitively. `INVALID_NAME`
 /// (`details {kind: "branch", name, reason}`) otherwise.
 pub fn validate_branch_name(name: &str) -> Result<(), CoreError> {
     name_rules("branch", name)
