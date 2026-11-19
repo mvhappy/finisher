@@ -1,11 +1,15 @@
-//! `fin-workers media --replay <jobdir> [--params <file>]` (spec §3.3): runs a
-//! `media.look` or a `media.render` job directory without a host, for bug reports and tests.
-//! The params are `--params <file>`, else `<jobdir>/in/params.json` (a render's, as its
-//! `prepare` writes them, carry a `template`: 6E plan Task 12); the inputs are the directory's
-//! `in/snapshot.json` and `in/manifest.json`, the PNGs or the export go to its `out/`. The
-//! family runs over an in-memory envelope exactly as under a host; the job's answer is printed
-//! as one JSON line, `{"result": …}` (exit 0) or `{"error": …}` (exit 1). Exit 2 for usage
-//! errors.
+//! `fin-workers media --replay <jobdir> [--params <file>] [--originals-anywhere] [--reference]`
+//! (spec §3.3): runs a `media.look` or a `media.render` job directory without a host, for bug
+//! reports and tests. The params are `--params <file>`, else `<jobdir>/in/params.json` (a
+//! render's, as its `prepare` writes them, carry a `template`: 6E plan Task 12); the inputs are
+//! the directory's `in/snapshot.json` and `in/manifest.json` (and a look's
+//! `in/svg-checks.json` and `in/template-checks.json` when the directory has them, as its host
+//! grants them), the PNGs or the export go to its `out/`. With `--reference` a look draws its
+//! frames with the CPU reference compositor over the same pictures and opens no GPU: the
+//! oracle of every layer kind (6D Task 25; a test-hooks build's, as the reference is test-only).
+//! The family runs over an in-memory envelope exactly as under a host; the job's answer is
+//! printed as one JSON line, `{"result": …}` (exit 0) or `{"error": …}` (exit 1). Exit 2 for
+//! usage errors.
 //!
 //! A replay trusts nothing in the directory it is pointed at (review B3): `out/` must be a real
 //! directory, never a link; an output already there is refused, never overwritten; and
@@ -19,9 +23,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use fin_jobs::codec::{self, Decoded};
 use fin_jobs::worker::{Channel, run_on};
 use fin_jobs::{Dirs, FileGrant, FileMode, HostMsg, Limits, Start, StartJob, WorkerMsg};
+use fin_media::jobs::{SVG_CHECKS_FILE, TEMPLATE_CHECKS_FILE};
 use serde_json::{Value, json};
 
 use super::MediaFamily;
+use super::inputs::MANIFEST_CAP;
 
 /// The largest params file read.
 const PARAMS_CAP: u64 = 1 << 20;
@@ -61,7 +67,7 @@ impl Write for Capture {
 fn usage(msg: &str) -> ! {
     eprintln!("fin-workers: {msg}");
     eprintln!(
-        "usage: fin-workers media --replay <jobdir> [--params <file>] [--originals-anywhere]"
+        "usage: fin-workers media --replay <jobdir> [--params <file>] [--originals-anywhere] [--reference]"
     );
     std::process::exit(2)
 }
@@ -94,6 +100,19 @@ pub fn start(root: &Path, params: Value) -> Start {
         mode,
         bytes: None,
     };
+    // A look's passing checks (6D Decisions 13, 15): granted as its host grants them, when the
+    // directory has them as files (opened no-follow; a directory without them draws no SVG or
+    // template layer).
+    let checks = [SVG_CHECKS_FILE, TEMPLATE_CHECKS_FILE]
+        .into_iter()
+        .filter(|name| fin_shm::checked_open(&root.join(name), MANIFEST_CAP).is_ok())
+        .map(|name| grant(name, FileMode::Read));
+    let mut files = vec![
+        grant("in/snapshot.json", FileMode::Read),
+        grant("in/manifest.json", FileMode::Read),
+    ];
+    files.extend(checks);
+    files.push(grant("out/", FileMode::Write));
     Start {
         job: StartJob {
             id: "replay".into(),
@@ -105,11 +124,7 @@ pub fn start(root: &Path, params: Value) -> Start {
             extra: None,
         },
         limits: Limits::default(),
-        files: vec![
-            grant("in/snapshot.json", FileMode::Read),
-            grant("in/manifest.json", FileMode::Read),
-            grant("out/", FileMode::Write),
-        ],
+        files,
         helpers: vec![],
         dirs: Dirs {
             job: root.to_path_buf(),
@@ -124,10 +139,14 @@ pub fn main(args: &[String]) -> i32 {
     let mut dir = None;
     let mut params_file = None;
     let mut anywhere = false;
+    let mut reference = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--originals-anywhere" => anywhere = true,
+            // The CPU reference compositor is test-only (spec §13.2).
+            "--reference" if cfg!(feature = "test-hooks") => reference = true,
+            "--reference" => usage("--reference needs a build with test hooks"),
             "--params" => {
                 params_file = Some(it.next().unwrap_or_else(|| usage("--params needs a file")))
             }
@@ -155,7 +174,7 @@ pub fn main(args: &[String]) -> i32 {
         pid: std::process::id(),
     };
     let confine = (!anywhere).then(|| root.clone());
-    run_on(MediaFamily::replaying(confine), chan);
+    run_on(MediaFamily::replaying(confine, reference), chan);
     let bytes = out.0.lock().unwrap_or_else(PoisonError::into_inner).clone();
     let (answer, code) = answer(&bytes);
     println!("{answer}");

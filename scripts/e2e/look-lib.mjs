@@ -246,18 +246,19 @@ export function pngsBelow(dir) {
 }
 
 /**
- * Copies a running look's job directory aside as soon as its `in/` holds the snapshot, the
- * manifest and the params (the files `--replay` and `reference_render` read): `dest/in/…`.
- * Resolves with the job directory's path, or `undefined` when none showed up before `stop()`.
+ * Copies a running look's job directory aside as soon as its `in/` holds `files` (by default
+ * the snapshot, the manifest and the params: the files `--replay` and `reference_render` read;
+ * the layers scenario adds the SVG and template checks): `dest/in/…`. Resolves with the job
+ * directory's path, or `undefined` when none showed up before `stop()`.
  */
-export async function copyJobAside(jobsRoot, dest, stop) {
+export async function copyJobAside(jobsRoot, dest, stop, files = ["snapshot.json", "manifest.json", "params.json"]) {
   while (!stop()) {
     for (const name of safeList(jobsRoot)) {
       const inDir = join(jobsRoot, name, "in");
-      if (["snapshot.json", "manifest.json", "params.json"].every((f) => existsSync(join(inDir, f)))) {
+      if (files.every((f) => existsSync(join(inDir, f)))) {
         try {
           cpSync(inDir, join(dest, "in"), { recursive: true });
-          if (["snapshot.json", "manifest.json", "params.json"].every((f) => existsSync(join(dest, "in", f)))) return join(jobsRoot, name);
+          if (files.every((f) => existsSync(join(dest, "in", f)))) return join(jobsRoot, name);
         } catch {
           // The job finished and its directory went away mid-copy: the caller runs the look again.
         }

@@ -3,7 +3,8 @@
 //! rasterises it at the ladder size of its effective scale, and hands the raster to the
 //! compositor; the frame is within T1 of the CPU reference over the same raster. A file the
 //! sanitiser refuses is the layer's skip, never drawn, and so is one with no passing check
-//! (`LAYER_UNAVAILABLE {reason: svgUnchecked}`).
+//! (`LAYER_UNAVAILABLE {reason: svgUnchecked}`). `--replay --reference` draws the same job
+//! directory with the CPU reference (6D Task 25).
 // Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
@@ -283,6 +284,54 @@ fn unchecked_svg_is_skipped_at_look() {
         assert_eq!(skip[0]["details"]["retryable"], true, "{skip}");
         assert!(rgba.as_chunks::<4>().0.iter().all(|p| p[..3] == [0, 0, 0]));
     }
+}
+
+/// `--replay --reference` (6D Task 25, the e2e `layers` scenario's oracle): the job
+/// directory's look drawn by the CPU reference over the worker's own pictures. No GPU is opened
+/// (`FIN_GPU` names none), the SVG is drawn (`in/svg-checks.json` is granted as a host grants
+/// it), and the PNG is the reference's frame over the same raster, bit for bit.
+#[test]
+fn replay_reference_is_the_cpu_reference() {
+    let fx = Svg::new(LOGO);
+    let job = fx.job();
+    std::fs::write(
+        job.path("in/params.json"),
+        serde_json::to_vec(&fx.params()).unwrap(),
+    )
+    .unwrap();
+    let out = std::process::Command::new(support::BIN)
+        .args(["media", "--replay", job.dir.path().to_str().unwrap()])
+        .args(["--originals-anywhere", "--reference"])
+        .env_clear()
+        .env("FIN_GPU", "none")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let answer: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let res: LookResult = serde_json::from_value(answer["result"].clone()).unwrap();
+    assert!(res.skipped.is_empty(), "{:?}", res.skipped);
+    assert_eq!(
+        [
+            res.adapter.backend.as_str(),
+            res.adapter.device_type.as_str()
+        ],
+        ["reference", "cpu"]
+    );
+    let (size, rgba) = read_png(&job.out().join(&res.frames[0].file));
+    assert_eq!(size, OUT);
+    let raster = fin_graphics::svg::raster_size(Size::new(64, 32), 10.0);
+    let tree = fin_graphics::svg::load(LOGO.as_bytes(), &NoFonts, &[]).unwrap();
+    let mut src = Raster(fin_graphics::svg::raster(&tree, raster).unwrap(), raster);
+    let reference = fin_compositor::reference::render(&fx.plan(), &mut src, OUT).rgba8;
+    assert!(
+        rgba == reference,
+        "the replayed frame is not the reference's"
+    );
 }
 
 struct NoFonts;
