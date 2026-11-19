@@ -49,8 +49,10 @@
 //   `remember: false` where no remembered rule could lift it: under the managed
 //   `sandbox.notEnforced` rule (a shell while the session is unconfined), or when its command is
 //   not exactly rememberable (`remember.ts` `exactlyRememberable`: a `*`, a character a rule
-//   cannot hold, past 200 characters, a bare tool name). `approvals.ts` refuses an answer with
-//   `remember` on it.
+//   cannot hold, past 200 characters, a bare tool name), or when `permissions.ts` says no
+//   remembered allow could lift it (`Explained.remember`: a search, a file tool's path that does
+//   not normalise or whose `..` walk reaches another file, `path-rules.ts` "Lifts").
+//   `approvals.ts` refuses an answer with `remember` on it.
 // - `userInput` requests have no one to answer them yet: the provider is told to go on without.
 import type { Approval, FinError, Harness, ProviderEvent, Session } from "@finisher/contracts";
 import { Effect, Exit } from "effect";
@@ -239,7 +241,7 @@ export class ProviderRequests {
     if (x.decision !== "ask") return answer(x.decision === "allow", why, x.folder);
     const approvals = this.#d.approvals();
     if (approvals === undefined || x.rule === undefined || x.layer === undefined) return answer(false, { reason: "approvalsUnavailable" });
-    const subject = subjectOf({ command: x.command, tag: "provider.request", payload: input, rule: x.rule, layer: x.layer, ...escalation, ...(x.rule === UNCONFINED_SHELL_RULE || !exactlyRememberable(x.command) ? { remember: false as const } : {}) });
+    const subject = subjectOf({ command: x.command, tag: "provider.request", payload: input, rule: x.rule, layer: x.layer, ...escalation, ...(x.rule === UNCONFINED_SHELL_RULE || x.remember === false || !exactlyRememberable(x.command) ? { remember: false as const } : {}) });
     const hash = argsHash(this.#d.key, { command: x.command, rpc: "provider.request", args: requestArgs("provider.request", input), branches: [] });
     const asked = await run(approvals.ask(ctx.session, "provider", subject, hash));
     if (Exit.isFailure(asked)) {

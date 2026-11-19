@@ -306,7 +306,7 @@ describe("a remembered allow lifts a path rule's ask (S-A, AGENT-5)", () => {
   };
   const read = (file_path: string) => ({ tool: "Read", input: { file_path } });
   /** The kernel's path of `<dir>/...` (the temp folder may sit behind a link, macOS `/var`). */
-  const realOf = (...parts: string[]) => join(realpathSync(dir), ...parts);
+  const realOf = (...parts: string[]) => join(realpathSync.native(dir), ...parts);
 
   test("the remembered exact allow of a card's path lifts that path's path-rule ask, and no other path's", async () => {
     setup();
@@ -403,7 +403,7 @@ describe("crossed shell aliases (S-A review S2)", () => {
 
 describe("a file tool's cards and lifts name its resolved path (review B-1 of 87d6dc149)", () => {
   const read = (file_path: string) => ({ tool: "Read", input: { file_path } });
-  const realOf = (...parts: string[]) => join(realpathSync(dir), ...parts);
+  const realOf = (...parts: string[]) => join(realpathSync.native(dir), ...parts);
   const ws = () => join(dirs.get("P1")!, "workspace", "S1");
   /** `<dir>/docs/x` and `<dir>/aws/x`, and the link `<ws>/l` to docs; answers `<ws>/l/x`. */
   const linkSetup = () => {
@@ -505,5 +505,106 @@ describe("crossed shell aliases, Claude's direction (S-A review S2)", () => {
     // Control: its own most specific name lifts it.
     remembered("tool:Bash(ls -la)");
     expect(await explain(bash)).toMatchObject({ decision: "allow" });
+  });
+});
+
+describe("a search is never lifted by a remembered allow (N-1 of the 317f7eb1 re-check)", () => {
+  const ws = () => join(dirs.get("P1")!, "workspace", "S1");
+  /** `<dir>/home/.ssh`, outside the workspace. */
+  const secret = () => {
+    mkdirSync(join(dir, "home", ".ssh"), { recursive: true });
+    return join(dir, "home", ".ssh");
+  };
+  const searches = (s: string): Array<[string, Record<string, unknown>]> => [
+    ["Glob", { pattern: "*.md" }],
+    ["Glob", { pattern: `${s}/*` }],
+    ["Glob", { pattern: "../../../*" }],
+    ["Glob", { pattern: "*.md", path: s }],
+    ["Grep", { pattern: "x" }],
+    ["Grep", { pattern: "x", path: s }],
+    ["LS", {}],
+    ["LS", { path: s }],
+  ];
+
+  test("harness.ask: a remembered workspace search lifts no search, an absolute or `..` Glob pattern included; no card offers remember", async () => {
+    const s = secret();
+    const wsReal = realpathSync.native(ws());
+    for (const tool of ["Glob", "Grep", "LS"]) rememberCard(`tool:${tool}(${wsReal})`);
+    for (const [tool, input] of searches(s)) expect(await explain(cli(tool, input)), `${tool} ${JSON.stringify(input)}`).toMatchObject({ ...HARNESS_ASK, remember: false });
+  });
+
+  test("a bare ask tool:Glob (Grep, LS): the same searches ask, and no card offers remember", async () => {
+    const s = secret();
+    const wsReal = realpathSync.native(ws());
+    settingsRules("settings.json", ["Glob", "Grep", "LS"].map((t) => ({ id: t, effect: "ask", command: `tool:${t}` })));
+    for (const tool of ["Glob", "Grep", "LS"]) rememberCard(`tool:${tool}(${wsReal})`);
+    for (const [tool, input] of searches(s)) expect(await explain({ tool, input }), `${tool} ${JSON.stringify(input)}`).toMatchObject({ decision: "ask", reason: "rule", rule: tool, remember: false });
+  });
+
+  test("a path rule's ask on a search root is never lifted, and its card offers no remember", async () => {
+    mkdirSync(join(dir, "data"));
+    settingsRules("settings.json", [{ id: "data", effect: "ask", command: `tool:Read(${join(dir, "data")}/*)` }]);
+    const grep = { tool: "Grep", input: { pattern: "x", path: join(dir, "data") } };
+    const card = await explain(grep);
+    expect(card).toMatchObject({ decision: "ask", reason: "rule", rule: "data", remember: false });
+    rememberCard(card.command);
+    rememberCard(`tool:Grep(${join(realpathSync.native(dir), "data")})`);
+    expect(await explain(grep)).toMatchObject({ decision: "ask", reason: "rule", rule: "data", remember: false });
+  });
+});
+
+describe("the never-lift guards of the bare and harness routes (N-2 of the 317f7eb1 re-check)", () => {
+  const read = (file_path: string) => ({ tool: "Read", input: { file_path } });
+  const realOf = (...parts: string[]) => join(realpathSync.native(dir), ...parts);
+  const ws = () => join(dirs.get("P1")!, "workspace", "S1");
+  /** `<ws>/l -> <dir>/top/docs`: `<ws>/l/../secret` is `<ws>/secret` as text, `<dir>/top/secret` walked. */
+  const dotted = () => {
+    mkdirSync(join(dir, "top", "docs"), { recursive: true });
+    writeFileSync(join(dir, "top", "secret"), "x");
+    writeFileSync(join(ws(), "secret"), "x");
+    symlinkSync(join(dir, "top", "docs"), join(ws(), "l"));
+    return `${join(ws(), "l")}/../secret`;
+  };
+  /** A path through a dangling link: it does not normalise. */
+  const dangling = () => {
+    symlinkSync(join(dir, "missing"), join(ws(), "dangling"));
+    return join(ws(), "dangling", "x");
+  };
+  const bare = () => settingsRules("settings.json", [{ id: "bare", effect: "ask", command: "tool:Read" }]);
+
+  test("a bare ask tool:Read: a `..` walk to another file is never lifted by the walk's or the text's remembered allow", async () => {
+    bare();
+    const p = dotted();
+    const card = await explain(read(p));
+    expect(card).toMatchObject({ decision: "ask", reason: "rule", rule: "bare", command: `tool:Read(${realOf("top", "secret")})`, remember: false });
+    rememberCard(card.command);
+    rememberCard(`tool:Read(${realpathSync.native(ws())}/secret)`);
+    expect(await explain(read(p))).toMatchObject({ decision: "ask", reason: "rule", rule: "bare", remember: false });
+  });
+
+  test("harness.ask: a `..` walk to another file is never lifted", async () => {
+    const p = dotted();
+    const card = await explain(cli("Read", { file_path: p }));
+    expect(card).toMatchObject({ ...HARNESS_ASK, command: `tool:Read(${realOf("top", "secret")})`, remember: false });
+    rememberCard(card.command);
+    rememberCard(`tool:Read(${realpathSync.native(ws())}/secret)`);
+    expect(await explain(cli("Read", { file_path: p }))).toMatchObject({ ...HARNESS_ASK, remember: false });
+  });
+
+  test("a bare ask tool:Read: a path that does not normalise is never lifted by its text's remembered allow", async () => {
+    bare();
+    const raw = dangling();
+    const card = await explain(read(raw));
+    expect(card).toMatchObject({ decision: "ask", reason: "rule", rule: "bare", command: `tool:Read(${raw})`, remember: false });
+    rememberCard(card.command);
+    expect(await explain(read(raw))).toMatchObject({ decision: "ask", reason: "rule", rule: "bare", remember: false });
+  });
+
+  test("harness.ask: a path that does not normalise is never lifted by its text's remembered allow", async () => {
+    const raw = dangling();
+    const card = await explain(cli("Read", { file_path: raw }));
+    expect(card).toMatchObject({ ...HARNESS_ASK, command: `tool:Read(${raw})`, remember: false });
+    rememberCard(card.command);
+    expect(await explain(cli("Read", { file_path: raw }))).toMatchObject({ ...HARNESS_ASK, remember: false });
   });
 });

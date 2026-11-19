@@ -216,6 +216,14 @@ describe("the harness policy (AM-0 carriers)", () => {
     expect(ok.subjects[0]).not.toHaveProperty("remember");
   });
 
+  test("never_lifted_card_offers_no_remember (N-1, nit 6): a search, or a path that does not normalise", async () => {
+    for (const [tool, input] of [["Glob", { pattern: "/home/x/.ssh/*" }], ["Grep", { pattern: "x" }], ["Read", { file_path: "a\0b" }]] as const) {
+      const { r, subjects } = requests();
+      await r.handle(ctx("codex").c, req(tool, input));
+      expect(subjects, tool).toEqual([expect.objectContaining({ rule: "harness.ask", remember: false })]);
+    }
+  });
+
   test("denied_call_marks_its_window (S2b): a policy deny, a person's deny and an expiry each call attribution.denied", async () => {
     const calls: string[] = [];
     const attribution = { allowed: async (_s: string, _c: string | undefined, _t: string, _i: unknown, p?: string) => void calls.push(`allowed ${p}`), denied: (s: string, p: string) => void calls.push(`denied ${s} ${p}`) };

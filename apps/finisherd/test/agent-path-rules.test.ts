@@ -277,7 +277,9 @@ describe("Batch M review: Windows, Codex patches, cards, cost", () => {
 
   test("a rule folder on a mount that never answers does not hold the decision: its lexical form is used", async () => {
     const base = virtualFs("linux", { "/mnt/off/x": "file", "/p/workspace/S1/n.txt": "file" });
-    const env: PathEnv = { ...base, realpathAsync: () => new Promise<string>(() => {}) };
+    // The rule's folder never answers (a request path whose probe never answers fails closed
+    // instead, `path-probe.ts`, `agent-lift-cost.test.ts`).
+    const env: PathEnv = { ...base, realpathAsync: (p) => (p.replace(/\/+$/, "") === "/mnt/off" ? new Promise<string>(() => {}) : Promise.resolve(base.realpath(p))) };
     const pp = providerPermissions({ rules: source([rule("off", "deny", "tool:Read(/mnt/off/*)")]), dirOf: () => "/p", home, platform: env });
     const run = (file_path: string) => Effect.runPromise(pp.decideProviderRequest(session(), { tool: "Read", input: { file_path } }));
     // `//` so that the rule's text does not match first: the path rule decides.

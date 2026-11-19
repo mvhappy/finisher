@@ -41,12 +41,15 @@
 //   (never a managed one, never a `deny`), a path rule's ask included (`path-rules.ts`). A bare
 //   `ask tool:X` rule's card names the request's most specific name, never the bare tool (which
 //   is never remembered); a remembered allow of that name lifts it for that request only.
-// - **A file tool's names are its resolved paths** (review B-1 of 87d6dc149): for the read and
-//   write families and `apply_patch`, every ask's card (a bare, text or path rule's, and
-//   `harness.ask`'s) names a target as the kernel resolves it (`path-rules.ts` `fileTargets`),
+// - **A file tool's names are its resolved paths** (review B-1 of 87d6dc149): for a read or a
+//   write of one path and `apply_patch`, every ask's card (a bare, text or path rule's, and
+//   `harness.ask`'s) names a target as the kernel resolves it (`path-rules.ts` `RequestPaths`),
 //   and only remembered allows of every target's resolved name lift it, never the request's
 //   text: retargeting a link never carries a lift to another file. A path that does not
-//   normalise, or whose `..` walk reaches another file, is never lifted.
+//   normalise, or whose `..` walk reaches another file, a search (Glob, Grep, LS,
+//   `workspace_list`), more than 16 targets and an oversized input are never lifted, and their
+//   cards say `remember: false` (`Explained.remember`; `path-rules.ts` "Lifts" and "Cost": the
+//   targets are resolved once, only when an ask needs them).
 // - **While the `agent` profile is not enforced** (owner Q3a, 2026-11-12; the request's
 //   `unconfined`: its session sandbox runs `direct`, or under a launcher that confines nothing;
 //   `"cli"` when only the CLI process starts `direct`, owner question O5, and then only the
@@ -91,7 +94,7 @@ import { cliHomeVerdict, insideAsOpened } from "./cli-paths.ts";
 import { inventory } from "./cli-inventory.ts";
 import { overlapOf } from "./cli-overlap.ts";
 import { globMatch } from "./glob.ts";
-import { fileTargets, pathRuleHit } from "./path-rules.ts";
+import { pathRuleHit, RequestPaths } from "./path-rules.ts";
 import { exactlyRememberable } from "./remember.ts";
 import { HARNESS_ASK_RULE, harnessLift, type Layer, NOTHING_RESOLVED, type RuleSource, RuleSet } from "./rules.ts";
 
@@ -154,6 +157,8 @@ export interface Explained {
   readonly command: string;
   /** `cliHome.inventoryWritable`: the CLI-home folder that reaches where a session can write (review 7D codexo-13). */
   readonly folder?: string;
+  /** An ask no remembered allow can lift (a search, a path that does not normalise or walks elsewhere): its card offers no remember. */
+  readonly remember?: false;
 }
 
 const field = (input: unknown, key: string): unknown => (input !== null && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>)[key] : undefined);
@@ -241,15 +246,19 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
         text,
         ...(layered.lifts === undefined ? {} : { lifts: layered.lifts }),
       };
-      // A file tool's cards and lifts name its targets' resolved paths (module docs).
-      const files = yield* Effect.try({ try: () => fileTargets(req.tool, req.input, pathCtx), catch: (e) => finError("INTERNAL", `file paths cannot be resolved: ${String(e)}`) });
+      // A file tool's cards and lifts name its targets' resolved paths (module docs), resolved once
+      // and only when an ask needs them (`path-rules.ts` "Cost"): until then it is never lifted.
+      const paths = new RequestPaths(req.tool, req.input, pathCtx, big);
+      const targets = Effect.tryPromise({ try: () => paths.targets(), catch: (e) => finError("INTERNAL", `file paths cannot be resolved: ${String(e)}`) });
+      const specific = specificOf(names);
       // The lifts are the layers' own (a big input's renamed rules match no remembered allow).
-      const o = new RuleSet(big ? naming(layered.rules, req.tool) : layered.rules, layered.lifts).decide(names, s, NOTHING_RESOLVED, specificOf(names), files);
+      const set = new RuleSet(big ? naming(layered.rules, req.tool) : layered.rules, layered.lifts);
+      let o = set.decide(names, s, NOTHING_RESOLVED, specific, paths.class === "text" ? undefined : null);
       const command = o.command ?? names[0]!;
       if (o.effect === "deny") return { decision: "deny", reason: "rule", rule: o.rule.id, layer: o.layer, command } satisfies Explained;
       // A file tool's path rules, matched on its normalised path (`path-rules.ts`, AGENT-5).
       const p = yield* Effect.tryPromise({
-        try: () => pathRuleHit(layered.rules, s, req.tool, req.input, pathCtx),
+        try: () => pathRuleHit(layered.rules, s, req.tool, pathCtx, paths),
         catch: (e) => finError("INTERNAL", `path rules cannot be decided: ${String(e)}`),
       });
       if (p?.effect === "deny") return { decision: "deny", reason: "rule", rule: p.rule.id, layer: p.rule.layer, command: p.command } satisfies Explained;
@@ -290,18 +299,24 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
       // its managed ask, so it is decided there before any other ask (AM-2).
       const shell = SHELL_TOOLS.includes(req.tool);
       if (shell && req.nativeShell === true && unconfined) return { decision: "ask", reason: "unconfined", rule: UNCONFINED_SHELL_RULE, layer: "managed", command } satisfies Explained;
-      if (o.effect === "ask") return { decision: "ask", reason: "rule", rule: o.rule.id, layer: o.layer, command } satisfies Explained;
-      if (p?.effect === "ask") return { decision: "ask", reason: "rule", rule: p.rule.id, layer: p.rule.layer, command: p.command } satisfies Explained;
+      // An ask a remembered allow of the file tool's targets might lift: decided again with them.
+      if (o.effect === "ask" && paths.class === "file") o = set.decide(names, s, NOTHING_RESOLVED, specific, yield* targets);
+      const never = (x: { readonly remember?: false }) => (x.remember === false ? { remember: false as const } : {});
+      if (o.effect === "ask") return { decision: "ask", reason: "rule", rule: o.rule.id, layer: o.layer, command: o.command ?? names[0]!, ...never(o) } satisfies Explained;
+      if (p?.effect === "ask") return { decision: "ask", reason: "rule", rule: p.rule.id, layer: p.rule.layer, command: p.command, ...never(p) } satisfies Explained;
       if (big) return { decision: "ask", reason: "size", rule: OVERSIZED_RULE, layer: "managed", command } satisfies Explained;
       if (req.unconfined === true && shell) return { decision: "ask", reason: "unconfined", rule: UNCONFINED_SHELL_RULE, layer: "managed", command } satisfies Explained;
       if (req.finalAsk === true) {
-        // A file tool's: every target's resolved name must be remembered (none when a path does
-        // not normalise or walks elsewhere); its card names the first that is not.
-        const targets = files === undefined ? [{ name: specificOf(names), liftable: true }] : (files ?? []);
-        const lifted = targets.map((t) => (t.liftable && exactlyRememberable(t.name) ? harnessLift(t.name, s, layered.rules, layered.lifts) : undefined));
+        // A file tool's: every target's resolved name must be remembered (none when it is never
+        // lifted: a search, a path that does not normalise or walks elsewhere); its card names the
+        // first that is not.
+        const files = yield* targets;
+        const all = files === undefined ? [{ name: specific, liftable: true }] : (files ?? []);
+        const lifted = all.map((t) => (t.liftable && exactlyRememberable(t.name) ? harnessLift(t.name, s, layered.rules, layered.lifts) : undefined));
         const miss = lifted.findIndex((l) => l === undefined);
-        if (targets.length === 0 || miss >= 0) return { decision: "ask", reason: "harness", rule: HARNESS_ASK_RULE, layer: "local", command: targets[miss]?.name ?? specificOf(names) } satisfies Explained;
-        return { decision: "allow", reason: "remembered", rule: lifted[0]!.id, layer: lifted[0]!.layer, command: targets[0]!.name } satisfies Explained;
+        const remember = all.length === 0 || all.some((t) => !t.liftable) ? { remember: false as const } : {};
+        if (all.length === 0 || miss >= 0) return { decision: "ask", reason: "harness", rule: HARNESS_ASK_RULE, layer: "local", command: all[miss]?.name ?? specific, ...remember } satisfies Explained;
+        return { decision: "allow", reason: "remembered", rule: lifted[0]!.id, layer: lifted[0]!.layer, command: all[0]!.name } satisfies Explained;
       }
       return { decision: "allow", reason: "sandbox", command } satisfies Explained;
     });

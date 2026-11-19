@@ -125,9 +125,10 @@ export interface Lifts {
 const NO_LIFTS: Lifts = { remembered: new Map(), projectIds: [] };
 
 /**
- * A file tool's targets as the kernel resolves them (`path-rules.ts` `fileTargets`): each one's
- * name, `tool:<Tool>(<resolved path>)`, and whether a remembered allow of it may lift an ask
- * (not when its `..` walk reaches another file). Null: a path does not normalise (never lifted).
+ * A file tool's targets as the kernel resolves them (`path-rules.ts` `RequestPaths.targets`):
+ * each one's name, `tool:<Tool>(<resolved path>)`, and whether a remembered allow of it may lift
+ * an ask (not when its `..` walk reaches another file). Null: never lifted (a search, a path that
+ * does not normalise or is not resolved, more than `MAX_TARGETS`, an oversized input).
  */
 export type FileTargets = readonly { readonly name: string; readonly liftable: boolean }[] | null;
 
@@ -197,17 +198,19 @@ export class RuleSet {
    * The strictest outcome over every name a call could be, with the name it was decided on. A
    * bare tool name (`tool:X`) is never remembered (`remember.ts`), so an ask on it stands for the
    * request: its card names `specific` (the request's most specific name), whose remembered allow
-   * lifts it for this request only. A file tool's (`files`, `path-rules.ts` `fileTargets`) card
+   * lifts it for this request only. A file tool's (`files`, `path-rules.ts` `RequestPaths`) card
    * names a target's resolved path instead, and only remembered allows of every target's resolved
-   * name lift its asks, bare or not (review B-1 of 87d6dc149: a link's spelling never lifts).
+   * name lift its asks, bare or not (review B-1 of 87d6dc149: a link's spelling never lifts); an
+   * ask none could lift (null, or a target never liftable) says `remember: false` for its card.
    */
-  decide(commands: readonly string[], session: Session | undefined, resolved: Resolved, specific?: string, files?: FileTargets): RuleOutcome & { readonly command?: string } {
-    let ask: (RuleOutcome & { readonly command: string }) | undefined;
+  decide(commands: readonly string[], session: Session | undefined, resolved: Resolved, specific?: string, files?: FileTargets): RuleOutcome & { readonly command?: string; readonly remember?: false } {
+    let ask: (RuleOutcome & { readonly command: string; readonly remember?: false }) | undefined;
+    const never = files === null || (files !== undefined && (files.length === 0 || files.some((t) => !t.liftable)));
     for (const command of commands) {
       const stand = specific !== undefined && specific !== command && BARE_TOOL.test(command) ? specific : undefined;
       const o = this.evaluate({ command, ...(stand === undefined ? {} : { liftedBy: stand }), ...(files === undefined ? {} : { files }), ...(session === undefined ? {} : { session }), resolved });
       if (o.effect === "deny") return { ...o, command };
-      if (o.effect === "ask") ask ??= { ...o, command: (files === undefined ? undefined : this.#cardOf(o.rule, files, session)) ?? stand ?? command };
+      if (o.effect === "ask") ask ??= { ...o, command: (files === undefined ? undefined : this.#cardOf(o.rule, files, session)) ?? stand ?? command, ...(never ? { remember: false as const } : {}) };
     }
     return ask ?? { effect: "allow" };
   }

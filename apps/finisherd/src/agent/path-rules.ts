@@ -33,22 +33,37 @@
 //   hit to (`tool:<Tool>(<real path>)`), never the link's spelling, so retargeting a link never
 //   carries a lift to another file (review S-A blocker). A hit whose `..` walk resolves elsewhere
 //   than its normalised path is named by that walk (the file at risk) and never lifted, and a
-//   path that does not normalise is never lifted. `fileTargets` gives the same names to a file
-//   tool's bare and text rules and to `harness.ask` (`permissions.ts`). A request
+//   path that does not normalise is never lifted. `RequestPaths.targets` gives the same names to
+//   a file tool's bare and text rules and to `harness.ask` (`permissions.ts`). A request
 //   with several targets (`apply_patch`) is lifted only when every target that hits the rule is
 //   lifted by its own remembered allow; its card names the first one that is not (review S1).
+//   **A search is never lifted** (Glob, Grep, LS, `workspace_list`; coordinator decision on N-1
+//   of the 317f7eb1 re-check): its root names neither what it reads below it nor where a Glob
+//   pattern points (`<home>/.ssh/*` searched from the workspace), so its asks always ask. Single
+//   path reads and writes and `apply_patch` keep their lifts. Neither is a tool the CLI-home
+//   guard reads paths of that is no file tool and not one of `NON_FILE_TOOLS` (`liftClass`: a
+//   new CLI tool fails safe until it is classified). A card nothing can lift says
+//   `remember: false` (`PathRuleHit.remember`, `RuleSet.decide`, `permissions.ts`).
 // - **Cost:** a rule's folder is resolved off the event loop (`realpathAsync`), cached for
 //   `RESOLVE_TTL_MS` per file system and folder text, and waited for at most `RESOLVE_WAIT_MS`
 //   from when its resolution started; one that has not answered by then (an offline mount) is
 //   used by its lexical normalisation, and is never asked again while its first ask is pending.
+//   The request's own paths (`RequestPaths`) are resolved once per decision, shared by the path
+//   rules, the rule set's lifts and `harness.ask`, and only when one of them needs them: a path
+//   rule that applies, or an ask a remembered allow might lift. They are never resolved for an
+//   oversized input, nor past `MAX_TARGETS` targets (16), and are walked synchronously only once
+//   a probe off the loop answered within its wait (`path-probe.ts`); in each of those cases the
+//   request is one that does not normalise: never lifted, and it meets every path rule of its
+//   family (fail closed).
 //
 // Shell commands (`tool:Bash(…)`) are not file tools: their rules match the command's text, a
 // best effort (spec §7.4). A swap of a link after the decision is the race the module docs of
 // `cli-paths.ts` describe.
 import type { Rule, Session } from "@finisher/contracts";
-import { cliResolve, globRoot, type Spelled, spell } from "./cli-paths.ts";
+import { cliResolve, globRoot, guarded, PATH_MAX, type Spelled, spell } from "./cli-paths.ts";
 import { envOf, foldFor, type PathEnv } from "./cli-kernel.ts";
 import { globMatch } from "./glob.ts";
+import { answered, kernelPathAsync } from "./path-probe.ts";
 import { type FileTargets, holds, type Lifts, NOTHING_RESOLVED, RuleSet } from "./rules.ts";
 
 /** The read tools and the field holding each one's path (`search`: its root, the workspace without one). */
@@ -60,6 +75,14 @@ const READS: Readonly<Record<string, { readonly field: string; readonly search: 
   LS: { field: "path", search: true },
   workspace_list: { field: "path", search: true },
 };
+/** The read family (module docs, "Families"). */
+export const READ_TOOLS: ReadonlySet<string> = new Set(Object.keys(READS));
+/** The searches: never lifted by a remembered allow (module docs, "Lifts"). */
+export const SEARCH_TOOLS: ReadonlySet<string> = new Set(Object.keys(READS).filter((t) => READS[t]!.search));
+/** The tools a CLI asks for that name no file (`claude/launch.ts` `ASKED_TOOLS`): lifted by their text. */
+export const NON_FILE_TOOLS: ReadonlySet<string> = new Set(["WebFetch", "WebSearch", "Skill"]);
+/** The most targets a request may name and still be lifted (module docs, "Cost"). */
+export const MAX_TARGETS = 16;
 /** The write tools' path fields, in order (`permissions.ts` `WRITE_TOOLS`). */
 const WRITE_FIELDS = ["file_path", "notebook_path", "path"] as const;
 /** How long a rule folder's resolution is reused (module docs, "Cost"). */
@@ -95,6 +118,8 @@ export interface PathRuleHit {
    * `..` walk where that differs), or `tool:<Tool>(<text>)` when the path does not normalise.
    */
   readonly command: string;
+  /** An ask no remembered allow can lift (module docs, "Lifts"): its card offers no remember. */
+  readonly remember?: false;
 }
 
 const field = (input: unknown, key: string): unknown => (input !== null && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>)[key] : undefined);
@@ -203,33 +228,6 @@ interface Resolution {
   startedAt: number;
 }
 const resolutions = new WeakMap<PathEnv, Map<string, Resolution>>();
-
-/** `kernelPath` off the event loop: `realpath` of the longest existing prefix, the rest as written; null where it cannot be resolved. */
-async function kernelPathAsync(p: string, env: PathEnv): Promise<string | null> {
-  const realpath = env.realpathAsync ?? (async (x: string) => env.realpath(x));
-  const lstat = env.lstatAsync ?? (async (x: string) => env.lstat(x));
-  const { path } = env;
-  const rest: string[] = [];
-  let cur = p;
-  for (;;) {
-    try {
-      const real = await realpath(cur);
-      return rest.length === 0 ? real : path.join(real, ...rest.reverse());
-    } catch (e) {
-      if ((e as { code?: unknown }).code !== "ENOENT") return null;
-      try {
-        await lstat(cur);
-        return null;
-      } catch {
-        // Missing: its parent decides.
-      }
-      const up = path.dirname(cur);
-      if (up === cur) return null;
-      rest.push(path.basename(cur));
-      cur = up;
-    }
-  }
-}
 
 /** Each folder's kernel view, as far as it is known within its wait (module docs, "Cost"). */
 async function resolveFolders(folders: ReadonlySet<string>, env: PathEnv): Promise<ReadonlyMap<string, string | null | undefined>> {
@@ -351,19 +349,99 @@ function targetOf(v: Spelled): { readonly path: string; readonly liftable: boole
 }
 
 /**
- * A file tool's targets for a card and its lifts (`RuleSet.decide`, `harness.ask`; review B-1 of
- * 87d6dc149): each path it names (a search's root), spelled as the path rules spell it.
- * Undefined: `tool` is no file tool; null: a path does not normalise.
+ * How a remembered allow may lift a tool's asks (module docs, "Lifts"): `file`, by its targets'
+ * resolved names; `text`, by its text (no file tool); `never`: a search, or a tool whose paths
+ * the CLI-home guard reads (`guards`) that is neither a file tool nor an explicit non-file one.
  */
-export function fileTargets(tool: string, input: unknown, ctx: PathRuleContext): FileTargets | undefined {
-  if (familyOf(tool, ctx.writeTools) === undefined) return undefined;
-  const env = envOf(ctx.platform);
-  const spelled = spellingOf(tool, input, ctx, env, cwdOf(ctx, env));
-  if (spelled === null) return null;
-  return spelled.targets.map((views) => {
-    const t = targetOf(views[0]!);
-    return { name: `tool:${tool}(${t.path})`, liftable: t.liftable };
-  });
+export function liftClass(tool: string, writes: ReadonlySet<string>, guards: (tool: string) => boolean = guarded): "file" | "text" | "never" {
+  if (SEARCH_TOOLS.has(tool)) return "never";
+  if (familyOf(tool, writes) !== undefined) return "file";
+  return guards(tool) && !NON_FILE_TOOLS.has(tool) ? "never" : "text";
+}
+
+/** The paths a request names as written (a Glob's pattern too), and how many targets they are; null when it names none. */
+function rawOf(tool: string, input: unknown): { readonly raw: readonly unknown[]; readonly targets: number } | null {
+  const read = READS[tool];
+  if (read === undefined) {
+    const raw = tool === "apply_patch" ? patchPaths(input) : [WRITE_FIELDS.map((k) => field(input, k)).find((x) => x !== undefined && x !== null && x !== "")];
+    return raw === null ? null : { raw, targets: raw.length };
+  }
+  const base = field(input, read.field);
+  const pattern = tool === "Glob" ? field(input, "pattern") : undefined;
+  if (typeof pattern !== "string") return { raw: [base], targets: 1 };
+  // The pattern's literal part, under the search's root when relative (`globRoot`'s, roughly: a probe).
+  const literal = pattern.trim().slice(0, pattern.trim().search(/[*?[\]{}]|$/));
+  const rooted = typeof base === "string" && !literal.startsWith("~") && !/^([\\/]|[A-Za-z]:)/.test(literal) ? `${base.trim()}/${literal}` : literal;
+  return { raw: [base, rooted], targets: 1 };
+}
+
+/** What a probe of `raw` touches (`path-probe.ts` `answered`): the workspace, each text as written and, with `..`, as the CLI normalises it. */
+function probesOf(raw: readonly unknown[], workspace: string, home: string | undefined, env: PathEnv): string[] {
+  const out = [workspace];
+  for (const v of raw) {
+    if (typeof v !== "string" || v.length > PATH_MAX || v.includes("\0")) continue;
+    const t = v.trim();
+    if ((t === "~" || t.startsWith("~/")) && home === undefined) continue;
+    const text = t === "~" ? home! : t.startsWith("~/") ? env.path.join(home!, t.slice(2)) : t;
+    out.push(env.path.isAbsolute(text) ? text : `${workspace}${env.path.sep}${text}`);
+    // With `..` the CLI's normalised path is another walk than the text's (else the same components).
+    const lexical = /(^|[\\/])\.\.([\\/]|$)/.test(text) ? cliResolve(v, workspace, home ?? "", env) : null;
+    if (lexical !== null) out.push(lexical);
+  }
+  return out;
+}
+
+/**
+ * A request's paths (module docs, "Cost"): resolved once, and only when a decision first needs
+ * them (a path rule that applies, an ask a remembered allow might lift); never for an oversized
+ * input or past `MAX_TARGETS`, and never walked unless a probe off the loop answered first.
+ */
+export class RequestPaths {
+  readonly class: "file" | "text" | "never";
+  readonly #tool: string;
+  readonly #input: unknown;
+  readonly #ctx: PathRuleContext;
+  readonly #big: boolean;
+  #resolved: Promise<{ readonly spelled: Spelling; readonly cwd: string | undefined }> | undefined;
+
+  constructor(tool: string, input: unknown, ctx: PathRuleContext, big: boolean) {
+    this.class = liftClass(tool, ctx.writeTools);
+    this.#tool = tool;
+    this.#input = input;
+    this.#ctx = ctx;
+    this.#big = big;
+  }
+
+  /** The request's spellings and the workspace's real path (null: one does not normalise, or is not resolved). */
+  spelling(): Promise<{ readonly spelled: Spelling; readonly cwd: string | undefined }> {
+    return (this.#resolved ??= this.#resolve());
+  }
+
+  async #resolve(): Promise<{ readonly spelled: Spelling; readonly cwd: string | undefined }> {
+    const none = { spelled: null, cwd: undefined };
+    const { workspace } = this.#ctx;
+    const raw = rawOf(this.#tool, this.#input);
+    if (this.#big || workspace === undefined || raw === null || raw.targets > MAX_TARGETS) return none;
+    const env = envOf(this.#ctx.platform);
+    if (!(await answered(probesOf(raw.raw, workspace, this.#ctx.requestHome, env), env))) return none;
+    const cwd = cwdOf(this.#ctx, env);
+    return { spelled: spellingOf(this.#tool, this.#input, this.#ctx, env, cwd), cwd };
+  }
+
+  /**
+   * The targets a card names and a remembered allow lifts (`RuleSet.decide`, `harness.ask`;
+   * review B-1 of 87d6dc149): each path the request names, spelled as the path rules spell it.
+   * Undefined: the tool is lifted by its text; null: never lifted (module docs, "Lifts").
+   */
+  async targets(): Promise<FileTargets | undefined> {
+    if (this.class !== "file") return this.class === "text" ? undefined : null;
+    const { spelled } = await this.spelling();
+    if (spelled === null) return null;
+    return spelled.targets.map((views) => {
+      const t = targetOf(views[0]!);
+      return { name: `tool:${this.#tool}(${t.path})`, liftable: t.liftable };
+    });
+  }
 }
 
 /** Whether one normalised pattern reaches one folded view (module docs). */
@@ -379,7 +457,7 @@ function reaches(p: Pattern, view: string, search: boolean, env: PathEnv): boole
  * The path rule (module docs) that decides a file-tool request, deny before ask and an ask by
  * layer (`RuleSet`'s order), or undefined: none applies, or `tool` is no file tool.
  */
-export async function pathRuleHit(rules: readonly Rule[], s: Session, tool: string, input: unknown, ctx: PathRuleContext): Promise<PathRuleHit | undefined> {
+export async function pathRuleHit(rules: readonly Rule[], s: Session, tool: string, ctx: PathRuleContext, paths: RequestPaths): Promise<PathRuleHit | undefined> {
   const family = familyOf(tool, ctx.writeTools);
   if (family === undefined) return undefined;
   const set = new RuleSet(rules, ctx.lifts);
@@ -393,8 +471,7 @@ export async function pathRuleHit(rules: readonly Rule[], s: Session, tool: stri
   if (applicable.length === 0) return undefined;
   const env = envOf(ctx.platform);
   const fold = foldFor(env.platform);
-  const cwd = cwdOf(ctx, env);
-  const spelled = spellingOf(tool, input, ctx, env, cwd);
+  const { spelled, cwd } = await paths.spelling();
   const lexical = spelled === null ? [] : applicable.map((r) => lexicalCached(split(r.command)!.path, cwd, ctx.home, env));
   const real = await resolveFolders(new Set(lexical.flatMap((l) => (l.folder === undefined ? [] : [l.folder]))), env);
   let ask: PathRuleHit | undefined;
@@ -402,6 +479,8 @@ export async function pathRuleHit(rules: readonly Rule[], s: Session, tool: stri
     // The card's command: the first hit target no remembered allow lifts (else the first hit).
     let command: string | undefined;
     let lifted: boolean;
+    // A search, or a hit no remembered allow can lift (module docs, "Lifts"): its card offers no remember.
+    let never = spelled === null || spelled.search;
     if (spelled === null) {
       // A path that does not normalise has no resolved file to remember: never lifted.
       command = `tool:${tool}(${ctx.text})`;
@@ -415,14 +494,15 @@ export async function pathRuleHit(rules: readonly Rule[], s: Session, tool: stri
         if (hit === undefined) continue;
         const t = targetOf(hit);
         const named = `tool:${tool}(${t.path})`;
-        const covered = t.liftable && set.lifts(r, named, s);
+        never ||= !t.liftable;
+        const covered = !never && set.lifts(r, named, s);
         if (command === undefined || (lifted && !covered)) command = named;
         lifted &&= covered;
       }
     }
     if (command === undefined) continue;
     if (r.effect === "deny") return { effect: "deny", rule: r, command };
-    if (ask === undefined && !lifted) ask = { effect: "ask", rule: r, command };
+    if (ask === undefined && !lifted) ask = { effect: "ask", rule: r, command, ...(never ? { remember: false as const } : {}) };
   }
   return ask;
 }
