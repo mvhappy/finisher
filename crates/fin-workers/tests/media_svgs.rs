@@ -334,6 +334,49 @@ fn replay_reference_is_the_cpu_reference() {
     );
 }
 
+/// A replay trusts nothing in its directory (review of 6D Task 25, S1): without `--reference`
+/// or `--trust-checks` the directory's `in/svg-checks.json` is not granted, so its SVG is never
+/// converted (`LAYER_UNAVAILABLE {reason: svgUnchecked}`), however the file vouches for it; with
+/// `--trust-checks` it is drawn.
+#[test]
+fn replay_grants_checks_only_when_trusted() {
+    if !gpu_or_skip("replay_grants_checks_only_when_trusted") {
+        return;
+    }
+    let fx = Svg::new(LOGO);
+    for (flags, drawn) in [(&[][..], false), (&["--trust-checks"][..], true)] {
+        let job = fx.job();
+        std::fs::write(
+            job.path("in/params.json"),
+            serde_json::to_vec(&fx.params()).unwrap(),
+        )
+        .unwrap();
+        let out = std::process::Command::new(support::BIN)
+            .args(["media", "--replay", job.dir.path().to_str().unwrap()])
+            .arg("--originals-anywhere")
+            .args(flags)
+            .env_clear()
+            .envs(worker_env())
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{flags:?}: {} {}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let answer: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let res: LookResult = serde_json::from_value(answer["result"].clone()).unwrap();
+        if drawn {
+            assert!(res.skipped.is_empty(), "{flags:?}: {:?}", res.skipped);
+        } else {
+            let skip = serde_json::to_value(&res.skipped).unwrap();
+            assert_eq!(skip[0]["code"], "LAYER_UNAVAILABLE", "{skip}");
+            assert_eq!(skip[0]["details"]["reason"], "svgUnchecked", "{skip}");
+        }
+    }
+}
+
 struct NoFonts;
 
 impl fin_text::FontBytes for NoFonts {

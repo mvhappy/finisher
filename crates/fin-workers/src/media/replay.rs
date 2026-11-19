@@ -1,12 +1,16 @@
-//! `fin-workers media --replay <jobdir> [--params <file>] [--originals-anywhere] [--reference]`
-//! (spec §3.3): runs a `media.look` or a `media.render` job directory without a host, for bug
-//! reports and tests. The params are `--params <file>`, else `<jobdir>/in/params.json` (a
-//! render's, as its `prepare` writes them, carry a `template`: 6E plan Task 12); the inputs are
-//! the directory's `in/snapshot.json` and `in/manifest.json` (and a look's
-//! `in/svg-checks.json` and `in/template-checks.json` when the directory has them, as its host
-//! grants them), the PNGs or the export go to its `out/`. With `--reference` a look draws its
-//! frames with the CPU reference compositor over the same pictures and opens no GPU: the
-//! oracle of every layer kind (6D Task 25; a test-hooks build's, as the reference is test-only).
+//! `fin-workers media --replay <jobdir> [--params <file>] [--originals-anywhere]
+//! [--trust-checks] [--reference]` (spec §3.3): runs a `media.look` or a `media.render` job
+//! directory without a host, for bug reports and tests. The params are `--params <file>`, else
+//! `<jobdir>/in/params.json` (a render's, as its `prepare` writes them, carry a `template`: 6E
+//! plan Task 12); the inputs are the directory's `in/snapshot.json` and `in/manifest.json`, the
+//! PNGs or the export go to its `out/`. A look's `in/svg-checks.json` and
+//! `in/template-checks.json` are granted, as its host grants them, only with `--trust-checks`
+//! (or `--reference`): they vouch for bytes that resvg and thorvg then convert in this process,
+//! without the cold worker's timeout and address-space limit, so a directory's own claims are
+//! never taken by default (its SVG and template layers are skipped as unchecked). With
+//! `--reference` a look draws its frames with the CPU reference compositor over the same
+//! pictures and opens no GPU: the oracle of every layer kind (6D Task 25; a test-hooks build's,
+//! as the reference is test-only).
 //! The family runs over an in-memory envelope exactly as under a host; the job's answer is
 //! printed as one JSON line, `{"result": …}` (exit 0) or `{"error": …}` (exit 1). Exit 2 for
 //! usage errors.
@@ -67,7 +71,7 @@ impl Write for Capture {
 fn usage(msg: &str) -> ! {
     eprintln!("fin-workers: {msg}");
     eprintln!(
-        "usage: fin-workers media --replay <jobdir> [--params <file>] [--originals-anywhere] [--reference]"
+        "usage: fin-workers media --replay <jobdir> [--params <file>] [--originals-anywhere] [--trust-checks] [--reference]"
     );
     std::process::exit(2)
 }
@@ -92,20 +96,22 @@ fn kind_of(params: &Value) -> &'static str {
     }
 }
 
-/// The `start` a host would send for `params` over the directory `root`.
-pub fn start(root: &Path, params: Value) -> Start {
+/// The `start` a host would send for `params` over the directory `root`; with `trust_checks`
+/// the directory's check files are granted too.
+pub fn start(root: &Path, params: Value, trust_checks: bool) -> Start {
     let grant = |name: &str, mode| FileGrant {
         name: name.into(),
         path: root.join(name.trim_end_matches('/')),
         mode,
         bytes: None,
     };
-    // A look's passing checks (6D Decisions 13, 15): granted as its host grants them, when the
-    // directory has them as files (opened no-follow; a directory without them draws no SVG or
-    // template layer).
+    // A look's passing checks (6D Decisions 13, 15): granted as its host grants them, when
+    // trusted and the directory has them as files (opened no-follow).
     let checks = [SVG_CHECKS_FILE, TEMPLATE_CHECKS_FILE]
         .into_iter()
-        .filter(|name| fin_shm::checked_open(&root.join(name), MANIFEST_CAP).is_ok())
+        .filter(|name| {
+            trust_checks && fin_shm::checked_open(&root.join(name), MANIFEST_CAP).is_ok()
+        })
         .map(|name| grant(name, FileMode::Read));
     let mut files = vec![
         grant("in/snapshot.json", FileMode::Read),
@@ -140,10 +146,12 @@ pub fn main(args: &[String]) -> i32 {
     let mut params_file = None;
     let mut anywhere = false;
     let mut reference = false;
+    let mut trust_checks = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--originals-anywhere" => anywhere = true,
+            "--trust-checks" => trust_checks = true,
             // The CPU reference compositor is test-only (spec §13.2).
             "--reference" if cfg!(feature = "test-hooks") => reference = true,
             "--reference" => usage("--reference needs a build with test hooks"),
@@ -163,8 +171,11 @@ pub fn main(args: &[String]) -> i32 {
         .map(|p| absolute(p))
         .unwrap_or_else(|| root.join("in/params.json"));
     let params = read_params(&params_path).unwrap_or_else(|e| usage(&e));
-    let line = codec::encode(1, &HostMsg::Start(start(&root, params)))
-        .unwrap_or_else(|e| usage(&format!("the params do not fit a start: {e}")));
+    let line = codec::encode(
+        1,
+        &HostMsg::Start(start(&root, params, trust_checks || reference)),
+    )
+    .unwrap_or_else(|e| usage(&format!("the params do not fit a start: {e}")));
     let out = Capture::default();
     let chan = Channel {
         input: Box::new(Feed(std::io::Cursor::new(line))),
