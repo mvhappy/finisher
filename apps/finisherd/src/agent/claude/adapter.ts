@@ -35,7 +35,7 @@ import type { SandboxedChild, SessionSandbox, SessionSandboxDeps } from "../sand
 import { claudeAutoMode, claudeBashSandbox, claudeCodeSettings } from "../settings.ts";
 import { CLAUDE_CAPABILITIES, type ClaudeDetection, detectClaude, noAccount } from "./detect.ts";
 import { launchPlan, sessionUuid, writeLaunchFiles } from "./launch.ts";
-import { instanceSandbox, probeServer, sandboxKeys } from "./bash-sandbox.ts";
+import { instanceSandbox, probeServer, sandboxKeys, underFinisherProfile } from "./bash-sandbox.ts";
 import { startNotices } from "./auto.ts";
 import { gitBashMissing } from "./git-bash.ts";
 import { labelOf } from "./account.ts";
@@ -193,7 +193,7 @@ export function ClaudeCodeAdapter(deps: ClaudeDeps): ProviderAdapter {
         const settings = claudeCodeSettings(deps.sandbox.serverData);
         const mode = (deps.autoMode ?? (() => claudeAutoMode(settings)))() ? "auto" : "manual";
         const sandboxOn = (deps.bashSandbox ?? (() => claudeBashSandbox(settings)))();
-        const underProfile = box.mode === "launcher" && box.cliUnconfined === undefined;
+        const underProfile = underFinisherProfile(box);
         const finServer = spec.env.FIN_SERVER;
         const probeKeys = sandboxOn && !underProfile ? sandboxKeys(os, probeServer(finServer)) : undefined;
         const flags = { mode, ...(probeKeys === undefined ? {} : { bashSandboxKeys: probeKeys }) } as const;

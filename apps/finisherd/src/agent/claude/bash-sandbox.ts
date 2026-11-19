@@ -33,6 +33,7 @@
 //   `"unavailable"` (`unproven`); a recorded failure (the outside write went through: a silent
 //   fallback) is `"unavailable"` (`silentFallback`).
 import type { ProviderEvent } from "@finisher/contracts";
+import { type SessionSandbox, unconfinedOf } from "../sandbox-input.ts";
 import { UNCONFINED_BASH_RESIDUAL } from "./residuals.ts";
 
 /** The `sandbox` settings key (`launch.ts`' schema holds it to these values). */
@@ -62,6 +63,15 @@ export type BashSandboxState = "on" | "off" | "unavailable";
 
 /** Why an instance's sandbox is not on. */
 export type SandboxReason = "setting" | "windows" | "finisherProfile" | "notStarting" | "unproven" | "silentFallback";
+
+/**
+ * The CLI process runs under Finisher's own agent profile, which confines its `Bash` (module
+ * docs; review S1): the profile enforced and the CLI process not `direct` (`unconfinedOf` false).
+ * A launcher with Landlock off confines nothing, so it is not.
+ */
+export function underFinisherProfile(box: Pick<SessionSandbox, "mode" | "status" | "cliUnconfined"> | undefined): boolean {
+  return box !== undefined && unconfinedOf(box) === false;
+}
 
 /** The keys for `os` with `fin` reaching `finServer` (module docs); undefined on Windows. */
 export function sandboxKeys(os: NodeJS.Platform, finServer: string | undefined): SandboxSettings | undefined {
