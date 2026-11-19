@@ -262,3 +262,49 @@ fn a_twin_is_detected_by_nonce() {
             .any(|w| w.code == "SERVER_ID_SHARED")
     );
 }
+
+/// More than 64 files in `devices/`: compaction folds them into one claim set, and after the
+/// grace period deletes the folded claims. A device whose claim was folded still finds its
+/// namespace in the set.
+#[test]
+fn claim_sets_fold_and_a_returning_device_finds_its_namespace() {
+    let e = env();
+    let mut a = e.create("a");
+    commit(&mut a, "x1", vec![asset("/m/a.mov")]);
+    let t = tag(&a, 0);
+    for i in 0..70u32 {
+        let device = format!("{:012x}{}", u64::from(i) + 1, "0".repeat(52));
+        plant(
+            &e.dir,
+            &Claim {
+                device,
+                n: 0,
+                tag: format!("{i:04}"),
+                nonce: format!("n{i}"),
+            },
+        );
+    }
+    a.set_compaction_grace_for_test(std::time::Duration::from_secs(5));
+    a.compact(false).unwrap();
+    let sets = |dir: &Path| {
+        claim_files(dir)
+            .into_iter()
+            .filter(|n| n.starts_with("set-"))
+            .count()
+    };
+    assert_eq!(sets(&e.dir), 1, "{:?}", claim_files(&e.dir));
+    assert_eq!(claim_files(&e.dir).len(), 72);
+    // The grace period starts when a run sees the set; after it, the claims go.
+    a.compact(false).unwrap();
+    e.advance(6);
+    a.compact(false).unwrap();
+    assert_eq!(claim_files(&e.dir).len(), 1, "{:?}", claim_files(&e.dir));
+    // The device's own claim was folded: it still mints under its namespace after a rebuild.
+    let db = a.db_path().to_path_buf();
+    a.close().unwrap();
+    fs::remove_dir_all(db.parent().unwrap()).unwrap();
+    let mut a = e.open("a");
+    let c = commit(&mut a, "x2", vec![asset("/m/b.mov")]);
+    assert_eq!(c.bindings["$a"], format!("a2_{t}"));
+    assert_eq!(a.namespace(), Some((0, t)));
+}
