@@ -136,6 +136,24 @@ describe("the local frame reader", () => {
     expect(await p.reader.read(CTX, join(elsewhere, "x.png"), IMAGE_LIMITS.bytes)).toEqual({ refused: "outside" });
   });
 
+  test.skipIf(process.platform === "win32")("a backslash is part of a name off Windows, not a separator", async () => {
+    const p = project();
+    mkdirSync(join(p.dir, "workspace/shared/look/take\\one"), { recursive: true });
+    mkdirSync(join(p.dir, "workspace/shared/look/take/one"), { recursive: true });
+    const named = p.put("workspace/shared/look/take\\one/x.png", png(3, 3));
+    p.put("workspace/shared/look/take/one/x.png", png(5, 5));
+    expect(await p.reader.read(CTX, named, IMAGE_LIMITS.bytes)).toMatchObject({ width: 3, rel: "workspace/shared/look/take\\one/x.png" });
+  });
+
+  test.skipIf(process.platform === "win32")("a link anywhere below the project folder is refused, even inside the same root", async () => {
+    const p = project();
+    mkdirSync(join(p.dir, "workspace/shared/real"));
+    p.put("workspace/shared/real/x.png", png(2, 2));
+    symlinkSync(join(p.dir, "workspace/shared/real"), join(p.dir, "workspace/shared/alias"));
+    expect(await p.reader.read(CTX, "workspace/shared/alias/x.png", IMAGE_LIMITS.bytes)).toEqual({ refused: "outside" });
+    expect(await p.reader.read(CTX, "workspace/shared/real/x.png", IMAGE_LIMITS.bytes)).toMatchObject({ width: 2 });
+  });
+
   test("compares folders by name: a folder differing only in case is not the session's", async () => {
     const p = project();
     mkdirSync(join(p.dir, "workspace/s1"), { recursive: true });

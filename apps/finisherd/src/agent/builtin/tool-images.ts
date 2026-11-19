@@ -47,7 +47,7 @@ export interface FrameContext {
   readonly sessionId: string;
 }
 
-export type FrameRefusal = "outside" | "notFound" | "notFile" | "tooLarge" | "notPng";
+export type FrameRefusal = "outside" | "notFound" | "notFile" | "unreadable" | "tooLarge" | "notPng";
 
 export type FrameRead =
   | { readonly rel: string; readonly data: Buffer; readonly width: number; readonly height: number; readonly hash: string }
@@ -60,18 +60,28 @@ export interface FrameReader {
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
-const REFUSED_BY: Record<string, FrameRefusal> = { PATH_NOT_ALLOWED: "outside", FILE_TOO_LARGE: "tooLarge", ASSET_UNREADABLE: "notFile" };
+/** A `readBeneath` rejection as a refusal. */
+function refusalOf(e: unknown): FrameRefusal {
+  const { code, details } = (e ?? {}) as { code?: string; details?: { reason?: unknown } };
+  if (code === "PATH_NOT_ALLOWED") return "outside";
+  if (code === "FILE_TOO_LARGE") return "tooLarge";
+  if (code === "ASSET_UNREADABLE" && details?.reason === "NotAFile") return "notFile";
+  if (code === "ASSET_UNREADABLE") return "unreadable";
+  return "notFound";
+}
 
 /**
  * The open core's reader: the project folder `projectDir(projectId)` resolves. A frame is named
  * by its path under `workspace/<sessionId>/` or `workspace/shared/` (absolute, or relative to
  * the project folder), compared by name, so a folder differing only in case is another
  * folder. The root must be the project's own folder (its real path is its path: no link on the
- * way), and the file is read through fin-node's `readBeneath`, which opens it from the root's
- * open folder without following a symlink, decided on the open handle (Linux `openat2`
- * `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS`, elsewhere one no-follow open per component), and
- * never blocks on a FIFO. Agents write inside the two roots, never `workspace/` itself, so no
- * agent can swap a root.
+ * way), and the file is read through fin-node's `readBeneath`, decided on the open handle and
+ * never blocking on a FIFO: off Windows from the project folder's own open folder with no link
+ * anywhere below it (Linux `openat2` `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS`, else one no-follow
+ * open per component), so the path is the file's; on Windows from the root's, with no reparse
+ * point at the root or the file and the handle's final path inside the root. A sandboxed agent
+ * writes inside the two roots, never `workspace/` or the project folder (§8.1); a process that
+ * can swap those runs with the user's own rights and could read the file itself.
  */
 export function localFrameReader(projectDir: (projectId: string) => string | undefined): FrameReader {
   return {
@@ -86,15 +96,17 @@ export function localFrameReader(projectDir: (projectId: string) => string | und
       };
       // An absolute path fin printed may spell the project folder as given, not as resolved.
       const rel = inside(project) ?? inside(dir);
-      const segs = rel?.split(/[\\/]+/) ?? [];
+      // Windows separates by either slash; elsewhere a backslash is part of a name.
+      const segs = rel?.split(process.platform === "win32" ? /[\\/]+/ : "/") ?? [];
       if (segs.length < 3 || segs[0] !== "workspace" || (segs[1] !== ctx.sessionId && segs[1] !== "shared") || segs.some((x) => x === "" || x === "." || x === "..")) return { refused: "outside" };
       const root = join(project, "workspace", segs[1]!);
       if ((await realpath(root).catch(() => "")) !== root) return { refused: "outside" };
+      const base = process.platform === "win32" ? root : project;
       let data: Buffer;
       try {
-        data = await readBeneath(root, join(root, ...segs.slice(2)), maxBytes);
+        data = await readBeneath(base, join(root, ...segs.slice(2)), maxBytes);
       } catch (e) {
-        return { refused: REFUSED_BY[(e as { code?: string }).code ?? ""] ?? "notFound" };
+        return { refused: refusalOf(e) };
       }
       if (data.length < 24 || !data.subarray(0, 8).equals(PNG) || data.toString("latin1", 12, 16) !== "IHDR") return { refused: "notPng" };
       return { rel: segs.join("/"), data, width: data.readUInt32BE(16), height: data.readUInt32BE(20), hash: blake3Hex(data) };
@@ -127,6 +139,7 @@ const REFUSED: Record<FrameRefusal, string> = {
   outside: "outside this session's workspace and workspace/shared",
   notFound: "not found",
   notFile: "not a regular file",
+  unreadable: "could not be read",
   tooLarge: "larger than the image limit; call fin look again with a smaller --size of the same aspect",
   notPng: "not a PNG",
 };
