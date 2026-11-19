@@ -1019,7 +1019,7 @@ F2. **Hosts where Landlock is disabled (amends decision 6).** On a Linux host wi
 14. **D31 lists Windows 10 22H2,** which has been out of support since 14 October 2025. Resolved by decision 9: D31 is Windows 11 only (arch D31 updated).
 15. **cp §6.4** deletes a job's directory when the job ends, with no step in which the family moves its outputs; sub-project 6 asks for an `onSucceeded` hook (§3.2 item 3).
 16. **cp §6.3** has no pool for hardware encoder sessions and no RAM-scaled memory limits; sub-project 6 asks for `hwenc` and the limits (§3.2 items 2 and 5).
-17. **Cross-design naming:** pl revision 2 (§2, §3.5) calls the one worker binary `fin-worker` with roles `library` and `media`; cp revision 3 and the coordinator's decision call it **`fin-workers <family>`**, which this spec uses. Sub-project 8 should rename.
+17. **Cross-design naming:** pl revision 2 (§2, §3.5) calls the one worker binary `fin-worker` with roles `library` and `media`; cp revision 3 and the coordinator's decision call it **`fin-workers <family>`**, which this spec uses. Spec 8 now uses it too (2026-11-19, Gitea #153).
 18. **Cross-design references:** pl cites media §8.4 for loudness; in this revision loudness is §8.6 (§8.4 is the built-in audio effects).
 19. **AGENTS.md vs decision 2:** AGENTS.md says "No GPL/LGPL/AGPL/SSPL/EUPL dependencies in shipped code"; with the Electron ffmpeg exception, its wording should match arch §18's ("in Finisher's code") or name the exception. Deferred by follow-up decision F4; the shell question is closed (2026-11-18, Gitea #197), and AGENTS.md stays unchanged.
 20. **Arch §12.1 and §27.3 assume hardware H.264/HEVC encoders for export;** decision 9 limits export to OS vendors' encoders and drops built-in HEVC encoding (§6.2).
