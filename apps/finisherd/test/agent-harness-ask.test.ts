@@ -195,12 +195,30 @@ describe("harness.ask (AM-2)", () => {
     expect(await explain(READ)).toMatchObject(HARNESS_ASK);
   });
 
-  test("remembered_allow_now_lifts_user_ask_tool_rule: the wired lifts reach an ask tool:* rule (R9)", async () => {
+  test("remembered_allow_now_lifts_user_ask_tool_rule: a bare ask tool:X card carries the request's name, whose remember lifts it (R9, S-B)", async () => {
     settingsRules("settings.json", [{ id: "fetch", effect: "ask", command: "tool:WebFetch" }]);
     const fetch = { tool: "WebFetch", input: { url: "https://a.example" } };
-    expect(await explain(fetch)).toMatchObject({ decision: "ask", reason: "rule", rule: "fetch", layer: "user" });
-    remembered("tool:WebFetch");
+    const card = await explain(fetch);
+    // The card names the request, never the bare tool (a bare name is never remembered).
+    expect(card).toEqual({ decision: "ask", reason: "rule", rule: "fetch", layer: "user", command: "tool:WebFetch(https://a.example)" });
+    rememberCard(card.command);
     expect(await explain(fetch)).toMatchObject({ decision: "allow", reason: "sandbox" });
+    // That request only: another URL still asks.
+    expect(await explain({ tool: "WebFetch", input: { url: "https://b.example" } })).toMatchObject({ decision: "ask", rule: "fetch", command: "tool:WebFetch(https://b.example)" });
+    // A CLI harness's request is lifted past both asks by the same remembered rule.
+    expect(await explain(cli("WebFetch", { url: "https://a.example" }))).toMatchObject({ decision: "allow", reason: "remembered" });
+  });
+
+  test("bare_ask_lift_never_reaches_deny_or_managed (S-B): a remembered exact allow lifts neither", async () => {
+    const fetch = { tool: "WebFetch", input: { url: "https://a.example" } };
+    rememberCard("tool:WebFetch(https://a.example)");
+    settingsRules("settings.json", [{ id: "fetch", effect: "deny", command: "tool:WebFetch" }]);
+    expect(await explain(fetch)).toMatchObject({ decision: "deny", rule: "fetch", layer: "user" });
+    settingsRules("settings.json", []);
+    settingsRules("managed-settings.json", [{ id: "m", effect: "ask", command: "tool:WebFetch" }]);
+    expect(await explain(fetch)).toMatchObject({ decision: "ask", reason: "rule", rule: "m", layer: "managed", command: "tool:WebFetch(https://a.example)" });
+    // A bare name is still never remembered.
+    expect(() => rememberCard("tool:WebFetch")).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "notExact" }) }));
   });
 
   test("managed_ask_still_not_lifted", async () => {

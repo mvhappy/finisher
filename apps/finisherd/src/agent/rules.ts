@@ -138,8 +138,8 @@ export class RuleSet {
    * One name's outcome: a `deny` anywhere, else the highest-layer `ask` no remembered allow of
    * exactly this name lifts (a managed one never is), else `allow`.
    */
-  evaluate(input: { readonly command: string; readonly principal?: Principal; readonly session?: Session; readonly resolved: Resolved }): RuleOutcome {
-    const covered = this.#covered([input.command], input.session);
+  evaluate(input: { readonly command: string; readonly liftedBy?: string; readonly principal?: Principal; readonly session?: Session; readonly resolved: Resolved }): RuleOutcome {
+    const covered = this.#covered(input.liftedBy === undefined ? [input.command] : [input.command, input.liftedBy], input.session);
     let ask: Rule | undefined;
     for (const rule of this.rules) {
       if (rule.effect === "allow" || !globMatch(rule.command, input.command) || !holds(rule.where, input.session, input.resolved)) continue;
@@ -173,17 +173,26 @@ export class RuleSet {
     return projects.length > 0 && projects.every((p) => covered.has(p));
   }
 
-  /** The strictest outcome over every name a call could be, with the name it was decided on. */
-  decide(commands: readonly string[], session: Session | undefined, resolved: Resolved): RuleOutcome & { readonly command?: string } {
+  /**
+   * The strictest outcome over every name a call could be, with the name it was decided on. A
+   * bare tool name (`tool:X`) is never remembered (`remember.ts`), so an ask on it stands for the
+   * request: its card names `specific` (the request's most specific name), whose remembered allow
+   * lifts it for this request only.
+   */
+  decide(commands: readonly string[], session: Session | undefined, resolved: Resolved, specific?: string): RuleOutcome & { readonly command?: string } {
     let ask: (RuleOutcome & { readonly command: string }) | undefined;
     for (const command of commands) {
-      const o = this.evaluate({ command, ...(session === undefined ? {} : { session }), resolved });
+      const stand = specific !== undefined && specific !== command && BARE_TOOL.test(command) ? specific : undefined;
+      const o = this.evaluate({ command, ...(stand === undefined ? {} : { liftedBy: stand }), ...(session === undefined ? {} : { session }), resolved });
       if (o.effect === "deny") return { ...o, command };
-      if (o.effect === "ask") ask ??= { ...o, command };
+      if (o.effect === "ask") ask ??= { ...o, command: stand ?? command };
     }
     return ask ?? { effect: "allow" };
   }
 }
+
+/** A bare tool name: `tool:X`, no input text. */
+const BARE_TOOL = /^tool:[^(]*$/;
 
 /** The rule a CLI harness's request no rule decided asks under (`harnessLift`; never stored or listed). */
 export const HARNESS_ASK_RULE = "harness.ask";

@@ -49,7 +49,8 @@
 //   `remember: false` where no remembered rule could lift it: under the managed
 //   `sandbox.notEnforced` rule (a shell while the session is unconfined), or when its command is
 //   not exactly rememberable (`remember.ts` `exactlyRememberable`: a `*`, a character a rule
-//   cannot hold, past 200 characters). `approvals.ts` refuses an answer with `remember` on it.
+//   cannot hold, past 200 characters, a bare tool name). `approvals.ts` refuses an answer with
+//   `remember` on it.
 // - `userInput` requests have no one to answer them yet: the provider is told to go on without.
 import type { Approval, FinError, Harness, ProviderEvent, Session } from "@finisher/contracts";
 import { Effect, Exit } from "effect";

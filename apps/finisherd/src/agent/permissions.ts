@@ -38,7 +38,9 @@
 // - **Remembered allows lift asks here too** (7B Decision 12, wired by AM-0): the rule layers'
 //   `lifts` are passed to the rule set and to the path rules, so a person's remembered allow of
 //   exactly a request's name lifts a matching user, project, local or role `ask tool:*` rule
-//   (never a managed one, never a `deny`), a path rule's ask included (`path-rules.ts`).
+//   (never a managed one, never a `deny`), a path rule's ask included (`path-rules.ts`). A bare
+//   `ask tool:X` rule's card names the request's most specific name, never the bare tool (which
+//   is never remembered); a remembered allow of that name lifts it for that request only.
 // - **While the `agent` profile is not enforced** (owner Q3a, 2026-11-12; the request's
 //   `unconfined`: its session sandbox runs `direct`, or under a launcher that confines nothing;
 //   `"cli"` when only the CLI process starts `direct`, owner question O5, and then only the
@@ -224,7 +226,7 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
       const big = text.length > TOOL_TEXT_MAX;
       const names = namesOf(req.tool, big ? "" : text);
       // The lifts are the layers' own (a big input's renamed rules match no remembered allow).
-      const o = new RuleSet(big ? naming(layered.rules, req.tool) : layered.rules, layered.lifts).decide(names, s, NOTHING_RESOLVED);
+      const o = new RuleSet(big ? naming(layered.rules, req.tool) : layered.rules, layered.lifts).decide(names, s, NOTHING_RESOLVED, specificOf(names));
       const command = o.command ?? names[0]!;
       if (o.effect === "deny") return { decision: "deny", reason: "rule", rule: o.rule.id, layer: o.layer, command } satisfies Explained;
       // A file tool's path rules, matched on its normalised path (`path-rules.ts`, AGENT-5).
