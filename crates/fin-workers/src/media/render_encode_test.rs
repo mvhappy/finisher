@@ -564,6 +564,61 @@ fn hang_without_candidate_fails_encoder_hung() {
     assert!(!m.path.exists(), "no partial export left in out/");
 }
 
+/// macOS (6E Task 20): VideoToolbox is the only H.264 encoder this machine's export may open,
+/// so a hang in it has nowhere to go: `ENCODER_HUNG`, never another codec (an export never
+/// switches codec). The machine's own encoders, VideoToolbox's replaced by a fake under its
+/// name that hangs and SVT-AV1's by one that counts its opens.
+#[cfg(target_os = "macos")]
+#[test]
+fn vt_hang_falls_back_none_left() {
+    use fin_media::backend::encoder_allowed;
+    use fin_media::jobs::Profile;
+    let machine = fin_codecs::probe::backends();
+    let h264: Vec<&str> = (machine.encoder_candidates(VideoCodec::H264, Some(Profile::High), None))
+        .iter()
+        .filter(|e| {
+            encoder_allowed(e.entry().class, VideoCodec::H264, EncodePurpose::Export).is_ok()
+        })
+        .map(|e| e.entry().name)
+        .collect();
+    assert_eq!(
+        h264,
+        ["videotoolbox"],
+        "the H.264 encoders an export may open here"
+    );
+    let hung = FakeEncoderBackend::new("videotoolbox", true, &[VideoCodec::H264])
+        .behaving(EncodeBehaviour::HangAfter(3))
+        .arc();
+    let av1 = FakeEncoderBackend::new("svt-av1", false, &[VideoCodec::Av1]).arc();
+    let mut encoders: Vec<Arc<dyn EncoderBackend>> = (machine.encoders().iter())
+        .filter(|e| !matches!(e.entry().name, "videotoolbox" | "svt-av1"))
+        .cloned()
+        .collect();
+    encoders.extend([hung.clone() as Arc<dyn EncoderBackend>, av1.clone()]);
+    let j = job();
+    let t = find("social-9x16-1080p").unwrap();
+    let rg = range(1);
+    let size = Size::new(64, 64);
+    let cfg = export_config(t, size, rg.rate, RenderPurpose::Export).unwrap();
+    let m = mux(&j.job, &rg, None);
+    let mut src = Pattern::new(size, rg.frames);
+    src.flat = true;
+    let e = export(
+        &probe(encoders),
+        &cfg,
+        &m,
+        &mut src,
+        &mut Ctl::default(),
+        Some(Duration::from_secs(2)),
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "ENCODER_HUNG", "{e:?}");
+    assert_eq!(e.details["backend"], "videotoolbox");
+    assert_eq!(hung.opened.load(Ordering::SeqCst), 1);
+    assert_eq!(av1.opened.load(Ordering::SeqCst), 0, "never AV1");
+    assert!(!m.path.exists(), "no partial export left in out/");
+}
+
 // ---------------------------------------------------------------------------------------------
 // The policy, the order, memory, cancel and progress (fakes)
 

@@ -42,9 +42,12 @@
 //!   (`render_probe.rs`, `test-hooks` builds only, never listed by `hello`) runs the frames
 //!   alone for `tests/media_render_video.rs`; `test_faults.rs` (`test-hooks` only) injects a
 //!   render's faults.
-//! - `media.svgCheck` v1 (6D Decision 13, cold and single-use): an SVG converted and drawn once
+//! - `media.svgCheck` v2 (6D Decisions 13 and 29, cold and single-use): an SVG converted and drawn once
 //!   at its largest raster under the host's time and memory limits, so a look may draw it
 //!   (`svg_check.rs`; the conversion is `svgs::draw`, the look's own).
+//! - `media.templateCheck` v2 (6D Decisions 17, 27 and 29, cold and single-use): a Lottie template
+//!   loaded by thorvg and four frames drawn at 256 px under the same limits, before `asset.probe`
+//!   or a client's commit accepts it (`template_check.rs`).
 //! - `media.encoderQuality` v1 (6E Task 30, cold): the per-machine quality check of each
 //!   hardware video encoder the probe lists (`encoder_quality.rs`), whose answer `finisherd`
 //!   keeps in its server data for the export's encoder choice.
@@ -107,6 +110,9 @@ mod shader_cache;
 mod sources;
 mod svg_check;
 mod svgs;
+mod template_check;
+#[cfg(feature = "test-hooks")]
+pub(crate) use svg_check::limit_address_space;
 #[cfg(feature = "test-hooks")]
 mod test_faults;
 mod thumbs;
@@ -126,7 +132,8 @@ static KINDS: &[KindVersion] = &[
     KindVersion::new("media.waveform", 1),
     KindVersion::new("media.listen", 1),
     KindVersion::new("media.shaderCache", 1),
-    KindVersion::new("media.svgCheck", 1),
+    KindVersion::new("media.svgCheck", 2),
+    KindVersion::new("media.templateCheck", 2),
     KindVersion::new("media.matteEncode", 1),
     #[cfg(feature = "test-hooks")]
     KindVersion::new("media.testMatteProducer", 1),
@@ -162,6 +169,9 @@ pub(crate) struct Warm {
     pub render_stats: diag::RenderBook,
     /// `--replay`: outputs are never replaced (a leftover is refused).
     pub replay: bool,
+    /// `--replay --reference`: a look draws its frames with the CPU reference compositor over
+    /// the same pictures, and opens no GPU (the e2e `layers` scenario's oracle, 6D Task 25).
+    pub reference: bool,
 }
 
 impl Warm {
@@ -230,15 +240,18 @@ impl MediaFamily {
                 jobs: 0,
                 render_stats: diag::RenderBook::default(),
                 replay: false,
+                reference: false,
             },
         }
     }
 
     /// The family as `--replay` runs it: outputs are never replaced, and originals open only
-    /// below `confine` (`None`: anywhere, `--originals-anywhere`).
-    pub fn replaying(confine: Option<std::path::PathBuf>) -> Self {
+    /// below `confine` (`None`: anywhere, `--originals-anywhere`); with `reference`, a look
+    /// draws with the CPU reference (`--reference`).
+    pub fn replaying(confine: Option<std::path::PathBuf>, reference: bool) -> Self {
         let mut family = Self::new(false);
         family.state.replay = true;
+        family.state.reference = reference;
         family.state.sources.confine(confine);
         family
     }
@@ -279,7 +292,8 @@ impl Family for MediaFamily {
             ("media.waveform", 1) => wave::run(job, ctx, &mut self.state),
             ("media.listen", 1) => listen::run(job, ctx, &mut self.state),
             ("media.shaderCache", 1) => shader_cache::run(job),
-            ("media.svgCheck", 1) => svg_check::run(job, ctx, self.warm),
+            ("media.svgCheck", 2) => svg_check::run(job, ctx, self.warm),
+            ("media.templateCheck", 2) => template_check::run(job, ctx, self.warm),
             ("media.matteEncode", 1) => matte_encode::run(job, ctx, self.warm, &mut self.state),
             #[cfg(feature = "test-hooks")]
             (crate::test_family::matte_producer::KIND, 1) => {

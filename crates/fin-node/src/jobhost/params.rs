@@ -6,6 +6,7 @@ use fin_jobs::kinds::{find, schema_as, validate_as};
 use fin_media::jobs::{
     CapabilitiesParams, EncoderQualityParams, ListenParams, LookParams, MatteEncodeParams,
     PcmParams, ProbeDeepParams, ProxyParams, RenderParams, ShaderCacheParams, SvgCheckParams,
+    TemplateCheckParams,
     TestMatteProducerParams, ThumbsParams, WaveParams,
 };
 use napi_derive::napi;
@@ -98,9 +99,15 @@ static MEDIA: &[KindParams] = &[
     },
     KindParams {
         kind: "media.svgCheck",
-        version: 1,
+        version: 2,
         validate: validate_as::<SvgCheckParams>,
         schema: schema_as::<SvgCheckParams>,
+    },
+    KindParams {
+        kind: "media.templateCheck",
+        version: 2,
+        validate: validate_as::<TemplateCheckParams>,
+        schema: schema_as::<TemplateCheckParams>,
     },
     KindParams {
         kind: "media.encoderQuality",

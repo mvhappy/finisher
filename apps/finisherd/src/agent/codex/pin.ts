@@ -17,7 +17,7 @@
 // redirects an installed build — but this rests on fin-node's own `testHooks`, and fin-node
 // loads its native binding from `FIN_NODE_BINARY_DIR` in any build (a `test-hooks` binding
 // there turns (1) on). That variable, like `NODE_OPTIONS`, already means arbitrary native code
-// in finisherd; gating it is a follow-up (TASKS.md 7E). `REPO` below assumes the installed tree
+// in finisherd; gating it is a follow-up (Gitea issue #36). `REPO` below assumes the installed tree
 // keeps this module five levels under the root that holds `resources/` and `vendor/codex/`
 // (sub-project 9's packaging must keep it, or pass the root in).
 import { existsSync, readFileSync } from "node:fs";

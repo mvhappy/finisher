@@ -307,7 +307,7 @@ mod os {
     }
 
     /// The namespace of Decision 26 where the probe shows this host can make it; where the
-    /// host refuses it, nothing (Landlock alone, as `SANDBOX_SOCKETS_EXPOSED` says). Any other
+    /// host refuses it, nothing (seccomp still refuses `AF_UNIX`). Any other
     /// probe failure, and a failure after a successful probe, is an error.
     #[cfg(target_os = "linux")]
     pub fn hide_sockets(policy: &SandboxPolicy, home: &std::path::Path) -> Result<(), String> {

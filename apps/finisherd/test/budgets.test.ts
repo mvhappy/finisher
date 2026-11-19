@@ -8,14 +8,16 @@ import { TOOL_TIMEOUT_MS } from "../src/agent/builtin/fin-tool.ts";
 import { LOOK_WAIT_MS } from "../src/media/look.ts";
 import { PROBE_WAIT_MS } from "../src/media/probe-deep.ts";
 import { SVG_CHECK_WAIT_MS } from "../src/media/svg-check.ts";
+import { TEMPLATE_CHECK_WAIT_MS } from "../src/media/template-check.ts";
 
 describe("timeout budget table (D4)", () => {
   test("finisherd reads its waits from the table", () => {
     const w = BUDGETS.serverWaitMs;
-    expect([TOOL_TIMEOUT_MS, LOOK_WAIT_MS, PROBE_WAIT_MS, SVG_CHECK_WAIT_MS, APPROVAL_WAIT_MAX_MS, SESSION_WAIT_MAX_MS]).toEqual([
+    expect([TOOL_TIMEOUT_MS, LOOK_WAIT_MS, PROBE_WAIT_MS, SVG_CHECK_WAIT_MS, TEMPLATE_CHECK_WAIT_MS, APPROVAL_WAIT_MAX_MS, SESSION_WAIT_MAX_MS]).toEqual([
       BUDGETS.agentToolTimeoutMs,
       w.look,
       w.probeDeep,
+      w.svgCheck,
       w.svgCheck,
       w.approval,
       w.agentWait,

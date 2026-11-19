@@ -66,7 +66,9 @@
 //! not its own (`conflict_copy` is `Some`), makes the project `CONFLICT_COPY` (spec §3.7);
 //! other foreign files are listed only, and so is a conflict copy of a `lease.probe-*` file
 //! (each server writes only its own probe). A conflicted *branch directory* is one foreign
-//! entry (scan does not enter it) with `conflict_copy` set: read-only too.
+//! entry with `conflict_copy` set: read-only too. Under `segments/` the scan also enters it
+//! (one level): each file in it is a conflict copy, so its segments' records are quarantined
+//! like those of any other conflict copy (Gitea #50).
 
 mod apply;
 mod aside;
