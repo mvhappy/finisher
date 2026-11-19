@@ -907,6 +907,23 @@ describe("review fixes", () => {
     expect(quiet.extra.avoid).toBeUndefined();
   });
 
+  test("render_prepare_hands_the_worker_the_qualified_encoders", async () => {
+    // 6E Task 31 (OD4): the hardware encoders prepare took as qualified reach the worker as
+    // `extra.qualified`, the only ones it may open; none listed is an empty list.
+    const sd = realpathSync(mkdtempSync(join(work, "qualified-")));
+    mkdirSync(join(sd, "jobs", "01QUAL"), { recursive: true });
+    const qualified = [{ backend: "mf-hw", codec: "h264", checkVersion: 1, adapter: { vendorId: 0x1002, deviceId: 0x7550 }, psnr: 50.4, ssim: 0.997 }];
+    const base = { rev: 1, planSamples: [], audioPlan: "0".repeat(64), sources: [clip], sizeCap: 1 << 20 };
+    const job = { id: "01QUAL", params: { projectId: "p1", branch: "main", rev: 1, timeline: "tl1", from: "0", to: "1" } } as never;
+    const run = async (prepared: object) => {
+      const projects = { onBranch: () => Effect.succeed(prepared), dirOf: () => undefined } as never;
+      const k = mediaRenderKind({ serverData: sd, projects }) as Kind;
+      return (await Effect.runPromise((k.prepare as NonNullable<Kind["prepare"]>)({ job, attempt: 1, open: () => Promise.reject(new Error("no")) } as never))) as { extra: Record<string, unknown> };
+    };
+    expect((await run({ ...base, qualified })).extra.qualified).toEqual(qualified);
+    expect((await run(base)).extra.qualified).toEqual([]);
+  });
+
   test("render_commit_unsupported_fs_typed", { timeout: 600_000 }, async () => {
     const f = await realExport();
     if (f === undefined) return;
