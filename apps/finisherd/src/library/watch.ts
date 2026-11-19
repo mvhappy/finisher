@@ -11,7 +11,10 @@
 //   (less what this thread's other watches reserved and a 10% margin): one that does not fit
 //   is never started (`WATCH_LIMIT`, the library is polled).
 // - **macOS and Windows:** Node's recursive `fs.watch` (FSEvents, `ReadDirectoryChangesW`),
-//   with dot paths ignored.
+//   with dot paths ignored. An event names an entry, and its directory is rescanned; a `change`
+//   that names a directory the catalog knows (`ReadDirectoryChangesW` reports one whose contents
+//   changed) rescans that directory itself, not its parent. Whether it is a directory comes from
+//   the catalog, never from the filesystem (no `stat` under a root from here).
 //
 // Any failure, at start or later (`ENOSPC`, `EACCES`, a removed root, an overflowed budget),
 // degrades the library to 5-minute polls with `WATCH_DEGRADED`; a watch never runs partially.
@@ -153,8 +156,8 @@ export class Watches {
     let w: Watch | undefined;
     let watcher: FSWatcher;
     try {
-      watcher = fsWatch(root, { recursive: true, encoding: "buffer", persistent: true, ignore: dotPath }, (_type, name) => {
-        if (w !== undefined) this.#named(lib, w, name as Buffer | string | null);
+      watcher = fsWatch(root, { recursive: true, encoding: "buffer", persistent: true, ignore: dotPath }, (type, name) => {
+        if (w !== undefined) this.#named(lib, w, type, name as Buffer | string | null);
       });
     } catch (e) {
       return { ok: false, reason: codeOf(e) };
@@ -217,21 +220,31 @@ export class Watches {
     this.#arm(lib, w);
   }
 
-  /** An `fs.watch` event: the directory of the entry it names. */
-  #named(lib: string, w: Watch, name: Buffer | string | null): void {
+  /**
+   * An `fs.watch` event: the directory of the entry it names, or, for a `change` of a directory
+   * the catalog knows (its contents changed), that directory. A `rename` of one (gone, moved,
+   * replaced) still rescans its parent.
+   */
+  #named(lib: string, w: Watch, type: string, name: Buffer | string | null): void {
     if (this.#watches.get(lib) !== w) return;
     if (name === null) w.all = true;
     else if (!w.all) {
       const parts = splitRaw(typeof name === "string" ? Buffer.from(name, "utf8") : name);
       if (parts.length === 0 || parts.some((p) => p[0] === DOT)) return;
-      this.#addDir(lib, w, parts.slice(0, -1));
+      const own = type === "change" ? this.#known(lib, parts) : undefined;
+      if (own !== undefined && own.length === parts.length) this.#addKnown(w, own);
+      else this.#addDir(lib, w, parts.slice(0, -1));
     }
     this.#arm(lib, w);
   }
 
   #addDir(lib: string, w: Watch, parts: ReadonlyArray<Uint8Array>): void {
     if (parts.some((p) => p[0] === DOT)) return;
-    const dir = this.#known(lib, parts);
+    this.#addKnown(w, this.#known(lib, parts));
+  }
+
+  /** Adds `dir` (base64 components the catalog knows). */
+  #addKnown(w: Watch, dir: ReadonlyArray<string>): void {
     w.dirs.set(dir.join("/"), dir);
     if (w.dirs.size > this.#maxDirs) {
       w.all = true;
