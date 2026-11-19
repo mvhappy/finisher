@@ -308,3 +308,23 @@ fn claim_sets_fold_and_a_returning_device_finds_its_namespace() {
     assert_eq!(c.bindings["$a"], format!("a2_{t}"));
     assert_eq!(a.namespace(), Some((0, t)));
 }
+
+/// A recovery listing plans without claiming: on a device that has written nothing it works
+/// and leaves `devices/` empty.
+#[test]
+fn a_recovery_listing_claims_nothing() {
+    let e = env();
+    let mut a = e.create("a");
+    let r = a
+        .recover(fin_store::RecoverReq {
+            tx_id: "r1".into(),
+            author: "test".into(),
+            create: None,
+            import_dir: None,
+            dismiss: None,
+            dry_run: false,
+        })
+        .unwrap();
+    assert!(r.groups.is_empty());
+    assert!(claim_files(&e.dir).is_empty());
+}
