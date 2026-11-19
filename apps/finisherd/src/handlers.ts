@@ -22,6 +22,8 @@ import { AuditTag } from "./control/audit.ts";
 import { ConnectionRegistryTag, ConnectionsTag } from "./connections.ts";
 import { issueChallenge, mayChallenge, noteMinted } from "./auth/challenges.ts";
 import { actorFor, type CallMeta, Diagnostics } from "./diagnostics.ts";
+import { ticketRefused } from "./chain/authorize.ts";
+import { cliLineage } from "./agent/cli-lineage.ts";
 import { finError, toFinError } from "./errors.ts";
 import { agentAsk as agentAskPort } from "./agent/approvals.ts";
 import { AgentCoreTag } from "./agent/core.ts";
@@ -108,6 +110,8 @@ export const HandlersLive = FinRpcs.toLayer(
     const library = yield* LibraryServiceTag;
     const jobEngine = yield* JobEngineTag;
     const agents = yield* AgentCoreTag;
+    // Task AM-Q6: a person's principal from a session's CLI's own processes (`agent/cli-lineage.ts`).
+    everyConnection.useLineage(cliLineage(agents.store.root));
     const agentRuntime = yield* AgentRuntimeTag;
     const reviews = yield* ReviewsTag;
     const environment = yield* EnvironmentTag;
@@ -241,6 +245,13 @@ export const HandlersLive = FinRpcs.toLayer(
           "auth.ticket",
           Effect.try({ try: () => {
             const principal = principalOf(options);
+            // No person's ticket for an agent's own process (AM-Q6, `ticketRefused`).
+            const refused = ticketRefused(principal, () => connections.agentOriginOf(options.client.id));
+            if (refused !== undefined) {
+              const details = { rpc: "auth.ticket", transport: connections.transport, rule: "humanOnly", reason: "agentProcess" };
+              audit.append({ kind: "auth.denied", principal: { kind: principal.kind, id: principal.id }, outcome: "denied", code: refused.code, details });
+              throw refused;
+            }
             // `TICKET_LIMIT` past the principal's mint rate or the global cap.
             const minted = tickets.mint(principal, ttlS, `${connections.transport}:${options.client.id}`);
             audit.append({

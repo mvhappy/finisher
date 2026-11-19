@@ -1,6 +1,6 @@
 # Plugins as first-class citizens, with deep customisation — Design
 
-- **Status:** revision 13 (2026-11-18). Design only, with three exceptions: the two hook security fixes that this document's third review found (§4.6 part 1, §6.3 M1a) are built and on the integration branch at `dc79f6cb`; the owner's fail-closed decision for plugin hooks (§4.6 part 2, S4) is built (`f9d96ae2`, review `fd8c6da9`); and Batch W part 2 built the D5 versioning contract (§3.14), the `ui` key shape (§3.13) and the slot schema checker's home (§3.7). Nothing else here is built. It was asked for by the owner on 2026-11-15. Each revision answers an independent review of the one before; §15 records every round.
+- **Status:** revision 14 (2026-11-18; §14's questions decided, §14.0). Design only, with three exceptions: the two hook security fixes that this document's third review found (§4.6 part 1, §6.3 M1a) are built and on the integration branch at `dc79f6cb`; the owner's fail-closed decision for plugin hooks (§4.6 part 2, S4) is built (`f9d96ae2`, review `fd8c6da9`); and Batch W part 2 built the D5 versioning contract (§3.14), the `ui` key shape (§3.13) and the slot schema checker's home (§3.7). Nothing else here is built. It was asked for by the owner on 2026-11-15. Each revision answers an independent review of the one before; §15 records every round.
 - **Parent:** `docs/specs/2026-11-01-finisher-architecture-design.md` (cited as *arch §n*): D8, D24, §4 rule 6, §8.3, §10, §14, §15, §17.
 - **Builds on:** the plugins spec `docs/specs/2026-11-07-sub-project-8-plugins-design.md`, revision 4 (*pl §n*; 8A and 8B as built in pl §23 and §24); the agent spec `docs/specs/2026-11-07-sub-project-7-agent-runtime-design.md` (*agent §n*; roles, saved prompts, rules and approvals as built in 7B, the sandbox in 7C, hooks in 7F); the media spec `docs/specs/2026-11-07-sub-project-6-media-engine-design.md` (*media §n*); the control-plane spec `docs/specs/2026-11-07-sub-project-5-control-plane-design.md` (*cp §n*).
 - **Precedence:** where this document and an "As built" paragraph of pl, agent, media or cp differ, the as-built paragraph wins and §12 lists the difference. This document adds a principle, a catalogue, a customisation model and the contract for UI surfaces; it changes as-built behaviour of 8A, 8B, 7B and 7F only where §11 lists the amendment, and each of those is the owner's to accept (§14 question 15).
@@ -485,7 +485,7 @@ A **profile** is a named, switchable fragment of customisation, so that "podcast
 
 ## 5. UI extension surfaces
 
-Pl §1.2 left "plugin browser, permission dialogs, iframe panels and declarative surfaces" to sub-project 9, which is not designed. This section is the contract between plugins and whatever client renders them. It deliberately depends on no shell decision (D10 is open: Electron, Tauri, OS webviews).
+Pl §1.2 left "plugin browser, permission dialogs, iframe panels and declarative surfaces" to sub-project 9, which is not designed. This section is the contract between plugins and whatever client renders them. It uses only web standards, so it does not depend on the shell. **Decided (owner, 2026-11-18; Gitea #197):** the desktop shell is Electron, final (arch D10), and spike S-UI1 runs on Electron and the web client only.
 
 ### 5.1 Principles
 
@@ -563,15 +563,15 @@ For what the vocabulary cannot express (a stock-footage browser, a node editor, 
 - **The frame:** `<iframe sandbox="allow-scripts allow-forms">`: no `allow-same-origin` (so the document has an opaque origin: no cookies, storage, service workers or access to the app's origin), no top navigation, popups, modals, downloads, pointer lock or fullscreen. The sandbox does **not** stop the frame navigating itself; that is closed separately (below). Permissions Policy denies every powerful feature (camera, microphone, geolocation, clipboard read, payment, USB and the rest).
 - **Served by the host with headers the plugin cannot set:** a `Content-Security-Policy` of `default-src 'none'` plus script, style, image and font sources limited to the panel's own package files (`data:` and `blob:` for images), `connect-src 'none'`, `frame-src 'none'`, `form-action 'none'`, `base-uri 'none'`, no inline script and no `eval`; the CSP `sandbox` directive as well, so the document is sandboxed even if it is opened outside the frame; `frame-ancestors` limited to the app; `nosniff`; no caching across versions (the URL carries the package hash).
 - **No network from a panel, which takes more than CSP.** CSP stops what the document loads and connects to; it does not stop the frame **navigating itself** (`location = "https://elsewhere/?d=…"`, a meta refresh), which would carry out anything the bridge returned, and `navigate-to` never shipped. So:
-  - **Desktop shells must intercept frame navigation** and refuse every navigation of a panel frame away from its own package files, ending the panel instance (per-frame hooks exist in Electron, `will-frame-navigate`; in WebView2, `FrameNavigationStarting`; and in WKWebView, the navigation policy delegate for a non-main target frame. Whether Tauri exposes them for sub-frames on every OS is for spike S-UI1 to prove; a shell that cannot is treated like the web client).
+  - **Desktop shells must intercept frame navigation** and refuse every navigation of a panel frame away from its own package files, ending the panel instance (Electron's per-frame hook is `will-frame-navigate`; a client that cannot intercept is treated like the web client). **Decided (owner, 2026-11-18; Gitea #197):** S-UI1 runs on the pinned Electron and the web client only; the WebView2, WKWebView and Tauri columns are dropped (arch D10).
   - **The web client** cannot intercept a cross-origin frame's navigation. Its route is the embedding document's own CSP: a `frame-src` limited to the panel asset origin, which governs navigations of nested frames. Whether that holds for navigations the child starts itself is for spike S-UI1 to prove.
   - **Until a client has proved it confines navigation, every panel there is egress-equivalent** and loads only if the plugin's install plan carried the high-risk warning `panelEgress` and a person accepted it. There is no exemption for a panel that reads nothing through the bridge: it could still navigate itself, sending out what the person types into it, or replace itself with a remote page inside the host's chrome. With the warning accepted both remain possible there, and the plan says so in words.
   - Smaller channels (DNS prefetch, WebRTC, which `connect-src` does not cover) are sent `X-DNS-Prefetch-Control: off` and whatever policy the engine offers, measured by S-UI1 and recorded as residuals where they cannot be closed.
 
   A panel that needs the network asks its own backend (below), which uses brokered egress to declared origins (pl §9.3).
 - **No remote code.** A panel can load only files from the installed package, so the registry's update and re-approval rules (arch §15 rule 6) cannot be sidestepped by fetching code at run time. The files are verified at install; like the rest of the store they are not re-hashed before use (pl §24.4, Decision 16), so tampering by the user's own unsandboxed processes is the same residual as for plugin executables.
-- **Shell-agnostic by construction.** Sandbox attributes, CSP and `postMessage` are web standards present in Chromium, WebKit and WebView2. The contract uses no Electron-only element (`<webview>`), no preload and no custom protocol semantics; a shell may add its own isolation underneath (a separate session partition, a denied permission handler) but may not weaken the above.
-- **Spike S-UI1 gates panels** (§8, §13): on each candidate shell and in the web client, verify that the frame gets its own process; how `'self'` behaves in CSP under an opaque origin; that the CSP `sandbox` directive holds on direct navigation; **that self-navigation, meta refresh, prefetch, DNS prefetch and WebRTC cannot carry data out** (by the shell's navigation hook, by the parent's `frame-src`, or not at all); that focus and the reserved chords can be taken back from a panel; and what a panel costs in memory.
+- **Shell-agnostic by construction.** Sandbox attributes, CSP and `postMessage` are web standards present in Chromium and the other engines. The contract uses no Electron-only element (`<webview>`), no preload and no custom protocol semantics; a shell may add its own isolation underneath (a separate session partition, a denied permission handler) but may not weaken the above.
+- **Spike S-UI1 gates panels** (§8, §13): on the pinned Electron and in the web client, verify that the frame gets its own process; how `'self'` behaves in CSP under an opaque origin; that the CSP `sandbox` directive holds on direct navigation; **that self-navigation, meta refresh, prefetch, DNS prefetch and WebRTC cannot carry data out** (by the shell's navigation hook, by the parent's `frame-src`, or not at all); that focus and the reserved chords can be taken back from a panel; and what a panel costs in memory.
 
 ### 5.9 The bridge
 
@@ -615,7 +615,7 @@ Everything in §5 except pixels can be built and tested on 8B (batch 8K, §8):
 
 ### 5.11 What sub-project 9 must design
 
-1. The shell decision (D10) and, on the chosen shell and the web client, **spike S-UI1** (§5.8).
+1. **Spike S-UI1** (§5.8) on the pinned Electron and the web client (D10 is decided: Electron, final, 2026-11-18).
 2. The **kernel UI list** of §5.2 as the closed set of things built into the client, and the **action registry** export (§3.8).
 3. The component for each vocabulary element of §5.3, the theme engine over the token table, and the pseudo-locale and visual QA of plugin surfaces (arch §17.1).
 4. The dock zones, the layout editor and the keymap editor.
@@ -828,7 +828,7 @@ The existing order is untouched: **8C → {8D, 8G} → {8E, 8F} → 8H**, then s
 2. **8J**: packs that contribute roles and saved prompts, and the bundled ones moved into a pack. The consumers exist (7B).
 3. **8I**: the whole customisation model. It needs only files, `control.db` and the plugin rows.
 4. **6E's `formatTemplates`** (already decided).
-5. **Spike S-UI1** in a browser and on the provisional Electron shell; it informs D10.
+5. **Spike S-UI1** in a browser and on the pinned Electron shell (D10 is final, 2026-11-18, Gitea #197); it is required before sub-project 9's design (arch §24).
 6. **8K's server half** as soon as 8I is in: every surface but pixels, tested through the console.
 
 P0, 8J and 8I touch `agent/`, a new `customise/` and `fin-plugin-api`'s manifest and `consumable()` table. **6E, 8C and 8G edit that table too** (`formatTemplates`, `analyzers`, `providers`). Their plans must serialise the commits that edit it, and each takes its host API minor at merge (Decision P3).
@@ -944,7 +944,7 @@ Applied only as each batch lands, except the two pointers marked *now*.
 8. **Pl §5.5** says developer mode loads "one unpacked plugin" and, as built, refuses content packs; a content-only dev loop therefore does not exist. §7.2 adds it.
 9. **Arch §17's "Plugins" rail entry** and pl §1.2 imply a plugin browser, but nothing says where plugin *feature* UI goes. §5.2.
 10. **The beautifier port** (`archive/beautifier/PORT.md` §1) assumes a bundled plugin whose WGSL effect reads analyzer output as textures. Pl §10.4's ABI cannot express that, and "owner to confirm" there is still open. §3.3 (ABI 2) and §14 question 9.
-11. **Pl §24.4's open owner question** (an empty transaction from a command is `INVALID_OP`, not a no-op) matters more once workflows chain commands: a step that finds nothing to do should not fail the run. This document recommends answering it "no-op, `outcome: data`" but does not decide it.
+11. **Pl §24.4's open owner question** (an empty transaction from a command is `INVALID_OP`, not a no-op) matters more once workflows chain commands: a step that finds nothing to do should not fail the run. **Decided (owner, 2026-11-18; Gitea #195):** a no-op (pl §24.4).
 12. **Two defects in built code**, found by the third review while checking this document's claims, not in any document: hook context is framed without escaping and rides on the person's own message (`agent/hook-context.ts`), and a crash loop removes a plugin's guard hooks (`plugins/host/hooks.ts`, `crash-loop.ts`). Both are fixed (commits `52989a2e` and `b33e854f`, on the integration branch at `dc79f6cb`; agent §27.4a); §4.6, §6.3 and §6.5 describe what is now built and what is still open after it.
 
 ---
@@ -956,8 +956,8 @@ Applied only as each batch lands, except the two pointers marked *now*.
 | **The declarative vocabulary is too weak**, and bundled features push for private UI | Decision U-P makes that pressure improve the public vocabulary; panels are the release valve; the Generate pane (8G) is the early test |
 | **Seven layers are too many to reason about** | provenance on every value (§4.8); most installs use two (`bundled`, `user`); `workspace` and `project` files exist only when someone writes one |
 | **Scope growth**: this document adds four batches to a sub-project with six unbuilt ones | P0, 8J and 8I are small and independent of 8C–8H; 8K's server half is bounded by the closed vocabulary; 8L and effect ABI 2 are explicitly not v1 gates |
-| **The shell decision (D10) invalidates the panel contract** | the contract uses only web standards; spike S-UI1 runs on every candidate before sub-project 9 commits |
-| **Opaque-origin and CSP details differ between engines** | S-UI1; panels are `preview` until it passes on the chosen shell |
+| **The pinned Electron fails S-UI1 or invalidates the panel contract** (D10 is final, 2026-11-18) | the contract uses only web standards; spike S-UI1 runs on the pinned Electron and the web client before sub-project 9's design |
+| **Opaque-origin and CSP details differ between engines** | S-UI1; panels are `preview` until it passes on the pinned Electron |
 | **Slots bloat projects or become a second, untyped model** | size caps; schema subset; opaque to eval; pinned schemas |
 | **Dogfooding slows first-party features** | the kernel list (§2.2) is where speed is allowed to win; everything else pays the public-contract cost once, in the batch that builds it |
 | **Host confirmations on every write from a surface annoy**, bundled features included | one "let this plugin's surfaces edit this project" choice per plugin and project; the alternative is plugin-labelled buttons that edit as the person, unasked |
@@ -988,7 +988,39 @@ Applied only as each batch lands, except the two pointers marked *now*.
 
 ## 14. Owner questions
 
-Each has a recommendation (a) and alternatives. Questions 1 to 15 are open; item 16 was decided by the owner on 2026-11-15 and is kept here as the record.
+Each has a recommendation (a) and alternatives. Item 16 was decided by the owner on 2026-11-15. Questions 1 to 15 were decided by the owner on 2026-11-18 (Gitea #150) and are recorded in §14.0; the original options below are kept as the record. The owner adopted an independent second review of this section (Claude Fable 5.2, read-only, against the built code) for every question, together with the seven design additions in §14.0's second table. Those additions are design work for the next revision, tracked on Gitea #151. Where an answer changes this document's body, the next revision rewrites the section it names; until then §14.0 wins over the body.
+
+### 14.0 Decided (owner, 2026-11-18; Gitea #150)
+
+| # | Decision |
+|---|---|
+| 1 | (a), amended. §2.2's kernel is the boundary. G1 (real-time audio effects) and G2 (agent providers) each get a named batch, not "after v1". The in-process agent adapter is shaped now as a message-passing seam, so moving it out of process later is not a rewrite. No public adapter protocol is frozen while 7E is still changing the adapter. |
+| 2 | Dogfood now, built features included (arch D37). `@finisher/formats` ships with 8J and 8I, beside `@finisher/agents`, although the four templates are already compiled into `fin-media` and consumable at host API 1.3. Rail entries and the default theme, keymap and layout become packs in sub-project 9. |
+| 3 | (a). The layer is this server's shared defaults, below `user`, and is called **`server`** in files, RPCs and UI. A trust-gated **`folder`** layer, for a folder of projects on a NAS share, is reserved between `user` and `project` in the order now and is not built in v1, so adding it later reorders nothing. |
+| 4 | (a), as built: a person's names win over a trusted project's, for every kind (§4.4). |
+| 5 | (a). Extension slots are in v1, built with 8H, as their own model change taking the next free version. |
+| 6 | (a), strict, and enforced. §2.4 gate 3 extends to the client: no bundled plugin id appears in client code. The kernel UI list in §5.2 is closed, and the kernel UI exposes its actions and overlay points to plugins. |
+| 7 | (a), strengthened. Spike S-UI1 (Gitea #244) is pass/fail for sandboxed panels on the chosen shell (Electron, arch D10); panels ship as `preview` only if it passes. If confinement fails on the web client, panels are desktop-only there, by a stated per-client capability. |
+| 8 | Split. File commands (importers, exporters, publish targets) are a v1 feature, built after 8C and 8G. Workflows stay designed and post-v1. 8L is planned as two batches. |
+| 9 | (a) in substance, with one model concept: a **derived asset** with a recipe and a storage policy, `project` (travels, exact) or `machineLocal` (regenerated, within tolerance, export refused when missing). Effect inputs always bind an asset id; missing-data preflight is uniform; a person may "bake" a `machineLocal` asset into a `project` one to share it. The same concept serves mattes, crop paths and later background removal. Planned with 8H; the beautifier ships as a bundled plugin on the public ABI. |
+| 10 | (a), with the answer at install. The install plan carries a per-plugin tick, "agents may call this plugin unasked". Without it, an agent's call to a non-bundled plugin command that holds `net` or `secrets` asks (M5); bundled plugins are pre-ticked, so §2.3's bundled exemption becomes a default value, not a source branch. |
+| 11 | (a). P0, 8J and 8I now, beside 8C; S-UI1 now; 8K after 8I and before sub-project 9's design freezes; 8L's file commands after 8C and 8G. The slots and effect ABI 2 model plan is written before 8H's model bump is designed. `consumable()`'s cumulative per-version arrays become a per-kind `since` table, like `FEATURES`, so batches stop editing one list. |
+| 12 | (a). One major back for at least 12 months, the clock starting at the first stable SDK release (sub-project 11), not during 1.x pre-release. |
+| 13 | (a). `local` is strongest below `managed`: `managed > local > project > user`, matching the built rule layers. Arch §8.3's order is corrected to match. |
+| 14 | (a). Watched, not gated. The effort goes to getting 7C's profiles to `READY`; an HMAC keyed from the OS secret store is optional later hardening. |
+| 15 | (a), with two rows changed now. **Fail-closed blast radius:** the crash loop is counted and blocks per project (or per authority key), not per plugin across every project, and stays fail-closed. **Agent `data` cap:** no agent-only 256 KiB cap; the limit stays 1 MiB with M2's scrubbing, and oversized `data` spills to a file in the session workspace, returned as a handle. |
+
+**Design additions adopted (owner, 2026-11-18), for the next revision (Gitea #151):**
+
+1. **Agents author and customise.** `customise.propose` drafts a content pack that a person reviews; agents may write unguarded class-N content (styles, presets, templates) directly; an agent may drive a dev plugin in a session a person started in dev mode. Guarded keys stay human-only.
+2. **Generators.** A `generators` contribution kind, on the ABI 2 machinery, for sources: titles, audio visualisers, procedural backgrounds.
+3. **Editable preview overlays.** Declarative handles (point, box, path) bound to a param or slot and written by ordinary ops, added to the closed vocabulary before 8K freezes it.
+4. **Capability requests between plugins.** A host call that asks for a capability ("transcribe") and is resolved by §4.5's provider rule. There are still no plugin-to-plugin dependencies.
+5. **MCP principals under the rules.** Command rules, M5 included, bind `mcp` principals as well as `agent`; the 7B question is opened now.
+6. **Per-plugin records instead of provenance rows.** §2.3's provenance rows become per-plugin records with bundled defaults (as in question 10), so the fork test compares records.
+7. **A stated web-client fallback.** If S-UI1 shows the web client cannot confine panel frames, panels are desktop-only by a per-client capability (question 7).
+
+### 14.1 The questions as asked
 
 1. **Is §2.2's kernel the right boundary for "first-class"?**
    - **(a, recommended)** Yes: the kernel is what must be identical everywhere or decides trust (ops and model, eval, render graph and mixer, store and jobs, auth and sandbox, the shell's own UI); primitive ops are the one capability exception; G1–G7 are debts to close, not exceptions.
@@ -1189,6 +1221,8 @@ Every review was by a fresh reviewer (Claude Opus 5.5, high effort) given the so
 | S5 | `BranchReady` missing from the fail-closed cost | added (§4.6, question 15) |
 | S6 | The fix was called uncommitted | cited as `52989a2e` / `b33e854f` on `sec-hooks`, not yet on integration |
 | notes | project aliases reaching a registry definition; when an advisory takes effect; host titles for kernel params; state set under an agent's authority; `--plugin-dir` in 8I; the `default` layer's tie-break place; MCP tool descriptions; two unused error codes | §4.4; §4.6; §5.3; §5.4; §8.1; §6.3; §6.3; §4.6 and §3.9 |
+
+**Revision 14** (2026-11-18; not reviewed) records the owner's answers to questions 1 to 15 and the seven adopted design additions (§14.0, Gitea #150). The body is rewritten to match in the next revision (Gitea #151).
 
 **Revision 12** (2026-11-17, readiness audit PLUG-5; not reviewed) records the fail-closed decision as built (`f9d96ae2`, review `fd8c6da9`; §3.6, §4.6 part 2, §6.3, §8.2, §10 S4, §12, §13, §14 item 16), with `onTimeout: allow` unable to loosen a plugin's `PreMerge` or `PreRender` handler, as §14 item 16 specifies and host API 1.3.0 in §3.14, whose changelog gains its first entry (audit PLUG-4's `hostApiTooLow`).
 

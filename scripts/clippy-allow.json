@@ -144,6 +144,10 @@
     "reason": "Canonicalises the server data directory to key the one ACL broker per server (plan 7C Task 10)."
   },
   {
+    "path": "crates/fin-node/src/peer.rs",
+    "reason": "Reads /proc/<pid>/stat for a process's parent and start time (the agent-process check, Task AM-Q6); never a library path."
+  },
+  {
     "path": "crates/fin-node/tests/acl_broker.rs",
     "reason": "Tests build and inspect temporary trees and the broker's log by path; none is a library reader."
   },
