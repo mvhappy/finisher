@@ -365,7 +365,9 @@ fn export_signals_its_level_and_caps_its_rate() {
         ("ENCODE_FAILED", &"level".into(), &"6.0".into()),
         "{e:?}"
     );
-    // The peak: every 30-frame window of 60 grain frames within 18 Mb/s.
+    // The peak: every 30-frame window of 60 grain frames within 18 Mb/s, and the same grain
+    // past it without the limit (a proxy), so the row fails if the limit does nothing.
+    const PEAK: u64 = 18_000_000;
     let bps = 12_000_000u32;
     let grain = grain_frames(social, 60, 16);
     let worst = |purpose| {
@@ -388,7 +390,11 @@ fn export_signals_its_level_and_caps_its_rate() {
         worst as f64 / 1e6,
         unlimited as f64 / 1e6
     );
-    assert!(worst <= 18_000_000, "{worst} bit/s in one second");
+    assert!(worst <= PEAK, "{worst} bit/s in one second");
+    assert!(
+        unlimited > PEAK,
+        "{unlimited} bit/s in one second without the limit: the grain never needs it"
+    );
 }
 
 /// The record VideoToolbox's first real sample carries equals the one taken before any frame
