@@ -12,7 +12,7 @@ const CLI = fileURLToPath(new URL("./cli.ts", import.meta.url));
 const run = (...args: string[]) => spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8" });
 
 const COMMANDS = ["plan", "run", "resume", "report", "check", "fixtures"];
-const STUBS = ["check"];
+const STUBS: string[] = [];
 
 describe("pnpm eval", () => {
   it("eval_cli_prints_usage", () => {

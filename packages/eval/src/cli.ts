@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runCheck } from "./check.ts";
 import { renderReport } from "./report.ts";
 import { findRunDir, readResults, ResultError, TASK_ID } from "./results.ts";
 import { evalPlan, evalResume, evalRun, type Terminal } from "./run.ts";
@@ -14,7 +15,7 @@ export const COMMANDS = {
   run: { about: "run the tasks after the plan and Proceed? [y/N] (--cli fake[:null]|local:<model>, --only, --tasks, --fin, --run-id, --max-sessions, --yes …)", task: null },
   resume: { about: "continue a run without re-running scored work: resume <runId> [--abandon-running]", task: null },
   report: { about: "write the per-task report of a run: report <runId> [--against <runId>]", task: null },
-  check: { about: "validate tasks: schema, fixtures, oracle and null solution (--task <id>)", task: 11 },
+  check: { about: "validate tasks: schema, fixtures, oracle and null solution (--task <id>)", task: null },
   fixtures: { about: "fetch, derive or locate a fixture in the cache: fixtures fetch|derive|path <id>", task: null },
 } as const;
 
@@ -59,6 +60,7 @@ export function main(argv: readonly string[], out: Out, ctx: Context = {}): numb
   if (cmd === "plan") return evalPlan(rest, out, root);
   if (cmd === "run") return evalRun(rest, out, root, ctx.terminal);
   if (cmd === "resume") return evalResume(rest, out, root);
+  if (cmd === "check") return runCheck(rest.includes("--root") ? rest : [...rest, "--root", root], out);
   out.error(`eval ${cmd}: not implemented yet (plan 7H Task ${COMMANDS[cmd as Command].task})`);
   return 1;
 }
