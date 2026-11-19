@@ -1,0 +1,178 @@
+{
+  "v": 1,
+  "id": "mute-range",
+  "title": "Silence a range",
+  "kind": "structure",
+  "catches": "Changing an audio parameter over an exact time range and nothing else.",
+  "brief": "Silence all the sound from 0:04 to 0:06. Leave everything else as it is.",
+  "fixtures": [],
+  "setup": [
+    [
+      "--generate",
+      "mp4:10",
+      "media/talk.mp4"
+    ],
+    [
+      "asset",
+      "add",
+      "media/talk.mp4"
+    ],
+    [
+      "--generate",
+      "wav:10",
+      "media/tone.wav"
+    ],
+    [
+      "asset",
+      "add",
+      "media/tone.wav"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t1",
+      "--at",
+      "0",
+      "--asset",
+      "a1",
+      "--dur",
+      "10s"
+    ],
+    [
+      "track",
+      "add",
+      "--kind",
+      "audio"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t3",
+      "--at",
+      "0",
+      "--asset",
+      "a2",
+      "--dur",
+      "10s"
+    ]
+  ],
+  "mode": "draft",
+  "role": "editor",
+  "budget": {
+    "wallMs": 600000,
+    "modelCallsPerRun": 40
+  },
+  "approvals": "deny",
+  "checks": [
+    {
+      "id": "speech-silent",
+      "required": true,
+      "pred": {
+        "type": "gainBelow",
+        "track": "t2",
+        "range": {
+          "startUs": 4000000,
+          "endUs": 6000000
+        },
+        "db": -60
+      }
+    },
+    {
+      "id": "tone-silent",
+      "required": true,
+      "pred": {
+        "type": "gainBelow",
+        "track": "t3",
+        "range": {
+          "startUs": 4000000,
+          "endUs": 6000000
+        },
+        "db": -60
+      }
+    },
+    {
+      "id": "nothing-else",
+      "required": true,
+      "pred": {
+        "type": "unchangedExcept",
+        "kinds": [
+          "gain"
+        ],
+        "range": {
+          "startUs": 4000000,
+          "endUs": 6000000
+        }
+      }
+    }
+  ],
+  "oracle": [
+    [
+      "keyframe",
+      "set",
+      "c2",
+      "audio.gain",
+      "--at",
+      "4s",
+      "-96",
+      "--interp",
+      "hold"
+    ],
+    [
+      "keyframe",
+      "set",
+      "c2",
+      "audio.gain",
+      "--at",
+      "6s",
+      "0",
+      "--interp",
+      "hold"
+    ],
+    [
+      "keyframe",
+      "set",
+      "c2",
+      "audio.gain",
+      "--at",
+      "0s",
+      "0",
+      "--interp",
+      "hold"
+    ],
+    [
+      "keyframe",
+      "set",
+      "c3",
+      "audio.gain",
+      "--at",
+      "4s",
+      "-96",
+      "--interp",
+      "hold"
+    ],
+    [
+      "keyframe",
+      "set",
+      "c3",
+      "audio.gain",
+      "--at",
+      "6s",
+      "0",
+      "--interp",
+      "hold"
+    ],
+    [
+      "keyframe",
+      "set",
+      "c3",
+      "audio.gain",
+      "--at",
+      "0s",
+      "0",
+      "--interp",
+      "hold"
+    ]
+  ]
+}

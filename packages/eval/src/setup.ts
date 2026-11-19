@@ -9,6 +9,8 @@
 //   names the transaction it commits; the runner takes the two words out, runs the rest and
 //   records `labels[name] = txId` (a `fin` command's own `--label`, as `marker add`'s, comes
 //   after the command and is left alone). A labelled line that commits nothing fails setup.
+// - **Generated media:** a line `--generate <kind> <path>` writes a generated file into the project
+//   (`media.ts`; no media is committed) and commits nothing; the `fin asset add` lines import it.
 // - **`setup.json`** (Decision 16) is `{snapshot, labels, txIds}`: the main branch after the last
 //   line, the labels, and every txId the lines committed, oldest first (the units `onlyUndone`
 //   protects).
@@ -19,6 +21,7 @@ import { copyFileSync, mkdirSync } from "node:fs";
 import { dirname, isAbsolute, join, normalize, sep } from "node:path";
 import type { EvalTask } from "./generated/eval-types.ts";
 import { type ResolvedFixture, FixtureError, cacheDirFrom, resolveFixtures } from "./fixtures.ts";
+import { GENERATE, generateMedia } from "./media.ts";
 import { type ServerRef, localCall } from "./server.ts";
 
 export class SetupError extends Error {
@@ -125,6 +128,19 @@ export async function runSetup(o: { fin: string; server: ServerRef; projectId: s
   const labels: Record<string, string> = {};
   const txIds: string[] = [];
   for (const [i, line] of o.lines.entries()) {
+    if (line[0] === GENERATE) {
+      // `--generate <kind> <path>`: generated media written into the project (`media.ts`), no `fin` run.
+      const [, kind = "", path = ""] = line;
+      if (line.length !== 3) throw new SetupError(`setup line ${i + 1}: ${GENERATE} takes a kind and a path`);
+      checkAs(path);
+      mkdirSync(dirname(join(o.projectDir, path)), { recursive: true });
+      try {
+        generateMedia(kind, join(o.projectDir, path));
+      } catch (e) {
+        throw new SetupError(`setup line ${i + 1}: ${(e as Error).message}`);
+      }
+      continue;
+    }
     const { argv, label } = parseSetupLine(line);
     const r = runFin(o.fin, o.server, o.projectDir, argv);
     const code = (r.json as { error?: { code?: unknown } } | undefined)?.error?.code;

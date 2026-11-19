@@ -1,0 +1,111 @@
+// `pnpm eval check` (plan 7H Task 11, Decision 3): the static rules on a task folder, and the
+// oracle and null solution through the fake harness against a real `finisherd` (tiny tasks that
+// need no media; the real tasks are checked by `pnpm eval check` itself).
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { join, sep } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
+import { catchesProblems, runCheck, taskProblems } from "./check.ts";
+import { FIN_EVAL, FORMAT, makeRoot } from "./drive.fixtures.ts";
+import type { EvalTask } from "./generated/eval-types.ts";
+
+const roots: string[] = [];
+afterAll(() => {
+  for (const r of roots) {
+    // A server a failed run left behind: stop it by its pid.
+    for (const f of existsSync(r) ? readdirSync(r, { recursive: true, encoding: "utf8" }).filter((p) => p.endsWith(`server${sep}server.json`)) : []) {
+      try {
+        process.kill((JSON.parse(readFileSync(join(r, f), "utf8")) as { pid: number }).pid, "SIGKILL");
+      } catch {
+        // gone
+      }
+    }
+    rmSync(r, { recursive: true, force: true });
+  }
+});
+
+/** A checkout whose `evals/tasks` holds `tasks` (the fixture gate reads that folder). */
+function checkout(tasks: readonly EvalTask[]): { root: string; dir: (id: string) => string } {
+  const { root, tasksDir } = makeRoot([]);
+  roots.push(root);
+  rmSync(tasksDir, { recursive: true, force: true });
+  for (const t of tasks) {
+    mkdirSync(join(root, "evals", "tasks", t.id), { recursive: true });
+    writeFileSync(join(root, "evals", "tasks", t.id, "task.json"), JSON.stringify(t, null, 2));
+  }
+  return { root, dir: (id) => join(root, "evals", "tasks", id) };
+}
+
+async function check(root: string, ...args: string[]) {
+  const lines: string[] = [];
+  const errors: string[] = [];
+  const code = await runCheck([...args, "--root", root], { log: (l) => lines.push(l), error: (l) => errors.push(l) });
+  return { code, out: lines.join("\n"), err: errors.join("\n") };
+}
+
+describe("the static rules", () => {
+  it("reference_outside_fixture_refused: a reference must be a file in the task's own folder", () => {
+    const { root, dir } = checkout([{ ...FORMAT, reference: "../escape.json" }]);
+    // The file exists, so `fin-eval check-task` alone would take it.
+    writeFileSync(join(root, "evals", "tasks", "escape.json"), JSON.stringify({ keep: [] }));
+    expect(taskProblems(dir(FORMAT.id), FIN_EVAL).problems.join("\n")).toMatch(/reference .*outside the task's folder/);
+    const inside = checkout([{ ...FORMAT, reference: "reference.json" }]);
+    writeFileSync(join(inside.dir(FORMAT.id), "reference.json"), JSON.stringify({ keep: [{ asset: "a1", ranges: [[0, 1_000_000]] }] }));
+    expect(taskProblems(inside.dir(FORMAT.id), FIN_EVAL).problems).toEqual([]);
+  });
+
+  it("unknown_needs_refused: a need the harness does not know would skip the task forever", () => {
+    const { dir } = checkout([{ ...FORMAT, needs: ["8c"] }]);
+    expect(taskProblems(dir(FORMAT.id), FIN_EVAL).problems.join("\n")).toMatch(/unknown need "8c" \(known: 8C\)/);
+    const known = checkout([{ ...FORMAT, needs: ["8C"] }]);
+    expect(taskProblems(known.dir(FORMAT.id), FIN_EVAL).problems).toEqual([]);
+  });
+
+  it("catches_is_unique: no two tasks name the same failure mode", () => {
+    const got = catchesProblems([
+      { id: "a", catches: "Undoing  the wrong edit." },
+      { id: "b", catches: "undoing the wrong edit" },
+      { id: "c", catches: "something else" },
+    ]);
+    expect(got.get("a")?.join()).toMatch(/same failure mode as b/);
+    expect(got.get("b")?.join()).toMatch(/same failure mode as a/);
+    expect(got.has("c")).toBe(false);
+  });
+
+  it("a task fin-eval refuses, or a bad generated media kind, is a problem", () => {
+    const { dir } = checkout([{ ...FORMAT, setup: [["--generate", "mov:3", "media/a.mov"]] }]);
+    expect(taskProblems(dir(FORMAT.id), FIN_EVAL).problems.join("\n")).toMatch(/setup line 1: no generated media kind "mov:3"/);
+    const bad = checkout([{ ...FORMAT, catches: " " }]);
+    expect(taskProblems(bad.dir(FORMAT.id), FIN_EVAL).problems.join("\n")).toMatch(/fin-eval check-task.*catches/s);
+  });
+
+  it("a static problem fails the check before any server starts", async () => {
+    const { root } = checkout([{ ...FORMAT, needs: ["nope"] }]);
+    const r = await check(root);
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(/tiny-format: FAIL/);
+    expect(existsSync(join(root, "archive", "evals"))).toBe(false);
+  });
+});
+
+describe("the oracle and the null solution, on the fake harness", () => {
+  it("oracle_must_pass and null_must_fail: a sound task passes; a task whose oracle fails, or whose null passes, is refused", async () => {
+    const noOracle: EvalTask = { ...FORMAT, id: "tiny-no-oracle", catches: "an oracle that does nothing", oracle: [] };
+    const nullPasses: EvalTask = {
+      ...FORMAT,
+      id: "tiny-null-passes",
+      catches: "a check nothing can fail",
+      checks: [{ id: "nothing-else", required: true, pred: { type: "unchangedExcept", kinds: ["timelineAdded"] } }],
+    };
+    const { root } = checkout([FORMAT, noOracle, nullPasses]);
+    const r = await check(root);
+    expect(r.code, r.out + r.err).toBe(1);
+    expect(r.out).toMatch(/tiny-format: ok \(oracle passes; the null solution fails format: .+\)/);
+    expect(r.out).toMatch(/tiny-no-oracle: FAIL: the oracle must pass every required check: format: no timeline was added since setup/);
+    expect(r.out).toMatch(/tiny-null-passes: FAIL: the null solution must fail a required check, but all passed/);
+    expect(r.out).toMatch(/check: 1 ok, 2 failed/);
+    // Only the named task: the others are not run.
+    const one = await check(root, "--task", FORMAT.id);
+    expect(one.code, one.out + one.err).toBe(0);
+    expect(one.out).not.toMatch(/tiny-no-oracle/);
+  }, 240_000);
+});
