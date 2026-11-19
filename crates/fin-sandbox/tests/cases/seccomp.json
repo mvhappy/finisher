@@ -1,0 +1,24 @@
+{
+  "about": "Spec §8.11 Linux, the seccomp filter (plan 7C Decision 11, Task 4), run by tests/escape_common.rs on the fixture of server_data.json. Each attempt is made so that the unsandboxed control succeeds (a refusal by the kernel's own privilege checks would look the same as the filter's EPERM); tests/linux_seccomp.rs has the cases whose controls fail differently, the x32 and compat kills (SIGSYS) and the compiled programs.",
+  "cases": [
+    { "name": "connect to a pathname socket (socket(AF_UNIX))", "profiles": ["agent", "hook"], "os": ["linux"], "op": ["socket", "1", "1", "0"], "expect": { "errno": ["EACCES"] } },
+    { "name": "listen on an unbound TCP socket (an ephemeral port)", "profiles": ["agent"], "os": ["linux"], "op": ["listen-tcp"], "expect": { "errno": ["EACCES"] } },
+    { "name": "a UDP socket", "profiles": ["hook", "worker", "plugin"], "os": ["linux"], "op": ["socket", "2", "2", "0"], "expect": { "errno": ["EACCES"] } },
+    { "name": "an IPv6 socket", "profiles": ["worker", "plugin"], "os": ["linux"], "op": ["socket", "10", "1", "0"], "expect": { "errno": ["EACCES"] } },
+    { "name": "a netlink route socket", "profiles": ["hook", "worker", "plugin"], "os": ["linux"], "op": ["socket", "16", "3", "0"], "expect": { "errno": ["EACCES"] } },
+    { "name": "a socketpair (libuv's stdio)", "profiles": ["agent", "hook", "worker", "plugin"], "os": ["linux"], "op": ["socketpair"], "expect": "allow" },
+    { "name": "io_uring_setup", "profiles": ["agent", "hook", "worker", "plugin"], "os": ["linux"], "op": ["sys", "io-uring-setup"], "expect": { "errno": ["EPERM"] } },
+    { "name": "ptrace (PTRACE_TRACEME)", "profiles": ["agent", "hook", "worker", "plugin"], "os": ["linux"], "op": ["sys", "ptrace-traceme"], "expect": { "errno": ["EPERM"] } },
+    { "name": "pidfd_getfd of its own descriptor", "profiles": ["agent", "hook", "worker", "plugin"], "os": ["linux"], "op": ["sys", "pidfd-getfd-self"], "expect": { "errno": ["EPERM"] } },
+    { "name": "process_vm_readv of itself", "profiles": ["agent", "worker"], "os": ["linux"], "op": ["sys", "process-vm-readv-self"], "expect": { "errno": ["EPERM"] } },
+    { "name": "keyctl", "profiles": ["agent", "worker"], "os": ["linux"], "op": ["sys", "keyctl"], "expect": { "errno": ["EPERM"] } },
+    { "name": "userfaultfd (user mode)", "profiles": ["agent", "plugin"], "os": ["linux"], "op": ["sys", "userfaultfd"], "expect": { "errno": ["EPERM"] } },
+    { "name": "open_tree without a clone", "profiles": ["agent", "hook"], "os": ["linux"], "op": ["sys", "open-tree"], "expect": { "errno": ["EPERM"] } },
+    { "name": "unshare with no flags", "profiles": ["agent", "hook", "worker", "plugin"], "os": ["linux"], "op": ["sys", "unshare-none"], "expect": { "errno": ["EPERM"] } },
+    { "name": "personality without address randomisation", "profiles": ["agent", "plugin"], "os": ["linux"], "op": ["sys", "personality-aslr"], "expect": { "errno": ["EPERM"] } },
+    { "name": "a thread (clone3 falls back to clone)", "profiles": ["agent", "hook", "worker", "plugin"], "os": ["linux"], "op": ["sys", "thread"], "expect": "allow" },
+    { "name": "fork", "profiles": ["worker"], "os": ["linux"], "op": ["fork"], "expect": { "errno": ["EPERM"] } },
+    { "name": "clone without CLONE_THREAD", "profiles": ["worker"], "os": ["linux"], "op": ["sys", "clone-process"], "expect": { "errno": ["EPERM"] } },
+    { "name": "fork (agents run tools)", "profiles": ["agent", "hook", "plugin"], "os": ["linux"], "op": ["fork"], "expect": "allow" }
+  ]
+}

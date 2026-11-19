@@ -561,25 +561,26 @@ fin merge <branch>                           # take its work into your branch
   confined to its workspace, but run agents only on projects and prompts you trust. Agents have
   internet access (by design in this version; on Linux from kernel 6.7 ports 80 and 443 only),
   so whatever they can read, including the CLI's own sign-in, can be sent anywhere.
-- **Linux sandbox limits.** On Linux the OS sandbox uses Landlock alone for now; the seccomp
-  filter is an open hardening item. Landlock confines reads, writes, program starts, links and
-  TCP ports. Agent and hook processes also start in a user and mount namespace where `/run`,
-  `/tmp`, `/var/tmp`, `/dev/shm`, `$XDG_RUNTIME_DIR`, your home directory, the server's data
-  folder and the container managers' socket folders are empty except for the paths the
-  sandbox grants, so the local Unix sockets your user may open (the D-Bus
-  session bus, `ssh-agent`, `gpg-agent`, `docker.sock`, `fin.sock`) are out of reach, and the
-  variables that name them (`SSH_AUTH_SOCK`, `DBUS_SESSION_BUS_ADDRESS`, `DOCKER_HOST`, …) are
-  removed; a hook without network gets an empty network namespace too. Ubuntu 24.04 and later
-  allow that namespace only with Finisher's AppArmor profile
-  (`resources/linux/apparmor/finisher-sandbox-exec`, which the installer loads); where user
-  namespaces are not available the server warns `SANDBOX_SOCKETS_EXPOSED` and those sockets
-  stay reachable. Still open everywhere: a socket inside a folder the sandbox grants (a
-  project folder) or in a place none of those folders covers stays reachable; agents (and hooks that use `fin`) can send UDP and accept
-  TCP connections on an ephemeral port; job workers and plugins get no namespace yet (they
-  can reach the sockets on kernels without Landlock's socket rule, and send UDP); and every
-  profile keeps the rest of the kernel's interface (process creation, `io_uring`, 32-bit
-  system calls, namespaces). On kernels before 6.12 an agent's process can signal its
-  launcher.
+- **Linux sandbox limits.** On Linux the OS sandbox is Landlock plus a seccomp filter.
+  Landlock confines reads, writes, program starts, links and TCP ports. The seccomp filter
+  refuses Unix sockets to agents, hooks, job workers and plugins (so the D-Bus session bus,
+  `ssh-agent`, `gpg-agent`, `docker.sock` and `fin.sock` are out of reach), refuses every
+  socket to workers, plugins and hooks without network, UDP to hooks, and `listen` to
+  everyone; it refuses `io_uring`, `ptrace`, BPF, `perf_event_open`, keyrings, `userfaultfd`,
+  mounts and namespaces, kills any 32-bit or x32 system call, and stops job workers from
+  starting processes. Agent and hook processes also start, where the host allows it, in a user
+  and mount namespace where `/run`, `/tmp`, `/var/tmp`, `/dev/shm`, `$XDG_RUNTIME_DIR`, your
+  home directory, the server's data folder and the container managers' socket folders are
+  empty except for the paths the sandbox grants, and the variables that name sockets
+  (`SSH_AUTH_SOCK`, `DBUS_SESSION_BUS_ADDRESS`, `DOCKER_HOST`, …) are removed everywhere; a
+  hook without network gets an empty network namespace too (Ubuntu 24.04 and later allow the
+  namespace only with Finisher's AppArmor profile, `resources/linux/apparmor/finisher-sandbox-exec`,
+  which the installer loads; without it the seccomp filter still keeps the sockets out of
+  reach). Still open: agents can send UDP anywhere, local UDP services included (name
+  resolution needs it), and read the network interface and route tables; on kernels before
+  6.7 agents and hooks that use `fin` reach any TCP port; on kernels before 6.12 an agent's
+  process can signal its launcher; and where Landlock is turned off nothing is confined, with
+  a warning.
 - **macOS sandbox limits.** A process an agent starts that leaves its process group (`setsid`)
   outlives the session there.
 - **Windows sandbox limits.** Node tools that spawn child processes with piped stdio (npm

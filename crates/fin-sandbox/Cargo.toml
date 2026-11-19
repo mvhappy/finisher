@@ -47,6 +47,8 @@ tempfile = "3"
 # Landlock (plan 7C Decision 10; MIT OR Apache-2.0) and the raw calls around it.
 [target.'cfg(target_os = "linux")'.dependencies]
 landlock = "=0.4.7"
+# The seccomp filter (plan 7C Decision 11; Apache-2.0 OR BSD-3-Clause), compiled per profile.
+seccompiler = { version = "=0.5.0", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"

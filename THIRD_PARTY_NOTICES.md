@@ -1204,6 +1204,8 @@ listed in `third_party/runtime.json` (`provider: os`).
   `foldhash` 0.2.0, `slotmap` 1.1.1.
 - 0BSD OR Apache-2.0 (1):
   `interprocess` 2.4.7.
+- Apache-2.0 OR BSD-3-Clause (1):
+  `seccompiler` 0.5.0 (Linux only: the seccomp filter of `fin-sandbox`).
 - 0BSD OR MIT OR Apache-2.0 (1):
   `adler2` 2.0.1.
 - ISC (1):
