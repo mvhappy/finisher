@@ -21,7 +21,11 @@ export function minted(base: string): unknown {
 
 /** A project's device tag, read from an id it minted. */
 export class Tag {
-  constructor(readonly tag: string) {}
+  readonly tag: string;
+
+  constructor(tag: string) {
+    this.tag = tag;
+  }
 
   static of(id: unknown): Tag {
     return new Tag(tagOf(id));
