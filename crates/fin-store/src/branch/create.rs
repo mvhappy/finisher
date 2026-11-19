@@ -113,7 +113,9 @@ impl Store {
                 // Bound to the parent it forked (the record is on the parent's log).
                 let parent = existing.tx.branch.clone();
                 let args = r.args_hash.as_deref();
-                return self.created(same_scope(&self.conn, args, &r.from, &parent, existing)?);
+                return self.created(same_scope(
+                    &self.conn, &r.author, args, &r.from, &parent, existing,
+                )?);
             }
         }
     }
@@ -150,6 +152,7 @@ impl Store {
                         let set = branch_id.clone();
                         same_scope(
                             &self.conn,
+                            &r.author,
                             r.args_hash.as_deref(),
                             &r.branch,
                             &set,

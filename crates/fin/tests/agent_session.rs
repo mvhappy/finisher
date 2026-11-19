@@ -289,6 +289,45 @@ fn author_cannot_be_overridden() {
     assert_eq!(txs.len(), 2, "the commit and its undo: {txs:?}");
 }
 
+/// D3 (#305): a key is bound to its principal. The session's keyed retry is answered from the
+/// log (fin cannot know the author the server stamps, so the store decides); the same key a
+/// person used on the session's root is `IDEM_KEY_REUSED` for the session, nothing committed.
+#[test]
+fn a_keyed_edit_is_bound_to_its_principal() {
+    let Some(host) = AgentHost::start("a_keyed_edit_is_bound_to_its_principal") else {
+        return;
+    };
+    let (dir, project) = host.project();
+    let s = host.open(&project, "draft");
+    let ws = host.workspace(&dir, &s);
+    let root = s.root.clone().unwrap();
+    let mut keyed = vec!["--idem-key", "e1"];
+    keyed.extend(INSERT);
+    let first = ok(host.agent(&s, &ws, &keyed));
+    let again = ok(host.agent(&s, &ws, &keyed));
+    assert_eq!(again["rev"], first["rev"], "{again}");
+    assert_eq!(again["txId"], "e1");
+    assert_eq!(items_on(&host, &dir, &root), 1);
+    // A person's key on the root, then the session's retry under it.
+    let mut persons = vec!["--idem-key", "p1", "--branch", root.as_str()];
+    persons.extend(INSERT);
+    ok(host.fin(&dir, &persons));
+    let mut sessions = vec!["--idem-key", "p1"];
+    sessions.extend(INSERT);
+    let run = host.agent(&s, &ws, &sessions);
+    assert_error(&run, 3, "IDEM_KEY_REUSED");
+    let details = &run.json["error"]["details"];
+    assert_eq!(details["author"], "fin", "{}", run.stdout);
+    assert!(
+        details["requestedAuthor"]
+            .as_str()
+            .is_some_and(|a| a.starts_with("agent:") && a.ends_with(&s.id)),
+        "{}",
+        run.stdout
+    );
+    assert_eq!(items_on(&host, &dir, &root), 2, "nothing more committed");
+}
+
 #[test]
 fn server_tests_ran_or_explicitly_skipped() {
     support::server_tests_ran_or_explicitly_skipped();

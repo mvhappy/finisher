@@ -102,7 +102,14 @@ impl Store {
             _ => return Err(key_reused(&existing)),
         };
         let into = existing.tx.branch.clone();
-        same_scope(&self.conn, r.args_hash.as_deref(), &r.into, &into, existing)?;
+        same_scope(
+            &self.conn,
+            &r.author,
+            r.args_hash.as_deref(),
+            &r.into,
+            &into,
+            existing,
+        )?;
         let ids = origins::merge_group(&self.conn, &r.tx_id)?;
         let mut committed = Vec::with_capacity(ids.len());
         for id in ids {

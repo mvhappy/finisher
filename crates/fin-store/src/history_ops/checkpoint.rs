@@ -67,6 +67,7 @@ impl Store {
                         let bound = existing.tx.branch.clone();
                         same_scope(
                             &self.conn,
+                            &r.author,
                             r.args_hash.as_deref(),
                             &r.branch,
                             &bound,

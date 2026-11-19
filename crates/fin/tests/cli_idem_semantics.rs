@@ -415,3 +415,29 @@ fn a_keyed_retry_after_the_default_moved_is_idem_key_reused() {
         (&first["rev"], &json!("kb"))
     );
 }
+
+/// D3 (#305): a key is bound to its author. A retry by another `$FIN_AUTHOR` is
+/// `IDEM_KEY_REUSED` naming both, for a dry run too, and nothing is committed; the key's own
+/// author still gets its commit back.
+#[test]
+fn a_key_is_bound_to_its_author() {
+    let (server, dir) = setup!("a_key_is_bound_to_its_author");
+    let as_author = |who: &str, args: &[&str]| {
+        support::fin_env(&server.sd, &dir, args, &[("FIN_AUTHOR", std::ffi::OsStr::new(who))])
+    };
+    let add = ["--idem-key", "a1", "timeline", "add", "--name", "B"];
+    let first = ok(as_author("ann", &add));
+    let t = T(&server, &dir);
+    let rev = t.rev("main");
+    let dry = ["--dry-run", "--idem-key", "a1", "timeline", "add", "--name", "B"];
+    for args in [&add[..], &dry[..]] {
+        let run = as_author("bob", args);
+        assert_error(&run, 3, "IDEM_KEY_REUSED");
+        let details = &run.json["error"]["details"];
+        assert_eq!(details["author"], "ann", "{}", run.stdout);
+        assert_eq!(details["requestedAuthor"], "bob", "{}", run.stdout);
+    }
+    assert_eq!(t.rev("main"), rev, "nothing committed");
+    let again = ok(as_author("ann", &add));
+    assert_eq!(again["rev"], first["rev"], "{again}");
+}

@@ -2,7 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use fin_core::{CoreError, ItemBody, MemIds, Op, Project, SCHEMA_VERSION, Tx, apply_tx};
+use fin_core::{
+    CommittedTx, CoreError, ItemBody, MemIds, Op, Project, SCHEMA_VERSION, Tx, apply_tx,
+};
 use serde_json::{Value, json};
 
 use super::{
@@ -257,6 +259,34 @@ impl<'a> Builder<'a> {
                 .is_some_and(|v| v["id"] == id)
     }
 
+    /// `committed`, the record this attempt's key names, as this attempt's answer (D3, #305).
+    /// When fin knows its author, it compares it ([`super::another_authors`]). When the server
+    /// stamps it, fin cannot tell whose the record is, so it asks the store: the
+    /// same request again (this attempt's id, author, branch and `argsHash`), carrying the
+    /// record's ops (valid where this plan may not be), which the store's dedupe answers before
+    /// applying anything: the record, or `IDEM_KEY_REUSED` for another principal's key. Not for
+    /// a dry run (its answer is the record, sub-project 5 §3.8), nor for a record with no ops
+    /// (no edit: the checks after it refuse it).
+    fn held(
+        &self,
+        committed: CommittedTx,
+        tx: &Tx,
+        generation: Option<&Value>,
+        dry: bool,
+    ) -> Result<CommittedTx, CoreError> {
+        if let Some(e) = super::another_authors(&committed, &self.author) {
+            return Err(e);
+        }
+        if dry || !super::author_stamped() || committed.tx.ops.is_empty() {
+            return Ok(committed);
+        }
+        let again = Tx {
+            ops: committed.tx.ops,
+            ..tx.clone()
+        };
+        self.backend.commit(&again, generation)
+    }
+
     fn tx(&self, ops: Vec<Op>) -> Tx {
         Tx {
             tx_id: String::new(),
@@ -298,6 +328,13 @@ impl<'a> Builder<'a> {
             Some(_) if !self.backend.dry_run_only() => lookup(self.backend, &tx.tx_id)?,
             _ => None,
         };
+        // The key is bound to its author too (D3, #305), when fin knows its own.
+        if let Some(e) = earlier
+            .as_ref()
+            .and_then(|c| super::another_authors(c, &self.author))
+        {
+            return Err(e);
+        }
         if let (None, Some(e)) = (&earlier, &self.unplanned) {
             return Err(e.clone());
         }
@@ -332,7 +369,7 @@ impl<'a> Builder<'a> {
         // Whether the answer is the commit this attempt just sent (so on its branch).
         let mut fresh = earlier.is_none();
         let sent = match earlier {
-            Some(c) => Ok(c),
+            Some(c) => self.held(c, &tx, generation, dry),
             None => self.backend.commit(&tx, generation),
         };
         let committed = match (sent, &self.deferred) {
@@ -341,7 +378,12 @@ impl<'a> Builder<'a> {
             (Err(e), _) if IN_FLIGHT_CODES.contains(&e.code.as_str()) => {
                 fresh = false;
                 match lookup(self.backend, &tx.tx_id) {
-                    Ok(Some(c)) => c,
+                    Ok(Some(c)) => match self.held(c, &tx, generation, dry) {
+                        Err(again) if IN_FLIGHT_CODES.contains(&again.code.as_str()) => {
+                            return Err(e);
+                        }
+                        held => held?,
+                    },
                     Err(aside) if aside.code == "TX_SET_ASIDE" => return Err(aside),
                     _ => return Err(e),
                 }

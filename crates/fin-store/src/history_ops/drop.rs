@@ -51,7 +51,14 @@ impl Store {
                 return match existing.link.as_deref() {
                     Some(Link::Drop { .. }) => {
                         let into = existing.tx.branch.clone();
-                        same_scope(&self.conn, r.args_hash.as_deref(), &r.into, &into, existing)
+                        same_scope(
+                            &self.conn,
+                            &r.author,
+                            r.args_hash.as_deref(),
+                            &r.into,
+                            &into,
+                            existing,
+                        )
                     }
                     _ => Err(key_reused(&existing)),
                 };

@@ -139,7 +139,9 @@ impl Store {
                             {
                                 let bound = existing.tx.branch.clone();
                                 let args = r.args_hash.as_deref();
-                                same_scope(&self.conn, args, &r.branch, &bound, existing)?
+                                same_scope(
+                                    &self.conn, &r.author, args, &r.branch, &bound, existing,
+                                )?
                             },
                             db::placements_of(&self.conn, &r.tx_id)?,
                         ),
