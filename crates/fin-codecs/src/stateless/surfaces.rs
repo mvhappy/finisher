@@ -33,8 +33,14 @@ fn too_many(count: usize, max: usize, size: (u32, u32)) -> CoreError {
 }
 
 impl SurfacePool {
+    /// The allocation serves `format` at `size` with `extra` surfaces (Decision 8, revision 5):
+    /// the same format, a size no larger in either dimension (a smaller frame decodes into the
+    /// surfaces it has, its references kept), and enough surfaces.
     pub fn matches(&self, format: SurfaceFormat, size: (u32, u32), extra: usize) -> bool {
-        self.format == Some(format) && self.size == size && self.ids.len() == count(extra)
+        self.format == Some(format)
+            && size.0 <= self.size.0
+            && size.1 <= self.size.1
+            && self.ids.len() >= count(extra)
     }
 
     /// Replaces the allocation (every surface must be free).

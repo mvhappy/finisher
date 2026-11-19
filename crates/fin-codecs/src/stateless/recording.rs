@@ -1,7 +1,7 @@
 //! A recording [`StatelessBackend`] (feature `testing`, Decision 3): records every allocation,
 //! picture, submission and download, and gives each downloaded surface the number of the
-//! picture last decoded into it (its first luma byte), so a test reads the decode behind each
-//! output frame.
+//! picture last decoded into it (its first luma byte) at that picture's coded size, so a test
+//! reads the decode behind each output frame.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -51,10 +51,10 @@ pub struct RecordingBackend {
     surfaces: Vec<SurfaceId>,
     next_id: u32,
     format: Option<SurfaceFormat>,
-    size: (u32, u32),
     pictures: u32,
-    open: Option<(SurfaceId, u32)>,
-    content: HashMap<SurfaceId, u32>,
+    open: Option<(SurfaceId, u32, (u32, u32))>,
+    /// The picture last decoded into each surface, and its coded size.
+    content: HashMap<SurfaceId, (u32, (u32, u32))>,
 }
 
 impl RecordingBackend {
@@ -103,7 +103,6 @@ impl StatelessBackend for RecordingBackend {
             .collect();
         self.next_id += count as u32;
         self.format = Some(format);
-        self.size = size;
         self.content.clear();
         Ok(self.surfaces.clone())
     }
@@ -124,7 +123,7 @@ impl StatelessBackend for RecordingBackend {
             coded: pic.coded,
             refs,
         });
-        self.open = Some((pic.target, picture));
+        self.open = Some((pic.target, picture, pic.coded));
         Ok(())
     }
 
@@ -139,8 +138,8 @@ impl StatelessBackend for RecordingBackend {
 
     fn end_picture(&mut self) -> Result<(), CoreError> {
         self.calls.push(Call::End);
-        if let Some((s, picture)) = self.open.take() {
-            self.content.insert(s, picture);
+        if let Some((s, picture, coded)) = self.open.take() {
+            self.content.insert(s, (picture, coded));
         }
         Ok(())
     }
@@ -150,7 +149,7 @@ impl StatelessBackend for RecordingBackend {
         if let Some(e) = &self.fail_download {
             return Err(e.clone());
         }
-        let picture = *self.content.get(&s).ok_or_else(|| {
+        let (picture, (w, h)) = *self.content.get(&s).ok_or_else(|| {
             CoreError::new("DECODE_FAILED", "the surface holds no picture")
                 .with_details(json!({ "surface": s.0 }))
         })?;
@@ -158,7 +157,6 @@ impl StatelessBackend for RecordingBackend {
             surface: s,
             picture,
         });
-        let (w, h) = self.size;
         let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
         let bytes = if self.format == Some(SurfaceFormat::P010) {
             2

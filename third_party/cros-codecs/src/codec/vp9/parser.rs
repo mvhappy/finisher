@@ -966,7 +966,9 @@ impl Parser {
                     seg.feature_enabled[i][j] = r.read_bit()?;
                     if seg.feature_enabled[i][j] {
                         let bits_to_read = SEGMENTATION_FEATURE_BITS[j];
-                        let mut feature_value = r.read_bits_signed::<i16>(bits_to_read as usize)?;
+                        // Finisher patch (PATCHES.md 4): VP9 6.2.11 reads feature_value
+                        // unsigned, f(bits), then the sign bit below.
+                        let mut feature_value = r.read_bits::<i16>(bits_to_read as usize)?;
 
                         if SEGMENTATION_FEATURE_SIGNED[j] {
                             let feature_sign = r.read_bit()?;

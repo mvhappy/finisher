@@ -6,7 +6,9 @@
 //!   input) is `MEDIA_CORRUPT {reason: bitstream}`, and the machine is **poisoned**: dropped
 //!   with its references, an open picture ended, and rebuilt from its factory at the next
 //!   packet a fresh machine can start from ([`CodecMachine::is_keyframe`]); packets before it
-//!   are `DECODE_FAILED {reason: afterCorrupt}`. Frames already shown stay in the queue.
+//!   are `DECODE_FAILED {reason: afterCorrupt}`. Frames already shown stay in the queue. An
+//!   error after `begin_picture` is handled the same way (the picture ended, its target freed),
+//!   and is returned as it was.
 //! - frames come out in the order the machine shows them, with the pts of the packet that
 //!   showed them; at most [`OUTPUT_DEPTH`] stay surfaces, older ones are downloaded early.
 //! - `flush` drops every frame and reference and starts a fresh machine (a seek).
@@ -39,20 +41,19 @@ pub struct Cx<'a> {
 }
 
 impl Cx<'_> {
-    /// Surfaces of `format` at `size` with `extra` beyond the slots and the queue (AV1 grain
-    /// outputs). A change drains the queue first; it fails `CODEC_UNAVAILABLE {reason:
-    /// refScaling}` while the machine still holds references (VP9 reference scaling is the
-    /// machine's, with a backend that can), `MEDIA_LIMIT {limit: surfaces}` past Decision 8's
-    /// bound, and `DECODE_FAILED {reason: size}` past the config's pixel limit.
+    /// Surfaces of `format` holding pictures up to `size`, with `extra` beyond the slots and
+    /// the queue. The pool is kept while the format stays and the size is no larger than the
+    /// pool's (Decision 8, revision 5: a smaller frame decodes into the existing surfaces); an
+    /// increase or another format drains the queue and reallocates. It fails `CODEC_UNAVAILABLE
+    /// {reason: refScaling}` when that needs a new pool while the machine still holds
+    /// references, `MEDIA_LIMIT {limit: surfaces}` past Decision 8's bound, and `DECODE_FAILED
+    /// {reason: size}` past the config's pixel limit.
     pub fn alloc(
         &mut self,
         format: SurfaceFormat,
         size: (u32, u32),
         extra: usize,
     ) -> Result<(), CoreError> {
-        if self.pool.matches(format, size, extra) {
-            return Ok(());
-        }
         let pixels = u64::from(size.0) * u64::from(size.1);
         if size.0 == 0 || size.1 == 0 || pixels > u64::from(self.limits.max_pixels) {
             return Err(
@@ -63,6 +64,9 @@ impl Cx<'_> {
                     }),
                 ),
             );
+        }
+        if self.pool.matches(format, size, extra) {
+            return Ok(());
         }
         while self
             .out
@@ -145,6 +149,8 @@ pub struct StatelessDecoder<M: CodecMachine, B: StatelessBackend> {
     out: OutputQueue,
     limits: Limits,
     deadline: Duration,
+    /// A machine returned with a picture begun and not ended (a machine bug): `flush` ends it.
+    open: bool,
 }
 
 impl<M: CodecMachine, B: StatelessBackend> StatelessDecoder<M, B> {
@@ -164,6 +170,7 @@ impl<M: CodecMachine, B: StatelessBackend> StatelessDecoder<M, B> {
             out: OutputQueue::default(),
             limits,
             deadline,
+            open: false,
         }
     }
 
@@ -181,21 +188,27 @@ impl<M: CodecMachine, B: StatelessBackend> StatelessDecoder<M, B> {
         self.pool.in_use()
     }
 
-    /// The machine panicked and waits for a keyframe.
+    /// The machine panicked or failed mid-picture and waits for a keyframe.
     pub fn poisoned(&self) -> bool {
         self.machine.is_none()
     }
 }
 
 impl<M: CodecMachine, B: StatelessBackend> StatelessDecoder<M, B> {
-    /// Drops a machine that panicked: its references go (the queued frames stay), an open
-    /// picture is ended.
+    /// Drops a machine that panicked or failed mid-picture: its references and its unended
+    /// target go (the queued frames stay), an open picture is ended.
     fn poison(&mut self, open: bool) {
-        if open {
-            let _ = self.backend.end_picture();
-        }
+        self.end_open(open);
         self.machine = None;
         self.pool.reset(self.out.held());
+    }
+
+    /// Ends a picture left begun, so every `begin_picture` gets its `end_picture`.
+    fn end_open(&mut self, open: bool) {
+        if open || self.open {
+            let _ = self.backend.end_picture();
+        }
+        self.open = false;
     }
 
     /// `MEDIA_CORRUPT {reason: bitstream}` for a caught panic.
@@ -231,6 +244,7 @@ impl<M: CodecMachine, B: StatelessBackend> LocalDecoder for StatelessDecoder<M, 
             self.machine = Some(machine);
             return Err(e);
         }
+        self.end_open(false);
         let mut cx = Cx {
             backend: &mut self.backend,
             pool: &mut self.pool,
@@ -242,9 +256,23 @@ impl<M: CodecMachine, B: StatelessBackend> LocalDecoder for StatelessDecoder<M, 
         let r = catch_unwind(AssertUnwindSafe(|| machine.decode(data, pts, &mut cx)));
         let open = cx.open;
         match r {
-            Ok(r) => {
+            Ok(Ok(())) => {
+                self.open = open;
                 self.machine = Some(machine);
-                r
+                Ok(())
+            }
+            // An error before any picture began (a missing reference, `refScaling`): the
+            // machine's state is whole.
+            Ok(Err(e)) if !open => {
+                self.machine = Some(machine);
+                Err(e)
+            }
+            // An error mid-picture: the picture is ended, its target freed and the machine
+            // rebuilt at the next keyframe, as after a panic.
+            Ok(Err(e)) => {
+                drop(machine);
+                self.poison(true);
+                Err(e)
             }
             Err(_) => {
                 drop(machine);
@@ -265,6 +293,7 @@ impl<M: CodecMachine, B: StatelessBackend> LocalDecoder for StatelessDecoder<M, 
     }
 
     fn flush(&mut self) -> Result<(), CoreError> {
+        self.end_open(false);
         self.out.clear();
         self.pool.reset(std::iter::empty());
         self.machine = Some((self.make)());

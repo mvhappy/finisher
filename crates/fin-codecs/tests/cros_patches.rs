@@ -1,12 +1,14 @@
 //! The recorded patches to the trimmed `cros-codecs` copy (6B-2 Task 5, revision 4;
 //! `third_party/cros-codecs/PATCHES.md`), one test each: the AV1 tile info's column bounds,
-//! the film grain point counts, and a low-overhead-only AV1 parser (no Annex B probe, and a
-//! refusal instead of an `assert!` on a missing size field or a set reserved bit).
+//! the film grain point counts, a low-overhead-only AV1 parser (no Annex B probe, and a
+//! refusal instead of an `assert!` on a missing size field or a set reserved bit), and VP9
+//! segmentation feature values read unsigned (Task 5 review).
 
 use std::io::Cursor;
 use std::panic::catch_unwind;
 
 use cros_codecs::codec::av1::parser::{ObuAction, ObuType, ParsedObu, Parser};
+use cros_codecs::codec::vp9::parser::Parser as Vp9Parser;
 use fin_codecs::fixture::{ClipSpec, pattern_clip};
 use fin_container::{Demuxer, Limits};
 use fin_media::Size;
@@ -204,4 +206,50 @@ fn obu_header_refusals_instead_of_asserts() {
         let r = catch_unwind(|| Parser::default().read_obu(data).map(|_| ()));
         assert!(matches!(r, Ok(Err(_))), "{data:?}: {r:?}");
     }
+}
+
+/// A 64 × 64 VP9 profile 0 key frame's uncompressed header with segmentation on and segment 0's
+/// four features set: alt-Q 200, alt-LF −40, reference frame 3, skip (no value bits).
+fn vp9_segmented_key_frame() -> Vec<u8> {
+    let mut b = Bits::default();
+    b.put(2, 2).put(0, 1).put(0, 1); // frame_marker, profile 0
+    b.put(0, 1).put(0, 1).put(1, 1).put(0, 1); // not show-existing, key frame, shown, no error resilience
+    b.put(0x49_83_42, 24); // frame_sync_code
+    b.put(1, 3).put(0, 1); // BT.601, studio range
+    b.put(63, 16).put(63, 16).put(0, 1); // 64 × 64, render size the same
+    b.put(0, 1).put(0, 1).put(0, 2); // refresh_frame_context, frame_parallel, frame_context_idx
+    b.put(10, 6).put(0, 3).put(0, 1); // loop filter level, sharpness, no deltas
+    b.put(60, 8).put(0, 1).put(0, 1).put(0, 1); // base_q_idx, no delta_q
+    b.put(1, 1).put(0, 1).put(1, 1).put(1, 1); // segmentation on, no map update, data, absolute
+    b.put(1, 1).put(200, 8).put(0, 1); // segment 0 alt-Q: 200, positive
+    b.put(1, 1).put(40, 6).put(1, 1); // alt-LF: 40, negative
+    b.put(1, 1).put(3, 2); // reference frame 3 (unsigned)
+    b.put(1, 1); // skip: no value bits
+    for _ in 1..8 {
+        b.put(0, 4); // segments 1–7: no features
+    }
+    b.put(0, 1); // tile_rows_log2 (one 64-wide tile column: no column bits)
+    b.put(1, 16); // header_size_in_bytes
+    let mut out = b.out;
+    out.extend([0u8; 4]); // the "compressed header"; the last byte is no superframe marker
+    out
+}
+
+#[test]
+fn vp9_segmentation_feature_values_unsigned() {
+    // VP9 6.2.11: feature_value is f(bits), then a sign bit for the signed features. Upstream
+    // read it as a two's complement value (200 → −56, 40 → −24, 3 → −1) and underflowed on the
+    // skip feature's zero bits.
+    let data = vp9_segmented_key_frame();
+    let r = catch_unwind(|| {
+        Vp9Parser::default()
+            .parse_chunk(&data)
+            .map(|f| f[0].header.clone())
+    });
+    let header = r.expect("no panic").expect("parses");
+    let seg = &header.seg;
+    assert!(seg.enabled && seg.update_data && seg.abs_or_delta_update);
+    assert_eq!(seg.feature_enabled[0], [true, true, true, true]);
+    assert_eq!(seg.feature_data[0], [200, -40, 3, 0]);
+    assert!(seg.feature_enabled[1..].iter().all(|f| *f == [false; 4]));
 }

@@ -126,7 +126,7 @@ struct FakeDecoder {
 }
 
 impl VideoDecoder for FakeDecoder {
-    fn send(&mut self, _data: &[u8], pts: i64) -> Result<(), CoreError> {
+    fn send(&mut self, data: &[u8], pts: i64) -> Result<(), CoreError> {
         let n = self.packets;
         self.packets += 1;
         let thread = std::thread::current().name().unwrap_or("?").to_owned();
@@ -146,7 +146,10 @@ impl VideoDecoder for FakeDecoder {
             }
             _ => {}
         }
-        self.queue.push_back(pts);
+        // A packet starting with `H` is a hidden frame: decoded, never shown.
+        if data.first() != Some(&b'H') {
+            self.queue.push_back(pts);
+        }
         Ok(())
     }
 

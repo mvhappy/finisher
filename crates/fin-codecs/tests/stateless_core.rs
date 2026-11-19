@@ -29,8 +29,12 @@ mod op {
     pub const HIDDEN: u8 = b'H';
     pub const SHOW: u8 = b'S';
     pub const PANIC: u8 = b'P';
-    /// An inter frame at another size, references still held.
+    /// `Z w/16 h/16`: an inter frame at another size, references still held.
     pub const RESIZE_INTER: u8 = b'Z';
+    /// `E`: begins a picture, then fails (a backend error mid-picture).
+    pub const FAIL_MID: u8 = b'E';
+    /// `O`: begins a picture and returns without ending it (a machine bug).
+    pub const LEAVE_OPEN: u8 = b'O';
 }
 
 /// `K w/16 h/16 extra`.
@@ -60,14 +64,26 @@ struct Fake {
     codec: Codec,
     slots: [Option<SurfaceId>; REF_SLOTS],
     header: Vp9Header,
+    /// The frame size now (`None`: the pool's).
+    size: Option<(u32, u32)>,
     /// Packets the machine was handed (shared with the test).
     seen: Rc<Cell<u32>>,
 }
 
 impl Fake {
     fn picture(&mut self, data: &[u8], cx: &mut Cx<'_>) -> Result<SurfaceId, CoreError> {
+        let t = self.begin(data, cx)?;
+        cx.submit(&Unit::Vp9 { frame: data })?;
+        cx.end()?;
+        Ok(t)
+    }
+
+    /// A target, begun at the frame's size (the pool's until a smaller frame).
+    fn begin(&mut self, data: &[u8], cx: &mut Cx<'_>) -> Result<SurfaceId, CoreError> {
         let t = cx.target()?;
-        let (_, coded) = cx.surfaces().expect("allocated");
+        let coded = self
+            .size
+            .unwrap_or_else(|| cx.surfaces().expect("allocated").1);
         let pic = PictureDesc {
             target: t,
             coded,
@@ -81,8 +97,6 @@ impl Fake {
             },
         };
         cx.begin(&pic)?;
-        cx.submit(&Unit::Vp9 { frame: data })?;
-        cx.end()?;
         Ok(t)
     }
 
@@ -116,6 +130,7 @@ impl CodecMachine for Fake {
                 }
                 let size = (u32::from(data[1]) * 16, u32::from(data[2]) * 16);
                 cx.alloc(SurfaceFormat::Nv12, size, usize::from(data[3]))?;
+                self.size = Some(size);
                 let t = self.picture(data, cx)?;
                 self.refresh(t, 0xff, cx);
                 cx.output(t, pts)?;
@@ -134,24 +149,28 @@ impl CodecMachine for Fake {
                 cx.output(s, pts)?;
             }
             op::RESIZE_INTER => {
-                cx.alloc(SurfaceFormat::Nv12, (32, 32), 0)?;
+                let size = (u32::from(data[1]) * 16, u32::from(data[2]) * 16);
+                cx.alloc(SurfaceFormat::Nv12, size, 0)?;
+                self.size = Some(size);
+                let t = self.picture(data, cx)?;
+                self.refresh(t, 0b1, cx);
+                cx.output(t, pts)?;
+                cx.release(t);
+            }
+            op::FAIL_MID => {
+                self.begin(data, cx)?;
+                return Err(CoreError::new(
+                    "DECODE_FAILED",
+                    "the backend refused a buffer",
+                ));
+            }
+            op::LEAVE_OPEN => {
+                let t = self.begin(data, cx)?;
+                cx.release(t);
             }
             op::PANIC => {
                 // Mid-picture: begun, never ended.
-                let t = cx.target()?;
-                let (_, coded) = cx.surfaces().expect("allocated");
-                cx.begin(&PictureDesc {
-                    target: t,
-                    coded,
-                    bit_depth: 8,
-                    codec: CodecPicture::Vp9 {
-                        header: &self.header,
-                        frame: data,
-                        refs: self.slots,
-                        ref_sizes: [coded; REF_SLOTS],
-                        use_prev_frame_mvs: false,
-                    },
-                })?;
+                self.begin(data, cx)?;
                 panic!("a parser's unwrap on hostile input")
             }
             other => panic!("no op {other}"),
@@ -172,6 +191,7 @@ fn rig_with(codec: Codec, limits: Limits) -> Rig {
         codec,
         slots: [None; REF_SLOTS],
         header: Vp9Header::default(),
+        size: None,
         seen: s.clone(),
     };
     Rig {
@@ -310,8 +330,8 @@ fn resolution_change_reallocates() {
         sizes.push((f.pts, f.size.width, f.size.height));
     }
     assert_eq!(sizes, [(0, 64, 64), (1, 64, 64), (2, 128, 64)]);
-    // A size change while references are held: the machine's case for reference scaling.
-    let e = r.send(&[op::RESIZE_INTER, 0], 3).unwrap_err();
+    // A larger frame while references are held: the machine's case for reference scaling.
+    let e = r.send(&[op::RESIZE_INTER, 9, 4, 0], 3).unwrap_err();
     assert_eq!(
         (e.code.as_str(), reason(&e)),
         ("CODEC_UNAVAILABLE", Some("refScaling"))
@@ -330,6 +350,73 @@ fn resolution_change_reallocates() {
         ("DECODE_FAILED", Some("size"))
     );
     assert!(r.allocs().is_empty());
+}
+
+/// Decision 8 (revision 5): a smaller frame decodes into the pool it has, references kept.
+#[test]
+fn resolution_decrease_keeps_the_pool() {
+    let mut r = rig();
+    r.send(&key(8, 4), 0).unwrap();
+    r.send(&inter(0b1), 1).unwrap();
+    r.send(&[op::RESIZE_INTER, 4, 2, 0], 2).unwrap();
+    r.send(&inter(0b1), 3).unwrap();
+    // A key frame no larger than the pool keeps it too.
+    r.send(&key(4, 4), 4).unwrap();
+    assert_eq!(r.allocs(), [(128, 64)], "one allocation");
+    let mut sizes = Vec::new();
+    while let Some(f) = r.dec.receive().unwrap() {
+        sizes.push((f.pts, f.size.width, f.size.height));
+    }
+    assert_eq!(
+        sizes,
+        [
+            (0, 128, 64),
+            (1, 128, 64),
+            (2, 64, 32),
+            (3, 64, 32),
+            (4, 64, 64)
+        ]
+    );
+    // The smaller picture still referenced the larger key frame.
+    let (_, refs) = r.dec.backend_ref().begun()[2].clone();
+    assert!(refs.iter().all(Option::is_some), "{refs:?}");
+    // Larger again: a key frame reallocates.
+    r.send(&key(16, 8), 5).unwrap();
+    assert_eq!(r.allocs(), [(128, 64), (256, 128)]);
+}
+
+/// An error after `begin_picture` ends the picture and gives the target back; the machine is
+/// rebuilt at the next keyframe, as after a panic.
+#[test]
+fn error_mid_picture_ends_it_and_frees_the_target() {
+    let mut r = rig();
+    r.send(&key(4, 4), 0).unwrap();
+    assert_eq!(r.drain().len(), 1);
+    let held = r.dec.surfaces_in_use();
+    let e = r.send(&[op::FAIL_MID, 0], 1).unwrap_err();
+    assert_eq!(e.code, "DECODE_FAILED");
+    assert_eq!(r.dec.backend_ref().calls.last(), Some(&Call::End));
+    let b = r.dec.backend_ref();
+    assert_eq!(
+        b.count(|c| matches!(c, Call::Begin { .. })),
+        b.count(|c| matches!(c, Call::End))
+    );
+    assert!(r.dec.surfaces_in_use() <= held, "the target is free again");
+    assert!(r.dec.poisoned());
+    r.send(&key(4, 4), 2).unwrap();
+    assert_eq!(r.drain(), [(2, 2)]);
+}
+
+/// A picture a machine left open is ended by `flush`.
+#[test]
+fn flush_ends_an_open_picture() {
+    let mut r = rig();
+    r.send(&key(4, 4), 0).unwrap();
+    r.send(&[op::LEAVE_OPEN, 0], 1).unwrap();
+    assert_ne!(r.dec.backend_ref().calls.last(), Some(&Call::End));
+    r.dec.flush().unwrap();
+    assert_eq!(r.dec.backend_ref().calls.last(), Some(&Call::End));
+    assert_eq!(r.dec.surfaces_in_use(), 0);
 }
 
 #[test]

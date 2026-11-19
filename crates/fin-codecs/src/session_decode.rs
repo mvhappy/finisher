@@ -313,7 +313,12 @@ impl DecoderSession {
     fn hang(&mut self, phase: Phase) -> Result<(), CoreError> {
         self.hangs += 1;
         self.record.record(self.runner.backend.0);
-        let err = hung(self.runner.backend.0, self.runner.hw, &self.cfg);
+        let err = hung(
+            self.runner.backend.0,
+            self.runner.hw,
+            self.runner.luid,
+            &self.cfg,
+        );
         if self.hangs >= MAX_HANGS || self.rest.is_empty() {
             return Err(self.fail(err));
         }
@@ -434,9 +439,30 @@ impl VideoDecoder for DecoderSession {
     }
 }
 
-/// `DECODER_HUNG` for `backend`; `adapter` names the GPU only for a hardware decoder.
-fn hung(backend: &str, hw: bool, cfg: &OwnedConfig) -> CoreError {
-    let adapter = cfg.adapter.filter(|_| hw).map(|a| json!(a.id));
+/// The PCI ids of the adapter with `luid` (Windows: DXGI's enumeration; elsewhere unknown).
+fn adapter_of(luid: u64) -> Option<fin_media::jobs::AdapterId> {
+    #[cfg(windows)]
+    return crate::mf::adapter(Some(luid)).map(|b| b.id);
+    #[cfg(not(windows))]
+    {
+        let _ = luid;
+        None
+    }
+}
+
+/// `DECODER_HUNG` for `backend`; `adapter` names the GPU only for a hardware decoder: the one
+/// its device is on (`luid`, the decoder's [`LocalDecoder::device_luid`]) when known, which
+/// may not be the config's (another GPU with the DXVA profile, 6B-2 Decision 10), else the
+/// config's.
+fn hung(backend: &str, hw: bool, luid: Option<u64>, cfg: &OwnedConfig) -> CoreError {
+    let on_device = luid.and_then(|l| match cfg.adapter {
+        Some(a) if a.luid == Some(l) => Some(a.id),
+        _ => adapter_of(l),
+    });
+    let adapter = on_device
+        .or(cfg.adapter.map(|a| a.id))
+        .filter(|_| hw)
+        .map(|id| json!(id));
     CoreError::new(
         "DECODER_HUNG",
         format!("the {backend} decoder stopped answering"),
@@ -464,7 +490,7 @@ fn open_next(
             Start::Lost(_) => {
                 record.record(name);
                 *hangs += 1;
-                let e = hung(name, hw, cfg);
+                let e = hung(name, hw, None, cfg);
                 if *hangs >= MAX_HANGS {
                     return Err(e);
                 }

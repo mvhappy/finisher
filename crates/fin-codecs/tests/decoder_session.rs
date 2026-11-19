@@ -254,6 +254,48 @@ fn replay_buffer_cap_answers_restart() {
 }
 
 #[test]
+fn replay_byte_cap_answers_restart() {
+    // 64 MiB past the sync sample (three 30 MiB packets): the buffer gives up, the hang
+    // answers `Restart` from the sync sample.
+    let hw = fake("d3d11va", DecodeBehaviour::HangAfter(4));
+    let sw = fake("dav1d", DecodeBehaviour::Correct);
+    let mut s = session(&[&hw, &sw], SHORT);
+    let big = vec![0u8; 30 << 20];
+    s.send_sync(&[0], 0, true).unwrap();
+    for pts in 1..4 {
+        s.send_sync(&big, pts, false).unwrap();
+    }
+    while s.receive().unwrap().is_some() {}
+    s.send_sync(&[0], 4, false).unwrap();
+    assert_eq!(s.take_restart(), Some(0));
+    assert_eq!(sent_pts(&sw), Vec::<i64>::new(), "nothing replayed");
+}
+
+/// Frames handed out before a hang come out once, also when the replay passes a hidden frame
+/// (no output) and a shown-again one (its own pts).
+#[test]
+fn replay_dedupes_over_hidden_and_shown_again_frames() {
+    let hw = fake("d3d11va", DecodeBehaviour::HangAfter(5));
+    let sw = fake("dav1d", DecodeBehaviour::Correct);
+    let mut s = session(&[&hw, &sw], SHORT);
+    // 0 key, 1 hidden, 2 shows it again, 3 and 4 inter; packet 5 hangs.
+    let packets: [&[u8]; 7] = [b"K", b"H", b"S", b"I", b"I", b"I", b"I"];
+    let mut out = Vec::new();
+    for (pts, p) in packets.iter().enumerate() {
+        s.send_sync(p, pts as i64, pts == 0).unwrap();
+        while let Some(f) = s.receive().unwrap() {
+            out.push(f.pts);
+        }
+    }
+    assert_eq!(out, [0, 2, 3, 4, 5, 6], "every shown frame once, in order");
+    assert_eq!(
+        sent_pts(&sw),
+        [0, 1, 2, 3, 4, 5, 6],
+        "replayed from the sync sample"
+    );
+}
+
+#[test]
 fn frame_reader_reseeks_on_restart() {
     // A 700-frame clip with one sync sample: the hardware fake hangs at packet 650.
     let caps = |b| {
