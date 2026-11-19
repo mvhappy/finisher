@@ -14,8 +14,7 @@ spec 7 §11.1, arch §8.5 and the plan's Decision 11.
   `Footprint.follows` now covers both (verified).
 
 ## Next step
-- Verify a6d92e60 (`cargo test -p fin-plugin-api`, finisherd plugins-models-enable), then
-  part 2: `pnpm test`, `node scripts/gates.mjs`, `pnpm e2e`, `pnpm sandbox:suite`.
+- Verify f5c7e4e8 (plugin-sdk index, finisherd plugins-models-enable), then part 2: `pnpm test`, `node scripts/gates.mjs`, `pnpm e2e`, `pnpm sandbox:suite`, final `pnpm test`.
 - After sp7g-d9h-rerun-mode passes review: merge it, un-ignore the two-hop tests, rerun.
 
 ## Blockers/questions
@@ -29,3 +28,5 @@ spec 7 §11.1, arch §8.5 and the plan's Decision 11.
 - At 9c1022e3 (pinned 1.99.1): fmt PASS, clippy PASS; workspace tests 5209 pass, 1 FAIL
   (`host_api_features::the_model_vocabulary_is_part_of_the_host_api`, branch-caused:
   schema 8 lacked host API 1.5 and a `MODEL_SCHEMAS` row; fixed in a6d92e60).
+- At a6d92e60: `cargo test -p fin-plugin-api` 95 PASS; `pnpm test` 5152 pass, 1 FAIL
+  (plugin-sdk `MODEL_SCHEMA` still 7, branch-caused; fixed in f5c7e4e8).
