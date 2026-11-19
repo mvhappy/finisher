@@ -596,3 +596,4 @@ export const testHooks = native.writeFixtureMp4ForTest
       }),
     }
   : undefined;
+export * from "./beneath.js"; // arch D52: a small file read beneath a root

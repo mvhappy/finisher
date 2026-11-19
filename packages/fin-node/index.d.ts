@@ -561,3 +561,5 @@ export declare const testHooks:
       publishToRegistry(dir: string, keysDir: string, specJson: string): void;
     }
   | undefined;
+// Reading a small file beneath a root (`beneath.js`, arch D52).
+export * from "./beneath.js";

@@ -7,7 +7,32 @@ import type { Caching } from "../catalogue/catalogue.ts";
 
 export type Preset = "openrouter" | "local";
 
-export type InputBlock = { type: "text"; text: string } | { type: "image"; mediaType: string; data: string };
+/** `width` and `height` (when known) price an image for the token estimates: ⌈w·h / 750⌉. */
+export type InputBlock = { type: "text"; text: string } | { type: "image"; mediaType: string; data: string; width?: number; height?: number };
+
+/** The tokens an image is estimated at (the context stop, compaction, the gate, a failed attempt). */
+export const imageTokens = (width: number, height: number) => Math.ceil((Math.max(0, width) * Math.max(0, height)) / 750);
+
+/**
+ * A frame a tool result named (arch D52; `tool-images.ts`): its project-relative file, its size
+ * from the PNG header, its byte length and BLAKE3. Read again before each request, never held
+ * in the conversation as bytes.
+ */
+export interface ImageRef {
+  /** Its 1-based place among the result's frames. */
+  readonly n: number;
+  readonly file: string;
+  readonly width: number;
+  readonly height: number;
+  readonly bytes: number;
+  readonly hash: string;
+}
+
+/** A tool result's frames: the label that follows them (verbatim, as recorded) and their references. */
+export interface ToolImages {
+  readonly label: string;
+  readonly refs: readonly ImageRef[];
+}
 
 export interface ToolCall {
   readonly id: string;
@@ -25,7 +50,31 @@ export type ModelMessage =
       /** The provider's reasoning details, opaque, sent back unchanged. */
       readonly reasoning?: readonly unknown[];
     }
-  | { readonly role: "tool"; readonly toolCallId: string; readonly content: string };
+  | {
+      readonly role: "tool";
+      readonly toolCallId: string;
+      readonly content: string;
+      /** The result's frames, in the conversation (references). */
+      readonly images?: ToolImages;
+      /** What a request shows of them (`materialise`): image parts, then the label. */
+      readonly shown?: readonly InputBlock[];
+    };
+
+/** The base64 characters and estimated tokens of a request's images (the failed-attempt estimate). */
+export function imageWeight(messages: readonly ModelMessage[]): { chars: number; tokens: number } {
+  let chars = 0;
+  let tokens = 0;
+  const add = (b: InputBlock) => {
+    if (b.type !== "image") return;
+    chars += b.data.length;
+    tokens += b.width !== undefined && b.height !== undefined ? imageTokens(b.width, b.height) : 0;
+  };
+  for (const m of messages) {
+    if (m.role === "user") m.content.forEach(add);
+    if (m.role === "tool") m.shown?.forEach(add);
+  }
+  return { chars, tokens };
+}
 
 export interface ToolDef {
   readonly name: string;
@@ -73,6 +122,7 @@ const EPHEMERAL = { type: "ephemeral" } as const;
 type Part = Record<string, unknown>;
 
 function parts(content: readonly InputBlock[]): Part[] {
+  // An image's `width` and `height` are Finisher's (the estimates), never sent.
   return content.map((b) =>
     b.type === "text" ? { type: "text", text: b.text } : { type: "image_url", image_url: { url: `data:${b.mediaType};base64,${b.data}` } },
   );
@@ -114,7 +164,22 @@ export function chatBody(req: ModelRequest, opts: BodyOptions): Record<string, u
   const explicit = opts.preset === "openrouter" && opts.caching === "explicit";
   const system = explicit ? { role: "system", content: [{ type: "text", text: req.system, cache_control: EPHEMERAL }] } : { role: "system", content: req.system };
   const last = req.messages.length - 1;
-  const messages = [system, ...req.messages.map((m, i) => wireMessage(m, explicit && i === last && m.role !== "assistant"))];
+  const messages: Record<string, unknown>[] = [system];
+  // The frames of a reply's tool results follow them as one user message (arch D52): image parts
+  // then a label per result, so it ends in text. A breakpoint due on the last tool message goes
+  // on that message instead.
+  let shown: InputBlock[] = [];
+  const flush = (breakpoint: boolean) => {
+    if (shown.length > 0) messages.push(wireMessage({ role: "user", content: shown }, breakpoint));
+    shown = [];
+  };
+  req.messages.forEach((m, i) => {
+    if (m.role !== "tool") flush(false);
+    if (m.role === "tool" && m.shown !== undefined) shown.push(...m.shown);
+    const trailing = m.role === "tool" && shown.length > 0;
+    messages.push(wireMessage(m, explicit && i === last && m.role !== "assistant" && !trailing));
+    if (i === last) flush(explicit && m.role === "tool");
+  });
   const body: Record<string, unknown> = { model: req.model, messages };
   if (req.tools.length > 0) {
     body.tools = req.tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } }));
