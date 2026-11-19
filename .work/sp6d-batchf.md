@@ -13,7 +13,7 @@ the template-at-look BLAKE3 binding (Task 24c review S1) and a green full set.
 - Plan Batch F ticked; Decision 29 and spec §11.1–11.2 amended.
 
 ## Next step
-- Full set on the final commit; coordinator lands.
+- Coordinator lands the branch (merge commit deletes this file).
 
 ## Blockers/questions
 - None.
@@ -21,4 +21,4 @@ the template-at-look BLAKE3 binding (Task 24c review S1) and a green full set.
 ## Last verification
 - Full set green: fmt, clippy, cargo test --workspace (5244 passed) and gates (40) on
   dedc2312; pnpm test (5193 passed), e2e (13 PASS), sandbox:suite (61 passed) on 27faf0f3
-  (that diff is one TS fix-string). GPU via the local lavapipe ICD.
+  (that diff is one TS fix-string); gates again on f8abfee7. GPU via the local lavapipe ICD.
