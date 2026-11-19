@@ -7,12 +7,14 @@
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import type { Node, Session } from "@finisher/contracts";
 import { sandboxStatus } from "@finisher/fin-node";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { UNCONFINED_SHELL_RULE } from "../src/agent/permissions.ts";
 import { resolveFinPath } from "../src/agent/settings.ts";
+import { controlDbPath } from "../src/control/db.ts";
 import { type SandboxStatus, setSandboxStatusSource } from "../src/sandbox/status.ts";
 import { AgentServer, open } from "./support/agent-server.ts";
 import { claudeHomeOf, signInClaude } from "./support/claude-sign-in.ts";
@@ -133,6 +135,15 @@ const observed = (r: Running): Observed => {
   const p = join(claudeHomeOf(r.serverData), "observed.json");
   return existsSync(p) ? (JSON.parse(readFileSync(p, "utf8")) as Observed).filter((o) => o.argv.includes("-p")) : [];
 };
+/** Every `session_txs` row of the server, whatever its session. */
+const allTxs = (): unknown[] => {
+  const db = new DatabaseSync(controlDbPath(server!.serverData), { readOnly: true });
+  try {
+    return db.prepare("SELECT txId, sessionId FROM session_txs").all();
+  } finally {
+    db.close();
+  }
+};
 const outputOf = (id: string) => results(id).map((r) => (typeof r.output === "string" ? r.output : JSON.stringify(r.output)));
 
 describe("Claude Code's own Bash (Q1(b))", () => {
@@ -183,10 +194,11 @@ describe("Claude Code's own Bash (Q1(b))", () => {
     expect(outputOf(s.id)[0]).toContain("rc=from-the-users-rc");
   }, 60_000);
 
-  withFin("rc_cannot_replace_session_keys: an rc that rewrites FIN_SESSION gains nothing; the write stays the session's own (AM-15, R7)", async () => {
-    // TODO(7D Task 18): the order 2.1.321's login shell applies the rc and the CLI's environment
-    // in. The fake sources the rc after it (the strictest reading): the rc's value wins in the
-    // shell, and the server still records the write as the session whose credential proved it.
+  // Review S6 (coordinator's acceptance): the user's rc may override the session's keys in the
+  // shell (the fake sources it after the CLI's environment, the strictest reading; TODO(7D Task
+  // 18): 2.1.321's order), which is harmless because the credential decides: a write lands only
+  // in the session's own history, or is refused.
+  withFin("rc_overrides_fin_session_in_the_shell_but_attribution_follows_the_credential", async () => {
     const other = "01JC8Z5Q3M4N6P7R8S9T0VWXY9";
     writeFileSync(join(tmp, "home", ".bash_profile"), `export FIN_SESSION=${other}\n`);
     const r = await claudeServer(bashTurn({ input: { command: `'${FIN}' bin add --name forged > out.json; echo "session=$FIN_SESSION"` } }));
@@ -196,6 +208,24 @@ describe("Claude Code's own Bash (Q1(b))", () => {
     expect(store().txsOfSession(s.id)).toHaveLength(1);
     expect(store().txsOfSession(other)).toEqual([]);
   }, 60_000);
+
+  for (const [key, value] of [
+    ["FIN_CREDENTIAL", "/nonexistent/credential.json"],
+    ["FIN_SERVER", "/nonexistent/fin.sock"],
+  ] as const) {
+    withFin(`rc_overrides_${key.toLowerCase()}_in_the_shell_and_the_write_is_refused`, async () => {
+      writeFileSync(join(tmp, "home", ".bash_profile"), `export ${key}=${value}\n`);
+      const shown = "$" + key;
+      const r = await claudeServer(bashTurn({ input: { command: `'${FIN}' bin add --name forged > out.json; echo "exit=$? ${key}=${shown}"` } }));
+      const s = await start(r);
+      expect((await settle(s.id)).status).toBe("idle");
+      expect(outputOf(s.id)[0]).toContain(`${key}=${value}`);
+      expect(outputOf(s.id)[0]).not.toContain("exit=0");
+      // Refused: no commit in this session, nor anywhere else on the server.
+      expect(store().txsOfSession(s.id)).toEqual([]);
+      expect(allTxs()).toEqual([]);
+    }, 60_000);
+  }
 
   withFake("manual_bash_asks_a_person: in manual mode a Bash call is a card under sandbox.notEnforced, with no remember", async () => {
     const r = await claudeServer(bashTurn({ input: { command: "echo manual" } }), { autoMode: false });
