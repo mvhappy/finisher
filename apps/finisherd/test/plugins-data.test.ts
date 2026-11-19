@@ -8,7 +8,7 @@ import { join } from "node:path";
 import type { JobView } from "@finisher/contracts";
 import { afterEach, describe, expect, test } from "vitest";
 import { principalClass } from "../src/plugins/host/keys.ts";
-import { holderLive, holderOfClass, holderView, jobDataDir, LEGACY_AUTHDATA, LEGACY_DATA, migratePluginData, OWNER_HOLDER, PLUGIN_DATA, pluginDataPath, removeHolderData, sweepHolderData } from "../src/plugins/host/plugin-data.ts";
+import { holderLive, holderOfClass, holderView, jobDataDir, LEGACY_AUTHDATA, LEGACY_DATA, migratePluginData, OWNER_HOLDER, PLUGIN_DATA, pluginDataPath, sweepHolderData } from "../src/plugins/host/plugin-data.ts";
 import { rightsFor } from "../src/plugins/host/rights.ts";
 
 const cleanups: Array<() => void> = [];
@@ -105,14 +105,6 @@ describe("holders", () => {
 });
 
 describe("removal and the start sweep", () => {
-  test("remove_holder_data: every plugin's and project's directories of one holder, nothing else", () => {
-    const sd = serverData();
-    for (const d of [at(sd, "p1", "session-R"), at(sd, "_", "session-R"), join(sd, ...PLUGIN_DATA, "@o", "x", "p2", "session-R"), at(sd, "p1", "session-S"), at(sd, "p1", OWNER_HOLDER)]) plant(d);
-    expect(removeHolderData(sd, "session-R")).toBe(3);
-    expect([at(sd, "p1", "session-S"), at(sd, "p1", OWNER_HOLDER)].every(existsSync)).toBe(true);
-    expect(existsSync(at(sd, "p1", "session-R"))).toBe(false);
-  });
-
   test("sweep: removes session and credential holders that are not live; keeps owner, subjects and unknown names", () => {
     const sd = serverData();
     const names = ["session-LIVE", "session-GONE", "cred-mcp-LIVE", "cred-mcp-GONE", OWNER_HOLDER, "subject-x", "xabc", "other"];

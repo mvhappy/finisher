@@ -12,9 +12,10 @@
 //   narrowed to its rights): persistent state is not separated by rights (D53);
 // - `cred-<kind>-<id>`: any other principal (an MCP credential);
 // - a class that is not a plain `<kind>:<id>` gets a hashed name (`x<hex>`).
-// A generation bump (`authority.ts`) never touches data. A `session-`/`cred-` holder's
-// directories are removed once no live credential maps to it (the class's drain does it, the
-// start sweep catches an end it missed); `owner` goes only with `plugin rm --purge-data`.
+// A generation bump (`authority.ts`) never touches data. Nothing is removed while the server
+// runs: a `session-`/`cred-` holder no live credential maps to gets no directory, and its
+// directories go in the start's sweep (`sweepHolderData`), before any plugin process exists;
+// `owner` goes only with `plugin rm --purge-data`.
 // The layout before #310 (`data/`, shared; `authdata/<authorityKey>/`, per rights) is moved at
 // host start (`migratePluginData`).
 import { createHash } from "node:crypto";
@@ -46,8 +47,8 @@ export function holderOfClass(cls: string): string {
 }
 
 /**
- * What the holders need of the credentials: the live ones, when they can be listed, whether an
- * end is written yet (`Credentials.endUnsaved`), and every change (a cached view is dropped).
+ * What the holders need of the credentials: the live ones, when they can be listed, and every
+ * change (a cached view is dropped).
  */
 /** A live credential as `Credentials.list` gives it: its clock fields bound a cached view. */
 export interface LiveCredential {
@@ -61,7 +62,6 @@ export interface LiveCredential {
 
 export interface LiveCredentials {
   list?(): ReadonlyArray<LiveCredential>;
-  endUnsaved?(id: string): boolean;
   onChange?(f: (c: { readonly kind: string; readonly id: string; readonly change: "minted" | "ended" }) => void): () => void;
 }
 
@@ -182,17 +182,6 @@ function subdirs(dir: string): string[] {
 /** Every `<plugin>/<project>/<holder>` directory under `root`, with its holder. */
 function eachHolderDir(root: string, f: (dir: string, holder: string) => void): void {
   for (const pub of subdirs(root)) for (const name of subdirs(join(root, pub))) for (const proj of subdirs(join(root, pub, name))) for (const h of subdirs(join(root, pub, name, proj))) f(join(root, pub, name, proj, h), h);
-}
-
-/** Removes `holder`'s directories of every plugin and project; how many. */
-export function removeHolderData(serverData: string, holder: string): number {
-  let n = 0;
-  eachHolderDir(join(serverData, ...PLUGIN_DATA), (dir, h) => {
-    if (h !== holder) return;
-    rmSync(dir, { recursive: true, force: true });
-    n++;
-  });
-  return n;
 }
 
 /** Whether a holder ends with a credential (`session-*`, `cred-*`); `owner`, subjects and others never do. */

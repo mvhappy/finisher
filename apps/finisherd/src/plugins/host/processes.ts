@@ -11,9 +11,9 @@
 // session tree that starts, gains a child or ends; an MCP credential revoked or expired) bumps
 // its class, a device revoked bumps `person`; a bump retires the class's warm processes of
 // older generations, then (once they and the class's running jobs are gone) removes their temp
-// directories, and the class's `pluginData` holder once its last credential ended (arch D53,
-// #310, `plugin-data.ts`: data is keyed by holder, never removed by a bump). The start sweeps
-// both.
+// directories. The start sweeps them. `pluginData` (arch D53, #310, `plugin-data.ts`) is keyed
+// by holder and never removed while the server runs: a holder whose last credential ended gets
+// no directory, and its data goes at the next start, before any plugin process exists.
 //
 // Diagnostics (Task 15): the host, never a plugin, records `plugin.stats` each minute
 // (`stats.ts`: calls, its jobs' timeouts and crashes, dropped log and stderr, egress) and
@@ -41,7 +41,7 @@ import type { InstalledFull, PluginTables } from "../tables.ts";
 import { makeCrashLoop } from "./crash-loop.ts";
 import { PLUGIN_FAMILY, registerPluginFamily } from "./family.ts";
 import { type Authority, type AuthorityGenerations, authorityOfWarmKey, classSlug, jobAuthority, storedGenerations } from "./authority.ts";
-import { endsWithCredential, holderLive, holderOfClass, type HolderView, holderView, type LiveCredentials, migratePluginData, removeHolderData, sweepHolderData } from "./plugin-data.ts";
+import { endsWithCredential, holderLive, holderOfClass, type HolderView, holderView, type LiveCredentials, migratePluginData, sweepHolderData } from "./plugin-data.ts";
 import { pluginDataFor } from "./family.ts";
 import { type CallDeps, makeHostCalls, PAGE_BYTES } from "./calls.ts";
 import { bareKey, keyTmpDir, pluginWarmKey, principalClass, sessionRoots, sessionRootsStrict } from "./keys.ts";
@@ -133,16 +133,15 @@ export function makePluginHost(d: PluginHostDeps) {
     return v;
   };
   d.credentials?.onChange?.(() => void (cachedView = undefined));
-  /** `pluginData` holders whose last credential ended: removed by their class's drain (#310). */
+  /** `pluginData` holders whose last credential ended: refused, removed at the next start (#310). */
   const endedHolders = new Set<string>();
-  /** The credentials seen ending, by holder: the drain removes nothing before their ends are written. */
-  const endedIds = new Map<string, Set<string>>();
   /** Destinations the start could not move the old layout into: never used before a later start does. */
   let blockedData: ReadonlySet<string> = new Set();
   let swept = false;
   /**
    * The start's sweep of holders with no live credential: once, and only before the engine is
-   * bound (after, a job may be using a directory; the drain removes those). Fails closed.
+   * bound, so no plugin process can be using a directory (none survives a restart). It is the
+   * only place holder data is removed (design review of #310); it fails closed.
    */
   const sweepOnce = (): void => {
     if (swept || engine !== undefined || creds === undefined) return;
@@ -162,14 +161,6 @@ export function makePluginHost(d: PluginHostDeps) {
     if (live === true) endedHolders.delete(holder);
     return live === false || (live === undefined && endedHolders.has(holder));
   };
-  /** The holder each process was granted at spawn: cold ones by job (until it ends), warm ones by key. */
-  const coldHolders = new Map<string, string>();
-  const warmHolders = new Map<string, string>();
-  /** Whether a running process was granted `holder`'s data (whatever its job's class reads as now). */
-  const holderInUse = (holder: string): boolean =>
-    [...coldHolders.values()].includes(holder) || (engine?.workers().warm.some((w) => w.family === PLUGIN_FAMILY && warmHolders.get(bareKey(w.key)) === holder) ?? false);
-  /** Whether every end seen for `holder` is written (a crash cannot bring its credential back). */
-  const durable = (holder: string): boolean => [...(endedIds.get(holder) ?? [])].every((id) => creds?.endUnsaved?.(id) !== true);
   /** Cold processes' keys and plugins by job (their calls and stderr), until the job ends. */
   const cold = new Map<string, { readonly key: string; readonly plugin: string }>();
   let callDeps: CallDeps | undefined;
@@ -239,7 +230,6 @@ export function makePluginHost(d: PluginHostDeps) {
       for (const key of [...keys]) {
         if (!ofKey(key) || still.has(key)) continue;
         keys.delete(key);
-        warmHolders.delete(key);
         rmSync(keyTmpDir(d.serverData, key), { recursive: true, force: true });
       }
     });
@@ -263,7 +253,7 @@ export function makePluginHost(d: PluginHostDeps) {
   /**
    * Waits until no warm process of `cls` older than its generation now is left and no job of
    * the class submitted before it runs (at most `AUTHORITY_DRAIN_MS`), then removes those older
-   * generations' temp directories, and the class's `pluginData` holder if it ended (#310). A
+   * generations' temp directories. A
    * bump during the wait moves the target on, so the newest generation's state is never
    * touched. On a timeout nothing is removed: the next start's sweep does it (as `stop` does).
    */
@@ -274,27 +264,14 @@ export function makePluginHost(d: PluginHostDeps) {
         const a = authorityOfWarmKey(key);
         return a !== undefined && a.slug === slug && a.generation < target;
       };
-      // A job's class is the one its rights were stamped with at submit (stable when a session
-      // row goes later), on every page of running jobs (third review of #310).
-      const ofClass = (j: JobView, target: number) =>
-        j.family === PLUGIN_FAMILY && (isJobRights(j.rights) ? j.rights.class === cls && j.rights.generation < target : principalClass(j.owner, rootSessionOf) === cls);
-      const runningOfClass = (e: JobEngine, target: number): boolean => {
-        for (let cursor: string | undefined, page = 0; page < 100; page++) {
-          const l = e.list({ state: ["running"], limit: 500, ...(cursor === undefined ? {} : { cursor }) });
-          if (l.jobs.some((j) => ofClass(j, target))) return true;
-          if (l.next === undefined) return false;
-          cursor = l.next;
-        }
-        return true;
-      };
-      const busy = (e: JobEngine, target: number) => e.workers().warm.some((w) => w.family === PLUGIN_FAMILY && older(w.key, target)) || runningOfClass(e, target);
+      const busy = (e: JobEngine, target: number) =>
+        e.workers().warm.some((w) => w.family === PLUGIN_FAMILY && older(w.key, target)) ||
+        e.list({ state: ["running"], limit: 500 }).jobs.some((j) => j.family === PLUGIN_FAMILY && principalClass(j.owner, rootSessionOf) === cls && (isJobRights(j.rights) ? j.rights.generation < target : true));
       const e = engine;
-      const holder = holderOfClass(cls);
       let waited = 0;
       for (;;) {
         const target = generations.of(cls);
-        // An ended holder's data waits for its ends to be written too (review of #310).
-        if ((e !== undefined && busy(e, target)) || (endedHolders.has(holder) && (!durable(holder) || holderInUse(holder)))) {
+        if (e !== undefined && busy(e, target)) {
           if (waited >= (d.drainMs ?? AUTHORITY_DRAIN_MS)) return;
           yield* Effect.sleep(50);
           waited += 50;
@@ -307,15 +284,8 @@ export function makePluginHost(d: PluginHostDeps) {
           for (const key of [...keys]) {
             if (!older(key, target) || still.has(key)) continue;
             keys.delete(key);
-            warmHolders.delete(key);
             try {
               rmSync(keyTmpDir(d.serverData, key), { recursive: true, force: true });
-            } catch {}
-          }
-          // Removed only while still known to have no live credential (a resumed child lives again).
-          if (endedHolders.has(holder) && holderLive(view(), holder) === false && !holderInUse(holder)) {
-            try {
-              removeHolderData(d.serverData, holder);
             } catch {}
           }
           return true;
@@ -327,7 +297,7 @@ export function makePluginHost(d: PluginHostDeps) {
   /**
    * `cls`'s policy generation moves on (spec §3.3): its warm processes of older generations are
    * retired at once (a busy one after its job), then the class's drain (`drain`) removes their
-   * temp (and an ended holder's data). Resolves with the new generation once that drain ended.
+   * temp. Resolves with the new generation once that drain ended.
    */
   const authorityChanged = (cls: string): Effect.Effect<number> =>
     Effect.gen(function* () {
@@ -393,10 +363,6 @@ export function makePluginHost(d: PluginHostDeps) {
         rootSessionOf,
         generations,
         refuseData,
-        onData: (holder, at) => {
-          if (at.job !== undefined) coldHolders.set(at.job, holder);
-          else warmHolders.set(at.key, holder);
-        },
         onKey: (k, c) => {
           keys.add(k);
           if (c !== undefined) cold.set(c.job, { key: k, plugin: c.plugin });
@@ -409,9 +375,8 @@ export function makePluginHost(d: PluginHostDeps) {
     /**
      * Bumps the classes' generations from the credentials and devices: a credential minted or
      * ended bumps its class (an agent's is its session tree's root), a device revoked `person`.
-     * An end that leaves no live credential of its `pluginData` holder marks the holder ended
-     * (the bump's drain removes it); first, the holders of credentials no longer live are swept
-     * (an end the host missed). Returns the unsubscribe.
+     * An end that leaves no live credential of its `pluginData` holder marks the holder ended:
+     * it gets no directory again, and the next start removes its data. Returns the unsubscribe.
      */
     watch(src: AuthoritySources): () => void {
       const changed = (cls: string) => void Effect.runFork(authorityChanged(cls));
@@ -424,13 +389,8 @@ export function makePluginHost(d: PluginHostDeps) {
           const cls = principalClass({ kind: c.kind, id: c.id }, rootSessionOf);
           const holder = holderOfClass(cls);
           if (c.change === "minted") endedHolders.delete(holder);
-          else if (endsWithCredential(holder)) {
-            const ids = endedIds.get(holder) ?? new Set<string>();
-            ids.add(c.id);
-            endedIds.set(holder, ids);
-            // Only a holder known to have no live credential ends (else the next start's sweep).
-            if (holderLive(view(), holder) === false) endedHolders.add(holder);
-          }
+          // Only a holder known to have no live credential is marked.
+          else if (endsWithCredential(holder) && holderLive(view(), holder) === false) endedHolders.add(holder);
           changed(cls);
         }),
         src.devices?.onEvent((ev) => {
@@ -511,7 +471,6 @@ export function makePluginHost(d: PluginHostDeps) {
       e.onDone((job) => {
         calls.release(job.id);
         cold.delete(job.id);
-        coldHolders.delete(job.id);
         crashLoop.onDone(job);
         if (job.family === PLUGIN_FAMILY && job.via !== undefined) stats.jobEnded(job.via.plugin, job.error?.code);
       });
