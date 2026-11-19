@@ -915,6 +915,46 @@ fn qualified_hardware_first_then_software() {
     assert_eq!(backends(&e).0, vec!["mf-hw", "mf-ms"]);
 }
 
+/// One definition of hardware (review of Task 31): the answer's row. VideoToolbox giving a
+/// software session (a VM or CI runner: the row says `hw: false`) is a software candidate that
+/// needs no check, and the plan the worker gets names it as software.
+#[test]
+fn videotoolbox_software_session_needs_no_check() {
+    let social = t("social-9x16-1080p");
+    let vm = v2(
+        vec![h264_row(vec![be(
+            "videotoolbox",
+            VendorClass::Os,
+            Direction::Encode,
+            false,
+        )])],
+        vec![vo_aacenc()],
+    );
+    let e = choose::encoders(social, &CapsView::V2(&vm), Os::MacOs).unwrap();
+    assert_eq!(backends(&e).0, vec!["videotoolbox"]);
+    assert_eq!(e.video.candidates[0].qualified, None);
+    assert_eq!(e.video.software(), ["videotoolbox"]);
+    assert!(e.video.qualified().is_empty());
+    // A software template takes it too.
+    let mut soft = social.clone();
+    soft.video.encoder = template::EncoderChoice::Software;
+    let e = choose::encoders(&soft, &CapsView::V2(&vm), Os::MacOs).unwrap();
+    assert_eq!(e.video.software(), ["videotoolbox"]);
+    // On hardware (`hw: true`) it is qualified first, and the plan lists it as such.
+    let mac = checked(
+        v2(
+            vec![h264_row(vec![encoder("videotoolbox", VendorClass::Os)])],
+            vec![vo_aacenc()],
+        ),
+        "videotoolbox",
+        true,
+    );
+    let e = choose::encoders(social, &CapsView::V2(&mac), Os::MacOs).unwrap();
+    assert!(e.video.software().is_empty());
+    let q: Vec<_> = e.video.qualified().into_iter().map(|q| q.backend).collect();
+    assert_eq!(q, ["videotoolbox"]);
+}
+
 /// `video.encoder: "software"` (Task 32) takes software encoders only, qualified hardware or not.
 #[test]
 fn software_template_takes_software_only() {

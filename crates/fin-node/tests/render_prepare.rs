@@ -179,6 +179,7 @@ fn params(r: &Read, from: Rational, to: Rational) -> RenderParams {
         confine: None,
         plan_samples: Vec::new(),
         qualified: vec![],
+        software: None,
         audio_plan: None,
     }
 }
@@ -939,6 +940,7 @@ fn prepare_lists_the_qualified_encoders() {
     let m = FakeMeasurer::default();
     let got = run(&rd, &p, &job_in(&tmp)).unwrap();
     assert!(got.qualified.is_empty(), "no answer, no hardware");
+    assert_eq!(got.software, ["svt-av1"]);
     let caps = av1_caps_with_gpu(true);
     let tmp2 = TempDir::new().unwrap();
     let dir = job_in(&tmp2);
@@ -951,8 +953,10 @@ fn prepare_lists_the_qualified_encoders() {
         q.adapter.map(|a| (a.vendor_id, a.device_id)),
         Some((0x1002, 0x7550))
     );
+    assert_eq!(got.software, ["svt-av1"], "the plan's software encoders");
     let written = json_of(&dir, "params.json");
     assert_eq!(written["qualified"][0]["backend"], "mf-hw");
+    assert_eq!(written["software"], json!(["svt-av1"]));
     assert_eq!(
         serde_json::to_value(&got).unwrap()["qualified"][0]["checkVersion"],
         fin_media::jobs::QUALITY_CHECK_VERSION
@@ -962,4 +966,5 @@ fn prepare_lists_the_qualified_encoders() {
     let tmp3 = TempDir::new().unwrap();
     let got = prepare(&rd, &p, &job_in(&tmp3), None, Some(&caps), Some(&m)).unwrap();
     assert!(got.qualified.is_empty());
+    assert_eq!(got.software, ["svt-av1"]);
 }

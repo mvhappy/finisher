@@ -920,8 +920,12 @@ describe("review fixes", () => {
       const k = mediaRenderKind({ serverData: sd, projects }) as Kind;
       return (await Effect.runPromise((k.prepare as NonNullable<Kind["prepare"]>)({ job, attempt: 1, open: () => Promise.reject(new Error("no")) } as never))) as { extra: Record<string, unknown> };
     };
-    expect((await run({ ...base, qualified })).extra.qualified).toEqual(qualified);
+    const withPlan = (await run({ ...base, qualified, software: ["mf-ms"] })).extra;
+    expect(withPlan.qualified).toEqual(qualified);
+    // The chooser's software encoders (by the answer's row `hw`) reach it as `extra.software`.
+    expect(withPlan.software).toEqual(["mf-ms"]);
     expect((await run(base)).extra.qualified).toEqual([]);
+    expect((await run(base)).extra.software).toBeUndefined();
   });
 
   test("render_commit_unsupported_fs_typed", { timeout: 600_000 }, async () => {

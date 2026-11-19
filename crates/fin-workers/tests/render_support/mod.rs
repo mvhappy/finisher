@@ -218,6 +218,7 @@ pub fn params(p: &Project, template: &str, from: Rational, to: Rational) -> Rend
             })
             .collect(),
         qualified: vec![],
+        software: None,
         audio_plan: Some(audio_plan_hash(&eval_audio(p, "tl1", from, to).unwrap())),
     }
 }
@@ -445,4 +446,58 @@ pub fn av1_clip(
         w.write(track, &pk.data, t, t, tick, pk.keyframe).unwrap();
     }
     std::fs::write(path, w.finish().unwrap().into_inner()).unwrap();
+}
+
+/// This machine's capability answer (its own probe), with each hardware video encoder of
+/// `codec` (`gpu`, or the row's `hw`) carrying a passed export check under this worker's
+/// check version, as `finisherd` fills it once `media.encoderQuality` passed it (OD4, 6E
+/// Task 31). `passed: false` leaves the encoders unchecked (`qualityCheck` still set).
+pub fn answer(codec: VideoCodec, passed: bool) -> fin_media::jobs::MediaCapabilities {
+    use fin_media::backend::VendorClass;
+    use fin_media::jobs::{ExportQuality, MediaCapabilities, WorkerInfo, WorkerSandbox};
+    let r = fin_codecs::probe::capabilities();
+    let mut caps = MediaCapabilities {
+        codecs: r.codecs.clone(),
+        audio: r.audio.clone(),
+        encoders: r.encoders.clone(),
+        excluded: r.excluded.clone(),
+        dropped: r.dropped.clone(),
+        provisional: r.provisional,
+        gpu: None,
+        worker: WorkerInfo {
+            version: "test".into(),
+            render_version: fin_media::RENDER_VERSION,
+            sandbox: WorkerSandbox::None,
+            shader_digest: None,
+            quality_check: Some(fin_media::jobs::QUALITY_CHECK_VERSION),
+        },
+    };
+    if passed {
+        for e in (caps.encoders.iter_mut())
+            .filter(|e| e.codec == codec && (e.hw || e.class == VendorClass::Gpu))
+        {
+            e.export_quality = Some(ExportQuality {
+                pass: true,
+                psnr: 45.0,
+                ssim: 0.99,
+                at: "2026-11-19T12:00:00Z".into(),
+                guidance: None,
+            });
+        }
+    }
+    caps
+}
+
+/// `p` with the encoder plan `prepare` hands the worker on this machine after each hardware
+/// encoder of its codec passed its check ([`answer`]): the qualified candidates and the ones
+/// the chooser took as software (6E Task 31).
+pub fn qualified(mut p: RenderParams) -> RenderParams {
+    use fin_media::export::choose::{self, CapsView, Os};
+    let caps = answer(p.template.video.codec, true);
+    let purpose = p.purpose.encode_purpose();
+    let e = choose::encoders_for(&p.template, &CapsView::V2(&caps), Os::current(), purpose)
+        .unwrap_or_else(|e| panic!("this machine cannot export {}: {e:?}", p.template.name));
+    p.qualified = e.video.qualified();
+    p.software = Some(e.video.software());
+    p
 }

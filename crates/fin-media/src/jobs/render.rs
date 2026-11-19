@@ -176,6 +176,12 @@ pub struct RenderParams {
     /// The worker opens no other hardware encoder (`render_encode::qualified_only`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub qualified: Vec<super::QualifiedEncoder>,
+    /// The video encoders the export chooser took as software (6E Task 31): the probe row's `hw`
+    /// was false (VideoToolbox gives a software session on a VM), so the worker opens them
+    /// without a check; filled as `qualified` is (`start.job.extra.software`). Absent (an older
+    /// host): the worker goes by each backend's own `hw()`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub software: Option<Vec<String>>,
 }
 
 /// The longest side a named timeline resolution may have.

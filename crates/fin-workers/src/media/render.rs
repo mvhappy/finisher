@@ -129,6 +129,10 @@ fn params(job: &StartJob) -> Result<RenderParams, JobError> {
             p.qualified = serde_json::from_value(v.clone())
                 .map_err(|e| params_invalid("extra.qualified", e))?;
         }
+        if let Some(v) = extra.get("software") {
+            p.software = serde_json::from_value(v.clone())
+                .map_err(|e| params_invalid("extra.software", e))?;
+        }
         if let Some(v) = extra.get("audioPlan") {
             p.audio_plan = Some(
                 serde_json::from_value(v.clone())
@@ -262,6 +266,7 @@ fn render(
         &warm.backends,
         p.template.video.codec,
         &p.qualified,
+        p.software.as_deref(),
         p.template.video.encoder == EncoderChoice::Software,
     )
     .map_err(job_error)?;

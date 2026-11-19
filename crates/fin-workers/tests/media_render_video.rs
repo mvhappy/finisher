@@ -115,6 +115,7 @@ fn params(fx: &Fixture, from: Rational, to: Rational, fixed: Option<[u32; 2]>) -
             })
             .collect(),
         qualified: vec![],
+        software: None,
         audio_plan: None,
     }
 }

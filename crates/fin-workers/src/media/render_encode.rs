@@ -9,8 +9,9 @@
 //!   candidates `encoder_allowed` lets through for that purpose. Its `ENCODER_HUNG` deadline is
 //!   at least `EXPORT_HANG_FLOOR` (Task 4).
 //! - **Hardware encoders** (OD4, 6E Task 31): the backends are first narrowed by
-//!   [`qualified_only`] to the software encoders and the hardware ones the host's chooser listed
-//!   as qualified (`RenderParams::qualified`, from `prepare`), whose check this worker can vouch
+//!   [`qualified_only`] to the software encoders (those the host's chooser took as software,
+//!   `RenderParams::software`: the probe row's `hw`, as the preflight read it) and the hardware
+//!   ones it listed as qualified (`RenderParams::qualified`), whose check this worker can vouch
 //!   for: its own [`QUALITY_CHECK_VERSION`] and the encoder's GPU. A listed one whose check does
 //!   not match is `PLAN_MISMATCH {reason: encoderQuality}`; an unlisted one is never opened; a
 //!   `software` template keeps none. Qualified hardware is tried first, so a hung one falls
@@ -115,17 +116,22 @@ pub fn export_config(
 }
 
 /// `caps` with the encoders an export of `codec` may open (module docs): every software one,
-/// and each hardware one (class `gpu`, or on hardware) that `qualified` lists with this worker's
-/// check version and the encoder's own GPU; none when `software_only`. `PLAN_MISMATCH {reason:
-/// encoderQuality, backend}` for a listed one whose check does not match.
+/// and each hardware one that `qualified` lists with this worker's check version and the
+/// encoder's own GPU; none when `software_only`. Hardware is the plan's: a `gpu`-class encoder,
+/// or one the host's chooser did not take as software (`software`, from the same probe row's
+/// `hw` the preflight read); without the plan's list, the backend's own `hw()`.
+/// `PLAN_MISMATCH {reason: encoderQuality, backend}` for a listed one whose check does not match.
 pub fn qualified_only(
     caps: &ProbeResult,
     codec: VideoCodec,
     qualified: &[QualifiedEncoder],
+    software: Option<&[String]>,
     software_only: bool,
 ) -> Result<ProbeResult, CoreError> {
-    let hardware =
-        |e: &dyn fin_codecs::EncoderBackend| e.hw() || e.entry().class == VendorClass::Gpu;
+    let hardware = |e: &dyn fin_codecs::EncoderBackend| {
+        e.entry().class == VendorClass::Gpu
+            || software.map_or(e.hw(), |s| !s.iter().any(|n| n == e.entry().name))
+    };
     for e in caps.encoders().iter().filter(|e| hardware(e.as_ref())) {
         let name = e.entry().name;
         let Some(q) = qualified

@@ -6,8 +6,7 @@ use fin_jobs::kinds::{find, schema_as, validate_as};
 use fin_media::jobs::{
     CapabilitiesParams, EncoderQualityParams, ListenParams, LookParams, MatteEncodeParams,
     PcmParams, ProbeDeepParams, ProxyParams, RenderParams, ShaderCacheParams, SvgCheckParams,
-    TemplateCheckParams,
-    TestMatteProducerParams, ThumbsParams, WaveParams,
+    TemplateCheckParams, TestMatteProducerParams, ThumbsParams, WaveParams,
 };
 use napi_derive::napi;
 use serde_json::{Value, json};
@@ -143,9 +142,13 @@ fn validate_render(params: &Value) -> Result<Value, Vec<String>> {
     let p: RenderParams =
         serde_json::from_value(filled.clone()).map_err(|e| vec![e.to_string()])?;
     p.check().map_err(|e| vec![e.message])?;
-    if !p.plan_samples.is_empty() || p.audio_plan.is_some() || !p.qualified.is_empty() {
+    if !p.plan_samples.is_empty()
+        || p.audio_plan.is_some()
+        || !p.qualified.is_empty()
+        || p.software.is_some()
+    {
         return Err(vec![
-            "params.planSamples, params.audioPlan, params.qualified: computed by the kind's prepare; leave them out"
+            "params.planSamples, params.audioPlan, params.qualified, params.software: computed by the kind's prepare; leave them out"
                 .to_string(),
         ]);
     }

@@ -658,14 +658,15 @@ fn worker_refuses_unlisted_hardware() {
         let m = mux(&j.job, &rg, None);
         let caps = probe(vec![gpu.clone(), ms.clone()]);
         // Unlisted: never opened, the software encoder takes it.
-        let only = qualified_only(&caps, VideoCodec::H264, &[], false).unwrap();
+        let only = qualified_only(&caps, VideoCodec::H264, &[], None, false).unwrap();
         let mut src = Pattern::new(size, rg.frames);
         src.flat = true;
         let out = export(&only, &cfg, &m, &mut src, &mut Ctl::default(), None).unwrap();
         assert_eq!(out.encoded.entry.name, "mf-ms");
         assert_eq!(gpu.opened.load(Ordering::SeqCst), 0, "never opened");
         // Listed: opened first.
-        let listed = qualified_only(&caps, VideoCodec::H264, &[qualified("mf-hw")], false).unwrap();
+        let listed =
+            qualified_only(&caps, VideoCodec::H264, &[qualified("mf-hw")], None, false).unwrap();
         let mut src = Pattern::new(size, rg.frames);
         src.flat = true;
         let out = export(&listed, &cfg, &m, &mut src, &mut Ctl::default(), None).unwrap();
@@ -673,7 +674,7 @@ fn worker_refuses_unlisted_hardware() {
         // Listed under another check version, or on another GPU: the plan does not hold.
         let mut other = qualified("mf-hw");
         other.check_version += 1;
-        let e = qualified_only(&caps, VideoCodec::H264, &[other], false)
+        let e = qualified_only(&caps, VideoCodec::H264, &[other], None, false)
             .err()
             .unwrap();
         assert_eq!(e.code, "PLAN_MISMATCH");
@@ -684,16 +685,24 @@ fn worker_refuses_unlisted_hardware() {
             vendor_id: 0x10de,
             device_id: 1,
         });
-        let e = qualified_only(&caps, VideoCodec::H264, &[moved], false)
+        let e = qualified_only(&caps, VideoCodec::H264, &[moved], None, false)
             .err()
             .unwrap();
         assert_eq!(e.details["reason"], "encoderQuality");
         // A software template: never the hardware one, listed or not.
-        let soft = qualified_only(&caps, VideoCodec::H264, &[qualified("mf-hw")], true).unwrap();
+        let soft =
+            qualified_only(&caps, VideoCodec::H264, &[qualified("mf-hw")], None, true).unwrap();
         let names: Vec<_> = soft.encoders().iter().map(|e| e.entry().name).collect();
         assert_eq!(names, ["mf-ms"]);
         // Nothing left: the policy's own `CODEC_UNAVAILABLE`, nothing opened.
-        let none = qualified_only(&probe(vec![gpu.clone()]), VideoCodec::H264, &[], false).unwrap();
+        let none = qualified_only(
+            &probe(vec![gpu.clone()]),
+            VideoCodec::H264,
+            &[],
+            None,
+            false,
+        )
+        .unwrap();
         assert_eq!(open(&cfg, &none).err().unwrap().code, "CODEC_UNAVAILABLE");
         assert_eq!(
             gpu.opened.load(Ordering::SeqCst),
@@ -701,6 +710,46 @@ fn worker_refuses_unlisted_hardware() {
             "only the listed run opened it"
         );
     }
+}
+
+/// "Hardware" is the plan's, from the probe row the preflight read: VideoToolbox's backend asks
+/// for hardware (`hw()`), but on a machine whose session is software (a VM, a CI runner) its row
+/// says `hw: false`, the chooser took it as software and the plan lists it so; the worker opens
+/// it without a check. Without the plan's list (an older host) the backend's own `hw()` decides.
+#[test]
+fn software_session_by_the_plan_needs_no_check() {
+    let j = job();
+    let rg = range(1);
+    let size = Size::new(64, 64);
+    let cfg = h264(size, RenderPurpose::Export);
+    let vt = FakeEncoderBackend::new("videotoolbox", true, &[VideoCodec::H264]).arc();
+    let caps = probe(vec![vt.clone()]);
+    let software = ["videotoolbox".to_string()];
+    let kept = qualified_only(&caps, VideoCodec::H264, &[], Some(&software), false).unwrap();
+    let m = mux(&j.job, &rg, None);
+    let mut src = Pattern::new(size, rg.frames);
+    src.flat = true;
+    let out = export(&kept, &cfg, &m, &mut src, &mut Ctl::default(), None).unwrap();
+    assert_eq!(out.encoded.entry.name, "videotoolbox");
+    // A software template keeps it too: the plan says software.
+    let soft = qualified_only(&caps, VideoCodec::H264, &[], Some(&software), true).unwrap();
+    assert_eq!(soft.encoders().len(), 1);
+    // Not in the plan's software list and not qualified: hardware, never opened.
+    let none = qualified_only(&caps, VideoCodec::H264, &[], Some(&[]), false).unwrap();
+    assert!(none.encoders().is_empty());
+    let old = qualified_only(&caps, VideoCodec::H264, &[], None, false).unwrap();
+    assert!(old.encoders().is_empty());
+    // A GPU vendor's encoder is hardware whatever the list says.
+    let gpu = FakeEncoderBackend::new("mf-hw", true, &[VideoCodec::H264]).arc();
+    let named = ["mf-hw".to_string()];
+    let kept = qualified_only(
+        &probe(vec![gpu]),
+        VideoCodec::H264,
+        &[],
+        Some(&named),
+        false,
+    );
+    assert!(kept.unwrap().encoders().is_empty());
 }
 
 /// A qualified hardware encoder that hangs gives way to the software one (Decision 5).
@@ -718,6 +767,7 @@ fn hung_hardware_falls_back_to_software() {
         &probe(vec![ms, gpu]),
         VideoCodec::H264,
         &[qualified("mf-hw")],
+        None,
         false,
     )
     .unwrap();

@@ -110,6 +110,24 @@ pub struct VideoEncoders {
     pub candidates: Vec<Candidate>,
 }
 
+impl VideoEncoders {
+    /// The qualified hardware candidates (OD4), as the job hands them to the worker.
+    pub fn qualified(&self) -> Vec<QualifiedEncoder> {
+        (self.candidates.iter())
+            .filter_map(|c| c.qualified.clone())
+            .collect()
+    }
+
+    /// The candidates taken as software (the answer's row `hw: false`, never class `gpu`): the
+    /// worker opens these without a check, whatever its backend's own `hw()` says.
+    pub fn software(&self) -> Vec<String> {
+        (self.candidates.iter())
+            .filter(|c| c.qualified.is_none())
+            .map(|c| c.backend.clone())
+            .collect()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioEncoders {

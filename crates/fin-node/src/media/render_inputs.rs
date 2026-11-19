@@ -60,23 +60,24 @@ pub struct Prepared {
     /// The hardware video encoders the chooser took as qualified (6E Task 31): the kind hands
     /// them to the worker (`extra.qualified`), which opens no other hardware encoder.
     pub qualified: Vec<QualifiedEncoder>,
+    /// The video encoders the chooser took as software (`extra.software`): the worker opens
+    /// them without a check (the probe row's `hw`, not the backend's own).
+    pub software: Vec<String>,
 }
 
-/// The qualified hardware candidates of `params`' template under `caps` (6E Task 31, OD4), as
-/// the export chooser takes them; none without an answer or when no encoder serves it (the
-/// preflight refuses that first).
-fn qualified_of(params: &RenderParams, caps: Option<&MediaCapabilities>) -> Vec<QualifiedEncoder> {
+/// The worker's encoder plan for `params`' template under `caps` (6E Task 31, OD4), as the
+/// export chooser takes it: its qualified hardware candidates and the ones it took as software
+/// (by the answer's row `hw`, as the preflight read it). Neither without encoders (the preflight
+/// refuses that first).
+fn plan_of(
+    params: &RenderParams,
+    caps: Option<&MediaCapabilities>,
+) -> (Vec<QualifiedEncoder>, Vec<String>) {
     use fin_media::export::choose::{self, CapsView};
     let view = caps.map_or(CapsView::Static, CapsView::V2);
     let os = fin_media::backend::Os::current();
     choose::encoders_for(&params.template, &view, os, params.purpose.encode_purpose())
-        .map(|e| {
-            e.video
-                .candidates
-                .into_iter()
-                .filter_map(|c| c.qualified)
-                .collect()
-        })
+        .map(|e| (e.video.qualified(), e.video.software()))
         .unwrap_or_default()
 }
 
@@ -285,8 +286,9 @@ pub fn prepare(
     let mut out = params.clone();
     out.plan_samples = plan_samples.clone();
     out.audio_plan = Some(audio_plan.clone());
-    let qualified = qualified_of(params, caps);
+    let (qualified, software) = plan_of(params, caps);
     out.qualified = qualified.clone();
+    out.software = Some(software.clone());
     let snapshot = Snapshot {
         branch: &r.branch,
         rev: r.rev,
@@ -302,5 +304,6 @@ pub fn prepare(
         sources: inputs::source_files(&manifest),
         size_cap,
         qualified,
+        software,
     })
 }

@@ -194,6 +194,7 @@ fn params(purpose: RenderPurpose) -> RenderParams {
         confine: None,
         plan_samples: vec![],
         qualified: vec![],
+        software: None,
         audio_plan: None,
     }
 }
