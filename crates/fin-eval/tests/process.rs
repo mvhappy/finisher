@@ -354,7 +354,11 @@ fn plan_limit_is_infra_and_flagged() {
         v["session"]["status"] = json!("interrupted");
         v["session"]["statusReason"] = json!(code);
         let r = record(&v);
-        assert_eq!(status(&r), ResultStatus::Infra, "{code} as the session's reason");
+        assert_eq!(
+            status(&r),
+            ResultStatus::Infra,
+            "{code} as the session's reason"
+        );
         assert!(process(&r, false).plan_limit);
     }
     // Claude Code's refusing `rateLimit` notice (`record.ts` keeps only those), whatever the end.

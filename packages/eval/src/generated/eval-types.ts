@@ -296,6 +296,11 @@ export interface Process {
   };
   modelCalls: number;
   /**
+   * A plan or rate limit stopped the session (`process::plan_limit`): the result is `infra`
+   * and the subscription guard stops that CLI. Written only when set.
+   */
+  planLimit?: boolean;
+  /**
    * The same `fin` command run right after a failed one.
    */
   retries: number;
@@ -351,7 +356,8 @@ export interface RecordFinCall {
 export interface RecordNode {
   callId?: string | null;
   /**
-   * A failed `toolResult`'s or an `error` node's code (`OTHER` when it is not one).
+   * A failed `toolResult`'s or an `error` node's code (`OTHER` when it is not one); for a
+   * `notice`, its name ([`PLAN_LIMIT_NOTICE`], the only notice a record keeps).
    */
   code?: string | null;
   /**
