@@ -400,3 +400,97 @@ describe("crossed shell aliases (S-A review S2)", () => {
     expect(await explain(shell)).toMatchObject({ decision: "allow" });
   });
 });
+
+describe("a file tool's cards and lifts name its resolved path (review B-1 of 87d6dc149)", () => {
+  const read = (file_path: string) => ({ tool: "Read", input: { file_path } });
+  const realOf = (...parts: string[]) => join(realpathSync(dir), ...parts);
+  const ws = () => join(dirs.get("P1")!, "workspace", "S1");
+  /** `<dir>/docs/x` and `<dir>/aws/x`, and the link `<ws>/l` to docs; answers `<ws>/l/x`. */
+  const linkSetup = () => {
+    for (const d of ["docs", "aws"]) {
+      mkdirSync(join(dir, d));
+      writeFileSync(join(dir, d, "x"), "x");
+    }
+    symlinkSync(join(dir, "docs"), join(ws(), "l"));
+    return join(ws(), "l", "x");
+  };
+  const retarget = () => {
+    unlinkSync(join(ws(), "l"));
+    symlinkSync(join(dir, "aws"), join(ws(), "l"));
+  };
+
+  test("a bare ask tool:Read: retargeting a link does not carry a remembered lift to another file", async () => {
+    settingsRules("settings.json", [{ id: "bare", effect: "ask", command: "tool:Read" }]);
+    const linked = linkSetup();
+    const card = await explain(read(linked));
+    expect(card).toMatchObject({ decision: "ask", reason: "rule", rule: "bare", command: `tool:Read(${realOf("docs", "x")})` });
+    rememberCard(card.command);
+    expect(await explain(read(linked))).toMatchObject({ decision: "allow", reason: "sandbox" });
+    retarget();
+    expect(await explain(read(linked))).toMatchObject({ decision: "ask", reason: "rule", rule: "bare", command: `tool:Read(${realOf("aws", "x")})` });
+    // A remembered allow of the link's spelling lifts nothing.
+    rememberCard(`tool:Read(${linked})`);
+    expect(await explain(read(linked))).toMatchObject({ decision: "ask", rule: "bare" });
+  });
+
+  test("harness.ask (Codex): retargeting a link does not carry a remembered lift to another file", async () => {
+    const linked = linkSetup();
+    const card = await explain(cli("Read", { file_path: linked }));
+    expect(card).toMatchObject({ ...HARNESS_ASK, command: `tool:Read(${realOf("docs", "x")})` });
+    rememberCard(card.command);
+    expect(await explain(cli("Read", { file_path: linked }))).toMatchObject({ decision: "allow", reason: "remembered" });
+    retarget();
+    expect(await explain(cli("Read", { file_path: linked }))).toMatchObject({ ...HARNESS_ASK, command: `tool:Read(${realOf("aws", "x")})` });
+    rememberCard(`tool:Read(${linked})`);
+    expect(await explain(cli("Read", { file_path: linked }))).toMatchObject(HARNESS_ASK);
+  });
+
+  test("harness.ask on a multi-target apply_patch is lifted only when every target is remembered", async () => {
+    mkdirSync(join(dir, "out"));
+    const patch = (...paths: string[]) => cli("apply_patch", { changes: paths.map((path) => ({ path, kind: { type: "add" }, diff: "" })) });
+    const [p1, p2] = [join(dir, "out", "p1.txt"), join(dir, "out", "p2.txt")];
+    rememberCard(`tool:apply_patch(${realOf("out", "p1.txt")})`);
+    expect(await explain(patch(p1))).toMatchObject({ decision: "allow", reason: "remembered" });
+    expect(await explain(patch(p1, p2))).toMatchObject({ ...HARNESS_ASK, command: `tool:apply_patch(${realOf("out", "p2.txt")})` });
+    rememberCard(`tool:apply_patch(${realOf("out", "p2.txt")})`);
+    expect(await explain(patch(p2, p1))).toMatchObject({ decision: "allow", reason: "remembered" });
+  });
+
+  test("a text rule and its path rule both matching ask once, and one remember lifts both (S-1)", async () => {
+    // The rule names the data folder through a link (as macOS's `/var` names `/private/var`), so
+    // the request's text matches it as text and as a path rule.
+    mkdirSync(join(dir, "data"));
+    writeFileSync(join(dir, "data", "notes.md"), "x");
+    symlinkSync(dir, join(dir, "via"));
+    settingsRules("settings.json", [{ id: "data", effect: "ask", command: `tool:Read(${join(dir, "via", "data")}/*)` }]);
+    const spelled = join(dir, "via", "data", "notes.md");
+    const card = await explain(read(spelled));
+    expect(card).toMatchObject({ decision: "ask", reason: "rule", rule: "data", command: `tool:Read(${realOf("data", "notes.md")})` });
+    rememberCard(card.command);
+    expect(await explain(read(spelled))).toMatchObject({ decision: "allow", reason: "sandbox" });
+  });
+
+  test("a `..` walk that reaches another file names that file and is never lifted (S-2, S-3)", async () => {
+    // `<ws>/l -> <dir>/top/docs`: `<ws>/l/../secret` is `<ws>/secret` as text but `<dir>/top/secret` walked.
+    mkdirSync(join(dir, "top", "docs"), { recursive: true });
+    writeFileSync(join(dir, "top", "secret"), "x");
+    symlinkSync(join(dir, "top", "docs"), join(ws(), "l"));
+    settingsRules("settings.json", [{ id: "top", effect: "ask", command: `tool:Read(${join(dir, "top")}/*)` }]);
+    const dotted = `${join(ws(), "l")}/../secret`;
+    const card = await explain(read(dotted));
+    expect(card).toMatchObject({ decision: "ask", reason: "rule", rule: "top", command: `tool:Read(${realOf("top", "secret")})` });
+    rememberCard(card.command);
+    expect(await explain(read(dotted))).toMatchObject({ decision: "ask", reason: "rule", rule: "top" });
+  });
+
+  test("a path that does not normalise is never lifted, even by its text's remembered allow (S-3)", async () => {
+    mkdirSync(join(dir, "data"));
+    settingsRules("settings.json", [{ id: "data", effect: "ask", command: `tool:Read(${join(dir, "data")}/*)` }]);
+    symlinkSync(join(dir, "missing"), join(ws(), "dangling"));
+    const raw = join(ws(), "dangling", "x");
+    const card = await explain(read(raw));
+    expect(card).toMatchObject({ decision: "ask", reason: "rule", rule: "data", command: `tool:Read(${raw})` });
+    rememberCard(card.command);
+    expect(await explain(read(raw))).toMatchObject({ decision: "ask", reason: "rule", rule: "data" });
+  });
+});

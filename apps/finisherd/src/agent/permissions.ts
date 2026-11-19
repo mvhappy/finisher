@@ -41,6 +41,12 @@
 //   (never a managed one, never a `deny`), a path rule's ask included (`path-rules.ts`). A bare
 //   `ask tool:X` rule's card names the request's most specific name, never the bare tool (which
 //   is never remembered); a remembered allow of that name lifts it for that request only.
+// - **A file tool's names are its resolved paths** (review B-1 of 87d6dc149): for the read and
+//   write families and `apply_patch`, every ask's card (a bare, text or path rule's, and
+//   `harness.ask`'s) names a target as the kernel resolves it (`path-rules.ts` `fileTargets`),
+//   and only remembered allows of every target's resolved name lift it, never the request's
+//   text: retargeting a link never carries a lift to another file. A path that does not
+//   normalise, or whose `..` walk reaches another file, is never lifted.
 // - **While the `agent` profile is not enforced** (owner Q3a, 2026-11-12; the request's
 //   `unconfined`: its session sandbox runs `direct`, or under a launcher that confines nothing;
 //   `"cli"` when only the CLI process starts `direct`, owner question O5, and then only the
@@ -85,7 +91,7 @@ import { cliHomeVerdict, insideAsOpened } from "./cli-paths.ts";
 import { inventory } from "./cli-inventory.ts";
 import { overlapOf } from "./cli-overlap.ts";
 import { globMatch } from "./glob.ts";
-import { pathRuleHit } from "./path-rules.ts";
+import { fileTargets, pathRuleHit } from "./path-rules.ts";
 import { exactlyRememberable } from "./remember.ts";
 import { HARNESS_ASK_RULE, harnessLift, type Layer, NOTHING_RESOLVED, type RuleSource, RuleSet } from "./rules.ts";
 
@@ -225,23 +231,25 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
       const text = textOf(req.input);
       const big = text.length > TOOL_TEXT_MAX;
       const names = namesOf(req.tool, big ? "" : text);
+      const dirOfSession = d.dirOf(s.projectId);
+      const pathCtx = {
+        workspace: dirOfSession === undefined ? undefined : join(dirOfSession, "workspace", s.id),
+        home: d.home ?? homedir(),
+        requestHome: req.cliHome?.home ?? d.home ?? homedir(),
+        platform: d.platform ?? process.platform,
+        writeTools: WRITE_TOOLS,
+        text,
+        ...(layered.lifts === undefined ? {} : { lifts: layered.lifts }),
+      };
+      // A file tool's cards and lifts name its targets' resolved paths (module docs).
+      const files = yield* Effect.try({ try: () => fileTargets(req.tool, req.input, pathCtx), catch: (e) => finError("INTERNAL", `file paths cannot be resolved: ${String(e)}`) });
       // The lifts are the layers' own (a big input's renamed rules match no remembered allow).
-      const o = new RuleSet(big ? naming(layered.rules, req.tool) : layered.rules, layered.lifts).decide(names, s, NOTHING_RESOLVED, specificOf(names));
+      const o = new RuleSet(big ? naming(layered.rules, req.tool) : layered.rules, layered.lifts).decide(names, s, NOTHING_RESOLVED, specificOf(names), files);
       const command = o.command ?? names[0]!;
       if (o.effect === "deny") return { decision: "deny", reason: "rule", rule: o.rule.id, layer: o.layer, command } satisfies Explained;
       // A file tool's path rules, matched on its normalised path (`path-rules.ts`, AGENT-5).
-      const dirOfSession = d.dirOf(s.projectId);
       const p = yield* Effect.tryPromise({
-        try: () =>
-          pathRuleHit(layered.rules, s, req.tool, req.input, {
-            workspace: dirOfSession === undefined ? undefined : join(dirOfSession, "workspace", s.id),
-            home: d.home ?? homedir(),
-            requestHome: req.cliHome?.home ?? d.home ?? homedir(),
-            platform: d.platform ?? process.platform,
-            writeTools: WRITE_TOOLS,
-            text,
-            ...(layered.lifts === undefined ? {} : { lifts: layered.lifts }),
-          }),
+        try: () => pathRuleHit(layered.rules, s, req.tool, req.input, pathCtx),
         catch: (e) => finError("INTERNAL", `path rules cannot be decided: ${String(e)}`),
       });
       if (p?.effect === "deny") return { decision: "deny", reason: "rule", rule: p.rule.id, layer: p.rule.layer, command: p.command } satisfies Explained;
@@ -287,10 +295,13 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
       if (big) return { decision: "ask", reason: "size", rule: OVERSIZED_RULE, layer: "managed", command } satisfies Explained;
       if (req.unconfined === true && shell) return { decision: "ask", reason: "unconfined", rule: UNCONFINED_SHELL_RULE, layer: "managed", command } satisfies Explained;
       if (req.finalAsk === true) {
-        const name = specificOf(names);
-        const lift = exactlyRememberable(name) ? harnessLift(name, s, layered.rules, layered.lifts) : undefined;
-        if (lift === undefined) return { decision: "ask", reason: "harness", rule: HARNESS_ASK_RULE, layer: "local", command: name } satisfies Explained;
-        return { decision: "allow", reason: "remembered", rule: lift.id, layer: lift.layer, command: name } satisfies Explained;
+        // A file tool's: every target's resolved name must be remembered (none when a path does
+        // not normalise or walks elsewhere); its card names the first that is not.
+        const targets = files === undefined ? [{ name: specificOf(names), liftable: true }] : (files ?? []);
+        const lifted = targets.map((t) => (t.liftable && exactlyRememberable(t.name) ? harnessLift(t.name, s, layered.rules, layered.lifts) : undefined));
+        const miss = lifted.findIndex((l) => l === undefined);
+        if (targets.length === 0 || miss >= 0) return { decision: "ask", reason: "harness", rule: HARNESS_ASK_RULE, layer: "local", command: targets[miss]?.name ?? specificOf(names) } satisfies Explained;
+        return { decision: "allow", reason: "remembered", rule: lifted[0]!.id, layer: lifted[0]!.layer, command: targets[0]!.name } satisfies Explained;
       }
       return { decision: "allow", reason: "sandbox", command } satisfies Explained;
     });

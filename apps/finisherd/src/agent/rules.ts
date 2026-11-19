@@ -124,6 +124,13 @@ export interface Lifts {
 
 const NO_LIFTS: Lifts = { remembered: new Map(), projectIds: [] };
 
+/**
+ * A file tool's targets as the kernel resolves them (`path-rules.ts` `fileTargets`): each one's
+ * name, `tool:<Tool>(<resolved path>)`, and whether a remembered allow of it may lift an ask
+ * (not when its `..` walk reaches another file). Null: a path does not normalise (never lifted).
+ */
+export type FileTargets = readonly { readonly name: string; readonly liftable: boolean }[] | null;
+
 /** The applicable rules of one call, every layer together. */
 export class RuleSet {
   readonly rules: readonly Rule[];
@@ -138,13 +145,15 @@ export class RuleSet {
    * One name's outcome: a `deny` anywhere, else the highest-layer `ask` no remembered allow of
    * exactly this name lifts (a managed one never is), else `allow`.
    */
-  evaluate(input: { readonly command: string; readonly liftedBy?: string; readonly principal?: Principal; readonly session?: Session; readonly resolved: Resolved }): RuleOutcome {
-    const covered = this.#covered(input.liftedBy === undefined ? [input.command] : [input.command, input.liftedBy], input.session);
+  evaluate(input: { readonly command: string; readonly liftedBy?: string; readonly files?: FileTargets; readonly principal?: Principal; readonly session?: Session; readonly resolved: Resolved }): RuleOutcome {
+    // A file tool's ask is lifted by its targets' resolved names alone, never by its text (a
+    // link's spelling; review B-1 of 87d6dc149).
+    const covered = input.files !== undefined ? undefined : this.#covered(input.liftedBy === undefined ? [input.command] : [input.command, input.liftedBy], input.session);
     let ask: Rule | undefined;
     for (const rule of this.rules) {
       if (rule.effect === "allow" || !globMatch(rule.command, input.command) || !holds(rule.where, input.session, input.resolved)) continue;
       if (rule.effect === "deny") return { effect: "deny", rule, layer: rule.layer };
-      if (ask === undefined && !this.#lifted(rule, covered)) ask = rule;
+      if (ask === undefined && !(covered === undefined ? this.#filesLift(rule, input.files!, input.session) : this.#lifted(rule, covered))) ask = rule;
     }
     return ask === undefined ? { effect: "allow" } : { effect: "ask", rule: ask, layer: ask.layer };
   }
@@ -165,6 +174,17 @@ export class RuleSet {
     return ask.effect === "ask" && this.#lifted(ask, this.#covered([command], session));
   }
 
+  /** A file tool's ask is lifted when each target is liftable and lifts it by its own resolved name. */
+  #filesLift(ask: Rule, files: FileTargets, session: Session | undefined): boolean {
+    return files !== null && files.length > 0 && files.every((t) => t.liftable && this.#lifted(ask, this.#covered([t.name], session)));
+  }
+
+  /** The name a file tool's card for `ask` names: its first target not lifted, else its first; undefined when it does not normalise. */
+  #cardOf(ask: Rule, files: FileTargets, session: Session | undefined): string | undefined {
+    if (files === null || files.length === 0) return undefined;
+    return (files.find((t) => !(t.liftable && this.#lifted(ask, this.#covered([t.name], session)))) ?? files[0]!).name;
+  }
+
   /** An ask is lifted when every project it applies to in this call is covered; a managed one never is. */
   #lifted(ask: Rule, covered: ReadonlySet<string>): boolean {
     if (ask.layer === "managed" || covered.size === 0) return false;
@@ -177,15 +197,17 @@ export class RuleSet {
    * The strictest outcome over every name a call could be, with the name it was decided on. A
    * bare tool name (`tool:X`) is never remembered (`remember.ts`), so an ask on it stands for the
    * request: its card names `specific` (the request's most specific name), whose remembered allow
-   * lifts it for this request only.
+   * lifts it for this request only. A file tool's (`files`, `path-rules.ts` `fileTargets`) card
+   * names a target's resolved path instead, and only remembered allows of every target's resolved
+   * name lift its asks, bare or not (review B-1 of 87d6dc149: a link's spelling never lifts).
    */
-  decide(commands: readonly string[], session: Session | undefined, resolved: Resolved, specific?: string): RuleOutcome & { readonly command?: string } {
+  decide(commands: readonly string[], session: Session | undefined, resolved: Resolved, specific?: string, files?: FileTargets): RuleOutcome & { readonly command?: string } {
     let ask: (RuleOutcome & { readonly command: string }) | undefined;
     for (const command of commands) {
       const stand = specific !== undefined && specific !== command && BARE_TOOL.test(command) ? specific : undefined;
-      const o = this.evaluate({ command, ...(stand === undefined ? {} : { liftedBy: stand }), ...(session === undefined ? {} : { session }), resolved });
+      const o = this.evaluate({ command, ...(stand === undefined ? {} : { liftedBy: stand }), ...(files === undefined ? {} : { files }), ...(session === undefined ? {} : { session }), resolved });
       if (o.effect === "deny") return { ...o, command };
-      if (o.effect === "ask") ask ??= { ...o, command: stand ?? command };
+      if (o.effect === "ask") ask ??= { ...o, command: (files === undefined ? undefined : this.#cardOf(o.rule, files, session)) ?? stand ?? command };
     }
     return ask ?? { effect: "allow" };
   }

@@ -32,7 +32,9 @@
 //   `deny`, never a managed ask. The card and the lift key name the path the kernel resolves the
 //   hit to (`tool:<Tool>(<real path>)`), never the link's spelling, so retargeting a link never
 //   carries a lift to another file (review S-A blocker). A hit whose `..` walk resolves elsewhere
-//   than its normalised path, and a path that does not normalise, are never lifted. A request
+//   than its normalised path is named by that walk (the file at risk) and never lifted, and a
+//   path that does not normalise is never lifted. `fileTargets` gives the same names to a file
+//   tool's bare and text rules and to `harness.ask` (`permissions.ts`). A request
 //   with several targets (`apply_patch`) is lifted only when every target that hits the rule is
 //   lifted by its own remembered allow; its card names the first one that is not (review S1).
 // - **Cost:** a rule's folder is resolved off the event loop (`realpathAsync`), cached for
@@ -47,7 +49,7 @@ import type { Rule, Session } from "@finisher/contracts";
 import { cliResolve, globRoot, type Spelled, spell } from "./cli-paths.ts";
 import { envOf, foldFor, type PathEnv } from "./cli-kernel.ts";
 import { globMatch } from "./glob.ts";
-import { holds, type Lifts, NOTHING_RESOLVED, RuleSet } from "./rules.ts";
+import { type FileTargets, holds, type Lifts, NOTHING_RESOLVED, RuleSet } from "./rules.ts";
 
 /** The read tools and the field holding each one's path (`search`: its root, the workspace without one). */
 const READS: Readonly<Record<string, { readonly field: string; readonly search: boolean }>> = {
@@ -88,7 +90,10 @@ export interface PathRuleContext {
 export interface PathRuleHit {
   readonly effect: "deny" | "ask";
   readonly rule: Rule;
-  /** The name it was decided on: `tool:<Tool>(<path as the CLI opens it>)`, or `tool:<Tool>(<text>)`. */
+  /**
+   * The card's name: `tool:<Tool>(<target>)`, the target the kernel reaches (its real path, or its
+   * `..` walk where that differs), or `tool:<Tool>(<text>)` when the path does not normalise.
+   */
   readonly command: string;
 }
 
@@ -326,6 +331,41 @@ function spellingOf(tool: string, input: unknown, ctx: PathRuleContext, env: Pat
   return { targets: [views], search: true };
 }
 
+/** The session's workspace as the CLI's cwd: its real path, else as given (none: unknown). */
+function cwdOf(ctx: PathRuleContext, env: PathEnv): string | undefined {
+  if (ctx.workspace === undefined) return undefined;
+  try {
+    return env.realpath(ctx.workspace);
+  } catch {
+    return ctx.workspace;
+  }
+}
+
+/**
+ * The file a view puts at risk, and whether a remembered allow of it may lift an ask (module
+ * docs, "Lifts"): its `..` walk where that reaches another file than its normalised path (the
+ * file anything opening the text unnormalised reaches; never lifted), else its real path.
+ */
+function targetOf(v: Spelled): { readonly path: string; readonly liftable: boolean } {
+  return v.walked !== undefined && v.walked !== v.real ? { path: v.walked, liftable: false } : { path: v.real, liftable: true };
+}
+
+/**
+ * A file tool's targets for a card and its lifts (`RuleSet.decide`, `harness.ask`; review B-1 of
+ * 87d6dc149): each path it names (a search's root), spelled as the path rules spell it.
+ * Undefined: `tool` is no file tool; null: a path does not normalise.
+ */
+export function fileTargets(tool: string, input: unknown, ctx: PathRuleContext): FileTargets | undefined {
+  if (familyOf(tool, ctx.writeTools) === undefined) return undefined;
+  const env = envOf(ctx.platform);
+  const spelled = spellingOf(tool, input, ctx, env, cwdOf(ctx, env));
+  if (spelled === null) return null;
+  return spelled.targets.map((views) => {
+    const t = targetOf(views[0]!);
+    return { name: `tool:${tool}(${t.path})`, liftable: t.liftable };
+  });
+}
+
 /** Whether one normalised pattern reaches one folded view (module docs). */
 function reaches(p: Pattern, view: string, search: boolean, env: PathEnv): boolean {
   if (!search) return p.globs.some((g) => view.startsWith(g.prefix) && globMatch(g.glob, `tool:(${view})`));
@@ -353,14 +393,7 @@ export async function pathRuleHit(rules: readonly Rule[], s: Session, tool: stri
   if (applicable.length === 0) return undefined;
   const env = envOf(ctx.platform);
   const fold = foldFor(env.platform);
-  let cwd: string | undefined;
-  if (ctx.workspace !== undefined) {
-    try {
-      cwd = env.realpath(ctx.workspace);
-    } catch {
-      cwd = ctx.workspace;
-    }
-  }
+  const cwd = cwdOf(ctx, env);
   const spelled = spellingOf(tool, input, ctx, env, cwd);
   const lexical = spelled === null ? [] : applicable.map((r) => lexicalCached(split(r.command)!.path, cwd, ctx.home, env));
   const real = await resolveFolders(new Set(lexical.flatMap((l) => (l.folder === undefined ? [] : [l.folder]))), env);
@@ -380,8 +413,9 @@ export async function pathRuleHit(rules: readonly Rule[], s: Session, tool: stri
       for (const views of spelled.targets) {
         const hit = views.find((v) => [v.cli, v.real, ...(v.walked === undefined ? [] : [v.walked])].some((x) => reaches(p, fold(x), spelled.search, env)));
         if (hit === undefined) continue;
-        const named = `tool:${tool}(${hit.real})`;
-        const covered = (hit.walked === undefined || hit.walked === hit.real) && set.lifts(r, named, s);
+        const t = targetOf(hit);
+        const named = `tool:${tool}(${t.path})`;
+        const covered = t.liftable && set.lifts(r, named, s);
         if (command === undefined || (lifted && !covered)) command = named;
         lifted &&= covered;
       }
