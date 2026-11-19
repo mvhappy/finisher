@@ -123,10 +123,10 @@ export async function run() {
 
     step(3, "trim-silence: a dry run, then a commit by the invoker with `via`");
     await writeFixture(join(film, "clip.mp4"), 6);
-    f(["asset", "add", "clip.mp4"]);
-    f(["clip", "insert", "--track", "t1", "--at", "0", "--asset", "a1", "--dur", "2s"]);
+    const asset = f(["asset", "add", "clip.mp4"]).bindings.$asset;
+    f(["clip", "insert", "--track", "t1", "--at", "0", "--asset", asset, "--dur", "2s"]);
     // Unlinked: the Rust example assumes unlinked items (a group's delete takes its members).
-    f(["clip", "insert", "--no-audio", "--track", "t1", "--at", "end", "--asset", "a1", "--in", "2s", "--dur", "2s"]);
+    f(["clip", "insert", "--no-audio", "--track", "t1", "--at", "end", "--asset", asset, "--in", "2s", "--dur", "2s"]);
     f(["track", "set", "t2", "mute", "true"]);
     const head = async () => (await socketCall(server, "snapshot.get", { projectId: filmId, branch: "main" })).rev;
     const before = await head();
