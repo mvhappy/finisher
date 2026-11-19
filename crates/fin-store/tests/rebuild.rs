@@ -562,25 +562,25 @@ fn manual_rebuild_flushes_first_and_keeps_the_old_database() {
 }
 
 #[test]
-fn sp2_fixture_rebuilds_and_verifies() {
+fn sp2_fixture_verifies_old_layout() {
     let e = env();
     copy_dir(&fixture().join("folder"), &e.dir);
     copy_dir(&fixture().join("server-data"), &e.data("a"));
     let expected: serde_json::Value =
         serde_json::from_slice(&fs::read(fixture().join("expected_v2.json")).unwrap()).unwrap();
     let mut a = e.open("a");
+    // U2 stage 1 re-bless: a sub-project 2 folder is an old layout (spec §4.9.5), so its
+    // history is never exported and the folder holds none of it. Verify still passes; the
+    // rebuild from the folder (which would now hold no records) is not exercised here.
+    assert_eq!(a.read_only(), Some(fin_store::ReadOnlyReason::OldLayout));
     let v = a.verify();
     assert!(v.ok, "{v:?}");
-    e.flush(&mut a);
-    let report = a.rebuild().unwrap();
-    assert!(report.verify.ok, "{:?}", report.verify);
+    assert_eq!(e.flush(&mut a), 0, "nothing exported");
     let (rev, project) = a.snapshot(MAIN).unwrap();
     assert_eq!(
         serde_json::json!({ "rev": rev, "project": project }),
         current_state(&expected)
     );
-    let v = a.verify();
-    assert!(v.ok, "{v:?}");
 }
 
 #[test]

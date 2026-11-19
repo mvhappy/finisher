@@ -8,61 +8,44 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use fin_store::{MAIN, Store, db_path, read_project_file};
+use fin_store::{MAIN, Store, read_project_file};
 use integration_support::*;
 
 fn fixture() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sp2")
 }
 
+/// A sub-project 2 folder (format 1, no genesis) is an old layout (spec §4.9.5; U2 stage 1
+/// re-bless of `sp2_project_gets_its_genesis_and_a_fresh_server_rebuilds_it_exactly`): the
+/// server with its database reads it read-only, and neither backfills the genesis nor exports
+/// its history, so a server without the database cannot rebuild it (`PROJECT_DB_MISSING`).
+/// Rebuilding a current project on a fresh server is `deleted_db_rebuilds_from_the_folder`'s.
 #[test]
-fn sp2_project_gets_its_genesis_and_a_fresh_server_rebuilds_it_exactly() {
+fn sp2_project_stays_old_layout_and_a_fresh_server_cannot_rebuild_it() {
     let e = env();
     copy_dir(&fixture().join("folder"), &e.dir);
     copy_dir(&fixture().join("server-data"), &e.data("a"));
     let expected: serde_json::Value =
         serde_json::from_slice(&fs::read(fixture().join("expected_v2.json")).unwrap()).unwrap();
+    let file = fs::read(e.dir.join("finisher.project.json")).unwrap();
     assert!(read_project_file(&e.dir).unwrap().genesis.is_none());
 
     let a = e.open("a");
-    let file = read_project_file(&e.dir).unwrap();
-    let g = file.genesis.expect("backfilled from the rev-0 snapshot");
-    assert_eq!(
-        (g.name.as_str(), g.rate.to_string().as_str()),
-        ("SP2 fixture", "30")
-    );
-    assert_eq!(
-        (file.format_version, file.min_reader_version),
-        (Some(1), Some(1))
-    );
-    assert_eq!(file.storage.as_deref(), Some("local"));
-    assert_eq!(file.name, "SP2 fixture");
+    assert_eq!(a.read_only(), Some(fin_store::ReadOnlyReason::OldLayout));
     let (rev, project) = a.snapshot(MAIN).unwrap();
     assert_eq!(
         serde_json::json!({ "rev": rev, "project": project }),
         current_state(&expected)
     );
-    // The holder exports its history; a server without a database rebuilds it from there.
-    assert!(a.close().unwrap().segments_written >= 1);
-
-    let b = e.open("b");
-    let (rev, project) = b.snapshot(MAIN).unwrap();
+    assert_eq!(a.close().unwrap().segments_written, 0, "nothing exported");
     assert_eq!(
-        serde_json::json!({ "rev": rev, "project": project }),
-        current_state(&expected)
+        fs::read(e.dir.join("finisher.project.json")).unwrap(),
+        file,
+        "no genesis, version or storage backfilled"
     );
-    assert_eq!(b.status().quarantine.count, 0);
-    let rows = |data: &str| -> Vec<(u64, Vec<u8>)> {
-        let c = rusqlite::Connection::open(db_path(&e.data(data), b.project_id())).unwrap();
-        let mut st = c
-            .prepare("SELECT seq, record_bytes FROM txs ORDER BY seq")
-            .unwrap();
-        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
-            .unwrap()
-            .map(Result::unwrap)
-            .collect()
-    };
-    assert_eq!(rows("b"), rows("a"), "the exact records");
+
+    let err = e.try_open_at("b", &e.dir).map(|_| ()).unwrap_err();
+    assert_eq!(err.code, "PROJECT_DB_MISSING", "{err:?}");
 }
 
 #[test]

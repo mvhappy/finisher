@@ -1727,8 +1727,9 @@ export type LeaseState =
     };
 /**
  * Why the project is read-only (spec §3.7). Import sets `ChainFork`, `ConflictCopy`,
- * `NewerFormat` and `ImportError`; the lease sets `LeaseHeld`, `LeaseLost` and
- * `CatchingUp` (`Store::read_only` combines them).
+ * `NewerFormat` and `ImportError`; the project file sets `NewerFormat` and `OldLayout`
+ * (spec §4.9.5: a folder below this code's format, never converted); the lease sets
+ * `LeaseHeld`, `LeaseLost` and `CatchingUp` (`Store::read_only` combines them).
  *
  * Not in the spec's table (Task 20 adds them):
  * - `ImportError`: a record on the resolved chain cannot be applied
@@ -1740,15 +1741,23 @@ export type LeaseState =
  *   window when another server wrote before). Until then a commit or an export could extend
  *   a line the folder has already moved past (plan Task 11, ordering rule).
  *
- * Precedence, highest first: `ChainFork`, `ConflictCopy`, `NewerFormat`, `ImportError`
- * (the folder's content: a person or an update must act, whoever holds the lease), then
+ * Precedence, highest first: `ChainFork`, `ConflictCopy`, `NewerFormat`, `OldLayout`,
+ * `ImportError` (the folder's content: a person or an update must act, whoever holds the
+ * lease; neither `NewerFormat` nor `OldLayout` ever takes the lease), then
  * `LeaseLost`, `LeaseHeld`, `CatchingUp` (the lease: resolved by waiting or a takeover).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ReadOnlyReason".
  */
 export type ReadOnlyReason =
-  "LEASE_HELD" | "LEASE_LOST" | "CHAIN_FORK" | "CONFLICT_COPY" | "NEWER_FORMAT" | "IMPORT_ERROR" | "CATCHING_UP";
+  | "LEASE_HELD"
+  | "LEASE_LOST"
+  | "CHAIN_FORK"
+  | "CONFLICT_COPY"
+  | "NEWER_FORMAT"
+  | "OLD_LAYOUT"
+  | "IMPORT_ERROR"
+  | "CATCHING_UP";
 /**
  * The project folder's storage kind: `local`, `network` or `sync:<provider>`.
  *
