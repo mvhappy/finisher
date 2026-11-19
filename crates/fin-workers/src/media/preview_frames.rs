@@ -23,7 +23,8 @@ use fin_media::cache::{EntryMeta, META_FILE};
 use fin_media::jobs::{
     JobSnapshot, LayerReads, LookSkipped, LookStats, MANIFEST_VERSION, PreviewFrame,
     PreviewFramesParams, PreviewFramesResult, RenderManifest, SVG_CHECKS_FILE,
-    TEMPLATE_CHECKS_FILE, plan_assets, preview_file_name, preview_key_input, preview_size, select_layers,
+    TEMPLATE_CHECKS_FILE, plan_assets, preview_file_name, preview_key_input, preview_size,
+    select_layers,
 };
 use fin_shm::JobDir;
 use serde_json::{Value, json};
