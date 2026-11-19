@@ -469,6 +469,15 @@ fn caption_item(
 }
 
 /// The first timeline's tracks of `kind`.
+/// The id of the media asset `setup` adds (`a1_<tag>`).
+fn media_asset(p: &Project) -> String {
+    p.assets
+        .iter()
+        .find(|(_, a)| a.kind != AssetKind::Font)
+        .map(|(id, _)| id.clone())
+        .expect("setup adds a media asset")
+}
+
 fn tracks(p: &Project, kind: TrackKind) -> Vec<&Track> {
     p.timelines[0]
         .tracks
@@ -522,7 +531,7 @@ fn realise(p: &Project, what: u8, k: usize, k2: usize, n: i64, tag: usize) -> Op
                 duration: secs(n.abs() + 1),
                 mode,
                 body: ItemBody::Clip {
-                    asset: "a1".into(),
+                    asset: media_asset(p),
                     source_in: secs(3),
                     speed: Rational::from_int(1),
                 },
@@ -808,7 +817,7 @@ fn setup(e: &is::Env) -> Store {
                 duration: secs(10),
                 mode: fin_core::InsertMode::Ripple,
                 body: ItemBody::Clip {
-                    asset: "a1".into(),
+                    asset: is::tg(&s, "a1"),
                     source_in: secs(5),
                     speed: Rational::from_int(1),
                 },
@@ -971,6 +980,7 @@ proptest! {
         }
         let mut s = run.s;
         assert_replays(&s)?;
+        prop_assert_eq!(is::bare_minted_id(&s), None);
         let v = s.verify();
         prop_assert!(v.ok, "{v:?}");
 
@@ -979,6 +989,7 @@ proptest! {
         e.poll(&mut f);
         prop_assert_eq!(heads(&f), heads(&s));
         assert_replays(&f)?;
+        prop_assert_eq!(is::bare_minted_id(&f), None);
         for b in s.branches(true).unwrap() {
             for a in AUTHORS {
                 prop_assert_eq!(

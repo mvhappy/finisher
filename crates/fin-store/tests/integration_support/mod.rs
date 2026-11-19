@@ -350,3 +350,44 @@ pub fn tag(s: &Store) -> String {
 pub fn tg(s: &Store, id: &str) -> String {
     format!("{id}_{}", tag(s))
 }
+
+/// Spec 4 §4.9.1: no `MemIds` id reaches a committed record. Every id a record of `s` binds,
+/// names in its intent, resolved or inverse ops, or as its branch, is a placeholder, a
+/// genesis id (`t1`, `t2`, `tl1`), `main`, or tagged. Quarantined records included. The
+/// first offender, as `txId: id`.
+pub fn bare_minted_id(s: &Store) -> Option<String> {
+    let conn = rusqlite::Connection::open(s.db_path()).unwrap();
+    let mut rows: Vec<Vec<u8>> = vec![];
+    for sql in ["SELECT record_bytes FROM txs", "SELECT record_bytes FROM quarantine"] {
+        let mut st = conn.prepare(sql).unwrap();
+        rows.extend(st.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap));
+    }
+    let is_id = |id: &str| {
+        fin_core::ID_KINDS
+            .iter()
+            .any(|k| fin_core::ids::parse_id(id, k.prefix()).is_some())
+    };
+    let ok = |id: &str| {
+        id.starts_with('$')
+            || ["t1", "t2", "tl1", MAIN].contains(&id)
+            || fin_core::ids::tag_of(id).is_some()
+            || !is_id(id)
+    };
+    for bytes in rows {
+        let Ok(v) = serde_json::from_slice(&bytes) else {
+            continue;
+        };
+        let Ok(r) = fin_core::upcast_record(v) else {
+            continue;
+        };
+        let mut ids: Vec<&str> = r.bindings.values().map(String::as_str).collect();
+        for op in r.intent.ops.iter().chain(&r.resolved).chain(&r.inverse) {
+            ids.extend(op.ids());
+        }
+        ids.extend(r.branch_id.as_deref());
+        if let Some(bad) = ids.into_iter().find(|id| !ok(id)) {
+            return Some(format!("{}: {bad}", r.tx_id));
+        }
+    }
+    None
+}
