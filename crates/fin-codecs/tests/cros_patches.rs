@@ -2,7 +2,8 @@
 //! `third_party/cros-codecs/PATCHES.md`), one test each: the AV1 tile info's column bounds,
 //! the film grain point counts, a low-overhead-only AV1 parser (no Annex B probe, and a
 //! refusal instead of an `assert!` on a missing size field or a set reserved bit), and VP9
-//! segmentation feature values read unsigned (Task 5 review).
+//! segmentation feature values read unsigned (Task 5 review), and the length of an OBU
+//! dropped outside operating point 0 covering the whole OBU (Task 8).
 
 use std::io::Cursor;
 use std::panic::catch_unwind;
@@ -10,6 +11,7 @@ use std::panic::catch_unwind;
 use cros_codecs::codec::av1::parser::{ObuAction, ObuType, ParsedObu, Parser};
 use cros_codecs::codec::vp9::parser::Parser as Vp9Parser;
 use fin_codecs::fixture::{ClipSpec, pattern_clip};
+use fin_codecs::testing::av1_streams;
 use fin_container::{Demuxer, Limits};
 use fin_media::Size;
 
@@ -205,6 +207,43 @@ fn obu_header_refusals_instead_of_asserts() {
     for data in [&[0x10u8][..], &[0x13, 0x00][..]] {
         let r = catch_unwind(|| Parser::default().read_obu(data).map(|_| ()));
         assert!(matches!(r, Ok(Err(_))), "{data:?}: {r:?}");
+    }
+}
+
+#[test]
+fn dropped_obu_length_covers_the_whole_obu() {
+    // Operating point 0 is temporal layer 0; unit 1 is a temporal delimiter, then one frame OBU
+    // in temporal layer 1. Upstream's `Drop(n)` counted its header and size field only.
+    let units = av1_streams::two_operating_points().units;
+    let mut p = Parser::default();
+    let mut at = 0;
+    while at < units[0].len() {
+        let ObuAction::Process(o) = p.read_obu(&units[0][at..]).unwrap() else {
+            unreachable!()
+        };
+        at += o.bytes_used;
+        p.parse_obu(o).unwrap();
+    }
+    let u = &units[1];
+    let ObuAction::Process(td) = p.read_obu(u).unwrap() else {
+        unreachable!()
+    };
+    assert_eq!(td.header.obu_type, ObuType::TemporalDelimiter);
+    let frame = &u[td.bytes_used..];
+    match p.read_obu(frame) {
+        Ok(ObuAction::Drop(n)) => assert_eq!(n as usize, frame.len(), "the whole OBU"),
+        Ok(ObuAction::Process(o)) => panic!("not dropped: {:?}", o.header),
+        Err(e) => panic!("{e}"),
+    }
+    // An OBU whose size runs past the data is an error, dropped or not (upstream sliced past
+    // the end, a panic, or skipped past it).
+    // Unit 2's frame OBU is in layer 0 (processed).
+    let kept = &units[2][td.bytes_used..];
+    assert!(matches!(p.clone().read_obu(kept), Ok(ObuAction::Process(_))));
+    for (what, obu) in [("dropped", frame), ("processed", kept)] {
+        let short = &obu[..obu.len() - 1];
+        let r = catch_unwind(|| p.clone().read_obu(short).map(|_| ()));
+        assert!(matches!(r, Ok(Err(_))), "{what}: {r:?}");
     }
 }
 

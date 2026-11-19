@@ -10,7 +10,8 @@ its reason, never silently (6B-2 plan, Global Constraints: untrusted bitstreams)
 One item per patch: a backticked path relative to this directory, then the reason and the test
 that holds it. A re-trim overwrites the files: re-apply each patch afterwards (each is marked in
 the source with a `Finisher patch` comment). The AV1 parser's three come from the 6B-2 software
-spike (Task 3), the VP9 one from the Task 5 review; all land with Task 5.
+spike (Task 3), the VP9 one from the Task 5 review; all land with Task 5. The fifth, the AV1
+parser's drop length, comes from Task 7 and lands with Task 8.
 
 - `src/codec/av1/parser.rs` — three changes:
   1. **Tile column bounds.** `parse_tile_group_obu` filled each `Tile`'s `mi_col_start` and
@@ -30,12 +31,19 @@ spike (Task 3), the VP9 one from the Task 5 review; all land with Task 5.
      `obu_reserved_1bit`) are errors. Finisher's framing checks refuse both before the parser
      (`fin-codecs` `stateless/guard.rs`); the patch keeps the parser safe on its own. Tests:
      `annex_b_probe_gone`, `obu_header_refusals_instead_of_asserts`.
-- `src/codec/vp9/parser.rs` — **VP9 segmentation feature values.** `parse_segmentation_params`
+- `src/codec/vp9/parser.rs` — 4. **VP9 segmentation feature values.** `parse_segmentation_params`
   read each `feature_value` with `read_bits_signed` (two's complement), where VP9 6.2.11 reads
   `f(bits)` unsigned and then a separate sign bit for the signed features: alt-Q 200 parsed as
   −56, alt-LF 40 as −24, reference frame 3 as −1, and the skip feature's zero bits underflowed
   (`num_bits - 1`, a panic in debug builds). It now reads `read_bits`. Found by the Task 5
   review. Test: `vp9_segmentation_feature_values_unsigned`.
+- `src/codec/av1/parser.rs` — 5. **The length of a dropped OBU.** `read_obu` returned
+  `ObuAction::Drop(n)` for an OBU outside operating point 0 (AV1 7.5, `drop_obu()`) with `n` the
+  length of its header and size field only, so a caller skipping `n` bytes landed inside the
+  dropped payload; `n` is now the whole OBU. An OBU whose `obu_size` runs past the data is an
+  error before it is dropped or sliced (upstream skipped past the end, or panicked slicing).
+  Found by Task 7, whose machine had skipped dropped OBUs by their own framing. Test:
+  `dropped_obu_length_covers_the_whole_obu`.
 
 ## Scripted edits
 

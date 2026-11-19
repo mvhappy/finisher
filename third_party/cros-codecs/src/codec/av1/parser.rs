@@ -1853,6 +1853,12 @@ impl Parser {
 
         assert!(reader.0.position() % 8 == 0);
         let start_offset: usize = (reader.0.position() / 8).try_into().unwrap();
+        // Finisher patch (PATCHES.md 5): the OBU fits in `data`, so neither the slice below nor
+        // a caller skipping a dropped OBU runs past it.
+        let obu_end = start_offset
+            .checked_add(obu_size)
+            .filter(|&end| end <= data.len())
+            .ok_or::<String>("obu_size runs past the data".into())?;
 
         log::debug!(
             "Identified OBU type {:?}, data size: {}, obu_size: {}",
@@ -1870,14 +1876,17 @@ impl Parser {
             let in_spatial_layer = ((self.operating_point_idc >> (header.spatial_id + 8)) & 1) != 0;
             if !in_temporal_layer || !in_spatial_layer {
                 log::debug!("Dropping obu as per drop_obu() in the specification",);
-                return Ok(ObuAction::Drop(reader.consumed(0)));
+                // Finisher patch (PATCHES.md 5): the whole OBU, not its header and size field.
+                return Ok(ObuAction::Drop(
+                    u32::try_from(obu_end).map_err(|_| String::from("OBU too large"))?,
+                ));
             }
         }
 
         Ok(ObuAction::Process(Obu {
             header,
-            data: Cow::from(&data[start_offset..start_offset + obu_size]),
-            bytes_used: start_offset + obu_size,
+            data: Cow::from(&data[start_offset..obu_end]),
+            bytes_used: obu_end,
         }))
     }
 

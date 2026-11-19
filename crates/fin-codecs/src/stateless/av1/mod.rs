@@ -56,28 +56,10 @@ fn parse_error(e: String) -> CoreError {
     c
 }
 
-/// The whole length of the OBU at the start of `data` (header, `leb128` size and payload), or
-/// `None` when it does not fit. The parser's `ObuAction::Drop(n)` counts only the header and
-/// the size field, so a dropped OBU (outside operating point 0) is skipped by this length;
-/// the framing checks (`guard.rs`) already passed.
-fn obu_len(data: &[u8]) -> Option<usize> {
-    let h = *data.first()?;
-    let mut at = 1 + usize::from(h & 0x04 != 0);
-    let (mut size, mut shift) = (0u64, 0);
-    loop {
-        let b = *data.get(at)?;
-        at += 1;
-        size |= u64::from(b & 0x7f) << shift;
-        if b & 0x80 == 0 {
-            break;
-        }
-        shift += 7;
-        if shift >= 56 {
-            return None;
-        }
-    }
-    let end = at.checked_add(usize::try_from(size).ok()?)?;
-    (end <= data.len()).then_some(end)
+/// The bytes to skip for a dropped OBU (outside operating point 0): the parser's `Drop(n)` is
+/// the whole OBU, checked to fit (`PATCHES.md` 5). `None` for `n == 0`, which would not advance.
+fn dropped(n: u32) -> Option<usize> {
+    usize::try_from(n).ok().filter(|&n| n > 0)
 }
 
 fn missing_reference(slot: usize) -> CoreError {
@@ -239,7 +221,7 @@ impl CodecMachine for Av1Machine {
         while at < data.len() {
             let obu = match p.read_obu(&data[at..]) {
                 Ok(ObuAction::Process(o)) => o,
-                Ok(ObuAction::Drop(_)) => match obu_len(&data[at..]) {
+                Ok(ObuAction::Drop(n)) => match dropped(n) {
                     Some(n) => {
                         at += n;
                         continue;
@@ -270,8 +252,8 @@ impl CodecMachine for Av1Machine {
         while at < data.len() {
             let obu = match self.parser.read_obu(&data[at..]).map_err(parse_error)? {
                 ObuAction::Process(o) => o,
-                ObuAction::Drop(_) => {
-                    at += obu_len(&data[at..]).ok_or_else(|| corrupt("obuSize"))?;
+                ObuAction::Drop(n) => {
+                    at += dropped(n).ok_or_else(|| corrupt("obuSize"))?;
                     continue;
                 }
             };
