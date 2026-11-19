@@ -28,8 +28,13 @@
 //   one is needed, an unknown workspace) meets every path rule of its family that holds; its card
 //   names the request's text (`tool:<Tool>(<text>)`), never the bare tool.
 // - **Lifts:** a remembered allow lifts a path rule's `ask` as `RuleSet` lifts a text rule's: a
-//   proven remembered allow of exactly the card's command (`tool:<Tool>(<path as the CLI
-//   wrote it>)`), for the session's project; never a `deny`, never a managed ask.
+//   proven remembered allow of exactly the card's command, for the session's project; never a
+//   `deny`, never a managed ask. The card and the lift key name the path the kernel resolves the
+//   hit to (`tool:<Tool>(<real path>)`), never the link's spelling, so retargeting a link never
+//   carries a lift to another file (review S-A blocker). A hit whose `..` walk resolves elsewhere
+//   than its normalised path, and a path that does not normalise, are never lifted. A request
+//   with several targets (`apply_patch`) is lifted only when every target that hits the rule is
+//   lifted by its own remembered allow; its card names the first one that is not (review S1).
 // - **Cost:** a rule's folder is resolved off the event loop (`realpathAsync`), cached for
 //   `RESOLVE_TTL_MS` per file system and folder text, and waited for at most `RESOLVE_WAIT_MS`
 //   from when its resolution started; one that has not answered by then (an offline mount) is
@@ -361,22 +366,29 @@ export async function pathRuleHit(rules: readonly Rule[], s: Session, tool: stri
   const real = await resolveFolders(new Set(lexical.flatMap((l) => (l.folder === undefined ? [] : [l.folder]))), env);
   let ask: PathRuleHit | undefined;
   for (const [i, r] of applicable.entries()) {
+    // The card's command: the first hit target no remembered allow lifts (else the first hit).
     let command: string | undefined;
-    if (spelled === null) command = `tool:${tool}(${ctx.text})`;
-    else {
+    let lifted: boolean;
+    if (spelled === null) {
+      // A path that does not normalise has no resolved file to remember: never lifted.
+      command = `tool:${tool}(${ctx.text})`;
+      lifted = false;
+    } else {
       const l = lexical[i]!;
       const p = patternCached(l, l.folder === undefined ? undefined : real.get(l.folder), env, fold);
+      lifted = true;
       for (const views of spelled.targets) {
         const hit = views.find((v) => [v.cli, v.real, ...(v.walked === undefined ? [] : [v.walked])].some((x) => reaches(p, fold(x), spelled.search, env)));
-        if (hit !== undefined) {
-          command = `tool:${tool}(${hit.cli})`;
-          break;
-        }
+        if (hit === undefined) continue;
+        const named = `tool:${tool}(${hit.real})`;
+        const covered = (hit.walked === undefined || hit.walked === hit.real) && set.lifts(r, named, s);
+        if (command === undefined || (lifted && !covered)) command = named;
+        lifted &&= covered;
       }
     }
     if (command === undefined) continue;
     if (r.effect === "deny") return { effect: "deny", rule: r, command };
-    if (ask === undefined && !set.lifts(r, command, s)) ask = { effect: "ask", rule: r, command };
+    if (ask === undefined && !lifted) ask = { effect: "ask", rule: r, command };
   }
   return ask;
 }

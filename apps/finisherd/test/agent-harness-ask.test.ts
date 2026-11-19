@@ -4,7 +4,7 @@
 // Wiring `layered.lifts` also lets a remembered allow lift a matching `ask tool:*` rule (R9).
 // A native shell's request while the CLI process is unconfined asks under the managed
 // `sandbox.notEnforced` rule, which nothing lifts; Codex's `shell` shares `Bash`'s rules.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Rule, Session } from "@finisher/contracts";
@@ -298,34 +298,71 @@ describe("a remembered allow lifts a path rule's ask (S-A, AGENT-5)", () => {
     settingsRules("settings.json", [{ id: "data", effect, command: `tool:Read(${join(dir, "data")}/*)` }]);
   };
   const read = (file_path: string) => ({ tool: "Read", input: { file_path } });
+  /** The kernel's path of `<dir>/...` (the temp folder may sit behind a link, macOS `/var`). */
+  const realOf = (...parts: string[]) => join(realpathSync(dir), ...parts);
 
   test("the remembered exact allow of a card's path lifts that path's path-rule ask, and no other path's", async () => {
     setup();
     const direct = join(dir, "data", "notes.md");
     const card = await explain(read(direct));
-    expect(card).toMatchObject({ decision: "ask", reason: "rule", rule: "data", layer: "user", command: `tool:Read(${direct})` });
+    expect(card).toMatchObject({ decision: "ask", reason: "rule", rule: "data", layer: "user", command: `tool:Read(${realOf("data", "notes.md")})` });
     rememberCard(card.command);
     expect(await explain(read(direct))).toMatchObject({ decision: "allow", reason: "sandbox" });
-    // Through a link the text rule never sees, only the path rule asks; its card's remember lifts it.
-    const linked = join(dir, "alias", "notes.md");
-    const viaLink = await explain(read(linked));
-    expect(viaLink).toMatchObject({ decision: "ask", reason: "rule", rule: "data", command: `tool:Read(${linked})` });
-    rememberCard(viaLink.command);
+    // Through a link the card names the file the link resolves to: the same file stays lifted,
+    // another file behind the link asks, and its card names its resolved path too.
+    expect(await explain(read(join(dir, "alias", "notes.md")))).toMatchObject({ decision: "allow", reason: "sandbox" });
+    expect(await explain(read(join(dir, "alias", "other.md")))).toMatchObject({ decision: "ask", rule: "data", command: `tool:Read(${realOf("data", "other.md")})` });
+  });
+
+  test("retargeting a link does not carry a remembered lift to another file (S-A review blocker)", async () => {
+    // `<ws>/l` -> `<dir>/docs` (a user ask on docs/*); the person remembers the read of `<ws>/l/x`;
+    // the agent points `l` at `<dir>/aws` (a user ask on aws/*): the same read must ask again.
+    for (const d of ["docs", "aws"]) {
+      mkdirSync(join(dir, d));
+      writeFileSync(join(dir, d, "x"), "x");
+    }
+    settingsRules("settings.json", [
+      { id: "docs", effect: "ask", command: `tool:Read(${join(dir, "docs")}/*)` },
+      { id: "aws", effect: "ask", command: `tool:Read(${join(dir, "aws")}/*)` },
+    ]);
+    const link = join(dirs.get("P1")!, "workspace", "S1", "l");
+    symlinkSync(join(dir, "docs"), link);
+    const linked = join(link, "x");
+    const card = await explain(read(linked));
+    expect(card).toMatchObject({ decision: "ask", rule: "docs", command: `tool:Read(${realOf("docs", "x")})` });
+    rememberCard(card.command);
     expect(await explain(read(linked))).toMatchObject({ decision: "allow", reason: "sandbox" });
-    expect(await explain(read(join(dir, "alias", "other.md")))).toMatchObject({ decision: "ask", rule: "data" });
+    unlinkSync(link);
+    symlinkSync(join(dir, "aws"), link);
+    expect(await explain(read(linked))).toMatchObject({ decision: "ask", reason: "rule", rule: "aws", command: `tool:Read(${realOf("aws", "x")})` });
+  });
+
+  test("a multi-target apply_patch is lifted only when every target that hits the rule is remembered (S-A review S1)", async () => {
+    mkdirSync(join(dir, "out"));
+    settingsRules("settings.json", [{ id: "out", effect: "ask", command: `tool:Write(${join(dir, "out")}/*)` }]);
+    const p1 = join(dir, "out", "p1.txt");
+    const p2 = join(dir, "out", "p2.txt");
+    const patch = (...paths: string[]) => ({ tool: "apply_patch", input: { changes: paths.map((path) => ({ path, kind: { type: "add" }, diff: "" })) } });
+    const card = await explain(patch(p1));
+    expect(card).toMatchObject({ decision: "ask", rule: "out", command: `tool:apply_patch(${realOf("out", "p1.txt")})` });
+    rememberCard(card.command);
+    expect(await explain(patch(p1))).toMatchObject({ decision: "allow", reason: "sandbox" });
+    // p1 remembered, p2 not: the patch asks, and its card names p2, whatever the order.
+    expect(await explain(patch(p1, p2))).toMatchObject({ decision: "ask", rule: "out", command: `tool:apply_patch(${realOf("out", "p2.txt")})` });
+    expect(await explain(patch(p2, p1))).toMatchObject({ decision: "ask", rule: "out", command: `tool:apply_patch(${realOf("out", "p2.txt")})` });
+    rememberCard(`tool:apply_patch(${realOf("out", "p2.txt")})`);
+    expect(await explain(patch(p1, p2))).toMatchObject({ decision: "allow", reason: "sandbox" });
   });
 
   test("a path rule's deny is never lifted", async () => {
     setup("deny");
-    const linked = join(dir, "alias", "notes.md");
-    rememberCard(`tool:Read(${linked})`);
-    expect(await explain(read(linked))).toMatchObject({ decision: "deny", reason: "rule", rule: "data" });
+    rememberCard(`tool:Read(${realOf("data", "notes.md")})`);
+    expect(await explain(read(join(dir, "alias", "notes.md")))).toMatchObject({ decision: "deny", reason: "rule", rule: "data" });
   });
 
   test("a plain (not remembered) allow of the exact path lifts nothing", async () => {
     setup();
-    const linked = join(dir, "alias", "notes.md");
-    plain(`tool:Read(${linked})`);
-    expect(await explain(read(linked))).toMatchObject({ decision: "ask", reason: "rule", rule: "data" });
+    plain(`tool:Read(${realOf("data", "notes.md")})`);
+    expect(await explain(read(join(dir, "alias", "notes.md")))).toMatchObject({ decision: "ask", reason: "rule", rule: "data" });
   });
 });
