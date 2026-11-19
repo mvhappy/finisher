@@ -20,8 +20,11 @@
 //! 7. Import ([`Store::import`]). The read-only state (fork, conflict copy, newer format, lease
 //!    held elsewhere, not caught up) is therefore in place before `open` returns: no commit
 //!    can slip in after a restart.
-//! 8. Holding the lease and the file has no genesis (a sub-project 2 project): backfill it
-//!    from the database's rev-0 snapshot, with the file's version fields and `storage`.
+//! 8. Holding the lease and the file has no genesis, or a `storage` to record: backfill
+//!    them (the genesis from the database's rev-0 snapshot). Never for an old layout
+//!    (`OLD_LAYOUT`, spec §4.9.5), which is never leased or rewritten: a sub-project 2 file
+//!    (format 1, no genesis) keeps none, so its project opens only from a server that has
+//!    its database (without one, `PROJECT_DB_MISSING`).
 //!
 //! Unexported records (a crash before their export) are not written by `open` itself: the
 //! first `tick` exports them after the export delay, and `close` flushes. That keeps `open`
@@ -206,6 +209,7 @@ impl Store {
             &opts,
         );
         store.file_newer = file.is_newer();
+        store.file_old = file.is_old();
         store.sync_marker = marker;
         store.collect = crate::collect::policy_of(&file);
         store.rebuilt = rebuilt;
@@ -248,6 +252,7 @@ impl Store {
             ctl,
             follow: status::Follow::default(),
             file_newer: false,
+            file_old: false,
             sync_marker: None,
             collect: crate::collect::CollectPolicy::Default,
             heads: RefCell::new(heads),
@@ -272,10 +277,13 @@ impl Store {
     /// Steps 6–8 of the module docs; `file` is the project file read at open (`None` at
     /// create, whose file is complete).
     pub(crate) fn start(&mut self, file: Option<ProjectFile>) -> Result<(), StoreError> {
-        let dot = self.project_dir.join(".finisher");
-        // A folder from before sub-project 4 has none yet. Failing to make it (a read-only
-        // share) only means the lease cannot be acquired: the store follows.
-        let _ = fs::create_dir_all(&dot);
+        // An old layout (`OLD_LAYOUT`) is never written to: no `.finisher/`, no lease, no
+        // project file rewrite (`crate::newer`). A sub-project 2 folder without one stays so.
+        if !self.file_old {
+            // Failing to make it (a read-only share) only means the lease cannot be acquired:
+            // the store follows.
+            let _ = fs::create_dir_all(self.project_dir.join(".finisher"));
+        }
         crate::history::note_server_id(&self.conn, &self.server_id)?;
         crate::history::ensure_incarnation(&self.conn)?;
         crate::project_file::db_genesis_hash(&self.conn)?;
@@ -287,6 +295,7 @@ impl Store {
         if let Some(file) = file
             && (file.genesis.is_none() || self.sync_marker.is_some())
             && !file.is_newer()
+            && !file.is_old()
             && self.export.lease.quick_check().is_ok()
         {
             self.backfill_genesis(file)?;

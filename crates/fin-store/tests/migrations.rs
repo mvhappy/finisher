@@ -6,9 +6,9 @@ mod integration_support;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use fin_core::{Rational, Record, RecordKind, SCHEMA_VERSION, Tx, resolve_ops, upcast_record};
+use fin_core::{Rational, RecordKind, SCHEMA_VERSION, Tx, resolve_ops, upcast_record};
 use fin_store::{APPLICATION_ID, DB_VERSION, MAIN, OpenOptions, Store, StoreError, db_path};
-use rusqlite::{Connection, OpenFlags, params};
+use rusqlite::{Connection, OpenFlags};
 use tempfile::TempDir;
 
 const FIXTURE_ID: &str = "01m6kvqb80p491nh8nfcg5bx1s";
@@ -242,12 +242,16 @@ fn sp2_fixture_migrates_to_identical_state() {
     assert_eq!(rows[0].6, None);
 }
 
+/// U2 stage 1 re-bless of `commit_after_migration_continues_the_chain`: a migrated database
+/// belongs to an old layout (every migration meets one, spec §4.9.5), so a commit after the
+/// migration is refused `OLD_LAYOUT` and the chain stays as migrated. The chain of a current
+/// project is `store.rs`'s.
 #[test]
-fn commit_after_migration_continues_the_chain() {
+fn commit_after_migration_is_refused_old_layout() {
     let sp2 = Sp2::new();
     let mut store = sp2.open().unwrap();
     let (rev, _) = store.snapshot(MAIN).unwrap();
-    let c = store
+    let err = store
         .commit(Tx {
             tx_id: "01JD0000000000000000000001".into(),
             author: "test".into(),
@@ -271,31 +275,20 @@ fn commit_after_migration_continues_the_chain() {
                 .into(),
             ],
         })
-        .unwrap();
-    assert_eq!(c.rev, rev + 1);
+        .unwrap_err();
+    let err = fin_core::CoreError::from(err);
+    assert_eq!(err.code, "PROJECT_READ_ONLY", "{err:?}");
+    assert_eq!(err.details["reason"], "OLD_LAYOUT");
     drop(store);
     let conn = read_only(&sp2.db());
-    let tail = |seq: u64| -> (Vec<u8>, String, Option<String>) {
-        conn.query_row(
-            "SELECT record_bytes, tx_hash, parent_hash FROM txs WHERE seq = ?1",
-            params![seq as i64],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .unwrap()
-    };
-    let (_, prev_hash, _) = tail(rev);
-    let (bytes, tx_hash, parent_hash) = tail(rev + 1);
-    assert_eq!(parent_hash, Some(prev_hash.clone()));
-    assert_eq!(tx_hash, hash(&bytes));
-    let record: Record = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(record.parent_hash, Some(prev_hash));
-    assert_eq!(record.seq, rev + 1);
-    assert_eq!(record.author, "test");
-    assert_eq!(record.bindings.get("$a").map(String::as_str), Some("a2"));
-    assert_eq!(fin_core::encode_record(&record), bytes);
+    let max: i64 = conn
+        .query_row("SELECT MAX(seq) FROM txs", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(max as u64, rev, "nothing appended");
+    drop(conn);
     // Reopening replays the whole history again.
     let store = sp2.open().unwrap();
-    assert_eq!(store.head(MAIN), rev + 1);
+    assert_eq!(store.head(MAIN), rev);
 }
 
 #[test]

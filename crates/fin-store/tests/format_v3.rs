@@ -346,7 +346,13 @@ fn fixture_4c_opens_identically() {
         relocate: true,
         ..e.opts()
     };
+    let file = fs::read(folder.join("finisher.project.json")).unwrap();
     let mut store = Store::open_with(&data, &folder, opts).unwrap();
+    // An old layout (spec §4.9.5): read-only, its project file never rewritten.
+    assert_eq!(
+        store.read_only(),
+        Some(fin_store::ReadOnlyReason::OldLayout)
+    );
     assert_matches_4c(&store, &expected, "migrated");
     let conn = read_only(store.db_path());
     let v: i64 = conn
@@ -367,19 +373,23 @@ fn fixture_4c_opens_identically() {
     assert_matches_4c(&store, &expected, "rebuilt");
     assert_eq!(bytes_of(&files), before);
 
-    // The upgraded project takes drops; only their segment is format 3.
+    // It takes no drop (U2 stage 1 re-bless: an old layout is never written; drops on a
+    // current project are `segment_with_drop_is_v3`'s), and nothing is exported.
     store.set_test_lease(2, true);
-    on(&mut store, "z1", "br1");
-    store.drop(drop_req("dz", "br1", MAIN, "z1")).unwrap();
-    assert_eq!(
-        store.dropped(MAIN).unwrap().into_iter().collect::<Vec<_>>(),
-        ["z1"]
+    let err = fin_core::CoreError::from(
+        store
+            .drop(drop_req("dz", "br1", MAIN, "01JC0000000000000000000013"))
+            .unwrap_err(),
     );
+    assert_eq!(err.code, "PROJECT_READ_ONLY", "{err:?}");
+    assert_eq!(err.details["reason"], "OLD_LAYOUT");
     e.flush(&mut store);
     assert_eq!(bytes_of(&files), before);
-    let mut got: Vec<(u32, u32)> = all_versions(&folder).into_iter().map(|v| v.1).collect();
-    got.sort();
-    assert_eq!(got, [(2, 2), (2, 2), (2, 2), (3, 3)]);
+    assert_eq!(all_segments(&folder).len(), files.len(), "no segment added");
+    assert_eq!(
+        fs::read(folder.join("finisher.project.json")).unwrap(),
+        file
+    );
     let v = store.verify();
     assert!(v.ok, "{v:#?}");
 }

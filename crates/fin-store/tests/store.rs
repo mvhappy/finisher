@@ -798,7 +798,7 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
-/// The committed sub-project 2 fixture opens (snapshot at rev 200 + tail) and replays from rev 0
+/// The committed sub-project 2 fixture opens read-only `OLD_LAYOUT` (snapshot at rev 200 + tail) and replays from rev 0
 /// (every tx, through `apply_committed`) to the state it was generated with.
 #[test]
 fn sp2_fixture_opens_and_replays_to_expected_state() {
@@ -808,7 +808,20 @@ fn sp2_fixture_opens_and_replays_to_expected_state() {
     let expected: serde_json::Value =
         serde_json::from_slice(&std::fs::read(tmp.path().join("expected_v2.json")).unwrap())
             .unwrap();
-    let store = Store::open(&tmp.path().join("server-data"), &tmp.path().join("folder")).unwrap();
+    let folder = tmp.path().join("folder");
+    let file = std::fs::read(folder.join("finisher.project.json")).unwrap();
+    let store = Store::open(&tmp.path().join("server-data"), &folder).unwrap();
+    // A sub-project 2 file (no format version) is an old layout (spec §4.9.5): read-only, no
+    // genesis backfilled, no `.finisher/` made.
+    assert_eq!(
+        store.read_only(),
+        Some(fin_store::ReadOnlyReason::OldLayout)
+    );
+    assert_eq!(
+        std::fs::read(folder.join("finisher.project.json")).unwrap(),
+        file
+    );
+    assert!(!folder.join(".finisher").exists());
     let (rev, head) = store.snapshot(MAIN).unwrap();
     assert_eq!(rev, expected["rev"].as_u64().unwrap());
     assert_eq!(

@@ -247,6 +247,8 @@ pub struct Store {
     follow: status::Follow,
     /// `finisher.project.json` needs a newer Finisher (`NEWER_FORMAT`).
     file_newer: bool,
+    /// `finisher.project.json` is in an older layout (`OLD_LAYOUT`, `crate::newer`).
+    file_old: bool,
     /// The detected kind the holder writes into the project file's `storage`: a sync kind the
     /// file does not record yet (`storage_kind::sync_marker`, D1, SYNC-4), or the detected kind
     /// where the file has no `storage`. Never the override.
