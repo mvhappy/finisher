@@ -1570,6 +1570,8 @@ Points where a decision meets existing code or another section in a way the owne
 4. **Container ids renew on recreation.** Docker and Kubernetes give a recreated container a new id, so an image upgrade or a pod restart renews the server id (a new device and a new claim each time), not only a clone.
 5. **Plans and claims agree (resolved).** Plans first used `tag(0)`; they now choose the namespace as the claim would, so a dry run shows the ids the write mints (`devices::a_dry_run_plans_under_the_namespace_the_claim_will_take`).
 6. **`props_devices` takes turns and does not force a collision.** Stage 1 has one lease, so devices take turns on the folder (close, then open) instead of working offline at once, and the forced tag collision of §4.6 item 7 is covered by `branch_collide` (a shared server id), not inside `props_devices`.
+7. **Plan hashes vary with the tag.** The look, render and layers e2e goldens pinned the server's BLAKE3 plan hashes; plans hold tagged ids and the tag is random per run, so the goldens now pin each plan with tags written `<tag>` (as reel's frame goldens did), plus a check that the run's hashes group times as the plans do. Exact plan-hash pinning would need a test-only fixed tag or hashing plans with ids normalised.
+8. **The Rust `NOT_FOUND` hint on `fin`'s local planning** comes from `fin_core::compose` mapping its errors through `hint_not_found`; any other local lookup that builds `NOT_FOUND` outside the applier still lacks `didYouMean`.
 
 ## 5. Stage 4C — edit breadth
 
