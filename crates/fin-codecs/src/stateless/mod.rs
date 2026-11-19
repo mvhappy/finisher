@@ -22,12 +22,17 @@ use fin_core::CoreError;
 use crate::frame::DecodedFrame;
 use crate::traits::BackendId;
 
+// The codec state machines: VP9 (Task 6) and AV1 (Task 7).
+#[allow(dead_code)]
+pub(crate) mod av1;
 mod decoder;
 mod guard;
 mod output;
 #[cfg(feature = "testing")]
 mod recording;
 mod surfaces;
+#[allow(dead_code)]
+pub(crate) mod vp9;
 
 pub use decoder::{Cx, StatelessDecoder};
 pub use guard::{Limits, check_unit};
