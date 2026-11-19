@@ -407,6 +407,8 @@ fn audio_plan_hash_written() {
     let mut again = written.clone();
     again.plan_samples = Vec::new();
     again.audio_plan = None;
+    again.qualified = Vec::new();
+    again.software = None;
     assert_eq!(again, p);
 }
 
