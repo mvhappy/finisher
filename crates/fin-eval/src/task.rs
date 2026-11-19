@@ -370,6 +370,10 @@ pub struct Process {
     pub stop_reason: Option<String>,
     /// The session or its last run was stopped by a per-session cap (`process::BUDGET_STOP_CODES`).
     pub budget_stop: bool,
+    /// A plan or rate limit stopped the session (`process::plan_limit`): the result is `infra`
+    /// and the subscription guard stops that CLI. Written only when set.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plan_limit: bool,
 }
 
 /// Whether a result counts: `infra` (the provider, the server or the setup failed, Decision 10)

@@ -1,7 +1,7 @@
 // The run driver (plan 7H Task 7) against a real `finisherd` with a real `control.db`: the fake
 // harness and the local preset against the loopback fake model server, on tiny synthetic tasks
 // (`drive.fixtures.ts`). No test leaves loopback.
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { join, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
@@ -13,7 +13,7 @@ import type { EvalTask } from "./generated/eval-types.ts";
 import { type FakeScriptJson, fakeHarness, finCallSteps } from "./harness/fake.ts";
 import { localHarness } from "./harness/local.ts";
 import { readResults } from "./results.ts";
-import { EVAL_SERVER_ENV, consoleCall, runDirOf, startServer, stopServer } from "./server.ts";
+import { EVAL_SERVER_ENV, berlinDate, consoleCall, runDirOf, startServer, stopServer } from "./server.ts";
 import { runFin } from "./setup.ts";
 
 const roots: string[] = [];
@@ -203,7 +203,7 @@ describe("the run folder and the server", () => {
     const errs: string[] = [];
     let code: number;
     try {
-      code = await main(["run", "--cli", "fake", "--fin", candidate, "--root", root, "--tasks", tasksDir, "--run-id", "fb"], { log: () => {}, error: (s) => errs.push(s) });
+      code = await main(["run", "--cli", "fake", "--fin", candidate, "--root", root, "--tasks", tasksDir, "--run-id", "fb", "--yes"], { log: () => {}, error: (s) => errs.push(s) });
     } finally {
       if (prev === undefined) delete process.env.FIN_MEDIA_FIXTURES;
       else process.env.FIN_MEDIA_FIXTURES = prev;
@@ -217,4 +217,37 @@ describe("the run folder and the server", () => {
     const results = readResults(join(runDir, "runs.jsonl"));
     expect(results.map((r) => [r.variant, r.score.success])).toEqual([[`fake:oracle+fin=${hash.slice(0, 12)}`, true]]);
   }, 120_000);
+
+  it("deep_run_folder_starts_server: a run folder too deep for a socket keeps its server data at a short real path", async () => {
+    const { root, cache, tasksDir } = makeRoot([FORMAT]);
+    roots.push(root);
+    // A checkout deep enough that `<run>/server/run/fin.sock` cannot be a socket path.
+    const deep = join(root, "d".repeat(40));
+    mkdirSync(deep);
+    for (const d of ["evals", "archive"]) renameSync(join(root, d), join(deep, d));
+    const runId = "r".repeat(64);
+    const runDir = runDirOf(deep, berlinDate(), runId);
+    expect(Buffer.byteLength(runDir)).toBeGreaterThan(108);
+    const prev = process.env.FIN_MEDIA_FIXTURES;
+    process.env.FIN_MEDIA_FIXTURES = cache;
+    const errs: string[] = [];
+    let serverData: string | undefined;
+    try {
+      expect(await main(["run", "--cli", "fake", "--root", deep, "--tasks", tasksDir, "--run-id", runId, "--yes"], { log: () => {}, error: (s) => errs.push(s) }), errs.join("\n")).toBe(0);
+      serverData = json(join(runDir, "run.json")).serverData as string;
+      expect(lstatSync(join(runDir, "server")).isSymbolicLink()).toBe(true);
+      expect(lstatSync(serverData).isDirectory()).toBe(true); // real: finisherd refuses a link
+      expect(Buffer.byteLength(join(serverData, "run", "fin.sock"))).toBeLessThanOrEqual(100);
+      expect(readResults(join(runDir, "runs.jsonl")).map((r) => [r.score.status, r.score.success])).toEqual([["ok", true]]);
+      // A run folder that lost its link (copied, moved): resume puts it back from run.json.
+      rmSync(join(runDir, "server"));
+      expect(await main(["resume", runId, "--root", deep], { log: () => {}, error: (s) => errs.push(s) }), errs.join("\n")).toBe(0);
+      expect(lstatSync(join(runDir, "server")).isSymbolicLink()).toBe(true);
+      expect(readResults(join(runDir, "runs.jsonl"))).toHaveLength(1);
+    } finally {
+      if (prev === undefined) delete process.env.FIN_MEDIA_FIXTURES;
+      else process.env.FIN_MEDIA_FIXTURES = prev;
+      if (serverData !== undefined) rmSync(serverData, { recursive: true, force: true });
+    }
+  }, 180_000);
 });

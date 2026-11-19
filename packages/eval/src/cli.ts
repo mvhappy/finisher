@@ -4,14 +4,14 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { evalRun, evalResume } from "./drive.ts";
 import { renderReport } from "./report.ts";
 import { findRunDir, readResults, ResultError, TASK_ID } from "./results.ts";
+import { evalPlan, evalResume, evalRun, type Terminal } from "./run.ts";
 
 /** Each command, what it does and the plan 7H task that builds it (`null`: built). */
 export const COMMANDS = {
-  plan: { about: "print what a run would do: tasks x CLIs, sign-in checks, session budget", task: 8 },
-  run: { about: "run the tasks (--cli fake[:null]|local:<model>, --only <task>, --tasks <dir>, --fin <path>, --run-id <id>, --local-endpoint <url>)", task: null },
+  plan: { about: "print what a run would do: tasks x CLIs, skipped tasks, sign-in checks, removed variables, sessions left today", task: null },
+  run: { about: "run the tasks after the plan and Proceed? [y/N] (--cli fake[:null]|local:<model>, --only, --tasks, --fin, --run-id, --max-sessions, --yes …)", task: null },
   resume: { about: "continue a run without re-running scored work: resume <runId> [--abandon-running]", task: null },
   report: { about: "write the per-task report of a run: report <runId> [--against <runId>]", task: null },
   check: { about: "validate tasks: schema, fixtures, oracle and null solution (--task <id>)", task: 11 },
@@ -36,6 +36,8 @@ export interface Out {
 export interface Context {
   /** The checkout: where `archive/evals/` and `evals/tasks/` are (the repository root by default). */
   readonly root?: string;
+  /** `run`'s `Proceed? [y/N]`: the terminal it asks on (stdin by default). */
+  readonly terminal?: Terminal;
 }
 
 const REPO_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
@@ -54,7 +56,8 @@ export function main(argv: readonly string[], out: Out, ctx: Context = {}): numb
   const root = ctx.root ?? REPO_ROOT;
   if (cmd === "report") return report(rest, out, root);
   if (cmd === "fixtures") return fixtures(rest, out, root);
-  if (cmd === "run") return evalRun(rest, out, root);
+  if (cmd === "plan") return evalPlan(rest, out, root);
+  if (cmd === "run") return evalRun(rest, out, root, ctx.terminal);
   if (cmd === "resume") return evalResume(rest, out, root);
   out.error(`eval ${cmd}: not implemented yet (plan 7H Task ${COMMANDS[cmd as Command].task})`);
   return 1;

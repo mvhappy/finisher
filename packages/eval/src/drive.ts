@@ -15,19 +15,20 @@
 // retried once, as attempt 2, on a fresh project. `fin-eval score` exit 1 (the task or a check is
 // wrong) stops the run: it is not a result.
 //
-// **The guard** (Task 8 plugs in here): `RunGuard.beforeSession` runs right before every
+// **The guard** (`guard.ts`, Task 8): `RunGuard.beforeSession` runs right before every
 // `agent.session.start` (never for a resumed session), `afterSession` after the result of every
-// session that started; either may stop the CLI or the run.
+// session that started; either may stop the CLI or the run. `pnpm eval run|resume` (`run.ts`)
+// drive with the subscription guard; `NO_GUARD` is for the driver's own tests.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
-import { type AttemptLine, appendAttempt, blake3Of, findBinary, keyState, loadTasks, newRunId, readAttempts, readPlan, writePlan } from "./attempts.ts";
+import { join } from "node:path";
+import { type AttemptLine, appendAttempt, keyState, readAttempts } from "./attempts.ts";
 import type { EvalTask, RunRecord, Score } from "./generated/eval-types.ts";
 import { type FakeScriptJson, scriptsFile } from "./harness/fake.ts";
 import { emptyProcess, infraRecord, readHistory, readLayouts, writeJson, writeWords } from "./inputs.ts";
 import { readRecord, type SessionView } from "./record.ts";
-import { appendResult, findRunDir, readResults, type ResultEntry, resultKey } from "./results.ts";
-import { type EvalServer, attachServer, berlinDate, checkRunDir, consoleCall, localCall, runDirOf, startServer, stopServer } from "./server.ts";
+import { appendResult, readResults, type ResultEntry, resultKey } from "./results.ts";
+import { type EvalServer, attachServer, checkRunDir, consoleCall, localCall, startServer, stopServer } from "./server.ts";
 import { FixtureMissing, SetupError, makeProject, runSetup, taskFixtures } from "./setup.ts";
 
 /**
@@ -101,7 +102,7 @@ export interface DriveOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
   /** Resume: end a session still running instead of waiting for it. */
   readonly abandonRunning?: boolean;
-  /** How long a session may run before the runner ends it (default 25 min; the server's caps are Task 8's). */
+  /** How long a session may run before the runner ends it (default 25 min; the server's caps are the guard's `SESSION_LIMITS`). */
   readonly sessionTimeoutMs?: number;
   readonly log?: (line: string) => void;
 }
@@ -472,122 +473,4 @@ class Driver {
 export async function drive(o: DriveOptions): Promise<DriveResult> {
   checkRunDir(o.root, o.runDir);
   return new Driver(o).run();
-}
-
-// ---- `pnpm eval run` and `pnpm eval resume` ---------------------------------------------------
-
-interface CliOut {
-  log(s: string): void;
-  error(s: string): void;
-}
-
-const RUN_USAGE = "usage: pnpm eval run --cli fake[:null]|local:<model> [--cli …] [--only <task> …] [--tasks <dir>] [--fin <path>] [--run-id <id>] [--local-endpoint <url>] [--root <checkout>]";
-const RESUME_USAGE = "usage: pnpm eval resume <runId> [--abandon-running] [--local-endpoint <url>] [--root <checkout>]";
-
-/** The options of `args`: each `--name value` (repeatable ones collected) and the flags. */
-function options(args: readonly string[], valued: readonly string[], flags: readonly string[]): { values: Map<string, string[]>; flags: Set<string>; rest: string[] } {
-  const values = new Map<string, string[]>();
-  const set = new Set<string>();
-  const rest: string[] = [];
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i]!;
-    if (valued.includes(a)) {
-      const v = args[++i];
-      if (v === undefined || v.startsWith("--")) throw new UsageError(`${a} needs a value`);
-      values.set(a, [...(values.get(a) ?? []), v]);
-    } else if (flags.includes(a)) set.add(a);
-    else if (a.startsWith("--")) throw new UsageError(`unknown option ${a}`);
-    else rest.push(a);
-  }
-  return { values, flags: set, rest };
-}
-
-class UsageError extends Error {}
-
-/** The harness a `--cli` spec names. */
-async function harnessOf(spec: string, endpoint: string | undefined): Promise<Harness> {
-  const [name, model] = spec.split(":", 2) as [string, string | undefined];
-  if (name === "fake") {
-    if (model !== undefined && model !== "oracle" && model !== "null") throw new UsageError(`--cli ${spec}: the fake runs oracle or null`);
-    return (await import("./harness/fake.ts")).fakeHarness({ solution: model ?? "oracle" });
-  }
-  if (name === "local") {
-    if (model === undefined || model === "") throw new UsageError(`--cli ${spec}: name the model, local:<model>`);
-    return (await import("./harness/local.ts")).localHarness({ model, ...(endpoint === undefined ? {} : { endpoint }) });
-  }
-  if (name === "claude" || name === "codex") throw new UsageError(`--cli ${name}: not built yet (plan 7H Task ${name === "claude" ? 9 : 10})`);
-  throw new UsageError(`--cli ${spec}: not a CLI (fake, local, claude, codex)`);
-}
-
-async function report(out: CliOut, runDir: string, r: DriveResult): Promise<number> {
-  const counts = new Map<string, number>();
-  for (const e of r.results) counts.set(e.score.status === "ok" ? (e.score.success ? "pass" : "fail") : e.score.status, (counts.get(e.score.status === "ok" ? (e.score.success ? "pass" : "fail") : e.score.status) ?? 0) + 1);
-  out.log(`eval: ${[...counts].map(([k, n]) => `${n} ${k}`).join(", ") || "no results"}; results in ${join(runDir, "runs.jsonl")}`);
-  if (r.stopped) out.error(`eval: ${r.stopped}`);
-  return 0;
-}
-
-async function guarded(out: CliOut, usage: string, f: () => Promise<number>): Promise<number> {
-  try {
-    return await f();
-  } catch (e) {
-    if (e instanceof UsageError) {
-      out.error(`eval: ${e.message}\n${usage}`);
-      return 2;
-    }
-    out.error(`eval: ${e instanceof Error ? e.message : String(e)}`);
-    return 1;
-  }
-}
-
-/** `pnpm eval run`. */
-export function evalRun(args: readonly string[], out: CliOut, defaultRoot: string): Promise<number> {
-  return guarded(out, RUN_USAGE, async () => {
-    const o = options(args, ["--cli", "--only", "--tasks", "--fin", "--run-id", "--local-endpoint", "--root", "--repeat", "--against"], []);
-    if (o.values.has("--repeat") || o.values.has("--against")) throw new UsageError("--repeat and --against are not built yet (--against is `pnpm eval report`'s)");
-    if (o.rest.length > 0) throw new UsageError(`unexpected argument ${o.rest[0]}`);
-    const clis = o.values.get("--cli") ?? [];
-    if (clis.length === 0) throw new UsageError("name at least one --cli");
-    const root = resolve(o.values.get("--root")?.[0] ?? defaultRoot);
-    const endpoint = o.values.get("--local-endpoint")?.[0];
-    const harnesses = await Promise.all(clis.map((c) => harnessOf(c, endpoint)));
-    if (new Set(harnesses.map((h) => h.cli)).size !== harnesses.length) throw new UsageError("a CLI is named twice");
-    const finEval = findBinary("fin-eval", root);
-    const candidate = o.values.get("--fin")?.[0];
-    const fin = candidate === undefined ? findBinary("fin", root) : resolve(candidate);
-    const tasksDir = resolve(o.values.get("--tasks")?.[0] ?? join(root, "evals", "tasks"));
-    const tasks = loadTasks(tasksDir, finEval, o.values.get("--only") ?? []);
-    const runId = o.values.get("--run-id")?.[0] ?? newRunId();
-    if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(runId)) throw new UsageError(`--run-id ${runId} is not a plain name`);
-    const date = berlinDate();
-    const runDir = runDirOf(root, date, runId);
-    checkRunDir(root, runDir);
-    const finBlake3 = candidate === undefined ? undefined : await blake3Of(fin);
-    writePlan(runDir, { v: 1, runId, date, createdAt: Date.now(), clis, tasksDir, tasks: tasks.map((t) => t.task.id), ...(finBlake3 === undefined ? {} : { fin: { path: fin, blake3: finBlake3 } }) });
-    out.log(`eval: run ${runId}: ${tasks.length} tasks x ${harnesses.length} CLIs in ${runDir}`);
-    const r = await drive({ root, runId, runDir, tasks, harnesses, fin, finEval, ...(finBlake3 === undefined ? {} : { finBlake3 }), log: out.log });
-    return report(out, runDir, r);
-  });
-}
-
-/** `pnpm eval resume <runId>`. */
-export function evalResume(args: readonly string[], out: CliOut, defaultRoot: string): Promise<number> {
-  return guarded(out, RESUME_USAGE, async () => {
-    const o = options(args, ["--local-endpoint", "--root"], ["--abandon-running"]);
-    const [runId, extra] = o.rest;
-    if (runId === undefined || extra !== undefined) throw new UsageError("name one run id");
-    const root = resolve(o.values.get("--root")?.[0] ?? defaultRoot);
-    const runDir = findRunDir(root, runId);
-    checkRunDir(root, runDir);
-    const plan = readPlan(runDir);
-    const endpoint = o.values.get("--local-endpoint")?.[0];
-    const harnesses = await Promise.all(plan.clis.map((c) => harnessOf(c, endpoint)));
-    const finEval = findBinary("fin-eval", root);
-    const fin = plan.fin?.path ?? findBinary("fin", root);
-    if (plan.fin !== undefined && (await blake3Of(fin)) !== plan.fin.blake3) throw new Error(`the candidate fin ${fin} changed since the run started: start a new run`);
-    const tasks = loadTasks(plan.tasksDir, finEval, plan.tasks);
-    out.log(`eval: resuming ${runId}`);
-    const r = await drive({ root, runId, runDir, tasks, harnesses, fin, finEval, ...(plan.fin ? { finBlake3: plan.fin.blake3 } : {}), abandonRunning: o.flags.has("--abandon-running"), log: out.log });
-    return report(out, runDir, r);
-  });
 }

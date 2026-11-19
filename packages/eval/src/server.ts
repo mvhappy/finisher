@@ -10,19 +10,25 @@
 //   run never leaves the machine for a font, and a caption's layout never depends on what a
 //   fetch brought; until a task pins its fonts in a cache, its captions are unmeasured), and no
 //   provider key: no key is ever stored (OpenRouter is not a variant, Decision 17).
+// - **The environment** is the runner's and the harness's without any API-key variable
+//   (`API_KEY_VARS`, any `FIN_*_KEY`; Decision 17), so neither the server nor a child of it
+//   (`fin`, a CLI) sees one.
 // - **The process** is started as `scripts/e2e/lib.mjs` `startServer` starts one (its command,
 //   its agent-switch guard, its readiness on `finisherd.json`, and its `consoleRpc` and
 //   `socketCall` for every call), with one difference: its stderr goes to `server/server.log`,
 //   not to a pipe, so the server outlives a runner that is killed (a pipe whose reader is gone
 //   fails the server's next write), and `pnpm eval resume` can attach to it (`attachServer`)
 //   and wait for the session it is running.
-// - **The socket** is `<server-data>/run/fin.sock`, and a Unix socket path holds at most 104
-//   bytes (macOS; Linux 108): when the run folder is deeper than that allows, the server is
-//   started through a link in a fresh private temp dir (`<tmp>/fin-eval-XXXXXX/s` → the server
-//   data), so only the path it listens on is short; the data stays in the run folder.
+// - **The socket** is `<server-data>/run/fin.sock` (finisherd takes no other socket path), a Unix
+//   socket path holds at most 104 bytes (macOS; Linux 108), and finisherd refuses server data that
+//   is a link (`SERVER_DATA_UNSAFE`). So when the run folder is deeper than a socket allows, the
+//   server's data is a real private folder at a short path (`shortServerData`: under the user's
+//   cache folder, else the temp folder) and `<run>/server` is a link to it: everything the runner
+//   reads goes through the link, finisherd sees only the real folder, and `run.json` names it so
+//   `pnpm eval resume` can put the link back.
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -63,15 +69,13 @@ export interface ServerRef {
 }
 
 export interface EvalServer extends ServerRef {
-  /** The server data in the run folder (`serverData` may be a short link to it). */
+  /** `<run>/server`: the server data, or a link to it (`serverData`, a short real folder, `shortServerData`). */
   readonly dataDir: string;
   readonly pid: number;
   /** Resolves with the exit code or signal when the process ends (a server this runner started), or never (an attached one). */
   readonly exited: Promise<number | string>;
   /** Whether the process is gone. */
   dead(): boolean;
-  /** The link dir to remove at stop, when one was made. */
-  readonly linkDir?: string;
   /** True when attached to a server an earlier runner started (`attachServer`). */
   readonly attached: boolean;
 }
@@ -139,6 +143,24 @@ export function evalSettings(o: SettingsOptions): Record<string, unknown> {
 /** The environment the eval server starts with, over the runner's: diagnostics, training and font fetching off; secrets in files. */
 export const EVAL_SERVER_ENV: Readonly<Record<string, string>> = { FIN_DIAGNOSTICS: "off", FIN_TRAINING: "off", FIN_FONTS_OFFLINE: "1", FIN_SECRETS: "file" };
 
+/**
+ * The API-key variables no eval process may see (plan 7H Decision 17), and any `FIN_*_KEY`: the
+ * owner's shell may export them, and a CLI that sees one may bill the API instead of the plan.
+ */
+export const API_KEY_VARS = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY", "OPENROUTER_API_KEY"] as const;
+
+export const isApiKeyVar = (name: string): boolean => (API_KEY_VARS as readonly string[]).includes(name) || /^FIN_[A-Z0-9_]*_KEY$/.test(name);
+
+/** Removes the API-key variables from `env` (in place); answers their names, sorted, never their values. */
+export function scrubEnv(env: Record<string, string | undefined> = process.env): string[] {
+  const removed = Object.keys(env).filter(isApiKeyVar).sort();
+  for (const k of removed) delete env[k];
+  return removed;
+}
+
+/** A copy of `env` without the API-key variables. */
+export const withoutApiKeys = (env: Readonly<Record<string, string | undefined>>): Record<string, string | undefined> => Object.fromEntries(Object.entries(env).filter(([k]) => !isApiKeyVar(k)));
+
 /** Bytes a socket path may take here (macOS's 104 less a margin). */
 const SOCKET_MAX = 100;
 
@@ -158,23 +180,45 @@ const alive = (pid: number): boolean => {
   }
 };
 
+const socketFits = (serverData: string): boolean => process.platform === "win32" || Buffer.byteLength(join(serverData, "run", "fin.sock")) <= SOCKET_MAX;
+
+/**
+ * The real folder the server's data lives in for `dataDir` (`<run>/server`): `dataDir` itself
+ * when it is a real folder or its socket fits; the link's target when `dataDir` is a link this
+ * module made; else a new private folder at a short path, linked from `dataDir`.
+ */
+export function shortServerData(dataDir: string): string {
+  try {
+    if (lstatSync(dataDir).isSymbolicLink()) return realpathSync(dataDir);
+    return dataDir;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+  }
+  if (socketFits(dataDir)) return dataDir;
+  // The cache folder first (it outlives a reboot, so a resume still finds the data), else temp.
+  const cache = process.env.XDG_CACHE_HOME || join(homedir(), process.platform === "darwin" ? "Library/Caches" : ".cache");
+  const bases = [join(cache, "fin-eval"), existsSync("/tmp") ? realpathSync("/tmp") : tmpdir()];
+  const base = bases.find((b) => socketFits(join(b, "fin-eval-XXXXXX")));
+  if (base === undefined) throw new ServerError("EVAL_SERVER", `no short folder for the server's socket (tried ${bases.join(", ")})`);
+  mkdirSync(base, { recursive: true, mode: 0o700 });
+  const real = realpathSync(mkdtempSync(join(base, "fin-eval-")));
+  chmodSync(real, 0o700);
+  mkdirSync(dirname(dataDir), { recursive: true });
+  symlinkSync(real, dataDir, "dir");
+  return real;
+}
+
 /** Starts the eval server on `dataDir` and waits until it is ready. */
 export async function startServer(o: StartOptions): Promise<EvalServer> {
   const { lib, guard } = await e2e();
-  mkdirSync(o.dataDir, { recursive: true, mode: 0o700 });
+  const serverData = shortServerData(o.dataDir);
+  mkdirSync(serverData, { recursive: true, mode: 0o700 });
   writeFileSync(join(o.dataDir, "settings.json"), `${JSON.stringify(evalSettings(o.settings), null, 2)}\n`);
-  let serverData = o.dataDir;
-  let linkDir: string | undefined;
-  if (process.platform !== "win32" && Buffer.byteLength(join(o.dataDir, "run", "fin.sock")) > SOCKET_MAX) {
-    linkDir = mkdtempSync(join(existsSync("/tmp") ? realpathSync("/tmp") : tmpdir(), "fin-eval-"));
-    serverData = join(linkDir, "s");
-    symlinkSync(o.dataDir, serverData, "dir");
-  }
   guard.checkAgentSwitches(serverData);
   rmSync(join(o.dataDir, "finisherd.json"), { force: true });
   const [cmd, args] = lib.serverCommand(serverData);
   const logFd = openSync(join(o.dataDir, "server.log"), "a");
-  const child = spawn(cmd, args, { cwd: REPO, stdio: ["ignore", "ignore", logFd], env: { ...process.env, ...o.env, ...EVAL_SERVER_ENV } });
+  const child = spawn(cmd, args, { cwd: REPO, stdio: ["ignore", "ignore", logFd], env: withoutApiKeys({ ...process.env, ...o.env, ...EVAL_SERVER_ENV }) });
   closeSync(logFd);
   const exited = new Promise<number | string>((done) => child.once("exit", (code, signal) => done(code ?? signal ?? "exit")));
   const file = join(o.dataDir, "finisherd.json");
@@ -203,11 +247,10 @@ export async function startServer(o: StartOptions): Promise<EvalServer> {
     );
   } catch (e) {
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-    if (linkDir !== undefined) rmSync(linkDir, { recursive: true, force: true });
     throw e;
   }
   writeFileSync(join(o.dataDir, "server.json"), `${JSON.stringify({ pid: info.pid, serverData })}\n`);
-  return { serverData, dataDir: o.dataDir, info, pid: info.pid, exited, dead: () => child.exitCode !== null || child.signalCode !== null, attached: false, ...(linkDir ? { linkDir } : {}) };
+  return { serverData, dataDir: o.dataDir, info, pid: info.pid, exited, dead: () => child.exitCode !== null || child.signalCode !== null, attached: false };
 }
 
 /**
@@ -232,11 +275,10 @@ export async function attachServer(dataDir: string): Promise<EvalServer | undefi
   } catch {
     return undefined;
   }
-  const linkDir = mine.serverData === dataDir ? undefined : dirname(mine.serverData);
-  return { ...ref, dataDir, pid: mine.pid, exited: new Promise(() => {}), dead: () => !alive(mine.pid), attached: true, ...(linkDir ? { linkDir } : {}) };
+  return { ...ref, dataDir, pid: mine.pid, exited: new Promise(() => {}), dead: () => !alive(mine.pid), attached: true };
 }
 
-/** Stops the server (SIGTERM, then SIGKILL after 10 s) by its pid, and removes its link. */
+/** Stops the server (SIGTERM, then SIGKILL after 10 s) by its pid. */
 export async function stopServer(s: EvalServer): Promise<void> {
   if (!s.dead()) {
     process.kill(s.pid, "SIGTERM");
@@ -245,7 +287,6 @@ export async function stopServer(s: EvalServer): Promise<void> {
     if (!s.dead()) process.kill(s.pid, "SIGKILL");
     while (!s.dead()) await new Promise((r) => setTimeout(r, 20));
   }
-  if (s.linkDir !== undefined) rmSync(s.linkDir, { recursive: true, force: true });
 }
 
 /** A call as the server's console; `confirm` (the default) for a mutation. */
