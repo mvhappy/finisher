@@ -49,7 +49,7 @@ const NOT_PERMITTED: &[i32] = &[
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
     Available,
-    /// The host refuses the namespace: run with Landlock alone (`SANDBOX_SOCKETS_EXPOSED`).
+    /// The host refuses the namespace: Landlock and seccomp still refuse `AF_UNIX`.
     NotPermitted(String),
     /// Anything else: refuse the start (`SANDBOX_UNAVAILABLE`).
     Failed(String),

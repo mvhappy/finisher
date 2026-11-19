@@ -14,7 +14,7 @@
 //! is enforced, the launcher hides Unix sockets in a user and mount namespace (Decision 26,
 //! [`crate::linux::namespace`]) when a forked probe shows it can, and in every mode it removes
 //! [`SOCKET_ENV`] from the program's environment. `--probe` prints whether the namespace is
-//! available (`finisherd`'s `SANDBOX_SOCKETS_EXPOSED`). On Linux and macOS the launcher
+//! available (the seccomp filter refuses `AF_UNIX` too). On Linux and macOS the launcher
 //! forwards the signals it is sent to the program's group and exits as the program did (its
 //! code, or its signal raised again); `SIGHUP` ends the session instead, killing every
 //! descendant.

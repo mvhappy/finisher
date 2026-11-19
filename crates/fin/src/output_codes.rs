@@ -538,9 +538,7 @@ pub(super) const UNAVAILABLE_CODES: &[&str] = &[
     // replies (`server.status`, a session's start), never the error a command exits with.
     "SANDBOX_DISABLED",
     "PLUGINS_UNCONFINED",
-    // Retired (plan 7C Task 4): the launcher could not hide Unix sockets on this host. The
-    // seccomp filter now refuses them wherever the profile is enforced, so nothing sends it;
-    // kept so a reply from an older server still names a known code.
+    // The launcher cannot hide Unix sockets on this host (plan 7C Decision 26): a warning too.
     "SANDBOX_SOCKETS_EXPOSED",
     "TOOL_TIMEOUT",
     "HOOK_TIMEOUT",

@@ -37,9 +37,8 @@
 // with the launcher's job object (Task 9).
 // What the launcher itself reports, a failure to apply the policy (its line written back on
 // descriptor 3 before exit 78; a program's own exit 78 writes none), goes to `onViolation`
-// (`sandbox.violation`, spec §8.8). A seccomp kill (`SIGSYS`, plan Task 4) is not attributed:
-// the exit status of a process the filter killed is the same as one that sent itself `SIGSYS`,
-// so an agent could forge it.
+// (`sandbox.violation`, spec §8.8). A seccomp kill (`SIGSYS`) is not attributed: without the
+// filter (plan Task 4) every `SIGSYS` is one a process sent, and so could be forged.
 // On Windows the launcher's AppContainer reaches only what the ACL broker granted (plan 7C
 // Task 10): the agent table (`sandboxAgentGrants`: the masks follow the policy) is granted
 // before the first process starts (re-granting an entry the broker already holds is a no-op),
