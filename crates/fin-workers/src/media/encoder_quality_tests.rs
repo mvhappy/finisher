@@ -39,7 +39,7 @@ impl Coder for Fake {
         }
         let mut decoded: Vec<Nv12> = frames.iter().map(Nv12::of).collect();
         let mut keyframes: Vec<bool> = (0..frames.len())
-            .map(|i| i as u32 % spec.key_every == 0)
+            .map(|i| (i as u32).is_multiple_of(spec.key_every))
             .collect();
         let mut bytes = 1000;
         match *self {

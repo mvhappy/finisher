@@ -841,3 +841,125 @@ fn render_fonts_are_the_ranges_inside_and_hash_to_their_pin() {
     assert_eq!(files, [(sha(b"good").as_str(), good.to_str().unwrap())]);
     assert_eq!(inputs::source_files(&m), [good.to_str().unwrap()]);
 }
+
+/// An answer where AV1 is encoded by SVT-AV1 and by a GPU encoder whose export check `pass`ed
+/// (or not) on this machine, and Opus by libopus.
+fn av1_caps_with_gpu(pass: bool) -> fin_media::jobs::MediaCapabilities {
+    use fin_media::backend::VendorClass;
+    use fin_media::jobs::{
+        AdapterId, AudioCodecCaps, CapBackend, CapLevel, CodecCaps, Direction, EncoderCaps,
+        ExportQuality, MediaCapabilities, Profile, WorkerInfo, WorkerSandbox,
+    };
+    use fin_media::{AudioCodec, VideoCodec};
+    let be = |name: &str, class, direction, hw| CapBackend {
+        name: name.into(),
+        class,
+        direction,
+        hw,
+    };
+    let enc = |backend: &str, class, hw, quality: Option<ExportQuality>| EncoderCaps {
+        backend: backend.into(),
+        class,
+        codec: VideoCodec::Av1,
+        hw,
+        intra_only: false,
+        intra_fps: None,
+        session_limit: None,
+        adapter: hw.then_some(AdapterId {
+            vendor_id: 0x1002,
+            device_id: 0x7550,
+            driver_major: None,
+        }),
+        export_quality: quality,
+    };
+    MediaCapabilities {
+        codecs: vec![CodecCaps {
+            codec: VideoCodec::Av1,
+            profile: Some(Profile::Main),
+            bit_depth: Some(8),
+            decode: CapLevel::Sw,
+            encode: CapLevel::Hw,
+            backends: vec![
+                be("dav1d", VendorClass::Software, Direction::Decode, false),
+                be("svt-av1", VendorClass::Software, Direction::Encode, false),
+                be("mf-hw", VendorClass::Gpu, Direction::Encode, true),
+            ],
+            guidance: vec![],
+        }],
+        audio: vec![AudioCodecCaps {
+            codec: AudioCodec::Opus,
+            profile: None,
+            decode: CapLevel::Sw,
+            encode: CapLevel::Sw,
+            backends: vec![be(
+                "libopus",
+                VendorClass::Software,
+                Direction::Encode,
+                false,
+            )],
+            guidance: vec![],
+        }],
+        encoders: vec![
+            enc("svt-av1", VendorClass::Software, false, None),
+            enc(
+                "mf-hw",
+                VendorClass::Gpu,
+                true,
+                Some(ExportQuality {
+                    pass,
+                    psnr: if pass { 50.4 } else { 31.0 },
+                    ssim: if pass { 0.997 } else { 0.9 },
+                    at: "2026-11-18T16:00:00Z".into(),
+                    guidance: None,
+                }),
+            ),
+        ],
+        excluded: vec![],
+        dropped: vec![],
+        provisional: false,
+        gpu: None,
+        worker: WorkerInfo {
+            version: "0.0.0".into(),
+            render_version: 2,
+            sandbox: WorkerSandbox::None,
+            shader_digest: None,
+            quality_check: Some(fin_media::jobs::QUALITY_CHECK_VERSION),
+        },
+    }
+}
+
+/// 6E Task 31 (OD4): prepare lists the hardware encoders the chooser took as qualified, which
+/// the kind hands the worker (`extra.qualified`) and `params.json` records; none without an
+/// answer or when the check failed.
+#[test]
+fn prepare_lists_the_qualified_encoders() {
+    let tmp = TempDir::new().unwrap();
+    let rd = one_clip(tmp.path(), secs(30), secs(2));
+    let p = params(&rd, secs(0), secs(2));
+    let m = FakeMeasurer::default();
+    let got = run(&rd, &p, &job_in(&tmp)).unwrap();
+    assert!(got.qualified.is_empty(), "no answer, no hardware");
+    let caps = av1_caps_with_gpu(true);
+    let tmp2 = TempDir::new().unwrap();
+    let dir = job_in(&tmp2);
+    let got = prepare(&rd, &p, &dir, None, Some(&caps), Some(&m)).unwrap();
+    let names: Vec<_> = got.qualified.iter().map(|q| q.backend.as_str()).collect();
+    assert_eq!(names, ["mf-hw"]);
+    let q = &got.qualified[0];
+    assert_eq!((q.psnr, q.ssim), (50.4, 0.997));
+    assert_eq!(
+        q.adapter.map(|a| (a.vendor_id, a.device_id)),
+        Some((0x1002, 0x7550))
+    );
+    let written = json_of(&dir, "params.json");
+    assert_eq!(written["qualified"][0]["backend"], "mf-hw");
+    assert_eq!(
+        serde_json::to_value(&got).unwrap()["qualified"][0]["checkVersion"],
+        fin_media::jobs::QUALITY_CHECK_VERSION
+    );
+    // A failed check: nothing qualified, software only.
+    let caps = av1_caps_with_gpu(false);
+    let tmp3 = TempDir::new().unwrap();
+    let got = prepare(&rd, &p, &job_in(&tmp3), None, Some(&caps), Some(&m)).unwrap();
+    assert!(got.qualified.is_empty());
+}
