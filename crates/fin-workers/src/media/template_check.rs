@@ -5,7 +5,11 @@
 //! binds at a value other than its default (`fin_graphics::lottie::{check_values,
 //! bound_values}` over `Prepared::bound`: a declared slot no property or asset names is skipped; each text slot a picture of the
 //! check's own, written into the template as a look writes `fin-captions`' raster), at
-//! [`TEMPLATE_CHECK_SIDE`] px on the longer side. **Cold and single-use:** a worker started for
+//! [`TEMPLATE_CHECK_SIDE`] px on the longer side. Before that frame each of those values is set
+//! alone (no frame drawn), as a look whose plan sets only that slot sets it (#239): thorvg is
+//! the judge of which bound slots it applies (`Prepared::bound` counts a `sid` inside an object
+//! thorvg skips unparsed, such as a Twist, which registers nothing), so a slot it refuses by
+//! itself is the template's `TEMPLATE_INVALID {reason: slots, slot}` here, never first at a look. **Cold and single-use:** a worker started for
 //! it serves this one job and exits (a warm worker refuses it), so a template that crashes
 //! thorvg, hangs it or exhausts memory ends only this process; `finisherd` maps that end to the
 //! verdict (`TEMPLATE_INVALID {reason: crashed|hung|memory}`).
@@ -20,12 +24,13 @@
 //!
 //! What thorvg or the reader refuse is `TEMPLATE_INVALID` (a file that is no dotLottie, an
 //! unreadable animation: `{reason: loadFailed}`; a slot document thorvg refuses: `{reason:
-//! slots}`; a frame it cannot draw: `{reason: renderFailed}`).
+//! slots}`, with the `slot` refused alone; a frame it cannot draw: `{reason: renderFailed}`).
 //!
 //! `test-hooks` builds read a marker in the animation's JSON (`fin-test:templateCheck:…`,
 //! `test_family/template_hooks.rs`) that makes the check crash, hang or burst past a lowered
 //! address-space limit, so the host's mapping is tested without a real exploit.
 
+use std::collections::BTreeMap;
 use std::io::Cursor;
 use std::path::Path;
 use std::time::Instant;
@@ -40,7 +45,7 @@ use fin_media::jobs::{
     TEMPLATE_CHECK_FRAMES, TEMPLATE_CHECK_INPUT, TEMPLATE_CHECK_SIDE, TemplateCheckParams,
     TemplateCheckResult,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::svg_check::{self, limit_address_space};
 use super::{inputs, job_error, lotties};
@@ -109,11 +114,37 @@ fn draw(json: &[u8]) -> Result<u32, CoreError> {
         })
         .collect();
     b.reserve(budget::slot_doc_cost(&images), "slot document")?;
+    each_alone(&mut template, &values, &prepared.slots)?;
     if let Some(doc) = lottie::slots_json(&values, &prepared.slots)? {
         template.set_slots(&doc)?;
     }
     drop(template.render(middle, size)?);
     Ok(frames + 1)
+}
+
+/// Sets each of `values` alone, as a look whose plan sets only that slot would (#239): a slot
+/// thorvg refuses by itself is the template's `TEMPLATE_INVALID {reason: slots, slot}`, even
+/// when it is taken beside the others (thorvg drops a value it cannot apply from a document
+/// that applies another). Nothing is drawn; the slots are left set to the last one, which the
+/// caller's document of them all replaces. Each document is no larger than that one, reserved
+/// already.
+fn each_alone(
+    template: &mut Template,
+    values: &BTreeMap<String, lottie::SlotValue>,
+    known: &[String],
+) -> Result<(), CoreError> {
+    for (id, v) in values {
+        let one = BTreeMap::from([(id.clone(), v.clone())]);
+        let Some(doc) = lottie::slots_json(&one, known)? else {
+            continue;
+        };
+        template.set_slots(&doc).map_err(|mut e| {
+            e.message = format!("slot {id}: {}", e.message);
+            e.details["slot"] = json!(id);
+            e
+        })?;
+    }
+    Ok(())
 }
 
 pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: bool) -> Result<Value, JobError> {
