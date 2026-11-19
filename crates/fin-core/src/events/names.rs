@@ -114,6 +114,7 @@ pub static CLI_COMMANDS: NameTable = NameTable::new(
         "fonts.status",
         "fonts.unpin",
         "graphic.insert",
+        "guide",
         "help",
         "image.insert",
         "item.delete",

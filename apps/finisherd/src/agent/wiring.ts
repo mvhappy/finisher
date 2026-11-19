@@ -12,12 +12,10 @@
 // - The runtime gets the core's journal (Task 10) and boots (crash recovery, the outbox, the
 //   credential reconcile, then its timers) before the transports serve; it closes on shutdown.
 import { readFileSync, realpathSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { Harness, Node, ProviderInfo, Session } from "@finisher/contracts";
 import { testHooks } from "@finisher/fin-node";
 import { Context, Effect, type Scope } from "effect";
-import { childEnv } from "../env.ts";
 import { finError } from "../errors.ts";
 import type { Audit } from "../control/audit.ts";
 import type { ControlStore } from "../control/db.ts";
@@ -33,7 +31,8 @@ import { waitingOnApprovals } from "./builtin/approval-wait.ts";
 import { type ProviderPermissions, providerPermissions } from "./permissions.ts";
 import { ProviderRequests } from "./provider-requests.ts";
 import { remember } from "./remember.ts";
-import { builtinEnvironment } from "./builtin/environment.ts";
+import { BUNDLED_TOPICS, checkRoleTopics } from "./guide.ts";
+import { sessionEnvironment } from "./session-environment.ts";
 import { localClient, type ModelClient, openrouterClient } from "./builtin/compat.ts";
 import { finIndex } from "./builtin/fin-tool.ts";
 import { indexOf, ShellAttribution } from "./cli/attribution.ts";
@@ -350,19 +349,9 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     // (detected and `agents.claudeCode.enabled`), and each open checks the setting again.
     const claude = claudeWiring(() => Effect.runPromise(claudeInfo()), serverData);
     adapters.set("claudeCode", ClaudeCodeAdapter({ sandbox: sandboxDeps, sessions: core.store, nodes: (id) => allNodes(core.store, id), models: claude.cache, ids: core.ids, remaining: remainingIn(() => core.store.ledger()), chargePlanMoney: () => claudeCodeSettings(serverData).chargePlanMoney === true, log: (m, x) => log(`${m} ${JSON.stringify(x)}`) }));
-    const rolePrompt = (role: string) => (roles.get(role) ?? roles.get("editor"))!.prompt.text;
-    const builtinEnv = builtinEnvironment({ finPath, server: d.endpoint, projectDirOf: d.registry.dirOf, rolePrompt });
-    const environment: SessionEnvironment = {
-      async prepare(s) {
-        if (s.harness !== "fake") return builtinEnv.prepare(s);
-        // The fake runs no `fin`: the role prompt alone, the same workspace and environment.
-        const dir = d.registry.dirOf(s.projectId);
-        if (dir === undefined) throw finError("PROJECT_NOT_FOUND", "the session's project is not open on this server", { projectId: s.projectId });
-        const cwd = join(dir, "workspace", s.id);
-        await mkdir(cwd, { recursive: true, mode: 0o700 });
-        return { system: rolePrompt(s.role), cwd, env: childEnv({ FIN_SERVER: d.endpoint, FIN_SESSION: s.id, FIN_PROJECT_DIR: dir }) };
-      },
-    };
+    // The role prompt with its topic list, the same for every harness (7G Task 8, OD7).
+    checkRoleTopics(roles, BUNDLED_TOPICS);
+    const environment: SessionEnvironment = sessionEnvironment({ roles, topics: BUNDLED_TOPICS, finPath, server: d.endpoint, projectDirOf: d.registry.dirOf });
     const planner = sessionPlanner({
       roles,
       catalogue,

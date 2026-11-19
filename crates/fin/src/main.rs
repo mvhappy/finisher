@@ -147,6 +147,7 @@ enum Cmd {
     Approval(ApprovalCmd),
     #[command(subcommand)]
     Agent(AgentCmd),
+    Guide(commands::guide::GuideArgs),
     #[command(subcommand)]
     Library(LibraryCmd),
     Search(SearchArgs),
@@ -387,6 +388,7 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
         Some(Cmd::Wait(a)) => commands::job::wait(backend()?.as_ref(), &a),
         Some(Cmd::Approval(c)) => commands::approval::run(backend()?.as_ref(), &c),
         Some(Cmd::Agent(c)) => commands::agent::run(backend()?.as_ref(), &c, g.project.as_deref()),
+        Some(Cmd::Guide(a)) => commands::guide::run(backend()?.as_ref(), &a),
         Some(Cmd::Library(c)) => commands::library::run(backend()?.as_ref(), &c),
         Some(Cmd::Search(a)) => commands::search::run(backend()?.as_ref(), &a),
         Some(Cmd::Media(c)) => commands::media_caps::run(backend()?.as_ref(), g, &c),

@@ -8,17 +8,18 @@ and the role prompt listing each role's topics (slug + summary), never their tex
 - Topics written and reviewed (`apps/finisherd/src/agent/skills/`).
 - Built on Task 1 + integration: `guide.ts`, `session-environment.ts`, `commands/guide.rs`,
   contracts `agent-guide.ts`, scopes, registry rows, `CLI_COMMANDS`/`RPC_METHODS`, tests.
-- Full set: not run yet.
+- Feature committed; targeted tests green (agent-guide 10/10, fin bin + cli_guide/agent/7g_flags).
+- Full set: in progress.
 
 ## Next step
-- Regenerate `registry.json`, run the full set, commit `feat(agent): fin guide and the roles' skill topics`.
+- Run the owner's full set; record results here.
 
 ## Blockers/questions
 - none
 
 ## Mutants (killed by)
-- topic body appended to the prompt: pending
-- a role's topic missing from its list: pending
+- topic body appended to the prompt (`topicBlock` + texts): killed by `role_prompt_lists_topics_not_texts`
+- a role's topic missing from its list (`topicsOf(...).slice(1)`): killed by `role_prompt_lists_topics_not_texts`
 
 ## Last verification
-- `tsc -p apps/finisherd` clean.
+- `tsc -p apps/finisherd` clean; `cargo fmt --all --check` clean; check-registry --write regenerated.

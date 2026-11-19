@@ -6,6 +6,7 @@ export * from "./audit.ts";
 export * from "./agent-events.ts";
 export * from "./agent.ts";
 export * from "./agent-admin.ts";
+export * from "./agent-guide.ts";
 export * from "./rules.ts";
 export * from "./saved-prompts.ts";
 export * from "./hooks.ts";
