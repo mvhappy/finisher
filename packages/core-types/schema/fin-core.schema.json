@@ -22624,6 +22624,10 @@
     "TemplateCheckResult": {
       "description": "What a passing check answers.",
       "properties": {
+        "blake3": {
+          "description": "BLAKE3 of the bytes checked (hex): the params' (the worker refuses other bytes), answered so\nthe host keeps a pass only under the key it names.",
+          "type": "string"
+        },
         "frames": {
           "description": "The frames drawn ([`TEMPLATE_CHECK_FRAMES`]).",
           "format": "uint32",
@@ -22644,8 +22648,48 @@
         }
       },
       "required": [
+        "blake3",
         "frames",
         "millis"
+      ],
+      "type": "object"
+    },
+    "TemplateChecked": {
+      "additionalProperties": false,
+      "description": "One passing template check, as the look needs it: the BLAKE3 a check last passed for the\nfingerprint.",
+      "properties": {
+        "blake3": {
+          "type": "string"
+        },
+        "fingerprint": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "fingerprint",
+        "blake3"
+      ],
+      "type": "object"
+    },
+    "TemplateChecks": {
+      "additionalProperties": false,
+      "description": "`in/template-checks.json` of a `media.look`: the passing checks of the manifest's template\nassets. A template asset whose fingerprint is not listed (or whose bytes' BLAKE3 differs) is\nskipped `TEMPLATE_UNCHECKED {reason: noVerdict|otherBytes, retryable: true}`, never loaded. A\nmissing file lists nothing.",
+      "properties": {
+        "checks": {
+          "items": {
+            "$ref": "#/$defs/TemplateChecked"
+          },
+          "type": "array"
+        },
+        "version": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "checks"
       ],
       "type": "object"
     },

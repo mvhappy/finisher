@@ -1,9 +1,15 @@
 //! Graphic layers' Lottie frames for `media.look` (6D Decisions 15–16, Task 23). The layer's
 //! `lottieTemplate` asset is the manifest's dotLottie file, opened by the no-follow opener
-//! (checked against its recorded size and mtime) and read by `fin-probe`'s bounded reader
-//! ([`fin_probe::lottie::read_animation`]: members bounded by their own limits and by their
+//! (checked against its recorded size and mtime), read whole and **loaded only with a passing
+//! `media.templateCheck` of the same bytes** (landing review of b8cbee63, S1, as SVGs: the host
+//! lists the passing checks of the manifest's template assets in `in/template-checks.json`,
+//! `fin_media::jobs::TemplateChecks`; an asset whose fingerprint is not listed, or whose bytes'
+//! BLAKE3 is not the listed one, is skipped `TEMPLATE_UNCHECKED {reason: noVerdict|otherBytes,
+//! retryable: true}` and never reaches thorvg); then those bytes are read by `fin-probe`'s bounded
+//! reader ([`fin_probe::lottie::read_animation`]: members bounded by their own limits and by their
 //! compressed size); `fin_graphics::lottie::prepare` reads what it declares and takes its text
-//! slots out of thorvg's hands; [`State`] keeps [`TEMPLATES_KEPT`] loaded templates.
+//! slots out of thorvg's hands; [`State`] keeps [`TEMPLATES_KEPT`] loaded templates by the checked
+//! BLAKE3, so two files sharing a sampled fingerprint never share an entry.
 //!
 //! **Each frame:** every font family the template names must be pinned by the project
 //! (`FONT_UNPINNED {families}`, the layer not drawn); text slots (the plan's text, else the
@@ -29,7 +35,7 @@
 //! template and an applied document keep in thorvg is reserved again in every later frame drawn
 //! with them. Past the budget the layer is `MEDIA_LIMIT {limit: lottieBytes, value, max}`. The
 //! loops are `fin-graphics`' (`draw_texts`, `decode_images`), so its counted-allocator tests run
-//! the same code. Frames are cached by (fingerprint, slot key, frame,
+//! the same code. Frames are cached by (checked BLAKE3, slot key, frame,
 //! size) with an LRU bound of [`CACHE_BYTES`]; the slot document is rebuilt only when the slot
 //! key (the plan's values of the bound and text slots, the image slots' fingerprints, the size,
 //! the pins) changes.
@@ -40,7 +46,7 @@
 //! throwaway worker first.
 
 use std::collections::BTreeMap;
-use std::io::Read;
+use std::io::{Cursor, Read};
 use std::path::Path;
 
 use fin_compositor::{LayerIssue, Picture, RgbaColour, RgbaPicture, base_box};
@@ -53,7 +59,7 @@ use fin_graphics::lottie::{
     self, PlanSlot, Prepared, SlotImage, SlotValue, Template, TemplateInfo, TextImage, TextSlot,
 };
 use fin_media::Size;
-use fin_media::jobs::{ManifestAsset, RenderManifest};
+use fin_media::jobs::{ManifestAsset, RenderManifest, TemplateChecked};
 use serde::Serialize;
 use serde_json::json;
 
@@ -62,7 +68,7 @@ use super::pictures::Ctx;
 
 /// The most frame bytes kept (least recently used out first; the newest always stays).
 pub const CACHE_BYTES: usize = 256 << 20;
-/// Loaded templates kept, by fingerprint.
+/// Loaded templates kept, by the checked bytes' BLAKE3.
 pub const TEMPLATES_KEPT: usize = 4;
 /// The largest raster side drawn.
 pub const MAX_RASTER_SIDE: u32 = 8192;
@@ -74,7 +80,8 @@ const READ_LIMIT: u64 = 256 << 20;
 const TEXT_OVERSAMPLE: f64 = 2.0;
 
 struct Loaded {
-    fingerprint: String,
+    /// The checked bytes' BLAKE3 (`in/template-checks.json`): what this template was read from.
+    blake3: String,
     /// The template's own JSON when `prepare` left it as it is (else empty).
     original: Vec<u8>,
     prepared: Prepared,
@@ -100,7 +107,8 @@ impl Loaded {
 }
 
 struct Frame {
-    fingerprint: String,
+    /// The checked bytes' BLAKE3 of the template drawn.
+    blake3: String,
     key: String,
     frame: u32,
     size: Size,
@@ -133,8 +141,24 @@ fn hash(v: &serde_json::Value) -> String {
     blake3::hash(v.to_string().as_bytes()).to_hex().to_string()
 }
 
-/// The template's JSON, read from the asset's dotLottie file.
-fn read(asset: &ManifestAsset, ctx: &Ctx<'_>) -> Result<Vec<u8>, LayerIssue> {
+/// `TEMPLATE_UNCHECKED {reason, retryable: true}`: no passing `media.templateCheck` of these
+/// bytes (`noVerdict`: none listed for the fingerprint; `otherBytes`: the file is not the bytes
+/// checked). The host starts a check for a look that met one.
+fn unchecked(asset: &ManifestAsset, reason: &str) -> LayerIssue {
+    LayerIssue {
+        code: "TEMPLATE_UNCHECKED".into(),
+        details: json!({ "reason": reason, "asset": asset.asset, "fingerprint": asset.fingerprint, "retryable": true }),
+    }
+}
+
+/// The template's JSON, read from the asset's dotLottie file, whose whole bytes must be the
+/// checked ones (`check.blake3`): the file is read once into memory, hashed, and parsed from
+/// that copy, so the bytes parsed are the bytes hashed.
+fn read(
+    asset: &ManifestAsset,
+    check: &TemplateChecked,
+    ctx: &Ctx<'_>,
+) -> Result<Vec<u8>, LayerIssue> {
     let o = asset
         .original
         .as_ref()
@@ -142,26 +166,37 @@ fn read(asset: &ManifestAsset, ctx: &Ctx<'_>) -> Result<Vec<u8>, LayerIssue> {
     if o.size > READ_LIMIT {
         return Err(limit(o.size));
     }
-    let mut f = open_original_in(o, ctx.confine)
+    let f = open_original_in(o, ctx.confine)
         .map_err(|r| missing(&asset.asset, r.reason, Some(&r.message)))?;
-    fin_probe::lottie::read_animation(&mut f, o.size, Path::new(&o.path)).map_err(issue)
+    let mut bytes = Vec::new();
+    f.take(READ_LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| missing(&asset.asset, "io", Some(&e.to_string())))?;
+    if blake3::hash(&bytes).to_hex().as_str() != check.blake3 {
+        return Err(unchecked(asset, "otherBytes"));
+    }
+    let size = bytes.len() as u64;
+    fin_probe::lottie::read_animation(&mut Cursor::new(bytes), size, Path::new(&o.path))
+        .map_err(issue)
 }
 
-/// The template `asset`, prepared (now the most recently used).
+/// The template `asset`, prepared from the bytes its listed check passed (now the most recently
+/// used).
 fn loaded<'s>(
     templates: &'s mut Vec<Loaded>,
     asset: &ManifestAsset,
     ctx: &Ctx<'_>,
 ) -> Result<&'s mut Loaded, LayerIssue> {
-    if let Some(i) = templates
-        .iter()
-        .position(|t| t.fingerprint == asset.fingerprint)
-    {
+    let check = ctx
+        .template_checks
+        .of(&asset.fingerprint)
+        .ok_or_else(|| unchecked(asset, "noVerdict"))?;
+    if let Some(i) = templates.iter().position(|t| t.blake3 == check.blake3) {
         let t = templates.remove(i);
         templates.insert(0, t);
         return Ok(&mut templates[0]);
     }
-    let json = read(asset, ctx)?;
+    let json = read(asset, check, ctx)?;
     let prepared = lottie::prepare(&json).map_err(issue)?;
     let rate = prepared
         .fr
@@ -176,7 +211,7 @@ fn loaded<'s>(
     templates.insert(
         0,
         Loaded {
-            fingerprint: asset.fingerprint.clone(),
+            blake3: check.blake3.clone(),
             original,
             prepared,
             rate,
@@ -455,10 +490,11 @@ pub(super) fn picture<'a>(
     let info = t.template.as_ref().expect("loaded above").1;
     let frame = lottie::frame_index(g.time, t.rate, 0, i64::from(info.count())) as u32;
     let key = slot_key(&t.prepared, g, size, ctx.manifest, &ctx.project.fonts);
-    let fingerprint = t.fingerprint.clone();
-    let cached = s.frames.iter().position(|f| {
-        f.fingerprint == fingerprint && f.key == key && f.frame == frame && f.size == size
-    });
+    let blake3 = t.blake3.clone();
+    let cached = s
+        .frames
+        .iter()
+        .position(|f| f.blake3 == blake3 && f.key == key && f.frame == frame && f.size == size);
     let entry = match cached {
         Some(i) => s.frames.remove(i),
         None => {
@@ -478,7 +514,7 @@ pub(super) fn picture<'a>(
             let (template, _) = t.template.as_mut().expect("loaded above");
             let rgba = template.render(frame, size).map_err(issue)?;
             Frame {
-                fingerprint,
+                blake3,
                 key,
                 frame,
                 size,
@@ -503,67 +539,5 @@ pub(super) fn picture<'a>(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Only the bound and text slots' values key a frame (`slot_key`): an unused slot's value
-    /// (here moving from frame to frame) keeps the frame cache's key; a bound one's changes
-    /// it, and so does a text slot's, even one no layer uses (texts are written in, not set).
-    #[test]
-    fn unbound_slots_do_not_key_a_frame() {
-        let layer = json!({ "ty": 3, "ip": 0, "op": 30, "st": 0, "sr": 1,
-            "ks": { "o": { "a": 0, "k": 100, "sid": "fade" } } });
-        let title = json!({ "p": { "k": [{ "s": { "t": "Hi", "f": "Inter-Regular", "s": 48 }, "t": 0 }] } });
-        let t = json!({ "v": "5.7.0", "fr": 30, "ip": 0, "op": 30, "w": 10, "h": 10,
-            "layers": [layer], "slots": { "fade": { "p": { "a": 0, "k": 100 } },
-                                          "unused": { "p": { "a": 0, "k": 1 } }, "title": title } });
-        let p = lottie::prepare(t.to_string().as_bytes()).unwrap();
-        assert_eq!(p.bound.iter().collect::<Vec<_>>(), ["fade"]);
-        assert_eq!(
-            p.texts.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
-            ["title"]
-        );
-        let plan = |fade: f64, unused: f64, title: &str| GraphicPlan {
-            asset: "g".into(),
-            time: Rational::zero(),
-            slots: BTreeMap::from([
-                ("fade".to_string(), PlanValue::Number(fade)),
-                ("unused".to_string(), PlanValue::Number(unused)),
-                ("title".to_string(), PlanValue::Text(title.into())),
-            ]),
-        };
-        let manifest = RenderManifest {
-            version: fin_media::jobs::MANIFEST_VERSION,
-            assets: Vec::new(),
-            fonts: Default::default(),
-            pcm: Default::default(),
-        };
-        let key = |g: &GraphicPlan| slot_key(&p, g, Size::new(10, 10), &manifest, &());
-        let base = key(&plan(50.0, 1.0, "a"));
-        assert_eq!(base, key(&plan(50.0, 2.0, "a")));
-        assert_ne!(base, key(&plan(60.0, 1.0, "a")));
-        assert_ne!(base, key(&plan(50.0, 1.0, "b")));
-    }
-
-    #[test]
-    fn the_budget_holds_the_largest_raster_and_refuses_a_huge_slot() {
-        let side = Size::new(MAX_RASTER_SIDE, MAX_RASTER_SIDE);
-        assert_eq!(budget::canvas_cost(side), 8 * 8192 * 8192);
-        // The largest raster and a rewritable template fit with room for a caption raster.
-        let mut b = Budget::new(PLAN_LIMIT);
-        b.reserve(budget::canvas_cost(side), "raster").unwrap();
-        b.reserve(2 * lottie::REWRITE_LIMIT as u64, "template")
-            .unwrap();
-        assert!(b.remaining() >= 192 << 20);
-        // A slot image of 81 Mpx does not fit beside a 1080p raster.
-        let mut b = Budget::new(PLAN_LIMIT);
-        b.reserve(budget::canvas_cost(Size::new(1920, 1080)), "raster")
-            .unwrap();
-        let e = b
-            .reserve(budget::image_cost(Size::new(9000, 9000)), "image slot")
-            .unwrap_err();
-        assert_eq!(e.code, "MEDIA_LIMIT");
-        assert_eq!(e.details["limit"], "lottieBytes");
-        assert_eq!(e.details["max"], PLAN_LIMIT);
-    }
-}
+#[path = "lotties_tests.rs"]
+mod tests;

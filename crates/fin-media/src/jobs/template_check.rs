@@ -13,6 +13,12 @@
 //!
 //! The input is the dotLottie's bytes, copied by the host into the job's `in/template.lottie`
 //! (the bytes the probe read); the worker reads nothing else.
+//!
+//! `media.look` lists the passing checks of the manifest's template assets in
+//! `in/template-checks.json` ([`TemplateChecks`]; landing review of b8cbee63, S1): a look loads a
+//! template into thorvg only when its fingerprint is listed **and** the bytes it reads have the
+//! listed BLAKE3, so it never loads bytes no check passed (a fingerprint twin, a file changed in
+//! place after its check).
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -49,6 +55,9 @@ pub struct TemplateCheckParams {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TemplateCheckResult {
+    /// BLAKE3 of the bytes checked (hex): the params' (the worker refuses other bytes), answered so
+    /// the host keeps a pass only under the key it names.
+    pub blake3: String,
     /// The frames drawn ([`TEMPLATE_CHECK_FRAMES`]).
     pub frames: u32,
     /// Wall time of the check inside the worker (read, load, frames).
@@ -58,4 +67,36 @@ pub struct TemplateCheckResult {
     /// this is at most half the sampler's limit. None on Windows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub peak_rss_bytes: Option<u64>,
+}
+
+/// The look's list of passing template checks (in `in/`).
+pub const TEMPLATE_CHECKS_FILE: &str = "in/template-checks.json";
+/// [`TemplateChecks::version`].
+pub const TEMPLATE_CHECKS_VERSION: u32 = 1;
+
+/// `in/template-checks.json` of a `media.look`: the passing checks of the manifest's template
+/// assets. A template asset whose fingerprint is not listed (or whose bytes' BLAKE3 differs) is
+/// skipped `TEMPLATE_UNCHECKED {reason: noVerdict|otherBytes, retryable: true}`, never loaded. A
+/// missing file lists nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TemplateChecks {
+    pub version: u32,
+    pub checks: Vec<TemplateChecked>,
+}
+
+/// One passing template check, as the look needs it: the BLAKE3 a check last passed for the
+/// fingerprint.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TemplateChecked {
+    pub fingerprint: String,
+    pub blake3: String,
+}
+
+impl TemplateChecks {
+    /// The check of `fingerprint`, if listed.
+    pub fn of(&self, fingerprint: &str) -> Option<&TemplateChecked> {
+        self.checks.iter().find(|c| c.fingerprint == fingerprint)
+    }
 }

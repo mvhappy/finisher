@@ -145,6 +145,7 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: bool) -> Result<Value, Jo
     let frames = draw(&json).map_err(verdict)?;
     debug_assert_eq!(frames, TEMPLATE_CHECK_FRAMES);
     let result = TemplateCheckResult {
+        blake3: p.blake3.clone(),
         frames,
         millis: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
         peak_rss_bytes: svg_check::peak_rss_bytes(),

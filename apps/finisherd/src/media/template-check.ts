@@ -27,17 +27,25 @@
 //   not kept.
 // A pass is kept, except under the `sampled` memory policy (macOS) when the worker's own peak
 // (`peakRssBytes`) passed half the sampler's limit, as the SVG check's.
-// Unlike SVGs, looks never wait for a template's verdict: a template that crashes a render fails
-// only that job (5C's poison handling), and records from sync are never re-checked (Decision 27).
+// Looks never wait for a template's verdict, but **load a template only with a passing check of
+// the same bytes** (landing review of b8cbee63, S1; as SVGs, `svg-check.ts`): finisherd keeps, per
+// fingerprint, the BLAKE3 a check last passed for it (`<server-data>/media/template-check-index/`;
+// a refusal never moves it), `media.look`'s `prepare` lists those passes in
+// `in/template-checks.json` (`writeLookTemplateChecks`), and the worker loads only bytes of the
+// listed BLAKE3, else skips the layer `TEMPLATE_UNCHECKED {reason: noVerdict|otherBytes}`. A look
+// meeting a template with no listed pass starts its check in the background (`ensure`: from the
+// original, one staging at a time, after hashing it in place to skip bytes with a kept verdict),
+// which is how a template that arrived by sync or import is checked when first rendered here
+// (Decision 27); a check that ended without a kept verdict (a hang) is backed off for looks.
 import { randomUUID } from "node:crypto";
 import { mkdirSync, rmSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import { lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { FinError, FinErrorData, JobOwner, JobView } from "@finisher/contracts";
-import type { TemplateCheckResult } from "@finisher/core-types";
+import type { RenderManifest, TemplateCheckResult, TemplateChecked, TemplateChecks as TemplateChecksFile } from "@finisher/core-types";
 import { BUDGETS } from "@finisher/contracts/budgets";
-import { mediaVersions, stagedBlake3 } from "@finisher/fin-node";
-import { Context, Effect } from "effect";
+import { mediaVersions, probe, stagedBlake3 } from "@finisher/fin-node";
+import { Context, Effect, Exit } from "effect";
 import { finError, toFinError } from "../errors.ts";
 import { MEDIA_TEMPLATE_CHECK, MEDIA_TEMPLATE_CHECK_VERSION, TEMPLATE_CHECK_MEMORY } from "../jobs/kinds/media.templateCheck.ts";
 import { type Deadline, deadlineIn, waitLeft } from "./deadline.ts";
@@ -53,6 +61,11 @@ import { crashOf, makeVerdictStore } from "./verdict-store.ts";
 export const TEMPLATE_CHECK_WAIT_MS = BUDGETS.serverWaitMs.svgCheck;
 /** Verdict files kept on disk (about 300 B each): past it the least recently used go. */
 export const TEMPLATE_VERDICTS_KEPT = 20_000;
+/** How long looks leave a template alone after a check that kept no verdict (a hang): as an SVG's. */
+export const TEMPLATE_LOOK_BACKOFF_MS = 10 * 60_000;
+/** The largest original a look hashes or stages (the probe's whole-file limit). */
+const TEMPLATE_MAX_BYTES = 256 * 1024 * 1024;
+const BACKOFFS_KEPT = 4096;
 /** Under the `sampled` memory policy, the highest worker peak whose pass is kept: half the sampler's limit. */
 export const TEMPLATE_SAMPLED_KEEP_PEAK_BYTES = ((TEMPLATE_CHECK_MEMORY.sampledMiB ?? 1024) * 1024 * 1024) / 2;
 
@@ -81,15 +94,19 @@ function naming(e: Pick<FinErrorData, "code" | "message" | "details"> & { readon
 
 /**
  * The verdict a finished `media.templateCheck` job is, and whether it is kept (module docs).
- * `policy`: the host's memory policy (`memoryPolicy`).
+ * `policy`: the host's memory policy (`memoryPolicy`); `blake3`: the key's bytes, which a pass
+ * must answer (else `TEMPLATE_UNCHECKED {reason: failed}`, not kept).
  */
 export function templateVerdictOf(
   job: JobView,
   fingerprint: string,
   policy?: string,
+  blake3?: string,
 ): { readonly verdict: TemplateVerdict; readonly keep: boolean } | { readonly unchecked: FinError } {
   if (job.state === "succeeded") {
     const result = job.result as TemplateCheckResult;
+    // A pass of other bytes than the key's (`blake3`, when given) is no verdict of these.
+    if (blake3 !== undefined && result.blake3 !== blake3) return { unchecked: templateUnchecked(fingerprint, "failed") };
     const peak = result.peakRssBytes;
     const keep = policy !== "sampled" || (typeof peak === "number" && peak <= TEMPLATE_SAMPLED_KEEP_PEAK_BYTES);
     return { verdict: { ok: true, result }, keep };
@@ -137,8 +154,9 @@ export interface TemplateCheckDeps {
   readonly log?: (message: string) => void;
   /** Tests shorten the store's bound (`TEMPLATE_VERDICTS_KEPT`). */
   readonly keep?: number;
-  /** Tests shorten the wait (`TEMPLATE_CHECK_WAIT_MS`). */
+  /** Tests shorten the wait (`TEMPLATE_CHECK_WAIT_MS`) and the looks' back-off (`TEMPLATE_LOOK_BACKOFF_MS`). */
   readonly waitMs?: number;
+  readonly backoffMs?: number;
 }
 
 export interface TemplateChecks {
@@ -156,7 +174,11 @@ export interface TemplateChecks {
    * (the commit gate's, shared by a commit's templates; else one of `TEMPLATE_CHECK_WAIT_MS`).
    */
   check(fingerprint: string, stage: string, asset?: string, deadline?: Deadline): Effect.Effect<TemplateCheckResult, FinError>;
-  /** Resolves when the store's prunes so far are done (tests). */
+  /** The kept pass of the bytes a check last passed for `fingerprint` (what a look lists). */
+  passing(fingerprint: string): Promise<TemplateChecked | undefined>;
+  /** A look's background check of the template at `path` whose manifest fingerprint is `fingerprint` (module docs); never fails. */
+  ensure(fingerprint: string, path: string): Promise<void>;
+  /** Resolves when the looks' checks running and the stores' prunes so far are done (tests). */
   settled(): Promise<void>;
 }
 
@@ -170,7 +192,15 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
   // Stages a crashed server left behind (nothing else writes here: the server lock is held).
   rmSync(stageDir, { recursive: true, force: true });
   const owner: JobOwner = deps.owner ?? { kind: "system", id: "media" };
-  const verdicts = makeVerdictStore<TemplateVerdict>(join(serverData, "media", "template-checks"), deps.keep ?? TEMPLATE_VERDICTS_KEPT, deps.log, "template check");
+  const keepFiles = deps.keep ?? TEMPLATE_VERDICTS_KEPT;
+  const verdicts = makeVerdictStore<TemplateVerdict>(join(serverData, "media", "template-checks"), keepFiles, deps.log, "template check");
+  /** Per fingerprint, the BLAKE3 a check last passed for it (looks' way in; a refusal never moves it). */
+  const index = makeVerdictStore<string>(join(serverData, "media", "template-check-index"), keepFiles, deps.log, "template check index");
+  const ensuring = new Map<string, Promise<void>>();
+  /** Looks' back-off after a check that kept no verdict, by key: until when (oldest first). */
+  const backoffUntil = new Map<string, number>();
+  /** Looks' reads and stagings, one at a time: each reads a whole file on the libuv pool. */
+  let staging: Promise<unknown> = Promise.resolve();
   /** Each BLAKE3's staged copies, one per waiting check: any of them is the job's input. */
   const stagedBy = new Map<string, Set<string>>();
   let versions: ReturnType<typeof mediaVersions> | undefined;
@@ -190,6 +220,28 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
     return JSON.stringify([blake3, versions.renderVersion, versions.templateStack, MEDIA_TEMPLATE_CHECK, MEDIA_TEMPLATE_CHECK_VERSION, policyNow()]);
   };
   const known = (blake3: string) => verdicts.lookup(keyOf(blake3));
+  /** `fingerprint`'s bytes `blake3` have the kept verdict `v`: a pass is what looks list from now on. */
+  const point = async (fingerprint: string, blake3: string, v: TemplateVerdict): Promise<void> => {
+    if (v.ok && (await index.lookup(keyOf(fingerprint))) !== blake3) await index.store(keyOf(fingerprint), blake3);
+  };
+  const passing = async (fingerprint: string): Promise<TemplateChecked | undefined> => {
+    const blake3 = await index.lookup(keyOf(fingerprint));
+    const v = blake3 === undefined ? undefined : await known(blake3);
+    return v?.ok === true && blake3 !== undefined ? { fingerprint, blake3 } : undefined;
+  };
+  const backOff = (fingerprint: string) => {
+    const key = keyOf(fingerprint);
+    const now = Date.now();
+    for (const [k, until] of backoffUntil) if (until <= now || backoffUntil.size >= BACKOFFS_KEPT) backoffUntil.delete(k);
+    backoffUntil.delete(key);
+    backoffUntil.set(key, now + (deps.backoffMs ?? TEMPLATE_LOOK_BACKOFF_MS));
+  };
+  const backedOff = (fingerprint: string): boolean => {
+    const key = keyOf(fingerprint);
+    const until = backoffUntil.get(key);
+    if (until !== undefined && Date.now() >= until) backoffUntil.delete(key);
+    return until !== undefined && Date.now() < until;
+  };
   const settle = (v: TemplateVerdict, fingerprint: string, asset?: string): Effect.Effect<TemplateCheckResult, FinError> =>
     v.ok ? Effect.succeed(v.result) : Effect.fail(naming(v.error, fingerprint, asset));
   const hold = (blake3: string, stage: string) => {
@@ -226,7 +278,10 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
         Effect.mapError((e) => templateUnchecked(fingerprint, "failed", { code: e.code, message: e.message, details: e.details }, asset)),
       );
       const kept = yield* Effect.promise(() => known(blake3));
-      if (kept !== undefined) return yield* settle(kept, fingerprint, asset);
+      if (kept !== undefined) {
+        yield* Effect.promise(() => point(fingerprint, blake3, kept));
+        return yield* settle(kept, fingerprint, asset);
+      }
       const engine = engineNow();
       if (engine === undefined) return yield* Effect.fail(templateUnchecked(fingerprint, "workerUnavailable", undefined, asset));
       let done = yield* run(engine, fingerprint, blake3, stage, d, asset);
@@ -234,14 +289,61 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
       // another owner's job kept one, else once more with these bytes.
       if (done.state === "failed" && done.error?.code === "JOB_INPUT_INVALID") {
         const joined = yield* Effect.promise(() => known(blake3));
-        if (joined !== undefined) return yield* settle(joined, fingerprint, asset);
+        if (joined !== undefined) {
+          yield* Effect.promise(() => point(fingerprint, blake3, joined));
+          return yield* settle(joined, fingerprint, asset);
+        }
         done = yield* run(engine, fingerprint, blake3, stage, d, asset);
       }
-      const v = templateVerdictOf(done, fingerprint, policyNow());
+      const v = templateVerdictOf(done, fingerprint, policyNow(), blake3);
       if ("unchecked" in v) return yield* Effect.fail(asset === undefined ? v.unchecked : naming(v.unchecked, fingerprint, asset));
-      if (v.keep) yield* Effect.promise(() => verdicts.store(keyOf(blake3), v.verdict));
+      if (v.keep) {
+        yield* Effect.promise(() => verdicts.store(keyOf(blake3), v.verdict));
+        yield* Effect.promise(() => point(fingerprint, blake3, v.verdict));
+      }
       return yield* settle(v.verdict, fingerprint, asset);
     });
+
+  /** One look read at a time (`staging`); its own failure is `undefined`. */
+  const queued = <A>(f: () => Promise<A>): Promise<A | undefined> => {
+    const p = staging.then(f);
+    staging = p.catch(() => undefined);
+    return p.catch(() => undefined);
+  };
+  const ensure = (fingerprint: string, path: string): Promise<void> => {
+    const running = ensuring.get(fingerprint);
+    if (running !== undefined) return running;
+    if (backedOff(fingerprint)) return Promise.resolve();
+    const stage = join(stageDir, `${randomUUID()}.lottie`);
+    const p = (async () => {
+      try {
+        if ((await passing(fingerprint)) !== undefined) return;
+        // Bytes with a kept verdict start nothing: a pass is pointed to, a refusal stays out.
+        // Only a regular file is read (`lstat`: a FIFO or a device is never opened here).
+        const now = await queued(async () => {
+          const st = await lstat(path);
+          return st.isFile() && st.size <= TEMPLATE_MAX_BYTES ? stagedBlake3(path) : undefined;
+        });
+        if (now === undefined) return;
+        const kept = await known(now);
+        if (kept !== undefined) return await point(fingerprint, now, kept);
+        await mkdir(stageDir, { recursive: true, mode: 0o700 });
+        const probed = JSON.parse((await queued(() => probe(path, stage))) ?? "{}") as { kind?: string; fingerprint?: string };
+        // The file changed since the manifest was written: the next look meets the new one.
+        if (probed.kind !== "lottieTemplate" || probed.fingerprint !== fingerprint) return;
+        const done = await Effect.runPromiseExit(check(fingerprint, stage));
+        // No pass to list (a refusal, a hang, a pass not kept): the next looks leave it alone.
+        if (Exit.isFailure(done) || (await passing(fingerprint)) === undefined) backOff(fingerprint);
+      } catch (e) {
+        deps.log?.(`template check: ${fingerprint} was not checked: ${toFinError(e).message}`);
+      } finally {
+        ensuring.delete(fingerprint);
+        await rm(stage, { force: true }).catch(() => undefined);
+      }
+    })();
+    ensuring.set(fingerprint, p);
+    return p;
+  };
 
   return {
     bind: (engine) => {
@@ -254,7 +356,13 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
     discard: (stage) => rm(stage, { force: true }).catch(() => undefined),
     staged: (blake3) => stagedBy.get(blake3)?.values().next().value,
     check,
-    settled: () => verdicts.settled(),
+    passing,
+    ensure,
+    settled: async () => {
+      await Promise.all([...ensuring.values()]);
+      await verdicts.settled();
+      await index.settled();
+    },
   };
 }
 
@@ -266,6 +374,31 @@ function noTemplateChecks(): TemplateChecks {
     discard: async () => {},
     staged: () => undefined,
     check: (fingerprint, _stage, asset) => Effect.fail(templateUnchecked(fingerprint, "workerUnavailable", undefined, asset)),
+    passing: async () => undefined,
+    ensure: async () => {},
     settled: async () => {},
   };
+}
+
+/**
+ * A look's `in/template-checks.json` (`prepare`, after the manifest is written into `inDir`): the
+ * passing verdicts of the manifest's template assets. Each one without a pass gets a check
+ * started from its original (`ensure`); its layer is skipped `TEMPLATE_UNCHECKED` this time.
+ * Without `checks` the list is empty and no template is loaded.
+ */
+export async function writeLookTemplateChecks(inDir: string, checks: Pick<TemplateChecks, "passing" | "ensure"> | undefined): Promise<void> {
+  const listed: TemplateChecked[] = [];
+  if (checks !== undefined) {
+    const manifest = JSON.parse(await readFile(join(inDir, "manifest.json"), "utf8")) as RenderManifest;
+    const seen = new Set<string>();
+    for (const a of manifest.assets) {
+      if (a.kind !== "lottieTemplate" || seen.has(a.fingerprint)) continue;
+      seen.add(a.fingerprint);
+      const pass = await checks.passing(a.fingerprint);
+      if (pass !== undefined) listed.push(pass);
+      else if (a.original != null) void checks.ensure(a.fingerprint, a.original.path);
+    }
+  }
+  const file: TemplateChecksFile = { version: 1, checks: listed };
+  await writeFile(join(inDir, "template-checks.json"), JSON.stringify(file), { mode: 0o600 });
 }

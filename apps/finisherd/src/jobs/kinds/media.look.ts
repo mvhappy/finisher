@@ -29,6 +29,7 @@ import { inside, lookDestination } from "../../media/destination.ts";
 import { avoidExtra } from "../../media/avoid.ts";
 import { type ShaderCache, mediaShaderCacheKind } from "../../media/shader-cache.ts";
 import { type SvgChecks, writeLookSvgChecks } from "../../media/svg-check.ts";
+import { type TemplateChecks, writeLookTemplateChecks } from "../../media/template-check.ts";
 import { mediaCapabilitiesKind } from "./media.capabilities.ts";
 import { mediaJournal } from "./media.journal.ts";
 import { mediaListenKind } from "./media.listen.ts";
@@ -84,8 +85,8 @@ export interface MediaKindDeps {
   readonly svgChecks?: Pick<SvgChecks, "staged" | "passing" | "ensure">;
   /** Tests shorten `media.svgCheck`'s limits. */
   readonly svgCheckLimits?: Pick<SvgCheckKindDeps, "timeoutS" | "memory">;
-  /** `media.templateCheck`'s staged inputs (6D Decisions 17 and 27); absent: no `media.templateCheck`. */
-  readonly templateChecks?: { readonly staged: (blake3: string) => string | undefined };
+  /** `media.templateCheck`'s verdicts (6D Decisions 17, 27 and 29); absent: no `media.templateCheck`, and a look loads no template. */
+  readonly templateChecks?: Pick<TemplateChecks, "staged" | "passing" | "ensure">;
   /** Tests shorten `media.templateCheck`'s limits. */
   readonly templateCheckLimits?: Pick<TemplateCheckKindDeps, "timeoutS" | "memory">;
   /** `media.render`'s `PostRender` binder (6E Task 13); absent: no hooks fire. */
@@ -236,6 +237,7 @@ export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, Look
       { name: "in/snapshot.json", mode: "read" },
       { name: "in/manifest.json", mode: "read" },
       { name: "in/svg-checks.json", mode: "read" },
+      { name: "in/template-checks.json", mode: "read" },
       { name: "out/", mode: "write" },
     ],
     dedupe: lookDedupe,
@@ -260,6 +262,8 @@ export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, Look
         );
         // The SVGs a look may draw: those with a passing `media.svgCheck` (6D Decision 13).
         yield* Effect.tryPromise({ try: () => writeLookSvgChecks(join(dirs.job, "in"), deps.svgChecks), catch: toFinError });
+        // The templates it may load: those with a passing `media.templateCheck` of their bytes.
+        yield* Effect.tryPromise({ try: () => writeLookTemplateChecks(join(dirs.job, "in"), deps.templateChecks), catch: toFinError });
         // The proxies the cache holds for the manifest's assets (6B-1 Task 16), pinned for this
         // job's life (released when it ends: `releaseLookPins`) and serving the project (a hit:
         // it reaches them and pins them while open), and the files the worker reads from them.

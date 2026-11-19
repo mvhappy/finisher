@@ -14,13 +14,13 @@ use fin_jobs::{JobError, StartJob};
 use fin_media::Size;
 use fin_media::jobs::{
     GpuAdapter, JobSnapshot, LayerReads, LookFrame, LookParams, LookResult, LookSkipped, LookStats,
-    MANIFEST_VERSION, RenderManifest, SVG_CHECKS_FILE, SvgChecks,
+    MANIFEST_VERSION, RenderManifest, SVG_CHECKS_FILE, TEMPLATE_CHECKS_FILE,
 };
 use serde_json::{Value, json};
 
 use super::diag::{self, JobFacts};
 use super::inputs::{self, MANIFEST_CAP, SNAPSHOT_CAP};
-use super::pictures::Pictures;
+use super::pictures::{Checks, Pictures};
 use super::sources::{Sources, micros_since};
 use super::{GpuState, Warm, job_error};
 
@@ -107,8 +107,14 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
     }
     // The passing `media.svgCheck`s of the manifest's SVG assets (6D Decision 13): none
     // listed, none drawn.
-    let svg_checks: SvgChecks =
-        inputs::read_json_if_granted(ctx, &dir, SVG_CHECKS_FILE, MANIFEST_CAP)?.unwrap_or_default();
+    // And of its template assets (landing review of b8cbee63, S1): a template is loaded only
+    // with a passing check of the bytes read.
+    let checks = Checks {
+        svgs: inputs::read_json_if_granted(ctx, &dir, SVG_CHECKS_FILE, MANIFEST_CAP)?
+            .unwrap_or_default(),
+        templates: inputs::read_json_if_granted(ctx, &dir, TEMPLATE_CHECKS_FILE, MANIFEST_CAP)?
+            .unwrap_or_default(),
+    };
     inputs::out_dir(ctx, &dir)?;
     warm.fonts.set(&manifest.fonts);
     warm.sources.forget_failures();
@@ -157,7 +163,7 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
             &warm.fonts,
             &snapshot.project,
             &mut warm.pictures,
-            &svg_checks,
+            &checks,
             size,
             plan.resolution,
         );

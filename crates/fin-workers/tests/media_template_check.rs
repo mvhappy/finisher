@@ -103,9 +103,14 @@ fn the_stack_names_the_thorvg_linked() {
 #[test]
 fn worker_not_reused() {
     let mut p = cold();
-    let _job = start(&mut p, &template("ok", false));
+    let job = start(&mut p, &template("ok", false));
     let run = p.drive(no_calls);
     assert_eq!(run.result()["frames"], 4);
+    // The pass names the bytes it checked (the params' BLAKE3).
+    assert_eq!(
+        run.result()["blake3"],
+        blake3_of(&job, TEMPLATE_CHECK_INPUT).as_str()
+    );
     // A cold worker serves one job and exits on its own.
     assert!(p.wait().success());
     // A warm one refuses the kind: no check ever shares a process.

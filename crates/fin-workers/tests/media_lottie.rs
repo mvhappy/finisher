@@ -3,7 +3,9 @@
 //! the frame at the ladder size with thorvg and hands it to the compositor; the GPU composite
 //! is within T1 of the CPU reference over the same thorvg raster (the raster itself is not
 //! T0-pinned: thorvg is C++, Decision 25). A template naming a family the project does not pin
-//! is the layer's `FONT_UNPINNED` skip.
+//! is the layer's `FONT_UNPINNED` skip. A template is loaded only with a passing check of the
+//! bytes read (`in/template-checks.json`; landing review of b8cbee63, S1): otherwise the layer is
+//! skipped `TEMPLATE_UNCHECKED`, and the warm worker's caches are keyed by the checked BLAKE3.
 // Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
@@ -24,11 +26,12 @@ use fin_jobs::HostMsg;
 use fin_media::Size;
 use fin_media::jobs::{
     JobSnapshot, LookParams, LookResult, MANIFEST_VERSION, ManifestAsset, ManifestFonts,
-    OriginalFile, PlanSample, RenderManifest,
+    OriginalFile, PlanSample, RenderManifest, TEMPLATE_CHECKS_FILE, TEMPLATE_CHECKS_VERSION,
+    TemplateChecked, TemplateChecks,
 };
 use media_support::{OUT, gpu_or_skip, plan_hash, read_png, worker_env};
 use serde_json::{Value, json};
-use support::{Job, expect_of, no_calls, spawn_with};
+use support::{Job, Proc, expect_of, no_calls, spawn_with};
 
 /// A 100 × 100 square centred on `(cx, cy)` in `colour`; `fill` is spliced into its colour.
 fn square(cx: u32, cy: u32, colour: &str, fill: &str) -> Value {
@@ -214,7 +217,28 @@ impl Graphic {
             serde_json::to_vec(&manifest).unwrap(),
         )
         .unwrap();
+        self.checked(&job, Some(&std::fs::read(self.path()).unwrap()));
         job
+    }
+
+    /// Writes the job's `in/template-checks.json`: a passing check of `bytes` (the file's, unless
+    /// a test names others) for the manifest's fingerprint, or none.
+    fn checked(&self, job: &Job, bytes: Option<&[u8]>) {
+        let checks = TemplateChecks {
+            version: TEMPLATE_CHECKS_VERSION,
+            checks: bytes
+                .map(|b| TemplateChecked {
+                    fingerprint: "fp-lottie".into(),
+                    blake3: blake3::hash(b).to_hex().to_string(),
+                })
+                .into_iter()
+                .collect(),
+        };
+        std::fs::write(
+            job.path(TEMPLATE_CHECKS_FILE),
+            serde_json::to_vec(&checks).unwrap(),
+        )
+        .unwrap();
     }
 
     fn params(&self, at: Rational) -> LookParams {
@@ -239,10 +263,20 @@ impl Graphic {
 fn look(job: &Job, params: &LookParams) -> (LookResult, Vec<u8>) {
     let mut p = spawn_with(&["media", "--warm"], &worker_env());
     p.hello();
+    look_on(&mut p, job, params)
+}
+
+/// [`look`] on the warm worker `p` (its caches kept from the jobs before).
+fn look_on(p: &mut Proc, job: &Job, params: &LookParams) -> (LookResult, Vec<u8>) {
     let start = job.start(
         "media.look",
         serde_json::to_value(params).unwrap(),
-        &["in/snapshot.json", "in/manifest.json", "out/"],
+        &[
+            "in/snapshot.json",
+            "in/manifest.json",
+            TEMPLATE_CHECKS_FILE,
+            "out/",
+        ],
     );
     p.send(&HostMsg::Start(start));
     let run = p.drive(no_calls);
@@ -304,6 +338,11 @@ fn look_draws_graphic() {
 /// (0 red, 1 green), the right one blue. Their centres (template x 60 and 230 of 300) are at
 /// 6.4 / 3 output px a template px about the frame's centre.
 fn assert_squares(rgba: &[u8], left: usize) {
+    assert_colours(rgba, left, 2);
+}
+
+/// [`assert_squares`] with the right square mostly channel `right`.
+fn assert_colours(rgba: &[u8], left: usize, right: usize) {
     let at_px = |x: u32, y: u32| {
         let i = ((y * OUT.width + x) * 4) as usize;
         [rgba[i], rgba[i + 1], rgba[i + 2]]
@@ -313,7 +352,56 @@ fn assert_squares(rgba: &[u8], left: usize) {
     let only =
         |px: [u8; 3], k: usize| (0..3).all(|c| if c == k { px[c] > 200 } else { px[c] < 40 });
     assert!(only(l, left), "left {l:?}");
-    assert!(only(r, 2), "right {r:?}");
+    assert!(only(r, right), "right {r:?}");
+}
+
+/// Landing review of b8cbee63, S1: a template is never loaded into thorvg without a passing
+/// check of the very bytes read: none listed for its fingerprint is `noVerdict`, a listed check
+/// of other bytes (a fingerprint twin, the file changed in place) `otherBytes`; the layer is
+/// skipped `TEMPLATE_UNCHECKED` (retryable: the host starts a check) and draws nothing.
+#[test]
+fn unchecked_template_not_loaded_at_look() {
+    if !gpu_or_skip("unchecked_template_not_loaded_at_look") {
+        return;
+    }
+    let fx = Graphic::new(template(&[]));
+    let at = Rational::zero();
+    for (bytes, reason) in [
+        (None, "noVerdict"),
+        (Some(&b"other bytes"[..]), "otherBytes"),
+    ] {
+        let job = fx.job();
+        fx.checked(&job, bytes);
+        let (res, rgba) = look(&job, &fx.params(at));
+        let skip = serde_json::to_value(&res.skipped).unwrap();
+        assert_eq!(skip[0]["code"], "TEMPLATE_UNCHECKED", "{skip}");
+        assert_eq!(skip[0]["details"]["reason"], reason, "{skip}");
+        assert_eq!(skip[0]["details"]["retryable"], true, "{skip}");
+        assert!(rgba.as_chunks::<4>().0.iter().all(|p| p[..3] == [0, 0, 0]));
+    }
+}
+
+/// Two files under one fingerprint (the manifest's `fp-lottie`) never share the warm worker's
+/// template or frame cache: both are keyed by the checked BLAKE3, so the second file's look draws
+/// its own bytes (its right square red), not the first's cached frame.
+#[test]
+fn fingerprint_twins_never_share_a_cache_entry() {
+    if !gpu_or_skip("fingerprint_twins_never_share_a_cache_entry") {
+        return;
+    }
+    let fx = Graphic::new(template(&[]));
+    let at = Rational::zero();
+    let mut p = spawn_with(&["media", "--warm"], &worker_env());
+    p.hello();
+    let (res, rgba) = look_on(&mut p, &fx.job(), &fx.params(at));
+    assert!(res.skipped.is_empty(), "{:?}", res.skipped);
+    assert_squares(&rgba, 1);
+    let mut twin = template(&[]);
+    twin["layers"][1] = square(230, 50, "[1,0,0,1]", "");
+    fin_probe::fixtures::write_dotlottie(&fx.path(), &twin, true);
+    let (res, rgba) = look_on(&mut p, &fx.job(), &fx.params(at));
+    assert!(res.skipped.is_empty(), "{:?}", res.skipped);
+    assert_colours(&rgba, 1, 0);
 }
 
 /// A slot the template declares but no layer uses: thorvg refuses a slot document naming only

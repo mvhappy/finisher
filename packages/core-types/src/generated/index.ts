@@ -12296,6 +12296,11 @@ export interface TemplateCheckParams {
  */
 export interface TemplateCheckResult {
   /**
+   * BLAKE3 of the bytes checked (hex): the params' (the worker refuses other bytes), answered so
+   * the host keeps a pass only under the key it names.
+   */
+  blake3: string;
+  /**
    * The frames drawn ([`TEMPLATE_CHECK_FRAMES`]).
    */
   frames: number;
@@ -12309,6 +12314,30 @@ export interface TemplateCheckResult {
    * this is at most half the sampler's limit. None on Windows.
    */
   peakRssBytes?: number;
+}
+/**
+ * One passing template check, as the look needs it: the BLAKE3 a check last passed for the
+ * fingerprint.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TemplateChecked".
+ */
+export interface TemplateChecked {
+  blake3: string;
+  fingerprint: string;
+}
+/**
+ * `in/template-checks.json` of a `media.look`: the passing checks of the manifest's template
+ * assets. A template asset whose fingerprint is not listed (or whose bytes' BLAKE3 differs) is
+ * skipped `TEMPLATE_UNCHECKED {reason: noVerdict|otherBytes, retryable: true}`, never loaded. A
+ * missing file lists nothing.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TemplateChecks".
+ */
+export interface TemplateChecks {
+  checks: TemplateChecked[];
+  version: number;
 }
 /**
  * `test.badHello` (family `testbad`): its `hello` claims another envelope.
