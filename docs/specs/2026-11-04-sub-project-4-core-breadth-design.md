@@ -3,6 +3,7 @@
 - **Status:** draft for review (2026-11-04). Stage 4A implemented (2026-11-05, branch `sp4a-durable-storage`); §3 describes it as built. Its cross-host validation (§3.13) is pending. Stage 4B implemented (2026-11-06, branch `sp4b-history`, stacked on 4A); §4 describes it as built, and the places in §3 that 4B changed say so. Its cross-host validation (§4.8) is pending. Stage 4C implemented (2026-11-07, branch `sp4c-edit-breadth`, stacked on 4B); §5 describes it as built, and the places in §3 and §4 that 4C changed say so. Its cross-platform validation (§5.10) is pending. **§5.12 is an approved amendment (2026-11-09):** stable keyframe ids in model v3 (fix batch B).
 - **Parent:** `docs/specs/2026-11-01-finisher-architecture-design.md` (cited below as *arch §n*). This document refines arch §6, §7, §9, §12.3–12.7 and §27.9 for sub-project 4. Where the two disagree, this document wins for sub-project 4, and arch §27 gets a pointer when the stage merges.
 - **Builds on:** sub-project 2 (merged `382b344`): `fin-core` with `asset.add`, `clip.insert`, `clip.trim`, `clip.delete`; `fin-store` SQLite op log; `fin-node`; `@finisher/contracts`; `finisherd`; `fin`.
+- **Amended 2026-11-19 (owner): architecture audit decisions.** Arch D39 (§2 principle 6, §3.1, §3.2, §3.11, §5.12.9), D40 (§4.9.5, §4.9.6, §5.7), D41 (§3.2, §3.11, §4.1, §4.3), D42 (§4.5, §4.9.3), D44 (§4 decisions table, §4.5), D47 (§4.9.5, §4.9.6, §5.1), D48 (§5 decisions table, §5.5) and D55 (§3, §4.9.6, §6) are recorded as dated notes in those sections; §4.9.4 records an open design question on transfer records.
 
 ## 1. Goal and stages
 
@@ -54,12 +55,15 @@ These follow the research summarised in §7.
    - Every persisted format carries `formatVersion` and `minReaderVersion` (Chromium's `last_compatible_version` pattern).
    - Code below `minReaderVersion` refuses.
    - Code at or above `minReaderVersion` but below `formatVersion` may open read-only.
+   - *Amended (owner decision 2026-11-19, arch D39):* the refusal holds for **breaking** steps. After an **additive** step older code keeps working on the newer data, tolerating and preserving the members it does not know (§3.2).
 
 ---
 
 ## 3. Stage 4A — durable storage
 
 **State (2026-11-05):** implemented on branch `sp4a-durable-storage` (plan `docs/superpowers/plans/2026-11-04-sub-project-4a-durable-storage.md`, Tasks 1–18). The cross-host and sync-folder validation (Task 19) has run in part, and 4A was merged into the integration branch on 2026-11-06 before it finished: see §3.13. This section describes 4A **as built**. The crate module docs in `crates/fin-store/src/` hold the exact rules, and this section names them where they matter.
+
+*Amended (owner decision 2026-11-19, arch D55):* `fin-store` gains a **`SegmentStore`** trait (project-folder I/O) and a **`LeaseAuthority`** trait, with the local filesystem as the only implementation, introduced during U2 stages 2–3 (§4.9.6) with no behaviour change. They are among the seams a hosted cell binds (arch D38). As built, no such trait exists: the modules below do their folder I/O through `fsio` directly. Design: each trait's methods and where the boundary cuts `export`, `import`, `compact`, `scan` and `lease`, in the U2 stage 2 and 3 plans.
 
 **Decisions taken by the 4A plan** (the earlier draft left these open):
 
@@ -102,6 +106,7 @@ These follow the research summarised in §7.
 - **Refusals** (exit 3):
   - `user_version` above what the code knows, or `meta.minReaderVersion` above the code's version → `DB_TOO_NEW` (`fix`: update Finisher);
   - a foreign non-zero `application_id` → `NOT_A_PROJECT_DB`. Neither is ever rebuilt over (§3.8).
+  - *Amended (owner decision 2026-11-19, arch D39):* `DB_TOO_NEW` stays for **breaking** steps, as a clear "update needed" refusal. **Additive** steps get no DB migration that exists only to lock out older binaries, so version-only migrations in the manner of `m0003` stop for them (§3.2). Until the plan that builds arch D39 lands, every model bump adds one (§5.12.2, §5.13, §5.12.8, §5.12.9).
 - **Integrity on open:** `rebuild::damaged` checks the header, schema and `meta`, then runs `PRAGMA quick_check(20)` read-only. Damage triggers an automatic rebuild (§3.8). `fin project verify` runs `integrity_check` and the other checks in §3.8.
 - **`db.lock`:** every open `Store` holds a shared OS lock on `<project-data>/db.lock`; a rebuild holds it exclusively (§3.8). OS locks are reliable here because server data is local: `Store::create`/`open` refuse a project data folder off a known local filesystem with `SERVER_DATA_NOT_LOCAL` unless `FIN_ALLOW_NONLOCAL_SERVER_DATA=1` (review #4, architecture spec §6.7). They are never used in the project folder.
 
@@ -113,10 +118,12 @@ These follow the research summarised in §7.
   - `intent` is the `Tx` as applied (Decision 2): the rebased one, still with its `$placeholders`.
   - `resolved` = `intent.ops` with bindings substituted (`resolve_ops`).
   - `Tx` gains an optional `argsHash` (§3.11), omitted when absent so that older records stay byte-identical.
+  - *Amended (owner decision 2026-11-19, arch D41):* the record gains an optional **`seenRev`**, the rev the write's author last read (§4.3), omitted when absent so records without it keep their bytes. The stored `intent.baseRev` stays the head the tx was applied to (`commit::plan`). Not built yet.
   - An unknown `kind` is `NEWER_FORMAT`. 4B's kinds are `edit, undo, redo, merge, cherryPick, revert, checkpoint, branch, branchSet` (camelCase); a field set that does not match its kind is `INVALID_FORMAT` (§4.2).
 - **Upcasters** (`fin-core::upgrade`):
   - **Op semantics (owner decision 2026-11-16, D5; closes CORE-5).** An upcaster only rewrites shapes. A change in an op's meaning is a new op or a new mode of one, never a reinterpretation of an existing op's records, so old records replay as they were committed. Model v4's split and start-edge change (§5.13, "v3 history replays under v4 rules") was the last pre-release exception. `SCHEMA_VERSION` is exported to TypeScript (`@finisher/core-types`; CORE-3). Host API 1.x and the model contract stay pre-release until sub-project 11 (arch §14.4).
   - **Version numbers. Decided (owner, 2026-11-09):** one `SCHEMA_VERSION` bump per model change ("bump per change"), and no branch reserves a number: each change takes the next free version when it merges, and a branch that loses the race renumbers its steps and store migration (6B-1's v4 became v5 after review batch J's §5.13 took v4; §5.12.8).
+  - **Additive and breaking steps. Decided (owner, 2026-11-19; arch D39):** every model or schema step is *additive* or *breaking*. After an additive step an older reader keeps working: it tolerates unknown ops, fields and union and enum members (on streams too) and preserves them where it does not need them. A breaking step is refused fail-fast with a clear "update needed" error that names both versions (`NEWER_FORMAT`, `DB_TOO_NEW`), never with an error that reports damaged history (`REPLAY_FAILED`, `INVALID_FORMAT`, a quarantine reason). The op-semantics rule above (D5) holds for both kinds: an op's meaning never changes. Additive steps get no lock-out DB migration (§3.1). *Supersedes* exact-version acceptance: below, a newer record version is `NEWER_FORMAT` and a record must be at the current version after upcasting, and every bump since v3 added a version-only DB migration; until the plan that builds arch D39 lands, that is what is built. Design: how a step is classified, declared and gated; how a reader knows the newest version it may read; whether older code may write after an additive step (principle 6); and how unknown ops and members are preserved through replay, snapshots and compaction, in the plan that builds arch D39.
   - one pure step per version on `serde_json::Value`, covering records (intent, resolved, inverse) and snapshots;
   - steps must not change ids, timestamps or bindings;
   - upcasting a record also stamps `intent.schemaVersion` with the current version;
@@ -840,6 +847,7 @@ All landed (plan Tasks 16–17):
 - **Idempotency:** `tx.get`, and **`Tx.argsHash`**: `fin` hashes the command input (BLAKE3 of `[{cmd, args}]`, with `asset.add` paths canonicalised), only with `--idem-key`.
   - The store refuses a stored `txId` whose `argsHash` differs → `IDEM_KEY_REUSED {txId, rev, committedOps}`; a malformed hash → `INVALID_OP`. *Amended (readiness audit CLI-7):* `committedOps` lists at most 20 ops and 16 KiB of their JSON, with their count in `committedOpsTotal` (arch §9).
   - *Amended (owner decision 2026-11-16, D3):* the store compares the whole scope of §3.10 (principal, project, branch, kind, args hash), not the `argsHash` alone; today's dedupe ignores the branch (NODE-7). Batch Q builds it.
+  - *Defect (2026-11-19):* as built (`commit::same_scope`), the store's dedupe compares the branch and, when both carry one, the `argsHash`; it never compares the principal, so a txId retried by another principal is answered with the first principal's commit. This contradicts D3 and is a defect to fix, tracked as a Gitea issue.
   - The hash is not derivable from the stored intent, because a retry plans ops against a newer snapshot and the stored tx is rebased.
   - It survives export, import and rebuild.
 - **Rationals:**
@@ -847,6 +855,7 @@ All landed (plan Tasks 16–17):
   - stored data deserialises leniently (normalising), and `check_canonical_times` reports `INVALID_TIME {input, canonical, path}` over RPC;
   - `details.rev` is always numeric.
 - **Unknown keys (readiness audit CORE-2, 2026-11-16):** decoding ignores a key it has no field for, so stored data stays readable, but new input is strict. A client's `tx.commit` (`fin-node`'s `parse_tx`) and a plugin's `CommandOut::Tx` ops (`pluginCommandOutcome`, and `fin-plugin-test`'s judge) refuse the first key decoding ignored, anywhere in the tx or an op, with `INVALID_OP` `{path, field}` (a JSON pointer) and a fix (`fin_core::check_tx_fields`, `check_ops_fields`). A plugin's is `PLUGIN_TX_INVALID` with that error in `problems`. *Why:* a typo such as `vaule` in `param.set` decoded as a reset of the parameter. A key is known when the decoded value has a key of that name at the same place, or when decoding the input with that key's value replaced by a probe string changes the result (a key written as its default, `null` or `[]`, or under an alias). Records, snapshots and the log are never checked: old records replay as before.
+  - *Amended (owner decision 2026-11-19, arch D39):* readers also **preserve** the members they tolerate wherever they rewrite stored data (§3.2). As built, a decoded value drops them, so a snapshot written from it loses them.
 - **`fin-node`:**
   - the Linux loader picks `-gnu` or `-musl` from the diagnostic report, falling back to the other;
   - long calls are off the libuv pool (Decision 7);
@@ -991,10 +1000,10 @@ Task 19 ran in part on 2026-11-05: the dated results below. An item without one,
 | 19 | Merge candidates (superseded in part by 34). | §4.4 |
 | 20 | One `merge` record per copy, `<mergeId>-<n>`, written by the merging author. | §4.4 |
 | 21 | `merged` state: nothing of the branch's own is left to merge into a non-descendant that holds a merge from it. | §4.4 |
-| 22 | Undo stacks per (author, branch) over the branch's own records; dropped only by a merge into a non-descendant. | §4.5 |
+| 22 | Undo stacks per (author, branch) over the branch's own records; dropped only by a merge into a non-descendant. *Superseded in part by arch D44 (2026-11-19): per person across devices, agents separate.* | §4.5 |
 | 23 | A redo record is a unit of its own. *Deviation:* the earlier text pushed the original unit back; the effect is the same and the inverse is exact. | §4.5 |
 | 24 | Mirrors pair undo↔units, redo↔undo, copy↔inverted original, and same-root records across two paths. | §4.3 |
-| 25 | Stacks are keyed by `Tx.author`; `fin` sends `$FIN_AUTHOR`, else `fin`. | §3.10, §4.5 |
+| 25 | Stacks are keyed by `Tx.author`; `fin` sends `$FIN_AUTHOR`, else `fin`. *Superseded by arch D44 (2026-11-19), §4.5.* | §3.10, §4.5 |
 | 26 | History writes take `txId` (the idempotency key) and `dryRun`; dry runs work on a follower. | §4.1 |
 | 27 | Recovered branches: groups, fresh ids, names. | §4.5 |
 | 28 | Id counters are raised past quarantined ids. | §3.3 |
@@ -1031,6 +1040,7 @@ Task 19 ran in part on 2026-11-05: the dated results below. An item without one,
 - **Writes** go through one path, `Store::write` (dedupe on the first txId, read-only check, lease check, IMMEDIATE transaction, fence, commit), shared by commit and every history operation. **Dry runs** (Decision 26) run the same planning in an IMMEDIATE transaction that is rolled back, with no read-only, lease or fence check, so they work on a follower. *Why IMMEDIATE:* planning writes (ids, filled diffs, index rows), and a DEFERRED transaction that read first would fail at once with `SQLITE_BUSY` when a leader beside the follower commits. A dry run writes `epoch` 0 in a `branch` record it keeps nothing of.
 - **Idempotency:** the txId is the key. A retry answers from the log (with `dryRun: false`); a key holding another kind of record, another merge group, or another `argsHash` is `IDEM_KEY_REUSED`; a malformed `argsHash` is `INVALID_OP`. A txId equal to an existing mergeId is refused by commits, undo, redo, branch create and set, checkpoint, cherry-pick and revert, and a merge refuses a mergeId that is a txId or whose `<mergeId>-<n>` another record holds (`IDEM_KEY_REUSED` both ways).
   - *Amended (owner decision 2026-11-16, D3):* the key's scope is §3.10's (principal + project + branch + kind + args hash); Batch Q builds it.
+  - *Defect (2026-11-19):* the built check (`commit::same_scope`, shared by commits and history writes) leaves out the principal (§3.11); tracked as a Gitea issue.
 - `branch.list` lists `main` too, with `createdBy: ""` (migration 0002's row).
 
 **Import** (Decisions 8, 10, 15, 33)
@@ -1150,6 +1160,7 @@ Task 19 ran in part on 2026-11-05: the dated results below. An item without one,
 - **A re-run that fails** is a conflict with the policy code it raised, blamed on the one unmirrored step that changed an entity the op changes, would create or the error names (a `font.pin` meeting another pin of its key, `FONT_PINNED`, is blamed on that pin). A stale tx that does not apply at its own base carries `details.baseRev` and a fix to resend against the head.
 - **Conflict detail** (Decision 17): `{txId, opIndex, reason, againstTx, details?, fix}`. Reasons: `REMOVED`, `SAME_EDGE`, `SAME_PARAM`, `DEPENDS_ON_SKIPPED`, `ALREADY_PRESENT`, `ID_COLLISION`, `UNDOES_TARGET_RECORDS`, `DROPPED` (excluded, not a conflict; 5E), `STRADDLES_CHECKPOINT` (§4.5), `NEIGHBOURS_GONE` (*Placement of restored items*), or a re-run's policy code. `CONFLICT` (exit 4) keeps the 4A detail fields from the first conflict and adds `details.conflicts`, the full list.
 - **Stale commits** take their frame from `state_near_head` (a rewind from the head through stored inverses, or a replay from the nearest snapshot, whichever touches fewer records), across the lineage.
+- *Amended (owner decision 2026-11-19, arch D41):* the same-branch write contract is **seen-rev plus footprints**. `fin` keeps planning each write at the current head (correct for relative addresses), so `baseRev` stays the head the write was planned at. Every read returns the rev it was taken at, and every write also carries **`seenRev`**, the rev its author last read, persisted as an optional record field (§3.2). The server refuses the write when anything in its conflict footprint changed in `(seenRev, head]`, and the conflict names the other author and what changed. Plugin commands follow the same rule with the invoking agent's `seenRev`. There are no advisory claims. Until the plan that builds arch D41 lands, a stale commit is judged only over `(baseRev, head]` as above, and a write planned at the head after another author's edit commits over it unjudged. Design: how the check treats records in `(seenRev, baseRev]`, which the plan saw at its head but the author did not; the conflict detail; which reads return their rev; and a write sent without `seenRev`, in the plan that builds arch D41.
 - **Placeholders:** `clip.restore` (`item.restore` since 4C) may name its item with a `$` id (internal ops only); replay hands the recorded id out through `BoundIds` (§3.2).
 
 ### 4.4 Merge, cherry-pick, revert
@@ -1202,6 +1213,7 @@ Task 19 ran in part on 2026-11-05: the dated results below. An item without one,
 - **`fin redo`:** the same with the undo record's stored inverse; `NOTHING_TO_REDO` after a new edit. One redo reverses one undo record, so it reverses a whole `undo --to`.
 - Merged records are undone on the target as one merge unit or with `revert`, never one by one.
 - Stacks are read from `record_links` (kind, author, links) and only the unit's records and the interval are parsed: 1,500 own records, about 13 ms per undo in a debug build.
+- *Superseded (owner decision 2026-11-19, arch D44):* undo is **per person, and agents are separate**. A person's stack spans their devices; records written before a subject existed (arch D53) are defined as the owner's; agent sessions keep their own stacks. A person undoes an agent's work through rollback, recorded as the person acting on that agent's transactions. Until the plan that builds arch D44 lands, stacks are keyed by `Tx.author` per (author, branch) as above (Decisions 22, 25), so one person on two devices with different `$FIN_AUTHOR` values has two stacks. Design: whether a person's stack stays per branch, how a record names its person and agent session, the stack key for legacy and `fin` authors, and how a rollback record names the agent's transactions, in the plan that builds arch D44.
 
 **Checkpoints**
 - `fin checkpoint <name>` appends a `checkpoint` record (no ops). Names follow the branch name rules and are not all digits (a seq); they are unique per branch among the branch's **own** checkpoints, case-insensitively (`NAME_TAKEN`, `details {name, branch, seq, txId}`). An archived branch refuses it (`BRANCH_ARCHIVED`).
@@ -1221,6 +1233,7 @@ Task 19 ran in part on 2026-11-05: the dated results below. An item without one,
 **Archiving**
 - Archived branches are hidden from `fin branch ls` (unless `--all`), kept, and addressed by id or `<name>#<id>`. They refuse writes (`BRANCH_ARCHIVED`, exit 3, `fix: fin branch archive <id> --restore`); they can still be a merge's source.
 - Squashing them is **deferred out of sub-project 4**: nothing before sub-project 6 needs it, and it needs its own two-phase delete.
+- *Amended (owner decision 2026-11-19, arch D42):* a branch has a set of **writer sessions**; a parent can add a child as a co-writer of its branch instead of forking. Forking a child branch stays the default for independent variants. A branch is archived only when no writer session is live, and review items, rollback, budgets and auto-merge gates are per author within a branch. Not built yet: today a branch has no writer set. Design: where membership is kept and how a co-writer joins and leaves, in the plan that builds arch D42.
 
 **Recovered branches** (Decisions 5, 8, 27–29; `fin-store::recover`)
 - **Listing:** `fin project recover` lists the current quarantine rows that nothing stands for yet as **groups**: runs of `parentHash` links on one branch. A row with two children on its branch, or a child on another branch, ends its group, and each child starts a child group (`children`). A group's id is its first record's hash12. Each group forks where `create` will fork it (`branch`, `forkSeq`, `forkHash`, `forkGroup`; `recordsBranch` is the records' own branch): at the first record's parent in `txs`, or, through rows already recovered, at the copy of the nearest recovered row (with the id remap learnt from the copies, so a later group continues an earlier recovery). Every group is planned against the database (fresh ids from a copy of the counters, nothing kept), so `problems` are exact: `ID_COLLISION`, `NO_COMMON_HISTORY`, `BRANCH_ARCHIVED` fork, policy failures, `NOTHING_TO_RECOVER`, `DEPENDS_ON_SKIPPED` for the children of a group that cannot be made; `notes` list rows it would leave (a rename whose name is now held, a branch that is gone). `recoverable` says whether it can be made.
@@ -1425,6 +1438,7 @@ The self-fence deadline is the last beat that passed every step + 2×TTL, for al
 - **When.** A held lease is released (§3.5's release write) after its idle window. Throughout the window, the branch had no commit, no unexported row, no write in flight and no bound session.
 - **The window scales with the storage kind:** 6 beats (30 s) on local disk and network storage, and 10 beats (10 min) on a sync folder, where every release and re-acquisition is an upload to every device.
 - **Bound sessions.** A lease is kept while a live session is bound to the branch. finisherd holds a binding (`Store::bind(branch)`, a guard) for each live sub-project 7 session on its own branch (sub-project 7 §5.1), and for each client that declares it edits a branch. A bound lease is still lost by evidence or by the self-fence, and it is re-acquired at the next write.
+- *Amended (owner decision 2026-11-19, arch D42):* a branch can have several writer sessions (§4.5 "Archiving"); each live writer session holds a binding, and the lease is kept while any is bound.
 - **The ordering rule.** Re-taking one's own released record needs no directory-cache wait.
 
 **The ordering rule is per branch** (§3.6).
@@ -1449,6 +1463,7 @@ Leases fence writers only within one folder. Across folders, as with a phone's p
 - **The receiving server** imports them and holds each one's lease in its folder as a relay. The lease record carries `relayFor: <device hash>`, a field reserved in stage 3's record version. Local writes to a relayed branch are refused with `PROJECT_READ_ONLY`, reason `REMOTE_OWNER` (`fix`: fork a child, `fin branch new --from <b>`).
 - **A pull** gives the phone every other branch as a read-only replica.
 - **Why.** Two devices can therefore never extend one branch without a fence. A phone's edits reach `main` by a merge on the server.
+- *Open design (2026-11-19, not an owner decision):* a later **transfer record** could reassign a branch's appender, so the device tag in a branch id would name the device that created it, not the permanent authority over it. To be decided in the sub-project 12 design.
 
 Sub-project 12 builds the RPC and the enforcement; stage 3 reserves the record field and the reason.
 
@@ -1466,13 +1481,15 @@ No upcaster and no dual write path: there are no users. Each stage raises the pr
 | 2 | `branch`/`branchSet` on their own log: `RECORD_FORMAT` 4 for those kinds. **4, not 3:** 3 is `drop`'s (5E Decision 4). Quarantine reason `ORPHANED` | a file holding one is 4/4; non-`main` segments otherwise 2/2 as today; `READER_VERSION` 4 | 3/3 | m0011, version only (as m0003); 11/11 | `branches[].readOnly` (subtree reasons) |
 | 3 | none | `epoch` = its branch's lease epoch (shape unchanged) | 4/4; `leases/` | m0012: lease state keyed by branch (new table); 12/12 | `leases` map, `beat`, `takeover --branch`, reasons `REMOTE_OWNER` (reserved), `LEASE_HELD.details.branch`; generated TS regenerated |
 
+*Amended (owner decision 2026-11-19, arch D40, D47):* stage 1's bump is model **v9** (8 → 9), not 7 → 8: model v8 lands first (§3.2, bump per change). It also carries arch D40's asset fields and the persisted parts of arch D47 (§4.9.6 stage 1), so its step is no longer an identity on shapes or for client txs. An older reader meets each stage's data as `NEWER_FORMAT`/`DB_TOO_NEW`, so each stage is a breaking step under arch D39 and keeps its refusals.
+
 #### 4.9.6 Stage plan
 
 Each stage is its own branch with its own `.work/` handoff file, a fresh review, and the full set (`cargo test --workspace`, `pnpm test`, `pnpm gates`, `pnpm e2e`) on Linux, macOS and Windows before it merges. Each stage marks its part of this section as built.
 
 **Stage 1: tags and namespaced ids, CORE-4** (2–3 agent-days).
 - *Records and formats:* stage 1's row of §4.9.5.
-- *Spec sections:* §3.1 (counters, `meta`), §3.2 (schema 8, the `INVALID_ID` grammar), §3.3, §3.4 (`devices/`, project file 2), §3.5 "Server identity" (instance identity, twins), §3.7 (`OLD_LAYOUT`), §3.9 (claim sets), §3.10 (codes), §4.1 (names, references, the "like an id" rule), §4.4, §4.5 (`try` names, recovery's ids), §4.6.
+- *Spec sections:* §3.1 (counters, `meta`), §3.2 (schema 9 per §4.9.5's amendment, the `INVALID_ID` grammar), §3.3, §3.4 (`devices/`, project file 2), §3.5 "Server identity" (instance identity, twins), §3.7 (`OLD_LAYOUT`), §3.9 (claim sets), §3.10 (codes), §4.1 (names, references, the "like an id" rule), §4.4, §4.5 (`try` names, recovery's ids), §4.6.
 - *Tests:*
   - golden tags for fixed project and server ids;
   - the first claim takes the smallest free `n`;
@@ -1489,6 +1506,7 @@ Each stage is its own branch with its own `.work/` handoff file, a fresh review,
   - `props_devices` (§4.6 item 7, ids half);
   - the `fin` and RPC contract fixtures re-blessed.
 - *Done:* every store-minted id is tagged; merge and pick both ways between two devices keep literal ids with no `ID_COLLISION`; old folders open `OLD_LAYOUT`; the full set passes.
+- *Amended (owner decision 2026-11-19, arch D40, D47):* stage 1's bump (model v9, §4.9.5) also carries **arch D40**, asset identity and location (§5.7: an optional content hash, a fingerprint without the mtime, `(root, relative path)` locations, and `asset.update` reshaped to a relative location), and the **persisted parts of arch D47** (§5.1: mask lists and generator items) where they are ready; what is not ready takes its own additive step (arch D39). Design: the 8 → 9 step for asset records (an absolute path has no root), which old folders need for their read-only `OLD_LAYOUT` open, the split of arch D47 between this bump and a later one, and whether arch D45's op upcaster lands before this bump (without it, plugin ops stamped with schema ≤ 8 are refused `PLUGIN_TX_INVALID`, first-class plugins spec §3.14), in the stage 1 plan.
 
 **Stage 2: per-branch logs, the orphan rule, fork scope, format 4** (3–4 agent-days).
 - *Records and formats:* stage 2's row of §4.9.5. The stage was planned as "format 3"; it is 4 (Owner check 2).
@@ -1526,6 +1544,8 @@ Each stage is its own branch with its own `.work/` handoff file, a fresh review,
   - one sync folder (iCloud Drive) for the advisory rows.
   Raw runs go in `archive/`, conclusions in §3.13.
 - *Done:* the suites pass; every cross-host row has 0 critical (no double holder of a branch, no unsafe takeover, no stale write applied, no id reuse, no acknowledged write lost); two servers write different branches concurrently; §3.13 records the results.
+
+**Storage seam (owner decision 2026-11-19, arch D55).** Stages 2 and 3 introduce `fin-store`'s `SegmentStore` (project-folder I/O) and `LeaseAuthority` traits, with the local filesystem as the only implementation and no behaviour change (§3). Design: which stage introduces which trait, in the stage 2 and 3 plans.
 
 #### 4.9.7 Owner check
 
@@ -1573,7 +1593,7 @@ Points where a decision meets existing code or another section in a way the owne
 | 25 | Replay checks every track an op's diff touched (B1). | §3.2 |
 | 26 | Markers never ripple; track lock is policy (`TRACK_LOCKED`). | §5.3 |
 | 27 | Effects: `effect.add` binds `$fx`; built-ins `colorAdjust`, `lut`, `blur`; sparse params validated by specs. | §5.2 |
-| 28 | Styles: presets `preset:<name>` plus project styles `st<n>`; a style names family, weight and italic. *As built:* `style.set` without a value resets. | §5.5 |
+| 28 | Styles: presets `preset:<name>` plus project styles `st<n>`; a style names family, weight and italic. *As built:* `style.set` without a value resets. *Superseded in part by arch D48 (2026-11-19): presets and safe zones are copied into the record when applied.* | §5.5 |
 | 29 | Font pins in the model; `font.pin\|unpin\|repin`; a same-hash pin is a no-op. *As built:* a same-hash pin whose fallback place is not held inserts it; the unpin use check is for client unpins only; a full unpin also touches `sha256` and `fallback`. | §5.6, §4.3 |
 | 30 | The pinned catalog `2026.11.1`. *Deviation:* Inter Regular and Bold come from **one variable TTF** at `rsms/inter` v4.1, not from the release zip's static members. | §5.6 |
 | 31 | The catalog licence gate, shared by Rust and `scripts/check-font-catalog.mjs`. *As built:* adds the `variable` and `sourceHost` rules. | §5.6 |
@@ -1620,6 +1640,7 @@ Points where a decision meets existing code or another section in a way the owne
 - **Speed:** a constant rational > 0; source time = `sourceIn + (t − start) × speed`. The source extent is policy. Ramps and reverse come later. A graphic's template time is `sourceIn + (t − start)` (speed 1), held at 0 before the template's start (§5.13).
 - **Item-relative times** (keyframe `at`, caption word times) are relative to the item start and anchored to the content (§4.3). Out-of-range values are kept, so inverses stay exact; eval clamps.
 - **Transitions** are stored on the track: `{id, between: [a, b], kind: crossfade | dissolve, duration, curve}`, valid only while `a` ends where `b` starts. Overlapping items on one track stay forbidden.
+- *Superseded (owner decision 2026-11-19, arch D47):* three item vocabularies open to plugin packs, while primitive ops stay kernel (arch D24 stands). An item carries a **list of masks** (matte asset, shape, track matte) in place of the single `mask?`; a **transition** is a kind name plus parameters, with a two-input shader ABI, in place of the closed `crossfade | dissolve`; and a **generator item** is a new item kind whose pixels come from a pack shader. Masks and generator items are persisted-format changes: they ride U2 stage 1's bump where they can (§4.9.6), otherwise their own additive step (arch D39). Transition params are designed in the 8H plan (first-class plugins spec §3.3). Until then the model above is what is built. Design: the mask list's shape and order, transition kind names and parameter validation, and the generator item's fields and id prefix, in the plan that builds arch D47.
 - **Fonts:** `Fonts {pins: {<key>: FontPin}, fallback: [<key>]}`, keys `"<family>|<weight>|<normal|italic>"`. `FontPin {family, weight, italic, face, sha256, size, format: ttf | otf | ttc, scripts, source: Catalog {entry, style, catalog} | Asset {asset}}` (§5.6).
 
 ### 5.2 Settings registry
@@ -1676,6 +1697,7 @@ Points where a decision meets existing code or another section in a way the owne
 
 - **Block:** `caption` items on caption tracks, `{words: [{text, start, end}], style, overrides, source?: {artifact, wordRange}}`; word times are relative to the item. **`captions::shown_words`** (with `hidden_before_start`/`hidden_after_end`) is the one rule for which words a caption shows, used by merge's seam, measurement, eval and pin planning; a zero-length word at an edge is shown.
 - **Styles:** `CaptionStyle` (registry scope `style`: text, colour, stroke, background box, highlight, position, `safeZone`, `maxChars`, `maxLines`, `gap`, `maxDuration`); built-in presets `preset:bold|clean|punch|subtitle` plus project styles `st<n>` through `style.add|set|remove` (`STYLE_IN_USE`). A default-equal stroke or box is dropped, so sets invert exactly. **Safe zones** (TikTok, Reels, Shorts, generic 9:16 and 16:9) are named data with their sources.
+- *Superseded (owner decision 2026-11-19, arch D48):* caption presets and safe zones are **copied into the record when applied**, so a later release cannot move existing captions; a name may be kept as provenance only. As built, a caption names `preset:<name>` as its style and a style names its `safeZone`, and both resolve from `fin-core::captions::presets` when a caption is evaluated or checked, so a release that changes a preset or a zone changes existing captions. Design: the copied shape, where the provenance name is kept, and how records that name a preset today read, in the plan that builds arch D48.
 - **Import** is the `fin caption import --track <t> (--words <json> | --srt <file>) --style <s> [--at]` command: `compose::caption_import` cuts blocks by the style's rule (max chars and lines, gap, max duration) into one `item.insert` per block (`$cap1…`). `captions::parse_srt(text, frame)` is lenient and reports repairs as warnings: sorted by start, an overlapping cue trimmed (`SRT_OVERLAP_TRIMMED`), tag-only (`SRT_EMPTY_CUE`) and sub-frame (`SRT_SHORT_CUE`) cues dropped, only real tags stripped, UTF-8 only; what it cannot read is `SRT_INVALID`. Words holding control characters are `INVALID_OP`.
 - **Edits:** `caption.setText` (words matched keep their times, the rest are distributed on the 1/1000 s grid, `captions::GRID`; a typed word it would time outside the caption is `INVALID_RANGE`), `caption.split` (before a word; binds `$cap`), `caption.merge` (`NOT_ADJACENT`; joins only the shown words; inverse `setWords` + strict trim + lift restore), `caption.setStyle` (with overrides), internal `caption.setWords` (carries the source, so undo is exact). `source.wordRange` follows split, merge and setText. `caption.split` records the item's `caption.words` and `caption.style`, and `caption.merge` its `caption.words`, so a stale `setText`/`setStyle`/undo over a split or merge conflicts (`SAME_PARAM`). *This reverses the plan's `split_after_set_text_reruns`.*
 - **Overflow:** a caption that overflows its style's safe zone or `maxLines` is `CAPTION_OVERFLOW {item, lines, maxLines, width, maxWidth, missing, opIndex}` (exit 3; `fix`: shorten, split, or reduce the size), checked once per tx at its end and only for what can change layout (`captions::check`: added captions not brought back by a restore, changes to shown words, the style reference, layout-path overrides, track or timeline; style changes on `text.*`, `background.padding`, `safeZone`, `maxLines`; pins; new timelines or tracks and resolution). Moves, trims showing the same words, colours and the undo of a delete measure nothing. Unmeasured captions are never checked (§5.6).
@@ -1707,6 +1729,7 @@ Points where a decision meets existing code or another section in a way the owne
 - `fin-probe` probes by magic bytes into `Probe {kind, duration?, video?, audio?, image?, lottie?, font?, lut?}`: MP4/MOV/M4A and WAV (`media`; audio-only files are `media` with no `video`), PNG/JPEG/WebP (`image`, `imagesize`), SVG (`svg`, `roxmltree`, px sizes only; any `<!ENTITY` declaration is refused before parsing; sanitising is sub-project 6), dotLottie (`lottieTemplate`: the manifest's first animation, slots by value shape, `fonts.list`; only the keys the probe needs are read, with size caps), TTF/OTF/TTC (`font`, through `font_info` and a whole-file SHA-256) and `.cube` (`lut`, sizes 2–64). Images and SVGs over 32,768 px a side are `UNSUPPORTED_CONTAINER` in the probe and `INVALID_RANGE` in `asset.add`.
 - **dotLottie versions** (review #41). **Decided (owner, 2026-11-09):** support simple v2 archives. A manifest `version` that is absent, `1` or `1.0` reads `animations/<id>.json`; `2` or `2.0` reads `a/<id>.json`; any other is `UNSUPPORTED_CONTAINER` with reason `unsupported dotLottie version …`. v2 extras are ignored.
 - `fin asset add` asks the server's `asset.probe` and commits the probed kind, echoing `kind`. Fixture writers for every kind are test hooks (`testHooks.writeFixture`).
+- *Superseded (owner decision 2026-11-19, arch D40):* asset records hold three fields of identity and location: (1) an optional full **content hash** (BLAKE3), filled lazily and required before the asset leaves the machine (cloud upload, bundle export); (2) a sampled **fingerprint** that no longer includes the mtime; (3) a **location** `(root, relative path)`, where root is the project folder or a registered library id. Absolute host paths live only in server-local state, never in records, and cache keys and artifact ids derive from the content identity, not from the mtime. As built, `Asset {path, fingerprint}` (`asset.add`) stores the absolute path `fin` resolved and `fp1:` (BLAKE3 over the size, the mtime and head, middle and tail samples; `fin_probe::fingerprint`). These changes, and `asset.update`'s reshaping to a relative location, ride U2 stage 1's bump (model v9, §4.9.6); until stage 1 builds them, the text above is what is built. Design: the field shapes, the library registry, when the hash is filled, and the fingerprint's next version, in the U2 stage 1 plan.
 
 ### 5.8 Interfaces: RPCs, `fin` commands, codes
 
@@ -1930,6 +1953,7 @@ Test-first; the validation repro is the regression test.
 #### 5.12.9 Model v6 (sub-project 6, plan 6C Task 5)
 
 - **`SCHEMA_VERSION` 6**: the registry gains the audio effect kinds (§5.2); the model's shape is unchanged (an effect is still `{id, kind, enabled, params}`). Steps v5 → v6 (`upgrade/snapshot_v5.rs`, `upgrade/record_v5.rs`, frozen) are identities; the bump makes an older reader refuse a v6 record (`NEWER_FORMAT`) instead of reading its audio effects as unknown kinds. Migration `m0008_audio_effects` (frozen) raises `formatVersion`/`minReaderVersion` to `"8"` (`DB_VERSION` 8). The eval corpus is relabelled to v6 (plan hashes unchanged). Sub-project 8's plugins-and-mattes bump moves to v7.
+- *Amended (owner decision 2026-11-19, arch D39):* a step like this one is **additive**: an older reader tolerates the unknown effect kinds instead of refusing the record, and the step gets no lock-out migration (§3.1, §3.2). As built, v6 refuses older readers as above.
 
 ## 6. Crate and file map
 
@@ -1944,6 +1968,8 @@ Test-first; the validation repro is the regression test.
 | `fin-node` | worker thread, maintenance tick, events; status/takeover/verify/rebuild/compact/txGet bindings | as built: `history.rs` (branch and history calls; `recover` long) | as built: `fonts/` (the font manager, provider, shared measurer, triggers, status), eval and `fonts.*` bindings |
 | `@finisher/contracts`, `finisherd` | new RPCs, `project.events`, hub endings | as built: `branch.*`, `history.*`, `project.recover` report; hubs keyed by branch id | as built: `eval.*` and `fonts.*` RPCs; no per-edit RPCs (edits through `tx.commit`) |
 | `fin` | `project *` commands | as built: `branch new\|ls\|rename\|archive\|default`, `merge`, `cherry-pick`, `revert`, `undo [--to]`, `redo`, `checkpoint`, `try`, `project recover` flags, global `--branch`, `fin-config.json` | as built: edit commands per group, `view/`, `status`, `schema param`, `eval`, `fonts` (no `fin-text`, `fin-fonts` or `fin-probe`) |
+
+*Amended (owner decision 2026-11-19, arch D55):* `fin-store` gains the `SegmentStore` and `LeaseAuthority` traits (§3), introduced during U2 stages 2–3 (§4.9.6); not built yet.
 
 ## 7. Research basis (summary)
 
