@@ -1,0 +1,362 @@
+// `media.frames` (6B-2 plan Task 16, Decisions 14, 15 and 17): the kind, the RPC's cache hits,
+// dedupe and GPU identity (the key carries the report's adapter; another identity is another
+// entry; `adapterChanged` re-keys once; an answer without a driver identity is probed again; no
+// GPU refuses), reach, and the entry's check at commit. The end-to-end rows run the real worker
+// and cache on SwiftShader/lavapipe (`FIN_GPU=software`); a host without any adapter skips them
+// (`FIN_REQUIRE_GPU=1` fails instead). The identity rows run the service over fakes.
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { FinError, JobView } from "@finisher/contracts";
+import type { EntryMeta, FeedGpu, FramesParams, GpuAdapter } from "@finisher/core-types";
+import { Engine, mediaFeedGpu, mediaFramesPlan, validateJobParams } from "@finisher/fin-node";
+import { Effect } from "effect";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
+import { finError, toFinError } from "../src/errors.ts";
+import { MEDIA_FRAMES, framesDedupe, framesItems, mediaFramesKind } from "../src/jobs/kinds/media.frames.ts";
+import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
+import { mediaCapabilities } from "../src/media/caps.ts";
+import { checkFeedEntry, decodeFeedIndex } from "../src/media/frames-entry.ts";
+import { type FramesServiceDeps, makeFramesService } from "../src/media/frames.ts";
+import { closeTestEngines, testEngine } from "./support/jobs.ts";
+import { inProject, makeAv1Fixture } from "./support/media.ts";
+import { closeCaches, openCache } from "./support/media-caches.ts";
+
+const GPU_REQUIRED = process.env.FIN_REQUIRE_GPU === "1";
+const OWNER = { kind: "local", id: "local" } as const;
+
+let work: string;
+let media: string;
+const engines: Engine[] = [];
+
+beforeAll(() => {
+  process.env.FIN_GPU ??= "software";
+  work = realpathSync(mkdtempSync(join(tmpdir(), "fin-frames-")));
+  media = join(work, "clip.mp4");
+  makeAv1Fixture(media, 12);
+}, 600_000);
+
+afterEach(async () => {
+  await closeTestEngines();
+  for (const e of engines.splice(0)) await e.close();
+  await closeCaches();
+});
+
+afterAll(() => rmSync(work, { recursive: true, force: true }));
+
+const run = <A>(e: Effect.Effect<A, FinError>) => Effect.runPromise(e);
+const fail = <A>(e: Effect.Effect<A, FinError>) => Effect.runPromise(Effect.flip(e));
+
+const ADAPTER: GpuAdapter = {
+  backend: "vulkan",
+  deviceType: "Cpu",
+  name: "llvmpipe",
+  vendor: 0x10005,
+  device: 0,
+  driverMajor: 25,
+  software: true,
+  adaptersSeen: 1,
+  pick: "software",
+  pinned: false,
+  pinSource: "none",
+  driverId: "0123456789abcdef",
+};
+
+const MEDIA_INFO = {
+  container: "mp4",
+  duration: "2/5",
+  video: {
+    codec: "av1",
+    fourcc: "av01",
+    bitDepth: 8,
+    chroma: "yuv420",
+    coded: { width: 160, height: 90 },
+    display: { width: 160, height: 90 },
+    rotation: 0,
+    pixelAspect: "1",
+    colour: { primaries: "bt709", transfer: "bt709", matrix: "bt709", range: "limited", siting: "left" },
+    nominalRate: "30",
+    vfr: false,
+    frames: 12,
+  },
+};
+
+const REPORT = (gpu: unknown = ADAPTER) => ({ gpu, codecs: [{ codec: "av1", bitDepth: 8, backends: [{ name: "dav1d", direction: "decode", hw: false }] }] });
+
+/** A service over fakes: one project `p1` with video asset `a1` (fingerprint `fp`), the report `report`, jobs answered by `answer`. */
+function fakes(opts: { report?: unknown; reprobed?: unknown; answer?: (params: FramesParams, n: number) => Partial<JobView>; hits?: Set<string> } = {}) {
+  const dir = mkdtempSync(join(work, "fake-"));
+  writeFileSync(join(dir, "clip.mp4"), "x");
+  const submitted: FramesParams[] = [];
+  let reprobes = 0;
+  const deps: FramesServiceDeps = {
+    registry: {
+      ensure: (id: string) => (id === "p1" ? Effect.void : Effect.fail(finError("PROJECT_NOT_FOUND", `no project ${id}`, { projectId: id }))),
+      resolveBranch: (_: string, b: string) => Effect.succeed(b),
+      snapshot: () => Effect.succeed({ rev: 1, project: { assets: { a1: { kind: "media", path: "clip.mp4", fingerprint: "fp", video: { width: 160, height: 90 } } } }, generation: { incarnation: "i", n: 1 } }),
+      dirOf: () => dir,
+    } as never,
+    engine: {
+      submit: (_owner: unknown, req: { params: unknown }) => {
+        const p = req.params as FramesParams;
+        submitted.push(p);
+        const v = { id: `j${submitted.length}`, kind: MEDIA_FRAMES, state: "succeeded", result: { items: {} }, ...opts.answer?.(p, submitted.length) };
+        return Effect.succeed(v as JobView);
+      },
+      wait: (ids: ReadonlyArray<string>) => Effect.succeed(ids.map((id) => ({ id, state: "succeeded" })) as never),
+      get: () => Effect.die("unused"),
+    } as never,
+    capabilities: () => Effect.succeed(opts.report ?? REPORT()),
+    reprobe: () => {
+      reprobes++;
+      return Effect.succeed(opts.reprobed ?? REPORT());
+    },
+    cache: () =>
+      ({
+        lookup: async (key: string) => (opts.hits?.has(key) === true ? ({ key } as unknown as EntryMeta) : null),
+        entryDir: (key: string) => (opts.hits?.has(key) === true ? join(dir, "entry") : null),
+        serve: async () => undefined,
+      }) as never,
+    probe: async () => JSON.stringify({ media: MEDIA_INFO }),
+  };
+  return { deps, submitted, reprobes: () => reprobes, service: makeFramesService(deps) };
+}
+
+const STRIDE = { stride: { everyFrames: 1 } } as const;
+const REQ = { projectId: "p1", asset: "a1", sample: STRIDE, wait: true } as const;
+
+const planFor = (gpu: FeedGpu) =>
+  mediaFramesPlan({ fingerprint: "fp", sample: STRIDE, gpu, sourceCodec: "av1", decoders: ["dav1d"], display: { width: 160, height: 90 }, sourceFrames: 12, duration: "2/5" });
+
+describe("the kind", () => {
+  const kind = () => mediaFramesKind({ serverData: "/sd", projects: { onBranch: () => Effect.die(0) }, cache: () => undefined });
+  const params = (): FramesParams => {
+    const gpu = mediaFeedGpu(ADAPTER)!;
+    const p = planFor(gpu);
+    return { source: { fingerprint: "fp", asset: "a1" }, sample: STRIDE, maxSide: p.maxSide, format: p.format, gpu, decoderClass: p.decoderClass, display: { width: 160, height: 90 }, frames: p.frames, chunks: p.chunks, key: p.key };
+  };
+
+  test("normal, cold, gpu, an item per chunk, identity by the cache key, poison remembered", () => {
+    const k = kind();
+    expect(k).toMatchObject({ kind: MEDIA_FRAMES, version: 1, family: "media", warm: false, defaultPriority: "normal", rememberPoison: true });
+    expect((k.resources as () => unknown)()).toEqual(["gpu"]);
+    expect(k.batch!.items(params())).toEqual(["0"]);
+    expect(framesItems({ ...params(), chunks: 3 })).toEqual(["0", "1", "2"]);
+    expect(k.batch!.restrict(params(), ["0"])).toEqual({ ...params(), only: ["0"] });
+    expect(k.dedupe!(params())).toBe(framesDedupe(params()));
+    expect(k.dedupe!(params())).toBe(JSON.stringify([MEDIA_FRAMES, params().key]));
+    const files = k.files as (p: FramesParams) => ReadonlyArray<{ name: string }>;
+    expect(files(params()).map((f) => f.name)).toEqual(["in/manifest.json", "out/"]);
+  });
+
+  test("params are fin-media's FramesParams: sizes, counts, chunks and the key are checked", () => {
+    expect(validateJobParams(MEDIA_FRAMES, 1, params())).toMatchObject({ ok: true });
+    expect(validateJobParams(MEDIA_FRAMES, 1, { ...params(), key: "x" })).toMatchObject({ ok: false });
+    expect(validateJobParams(MEDIA_FRAMES, 1, { ...params(), maxSide: 4096 })).toMatchObject({ ok: false });
+    expect(validateJobParams(MEDIA_FRAMES, 1, { ...params(), chunks: 2 })).toMatchObject({ ok: false });
+    expect(validateJobParams(MEDIA_FRAMES, 1, { ...params(), only: ["9"] })).toMatchObject({ ok: false });
+    expect(validateJobParams(MEDIA_FRAMES, 1, { ...params(), proxy: "x" })).toMatchObject({ ok: false });
+  });
+});
+
+describe("the GPU identity", () => {
+  test("the key carries the pinned adapter's identity", async () => {
+    const f = fakes();
+    await run(f.service.request(OWNER, REQ));
+    const gpu = mediaFeedGpu(ADAPTER)!;
+    expect(f.submitted[0]!.gpu).toEqual(gpu);
+    expect(f.submitted[0]!.gpu).toMatchObject({ backend: "vulkan", name: "llvmpipe", driverId: "0123456789abcdef" });
+    expect(f.submitted[0]!.key).toBe(planFor(gpu).key);
+  });
+
+  test("a different GPU identity misses the cache", async () => {
+    const pinned = mediaFeedGpu(ADAPTER)!;
+    const hits = new Set([planFor(pinned).key]);
+    // The pinned adapter's entry is cached: a hit (and `checkFeedEntry` of a missing entry fails, so the fake's `entryDir` must not be read).
+    const other = { ...ADAPTER, driverId: "fedcba9876543210" };
+    const f = fakes({ report: REPORT(other), hits });
+    await run(f.service.request(OWNER, REQ));
+    expect(f.submitted).toHaveLength(1);
+    expect(f.submitted[0]!.key).not.toBe(planFor(pinned).key);
+    expect(f.submitted[0]!.gpu.driverId).toBe("fedcba9876543210");
+  });
+
+  test("adapterChanged re-keys once, then fails", async () => {
+    const actual: FeedGpu = { backend: "vulkan", name: "AMD Radeon RX 9070 XT", vendor: 0x1002, device: 0x7550, software: false, driverId: "00112233445566aa" };
+    const changed = { state: "failed", error: { code: "GPU_UNAVAILABLE", message: "another GPU", details: { reason: "adapterChanged", actual } } } as Partial<JobView>;
+    // The worker's GPU differs once: the request is planned again with its identity, and succeeds.
+    const once = fakes({ answer: (_, n) => (n === 1 ? changed : {}) });
+    const a = await run(once.service.request(OWNER, REQ));
+    expect(once.submitted).toHaveLength(2);
+    expect(once.submitted[1]!.gpu).toEqual(actual);
+    expect(once.submitted[1]!.key).toBe(planFor(actual).key);
+    expect(a).toMatchObject({ key: planFor(actual).key, state: "ready" });
+    // It differs again: the request fails, no loop.
+    const twice = fakes({ answer: () => changed });
+    const e = await fail(twice.service.request(OWNER, REQ));
+    expect(e).toMatchObject({ code: "GPU_UNAVAILABLE", details: { reason: "adapterChanged" } });
+    expect(twice.submitted).toHaveLength(2);
+  });
+
+  test("an answer without driver_id is re-probed first", async () => {
+    const { driverId: _, ...old } = ADAPTER;
+    const f = fakes({ report: REPORT(old) });
+    await run(f.service.request(OWNER, REQ));
+    expect(f.reprobes()).toBe(1);
+    expect(f.submitted[0]!.gpu.driverId).toBe("0123456789abcdef");
+    // The probe answers without one too: refused before any job.
+    const g = fakes({ report: REPORT(old), reprobed: REPORT(old) });
+    expect(await fail(g.service.request(OWNER, REQ))).toMatchObject({ code: "GPU_UNAVAILABLE", details: { reason: "driverUnknown" } });
+    expect(g.submitted).toHaveLength(0);
+  });
+
+  test("no GPU refuses with GPU_UNAVAILABLE", async () => {
+    const f = fakes({ report: { codecs: REPORT().codecs } });
+    expect(await fail(f.service.request(OWNER, REQ))).toMatchObject({ code: "GPU_UNAVAILABLE", details: { reason: "noAdapter" } });
+    expect(f.submitted).toHaveLength(0);
+  });
+
+  test("an adapter without driver strings is named by its backend, name and OS build", () => {
+    // wgpu's Metal backend: no PCI ids, `driver_id("", "")` (review B1).
+    const mac = { ...ADAPTER, backend: "metal", name: "Apple M2", vendor: 0, device: 0, software: false, driverId: "2d3adedff11b61f1" };
+    const a = mediaFeedGpu(mac)!;
+    const b = mediaFeedGpu({ ...mac, name: "Apple M3" })!;
+    expect(a.driverId).not.toBe(mac.driverId);
+    expect(a.driverId).not.toBe(b.driverId);
+  });
+});
+
+describe("reach and the entry", () => {
+  test("reach: another project's asset is NOT_FOUND", async () => {
+    const f = fakes();
+    expect((await fail(f.service.request(OWNER, { ...REQ, asset: "a404" }))).code).toBe("ASSET_NOT_FOUND");
+    expect((await fail(f.service.request(OWNER, { ...REQ, projectId: "p2" }))).code).toBe("PROJECT_NOT_FOUND");
+    expect(f.submitted).toHaveLength(0);
+  });
+
+  test("an offline original is ORIGINALS_MISSING, its path not named", async () => {
+    const f = fakes();
+    rmSync(join(f.deps.registry.dirOf("p1")!, "clip.mp4"));
+    const e = await fail(f.service.request(OWNER, REQ));
+    expect(e).toMatchObject({ code: "ORIGINALS_MISSING", details: { asset: "a1" } });
+    expect(JSON.stringify(e)).not.toContain(work);
+  });
+
+  test("meta and files are checked at commit", async () => {
+    const gpu = mediaFeedGpu(ADAPTER)!;
+    const plan = planFor(gpu);
+    const p: FramesParams = { source: { fingerprint: "fp", asset: "a1" }, sample: STRIDE, maxSide: plan.maxSide, format: "gray8", gpu, decoderClass: plan.decoderClass, display: { width: 160, height: 90 }, frames: 12, chunks: 1, key: plan.key };
+    const dir = mkdtempSync(join(work, "entry-"));
+    const w = plan.width;
+    const h = plan.height;
+    const meta = { version: 1, width: w, height: h, format: "gray8", colour: { primaries: "bt709", transfer: "srgb", range: "full" }, frames: 12, chunkFrames: 12, outOfRange: 0, rotationApplied: 0, decoder: { backend: "dav1d", class: "software" }, gpu };
+    const index = (offsets: (i: number) => number) => {
+      const b = Buffer.alloc(16 + 22 * 12);
+      b.write("FINFRIX\0", 0, "latin1");
+      b.writeUInt32LE(1, 8);
+      b.writeUInt32LE(12, 12);
+      for (let i = 0; i < 12; i++) {
+        const at = 16 + 22 * i;
+        b.writeUInt32LE(i, at);
+        b.writeBigInt64LE(BigInt(i), at + 4);
+        b.writeUInt32LE(30, at + 12);
+        b.writeUInt16LE(0, at + 16);
+        b.writeUInt32LE(offsets(i), at + 18);
+      }
+      return b;
+    };
+    const write = (m: object, idx: Buffer, chunkBytes: number) => {
+      writeFileSync(join(dir, "feed.json"), JSON.stringify(m));
+      writeFileSync(join(dir, "index.bin"), idx);
+      writeFileSync(join(dir, "frames-0.bin"), Buffer.alloc(chunkBytes));
+    };
+    write(meta, index((i) => i * w * h), 12 * w * h);
+    expect(await checkFeedEntry(dir, p)).toEqual({ key: plan.key, width: w, height: h, frames: 12, chunks: 1, outOfRange: 0, decoder: meta.decoder, gpu, toneMapped: false });
+    expect(decodeFeedIndex(readFileSync(join(dir, "index.bin")))).toHaveLength(12);
+    const corrupt = async () => (await checkFeedEntry(dir, p).then(() => null, (e: FinError) => e))?.details;
+    // A frame at another offset than the layout's.
+    write(meta, index((i) => (i === 5 ? 0 : i * w * h)), 12 * w * h);
+    expect(await corrupt()).toEqual({ at: "index.bin" });
+    // A chunk short of its frames.
+    write(meta, index((i) => i * w * h), 12 * w * h - 1);
+    expect(await corrupt()).toEqual({ at: "frames-0.bin" });
+    // Made on another GPU, or more frames than planned.
+    write({ ...meta, gpu: { ...gpu, driverId: "ffffffffffffffff" } }, index((i) => i * w * h), 12 * w * h);
+    expect(await corrupt()).toEqual({ at: "feed.json" });
+    write({ ...meta, frames: 13 }, index((i) => i * w * h), 12 * w * h);
+    expect(await corrupt()).toEqual({ at: "feed.json" });
+    // Not an index.
+    writeFileSync(join(dir, "feed.json"), JSON.stringify(meta));
+    writeFileSync(join(dir, "index.bin"), "not an index");
+    expect(await corrupt()).toEqual({ at: "index.bin" });
+  });
+});
+
+const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: 2, ops });
+
+/** A real engine with the media kinds, the cache and the frames service over one project with asset `a1` on the clip. */
+async function setup() {
+  const serverData = realpathSync(mkdtempSync(join(work, "sd-")));
+  const dir = join(mkdtempSync(join(work, "proj-")), "p");
+  mkdirSync(dir, { recursive: true });
+  const engine = await Engine.create(serverData, dir, "Frames", "30");
+  engines.push(engine);
+  const a1 = inProject(dir, media);
+  await engine.commit(tx("t1", 0, [{ op: "asset.add", id: "$a1", path: a1, duration: "2/5", video: { width: 160, height: 90, rate: "30" }, fingerprint: "fp-a1" }]));
+  const cache = await openCache(serverData);
+  let caps: ReturnType<typeof mediaCapabilities> | undefined;
+  const projects = {
+    onBranch: <A>(projectId: string, branch: string, f: (e: Engine, b: string) => Promise<string>) =>
+      projectId !== engine.projectId ? Effect.fail(toFinError(new Error("unknown project"))) : Effect.tryPromise({ try: async () => JSON.parse(await f(engine, branch)) as A, catch: toFinError }),
+    prepareMediaJob: () => Effect.die("unused"),
+    dirOf: (projectId: string) => (projectId === engine.projectId ? dir : undefined),
+  };
+  const t = await testEngine({ serverData, register: (r) => registerMediaKinds(r, { serverData, projects, proxy: { cache: () => cache, report: () => caps?.current() } }) });
+  caps = mediaCapabilities({ engine: t.engine });
+  const registry = {
+    ensure: () => Effect.void,
+    resolveBranch: (_: string, b: string) => Effect.succeed(b),
+    snapshot: (_: string, b: string) => Effect.tryPromise({ try: async () => JSON.parse(await engine.snapshot(b)) as { rev: number; project: unknown; generation: { incarnation: string; n: number } }, catch: toFinError }),
+    dirOf: projects.dirOf,
+  };
+  const frames = makeFramesService({ registry, engine: t.engine, capabilities: caps, reprobe: caps, cache: () => cache });
+  return { t, cache, frames, pid: engine.projectId };
+}
+
+/** Whether a failure is the GPU's absence (the test then stops, unless the GPU is required). */
+function noGpu(e: { code: string } | null | undefined): boolean {
+  if (e?.code !== "GPU_UNAVAILABLE") return false;
+  if (GPU_REQUIRED) throw new Error("FIN_REQUIRE_GPU=1 but the worker has no GPU adapter");
+  console.warn("media.frames: no GPU adapter here; set FIN_REQUIRE_GPU=1 to fail instead");
+  return true;
+}
+
+describe("the job and the RPC", () => {
+  test("cache hit answers without a job", async () => {
+    const { cache, frames, pid } = await setup();
+    const made = await Effect.runPromise(Effect.result(frames.request(OWNER, { projectId: pid, asset: "a1", sample: { rate: { fps: "10" } }, maxSide: 64 })));
+    if (made._tag === "Failure" && noGpu(made.failure)) return;
+    if (made._tag === "Failure") throw made.failure;
+    const a = made.success;
+    expect(a).toMatchObject({ state: "ready", result: { width: 64, height: 36, chunks: 1, decoder: { backend: expect.any(String) } } });
+    expect(a.job).toBeDefined();
+    const meta = (await cache.lookup(a.key)) as EntryMeta;
+    expect(meta).toMatchObject({ recipe: "frames", fingerprint: "fp-a1" });
+    expect(meta.files.map((f) => f.name).sort()).toEqual(["feed.json", "frames-0.bin", "index.bin"]);
+    expect(await cache.projectsOf(a.key)).toEqual([pid]);
+    // Asked again: from the cache, no job.
+    const again = await run(frames.request(OWNER, { projectId: pid, asset: "a1", sample: { rate: { fps: "10" } }, maxSide: 64 }));
+    expect(again).toEqual({ key: a.key, state: "ready", cached: true, result: a.result });
+  }, 300_000);
+
+  test("dedupe by key joins a running job", async () => {
+    const { frames, pid } = await setup();
+    const req = { projectId: pid, asset: "a1", sample: { stride: { everyFrames: 2 } }, maxSide: 32, wait: false } as const;
+    const first = await Effect.runPromise(Effect.result(frames.request(OWNER, req)));
+    if (first._tag === "Failure" && noGpu(first.failure)) return;
+    if (first._tag === "Failure") throw first.failure;
+    const second = await run(frames.request(OWNER, req));
+    expect(second.key).toBe(first.success.key);
+    if (first.success.state === "making" && second.state === "making") expect(second.job).toBe(first.success.job);
+  }, 300_000);
+});

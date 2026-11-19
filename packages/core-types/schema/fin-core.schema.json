@@ -7672,6 +7672,13 @@
           "description": "The branch whose head names the asset (`main` when absent). Host only.",
           "type": "string"
         },
+        "chunks": {
+          "description": "The chunks the host planned ([`FramesPlan::chunks`]): the job's items, one each. A rate\nthat ends before its planned count (at the video's end) leaves the last ones empty.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
         "decoderClass": {
           "allOf": [
             {
@@ -7745,6 +7752,7 @@
         "decoderClass",
         "display",
         "frames",
+        "chunks",
         "key"
       ],
       "type": "object"

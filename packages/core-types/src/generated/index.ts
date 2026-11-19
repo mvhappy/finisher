@@ -8527,6 +8527,11 @@ export interface FramesParams {
    */
   branch?: string;
   /**
+   * The chunks the host planned ([`FramesPlan::chunks`]): the job's items, one each. A rate
+   * that ends before its planned count (at the video's end) leaves the last ones empty.
+   */
+  chunks: number;
+  /**
    * The vendor class the host expects the original's decoder to have (part of the key).
    */
   decoderClass: VendorClass;

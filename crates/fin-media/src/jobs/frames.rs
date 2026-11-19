@@ -112,6 +112,9 @@ pub struct FramesParams {
     pub display: Size,
     /// The feed frames the host planned ([`sample_count`]); the items follow from it.
     pub frames: u32,
+    /// The chunks the host planned ([`FramesPlan::chunks`]): the job's items, one each. A rate
+    /// that ends before its planned count (at the video's end) leaves the last ones empty.
+    pub chunks: u16,
     /// [`frames_key`] of the fields above.
     pub key: String,
     /// The chunks still to make (a retry after a crash); all of them when absent.
@@ -154,8 +157,7 @@ impl FramesParams {
 
     /// The job's items: `"0"`, `"1"`, … one per chunk (none when the params do not check).
     pub fn items(&self) -> Vec<String> {
-        self.layout()
-            .map_or_else(|_| Vec::new(), |l| chunk_items(l.chunks))
+        chunk_items(self.chunks)
     }
 
     /// The items this run makes: `only`, or every item.
@@ -185,6 +187,12 @@ impl FramesParams {
         CacheKey::parse(&self.key)
             .map_err(|_| invalid("key", "64 lower-case hex digits".into()))?;
         let layout = self.layout()?;
+        if layout.chunks != self.chunks {
+            return Err(invalid(
+                "chunks",
+                format!("the plan's {} chunks, not {}", layout.chunks, self.chunks),
+            ));
+        }
         if let Some(only) = &self.only {
             let all = chunk_items(layout.chunks);
             let mut seen = std::collections::BTreeSet::new();

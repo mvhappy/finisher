@@ -33,7 +33,9 @@ use fin_core::CoreError;
 use serde_json::json;
 
 use crate::info::Size;
-use crate::jobs::FeedFormat;
+use crate::jobs::{FeedFormat, FeedMeta};
+use crate::media_corrupt;
+use index_bin::FeedIndexEntry;
 
 /// The feed's own version, in the key params (`feedVersion`): bumped with any change to the
 /// pixels a feed holds that `RENDER_VERSION` does not cover.
@@ -136,4 +138,67 @@ impl ChunkLayout {
         let start = (k as u32 * self.per_chunk).min(self.frames);
         start..start + self.chunk_frames(k)
     }
+}
+
+fn corrupt(at: &str, message: String) -> CoreError {
+    media_corrupt(format!("frame feed {at}: {message}"), json!(at))
+}
+
+/// Checks a feed entry before it is listed (review O3): `index.bin`'s `entries` hold one record
+/// per frame of `meta` (`feed.json`), each in the chunk and at the offset the layout puts it
+/// (`chunk_frames` whole frames a chunk, back to back), and `chunk_sizes` (of `frames-0.bin`,
+/// `frames-1.bin`, …) are exactly their frames' bytes. `MEDIA_CORRUPT {at}` otherwise. The host
+/// makes the same check (`finisherd`'s `media/frames-entry.ts`) before it commits the entry.
+pub fn check_entry(
+    entries: &[FeedIndexEntry],
+    meta: &FeedMeta,
+    chunk_sizes: &[u64],
+) -> Result<(), CoreError> {
+    if meta.width == 0 || meta.height == 0 || meta.chunk_frames == 0 || meta.frames == 0 {
+        return Err(corrupt("feed.json", "an empty size or count".into()));
+    }
+    let frame = meta.width as u64 * meta.height as u64 * meta.format.bytes_per_pixel() as u64;
+    let chunks = meta.frames.div_ceil(meta.chunk_frames) as usize;
+    if chunk_sizes.len() != chunks {
+        return Err(corrupt(
+            "feed.json",
+            format!(
+                "{chunks} chunks for {} frames, {} made",
+                meta.frames,
+                chunk_sizes.len()
+            ),
+        ));
+    }
+    if entries.len() != meta.frames as usize {
+        return Err(corrupt(
+            INDEX_FILE,
+            format!("{} records for {} frames", entries.len(), meta.frames),
+        ));
+    }
+    for (i, e) in entries.iter().enumerate() {
+        let i = i as u64;
+        let (chunk, offset) = (
+            i / meta.chunk_frames as u64,
+            (i % meta.chunk_frames as u64) * frame,
+        );
+        if e.chunk as u64 != chunk || e.offset as u64 != offset {
+            return Err(corrupt(
+                INDEX_FILE,
+                format!(
+                    "frame {i} is at chunk {} offset {}, its layout puts it at {chunk}:{offset}",
+                    e.chunk, e.offset
+                ),
+            ));
+        }
+    }
+    for (k, &size) in chunk_sizes.iter().enumerate() {
+        let n = (meta.frames - k as u32 * meta.chunk_frames).min(meta.chunk_frames);
+        if size != n as u64 * frame {
+            return Err(corrupt(
+                &chunk_name(k as u16),
+                format!("{size} bytes, its {n} frames are {}", n as u64 * frame),
+            ));
+        }
+    }
+    Ok(())
 }

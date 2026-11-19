@@ -8,8 +8,8 @@ use fin_media::cache::{CacheKey, FRAMES, RECIPES};
 use fin_media::frames::gpu::{EMPTY_DRIVER_ID, product_build_version};
 use fin_media::frames::index_bin::{self, FeedIndexEntry};
 use fin_media::frames::{
-    CHUNK_BYTES, ChunkLayout, FEED_LIMITS, MAX_FEED_BYTES, MAX_FEED_FRAMES, chunk_name, feed_size,
-    out_of_range, sample_count, sample_frames,
+    CHUNK_BYTES, ChunkLayout, FEED_LIMITS, MAX_FEED_BYTES, MAX_FEED_FRAMES, check_entry,
+    chunk_name, feed_size, out_of_range, sample_count, sample_frames,
 };
 use fin_media::jobs::{
     DecoderUsed, FeedColour, FeedFormat, FeedGpu, FeedMeta, FramesParams, FramesPlanRequest,
@@ -44,7 +44,7 @@ fn params(sample: FramesSample, frames: u32) -> FramesParams {
         &gpu(),
         VendorClass::Software,
     );
-    FramesParams {
+    let mut p = FramesParams {
         source: FramesSource {
             fingerprint: "fp".into(),
             asset: "a1".into(),
@@ -57,11 +57,14 @@ fn params(sample: FramesSample, frames: u32) -> FramesParams {
         decoder_class: VendorClass::Software,
         display: Size::new(1920, 1080),
         frames,
+        chunks: 0,
         key: key.to_string(),
         only: None,
         project_id: None,
         branch: None,
-    }
+    };
+    p.chunks = p.layout().map_or(0, |l| l.chunks);
+    p
 }
 
 fn code<T>(r: Result<T, fin_core::CoreError>) -> (String, serde_json::Value) {
@@ -564,6 +567,7 @@ fn plan_counts_and_keys_like_the_params() {
     let mut p = params(FramesSample::Stride { every_frames: 1 }, 1000);
     assert_eq!(plan.key, p.key);
     p.frames = plan.frames;
+    p.chunks = plan.chunks;
     assert_eq!(plan.items, p.items());
     assert_eq!(plan.chunks as usize, plan.items.len());
     // No decoder for the codec.
@@ -778,4 +782,82 @@ fn result_and_feed_json_report_out_of_range_times() {
     let v = serde_json::to_value(&meta).unwrap();
     assert_eq!(v["outOfRange"], 24);
     assert_eq!(serde_json::from_value::<FeedMeta>(v).unwrap(), meta);
+}
+
+#[test]
+fn chunks_are_planned_and_checked() {
+    // 256 × 144 rgb8: 151 frames a chunk, so 400 frames are 3 chunks, the host's items.
+    let mut p = params(FramesSample::Stride { every_frames: 1 }, 400);
+    assert_eq!(p.chunks, 3);
+    assert_eq!(p.items(), ["0", "1", "2"]);
+    p.check().unwrap();
+    // Params whose chunks are not the layout's are refused (the items would not be the feed's).
+    p.chunks = 2;
+    let (c, det) = code(p.check());
+    assert_eq!(c, "JOB_PARAMS_INVALID");
+    assert_eq!(det["field"], "chunks");
+    assert_eq!(p.items(), ["0", "1"], "the items follow the planned chunks");
+}
+
+#[test]
+fn check_entry_matches_index_meta_and_chunks() {
+    // 12 gray8 frames of 32 × 18, 5 a chunk (as if): chunks of 5, 5 and 2 frames (review O3).
+    let fb = 32 * 18;
+    let meta = FeedMeta {
+        version: 1,
+        width: 32,
+        height: 18,
+        format: FeedFormat::Gray8,
+        colour: FeedColour::FEED,
+        frames: 12,
+        chunk_frames: 5,
+        out_of_range: 0,
+        rotation_applied: fin_media::Rotation::R0,
+        tone_mapped: None,
+        decoder: DecoderUsed {
+            backend: "dav1d".into(),
+            class: VendorClass::Software,
+        },
+        gpu: gpu(),
+    };
+    let entries: Vec<FeedIndexEntry> = (0..12u32)
+        .map(|i| FeedIndexEntry {
+            original_index: i,
+            pts: r(i as i64, 30),
+            chunk: (i / 5) as u16,
+            offset: (i % 5) * fb,
+        })
+        .collect();
+    let sizes = [5 * fb as u64, 5 * fb as u64, 2 * fb as u64];
+    check_entry(&entries, &meta, &sizes).unwrap();
+    let corrupt = |e: &[FeedIndexEntry], m: &FeedMeta, s: &[u64]| {
+        let err = check_entry(e, m, s).unwrap_err();
+        assert_eq!(err.code, "MEDIA_CORRUPT");
+        err.details["at"].as_str().unwrap().to_string()
+    };
+    // A record at another offset, or in another chunk.
+    let mut moved = entries.clone();
+    moved[6].offset = 0;
+    assert_eq!(corrupt(&moved, &meta, &sizes), "index.bin");
+    let mut other = entries.clone();
+    other[4].chunk = 1;
+    assert_eq!(corrupt(&other, &meta, &sizes), "index.bin");
+    // A record short or over.
+    assert_eq!(corrupt(&entries[..11], &meta, &sizes), "index.bin");
+    // A chunk of the wrong length, a chunk missing or one too many.
+    assert_eq!(
+        corrupt(&entries, &meta, &[5 * fb as u64, 5 * fb as u64, 1]),
+        "frames-2.bin"
+    );
+    assert_eq!(corrupt(&entries, &meta, &sizes[..2]), "feed.json");
+    assert_eq!(
+        corrupt(&entries, &meta, &[sizes[0], sizes[1], sizes[2], 0]),
+        "feed.json"
+    );
+    // Facts that cannot be a feed.
+    let zero = FeedMeta {
+        chunk_frames: 0,
+        ..meta.clone()
+    };
+    assert_eq!(corrupt(&entries, &zero, &sizes), "feed.json");
 }

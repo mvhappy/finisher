@@ -5,16 +5,12 @@ Tasks 15 and 16 of the 6B-2 plan (revision 5): frame feeds on the GPU colour pat
 `media.frames` kind, commit and RPC. Review fixes B1, S1–S3, O4 on Task 15 first.
 
 ## Status
-- Task 15 + review fixes done (B1 FeedGpu name + empty-driver digest, S1 rate ends at the
-  video, outOfRange, S3 FEED_LIMITS, O4 non-square + T1 numbers).
-- Task 16 written, not built: fin-workers `media/frames.rs` + `tests/media_frames.rs`;
-  fin-node `media/frames.rs` (mediaFramesPlan, mediaFeedGpu) + params; finisherd kind,
-  `media/frames.ts`, `media/frames-entry.ts`, test; contracts `media-frames.ts`.
-- fin-media Task 16 patch (FramesParams.chunks, check_entry) drafted, not applied.
+- Task 15 + review fixes done and pushed (5b337ab6).
+- Task 16 implemented: worker `media/frames.rs` (5 tests pass on lavapipe), fin-media
+  chunks + check_entry, fin-node bindings, finisherd kind/RPC/entry check, contracts.
 
 ## Next step
-- Apply fin-media patch; red run (fin-media frames, fin-workers media_frames); register the
-  kind in fin-workers `media/mod.rs`; build fin-node (build:test); run the required suites.
+- Full verification (typecheck, fmt, clippy, gates, fin-workers, finisherd suite); fix; report.
 
 ## Decisions / deviations (final report)
 - S1: the host plans a rate from MediaInfo.duration (no video-track end in the probe), so a
@@ -27,4 +23,5 @@ Tasks 15 and 16 of the 6B-2 plan (revision 5): frame feeds on the GPU colour pat
 ## Blockers/questions: none.
 
 ## Last verification
-- fin-media tests, fin-compositor feed (lavapipe): pass with the review fixes.
+- fin-media tests; fin-compositor feed; fin-workers media_frames (lavapipe); vitest
+  media-frames + contracts (96 tests): pass. Full suites pending.

@@ -330,6 +330,8 @@ export const RPC_SCOPES: { readonly [T in FinRpcTag]: RuleOf<T> } = {
   "media.proxy.status": { scopes: ["project.read"], resolve: BRANCH },
   // Thumbnails and filmstrips (6B-1 Task 15): read the project, submit the job.
   "media.thumbs": { scopes: ["project.read", "jobs.submit"], resolve: BRANCH },
+  // 6B-2 Task 16: an analysis frame feed reads the project and may submit a job.
+  "media.frames": { scopes: ["project.read", "jobs.submit"], resolve: BRANCH },
   // 6C Task 18: an asset's PCM feed reads the project and may submit a job.
   "media.pcm": { scopes: ["project.read", "jobs.submit"], resolve: BRANCH },
   // 6C Task 19: an asset's waveform peaks, the same.
