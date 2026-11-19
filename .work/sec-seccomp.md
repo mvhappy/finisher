@@ -6,19 +6,19 @@ launcher, the self-sandbox entry and the plugin spawner, with its escape tests, 
 residual suites, and the docs as built. Owner decision 2026-11-18: an agent writes it.
 
 ## Status
-- [x] filter: `crates/fin-sandbox/src/linux/{seccomp,syscalls}.rs` (seccompiler 0.5.0)
-- [x] wired: `linux/apply.rs` (launcher, self_apply), `spawner/mod.rs` (plugin pre_exec), status
-- [x] tests: `tests/linux_seccomp.rs`, `tests/cases/seccomp.json`, flipped residual cases
-- [x] finisherd: `SANDBOX_SOCKETS_EXPOSED` retired (no longer true)
-- [x] docs: plan Decision 11 / Task 4, sp7 spec §8.3 and §25, README limits
-- [x] fin-sandbox suite green
-- [ ] host_sandbox (test.spawn now uses pipes), fin endpoint, finisherd tests, gates, mutants
+- Built, tested and pushed; waiting for the owner's review and merge.
 
 ## Next step
-Run the verification; fix what fails; commit; push to home.
+Owner review. On merge: close #187 citing the merge commit; delete this file in the merge.
 
 ## Blockers/questions
-- Review: retiring `SANDBOX_SOCKETS_EXPOSED` (code kept known), SIGSYS still unaudited.
+- Review: `SANDBOX_SOCKETS_EXPOSED` retired (code kept known); a `SIGSYS` kill is still not
+  audited (forgeable); `agent` keeps UDP and `NETLINK_ROUTE`.
+- Follow-up for 7D/7E: Claude Code's inbox socket and Codex's own Linux sandbox under the filter.
 
 ## Last verification
-`cargo test -p fin-sandbox --no-fail-fast`: all pass (linux_seccomp 14/14). crate-age: 538/538 ok.
+- `cargo test -p fin-sandbox --no-fail-fast`: all pass (linux_seccomp 14/14).
+- `cargo test -p fin-workers --test host_sandbox --test family_test --test host_cgroup`: pass.
+- `cargo test -p fin --test cli_endpoint_tcp`: 3/3. finisherd touched suites: 109 pass, 6 skip.
+- clippy -D warnings (fin-sandbox, fin-workers, fin): clean. `node scripts/gates.mjs`: 40/40.
+- `pnpm check:crate-age`: 538/538.
