@@ -106,14 +106,16 @@ describe("harness.ask (AM-2)", () => {
 
   test("large_shell_request_decided_in_bounded_time (B-1): a 32 KB Codex command is decided in linear time, not quadratic", async () => {
     const big = `echo ${"x".repeat(32 * 1024)}`;
-    const rules: RuleSource = { layers: () => ({ rules: [], projects: new Map(), lifts: { remembered: new Map(), projectIds: ["P1"] } }) };
+    // A user ask whose glob is matched against the whole command: the rule-glob path is bounded too.
+    const glob: Rule = { id: "xs", effect: "ask", command: "tool:Bash(*x*)", layer: "user", source: "settings.json", createdAt: 0 };
+    const rules: RuleSource = { layers: () => ({ rules: [glob], projects: new Map(), lifts: { remembered: new Map(), projectIds: ["P1"] } }) };
     const perms = providerPermissions({ rules, dirOf: (id) => dirs.get(id) });
     const req = cli("shell", { command: big }, { nativeShell: true });
     await Effect.runPromise(perms.explain(session(), cli("shell", { command: "warm" }, { nativeShell: true })));
     const t0 = performance.now();
     const x = await Effect.runPromise(perms.explain(session(), req));
     const ms = performance.now() - t0;
-    expect(x).toMatchObject({ ...HARNESS_ASK, command: `tool:shell(${big})` });
+    expect(x).toMatchObject({ decision: "ask", reason: "rule", rule: "xs", layer: "user", command: `tool:Bash(${big})` });
     // The glob path took 10.8 s here (review B-1); exact lookups take milliseconds.
     expect(ms).toBeLessThan(250);
   });
