@@ -298,15 +298,28 @@ impl Folder {
         }
         // Segments the database knows were in the folder.
         let mut missing = vec![];
-        let mut stmt = s
-            .conn
-            .prepare("SELECT hash, name FROM segments WHERE state IN ('exported', 'imported')")?;
-        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        let mut stmt = s.conn.prepare(
+            "SELECT hash, name, pack, replaces FROM segments WHERE state IN ('exported', 'imported')",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, bool>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        })?;
         for row in rows {
-            let (hash, name) = row?;
+            let (hash, name, pack, replaces) = row?;
+            // A pack whose replaced segments are all present holds nothing they do not: the
+            // holder deletes such a duplicate (an orphan pack, compaction's cleanup).
+            let duplicate = pack
+                && serde_json::from_str::<Vec<crate::segment::Replaced>>(&replaces)
+                    .is_ok_and(|r| !r.is_empty() && r.iter().all(|x| present.contains(&x.hash)));
             if !present.contains(&hash)
                 && !replaced.contains(&hash)
                 && !listed_names.contains(&name)
+                && !duplicate
             {
                 missing.push(json!({ "hash": hash, "name": name }));
             }

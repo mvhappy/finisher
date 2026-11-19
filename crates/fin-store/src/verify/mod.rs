@@ -15,7 +15,8 @@
 //!   `lockedForMs`, how long this store has seen it so, and `unreadableAfterMs`) until it has
 //!   looked the same for 60 s, then unreadable. Unreadable files fail; files needing a newer Finisher are
 //!   listed (`newer`). A `segments` row of the database whose file is not listed at all (by
-//!   name) and that no present pack replaces fails (`missing`).
+//!   name), that no present pack replaces and that is not a pack whose replaced segments
+//!   are all present (a duplicate compaction's cleanup deleted) fails (`missing`).
 //! - `chain_continuity`: per branch, the database's rows are dense from seq 1 (a 4B branch:
 //!   from its fork), each
 //!   `parent_hash` is the previous row's `tx_hash`, each `tx_hash` is the BLAKE3 of its

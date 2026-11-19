@@ -1,0 +1,263 @@
+//! Compaction cleanup (Gitea #48, spec §3.9 "Cleanup"): abandoned manifests are removed after
+//! another grace period, orphan packs (named by no manifest, every replaced segment present)
+//! after one, and nothing of a live compaction is touched.
+
+mod integration_support;
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use fin_store::names::ManifestName;
+use fin_store::segment::Segment;
+use fin_store::{CompactFail, MAIN, Store, VerifyReport};
+use integration_support::*;
+
+const GRACE: Duration = Duration::from_secs(5);
+
+fn short_grace(s: &mut Store) {
+    s.set_compaction_grace_for_test(GRACE);
+}
+
+/// `n` segments of one record each, txIds `<prefix><i>`.
+fn segs(e: &Env, s: &mut Store, prefix: &str, n: usize) {
+    for i in 0..n {
+        let id = format!("{prefix}{i}");
+        commit(s, &id, vec![asset(&format!("/m/{id}.mov"))]);
+        assert_eq!(e.flush(s), 1, "one segment for {id}");
+    }
+}
+
+fn compaction_dir(dir: &Path) -> PathBuf {
+    dir.join(".finisher").join("compaction")
+}
+
+fn manifests(dir: &Path) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = fs::read_dir(compaction_dir(dir))
+        .map(|rd| rd.filter_map(|e| Some(e.ok()?.path())).collect())
+        .unwrap_or_default();
+    v.sort();
+    v
+}
+
+fn packs(dir: &Path) -> Vec<Segment> {
+    segments(dir)
+        .into_iter()
+        .filter(|s| s.2.header.pack)
+        .map(|s| s.2)
+        .collect()
+}
+
+fn originals(dir: &Path) -> Vec<PathBuf> {
+    segments(dir)
+        .into_iter()
+        .filter(|s| !s.2.header.pack)
+        .map(|s| s.0)
+        .collect()
+}
+
+/// Every record in the folder's segments: `txHash → bytes`.
+fn records(dir: &Path) -> BTreeMap<String, Vec<u8>> {
+    segments(dir)
+        .iter()
+        .flat_map(|s| s.2.records.clone())
+        .map(|r| (format!("blake3:{}", blake3::hash(&r).to_hex()), r))
+        .collect()
+}
+
+fn assert_verifies(r: &VerifyReport) {
+    assert!(
+        r.ok,
+        "{:#?}",
+        r.checks.iter().filter(|c| !c.ok).collect::<Vec<_>>()
+    );
+}
+
+/// The grace period passes (heartbeats keep beating), then one poll.
+fn after_grace(e: &Env, s: &mut Store) -> fin_store::CompactReport {
+    e.advance(GRACE.as_secs() + 1);
+    e.poll(s).compact
+}
+
+/// A holder with 4 one-record segments whose compaction crashed after its pack: one pack
+/// (recorded in the database), no manifest. The process "dies" and opens again.
+fn crashed_before_the_manifest(e: &Env) -> Store {
+    let mut a = e.create("a");
+    segs(e, &mut a, "t", 4);
+    a.fail_next_compaction_at(CompactFail::AfterPack);
+    let err = fin_core::CoreError::from(a.compact(true).unwrap_err());
+    assert_eq!(err.code, "TEST_FAULT");
+    drop(a);
+    assert_eq!(packs(&e.dir).len(), 1);
+    assert!(manifests(&e.dir).is_empty());
+    let mut a = e.open("a");
+    short_grace(&mut a);
+    assert_eq!(a.read_only(), None);
+    a
+}
+
+#[test]
+fn a_pack_left_by_a_crash_before_the_manifest_is_deleted_after_the_grace() {
+    let e = env();
+    let mut a = crashed_before_the_manifest(&e);
+    let expected = records(&e.dir);
+    // A follower that imported the pack (it has a row of it).
+    let mut g = e.open("g");
+    assert_eq!(g.head(MAIN), 4);
+    // The first poll notes the orphan; before its grace is over nothing goes.
+    assert_eq!(e.poll(&mut a).compact.deleted, 0);
+    e.advance(GRACE.as_secs() - 2);
+    assert_eq!(e.poll(&mut a).compact.deleted, 0);
+    assert_eq!(packs(&e.dir).len(), 1);
+    let r = after_grace(&e, &mut a);
+    assert_eq!(r.deleted, 1, "{r:?}");
+    assert!(packs(&e.dir).is_empty());
+    assert_eq!(originals(&e.dir).len(), 4);
+    assert_eq!(records(&e.dir), expected);
+    assert!(manifests(&e.dir).is_empty());
+    assert_verifies(&a.verify());
+    // The follower's row of the deleted pack is not a missing segment.
+    e.poll(&mut g);
+    assert_eq!(g.head(MAIN), 4);
+    assert_verifies(&g.verify());
+    assert_eq!(e.open("h").head(MAIN), 4);
+}
+
+#[test]
+fn a_follower_never_deletes_an_orphan_pack() {
+    let e = env();
+    let a = crashed_before_the_manifest(&e);
+    let mut g = e.open("g");
+    short_grace(&mut g);
+    for _ in 0..3 {
+        assert_eq!(after_grace(&e, &mut g).deleted, 0);
+    }
+    assert_eq!(packs(&e.dir).len(), 1);
+    drop(a);
+}
+
+#[test]
+fn an_abandoned_manifest_is_removed_after_another_grace_and_then_its_pack() {
+    let e = env();
+    let mut a = e.create("a");
+    short_grace(&mut a);
+    segs(&e, &mut a, "t", 3);
+    a.compact(true).unwrap();
+    segs(&e, &mut a, "u", 1);
+    let expected = records(&e.dir);
+    let newest = originals(&e.dir).into_iter().last().unwrap();
+    // Its manifest, replaced by one that also names a segment no pack replaces.
+    let real = manifests(&e.dir).remove(0);
+    let mut m: serde_json::Value = serde_json::from_slice(&fs::read(&real).unwrap()).unwrap();
+    m["replaced"]
+        .as_array_mut()
+        .unwrap()
+        .push(newest.file_name().unwrap().to_str().unwrap().into());
+    fs::remove_file(&real).unwrap();
+    let forged = compaction_dir(&e.dir).join(ManifestName::new().to_string());
+    fs::write(&forged, serde_json::to_vec(&m).unwrap()).unwrap();
+    e.poll(&mut a);
+    let r = after_grace(&e, &mut a);
+    assert_eq!(r.abandoned.len(), 1, "{r:?}");
+    assert!(forged.exists());
+    // Still abandoned when checked again one grace period later: the manifest goes, every
+    // file it names stays.
+    let r = after_grace(&e, &mut a);
+    assert_eq!((r.deleted, r.finished.len()), (0, 0), "{r:?}");
+    assert!(!forged.exists(), "{r:?}");
+    assert_eq!(originals(&e.dir).len(), 4);
+    assert_eq!(packs(&e.dir).len(), 1);
+    let st = a.status();
+    assert!(st.compaction.pending.is_empty(), "{:?}", st.compaction);
+    assert!(!st.warnings.iter().any(|w| w.code == "COMPACTION_ABANDONED"));
+    // Its pack is an orphan now: one grace period later it goes too.
+    e.poll(&mut a);
+    let r = after_grace(&e, &mut a);
+    assert_eq!(r.deleted, 1, "{r:?}");
+    assert!(packs(&e.dir).is_empty());
+    assert_eq!(records(&e.dir), expected);
+    assert_verifies(&a.verify());
+    assert_eq!(e.open("g").head(MAIN), 4);
+    // A restart does not bring the manifest back.
+    drop(a);
+    let mut a = e.open("a");
+    e.poll(&mut a);
+    assert!(a.compaction_status().pending.is_empty());
+}
+
+#[test]
+fn a_manifest_of_another_project_is_never_removed() {
+    let e = env();
+    let mut a = e.create("a");
+    short_grace(&mut a);
+    segs(&e, &mut a, "t", 2);
+    let s = segments(&e.dir);
+    let name = |p: &Path| p.file_name().unwrap().to_str().unwrap().to_string();
+    let m = serde_json::json!({
+        "magic": "finisher-compaction", "formatVersion": 1, "minReaderVersion": 1,
+        "projectId": "another", "writerId": "01jstalewriter000000000000", "epoch": 1,
+        "branch": MAIN, "replaced": [name(&s[0].0)], "packs": [name(&s[1].0)],
+        "snapshot": null, "createdMs": 0, "kind": "local",
+    });
+    fs::create_dir_all(compaction_dir(&e.dir)).unwrap();
+    let path = compaction_dir(&e.dir).join(ManifestName::new().to_string());
+    fs::write(&path, serde_json::to_vec(&m).unwrap()).unwrap();
+    for _ in 0..3 {
+        after_grace(&e, &mut a);
+    }
+    assert!(path.exists());
+    assert_eq!(a.compaction_status().pending[0].state, "abandoned");
+}
+
+#[test]
+fn a_live_compaction_is_not_touched() {
+    let e = env();
+    let mut a = e.create("a");
+    short_grace(&mut a);
+    segs(&e, &mut a, "t", 4);
+    let expected = records(&e.dir);
+    a.compact(true).unwrap();
+    // The manifest is still on its way (a sync client delivers it after the pack): the pack
+    // is an orphan for now, and nothing goes within the grace period.
+    let real = manifests(&e.dir).remove(0);
+    let away = e.root.join("in-transit.json");
+    fs::rename(&real, &away).unwrap();
+    assert_eq!(e.poll(&mut a).compact.deleted, 0);
+    e.advance(GRACE.as_secs() - 2);
+    assert_eq!(e.poll(&mut a).compact.deleted, 0);
+    assert_eq!(packs(&e.dir).len(), 1);
+    // It arrives: the pack is named again, and phase 2 finishes as usual.
+    fs::rename(&away, &real).unwrap();
+    e.poll(&mut a);
+    let r = after_grace(&e, &mut a);
+    assert_eq!((r.finished.len(), r.deleted), (1, 4), "{r:?}");
+    // A finished compaction's pack replaces segments that are gone: never an orphan.
+    for _ in 0..3 {
+        assert_eq!(after_grace(&e, &mut a).deleted, 0);
+    }
+    assert_eq!(packs(&e.dir).len(), 1);
+    assert!(originals(&e.dir).is_empty());
+    assert_eq!(records(&e.dir), expected);
+    assert_verifies(&a.verify());
+}
+
+#[test]
+fn a_manifest_that_cannot_be_read_keeps_every_orphan() {
+    let e = env();
+    let mut a = crashed_before_the_manifest(&e);
+    // It may name the pack: nothing is deleted while it cannot be read.
+    fs::create_dir_all(compaction_dir(&e.dir)).unwrap();
+    let garbled = compaction_dir(&e.dir).join(ManifestName::new().to_string());
+    fs::write(&garbled, b"{\"magic\":").unwrap();
+    e.poll(&mut a);
+    for _ in 0..3 {
+        assert_eq!(after_grace(&e, &mut a).deleted, 0);
+    }
+    assert_eq!(packs(&e.dir).len(), 1);
+    fs::remove_file(&garbled).unwrap();
+    e.poll(&mut a);
+    assert_eq!(after_grace(&e, &mut a).deleted, 1);
+    assert!(packs(&e.dir).is_empty());
+    assert_verifies(&a.verify());
+}

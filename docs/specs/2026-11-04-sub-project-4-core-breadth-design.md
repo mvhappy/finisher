@@ -669,7 +669,7 @@ In 4B `chain_continuity` resolves each branch from the segments of its directory
      - each pack, then its `segments` row (state `imported`);
      - the manifest `compaction/<ulid>.json`: `{"magic":"finisher-compaction","formatVersion":1,"minReaderVersion":1,"projectId","writerId","epoch","branch","replaced":[names],"packs":[names],"snapshot":name|null,"createdMs","kind"}`. `kind` is the writer's storage kind; `createdMs` is informational.
 
-     Interrupted before the manifest, the packs are duplicates that readers skip by `txHash`.
+     Interrupted before the manifest, the packs are duplicates that readers skip by `txHash`. Cleanup deletes them after a grace period (below).
 - **Phase 2** (per manifest, ours or another server's):
   1. **Grace:** 10 min (local/network) or 24 h (sync), the longer of this server's kind and the manifest's (an unparsable kind counts as sync). It is measured on this server's suspend-aware monotonic lease clock from the first poll that, holding the lease, found **all the manifest's packs and its snapshot present** (status `arriving` until then). Never from `createdMs` or a file time.
   2. After the grace: fence at the manifest's epoch, re-read the manifest (it must be unchanged), and take a fresh view. Then check:
@@ -683,7 +683,10 @@ In 4B `chain_continuity` resolves each branch from the segments of its directory
   - status warns `COMPACTION_ABANDONED`;
   - the DB remembers it (`meta` `compactionAbandoned`, across restarts) until a forced run re-checks it.
 
-  Abandoning is per server: another holder checks the manifest afresh after its own grace. An invalid manifest (other project, newer format, bad names, overlap) is abandoned at first sight. Abandoned manifests are never deleted automatically (a person removes them; status says so).
+  Abandoning is per server: another holder checks the manifest afresh after its own grace. An invalid manifest (other project, newer format, bad names, overlap) is abandoned at first sight. Abandoned manifests are removed only by the cleanup below.
+- **Cleanup (Gitea #48, `compact::cleanup`), holder only, one step per tick like the phases:**
+  - an abandoned manifest is checked again afresh one more grace period after this server, holding the lease, first saw it abandoned (one that now checks out is finished as usual); if it still contradicts the folder, the manifest file alone is removed. That deletes no history. A manifest of another project, a newer format or another magic is never removed (a person decides);
+  - an **orphan pack** (named by no manifest, every segment it replaces present: a crash before the manifest, or a removed manifest) is deleted once it has been an orphan for a grace period of this folder's kind (24 h on a sync folder, where its manifest may still be on its way), and only if a fresh read shows no unread or unreadable manifest, the pack on the chain and exported, every replaced segment present, settled and holding its records byte for byte, and no verdict changing without it; its `segments` row goes with it, and verify does not count another server's row of such a pack as `missing`. A pack whose replaced segments are not all present (a finished compaction) is never an orphan, so a live compaction on another machine is never touched: its manifest names its packs, and its deletes and ours each need the other's files present on a read made a grace period after they arrived.
 - **Readers:** a pack and the segments it replaces are one line (§3.6.2). Every server records a `segments` row for each present pack ending on its DB line, so project-copy checks and export chaining still work after the originals are deleted. Export and import prefer an original over a pack ending at the same seq.
 - **Folder scan:** `compaction/` is listed; a conflict copy of a manifest is `CONFLICT_COPY`. The temp sweep covers `compaction/` and `snapshots/*` too.
 - **Status:** `compaction {pending [{manifest, branch, writerId, state: arriving|grace|waiting|abandoned|unreadable, reason, graceEndsMs}], lastRunMs, lastError}`. An unreadable manifest blocks phase 1 on every branch.

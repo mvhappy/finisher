@@ -1,7 +1,8 @@
-//! What compaction remembers between runs: the manifests seen and their grace periods (in
-//! memory: a grace period is never carried over a restart or a lost lease), and the
-//! abandoned ones (in the database's `meta`, `compactionAbandoned`: an abandoned manifest is
-//! never acted on again, across restarts, until `fin project compact` checks it again).
+//! What compaction remembers between runs: the manifests seen and their grace periods, and
+//! the orphan packs and since when (in memory: a grace period is never carried over a
+//! restart or a lost lease), and the abandoned ones (in the database's `meta`, `compactionAbandoned`: an abandoned manifest is
+//! never acted on again, across restarts, until `fin project compact` checks it again or
+//! `super::cleanup` removes it).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -83,6 +84,9 @@ pub(super) struct Seen {
     pub(super) grace_ends_ms: Option<i64>,
     pub(super) state: State,
     pub(super) retry_at: Option<Instant>,
+    /// When this server, holding the lease, first saw it abandoned (`super::cleanup`: the
+    /// manifest is removed one grace period later if it still does not check out).
+    pub(super) abandoned_at: Option<Instant>,
 }
 
 impl Seen {
@@ -94,6 +98,7 @@ impl Seen {
             grace_ends_ms: Some(ends_ms),
             state: State::Grace,
             retry_at: None,
+            abandoned_at: None,
         }
     }
 
@@ -112,6 +117,9 @@ impl Seen {
 #[derive(Default)]
 pub(crate) struct CompactState {
     pub(super) seen: BTreeMap<ManifestName, Seen>,
+    /// Packs no manifest names whose replaced segments are all present, by hash, and since
+    /// when (`super::cleanup`; in memory, forgotten with the lease like a grace period).
+    pub(super) orphans: HashMap<String, super::cleanup::Orphan>,
     /// Phase 1 of a branch that had to wait is retried after this.
     pub(super) retry_plan: HashMap<String, Instant>,
     pub(super) last_run_ms: Option<i64>,
@@ -322,6 +330,7 @@ pub(super) fn observe(
                     manifest,
                     observed: None,
                     grace_ends_ms: None,
+                    abandoned_at: matches!(state, State::Abandoned(_)).then_some(now),
                     state,
                     retry_at: None,
                 },
