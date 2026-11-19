@@ -333,3 +333,27 @@ fn a_recovery_listing_claims_nothing() {
     assert!(r.groups.is_empty());
     assert!(claim_files(&e.dir).is_empty());
 }
+
+/// A stale commit naming a bare id also gets the `didYouMean` hint (spec 4 §4.9.1).
+#[test]
+fn a_stale_commit_naming_a_bare_id_gets_the_hint() {
+    let e = env();
+    let mut a = e.create("a");
+    commit(&mut a, "x1", vec![asset("/m/a.mov")]);
+    commit(&mut a, "x2", vec![asset("/m/b.mov")]);
+    let err = fin_core::CoreError::from(
+        a.commit(fin_core::Tx {
+            tx_id: "x3".into(),
+            author: "test".into(),
+            branch: fin_store::MAIN.into(),
+            base_rev: 1,
+            schema_version: fin_core::SCHEMA_VERSION,
+            args_hash: None,
+            via: None,
+            ops: vec![insert(0, "a1")],
+        })
+        .unwrap_err(),
+    );
+    assert_eq!(err.code, "NOT_FOUND", "{err:?}");
+    assert_eq!(err.details["didYouMean"], serde_json::json!([tg(&a, "a1")]));
+}

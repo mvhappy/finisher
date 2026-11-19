@@ -245,7 +245,7 @@ impl<'e> Applier<'e> {
                 Ok(inverse)
             })
         };
-        let applied = applied.map_err(|e| at_op(hint(e, &self.project), index))?;
+        let applied = applied.map_err(|e| at_op(hint_not_found(e, &self.project), index))?;
         self.inverses.push(applied);
         self.ran.push(op.clone());
         Ok(self.own_diff(changes_before, before))
@@ -299,8 +299,8 @@ fn op_index(index: usize) -> u32 {
 
 /// A `NOT_FOUND` literal id gets `details.didYouMean`: the ids in `project` with its prefix and
 /// number under another tag, or bare (spec 4 §4.9.1). Without one it is left as it is.
-fn hint(mut e: CoreError, project: &Project) -> CoreError {
-    if e.code != "NOT_FOUND" {
+pub fn hint_not_found(mut e: CoreError, project: &Project) -> CoreError {
+    if e.code != "NOT_FOUND" || e.details.get("didYouMean").is_some() {
         return e;
     }
     let Some(id) = e.details.get("id").and_then(Value::as_str) else {

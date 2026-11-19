@@ -26,6 +26,7 @@ pub mod view;
 
 pub use apply::{
     ApplyEnv, ApplyMode, apply_internal, apply_tx, apply_tx_env, apply_tx_mode, canonicalize,
+    hint_not_found,
 };
 pub use error::CoreError;
 pub use ids::{ID_KINDS, IdAlloc, IdKind, MemIds};
