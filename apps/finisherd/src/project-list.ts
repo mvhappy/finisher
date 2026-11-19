@@ -57,12 +57,13 @@ function listProjects(registry: ProjectListDeps["registry"], principal: Principa
 }
 
 /**
- * A by-id open's own refusals (#318): a folder that changed after the checks (the store's and
- * the registry's answers name it) is told as `projectIdMoved`, naming no folder.
+ * A by-id open's own refusals (#318): its folder was resolved and checked, so a project the
+ * store or the registry then does not find there (the folder changed or went; their answers
+ * name it) is told as `projectIdMoved`, naming no folder.
  */
 export function byIdAnswer<A, R>(projectId: string | undefined, self: Effect.Effect<A, FinError, R>): Effect.Effect<A, FinError, R> {
   if (projectId === undefined) return self;
-  return Effect.mapError(self, (e) => (e.code !== "PROJECT_NOT_FOUND" ? e : (e.details as { reason?: unknown } | undefined)?.reason === "changed" ? projectIdMoved(projectId) : projectIdUnknown(projectId)));
+  return Effect.mapError(self, (e) => (e.code === "PROJECT_NOT_FOUND" ? projectIdMoved(projectId) : e));
 }
 
 /**

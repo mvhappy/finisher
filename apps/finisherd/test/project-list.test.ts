@@ -8,6 +8,7 @@ import { b64u, canonicalEndpoint, helloProof, proveMac, sameMac } from "../src/a
 import { runConsole } from "../src/console/main.ts";
 import { confirmed, connectProved, hello, NdjsonClient, ok, type RunningServer, startServer } from "./support/ndjson-client.ts";
 import { Effect, Exit } from "effect";
+import type { FinError } from "@finisher/contracts";
 import { finError } from "../src/errors.ts";
 import { byIdAnswer } from "../src/project-list.ts";
 
@@ -218,12 +219,16 @@ describe("the console's project list", () => {
 describe("a by-id open's late refusals", () => {
   test("by_id_answer_names_no_folder", () => {
     const late = finError("PROJECT_NOT_FOUND", "the folder /x/B no longer holds project A", { dir: "/x/B", projectId: "A", reason: "changed" });
-    const run = (e: Parameters<typeof Effect.fail>[0], id: string | undefined) => Exit.findErrorOption(Effect.runSyncExit(byIdAnswer(id, Effect.fail(e))));
+    const run = (e: FinError, id: string | undefined) => Exit.findErrorOption(Effect.runSyncExit(byIdAnswer(id, Effect.fail(e))));
     const moved = run(late, "A");
     expect(moved._tag === "Some" && moved.value).toMatchObject({ code: "PROJECT_NOT_FOUND", details: { projectId: "A", reason: "changed" } });
     expect(JSON.stringify(moved)).not.toContain("/x/B");
-    const other = run(finError("PROJECT_NOT_FOUND", "project A is not open here", { dir: "/x/A", projectId: "A" }), "A");
-    expect(JSON.stringify(other)).not.toContain("/x/A");
+    // A folder gone between the checks and the store's read (its answer names the path, no reason).
+    const gone = run(finError("PROJECT_NOT_FOUND", "no project file at /x/A", { path: "/x/A/finisher.project.json" }), "A");
+    expect(gone._tag === "Some" && gone.value).toMatchObject({ code: "PROJECT_NOT_FOUND", details: { projectId: "A", reason: "changed" } });
+    expect(JSON.stringify(gone)).not.toContain("/x/A");
+    const busy = run(finError("LEASE_HELD", "held", {}), "A");
+    expect(busy._tag === "Some" && busy.value.code).toBe("LEASE_HELD");
     // By folder the caller named the path itself: the answer is unchanged.
     expect(run(late, undefined)).toMatchObject({ value: { details: { dir: "/x/B" } } });
   });
