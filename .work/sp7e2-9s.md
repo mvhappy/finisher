@@ -10,6 +10,6 @@ deletes this file; close #292 then).
 
 Blockers/questions: none open on this branch (the rest is in #290, #291, #293, #294).
 
-Last verification: full set at 93982f6f: all PASS but e2e (auth step 7, journal not empty after
-purge --all; failed twice in build-first runs, passed with --skip-build; unrelated files).
-Review head: pending.
+Last verification: full set at 6f49b5f4 (code = this head): fmt, clippy, tsc, pnpm test
+(5446 pass), test:gates (556), gates, e2e (FIN_REQUIRE_LANDLOCK=1), sandbox:suite PASS;
+cargo test 5375 pass, 1 FAIL = fin cli_diagnostics_online flake #297 (fails 1/5 on integration too).
