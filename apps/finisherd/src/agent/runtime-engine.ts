@@ -26,7 +26,7 @@ import type { Clock, Ids } from "./clock.ts";
 import type { AgentCore } from "./core.ts";
 import { credentialPath } from "./credentials.ts";
 import { budgetError, errorShape, harnessUnknown, limitsOf, NO_JOURNAL, parseRef, type Pricing, REPORTED_PRICING, type RuntimeDeps, type RuntimeJournal, runFacts, type ToolExecutor, toolsOf } from "./runtime-deps.ts";
-import { call, closeLive, closeScope, type Live, openLive } from "./runtime-live.ts";
+import { call, closeLive, closeScope, type Live, openLive, unconfinedEnded, unconfinedSeen } from "./runtime-live.ts";
 import { OutboxDrainer } from "./runtime-outbox.ts";
 import { UsageAccounting } from "./runtime-usage.ts";
 import { handleRequest } from "./provider-requests.ts";
@@ -252,7 +252,7 @@ export abstract class RuntimeEngine {
   /** The session's open instance, opened (with its resume reference) when there is none. */
   protected async ensureLive(s: Session): Promise<Live> {
     const open = this.lives.get(s.id);
-    if (open) return this.#unconfinedSeen(open);
+    if (open) return unconfinedSeen(this.deps.unconfined, open, (m, d) => this.log(m, d));
     const adapter = this.adapter(s.harness) ?? harnessUnknown(s.harness);
     const env = await this.deps.environment.prepare(s);
     // The session's own credential, never the starter's (Decision 14b).
@@ -282,8 +282,7 @@ export abstract class RuntimeEngine {
       this.sandboxFor(s),
     );
     holder.live = live;
-    this.lives.set(s.id, live);
-    this.#unconfinedSeen(live);
+    this.lives.set(s.id, unconfinedSeen(this.deps.unconfined, live, (m, d) => this.log(m, d)));
     const now = live.provider.ref();
     if (now !== null) this.store.setProviderRef(s.id, JSON.stringify(now));
     return live;
@@ -301,26 +300,10 @@ export abstract class RuntimeEngine {
     await closeLive(live, (m, d) => this.log(m, d));
   }
 
-  /** 6E Task 25: an instance that starts or takes a prompt outside an enforced sandbox stamps `lastUnconfinedSessionAt`. */
-  #unconfinedSeen(live: Live): Live {
-    if (unconfinedOf(live.sandbox) === false) return live;
-    try {
-      this.deps.unconfined?.seen(live.sessionId);
-    } catch (e) {
-      this.log("agent runtime: the unconfined session was not recorded", { sessionId: live.sessionId, error: toFinError(e).code });
-    }
-    return live;
-  }
-
   #release(live: Live): void {
-    try {
-      this.deps.unconfined?.ended(live.sessionId);
-    } catch {
-      // Best effort: a stale row only stamps the next start again.
-    }
+    unconfinedEnded(this.deps.unconfined, live.sessionId);
     const s = this.store.get(live.sessionId);
-    if (s === undefined) return;
-    for (const r of live.reservations.splice(0)) this.budget(s).release(r);
+    if (s !== undefined) for (const r of live.reservations.splice(0)) this.budget(s).release(r);
   }
 
   #onEvent(sessionId: string, b: BoundEvent, origin: Live): void {
