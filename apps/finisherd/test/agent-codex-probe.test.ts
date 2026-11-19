@@ -38,6 +38,7 @@ import { resolveCliHome } from "../src/agent/cli-home.ts";
 import { agentRoots, checkAgentRoots, codexHomeSpellings, checkConfig, checkInitialize, checkInstance, checkRequirements, checkThread, effectiveServiceTier, expectedConfig, recheckSkills } from "../src/agent/codex/probe-check.ts";
 import { ALLOWED_METHODS, type CodexRpc, codexRpc, PROBE_METHODS, type ServerNotification } from "../src/agent/codex/rpc.ts";
 import { openHostSandbox, type SandboxedChild, type SessionSandbox, type SessionSandboxDeps } from "../src/agent/sandbox.ts";
+import { resolveSandboxExecPath } from "../src/sandbox/exec.ts";
 import type { SandboxStatus } from "../src/sandbox/status.ts";
 import { FAKE_CODEX, installFakeCodex } from "./support/fake-codex.ts";
 
@@ -1101,5 +1102,40 @@ describe("the pinned binary", () => {
       }
     },
     120_000,
+  );
+
+  // Gitea #259 (AM-8, R1): under Finisher's launcher (the agent profile enforced, Linux) the
+  // Codex app server runs under the agent profile's unchanged filter, which refuses `unshare`
+  // (bubblewrap's user namespace): Codex's own sandbox cannot start there, the proof records it,
+  // and the session takes AM-8's fallback, its commands confined by Finisher's sandbox and every
+  // one asked of the guardian or a person. No filter variant is built (decided in Task 9S).
+  test.skipIf(!existsSync(REAL) && !REQUIRE_FAKE)(
+    "real_binary_under_the_launcher_takes_the_fallback",
+    async () => {
+      const m = sandboxStatus().agent;
+      if (OS !== "linux" || m.kind !== "enforced" || !existsSync(resolveSandboxExecPath())) {
+        expect(process.env.FIN_REQUIRE_LANDLOCK === "1" && OS === "linux", `FIN_REQUIRE_LANDLOCK=1 but the agent profile is ${JSON.stringify(m)}`).toBe(false);
+        return;
+      }
+      const { status: _s, ...launched } = { ...sandboxDeps(), agentListener: async () => "tcp:127.0.0.1:1" };
+      // The filter refuses a new user namespace to anything the launcher starts.
+      await withBox(launched, async (box) => {
+        expect(box.mode).toBe("launcher");
+        const child = await run(box.spawn(["/bin/sh", "-c", "unshare -U true 2>/dev/null; echo unshare=$?"], { cwd: box.workspace, stdio: "pipe" }));
+        let out = "";
+        child.stdout.on("data", (b: Buffer) => (out += b.toString()));
+        await child.exited;
+        expect(out.trim()).toMatch(/^unshare=[1-9]\d*$/);
+      });
+      for (const mode of ["auto", "manual"] as const) {
+        const r = await run(probeCodex({ sandbox: launched, binary: REAL, timeoutMs: 60_000, mode }));
+        expect(["unavailable", "blocksFin"], mode).toContain(r.codexSandbox);
+        const log = process.env.FIN_CODEX_PROOF_LOG;
+        if (log !== undefined && log !== "") writeFileSync(`${log}.launcher.${mode}.json`, JSON.stringify({ codexSandbox: r.codexSandbox }));
+      }
+      // Probed per FIN_SERVER kind: under the Linux launcher that is the agent listener's TCP.
+      expect((await readCodexProbeCache(data())).map((e) => e.finServer)).toEqual(["tcp", "tcp"]);
+    },
+    180_000,
   );
 });
