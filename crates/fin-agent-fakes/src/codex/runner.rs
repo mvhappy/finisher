@@ -2,6 +2,7 @@
 //! script of a turn, the waits for the client's answers) runs on the main thread, which keeps
 //! serving requests while a turn waits.
 
+mod commands;
 mod exec;
 mod lists;
 mod read;

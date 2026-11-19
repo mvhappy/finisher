@@ -125,6 +125,8 @@ pub struct Step {
     /// UNOBSERVED(7E Task 0 Step 3): the `account/updated` shape (`{authMode, planType}`).
     pub account_change: Option<Map<String, Value>>,
     pub dynamic_tool: Option<DynamicTool>,
+    /// One of Codex's own commands (Task 9S, §3.5 item 1): `runner/commands.rs`.
+    pub command: Option<CommandStep>,
     pub patch: Option<Patch>,
     /// The unsigned turn of the real binary (the Task 0 capture): four WebSocket and five HTTPS
     /// 401 retries, then a 401 failure.
@@ -153,11 +155,65 @@ pub struct DynamicTool {
     pub on_failure: Vec<Value>,
 }
 
+/// What a command needs beyond reading the workspace (decides whether the policy asks).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Needs {
+    #[default]
+    Read,
+    Write,
+    OutsideWrite,
+    Network,
+}
+
+/// The guardian's verdict on a reviewed action (`GuardianApprovalReviewStatus`).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GuardianVerdict {
+    #[default]
+    Approved,
+    Denied,
+    TimedOut,
+    Aborted,
+}
+
+impl GuardianVerdict {
+    pub fn status(self) -> &'static str {
+        match self {
+            Self::Approved => "approved",
+            Self::Denied => "denied",
+            Self::TimedOut => "timedOut",
+            Self::Aborted => "aborted",
+        }
+    }
+}
+
+/// A `command` step (Task 9S, §3.5 items 1, 11).
+#[derive(Debug, Default, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+pub struct CommandStep {
+    pub command: String,
+    /// Default: the thread's cwd.
+    pub cwd: Option<String>,
+    pub needs: Needs,
+    /// The exit code and output when not `run` (played).
+    pub exit: i32,
+    pub output: Vec<String>,
+    /// Runs `sh -c <command>` for real in its own process group, with the thread's command
+    /// environment (`shell_environment_policy.set`, over the `shell_snapshot` exports).
+    pub run: bool,
+    pub item_id: Option<String>,
+    /// What the guardian decides when it reviews this command (default approved).
+    pub guardian: Option<GuardianVerdict>,
+}
+
 #[derive(Debug, Default, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct Patch {
     pub changes: Vec<Value>,
     pub item_id: Option<String>,
+    /// What the guardian decides when it reviews this patch (default approved).
+    pub guardian: Option<GuardianVerdict>,
     pub on_accept: Vec<Value>,
     pub on_decline: Vec<Value>,
 }
