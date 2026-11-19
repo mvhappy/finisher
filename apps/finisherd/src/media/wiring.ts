@@ -21,7 +21,7 @@
 // engine runs, the export record's entries settle as their jobs end (and at start for those that
 // ended meanwhile), so only settled ones are ever pruned (Task 13 delayed review).
 import type { DatabaseSync } from "node:sqlite";
-import type { CommittedTx } from "@finisher/core-types";
+import type { CommittedTx, VideoCodec } from "@finisher/core-types";
 import { testHooks } from "@finisher/fin-node";
 import { Effect } from "effect";
 import type { Tickets } from "../auth/tickets.ts";
@@ -62,7 +62,7 @@ export interface MediaWiring {
   readonly onOpened: (projectId: string) => void;
   readonly onCommitted: (projectId: string, committed: CommittedTx) => void;
   /** For `registerMediaKinds`' `proxy`. */
-  readonly kindDeps: Pick<ProxyKindDeps, "cache" | "report">;
+  readonly kindDeps: Pick<ProxyKindDeps, "cache" | "report"> & { readonly checked: (codec: string) => Promise<void> };
   /** For `registerMediaKinds`' `shaderCache` (bound to the engine by `start`); given `serverData`. */
   readonly shaderCache: ShaderCache | undefined;
   /** For `registerMediaKinds`' `svgChecks` and `asset.probe` (bound to the engine by `start`). */
@@ -142,7 +142,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       if (proxies === undefined) early.add(id);
       else proxyUses.add(id, committed.tx.branch, added);
     },
-    kindDeps: { cache: () => mediaCache.cache, report: () => caps?.current() },
+    kindDeps: { cache: () => mediaCache.cache, report: () => caps?.current(), checked: (codec) => caps?.checked(codec as VideoCodec) ?? Promise.resolve() },
     shaderCache,
     svgChecks,
     templateChecks,

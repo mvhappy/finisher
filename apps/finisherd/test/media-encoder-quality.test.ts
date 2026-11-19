@@ -169,4 +169,39 @@ describe("media.encoderQuality (6E Task 30)", () => {
     await quality.settled();
     expect(row(caps.current()!, "mf-hw")?.exportQuality?.pass).toBe(true);
   });
+
+  test("an_export_waits_for_a_running_check_when_only_hardware_encodes_its_codec", async () => {
+    // OD4 review: preflight and `prepare` wait (at most 60 s) for the check of an export's only
+    // encoders rather than refuse `notQualified` while it runs.
+    const hwOnly = (): MediaCapabilities => ({ ...answer(), encoders: [encoder("mf-hw", "gpu", true)] }) as MediaCapabilities;
+    let release: (() => void) | undefined;
+    const submitted: string[] = [];
+    const engine = {
+      submit: (_o: unknown, spec: { kind: string }) => Effect.sync(() => (submitted.push(spec.kind), { id: `j${submitted.length}` })),
+      wait: (ids: ReadonlyArray<string>) =>
+        Effect.promise(() => new Promise<void>((r) => (release = r))).pipe(Effect.as([{ id: ids[0], kind: MEDIA_ENCODER_QUALITY, state: "succeeded", result: result(true) }])),
+    } as never;
+    const q = encoderQuality({ serverData: serverData(), engine, osBuild: "os 1", now: () => AT });
+    // A software encoder of the codec beside it: no wait, nothing submitted.
+    await q.awaitChecks(answer(), "h264", 10_000);
+    expect(submitted).toEqual([]);
+    // The hardware encoder alone: the check starts and the export waits for its result.
+    const waited = q.awaitChecks(hwOnly(), "h264", 10_000);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(submitted).toEqual([MEDIA_ENCODER_QUALITY]);
+    release?.();
+    await waited;
+    expect(row(q.annotate(hwOnly()), "mf-hw")?.exportQuality?.pass).toBe(true);
+    // Checked now: no wait.
+    await q.awaitChecks(hwOnly(), "h264", 10_000);
+    expect(submitted).toHaveLength(1);
+    // A check that does not finish in time: the export decides without it.
+    const slow = encoderQuality({ serverData: serverData(), engine, osBuild: "os 1", now: () => AT });
+    const t = Date.now();
+    await slow.awaitChecks(hwOnly(), "h264", 50);
+    expect(Date.now() - t).toBeLessThan(5_000);
+    expect(row(slow.annotate(hwOnly()), "mf-hw")?.exportQuality).toBeUndefined();
+    release?.();
+    await slow.settled();
+  });
 });

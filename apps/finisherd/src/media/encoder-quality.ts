@@ -153,7 +153,15 @@ export interface EncoderQuality {
   readonly requalify: (answer: MediaCapabilities) => Effect.Effect<string | undefined, FinError>;
   /** The check in flight settles (tests). */
   readonly settled: () => Promise<void>;
+  /**
+   * When every encoder of `codec` in `answer` is hardware and one has no result yet (its check
+   * running, or not started): starts the check and waits for it, at most `ms`. Else at once.
+   */
+  readonly awaitChecks: (answer: MediaCapabilities, codec: VideoCodec, ms?: number) => Promise<void>;
 }
+
+/** How long an export's preflight and `prepare` wait for a running check (OD4 review). */
+export const CHECK_WAIT_MS = 60_000;
 
 export function encoderQuality(deps: {
   readonly serverData: string;
@@ -246,5 +254,17 @@ export function encoderQuality(deps: {
       if (inflight !== undefined) return Effect.succeed(undefined);
       return submit(answer, keyed.map(({ row }) => ({ backend: row.backend, codec: row.codec })));
     });
-  return { annotate, unchecked, record, answered, requalify, settled: () => inflight ?? Promise.resolve() };
+  const awaitChecks = async (answer: MediaCapabilities, codec: VideoCodec, ms = CHECK_WAIT_MS): Promise<void> => {
+    const encoders = answer.encoders.filter((e) => e.codec === codec);
+    if (encoders.length === 0 || !encoders.every(hardware)) return;
+    const pending = rows(answer).some(({ row, key }) => row.codec === codec && current(key) === undefined && !failedKeys.some((f) => sameKey(f, key)));
+    if (!pending) return;
+    answered(answer);
+    const flight = inflight;
+    if (flight === undefined) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([flight, new Promise<void>((done) => (timer = setTimeout(done, ms)))]);
+    clearTimeout(timer);
+  };
+  return { annotate, unchecked, record, answered, requalify, settled: () => inflight ?? Promise.resolve(), awaitChecks };
 }

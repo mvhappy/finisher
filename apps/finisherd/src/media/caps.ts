@@ -38,7 +38,7 @@
 //   served carries each hardware encoder's `exportQuality` from the server's data; `requalify`
 //   (`fin media caps --requalify`) checks them again.
 import type { FinError, JobOwner, JobView } from "@finisher/contracts";
-import type { MediaCapabilities } from "@finisher/core-types";
+import type { MediaCapabilities, VideoCodec } from "@finisher/core-types";
 import { Cause, Effect, Exit, Option } from "effect";
 import { finError } from "../errors.ts";
 import { MEDIA_CAPABILITIES } from "../jobs/kinds/media.capabilities.ts";
@@ -138,6 +138,8 @@ export type CapabilitiesCache = ((owner: JobOwner) => Effect.Effect<MediaCapabil
   readonly dispose: () => void;
   /** The answer, with its hardware encoders' export quality checked again (6E Task 30): `requalifying` names the check's job when one started. */
   readonly requalify: (owner: JobOwner) => Effect.Effect<MediaCapabilities & { requalifying?: string }, FinError>;
+  /** Waits (at most 60 s) for the check of `codec`'s hardware encoders when they are its only ones (`EncoderQuality.awaitChecks`). */
+  readonly checked: (codec: VideoCodec) => Promise<void>;
 };
 
 /** A probe: its number (in start order) and the wait on its job that its callers share now. */
@@ -292,5 +294,6 @@ export function mediaCapabilities(deps: {
       const job = deps.quality === undefined ? undefined : yield* deps.quality.requalify(answer);
       return { ...served(answer), ...(job === undefined ? {} : { requalifying: job }) };
     });
-  return Object.assign(ask, { current: () => (cached === undefined ? undefined : served(cached)), adapterMissing, dispose, requalify });
+  const checked = (codec: VideoCodec): Promise<void> => (cached === undefined || deps.quality === undefined ? Promise.resolve() : deps.quality.awaitChecks(cached, codec));
+  return Object.assign(ask, { current: () => (cached === undefined ? undefined : served(cached)), adapterMissing, dispose, requalify, checked });
 }

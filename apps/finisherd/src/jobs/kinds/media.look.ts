@@ -79,7 +79,7 @@ export interface MediaKindDeps {
   /** The libraries' roots (5D; every library in v1): what a confined warm media worker may read beside its project's `sources/`. */
   readonly libraryRoots?: () => ReadonlyArray<string>;
   /** `media.proxy`'s cache and capability report (6B-1 Task 14); absent: the kind is not registered. */
-  readonly proxy?: Pick<ProxyKindDeps, "cache" | "report">;
+  readonly proxy?: Pick<ProxyKindDeps, "cache" | "report"> & { readonly checked?: (codec: string) => Promise<void> };
   /** The GPU shader cache media workers read (spec 6 §26.7 answer 8); absent: none, and no `media.shaderCache`. */
   readonly shaderCache?: ShaderCache;
   /** `media.svgCheck`'s verdicts (6D Decision 13); absent: no `media.svgCheck`, and a look draws no SVG. */
@@ -375,7 +375,8 @@ export function registerMediaKinds(registry: KindRegistry, deps: MediaKindDeps):
   if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaListenKind({ ...deps, cache: deps.proxy.cache, projects: { onBranch } }));
   if (onBranch !== undefined) {
     const { renderHooks, exportsSwept } = deps;
-    const render = { ...report, ...(renderHooks === undefined ? {} : { hooks: renderHooks }), ...(exportsSwept === undefined ? {} : { swept: exportsSwept }) };
+    const checked = deps.proxy?.checked === undefined ? {} : { checked: deps.proxy.checked };
+    const render = { ...report, ...checked, ...(renderHooks === undefined ? {} : { hooks: renderHooks }), ...(exportsSwept === undefined ? {} : { swept: exportsSwept }) };
     registry.registerKind(mediaRenderKind({ serverData: deps.serverData, ...(deps.jobsRoot === undefined ? {} : { jobsRoot: deps.jobsRoot }), ...render, projects: { onBranch, dirOf: deps.projects.dirOf } }));
   }
   // 6D Task 17: mattes, with the test-hooks producer only in test builds.

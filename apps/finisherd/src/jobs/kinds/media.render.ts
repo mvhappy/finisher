@@ -65,6 +65,8 @@ export interface RenderKindDeps {
   readonly jobsRoot?: string;
   /** The cached capability answer (v2): the encoder choice, the preflight in `prepare`, `extra.avoid`. */
   readonly report?: () => unknown;
+  /** Waits (at most 60 s) for a running check of the codec's encoders when only hardware ones encode it (`CapabilitiesCache.checked`). */
+  readonly checked?: (codec: string) => Promise<void>;
   /** `PostRender`'s binder (absent: no hooks). */
   readonly hooks?: RenderHooks;
   /** The start-up sweep of commit temporaries (`sweepExportTemporaries`): every commit waits for it. */
@@ -238,6 +240,7 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
         const dirs = jobDirs(root, ctx.job.id);
         const inDir = join(dirs.job, "in");
         yield* Effect.tryPromise({ try: () => mkdirSafe(dirs.job, "in"), catch: toFinError });
+        if (deps.checked !== undefined) yield* Effect.promise(() => deps.checked!(p.template.video.codec));
         const caps = deps.report?.();
         const done = yield* deps.projects.onBranch<{ rev: number; planSamples: unknown; audioPlan: string; sources: ReadonlyArray<string>; sizeCap: number; qualified?: unknown; software?: unknown }>(p.projectId, p.branch, (engine, branch) =>
           engine.prepareRenderJob(branch, p.rev, p.timeline, String(p.from), String(p.to), inDir, {
