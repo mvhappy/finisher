@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { main } from "./cli.ts";
-import { appendResult } from "./results.ts";
+import { catchesOf, main } from "./cli.ts";
+import { appendResult, ResultError } from "./results.ts";
 import { resultOf, runA, runB, skippedOf } from "./report.fixtures.ts";
 
 const CLI = fileURLToPath(new URL("./cli.ts", import.meta.url));
@@ -102,6 +102,24 @@ describe("pnpm eval report", () => {
     const o = out();
     expect(main(["report", "run-s"], o, { root })).toBe(0);
     expect(readFileSync(join(dir, "summary.md"), "utf8")).toContain("- libri-keep-passage: needs 8C");
+  });
+});
+
+describe("catchesOf", () => {
+  it("refuses a task id that is not a plain id before joining it into a path", () => {
+    const root = mkdtempSync(join(tmpdir(), "eval-catches-"));
+    try {
+      mkdirSync(join(root, "evals/tasks/ok-task"), { recursive: true });
+      writeFileSync(join(root, "evals/tasks/ok-task/task.json"), JSON.stringify({ catches: "fine" }));
+      // A file a traversal would reach.
+      writeFileSync(join(root, "task.json"), JSON.stringify({ catches: "planted-secret" }));
+      expect(catchesOf(root, ["ok-task"])).toEqual({ "ok-task": "fine" });
+      for (const id of ["../..", "..", "../../x", "a/b", "A", "", "x".repeat(65), "a b"]) {
+        expect(() => catchesOf(root, [id]), JSON.stringify(id)).toThrowError(ResultError);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 

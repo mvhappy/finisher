@@ -283,6 +283,10 @@ export interface Prf {
  */
 export interface Process {
   approvalsAsked: number;
+  /**
+   * The session or its last run was stopped by a per-session cap (`process::BUDGET_STOP_CODES`).
+   */
+  budgetStop: boolean;
   costBasis?: string | null;
   /**
    * `fin` error codes the session met, with their counts.

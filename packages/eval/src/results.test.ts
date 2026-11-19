@@ -87,3 +87,59 @@ describe("runs.jsonl", () => {
     expect(() => findRunDir(dir, "")).toThrowError(/run id/);
   });
 });
+
+describe("what a result may hold", () => {
+  const a = () => resultOf({ cli: "claude", task: "t1", failed: { c: "bad" }, finErrors: { ITEM_NOT_FOUND: 1 }, stop: "toolCallCap", f1: 1 });
+
+  it("results_refuse_extra_fields", () => {
+    const e = a();
+    const extra = {
+      entry: { ...e, prompt: "planted-secret" },
+      score: { ...e, score: { ...e.score, message: "planted-secret" } },
+      process: { ...e, score: { ...e.score, process: { ...e.score.process, text: "planted-secret" } } },
+      check: { ...e, score: { ...e.score, checks: [{ ...e.score.checks[0]!, detail: "planted-secret" }] } },
+      wordF1: { ...e, score: { ...e.score, wordF1: { precision: 1, recall: 1, f1: 1, words: "planted-secret" } } },
+    };
+    for (const [what, bad] of Object.entries(extra)) {
+      expect(() => appendResult(file, bad as never), what).toThrowError(ResultError);
+      expect(() => appendResult(file, bad as never), what).toThrowError(/does not have/);
+    }
+    expect(() => readFileSync(file)).toThrow(); // nothing was written
+    appendResult(file, e); // the whole good one is accepted
+    expect(readResults(file)).toHaveLength(1);
+  });
+
+  it("a stop reason and the fin error keys look like codes", () => {
+    const e = a();
+    const withProcess = (p: object) => ({ ...e, score: { ...e.score, process: { ...e.score.process, ...p } } });
+    expect(() => appendResult(file, withProcess({ stopReason: "planted secret sentence" }) as never)).toThrowError(/stopReason/);
+    expect(() => appendResult(file, withProcess({ stopReason: "x".repeat(65) }) as never)).toThrowError(/stopReason/);
+    expect(() => appendResult(file, withProcess({ finErrors: { "planted secret": 1 } }) as never)).toThrowError(/finErrors/);
+    expect(() => readFileSync(file)).toThrow();
+    ["endTurn", "modelCallCap", "PROVIDER_UNAVAILABLE", "a.b:c-d"].forEach((stop, i) => appendResult(file, { ...withProcess({ stopReason: stop }), attempt: i + 1, key: resultKey("claude", "t1", i + 1) } as never));
+  });
+
+  it("readResults_checks_each_line_as_appendResult_does", () => {
+    appendResult(file, a());
+    const good = readFileSync(file, "utf8");
+    const bads = [
+      { ...a(), prompt: "planted-secret" },
+      { ...a(), key: "claude:t9:1" },
+      { key: "claude:t1:2" },
+      "not an object",
+    ];
+    for (const bad of bads) {
+      writeFileSync(file, `${good}${JSON.stringify(bad)}\n`);
+      let err: unknown;
+      try {
+        readResults(file);
+      } catch (e) {
+        err = e;
+      }
+      expect(err, JSON.stringify(bad)).toBeInstanceOf(ResultError);
+      expect((err as ResultError).message).toMatch(/line 2/);
+    }
+    writeFileSync(file, good);
+    expect(readResults(file)).toHaveLength(1);
+  });
+});

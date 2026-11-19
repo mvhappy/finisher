@@ -323,7 +323,7 @@ pub(crate) fn fmt_range(a: Rational, b: Rational) -> String {
 }
 
 pub(crate) fn core(e: fin_core::CoreError) -> String {
-    format!("{}: {}", e.code, e.message)
+    format!("{}: {:?}", e.code, e.message)
 }
 
 /// The frame length of `tl`; a bad rate is a fail reason.
@@ -373,7 +373,7 @@ impl Cx<'_> {
             CmpOp::Gt => (count > n, ">"),
             CmpOp::Ge => (count >= n, "≥"),
         };
-        let place = track.map_or_else(|| format!("timeline {}", tl.id), |t| format!("track {t}"));
+        let place = track.map_or_else(|| format!("timeline {}", tl.id), |t| format!("track {t:?}"));
         verdict(
             ok,
             format!("{count} {kind} item(s) on {place}, want {sym} {n}"),

@@ -25,8 +25,6 @@ export interface Ambiguous {
 type Outcome = "pass" | "FAIL" | "infra";
 
 const outcomeOf = (e: ResultEntry): Outcome => (e.score.status === "infra" ? "infra" : e.score.success ? "pass" : "FAIL");
-/** A stop by a budget or the wall clock: the checks are scored as they stand, but the run did not finish. */
-const BUDGET_STOP = /budget|wall|timeout/i;
 
 /** Each (task, CLI)'s standing result: its highest attempt (a retry replaces an infra result). */
 function standing(results: readonly ResultEntry[]): Map<string, ResultEntry> {
@@ -66,7 +64,7 @@ function change(now: ResultEntry, before: ResultEntry | undefined): "fixed" | "b
 
 /**
  * The results that should be repeated before they are believed (Decision 11): infra after its
- * retry, a budget or wall-clock stop, or a pass-or-fail that differs from the earlier run's.
+ * retry, a stop by a per-session cap, or a pass-or-fail that differs from the earlier run's.
  */
 export function ambiguousOf(results: readonly ResultEntry[], against?: readonly ResultEntry[]): Ambiguous[] {
   const out: Ambiguous[] = [];
@@ -74,7 +72,9 @@ export function ambiguousOf(results: readonly ResultEntry[], against?: readonly 
     const reasons: string[] = [];
     const stop = e.score.process.stopReason ?? undefined;
     if (outcomeOf(e) === "infra") reasons.push(`infra (${stop ?? "no code"})${e.attempt > 1 ? ` after ${e.attempt} tries` : ""}`);
-    else if (stop !== undefined && BUDGET_STOP.test(stop)) reasons.push(`stopped by ${stop}`);
+    // A stop by a per-session cap: the checks are scored as they stand, but the run did not finish.
+    // `fin-eval` decides (`BUDGET_STOP_CODES`); a code that only mentions a timeout is not one.
+    else if (e.score.process.budgetStop) reasons.push(`stopped by ${stop ?? "a cap"}`);
     const before = earlierOf(e, against);
     if (change(e, before) !== undefined) reasons.push(`differs from the earlier run: ${outcomeOf(before!)} → ${outcomeOf(e)}`);
     if (reasons.length) out.push({ task: e.task, cli: e.cli, reasons });
@@ -82,8 +82,32 @@ export function ambiguousOf(results: readonly ResultEntry[], against?: readonly 
   return out;
 }
 
-/** The command that runs the ambiguous tasks once more within the same caps. */
-export const repeatCommand = (runId: string, tasks: readonly string[]): string => `pnpm eval run --repeat ${runId} --only ${tasks.join(" ")}`;
+/**
+ * The command that runs the given tasks once more within the same caps; `cli` limits it to one
+ * CLI (without it every CLI of the run repeats them, spending a session on each).
+ */
+export const repeatCommand = (runId: string, tasks: readonly string[], cli?: string): string => `pnpm eval run --repeat ${runId}${cli === undefined ? "" : ` --cli ${cli}`} --only ${tasks.join(" ")}`;
+
+/**
+ * The commands that repeat exactly the ambiguous results: one command when every CLI of the run
+ * has the same ambiguous tasks, else one per CLI with `--cli`, so no session is spent on a CLI
+ * whose result was not ambiguous. `clis` are all the CLIs of the run.
+ */
+export function repeatCommands(runId: string, amb: readonly Ambiguous[], clis: readonly string[]): string[] {
+  const by = new Map<string, string[]>();
+  for (const a of amb) {
+    const tasks = by.get(a.cli) ?? [];
+    if (!tasks.includes(a.task)) tasks.push(a.task);
+    by.set(a.cli, tasks);
+  }
+  if (by.size === 0) return [];
+  const sets = [...by.values()].map((t) => [...t].sort().join("\0"));
+  if (by.size === clis.length && sets.every((s) => s === sets[0])) {
+    // Run order of the first CLI's tasks (the others hold the same set).
+    return [repeatCommand(runId, [...by.values()][0]!)];
+  }
+  return [...by].map(([cli, tasks]) => repeatCommand(runId, tasks, cli));
+}
 
 const cell = (s: string): string => s.replace(/\|/g, "\\|");
 const count = (n: number): string => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1_000 ? `${(n / 1_000).toFixed(1)}k` : String(n));
@@ -169,7 +193,9 @@ export function renderReport(input: ReportInput): string {
   if (amb.length === 0) lines.push("None.");
   else {
     lines.push(...amb.map((a) => `- ${a.task} · ${a.cli}: ${a.reasons.join("; ")}`));
-    lines.push("", `Repeat once more: \`${repeatCommand(runId, [...new Set(amb.map((a) => a.task))])}\``);
+    const cmds = repeatCommands(runId, amb, clis);
+    if (cmds.length === 1) lines.push("", `Repeat once more: \`${cmds[0]}\``);
+    else lines.push("", "Repeat once more, per CLI:", ...cmds.map((c) => `- \`${c}\``));
   }
 
   lines.push("", "## Skipped", "");

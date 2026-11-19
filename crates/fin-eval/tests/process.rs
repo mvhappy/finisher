@@ -294,3 +294,42 @@ fn record_refuses_other_versions_and_unknown_keys() {
     v["session"]["title"] = json!("a title");
     assert!(RunRecord::from_json(&v.to_string()).is_err());
 }
+
+#[test]
+fn budget_stop_is_a_closed_list_of_cap_codes() {
+    // The server's per-session cap stops: the run caps (`modelCallCap`, `toolCallCap`, which
+    // the loop writes as a turn's stop) and the gate's `BUDGET_EXCEEDED`.
+    for code in ["modelCallCap", "toolCallCap", "BUDGET_EXCEEDED"] {
+        let mut v = base();
+        v["runs"][0]["stopReason"] = json!(code);
+        assert!(
+            process(&record(&v), false).budget_stop,
+            "{code} as a run's stop"
+        );
+        let mut v = base();
+        v["session"]["status"] = json!("interrupted");
+        v["session"]["statusReason"] = json!(code);
+        assert!(
+            process(&record(&v), false).budget_stop,
+            "{code} as the session's reason"
+        );
+    }
+    // Codes that merely look like a stop by time or budget, and ordinary ends.
+    for code in [
+        "TOOL_TIMEOUT",
+        "JOB_TIMEOUT",
+        "WAIT_TIMEOUT",
+        "endTurn",
+        "interrupted",
+        "MODEL_CONTEXT_EXCEEDED",
+        "userEnded",
+    ] {
+        let mut v = base();
+        v["runs"][0]["stopReason"] = json!(code);
+        assert!(
+            !process(&record(&v), true).budget_stop,
+            "{code} is not a budget stop"
+        );
+    }
+    assert!(!process(&record(&base()), true).budget_stop);
+}

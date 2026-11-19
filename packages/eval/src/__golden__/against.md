@@ -17,7 +17,7 @@ Variants: claude = claudeCode:default · codex = codex:default
 | crossfade-all | claude | FAIL | pass → broke | — | 12 | 30 | ITEM_NOT_FOUND×2, TRACK_LOCKED×1 | 1 | 0 | 120.0k | 3m10s | — |
 | crossfade-all | codex | FAIL | FAIL | — | 12 | 30 | — | 0 | 1 | 95.0k | 2m35s | — |
 | mute-range | claude | infra (2 tries) | pass | — | 0 | 0 | — | 0 | 0 | 0 | 2.5s | PROVIDER_UNAVAILABLE |
-| mute-range | codex | pass | pass | — | 60 | 140 | — | 0 | 0 | 612.0k | 20m00s | BUDGET_EXCEEDED |
+| mute-range | codex | pass | pass | — | 60 | 140 | — | 0 | 0 | 612.0k | 20m00s | modelCallCap |
 | undo-wrong-edit | claude | pass (try 2) | pass | — | 12 | 30 | — | 0 | 0 | 52.0k | 1m15s | — |
 | undo-wrong-edit | codex | pass | pass | — | 12 | 30 | — | 0 | 0 | 51.0k | 1m10s | — |
 
@@ -41,9 +41,11 @@ Catches: Applying one op to every match, not just the first.
 - title-card · codex: differs from the earlier run: FAIL → pass
 - crossfade-all · claude: differs from the earlier run: pass → FAIL
 - mute-range · claude: infra (PROVIDER_UNAVAILABLE) after 2 tries
-- mute-range · codex: stopped by BUDGET_EXCEEDED
+- mute-range · codex: stopped by modelCallCap
 
-Repeat once more: `pnpm eval run --repeat run-b --only title-card crossfade-all mute-range`
+Repeat once more, per CLI:
+- `pnpm eval run --repeat run-b --cli codex --only title-card mute-range`
+- `pnpm eval run --repeat run-b --cli claude --only crossfade-all mute-range`
 
 ## Skipped
 

@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { recordOf, READ_COLUMNS } from "./record.ts";
-import { ambiguousOf, renderReport, repeatCommand } from "./report.ts";
+import { ambiguousOf, renderReport, repeatCommand, repeatCommands } from "./report.ts";
 import { CATCHES, recordFor, resultOf, runA, runB, skippedOf } from "./report.fixtures.ts";
 import { appendResult, readResults } from "./results.ts";
 
@@ -85,7 +85,7 @@ describe("ambiguous results", () => {
     // Infra after its retry.
     expect(find(amb, "mute-range", "claude")?.reasons.join(";")).toMatch(/infra .*after 2 tries/);
     // A budget stop, though the checks passed.
-    expect(find(amb, "mute-range", "codex")?.reasons.join(";")).toMatch(/BUDGET_EXCEEDED/);
+    expect(find(amb, "mute-range", "codex")?.reasons.join(";")).toMatch(/modelCallCap/);
     // A changed result against the earlier run, either way.
     expect(find(amb, "crossfade-all", "claude")?.reasons.join(";")).toMatch(/pass → FAIL/);
     expect(find(amb, "title-card", "codex")?.reasons.join(";")).toMatch(/FAIL → pass/);
@@ -97,11 +97,25 @@ describe("ambiguous results", () => {
     expect(amb).toHaveLength(4);
   });
 
-  it("without --against only infra and budget or wall-clock stops are ambiguous", () => {
+  it("without --against only infra and budget stops are ambiguous", () => {
     const amb = ambiguousOf(runB());
     expect(amb.map((a) => `${a.task}/${a.cli}`)).toEqual(["mute-range/claude", "mute-range/codex"]);
-    const wall = ambiguousOf([resultOf({ cli: "codex", task: "w", stop: "wallClockExceeded" })]);
-    expect(wall).toHaveLength(1);
+  });
+
+  it("budget_stop_is_the_servers_cap_codes_only", () => {
+    // `modelCallCap` and `toolCallCap` (the loop's run caps) and `BUDGET_EXCEEDED` are budget stops.
+    for (const stop of ["modelCallCap", "toolCallCap", "BUDGET_EXCEEDED"]) {
+      const amb = ambiguousOf([resultOf({ cli: "codex", task: "w", stop })]);
+      expect(amb.map((a) => a.reasons.join(";")), stop).toEqual([`stopped by ${stop}`]);
+    }
+    // Codes that only look like one: a tool's, a job's or a wait's timeout, and a clean end.
+    for (const stop of ["TOOL_TIMEOUT", "JOB_TIMEOUT", "WAIT_TIMEOUT", "endTurn"]) {
+      expect(ambiguousOf([resultOf({ cli: "codex", task: "w", stop })]), stop).toEqual([]);
+    }
+    // The report reads the flag fin-eval wrote, not the code's spelling.
+    const flagged = resultOf({ cli: "codex", task: "w", stop: "someNewCap" });
+    expect(ambiguousOf([{ ...flagged, score: { ...flagged.score, process: { ...flagged.score.process, budgetStop: true } } }])).toHaveLength(1);
+    // Task 8: the wall-clock stop code does not exist on the server yet; add it to fin-eval's list then.
   });
 
   it("a result against an earlier infra or missing result is not a change", () => {
@@ -112,10 +126,30 @@ describe("ambiguous results", () => {
 
   it("gives the exact repeat command, tasks once each, in run order", () => {
     expect(repeatCommand("run-b", ["mute-range", "crossfade-all", "title-card"])).toBe("pnpm eval run --repeat run-b --only mute-range crossfade-all title-card");
-    const md = renderReport({ runId: "run-b", results: runB(), catches: CATCHES, against: { runId: "run-a", results: runA() } });
-    expect(md).toContain("`pnpm eval run --repeat run-b --only title-card crossfade-all mute-range`");
+    expect(repeatCommand("run-b", ["mute-range"], "claude")).toBe("pnpm eval run --repeat run-b --cli claude --only mute-range");
     const plain = renderReport({ runId: "run-b", results: runB(), catches: CATCHES });
     expect(plain).toContain("`pnpm eval run --repeat run-b --only mute-range`");
+  });
+
+  it("repeat_commands_are_per_cli", () => {
+    const clis = ["claude", "codex"];
+    // Different tasks ambiguous on each CLI: one command per CLI, each with its own `--cli`.
+    const amb = ambiguousOf(runB(), runA());
+    expect(repeatCommands("run-b", amb, clis)).toEqual([
+      "pnpm eval run --repeat run-b --cli codex --only title-card mute-range",
+      "pnpm eval run --repeat run-b --cli claude --only crossfade-all mute-range",
+    ]);
+    const md = renderReport({ runId: "run-b", results: runB(), catches: CATCHES, against: { runId: "run-a", results: runA() } });
+    for (const c of repeatCommands("run-b", amb, clis)) expect(md).toContain(`\`${c}\``);
+    expect(md).not.toContain("--only title-card crossfade-all mute-range");
+    // The same tasks on every CLI of the run: one command for all of them.
+    expect(repeatCommands("run-b", ambiguousOf(runB()), clis)).toEqual(["pnpm eval run --repeat run-b --only mute-range"]);
+    // Only one CLI ambiguous for the task: `--cli` keeps the other CLI's session unspent.
+    const one = [resultOf({ cli: "claude", task: "t", stop: "toolCallCap" }), resultOf({ cli: "codex", task: "t" })];
+    expect(repeatCommands("r", ambiguousOf(one), clis)).toEqual(["pnpm eval run --repeat r --cli claude --only t"]);
+    // A run of one CLI needs no `--cli`.
+    expect(repeatCommands("r", ambiguousOf(one.slice(0, 1)), ["claude"])).toEqual(["pnpm eval run --repeat r --only t"]);
+    expect(repeatCommands("r", [], clis)).toEqual([]);
   });
 
   it("an all-clear report has no ambiguous command", () => {
@@ -164,6 +198,19 @@ describe("content", () => {
     // The failure is still reported, with the quoted text taken out of its reason.
     expect(md).toContain("graphic g1 reads");
     expect(md).toMatch(/reads "…\(\d+ chars\)", want "…\(\d+ chars\)"/);
+  });
+
+  it("report_has_no_content: a failing wordsKept names word ids, so a planted secret in the words never reaches a report", () => {
+    // The reason fin-eval writes for `wordsKept` over a table whose words hold the secret: the quote
+    // is quoted, the dropped words are listed by id.
+    const reason = `2 of 3 word(s) of "${SECRET} later" are dropped: w4, w5`;
+    const base = resultOf({ cli: "claude", task: "keep-passage", failed: { "keeps-quote": reason } });
+    const jsonl = join(dir, "runs.jsonl");
+    appendResult(jsonl, { ...base, record: plantedRecord() });
+    const md = renderReport({ runId: "r", results: readResults(jsonl), catches: {} });
+    expect(readFileSync(jsonl, "utf8")).not.toContain(SECRET);
+    expect(md).not.toContain(SECRET);
+    expect(md).toContain("w4, w5");
   });
 
   it("a reason is one line and bounded", () => {
