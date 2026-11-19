@@ -130,6 +130,7 @@ fn assert_fresh_reader_has(e: &Env, head: u64) {
 fn short_calls_answer_while_phase_two_reads_the_folder() {
     let e = env();
     let a = manifest_past_grace(&e, 3);
+    let a1 = a.call(|s| tg(s, "a1"));
     let hooks = a.call(|s| s.tick_hooks());
     hooks.hang(TickPoint::CompactRead);
     let tick = spawn_tick(&e, &a);
@@ -137,7 +138,7 @@ fn short_calls_answer_while_phase_two_reads_the_folder() {
     let (head, status) = a.call(|s| (s.head(MAIN), s.status()));
     assert_eq!(head, 3);
     assert_eq!(status.compaction.pending.len(), 1);
-    assert_eq!(a.call(|s| commit(s, "t3", vec![insert(0, "a1")])).rev, 4);
+    assert_eq!(a.call(|s| commit(s, "t3", vec![insert(0, &a1)])).rev, 4);
     hooks.release();
     let r = compacted(tick);
     assert_eq!((r.finished.len(), r.deleted), (1, 3), "{r:?}");
@@ -154,6 +155,7 @@ fn short_calls_answer_while_phase_two_reads_the_folder() {
 fn a_commit_while_deletes_are_held_is_kept() {
     let e = env();
     let a = manifest_past_grace(&e, 3);
+    let a1 = a.call(|s| tg(s, "a1"));
     let hooks = a.call(|s| s.tick_hooks());
     hooks.hang(TickPoint::CompactDelete);
     let tick = spawn_tick(&e, &a);
@@ -161,7 +163,7 @@ fn a_commit_while_deletes_are_held_is_kept() {
     // Checked already, nothing deleted yet: a commit adds only an unexported row, which no
     // delete depends on; the deletes go on.
     assert_eq!(originals(&e.dir), 3);
-    assert_eq!(a.call(|s| commit(s, "t3", vec![insert(0, "a1")])).rev, 4);
+    assert_eq!(a.call(|s| commit(s, "t3", vec![insert(0, &a1)])).rev, 4);
     hooks.release();
     let r = compacted(tick);
     assert_eq!((r.finished.len(), r.deleted), (1, 3), "{r:?}");
@@ -346,6 +348,7 @@ fn a_panic_in_the_unlocked_compaction_io_unwinds_outside_the_lock() {
 fn a_light_tick_lists_manifests_and_a_due_step_reads_without_the_lock() {
     let e = env();
     let a = manifest_past_grace(&e, 3);
+    let a1 = a.call(|s| tg(s, "a1"));
     let hooks = a.call(|s| s.tick_hooks());
     hooks.hang(TickPoint::CompactList);
     let tick = spawn_tick_with(&e, &a, LIGHT);
@@ -360,7 +363,7 @@ fn a_light_tick_lists_manifests_and_a_due_step_reads_without_the_lock() {
     let mut access = a.clone();
     let step = thread::spawn(move || Store::run_due_compaction_step_phased(&mut access));
     hooks.wait_hung();
-    assert_eq!(a.call(|s| commit(s, "t3", vec![insert(0, "a1")])).rev, 4);
+    assert_eq!(a.call(|s| commit(s, "t3", vec![insert(0, &a1)])).rev, 4);
     hooks.release();
     let r = step.join().unwrap().unwrap().expect("the step ran");
     assert_eq!((r.finished.len(), r.deleted), (1, 3), "{r:?}");
@@ -392,12 +395,13 @@ fn phase_one_writes_its_packs_without_the_lock() {
     }
     assert_eq!((originals(&e.dir), manifests(&e.dir)), (n, 0));
     let a = Shared::new(a);
+    let a1 = a.call(|s| tg(s, "a1"));
     let hooks = a.call(|s| s.tick_hooks());
     hooks.hang(TickPoint::CompactWrite);
     let tick = spawn_tick(&e, &a);
     hooks.wait_hung();
     // Planned from the rows exported; a commit meanwhile is not in the pack.
-    let rev = a.call(|s| commit(s, "late", vec![insert(0, "a1")])).rev;
+    let rev = a.call(|s| commit(s, "late", vec![insert(0, &a1)])).rev;
     assert_eq!(rev, n as u64 + 1);
     hooks.release();
     let r = compacted(tick);

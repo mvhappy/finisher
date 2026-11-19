@@ -119,6 +119,28 @@ fn fold_history(zero: Project, history: &[fin_core::CommittedTx]) -> Project {
     })
 }
 
+/// The tag `s` mints under (spec 4 §4.9.1): its current namespace, or the one its first claim
+/// would take in a folder where no other device claimed.
+fn tag(s: &Store) -> String {
+    s.namespace().map_or_else(
+        || fin_core::ids::device_tag(s.project_id(), s.server_id(), 0),
+        |(_, t)| t,
+    )
+}
+
+/// `id` as `s` mints it: `a1` → `a1_<tag>`. Genesis ids (`t1`, `tl1`) stay bare.
+fn tg(s: &Store, id: &str) -> String {
+    format!("{id}_{}", tag(s))
+}
+
+fn delete(item: &str) -> Op {
+    fin_core::ItemDelete {
+        item: item.into(),
+        mode: fin_core::DeleteMode::Ripple,
+    }
+    .into()
+}
+
 fn code(e: StoreError) -> CoreError {
     CoreError::from(e)
 }
@@ -271,13 +293,13 @@ fn commit_returns_rev_1_and_bindings() {
         .commit(tx("tx-1", 0, vec![asset("$a"), insert("$c", 0, "$a", 5)]))
         .unwrap();
     assert_eq!(c.rev, 1);
-    assert_eq!(c.bindings.get("$a").map(String::as_str), Some("a1"));
-    assert_eq!(c.bindings.get("$c").map(String::as_str), Some("c1"));
+    assert_eq!(c.bindings.get("$a"), Some(&tg(&s, "a1")));
+    assert_eq!(c.bindings.get("$c"), Some(&tg(&s, "c1")));
     assert_eq!(c.tx.base_rev, 0);
     assert_eq!(s.head(MAIN), 1);
     assert_eq!(
         clips(&s.snapshot(MAIN).unwrap().1),
-        vec![("c1".to_string(), secs(0), secs(5))]
+        vec![(tg(&s, "c1"), secs(0), secs(5))]
     );
     assert_eq!(s.ops_since(MAIN, 0).unwrap(), vec![c]);
 }
@@ -286,14 +308,15 @@ fn commit_returns_rev_1_and_bindings() {
 fn commit_stale_base_rebases() {
     let e = env();
     let mut s = with_asset(&e);
-    s.commit(tx("tx-base", 1, vec![insert("$c", 0, "a1", 5)]))
+    let a1 = tg(&s, "a1");
+    s.commit(tx("tx-base", 1, vec![insert("$c", 0, &a1, 5)]))
         .unwrap();
     // Two writers both read rev 2 and insert at the end of c1 (5s) on t1.
     let a = s
-        .commit(tx("tx-a", 2, vec![insert("$x", 5, "a1", 3)]))
+        .commit(tx("tx-a", 2, vec![insert("$x", 5, &a1, 3)]))
         .unwrap();
     let b = s
-        .commit(tx("tx-b", 2, vec![insert("$y", 5, "a1", 2)]))
+        .commit(tx("tx-b", 2, vec![insert("$y", 5, &a1, 2)]))
         .unwrap();
     assert_eq!((a.rev, b.rev), (3, 4));
     assert_eq!(b.tx.base_rev, 3, "the stored tx is the rebased one");
@@ -306,9 +329,9 @@ fn commit_stale_base_rebases() {
     assert_eq!(
         clips(&p),
         vec![
-            ("c1".to_string(), secs(0), secs(5)),
-            ("c2".to_string(), secs(5), secs(3)),
-            ("c3".to_string(), secs(8), secs(2))
+            (tg(&s, "c1"), secs(0), secs(5)),
+            (tg(&s, "c2"), secs(5), secs(3)),
+            (tg(&s, "c3"), secs(8), secs(2))
         ]
     );
 }
@@ -317,35 +340,12 @@ fn commit_stale_base_rebases() {
 fn conflicting_stale_tx_is_conflict_with_both_tx_ids() {
     let e = env();
     let mut s = with_asset(&e);
-    s.commit(tx("tx-base", 1, vec![insert("$c", 0, "a1", 5)]))
+    let (a1, c1) = (tg(&s, "a1"), tg(&s, "c1"));
+    s.commit(tx("tx-base", 1, vec![insert("$c", 0, &a1, 5)]))
         .unwrap();
-    s.commit(tx(
-        "tx-del",
-        2,
-        vec![
-            fin_core::ItemDelete {
-                item: "c1".into(),
-                mode: fin_core::DeleteMode::Ripple,
-            }
-            .into(),
-        ],
-    ))
-    .unwrap();
+    s.commit(tx("tx-del", 2, vec![delete(&c1)])).unwrap();
     let before = s.snapshot(MAIN).unwrap();
-    let err = code(
-        s.commit(tx(
-            "tx-late",
-            2,
-            vec![
-                fin_core::ItemDelete {
-                    item: "c1".into(),
-                    mode: fin_core::DeleteMode::Ripple,
-                }
-                .into(),
-            ],
-        ))
-        .unwrap_err(),
-    );
+    let err = code(s.commit(tx("tx-late", 2, vec![delete(&c1)])).unwrap_err());
     assert_eq!(err.code, "CONFLICT");
     assert_eq!(err.details["againstTx"], "tx-del");
     assert_eq!(err.details["txId"], "tx-late");
@@ -359,28 +359,22 @@ fn conflicting_stale_tx_is_conflict_with_both_tx_ids() {
 fn commit_rebases_after_own_delete_exactly() {
     let e = env();
     let mut s = with_asset(&e);
+    let a1 = tg(&s, "a1");
     s.commit(tx(
         "tx-base",
         1,
-        vec![insert("$c", 0, "a1", 5), insert("$d", 5, "a1", 3)],
+        vec![insert("$c", 0, &a1, 5), insert("$d", 5, &a1, 3)],
     ))
     .unwrap();
     // A inserts 3 s at 0: x [0, 3), c1 [3, 8), c2 [8, 11).
-    s.commit(tx("tx-a", 2, vec![insert("$x", 0, "a1", 3)]))
+    s.commit(tx("tx-a", 2, vec![insert("$x", 0, &a1, 3)]))
         .unwrap();
     // B read rev 2: deletes c1, then inserts at c2's end, 3 s after the delete.
     let b = s
         .commit(tx(
             "tx-b",
             2,
-            vec![
-                fin_core::ItemDelete {
-                    item: "c1".into(),
-                    mode: fin_core::DeleteMode::Ripple,
-                }
-                .into(),
-                insert("$y", 3, "a1", 1),
-            ],
+            vec![delete(&tg(&s, "c1")), insert("$y", 3, &a1, 1)],
         ))
         .unwrap();
     assert_eq!(b.tx.base_rev, 3);
@@ -393,9 +387,9 @@ fn commit_rebases_after_own_delete_exactly() {
     assert_eq!(
         clips(&p),
         vec![
-            ("c3".to_string(), secs(0), secs(3)),
-            ("c2".to_string(), secs(3), secs(3)),
-            ("c4".to_string(), secs(6), secs(1)),
+            (tg(&s, "c3"), secs(0), secs(3)),
+            (tg(&s, "c2"), secs(3), secs(3)),
+            (tg(&s, "c4"), secs(6), secs(1)),
         ]
     );
     // The stored record replays to the same state.
@@ -407,14 +401,15 @@ fn commit_rebases_after_own_delete_exactly() {
 fn conflict_details_list_conflicts() {
     let e = env();
     let mut s = with_asset(&e);
-    s.commit(tx("tx-base", 1, vec![insert("$c", 0, "a1", 5)]))
+    let (a1, c1) = (tg(&s, "a1"), tg(&s, "c1"));
+    s.commit(tx("tx-base", 1, vec![insert("$c", 0, &a1, 5)]))
         .unwrap();
     s.commit(tx(
         "tx-trim",
         2,
         vec![
             fin_core::ItemTrim {
-                item: "c1".into(),
+                item: c1.clone(),
                 edge: fin_core::Edge::End,
                 delta: secs(1),
                 mode: fin_core::TrimMode::Ripple,
@@ -430,7 +425,7 @@ fn conflict_details_list_conflicts() {
             2,
             vec![
                 fin_core::ItemTrim {
-                    item: "c1".into(),
+                    item: c1.clone(),
                     edge: fin_core::Edge::End,
                     delta: secs(2),
                     mode: fin_core::TrimMode::Ripple,
@@ -460,11 +455,12 @@ fn conflict_details_list_conflicts() {
 fn duplicate_tx_id_returns_the_committed_tx() {
     let e = env();
     let mut s = with_asset(&e);
+    let a1 = tg(&s, "a1");
     let first = s
-        .commit(tx("tx-1", 1, vec![insert("$c", 0, "a1", 5)]))
+        .commit(tx("tx-1", 1, vec![insert("$c", 0, &a1, 5)]))
         .unwrap();
     let again = s
-        .commit(tx("tx-1", 1, vec![insert("$c", 0, "a1", 5)]))
+        .commit(tx("tx-1", 1, vec![insert("$c", 0, &a1, 5)]))
         .unwrap();
     assert_eq!(again, first);
     assert_eq!(s.head(MAIN), 2);
@@ -486,13 +482,14 @@ fn hash(c: char) -> Option<String> {
 fn idem_key_same_key_different_args_rejected() {
     let e = env();
     let mut s = with_asset(&e);
-    let mut t = tx("key-1", 1, vec![insert("$c", 0, "a1", 5)]);
+    let a1 = tg(&s, "a1");
+    let mut t = tx("key-1", 1, vec![insert("$c", 0, &a1, 5)]);
     t.args_hash = hash('a');
     let first = s.commit(t.clone()).unwrap();
     assert_eq!(first.tx.args_hash, hash('a'));
     // The same command again (even rebuilt against a newer base): the commit.
     let mut retry = t.clone();
-    retry.ops = vec![insert("$c", 5, "a1", 5)];
+    retry.ops = vec![insert("$c", 5, &a1, 5)];
     assert_eq!(s.commit(retry).unwrap(), first);
     // No hash (a client that does not send one): the commit, as before.
     let mut bare = t.clone();
@@ -566,12 +563,13 @@ fn unknown_branch_is_branch_not_found() {
 fn reopen_after_uncommitted_tx() {
     let e = env();
     let mut s = with_asset(&e);
-    s.commit(tx("tx-1", 1, vec![insert("$c", 0, "a1", 5)]))
+    let a1 = tg(&s, "a1");
+    s.commit(tx("tx-1", 1, vec![insert("$c", 0, &a1, 5)]))
         .unwrap();
     let before = s.snapshot(MAIN).unwrap();
     s.fail_next_commit_after_apply();
     let err = code(
-        s.commit(tx("tx-crash", 2, vec![insert("$x", 5, "a1", 3)]))
+        s.commit(tx("tx-crash", 2, vec![insert("$x", 5, &a1, 3)]))
             .unwrap_err(),
     );
     assert_eq!(err.code, "TEST_FAULT");
@@ -591,54 +589,48 @@ fn reopen_after_uncommitted_tx() {
     assert_eq!(s.ops_since(MAIN, 2).unwrap(), vec![]);
     // The crashed tx neither landed nor consumed its id; it can be retried under the same txId.
     let c = s
-        .commit(tx("tx-crash", 2, vec![insert("$x", 5, "a1", 3)]))
+        .commit(tx("tx-crash", 2, vec![insert("$x", 5, &a1, 3)]))
         .unwrap();
-    assert_eq!((c.rev, c.bindings["$x"].as_str()), (3, "c2"));
+    assert_eq!((c.rev, &c.bindings["$x"]), (3, &tg(&s, "c2")));
 }
 
 #[test]
 fn failed_commit_does_not_consume_ids() {
     let e = env();
     let mut s = with_asset(&e);
+    let a1 = tg(&s, "a1");
     // Op 0 binds an id, op 1 fails validation: the whole tx is rejected.
     let bad = tx(
         "tx-bad",
         1,
-        vec![insert("$c", 0, "a1", 5), insert("$d", 0, "a404", 5)],
+        vec![insert("$c", 0, &a1, 5), insert("$d", 0, &tg(&s, "a404"), 5)],
     );
     assert!(s.commit(bad).is_err());
     let c = s
-        .commit(tx("tx-good", 1, vec![insert("$c", 0, "a1", 5)]))
+        .commit(tx("tx-good", 1, vec![insert("$c", 0, &a1, 5)]))
         .unwrap();
-    assert_eq!(c.bindings["$c"], "c1");
+    assert_eq!(c.bindings["$c"], tg(&s, "c1"));
 }
 
 #[test]
 fn ids_are_never_reused_after_reopen() {
     let e = env();
     let mut s = with_asset(&e);
-    s.commit(tx("tx-1", 1, vec![insert("$c", 0, "a1", 5)]))
+    let a1 = tg(&s, "a1");
+    s.commit(tx("tx-1", 1, vec![insert("$c", 0, &a1, 5)]))
         .unwrap();
-    s.commit(tx(
-        "tx-2",
-        2,
-        vec![
-            fin_core::ItemDelete {
-                item: "c1".into(),
-                mode: fin_core::DeleteMode::Ripple,
-            }
-            .into(),
-        ],
-    ))
-    .unwrap();
+    s.commit(tx("tx-2", 2, vec![delete(&tg(&s, "c1"))]))
+        .unwrap();
+    let before = tag(&s);
     drop(s);
     let mut s = Store::open(&e.data, &e.dir).unwrap();
+    assert_eq!(tag(&s), before, "the reopened store keeps its namespace");
     let c = s
         .commit(tx("tx-3", 3, vec![asset("$b"), insert("$c", 0, "$b", 5)]))
         .unwrap();
     assert_eq!(
-        (c.bindings["$b"].as_str(), c.bindings["$c"].as_str()),
-        ("a2", "c2")
+        (&c.bindings["$b"], &c.bindings["$c"]),
+        (&format!("a2_{before}"), &format!("c2_{before}"))
     );
 }
 
@@ -646,10 +638,11 @@ fn ids_are_never_reused_after_reopen() {
 fn ops_since_zero_replays_to_the_snapshot() {
     let e = env();
     let mut s = with_asset(&e);
+    let a1 = tg(&s, "a1");
     s.commit(tx(
         "tx-1",
         1,
-        vec![insert("$c", 0, "a1", 5), insert("$d", 5, "a1", 4)],
+        vec![insert("$c", 0, &a1, 5), insert("$d", 5, &a1, 4)],
     ))
     .unwrap();
     s.commit(tx(
@@ -657,7 +650,7 @@ fn ops_since_zero_replays_to_the_snapshot() {
         2,
         vec![
             fin_core::ItemTrim {
-                item: "c1".into(),
+                item: tg(&s, "c1"),
                 edge: fin_core::Edge::End,
                 delta: secs(-1),
                 mode: fin_core::TrimMode::Ripple,
@@ -667,20 +660,10 @@ fn ops_since_zero_replays_to_the_snapshot() {
         ],
     ))
     .unwrap();
-    s.commit(tx("tx-3", 2, vec![insert("$e", 0, "a1", 2)]))
+    s.commit(tx("tx-3", 2, vec![insert("$e", 0, &a1, 2)]))
         .unwrap(); // stale: rebased
-    s.commit(tx(
-        "tx-4",
-        4,
-        vec![
-            fin_core::ItemDelete {
-                item: "c2".into(),
-                mode: fin_core::DeleteMode::Ripple,
-            }
-            .into(),
-        ],
-    ))
-    .unwrap();
+    s.commit(tx("tx-4", 4, vec![delete(&tg(&s, "c2"))]))
+        .unwrap();
     let history = s.ops_since(MAIN, 0).unwrap();
     assert_eq!(history.len() as u64, s.head(MAIN));
     let head = s.snapshot(MAIN).unwrap().1;
@@ -704,11 +687,12 @@ fn ops_since_zero_replays_to_the_snapshot() {
 fn reopen_replays_past_a_periodic_snapshot() {
     let e = env();
     let mut s = with_asset(&e);
+    let a1 = tg(&s, "a1");
     for i in 1..=(fin_store::SNAPSHOT_EVERY + 5) {
         s.commit(tx(
             &format!("tx-{i}"),
             i,
-            vec![insert(&format!("$c{i}"), 0, "a1", 1)],
+            vec![insert(&format!("$c{i}"), 0, &a1, 1)],
         ))
         .unwrap();
     }
@@ -740,6 +724,7 @@ fn ukrainian_name_and_dir_round_trip() {
 fn two_stores_on_one_project_interleave_commits() {
     let e = env();
     let mut a = with_asset(&e);
+    let a1 = tg(&a, "a1");
     let mut b = Store::open(&e.data, &e.dir).unwrap();
     assert_eq!(b.head(MAIN), 1);
     // The second store of this process on the folder follows (A holds the lease); give it
@@ -747,8 +732,8 @@ fn two_stores_on_one_project_interleave_commits() {
     assert_eq!(b.read_only(), Some(fin_store::ReadOnlyReason::LeaseHeld));
     b.set_test_lease(a.lease().unwrap().epoch(), true);
 
-    let a1 = a
-        .commit(tx("tx-a1", 1, vec![insert("$x", 0, "a1", 5)]))
+    let x1 = a
+        .commit(tx("tx-a1", 1, vec![insert("$x", 0, &a1, 5)]))
         .unwrap();
     assert_eq!(b.head(MAIN), 2, "B sees A's commit");
     assert_eq!(b.snapshot(MAIN).unwrap(), a.snapshot(MAIN).unwrap());
@@ -756,28 +741,18 @@ fn two_stores_on_one_project_interleave_commits() {
     // B still thinks in terms of rev 1: its tx is rebased over A's (the committed insert at the
     // same point stays first), not rejected.
     let b1 = b
-        .commit(tx("tx-b1", 1, vec![insert("$y", 0, "a1", 2)]))
+        .commit(tx("tx-b1", 1, vec![insert("$y", 0, &a1, 2)]))
         .unwrap();
     let a2 = a
-        .commit(tx("tx-a2", 3, vec![insert("$z", 7, "a1", 1)]))
+        .commit(tx("tx-a2", 3, vec![insert("$z", 7, &a1, 1)]))
         .unwrap();
     let b2 = b
-        .commit(tx(
-            "tx-b2",
-            4,
-            vec![
-                fin_core::ItemDelete {
-                    item: "c3".into(),
-                    mode: fin_core::DeleteMode::Ripple,
-                }
-                .into(),
-            ],
-        ))
+        .commit(tx("tx-b2", 4, vec![delete(&tg(&a, "c3"))]))
         .unwrap();
-    assert_eq!([a1.rev, b1.rev, a2.rev, b2.rev], [2, 3, 4, 5]);
+    assert_eq!([x1.rev, b1.rev, a2.rev, b2.rev], [2, 3, 4, 5]);
     assert_eq!(
-        [&a1.bindings["$x"], &b1.bindings["$y"], &a2.bindings["$z"]],
-        ["c1", "c2", "c3"],
+        [&x1.bindings["$x"], &b1.bindings["$y"], &a2.bindings["$z"]],
+        [&tg(&a, "c1"), &tg(&a, "c2"), &tg(&a, "c3")],
         "ids are unique across stores"
     );
 
@@ -787,8 +762,8 @@ fn two_stores_on_one_project_interleave_commits() {
     assert_eq!(
         clips(&p),
         vec![
-            ("c1".to_string(), secs(0), secs(5)),
-            ("c2".to_string(), secs(5), secs(2)),
+            (tg(&a, "c1"), secs(0), secs(5)),
+            (tg(&a, "c2"), secs(5), secs(2)),
         ]
     );
     assert_eq!(a.ops_since(MAIN, 1).unwrap(), b.ops_since(MAIN, 1).unwrap());
@@ -798,12 +773,13 @@ fn two_stores_on_one_project_interleave_commits() {
 fn same_tx_id_via_two_stores_is_idempotent() {
     let e = env();
     let mut a = with_asset(&e);
+    let a1 = tg(&a, "a1");
     let mut b = Store::open(&e.data, &e.dir).unwrap();
     let first = a
-        .commit(tx("tx-same", 1, vec![insert("$c", 0, "a1", 5)]))
+        .commit(tx("tx-same", 1, vec![insert("$c", 0, &a1, 5)]))
         .unwrap();
     let again = b
-        .commit(tx("tx-same", 1, vec![insert("$c", 0, "a1", 5)]))
+        .commit(tx("tx-same", 1, vec![insert("$c", 0, &a1, 5)]))
         .unwrap();
     assert_eq!(again, first);
     assert_eq!((a.head(MAIN), b.head(MAIN)), (2, 2));
@@ -855,8 +831,9 @@ fn sp2_fixture_opens_and_replays_to_expected_state() {
 fn commit_through_write_keeps_4a_order() {
     let e = env();
     let mut a = with_asset(&e);
+    let a1 = tg(&a, "a1");
     let first = a
-        .commit(tx("tx-1", 1, vec![insert("$c", 0, "a1", 5)]))
+        .commit(tx("tx-1", 1, vec![insert("$c", 0, &a1, 5)]))
         .unwrap();
     let mut b = Store::open(&e.data, &e.dir).unwrap();
     assert_eq!(b.read_only(), Some(fin_store::ReadOnlyReason::LeaseHeld));

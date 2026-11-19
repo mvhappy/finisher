@@ -70,7 +70,8 @@ fn deleted_db_rebuilds_from_the_folder() {
     let e = env();
     let mut a = e.create("a");
     commit(&mut a, "t1", vec![asset("/m/a.mov")]);
-    commit(&mut a, "t2", vec![insert(0, "a1")]);
+    let a1 = tg(&a, "a1");
+    commit(&mut a, "t2", vec![insert(0, &a1)]);
     let before = a.snapshot(MAIN).unwrap();
     let db = a.db_path().to_path_buf();
     a.close().unwrap();
@@ -82,8 +83,8 @@ fn deleted_db_rebuilds_from_the_folder() {
     let st = a.status();
     assert_eq!(st.branches[0].exported_through, 2);
     // Ids continue after the imported ones.
-    let c = commit(&mut a, "t3", vec![insert(1, "a1")]);
-    assert_eq!(c.bindings["$c"], "c2");
+    let c = commit(&mut a, "t3", vec![insert(1, &a1)]);
+    assert_eq!(c.bindings["$c"], tg(&a, "c2"));
     let leftovers: Vec<_> = fs::read_dir(db.parent().unwrap())
         .unwrap()
         .map(|d| d.unwrap().file_name().to_string_lossy().into_owned())
@@ -208,7 +209,8 @@ fn a_stale_copy_of_a_deleted_original_is_not_taken_for_a_move() {
     e.flush(&mut a);
     let copy = e.root.join("Old copy");
     copy_dir(&e.dir, &copy);
-    commit(&mut a, "t2", vec![insert(0, "a1")]);
+    let a1 = tg(&a, "a1");
+    commit(&mut a, "t2", vec![insert(0, &a1)]);
     a.close().unwrap(); // exports t2: the copy lacks the newest segment
     fs::remove_dir_all(&e.dir).unwrap();
     let err = e.try_open_at("a", &copy).unwrap_err();
@@ -236,7 +238,8 @@ fn concurrent_opens_without_a_database_share_one() {
             .map(|h| h.join().unwrap())
             .collect();
         let [mut b1, b2] = <[Store; 2]>::try_from(opened).unwrap();
-        commit(&mut a, "t2", vec![insert(0, "a1")]);
+        let a1 = tg(&a, "a1");
+        commit(&mut a, "t2", vec![insert(0, &a1)]);
         e.flush(&mut a);
         e.poll(&mut b1);
         assert_eq!(b1.head(MAIN), 2, "round {round}");
@@ -266,7 +269,8 @@ fn a_stale_wal_is_not_replayed_onto_a_rebuilt_database() {
     let e = env();
     let mut a = e.create("a");
     commit(&mut a, "t1", vec![asset("/m/a.mov")]);
-    commit(&mut a, "t2", vec![insert(0, "a1")]);
+    let a1 = tg(&a, "a1");
+    commit(&mut a, "t2", vec![insert(0, &a1)]);
     let expected = a.snapshot(MAIN).unwrap();
     let db = a.db_path().to_path_buf();
     a.close().unwrap();
