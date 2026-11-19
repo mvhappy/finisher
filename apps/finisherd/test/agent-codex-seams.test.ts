@@ -1,9 +1,9 @@
 // The sandbox seams Codex needs (plan 7E Task 5): the session's own `HOME` and `SHELL`
 // (Decision 5), Codex's and OpenAI's secret and internal variables never in a session, the one
-// name a Codex process adds (`NO_COLOR`), provider directory hygiene (Decision 6, with the four
-// names Task 0 added), and the host sandboxes: detection reads the sign-in store and never writes
-// it, the probe has none.
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+// name a Codex process adds (`NO_COLOR`), no provider directory hygiene (removed with the
+// per-session `CODEX_HOME`, Task 9R), and the host sandboxes: detection's app server runs on the
+// user's own Codex home with the grant, the probe on a throwaway one.
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Session } from "@finisher/contracts";
@@ -13,7 +13,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { childEnv, passEnv, secretName } from "../src/env.ts";
 import { assertSessionEnv, openHostSandbox, openSessionSandbox, type SessionSandbox, type SessionSandboxDeps } from "../src/agent/sandbox.ts";
 import { assertSpawnEnv, harnessExtra, NEVER_IN_SESSION, SESSION_SHELLS, sessionEnv } from "../src/agent/sandbox-env.ts";
-import { ensureSessionDirs, plantedName, providerDirClean, sessionDirs } from "../src/agent/session-dirs.ts";
+import * as sessionDirsModule from "../src/agent/session-dirs.ts";
+import { sessionDirs } from "../src/agent/session-dirs.ts";
 import { resolveSandboxExecPath } from "../src/sandbox/exec.ts";
 import type { SandboxStatus } from "../src/sandbox/status.ts";
 
@@ -192,73 +193,11 @@ describe("the Codex session environment (Decision 5)", () => {
   });
 });
 
-describe("provider directory hygiene (Decision 6)", () => {
-  /** Decision 6's list as the plan names it (spelled out here, not imported). */
-  const FILES = ["config.toml", "work.config.toml", "hooks.json", "AGENTS.md", "AGENTS.override.md", "AGENTS.local.md", "requirements.toml", ".env", "environments.toml", "managed_config.toml"];
-  const DIRS = ["rules", "skills", "prompts", "plugins", "agents"];
-
-  const refused = async (provider: string) => {
-    const exit = await Effect.runPromiseExit(Effect.tryPromise({ try: () => providerDirClean({ provider }), catch: (e) => e }));
-    if (Exit.isSuccess(exit)) return undefined;
-    const s = JSON.stringify(exit.cause);
-    return { code: /"code":"([A-Z_]+)"/.exec(s)?.[1], missing: /"missing":"([^"]+)"/.exec(s)?.[1], item: /"item":"([^"]+)"/.exec(s)?.[1] };
-  };
-
-  test("provider_dir_planted_config_refused", async () => {
-    const dirs = await ensureSessionDirs(join(tmp, "data", "agents"), SESSION_ID);
-    const p = dirs.provider;
-    // What Codex itself keeps there (Task 0) and the store link are not planted configuration.
-    const target = join(tmp, "data", "providers", "codex", "home", "auth.json");
-    symlinkSync(target, join(p, "auth.json"));
-    for (const f of ["installation_id", ".sandbox_migration", "state_5.sqlite", "logs_2.sqlite-wal", "models_cache.json", "version.json"]) writeFileSync(join(p, f), "");
-    for (const f of ["sessions", "archived_sessions", "tmp", "thread-writer-locks", "log"]) mkdirSync(join(p, f));
-    expect(await refused(p)).toBeUndefined();
-    // A provider directory not made yet holds nothing.
-    expect(await refused(join(tmp, "nowhere"))).toBeUndefined();
-    const plant = async (name: string, make: (at: string) => void) => {
-      const at = join(p, name);
-      make(at);
-      try {
-        return await refused(p);
-      } finally {
-        rmSync(at, { recursive: true, force: true });
-      }
-    };
-    for (const name of FILES) {
-      expect(await plant(name, (at) => writeFileSync(at, "x")), name).toEqual({ code: "PROVIDER_VERSION", missing: "isolation", item: name });
-      // Any kind of entry by that name: a directory too (never looked into).
-      expect((await plant(name, (at) => mkdirSync(at)))?.item, `${name}/`).toBe(name);
-    }
-    for (const name of DIRS) {
-      expect(await plant(name, (at) => mkdirSync(at)), name).toEqual({ code: "PROVIDER_VERSION", missing: "isolation", item: name });
-      expect((await plant(name, (at) => writeFileSync(at, "")))?.item, `${name} (a file)`).toBe(name);
-    }
-    // Names in any case (macOS and Windows find `CONFIG.TOML` as `config.toml`).
-    expect((await plant("CONFIG.TOML", (at) => writeFileSync(at, "")))?.item).toBe("CONFIG.TOML");
-    expect((await plant("Skills", (at) => mkdirSync(at)))?.item).toBe("Skills");
-    // Windows drops trailing dots and spaces: `config.toml.` opens `config.toml`.
-    expect((await plant("config.toml.", (at) => writeFileSync(at, "")))?.item).toBe("config.toml.");
-    expect((await plant("skills ", (at) => mkdirSync(at)))?.item).toBe("skills ");
-    expect((await plant("hooks.json. .", (at) => writeFileSync(at, "")))?.item).toBe("hooks.json. .");
-    // Unicode case folding (APFS, NTFS) maps `ſ` (U+017F) to `s` and `ı` (U+0131) to `i`, which
-    // `toLowerCase` does not: any name that is not printable ASCII is refused outright.
-    for (const name of ["ſkills", "hookſ.json", "skılls", "AGENTſ.md", "conﬁg.toml", "notes-é"]) {
-      expect((await plant(name, (at) => writeFileSync(at, "")))?.item, name).toBe(name);
-    }
-    expect(plantedName("ſkills")).toBe(true);
-    expect(plantedName("models_cache.json")).toBe(false);
-    // A link named like one is refused without being followed: dangling, to a directory, to a file.
-    expect(await plant("config.toml", (at) => symlinkSync(join(tmp, "nothing-here"), at))).toEqual({ code: "PROVIDER_VERSION", missing: "isolation", item: "config.toml" });
-    const elsewhere = join(tmp, "elsewhere");
-    mkdirSync(join(elsewhere, "skills", "x"), { recursive: true });
-    writeFileSync(join(elsewhere, "config.toml"), "model = 'x'");
-    expect((await plant("skills", (at) => symlinkSync(join(elsewhere, "skills"), at, "dir")))?.item).toBe("skills");
-    expect((await plant(".env", (at) => symlinkSync(join(elsewhere, "config.toml"), at)))?.item).toBe(".env");
-    // Only names count: a link to a directory full of configuration is not looked into.
-    expect(await plant("notes", (at) => symlinkSync(elsewhere, at, "dir"))).toBeUndefined();
-    expect(lstatSync(join(p, "auth.json")).isSymbolicLink()).toBe(true);
-    // The store was never made or opened.
-    expect(existsSync(join(tmp, "data", "providers"))).toBe(false);
+describe("no provider directory hygiene (Decision 6 as amended)", () => {
+  test("provider_hygiene_is_gone", () => {
+    // The per-session `CODEX_HOME` is gone (owner decision 2026-11-14, Task 9R), and with it the
+    // planted-name refusals: Codex runs on the user's own home, which Finisher never lists.
+    for (const name of ["providerDirClean", "plantedName", "PROVIDER_PLANTED"]) expect(Object.hasOwn(sessionDirsModule, name), name).toBe(false);
   });
 });
 

@@ -61,7 +61,7 @@ impl Task for LibraryProbeFileTask {
                 let probed =
                     probe_asset_svg(&file, staging.as_mut().map(|s| s.writer())).map_err(reject)?;
                 if let Some(s) = staging {
-                    s.keep(probed.kind == fin_core::AssetKind::Svg)
+                    s.keep(crate::svg_stage::stages(probed.kind))
                         .map_err(reject)?;
                 }
                 encode(&probed)

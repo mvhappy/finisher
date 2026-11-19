@@ -55,8 +55,7 @@ export async function run() {
     });
     // The launcher: enforced unless the host cannot (Landlock disabled or too old).
     const warnings = ((await consoleRpc(server, "server.status", {}, { confirm: false })).warnings ?? []).filter((w) => w.details?.profile === "hook");
-    // SANDBOX_SOCKETS_EXPOSED only says the sockets are not hidden: Landlock still confines the files.
-    const unenforced = warnings.filter((w) => w.code !== "SANDBOX_SOCKETS_EXPOSED");
+    const unenforced = warnings;
     // Only a host limit excuses the launcher checks; any other disabled state (`profileNotReady`
     // with the profile made ready by FIN_TEST_SANDBOX_READY) is a regression. Off Linux the
     // profile is not made ready, so `profileNotReady` is what it says there. That holds while

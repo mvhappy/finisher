@@ -113,12 +113,6 @@ export const ApplyPatchApprovalResponse = Schema.Struct({ decision: ReviewDecisi
 export type ApplyPatchApprovalResponse = typeof ApplyPatchApprovalResponse.Type;
 export const ApprovalsReviewer = openEnum(["user", "auto_review", "guardian_subagent"]);
 export type ApprovalsReviewer = typeof ApprovalsReviewer.Type;
-export const AppsInstalledParams = Schema.Struct({ forceRefresh: Schema.optionalKey(Schema.Boolean), threadId: Schema.optionalKey(Schema.NullOr(Schema.String)) });
-export type AppsInstalledParams = typeof AppsInstalledParams.Type;
-export const InstalledApp = Schema.Struct({ callable: Schema.Boolean, enabled: Schema.Boolean, id: Schema.String, runtimeName: Schema.optionalKey(Schema.NullOr(Schema.String)) });
-export type InstalledApp = typeof InstalledApp.Type;
-export const AppsInstalledResponse = Schema.Struct({ apps: Schema.Array(InstalledApp) });
-export type AppsInstalledResponse = typeof AppsInstalledResponse.Type;
 export const AskForApproval = openExternal(["untrusted", "on-request", "never"], ["granular"], [Schema.Literals(["untrusted", "on-request", "never"]), Schema.Struct({ granular: Schema.Struct({ mcp_elicitations: Schema.Boolean, request_permissions: Schema.optionalKey(Schema.Boolean), rules: Schema.Boolean, sandbox_approval: Schema.Boolean, skill_approval: Schema.optionalKey(Schema.Boolean) }) })]);
 export type AskForApproval = typeof AskForApproval.Type;
 export const AsyncUserInputQuestion = Schema.Struct({ options: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))), title: Schema.String });
@@ -413,30 +407,6 @@ export const ItemCompletedNotification = Schema.Struct({ completedAtMs: Schema.I
 export type ItemCompletedNotification = typeof ItemCompletedNotification.Type;
 export const ItemStartedNotification = Schema.Struct({ item: ThreadItem, startedAtMs: Schema.Int, threadId: Schema.String, turnId: Schema.String });
 export type ItemStartedNotification = typeof ItemStartedNotification.Type;
-export const McpServerStatusDetail = openEnum(["full", "toolsAndAuthOnly"]);
-export type McpServerStatusDetail = typeof McpServerStatusDetail.Type;
-export const ListMcpServerStatusParams = Schema.Struct({ cursor: Schema.optionalKey(Schema.NullOr(Schema.String)), detail: Schema.optionalKey(Schema.NullOr(McpServerStatusDetail)), limit: Schema.optionalKey(Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)))), serverName: Schema.optionalKey(Schema.NullOr(Schema.String)), threadId: Schema.optionalKey(Schema.NullOr(Schema.String)) });
-export type ListMcpServerStatusParams = typeof ListMcpServerStatusParams.Type;
-export const McpAuthStatus = openEnum(["unknown", "unsupported", "notLoggedIn", "bearerToken", "oAuth"]);
-export type McpAuthStatus = typeof McpAuthStatus.Type;
-export const McpServerConnectionStatus = openEnum(["notStarted", "starting", "connected", "authenticationRequired", "failed", "cancelled", "disabled"]);
-export type McpServerConnectionStatus = typeof McpServerConnectionStatus.Type;
-export const McpServerInfo = Schema.Struct({ description: Schema.optionalKey(Schema.NullOr(Schema.String)), icons: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.Unknown))), name: Schema.String, title: Schema.optionalKey(Schema.NullOr(Schema.String)), version: Schema.String, websiteUrl: Schema.optionalKey(Schema.NullOr(Schema.String)) });
-export type McpServerInfo = typeof McpServerInfo.Type;
-export const Resource = Schema.Struct({ _meta: Schema.optionalKey(Schema.Unknown), annotations: Schema.optionalKey(Schema.Unknown), description: Schema.optionalKey(Schema.NullOr(Schema.String)), icons: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.Unknown))), mimeType: Schema.optionalKey(Schema.NullOr(Schema.String)), name: Schema.String, size: Schema.optionalKey(Schema.NullOr(Schema.Int)), title: Schema.optionalKey(Schema.NullOr(Schema.String)), uri: Schema.String });
-export type Resource = typeof Resource.Type;
-export const ResourceTemplate = Schema.Struct({ annotations: Schema.optionalKey(Schema.Unknown), description: Schema.optionalKey(Schema.NullOr(Schema.String)), mimeType: Schema.optionalKey(Schema.NullOr(Schema.String)), name: Schema.String, title: Schema.optionalKey(Schema.NullOr(Schema.String)), uriTemplate: Schema.String });
-export type ResourceTemplate = typeof ResourceTemplate.Type;
-export const Tool = Schema.Struct({ _meta: Schema.optionalKey(Schema.Unknown), annotations: Schema.optionalKey(Schema.Unknown), description: Schema.optionalKey(Schema.NullOr(Schema.String)), icons: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.Unknown))), inputSchema: Schema.Unknown, name: Schema.String, outputSchema: Schema.optionalKey(Schema.Unknown), title: Schema.optionalKey(Schema.NullOr(Schema.String)) });
-export type Tool = typeof Tool.Type;
-export const McpServerStatus = Schema.Struct({ authStatus: McpAuthStatus, httpOrigin: Schema.optionalKey(Schema.NullOr(Schema.String)), name: Schema.String, pluginId: Schema.optionalKey(Schema.NullOr(Schema.String)), resourceTemplates: Schema.Array(ResourceTemplate), resources: Schema.Array(Resource), runtimeStatus: Schema.optionalKey(Schema.NullOr(McpServerConnectionStatus)), serverCapabilities: Schema.optionalKey(Schema.Unknown), serverInfo: Schema.optionalKey(Schema.NullOr(McpServerInfo)), toolListMeta: Schema.optionalKey(Schema.Unknown), tools: Schema.Record(Schema.String, Tool), toolsError: Schema.optionalKey(Schema.NullOr(Schema.String)) });
-export type McpServerStatus = typeof McpServerStatus.Type;
-export const ListMcpServerStatusResponse = Schema.Struct({ data: Schema.Array(McpServerStatus), nextCursor: Schema.optionalKey(Schema.NullOr(Schema.String)) });
-export type ListMcpServerStatusResponse = typeof ListMcpServerStatusResponse.Type;
-export const MarketplaceInterface = Schema.Struct({ displayName: Schema.optionalKey(Schema.NullOr(Schema.String)) });
-export type MarketplaceInterface = typeof MarketplaceInterface.Type;
-export const MarketplaceLoadErrorInfo = Schema.Struct({ marketplacePath: AbsolutePathBuf, message: Schema.String });
-export type MarketplaceLoadErrorInfo = typeof MarketplaceLoadErrorInfo.Type;
 export const McpElicitationArrayType = Schema.Literal("array");
 export type McpElicitationArrayType = typeof McpElicitationArrayType.Type;
 export const McpElicitationBooleanType = Schema.Literal("boolean");
@@ -527,38 +497,6 @@ export const Personality = openEnum(["none", "friendly", "pragmatic"]);
 export type Personality = typeof Personality.Type;
 export const PlanDeltaNotification = Schema.Struct({ delta: Schema.String, itemId: Schema.String, threadId: Schema.String, turnId: Schema.String });
 export type PlanDeltaNotification = typeof PlanDeltaNotification.Type;
-export const PluginAuthPolicy = openEnum(["ON_INSTALL", "ON_USE"]);
-export type PluginAuthPolicy = typeof PluginAuthPolicy.Type;
-export const PluginAvailability = openEnum(["DISABLED_BY_ADMIN", "AVAILABLE"]);
-export type PluginAvailability = typeof PluginAvailability.Type;
-export const PluginDisabledReason = openEnum(["disabled_by_admin", "plan_not_eligible", "required_app_unavailable", "unknown"]);
-export type PluginDisabledReason = typeof PluginDisabledReason.Type;
-export const PluginInstallPolicy = openEnum(["NOT_AVAILABLE", "AVAILABLE", "INSTALLED_BY_DEFAULT"]);
-export type PluginInstallPolicy = typeof PluginInstallPolicy.Type;
-export const PluginInstallPolicySource = openEnum(["WORKSPACE_SETTING", "IMPLICIT_CANONICAL_APP"]);
-export type PluginInstallPolicySource = typeof PluginInstallPolicySource.Type;
-export const PluginInstalledParams = Schema.Struct({ cwds: Schema.optionalKey(Schema.NullOr(Schema.Array(AbsolutePathBuf))), installSuggestionPluginNames: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))) });
-export type PluginInstalledParams = typeof PluginInstalledParams.Type;
-export const PluginInterface = Schema.Struct({ brandColor: Schema.optionalKey(Schema.NullOr(Schema.String)), capabilities: Schema.Array(Schema.String), category: Schema.optionalKey(Schema.NullOr(Schema.String)), composerIcon: Schema.optionalKey(Schema.NullOr(AbsolutePathBuf)), composerIconUrl: Schema.optionalKey(Schema.NullOr(Schema.String)), defaultPrompt: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))), developerName: Schema.optionalKey(Schema.NullOr(Schema.String)), displayName: Schema.optionalKey(Schema.NullOr(Schema.String)), logo: Schema.optionalKey(Schema.NullOr(AbsolutePathBuf)), logoDark: Schema.optionalKey(Schema.NullOr(AbsolutePathBuf)), logoUrl: Schema.optionalKey(Schema.NullOr(Schema.String)), logoUrlDark: Schema.optionalKey(Schema.NullOr(Schema.String)), longDescription: Schema.optionalKey(Schema.NullOr(Schema.String)), privacyPolicyUrl: Schema.optionalKey(Schema.NullOr(Schema.String)), screenshotUrls: Schema.Array(Schema.String), screenshots: Schema.Array(AbsolutePathBuf), shortDescription: Schema.optionalKey(Schema.NullOr(Schema.String)), termsOfServiceUrl: Schema.optionalKey(Schema.NullOr(Schema.String)), websiteUrl: Schema.optionalKey(Schema.NullOr(Schema.String)) });
-export type PluginInterface = typeof PluginInterface.Type;
-export const PluginShareDiscoverability = openEnum(["LISTED", "UNLISTED", "PRIVATE"]);
-export type PluginShareDiscoverability = typeof PluginShareDiscoverability.Type;
-export const PluginSharePrincipalRole = openEnum(["reader", "editor", "owner"]);
-export type PluginSharePrincipalRole = typeof PluginSharePrincipalRole.Type;
-export const PluginSharePrincipalType = openEnum(["user", "group", "workspace"]);
-export type PluginSharePrincipalType = typeof PluginSharePrincipalType.Type;
-export const PluginSharePrincipal = Schema.Struct({ name: Schema.String, principalId: Schema.String, principalType: PluginSharePrincipalType, role: PluginSharePrincipalRole });
-export type PluginSharePrincipal = typeof PluginSharePrincipal.Type;
-export const PluginShareContext = Schema.Struct({ canPublishToWorkspace: Schema.optionalKey(Schema.NullOr(Schema.Boolean)), creatorAccountUserId: Schema.optionalKey(Schema.NullOr(Schema.String)), creatorName: Schema.optionalKey(Schema.NullOr(Schema.String)), discoverability: Schema.optionalKey(Schema.NullOr(PluginShareDiscoverability)), remotePluginId: Schema.String, remoteVersion: Schema.optionalKey(Schema.NullOr(Schema.String)), sharePrincipals: Schema.optionalKey(Schema.NullOr(Schema.Array(PluginSharePrincipal))), shareUrl: Schema.optionalKey(Schema.NullOr(Schema.String)) });
-export type PluginShareContext = typeof PluginShareContext.Type;
-export const PluginSource = openTagged("type", ["local", "git", "npm", "remote"], [Schema.Struct({ path: AbsolutePathBuf, type: Schema.Literal("local") }), Schema.Struct({ path: Schema.optionalKey(Schema.NullOr(Schema.String)), refName: Schema.optionalKey(Schema.NullOr(Schema.String)), sha: Schema.optionalKey(Schema.NullOr(Schema.String)), type: Schema.Literal("git"), url: Schema.String }), Schema.Struct({ package: Schema.String, registry: Schema.optionalKey(Schema.NullOr(Schema.String)), type: Schema.Literal("npm"), version: Schema.optionalKey(Schema.NullOr(Schema.String)) }), Schema.Struct({ type: Schema.Literal("remote") })]);
-export type PluginSource = typeof PluginSource.Type;
-export const PluginSummary = Schema.Struct({ authPolicy: PluginAuthPolicy, availability: Schema.optionalKey(PluginAvailability), disabledReason: Schema.optionalKey(Schema.NullOr(PluginDisabledReason)), eligiblePlanTypes: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))), enabled: Schema.Boolean, id: Schema.String, installPolicy: PluginInstallPolicy, installPolicySource: Schema.optionalKey(Schema.NullOr(PluginInstallPolicySource)), installed: Schema.Boolean, installedAt: Schema.optionalKey(Schema.NullOr(Schema.Int)), interface: Schema.optionalKey(Schema.NullOr(PluginInterface)), keywords: Schema.optionalKey(Schema.Array(Schema.String)), localVersion: Schema.optionalKey(Schema.NullOr(Schema.String)), mustShowInstallationInterstitial: Schema.optionalKey(Schema.NullOr(Schema.Boolean)), name: Schema.String, remotePluginId: Schema.optionalKey(Schema.NullOr(Schema.String)), shareContext: Schema.optionalKey(Schema.NullOr(PluginShareContext)), source: PluginSource, version: Schema.optionalKey(Schema.NullOr(Schema.String)) });
-export type PluginSummary = typeof PluginSummary.Type;
-export const PluginMarketplaceEntry = Schema.Struct({ interface: Schema.optionalKey(Schema.NullOr(MarketplaceInterface)), name: Schema.String, path: Schema.optionalKey(Schema.NullOr(AbsolutePathBuf)), plugins: Schema.Array(PluginSummary) });
-export type PluginMarketplaceEntry = typeof PluginMarketplaceEntry.Type;
-export const PluginInstalledResponse = Schema.Struct({ marketplaceLoadErrors: Schema.optionalKey(Schema.Array(MarketplaceLoadErrorInfo)), marketplaces: Schema.Array(PluginMarketplaceEntry) });
-export type PluginInstalledResponse = typeof PluginInstalledResponse.Type;
 export const ReasoningSummaryPartAddedNotification = Schema.Struct({ itemId: Schema.String, summaryIndex: Schema.Int, threadId: Schema.String, turnId: Schema.String });
 export type ReasoningSummaryPartAddedNotification = typeof ReasoningSummaryPartAddedNotification.Type;
 export const ReasoningSummaryTextDeltaNotification = Schema.Struct({ delta: Schema.String, itemId: Schema.String, summaryIndex: Schema.Int, threadId: Schema.String, turnId: Schema.String });
@@ -907,9 +845,6 @@ export const CLIENT_REQUESTS = {
   "configRequirements/read": { params: undefined, result: ConfigRequirementsReadResponse },
   "skills/list": { params: SkillsListParams, result: SkillsListResponse },
   "hooks/list": { params: HooksListParams, result: HooksListResponse },
-  "plugin/installed": { params: PluginInstalledParams, result: PluginInstalledResponse },
-  "mcpServerStatus/list": { params: ListMcpServerStatusParams, result: ListMcpServerStatusResponse },
-  "app/installed": { params: AppsInstalledParams, result: AppsInstalledResponse },
   "experimentalFeature/list": { params: ExperimentalFeatureListParams, result: ExperimentalFeatureListResponse },
 } as const;
 

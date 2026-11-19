@@ -1,22 +1,23 @@
-// The Codex capability probe (plan 7E Task 8, Decision 8), per `(pinned version, flags hash,
-// OS)` and cached in `<server-data>/agents/codex-probe.json` (temp then rename, 0600, no account
-// data). It runs the pinned binary with the session's flags (`codexLaunch` of a probe role)
-// through a **host sandbox** (`openHostSandbox("probe", "codex")`: a throwaway `CODEX_HOME` with
-// **no** `auth.json` link, `HOME` its empty `tmp/home`), and every method it sends is free:
+// The Codex capability probe (plan 7E Task 8, Decision 8 as amended by Task 9R), per `(pinned
+// version, flags hash, OS)` and cached in `<server-data>/agents/codex-probe.json` (temp then
+// rename, 0600, no account data). It runs the pinned binary with the session's flags
+// (`codexLaunch` of a probe role) plus `--strict-config` through a **host sandbox**
+// (`openHostSandbox("probe", "codex")`: no `CODEX_HOME`, so Codex's default `$HOME/.codex` under
+// the host directory's empty `tmp/home`, a throwaway home with no sign-in). It proves Finisher's
+// flags on this pin and OS, not the user's configuration: each real instance re-runs the check on
+// the user's own home (spec §8.6.3). Every method it sends is free:
 //
 // `initialize` (`userAgent` names the pin) · `initialized` · `config/read {includeLayers}` ·
-// `configRequirements/read` · `skills/list` · `hooks/list` · `plugin/installed` ·
-// `mcpServerStatus/list` · `app/installed` · `account/read` · `model/list` (paged; seeds the
-// models) · `thread/start` (the session's parameters, `ephemeral: true`). **No `turn/start`, no
-// login method**, ever (`rpc.ts` would refuse a login anyway). Each answer is checked as it comes
-// (`probe-check.ts`), so the first failure stops the probe.
+// `configRequirements/read` · `skills/list {forceReload}` · `hooks/list` · `account/read` ·
+// `model/list` (paged; seeds the models) · `thread/start` (the session's parameters,
+// `ephemeral: true`). **No `turn/start`, no login method**, ever (`rpc.ts` would refuse a login
+// anyway). Each answer is checked as it comes (`probe-check.ts`), so the first failure stops the
+// probe.
 //
 // **Signed in by other means** (`account/read` not `null`: a managed `CODEX_API_KEY`, a keyring):
 // the probe stops there, sends nothing more, and caches `initPending`; the first real instance's
 // `checkInstance` completes it (`completeProbe`), never a paid turn (7D Decision 8's rule).
 //
-// Decision 21 / owner Q8(b): the probe has no store either way (it never links `auth.json`), and
-// no step here reads the store layout, so a rename finding changes nothing in this file.
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, posix, win32 } from "node:path";
@@ -27,14 +28,14 @@ import type { SessionSpec } from "../adapter.ts";
 import { discoverCodexModels } from "../catalogue/cli-models.ts";
 import { openHostSandbox, type SandboxedChild, type SessionSandbox, type SessionSandboxDeps } from "../sandbox.ts";
 import { hostEnv } from "../sandbox-env.ts";
-import { providerDirClean, sessionDirs } from "../session-dirs.ts";
+import { sessionDirs } from "../session-dirs.ts";
 import { type CodexLaunch, codexLaunch, codexPinFacts } from "./launch.ts";
-import { checkConfig, checkInitialize, checkInstance, checkLists, checkRequirements, checkThread, type InstanceFacts, threadStartRefused, versionError } from "./probe-check.ts";
+import { agentRoots, checkAgentRoots, checkConfig, checkInitialize, checkInstance, checkRequirements, checkThread, type InstanceFacts, threadStartRefused, versionError } from "./probe-check.ts";
 import type { CodexProbe } from "./probe-types.ts";
 import { type CodexRpc, codexRpc } from "./rpc.ts";
 
 export type { CodexProbe } from "./probe-types.ts";
-export { checkInstance, type InstanceFacts, type InstanceItem, instanceGate } from "./probe-check.ts";
+export { type CodexInstanceGate, checkInstance, type InstanceFacts, type InstanceItem, instanceGate } from "./probe-check.ts";
 
 /** A probe's result: `initPending` when it stopped at a sign-in it did not make. */
 export interface CodexProbeResult extends CodexProbe {
@@ -181,18 +182,15 @@ export async function probeInstance(rpc: CodexRpc, launch: CodexLaunch, codexHom
   ok(checkInitialize(initialize, pinned, codexHome));
   await run(rpc.notify("initialized"));
   const config = (await run(rpc.requestRaw("config/read", { includeLayers: true }))).raw;
-  ok(checkConfig(config, launch, codexHome));
+  ok(checkConfig(config, launch));
   const requirements = (await run(rpc.requestRaw("configRequirements/read", undefined))).raw;
   ok(checkRequirements(requirements, launch));
   const cwds = [launch.startParams.cwd!];
   const lists = {
-    skills: await run(rpc.request("skills/list", { cwds })),
+    skills: await run(rpc.request("skills/list", { cwds, forceReload: true })),
     hooks: await run(rpc.request("hooks/list", { cwds })),
-    plugins: await run(rpc.request("plugin/installed", {})),
-    mcpServers: await run(rpc.request("mcpServerStatus/list", {})),
-    apps: await run(rpc.request("app/installed", {})),
   };
-  ok(checkLists(lists));
+  ok(checkAgentRoots(lists.skills, lists.hooks, agentRoots(launch)));
   const account = await run(rpc.request("account/read", {}));
   // Signed in by something Finisher did not link: nothing more is sent (no thread, no turn).
   if (account.account !== null && account.account !== undefined) return { kind: "deferred" };
@@ -220,7 +218,7 @@ async function within<A>(child: SandboxedChild, ms: number, work: Promise<A>): P
   }
 }
 
-/** One probe instance in `box`: hygiene, spawn, the exchange, then the group killed. */
+/** One probe instance in `box`: spawn, the exchange, then the group killed. */
 async function runInstance(box: SessionSandbox, deps: CodexProbeDeps, flagsHash: string): Promise<CodexProbeResult> {
   const os = deps.os ?? process.platform;
   // The probe's throwaway home (plan 7D Task 19: no `CODEX_HOME` in any sandbox environment):
@@ -228,7 +226,6 @@ async function runInstance(box: SessionSandbox, deps: CodexProbeDeps, flagsHash:
   const home = box.env.HOME;
   if (home === undefined) throw finError("SANDBOX_ENV", "the probe sandbox has no HOME", { name: "HOME" });
   const codexHome = (os === "win32" ? win32 : posix).join(home, ".codex");
-  await providerDirClean({ provider: codexHome });
   const launch = probeLaunch(box, os, deps.binary);
   if (flagsHashOf(launch) !== flagsHash) throw finError("INTERNAL", "the probed Codex launch is not the one its cache key names", { flagsHash });
   const binary = launch.argv[0]!;

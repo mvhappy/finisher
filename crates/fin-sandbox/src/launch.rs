@@ -7,14 +7,14 @@
 //! the user can read, and never in the environment): a [`LaunchRequest`], the profile and its
 //! typed input, from which [`LaunchRequest::policy`] builds the policy, so nothing outside this
 //! crate assembles one (Decision 1). The launcher reads the descriptor to its end and closes it,
-//! applies the policy (Linux: Landlock, then `RLIMIT_NOFILE` from the policy's limits, in the
-//! forked child; the seccomp filter is deferred, plan Task 4; macOS: Seatbelt through
+//! applies the policy (Linux: Landlock, then the profile's seccomp filter, then `RLIMIT_NOFILE`
+//! from the policy's limits, in the forked child; macOS: Seatbelt through
 //! `sandbox_init` in the forked child, its profile carrying the session's mark, which the
 //! program inherits across `exec`, then `RLIMIT_NOFILE`) and `exec`s the program. Before Landlock, where it
 //! is enforced, the launcher hides Unix sockets in a user and mount namespace (Decision 26,
 //! [`crate::linux::namespace`]) when a forked probe shows it can, and in every mode it removes
 //! [`SOCKET_ENV`] from the program's environment. `--probe` prints whether the namespace is
-//! available (`finisherd`'s `SANDBOX_SOCKETS_EXPOSED`). On Linux and macOS the launcher
+//! available (the seccomp filter refuses `AF_UNIX` too). On Linux and macOS the launcher
 //! forwards the signals it is sent to the program's group and exits as the program did (its
 //! code, or its signal raised again); `SIGHUP` ends the session instead, killing every
 //! descendant.

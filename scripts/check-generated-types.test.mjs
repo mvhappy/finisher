@@ -13,7 +13,17 @@ writeFileSync(join(out, "src/generated/index.ts"), "export type A = 1;\\n");
 mkdirSync(join(out, "../contracts/src/generated"), { recursive: true });
 writeFileSync(join(out, "../contracts/src/generated/schemas.ts"), "export const ASchema = 1;\\n");
 `;
-const files = (ts, effect = "export const ASchema = 1;\n") => ({
+// The eval harness's generator (sp7h Task 1): `eval-types.ts` from the Rust types of fin-eval.
+const evalGenerator = `
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const out = process.argv[process.argv.indexOf("--out") + 1];
+mkdirSync(join(out, "src/generated"), { recursive: true });
+writeFileSync(join(out, "src/generated/eval-types.ts"), "export type EvalTask = 1;\\n");
+`;
+const files = (ts, effect = "export const ASchema = 1;\n", evalTs = "export type EvalTask = 1;\n") => ({
+  "packages/eval/scripts/generate.mjs": evalGenerator,
+  ...(evalTs === null ? {} : { "packages/eval/src/generated/eval-types.ts": evalTs }),
   "packages/core-types/scripts/generate.mjs": generator,
   "packages/core-types/schema/fin-core.schema.json": "{}\n",
   "packages/core-types/src/generated/index.ts": ts,
@@ -36,4 +46,13 @@ test("a stale contracts Effect schema file is drift", () => {
   const r = gate(fixtureRoot(files("export type A = 1;\n", "export const ASchema = 2;\n")));
   assert.equal(r.code, 1);
   assert.match(r.out, /GENERATED_TYPES_DRIFT: packages\/contracts\/src\/generated\/schemas\.ts/);
+});
+
+test("eval_types_generated: the eval harness's types match the Rust output; a hand edit or a missing file is drift", () => {
+  const edited = gate(fixtureRoot(files("export type A = 1;\n", undefined, "export type EvalTask = 2;\n")));
+  assert.equal(edited.code, 1);
+  assert.match(edited.out, /GENERATED_TYPES_DRIFT: packages\/eval\/src\/generated\/eval-types\.ts/);
+  const missing = gate(fixtureRoot(files("export type A = 1;\n", undefined, null)));
+  assert.equal(missing.code, 1);
+  assert.match(missing.out, /GENERATED_TYPES_DRIFT: packages\/eval\/src\/generated\/eval-types\.ts/);
 });
