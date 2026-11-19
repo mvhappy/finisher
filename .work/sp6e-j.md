@@ -15,8 +15,8 @@ Mac run (coordinator): Task 20's rows and `unqualified_videotoolbox_refused_not_
 `pnpm e2e render`. Then review and merge Batch J; Tasks 33 (Windows), 34 (macOS).
 
 ## Blockers/questions
-- Task 32 takes host API 1.5 (`formatTemplates[].video.encoder`); a branch landing first that
-  also takes 1.5 needs renumbering at merge.
+- Host API 1.5.0 (Task 32) is also 7G Task 9's (`sp7g-d9-model`): whichever lands second takes
+  1.6.0 after merging integration (version constant, `MODEL_SCHEMAS` and its test, changelog).
 - Gaps for issues (coordinator files): no UBR in `os.release()` on Windows (OS build key); an
   encoder on an adapter other than `answer.gpu` is keyed only by driver major; the worker's
   backstop checks only the check version and the adapter.
