@@ -250,7 +250,11 @@ async function drive(deps: { gateway: ModelGateway; images: boolean; frames?: Fr
 
 const finCall = (id: string): ToolCall => ({ id, name: "fin", arguments: JSON.stringify({ argv: ["look", "--at", "1s"] }) });
 const last = (body: Record<string, unknown>) => (body.messages as Array<{ role: string; content: unknown }>).at(-1)!;
-const lastUser = (body: Record<string, unknown>) => (body.messages as Array<{ role: string; content: unknown }>).filter((m) => m.role === "user").at(-1)!;
+/** The last user message, its content as parts (a single text is sent as a plain string). */
+const lastUser = (body: Record<string, unknown>) => {
+  const m = (body.messages as Array<{ role: string; content: unknown }>).filter((x) => x.role === "user").at(-1)!;
+  return { ...m, content: typeof m.content === "string" ? [{ type: "text", text: m.content }] : m.content };
+};
 
 describe("the loop with frames", () => {
   test("a look result reaches the next request as image parts; the notice records the references", async () => {
@@ -270,6 +274,24 @@ describe("the loop with frames", () => {
     expect(JSON.stringify(client.requests[1]!.messages.filter((m) => m.role === "tool").map((m) => (m as { images?: unknown }).images))).not.toContain("base64");
   });
 
+  test("two results with frames in one reply: one user message, in call order; a steer follows it", async () => {
+    const p = project();
+    const fa = p.put("workspace/shared/look/a.png", png(8, 4));
+    const fb = p.put("workspace/shared/look/b.png", png(4, 8));
+    const client = scripted([[finCall("c1"), finCall("c2")], []]);
+    const d = await drive({ gateway: fixedGateway(() => client), images: true, frames: p.reader }, async (id) => look([{ file: id === "c1" ? fa : fb }]));
+    await d.turn("R1", "look twice");
+    const ms = client.bodies[1]!.messages as Array<{ role: string; content: Array<{ type: string; text?: string }> }>;
+    expect(ms.map((m) => m.role)).toEqual(["system", "user", "assistant", "tool", "tool", "user"]);
+    const parts = ms.at(-1)!.content;
+    expect(parts.map((c) => c.type)).toEqual(["image_url", "text", "image_url", "text"]);
+    expect(parts[1]!.text).toContain("tool call c1");
+    expect(parts[3]!.text).toContain("tool call c2");
+    // A steer taken after it is a user message of its own, as before.
+    const withSteer = chatBody({ ...client.requests[1]!, messages: [...client.requests[1]!.messages, { role: "user", content: [{ type: "text", text: "steer" }] }] }, { preset: "openrouter", caching: "none" });
+    expect((withSteer.messages as Array<{ role: string; content: unknown }>).slice(-2).map((m) => [m.role, typeof m.content])).toEqual([["user", "object"], ["user", "string"]]);
+  });
+
   test("a model without image input gets today's text, and no notice", async () => {
     const p = project();
     const file = p.put("workspace/shared/look/a.png", png(8, 4));
@@ -281,16 +303,37 @@ describe("the loop with frames", () => {
     expect(d.events.some((e) => e.type === "notice" && e.name === "toolImages")).toBe(false);
   });
 
-  test("a frame deleted before the next request is named, not shown", async () => {
+  test("a frame deleted or changed before the next request is named, not shown; one already shown stays", async () => {
+    for (const change of ["delete", "rewrite"] as const) {
+      const p = project();
+      const file = p.put("workspace/shared/look/a.png", png(8, 4));
+      const client = scripted([[finCall("c1")], [finCall("c2")], []]);
+      // The frame changes right after the result was read, before the request that would show it.
+      let reads = 0;
+      const changing: FrameReader = {
+        read: async (c, f, m) => {
+          const r = await p.reader.read(c, f, m);
+          if (reads++ === 0) change === "delete" ? unlinkSync(file) : writeFileSync(file, png(8, 5));
+          return r;
+        },
+      };
+      let n = 0;
+      const d = await drive({ gateway: fixedGateway(() => client), images: true, frames: changing }, async () => (n++ === 0 ? look([{ file, width: 8, height: 4 }]) : { ok: true, output: { exit: 0, stdout: {} } }));
+      await d.turn("R1", "look");
+      for (const body of [client.bodies[1]!, client.bodies[2]!]) {
+        const user = lastUser(body) as { content: Array<{ type: string; text?: string }> };
+        expect(user.content.map((c) => c.type)).toEqual(["text"]);
+        expect(user.content[0]!.text).toContain("Frame 1: [frame no longer available]");
+      }
+    }
+    // A frame read for one request is kept while it is shown: the model keeps seeing that picture.
     const p = project();
     const file = p.put("workspace/shared/look/a.png", png(8, 4));
     const client = scripted([[finCall("c1")], [finCall("c2")], []]);
     let n = 0;
     const d = await drive({ gateway: fixedGateway(() => client), images: true, frames: p.reader }, async () => (n++ === 0 ? look([{ file, width: 8, height: 4 }]) : (unlinkSync(file), { ok: true, output: { exit: 0, stdout: {} } })));
     await d.turn("R1", "look");
-    const user = lastUser(client.bodies[2]!) as { content: Array<{ type: string; text?: string }> };
-    expect(user.content.map((c) => c.type)).toEqual(["text"]);
-    expect(user.content[0]!.text).toContain("Frame 1: [frame no longer available]");
+    expect((lastUser(client.bodies[2]!) as { content: Array<{ type: string }> }).content.map((c) => c.type)).toEqual(["image_url", "text"]);
   });
 
   test("a large frame does not trip the context stop: it counts by pixels, not by base64", async () => {

@@ -15,8 +15,9 @@
 //   by whole steps (then by single images when the newest step alone is too large).
 // - **The conversation holds references** (`ImageRef`); `materialise` reads the shown ones just
 //   before a request (a cache by hash), checks each hash, and gives the tool message its `shown`
-//   parts: the images, then the label. A frame missing or changed is named in the label
-//   (`[frame no longer available]`), so the model never sees a different picture than it did.
+//   parts: the images, then the label. A frame missing or changed when it is first read for a
+//   request is named in the label (`[frame no longer available]`), so the model never sees a
+//   different picture than the result named; once read it is kept while the window shows it.
 import { lstat, open, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { blake3Hex } from "@finisher/fin-node";

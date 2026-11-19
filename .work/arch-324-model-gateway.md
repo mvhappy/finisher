@@ -5,14 +5,15 @@
 (frames from `fin look`) for the built-in loop. Plan: docs/superpowers/plans/2026-11-19-arch-identity-gateway.md, Task D52.
 
 ## Status
-- Plan written; design review (Fable) decided G1–G3, I1–I7; no owner question.
-- Implementation not started.
+- Design decided (Fable), no owner question. Steps 1-6 implemented; specs updated; follow-ups #329-#333 filed.
+- Parked file touched (smallest edit): apps/finisherd/test/agent-rollback.test.ts (u2-s1): one import line, `client:` -> `gateway: fixedGateway(...)`.
 
 ## Next step
-Step 1 (interface) test-first, then steps 2–4, spec step 5, follow-up issues step 6.
+Codex review; full verification set; land.
 
 ## Blockers/questions
 None.
 
 ## Last verification
-None yet.
+- tsc -p apps/finisherd: clean.
+- vitest apps/finisherd/test/agent- + secrets: 2616 passed, 1 failed (agent-codex-probe: needs target/debug/fake-codex, not built here; unrelated).
