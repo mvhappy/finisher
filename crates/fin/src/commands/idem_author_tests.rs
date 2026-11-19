@@ -11,6 +11,9 @@ use fin_core::{CommittedTx, Rational, Tx, new_project};
 use super::*;
 use crate::backend::{Probed, Snapshot};
 
+/// Another author than this `fin`'s, whatever `$FIN_AUTHOR` says.
+const OTHER: &str = "another-author-305";
+
 /// An empty project at rev 1. `tx.get` answers `found` (after the first commit was sent when
 /// `after_send`); each commit answers the next of `answers` and records the tx sent.
 struct Scripted {
@@ -106,10 +109,10 @@ fn run(backend: &Scripted, stamped: bool, dry_run: bool) -> Result<Value, CoreEr
     write(backend, &globals, step)
 }
 
-/// `IDEM_KEY_REUSED` naming `ann`'s key and this `fin`'s author.
-fn anns(e: &CoreError) {
+/// `IDEM_KEY_REUSED` naming [`OTHER`]'s key and this `fin`'s author.
+fn others(e: &CoreError) {
     assert_eq!(e.code, "IDEM_KEY_REUSED", "{e:?}");
-    assert_eq!(e.details["author"], "ann", "{e:?}");
+    assert_eq!(e.details["author"], OTHER, "{e:?}");
     assert_eq!(e.details["requestedAuthor"], author(), "{e:?}");
     assert_eq!(e.details["txId"], "k", "{e:?}");
 }
@@ -117,8 +120,8 @@ fn anns(e: &CoreError) {
 #[test]
 fn a_local_retry_of_another_authors_key_is_refused_before_sending() {
     for dry_run in [false, true] {
-        let backend = scripted("ann", false, vec![]);
-        anns(&run(&backend, false, dry_run).unwrap_err());
+        let backend = scripted(OTHER, false, vec![]);
+        others(&run(&backend, false, dry_run).unwrap_err());
         assert!(backend.sent.borrow().is_empty(), "nothing is sent");
     }
     // Its own key: answered from the log, as before.
@@ -129,8 +132,8 @@ fn a_local_retry_of_another_authors_key_is_refused_before_sending() {
 
 #[test]
 fn a_local_lost_answer_found_as_another_authors_key_is_refused() {
-    let backend = scripted("ann", true, vec![Err(lost())]);
-    anns(&run(&backend, false, false).unwrap_err());
+    let backend = scripted(OTHER, true, vec![Err(lost())]);
+    others(&run(&backend, false, false).unwrap_err());
     assert_eq!(backend.sent.borrow().len(), 1, "no resend");
 }
 
@@ -150,9 +153,9 @@ fn the_stores_idem_key_reused_stands_over_a_local_error() {
     // The lookup missed, another principal claimed the key before the send: the store's
     // verdict is the answer, not this plan's own validation error (c9 is not in the project).
     let refused = CoreError::new("IDEM_KEY_REUSED", "another author's")
-        .with_details(json!({ "txId": "k", "author": "ann" }));
-    let backend = scripted("ann", true, vec![Err(refused)]);
+        .with_details(json!({ "txId": "k", "author": OTHER }));
+    let backend = scripted(OTHER, true, vec![Err(refused)]);
     let e = run(&backend, false, false).unwrap_err();
     assert_eq!(e.code, "IDEM_KEY_REUSED", "{e:?}");
-    assert_eq!(e.details["author"], "ann");
+    assert_eq!(e.details["author"], OTHER);
 }

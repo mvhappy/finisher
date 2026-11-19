@@ -19,6 +19,7 @@ import { Effect } from "effect";
 import type { ChainProjects } from "../chain/resolve.ts";
 import type { CallMeta } from "../diagnostics.ts";
 import { finError } from "../errors.ts";
+import { anotherAuthors } from "./idem-author.ts";
 import { probeFor } from "../probe.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import { deadlineIn } from "./deadline.ts";
@@ -66,19 +67,9 @@ function canonical(v: unknown): string {
 function fromLog(req: ReprobeRequest, found: unknown): Effect.Effect<unknown, FinError> | undefined {
   const c = found as Partial<CommittedTx> | null;
   if (c === null || typeof c !== "object" || c.tx === undefined || typeof c.rev !== "number") return undefined;
-  // The key is bound to its principal first (D3, #305): `req.author` is the one the chain
-  // stamps; another principal's record is never answered nor described.
-  const theirs = typeof c.tx.author === "string" ? c.tx.author : "";
-  if (theirs !== "" && req.author !== "" && theirs !== req.author) {
-    return Effect.fail(
-      finError(
-        "IDEM_KEY_REUSED",
-        `transaction ${req.txId} was committed by another author at rev ${c.rev}`,
-        { txId: req.txId, rev: c.rev, author: theirs, requestedAuthor: req.author },
-        "run the command with a new --idem-key: this one is another author's",
-      ),
-    );
-  }
+  // The key is bound to its principal first (D3, #305): `req.author` is the chain's stamp.
+  const theirs = anotherAuthors(req.txId, c.rev, c.tx.author, req.author);
+  if (theirs !== undefined) return Effect.fail(theirs);
   const op = (c.tx.ops?.[0] ?? {}) as ReprobeOp;
   const same = c.tx.ops?.length === 1 && op.op === "asset.reprobe" && op.asset === req.asset && c.tx.argsHash === req.argsHash;
   if (!same) {
