@@ -263,7 +263,17 @@ export async function copyJobAside(jobsRoot, dest, stop, files = ["snapshot.json
           for (const e of readdirSync(inDir, { withFileTypes: true })) {
             if (e.isFile()) copyFileSync(join(inDir, e.name), join(dest, "in", e.name));
           }
-          if (files.every((f) => existsSync(join(dest, "in", f)))) return join(jobsRoot, name);
+          // The host's writes are not atomic: a JSON file copied mid-write is taken again.
+          const whole = (f) => {
+            if (!f.endsWith(".json")) return true;
+            try {
+              JSON.parse(readFileSync(join(dest, "in", f), "utf8"));
+              return true;
+            } catch {
+              return false;
+            }
+          };
+          if (files.every((f) => existsSync(join(dest, "in", f))) && readdirSync(join(dest, "in")).every(whole)) return join(jobsRoot, name);
         } catch {
           // The job finished and its directory went away mid-copy: the caller runs the look again.
         }
