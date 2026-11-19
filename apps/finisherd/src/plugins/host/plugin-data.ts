@@ -46,25 +46,56 @@ export function holderOfClass(cls: string): string {
 }
 
 /**
- * What the holders need of the credentials: the live ones, when they can be listed, and
- * whether an end is written yet (`Credentials.endUnsaved`).
+ * What the holders need of the credentials: the live ones, when they can be listed, whether an
+ * end is written yet (`Credentials.endUnsaved`), and every change (a cached view is dropped).
  */
 export interface LiveCredentials {
   list?(): ReadonlyArray<{ readonly kind: string; readonly id: string }>;
   endUnsaved?(id: string): boolean;
+  onChange?(f: (c: { readonly kind: string; readonly id: string; readonly change: "minted" | "ended" }) => void): () => void;
+}
+
+/** The holders of the live credentials, at one moment. */
+export interface HolderView {
+  readonly holders: ReadonlySet<string>;
+  /** Every agent credential's root was looked up: whether a `session-*` holder is live is known. */
+  readonly sessionsKnown: boolean;
 }
 
 /**
- * The holders of every live credential; `undefined` when the mapping is incomplete: the
- * credentials cannot be listed, or a root lookup throws (pass `sessionRootsStrict`).
+ * The holders of every live credential (pass `sessionRootsStrict`: a root lookup that throws
+ * leaves the `session-*` holders unknown, never another's); `undefined` when the credentials
+ * cannot be listed.
  */
-export function liveHolders(creds: LiveCredentials, rootSessionOf: RootSessionOf): ReadonlySet<string> | undefined {
+export function holderView(creds: LiveCredentials, rootSessionOf: RootSessionOf): HolderView | undefined {
   if (creds.list === undefined) return undefined;
+  let live: ReadonlyArray<{ readonly kind: string; readonly id: string }>;
   try {
-    return new Set(creds.list().map((c) => holderOfClass(principalClass({ kind: c.kind, id: c.id } as never, rootSessionOf))));
+    live = creds.list();
   } catch {
     return undefined;
   }
+  const holders = new Set<string>();
+  let sessionsKnown = true;
+  for (const c of live) {
+    try {
+      holders.add(holderOfClass(principalClass({ kind: c.kind, id: c.id } as never, rootSessionOf)));
+    } catch {
+      sessionsKnown = false;
+    }
+  }
+  return { holders, sessionsKnown };
+}
+
+/**
+ * Whether `holder` has a live credential: `true` (also for `owner`, subjects and other names,
+ * which never end with a credential), `false`, or `undefined` when `view` cannot tell.
+ */
+export function holderLive(view: HolderView | undefined, holder: string): boolean | undefined {
+  if (!endsWithCredential(holder)) return true;
+  if (view === undefined) return undefined;
+  if (view.holders.has(holder)) return true;
+  return holder.startsWith("session-") && !view.sessionsKnown ? undefined : false;
 }
 
 /** The `fs pluginData` grant's access, if granted. */
@@ -145,14 +176,13 @@ export function removeHolderData(serverData: string, holder: string): number {
 export const endsWithCredential = (holder: string): boolean => holder.startsWith("session-") || holder.startsWith("cred-");
 
 /**
- * At start: removes the `session-*` and `cred-*` directories whose holder is not in `live`.
- * Fails closed: without a list of live holders nothing is removed. How many were.
+ * At start: removes the `session-*` and `cred-*` directories whose holder `view` knows has no
+ * live credential. Fails closed: what the view cannot tell is kept. How many were removed.
  */
-export function sweepHolderData(serverData: string, live: ReadonlySet<string> | undefined): number {
-  if (live === undefined) return 0;
+export function sweepHolderData(serverData: string, view: HolderView | undefined): number {
   let n = 0;
   eachHolderDir(join(serverData, ...PLUGIN_DATA), (dir, h) => {
-    if (!endsWithCredential(h) || live.has(h)) return;
+    if (holderLive(view, h) !== false) return;
     rmSync(dir, { recursive: true, force: true });
     n++;
   });

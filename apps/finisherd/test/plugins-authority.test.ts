@@ -24,8 +24,8 @@ import { JobEventSinkTag, memorySink } from "../src/jobs/events.ts";
 import type { KindSpec } from "../src/jobs/kinds.ts";
 import { buildJobEngine } from "../src/jobs/layer.ts";
 import { authorityOfWarmKey, classSlug, memoryGenerations, parseAuthorityKey, storedGenerations } from "../src/plugins/host/authority.ts";
-import { LEGACY_AUTHDATA, LEGACY_DATA, liveHolders, PLUGIN_DATA, sweepHolderData } from "../src/plugins/host/plugin-data.ts";
-import { keyTmpDir, principalClass, sessionRoots } from "../src/plugins/host/keys.ts";
+import { holderView, LEGACY_AUTHDATA, LEGACY_DATA, PLUGIN_DATA, sweepHolderData } from "../src/plugins/host/plugin-data.ts";
+import { keyTmpDir, principalClass, sessionRoots, sessionRootsStrict } from "../src/plugins/host/keys.ts";
 import { makePluginHost, type PluginHost } from "../src/plugins/host/processes.ts";
 import { rightsFor, rightsHash } from "../src/plugins/host/rights.ts";
 import { PluginTables } from "../src/plugins/tables.ts";
@@ -377,7 +377,7 @@ describe("authority drains (review of f25e589e)", () => {
     // The next start's sweep takes the data (temp is emptied at every start): its credential
     // is not live.
     await run(r.engine.wait([slow], { timeoutMs: 20_000 }));
-    expect(sweepHolderData(r.serverData, liveHolders(r.creds, sessionRoots(r.control)))).toBe(1);
+    expect(sweepHolderData(r.serverData, holderView(r.creds, sessionRootsStrict(r.control)))).toBe(1);
     expect(existsSync(data)).toBe(false);
   });
 
@@ -533,15 +533,18 @@ describe("holder liveness (review of #310)", () => {
     expect(s.host.dataDirOf(mcpJob("LIVE"))?.path).toBe(s.dir("cred-mcp-LIVE"));
   });
 
-  test("an incomplete holder mapping removes nothing: a failed root lookup, or no list of credentials", async () => {
+  test("an incomplete holder mapping removes nothing it cannot judge: a failed root lookup, or no list", async () => {
     // The session table is missing here, so every root lookup fails: an agent credential's
-    // holder is unknown and the sweep keeps everything.
+    // holder is unknown and the sweep keeps every session holder, but an MCP credential that
+    // is not live is still known ended: swept, and never handed out.
     const creds = fake([{ kind: "agent", id: "CHILD" }]);
     const s = standalone(creds);
     s.control.db.exec("DROP TABLE IF EXISTS sessions");
-    for (const h of ["session-ROOT", "session-CHILD"]) mkdirSync(s.dir(h), { recursive: true });
+    for (const h of ["session-ROOT", "session-CHILD", "cred-mcp-GONE"]) mkdirSync(s.dir(h), { recursive: true });
     s.register();
-    expect([existsSync(s.dir("session-ROOT")), existsSync(s.dir("session-CHILD"))]).toEqual([true, true]);
+    expect([existsSync(s.dir("session-ROOT")), existsSync(s.dir("session-CHILD")), existsSync(s.dir("cred-mcp-GONE"))]).toEqual([true, true, false]);
+    expect(s.host.dataDirOf(mcpJob("GONE"))).toBeUndefined();
+    expect(existsSync(s.dir("cred-mcp-GONE"))).toBe(false);
     // An end seen without a list never marks its holder: nothing is removed by the drain.
     const listless = standalone();
     mkdirSync(listless.dir("session-ROOT"), { recursive: true });
@@ -569,5 +572,47 @@ describe("holder liveness (review of #310)", () => {
     creds.unsaved.delete("M");
     await Effect.runPromise(s.host.authorityChanged("mcp:M"));
     expect(existsSync(s.dir("cred-mcp-M"))).toBe(false);
+  });
+
+  test("a credential minted for an ended tree (a resumed child) lives again: its data is handed out and not removed", async () => {
+    const creds = fake([]);
+    const s = standalone(creds, 200);
+    const tree = await agentTree(s.control, s.sd);
+    s.register();
+    s.host.watch({ credentials: creds });
+    mkdirSync(s.dir(`session-${tree.root}`), { recursive: true });
+    // The root's credential ends with no other credential of the tree live: the holder ends.
+    for (const f of creds.listeners) f({ kind: "agent", id: tree.root, change: "ended" });
+    const childJob = {
+      id: "c",
+      owner: { kind: "agent", id: tree.child },
+      via: { plugin: `${ID}@1.0.0` },
+      project: "p1",
+      rights: rightsFor({ invoker: { kind: "agent", id: tree.child, scopes: ["project.read"], projects: "*" }, grants: [DATA_RW], class: `agent:${tree.root}`, sessionRoot: "br2" }),
+    } as unknown as JobView;
+    expect(s.host.dataDirOf(childJob)).toBeUndefined();
+    // The child is resumed: its credential is minted under the same root.
+    creds.live = [{ kind: "agent", id: tree.child }];
+    for (const f of creds.listeners) f({ kind: "agent", id: tree.child, change: "minted" });
+    expect(s.host.dataDirOf(childJob)?.path).toBe(s.dir(`session-${tree.root}`));
+    // A drain of the class (the mint's bump, or one still pending from the end) keeps it.
+    await Effect.runPromise(s.host.authorityChanged(`agent:${tree.root}`));
+    expect(existsSync(s.dir(`session-${tree.root}`))).toBe(true);
+  });
+
+  test("an end replayed after the start: the drain waits for the recovered job, then removes the data", async () => {
+    const r = await rig();
+    const { credential } = r.creds.mint(CONSOLE, { kind: "mcp", label: "m", scopes: ["project.read"], projects: ["p1"] });
+    const o: RunOpts = { owner: { kind: "mcp", id: credential.id }, project: "p1" };
+    const data = r.host.dataDirOf(r.jobOf(o))!.path;
+    const j = r.jobOf(o);
+    const v = await run(r.engine.submit(o.owner, { kind: "test.echo", params: { value: { op: "sleep", ms: 1500 } }, via: j.via!, rights: j.rights!, project: "p1" }));
+    await until(() => r.engine.list({ state: ["running"], limit: 10 }).jobs.some((x) => x.id === v.id));
+    r.creds.end({ kind: "mcp", id: credential.id }, "owner");
+    // While its job runs, the data stays.
+    await new Promise((x) => setTimeout(x, 300));
+    expect(existsSync(data)).toBe(true);
+    await run(r.engine.wait([v.id], { timeoutMs: 20_000 }));
+    await until(() => !existsSync(data));
   });
 });

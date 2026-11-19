@@ -41,7 +41,7 @@ import type { InstalledFull, PluginTables } from "../tables.ts";
 import { makeCrashLoop } from "./crash-loop.ts";
 import { PLUGIN_FAMILY, registerPluginFamily } from "./family.ts";
 import { type Authority, type AuthorityGenerations, authorityOfWarmKey, classSlug, jobAuthority, storedGenerations } from "./authority.ts";
-import { endsWithCredential, holderOfClass, type LiveCredentials, liveHolders, migratePluginData, removeHolderData, sweepHolderData } from "./plugin-data.ts";
+import { endsWithCredential, holderLive, holderOfClass, type HolderView, holderView, type LiveCredentials, migratePluginData, removeHolderData, sweepHolderData } from "./plugin-data.ts";
 import { pluginDataFor } from "./family.ts";
 import { type CallDeps, makeHostCalls, PAGE_BYTES } from "./calls.ts";
 import { bareKey, keyTmpDir, pluginWarmKey, principalClass, sessionRoots, sessionRootsStrict } from "./keys.ts";
@@ -124,6 +124,15 @@ export function makePluginHost(d: PluginHostDeps) {
   const rootLookup = sessionRootsStrict(d.control);
   /** The credentials the holders' liveness comes from (construction's, then `watch`'s). */
   let creds: LiveCredentials | undefined = d.credentials;
+  /** Their holders, cached until a credential changes (a complete view only; #310 review). */
+  let cachedView: HolderView | undefined;
+  const view = (): HolderView | undefined => {
+    if (cachedView !== undefined) return cachedView;
+    const v = creds === undefined ? undefined : holderView(creds, rootLookup);
+    if (v?.sessionsKnown === true) cachedView = v;
+    return v;
+  };
+  d.credentials?.onChange?.(() => void (cachedView = undefined));
   /** `pluginData` holders whose last credential ended: removed by their class's drain (#310). */
   const endedHolders = new Set<string>();
   /** The credentials seen ending, by holder: the drain removes nothing before their ends are written. */
@@ -131,20 +140,22 @@ export function makePluginHost(d: PluginHostDeps) {
   /** Destinations the start could not move the old layout into: never used before a later start does. */
   let blockedData: ReadonlySet<string> = new Set();
   let swept = false;
-  /** The start's sweep of holders with no live credential (once; fails closed). */
+  /**
+   * The start's sweep of holders with no live credential: once, and only before the engine is
+   * bound (after, a job may be using a directory; the drain removes those). Fails closed.
+   */
   const sweepOnce = (): void => {
-    if (swept || creds === undefined) return;
-    const live = liveHolders(creds, rootLookup);
-    if (live === undefined) return;
+    if (swept || engine !== undefined || creds === undefined) return;
+    const v = view();
+    if (v === undefined) return;
     swept = true;
-    sweepHolderData(d.serverData, live);
+    sweepHolderData(d.serverData, v);
   };
   /**
-   * No `pluginData` directory for an ended holder, a `session-`/`cred-` holder no live
-   * credential maps to (when that is known), or an unmoved destination.
+   * No `pluginData` directory for an ended holder, a `session-`/`cred-` holder known to have no
+   * live credential, or an unmoved destination.
    */
-  const refuseData = (holder: string, path: string): boolean =>
-    endedHolders.has(holder) || blockedData.has(path) || (endsWithCredential(holder) && creds !== undefined && liveHolders(creds, rootLookup)?.has(holder) === false);
+  const refuseData = (holder: string, path: string): boolean => endedHolders.has(holder) || blockedData.has(path) || holderLive(view(), holder) === false;
   /** Whether every end seen for `holder` is written (a crash cannot bring its credential back). */
   const durable = (holder: string): boolean => [...(endedIds.get(holder) ?? [])].every((id) => creds?.endUnsaved?.(id) !== true);
   /** Cold processes' keys and plugins by job (their calls and stderr), until the job ends. */
@@ -276,7 +287,8 @@ export function makePluginHost(d: PluginHostDeps) {
               rmSync(keyTmpDir(d.serverData, key), { recursive: true, force: true });
             } catch {}
           }
-          if (endedHolders.has(holder)) {
+          // Removed only while still known to have no live credential (a resumed child lives again).
+          if (endedHolders.has(holder) && holderLive(view(), holder) === false) {
             try {
               removeHolderData(d.serverData, holder);
             } catch {}
@@ -379,15 +391,16 @@ export function makePluginHost(d: PluginHostDeps) {
       sweepOnce();
       const offs = [
         source?.onChange((c) => {
+          cachedView = undefined;
           const cls = principalClass({ kind: c.kind, id: c.id }, rootSessionOf);
           const holder = holderOfClass(cls);
-          if (c.change === "ended" && endsWithCredential(holder)) {
+          if (c.change === "minted") endedHolders.delete(holder);
+          else if (endsWithCredential(holder)) {
             const ids = endedIds.get(holder) ?? new Set<string>();
             ids.add(c.id);
             endedIds.set(holder, ids);
-            // Only a complete mapping ends a holder (fails closed: the next start's sweep).
-            const live = liveHolders(source, rootLookup);
-            if (live !== undefined && !live.has(holder)) endedHolders.add(holder);
+            // Only a holder known to have no live credential ends (else the next start's sweep).
+            if (holderLive(view(), holder) === false) endedHolders.add(holder);
           }
           changed(cls);
         }),
