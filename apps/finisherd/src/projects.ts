@@ -134,6 +134,7 @@ export interface ProjectRegistryShape {
   readonly knownDirs: () => ReadonlyArray<string>;
   /** The folder `app.db` records for a project (where it would be reopened from). */
   readonly indexedDirOf: (projectId: string) => string | undefined;
+  readonly index: () => ProjectIndex | undefined; // `app.db` (`project.list`, #318); none once closed
   readonly resolveBranch: (projectId: string, branch: string) => Effect.Effect<string, FinError>;
   /** @internal Tests only: how many live fan-out channels exist. */
   readonly hubCount: () => { ops: number; events: number };
@@ -227,7 +228,7 @@ export function makeProjectRegistry(
       if (byId.get(p.engine.projectId) === p) routeEngineEvent(hubs, p, json, seq, evict);
     };
 
-    const register = (engine: Engine, dir: string): OpenProject => {
+    const register = (engine: Engine, dir: string, name?: string): OpenProject => {
       if (closed) {
         void engine.close().catch(() => undefined);
         throw shuttingDown();
@@ -245,7 +246,7 @@ export function makeProjectRegistry(
       byId.set(engine.projectId, project);
       closedHere.delete(engine.projectId);
       byDir.set(dir, engine.projectId);
-      index.touch(engine.projectId, dir);
+      index.touch(engine.projectId, dir, name);
       engine.onEvent((json, seq) => onEngineEvent(project, json, seq));
       if (libraryUse !== undefined) holdLibraries(project, libraryUse);
       if (onOpened !== undefined) queueMicrotask(() => onOpened(engine.projectId));
@@ -492,7 +493,7 @@ export function makeProjectRegistry(
             if (open && idemKey !== undefined && made?.idemKey === idemKey && made.name === name && made.rate === rate) {
               return open;
             }
-            const p = register(await Engine.create(serverData, abs, name, rate, { idemKey }), abs);
+            const p = register(await Engine.create(serverData, abs, name, rate, { idemKey }), abs, name);
             if (idemKey !== undefined) created.set(abs, { idemKey, name, rate, projectId: p.engine.projectId });
             return p;
           };
@@ -583,6 +584,7 @@ export function makeProjectRegistry(
       openDirs: () => [...byId.values()].map((p) => p.dir).concat([...closedHere.values()]),
       knownDirs: () => [...new Set([...byId.values()].map((p) => p.dir).concat([...closedHere.values()], closed ? [] : index.dirs()))],
       indexedDirOf: (projectId) => (closed ? undefined : index.dirOf(projectId)),
+      index: () => (closed ? undefined : index),
       resolveBranch,
       on,
       ...branchReads(resolveBranch, on),

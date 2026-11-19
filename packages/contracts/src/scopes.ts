@@ -67,8 +67,8 @@ export type FinRpcTag = RpcGroup.Rpcs<typeof FinRpcs>["_tag"];
 /**
  * What the chain resolves before it authorises (spec §4.4 stage 3):
  * - `project`: the payload's project (`projectId`, `fonts.fetch.pinned`), checked for reach;
- * - `openDir` / `createDir`: `dir`, canonicalised; `openDir` reads its project's id
- *   (`finisher.project.json`) and whether that project is open here;
+ * - `openDir` / `createDir`: `dir` canonicalised (`openDir` by `projectId`: its recorded folder,
+ *   none for an unknown id, #318); `openDir` reads the folder's project id and if it is open here;
  * - `probePath` / `importDir`: the path, canonical and absolute (`INVALID_PATH` otherwise);
  * - `outDir`: the payload's `out`, an absolute folder the call writes files into (optional),
  *   canonical; for an agent or MCP principal it must lie inside the call's project folder, for
@@ -87,10 +87,9 @@ export type FinRpcTag = RpcGroup.Rpcs<typeof FinRpcs>["_tag"];
  * - `review` (5E): the payload's `itemId` as the item's project (reach), `source` and `target`
  *   branch ids (added to the resolved payload, so `writes: ["target"]` finds them); an unknown
  *   item and one outside the caller's reach are both `REVIEW_NOT_FOUND`. A rule with
- *   `protectedNeeds` also gets `RuleFacts.protectedTarget` from the project's policy.
+ *   `protectedNeeds` also gets `RuleFacts.protectedTarget` from the project's policy;
+ * - `pluginCommand`: `plugin.command.run`'s `name` as whether it writes (`RuleFacts.commandWrites`).
  */
-/** `libraryRoot`, `registryPaths`: `library.add`'s root and `registry.add`'s folder and root file, checked against a device's roots (5B Decision 32). */
-/** `pluginCommand`: `plugin.command.run`'s `name` as whether that command writes (`RuleFacts.commandWrites`). */
 export type ResolverName = "project" | "openDir" | "createDir" | "probePath" | "importDir" | "outDir" | "outFile" | "libraryRoot" | "registryPaths" | "txPaths" | "branch" | "jobProject" | "jobKind" | "job" | "review" | "pluginCommand";
 
 /** Resolved facts an escalation may read. */
@@ -254,6 +253,7 @@ export const RPC_SCOPES: { readonly [T in FinRpcTag]: RuleOf<T> } = {
   // Review of Tasks 8–9, M3: a new `credential.master`, which ends every credential.
   "auth.credential.rotateMaster": { scopes: ["auth.admin"] },
   "project.create": { scopes: ["project.create"], resolve: ["createDir"] },
+  "project.list": { scopes: ["project.read"] }, // arch D50 (#318): the handler filters by reach
   // Attaching to a project already open here only reads it; loading one may take its lease.
   "project.open": {
     scopes: ["project.read"],

@@ -8,6 +8,7 @@ import type {
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 import { TxSetAsideSchema } from "./tx-set-aside.ts";
+import { ProjectListPayload, ProjectListSuccess } from "./project-rpcs.ts";
 import {
   CommittedTxSchema,
   CompactReportSchema,
@@ -246,7 +247,9 @@ export const ProjectCreatePayload = Schema.Struct({
  * automatically.
  */
 export const ProjectOpenPayload = Schema.Struct({
-  dir: Schema.String,
+  /** The project's folder, or `projectId` (arch D50, #318): exactly one of them. */
+  dir: Schema.optional(Schema.String),
+  projectId: Schema.optional(Schema.String),
   relocate: Schema.optional(Schema.Boolean),
   /** The console's challenge code of a relocation (5A Decision 30). */
   challenge: ChallengeField,
@@ -415,6 +418,7 @@ export const FinRpcs = RpcGroup.make(
   Rpc.make("auth.credential.rotateMaster", { payload: CredentialRotateMasterPayload, success: CredentialRotateMasterSuccess, error: FinError }),
   Rpc.make("project.create", { payload: ProjectCreatePayload, success: ProjectRefSuccess, error: FinError }),
   Rpc.make("project.open", { payload: ProjectOpenPayload, success: ProjectRefSuccess, error: FinError }),
+  Rpc.make("project.list", { payload: ProjectListPayload, success: ProjectListSuccess, error: FinError }),
   /** Review #11: closes the engine now (flushed, lease released); `false` when it was not open. The next call reopens it. */
   Rpc.make("project.close", { payload: ProjectIdPayload, success: Schema.Struct({ closed: Schema.Boolean }), error: FinError }),
   Rpc.make("asset.probe", {

@@ -128,6 +128,11 @@ const NO_FOLLOW = (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
  * flood (review of Task 5, M3).
  */
 export async function projectIdIn(dir: string): Promise<string | undefined> {
+  return (await projectFileIn(dir))?.id;
+}
+
+/** The id and name `<dir>/finisher.project.json` names, read as `projectIdIn` reads it (`project.list`, #318). */
+export async function projectFileIn(dir: string): Promise<{ id: string; name?: string } | undefined> {
   let handle;
   try {
     handle = await open(join(dir, "finisher.project.json"), constants.O_RDONLY | NO_FOLLOW);
@@ -140,8 +145,10 @@ export async function projectIdIn(dir: string): Promise<string | undefined> {
     const buf = Buffer.alloc(PROJECT_FILE_MAX + 1);
     const { bytesRead } = await handle.read(buf, 0, buf.length, 0);
     if (bytesRead > PROJECT_FILE_MAX) return undefined;
-    const id = (JSON.parse(buf.toString("utf8", 0, bytesRead)) as { id?: unknown } | null)?.id;
-    return typeof id === "string" && id.length > 0 ? id : undefined;
+    const file = JSON.parse(buf.toString("utf8", 0, bytesRead)) as { id?: unknown; name?: unknown } | null;
+    const id = file?.id;
+    if (typeof id !== "string" || id.length === 0) return undefined;
+    return typeof file?.name === "string" ? { id, name: file.name } : { id };
   } catch {
     return undefined;
   } finally {
@@ -224,12 +231,23 @@ export function resolve(
     }
     // The handler gets the canonical folder, so it opens what was checked (review H2).
     if (want.has("openDir")) {
-      const dir = yield* Effect.flatMap(requireAbsolute("dir", String(out.dir)), canonical);
-      out = { ...out, dir };
-      openDir = dir;
-      openedProject = yield* Effect.promise(() => projectIdIn(dir));
-      if (openedProject !== undefined) projects.push(openedProject);
-      facts = { ...facts, attached: openedProject !== undefined && deps.isOpen(openedProject) };
+      // By folder or by id (arch D50, #318), exactly one. By id the folder is the recorded one;
+      // an unknown id resolves nothing and fails nowhere here: this stage runs before the scope
+      // check, and the authoriser answers it as one out of reach (the handler, for the rest).
+      const byId = typeof out.projectId === "string" ? out.projectId : undefined;
+      if ((byId === undefined) === (out.dir === undefined) || (byId !== undefined && out.relocate === true)) {
+        return yield* Effect.fail(finError("INVALID_REQUEST", "project.open takes a folder (dir) or a project id, one of them, and a relocation only a folder", {}, "Send dir or projectId."));
+      }
+      const recorded = byId === undefined ? undefined : (deps.dirOf(byId) ?? deps.indexedDirOf?.(byId));
+      if (byId === undefined || recorded !== undefined) {
+        const dir = yield* Effect.flatMap(requireAbsolute("dir", byId === undefined ? String(out.dir) : recorded!), canonical);
+        out = { ...out, dir };
+        openDir = dir;
+        const named = yield* Effect.promise(() => projectIdIn(dir));
+        openedProject = byId === undefined || named === byId ? named : undefined;
+        if (openedProject !== undefined) projects.push(openedProject);
+        facts = { ...facts, attached: openedProject !== undefined && deps.isOpen(openedProject) };
+      }
     }
     if (want.has("createDir")) {
       const dir = yield* Effect.flatMap(requireAbsolute("dir", String(out.dir)), canonical);
