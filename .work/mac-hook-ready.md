@@ -18,3 +18,5 @@ Last verification (the Mac, macOS 27, 2026-11-19): sandbox:suite macos/hook 22 d
 0 uncontrolled, 1 allowed, 11 skipped, 0 failed; hooks-process + hooks-credential with
 FIN_REQUIRE_SANDBOX=1 59 passed; e2e 20/20; cargo test --workspace and pnpm test fail only in
 cases that fail on integration without the row too (#262-#265, #261, #233, #232).
+- After merging integration 27ed9895: fin-sandbox (test-hooks) all ok; fin-workers
+  self_sandbox_macos 7/7 (host_sandbox, media_sandbox are Linux-only).
