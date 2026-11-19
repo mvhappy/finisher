@@ -10,9 +10,10 @@ Status:
 - #171 (macOS facts) and #235 (free rows) recorded as comments.
 
 Next step: coordinator review, Linux run, merge; then close #232, #32, #261, #67, #103.
+- #23 Metal run: 11 failures, test-only fix in #266 (files held by sp6b2-c).
 
 Blockers/questions: none on this branch (owner items are on #235 and #189).
 
-Last verification (the Mac, 2026-11-19): vitest media-render-preflight, library/watch,
+Last verification (the Mac, 2026-11-19; merged integration 27ed9895): vitest media-render-preflight, library/watch,
 agent-path-rules, storage, fin-node engine, agent-sandbox (FIN_REQUIRE_SANDBOX=1) pass;
 typecheck gate clean.
