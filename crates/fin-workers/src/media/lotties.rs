@@ -4,8 +4,8 @@
 //! `media.templateCheck` of the same bytes** (landing review of b8cbee63, S1, as SVGs: the host
 //! lists the passing checks of the manifest's template assets in `in/template-checks.json`,
 //! `fin_media::jobs::TemplateChecks`; an asset whose fingerprint is not listed, or whose bytes'
-//! BLAKE3 is not the listed one, is skipped `TEMPLATE_UNCHECKED {reason: noVerdict|otherBytes,
-//! retryable: true}` and never reaches thorvg); then those bytes are read by `fin-probe`'s bounded
+//! BLAKE3 is not the listed one, is skipped `TEMPLATE_UNCHECKED {reason: noVerdict|otherBytes}`
+//! and never reaches thorvg); then those bytes are read by `fin-probe`'s bounded
 //! reader ([`fin_probe::lottie::read_animation`]: members bounded by their own limits and by their
 //! compressed size); `fin_graphics::lottie::prepare` reads what it declares and takes its text
 //! slots out of thorvg's hands; [`State`] keeps [`TEMPLATES_KEPT`] loaded templates by the checked
@@ -141,13 +141,16 @@ fn hash(v: &serde_json::Value) -> String {
     blake3::hash(v.to_string().as_bytes()).to_hex().to_string()
 }
 
-/// `TEMPLATE_UNCHECKED {reason, retryable: true}`: no passing `media.templateCheck` of these
-/// bytes (`noVerdict`: none listed for the fingerprint; `otherBytes`: the file is not the bytes
-/// checked). The host starts a check for a look that met one.
+/// `TEMPLATE_UNCHECKED {reason, retryable}`: no passing `media.templateCheck` of these bytes.
+/// `noVerdict` (none listed for the fingerprint) is retryable: the host starts a check for a look
+/// that met one. `otherBytes` (the file is not the bytes a listed pass checked) is not: the host
+/// lists that pass until the asset's fingerprint changes (re-added or reprobed; plan 6D
+/// Decision 29), so a retry meets the same skip.
 fn unchecked(asset: &ManifestAsset, reason: &str) -> LayerIssue {
+    let retryable = reason == "noVerdict";
     LayerIssue {
         code: "TEMPLATE_UNCHECKED".into(),
-        details: json!({ "reason": reason, "asset": asset.asset, "fingerprint": asset.fingerprint, "retryable": true }),
+        details: json!({ "reason": reason, "asset": asset.asset, "fingerprint": asset.fingerprint, "retryable": retryable }),
     }
 }
 

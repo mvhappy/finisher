@@ -63,7 +63,21 @@ const fingerprintOf = async (path: string) => (JSON.parse(await fileProbe(path))
 async function setup(opts: { timeoutS?: number; serverData?: string; engine?: boolean; backoffMs?: number } = {}) {
   const serverData = opts.serverData ?? mkdtempSync(join(work, "sd-"));
   let engine: TestEngine | undefined;
-  const checks = makeTemplateChecks({ serverData, engine: () => engine?.engine, ...(opts.backoffMs === undefined ? {} : { backoffMs: opts.backoffMs }) });
+  // A look's reads of an original, counted: its in-place hashes and its staging probes.
+  const reads = { hashes: 0, stages: 0 };
+  const checks = makeTemplateChecks({
+    serverData,
+    engine: () => engine?.engine,
+    ...(opts.backoffMs === undefined ? {} : { backoffMs: opts.backoffMs }),
+    hash: (path) => {
+      reads.hashes += 1;
+      return stagedBlake3(path);
+    },
+    stage: (path, stage) => {
+      reads.stages += 1;
+      return fileProbe(path, stage);
+    },
+  });
   if (opts.engine !== false) {
     engine = await testEngine({
       serverData,
@@ -82,7 +96,7 @@ async function setup(opts: { timeoutS?: number; serverData?: string; engine?: bo
   const deps = { registry: { ensure: () => Effect.void, snapshot: () => Effect.succeed({ rev: 1, project: {}, generation: { incarnation: "i", n: 0 } }) }, projects, templateChecks: checks };
   const probe = (path: string) => Effect.runPromise(assetProbe(deps, LOCAL, "p1", path));
   const fail = (path: string) => Effect.runPromise(Effect.flip(assetProbe(deps, LOCAL, "p1", path))) as Promise<FinError>;
-  return { engine, checks, serverData, probe, fail, submitted };
+  return { engine, checks, serverData, probe, fail, submitted, reads };
 }
 
 async function registry(serverData: string, options?: RegistryOptions): Promise<ProjectRegistryShape> {
@@ -280,6 +294,36 @@ describe("looks: the passing check of a template's bytes", () => {
       await s.checks.ensure("fp1:fifo", fifo);
       expect(s.submitted()).toBe(1);
     }
+  }, 60_000);
+
+  // Re-check of the coordinator review: every exit of ensure that lists no pass backs looks off,
+  // so they do not re-read (re-hash, re-stage) the original on the shared queue each time.
+  test("a kept refusal backs looks off: the original is not read again until the hold expires", async () => {
+    const s = await setup({ backoffMs: 300 });
+    const path = write(lottieTemplate("fin-test:templateCheck:crash"));
+    const fp = await fingerprintOf(path);
+    expect((await s.fail(path)).code).toBe("TEMPLATE_INVALID");
+    await s.checks.ensure(fp, path);
+    expect(s.reads).toEqual({ hashes: 1, stages: 0 });
+    await s.checks.ensure(fp, path);
+    expect(s.reads).toEqual({ hashes: 1, stages: 0 });
+    // The hold expires: the next look reads it once more, and holds again.
+    await new Promise((r) => setTimeout(r, 400));
+    await s.checks.ensure(fp, path);
+    await s.checks.ensure(fp, path);
+    expect(s.reads).toEqual({ hashes: 2, stages: 0 });
+    expect(s.submitted()).toBe(1);
+  }, 60_000);
+
+  test("a file that is not the one the project names backs looks off", async () => {
+    const s = await setup();
+    const path = write();
+    // The manifest's fingerprint is the asset's as added; the file on disk is another now.
+    await s.checks.ensure("fp1:as-added", path);
+    expect(s.reads).toEqual({ hashes: 1, stages: 1 });
+    await s.checks.ensure("fp1:as-added", path);
+    expect(s.reads).toEqual({ hashes: 1, stages: 1 });
+    expect(s.submitted()).toBe(0);
   }, 60_000);
 
   test("writeLookTemplateChecks lists the passes and ensures the rest", async () => {

@@ -92,6 +92,8 @@ export function templateGate(deps: TemplateGateDeps): CommitGate {
         const field = add.path === "" ? "path" : "fingerprint";
         return yield* Effect.fail(finError("INVALID_OP", `an asset.add of a template names no ${field}`, { asset: add.id, field }, "add the template with fin asset add, which names its file and fingerprint"));
       }
+      // The commit's one deadline spent by the templates before: no probe or check of this one.
+      if (deadline.leftMs() === 0) return yield* Effect.fail(templateUnchecked(add.fingerprint, "timeout", undefined, add.id));
       const stage = deps.checks.stagePath();
       if (stage === undefined) return yield* Effect.fail(templateUnchecked(add.fingerprint, "workerUnavailable", undefined, add.id));
       const path = isAbsolute(add.path) ? resolve(add.path) : resolve(dir, add.path);

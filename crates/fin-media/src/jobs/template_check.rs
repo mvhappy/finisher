@@ -76,8 +76,8 @@ pub const TEMPLATE_CHECKS_VERSION: u32 = 1;
 
 /// `in/template-checks.json` of a `media.look`: the passing checks of the manifest's template
 /// assets. A template asset whose fingerprint is not listed (or whose bytes' BLAKE3 differs) is
-/// skipped `TEMPLATE_UNCHECKED {reason: noVerdict|otherBytes, retryable: true}`, never loaded. A
-/// missing file lists nothing.
+/// skipped `TEMPLATE_UNCHECKED {reason: noVerdict|otherBytes}` (only `noVerdict` retryable), never
+/// loaded. A missing file lists nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TemplateChecks {

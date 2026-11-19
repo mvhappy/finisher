@@ -36,7 +36,11 @@
 // meeting a template with no listed pass starts its check in the background (`ensure`: from the
 // original, one staging at a time, after hashing it in place to skip bytes with a kept verdict),
 // which is how a template that arrived by sync or import is checked when first rendered here
-// (Decision 27); a check that ended without a kept verdict (a hang) is backed off for looks.
+// (Decision 27). A look that found no pass to list (a kept refusal, a file that is not the one
+// the project names, a check that kept no pass such as a hang) backs that fingerprint off for
+// looks (`TEMPLATE_LOOK_BACKOFF_MS`). A listed pass whose bytes are no longer the file's
+// (`otherBytes`) is not retried: the pass stays listed until the asset's fingerprint changes
+// (re-added or reprobed), as for SVGs (plan 6D Decision 29).
 import { randomUUID } from "node:crypto";
 import { mkdirSync, rmSync } from "node:fs";
 import { lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -157,6 +161,9 @@ export interface TemplateCheckDeps {
   /** Tests shorten the wait (`TEMPLATE_CHECK_WAIT_MS`) and the looks' back-off (`TEMPLATE_LOOK_BACKOFF_MS`). */
   readonly waitMs?: number;
   readonly backoffMs?: number;
+  /** Tests watch a look's reads of an original: its in-place hash (`stagedBlake3`) and its staging probe (`probe`). */
+  readonly hash?: (path: string) => Promise<string>;
+  readonly stage?: (path: string, stage: string) => Promise<string>;
 }
 
 export interface TemplateChecks {
@@ -199,6 +206,8 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
   const ensuring = new Map<string, Promise<void>>();
   /** Looks' back-off after a check that kept no verdict, by key: until when (oldest first). */
   const backoffUntil = new Map<string, number>();
+  const hashOriginal = deps.hash ?? stagedBlake3;
+  const stageProbe = deps.stage ?? probe;
   /** Looks' reads and stagings, one at a time: each reads a whole file on the libuv pool. */
   let staging: Promise<unknown> = Promise.resolve();
   /** Each BLAKE3's staged copies, one per waiting check: any of them is the job's input. */
@@ -322,15 +331,21 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
         // Only a regular file is read (`lstat`: a FIFO or a device is never opened here).
         const now = await queued(async () => {
           const st = await lstat(path);
-          return st.isFile() && st.size <= TEMPLATE_MAX_BYTES ? stagedBlake3(path) : undefined;
+          return st.isFile() && st.size <= TEMPLATE_MAX_BYTES ? hashOriginal(path) : undefined;
         });
         if (now === undefined) return;
         const kept = await known(now);
-        if (kept !== undefined) return await point(fingerprint, now, kept);
+        if (kept !== undefined) {
+          await point(fingerprint, now, kept);
+          // A kept refusal: the next looks leave these bytes alone too, not re-read them each time.
+          if (!kept.ok) backOff(fingerprint);
+          return;
+        }
         await mkdir(stageDir, { recursive: true, mode: 0o700 });
-        const probed = JSON.parse((await queued(() => probe(path, stage))) ?? "{}") as { kind?: string; fingerprint?: string };
-        // The file changed since the manifest was written: the next look meets the new one.
-        if (probed.kind !== "lottieTemplate" || probed.fingerprint !== fingerprint) return;
+        const probed = JSON.parse((await queued(() => stageProbe(path, stage))) ?? "{}") as { kind?: string; fingerprint?: string };
+        // The file is not the one the project names (it changed since it was added): every look
+        // would meet it again under the same fingerprint, so they leave it alone for a while.
+        if (probed.kind !== "lottieTemplate" || probed.fingerprint !== fingerprint) return backOff(fingerprint);
         const done = await Effect.runPromiseExit(check(fingerprint, stage));
         // No pass to list (a refusal, a hang, a pass not kept): the next looks leave it alone.
         if (Exit.isFailure(done) || (await passing(fingerprint)) === undefined) backOff(fingerprint);
@@ -383,8 +398,9 @@ function noTemplateChecks(): TemplateChecks {
 /**
  * A look's `in/template-checks.json` (`prepare`, after the manifest is written into `inDir`): the
  * passing verdicts of the manifest's template assets. Each one without a pass gets a check
- * started from its original (`ensure`); its layer is skipped `TEMPLATE_UNCHECKED` this time.
- * Without `checks` the list is empty and no template is loaded.
+ * started from its original (`ensure`); its layer is skipped `TEMPLATE_UNCHECKED {noVerdict}` this
+ * time. A listed pass whose bytes the file no longer has is skipped `{otherBytes}` by the worker,
+ * not retried: no check starts until the asset's fingerprint changes. Without `checks` the list is empty and no template is loaded.
  */
 export async function writeLookTemplateChecks(inDir: string, checks: Pick<TemplateChecks, "passing" | "ensure"> | undefined): Promise<void> {
   const listed: TemplateChecked[] = [];

@@ -358,7 +358,9 @@ fn assert_colours(rgba: &[u8], left: usize, right: usize) {
 /// Landing review of b8cbee63, S1: a template is never loaded into thorvg without a passing
 /// check of the very bytes read: none listed for its fingerprint is `noVerdict`, a listed check
 /// of other bytes (a fingerprint twin, the file changed in place) `otherBytes`; the layer is
-/// skipped `TEMPLATE_UNCHECKED` (retryable: the host starts a check) and draws nothing.
+/// skipped `TEMPLATE_UNCHECKED` and draws nothing. Only `noVerdict` is retryable (the host starts
+/// a check); `otherBytes` is not, since the host keeps listing that pass until the asset's
+/// fingerprint changes.
 #[test]
 fn unchecked_template_not_loaded_at_look() {
     if !gpu_or_skip("unchecked_template_not_loaded_at_look") {
@@ -366,9 +368,9 @@ fn unchecked_template_not_loaded_at_look() {
     }
     let fx = Graphic::new(template(&[]));
     let at = Rational::zero();
-    for (bytes, reason) in [
-        (None, "noVerdict"),
-        (Some(&b"other bytes"[..]), "otherBytes"),
+    for (bytes, reason, retryable) in [
+        (None, "noVerdict", true),
+        (Some(&b"other bytes"[..]), "otherBytes", false),
     ] {
         let job = fx.job();
         fx.checked(&job, bytes);
@@ -376,7 +378,7 @@ fn unchecked_template_not_loaded_at_look() {
         let skip = serde_json::to_value(&res.skipped).unwrap();
         assert_eq!(skip[0]["code"], "TEMPLATE_UNCHECKED", "{skip}");
         assert_eq!(skip[0]["details"]["reason"], reason, "{skip}");
-        assert_eq!(skip[0]["details"]["retryable"], true, "{skip}");
+        assert_eq!(skip[0]["details"]["retryable"], retryable, "{skip}");
         assert!(rgba.as_chunks::<4>().0.iter().all(|p| p[..3] == [0, 0, 0]));
     }
 }

@@ -22673,7 +22673,7 @@
     },
     "TemplateChecks": {
       "additionalProperties": false,
-      "description": "`in/template-checks.json` of a `media.look`: the passing checks of the manifest's template\nassets. A template asset whose fingerprint is not listed (or whose bytes' BLAKE3 differs) is\nskipped `TEMPLATE_UNCHECKED {reason: noVerdict|otherBytes, retryable: true}`, never loaded. A\nmissing file lists nothing.",
+      "description": "`in/template-checks.json` of a `media.look`: the passing checks of the manifest's template\nassets. A template asset whose fingerprint is not listed (or whose bytes' BLAKE3 differs) is\nskipped `TEMPLATE_UNCHECKED {reason: noVerdict|otherBytes}` (only `noVerdict` retryable), never\nloaded. A missing file lists nothing.",
       "properties": {
         "checks": {
           "items": {

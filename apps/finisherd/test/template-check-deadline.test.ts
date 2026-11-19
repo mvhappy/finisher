@@ -74,4 +74,33 @@ describe("template check deadline", () => {
     expect(left[0]).toBeLessThanOrEqual(1_000);
     expect(left[1]).toBeLessThanOrEqual(1_000 - 300 + 20);
   });
+
+  test("a template met after the commit's deadline is spent is TEMPLATE_UNCHECKED {timeout}, never probed", async () => {
+    let checked = 0;
+    let probed = 0;
+    const checks: Pick<TemplateChecks, "stagePath" | "discard" | "check"> = {
+      stagePath: () => join(work, "unused.lottie"),
+      discard: async () => {},
+      check: () =>
+        Effect.gen(function* () {
+          checked += 1;
+          yield* Effect.sleep(300);
+          return { frames: 1, millis: 1 } as never;
+        }),
+    };
+    const probeFor = ((_p: unknown, _c: unknown, _id: string, path: string) => {
+      probed += 1;
+      return Effect.succeed({ kind: "lottieTemplate", fingerprint: path.endsWith("a.lottie") ? "fa" : "fb" } as unknown as Probe);
+    }) as never;
+    const gate = templateGate({ checks, probeFor, waitMs: 200 });
+    const tx = {
+      ops: [
+        { op: "asset.add", id: "$a", kind: "lottieTemplate", path: "/t/a.lottie", fingerprint: "fa" },
+        { op: "asset.add", id: "$b", kind: "lottieTemplate", path: "/t/b.lottie", fingerprint: "fb" },
+      ],
+    };
+    const e = await Effect.runPromise(Effect.flip(gate("p1", "/t", tx, undefined)));
+    expect([e.code, (e.details as { reason?: string; asset?: string }).reason, (e.details as { asset?: string }).asset]).toEqual(["TEMPLATE_UNCHECKED", "timeout", "$b"]);
+    expect([probed, checked]).toEqual([1, 1]);
+  });
 });

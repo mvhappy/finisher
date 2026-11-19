@@ -11,6 +11,8 @@ the template-at-look BLAKE3 binding (Task 24c review S1) and a green full set.
   template bytes bound to their verdict at look (in/template-checks.json, caches by BLAKE3),
   the check result's blake3 compared with the key, rpc.ts doc; template gate fix-string.
 - Plan Batch F ticked; Decision 29 and spec §11.1–11.2 amended.
+- Re-check review: ensure backs off on every no-pass exit; otherBytes not retryable
+  (caveat in Decision 29); the gate stops at a spent deadline.
 
 ## Next step
 - Coordinator lands the branch (merge commit deletes this file).

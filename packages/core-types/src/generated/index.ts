@@ -12329,8 +12329,8 @@ export interface TemplateChecked {
 /**
  * `in/template-checks.json` of a `media.look`: the passing checks of the manifest's template
  * assets. A template asset whose fingerprint is not listed (or whose bytes' BLAKE3 differs) is
- * skipped `TEMPLATE_UNCHECKED {reason: noVerdict|otherBytes, retryable: true}`, never loaded. A
- * missing file lists nothing.
+ * skipped `TEMPLATE_UNCHECKED {reason: noVerdict|otherBytes}` (only `noVerdict` retryable), never
+ * loaded. A missing file lists nothing.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "TemplateChecks".
