@@ -17,6 +17,8 @@ Plan docs/superpowers/plans/2026-11-17-sub-project-7h-eval-harness.md Batch B: t
 - Task 9 note: e2e cli-guard.mjs refuses a real Claude CLI; eval server needs its own check
 - Task 11 note: setup lines label a tx with a leading `--label <name>` (setup.ts)
 
+- Batch B review: 3 blockers (run-id reuse uncounted, stale-lock overlap, day cap raisable) + 10 more; fixes on sp7h-b-fix (guard/ledger/run/server/media + 4 task dirs); coordinator adds the check.ts/drive.ts/cli.ts one-liners at merge
+
 ## Next step
 Merge undo-wrong-edit; batch B review (running) + its fixes; full set (build fin first: check/drive tests need target/*/fin); land. Task 6 when AM-0 lands.
 
