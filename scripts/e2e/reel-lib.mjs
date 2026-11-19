@@ -158,3 +158,27 @@ export function hashTree(dir, keep = () => true) {
   walk(dir);
   return out;
 }
+
+/**
+ * The plans of `times` as the look, render and layers goldens hold them. The server's BLAKE3 plan
+ * hashes cover device-tagged ids, random per run (spec 4 §4.9.1), so no golden of them holds from
+ * one run to the next; a golden pins instead each plan `fin eval frame` gives (`evalPlan(at)`),
+ * digested with its tags as `<tag>`. The worker already refuses a plan whose hash is not the
+ * server's (`PLAN_MISMATCH`); `hashes` (the run's, one per time) must group the times exactly as
+ * the digests do, so a hash and its plan still answer for each other.
+ */
+export function planGolden(evalPlan, times, hashes) {
+  const entries = times.map((at) => ({ at, sha256: digest(untag(evalPlan(at))) }));
+  if (hashes !== undefined) {
+    if (hashes.length !== times.length) throw new Error(`${hashes.length} plan hashes for ${times.length} times`);
+    for (let i = 0; i < times.length; i++) {
+      if (!/^[0-9a-f]{64}$/.test(hashes[i])) throw new Error(`plan hash at ${times[i]} is not a BLAKE3 digest: ${hashes[i]}`);
+      for (let j = i + 1; j < times.length; j++) {
+        if ((hashes[i] === hashes[j]) !== (entries[i].sha256 === entries[j].sha256)) {
+          throw new Error(`the plan hashes at ${times[i]} and ${times[j]} ${hashes[i] === hashes[j] ? "are equal" : "differ"} but their plans ${entries[i].sha256 === entries[j].sha256 ? "are equal" : "differ"}`);
+        }
+      }
+    }
+  }
+  return entries;
+}

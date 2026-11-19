@@ -30,7 +30,8 @@ import { trustProject } from "./hooks-lib.mjs";
 import { copyJobAside, finAsync, machineClass, nearestFrame, readPng, vfrPts } from "./look-lib.mjs";
 import { AV_MAX_S, avOffsets, beepOnsets, beepWav, blendPair, blendedLuma, checkRenderGolden, flashFrames, h264ExportEncoders, namesPluginAndAv1Web, platformTemplateMode, psnrRgb, readF32, runsH264Export, t5Failures, t5Worst } from "./render-lib.mjs";
 import { withAgentsOff } from "./cli-guard.mjs";
-import { tagOf, tagged } from "./ids.mjs";
+import { tagOf, tagged, untag } from "./ids.mjs";
+import { digest, planGolden } from "./reel-lib.mjs";
 
 const HOOK = join(ROOT, "scripts", "e2e", "fixtures", "hooks", "hook.mjs");
 /** The CFR clip's flash frames: timeline frames too (it starts the timeline from its frame 0), clear of the dissolve. */
@@ -38,6 +39,13 @@ const FLASHES = [6, 30, 51];
 /** The timeline: 640×360 at 30 fps, 4 s. */
 const RATE = [30, 1];
 const FRAMES = 120;
+
+/** Frame `k`'s time at `rate` fps, as `fin` takes it: a rational in lowest terms. */
+export function frameTime(k, rate) {
+  const gcd = (a, b) => (b === 0 ? a : gcd(b, a % b));
+  const g = gcd(k, rate);
+  return k % rate === 0 ? String(k / rate) : `${k / g}/${rate / g}`;
+}
 /** Frames whose picture mixes two sources: the dissolve around the cut at frame 60, then the blended clip from 3 s. */
 const DISSOLVE = [54, 66];
 const BLENDED = 90;
@@ -218,7 +226,17 @@ export async function run() {
     assertEqual([report.frames, report.verify.frames, report.template.name, report.video.encoder, report.audio.encoder], [FRAMES, FRAMES, "av1-web", "svt-av1", "libopus"], "the report");
     need(report.avOffsetSamples <= 0.5, `avOffsetSamples ${report.avOffsetSamples}`);
     log(`report: ${report.bytes} bytes, verify PSNR ${report.verify.first.psnr?.toFixed(2) ?? "∞"}/${report.verify.last.psnr?.toFixed(2) ?? "∞"} dB, loudness Δ ${report.verify.loudnessLu?.toFixed(4)} LU, mix ${report.digests.mix.slice(0, 12)}…, render ${report.digests.render.slice(0, 12)}…`);
-    checkRenderGolden(report, machineClass(), { note: log });
+    // The report's plan hashes (its samples, `digests.plan`) cover device-tagged ids, random per
+    // run (spec 4 §4.9.1): the goldens pin the plans `fin eval frame` gives with tags as `<tag>`
+    // instead, the samples grouped as the report's hashes, `digests.plan` over every exported frame.
+    assertEqual(report.range, { from: "0", to: "4" }, "the export's range");
+    const evalPlan = (at) => fin(sd, project, ["eval", "frame", "--at", at]).plan;
+    const pinned = {
+      ...report,
+      planSamples: planGolden(evalPlan, report.planSamples.map((s) => s.at), report.planSamples.map((s) => s.blake3)),
+      digests: { ...report.digests, plan: digest(Array.from({ length: FRAMES }, (_, k) => untag(evalPlan(frameTime(k, 30))))) },
+    };
+    checkRenderGolden(pinned, machineClass(), { note: log });
 
     await timed(4, "the file decoded against the CPU reference: T5 per frame, frame ids, A/V offset", () => {
       const audioOut = join(tmp, "left.f32");

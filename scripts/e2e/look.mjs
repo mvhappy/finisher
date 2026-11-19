@@ -20,7 +20,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { ROOT, WIN, assertEqual, fin, live, log, removeTmp, scenarioTmp, startServer, stopServer, storedEntries, waitFor } from "./lib.mjs";
-import { checkGolden } from "./reel-lib.mjs";
+import { checkGolden, planGolden } from "./reel-lib.mjs";
 import { realCache, seedFonts } from "./reel-real.mjs";
 import { GOLDEN_DIR, blessing, copyJobAside, filesDigest, finAsync, machineClass, mediaWorkers, nearestFrame, placeFlat, placeRotated, pngsBelow, readFrameId, readPng, vfrPts } from "./look-lib.mjs";
 import { withAgentsOff } from "./cli-guard.mjs";
@@ -158,8 +158,9 @@ export async function run() {
     }
     assertEqual(result.skipped.find((s) => s.at === "0")?.item, id("cap1"), "the caption skipped at 0");
 
-    step(5, "plan hashes equal plans.json");
-    checkGolden("plans.json", result.frames.map((fr, i) => ({ at: AT[i], blake3: fr.plan })), { dir: GOLDEN_DIR, bless: blessing() });
+    step(5, "the plans equal plans.json (fin eval frame, tags as <tag>), grouped as the look's plan hashes");
+    const evalPlan = (at) => f(["eval", "frame", "--at", at]).plan;
+    checkGolden("plans.json", planGolden(evalPlan, AT, result.frames.map((fr) => fr.plan)), { dir: GOLDEN_DIR, bless: blessing(), plans: AT.map(evalPlan) });
 
     step(6, "frame ids read from the PNGs equal the nearest-frame rule");
     const cfr = Array.from({ length: 90 }, (_, i) => i);

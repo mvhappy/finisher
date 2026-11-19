@@ -23,7 +23,7 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT, WIN, assertEqual, connectWs, fin, live, log, removeTmp, scenarioTmp, startServer, stopServer, waitFor } from "./lib.mjs";
-import { checkGolden } from "./reel-lib.mjs";
+import { checkGolden, planGolden } from "./reel-lib.mjs";
 import { realCache, seedFonts } from "./reel-real.mjs";
 import { copyJobAside, filesDigest, finAsync, machineClass } from "./look-lib.mjs";
 import { GOLDEN_DIR, blessing, checkT0, writeStills } from "./layers-lib.mjs";
@@ -256,9 +256,9 @@ export async function run() {
     assertEqual(result.skipped, [], "skipped");
     assertEqual(result.frames.map((fr) => [fr.width, fr.height]), AT.map(() => SIZE), "frame sizes");
 
-    step(11, "plan hashes equal plans.json");
+    step(11, "the plans equal plans.json (fin eval frame, tags as <tag>), grouped as the look's plan hashes");
     if (!blessing() && !existsSync(join(GOLDEN_DIR, "plans.json"))) throw new Error("no golden layers-golden/plans.json (run with E2E_LAYERS_BLESS=1 to write it)");
-    checkGolden("plans.json", result.frames.map((fr, i) => ({ at: AT[i], blake3: fr.plan })), { dir: GOLDEN_DIR, bless: blessing() });
+    checkGolden("plans.json", planGolden((at) => plans[AT.indexOf(at)], AT, result.frames.map((fr) => fr.plan)), { dir: GOLDEN_DIR, bless: blessing(), plans });
 
     step(12, "the CPU reference over the same job directory (fin-workers media --replay --reference): T1 for every frame, T0 hashes");
     mkdirSync(join(asideDir, "out"), { recursive: true });
