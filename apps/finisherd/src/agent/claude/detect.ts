@@ -38,7 +38,8 @@ import { type ClaudeCodeSettings, claudeCodeSettings } from "../settings.ts";
 import { installTreeRead } from "./install.ts";
 import { accountChanged, accountCheck, accountIdentified, accountKey, accountProblem, accountsOf } from "../cli/account.ts";
 import { labelOfOutput } from "./account.ts";
-import { CLAUDE_CODE_RESIDUALS, type ClaudeCodeResidual, residualsOffFix, residualsWarning } from "./residuals.ts";
+import { readProbeCache } from "./probe.ts";
+import { CLAUDE_CODE_RESIDUALS, type ClaudeCodeResidual, instanceResiduals, residualsOffFix, residualsWarning } from "./residuals.ts";
 import { findGitBash, type GitBash, gitBashMissing } from "./git-bash.ts";
 
 /**
@@ -512,10 +513,16 @@ export function claudeProviderInfo(deps: ClaudeDetectDeps): Effect.Effect<Provid
       // A sandbox that cannot open, or any other failure, is a problem on the line, never a failed RPC.
       Effect.catchCause((c) => Effect.succeed<ProviderInfo>({ ...base, detected: false, problem: { code: "INTERNAL", message: `detection failed: ${String(c).slice(0, 200)}` } })),
       // On with residuals (spec §8.6.4): the warning, whatever detection found; never an off switch.
-      Effect.map((info): ProviderInfo => {
-        const w = residualsWarning(residuals);
-        return w === undefined ? info : { ...info, warnings: [...(info.warnings ?? []), w] };
-      }),
+      // The unconfined-`Bash` one goes only once a probe proved the Bash sandbox on this host (S3).
+      Effect.flatMap((info) =>
+        Effect.promise(() => readProbeCache(deps.sandbox.serverData).catch(() => [])).pipe(
+          Effect.map((entries): ProviderInfo => {
+            const proven = entries.some((e) => e.result.bashSandbox?.proof === "pass");
+            const w = residualsWarning(proven ? instanceResiduals(false, residuals) : residuals);
+            return w === undefined ? info : { ...info, warnings: [...(info.warnings ?? []), w] };
+          }),
+        ),
+      ),
     );
   });
 }

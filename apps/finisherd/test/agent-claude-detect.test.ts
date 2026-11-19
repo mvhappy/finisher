@@ -622,3 +622,26 @@ describe("Git Bash on Windows (7D Task 20, AM-14)", () => {
   });
 
 });
+
+describe("the providers line names the unconfined-Bash residual (7D Task 20, review S3)", () => {
+  const warned = async (cache?: unknown) => {
+    const d = sandboxDeps();
+    if (cache !== undefined) {
+      mkdirSync(join(d.serverData, "agents"), { recursive: true });
+      writeFileSync(join(d.serverData, "agents", "claude-probe.json"), JSON.stringify(cache));
+    }
+    // No CLI on this `PATH`: the line has a problem, and the residuals' warning all the same.
+    const info = await Effect.runPromise(claudeProviderInfo({ sandbox: d, pathEnv: join(tmp, "nowhere") }));
+    return (info.warnings ?? []).map((w) => w.message).join(" ");
+  };
+  const entry = (proof?: "pass" | "fail") => ({ version: "2.1.322", flagsHash: "h", os: process.platform, result: { version: "2.1.322", permissionPath: "stdio", tools: [], models: [], capabilities: [], bashSandbox: { enabled: true, ...(proof === undefined ? {} : { proof }) } } });
+
+  test("named while no probe proved the sandbox on this host; not once one did", async () => {
+    expect(await warned()).toContain("am-qb-bash-unconfined");
+    expect(await warned({ entries: [entry()] })).toContain("am-qb-bash-unconfined");
+    expect(await warned({ entries: [entry("fail")] })).toContain("am-qb-bash-unconfined");
+    const proven = await warned({ entries: [entry("pass")] });
+    expect(proven).not.toContain("am-qb-bash-unconfined");
+    expect(proven).toContain("am-q1b-bash-home");
+  });
+});
