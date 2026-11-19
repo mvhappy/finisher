@@ -726,3 +726,28 @@ fn unknown_family_exits_2() {
         assert!(out.stdout.is_empty(), "{args:?}");
     }
 }
+
+/// The binary's usage names every flag `media --replay` takes (#271), as the replay's own does.
+#[test]
+fn usage_lists_the_replay_flags() {
+    let usage = |args: &[&str]| {
+        let out = Command::new(BIN)
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        String::from_utf8(out.stderr).unwrap()
+    };
+    let top = usage(&[]);
+    let replay = usage(&["media", "--replay"]);
+    for flag in [
+        "--params <file>",
+        "--originals-anywhere",
+        "--trust-checks",
+        "--reference",
+    ] {
+        assert!(top.contains(flag), "{flag} missing from {top}");
+        assert!(replay.contains(flag), "{flag} missing from {replay}");
+    }
+}
