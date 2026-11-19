@@ -68,7 +68,7 @@ fn out_of(width: u32, height: u32) -> Size {
 /// without a reason). A project not listed skips nothing. Today only captions: the corpus
 /// provider has no source for a caption layer's raster (it has no faces to shape with), so each
 /// is its `ORIGINALS_MISSING`.
-const EXPECTED_SKIPS: &[(&str, &[(&str, &str, &str)])] = &[
+const EXPECTED_SKIPS: &[(&str, &[Listed])] = &[
     (
         "17-captions.json",
         &[
@@ -95,7 +95,10 @@ const EXPECTED_SKIPS: &[(&str, &[(&str, &str, &str)])] = &[
     ),
 ];
 
-/// A skip as [`EXPECTED_SKIPS`] lists it.
+/// A skip as [`EXPECTED_SKIPS`] lists it: `(item, code, reason)`.
+type Listed = (&'static str, &'static str, &'static str);
+
+/// A skip as a render reports it.
 type Skip = (String, String, String);
 
 #[test]
