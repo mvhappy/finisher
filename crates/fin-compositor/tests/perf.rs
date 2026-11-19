@@ -126,7 +126,7 @@ fn group(item: &str, children: Vec<Layer>) -> Layer {
 
 /// Level `level`'s picture: a 1080p gradient at 90 % over the level below.
 fn picture(level: usize) -> Layer {
-    let asset = if level % 2 == 0 { "g" } else { "h" };
+    let asset = if level.is_multiple_of(2) { "g" } else { "h" };
     image_layer(
         &format!("i{level}"),
         asset,
