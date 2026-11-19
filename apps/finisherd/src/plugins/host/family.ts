@@ -39,6 +39,11 @@ export interface PluginFamilyDeps {
   /** Whether a holder's `pluginData` directory is refused (an ended holder, an unmoved one; `plugin-data.ts`). */
   readonly refuseData?: (holder: string, path: string) => boolean;
   /**
+   * Told the holder whose `pluginData` a process is granted at spawn, with its key and (cold)
+   * its job: the drain keeps that holder's data while the process runs (fourth review of #310).
+   */
+  readonly onData?: (holder: string, at: { readonly key: string; readonly job?: string }) => void;
+  /**
    * Told every key a process is started for (its temp directory is removed once it stops);
    * `coldJob`: the job a cold process was started for (its calls check that key, Task 7).
    */
@@ -95,6 +100,7 @@ export function pluginProgram(deps: PluginFamilyDeps, job: Parameters<typeof plu
   const key = warmKey !== undefined ? bareKey(warmKey) : pluginWarmKey(job, deps.rootSessionOf, gens);
   const tmp = keyTmpDir(deps.serverData, key);
   const data = pluginDataFor(deps, job);
+  if (data !== undefined) deps.onData?.(data.holder, { key, ...(warmKey === undefined ? { job: job.id } : {}) });
   const rt = resolveRuntime({ serverData: deps.serverData, installed: deps.installed, ...(deps.execPath === undefined ? {} : { execPath: deps.execPath }), ...(deps.platform === undefined ? {} : { platform: deps.platform }) }, job, tmp, data);
   ensurePrivateDir(tmp);
   deps.onKey?.(key, warmKey === undefined ? { job: job.id, plugin: job.via?.plugin ?? "" } : undefined);
@@ -132,7 +138,7 @@ export function pluginProgram(deps: PluginFamilyDeps, job: Parameters<typeof plu
  * `pluginData` directory (the holder of the job's class, arch D53), created on this first use;
  * `undefined` without an `fs pluginData` grant or when `refuseData` refuses it.
  */
-export function pluginDataFor(deps: Pick<PluginFamilyDeps, "serverData" | "rootSessionOf" | "refuseData">, job: Parameters<typeof pluginWarmKey>[0]): { readonly path: string; readonly write: boolean } | undefined {
+export function pluginDataFor(deps: Pick<PluginFamilyDeps, "serverData" | "rootSessionOf" | "refuseData">, job: Parameters<typeof pluginWarmKey>[0]): { readonly path: string; readonly write: boolean; readonly holder: string } | undefined {
   return jobDataDir(deps.serverData, job, holderOfClass(principalClass(job.owner, deps.rootSessionOf)), deps.refuseData);
 }
 

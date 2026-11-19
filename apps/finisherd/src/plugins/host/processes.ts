@@ -162,6 +162,12 @@ export function makePluginHost(d: PluginHostDeps) {
     if (live === true) endedHolders.delete(holder);
     return live === false || (live === undefined && endedHolders.has(holder));
   };
+  /** The holder each process was granted at spawn: cold ones by job (until it ends), warm ones by key. */
+  const coldHolders = new Map<string, string>();
+  const warmHolders = new Map<string, string>();
+  /** Whether a running process was granted `holder`'s data (whatever its job's class reads as now). */
+  const holderInUse = (holder: string): boolean =>
+    [...coldHolders.values()].includes(holder) || (engine?.workers().warm.some((w) => w.family === PLUGIN_FAMILY && warmHolders.get(bareKey(w.key)) === holder) ?? false);
   /** Whether every end seen for `holder` is written (a crash cannot bring its credential back). */
   const durable = (holder: string): boolean => [...(endedIds.get(holder) ?? [])].every((id) => creds?.endUnsaved?.(id) !== true);
   /** Cold processes' keys and plugins by job (their calls and stderr), until the job ends. */
@@ -233,6 +239,7 @@ export function makePluginHost(d: PluginHostDeps) {
       for (const key of [...keys]) {
         if (!ofKey(key) || still.has(key)) continue;
         keys.delete(key);
+        warmHolders.delete(key);
         rmSync(keyTmpDir(d.serverData, key), { recursive: true, force: true });
       }
     });
@@ -287,7 +294,7 @@ export function makePluginHost(d: PluginHostDeps) {
       for (;;) {
         const target = generations.of(cls);
         // An ended holder's data waits for its ends to be written too (review of #310).
-        if ((e !== undefined && busy(e, target)) || (endedHolders.has(holder) && !durable(holder))) {
+        if ((e !== undefined && busy(e, target)) || (endedHolders.has(holder) && (!durable(holder) || holderInUse(holder)))) {
           if (waited >= (d.drainMs ?? AUTHORITY_DRAIN_MS)) return;
           yield* Effect.sleep(50);
           waited += 50;
@@ -300,12 +307,13 @@ export function makePluginHost(d: PluginHostDeps) {
           for (const key of [...keys]) {
             if (!older(key, target) || still.has(key)) continue;
             keys.delete(key);
+            warmHolders.delete(key);
             try {
               rmSync(keyTmpDir(d.serverData, key), { recursive: true, force: true });
             } catch {}
           }
           // Removed only while still known to have no live credential (a resumed child lives again).
-          if (endedHolders.has(holder) && holderLive(view(), holder) === false) {
+          if (endedHolders.has(holder) && holderLive(view(), holder) === false && !holderInUse(holder)) {
             try {
               removeHolderData(d.serverData, holder);
             } catch {}
@@ -385,6 +393,10 @@ export function makePluginHost(d: PluginHostDeps) {
         rootSessionOf,
         generations,
         refuseData,
+        onData: (holder, at) => {
+          if (at.job !== undefined) coldHolders.set(at.job, holder);
+          else warmHolders.set(at.key, holder);
+        },
         onKey: (k, c) => {
           keys.add(k);
           if (c !== undefined) cold.set(c.job, { key: k, plugin: c.plugin });
@@ -499,6 +511,7 @@ export function makePluginHost(d: PluginHostDeps) {
       e.onDone((job) => {
         calls.release(job.id);
         cold.delete(job.id);
+        coldHolders.delete(job.id);
         crashLoop.onDone(job);
         if (job.family === PLUGIN_FAMILY && job.via !== undefined) stats.jobEnded(job.via.plugin, job.error?.code);
       });

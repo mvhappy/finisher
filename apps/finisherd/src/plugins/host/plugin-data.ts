@@ -157,7 +157,7 @@ export function pluginDataPath(serverData: string, plugin: string, project: stri
  * `undefined` unless the job's grants hold `fs pluginData`, and when `refuse` holds for the
  * holder or the path (an ended holder, a destination the start could not move into).
  */
-export function jobDataDir(serverData: string, job: JobView, holder: string, refuse: (holder: string, path: string) => boolean = () => false): { readonly path: string; readonly write: boolean } | undefined {
+export function jobDataDir(serverData: string, job: JobView, holder: string, refuse: (holder: string, path: string) => boolean = () => false): { readonly path: string; readonly write: boolean; readonly holder: string } | undefined {
   if (!isJobRights(job.rights) || job.via === undefined) return undefined;
   const access = pluginDataAccess(job.rights.grants as ReadonlyArray<Permission>);
   if (access === undefined) return undefined;
@@ -165,7 +165,7 @@ export function jobDataDir(serverData: string, job: JobView, holder: string, ref
   if (refuse(holder, path)) return undefined;
   mkdirSync(path, { recursive: true, mode: 0o700 });
   if (process.platform !== "win32") chmodSync(path, 0o700);
-  return { path, write: access === "readWrite" };
+  return { path, write: access === "readWrite", holder };
 }
 
 /** `dir`'s entries that are directories; none when it is absent. */

@@ -683,5 +683,45 @@ describe("holder liveness (review of #310)", () => {
     // The lookup works again: the tree is live, its data is handed out.
     expect(s.host.dataDirOf(childJob)?.path).toBe(s.dir(`session-${tree.root}`));
   });
-});
 
+  test("fourth review: the drain keeps a holder a running cold process was granted, whatever its job's stamped class", async () => {
+    const creds = fake([]);
+    const s = standalone(creds, 300);
+    const tree = await agentTree(s.control, s.sd);
+    // The probe, installed by hand (as `rig` does).
+    const full = join(s.sd, "plugins", "store", "@test", "probe", "1.0.0-t");
+    mkdirSync(dirname(full), { recursive: true });
+    cpSync(FIXTURE, full, { recursive: true });
+    new PluginTables(s.control).addPlugin({ id: ID, version: "1.0.0", source: "registry", treeHash: "t", dir: "store/@test/probe/1.0.0-t", kind: "code", enabled: true, state: "active", installedBy: "console:console", installedAt: 0 });
+    let family: { program(job: JobView, key?: string): unknown } | undefined;
+    s.host.register({ registerFamily: (f: never) => void (family = f), registerKind: () => {} } as unknown as Parameters<PluginHost["register"]>[0]);
+    s.host.watch({ credentials: creds });
+    // The child's rights were stamped while its root could not be looked up (its own class);
+    // at spawn the lookup works and the process is granted the tree's directory.
+    const job = {
+      id: "cold1",
+      family: "plugin",
+      state: "running",
+      owner: { kind: "agent", id: tree.child },
+      via: { plugin: `${ID}@1.0.0` },
+      project: "p1",
+      rights: rightsFor({ invoker: { kind: "agent", id: tree.child, scopes: ["project.read"], projects: "*" }, grants: [DATA_RW], class: `agent:${tree.child}`, sessionRoot: "br2" }),
+    } as unknown as JobView;
+    creds.live = [{ kind: "agent", id: tree.child }];
+    for (const f of creds.listeners) f({ kind: "agent", id: tree.child, change: "minted" });
+    family!.program(job);
+    expect(existsSync(s.dir(`session-${tree.root}`))).toBe(true);
+    const done = new Set<(j: JobView) => void>();
+    let running: JobView[] = [job];
+    s.host.bind({ onDone: (f: (j: JobView) => void) => (done.add(f), () => void done.delete(f)), list: () => ({ jobs: running }), workers: () => ({ warm: [] }), retireWarm: () => {} } as unknown as JobEngine);
+    // The tree's last credential ends while the cold process runs: its directory stays.
+    creds.end("agent", tree.child);
+    await Effect.runPromise(s.host.authorityChanged(`agent:${tree.root}`));
+    expect(existsSync(s.dir(`session-${tree.root}`))).toBe(true);
+    // The job ends: the next drain removes it.
+    running = [];
+    for (const f of done) f({ ...job, state: "succeeded" } as JobView);
+    await Effect.runPromise(s.host.authorityChanged(`agent:${tree.root}`));
+    expect(existsSync(s.dir(`session-${tree.root}`))).toBe(false);
+  });
+});
