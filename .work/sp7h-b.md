@@ -7,11 +7,14 @@ Plan docs/superpowers/plans/2026-11-17-sub-project-7h-eval-harness.md Batch B: t
 - Batch A landed (c7169f4c)
 - Task 7 started before Task 6: the runner sends the eval tag only behind a flag until Task 6 lands (one-line switch + test then)
 - Task 6: branch sp7h-t6-trigger from integration after 7E AM-0 lands (est. 2026-11-20/21); 7E-2 reviews; migration number after AM-0
-- Task 7 runs on olhapi-t3code (fin-node build needs nasm/meson; the VM lacks them)
-- Task 7 done on sp7h-t7-runner (eval server, driver, resume; fake + local); awaits batch B review
+- Task 7 merged (f944ff0f): eval server, driver, resume; fake + local; 101 eval tests + e2e pass
+- Task 6 switch: EVAL_TAG_SUPPORTED=true in drive.ts + replace placeholder test
+- Task 8 delegated (guard.ts, server.ts scrub, cli.ts plan/run); Task 11 delegated (check.ts, evals/tasks/*; coordinator wires `check` in cli.ts)
+- Task 9 note: e2e cli-guard.mjs refuses a real Claude CLI; eval server needs its own check
+- Task 11 note: setup lines label a tx with a leading `--label <name>` (setup.ts)
 
 ## Next step
-Task 8 (guard: RunGuard seam in drive.ts, env scrub in server.ts EVAL_SERVER_ENV); Task 6 when AM-0 lands; Task 11 (needs 7) can follow 7.
+Merge Tasks 8 and 11; Task 6 when AM-0 lands; batch B review + full set.
 
 ## Blockers/questions
 - Task 6 lands: set EVAL_TAG_SUPPORTED in drive.ts, assert tag + trigger in drive.test.ts
