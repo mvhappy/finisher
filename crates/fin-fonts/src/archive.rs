@@ -7,7 +7,7 @@ use std::io::{self, Read, Write};
 use std::path::Path;
 
 use crate::cache::FontCache;
-use crate::http::Failure;
+use fin_fetch::Failure;
 
 fn archive_failure(message: String) -> Failure {
     Failure::new("archive", message, false)

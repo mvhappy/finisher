@@ -2672,6 +2672,14 @@ export type MarkSet = "words" | "segments" | "silences" | "fillers";
  */
 export type WorkerSandbox = "none" | "landlock" | "worker";
 /**
+ * Where a model stands: being downloaded, being hashed, usable, or failed (its files deleted,
+ * fetched again by the next trigger).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ModelState".
+ */
+export type ModelState = "fetching" | "verifying" | "ready" | "failed";
+/**
  * The state of an asset's original file, as the worker's opener would find it.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -10437,6 +10445,60 @@ export interface MergeReport {
   placements?: Placement[];
   skipped: Conflict[];
   sourceState: BranchState;
+}
+/**
+ * One `models.watch` event (and fin-node's `ModelStore` status): a model's state and progress.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ModelEvent".
+ */
+export interface ModelEvent {
+  bytes: number;
+  error?: CoreError;
+  id: string;
+  /**
+   * Bytes downloaded so far (`bytes` once downloaded).
+   */
+  received: number;
+  sha256: string;
+  state: ModelState;
+  /**
+   * `ready`, from fin-node only: the files' recorded identities as JSON text, kept unparsed
+   * (its integers can exceed 2^53). Never sent to clients.
+   */
+  verified?: string;
+}
+/**
+ * One `models.list` row: a model an enabled plugin's manifest names, with what people are
+ * shown before and after it downloads (size, licence, attribution).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ModelInfo".
+ */
+export interface ModelInfo {
+  attribution?: string;
+  bytes: number;
+  error?: CoreError;
+  id: string;
+  /**
+   * When a job last used it (Unix ms).
+   */
+  lastUsedAt?: number;
+  /**
+   * The model's SPDX licence id.
+   */
+  licence: string;
+  /**
+   * The enabled plugins whose manifests name it.
+   */
+  plugins: string[];
+  provenance?: string;
+  received: number;
+  sha256: string;
+  /**
+   * Absent: never fetched on this server.
+   */
+  state?: ModelState;
 }
 /**
  * A span of source time, `[startMs, endMs]`.

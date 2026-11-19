@@ -18,6 +18,7 @@ pub mod contribution;
 pub mod effect_kinds;
 pub mod licence;
 pub mod manifest;
+pub mod model_info;
 pub mod permission;
 pub mod protocol;
 pub mod risk;
@@ -34,6 +35,7 @@ pub use manifest::{
     FontCatalogContribution, HookContribution, IdError, MANIFEST_FILE, Manifest, ModelFile,
     ModelRef, Platform, PluginId, PluginKind, Publisher, Runtime,
 };
+pub use model_info::{ModelEvent, ModelInfo, ModelState};
 pub use permission::{
     FsAccess, FsScope, Origin, Permission, PermissionDiff, SecretMode, Widening, diff,
 };

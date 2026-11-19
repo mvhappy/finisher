@@ -1306,10 +1306,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "fin-fetch"
+version = "0.0.0"
+dependencies = [
+ "fin-core",
+ "fin-fetch",
+ "rcgen",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "ureq",
+]
+
+[[package]]
 name = "fin-fonts"
 version = "0.0.0"
 dependencies = [
  "fin-core",
+ "fin-fetch",
  "fin-fonts",
  "fin-testfonts",
  "fin-text",
@@ -1319,7 +1335,6 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "tempfile",
- "ureq",
  "zip",
 ]
 
@@ -1432,6 +1447,7 @@ dependencies = [
  "blake3",
  "fin-container",
  "fin-core",
+ "fin-fetch",
  "fin-fonts",
  "fin-jobhost",
  "fin-jobs",
@@ -1456,10 +1472,12 @@ dependencies = [
  "ring",
  "rqrr",
  "rusqlite",
+ "rustls",
  "secret-service",
  "semver",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "tempfile",
  "windows-sys 0.61.2",
 ]

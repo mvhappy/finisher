@@ -17,6 +17,7 @@ import { diagnostics } from "./commands/diagnostics.ts";
 import { env } from "./commands/env.ts";
 import { library } from "./commands/library.ts";
 import { mcp } from "./commands/mcp.ts";
+import { models } from "./commands/models.ts";
 import { pair } from "./commands/pair.ts";
 import { project } from "./commands/project.ts";
 import { remote } from "./commands/remote.ts";
@@ -42,6 +43,7 @@ const COMMANDS: Record<string, (ctx: CommandContext) => Promise<number>> = {
   provider,
   training,
   cache,
+  models,
   review,
   mcp,
   auth,
@@ -128,6 +130,8 @@ Agent sessions (sub-project 7):
   provider signin|signout claudeCode       prints the CLI's own sign-in commands to run here; runs nothing
   training closed-targets [--json]         the counsel gate on closed-model training targets
   cache status [--json]                    the media cache: its size against the cap, by recipe
+  models ls [--json]                       the models enabled plugins name: size, licence, attribution, state
+  models fetch <model>...                  fetch models now (also with analysis.models.autoFetch off)
   review policy show --project <dir|id> [--json]
                                            protected branches, required review, auto merge
 These change something (each needs an interactive terminal and your confirmation):
@@ -149,6 +153,7 @@ These change something (each needs an interactive terminal and your confirmation
   provider account confirm claudeCode      new Claude Code sessions run on the account it is signed in to now
   training closed-targets pendingCounsel|cleared|excluded
   cache gc [--to <GiB>]                    evict unpinned media cache entries down to the cap or lower
+  models rm <model>...                     delete models' files (refused while a stage or a job uses one)
   review policy set --project <dir|id> [--protect <branch>]... [--unprotect <branch>]...
               [--require-review on|off] [--auto-merge on|off]
                                            auto merge answers AUTO_MERGE_UNAVAILABLE for now
