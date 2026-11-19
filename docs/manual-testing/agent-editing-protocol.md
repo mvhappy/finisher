@@ -35,7 +35,7 @@ Commands are as of 2026-11-17 on the integration branch; `fin <command> --help` 
 
 ## 4. File what you found
 
-Findings go in `TASKS.md`, section **"Owner manual testing and eval findings"**, one line each. **The repo is public:** describe the job in your own words; no footage names, file paths, transcript text, prompts or people's names.
+Each finding goes in its own Gitea issue: a one-line title, and the finding as the body. **The repo is public:** describe the job in your own words; no footage names, file paths, transcript text, prompts or people's names.
 
 ```text
 - [ ] MT-<YYYY-MM-DD>-<n> [<claudeCode|codex>] <job in a few words>: <what went wrong> (codes: <fin error codes, if any>; severity: blocker|wrong|annoying). Evidence: archive/manual/<YYYY-MM-DD>/<n>/

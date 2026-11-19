@@ -626,7 +626,7 @@ finisherd provider signout claudeCode            # prints the logout command
 - If the Claude Code account on the server changes without you running the sign-in command,
   new sessions are refused with `PROVIDER_ACCOUNT_CHANGED` until you confirm it.
 - Not yet validated on macOS and Windows, or against the CLI's token refresh under the sandbox;
-  whether subscription use this way fits Anthropic's terms is open (see `TASKS.md`), which is
+  whether subscription use this way fits Anthropic's terms is open (Gitea issue #91), which is
   why it is off by default.
 
 **Rules, approvals and subagents.** Command rules (`allow`, `ask` or `deny` on a command

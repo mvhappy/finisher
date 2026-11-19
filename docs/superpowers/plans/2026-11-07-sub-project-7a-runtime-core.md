@@ -27,7 +27,7 @@
 - **`fin`:** the default idempotency key from `FIN_CALL` (7A-1); under an agent credential, the session-root default branch, per-session try state, no local-key fallback, confined path arguments and a server-set author (7A-2).
 - **`fin-node`:** a second `Journal` instance for the agent-trace store (options for directory, cap and retention) and `attachBlob` on the napi `Journal` if D4 did not expose it.
 
-**Tech Stack:** Node 24 (the repo moved from Node 26 to 24.22.2 on 2026-11-08 to match Electron's embedded Node; `node:sqlite` verified there (TASKS.md)), Effect 4.0.6, `node:sqlite` (through 5A's `ControlStore`, 7A-2), `openai` 7.53.0 (7.47.0 is pinned until 7.53.0 is ≥7 days old, see TASKS.md; Apache-2.0; Chat Completions transport with OpenRouter's or a local server's base URL), fast-check, vitest; Rust 2024, `schemars` 1. No other new dependencies (`chacha20poly1305` and `@anthropic-ai/sdk` are not used); `pnpm gates` runs the licence gates over these.
+**Tech Stack:** Node 24 (the repo moved from Node 26 to 24.22.2 on 2026-11-08 to match Electron's embedded Node; `node:sqlite` verified there (the tracker of the time, since retired)), Effect 4.0.6, `node:sqlite` (through 5A's `ControlStore`, 7A-2), `openai` 7.53.0 (7.47.0 is pinned until 7.53.0 is ≥7 days old, Gitea issue #172; Apache-2.0; Chat Completions transport with OpenRouter's or a local server's base URL), fast-check, vitest; Rust 2024, `schemars` 1. No other new dependencies (`chacha20poly1305` and `@anthropic-ai/sdk` are not used); `pnpm gates` runs the licence gates over these.
 
 **Spec:** `docs/specs/2026-11-07-sub-project-7-agent-runtime-design.md` §1–5, §6.1, §10, §12, §13, §15, §16 (7A parts), §19–20, §23. Parent: arch §8, §9, §16, §21.1. Related: the diagnostics plan Decisions 3, 14b, 15–20, 23a, 24, 28, 34; the sub-project 5 design (revision 3) §3.2–3.5, §4.1–4.6 (principals, the agent credential, scopes, human-only, exit 7) and its 5A plan.
 
@@ -58,7 +58,7 @@
 - Prefix shell commands with `rtk`, after `source .superpowers/env.sh`.
 - **The repo is public:** no host names, IPs, user names or key names in tracked files, fixtures and scripted transcripts included.
 - **Spikes and scratch work live in `archive/`** (git-ignored; AGENTS.md); only durable conclusions go into the spec.
-- **Tracker:** each task ticks its line in `TASKS.md` under a new heading "Sub-project 7A: runtime core" (7A-1 and 7A-2 subheadings), in the same commit.
+- **Tracker:** each task ticks its line in the branch's `.work/` handoff file (7A-1 and 7A-2 subheadings), in the same commit.
 
 ## Decisions taken here (the spec fixes the shape; these fix the details)
 
@@ -169,18 +169,18 @@ The spec's §20 records the owner's answers. What they mean for 7A:
 
 Resolves the open facts of spec §8.12 before 7C, 7D and 7E commit to details. **Nothing from it is committed except its conclusions** (AGENTS.md: spikes live in `archive/`, which is git-ignored).
 
-**Files:** Create (git-ignored): `archive/s9/{notes.md, linux/, macos/, windows/, h2/}`. Modify: `TASKS.md` (the S9 line), and when done, the spec's §8.2–8.6 and §4.5–4.6 with the conclusions.
+**Files:** Create (git-ignored): `archive/s9/{notes.md, linux/, macos/, windows/, h2/}`. Modify: the branch's `.work/` handoff file (the S9 line), and when done, the spec's §8.2–8.6 and §4.5–4.6 with the conclusions.
 
 - [ ] **Step 1 (B5, Linux; floor kernel 6.2):** on the Linux VM, a 6.2-series kernel, and a supported kernel booted with Landlock left out of `lsm=` (which must run every profile unconfined, show the `SANDBOX_DISABLED` warning with the `lsm=` fix in `server.status` and `fin status`, record the `sandbox.unconfined` diagnostics event, and refuse nothing; spec §8.9): a seccomp filter that checks the architecture, refuses the x32/compat ABIs, io_uring, `AF_UNIX` and the other listed calls; observe denial for each; confirm libuv and the installed Codex 0.167.0 and Claude Code 2.1.319 still run (including the fallback from io_uring); run the per-CLI validation list of spec §8.3: SSSD/LDAP user lookup, gpg-agent signing, git credential-cache and fsmonitor. Record whether any newer Landlock ABI mediates pathname sockets.
 - [ ] **Step 2 (B6, macOS):** under a log-only `(deny default)` profile, derive each CLI's minimal `mach-lookup` list; then confirm that with default-deny `open`, `osascript`, `launchctl` and `security` fail, that nothing starts outside the sandbox, and that another app's keychain item (a test item created for the spike) is unreadable.
 - [ ] **Step 3 (B7, the user's own sign-in, never copied; spec §8.6):** with a test account a person signs in to through each CLI's own flow, in a sign-in home: where each CLI keeps its store per OS (file or keychain; whether a keychain item is keyed by the config directory; Codex with `cli_auth_credentials_store="file"`); whether a per-session `CLAUDE_CONFIG_DIR` / `CODEX_HOME` holding a **link** to the store works, and whether the CLI refreshes **in place** (not by renaming over the link); parallel sessions refreshing at once; a file link on Windows without elevation; otherwise the fallback (the sign-in home as config dir) and what it shares; that `system/init` and `account/read` report the sign-in kind and an account label; per-session capability SIDs on a session directory under a normal AppContainer (**to verify**), and that a second session's process cannot open it. **No spike script opens a credential file**; conclusions are about behaviour, never contents.
 - [ ] **Step 4 (H2):** Claude Code under `-p` stream-JSON **without `--bare`**, on the user's sign-in: `--setting-sources user` with a per-session config dir, `--strict-mcp-config` and a read denial of the project's `CLAUDE.md`/`.claude/` load no planted settings, hooks, MCP servers or memory files (one of each, in the project folder and in the sign-in home); `--append-system-prompt` honoured; whether `system/init` is emitted before the first prompt and its tool list; `--max-budget-usd` print-only behaviour; `--disallowedTools` built from the init list refuses a listed tool; Codex `-c project_doc_max_bytes=0` and `developer_instructions` at the pinned version (already verified on 0.167.0).
-- [ ] **Step 5:** write the conclusions into the spec (each marked *verified on <host class>*), tick `TASKS.md`. **Commit** `docs: record spike S9 conclusions` (only the spec and `TASKS.md`).
+- [ ] **Step 5:** write the conclusions into the spec (each marked *verified on <host class>*), tick the tracker of the time (since retired; open items are Gitea issues). **Commit** `docs: record spike S9 conclusions` (only the spec and the tracker of the time, since retired).
 
 ### Task 1: Agent kinds v1 in `fin-core` — tier: opus — **[7A-1]**
 
 **Files:**
-- Modify: `crates/fin-core/src/events/payloads/agent.rs` (v1 payloads), `crates/fin-core/src/events/kinds.rs` (versions 1; `agent.approval`), `crates/fin-core/src/events/names.rs` (`AGENT_ROLES`, `AGENT_TOOLS`, `AGENT_MODELS` growth), `crates/fin-store/examples/export_schema.rs`, `packages/core-types/schema/fin-core.schema.json`, `packages/core-types/src/generated.ts` (generated), `TASKS.md`.
+- Modify: `crates/fin-core/src/events/payloads/agent.rs` (v1 payloads), `crates/fin-core/src/events/kinds.rs` (versions 1; `agent.approval`), `crates/fin-core/src/events/names.rs` (`AGENT_ROLES`, `AGENT_TOOLS`, `AGENT_MODELS` growth), `crates/fin-store/examples/export_schema.rs`, `packages/core-types/schema/fin-core.schema.json`, `packages/core-types/src/generated.ts` (generated).
 - Test: `crates/fin-core/tests/events_agent.rs`.
 
 **Interfaces:**
@@ -234,7 +234,7 @@ Spec §12.2; D-plan Decisions 3, 4, 20, 28.
 
 **Files:**
 - Create: `packages/contracts/src/agent.ts` (imports `agent-events.ts`).
-- Modify: `packages/contracts/src/rpc.ts` (the group), `packages/contracts/src/scopes.ts` (5A's file: `agent.read`, `agent.run`, `agent.approve` (human), `agent.admin` (owner); each new RPC's scope), `packages/contracts/src/index.ts`, `crates/fin-core/src/events/names.rs` (`RPC_METHODS` additions; the D4 drift test), `TASKS.md`.
+- Modify: `packages/contracts/src/rpc.ts` (the group), `packages/contracts/src/scopes.ts` (5A's file: `agent.read`, `agent.run`, `agent.approve` (human), `agent.admin` (owner); each new RPC's scope), `packages/contracts/src/index.ts`, `crates/fin-core/src/events/names.rs` (`RPC_METHODS` additions; the D4 drift test).
 - Test: `packages/contracts/src/agent.test.ts`.
 
 **Interfaces:**
@@ -256,7 +256,6 @@ Spec §3.5; Decisions 6, 14a, 15.
 
 **Files:**
 - Create: `apps/finisherd/src/agent/session.ts`.
-- Modify: `TASKS.md`.
 - Test: `apps/finisherd/test/agent-session.test.ts`.
 
 **Interfaces:**
@@ -277,7 +276,7 @@ Decision 2.
 
 **Files:**
 - Create: `apps/finisherd/src/agent/{store.ts, blobs.ts}`, `apps/finisherd/src/control/migrations/agent/0001.ts`.
-- Modify: `apps/finisherd/src/control/migrations.ts` (register the `agent` chain), `TASKS.md`.
+- Modify: `apps/finisherd/src/control/migrations.ts` (register the `agent` chain).
 - Test: `apps/finisherd/test/agent-store.test.ts`.
 
 **Interfaces:**
@@ -316,7 +315,7 @@ Decisions 1, 3, 4.
 
 **Files:**
 - Create: `apps/finisherd/src/agent/catalogue/{models.json, local-models.json, catalogue.ts}`, `apps/finisherd/src/agent/budget.ts`, `apps/finisherd/src/agent/ledger.ts` (the `LedgerStore` interface and an in-memory implementation), `apps/finisherd/test/fixtures/catalogue.test.json`.
-- Modify: `crates/fin-core/src/events/names.rs` (`AGENT_MODELS` = the catalogue's ids + the local-models table's names + `other`), `TASKS.md`.
+- Modify: `crates/fin-core/src/events/names.rs` (`AGENT_MODELS` = the catalogue's ids + the local-models table's names + `other`).
 - Test: `apps/finisherd/test/agent-budget.test.ts`, `crates/fin-core/tests/events_agent.rs` (`catalogue_ids_in_agent_models`, reading `models.json` and `local-models.json` at test time).
 
 **Interfaces:**
@@ -348,7 +347,6 @@ Decisions 10, 19–21. 7A-2's `AgentStore.ledger()` is the `control.db` implemen
 
 **Files:**
 - Create: `apps/finisherd/src/secrets/{store.ts, gateway.ts, box.ts}`.
-- Modify: `TASKS.md`.
 - Test: `apps/finisherd/test/secrets.test.ts`.
 
 **Interfaces:**
@@ -379,7 +377,7 @@ Decisions 22–24. **No Rust and no cipher**: the 0600 file in the private serve
 
 **Files:**
 - Create: `apps/finisherd/src/agent/{adapter.ts, fake.ts}`, `packages/contracts/src/agent-events.ts` (`Harness`, `Mode`, `SessionStatus`, `NodeKind`, `BudgetSpec`, `ProviderEvent`), `apps/finisherd/test/support/adapter-contract.ts` (a reusable contract suite any adapter must pass).
-- Modify: `packages/contracts/src/index.ts`, `TASKS.md`.
+- Modify: `packages/contracts/src/index.ts`.
 - Test: `apps/finisherd/test/agent-fake.test.ts`, `packages/contracts/src/agent-events.test.ts`, `apps/finisherd/test/fixtures/fake-scripts/*.json`.
 
 **Interfaces:**
@@ -402,7 +400,6 @@ Decision 5.
 
 **Files:**
 - Create: `apps/finisherd/src/agent/runtime.ts`.
-- Modify: `TASKS.md`.
 - Test: `apps/finisherd/test/agent-runtime.test.ts`.
 
 **Interfaces:**
@@ -434,7 +431,7 @@ Decisions 2, 3, 5, 6.
 
 **Files:**
 - Create: `apps/finisherd/src/agent/{credentials.ts, reach.ts}`.
-- Modify: 5A's `apps/finisherd/src/authorize.ts` (one call into `reach.ts` for agent principals: branches, paths, the after-stage `session_txs` write and the server-set `Tx.author`), `apps/finisherd/src/errors.ts` and `crates/fin/src/output.rs` (`BRANCH_NOT_ALLOWED` exit 7, `BRANCH_IN_USE` exit 4), `TASKS.md`.
+- Modify: 5A's `apps/finisherd/src/authorize.ts` (one call into `reach.ts` for agent principals: branches, paths, the after-stage `session_txs` write and the server-set `Tx.author`), `apps/finisherd/src/errors.ts` and `crates/fin/src/output.rs` (`BRANCH_NOT_ALLOWED` exit 7, `BRANCH_IN_USE` exit 4).
 - Test: `apps/finisherd/test/agent-credentials.test.ts`, `apps/finisherd/test/agent-reach.test.ts`.
 
 **Interfaces:**
@@ -466,7 +463,7 @@ Decisions 15–18.
 
 **Files:**
 - Create: `crates/fin/src/agent_env.rs`.
-- Modify: `crates/fin/src/commands/builder.rs` (idem default), `crates/fin/src/main.rs` (call-site line), `TASKS.md`.
+- Modify: `crates/fin/src/commands/builder.rs` (idem default), `crates/fin/src/main.rs` (call-site line).
 - Test: `crates/fin/tests/agent_env.rs`.
 
 **Interfaces:**
@@ -484,7 +481,7 @@ Decision 14. Needs only the engine as it is today; nothing from 5.
 
 **Files:**
 - Create: `apps/finisherd/src/agent/builtin/{loop.ts, tools.ts, fin-tool.ts, workspace-tools.ts}`, `crates/fin/src/{agent_session.rs, agent_paths.rs}`.
-- Modify: `apps/finisherd/src/env.ts` (`ChildEnvExtra` gains `FIN_CREDENTIAL`, `FIN_CALL`; `FIN_SERVER_DATA` and `FIN_AUTHOR` are explicitly removed), `crates/fin/src/auth.rs` (5A's: no local-key fallback when `FIN_CREDENTIAL` is set), `crates/fin/src/commands/mod.rs` (`configured_branch` and the author: principal-derived under an agent credential), `crates/fin/src/config.rs` and `crates/fin/src/commands/try_cmd.rs` (per-session try state through `agent.self`/`agent.self.try`; `fin-config.json` untouched), `crates/fin/src/registry*.rs` (`argKinds: path`), `crates/fin/src/commands/builder.rs`, `TASKS.md`.
+- Modify: `apps/finisherd/src/env.ts` (`ChildEnvExtra` gains `FIN_CREDENTIAL`, `FIN_CALL`; `FIN_SERVER_DATA` and `FIN_AUTHOR` are explicitly removed), `crates/fin/src/auth.rs` (5A's: no local-key fallback when `FIN_CREDENTIAL` is set), `crates/fin/src/commands/mod.rs` (`configured_branch` and the author: principal-derived under an agent credential), `crates/fin/src/config.rs` and `crates/fin/src/commands/try_cmd.rs` (per-session try state through `agent.self`/`agent.self.try`; `fin-config.json` untouched), `crates/fin/src/registry*.rs` (`argKinds: path`), `crates/fin/src/commands/builder.rs`.
 - Test: `apps/finisherd/test/agent-builtin-loop.test.ts`, `apps/finisherd/test/agent-tools.test.ts`, `crates/fin/tests/agent_session.rs`, `crates/fin/tests/agent_paths.rs`.
 
 **Interfaces:**
@@ -522,7 +519,7 @@ Decisions 6, 7, 10–14 (14a–14d), 17.
 
 **Files:**
 - Create: `apps/finisherd/src/agent/builtin/{request.ts, compat.ts}`, `apps/finisherd/test/support/fake-model-server.ts`, `apps/finisherd/test/fixtures/model-streams/{openrouter,local}/*.sse`.
-- Modify: `apps/finisherd/package.json` (`openai` exact pin: 7.47.0 until 7.53.0 is ≥7 days old; no `@anthropic-ai/sdk`), `pnpm-lock.yaml`, `TASKS.md`.
+- Modify: `apps/finisherd/package.json` (`openai` exact pin: 7.47.0 until 7.53.0 is ≥7 days old; no `@anthropic-ai/sdk`), `pnpm-lock.yaml`.
 - Test: `apps/finisherd/test/agent-model-clients.test.ts`.
 
 **Interfaces:**
@@ -544,7 +541,7 @@ export interface ModelClient {
 
 **Files:**
 - Create: `apps/finisherd/src/agent/journal.ts`.
-- Modify: `crates/fin-node/src/journal.rs` (napi `attachBlob(bytes, mediaType)` if D4 did not add it; **options to open a second `Journal` with its own directory, cap and retention**, if D-plan's `Journal` has none: check first, Step 0), `apps/finisherd/src/agent/runtime.ts` (call sites), 5A's `authorize.ts` (an agent principal's `call` header is accepted and passed to the engine as the actor's call; spec §12.3), `TASKS.md`.
+- Modify: `crates/fin-node/src/journal.rs` (napi `attachBlob(bytes, mediaType)` if D4 did not add it; **options to open a second `Journal` with its own directory, cap and retention**, if D-plan's `Journal` has none: check first, Step 0), `apps/finisherd/src/agent/runtime.ts` (call sites), 5A's `authorize.ts` (an agent principal's `call` header is accepted and passed to the engine as the actor's call; spec §12.3).
 - Test: `apps/finisherd/test/agent-journal.test.ts`, `crates/fin-node/tests/journal_blob.rs`, `crates/fin-node/tests/journal_second_instance.rs`.
 
 **Interfaces:**
@@ -580,7 +577,7 @@ Decisions 25, 26.
 
 **Files:**
 - Create: `apps/finisherd/src/agent/outcomes.ts`.
-- Modify: `apps/finisherd/src/history.ts` (publish typed results to the tracker; call-site lines), `crates/fin-node/src/history.rs` and the contracts' history result schemas only if a result lacks the txIds it undid or copied (additive fields, Decision 27), `TASKS.md`.
+- Modify: `apps/finisherd/src/history.ts` (publish typed results to the tracker; call-site lines), `crates/fin-node/src/history.rs` and the contracts' history result schemas only if a result lacks the txIds it undid or copied (additive fields, Decision 27).
 - Test: `apps/finisherd/test/agent-outcomes.test.ts`.
 
 **Interfaces:** `class OutcomeTracker { observeHistory(rpc, payload, result, principal): void; observeBranch(event): void; observeSessionDeleted(s): void }`; it writes `session_txs.outcome` and, when the kind `review.verdict` is registered (5E; a lookup), emits it with `itemKind: none`, `via` and `sessionId` (spec §12.5). **It defines no verdict kind of its own.** Decision 27.
@@ -593,7 +590,7 @@ Decisions 25, 26.
 
 **Files:**
 - Create: `apps/finisherd/src/agent/{rpc.ts, console.ts}`, `apps/finisherd/src/secrets/console.ts`.
-- Modify: `apps/finisherd/src/handlers.ts`, `apps/finisherd/src/main.ts` (layers; `recoverAfterCrash` before the transports listen; the hourly sweep), 5A's console dispatcher, `TASKS.md`.
+- Modify: `apps/finisherd/src/handlers.ts`, `apps/finisherd/src/main.ts` (layers; `recoverAfterCrash` before the transports listen; the hourly sweep), 5A's console dispatcher.
 - Test: `apps/finisherd/test/agent-rpc.test.ts`, `apps/finisherd/test/agent-console.test.ts`.
 
 **Interfaces:** console: `finisherd agent start --project <dir|id> [--model] [--role] [--mode] [--base] [--title] [--prompt <text> | --prompt-file <f>] [--budget-usd] [--budget-tokens]`, `agent ls [--project] [--status]`, `agent show <id> [--nodes] [--json]`, `agent prompt|steer <id> <text>`, `agent interrupt|resume|end <id>`, `agent watch <id>`, `agent approve <id> allow|deny [--add <amount>]`, `agent delete <id>`; `provider key set openrouter [--project]|ls|rm` (Decision 24); `provider local set <ollama|lmstudio|url>|show|test|rm` (Decision 24, owner-only); `agent start --provider openrouter|local`; `training closed-targets [pendingCounsel|cleared|excluded]` (Decision 28; no argument shows the state). Text output for people, `--json` for scripts; errors as sp5 §4.6.
@@ -606,7 +603,7 @@ Decisions 25, 26.
 
 **Files:**
 - Create: `scripts/e2e/agent.mjs`, `scripts/e2e/fixtures/agent-streams/*.sse`.
-- Modify: `scripts/e2e.mjs` (register), `TASKS.md`.
+- Modify: `scripts/e2e.mjs` (register).
 
 - [ ] **Step 1: Write the scenario.** `finisherd` with `FIN_TRAINING=on` (its own env) and the fake model server; a project from the reel fixtures:
   1. `finisherd provider key set openrouter` (a dummy key on stdin; the fake model server stands in for OpenRouter's base URL) and `agent start --mode draft --prompt "tighten the intro"`;
@@ -621,7 +618,7 @@ Decisions 25, 26.
 
 ### Task 14: Spec, architecture pointer and tracker — tier: sonnet — **[7A-1 and 7A-2: one pass after each]**
 
-**Files:** Modify: `docs/specs/2026-11-07-sub-project-7-agent-runtime-design.md` (§3–5, §10, §12, §13 rewritten "as built" for 7A-1 and 7A-2 in turn; status line; the closing note on 7C's policy, launcher and suites being startable now), `docs/specs/2026-11-01-finisher-architecture-design.md` (a §27 item pointing to sub-project 7 §1–13 for 7A, and replacing §21.1's "Reserved (v0) for sub-project 7" list by a pointer), `README.md` (running an agent from the console), `TASKS.md` ("Follow-ups for 7B/7C" from this plan's leftovers).
+**Files:** Modify: `docs/specs/2026-11-07-sub-project-7-agent-runtime-design.md` (§3–5, §10, §12, §13 rewritten "as built" for 7A-1 and 7A-2 in turn; status line; the closing note on 7C's policy, launcher and suites being startable now), `docs/specs/2026-11-01-finisher-architecture-design.md` (a §27 item pointing to sub-project 7 §1–13 for 7A, and replacing §21.1's "Reserved (v0) for sub-project 7" list by a pointer), `README.md` (running an agent from the console), the branch's `.work/` handoff file ("Follow-ups for 7B/7C" from this plan's leftovers).
 
 - [ ] **Step 1: Write** the as-built sections from the code (names, defaults, codes), and the follow-ups.
 - [ ] **Step 2: Run** the gates → PASS. **Commit** `docs: record sub-project 7A as built`.
@@ -630,4 +627,4 @@ Decisions 25, 26.
 
 - [ ] **Step 1:** On macOS, Windows 11 (as a non-elevated user) and the Linux VM: `cargo test --workspace`, `pnpm test`, `pnpm gates`, `pnpm e2e`.
 - [ ] **Step 2:** With the owner's OpenRouter key, one real session on a closed model and one on an open-weight model on the reel project: the edit lands on the session branch, the turn's `costMicros` matches OpenRouter's activity page within rounding, caching shows cache reads on the second call (for the model marked `caching: explicit`), `weights` and `upstream` are recorded as expected, and the journal's call join holds. Also, with a local server (Ollama or LM Studio) holding one open-weight model, one real session: it completes or fails cleanly (`MODEL_UNKNOWN {noTools}` for a model without tool support), `provider: local` and `weights` `open` or `unknown` are recorded, no cost is charged and no record holds the base URL. Record measured latencies and costs in `archive/` and only the conclusions in the spec.
-- [ ] **Step 3:** Record results in TASKS.md; fix waves as needed; final whole-branch review. **Commit** `docs: 7A validation results`.
+- [ ] **Step 3:** Record results in the branch's `.work/` handoff file; fix waves as needed; final whole-branch review. **Commit** `docs: 7A validation results`.
