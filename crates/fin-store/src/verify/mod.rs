@@ -11,7 +11,8 @@
 //!   verify observes); before that it may still be arriving (`details.unsettled`, not a
 //!   failure). Cloud placeholders are not read (`details.unchecked`, not a failure: verify
 //!   does not force a download). A file that cannot be read right now (locked, or pending
-//!   deletion: [`locked_too_long`]) is `details.unsettled` (`SEGMENT_LOCKED`) until it has
+//!   deletion: [`locked_too_long`]) is `details.unsettled` (`SEGMENT_LOCKED`, with
+//!   `lockedForMs`, how long this store has seen it so, and `unreadableAfterMs`) until it has
 //!   looked the same for 60 s, then unreadable. Unreadable files fail; files needing a newer Finisher are
 //!   listed (`newer`). A `segments` row of the database whose file is not listed at all (by
 //!   name) and that no present pack replaces fails (`missing`).
@@ -145,8 +146,19 @@ pub(crate) fn settled(
 /// mtime, so a segment that compaction deleted while another client briefly holds it stays
 /// quiet.
 pub(crate) fn locked_too_long(seen: Option<&DamageSeen>, path: &Path, now: Instant) -> bool {
+    locked_for(seen, path, now) >= SETTLED
+}
+
+/// How long this store has seen `path` unreadable and unchanged, by `now` (zero when it has
+/// not seen it). Verify reports it with an early `SEGMENT_LOCKED` (`lockedForMs`): a store
+/// opened a moment ago cannot know how long the file has been held, because its sightings
+/// are on its own monotonic clock and the file's mtime says nothing (a segment compaction
+/// deleted is old too).
+pub(crate) fn locked_for(seen: Option<&DamageSeen>, path: &Path, now: Instant) -> Duration {
     seen.and_then(|s| s.files.get(path))
-        .is_some_and(|(_, _, since, _)| now.saturating_duration_since(*since) >= SETTLED)
+        .map_or(Duration::ZERO, |(_, _, since, _)| {
+            now.saturating_duration_since(*since)
+        })
 }
 
 impl DamageSeen {

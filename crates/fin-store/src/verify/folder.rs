@@ -24,6 +24,8 @@ pub(super) struct Folder {
     settled: HashSet<PathBuf>,
     /// Files unreadable right now (`NotArrivedWhy::Locked`) for `super::SETTLED` already.
     locked_long: HashSet<PathBuf>,
+    /// How long this store has seen each file unreadable right now so (`super::locked_for`).
+    locked_for: HashMap<PathBuf, std::time::Duration>,
     /// Files under `segments/` that are still arriving or were not read (placeholders,
     /// incomplete or damaged files not settled): what lies beyond the chain cannot be told.
     pub(super) arriving: bool,
@@ -86,12 +88,8 @@ impl Folder {
                         path,
                         why: why @ (NotArrivedWhy::Incomplete | NotArrivedWhy::Locked),
                     } => {
-                        let m = std::fs::metadata(path).ok();
-                        damaged.push((
-                            path.clone(),
-                            m.as_ref().map_or(0, |m| m.len()),
-                            m.and_then(|m| m.modified().ok()),
-                        ));
+                        let (len, mtime) = crate::scan::stat_now(path);
+                        damaged.push((path.clone(), len, mtime));
                         if *why == NotArrivedWhy::Locked {
                             locked.push(path.clone());
                         }
@@ -120,6 +118,10 @@ impl Folder {
                 .filter(|(p, _, m)| super::settled(seen.as_deref(), p, *m, now, s.kind))
                 .map(|(p, ..)| p.clone()),
         );
+        let locked_for: HashMap<PathBuf, std::time::Duration> = locked
+            .iter()
+            .map(|p| (p.clone(), super::locked_for(seen.as_deref(), p, now)))
+            .collect();
         let locked_long: HashSet<PathBuf> = locked
             .iter()
             .filter(|p| super::locked_too_long(seen.as_deref(), p, now))
@@ -185,6 +187,7 @@ impl Folder {
             branches,
             settled,
             locked_long,
+            locked_for,
             arriving,
         }
     }
@@ -268,8 +271,16 @@ impl Folder {
                         unreadable.push(json!({ "path": rel(dir, path),
                             "error": "unreadable for 60 s or more: held open by another program, pending deletion while another client holds it, or no permission" }));
                     } else {
+                        // Seen so for less than 60 s by this store (also right after it
+                        // opened): how long, and when it counts as unreadable.
+                        let ms = |d: std::time::Duration| {
+                            u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
+                        };
+                        let seen = self.locked_for.get(path).copied().unwrap_or_default();
                         unsettled.push(json!({ "code": "SEGMENT_LOCKED", "path": rel(dir, path),
-                                               "kind": kind_of(path), "reason": "locked" }));
+                                               "kind": kind_of(path), "reason": "locked",
+                                               "lockedForMs": ms(seen),
+                                               "unreadableAfterMs": ms(super::SETTLED) }));
                     }
                 }
                 Entry::NotArrived {

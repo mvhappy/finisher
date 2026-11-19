@@ -461,6 +461,7 @@ The plan put the retry before the re-check; re-checking first lets the same poll
 
   A conflict copy of a `lease.probe-*` file is listed only, because each server writes only its own.
 - **Stuck files:** on local and network roots every write is atomic, so a file seen incomplete for more than 5 polls can't be in transit: status warns `INCOMPLETE_FILES` (a crashed foreign writer, or damage). A `Locked` file that has looked the same (length, mtime) for 60 s, on any kind of folder, is `LOCKED_FILES` in status and unreadable in verify (`SEGMENT_LOCKED` in `unsettled` before that); a segment deleted by compaction while another client briefly holds it stays quiet.
+- **Decided (2026-11-19, Gitea #44):** a locked file turns unreadable only after 60 s of this store's own sightings, also right after open and for a file pending deletion that refuses even a stat (a store cannot see what happened before it opened, and an old mtime proves nothing, since compaction deletes old segments); until then verify's `SEGMENT_LOCKED` says how long this store has seen it (`lockedForMs`) and when it turns unreadable (`unreadableAfterMs`).
 
 #### 3.6.2 Chain resolution
 
