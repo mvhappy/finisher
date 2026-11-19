@@ -9,16 +9,16 @@ Plan docs/superpowers/plans/2026-11-17-sub-project-7h-eval-harness.md Batch B: t
 - Task 6: branch sp7h-t6-trigger from integration after 7E AM-0 lands (est. 2026-11-20/21); 7E-2 reviews; migration number after AM-0
 - Task 7 merged (f944ff0f): eval server, driver, resume; fake + local; 101 eval tests + e2e pass
 - Task 6 switch: EVAL_TAG_SUPPORTED=true in drive.ts + replace placeholder test
-- Task 8 running (guard.ts, server.ts scrub + deep-run-folder socket fix, cli.ts plan/run)
-- Task 11 merged (24fd1b89): 4 tasks pass oracle/null; wire `check` in cli.ts after Task 8 (fix cli.test.ts 'not implemented' list)
-- undo-wrong-edit: fin undo is own-author newest-first, revert undoes merges only; decision: state check (new predicate: final == setup replayed without the labelled line; runner builds that snapshot); after Task 8
+- Task 8 merged (3c5d86f2): guard, ledger, run.ts, deep-run-folder server data outside archive/ (run.json serverData)
+- Task 11 merged (24fd1b89): 4 tasks pass oracle/null; `pnpm eval check` wired
+- undo-wrong-edit: fin undo is own-author newest-first, revert undoes merges only; decision: state check (new predicate: final == setup replayed without the labelled line; runner builds that snapshot); delegated (sp7h-t11b-undo)
 - setup.ts `--generate <kind> <path>` writes media via fin-node test-hooks build (CLI runs need that build); review item
 - reframe-9x16 gap: a 7.2 s timeline from other parts of the asset passes (README)
 - Task 9 note: e2e cli-guard.mjs refuses a real Claude CLI; eval server needs its own check
 - Task 11 note: setup lines label a tx with a leading `--label <name>` (setup.ts)
 
 ## Next step
-Merge Tasks 8 and 11; Task 6 when AM-0 lands; batch B review + full set.
+Merge undo-wrong-edit; batch B review (running) + its fixes; full set (build fin first: check/drive tests need target/*/fin); land. Task 6 when AM-0 lands.
 
 ## Blockers/questions
 - Task 6 lands: set EVAL_TAG_SUPPORTED in drive.ts, assert tag + trigger in drive.test.ts
