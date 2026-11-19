@@ -6,6 +6,7 @@
 - **Predecessor:** `video-creater` (working name, now the legacy reference app).
 - **Amended 2026-11-07:** the owner decisions for sub-projects 5–8 (each sub-project spec's "Owner decisions (2026-11-07)" section) change D7, D8, D13, D14, D28, D30, D31 and D34 and add D35 and D36; §8, §12.1, §14, §15, §16, §18, §21, §21.1 and §26 follow them. **Follow-up decisions of the same day** (local models for the built-in agent, Landlock-disabled hosts, proxy encoders, the desktop shell's ffmpeg) change D10, D13, D30 and D36 and §8.2, §8.4 and §18.
 - **Amended 2026-11-17 (owner): hardware export encoders.** D13, §12.1 and §18's codec-patents line: an export uses a hardware encoder that passed a quality check on that machine, else software; a template can force software. This reverses the OS-vendor-only export rule of 2026-11-07 (sub-project 6 decision 9). Plan: sub-project 6E, Batch J.
+- **Amended 2026-11-19 (owner): architecture audit decisions.** D38–D55 join the decision log and mark D5, D7, D8, D12, D14, D15, D16, D18, D21, D24 and D28; §4, §5, §6.2–§6.7, §7, §8.1, §8.2, §8.5, §9, §11, §12.4, §12.6, §14, §16, §17, §19, §24 and §27 items 24 and 26 follow them.
 
 ---
 
@@ -53,30 +54,30 @@ Finisher is a commercial, agent-first video editor for creators. It ships to ext
 | D2 | Content focus | Short-form social first |
 | D3 | Codebase | New repo (this one); legacy `video-creater` stays in place as read-only salvage reference |
 | D4 | Server platforms | macOS, Windows, Linux (including NAS/Docker) |
-| D5 | Collaboration | Async sharing first; foundation for multi-user editing |
+| D5 | Collaboration | Async sharing first; foundation for multi-user editing *(amended 2026-11-19, owner, D38: hosted multi-user editing happens inside an org's cell, one `finisherd` per org; the open core has no tenant dimension)* |
 | D6 | Deployment | Local by default (embedded in desktop); remote/headless optional |
-| D7 | Agents | Agent CLIs as providers: Codex bundled (Apache-2.0), Claude Code user-installed (not openly licensed), each signed in by the user through the CLI's own flow; plus a built-in loop on the user's OpenRouter key (D30) |
-| D8 | Plugins | First-class, out-of-process, any language, JSON-RPC; registry protocol from day one. Third-party code plugins are allowed from the start, before sub-project 7C's OS sandbox: installing one shows a high-risk warning, its permissions need a person's explicit approval, and nothing auto-updates; the env allow-list, no credentials, brokered egress and the in/out rules apply throughout, and the plugin sandbox profile is enforced automatically once 7C lands (§14.4) |
+| D7 | Agents | Agent CLIs as providers: Codex bundled (Apache-2.0), Claude Code user-installed (not openly licensed), each signed in by the user through the CLI's own flow; plus a built-in loop on the user's OpenRouter key (D30) *(amended 2026-11-19, owner, D52: the CLIs are local-only providers; in the cloud the provider is the built-in loop behind the `ModelGateway` interface)* |
+| D8 | Plugins | First-class, out-of-process, any language, ~~JSON-RPC~~ *(corrected 2026-11-19, owner, D46)* on the `fin-jobs` NDJSON job envelope as built in 8B (§27 item 24), with a plugin-protocol version of its own and named handles instead of host paths; the public API is a curated re-export and the host upcasts older plugins' ops (D45); registry protocol from day one. Third-party code plugins are allowed from the start, before sub-project 7C's OS sandbox: installing one shows a high-risk warning, its permissions need a person's explicit approval, and nothing auto-updates; the env allow-list, no credentials, brokered egress and the in/out rules apply throughout, and the plugin sandbox profile is enforced automatically once 7C lands (§14.4) |
 | D9 | Server language | Hybrid: TypeScript/Effect 4 control plane + Rust edit domain and media |
 | D10 | Desktop shell | Electron, **final**, shipped with Electron's **open-codecs ffmpeg** (no H.264 or AAC implementation inside it). The shell stays thin: no domain logic, and the client is the same web app the browser loads. **Decided (owner, 2026-11-18; Gitea #197):** Tauri 2's system webviews lack WebGPU on Linux (WebKitGTK) and Element Timing on macOS (6F's scheduler), and one pinned Chromium keeps 6F parity and plugin-panel isolation reproducible. Reviewed again when Tauri v3 with its CEF runtime is stable. Spikes required before sub-project 9's design are listed in §24 |
 | D11 | Rendering | One Rust/wgpu compositor, native for export and WASM/WebGPU for preview |
-| D12 | Timeline model | Own versioned model, OTIO-shaped, native `.otio` adapters |
+| D12 | Timeline model | Own versioned model, OTIO-shaped, native `.otio` adapters *(amended 2026-11-19, owner: versioned in additive or breaking steps, D39; masks, transitions and generator items open to plugin packs, D47)* |
 | D13 | Codecs | Decode through OS/hardware codecs plus royalty-free software (AV1/VP9; AAC on Linux through symphonia). Export of H.264 through the encoders the OS or the GPU driver provides: ~~only **OS-vendor encoders** (VideoToolbox; Microsoft's own H.264 encoder MFT), never GPU-vendor encoders~~ *(amended 2026-11-17, owner)* a hardware encoder (a GPU vendor's MFT, Microsoft's AVC DX12 encoder, VideoToolbox's hardware encoder) once it has passed a PSNR/SSIM quality check on that machine, else software (Microsoft's H.264 MFT, VideoToolbox's software encoder where the OS has one); a template can force software. QA renders follow exports; mattes keep the 2026-11-07 rule. Internal preview proxies, which are never distributed, may use any hardware encoder, GPU-vendor ones included. No H.264 code of Finisher's own. Elsewhere AV1, or H.264 through the codec plugin. No built-in HEVC export template: HEVC export only through a plugin. AAC export on Linux through vendored vo-aacenc. **No LGPL/GPL in Finisher's code**; Electron's bundled ffmpeg is a **provisional** exception that affects the desktop app only; the desktop shell is decided in sub-project 9 (§18). Patents: counsel (§26) |
-| D14 | Agent edits | Live draft branches + review/merge. An `auto` session may merge into `main` only under a per-project owner policy: off by default, enabled by a human-only setting, merging only when the QA gate and the critic pass, every merge audited (§8.3) |
-| D15 | State model | Server-authoritative append-only op log with branches |
-| D16 | CLI | `fin`: agent-only, a thin client, the primary agent interface; MCP is a thin adapter |
+| D14 | Agent edits | Live draft branches + review/merge. An `auto` session may merge into `main` only under a per-project owner policy: off by default, enabled by a human-only setting, merging only when the QA gate and the critic pass, every merge audited (§8.3) *(amended 2026-11-19, owner, D42: review items, rollback, budgets and auto-merge gates are per author within a branch)* |
+| D15 | State model | Server-authoritative append-only op log with branches *(amended 2026-11-19, owner, D41: every write carries `seenRev` and is refused when its conflict footprint changed after that rev)* |
+| D16 | CLI | `fin`: agent-only, a thin client, the primary agent interface; MCP is a thin adapter *(amended 2026-11-19, owner, D54: the command registry is the contract: stable ids, aliases with a deprecation window, declared output schemas)* |
 | D17 | Graphics | Lottie templates with slots (v1); raw Lottie later; native caption engine |
-| D18 | Parallelism | Multiple agents in parallel on separate branches |
+| D18 | Parallelism | Multiple agents in parallel on separate branches *(amended 2026-11-19, owner, D42, D43: or as co-writer sessions of one branch; provider-native subagents run under their parent session)* |
 | D19 | Clients | Electron + web (v1); mobile later |
 | D20 | Licence | MIT (core, SDKs, protocol) |
-| D21 | Cloud code | Private `finisher-cloud` repo; additive only |
+| D21 | Cloud code | Private `finisher-cloud` repo; additive only *(amended 2026-11-19, owner, D38: to run a cell the cloud binds the seams of D38; the product-level extension points of §5 are unchanged)* |
 | D22 | Agent artifacts | Agents write to `workspace/`; canonical state changes only via ops |
 | D23 | T3 Code reuse | Reference + frozen vendored slices, not a fork |
-| D24 | Rust/TS boundary | Rust owns the edit domain; TS owns orchestration and non-edit state; plugins cannot add primitive ops |
+| D24 | Rust/TS boundary | Rust owns the edit domain; TS owns orchestration and non-edit state; plugins cannot add primitive ops *(amended 2026-11-19, owner, D47: primitive ops stay kernel; analysis artifact kinds, transitions, masks and generator items open to plugin packs)* |
 | D25 | Timeline UI | `dnd-timeline` + `@dnd-kit/core` (from legacy) |
 | D26 | Skills / critic | Borrowed from Uncut (MIT, attributed) |
 | D27 | Storage | NAS and cloud-synced folders are first-class for media and projects; SQLite never lives on network or synced storage (§6.7) |
-| D28 | Providers v1 | Claude Code via the user-installed `claude` CLI in stream-JSON mode (Agent SDK not bundled); Codex app-server bundled, T3's client vendored. The user signs in to each unmodified CLI through the CLI's own flow (subscription or API key); Finisher never copies, stores or intermediates CLI credentials (§8.2) |
+| D28 | Providers v1 | Claude Code via the user-installed `claude` CLI in stream-JSON mode (Agent SDK not bundled); Codex app-server bundled, T3's client vendored. The user signs in to each unmodified CLI through the CLI's own flow (subscription or API key); Finisher never copies, stores or intermediates CLI credentials (§8.2) *(amended 2026-11-19, owner, D52: both CLIs are local-only providers)* |
 | D29 | Library indexing | Semantic embeddings run locally by default (SigLIP2 via ONNX); opt-in cloud embeddings (Gemini/Qwen) per library come after v1 (sub-project 8 spec §1.3) |
 | D30 | Built-in agent APIs | **One OpenAI-compatible adapter** in v1, with two presets (owner decision, follow-up of 2026-11-07): **OpenRouter**, on a key the user pastes (the only agent-provider credential Finisher stores; the fal.ai generation key is the other pasted key, §14.3), and **local** (Ollama, LM Studio or a user-supplied OpenAI-compatible base URL), which needs no API key. Loopback URLs are allowed for the built-in agent only, because it runs in `finisherd` and needs no sandbox egress change. The direct Anthropic (Messages) and OpenAI (Responses) adapters are not in v1 |
 | D31 | Minimums | macOS 26+ on Apple Silicon (raised from 14 by the owner, 2026-11-18); **Windows 11** x64 with a WebGPU-capable GPU (Windows 10 is not supported); Linux glibc 2.35+ and **kernel 6.2+** (Landlock ABI 3 or later), for desktops and for hosts of the server's Docker image alike: Ubuntu 22.04's stock 5.15 kernel and Debian 12's 6.1 are below it. Intel Macs are not supported (D36) |
@@ -86,6 +87,24 @@ Finisher is a commercial, agent-first video editor for creators. It ships to ext
 | D35 | Node runtime | `finisherd`, `fin` and the repository's tooling target the **Node LTS that the app bundles as its own signed binary**. **Decided (owner, 2026-11-18; Gitea #197):** Electron's embedded Node is not used for the server, and Electron's `runAsNode` fuse is turned off (Electron 46 embeds Node 26, and Electron's guidance is to disable `runAsNode`). Desktop, headless and Docker run the same Node binary, so the server the desktop starts is the server CI tests. Only APIs present in that Node LTS are used, `node:sqlite` included. *(Superseded: the 2026-11-08 position, Node 24 as the major Electron embeds, with the server started as an `ELECTRON_RUN_AS_NODE` child.)* |
 | D36 | Platform changes (2026-11-07) | **Windows 11 only** (Windows 10 22H2 dropped: sub-project 6 decision 9) and **Linux kernel ≥ 6.2** (sub-project 7 decision 3). Every supported Linux host therefore has Landlock ABI 3; sandbox fallbacks and partial-ABI code paths that existed only for older kernels are gone. A supported kernel with Landlock disabled (not built in, or left out of the boot `lsm=` list) is still supported (owner decision, follow-up of 2026-11-07): **everything runs** (agents, hooks, media workers and plugins), unconfined, each profile with a persistent status warning (`server.status` and `fin status`) and a diagnostics event. Nothing is refused and there is no override setting (sub-project 6, 7 and 8 specs). NAS and cloud folders used as storage (D27) are unaffected; a NAS that runs the server's Docker image must meet the kernel minimum. D31 carries the result |
 | D37 | Engineering stance (owner, 2026-11-18) | **Build what is best long term, not what is fastest.** When a better architecture shows up, because something was not foreseen, we redesign and rewrite the parts already built rather than keep a weaker design to ship sooner. **Agents are not limited unless it is really needed:** restrictions on what an agent may do need a concrete reason, not caution alone (applied in sub-project 7 §8.6.5 O3, O11). |
+| D38 | Cloud shape (owner, 2026-11-19) | **Cells.** The hosted cloud runs one `finisherd` per org; per-project SQLite stays, and the open core has no tenant dimension. To run a cell the cloud binds these seams (§5): a **segment store** (project-folder I/O; object storage in the cloud), a **lease authority**, a **media blob store**, a **job-input materialiser** (worker placement), **`ModelGateway`** and **identity** (who the subject is and which scopes it holds). D21's "additive only" is defined against this list for running a cell; `Metering`/`Entitlements`, `ShareService`, `ConnectRelay` and the frontend extension slots stay as §5 lists them. Supersedes §5's "Postgres + object storage, multi-tenant" store row |
+| D39 | Versioning (owner, 2026-11-19) | **Additive or breaking steps.** A model or schema step is *additive* (an older reader keeps working: unknown ops, fields, union and enum members are tolerated, and preserved where the reader does not need them) or *breaking* (refused with an "update needed" error that names both versions, never reported as damaged history). Every reader (server, `fin`, WASM client, plugin SDK, mobile) tolerates unknown union and enum members on streams. The client protocol is negotiated as a min/max range the client states in its hello. The plugin host API gets a feature id per catalogue row: a plugin declares the features it requires, the host announces the ones it has; semver majors remain for removals, and a model bump no longer forces a host-API bump. Additive steps get no version-only DB migration whose only purpose is to lock out older binaries (§4, §6.6, §14.4, §16) |
+| D40 | Asset identity and location (owner, 2026-11-19) | Asset records hold (1) an optional **full content hash** (BLAKE3), filled lazily and required before an asset leaves the machine (cloud upload, bundle export); (2) a **sampled fingerprint without mtime**; (3) a **location `(root, relative path)`**, where root is the project folder or a registered library id. Absolute host paths live only in server-local state, never in records. Cache keys and artifact ids derive from the content identity, not from mtime. Model v8 lands as planned; these changes, with `asset.update` reshaped to a relative location, ride U2 stage 1's bump (v9; sub-project 4 §4.9.6), which already re-blesses fixtures and opens old folders read-only (§6.2, §6.7) |
+| D41 | Same-branch writes (owner, 2026-11-19) | **Seen-rev plus footprints.** `fin` keeps planning each write at the current head (right for relative addresses). Every read returns the rev it was taken at; every write carries the rev its author last read (`seenRev`, persisted in the record as an optional field); the server refuses the write when anything in its conflict footprint changed in `(seenRev, head]`, and the conflict names the other author and what changed. Approval grants no longer hash the base rev, so a retried write reuses its approval. Plugin commands follow the same rule with the invoking agent's `seenRev`. No advisory claims (§6.3, §6.5, §9) |
+| D42 | Branch sharing (owner, 2026-11-19) | **Membership plus per-author review.** A branch has a set of writer sessions; a parent can add a child as a co-writer of its branch instead of forking. Review items, rollback, budgets and auto-merge gates are per author within a branch. A branch is archived only when no writer session is live. Forking a child branch stays the default for independent variants. `BRANCH_IN_USE` becomes a membership check (D14, D18, §6.5, §8.1) |
+| D43 | Native subagents (owner, 2026-11-19) | Once D42 is built, provider-native subagents (the CLIs' own) are allowed: they run under the parent session's credential and budget and are attributed to the parent. Finisher sessions remain the way to get a separate author, budget, role and rollback. Supersedes "provider-native subagent features are disabled" (§8.1) |
+| D44 | Undo scope (owner, 2026-11-19) | **Per person; agents separate.** A person's undo stack spans their devices. Records written before a subject (D53) existed are the owner's. Agent sessions keep their own stacks; a person undoes an agent's work through rollback, recorded as the person acting on that agent's transactions (§6.4) |
+| D45 | Plugin SDK surface (owner, 2026-11-19) | The public plugin API is a **curated, named re-export** of `fin-core` types (no wildcard re-export), guarded by a gate that fails when the public set changes without a recorded host-API feature (D39) or major. The host **upcasts ops written by an older plugin**, so the promise of one host-API major back for 12 months holds for writes as well as reads. No second copy of the model (D8, §6.3, §7, §14.4) |
+| D46 | Plugin wire (owner, 2026-11-19) | The plugin protocol gets **its own version**, separate from the internal worker job envelope (`fin-jobs`) it travels on. Files, model folders and runtimes reach a plugin as **named handles** the host resolves (plain local files underneath today), never as absolute host paths. D8's "JSON-RPC" is corrected to the NDJSON job envelope built in 8B (§14.1, §14.4) |
+| D47 | Open vocabularies (owner, 2026-11-19) | Primitive ops stay kernel (D24 stands). These vocabularies open to plugin packs: **analysis artifact kinds** (publisher-qualified names, not a closed enum); **transitions** (kind name plus parameters, with a two-input shader ABI); **masks** (an item carries a list of masks: matte asset, shape, track matte); **generator items** (a new item kind whose pixels come from a pack shader). Masks and generators are persisted-format changes: they ride U2 stage 1's bump (D40) where they can, otherwise their own additive step (D39) (D12, §6.2, §12.6, §14.2) |
+| D48 | Effect ABI and pinned presets (owner, 2026-11-19) | The only public effect ABI is the **stage ABI the built-in effects use** (multi-pass, with the pixel scale and input textures beyond the source today; its public form adds time, a seed and output larger than the layer, which no built-in has yet); the narrower `fn effect(uv, src)` form and "ABI 2" as separately specified are superseded by it. **Caption presets and safe zones are copied into the record when applied**, so a later release cannot move existing captions; a name may be kept as provenance only (§12.4, §14.2) |
+| D49 | Proving the client contract (owner, 2026-11-19) | Before sub-project 9: 6F lands, then a **headless run of the real client path** (connect, open, subscribe, edit, preview frame) and a **skew test** with a client one schema version behind the server. Both are gates (§24) |
+| D50 | Client contract additions (owner, 2026-11-19) | Added to the server contract now: `project.list` and **open/create by id** (reopens sub-project 5 owner decision 20, "no project lists"; folder paths remain a local-server convenience); a **`ClientContext`** on agent prompts (selection, playhead, visible range); a **patch-stream** subscribe mode that carries changed values, not only ids; **pending ops** (speculative apply and rebase in the WASM core); and an **ephemeral presence channel** (drag previews, which agent is working where) (§6.6, §17) |
+| D51 | Transcripts and errors (owner, 2026-11-19) | Stored tool calls take a **provider-neutral shape** (Finisher command name and arguments), with the provider's raw form kept alongside; kind lists tolerate new values. Error codes with **typed details** move into one generated catalogue in contracts, the single source for `fin`, the console and clients (§19) |
+| D52 | Agents in the cloud (owner, 2026-11-19) | Claude Code and Codex are **local-only providers**. In the cloud the provider is the built-in loop behind a real **`ModelGateway` interface** (managed credits, metering), replacing the concrete class that hands out the pasted key. The built-in loop reaches parity where the cloud needs it, starting with image tool results so it can see rendered frames (D7, D28, §8.2) |
+| D53 | Identity (owner, 2026-11-19) | The principal gains an optional **`subject`** (the person). UI and handlers **gate on scopes, not on principal kind**; kind checks go behind named predicates. Plugin data is keyed by plugin + project + subject or session, **not by a hash of the caller's rights**. No roles or membership tables in the open core (§16, §17) |
+| D54 | `fin` as a contract (owner, 2026-11-19) | The **command registry is the single source**: each command has a stable id, optional aliases with a deprecation window, and a declared output schema checked in tests; a gate fails on a rename without an alias. Built as part of 7G (D16, §4 rule 6, §9) |
+| D55 | Storage seam (owner, 2026-11-19) | `fin-store` gains a **`SegmentStore`** (project-folder I/O) and a **`LeaseAuthority`** trait, with the local filesystem as the only implementation, introduced during U2 stages 2–3. No behaviour change (D38, §6.7, §7) |
 
 ---
 
@@ -130,24 +149,27 @@ Finisher is a commercial, agent-first video editor for creators. It ships to ext
 3. Crash-prone native work runs out of process, with a hard kill on timeout or cancel.
 4. One protocol definition: RPC envelopes in Effect Schema; model, op, diff and error types are owned by `fin-core` and exported as JSON Schema, from which TypeScript types are generated.
 5. **The stable contract is the versioned JSON op format plus its JSON Schema**, not a crate or package.
+   - **Decided (owner, 2026-11-19; D39):** each step of that format, and of the protocol, is additive (older readers tolerate and preserve unknown ops, fields, union and enum members) or breaking (refused with an "update needed" error naming both versions). Every reader tolerates unknown union and enum members on streams, and the client protocol is a min/max range the client states in its hello. Not built: the protocol is one version (`PROTOCOL_VERSION` 2) and a newer record is `NEWER_FORMAT`.
 6. Command-pattern permissions (§8.3) and `PreCommand` hooks (§10) apply to the **command registry**, whatever the transport: `fin`, MCP, plugin, UI composer.
+   - **Decided (owner, 2026-11-19; D54):** the registry is the single source of the command contract: a stable id per command, aliases with a deprecation window, a declared output schema checked in tests, and a gate that fails on a rename without an alias. 7G builds it.
 
 ---
 
 ## 5. Open core and private cloud
 
-| Extension point (open) | Local default | Cloud (private) |
-|---|---|---|
-| `AuthProvider` / `Identity` | Device pairing, single owner | Accounts, OAuth/SSO, orgs, roles |
-| `ProjectStoreBackend` | SQLite in local server data + project segment export (§6.7) | Postgres + object storage, multi-tenant |
-| `MediaStorage` | Local disk, NAS, synced folders | S3-compatible, signed URLs, proxy streaming |
-| `WorkerPool` | Local workers | Remote GPU fleet |
-| `ModelGateway` | User keys, agent CLIs (bundled Codex, user-installed Claude Code) | Managed credits, metering |
-| `Metering` / `Entitlements` | No-op | Billing, plan limits |
-| `ShareService` | Exported HTML review folder | Hosted review links, team workspaces |
-| `ConnectRelay` | None (LAN/Tailscale/SSH routes) | Account-linked relay + managed tunnels |
-| Frontend extension slots | Empty | Billing, team, account, share UI |
+**Cells (owner decision 2026-11-19, D38).** The hosted cloud runs one `finisherd` per org, each project keeps its own SQLite, and the open core has no tenant dimension. To run a cell the cloud binds the seams below (D21's "additive only"); the product-level extension points listed after the table are unchanged.
 
+| Seam (open) | Local default | Cloud cell (private) | In code today |
+|---|---|---|---|
+| Segment store (`SegmentStore`, project-folder I/O) | The project folder on local disk, NAS or a synced folder (§6.7) | Object storage | Not built: `fin-store` reads and writes the folder directly; the trait comes in U2 stages 2–3 (D55) |
+| Lease authority (`LeaseAuthority`) | The lease files in the project folder (§6.7) | The cloud's lease service | Not built: `fin-store`'s lease module is concrete; the trait comes in U2 stages 2–3 (D55) |
+| Media blob store | Local disk, NAS, synced folders; media bytes over capability URLs | S3-compatible storage, signed URLs | Not built: library files are read through `fin-library`, whose `Source` trait abstracts listing a root only |
+| Job-input materialiser (worker placement) | Local workers reading local files | Remote GPU workers that fetch their inputs | Not built: `fin-jobhost`'s `Spawner` hook places processes under the sandbox on the local host only |
+| `ModelGateway` | User keys, agent CLIs (bundled Codex, user-installed Claude Code) | The built-in loop on managed credits, with metering (D52) | Not an interface: a concrete class in `finisherd` that hands out the pasted key (D52) |
+| Identity (subject and scopes) | Device pairing, single owner | Accounts, OAuth/SSO, orgs | Partly built: principals carry kind, id and scopes (5A); no `subject` (D53) |
+
+- *Superseded (owner decision 2026-11-19, D38):* the earlier rows `AuthProvider`/`Identity`, `ProjectStoreBackend` (its cloud column "Postgres + object storage, multi-tenant" is replaced by cells), `MediaStorage` and `WorkerPool`: the table above replaces them. None of them exists as an interface in code.
+- **Unchanged by D38, and not built:** `Metering`/`Entitlements` (local: no-op; cloud: billing, plan limits), `ShareService` (local: exported HTML review folder; cloud: hosted review links, team workspaces), `ConnectRelay` (local: none, LAN/Tailscale/SSH routes; cloud: account-linked relay and managed tunnels) and the frontend extension slots (local: empty; cloud: billing, team, account and share UI). None exists as an interface in code; `connect` is a reserved route kind (contracts `devices.ts`). Design: their interfaces, in the `finisher-cloud` design.
 - Clients discover cloud features as handshake capabilities.
 - **The open-repo CI guard fails on imports of cloud-only packages** (an import-graph check, not name matching).
 - The cloud repo runs the open repo's test suites against its implementations.
@@ -179,11 +201,14 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 - Items carry typed `Effect`s, a `mask` (§12.6), audio params (§12.7) and `Keyframe` lanes.
 - Time is rational.
 - **Analysis artifacts** attach to assets and are referenced by ops but are not timeline state: transcripts, alignments, scenes, embeddings, face tracks, loudness, beats. **Mattes are project assets** in `assets/` (owner decision of 2026-11-07, sub-project 8 decision 3; project schema version 7), not regenerable cache, because a matte producer's output may not be reproducible.
+- **Decided (owner, 2026-11-19; D40):** an asset record holds an optional full BLAKE3 content hash (required before the asset leaves the machine), a sampled fingerprint without mtime, and its location as `(root, relative path)`, root being the project folder or a registered library id; absolute host paths live only in server-local state. Built at U2 stage 1 (v9); until then a record holds `path` and `fingerprint` strings.
+- **Decided (owner, 2026-11-19; D47):** an item carries a list of masks (matte asset, shape, track matte); transitions are a kind name plus parameters; a generator item is an item kind whose pixels come from a pack shader; analysis artifact kinds are publisher-qualified names, not a closed enum. Masks and generators ride U2 stage 1's bump where they can, otherwise their own additive step (D39). Not built: an item has one optional `mask`, and `TransitionKind` is a closed enum (crossfade, dissolve). Design: the mask list, transition and generator records and the two-input shader ABI, in the U2 stage 1 and first-class plugins plans.
 
 ### 6.3 Operations
 
 - Each op is typed and versioned.
 - Envelope: `opId`, `author`, `branch`, `baseRev`, `txId`, `schemaVersion`.
+  - **Decided (owner, 2026-11-19; D41):** a record also persists the optional `seenRev`, the rev its author last read (§6.5). Not built.
 - Pipeline: validate → apply → append → broadcast. Transactions are atomic.
 - Every op defines `invert` and rebase hooks.
 - **Primitive ops are defined only in `fin-core`.**
@@ -191,6 +216,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
   1. The host gives the plugin a read snapshot at `rev`.
   2. The plugin returns one transaction tagged with that `baseRev`.
   3. `fin-core` validates it and rebases it, or rejects it with `Conflict`.
+  - **Decided (owner, 2026-11-19; D41, D45):** the transaction carries the invoking agent's `seenRev` and follows §6.5's footprint rule; the host upcasts ops written by an older plugin before validating them, so the one-major-back promise covers writes. Not built.
 
 ### 6.4 Branches and undo
 
@@ -204,6 +230,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 - **Undo appends; the log is never truncated.**
   - Undoing transaction *T* = append the inverse of *T*, rebased onto the current head. If it can't be rebased, the result is a typed `Conflict`.
   - Undo/redo stacks are kept per (author, branch).
+    - *Superseded (owner decision 2026-11-19, D44):* a person's stack spans their devices, and records written before a subject existed (D53) are the owner's. Agent sessions keep their own stacks; a person undoes an agent's work through rollback, recorded as the person acting on that agent's transactions. Until it is built, the stack per (author, branch) above is what is built. Design: the stack's key across devices and branches, with D53's `subject`.
   - Stacks are **dropped when the branch is merged**. After a merge, reverting means a new revert transaction on the target branch.
   - `fin undo --to <checkpoint>` = append the inverses of all of that author's later transactions on that branch, newest first.
   - Property tests cover undo with interleaved authors, after rebase and after cherry-pick (§22).
@@ -211,6 +238,8 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 ### 6.5 Concurrency
 
 - Every write carries `baseRev`. The server auto-rebases when that is safe, otherwise returns `Conflict`.
+  - *Superseded (owner decision 2026-11-19, D41):* `fin` keeps planning each write at the current head; every read returns the rev it was taken at, every write carries `seenRev` (the rev its author last read), and the server refuses a write when anything in its conflict footprint changed in `(seenRev, head]`, with a conflict that names the other author and what changed. Approval grants stop hashing the base rev, so a retried write reuses its approval. No advisory claims. Until it is built, the rule above is what is built. Design: each op's conflict footprint, in the plan that builds D41.
+  - *Superseded (owner decision 2026-11-19, D42):* a branch has a set of writer sessions, and a parent can add a child as a co-writer instead of forking; review items, rollback, budgets and auto-merge gates are per author within the branch, and a branch is archived only when no writer session is live. `BRANCH_IN_USE` becomes a membership check. Until it is built, one session writes a branch.
 - **One writer per project:** exactly one `finisherd` holds a project's writer lease (§6.7). All writers go through it.
   - *Superseded (owner decision 2026-11-16, D1); Batch U part 2 builds it:* leases and logs become **per branch**, and each device gets its own id namespace, so a device that is offline (a phone, sub-project 12) can write its own branch and merge it on reconnect. Until Batch U part 2 lands, the per-project lease above is what is built. The format was decided on 2026-11-18 and is sub-project 4 §4.9, built in three stages: device-tagged ids, per-branch logs, and per-branch leases with one beat per server. Across folders (a phone's sync RPC), only a branch's creating device appends to it (§4.9.4). Sub-project 4 §2 principle 4, §3.3, §3.5 and §4.1 carry the same mark.
 - Other servers can open the project read-only.
@@ -222,6 +251,8 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 - Binary data moves on separate channels, referenced by hash.
 - Snapshots and ops are versioned; migrations are tested functions.
   - *Owner decision 2026-11-16 (D5):* migrations (upcasters) only rewrite shapes. A change in an op's meaning is a new op or mode, never a reinterpretation of an existing op's records (sub-project 4 §3.2).
+  - **Decided (owner, 2026-11-19; D39):** each step is additive or breaking (§4 rule 5). Clients, `fin`, the plugin SDK and mobile tolerate unknown ops, fields and union and enum members on these streams, preserving them where they do not need them; a breaking step is refused with "update needed", never reported as damaged history. Additive steps get no version-only DB migration that only locks out older binaries. Not built.
+- **Decided (owner, 2026-11-19; D50):** a subscription can also take a **patch-stream** mode that carries changed values, not only ids; the WASM core applies **pending ops** speculatively and rebases them on committed ones; an **ephemeral presence channel**, never in the log, carries drag previews and which agent is working where. Not built. Design: the patch format, the pending-op rebase and the presence channel's contract, in the sub-project 9 plan or before it (D49).
 
 ### 6.7 Storage locations: local, NAS, cloud-synced (first-class)
 
@@ -231,6 +262,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 - A **library** is a registered root on local disk, NAS (SMB/NFS mount or UNC path) or a synced folder. Libraries are read-only to Finisher by default.
 - **Change detection:** native file-system events on local disks; on network and synced roots, periodic scans with configurable cadence (FS events are unreliable on SMB/NFS).
 - **Identity without reading terabytes:** a fast fingerprint (size + mtime + sampled head/middle/tail hash), upgraded to a full hash lazily when an asset is used in a project.
+  - *Superseded (owner decision 2026-11-19, D40); U2 stage 1 builds it:* the sampled fingerprint drops mtime; the full hash is BLAKE3, filled lazily and required before an asset leaves the machine (cloud upload, bundle export); cache keys and artifact ids derive from the content identity, not from mtime. Until then the fingerprint above is what is built.
 - **Background indexing jobs** (throttled, resumable, pausable, bandwidth-aware): probe, then proxy, then transcription and alignment, then scenes, then embeddings.
   - Results live in the server's local cache, keyed by fingerprint.
   - The whole library becomes searchable by agents (`fin search`, `fin library …`).
@@ -252,11 +284,12 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
   - Sync conflict copies of the lease or segments are detected (unknown server ID, duplicate seq). The project goes read-only with a clear recovery prompt; it is never silently merged.
   - *Superseded in part (owner decision 2026-11-16, D1); Batch U part 2 builds it:* the lease and the log become per branch (§6.5), so §6.1's single `lease.json` and the per-project segment line change; the file layout is sub-project 4 §4.9 (decided 2026-11-18): `.finisher/leases/<branch>.json` and its claims per branch, one `<serverId>.beat` per server, and `.finisher/devices/` for id namespaces. **The recorded storage kind is sticky** (built 2026-11-17, sub-project 4 §3.5): a project file that recorded a sync folder stays a sync folder, and each machine's `resolve` takes the stronger of detected and recorded. **Mobile targets** (iOS, Android, and any target without a probe) default to `sync:unknown`, never local (built 2026-11-17).
 - `assets/` and `workspace/` work normally on network and synced storage: write-once files, temp-then-rename. `workspace/` scanning uses polling on network roots.
+- **Decided (owner, 2026-11-19; D55, D38):** `fin-store`'s project-folder I/O and lease go behind a `SegmentStore` and a `LeaseAuthority` trait, with the local filesystem as the only implementation, during U2 stages 2–3; no behaviour change. These are two of the cloud's seams (§5). Not built.
 
 **Server on the NAS**
 - `finisherd` runs headless in Docker on a Linux NAS (Synology, TrueNAS, Unraid) or any server, with the NAS libraries mounted locally.
 - Agents and jobs run next to the media.
-- Hardware acceleration comes from the NAS GPU if one exists; otherwise jobs can be routed to a paired workstation's worker pool (later; `WorkerPool`).
+- Hardware acceleration comes from the NAS GPU if one exists; otherwise jobs can be routed to a paired workstation's worker pool (later; `WorkerPool`, which D38 replaces with the job-input materialiser seam, §5).
 
 ### 6.8 Op-log maintenance, backup, recovery
 
@@ -274,7 +307,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 | Crate | Responsibility |
 |---|---|
 | `fin-core` | Pure, no I/O, WASM-compatible. `model/`, `ops/` (one module per op: schema, validate, apply, invert, rebase), `eval/` (rational time, keyframes, easing, params, nesting, audio params), `layout/` (caption measurement; fonts injected), `branch/` (rebase, undo, conflicts), `schema/` (JSON Schema export) |
-| `fin-store` | rusqlite op log on local disk, snapshots, segment export/import, lease, compaction |
+| `fin-store` | rusqlite op log on local disk, snapshots, segment export/import, lease, compaction; project-folder I/O and the lease behind the `SegmentStore` and `LeaseAuthority` traits from U2 stages 2–3 (D55; not built) |
 | `fin-node` | napi-rs: `open`, `apply(baseRev, tx) → diff \| error`, `rebase`, `undo`, `view(budget)`, `snapshot`, `importSegments`. Async on a thread pool. |
 | `fin-wasm` | `fin-core` + `fin-compositor` + `fin-audio` for clients (no store) |
 | `fin-compositor` | wgpu video render graph (native + WASM) |
@@ -288,6 +321,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 
 - **TypeScript (Effect 4)** owns gateway, contracts, auth, environments, agent runtime, jobs, library indexer, plugin host, hooks, review workflow, broadcast and settings. It has its own SQLite for non-edit state, on local disk.
 - **Model types are generated** into `@finisher/core-types`, and CI fails on drift.
+- **Decided (owner, 2026-11-19; D45):** the public plugin API is a curated, named re-export of `fin-core` types, never a wildcard, with a gate that fails when the public set changes without a recorded host-API feature (D39) or major; there is no second copy of the model. Not built: `fin-plugin-sdk` re-exports the whole `fin_core` crate.
 - **Boundary rules:**
   - TS touches project data only through `fin-node`. Small payloads go in, compact diffs come out.
   - Long calls are async; a lint and a test catch synchronous calls on the event loop.
@@ -305,6 +339,9 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 - T3's vocabulary: `Thread → Run → Node` (message, reasoning, plan, tool call/result, approval, subagent, usage).
 - **Session** = one agent on one branch: provider, model, branch, scope, mode, budget. Sessions are persisted, become `interrupted` on crash, and can be resumed from any device.
 - **Subagents** run on child branches. The UI shows the tree.
+  - *Superseded in part (owner decision 2026-11-19, D42):* a parent can add a child as a co-writer of its own branch instead of forking (§6.5); review, rollback, budgets and auto-merge gates stay per author. A forked child branch stays the default for independent variants. Until it is built, every child gets its own branch.
+  - *Superseded (owner decision 2026-11-19, D43):* once D42 is built, provider-native subagents (the CLIs' own) are allowed; they run under the parent session's credential and budget and are attributed to the parent. A Finisher session remains the way to get a separate author, budget, role and rollback. Until then the Claude Code adapter disallows the CLI's native subagent tools.
+- **Decided (owner, 2026-11-19; D51):** a stored tool call has a provider-neutral shape (the Finisher command name and arguments) with the provider's raw form kept alongside, and node kind lists tolerate new values. Not built.
 
 ### 8.2 Providers
 
@@ -318,6 +355,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 - **Built-in agent (v1):** Finisher's own loop, emitting the same events, on **one OpenAI-compatible adapter** (D30) with two presets: **OpenRouter**, on the key the user pastes (the only agent-provider credential Finisher stores), or a **local** OpenAI-compatible server (Ollama, LM Studio, a user-supplied base URL) that needs no key and may be on loopback, because the loop runs in `finisherd`, not in a sandbox; CLI sign-ins stay with the CLIs. Direct Anthropic and OpenAI adapters are not in v1. More can come via plugins.
 - **Codex (v1, bundled):** `codex` app-server shipped with Finisher (Apache-2.0, verified at repo level on 2026-11-02; re-check binary dependencies of the pinned release at bundling time). The user signs in to it with their own OpenAI account or API key, through Codex's own flow; Finisher does not hold or relay that credential. The JSON-RPC client is vendored from T3's `effect-codex-app-server` and pinned to the bundled Codex version, so protocol drift is caught at upgrade time. A user-installed newer `codex` may be selected in Settings.
 - More providers come via plugins.
+- **Decided (owner, 2026-11-19; D52):** Claude Code and Codex are local-only providers. In the cloud the provider is the built-in loop behind a real `ModelGateway` interface (managed credits, metering), replacing today's concrete `ModelGateway` class that hands out the pasted key. The built-in loop reaches parity where the cloud needs it, first with image tool results so it can see rendered frames. Not built. Design: the `ModelGateway` interface and the built-in loop's image results, in the plan that builds D52.
 
 ### 8.3 Roles, modes, permissions
 
@@ -351,7 +389,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 ### 8.5 Workspace artifacts
 
 - Agents write SVG, PNG, Lottie JSON, downloads, scripts and notes under `workspace/`.
-- `fin asset add` hashes the file, copies it into `assets/` (write-once) and records `asset.add`. `fin asset update` creates a new version. *Amended 2026-11-17 (owner, plan 7G OD3, OD4): a file the user owns is linked in place, as professional editors link media; only a file from an agent's `workspace/` is copied into `assets/`, stored by content. `fin asset update` replaces the asset's file in place (same id); undo restores the old one.*
+- `fin asset add` hashes the file, copies it into `assets/` (write-once) and records `asset.add`. `fin asset update` creates a new version. *Amended 2026-11-17 (owner, plan 7G OD3, OD4): a file the user owns is linked in place, as professional editors link media; only a file from an agent's `workspace/` is copied into `assets/`, stored by content. `fin asset update` replaces the asset's file in place (same id); undo restores the old one.* *Decided 2026-11-19 (owner, D40): `asset.update` records a relative location `(root, relative path)`, never an absolute host path, from U2 stage 1.*
 - **Validation:**
   - SVG: sanitised, rendered by resvg.
   - Lottie: validated against the template-slot schema in v1. Raw Lottie comes after v1.
@@ -388,6 +426,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
    - `fin context`
    - `fin library ls|search|status` for indexed libraries
 4. **Writes return deltas only.**
+   - **Decided (owner, 2026-11-19; D41):** every read returns the rev it was taken at, and every write sends the rev its author last read as `seenRev`; `fin` still plans the write at the current head, and a write whose conflict footprint changed since `seenRev` is refused with a conflict naming the other author and what changed (§6.5). Not built.
 5. **Declarative edits:** `fin apply <spec>`; paper edits from quotes; `--dry-run` everywhere.
 6. **Perception:** `fin look --at` (frame with safe zones and caption boxes), `fin look --range --grid` (contact sheet), `fin listen` (text audio summary).
 7. **Errors:** `code`, `message`, alternatives, `fix`. No prompts, pagers or colour. stdout = data, stderr = logs. Stable exit codes.
@@ -396,6 +435,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 10. **Speed:** static binary, local socket, `fin batch` (JSONL), `fin tx begin|commit`, offline validation via the linked `fin-core`.
 11. **Domain commands:** `fin asset`, `fin preset`, `fin gen`, `fin search`, `fin plugin search|info` (install is human-only by default).
 12. **One registry:** MCP tools and plugin command groups are generated into help, schema and MCP.
+    - **Decided (owner, 2026-11-19; D54):** the command registry is the single source of `fin`'s contract: each command has a stable id, optional aliases with a deprecation window, and a declared output schema checked in tests; a gate fails on a rename without an alias. Built as part of 7G.
 13. **Eval harness** scores CLI changes (§22).
 
 **Idempotency, waits and timeouts (owner decisions 2026-11-16, D3 and D4; Batch Q builds them).**
@@ -487,6 +527,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 
 - Word timings from the **aligned** transcript (§13) → blocks → line breaking → style preset → per-word animation.
 - Platform safe zones drive layout and QA.
+- **Decided (owner, 2026-11-19; D48):** a caption preset and its safe zones are copied into the record when applied, so a later release cannot move existing captions; the preset's name may be kept as provenance only. Design: which preset fields the record copies, in the plan that builds D48.
 
 ### 12.5 Lottie and SVG
 
@@ -497,6 +538,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 ### 12.6 Masks (core primitive, v1)
 
 - `mask` takes alpha from a matte asset (luma-encoded greyscale video), with feather, choke, invert and keyframes.
+  - *Superseded (owner decision 2026-11-19, D47):* an item carries a list of masks (matte asset, shape, track matte), open to plugin packs (§6.2). Until it lands (U2 stage 1's bump, or its own additive step), the single matte `mask` above is what is built.
 - Producers are plugins. The background-removal plugin comes after v1. Its model licences are to be verified: BiRefNet (MIT), MODNet (Apache-2.0), SAM2 (Apache-2.0), MediaPipe (Apache-2.0), Apple Vision. **Excluded:** RVM (GPL-3.0; copyleft repo only) and RMBG-2.0 (non-commercial).
 
 ### 12.7 Audio (`fin-audio`)
@@ -550,7 +592,8 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 
 - **Small kernel:** op log, edit engine, compositor, audio, jobs, plugin host, gateway.
 - First-party plugins are bundled and use the same API, manifest and registry protocol as third-party ones.
-- **Code plugin:** separate process, JSON-RPC over stdio, versioned host API. Written in Rust, Node, or Python.
+- **Code plugin:** separate process, ~~JSON-RPC over stdio~~ *(corrected 2026-11-19, D46)* the `fin-jobs` NDJSON envelope over stdio (as built in 8B, §27 item 24), versioned host API. Written in Rust, Node, or Python.
+  - **Decided (owner, 2026-11-19; D46):** the plugin protocol has its own version, separate from the internal worker job envelope it rides on. Not built: a plugin's hello carries the envelope's `v` and the SDK minor.
 - **Content pack:** data only. Templates, presets, skills, WGSL effects, LUTs.
 
 ### 14.2 Contributions
@@ -567,6 +610,9 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 
 **Plugins cannot define primitive ops.**
 
+- **Decided (owner, 2026-11-19; D47):** primitive ops stay kernel (D24), and four vocabularies open to plugin packs: analysis artifact kinds (publisher-qualified names), transitions (kind name plus parameters, two-input shader ABI), masks (a list per item) and generator items (an item kind whose pixels come from a pack shader) (§6.2). Not built.
+- **Decided (owner, 2026-11-19; D48):** the only public effect ABI for WGSL effects is the stage ABI the built-in effects use (multi-pass, with the pixel scale and input textures beyond the source today; its public form adds time, a seed and output larger than the layer, which no built-in has yet); the narrower `fn effect(uv, src)` form and a separately specified "ABI 2" are superseded by it. Caption styles are copied into the record when applied (§12.4).
+
 ### 14.3 Generation providers
 
 - Modalities: image, video, voice, music, SFX, dubbing.
@@ -580,11 +626,13 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 ### 14.4 Data, permissions, lifecycle
 
 - **Data:** shared-memory frames and PCM; content-addressed outputs.
+  - **Decided (owner, 2026-11-19; D46, D53):** files, model folders and runtimes reach a plugin as named handles the host resolves (plain local files underneath today), never as absolute host paths. A plugin's stored data is keyed by plugin + project + subject or session, not by a hash of the caller's rights. Not built: plugin data lives under `plugins/authdata/<plugin>/<project>/<authority key>/`, keyed by the authority hash.
 - **Permissions:** `project:read`, `project:write` (ops only), `media:read`, `net`, `gpu`, `fs:<scope>`, `hooks:modify`. Approved at install by a person; re-approved when an update adds permissions.
 - **Isolation:** cleared env, sandbox, scoped credentials (not env), lazy start, crash isolation, timeouts.
 - **Third-party code plugins before sub-project 7C** (D8): allowed. Installing one shows a high-risk warning, its permissions need a person's explicit approval, and it never auto-updates. Until 7C's `plugin` sandbox profile exists, the env allow-list, the absence of credentials, brokered egress and the in/out rules are the boundary; the profile is then enforced on every code plugin automatically, with no reinstall.
 - **Python plugins:** **wheels only.** The package bundles a hash-pinned lockfile, and `uv` installs with `--no-build` and `--require-hashes`, so no sdist builds run at install.
 - **Versioning:** `host-api` range enforced; per-project lockfile pins versions and hashes.
+  - **Decided (owner, 2026-11-19; D39, D45):** the host API gets a feature id per catalogue row; a plugin declares the features it requires and the host announces those it has; semver majors remain for removals, and a model bump no longer forces a host-API bump. The host upcasts ops written by an older plugin, so the promise of one major back for at least 12 months (first-class plugins spec §14.0 question 12) holds for writes as well as reads. This replaces the D5 note below that makes the model vocabulary part of `hostApi`. Not built. Design: the feature catalogue and the upcaster for plugin writes, in the first-class plugins plans.
   - *Owner decision 2026-11-16 (D5):* host API 1.x and the model contract are **pre-release until sub-project 11** publishes the SDKs. Before then: plugins decode model enums tolerantly, and the model vocabulary is part of `hostApi`; `SCHEMA_VERSION` is exported to TypeScript; a change in an op's meaning is a new op or mode, never a reinterpretation of existing records (upcasters only rewrite shapes, §6.6). Breaking changes inside 1.x are allowed while it is pre-release and each is listed in the changelog of `docs/specs/2026-11-15-plugins-first-class-design.md` §3.14.
 - **Developer loop:** `finisherd --plugin-dir` (8B), `fin-plugin validate <dir>` (the publisher tool; `fin` does not link the font and catalog readers an offline check needs). The manifest, permissions, plans and approvals of this section are recorded as built in `docs/specs/2026-11-07-sub-project-8-plugins-design.md` §4–5 and §23 (item 17 of §27).
 - **SDKs (MIT):** Rust, TS, Python. `fin-plugin-test`; conformance suites for codec backends, generation providers and matte producers.
@@ -627,6 +675,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
   - Every RPC declares a required scope.
   - Narrow agent and plugin scopes, delivered as credentials and never via env.
   - Devices can be listed and revoked.
+  - **Decided (owner, 2026-11-19; D53):** the principal gains an optional `subject` (the person); UI and handlers gate on scopes, never on principal kind, and the kind checks that remain sit behind named predicates; plugin data is keyed by subject or session (§14.4). The open core has no roles or membership tables. Not built: a principal is `kind`, `id`, scopes, project and branch reach and `human`. Design: where a subject comes from locally (the owner, paired devices) and the predicates, in the plan that builds D53.
 - **Transport:**
   - local socket and `127.0.0.1` locally;
   - TLS remotely with a self-signed certificate pinned at pairing (desktop shell and native clients);
@@ -634,6 +683,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
   - public TLS when hosted.
 - **Certificate rotation:** the server signs a new certificate's fingerprint with the old key before rotating. Paired clients accept it automatically. A lost key means re-pairing, with a clear UI explanation.
 - **Handshake:** protocol version (HTTP 426 on mismatch) plus capabilities.
+  - *Superseded (owner decision 2026-11-19, D39):* the client states a min/max protocol range in its hello and the two sides negotiate a version inside it; 426 answers only when the ranges do not meet. Until it is built, the hello names one version (`PROTOCOL_VERSION` 2) and 426 returns the server's range.
 - **SSH/WSL** launch and forwarding are owned by the desktop shell.
 - **Connect relay** is in `finisher-cloud`; it is not in the data path.
 - **Secrets:** OS keychain (encrypted file on headless servers and NAS); read only by `finisherd` at call time; never sent to clients, env, plugins (except per-call `ModelGateway` grants), logs or projects.
@@ -648,6 +698,8 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 
 - **Stack:** React 19, TanStack, Tailwind v4, Base UI primitives (forked from T3 and rethemed), `dnd-timeline` + `@dnd-kit/core`, the legacy timeline helpers adapted, virtualised items.
 - **State:** a store per subscription, fed by committed ops replayed through `fin-wasm`; selector reads.
+  - **Decided (owner, 2026-11-19; D50):** the server contract gains `project.list` and open/create by id (reopening sub-project 5 owner decision 20, "no project lists"; folder paths remain a local-server convenience), a `ClientContext` on agent prompts (selection, playhead, visible range), the patch-stream subscribe mode, pending ops in the WASM core and the presence channel (§6.6). Not built.
+  - **Decided (owner, 2026-11-19; D53):** the UI gates what it shows on the principal's scopes, never on its kind.
 - **Layout (CapCut-inspired):**
   - **Left rail:** Media/Libraries, Templates, Captions, Text/Lottie, Effects, Audio, Generate, Plugins.
   - **Centre:** preview with direct manipulation and safe zones.
@@ -712,6 +764,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 ## 19. Error handling
 
 - One typed error shape across Rust, napi, RPC, `fin` and plugins: `{ code, message, details, fix? }`.
+  - **Decided (owner, 2026-11-19; D51):** error codes with typed details move into one generated catalogue in contracts, the single source for `fin`, the console and clients. Not built: `FinError`'s `code` is a string and its `details` untyped. Design: the catalogue's format and generator, in the plan that builds D51.
 - Worker crashes become retryable job failures.
 - Hooks and plugins time out visibly.
 - Provider failures mark sessions `interrupted` and resumable.
@@ -913,6 +966,10 @@ Also reserved: `ui.action` (9) and `review.verdict` (10).
 - (b) S-UI1 panel confinement on the pinned Electron (first-class plugins spec §5.8).
 - (c) The standalone signed Node bundle with the `runAsNode` fuse off.
 - (d) WebGPU coverage on a real Linux desktop (AMD, X11).
+
+**Client contract gates before sub-project 9** (owner decision 2026-11-19, D49): 6F lands first, then a headless run of the real client path (connect, open, subscribe, edit, preview frame) and a skew test with a client one schema version behind the server. Both are gates. Design: the harness for both, in the plan that precedes sub-project 9.
+
+**U2 stage 1** (Batch U part 2, sub-project 4 §4.9.6) carries D40's asset identity and location and the persisted-format parts of D47 (the mask list, generator items) where they fit its bump (v9; model v8 lands first as planned). D55's traits land in U2 stages 2–3; D54 is built in 7G.
 
 ---
 
@@ -1238,6 +1295,7 @@ Spike code, evidence and the report are throwaway and live in the git-ignored `a
     - **Still outstanding:** the cross-platform and cross-host run (5B Task 15); sub-project 9's device key storage, pairing pages, `TLS_PIN_MISMATCH` and the `server.stop` dialog.
 24. **Sub-project 8B, the plugin runtime (as built, 2026-11-12):** the plugin host as implemented is recorded in `docs/specs/2026-11-07-sub-project-8-plugins-design.md` §3 and §24 (§24.1 maps every decision of its plan to As built or Deviation), which wins over this document where they differ.
     - **Shape:** a code plugin is a worker of one `plugin` family on the `fin-jobs` envelope (not a separate JSON-RPC stream, amending D8 for plugins), keyed by plugin, version, project and effective authority; commands are `plugin.command` jobs committed through the chain's `tx.commit` under the invoker with `Tx.via`; host calls are `project.snapshot`, `project.view`, `log`, `net.fetch`, `net.read`; the Rust and TypeScript SDKs and developer mode (`finisherd --plugin-dir`) are built.
+    - *Superseded in part (owner decisions 2026-11-19, D45, D46, D53); not built:* the plugin protocol gets its own version on top of this envelope, files reach a plugin as named handles, plugin data is keyed by plugin + project + subject or session instead of the effective authority, the SDKs re-export a curated set of `fin-core` types, and the host upcasts older plugins' ops (§7, §14.1, §14.4).
     - **Amendments to §16:** no plugin is OS-confined before 7C's `plugin` profile is enforced on an OS (the sandbox wording of §16 should say so, plugins spec §22 item 23); egress is brokered HTTPS with the address checks of §16 and no secret injection until 8G; `PLUGINS_UNCONFINED` shows while any enabled code plugin runs unconfined.
     - **Still outstanding:** confinement (Task 16, on 7C), the cross-platform run and budgets (Task 19), and the open owner question on an empty plugin transaction. (Hook handlers, Task 17, are built by 7F: item 27; the `fin-plugin-test` harness, Task 14, is built: plugins spec §24.4.)
 25. **Sub-project 5E, the review workflow (as built, 2026-11-12):** §6.4 ("conflicts become review items") and §11.3 (per-transaction accept/reject) as implemented are recorded in `docs/specs/2026-11-07-sub-project-5-control-plane-design.md` §8 (§8.8 maps every decision of its plan to As built or Deviation, §8.9 lists the owner decisions and review fixes, §8.10 the residuals), which wins over this document where they differ.
@@ -1247,6 +1305,7 @@ Spike code, evidence and the report are throwaway and live in the git-ignored `a
     - **Still outstanding:** the cross-platform and mixed-version run (5E Task 13); sub-project 10's verdicts and the flag; sub-project 7's delivery of `changesRequested` as a turn.
 26. **Sub-project 7B, subagents, roles, rules and approvals (as built, 2026-11-12):** §8.3 (roles, modes, command rules, approvals), §8.6 (saved prompts) and §9's `fin agent` and `fin approval` as implemented are recorded in `docs/specs/2026-11-07-sub-project-7-agent-runtime-design.md` §3–7, §9.1, §9.4, §13.1 and §15 (each 7B part marked *As built (7B)*) and §26 (§26.1 maps every decision of its plan to As built or Deviation), which wins over this document where they differ.
     - **Shape:** command rules (`allow|ask|deny` on command globs) from the `managed`, `local`, `project` (trusted only), `user` and `role` layers, combined deny > ask > allow and enforced in `finisherd`'s chain for every `agent` call against the exported registry (`packages/contracts/registry.json`); an `ask` for a running session is a durable approval card (`APPROVAL_PENDING`, exit 8) with one-time exact grants and `remember` writing a visible rule; roles are complete data (prompts, rules, tools, spawn); a session spawns children on child branches (`fin agent spawn|wait|ls|send|stop|rollback`) with budgets carved from its own, up to depth 3 and 8 live per root; per-server live limits queue runs; rollback to a run; compaction in the built-in loop; saved prompts for people.
+    - *Superseded in part (owner decisions 2026-11-19, D42, D43); not built:* a parent can also add a child as a co-writer of its own branch, with review, rollback and budgets per author; once that is built, provider-native subagents run under the parent session (§6.5, §8.1).
     - **Deviations:** child and critic branches are named with `.` (`<parent root>.<role>-<n>`, `<reviewed>.critic-<n>`); a grant is consumed in `control.db` before the write (a crash loses it, never doubles a write; owner decision); a `review.request` leaves a notice instead of ending the run; only tokens and money are carved.
     - **Not a boundary yet:** rules and approvals bind calls through the server; before 7C's profiles are in `READY` an agent's tools run unconfined (item 22).
     - **Still outstanding:** cross-platform validation (7B Task 14); 7D/7E's permission mapping and provider rollback; sub-project 10's verdicts, `AUTO_MERGE_AVAILABLE` and the `autoMerge.roles|into` console flag, so nothing merges automatically yet. (7F's `PreMerge` and `BranchReady` hooks are built: item 27.)
