@@ -237,9 +237,11 @@ fn watch(id: &str, out: &mut Progress<'_>, until: Instant) -> Result<Step, CoreE
             json!({ "ids": [id] }),
             |ev| {
                 let view = &ev["job"];
+                // A member fin does not know is skipped (arch D39), not taken for a state.
                 match ev["type"].as_str() {
                     Some("progress") => out.progress(&view["progress"]),
-                    _ => out.state(view),
+                    Some("state" | "item") => out.state(view),
+                    _ => return Flow::Continue,
                 }
                 if terminal(view) {
                     done = Some(view.clone());

@@ -13,11 +13,18 @@
 // is answered by at most one prove; every failed prove is audited (`auth.fail`, aggregated per
 // credential kind per minute) and the fifth on one connection closes it. Nonces and MACs are
 // never logged, audited or put in an error.
-import type { FinError, Principal } from "@finisher/contracts";
+//
+// The hello also negotiates the protocol (arch D39): `protocolVersion` is the highest version in
+// both the client's `protocol` range and the server's. When they do not meet, the answer is the
+// server's newest version and range without the handshake fields, and the next prove fails
+// `PROTOCOL_MISMATCH` (counted, not audited: no credential was tried). `handlers.ts` spreads
+// this answer after its own `protocolVersion`, so the one here wins.
+import { type FinError, HELLO_DEFAULT_PROTOCOL, negotiateProtocol, type Principal, type ProtocolRange } from "@finisher/contracts";
 import { Context, Effect } from "effect";
 import type { Audit } from "../control/audit.ts";
 import type { Connection, Connections, CredentialRef, Transport } from "../connections.ts";
 import { finError } from "../errors.ts";
+import { SERVER_PROTOCOL } from "../protocol-range.ts";
 import { CONSOLE, isProved, LOCAL } from "../principal.ts";
 import { b64u, helloProof, NONCE_BYTES, nonce, proveMac, sameMac } from "./crypto.ts";
 import type { Keys } from "./keys.ts";
@@ -31,9 +38,13 @@ export interface HelloRequest {
   readonly env?: string | undefined;
   readonly endpoint?: string | undefined;
   readonly credential?: CredentialRef | undefined;
+  readonly protocol?: ProtocolRange | undefined;
 }
 
 export interface HelloAnswer {
+  readonly protocolVersion: number;
+  /** The server's range, only when the client's does not meet it. */
+  readonly protocol?: ProtocolRange;
   readonly envId?: string;
   readonly endpoint?: string;
   readonly serverNonce?: string;
@@ -55,6 +66,8 @@ export interface HandshakeDeps {
   readonly audit: Audit;
   readonly credentials?: CredentialLookup;
   readonly revoke?: CredentialRevoke;
+  /** The range this server speaks (tests); `SERVER_PROTOCOL` by default. */
+  readonly protocol?: ProtocolRange;
 }
 
 const UNAUTHENTICATED_FIX =
@@ -62,6 +75,17 @@ const UNAUTHENTICATED_FIX =
 
 export function unauthenticated(reason: string): FinError {
   return finError("UNAUTHENTICATED", "this connection has not proved a credential", { reason }, UNAUTHENTICATED_FIX);
+}
+
+/** A prove after a hello whose range did not meet the server's (arch D39): "update needed". */
+function protocolMismatch(serverRange: ProtocolRange, clientRange: ProtocolRange): FinError {
+  const shown = (r: ProtocolRange) => (r.min === r.max ? `${r.min}` : `${r.min}–${r.max}`);
+  return finError(
+    "PROTOCOL_MISMATCH",
+    `this Finisher server speaks protocol ${shown(serverRange)} and the client ${shown(clientRange)}`,
+    { serverRange, clientRange },
+    "Update the older of the two: the Finisher app or command, or the Finisher server.",
+  );
 }
 
 export class Handshake {
@@ -87,7 +111,17 @@ export class Handshake {
    */
   hello(conn: Connection | undefined, endpoint: string, req: HelloRequest): Effect.Effect<HelloAnswer, FinError> {
     return Effect.suspend(() => {
-      if (req.clientNonce === undefined || conn === undefined) return Effect.succeed({});
+      const server = this.deps.protocol ?? SERVER_PROTOCOL;
+      const protocolVersion = negotiateProtocol(server, req.protocol);
+      if (protocolVersion === undefined) {
+        if (conn !== undefined) {
+          conn.hello = undefined;
+          conn.mismatch = { serverRange: server, clientRange: req.protocol ?? HELLO_DEFAULT_PROTOCOL };
+        }
+        return Effect.succeed({ protocolVersion: server.max, protocol: server });
+      }
+      if (conn !== undefined) conn.mismatch = undefined;
+      if (req.clientNonce === undefined || conn === undefined) return Effect.succeed({ protocolVersion });
       const clientNonce = b64u.decode(req.clientNonce);
       if (clientNonce === null || clientNonce.length !== NONCE_BYTES) {
         return Effect.fail(
@@ -107,6 +141,7 @@ export class Handshake {
         ...(key === undefined ? {} : { expected: proveMac(key, envId, endpoint, serverNonce, clientNonce) }),
       };
       return Effect.succeed({
+        protocolVersion,
         envId,
         endpoint,
         serverNonce: b64u.encode(serverNonce),
@@ -122,6 +157,13 @@ export class Handshake {
       if (conn === undefined) return Effect.fail(unauthenticated("unknownConnection"));
       if (isProved(conn.principal)) {
         return Effect.fail(finError("INVALID_REQUEST", "this connection has already proved its credential", {}, "prove once per connection"));
+      }
+      const mismatch = conn.mismatch;
+      if (mismatch !== undefined) {
+        conn.mismatch = undefined;
+        conn.failures++;
+        if (conn.failures >= MAX_PROVE_FAILURES) connections.link(clientId)?.closeAfterReply();
+        return Effect.fail(protocolMismatch(mismatch.serverRange, mismatch.clientRange));
       }
       const hello = conn.hello;
       conn.hello = undefined;
