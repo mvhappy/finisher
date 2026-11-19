@@ -30,6 +30,8 @@ reference = []
 testing = []
 
 [dev-dependencies]
+# `layout::testing`'s fixed-advance measurer: the eval corpus's caption cases (tests/corpus_layers.rs).
+fin-core = { path = "../fin-core", features = ["test-measurer"] }
 # Golden digests in tests/reference.rs, which also runs on WASI.
 blake3 = "1"
 fin-compositor = { path = ".", features = ["reference", "testing"] }

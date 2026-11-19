@@ -598,17 +598,21 @@ fn budget_frame_1080() {
         .unwrap();
     let size = Size::new(1920, 1080);
     t.render(0, size).unwrap();
+    // Every frame of the template after the warm-up one, twice (58 renders).
     let mut times = Vec::new();
-    for f in 0..9 {
+    for f in (1..30).chain(1..30) {
         let start = Instant::now();
-        t.render(f + 1, size).unwrap();
+        t.render(f, size).unwrap();
         times.push(start.elapsed().as_secs_f64() * 1000.0);
     }
     times.sort_by(f64::total_cmp);
     let median = times[times.len() / 2];
+    let p95 = times[(times.len() * 95).div_ceil(100) - 1];
     eprintln!(
-        "budget_frame_1080: median {median:.2} ms (min {:.2}, max {:.2})",
-        times[0], times[8]
+        "budget_frame_1080: median {median:.2} ms, p95 {p95:.2} ms (min {:.2}, max {:.2}, n {})",
+        times[0],
+        times[times.len() - 1],
+        times.len()
     );
     let strict = std::env::var("FIN_STRICT_TIMING").is_ok_and(|v| v == "1");
     if strict && !cfg!(debug_assertions) {

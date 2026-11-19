@@ -529,7 +529,7 @@ Also (Decision 27): `apps/finisherd/src/media/template-gate.ts` (the commit gate
 
 **Failing tests first:** the scenario run before the goldens exist fails; `no_layer_unavailable_in_corpus` (every eval corpus project rendered by the reference: no `LAYER_UNAVAILABLE {reason: notYet}`).
 
-- [ ] Tests → FAIL; bless; `rtk pnpm e2e`, the full set → PASS. **Commit** `test(e2e): the layers scenario`.
+- [x] Tests → FAIL; bless; `rtk pnpm e2e`, the full set → PASS. **Commit** `test(e2e): the layers scenario`.
 
 ### Task 26: Performance and Linux validation (controller-run) — tier: opus (controller)
 
@@ -537,7 +537,7 @@ Also (Decision 27): `apps/finisherd/src/media/template-gate.ts` (the commit gate
 
 Linux x86_64 here (a Linux x86_64 host with lavapipe, and a hardware Vulkan adapter if present): measure and record in the spec: Lottie frame at 1080p (budget ≤ 5 ms), caption block raster (≤ 2 ms), `fin look` warm on the `layers` scenario (≤ 300 ms p95 per frame with a hardware adapter; lavapipe informational), blur at radius 200 on a 1080p layer, group rendering cost for 16-deep nesting; T1 rows on lavapipe and the hardware adapter for every new stage. **Recorded for other hosts, not run blind** (see "Needs macOS or Windows"): every T1 row on Metal, D3D12 and WARP; thorvg builds on Apple clang (arm64) and MSVC (x64); SVG and caption T0 hashes on arm64; matte H.264 4:0:0 through VideoToolbox and Media Foundation; the reference-machine budget rows.
 
-- [ ] Run, record, and file residuals. **Commit** `docs(tasks): 6D Linux validation`.
+- [x] Run, record, and file residuals. **Commit** `docs(tasks): 6D Linux validation`.
 
 ### Task 27: Spec as built, notices and tracker — tier: sonnet — G
 
@@ -545,7 +545,7 @@ Linux x86_64 here (a Linux x86_64 host with lavapipe, and a hardware Vulkan adap
 
 **Files:** Modify `docs/specs/2026-11-07-sub-project-6-media-engine-design.md` (revision 6: a new section "Sub-batch 6D as built" with each decision marked **As built** / **Deviation**: Decision 2's independent bump (amending §4.4's "shared with sub-project 8"), Decision 14 (no sanitised-tree cache entry), Decision 5's processed-size rule, Decision 11's group size, Decision 22's SVT-AV1 matte on every OS in 6D; Decision 9's matte applied before crop and coverage; the SVG sanitiser in `fin-probe` rather than `fin-graphics::svg` (spec §18); SVG text shaped by usvg/harfrust with pinned fonts, not through `fin-text` (spec §11.2); owner decision 8 run on Linux first (Batches); Decision 26 frame blending (§10.2 and §22 item 5 were amended by Task 28's review fix; check them against the as-built note, arch §12.8); "As built (6D)" notes in §4.3, §4.4, §5.1, §11, §17, §18, §19; arch §27 pointer per spec header rule), `THIRD_PARTY_NOTICES.md` (final check), the branch's `.work/` handoff file (every task ticked with its commit, reviewers, residuals), `docs/specs/2026-11-07-sub-project-8-plugins-design.md` §3.9, §10.3 and §10.4 ("schema 7 carries plugins and mattes together" → 6D's bump carried `AssetKind::Matte`; 8H takes its own next number for `Project.plugins` and qualified kinds).
 
-- [ ] **Commit** `docs: 6D as built`.
+- [x] **Commit** `docs: 6D as built`.
 
 ## Needs macOS or Windows (recorded, not built blind)
 
