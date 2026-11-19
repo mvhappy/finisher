@@ -1,31 +1,34 @@
 # sp7g-d9-model
 
 ## Goal
-Plan 7G Task 9: `asset.update` in the model (schema 8), with owner decisions OD3, OD11 (pins
-follow the file) and OD12 (one op, no `asset.refresh`; format changes refused), recorded in
-spec 7 §11.1, arch §8.5 and the plan's Decision 11.
+Plan 7G Task 9: `asset.update` in the model (schema 8, DB 10 `m0010_asset_update`), owner
+decisions OD3, OD11 (pins follow the file), OD12 (one op; format changes refused); as built
+in spec 7 §11.1, arch §8.5 and the plan's Decision 11.
 
 ## Status
-- `home/sp7g-a1-groundwork` (d718df8a) merged; no schema or migration collision.
-- sp7g-d9h-rerun-mode (8358ddd2) merged at 64e72b09; the four two-hop tests run and
-  pass (ef4bf47d).
-- Update over an unpin: `REMOVED`, then `SAME_PARAM` (unpin touches `sha256`);
-  `Footprint.follows` now covers both (verified).
+- Merged: `sp7g-a1-groundwork` (d718df8a), `sp7g-d9h-rerun-mode` (8358ddd2, at 64e72b09),
+  integration `sp4c-edit-breadth` (2e6883ca, at ef0f3fe1; TASKS.md deletion kept; no
+  schema or migration collision). Two-hop tests un-ignored and passing (ef4bf47d).
+
+## Sub-project 7G: workspace artifacts and the full `fin` (tracker, this branch)
+- [x] Task 9: `asset.update` in the model. Mutants: inverse restores only `path`: killed
+  by `update_inverse_restores`, `update_replaces_fields_keeps_id`,
+  `merge_and_cherry_pick_carry_update`, `update_lottie_slots_missing`; `tooShort` compares
+  the asset's old duration: killed by `update_too_short_refused`, `update_rebase_footprint`.
 
 ## Next step
-- Full set on ef4bf47d (sp7g-d9h-rerun-mode merged at 64e72b09, two-hop tests on).
+- Full set on the merged head; then ready for review/merge.
 
 ## Blockers/questions
 - `home/sp6e-j` also takes host API 1.5.0 (schema 7): the second to land takes 1.6
   (`HOST_API`, `PLUGIN_HOST_API`, the `MODEL_SCHEMAS` row) — coordinator's call.
+- The 7G batch table and Task 1's tick (map 1,014 tokens, margin 486) were in the retired
+  TASKS.md; they belong to `sp7g-a1-groundwork`'s handoff.
 - Probe gaps (channel layout, pre-schema-5 rotation): Gitea issue #9.
 
 ## Last verification
-- Full set, pinned 1.99.1. At 9c1022e3: fmt PASS; clippy PASS; workspace tests 5209
-  pass, 1 FAIL (branch-caused: schema 8 needs host API 1.5 + `MODEL_SCHEMAS` row,
-  fixed a6d92e60; `fin-plugin-api` 95 PASS). At a6d92e60: `pnpm test` 1 FAIL
-  (branch-caused: plugin-sdk `MODEL_SCHEMA` 7, fixed f5c7e4e8; its tests 27 PASS).
-- At f5c7e4e8: gates 40/40 PASS; e2e PASS (4 of 20 scenarios skipped, no GPU);
-  sandbox:suite 61 PASS, 0 fail (14 host skips); final `pnpm test` 5152 pass, 1 FAIL:
-  `projects.test.ts` moved-project `LEASE_LOST`, passes alone and passed in the first
-  run (flaky, not branch code).
+- At f5c7e4e8 (pinned 1.99.1): fmt, clippy, gates 40/40, e2e (4 of 20 skipped, no GPU),
+  sandbox:suite 61/0 PASS; workspace tests and `pnpm test` PASS after the two
+  branch-caused fixes (a6d92e60 host API 1.5, f5c7e4e8 SDK schema 8); `projects.test.ts`
+  `LEASE_LOST` flaky (#258).
+- At ef4bf47d+1 (pre-integration): fmt, clippy PASS; workspace tests 5220 pass, 0 fail.

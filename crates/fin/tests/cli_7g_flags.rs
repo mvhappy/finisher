@@ -54,7 +54,7 @@ fn map_margin_recorded() {
     let run = fin(&dir, &dir, &[]);
     assert_eq!(run.code, 0, "{}", run.stdout);
     let tokens = run.stdout.len() / 4;
-    // The number `TASKS.md` records as the map's margin under 1,500 tokens.
+    // The margin under 1,500 tokens that Task 1 records in the 7G tracker (`.work/`).
     eprintln!(
         "map: {} chars, {tokens} tokens (chars/4), margin {}",
         run.stdout.len(),
