@@ -5,6 +5,7 @@ import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { log } from "./lib.mjs";
+import { untag } from "./ids.mjs";
 
 export const GOLDEN_DIR = fileURLToPath(new URL("./reel-golden", import.meta.url));
 
@@ -23,9 +24,11 @@ export function blessing(env = process.env) {
  * A mismatch names the first differing entry and leaves the actual value beside the golden
  * (`<name>.actual`, git-ignored by its suffix) for a diff; with `plans` (the full plans the
  * golden summarises) it also writes them to `<name without .json>.plans.actual.json`, so a
- * difference between hosts can be bisected down to the plan field.
+ * difference between hosts can be bisected down to the plan field. Device tags (random per run)
+ * are compared as `<tag>` (`untag`).
  */
-export function checkGolden(name, actual, { dir = GOLDEN_DIR, bless = blessing(), plans } = {}) {
+export function checkGolden(name, tagged, { dir = GOLDEN_DIR, bless = blessing(), plans } = {}) {
+  const actual = untag(tagged);
   const path = join(dir, name);
   const text = `${JSON.stringify(actual, null, 2)}\n`;
   if (bless) {
@@ -41,7 +44,7 @@ export function checkGolden(name, actual, { dir = GOLDEN_DIR, bless = blessing()
   let where = `${name}.actual`;
   if (plans !== undefined) {
     const plansName = `${name.replace(/\.json$/, "")}.plans.actual.json`;
-    writeFileSync(join(dir, plansName), `${JSON.stringify(plans, null, 2)}\n`);
+    writeFileSync(join(dir, plansName), `${JSON.stringify(untag(plans), null, 2)}\n`);
     where += ` and ${plansName}`;
   }
   throw new Error(`${name} differs from its golden: ${firstDifference(actual, expected)} (actual in ${where})`);
@@ -71,11 +74,11 @@ export const withoutEngine = ({ textEngine, ...rest }) => rest;
 
 /**
  * One frame's golden entry: `{t, sha256, captions, layers}`. `sha256` digests the plan without
- * its `textEngine`; `captions` is the measured shape of each caption layer, so a change of
+ * its `textEngine` and with its device tags as `<tag>` (`untag`), so it is the same every run; `captions` is the measured shape of each caption layer, so a change of
  * layout shows without hashing.
  */
 export function frameGolden(t, plan) {
-  return { t, sha256: digest(withoutEngine(plan)), captions: captionSummary(plan), layers: layerSummary(plan) };
+  return { t, sha256: digest(untag(withoutEngine(plan))), captions: captionSummary(plan), layers: layerSummary(plan) };
 }
 
 /** The measured shape of each caption layer of a frame plan (`layout` is null when unmeasured). */

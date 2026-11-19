@@ -14,6 +14,7 @@ import { failure } from "./history-lib.mjs";
 import { audioSummary, checkGolden, cubicBezier, digest, engineProblem, frameGolden, hashTree, withoutEngine } from "./reel-lib.mjs";
 import { realFonts } from "./reel-real.mjs";
 import { withAgentsOff } from "./cli-guard.mjs";
+import { tagOf, tagged, untag } from "./ids.mjs";
 
 const step = (n, text) => log(`step ${n}: ${text}`);
 
@@ -107,11 +108,10 @@ export async function run() {
 
     step(1, "project; tracks A2 (music), C1 (captions), V2 (overlays)");
     fin(sd, tmp, ["project", "create", project, "--name", "Reel"]);
-    assertEqual(
-      ["audio", "caption", "video"].map((kind) => f(["track", "add", "--kind", kind]).bindings.$track),
-      ["t3", "t4", "t5"],
-      "track ids",
-    );
+    // Ids carry the device tag (spec 4 §4.9.1): learn it from the first track, then name the rest.
+    const tracks = ["audio", "caption", "video"].map((kind) => f(["track", "add", "--kind", kind]).bindings.$track);
+    const id = tagged(tagOf(tracks[0]));
+    assertEqual(tracks, ["t3", "t4", "t5"].map(id), "track ids");
 
     step(2, "assets: an A/V MP4, a PNG, a dotLottie with a text slot, a WAV");
     await writeFixture(join(project, "shot.mp4"), 15);
@@ -129,24 +129,24 @@ export async function run() {
       ["--at", "0", "--dur", "10s"],
       ["--at", "end", "--in", "2s", "--dur", "6s"],
       ["--at", "end", "--in", "1s", "--dur", "14s"],
-    ].map((a) => f(["clip", "insert", "--track", "t1", "--asset", "a1", ...a]));
+    ].map((a) => f(["clip", "insert", "--track", "t1", "--asset", id("a1"), ...a]));
     assertEqual(
       inserts.map((o) => [o.bindings.$clip, o.bindings.$audio, o.resolved.audio.track]),
-      [["c1", "c2", "t2"], ["c3", "c4", "t2"], ["c5", "c6", "t2"]],
+      [[id("c1"), id("c2"), "t2"], [id("c3"), id("c4"), "t2"], [id("c5"), id("c6"), "t2"]],
       "linked audio on A1 by default",
     );
     // c3 and its audio c4 at 3/2: source 2 s..11 s over 6 s.
-    f(["param", "set", "c3", "speed", "3/2"]);
-    f(["param", "set", "c4", "speed", "3/2"]);
-    assertEqual(f(["image", "insert", "--track", "t5", "--at", "1s", "--asset", "a2", "--dur", "5s"]).bindings, { $image: "img1" }, "image");
-    assertEqual(f(["graphic", "insert", "--track", "t5", "--at", "8s", "--template", "a3", "--slot", "title=Reel"]).bindings, { $graphic: "g1" }, "graphic");
-    assertEqual(f(["clip", "insert", "--track", "t3", "--at", "0", "--asset", "a4", "--dur", "30s"]).bindings, { $clip: "c7" }, "music");
-    f(["param", "set", "c7", "audio.gain", "-6dB"]);
-    f(["param", "set", "c7", "audio.fadeIn", "2s"]);
+    f(["param", "set", id("c3"), "speed", "3/2"]);
+    f(["param", "set", id("c4"), "speed", "3/2"]);
+    assertEqual(f(["image", "insert", "--track", id("t5"), "--at", "1s", "--asset", id("a2"), "--dur", "5s"]).bindings, { $image: id("img1") }, "image");
+    assertEqual(f(["graphic", "insert", "--track", id("t5"), "--at", "8s", "--template", id("a3"), "--slot", "title=Reel"]).bindings, { $graphic: id("g1") }, "graphic");
+    assertEqual(f(["clip", "insert", "--track", id("t3"), "--at", "0", "--asset", id("a4"), "--dur", "30s"]).bindings, { $clip: id("c7") }, "music");
+    f(["param", "set", id("c7"), "audio.gain", "-6dB"]);
+    f(["param", "set", id("c7"), "audio.fadeIn", "2s"]);
 
     step(4, "captions offline: the face and a Hebrew fallback pinned, both missing, unmeasured");
     writeFileSync(join(project, "words.json"), JSON.stringify(WORDS));
-    const imported = f(["caption", "import", "--track", "t4", "--words", "words.json", "--style", "preset:bold"]);
+    const imported = f(["caption", "import", "--track", id("t4"), "--words", "words.json", "--style", "preset:bold"]);
     assertEqual(imported.resolved.fonts.planned.map((p) => [p.key, p.source.entry]), PINNED, "planned pins");
     assertEqual(imported.resolved.items, ["$cap1", "$cap2", "$cap3"], "caption blocks");
     // The font summary is published after the commit.
@@ -156,7 +156,7 @@ export async function run() {
       return codes.length === 2 ? st : undefined;
     }, 10_000);
     assertEqual(missing.fonts.missing.map((m) => [m.key, m.reason]), PINNED.map(([key]) => [key, "offline"]), "missing fonts");
-    assertEqual(missing.fonts.unmeasured, ["cap1", "cap2", "cap3"].map((item) => ({ item, reason: "font missing" })), "unmeasured captions");
+    assertEqual(missing.fonts.unmeasured, ["cap1", "cap2", "cap3"].map((item) => ({ item: id(item), reason: "font missing" })), "unmeasured captions");
     const captionLines = (view) => view.lines.filter((l) => / C1 /.test(l));
     const offlineLines = captionLines(f(["view"]));
     assertEqual(offlineLines.length, 3, "caption lines in the view");
@@ -197,15 +197,15 @@ export async function run() {
 
     step(6, "keyframed overlay opacity (easeOut); a dissolve between c1 and c3, crossfade on the linked audio");
     // A segment takes the EARLIER keyframe's interp, so easeOut goes on the first of the two.
-    f(["keyframe", "set", "img1", "opacity", "--at", "0", "0", "--interp", "easeOut"]);
-    f(["keyframe", "set", "img1", "opacity", "--at", "4s", "1"]);
-    const dissolve = f(["transition", "set", "--between", "c1", "c3", "--kind", "dissolve", "--dur", "1s"]);
+    f(["keyframe", "set", id("img1"), "opacity", "--at", "0", "0", "--interp", "easeOut"]);
+    f(["keyframe", "set", id("img1"), "opacity", "--at", "4s", "1"]);
+    const dissolve = f(["transition", "set", "--between", id("c1"), id("c3"), "--kind", "dissolve", "--dur", "1s"]);
     assertEqual(
       dissolve.resolved.transitions.map((t) => [t.between, t.track]),
-      [[["c1", "c3"], "t1"], [["c2", "c4"], "t2"]],
+      [[[id("c1"), id("c3")], "t1"], [[id("c2"), id("c4")], "t2"]],
       "the dissolve and its linked audio crossfade",
     );
-    assertEqual(dissolve.bindings, { $transition: "tr1", $transition2: "tr2" }, "transition ids");
+    assertEqual(dissolve.bindings, { $transition: id("tr1"), $transition2: id("tr2") }, "transition ids");
 
     step(7, "30 s; view, frame and audio plans equal the goldens");
     const status = f(["status"]);
@@ -216,27 +216,27 @@ export async function run() {
     assertEngines(final.plans, "final");
     // The overlay (img1 from 1 s, keyframes at 0 and 4 s of the item) eases out: near 1 at 4.9 s
     // (not the linear 0.975), and at 1 s into the item the cubic-bezier(0, 0, 0.58, 1) value.
-    const late = opacityAt(f, "img1", "4.9s");
+    const late = opacityAt(f, id("img1"), "4.9s");
     if (!(late > 0.99) || late === 0.975) throw new Error(`img1 opacity at 4.9s should be eased (> 0.99, not 0.975): ${late}`);
-    const early = opacityAt(f, "img1", "2s");
+    const early = opacityAt(f, id("img1"), "2s");
     const wantEarly = cubicBezier(0, 0, 0.58, 1, 0.25);
     if (Math.abs(early - wantEarly) > 1e-3 || Math.abs(early - 0.25) < 0.05) {
       throw new Error(`img1 opacity 1 s into the item should be the eased ${wantEarly.toFixed(4)} (linear is 0.25): ${early}`);
     }
     checkGolden("frames.json", final.golden, { plans: final.plans });
     const audio = f(["eval", "audio", "--range", "0..30s"]).plan;
-    checkGolden("audio.json", { range: "0..30s", sha256: digest(audio), items: audioSummary(audio) });
-    if (!audio.items.some((i) => i.item === "c7" && i.gain[0].db[0] === -6 && i.gain[0].shapes?.[0]?.kind === "fadeIn")) {
+    checkGolden("audio.json", { range: "0..30s", sha256: digest(untag(audio)), items: audioSummary(audio) });
+    if (!audio.items.some((i) => i.item === id("c7") && i.gain[0].db[0] === -6 && i.gain[0].shapes?.[0]?.kind === "fadeIn")) {
       throw new Error("the music should fade in at -6 dB");
     }
 
     step(8, "an overflowing caption is refused; deleting c3 prunes both transitions, undo restores them");
     const long = Array.from({ length: 40 }, (_, i) => `overflowing${i}`).join(" ");
-    failure(raw(["caption", "set-text", "cap1", long]), "CAPTION_OVERFLOW", 3, "caption set-text");
-    const deleted = f(["clip", "delete", "c3"]);
+    failure(raw(["caption", "set-text", id("cap1"), long]), "CAPTION_OVERFLOW", 3, "caption set-text");
+    const deleted = f(["clip", "delete", id("c3")]);
     const removed = (diff) => diff.changes.filter((c) => c.kind === "transition" && c.change === "removed").map((c) => c.id);
-    assertEqual(removed(deleted.diff), ["tr1", "tr2"], "transitions pruned by deleting c3");
-    if (f(["view"]).lines.some((l) => / tr\d /.test(l))) throw new Error("a transition is left after deleting c3");
+    assertEqual(removed(deleted.diff), [id("tr1"), id("tr2")], "transitions pruned by deleting c3");
+    if (f(["view"]).lines.some((l) => / tr\d+(_[0-9a-z]{4})? /.test(l))) throw new Error("a transition is left after deleting c3");
     f(["undo"]);
     const { rev, ...restored } = f(["view"]);
     assertEqual(restored, withoutRev(view), "view after undo");
