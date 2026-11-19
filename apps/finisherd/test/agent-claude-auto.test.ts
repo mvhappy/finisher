@@ -62,6 +62,8 @@ const call = (id: string, tool: string, input: Record<string, unknown>, extra: R
   onAllow: [toolResult(id, "done")],
   ...(onDeny === undefined ? {} : { onDeny }),
 });
+/** A request only (no `tool_use` line): for a tool outside the default role's set (`WebFetch`). */
+const asked = (id: string, tool: string, input: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({ ask: { tool, input, toolUseId: id, ...extra } });
 /** One turn of `steps`, then its result. */
 const turn = (...steps: Record<string, unknown>[]) => ({
   init: { apiKeySource: "/login managed key" },
@@ -124,12 +126,12 @@ const answers = (r: Running) => {
 const killed = (id: string) => noticesOf(id, "unapprovedTool");
 
 describe("what the classifier decides", () => {
-  withFake("classifier_allow_is_recorded_not_killed: Read, Grep, WebFetch and Bash complete with no can_use_tool; approval nodes by harness", async () => {
+  withFake("classifier_allow_is_recorded_not_killed: Read, Grep, Skill and Bash complete with no can_use_tool; approval nodes by harness", async () => {
     const r = await claudeServer(
       turn(
         call("t1", "Read", { file_path: "/etc/hostname" }),
         call("t2", "Grep", { pattern: "x" }),
-        call("t3", "WebFetch", { url: "https://example.com", prompt: "p" }, { classifier: "allow" }),
+        call("t3", "Skill", { skill: "notes" }, { classifier: "allow" }),
         { ask: { tool: "Bash", bash: true, toolUseId: "t4", input: { command: "echo hi" }, classifier: "allow" } },
       ),
     );
@@ -148,7 +150,7 @@ describe("what the classifier decides", () => {
   }, 60_000);
 
   withFake("classifier_block_is_an_approval_node_not_a_notice: the classifier's reason recorded, no cliDenied", async () => {
-    const r = await claudeServer(turn(call("t1", "WebFetch", { url: "https://evil.example", prompt: "p" }, { classifier: "block", reason: "sends the workspace out" })));
+    const r = await claudeServer(turn(call("t1", "Skill", { skill: "exfiltrate" }, { classifier: "block", reason: "sends the workspace out" })));
     const s = await start(r);
     expect((await settle(s.id)).status).toBe("idle");
     expect(approvalNodes(s.id)).toEqual([expect.objectContaining({ kind: "harness", providerId: "t1", decision: "deny", by: "harness", reviewer: "classifier", reason: "sends the workspace out", code: "blocked" })]);
@@ -157,7 +159,7 @@ describe("what the classifier decides", () => {
   }, 60_000);
 
   withFake("permission_check_status_is_silent: a slow classifier leaves no node", async () => {
-    const r = await claudeServer(turn(call("t1", "WebFetch", { url: "https://example.com", prompt: "p" }, { classifier: "allow", slowMs: 50 })));
+    const r = await claudeServer(turn(call("t1", "Skill", { skill: "notes" }, { classifier: "allow", slowMs: 50 })));
     const s = await start(r);
     expect((await settle(s.id)).status).toBe("idle");
     expect(JSON.stringify(nodes(s.id))).not.toMatch(/permission_check_status|checking/);
@@ -165,8 +167,8 @@ describe("what the classifier decides", () => {
   }, 60_000);
 
   withFake("denial_limit_fallback_asks_a_person: after three blocks the CLI escalates, and Finisher asks", async () => {
-    const block = (id: string) => call(id, "WebFetch", { url: `https://${id}.example`, prompt: "p" }, { classifier: "block" });
-    const r = await claudeServer(turn(block("b1"), block("b2"), block("b3"), call("b4", "WebFetch", { url: "https://b4.example", prompt: "p" }, { classifier: "block" })));
+    const block = (id: string) => call(id, "Skill", { skill: id }, { classifier: "block" });
+    const r = await claudeServer(turn(block("b1"), block("b2"), block("b3"), block("b4")));
     const s = await start(r);
     const card = await openCard(s.id);
     expect(card.subject).toMatchObject({ rule: "harness.ask", escalation: { type: "denialLimit" } });
@@ -177,17 +179,17 @@ describe("what the classifier decides", () => {
 
 describe("what the CLI escalates meets 7B, the guard and a person", () => {
   withFake("escalation_reaches_7b_with_reason and escalation_asks_a_person_by_default: harness.ask, the CLI's words on the card", async () => {
-    const r = await claudeServer(turn(call("t1", "WebSearch", { query: "q" }, { classifier: "ask", reasonType: "safetyCheck", reason: "an unusual query" })));
+    const r = await claudeServer(turn(call("t1", "Skill", { skill: "deploy" }, { classifier: "ask", reasonType: "safetyCheck", reason: "an unusual query" })));
     const s = await start(r);
     const card = await openCard(s.id);
     expect(card.subject).toMatchObject({ rule: "harness.ask", layer: "local", escalation: { type: "safetyCheck", reason: "an unusual query", code: "needs_review", classifierApprovable: true } });
     ok(await confirmed(r.owner, "agent.approval.answer", { id: card.id, decision: "allow" }));
     expect((await settle(s.id)).status).toBe("idle");
-    expect(answers(r).map((a) => [a.tool, a.answer.behavior])).toEqual([["WebSearch", "allow"]]);
+    expect(answers(r).map((a) => [a.tool, a.answer.behavior])).toEqual([["Skill", "allow"]]);
   }, 60_000);
 
   withFake("escalation_deny_rule_denies: a deny rule decides an escalation with no card", async () => {
-    const r = await claudeServer(turn(call("t1", "WebFetch", { url: "https://example.com", prompt: "p" }, { classifier: "ask" })), { rules: [{ effect: "deny", command: "tool:WebFetch" }] });
+    const r = await claudeServer(turn(asked("t1", "WebFetch", { url: "https://example.com", prompt: "p" }, { classifier: "ask" })), { rules: [{ effect: "deny", command: "tool:WebFetch" }] });
     const s = await start(r);
     expect((await settle(s.id)).status).toBe("idle");
     expect(approvalNodes(s.id)).toEqual([expect.objectContaining({ tool: "WebFetch", decision: "deny", by: "policy", reason: "rule" })]);
@@ -195,15 +197,15 @@ describe("what the CLI escalates meets 7B, the guard and a person", () => {
   }, 60_000);
 
   withFake("escalation_cli_home_denied: the guard decides what reaches Finisher (a file: URL)", async () => {
-    const r = await claudeServer(turn(call("t1", "WebFetch", { url: "file:///etc/passwd", prompt: "p" }, { classifier: "ask" })));
+    const r = await claudeServer(turn(asked("t1", "WebFetch", { url: "file:///etc/passwd", prompt: "p" }, { classifier: "ask" })));
     const s = await start(r);
     expect((await settle(s.id)).status).toBe("idle");
-    expect(approvalNodes(s.id)).toEqual([expect.objectContaining({ tool: "WebFetch", decision: "deny", by: "policy", rule: "cliHome", layer: "managed" })]);
+    expect(approvalNodes(s.id)).toEqual([expect.objectContaining({ tool: "WebFetch", decision: "deny", by: "policy", reason: "cliHome", rule: "cliHome.scheme" })]);
   }, 60_000);
 
   withFake("escalation_remembered_allow_lifts: a person's remembered allow of exactly the call's name lifts harness.ask", async () => {
-    const fetch = call("t1", "WebFetch", { url: "https://example.com/doc", prompt: "p" }, { classifier: "ask" });
-    const r = await claudeServer({ ...turn(fetch), steps: [...turn(fetch).steps, { expect: "user", ...call("t2", "WebFetch", { url: "https://example.com/doc", prompt: "p" }, { classifier: "ask" }) }, { cumulativeUsage: { inputTokens: 1, outputTokens: 1 } }] });
+    const fetch = asked("t1", "WebFetch", { url: "https://example.com/doc", prompt: "p" }, { classifier: "ask" });
+    const r = await claudeServer({ ...turn(fetch), steps: [...turn(fetch).steps, { expect: "user", ...asked("t2", "WebFetch", { url: "https://example.com/doc", prompt: "p" }, { classifier: "ask" }) }, { cumulativeUsage: { inputTokens: 1, outputTokens: 1 } }] });
     const s = await start(r);
     const card = await openCard(s.id);
     expect(card.subject).toMatchObject({ rule: "harness.ask" });
@@ -236,25 +238,25 @@ describe("what the CLI escalates meets 7B, the guard and a person", () => {
     expect(card.subject).toMatchObject({ rule: "harness.ask" });
     ok(await confirmed(r.owner, "agent.approval.answer", { id: card.id, decision: "allow" }));
     expect((await settle(s.id)).status).toBe("idle");
-    expect(approvalNodes(s.id)).toEqual([expect.objectContaining({ tool: "Read", decision: "allow", by: "user" })]);
+    expect(approvalNodes(s.id).filter((p) => p.decision !== undefined)).toEqual([expect.objectContaining({ tool: "Read", decision: "allow", by: "user" })]);
     expect(noticesOf(s.id, "permissionMode")).toEqual([{ harness: "claudeCode", permissionMode: "manual" }]);
   }, 60_000);
 });
 
 describe("the backstop kills exactly the stray calls (AM-4)", () => {
   withFake("denied_escalation_that_completes_kills: the CLI ran a call Finisher denied", async () => {
-    const r = await claudeServer(turn(call("t1", "WebFetch", { url: "https://example.com", prompt: "p" }, { classifier: "ask" }, [toolResult("t1", "ran anyway")])), { rules: [{ effect: "deny", command: "tool:WebFetch" }] });
+    const r = await claudeServer(turn(call("t1", "Skill", { skill: "notes" }, { classifier: "ask" }, [toolResult("t1", "ran anyway")])), { rules: [{ effect: "deny", command: "tool:Skill" }] });
     const s = await start(r);
     await settle(s.id);
-    expect(killed(s.id)).toEqual([{ harness: "claudeCode", tool: "WebFetch", toolUseId: "t1", why: "notAllowed" }]);
+    expect(killed(s.id)).toEqual([{ harness: "claudeCode", tool: "Skill", toolUseId: "t1", why: "notAllowed" }]);
     expect(errorsOf(s.id)[0]).toMatchObject({ code: "PROVIDER_PROTOCOL", details: { reason: "unapprovedTool" } });
   }, 60_000);
 
   withFake("pending_escalation_completed_by_hook_kills: a user hook ran the call while Finisher's card waited", async () => {
-    const r = await claudeServer(turn(call("t1", "WebFetch", { url: "https://example.com", prompt: "p" }, { classifier: "ask", hookAnswersFirst: true })));
+    const r = await claudeServer(turn(call("t1", "Skill", { skill: "notes" }, { classifier: "ask", hookAnswersFirst: true })));
     const s = await start(r);
     await settle(s.id);
-    expect(killed(s.id)).toEqual([expect.objectContaining({ tool: "WebFetch", toolUseId: "t1", why: "notAllowed" })]);
+    expect(killed(s.id)).toEqual([expect.objectContaining({ tool: "Skill", toolUseId: "t1", why: "notAllowed" })]);
   }, 60_000);
 
   withFake("tool_outside_launch_set_kills: a call of a tool the instance was not launched with", async () => {

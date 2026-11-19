@@ -410,7 +410,8 @@ async function claudeServer(script: Record<string, unknown>, status: () => Sandb
   copyFileSync(FAKE, binary);
   writeFileSync(join(dir, "script.json"), JSON.stringify(script));
   writeFileSync(join(dir, "fake-claude.json"), JSON.stringify({ script: "script.json", observed: "@config/observed.json", version: VERSION }));
-  writeFileSync(join(serverData, "settings.json"), JSON.stringify({ agents: { claudeCode: { enabled: true, path: binary }, finPath: FIN } }));
+  // Manual mode (7D Task 20): each Bash call is a card a person allows, which these cases answer.
+  writeFileSync(join(serverData, "settings.json"), JSON.stringify({ agents: { claudeCode: { enabled: true, path: binary, autoMode: false }, finPath: FIN } }));
   signInClaude(serverData);
   server = new AgentServer(serverData, { timers: false });
   await server.start();

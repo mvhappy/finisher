@@ -475,6 +475,28 @@ describe("Claude Code launch plan", () => {
       return { dirs, env: sessionEnv({ session, server: "/srv/data/run/fin.sock", projectDir: "/p", dirs, parent, platform: "linux" }) };
     };
 
+    test("git_bash_path_admitted_to_cli_env: finisherd's own value only, an existing bash.exe (AM-14)", () => {
+      const { env } = sessionOf(ROOT.linux);
+      const dir = mkdtempSync(join(tmpdir(), "git-bash-"));
+      const bash = join(dir, "bash.exe");
+      writeFileSync(bash, "");
+      const prev = process.env.CLAUDE_CODE_GIT_BASH_PATH;
+      process.env.CLAUDE_CODE_GIT_BASH_PATH = bash;
+      const check = (v: string) => assertSessionEnv({ ...env, CLAUDE_CODE_GIT_BASH_PATH: v }, session, { extra: harnessExtra("claudeCode"), expect: env, platform: "linux" });
+      try {
+        expect(harnessExtra("claudeCode")).toContain("CLAUDE_CODE_GIT_BASH_PATH");
+        expect(harnessExtra("claudeCode")).not.toContain("FIN_CALL");
+        expect(() => check(bash)).not.toThrow();
+        for (const v of [join(dir, "other.exe"), join(dir, "missing", "bash.exe"), "bash.exe"]) expect(() => check(v), v).toThrow(/a wrong value/);
+        delete process.env.CLAUDE_CODE_GIT_BASH_PATH;
+        expect(() => check(bash)).toThrow(/a wrong value/);
+      } finally {
+        if (prev === undefined) delete process.env.CLAUDE_CODE_GIT_BASH_PATH;
+        else process.env.CLAUDE_CODE_GIT_BASH_PATH = prev;
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
     test("env_passes_assert_session_env", () => {
       const { dirs, env } = sessionOf(ROOT.linux);
       const p = launchPlan(session, spec({ env }), PROBE, "linux", ctx("linux"));

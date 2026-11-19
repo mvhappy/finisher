@@ -67,7 +67,7 @@ export interface Denial {
 
 /** What the mapper asks the instance's permission prompts (`RequestPort`). */
 /** The backstop's fix (module docs): a user hook answered a call Finisher must decide. */
-export const UNAPPROVED_FIX = "a hook or skill in your Claude Code configuration answered a tool call itself, or Claude Code ran a call Finisher refused or never launched it with; remove that allow decision from your configuration, then resume the session";
+export const UNAPPROVED_FIX = "a hook or skill in your Claude Code configuration answered a tool call itself, or Claude Code ran a call Finisher refused or did not launch it with; remove that allow decision from your configuration, then resume the session";
 
 export interface PromptMemory {
   /** Whether a prompt of this turn named the call (else its denial is the CLI's own). */

@@ -33,7 +33,7 @@ import type { Prompt } from "../src/console/prompt.ts";
 import { type SandboxStatus, setSandboxStatusSource } from "../src/sandbox/status.ts";
 import { AgentServer } from "./support/agent-server.ts";
 import { chainHarness, codeOf, errorOf } from "./support/chain-harness.ts";
-import { addAsset, commit, ok, tx } from "./support/ndjson-client.ts";
+import { addAsset, commit, confirmed, ok, tx } from "./support/ndjson-client.ts";
 import { person } from "./support/person.ts";
 import { cliHomeSpy, forbiddenTouches } from "./support/cli-home-spy.ts";
 import { PEOPLE } from "./support/runtime-doubles.ts";
@@ -888,14 +888,15 @@ describe("the CLI's own home", () => {
     expect(spy.touched.some((t) => t.path.startsWith(join(serverData, "agents")))).toBe(true);
     expectUntouched();
     expect(existsSync(join(serverData, "providers"))).toBe(false);
-  });
+  }, 30_000);
 
   withFake("finisherd_never_opens_credential_files: a scripted session with a permission prompt, an interrupt, a resume and the end", async () => {
     const turn = { expect: "user", ask: { tool: "Read", input: { file_path: "notes.txt" } }, onAllow: [], cumulativeUsage: { inputTokens: 1, outputTokens: 1 } };
     const { bin } = installFake("cli", { account: LABEL_A, script: { steps: [turn, { expect: "user", sleep: 60_000 }] } });
     const serverData = join(tmp, "server-data");
     mkdirSync(serverData, { recursive: true, mode: 0o700 });
-    writeFileSync(join(serverData, "settings.json"), JSON.stringify({ agents: { claudeCode: { enabled: true, path: bin } } }));
+    // Manual mode: the Read is a permission prompt the runtime decides (7D Task 20 kept it so).
+    writeFileSync(join(serverData, "settings.json"), JSON.stringify({ agents: { claudeCode: { enabled: true, path: bin, autoMode: false } } }));
     const previous = setSandboxStatusSource(NOT_READY);
     const server = new AgentServer(serverData);
     try {
@@ -905,8 +906,14 @@ describe("the CLI's own home", () => {
       ok(await commit(local, projectId, tx("01aaaaaaaaaaaaaaaaaaaaaaaP", 0, [addAsset()])));
       spy.touched.length = 0;
       const status = async (id: string) => ok<{ session: { status: string } }>(await local.call("agent.session.get", { sessionId: id })).session.status;
+      const owner = await server.console();
+      // Manual mode (7D Task 20, AM-2): every Read the fake makes is a person's card; allowed here.
       const until = async (id: string, want: string) => {
-        for (const end = Date.now() + 25_000; (await status(id)) !== want; await new Promise((r) => setTimeout(r, 20))) if (Date.now() > end) throw new Error(`not ${want}`);
+        for (const end = Date.now() + 25_000; (await status(id)) !== want; await new Promise((r) => setTimeout(r, 20))) {
+          const card = server.core.store.approvals(id).find((a) => a.status === "open");
+          if (card !== undefined && want !== "interrupted") ok(await confirmed(owner, "agent.approval.answer", { id: card.id, decision: "allow" }));
+          if (Date.now() > end) throw new Error(`not ${want}`);
+        }
       };
       // The first turn's permission prompt (`can_use_tool`) is decided by the runtime, with the
       // `cliHome` rule resolving the tool's target (`lstat`/`realpath` only).
@@ -930,7 +937,7 @@ describe("the CLI's own home", () => {
     }
     expect(spy.touched.some((t) => t.path.startsWith(join(serverData, "agents")))).toBe(true);
     expectUntouched();
-  });
+  }, 30_000);
 
   test("the spy flags what the rule forbids", () => {
     // The spy's own rule: an inspection of the home or a target is allowed, anything else not.

@@ -7,7 +7,7 @@
 import { symlinkSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir, userInfo } from "node:os";
 import { delimiter, join, sep } from "node:path";
-import { AgentProvidersSuccess, type FinError, type ProviderInfo, type Session } from "@finisher/contracts";
+import { AgentProvidersSuccess, type FinError, type ProviderInfo } from "@finisher/contracts";
 import { sandboxStatus } from "@finisher/fin-node";
 import { Effect, Exit, Schema } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
@@ -27,7 +27,6 @@ import {
 import { accountCheck, accountKey } from "../src/agent/cli/account.ts";
 import type { ClaudeCodeResidual } from "../src/agent/claude/residuals.ts";
 import { findGitBash, gitBashMissing } from "../src/agent/claude/git-bash.ts";
-import { assertSpawnEnv, harnessExtra } from "../src/agent/sandbox-env.ts";
 import { providerLine } from "../src/agent/console.ts";
 import type { SessionSandboxDeps } from "../src/agent/sandbox.ts";
 import { readAgentSettings } from "../src/agent/settings.ts";
@@ -419,7 +418,8 @@ describe("detection", () => {
     expect(line.account).toBeUndefined();
     // Task 11: the account as its keyed hash only (`claude/account.ts`).
     expect(line.accountHash).toMatch(/^[0-9a-f]{8}$/);
-    expect(Object.keys(line).sort()).toEqual(["accountHash", "authMethod", "capabilities", "detected", "enabled", "floor", "harness", "signedIn", "supported", "version"]);
+    // `warnings`: the documented residuals (7D Task 20 item 11), never a label or token.
+    expect(Object.keys(line).sort()).toEqual(["accountHash", "authMethod", "capabilities", "detected", "enabled", "floor", "harness", "signedIn", "supported", "version", "warnings"]);
     // The schema holds `accountHash` to 8 hex characters.
     expect(() => Schema.decodeUnknownSync(AgentProvidersSuccess)({ ...answer, providers: [{ ...line, accountHash: label }] })).toThrow();
     expect(() => Schema.decodeUnknownSync(AgentProvidersSuccess)({ ...answer, providers: [{ ...line, accountHash: "0a1b2c3d" }] })).not.toThrow();
@@ -449,7 +449,7 @@ describe("detection", () => {
     // Explicitly off: the line says so, and the CLI is looked for but never run.
     settings({ agents: { claudeCode: { enabled: false } } });
     const { dir, marker } = installMarker("off");
-    const info = await Effect.runPromise(claudeProviderInfo({ sandbox: d, pathEnv: dir }));
+    const info = await Effect.runPromise(claudeProviderInfo({ sandbox: d, pathEnv: dir, residuals: [] }));
     expect(info).toMatchObject({
       harness: "claudeCode",
       detected: true,
@@ -621,26 +621,4 @@ describe("Git Bash on Windows (7D Task 20, AM-14)", () => {
     expect(src).toMatch(/if \(platform !== "win32"\) return \{ path, version, floor: CLAUDE_FLOOR, \.\.\.auth \}/);
   });
 
-  test("git_bash_path_admitted_to_cli_env: finisherd's own value only, an existing bash.exe", () => {
-    const dir = mkdtempSync(join(tmpdir(), "git-bash-"));
-    const bash = join(dir, "bash.exe");
-    writeFileSync(bash, "");
-    const prev = process.env.CLAUDE_CODE_GIT_BASH_PATH;
-    process.env.CLAUDE_CODE_GIT_BASH_PATH = bash;
-    try {
-      expect(harnessExtra("claudeCode")).toContain("CLAUDE_CODE_GIT_BASH_PATH");
-      expect(harnessExtra("claudeCode")).not.toContain("FIN_CALL");
-      const s = { id: "01JC8Z5Q3M4N6P7R8S9T0VWXYZ", harness: "claudeCode" } as Session;
-      expect(() => assertSpawnEnv({ CLAUDE_CODE_GIT_BASH_PATH: bash }, s, "win32")).not.toThrow();
-      for (const v of [join(dir, "other.exe"), join(dir, "missing", "bash.exe"), "bash.exe", ""]) {
-        expect(() => assertSpawnEnv({ CLAUDE_CODE_GIT_BASH_PATH: v }, s, "win32"), v).toThrow(/session environment is wrong/);
-      }
-      delete process.env.CLAUDE_CODE_GIT_BASH_PATH;
-      expect(() => assertSpawnEnv({ CLAUDE_CODE_GIT_BASH_PATH: bash }, s, "win32")).toThrow(/session environment is wrong/);
-    } finally {
-      if (prev === undefined) delete process.env.CLAUDE_CODE_GIT_BASH_PATH;
-      else process.env.CLAUDE_CODE_GIT_BASH_PATH = prev;
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
 });

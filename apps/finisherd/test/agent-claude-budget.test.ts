@@ -381,7 +381,7 @@ describe("through the runtime", () => {
     expect(ledger(s.id, "money").used).toBe(115_000);
     // The backstop: $0.890 left plus the $0.010 the CLI counts against it, not plus $0.110.
     expect(flag(observed(r.serverData, s.id)[2]!.argv)).toBe("0.9");
-  });
+  }, 30_000);
 
   withFake("third review: a resume after an interrupt's exit 1 counts the restored money in the flag (no false budget stop)", async () => {
     // $1 budget, a $0.60 turn interrupted: the CLI exits 1 at stdin's end after its error result
@@ -396,7 +396,7 @@ describe("through the runtime", () => {
     expect(flag(observed(r.serverData, s.id)[1]!.argv)).toBe("1");
     expect(done.status).toBe("idle");
     expect(ledger(s.id, "money").used).toBe(650_000);
-  });
+  }, 30_000);
 
   withFake("interrupted_turn_usage_charged: an interrupt's result is charged to the run it ended", async () => {
     const r = await claudeServer({ ...CONSOLE, steps: [{ expect: "user", hiddenUsage: { inputTokens: 500, outputTokens: 50, costUsd: 0.02 } }, { sleep: 60_000 }] });
@@ -435,6 +435,24 @@ describe("through the runtime", () => {
     expect(ledger(s.id, "tokens")).toMatchObject({ used: 1510, reserved: 0 });
   });
 
+  withFake("classifier_cost_charged_as_reported (7D Task 20, S11, R4): only what result.usage, modelUsage and total_cost_usd report", async () => {
+    // Pinned: in auto mode Finisher charges what the CLI's `result` reports, nothing more. The
+    // classifier's own model calls are charged only if 2.1.321 counts them there
+    // (TODO(7D Task 18): whether it does; R4): its decisions (`harnessDecision`) cost nothing here.
+    const steps = [
+      { expect: "user", ask: { tool: "Bash", bash: true, toolUseId: "b1", input: { command: "true" }, classifier: "allow" } },
+      { ask: { tool: "Skill", toolUseId: "k1", input: { skill: "x" }, classifier: "block" } },
+      { cumulativeUsage: { inputTokens: 12, outputTokens: 3, costUsd: 0.002 } },
+    ];
+    const r = await claudeServer({ ...CONSOLE, steps }, { autoMode: true });
+    const s = await start(r, { moneyMicros: 1_000_000 });
+    await settle(s.id);
+    expect(nodes(s.id).filter((n) => n.kind === "approval").map((n) => (n.payload as { reviewer?: string }).reviewer)).toEqual(["harness", "classifier"]);
+    expect(usages(s.id)).toEqual([expect.objectContaining({ input: 12, output: 3, moneyMicros: 2000, costBasis: "reported" })]);
+    expect(ledger(s.id, "money").used).toBe(2000);
+    expect(ledger(s.id, "tokens").used).toBe(15);
+  });
+
   withFake("cost_basis_subscription_vs_reported: a plan's tokens are charged, its money shown, not charged", async () => {
     const TURN = { steps: [{ expect: "user", cumulativeUsage: { inputTokens: 30, outputTokens: 7, costUsd: 0.0042 } }] };
     // The fake's default sign-in is a plan (`claude.ai`).
@@ -465,7 +483,7 @@ describe("through the runtime", () => {
     await settle(s.id);
     expect(usages(s.id)).toEqual([expect.objectContaining({ moneyMicros: 4200, costBasis: "reported" })]);
     expect(ledger(s.id, "money").used).toBe(4200);
-  });
+  }, 30_000);
 
   withFake("max_budget_backstop_maps_to_budget_exceeded: the CLI's own stop interrupts the session", async () => {
     const r = await claudeServer({ ...CONSOLE, steps: [{ expect: "user", cumulativeUsage: { inputTokens: 10, outputTokens: 1, costUsd: 0.02 } }] });

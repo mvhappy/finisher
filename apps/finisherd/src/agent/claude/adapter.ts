@@ -280,7 +280,7 @@ export function ClaudeCodeAdapter(deps: ClaudeDeps): ProviderAdapter {
             return n === null ? [] : [n];
           },
           usage,
-          requests: deps.requests?.() ?? claudePermissions({ rerun }),
+          requests: deps.requests?.() ?? claudePermissions({ rerun, escalations: mode === "auto" }),
           // A `Bash` call's window opens as its `tool_use` is decoded (AM-5).
           ...(deps.attribution === undefined ? {} : { announce: (id: string, tool: string, input: unknown) => deps.attribution!.announced(s.id, id, tool, input) }),
           ...(spec.gate === undefined ? {} : { gate: spec.gate, projection: () => turnProjection(deps.remaining?.(s.id).tokens ?? null, deps.turnEstimateTokens) }),

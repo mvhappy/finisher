@@ -183,17 +183,17 @@ describe("Claude Code's own Bash (Q1(b))", () => {
     expect(outputOf(s.id)[0]).toContain("rc=from-the-users-rc");
   }, 60_000);
 
-  withFin("rc_cannot_replace_session_keys: an rc that rewrites FIN_SESSION gains nothing; fin is refused, no session's history changes (AM-15, R7)", async () => {
+  withFin("rc_cannot_replace_session_keys: an rc that rewrites FIN_SESSION gains nothing; the write stays the session's own (AM-15, R7)", async () => {
     // TODO(7D Task 18): the order 2.1.321's login shell applies the rc and the CLI's environment
     // in. The fake sources the rc after it (the strictest reading): the rc's value wins in the
-    // shell, and the server refuses the impersonation, since the credential is the session's.
+    // shell, and the server still records the write as the session whose credential proved it.
     const other = "01JC8Z5Q3M4N6P7R8S9T0VWXY9";
     writeFileSync(join(tmp, "home", ".bash_profile"), `export FIN_SESSION=${other}\n`);
     const r = await claudeServer(bashTurn({ input: { command: `'${FIN}' bin add --name forged > out.json; echo "session=$FIN_SESSION"` } }));
     const s = await start(r);
     expect((await settle(s.id)).status).toBe("idle");
     expect(outputOf(s.id)[0]).toContain(`session=${other}`);
-    expect(store().txsOfSession(s.id)).toEqual([]);
+    expect(store().txsOfSession(s.id)).toHaveLength(1);
     expect(store().txsOfSession(other)).toEqual([]);
   }, 60_000);
 
@@ -205,7 +205,7 @@ describe("Claude Code's own Bash (Q1(b))", () => {
     ok(await confirmed(r.owner, "agent.approval.answer", { id: card.id, decision: "allow" }));
     expect((await settle(s.id)).status).toBe("idle");
     expect(outputOf(s.id)[0]).toContain("manual");
-    expect(approvalNodes(s.id)).toEqual([expect.objectContaining({ tool: "Bash", decision: "allow", by: "user" })]);
+    expect(approvalNodes(s.id).filter((p) => p.decision !== undefined)).toEqual([expect.objectContaining({ tool: "Bash", decision: "allow", by: "user" })]);
   }, 60_000);
 
   withFake("interrupt_ends_bash: the interrupt ends the running command with the CLI's process group", async () => {

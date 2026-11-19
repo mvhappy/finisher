@@ -194,7 +194,10 @@ describe("a turn through the runtime", () => {
     const done = await settle(r, s.id);
     expect(done.status, JSON.stringify(errors(nodes(s.id)))).toBe("idle");
     const ns = nodes(s.id);
-    const content = ns.filter((n) => n.kind !== "notice");
+    // In auto mode (the default, 7D Task 20) the user's MCP tool ran with no prompt: the CLI's
+    // own allow is an approval node `by: "harness"` before its result (AM-3).
+    expect(ns.filter((n) => n.kind === "approval").map((n) => n.payload)).toEqual([expect.objectContaining({ kind: "harness", providerId: "toolu_1", decision: "allow", by: "harness" })]);
+    const content = ns.filter((n) => n.kind !== "notice" && n.kind !== "approval");
     expect(kinds(content)).toEqual(["userMessage", "reasoning", "assistantMessage", "toolCall", "toolResult", "assistantMessage", "usage"]);
     expect(content[1]!.payload).toEqual({ text: "Look first.", encrypted: { signature: "c2ln" } });
     expect(content[2]!.payload).toEqual({ role: "assistant", blocks: [{ type: "text", text: "Hello" }] });
@@ -764,9 +767,9 @@ describe("the instance", () => {
     await run(w.provider.startTurn({ runId: "r1", text: "go" }));
     await waitFor(w, "turnCompleted");
     await until(async () => ((await readProbeCache(w.serverData))[0]?.result.initPending === undefined ? true : undefined));
-    // The gate held `turnStarted` back until the init passed, then released it first; the
-    // result's per-model split is a notice (Task 9).
-    expect(w.events.map((e) => e.type)).toEqual(["turnStarted", "usage", "notice", "turnCompleted"]);
+    // The gate held the instance's own events back until the init passed, then released them
+    // first (the start notices, then `turnStarted`); the result's per-model split is a notice (Task 9).
+    expect(w.events.map((e) => e.type)).toEqual(["notice", "notice", "turnStarted", "usage", "notice", "turnCompleted"]);
   });
 });
 
@@ -968,11 +971,12 @@ describe("review of Task 7", () => {
     await run(w.provider.startTurn({ runId: "r2", text: "two" }));
     await completed(2);
     // Nothing held or released twice: each turn's events once (2.1.321 is tested: no untested notice).
-    expect(w.events.map((e) => e.type)).toEqual(["turnStarted", "usage", "notice", "turnCompleted", "turnStarted", "usage", "notice", "turnCompleted"]);
+    // The instance's start notices (`permissionMode`, `bashSandbox`: 7D Task 20) come first, once.
+    expect(w.events.map((e) => e.type)).toEqual(["notice", "notice", "turnStarted", "usage", "notice", "turnCompleted", "turnStarted", "usage", "notice", "turnCompleted"]);
     await run(w.provider.startTurn({ runId: "r3", text: "three" }));
     await waitFor(w, "exited");
-    expect(w.events.slice(8).map((e) => e.type)).toEqual(["turnStarted", "turnFailed", "exited"]);
-    expect(w.events[9]).toMatchObject({ error: { code: "PROVIDER_VERSION", details: { missing: "isolation", item: "init:output_style" } } });
+    expect(w.events.slice(10).map((e) => e.type)).toEqual(["turnStarted", "turnFailed", "exited"]);
+    expect(w.events[11]).toMatchObject({ error: { code: "PROVIDER_VERSION", details: { missing: "isolation", item: "init:output_style" } } });
     expect(JSON.stringify(w.events)).not.toContain("never");
   });
 
@@ -1269,7 +1273,7 @@ describe("auto mode's start notices and Windows' Git Bash (7D Task 20)", () => {
       await run(w.provider.startTurn({ runId: "r1", text: "go" }));
       await waitFor(w, "turnCompleted");
       expect(named(w, "permissionMode")).toEqual([{ harness: "claudeCode", permissionMode: autoMode ? "auto" : "manual" }]);
-      expect(w.spawns[0]!.argv).toContain(autoMode ? "auto" : "manual");
+      expect(w.spawns.at(-1)!.argv).toContain(autoMode ? "auto" : "manual");
       await w.close();
     }
   });
@@ -1299,6 +1303,7 @@ describe("auto mode's start notices and Windows' Git Bash (7D Task 20)", () => {
     await run(w.provider.startTurn({ runId: "r1", text: "go" }));
     await waitFor(w, "turnCompleted");
     expect(named(w, "rulesAdvisory")).toEqual([{ harness: "claudeCode", count: 2, message: "in auto mode, tool rules apply only to calls Claude Code escalates" }]);
+    await w.close();
     const manual = await openWatched(oneTurn, { autoMode: false, toolRules: 2 });
     await run(manual.provider.startTurn({ runId: "r1", text: "go" }));
     await waitFor(manual, "turnCompleted");

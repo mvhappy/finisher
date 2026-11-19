@@ -66,6 +66,11 @@ const clip = (s: string) => s.slice(0, 64);
 export interface PortOptions {
   /** Whether `tool_use_id` is a call an earlier instance of the session announced. */
   readonly rerun?: (toolUseId: string) => boolean;
+  /**
+   * The instance runs in auto mode: a prompt is an escalation and its `request` carries why the
+   * CLI asks (7D Task 20 item 6). In manual mode every prompt is Finisher's own `ask` list's.
+   */
+  readonly escalations?: boolean;
 }
 
 /** The answer to a prompt that is never asked of the runtime: `body` on the prompt's own path. */
@@ -124,7 +129,7 @@ export function claudePermissions(opts: PortOptions = {}): RequestPort {
           // Verified on 2.1.321 (7D Task 0, s2a): with Decision 4's `ask` list every tested call
           // sent `can_use_tool` (Read in and outside the workspace, Glob, Grep, Bash, WebFetch,
           // Edit and Write in the workspace); a write outside it never does (module docs).
-          return ask(id, r.tool_name, r.input, r.tool_use_id, undefined, escalationOf(r));
+          return ask(id, r.tool_name, r.input, r.tool_use_id, undefined, opts.escalations === true ? escalationOf(r) : undefined);
         case "mcp_message": {
           const m = r.message as { id?: unknown; params?: { name?: unknown; arguments?: unknown } };
           if (r.server_name !== MCP_SERVER || !isMcpToolCall(r.message)) return { answer: encodeAnswer(id, mcpReply(r.server_name, r.message, [])) };
