@@ -223,7 +223,8 @@ const RULE_FIELDS = {
  * summary, comment or reason (review text is content).
  */
 const TxWord = Schema.String.check(Schema.isPattern(/^[0-9A-Za-z._:-]{1,128}$/));
-const BranchIdWord = Schema.String.check(Schema.isPattern(/^[0-9A-Za-z]{1,64}$/));
+/** A branch id, tagged since U2 stage 1 (`br1_7kq3`, spec 4 §4.9.1). */
+const BranchIdWord = Schema.String.check(Schema.isPattern(/^[0-9A-Za-z]{1,59}(_[0-9a-hjkmnp-tv-z]{4})?$/));
 /** A role's name, as `branch_policy.autoMerge.roles` holds it (7B Task 12). */
 const RoleWord = Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/), Schema.isMaxLength(64));
 const PolicyWord = Schema.Struct({
