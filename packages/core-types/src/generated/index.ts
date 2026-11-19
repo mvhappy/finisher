@@ -8026,9 +8026,9 @@ export interface FeedColour {
   transfer: Transfer;
 }
 /**
- * The GPU a feed is computed on (Decision 14): the capability report's adapter identity
- * ([`GpuAdapter`]), its `driver_id` the compositor's digest of the driver's name and version,
- * so a driver update makes another feed. Software adapters (lavapipe, WARP) have one too.
+ * The GPU a feed is computed on (module docs): the adapter's backend, name and PCI ids,
+ * whether it is a CPU adapter, and its driver's identity. Software adapters (lavapipe, WARP)
+ * have one too.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "FeedGpu".
@@ -8036,7 +8036,15 @@ export interface FeedColour {
 export interface FeedGpu {
   backend: string;
   device: number;
+  /**
+   * 16 lower-case hex digits: the compositor's driver identity, or for an adapter without
+   * driver strings the digest of its backend, name and OS build (module docs).
+   */
   driverId: string;
+  /**
+   * The adapter's name as the backend reports it.
+   */
+  name: string;
   software: boolean;
   vendor: number;
 }
@@ -8057,6 +8065,10 @@ export interface FeedMeta {
   frames: number;
   gpu: FeedGpu;
   height: number;
+  /**
+   * Requested times not shown from inside the video ([`crate::frames::out_of_range`]).
+   */
+  outOfRange: number;
   /**
    * The source's rotation, applied to every frame (frames are upright).
    */
@@ -8636,6 +8648,10 @@ export interface FramesResult {
   gpu: FeedGpu;
   height: number;
   key: string;
+  /**
+   * Requested times not shown from inside the video ([`crate::frames::out_of_range`]).
+   */
+  outOfRange: number;
   /**
    * An HDR source was tone-mapped to SDR.
    */

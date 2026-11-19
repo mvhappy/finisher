@@ -61,6 +61,7 @@ pub(crate) fn rotate(bytes: &[u8], coded: Size, bpp: usize, rotation: Rotation) 
 mod gpu {
     use fin_core::CoreError;
     use fin_media::Size;
+    use fin_media::frames::gpu::os_build;
     use fin_media::jobs::{FeedFormat, FeedGpu};
 
     use super::{bpp, coded_size, rotate};
@@ -88,18 +89,21 @@ mod gpu {
 
     impl Gpu {
         /// The identity a frame feed made on this device is keyed by (6B-2 plan Decision 14):
-        /// the adapter's backend, PCI ids, whether it is a CPU adapter, and the driver's
+        /// the adapter's backend, name, PCI ids, whether it is a CPU adapter, and the driver's
         /// identity digest ([`crate::driver_id`]), as the capability report's `GpuAdapter`
-        /// carries them.
+        /// carries them; an adapter without driver strings (Metal) is identified by its
+        /// backend, name and the OS build instead (`fin_media::frames::gpu`).
         pub fn feed_gpu(&self) -> FeedGpu {
             let a = self.info();
-            FeedGpu {
-                backend: a.backend,
-                vendor: a.vendor,
-                device: a.device,
-                software: a.software,
-                driver_id: a.driver_id,
-            }
+            FeedGpu::identify(
+                &a.backend,
+                &a.name,
+                a.vendor,
+                a.device,
+                a.software,
+                &a.driver_id,
+                os_build().as_deref(),
+            )
         }
     }
 }

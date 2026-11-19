@@ -4,16 +4,22 @@
 //! - **Times:** one feed frame per requested time, in the order given: the frame `frame_at`
 //!   shows there (a time past the source shows its last frame, reported `out_of_range`).
 //! - **Stride:** original frames `0, n, 2n, …`: `⌈frames / n⌉` of them.
-//! - **Rate:** times `start + k/fps` for `k = 0, 1, …` while they are before the end (the
-//!   range's end, or the source's duration, whichever is first), each through `frame_at`;
-//!   `start` is the range's start, else 0. A range is only taken with a rate (a stride counts
-//!   presented frames, which the host cannot place in time before decoding; a time list names
-//!   its own times).
+//! - **Rate:** times `start + k/fps` for `k = 0, 1, …` while they are before the end: the
+//!   range's end or the **video track's** end, whichever is first (review S1: not
+//!   `MediaInfo.duration`, the longest track, which an audio track can outlast the video by),
+//!   each through `frame_at`; `start` is the range's start, else 0. A range is only taken with
+//!   a rate (a stride counts presented frames, which the host cannot place in time before
+//!   decoding; a time list names its own times).
 //!
 //! The host plans the count from the probe ([`sample_count`]: `MediaInfo.video.frames` and
-//! `duration`); the worker takes that count from the params and samples its own table
-//! ([`sample_frames`]), so the two agree on the items before the decode, and a table that
-//! disagrees with the plan is `PLAN_MISMATCH {reason: frames}`.
+//! `duration`, which has no video-track end, so a rate's count is an upper bound); the worker
+//! takes that count from the params and samples its own table ([`sample_frames`]): exactly the
+//! count for times and strides, at most it for a rate, which ends at the table's end. A table
+//! that disagrees with the plan is `PLAN_MISMATCH {reason: frames}`.
+//!
+//! **Out-of-range times are reported** (spec §10.2; [`out_of_range`]): a requested time outside
+//! the video shows its first or last frame and is counted, and a rate's planned times past the
+//! video's end are counted (and not sampled). A rate that keeps none is `SOURCE_OUT_OF_RANGE`.
 
 use fin_core::{CoreError, Rational};
 use serde_json::json;
@@ -103,9 +109,11 @@ fn at(table: &SampleTable, s: Rational) -> FeedSample {
     }
 }
 
-/// The `count` feed frames of `sample` on `table` (module docs): `PLAN_MISMATCH {reason:
+/// The feed frames of `sample` on `table` for a planned `count` (module docs): `count` of
+/// them, or for a rate the planned times before the video's end. `PLAN_MISMATCH {reason:
 /// frames}` when the planned count does not fit the table (a stride past its last frame, a
-/// time list of another length).
+/// time list of another length, a rate planned short of the table's own count);
+/// `SOURCE_OUT_OF_RANGE` when a rate's every time is past the video's end.
 pub fn sample_frames(
     table: &SampleTable,
     sample: &FramesSample,
@@ -148,11 +156,30 @@ pub fn sample_frames(
         }
         FramesSample::Rate { fps } => {
             let start = range.map_or(Rational::zero(), |r| r.start);
+            let video_end = Rational::new(table.end_ticks().max(0), table.timescale() as i64)
+                .map_err(|e| mismatch(e.message, count, table.len()))?;
+            let end = range.map_or(video_end, |r| r.end.min(video_end));
+            let n = rate_count(start, end, *fps);
+            if n > count as u128 {
+                return Err(mismatch(
+                    format!("{count} frames planned at {fps} fps; the video holds {n}"),
+                    count,
+                    table.len(),
+                ));
+            }
+            if n == 0 {
+                return Err(CoreError::new(
+                    "SOURCE_OUT_OF_RANGE",
+                    format!("every planned time is past the video's end at {video_end} s"),
+                )
+                .with_details(json!({ "outOfRange": count, "videoEnd": video_end.to_string() }))
+                .with_fix("ask for a range that starts before the video's end"));
+            }
             let step = Rational::from_int(1)
                 .checked_div(*fps)
                 .map_err(|_| mismatch("a rate of 0".into(), count, table.len()))?;
-            let mut out = Vec::with_capacity(count as usize);
-            for k in 0..count as i64 {
+            let mut out = Vec::with_capacity(n as usize);
+            for k in 0..n as i64 {
                 let t = Rational::from_int(k)
                     .checked_mul(step)
                     .and_then(|o| start.checked_add(o))
@@ -162,4 +189,12 @@ pub fn sample_frames(
             Ok(out)
         }
     }
+}
+
+/// The requested times a feed of `planned` frames did not show from inside the video (spec
+/// §10.2): the sampled ones out of range (shown as the first or last frame) plus the planned
+/// ones a rate did not sample past the video's end.
+pub fn out_of_range(planned: u32, samples: &[FeedSample]) -> u32 {
+    let shown = samples.iter().filter(|s| s.out_of_range).count() as u32;
+    planned.saturating_sub(samples.len() as u32) + shown
 }

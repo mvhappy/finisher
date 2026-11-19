@@ -21,11 +21,12 @@
 //! frameFeedBytes}`); a source with a display side under 16 makes no feed
 //! (`MEDIA_LIMIT {limit: frameFeedSize}`).
 
+pub mod gpu;
 pub mod index_bin;
 mod sample;
 mod size;
 
-pub use sample::{FeedSample, sample_count, sample_frames};
+pub use sample::{FeedSample, out_of_range, sample_count, sample_frames};
 pub use size::feed_size;
 
 use fin_core::CoreError;
@@ -55,6 +56,10 @@ pub const CHUNK_BYTES: u64 = 16 << 20;
 pub const INDEX_FILE: &str = "index.bin";
 /// The feed's facts in the entry ([`crate::jobs::FeedMeta`]).
 pub const FEED_FILE: &str = "feed.json";
+
+/// The `MEDIA_LIMIT` reasons a feed is refused with (`details.limit`): too many bytes, too many
+/// frames, a source too small (a display side under [`MIN_FEED_SIDE`], review S3).
+pub const FEED_LIMITS: [&str; 3] = ["frameFeedBytes", "frameFeedFrames", "frameFeedSize"];
 
 /// `frames-<k>.bin`, the name of chunk `k`.
 pub fn chunk_name(k: u16) -> String {

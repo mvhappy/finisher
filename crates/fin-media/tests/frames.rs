@@ -5,14 +5,16 @@ use fin_core::Rational;
 use fin_core::events::payloads::{AdapterPick, AdapterPinSource};
 use fin_media::backend::VendorClass;
 use fin_media::cache::{CacheKey, FRAMES, RECIPES};
+use fin_media::frames::gpu::{EMPTY_DRIVER_ID, product_build_version};
 use fin_media::frames::index_bin::{self, FeedIndexEntry};
 use fin_media::frames::{
-    CHUNK_BYTES, ChunkLayout, MAX_FEED_BYTES, MAX_FEED_FRAMES, chunk_name, feed_size, sample_count,
-    sample_frames,
+    CHUNK_BYTES, ChunkLayout, FEED_LIMITS, MAX_FEED_BYTES, MAX_FEED_FRAMES, chunk_name, feed_size,
+    out_of_range, sample_count, sample_frames,
 };
 use fin_media::jobs::{
-    FeedFormat, FeedGpu, FramesParams, FramesPlanRequest, FramesRange, FramesSample, FramesSource,
-    GpuAdapter, frames_key, frames_key_input, plan_frames,
+    DecoderUsed, FeedColour, FeedFormat, FeedGpu, FeedMeta, FramesParams, FramesPlanRequest,
+    FramesRange, FramesResult, FramesSample, FramesSource, GpuAdapter, frames_key,
+    frames_key_input, plan_frames,
 };
 use fin_media::{FrameEntry, SampleTable, Size, VideoCodec};
 use serde_json::json;
@@ -24,6 +26,7 @@ fn r(n: i64, d: i64) -> Rational {
 fn gpu() -> FeedGpu {
     FeedGpu {
         backend: "vulkan".into(),
+        name: "llvmpipe".into(),
         vendor: 0x10005,
         device: 0,
         software: true,
@@ -593,4 +596,186 @@ fn params_round_trip_in_camel_case() {
     let mut bad = v;
     bad["extra"] = json!(1);
     assert!(serde_json::from_value::<FramesParams>(bad).is_err());
+}
+
+#[test]
+fn feed_gpu_digests_an_adapter_without_driver_strings() {
+    // wgpu's Metal backend reports no PCI ids and empty driver strings, so the compositor's
+    // `driver_id("", "")` is one constant on every Mac (review B1): the feed's identity then
+    // digests the backend, the adapter's name and the OS build instead.
+    let mac = GpuAdapter {
+        backend: "metal".into(),
+        device_type: "IntegratedGpu".into(),
+        name: "Apple M2".into(),
+        vendor: 0,
+        device: 0,
+        driver_major: None,
+        software: false,
+        adapters_seen: 1,
+        pick: AdapterPick::OnlyOne,
+        pinned: false,
+        pin_source: AdapterPinSource::None,
+        driver_id: Some(EMPTY_DRIVER_ID.into()),
+    };
+    let a = FeedGpu::of_with(&mac, Some("24A335")).unwrap();
+    assert_eq!(a.name, "Apple M2");
+    assert_ne!(a.driver_id, EMPTY_DRIVER_ID);
+    assert_eq!(a.driver_id.len(), 16);
+    assert!(
+        a.driver_id
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    );
+    // The same adapter on the same OS build: the same identity.
+    assert_eq!(FeedGpu::of_with(&mac, Some("24A335")), Some(a.clone()));
+    // Another OS build (a macOS update ships the Metal driver) or another chip: another feed.
+    let updated = FeedGpu::of_with(&mac, Some("24B83")).unwrap();
+    assert_ne!(updated.driver_id, a.driver_id);
+    let other = GpuAdapter {
+        name: "Apple M3 Max".into(),
+        ..mac.clone()
+    };
+    assert_ne!(
+        FeedGpu::of_with(&other, Some("24A335")).unwrap().driver_id,
+        a.driver_id
+    );
+    // No OS build known: still the name's digest, not the constant.
+    let unknown = FeedGpu::of_with(&mac, None).unwrap();
+    assert_ne!(unknown.driver_id, EMPTY_DRIVER_ID);
+    assert_ne!(unknown.driver_id, a.driver_id);
+    // An adapter with real driver strings keeps its driver identity, whatever the OS build.
+    let lvp = GpuAdapter {
+        backend: "vulkan".into(),
+        name: "llvmpipe".into(),
+        vendor: 0x10005,
+        software: true,
+        pick: AdapterPick::Software,
+        driver_id: Some("0123456789abcdef".into()),
+        ..mac
+    };
+    assert_eq!(FeedGpu::of_with(&lvp, Some("24A335")), Some(gpu()));
+    assert_eq!(FeedGpu::of_with(&lvp, None), Some(gpu()));
+}
+
+#[test]
+fn product_build_version_reads_the_system_version_plist() {
+    let plist = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>BuildID</key>
+	<string>6A3C1B4E-1F2D-11EF-9D3B-2D7E8E9A4F10</string>
+	<key>ProductBuildVersion</key>
+	<string>24A335</string>
+	<key>ProductName</key>
+	<string>macOS</string>
+	<key>ProductVersion</key>
+	<string>15.0</string>
+</dict>
+</plist>
+"#;
+    assert_eq!(product_build_version(plist).as_deref(), Some("24A335"));
+    assert_eq!(product_build_version("<plist><dict></dict></plist>"), None);
+    // An empty or absurd value is no build.
+    let empty = plist.replace("24A335", "");
+    assert_eq!(product_build_version(&empty), None);
+    let long = plist.replace("24A335", &"9".repeat(100));
+    assert_eq!(product_build_version(&long), None);
+}
+
+#[test]
+fn a_rate_ends_at_the_video_track() {
+    // 30 fps, 10 frames: the video ends at 10010/30000 s, but the audio runs to 2 s, so
+    // `MediaInfo.duration` (the longest track) is 2 s (review S1).
+    let t = cfr(30_000, 1001, 10);
+    let duration = r(2, 1);
+    let rate = FramesSample::Rate { fps: r(15, 1) };
+    // The host plans from the probe: at most 30 frames.
+    let planned = sample_count(&rate, None, 10, duration).unwrap();
+    assert_eq!(planned, 30);
+    // The worker's table ends the rate at the video's end: the 6 times before it.
+    let got = sample_frames(&t, &rate, None, planned).unwrap();
+    assert_eq!(
+        got.iter().map(|s| s.index).collect::<Vec<_>>(),
+        [0, 2, 4, 6, 8, 9]
+    );
+    assert!(got.iter().all(|s| !s.out_of_range));
+    // The 24 planned times past the video's end are reported, not sampled.
+    assert_eq!(out_of_range(planned, &got), 24);
+    // A range past the video's end selects nothing: reported, not an empty feed.
+    let late = FramesRange {
+        start: r(1, 1),
+        end: r(2, 1),
+    };
+    let n = sample_count(&rate, Some(&late), 10, duration).unwrap();
+    assert_eq!(n, 15);
+    let (c, det) = code(sample_frames(&t, &rate, Some(&late), n));
+    assert_eq!(c, "SOURCE_OUT_OF_RANGE");
+    assert_eq!(det["outOfRange"], 15);
+    // A plan short of the table's own count is a mismatch (another table was planned).
+    let (c, det) = code(sample_frames(&t, &rate, None, 5));
+    assert_eq!(c, "PLAN_MISMATCH");
+    assert_eq!(det["reason"], "frames");
+    // Times past the video's end show its last frame and are counted too.
+    let times = FramesSample::Times {
+        times: vec![r(0, 1), r(1, 1), r(3, 2)],
+    };
+    let got = sample_frames(&t, &times, None, 3).unwrap();
+    assert_eq!(got.iter().map(|s| s.index).collect::<Vec<_>>(), [0, 9, 9]);
+    assert_eq!(out_of_range(3, &got), 2);
+    // A stride never leaves the video.
+    let stride = FramesSample::Stride { every_frames: 4 };
+    let got = sample_frames(&t, &stride, None, 3).unwrap();
+    assert_eq!(out_of_range(3, &got), 0);
+}
+
+#[test]
+fn feed_limits_are_named() {
+    assert_eq!(
+        FEED_LIMITS,
+        ["frameFeedBytes", "frameFeedFrames", "frameFeedSize"]
+    );
+    let (c, det) = code(feed_size(Size::new(15, 1080), 256));
+    assert_eq!(c, "MEDIA_LIMIT");
+    assert!(FEED_LIMITS.contains(&det["limit"].as_str().unwrap()));
+    assert_eq!(det["limit"], "frameFeedSize");
+}
+
+#[test]
+fn result_and_feed_json_report_out_of_range_times() {
+    let decoder = DecoderUsed {
+        backend: "dav1d".into(),
+        class: VendorClass::Software,
+    };
+    let result = FramesResult {
+        key: "k".into(),
+        width: 256,
+        height: 144,
+        frames: 6,
+        chunks: 1,
+        out_of_range: 24,
+        decoder: decoder.clone(),
+        gpu: gpu(),
+        tone_mapped: false,
+    };
+    let v = serde_json::to_value(&result).unwrap();
+    assert_eq!(v["outOfRange"], 24);
+    assert_eq!(v["gpu"]["name"], "llvmpipe");
+    let meta = FeedMeta {
+        version: 1,
+        width: 256,
+        height: 144,
+        format: FeedFormat::Rgb8,
+        colour: FeedColour::FEED,
+        frames: 6,
+        chunk_frames: 151,
+        out_of_range: 24,
+        rotation_applied: fin_media::Rotation::R0,
+        tone_mapped: None,
+        decoder,
+        gpu: gpu(),
+    };
+    let v = serde_json::to_value(&meta).unwrap();
+    assert_eq!(v["outOfRange"], 24);
+    assert_eq!(serde_json::from_value::<FeedMeta>(v).unwrap(), meta);
 }

@@ -151,10 +151,20 @@ fn reference_rotation_is_applied_after_the_scale() {
     }
 }
 
+#[test]
+fn feed_gpu_knows_the_empty_driver_digest() {
+    // The feed's identity spots an adapter that reported no driver strings by this constant
+    // (review B1); it must stay the compositor's `driver_id("", "")`.
+    assert_eq!(
+        fin_compositor::driver_id("", ""),
+        fin_media::frames::gpu::EMPTY_DRIVER_ID
+    );
+}
+
 #[cfg(not(target_os = "wasi"))]
 mod gpu {
     use super::*;
-    use fin_compositor::compare::{passes, t1};
+    use fin_compositor::compare::{T1, passes, t1};
     use fin_compositor::{AdapterChoice, Compositor, Gpu};
     use fin_media::jobs::FeedGpu;
 
@@ -173,11 +183,12 @@ mod gpu {
         }
     }
 
-    fn within_t1(name: &str, format: FeedFormat, want: &[u8], got: &[u8]) {
+    fn within_t1(name: &str, format: FeedFormat, want: &[u8], got: &[u8]) -> T1 {
         assert_eq!(got.len(), want.len(), "{name}");
         let m = t1(&rgba(want, format), &rgba(got, format));
         eprintln!("{name}: max |Δ| {}, PSNR {:.1} dB", m.max_abs, m.psnr);
         assert!(passes(&m), "{name}: {m:?}");
+        m
     }
 
     const CASES: [(u32, u32, u32, u32); 5] = [
@@ -201,7 +212,12 @@ mod gpu {
             let want = scale_feed(&src, out, FeedFormat::Rgb8);
             let got = c.scale_feed(&gpu, &src, out, FeedFormat::Rgb8).unwrap();
             assert_eq!(got.len(), (ow * oh * 3) as usize, "{name}: tight rows");
-            within_t1(&name, FeedFormat::Rgb8, &want, &got);
+            let m = within_t1(&name, FeedFormat::Rgb8, &want, &got);
+            // What lavapipe gives (2026-11-18: max 1, PSNR 61–62 dB), with margin: one code
+            // at most, and no pixel off by more than 2.
+            assert!(m.max_abs <= 1, "{name}: {m:?}");
+            assert!(m.psnr >= 55.0, "{name}: {m:?}");
+            assert_eq!(m.over_2, 0.0, "{name}: {m:?}");
             // NV12 in gives the same as the I420 it came from.
             let uv: Vec<u8> = p.u.iter().zip(&p.v).flat_map(|(u, v)| [*u, *v]).collect();
             let cw = w.div_ceil(2) as usize;
@@ -233,6 +249,34 @@ mod gpu {
             )
             .unwrap_err();
         assert_eq!(e.code, "INVALID_OP");
+    }
+
+    #[test]
+    fn feed_non_square_pixels_within_t1() {
+        // Anamorphic sources (review O4): 1440 × 1080 coded at 4:3 pixels is shown 1920 × 1080,
+        // 720 × 576 at 16:11 about 1047 × 576; the feed takes the display's aspect, and the
+        // pass scales the coded picture to it.
+        let Some(gpu) = gpu() else { return };
+        let mut c = Compositor::new(&gpu);
+        for (w, h, n, d) in [(1440, 1080, 4, 3), (720, 576, 16, 11)] {
+            let par = Rational::new(n, d).unwrap();
+            let p = pattern(5, w, h, 3);
+            let mut src = source(&p, ColourTags::BT709, Rotation::R0);
+            src.pixel_aspect = par;
+            let display = fin_media::display_size(src.size, Rotation::R0, par);
+            let out = fin_media::frames::feed_size(display, 256).unwrap();
+            assert!(
+                out.width * h > out.height * w,
+                "{out:?} keeps the display aspect"
+            );
+            for format in [FeedFormat::Rgb8, FeedFormat::Gray8] {
+                let name = format!("{w}x{h} par {n}/{d} {format:?}");
+                let want = scale_feed(&src, out, format);
+                let got = c.scale_feed(&gpu, &src, out, format).unwrap();
+                let m = within_t1(&name, format, &want, &got);
+                assert!(m.max_abs <= 1, "{name}: {m:?}");
+            }
+        }
     }
 
     #[test]
@@ -369,9 +413,16 @@ mod gpu {
                 .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
         );
         assert_eq!(
-            (g.backend.as_str(), g.vendor, g.device, g.software),
+            (
+                g.backend.as_str(),
+                g.name.as_str(),
+                g.vendor,
+                g.device,
+                g.software
+            ),
             (
                 info.backend.as_str(),
+                info.name.as_str(),
                 info.vendor,
                 info.device,
                 info.software

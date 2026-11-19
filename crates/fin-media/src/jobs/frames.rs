@@ -24,13 +24,14 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::ToneMapped;
 use super::invalid;
 use super::proxy::{decoder_for, no_decoder};
-use super::{GpuAdapter, ToneMapped};
 use crate::backend::VendorClass;
 use crate::cache::{CacheKey, FRAMES, KeyInput};
 use crate::colour::{Primaries, Range, Transfer};
 use crate::format::VideoCodec;
+pub use crate::frames::gpu::FeedGpu;
 use crate::frames::{
     ChunkLayout, DEFAULT_FEED_SIDE, FEED_VERSION, MAX_FEED_FPS, MAX_FEED_SIDE, MAX_FEED_TIMES,
     MIN_FEED_SIDE, feed_size, sample_count,
@@ -54,34 +55,6 @@ impl FeedFormat {
             FeedFormat::Rgb8 => 3,
             FeedFormat::Gray8 => 1,
         }
-    }
-}
-
-/// The GPU a feed is computed on (Decision 14): the capability report's adapter identity
-/// ([`GpuAdapter`]), its `driver_id` the compositor's digest of the driver's name and version,
-/// so a driver update makes another feed. Software adapters (lavapipe, WARP) have one too.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct FeedGpu {
-    pub backend: String,
-    pub vendor: u32,
-    pub device: u32,
-    pub software: bool,
-    pub driver_id: String,
-}
-
-impl FeedGpu {
-    /// The identity of `a`; `None` for an answer without a driver identity (from before it
-    /// was recorded), which the host re-probes before keying any feed.
-    pub fn of(a: &GpuAdapter) -> Option<FeedGpu> {
-        let driver_id = a.driver_id.as_deref().filter(|d| !d.is_empty())?;
-        Some(FeedGpu {
-            backend: a.backend.clone(),
-            vendor: a.vendor,
-            device: a.device,
-            software: a.software,
-            driver_id: driver_id.to_string(),
-        })
     }
 }
 
@@ -291,6 +264,9 @@ fn check_request(
     if gpu.backend.is_empty() || gpu.backend.len() > 32 {
         return Err(invalid("gpu.backend", "1 to 32 characters".into()));
     }
+    if gpu.name.len() > 256 {
+        return Err(invalid("gpu.name", "at most 256 characters".into()));
+    }
     Ok(())
 }
 
@@ -459,6 +435,8 @@ pub struct FramesResult {
     pub height: u16,
     pub frames: u32,
     pub chunks: u16,
+    /// Requested times not shown from inside the video ([`crate::frames::out_of_range`]).
+    pub out_of_range: u32,
     pub decoder: DecoderUsed,
     pub gpu: FeedGpu,
     /// An HDR source was tone-mapped to SDR.
@@ -496,6 +474,8 @@ pub struct FeedMeta {
     pub frames: u32,
     /// Frames in every chunk but the last.
     pub chunk_frames: u32,
+    /// Requested times not shown from inside the video ([`crate::frames::out_of_range`]).
+    pub out_of_range: u32,
     /// The source's rotation, applied to every frame (frames are upright).
     pub rotation_applied: Rotation,
     #[serde(default, skip_serializing_if = "Option::is_none")]
