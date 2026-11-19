@@ -24,13 +24,15 @@ export type FinServerKind = "socket" | "pipe" | "tcp";
 export interface CodexProbe {
   /** The version `initialize`'s `userAgent` names: the pin's. */
   readonly version: string;
-  /** The sandbox proof for the probed mode (AM-8 reads it: `unavailable`/`blocksFin` → the fallback). */
-  readonly codexSandbox: CodexSandboxProof;
+  /** The mode it was taken for (review S4: `codexLaunch` refuses a probe of the other mode). */
+  readonly mode: CodexMode;
+  /** The `FIN_SERVER` kind its proof reached (review S4: `codexLaunch` refuses another kind's). */
+  readonly finServer: FinServerKind;
   /**
-   * Auto mode only: `fin`'s socket is reached only with its folder among the workspace sandbox's
-   * writable roots (`sandbox_workspace_write.writable_roots`, the proof's re-run).
+   * The sandbox proof for the probed mode (AM-8 reads it: `unavailable`/`blocksFin` → the
+   * fallback, in both modes and for every `FIN_SERVER` kind; review B1, #292).
    */
-  readonly finSocketRoot?: true;
+  readonly codexSandbox: CodexSandboxProof;
   /** `model/list` as the probe saw it, signed out (Decision 10). */
   readonly models: readonly CliModel[];
 }

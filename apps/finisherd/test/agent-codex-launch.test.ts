@@ -47,7 +47,7 @@ const PROMPT = "You are Finisher's editor. ROLE-PROMPT-MARKER \"quoted\" and\nmu
 const MODEL = "gpt-6.1-sol";
 
 const session = { id: SID, harness: "codex" } as Session;
-const PROBE: CodexProbe = { version: "0.167.0", codexSandbox: "ok", models: [{ id: MODEL, displayName: "GPT-6.1 Sol", isDefault: true }] };
+const PROBE: CodexProbe = { version: "0.167.0", mode: "auto", finServer: "socket", codexSandbox: "ok", models: [{ id: MODEL, displayName: "GPT-6.1 Sol", isDefault: true }] };
 const COMMITTED = readFileSync(new URL("../../../vendor/codex/0.167.0/features.txt", import.meta.url), "utf8");
 
 const dirs = (os: Os) => sessionDirs(ROOT[os], SID, os);
@@ -67,7 +67,7 @@ const spec = (over: Partial<SessionSpec> = {}, os: Os = "linux"): SessionSpec =>
   ...over,
 });
 const launch = (os: Os = "linux", s: Partial<SessionSpec> = {}, p: Partial<CodexProbe> = {}, features?: string, mode: CodexMode = "auto"): CodexLaunch =>
-  codexLaunch(session, spec(s, os), { ...PROBE, ...p }, os, { binary: BIN[os], mode, ...(features === undefined ? {} : { features }) });
+  codexLaunch(session, spec(s, os), { ...PROBE, mode, finServer: os === "win32" ? "pipe" : "socket", ...p }, os, { binary: BIN[os], mode, ...(features === undefined ? {} : { features }) });
 const manual = (os: Os = "linux", s: Partial<SessionSpec> = {}, p: Partial<CodexProbe> = {}) => launch(os, s, p, undefined, "manual");
 const caught = (f: () => unknown): FinError => {
   try {
@@ -325,13 +325,41 @@ describe("Codex launch plan", () => {
       expect(m.argv).toEqual(manual("linux").argv);
       for (const l of [a, m]) expect(Schema.decodeUnknownSync(ThreadStartParams)(l.startParams, { onExcessProperty: "error" })).toEqual(l.startParams);
     }
-    // A socket `fin` reaches only with its folder writable (the proof's re-run): that folder joins
-    // the workspace sandbox's roots in auto mode, and nothing else changes.
-    const r = launch("linux", {}, { finSocketRoot: true });
-    expect(r.startParams).toMatchObject({ sandbox: "workspace-write", approvalPolicy: "on-request" });
-    expect(overrides(r.argv).filter((o) => o.startsWith("sandbox_workspace_write."))).toEqual(['sandbox_workspace_write.writable_roots=["/run"]']);
-    expect(overrides(launch("linux").argv).filter((o) => o.startsWith("sandbox_workspace_write."))).toEqual([]);
-    expect(overrides(manual("linux", {}, { finSocketRoot: true }).argv).filter((o) => o.startsWith("sandbox_workspace_write."))).toEqual([]);
+  });
+
+  test("server_run_dir_never_writable", () => {
+    // Review B1 (#292): `fin`'s socket folder (`<server-data>/run`, here `/run`) is never among
+    // Codex's writable roots, in any mode or proof result: an unreviewed command could replace
+    // `fin.sock` and impersonate the server. A socket `blocksFin` takes AM-8's fallback instead.
+    for (const os of ["linux", "darwin"] as const) {
+      for (const mode of ["auto", "manual"] as const) {
+        for (const codexSandbox of ["ok", "unavailable", "blocksFin", "notProbed"] as const) {
+          const l = launch(os, {}, { codexSandbox }, undefined, mode);
+          const label = `${os} ${mode} ${codexSandbox}`;
+          const flags = overrides(l.argv).filter((o) => !o.startsWith("shell_environment_policy.set="));
+          expect(flags.filter((o) => o.startsWith("sandbox_workspace_write.")), label).toEqual([]);
+          expect(flags.some((o) => o.includes("/run")), label).toBe(false);
+          expect(JSON.stringify(l.startParams), label).not.toMatch(/writable_?[rR]oots|"\/run"/);
+        }
+      }
+    }
+    // Not even from a probe that claims the old socket-root re-run (a cache written before B1).
+    const legacy = { codexSandbox: "ok", finSocketRoot: true } as unknown as Partial<CodexProbe>;
+    expect(overrides(launch("linux", {}, legacy).argv).filter((o) => o.startsWith("sandbox_workspace_write."))).toEqual([]);
+    expect(launch("linux", {}, { codexSandbox: "blocksFin" }).startParams).toMatchObject({ sandbox: "danger-full-access", approvalPolicy: "untrusted" });
+  });
+
+  test("probe_of_another_mode_or_server_refused", () => {
+    // Review S4: a probe is per mode and per FIN_SERVER kind; a launch planned from another
+    // mode's or another kind's proof is refused, never silently reused.
+    const wrongMode = caught(() => launch("linux", {}, { mode: "manual" }));
+    expect({ code: wrongMode.code, ...(wrongMode.details as object) }).toMatchObject({ code: "INTERNAL", probeMode: "manual", mode: "auto" });
+    expect(caught(() => manual("linux", {}, { mode: "auto" })).code).toBe("INTERNAL");
+    const wrongKind = caught(() => launch("linux", {}, { finServer: "tcp" }));
+    expect({ code: wrongKind.code, ...(wrongKind.details as object) }).toMatchObject({ code: "INTERNAL", probeFinServer: "tcp", finServer: "socket" });
+    expect(caught(() => launch("linux", { env: { ...envOf("linux"), FIN_SERVER: "tcp:127.0.0.1:4000" } })).code).toBe("INTERNAL");
+    expect(launch("linux", { env: { ...envOf("linux"), FIN_SERVER: "tcp:127.0.0.1:4000" } }, { finServer: "tcp" }).mode).toBe("auto");
+    expect(caught(() => launch("win32", {}, { finServer: "socket" })).code).toBe("INTERNAL");
   });
 
   test("windows_no_sandbox_proof_or_fallback", () => {
@@ -345,7 +373,7 @@ describe("Codex launch plan", () => {
   test("windows_sandbox_keys_not_set", () => {
     // Finisher pins no Windows sandbox implementation and no `[windows]` key (Q-W).
     for (const os of ["linux", "darwin", "win32"] as const) {
-      for (const l of [launch(os), manual(os), launch(os, {}, { finSocketRoot: true })]) {
+      for (const l of [launch(os), manual(os), launch(os, {}, { codexSandbox: "blocksFin" })]) {
         const all = JSON.stringify(l);
         expect(all).not.toMatch(/windows\.sandbox|\[windows\]|allowedWindowsSandboxImplementations|windowsSandbox/i);
         expect(overrides(l.argv).filter((o) => /^windows/.test(o))).toEqual([]);

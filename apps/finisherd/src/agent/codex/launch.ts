@@ -40,7 +40,7 @@ import type { SessionSpec } from "../adapter.ts";
 import { assertSessionEnv, assertSpawnEnv, harnessExtra } from "../sandbox-env.ts";
 import type { Closed, ThreadResumeParams, ThreadStartParams } from "./generated/protocol.ts";
 import { codexBinary } from "./pin.ts";
-import type { CodexMode, CodexProbe } from "./probe-types.ts";
+import type { CodexMode, CodexProbe, FinServerKind } from "./probe-types.ts";
 
 export type { CodexMode, CodexProbe };
 
@@ -333,16 +333,24 @@ export function threadPolicy(mode: CodexMode, probe: Pick<CodexProbe, "codexSand
   return mode === "auto" ? { sandbox: "workspace-write", approvalPolicy: "on-request", approvalsReviewer } : { sandbox: "read-only", approvalPolicy: "untrusted", approvalsReviewer };
 }
 
+/** The kind of a session's `FIN_SERVER` (`sandbox-input.ts` `launcherServer`): what its probe must have reached. */
+export function finServerKindOf(server: string, os: NodeJS.Platform): FinServerKind {
+  if (server.startsWith("tcp:")) return "tcp";
+  if (os === "win32" || server.startsWith("pipe:") || server.startsWith("\\\\.\\pipe\\")) return "pipe";
+  return "socket";
+}
+
 /**
- * The `-c` that adds `fin`'s socket folder to the workspace sandbox's writable roots (auto mode,
- * where the proof's re-run needed it, Task 9S item 4); none otherwise. The socket is the
- * session's `FIN_SERVER` (an absolute path; a `tcp:` or pipe endpoint has no folder).
+ * Review S4: a probe is per mode and per `FIN_SERVER` kind (its proof reached that kind), so a
+ * launch planned from another mode's or another kind's probe is refused (`INTERNAL`). The
+ * probe's own launch (a host sandbox, no `FIN_SERVER`) checks the mode only.
  */
-function socketRoot(mode: CodexMode, probe: Pick<CodexProbe, "codexSandbox" | "finSocketRoot">, env: Readonly<Record<string, string>>, os: NodeJS.Platform): string[] {
-  if (mode !== "auto" || probe.finSocketRoot !== true || probe.codexSandbox !== "ok" || os === "win32") return [];
+function checkProbeFor(probe: Pick<CodexProbe, "mode" | "finServer">, mode: CodexMode, env: Readonly<Record<string, string>>, os: NodeJS.Platform, host: boolean): void {
+  if (probe.mode !== mode) throw finError("INTERNAL", "the Codex launch is planned from a probe of the other mode", { probeMode: probe.mode, mode });
+  if (host) return;
   const server = env.FIN_SERVER;
-  if (server === undefined || !posix.isAbsolute(server)) throw finError("INTERNAL", "the session's FIN_SERVER is not a socket path", {});
-  return [`sandbox_workspace_write.writable_roots=[${tomlString(posix.dirname(server))}]`];
+  const kind = server === undefined ? undefined : finServerKindOf(server, os);
+  if (kind !== probe.finServer) throw finError("INTERNAL", "the Codex launch is planned from a probe of another FIN_SERVER kind", { probeFinServer: probe.finServer, finServer: kind ?? null });
 }
 
 /**
@@ -380,6 +388,7 @@ export function codexLaunch(s: Session, spec: SessionSpec, probe: CodexProbe, os
     throw finError("PROVIDER_VERSION", `Codex ${probe.version} is not the pinned ${pinned}`, { harness: "codex", version: probe.version, pinned }, "reinstall Finisher");
   }
   const cwd = workspaceCwd(s, spec.cwd, spec.env, os, o.host === true);
+  checkProbeFor(probe, o.mode, spec.env, os, o.host === true);
   const tools = codexTools(spec.tools);
   const thread = threadPolicy(o.mode, probe, os);
   // The session environment (`HOME` = `tmp/home`, `SHELL`, no `CODEX_HOME`) is the sandbox's; a
@@ -400,7 +409,6 @@ export function codexLaunch(s: Session, spec: SessionSpec, probe: CodexProbe, os
     // user's shell rc exports on top (Q5(b), owner, 2026-11-18; AM-15).
     `shell_environment_policy.set=${tomlTable(spec.env)}`,
     SUBAGENTS_OFF,
-    ...socketRoot(o.mode, probe, spec.env, os),
   ];
   // TODO(owner O6): the pinned Codex on a home the user's own (maybe newer) Codex also uses.
   const argv = [o.binary ?? codexBinary(), ...appServerArgs(config, disabled, o.host === true)];

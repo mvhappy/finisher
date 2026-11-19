@@ -337,8 +337,8 @@ export function checkAgentRoots(skills: Pick<ResultOf<"skills/list">, "data">, h
 
 /**
  * The sandbox policy `thread/start` answers for the plan's sandbox mode (Task 0: camelCase
- * `readOnly`): the network off, and for `workspaceWrite` no writable root but the ones the plan's
- * `sandbox_workspace_write.writable_roots` names (Task 9S's socket folder, else none).
+ * `readOnly`): the network off, and for `workspaceWrite` no writable root but the workspace
+ * itself (review B1: never `fin`'s socket folder).
  */
 const sandboxMatches = (got: unknown, mode: unknown, roots: readonly string[]): boolean => {
   if (!plain(got)) return false;
@@ -351,21 +351,8 @@ const sandboxMatches = (got: unknown, mode: unknown, roots: readonly string[]): 
   return false;
 };
 
-const ROOTS_PREFIX = "sandbox_workspace_write.writable_roots=";
-/** The writable roots the plan's argv adds (`["…"]`, as `launch.ts` writes it), else none. */
-function planRoots(plan: Pick<CodexLaunch, "argv">): string[] {
-  const raw = plan.argv.find((a, i) => plan.argv[i - 1] === "-c" && a.startsWith(ROOTS_PREFIX))?.slice(ROOTS_PREFIX.length);
-  if (raw === undefined) return [];
-  try {
-    const v = JSON.parse(raw) as unknown;
-    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
-  } catch {
-    return [];
-  }
-}
-
 /** `thread/start`'s answer against the plan's parameters. */
-export function checkThread(r: ResultOf<"thread/start">, plan: Pick<CodexLaunch, "startParams" | "mode" | "codexSandbox"> & Partial<Pick<CodexLaunch, "argv">>): FinError | null {
+export function checkThread(r: ResultOf<"thread/start">, plan: Pick<CodexLaunch, "startParams" | "mode" | "codexSandbox">): FinError | null {
   const s = plan.startParams;
   const fallback = checkSandboxPlan(plan);
   if (fallback !== null) return fallback;
@@ -380,7 +367,7 @@ export function checkThread(r: ResultOf<"thread/start">, plan: Pick<CodexLaunch,
     return finError("PROVIDER_VERSION", `Codex's thread reviews approvals with ${label(r.approvalsReviewer)}, not ${label(s.approvalsReviewer)}`, { harness: "codex", missing: "isolation", item: "approvalsReviewer" }, fix);
   }
   // The workspace itself may be listed among the writable roots (it is one anyway).
-  if (!sandboxMatches(r.sandbox, s.sandbox, [...planRoots({ argv: plan.argv ?? [] }), ...(typeof s.cwd === "string" ? [s.cwd] : [])])) return wrong("sandbox", r.sandbox);
+  if (!sandboxMatches(r.sandbox, s.sandbox, typeof s.cwd === "string" ? [s.cwd] : [])) return wrong("sandbox", r.sandbox);
   if (r.cwd !== s.cwd) return wrong("cwd", r.cwd);
   // TODO(owner O1): `instructionSources` is not checked: the user's `~/.codex/AGENTS.md` loads,
   // the project's stays out through `project_doc_max_bytes=0` (checked in `checkConfig`).

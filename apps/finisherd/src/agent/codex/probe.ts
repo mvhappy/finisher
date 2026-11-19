@@ -80,8 +80,9 @@ const CLIENT = { name: "finisher", version: "probe" } as const;
 const Str = Schema.String;
 const CachedResult = Schema.Struct({
   version: Str,
+  mode: Schema.Literals(["auto", "manual"]),
+  finServer: Schema.Literals(["socket", "pipe", "tcp"]),
   codexSandbox: Schema.Literals(["ok", "unavailable", "blocksFin", "notProbed"]),
-  finSocketRoot: Schema.optionalKey(Schema.Literal(true)),
   models: Schema.Array(Schema.Struct({ id: Str, displayName: Str, isDefault: Schema.Boolean, alias: Schema.optionalKey(Str) })),
   initPending: Schema.optionalKey(Schema.Literal(true)),
 });
@@ -134,20 +135,18 @@ function writeCodexProbeCache(serverData: string, key: ProbeKey, result: CodexPr
 
 /**
  * The hash of the flags a probe vouches for: the argv without the binary (the per-session
- * `shell_environment_policy.set` table masked: it is the session environment, not a flag; the
- * socket root a proof added left out: it is the probe's result), what the process adds to the
- * environment, and the thread parameters that are not per session. Changing a `-c` key, a
- * `--disable`, the sandbox or the reviewer (the mode) probes again.
+ * `shell_environment_policy.set` table masked: it is the session environment, not a flag), what
+ * the process adds to the environment, and the thread parameters that are not per session.
+ * Changing a `-c` key, a `--disable`, the sandbox or the reviewer (the mode) probes again.
  */
 export function flagsHashOf(l: Pick<CodexLaunch, "argv" | "env" | "startParams">): string {
-  const flags = l.argv.slice(1).filter((a, i, all) => !(a.startsWith("sandbox_workspace_write.writable_roots=") || (a === "-c" && all[i + 1]?.startsWith("sandbox_workspace_write.writable_roots=") === true)));
-  const argv = flags.map((a) => (a.startsWith("shell_environment_policy.set=") ? "shell_environment_policy.set=<session>" : a));
+  const argv = l.argv.slice(1).map((a) => (a.startsWith("shell_environment_policy.set=") ? "shell_environment_policy.set=<session>" : a));
   const { cwd: _c, model: _m, developerInstructions: _d, ...thread } = l.startParams;
   const env = Object.entries(l.env).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   return createHash("sha256").update(JSON.stringify({ argv, env, thread })).digest("hex").slice(0, 16);
 }
 
-const SEED: CodexProbe = { version: "", codexSandbox: "ok", models: [] };
+const SEED: Omit<CodexProbe, "mode"> = { version: "", finServer: "socket", codexSandbox: "ok", models: [] };
 
 /**
  * The probe instance's launch in `box` (a host sandbox) for `mode`: the probe role's
@@ -159,7 +158,7 @@ export function probeLaunch(box: Pick<SessionSandbox, "env" | "workspace">, os: 
   const id = box.workspace.split(/[\\/]/).at(-1)!;
   const session = { id, harness: "codex" } as Session;
   const spec: SessionSpec = { sessionId: id, projectId: "probe", model: "", role: "probe", mode: "plan", system: PROBE_PROMPT, cwd: box.workspace, env: box.env, providerRef: null, tools: [...PROBE_TOOLS] };
-  return codexLaunch(session, spec, { ...SEED, codexSandbox: proof.codexSandbox, version: codexPinFacts().version }, os, { host: true, mode, ...(binary === undefined ? {} : { binary }) });
+  return codexLaunch(session, spec, { ...SEED, mode, codexSandbox: proof.codexSandbox, version: codexPinFacts().version }, os, { host: true, mode, ...(binary === undefined ? {} : { binary }) });
 }
 
 /** The flags hash of this build's probe launch for `os` and `mode` (paths and the host id fixed). */
@@ -274,7 +273,7 @@ async function runInstance(box: SessionSandbox, deps: CodexProbeDeps, key: Probe
   };
   try {
     const out = await within(child, deps.timeoutMs ?? 30_000, probeInstance(rpc, launch, codexHome, steps));
-    const base = { version: codexPinFacts().version, ...out.proof };
+    const base = { version: codexPinFacts().version, mode: deps.mode, finServer: key.finServer, ...out.proof };
     return out.kind === "deferred" ? { ...base, models: [], initPending: true } : { ...base, models: out.models };
   } finally {
     rpc.end();

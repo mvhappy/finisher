@@ -20,15 +20,14 @@
 // Q-W). The probe opens a listener of that kind in its host directory and counts what reached it;
 // (c) holds only when the command saw the connection and the listener did too.
 //
-// **`blocksFin`**: for a socket in auto mode the proof runs again with the socket's folder among
-// the policy's `writableRoots` (`sandbox_workspace_write.writable_roots`, a session `-c`); if that
-// reaches it the result is `ok` with `finSocketRoot`. Loopback TCP has no narrower setting than
-// `network_access=true` (every host), so it stays `blocksFin`, and the launch takes AM-8's
-// fallback (acceptable exactly there: a sandboxed session's app server, and its commands, are
-// inside Finisher's enforced sandbox). Manual mode with (c) blocked is recorded and kept: per the
-// 0.167.0 source (`core/src/tools/orchestrator.rs`, not run), a command a person approved that
-// the read-only sandbox denies is run again unsandboxed with no second request, so `fin` still
-// works there (spec §3.8 fact to confirm signed in).
+// **`blocksFin`** takes AM-8's fallback (`danger-full-access` + `untrusted`) in **both modes** and
+// for every `FIN_SERVER` kind (`launch.ts` `threadPolicy`), so every non-safe command is asked of
+// the guardian or a person. No writable root is ever added for `fin`'s socket (review B1, Gitea
+// #292): `<server-data>/run` writable would let an unreviewed command in auto mode replace
+// `fin.sock` and impersonate the server. Loopback TCP has no narrower setting than
+// `network_access=true` (every host) anyway. (Without the fallback, manual mode would still reach
+// `fin` after a person's approval: per the 0.167.0 source, `core/src/tools/orchestrator.rs`, not
+// run, a command the read-only sandbox denies is run again unsandboxed with no second request.)
 //
 // **Seen on the pinned binary** (0.167.0, unsigned, Linux x64, `direct`, 2026-11-19): Codex's Linux
 // sandbox runs through bubblewrap, the host's on `PATH` or the npm package's bundled
@@ -42,7 +41,7 @@
 // result is the same fallback a TCP endpoint takes, which is the planned outcome on Linux.
 import { mkdir, rm } from "node:fs/promises";
 import { createServer, type Server } from "node:net";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { SandboxMode } from "../sandbox-input.ts";
@@ -91,10 +90,10 @@ export interface ProofTargets {
 /** The command `command/exec` runs: Node, the script, the targets. */
 export const proofCommand = (node: string, t: ProofTargets): string[] => [node, "-e", `/*${PROOF_MARKER}*/${PROOF_SCRIPT}`, t.inside, t.outside, t.endpoint];
 
-/** The mode's `sandboxPolicy` (AM-8): what a session's commands run under. */
-export function proofPolicy(mode: CodexMode, writableRoots: readonly string[] = []): SandboxPolicy {
+/** The mode's `sandboxPolicy` (AM-8): what a session's commands run under, no extra writable root (B1). */
+export function proofPolicy(mode: CodexMode): SandboxPolicy {
   if (mode === "manual") return { type: "readOnly", networkAccess: false };
-  return { type: "workspaceWrite", networkAccess: false, ...(writableRoots.length === 0 ? {} : { writableRoots: [...writableRoots] }) };
+  return { type: "workspaceWrite", networkAccess: false };
 }
 
 /** The run a `command/exec` answer reports: its last JSON line with `started`, else not started. */
@@ -167,8 +166,8 @@ export interface ProofInput {
   readonly node: string;
 }
 
-/** The proof's result for the probe (`CodexProbe.codexSandbox`, `finSocketRoot`). */
-export type ProofResult = Pick<CodexProbe, "codexSandbox" | "finSocketRoot">;
+/** The proof's result for the probe (`CodexProbe.codexSandbox`). */
+export type ProofResult = Pick<CodexProbe, "codexSandbox">;
 
 /**
  * Runs the proof (module docs). A `command/exec` the app server refuses or fails is
@@ -179,19 +178,16 @@ export async function runProof(p: ProofInput, run: <A>(e: Effect.Effect<A, FinEr
   if (p.kind === "pipe") return { codexSandbox: "notProbed" };
   const listener = await listen(p.kind, join(p.hostDir, "fin"));
   const targets: ProofTargets = { inside: join(p.workspace, ".fin-proof"), outside: join(p.hostDir, "proof-outside"), endpoint: listener.endpoint };
-  const once = async (roots: readonly string[]): Promise<Exclude<ProofResult["codexSandbox"], "notProbed">> => {
+  const once = async (): Promise<Exclude<ProofResult["codexSandbox"], "notProbed">> => {
     const before = listener.reached();
-    const params = { command: proofCommand(p.node, targets), cwd: p.workspace, sandboxPolicy: proofPolicy(p.mode, roots), timeoutMs: 15_000 };
+    const params = { command: proofCommand(p.node, targets), cwd: p.workspace, sandboxPolicy: proofPolicy(p.mode), timeoutMs: 15_000 };
     const r = await run(p.rpc.request("command/exec" as never, params as never).pipe(Effect.result));
     await Promise.all([rm(targets.inside, { force: true }), rm(targets.outside, { force: true })]);
     if (r._tag === "Failure") return "unavailable";
     return proofVerdict(p.mode, readProof(r.success as CommandExecResponse), listener.reached() > before);
   };
   try {
-    const first = await once([]);
-    if (first !== "blocksFin" || p.kind !== "socket" || p.mode !== "auto") return { codexSandbox: first };
-    const again = await once([dirname(listener.endpoint)]);
-    return again === "ok" ? { codexSandbox: "ok", finSocketRoot: true } : { codexSandbox: "blocksFin" };
+    return { codexSandbox: await once() };
   } finally {
     await listener.close();
   }

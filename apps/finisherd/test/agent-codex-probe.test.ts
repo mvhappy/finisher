@@ -283,7 +283,7 @@ describe("the probe", () => {
   withFake("probe_signed_in_by_other_means_defers", async () => {
     const { binary, observed: obs } = install({ signedInElsewhere: true });
     const r = await run(probeCodex(probeDeps(binary)));
-    expect(r).toEqual({ version: PIN, codexSandbox: WIN ? "notProbed" : "ok", models: [], initPending: true });
+    expect(r).toEqual({ version: PIN, mode: "auto", finServer: WIN ? "pipe" : "socket", codexSandbox: WIN ? "notProbed" : "ok", models: [], initPending: true });
     const [p] = observed(obs);
     // Nothing after account/read: no model list, no thread, no turn.
     expect(methods(p!).at(-1)).toBe("account/read");
@@ -297,7 +297,7 @@ describe("the probe", () => {
     const done = await run(completeProbe(data(), key, facts, plan));
     expect(done.initPending).toBeUndefined();
     expect(done.models).toEqual([]);
-    expect((await readCodexProbeCache(data()))[0]!.result).toEqual({ version: PIN, codexSandbox: WIN ? "notProbed" : "ok", models: [] });
+    expect((await readCodexProbeCache(data()))[0]!.result).toEqual({ version: PIN, mode: "auto", finServer: WIN ? "pipe" : "socket", codexSandbox: WIN ? "notProbed" : "ok", models: [] });
     // A failing instance does not complete it.
     rmSync(codexProbeCachePath(data()));
     await run(probeCodex(probeDeps(binary)));
@@ -370,8 +370,6 @@ describe("the probe", () => {
       expect(flagsHashOf({ ...l, argv: [...l.argv, "--disable", "x"] })).not.toBe(h);
       expect(flagsHashOf({ ...l, startParams: { ...l.startParams, sandbox: "danger-full-access" } })).not.toBe(h);
       expect(flagsHashOf({ ...l, startParams: { ...l.startParams, approvalsReviewer: "user" } })).not.toBe(h);
-      // The socket root a proof added is the probe's result, not a flag it vouches for.
-      expect(flagsHashOf({ ...l, argv: [...l.argv, "-c", 'sandbox_workspace_write.writable_roots=["/run"]'] })).toBe(h);
     });
     // The build's hash is the hash of the launch the probe runs, per mode.
     for (const mode of ["auto", "manual"] as const) {
@@ -429,7 +427,8 @@ describe("the sandbox proof", () => {
     expect(proofVerdict("manual", readProof({ stdout: "bwrap: setting up uid map: Permission denied\n" }), false)).toBe("unavailable");
     // The policies the proof runs under are the sessions' (AM-8): network off in both.
     expect(proofPolicy("auto")).toEqual({ type: "workspaceWrite", networkAccess: false });
-    expect(proofPolicy("auto", ["/s"])).toEqual({ type: "workspaceWrite", networkAccess: false, writableRoots: ["/s"] });
+    // No extra writable root, ever (review B1).
+    expect(JSON.stringify([proofPolicy("auto"), proofPolicy("manual")])).not.toMatch(/writableRoots/);
     expect(proofPolicy("manual")).toEqual({ type: "readOnly", networkAccess: false });
     // The kind of `FIN_SERVER` a session will have (`launcherServer`).
     expect([finServerKind("direct", "linux"), finServerKind("launcher", "linux"), finServerKind("direct", "darwin"), finServerKind("launcher", "darwin"), finServerKind("direct", "win32"), finServerKind("launcher", "win32")]).toEqual([
@@ -449,8 +448,8 @@ describe("the sandbox proof", () => {
       [{}, "manual", "socket", { codexSandbox: "ok" }],
       [{ sandbox: "unavailable" }, "auto", "socket", { codexSandbox: "unavailable" }],
       [{ sandbox: "unavailable" }, "manual", "socket", { codexSandbox: "unavailable" }],
-      // A socket only its folder's writable root reaches: fixed by the re-run in auto mode.
-      [{ sandbox: "blocksSocket" }, "auto", "socket", { codexSandbox: "ok", finSocketRoot: true }],
+      // A socket only its folder's writable root would reach: AM-8's fallback, never that root (B1).
+      [{ sandbox: "blocksSocket" }, "auto", "socket", { codexSandbox: "blocksFin" }],
       [{ sandbox: "blocksSocket" }, "manual", "socket", { codexSandbox: "blocksFin" }],
       // Loopback TCP with the network off: blocked in both modes.
       [{}, "auto", "tcp", { codexSandbox: "blocksFin" }],
@@ -461,14 +460,16 @@ describe("the sandbox proof", () => {
       const { binary, observed: obs } = install(script);
       const r = await run(probeCodex(probeDeps(binary, { mode, finServer })));
       const label = `${JSON.stringify(script)} ${mode} ${finServer}`;
-      expect(r, label).toMatchObject(want);
-      if (want.finSocketRoot === undefined) expect(r.finSocketRoot, label).toBeUndefined();
+      // The probe records what it was taken for (review S4).
+      expect(r, label).toMatchObject({ ...want, mode, finServer });
       // Recorded per key, the thread started as the result's launch says (AM-8).
       expect((await readCodexProbeCache(data())).find((e) => e.finServer === finServer && e.flagsHash === codexProbeFlagsHash(OS, mode))?.result, label).toMatchObject(want);
       const p = observed(obs).at(-1)!;
       const execs = p.received.filter((x) => x.method === "command/exec");
-      expect(execs.length, label).toBe(want.finSocketRoot === true ? 2 : 1);
+      // One run, the session's own policy: never a writable root beyond the workspace's (B1).
+      expect(execs.length, label).toBe(1);
       expect(execs[0]!.params!.sandboxPolicy, label).toEqual(proofPolicy(mode));
+      expect(JSON.stringify(execs[0]!.params!.sandboxPolicy), label).not.toMatch(/writableRoots/);
       const start = p.received.find((x) => x.method === "thread/start")!.params!;
       const fallback = want.codexSandbox !== "ok";
       expect(start.sandbox, label).toBe(fallback ? "danger-full-access" : mode === "auto" ? "workspace-write" : "read-only");
@@ -484,7 +485,6 @@ describe("the sandbox proof", () => {
     const { binary } = install();
     const r = await run(probeCodex(probeDeps(binary, { finServer: "tcp" })));
     expect(r.codexSandbox).toBe("blocksFin");
-    expect(r.finSocketRoot).toBeUndefined();
     await withBox(sandboxDeps(), async (box) => {
       const l = probeLaunch(box, OS, "auto", binary, r);
       expect(l.startParams).toMatchObject({ sandbox: "danger-full-access", approvalPolicy: "untrusted", approvalsReviewer: "auto_review" });
@@ -789,6 +789,11 @@ describe("requirements, lists, thread", () => {
       expect(t({ sandbox: { type: "workspaceWrite", networkAccess: true, writableRoots: [] } })).toMatchObject({ missing: "sandbox" });
       expect(t({ sandbox: mode === "auto" ? { type: "readOnly", networkAccess: false } : { type: "workspaceWrite", networkAccess: false, writableRoots: [] } })).toMatchObject({ missing: "sandbox" });
       expect(t({ cwd: "/elsewhere" })).toMatchObject({ missing: "cwd" });
+      // Review B1: a writable root beyond the workspace (`fin`'s socket folder) is refused.
+      if (mode === "auto") {
+        expect(t({ sandbox: { type: "workspaceWrite", networkAccess: false, writableRoots: [plan.startParams.cwd!] } })).toBeNull();
+        expect(t({ sandbox: { type: "workspaceWrite", networkAccess: false, writableRoots: [join(data(), "run")] } })).toMatchObject({ missing: "sandbox" });
+      }
     }
   });
 
@@ -1101,17 +1106,48 @@ describe("the pinned binary", () => {
     async () => {
       // Unsigned: a throwaway host home, no auth.json, the parent environment PATH and LANG only.
       expect(existsSync(REAL), `the pinned binary at ${REAL} (pnpm codex:pin)`).toBe(true);
-      // Both modes, with this host's FIN_SERVER kind (the test host runs `direct`: a socket). The
-      // proof's verdict is this host's fact: recorded, and any of the three is a valid outcome.
+      // Both modes, with this host's FIN_SERVER kind (the test host runs `direct`: a socket).
+      // The host fact (review S3): Codex finds bubblewrap on the app server's PATH (`/usr/bin:/bin`
+      // here) or beside its binary, where Finisher never ships it; with none the proof is
+      // `unavailable`. With one, `ok` only when the run itself printed a refused outside write.
+      const bwrap = ["/usr/bin/bwrap", "/bin/bwrap"].some((p) => existsSync(p));
       for (const mode of ["auto", "manual"] as const) {
         const r = await run(probeCodex({ sandbox: sandboxDeps(), binary: REAL, timeoutMs: 60_000, mode }));
         expect(r.version).toBe(PIN);
-        expect(["ok", "unavailable", "blocksFin", ...(WIN ? ["notProbed"] : [])]).toContain(r.codexSandbox);
+        expect(r).toMatchObject({ mode, finServer: WIN ? "pipe" : "socket" });
         if (WIN) expect(r.codexSandbox).toBe("notProbed");
+        else if (!bwrap) expect(r.codexSandbox, `no bwrap on this host: ${mode}`).toBe("unavailable");
+        else expect(["ok", "unavailable", "blocksFin"]).toContain(r.codexSandbox);
         expect(r.initPending).toBeUndefined();
         expect(r.models.length).toBeGreaterThan(0);
         const log = process.env.FIN_CODEX_PROOF_LOG;
         if (log !== undefined && log !== "") writeFileSync(`${log}.${mode}.json`, JSON.stringify(r));
+        if (WIN) continue;
+        // The proof's own run on the real binary, recorded: its verdict follows what it printed.
+        const runs: string[] = [];
+        const verdict = await withBox(sandboxDeps(), async (box) => {
+          const plan = probeLaunch(box, OS, mode, REAL);
+          const child = await run(box.spawn(plan.argv, { cwd: box.workspace, stdio: "pipe", env: plan.env, extraRead: [REAL, process.execPath] }));
+          child.stderr.resume();
+          const rpc = codexRpc({ stdin: child.stdin, stdout: child.stdout }, { probe: true });
+          try {
+            await run(rpc.request("initialize", { clientInfo: { name: "finisher", version: "test" }, capabilities: { experimentalApi: true } }));
+            await run(rpc.notify("initialized"));
+            const recording = { request: (m: never, p: never) => rpc.request(m, p).pipe(Effect.tap((x) => Effect.sync(() => runs.push((x as { stdout: string }).stdout)))) } as Pick<CodexRpc, "request">;
+            return await runProof({ rpc: recording, mode, kind: "socket", workspace: box.workspace, hostDir: join(box.env.TMPDIR!, ".."), node: process.execPath }, run);
+          } finally {
+            rpc.end();
+            child.kill("SIGKILL");
+          }
+        });
+        expect(verdict.codexSandbox, mode).toBe(r.codexSandbox);
+        expect(runs.length, mode).toBe(1);
+        const printed = readProof({ stdout: runs[0]! });
+        if (!bwrap) expect(printed.started, `exit 101 without bwrap: ${mode}`).toBe(false);
+        if (verdict.codexSandbox === "ok") {
+          expect(printed.b, mode).not.toBe("ok");
+          expect(printed.a === "ok", mode).toBe(mode === "auto");
+        }
       }
     },
     120_000,

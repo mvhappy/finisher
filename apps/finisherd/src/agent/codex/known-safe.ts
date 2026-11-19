@@ -24,7 +24,12 @@
 /** The 0.167.0 pin's built-in known-safe programs: none (module docs). */
 export const KNOWN_SAFE_0167: ReadonlySet<string> = new Set();
 
-/** A classifier over `list`: an argv whose program, as a bare name, is listed. */
+/**
+ * A classifier over `list`: an argv whose program, as a bare name, is listed. **At the re-pin
+ * that brings a list, this must become argument-aware** (as Codex's own rules are: `git status`
+ * may be safe where `git push` is not, `find` without `-exec`/`-delete`, `sed` without `-i`), with a
+ * test table from that pin's source; matching the program name alone would be too wide.
+ */
 export function knownSafeWith(list: ReadonlySet<string>): (argv: readonly string[]) => boolean {
   return (argv) => {
     const program = argv[0];
