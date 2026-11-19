@@ -123,7 +123,7 @@ fn t1_of(reference: (Size, &[u8]), frame: (Size, &[u8])) -> Value {
 
 /// `--pairs`: each reference PNG's T0 hash and the frame's T1 against it.
 fn pairs(files: &[PathBuf]) {
-    if files.is_empty() || files.len() % 2 != 0 {
+    if files.is_empty() || !files.len().is_multiple_of(2) {
         fail("--pairs needs <reference.png> <frame.png> pairs");
     }
     let frames: Vec<Value> = files

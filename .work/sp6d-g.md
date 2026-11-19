@@ -5,17 +5,15 @@ Plan `docs/superpowers/plans/2026-11-14-sub-project-6d-layers.md` Batch G Task 2
 (+ `layers-lib.mjs`, `layers-golden/{plans,t0}.json`), `no_layer_unavailable_in_corpus`, CI.
 
 ## Status
-- Branch from integration `2e6883ca` (Batch F).
-- Design: the oracle for picture kinds the `reference_render` example cannot decode is the worker's own
-  `fin-workers media --replay <dir> --reference` (CPU reference over the worker's picture modules);
-  `reference_render --compare` gives T0 hashes and T1 of PNG pairs.
-- No fin command inserts an adjustment layer: the scenario commits that one `item.insert` by `tx.commit`.
+- Scenario, goldens (linux-x86_64), corpus test, `--replay --reference` oracle, CI edits committed.
+- No fin command inserts an adjustment layer: the scenario commits that `item.insert` by `tx.commit`.
 
 ## Next step
-- Failing tests: `no_layer_unavailable_in_corpus`, `replay_reference_is_the_cpu_reference`, the scenario without goldens.
+- Full set on the final commit; reel goldens re-blessed only if `pnpm e2e` shows they moved.
 
 ## Blockers/questions
 - none
 
 ## Last verification
-- none yet
+- `node scripts/e2e.mjs --skip-build layers` PASS twice (T1 worst 58.2 dB, max 3; T0 equal).
+- `cargo test -p fin-compositor --test corpus_layers` 2/2; fin-workers replay tests 3/3.
