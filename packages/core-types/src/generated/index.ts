@@ -12311,14 +12311,18 @@ export interface StripTile {
   frame: number;
 }
 /**
- * `media.svgCheck` v1: check the SVG in `in/svg.svg`, whose probe fingerprint is
- * `fingerprint` (the identity the host caches the verdict under; the worker answers the
- * bytes' BLAKE3 beside it).
+ * `media.svgCheck` v2: check the SVG in `in/svg.svg`, whose BLAKE3 is `blake3` (the identity
+ * the host keeps the verdict and dedupes the job under, 6D Decision 29; v1 had none; the worker
+ * refuses other bytes and answers it again) and whose probe fingerprint is `fingerprint`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "SvgCheckParams".
  */
 export interface SvgCheckParams {
+  /**
+   * The BLAKE3 (hex) of the whole input, as the host staged it.
+   */
+  blake3: string;
   fingerprint: string;
 }
 /**
@@ -12407,6 +12411,74 @@ export interface TargetCustom {
   platforms?: Platform[];
   version: string;
   yanked?: boolean;
+}
+/**
+ * `media.templateCheck` v2: check the dotLottie in `in/template.lottie`, whose BLAKE3 is
+ * `blake3` (the identity the host keeps the verdict and dedupes the job under; v1 had none) and
+ * whose probe fingerprint is `fingerprint` (for errors). `asset`: the asset id the commit gate
+ * checks it for (absent for `asset.probe`: no id yet), for its errors.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TemplateCheckParams".
+ */
+export interface TemplateCheckParams {
+  asset?: string;
+  /**
+   * The BLAKE3 (hex) of the whole input, as the host staged it: the worker refuses other bytes.
+   */
+  blake3: string;
+  fingerprint: string;
+}
+/**
+ * What a passing check answers.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TemplateCheckResult".
+ */
+export interface TemplateCheckResult {
+  /**
+   * BLAKE3 of the bytes checked (hex): the params' (the worker refuses other bytes), answered so
+   * the host keeps a pass only under the key it names.
+   */
+  blake3: string;
+  /**
+   * The frames drawn ([`TEMPLATE_CHECK_FRAMES`]).
+   */
+  frames: number;
+  /**
+   * Wall time of the check inside the worker (read, load, frames).
+   */
+  millis: number;
+  /**
+   * The worker's own resident high-water mark when it answered (`ru_maxrss`), as
+   * `media.svgCheck`'s: where memory is only sampled (macOS), finisherd keeps a pass only when
+   * this is at most half the sampler's limit. None on Windows.
+   */
+  peakRssBytes?: number;
+}
+/**
+ * One passing template check, as the look needs it: the BLAKE3 a check last passed for the
+ * fingerprint.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TemplateChecked".
+ */
+export interface TemplateChecked {
+  blake3: string;
+  fingerprint: string;
+}
+/**
+ * `in/template-checks.json` of a `media.look`: the passing checks of the manifest's template
+ * assets. A template asset whose fingerprint is not listed (or whose bytes' BLAKE3 differs) is
+ * skipped `TEMPLATE_UNCHECKED {reason: noVerdict|otherBytes}` (only `noVerdict` retryable), never
+ * loaded. A missing file lists nothing.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TemplateChecks".
+ */
+export interface TemplateChecks {
+  checks: TemplateChecked[];
+  version: number;
 }
 /**
  * `test.badHello` (family `testbad`): its `hello` claims another envelope.

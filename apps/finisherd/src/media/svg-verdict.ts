@@ -1,19 +1,20 @@
 // `media.svgVerdict` (6F Task 10, Decision 16): the `media.svgCheck` verdict of an SVG asset's
 // **current bytes**, for a client that rasterises SVG itself (the preview's raster worker). The
-// asset comes from the branch's snapshot (kind `svg`, its fingerprint and file); the kept verdict
-// of the fingerprint (`svg-check.ts`, the one store `asset.probe` and looks use) is looked up first,
-// then the file is hashed (BLAKE3 through fin-node; finisherd never parses SVG, spec §11.2):
-// - `pass` (with the raster the check drew) only when the check checked exactly these bytes: a
-//   fingerprint samples a large file, so other bytes can share it; those are `fail` with
-//   `ASSET_CHANGED` (terminal: a check of the same fingerprint would find the kept verdict, so the
-//   asset must be probed again, `fin asset reprobe`), never the old pass;
+// asset comes from the branch's snapshot (kind `svg`, its fingerprint and file); the file is hashed
+// (BLAKE3 through fin-node; finisherd never parses SVG, spec §11.2) and the kept verdict of those
+// bytes is looked up (`svg-check.ts`, the one store `asset.probe` and looks use, kept by the staged
+// bytes' BLAKE3, 6D Decision 29):
+// - `pass` (with the raster the check drew) only for a pass of exactly these bytes: a fingerprint
+//   samples a large file, so other bytes can share it, and their pass is never these bytes';
 // - `fail` with a failed check's code (`SVG_UNSAFE`, `SVG_INVALID`), starting nothing;
-// - `checking` on a miss, after starting the server's own check of the file (`ensure`: the
-//   system owner's job, as for a look), so the client asks again. **A check that ends without a
+// - `checking` on a miss, after starting the server's own check of the file (`ensure` given these
+//   bytes' BLAKE3: the system owner's job, as for a look, but a pass of other bytes sharing the
+//   fingerprint never stops it), so the client asks again. **A check that ends without a
 //   verdict is a terminal answer** for [`SVG_VERDICT_RETRY_MS`] (review S2), never a `checking`
 //   forever: the file's fingerprint moved (`fail`, `ASSET_CHANGED`), or no worker could check it, it
 //   hung or was interrupted (`SVG_UNCHECKED {reason, retryable, retryAfterMs}`); after that window a
-//   poll starts a check again. A server with no media checks at all fails the same way.
+//   poll starts a check again. A server with no media checks at all fails the same way. A check
+//   whose answer is of other bytes (the file changed while it was staged) is `ASSET_CHANGED` too.
 // `blake3` is always the current bytes': the client draws only bytes whose BLAKE3 is a pass's.
 // Hashes are kept by file identity (device, inode, size, mtime and ctime in ns); files are read
 // and hashed one at a time (concurrent polls of one file share one read), each read at most
@@ -158,7 +159,7 @@ export function makeSvgVerdicts(deps: SvgVerdictDeps): SvgVerdicts {
   const reading = new Map<string, Promise<string>>();
   /** One file read and hashed at a time; a slot ends at its deadline even if the read never does. */
   let queue: Promise<unknown> = Promise.resolve();
-  /** Each (fingerprint, file)'s last background check (review N5): running, or how it ended and when. */
+  /** Each (fingerprint, file, BLAKE3)'s last background check (review N5): running, or how it ended and when. */
   const outcomes = new Map<string, { readonly running: Promise<EnsureOutcome> } | { readonly ended: EnsureOutcome; readonly at: number }>();
 
   const keyOf = (id: FileId) => `${id.dev}:${id.ino}:${id.size}:${id.mtimeNs}:${id.ctimeNs}`;
@@ -199,9 +200,8 @@ export function makeSvgVerdicts(deps: SvgVerdictDeps): SvgVerdicts {
     return run;
   };
 
-  const start = (checks: Pick<SvgChecks, "ensure">, fingerprint: string, path: string) => {
-    const at = `${fingerprint}\0${path}`;
-    const running = checks.ensure(fingerprint, path).catch((): EnsureOutcome => ({ kind: "unchecked", error: unchecked(fingerprint, "failed", SVG_VERDICT_RETRY_MS) }));
+  const start = (checks: Pick<SvgChecks, "ensure">, at: string, fingerprint: string, path: string, blake3: string) => {
+    const running = checks.ensure(fingerprint, path, blake3).catch((): EnsureOutcome => ({ kind: "unchecked", error: unchecked(fingerprint, "failed", SVG_VERDICT_RETRY_MS) }));
     outcomes.delete(at);
     outcomes.set(at, { running });
     if (outcomes.size > OUTCOMES_KEPT) outcomes.delete(outcomes.keys().next().value as string);
@@ -227,10 +227,12 @@ export function makeSvgVerdicts(deps: SvgVerdictDeps): SvgVerdicts {
       const path = isAbsolute(a.path) || dir === undefined ? a.path : join(dir, a.path);
       const checks = deps.checks;
       if (checks === undefined) return yield* Effect.fail(unchecked(fingerprint, "workerUnavailable", SVG_VERDICT_RETRY_MS));
-      // The verdict first: a pass needs the hash, a miss may need nothing but its last outcome.
-      let v: SvgVerdict | undefined = yield* Effect.promise(() => checks.verdict(fingerprint));
+      const blake3 = yield* Effect.tryPromise({ try: () => hashOf(path), catch: (e) => unreadable(req.asset, e) });
+      // The kept verdict of these bytes; on a miss, how their last check ended.
+      let v: SvgVerdict | undefined = yield* Effect.promise(() => checks.verdict(blake3));
+      const at = `${fingerprint}\0${path}\0${blake3}`;
       if (v === undefined) {
-        const last = outcomes.get(`${fingerprint}\0${path}`);
+        const last = outcomes.get(at);
         const ended = last !== undefined && "ended" in last && now() - last.at < SVG_VERDICT_RETRY_MS ? last : undefined;
         if (ended !== undefined) {
           const o = ended.ended;
@@ -242,16 +244,12 @@ export function makeSvgVerdicts(deps: SvgVerdictDeps): SvgVerdicts {
             const cause = typeof d.cause === "string" ? d.cause : o.error.code === "SVG_UNCHECKED" ? undefined : o.error.code;
             return yield* Effect.fail(unchecked(fingerprint, typeof d.reason === "string" ? d.reason : "failed", left, cause));
           } else if (o.kind === "backedOff") return yield* Effect.fail(unchecked(fingerprint, "backedOff", left));
-          else {
-            const blake3 = yield* Effect.tryPromise({ try: () => hashOf(path), catch: (e) => unreadable(req.asset, e) });
-            return { state: "fail", blake3, code: "ASSET_CHANGED" } as const;
-          }
+          else return { state: "fail", blake3, code: "ASSET_CHANGED" } as const;
         }
       }
-      const blake3 = yield* Effect.tryPromise({ try: () => hashOf(path), catch: (e) => unreadable(req.asset, e) });
       if (v === undefined) {
-        const last = outcomes.get(`${fingerprint}\0${path}`);
-        if (last === undefined || !("running" in last)) start(checks, fingerprint, path);
+        const last = outcomes.get(at);
+        if (last === undefined || !("running" in last)) start(checks, at, fingerprint, path, blake3);
         return { state: "checking", blake3 } as const;
       }
       if (!v.ok) return { state: "fail", blake3, code: v.error.code } as const;

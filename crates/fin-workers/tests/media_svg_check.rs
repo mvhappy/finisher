@@ -1,4 +1,4 @@
-//! `media.svgCheck` v1 (6D Decision 13, owner decision 2026-11-15) in a real `fin-workers media`
+//! `media.svgCheck` v2 (6D Decisions 13 and 29) in a real `fin-workers media`
 //! process: a cold worker converts `in/svg.svg`, draws its largest raster and answers its size,
 //! font families, BLAKE3 and time; what the pre-pass or the conversion refuses is the job's
 //! error; a warm worker refuses the kind. With `test-hooks`, the marker comments end the process
@@ -26,7 +26,7 @@ fn start(p: &mut Proc, text: &str) -> Job {
     p.hello();
     let start = job.start(
         "media.svgCheck",
-        json!({ "fingerprint": "fp1:x" }),
+        json!({ "fingerprint": "fp1:x", "blake3": blake3::hash(text.as_bytes()).to_hex().to_string() }),
         &["in/svg.svg"],
     );
     p.send(&HostMsg::Start(start));
@@ -82,6 +82,25 @@ fn refusals_are_the_jobs_error() {
         let run = p.drive(no_calls);
         assert_eq!(run.error().code, code, "{body}: {:?}", run.error());
     }
+}
+
+/// The params name the bytes' BLAKE3 (6D Decision 29): other bytes are refused, never checked.
+#[test]
+fn other_bytes_than_the_params_blake3_are_refused() {
+    let mut p = cold();
+    let job = Job::new();
+    std::fs::write(job.path("in/svg.svg"), svg("")).unwrap();
+    p.hello();
+    let other = blake3::hash(b"other").to_hex().to_string();
+    let start = job.start(
+        "media.svgCheck",
+        json!({ "fingerprint": "fp1:x", "blake3": other }),
+        &["in/svg.svg"],
+    );
+    p.send(&HostMsg::Start(start));
+    let run = p.drive(no_calls);
+    assert_eq!(run.error().code, "JOB_INPUT_INVALID", "{:?}", run.error());
+    assert_eq!(run.error().details["expected"], other);
 }
 
 #[test]

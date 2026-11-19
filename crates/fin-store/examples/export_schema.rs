@@ -110,6 +110,10 @@ fn main() {
         g.subschema_for::<fin_media::jobs::SvgCheckParams>();
         g.subschema_for::<fin_media::jobs::SvgCheckResult>();
         g.subschema_for::<fin_media::jobs::SvgChecks>();
+        // `media.templateCheck` (6D Task 24): params, result, and the look's `in/template-checks.json`.
+        g.subschema_for::<fin_media::jobs::TemplateCheckParams>();
+        g.subschema_for::<fin_media::jobs::TemplateCheckResult>();
+        g.subschema_for::<fin_media::jobs::TemplateChecks>();
         // `media.matteEncode` (6D Task 17) and its test-hooks producer.
         g.subschema_for::<fin_media::jobs::MatteEncodeParams>();
         g.subschema_for::<fin_media::jobs::MatteEncodeResult>();

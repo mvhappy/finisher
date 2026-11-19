@@ -22,8 +22,8 @@ use fin_media::Size;
 use fin_media::cache::{EntryMeta, META_FILE};
 use fin_media::jobs::{
     JobSnapshot, LayerReads, LookSkipped, LookStats, MANIFEST_VERSION, PreviewFrame,
-    PreviewFramesParams, PreviewFramesResult, RenderManifest, SVG_CHECKS_FILE, SvgChecks,
-    plan_assets, preview_file_name, preview_key_input, preview_size, select_layers,
+    PreviewFramesParams, PreviewFramesResult, RenderManifest, SVG_CHECKS_FILE,
+    TEMPLATE_CHECKS_FILE, plan_assets, preview_file_name, preview_key_input, preview_size, select_layers,
 };
 use fin_shm::JobDir;
 use serde_json::{Value, json};
@@ -31,7 +31,7 @@ use serde_json::{Value, json};
 use super::diag::{self, RunFacts};
 use super::inputs::{self, MANIFEST_CAP, SNAPSHOT_CAP};
 use super::look::{adapter, gpu, mismatch, plan_hash};
-use super::pictures::Pictures;
+use super::pictures::{Checks, Pictures};
 use super::proxy::{entry_file, now_ms, write_file};
 use super::sources::{SourceMode, Sources, micros_since};
 use super::{Warm, job_error};
@@ -124,8 +124,13 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
         )
         .with_details(json!({ "file": "in/manifest.json", "version": manifest.version })));
     }
-    let svg_checks: SvgChecks =
-        inputs::read_json_if_granted(ctx, &dir, SVG_CHECKS_FILE, MANIFEST_CAP)?.unwrap_or_default();
+    // The passing SVG and template checks, as a look's (none listed, none drawn).
+    let checks = Checks {
+        svgs: inputs::read_json_if_granted(ctx, &dir, SVG_CHECKS_FILE, MANIFEST_CAP)?
+            .unwrap_or_default(),
+        templates: inputs::read_json_if_granted(ctx, &dir, TEMPLATE_CHECKS_FILE, MANIFEST_CAP)?
+            .unwrap_or_default(),
+    };
     inputs::out_dir(ctx, &dir)?;
     warm.fonts.set(&manifest.fonts);
     warm.sources.forget_failures();
@@ -199,7 +204,7 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
             &warm.fonts,
             &snapshot.project,
             &mut warm.pictures,
-            &svg_checks,
+            &checks,
             size,
             drawn.resolution,
         );

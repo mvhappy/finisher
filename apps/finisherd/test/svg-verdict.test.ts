@@ -1,7 +1,7 @@
 // `media.svgVerdict` (6F Task 10, Decision 16): the verdict of an SVG asset's current bytes for a
-// client that rasterises SVG itself. A pass is answered only when the check of the asset's
-// fingerprint checked exactly the bytes the file holds now (BLAKE3); a miss starts the server's
-// own check and answers `checking`; a failed check answers its code. finisherd never parses the
+// client that rasterises SVG itself. A pass is answered only for a kept pass of exactly the bytes
+// the file holds now (verdicts are kept by BLAKE3, 6D Decision 29); a miss starts the server's own
+// check of those bytes and answers `checking`; a failed check answers its code. finisherd never parses the
 // SVG: it reads and hashes the file (cached by file identity, one file at a time). A check that
 // cannot end in a verdict (no worker, the file's fingerprint moved) is a terminal answer, never a
 // `checking` forever (review S2).
@@ -34,9 +34,9 @@ function pass(blake3: string, fingerprint = "fp1:a"): SvgVerdict {
   return { ok: true, result };
 }
 
-/** A registry over `assets` of `main`, the project's folder `dir`, and checks over `verdicts`. */
+/** A registry over `assets` of `main`, the project's folder `dir`, and checks over `verdicts` (by the bytes' hash). */
 function fixture(assets: Record<string, unknown>, verdicts: Map<string, SvgVerdict>, withChecks = true, outcome: EnsureOutcome = { kind: "verdict" }) {
-  const ensured: Array<[string, string]> = [];
+  const ensured: Array<[string, string, string | undefined]> = [];
   const digested: number[] = [];
   const deps: SvgVerdictDeps = {
     registry: {
@@ -48,9 +48,9 @@ function fixture(assets: Record<string, unknown>, verdicts: Map<string, SvgVerdi
     ...(withChecks
       ? {
           checks: {
-            verdict: async (fp) => verdicts.get(fp),
-            ensure: async (fp, path) => {
-              ensured.push([fp, path]);
+            verdict: async (blake3) => verdicts.get(blake3),
+            ensure: async (fp, path, blake3) => {
+              ensured.push([fp, path, blake3]);
               return outcome;
             },
           },
@@ -94,28 +94,26 @@ describe("media.svgVerdict", () => {
     const a = svg("#f00");
     writeFileSync(join(dir, "a.svg"), a);
     writeFileSync(join(dir, "twin.svg"), a);
-    const verdicts = new Map<string, SvgVerdict>([["fp1:a", pass(hashOf(a))]]);
+    const verdicts = new Map<string, SvgVerdict>([[hashOf(a), pass(hashOf(a))]]);
     const assets = {
       a1: { id: "a1", kind: "svg", path: "a.svg", fingerprint: "fp1:a" },
-      // The same bytes under another fingerprint: a verdict is the check's of its fingerprint only.
+      // The same bytes under another fingerprint: verdicts are kept by the bytes (6D Decision 29).
       a2: { id: "a2", kind: "svg", path: join(dir, "twin.svg"), fingerprint: "fp1:twin" },
     };
     const { deps, ensured } = fixture(assets, verdicts);
     expect(await ok(deps, "a1")).toEqual({ state: "pass", blake3: hashOf(a), raster: { width: 4096, height: 2048 } });
+    expect(await ok(deps, "a2")).toEqual({ state: "pass", blake3: hashOf(a), raster: { width: 4096, height: 2048 } });
     expect(ensured).toEqual([]);
-    expect(await ok(deps, "a2")).toEqual({ state: "checking", blake3: hashOf(a) });
-    expect(ensured).toEqual([["fp1:twin", join(dir, "twin.svg")]]);
 
     // Other bytes behind the same fingerprint (the fingerprint samples a large file): never the
-    // old pass; the file changed since it was checked (`ASSET_CHANGED`, terminal, so a client
-    // does not poll a check that cannot start for it).
+    // old pass; a check of these bytes starts (a pass of other bytes never stops it).
     const b = svg("#00f");
     // (Hashes are kept by file identity, mtime included: each rewrite gets its own mtime.)
     writeFileSync(join(dir, "a.svg"), b);
     utimesSync(join(dir, "a.svg"), new Date(), new Date(Date.now() + 1_000));
     const changed = await ok(deps, "a1");
-    expect(changed).toEqual({ state: "fail", blake3: hashOf(b), code: "ASSET_CHANGED" });
-    expect(changed.state).not.toBe("pass");
+    expect(changed).toEqual({ state: "checking", blake3: hashOf(b) });
+    expect(ensured).toEqual([["fp1:a", join(dir, "a.svg"), hashOf(b)]]);
     writeFileSync(join(dir, "a.svg"), a);
     utimesSync(join(dir, "a.svg"), new Date(), new Date(Date.now() + 2_000));
     expect((await ok(deps, "a1")).state).toBe("pass");
@@ -126,7 +124,7 @@ describe("media.svgVerdict", () => {
     writeFileSync(join(dir, "c.svg"), c);
     writeFileSync(join(dir, "bad.svg"), svg("#000"));
     const failed: SvgVerdict = { ok: false, error: { code: "SVG_UNSAFE", message: "no", details: { reason: "the SVG has a script", fingerprint: "fp1:bad" } } };
-    const verdicts = new Map<string, SvgVerdict>([["fp1:bad", failed]]);
+    const verdicts = new Map<string, SvgVerdict>([[hashOf(svg("#000")), failed]]);
     const assets = {
       c1: { id: "c1", kind: "svg", path: "c.svg", fingerprint: "fp1:c" },
       bad: { id: "bad", kind: "svg", path: "bad.svg", fingerprint: "fp1:bad" },
@@ -136,8 +134,8 @@ describe("media.svgVerdict", () => {
     const { deps, ensured } = fixture(assets, verdicts);
     // A miss: the server's own check of the file is started, the client asks again.
     expect(await ok(deps, "c1")).toEqual({ state: "checking", blake3: hashOf(c) });
-    expect(ensured).toEqual([["fp1:c", join(dir, "c.svg")]]);
-    verdicts.set("fp1:c", pass(hashOf(c), "fp1:c"));
+    expect(ensured).toEqual([["fp1:c", join(dir, "c.svg"), hashOf(c)]]);
+    verdicts.set(hashOf(c), pass(hashOf(c), "fp1:c"));
     expect((await ok(deps, "c1")).state).toBe("pass");
     expect(ensured).toHaveLength(1);
     // A failed check answers its code and starts nothing.
@@ -203,15 +201,15 @@ describe("media.svgVerdict", () => {
   test("svg_verdict_hash_cached_by_file_identity", async () => {
     const path = join(dir, "h.svg");
     writeFileSync(path, svg("#abc"));
-    const verdicts = new Map<string, SvgVerdict>([["fp1:h", pass(hashOf(svg("#abc")), "fp1:h")]]);
+    const verdicts = new Map<string, SvgVerdict>([[hashOf(svg("#abc")), pass(hashOf(svg("#abc")), "fp1:h")]]);
     const { deps, digested } = fixture({ h: { id: "h", kind: "svg", path: "h.svg", fingerprint: "fp1:h" } }, verdicts);
     expect((await ok(deps, "h")).state).toBe("pass");
     expect((await ok(deps, "h")).state).toBe("pass");
     expect(digested).toHaveLength(1);
-    // New bytes (another size and mtime): hashed again.
+    // New bytes (another size and mtime): hashed again, and checked.
     writeFileSync(path, svg("#abcdef"));
     utimesSync(path, new Date(), new Date(Date.now() + 5_000));
-    expect(await ok(deps, "h")).toMatchObject({ state: "fail", code: "ASSET_CHANGED" });
+    expect(await ok(deps, "h")).toEqual({ state: "checking", blake3: hashOf(svg("#abcdef")) });
     expect(digested).toHaveLength(2);
   });
 
@@ -223,7 +221,7 @@ describe("media.svgVerdict", () => {
     const big = join(dir, "big.svg");
     writeFileSync(big, "");
     truncateSync(big, SVG_READ_LIMIT + 1);
-    const verdicts = new Map<string, SvgVerdict>([["fp1:abc", pass(vector, "fp1:abc")]]);
+    const verdicts = new Map<string, SvgVerdict>([[vector, pass(vector, "fp1:abc")]]);
     const { deps } = fixture({ abc: { id: "abc", kind: "svg", path: "abc.svg", fingerprint: "fp1:abc" }, big: { id: "big", kind: "svg", path: "big.svg", fingerprint: "fp1:big" } }, verdicts);
     const real: SvgVerdictDeps = { registry: deps.registry, ...(deps.checks === undefined ? {} : { checks: deps.checks }) };
     expect(await ok(real, "abc")).toEqual({ state: "pass", blake3: vector, raster: { width: 4096, height: 2048 } });
@@ -232,7 +230,7 @@ describe("media.svgVerdict", () => {
 
   test("svg_verdict_concurrent_polls_hash_once", async () => {
     writeFileSync(join(dir, "c4.svg"), svg("#c4c4c4"));
-    const verdicts = new Map<string, SvgVerdict>([["fp1:c4", pass(hashOf(svg("#c4c4c4")), "fp1:c4")]]);
+    const verdicts = new Map<string, SvgVerdict>([[hashOf(svg("#c4c4c4")), pass(hashOf(svg("#c4c4c4")), "fp1:c4")]]);
     const { deps, digested } = fixture({ c4: { id: "c4", kind: "svg", path: "c4.svg", fingerprint: "fp1:c4" } }, verdicts);
     const answers = await Promise.all([ok(deps, "c4"), ok(deps, "c4"), ok(deps, "c4"), ok(deps, "c4")]);
     expect(answers.map((a) => a.state)).toEqual(["pass", "pass", "pass", "pass"]);
@@ -245,8 +243,8 @@ describe("media.svgVerdict", () => {
     writeFileSync(join(dir, "stall.svg"), svg("#5a5a5a"));
     writeFileSync(join(dir, "fine.svg"), svg("#f1f1f1"));
     const verdicts = new Map<string, SvgVerdict>([
-      ["fp1:stall", pass(hashOf(svg("#5a5a5a")), "fp1:stall")],
-      ["fp1:fine", pass(hashOf(svg("#f1f1f1")), "fp1:fine")],
+      [hashOf(svg("#5a5a5a")), pass(hashOf(svg("#5a5a5a")), "fp1:stall")],
+      [hashOf(svg("#f1f1f1")), pass(hashOf(svg("#f1f1f1")), "fp1:fine")],
     ]);
     const { deps } = fixture({ stall: { id: "stall", kind: "svg", path: "stall.svg", fingerprint: "fp1:stall" }, fine: { id: "fine", kind: "svg", path: "fine.svg", fingerprint: "fp1:fine" } }, verdicts);
     const hooked = { ...deps, readDeadlineMs: 200, fs: { read: (path: string, limit: number) => (path.endsWith("stall.svg") ? new Promise<Uint8Array>(() => {}) : readUpToForTest(path, limit)) } } as SvgVerdictDeps;
@@ -259,7 +257,7 @@ describe("media.svgVerdict", () => {
     // And the queue is free afterwards.
     writeFileSync(join(dir, "fine.svg"), svg("#f2f2f2"));
     utimesSync(join(dir, "fine.svg"), new Date(), new Date(Date.now() + 3_000));
-    expect((await ok(hooked, "fine")).state).toBe("fail");
+    expect((await ok(hooked, "fine")).state).toBe("checking");
   });
 
   test("svg_verdict_read_limit_holds_when_the_file_grows", async () => {
@@ -283,8 +281,8 @@ describe("media.svgVerdict", () => {
     const { deps, ensured } = fixture(assets, new Map());
     const checks = {
       verdict: async () => undefined,
-      ensure: async (fp: string, path: string): Promise<EnsureOutcome> => {
-        ensured.push([fp, path]);
+      ensure: async (fp: string, path: string, blake3?: string): Promise<EnsureOutcome> => {
+        ensured.push([fp, path, blake3]);
         return path.endsWith("s1.svg") ? { kind: "changed" } : { kind: "unchecked", error: finError("SVG_UNCHECKED", "no", { fingerprint: fp, reason: "workerUnavailable" }) };
       },
     };

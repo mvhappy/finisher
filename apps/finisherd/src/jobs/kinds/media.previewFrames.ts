@@ -22,6 +22,7 @@ import { Effect } from "effect";
 import { finError, toFinError } from "../../errors.ts";
 import { avoidExtra } from "../../media/avoid.ts";
 import { type SvgChecks, writeLookSvgChecks } from "../../media/svg-check.ts";
+import { type TemplateChecks, writeLookTemplateChecks } from "../../media/template-check.ts";
 import type { ProjectRegistryShape } from "../../projects.ts";
 import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
@@ -44,6 +45,8 @@ export interface PreviewFramesKindDeps {
   readonly report?: () => unknown;
   /** The passing `media.svgCheck`s a frame may draw (none without). */
   readonly svgChecks?: Pick<SvgChecks, "staged" | "passing" | "ensure">;
+  /** The passing `media.templateCheck`s a frame may load (none without; 6D Decision 17). */
+  readonly templateChecks?: Pick<TemplateChecks, "staged" | "passing" | "ensure">;
   /** Notes each project a frame was prepared for (`retireClosedLooks`: it opens sources warm, as a look). */
   readonly looked?: { note(projectId: string): void };
 }
@@ -92,6 +95,7 @@ export function mediaPreviewFramesKind(deps: PreviewFramesKindDeps): KindSpec<Pr
       { name: "in/snapshot.json", mode: "read" },
       { name: "in/manifest.json", mode: "read" },
       { name: "in/svg-checks.json", mode: "read" },
+      { name: "in/template-checks.json", mode: "read" },
       { name: "out/", mode: "write" },
     ],
     dedupe: previewFramesDedupe,
@@ -108,6 +112,7 @@ export function mediaPreviewFramesKind(deps: PreviewFramesKindDeps): KindSpec<Pr
         deps.looked?.note(projectId);
         const done = yield* deps.projects.prepareMediaJob(projectId, p.branch, p.timeline, p.at.map(String), inDir, join(deps.serverData, "fonts"), undefined);
         yield* Effect.tryPromise({ try: () => writeLookSvgChecks(inDir, deps.svgChecks), catch: toFinError });
+        yield* Effect.tryPromise({ try: () => writeLookTemplateChecks(inDir, deps.templateChecks), catch: toFinError });
         const cache = deps.cache();
         const proxyFiles = cache === undefined ? [] : yield* Effect.tryPromise({ try: () => cache.attachProxies(inDir, `job:${ctx.job.id}`, [projectId]), catch: toFinError });
         const reads = yield* Effect.promise(() => canonical([...(done.sources ?? []), ...proxyFiles, join(deps.serverData, "fonts")]));

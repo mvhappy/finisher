@@ -70,6 +70,8 @@ export const steps = [
   // Lints for both feature sets (the browser's code is only compiled on wasm32).
   ["cargo", ["clippy", "-q", "-p", "fin-wasm", "--target", "wasm32-unknown-unknown", "--", "-D", "warnings"]],
   ["cargo", ["clippy", "-q", "-p", "fin-wasm", "--target", "wasm32-unknown-unknown", "--no-default-features", "--features", "worklet", "--", "-D", "warnings"]],
+  // Eval fixtures (7H Task 2): permissive licences with URL and read date, task refs pinned, no media in the tree.
+  ["node", ["scripts/check-eval-fixtures.mjs"]],
 ];
 // The licence, advisory, source and ban gate (cargo-deny). Off Windows a missing cargo-deny fails
 // the gates (audit XCUT-14) unless FIN_SKIP_DENY=1 skips it on purpose; a skip is named in the

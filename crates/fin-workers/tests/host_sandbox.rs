@@ -1,7 +1,8 @@
 //! The job host with `SandboxSpawner` (plan 7C Task 7) over the real `fin-workers` binary: a
-//! worker spawned from a cold job's grants applies the `worker` profile itself (Landlock;
-//! seccomp is deferred, plan Task 4, so the `setsid` + `fork` refusal of the plan's Step 1 is
-//! not run) and says so in `hello`, reads what it was granted, and is refused what it was not.
+//! worker spawned from a cold job's grants applies the `worker` profile itself (Landlock and
+//! the seccomp filter, plan Task 4) and says so in `hello`, reads what it was granted, is
+//! refused what it was not, and cannot start a process (the `setsid` + `fork` escape of
+//! sp5 §6.2).
 #![cfg(target_os = "linux")]
 #![allow(clippy::disallowed_methods)]
 
@@ -191,4 +192,73 @@ fn a_request_the_profile_cannot_place_fails_the_spawn() {
         h.spawn(g, s.req()).unwrap_err().code(),
         "SANDBOX_UNAVAILABLE"
     );
+}
+
+/// Runs `test.spawn` (a `setsid` middle process and a sleeping grandchild) in the job; its
+/// result or error.
+fn spawn_job(s: &Server, h: &mut TestHost, p: ProcId) -> serde_json::Value {
+    let params = json!({ "detach": "setsid", "out": "pids.json", "grandchildMs": 5000 });
+    let HostMsg::Start(mut start) = h.start_msg("j1", "test.spawn", params) else {
+        unreachable!()
+    };
+    start.dirs.job = s.job.clone();
+    start.dirs.tmp = s.job.join("tmp");
+    let out = s.job.join("out/pids.json");
+    std::fs::write(&out, vec![0; 256]).unwrap();
+    start.files = vec![FileGrant {
+        name: "pids.json".into(),
+        path: out,
+        mode: FileMode::Write,
+        bytes: Some(256),
+    }];
+    h.host.send(p, &HostMsg::Start(start)).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while std::time::Instant::now() < deadline {
+        for e in h.events_within(std::time::Duration::from_millis(100)) {
+            if let HostEvent::Message {
+                proc,
+                msg: fin_jobs::WorkerMsg::Error { error, .. },
+                ..
+            } = e
+                && proc == p
+            {
+                return json!({ "error": { "code": error.code, "message": error.message } });
+            }
+        }
+        // The job never ends on its own once it spawned: the pids file says it did.
+        let text = std::fs::read(s.job.join("out/pids.json")).unwrap_or_default();
+        if let Ok(v) = serde_json::from_slice::<serde_json::Value>(
+            text.split(|b| *b == 0).next().unwrap_or_default(),
+        ) {
+            return json!({ "pids": v });
+        }
+    }
+    panic!("test.spawn neither failed nor spawned");
+}
+
+#[test]
+fn a_worker_cannot_start_a_process() {
+    if !landlock("a_worker_cannot_start_a_process") {
+        return;
+    }
+    let s = Server::new();
+    // Control: unconfined, the worker starts a `setsid` child and a grandchild.
+    let mut h = s.host(Decision::Pass);
+    let g = h.group();
+    let p = h.spawn(g, s.req()).expect("spawns");
+    h.hello(p);
+    let ran = spawn_job(&s, &mut h, p);
+    let grandchild = ran["pids"]["grandchild"].as_i64().expect("{ran}");
+    // SAFETY: a process this test's worker started, by pid.
+    unsafe { libc::kill(grandchild as i32, libc::SIGKILL) };
+    drop(h);
+    // Under the profile the first `clone` is refused (`EPERM`, seccomp, plan 7C Decision 8).
+    let mut h = s.host(Decision::Apply);
+    let g = h.group();
+    let p = h.spawn(g, s.req()).expect("spawns");
+    assert_eq!(h.hello(p).self_sandbox.as_deref(), Some("worker"));
+    let refused = spawn_job(&s, &mut h, p);
+    assert_eq!(refused["error"]["code"], "IO_ERROR", "{refused}");
+    let msg = refused["error"]["message"].as_str().unwrap();
+    assert!(msg.contains("Operation not permitted"), "{refused}");
 }

@@ -14,6 +14,6 @@ pub mod image;
 #[forbid(unsafe_code)]
 pub mod svg;
 
-/// Lottie frames through thorvg (6D Task 22); native only.
+/// Lottie frames through thorvg (6D Tasks 22–23); native only.
 #[cfg(feature = "lottie")]
-pub mod lottie {}
+pub mod lottie;

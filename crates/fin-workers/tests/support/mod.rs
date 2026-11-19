@@ -346,8 +346,12 @@ impl Job {
             job: StartJob {
                 id: "j1".into(),
                 kind: kind.into(),
-                // `media.capabilities` is v2 (6B-1 Task 8); every other kind here is v1.
-                kind_version: if kind == "media.capabilities" { 2 } else { 1 },
+                // `media.capabilities` is v2 (6B-1 Task 8), the checks v2 (6D Decision 29); every
+                // other kind here is v1.
+                kind_version: match kind {
+                    "media.capabilities" | "media.svgCheck" | "media.templateCheck" => 2,
+                    _ => 1,
+                },
                 params,
                 checkpoint: None,
                 attempt: 1,
