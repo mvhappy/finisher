@@ -274,3 +274,80 @@ fn qualify_runs_through_open_encoder() {
     assert!(c.bytes > 0 && c.bytes <= SMALL.cap(), "{c:?}");
     assert!(c.fps > 0);
 }
+
+/// A platform decoder's NV12 picture (VideoToolbox, Media Foundation): the UV plane's `width`
+/// counts sample pairs, two bytes each, and rows are padded. Read back tight, as I420 is.
+#[test]
+fn nv12_read_back_takes_two_bytes_a_chroma_sample() {
+    use fin_codecs::Plane;
+    let size = Size::new(6, 4);
+    let pad = |w: usize, h: usize, stride: usize, f: &dyn Fn(usize, usize) -> u8| -> Vec<u8> {
+        (0..h)
+            .flat_map(|r| (0..stride).map(move |c| if c < w { f(r, c) } else { 0xee }))
+            .collect()
+    };
+    let y = pad(6, 4, 8, &|r, c| (r * 6 + c) as u8);
+    let uv = pad(6, 2, 8, &|r, c| (100 + r * 6 + c) as u8);
+    let nv12 = [
+        Plane {
+            data: y.clone(),
+            stride: 8,
+            width: 6,
+            height: 4,
+        },
+        Plane {
+            data: uv,
+            stride: 8,
+            width: 3,
+            height: 2,
+        },
+        Plane {
+            data: vec![],
+            stride: 0,
+            width: 0,
+            height: 0,
+        },
+    ];
+    let got = tight_nv12(PixelFormat::Nv12, size, &nv12).unwrap();
+    assert_eq!(got.y, (0..24).collect::<Vec<u8>>());
+    assert_eq!(got.uv, (100..112).collect::<Vec<u8>>());
+    // The same picture as I420 reads back the same.
+    let u = pad(3, 2, 4, &|r, c| (100 + r * 6 + 2 * c) as u8);
+    let v = pad(3, 2, 4, &|r, c| (101 + r * 6 + 2 * c) as u8);
+    let i420 = [
+        Plane {
+            data: y,
+            stride: 8,
+            width: 6,
+            height: 4,
+        },
+        Plane {
+            data: u,
+            stride: 4,
+            width: 3,
+            height: 2,
+        },
+        Plane {
+            data: v,
+            stride: 4,
+            width: 3,
+            height: 2,
+        },
+    ];
+    assert_eq!(tight_nv12(PixelFormat::I420, size, &i420).unwrap(), got);
+}
+
+/// A decoder's plane smaller than the picture is `DECODE_FAILED` (not a verdict), never a panic.
+#[test]
+fn a_short_plane_is_a_decode_failure() {
+    use fin_codecs::Plane;
+    let plane = |w: u32, h: u32| Plane {
+        data: vec![0; (w * h) as usize],
+        stride: w as usize,
+        width: w,
+        height: h,
+    };
+    let planes = [plane(6, 4), plane(2, 2), plane(0, 0)];
+    let e = tight_nv12(PixelFormat::Nv12, Size::new(6, 4), &planes).unwrap_err();
+    assert_eq!(e.code, "DECODE_FAILED", "{e:?}");
+}
