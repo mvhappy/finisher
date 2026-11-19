@@ -8075,6 +8075,7 @@ export interface ReportVideo {
    */
   level?: number;
   profile: Profile;
+  qualified?: QualityWorst;
 }
 /**
  * Which entries to read. Empty fields match everything.
@@ -11605,6 +11606,33 @@ export interface PurgeReport {
   removed: number;
 }
 /**
+ * The GPU a qualified encoder's check ran on, by PCI ids.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "QualifiedAdapter".
+ */
+export interface QualifiedAdapter {
+  deviceId: number;
+  vendorId: number;
+}
+/**
+ * A hardware encoder the export chooser took because it passed this machine's check (6E
+ * Task 31): what the host planned with, which the worker holds against its own probe before it
+ * opens the encoder (the check's version and the adapter; the driver and the OS build stay in
+ * the host's data), and the measures the report names.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "QualifiedEncoder".
+ */
+export interface QualifiedEncoder {
+  adapter?: QualifiedAdapter;
+  backend: string;
+  checkVersion: number;
+  codec: VideoCodec;
+  psnr: number;
+  ssim: number;
+}
+/**
  * What a rebuild did.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -11965,6 +11993,12 @@ export interface RenderParams {
   planSamples?: PlanSample[];
   projectId: string;
   purpose: RenderPurpose;
+  /**
+   * The hardware video encoders the export chooser took as qualified on this machine (6E
+   * Task 31, OD4), each with its check; filled as `plan_samples` is (`start.job.extra.qualified`).
+   * The worker opens no other hardware encoder (`render_encode::qualified_only`).
+   */
+  qualified?: QualifiedEncoder[];
   /**
    * The timeline's rate at `rev` (the preflight facts' `range.rate`), when the submitter names
    * it: the commit hook's bound counts the range's frames at it (`preflight::commit_bound`),

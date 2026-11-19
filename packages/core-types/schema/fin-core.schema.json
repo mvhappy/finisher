@@ -19257,6 +19257,62 @@
       "type": "array",
       "uniqueItems": true
     },
+    "QualifiedAdapter": {
+      "description": "The GPU a qualified encoder's check ran on, by PCI ids.",
+      "properties": {
+        "deviceId": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "vendorId": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "vendorId",
+        "deviceId"
+      ],
+      "type": "object"
+    },
+    "QualifiedEncoder": {
+      "additionalProperties": false,
+      "description": "A hardware encoder the export chooser took because it passed this machine's check (6E\nTask 31): what the host planned with, which the worker holds against its own probe before it\nopens the encoder (the check's version and the adapter; the driver and the OS build stay in\nthe host's data), and the measures the report names.",
+      "properties": {
+        "adapter": {
+          "$ref": "#/$defs/QualifiedAdapter"
+        },
+        "backend": {
+          "type": "string"
+        },
+        "checkVersion": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "codec": {
+          "$ref": "#/$defs/VideoCodec"
+        },
+        "psnr": {
+          "format": "double",
+          "type": "number"
+        },
+        "ssim": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "backend",
+        "codec",
+        "checkVersion",
+        "psnr",
+        "ssim"
+      ],
+      "type": "object"
+    },
     "QualifyFailure": {
       "description": "Why a check failed.",
       "oneOf": [
@@ -20379,6 +20435,13 @@
         "purpose": {
           "$ref": "#/$defs/RenderPurpose"
         },
+        "qualified": {
+          "description": "The hardware video encoders the export chooser took as qualified on this machine (6E\nTask 31, OD4), each with its check; filled as `plan_samples` is (`start.job.extra.qualified`).\nThe worker opens no other hardware encoder (`render_encode::qualified_only`).",
+          "items": {
+            "$ref": "#/$defs/QualifiedEncoder"
+          },
+          "type": "array"
+        },
         "rate": {
           "allOf": [
             {
@@ -20712,6 +20775,9 @@
         },
         "profile": {
           "$ref": "#/$defs/Profile"
+        },
+        "qualified": {
+          "$ref": "#/$defs/QualityWorst"
         }
       },
       "required": [
