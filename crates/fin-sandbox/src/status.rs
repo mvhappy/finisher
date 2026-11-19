@@ -80,7 +80,9 @@ pub struct LauncherProbe {
 /// (Decision 5; Task 16 adds each row as the suites pass on the validation hosts).
 /// - `hook` on macOS: `pnpm sandbox:suite` 22 observed denials, 0 uncontrolled or failed, and
 ///   7F Task 13's launcher cases (`FIN_REQUIRE_SANDBOX=1`) on macOS 27, Apple silicon
-///   (2026-11-15). macOS 26, the minimum (D31), is not validated yet.
+///   (2026-11-15); again on the tree with seccomp and 7D (2026-11-19): 22 denied, 11 skipped
+///   (Linux-only cases), the launcher cases, a `fin` hook under Seatbelt, and the e2e hooks
+///   scenario asserting the launcher. macOS 26, the minimum (D31), is not validated yet.
 pub const READY: &[(Profile, Os)] = &[(Profile::Hook, Os::Macos)];
 
 /// The variable of the test hook (`test-hooks` builds only).
