@@ -35,9 +35,9 @@
 //!   item instead: an item on a video or audio track keeps the stream its track plays
 //!   (`TRACK_KIND_MISMATCH`, structural, as `asset.reprobe`);
 //! - `tooShort {needed, got, items, transitions}` (policy, as `item.insert` checks a clip's
-//!   source): the longest source range a clip showing the asset reads, `sourceIn + duration × speed` plus
-//!   the handle a centred transition reads past an outgoing clip's end (`duration / 2 ×
-//!   speed`, as `transition.set` checks it), over every timeline, runs past the **new**
+//!   source): the longest source range a clip showing the asset reads, `sourceIn + duration ×
+//!   speed` plus the handle a centred transition reads past an outgoing clip's end (`duration
+//!   / 2 × speed`, as `transition.set` checks it), over every timeline, runs past the **new**
 //!   duration (`items`: the clips past it; `transitions`: those leaving them, whose handle they
 //!   read). An incoming clip's handle lies before its `sourceIn`, which the file's length does
 //!   not move. Met by an internal apply (an undo or revert restoring an older, shorter file) the

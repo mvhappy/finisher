@@ -250,3 +250,42 @@ fn moved_pin_keeps_its_index_when_it_matches() {
         pin_on(&shifted, 0)
     );
 }
+
+/// Our unpin rebased over their update that moved the pin: `font.unpin` touches the pin's
+/// `sha256`, which the update changed, so the two meet (`SAME_PARAM`).
+#[test]
+fn unpin_over_a_pin_moving_update_conflicts() {
+    let p = pinned_font();
+    let e = rebase_over(
+        &p,
+        vec![font_update(file_b())],
+        vec![FontUnpin::new(KEY).into()],
+    )
+    .unwrap_err();
+    assert_eq!(conflict_reason(&e), "SAME_PARAM", "{e:?}");
+}
+
+/// Our update over their unpin of the key and a pin of it to another font asset: the update
+/// moves only pins still naming its asset, so it applies and the key stays where they put it.
+#[test]
+fn update_over_a_key_repinned_to_another_asset() {
+    let p = pinned_font();
+    let other = font_file('c', vec![face(0, 700)]);
+    let mut add = AssetAdd::media("$g", "/fonts/other.ttf", secs(1), None, None, "fp-c");
+    add.kind = AssetKind::Font;
+    add.duration = None;
+    add.font = Some(other.clone());
+    let p = apply(&p, vec![add.into()]).project;
+    let a2 = p.assets.keys().find(|k| *k != "a1").unwrap().clone();
+    let mut pin = pin_on(&other, 0);
+    pin.source = FontSource::Asset { asset: a2.clone() };
+    let r = rebase_over(
+        &p,
+        vec![FontUnpin::new(KEY).into(), pin_op(pin.clone())],
+        vec![font_update(file_b())],
+    )
+    .expect("the update applies; the key names another asset");
+    let head = r.applied.project;
+    assert_eq!(head.fonts.pins[KEY], pin);
+    assert_eq!(head.assets["a1"].font, Some(file_b()));
+}
