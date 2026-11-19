@@ -19,7 +19,10 @@
 //!
 //! **Out-of-range times are reported** (spec §10.2; [`out_of_range`]): a requested time outside
 //! the video shows its first or last frame and is counted, and a rate's planned times past the
-//! video's end are counted (and not sampled). A rate that keeps none is `SOURCE_OUT_OF_RANGE`.
+//! video's end are counted (and not sampled): the feed's `outOfRange` (`FramesResult` carries no
+//! warnings, so the count is the report). A rate that keeps none is refused, `JOB_PARAMS_INVALID
+//! {field: sample, reason: pastVideoEnd, videoEnd}` (spec §17 keeps `SOURCE_OUT_OF_RANGE` a
+//! warning).
 
 use fin_core::{CoreError, Rational};
 use serde_json::json;
@@ -113,7 +116,8 @@ fn at(table: &SampleTable, s: Rational) -> FeedSample {
 /// them, or for a rate the planned times before the video's end. `PLAN_MISMATCH {reason:
 /// frames}` when the planned count does not fit the table (a stride past its last frame, a
 /// time list of another length, a rate planned short of the table's own count);
-/// `SOURCE_OUT_OF_RANGE` when a rate's every time is past the video's end.
+/// `JOB_PARAMS_INVALID {field: sample, reason: pastVideoEnd}` when a rate's every time is past
+/// the video's end.
 pub fn sample_frames(
     table: &SampleTable,
     sample: &FramesSample,
@@ -169,10 +173,16 @@ pub fn sample_frames(
             }
             if n == 0 {
                 return Err(CoreError::new(
-                    "SOURCE_OUT_OF_RANGE",
-                    format!("every planned time is past the video's end at {video_end} s"),
+                    "JOB_PARAMS_INVALID",
+                    format!(
+                        "params.sample: every planned time is past the video's end at {video_end} s"
+                    ),
                 )
-                .with_details(json!({ "outOfRange": count, "videoEnd": video_end.to_string() }))
+                .with_details(json!({
+                    "field": "sample",
+                    "reason": "pastVideoEnd",
+                    "videoEnd": video_end.to_string(),
+                }))
                 .with_fix("ask for a range that starts before the video's end"));
             }
             let step = Rational::from_int(1)

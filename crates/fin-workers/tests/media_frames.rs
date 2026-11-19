@@ -13,12 +13,15 @@ mod support;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
-use fin_codecs::fixture::{ClipSpec, pattern_clip};
-use fin_codecs::{FrameReader, ProbeResult};
+use fin_codecs::fixture::{ClipSpec, encode_all, fixture_config, pattern_clip, timing};
+use fin_codecs::{FrameReader, ProbeResult, RawFrame, open_encoder};
 use fin_compositor::Gpu;
-use fin_container::{Demuxer, Limits};
+use fin_container::{
+    AudioTrackConfig, CodecConfig, Demuxer, Limits, Mp4Options, Mp4Writer, VideoTrackConfig,
+};
 use fin_core::Rational;
 use fin_jobs::HostMsg;
+use fin_media::backend::EncodePurpose;
 use fin_media::cache::{EntryMeta, META_FILE};
 use fin_media::frames::index_bin;
 use fin_media::frames::{FEED_FILE, INDEX_FILE, chunk_name, sample_count};
@@ -27,7 +30,7 @@ use fin_media::jobs::{
     ManifestAsset, ManifestFonts, OriginalFile, RenderManifest, frames_key,
 };
 use fin_media::testing::{Rect, read_id_rgba, read_id_y};
-use fin_media::{SampleTable, Size, frame_at};
+use fin_media::{ColourTags, Rotation, SampleTable, Size, frame_at};
 use media_support::{av1_decoder, gpu_or_skip, worker_env};
 use serde_json::{Value, json};
 use support::{End, Ev, Job, Proc, Run, expect_of, no_calls, spawn_with};
@@ -239,6 +242,112 @@ fn feed_frames(dir: &Path) -> (FeedMeta, Vec<(index_bin::FeedIndexEntry, Vec<u8>
         })
         .collect();
     (meta, frames)
+}
+
+/// A pattern clip of `frames` frames at 30 fps with an audio track of `audio` samples at
+/// 48 kHz beside it (packets no decoder reads: only its length matters, `MediaInfo.duration`).
+fn av_clip(frames: u32, size: Size, audio: u64) -> Clip {
+    let spec = ClipSpec {
+        frames,
+        size,
+        keyint: 10,
+        ..ClipSpec::default()
+    };
+    let config = fixture_config(&spec, fin_media::VideoCodec::Av1);
+    assert_eq!(config.purpose, EncodePurpose::TestFixture);
+    let mut enc = open_encoder(&config, &ProbeResult::software_only()).unwrap();
+    let packets = encode_all(&mut enc, frames, |i| {
+        let p = fin_media::testing::pattern(i, size.width, size.height, spec.seed);
+        RawFrame::i420(size, p.y, p.u, p.v)
+    })
+    .unwrap();
+    let (timescale, tick) = timing(spec.rate);
+    let mut w = Mp4Writer::new(std::io::Cursor::new(Vec::new()), Mp4Options::default()).unwrap();
+    let v = w
+        .add_video(VideoTrackConfig {
+            config: enc.config().unwrap(),
+            coded: size,
+            timescale,
+            rotation: Rotation::R0,
+            pixel_aspect: Rational::from_int(1),
+            colour: ColourTags::BT709,
+            hdr: None,
+        })
+        .unwrap();
+    let a = w
+        .add_audio(AudioTrackConfig {
+            config: CodecConfig::Other { fourcc: *b"ac-3" },
+            sample_rate: 48_000,
+            channels: 2,
+            priming: 0,
+            presented: Some(audio),
+        })
+        .unwrap();
+    for pk in &packets {
+        let at = pk.pts * tick as i64;
+        w.write(v, &pk.data, at, at, tick, pk.keyframe).unwrap();
+    }
+    for k in 0..audio.div_ceil(1536) {
+        let at = k as i64 * 1536;
+        w.write(a, &[0x5a; 64], at, at, 1536, true).unwrap();
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = std::fs::canonicalize(dir.path()).unwrap().join("clip.mp4");
+    std::fs::write(&path, w.finish().unwrap().into_inner()).unwrap();
+    Clip { _dir: dir, path }
+}
+
+#[test]
+fn trailing_planned_chunks_are_empty() {
+    if !gpu_or_skip("trailing_planned_chunks_are_empty") {
+        return;
+    }
+    // 4 video frames (2/15 s) beside 1 s of audio: `MediaInfo.duration` is the audio's, so a
+    // 30 fps rate is planned at 30 frames, 4 chunks of 9 at 1024 × 576 rgb8; the video fills
+    // chunk 0 alone (the declared deviation of review S1).
+    let c = av_clip(4, Size::new(1024, 576), 48_000);
+    let p = params(
+        "fp",
+        &c,
+        FramesSample::Rate { fps: r(30, 1) },
+        1024,
+        feed_gpu(),
+    );
+    assert_eq!((p.frames, p.chunks), (30, 4));
+    let job = job_for("fp", Some(&c.path));
+    let run = go(&job, &p);
+    assert!(failed(&run).is_empty(), "{:?}", run.events);
+    let got = items(&run);
+    assert_eq!(got.len(), 4);
+    assert_eq!(got[0].1["frames"], 4);
+    for (i, v) in &got[1..] {
+        assert_eq!(v["frames"], 0, "item {i}");
+        assert_eq!(v["bytes"], 0, "item {i}");
+    }
+    assert_eq!(result(&run)["complete"], true);
+    let dir = entry(&job, &p.key);
+    let (meta, frames) = feed_frames(&dir);
+    assert_eq!(meta.frames, 4);
+    assert_eq!(
+        meta.frames as usize,
+        frames.len(),
+        "feed.json and index.bin agree"
+    );
+    assert_eq!(
+        meta.out_of_range, 26,
+        "the planned times past the video's end"
+    );
+    assert!(
+        !dir.join(chunk_name(1)).exists(),
+        "an empty chunk has no file"
+    );
+    // The entry commits: its meta.json lists the one chunk, the index and feed.json.
+    let m: EntryMeta =
+        serde_json::from_slice(&std::fs::read(dir.join(META_FILE)).unwrap()).unwrap();
+    m.check().unwrap();
+    let mut names: Vec<_> = m.files.iter().map(|f| f.name.as_str()).collect();
+    names.sort();
+    assert_eq!(names, [FEED_FILE, "frames-0.bin", INDEX_FILE]);
 }
 
 #[test]

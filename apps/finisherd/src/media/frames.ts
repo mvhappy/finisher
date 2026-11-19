@@ -24,6 +24,7 @@ import { type MediaCache, mediaFeedGpu, mediaFramesPlan, probe as probeFile } fr
 import { Effect } from "effect";
 import { attempt, finError } from "../errors.ts";
 import type { JobEngine } from "../jobs/api.ts";
+import { MEDIA_CAPABILITIES } from "../jobs/kinds/media.capabilities.ts";
 import { MEDIA_FRAMES } from "../jobs/kinds/media.frames.ts";
 import { decodersOf } from "../jobs/kinds/media.proxy.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
@@ -92,6 +93,26 @@ const gpuOf = (report: unknown): GpuAdapter | undefined => {
   const g = typeof report === "object" && report !== null ? (report as { gpu?: unknown }).gpu : undefined;
   return typeof g === "object" && g !== null ? (g as GpuAdapter) : undefined;
 };
+
+/**
+ * A fresh capability answer, by a `media.capabilities` job of its own (the wiring's `reprobe`):
+ * the job's own error when it fails (with `details.job`), `JOB_FAILED {job, state}` when it ends
+ * otherwise, `WAIT_TIMEOUT {job}` past `timeoutMs`; never `driverUnknown`, which is the answer's.
+ */
+export function capabilityReprobe(engine: Pick<JobEngine, "submit" | "wait">, timeoutMs = 120_000): (owner: JobOwner) => Effect.Effect<unknown, FinError> {
+  return (owner) =>
+    Effect.gen(function* () {
+      const job = yield* engine.submit(owner, { kind: MEDIA_CAPABILITIES, params: {} });
+      const [done] = yield* engine.wait([job.id], { timeoutMs }).pipe(
+        Effect.mapError((e) => (e.code === "WAIT_TIMEOUT" ? finError(e.code, "the GPU re-probe is still running", { ...(e.details as object), job: job.id }, "ask again shortly") : e)),
+      );
+      const view = done as JobView | undefined;
+      if (view?.state === "succeeded") return view.result;
+      const e = view?.error;
+      if (e != null) return yield* Effect.fail(finError(e.code, e.message, { ...(e.details as object), job: job.id }, e.fix));
+      return yield* Effect.fail(finError("JOB_FAILED", `the GPU re-probe ended ${view?.state ?? "unseen"}`, { job: job.id, state: view?.state ?? null }));
+    });
+}
 
 export function makeFramesService(deps: FramesServiceDeps): FramesService {
   const probe = deps.probe ?? probeFile;

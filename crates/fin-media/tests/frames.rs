@@ -706,7 +706,8 @@ fn a_rate_ends_at_the_video_track() {
     assert!(got.iter().all(|s| !s.out_of_range));
     // The 24 planned times past the video's end are reported, not sampled.
     assert_eq!(out_of_range(planned, &got), 24);
-    // A range past the video's end selects nothing: reported, not an empty feed.
+    // A range past the video's end selects nothing: the request is refused (spec §17 keeps
+    // SOURCE_OUT_OF_RANGE a warning, never a refusal).
     let late = FramesRange {
         start: r(1, 1),
         end: r(2, 1),
@@ -714,8 +715,10 @@ fn a_rate_ends_at_the_video_track() {
     let n = sample_count(&rate, Some(&late), 10, duration).unwrap();
     assert_eq!(n, 15);
     let (c, det) = code(sample_frames(&t, &rate, Some(&late), n));
-    assert_eq!(c, "SOURCE_OUT_OF_RANGE");
-    assert_eq!(det["outOfRange"], 15);
+    assert_eq!(c, "JOB_PARAMS_INVALID");
+    assert_eq!(det["field"], "sample");
+    assert_eq!(det["reason"], "pastVideoEnd");
+    assert_eq!(det["videoEnd"], "1001/3000");
     // A plan short of the table's own count is a mismatch (another table was planned).
     let (c, det) = code(sample_frames(&t, &rate, None, 5));
     assert_eq!(c, "PLAN_MISMATCH");

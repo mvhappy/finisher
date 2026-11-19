@@ -6,10 +6,11 @@
 // frames' bytes. The worker makes the same check (`fin_media::frames::check_entry`) before it
 // writes `meta.json`; `MediaCache.commit` then checks `meta.json`'s sizes and BLAKE3 digests.
 // Anything else is `MEDIA_CORRUPT {at}`; the job's answer is the feed's `FramesResult`.
-import { readFile, stat } from "node:fs/promises";
+import { open, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import type { FeedMeta, FramesParams, FramesResult } from "@finisher/core-types";
+import { mediaFeedSize } from "@finisher/fin-node";
 import { finError } from "../errors.ts";
 
 /** `index.bin`'s magic, version and sizes (`fin_media::frames::index_bin`). */
@@ -25,6 +26,24 @@ export interface FeedIndexRecord {
   readonly ptsDen: number;
   readonly chunk: number;
   readonly offset: number;
+}
+
+/** The most `feed.json` may hold (a few hundred bytes in practice). */
+export const FEED_JSON_CAP = 64 * 1024;
+
+/** `path`'s bytes, refused past `cap` before any is read (`undefined` when it is missing). */
+async function readCapped(path: string, cap: number, at: string): Promise<Buffer | undefined> {
+  const f = await open(path, "r").catch(() => undefined);
+  if (f === undefined) return undefined;
+  try {
+    const { size } = await f.stat();
+    if (size > cap) throw corrupt(at, `${size} bytes, at most ${cap}`);
+    const b = Buffer.alloc(size);
+    const { bytesRead } = await f.read(b, 0, size, 0);
+    return b.subarray(0, bytesRead);
+  } finally {
+    await f.close();
+  }
 }
 
 const corrupt = (at: string, why: string): FinError => finError("MEDIA_CORRUPT", `frame feed ${at}: ${why}`, { at }, "ask for the feed again");
@@ -51,11 +70,13 @@ const sameGpu = (a: FeedMeta["gpu"], b: FramesParams["gpu"]): boolean =>
 
 /** Checks the entry at `dir` (module docs) for the job's params `p`; its `FramesResult`. */
 export async function checkFeedEntry(dir: string, p: FramesParams): Promise<FramesResult> {
+  const text = await readCapped(join(dir, "feed.json"), FEED_JSON_CAP, "feed.json");
+  if (text === undefined) throw corrupt("feed.json", "missing");
   let meta: FeedMeta;
   try {
-    meta = JSON.parse(await readFile(join(dir, "feed.json"), "utf8")) as FeedMeta;
+    meta = JSON.parse(text.toString("utf8")) as FeedMeta;
   } catch {
-    throw corrupt("feed.json", "missing or not JSON");
+    throw corrupt("feed.json", "not JSON");
   }
   if (meta.version !== 1) throw corrupt("feed.json", `version ${String(meta.version)}`);
   if (meta.format !== p.format) throw corrupt("feed.json", `format ${String(meta.format)}, asked ${p.format}`);
@@ -63,15 +84,14 @@ export async function checkFeedEntry(dir: string, p: FramesParams): Promise<Fram
   const ints = [meta.width, meta.height, meta.frames, meta.chunkFrames, meta.outOfRange];
   if (!ints.every((v) => Number.isSafeInteger(v) && v >= 0) || meta.width === 0 || meta.height === 0 || meta.chunkFrames === 0) throw corrupt("feed.json", "a size or count is not a whole number");
   if (meta.frames === 0 || meta.frames > p.frames) throw corrupt("feed.json", `${meta.frames} frames, ${p.frames} planned`);
+  const planned = mediaFeedSize(p.display, p.maxSide);
+  if (meta.width !== planned.width || meta.height !== planned.height) throw corrupt("feed.json", `${meta.width} × ${meta.height}, planned ${planned.width} × ${planned.height}`);
   const frameBytes = meta.width * meta.height * (meta.format === "rgb8" ? 3 : 1);
   const chunks = Math.ceil(meta.frames / meta.chunkFrames);
   if (chunks > p.chunks) throw corrupt("feed.json", `${chunks} chunks, ${p.chunks} planned`);
-  let index: FeedIndexRecord[];
-  try {
-    index = decodeFeedIndex(await readFile(join(dir, "index.bin")));
-  } catch (e) {
-    throw (e as FinError).code === "MEDIA_CORRUPT" ? e : corrupt("index.bin", "missing");
-  }
+  const bytes = await readCapped(join(dir, "index.bin"), INDEX_HEADER + INDEX_RECORD * p.frames, "index.bin");
+  if (bytes === undefined) throw corrupt("index.bin", "missing");
+  const index = decodeFeedIndex(bytes);
   if (index.length !== meta.frames) throw corrupt("index.bin", `${index.length} records for ${meta.frames} frames`);
   index.forEach((r, i) => {
     const chunk = Math.floor(i / meta.chunkFrames);

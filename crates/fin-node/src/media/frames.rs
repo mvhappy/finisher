@@ -3,10 +3,13 @@
 //! by the host before it submits (the worker recomputes the key from its own GPU's identity and
 //! the decoder class it opened, `GPU_UNAVAILABLE {reason: adapterChanged, actual}` or
 //! `PLAN_MISMATCH {reason: cacheKey}` when they differ); and the feed identity of the capability
-//! report's GPU (`FeedGpu::of`, this machine's OS build included). fin-media's `plan_frames` over
-//! the generated `FramesPlanRequest` and `FramesPlan`.
+//! report's GPU (`FeedGpu::of`, this machine's OS build included); and `mediaFeedSize`, the size a
+//! feed's frames have (`feed_size`), which the host checks a made entry against. fin-media's
+//! `plan_frames` over the generated `FramesPlanRequest` and `FramesPlan`.
 
 use fin_core::CoreError;
+use fin_media::Size;
+use fin_media::frames::feed_size;
 use fin_media::jobs::{FeedGpu, FramesPlanRequest, GpuAdapter, plan_frames};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
@@ -33,4 +36,14 @@ pub fn media_frames_plan(request_json: String) -> Result<String> {
 pub fn media_feed_gpu(adapter_json: String) -> Result<String> {
     let a: GpuAdapter = serde_json::from_str(&adapter_json).map_err(|e| bad("mediaFeedGpu", e))?;
     encode(&FeedGpu::of(&a))
+}
+
+/// The size of a feed of a source shown at `display` (`Size` JSON) with longest side
+/// `max_side`: fin-media's `feed_size` (`MEDIA_LIMIT {limit: frameFeedSize}` under 16 px).
+#[napi(catch_unwind)]
+pub fn media_feed_size(display_json: String, max_side: u32) -> Result<String> {
+    let display: Size = serde_json::from_str(&display_json).map_err(|e| bad("mediaFeedSize", e))?;
+    let side = u16::try_from(max_side)
+        .map_err(|_| reject(CoreError::new("INVALID_REQUEST", "mediaFeedSize: maxSide")))?;
+    encode(&feed_size(display, side).map_err(reject)?)
 }

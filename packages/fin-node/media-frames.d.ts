@@ -1,7 +1,7 @@
 // Types of `media-frames.js` (re-exported by `index.d.ts`): the plan of `media.frames` (6B-2 plan
 // Task 16, Decisions 14 and 17). The request, the answer and the identity are fin-media's
 // `FramesPlanRequest`, `FramesPlan` and `FeedGpu`, generated into `@finisher/core-types`.
-import type { FeedGpu, FramesPlan, FramesPlanRequest, GpuAdapter } from "@finisher/core-types";
+import type { FeedGpu, FramesPlan, FramesPlanRequest, GpuAdapter, Size } from "@finisher/core-types";
 
 /**
  * 6B-2 Task 16: the cache key a `media.frames` job of the source will commit under (with the
@@ -11,6 +11,9 @@ import type { FeedGpu, FramesPlan, FramesPlanRequest, GpuAdapter } from "@finish
  * `MEDIA_LIMIT` for a request the params would refuse, `INVALID_REQUEST` when it does not parse.
  */
 export declare function mediaFramesPlan(request: FramesPlanRequest): FramesPlan;
+
+/** The size of a feed of a source shown at `display` with longest side `maxSide` (fin-media's `feed_size`). */
+export declare function mediaFeedSize(display: Size, maxSide: number): Size;
 
 /**
  * The feed identity of the capability report's `gpu` (fin-media's `FeedGpu::of`: an adapter

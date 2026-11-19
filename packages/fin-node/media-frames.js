@@ -6,6 +6,11 @@ export function mediaFramesPlan(request) {
   return JSON.parse(sync(() => native.mediaFramesPlan(JSON.stringify(request))));
 }
 
+/** The size of a feed's frames; see `media-frames.d.ts`. */
+export function mediaFeedSize(display, maxSide) {
+  return JSON.parse(sync(() => native.mediaFeedSize(JSON.stringify(display), maxSide)));
+}
+
 /** The feed identity of the capability report's GPU, or `null`; see `media-frames.d.ts`. */
 export function mediaFeedGpu(adapter) {
   return JSON.parse(sync(() => native.mediaFeedGpu(JSON.stringify(adapter))));

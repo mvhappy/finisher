@@ -17,7 +17,7 @@ import { MEDIA_FRAMES, framesDedupe, framesItems, mediaFramesKind } from "../src
 import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
 import { mediaCapabilities } from "../src/media/caps.ts";
 import { checkFeedEntry, decodeFeedIndex } from "../src/media/frames-entry.ts";
-import { type FramesServiceDeps, makeFramesService } from "../src/media/frames.ts";
+import { type FramesServiceDeps, capabilityReprobe, makeFramesService } from "../src/media/frames.ts";
 import { closeTestEngines, testEngine } from "./support/jobs.ts";
 import { inProject, makeAv1Fixture } from "./support/media.ts";
 import { closeCaches, openCache } from "./support/media-caches.ts";
@@ -91,9 +91,11 @@ function fakes(opts: { report?: unknown; reprobed?: unknown; answer?: (params: F
   let reprobes = 0;
   const deps: FramesServiceDeps = {
     registry: {
-      ensure: (id: string) => (id === "p1" ? Effect.void : Effect.fail(finError("PROJECT_NOT_FOUND", `no project ${id}`, { projectId: id }))),
+      ensure: (id: string) => (id === "p1" || id === "p2" ? Effect.void : Effect.fail(finError("PROJECT_NOT_FOUND", `no project ${id}`, { projectId: id }))),
       resolveBranch: (_: string, b: string) => Effect.succeed(b),
-      snapshot: () => Effect.succeed({ rev: 1, project: { assets: { a1: { kind: "media", path: "clip.mp4", fingerprint: "fp", video: { width: 160, height: 90 } } } }, generation: { incarnation: "i", n: 1 } }),
+      // `p2` holds a video asset of its own, `b1`, which `p1` cannot reach.
+      snapshot: (projectId: string) =>
+        Effect.succeed({ rev: 1, project: { assets: { [projectId === "p2" ? "b1" : "a1"]: { kind: "media", path: "clip.mp4", fingerprint: "fp", video: { width: 160, height: 90 } } } }, generation: { incarnation: "i", n: 1 } }),
       dirOf: () => dir,
     } as never,
     engine: {
@@ -229,9 +231,12 @@ describe("the GPU identity", () => {
 describe("reach and the entry", () => {
   test("reach: another project's asset is NOT_FOUND", async () => {
     const f = fakes();
-    expect((await fail(f.service.request(OWNER, { ...REQ, asset: "a404" }))).code).toBe("ASSET_NOT_FOUND");
-    expect((await fail(f.service.request(OWNER, { ...REQ, projectId: "p2" }))).code).toBe("PROJECT_NOT_FOUND");
+    // `b1` is a real video asset of `p2`: asked through `p1`, it is not found, and nothing runs.
+    expect((await fail(f.service.request(OWNER, { ...REQ, asset: "b1" }))).code).toBe("ASSET_NOT_FOUND");
     expect(f.submitted).toHaveLength(0);
+    await run(f.service.request(OWNER, { ...REQ, projectId: "p2", asset: "b1" }));
+    expect(f.submitted.map((p) => [p.projectId, p.source.asset])).toEqual([["p2", "b1"]]);
+    expect((await fail(f.service.request(OWNER, { ...REQ, projectId: "p3" }))).code).toBe("PROJECT_NOT_FOUND");
   });
 
   test("an offline original is ORIGINALS_MISSING, its path not named", async () => {
@@ -285,10 +290,39 @@ describe("reach and the entry", () => {
     expect(await corrupt()).toEqual({ at: "feed.json" });
     write({ ...meta, frames: 13 }, index((i) => i * w * h), 12 * w * h);
     expect(await corrupt()).toEqual({ at: "feed.json" });
-    // Not an index.
+    // Another size than the plan's.
+    write({ ...meta, width: w - 2 }, index((i) => i * (w - 2) * h), 12 * (w - 2) * h);
+    expect(await corrupt()).toEqual({ at: "feed.json" });
+    // A feed.json past its cap, or an index.bin longer than the planned frames' records.
+    write(meta, index((i) => i * w * h), 12 * w * h);
+    writeFileSync(join(dir, "feed.json"), JSON.stringify({ ...meta, pad: "x".repeat(70_000) }));
+    expect(await corrupt()).toEqual({ at: "feed.json" });
     writeFileSync(join(dir, "feed.json"), JSON.stringify(meta));
+    writeFileSync(join(dir, "index.bin"), Buffer.concat([index((i) => i * w * h), Buffer.alloc(16 + 22 * 12)]));
+    expect(await corrupt()).toEqual({ at: "index.bin" });
+    // Not an index.
     writeFileSync(join(dir, "index.bin"), "not an index");
     expect(await corrupt()).toEqual({ at: "index.bin" });
+    // A rate planned past the video's end (review S1): 4 chunks planned, 1 made, the rest empty.
+    write({ ...meta, outOfRange: 18 }, index((i) => i * w * h), 12 * w * h);
+    expect(await checkFeedEntry(dir, { ...p, frames: 30, chunks: 4 })).toMatchObject({ frames: 12, chunks: 1, outOfRange: 18 });
+  });
+
+  test("a failed or timed-out re-probe is its own error, not driverUnknown", async () => {
+    const engine = (view: Partial<JobView> | "timeout") =>
+      ({
+        submit: () => Effect.succeed({ id: "c1", kind: "media.capabilities", state: "queued" } as JobView),
+        wait: () => (view === "timeout" ? Effect.fail(finError("WAIT_TIMEOUT", "still running", { ids: ["c1"] })) : Effect.succeed([{ id: "c1", ...view }] as never)),
+      }) as never;
+    const failed = await fail(capabilityReprobe(engine({ state: "failed", error: { code: "GPU_UNAVAILABLE", message: "no adapter", details: { reason: "noAdapter" } } }), 1000)(OWNER));
+    expect(failed).toMatchObject({ code: "GPU_UNAVAILABLE", details: { reason: "noAdapter", job: "c1" } });
+    expect(await fail(capabilityReprobe(engine({ state: "cancelled" }), 1000)(OWNER))).toMatchObject({ code: "JOB_FAILED", details: { job: "c1", state: "cancelled" } });
+    expect(await fail(capabilityReprobe(engine("timeout"), 1000)(OWNER))).toMatchObject({ code: "WAIT_TIMEOUT", details: { job: "c1" } });
+    expect(await run(capabilityReprobe(engine({ state: "succeeded", result: REPORT() }), 1000)(OWNER))).toEqual(REPORT());
+    // Through the service: the probe's own error reaches the caller.
+    const f = fakes({ report: REPORT({ ...ADAPTER, driverId: undefined }) });
+    const svc = makeFramesService({ ...f.deps, reprobe: capabilityReprobe(engine({ state: "failed", error: { code: "JOB_FAILED", message: "probe crashed", details: {} } }), 1000) });
+    expect(await fail(svc.request(OWNER, REQ))).toMatchObject({ code: "JOB_FAILED", details: { job: "c1" } });
   });
 });
 
@@ -320,7 +354,7 @@ async function setup() {
     dirOf: projects.dirOf,
   };
   const frames = makeFramesService({ registry, engine: t.engine, capabilities: caps, reprobe: caps, cache: () => cache });
-  return { t, cache, frames, pid: engine.projectId };
+  return { t, cache, frames, caps, pid: engine.projectId };
 }
 
 /** Whether a failure is the GPU's absence (the test then stops, unless the GPU is required). */
@@ -350,13 +384,20 @@ describe("the job and the RPC", () => {
   }, 300_000);
 
   test("dedupe by key joins a running job", async () => {
-    const { frames, pid } = await setup();
+    const { t, frames, caps, pid } = await setup();
     const req = { projectId: pid, asset: "a1", sample: { stride: { everyFrames: 2 } }, maxSide: 32, wait: false } as const;
-    const first = await Effect.runPromise(Effect.result(frames.request(OWNER, req)));
-    if (first._tag === "Failure" && noGpu(first.failure)) return;
-    if (first._tag === "Failure") throw first.failure;
+    // The capability answer first (its probe is a job too); then the engine holds every job, so
+    // the first feed job cannot finish before the second ask.
+    const report = await Effect.runPromise(Effect.result(caps(OWNER)));
+    if (report._tag === "Failure" && noGpu(report.failure)) return;
+    await run(t.engine.pause({ all: true }));
+    const first = await run(frames.request(OWNER, req));
+    expect(first).toMatchObject({ state: "making", job: expect.any(String) });
     const second = await run(frames.request(OWNER, req));
-    expect(second.key).toBe(first.success.key);
-    if (first.success.state === "making" && second.state === "making") expect(second.job).toBe(first.success.job);
+    expect(second).toEqual(first);
+    await run(t.engine.resume({ all: true }));
+    const [done] = await run(t.engine.wait([first.job!], { timeoutMs: 240_000 }));
+    if (noGpu((done as JobView).error)) return;
+    expect((done as JobView).state).toBe("succeeded");
   }, 300_000);
 });
