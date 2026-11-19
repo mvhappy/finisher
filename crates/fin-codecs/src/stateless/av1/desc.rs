@@ -5,7 +5,8 @@ use cros_codecs::codec::av1::parser::{BitDepth, FrameHeaderObu, Profile, Sequenc
 use fin_core::CoreError;
 use serde_json::json;
 
-use super::super::{CodecPicture, PictureDesc, SurfaceFormat, SurfaceId};
+use super::super::guard::corrupt;
+use super::super::{CodecPicture, PictureDesc, SurfaceFormat, SurfaceId, ref_scalable};
 use super::refs::RefMap;
 
 /// `CODEC_UNAVAILABLE {reason}` for an AV1 stream the machine does not decode.
@@ -62,6 +63,45 @@ pub(super) fn max_size(seq: &SequenceHeaderObu) -> (u32, u32) {
 /// reference slot keeps.
 pub(super) fn coded(h: &FrameHeaderObu) -> (u32, u32) {
     (h.upscaled_width, h.frame_height)
+}
+
+/// A frame no larger than the sequence's largest (the frame size semantics:
+/// `frame_width_minus_1 <= max_frame_width_minus_1`; the surfaces have that size), and an inter
+/// frame's references within the scaling bound ([`ref_scalable`], against `FrameWidth` before
+/// superres, AV1 7.11.3.3). `MEDIA_CORRUPT {check: frameSize | refSize}`.
+pub(super) fn check_size(
+    seq: &SequenceHeaderObu,
+    h: &FrameHeaderObu,
+    refs: &RefMap,
+) -> Result<(), CoreError> {
+    let (max, size) = (max_size(seq), coded(h));
+    if size.0 > max.0 || size.1 > max.1 {
+        let mut e = corrupt("frameSize");
+        e.details["width"] = json!(size.0);
+        e.details["height"] = json!(size.1);
+        e.details["maxWidth"] = json!(max.0);
+        e.details["maxHeight"] = json!(max.1);
+        return Err(e);
+    }
+    if h.frame_is_intra {
+        return Ok(());
+    }
+    let frame = (h.frame_width, h.frame_height);
+    for &i in &h.ref_frame_idx {
+        let Some(r) = refs.size(i.into()) else {
+            continue;
+        };
+        if !ref_scalable(frame, r) {
+            let mut e = corrupt("refSize");
+            e.details["slot"] = json!(i);
+            e.details["width"] = json!(frame.0);
+            e.details["height"] = json!(frame.1);
+            e.details["refWidth"] = json!(r.0);
+            e.details["refHeight"] = json!(r.1);
+            return Err(e);
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn picture<'a>(

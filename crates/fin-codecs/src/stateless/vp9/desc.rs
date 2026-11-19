@@ -57,15 +57,8 @@ pub(super) fn no_ref_scaling(size: (u32, u32), reference: (u32, u32)) -> CoreErr
     e
 }
 
-/// The spec's bound on reference scaling (§7.2, `frame_size_with_refs`): a reference is at most
-/// twice the frame and at most 16 times smaller, in each dimension.
-pub(super) fn scalable(size: (u32, u32), reference: (u32, u32)) -> bool {
-    let (w, h) = (u64::from(size.0), u64::from(size.1));
-    let (rw, rh) = (u64::from(reference.0), u64::from(reference.1));
-    2 * w >= rw && 2 * h >= rh && w <= 16 * rw && h <= 16 * rh
-}
-
-/// `MEDIA_CORRUPT {reason: bitstream, check: refSize}`: a reference outside [`scalable`].
+/// `MEDIA_CORRUPT {reason: bitstream, check: refSize}`: a reference outside
+/// [`super::super::ref_scalable`].
 pub(super) fn bad_ref_size() -> CoreError {
     corrupt("refSize")
 }

@@ -12,7 +12,10 @@
 //!   refuses inter frames (`DECODE_FAILED {reason: missingReference}`) until a key frame or an
 //!   intra-only frame; an intra-only frame at a resync empties every slot first.
 //! - **`use_prev_frame_mvs`** from the previous **decoded** frame; show-existing frames are not
-//!   one (6B-2 revision 5, bench-proven).
+//!   one (6B-2 revision 5, bench-proven). The machine holds that frame's surface until the next
+//!   picture has begun (the pool's second spare surface, Decision 8): a shown frame that
+//!   refreshes no slot is otherwise free once received, and the next frame could decode into
+//!   the surface whose motion vectors it reads.
 //! - **size changes** (Decision 8, revision 5): a smaller frame decodes into the surfaces made at
 //!   the larger size; an inter frame whose references have another size needs reference scaling,
 //!   which the backend states ([`Vp9Options::ref_scaling`]); else `CODEC_UNAVAILABLE {reason:
@@ -97,7 +100,7 @@ impl Vp9Machine {
             if !self.opts.ref_scaling {
                 return Err(desc::no_ref_scaling(size, r.size));
             }
-            if !desc::scalable(size, r.size) {
+            if !super::ref_scalable(size, r.size) {
                 return Err(desc::bad_ref_size());
             }
         }
@@ -153,14 +156,25 @@ impl Vp9Machine {
             cx.release(target);
             return Err(e);
         }
+        // The picture has begun: the previous frame's motion vectors are read from here on.
+        if let Some(prev) = self.last.take() {
+            cx.release(prev.surface);
+        }
         cx.submit(&Unit::Vp9 { frame })?;
-        cx.end()?;
+        if let Err(e) = cx.end() {
+            // The machine is kept (the picture is ended): its target goes, and resync waits
+            // for an intra frame.
+            cx.release(target);
+            return Err(e);
+        }
         let pic = Slot {
             surface: target,
             size,
         };
         self.refs.update(h.refresh_frame_flags, pic, cx);
+        cx.retain(target);
         self.last = Some(Last {
+            surface: target,
             size,
             shown: h.show_frame,
             intra_only: h.intra_only,

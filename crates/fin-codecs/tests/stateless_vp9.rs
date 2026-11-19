@@ -686,3 +686,93 @@ fn use_prev_frame_mvs_skips_show_existing() {
     let frames = model("vp90-2-10-show-existing-frame");
     assert_ne!(rule(&frames, false), rule(&frames, true));
 }
+
+/// MSB-first bits, the last byte padded with 0s.
+#[derive(Default)]
+struct Bits {
+    out: Vec<u8>,
+    n: usize,
+}
+
+impl Bits {
+    fn put(&mut self, v: u32, bits: usize) -> &mut Self {
+        for i in (0..bits).rev() {
+            if self.n.is_multiple_of(8) {
+                self.out.push(0);
+            }
+            if (v >> i) & 1 == 1 {
+                *self.out.last_mut().unwrap() |= 0x80 >> (self.n % 8);
+            }
+            self.n += 1;
+        }
+        self
+    }
+}
+
+/// A shown 64 × 64 profile 0 frame (VP9 §6.2): a key frame, or an inter frame refreshing
+/// `refresh` whose size and references are slot 0's; its compressed header and tiles are the
+/// writer's bytes (the parser reads the uncompressed header only).
+fn vp9_frame(key: bool, refresh: u8) -> Vec<u8> {
+    let mut b = Bits::default();
+    b.put(2, 2).put(0, 2).put(0, 1); // frame_marker, profile 0, not show-existing
+    b.put(u32::from(!key), 1).put(1, 1).put(0, 1); // frame_type, shown, not error resilient
+    if key {
+        b.put(0x49_83_42, 24).put(1, 3).put(0, 1); // frame_sync_code, BT.601, studio range
+        b.put(63, 16).put(63, 16); // 64 × 64
+    } else {
+        b.put(0, 2).put(u32::from(refresh), 8); // reset_frame_context, refresh_frame_flags
+        b.put(0, 4 * 3); // ref_frame_idx 0 and no sign bias, for LAST, GOLDEN and ALTREF
+        b.put(1, 1); // found_ref: LAST's size
+    }
+    b.put(0, 1); // render_and_frame_size_different
+    if !key {
+        b.put(0, 1).put(1, 1); // allow_high_precision_mv, is_filter_switchable
+    }
+    b.put(0, 1).put(0, 1).put(0, 2); // refresh_frame_context, frame_parallel, frame_context_idx
+    b.put(10, 6).put(0, 3).put(0, 1); // loop filter level, sharpness, no deltas
+    b.put(60, 8).put(0, 3); // base_q_idx, no delta_q
+    b.put(0, 1).put(0, 1); // no segmentation; tile_rows_log2 (one tile column: no bits)
+    b.put(1, 16); // header_size_in_bytes
+    let mut out = b.out;
+    out.extend([0x40u8; 8]); // the compressed header and the tile; no superframe marker
+    out
+}
+
+#[test]
+fn previous_frame_surface_kept_until_the_next_picture_begins() {
+    // `use_prev_frame_mvs` reads the previous decoded frame's motion vectors, which a hardware
+    // decoder keeps with that frame's surface (FFmpeg keeps the frame for its hardware
+    // decoders, `REF_FRAME_MVPAIR`). A shown frame refreshing no slot is free once its frame
+    // is received; the next picture must not decode into it.
+    let packets = [
+        vp9_frame(true, 0xff),
+        vp9_frame(false, 0),
+        vp9_frame(false, 0),
+        vp9_frame(false, 0b10),
+        vp9_frame(false, 0),
+    ];
+    let r = run_packets(decoder(SCALING), &packets);
+    no_error(&r, "synthetic");
+    assert_eq!(r.outs.len(), packets.len());
+    let pics = r.pics();
+    assert!(pics[1..].iter().all(|p| !p.key && p.refs[0].is_some()));
+    for k in 2..pics.len() {
+        assert!(pics[k].use_prev, "picture {k}");
+        assert_ne!(
+            pics[k].target,
+            pics[k - 1].target,
+            "picture {k} decodes into the previous picture's surface"
+        );
+    }
+    // The same over the vectors: a picture using the previous frame's motion vectors never
+    // decodes into its surface.
+    for name in decodable() {
+        let r = run(&name, SCALING);
+        no_error(&r, &name);
+        for (k, w) in r.pics().windows(2).enumerate() {
+            if w[1].use_prev {
+                assert_ne!(w[1].target, w[0].target, "{name} picture {}", k + 1);
+            }
+        }
+    }
+}

@@ -39,6 +39,17 @@ impl RefMap {
         }
     }
 
+    /// Empties the slots of `flags` (a frame that failed before its reference update).
+    pub fn clear_slots(&mut self, cx: &mut Cx<'_>, flags: u32) {
+        for (i, slot) in self.slots.iter_mut().enumerate() {
+            if flags >> i & 1 == 1
+                && let Some((old, _)) = slot.take()
+            {
+                cx.release(old);
+            }
+        }
+    }
+
     /// Empties every slot (a new coded video sequence).
     pub fn clear(&mut self, cx: &mut Cx<'_>) {
         for slot in &mut self.slots {

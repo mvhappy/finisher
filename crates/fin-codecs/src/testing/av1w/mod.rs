@@ -12,11 +12,13 @@
 
 pub mod bits;
 pub mod frame;
+pub mod gm;
 pub mod seq;
 pub mod tile_group;
 
 pub use bits::{BitWriter, Offsets, Written, leb128, read_bits};
 pub use frame::{FrameHeader, FrameKind, Grain, GrainParams, PRIMARY_REF_NONE, TileLayout};
+pub use gm::GlobalMotion;
 pub use seq::{OperatingPoint, SeqHeader};
 
 /// `obu_type`s (AV1 6.2.2).

@@ -12,7 +12,7 @@ const manifest = (...bins) =>
   "\n[workspace]\n";
 const lock = '[[package]]\nname = "libfuzzer-sys"\nversion = "0.4.13"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n';
 const step = (crate, bin) =>
-  `      - name: Fuzz ${crate} (${bin})\n        working-directory: crates/${crate}/fuzz\n        run: cargo fuzz run ${bin} -s none -- -max_total_time="$FUZZ_SECONDS" -timeout=10\n`;
+  `      - name: Fuzz ${crate} (${bin})\n        working-directory: crates/${crate}/fuzz\n        run: cargo fuzz run ${bin} -s none -- -max_total_time="$FUZZ_SECONDS" -timeout=10 -rss_limit_mb=2048\n`;
 const nightly = (crates, steps) =>
   "jobs:\n  fuzz:\n    steps:\n      - name: Check the fuzz lockfiles are committed and current\n        run: |\n" +
   crates.map((c) => `          cargo fetch --locked --manifest-path crates/${c}/fuzz/Cargo.toml\n`).join("") +
@@ -52,12 +52,13 @@ test("fuzz_targets_listed_in_nightly", () => {
 
 test("a fuzz crate's lockfile is fetched, its crashes printed and its runs bounded", () => {
   const bare = (s) => s.replace(/ -timeout=10/, "");
+  const unbounded = (s) => s.replace(/ -rss_limit_mb=2048/, "");
   const r = gate(
     fixtureRoot({
       "crates/a/fuzz/Cargo.toml": manifest("one"),
       "crates/b/fuzz/Cargo.toml": manifest("two"),
       "crates/b/fuzz/Cargo.lock": lock,
-      ".github/workflows/nightly.yml": nightly(["b"], [step("a", "one"), bare(step("b", "two"))]).replace(
+      ".github/workflows/nightly.yml": nightly(["b"], [unbounded(step("a", "one")), bare(step("b", "two"))]).replace(
         /cargo fetch --locked --manifest-path crates\/b\/fuzz\/Cargo.toml\n/,
         "",
       ),
@@ -69,6 +70,9 @@ test("a fuzz crate's lockfile is fetched, its crashes printed and its runs bound
   assert.match(r.out, /FUZZ crates\/b\/fuzz: the lockfile is not fetched/);
   assert.match(r.out, /FUZZ crates\/a\/fuzz: its crashes are not printed \(crates\/a\/fuzz\/artifacts\/\)/);
   assert.match(r.out, /FUZZ crates\/b\/fuzz: `cargo fuzz run two` has no -timeout=/);
+  // The memory bound of the plan's Global Constraints (untrusted bitstreams), on every target.
+  assert.match(r.out, /FUZZ crates\/a\/fuzz: `cargo fuzz run one` has no -rss_limit_mb=2048/);
+  assert.doesNotMatch(r.out, /`cargo fuzz run two` has no -rss_limit_mb/);
 });
 
 test("a fuzz crate takes cros-codecs from the trimmed copy, never crates.io", () => {

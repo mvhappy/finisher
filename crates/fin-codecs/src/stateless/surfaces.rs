@@ -13,7 +13,10 @@ pub const OUTPUT_DEPTH: usize = 4;
 /// The most surfaces at or below 4096 × 2304, and above it.
 pub const MAX_SURFACES: usize = 24;
 pub const MAX_SURFACES_LARGE: usize = 16;
-/// The picture being decoded, plus one while the oldest output waits for its download.
+/// The picture being decoded, and the previous decoded picture VP9 holds until the next one
+/// begins (`use_prev_frame_mvs`). With at most 8 slots, the previous picture and a full output
+/// queue held, a target is always free: `send` downloads past [`OUTPUT_DEPTH`] before the next
+/// picture takes one.
 const SPARE: usize = 2;
 const LARGE_PIXELS: u64 = 4096 * 2304;
 

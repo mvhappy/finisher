@@ -16,7 +16,8 @@ use fin_codecs::stateless::{
 };
 use fin_codecs::testing::av1_streams::{self, REUSE_SEED, TILE_GROUPS};
 use fin_codecs::testing::av1w::{
-    self, FrameHeader, FrameKind, Grain, GrainParams, Layer, OperatingPoint, SeqHeader, read_bits,
+    self, FrameHeader, FrameKind, Grain, GrainParams, Layer, OperatingPoint, PRIMARY_REF_NONE,
+    SeqHeader, read_bits,
 };
 use fin_codecs::{DecodedFrame, LocalDecoder, RawFrame};
 use fin_core::CoreError;
@@ -43,6 +44,16 @@ struct Spy {
     pics: Vec<Pic>,
     /// Each tile group: its bytes and tiles.
     groups: Vec<(Vec<u8>, Vec<Tile>)>,
+    /// `begin_picture` or `end_picture` of this picture (from 0, in decode order) fails.
+    fail_begin: Option<usize>,
+    fail_end: Option<usize>,
+    begun: usize,
+    ended: usize,
+}
+
+/// The error a [`Spy`] injects.
+fn injected() -> CoreError {
+    CoreError::new("DECODE_FAILED", "injected")
 }
 
 impl StatelessBackend for Spy {
@@ -65,6 +76,10 @@ impl StatelessBackend for Spy {
         else {
             panic!("an AV1 machine passed a VP9 picture");
         };
+        self.begun += 1;
+        if self.fail_begin == Some(self.begun - 1) {
+            return Err(injected());
+        }
         self.pics.push(Pic {
             target: pic.target,
             coded: pic.coded,
@@ -85,7 +100,12 @@ impl StatelessBackend for Spy {
     }
 
     fn end_picture(&mut self) -> Result<(), CoreError> {
-        self.rec.end_picture()
+        self.ended += 1;
+        let r = self.rec.end_picture();
+        match self.fail_end == Some(self.ended - 1) {
+            true => Err(injected()),
+            false => r,
+        }
     }
 
     fn download(&mut self, s: SurfaceId, deadline: Duration) -> Result<DecodedFrame, CoreError> {
@@ -474,6 +494,276 @@ fn grain_update_zero_reuses_reference_params() {
         "update_grain 0 loads slot 3's parameters with the new seed"
     );
     assert_ne!(key.grain_seed, REUSE_SEED);
+}
+
+#[test]
+fn grain_reuse_loads_the_named_slot() {
+    // Two slots with different grain: `update_grain` 0 loads the one `film_grain_params_ref_idx`
+    // names (AV1 7.20 `load_grain_params`) with the frame's own seed; the frame saves what it
+    // loaded, and a show-existing frame of it loads that again.
+    let seq = SeqHeader {
+        film_grain_params_present: true,
+        ..SeqHeader::default()
+    };
+    let b = GrainParams {
+        seed: 0x4321,
+        y_points: vec![(10, 50), (200, 60)],
+        cb_points: vec![(100, 20)],
+        scaling_minus_8: 1,
+        overlap: false,
+        ..GrainParams::default()
+    };
+    let k = FrameHeader {
+        grain: Grain::Update(GrainParams::default()),
+        ..FrameHeader::default()
+    };
+    let i1 = FrameHeader {
+        grain: Grain::Update(b),
+        ..inter_from(0, 0b1000)
+    };
+    let i2 = FrameHeader {
+        show_frame: false,
+        showable_frame: true,
+        ref_frame_idx: [0, 3, 0, 0, 0, 0, 0],
+        grain: Grain::Reuse {
+            seed: 0x1111,
+            ref_idx: 3,
+        },
+        ..inter_from(0, 0b100_0000)
+    };
+    let i3 = FrameHeader {
+        grain: Grain::Reuse {
+            seed: 0x2222,
+            ref_idx: 0,
+        },
+        ..inter_from(0, 0)
+    };
+    let show = FrameHeader {
+        show_existing: Some(6),
+        ..FrameHeader::default()
+    };
+    let units = vec![
+        tu(&[av1w::sequence_header(&seq).data, frame_obu(&seq, &k)]),
+        tu(&[frame_obu(&seq, &i1)]),
+        tu(&[frame_obu(&seq, &i2)]),
+        tu(&[frame_obu(&seq, &i3)]),
+        tu(&[av1w::frame_header(&seq, &show, None).data]),
+    ];
+    let headers = parse_units(&units).unwrap();
+    let (d, out) = decode_ok(numbered(units));
+    assert_eq!(pts(&out), [0, 1, 3, 4], "I2 is hidden, then shown again");
+    let pics = &d.backend_ref().pics;
+    let grain = |i: usize| pics[i].header.film_grain_params.clone();
+    let reseeded = |i: usize, seed: u16| {
+        let mut g = grain(i);
+        g.grain_seed = seed;
+        g
+    };
+    assert_ne!(grain(0).num_y_points, grain(1).num_y_points, "two grains");
+    assert_eq!(
+        grain(2),
+        reseeded(1, 0x1111),
+        "I2 loads slot 3 (I1's grain)"
+    );
+    assert_eq!(grain(3), reseeded(0, 0x2222), "I3 loads slot 0 (K's grain)");
+    let shown = &headers[4];
+    assert!(shown.show_existing_frame && shown.frame_to_show_map_idx == 6);
+    assert_eq!(
+        shown.film_grain_params,
+        grain(2),
+        "slot 6 saved what I2 loaded"
+    );
+}
+
+// --- review fixes (Task 8 review) ---
+
+/// A temporal unit: a temporal delimiter, then `obus`.
+fn tu(obus: &[Vec<u8>]) -> Vec<u8> {
+    let mut u = av1w::temporal_delimiter();
+    obus.iter().for_each(|o| u.extend_from_slice(o));
+    u
+}
+
+/// A frame OBU of `h`, its tiles the writer's bytes.
+fn frame_obu(seq: &SeqHeader, h: &FrameHeader) -> Vec<u8> {
+    av1w::frame(seq, h, None, &av1w::tiles(h.tiles(seq).count(), 16, 0x11)).data
+}
+
+/// An inter frame shown, every reference from slot `from`, refreshing `refresh`.
+fn inter_from(from: u8, refresh: u8) -> FrameHeader {
+    FrameHeader {
+        kind: FrameKind::Inter,
+        refresh,
+        ref_frame_idx: [from; 7],
+        primary_ref_frame: PRIMARY_REF_NONE,
+        ..FrameHeader::default()
+    }
+}
+
+fn check(e: &CoreError) -> (&str, &str) {
+    (e.code.as_str(), e.details["check"].as_str().unwrap_or(""))
+}
+
+#[test]
+fn frame_larger_than_the_sequence_refused() {
+    // The surfaces are the sequence's largest frame; with `frame_size_override_flag` a header
+    // names any size its 16 bits hold. A frame past the sequence's maximum (AV1 6.8.5) is
+    // refused before anything is allocated or begun.
+    let seq = SeqHeader {
+        width: 100,
+        height: 64,
+        size_bits: Some((16, 16)),
+        ..SeqHeader::default()
+    };
+    let s = av1w::sequence_header(&seq).data;
+    let sized = |size| FrameHeader {
+        frame_size: Some(size),
+        ..FrameHeader::default()
+    };
+    let one = |size| numbered(vec![tu(&[s.clone(), frame_obu(&seq, &sized(size))])]);
+    let (d, out) = decode_ok(one((80, 48)));
+    assert_eq!(out.len(), 1);
+    assert_eq!(d.backend_ref().pics[0].coded, (80, 48));
+    for size in [(65_535, 64), (101, 64), (100, 65)] {
+        let mut d = decoder();
+        let (out, err) = run(&mut d, &one(size));
+        let e = err.unwrap_or_else(|| panic!("{size:?} decoded"));
+        assert_eq!(check(&e), ("MEDIA_CORRUPT", "frameSize"), "{size:?}: {e:?}");
+        assert!(out.is_empty());
+        assert!(
+            d.backend_ref().rec.calls.is_empty(),
+            "{size:?}: nothing allocated"
+        );
+    }
+}
+
+#[test]
+fn reference_scaling_bounds_refused() {
+    // AV1 7.11.3.3 (libaom's `valid_ref_frame_size`): every reference is at most twice the
+    // frame and at most 16 times smaller, in each dimension.
+    let seq = SeqHeader {
+        width: 1088,
+        height: 256,
+        ..SeqHeader::default()
+    };
+    let s = av1w::sequence_header(&seq).data;
+    let cases = [
+        ((256, 256), (128, 128), true),
+        ((256, 256), (127, 256), false),
+        ((256, 256), (256, 127), false),
+        ((256, 256), (512, 256), true),
+        ((64, 16), (1024, 256), true),
+        ((64, 16), (1025, 16), false),
+        ((64, 16), (64, 16), true),
+    ];
+    for (key, size, ok) in cases {
+        let k = FrameHeader {
+            frame_size: Some(key),
+            ..FrameHeader::default()
+        };
+        let i = FrameHeader {
+            frame_size: Some(size),
+            ..inter_from(0, 0b1)
+        };
+        let units = vec![
+            tu(&[s.clone(), frame_obu(&seq, &k)]),
+            tu(&[frame_obu(&seq, &i)]),
+        ];
+        let mut d = decoder();
+        let (out, err) = run(&mut d, &numbered(units));
+        let pics = &d.backend_ref().pics;
+        if ok {
+            assert!(err.is_none(), "{key:?} → {size:?}: {err:?}");
+            assert_eq!(out.len(), 2);
+            assert_eq!((pics[1].coded, pics[1].ref_sizes[0]), (size, key));
+        } else {
+            let e = err.unwrap_or_else(|| panic!("{key:?} → {size:?} decoded"));
+            assert_eq!(
+                check(&e),
+                ("MEDIA_CORRUPT", "refSize"),
+                "{key:?} → {size:?}"
+            );
+            assert_eq!((out.len(), pics.len()), (1, 1), "nothing begun");
+        }
+    }
+}
+
+#[test]
+fn failed_frame_header_forgotten_without_temporal_delimiters() {
+    // MP4 and Matroska AV1 samples usually carry no temporal delimiter; a packet is a temporal
+    // unit all the same. A frame that failed after its header (here a missing reference) left
+    // the parser's SeenFrameHeader set, so the next packet's frame header was read as that
+    // frame's copy (AV1 7.5, `frame_header_copy()`) and its key frame never decoded.
+    let seq = SeqHeader::default();
+    let s = av1w::sequence_header(&seq).data;
+    let split = |h: &FrameHeader| {
+        let tiles = av1w::tiles(1, 16, 0x21);
+        [
+            av1w::frame_header(&seq, h, None).data,
+            av1w::tile_group(&seq, h, None, 0, &tiles).data,
+        ]
+        .concat()
+    };
+    let whole = |h: &FrameHeader| frame_obu(&seq, h);
+    type Write<'a> = &'a dyn Fn(&FrameHeader) -> Vec<u8>;
+    let ways: [(&str, Write<'_>); 2] = [("header + tile group", &split), ("OBU_FRAME", &whole)];
+    for (fail_how, fail) in ways {
+        for (key_how, key) in ways {
+            let what = format!("{fail_how}, then a key frame as {key_how}");
+            let mut d = decoder();
+            let e = d
+                .send(&[s.clone(), fail(&inter_from(0, 0b1))].concat(), 0)
+                .unwrap_err();
+            assert_eq!(e.details["reason"], "missingReference", "{what}: {e:?}");
+            assert!(!d.poisoned());
+            let r = d.send(&key(&FrameHeader::default()), 1);
+            assert!(r.is_ok(), "{what}: {r:?}");
+            let f = d.receive().unwrap().expect("the key frame is shown");
+            assert_eq!(f.pts, 1);
+            let pics = &d.backend_ref().pics;
+            assert_eq!(pics.len(), 1, "{what}");
+            assert_eq!(pics[0].header.frame_type, FrameType::KeyFrame, "{what}");
+        }
+    }
+}
+
+#[test]
+fn failed_frame_empties_the_slots_it_refreshes() {
+    // A frame whose picture fails to begin, or to end, never reaches its reference update: the
+    // slots it refreshes would keep older pictures, and a frame predicting from them decode
+    // against the wrong reference. They are emptied instead (VP9's resync, per slot).
+    let seq = SeqHeader::default();
+    let s = av1w::sequence_header(&seq).data;
+    for at_begin in [true, false] {
+        let what = if at_begin { "begin" } else { "end" };
+        let mut d = decoder();
+        match at_begin {
+            true => d.backend_mut().fail_begin = Some(1),
+            false => d.backend_mut().fail_end = Some(1),
+        }
+        let send = |d: &mut Decoder, h: &FrameHeader, pts| d.send(&tu(&[frame_obu(&seq, h)]), pts);
+        d.send(
+            &tu(&[s.clone(), frame_obu(&seq, &FrameHeader::default())]),
+            0,
+        )
+        .unwrap();
+        let e = send(&mut d, &inter_from(0, 0b100), 1).unwrap_err();
+        assert_eq!(e.message, "injected", "{what}");
+        assert!(!d.poisoned(), "{what}");
+        let e = send(&mut d, &inter_from(2, 0), 2).unwrap_err();
+        assert_eq!(e.details["reason"], "missingReference", "{what}: {e:?}");
+        assert_eq!(e.details["slot"], 2, "{what}");
+        send(&mut d, &inter_from(0, 0), 3).unwrap();
+        let pics = &d.backend_ref().pics;
+        let mut want = [Some(pics[0].target); 8];
+        want[2] = None;
+        assert_eq!(pics.last().unwrap().refs, want, "{what}: slot 2 emptied");
+        let mut shown = Vec::new();
+        while let Some(f) = d.receive().unwrap() {
+            shown.push(f.pts);
+        }
+        assert_eq!(shown, [0, 3], "{what}");
+    }
 }
 
 // --- av1w ---

@@ -1,8 +1,9 @@
 // The nightly fuzz job runs every fuzz target (6B-2 Task 8): for each `crates/<name>/fuzz/`
 // crate (outside the workspace, its own `[workspace]` table), `.github/workflows/nightly.yml`
 // - has a step with `working-directory: crates/<name>/fuzz` running `cargo fuzz run <bin>` for
-//   each of its `[[bin]]` targets, bounded by `-max_total_time=` and `-timeout=`, and no such
-//   step for a target the crate does not have;
+//   each of its `[[bin]]` targets, bounded by `-max_total_time=`, `-timeout=` and
+//   `-rss_limit_mb=2048` (6B-2 Global Constraints), and no such step for a target the crate
+//   does not have;
 // - fetches its committed `Cargo.lock` with `cargo fetch --locked --manifest-path …` (`cargo
 //   fuzz` has no `--locked`), and prints its crashes (`crates/<name>/fuzz/artifacts/`).
 // And a fuzz crate's lockfile takes `cros-codecs` from the trimmed copy (a path, no `source`):
@@ -76,7 +77,7 @@ export function findings(root) {
       const r = runs.filter((x) => x.bin === t);
       if (r.length === 0) at(`target ${t} has no \`cargo fuzz run ${t}\` step (working-directory: ${dir})`);
       for (const { line } of r) {
-        for (const flag of ["-max_total_time=", "-timeout="]) if (!line.includes(flag)) at(`\`cargo fuzz run ${t}\` has no ${flag}`);
+        for (const flag of ["-max_total_time=", "-timeout=", "-rss_limit_mb=2048"]) if (!line.includes(flag)) at(`\`cargo fuzz run ${t}\` has no ${flag}`);
       }
     }
     for (const { bin } of runs) if (!targets.includes(bin)) at(`\`cargo fuzz run ${bin}\` runs no target of this crate`);

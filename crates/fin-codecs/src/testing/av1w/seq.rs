@@ -1,7 +1,8 @@
 //! `sequence_header_obu()` (AV1 5.5), restricted: no timing or decoder model information, no
-//! frame ids, no order hints, no screen content tools, superres, CDEF or loop restoration;
-//! colour without a description. Operating points, the profile, the size, the bit depth,
-//! monochrome, the superblock size and film grain are the writer's choice.
+//! frame ids, no screen content tools, superres, CDEF or loop restoration, no joint compound
+//! or reference frame motion vectors; colour without a description. Operating points, the
+//! profile, the size (and the bits of a frame size), the bit depth, monochrome, the superblock
+//! size, order hints and film grain are the writer's choice.
 
 use super::bits::{BitWriter, Written, bit_length};
 
@@ -20,9 +21,15 @@ pub struct SeqHeader {
     pub profile: u8,
     /// At least one; the first is operating point 0.
     pub operating_points: Vec<OperatingPoint>,
-    /// The largest frame (every frame of the writer has this size).
+    /// The largest frame (a frame has this size unless its header overrides it).
     pub width: u32,
     pub height: u32,
+    /// `frame_width_bits_minus_1 + 1` and `frame_height_bits_minus_1 + 1` (at most 16), the
+    /// bits of the largest size and of a header's override; `None`: the fewest that hold the
+    /// size.
+    pub size_bits: Option<(usize, usize)>,
+    /// `OrderHintBits` (1–8), 0 for `enable_order_hint` 0.
+    pub order_hint_bits: u8,
     /// 10-bit (Main and High), or 10/12-bit with `twelve_bit` (Professional).
     pub high_bitdepth: bool,
     pub twelve_bit: bool,
@@ -38,6 +45,8 @@ impl Default for SeqHeader {
             operating_points: vec![OperatingPoint { idc: 0, level: 5 }],
             width: 64,
             height: 64,
+            size_bits: None,
+            order_hint_bits: 0,
             high_bitdepth: false,
             twelve_bit: false,
             mono_chrome: false,
@@ -58,6 +67,14 @@ impl SeqHeader {
     /// High is 4:4:4 and 8/10-bit Professional 4:2:2.
     pub fn is_420(&self) -> bool {
         self.mono_chrome || self.profile == 0 || (self.profile == 2 && self.twelve_bit())
+    }
+
+    /// The bits of a frame width and height.
+    pub fn size_bits(&self) -> (usize, usize) {
+        let fewest = (bit_length(self.width - 1), bit_length(self.height - 1));
+        let (wb, hb) = self.size_bits.unwrap_or(fewest);
+        assert!(wb >= fewest.0 && hb >= fewest.1 && wb <= 16 && hb <= 16);
+        (wb, hb)
     }
 
     fn twelve_bit(&self) -> bool {
@@ -85,7 +102,7 @@ impl SeqHeader {
                 w.put(0, 1); // seq_tier
             }
         }
-        let (wb, hb) = (bit_length(self.width - 1), bit_length(self.height - 1));
+        let (wb, hb) = self.size_bits();
         w.put(wb as u64 - 1, 4);
         w.put(hb as u64 - 1, 4);
         w.field("max_frame_width_minus_1", u64::from(self.width - 1), wb);
@@ -93,10 +110,25 @@ impl SeqHeader {
         w.put(0, 1); // frame_id_numbers_present_flag
         w.bit(self.use_128x128_superblock);
         // enable_filter_intra, enable_intra_edge_filter, enable_interintra_compound,
-        // enable_masked_compound, enable_warped_motion, enable_dual_filter, enable_order_hint,
+        // enable_masked_compound, enable_warped_motion, enable_dual_filter.
+        w.put(0, 6);
+        let order = self.order_hint_bits > 0;
+        assert!(self.order_hint_bits <= 8);
+        w.field("enable_order_hint", u64::from(order), 1);
+        if order {
+            w.put(0, 2); // enable_jnt_comp, enable_ref_frame_mvs
+        }
         // seq_choose_screen_content_tools, seq_force_screen_content_tools (0: no integer mv
-        // choice follows), enable_superres, enable_cdef, enable_restoration.
-        w.put(0, 12);
+        // choice follows).
+        w.put(0, 2);
+        if order {
+            w.field(
+                "order_hint_bits_minus_1",
+                u64::from(self.order_hint_bits - 1),
+                3,
+            );
+        }
+        w.put(0, 3); // enable_superres, enable_cdef, enable_restoration
         self.color_config(&mut w);
         w.field(
             "film_grain_params_present",

@@ -5,6 +5,19 @@
 //! through in the frame header (the parser resolves `update_grain` 0, `load_grain_params`);
 //! operating point 0 only (the parser drops OBUs outside it); Main profile, 8- or 10-bit 4:2:0.
 //!
+//! What hostile or broken input must not do (Task 8 review):
+//!
+//! - **a packet is a temporal unit** whether or not it starts with a temporal delimiter (MP4 and
+//!   Matroska samples usually have none): the parser is given one first, so a frame header a
+//!   failed packet left pending is forgotten (AV1 7.5, `SeenFrameHeader`).
+//! - **sizes:** a frame larger than the sequence's largest (the surfaces' size) and a reference
+//!   outside the scaling bound are `MEDIA_CORRUPT {check: frameSize | refSize}` before anything
+//!   is allocated or begun.
+//! - **a failed frame** (an error before its reference update, the picture's end included)
+//!   empties the slots of its `refresh_frame_flags`, all eight when its header did not parse:
+//!   frames predicting from them fail `missingReference` instead of decoding against the older
+//!   pictures still there (VP9's resync, per slot).
+//!
 //! Ported in part from `cros-codecs` 0.0.6 `src/decoder/stateless/av1.rs` (Copyright 2023 The
 //! ChromiumOS Authors, BSD-3-Clause; `THIRD_PARTY_NOTICES.md`): the order of reference
 //! updates, the show-existing key frame refresh and the spatial-layer output rule. Its
@@ -20,7 +33,8 @@ mod tiles;
 use std::rc::Rc;
 
 use cros_codecs::codec::av1::parser::{
-    FrameHeaderObu, FrameType, ObuAction, ParsedObu, Parser, SequenceHeaderObu, TileGroupObu,
+    FrameHeaderObu, FrameType, ObuAction, ObuType, ParsedObu, Parser, SequenceHeaderObu,
+    TileGroupObu,
 };
 use fin_core::CoreError;
 use serde_json::json;
@@ -47,6 +61,20 @@ pub struct Av1Machine {
     /// Operating point 0's highest spatial layer (`None`: no scalability): only its frames are
     /// shown.
     out_layer: Option<u32>,
+    /// The `refresh_frame_flags` of the frame in progress until its reference update: the slots
+    /// a failed packet empties.
+    pending: Option<u32>,
+}
+
+/// A temporal delimiter OBU (`obu_type` 2, `obu_has_size_field`, size 0).
+const TEMPORAL_DELIMITER: [u8; 2] = [0x12, 0x00];
+
+/// Starts a temporal unit in `p` (AV1 7.5: `SeenFrameHeader` = 0), as a temporal delimiter does.
+fn start_unit(p: &mut Parser) -> Result<(), String> {
+    match p.read_obu(&TEMPORAL_DELIMITER)? {
+        ObuAction::Process(o) => p.parse_obu(o).map(drop),
+        ObuAction::Drop(_) => Err("the temporal delimiter was dropped".into()),
+    }
 }
 
 /// `MEDIA_CORRUPT {reason: bitstream, check: parse}` for a parser error.
@@ -108,6 +136,7 @@ impl Av1Machine {
         if h.show_existing_frame {
             return self.show_existing(&h, pts, cx);
         }
+        self.pending = Some(h.refresh_frame_flags);
         if h.frame_type == FrameType::IntraOnlyFrame && h.refresh_frame_flags == 0xff {
             return Err(corrupt("intraOnlyRefreshesAll"));
         }
@@ -115,6 +144,7 @@ impl Av1Machine {
         if let (false, Some(&i)) = (h.frame_is_intra, missing) {
             return Err(missing_reference(i.into()));
         }
+        desc::check_size(&seq, &h, &self.refs)?;
         let format = desc::check_sequence(&seq)?;
         cx.alloc(format, desc::max_size(&seq), 0)?;
         let target = cx.target()?;
@@ -139,6 +169,7 @@ impl Av1Machine {
         pts: i64,
         cx: &mut Cx<'_>,
     ) -> Result<(), CoreError> {
+        self.pending = Some(h.refresh_frame_flags);
         let slot = usize::from(h.frame_to_show_map_idx);
         let (s, size) = match (self.refs.get(slot), self.refs.size(slot)) {
             (Some(s), Some(size)) => (s, size),
@@ -148,6 +179,7 @@ impl Av1Machine {
             self.refs.refresh(cx, h.refresh_frame_flags, s, size);
         }
         self.parser.ref_frame_update(h).map_err(parse_error)?;
+        self.pending = None;
         if self.shown_layer(h) {
             cx.output(s, pts)?;
         }
@@ -189,6 +221,7 @@ impl Av1Machine {
         self.refs
             .refresh(cx, h.refresh_frame_flags, open.target, desc::coded(h));
         self.parser.ref_frame_update(h).map_err(parse_error)?;
+        self.pending = None;
         let shown = h.show_frame && self.shown_layer(h);
         let r = if shown {
             cx.output(open.target, pts)
@@ -216,6 +249,9 @@ impl CodecMachine for Av1Machine {
     /// as its first frame.
     fn is_keyframe(&mut self, data: &[u8]) -> bool {
         let mut p = self.parser.clone();
+        if start_unit(&mut p).is_err() {
+            return false;
+        }
         let mut seen = self.seq.is_some();
         let mut at = 0;
         while at < data.len() {
@@ -248,6 +284,21 @@ impl CodecMachine for Av1Machine {
     }
 
     fn decode(&mut self, data: &[u8], pts: i64, cx: &mut Cx<'_>) -> Result<(), CoreError> {
+        start_unit(&mut self.parser).map_err(parse_error)?;
+        self.pending = None;
+        let r = self.unit(data, pts, cx);
+        if r.is_err()
+            && let Some(flags) = self.pending.take()
+        {
+            self.refs.clear_slots(cx, flags);
+        }
+        r
+    }
+}
+
+impl Av1Machine {
+    /// The OBUs of one temporal unit.
+    fn unit(&mut self, data: &[u8], pts: i64, cx: &mut Cx<'_>) -> Result<(), CoreError> {
         let mut at = 0;
         while at < data.len() {
             let obu = match self.parser.read_obu(&data[at..]).map_err(parse_error)? {
@@ -258,7 +309,15 @@ impl CodecMachine for Av1Machine {
                 }
             };
             at += obu.bytes_used;
-            match self.parser.parse_obu(obu).map_err(parse_error)? {
+            let kind = obu.header.obu_type;
+            let parsed = self.parser.parse_obu(obu).map_err(|e| {
+                // A frame header that does not parse may have refreshed any slot.
+                if matches!(kind, ObuType::FrameHeader | ObuType::Frame) {
+                    self.pending = Some(0xff);
+                }
+                parse_error(e)
+            })?;
+            match parsed {
                 ParsedObu::SequenceHeader(s) => self.sequence(s, cx)?,
                 ParsedObu::FrameHeader(h) => self.frame_header(h, pts, cx)?,
                 ParsedObu::TileGroup(tg) => self.tile_group(&tg, pts, cx)?,

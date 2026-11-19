@@ -14,6 +14,8 @@ spike (Task 3), the VP9 one from the Task 5 review; all land with Task 5. The fi
 parser's drop length, comes from Task 7, and the sixth to tenth (the tile group's bounds, an
 operating point with no spatial layer, a frame size from an empty slot, the warp shear's
 products, a frame OBU shorter than its header) from Task 8's fuzzing; all six land with Task 8.
+The eleventh to thirteenth (a show-existing key frame's order hint, non-uniform tiles past 64,
+the global motion parameters) come from the Task 8 review and its tests.
 
 - `src/codec/av1/parser.rs` — three changes:
   1. **Tile column bounds.** `parse_tile_group_obu` filled each `Tile`'s `mi_col_start` and
@@ -81,6 +83,29 @@ products, a frame OBU shorter than its header) from Task 8's fuzzing; all six la
   OBU's payload at the copy's `header_bytes`, another OBU's length: a shorter payload panicked.
   It is now an error. Found by the `stateless_av1` fuzz target; its input is a regression seed.
   Test: `frame_obu_shorter_than_its_header_refused`.
+- `src/codec/av1/parser.rs` — 11. **A show-existing key frame's order hint.** The
+  show-existing branch never read `order_hint` and `load_reference_frame` did not load it, so
+  `ref_frame_update` saved order hint 0 into all eight slots; AV1 7.21 sets `OrderHint =
+  RefOrderHint[frame_to_show_map_idx]`. Later frames then took wrong `OrderHints`, sign biases,
+  skip-mode frames and `set_frame_refs` choices (with a small `OrderHintBits`, a slot's hint 0
+  even reads as a backward reference). `load_reference_frame` now loads it. Found by the Task 8
+  review. Test: `show_existing_key_loads_order_hint`.
+- `src/codec/av1/parser.rs` — 12. **Non-uniform tiles past 64 columns or rows.**
+  `parse_tile_info` read one width per tile column while columns were left, and wrote
+  `mi_col_starts` and `width_in_sbs_minus_1` (and the rows' arrays) past their 64 entries: a
+  frame wider or taller than 64 superblocks in one-superblock tiles panicked. AV1 5.9.15 reads
+  while `i < MAX_TILE_COLS` (`MAX_TILE_ROWS`); more is now an error. Found by the Task 8 review;
+  its input is a regression seed (`non-uniform-tiles-past-64-columns`). Test:
+  `non_uniform_tiles_past_64_refused`.
+- `src/codec/av1/reader.rs` — 13. **Global motion parameters**, with the parser half below.
+  Two upstream bugs decoded valid streams' global motion wrongly: `decode_subexp` returned its
+  final `ns()` value without `+ mk` (AV1 5.9.26), and the parser's `setup_past_independence`
+  set `PrevGmParams` for `LAST..ALTREF` exclusive and parameters `0..5` exclusive, leaving
+  ALTREF's and every parameter 5's defaults at 0 instead of the identity (AV1 7.20). Both now
+  follow the spec. Found by the Task 8 review's warp shear test, whose parameters did not read
+  back. Test: `global_motion_params_read_back`.
+- `src/codec/av1/parser.rs` — 13 (parser half): `parse_global_motion_params`'s
+  `setup_past_independence` ranges, as above.
 
 ## Scripted edits
 

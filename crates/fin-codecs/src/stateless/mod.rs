@@ -39,6 +39,15 @@ pub use guard::{Limits, check_unit};
 pub use recording::{Call, RecordingBackend};
 pub use surfaces::{MAX_SURFACES, MAX_SURFACES_LARGE, OUTPUT_DEPTH, REF_SLOTS};
 
+/// The bound on reference scaling of VP9 (§7.2, `frame_size_with_refs`) and AV1 (7.11.3.3,
+/// libaom's `valid_ref_frame_size`): a reference is at most twice the frame and at most 16 times
+/// smaller, in each dimension.
+pub(crate) fn ref_scalable(size: (u32, u32), reference: (u32, u32)) -> bool {
+    let (w, h) = (u64::from(size.0), u64::from(size.1));
+    let (rw, rh) = (u64::from(reference.0), u64::from(reference.1));
+    2 * w >= rw && 2 * h >= rh && w <= 16 * rw && h <= 16 * rh
+}
+
 /// A backend's surface (a texture-array slice on D3D11VA).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SurfaceId(pub u32);

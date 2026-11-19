@@ -52,22 +52,22 @@ jobs:
           cargo fetch --locked --manifest-path crates/fin-codecs/fuzz/Cargo.toml
       - name: Fuzz fin-container (demux)
         working-directory: crates/fin-container/fuzz
-        run: cargo fuzz run demux -s none -- -max_total_time="$FUZZ_SECONDS" -timeout=10
+        run: cargo fuzz run demux -s none -- -max_total_time="$FUZZ_SECONDS" -timeout=10 -rss_limit_mb=2048
       - name: Fuzz fin-container (webm)
         working-directory: crates/fin-container/fuzz
-        run: cargo fuzz run webm -s none -- -max_total_time="$FUZZ_SECONDS" -timeout=10
+        run: cargo fuzz run webm -s none -- -max_total_time="$FUZZ_SECONDS" -timeout=10 -rss_limit_mb=2048
       - name: Fuzz fin-shm (ring_header)
         working-directory: crates/fin-shm/fuzz
-        run: cargo fuzz run ring_header -s none -- -max_total_time="$FUZZ_SECONDS" -timeout=10
+        run: cargo fuzz run ring_header -s none -- -max_total_time="$FUZZ_SECONDS" -timeout=10 -rss_limit_mb=2048
       - name: Fuzz fin-compositor (cube)
         working-directory: crates/fin-compositor/fuzz
-        run: cargo fuzz run cube -s none -- -max_total_time="$FUZZ_SECONDS" -timeout=10
+        run: cargo fuzz run cube -s none -- -max_total_time="$FUZZ_SECONDS" -timeout=10 -rss_limit_mb=2048
       - name: Fuzz fin-graphics (svg pre-pass)
         working-directory: crates/fin-graphics/fuzz
-        run: mkdir -p corpus/svg && cargo fuzz run svg corpus/svg seeds/svg -s none -- -max_total_time="$FUZZ_SECONDS" -timeout=10
+        run: mkdir -p corpus/svg && cargo fuzz run svg corpus/svg seeds/svg -s none -- -max_total_time="$FUZZ_SECONDS" -timeout=10 -rss_limit_mb=2048
       - name: Fuzz fin-graphics (svg_raster)
         working-directory: crates/fin-graphics/fuzz
-        run: mkdir -p corpus/svg_raster && cargo fuzz run svg_raster corpus/svg_raster seeds/svg -s none -- -max_total_time="$FUZZ_SECONDS" -timeout=10
+        run: mkdir -p corpus/svg_raster && cargo fuzz run svg_raster corpus/svg_raster seeds/svg -s none -- -max_total_time="$FUZZ_SECONDS" -timeout=10 -rss_limit_mb=2048
       # `regressions/<target>` holds the committed inputs earlier runs found (replayed by
       # `tests/stateless_fuzz.rs` too); new inputs go to the first corpus directory only.
       - name: Fuzz fin-codecs (stateless_vp9)

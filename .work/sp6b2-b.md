@@ -8,13 +8,13 @@ Status: Tasks 5, 6, 7 and 8 done. Task 8 also landed two Task 7 follow-ups: the 
   call-site gate covers `open_av1_fixture_encoder`, and PATCHES.md patch 5 (dropped AV1 OBU
   length; the machine's own-framing workaround removed). Fuzzing found five AV1 parser
   panics, fixed as PATCHES.md 6–10 with regression seeds; then 60 s per target clean.
-Next step: coordinator review of Task 8, then Batch C (Task 9 onward).
+  Task 6–8 review fixes (branch sp6b2-b-fix, fast-forwarded here): AV1 frame/reference size
+  checks, parser reset per packet, failed frames empty their slots, VP9 previous surface held;
+  PATCHES.md 11–13 (show-existing order hint, > 64 non-uniform tiles, global motion decoding).
+Next step: coordinator check of the review fixes, then Batch C (Task 9 onward).
 Blockers/questions: none.
 Open: the build VM has no nightly toolchain and no cargo-fuzz: the targets were built with
   cargo-fuzz's flags on stable (`RUSTC_BOOTSTRAP=1`) and run as libFuzzer binaries.
-Open: not fuzz-found, unpatched: non-uniform tile spacing with > 64 tile columns or rows (a
-  frame wider than 4096 px in 1-superblock tiles) indexes past `mi_col_starts`; caught by the
-  decoder's catch_unwind. Needs a writer for non-uniform tiles to test a patch.
 Open: the first `nightly.yml` run with the `fin-codecs` fuzz steps (submodules, cmake, nasm,
   60 min timeout) has never run on GitHub (issue #237's kind of gap).
 Open: `dxva_fill` fuzz target joins with Task 12 (note in `crates/fin-codecs/fuzz/Cargo.toml`
@@ -29,4 +29,6 @@ Open: AV1 not exercised: superres, spatial layers, a sequence change mid-stream,
 Open: DecoderSession clones the whole VideoTrack (sample table included) once per session;
   not contained to change (SampleTable cannot be empty), left as is.
 Open: Windows cross-check stops in fin-svt-sys's build script (no MinGW g++ on this host).
-Last verification: see the Task 8 commit message.
+Open: AV1 global motion was mis-decoded upstream (PATCHES.md 13); SVT-AV1 clips on the bench
+  passed, so they likely carry none: Task 12/18 should add a global-motion clip to the T3 rows.
+Last verification: see the review-fix commit message.

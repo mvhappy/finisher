@@ -2225,6 +2225,9 @@ impl Parser {
         fh.frame_height = rf.ref_frame_height;
         fh.render_width = rf.ref_render_width;
         fh.render_height = rf.ref_render_height;
+        // Finisher patch (PATCHES.md 11): OrderHint = RefOrderHint[frame_to_show_map_idx]
+        // (AV1 7.21); a show-existing key frame saves it into every slot.
+        fh.order_hint = rf.ref_order_hint;
 
         /* Save into the frame header */
         if fh.frame_type == FrameType::KeyFrame {
@@ -2378,6 +2381,10 @@ impl Parser {
             let mut i = 0;
 
             while start_sb < sb_cols {
+                // Finisher patch (PATCHES.md 12): at most MAX_TILE_COLS widths (AV1 5.9.15).
+                if i >= MAX_TILE_COLS {
+                    return Err(format!("more than {MAX_TILE_COLS} tile columns"));
+                }
                 self.mi_col_starts[i] = start_sb << sb_shift;
 
                 let max_width = std::cmp::min(sb_cols - start_sb, max_tile_width_sb);
@@ -2404,6 +2411,10 @@ impl Parser {
             let mut start_sb = 0;
             let mut i = 0;
             while start_sb < sb_rows {
+                // Finisher patch (PATCHES.md 12): at most MAX_TILE_ROWS heights (AV1 5.9.15).
+                if i >= MAX_TILE_ROWS {
+                    return Err(format!("more than {MAX_TILE_ROWS} tile rows"));
+                }
                 self.mi_row_starts[i] = start_sb << sb_shift;
                 let max_height = std::cmp::min(sb_rows - start_sb, max_tile_height_sb);
                 ti.height_in_sbs_minus_1[i] = r.read_ns(max_height.try_into().unwrap())?;
@@ -3023,10 +3034,12 @@ impl Parser {
         // parameters.
         if fh.primary_ref_frame == PRIMARY_REF_NONE {
             // setup_past_independence()
+            // Finisher patch (PATCHES.md 13): every reference LAST … ALTREF and every parameter
+            // 0 … 5 (upstream's ranges left ALTREF's and parameter 5's defaults at 0).
             #[allow(clippy::needless_range_loop)]
-            for ref_frame in ReferenceFrameType::Last as usize..ReferenceFrameType::AltRef as usize
+            for ref_frame in ReferenceFrameType::Last as usize..=ReferenceFrameType::AltRef as usize
             {
-                for i in 0..5 {
+                for i in 0..6 {
                     prev_gm_params[ref_frame][i] =
                         if i % 3 == 2 { 1 << WARPEDMODEL_PREC_BITS } else { 0 }
                 }

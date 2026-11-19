@@ -1,11 +1,13 @@
 //! `frame_header_obu()`'s `uncompressed_header()` (AV1 5.9), restricted to what
-//! [`super::SeqHeader`] allows: every frame has the sequence's size (no override, superres or
-//! render size), no frame ids, order hints, segmentation, delta q/lf, CDEF, loop restoration,
-//! skip mode, warped or global motion; uniform tile spacing. Frame type, showing, refresh flags,
-//! references, the quantizer, the loop filter levels, tile columns and rows, and film grain are
-//! the writer's choice.
+//! [`super::SeqHeader`] allows: no superres or render size, no frame ids, short reference
+//! signalling, segmentation, delta q/lf, CDEF, loop restoration or warped motion; uniform tile
+//! spacing; global motion only without a primary reference frame. Frame type, showing, refresh flags, references, the order hint, a
+//! frame size override (never taken from a reference), compound reference selection and skip
+//! mode, the quantizer, the loop filter levels, tile columns and rows, global motion and film
+//! grain are the writer's choice.
 
 use super::bits::BitWriter;
+use super::gm::{self, GlobalMotion};
 use super::seq::SeqHeader;
 
 /// `PRIMARY_REF_NONE`.
@@ -101,6 +103,17 @@ pub struct FrameHeader {
     pub ref_frame_idx: [u8; 7],
     /// Inter frames without error resilience; [`PRIMARY_REF_NONE`] or a reference.
     pub primary_ref_frame: u8,
+    /// `order_hint`, written when the sequence enables order hints.
+    pub order_hint: u32,
+    /// `frame_size_override_flag` 1 with this size (`found_ref` 0 for every reference of an
+    /// inter frame); `None`: the sequence's size.
+    pub frame_size: Option<(u32, u32)>,
+    /// Inter frames: `reference_select`.
+    pub reference_select: bool,
+    /// `skip_mode_present`, written when set: the caller states that the frame allows skip mode
+    /// (AV1 5.9.22: an inter frame with `reference_select`, order hints and a forward and a
+    /// second reference).
+    pub skip_mode_present: Option<bool>,
     /// At least 1 (no lossless frames).
     pub base_q_idx: u8,
     pub loop_filter: [u8; 2],
@@ -109,6 +122,8 @@ pub struct FrameHeader {
     pub tile_rows_log2: u32,
     /// `TileSizeBytes`, 1–4 (written with more than one tile).
     pub tile_size_bytes: u8,
+    /// Inter frames: each reference's global motion (LAST … ALTREF), `None` for none.
+    pub global_motion: [Option<GlobalMotion>; 7],
     /// Ignored when the sequence has no film grain or the frame cannot be shown.
     pub grain: Grain,
 }
@@ -124,11 +139,16 @@ impl Default for FrameHeader {
             refresh: 0xff,
             ref_frame_idx: [0; 7],
             primary_ref_frame: PRIMARY_REF_NONE,
+            order_hint: 0,
+            frame_size: None,
+            reference_select: false,
+            skip_mode_present: None,
             base_q_idx: 60,
             loop_filter: [10, 8],
             tile_cols_log2: 0,
             tile_rows_log2: 0,
             tile_size_bytes: 4,
+            global_motion: [None; 7],
             grain: Grain::Off,
         }
     }
@@ -173,7 +193,8 @@ struct Tiling {
 }
 
 fn tiling(seq: &SeqHeader, h: &FrameHeader) -> Tiling {
-    let (mi_cols, mi_rows) = (2 * seq.width.div_ceil(8), 2 * seq.height.div_ceil(8));
+    let (width, height) = h.frame_size.unwrap_or((seq.width, seq.height));
+    let (mi_cols, mi_rows) = (2 * width.div_ceil(8), 2 * height.div_ceil(8));
     let (shift, size) = if seq.use_128x128_superblock {
         (5, 7)
     } else {
@@ -235,7 +256,16 @@ impl FrameHeader {
             w.bit(self.error_resilient);
         }
         w.put(0, 1); // disable_cdf_update
-        w.put(0, 1); // frame_size_override_flag
+        w.field(
+            "frame_size_override_flag",
+            u64::from(self.frame_size.is_some()),
+            1,
+        );
+        let order_bits = usize::from(seq.order_hint_bits);
+        if order_bits > 0 {
+            assert!(self.order_hint < 1 << order_bits);
+            w.field("order_hint", u64::from(self.order_hint), order_bits);
+        }
         if !(self.is_intra() || error_resilient) {
             w.field("primary_ref_frame", u64::from(self.primary_ref_frame), 3);
         }
@@ -245,12 +275,27 @@ impl FrameHeader {
                 "an intra-only frame cannot refresh every slot"
             );
             w.field("refresh_frame_flags", u64::from(self.refresh), 8);
+            assert!(
+                !(error_resilient && order_bits > 0),
+                "the writer writes no ref_order_hint"
+            );
         }
         if !self.is_intra() {
+            if order_bits > 0 {
+                w.put(0, 1); // frame_refs_short_signaling
+            }
             w.mark("ref_frame_idx");
             for &i in &self.ref_frame_idx {
                 w.put(u64::from(i), 3);
             }
+        }
+        if let Some((width, height)) = self.frame_size {
+            if !(self.is_intra() || error_resilient) {
+                w.put(0, 7); // found_ref, LAST … ALTREF
+            }
+            let (wb, hb) = seq.size_bits();
+            w.field("frame_width_minus_1", u64::from(width - 1), wb);
+            w.field("frame_height_minus_1", u64::from(height - 1), hb);
         }
         w.put(0, 1); // render_and_frame_size_different
         if !self.is_intra() {
@@ -280,11 +325,19 @@ impl FrameHeader {
         w.put(0, 1); // loop_filter_delta_enabled
         w.put(1, 1); // tx_mode_select
         if !self.is_intra() {
-            w.put(0, 1); // reference_select
+            w.field("reference_select", u64::from(self.reference_select), 1);
+        }
+        if let Some(present) = self.skip_mode_present {
+            w.field("skip_mode_present", u64::from(present), 1);
         }
         w.put(0, 1); // reduced_tx_set
         if !self.is_intra() {
-            w.put(0, 7); // is_global, LAST … ALTREF
+            let any = self.global_motion.iter().any(Option::is_some);
+            assert!(
+                !any || error_resilient || self.primary_ref_frame == PRIMARY_REF_NONE,
+                "global motion is written against the default parameters"
+            );
+            gm::write(w, &self.global_motion, true);
         }
         if seq.film_grain_params_present && (self.show_frame || self.showable_frame) {
             self.film_grain(seq, w);

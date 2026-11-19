@@ -6,16 +6,21 @@
 //! dropped outside operating point 0 covering the whole OBU, the tile group's bounds checked,
 //! an operating point with no spatial layer refused, a frame size from an empty reference slot
 //! refused, the warp shear's products in 64 bits, and a frame OBU shorter than the frame header
-//! it reuses refused (Task 8; the last five found by fuzzing).
+//! it reuses refused (Task 8; the last five found by fuzzing); a show-existing key frame's order
+//! hint loaded and non-uniform tiles past 64 columns or rows refused (Task 8 review).
 
 use std::io::Cursor;
 use std::panic::catch_unwind;
 
-use cros_codecs::codec::av1::parser::{ObuAction, ObuType, ParsedObu, Parser};
+use cros_codecs::codec::av1::parser::{
+    FrameHeaderObu, FrameType, ObuAction, ObuType, ParsedObu, Parser,
+};
 use cros_codecs::codec::vp9::parser::Parser as Vp9Parser;
 use fin_codecs::fixture::{ClipSpec, pattern_clip};
 use fin_codecs::testing::av1_streams;
-use fin_codecs::testing::av1w::{self, FrameHeader, OperatingPoint, SeqHeader};
+use fin_codecs::testing::av1w::{
+    self, FrameHeader, FrameKind, GlobalMotion, OperatingPoint, SeqHeader,
+};
 use fin_container::{Demuxer, Limits};
 use fin_media::Size;
 
@@ -448,4 +453,336 @@ fn vp9_segmentation_feature_values_unsigned() {
     assert_eq!(seg.feature_enabled[0], [true, true, true, true]);
     assert_eq!(seg.feature_data[0], [200, -40, 3, 0]);
     assert!(seg.feature_enabled[1..].iter().all(|f| *f == [false; 4]));
+}
+
+/// Parses `obus` in order, as a decoder does: the reference update after each show-existing
+/// frame and each frame OBU. Every frame header, in order.
+fn parse_with_updates(obus: &[Vec<u8>]) -> Result<Vec<FrameHeaderObu>, String> {
+    let mut p = Parser::default();
+    let mut out = Vec::new();
+    for o in obus {
+        let header = match parse(&mut p, o)? {
+            ParsedObu::FrameHeader(h) if h.show_existing_frame => h,
+            ParsedObu::Frame(f) => f.header,
+            _ => continue,
+        };
+        p.ref_frame_update(&header)?;
+        out.push(header);
+    }
+    Ok(out)
+}
+
+#[test]
+fn show_existing_key_loads_order_hint() {
+    // Order hints of 3 bits. A shown key frame (hint 0), a hidden forward key frame K (hint 4,
+    // slot 1), K shown by show-existing (every slot becomes K, AV1 7.21: OrderHint =
+    // RefOrderHint[1]), a hidden inter frame A (hint 6, from slot 0, into slot 1), then an inter
+    // frame B (hint 5, LAST from slot 0, the others from slot 1) with compound references.
+    // Upstream never loaded the order hint: every slot took 0.
+    let seq = SeqHeader {
+        order_hint_bits: 3,
+        ..SeqHeader::default()
+    };
+    let frame = |h: &FrameHeader| av1w::frame(&seq, h, None, &av1w::tiles(1, 8, 0x30)).data;
+    let k = FrameHeader {
+        show_frame: false,
+        showable_frame: true,
+        refresh: 0b10,
+        order_hint: 4,
+        ..FrameHeader::default()
+    };
+    let show = FrameHeader {
+        show_existing: Some(1),
+        ..FrameHeader::default()
+    };
+    let a = FrameHeader {
+        kind: FrameKind::Inter,
+        show_frame: false,
+        showable_frame: true,
+        refresh: 0b10,
+        order_hint: 6,
+        ..FrameHeader::default()
+    };
+    // Skip mode (AV1 5.9.22): slot 0 (hint 4) is forward of 5, slot 1 (hint 6) backward; with
+    // slot 0 at 0, both are backward in 3 bits (0 − 5 ≡ +3) and the bit is not coded.
+    let b = FrameHeader {
+        kind: FrameKind::Inter,
+        refresh: 0,
+        order_hint: 5,
+        ref_frame_idx: [0, 1, 1, 1, 1, 1, 1],
+        reference_select: true,
+        skip_mode_present: Some(true),
+        ..FrameHeader::default()
+    };
+    let obus = [
+        av1w::sequence_header(&seq).data,
+        frame(&FrameHeader::default()),
+        frame(&k),
+        av1w::frame_header(&seq, &show, None).data,
+        frame(&a),
+        frame(&b),
+    ];
+    let r = catch_unwind(|| parse_with_updates(&obus[..5]));
+    let headers = r.expect("no panic").expect("parses");
+    let shown = &headers[2];
+    assert!(shown.show_existing_frame && shown.frame_type == FrameType::KeyFrame);
+    assert_eq!(
+        shown.order_hint, 4,
+        "the show-existing key frame loads slot 1's hint"
+    );
+    // A's references are all slot 0: OrderHints[LAST … ALTREF] = RefOrderHint[0].
+    assert_eq!(
+        headers[3].order_hints[1..],
+        [4; 7],
+        "every slot holds K's hint"
+    );
+    let headers = parse_with_updates(&obus).expect("B parses");
+    let b = &headers[4];
+    assert_eq!(b.order_hints[1..], [4, 6, 6, 6, 6, 6, 6]);
+    assert!(b.skip_mode_present, "skip mode allowed and coded");
+    assert_eq!(
+        b.skip_mode_frame,
+        [1, 2],
+        "LAST (forward) and LAST2 (backward)"
+    );
+}
+
+/// A reduced still-picture sequence header of `width` × `height`, 8-bit 4:2:0, no film grain.
+fn still_sequence_header(width: u32, height: u32) -> Vec<u8> {
+    let bits = |v: u32| 32 - v.leading_zeros() as usize;
+    let (wb, hb) = (bits(width - 1), bits(height - 1));
+    let mut b = Bits::default();
+    b.put(0, 3).put(1, 1).put(1, 1).put(0, 5); // profile 0, still, reduced, level 0
+    b.put(wb as u32 - 1, 4).put(hb as u32 - 1, 4);
+    b.put(width - 1, wb).put(height - 1, hb);
+    b.put(0, 3).put(0, 3); // superblocks 64 × 64, no intra tools; no superres, CDEF, restoration
+    b.put(0, 4).put(0, 2).put(0, 1); // colour config
+    b.put(0, 1); // film_grain_params_present
+    obu(1, &b.trailing())
+}
+
+/// The still picture's frame header with non-uniform tiles of one superblock each: `cols` ×
+/// `rows` of them (the frame is `cols` × `rows` superblocks).
+fn one_superblock_tiles(cols: u32, rows: u32) -> Vec<u8> {
+    // `ns(n)` of 0 is FloorLog2(n) zero bits.
+    let ns0 = |b: &mut Bits, n: u32| {
+        b.put(0, 31 - n.leading_zeros() as usize);
+    };
+    let mut b = Bits::default();
+    b.put(0, 1).put(0, 1).put(0, 1); // disable_cdf_update, screen content tools, render size
+    b.put(0, 1); // uniform_tile_spacing_flag
+    for i in 0..cols {
+        ns0(&mut b, (cols - i).min(64)); // width_in_sbs_minus_1 (MAX_TILE_WIDTH: 64)
+    }
+    let tiles_log2 = |n: u32| 32 - (n - 1).leading_zeros() as usize;
+    // maxTileHeightSb (AV1 5.9.15): the area over the widest tile (1), less with minLog2Tiles.
+    let min_cols_log2 = tiles_log2(cols.div_ceil(64).max(1));
+    let area = (cols * rows)
+        >> if min_cols_log2 > 0 {
+            min_cols_log2 + 1
+        } else {
+            0
+        };
+    for i in 0..rows {
+        ns0(&mut b, (rows - i).min(area.max(1)));
+    }
+    let log2 = tiles_log2(cols) + tiles_log2(rows);
+    if log2 > 0 {
+        b.put(0, log2).put(3, 2); // context_update_tile_id, tile_size_bytes_minus_1
+    }
+    b.put(100, 8).put(0, 1).put(0, 1).put(0, 1).put(0, 1); // base_q_idx, deltas, no qmatrix
+    b.put(0, 1).put(0, 1); // segmentation_enabled, delta_q_present
+    b.put(0, 6).put(0, 6).put(0, 3).put(0, 1); // loop filter levels, sharpness, no deltas
+    b.put(0, 1).put(0, 1); // tx_mode_select, reduced_tx_set
+    obu(3, &b.trailing())
+}
+
+/// The raw input of [`non_uniform_tiles_past_64_refused`]: a temporal unit of 65 one-superblock
+/// tile columns, as a fuzz input (`fuzz/regressions/stateless_av1/`).
+fn sixty_five_tile_columns() -> Vec<u8> {
+    let mut unit = vec![0x12, 0x00];
+    unit.extend(still_sequence_header(65 * 64, 64));
+    unit.extend(one_superblock_tiles(65, 1));
+    fin_codecs::testing::fuzz::join(0, &[unit])
+}
+
+#[test]
+fn non_uniform_tiles_past_64_refused() {
+    // AV1 5.9.15: non-uniform spacing reads one width per tile column while `i < MAX_TILE_COLS`
+    // (and heights while `i < MAX_TILE_ROWS`). Upstream read on and indexed its 64-entry arrays
+    // past their end: a frame wider (or taller) than 64 superblocks, one superblock a tile.
+    let tiles = |cols: u32, rows: u32| {
+        catch_unwind(|| -> Result<(u32, u32), String> {
+            let mut p = Parser::default();
+            parse(&mut p, &still_sequence_header(cols * 64, rows * 64))?;
+            match parse(&mut p, &one_superblock_tiles(cols, rows))? {
+                ParsedObu::FrameHeader(h) => Ok((h.tile_info.tile_cols, h.tile_info.tile_rows)),
+                _ => Err("not a frame header".into()),
+            }
+        })
+    };
+    assert!(
+        matches!(tiles(64, 1), Ok(Ok((64, 1)))),
+        "{:?}",
+        tiles(64, 1)
+    );
+    assert!(
+        matches!(tiles(1, 64), Ok(Ok((1, 64)))),
+        "{:?}",
+        tiles(1, 64)
+    );
+    assert!(matches!(tiles(3, 5), Ok(Ok((3, 5)))), "{:?}", tiles(3, 5));
+    for (cols, rows) in [(65, 1), (1, 65), (80, 2)] {
+        let r = tiles(cols, rows);
+        assert!(matches!(r, Ok(Err(_))), "{cols} × {rows}: {r:?}");
+    }
+    // The same input is a fuzz regression seed, through the decoder's own path.
+    let path = format!(
+        "{}/fuzz/regressions/stateless_av1/non-uniform-tiles-past-64-columns",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    assert_eq!(std::fs::read(path).unwrap(), sixty_five_tile_columns());
+    let r = parse_regression("non-uniform-tiles-past-64-columns");
+    assert!(matches!(&r, Err(e) if e != "panic"), "{r:?}");
+}
+
+/// Sets `n` bits at bit `at` of `data` to `v` (MSB first).
+fn set_bits(data: &mut [u8], at: usize, n: usize, v: u32) {
+    for i in 0..n {
+        let (byte, bit) = ((at + i) / 8, 7 - (at + i) % 8);
+        let one = (v >> (n - 1 - i)) & 1 == 1;
+        data[byte] = (data[byte] & !(1 << bit)) | (u8::from(one) << bit);
+    }
+}
+
+#[test]
+fn tile_group_range_outside_the_frame_refused() {
+    // Three tile columns (192 wide, `tile_cols_log2` 2): `tg_start` and `tg_end` take 2 bits,
+    // so a range can name tile 3, past NumTiles (AV1 6.10.1), or run backwards.
+    let seq = SeqHeader {
+        width: 192,
+        ..SeqHeader::default()
+    };
+    let h = FrameHeader {
+        tile_cols_log2: 2,
+        tile_size_bytes: 2,
+        ..FrameHeader::default()
+    };
+    assert_eq!(h.tiles(&seq).count(), 3);
+    let tg = av1w::tile_group(&seq, &h, None, 1, &av1w::tiles(2, 6, 0x20));
+    let obus = |tg: Vec<u8>| {
+        vec![
+            av1w::sequence_header(&seq).data,
+            av1w::frame_header(&seq, &h, None).data,
+            tg,
+        ]
+    };
+    let at = |name| tg.offsets.get(name).unwrap();
+    // Tiles 1–2 of 3 (tile 0 is missing, which only the machine checks).
+    assert_eq!(parse_obus(&obus(tg.data.clone())), Ok(()));
+    for (start, end, what) in [(2, 1, "tg_start > tg_end"), (1, 3, "tg_end >= NumTiles")] {
+        let mut bad = tg.data.clone();
+        set_bits(&mut bad, at("tg_start"), 2, start);
+        set_bits(&mut bad, at("tg_end"), 2, end);
+        let r = parse_obus(&obus(bad));
+        assert!(
+            matches!(&r, Err(e) if e.contains("outside the frame's tiles")),
+            "{what}: {r:?}"
+        );
+    }
+}
+
+/// AV1 7.11.3.6 `setupShear`'s `warpValid` for parameters whose `warpParams[2]` is
+/// `1 << WARPEDMODEL_PREC_BITS` (`resolve_divisor` gives `divShift` 30, `divFactor` 16384).
+fn spec_warp_valid(p: [i32; 6]) -> bool {
+    assert_eq!(p[2], 1 << 16);
+    let round2signed = |x: i64, n: u32| {
+        if x >= 0 {
+            (x + (1 << (n - 1))) >> n
+        } else {
+            -((-x + (1 << (n - 1))) >> n)
+        }
+    };
+    let (div_shift, div_factor) = (30, 16384i64);
+    let clip = |x: i64| x.clamp(-32768, 32767);
+    let alpha0 = clip(i64::from(p[2]) - (1 << 16));
+    let beta0 = clip(i64::from(p[3]));
+    let gamma0 = clip(round2signed(
+        (i64::from(p[4]) << 16) * div_factor,
+        div_shift,
+    ));
+    let w = i64::from(p[3]) * i64::from(p[4]);
+    let delta0 = clip(i64::from(p[5]) - round2signed(w * div_factor, div_shift) - (1 << 16));
+    let reduce = |x: i64| round2signed(x, 6) << 6;
+    let (alpha, beta, gamma, delta) = (
+        reduce(alpha0),
+        reduce(beta0),
+        reduce(gamma0),
+        reduce(delta0),
+    );
+    4 * alpha.abs() + 7 * beta.abs() < 1 << 16 && 4 * gamma.abs() + 4 * delta.abs() < 1 << 16
+}
+
+/// Coded warp models (parameters 2–5 in steps of 2 about their defaults, at most 8192 away;
+/// translations in steps of 1024, or 8192 alone).
+fn warp_models() -> [GlobalMotion; 6] {
+    let one = 1 << 16;
+    [
+        GlobalMotion::Affine([0, 0, one, 8192, 8192, one - 8192]),
+        GlobalMotion::Affine([1024, -2048, one, -600, 900, one + 1000]),
+        GlobalMotion::RotZoom([1024, 2048, one, 4000]),
+        GlobalMotion::Affine([0, 0, one, 8000, -8192, one + 8192]),
+        GlobalMotion::Translation([8192, -16384]),
+        GlobalMotion::Affine([0, 0, one, -8192, -8192, one - 8192]),
+    ]
+}
+
+/// The inter frame header of a stream whose LAST and ALTREF have warp model `m` (no primary
+/// reference frame: the previous parameters are the defaults).
+fn global_motion_frame(m: GlobalMotion) -> FrameHeaderObu {
+    let seq = SeqHeader::default();
+    let h = FrameHeader {
+        kind: FrameKind::Inter,
+        global_motion: [Some(m), None, None, None, None, None, Some(m)],
+        ..FrameHeader::default()
+    };
+    let obus = [
+        av1w::sequence_header(&seq).data,
+        av1w::frame(&seq, &FrameHeader::default(), None, &av1w::tiles(1, 8, 1)).data,
+        av1w::frame(&seq, &h, None, &av1w::tiles(1, 8, 2)).data,
+    ];
+    let r = catch_unwind(|| parse_with_updates(&obus));
+    let mut headers = r.expect("no panic").expect("parses");
+    headers.remove(1)
+}
+
+#[test]
+fn global_motion_params_read_back() {
+    // Upstream's `decode_subexp` dropped `+ mk` from its last branch, and its default previous
+    // parameters left ALTREF's and parameter 5 at 0: written parameters read back otherwise.
+    for m in warp_models() {
+        let gm = global_motion_frame(m).global_motion_params;
+        for r in [1, 7] {
+            assert_eq!(gm.gm_params[r], m.params(), "{m:?}, reference {r}");
+        }
+    }
+}
+
+#[test]
+fn warp_shear_matches_the_spec() {
+    // Patch 9 changes valid streams too: upstream truncated gamma's product to i32 before
+    // rounding (8192 << 16 × 16384 = 2^43 became 0, a valid shear) and multiplied the delta
+    // product in i32. The parser's `warp_valid` against the spec's for coded parameter sets.
+    // (Gamma's clamp, −32768 where upstream had −32678, is out of reach of coded parameters:
+    // |gamma0| stays below 9400.)
+    let mut valid = Vec::new();
+    for m in warp_models() {
+        let gm = global_motion_frame(m).global_motion_params;
+        for r in [1, 7] {
+            assert_eq!(gm.warp_valid[r], spec_warp_valid(m.params()), "{m:?}");
+        }
+        valid.push(gm.warp_valid[1]);
+    }
+    // The truncated gamma made the first, fourth and last valid (gamma 0).
+    assert_eq!(valid, [false, true, true, false, true, false]);
 }

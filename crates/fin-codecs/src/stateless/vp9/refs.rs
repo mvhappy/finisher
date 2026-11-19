@@ -59,9 +59,13 @@ impl Refs {
 }
 
 /// What `use_prev_frame_mvs` needs of the previous **decoded** frame (revision 5, bench-proven:
-/// a show-existing frame is not one; counting it breaks `vp90-2-10-show-existing-frame`).
+/// a show-existing frame is not one; counting it breaks `vp90-2-10-show-existing-frame`). Its
+/// surface, where a hardware decoder keeps the frame's motion vectors, is held once in the pool
+/// until the next picture has begun (FFmpeg's `REF_FRAME_MVPAIR`), so the next frame never
+/// decodes into it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Last {
+    pub surface: SurfaceId,
     pub size: (u32, u32),
     pub shown: bool,
     pub intra_only: bool,
