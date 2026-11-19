@@ -23,6 +23,10 @@
 //   the uncompacted request goes out while it fits.
 // - **Event order of a model call** (the journal's contract, `RuntimeJournal.capture`): its
 //   `capture`, then its `usage`, then its reasoning and message, then its `toolStarted`s.
+// - **Model and frames (arch D52):** every call goes through `ModelGateway.client`, which holds
+//   the credential; for a model that takes images, the frames a `fin` result names become image
+//   parts of the next requests (`tool-images.ts`: references in the conversation, read again
+//   before each call, a `toolImages` notice for the resume).
 // - **Resume:** what the loop answers itself (an unknown tool, arguments that are not JSON, a
 //   call past the cap) is a `localToolResult` notice, and steers taken into the conversation a
 //   `steersTaken` notice, so `historyFromNodes` rebuilds the conversation byte for byte.
@@ -31,12 +35,14 @@ import { type Cause, Effect, Queue, type Scope, Stream } from "effect";
 import { finError } from "../../errors.ts";
 import { type BoundEvent, type Capabilities, NO_CAPABILITIES, type ProjectedUsage, type ProviderAdapter, type ProviderSession, type RuntimeAnswer, type SessionSpec } from "../adapter.ts";
 import type { Catalogue } from "../catalogue/catalogue.ts";
-import { type AttemptCost, type KeySource, type ModelClient, type ModelResult, noKey } from "./compat.ts";
+import type { ModelGateway } from "../../secrets/gateway.ts";
+import type { AttemptCost, ModelResult } from "./compat.ts";
 import { captureOf, compact } from "./compact.ts";
 import type { FinIndex } from "./fin-tool.ts";
 import { boundOutput, historyFromNodes, INTERRUPTED_RESULT, renderResult } from "./loop-history.ts";
 import { causeOf, pathFree } from "./path-free.ts";
-import type { ModelMessage, ModelRequest, Preset, ToolCall } from "./request.ts";
+import type { ModelMessage, ModelRequest, Preset, ToolCall, ToolImages } from "./request.ts";
+import { attachImages, type FrameReader, type ImageCache, imageTokensOf, materialise } from "./tool-images.ts";
 import { FIN_TOOL, isWrite, TOOL_DEFS, TOOL_NAMES } from "./tools.ts";
 
 export interface LoopLimits {
@@ -72,10 +78,10 @@ export const LOOP_LIMITS: LoopLimits = {
 };
 
 export interface BuiltinDeps {
-  /** The model client of a preset (`openrouter`; `local` from the owner's base URL). */
-  readonly client: (preset: Preset) => ModelClient;
-  /** The OpenRouter key for one request (`ModelGateway.withKey`); the local preset uses none. */
-  readonly gateway?: { withKey<A>(projectId: string, sessionId: string, f: (key: string) => Promise<A>): Promise<A> };
+  /** The only path to a model (arch D52): a session's client, its credential supplied inside. */
+  readonly gateway: ModelGateway;
+  /** Reads the frames a `fin` result names, for a model that takes images (arch D52); absent: results stay text. */
+  readonly frames?: FrameReader;
   readonly catalogue: Catalogue;
   /** The `fin` binary the tools run (`detect` reports whether it is there). */
   readonly finPath: string;
@@ -116,19 +122,21 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
       if (!info.capabilities.tools) {
         return yield* Effect.fail(finError("MODEL_UNKNOWN", `${spec.model} does not take tools, which the built-in agent needs`, { model: spec.model, reason: "noTools" }, "choose a model with tool support"));
       }
-      const client = yield* Effect.try({ try: () => deps.client(preset), catch: (e) => (e instanceof FinError ? e : finError("PROVIDER_UNAVAILABLE", "the model client cannot be made", { provider: preset, ...causeOf(e) })) });
+      const client = yield* Effect.try({ try: () => deps.gateway.client({ projectId: spec.projectId, sessionId: spec.sessionId, preset }), catch: (e) => (e instanceof FinError ? e : finError("PROVIDER_UNAVAILABLE", "the model client cannot be made", { provider: preset, ...causeOf(e) })) });
       const instance = `builtin-${++opened}`;
       const queue: EventQueue = yield* Queue.unbounded<BoundEvent, Cause.Done>();
       const emit = (event: ProviderEvent) => void Effect.runSync(Queue.offer(queue, { instance, event }));
-      const key: KeySource =
-        preset === "local" || deps.gateway === undefined ? noKey : <A>(f: (k: string) => Promise<A>) => deps.gateway!.withKey(spec.projectId, spec.sessionId, f);
       const maxTokens = Math.max(1, Math.min(limits.maxTokens, info.maxOutput || limits.maxTokens));
       const viewBudget = Math.max(200, Math.min(4000, Math.floor(info.window * 0.05)));
+      // Image tool results only for a model that takes images (read once, at open).
+      const frames = info.capabilities.images ? deps.frames : undefined;
+      const frameCtx = { projectId: spec.projectId, sessionId: spec.sessionId };
+      const imageCache: ImageCache = new Map();
 
       /** The conversation of the stored nodes, without those of `starting` (its prompt is stored before the session opens). */
       const rebuild = (starting?: string) =>
         Effect.tryPromise({
-          try: async () => (deps.nodes ? historyFromNodes((await deps.nodes(spec.sessionId)).filter((n) => n.runId !== starting), limits) : []),
+          try: async () => (deps.nodes ? historyFromNodes((await deps.nodes(spec.sessionId)).filter((n) => n.runId !== starting), limits, { images: frames !== undefined }) : []),
           catch: (e) => pathFree("rebuilding the conversation", e),
         });
       const history: ModelMessage[] = [];
@@ -160,11 +168,13 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
           return bounded;
         });
 
-      const freshTokens = (req: ModelRequest) => estimate(JSON.stringify({ s: req.system, t: req.tools, m: req.messages }).length);
+      // Images count by their pixels (`imageTokensOf`); the messages hold references, not bytes.
+      const freshTokens = (req: ModelRequest) => estimate(JSON.stringify({ s: req.system, t: req.tools, m: req.messages }).length) + imageTokensOf(req.messages);
       /** The prompt tokens of `req`: the last call's count plus the new messages, else all of it. */
       const promptTokens = (req: ModelRequest) => {
         if (known !== null && known.covers <= req.messages.length) {
-          return known.tokens + estimate(JSON.stringify(req.messages.slice(known.covers)).length);
+          const fresh = req.messages.slice(known.covers);
+          return known.tokens + estimate(JSON.stringify(fresh).length) + imageTokensOf(fresh);
         }
         return freshTokens(req);
       };
@@ -196,7 +206,8 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
           settle(cost);
         };
         try {
-          const it = client.stream(req, key, signal)[Symbol.asyncIterator]();
+          const sent = frames === undefined ? req : { ...req, messages: await materialise(frameCtx, req.messages, frames, imageCache) };
+          const it = client.stream(sent, signal)[Symbol.asyncIterator]();
           for (;;) {
             const step = await it.next();
             if (step.done) throw finError("PROVIDER_PROTOCOL", "the model stream ended without a result", {});
@@ -283,6 +294,13 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
               emit({ type: "toolStarted", providerId: r.id, tool: r.tool, input: r.input });
               const a = await waitFor(r.id);
               st.results.set(r.id, renderResult(r.id, a, limits));
+              if (frames !== undefined && r.tool === FIN_TOOL) {
+                const att = await attachImages(frameCtx, r.id, a, frames);
+                if (att !== undefined) {
+                  st.images.set(r.id, att);
+                  emit({ type: "notice", name: "toolImages", details: { providerId: r.id, label: att.label, images: att.refs } });
+                }
+              }
             }
           };
           await Promise.all(Array.from({ length: Math.min(Math.max(1, limits.parallelReads), batch.length) }, worker));
@@ -370,13 +388,16 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
               reply([]);
               return emit({ type: "turnCompleted", stopReason: r.stopReason });
             }
-            const st: ToolsState = { recorded: uniqueIds(r.toolCalls), results: new Map(), capped: false };
+            const st: ToolsState = { recorded: uniqueIds(r.toolCalls), results: new Map(), images: new Map(), capped: false };
             try {
               await runTools(st, used, signal);
             } finally {
               // Even when stopped: every call keeps a result, so the next request is valid.
               reply(st.recorded);
-              for (const c of st.recorded) history.push({ role: "tool", toolCallId: c.id, content: st.results.get(c.id) ?? INTERRUPTED_RESULT });
+              for (const c of st.recorded) {
+                const images = st.images.get(c.id);
+                history.push({ role: "tool", toolCallId: c.id, content: st.results.get(c.id) ?? INTERRUPTED_RESULT, ...(images === undefined ? {} : { images }) });
+              }
             }
             if (st.capped) return emit({ type: "turnCompleted", stopReason: "toolCallCap" });
           }
@@ -470,6 +491,8 @@ interface ToolsState {
   /** The reply's calls, ids made unique; each becomes the call as announced. */
   recorded: ToolCall[];
   readonly results: Map<string, string>;
+  /** The frames of results that named any (arch D52). */
+  readonly images: Map<string, ToolImages>;
   capped: boolean;
 }
 

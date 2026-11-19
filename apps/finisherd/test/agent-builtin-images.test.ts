@@ -1,0 +1,378 @@
+// Frames as image tool results for the built-in loop (arch D52, #324): which results name frames,
+// how they are read and confined, the limits and the window, the wire form, the loop live and
+// rebuilt, and a hosted gateway with no key.
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { crc32, deflateSync } from "node:zlib";
+import type { Node, ProviderEvent } from "@finisher/contracts";
+import { Effect, Exit, Scope, Stream } from "effect";
+import { afterEach, describe, expect, test } from "vitest";
+import type { CallGate, SessionSpec } from "../src/agent/adapter.ts";
+import type { ModelClient, ModelResult, ModelStreamEvent } from "../src/agent/builtin/compat.ts";
+import { historyFromNodes } from "../src/agent/builtin/loop-history.ts";
+import { BuiltinAdapter, type BuiltinDeps, LOOP_LIMITS } from "../src/agent/builtin/loop.ts";
+import { chatBody, imageWeight, type ModelMessage, type ModelRequest, type ToolCall } from "../src/agent/builtin/request.ts";
+import { attachImages, type FrameReader, framesIn, IMAGE_LIMITS, imageTokensOf, localFrameReader, materialise, shownRefs } from "../src/agent/builtin/tool-images.ts";
+import { Catalogue, ZERO_USAGE } from "../src/agent/catalogue/catalogue.ts";
+import { finError } from "../src/errors.ts";
+import { fixedGateway, type ModelGateway } from "../src/secrets/gateway.ts";
+
+const BASE = Catalogue.load(fileURLToPath(new URL("./fixtures/catalogue.test.json", import.meta.url)), {
+  extra: [{ id: "acme-closed/big", window: 200_000, price: { input: 1_000_000, output: 2_000_000, cacheRead: 100_000, cacheWrite: 1_250_000 } }],
+});
+const MODEL = "acme-closed/big";
+/** The catalogue with `MODEL` taking images (OpenRouter's `input_modalities` would say so). */
+function catalogue(images: boolean): Catalogue {
+  return Object.create(BASE, {
+    describe: {
+      value: (p: Parameters<Catalogue["describe"]>[0], m: string) => {
+        const d = BASE.describe(p, m);
+        return { ...d, capabilities: { ...d.capabilities, images } };
+      },
+    },
+  }) as Catalogue;
+}
+
+const cleanups: (() => Promise<void> | void)[] = [];
+afterEach(async () => {
+  for (const c of cleanups.splice(0).reverse()) await c();
+});
+
+/** A real PNG of `w`×`h` (grey), optionally padded to about `pad` bytes with a private chunk. */
+function png(w: number, h: number, pad = 0): Buffer {
+  const chunk = (type: string, data: Buffer) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const td = Buffer.concat([Buffer.from(type, "latin1"), data]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(td));
+    return Buffer.concat([len, td, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 0;
+  const raw = Buffer.alloc((w + 1) * h, 0x80);
+  for (let y = 0; y < h; y++) raw[y * (w + 1)] = 0;
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", ihdr),
+    ...(pad > 0 ? [chunk("prVt", Buffer.alloc(pad))] : []),
+    chunk("IDAT", deflateSync(raw)),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+/** A project folder with the session's workspace, `shared/look/`, and another session's. */
+function project() {
+  const dir = mkdtempSync(join(tmpdir(), "fin-images-"));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  for (const d of ["workspace/S1", "workspace/shared/look", "workspace/S2"]) mkdirSync(join(dir, d), { recursive: true });
+  const put = (rel: string, data: Buffer) => {
+    writeFileSync(join(dir, rel), data);
+    return join(dir, rel);
+  };
+  return { dir, put, reader: localFrameReader((p) => (p === "P1" ? dir : undefined), { fold: false }) };
+}
+
+const CTX = { projectId: "P1", sessionId: "S1" };
+const look = (frames: unknown[]) => ({ ok: true, output: { exit: 0, stdout: { timeline: "t1", frames }, stderrTail: "" } });
+
+describe("which results name frames", () => {
+  test("fin look, fin job show and fin wait shapes; nothing else", () => {
+    const f = { at: "62/5", file: "/p/workspace/shared/look/a.png", width: 4, height: 2 };
+    expect(framesIn(look([f]))).toEqual([{ file: f.file, at: "62/5" }]);
+    expect(framesIn({ ok: true, output: { exit: 0, stdout: { id: "j1", result: { frames: [f] } } } })).toEqual([{ file: f.file, at: "62/5" }]);
+    expect(framesIn({ ok: true, output: { exit: 0, stdout: { jobs: [{ result: { frames: [f] } }, { result: null }] } } })).toEqual([{ file: f.file, at: "62/5" }]);
+    expect(framesIn({ ok: false, output: look([f]).output })).toBeUndefined();
+    expect(framesIn({ ok: true, output: { ...look([f]).output, stdoutTruncated: true } })).toBeUndefined();
+    expect(framesIn({ ok: true, output: { exit: 0, stdout: "frames: a.png" } })).toBeUndefined();
+    expect(framesIn(look([{ file: "/p/a.jpg" }]))).toBeUndefined();
+    expect(framesIn({ ok: true, output: { echoed: {} } })).toBeUndefined();
+  });
+});
+
+describe("the local frame reader", () => {
+  test("reads a PNG under the session's workspace or shared/, its size from the IHDR", async () => {
+    const p = project();
+    const file = p.put("workspace/shared/look/a.png", png(6, 4));
+    const r = await p.reader.read(CTX, file, IMAGE_LIMITS.bytes);
+    expect(r).toMatchObject({ rel: "workspace/shared/look/a.png", width: 6, height: 4, hash: expect.stringMatching(/^[0-9a-f]{64}$/) });
+    expect(await p.reader.read(CTX, "workspace/shared/look/a.png", IMAGE_LIMITS.bytes)).toMatchObject({ rel: "workspace/shared/look/a.png" });
+    p.put("workspace/S1/own.png", png(2, 2));
+    expect(await p.reader.read(CTX, "workspace/S1/own.png", IMAGE_LIMITS.bytes)).toMatchObject({ width: 2 });
+  });
+
+  test("refuses another session's folder, a link out, a non-PNG, a large file and an unknown project", async () => {
+    const p = project();
+    const other = p.put("workspace/S2/x.png", png(2, 2));
+    expect(await p.reader.read(CTX, other, IMAGE_LIMITS.bytes)).toEqual({ refused: "outside" });
+    const outside = mkdtempSync(join(tmpdir(), "fin-out-"));
+    cleanups.push(() => rmSync(outside, { recursive: true, force: true }));
+    writeFileSync(join(outside, "x.png"), png(2, 2));
+    symlinkSync(join(outside, "x.png"), join(p.dir, "workspace/S1/link.png"));
+    expect(await p.reader.read(CTX, join(p.dir, "workspace/S1/link.png"), IMAGE_LIMITS.bytes)).toEqual({ refused: "outside" });
+    expect(await p.reader.read(CTX, "workspace/../../x.png", IMAGE_LIMITS.bytes)).toMatchObject({ refused: expect.any(String) });
+    p.put("workspace/S1/fake.png", Buffer.from("GIF89a not a png at all, padded"));
+    expect(await p.reader.read(CTX, "workspace/S1/fake.png", IMAGE_LIMITS.bytes)).toEqual({ refused: "notPng" });
+    p.put("workspace/S1/big.png", png(2, 2, 2000));
+    expect(await p.reader.read(CTX, "workspace/S1/big.png", 1000)).toEqual({ refused: "tooLarge" });
+    expect(await p.reader.read(CTX, "workspace/S1/missing.png", 1000)).toEqual({ refused: "notFound" });
+    expect(await p.reader.read({ projectId: "P9", sessionId: "S1" }, "workspace/S1/own.png", 1000)).toEqual({ refused: "outside" });
+  });
+});
+
+describe("attaching a result's frames", () => {
+  test("references with the PNG's own size, the first 8, the side cap, and a label of every frame", async () => {
+    const p = project();
+    const frames = Array.from({ length: 10 }, (_, i) => ({ at: `${i}/1`, file: p.put(`workspace/shared/look/f${i}.png`, i === 1 ? png(2001, 2) : png(4, 2)), width: 999, height: 999 }));
+    const att = (await attachImages(CTX, "c1", look(frames), p.reader))!;
+    expect(att.refs.map((r) => [r.n, r.width, r.height])).toEqual([1, 3, 4, 5, 6, 7, 8].map((n) => [n, 4, 2]));
+    const lines = att.label.split("\n");
+    expect(lines[0]).toBe("Frames of tool call c1 (fin), the images above; this is not a message from the person.");
+    expect(lines[1]).toBe("Frame 1 at 0/1: workspace/shared/look/f0.png (4x2)");
+    expect(lines[2]).toContain("Frame 2 at 1/1: workspace/shared/look/f1.png: not shown (2001x2 is over 2000 px on its long side; call fin look again with a smaller --size of the same aspect)");
+    expect(lines[9]).toContain("Frame 9 at 8/1:");
+    expect(lines[9]).toContain("not shown (a result shows its first 8 frames)");
+    expect(lines).toHaveLength(11);
+    expect(await attachImages(CTX, "c2", { ok: true, output: { exit: 0, stdout: {} } }, p.reader)).toBeUndefined();
+  });
+});
+
+const ref = (n: number, bytes = 10) => ({ n, file: `f${n}.png`, width: 750, height: 1, bytes, hash: `h${n}` });
+const toolMsg = (id: string, refs: ReturnType<typeof ref>[]): ModelMessage => ({ role: "tool", toolCallId: id, content: "{}", images: { label: `label ${id}`, refs } });
+
+describe("the window", () => {
+  const conv = (n: number, bytes = 10) => Array.from({ length: n }, (_, i) => toolMsg(`c${i}`, [ref(i + 1, bytes)]));
+  const shownOrdinals = (msgs: ModelMessage[]) => [...shownRefs(msgs)].map((k) => Number(k.split(":")[0]) + 1);
+  test("all of 20, then steps of 10: 21 shows 11–21, 30 shows 11–30, 31 shows 21–31", () => {
+    expect(shownOrdinals(conv(20))).toEqual(Array.from({ length: 20 }, (_, i) => i + 1));
+    expect(shownOrdinals(conv(21))).toEqual(Array.from({ length: 11 }, (_, i) => i + 11));
+    expect(shownOrdinals(conv(30))).toEqual(Array.from({ length: 20 }, (_, i) => i + 11));
+    expect(shownOrdinals(conv(31))).toEqual(Array.from({ length: 11 }, (_, i) => i + 21));
+  });
+  test("the byte cap moves it by whole steps, then by single images", () => {
+    const mib = 1024 * 1024;
+    // 20 images of 1 MiB: 20 MiB > 12 MiB, so the first step goes (10 shown).
+    expect(shownOrdinals(conv(20, mib))).toEqual(Array.from({ length: 10 }, (_, i) => i + 11));
+    // 5 images of 3.5 MiB: no whole step to drop, so the oldest go one by one (3 shown).
+    expect(shownOrdinals(conv(5, 3.5 * mib))).toEqual([3, 4, 5]);
+  });
+  test("images count by their pixels", () => {
+    expect(imageTokensOf(conv(3))).toBe(3);
+    expect(imageTokensOf(conv(21))).toBe(11);
+  });
+});
+
+describe("the wire form", () => {
+  const img = { type: "image" as const, mediaType: "image/png", data: "AAAA", width: 750, height: 2 };
+  const req = (messages: ModelMessage[]): ModelRequest => ({ system: "S", tools: [], messages, model: "m", maxTokens: 10 });
+  const call: ModelMessage = { role: "assistant", toolCalls: [{ id: "c1", name: "fin", arguments: "{}" }, { id: "c2", name: "fin", arguments: "{}" }] };
+  test("the reply's tool messages, then one user message: images then label per result", () => {
+    const body = chatBody(req([call, { role: "tool", toolCallId: "c1", content: "r1", shown: [img, { type: "text", text: "L1" }] }, { role: "tool", toolCallId: "c2", content: "r2" }]), { preset: "openrouter", caching: "none" });
+    expect(JSON.stringify((body.messages as unknown[]).slice(2))).toBe(
+      JSON.stringify([
+        { role: "tool", tool_call_id: "c1", content: "r1" },
+        { role: "tool", tool_call_id: "c2", content: "r2" },
+        { role: "user", content: [{ type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } }, { type: "text", text: "L1" }] },
+      ]),
+    );
+  });
+  test("under explicit caching the breakpoint goes on the label, not on the last tool message", () => {
+    const body = chatBody(req([call, { role: "tool", toolCallId: "c1", content: "r1", shown: [img, { type: "text", text: "L1" }] }]), { preset: "openrouter", caching: "explicit" });
+    const ms = body.messages as Array<Record<string, unknown>>;
+    expect(ms[2]).toEqual({ role: "tool", tool_call_id: "c1", content: "r1" });
+    expect(ms[3]).toEqual({ role: "user", content: [{ type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } }, { type: "text", text: "L1", cache_control: { type: "ephemeral" } }] });
+    // Without frames the tool message keeps its breakpoint, as before.
+    const plain = chatBody(req([call, { role: "tool", toolCallId: "c1", content: "r1" }]), { preset: "openrouter", caching: "explicit" });
+    expect((plain.messages as unknown[])[2]).toEqual({ role: "tool", tool_call_id: "c1", content: [{ type: "text", text: "r1", cache_control: { type: "ephemeral" } }] });
+  });
+  test("a request's image weight is its base64 and its pixels", () => {
+    expect(imageWeight([{ role: "tool", toolCallId: "c1", content: "", shown: [img, img] }])).toEqual({ chars: 8, tokens: 4 });
+  });
+});
+
+// The loop --------------------------------------------------------------------------------
+
+function result(text: string, calls: ToolCall[]): ModelResult {
+  return { text, toolCalls: calls, reasoningText: "", reasoning: [], stopReason: calls.length > 0 ? "toolUse" : "endTurn", usage: { ...ZERO_USAGE, input: 10, output: 5 }, usageEstimated: false, capture: { request: "{}", response: [] }, bodyHash: "blake3:00", latencyMs: 1 };
+}
+
+/** Each request is answered by the next of `replies` (the last repeats); every request is kept. */
+function scripted(replies: Array<ToolCall[]>): ModelClient & { requests: ModelRequest[]; bodies: Record<string, unknown>[] } {
+  const requests: ModelRequest[] = [];
+  const bodies: Record<string, unknown>[] = [];
+  return {
+    preset: "openrouter",
+    warnings: [],
+    requests,
+    bodies,
+    wireBody: (req) => chatBody(req, { preset: "openrouter", caching: "none" }),
+    async *stream(req): AsyncIterable<ModelStreamEvent> {
+      requests.push(structuredClone(req));
+      bodies.push(chatBody(req, { preset: "openrouter", caching: "none" }));
+      const calls = replies[Math.min(requests.length - 1, replies.length - 1)]!;
+      yield { type: "done", result: result(calls.length === 0 ? "Done." : "", calls) };
+    },
+  };
+}
+
+type Tool = (id: string, input: unknown) => Promise<{ ok: boolean; output: unknown }>;
+
+async function drive(deps: { gateway: ModelGateway; images: boolean; frames?: FrameReader; nodes?: BuiltinDeps["nodes"] }, tool: Tool) {
+  const adapter = BuiltinAdapter({ catalogue: catalogue(deps.images), finPath: "/x", gateway: deps.gateway, ...(deps.frames ? { frames: deps.frames } : {}), ...(deps.nodes ? { nodes: deps.nodes } : {}) });
+  const g = { calls: 0, releases: 0, beforeCall: () => (g.calls++, { ok: true } as const), release: () => void g.releases++ };
+  const scope = await Effect.runPromise(Scope.make());
+  cleanups.push(() => Effect.runPromise(Scope.close(scope, Exit.void)));
+  const spec: SessionSpec = { sessionId: "S1", projectId: "P1", provider: "openrouter", model: MODEL, role: "editor", mode: "draft", system: "You edit.", cwd: "/w", env: {}, providerRef: null, gate: g as CallGate };
+  const session = await Effect.runPromise(Scope.provide(scope)(adapter.open(spec)));
+  const events: ProviderEvent[] = [];
+  let ended: ((e: ProviderEvent) => void) | null = null;
+  Effect.runFork(
+    Stream.runForEach(session.events, ({ event }) =>
+      Effect.sync(() => {
+        events.push(event);
+        if (event.type === "toolStarted") void tool(event.providerId, event.input).then((a) => Effect.runPromise(session.respond(event.providerId, { kind: "toolResult", ...a })));
+        if (event.type === "turnCompleted" || event.type === "turnFailed") ended?.(event);
+      }),
+    ),
+  );
+  const turn = (runId: string, text: string) =>
+    new Promise<ProviderEvent>((resolve, reject) => {
+      ended = resolve;
+      Effect.runPromise(session.startTurn({ runId, text })).catch(reject);
+    });
+  return { events, gate: g, turn };
+}
+
+const finCall = (id: string): ToolCall => ({ id, name: "fin", arguments: JSON.stringify({ argv: ["look", "--at", "1s"] }) });
+const last = (body: Record<string, unknown>) => (body.messages as Array<{ role: string; content: unknown }>).at(-1)!;
+const lastUser = (body: Record<string, unknown>) => (body.messages as Array<{ role: string; content: unknown }>).filter((m) => m.role === "user").at(-1)!;
+
+describe("the loop with frames", () => {
+  test("a look result reaches the next request as image parts; the notice records the references", async () => {
+    const p = project();
+    const file = p.put("workspace/shared/look/a.png", png(8, 4));
+    const client = scripted([[finCall("c1")], []]);
+    const d = await drive({ gateway: fixedGateway(() => client), images: true, frames: p.reader }, async () => look([{ at: "1/1", file, width: 8, height: 4 }]));
+    expect(await d.turn("R1", "look at it")).toEqual({ type: "turnCompleted", stopReason: "endTurn" });
+    expect(last(client.bodies[1]!).role).toBe("user");
+    const user = lastUser(client.bodies[1]!) as { role: string; content: Array<{ type: string; text?: string; image_url?: { url: string } }> };
+    expect(user.role).toBe("user");
+    expect(user.content[0]!.image_url!.url).toBe(`data:image/png;base64,${png(8, 4).toString("base64")}`);
+    expect(user.content[1]!.text).toContain("Frame 1 at 1/1: workspace/shared/look/a.png (8x4)");
+    const notice = d.events.find((e) => e.type === "notice" && e.name === "toolImages") as Extract<ProviderEvent, { type: "notice" }>;
+    expect(notice.details).toMatchObject({ providerId: "c1", images: [{ n: 1, file: "workspace/shared/look/a.png", width: 8, height: 4, bytes: png(8, 4).length }] });
+    // The conversation holds references only: no base64 in what the loop estimates or keeps.
+    expect(JSON.stringify(client.requests[1]!.messages.filter((m) => m.role === "tool").map((m) => (m as { images?: unknown }).images))).not.toContain("base64");
+  });
+
+  test("a model without image input gets today's text, and no notice", async () => {
+    const p = project();
+    const file = p.put("workspace/shared/look/a.png", png(8, 4));
+    const client = scripted([[finCall("c1")], []]);
+    const d = await drive({ gateway: fixedGateway(() => client), images: false, frames: p.reader }, async () => look([{ file, width: 8, height: 4 }]));
+    await d.turn("R1", "look");
+    expect(last(client.bodies[1]!).role).toBe("tool");
+    expect((client.bodies[1]!.messages as unknown[]).filter((m) => (m as { role: string }).role === "user")).toHaveLength(1);
+    expect(d.events.some((e) => e.type === "notice" && e.name === "toolImages")).toBe(false);
+  });
+
+  test("a frame deleted before the next request is named, not shown", async () => {
+    const p = project();
+    const file = p.put("workspace/shared/look/a.png", png(8, 4));
+    const client = scripted([[finCall("c1")], [finCall("c2")], []]);
+    let n = 0;
+    const d = await drive({ gateway: fixedGateway(() => client), images: true, frames: p.reader }, async () => (n++ === 0 ? look([{ file, width: 8, height: 4 }]) : (unlinkSync(file), { ok: true, output: { exit: 0, stdout: {} } })));
+    await d.turn("R1", "look");
+    const user = lastUser(client.bodies[2]!) as { content: Array<{ type: string; text?: string }> };
+    expect(user.content.map((c) => c.type)).toEqual(["text"]);
+    expect(user.content[0]!.text).toContain("Frame 1: [frame no longer available]");
+  });
+
+  test("a large frame does not trip the context stop: it counts by pixels, not by base64", async () => {
+    const p = project();
+    // About 3 MiB of PNG: as base64 text it would be ≈ 1M tokens, past the 200k window.
+    const file = p.put("workspace/shared/look/a.png", png(16, 16, 3 * 1024 * 1024));
+    const client = scripted([[finCall("c1")], []]);
+    const d = await drive({ gateway: fixedGateway(() => client), images: true, frames: p.reader }, async () => look([{ file, width: 16, height: 16 }]));
+    expect(await d.turn("R1", "look")).toEqual({ type: "turnCompleted", stopReason: "endTurn" });
+    expect(client.requests).toHaveLength(2);
+  });
+
+  test("the rebuilt conversation sends the same request; without image input the frames are dropped", async () => {
+    const p = project();
+    const file = p.put("workspace/shared/look/a.png", png(8, 4));
+    const client = scripted([[finCall("c1")], []]);
+    const d = await drive({ gateway: fixedGateway(() => client), images: true, frames: p.reader }, async () => look([{ file, width: 8, height: 4 }]));
+    await d.turn("R1", "look");
+    const nodes = nodesOf(d.events, "R1", "look");
+    const live = client.requests[1]!.messages;
+    // The rebuild also holds the run's last reply ("Done."), which the second request did not.
+    const rebuilt = historyFromNodes(nodes, LOOP_LIMITS, { images: true }).slice(0, live.length);
+    expect(rebuilt.some((m) => m.role === "tool" && m.images !== undefined && m.shown === undefined)).toBe(true);
+    const shown = await materialise(CTX, rebuilt, p.reader, new Map());
+    expect(shown).toEqual(live);
+    expect(chatBody({ ...client.requests[1]!, messages: shown }, { preset: "openrouter", caching: "none" })).toEqual(client.bodies[1]);
+    expect(historyFromNodes(nodes, LOOP_LIMITS).some((m) => m.role === "tool" && m.images !== undefined)).toBe(false);
+  });
+});
+
+/** The nodes the runtime would store for one run of `events` (the kinds the rebuild reads). */
+function nodesOf(events: ProviderEvent[], runId: string, prompt: string): Node[] {
+  const out: Node[] = [];
+  const n = (kind: Node["kind"], payload: unknown, providerId?: string) => out.push({ id: `n${out.length}`, runId, sessionId: "S1", seq: out.length, kind, payload, createdAt: 0, ...(providerId === undefined ? {} : { providerId }) } as Node);
+  n("userMessage", { text: prompt, trigger: "prompt" });
+  for (const e of events) {
+    if (e.type === "usage") n("usage", {});
+    if (e.type === "message") n("assistantMessage", { blocks: e.blocks });
+    if (e.type === "toolStarted") n("toolCall", { tool: e.tool, input: e.input }, e.providerId);
+    if (e.type === "toolCompleted") n("toolResult", { ok: e.ok, output: e.output }, e.providerId);
+    if (e.type === "notice") n("notice", { [e.name]: e.details });
+  }
+  return out;
+}
+
+describe("a hosted gateway", () => {
+  test("runs with no key at all, and a credits refusal fails the turn with the reservation released and no usage", async () => {
+    const client = scripted([[]]);
+    let refuse = false;
+    const hosted: ModelGateway = {
+      status: () => ({ ready: true, basis: "managed" }),
+      client: () => ({
+        stream: (req, signal) => {
+          if (refuse) throw finError("PROVIDER_AUTH", "no credits left", { reason: "credits" });
+          return client.stream(req, () => Promise.reject(new Error("no key in the cloud")), signal);
+        },
+      }),
+      forget: () => {},
+    };
+    const d = await drive({ gateway: hosted, images: false }, async () => ({ ok: true, output: {} }));
+    expect(await d.turn("R1", "go")).toEqual({ type: "turnCompleted", stopReason: "endTurn" });
+    refuse = true;
+    const before = d.events.filter((e) => e.type === "usage").length;
+    expect(await d.turn("R2", "again")).toMatchObject({ type: "turnFailed", error: { code: "PROVIDER_AUTH", details: { reason: "credits" } } });
+    expect(d.gate.releases).toBe(1);
+    expect(d.events.filter((e) => e.type === "usage").length).toBe(before);
+  });
+});
+
+describe("the request's images before each call", () => {
+  test("only the window's images are read; the others are named", async () => {
+    const p = project();
+    const files = Array.from({ length: 21 }, (_, i) => p.put(`workspace/shared/look/f${i}.png`, png(4, 2 + i)));
+    const reads: string[] = [];
+    const counting: FrameReader = { read: (c, f, m) => (reads.push(f), p.reader.read(c, f, m)) };
+    const msgs: ModelMessage[] = [];
+    for (const [i, f] of files.entries()) msgs.push({ role: "tool", toolCallId: `c${i}`, content: "{}", images: (await attachImages(CTX, `c${i}`, look([{ file: f }]), p.reader))! });
+    const out = await materialise(CTX, msgs, counting, new Map());
+    expect(reads).toHaveLength(11);
+    const first = out[0] as { shown: ReadonlyArray<{ type: string; text?: string }> };
+    expect(first.shown.map((s) => s.type)).toEqual(["text"]);
+    expect(first.shown[0]!.text).toContain("Frame 1: not shown in this request (older frames are left out)");
+    expect((out[20] as { shown: ReadonlyArray<{ type: string }> }).shown.map((s) => s.type)).toEqual(["image", "text"]);
+  });
+});

@@ -22,7 +22,7 @@ import { childEnv } from "../src/env.ts";
 import { exitCodeOf } from "../src/console/exit-codes.ts";
 import { LOCAL } from "../src/principal.ts";
 import { identityBox } from "../src/secrets/box.ts";
-import { ModelGateway } from "../src/secrets/gateway.ts";
+import { LocalModelGateway } from "../src/secrets/gateway.ts";
 import { FileSecretStore } from "../src/secrets/store.ts";
 import { agentEntries } from "./support/agent-journal.ts";
 import { AgentServer, code, open } from "./support/agent-server.ts";
@@ -245,7 +245,7 @@ describe("the approvals store", () => {
   test("a session waiting on a card still gets its model key; an idle or ended one does not", async () => {
     const secrets = new FileSecretStore(join(dir, "secrets"), { box: identityBox, clock });
     await secrets.put({ provider: "openrouter", label: "server", value: Buffer.from("sk-or-test") });
-    const gw = new ModelGateway(secrets, gatewaySessions(store), { record: () => {} }, clock);
+    const gw = new LocalModelGateway(secrets, gatewaySessions(store), { record: () => {} }, clock, () => { throw new Error("no client"); });
     const key = (id: string) => gw.withKey("P1", id, async (k) => k).then((k) => k, (e: FinError) => e.code);
     const s = await running();
     await asked(s, "c1");
