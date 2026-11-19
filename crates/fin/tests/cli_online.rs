@@ -2,12 +2,14 @@
 //! need the server print `SKIPPED <test>: <reason>` and pass when Node or fin-node is missing.
 
 mod support;
+mod tagged;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use support::{Server, assert_error, fin, fin_cmd, fin_env, finish, media, ok, real_tempdir};
+use tagged::Tag;
 
 /// A server, a project `<root>/film` (rate 30) and a 10 s `clip.mp4` inside it.
 fn project(test: &str) -> Option<(Server, PathBuf)> {
@@ -44,39 +46,41 @@ fn full_editing_flow() {
 
     let added = run(&["asset", "add", "clip.mp4"]);
     assert_eq!(added["rev"], 1);
-    assert_eq!(added["bindings"], json!({ "$asset": "a1" }));
+    let t = Tag::of(&added["bindings"]["$asset"]);
+    let (a1, c1) = (t.id("a1"), t.id("c1"));
+    assert_eq!(added["bindings"], json!({ "$asset": a1 }));
     assert_eq!(
         added["resolved"],
         json!({ "path": s(&dir.join("clip.mp4")), "kind": "media", "duration": "10" })
     );
 
     let first = run(&[
-        "clip", "insert", "--track", "t1", "--at", "0", "--asset", "a1", "--dur", "4s",
+        "clip", "insert", "--track", "t1", "--at", "0", "--asset", &a1, "--dur", "4s",
     ]);
     assert_eq!(
         (first["rev"].clone(), first["bindings"].clone()),
-        (json!(2), json!({ "$clip": "c1" }))
+        (json!(2), json!({ "$clip": c1 }))
     );
     let second = run(&[
-        "clip", "insert", "--track", "t1", "--at", "end", "--asset", "a1", "--in", "4s", "--dur",
+        "clip", "insert", "--track", "t1", "--at", "end", "--asset", &a1, "--in", "4s", "--dur",
         "3s",
     ]);
-    assert_eq!(second["bindings"], json!({ "$clip": "c2" }));
+    assert_eq!(second["bindings"], json!({ "$clip": t.id("c2") }));
     assert_eq!(second["resolved"]["at"], "4");
     assert_eq!(second["resolved"]["out"], "7");
 
-    let trimmed = run(&["clip", "trim", "c1", "--end", "-1s"]);
+    let trimmed = run(&["clip", "trim", &c1, "--end", "-1s"]);
     assert_eq!(trimmed["rev"], 4);
     assert_eq!(
         trimmed["diff"]["shifts"],
         json!([{ "track": "t1", "from": "4", "by": "-1", "op": 0 }])
     );
 
-    let deleted = run(&["clip", "delete", "c1"]);
+    let deleted = run(&["clip", "delete", &c1]);
     assert_eq!(deleted["rev"], 5);
     assert_eq!(
         deleted["diff"]["changes"],
-        json!([{ "kind": "item", "id": "c1", "change": "removed", "op": 0, "track": "t1" }])
+        json!([{ "kind": "item", "id": c1, "change": "removed", "op": 0, "track": "t1" }])
     );
 
     let mut view = run(&["view"]);
@@ -86,10 +90,10 @@ fn full_editing_flow() {
         .unwrap()
         .remove("responseTokens")
         .unwrap();
-    assert!(response.as_u64().unwrap() > 26, "{view}");
+    assert!(response.as_u64().unwrap() > 28, "{view}");
     assert_eq!(
         view,
-        json!({
+        t.json(json!({
             "rev": 5,
             "timeline": null,
             "lines": [
@@ -97,8 +101,8 @@ fn full_editing_flow() {
                 "00:00.0–00:03.0  V1  c2 clip a1 [4.0s+3.0s]",
             ],
             "elided": [],
-            "lineTokens": 26,
-        })
+            "lineTokens": 28,
+        }), &["c2", "a1"])
     );
     // From outside the project folder, --project finds it; status agrees with view.
     let status = ok(fin(
@@ -107,9 +111,9 @@ fn full_editing_flow() {
         &["status", "--project", "film"],
     ));
     assert_eq!(status["rev"], 5);
-    assert_eq!(status["assets"], json!(["a1"]));
+    assert_eq!(status["assets"], json!([a1]));
     // A dry run reads the head but commits nothing.
-    let dry = run(&["clip", "delete", "c2", "--dry-run"]);
+    let dry = run(&["clip", "delete", &t.id("c2"), "--dry-run"]);
     assert_eq!(dry["dryRun"], true);
     assert_eq!(run(&["status"])["rev"], 5);
 }
@@ -129,6 +133,7 @@ fn asset_paths_resolve_to_absolute_and_are_echoed() {
         ),
         ("відео/кліп один.mp4", native(&dir, "відео/кліп один.mp4")),
     ];
+    let mut tag: Option<Tag> = None;
     for (n, (input, expected)) in files.iter().enumerate() {
         media(expected, 2);
         let run = fin_env(
@@ -139,7 +144,8 @@ fn asset_paths_resolve_to_absolute_and_are_echoed() {
         );
         let doc = ok(run);
         assert_eq!(doc["resolved"]["path"], s(expected), "{input}");
-        assert_eq!(doc["bindings"]["$asset"], format!("a{}", n + 1), "{input}");
+        let t = tag.get_or_insert_with(|| Tag::of(&doc["bindings"]["$asset"]));
+        assert_eq!(doc["bindings"]["$asset"], t.id(&format!("a{}", n + 1)), "{input}");
     }
     // An absolute path passes through unchanged, and `~` in --project expands too.
     let abs = native(&dir, "відео/кліп один.mp4");
@@ -195,12 +201,14 @@ fn every_asset_kind_is_probed_and_added() {
         ),
         ("music.m4a", &|p| fx::write_m4a(p, opts), "media", Some("2")),
     ];
+    let mut tag: Option<Tag> = None;
     for (n, (name, write, kind, duration)) in files.iter().enumerate() {
         let path = dir.join(name);
         write(&path);
         let added = ok(fin(&server.sd, &dir, &["asset", "add", name]));
         assert_eq!(added["rev"], n + 1, "{name}");
-        assert_eq!(added["bindings"]["$asset"], format!("a{}", n + 1), "{name}");
+        let t = tag.get_or_insert_with(|| Tag::of(&added["bindings"]["$asset"]));
+        assert_eq!(added["bindings"]["$asset"], t.id(&format!("a{}", n + 1)), "{name}");
         let mut resolved = json!({ "path": s(&path), "kind": kind });
         if let Some(d) = duration {
             resolved["duration"] = json!(d);
@@ -223,10 +231,11 @@ fn asset_add_matte_then_mask_set() {
         return;
     };
     let run = |args: &[&str]| ok(fin(&server.sd, &dir, args));
-    run(&["asset", "add", "clip.mp4"]);
+    let t = Tag::of(&run(&["asset", "add", "clip.mp4"])["bindings"]["$asset"]);
+    let (a1, a2, a3, c1) = (t.id("a1"), t.id("a2"), t.id("a3"), t.id("c1"));
     support::media_av(&dir.join("matte.mp4"), 10);
     let added = run(&["asset", "add", "--matte", "matte.mp4"]);
-    assert_eq!(added["bindings"], json!({ "$asset": "a2" }));
+    assert_eq!(added["bindings"], json!({ "$asset": a2 }));
     assert_eq!(
         added["resolved"],
         json!({ "path": s(&dir.join("matte.mp4")), "kind": "matte", "duration": "10" })
@@ -234,11 +243,11 @@ fn asset_add_matte_then_mask_set() {
     let plain = run(&["asset", "add", "matte.mp4"]);
     assert_eq!(plain["resolved"]["kind"], "media");
     run(&[
-        "clip", "insert", "--track", "t1", "--at", "0", "--asset", "a1", "--dur", "4s",
+        "clip", "insert", "--track", "t1", "--at", "0", "--asset", &a1, "--dur", "4s",
     ]);
-    let masked = run(&["mask", "set", "c1", "--matte", "a2", "--feather", "2"]);
+    let masked = run(&["mask", "set", &c1, "--matte", &a2, "--feather", "2"]);
     assert_eq!(masked["rev"], 5);
-    let refused = fin(&server.sd, &dir, &["mask", "set", "c1", "--matte", "a3"]);
+    let refused = fin(&server.sd, &dir, &["mask", "set", &c1, "--matte", &a3]);
     assert_error(&refused, 3, "INVALID_OP");
     assert_eq!(ok(fin(&server.sd, &dir, &["status"]))["rev"], 5);
 }
@@ -394,7 +403,8 @@ fn same_idem_key_twice_gives_identical_output_and_one_rev() {
     else {
         return;
     };
-    ok(fin(&server.sd, &dir, &["asset", "add", "clip.mp4"]));
+    let added = ok(fin(&server.sd, &dir, &["asset", "add", "clip.mp4"]));
+    let a1 = added["bindings"]["$asset"].as_str().unwrap();
     let args = [
         "clip",
         "insert",
@@ -403,7 +413,7 @@ fn same_idem_key_twice_gives_identical_output_and_one_rev() {
         "--at",
         "end",
         "--asset",
-        "a1",
+        a1,
         "--dur",
         "2s",
         "--idem-key",
@@ -425,11 +435,13 @@ fn same_idem_key_delete_twice_replays_the_commit() {
         return;
     };
     let run = |args: &[&str]| fin(&server.sd, &dir, args);
-    ok(run(&["asset", "add", "clip.mp4"]));
-    ok(run(&[
-        "clip", "insert", "--track", "t1", "--at", "0", "--asset", "a1", "--dur", "2s",
+    let a1 = ok(run(&["asset", "add", "clip.mp4"]))["bindings"]["$asset"].clone();
+    let inserted = ok(run(&[
+        "clip", "insert", "--track", "t1", "--at", "0", "--asset", a1.as_str().unwrap(), "--dur",
+        "2s",
     ]));
-    let args = ["clip", "delete", "c1", "--idem-key", "delete-1"];
+    let c1 = inserted["bindings"]["$clip"].as_str().unwrap();
+    let args = ["clip", "delete", c1, "--idem-key", "delete-1"];
     let first = run(&args);
     let again = run(&args);
     assert_eq!(first.code, 0, "{}", first.stdout);
@@ -437,11 +449,11 @@ fn same_idem_key_delete_twice_replays_the_commit() {
     assert_eq!(first.stdout, again.stdout);
     assert_eq!(ok(run(&["status"]))["rev"], 3);
     // A new key for a delete that really is invalid: the local error, nothing committed.
-    let fresh = run(&["clip", "delete", "c1", "--idem-key", "delete-2"]);
+    let fresh = run(&["clip", "delete", c1, "--idem-key", "delete-2"]);
     assert_error(&fresh, 3, "NOT_FOUND");
     assert_eq!(fresh.json["error"]["details"]["opIndex"], 0);
     // Without a key, local validation still answers.
-    assert_error(&run(&["clip", "delete", "c1"]), 3, "NOT_FOUND");
+    assert_error(&run(&["clip", "delete", c1]), 3, "NOT_FOUND");
     assert_eq!(ok(run(&["status"]))["rev"], 3);
 }
 
@@ -451,13 +463,14 @@ fn idem_key_reused_for_a_different_command_is_rejected() {
         return;
     };
     let run = |args: &[&str]| fin(&server.sd, &dir, args);
-    ok(run(&["asset", "add", "clip.mp4"]));
+    let t = Tag::of(&ok(run(&["asset", "add", "clip.mp4"]))["bindings"]["$asset"]);
+    let (a1, c2, c3) = (t.id("a1"), t.id("c2"), t.id("c3"));
     for _ in 0..2 {
         ok(run(&[
-            "clip", "insert", "--track", "t1", "--at", "end", "--asset", "a1", "--dur", "2s",
+            "clip", "insert", "--track", "t1", "--at", "end", "--asset", &a1, "--dur", "2s",
         ]));
     }
-    let delete = ["clip", "delete", "c2", "--idem-key", "k1"];
+    let delete = ["clip", "delete", &c2, "--idem-key", "k1"];
     let first = run(&delete);
     assert_eq!(first.code, 0, "{}", first.stdout);
     assert_eq!(first.json["rev"], 4);
@@ -469,7 +482,7 @@ fn idem_key_reused_for_a_different_command_is_rejected() {
         "--at",
         "end",
         "--asset",
-        "a1",
+        &a1,
         "--dur",
         "1s",
         "--idem-key",
@@ -481,14 +494,14 @@ fn idem_key_reused_for_a_different_command_is_rejected() {
     assert_eq!(error["details"]["txId"], "k1");
     assert_eq!(error["details"]["rev"], 4);
     assert_eq!(error["details"]["committedOps"][0]["op"], "item.delete");
-    assert_eq!(error["details"]["committedOps"][0]["item"], "c2");
+    assert_eq!(error["details"]["committedOps"][0]["item"], c2);
     assert_eq!(error["fix"], "use a new --idem-key for a different command");
     // The same kind of op on another clip is a different command too.
     ok(run(&[
-        "clip", "insert", "--track", "t1", "--at", "end", "--asset", "a1", "--dur", "2s",
+        "clip", "insert", "--track", "t1", "--at", "end", "--asset", &a1, "--dur", "2s",
     ]));
     assert_error(
-        &run(&["clip", "delete", "c3", "--idem-key", "k1"]),
+        &run(&["clip", "delete", &c3, "--idem-key", "k1"]),
         3,
         "IDEM_KEY_REUSED",
     );
@@ -507,7 +520,8 @@ fn idem_key_same_key_different_args_rejected() {
         return;
     };
     let run = |args: &[&str]| fin(&server.sd, &dir, args);
-    ok(run(&["asset", "add", "clip.mp4"]));
+    let a1 = ok(run(&["asset", "add", "clip.mp4"]))["bindings"]["$asset"].clone();
+    let a1 = a1.as_str().unwrap();
     let at_end = [
         "clip",
         "insert",
@@ -516,7 +530,7 @@ fn idem_key_same_key_different_args_rejected() {
         "--at",
         "end",
         "--asset",
-        "a1",
+        a1,
         "--dur",
         "2s",
         "--idem-key",
@@ -525,7 +539,7 @@ fn idem_key_same_key_different_args_rejected() {
     let first = run(&at_end);
     assert_eq!(first.code, 0, "{}", first.stdout);
     ok(run(&[
-        "clip", "insert", "--track", "t1", "--at", "end", "--asset", "a1", "--dur", "1s",
+        "clip", "insert", "--track", "t1", "--at", "end", "--asset", a1, "--dur", "1s",
     ]));
     // The retry plans `end` at 3s now, yet it is the command that committed.
     let again = run(&at_end);
@@ -547,20 +561,22 @@ fn idem_key_with_a_locally_invalid_step_keeps_the_servers_conflict() {
     else {
         return;
     };
-    ok(fin(&server.sd, &dir, &["asset", "add", "clip.mp4"]));
-    ok(fin(
+    let a1 = ok(fin(&server.sd, &dir, &["asset", "add", "clip.mp4"]))["bindings"]["$asset"].clone();
+    let inserted = ok(fin(
         &server.sd,
         &dir,
         &[
-            "clip", "insert", "--track", "t1", "--at", "0", "--asset", "a1", "--dur", "2s",
+            "clip", "insert", "--track", "t1", "--at", "0", "--asset", a1.as_str().unwrap(),
+            "--dur", "2s",
         ],
     ));
+    let c1 = inserted["bindings"]["$clip"].as_str().unwrap();
     // Locally invalid (c1 is only 2 s long), so it is deferred and sent because of the key...
     let gate = server.root.join("gate");
     let args = [
         "clip",
         "trim",
-        "c1",
+        c1,
         "--end",
         "-10s",
         "--idem-key",
@@ -585,7 +601,7 @@ fn idem_key_with_a_locally_invalid_step_keeps_the_servers_conflict() {
         std::thread::sleep(Duration::from_millis(10));
     }
     // ...but c1 is deleted before it commits, so the server's answer is a rebase conflict.
-    ok(fin(&server.sd, &dir, &["clip", "delete", "c1"]));
+    ok(fin(&server.sd, &dir, &["clip", "delete", c1]));
     std::fs::write(&gate, b"").unwrap();
     let run = finish(&args, writer.wait_with_output().unwrap());
     assert_error(&run, 4, "CONFLICT");
@@ -599,10 +615,11 @@ fn concurrent_inserts_on_one_snapshot_both_commit_rebased() {
     else {
         return;
     };
-    ok(fin(&server.sd, &dir, &["asset", "add", "clip.mp4"]));
+    let a1 = ok(fin(&server.sd, &dir, &["asset", "add", "clip.mp4"]))["bindings"]["$asset"].clone();
     let gate = server.root.join("gate");
     let args = [
-        "clip", "insert", "--track", "t1", "--at", "0", "--asset", "a1", "--dur", "1s",
+        "clip", "insert", "--track", "t1", "--at", "0", "--asset", a1.as_str().unwrap(), "--dur",
+        "1s",
     ];
     let children: Vec<_> = (0..2)
         .map(|_| {
@@ -705,7 +722,7 @@ fn read_only_commit_exits_4() {
     let Some((server, dir)) = project("read_only_commit_exits_4") else {
         return;
     };
-    ok(fin(&server.sd, &dir, &["asset", "add", "clip.mp4"]));
+    let a1 = ok(fin(&server.sd, &dir, &["asset", "add", "clip.mp4"]))["bindings"]["$asset"].clone();
     // A second server (its own server data) on the same folder follows, read-only.
     let Some(follower) = Server::start("read_only_commit_exits_4 (follower)") else {
         return;
@@ -719,12 +736,13 @@ fn read_only_commit_exits_4() {
     assert_eq!(status["status"]["readOnly"]["reason"], "LEASE_HELD");
     // It imports the writer's edit once exported (2 s), then refuses edits of its own.
     let deadline = Instant::now() + Duration::from_secs(20);
-    while ok(run(&["status"]))["assets"] != json!(["a1"]) {
+    while ok(run(&["status"]))["assets"] != json!([a1]) {
         assert!(Instant::now() < deadline, "the follower never imported a1");
         std::thread::sleep(Duration::from_millis(200));
     }
     let refused = run(&[
-        "clip", "insert", "--track", "t1", "--at", "0", "--asset", "a1", "--dur", "1s",
+        "clip", "insert", "--track", "t1", "--at", "0", "--asset", a1.as_str().unwrap(), "--dur",
+        "1s",
     ]);
     assert_error(&refused, 4, "PROJECT_READ_ONLY");
     assert_eq!(refused.json["error"]["details"]["reason"], "LEASE_HELD");
@@ -759,7 +777,7 @@ fn read_only_commit_exits_4() {
         "{exit}"
     );
     // Reads work on the follower.
-    assert_eq!(ok(run(&["status"]))["assets"], json!(["a1"]));
+    assert_eq!(ok(run(&["status"]))["assets"], json!([a1]));
 }
 
 #[test]
@@ -767,11 +785,12 @@ fn a_commit_against_a_rebuilt_database_exits_4() {
     let Some((server, dir)) = project("a_commit_against_a_rebuilt_database_exits_4") else {
         return;
     };
-    ok(fin(&server.sd, &dir, &["asset", "add", "clip.mp4"]));
+    let a1 = ok(fin(&server.sd, &dir, &["asset", "add", "clip.mp4"]))["bindings"]["$asset"].clone();
     // The writer reads the snapshot (and its generation), then waits at the gate...
     let gate = server.root.join("gate");
     let args = [
-        "clip", "insert", "--track", "t1", "--at", "0", "--asset", "a1", "--dur", "1s",
+        "clip", "insert", "--track", "t1", "--at", "0", "--asset", a1.as_str().unwrap(), "--dur",
+        "1s",
     ];
     let writer = fin_cmd(&server.sd, &dir, &args)
         .env("FIN_TEST_COMMIT_GATE", &gate)

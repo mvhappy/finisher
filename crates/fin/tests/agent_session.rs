@@ -12,9 +12,21 @@ use serde_json::Value;
 use support::agent_host::{AgentHost, Session};
 use support::{assert_error, ok, view_items};
 
-const INSERT: &[&str] = &[
-    "clip", "insert", "--track", "t1", "--at", "end", "--asset", "a1", "--dur", "1s",
-];
+/// `fin clip insert` of the project's asset, by the id `fin status` lists (it carries the
+/// device tag, spec 4 §4.9.1).
+fn insert_of(host: &AgentHost, dir: &Path) -> Vec<String> {
+    let status = ok(host.fin(dir, &["status"]));
+    let asset = status["assets"][0].as_str().expect("the project has an asset");
+    [
+        "clip", "insert", "--track", "t1", "--at", "end", "--asset", asset, "--dur", "1s",
+    ]
+    .map(String::from)
+    .to_vec()
+}
+
+fn strs(v: &[String]) -> Vec<&str> {
+    v.iter().map(String::as_str).collect()
+}
 
 fn items_on(host: &AgentHost, dir: &Path, branch: &str) -> usize {
     view_items(&ok(host.fin(dir, &["view", "--branch", branch]))).len()
@@ -35,13 +47,15 @@ fn agent_default_branch_is_session_root() {
         return;
     };
     let (dir, project) = host.project();
+    let insert = insert_of(&host, &dir);
+    let insert = strs(&insert);
     // A person's default is another branch: an agent must not follow it, nor `main`.
     ok(host.fin(&dir, &["branch", "new", "other"]));
     ok(host.fin(&dir, &["branch", "default", "other"]));
     let s = host.open(&project, "draft");
     let root = s.root.clone().unwrap();
     let ws = host.workspace(&dir, &s);
-    let committed = ok(host.agent(&s, &ws, INSERT));
+    let committed = ok(host.agent(&s, &ws, &insert));
     assert!(committed["txId"].is_string(), "{committed}");
     assert_eq!(items_on(&host, &dir, &root), 1);
     assert_eq!(items_on(&host, &dir, "main"), 0);
@@ -50,7 +64,7 @@ fn agent_default_branch_is_session_root() {
     // Reads default to the root too.
     assert_eq!(view_items(&ok(host.agent(&s, &ws, &["view"]))).len(), 1);
     // `--branch main` is refused: outside the session's subtree.
-    let mut on_main = INSERT.to_vec();
+    let mut on_main = insert.clone();
     on_main.extend(["--branch", "main"]);
     assert_error(&host.agent(&s, &ws, &on_main), 7, "BRANCH_NOT_ALLOWED");
     // The commit is the session's.
@@ -65,6 +79,8 @@ fn try_state_is_per_session() {
         return;
     };
     let (dir, project) = host.project();
+    let insert = insert_of(&host, &dir);
+    let insert = strs(&insert);
     ok(host.fin(&dir, &["branch", "new", "mine"]));
     ok(host.fin(&dir, &["branch", "default", "mine"]));
     let before = config_bytes(&host);
@@ -78,8 +94,8 @@ fn try_state_is_per_session() {
     assert_eq!(default_of(&host, &b, &wb), root_b);
     let state = host.request(serde_json::json!({ "op": "state", "sessionId": b.id }));
     assert_eq!(state["tries"], serde_json::json!([]), "{state}");
-    ok(host.agent(&a, &wa, INSERT));
-    ok(host.agent(&b, &wb, INSERT));
+    ok(host.agent(&a, &wa, &insert));
+    ok(host.agent(&b, &wb, &insert));
     assert_eq!(items_on(&host, &dir, &try_id), 1);
     assert_eq!(items_on(&host, &dir, &root_b), 1);
     assert_eq!(items_on(&host, &dir, a.root.as_ref().unwrap()), 0);
@@ -125,19 +141,21 @@ fn abort_try_restores_default() {
         return;
     };
     let (dir, project) = host.project();
+    let insert = insert_of(&host, &dir);
+    let insert = strs(&insert);
     let s = host.open(&project, "draft");
     let ws = host.workspace(&dir, &s);
     let root = s.root.clone().unwrap();
     let tried = ok(host.agent(&s, &ws, &["try"]));
     let try_id = tried["branch"]["id"].as_str().unwrap().to_string();
-    ok(host.agent(&s, &ws, INSERT));
+    ok(host.agent(&s, &ws, &insert));
     let dropped = ok(host.agent(&s, &ws, &["try", "drop"]));
     assert_eq!(dropped["switchedTo"], root.as_str(), "{dropped}");
     assert_eq!(default_of(&host, &s, &ws), root);
     // A second try is kept: merged into the root.
     let tried = ok(host.agent(&s, &ws, &["try"]));
     assert_ne!(tried["branch"]["id"], try_id.as_str());
-    ok(host.agent(&s, &ws, INSERT));
+    ok(host.agent(&s, &ws, &insert));
     ok(host.agent(&s, &ws, &["try", "keep"]));
     assert_eq!(default_of(&host, &s, &ws), root);
     assert_eq!(items_on(&host, &dir, &root), 1);
@@ -153,6 +171,8 @@ fn keyed_try_retries_answer_the_first_attempt() {
         return;
     };
     let (dir, project) = host.project();
+    let insert = insert_of(&host, &dir);
+    let insert = strs(&insert);
     let s = host.open(&project, "draft");
     let ws = host.workspace(&dir, &s);
     let root = s.root.clone().unwrap();
@@ -171,7 +191,7 @@ fn keyed_try_retries_answer_the_first_attempt() {
     let outer = ok(host.agent(&s, &ws, &["try", "outer"]));
     let outer_id = outer["branch"]["id"].as_str().unwrap().to_string();
     ok(host.agent(&s, &ws, &["--branch", &root, "try", "inner"]));
-    ok(host.agent(&s, &ws, INSERT));
+    ok(host.agent(&s, &ws, &insert));
     let kept = ok(host.agent(&s, &ws, &["--idem-key", "k1", "try", "keep"]));
     assert_eq!(kept["switchedTo"], outer_id.as_str(), "{kept}");
     let again = ok(host.agent(&s, &ws, &["--idem-key", "k1", "try", "keep"]));
@@ -189,6 +209,8 @@ fn fin_with_credential_never_uses_local_key() {
         return;
     };
     let (dir, project) = host.project();
+    let insert = insert_of(&host, &dir);
+    let insert = strs(&insert);
     // The local key is right there and readable (`fin` as a person just used it).
     assert!(host.server.sd.join("auth").join("local.key").is_file());
     let missing = Session {
@@ -197,7 +219,7 @@ fn fin_with_credential_never_uses_local_key() {
         root: None,
         project_dir: None,
     };
-    for args in [&["view"][..], &["whoami"], INSERT] {
+    for args in [&["view"][..], &["whoami"], &insert[..]] {
         let run = host.agent(&missing, &dir, args);
         assert_error(&run, 7, "UNAUTHENTICATED");
         assert_eq!(run.json["error"]["details"]["reason"], "credentialUnusable");
@@ -229,7 +251,7 @@ fn fin_with_credential_never_uses_local_key() {
     let ws = host.workspace(&dir, &s);
     ok(host.agent(&s, &ws, &["view"]));
     host.revoke(&s);
-    let run = host.agent(&s, &ws, INSERT);
+    let run = host.agent(&s, &ws, &insert);
     assert_error(&run, 7, "CREDENTIAL_REVOKED");
     assert_eq!(items_on(&host, &dir, s.root.as_ref().unwrap()), 0);
     // `--project` naming another project is not this session's.
@@ -254,13 +276,15 @@ fn author_cannot_be_overridden() {
         return;
     };
     let (dir, project) = host.project();
+    let insert = insert_of(&host, &dir);
+    let insert = strs(&insert);
     let s = host.open(&project, "draft");
     let ws = host.workspace(&dir, &s);
     let root = s.root.clone().unwrap();
     let as_other = [("FIN_AUTHOR", OsStr::new("other"))];
-    ok(host.agent_env(&s, &ws, INSERT, &as_other));
+    ok(host.agent_env(&s, &ws, &insert, &as_other));
     // A person's edit on the session's branch, as author `other`.
-    let mut on_root = INSERT.to_vec();
+    let mut on_root = insert.clone();
     on_root.extend(["--branch", &root]);
     ok(support::fin_env(&host.server.sd, &dir, &on_root, &as_other));
     assert_eq!(items_on(&host, &dir, &root), 2);
