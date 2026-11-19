@@ -7,7 +7,7 @@
 // counts), plus upstream files the trim does not keep under `codec/` (a new codec module, say).
 // Writes nothing outside `archive/`. A trim step that no longer applies is reported as the
 // reason a re-trim needs the script updated first. Run at each 6x plan revision and before
-// release (TASKS.md); the copy's owner is the media sub-project.
+// release (Gitea issue #119); the copy's owner is the media sub-project.
 import { mkdirSync, readFileSync, existsSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";

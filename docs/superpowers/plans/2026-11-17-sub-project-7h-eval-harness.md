@@ -11,7 +11,7 @@
    - A small **validation set of 10 tasks**, each catching a distinct failure mode, run **once per CLI**. A task is repeated only when its result is *ambiguous* (Decision 11).
    - **No paired bootstrap and no statistical verdict:** a per-task pass/fail report with its scores, plus a side-by-side against an earlier run.
    - **At most 20 sessions per CLI per run** (default and ceiling), with a ledger that guards **subscription use only** (sessions per CLI per day).
-   - **The real validation is the owner testing on videos they actually want to make**, with the manual test protocol `docs/manual-testing/agent-editing-protocol.md`, whose findings go to `TASKS.md` for agents to fix.
+   - **The real validation is the owner testing on videos they actually want to make**, with the manual test protocol `docs/manual-testing/agent-editing-protocol.md`, whose findings go to Gitea issues for agents to fix.
 3. **Fixtures:** the verified permissive set only (LibriSpeech, MLS, AMI, LJ Speech, Elephants Dream, Sintel, Tears of Steel, Spring), each licence re-read at its pin. Within it, only what the 10 tasks need: **LibriSpeech, MLS (Spanish), AMI, Spring, Elephants Dream**.
 4. **Training: never.** Training capture and diagnostics stay off on the eval server; sessions are still tagged `trigger: eval`.
 5. **No human reference edits** (default taken by the main session). Creative tasks are out; tasks keep state checks, and word keep F1 only where the reference is mechanical (corpus utterances, AMI word times). Taste is covered by the owner's manual testing.
@@ -50,7 +50,7 @@
 
 **Branches:** each task on `sp7h-t<N>-<slug>` from `sp4c-edit-breadth`, merged back after its batch review.
 
-**What this plan closes in `TASKS.md`:** the Sub-project 7 line "7H eval harness" (ticked by Task 14). The 7A residual `agents.dailyMoneyMicros` **stays open** (revision 1 closed it; with no money spent here the eval server does not need it).
+**What this plan closes (Gitea issues and the branch's `.work/` handoff file):** the Sub-project 7 line "7H eval harness" (ticked by Task 14). The 7A residual `agents.dailyMoneyMicros` **stays open** (revision 1 closed it; with no money spent here the eval server does not need it).
 
 **Out of scope, with the reason:**
 - **Paid variants** (OpenRouter, CLIs on API keys): owner decision 1. The runner refuses them (Decision 17).
@@ -221,7 +221,7 @@ Each batch is reviewed as one unit by a fresh reviewer before the next merges; f
 
 **Depends on:** nothing.
 
-**Files:** Modify `TASKS.md` (section "Sub-project 7H: eval harness", Tasks 1–15, batch table). Create `crates/fin-eval/{Cargo.toml, src/lib.rs, src/task.rs, src/bin/fin-eval.rs, examples/export_schema.rs, tests/task_schema.rs}`, `packages/eval/{package.json (private), scripts/generate.mjs, src/cli.ts, src/cli.test.ts}`, `evals/README.md`. Modify `Cargo.toml`, `pnpm-workspace.yaml`, root `package.json` (`"eval"`), `scripts/check-crate-deps.mjs` (`fin-eval` may link only `fin-core`; nothing shipped may depend on it), `scripts/check-generated-types.mjs` (regenerate `eval-types.ts`, fail on drift).
+**Files:** Modify the branch's `.work/` handoff file (section "Sub-project 7H: eval harness", Tasks 1–15, batch table). Create `crates/fin-eval/{Cargo.toml, src/lib.rs, src/task.rs, src/bin/fin-eval.rs, examples/export_schema.rs, tests/task_schema.rs}`, `packages/eval/{package.json (private), scripts/generate.mjs, src/cli.ts, src/cli.test.ts}`, `evals/README.md`. Modify `Cargo.toml`, `pnpm-workspace.yaml`, root `package.json` (`"eval"`), `scripts/check-crate-deps.mjs` (`fin-eval` may link only `fin-core`; nothing shipped may depend on it), `scripts/check-generated-types.mjs` (regenerate `eval-types.ts`, fail on drift).
 
 - [ ] **Failing tests:** `task_round_trips`, `task_refuses_unknown_key`, `task_refuses_v2`, `task_needs_catches`, `pred_set_is_closed`; `fin_eval_links_only_fin_core`, `nothing_shipped_depends_on_fin_eval`; `eval_types_generated` (a hand edit fails the drift gate's test); `eval_cli_prints_usage`; `archive_is_ignored`.
 - [ ] Implement; generate; gates, clippy, fmt → PASS. **Commit** `feat(eval): fin-eval and packages/eval skeleton with the task schema`.
@@ -366,13 +366,13 @@ Each batch is reviewed as one unit by a fresh reviewer before the next merges; f
 **Depends on:** Tasks 9 and/or 10, Task 11 (Task 12 for the speech half).
 
 - [ ] `pnpm eval plan --cli claude --cli codex`; the owner checks the sign-in lines and the session count and confirms. One run: each admitted task once per CLI (≤ 10 sessions per CLI). Repeat only the ambiguous results, once.
-- [ ] Each failure that is not infra becomes a `TASKS.md` line in "Owner manual testing and eval findings" (same format as the manual protocol). Raw results stay in `archive/evals/`; a dated one-paragraph conclusion goes to spec 7 §14.
+- [ ] Each failure that is not infra becomes a Gitea issue labelled "owner manual testing and eval findings" (same format as the manual protocol). Raw results stay in `archive/evals/`; a dated one-paragraph conclusion goes to spec 7 §14.
 
 ---
 
 ## Manual test protocol
 
-The owner's testing on their own footage is the main validation (owner decision 2). The protocol is **`docs/manual-testing/agent-editing-protocol.md`** (written with this revision; Task 14 adds the eval hand-off). It covers: before a session (server status, `finisherd agent providers`, a project from the footage), running one editing job per session through the console or the CLI with a short written brief, checking the result (`fin log`, a render, the session's nodes), recording what worked and what failed, and filing findings in `TASKS.md` under **"Owner manual testing and eval findings"** in a fixed line format that keeps footage, prompts and paths out of the public repo, with evidence under `archive/manual/`. Agents pick findings from there; a finding that recurs becomes an eval task.
+The owner's testing on their own footage is the main validation (owner decision 2). The protocol is **`docs/manual-testing/agent-editing-protocol.md`** (written with this revision; Task 14 adds the eval hand-off). It covers: before a session (server status, `finisherd agent providers`, a project from the footage), running one editing job per session through the console or the CLI with a short written brief, checking the result (`fin log`, a render, the session's nodes), recording what worked and what failed, and filing findings as Gitea issues labelled **"owner manual testing and eval findings"** in a fixed line format that keeps footage, prompts and paths out of the public repo, with evidence under `archive/manual/`. Agents pick findings from there; a finding that recurs becomes an eval task.
 
 ---
 

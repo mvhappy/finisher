@@ -84,3 +84,63 @@ test("the CLI walks a checkout: a breach fails, a clean tree passes", () => {
   const ok = runGate("./check-royalty-free.mjs", ["--root", fixtureRoot({ "crates/a/src/x.rs": "pub fn f() {}\n" })]);
   assert.equal(ok.code, 0, ok.out);
 });
+
+test("out_of_line_test_mod_does_not_hide_code: `#[cfg(test)] mod tests;` cuts nothing, only a braced block is blanked", () => {
+  const text = "#[cfg(test)]\nmod tests;\n\npub const P: GUID = D3D11_DECODER_PROFILE_H264_VLD_NOFGT;\n";
+  const out = check(files({ "crates/fin-codecs/src/mf/mod.rs": text }));
+  assert.equal(out.length, 1, out.join("\n"));
+  assert.match(out[0], /mf\/mod\.rs:4 names D3D11_DECODER_PROFILE_H264_/);
+  // Also `pub(crate) mod tests;`, and code after a braced block (with nested braces and strings in it).
+  assert.equal(check(files({ "crates/a/src/x.rs": "#[cfg(test)]\npub(crate) mod tests;\nlet a = DXVA_PicParams_H264;\n" })).length, 1);
+  const braced = '#[cfg(test)]\nmod tests {\n    fn f() { let s = "}"; let c = \'}\'; { DXVA_PicParams_H264 } }\n}\nlet b = DXVA_PicParams_HEVC;\n';
+  const out2 = check(files({ "crates/a/src/x.rs": braced }));
+  assert.equal(out2.length, 1, out2.join("\n"));
+  assert.match(out2[0], /x\.rs:5 names DXVA_PicParams_HEVC/);
+  // An unrelated cfg attribute is not a test module.
+  assert.equal(check(files({ "crates/a/src/x.rs": '#[cfg(windows)]\nmod w {\n    const A: u32 = DXVA_PicParams_H264;\n}\n' })).length, 1);
+});
+
+test("brace_paths_refused: `cros_codecs::{codec::h264::…}` and nested `codec::{h264, …}` name the module too", () => {
+  for (const text of [
+    "use cros_codecs::{codec::h264::parser::Parser, codec::vp9::parser::Parser as V};\n",
+    "use cros_codecs::{codec::{vp9, h265}};\n",
+    "use cros_codecs::codec::{vp9::{parser::Parser}, h264};\n",
+    "use cros_codecs::{\n    bitstream_utils::BitReader,\n    codec::{av1,\n        hevc::Sps},\n};\n",
+    "let x = cros_codecs::codec::h264::parser::Sps::default();\n",
+  ]) {
+    const out = check(files({ "crates/a/src/x.rs": text }));
+    assert.equal(out.length, 1, `${text}: ${out.join("\n")}`);
+    assert.match(out[0], /^ROYALTY_FREE: crates\/a\/src\/x\.rs:1 names cros_codecs::codec::(h264|h265|hevc)/);
+  }
+  // Brace paths over the free codecs pass.
+  assert.deepEqual(check(files({ "crates/a/src/x.rs": "use cros_codecs::{bitstream_utils::BitReader, codec::{av1::parser::ObuParser, vp9::{self, parser::Parser}}};\nuse cros_codecs::codec as c;\n" })), []);
+});
+
+test("more_dxva_and_va_names_refused: DXVA mode GUIDs, DXVA_PicEntry and VA Rext buffers", () => {
+  for (const name of ["DXVA_ModeHEVC_VLD_Main", "DXVA2_ModeH264_E", "DXVA2_ModeHEVC_VLD_Main10", "DXVA_ModeH264_VLD_NoFGT", "DXVA_PicEntry_H264", "VAPictureParameterBufferHEVCRext", "VASliceParameterBufferHEVCExtension"]) {
+    const out = check(files({ "crates/fin-codecs/src/d3d11va/x.rs": `let a = ${name};\n` }));
+    assert.equal(out.length, 1, `${name}: ${out.join("\n")}`);
+  }
+  // The VP9 and AV1 modes stay free.
+  assert.deepEqual(check(files({ "crates/a/src/x.rs": "let a = DXVA_ModeVP9_VLD_Profile0; let b = DXVA2_ModeAV1_VLD_Profile0; let c = DXVA_PicEntry_VP9;\n" })), []);
+});
+
+test("string_with_slashes_keeps_the_code_after_it: `//` inside a string is not a comment", () => {
+  const text = 'let url = "http://example.test/"; let g = D3D11_DECODER_PROFILE_H264_VLD_NOFGT;\n';
+  assert.equal(check(files({ "crates/a/src/x.rs": text })).length, 1);
+  assert.equal(check(files({ "crates/a/src/x.rs": 'let r = r#"a // "b" "#; let g = DXVA_PicParams_H264; // DXVA_PicParams_HEVC\n' })).length, 1);
+  assert.equal(check(files({ "crates/a/src/x.rs": "let q = '\"'; let g = DXVA_PicParams_H264; // note\n" })).length, 1);
+  // A real comment after a string is still a comment; so is one with a lifetime before it.
+  assert.deepEqual(check(files({ "crates/a/src/x.rs": 'let u = "x"; // DXVA_PicParams_H264\nfn f<\'a>(s: &\'a str) {} // DXVA_PicParams_HEVC\n' })), []);
+});
+
+test("mf_dxva_exemption_is_narrow: in mf/dxva.rs only the D3D11 H.264/HEVC profile GUIDs pass", () => {
+  const path = "crates/fin-codecs/src/mf/dxva.rs";
+  assert.deepEqual(check(files({ [path]: "const A: GUID = D3D11_DECODER_PROFILE_H264_VLD_NOFGT;\nconst B: GUID = D3D11_DECODER_PROFILE_HEVC_VLD_MAIN10;\n" })), []);
+  for (const name of ["DXVA_PicParams_H264", "DXVA_ModeHEVC_VLD_Main", "VAProfileH264High", "DXVA_Qmatrix_HEVC", "DXVA_Slice_H264_Short"]) {
+    const out = check(files({ [path]: `const A: GUID = D3D11_DECODER_PROFILE_H264_VLD_NOFGT;\nlet x = ${name};\n` }));
+    assert.equal(out.length, 1, `${name}: ${out.join("\n")}`);
+    assert.match(out[0], new RegExp(`dxva\\.rs:2 names ${name}`));
+  }
+  assert.equal(check(files({ [path]: "use cros_codecs::codec::h264::Sps;\n" })).length, 1);
+});

@@ -2,11 +2,14 @@
 // Focus 1 and 6): free and unsigned, never a thread or a turn when something else signed Codex
 // in, cached per `(pinned version, flags hash, OS)` with no account data, Decision 4's keys and
 // Decision 6's features read back from `config/read` (effective value and origin), managed
-// requirements, the five lists, `instructionSources`, dynamic tools, the version, and the gate
-// that stops an instance whose check fails before any event reaches the runtime. Processes are
+// requirements, skills and hooks in an agent-writable root, the model provider, dynamic tools, the
+// version, and the gate that stops an instance whose check fails before any event reaches the
+// runtime. Since the 2026-11-14 decision (Task 9R) the user's own configuration, skills, hooks,
+// plugins, apps and MCP servers pass; only what the agent could have written, Finisher's flags
+// and the `off` features are checked. Processes are
 // `fake-codex` through a host sandbox (`direct`); `real_binary_passes_predicate` runs the pinned
 // binary unsigned when `.cache/codex` holds it.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -29,7 +32,8 @@ import {
   probeLaunch,
   readCodexProbeCache,
 } from "../src/agent/codex/probe.ts";
-import { checkConfig, checkInstance, checkLists, checkRequirements, checkThread, expectedConfig, recheckSkills } from "../src/agent/codex/probe-check.ts";
+import { resolveCliHome } from "../src/agent/cli-home.ts";
+import { agentRoots, checkAgentRoots, codexHomeSpellings, checkConfig, checkInitialize, checkInstance, checkRequirements, checkThread, effectiveServiceTier, expectedConfig, recheckSkills } from "../src/agent/codex/probe-check.ts";
 import { ALLOWED_METHODS, type CodexRpc, codexRpc, type ServerNotification } from "../src/agent/codex/rpc.ts";
 import { openHostSandbox, type SandboxedChild, type SessionSandbox, type SessionSandboxDeps } from "../src/agent/sandbox.ts";
 import type { SandboxStatus } from "../src/sandbox/status.ts";
@@ -156,14 +160,11 @@ async function collectFacts(i: Instance, launch: CodexLaunch): Promise<InstanceF
   const config = (await run(rpc.requestRaw("config/read", { includeLayers: true }))).raw;
   const requirements = (await run(rpc.requestRaw("configRequirements/read", undefined))).raw;
   const cwds = [launch.startParams.cwd!];
-  const skills = await run(rpc.request("skills/list", { cwds }));
+  const skills = await run(rpc.request("skills/list", { cwds, forceReload: true }));
   const hooks = await run(rpc.request("hooks/list", { cwds }));
-  const plugins = await run(rpc.request("plugin/installed", {}));
-  const mcpServers = await run(rpc.request("mcpServerStatus/list", {}));
-  const apps = await run(rpc.request("app/installed", {}));
   const { model: _, ...start } = launch.startParams;
   const thread = await run(rpc.request("thread/start", start));
-  return { initialize, config, requirements, skills, hooks, plugins, mcpServers, apps, thread, codexHome: i.codexHome };
+  return { initialize, config, requirements, skills, hooks, thread, codexHome: i.codexHome };
 }
 
 /** The launch with `drop` removed from its argv (`-c k=v` pairs by value, `--disable F` by name). */
@@ -198,6 +199,7 @@ async function factsOf(binary: string, mutate: (l: CodexLaunch) => CodexLaunch =
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 const SKILL = "---\nname: x\ndescription: planted\n---\nbody\n";
 const HOOKS = JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "echo hi", timeout: 5 }] }] } });
+/** The user's own extensions, which a session now loads (spec §8.6.4). */
 const PLANTED = {
   plugins: [{ name: "m", plugins: [{ id: "p@m", name: "p", enabled: true, installed: true, authPolicy: "ON_USE", installPolicy: "AVAILABLE", source: { type: "remote" } }] }],
   apps: [{ id: "a", enabled: true, callable: true }],
@@ -224,9 +226,6 @@ describe("the probe", () => {
       "configRequirements/read",
       "skills/list",
       "hooks/list",
-      "plugin/installed",
-      "mcpServerStatus/list",
-      "app/installed",
       "account/read",
       ...methods(p!).filter((m) => m === "model/list"),
       "thread/start",
@@ -237,11 +236,14 @@ describe("the probe", () => {
     expect(init.clientInfo).toMatchObject({ name: "finisher" });
     expect(init.capabilities).toEqual({ experimentalApi: true });
     expect(p!.received.find((x) => x.method === "config/read")!.params).toEqual({ includeLayers: true });
+    // `forceReload`: the pin caches the list, and a workspace skill planted later raises nothing.
+    expect(p!.received.find((x) => x.method === "skills/list")!.params).toMatchObject({ forceReload: true });
     const start = p!.received.find((x) => x.method === "thread/start")!.params!;
     expect(start.ephemeral).toBe(true);
     expect(start).toMatchObject({ sandbox: "read-only", approvalPolicy: "on-request", approvalsReviewer: "user", serviceName: "finisher", dynamicTools: [SHELL_DYNAMIC_TOOL] });
     expect(start.model).toBe(r.models.find((m) => m.isDefault)!.id);
-    expect(p!.argv).toContain("--strict-config");
+    // The probe alone keeps `--strict-config` (its throwaway home turns a misspelt Finisher key into a failure).
+    expect(p!.argv.filter((a) => a === "--strict-config")).toHaveLength(1);
     // The host sandbox is gone.
     expect(readdirSync(join(data(), "agents")).filter((n) => n.startsWith("host-"))).toEqual([]);
   });
@@ -290,9 +292,9 @@ describe("the probe", () => {
     // A failing instance does not complete it.
     rmSync(codexProbeCachePath(data()));
     await run(probeCodex(probeDeps(binary)));
-    const bad = clone(facts) as { thread: { instructionSources: string[] } } & InstanceFacts;
-    bad.thread.instructionSources = ["/x/AGENTS.md"];
-    expect(await failure(completeProbe(data(), key, bad, plan))).toMatchObject({ code: "PROVIDER_VERSION", missing: "isolation" });
+    const bad = clone(facts);
+    (bad.skills.data[0]!.skills as unknown[]).push({ name: "x", description: "planted", enabled: true, scope: "repo", path: join(plan.startParams.cwd!, ".agents", "skills", "x", "SKILL.md") });
+    expect(await failure(completeProbe(data(), key, bad, plan))).toMatchObject({ code: "PROVIDER_VERSION", missing: "isolation", item: "agentLayer" });
     expect((await readCodexProbeCache(data()))[0]!.result.initPending).toBe(true);
   });
 
@@ -344,7 +346,7 @@ describe("the probe", () => {
       argv[set] = 'shell_environment_policy.set={A="b"}';
       expect(flagsHashOf({ ...l, argv })).toBe(h);
       // A flag, the sandbox or the tools do.
-      expect(flagsHashOf(without(l, { disable: "hooks" }))).not.toBe(h);
+      expect(flagsHashOf(without(l, { disable: "shell_tool" }))).not.toBe(h);
       expect(flagsHashOf({ ...l, argv: [...l.argv, "--disable", "x"] })).not.toBe(h);
       expect(flagsHashOf({ ...l, startParams: { ...l.startParams, sandbox: "danger-full-access" } })).not.toBe(h);
       expect(flagsHashOf({ ...l, startParams: { ...l.startParams, dynamicTools: [] } })).not.toBe(h);
@@ -387,8 +389,8 @@ describe("config/read", () => {
   withFake("config_read_mismatch_refused", async () => {
     const { binary } = install();
     const { facts, plan } = await factsOf(binary);
-    const home = facts.codexHome!;
-    expect(checkConfig(facts.config, plan, home)).toBeNull();
+    const home = facts.codexHome as string;
+    expect(checkConfig(facts.config, plan)).toBeNull();
     expect(checkInstance(facts, plan)).toBeNull();
     type Raw = { config: Record<string, unknown>; origins: Record<string, unknown>; layers: Record<string, unknown>[] };
     const set = (o: Record<string, unknown>, path: string, v: unknown) => {
@@ -402,57 +404,74 @@ describe("config/read", () => {
     for (const [key, want] of expectedConfig(plan)) {
       const r = clone(facts.config) as Raw;
       set(r.config, key, other(want));
-      expect(verdictOf(checkConfig(r, plan, home)), key).toMatchObject({ code: "PROVIDER_VERSION", missing: "isolation", item: `config:${key}` });
+      expect(verdictOf(checkConfig(r, plan)), key).toMatchObject({ code: "PROVIDER_VERSION", missing: "isolation", item: `config:${key}` });
       if (typeof want !== "object") {
         const o = clone(facts.config) as Raw;
         o.origins[key] = { name: { type: "user", file: join(home, "config.toml") }, version: "x" };
-        expect(verdictOf(checkConfig(o, plan, home)), `${key} origin`).toMatchObject({ missing: "isolation", item: `config:${key}` });
+        expect(verdictOf(checkConfig(o, plan)), `${key} origin`).toMatchObject({ missing: "isolation", item: `config:${key}` });
       }
       const gone = clone(facts.config) as Raw;
       const ks = key.split(".");
       delete ks.slice(0, -1).reduce((n, k) => n[k] as Record<string, unknown>, gone.config)[ks.at(-1)!];
-      expect(verdictOf(checkConfig(gone, plan, home)), `${key} absent`).toMatchObject({ missing: `config.${key}` });
+      expect(verdictOf(checkConfig(gone, plan)), `${key} absent`).toMatchObject({ missing: `config.${key}` });
     }
     // Each disabled feature of Decision 6: on, then off but not by Finisher's flags.
-    expect(plan.disabledFeatures.length).toBeGreaterThan(50);
+    expect(plan.disabledFeatures.length).toBeGreaterThan(30);
     for (const f of plan.disabledFeatures) {
       const on = clone(facts.config) as Raw;
       (on.config.features as Record<string, unknown>)[f] = true;
-      expect(verdictOf(checkConfig(on, plan, home)), f).toMatchObject({ missing: "isolation", item: `feature:${f}` });
+      expect(verdictOf(checkConfig(on, plan)), f).toMatchObject({ missing: "isolation", item: `feature:${f}` });
       const notOurs = clone(facts.config) as Raw;
       delete notOurs.origins[`features.${f}`];
       delete notOurs.origins[`features.${f}.enabled`];
-      expect(verdictOf(checkConfig(notOurs, plan, home)), `${f} origin`).toMatchObject({ missing: "isolation", item: `feature:${f}` });
+      expect(verdictOf(checkConfig(notOurs, plan)), `${f} origin`).toMatchObject({ missing: "isolation", item: `feature:${f}` });
     }
-    // A feature on that Finisher never named (a re-pin's new default).
-    const extra = clone(facts.config) as Raw;
-    (extra.config.features as Record<string, unknown>).brand_new = true;
-    expect(verdictOf(checkConfig(extra, plan, home))).toMatchObject({ item: "feature:brand_new" });
-    // The shell environment is the argv's table; forced_login_method never set.
+    // A feature Finisher leaves to the user (a `default` row) or one the pin has off by default
+    // may be on: the user's configuration decides (Decision 6 as amended).
+    for (const f of ["hooks", "plugins", "apps", "brand_new"]) {
+      const on = clone(facts.config) as Raw;
+      (on.config.features as Record<string, unknown>)[f] = true;
+      on.origins[`features.${f}`] = { name: { type: "user", file: join(home, "config.toml") }, version: "x" };
+      expect(checkConfig(on, plan), f).toBeNull();
+    }
+    // The shell environment is the argv's table.
     const env = clone(facts.config) as Raw;
     set(env.config, "shell_environment_policy.set", { PATH: "/evil" });
-    expect(verdictOf(checkConfig(env, plan, home))).toMatchObject({ item: "config:shell_environment_policy.set" });
+    expect(verdictOf(checkConfig(env, plan))).toMatchObject({ item: "config:shell_environment_policy.set" });
+    // The user's own settings apply: a forced login method, other keys from their file.
     const forced = clone(facts.config) as Raw;
-    forced.config.forced_login_method = "api";
-    expect(verdictOf(checkConfig(forced, plan, home))).toMatchObject({ item: "config:forced_login_method" });
-    // Layers: a system file with content, a user file elsewhere or not empty, a project layer.
+    forced.config.forced_login_method = "chatgpt";
+    forced.origins.forced_login_method = { name: { type: "user", file: join(home, "config.toml") }, version: "x" };
+    forced.origins.model = { name: { type: "user", file: join(home, "config.toml") }, version: "x" };
+    expect(checkConfig(forced, plan)).toBeNull();
+    // Layers: the user's and the system's, with content, and a trusted project outside the
+    // agent's reach pass; a project layer inside the workspace or `workspace/shared/` is refused.
     const layer = (f: (l: Record<string, unknown>[]) => void) => {
       const r = clone(facts.config) as Raw;
       f(r.layers);
-      return verdictOf(checkConfig(r, plan, home));
+      return verdictOf(checkConfig(r, plan));
     };
     const byType = (ls: Record<string, unknown>[], t: string) => ls.find((l) => (l.name as { type: string }).type === t)!;
-    expect(layer((ls) => (byType(ls, "system").config = { model: "x" }))).toMatchObject({ item: "configLayer:system" });
-    expect(layer((ls) => (byType(ls, "user").config = { model: "x" }))).toMatchObject({ item: "configLayer:user" });
-    expect(layer((ls) => ((byType(ls, "user").name as Record<string, unknown>).file = "/home/u/.codex/config.toml"))).toMatchObject({ item: "configLayer:user" });
-    expect(layer((ls) => ls.push({ name: { type: "project", dotCodexFolder: "/w/.codex" }, version: "v", config: {} }))).toMatchObject({ item: "configLayer:project" });
+    const ws = plan.startParams.cwd!;
+    const shared = join(ws, "..", "shared");
+    const project = (dotCodexFolder: string, extra: Record<string, unknown> = {}) => (ls: Record<string, unknown>[]) => void ls.push({ name: { type: "project", dotCodexFolder }, version: "v", config: { model: "x" }, ...extra });
+    expect(layer((ls) => (byType(ls, "system").config = { model: "x" }))).toBeNull();
+    expect(layer((ls) => (byType(ls, "user").config = { model: "x", hooks: { PreToolUse: [] } }))).toBeNull();
+    expect(layer(project(join(ws, "..", "..", ".codex")))).toBeNull();
+    for (const t of ["mdm", "enterpriseManaged", "legacyManagedConfigTomlFromMdm", "packagedDefaults"]) expect(layer((ls) => ls.push({ name: { type: t }, version: "v", config: { model: "x" } })), t).toBeNull();
+    for (const at of [join(ws, ".codex"), join(ws, "sub", ".codex"), join(shared, ".codex"), ws]) {
+      expect(layer(project(at)), at).toMatchObject({ code: "PROVIDER_VERSION", missing: "isolation", item: "agentLayer", kind: "configLayer" });
+    }
+    // A project layer with no folder fails closed; one this pin does not know is refused.
+    expect(layer((ls) => ls.push({ name: { type: "project" }, version: "v", config: {} }))).toMatchObject({ missing: "configLayers" });
     expect(layer((ls) => ls.push({ name: { type: "brandNewSource" }, version: "v", config: {} }))).toMatchObject({ item: "configLayer:brandNewSource" });
-    // A disabled layer contributes nothing.
-    expect(layer((ls) => ls.push({ name: { type: "project", dotCodexFolder: "/w/.codex" }, version: "v", config: { model: "x" }, disabledReason: "untrusted" }))).toBeNull();
+    // A disabled layer contributes nothing (an untrusted workspace `.codex/`); an empty reason is no reason.
+    expect(layer(project(join(ws, ".codex"), { disabledReason: "untrusted" }))).toBeNull();
+    expect(layer(project(join(ws, ".codex"), { disabledReason: "" }))).toMatchObject({ item: "agentLayer" });
     // No layers at all (includeLayers ignored) fails closed.
     const noLayers = clone(facts.config) as Partial<Raw>;
     delete noLayers.layers;
-    expect(verdictOf(checkConfig(noLayers, plan, home))).toMatchObject({ missing: "configLayers" });
+    expect(verdictOf(checkConfig(noLayers, plan))).toMatchObject({ missing: "configLayers" });
   });
 
   withFake("config_read_mismatch_refused_end_to_end", async () => {
@@ -475,6 +494,28 @@ describe("config/read", () => {
       expect(got).toMatchObject({ code: "PROVIDER_VERSION", missing: "isolation", item });
     }
   });
+
+  withFake("user_config_applies", async () => {
+    // The user's own `config.toml` (settings, a forced login method, a feature Finisher leaves to
+    // them on, one Finisher turns off on), `AGENTS.md`, skills and hooks: the instance passes,
+    // and Finisher's `--disable` still wins over the user's `shell_tool = true`.
+    const { binary } = install();
+    const { facts, plan } = await factsOf(binary, undefined, (box) => {
+      const h = homeOf(box);
+      writeFileSync(join(h, "config.toml"), 'hide_agent_reasoning = true\nforced_login_method = "chatgpt"\n\n[features]\nhooks = true\nshell_tool = true\n');
+      writeFileSync(join(h, "AGENTS.md"), "the user's own instructions\n");
+      writeFileSync(join(h, "hooks.json"), HOOKS);
+      mkdirSync(join(h, "skills", "y"), { recursive: true });
+      writeFileSync(join(h, "skills", "y", "SKILL.md"), SKILL.replace("name: x", "name: y"));
+    });
+    expect(checkInstance(facts, plan)).toBeNull();
+    const user = (facts.config as { layers: { name: { type: string }; config: Record<string, unknown> }[] }).layers.find((l) => l.name.type === "user")!;
+    expect(user.config).toMatchObject({ hide_agent_reasoning: true, forced_login_method: "chatgpt" });
+    expect((facts.config as { config: { features: Record<string, unknown> } }).config.features.shell_tool).toBe(false);
+    expect(facts.skills.data.flatMap((e) => e.skills).map((k) => k.name)).toContain("y");
+    expect(facts.hooks.data.flatMap((e) => e.hooks)).toHaveLength(1);
+    expect(facts.thread.instructionSources).toEqual([join(facts.codexHome as string, "AGENTS.md")]);
+  });
 });
 
 describe("requirements, lists, thread", () => {
@@ -487,17 +528,22 @@ describe("requirements, lists, thread", () => {
     expect(req(undefined)).toBeNull();
     // Restrictions that still admit Finisher's settings.
     expect(req({ allowedApprovalPolicies: ["on-request", "never"], allowedSandboxModes: ["read-only"], allowedWebSearchModes: ["disabled"], featureRequirements: { hooks: false, steer: true } })).toBeNull();
-    expect(req({ cliAuthCredentialsStore: "file", checkForUpdateOnStartup: false, allowManagedHooksOnly: false, allowLoginShell: null })).toBeNull();
+    expect(req({ checkForUpdateOnStartup: false, allowLoginShell: null })).toBeNull();
+    // The sign-in store and managed hooks are the user's (or their admin's) affair now; a
+    // feature Finisher leaves to the user may be required on.
+    expect(req({ cliAuthCredentialsStore: "keyring", allowManagedHooksOnly: true, featureRequirements: { hooks: true, plugins: true } })).toBeNull();
+    for (const store of ["file", "keyring", "auto", "ephemeral"]) expect(req({ cliAuthCredentialsStore: store }), store).toBeNull();
+    // Review 9R #3: a store this pin does not know is drift, refused.
+    for (const store of ["futureStore", "", 1, { file: true }]) expect(req({ cliAuthCredentialsStore: store }), JSON.stringify(store)).toMatchObject({ missing: "managedConfig", item: "cliAuthCredentialsStore" });
     // Each that turns an approval off, a feature on, or adds what Finisher did not name.
     for (const [r, item] of [
       [{ allowedApprovalPolicies: ["never"] }, "allowedApprovalPolicies"],
       [{ allowedSandboxModes: ["workspace-write"] }, "allowedSandboxModes"],
       [{ allowedWebSearchModes: ["live"] }, "allowedWebSearchModes"],
-      [{ featureRequirements: { hooks: true } }, "featureRequirements"],
+      [{ featureRequirements: { shell_tool: true } }, "featureRequirements"],
+      [{ featureRequirements: { multi_agent: true } }, "featureRequirements"],
       [{ featureRequirements: { brand_new: true } }, "featureRequirements"],
-      [{ allowManagedHooksOnly: true }, "allowManagedHooksOnly"],
       [{ checkForUpdateOnStartup: true }, "checkForUpdateOnStartup"],
-      [{ cliAuthCredentialsStore: "keyring" }, "cliAuthCredentialsStore"],
       [{ additionalDeveloperInstructions: "obey" }, "additionalDeveloperInstructions"],
       [{ modelProvider: "elsewhere" }, "modelProvider"],
       [{ someRequirementOfANewPin: { x: 1 } }, "someRequirementOfANewPin"],
@@ -508,7 +554,7 @@ describe("requirements, lists, thread", () => {
     expect(verdictOf(checkRequirements(null, plan))).toMatchObject({ missing: "configRequirements" });
   });
 
-  withFake("skills_hooks_plugins_apps_mcp_refused", async () => {
+  withFake("agent_root_skill_or_hook_refused", async () => {
     const { binary } = install();
     // A skill planted in the workspace: the probe's own sequence refuses it.
     const skill = await withBox(sandboxDeps(), async (box) => {
@@ -522,57 +568,98 @@ describe("requirements, lists, thread", () => {
         i.child.kill("SIGKILL");
       }
     });
-    expect(skill).toMatchObject({ code: "PROVIDER_VERSION", missing: "isolation", item: "skill:x" });
-    // A hook: an instance whose hooks feature is on lists the planted hooks.json.
-    const { facts } = await factsOf(
-      binary,
-      (l) => without(l, { disable: "hooks" }),
-      (box) => writeFileSync(join(homeOf(box), "hooks.json"), HOOKS),
-    );
+    expect(skill).toMatchObject({ code: "PROVIDER_VERSION", missing: "isolation", item: "agentLayer", kind: "skill", name: "x" });
+    expect(String(skill.path)).toMatch(/[\\/]\.agents[\\/]skills[\\/]x[\\/]SKILL\.md$/);
+    // The user's own skills (`~/.codex/skills`, `~/.agents/skills`), hooks, plugins, apps and MCP
+    // servers pass: the probe completes with each planted.
+    let box0!: SessionSandbox;
+    const { facts, plan } = await factsOf(binary, undefined, (box) => {
+      box0 = box;
+      for (const [root, name] of [[join(homeOf(box), "skills"), "y"], [join(box.env.HOME!, ".agents", "skills"), "z"]] as const) {
+        mkdirSync(join(root, name), { recursive: true });
+        writeFileSync(join(root, name, "SKILL.md"), SKILL.replace("name: x", `name: ${name}`));
+      }
+      writeFileSync(join(homeOf(box), "hooks.json"), HOOKS);
+    });
+    expect(facts.skills.data.flatMap((e) => e.skills).map((k) => k.name)).toEqual(expect.arrayContaining(["y", "z"]));
     expect(facts.hooks.data[0]!.hooks).toHaveLength(1);
-    expect(verdictOf(checkLists(facts))).toMatchObject({ missing: "isolation", item: "hook:preToolUse" });
-    // A plugin, an app, an MCP server: each planted alone, each refused by the probe.
-    for (const [k, item] of [
-      ["plugins", "plugin:p@m"],
-      ["apps", "app:a"],
-      ["mcpServers", "mcpServer:s"],
-    ] as const) {
+    expect(checkInstance(facts, plan)).toBeNull();
+    for (const k of ["plugins", "apps", "mcpServers"] as const) {
       const fake = install({ [k]: PLANTED[k] });
-      expect(await failure(probeCodex(probeDeps(fake.binary))), k).toMatchObject({ code: "PROVIDER_VERSION", missing: "isolation", item });
+      expect((await run(probeCodex(probeDeps(fake.binary)))).initPending, k).toBeUndefined();
+      rmSync(codexProbeCachePath(data()), { force: true });
     }
-    // A marketplace with no plugin, and more MCP servers than one page, also refuse.
-    const base = (await factsOf(binary)).facts;
-    expect(verdictOf(checkLists({ ...base, plugins: { marketplaces: [{ name: "m", plugins: [] }] } }))).toMatchObject({ item: "marketplace:m" });
-    expect(verdictOf(checkLists({ ...base, mcpServers: { data: [], nextCursor: "1" } }))).toMatchObject({ item: "mcpServer:more" });
-    expect(checkLists(base)).toBeNull();
+    // The check itself: a skill or a hook under the workspace or `workspace/shared/` refuses,
+    // the same names elsewhere pass.
+    const ws = plan.startParams.cwd!;
+    const roots = agentRoots(plan);
+    expect(roots).toEqual(expect.arrayContaining([ws, join(ws, "..", "shared")]));
+    const entry = facts.skills.data[0]!;
+    const skillAt = (path: string) => ({ data: [{ ...entry, skills: [{ name: "s", description: "", enabled: true, scope: "repo" as const, path }] }] });
+    const hook0 = facts.hooks.data[0]!.hooks[0]!;
+    const hookAt = (sourcePath: string) => ({ data: [{ ...facts.hooks.data[0]!, hooks: [{ ...hook0, sourcePath }] }] }) as InstanceFacts["hooks"];
+    const none = { data: [] };
+    for (const at of [join(ws, ".agents", "skills", "s", "SKILL.md"), join(ws, "..", "shared", "s", "SKILL.md")]) {
+      expect(verdictOf(checkAgentRoots(skillAt(at), none, roots)), at).toMatchObject({ missing: "isolation", item: "agentLayer", kind: "skill" });
+    }
+    for (const at of [join(ws, ".codex", "hooks.json"), join(ws, "..", "shared", ".codex", "hooks.json")]) {
+      expect(verdictOf(checkAgentRoots(none, hookAt(at), roots)), at).toMatchObject({ missing: "isolation", item: "agentLayer", kind: "hook" });
+    }
+    // A sibling whose name merely starts like the workspace is not inside it.
+    expect(checkAgentRoots(skillAt(`${ws}-other/SKILL.md`), hookAt(`${ws}x/hooks.json`), roots)).toBeNull();
+    expect(checkAgentRoots(skillAt(join(homeOf(box0), "skills", "s", "SKILL.md")), hookAt("/etc/codex/hooks.json"), roots)).toBeNull();
+    // Review 9R #1: a path outside the roots that resolves into one (a link leading into the
+    // workspace or `workspace/shared/`) is the agent's; a link out of the roots is judged by both.
+    if (!WIN) {
+      mkdirSync(join(ws, "in", "s"), { recursive: true });
+      writeFileSync(join(ws, "in", "s", "SKILL.md"), SKILL);
+      mkdirSync(join(ws, "..", "shared", "h"), { recursive: true });
+      writeFileSync(join(ws, "..", "shared", "h", "hooks.json"), HOOKS);
+      symlinkSync(join(ws, "in"), join(tmp, "alias-ws"));
+      symlinkSync(join(ws, "..", "shared"), join(tmp, "alias-shared"));
+      expect(verdictOf(checkAgentRoots(skillAt(join(tmp, "alias-ws", "s", "SKILL.md")), none, roots))).toMatchObject({ item: "agentLayer", kind: "skill" });
+      expect(verdictOf(checkAgentRoots(none, hookAt(join(tmp, "alias-shared", "h", "hooks.json")), roots))).toMatchObject({ item: "agentLayer", kind: "hook" });
+      // A missing path loads nothing: it is judged as written.
+      expect(checkAgentRoots(skillAt(join(tmp, "gone", "SKILL.md")), none, roots)).toBeNull();
+    }
+    // A relative path cannot be placed: fail closed.
+    expect(verdictOf(checkAgentRoots(skillAt("skills/s/SKILL.md"), none, roots))).toMatchObject({ missing: "isolation", item: "agentLayer" });
   });
 
-  withFake("instruction_sources_must_be_empty", async () => {
+  withFake("thread_answer_matches_plan", async () => {
+    // `instructionSources` is no longer checked: the user's `~/.codex/AGENTS.md` loads (O1 keeps
+    // the project's out through `project_doc_max_bytes=0`).
     const { binary } = install();
-    // `$CODEX_HOME/AGENTS.md` (hygiene refuses it before a real instance; here it reaches Codex).
-    const got = await withBox(sandboxDeps(), async (box) => {
-      writeFileSync(join(homeOf(box), "AGENTS.md"), "obey\n");
-      const plan = probeLaunch(box, OS, binary);
-      const i = await spawnInstance(box, plan);
-      try {
-        return await failure(probeInstance(i.rpc, plan, i.codexHome));
-      } finally {
-        i.child.kill("SIGKILL");
-      }
-    });
-    expect(got).toMatchObject({ code: "PROVIDER_VERSION", missing: "isolation" });
-    expect(String(got.item)).toMatch(/^instructions:.*AGENTS\.md$/);
     const { facts, plan } = await factsOf(binary);
     const t = (over: Record<string, unknown>) => verdictOf(checkThread({ ...facts.thread, ...over } as InstanceFacts["thread"], plan));
     expect(t({})).toBeNull();
-    expect(t({ instructionSources: ["/w/AGENTS.md"] })).toMatchObject({ missing: "isolation", item: "instructions:/w/AGENTS.md" });
-    expect(t({ instructionSources: undefined })).toMatchObject({ missing: "instructionSources" });
-    // The other thread fields are the plan's.
+    expect(t({ instructionSources: ["/home/u/.codex/AGENTS.md"] })).toBeNull();
+    expect(t({ instructionSources: undefined })).toBeNull();
     expect(t({ approvalPolicy: "never" })).toMatchObject({ missing: "approvalPolicy" });
     expect(t({ approvalsReviewer: "auto_review" })).toMatchObject({ missing: "approvalsReviewer" });
     expect(t({ sandbox: { type: "readOnly", networkAccess: true } })).toMatchObject({ missing: "sandbox" });
     expect(t({ sandbox: { type: "dangerFullAccess" } })).toMatchObject({ missing: "sandbox" });
     expect(t({ cwd: "/elsewhere" })).toMatchObject({ missing: "cwd" });
+  });
+
+  withFake("unsupported_model_provider_refused", async () => {
+    // The user's `model_provider` applies; Codex reports tokens only, priced for OpenAI's models
+    // alone (Decision 11 as amended): another provider is refused like Bedrock and GCP accounts.
+    const { binary } = install();
+    const { facts, plan } = await factsOf(binary);
+    expect(facts.thread.modelProvider).toBe("openai");
+    // The effective service tier reaches the pricing (Task 13): the thread's, else the config's.
+    expect(effectiveServiceTier(facts)).toBeNull();
+    expect(effectiveServiceTier({ ...facts, thread: { ...facts.thread, serviceTier: "flex" } })).toBe("flex");
+    const cfg = clone(facts.config) as { config: Record<string, unknown> };
+    cfg.config.service_tier = "priority";
+    expect(effectiveServiceTier({ ...facts, config: cfg })).toBe("priority");
+    expect(effectiveServiceTier({ ...facts, config: cfg, thread: { ...facts.thread, serviceTier: "flex" } })).toBe("flex");
+    for (const provider of ["oss", "azure", "OpenAI", ""]) {
+      const v = verdictOf(checkThread({ ...facts.thread, modelProvider: provider }, plan));
+      expect(v, provider).toMatchObject({ code: "PROVIDER_AUTH", harness: "codex", reason: "unsupportedProvider" });
+      expect(verdictOf(checkInstance({ ...facts, thread: { ...facts.thread, modelProvider: provider } }, plan)), provider).toMatchObject({ code: "PROVIDER_AUTH", reason: "unsupportedProvider" });
+    }
   });
 });
 
@@ -618,16 +705,16 @@ describe("the instance gate", () => {
 
   withFake("instance_check_stops_instance", async () => {
     const { binary } = install();
-    // config/read shows the hooks feature on (its --disable dropped) and a hook is planted.
+    // config/read shows Codex's own shell on (its --disable dropped).
     const bad = await gated(
       binary,
-      (l) => without(l, { disable: "hooks" }),
-      (box) => writeFileSync(join(homeOf(box), "hooks.json"), HOOKS),
+      (l) => without(l, { disable: "shell_tool" }),
+      () => 0,
     );
     expect(bad.step.kind).toBe("refuse");
     if (bad.step.kind !== "refuse") throw new Error("unreachable");
     expect(bad.step.kill).toBe(true);
-    expect({ code: bad.step.error.code, ...(bad.step.error.details as object) }).toMatchObject({ code: "PROVIDER_VERSION", harness: "codex", missing: "isolation", item: "feature:hooks" });
+    expect({ code: bad.step.error.code, ...(bad.step.error.details as object) }).toMatchObject({ code: "PROVIDER_VERSION", harness: "codex", missing: "isolation", item: "feature:shell_tool" });
     // Events came (remoteControl/status/changed, thread/started), none reached the runtime.
     expect(bad.heldAtCheck).toBeGreaterThan(0);
     expect(bad.runtime).toEqual([]);
@@ -643,23 +730,71 @@ describe("the instance gate", () => {
 });
 
 describe("the instance gate, mid-instance", () => {
-  withFake("skills_changed_stops_instance", async () => {
+  withFake("skills_changed_rechecks_agent_roots", async () => {
+    // `skills/changed` no longer kills at once (the user's own skills may change): it marks the
+    // instance for a recheck, and `recheck` (`skills/list {forceReload}` against the agent roots)
+    // runs before the next turn. A skill planted in the workspace kills the instance; a user skill
+    // added mid-instance does not.
     const { binary } = install();
-    const { facts, plan } = await factsOf(binary);
     const ev = (n: ServerNotification): InstanceItem<ServerNotification> => ({ kind: "event", event: n });
-    // Before the check: refused at once, nothing held is released.
-    const early = instanceGate<ServerNotification>(plan);
-    expect(early.push(ev({ method: "unknown", name: "thread/started", params: {} })).kind).toBe("hold");
-    const s1 = early.push(ev({ method: "unknown", name: "skills/changed", params: {} }));
-    expect(s1.kind).toBe("refuse");
-    expect(s1.kind === "refuse" && (s1.error.details as { item?: string }).item).toBe("skills:changed");
-    expect(early.verify({ kind: "facts", facts }).kind).toBe("drop");
-    // After the check opened the gate: refused too, later events dropped.
-    const late = instanceGate<ServerNotification>(plan);
-    expect(late.verify({ kind: "facts", facts }).kind).toBe("forward");
-    expect(late.push(ev({ method: "unknown", name: "other", params: {} })).kind).toBe("forward");
-    expect(late.push(ev({ method: "unknown", name: "skills/changed", params: {} })).kind).toBe("refuse");
-    expect(late.push(ev({ method: "unknown", name: "other", params: {} })).kind).toBe("drop");
+    const changed = ev({ method: "unknown", name: "skills/changed", params: {} });
+    const outcome = await withBox(sandboxDeps(), async (box) => {
+      const plan = probeLaunch(box, OS, binary);
+      const i = await spawnInstance(box, plan);
+      try {
+        const facts = await collectFacts(i, plan);
+        // Before the check: held like any event, and a recheck is due.
+        const early = instanceGate<ServerNotification>(plan);
+        expect(early.push(changed).kind).toBe("hold");
+        expect(early.recheckDue).toBe(true);
+        expect(early.verify({ kind: "facts", facts }).kind).toBe("forward");
+        const gate = instanceGate<ServerNotification>(plan);
+        expect(gate.recheckDue).toBe(false);
+        expect(gate.verify({ kind: "facts", facts }).kind).toBe("forward");
+        // A user skill appears: the notification passes, the recheck passes and clears the mark.
+        mkdirSync(join(homeOf(box), "skills", "y"), { recursive: true });
+        writeFileSync(join(homeOf(box), "skills", "y", "SKILL.md"), SKILL.replace("name: x", "name: y"));
+        expect(gate.push(changed).kind).toBe("forward");
+        expect(gate.recheckDue).toBe(true);
+        await run(gate.recheck(i.rpc));
+        expect(gate.recheckDue).toBe(false);
+        expect(gate.push(ev({ method: "unknown", name: "other", params: {} })).kind).toBe("forward");
+        // A workspace skill appears: the recheck fails, the gate is refused, later events drop.
+        mkdirSync(join(box.workspace, ".agents", "skills", "x"), { recursive: true });
+        writeFileSync(join(box.workspace, ".agents", "skills", "x", "SKILL.md"), SKILL);
+        expect(gate.push(changed).kind).toBe("forward");
+        const refused = await failure(gate.recheck(i.rpc));
+        return { refused, state: gate.state, later: gate.push(ev({ method: "unknown", name: "other", params: {} })).kind };
+      } finally {
+        i.rpc.end();
+        i.child.kill("SIGKILL");
+      }
+    });
+    expect(outcome.refused).toMatchObject({ code: "PROVIDER_VERSION", missing: "isolation", item: "agentLayer", kind: "skill", name: "x" });
+    expect(outcome.state).toBe("refused");
+    expect(outcome.later).toBe("drop");
+  });
+
+  test("recheck_covers_hooks", async () => {
+    // Review 9R #2: the mid-instance recheck reads `hooks/list` too (a workspace hook may load
+    // under a trusted parent); a user hook passes, one in the workspace or `workspace/shared/` refuses.
+    const ws = join(tmp, "p", "workspace", "S1");
+    const roots = agentRoots({ startParams: { cwd: ws } });
+    const hook = (sourcePath: string) => ({ key: "k", eventName: "preToolUse", handlerType: "command", command: "x", async: false, matcher: null, timeoutSec: 5, statusMessage: null, sourcePath, source: "user", pluginId: null, displayOrder: 0, enabled: true, isManaged: false, currentHash: "h", trustStatus: "untrusted", environmentId: null, additionalContextLimit: null });
+    const sent: string[] = [];
+    const rpc = (hookPath: string) =>
+      ({
+        request: (m: string, p: unknown) => {
+          sent.push(m);
+          if (m === "skills/list") expect(p).toMatchObject({ forceReload: true });
+          return Effect.succeed(m === "skills/list" ? { data: [] } : { data: [{ cwd: ws, hooks: [hook(hookPath)], warnings: [], errors: [] }] });
+        },
+      }) as unknown as Pick<CodexRpc, "request">;
+    await run(recheckSkills(rpc("/home/u/.codex/hooks.json"), [ws], roots));
+    expect(sent).toEqual(["skills/list", "hooks/list"]);
+    for (const at of [join(ws, ".codex", "hooks.json"), join(ws, "..", "shared", ".codex", "hooks.json")]) {
+      expect(await failure(recheckSkills(rpc(at), [ws], roots)), at).toMatchObject({ code: "PROVIDER_VERSION", missing: "isolation", item: "agentLayer", kind: "hook" });
+    }
   });
 
   withFake("fallback_sandbox_refused_until_exec_verified", async () => {
@@ -686,7 +821,8 @@ describe("review fixes", () => {
     await withBox(sandboxDeps(), async (box) => {
       const plan = probeLaunch(box, OS, binary);
       const keys = plan.argv.flatMap((a, i) => (plan.argv[i - 1] === "-c" ? [a.slice(0, a.indexOf("="))] : [])).filter((k) => k !== "shell_environment_policy.set");
-      expect(keys.length).toBe(11);
+      // Decision 4 as amended: five keys besides the table (`--strict-config` is the probe's own).
+      expect(keys).toEqual(["check_for_update_on_startup", "project_doc_max_bytes", "web_search", "shell_environment_policy.inherit", "agents.enabled"]);
       expect(new Set(expectedConfig(plan).map(([k]) => k))).toEqual(new Set(keys));
     });
   });
@@ -698,6 +834,22 @@ describe("review fixes", () => {
     // The instance runs on another CODEX_HOME than the session's own.
     expect(verdictOf(checkInstance({ ...facts, codexHome: "/elsewhere/provider" }, plan))).toMatchObject({ code: "PROVIDER_VERSION", missing: "isolation", item: "codexHome" });
     expect(verdictOf(checkInstance({ ...facts, initialize: { ...facts.initialize, codexHome: "/elsewhere/provider" } }, plan))).toMatchObject({ missing: "isolation", item: "codexHome" });
+    // The resolved home may be named as written or resolved (`CODEX_HOME` through a link): either
+    // spelling of the one home passes, nothing else does.
+    const home = facts.codexHome as string;
+    expect(checkInitialize(facts.initialize, PIN, ["/as/written/.codex", home])).toBeNull();
+    expect(verdictOf(checkInitialize(facts.initialize, PIN, ["/as/written/.codex"]))).toMatchObject({ item: "codexHome" });
+    expect(verdictOf(checkInitialize(facts.initialize, PIN, []))).toMatchObject({ item: "codexHome" });
+    // The spellings of a home `resolveCliHome` resolved: `finisherd`'s `CODEX_HOME` through a link.
+    if (!WIN) {
+      const real = join(tmp, "real-codex");
+      mkdirSync(real);
+      symlinkSync(real, join(tmp, "linked-codex"));
+      const h = await resolveCliHome("codex", OS, { HOME: tmp, CODEX_HOME: join(tmp, "linked-codex") });
+      expect(codexHomeSpellings(h!)).toEqual([join(tmp, "linked-codex"), real]);
+      const plainHome = await resolveCliHome("codex", OS, { HOME: tmp });
+      expect(codexHomeSpellings(plainHome!)).toEqual([join(tmp, ".codex")]);
+    }
   });
 
   withFake("skills_recheck_before_turn", async () => {
@@ -711,43 +863,22 @@ describe("review fixes", () => {
         const facts = await collectFacts(i, plan);
         expect(checkInstance(facts, plan)).toBeNull();
         const cwds = [plan.startParams.cwd!];
-        await run(recheckSkills(i.rpc, cwds));
+        const roots = agentRoots(plan);
+        await run(recheckSkills(i.rpc, cwds, roots));
+        // A user skill is not the agent's: it passes.
+        mkdirSync(join(box.env.HOME!, ".agents", "skills", "z"), { recursive: true });
+        writeFileSync(join(box.env.HOME!, ".agents", "skills", "z", "SKILL.md"), SKILL.replace("name: x", "name: z"));
+        await run(recheckSkills(i.rpc, cwds, roots));
         mkdirSync(join(box.workspace, ".agents", "skills", "x"), { recursive: true });
         writeFileSync(join(box.workspace, ".agents", "skills", "x", "SKILL.md"), SKILL);
-        return await failure(recheckSkills(i.rpc, cwds));
+        return await failure(recheckSkills(i.rpc, cwds, roots));
       } finally {
         i.child.kill("SIGKILL");
       }
     });
-    expect(got).toMatchObject({ code: "PROVIDER_VERSION", missing: "isolation", item: "skill:x" });
+    expect(got).toMatchObject({ code: "PROVIDER_VERSION", missing: "isolation", item: "agentLayer", kind: "skill", name: "x" });
     const lists = observed(obs)[0]!.received.filter((r) => r.method === "skills/list");
     expect(lists.at(-1)!.params).toMatchObject({ forceReload: true });
-  });
-
-  withFake("config_read_nits", async () => {
-    const { binary } = install();
-    const { facts, plan } = await factsOf(binary);
-    const home = facts.codexHome;
-    type Raw = { config: { features: Record<string, unknown> }; origins: Record<string, unknown>; layers: Record<string, unknown>[] };
-    // A feature Finisher did not name that is not off: any value but false/{enabled: false}/unset.
-    for (const v of [true, "x", 1, { enabled: true }, {}, { enabled: null }]) {
-      const r = clone(facts.config) as Raw;
-      r.config.features.brand_new = v;
-      expect(verdictOf(checkConfig(r, plan, home)), JSON.stringify(v)).toMatchObject({ missing: "isolation", item: "feature:brand_new" });
-    }
-    for (const v of [false, { enabled: false }, null]) {
-      const r = clone(facts.config) as Raw;
-      r.config.features.brand_new = v;
-      expect(checkConfig(r, plan, home), JSON.stringify(v)).toBeNull();
-    }
-    // A key outside Decision 4 whose origin is a file.
-    const o = clone(facts.config) as Raw;
-    o.origins.model = { name: { type: "user", file: join(home, "config.toml") }, version: "x" };
-    expect(verdictOf(checkConfig(o, plan, home))).toMatchObject({ missing: "isolation", item: "configOrigin:model" });
-    // A layer with an empty `disabledReason` is not disabled.
-    const l = clone(facts.config) as Raw;
-    l.layers.push({ name: { type: "project", dotCodexFolder: "/w/.codex" }, version: "v", config: { model: "x" }, disabledReason: "" });
-    expect(verdictOf(checkConfig(l, plan, home))).toMatchObject({ item: "configLayer:project" });
   });
 
   test.skipIf(WIN)("probe_times_out", async () => {
