@@ -15,7 +15,8 @@
 // --replay --reference` (the test-hooks worker: the CPU reference over the worker's own
 // pictures) gives frames each PNG is within T1 of, and their T0 hashes equal
 // `layers-golden/t0.json`'s entry for these fixtures on this machine class. `E2E_LAYERS_BLESS=1`
-// rewrites the goldens (refused under CI); `E2E_LAYERS_PNG=<dir>` keeps the PNGs. Needs a GPU adapter (`FIN_GPU`) and the warmed font
+// rewrites the goldens (refused under CI); `E2E_LAYERS_PNG=<dir>` keeps the PNGs, and
+// `E2E_LAYERS_PERF=<n>` times warm looks (6D Task 26). Needs a GPU adapter (`FIN_GPU`) and the warmed font
 // cache (`FIN_FONT_CACHE`, as the look scenario's drawn captions); without either it is skipped,
 // unless `FIN_REQUIRE_GPU=1` or `FIN_REQUIRE_FONTS=1`.
 import { spawnSync } from "node:child_process";
@@ -82,6 +83,37 @@ function replayReference(dir) {
 function comparePairs(pairs) {
   const out = cargo(["run", "-q", "--release", "-p", "fin-workers", "--example", "reference_render", "--", "--pairs", ...pairs.flat()]);
   return JSON.parse(out.trim().split("\n").pop()).frames;
+}
+
+/** Nearest-rank `q` quantile of sorted `xs`. */
+const rank = (xs, q) => xs[Math.min(xs.length, Math.max(1, Math.ceil(q * xs.length))) - 1];
+const stats = (xs) => {
+  const s = [...xs].sort((a, b) => a - b);
+  return `median ${rank(s, 0.5).toFixed(0)} ms, p95 ${rank(s, 0.95).toFixed(0)} ms, max ${s[s.length - 1].toFixed(0)} ms (n ${s.length})`;
+};
+
+/**
+ * Warm `fin look` timings (6D Task 26, opt-in): after a warm-up look, `runs` one-frame looks
+ * cycling through the looked-at times, then `runs` looks of all five; each timed end to end by
+ * `fin`'s wall clock (the CLI, the RPC, the job and the worker's frame and PNG). Per frame: the
+ * one-frame looks' times, and each five-frame look's time over five. At the timeline's own size
+ * (1080 × 1920), `--originals`, as the scenario's look.
+ */
+async function lookPerf(sd, project, runs) {
+  const look = async (at) => {
+    const started = Date.now();
+    const r = await finAsync(sd, project, ["look", "--at", at.join(","), "--originals"]);
+    if (r.status !== 0) throw new Error(`fin look exited ${r.status}: ${r.text} ${r.stderr}`);
+    if (r.json.skipped.length > 0) throw new Error(`skipped in a timed look: ${JSON.stringify(r.json.skipped)}`);
+    return Date.now() - started;
+  };
+  await look(AT);
+  const single = [];
+  for (let i = 0; i < runs; i++) single.push(await look([AT[i % AT.length]]));
+  const perFrame = [];
+  for (let i = 0; i < runs; i++) perFrame.push((await look(AT)) / AT.length);
+  log(`perf fin look, one frame a look: ${stats(single)}`);
+  log(`perf fin look, five frames a look, per frame: ${stats(perFrame)}`);
 }
 
 /** Top-level layer kinds of a plan. */
@@ -247,6 +279,12 @@ export async function run() {
     const t0 = compared.map((c, i) => ({ at: AT[i], blake3: c.blake3 }));
     if (new Set(t0.map((x) => x.blake3)).size !== AT.length) throw new Error(`two looked-at times drew the same frame: ${JSON.stringify(t0)}`);
     checkT0(t0, fixtures);
+
+    const perfRuns = Number(process.env.E2E_LAYERS_PERF ?? 0);
+    if (perfRuns > 0) {
+      step(13, `E2E_LAYERS_PERF=${perfRuns}: warm fin look at the timeline's full size`);
+      await lookPerf(sd, project, perfRuns);
+    }
 
     log(`PASS layers in ${((Date.now() - started) / 1000).toFixed(1)}s`);
   } finally {
