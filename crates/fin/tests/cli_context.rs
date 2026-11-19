@@ -83,7 +83,6 @@ fn context_for_session() {
     assert_eq!(c["children"]["count"], 1, "{c}");
     assert_eq!(c["children"]["newest"][0]["id"], kid.id.as_str(), "{c}");
     assert_eq!(c["children"]["newest"][0]["role"], "fixer", "{c}");
-    // Notes come with 7G Task 7: the part is there and empty until then.
     assert_eq!(c["notes"], json!({ "count": 0, "newest": [] }), "{c}");
     assert_eq!(c["tries"], json!([]), "{c}");
     assert!(c.get("truncated").is_none(), "{c}");
@@ -158,10 +157,10 @@ fn context_under_800_tokens() {
     let (dir, project) = host.project();
     let s = host.open(&project, "draft");
     let ws = host.workspace(&dir, &s);
-    // 300 cards, 64 children and 200 tries (so the answer needs a cut). The 1,000 notes of Decision 15's fixture wait for
-    // 7G Task 7's `note` node (`fin note`); until then the store holds none.
+    // Decision 15's fixture: 300 cards, 64 children, 1,000 notes and 200 tries (so the answer
+    // needs a cut).
     let seeded = host.request(json!({
-        "op": "seed", "sessionId": s.id, "approvals": 300, "children": 64, "tries": 200,
+        "op": "seed", "sessionId": s.id, "approvals": 300, "children": 64, "tries": 200, "notes": 1000,
     }));
     let set = |k: &str| strings(&seeded[k]).into_iter().collect::<BTreeSet<_>>();
     let (cards, kids, tries) = (set("approvals"), set("children"), set("tries"));
@@ -174,6 +173,14 @@ fn context_under_800_tokens() {
     // Counts are totals, whatever the lists show.
     assert_eq!(c["approvals"]["open"], 300, "{c}");
     assert_eq!(c["children"]["count"], 64, "{c}");
+    assert_eq!(c["notes"]["count"], 1000, "{c}");
+    // Every note shown is a seeded one, cut to 200 characters by the server and whole.
+    let seeded_notes = strings(&seeded["notes"]);
+    for n in c["notes"]["newest"].as_array().unwrap() {
+        let text = n["text"].as_str().unwrap();
+        assert_eq!(text.chars().count(), 200, "{n}");
+        assert!(seeded_notes.iter().any(|p| text.starts_with(p.as_str())), "{n}");
+    }
     // Every entry shown is a seeded one, whole: nothing is cut inside a field.
     for a in c["approvals"]["newest"].as_array().unwrap() {
         assert!(cards.contains(a["id"].as_str().unwrap()), "{a}");

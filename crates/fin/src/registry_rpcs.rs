@@ -384,6 +384,8 @@ pub const ROWS: &[Row] = &[
         rpc_if!("agent.context", "only" => Match::Eq("budget")),
         NONE
     ),
+    // 7G Task 7: a session's own note.
+    row!("note", rpc!("agent.note"), NONE),
     row!("help", rpc!(), NONE),
     row!("whoami", rpc!(), NONE),
     row!("schema", rpc!(), NONE),

@@ -25,6 +25,7 @@ import { finError, toFinError } from "../errors.ts";
 import type { PolicyGate } from "../reviews/gate.ts";
 import { approvalHandlers } from "./approvals-rpc.ts";
 import { agentContext, type ContextProjects } from "./context.ts";
+import { agentNote } from "./notes.ts";
 import type { BranchReach } from "./reach.ts";
 import { rollbackGuard } from "./rollback.ts";
 import { projectsFilter, sessionInReach } from "./session-access.ts";
@@ -196,6 +197,9 @@ export function agentHandlers(deps: AgentRpcDeps) {
     // 7G Task 6: where the caller is (`context.ts`); a session sees its own.
     "agent.context": (req: { projectId: string; only?: "budget" }, options: Options) =>
       guard("agent.context", agentContext({ store, projects: deps.projects, budget: (s) => runtime.budgetOf(s).readings(), now: deps.now }, by(options), req)),
+    // 7G Task 7: a session's own note (`notes.ts`).
+    "agent.note": (req: { text: string }, options: Options) =>
+      guard("agent.note", agentNote({ store, dirOf: deps.projects.dirOf, append: (n) => runtime.appendNote(n) }, by(options), req)),
     "agent.self": (_: unknown, options: Options) => guard("agent.self", Effect.flatMap(selfOf(store, options), (s) => sync(() => selfView(store, s)))),
     /**
      * `record` a try (its branch must be in the session's subtree), make one (or the root) the

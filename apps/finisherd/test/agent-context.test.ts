@@ -1,7 +1,7 @@
 // `agent.context` (plan 7G Task 6, Decision 15): one server view of where the caller is. A
 // session sees its project, its default branch and head, itself, its budget per kind (the
 // ledger's three and the run's two call caps; no render minutes, OD10), its own open cards, its
-// own children and its notes (none until Task 7); a person sees the project and `main`. Against
+// own children and its notes (`agent-note.test.ts`); a person sees the project and `main`. Against
 // a real server, each session calling with its own credential.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -86,7 +86,7 @@ describe("agent.context", () => {
     expect(got.budget!.toolCalls.limit).toBe(DEFAULT_BUDGET.toolCallsPerRun);
     expect(got.approvals).toEqual({ open: 1, newest: [{ id: asked.id, kind: "rule", command: "checkpoint" }] });
     expect(got.children).toEqual({ count: 1, newest: [{ id: kid.id, role: "fixer", status: kid.status }] });
-    // Notes arrive with 7G Task 7; until then the part is there and empty.
+    // No note yet (`agent-note.test.ts` has the notes).
     expect(got.notes).toEqual({ count: 0, newest: [] });
     expect(got.tries).toEqual([]);
   });

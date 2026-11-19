@@ -23,8 +23,9 @@
 //   {op: "interrupt", sessionId, by?}              → {statusReason}: `agent.session.interrupt` by the
 //     session `by` (its agent principal) or else a person (7B Decision 16 as amended 2026-11-13)
 //   {op: "waitNode", sessionId, kind}              → {}: once the session has a node of `kind` (≤ 10 s)
-//   {op: "seed", sessionId, approvals, children, tries} → {approvals, children, tries}: that many open
-//     cards, child sessions and recorded tries on the session, straight into the store (7G Task 6)
+//   {op: "seed", sessionId, approvals, children, tries, notes?} → {approvals, children, tries, notes}: that
+//     many open cards, child sessions, recorded tries and `note` nodes (7G Task 7) on the session,
+//     straight into the store (7G Task 6)
 // A failure answers {error: {code, message}}.
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -63,7 +64,7 @@ type Request =
   | { op: "listener" }
   | { op: "interrupt"; sessionId: string; by?: string }
   | { op: "waitNode"; sessionId: string; kind: string }
-  | { op: "seed"; sessionId: string; approvals: number; children: number; tries: number };
+  | { op: "seed"; sessionId: string; approvals: number; children: number; tries: number; notes?: number };
 
 async function handle(r: Request): Promise<unknown> {
   const c = core!;
@@ -120,7 +121,7 @@ async function handle(r: Request): Promise<unknown> {
 }
 
 /** `seed`: cards, children and tries on one session, for `fin context`'s size test. */
-async function seed(c: AgentCore, r: { sessionId: string; approvals: number; children: number; tries: number }) {
+async function seed(c: AgentCore, r: { sessionId: string; approvals: number; children: number; tries: number; notes?: number }) {
   const s = c.store.get(r.sessionId)!;
   if (c.store.activeRun(s.id) === null) c.store.startRun(s.id, { trigger: "prompt" });
   const approvals: string[] = [];
@@ -142,7 +143,15 @@ async function seed(c: AgentCore, r: { sessionId: string; approvals: number; chi
     c.store.recordTry(s.id, `seed-try-${i}`);
     tries.push(`seed-try-${i}`);
   }
-  return { approvals, children, tries };
+  // Notes of 230 characters (over the context's 200), the number first so each is told apart.
+  const notes: string[] = [];
+  const runId = c.store.activeRun(s.id)!;
+  for (let i = 0; i < (r.notes ?? 0); i++) {
+    const text = `seed.note-${i} ${"n".repeat(210)}`;
+    await c.store.appendNode({ sessionId: s.id, runId, kind: "note", payload: { text } });
+    notes.push(`seed.note-${i} `);
+  }
+  return { approvals, children, tries, notes };
 }
 
 let busy = false;

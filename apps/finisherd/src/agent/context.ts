@@ -11,11 +11,12 @@
 //   a person's default branch and tries are `fin`'s own `fin-config.json`, so `fin` puts them in.
 // - **Budget:** the ledger's tokens, money and wall clock (`limit`, `used`, `reserved`, `left`)
 //   and the current run's model and tool calls against their caps. No render minutes (OD10).
-// - Notes are the `note` nodes of 7G Task 7: until then the part is there and empty.
-import { type AgentContextPayload, type AgentContextSuccess, CONTEXT_NEWEST, type ContextBudget, type ContextBudgetLine, type FinError, type Principal, type Session } from "@finisher/contracts";
+// - Notes are the `note` nodes of 7G Task 7 (`notes.ts`): their count and the newest 5, each text
+//   cut to 200 characters (code points; a note over the node's inline size is read from its blob).
+import { type AgentContextPayload, type AgentContextSuccess, CONTEXT_NEWEST, CONTEXT_NOTE_CHARS, type ContextBudget, type ContextBudgetLine, type FinError, type Principal, type Session } from "@finisher/contracts";
 import type { BranchView } from "@finisher/core-types";
 import { Effect } from "effect";
-import { finError } from "../errors.ts";
+import { attempt, finError } from "../errors.ts";
 import type { Reading } from "./budget.ts";
 import { heldBudgetCard } from "./budget-card.ts";
 import type { BudgetKind } from "./ledger.ts";
@@ -25,6 +26,8 @@ import type { AgentStore } from "./store.ts";
 export interface ContextProjects {
   readonly branches: (projectId: string) => Effect.Effect<ReadonlyArray<BranchView>, FinError>;
   readonly snapshot: (projectId: string, branch: string) => Effect.Effect<{ readonly rev: number; readonly project: unknown }, FinError>;
+  /** The project's folder (`fin note` writes the session's workspace in it). */
+  readonly dirOf: (projectId: string) => string | undefined;
 }
 
 export interface ContextDeps {
@@ -72,6 +75,19 @@ function where(deps: ContextDeps, projectId: string, branchId: string) {
   });
 }
 
+/** The session's notes: how many, the newest with their text cut to `CONTEXT_NOTE_CHARS` characters. */
+function notesOf(deps: ContextDeps, s: Session) {
+  return attempt(async () => {
+    const newest = await Promise.all(
+      deps.store.notes.newest(s.id, CONTEXT_NEWEST).map(async (n) => {
+        const text = ((await deps.store.payload(n)) as { text?: unknown } | null)?.text;
+        return { node: n.id, at: n.createdAt, text: typeof text === "string" ? Array.from(text).slice(0, CONTEXT_NOTE_CHARS).join("") : "" };
+      }),
+    );
+    return { count: deps.store.notes.count(s.id), newest };
+  });
+}
+
 function sessionView(deps: ContextDeps, s: Session): Effect.Effect<AgentContextSuccess, FinError> {
   return Effect.gen(function* () {
     const state = deps.store.state(s.id);
@@ -96,7 +112,7 @@ function sessionView(deps: ContextDeps, s: Session): Effect.Effect<AgentContextS
       budget: budgetOf(deps, s),
       approvals: { open: open.length, newest: open.slice(0, CONTEXT_NEWEST).map((a) => ({ id: a.id, kind: a.kind, ...commandOf(a.subject) })) },
       children: { count: children.length, newest: newestChildren.map((c) => ({ id: c.id, role: c.role, status: c.status })) },
-      notes: { count: 0, newest: [] },
+      notes: yield* notesOf(deps, s),
       tries: [...state.tries].reverse().map((t) => display(t.branch)),
     };
   });

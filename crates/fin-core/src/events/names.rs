@@ -157,6 +157,7 @@ pub static CLI_COMMANDS: NameTable = NameTable::new(
         "media.thumbs",
         "media.wave",
         "merge",
+        "note",
         "param.set",
         "plugin.commands",
         "plugin.disable",

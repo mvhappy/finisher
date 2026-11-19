@@ -179,6 +179,7 @@ enum Cmd {
     Whoami,
     Context,
     Budget,
+    Note(commands::note::NoteArgs),
     Help {
         topic: Option<String>,
     },
@@ -416,6 +417,7 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
         Some(Cmd::Try(a)) => commands::try_cmd::run(backend()?.as_ref(), g, &a),
         Some(Cmd::Whoami) => commands::whoami::run(),
         Some(Cmd::Context) => commands::context::context(backend()?.as_ref(), g),
+        Some(Cmd::Note(a)) => commands::note::run(backend()?.as_ref(), &a),
         Some(Cmd::Budget) => commands::context::budget(backend()?.as_ref()),
         Some(Cmd::Batch) => {
             let mut input = String::new();

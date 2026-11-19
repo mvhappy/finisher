@@ -4,7 +4,7 @@
 //! to `registry_agent_tests.rs`, which pins `write`, `mutates` and the global flags per row and
 //! fails a row it does not list).
 
-use crate::commands::context;
+use crate::commands::{context, note};
 use crate::registry::{Command, schema_of};
 
 pub const AGENT7G_COMMANDS: &[Command] = &[
@@ -26,6 +26,16 @@ pub const AGENT7G_COMMANDS: &[Command] = &[
         write: false,
         mutates: false,
         schema: || schema_of::<context::NoArgs>("budget"),
+    },
+    // Task 7: a note changes the session's own record, no project write: not keyed, no dry run.
+    Command {
+        name: "note",
+        group: "session",
+        args: "<text>|-",
+        summary: "keep a short note of your own (<=16 KiB; - reads stdin): shown by fin context",
+        write: false,
+        mutates: true,
+        schema: || schema_of::<note::NoteArgs>("note"),
     },
 ];
 
