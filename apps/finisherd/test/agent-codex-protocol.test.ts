@@ -34,6 +34,7 @@ import {
   type ServerReply,
   type ServerRequest,
 } from "../src/agent/codex/rpc.ts";
+import { codexInstanceNotices, codexSandboxNotices } from "../src/agent/codex/notices.ts";
 
 const REPO = fileURLToPath(new URL("../../../", import.meta.url));
 const FIXTURES = fileURLToPath(new URL("./fixtures/codex/", import.meta.url));
@@ -814,6 +815,29 @@ describe("Task 9S notifications (§3.2)", () => {
     expect(unknownsIn(odd)).toEqual(["$.params.action=teleport"]);
     const { review: _, ...noReview } = SAMPLES["item/autoApprovalReview/completed"] as Record<string, unknown>;
     expect(isFin(decodeNotification("item/autoApprovalReview/completed", noReview))).toBe(true);
+  });
+
+  it("windows_sandbox_notices_surfaced", () => {
+    // Q-W: Codex's own Windows sandbox notices become `notice {codexWindowsSandbox}`, details
+    // capped; nothing else is stored or acted on. Other notifications are not this module's.
+    const setup = decodeNotification("windowsSandbox/setupCompleted", SAMPLES["windowsSandbox/setupCompleted"]) as ServerNotification;
+    expect(codexSandboxNotices(setup)).toEqual([{ type: "notice", name: "codexWindowsSandbox", details: { event: "setupCompleted", mode: "unelevated", success: false, error: "setup failed" } }]);
+    const warn = decodeNotification("windows/worldWritableWarning", { samplePaths: Array.from({ length: 40 }, (_, i) => `C:\\w\\${"x".repeat(600)}${i}`), extraCount: 3, failedScan: true }) as ServerNotification;
+    const [n] = codexSandboxNotices(warn);
+    expect(n).toMatchObject({ type: "notice", name: "codexWindowsSandbox", details: { event: "worldWritableWarning", extraCount: 3, failedScan: true } });
+    const d = (n as { details: { samplePaths: string[] } }).details;
+    expect(d.samplePaths.length).toBe(10);
+    expect(d.samplePaths.every((p) => p.length <= 512)).toBe(true);
+    const long = decodeNotification("windowsSandbox/setupCompleted", { mode: "elevated", success: false, error: "e".repeat(5000) }) as ServerNotification;
+    expect(((codexSandboxNotices(long)[0] as { details: { error: string } }).details.error).length).toBe(1024);
+    expect(codexSandboxNotices(decodeNotification("guardianWarning", SAMPLES.guardianWarning) as ServerNotification)).toEqual([]);
+    // AM-8's fallback and the mode are on the record once per instance (AM-1).
+    expect(codexInstanceNotices({ mode: "manual", codexSandbox: "unavailable" })).toEqual([
+      { type: "notice", name: "permissionMode", details: { harness: "codex", mode: "manual" } },
+      { type: "notice", name: "codexSandbox", details: { harness: "codex", status: "unavailable" } },
+    ]);
+    expect(codexInstanceNotices({ mode: "auto", codexSandbox: "ok" })).toEqual([{ type: "notice", name: "permissionMode", details: { harness: "codex", mode: "auto" } }]);
+    expect(codexInstanceNotices({ mode: "auto", codexSandbox: "notProbed" })).toEqual([{ type: "notice", name: "permissionMode", details: { harness: "codex", mode: "auto" } }]);
   });
 
   it("windows_sandbox_requests_never_sent", () => {
