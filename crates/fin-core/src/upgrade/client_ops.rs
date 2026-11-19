@@ -1,0 +1,231 @@
+//! Client-op upcasters (arch D45, D39; plugins-first-class §3.14, §7.5; #311): ops a client
+//! wrote at an older model schema, brought up to `SCHEMA_VERSION` before they decode, so the
+//! promise of one host-API major back holds for writes. A plugin's ops come through here today
+//! (`fin-node` `plugin_calls.rs`); `fin`, the WASM client and the mobile client adopt it with
+//! sub-project 9 (they keep `client_tx_upgrades` until then).
+//!
+//! Each step from schema `v` to `v + 1` is either a table entry ([`ClientOpStep`]), which
+//! rewrites the ops as JSON (so a shape the current types no longer decode can still be read),
+//! or an identity declared in [`super::CLIENT_TX_IDENTITY_FROM`], the one list of identity
+//! steps (a schema bump adds its `from` there). Anything else is a breaking step (D39): ops
+//! from below it cannot be read. The table is empty today: every step from 2 up is an
+//! identity, and 1 → 2 is `ops::normalize`'s, for client transactions older than any plugin.
+//! A later non-identity step adds an entry with a golden test (old ops in, new ops out). Pure
+//! `serde_json`: it builds for WASM.
+
+use serde_json::{Value, json};
+
+use super::CLIENT_TX_IDENTITY_FROM;
+use crate::error::CoreError;
+use crate::model::SCHEMA_VERSION;
+
+/// Converts client ops (a JSON array) at schema `from` to `from + 1`.
+pub(crate) struct ClientOpStep {
+    pub(crate) from: u32,
+    pub(crate) run: fn(Value) -> Result<Value, CoreError>,
+}
+
+/// The steps that are not identities for client ops: none yet.
+const CLIENT_OP_STEPS: &[ClientOpStep] = &[];
+
+/// Whether client ops at schema `from` can be brought to `SCHEMA_VERSION` (the current one
+/// included; a newer one never).
+pub fn client_ops_readable(from: u32) -> bool {
+    readable(
+        from,
+        CLIENT_OP_STEPS,
+        CLIENT_TX_IDENTITY_FROM,
+        SCHEMA_VERSION,
+    )
+}
+
+/// `ops` (a JSON array of client ops at schema `from`) at `SCHEMA_VERSION`; a version with no
+/// path up is `SCHEMA_VERSION` naming both (`expected`, `actual`).
+pub fn upcast_client_ops(from: u32, ops: Value) -> Result<Value, CoreError> {
+    upcast_with(
+        from,
+        ops,
+        CLIENT_OP_STEPS,
+        CLIENT_TX_IDENTITY_FROM,
+        SCHEMA_VERSION,
+    )
+}
+
+/// A client tx's JSON (`{schemaVersion, ops, …}`) brought to `SCHEMA_VERSION` in place: its
+/// `ops` upcast and its `schemaVersion` stamped; without `schemaVersion`, or at the current
+/// one, it is left as it is. A schema it cannot read is `SCHEMA_VERSION` naming both, and
+/// leaves `tx` untouched.
+pub fn upcast_client_tx(tx: &mut Value) -> Result<(), CoreError> {
+    let Some(at) = tx.get("schemaVersion").and_then(Value::as_u64) else {
+        return Ok(());
+    };
+    let unread = || {
+        CoreError::new(
+            "SCHEMA_VERSION",
+            format!("ops of model schema {at} cannot be read at schema {SCHEMA_VERSION}"),
+        )
+        .with_details(json!({ "expected": SCHEMA_VERSION, "actual": at }))
+    };
+    let from = u32::try_from(at).map_err(|_| unread())?;
+    if from == SCHEMA_VERSION {
+        return Ok(());
+    }
+    if !client_ops_readable(from) {
+        return Err(unread());
+    }
+    let ops = upcast_client_ops(from, tx["ops"].take())?;
+    tx["ops"] = ops;
+    tx["schemaVersion"] = json!(SCHEMA_VERSION);
+    Ok(())
+}
+
+fn readable(from: u32, steps: &[ClientOpStep], identity: &[u32], to: u32) -> bool {
+    from <= to && (from..to).all(|v| steps.iter().any(|s| s.from == v) || identity.contains(&v))
+}
+
+fn upcast_with(
+    from: u32,
+    mut ops: Value,
+    steps: &[ClientOpStep],
+    identity: &[u32],
+    to: u32,
+) -> Result<Value, CoreError> {
+    if !readable(from, steps, identity, to) {
+        return Err(CoreError::new(
+            "SCHEMA_VERSION",
+            format!("ops of model schema {from} cannot be read at schema {to}"),
+        )
+        .with_details(json!({ "expected": to, "actual": from })));
+    }
+    for v in from..to {
+        if let Some(step) = steps.iter().find(|s| s.from == v) {
+            ops = (step.run)(ops)?;
+        }
+    }
+    Ok(ops)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A synthetic non-identity step 3 → 4: `x.old` becomes `x.new` with its `n` doubled.
+    fn rename(mut ops: Value) -> Result<Value, CoreError> {
+        for op in ops.as_array_mut().expect("an array") {
+            if op["op"] == "x.old" {
+                op["op"] = json!("x.new");
+                op["n"] = json!(op["n"].as_i64().unwrap_or(0) * 2);
+            }
+        }
+        Ok(ops)
+    }
+
+    const STEPS: &[ClientOpStep] = &[ClientOpStep {
+        from: 3,
+        run: rename,
+    }];
+
+    #[test]
+    fn steps_and_identities_carry_ops_up() {
+        let ops = json!([{ "op": "x.old", "n": 2 }, { "op": "y", "n": 1 }]);
+        // 2 → 3 identity, 3 → 4 the step, 4 → 5 identity.
+        let up = upcast_with(2, ops.clone(), STEPS, &[2, 4], 5).unwrap();
+        assert_eq!(
+            up,
+            json!([{ "op": "x.new", "n": 4 }, { "op": "y", "n": 1 }])
+        );
+        // Already current: unchanged.
+        assert_eq!(upcast_with(5, ops.clone(), STEPS, &[2, 4], 5).unwrap(), ops);
+        // From above the step: identities only.
+        assert_eq!(upcast_with(4, ops.clone(), STEPS, &[2, 4], 5).unwrap(), ops);
+    }
+
+    #[test]
+    fn a_breaking_step_or_a_newer_schema_is_refused_naming_both() {
+        let ops = json!([]);
+        for from in [1, 6] {
+            let e = upcast_with(from, ops.clone(), STEPS, &[2, 4], 5).unwrap_err();
+            assert_eq!(
+                (e.code.as_str(), &e.details),
+                ("SCHEMA_VERSION", &json!({ "expected": 5, "actual": from }))
+            );
+            assert!(!readable(from, STEPS, &[2, 4], 5));
+        }
+    }
+
+    /// The table and the identity list never both claim a step, and every entry lies below the
+    /// current schema.
+    #[test]
+    fn the_table_and_the_identities_are_disjoint() {
+        for s in CLIENT_OP_STEPS {
+            assert!(
+                !CLIENT_TX_IDENTITY_FROM.contains(&s.from),
+                "step {} is in both",
+                s.from
+            );
+            assert!(s.from >= 1 && s.from < SCHEMA_VERSION, "step {}", s.from);
+        }
+    }
+
+    /// A client tx at an older schema the table reads is brought up before it decodes and
+    /// stamped; the current one and one without `schemaVersion` are left; schema 1 and a newer
+    /// one are refused, `tx` untouched (#311).
+    #[test]
+    fn a_client_tx_is_upcast_in_place() {
+        let ops =
+            json!([{ "op": "marker.add", "timeline": "t1", "id": "m1", "at": "1", "label": "x" }]);
+        let mut old = json!({ "kind": "tx", "schemaVersion": 2, "ops": ops });
+        upcast_client_tx(&mut old).unwrap();
+        assert_eq!(
+            (&old["schemaVersion"], &old["ops"]),
+            (&json!(SCHEMA_VERSION), &ops)
+        );
+        for mut same in [
+            json!({ "schemaVersion": SCHEMA_VERSION, "ops": ops }),
+            json!({ "ops": ops }),
+        ] {
+            let before = same.clone();
+            upcast_client_tx(&mut same).unwrap();
+            assert_eq!(same, before);
+        }
+        for at in [1, u64::from(SCHEMA_VERSION) + 1, u64::MAX] {
+            let mut v = json!({ "schemaVersion": at, "ops": ops });
+            let e = upcast_client_tx(&mut v).unwrap_err();
+            assert_eq!(
+                (e.code.as_str(), &e.details),
+                (
+                    "SCHEMA_VERSION",
+                    &json!({ "expected": SCHEMA_VERSION, "actual": at })
+                )
+            );
+            assert_eq!(v["ops"], ops, "a refused tx is left as it was");
+        }
+    }
+
+    /// The field check runs on the upcast ops: a typo key in an older-schema op is still refused.
+    #[test]
+    fn a_typo_in_an_older_schema_op_is_still_refused() {
+        let mut tx = json!({ "schemaVersion": 2,
+                             "ops": [{ "op": "marker.add", "timeline": "t1", "id": "m1", "at": "1", "label": "x", "colour": "red" }] });
+        upcast_client_tx(&mut tx).unwrap();
+        let ops: Vec<crate::Op> = serde_json::from_value(tx["ops"].clone()).unwrap();
+        assert!(crate::check_ops_fields(&tx["ops"], &ops).is_err());
+    }
+
+    /// Today's behaviour, unchanged: the current schema and every identity-reachable older one
+    /// read; schema 1 and a newer one do not (the same as `client_tx_upgrades`).
+    #[test]
+    fn todays_window_is_the_identity_window() {
+        assert!(client_ops_readable(SCHEMA_VERSION));
+        for v in 1..SCHEMA_VERSION {
+            assert_eq!(
+                client_ops_readable(v),
+                super::super::client_tx_upgrades(v),
+                "{v}"
+            );
+        }
+        assert!(!client_ops_readable(SCHEMA_VERSION + 1));
+        let ops = json!([{ "op": "marker.add", "id": "m" }]);
+        assert_eq!(upcast_client_ops(2, ops.clone()).unwrap(), ops);
+    }
+}

@@ -2,9 +2,9 @@
 
 Goal: curated `fin_plugin_sdk::model` re-export with a recorded-set gate; host upcasts older plugins' ops through `fin_core::upgrade::client_ops` (plan Task 3).
 
-Status: plan and Fable review done; implementing test-first.
+Status: implemented (sdk model + gate, fin-core client_ops, plugin_calls upcast, example, specs); Rust tests green.
 
-Next step: tests (sdk public_api, fin-core client_ops, fin-node plugin_calls), then code, specs.
+Next step: native build + TS plugin tests, full set, Codex review.
 
 Parked-file edits: crates/fin-core/src/upgrade/mod.rs (sp7g-d9-model): one `pub mod client_ops;` line only.
 
@@ -12,4 +12,4 @@ For whoever lands after sp7g-d9-model / sp6e-j (host API 1.5.0): sp7g-d9-model's
 
 Blockers/questions: none.
 
-Last verification: none yet.
+Last verification: cargo test fin-plugin-sdk, fin-core client_ops; clippy fin-core fin-node fin-plugin-sdk example-rust-tools -D warnings clean.
