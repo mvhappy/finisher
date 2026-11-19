@@ -483,7 +483,10 @@ fn purge_removes_every_holder_and_the_legacy_layout() {
     fx.store
         .commit(&plan.plan_id, &plan.digest, &OK, NOW)
         .unwrap();
-    assert_eq!(fx.store.data_dir(&id), fx.plugins().join("pdata/@acme/pack"));
+    assert_eq!(
+        fx.store.data_dir(&id),
+        fx.plugins().join("pdata/@acme/pack")
+    );
     let kept = [
         fx.plugins().join("pdata/@acme/pack/_/owner"),
         fx.plugins().join("pdata/@acme/pack/p1/session-01ABC"),
@@ -500,5 +503,8 @@ fn purge_removes_every_holder_and_the_legacy_layout() {
         assert!(!d.exists(), "{}", d.display());
     }
     assert!(!fx.plugins().join("data/@acme/pack").exists());
-    assert!(other.join("state.json").exists(), "another plugin's data stays");
+    assert!(
+        other.join("state.json").exists(),
+        "another plugin's data stays"
+    );
 }

@@ -37,11 +37,8 @@ fn is_render_node(p: &Path) -> bool {
 
 /// Whether `part` is a plain name as finisherd writes one (`[A-Za-z0-9_][A-Za-z0-9._-]*`).
 fn is_plain_part(part: &str) -> bool {
-    let mut chars = part.chars();
-    chars
-        .next()
-        .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
-        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+    let ok = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-');
+    part.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_') && part.chars().all(ok)
 }
 
 /// Whether `p` is exactly a plugin data directory under one of [`PLUGIN_DATA_ROOTS`]: plain
@@ -51,15 +48,16 @@ fn is_plugin_data(p: &Path, server_data: &Path) -> bool {
         p.strip_prefix(under(server_data, root)).is_ok_and(|rest| {
             let parts: Vec<_> = rest.components().collect();
             parts.len() == *depth
-                && parts.iter().enumerate().all(|(i, c)| match c {
-                    Component::Normal(n) => n.to_str().is_some_and(|n| {
-                        if i == 0 {
-                            n.strip_prefix('@').is_some_and(is_plain_part)
-                        } else {
-                            is_plain_part(n)
-                        }
-                    }),
-                    _ => false,
+                && parts.iter().enumerate().all(|(i, c)| {
+                    let Component::Normal(n) = c else {
+                        return false;
+                    };
+                    let n = n.to_str().unwrap_or("");
+                    is_plain_part(if i == 0 {
+                        n.strip_prefix('@').unwrap_or("")
+                    } else {
+                        n
+                    })
                 })
         })
     })
@@ -575,42 +573,5 @@ mod tests {
                 "{cwd}"
             );
         }
-    }
-
-    /// The request 8B's `plugin` family sends (sp8b Task 4; `apps/finisherd/src/plugins/host/`,
-    /// whose test pins the same shape): `cwd` and `TMPDIR` its key's private temp under
-    /// `<serverData>/plugins/tmp/`, the package as the one store grant, the Node runtime read
-    /// outside server data, and with `fs pluginData` the caller's data directory: exactly
-    /// `plugins/pdata/@pub/name/<project|_>/<holder>`, read or read-write (audit PLUG-2; #310).
-    #[cfg(unix)]
-    #[test]
-    fn the_plugin_familys_request_maps_onto_the_plugin_input() {
-        let tmp = "/srv/fin/plugins/tmp/0123456789abcdef0123456789abcdef";
-        let pkg = "/srv/fin/plugins/store/@acme/tool/1.0.0-abc";
-        let mut r = req(
-            "plugin",
-            tmp,
-            tmp,
-            vec![
-                g(tmp, FileMode::ReadWrite),
-                g(pkg, FileMode::Read),
-                g("/opt/node/bin/node", FileMode::Read),
-            ],
-        );
-        r.profile = Profile::Plugin;
-        let i = plugin_input(&r, Path::new(SD), Path::new("/home/u")).unwrap();
-        assert_eq!(i.store_dir, Path::new(pkg));
-        assert_eq!(i.tmp, Path::new(tmp));
-        assert_eq!(i.call_dir, Path::new(tmp));
-        assert_eq!(i.system, [PathBuf::from("/opt/node/bin/node")]);
-        assert_eq!(i.plugin_data, None);
-        // With `fs pluginData`, its data directory (every case: `grants_data_tests.rs`).
-        let mut data = r.clone();
-        data.grants.push(g(
-            "/srv/fin/plugins/pdata/@acme/tool/p1/owner",
-            FileMode::ReadWrite,
-        ));
-        let i = plugin_input(&data, Path::new(SD), Path::new("/home/u")).unwrap();
-        assert!(i.plugin_data.is_some_and(|d| d.write));
     }
 }

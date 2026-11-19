@@ -263,8 +263,7 @@ impl Store {
         if purge_data {
             for data in [self.data_dir(id), self.legacy_data_dir(id)] {
                 if data.exists() {
-                    fs::remove_dir_all(&data)
-                        .map_err(|e| RegistryError::io("remove", &data, e))?;
+                    fs::remove_dir_all(&data).map_err(|e| RegistryError::io("remove", &data, e))?;
                 }
             }
         }
