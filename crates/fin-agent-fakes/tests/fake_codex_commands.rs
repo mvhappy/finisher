@@ -196,6 +196,21 @@ fn fake_patch_routes_by_policy_and_reviewer() {
 }
 
 #[test]
+fn fake_patch_to_a_sibling_sharing_the_cwd_prefix_is_outside() {
+    // `<cwd>x/...` shares the cwd's text prefix but not its path components: outside, reviewed.
+    let dir = Dir::new("sibling");
+    let sibling = format!("{}x/escape.txt", dir.work().display());
+    let changes = json!([{"path": sibling, "kind": {"type": "add"}, "diff": "x\n"}]);
+    let steps = json!([{"patch": {"changes": changes, "itemId": "p_sib", "guardian": "denied"}}]);
+    let (c, lines) = one_turn(&dir, steps, AUTO, &D4_ARGS);
+    let done = of(&lines, "item/autoApprovalReview/completed");
+    assert_eq!(done.len(), 1, "the sibling patch is reviewed");
+    assert_eq!(done[0]["params"]["targetItemId"], "p_sib");
+    assert!(!std::path::Path::new(&sibling).exists());
+    drop(c);
+}
+
+#[test]
 fn fake_auto_review_without_guardian_feature_asks_the_client_and_records_it() {
     // Finisher never sends this pair (`--disable guardian_approval` with `auto_review`); the
     // fake records it so the tests can assert it never happens.

@@ -170,7 +170,7 @@ export interface CodexLaunch { argv: string[]; mode: CodexMode; codexSandbox: Co
 export function threadResumeParams(l: CodexLaunch, threadId: string): ThreadResumeParams;  // the settings common with start (the mode's three among them); never ephemeral, serviceName
 export function codexLaunch(s: Session, spec: SessionSpec, probe: CodexProbe, os: NodeJS.Platform, o: { mode: CodexMode; binary?; features?; host? }): CodexLaunch;  // Task 9S: the mode (AM-1)
 // apps/finisherd/src/agent/codex/probe.ts
-export interface CodexProbe { version: string; codexSandbox: "ok" | "unavailable" | "blocksFin" | "notProbed"; finSocketRoot?: true; models: readonly CliModel[] }  // Task 9S; probed per mode and FIN_SERVER kind
+export interface CodexProbe { version: string; mode: CodexMode; finServer: "socket" | "pipe" | "tcp"; codexSandbox: "ok" | "unavailable" | "blocksFin" | "notProbed"; models: readonly CliModel[] }  // Task 9S; per mode and FIN_SERVER kind, codexLaunch refuses another's
 export function checkInstance(facts: InstanceFacts, plan: CodexLaunch): FinError | null;
 // apps/finisherd/src/agent/codex/adapter.ts
 export function CodexAdapter(deps: CodexDeps): ProviderAdapter;      // harness "codex"

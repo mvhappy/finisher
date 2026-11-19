@@ -1491,8 +1491,8 @@ and fetched by `pnpm codex:pin` (never committed). **Never shipped:** the packag
 generated app-server JSON schema and the feature list of that binary (Apache-2.0 data), with
 `LICENSE` (the Apache License 2.0) and `NOTICE` taken from the `rust-v0.167.0` tag of
 github.com/openai/codex (the npm packages carry neither).
-**Ported** (sub-project 7E, Task 9S; plan AM-17): Codex's known-safe rule for commands in manual
-mode, read from `codex-rs/core/src/exec_policy.rs` and its tests (`exec_policy_tests.rs`) at the
+**Interface for** (sub-project 7E, Task 9S; plan AM-17): Codex's known-safe rule for commands in
+manual mode, read from `codex-rs/core/src/exec_policy.rs` and its tests (`exec_policy_tests.rs`) at the
 `rust-v0.167.0` tag, into `apps/finisherd/src/agent/codex/known-safe.ts` with a test table from
 the same tests. 0.167.0 has no built-in list (a command no exec-policy rule matches prompts under
 `untrusted`), so the port is that rule, under the Apache License 2.0 and the NOTICE below.

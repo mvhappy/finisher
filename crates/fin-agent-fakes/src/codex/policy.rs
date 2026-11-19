@@ -72,14 +72,16 @@ pub fn route(asks: bool, reviewer: &str, guardian_on: bool) -> Route {
     }
 }
 
-/// A patch writes outside `cwd` when a path is absolute and not under it, or climbs out.
+/// A patch writes outside `cwd` when a path climbs out (`..`) or is absolute and not under it,
+/// compared by path components (`<cwd>x/…` is a sibling, not inside).
 pub fn patch_outside(cwd: &str, changes: &[Value]) -> bool {
+    let cwd = std::path::Path::new(cwd);
     changes.iter().any(|c| {
         let paths = [c["path"].as_str(), c["kind"]["move_path"].as_str()];
         paths.into_iter().flatten().any(|p| {
             let climbs = p.split(['/', '\\']).any(|seg| seg == "..");
-            let abs = p.starts_with('/') || p.starts_with('\\') || p.get(1..3) == Some(":\\");
-            climbs || (abs && !p.starts_with(cwd))
+            let path = std::path::Path::new(p);
+            climbs || (path.is_absolute() && !path.starts_with(cwd))
         })
     })
 }
