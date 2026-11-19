@@ -125,8 +125,9 @@ async function rig(): Promise<Rig> {
     rmSync(serverData, { recursive: true, force: true });
   });
   const { projectId } = await Effect.runPromise(projects.create(join(serverData, "p"), "Dev", "30"));
-  await Effect.runPromise(projects.commit(projectId, tx("t-asset", 0, [addAsset()])));
-  await Effect.runPromise(projects.commit(projectId, tx("t-base", 1, [insert(0, 5)])));
+  const added = (await Effect.runPromise(projects.commit(projectId, tx("t-asset", 0, [addAsset()])))) as { bindings: Record<string, string> };
+  // The asset's whole id: minted ids carry a device tag, so a bare `a1` names nothing.
+  await Effect.runPromise(projects.commit(projectId, tx("t-base", 1, [insert(0, 5, added.bindings["$a"])])));
 
   const connections = new Connections("socket", () => "/sd/run/fin.sock");
   connections.attach(1, { close() {}, closeAfterReply() {}, terminate() {} });
