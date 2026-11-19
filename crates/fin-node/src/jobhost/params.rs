@@ -6,8 +6,7 @@ use fin_jobs::kinds::{find, schema_as, validate_as};
 use fin_media::jobs::{
     CapabilitiesParams, FramesParams, ListenParams, LookParams, MatteEncodeParams, PcmParams,
     ProbeDeepParams, ProxyParams, RenderParams, ShaderCacheParams, SvgCheckParams,
-    TemplateCheckParams,
-    TestMatteProducerParams, ThumbsParams, WaveParams,
+    TemplateCheckParams, TestMatteProducerParams, ThumbsParams, WaveParams,
 };
 use napi_derive::napi;
 use serde_json::{Value, json};
