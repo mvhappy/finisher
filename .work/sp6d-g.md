@@ -15,4 +15,4 @@ goldens, CI) and Task 26 (Linux validation, spec §28). Task 27 (6D as built) is
 - none
 
 ## Last verification
-- See the final report: replay tests, clippy, gates, pnpm e2e on the final commit.
+- fin-workers --features test-hooks 469/0; clippy fin-workers, fin-compositor, fin-captions; gates 41; pnpm e2e 21 scenarios; gate tests 15.
