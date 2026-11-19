@@ -12,7 +12,7 @@ const CLI = fileURLToPath(new URL("./cli.ts", import.meta.url));
 const run = (...args: string[]) => spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8" });
 
 const COMMANDS = ["plan", "run", "resume", "report", "check", "fixtures"];
-const STUBS = ["plan", "run", "resume", "check"];
+const STUBS = ["plan", "check"];
 
 describe("pnpm eval", () => {
   it("eval_cli_prints_usage", () => {
@@ -36,6 +36,36 @@ describe("pnpm eval", () => {
       const r = run(c);
       expect(r.status, c).toBe(1);
       expect(r.stderr).toMatch(new RegExp(`eval ${c}: not implemented yet \\(plan 7H Task \\d+\\)`));
+    }
+  });
+});
+
+describe("pnpm eval run and resume", () => {
+  it("refuse bad options as usage errors", () => {
+    for (const [args, want] of [
+      [["run"], "name at least one --cli"],
+      [["run", "--cli", "claude"], "not built yet (plan 7H Task 9)"],
+      [["run", "--cli", "codex"], "not built yet (plan 7H Task 10)"],
+      [["run", "--cli", "local"], "local:<model>"],
+      [["run", "--cli", "fake:maybe"], "oracle or null"],
+      [["run", "--cli", "fake", "--frob"], "unknown option --frob"],
+      [["run", "--cli", "fake", "--repeat", "r1"], "not built yet"],
+      [["resume"], "name one run id"],
+    ] as const) {
+      const r = run(...args);
+      expect(r.status, `${args.join(" ")}: ${r.stderr}`).toBe(2);
+      expect(r.stderr).toContain(want);
+    }
+  });
+
+  it("resume names a run that does not exist", () => {
+    const root = mkdtempSync(join(tmpdir(), "eval-cli-resume-"));
+    try {
+      const r = run("resume", "nope", "--root", root);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain("no run nope");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });

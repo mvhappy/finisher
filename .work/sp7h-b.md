@@ -8,6 +8,7 @@ Plan docs/superpowers/plans/2026-11-17-sub-project-7h-eval-harness.md Batch B: t
 - Task 7 started before Task 6: the runner sends the eval tag only behind a flag until Task 6 lands (one-line switch + test then)
 - Task 6: branch sp7h-t6-trigger from integration after 7E AM-0 lands (est. 2026-11-20/21); 7E-2 reviews; migration number after AM-0
 - Task 7 runs on olhapi-t3code (fin-node build needs nasm/meson; the VM lacks them)
+- Task 7 on sp7h-t7-runner: server/setup/drive/inputs/attempts/harness written, tests written, not yet run (build queued)
 
 ## Next step
 Task 7; then Task 8; Task 6 when AM-0 lands; Task 11 (needs 7) can follow 7.
