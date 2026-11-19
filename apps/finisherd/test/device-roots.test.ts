@@ -2,7 +2,7 @@
 // but names server paths only inside `server.projectRoots`, the library roots and the folders
 // of projects open here, all canonical; every path resolver is checked (`PATH_NOT_ALLOWED`).
 // `local` and `console` keep full reach; agents keep their own roots.
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Principal } from "@finisher/contracts";
@@ -128,6 +128,9 @@ describe("a device's roots over a server", () => {
     expect(listed.value.projects.map((p) => p.projectId).sort()).toEqual([outside, inside].sort());
     expect(codeOf(await exitOf(ws, "project.open", { projectId: outside }))).toBe("PATH_NOT_ALLOWED");
     expect(codeOf(await exitOf(ws, "project.open", { projectId: inside }))).toBe("ok");
+    // Its folder gone stale, the one outside the roots is still refused by the roots, not told it moved.
+    renameSync(join(tmp, "Closed"), join(tmp, "Closed-moved"));
+    expect(codeOf(await exitOf(ws, "project.open", { projectId: outside }))).toBe("PATH_NOT_ALLOWED");
   });
 
   test("symlink_out_of_root_refused (canonical paths)", async () => {

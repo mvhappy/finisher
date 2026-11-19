@@ -10,7 +10,6 @@ import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import type { FinError, Principal, RpcRule, RuleFacts, Scope } from "@finisher/contracts";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
-import { projectIdMoved, projectIdUnknown } from "./fixes.ts";
 import type { CataloguedFile } from "../library/reach.ts";
 import { resolveThroughLinks } from "../fs-links.ts";
 import { requireAbsolute, requireAbsoluteOpt } from "../paths.ts";
@@ -233,11 +232,11 @@ export function resolve(
     // The handler gets the canonical folder, so it opens what was checked (review H2).
     if (want.has("openDir")) {
       // By folder or by id (arch D50, #318), exactly one. By id the folder is the recorded one.
-      // This stage runs before the scope check: for a caller without the rule's scopes or the id
-      // in reach nothing is looked up and nothing fails here (the authoriser answers it, as one
-      // out of reach), so neither the answer nor its timing tells it which ids exist. A caller
-      // that reaches the id is told here that it is unknown or moved (a stale recorded path is
-      // no project), before any project rule or hook reads the id (review of #318).
+      // This stage runs before the scope check, so it never fails on an id: for a caller without
+      // the rule's scopes or the id in reach nothing is even looked up (neither the answer nor its
+      // timing tells it which ids exist); an unknown or moved id resolves no project, so the
+      // authoriser answers a limited caller as for one out of reach, a device's roots are still
+      // checked on the folder, and the handler refuses the rest (a stale recorded path is none).
       const byId = typeof out.projectId === "string" ? out.projectId : undefined;
       if ((byId === undefined) === (out.dir === undefined) || (byId !== undefined && out.relocate !== undefined)) {
         return yield* Effect.fail(finError("INVALID_REQUEST", "project.open takes a folder (dir) or a project id, one of them, and a relocation only a folder", {}, "Send dir or projectId."));
@@ -246,14 +245,12 @@ export function resolve(
       const reaches = byId !== undefined && p !== undefined && rule.scopes.every((s) => p.scopes.includes(s)) && (p.projects === "*" || p.projects.includes(byId));
       const found = reaches ? (deps.dirOf(byId) ?? deps.indexedDirOf?.(byId)) : undefined;
       const recorded = found === undefined ? undefined : yield* Effect.option(requireAbsolute("dir", found));
-      if (reaches && recorded?._tag !== "Some") return yield* Effect.fail(projectIdUnknown(byId!));
-      if (byId === undefined || reaches) {
+      if (byId === undefined || recorded?._tag === "Some") {
         const dir = yield* Effect.flatMap(byId === undefined ? requireAbsolute("dir", String(out.dir)) : Effect.succeed(found!), canonical);
         out = { ...out, dir };
         openDir = dir;
         const named = yield* Effect.promise(() => projectIdIn(dir));
-        if (byId !== undefined && named !== byId) return yield* Effect.fail(projectIdMoved(dir, byId));
-        openedProject = named;
+        openedProject = byId === undefined || named === byId ? named : undefined;
         if (openedProject !== undefined) projects.push(openedProject);
         facts = { ...facts, attached: openedProject !== undefined && deps.isOpen(openedProject) };
       }

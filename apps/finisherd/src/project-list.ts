@@ -63,8 +63,7 @@ function listProjects(registry: ProjectListDeps["registry"], principal: Principa
  */
 export function openTarget(dir: string | undefined, projectId: string | undefined, openedProject: string | undefined): Effect.Effect<string, FinError> {
   if (projectId === undefined) return requireAbsolute("dir", dir ?? "");
-  // The chain refused these already (`openDir`); a call that skipped it is refused the same way.
   if (dir === undefined) return Effect.fail(projectIdUnknown(projectId));
-  if (openedProject !== projectId) return Effect.fail(projectIdMoved(dir, projectId));
+  if (openedProject !== projectId) return Effect.fail(projectIdMoved(projectId));
   return Effect.succeed(dir);
 }

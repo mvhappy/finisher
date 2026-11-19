@@ -1,5 +1,5 @@
 // `project.list` and `project.open {projectId}` (arch D50, #318) on a real server.
-import { mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ProjectListEntry } from "@finisher/contracts";
@@ -151,10 +151,19 @@ describe("project.open by id", () => {
     expect(codeOf(await d.call("project.open", { projectId: "01unknownproject0000000000" }))).toBe("PROJECT_NOT_FOUND");
     // Alpha's folder now holds Beta: by id it is not Alpha any more.
     rmSync(a.dir, { recursive: true, force: true });
-    renameSync(b.dir, a.dir);
+    cpSync(b.dir, a.dir, { recursive: true });
+    renameSync(b.dir, join(tmp, "Beta-gone"));
     const changed = await d.call("project.open", { projectId: a.id });
     expect(codeOf(changed)).toBe("PROJECT_NOT_FOUND");
-    expect(detailsOf(changed)).toMatchObject({ projectId: a.id, reason: "changed" });
+    expect(detailsOf(changed)).toEqual({ projectId: a.id, reason: "changed" });
+    // A link in its place to another project's folder: still no path in the answer.
+    rmSync(a.dir, { recursive: true, force: true });
+    const elsewhere = join(tmp, "Elsewhere");
+    renameSync(join(tmp, "Beta-gone"), elsewhere);
+    symlinkSync(elsewhere, a.dir);
+    const linked = await d.call("project.open", { projectId: a.id });
+    expect(detailsOf(linked)).toEqual({ projectId: a.id, reason: "changed" });
+    expect(JSON.stringify(linked)).not.toContain(elsewhere);
     for (const payload of [{}, { dir: a.dir, projectId: a.id }, { projectId: a.id, relocate: true }, { projectId: a.id, relocate: false }]) {
       expect(codeOf(await d.call("project.open", payload)), JSON.stringify(payload)).toBe("INVALID_REQUEST");
     }
@@ -175,12 +184,13 @@ describe("project.open by id", () => {
     const errorOf = (e: Exit) => (e.ok ? undefined : e.error);
     expect(errorOf(outside)).toMatchObject({ code: "PROJECT_NOT_FOUND" });
     expect(errorOf(unknown)).toEqual(errorOf(outside));
-    // A's folder now holds B: the principal reaches A, so it is told A moved, and nothing of B.
-    expect(errorOf(moved)).toMatchObject({ code: "PROJECT_NOT_FOUND", details: { projectId: a.id, reason: "changed" } });
-    expect(JSON.stringify(errorOf(moved))).not.toContain(b.id);
+    // A's folder now holds B: answered as one out of reach, so nothing of B (nor its folder) is told.
+    expect(errorOf(moved)).toEqual(errorOf(outside));
     expect(JSON.stringify(detailsOf(outside))).not.toContain(b.id);
-    // Without project.read the scope check answers first, for a known and an unknown id alike.
+    // Without project.read the scope check answers first, for a known and an unknown id alike,
+    // and for its own project whose folder went stale.
     const blind = await agentWith({ scopes: ["jobs.read"], projects: [a.id] });
+    expect(codeOf(await blind.call("project.open", { projectId: a.id }))).toBe("SCOPE_DENIED");
     expect(codeOf(await blind.call("project.open", { projectId: b.id }))).toBe("SCOPE_DENIED");
     expect(codeOf(await blind.call("project.open", { projectId: "01unknownproject0000000000" }))).toBe("SCOPE_DENIED");
   });

@@ -36,4 +36,3 @@ test("project_index_adds_the_name_column_to_an_old_app_db", () => {
   // Opening it again does not add the column twice.
   new ProjectIndex(tmp).close();
 });
-

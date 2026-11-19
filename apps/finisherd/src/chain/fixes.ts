@@ -168,12 +168,12 @@ export function humanOnlyFixes(): ReadonlyArray<FinError> {
 
 const BY_ID_FIX = "Check the project's id with project.list, or open it by its folder (dir).";
 
-/** `project.open {projectId}` of an id this server does not know (to a caller that reaches it; #318). */
+/** `project.open {projectId}` of an id this server does not know (to a caller that reaches every project; #318). */
 export function projectIdUnknown(projectId: string): FinError {
   return finError("PROJECT_NOT_FOUND", `project ${projectId} is not known to this server`, { projectId }, BY_ID_FIX);
 }
 
-/** `project.open {projectId}` whose recorded folder now holds another project, or none (#318). */
-export function projectIdMoved(dir: string, projectId: string): FinError {
-  return finError("PROJECT_NOT_FOUND", `the folder ${dir} no longer holds project ${projectId}`, { projectId, reason: "changed" }, BY_ID_FIX);
+/** `project.open {projectId}` whose recorded folder now holds another project, or none (#318); no path is named. */
+export function projectIdMoved(projectId: string): FinError {
+  return finError("PROJECT_NOT_FOUND", `project ${projectId} is no longer in the folder recorded for it`, { projectId, reason: "changed" }, BY_ID_FIX);
 }

@@ -372,7 +372,7 @@ export function makeProjectRegistry(
             }
             return register(engine, dir);
           });
-      return opening.run(dir, expected, start, changed);
+      return opening.run(dir, expected, start, changed, () => openDir(dir, relocate, expected));
     };
 
     /**

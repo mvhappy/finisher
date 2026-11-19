@@ -11,14 +11,15 @@ interface Opened {
 export class OpenShare<P extends Opened> {
   readonly #open = new Map<string, { readonly done: Promise<P>; readonly expected: string | undefined }>();
 
-  run(dir: string, expected: string | undefined, start: () => Promise<P>, changed: (dir: string, projectId: string) => unknown): Promise<P> {
+  /** `again`: this caller's whole open from the top (it re-checks shutdown and engines open now), after another expectation's open failed. */
+  run(dir: string, expected: string | undefined, start: () => Promise<P>, changed: (dir: string, projectId: string) => unknown, again: () => Promise<P>): Promise<P> {
     const check = (p: P): P => {
       if (expected !== undefined && p.engine.projectId !== expected) throw changed(dir, expected);
       return p;
     };
     const current = this.#open.get(dir);
     if (current !== undefined && current.expected !== expected) {
-      return current.done.then(check, () => this.run(dir, expected, start, changed));
+      return current.done.then(check, again);
     }
     if (current !== undefined) return current.done.then(check);
     const done = start().finally(() => {
