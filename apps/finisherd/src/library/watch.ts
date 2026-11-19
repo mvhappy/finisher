@@ -11,10 +11,11 @@
 //   (less what this thread's other watches reserved and a 10% margin): one that does not fit
 //   is never started (`WATCH_LIMIT`, the library is polled).
 // - **macOS and Windows:** Node's recursive `fs.watch` (FSEvents, `ReadDirectoryChangesW`),
-//   with dot paths ignored. An event names an entry, and its directory is rescanned; a `change`
-//   that names a directory the catalog knows (`ReadDirectoryChangesW` reports one whose contents
-//   changed) rescans that directory itself, not its parent. Whether it is a directory comes from
-//   the catalog, never from the filesystem (no `stat` under a root from here).
+//   with dot paths ignored. An event names an entry, and its directory is rescanned. On Windows
+//   a `change` that names a directory the catalog knows (`ReadDirectoryChangesW` reports one
+//   whose contents changed) rescans that directory itself, not its parent (#206). Whether it is
+//   a directory comes from the catalog, never from the filesystem (no `stat` under a root from
+//   here).
 //
 // Any failure, at start or later (`ENOSPC`, `EACCES`, a removed root, an overflowed budget),
 // degrades the library to 5-minute polls with `WATCH_DEGRADED`; a watch never runs partially.
@@ -61,6 +62,8 @@ interface Watch {
   timer: (() => void) | undefined;
 }
 
+/** `ReadDirectoryChangesW` reports a directory whose contents changed (#206). */
+const WINDOWS = process.platform === "win32";
 const SLASH = 0x2f;
 const BACKSLASH = 0x5c;
 const DOT = 0x2e;
@@ -221,9 +224,9 @@ export class Watches {
   }
 
   /**
-   * An `fs.watch` event: the directory of the entry it names, or, for a `change` of a directory
-   * the catalog knows (its contents changed), that directory. A `rename` of one (gone, moved,
-   * replaced) still rescans its parent.
+   * An `fs.watch` event: the directory of the entry it names, or, on Windows, for a `change` of
+   * a directory the catalog knows (its contents changed), that directory. A `rename` of one
+   * (gone, moved, replaced) still rescans its parent.
    */
   #named(lib: string, w: Watch, type: string, name: Buffer | string | null): void {
     if (this.#watches.get(lib) !== w) return;
@@ -231,7 +234,7 @@ export class Watches {
     else if (!w.all) {
       const parts = splitRaw(typeof name === "string" ? Buffer.from(name, "utf8") : name);
       if (parts.length === 0 || parts.some((p) => p[0] === DOT)) return;
-      const own = type === "change" ? this.#known(lib, parts) : undefined;
+      const own = WINDOWS && type === "change" ? this.#known(lib, parts) : undefined;
       if (own !== undefined && own.length === parts.length) this.#addKnown(w, own);
       else this.#addDir(lib, w, parts.slice(0, -1));
     }

@@ -204,8 +204,8 @@ describe("Watches", () => {
 
   test("a_known_directory_change_rescans_it_and_its_rename_the_parent", async () => {
     // `ReadDirectoryChangesW` reports a directory whose contents or times changed as a `change`
-    // of that directory: it is rescanned itself, not its parent (#206). A rename of a known
-    // directory (it is gone from there) rescans the parent.
+    // of that directory: on Windows it is rescanned itself, not its parent (#206). A rename of a
+    // known directory (it is gone from there) rescans the parent everywhere.
     const root = realpathSync(mkdtempSync(join(tmpdir(), "fin-watch-")));
     temps.push(root);
     for (const d of ["a", "b/c", "settle"]) mkdirSync(join(root, d), { recursive: true });
@@ -217,8 +217,8 @@ describe("Watches", () => {
       renameSync(join(root, "b", "c"), join(root, "b", "c2"));
       await until(() => events.length > 0, WAIT);
       expect(events[0]).toMatchObject({ type: "watch", all: false, dirs: [{ components: [b64("b")] }] });
-      // Node's recursive watch reports no change of a directory itself on Linux (where the
-      // native watch is used anyway), and FSEvents may fold a directory's creation into it.
+      // The rule is Windows' (Node's recursive watch reports no change of a directory itself
+      // on Linux, where the native watch is used anyway; macOS keeps the parent).
       if (process.platform !== "win32") return;
       events.length = 0;
       const later = new Date(Date.now() + 60_000);
