@@ -150,7 +150,13 @@ async function requalified(sd, tmp) {
     log(`no hardware VideoToolbox H.264 encoder to check (${row === undefined ? "none" : "a software session"})`);
     return;
   }
-  const q = await waitFor("VideoToolbox's export quality check", () => vt(fin(sd, tmp, ["media", "caps"]))?.exportQuality, 180_000, () => "", 2_000);
+  let last = row;
+  const quality = () => {
+    last = vt(fin(sd, tmp, ["media", "caps"])) ?? last;
+    return last?.exportQuality;
+  };
+  // Out of time: the last answer's VideoToolbox row says why (no result yet, or none kept).
+  const q = await waitFor("VideoToolbox's export quality check", quality, 180_000, () => `; the last answer's VideoToolbox row: ${JSON.stringify(last)}`, 2_000);
   need(q.pass, `VideoToolbox failed this machine's export quality check: ${JSON.stringify(q)}`);
   log(`VideoToolbox qualified: worst PSNR ${q.psnr.toFixed(2)} dB, SSIM ${q.ssim.toFixed(4)}`);
 }
