@@ -109,15 +109,22 @@ describe("harness.ask (AM-2)", () => {
     // A user ask whose glob is matched against the whole command: the rule-glob path is bounded too.
     const glob: Rule = { id: "xs", effect: "ask", command: "tool:Bash(*x*)", layer: "user", source: "settings.json", createdAt: 0 };
     const rules: RuleSource = { layers: () => ({ rules: [glob], projects: new Map(), lifts: { remembered: new Map(), projectIds: ["P1"] } }) };
-    const perms = providerPermissions({ rules, dirOf: (id) => dirs.get(id) });
     const req = cli("shell", { command: big }, { nativeShell: true });
-    await Effect.runPromise(perms.explain(session(), cli("shell", { command: "warm" }, { nativeShell: true })));
-    const t0 = performance.now();
-    const x = await Effect.runPromise(perms.explain(session(), req));
-    const ms = performance.now() - t0;
-    expect(x).toMatchObject({ decision: "ask", reason: "rule", rule: "xs", layer: "user", command: `tool:Bash(${big})` });
-    // The glob path took 10.8 s here (review B-1); exact lookups take milliseconds.
-    expect(ms).toBeLessThan(250);
+    const timed = async (source: RuleSource) => {
+      const p = providerPermissions({ rules: source, dirOf: (id) => dirs.get(id) });
+      await Effect.runPromise(p.explain(session(), cli("shell", { command: "warm" }, { nativeShell: true })));
+      const t0 = performance.now();
+      const x = await Effect.runPromise(p.explain(session(), req));
+      return { x, ms: performance.now() - t0 };
+    };
+    // The harness.ask path alone (no rule at all): its exact lookup of the 32 KB name is bounded.
+    const alone = await timed({ layers: () => ({ rules: [], projects: new Map(), lifts: { remembered: new Map(), projectIds: ["P1"] } }) });
+    expect(alone.x).toMatchObject({ ...HARNESS_ASK, command: `tool:shell(${big})` });
+    expect(alone.ms).toBeLessThan(250);
+    // The rule-glob path: took 10.8 s here (review B-1); exact lookups take milliseconds.
+    const globbed = await timed(rules);
+    expect(globbed.x).toMatchObject({ decision: "ask", reason: "rule", rule: "xs", layer: "user", command: `tool:Bash(${big})` });
+    expect(globbed.ms).toBeLessThan(250);
   });
 
   test("unrememberable_name_asks_at_once: a name no rule can hold asks, whatever allows exist", async () => {
@@ -364,5 +371,32 @@ describe("a remembered allow lifts a path rule's ask (S-A, AGENT-5)", () => {
     setup();
     plain(`tool:Read(${realOf("data", "notes.md")})`);
     expect(await explain(read(join(dir, "alias", "notes.md")))).toMatchObject({ decision: "ask", reason: "rule", rule: "data" });
+  });
+
+  test("a remembered allow for another session or another project lifts nothing (S-A review S2)", async () => {
+    setup();
+    const name = `tool:Read(${realOf("data", "notes.md")})`;
+    const linked = read(join(dir, "alias", "notes.md"));
+    remembered(name, { sessionId: "S2" });
+    remembered(name, { projectId: "P2" });
+    expect(await explain(linked)).toMatchObject({ decision: "ask", reason: "rule", rule: "data" });
+    // The bare text rule's ask is not lifted by them either.
+    settingsRules("settings.json", [{ id: "bare", effect: "ask", command: "tool:Read" }]);
+    expect(await explain(read(realOf("data", "notes.md")))).toMatchObject({ decision: "ask", reason: "rule", rule: "bare", command: name });
+    // Control: the same allow for this session lifts both.
+    remembered(name, { sessionId: "S1" });
+    expect(await explain(read(realOf("data", "notes.md")))).toMatchObject({ decision: "allow", reason: "sandbox" });
+  });
+});
+
+describe("crossed shell aliases (S-A review S2)", () => {
+  test("a Codex shell request's bare tool:Bash ask is not lifted by a remembered tool:Bash(T) from a Claude call", async () => {
+    settingsRules("settings.json", [{ id: "bash", effect: "ask", command: "tool:Bash" }]);
+    const shell = { tool: "shell", input: { command: "ls -la" }, nativeShell: true };
+    remembered("tool:Bash(ls -la)");
+    expect(await explain(shell)).toMatchObject({ decision: "ask", reason: "rule", rule: "bash", command: "tool:shell(ls -la)" });
+    // Control: the request's own most specific name lifts it.
+    remembered("tool:shell(ls -la)");
+    expect(await explain(shell)).toMatchObject({ decision: "allow" });
   });
 });
