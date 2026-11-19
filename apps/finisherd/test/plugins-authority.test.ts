@@ -1,7 +1,7 @@
-// Authority-keyed plugin processes, temp and data (sp8 spec §3.3, §5.1, §12, Decision 28; sp8b
-// plan Decisions 4 and 5 as amended 2026-11-09): the rights hash and its uniform-class rule,
-// the policy generations and what a bump retires (processes, temp, authority data), and the
-// `pluginData` directory per authority. The engine runs the test-only probe
+// Authority-keyed plugin processes and temp (sp8 spec §3.3, §12, Decision 28; sp8b plan
+// Decisions 4 and 5 as amended 2026-11-09): the rights hash, the policy generations and what a
+// bump retires (processes, temp). `pluginData` is keyed by its holder, not by the authority
+// (arch D53, #310; `plugin-data.ts`): a bump never touches it, an ended holder's goes. The engine runs the test-only probe
 // (`fixtures/plugins/probe`) under the real plugin host (`makePluginHost`); every process here
 // is one this test's engine started.
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -23,12 +23,13 @@ import type { JobEngine } from "../src/jobs/engine.ts";
 import { JobEventSinkTag, memorySink } from "../src/jobs/events.ts";
 import type { KindSpec } from "../src/jobs/kinds.ts";
 import { buildJobEngine } from "../src/jobs/layer.ts";
-import { authorityOfWarmKey, classSlug, memoryGenerations, removeClassAuthData, PLUGIN_AUTHDATA, PLUGIN_DATA, parseAuthorityKey, storedGenerations, sweepAuthData, uniformClassRights } from "../src/plugins/host/authority.ts";
+import { authorityOfWarmKey, classSlug, memoryGenerations, parseAuthorityKey, storedGenerations } from "../src/plugins/host/authority.ts";
+import { LEGACY_AUTHDATA, LEGACY_DATA, liveHolders, PLUGIN_DATA, sweepHolderData } from "../src/plugins/host/plugin-data.ts";
 import { keyTmpDir, principalClass, sessionRoots } from "../src/plugins/host/keys.ts";
 import { makePluginHost, type PluginHost } from "../src/plugins/host/processes.ts";
-import { rightsFor, rightsHash, systemInvoker } from "../src/plugins/host/rights.ts";
+import { rightsFor, rightsHash } from "../src/plugins/host/rights.ts";
 import { PluginTables } from "../src/plugins/tables.ts";
-import { CONSOLE, LOCAL } from "../src/principal.ts";
+import { CONSOLE } from "../src/principal.ts";
 import { run } from "./support/jobs.ts";
 
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "plugins", "probe");
@@ -167,24 +168,6 @@ const processGone = (pid: number): boolean => {
 };
 
 describe("authority keys", () => {
-  test("person_class_rights_are_uniform: console, local and devices share one rights hash (the shared-data assumption)", () => {
-    // spec §3.3: `person` and `system` share a key and the per-project `pluginData` only while
-    // every member holds identical plugin-relevant rights. If this breaks, the class must move
-    // to authority directories (`uniformClassRights` then sends the narrower member there).
-    const device = { kind: "device", id: "d1", scopes: [...SCOPES], projects: "*" as const };
-    for (const grants of [[], ALL_GRANTS, [{ perm: "project:read" } as Permission, { perm: "net", origins: ["https://a.example"] } as Permission]]) {
-      const hashes = [CONSOLE, LOCAL, device].map((invoker) => rightsFor({ invoker, grants, class: "person" }));
-      expect(new Set(hashes.map((h) => h.rightsHash)).size).toBe(1);
-      for (const h of hashes) expect(uniformClassRights(h)).toBe(true);
-      expect(uniformClassRights(rightsFor({ invoker: systemInvoker("library"), grants, class: "system" }))).toBe(true);
-    }
-    // A person narrower than the class (fewer scopes, fewer projects) is not uniform.
-    expect(uniformClassRights(rightsFor({ invoker: { ...LOCAL, scopes: ["project.read"] }, grants: ALL_GRANTS, class: "person" }))).toBe(false);
-    expect(uniformClassRights(rightsFor({ invoker: { ...LOCAL, projects: ["p1"] }, grants: ALL_GRANTS, class: "person" }))).toBe(false);
-    // No other class is ever uniform.
-    expect(uniformClassRights(rightsFor({ invoker: { kind: "mcp", id: "m", scopes: [...SCOPES], projects: "*" }, grants: ALL_GRANTS, class: "mcp:m" }))).toBe(false);
-  });
-
   test("rights_hash: order-insensitive, principal-free, every plugin-relevant field counts", () => {
     const base = rightsFor({ invoker: { kind: "mcp", id: "m", scopes: ["project.read", "library.read"], projects: ["p2", "p1"] }, grants: [{ perm: "media:read" }, { perm: "project:read" }], class: "mcp:m" });
     const reordered = rightsFor({ invoker: { kind: "mcp", id: "m", scopes: ["library.read", "project.read"], projects: ["p1", "p2"] }, grants: [{ perm: "project:read" }, { perm: "media:read" }], class: "mcp:m" });
@@ -199,7 +182,7 @@ describe("authority keys", () => {
     expect(parseAuthorityKey("../x")).toBeUndefined();
   });
 
-  test("generations persist in control.db; the start sweep removes authority data of any other generation", async () => {
+  test("generations persist in control.db", async () => {
     const sd = realpathSync(mkdtempSync(join(tmpdir(), "fin-plugin-gen-")));
     cleanups.push(() => rmSync(sd, { recursive: true, force: true }));
     let control = openControlStore(sd, { serverId: "sid-test", checkpoint: false });
@@ -211,11 +194,6 @@ describe("authority keys", () => {
     cleanups.push(() => control.close());
     const again = storedGenerations(control);
     expect(again.of("agent:R")).toBe(2);
-    const h = "a".repeat(32);
-    const at = (key: string) => join(sd, ...PLUGIN_AUTHDATA, "@test", "probe", "p1", key);
-    for (const k of [`agent-R.${h}.1`, `agent-R.${h}.2`, `mcp-M.${h}.0`, `mcp-M.${h}.4`, "junk"]) mkdirSync(at(k), { recursive: true });
-    expect(sweepAuthData(sd, again)).toBe(3);
-    expect([`agent-R.${h}.2`, `mcp-M.${h}.0`].every((k) => existsSync(at(k)))).toBe(true);
     // Memory generations (families built without a store) start at 0 too.
     expect(memoryGenerations().of("person")).toBe(0);
   });
@@ -239,7 +217,7 @@ describe("authority-keyed processes", () => {
     expect(await pid({ owner: { kind: "agent", id: t1.root }, project: "p1" })).toBe(a);
   });
 
-  test("revoking a credential bumps its generation: the old process is retired, its temp and authority data removed", async () => {
+  test("revoking a credential bumps its generation: the old process is retired, its temp and its holder's data removed", async () => {
     const r = await rig();
     const { credential } = r.creds.mint(CONSOLE, { kind: "mcp", label: "m", scopes: ["project.read"], projects: ["p1"] });
     const owner: JobOwner = { kind: "mcp", id: credential.id };
@@ -251,7 +229,7 @@ describe("authority-keyed processes", () => {
     const before = (await r.echo({ op: "env" }, o)) as { pid: number; env: Record<string, string> };
     expect(before.env.TMPDIR).toBe(keyTmpDir(r.serverData, key));
     const data = r.host.dataDirOf(r.jobOf(o))!;
-    expect(data.path).toBe(join(r.serverData, ...PLUGIN_AUTHDATA, "@test", "probe", "p1", key.split("|")[2]!));
+    expect(data.path).toBe(join(r.serverData, ...PLUGIN_DATA, "@test", "probe", "p1", `cred-mcp-${credential.id}`));
     expect(authorityOfWarmKey(key)).toMatchObject({ slug: `mcp-${credential.id}`, generation: 1 });
     expect(existsSync(data.path)).toBe(true);
     r.creds.markEnded({ kind: "mcp", id: credential.id }, "owner");
@@ -262,17 +240,23 @@ describe("authority-keyed processes", () => {
     expect(r.host.warmKeyOf(r.jobOf(o))).not.toBe(key);
   });
 
-  test("a child session starting bumps its tree's generation; a device revoked bumps person", async () => {
+  test("a child session starting bumps its tree's generation and keeps its data (#310); a device revoked bumps person", async () => {
     const r = await rig();
     const tree = await agentTree(r.control, r.serverData);
     const root: RunOpts = { owner: { kind: "agent", id: tree.root }, project: "p1" };
     const rootKey = r.host.warmKeyOf(r.jobOf(root));
     const rootPid = (await r.echo({ op: "pid" }, root)).pid as number;
+    // The root session stores something in its plugin data.
+    const rootData = r.host.dataDirOf(r.jobOf(root))!.path;
+    writeFileSync(join(rootData, "note"), "kept");
     // The child's credential (minted with its session's id) belongs to the root's class.
     r.creds.mintWithId({ kind: "agent", id: tree.root, scopes: [], projects: ["p1"], branches: ["br1"], human: false }, tree.child, { kind: "agent", label: "child", scopes: ["project.read"], projects: ["p1"], branches: ["br2"] });
     expect(r.host.generations.of(`agent:${tree.root}`)).toBe(1);
     await until(() => !plugin(r).some((w) => w.key === rootKey) && !existsSync(keyTmpDir(r.serverData, rootKey)));
     expect((await r.echo({ op: "pid" }, root)).pid).not.toBe(rootPid);
+    // The bump retired the process and its temp, never the tree's data: root and child read it.
+    expect(readFileSync(join(rootData, "note"), "utf8")).toBe("kept");
+    expect(r.host.dataDirOf(r.jobOf({ owner: { kind: "agent", id: tree.child }, project: "p1", sessionRoot: "br2", scopes: ["project.read"] }))?.path).toBe(rootData);
     // person: one device revoked retires the class's processes too.
     const person: RunOpts = { owner: PERSON, project: "p1" };
     const personKey = r.host.warmKeyOf(r.jobOf(person));
@@ -284,35 +268,43 @@ describe("authority-keyed processes", () => {
   });
 });
 
-describe("pluginData per authority", () => {
-  test("shared per project for person and system, per authority for agents, removed when the session ends", async () => {
+describe("pluginData per holder (arch D53, #310)", () => {
+  test("owner for people and system, the tree's session for agents, removed when the tree's last session ends", async () => {
     const r = await rig();
     const tree = await agentTree(r.control, r.serverData);
-    // The root session's credential (its start bumps the tree's generation once).
+    // The root session's credential and the child's (the start bumps the tree's generation).
     r.creds.mintWithId(CONSOLE, tree.root, { kind: "agent", label: "root", scopes: ["project.read"], projects: ["p1"], branches: ["br1"] });
-    await until(() => r.host.generations.of(`agent:${tree.root}`) === 1);
-    const shared = join(r.serverData, ...PLUGIN_DATA, "@test", "probe", "p1");
-    expect(r.host.dataDirOf(r.jobOf({ owner: PERSON, project: "p1" }))?.path).toBe(shared);
-    expect(r.host.dataDirOf(r.jobOf({ owner: { kind: "device", id: "d1" }, project: "p1" }))?.path).toBe(shared);
-    expect(r.host.dataDirOf(r.jobOf({ owner: { kind: "system", id: "lib" }, project: "p1" }))?.path).toBe(shared);
-    expect(r.host.dataDirOf(r.jobOf({ owner: PERSON }))?.path).toBe(join(r.serverData, ...PLUGIN_DATA, "@test", "probe", "_"));
-    // A person narrower than the class never gets the shared directory.
-    expect(r.host.dataDirOf(r.jobOf({ owner: PERSON, project: "p1", scopes: ["project.read"] }))?.path).not.toBe(shared);
-    // An agent root and its child: each its own authority directory.
+    r.creds.mintWithId({ kind: "agent", id: tree.root, scopes: [], projects: ["p1"], branches: ["br1"], human: false }, tree.child, { kind: "agent", label: "child", scopes: ["project.read"], projects: ["p1"], branches: ["br2"] });
+    await until(() => r.host.generations.of(`agent:${tree.root}`) === 2);
+    const owner = join(r.serverData, ...PLUGIN_DATA, "@test", "probe", "p1", "owner");
+    expect(r.host.dataDirOf(r.jobOf({ owner: PERSON, project: "p1" }))?.path).toBe(owner);
+    expect(r.host.dataDirOf(r.jobOf({ owner: { kind: "device", id: "d1" }, project: "p1" }))?.path).toBe(owner);
+    expect(r.host.dataDirOf(r.jobOf({ owner: { kind: "system", id: "lib" }, project: "p1" }))?.path).toBe(owner);
+    // A person with fewer rights is still the owner: data is not keyed by rights any more.
+    expect(r.host.dataDirOf(r.jobOf({ owner: PERSON, project: "p1", scopes: ["project.read"] }))?.path).toBe(owner);
+    expect(r.host.dataDirOf(r.jobOf({ owner: PERSON }))?.path).toBe(join(r.serverData, ...PLUGIN_DATA, "@test", "probe", "_", "owner"));
+    // An agent root and its narrower child: one directory, the tree's; each its own process.
     const rootJob = r.jobOf({ owner: { kind: "agent", id: tree.root }, project: "p1" });
-    const childJob = r.jobOf({ owner: { kind: "agent", id: tree.child }, project: "p1", sessionRoot: "br2" });
-    const rootDir = r.host.dataDirOf(rootJob)!.path;
-    const childDir = r.host.dataDirOf(childJob)!.path;
-    expect(rootDir).toBe(join(r.serverData, ...PLUGIN_AUTHDATA, "@test", "probe", "p1", r.host.authorityOf(rootJob)!.key));
-    expect(childDir).not.toBe(rootDir);
-    // The process can use its own directory (Node's flags name it) and nothing of the shared one.
-    const probe = await r.echo({ op: "probe", read: [], write: [join(rootDir, "note"), join(shared, "planted")] }, { owner: { kind: "agent", id: tree.root }, project: "p1" });
-    expect(probe).toMatchObject({ [`write ${join(rootDir, "note")}`]: "ok", [`write ${join(shared, "planted")}`]: "ERR_ACCESS_DENIED" });
-    // The session ends (its credential is ended): the tree's authority data is removed; the
-    // person's shared directory stays.
+    const childJob = r.jobOf({ owner: { kind: "agent", id: tree.child }, project: "p1", sessionRoot: "br2", scopes: ["project.read"] });
+    const treeDir = join(r.serverData, ...PLUGIN_DATA, "@test", "probe", "p1", `session-${tree.root}`);
+    expect(r.host.dataDirOf(rootJob)?.path).toBe(treeDir);
+    expect(r.host.dataDirOf(childJob)?.path).toBe(treeDir);
+    expect(r.host.warmKeyOf(childJob)).not.toBe(r.host.warmKeyOf(rootJob));
+    // The process can use its own directory (Node's flags name it) and nothing of the owner's.
+    const probe = await r.echo({ op: "probe", read: [], write: [join(treeDir, "note"), join(owner, "planted")] }, { owner: { kind: "agent", id: tree.root }, project: "p1" });
+    expect(probe).toMatchObject({ [`write ${join(treeDir, "note")}`]: "ok", [`write ${join(owner, "planted")}`]: "ERR_ACCESS_DENIED" });
+    // The child ends: the tree's data stays (the root still runs).
+    r.creds.markEnded({ kind: "agent", id: tree.child }, "owner");
+    await until(() => r.host.generations.of(`agent:${tree.root}`) === 3);
+    await Effect.runPromise(r.host.authorityChanged(`agent:${tree.root}`));
+    expect(existsSync(join(treeDir, "note"))).toBe(true);
+    // The root ends: nobody can reach the tree's data, it goes; the owner's stays.
     r.creds.markEnded({ kind: "agent", id: tree.root }, "owner");
-    await until(() => !existsSync(rootDir) && !existsSync(childDir));
-    expect(existsSync(shared)).toBe(true);
+    await until(() => !existsSync(treeDir));
+    expect(existsSync(owner)).toBe(true);
+    // An ended holder's directory is never made again.
+    expect(r.host.dataDirOf(rootJob)).toBeUndefined();
+    expect(existsSync(treeDir)).toBe(false);
   });
 
   test("no directory without an fs pluginData grant", async () => {
@@ -321,10 +313,10 @@ describe("pluginData per authority", () => {
     expect(r.host.dataDirOf(read)).toMatchObject({ write: false });
     const none = r.jobOf({ owner: { kind: "mcp", id: "m" }, project: "p3", grants: [{ perm: "project:read" }] });
     expect(r.host.dataDirOf(none)).toBeUndefined();
-    expect(existsSync(join(r.serverData, ...PLUGIN_AUTHDATA, "@test", "probe", "p3"))).toBe(false);
+    expect(existsSync(join(r.serverData, ...PLUGIN_DATA, "@test", "probe", "p3"))).toBe(false);
     // A process without the grant gets no data flag either.
     const env = (await r.echo({ op: "env" }, { owner: PERSON, project: "p4", grants: [] })) as { execArgv: string[] };
-    expect(env.execArgv.some((a) => a.includes(join("plugins", "data")))).toBe(false);
+    expect(env.execArgv.some((a) => a.includes(join("plugins", "pdata")))).toBe(false);
     expect(existsSync(join(r.serverData, ...PLUGIN_DATA, "@test", "probe", "p4"))).toBe(false);
   });
 });
@@ -363,12 +355,6 @@ describe("authority drains (review of f25e589e)", () => {
     expect(existsSync(keyTmpDir(r.serverData, key))).toBe(true);
     expect(existsSync(data)).toBe(true);
     expect(plugin(r).some((w) => w.key === key)).toBe(true);
-    // The removal itself never takes a newer generation's directory.
-    const h = "b".repeat(32);
-    const at = (g: number) => join(r.serverData, ...PLUGIN_AUTHDATA, "@test", "probe", "p1", `${classSlug(cls)}.${h}.${g}`);
-    for (const g of [2, 4]) mkdirSync(at(g), { recursive: true });
-    expect(removeClassAuthData(r.serverData, cls, 3)).toBe(1);
-    expect([existsSync(at(2)), existsSync(at(4))]).toEqual([false, true]);
   });
 
   test("drain_timeout_removes_nothing: a job still running keeps its temp and data for the start sweep", async () => {
@@ -378,14 +364,17 @@ describe("authority drains (review of f25e589e)", () => {
     const key = r.host.warmKeyOf(r.jobOf(o));
     const data = r.host.dataDirOf(r.jobOf(o))!.path;
     const slow = await sleeper(r, o, 2500);
-    expect(await Effect.runPromise(r.host.authorityChanged(cls))).toBe(2);
+    // The credential ends while its job runs (that bump's drain), then a bump waits for it.
+    r.creds.markEnded({ kind: owner.kind as "mcp", id: owner.id }, "owner");
+    expect(await Effect.runPromise(r.host.authorityChanged(cls))).toBe(3);
     // The drain timed out with the job running: nothing of generation 1 is gone.
     expect(r.engine.list({ state: ["running"], limit: 10 }).jobs.some((x) => x.id === slow)).toBe(true);
     expect(existsSync(keyTmpDir(r.serverData, key))).toBe(true);
     expect(existsSync(data)).toBe(true);
-    // The next start's sweep takes the data (temp is emptied at every start).
+    // The next start's sweep takes the data (temp is emptied at every start): its credential
+    // is not live.
     await run(r.engine.wait([slow], { timeoutMs: 20_000 }));
-    expect(sweepAuthData(r.serverData, r.host.generations)).toBe(1);
+    expect(sweepHolderData(r.serverData, liveHolders(r.creds, sessionRoots(r.control)))).toBe(1);
     expect(existsSync(data)).toBe(false);
   });
 
@@ -423,30 +412,40 @@ describe("authority drains (review of f25e589e)", () => {
     expect(existsSync(keyTmpDir(r.serverData, oldKey))).toBe(false);
   });
 
-  test("start_sweep_after_raise: a lost bump keeps the live generation's data, not the retired one's", () => {
+  test("register_moves_the_layout_before_310: data/ becomes the owner's, authdata/ goes, before any job", () => {
+    const sd = realpathSync(mkdtempSync(join(tmpdir(), "fin-plugin-migrate-")));
+    const control = openControlStore(sd, { serverId: "sid-test", checkpoint: false });
+    cleanups.push(async () => {
+      await control.close();
+      rmSync(sd, { recursive: true, force: true });
+    });
+    const old = join(sd, ...LEGACY_DATA, "@test", "probe", "p1");
+    mkdirSync(old, { recursive: true });
+    writeFileSync(join(old, "state.json"), "{}");
+    mkdirSync(join(sd, ...LEGACY_AUTHDATA, "@test", "probe", "p1", `agent-R.${"b".repeat(32)}.2`), { recursive: true });
+    // The server's order: register (before the engine starts), then bind.
+    const host = makePluginHost({ serverData: sd, control, tables: new PluginTables(control) });
+    host.register({ registerFamily: () => {}, registerKind: () => {} } as unknown as Parameters<PluginHost["register"]>[0]);
+    expect(existsSync(join(sd, ...PLUGIN_DATA, "@test", "probe", "p1", "owner", "state.json"))).toBe(true);
+    expect(existsSync(join(sd, ...LEGACY_DATA)) || existsSync(join(sd, ...LEGACY_AUTHDATA))).toBe(false);
+  });
+
+  test("watch_sweeps_ended_holders: a holder whose credential is not live goes, owner stays; nothing without a list", () => {
     const sd = realpathSync(mkdtempSync(join(tmpdir(), "fin-plugin-sweep-")));
     const control = openControlStore(sd, { serverId: "sid-test", checkpoint: false });
     cleanups.push(async () => {
       await control.close();
       rmSync(sd, { recursive: true, force: true });
     });
-    // The store recorded generation 1; a process of generation 2 (whose bump the store lost)
-    // wrote its data before the restart. No job is queued.
-    storedGenerations(control).bump("agent:R");
-    const h = "b".repeat(32);
-    const at = (key: string) => join(sd, ...PLUGIN_AUTHDATA, "@test", "probe", "p1", key);
-    for (const k of [`agent-R.${h}.1`, `agent-R.${h}.2`]) mkdirSync(at(k), { recursive: true });
-    // The server's order: register (before the engine starts), then bind.
+    const dir = (h: string) => join(sd, ...PLUGIN_DATA, "@test", "probe", "p1", h);
+    for (const h of ["owner", "session-GONE", "cred-mcp-LIVE"]) mkdirSync(dir(h), { recursive: true });
     const host = makePluginHost({ serverData: sd, control, tables: new PluginTables(control) });
-    host.register({ registerFamily: () => {}, registerKind: () => {} } as unknown as Parameters<PluginHost["register"]>[0]);
-    expect(existsSync(at(`agent-R.${h}.2`)) && existsSync(at(`agent-R.${h}.1`))).toBe(true);
-    host.bind({ onDone: () => () => {}, list: () => ({ jobs: [] }) } as unknown as JobEngine);
-    expect(host.generations.of("agent:R")).toBe(2);
-    expect(storedGenerations(control).of("agent:R")).toBe(2);
-    expect(existsSync(at(`agent-R.${h}.2`))).toBe(true);
-    expect(existsSync(at(`agent-R.${h}.1`))).toBe(false);
-    // The next bump is a new generation: the retired data never comes back.
-    expect(host.generations.bump("agent:R")).toBe(3);
+    // Without a list of live credentials (fails closed): nothing goes.
+    host.watch({ credentials: { onChange: () => () => {} } })();
+    expect(["owner", "session-GONE", "cred-mcp-LIVE"].every((h) => existsSync(dir(h)))).toBe(true);
+    host.watch({ credentials: { onChange: () => () => {}, list: () => [{ kind: "mcp", id: "LIVE" }] } })();
+    expect(["owner", "cred-mcp-LIVE"].every((h) => existsSync(dir(h)))).toBe(true);
+    expect(existsSync(dir("session-GONE"))).toBe(false);
   });
 
   test("bind_raises_generations_to_queued_jobs: a bump the store lost is not handed out again", () => {

@@ -47,11 +47,13 @@ fn input(extra: &[PathGrant]) -> Result<PluginInput, String> {
 }
 
 #[test]
-fn both_plugin_data_roots_map_in_both_modes() {
+fn the_plugin_data_root_maps_in_both_modes() {
+    // `plugins/pdata/@pub/name/<project|_>/<holder>` (sp8 §5.1, arch D53, #310).
     for dir in [
-        "/srv/fin/plugins/data/@acme/tool/p1",
-        "/srv/fin/plugins/data/@acme/tool/_",
-        "/srv/fin/plugins/authdata/@acme/tool/p1/agent.k.3",
+        "/srv/fin/plugins/pdata/@acme/tool/p1/owner",
+        "/srv/fin/plugins/pdata/@acme/tool/_/owner",
+        "/srv/fin/plugins/pdata/@acme/tool/p1/session-01ABC",
+        "/srv/fin/plugins/pdata/@acme/tool/p1/cred-mcp-01ABC",
     ] {
         for mode in [FileMode::ReadWrite, FileMode::Read] {
             let i = input(&[g(dir, mode)]).unwrap_or_else(|e| panic!("{dir} {mode:?}: {e}"));
@@ -80,25 +82,25 @@ fn only_the_exact_plugin_data_directories_are_granted() {
     // Never a data root itself, a level above or below, a non-`@` publisher, a `..`, another
     // place under `plugins/`, a write-only grant or two data directories.
     for bad in [
-        vec![g("/srv/fin/plugins/data", FileMode::ReadWrite)],
-        vec![g("/srv/fin/plugins/data/@acme/tool", FileMode::ReadWrite)],
-        vec![g("/srv/fin/plugins/data/acme/tool/p1", FileMode::ReadWrite)],
-        vec![g("/srv/fin/plugins/data/@acme/tool/p1/x", FileMode::Read)],
-        vec![g("/srv/fin/plugins/data/@acme/tool/../p1", FileMode::Read)],
+        vec![g("/srv/fin/plugins/pdata", FileMode::ReadWrite)],
+        vec![g("/srv/fin/plugins/pdata/@acme/tool", FileMode::ReadWrite)],
+        vec![g("/srv/fin/plugins/pdata/@acme/tool/p1", FileMode::ReadWrite)],
+        vec![g("/srv/fin/plugins/pdata/acme/tool/p1/owner", FileMode::ReadWrite)],
+        vec![g("/srv/fin/plugins/pdata/@acme/tool/p1/owner/x", FileMode::Read)],
+        vec![g("/srv/fin/plugins/pdata/@acme/tool/../p1/owner", FileMode::Read)],
+        vec![g("/srv/fin/plugins/pdata/@acme/tool/p1/..", FileMode::Read)],
+        // The layouts before #310 are no data root any more.
+        vec![g("/srv/fin/plugins/data/@acme/tool/p1", FileMode::ReadWrite)],
         vec![g(
-            "/srv/fin/plugins/authdata/@acme/tool/p1",
+            "/srv/fin/plugins/authdata/@acme/tool/p1/agent.k.3",
             FileMode::ReadWrite,
         )],
-        vec![g(
-            "/srv/fin/plugins/authdata/@acme/tool/p1/k/x",
-            FileMode::ReadWrite,
-        )],
-        vec![g("/srv/fin/plugins/tmp/@acme/tool/p1", FileMode::ReadWrite)],
-        vec![g("/srv/fin/plugins/data/@acme/tool/p1", FileMode::Write)],
+        vec![g("/srv/fin/plugins/tmp/@acme/tool/p1/owner", FileMode::ReadWrite)],
+        vec![g("/srv/fin/plugins/pdata/@acme/tool/p1/owner", FileMode::Write)],
         vec![
-            g("/srv/fin/plugins/data/@acme/tool/p1", FileMode::ReadWrite),
+            g("/srv/fin/plugins/pdata/@acme/tool/p1/owner", FileMode::ReadWrite),
             g(
-                "/srv/fin/plugins/authdata/@acme/tool/p1/k",
+                "/srv/fin/plugins/pdata/@acme/tool/p1/session-a",
                 FileMode::ReadWrite,
             ),
         ],

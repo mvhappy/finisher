@@ -101,8 +101,17 @@ impl Store {
         self.base.join("store")
     }
 
+    /// `pdata/`: `pdata/@pub/name/<project|_>/<holder>/` (sp8 §5.1, arch D53, #310).
     fn data_root(&self) -> PathBuf {
-        self.base.join("data")
+        self.base.join("pdata")
+    }
+
+    /// `data/@<publisher>/<name>/`, the layout before #310 (finisherd moves it at start).
+    fn legacy_data_dir(&self, id: &PluginId) -> PathBuf {
+        self.base
+            .join("data")
+            .join(format!("@{}", id.publisher()))
+            .join(id.name())
     }
 
     /// `store/@<publisher>/<name>/`.
@@ -112,7 +121,7 @@ impl Store {
             .join(id.name())
     }
 
-    /// `data/@<publisher>/<name>/`.
+    /// `pdata/@<publisher>/<name>/`: every project's and every holder's data of the plugin.
     pub fn data_dir(&self, id: &PluginId) -> PathBuf {
         self.data_root()
             .join(format!("@{}", id.publisher()))
@@ -252,9 +261,11 @@ impl Store {
             remove_tree(&hidden);
         }
         if purge_data {
-            let data = self.data_dir(id);
-            if data.exists() {
-                fs::remove_dir_all(&data).map_err(|e| RegistryError::io("remove", &data, e))?;
+            for data in [self.data_dir(id), self.legacy_data_dir(id)] {
+                if data.exists() {
+                    fs::remove_dir_all(&data)
+                        .map_err(|e| RegistryError::io("remove", &data, e))?;
+                }
             }
         }
         // Drop the now-empty name and publisher directories.

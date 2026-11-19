@@ -1,0 +1,197 @@
+// Plugin data (sp8 spec §3.3, §5.1; arch D53, #310): a plugin's `pluginData` is keyed by
+// plugin + project + **holder**, not by the caller's rights. The directory is
+// `<serverData>/plugins/pdata/@pub/name/<projectId|_>/<holder>/`, created on first use and only
+// with `fs pluginData`. The holder is a function of the process key's class (`principalClass`),
+// so one warm process always serves one holder:
+// - `owner`: every person principal (`local`, `console`, `device`; a local server has one
+//   person) and `system` work, which shared one directory before #310 too. Once principals
+//   carry a `subject` (#309), a person other than the owner maps to `subject-<id>`; the
+//   owner's subject stays `owner`, as D44 makes records written before a subject the owner's;
+// - `session-<root session id>`: an agent session's tree. A child narrower than its root reads
+//   and writes its tree's data (it still runs in its own process, and every host call is
+//   narrowed to its rights): persistent state is not separated by rights (D53);
+// - `cred-<kind>-<id>`: any other principal (an MCP credential);
+// - a class that is not a plain `<kind>:<id>` gets a hashed name (`x<hex>`).
+// A generation bump (`authority.ts`) never touches data. A `session-`/`cred-` holder's
+// directories are removed once no live credential maps to it (the class's drain does it, the
+// start sweep catches an end it missed); `owner` goes only with `plugin rm --purge-data`.
+// The layout before #310 (`data/`, shared; `authdata/<authorityKey>/`, per rights) is moved at
+// host start (`migratePluginData`).
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
+import type { JobView } from "@finisher/contracts";
+import { isJobRights } from "@finisher/contracts";
+import type { Permission } from "@finisher/core-types";
+import { finError } from "../../errors.ts";
+import { projectOfJob } from "../../jobs/kinds.ts";
+import { principalClass, type RootSessionOf } from "./keys.ts";
+
+export const PLUGIN_DATA = ["plugins", "pdata"] as const;
+/** The layouts before #310, moved at start. */
+export const LEGACY_DATA = ["plugins", "data"] as const;
+export const LEGACY_AUTHDATA = ["plugins", "authdata"] as const;
+/** The holder of person principals and `system` work. */
+export const OWNER_HOLDER = "owner";
+
+const PLAIN_ID = /^[A-Za-z0-9_]+$/;
+const SAFE_PART = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/;
+
+/** The holder of a class (`principalClass`): `owner`, `session-<root>`, `cred-<kind>-<id>`, else hashed. */
+export function holderOfClass(cls: string): string {
+  if (cls === "person" || cls === "system") return OWNER_HOLDER;
+  const m = /^([a-z]+):(.+)$/.exec(cls);
+  if (m !== null && PLAIN_ID.test(m[2] as string)) return m[1] === "agent" ? `session-${m[2]}` : `cred-${m[1]}-${m[2]}`;
+  return `x${createHash("sha256").update(cls).digest("hex").slice(0, 16)}`;
+}
+
+/** What the holders need of the credentials: the live ones, when they can be listed. */
+export interface LiveCredentials {
+  list?(): ReadonlyArray<{ readonly kind: string; readonly id: string }>;
+}
+
+/** The holders of every live credential; `undefined` when the credentials cannot be listed. */
+export function liveHolders(creds: LiveCredentials, rootSessionOf: RootSessionOf): ReadonlySet<string> | undefined {
+  if (creds.list === undefined) return undefined;
+  try {
+    return new Set(creds.list().map((c) => holderOfClass(principalClass({ kind: c.kind, id: c.id } as never, rootSessionOf))));
+  } catch {
+    return undefined;
+  }
+}
+
+/** The `fs pluginData` grant's access, if granted. */
+export function pluginDataAccess(grants: ReadonlyArray<Permission>): "read" | "readWrite" | undefined {
+  let access: "read" | "readWrite" | undefined;
+  for (const g of grants) if (g.perm === "fs" && g.scope === "pluginData") access = access === "readWrite" || g.access === "readWrite" ? "readWrite" : "read";
+  return access;
+}
+
+/** `@pub/name@version` → `["@pub", "name"]`, or `@pub/name`. */
+function idParts(plugin: string): [string, string] {
+  const id = plugin.lastIndexOf("@") > 0 ? plugin.slice(0, plugin.lastIndexOf("@")) : plugin;
+  const [pub, name, ...rest] = id.split("/");
+  if (pub === undefined || !pub.startsWith("@") || !SAFE_PART.test(pub.slice(1)) || name === undefined || !SAFE_PART.test(name) || rest.length > 0) {
+    throw finError("PLUGIN_NOT_FOUND", "a plugin job names no valid plugin id", { reason: "pluginId" });
+  }
+  return [pub, name];
+}
+
+/** `<projectId|_>` as one path part. */
+function projectPart(project: string | undefined): string {
+  if (project === undefined) return "_";
+  if (!SAFE_PART.test(project)) throw finError("INVALID_REQUEST", "a plugin job's project is not a plain id", { field: "project" });
+  return project;
+}
+
+/** `holder`'s `pluginData` directory for `plugin` (`<id>` or `<id>@<version>`) in `project`. */
+export function pluginDataPath(serverData: string, plugin: string, project: string | undefined, holder: string): string {
+  const [pub, name] = idParts(plugin);
+  if (!SAFE_PART.test(holder)) throw finError("INTERNAL", "a plugin data holder is not a plain name", { holder });
+  return join(serverData, ...PLUGIN_DATA, pub, name, projectPart(project), holder);
+}
+
+/**
+ * `PluginContext.dirs.data` for `job` as `holder`: created (0700) on this first use;
+ * `undefined` unless the job's grants hold `fs pluginData`, and for a holder that `ended`
+ * (its directory is being removed, or was).
+ */
+export function jobDataDir(serverData: string, job: JobView, holder: string, ended: (holder: string) => boolean = () => false): { readonly path: string; readonly write: boolean } | undefined {
+  if (!isJobRights(job.rights) || job.via === undefined || ended(holder)) return undefined;
+  const access = pluginDataAccess(job.rights.grants as ReadonlyArray<Permission>);
+  if (access === undefined) return undefined;
+  const path = pluginDataPath(serverData, job.via.plugin, projectOfJob(job), holder);
+  mkdirSync(path, { recursive: true, mode: 0o700 });
+  if (process.platform !== "win32") chmodSync(path, 0o700);
+  return { path, write: access === "readWrite" };
+}
+
+/** `dir`'s entries that are directories; none when it is absent. */
+function subdirs(dir: string): string[] {
+  try {
+    return readdirSync(dir, { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => d.name);
+  } catch {
+    return [];
+  }
+}
+
+/** Every `<plugin>/<project>/<holder>` directory under `root`, with its holder. */
+function eachHolderDir(root: string, f: (dir: string, holder: string) => void): void {
+  for (const pub of subdirs(root)) for (const name of subdirs(join(root, pub))) for (const proj of subdirs(join(root, pub, name))) for (const h of subdirs(join(root, pub, name, proj))) f(join(root, pub, name, proj, h), h);
+}
+
+/** Removes `holder`'s directories of every plugin and project; how many. */
+export function removeHolderData(serverData: string, holder: string): number {
+  let n = 0;
+  eachHolderDir(join(serverData, ...PLUGIN_DATA), (dir, h) => {
+    if (h !== holder) return;
+    rmSync(dir, { recursive: true, force: true });
+    n++;
+  });
+  return n;
+}
+
+/** Whether a holder ends with a credential (`session-*`, `cred-*`); `owner`, subjects and others never do. */
+export const endsWithCredential = (holder: string): boolean => holder.startsWith("session-") || holder.startsWith("cred-");
+
+/**
+ * At start: removes the `session-*` and `cred-*` directories whose holder is not in `live`.
+ * Fails closed: without a list of live holders nothing is removed. How many were.
+ */
+export function sweepHolderData(serverData: string, live: ReadonlySet<string> | undefined): number {
+  if (live === undefined) return 0;
+  let n = 0;
+  eachHolderDir(join(serverData, ...PLUGIN_DATA), (dir, h) => {
+    if (!endsWithCredential(h) || live.has(h)) return;
+    rmSync(dir, { recursive: true, force: true });
+    n++;
+  });
+  return n;
+}
+
+/** Removes `dir` and its parents up to (not including) `stop` while they are empty. */
+function pruneEmpty(dir: string, stop: string): void {
+  for (let d = dir; d.length > stop.length && d.startsWith(stop); d = dirname(d)) {
+    try {
+      rmdirSync(d);
+    } catch {
+      return;
+    }
+  }
+}
+
+/**
+ * Moves the layout before #310 (run at host start, before any job): each
+ * `data/@pub/name/<project>/` becomes `pdata/@pub/name/<project>/owner/` (one rename each; a
+ * target that exists is kept and the source left, with a warning), `authdata/` is removed (it
+ * was deleted at every generation change already), and emptied `data/` levels go. How many
+ * directories moved.
+ */
+export function migratePluginData(serverData: string, warn: (message: string) => void): number {
+  const plugins = join(serverData, "plugins");
+  const old = join(serverData, ...LEGACY_DATA);
+  let n = 0;
+  for (const pub of subdirs(old))
+    for (const name of subdirs(join(old, pub)))
+      for (const proj of subdirs(join(old, pub, name))) {
+        const from = join(old, pub, name, proj);
+        const to = join(serverData, ...PLUGIN_DATA, pub, name, proj, OWNER_HOLDER);
+        if (existsSync(to)) {
+          warn(`plugin data ${join(pub, name, proj)} exists in both layouts; the new one is kept and ${from} is left in place`);
+          continue;
+        }
+        try {
+          mkdirSync(dirname(to), { recursive: true, mode: 0o700 });
+          renameSync(from, to);
+          n++;
+        } catch (e) {
+          warn(`cannot move plugin data ${from}: ${String(e)}`);
+        }
+      }
+  for (const pub of subdirs(old)) for (const name of subdirs(join(old, pub))) pruneEmpty(join(old, pub, name), plugins);
+  pruneEmpty(old, plugins);
+  rmSync(join(serverData, ...LEGACY_AUTHDATA), { recursive: true, force: true });
+  return n;
+}

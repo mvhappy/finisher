@@ -20,10 +20,10 @@ pub const CACHE_DIRS: &[&str] = &["fonts", "cache", "gpu-shader-cache"];
 /// Where a plugin's model files are (`<serverData>/plugins/models`, sp8 8C): the only `read`
 /// grants inside server data a plugin may get besides its package.
 pub const MODELS_DIR: &str = "plugins/models";
-/// The two roots of a plugin's data directory in server data (sp8 §3.5 as built) and the
-/// depth of the directory under each: `plugins/data/@pub/name/<project|_>` (shared) and
-/// `plugins/authdata/@pub/name/<project|_>/<authorityKey>` (per authority).
-pub const PLUGIN_DATA_ROOTS: &[(&str, usize)] = &[("plugins/data", 3), ("plugins/authdata", 4)];
+/// The root of a plugin's data directories in server data and the depth of a directory under
+/// it (sp8 §5.1, arch D53, #310): `plugins/pdata/@pub/name/<project|_>/<holder>`, one per
+/// holder (`owner`, an agent tree's `session-<root>`, `cred-<kind>-<id>`).
+pub const PLUGIN_DATA_ROOTS: &[(&str, usize)] = &[("plugins/pdata", 4)];
 /// The device nodes a plugin may be granted: render nodes only (never `card*`, a tty or
 /// `/dev/fuse`).
 const RENDER_NODE_PREFIX: &str = "renderD";
@@ -564,8 +564,7 @@ mod tests {
     /// whose test pins the same shape): `cwd` and `TMPDIR` its key's private temp under
     /// `<serverData>/plugins/tmp/`, the package as the one store grant, the Node runtime read
     /// outside server data, and with `fs pluginData` the caller's data directory: exactly
-    /// `plugins/data/@pub/name/<project|_>` or `plugins/authdata/@pub/name/<project|_>/<key>`,
-    /// read or read-write (audit PLUG-2).
+    /// `plugins/pdata/@pub/name/<project|_>/<holder>`, read or read-write (audit PLUG-2; #310).
     #[cfg(unix)]
     #[test]
     fn the_plugin_familys_request_maps_onto_the_plugin_input() {
@@ -591,7 +590,7 @@ mod tests {
         // With `fs pluginData`, its data directory (every case: `grants_data_tests.rs`).
         let mut data = r.clone();
         data.grants.push(g(
-            "/srv/fin/plugins/data/@acme/tool/p1",
+            "/srv/fin/plugins/pdata/@acme/tool/p1/owner",
             FileMode::ReadWrite,
         ));
         let i = plugin_input(&data, Path::new(SD), Path::new("/home/u")).unwrap();

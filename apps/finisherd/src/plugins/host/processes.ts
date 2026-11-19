@@ -11,7 +11,9 @@
 // session tree that starts, gains a child or ends; an MCP credential revoked or expired) bumps
 // its class, a device revoked bumps `person`; a bump retires the class's warm processes of
 // older generations, then (once they and the class's running jobs are gone) removes their temp
-// directories and the class's authority-keyed `pluginData`. The start sweeps both.
+// directories, and the class's `pluginData` holder once its last credential ended (arch D53,
+// #310, `plugin-data.ts`: data is keyed by holder, never removed by a bump). The start sweeps
+// both.
 //
 // Diagnostics (Task 15): the host, never a plugin, records `plugin.stats` each minute
 // (`stats.ts`: calls, its jobs' timeouts and crashes, dropped log and stderr, egress) and
@@ -38,7 +40,8 @@ import { RETIRE_GRACE_MS } from "../../jobs/warm-worker.ts";
 import type { InstalledFull, PluginTables } from "../tables.ts";
 import { makeCrashLoop } from "./crash-loop.ts";
 import { PLUGIN_FAMILY, registerPluginFamily } from "./family.ts";
-import { type Authority, type AuthorityGenerations, authorityOfWarmKey, classSlug, jobAuthority, raiseFromAuthData, removeClassAuthData, storedGenerations, sweepAuthData } from "./authority.ts";
+import { type Authority, type AuthorityGenerations, authorityOfWarmKey, classSlug, jobAuthority, storedGenerations } from "./authority.ts";
+import { endsWithCredential, holderOfClass, type LiveCredentials, liveHolders, removeHolderData, sweepHolderData } from "./plugin-data.ts";
 import { pluginDataFor } from "./family.ts";
 import { type CallDeps, makeHostCalls, PAGE_BYTES } from "./calls.ts";
 import { bareKey, keyTmpDir, pluginWarmKey, principalClass, sessionRoots } from "./keys.ts";
@@ -100,7 +103,8 @@ export const AUTHORITY_DRAIN_MS = 65_000;
 
 /** What bumps the classes' generations (`watch`). */
 export interface AuthoritySources {
-  readonly credentials?: { onChange(f: (c: CredentialChange) => void): () => void };
+  /** `list`: the live credentials (their `pluginData` holders stay; #310). */
+  readonly credentials?: { onChange(f: (c: CredentialChange) => void): () => void } & LiveCredentials;
   readonly devices?: { onEvent(f: (e: DeviceEvent) => void): () => void };
 }
 
@@ -110,6 +114,8 @@ export function makePluginHost(d: PluginHostDeps) {
   const clock = d.clock ?? Date.now;
   const rootSessionOf = sessionRoots(d.control);
   const generations: AuthorityGenerations = storedGenerations(d.control);
+  /** `pluginData` holders whose last credential ended: removed by their class's drain (#310). */
+  const endedHolders = new Set<string>();
   /** Cold processes' keys and plugins by job (their calls and stderr), until the job ends. */
   const cold = new Map<string, { readonly key: string; readonly plugin: string }>();
   let callDeps: CallDeps | undefined;
@@ -202,7 +208,7 @@ export function makePluginHost(d: PluginHostDeps) {
   /**
    * Waits until no warm process of `cls` older than its generation now is left and no job of
    * the class submitted before it runs (at most `AUTHORITY_DRAIN_MS`), then removes those older
-   * generations' temp directories and the class's authority-keyed `pluginData` below it. A
+   * generations' temp directories, and the class's `pluginData` holder if it ended (#310). A
    * bump during the wait moves the target on, so the newest generation's state is never
    * touched. On a timeout nothing is removed: the next start's sweep does it (as `stop` does).
    */
@@ -237,9 +243,12 @@ export function makePluginHost(d: PluginHostDeps) {
               rmSync(keyTmpDir(d.serverData, key), { recursive: true, force: true });
             } catch {}
           }
-          try {
-            removeClassAuthData(d.serverData, cls, target);
-          } catch {}
+          const holder = holderOfClass(cls);
+          if (endedHolders.has(holder)) {
+            try {
+              removeHolderData(d.serverData, holder);
+            } catch {}
+          }
           return true;
         });
         if (done) return;
@@ -249,7 +258,7 @@ export function makePluginHost(d: PluginHostDeps) {
   /**
    * `cls`'s policy generation moves on (spec §3.3): its warm processes of older generations are
    * retired at once (a busy one after its job), then the class's drain (`drain`) removes their
-   * temp and authority data. Resolves with the new generation once that drain ended.
+   * temp (and an ended holder's data). Resolves with the new generation once that drain ended.
    */
   const authorityChanged = (cls: string): Effect.Effect<number> =>
     Effect.gen(function* () {
@@ -303,7 +312,7 @@ export function makePluginHost(d: PluginHostDeps) {
   const host = {
     /**
      * Registers the `plugin` family and the `plugin.hook` kind (before the engine starts) and
-     * empties the keys' temp (the authority data is swept at `bind`).
+     * empties the keys' temp and moves the `pluginData` layout before #310 (`registerPluginFamily`).
      */
     register(r: KindRegistry): void {
       registerPluginFamily(r, {
@@ -311,6 +320,8 @@ export function makePluginHost(d: PluginHostDeps) {
         installed: (id) => d.tables.installedFull(id),
         rootSessionOf,
         generations,
+        endedHolder: (h) => endedHolders.has(h),
+        warn: (m) => serverLog("warning", m),
         onKey: (k, c) => {
           keys.add(k);
           if (c !== undefined) cold.set(c.job, { key: k, plugin: c.plugin });
@@ -323,12 +334,25 @@ export function makePluginHost(d: PluginHostDeps) {
     /**
      * Bumps the classes' generations from the credentials and devices: a credential minted or
      * ended bumps its class (an agent's is its session tree's root), a device revoked `person`.
-     * Returns the unsubscribe.
+     * An end that leaves no live credential of its `pluginData` holder marks the holder ended
+     * (the bump's drain removes it); first, the holders of credentials no longer live are swept
+     * (an end the host missed). Returns the unsubscribe.
      */
     watch(src: AuthoritySources): () => void {
       const changed = (cls: string) => void Effect.runFork(authorityChanged(cls));
+      const creds = src.credentials;
+      if (creds !== undefined) sweepHolderData(d.serverData, liveHolders(creds, rootSessionOf));
       const offs = [
-        src.credentials?.onChange((c) => changed(principalClass({ kind: c.kind, id: c.id }, rootSessionOf))),
+        creds?.onChange((c) => {
+          const cls = principalClass({ kind: c.kind, id: c.id }, rootSessionOf);
+          const holder = holderOfClass(cls);
+          if (c.change === "ended" && endsWithCredential(holder)) {
+            // Without a list, only the tree's root (or the credential itself) ends its holder.
+            const live = liveHolders(creds, rootSessionOf);
+            if (live === undefined ? (rootSessionOf(c.id) ?? c.id) === c.id : !live.has(holder)) endedHolders.add(holder);
+          }
+          changed(cls);
+        }),
         src.devices?.onEvent((ev) => {
           if (ev.kind === "revoked") changed("person");
         }),
@@ -385,7 +409,7 @@ export function makePluginHost(d: PluginHostDeps) {
       const { id, version } = splitVia(job.via?.plugin ?? "");
       const row = d.tables.installedFull(id);
       if (row === undefined || row.version !== version) throw finError("PLUGIN_NOT_FOUND", `${id}@${version} is not installed`, { plugin: id, version });
-      const data = pluginDataFor({ serverData: d.serverData, rootSessionOf, generations }, job);
+      const data = pluginDataFor({ serverData: d.serverData, rootSessionOf, endedHolder: (h) => endedHolders.has(h) }, job);
       return {
         hostApi: PLUGIN_HOST_API,
         plugin: { id, version },
@@ -396,11 +420,10 @@ export function makePluginHost(d: PluginHostDeps) {
       };
     },
     /** `PluginContext.dirs.data` of `job` (Task 7), created on first use; only with `fs pluginData`. */
-    dataDirOf: (job: JobView) => pluginDataFor({ serverData: d.serverData, rootSessionOf, generations }, job),
+    dataDirOf: (job: JobView) => pluginDataFor({ serverData: d.serverData, rootSessionOf, endedHolder: (h) => endedHolders.has(h) }, job),
     /**
      * Binds the started engine: stops go to it, its job ends feed the crash loop; the classes'
-     * generations are raised to their queued jobs' and authority directories', then the
-     * authority data of other generations is swept.
+     * generations are raised to their queued jobs'.
      */
     bind(e: JobEngine): void {
       engine = e;
@@ -420,10 +443,6 @@ export function makePluginHost(d: PluginHostDeps) {
         if (l.next === undefined) break;
         cursor = l.next;
       }
-      // Then the authority directories (review of Task 7): their own generations raise their
-      // classes too, and only then does the sweep remove what is not current.
-      raiseFromAuthData(d.serverData, generations);
-      sweepAuthData(d.serverData, generations);
     },
     hooks: { stop, enabled: (id: string) => crashLoop.clear(id), confined: () => engine?.workers().caps.profiles.plugin === "enforced", enableCheck } satisfies PluginHostHooks,
   };
