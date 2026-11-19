@@ -76,6 +76,7 @@ fn hello_lists_the_media_kinds() {
             "media.probeDeep",
             "media.proxy",
             "media.thumbs",
+            "media.frames",
             "media.pcm",
             "media.waveform",
             "media.listen",

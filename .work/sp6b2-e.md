@@ -10,7 +10,9 @@ Tasks 15 and 16 of the 6B-2 plan (revision 5): frame feeds on the GPU colour pat
   chunks + check_entry, fin-node bindings, finisherd kind/RPC/entry check, contracts.
 
 ## Next step
-- Full verification (typecheck, fmt, clippy, gates, fin-workers, finisherd suite); fix; report.
+- Coordinator review of Task 16; then Batch F (Tasks 17–19).
+- Open: macOS worker sandbox must allow reading SystemVersion.plist (else one adapterChanged
+  re-key per request); exact rate counts need the video track's end in MediaInfo.
 
 ## Decisions / deviations (final report)
 - S1: the host plans a rate from MediaInfo.duration (no video-track end in the probe), so a
@@ -23,5 +25,5 @@ Tasks 15 and 16 of the 6B-2 plan (revision 5): frame feeds on the GPU colour pat
 ## Blockers/questions: none.
 
 ## Last verification
-- fin-media tests; fin-compositor feed; fin-workers media_frames (lavapipe); vitest
-  media-frames + contracts (96 tests): pass. Full suites pending.
+- fin-media, fin-compositor feed, fin-workers (all, lavapipe), finisherd suite (4623 pass;
+  2 fails fixed or env: fake-codex unbuilt), typecheck, fmt, clippy, gates 42/42: pass.
