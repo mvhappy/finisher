@@ -1,5 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import { checkEvalFixtures, checkManifest } from "./check-eval-fixtures.mjs";
 import { fixtureRoot, runGate } from "./gate-helpers.mjs";
 
@@ -200,4 +202,112 @@ test("gate_refuses_large_file: a tracked file over 5 MB fails outside archive/, 
 test("gate_allows_declaration_files: .d.mts is TypeScript, an .mts transport stream is still media", () => {
   const root = fixtureRoot({ "evals/fixtures.json": goodManifest, "scripts/check-eval-fixtures.d.mts": "export {};", "testdata/clip.mts": "x" });
   assert.deepEqual(checkEvalFixtures(root, { today: "2026-11-18" }).map((e) => e.split(":")[0]), ["testdata/clip.mts"]);
+});
+
+// Codec conformance vectors: the one folder where committed media is allowed (owner decision
+// 2026-11-19), listed in its MANIFEST.json under a per-file and a total cap.
+const VEC = "crates/fin-codecs/tests/data/vp9";
+const KIB = 1024;
+const sha = (buf) => createHash("sha256").update(buf).digest("hex");
+const entry = (file, buf, over = {}) => ({
+  file,
+  url: `https://storage.googleapis.com/downloads.webmproject.org/test_data/libvpx/${file}`,
+  licence: "BSD-3-Clause",
+  licensor: "libvpx (WebM project)",
+  sha256: sha(buf),
+  bytes: buf.length,
+  ...over,
+});
+/** A tree with `media` ({name: Buffer}) in `dir`, a manifest listing `entries` (default: all of them) and `extra` files. */
+function vectorTree(media, { entries, dir = VEC, extra = {}, rawManifest } = {}) {
+  const listed = entries ?? Object.entries(media).map(([f, b]) => entry(f, b));
+  const files = { "evals/fixtures.json": goodManifest, ...extra };
+  for (const [f, b] of Object.entries(media)) files[`${dir}/${f}`] = b;
+  files[`${VEC}/MANIFEST.json`] = rawManifest ?? JSON.stringify({ v: 1, vectors: listed });
+  return fixtureRoot(files);
+}
+const gate = (root) => checkEvalFixtures(root, { today: "2026-11-18" });
+const clip = Buffer.from("vp9 clip bytes");
+
+test("conformance_vector_with_manifest_entry_passes", () => {
+  const media = { "a.webm": clip, "b.webm": Buffer.alloc(256 * KIB, 7) }; // exactly the per-file cap
+  assert.deepEqual(gate(vectorTree(media, { extra: { [`${VEC}/a.webm.md5`]: "x", [`${VEC}/SHA1SUMS`]: "x", [`${VEC}/README.md`]: "x" } })), []);
+});
+
+test("conformance_vector_without_entry_refused: a media file with no entry, and a missing or malformed manifest", () => {
+  const unlisted = gate(vectorTree({ "a.webm": clip, "b.webm": Buffer.from("other") }, { entries: [entry("a.webm", clip)] }));
+  assert.deepEqual(unlisted, [`${VEC}/b.webm: conformance vector has no entry in ${VEC}/MANIFEST.json`]);
+  const none = gate(fixtureRoot({ "evals/fixtures.json": goodManifest, [`${VEC}/a.webm`]: clip }));
+  assert.ok(none.some((e) => e.startsWith(`${VEC}/MANIFEST.json: missing`)), none.join("; "));
+  assert.ok(none.some((e) => e === `${VEC}/a.webm: conformance vector has no entry in ${VEC}/MANIFEST.json`), none.join("; "));
+  for (const raw of ["{", JSON.stringify({ v: 2, vectors: [] }), JSON.stringify({ v: 1 }), JSON.stringify({ v: 1, vectors: [null] }), "[]"]) {
+    const errs = gate(vectorTree({ "a.webm": clip }, { rawManifest: raw }));
+    assert.ok(errs.some((e) => e.startsWith(`${VEC}/MANIFEST.json: `)), `${raw}: ${errs.join("; ")}`);
+    assert.ok(errs.length > 0);
+  }
+});
+
+test("conformance_vector_hash_or_size_mismatch_refused: also an off-list licence, a bad url or a stray key", () => {
+  const bad = (over) => gate(vectorTree({ "a.webm": clip }, { entries: [entry("a.webm", clip, over)] }));
+  assert.ok(bad({ sha256: sha(Buffer.from("tampered")) }).some((e) => /a\.webm: sha256 does not match/.test(e)));
+  assert.ok(bad({ bytes: clip.length + 1 }).some((e) => /a\.webm: bytes .* does not match/.test(e)));
+  assert.ok(bad({ sha256: "abc" }).some((e) => /sha256/.test(e)));
+  for (const licence of ["MIT", "CC-BY-4.0", "BSD-2-Clause", "GPL-2.0-only"]) {
+    assert.ok(bad({ licence }).some((e) => /a\.webm: licence .* not on the allow-list \(BSD-3-Clause\)/.test(e)), licence);
+  }
+  assert.ok(bad({ licensor: "" }).some((e) => /licensor/.test(e)));
+  assert.ok(bad({ url: "http://example.org/a.webm" }).some((e) => /url/.test(e)));
+  assert.ok(bad({ extra: 1 }).some((e) => /unknown key extra/.test(e)));
+  assert.ok(gate(vectorTree({ "a.webm": clip }, { entries: [entry("a.webm", clip), entry("a.webm", clip)] })).some((e) => /listed twice/.test(e)));
+  assert.deepEqual(bad({}), []);
+});
+
+test("conformance_vector_over_cap_refused: per file (256 KiB) and in total (2 MiB)", () => {
+  const big = Buffer.alloc(256 * KIB + 1, 1);
+  const one = gate(vectorTree({ "big.webm": big }));
+  assert.deepEqual(one, [`${VEC}/big.webm: ${big.length} bytes is over the 256 KiB cap for a conformance vector`]);
+  // Nine files of 256 KiB are 2.25 MiB: each is within its cap, the sum is not.
+  const nine = Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`v${i}.webm`, Buffer.alloc(256 * KIB, i)]));
+  const total = gate(vectorTree(nine));
+  assert.deepEqual(total, [`${VEC}: 9 conformance vectors total ${9 * 256 * KIB} bytes, over the 2 MiB cap`]);
+  const eight = Object.fromEntries(Object.entries(nine).slice(0, 8)); // exactly 2 MiB
+  assert.deepEqual(gate(vectorTree(eight)), []);
+});
+
+test("conformance_manifest_entry_without_file_refused", () => {
+  const errs = gate(vectorTree({ "a.webm": clip }, { entries: [entry("a.webm", clip), entry("gone.webm", Buffer.from("gone"))] }));
+  assert.deepEqual(errs, [`${VEC}/MANIFEST.json: gone.webm is listed but ${VEC}/gone.webm does not exist`]);
+  const empty = gate(fixtureRoot({ "evals/fixtures.json": goodManifest, [`${VEC}/MANIFEST.json`]: JSON.stringify({ v: 1, vectors: [entry("gone.webm", clip)] }) }));
+  assert.equal(empty.length, 1);
+  assert.match(empty[0], /gone\.webm is listed but/);
+});
+
+test("media_elsewhere_still_refused: other folders, subfolders and lookalike paths, listed or not", () => {
+  const refused = (f) => `${f}: media or corpus file in a tracked path (fixtures live in the cache, FIN_MEDIA_FIXTURES)`;
+  const elsewhere = [
+    "crates/fin-codecs/tests/data/a.webm",
+    `${VEC}/sub/a.webm`,
+    `${VEC}/nested/deeper/a.webm`,
+    "crates/fin-codecs/tests/data/vp9x/a.webm",
+    "crates/other/tests/data/vp9/a.webm",
+    "crates/fin-codecs/tests/data/VP9/a.webm",
+    "crates/fin-codecs/tests/data/vp9-extra/a.webm",
+    "vp9/a.webm",
+    "a.webm",
+  ];
+  for (const f of elsewhere) {
+    // Even with a matching entry in the real folder's manifest, a copy elsewhere is refused.
+    const root = fixtureRoot({ "evals/fixtures.json": goodManifest, [f]: clip, [`${VEC}/MANIFEST.json`]: JSON.stringify({ v: 1, vectors: [entry("a.webm", clip)] }) });
+    const errs = gate(root).filter((e) => e.startsWith(f));
+    assert.deepEqual(errs, [refused(f)], f);
+  }
+  // Other media types in the allowed folder are listed the same way; a non-listed one is still refused.
+  assert.ok(gate(vectorTree({ "a.mp4": clip }, { entries: [] })).some((e) => e.startsWith(`${VEC}/a.mp4: conformance vector has no entry`)));
+  // The manifest and the text files are not media.
+  assert.deepEqual(gate(vectorTree({}, { entries: [], extra: { [`${VEC}/README.md`]: "x", [`${VEC}/SHA1SUMS`]: "x" } })), []);
+});
+
+test("the real tree passes the gate, vectors included", () => {
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  assert.deepEqual(checkEvalFixtures(root), []);
 });

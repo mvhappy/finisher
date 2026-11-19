@@ -54,7 +54,7 @@ Sub-project 6 turns plans into pixels and sound. It delivers:
 5. **Every intentional change to output bumps `RENDER_VERSION`.** It is part of every cache key and every golden, as `TextMeasurer::fingerprint` is for layouts.
 6. **Copy first, zero-copy later.** Every GPU path has a CPU-copy fallback that is correct and measured. Zero-copy interop (IOSurface, D3D11 shared handles, DMA-BUF) is an optimisation behind it (§5.4).
 7. **Nothing renders silently wrong.** A layer the engine cannot draw (an unsupported codec, a missing font, a missing matte) is reported by item id and code, in the job result and in `fin look`'s answer. Export refuses; preview and `fin look` draw the rest and say what they left out.
-8. **No media in the repository.** Test media is generated in code at test time (§13.3), as `fin-probe` fixtures already are. Real footage for validation comes from a local, rights-cleared fixture cache and is never committed.
+8. **No media in the repository.** Test media is generated in code at test time (§13.3), as `fin-probe` fixtures already are. Real footage for validation comes from a local, rights-cleared fixture cache and is never committed. **One exception (owner decision 2026-11-19):** the libvpx VP9 conformance vectors in `crates/fin-codecs/tests/data/vp9/`, each listed in that folder's `MANIFEST.json` (BSD-3-Clause, hash and size pinned), at most 256 KiB a file and 2 MiB in all; `scripts/check-eval-fixtures.mjs` refuses media anywhere else.
 9. **Workers never start processes.** A codec plugin or other helper a media job needs is started by 5C as a sibling of the worker, connected only through the job's mapped files (§3.4).
 
 ## 3. Architecture
@@ -708,6 +708,7 @@ Chunked parallel export (GOP-aligned segments encoded on several workers and con
 - **Encoded at test time:** SVT-AV1 (every OS) and the OS encoders (platform tests) encode the patterns into MP4 with `fin-container`'s muxer. HEVC fixtures are encoded by VideoToolbox on macOS only (there is no built-in HEVC encoder elsewhere, §6.2); HEVC decode rows on Windows and Linux use clips from the local fixture cache. VFR, edit-list, rotation, HDR-tagged and 10-bit variants are written by tweaking the muxed boxes.
 - **Audio:** tones, sweeps, silences and beeps in sync with flash frames, generated in code.
 - **Real footage:** a local fixture cache (`FIN_MEDIA_FIXTURES`), filled from rights-cleared or owner-made clips (arch §26 question 10), required on validation hosts (`FIN_REQUIRE_MEDIA=1`) and skipped elsewhere with a notice. Never committed; permissive licences only (AGENTS.md).
+- **Conformance vectors (owner decision 2026-11-19):** the 16 libvpx VP9 test vectors (BSD-3-Clause, libvpx (WebM project)) are committed, with their `.md5` files, in `crates/fin-codecs/tests/data/vp9/`, the only folder where media may be tracked. `MANIFEST.json` there lists each media file with its source URL, licence, SHA-256 and byte size; the eval-fixture gate refuses a media file that is unlisted, differs from its entry, has a licence other than BSD-3-Clause, or exceeds 256 KiB, and refuses the folder over 2 MiB in all. They are the VP9 T3 reference where libvpx is not built (6B-2 OD11).
 
 ### 13.4 Determinism rules
 
