@@ -21,7 +21,9 @@
 //   its first `*` (`/dir/` for `/dir/*`, entries starting `de` for `/dir/de*`, the path itself
 //   without a `*`). A search rooted above it does not match (the stated residual, spec §7.4: a
 //   path rule limits searches rooted inside its folder; the sandbox and the CLI-home deny-list
-//   guard secrets). A pattern that starts with `*` (`**/.env`) never matches a search.
+//   guard secrets). A pattern with no folder part, a `*` with no separator before it
+//   (`password*`, `*.key`, `**/.env`), meets every search rooted at or inside the workspace
+//   (owner, 2026-11-19, #284); a name without a `*` (`.env`) is one path, as above.
 // - **Codex's `apply_patch`** writes every path of its `changes` (each `path` and each
 //   `kind.move_path`): it is denied when any path is, asks when any path asks.
 // - **Fail closed:** a request whose path does not normalise (`spell` refuses it, no path where
@@ -100,17 +102,16 @@ function familyOf(tool: string, writes: ReadonlySet<string>): readonly string[] 
 /** A rule's path pattern split at its folder: the folder resolved as text (none: no folder, or a leading `*`), the rest as written. */
 interface Lexical {
   readonly text: string;
-  readonly leading: boolean;
   readonly star: boolean;
   readonly folder: string | undefined;
   readonly rest: string;
+  /** No folder part (a `*` with no separator before it): the workspace, every search at or inside which meets it (#284). */
+  readonly anywhere: string | undefined;
 }
 
 function lexicalOf(raw: string, cwd: string | undefined, home: string | undefined, env: PathEnv): Lexical {
   const t = raw.trim();
   const star = t.indexOf("*");
-  const own: Lexical = { text: t, leading: star === 0, star: star >= 0, folder: undefined, rest: "" };
-  if (star === 0) return own;
   const literal = star < 0 ? t : t.slice(0, star);
   const seps = env.platform === "win32" ? /[\\/]/ : /\//;
   let cut = -1;
@@ -120,6 +121,8 @@ function lexicalOf(raw: string, cwd: string | undefined, home: string | undefine
       break;
     }
   }
+  const own: Lexical = { text: t, star: star >= 0, folder: undefined, rest: "", anywhere: star >= 0 && cut < 0 ? cwd : undefined };
+  if (star === 0) return own;
   const dirText = star < 0 ? t : literal.slice(0, cut + 1);
   // Windows: `/` after the folder is a separator too (`C:/Data/*/a.txt`).
   const rest = star < 0 ? "" : env.platform === "win32" ? t.slice(cut + 1).replaceAll("/", "\\") : t.slice(cut + 1);
@@ -131,7 +134,6 @@ function lexicalOf(raw: string, cwd: string | undefined, home: string | undefine
 
 /** A rule's path pattern, normalised (module docs), folded. */
 interface Pattern {
-  readonly leading: boolean;
   /** For a single path: the pattern as written and over each spelling of its folder, each with its literal prefix (a cheap first test). */
   readonly globs: readonly { readonly glob: string; readonly prefix: string }[];
   /** For a search: a root at or inside one (with a separator appended) matches. */
@@ -140,16 +142,17 @@ interface Pattern {
 
 function patternOf(l: Lexical, real: string | null | undefined, env: PathEnv, fold: (x: string) => string): Pattern {
   const globsOf = (gs: readonly string[]) => [...new Set(gs)].map((g) => ({ glob: `tool:(${g})`, prefix: g.slice(0, g.includes("*") ? g.indexOf("*") : g.length) }));
-  if (l.folder === undefined) return { leading: l.leading, globs: globsOf([fold(l.text)]), roots: [] };
   const sep = env.path.sep;
-  const dirs = [...new Set(real === null || real === undefined ? [l.folder] : [l.folder, real])];
   const withSep = (d: string) => (d.endsWith(sep) ? d : d + sep);
+  // No folder part: the workspace (its real path) is the root every search inside meets (#284).
+  const anywhere = l.anywhere === undefined ? undefined : [fold(withSep(l.anywhere))];
+  if (l.folder === undefined) return { globs: globsOf([fold(l.text)]), roots: anywhere ?? [] };
+  const dirs = [...new Set(real === null || real === undefined ? [l.folder] : [l.folder, real])];
   const join = (d: string) => (l.rest === "" ? d : withSep(d) + l.rest);
   const literal = l.star ? l.rest.slice(0, l.rest.indexOf("*")) : "";
   return {
-    leading: false,
     globs: globsOf([fold(l.text), ...dirs.map((d) => fold(join(d)))]),
-    roots: [...new Set(dirs.map((d) => fold(withSep(d) + literal)))],
+    roots: anywhere ?? [...new Set(dirs.map((d) => fold(withSep(d) + literal)))],
   };
 }
 
@@ -319,7 +322,6 @@ function spellingOf(tool: string, input: unknown, ctx: PathRuleContext, env: Pat
 /** Whether one normalised pattern reaches one folded view (module docs). */
 function reaches(p: Pattern, view: string, search: boolean, env: PathEnv): boolean {
   if (!search) return p.globs.some((g) => view.startsWith(g.prefix) && globMatch(g.glob, `tool:(${view})`));
-  if (p.leading) return false;
   const sep = env.path.sep;
   const under = view.endsWith(sep) ? view : view + sep;
   return p.roots.some((r) => under.startsWith(r));
