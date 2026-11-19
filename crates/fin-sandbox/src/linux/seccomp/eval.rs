@@ -90,7 +90,7 @@ pub fn evaluate(f: &Filters, nr: i64, arch: u32, args: [u64; 6]) -> Verdict {
 
 /// [`evaluate`] for a native call.
 pub fn call(f: &Filters, nr: libc::c_long, args: [u64; 6]) -> Verdict {
-    evaluate(f, i64::from(nr), native_arch(), args)
+    evaluate(f, nr, native_arch(), args)
 }
 
 /// Each program's answer, for a program-level check.

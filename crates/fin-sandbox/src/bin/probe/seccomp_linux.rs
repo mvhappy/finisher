@@ -166,7 +166,11 @@ unsafe fn sys(name: &str) -> Result<(), i32> {
                 libc::close(fd as i32);
                 Ok(())
             }
-            "fsopen-bogus" => rc(libc::syscall(libc::SYS_fsopen, c"fin-no-such-fs".as_ptr(), 0)),
+            "fsopen-bogus" => rc(libc::syscall(
+                libc::SYS_fsopen,
+                c"fin-no-such-fs".as_ptr(),
+                0,
+            )),
             "unshare-none" => rc(libc::unshare(0).into()),
             "setns-bad" => rc(libc::setns(-1, 0).into()),
             "personality-query" => rc(libc::personality(0xffff_ffff).into()),
@@ -179,14 +183,7 @@ unsafe fn sys(name: &str) -> Result<(), i32> {
                 libc::close(fd as i32);
                 Ok(())
             }
-            "clone-process" => reap(libc::syscall(
-                libc::SYS_clone,
-                libc::SIGCHLD,
-                0,
-                0,
-                0,
-                0,
-            )),
+            "clone-process" => reap(libc::syscall(libc::SYS_clone, libc::SIGCHLD, 0, 0, 0, 0)),
             "clone-newuser" => reap(libc::syscall(
                 libc::SYS_clone,
                 libc::CLONE_NEWUSER | libc::SIGCHLD,

@@ -19,8 +19,7 @@ use fin_sandbox::launch::LaunchRequest;
 use fin_sandbox::linux::landlock::Abi;
 use fin_sandbox::{AgentInput, FinEndpoint, HookFin, HookInput, Os};
 use linux_support::{
-    Outcome, PROBE, failure, landlock_or_skip, launch_raw, listener, probe, s,
-    tempdir, write,
+    Outcome, PROBE, failure, landlock_or_skip, launch_raw, listener, probe, s, tempdir, write,
 };
 
 /// Landlock alone: the namespace (tested in `namespace_linux.rs`) would answer `ENOENT` for
@@ -497,7 +496,10 @@ fn pathname_sockets_are_refused() {
     for req in [t.agent(Harness::Codex, None), t.hook(None)] {
         // The seccomp filter refuses `socket(AF_UNIX)` itself (Decision 11), before any path
         // is looked up, so the answer is the same with the namespace (Decision 26) or without.
-        assert_eq!(launched_env(&req, &o, &[]), Outcome::Ran(Some(libc::EACCES)));
+        assert_eq!(
+            launched_env(&req, &o, &[]),
+            Outcome::Ran(Some(libc::EACCES))
+        );
         assert_eq!(launched(&req, &o), Outcome::Ran(Some(libc::EACCES)));
     }
 }

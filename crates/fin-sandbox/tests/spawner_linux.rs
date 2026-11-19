@@ -335,19 +335,38 @@ fn the_plugin_steps_install_the_seccomp_filter() {
     let n = |v: i32| v.to_string();
     let (dgram, raw) = (n(libc::SOCK_DGRAM), n(libc::SOCK_RAW));
     for (op, want) in [
-        (vec!["socket".to_string(), n(libc::AF_INET), dgram.clone()], libc::EACCES),
-        (vec!["socket".into(), n(libc::AF_INET6), dgram.clone()], libc::EACCES),
-        (vec!["socket".into(), n(libc::AF_UNIX), n(libc::SOCK_STREAM)], libc::EACCES),
-        (vec!["socket".into(), n(libc::AF_NETLINK), raw, "0".into()], libc::EACCES),
+        (
+            vec!["socket".to_string(), n(libc::AF_INET), dgram.clone()],
+            libc::EACCES,
+        ),
+        (
+            vec!["socket".into(), n(libc::AF_INET6), dgram.clone()],
+            libc::EACCES,
+        ),
+        (
+            vec!["socket".into(), n(libc::AF_UNIX), n(libc::SOCK_STREAM)],
+            libc::EACCES,
+        ),
+        (
+            vec!["socket".into(), n(libc::AF_NETLINK), raw, "0".into()],
+            libc::EACCES,
+        ),
         (vec!["sys".into(), "io-uring-setup".into()], libc::EPERM),
         (vec!["sys".into(), "ptrace-traceme".into()], libc::EPERM),
     ] {
         let op: Vec<&str> = op.iter().map(String::as_str).collect();
         control(&op);
-        assert_eq!(run_steps(prepared(), &op), Outcome::Ran(Some(want)), "{op:?}");
+        assert_eq!(
+            run_steps(prepared(), &op),
+            Outcome::Ran(Some(want)),
+            "{op:?}"
+        );
     }
     assert_eq!(run_steps(prepared(), &["socketpair"]), Outcome::Ran(None));
-    assert_eq!(run_steps(prepared(), &["sys", "thread"]), Outcome::Ran(None));
+    assert_eq!(
+        run_steps(prepared(), &["sys", "thread"]),
+        Outcome::Ran(None)
+    );
 }
 
 #[test]

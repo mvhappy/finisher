@@ -126,7 +126,10 @@ fn the_dangerous_calls_are_refused_everywhere() {
         }
         assert_eq!(verdict(t, libc::SYS_io_uring_setup, a(&[8])), EPERM);
         // `personality`: the query and PER_LINUX pass, a change of persona does not.
-        assert_eq!(verdict(t, libc::SYS_personality, a(&[0xffff_ffff])), Verdict::Allow);
+        assert_eq!(
+            verdict(t, libc::SYS_personality, a(&[0xffff_ffff])),
+            Verdict::Allow
+        );
         assert_eq!(verdict(t, libc::SYS_personality, a(&[0])), Verdict::Allow);
         assert_eq!(verdict(t, libc::SYS_personality, a(&[0x40000])), EPERM);
         // `clone` with any namespace flag; `clone3` falls back.
@@ -222,8 +225,17 @@ fn sockets_follow_each_profiles_network() {
     }
     // A hook that declares `fin`: TCP only.
     for fam in [libc::AF_INET, libc::AF_INET6] {
-        assert_eq!(sock(HOOK_FIN, fam, libc::SOCK_STREAM | flags, 0), Verdict::Allow);
-        for ty in [libc::SOCK_DGRAM, libc::SOCK_RAW, libc::SOCK_SEQPACKET, 0, 15] {
+        assert_eq!(
+            sock(HOOK_FIN, fam, libc::SOCK_STREAM | flags, 0),
+            Verdict::Allow
+        );
+        for ty in [
+            libc::SOCK_DGRAM,
+            libc::SOCK_RAW,
+            libc::SOCK_SEQPACKET,
+            0,
+            15,
+        ] {
             assert_eq!(sock(HOOK_FIN, fam, ty | flags, 0), EACCES, "{ty}");
         }
     }
@@ -436,7 +448,9 @@ fn self_flags(t: &Tree) -> Vec<String> {
 #[test]
 fn agents_and_hooks_cannot_reach_pathname_sockets() {
     let test = "agents_and_hooks_cannot_reach_pathname_sockets";
-    let Some(_) = landlock_or_skip(test) else { return };
+    let Some(_) = landlock_or_skip(test) else {
+        return;
+    };
     let t = Tree::new();
     // Each a pathname socket the test creates where the real one would be.
     let sockets = [
@@ -466,7 +480,9 @@ fn agents_and_hooks_cannot_reach_pathname_sockets() {
 #[test]
 fn the_network_follows_each_profile() {
     let test = "the_network_follows_each_profile";
-    let Some(_) = landlock_or_skip(test) else { return };
+    let Some(_) = landlock_or_skip(test) else {
+        return;
+    };
     let t = Tree::new();
     let udp = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let port = udp.local_addr().unwrap().port().to_string();
@@ -476,15 +492,26 @@ fn the_network_follows_each_profile() {
     // UDP: closed for hooks, open for agents (DNS; the residual of spec §25.4).
     assert_eq!(control(&["send-udp", &port]), None);
     for req in [t.hook(None), t.hook(Some(tcp))] {
-        assert_eq!(launched(&req, &["send-udp", &port]), Ended::Ran(Some(libc::EACCES)));
+        assert_eq!(
+            launched(&req, &["send-udp", &port]),
+            Ended::Ran(Some(libc::EACCES))
+        );
     }
     assert_eq!(launched(&t.agent(), &["send-udp", &port]), Ended::Ran(None));
     // The listener a hook with `fin` reaches is TCP.
     let fin = t.hook(Some(tcp));
-    assert_eq!(launched(&fin, &["connect-tcp", &tcp.to_string()]), Ended::Ran(None));
+    assert_eq!(
+        launched(&fin, &["connect-tcp", &tcp.to_string()]),
+        Ended::Ran(None)
+    );
     // Netlink: only `NETLINK_ROUTE`, only for agents.
     let route = ["socket", &n(nl), &n(libc::SOCK_RAW), "0"];
-    let audit = ["socket", &n(nl), &n(libc::SOCK_RAW), &n(libc::NETLINK_AUDIT)];
+    let audit = [
+        "socket",
+        &n(nl),
+        &n(libc::SOCK_RAW),
+        &n(libc::NETLINK_AUDIT),
+    ];
     assert_eq!(control(&route), None);
     assert_eq!(launched(&t.agent(), &route), Ended::Ran(None));
     refused(test, &audit, libc::EACCES, |op| launched(&t.agent(), op));
@@ -492,7 +519,10 @@ fn the_network_follows_each_profile() {
     // `listen` on an unbound socket (Decision 6a's ephemeral port), every profile with TCP.
     assert_eq!(control(&["listen-tcp"]), None);
     for req in [t.agent(), fin.clone()] {
-        assert_eq!(launched(&req, &["listen-tcp"]), Ended::Ran(Some(libc::EACCES)));
+        assert_eq!(
+            launched(&req, &["listen-tcp"]),
+            Ended::Ran(Some(libc::EACCES))
+        );
     }
     // A plugin and a worker: no socket of any family; `socketpair` works.
     let plugin = vec!["--policy".to_string(), t.plugin()];
@@ -508,7 +538,9 @@ fn the_network_follows_each_profile() {
 #[test]
 fn the_kernels_other_interfaces_are_refused() {
     let test = "the_kernels_other_interfaces_are_refused";
-    let Some(_) = landlock_or_skip(test) else { return };
+    let Some(_) = landlock_or_skip(test) else {
+        return;
+    };
     let t = Tree::new();
     let plugin = vec!["--policy".to_string(), t.plugin()];
     let worker = self_flags(&t);
@@ -542,36 +574,67 @@ fn the_kernels_other_interfaces_are_refused() {
         }
     }
     // A nested user namespace through the existing op, the one the namespace tests use.
-    refused(test, &["unshare-user"], libc::EPERM, |op| launched(&t.agent(), op));
-    assert!(proved >= 12, "too few controls could tell the filter apart: {proved}");
+    refused(test, &["unshare-user"], libc::EPERM, |op| {
+        launched(&t.agent(), op)
+    });
+    assert!(
+        proved >= 12,
+        "too few controls could tell the filter apart: {proved}"
+    );
     // What stays: the persona query, threads (glibc falls back from `clone3`).
     for req in [t.agent(), t.hook(None)] {
-        assert_eq!(launched(&req, &["sys", "personality-query"]), Ended::Ran(None));
+        assert_eq!(
+            launched(&req, &["sys", "personality-query"]),
+            Ended::Ran(None)
+        );
         assert_eq!(launched(&req, &["sys", "thread"]), Ended::Ran(None));
-        assert_eq!(launched(&req, &["sys", "clone3"]), Ended::Ran(Some(libc::ENOSYS)));
+        assert_eq!(
+            launched(&req, &["sys", "clone3"]),
+            Ended::Ran(Some(libc::ENOSYS))
+        );
     }
 }
 
 #[test]
 fn other_abis_kill_the_process() {
     let test = "other_abis_kill_the_process";
-    let Some(_) = landlock_or_skip(test) else { return };
+    let Some(_) = landlock_or_skip(test) else {
+        return;
+    };
     if !cfg!(target_arch = "x86_64") {
         eprintln!("{test}: skipped, x32 and int 0x80 are x86-64's");
         return;
     }
     let t = Tree::new();
     // Unconfined, an x32 call is `ENOSYS` (kernels without x32) or runs; never a kill.
-    assert!(matches!(probed(&["--none".into()], &["sys", "x32"]), Ended::Ran(_)));
+    assert!(matches!(
+        probed(&["--none".into()], &["sys", "x32"]),
+        Ended::Ran(_)
+    ));
     let worker = self_flags(&t);
-    assert_eq!(launched(&t.agent(), &["sys", "x32"]), Ended::Signal(libc::SIGSYS));
-    assert_eq!(launched(&t.hook(None), &["sys", "x32"]), Ended::Signal(libc::SIGSYS));
-    assert_eq!(probed(&worker, &["sys", "x32"]), Ended::Signal(libc::SIGSYS));
+    assert_eq!(
+        launched(&t.agent(), &["sys", "x32"]),
+        Ended::Signal(libc::SIGSYS)
+    );
+    assert_eq!(
+        launched(&t.hook(None), &["sys", "x32"]),
+        Ended::Signal(libc::SIGSYS)
+    );
+    assert_eq!(
+        probed(&worker, &["sys", "x32"]),
+        Ended::Signal(libc::SIGSYS)
+    );
     // 32-bit compat (`int 0x80`) where the kernel runs it.
     match probed(&["--none".into()], &["sys", "compat"]) {
         Ended::Ran(None) => {
-            assert_eq!(launched(&t.agent(), &["sys", "compat"]), Ended::Signal(libc::SIGSYS));
-            assert_eq!(probed(&worker, &["sys", "compat"]), Ended::Signal(libc::SIGSYS));
+            assert_eq!(
+                launched(&t.agent(), &["sys", "compat"]),
+                Ended::Signal(libc::SIGSYS)
+            );
+            assert_eq!(
+                probed(&worker, &["sys", "compat"]),
+                Ended::Signal(libc::SIGSYS)
+            );
         }
         other => eprintln!("{test}: compat skipped, the kernel does not run it ({other:?})"),
     }
@@ -580,14 +643,20 @@ fn other_abis_kill_the_process() {
 #[test]
 fn a_worker_cannot_start_a_process() {
     let test = "a_worker_cannot_start_a_process";
-    let Some(_) = landlock_or_skip(test) else { return };
+    let Some(_) = landlock_or_skip(test) else {
+        return;
+    };
     let t = Tree::new();
     let worker = self_flags(&t);
     let marker = s(&t.p("data/jobs/j1/tmp/child.pid"));
     // `fork` and `clone` without `CLONE_THREAD`, after controls that start the child.
     for op in [vec!["fork"], vec!["sys", "clone-process"]] {
         assert_eq!(control(&op), None, "control {op:?}");
-        assert_eq!(probed(&worker, &op), Ended::Ran(Some(libc::EPERM)), "{op:?}");
+        assert_eq!(
+            probed(&worker, &op),
+            Ended::Ran(Some(libc::EPERM)),
+            "{op:?}"
+        );
     }
     // The `setsid` + `fork` escape of sp5 §6.2 (its control is `fork`'s: an unconfined run
     // would leave a sleeper holding the probe's output open).
@@ -595,7 +664,10 @@ fn a_worker_cannot_start_a_process() {
     assert_eq!(probed(&worker, &op), Ended::Ran(Some(libc::EPERM)));
     assert!(!Path::new(&marker).exists());
     // `execve` of a shell stays Landlock's (`EACCES`); threads work.
-    assert_eq!(probed(&worker, &["exec", "/bin/sh"]), Ended::Ran(Some(libc::EACCES)));
+    assert_eq!(
+        probed(&worker, &["exec", "/bin/sh"]),
+        Ended::Ran(Some(libc::EACCES))
+    );
     assert_eq!(probed(&worker, &["sys", "thread"]), Ended::Ran(None));
     // The other profiles still start processes (an agent runs shells and tools).
     assert_eq!(launched(&t.agent(), &["fork"]), Ended::Ran(None));
@@ -606,7 +678,9 @@ fn a_worker_cannot_start_a_process() {
 #[test]
 fn a_worker_with_threads_is_filtered_on_every_thread() {
     let test = "a_worker_with_threads_is_filtered_on_every_thread";
-    let Some(abi) = landlock_or_skip(test) else { return };
+    let Some(abi) = landlock_or_skip(test) else {
+        return;
+    };
     if abi.0 < fin_sandbox::linux::landlock::TSYNC_ABI {
         eprintln!("{test}: skipped, below ABI 8 a worker must apply with one thread");
         return;
@@ -636,7 +710,9 @@ fn find(test: &str, name: &str) -> Option<PathBuf> {
                     .output()
                     .ok()?;
                 let real = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-                out.status.success().then(|| std::fs::canonicalize(real).ok())?
+                out.status
+                    .success()
+                    .then(|| std::fs::canonicalize(real).ok())?
             } else {
                 Some(p)
             }
@@ -689,8 +765,12 @@ fn install_root(bin: &Path, up: usize) -> PathBuf {
 #[test]
 fn libuv_falls_back_without_io_uring() {
     let test = "libuv_falls_back_without_io_uring";
-    let Some(_) = landlock_or_skip(test) else { return };
-    let Some(node) = find(test, "node") else { return };
+    let Some(_) = landlock_or_skip(test) else {
+        return;
+    };
+    let Some(node) = find(test, "node") else {
+        return;
+    };
     let t = Tree::new();
     let ws = s(&t.p("p/workspace/s1"));
     // Files through the thread pool (with io_uring asked for), a child over socketpair stdio,
@@ -726,7 +806,9 @@ fn libuv_falls_back_without_io_uring() {
 #[test]
 fn git_runs_under_the_agent_filter() {
     let test = "git_runs_under_the_agent_filter";
-    let Some(_) = landlock_or_skip(test) else { return };
+    let Some(_) = landlock_or_skip(test) else {
+        return;
+    };
     let t = Tree::new();
     let ws = s(&t.p("p/workspace/s1"));
     let cfg = t.p("data/agents/s1/git/config");
@@ -755,7 +837,9 @@ fn git_runs_under_the_agent_filter() {
 #[test]
 fn installed_agent_clis_start_under_the_agent_filter() {
     let test = "installed_agent_clis_start_under_the_agent_filter";
-    let Some(_) = landlock_or_skip(test) else { return };
+    let Some(_) = landlock_or_skip(test) else {
+        return;
+    };
     let t = Tree::new();
     if let Some(claude) = find(test, "claude") {
         // A native build: its versions directory holds the binary.

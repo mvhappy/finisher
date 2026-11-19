@@ -100,7 +100,11 @@ pub const EPERM: &[(&str, libc::c_long)] = &[
     ("unshare", libc::SYS_unshare),
     ("setns", libc::SYS_setns),
     ("kexec_load", libc::SYS_kexec_load),
-    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "riscv64"))]
+    #[cfg(any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "riscv64"
+    ))]
     ("kexec_file_load", libc::SYS_kexec_file_load),
     ("init_module", libc::SYS_init_module),
     ("finit_module", libc::SYS_finit_module),

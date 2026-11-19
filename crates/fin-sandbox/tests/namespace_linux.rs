@@ -275,15 +275,7 @@ fn a_hidden_working_directory_is_left_for_the_root() {
         let bytes = serde_json::to_vec(&t.agent()).unwrap();
         let (mut cmd, keep) = linux_support::launch_cmd(
             Some(&bytes),
-            &[
-                "--policy-fd",
-                "3",
-                "--",
-                PROBE,
-                "--none",
-                "stat",
-                "x.sock",
-            ],
+            &["--policy-fd", "3", "--", PROBE, "--none", "stat", "x.sock"],
             env,
         );
         cmd.current_dir(&dir);

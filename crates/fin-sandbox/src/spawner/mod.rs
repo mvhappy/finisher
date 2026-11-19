@@ -278,8 +278,8 @@ fn plugin_steps(policy: &crate::SandboxPolicy, cmd: &mut PlatformCommand) -> Res
     let abi = crate::linux::landlock::query()
         .abi()
         .map_err(|e| e.to_string())?;
-    let filters = crate::linux::seccomp::filters(policy.profile, &policy.net)
-        .map_err(|e| e.to_string())?;
+    let filters =
+        crate::linux::seccomp::filters(policy.profile, &policy.net).map_err(|e| e.to_string())?;
     let rs = crate::linux::landlock::ruleset(policy, abi).map_err(|e| e.to_string())?;
     let fd: Option<OwnedFd> = rs.into();
     let fd = fd.ok_or("the Landlock ruleset has no descriptor")?;

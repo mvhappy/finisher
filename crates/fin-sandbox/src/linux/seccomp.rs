@@ -48,6 +48,8 @@ pub struct Filters {
     programs: Vec<(Answer, BpfProgram)>,
 }
 
+/// `seccompiler` keys rules by `i64`, which `libc::c_long` (a call number) is on every 64-bit
+/// architecture this builds for.
 type Rules = BTreeMap<i64, Vec<SeccompRule>>;
 
 fn cond(arg: u8, op: Op, value: u64) -> Result<Cond, String> {
@@ -73,13 +75,13 @@ fn kill_rules() -> Rules {
 fn eperm_rules(t: Table) -> Result<Rules, String> {
     let mut r = Rules::new();
     for (_, nr) in syscalls::EPERM {
-        r.insert(i64::from(*nr), vec![]);
+        r.insert(*nr, vec![]);
     }
     let personality = syscalls::PERSONALITY_ALLOWED
         .iter()
         .map(|v| cond(0, Op::Ne, *v))
         .collect::<Result<Vec<_>, _>>()?;
-    r.insert(i64::from(libc::SYS_personality), vec![rule(personality)?]);
+    r.insert(libc::SYS_personality, vec![rule(personality)?]);
     let mut clone = syscalls::CLONE_NAMESPACES
         .iter()
         .map(|f| rule(vec![cond(0, Op::MaskedEq(*f), *f)?]))
@@ -88,17 +90,17 @@ fn eperm_rules(t: Table) -> Result<Rules, String> {
         let thread = syscalls::CLONE_THREAD;
         clone.push(rule(vec![cond(0, Op::MaskedEq(thread), 0)?])?);
         for (_, nr) in syscalls::PROCESS_CALLS {
-            r.insert(i64::from(*nr), vec![]);
+            r.insert(*nr, vec![]);
         }
     }
-    r.insert(i64::from(libc::SYS_clone), clone);
+    r.insert(libc::SYS_clone, clone);
     Ok(r)
 }
 
 /// Program 3.
 fn eacces_rules(t: Table) -> Result<Rules, String> {
     let mut r = Rules::new();
-    r.insert(i64::from(libc::SYS_listen), vec![]);
+    r.insert(libc::SYS_listen, vec![]);
     let ip_only = || {
         syscalls::IP_FAMILIES
             .iter()
@@ -127,7 +129,7 @@ fn eacces_rules(t: Table) -> Result<Rules, String> {
             rules
         }
     };
-    r.insert(i64::from(libc::SYS_socket), socket);
+    r.insert(libc::SYS_socket, socket);
     Ok(r)
 }
 
@@ -135,7 +137,7 @@ fn eacces_rules(t: Table) -> Result<Rules, String> {
 fn enosys_rules() -> Rules {
     syscalls::ENOSYS
         .iter()
-        .map(|(_, nr)| (i64::from(*nr), vec![]))
+        .map(|(_, nr)| (*nr, vec![]))
         .collect()
 }
 
@@ -146,7 +148,8 @@ fn program(rules: Rules, answer: Answer, arch: TargetArch) -> Result<BpfProgram,
     };
     let f = SeccompFilter::new(rules, SeccompAction::Allow, on_match, arch)
         .map_err(|e| e.to_string())?;
-    f.try_into().map_err(|e: seccompiler::BackendError| e.to_string())
+    f.try_into()
+        .map_err(|e: seccompiler::BackendError| e.to_string())
 }
 
 /// Compiles `t` for this build's architecture.
