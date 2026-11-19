@@ -19,7 +19,7 @@ import type { FakeScript } from "../src/agent/fake.ts";
 import { controlDbPath } from "../src/control/db.ts";
 import { CONSOLE } from "../src/principal.ts";
 import { AgentServer, code, open } from "./support/agent-server.ts";
-import { addAsset, commit, confirmed, type Exit, insert, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
+import { addAsset, commit, confirmed, type Exit, insert, minted, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 
 const FAKE = join(import.meta.dirname, "fixtures", "hooks", "fake-hook.mjs");
 const DIRECT = () => ({ ...sandboxStatus(), hook: { kind: "disabled" as const, reason: "profileNotReady" as const } });
@@ -73,6 +73,8 @@ function settings(o: { hooks?: unknown[]; rules?: unknown[] }): void {
 
 let n = 0;
 const id = () => `01T${String(++n).padStart(23, "0")}`;
+/** The asset `boot` added, as minted (ids carry the device tag). */
+let asset = "";
 
 interface Booted {
   readonly local: NdjsonClient;
@@ -86,7 +88,7 @@ async function boot(o: { hooks?: unknown[]; rules?: unknown[]; scripts?: FakeScr
   await server.start();
   const local = await server.local();
   const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
-  ok(await commit(local, projectId, tx(id(), 0, [addAsset()])));
+  asset = minted(await commit(local, projectId, tx(id(), 0, [addAsset()])));
   return { local, projectId };
 }
 
@@ -117,7 +119,7 @@ async function started(b: Booted, running = true) {
 const branches = async (c: NdjsonClient, projectId: string) => ok<{ branches: Array<{ id: string; name?: string; head: number }> }>(await c.call("branch.list", { projectId, all: true })).branches;
 const head = async (c: NdjsonClient, projectId: string, branch: string) => (await branches(c, projectId)).find((b) => b.id === branch || b.name === branch)!.head;
 /** A clip on `on`, as `c`. */
-const edit = (c: NdjsonClient, projectId: string, on: string, at = 0) => commit(c, projectId, { ...tx(id(), 1, [insert(at)]), branch: on });
+const edit = (c: NdjsonClient, projectId: string, on: string, at = 0) => commit(c, projectId, { ...tx(id(), 1, [insert(at, 1, asset)]), branch: on });
 /** `fin item trim`'s transaction (blocked before the store sees it). */
 const trim = (c: NdjsonClient, projectId: string, on: string) => commit(c, projectId, { ...tx(id(), 1, [{ op: "clip.trim", clip: "c1", sourceIn: "0", duration: "1" }]), branch: on });
 const checkpoint = (c: NdjsonClient, projectId: string, branch: string, more: Record<string, unknown> = {}) => c.call("history.checkpoint", { projectId, branch, name: "c1", txId: id(), author: "x", ...more });
@@ -357,7 +359,7 @@ describe("PreMerge and PostMerge on RPCs (Decision 14)", () => {
     const { session, a } = await started(b);
     const root = session.rootBranch!;
     const t1 = id();
-    ok(await commit(a, b.projectId, { ...tx(t1, 1, [insert(0)]), branch: root }));
+    ok(await commit(a, b.projectId, { ...tx(t1, 1, [insert(0, 1, asset)]), branch: root }));
     const { item } = ok<{ item: ReviewItem }>(await a.call("review.request", { projectId: b.projectId, source: root, title: "Ready" }));
     await srv().core.reviewLink.settled();
     const decided = ok<ReviewView>(await b.local.call("review.decide", { itemId: item.id, expect: item.snapshot, decisions: [{ txId: t1, decision: "accept" }] }));
@@ -406,7 +408,7 @@ describe("PreMerge and PostMerge on RPCs (Decision 14)", () => {
     const { session, a } = await started(b);
     const root = session.rootBranch!;
     const t1 = id();
-    ok(await commit(a, b.projectId, { ...tx(t1, 1, [insert(0)]), branch: root }));
+    ok(await commit(a, b.projectId, { ...tx(t1, 1, [insert(0, 1, asset)]), branch: root }));
     const { item } = ok<{ item: ReviewItem }>(await a.call("review.request", { projectId: b.projectId, source: root, title: "Ready" }));
     await srv().core.reviewLink.settled();
     const decided = ok<ReviewView>(await b.local.call("review.decide", { itemId: item.id, expect: item.snapshot, decisions: [{ txId: t1, decision: "accept" }] }));

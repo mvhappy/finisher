@@ -13,7 +13,7 @@ import { authorize } from "../src/chain/authorize.ts";
 import type { ChainProjects } from "../src/chain/resolve.ts";
 import { committedOf } from "../src/history.ts";
 import { AgentServer, code, open } from "./support/agent-server.ts";
-import { addAsset, commit, insert, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
+import { addAsset, commit, insert, minted, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 
 let tmp: string;
 let server: AgentServer;
@@ -110,11 +110,14 @@ describe("units", () => {
 let n = 0;
 const id = () => `01T${String(++n).padStart(23, "0")}`;
 
+/** The asset the setup added, as minted (ids carry the device tag). */
+let asset = "";
+
 async function setUp() {
   await server.start();
   const local = await server.local();
   const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
-  ok(await commit(local, projectId, tx(id(), 0, [addAsset()])));
+  asset = minted(await commit(local, projectId, tx(id(), 0, [addAsset()])));
   const one = await open(server.core, local, projectId);
   const two = await open(server.core, local, projectId);
   const a = await server.agent(one.credentialPath);
@@ -134,7 +137,7 @@ describe("reach on a server", () => {
     expect(child.createdBy).toBe(sessionAuthor(s1));
     expect(code(await write(a, "branch.create", { projectId, from: "main", name: "escape" }))).toBe("BRANCH_NOT_ALLOWED");
     expect(code(await write(a, "branch.create", { projectId, from: sibling, name: "escape" }))).toBe("BRANCH_NOT_ALLOWED");
-    const at = async (branch: string) => commit(a, projectId, { ...tx(id(), 1, [insert(0)]), branch });
+    const at = async (branch: string) => commit(a, projectId, { ...tx(id(), 1, [insert(0, 1, asset)]), branch });
     expect(code(await at(root))).toBeUndefined();
     expect(code(await at(child.id))).toBeUndefined();
     expect(code(await at("main"))).toBe("BRANCH_NOT_ALLOWED");
@@ -158,7 +161,7 @@ describe("reach on a server", () => {
     // Reads of any branch.
     for (const branch of ["main", sibling, root]) expect(code(await a.call("snapshot.get", { projectId, branch })), branch).toBeUndefined();
     // A person's writes are not limited by any of this.
-    expect(code(await commit(local, projectId, { ...tx(id(), 1, [insert(0)]), branch: sibling }))).toBeUndefined();
+    expect(code(await commit(local, projectId, { ...tx(id(), 1, [insert(0, 1, asset)]), branch: sibling }))).toBeUndefined();
   });
 
   test("path_reach: another project's folder is PROJECT_NOT_FOUND, any other path PATH_NOT_ALLOWED", async () => {
@@ -176,7 +179,7 @@ describe("reach on a server", () => {
   test("author_is_set_by_server: what it sends, and fin-author, are ignored", async () => {
     const { projectId, s1, a } = await setUp();
     const txId = id();
-    ok(await commit(a, projectId, { ...tx(txId, 1, [insert(0)]), branch: s1.rootBranch!, author: "someone-else" }));
+    ok(await commit(a, projectId, { ...tx(txId, 1, [insert(0, 1, asset)]), branch: s1.rootBranch!, author: "someone-else" }));
     const got = ok<{ tx: { author: string } }>(await a.call("tx.get", { projectId, txId }, [["fin-author", "someone-else"]]));
     expect(got.tx.author).toBe(`agent:editor:${s1.id}`);
   });
@@ -186,14 +189,14 @@ describe("reach on a server", () => {
     const root = s1.rootBranch!;
     const call = "01CALL00000000000000000000";
     const c1 = id();
-    ok(await a.call("tx.commit", { projectId, tx: { ...tx(c1, 1, [insert(0)]), branch: root }, generation: await generation(a, projectId, root) }, [["fin-actor-call", call]]));
+    ok(await a.call("tx.commit", { projectId, tx: { ...tx(c1, 1, [insert(0, 1, asset)]), branch: root }, generation: await generation(a, projectId, root) }, [["fin-actor-call", call]]));
     const c2 = id();
-    ok(await commit(a, projectId, { ...tx(c2, 2, [insert(0)]), branch: root }));
+    ok(await commit(a, projectId, { ...tx(c2, 2, [insert(0, 1, asset)]), branch: root }));
     // A dry run lands nothing and records nothing.
     ok(await write(a, "history.undo", { projectId, branch: root, dryRun: true }));
     const undone = committedOf(ok(await write(a, "history.undo", { projectId, branch: root }))).map((c) => c.tx.txId);
     // Something on main to merge into its root.
-    ok(await commit(local, projectId, tx(id(), 1, [insert(5)])));
+    ok(await commit(local, projectId, tx(id(), 1, [insert(5, 1, asset)])));
     const merged = committedOf(ok(await write(a, "history.merge", { projectId, from: "main", into: root }))).map((c) => c.tx.txId);
     expect(undone.length).toBeGreaterThan(0);
     expect(merged.length).toBeGreaterThan(0);
