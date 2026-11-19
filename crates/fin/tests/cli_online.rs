@@ -93,16 +93,19 @@ fn full_editing_flow() {
     assert!(response.as_u64().unwrap() > 28, "{view}");
     assert_eq!(
         view,
-        t.json(json!({
-            "rev": 5,
-            "timeline": null,
-            "lines": [
-                "== tl1 \"Timeline 1\" 1080x1920 30fps 00:03.0  V1=t1 A1=t2",
-                "00:00.0–00:03.0  V1  c2 clip a1 [4.0s+3.0s]",
-            ],
-            "elided": [],
-            "lineTokens": 28,
-        }), &["c2", "a1"])
+        t.json(
+            json!({
+                "rev": 5,
+                "timeline": null,
+                "lines": [
+                    "== tl1 \"Timeline 1\" 1080x1920 30fps 00:03.0  V1=t1 A1=t2",
+                    "00:00.0–00:03.0  V1  c2 clip a1 [4.0s+3.0s]",
+                ],
+                "elided": [],
+                "lineTokens": 28,
+            }),
+            &["c2", "a1"]
+        )
     );
     // From outside the project folder, --project finds it; status agrees with view.
     let status = ok(fin(
@@ -145,7 +148,11 @@ fn asset_paths_resolve_to_absolute_and_are_echoed() {
         let doc = ok(run);
         assert_eq!(doc["resolved"]["path"], s(expected), "{input}");
         let t = tag.get_or_insert_with(|| Tag::of(&doc["bindings"]["$asset"]));
-        assert_eq!(doc["bindings"]["$asset"], t.id(&format!("a{}", n + 1)), "{input}");
+        assert_eq!(
+            doc["bindings"]["$asset"],
+            t.id(&format!("a{}", n + 1)),
+            "{input}"
+        );
     }
     // An absolute path passes through unchanged, and `~` in --project expands too.
     let abs = native(&dir, "відео/кліп один.mp4");
@@ -208,7 +215,11 @@ fn every_asset_kind_is_probed_and_added() {
         let added = ok(fin(&server.sd, &dir, &["asset", "add", name]));
         assert_eq!(added["rev"], n + 1, "{name}");
         let t = tag.get_or_insert_with(|| Tag::of(&added["bindings"]["$asset"]));
-        assert_eq!(added["bindings"]["$asset"], t.id(&format!("a{}", n + 1)), "{name}");
+        assert_eq!(
+            added["bindings"]["$asset"],
+            t.id(&format!("a{}", n + 1)),
+            "{name}"
+        );
         let mut resolved = json!({ "path": s(&path), "kind": kind });
         if let Some(d) = duration {
             resolved["duration"] = json!(d);
@@ -437,7 +448,15 @@ fn same_idem_key_delete_twice_replays_the_commit() {
     let run = |args: &[&str]| fin(&server.sd, &dir, args);
     let a1 = ok(run(&["asset", "add", "clip.mp4"]))["bindings"]["$asset"].clone();
     let inserted = ok(run(&[
-        "clip", "insert", "--track", "t1", "--at", "0", "--asset", a1.as_str().unwrap(), "--dur",
+        "clip",
+        "insert",
+        "--track",
+        "t1",
+        "--at",
+        "0",
+        "--asset",
+        a1.as_str().unwrap(),
+        "--dur",
         "2s",
     ]));
     let c1 = inserted["bindings"]["$clip"].as_str().unwrap();
@@ -566,22 +585,22 @@ fn idem_key_with_a_locally_invalid_step_keeps_the_servers_conflict() {
         &server.sd,
         &dir,
         &[
-            "clip", "insert", "--track", "t1", "--at", "0", "--asset", a1.as_str().unwrap(),
-            "--dur", "2s",
+            "clip",
+            "insert",
+            "--track",
+            "t1",
+            "--at",
+            "0",
+            "--asset",
+            a1.as_str().unwrap(),
+            "--dur",
+            "2s",
         ],
     ));
     let c1 = inserted["bindings"]["$clip"].as_str().unwrap();
     // Locally invalid (c1 is only 2 s long), so it is deferred and sent because of the key...
     let gate = server.root.join("gate");
-    let args = [
-        "clip",
-        "trim",
-        c1,
-        "--end",
-        "-10s",
-        "--idem-key",
-        "trim-1",
-    ];
+    let args = ["clip", "trim", c1, "--end", "-10s", "--idem-key", "trim-1"];
     let writer = fin_cmd(&server.sd, &dir, &args)
         .env("FIN_TEST_COMMIT_GATE", &gate)
         .spawn()
@@ -618,7 +637,15 @@ fn concurrent_inserts_on_one_snapshot_both_commit_rebased() {
     let a1 = ok(fin(&server.sd, &dir, &["asset", "add", "clip.mp4"]))["bindings"]["$asset"].clone();
     let gate = server.root.join("gate");
     let args = [
-        "clip", "insert", "--track", "t1", "--at", "0", "--asset", a1.as_str().unwrap(), "--dur",
+        "clip",
+        "insert",
+        "--track",
+        "t1",
+        "--at",
+        "0",
+        "--asset",
+        a1.as_str().unwrap(),
+        "--dur",
         "1s",
     ];
     let children: Vec<_> = (0..2)
@@ -741,7 +768,15 @@ fn read_only_commit_exits_4() {
         std::thread::sleep(Duration::from_millis(200));
     }
     let refused = run(&[
-        "clip", "insert", "--track", "t1", "--at", "0", "--asset", a1.as_str().unwrap(), "--dur",
+        "clip",
+        "insert",
+        "--track",
+        "t1",
+        "--at",
+        "0",
+        "--asset",
+        a1.as_str().unwrap(),
+        "--dur",
         "1s",
     ]);
     assert_error(&refused, 4, "PROJECT_READ_ONLY");
@@ -789,7 +824,15 @@ fn a_commit_against_a_rebuilt_database_exits_4() {
     // The writer reads the snapshot (and its generation), then waits at the gate...
     let gate = server.root.join("gate");
     let args = [
-        "clip", "insert", "--track", "t1", "--at", "0", "--asset", a1.as_str().unwrap(), "--dur",
+        "clip",
+        "insert",
+        "--track",
+        "t1",
+        "--at",
+        "0",
+        "--asset",
+        a1.as_str().unwrap(),
+        "--dur",
         "1s",
     ];
     let writer = fin_cmd(&server.sd, &dir, &args)

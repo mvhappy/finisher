@@ -16,7 +16,9 @@ use support::{assert_error, ok, view_items};
 /// device tag, spec 4 §4.9.1).
 fn insert_of(host: &AgentHost, dir: &Path) -> Vec<String> {
     let status = ok(host.fin(dir, &["status"]));
-    let asset = status["assets"][0].as_str().expect("the project has an asset");
+    let asset = status["assets"][0]
+        .as_str()
+        .expect("the project has an asset");
     [
         "clip", "insert", "--track", "t1", "--at", "end", "--asset", asset, "--dur", "1s",
     ]
