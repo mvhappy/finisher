@@ -36,6 +36,7 @@ import type { ProviderEvent } from "@finisher/contracts";
 import type { ClaudeMode, LaunchPlan } from "./launch.ts";
 import { MCP_SERVER } from "./launch.ts";
 import type { PermissionDenied, UserMsg } from "./protocol.ts";
+import { reasonOf } from "./protocol-auto.ts";
 import { type InstanceSandbox, sandboxNotice } from "./bash-sandbox.ts";
 
 /** The longest classifier reason a `harnessDecision` keeps (item 5). */
@@ -127,11 +128,12 @@ export class AutoCalls {
 
   /** `system/permission_denied` (module docs): a classifier's is a `harnessDecision`, the rest wait for the result's `cliDenied`. */
   denied(l: PermissionDenied): ProviderEvent[] {
-    const type = l.decision_reason_type ?? "unknown";
+    const named = reasonOf(l.decision_reason);
+    const type = l.decision_reason_type ?? named.type ?? "unknown";
     if (l.tool_use_id !== undefined) this.#denied.set(l.tool_use_id, type);
     if (type !== "classifier" || l.tool_use_id === undefined) return [];
-    const reason = l.decision_reason ?? undefined;
-    const code = l.decision_reason_code ?? undefined;
+    const reason = named.reason;
+    const code = typeof l.decision_reason_code === "string" ? l.decision_reason_code : undefined;
     return [
       {
         type: "harnessDecision",

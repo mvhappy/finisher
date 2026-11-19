@@ -5,7 +5,9 @@
 // - `system/permission_denied` (2.1.321 offsets 303263878, 312668419): a call the CLI refused
 //   itself. `decision_reason_type: "classifier"` is auto mode's classifier; others are the
 //   `blockWrites…` refusal, a settings deny, "auto mode is unavailable". Every field is optional
-//   (the recorded 2.1.321 line carries `tool_name` alone); a field of the wrong type is drift.
+//   (the recorded 2.1.321 line carries `tool_name` alone); `decision_reason` (and its code) is
+//   read as `can_use_tool`'s is (`reasonOf`): a string or `{type, reason}`, anything else no
+//   reason, never drift (review S2); another known field of the wrong type is drift.
 // - `system/permission_check_status {tool_use_id, status}` (offset 285821438): the classifier is
 //   still deciding; nothing is recorded of it.
 // - `can_use_tool`'s escalation fields (offsets 312594700–312595190): `decision_reason_type`,
@@ -23,8 +25,8 @@ export const PermissionDeniedLine = Schema.Struct({
   tool_name: opt(Str),
   tool_use_id: opt(Str),
   decision_reason_type: opt(Str),
-  decision_reason: opt(Schema.NullOr(Str)),
-  decision_reason_code: opt(Schema.NullOr(Str)),
+  decision_reason: opt(Schema.Unknown),
+  decision_reason_code: opt(Schema.Unknown),
   message: opt(Str),
 });
 export const PermissionCheckStatusLine = Schema.Struct({
@@ -39,9 +41,20 @@ export type PermissionCheckStatus = { readonly kind: "permissionCheckStatus" } &
 /** The escalation fields of `can_use_tool`, as `protocol.ts`' `CanUseTool` reads them. */
 export const ESCALATION_FIELDS = {
   decision_reason_type: opt(Str),
-  decision_reason_code: opt(Schema.NullOr(Str)),
+  decision_reason_code: opt(Schema.Unknown),
   classifier_approvable: opt(Schema.Boolean),
 } as const;
+
+/**
+ * The type and reason a `decision_reason` names: a string is the reason; an object `{type,
+ * reason}` gives either (2.1.321 sends both forms); anything else names nothing.
+ */
+export function reasonOf(dr: unknown): { readonly type?: string; readonly reason?: string } {
+  if (typeof dr === "string") return dr === "" ? {} : { reason: dr };
+  if (typeof dr !== "object" || dr === null || Array.isArray(dr)) return {};
+  const o = dr as { type?: unknown; reason?: unknown };
+  return { ...(typeof o.type === "string" && o.type !== "" ? { type: o.type } : {}), ...(typeof o.reason === "string" && o.reason !== "" ? { reason: o.reason } : {}) };
+}
 
 /** The longest escalation reason kept (the contracts' `DECISION_REASON_MAX` is the hard cap). */
 const REASON_MAX = 1024;
@@ -52,12 +65,11 @@ const TYPE_MAX = 64;
  * The `Request` event's `escalation` from a `can_use_tool` request (module docs), or undefined
  * when it names no reason type (`decision_reason_type`, else `decision_reason.type`).
  */
-export function escalationOf(r: { readonly decision_reason_type?: string | undefined; readonly decision_reason?: unknown; readonly decision_reason_code?: string | null | undefined; readonly classifier_approvable?: boolean | undefined }): Escalation | undefined {
-  const dr = r.decision_reason;
-  const obj = typeof dr === "object" && dr !== null && !Array.isArray(dr) ? (dr as { type?: unknown; reason?: unknown }) : undefined;
-  const type = r.decision_reason_type ?? (typeof obj?.type === "string" ? obj.type : undefined);
+export function escalationOf(r: { readonly decision_reason_type?: string | undefined; readonly decision_reason?: unknown; readonly decision_reason_code?: unknown; readonly classifier_approvable?: boolean | undefined }): Escalation | undefined {
+  const named = reasonOf(r.decision_reason);
+  const type = r.decision_reason_type ?? named.type;
   if (type === undefined || type === "") return undefined;
-  const reason = typeof dr === "string" ? dr : typeof obj?.reason === "string" ? obj.reason : undefined;
+  const reason = named.reason;
   return {
     type: type.slice(0, TYPE_MAX),
     ...(reason === undefined || reason === "" ? {} : { reason: reason.slice(0, REASON_MAX) }),

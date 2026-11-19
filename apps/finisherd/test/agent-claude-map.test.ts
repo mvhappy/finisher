@@ -273,3 +273,29 @@ describe("the backstop and a Bash error result (7D Task 20, review B1)", () => {
     expect(m.unapproved(result("t8"))).toBeNull();
   });
 });
+
+describe("system/permission_denied's decision_reason, either form (review S2)", () => {
+  const denied = (decision_reason: unknown, extra: Record<string, unknown> = {}) => decodeLine(JSON.stringify({ type: "system", subtype: "permission_denied", tool_name: "Bash", tool_use_id: "t1", decision_reason_type: "classifier", decision_reason, ...extra }));
+
+  test("a string and an object `{type, reason}` both decode and give the classifier's reason", () => {
+    for (const [form, want] of [
+      ["sends the workspace out", "sends the workspace out"],
+      [{ type: "classifier", reason: "sends the workspace out" }, "sends the workspace out"],
+    ] as const) {
+      const l = denied(form);
+      expect(l instanceof FinError, JSON.stringify(form)).toBe(false);
+      const m = new LineMapper();
+      expect(m.map(l as CliLine)).toEqual([{ type: "harnessDecision", providerId: "t1", decision: "deny", by: "classifier", reason: want }]);
+    }
+  });
+
+  test("an object form's type stands in for a missing decision_reason_type; null and other shapes decode with no reason", () => {
+    const l = decodeLine(JSON.stringify({ type: "system", subtype: "permission_denied", tool_name: "Bash", tool_use_id: "t2", decision_reason: { type: "classifier", reason: "r" } }));
+    expect(new LineMapper().map(l as CliLine)).toEqual([{ type: "harnessDecision", providerId: "t2", decision: "deny", by: "classifier", reason: "r" }]);
+    for (const form of [null, 7, ["x"], { other: 1 }]) {
+      const d = denied(form);
+      expect(d instanceof FinError, JSON.stringify(form)).toBe(false);
+      expect(new LineMapper().map(d as CliLine), JSON.stringify(form)).toEqual([{ type: "harnessDecision", providerId: "t1", decision: "deny", by: "classifier" }]);
+    }
+  });
+});
