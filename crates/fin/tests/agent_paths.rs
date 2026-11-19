@@ -204,7 +204,12 @@ fn batch_line_confined() {
             serde_json::json!({"cmd": "asset.add", "args": {"path": path}})
         )
     };
-    refused(&batch(&host, &s, &ws, &line(&outside.display().to_string())));
+    refused(&batch(
+        &host,
+        &s,
+        &ws,
+        &line(&outside.display().to_string()),
+    ));
     support::media(&ws.join("take.mp4"), 2);
     ok(batch(&host, &s, &ws, &line("take.mp4")));
     let view = ok(host.fin(&dir, &["view", "--branch", s.root.as_ref().unwrap()]));
