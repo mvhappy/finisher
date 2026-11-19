@@ -3,12 +3,11 @@
 Goal: fix the two should-fixes from merging AM-0 with Batch M (`d89a6e6d`), then run the full Linux set at the final head.
 
 Status:
-- S-A open: `pathRuleHit` ignores remembered allows, so a remembered path-rule ask still asks.
-- S-B open: a bare `ask tool:X` card carries the bare name, which can never be remembered.
-- Nits open: unrememberable-case docs (provider-requests, spec 7); `tool:Bash(*x*)` in the B-1 timing test.
+- S-A, S-B and the nits are fixed and committed; each mutant fails its test.
+- Full Linux set at the final head: not run yet.
 
-Next step: red tests in `agent-harness-ask.test.ts`, then the fixes in `rules.ts`, `path-rules.ts`, `permissions.ts`.
+Next step: the full set (fmt, clippy, cargo test, tsc, pnpm test, gates, e2e with Landlock, sandbox suite); then drop this file.
 
 Blockers/questions: none.
 
-Last verification: none yet at this head (AM-0's own set passed at 6f90a708).
+Last verification: the agent permission, rule, path-rule, remember and harness tests pass (10 files).
