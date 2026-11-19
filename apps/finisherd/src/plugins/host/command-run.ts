@@ -17,9 +17,10 @@
 //    live invoker (`commit`, wired in `handlers.ts`): its scopes, branch limits, write guard
 //    and author apply as to any commit of the invoker's. `dryRun` takes the same path and
 //    commits nothing. fin-core's `CONFLICT` is the outcome `conflict`. A transaction with no
-//    ops is a no-op (owner decision, spec 8 §24.4): it never reaches `tx.commit` (whose
-//    `INVALID_OP {field: ops}` stays every other caller's rule) and answers like a dry run,
-//    `{outcome: data, rev, ops: []}`: the revision the plugin saw, no `txId`.
+//    ops is a no-op (owner decision, spec 8 §24.4): it passes `tx.commit`'s every check as a
+//    commit would (refused or asked alike) and is never written (`HostCommit.empty`; the
+//    store's `INVALID_OP {field: ops}` stays every other caller's rule), answering like a dry
+//    run, `{outcome: data, rev, ops: []}`: the revision the plugin saw, no `txId`.
 // 5. every outcome and refusal reaches `onRun` (the journal's `plugin.command`, Task 15).
 import { FinError, type JobView, type Principal } from "@finisher/contracts";
 import type { CommandRun, CommittedTx, PluginCommandRunRequest, PluginCommandRunResult } from "@finisher/core-types";
@@ -70,7 +71,7 @@ export function opCounts(ops: ReadonlyArray<unknown>): Record<string, number> {
 }
 
 /** A commit through the chain as the live invoker (`handlers.ts`); a dry run commits nothing. */
-export type CommitAsInvoker = (projectId: string, tx: unknown, generation: unknown, opts: { readonly via: { readonly plugin: string; readonly command: string }; readonly dryRun: boolean }) => Effect.Effect<CommittedTx | { readonly dryRun: true }, FinError>;
+export type CommitAsInvoker = (projectId: string, tx: unknown, generation: unknown, opts: { readonly via: { readonly plugin: string; readonly command: string }; readonly dryRun: boolean; readonly empty?: boolean }) => Effect.Effect<CommittedTx | { readonly dryRun: true }, FinError>;
 
 export interface CommandRunDeps {
   readonly registry: CommandRegistry;
@@ -193,9 +194,10 @@ export function makeCommandRun(d: CommandRunDeps) {
           if (denied !== undefined) return yield* Effect.fail(denied);
           const ops = checkedOut.tx.ops;
           seen = { ...seen, ops: opCounts(ops) };
-          // Nothing to commit: no commit is attempted, so no record, event or audit row of one.
-          if (ops.length === 0) return { outcome: "data", ...(dryRun ? { dryRun: true } : {}), rev: pin.rev, ops } satisfies PluginCommandRunResult;
-          const committed = yield* d.commit(req.projectId, checkedOut.tx, pin.generation, { via, dryRun }).pipe(
+          // Nothing to commit: checked as the commit it would be, never written (no record, event
+          // or audit row of one).
+          const empty = ops.length === 0;
+          const committed = yield* d.commit(req.projectId, checkedOut.tx, pin.generation, { via, dryRun, ...(empty ? { empty } : {}) }).pipe(
             Effect.map((c) => ({ c }) as const),
             Effect.catchIf(
               (x) => x.code === "CONFLICT",
@@ -204,7 +206,7 @@ export function makeCommandRun(d: CommandRunDeps) {
           );
           if ("conflict" in committed) return { outcome: "conflict", rev: pin.rev, ops } satisfies PluginCommandRunResult;
           const c = committed.c;
-          if ("dryRun" in c) return { outcome: "data", dryRun: true, rev: pin.rev, ops } satisfies PluginCommandRunResult;
+          if ("dryRun" in c) return { outcome: "data", ...(dryRun ? { dryRun: true } : {}), rev: pin.rev, ops } satisfies PluginCommandRunResult;
           seen = { ...seen, txId: c.tx.txId };
           return { outcome: c.rev === pin.rev + 1 ? "accepted" : "rebased", txId: c.tx.txId, rev: c.rev } satisfies PluginCommandRunResult;
         }),

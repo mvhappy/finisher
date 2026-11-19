@@ -132,6 +132,8 @@ describe("plugin commands", () => {
     r.as(mcp());
     const head = await r.head();
     expect(errorOf(await r.runCommand("edit", { out: txOut([insert(10, 5)]) }))).toMatchObject({ code: "BRANCH_PROTECTED", details: { tag: "tx.commit", branch: "main" } });
+    // A transaction with no ops is refused alike (spec 8 §24.4: only the write is skipped).
+    expect(errorOf(await r.runCommand("edit", { out: txOut([]) }))).toMatchObject({ code: "BRANCH_PROTECTED", details: { tag: "tx.commit", branch: "main" } });
     expect(await r.head()).toBe(head);
     // A person keeps `branch.protected`: the same command commits.
     r.as(LOCAL);
@@ -302,9 +304,12 @@ describe("plugin commands", () => {
     expect(entry).not.toHaveProperty("ops");
     // A dry run of it answers the same, as a dry run.
     expect(value(await r.runCommand("edit", { out: txOut([]) }, { dryRun: true }))).toEqual({ outcome: "data", dryRun: true, rev: head, ops: [] });
-    // Nothing reaches `tx.commit`, so a credential limited to another branch has nothing refused.
+    // Every check of the commit still applies, only the write is skipped: a credential limited
+    // to another branch is refused as for any transaction, dry run or not.
     r.as(mcp({ branches: ["feature"] }));
-    expect(value(await r.runCommand("edit", { out: txOut([]) }))).toEqual({ outcome: "data", rev: head, ops: [] });
+    expect(errorOf(await r.runCommand("edit", { out: txOut([]) }))?.code).toBe("BRANCH_NOT_ALLOWED");
+    expect(errorOf(await r.runCommand("edit", { out: txOut([]) }, { dryRun: true }))?.code).toBe("BRANCH_NOT_ALLOWED");
+    expect(r.runs.at(-1)).toMatchObject({ outcome: "error", code: "BRANCH_NOT_ALLOWED" });
     // The rule is the plugin command's only: a client's own empty `tx.commit` is still refused.
     r.as(LOCAL);
     expect(errorOf(await r.call("tx.commit", { projectId: r.projectId, tx: tx("t-empty", head, []) }))).toMatchObject({ code: "INVALID_OP", details: { field: "ops" } });
