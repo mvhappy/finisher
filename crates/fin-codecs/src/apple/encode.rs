@@ -16,6 +16,14 @@
 //!   (Decision 8); closed GOPs (HEVC's `AllowOpenGOP` off; H.264 keyframes are IDR).
 //! - Rate: `Vbr {bps}` is `AverageBitRate`; `Crf(q)` is `Quality` `1 − q/63` (SVT-AV1's scale
 //!   onto VideoToolbox's, linearly); `Cqp(q)` bounds every frame's QP to `q`.
+//! - An export's (or a QA render's) VBR H.264 (6E Task 20, `export_limits`) signals the level
+//!   the export derives and reports (`fin_media::export::fit::h264_level` of its size, rate and
+//!   bitrate: ITU-T H.264 Table A-1) instead of VideoToolbox's auto level, and limits any one
+//!   second to `fit::h264_peak` (`DataRateLimits`). The limit steers VideoToolbox's rate
+//!   control, it does not re-encode: frames it encodes before its rate control has seen the
+//!   content can pass it on heavy grain. VideoToolbox names High 3.0 to 5.2: a frame
+//!   that needs less signals 3.0 (a stream within a lower level is within 3.0 too), one that
+//!   needs more is `ENCODE_FAILED {reason: level}`. Proxies keep the auto level and no limit.
 //! - The `avcC`/`hvcC` record is known before the first frame (muxers write the track first):
 //!   `open` encodes one grey primer picture, takes the record from its format description and
 //!   drops its sample; the first real picture is forced to a keyframe (IDR), and every later
@@ -32,7 +40,8 @@ use std::collections::{HashMap, VecDeque};
 
 use fin_container::CodecConfig;
 use fin_core::CoreError;
-use fin_media::backend::BackendEntry;
+use fin_media::backend::{BackendEntry, EncodePurpose};
+use fin_media::export::fit;
 use fin_media::jobs::Profile;
 use fin_media::{ColourTags, Matrix, PixelFormat, Primaries, Range, Size, Transfer, VideoCodec};
 use serde_json::{Value, json};
@@ -40,8 +49,8 @@ use serde_json::{Value, json};
 use super::format::{NV12_FULL, NV12_VIDEO, P010_FULL, P010_VIDEO};
 use super::session::{BACKEND, lost};
 use super::sys::{
-    CvColour, CvMatrix, CvPrimaries, CvTransfer, Encoded, Image, PlaneMut, ProfileLevel, Prop,
-    Status, VtCompressor,
+    CvColour, CvMatrix, CvPrimaries, CvTransfer, Encoded, H264_LEVELS, Image, PlaneMut,
+    ProfileLevel, Prop, RateLimit, Status, VtCompressor,
 };
 use crate::config::{EncoderConfig, RateControl};
 use crate::frame::{EncodedPacket, RawFrame};
@@ -109,6 +118,34 @@ fn quality(crf: u8) -> f64 {
     (1.0 - f64::from(crf.min(63)) / 63.0).clamp(0.0, 1.0)
 }
 
+/// An export's H.264 level (`level_idc`) and data-rate limit (module docs); `None` for anything
+/// but an export's or a QA render's VBR H.264.
+fn export_limits(cfg: &EncoderConfig) -> Result<Option<(u8, RateLimit)>, CoreError> {
+    let export = matches!(cfg.purpose, EncodePurpose::Export | EncodePurpose::QaRender);
+    let (RateControl::Vbr { bps }, VideoCodec::H264, true) = (cfg.rc, cfg.codec, export) else {
+        return Ok(None);
+    };
+    let level = fit::h264_level(cfg.size, cfg.rate, bps).map_err(|_| {
+        failed(
+            "names no H.264 level for this size, rate and bitrate",
+            json!({ "reason": "level", "level": null }),
+        )
+    })?;
+    let idc = level.idc.max(H264_LEVELS[0]);
+    if !H264_LEVELS.contains(&idc) {
+        return Err(failed(
+            "names no H.264 level above 5.2",
+            json!({ "reason": "level", "level": level.to_string() }),
+        ));
+    }
+    let peak = fit::h264_peak(level, bps);
+    let limit = RateLimit {
+        bytes: i64::try_from(peak / 8).unwrap_or(i64::MAX),
+        seconds: 1.0,
+    };
+    Ok(Some((idc, limit)))
+}
+
 /// The tags VideoToolbox writes in the stream's VUI (unknown ones left unset).
 fn vui(c: &ColourTags) -> CvColour {
     CvColour {
@@ -159,8 +196,11 @@ struct VtEncoder {
 impl VtEncoder {
     fn open(cfg: &EncoderConfig) -> Result<VtEncoder, CoreError> {
         let codec = codec_name(cfg.codec);
+        let export = export_limits(cfg)?;
         let (fourcc, level) = match (cfg.codec, cfg.profile) {
-            (VideoCodec::H264, None | Some(Profile::High)) => (*b"avc1", ProfileLevel::H264High),
+            (VideoCodec::H264, None | Some(Profile::High)) => {
+                (*b"avc1", ProfileLevel::H264High(export.map(|(idc, _)| idc)))
+            }
             (VideoCodec::Hevc, None | Some(Profile::Main)) => (*b"hvc1", ProfileLevel::HevcMain),
             (VideoCodec::Hevc, Some(Profile::Main10)) => (*b"hvc1", ProfileLevel::HevcMain10),
             _ => return Err(unavailable(&codec, "encode")),
@@ -217,6 +257,9 @@ impl VtEncoder {
         ];
         if cfg.codec == VideoCodec::Hevc {
             props.push(Prop::AllowOpenGop(!cfg.gop.closed));
+        }
+        if let Some((_, limit)) = export {
+            props.push(Prop::DataRateLimits(limit));
         }
         match cfg.rc {
             RateControl::Vbr { bps } => props.push(Prop::AverageBitRate(i64::from(bps))),

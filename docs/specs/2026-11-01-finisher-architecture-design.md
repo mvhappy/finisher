@@ -77,7 +77,7 @@ Finisher is a commercial, agent-first video editor for creators. It ships to ext
 | D26 | Skills / critic | Borrowed from Uncut (MIT, attributed) |
 | D27 | Storage | NAS and cloud-synced folders are first-class for media and projects; SQLite never lives on network or synced storage (§6.7) |
 | D28 | Providers v1 | Claude Code via the user-installed `claude` CLI in stream-JSON mode (Agent SDK not bundled); Codex app-server bundled, T3's client vendored. The user signs in to each unmodified CLI through the CLI's own flow (subscription or API key); Finisher never copies, stores or intermediates CLI credentials (§8.2) |
-| D29 | Library indexing | Semantic embeddings run locally by default (SigLIP2 via ONNX); cloud embeddings (Gemini/Qwen) are opt-in per library |
+| D29 | Library indexing | Semantic embeddings run locally by default (SigLIP2 via ONNX); opt-in cloud embeddings (Gemini/Qwen) per library come after v1 (sub-project 8 spec §1.3) |
 | D30 | Built-in agent APIs | **One OpenAI-compatible adapter** in v1, with two presets (owner decision, follow-up of 2026-11-07): **OpenRouter**, on a key the user pastes (the only agent-provider credential Finisher stores; the fal.ai generation key is the other pasted key, §14.3), and **local** (Ollama, LM Studio or a user-supplied OpenAI-compatible base URL), which needs no API key. Loopback URLs are allowed for the built-in agent only, because it runs in `finisherd` and needs no sandbox egress change. The direct Anthropic (Messages) and OpenAI (Responses) adapters are not in v1 |
 | D31 | Minimums | macOS 26+ on Apple Silicon (raised from 14 by the owner, 2026-11-18); **Windows 11** x64 with a WebGPU-capable GPU (Windows 10 is not supported); Linux glibc 2.35+ and **kernel 6.2+** (Landlock ABI 3 or later), for desktops and for hosts of the server's Docker image alike: Ubuntu 22.04's stock 5.15 kernel and Debian 12's 6.1 are below it. Intel Macs are not supported (D36) |
 | D32 | Distribution | Direct download + auto-update: notarised DMG, signed Windows installer, AppImage/deb/rpm, Docker image for the server. No app stores in v1 |
@@ -212,7 +212,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 
 - Every write carries `baseRev`. The server auto-rebases when that is safe, otherwise returns `Conflict`.
 - **One writer per project:** exactly one `finisherd` holds a project's writer lease (§6.7). All writers go through it.
-  - *Superseded (owner decision 2026-11-16, D1); Batch U part 2 builds it:* leases and logs become **per branch**, and each device gets its own id namespace, so a device that is offline (a phone, sub-project 12) can write its own branch and merge it on reconnect. Until Batch U part 2 lands, the per-project lease above is what is built; the proposed format is sub-project 4 §4.9. Sub-project 4 §2 principle 4, §3.3, §3.5 and §4.1 carry the same mark.
+  - *Superseded (owner decision 2026-11-16, D1); Batch U part 2 builds it:* leases and logs become **per branch**, and each device gets its own id namespace, so a device that is offline (a phone, sub-project 12) can write its own branch and merge it on reconnect. Until Batch U part 2 lands, the per-project lease above is what is built. The format was decided on 2026-11-18 and is sub-project 4 §4.9, built in three stages: device-tagged ids, per-branch logs, and per-branch leases with one beat per server. Across folders (a phone's sync RPC), only a branch's creating device appends to it (§4.9.4). Sub-project 4 §2 principle 4, §3.3, §3.5 and §4.1 carry the same mark.
 - Other servers can open the project read-only.
 
 ### 6.6 Live sync
@@ -250,7 +250,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 - **Single writer without OS locks:** `.finisher/lease.json` holds the server ID and a heartbeat, refreshed every 15 s.
   - Another server that finds a fresh lease opens **read-only** and offers "take over", which requires the lease to be stale or the user to confirm.
   - Sync conflict copies of the lease or segments are detected (unknown server ID, duplicate seq). The project goes read-only with a clear recovery prompt; it is never silently merged.
-  - *Superseded in part (owner decision 2026-11-16, D1); Batch U part 2 builds it:* the lease and the log become per branch (§6.5), so §6.1's single `lease.json` and the per-project segment line change; the file layout is Batch U's design (sub-project 4 §4.9, proposed 2026-11-17, waiting on owner choices). **The recorded storage kind is sticky** (built 2026-11-17, sub-project 4 §3.5): a project file that recorded a sync folder stays a sync folder, and each machine's `resolve` takes the stronger of detected and recorded. **Mobile targets** (iOS, Android, and any target without a probe) default to `sync:unknown`, never local (built 2026-11-17).
+  - *Superseded in part (owner decision 2026-11-16, D1); Batch U part 2 builds it:* the lease and the log become per branch (§6.5), so §6.1's single `lease.json` and the per-project segment line change; the file layout is sub-project 4 §4.9 (decided 2026-11-18): `.finisher/leases/<branch>.json` and its claims per branch, one `<serverId>.beat` per server, and `.finisher/devices/` for id namespaces. **The recorded storage kind is sticky** (built 2026-11-17, sub-project 4 §3.5): a project file that recorded a sync folder stays a sync folder, and each machine's `resolve` takes the stronger of detected and recorded. **Mobile targets** (iOS, Android, and any target without a probe) default to `sync:unknown`, never local (built 2026-11-17).
 - `assets/` and `workspace/` work normally on network and synced storage: write-once files, temp-then-rename. `workspace/` scanning uses polling on network roots.
 
 **Server on the NAS**
@@ -527,14 +527,14 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 
 | Analysis | Implementation | Artifact |
 |---|---|---|
-| Transcription | whisper.cpp (MIT); sherpa-onnx (Apache-2.0) voice activity detection + diarization | words, speakers, silences, fillers |
-| **Forced alignment** | CTC aligner via ONNX (wav2vec2-style, licence-checked per language), or Parakeet-TDT word timestamps via sherpa-onnx (CC-BY-4.0, to verify). Chosen per language by measured quality. | word-accurate timings |
+| Transcription | Silero VAD (MIT); Parakeet-TDT 0.6B v2 (CC-BY-4.0) for English, whisper large-v3-turbo (MIT, language forced) for other languages; all through ONNX Runtime (§27.4; sub-project 8 spec §8.3). Diarization is cut from v1. | words, silences, fillers |
+| **Forced alignment** | wav2vec2-base-960h CTC word spans via ONNX Runtime for every language; starts get a learned boundary correction, ends use the raw CTC span end until 8C re-selects that rule (§27.4; sub-project 8 spec §8.3). | word-accurate timings |
 | Scenes | Rust port of PySceneDetect detectors (BSD-3, attributed); optional TransNetV2 (MIT) via ONNX | shot boundaries |
-| Semantic search | sentrysearch-style pipeline in Rust: chunk → embed (**local SigLIP2 via ONNX by default**; Gemini / Qwen3-VL API opt-in per library, with a cost estimate shown before indexing) → LanceDB | searchable chunks |
+| Semantic search | sentrysearch-style pipeline in Rust: chunk → embed (**local SigLIP2 via ONNX by default**; cloud embedders such as Gemini / Qwen3-VL come after v1, D29) → LanceDB | searchable chunks |
 | Reframe | face/subject detection (ONNX) → smoothed tracks → keyframed 9:16 crop | tracks, crop paths |
 | Audio | LUFS, music/speech classification, beat detection | loudness, beats |
 
-- **Alignment quality** is a tracked metric: mean and p95 word-boundary error against a labelled fixture set. The target is p95 under 50 ms for supported languages (to be confirmed in the spike). Caption QA flags drift.
+- **Alignment quality** is gated by §27.4's window: ≥ 95 % of word starts and of word ends within [−125, +45] ms of human labels per supported language; p95 against MFA references is tracked, not gated. Caption QA flags drift.
 - All analysis is fed PCM or frames from `fin-codecs`.
 - ONNX Runtime runs on CoreML, DirectML or CUDA.
 - Models download on demand, pinned by SHA-256, with licences recorded (UX in §21).
@@ -702,9 +702,9 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
   - RVM-based matting (GPL-3.0)
   - an FFmpeg codec backend
 - **Codec patents:** H.264/HEVC decode via OS or hardware only; H.264 export via OS- or driver-provided encoders only, a hardware one after a per-machine quality check (amended 2026-11-17; was "OS-vendor encoders only, never GPU-vendor encoders"); no built-in HEVC export (D13). AAC on Linux (symphonia, vendored vo-aacenc) waits on counsel's patent check.
-- **`THIRD_PARTY_NOTICES`:** T3 Code (MIT, vendored paths), Uncut (MIT, skills/rubrics), PySceneDetect (BSD-3, ported), TransNetV2 (MIT), sentrysearch (design reference), thorvg, resvg, whisper.cpp, sherpa-onnx, ONNX Runtime, LanceDB, dav1d, SVT-AV1, libvpx, OTIO.
+- **`THIRD_PARTY_NOTICES`:** T3 Code (MIT, vendored paths), Uncut (MIT, skills/rubrics), PySceneDetect (BSD-3, ported), TransNetV2 (MIT), sentrysearch (design reference), thorvg, resvg, ONNX Runtime, LanceDB, dav1d, SVT-AV1, libvpx, OTIO.
 - **Model licences** are recorded and shown at download; non-commercial models are excluded.
-- **Fonts:** bundled caption fonts are OFL or similarly permissive only, with licences shipped. User fonts are referenced, not redistributed. Project bundles embed only fonts whose licence allows it.
+- **Fonts:** Finisher bundles and redistributes no caption fonts: catalog fonts are fetched from their source onto the user's machine and pinned by SHA-256 (sub-project 4 spec §5.6), and user fonts are referenced. Project bundles embed only fonts whose licence allows it.
 - **Not used:** T3 name, logo and relay, Clerk, Palmier code.
 - **Open item:** codec patent posture review with counsel before commercial launch, as part of the "Counsel before release/upload" item (Gitea issue #91).
 
@@ -743,7 +743,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 | Onboarding | Codex sign-in by the user through Codex's own flow (bundled); detect Claude Code (optional; the user signs in to it themselves); paste an OpenRouter key (optional), add a library, take a sample project tour, explain the codec capability report |
 | Minimum platforms | D31: macOS 26+ Apple Silicon only (no Intel Macs); Windows 11 x64 with a WebGPU-capable GPU; Linux glibc 2.35+ and kernel 6.2+. Machines below minimum fall back to server-rendered preview or headless use |
 | Distribution | D32: notarised DMG, signed Windows installer, AppImage/deb/rpm, server Docker image; auto-update; no app stores in v1 |
-| Indexing cost and privacy | D29: local embeddings by default. Cloud indexing shows an estimated cost and upload notice per library before starting |
+| Indexing cost and privacy | D29: local embeddings only in v1. Cloud indexing (after v1) shows an estimated cost and upload notice per library before starting |
 
 ### 21.1 Diagnostics and training data (D34)
 
@@ -857,7 +857,7 @@ Also reserved: `ui.action` (9) and `review.verdict` (10).
 | `fin-core` | property tests: apply∘invert, rebase consistency, undo with interleaved authors, after rebase and after cherry-pick, validation soundness; replayed through `fin-wasm` in Vitest |
 | Storage | segment export/import round-trip; simulated sync conflicts (duplicate seq, conflict copies, stale leases); network-root polling; offline libraries; database rebuild from segments |
 | Compositor / audio | golden frames native vs WASM; audio mixer null tests; A/V sync measurement |
-| Alignment | labelled fixture set; boundary-error metrics as CI trend |
+| Alignment | permissively licensed human-labelled set; §27.4's window gate, with boundary-error metrics as CI trend |
 | Protocol | contract tests on generated types against a real `finisherd` with fixtures |
 | Agents | `fin` eval harness (Codex, Claude Code, built-in): success, calls, tokens, retries |
 | Sandbox | escape tests per OS (writes to `.finisher/` and `assets/` must fail; asset hash tampering detected) |
@@ -1269,3 +1269,7 @@ Spike code, evidence and the report are throwaway and live in the git-ignored `a
     - **Amendments:** decoders are not bit-identical across OSes (the A0 guarantee starts after decode); the dynamics detector uses fixed-order polynomials instead of `libm` (owner-approved exception).
     - **Still outstanding:** AudioToolbox and Media Foundation AAC and audio probing (blocked on 6B-1 Tasks 4–8); cross-platform validation on Linux x64 and Windows (spec 6 §27.4); counsel item 6.1 (AAC patents) unchanged.
 31. **Owner decisions of 2026-11-16 (readiness audit of 2026-11-16, D1–D7).** Recorded where readers look: D1 (per-device id namespaces, per-branch logs and leases, a sticky recorded storage kind, mobile defaults to a sync folder) in §6.5 and §6.7; D3 and D4 (one idempotency scope, one timeout budget table) in §9; D5 (host API 1.x and the model contract pre-release until sub-project 11, the op-semantics rule) in §6.6 and §14.4. These win over earlier entries of this section where they differ; item 9's lease mechanism stands, and D1 changes what one lease covers (a branch, not a project). D2 is recorded in the agent spec §7.1 and §7.4 and D6 in the media spec §8.2; D7 (process: CI, tracker, branches, and its tracker part as replaced on 2026-11-18) is in `docs/decisions/process.md`.
+32. **Sub-project 6D, layers (as built on Linux, 2026-11-19):** the media engine's layers as implemented (§12.3–12.5, §12.8's per-item frame blending, §27.10's thorvg and caption conclusions) are recorded in `docs/specs/2026-11-07-sub-project-6-media-engine-design.md` §28 (§28.1 marks every decision of its plan As built or Deviation), which wins over this document where they differ.
+    - **Shape:** effects (`colorAdjust`, `lut`, `blur`), adjustment layers, nested groups, masks with `matte` assets (`fin asset add --matte`, `media.matteEncode`), images, SVG (checked by `media.svgCheck` in a throwaway worker), Lottie through native thorvg v1.1.3 (`media.templateCheck` gating commits and looks), captions rasterised by `fin-captions`, `fit` and `frameBlend`; premultiplied RGBA in both compositors; model v7, DB 9, `RENDER_VERSION` 4.
+    - **Amendments to §27.10:** native thorvg is pinned to its newest release tag (v1.1.3), not to the thorvg inside dotlottie-web, so native/preview Lottie parity must be measured again by 6F; SVG and JPEG rasters are not cross-architecture T0 (their SIMD dependencies); SVG text is shaped by usvg with pinned faces only.
+    - **Still outstanding:** the macOS, Windows and hardware-Vulkan validation rows (spec 6 §28.5; Gitea issues #235, #234, #269), and the residuals listed in spec 6 §28.6.

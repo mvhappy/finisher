@@ -164,6 +164,9 @@ pub(crate) struct Warm {
     pub render_stats: diag::RenderBook,
     /// `--replay`: outputs are never replaced (a leftover is refused).
     pub replay: bool,
+    /// `--replay --reference`: a look draws its frames with the CPU reference compositor over
+    /// the same pictures, and opens no GPU (the e2e `layers` scenario's oracle, 6D Task 25).
+    pub reference: bool,
 }
 
 impl Warm {
@@ -232,15 +235,18 @@ impl MediaFamily {
                 jobs: 0,
                 render_stats: diag::RenderBook::default(),
                 replay: false,
+                reference: false,
             },
         }
     }
 
     /// The family as `--replay` runs it: outputs are never replaced, and originals open only
-    /// below `confine` (`None`: anywhere, `--originals-anywhere`).
-    pub fn replaying(confine: Option<std::path::PathBuf>) -> Self {
+    /// below `confine` (`None`: anywhere, `--originals-anywhere`); with `reference`, a look
+    /// draws with the CPU reference (`--reference`).
+    pub fn replaying(confine: Option<std::path::PathBuf>, reference: bool) -> Self {
         let mut family = Self::new(false);
         family.state.replay = true;
+        family.state.reference = reference;
         family.state.sources.confine(confine);
         family
     }

@@ -35,9 +35,20 @@ pub(crate) fn set_pending(conn: &Connection, branch: &str, seq: u64) -> Result<(
     db::set_meta(conn, &pending_key(branch), &seq.to_string())
 }
 
+/// How many rows [`fill`] reads at a time: the replay holds one page of records (and the
+/// state), never the whole branch.
+const FILL_PAGE: u64 = 256;
+
 /// Computes and stores the missing diffs of `branch` (module docs), inside a savepoint, so it
 /// works within the caller's transaction or alone.
 pub(crate) fn fill(conn: &Connection, branch: &str) -> Result<(), StoreError> {
+    fill_paged(conn, branch, FILL_PAGE)
+}
+
+/// [`fill`], reading the rows `page` seqs at a time (seqs are dense per branch, so a page is
+/// at most `page` rows; a gap only makes a page short or empty).
+pub(crate) fn fill_paged(conn: &Connection, branch: &str, page: u64) -> Result<(), StoreError> {
+    let page = page.max(1);
     let Some(through) = pending(conn, branch)? else {
         return Ok(());
     };
@@ -54,22 +65,26 @@ pub(crate) fn fill(conn: &Connection, branch: &str) -> Result<(), StoreError> {
         };
         let mut update = conn
             .prepare("UPDATE txs SET diff = ?3 WHERE branch = ?1 AND seq = ?2 AND diff = 'null'")?;
-        for row in db::record_rows(conn, branch, start)? {
-            if row.0 > through {
-                break;
+        let mut after = start;
+        while after < through {
+            let last = after.saturating_add(page).min(through);
+            // A page may be empty (a gap in seqs): the next one is read all the same.
+            let rows = db::record_rows_in(conn, branch, after, Some(last))?;
+            for row in &rows {
+                let applied = db::replay_row(&project, branch, row)?;
+                update.execute(params![
+                    branch,
+                    to_i64(row.0)?,
+                    serde_json::to_string(&applied.diff)?
+                ])?;
+                project = applied.project;
+                if row.0.is_multiple_of(SNAPSHOT_EVERY)
+                    && db::snapshot_at(conn, branch, row.0)?.is_none()
+                {
+                    db::insert_snapshot(conn, branch, row.0, &project)?;
+                }
             }
-            let applied = db::replay_row(&project, branch, &row)?;
-            update.execute(params![
-                branch,
-                to_i64(row.0)?,
-                serde_json::to_string(&applied.diff)?
-            ])?;
-            project = applied.project;
-            if row.0.is_multiple_of(SNAPSHOT_EVERY)
-                && db::snapshot_at(conn, branch, row.0)?.is_none()
-            {
-                db::insert_snapshot(conn, branch, row.0, &project)?;
-            }
+            after = last;
         }
         // The seed's own snapshot goes, never a branch's fork snapshot (Decision 14): a
         // child seeded at its fork seq has no rows to replay, and that row is its start.
