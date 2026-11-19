@@ -423,13 +423,26 @@ fn a_keyed_retry_after_the_default_moved_is_idem_key_reused() {
 fn a_key_is_bound_to_its_author() {
     let (server, dir) = setup!("a_key_is_bound_to_its_author");
     let as_author = |who: &str, args: &[&str]| {
-        support::fin_env(&server.sd, &dir, args, &[("FIN_AUTHOR", std::ffi::OsStr::new(who))])
+        support::fin_env(
+            &server.sd,
+            &dir,
+            args,
+            &[("FIN_AUTHOR", std::ffi::OsStr::new(who))],
+        )
     };
     let add = ["--idem-key", "a1", "timeline", "add", "--name", "B"];
     let first = ok(as_author("ann", &add));
     let t = T(&server, &dir);
     let rev = t.rev("main");
-    let dry = ["--dry-run", "--idem-key", "a1", "timeline", "add", "--name", "B"];
+    let dry = [
+        "--dry-run",
+        "--idem-key",
+        "a1",
+        "timeline",
+        "add",
+        "--name",
+        "B",
+    ];
     for args in [&add[..], &dry[..]] {
         let run = as_author("bob", args);
         assert_error(&run, 3, "IDEM_KEY_REUSED");

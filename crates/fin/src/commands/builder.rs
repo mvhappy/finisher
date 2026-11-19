@@ -390,8 +390,11 @@ impl<'a> Builder<'a> {
             }
             // The server also rejected it as invalid, so it was not a retry after all: report the
             // local error, which names the failing input. Any other server answer (conflict,
-            // shutting down, internal, transport) is the more useful one and keeps its exit code.
-            (Err(e), Some(local)) if exit_code(&e.code) == VALIDATION => return Err(local.clone()),
+            // shutting down, internal, transport) is the more useful one and keeps its exit code,
+            // and so is the store's answer to a key found committed (`held`: its own verdict).
+            (Err(e), Some(local)) if fresh && exit_code(&e.code) == VALIDATION => {
+                return Err(local.clone());
+            }
             (Err(e), _) => return Err(e),
         };
         // The command input's hash decides when both have one; a commit without one (an older

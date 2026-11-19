@@ -1,8 +1,8 @@
 # arch-305-txid-principal (#305)
 
 Goal: txId dedupe scope includes the principal (record author), D3; plan Task #305.
-Status: store fix + tests green; fin replay (builder.rs) implemented, its tests pending.
-Next step: run fin unit/integration tests, full set, Codex review, land.
+Status: store + fin fixes done, targeted tests green (server tests ran).
+Next step: full set, Codex review, land.
 Blockers/questions: none.
-Follow-up to file: dry-run `tx.commit` through fin (credentialed keyed --dry-run, decision 5).
-Last verification: cargo test -p fin-store (all pass); clippy fin+fin-store clean.
+Follow-up filed: #339 (credentialed keyed --dry-run).
+Last verification: cargo test -p fin-store; -p fin --bin fin, --test cli_idem_semantics, --test agent_session: pass; clippy clean.

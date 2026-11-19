@@ -100,7 +100,7 @@ replay, if decided below); spec sub-project 4 §3.11 and §4.1, sub-project 5 §
    `mcp:<id>` with `fin` would refuse a legitimate retry).
 5. A credentialed keyed `--dry-run` is still answered from the `tx.get` record (the §3.11
    contract holds; a dry run writes nothing; the real run is held by the store). The limit is
-   written into sub-project 5 §3.8, and a dry-run `tx.commit` through fin is a follow-up issue.
+   written into sub-project 5 §3.8, and a dry-run `tx.commit` through fin is #339.
 6. The lost-answer path (`IN_FLIGHT_CODES`, then `tx.get`): Local compares `author()`; under a
    credential fin resends the same tx (same `txId` and generation) once; a second in-flight
    failure returns the original error; `fresh` stays false, so the echo is rebuilt.
