@@ -22992,14 +22992,19 @@
     },
     "SvgCheckParams": {
       "additionalProperties": false,
-      "description": "`media.svgCheck` v1: check the SVG in `in/svg.svg`, whose probe fingerprint is\n`fingerprint` (the identity the host caches the verdict under; the worker answers the\nbytes' BLAKE3 beside it).",
+      "description": "`media.svgCheck` v2: check the SVG in `in/svg.svg`, whose BLAKE3 is `blake3` (the identity\nthe host keeps the verdict and dedupes the job under, 6D Decision 29; v1 had none; the worker\nrefuses other bytes and answers it again) and whose probe fingerprint is `fingerprint`.",
       "properties": {
+        "blake3": {
+          "description": "The BLAKE3 (hex) of the whole input, as the host staged it.",
+          "type": "string"
+        },
         "fingerprint": {
           "type": "string"
         }
       },
       "required": [
-        "fingerprint"
+        "fingerprint",
+        "blake3"
       ],
       "type": "object"
     },
@@ -23166,6 +23171,99 @@
         "permissionsDigest",
         "manifestSha256",
         "bytesUnpacked"
+      ],
+      "type": "object"
+    },
+    "TemplateCheckParams": {
+      "additionalProperties": false,
+      "description": "`media.templateCheck` v2: check the dotLottie in `in/template.lottie`, whose BLAKE3 is\n`blake3` (the identity the host keeps the verdict and dedupes the job under; v1 had none) and\nwhose probe fingerprint is `fingerprint` (for errors). `asset`: the asset id the commit gate\nchecks it for (absent for `asset.probe`: no id yet), for its errors.",
+      "properties": {
+        "asset": {
+          "type": "string"
+        },
+        "blake3": {
+          "description": "The BLAKE3 (hex) of the whole input, as the host staged it: the worker refuses other bytes.",
+          "type": "string"
+        },
+        "fingerprint": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "fingerprint",
+        "blake3"
+      ],
+      "type": "object"
+    },
+    "TemplateCheckResult": {
+      "description": "What a passing check answers.",
+      "properties": {
+        "blake3": {
+          "description": "BLAKE3 of the bytes checked (hex): the params' (the worker refuses other bytes), answered so\nthe host keeps a pass only under the key it names.",
+          "type": "string"
+        },
+        "frames": {
+          "description": "The frames drawn ([`TEMPLATE_CHECK_FRAMES`]).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "millis": {
+          "description": "Wall time of the check inside the worker (read, load, frames).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "peakRssBytes": {
+          "description": "The worker's own resident high-water mark when it answered (`ru_maxrss`), as\n`media.svgCheck`'s: where memory is only sampled (macOS), finisherd keeps a pass only when\nthis is at most half the sampler's limit. None on Windows.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "blake3",
+        "frames",
+        "millis"
+      ],
+      "type": "object"
+    },
+    "TemplateChecked": {
+      "additionalProperties": false,
+      "description": "One passing template check, as the look needs it: the BLAKE3 a check last passed for the\nfingerprint.",
+      "properties": {
+        "blake3": {
+          "type": "string"
+        },
+        "fingerprint": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "fingerprint",
+        "blake3"
+      ],
+      "type": "object"
+    },
+    "TemplateChecks": {
+      "additionalProperties": false,
+      "description": "`in/template-checks.json` of a `media.look`: the passing checks of the manifest's template\nassets. A template asset whose fingerprint is not listed (or whose bytes' BLAKE3 differs) is\nskipped `TEMPLATE_UNCHECKED {reason: noVerdict|otherBytes}` (only `noVerdict` retryable), never\nloaded. A missing file lists nothing.",
+      "properties": {
+        "checks": {
+          "items": {
+            "$ref": "#/$defs/TemplateChecked"
+          },
+          "type": "array"
+        },
+        "version": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "checks"
       ],
       "type": "object"
     },

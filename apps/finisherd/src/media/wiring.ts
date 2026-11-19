@@ -14,7 +14,8 @@
 // first media spawn against the capability answer and warmed when its key changed
 // (`FIN_SHADER_CACHE=off` turns the cache off: nothing read, nothing warmed; the test-hooks build
 // warms only with `FIN_SHADER_CACHE=on`, so test servers do not each run one).
-// 6D Decision 13: `media.svgCheck`'s verdicts (`svg-check.ts`), bound to the engine by `start`.
+// 6D Decision 13: `media.svgCheck`'s verdicts (`svg-check.ts`), bound to the engine by `start`;
+// 6D Decisions 17 and 27: `media.templateCheck`'s (`template-check.ts`) and the commit gate over them.
 // 6E Task 13: `media.render`'s `PostRender` binder (bound by `startAgentReviews`) and the sweep
 // of export commit temporaries a killed server left, started here, before any job runs; once the
 // engine runs, the export record's entries settle as their jobs end (and at start for those that
@@ -44,6 +45,8 @@ import { type WaveService, makeWaveService } from "./wave.ts";
 import { proxy540Stage } from "./stages.ts";
 import { ShaderCache } from "./shader-cache.ts";
 import { makeSvgChecks, type SvgChecks } from "./svg-check.ts";
+import { makeTemplateChecks, type TemplateChecks } from "./template-check.ts";
+import { type CommitGate, templateGate } from "./template-gate.ts";
 import { exportRecordSettler, sweepExportTemporaries } from "./destination.ts";
 import { MEDIA_RENDER } from "../jobs/kinds/media.render.ts";
 import { RenderHooks } from "./render-hooks.ts";
@@ -62,6 +65,10 @@ export interface MediaWiring {
   readonly shaderCache: ShaderCache | undefined;
   /** For `registerMediaKinds`' `svgChecks` and `asset.probe` (bound to the engine by `start`). */
   readonly svgChecks: SvgChecks;
+  /** For `registerMediaKinds`' `templateChecks` and `asset.probe` (bound to the engine by `start`). */
+  readonly templateChecks: TemplateChecks;
+  /** The registry's `commitGate` (6D Decision 27). */
+  readonly commitGate: CommitGate;
   /** For `registerMediaKinds`' `renderHooks` (bound to the hook engine by `startAgentReviews`). */
   readonly renderHooks: RenderHooks;
   /** For `registerMediaKinds`' `exportsSwept`: the start-up sweep of export commit temporaries. */
@@ -92,6 +99,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
   // No shared fallback dir (another local user could plant a verdict there): without server data
   // nothing is staged or kept, and every SVG is `SVG_UNCHECKED`.
   const svgChecks = makeSvgChecks({ ...(serverData === undefined ? {} : { serverData }), log });
+  const templateChecks = makeTemplateChecks({ ...(serverData === undefined ? {} : { serverData }), log });
   const exportsSwept =
     serverData === undefined
       ? undefined
@@ -131,10 +139,13 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
     kindDeps: { cache: () => mediaCache.cache, report: () => caps?.current() },
     shaderCache,
     svgChecks,
+    templateChecks,
+    commitGate: templateGate({ checks: templateChecks }),
     renderHooks: new RenderHooks(),
     exportsSwept,
     start(engine, library, projects) {
       svgChecks.bind(engine);
+      templateChecks.bind(engine);
       if (serverData !== undefined) void exportRecordSettler(serverData, engine, MEDIA_RENDER).catch((e: unknown) => log(`finisherd: the export record could not be settled: ${e instanceof Error ? e.message : String(e)}`));
       let staged = false;
       const capabilities = mediaCapabilities({

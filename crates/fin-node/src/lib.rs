@@ -203,8 +203,8 @@ pub fn end_credential(credential: String) -> Result<()> {
 /// audio?, image?, lottie?, font?, lut?, fingerprint, size}`). Never blocks on a FIFO. An SVG is
 /// only sniffed (markup first and `<svg` in the first 64 KiB; no size: fin-node parses no SVG,
 /// 6D Decision 13). With `stage`,
-/// an SVG's bytes are copied there (`svg_stage.rs`: `media.svgCheck`'s input); nothing is kept
-/// for another kind.
+/// an SVG's or a Lottie template's bytes are copied there (`svg_stage.rs`: `media.svgCheck`'s and
+/// `media.templateCheck`'s input); nothing is kept for another kind.
 #[napi(catch_unwind)]
 pub fn probe(path: String, stage: Option<String>) -> AsyncTask<ProbeTask> {
     AsyncTask::new(ProbeTask {
@@ -266,8 +266,7 @@ impl Task for ProbeTask {
                 let probed = fin_probe::probe_svg(root, path, staging.as_mut().map(|s| s.writer()));
                 let probed = probed.map_err(reject)?;
                 if let Some(s) = staging {
-                    s.keep(probed.kind == fin_core::AssetKind::Svg)
-                        .map_err(reject)?;
+                    s.keep(svg_stage::stages(probed.kind)).map_err(reject)?;
                 }
                 encode(&probed)
             },

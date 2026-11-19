@@ -87,6 +87,8 @@ fn exit_codes_follow_the_contract() {
         "EXPORT_TEMPLATE_UNSUPPORTED",
         "ENCODE_FAILED",
         "CODEC_UNAVAILABLE",
+        // 6D Task 24: a template check that could not run (retryable).
+        "TEMPLATE_UNCHECKED",
     ] {
         assert_eq!(exit_code(code), 5, "{code}");
     }
