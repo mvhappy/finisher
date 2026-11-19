@@ -14,6 +14,32 @@ use integration_support::*;
 
 use WriteOutcome::{Deduped, Planned, Written};
 
+/// [`diverged`] with B's winning `u1` placing the asset A minted (`winner` still names the
+/// untagged `a1`): A's unexported `tail` loses to it, then A holds a test lease at epoch 3.
+fn diverged_tagged(e: &Env, tail: impl FnOnce(&mut Store)) -> Split {
+    let mut s = split(
+        e,
+        |_| {},
+        |_| {},
+        |b| {
+            let a1 = b
+                .snapshot(MAIN)
+                .unwrap()
+                .1
+                .assets
+                .into_keys()
+                .next()
+                .unwrap();
+            commit(b, "u1", vec![insert(0, &a1)]);
+        },
+    );
+    tail(&mut s.a);
+    s.a.set_test_lease(1, false);
+    e.poll(&mut s.a);
+    s.a.set_test_lease(3, true);
+    s
+}
+
 /// Runs `call` three times (a dry run, the write, its retry) and returns the notes.
 fn notes<T>(
     s: &mut Store,
@@ -72,13 +98,13 @@ fn history(tx_id: &str, branch: &str, dry_run: bool) -> HistoryReq {
 /// branch `third` without it.
 fn project(e: &Env) -> (Store, String, String) {
     let mut s = e.create("a");
-    commit(&mut s, "t0", vec![asset("/m/0.mov")]);
-    commit(&mut s, "t1", vec![insert(0, "a1")]);
+    let a1 = commit(&mut s, "t0", vec![asset("/m/0.mov")]).bindings["$a"].clone();
+    commit(&mut s, "t1", vec![insert(0, &a1)]);
     let side = branch(&mut s, "b0", "side", false).branch.id;
     let third = branch(&mut s, "b3", "third", false).branch.id;
     s.commit(Tx {
         branch: side.clone(),
-        ..tx("s1", s.head(&side), vec![insert(5, "a1")])
+        ..tx("s1", s.head(&side), vec![insert(5, &a1)])
     })
     .unwrap();
     let _ = s.take_write_outcome();
@@ -89,11 +115,12 @@ fn project(e: &Env) -> (Store, String, String) {
 fn write_outcome_written_deduped_planned() {
     let e = env();
     let (mut s, side, third) = project(&e);
+    let a1 = tg(&s, "a1");
     // A commit has no dry run in the store's public API: the write, then its retry.
     let base = s.head(MAIN);
-    let _ = s.commit(tx("c1", base, vec![insert(10, "a1")])).unwrap();
+    let _ = s.commit(tx("c1", base, vec![insert(10, &a1)])).unwrap();
     assert_eq!(s.take_write_outcome(), Some(Written));
-    let _ = s.commit(tx("c1", base, vec![insert(10, "a1")])).unwrap();
+    let _ = s.commit(tx("c1", base, vec![insert(10, &a1)])).unwrap();
     assert_eq!(s.take_write_outcome(), Some(Deduped));
     assert_eq!(s.take_write_outcome(), None, "taking clears the note");
 
@@ -172,8 +199,9 @@ fn write_outcome_written_deduped_planned() {
 #[test]
 fn recover_create_notes_and_listing_writes_nothing() {
     let e = env();
-    let Split { mut a, .. } = diverged(&e, |a| {
-        commit(a, "x1", vec![insert(0, "a1")]);
+    let Split { mut a, .. } = diverged_tagged(&e, |a| {
+        let a1 = tg(a, "a1");
+        commit(a, "x1", vec![insert(0, &a1)]);
     });
     let req = |tx_id: &str, create: Option<RecoverSel>, dry_run| RecoverReq {
         tx_id: tx_id.into(),
@@ -196,14 +224,14 @@ fn recover_create_notes_and_listing_writes_nothing() {
 fn normalise_failure_retry_is_deduped() {
     let e = env();
     let mut s = e.create("a");
-    commit(&mut s, "t0", vec![asset("/m/0.mov")]);
-    commit(&mut s, "t1", vec![insert(0, "a1")]);
+    let a1 = commit(&mut s, "t0", vec![asset("/m/0.mov")]).bindings["$a"].clone();
+    commit(&mut s, "t1", vec![insert(0, &a1)]);
     let _ = s.take_write_outcome();
     // A retry in a shape normalising refuses (an item op in a schema-1 tx) is still answered
     // from the log.
     let retry = Tx {
         schema_version: 1,
-        ..tx("t1", 1, vec![insert(0, "a1")])
+        ..tx("t1", 1, vec![insert(0, &a1)])
     };
     assert!(fin_core::normalize(retry.clone()).is_err());
     let answered = s.commit(retry).unwrap();
@@ -212,7 +240,7 @@ fn normalise_failure_retry_is_deduped() {
     // A new txId in that shape is refused and reaches no write.
     let err = s.commit(Tx {
         schema_version: 1,
-        ..tx("t9", 2, vec![insert(0, "a1")])
+        ..tx("t9", 2, vec![insert(0, &a1)])
     });
     assert!(err.is_err());
     assert_eq!(s.take_write_outcome(), None);
@@ -222,9 +250,9 @@ fn normalise_failure_retry_is_deduped() {
 fn a_failed_write_leaves_no_note() {
     let e = env();
     let mut s = e.create("a");
-    commit(&mut s, "t0", vec![asset("/m/0.mov")]);
+    let a1 = commit(&mut s, "t0", vec![asset("/m/0.mov")]).bindings["$a"].clone();
     let _ = s.take_write_outcome();
     // Base ahead of the head: refused inside the write.
-    assert!(s.commit(tx("t1", 5, vec![insert(0, "a1")])).is_err());
+    assert!(s.commit(tx("t1", 5, vec![insert(0, &a1)])).is_err());
     assert_eq!(s.take_write_outcome(), None);
 }

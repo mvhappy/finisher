@@ -16,7 +16,7 @@ use fin_store::{
     BranchCreate, BranchSet, CherryPickReq, DropReq, MAIN, MergeReport, MergeReq, RecoverReq,
     RecoverSel, Store, StoreError, WriteGuard, WriteOutcome,
 };
-use integration_support::diverge::{Split, all_segments, split, winner};
+use integration_support::diverge::{Split, all_segments, split};
 use integration_support::{self as is, Env, asset, insert};
 use proptest::prelude::*;
 use rusqlite::Connection;
@@ -128,16 +128,32 @@ fn tx_count(s: &Store) -> i64 {
 }
 
 /// Main at rev 3 (`t0` an asset, `m0` and `m1` clips), `br1` ("feature") forked there with
-/// `e1`, `e2`, `e3`; then `m2` on main.
+/// `e1`, `e2`, `e3`; then `m2` on main. The ids carry the store's tag (`a1_<tag>`,
+/// `br1_<tag>`: [`is::tg`]).
 fn setup(s: &mut Store) {
-    edit(s, MAIN, "t0", vec![asset("/m/a.mov")]);
-    edit(s, MAIN, "m0", vec![insert(0, "a1")]);
-    edit(s, MAIN, "m1", vec![insert(0, "a1")]);
-    new_branch(s, "b1", "feature", MAIN);
+    let a1 = edit(s, MAIN, "t0", vec![asset("/m/a.mov")]).bindings["$a"].clone();
+    edit(s, MAIN, "m0", vec![insert(0, &a1)]);
+    edit(s, MAIN, "m1", vec![insert(0, &a1)]);
+    let br1 = new_branch(s, "b1", "feature", MAIN);
+    assert_eq!(br1, is::tg(s, "br1"));
     for id in ["e1", "e2", "e3"] {
-        edit(s, "br1", id, vec![insert(0, "a1")]);
+        edit(s, &br1, id, vec![insert(0, &a1)]);
     }
-    edit(s, MAIN, "m2", vec![insert(0, "a1")]);
+    edit(s, MAIN, "m2", vec![insert(0, &a1)]);
+}
+
+/// B's winning `u1` of `diverge::split`, placing the asset A minted (`diverge::winner` still
+/// names the untagged `a1`).
+fn winner(b: &mut Store) {
+    let a1 = b
+        .snapshot(MAIN)
+        .unwrap()
+        .1
+        .assets
+        .into_keys()
+        .next()
+        .unwrap();
+    is::commit(b, "u1", vec![insert(0, &a1)]);
 }
 
 fn writer(e: &Env) -> Store {
@@ -150,12 +166,13 @@ fn writer(e: &Env) -> Store {
 fn drop_validates_origins_on_source() {
     let e = is::env();
     let mut s = writer(&e);
+    let br1 = is::tg(&s, "br1");
     let before = tx_count(&s);
     for (bad, from) in [
-        ("m2", "br1"), // the target's own record
-        ("m1", "br1"), // common history
-        ("zz", "br1"), // unknown
-        ("e1", MAIN),  // a branch into itself
+        ("m2", br1.as_str()), // the target's own record
+        ("m1", br1.as_str()), // common history
+        ("zz", br1.as_str()), // unknown
+        ("e1", MAIN),         // a branch into itself
     ] {
         let into = MAIN;
         let err = code(s.drop(req("d", from, into, &[bad], &[])));
@@ -164,17 +181,17 @@ fn drop_validates_origins_on_source() {
         assert_eq!(err.details["txId"], bad);
     }
     // An undrop is checked too; so is every id of a list.
-    let err = code(s.drop(req("d", "br1", MAIN, &["e1"], &["m2"])));
+    let err = code(s.drop(req("d", &br1, MAIN, &["e1"], &["m2"])));
     assert_eq!(
         (err.code.as_str(), &err.details["txId"]),
         ("INVALID_OP", &"m2".into())
     );
     // The lists' own rules (Link::new_drop).
     assert_eq!(
-        code(s.drop(req("d", "br1", MAIN, &[], &[]))).code,
+        code(s.drop(req("d", &br1, MAIN, &[], &[]))).code,
         "INVALID_OP"
     );
-    let both = code(s.drop(req("d", "br1", MAIN, &["e1"], &["e1"])));
+    let both = code(s.drop(req("d", &br1, MAIN, &["e1"], &["e1"])));
     assert_eq!(both.details["txId"], "e1");
     assert_eq!(
         code(s.drop(req("d", "nope", MAIN, &["e1"], &[]))).code,
@@ -183,12 +200,12 @@ fn drop_validates_origins_on_source() {
     assert_eq!(tx_count(&s), before, "nothing written");
 
     let c = s
-        .drop(req("d", "br1", MAIN, &["e2", "e1", "e2"], &[]))
+        .drop(req("d", &br1, MAIN, &["e2", "e1", "e2"], &[]))
         .unwrap();
     assert_eq!(
         c.link.as_deref(),
         Some(&Link::Drop {
-            from: "br1".into(),
+            from: br1.clone(),
             drops: vec!["e1".into(), "e2".into()],
             undrops: vec![],
             recovers: None,
@@ -197,17 +214,17 @@ fn drop_validates_origins_on_source() {
     assert!(c.tx.ops.is_empty());
     assert_eq!((c.tx.branch.as_str(), c.tx.author.as_str()), (MAIN, "rev"));
     assert_eq!(dropped(&s, MAIN), ["e1", "e2"]);
-    assert!(dropped(&s, "br1").is_empty(), "a drop binds its own branch");
+    assert!(dropped(&s, &br1).is_empty(), "a drop binds its own branch");
 
     // A copy's txId is not a root; its root is, on a branch that brought it.
     let br2 = new_branch(&mut s, "b2", "side", MAIN);
-    merge(&mut s, "mg", "br1", &br2);
+    merge(&mut s, "mg", &br1, &br2);
     let err = code(s.drop(req("d2", &br2, MAIN, &["mg-3"], &[])));
     assert_eq!(err.details["reason"], "notOnSource");
     s.drop(req("d2", &br2, MAIN, &["e3"], &[])).unwrap();
     assert_eq!(dropped(&s, MAIN), ["e1", "e2", "e3"]);
     // A plain merge leaves them out: DROPPED, not a conflict.
-    let r = merge(&mut s, "m", "br1", MAIN);
+    let r = merge(&mut s, "m", &br1, MAIN);
     assert!(r.merged.is_empty(), "{r:?}");
     let excluded: Vec<(&str, &str)> = r
         .excluded
@@ -229,16 +246,17 @@ fn drop_validates_origins_on_source() {
 fn drop_only_of_unmerged_origins() {
     let e = is::env();
     let mut s = writer(&e);
-    s.drop(req("d1", "br1", MAIN, &["e2"], &[])).unwrap();
-    let not_dropped = code(s.drop(req("d", "br1", MAIN, &[], &["e1"])));
+    let br1 = is::tg(&s, "br1");
+    s.drop(req("d1", &br1, MAIN, &["e2"], &[])).unwrap();
+    let not_dropped = code(s.drop(req("d", &br1, MAIN, &[], &["e1"])));
     assert_eq!(
         (not_dropped.code.as_str(), &not_dropped.details["reason"]),
         ("INVALID_OP", &"notDropped".into())
     );
     assert_eq!(not_dropped.details["txId"], "e1");
     // main merged into br1: its copy of m2 is on br1's path, but m2 is main's own.
-    merge(&mut s, "mx", MAIN, "br1");
-    let own = code(s.drop(req("d", "br1", MAIN, &["m2"], &[])));
+    merge(&mut s, "mx", MAIN, &br1);
+    let own = code(s.drop(req("d", &br1, MAIN, &["m2"], &[])));
     assert_eq!(
         (
             own.code.as_str(),
@@ -248,8 +266,8 @@ fn drop_only_of_unmerged_origins() {
         ("INVALID_OP", &"notOnSource".into(), &"m2".into())
     );
     // br1 merged into main: e1 and e3 are there now.
-    assert_eq!(merge(&mut s, "mA", "br1", MAIN).merged, ["e1", "e3"]);
-    for (id, from) in [("e1", "br1"), ("e3", "br1")] {
+    assert_eq!(merge(&mut s, "mA", &br1, MAIN).merged, ["e1", "e3"]);
+    for (id, from) in [("e1", br1.as_str()), ("e3", br1.as_str())] {
         let err = code(s.drop(req("d", from, MAIN, &[id], &[])));
         assert_eq!(
             (
@@ -262,7 +280,7 @@ fn drop_only_of_unmerged_origins() {
         );
     }
     // Through a child of br1 that also holds e1: the root is what counts.
-    let br2 = new_branch(&mut s, "b2", "side", "br1");
+    let br2 = new_branch(&mut s, "b2", "side", &br1);
     let err = code(s.drop(req("d", &br2, MAIN, &["e1"], &[])));
     assert_eq!(err.details["reason"], "alreadyPresent");
     // e2, still dropped, is picked into main and br1 is archived: the undrop stays possible.
@@ -278,18 +296,18 @@ fn drop_only_of_unmerged_origins() {
     s.set_branch(BranchSet {
         tx_id: "a1".into(),
         author: "rev".into(),
-        branch: "br1".into(),
+        branch: br1.clone(),
         name: None,
         archived: Some(true),
         dry_run: false,
         args_hash: None,
     })
     .unwrap();
-    let again = code(s.drop(req("d", "br1", MAIN, &["e2"], &[])));
+    let again = code(s.drop(req("d", &br1, MAIN, &["e2"], &[])));
     assert_eq!(again.details["reason"], "alreadyPresent");
-    s.drop(req("d2", "br1", MAIN, &[], &["e2"])).unwrap();
+    s.drop(req("d2", &br1, MAIN, &[], &["e2"])).unwrap();
     assert!(dropped(&s, MAIN).is_empty());
-    let twice = code(s.drop(req("d3", "br1", MAIN, &[], &["e2"])));
+    let twice = code(s.drop(req("d3", &br1, MAIN, &[], &["e2"])));
     assert_eq!(twice.details["reason"], "notDropped");
     assert_verifies(&s);
 }
@@ -298,11 +316,12 @@ fn drop_only_of_unmerged_origins() {
 fn drop_is_idempotent() {
     let e = is::env();
     let mut s = writer(&e);
+    let br1 = is::tg(&s, "br1");
     let before = (tx_count(&s), s.head(MAIN));
     let planned = s
         .drop(DropReq {
             dry_run: true,
-            ..req("d1", "br1", MAIN, &["e1"], &[])
+            ..req("d1", &br1, MAIN, &["e1"], &[])
         })
         .unwrap();
     assert_eq!(s.take_write_outcome(), Some(WriteOutcome::Planned));
@@ -317,7 +336,7 @@ fn drop_is_idempotent() {
     let first = s
         .drop(DropReq {
             args_hash: Some(hash.clone()),
-            ..req("d1", "br1", MAIN, &["e1"], &[])
+            ..req("d1", &br1, MAIN, &["e1"], &[])
         })
         .unwrap();
     assert_eq!(first.link, planned.link);
@@ -325,7 +344,7 @@ fn drop_is_idempotent() {
     let again = s
         .drop(DropReq {
             args_hash: Some(hash),
-            ..req("d1", "br1", MAIN, &["e1"], &[])
+            ..req("d1", &br1, MAIN, &["e1"], &[])
         })
         .unwrap();
     assert_eq!(s.take_write_outcome(), Some(WriteOutcome::Deduped));
@@ -334,26 +353,26 @@ fn drop_is_idempotent() {
     let other = format!("blake3:{}", "cd".repeat(32));
     let err = code(s.drop(DropReq {
         args_hash: Some(other),
-        ..req("d1", "br1", MAIN, &["e1"], &[])
+        ..req("d1", &br1, MAIN, &["e1"], &[])
     }));
     assert_eq!(err.code, "IDEM_KEY_REUSED");
     // The txId of another kind of record.
     assert_eq!(
-        code(s.drop(req("e2", "br1", MAIN, &["e1"], &[]))).code,
+        code(s.drop(req("e2", &br1, MAIN, &["e1"], &[]))).code,
         "IDEM_KEY_REUSED"
     );
     // A merge group's id.
     let br2 = new_branch(&mut s, "b2", "side", MAIN);
-    merge(&mut s, "mg", "br1", &br2);
+    merge(&mut s, "mg", &br1, &br2);
     assert_eq!(
-        code(s.drop(req("mg", "br1", MAIN, &["e2"], &[]))).code,
+        code(s.drop(req("mg", &br1, MAIN, &["e2"], &[]))).code,
         "IDEM_KEY_REUSED"
     );
 
     // Undropped, it is a candidate again.
-    s.drop(req("d2", "br1", MAIN, &[], &["e1"])).unwrap();
+    s.drop(req("d2", &br1, MAIN, &[], &["e1"])).unwrap();
     assert!(dropped(&s, MAIN).is_empty());
-    assert_eq!(merge(&mut s, "m", "br1", MAIN).merged, ["e1", "e2", "e3"]);
+    assert_eq!(merge(&mut s, "m", &br1, MAIN).merged, ["e1", "e2", "e3"]);
     // A drop is no unit on the undo stacks.
     let stacks = s.undo_stacks(MAIN, "rev").unwrap();
     assert!(stacks.undo.is_empty(), "{stacks:?}");
@@ -372,27 +391,28 @@ fn guard(allow: Option<&[&str]>, deny: &[&str]) -> WriteGuard {
 fn drop_respects_guard() {
     let e = is::env();
     let mut s = writer(&e);
+    let br1 = is::tg(&s, "br1");
     let before = tx_count(&s);
-    let r = s.with_guard(guard(Some(&["br1"]), &[]), |s| {
-        s.drop(req("d", "br1", MAIN, &["e1"], &[]))
+    let r = s.with_guard(guard(Some(&[br1.as_str()]), &[]), |s| {
+        s.drop(req("d", &br1, MAIN, &["e1"], &[]))
     });
     assert_eq!(code(r).code, "BRANCH_NOT_ALLOWED");
     let r = s.with_guard(guard(None, &[MAIN]), |s| {
-        s.drop(req("d", "br1", MAIN, &["e1"], &[]))
+        s.drop(req("d", &br1, MAIN, &["e1"], &[]))
     });
     assert_eq!(code(r).code, "BRANCH_PROTECTED");
     // A dry run is checked too.
-    let r = s.with_guard(guard(Some(&["br1"]), &[]), |s| {
+    let r = s.with_guard(guard(Some(&[br1.as_str()]), &[]), |s| {
         s.drop(DropReq {
             dry_run: true,
-            ..req("d", "br1", MAIN, &["e1"], &[])
+            ..req("d", &br1, MAIN, &["e1"], &[])
         })
     });
     assert_eq!(code(r).code, "BRANCH_NOT_ALLOWED");
     assert_eq!(tx_count(&s), before);
     // The source is only read: not a target of the guard.
-    s.with_guard(guard(Some(&[MAIN]), &["br1"]), |s| {
-        s.drop(req("d", "br1", MAIN, &["e1"], &[]))
+    s.with_guard(guard(Some(&[MAIN]), &[br1.as_str()]), |s| {
+        s.drop(req("d", &br1, MAIN, &["e1"], &[]))
     })
     .unwrap();
     assert_eq!(dropped(&s, MAIN), ["e1"]);
@@ -402,15 +422,16 @@ fn drop_respects_guard() {
 fn index_rebuilt_equals_maintained() {
     let e = is::env();
     let mut s = writer(&e);
-    s.drop(req("d1", "br1", MAIN, &["e1", "e2"], &[])).unwrap();
-    let br2 = new_branch(&mut s, "b2", "child", "br1");
-    edit(&mut s, &br2, "x1", vec![insert(0, "a1")]);
-    s.drop(req("d2", &br2, "br1", &["x1"], &[])).unwrap();
-    s.drop(req("d3", "br1", MAIN, &["e3"], &["e1"])).unwrap();
+    let (a1, br1) = (is::tg(&s, "a1"), is::tg(&s, "br1"));
+    s.drop(req("d1", &br1, MAIN, &["e1", "e2"], &[])).unwrap();
+    let br2 = new_branch(&mut s, "b2", "child", &br1);
+    edit(&mut s, &br2, "x1", vec![insert(0, &a1)]);
+    s.drop(req("d2", &br2, &br1, &["x1"], &[])).unwrap();
+    s.drop(req("d3", &br1, MAIN, &["e3"], &["e1"])).unwrap();
     let rows = index_rows(&s);
     assert_eq!(rows.len(), 5, "{rows:?}");
     assert_eq!(dropped(&s, MAIN), ["e2", "e3"]);
-    assert_eq!(dropped(&s, "br1"), ["x1"]);
+    assert_eq!(dropped(&s, &br1), ["x1"]);
     assert_verifies(&s);
     e.flush(&mut s);
 
@@ -441,29 +462,30 @@ fn index_rebuilt_equals_maintained() {
 fn write_merged_state_equals_compute_with_drops() {
     let e = is::env();
     let mut s = writer(&e);
-    assert_eq!(merge(&mut s, "mA", "br1", MAIN).merged, ["e1", "e2", "e3"]);
-    assert_eq!(state(&s, "br1"), BranchState::Merged);
-    edit(&mut s, "br1", "e4", vec![insert(0, "a1")]);
-    assert_eq!(state(&s, "br1"), BranchState::Active);
+    let (a1, br1) = (is::tg(&s, "a1"), is::tg(&s, "br1"));
+    assert_eq!(merge(&mut s, "mA", &br1, MAIN).merged, ["e1", "e2", "e3"]);
+    assert_eq!(state(&s, &br1), BranchState::Merged);
+    edit(&mut s, &br1, "e4", vec![insert(0, &a1)]);
+    assert_eq!(state(&s, &br1), BranchState::Active);
     // What is left (e4) is dropped: merged at write time, as the log says.
-    s.drop(req("d1", "br1", MAIN, &["e4"], &[])).unwrap();
-    assert_eq!(state(&s, "br1"), BranchState::Merged);
+    s.drop(req("d1", &br1, MAIN, &["e4"], &[])).unwrap();
+    assert_eq!(state(&s, &br1), BranchState::Merged);
     assert_verifies(&s);
     s.recompute_derived_for_test().unwrap();
-    assert_eq!(state(&s, "br1"), BranchState::Merged);
+    assert_eq!(state(&s, &br1), BranchState::Merged);
     // A child of br1 forked now holds e4 too: merged into main by the same drop.
-    let br2 = new_branch(&mut s, "b2", "child", "br1");
+    let br2 = new_branch(&mut s, "b2", "child", &br1);
     assert_eq!(state(&s, &br2), BranchState::Active, "never merged");
     // Undropped, br1 has something to merge again.
-    s.drop(req("d2", "br1", MAIN, &[], &["e4"])).unwrap();
-    assert_eq!(state(&s, "br1"), BranchState::Active);
+    s.drop(req("d2", &br1, MAIN, &[], &["e4"])).unwrap();
+    assert_eq!(state(&s, &br1), BranchState::Active);
     assert_verifies(&s);
     // Dropped for main by a drop from another branch that holds a copy of e4 (br1 merged
     // into br3): the drop names e4's root.
     let br3 = new_branch(&mut s, "b3", "side", MAIN);
-    merge(&mut s, "mB", "br1", &br3);
+    merge(&mut s, "mB", &br1, &br3);
     s.drop(req("d3", &br3, MAIN, &["e4"], &[])).unwrap();
-    assert_eq!(state(&s, "br1"), BranchState::Merged);
+    assert_eq!(state(&s, &br1), BranchState::Merged);
     assert_verifies(&s);
     e.flush(&mut s);
     let mut f = e.open("f");
@@ -494,7 +516,8 @@ fn copy_folder(from: &Path, to: &Path) {
 fn merge_after_move_keeps_drop() {
     let e = is::env();
     let mut a = writer(&e);
-    a.drop(req("d1", "br1", MAIN, &["e2"], &[])).unwrap();
+    let br1 = is::tg(&a, "br1");
+    a.drop(req("d1", &br1, MAIN, &["e2"], &[])).unwrap();
     e.flush(&mut a);
     drop(a);
     // The project moves: its folder, without the old server's lease, on a fresh server data.
@@ -505,7 +528,7 @@ fn merge_after_move_keeps_drop() {
     e.advance(10);
     e.poll(&mut b);
     assert_eq!(dropped(&b, MAIN), ["e2"]);
-    let r = merge(&mut b, "m", "br1", MAIN);
+    let r = merge(&mut b, "m", &br1, MAIN);
     assert_eq!(r.merged, ["e1", "e3"]);
     assert_eq!(r.excluded[0].tx_id, "e2");
     assert_eq!(r.excluded[0].reason, "DROPPED");
@@ -518,13 +541,15 @@ fn merge_after_move_keeps_drop() {
 fn drop_in_diverged_tail_is_made_again_on_its_branch() {
     let e = is::env();
     let before = |a: &mut Store| {
-        new_branch(a, "b1", "feature", MAIN);
-        edit(a, "br1", "e1", vec![insert(0, "a1")]);
-        edit(a, "br1", "e2", vec![insert(0, "a1")]);
+        let a1 = is::tg(a, "a1");
+        let br1 = new_branch(a, "b1", "feature", MAIN);
+        edit(a, &br1, "e1", vec![insert(0, &a1)]);
+        edit(a, &br1, "e2", vec![insert(0, &a1)]);
     };
     let mut s = split(&e, before, |_| {}, winner);
-    s.a.drop(req("xd", "br1", MAIN, &["e1"], &[])).unwrap();
-    edit(&mut s.a, MAIN, "x1", vec![insert(1, "a1")]);
+    let (a1, br1) = (is::tg(&s.a, "a1"), is::tg(&s.a, "br1"));
+    s.a.drop(req("xd", &br1, MAIN, &["e1"], &[])).unwrap();
+    edit(&mut s.a, MAIN, "x1", vec![insert(1, &a1)]);
     s.a.set_test_lease(1, false);
     e.poll(&mut s.a);
     s.a.set_test_lease(3, true);
@@ -562,7 +587,7 @@ fn drop_in_diverged_tail_is_made_again_on_its_branch() {
     };
     assert_eq!(
         (from.as_str(), drops.as_slice()),
-        ("br1", &["e1".to_string()][..])
+        (br1.as_str(), &["e1".to_string()][..])
     );
     assert!(recovers.is_some());
     assert_eq!(dropped(&a, MAIN), ["e1"]);
@@ -574,7 +599,7 @@ fn drop_in_diverged_tail_is_made_again_on_its_branch() {
     e.flush(&mut a);
     e.poll(&mut f);
     assert_eq!(dropped(&f, MAIN), ["e1"]);
-    assert_eq!(merge(&mut a, "m", "br1", MAIN).merged, ["e2"]);
+    assert_eq!(merge(&mut a, "m", &br1, MAIN).merged, ["e2"]);
     assert_verifies(&f);
 }
 
@@ -679,7 +704,7 @@ fn root_of(model: &Model, c: &CommittedTx) -> String {
 fn run(acts: &[Act]) -> Result<Run, TestCaseError> {
     let e = is::env();
     let mut a = e.create("a");
-    edit(&mut a, MAIN, "t0", vec![asset("/m/a.mov")]);
+    let a1 = edit(&mut a, MAIN, "t0", vec![asset("/m/a.mov")]).bindings["$a"].clone();
     let mut f = e.open("f");
     let mut branches = vec![MAIN.to_string()];
     let mut model = Model::default();
@@ -689,7 +714,7 @@ fn run(acts: &[Act]) -> Result<Run, TestCaseError> {
         match act {
             Act::Edit { b } => {
                 let id = format!("e{n}");
-                edit(&mut a, &pick(*b), &id, vec![insert(0, "a1")]);
+                edit(&mut a, &pick(*b), &id, vec![insert(0, &a1)]);
                 model.roots.insert(id.clone(), id.clone());
                 edits.push(id);
             }
