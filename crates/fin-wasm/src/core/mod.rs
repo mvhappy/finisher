@@ -10,6 +10,9 @@ pub const NAME: &str = "fin-wasm";
 pub mod codec;
 #[cfg(feature = "main")]
 pub mod demux;
+/// Pinned font files fetched through `fonts.url`, for the session's measurer (Task 5).
+#[cfg(feature = "main")]
+pub mod fonts;
 pub mod frames;
 #[cfg(feature = "main")]
 pub mod gop;

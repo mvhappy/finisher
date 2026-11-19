@@ -1,15 +1,17 @@
 //! The `wasm-bindgen` surface of the main build: thin wrappers over [`crate::core`] for the
 //! render worker (wasm32 only; the native build holds none of the JS types).
 
+mod fonts;
 mod session;
 
+pub use fonts::FetchedFonts;
 pub use session::Session;
 
 mod version {
     use wasm_bindgen::prelude::wasm_bindgen;
 
     /// The crate's version: the one export every build of the main module has (each binding
-    /// adds its own beside it: session in Task 4, demux in 6, compositor in 8, rasters in 10).
+    /// adds its own beside it: session in Task 4, fonts in 5, demux in 6, compositor in 8, rasters in 10).
     #[wasm_bindgen]
     pub fn version() -> String {
         env!("CARGO_PKG_VERSION").to_owned()

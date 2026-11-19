@@ -101,6 +101,7 @@ test("the group exposes exactly the protocol 2 RPC tags", () => {
       "fonts.fetch",
       "fonts.plan",
       "fonts.status",
+      "fonts.url",
       "history.cherryPick",
       "history.drop",
       "history.checkpoint",

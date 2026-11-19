@@ -20,8 +20,11 @@
 // above; an `asset` token (Decision 17) reads its staged file (`asset-url.ts`) through a
 // no-follow handle, as `application/octet-stream` with `Content-Disposition: attachment` and
 // `Content-Security-Policy: sandbox; default-src 'none'`, so no asset (an SVG included) is ever
-// a document of this origin. The preview harness's `/harness/` (Decision 24, `http/harness.ts`)
-// is a raw route too (`isMediaRequest`), dispatched by `media/wiring.ts`.
+// a document of this origin. A `font` token (Task 5, Decision 18) reads the file of its SHA-256
+// (`font-url.ts`: the font cache's, or a font asset's staged copy) the same way, with the same
+// headers. The preview harness's
+// `/harness/` (Decision 24, `http/harness.ts`) is a raw route too (`isMediaRequest`), dispatched
+// by `media/wiring.ts`.
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -45,6 +48,8 @@ export interface MediaHttpDeps {
   readonly maxStreams?: number;
   /** The path of a staged asset file by its name (`AssetUrls.file`); absent: every asset token is a 404. */
   readonly assetFile?: (name: string) => string | undefined;
+  /** The path of a font file by its SHA-256, in the cache or the stage (`FontUrls.file`); absent: every font token is a 404. */
+  readonly fontFile?: (sha256: string, from: "cache" | "stage") => string | undefined;
 }
 
 /** Handles a request `isMediaRequest` accepted; `authorised` is called once its token is live. */
@@ -228,29 +233,32 @@ const SOURCES: { readonly [K in CapGrant["kind"]]: (deps: MediaHttpDeps, grant: 
       throw e;
     }
   },
-  asset: async (deps, grant) => {
-    const path = deps.assetFile?.(grant.file);
-    if (path === undefined) return undefined;
-    const fh = await open(path, OPEN_NO_FOLLOW).catch(() => undefined);
-    if (fh === undefined) return undefined;
-    const st = await fh.stat().catch(() => undefined);
-    if (st === undefined || !st.isFile()) {
-      await fh.close().catch(() => undefined);
-      return undefined;
-    }
-    return {
-      size: st.size,
-      etag: `"sha256-${grant.file}"`,
-      headers: { "Content-Type": "application/octet-stream", "Content-Disposition": "attachment", "Content-Security-Policy": "sandbox; default-src 'none'" },
-      read: async (at, length) => {
-        const b = Buffer.alloc(length);
-        const { bytesRead } = await fh.read(b, 0, length, at);
-        return b.subarray(0, bytesRead);
-      },
-      close: () => fh.close().catch(() => undefined),
-    };
-  },
+  asset: (deps, grant) => fileSource(deps.assetFile?.(grant.file), grant.file),
+  font: (deps, grant) => fileSource(deps.fontFile?.(grant.sha256, grant.from), grant.sha256),
 };
+
+/** A file named by its SHA-256 (a staged asset, a cached or staged font), through a no-follow handle, never a document of this origin. */
+async function fileSource(path: string | undefined, sha256: string): Promise<Source | undefined> {
+  if (path === undefined) return undefined;
+  const fh = await open(path, OPEN_NO_FOLLOW).catch(() => undefined);
+  if (fh === undefined) return undefined;
+  const st = await fh.stat().catch(() => undefined);
+  if (st === undefined || !st.isFile()) {
+    await fh.close().catch(() => undefined);
+    return undefined;
+  }
+  return {
+    size: st.size,
+    etag: `"sha256-${sha256}"`,
+    headers: { "Content-Type": "application/octet-stream", "Content-Disposition": "attachment", "Content-Security-Policy": "sandbox; default-src 'none'" },
+    read: async (at, length) => {
+      const b = Buffer.alloc(length);
+      const { bytesRead } = await fh.read(b, 0, length, at);
+      return b.subarray(0, bytesRead);
+    },
+    close: () => fh.close().catch(() => undefined),
+  };
+}
 
 function sourceOf(deps: MediaHttpDeps, grant: CapGrant): Promise<Source | undefined> {
   switch (grant.kind) {
@@ -258,6 +266,8 @@ function sourceOf(deps: MediaHttpDeps, grant: CapGrant): Promise<Source | undefi
       return SOURCES.entry(deps, grant);
     case "asset":
       return SOURCES.asset(deps, grant);
+    case "font":
+      return SOURCES.font(deps, grant);
   }
 }
 
