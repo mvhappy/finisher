@@ -231,7 +231,8 @@ mod tests {
             vp9["backends"],
             json!([{ "name": "libvpx", "class": "software", "direction": "decode", "hw": false }])
         );
-        assert_eq!(vp9["guidance"], json!([]));
+        // No guidance: an empty list is left off the wire.
+        assert!(vp9.get("guidance").is_none(), "{vp9}");
         for codec in ["h264", "hevc"] {
             let row = rows.iter().find(|c| c["codec"] == codec).unwrap();
             assert_eq!(row["decode"], "none", "{row}");

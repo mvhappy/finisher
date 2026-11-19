@@ -221,11 +221,13 @@ describe("media.capabilities", () => {
         ],
       });
       // VP9 decodes in software through libvpx (6B-2 Task 9).
-      expect(c.codecs.find((v) => v.codec === "vp9")).toMatchObject({
+      const vp9 = c.codecs.find((v) => v.codec === "vp9");
+      expect(vp9).toMatchObject({
         decode: "sw",
         backends: [{ name: "libvpx", class: "software", direction: "decode", hw: false }],
-        guidance: [],
       });
+      // No guidance: the worker leaves an empty list off the wire.
+      expect(vp9).not.toHaveProperty("guidance");
       expect(c.encoders).toEqual([expect.objectContaining({ backend: "svt-av1", hw: false })]);
     }
     if (process.platform === "darwin") {
