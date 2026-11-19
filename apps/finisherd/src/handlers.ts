@@ -17,6 +17,7 @@ import { settingsHandlers } from "./net/settings-rpc.ts";
 import { EnvironmentTag, envMoved } from "./env/descriptor.ts";
 import { envHandlers } from "./env/rpc.ts";
 import { chainOf, credentialOf, withChain, writeGuardOf } from "./chain/chain.ts";
+import { byIdAnswer, openTarget, projectListHandlers } from "./project-list.ts";
 import { withoutVia } from "./chain/client-via.ts";
 import { AuditTag } from "./control/audit.ts";
 import { ConnectionRegistryTag, ConnectionsTag } from "./connections.ts";
@@ -385,12 +386,12 @@ export const HandlersLive = FinRpcs.toLayer(
         guard("project.create", Effect.flatMap(requireAbsolute("dir", dir), (d) => registry.create(d, name, rate, idemKey))),
       // The chain resolved `dir` to its real path and read the project it names: the registry
       // opens only that project, and only attaches when loading needed a scope not checked (H2).
-      "project.open": ({ dir, relocate }, options) =>
+      "project.open": ({ dir, relocate, projectId }, options) =>
         guard(
           "project.open",
-          Effect.flatMap(requireAbsolute("dir", dir), (d) => {
+          Effect.flatMap(openTarget(dir, projectId, chainOf(options)?.openedProject), (d) => {
             const c = chainOf(options);
-            return registry.open(d, relocate, { projectId: c?.openedProject, attachOnly: c?.facts.attached === true });
+            return byIdAnswer(projectId, registry.open(d, relocate, { projectId: c?.openedProject, attachOnly: c?.facts.attached === true }));
           }).pipe(
             // A project open means looks are coming: a media worker is started now (a family or
             // a pool that cannot, or an engine that is closing, is nothing the caller needs).
@@ -554,6 +555,7 @@ export const HandlersLive = FinRpcs.toLayer(
       ...hooksHandlers({ guard, hooks: agentRuntime.hooks, dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id) }),
       ...savedPromptHandlers({ guard, runtime: agentRuntime.runtime, principalOf, hooks: agentRuntime.hooks, prompts: new SavedPrompts({ serverData: agentRuntime.rules.serverData, roles: agentRuntime.roles, dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id), trustOf: (id) => agentRuntime.ruleStore.trustOf(id) }) }),
       // 5B: pairing, devices, settings writes and the environment.
+      ...projectListHandlers({ guard, registry }),
       ...reviewHandlers({ guard, reviews, projects, audit, transport: connections.transport, roles: () => new Set(agentRuntime.roles.keys()) }),
       ...deviceHandlers({ guard, pairing, access: deviceAccess, connections }),
       ...settingsHandlers({

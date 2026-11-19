@@ -158,6 +158,7 @@ pub static RPC_METHODS: NameTable = NameTable::new(
         "project.compact",
         "project.create",
         "project.events",
+        "project.list",
         "project.open",
         "project.rebuild",
         "project.recover",

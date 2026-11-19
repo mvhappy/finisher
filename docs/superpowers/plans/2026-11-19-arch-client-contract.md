@@ -129,3 +129,128 @@ reader here skips a union or enum member it does not know, with a test each.
   rule 5 and §16; the two limits.
 - [ ] **1.7 Verify.** Contracts, finisherd and `fin` tests, clippy, typecheck, gates, then the
   full set; `handlers.ts` stays 590 lines.
+
+## Task 2 (#318, arch D50): `project.list`, and open and create by project id
+
+**Today.** `project.create {dir, name, rate, idemKey?}` and `project.open {dir, relocate?,
+challenge?}` take an absolute server folder (`packages/contracts/src/rpc.ts`; handlers in
+`apps/finisherd/src/handlers.ts`), and no RPC lists projects (control-plane Decision 20, "no
+project lists", reopened by D50). The chain resolves `project.open.dir` (`openDir`,
+`chain/resolve.ts`) to the canonical folder and the id its `finisher.project.json` names;
+`authorize.ts` answers a folder outside a limited principal's reach like one with no project,
+and a device's folder is checked against its roots (5B Decision 32). `app.db` already indexes
+`projects(id, dir, last_opened)` (`project-index.ts`), touched at every open and create;
+`ProjectRegistry` has `isOpen`, `dirOf`, `indexedDirOf`, `knownDirs` (`projects.ts`, 598 lines).
+`rpc.ts` (583 lines), `handlers.ts` (590) and `contracts/src/index.ts` are on parked branches;
+`projects.ts`, `project-index.ts`, `chain/*`, `scopes.ts` and the console are not. `fin`'s
+command registry (`crates/fin/src/registry*.rs`) is parked (7G, arch D54).
+
+### Open design points (recommendations; decided by the design review)
+
+- **E-1 The list's source and fields.** Source: the `app.db` index, plus the registry's open
+  state. Fields per entry: `projectId`, `name`, `open` (open on this server now),
+  `lastOpenedAt` (ms), `dir` (the server folder: a local-server convenience, D50). Options for
+  `name`: (a) a nullable `name` column in `app.db`, written at create and at each open from the
+  engine's project name (an additive `ALTER TABLE`; a rename is seen at the next open); (b) read
+  each project's snapshot per list call (opens engines: no); (c) no name. *Recommend (a).*
+- **E-2 Stale rows.** A row whose folder no longer holds that project (moved, deleted,
+  unmounted). Options: (a) listed with `available: false` (the folder is read at list time,
+  `projectIdIn`, bounded by the existing 64 KiB no-follow read); (b) left out; (c) listed as is.
+  *Recommend (a)*: a client can offer "locate" without the server forgetting the project.
+- **E-3 Reach and scope.** `project.list` needs `project.read`; a principal limited to projects
+  sees only those ids (the rest is not hinted at); an agent session sees its own project. A
+  device sees every project (it is the owner), but `dir` is answered to every principal that
+  reaches the project. *Recommend as written.* Order: `lastOpenedAt` descending; no paging (one
+  server's projects; a `limit` can come later additively).
+- **E-4 Open by id.** `project.open` takes exactly one of `dir` or `projectId` (both or neither:
+  `INVALID_REQUEST`). By id the chain resolves the folder (`dirOf`, else `indexedDirOf`; none:
+  `PROJECT_NOT_FOUND`), then runs today's `openDir` checks on it (canonical, the id it names
+  must be `projectId`, else `PROJECT_NOT_FOUND {reason: changed}`; a device's roots). `relocate`
+  with `projectId` is `INVALID_REQUEST` (a relocation names the new folder). *Recommend as
+  written.*
+- **E-5 Create without a folder ("create by id").** Options: (a) `dir` becomes optional; without
+  it the server creates the project in `<projects root>/<folder name>` and answers its id, the
+  projects root a setting `projects.root` defaulting to `<server-data>/projects`, the folder
+  name the project's id; (b) as (a) but the default root is the OS documents folder
+  (`~/Documents/Finisher` or the platform's equivalent) and the folder name is the project name
+  made safe, de-duplicated; (c) not now: create keeps `dir` until the cloud needs it.
+  *Recommend (a)*, with the id as folder name (no collisions, no name sanitising) and the root
+  under server data, since a client without a path has no use for a friendly folder name; a
+  person who wants a chosen folder still passes `dir`. **Possibly an owner question** (where a
+  user's project folders land is user-visible).
+- **E-6 Contract placement.** `ProjectListPayload/Success` in a new
+  `packages/contracts/src/project-rpcs.ts` (a `ProjectRpcs` group merged into `FinRpcs` as the
+  other `*-rpcs.ts` are); `ProjectOpenPayload` and `ProjectCreatePayload` stay in `rpc.ts` with
+  the smallest edit (`dir` optional, `projectId` optional on open). The handler for
+  `project.list` in a new `apps/finisherd/src/project-list.ts`, spread into `handlers.ts` (one
+  line); the by-id open and folderless create change the two existing handler bodies (a few
+  lines) or move into `project-list.ts`. `scopes.ts` gains the `project.list` rule and an
+  `openId` resolver (or `openDir` learns `projectId`).
+- **E-7 Clients.** The console gains `finisherd project list [--json]`; `fin` gets no command now
+  (its registry is parked, 7G): a follow-up issue. *Recommend as written.*
+
+### Decisions (design review, 2026-11-19)
+
+- **E-1** Decided (design review, 2026-11-19): source the `app.db` index plus the registry's open
+  state; `name` from `finisher.project.json` (one bounded read with the id, `projectIdIn`
+  generalised), a nullable `name` column only as the last-known name (written at create, refreshed
+  by the list). Entry `{projectId, name?, open, available, lastOpenedAt, dir?}` (`dir` optional
+  in the schema, always sent by the local server); empty payload; `lastOpenedAt` descending; no
+  paging; file reads at bounded concurrency.
+- **E-2** Decided (design review, 2026-11-19): (a), `available: false`; an open project is
+  available without a read; list never deletes rows.
+- **E-3** Decided (design review, 2026-11-19): rule `project.list: {scopes: ["project.read"]}`
+  without a resolver; the handler filters by the caller's `projects`. A session lists its own
+  project; no per-subject filter (D53). A device lists every project; opening one by id whose
+  folder is outside its roots stays `PATH_NOT_ALLOWED` (5B Decision 32).
+- **E-4** Decided (design review, 2026-11-19): `openDir` learns `projectId` and never fails on an
+  unknown id (stage 3 runs before the scope check): unknown, out of reach and moved answer alike
+  for a limited principal; the handler answers `PROJECT_NOT_FOUND {projectId}` (or `reason:
+  changed`). Exactly one of `dir`/`projectId`, no `relocate` with an id: `INVALID_REQUEST`.
+- **E-5** ESCALATED to the owner (design review, 2026-11-19): where a project created without a
+  folder lands and what its folder is called. `<server-data>/projects/<id>` is the store's own
+  database folder, the id is minted after the folder is chosen, and a device's paths must lie in
+  `server.projectRoots`. Options: (1, recommended) `<first server.projectRoots entry>/<name made
+  safe>`, de-duplicated " 2" … " 99"; (2) a hidden server-data folder and a new setting; (3) the
+  OS documents folder; (4) defer to the cloud's segment store. Decided whatever the answer: the
+  folder is chosen in the handler after authorisation (`project-place.ts`), a folderless create
+  needs `projects: "*"`, idempotency per candidate folder. Create keeps `dir` required until then.
+- **E-6** Decided (design review, 2026-11-19): `project-rpcs.ts` holds the list schemas; `rpc.ts`
+  gets one import, one `Rpc.make` row and `projectId?`/`dir?` on open; the handler in
+  `project-list.ts`, spread into `handlers.ts`; `RPC_METHODS` (`fin-core` `names_rpc.rs`) and
+  `RPC_ONLY` (`agent/command-of.ts`) gain `project.list`; `scopes.ts` stays at 600 lines.
+- **E-7** Decided (design review, 2026-11-19): console `project list [--json]`; `fin` gets a 7G
+  follow-up issue.
+- **Review (2026-11-19):** the `openDir` resolver looks nothing up for a caller without the
+  rule's scopes or the id in reach, and still never fails on an id (an early refusal would skip
+  the device roots and the session refusal); the `changed` answer names no folder. Reopen by
+  id passes `expectId`; concurrent opens share an engine only for the same expectation
+  (`open-share.ts`): a waiter with another expectation checks a successful open against its
+  own, and reopens from the top after a failed one; `project.list`'s `open` is a live engine;
+  by-id refusals name no folder (a device's root refusal shows the recorded folder, a late
+  store or registry refusal is `projectIdMoved`).
+
+### Steps (as corrected by the design review)
+
+- [ ] **2.1 Contracts (test first).** `contracts/src/project-rpcs.test.ts`: the list schemas,
+  `project.open` with `projectId`, `project.list` in `FinRpcs` and its rule. `project-rpcs.ts`
+  (new); `rpc.ts` one import, one row, `projectId?`/`dir?` on open; `index.ts` one export;
+  `scopes.ts` net zero lines. `RPC_METHODS` (`fin-core` `events/names_rpc.rs`) and `RPC_ONLY`
+  (`agent/command-of.ts`) gain `project.list` beside the other `project.*` entries.
+- [ ] **2.2 Index (test first).** `test/project-index.test.ts`: a `name` column is added to an
+  old `app.db` (guarded by `PRAGMA table_info`), written at create, `list()` newest first,
+  `setName()`. `projects.ts` exposes the index in two lines.
+- [ ] **2.3 `project.list` (test first).** `test/project-list.test.ts` on a real server: two
+  projects, one open (available without a read), one moved away (`available: false`), a rename
+  shown at once; a limited principal sees only its own; no `project.read`: `SCOPE_DENIED`.
+- [ ] **2.4 Open by id (test first).** Same file: open by id after a restart; an unknown id, an
+  out-of-reach id and a folder that now names another project answer alike for a limited
+  principal, with no id in details; `dir` and `projectId` together, neither, and `relocate` with
+  an id: `INVALID_REQUEST`; an open project attaches by id; a device outside its roots:
+  `PATH_NOT_ALLOWED` (`device-roots.test.ts`).
+- [ ] **2.5 Create without a folder:** blocked on E-5 (owner question on #318).
+- [ ] **2.6 Console.** `finisherd project list [--json]` (dispatched before the target check).
+- [ ] **2.7 Spec.** Control-plane §1.2, §4.4 stage 3, §4.5 scope table, §5.7, §9, the Decision 20
+  row; arch §6.6 and §17 "not built" notes.
+- [ ] **2.8 Verify.** `cargo test -p fin-core -p fin-journal`, the fin-node rebuild, contracts and
+  finisherd tests, typecheck, gates, the full set, `pnpm e2e`.
