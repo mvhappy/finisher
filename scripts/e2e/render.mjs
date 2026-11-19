@@ -136,6 +136,25 @@ async function h264Export(sd, project, jobs, tmp) {
   return report;
 }
 
+/**
+ * macOS (OD4, 6E Task 31): VideoToolbox's hardware H.264 encoder exports only once it passed
+ * this machine's quality check, so step 5 asks for the check (`fin media caps --requalify`) and
+ * waits until its result is recorded: the step then tests a qualified export, not a race with
+ * the check `finisherd` starts on its own. A software VideoToolbox session (`hw: false`, a VM)
+ * needs no check. A failed check fails the step.
+ */
+async function requalified(sd, tmp) {
+  const vt = (caps) => (caps.encoders ?? []).find((e) => e.backend === "videotoolbox" && e.codec === "h264");
+  const row = vt(fin(sd, tmp, ["media", "caps", "--requalify"]));
+  if (row === undefined || !(row.hw || row.class === "gpu")) {
+    log(`no hardware VideoToolbox H.264 encoder to check (${row === undefined ? "none" : "a software session"})`);
+    return;
+  }
+  const q = await waitFor("VideoToolbox's export quality check", () => vt(fin(sd, tmp, ["media", "caps"]))?.exportQuality, 180_000, () => "", 2_000);
+  need(q.pass, `VideoToolbox failed this machine's export quality check: ${JSON.stringify(q)}`);
+  log(`VideoToolbox qualified: worst PSNR ${q.psnr.toFixed(2)} dB, SSIM ${q.ssim.toFixed(4)}`);
+}
+
 /** The frame id the nearest-frame rule picks at timeline frame `n`, or `undefined` where none is readable (flash, dissolve, blend). */
 function expectedId(n) {
   if (FLASHES.includes(n) || (n >= DISSOLVE[0] && n <= DISSOLVE[1]) || n >= BLENDED) return undefined;
@@ -257,6 +276,7 @@ export async function run() {
 
     const h264 = await timed(5, "fin render --template social-9x16-1080p: the H.264 export on macOS, supported on Windows (#234), else refused", async () => {
       const mode = platformTemplateMode(process.platform);
+      if (process.platform === "darwin") await requalified(sd, tmp);
       const r = fr(["render", "--template", "social-9x16-1080p", "--check"]);
       if (mode === "export" || (mode === "either" && r.status === 0)) {
         need(r.status === 0, `FIN_REQUIRE_PLATFORM_CODECS=1: the H.264 export (Batch G) is refused here: ${r.text}`);
