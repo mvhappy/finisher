@@ -4,7 +4,8 @@
 // list is planned with the scope's origins (`include`), so another author's record is
 // `excluded`/`NOT_INCLUDED` and a dependency on it `dependsOnSkipped`; decide, merge and a
 // rejection's drops stay inside the scope; the item's author hands a `changesRequested` item back;
-// a shared source is archived only with no writer session live. A session reopens an author-less
+// a shared source is archived only with no writer session live, and at the last writer's end into
+// the newest merged item's target (#352). A session reopens an author-less
 // item of a branch it made (#353) and adopts its own author-less request of its root from before
 // reviews 0003 (#354); re-derivation reads the items again after its plan (#356). Against a real
 // fin-node engine and `control.db` (the harness of `reviews-auto-merge.test.ts`).
@@ -429,6 +430,90 @@ describe("archive after a merge (arch D42)", () => {
     await unbound.commitAs(A, "a1");
     await unbound.commitAs(B, "b1");
     expect(await mergeAll(unbound)).toBe(true);
+  });
+});
+
+describe("archive at the last writer's end (#352)", () => {
+  /** The `branchSet` records on `main` (the shared branch's parent): `[txId, author]`. */
+  const branchSets = async (f: Fixture) =>
+    (JSON.parse(await f.e.opsSince("main", 0)) as CommittedTx[]).filter((r) => r.link?.kind === "branchSet").map((r) => [r.tx.txId, r.tx.author]);
+
+  /**
+   * `shared` (A's `a1`) reviewed into `first`, then later into the other target, with B live so
+   * neither merge archives it; then A's `a2`, merged plainly into `other` alone; B ended.
+   */
+  async function twoTargets(first: "main" | "other", wrap?: (e: ReviewEngine) => ReviewEngine): Promise<Fixture> {
+    const f = await fixture(wrap);
+    f.w.bindWriters(() => [B]);
+    const other = (JSON.parse(await f.e.branchCreate(JSON.stringify({ txId: "b-other", author: "ann", name: "other", from: "main" }))) as { branch: BranchView }).branch.id;
+    await f.commitAs(A, "a1");
+    for (const into of first === "main" ? ["main", other] : [other, "main"]) {
+      const { item } = await run(f.w.request(person, { projectId: P, source: f.shared, into, title: "Please look" }));
+      expect((await run(merge(f, item, `m-${into}`, { acceptPending: true }))).archived).toBe(false);
+      // `closedAt` orders the merged items.
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    await f.commitAs(A, "a2");
+    await f.e.merge(JSON.stringify({ txId: "plain", author: "ann", from: f.shared, into: other }));
+    f.w.bindWriters(() => []);
+    return f;
+  }
+
+  test("the newest merged item's target decides, not the fork parent", async () => {
+    // Reviewed into `other` last, which holds everything: archived, though `main` lacks `a2`.
+    const writes: unknown[] = [];
+    const last = await twoTargets("main", (e) => ({ ...e, write: (p, op, payload, meta) => (op === "branchSet" && writes.push(meta), e.write(p, op, payload, meta)) }));
+    expect(await run(last.w.archiveFinished(P, last.shared, SA))).toBe(true);
+    expect(await state(last, last.shared)).toBe("archived");
+    // Into `main` last, which lacks `a2`: kept.
+    const kept = await twoTargets("other");
+    expect(await run(kept.w.archiveFinished(P, kept.shared, SA))).toBe(false);
+    expect(await state(kept, kept.shared)).not.toBe("archived");
+    expect(await branchSets(kept)).toEqual([]);
+    // The system's record, a `system` actor of the ended session, a guard allowing the root alone.
+    expect(await branchSets(last)).toEqual([[`${SA}.end.archive`, "system:finisherd"]]);
+    expect(writes).toEqual([{ actor: { kind: "system", session: SA }, guard: { allowBranches: [last.shared], denyBranches: ["main"] } }]);
+  });
+
+  test("a root a person archived is not written again, and the system observes no archive", async () => {
+    const f = await fixture();
+    f.w.bindWriters(() => [B]);
+    await f.commitAs(A, "a1");
+    const { item } = await request(f, person);
+    expect((await run(merge(f, item, "m1", { acceptPending: true }))).archived).toBe(false);
+    await f.e.branchSet(JSON.stringify({ txId: "ann-archive", author: "ann", branch: f.shared, archived: true }));
+    f.w.bindWriters(() => []);
+    const observed: Array<string | undefined> = [];
+    const observe = f.w.observeArchived.bind(f.w);
+    f.w.observeArchived = (p, b, by) => (observed.push(by), observe(p, b, by));
+    expect(await run(f.w.archiveFinished(P, f.shared, SA))).toBe(false);
+    expect(observed).toEqual([]);
+    expect(await branchSets(f)).toEqual([["ann-archive", "ann"]]);
+  });
+
+  test("a live writer, an open item of any author, or no merged item keeps it; a person's branch is never archived", async () => {
+    const f = await fixture();
+    f.w.bindWriters(() => [B]);
+    await f.commitAs(A, "a1");
+    // No merged item yet.
+    expect(await run(f.w.archiveFinished(P, f.shared, SA))).toBe(false);
+    const { item } = await request(f, person);
+    await run(merge(f, item, "m1", { acceptPending: true }));
+    // B is live.
+    expect(await run(f.w.archiveFinished(P, f.shared, SA))).toBe(false);
+    // B's own item is open (it lists nothing open).
+    const theirs = (await request(f, session(B, f.shared))).item;
+    f.w.bindWriters(() => []);
+    expect(await run(f.w.archiveFinished(P, f.shared, SA))).toBe(false);
+    await run(f.w.close(person, { itemId: theirs.id, state: "dismissed" }));
+    expect(await run(f.w.archiveFinished(P, f.shared, SA))).toBe(true);
+    // A person's branch, fully merged by a review: never archived (as at a merge).
+    const g = await fixture();
+    const own = await branchOf(g, "own", "ann", "main");
+    const mine = (await request(g, person, own)).item;
+    await run(merge(g, mine, "m2", { acceptPending: true }));
+    expect(await run(g.w.archiveFinished(P, own, SA))).toBe(false);
+    expect(await state(g, own)).not.toBe("archived");
   });
 });
 

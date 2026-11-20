@@ -21,6 +21,7 @@ import type { CommittedTx, ReviewPlan } from "@finisher/core-types";
 import { Effect } from "effect";
 import { authorOf } from "../chain/policy.ts";
 import { adoptable, settle } from "./adopt.ts";
+import { archiveAtLastEnd } from "./archive.ts";
 import { observeArchived, observeMerge } from "./conflicts.ts";
 import type { Audit } from "../control/audit.ts";
 import { ulid } from "../control/ulid.ts";
@@ -527,6 +528,14 @@ export class ReviewWorkflow {
   /** A merge's outcome, for `mergeConflict` items (`conflicts.ts`); never fails. `by` is the merger's `<kind>:<id>`. */
   observeMerge(projectId: string, from: string, into: string, outcome: MergeOutcome, by?: string): Effect.Effect<void> {
     return observeMerge(this, projectId, from, into, outcome, by);
+  }
+
+  /**
+   * Session `sessionId` has ended, `branch` (an id) its root: archived when fully merged by a
+   * review and no writer is live (`archive.ts`, #352); whether this call archived it.
+   */
+  archiveFinished(projectId: string, branch: string, sessionId: string): Effect.Effect<boolean, FinError> {
+    return archiveAtLastEnd(this, projectId, branch, sessionId);
   }
 
   /** A branch (by id) was archived: its open conflict items are superseded; never fails. */
