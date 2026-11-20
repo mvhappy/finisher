@@ -11,8 +11,9 @@ Plan `docs/superpowers/plans/2026-11-14-sub-project-6e-export.md` Batch J: Task 
   refusal; a check that judged nothing is not retried this run; prepare plans by the job's pools
 
 ## Next step
-Mac run (coordinator): Task 20's rows and `unqualified_videotoolbox_refused_not_qualified`,
-`pnpm e2e render`. Then review and merge Batch J; Tasks 33 (Windows), 34 (macOS).
+Final review, full set (with `pnpm e2e render` on lavapipe here), land; then Tasks 33 (Windows),
+34 (macOS). Mac run done 2026-11-20 on 5604ca741: Task 20 rows, vt_hang (`--bin fin-workers`),
+media_render_platform 3/3 ok; the iPhone fixture row skipped (no FIN_MEDIA_FIXTURES there).
 
 ## Blockers/questions
 - Host API 1.5.0 (Task 32) is also 7G Task 9's (`sp7g-d9-model`): whichever lands second takes
