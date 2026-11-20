@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import type { BranchView, MatteEncodeParams } from "@finisher/core-types";
-import { blake3Hex, Engine, endCredential, Journal, probe, probeAsMatte, validateJobParams } from "@finisher/fin-node";
+import { blake3Hex, Engine, endCredential, Journal, probe, validateJobParams } from "@finisher/fin-node";
 import { Effect, Exit, Scope } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { exitCodeOf } from "../src/console/exit-codes.ts";
@@ -20,7 +20,7 @@ import type { CallMeta } from "../src/diagnostics.ts";
 import { Credentials } from "../src/auth/credentials.ts";
 import { Audit } from "../src/control/audit.ts";
 import { openControlStore } from "../src/control/db.ts";
-import { finError, toFinError } from "../src/errors.ts";
+import { toFinError } from "../src/errors.ts";
 import { CONSOLE } from "../src/principal.ts";
 import { makeKindRegistry } from "../src/jobs/kinds.ts";
 import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
@@ -357,7 +357,7 @@ describe("the job", () => {
 type Project = Awaited<ReturnType<typeof project>>;
 
 /** The kind's `onSucceeded` over a real project, its `out/matte.mp4` the clip (no worker). */
-async function hook(opts: { txId: string; host?: unknown; out?: string; p?: Project; rerun?: boolean; projects?: Partial<Project["registry"]>; credentials?: Pick<Credentials, "isLive">; job?: string; branch?: string; author?: string; source?: string }) {
+async function hook(opts: { txId: string; host?: unknown; out?: string; p?: Project; rerun?: boolean; projects?: Partial<Project["registry"]>; credentials?: Pick<Credentials, "isLive">; job?: string; branch?: string; author?: string; source?: string; open?: () => Promise<unknown> }) {
   const serverData = mkdtempSync(join(work, "sd-"));
   const p = opts.p ?? (await project(serverData));
   const out = opts.out ?? media;
@@ -366,7 +366,7 @@ async function hook(opts: { txId: string; host?: unknown; out?: string; p?: Proj
     job: { id: opts.job ?? "jm1", params: params({ projectId: p.projectId, width: 160, height: 90, txId: opts.txId, branch: opts.branch ?? "main", ...(opts.source === undefined ? {} : { source: opts.source }), ...(opts.author === undefined ? {} : { author: opts.author }) }) },
     attempt: 1,
     host: opts.host === undefined ? host() : opts.host,
-    open: () => open(out, "r"),
+    open: opts.open ?? (() => open(out, "r")),
     result: { frames: FRAMES, width: 160, height: 90, codec: "av1", backend: "svt-av1" },
     items: new Map(),
     rerun: opts.rerun ?? false,
@@ -438,76 +438,42 @@ describe("onSucceeded", () => {
     expect((await bob.run()).error).toMatchObject({ code: "IDEM_KEY_REUSED", details: { author: "ann", requestedAuthor: "bob" } });
   }, 120_000);
 
-  describe("a replay that ends without placing removes the file its dead run placed (#363)", () => {
-    /** A record of another attempt under `txId` (other bytes), and a replay whose dead run placed `media`. */
-    async function replayed(txId: string, opts: { rerun?: boolean; placed?: boolean; out?: string; projects?: Partial<Project["registry"]> } = {}) {
-      const record = await hook({ txId, out: media2, job: "ja" });
-      const first = (await record.run()).value!;
-      const replay = await hook({ txId, p: record.p, rerun: opts.rerun ?? true, job: "jb", out: opts.out ?? media, ...(opts.projects === undefined ? {} : { projects: opts.projects }) });
-      const orphan = join(record.p.dir, contentPath(media));
-      if (opts.placed ?? true) place(orphan, readFileSync(media));
-      return { p: record.p, first, replay, orphan, assets: () => readdirSync(join(record.p.dir, "assets")).sort() };
-    }
-
-    test("the log answers with another attempt's record: answered, its own file gone", async () => {
-      const { first, replay, orphan, assets } = await replayed("txr1");
-      expect((await replay.run()).value).toMatchObject({ asset: first.asset, path: first.path, rev: first.rev });
-      expect(existsSync(orphan)).toBe(false);
-      expect(assets()).toEqual([String(first.path).slice("assets/".length)]);
+  describe("a matte file in assets/ is never removed on a replay's word alone (#363)", () => {
+    test("a copy that fails part-way removes its temp file", async () => {
+      // A handle whose second read fails: the temp file exists by then.
+      let reads = 0;
+      const failing = async () => ({
+        stat: async () => ({ size: 3 << 20 }),
+        read: async (buf: Buffer, off: number, len: number) => {
+          if (++reads > 1) throw Object.assign(new Error("read failed"), { code: "EIO" });
+          buf.fill(1, off, off + len);
+          return { bytesRead: len, buffer: buf };
+        },
+        close: async () => undefined,
+      });
+      const { p, run } = await hook({ txId: "txf1", open: failing });
+      expect((await run()).error).toBeDefined();
+      const assets = join(p.dir, "assets");
+      expect(existsSync(assets) ? readdirSync(assets) : [], "no temp file left").toEqual([]);
     }, 120_000);
 
-    test("the log refuses (another branch's record): the same refusal, its own file gone", async () => {
-      const record = await hook({ txId: "txr2", out: media2, job: "ja" });
-      const first = (await record.run()).value!;
-      const feature = (JSON.parse(await record.p.engine.branchCreate(JSON.stringify({ txId: "b1", author: "test", name: "feature", from: "main" }))) as { branch: { id: string } }).branch.id;
-      const replay = await hook({ txId: "txr2", p: record.p, rerun: true, job: "jb", branch: feature });
-      const orphan = join(record.p.dir, contentPath(media));
-      place(orphan, readFileSync(media));
-      expect((await replay.run()).error).toMatchObject({ code: "IDEM_KEY_REUSED", details: { txId: "txr2", rev: first.rev, branch: "main", requestedBranch: feature } });
-      expect(existsSync(orphan)).toBe(false);
-    }, 120_000);
-
-    test("not a replay: a file this attempt did not create is left", async () => {
-      const { replay, orphan } = await replayed("txr3", { rerun: false });
-      expect((await replay.run()).value).toBeDefined();
-      expect(existsSync(orphan)).toBe(true);
-    }, 120_000);
-
-    test("a replay answered by its own earlier commit keeps the file its record names", async () => {
-      const { p, run, file } = await hook({ txId: "txr4" });
+    test("a replay answered by its own record keeps its file, though the record's add was undone", async () => {
+      const { p, run, file } = await hook({ txId: "txu1" });
       const first = (await run()).value!;
-      const again = await hook({ txId: "txr4", p, rerun: true, job: "jb" });
+      await p.engine.undo(JSON.stringify({ txId: "u1", author: "test", branch: "main" }));
+      const again = await hook({ txId: "txu1", p, rerun: true, job: "jb" });
       expect((await again.run()).value).toMatchObject({ path: first.path, rev: first.rev });
+      expect(existsSync(file), "the record's file stays for a redo").toBe(true);
+    }, 120_000);
+
+    test("a replay refused for another branch keeps the same bytes' file, whose record was undone", async () => {
+      const { p, run, file } = await hook({ txId: "txu2" });
+      const first = (await run()).value!;
+      await p.engine.undo(JSON.stringify({ txId: "u2", author: "test", branch: "main" }));
+      const feature = (JSON.parse(await p.engine.branchCreate(JSON.stringify({ txId: "b1", author: "test", name: "feature", from: "main" }))) as { branch: { id: string } }).branch.id;
+      const replay = await hook({ txId: "txu2", p, rerun: true, job: "jb", branch: feature });
+      expect((await replay.run()).error).toMatchObject({ code: "IDEM_KEY_REUSED", details: { txId: "txu2", rev: first.rev } });
       expect(existsSync(file)).toBe(true);
-      expect(await mattes(p)).toHaveLength(1);
-    }, 120_000);
-
-    test("a dead run that never placed: answered, only the record's file and no temp file", async () => {
-      const { first, replay, assets } = await replayed("txr5", { placed: false });
-      expect((await replay.run()).value).toMatchObject({ path: first.path });
-      expect(assets()).toEqual([String(first.path).slice("assets/".length)]);
-    }, 120_000);
-
-    test("the same bytes another asset names are kept", async () => {
-      const other = await hook({ txId: "txr6a" });
-      const named = (await other.run()).value!;
-      const record = await hook({ txId: "txr6", p: other.p, out: media2, job: "ja" });
-      await record.run();
-      const replay = await hook({ txId: "txr6", p: other.p, rerun: true, job: "jb" });
-      expect((await replay.run()).value).toBeDefined();
-      expect(existsSync(join(other.p.dir, String(named.path)))).toBe(true);
-    }, 120_000);
-
-    test("a re-placement that fails leaves the answer as it is", async () => {
-      const { first, replay } = await replayed("txr7", { out: join(work, "missing.mp4") });
-      expect((await replay.run()).value).toMatchObject({ asset: first.asset, path: first.path, rev: first.rev });
-    }, 120_000);
-
-    test("a failed lookup on a replay: the job's error stands, its file gone", async () => {
-      const lost = finError("IO_ERROR", "the log could not be read", {});
-      const { replay, orphan } = await replayed("txr8", { projects: { txGet: () => Effect.fail(lost) } });
-      expect((await replay.run()).error).toMatchObject({ code: "IO_ERROR" });
-      expect(existsSync(orphan)).toBe(false);
     }, 120_000);
   });
 
@@ -707,7 +673,7 @@ describe("a restart replays the matte hooks on a fresh server (review re-check 2
    * A matte job whose first server dies in its `onSucceeded`, at its commit (`committed`: just
    * after it), then a fresh registry and engine over the same server data.
    */
-  async function crashedInHooks(txId: string, committed: boolean, live = true, between?: (r: Registry, projectId: string) => Promise<void>) {
+  async function crashedInHooks(txId: string, committed: boolean, live = true) {
     const sd = mkdtempSync(join(work, "sd-"));
     const first = await registryOf(sd);
     const { projectId } = await run(first.r.create(join(sd, "p"), "Matte", "30"));
@@ -727,7 +693,6 @@ describe("a restart replays the matte hooks on a fresh server (review re-check 2
     await crashed;
     await first.close();
     const second = await registryOf(sd);
-    await between?.(second.r, projectId);
     const t = await testEngine({ serverData: sd, keepData: true, register: kinds(sd, second.r, live) });
     const done = await t.wait(job.id);
     const snap = (await run(second.r.snapshot(projectId, "main"))) as Snapshot;
@@ -752,23 +717,6 @@ describe("a restart replays the matte hooks on a fresh server (review re-check 2
     expect(m).toHaveLength(1);
     expect(files).toEqual([m[0]!.path.slice("assets/".length)]);
     expect(done.result).toMatchObject({ path: m[0]!.path, txId: "txw2", rev });
-  }, 300_000);
-
-  test("a record committed meanwhile answers the replay, and the file its dead run placed goes (#363)", async () => {
-    let recorded = "";
-    const { done, files } = await crashedInHooks("txw4", false, true, async (r, projectId) => {
-      await run(r.ensure(projectId));
-      const dir = r.dirOf(projectId)!;
-      const file = join(dir, contentPath(media2));
-      place(file, readFileSync(media2));
-      const m = JSON.parse(probeAsMatte(await probe(file), file)) as { fingerprint: string; duration: unknown; video: unknown };
-      const head = (await run(r.snapshot(projectId, "main"))) as { rev: number; project: { schemaVersion: number } };
-      recorded = contentPath(media2);
-      await run(r.commit(projectId, { txId: "txw4", author: "test", branch: "main", baseRev: head.rev, schemaVersion: head.project.schemaVersion, ops: [{ op: "asset.add", id: "$m", kind: "matte", path: recorded, fingerprint: m.fingerprint, duration: m.duration, video: m.video }] }));
-    });
-    expect(done.state, JSON.stringify(done.error)).toBe("succeeded");
-    expect(done.result).toMatchObject({ path: recorded, txId: "txw4" });
-    expect(files).toEqual([recorded.slice("assets/".length)]);
   }, 300_000);
 
   test("a credential ended meanwhile: CREDENTIAL_REVOKED, nothing committed", async () => {

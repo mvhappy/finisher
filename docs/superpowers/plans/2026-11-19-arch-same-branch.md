@@ -1073,3 +1073,19 @@ spec sub-project 6 matte (6D Task 17), sub-project 5 §3.8 (the #351 note's know
    not covered (spec note): a job that ends outside its hook after placing, a pre-crash file whose
    job folder is gone.
 7. No escalation.
+
+**Decided (design review 2, 2026-11-20; supersedes 1–5 above, 6's temp removal stands):** the
+independent review found that the hook's cleanup could unlink a file an asset still names
+(stored path aliases; a project write between the scan and the unlink; a record undone on its
+branch, as the scan reads heads only) and could turn a known answer into `JOB_TIMEOUT`. The hook
+has neither the whole log, nor the project's write lock, nor time for it, so:
+1. `forgetPreCrash` does not land; #363 lands only `placeMatte`'s temp removal on a failed copy.
+2. Tests pin the safe behaviour: a part-way copy failure leaves no temp file; a replay answered by
+   its own record, or refused for another branch, keeps the file of a record whose add was undone.
+3. The orphan stays a known gap (spec notes); #363 stays open, rescoped to a conservative sweep
+   (project open, under the commit lock, removing `assets/matte-*.mp4` that no `asset.add` in the
+   log names on any branch; paths resolved; doubt keeps), which needs the owner's agreement
+   before it is built (it deletes files in the project folder).
+4. A new issue for the 6D failed-commit cleanup (`removeUnreferenced`: path string compare, no
+   lock against project commits, heads-only scan with `|| ctx.rerun`).
+

@@ -31,9 +31,7 @@
 //   open (a replay on a fresh server). A job without a caller is refused (`INTERNAL`): never an open
 //   guard. A failed commit (or one answered by another attempt's record) removes the file only
 //   when this job created it (this run, or on a replay the run that died) and no asset on any
-//   branch names it. A replay that ends without placing (the log answers or refuses, or it fails
-//   first) places `out/matte.mp4` again only to learn its content name, then removes that file
-//   the same way, unless it is the log's own record's (#363; best effort: the answer stands).
+//   branch names it.
 // - **Identity** (`dedupe`, D3, #351): project, `txId`, branch, author and source, so a running
 //   job answers only a request of the key's whole scope. Another branch, author or source under
 //   the same `txId` runs its own producer and encode; whichever commits first binds the key, and
@@ -224,6 +222,7 @@ async function placeMatte(ctx: PrepareCtx<unknown>, dir: string, tmpName: string
   if (!st.isDirectory()) throw finError("IO_ERROR", "the project's assets/ is not a folder", { path: assets });
   const tmp = join(assets, `.${tmpName}.tmp`);
   await rm(tmp, { force: true });
+  // A copy that fails part-way removes its temp file too (#363).
   try {
     await copyHandle(ctx, "out/matte.mp4", tmp, cap);
     const placed = await placeContentOnce(tmp, assets, "matte-", ".mp4");
@@ -248,20 +247,6 @@ function removeUnreferenced(deps: MatteKindDeps, projectId: string, dir: string,
     }
     yield* Effect.promise(() => unlink(join(dir, path)).catch(() => undefined));
   }).pipe(Effect.ignore);
-}
-
-/**
- * A replay's cleanup (#363): the run that died may have placed its file before its commit, and
- * this replay ends without placing (the log answered or refused, or it failed first). Its name
- * is learnt by placing `out/matte.mp4` again (content-named, write-once: the file there, or a new
- * one), then it is removed unless `keep` (the path the log's own record names) or an asset on
- * any branch names it. Best effort: nothing here changes the replay's answer or error.
- */
-function forgetPreCrash(deps: MatteKindDeps, ctx: PrepareCtx<unknown>, projectId: string, dir: string, cap: number, keep?: string): Effect.Effect<void> {
-  return Effect.tryPromise({ try: () => placeMatte(ctx, dir, ctx.job.id, cap), catch: toFinError }).pipe(
-    Effect.flatMap((placed) => (placed.path === keep ? Effect.void : removeUnreferenced(deps, projectId, dir, placed.path, true))),
-    Effect.ignore,
-  );
 }
 
 interface AssetAddRecord {
@@ -351,26 +336,15 @@ export function mediaMatteEncodeKind(deps: MatteKindDeps): KindSpec<MatteEncodeP
           const dir = deps.projects.dirOf(p.projectId);
           if (dir === undefined) return yield* Effect.fail(finError("PROJECT_NOT_FOUND", `project ${p.projectId} is not open`, { projectId: p.projectId }));
           const argsHash = matteArgsHash(p.source);
-          // A replay that ends here, without placing, cleans up after the run that died (#363).
-          const forget = (keep?: string) => (ctx.rerun ? forgetPreCrash(deps, ctx as PrepareCtx<unknown>, p.projectId, dir, matteFileCap(p), keep) : Effect.void);
-          const before = yield* Effect.gen(function* () {
-            const logged = matteFromLog(yield* deps.projects.txGet(p.projectId, txId), txId, p.author, argsHash);
-            if (logged !== undefined && "error" in logged) return yield* Effect.fail(logged.error);
-            // The key is bound to its branch too (D3, #340): `branch` is the RPC's resolved id,
-            // or a direct submit's reference.
-            const elsewhere = logged === undefined ? undefined : yield* anotherBranch(txId, logged.rev, logged.branch, branch, (r) => deps.projects.resolveBranch(p.projectId, r));
-            if (elsewhere !== undefined) return yield* Effect.fail(elsewhere);
-            if (logged !== undefined) return { logged };
-            const meta = matteCaller(ctx.host);
-            if (meta === undefined) return yield* Effect.fail(noCaller());
-            return { meta };
-          }).pipe(Effect.tapError(() => forget()));
-          if ("logged" in before) {
-            const { logged } = before;
-            yield* forget(logged.path);
-            return { ...result, asset: logged.asset, path: logged.path, rev: logged.rev, txId } satisfies MatteCommitted;
-          }
-          const { meta } = before;
+          const logged = matteFromLog(yield* deps.projects.txGet(p.projectId, txId), txId, p.author, argsHash);
+          if (logged !== undefined && "error" in logged) return yield* Effect.fail(logged.error);
+          // The key is bound to its branch too (D3, #340): `branch` is the RPC's resolved id, or
+          // a direct submit's reference.
+          const elsewhere = logged === undefined ? undefined : yield* anotherBranch(txId, logged.rev, logged.branch, branch, (r) => deps.projects.resolveBranch(p.projectId, r));
+          if (elsewhere !== undefined) return yield* Effect.fail(elsewhere);
+          if (logged !== undefined) return { ...result, asset: logged.asset, path: logged.path, rev: logged.rev, txId } satisfies MatteCommitted;
+          const meta = matteCaller(ctx.host);
+          if (meta === undefined) return yield* Effect.fail(noCaller());
           const placed = yield* Effect.tryPromise({ try: () => placeMatte(ctx as PrepareCtx<unknown>, dir, ctx.job.id, matteFileCap(p)), catch: toFinError });
           const { path } = placed;
           // Whatever fails from here, a file this job made and nothing names goes: this run's, or

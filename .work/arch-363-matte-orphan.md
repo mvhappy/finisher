@@ -1,7 +1,7 @@
 # arch-363-matte-orphan
 
-Goal: #363, a replayed matte job answered or refused from the log removes the file its dead run placed.
-Status: tests pass (the 4 key ones fail on the old source); review next.
+Goal: #363 (rescoped): a failed copy into assets/ removes its temp file; the replay never removes a record's file. The orphan sweep stays open on #363.
+Status: narrowed after review (hook cleanup dropped); tests pass, the temp test fails on the old source; re-review next.
 Next step: Codex review, full set, land.
 Blockers/questions: none.
-Last verification: 2026-11-20 media-matte 39/39 + idem-scope; typecheck clean; old source fails the 4 new replay tests.
+Last verification: 2026-11-20 media-matte + idem-scope 38/38; typecheck clean.
