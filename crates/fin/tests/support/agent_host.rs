@@ -108,11 +108,25 @@ impl AgentHost {
         self.open_with(json!({ "op": "open", "projectId": project_id, "mode": mode }))
     }
 
+    /// A session with its run going (7G Task 7: a note is a node of a run); no provider turn starts.
+    pub fn open_running(&self, project_id: &str, mode: &str) -> Session {
+        self.open_with(json!({
+            "op": "open", "projectId": project_id, "mode": mode, "running": true,
+        }))
+    }
+
     /// A session on the `fake` harness (a host from [`AgentHost::start_fake`]), in a run (a
     /// session spawns children from a run of its own; no provider turn starts).
     pub fn open_fake(&self, project_id: &str, mode: &str) -> Session {
         self.open_with(json!({
             "op": "open", "projectId": project_id, "mode": mode, "harness": "fake", "running": true,
+        }))
+    }
+
+    /// A session recorded as `parent`'s child (7G Task 6), with its own credential.
+    pub fn open_child(&self, project_id: &str, parent: &Session, role: &str) -> Session {
+        self.open_with(json!({
+            "op": "open", "projectId": project_id, "mode": "draft", "role": role, "parent": parent.id,
         }))
     }
 

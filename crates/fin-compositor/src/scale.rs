@@ -27,3 +27,5 @@ pub fn code8(c: f32) -> u8 {
 
 #[cfg(not(target_os = "wasi"))]
 pub(crate) mod gpu;
+
+pub(crate) mod feed;

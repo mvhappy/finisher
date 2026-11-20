@@ -518,7 +518,7 @@ describe("archive at the last writer's end (#352)", () => {
     f.w.bindWriters(() => []);
     const observed: Array<string | undefined> = [];
     const observe = f.w.observeArchived.bind(f.w);
-    f.w.observeArchived = (p, b, by) => (observed.push(by), observe(p, b, by));
+    f.w.observeArchived = (p, b, by, confirmed) => (observed.push(by), observe(p, b, by, confirmed));
     /** Gate `k`: resolves `reached` when it is hit, holds the call until `release` (`"fail"` fails it). */
     const pause = (k: keyof Gates) => {
       let reached!: () => void;
@@ -640,19 +640,25 @@ describe("archive at the last writer's end (#352)", () => {
     expect(f.w.marks.held(P, f.shared)).toBe(false);
   });
 
-  test("a failed or interrupted request releases its mark: a later end archives", async () => {
+  test("a failed or interrupted request releases its mark: the root's sweep then archives it (#367)", async () => {
+    const swept = async (f: Fixture) => {
+      await f.w.sweeps.settled();
+      expect(f.w.marks.held(P, f.shared)).toBe(false);
+      expect(await state(f, f.shared)).toBe("archived");
+      const merged = f.reviews.store.list(P, { state: "merged" })[0]!;
+      expect(await branchSets(f)).toEqual([[`${merged.id}.sweep.archive`, "system:finisherd"]]);
+    };
     const failed = await gated();
     failed.gates.beforePlan = async () => "fail";
     expect((await fail(failed.f.w.request(person, { projectId: P, source: failed.f.shared, title: "Please look" }))).message).toBe("gated beforePlan");
-    expect(await end(failed.f)).toBe(true);
+    await swept(failed.f);
     const cut = await gated();
     const gate = cut.pause("beforePlan");
     const fiber = Effect.runFork(cut.f.w.request(person, { projectId: P, source: cut.f.shared, title: "Please look" }));
     await gate.reached;
     expect(cut.f.w.marks.held(P, cut.f.shared)).toBe(true);
     await Effect.runPromise(Fiber.interrupt(fiber));
-    expect(cut.f.w.marks.held(P, cut.f.shared)).toBe(false);
-    expect(await end(cut.f)).toBe(true);
+    await swept(cut.f);
   });
 
   test("two ends that both pass the plan before either writes archive it once", async () => {
@@ -690,7 +696,7 @@ describe("archive at the last writer's end (#352)", () => {
     f.w.bindWriters(() => []);
     const observed: Array<string | undefined> = [];
     const observe = f.w.observeArchived.bind(f.w);
-    f.w.observeArchived = (p, b, by) => (observed.push(by), observe(p, b, by));
+    f.w.observeArchived = (p, b, by, confirmed) => (observed.push(by), observe(p, b, by, confirmed));
     expect(await run(f.w.archiveFinished(P, f.shared, SA))).toBe(false);
     expect(observed).toEqual([]);
     expect(await branchSets(f)).toEqual([["ann-archive", "ann"]]);
@@ -949,7 +955,7 @@ describe("a decision whose final read cannot be planned (#307 review)", () => {
             ),
       write: (p, op, payload, meta) => {
         // From the drop on, the source keeps moving.
-        if (op === "drop") (drops++, (moves = Number.POSITIVE_INFINITY));
+        if (op === "dropMany") (drops++, (moves = Number.POSITIVE_INFINITY));
         return engine.write(p, op, payload, meta);
       },
     }));

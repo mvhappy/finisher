@@ -81,7 +81,7 @@ async function fixture(): Promise<Fixture> {
     plan: (_p, from, into, include) => json(() => e.reviewPlan(JSON.stringify({ from, into, ...(include === undefined ? {} : { include }) }))),
     write: (_p, op, payload, meta) => {
       const { projectId: _projectId, ...req } = payload as Record<string, unknown>;
-      if (op === "merge" || op === "drop") sent.push({ op, payload: req });
+      if (op === "merge" || op === "dropMany") sent.push({ op, payload: req });
       const pinned = req.sourceGeneration as Generation | undefined;
       const out = inject.rewind && pinned !== undefined ? { ...req, sourceGeneration: { ...pinned, incarnation: "01rebuiltrebuiltrebuiltreb" } } : req;
       return json(() => e[op](JSON.stringify(out), JSON.stringify(meta)));
@@ -139,7 +139,7 @@ describe("a rewind between the fresh plan and the store's write (#355)", () => {
     const item = await open(f);
     f.inject.rewind = true;
     expect(await fail(f.reviews.workflow.close(person, { itemId: item.id, state: "rejected" }))).toMatchObject(rewound(item));
-    expect(f.sent.map((s) => [s.op, s.payload.sourceGeneration])).toEqual([["drop", await generation(f)]]);
+    expect(f.sent.map((s) => [s.op, s.payload.sourceGeneration])).toEqual([["dropMany", await generation(f)]]);
     expect(current(f, item).state).toBe("open");
     expect(await dropsOnMain(f)).toBe(0);
     f.inject.rewind = false;

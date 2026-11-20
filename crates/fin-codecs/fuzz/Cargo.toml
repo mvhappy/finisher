@@ -1,0 +1,46 @@
+# `cargo fuzz` targets for fin-codecs' stateless decoders (6B-2 Task 8): parser, framing checks and
+# state machine over a recording backend, VP9 (`stateless_vp9`) and AV1 (`stateless_av1`); the
+# bodies are `fin_codecs::testing::fuzz`, replayed by `tests/stateless_fuzz.rs`. A third target,
+# `dxva_fill` (the DXVA buffer filling), joins with Task 12. Not a workspace member (it has a
+# workspace table of its own): from this directory, seed the corpora with `cargo run -p
+# fin-codecs --example fuzz_seeds --features testing -- crates/fin-codecs/fuzz/corpus` (from the
+# repository root), then `cargo fuzz run stateless_vp9 corpus/stateless_vp9 regressions/stateless_vp9`
+# (nightly, or `RUSTC_BOOTSTRAP=1 ... -s none` on stable). Building fin-codecs needs the
+# SVT-AV1, dav1d, opus and vo-aacenc submodules, cmake and nasm.
+[package]
+name = "fin-codecs-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+fin-codecs = { path = "..", features = ["testing"] }
+libfuzzer-sys = "0.4"
+
+[[bin]]
+name = "stateless_vp9"
+path = "fuzz_targets/stateless_vp9.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "stateless_av1"
+path = "fuzz_targets/stateless_av1.rs"
+test = false
+doc = false
+bench = false
+
+# `dxva_fill` (6B-2 Task 12): a `[[bin]]` here and `fuzz_targets/dxva_fill.rs` once
+# `d3d11va/dxva/` exists; `scripts/check-fuzz-targets.mjs` then wants its nightly step.
+
+# The root workspace's patch does not reach a crate with a workspace of its own: the trimmed
+# copy, never crates.io's cros-codecs (H.264 and HEVC, 6B-2 OD1; scripts/check-fuzz-targets.mjs).
+[patch.crates-io]
+cros-codecs = { path = "../../../third_party/cros-codecs" }
+
+[workspace]
