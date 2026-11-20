@@ -65,7 +65,8 @@ type Read<T> = { generation: Generation; items: T[] };
  */
 export interface StreamSource<T extends { readonly rev: number }> {
   /** One page after `after`: its JSON (`key` holds the elements) and the generation it was read at. */
-  readonly page: (engine: Engine, branch: string, after: number) => Promise<string>;
+  /** `want` (#346): the generation the subscriber accounts for and the rev it needs, for a source that shares or caps its reads; op records ignore it. */
+  readonly page: (engine: Engine, branch: string, after: number, want?: { readonly generation?: Known | undefined; readonly to?: number | undefined }) => Promise<string>;
   readonly key: string;
   readonly live: boolean;
 }
@@ -74,7 +75,7 @@ export interface StreamSource<T extends { readonly rev: number }> {
 export const OPS_SOURCE: StreamSource<CommittedTx> = { page: (e, branch, after) => e.opsSinceAt(branch, after, PAGE_RECORDS), key: "ops", live: true };
 
 /** The generation a subscriber accounts for; `n` absent: any of the incarnation (after a rebuild it passed). */
-type Known = { readonly incarnation: string; readonly n?: number | undefined };
+export type Known = { readonly incarnation: string; readonly n?: number | undefined };
 
 const sameAs = (g: Generation, known: Known): boolean => g.incarnation === known.incarnation && (known.n === undefined || g.n === known.n);
 /** A live record's generation is one the subscriber accounts for: the same incarnation, no rewind past `known`. */
@@ -146,9 +147,9 @@ export function opStream<T extends { readonly rev: number } = CommittedTx>(
       // the engine open now (`onOpen`, NODE-9), and every one re-resolves it.
       // Every read retries a brief ENGINE_BUSY (a long call has the store; NODE-3 review).
       const head = yield* retryBusy(on<number>(projectId, async (e) => String(await e.head(branch))));
-      const page = (after: number): Effect.Effect<Read<T>, FinError> =>
-        Effect.map(retryBusy(onOpen<Record<string, unknown>>(projectId, (e) => source.page(e, branch, after))), (r) => ({ generation: r.generation as Generation, items: r[source.key] as T[] }));
-      const first = yield* page(fromRev);
+      const page = (after: number, expect: Known | undefined, to: number | undefined): Effect.Effect<Read<T>, FinError> =>
+        Effect.map(retryBusy(onOpen<Record<string, unknown>>(projectId, (e) => source.page(e, branch, after, { generation: expect, to }))), (r) => ({ generation: r.generation as Generation, items: r[source.key] as T[] }));
+      const first = yield* page(fromRev, generation, undefined);
       if (generation !== undefined && !sameAs(first.generation, generation)) {
         return yield* Effect.fail(
           historyRewound({ branch, rev: 0, reason: "GENERATION", generation: first.generation, expected: generation }),
@@ -246,7 +247,7 @@ export function opStream<T extends { readonly rev: number } = CommittedTx>(
           if (ending !== undefined) return out.length > 0 ? takeBatch(out) : yield* Effect.fail(ending);
           if (out.length >= BATCH_RECORDS || (out.length > 0 && held() >= BATCH_CHARS)) return takeBatch(out);
           if (fillTo !== undefined && stale === undefined) {
-            const read = yield* Effect.result(page(last));
+            const read = yield* Effect.result(page(last, known, fillTo));
             if (read._tag === "Success" && !source.live && !sameAs(read.success.generation, known) && mismatches < RECONCILE_TRIES) {
               mismatches += 1;
               stale = read.success;
