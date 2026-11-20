@@ -398,13 +398,20 @@ export class ReviewWorkflow {
   /**
    * After the item's own drop records: when they are the only records on the target since the
    * snapshot (they follow its head directly) and the source has not moved, the snapshot moves
-   * to the target's new head, so a decision does not make its own review stale.
+   * to the target's new head, so a decision does not make its own review stale. An author's item
+   * whose heads kept moving while it was planned (`REVIEW_STALE {replan}`) stays where it was:
+   * the drops are written, so the decision still answers.
    */
   #afterOwnDrops(c: Caller, item: ReviewItem, written: ReadonlyArray<CommittedTx>): Effect.Effect<ReviewItem, FinError> {
     const snap = item.snapshot!;
     const direct = written.every((w, i) => w.rev === snap.targetSeq + 1 + i);
     if (!direct) return Effect.succeed(item);
-    return Effect.flatMap(this.planner.of(planTarget(item)), (plan) => {
+    const planned = this.planner.of(planTarget(item)).pipe(
+      Effect.map((plan): ReviewPlan | undefined => plan),
+      Effect.catchIf((e) => e.code === "REVIEW_STALE", () => Effect.succeed(undefined)),
+    );
+    return Effect.flatMap(planned, (plan) => {
+      if (plan === undefined) return Effect.succeed(item);
       const moved = snapshotOf(plan, this.clock());
       const own = moved.sourceSeq === snap.sourceSeq && (moved.sourceHash ?? null) === (snap.sourceHash ?? null) && moved.targetSeq === written[written.length - 1]!.rev;
       if (!own) return Effect.succeed(item);

@@ -342,6 +342,12 @@ describe("per-author items", () => {
     expect(stale).toMatchObject({ code: "REVIEW_STALE", details: { reason: "replan" } });
     expect(limited).toBe(REPLAN_TRIES);
     expect(f.reviews.store.findOpen(P, "branchReview", f.shared, "main", B)).toBeUndefined();
+    // A rejection on A's item while the source keeps moving: its drop is written and the decision
+    // answered; the snapshot does not follow the drop (the heads were never still), so it is stale.
+    const view = await run(decide(f, a, [["a1", "reject"]]));
+    expect(view.decisions.map((d) => [d.txId, d.decision])).toEqual([["a1", "reject"]]);
+    expect(view.stale).toBe(true);
+    expect((await plain(f)).a1).toBe("dropped");
   });
 
   test("reopen: the item's author hands a changesRequested item back, a co-writer does not", async () => {
