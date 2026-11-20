@@ -7,7 +7,7 @@
 // claimed with an exclusive mkdir before the store sees it. Chosen after
 // authorisation, by the handler: the caller named no path, so the chain checked none. An
 // unreadable settings file means the default roots, as for a device's roots (`readServerSettings`).
-import { lstatSync, mkdirSync, rmdirSync } from "node:fs";
+import { accessSync, constants, existsSync, lstatSync, mkdirSync, rmdirSync, type Stats } from "node:fs";
 import { join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import { Effect, Semaphore } from "effect";
@@ -75,13 +75,23 @@ function entry(path: string): "none" | "project" | "taken" | Error {
   }
 }
 
-/** Makes `dir` as a new, empty folder of this create (never one that is there already, whatever it is): `false` when something took the name first. */
-function claim(dir: string): boolean | Error {
+/** Makes `dir` as a new, empty folder of this create (never one that is there already, whatever it is): its identity, or `false` when something took the name first. */
+function claim(dir: string): Stats | false | Error {
   try {
     mkdirSync(dir);
-    return true;
+    return lstatSync(dir);
   } catch (e) {
     return (e as NodeJS.ErrnoException).code === "EEXIST" ? false : (e as Error);
+  }
+}
+
+/** Removes the folder `claim` made after a failed create, only if it is still that folder and empty. */
+function unclaim(dir: string, made: Stats): void {
+  try {
+    const now = lstatSync(dir);
+    if (now.isDirectory() && now.ino === made.ino && now.dev === made.dev) rmdirSync(dir);
+  } catch {
+    // Gone, replaced or not empty: left as it is.
   }
 }
 
@@ -93,16 +103,25 @@ export function placeProject(roots: ReadonlyArray<string>, name: string, rate: s
       Effect.gen(function* () {
         const configured = roots[0];
         if (configured === undefined) return yield* Effect.fail(finError("PROJECT_DIR_UNWRITABLE", "this server has no project folder to create a project in", { root: null }, "Set server.projectRoots in the Finisher server's settings, or create the project in a folder you name."));
-        // Made if missing, then used as the path the device-root check resolves (`canonicalPath`).
-        yield* Effect.try({ try: () => mkdirSync(configured, { recursive: true }), catch: (e) => unusable(configured, e) });
+        // Made if missing (an existing one, a volume's root among them, is not made again), then
+        // used as the path the device-root check resolves (`canonicalPath`); it must be a folder
+        // the server can search and write.
+        yield* Effect.try({ try: () => existsSync(configured) || mkdirSync(configured, { recursive: true }), catch: (e) => unusable(configured, e) });
         const root = yield* Effect.promise(() => canonicalPath(configured));
-        const rootEntry = entry(root);
-        if (rootEntry instanceof Error || rootEntry === "none" || !lstatSync(root).isDirectory()) return yield* Effect.fail(unusable(configured, rootEntry instanceof Error ? rootEntry : "not a folder"));
+        yield* Effect.try({
+          try: () => {
+            if (!lstatSync(root).isDirectory()) throw new Error("not a folder");
+            accessSync(root, constants.W_OK | constants.X_OK);
+          },
+          catch: (e) => unusable(configured, e),
+        });
         const base = safeFolderName(name);
         const dirs = Array.from({ length: COPIES_MAX }, (_, i) => join(root, i === 0 ? base : `${base} ${i + 1}`));
-        const at = dirs.map(entry);
-        const failed = at.find((e): e is Error => e instanceof Error);
-        if (failed !== undefined) return yield* Effect.fail(unusable(configured, failed));
+        // A candidate that cannot be read is someone else's: taken.
+        const at = dirs.map((d) => {
+          const e = entry(d);
+          return e instanceof Error ? "taken" : e;
+        });
         // A retry (same key) finds the project it made wherever it is, even if a name before it was freed since.
         if (idemKey !== undefined) {
           for (const [i, dir] of dirs.entries()) {
@@ -117,14 +136,10 @@ export function placeProject(roots: ReadonlyArray<string>, name: string, rate: s
           // Claimed as a new folder of this create: one made or linked there since is not used.
           const claimed = claim(dir);
           if (claimed instanceof Error) return yield* Effect.fail(unusable(configured, claimed));
-          if (!claimed) continue;
+          if (claimed === false) continue;
           const made = yield* Effect.result(create(dir, name, rate, idemKey));
           if (made._tag === "Success") return made.success;
-          try {
-            rmdirSync(dir);
-          } catch {
-            // Not empty any more: left as it is.
-          }
+          unclaim(dir, claimed);
           if (made.failure.code !== "PROJECT_EXISTS") return yield* Effect.fail(made.failure);
         }
         return yield* Effect.fail(finError("PROJECT_EXISTS", `every folder for "${base}" in ${root} is taken`, { root, name: base }, "Name the project differently, or create it in a folder you name."));

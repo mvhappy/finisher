@@ -163,4 +163,19 @@ describe("placeProject", () => {
       chmodSync(root, 0o700);
     }
   });
+
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("an unreadable later candidate does not block a retry or a free name", async () => {
+    const made: string[] = [];
+    const root = join(tmp, "Finisher");
+    const a = await Effect.runPromise(placeProject([root], "Reel", "30", "k", fakeCreate(made)));
+    mkdirSync(join(root, "Reel 99", "inner"), { recursive: true });
+    chmodSync(join(root, "Reel 99"), 0o000);
+    try {
+      expect(await Effect.runPromise(placeProject([root], "Reel", "30", "k", fakeCreate(made)))).toEqual(a);
+      await Effect.runPromise(placeProject([root], "Reel", "30", undefined, fakeCreate(made)));
+      expect(made).toEqual([join(root, "Reel"), join(root, "Reel 2")]);
+    } finally {
+      chmodSync(join(root, "Reel 99"), 0o700);
+    }
+  });
 });
