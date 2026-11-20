@@ -47,7 +47,8 @@ const answers = (want: Want | undefined, seen: { generation: Generation; count: 
 
 /**
  * A page of patches after `after`, at most up to `want.to` (#346). A read already in flight for the
- * same page is joined, but it started before this call: its answer is used only when it holds
+ * same page is joined (never by a first read, which is always its own), but it started before
+ * this call: its answer is used only when it holds
  * patches at exactly the generation the subscriber accounts for (a prefix of what a read of its
  * own would bring); otherwise (empty, another generation, failed) the subscriber reads again,
  * joining a read started after its call or starting one. A shared read thus never answers a
@@ -59,7 +60,10 @@ export async function sharedPage(engine: Engine, branch: string, after: number, 
   let reads = inFlight.get(engine);
   if (reads === undefined) inFlight.set(engine, (reads = new Map()));
   const joined = reads.get(key);
-  if (joined === undefined) return begin(engine, reads, key, branch, after, limit).read;
+  // A subscriber's first read (no target yet) is its own: a read started before its call could
+  // hold a history rewound since at the very generation its token names, whose marker it will
+  // never see (review of #346). Later subscribers may join it.
+  if (joined === undefined || want?.to === undefined) return begin(engine, reads, key, branch, after, limit).read;
   const usable = await joined.seen.then(
     (seen) => answers(want, seen),
     () => false,

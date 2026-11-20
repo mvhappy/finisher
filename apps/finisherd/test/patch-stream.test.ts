@@ -136,11 +136,20 @@ describe("patches.subscribe", () => {
     const real = engine.patchesPageAt.bind(engine);
     let reads = 0;
     engine.patchesPageAt = (...args: Parameters<Engine["patchesPageAt"]>) => ((reads += 1), real(...args));
-    const both = await Promise.all([take(patchStream(r.subscribe, projectId, "main", 0, g), 3), take(patchStream(r.subscribe, projectId, "main", 0, g), 3)]);
-    expect(both[0].map((p) => p.rev)).toEqual([1, 2, 3]);
-    expect(both[1]).toEqual(both[0]);
-    // One read for both (#346): the second joined it, and it held patches at its generation.
-    expect(reads).toBe(1);
+    // Both read the backlog (a first read is each subscriber's own), then follow live commits in step.
+    const both = Promise.all([take(patchStream(r.subscribe, projectId, "main", 0, g), 5), take(patchStream(r.subscribe, projectId, "main", 0, g), 5)]);
+    await new Promise((res) => setTimeout(res, 200));
+    const backlog = reads;
+    for (let i = 3; i < 5; i++) {
+      await run(r.commit(projectId, tx(`tx-${i}`, i, [addAsset(`$a${i}`)])));
+      await new Promise((res) => setTimeout(res, 150));
+    }
+    const [x, y] = await both;
+    expect(x.map((p) => p.rev)).toEqual([1, 2, 3, 4, 5]);
+    expect(y).toEqual(x);
+    expect(backlog).toBe(2);
+    // One live read per commit for both (#346): the second joined the first's, at its generation.
+    expect(reads - backlog).toBe(2);
   }, 60_000);
 });
 
