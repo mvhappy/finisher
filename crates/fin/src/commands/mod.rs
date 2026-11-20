@@ -20,6 +20,7 @@ pub mod effect;
 pub mod eval;
 mod fixes;
 pub mod fonts;
+pub mod guide;
 pub mod history;
 pub mod inspect;
 pub mod item;
