@@ -56,6 +56,7 @@ fn recipes_are_named_and_versioned() {
             "pcm48",
             "pcm16m",
             "wave",
+            "frames",
             "preview"
         ]
     );

@@ -31,8 +31,8 @@ use fin_core::events::{BranchId, Code, Ctx, Name, Source};
 use fin_core::{CommittedTx, CoreError, Link, Op, Tx};
 use fin_journal::Journal;
 use fin_store::{
-    BranchCreated, Generation, HistoryResult, MergeReport, RecoverReport, Store, StoreError,
-    WriteOutcome,
+    BranchCreated, DropManyReport, Generation, HistoryResult, MergeReport, RecoverReport, Store,
+    StoreError, WriteOutcome,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -170,6 +170,16 @@ impl Logged for MergeReport {
     }
     fn conflicts(&self) -> Vec<&str> {
         self.skipped.iter().map(|c| c.reason.as_str()).collect()
+    }
+}
+
+/// A drop group (#375): its records, as a merge's.
+impl Logged for DropManyReport {
+    fn records(&self) -> &[CommittedTx] {
+        &self.committed
+    }
+    fn into_records(self) -> Vec<CommittedTx> {
+        self.committed
     }
 }
 

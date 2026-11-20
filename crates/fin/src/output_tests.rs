@@ -63,6 +63,8 @@ fn exit_codes_follow_the_contract() {
         "GPU_DEVICE_LOST",
         "GPU_OUT_OF_MEMORY",
         "ENCODER_HUNG",
+        // 6B-2 Decision 9: a hardware decoder hung twice, or with no fallback left.
+        "DECODER_HUNG",
         "CACHE_IO",
         // 6B-1 (plan Task 19): the proxy a consumer needs is being made; 7C's sandbox code.
         "PROXY_UNAVAILABLE",

@@ -18,15 +18,17 @@
 //
 // A request runs with its source marked shared (`marks.ts`, #352): a last writer's end archives
 // a root only while no request of it is in flight, and a request that starts during that archive
-// waits for it, so it never opens an item on a root archived under it.
+// waits for it, so it never opens an item on a root archived under it; once it released the mark,
+// the root's archive sweep may run detached (`sweep.ts`, #367).
 import type { FinError, Principal, ReviewItem, ReviewView, Snapshot } from "@finisher/contracts";
 import { REVIEW_OPEN_STATES } from "@finisher/contracts";
-import type { CommittedTx, Generation, ReviewPlan } from "@finisher/core-types";
+import type { CommittedTx, DropManyReport, Generation, ReviewPlan } from "@finisher/core-types";
 import { Effect } from "effect";
 import { authorOf } from "../chain/policy.ts";
 import { adoptable, settle } from "./adopt.ts";
 import { archiveAtLastEnd } from "./archive.ts";
 import { SourceMarks } from "./marks.ts";
+import { Sweeps } from "./sweep.ts";
 import { observeArchived, observeMerge } from "./conflicts.ts";
 import type { Audit } from "../control/audit.ts";
 import { ulid } from "../control/ulid.ts";
@@ -34,12 +36,10 @@ import { type CallMeta, type PolicyActor, policyVerdict } from "../diagnostics.t
 import { finError, toFinError } from "../errors.ts";
 import { dropPayload } from "../history.ts";
 import { isOpenEntry, Planner, type RecordedWriters, type ReviewEngine, restrict, sameSnapshot, snapshotOf, whenRewound } from "./plan.ts";
+import type { ReviewClose, ReviewCommentReq, ReviewDecide, ReviewRequest } from "./requests.ts";
 import type { DecisionInput, ReviewStore } from "./store.ts";
 import { auditCancelled, dropIndex, dropUnknown, isReviewsOwn, NO_DROPS, othersDrops, reviewDrops } from "./undrop.ts";
 import { NO_VERDICTS, type ReviewVerdictSink, type ReviewVerdictValue, verdictBy, verdictEntries } from "./verdicts.ts";
-
-/** fin-core's `MAX_DROP_IDS`: origins one `drop` record names, drops and undrops together. */
-export const DROP_RECORD_MAX = 4096;
 
 /** The txIds of the records among `written` that drop (not only undrop): the review's own drops (`dropTxs`). */
 const ownDropTxs = (written: ReadonlyArray<CommittedTx>): ReadonlyArray<string> =>
@@ -76,36 +76,13 @@ export interface WorkflowDeps {
   readonly clock?: (() => number) | undefined;
   /** Where a warning goes (stderr by default): what failed beside an answer that stands. */
   readonly warn?: ((message: string) => void) | undefined;
+  /** `e` under the project's policy gate held shared (the service's `gate.shared`); by default `e` alone. */
+  readonly underPolicy?: (<A, E>(projectId: string, e: Effect.Effect<A, E>) => Effect.Effect<A, E>) | undefined;
 }
 
 const warnStderr = (m: string) => void process.stderr.write(`finisherd: warning: ${m}\n`);
 
-export interface ReviewRequest {
-  readonly projectId: string;
-  readonly source: string;
-  readonly into?: string | undefined;
-  readonly title: string;
-  readonly summary?: string | undefined;
-}
-
-export interface ReviewDecide {
-  readonly itemId: string;
-  readonly expect: Snapshot;
-  readonly decisions?: ReadonlyArray<DecisionInput> | undefined;
-  readonly requestChanges?: { readonly reason?: string | undefined } | undefined;
-}
-
-export interface ReviewClose {
-  readonly itemId: string;
-  readonly state: "rejected" | "dismissed";
-}
-
-export interface ReviewCommentReq {
-  readonly itemId: string;
-  readonly body: string;
-  readonly at?: string | undefined;
-  readonly txId?: string | undefined;
-}
+export type { ReviewClose, ReviewCommentReq, ReviewDecide, ReviewRequest } from "./requests.ts";
 
 /** A merge's outcome as `observeMerge` hears it (Task 8): the report, or the error that refused it. */
 export type MergeOutcome = { readonly report: unknown } | { readonly error: FinError };
@@ -161,9 +138,12 @@ export class ReviewWorkflow {
   readonly verdicts: ReviewVerdictSink;
   readonly clock: () => number;
   readonly warn: (message: string) => void;
+  readonly underPolicy: <A, E>(projectId: string, e: Effect.Effect<A, E>) => Effect.Effect<A, E>;
   #writers: LiveWriters | undefined;
   /** Requests and re-derivations against a last writer's end archive, per source (#352). */
   readonly marks = new SourceMarks();
+  /** The archive sweeps a request started (#367). */
+  readonly sweeps: Sweeps = new Sweeps(this);
   /** Operations in flight per item id (`hold`). */
   readonly #busy = new Map<string, number>();
 
@@ -174,6 +154,7 @@ export class ReviewWorkflow {
     this.verdicts = deps.verdicts ?? NO_VERDICTS;
     this.clock = deps.clock ?? Date.now;
     this.warn = deps.warn ?? warnStderr;
+    this.underPolicy = deps.underPolicy ?? ((_projectId, e) => e);
   }
 
   get engine(): ReviewEngine {
@@ -187,6 +168,11 @@ export class ReviewWorkflow {
   bindWriters(port: LiveWriters, recorded?: RecordedWriters): void {
     this.#writers = port;
     if (recorded !== undefined) this.planner.bindRecorded(recorded);
+  }
+
+  /** Whether the agent side bound its live writers (`bindWriters`): no archive sweep before (#367). */
+  get writersBound(): boolean {
+    return this.#writers !== undefined;
   }
 
   /** The live writers' record authors of `branch` (an id); none while unbound. */
@@ -289,7 +275,9 @@ export class ReviewWorkflow {
    * none open, an author-less one it asked for is adopted once planned for it (`adopt.ts`, #354).
    */
   request(c: Caller, req: ReviewRequest): Effect.Effect<{ item: ReviewItem; existing: boolean }, FinError> {
-    return Effect.flatMap(this.engine.resolveBranch(req.projectId, req.source), (source) => this.marks.shared(req.projectId, source, this.#request(c, req, source)));
+    return Effect.flatMap(this.engine.resolveBranch(req.projectId, req.source), (source) =>
+      Effect.ensuring(this.marks.shared(req.projectId, source, this.#request(c, req, source)), this.sweeps.afterRequest(req.projectId, source)),
+    );
   }
 
   #request(c: Caller, req: ReviewRequest, source: string): Effect.Effect<{ item: ReviewItem; existing: boolean }, FinError> {
@@ -367,63 +355,36 @@ export class ReviewWorkflow {
   }
 
   /**
-   * `drop` records on the item's target naming `drops` and `undrops` (at most `DROP_RECORD_MAX`
-   * ids each), each audited `history.drop {item, count}`; the records written. Each is pinned to
-   * `sourceGeneration` (the fresh plan's, #355) when given: any rewind of the source since is
-   * `REVIEW_STALE {rewound}` and that record is not written. Each record is its own store
-   * transaction (one for all is #375): when a later one is refused (a rewind, a lease loss, a guard
-   * change), the earlier ones stay, valid under the pin when written, and are recorded as the
-   * review's own (`recordOwnDrops`, their drop lists only, best effort: a warning when that fails
-   * too) before the call fails with that error. `onCommitted` hears each record as it commits (an
-   * accept's cancellation audit rows), so a later refusal never loses what it says.
+   * The `drop` records on the item's target naming `drops` and `undrops`, in one store transaction
+   * (`dropMany`, #375: the store cuts them into records of at most 4,096 ids, `review-<ulid>-<n>`),
+   * audited once `history.drop {item, count, records}`; the records written, none when both lists
+   * are empty. Pinned to `sourceGeneration` (the fresh plan's, #355) when given: any rewind of the
+   * source since is `REVIEW_STALE {rewound}`. A refusal writes no record.
    */
-  writeDrops(c: Caller, item: ReviewItem, drops: ReadonlyArray<string>, undrops: ReadonlyArray<string>, sourceGeneration?: Generation, onCommitted: (r: CommittedTx) => void = () => undefined): Effect.Effect<ReadonlyArray<CommittedTx>, FinError> {
-    const ids = [...drops.map((id) => ({ id, drop: true })), ...undrops.map((id) => ({ id, drop: false }))];
-    const chunks: Array<typeof ids> = [];
-    for (let i = 0; i < ids.length; i += DROP_RECORD_MAX) chunks.push(ids.slice(i, i + DROP_RECORD_MAX));
-    // Per run: the records this run committed.
+  writeDrops(c: Caller, item: ReviewItem, drops: ReadonlyArray<string>, undrops: ReadonlyArray<string>, sourceGeneration?: Generation): Effect.Effect<ReadonlyArray<CommittedTx>, FinError> {
+    if (drops.length === 0 && undrops.length === 0) return Effect.succeed([]);
     return Effect.suspend(() => {
-      const committed: CommittedTx[] = [];
-      // Best effort: the refusal is the answer, whatever happens to this record of it.
-      const keepOwn = Effect.sync(() => {
-        const dropTxs = ownDropTxs(committed);
-        if (dropTxs.length === 0) return;
-        try {
-          this.store.recordOwnDrops(item.id, principalKey(c.principal), dropTxs);
-        } catch (e) {
-          // A later pending of those origins leaves them dropped: they count as another's.
-          this.warn(`review ${item.id}: drop records ${dropTxs.join(", ")} were written but not recorded as the review's own: ${String(e)}`);
-        }
+      const request: { projectId: string; txId: string; author: string; from: string; into: string; drops?: string[]; undrops?: string[]; argsHash?: string; sourceGeneration?: Generation } = {
+        projectId: item.projectId,
+        txId: `review-${ulid(this.clock())}`,
+        author: c.author,
+        from: item.source!,
+        into: item.target!,
+        ...(drops.length === 0 ? {} : { drops: [...drops] }),
+        ...(undrops.length === 0 ? {} : { undrops: [...undrops] }),
+        ...(sourceGeneration === undefined ? {} : { sourceGeneration }),
+      };
+      const written = Effect.mapError(this.engine.write(item.projectId, "dropMany", dropPayload(request), c.meta), whenRewound(item.id));
+      return Effect.map(written, (r) => {
+        const records = (r as DropManyReport).committed;
+        this.audit?.append({
+          kind: "history.drop",
+          principal: { kind: c.principal.kind, id: c.principal.id },
+          outcome: "ok",
+          details: { projectId: item.projectId, item: item.id, count: drops.length + undrops.length, records: records.length, transport: c.transport },
+        });
+        return records;
       });
-      const records = Effect.forEach(chunks, (chunk) => {
-        const d = chunk.filter((x) => x.drop).map((x) => x.id);
-        const u = chunk.filter((x) => !x.drop).map((x) => x.id);
-        const request: { projectId: string; txId: string; author: string; from: string; into: string; drops?: string[]; undrops?: string[]; argsHash?: string; sourceGeneration?: Generation } = {
-          projectId: item.projectId,
-          txId: `review-${ulid(this.clock())}`,
-          author: c.author,
-          from: item.source!,
-          into: item.target!,
-          ...(d.length === 0 ? {} : { drops: d }),
-          ...(u.length === 0 ? {} : { undrops: u }),
-          ...(sourceGeneration === undefined ? {} : { sourceGeneration }),
-        };
-        const payload = dropPayload(request);
-        const written = Effect.mapError(this.engine.write(item.projectId, "drop", payload, c.meta), whenRewound(item.id));
-        return Effect.tap(Effect.map(written, (r) => r as CommittedTx), (r) =>
-          Effect.sync(() => {
-            committed.push(r);
-            this.audit?.append({
-              kind: "history.drop",
-              principal: { kind: c.principal.kind, id: c.principal.id },
-              outcome: "ok",
-              details: { projectId: item.projectId, item: item.id, count: chunk.length, transport: c.transport },
-            });
-            onCommitted(r);
-          }),
-        );
-      });
-      return Effect.tapError(records, () => keepOwn);
     });
   }
 
@@ -489,12 +450,9 @@ export class ReviewWorkflow {
       const joined = drops.filter((id) => !fresh.includes(id));
       // Drops someone else made that these accepts cancel: only a reviewer of the target may (owner, 2026-11-12).
       const cancelled = yield* othersDrops(c, item, index, own, undropped);
-      // Each cancellation is audited as the record lifting it commits: a later record refused loses none.
-      const audit = (r: CommittedTx) => {
-        const lifted = new Set((r.link as { undrops?: ReadonlyArray<string> } | undefined)?.undrops ?? []);
-        auditCancelled(self, c, item, cancelled.filter((d) => lifted.has(d.txId)));
-      };
-      const written = yield* self.writeDrops(c, item, drops, undrops, standing?.plan.source.generation, audit);
+      // One transaction (#375): all the records or none, so the cancellations are audited after it.
+      const written = yield* self.writeDrops(c, item, drops, undrops, standing?.plan.source.generation);
+      auditCancelled(self, c, item, cancelled);
       // The records the review wrote, so a later decision can tell its own drop from a newer one.
       const dropTxs = ownDropTxs(written);
       const dropDetails = { ...(fresh.length === 0 ? {} : { ownDrops: fresh }), ...(joined.length === 0 ? {} : { joinedDrops: joined }), ...(dropTxs.length === 0 ? {} : { dropTxs }) };
@@ -570,8 +528,9 @@ export class ReviewWorkflow {
       yield* self.planner.ownOrigins(item, scope, plan, origins);
       yield* authorUnchanged(self, item);
       // Pinned to the plan the origins were chosen from (#355).
-      yield* self.writeDrops(c, item, origins, [], now.source.generation);
-      const closed = yield* sync(() => self.store.setState(item.id, "rejected", by));
+      const written = yield* self.writeDrops(c, item, origins, [], now.source.generation);
+      // The review's own drop records, as a decision's (`reviewDrops` reads every event's).
+      const closed = yield* sync(() => self.store.setState(item.id, "rejected", by, { dropTxs: ownDropTxs(written) }));
       self.emit(c, closed, "rejected", origins, "rejected");
       return { item: closed };
     });
@@ -590,8 +549,8 @@ export class ReviewWorkflow {
     return archiveAtLastEnd(this, projectId, branch, sessionId);
   }
 
-  /** A branch (by id) was archived: its open conflict items are superseded; never fails. */
-  observeArchived(projectId: string, branchId: string, by?: string): Effect.Effect<void> {
-    return observeArchived(this, projectId, branchId, by);
+  /** A branch (by id) was archived (`confirmed`: read archived after the caller's write): `conflicts.ts`; never fails. */
+  observeArchived(projectId: string, branchId: string, by?: string, confirmed?: boolean): Effect.Effect<void> {
+    return observeArchived(this, projectId, branchId, by, confirmed);
   }
 }

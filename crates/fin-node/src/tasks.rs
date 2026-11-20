@@ -110,6 +110,11 @@ pub(crate) enum Call {
         req_json: String,
         meta_json: Option<String>,
     },
+    // finisherd's review workflow only (#375): no RPC of its own.
+    DropMany {
+        req_json: String,
+        meta_json: Option<String>,
+    },
     ReviewPlan {
         req_json: String,
     },
@@ -462,6 +467,7 @@ fn run(store: &Shared, call: Call) -> Result<Reply> {
         | Call::CherryPick { .. }
         | Call::Revert { .. }
         | Call::Drop { .. }
+        | Call::DropMany { .. }
         | Call::ReviewPlan { .. }) => crate::history::run(store, call),
         call @ (Call::EvalFrame { .. } | Call::EvalAudio { .. } | Call::FontsPlan { .. }) => {
             crate::eval::run(store, call)
@@ -486,7 +492,8 @@ impl Call {
             | Call::Merge { meta_json, .. }
             | Call::CherryPick { meta_json, .. }
             | Call::Revert { meta_json, .. }
-            | Call::Drop { meta_json, .. } => meta_json.as_deref(),
+            | Call::Drop { meta_json, .. }
+            | Call::DropMany { meta_json, .. } => meta_json.as_deref(),
             _ => None,
         }
     }
@@ -512,7 +519,8 @@ impl Call {
             Call::Merge { .. } => "history.merge",
             Call::CherryPick { .. } => "history.cherryPick",
             Call::Revert { .. } => "history.revert",
-            Call::Drop { .. } => "history.drop",
+            // A review's rejection: counted with the drops (`RPC_METHODS` has no other key).
+            Call::Drop { .. } | Call::DropMany { .. } => "history.drop",
             Call::EvalFrame { .. } => "eval.frame",
             Call::EvalAudio { .. } => "eval.audio",
             Call::FontsPlan { .. } => "fonts.plan",

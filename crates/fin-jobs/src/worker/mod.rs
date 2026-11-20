@@ -8,6 +8,8 @@
 //! - `shutdown` (sent only to an idle worker) exits 0;
 //! - a panic in `run` is answered `error {WORKER_CRASHED, retry: backoff}` and the process
 //!   exits 101 (a warm worker is not reused after a panic);
+//! - a warm family that asks to retire after a job ([`Family::retire_after_job`]) exits 0
+//!   after the job's answer instead of sending `ready`;
 //! - before `ready`, a warm family has closed every file and unmapped every mapping under the
 //!   job directory (a family contract).
 
@@ -45,6 +47,13 @@ pub trait Family: Send {
         false
     }
     fn run(&mut self, job: &StartJob, ctx: &mut JobCtx<'_>) -> Result<Value, JobError>;
+
+    /// Asked after each job of a warm family: `true` ends the process (exit 0) after the job's
+    /// answer instead of `ready`, so the host's next job gets a fresh worker (6B-2 Decision 9:
+    /// a media worker in which a hardware decoder hung).
+    fn retire_after_job(&mut self) -> bool {
+        false
+    }
 
     /// Runs once, after the self-sandbox entry and before `hello` (the `library` family
     /// turns dataless materialisation off here, plan 5D Decision 6). `Err` ends the process
@@ -185,7 +194,7 @@ fn run_job(
     if panicked {
         return Some(EXIT_PANIC);
     }
-    if family.warm() {
+    if family.warm() && !family.retire_after_job() {
         let _ = shared.out.send(&WorkerMsg::Ready {});
         None
     } else {
