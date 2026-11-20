@@ -1024,6 +1024,24 @@ describe("adoption races (#354 review)", () => {
     g2.release();
     expect(await second).toMatchObject({ existing: true, item: { id: made.item.id } });
   });
+
+  test("an item adopted between a request's lookup and its hold is looked up again, never planned whole", async () => {
+    const { f, a, old } = await setup();
+    const by = principalKey(a.principal);
+    const findOpen = f.reviews.store.findOpen.bind(f.reviews.store);
+    let once = true;
+    // The adoption lands right after the person's lookup, where the fiber may yield.
+    f.reviews.store.findOpen = (...args) => {
+      const found = findOpen(...args);
+      if (once && found?.id === old.id) (once = false, f.reviews.store.adopt(old.id, A, by, current(f, old).snapshot!));
+      return found;
+    };
+    const mine = await request(f, person);
+    expect(mine).toMatchObject({ existing: false });
+    expect(mine.item.id).not.toBe(old.id);
+    expect(mine.item.author).toBeUndefined();
+    expect(current(f, old)).toMatchObject({ author: A, snapshot: old.snapshot });
+  });
 });
 
 describe("re-derivation's re-check (#356)", () => {
@@ -1058,7 +1076,38 @@ describe("re-derivation's re-check (#356)", () => {
     during(() => void f.reviews.store.open({ projectId: P, kind: "branchReview", source: f.shared, target: "main", snapshot, title: "Look", requestedBy: { principal: principalKey(LOCAL) } }));
     expect(await run(rederive(f.w, P))).toEqual([]);
     expect(f.reviews.store.list(P, { kind: "branchReview" }).map((i) => [i.author, i.rederived])).toEqual([[undefined, false]]);
-    // With nothing opened meanwhile it is made, once.
+    // With nothing opened meanwhile it is made, once (below).
+  });
+
+  test("a branch whose item was adopted while an earlier branch was planned is checked live, not skipped", async () => {
+    let onPlan: ((from: string) => void) | undefined;
+    const f = await fixture((engine) => ({
+      ...engine,
+      plan: (p, from, into, include) =>
+        Effect.map(engine.plan(p, from, into, include), (plan) => {
+          onPlan?.(from);
+          return plan;
+        }),
+    }));
+    const x = await branchOf(f, "x", A);
+    const y = await branchOf(f, "y", A);
+    await f.commitAs(B, "y-b", undefined, y);
+    const by = `agent:${SA}`;
+    const yPlan = await run(f.w.planner.now(P, y, f.shared));
+    const legacy = f.reviews.store.open({ projectId: P, kind: "branchReview", source: y, target: f.shared, snapshot: snapshotOf(yPlan, 1), title: "Before 0003", requestedBy: { principal: by } });
+    onPlan = (from) => {
+      if (from !== x) return;
+      onPlan = undefined;
+      f.reviews.store.adopt(legacy.id, A, by, legacy.snapshot!);
+    };
+    const made = await run(rederive(f.w, P));
+    const ofY = f.reviews.store.list(P, { kind: "branchReview" }).filter((i) => i.source === y && i.author === undefined);
+    expect(ofY).toHaveLength(1);
+    expect(ofY[0]).toMatchObject({ rederived: true });
+    expect(made).toContain(ofY[0]!.id);
+  });
+
+  test("an author-less item is made once when nothing is opened meanwhile", async () => {
     const g = (await planning()).f;
     await g.commitAs(A, "a1");
     expect(await run(rederive(g.w, P))).toHaveLength(1);

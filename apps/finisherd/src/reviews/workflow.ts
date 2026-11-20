@@ -285,10 +285,17 @@ export class ReviewWorkflow {
       const author = c.session !== undefined && c.session.root === source ? c.session.author : undefined;
       const existing = self.store.findOpen(req.projectId, "branchReview", source, target, author);
       if (existing !== undefined) {
-        return yield* self.hold(
+        // Read again under the hold: an adoption between the lookup and the hold (the fiber may
+        // yield there) changed its scope, and the request is looked up afresh.
+        const held = yield* self.hold(
           existing.id,
-          Effect.flatMap(self.#reopens(c, existing), (reopen) => (reopen ? Effect.map(self.#replan(c, existing, true), (item) => ({ item, existing: true })) : Effect.succeed({ item: existing, existing: true }))),
+          Effect.suspend(() => {
+            const now = self.store.get(existing.id);
+            if (now === undefined || now.author !== existing.author || !REVIEW_OPEN_STATES.includes(now.state)) return Effect.succeed(undefined);
+            return Effect.flatMap(self.#reopens(c, now), (reopen) => (reopen ? Effect.map(self.#replan(c, now, true), (item) => ({ item, existing: true })) : Effect.succeed({ item: now, existing: true })));
+          }),
         );
+        return held ?? (yield* self.request(c, req));
       }
       const pair = { projectId: req.projectId, source, target };
       // An item in use is answered unchanged; `settle` checks it again after the plan.

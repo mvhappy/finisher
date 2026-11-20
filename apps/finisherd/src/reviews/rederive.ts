@@ -35,14 +35,15 @@ export function rederive(w: ReviewWorkflow, projectId: string): Effect.Effect<Re
     const branches = yield* w.engine.branches(projectId);
     // Skipped: a branch with an open review into its parent, or one a person dismissed or rejected.
     // A `merged` (or superseded) review does not count: changes left after a partial merge are reviewed again.
+    // Read live for each branch: an item adopted (#354) while an earlier branch was planned may
+    // no longer cover this one.
     const read = () => w.store.list(projectId, { kind: "branchReview" });
-    const before = read();
     const ofPair = (items: ReadonlyArray<ReviewItem>, b: Pair) => items.filter((i) => i.source === b.id && i.target === b.parent);
     const seen = (items: ReadonlyArray<ReviewItem>) =>
       items.some((i) => i.author === undefined && (REVIEW_OPEN_STATES.includes(i.state) || i.state === "dismissed" || i.state === "rejected"));
     for (const b of branches) {
       if (made.length >= REDERIVE_MAX) break;
-      if (b.state !== "active" || b.parent == null || !CREDENTIAL_AUTHOR.test(b.createdBy) || seen(ofPair(before, b))) continue;
+      if (b.state !== "active" || b.parent == null || !CREDENTIAL_AUTHOR.test(b.createdBy) || seen(ofPair(read(), b))) continue;
       yield* Effect.ignore(
         Effect.gen(function* () {
           const plan = yield* w.planner.now(projectId, b.id, b.parent!);
