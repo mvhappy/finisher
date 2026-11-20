@@ -17,3 +17,5 @@ Last verification (2026-11-20): Codex review rounds: 5 + 3 + 1 + 1 blockers fixe
   restore semantics); limits documented in sub-project 5 §8.1/§8.2. Full set: gates 42/42;
   pnpm test 342 files; e2e pass (an earlier journal-purge miss passed on re-run); clippy 0;
   cargo test 5388 pass + #348 flake; review-area vitest 240 pass on the final commit.
+  After merging integration: gates 0, pnpm test 344 files, clippy 0, cargo 5417 + #348; e2e: the
+  auth scenario's journal-after-purge check failed in the full run, passes alone 3/3 (flake issue).
