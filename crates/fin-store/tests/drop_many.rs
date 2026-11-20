@@ -58,12 +58,13 @@ fn req(id: &str, into: &str, drops: &[String], undrops: &[String]) -> DropManyRe
         drops: drops.to_vec(),
         undrops: undrops.to_vec(),
         dry_run: false,
-        args_hash: hash("aa"),
+        args_hash: h("aa"),
         source_generation: None,
     }
 }
 
-/// An ordinary `drop` record `id` of `drops` from `br1` into main (no argsHash).
+/// An ordinary `drop` record `id` of `drops` from `br1` into main by the groups' author, with
+/// the argsHash the groups of these tests carry (`Store::drop` takes any well-formed one).
 fn plain_drop(s: &mut Store, id: &str, drops: &[String]) -> CommittedTx {
     s.drop(DropReq {
         tx_id: id.into(),
@@ -73,7 +74,7 @@ fn plain_drop(s: &mut Store, id: &str, drops: &[String]) -> CommittedTx {
         drops: drops.to_vec(),
         undrops: vec![],
         dry_run: false,
-        args_hash: None,
+        args_hash: hash("aa"),
         source_generation: None,
     })
     .unwrap()
@@ -86,6 +87,10 @@ fn ids(range: std::ops::Range<usize>) -> Vec<String> {
 /// The txId of the `i`-th record on `br1`: sorts in order.
 fn origin(i: usize) -> String {
     format!("e{i:05}")
+}
+
+fn h(byte: &str) -> String {
+    format!("blake3:{}", byte.repeat(32))
 }
 
 fn hash(byte: &str) -> Option<String> {
@@ -146,7 +151,7 @@ fn two_chunks_at_the_real_size_commit_contiguous_revs_in_one_write() {
     let all = ids(0..n);
     let g = s
         .drop_many(DropManyReq {
-            args_hash: hash("ab"),
+            args_hash: h("ab"),
             ..req("g", MAIN, &all, &[])
         })
         .unwrap();
@@ -299,7 +304,7 @@ fn a_retry_answers_the_stored_group() {
     let e = is::env();
     let mut s = writer(&e, 5);
     let r = DropManyReq {
-        args_hash: hash("ab"),
+        args_hash: h("ab"),
         ..req("g", MAIN, &ids(0..5), &[])
     };
     let first = chunked(&mut s, r.clone(), 2).unwrap();
@@ -336,7 +341,7 @@ fn a_retry_by_another_author_hash_or_target_is_key_reused() {
     let mut s = writer(&e, 4);
     let br2 = new_branch(&mut s, "b2", "side", MAIN);
     let r = DropManyReq {
-        args_hash: hash("ab"),
+        args_hash: h("ab"),
         ..req("g", MAIN, &ids(0..4), &[])
     };
     chunked(&mut s, r.clone(), 2).unwrap();
@@ -352,7 +357,7 @@ fn a_retry_by_another_author_hash_or_target_is_key_reused() {
         (
             "argsHash",
             DropManyReq {
-                args_hash: hash("cd"),
+                args_hash: h("cd"),
                 ..r.clone()
             },
         ),
@@ -480,13 +485,13 @@ fn the_request_is_checked_before_anything_is_read() {
         "INVALID_OP"
     );
     let bad_hash = DropManyReq {
-        args_hash: Some("md5:x".into()),
+        args_hash: "md5:x".into(),
         ..req("g", MAIN, &ids(0..1), &[])
     };
     assert_eq!(code(s.drop_many(bad_hash)).code, "INVALID_OP");
-    // A group always carries an argsHash: a retry tells its records by it.
+    // A group always carries an argsHash (required by the type): an empty one is refused.
     let no_hash = DropManyReq {
-        args_hash: None,
+        args_hash: String::new(),
         ..req("g", MAIN, &ids(0..1), &[])
     };
     let err = code(s.drop_many(no_hash));
@@ -565,8 +570,8 @@ fn a_follower_applies_a_prefix_of_the_group_then_the_rest() {
     assert!(f.verify().ok);
 }
 
-/// A retry tells the group's records from an ordinary drop that reuses a record id after them:
-/// the group's argsHash is on every record.
+/// A retry tells the group's records from an ordinary drop that reuses a record id after them,
+/// though it has the group's author, target and argsHash: it names other origins.
 #[test]
 fn a_retry_tells_its_records_from_an_ordinary_drop_after_them() {
     let e = is::env();
@@ -581,7 +586,8 @@ fn a_retry_tells_its_records_from_an_ordinary_drop_after_them() {
 }
 
 /// The reverse: an import rewind cut a two-record group to its first record, and an ordinary
-/// drop then took `g-2` at the next rev. The retry is a partial group, not a group with it.
+/// drop (same author, target and argsHash) then took `g-2` at the next rev, naming other
+/// origins. The retry is a partial group, not a group with it.
 #[test]
 fn a_cut_group_is_partial_whatever_record_took_its_place() {
     let e = is::env();
@@ -628,4 +634,22 @@ fn a_failed_later_append_rolls_back_the_first() {
     c.execute_batch("DROP TRIGGER fail_g2;").unwrap();
     assert_eq!(chunked(&mut s, r, 2).unwrap().len(), 2);
     assert_eq!(dropped(&s, MAIN), ids(0..4));
+}
+
+/// An ordinary drop already holds `g-1` with the group's author, target and argsHash but other
+/// origins: a later group `g` is not answered with it, and its own origins stay undropped.
+#[test]
+fn an_ordinary_drop_at_the_first_record_id_is_not_the_group() {
+    let e = is::env();
+    let mut s = writer(&e, 3);
+    plain_drop(&mut s, "g-1", &ids(0..1));
+    let head = s.head(MAIN);
+    let err = code(chunked(&mut s, req("g", MAIN, &ids(1..2), &[]), 2));
+    assert_eq!(err.code, "IDEM_KEY_REUSED", "{err:?}");
+    assert_ne!(err.details["reason"], "partialGroup");
+    assert_eq!(s.head(MAIN), head);
+    assert_eq!(dropped(&s, MAIN), ids(0..1));
+    // The group under its own lists is answered: the record is exactly its first.
+    let same = chunked(&mut s, req("g", MAIN, &ids(0..1), &[]), 2).unwrap();
+    assert_eq!(same[0].tx.tx_id, "g-1");
 }

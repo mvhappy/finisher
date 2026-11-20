@@ -4738,7 +4738,7 @@
     },
     "DropManyReq": {
       "additionalProperties": false,
-      "description": "[`Store::drop_many`]'s request (finisherd's `dropMany`, internal).\n\n- `tx_id`: the idempotency key, the group id; the records are `<groupId>-<n>` and the\n  store dedupes on `<groupId>-1`;\n- `author`: the records' author;\n- `from`, `into`: branch references, as [`crate::DropReq`]'s;\n- `drops`, `undrops`: origin roots, as [`crate::DropReq`]'s, at most\n  [`MAX_DROP_GROUP_IDS`] together; sorted and deduplicated, drops first, then cut into\n  records of at most `MAX_DROP_IDS` ids;\n- `dry_run`: plan against the local database and keep nothing, on a follower too;\n- `args_hash`: the command input's hash over the whole request, required, stored on every\n  record's intent (a retry tells the group's records by it);\n- `source_generation`: as [`crate::DropReq`]'s, checked once for the whole group.",
+      "description": "[`Store::drop_many`]'s request (finisherd's `dropMany`, internal).\n\n- `tx_id`: the idempotency key, the group id; the records are `<groupId>-<n>` and the\n  store dedupes on `<groupId>-1`;\n- `author`: the records' author;\n- `from`, `into`: branch references, as [`crate::DropReq`]'s;\n- `drops`, `undrops`: origin roots, as [`crate::DropReq`]'s, at most\n  [`MAX_DROP_GROUP_IDS`] together; sorted and deduplicated, drops first, then cut into\n  records of at most `MAX_DROP_IDS` ids;\n- `dry_run`: plan against the local database and keep nothing, on a follower too;\n- `args_hash`: the command input's hash over the whole request (required), stored on\n  every record's intent;\n- `source_generation`: as [`crate::DropReq`]'s, checked once for the whole group.",
       "properties": {
         "argsHash": {
           "type": "string"
@@ -4781,7 +4781,8 @@
         "txId",
         "author",
         "from",
-        "into"
+        "into",
+        "argsHash"
       ],
       "type": "object"
     },

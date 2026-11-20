@@ -198,10 +198,11 @@ describe("history", () => {
     expect((await rejection(e.merge(req({ txId: "g", from: "feature", into: "main" })))).code).toBe("IDEM_KEY_REUSED");
     const unknown = await rejection(e.dropMany(req({ ...group, txId: "h", extra: 1 })));
     expect(unknown.code).toBe("INVALID_OP");
-    // A group always carries an argsHash.
+    // A group always carries an argsHash: the request does not decode without one.
     const { argsHash: _argsHash, ...unhashed } = group;
     const noHash = await rejection(e.dropMany(req({ ...unhashed, txId: "h" })));
-    expect([noHash.code, noHash.details]).toMatchObject(["INVALID_OP", { field: "argsHash" }]);
+    expect(noHash.code).toBe("INVALID_OP");
+    expect(String((noHash.details as { reason?: unknown }).reason)).toContain("argsHash");
   });
 
   test("a merge limited by include and sourceUpTo; the review plan (plan 5E Task 3)", async () => {

@@ -7303,15 +7303,15 @@ export interface DropManyReport {
  *   [`MAX_DROP_GROUP_IDS`] together; sorted and deduplicated, drops first, then cut into
  *   records of at most `MAX_DROP_IDS` ids;
  * - `dry_run`: plan against the local database and keep nothing, on a follower too;
- * - `args_hash`: the command input's hash over the whole request, required, stored on every
- *   record's intent (a retry tells the group's records by it);
+ * - `args_hash`: the command input's hash over the whole request (required), stored on
+ *   every record's intent;
  * - `source_generation`: as [`crate::DropReq`]'s, checked once for the whole group.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "DropManyReq".
  */
 export interface DropManyReq {
-  argsHash?: string;
+  argsHash: string;
   author: string;
   drops?: string[];
   dryRun?: boolean;

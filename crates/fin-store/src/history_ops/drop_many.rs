@@ -6,8 +6,9 @@
 //!
 //! Like a merge group (Decision 26), the store dedupes on `<groupId>-1` and a retry answers the
 //! stored group; the group id and its record ids share the merge ids' namespace. Every record
-//! carries the request's argsHash (required), so a retry tells the group's records from an
-//! ordinary drop that took a record id `<groupId>-<n>` after them. The records
+//! carries the request's argsHash (required), and a retry takes record `n` as the group's only
+//! when it also names exactly chunk `n` of the request, so an ordinary drop that took a txId
+//! `<groupId>-<n>` is never answered as the group. The records
 //! carry no group field: older readers and followers read plain `drop` records, and a follower
 //! with a prefix of the group applies that prefix, as a merge's. Internal to finisherd's review
 //! workflow: no RPC and no `fin` command name it (`history.drop` keeps its one record).
@@ -43,8 +44,8 @@ pub const MAX_DROP_GROUP_IDS: usize = 4 * MAX_DROP_IDS;
 ///   [`MAX_DROP_GROUP_IDS`] together; sorted and deduplicated, drops first, then cut into
 ///   records of at most `MAX_DROP_IDS` ids;
 /// - `dry_run`: plan against the local database and keep nothing, on a follower too;
-/// - `args_hash`: the command input's hash over the whole request, required, stored on every
-///   record's intent (a retry tells the group's records by it);
+/// - `args_hash`: the command input's hash over the whole request (required), stored on
+///   every record's intent;
 /// - `source_generation`: as [`crate::DropReq`]'s, checked once for the whole group.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -59,8 +60,7 @@ pub struct DropManyReq {
     pub undrops: Vec<String>,
     #[serde(default)]
     pub dry_run: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub args_hash: Option<String>,
+    pub args_hash: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_generation: Option<Generation>,
 }
@@ -81,12 +81,12 @@ impl Store {
     /// Appends the `drop` records `<groupId>-<n>` dropping (and undropping) origins of `from`
     /// on `into`, in one transaction, and returns them.
     ///
-    /// Errors, in order: `INVALID_OP` (empty txId, no or a bad `argsHash`, no id, more than
+    /// Errors, in order: `INVALID_OP` (empty txId, a bad `argsHash`, no id, more than
     /// [`MAX_DROP_GROUP_IDS`] ids `{count, max}`, an id in both lists `{txId}`); a retried group
     /// id answers with its records (`IDEM_KEY_REUSED` when `<groupId>-1` is another author's,
-    /// holds another kind of record, another `argsHash` or another target, and `{reason:
-    /// partialGroup}` when the records found are not the request's count: an import rewind cut
-    /// the group); `PROJECT_READ_ONLY`; `IDEM_KEY_REUSED` when the group id or a record's id is
+    /// holds another kind of record, another `argsHash`, another target or other lists than the
+    /// first chunk's, and `{reason: partialGroup}` when the records after it are not the rest
+    /// of the request's: an import rewind cut the group); `PROJECT_READ_ONLY`; `IDEM_KEY_REUSED` when the group id or a record's id is
     /// a merge's id, or a record's id another record's txId; then as [`Store::drop`], checked
     /// once for the whole group. Nothing is written on any error.
     pub fn drop_many(&mut self, r: DropManyReq) -> Result<DropManyReport, StoreError> {
@@ -107,15 +107,7 @@ impl Store {
 
     fn drop_group(&mut self, r: DropManyReq, chunk: usize) -> Result<DropManyReport, StoreError> {
         check_key(&r.tx_id)?;
-        let Some(args_hash) = r.args_hash.as_deref() else {
-            return Err(
-                CoreError::new("INVALID_OP", "a drop group carries an argsHash")
-                    .with_details(json!({ "field": "argsHash", "txId": r.tx_id }))
-                    .with_fix("send the blake3 hash of the whole request as blake3:<hex>")
-                    .into(),
-            );
-        };
-        check_args_hash(Some(args_hash), &r.tx_id)?;
+        check_args_hash(Some(&r.args_hash), &r.tx_id)?;
         let chunks = cut(&r, chunk)?;
         let first = record_id(&r.tx_id, 1);
         loop {
@@ -127,19 +119,20 @@ impl Store {
             }
             // Deduped; gone again (an import rewound it since): the group runs again.
             if let Some(existing) = db::find_tx(&self.conn, &first)? {
-                return self.dropped_before(&r, chunks.len(), existing);
+                return self.dropped_before(&r, &chunks, existing);
             }
         }
     }
 
-    /// The answer to a retried group: its records as committed, `count` of them. A record of
-    /// the group is a `drop` on the first's branch at the next rev, by the same author, with
-    /// the request's argsHash (every record carries it): an ordinary drop that took a record
-    /// id `<g>-<n>` is never one.
+    /// The answer to a retried group: its records as committed, one per chunk of the request.
+    /// Record `n` is the group's only when it is a `drop` on the first's branch at the first's
+    /// rev + n - 1, by the same author, with the request's argsHash (every record carries it),
+    /// naming exactly chunk `n`'s drops and undrops (the same pure cut the write makes): an
+    /// ordinary drop that took a txId `<g>-<n>` is never taken for one.
     fn dropped_before(
         &self,
         r: &DropManyReq,
-        count: usize,
+        chunks: &[Chunk],
         existing: CommittedTx,
     ) -> Result<DropManyReport, StoreError> {
         // The author first (D3, #305): another principal's record is never described further.
@@ -151,36 +144,37 @@ impl Store {
         let first = same_scope(
             &self.conn,
             &r.author,
-            r.args_hash.as_deref(),
+            Some(&r.args_hash),
             &r.into,
             &into,
             existing,
         )?;
-        let ours = |c: &CommittedTx| {
-            matches!(c.link.as_deref(), Some(Link::Drop { .. }))
+        let (author, rev) = (first.tx.author.clone(), first.rev);
+        let member = |c: &CommittedTx, n: usize| {
+            let (drops, undrops) = &chunks[n - 1];
+            let lists = matches!(
+                c.link.as_deref(),
+                Some(Link::Drop { drops: d, undrops: u, .. }) if d == drops && u == undrops
+            );
+            lists
                 && c.tx.branch == into
-                && c.tx.author == first.tx.author
-                && c.tx.args_hash == r.args_hash
+                && c.tx.author == author
+                && c.rev == rev + n as u64 - 1
+                && c.tx.args_hash.as_deref() == Some(r.args_hash.as_str())
         };
-        if !ours(&first) {
-            // A `drop` under `<g>-1` that is not a group's (no or another argsHash).
+        if !member(&first, 1) {
+            // A `drop` under `<g>-1` that is not this group's first record.
             return Err(key_reused(&first));
         }
-        let rev = first.rev;
-        let mut committed = vec![first.clone()];
-        // One more is read than the request writes, to tell a longer stored group.
-        while committed.len() <= count {
-            let n = committed.len() + 1;
-            let Some(next) = db::find_tx(&self.conn, &record_id(&r.tx_id, n))? else {
-                break;
-            };
-            if next.rev != rev + n as u64 - 1 || !ours(&next) {
-                break;
+        let mut committed = vec![first];
+        for n in 2..=chunks.len() {
+            match db::find_tx(&self.conn, &record_id(&r.tx_id, n))? {
+                Some(next) if member(&next, n) => committed.push(next),
+                _ => break,
             }
-            committed.push(next);
         }
-        if committed.len() != count {
-            return Err(partial_group(&r.tx_id, committed.len(), count));
+        if committed.len() != chunks.len() {
+            return Err(partial_group(&r.tx_id, committed.len(), chunks.len()));
         }
         Ok(DropManyReport {
             group_id: r.tx_id.clone(),
@@ -319,7 +313,7 @@ fn plan(
         let id = record_id(&r.tx_id, i + 1);
         let link = Link::new_drop(from.clone(), d.clone(), u.clone())?;
         let mut draft = metadata_draft(ctx, &into, &id, &r.author, link.clone())?;
-        draft.intent.args_hash = r.args_hash.clone();
+        draft.intent.args_hash = Some(r.args_hash.clone());
         let c = ctx.append(draft)?;
         // What was written reads back as the link it was built from.
         if c.link.as_deref() != Some(&link) {
