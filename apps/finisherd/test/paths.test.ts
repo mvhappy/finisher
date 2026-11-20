@@ -78,7 +78,7 @@ describe("isAbsoluteNormalised", () => {
 });
 
 describe("server", () => {
-  let tmp: string;
+  let tmp = "";
   // This test's own, unset when its setup failed before making them (#379: a server that never
   // got ready left the teardown reading the client it never made).
   let server: RunningServer | undefined;
@@ -86,7 +86,7 @@ describe("server", () => {
   let c: NdjsonClient;
 
   beforeEach(async () => {
-    [server, client] = [undefined, undefined];
+    [tmp, server, client] = ["", undefined, undefined];
     tmp = mkdtempSync(join(tmpdir(), "paths-"));
     server = await startServer(join(tmp, "sd"));
     c = client = await connectProved(server);
@@ -95,7 +95,7 @@ describe("server", () => {
   afterEach(async () => {
     await client?.close();
     await server?.stop();
-    rmSync(tmp, { recursive: true, force: true });
+    if (tmp !== "") rmSync(tmp, { recursive: true, force: true });
   });
 
   const invalid = async (tag: string, payload: Record<string, unknown>, field: string) => {
