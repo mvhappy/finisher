@@ -18,7 +18,8 @@
 // its trigger: a prompt, an idle steer, held steers); later ones in the run are steers. Hooks'
 // context (7F Decision 16) is joined back: the `hookContext` notices of a run before its first
 // `userMessage`, as the block after its text, and a steer of context (`trigger: "hook"`) as a steer.
-import type { Node } from "@finisher/contracts";
+import type { ClientContext, Node } from "@finisher/contracts";
+import { clientContextBlock } from "../client-context.ts";
 import { type HookContextItem, hookContextBlock } from "../hook-context.ts";
 import { summaryMessage } from "./compact.ts";
 import type { ImageRef, ModelMessage, ToolCall, ToolImages } from "./request.ts";
@@ -162,7 +163,9 @@ export function historyFromNodes(nodes: ReadonlyArray<Node>, limits: CutLimits, 
         write();
         opened.add(run);
         const own = context.splice(0).filter((c) => c.run === run).map((c) => c.item);
-        const suffix = own.length === 0 ? "" : `\n\n${hookContextBlock(own)}`;
+        // The editor's state the prompt was sent with (#319), then hooks' context, as the provider got them.
+        const client = clientContextBlock(p.clientContext as ClientContext | undefined);
+        const suffix = (client === "" ? "" : `\n\n${client}`) + (own.length === 0 ? "" : `\n\n${hookContextBlock(own)}`);
         put({ role: "user", content: [{ type: "text", text: text + suffix }] }, run);
         break;
       }
