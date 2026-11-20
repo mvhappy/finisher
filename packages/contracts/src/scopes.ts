@@ -264,7 +264,7 @@ export const RPC_SCOPES: { readonly [T in FinRpcTag]: RuleOf<T> } = {
   "asset.probe": { scopes: ["project.write"], resolve: ["project", "branch", "probePath"] },
   "tx.commit": { scopes: ["project.write"], resolve: [...BRANCH, "txPaths"], writes: ["tx.branch"] }, // txPaths: its `PATH_OPS` files reached as a probe's path (audit CTRL-9, 6E Task 24)
   "snapshot.get": { scopes: ["project.read"], resolve: BRANCH },
-  "ops.subscribe": { scopes: ["project.read"], resolve: BRANCH },
+  "ops.subscribe": { scopes: ["project.read"], resolve: BRANCH }, "patches.subscribe": { scopes: ["project.read"], resolve: BRANCH }, // #320: the same reads as patches
   "project.status": { scopes: ["project.read"], resolve: PROJECT },
   // Ends every client's streams of the project (they reconnect, which reopens it).
   "project.close": { scopes: ["project.admin"], resolve: PROJECT },

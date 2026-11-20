@@ -47,6 +47,8 @@ export const RPC_ONLY: ReadonlySet<FinRpcTag> = new Set<FinRpcTag>([
   "plugin.content.get",
   "plugin.discard",
   "ops.subscribe",
+  // Arch D50 (#320): for clients without the core; `fin` replays ops.
+  "patches.subscribe",
   "project.events",
   // Server housekeeping: the engine reopens on the next call (review #11).
   "project.close",

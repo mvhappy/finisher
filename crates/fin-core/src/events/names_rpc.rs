@@ -139,6 +139,7 @@ pub static RPC_METHODS: NameTable = NameTable::new(
         "media.url",
         "media.waveform",
         "ops.subscribe",
+        "patches.subscribe",
         "plugin.command.run",
         "plugin.commands",
         "plugin.content.get",
