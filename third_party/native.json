@@ -73,7 +73,7 @@
         "third_party/x86inc/LICENSE": "11e2b357cfe67b29a0e8cea41c3f29ff40493623c659d410ce0535183f82442d",
         "third_party/x86inc/x86inc.asm": "c23c720d17a12e72b36fca00e70817bfb1a4a294a9659873955982d32998e46a"
       },
-      "note": "6B-2 Task 9. Linux only (OD11): the VP9 decoder library only (static, high bit depth, no encoder, no VP8, no post-processing, no tools), compiled by crates/fin-vpx-sys/build.rs with cc and nasm (no configure or make at build time) from the per-target configuration scripts/gen-vpx-config.mjs commits under crates/fin-vpx-sys/config (libvpx's own generated headers and source list). BSD-3-Clause (The WebM Project authors; vpx_util/vpx_thread.c Google Inc., same terms) with Google's royalty-free PATENTS grant; ISC (x264's x86inc.asm, %included by the x86_64 assembly). crates/fin-vpx-sys/shim/fin_vpx.c is Finisher's own (MIT)"
+      "note": "6B-2 Task 9. Linux x86_64 only (OD11; Linux aarch64 is gated off until it can be built and tested, its configuration kept under crates/fin-vpx-sys/config): the VP9 decoder library only (static, high bit depth, no encoder, no VP8, no post-processing, no tools), compiled by crates/fin-vpx-sys/build.rs with cc and nasm (no configure or make at build time) from the per-target configuration scripts/gen-vpx-config.mjs commits under crates/fin-vpx-sys/config (libvpx's own generated headers and source list). BSD-3-Clause (The WebM Project authors; vpx_util/vpx_thread.c Google Inc., same terms) with Google's royalty-free PATENTS grant; ISC (x264's x86inc.asm, %included by the x86_64 assembly). crates/fin-vpx-sys/shim/fin_vpx.c is Finisher's own (MIT)"
     },
     {
       "name": "SQLite",

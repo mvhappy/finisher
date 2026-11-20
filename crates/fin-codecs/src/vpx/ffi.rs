@@ -6,11 +6,13 @@ use std::ptr::NonNull;
 
 use fin_vpx_sys as sys;
 
-/// A libvpx error: its `vpx_codec_err_t` and the decoder's detail, when it gave one.
+/// A libvpx error: its `vpx_codec_err_t`, the decoder's detail when it gave one, and the frame
+/// buffer size the shim refused for being over `max_pixels` when that is why.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct VpxError {
     pub code: i32,
     pub detail: Option<String>,
+    pub refused: Option<u64>,
 }
 
 impl VpxError {
@@ -36,26 +38,6 @@ pub(crate) fn version() -> String {
     unsafe { CStr::from_ptr(sys::fin_vpx_version()) }
         .to_string_lossy()
         .into_owned()
-}
-
-/// What a frame header says (`vpx_codec_peek_stream_info`): the size of a key or intra-only
-/// frame, 0 × 0 for an inter frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Peek {
-    pub width: u32,
-    pub height: u32,
-    pub keyframe: bool,
-}
-
-pub(crate) fn peek(data: &[u8]) -> Option<Peek> {
-    let mut p = sys::FinVpxPeek::default();
-    // SAFETY: `data` is a live slice of its length; `p` is valid to write.
-    let r = unsafe { sys::fin_vpx_peek(data.as_ptr(), data.len(), &mut p) };
-    (r == sys::OK).then_some(Peek {
-        width: p.width,
-        height: p.height,
-        keyframe: p.is_keyframe != 0,
-    })
 }
 
 /// A decoded picture's planes copied out tight (row `y` at `y × width × bytes`), with what the
@@ -84,18 +66,36 @@ pub(crate) struct Decoder {
 unsafe impl Send for Decoder {}
 
 impl Decoder {
-    /// A decoder with `threads` threads (at least 1; row multithreading above 1).
-    pub fn open(threads: u32) -> Result<Decoder, VpxError> {
+    /// A decoder with `threads` threads (at least 1; row multithreading above 1) whose frame
+    /// buffers are held to what a picture of `max_pixels` pixels needs (0: libvpx's own limit).
+    pub fn open(threads: u32, max_pixels: u32) -> Result<Decoder, VpxError> {
         let mut d = std::ptr::null_mut();
         // SAFETY: `d` is valid to write; the shim fills it on success.
-        let r = unsafe { sys::fin_vpx_open(threads.max(1), &mut d) };
+        let r = unsafe { sys::fin_vpx_open(threads.max(1), max_pixels, &mut d) };
         match (r, NonNull::new(d)) {
             (sys::OK, Some(d)) => Ok(Decoder { d }),
             (code, _) => Err(VpxError {
                 code: if code == sys::OK { sys::ERROR } else { code },
                 detail: None,
+                refused: None,
             }),
         }
+    }
+
+    /// Starts the decoder again with its configuration: every reference is gone, as in a new
+    /// decoder (the frame-buffer pool's memory is kept).
+    pub fn reset(&mut self) -> Result<(), VpxError> {
+        // SAFETY: the decoder is open; a failed reset leaves it closed inside the shim, which
+        // then refuses every decode until it is dropped.
+        let r = unsafe { sys::fin_vpx_reset(self.d.as_ptr()) };
+        if r == sys::OK {
+            return Ok(());
+        }
+        Err(VpxError {
+            code: r,
+            detail: None,
+            refused: None,
+        })
     }
 
     /// Decodes one packet (a frame or a superframe). `data` must not be empty: libvpx takes an
@@ -113,7 +113,13 @@ impl Decoder {
             let p = sys::fin_vpx_error_detail(self.d.as_ptr());
             (!p.is_null()).then(|| CStr::from_ptr(p).to_string_lossy().into_owned())
         };
-        Err(VpxError { code: r, detail })
+        // SAFETY: the decoder is open.
+        let refused = unsafe { sys::fin_vpx_refused(self.d.as_ptr()) };
+        Err(VpxError {
+            code: r,
+            detail,
+            refused: (refused > 0).then_some(refused as u64),
+        })
     }
 
     /// The next picture of the last [`Decoder::decode`], copied out.
@@ -180,13 +186,63 @@ mod tests {
         assert_eq!(version(), "v1.17.0");
     }
 
+    /// A committed vector's first packet (its keyframe).
+    #[cfg(feature = "testing")]
+    fn first_packet(name: &str) -> Vec<u8> {
+        let path = format!("{}/tests/data/vp9/{name}", env!("CARGO_MANIFEST_DIR"));
+        let bytes = std::io::Cursor::new(std::fs::read(path).unwrap());
+        let mut d = fin_container::Demuxer::open(bytes, &fin_container::Limits::default()).unwrap();
+        let track = d.video().unwrap().track;
+        let mut buf = Vec::new();
+        d.read_sample(track, 0, &mut buf).unwrap();
+        buf
+    }
+
     #[test]
     fn garbage_is_an_error_with_libvpx_name() {
-        let mut d = Decoder::open(1).unwrap();
+        let mut d = Decoder::open(1, 0).unwrap();
         let e = d.decode(&[0x00, 0x01, 0x02]).unwrap_err();
         assert_ne!(e.code, sys::OK);
         assert_ne!(e.name(), "unknown");
+        assert_eq!(e.refused, None);
         assert!(d.next().is_none());
-        assert_eq!(peek(&[0x00]), None);
+    }
+
+    /// The frame-buffer limit by itself, with no header check before libvpx: libvpx's own
+    /// allocation for an intra-only frame, and for the second frame of a superframe (which its
+    /// peek never reads), is refused when the picture is over `max_pixels`.
+    #[cfg(feature = "testing")]
+    #[test]
+    fn the_pool_refuses_buffers_over_max_pixels() {
+        use crate::testing::vp9;
+        let max = 640 * 480;
+        // The limit is a memory bound over every shape up to 16384 a side, so a picture well
+        // over it (the header check, `header.rs`, refuses one just over it exactly).
+        for frame in [
+            vp9::intra_only(0, 8, 4096, 4096),
+            vp9::intra_only(2, 10, 4096, 4096),
+            vp9::keyframe(0, 8, 16384, 512),
+        ] {
+            let mut d = Decoder::open(1, max).unwrap();
+            let e = d.decode(&frame).unwrap_err();
+            assert_eq!(e.code, sys::MEM_ERROR, "{e:?}");
+            assert!(e.refused.is_some_and(|b| b > u64::from(max)), "{e:?}");
+        }
+        // Within the limit the buffer is taken; libvpx fails later, on the missing rest.
+        let mut d = Decoder::open(1, max).unwrap();
+        let e = d.decode(&vp9::intra_only(0, 8, 640, 480)).unwrap_err();
+        assert_eq!(e.refused, None, "{e:?}");
+        // The second frame of a superframe, after a keyframe libvpx decodes.
+        let key = first_packet("vp90-2-03-deltaq.webm");
+        let big = vp9::intra_only(0, 8, 4096, 4096);
+        let mut d = Decoder::open(1, max).unwrap();
+        d.decode(&key).unwrap();
+        assert!(d.next().is_some());
+        let e = d.decode(&vp9::superframe(&[&key, &big])).unwrap_err();
+        assert!(e.refused.is_some(), "{e:?}");
+        // After a reset the decoder takes a packet again.
+        d.reset().unwrap();
+        let e = d.decode(&big).unwrap_err();
+        assert!(e.refused.is_some(), "{e:?}");
     }
 }

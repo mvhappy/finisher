@@ -104,10 +104,13 @@ fn report_lists_every_codec_row() {
             codes(rows(&r, H264)[0]).contains(&plugin),
             "H.264 export on Linux"
         );
-        assert!(
-            rows(&r, Vp9)[0].guidance.is_empty(),
-            "libvpx is always built"
-        );
+        // libvpx is built on x86_64 only; elsewhere (aarch64) VP9 takes the codec plugin.
+        let vp9 = codes(rows(&r, Vp9)[0]);
+        if cfg!(target_arch = "x86_64") {
+            assert!(vp9.is_empty(), "libvpx is built: {vp9:?}");
+        } else {
+            assert_eq!(vp9, [plugin], "no libvpx on this target");
+        }
     }
     // The software pair: SVT-AV1 listed with no clip; nothing left out.
     assert_eq!(r.encoders.len(), 1);
@@ -161,7 +164,7 @@ fn guidance_is_a_closed_table() {
     for (i, g) in GAPS.iter().enumerate() {
         assert_eq!(*g as usize, i, "{g:?}");
     }
-    assert_eq!(GAPS.len(), Gap::H26xPluginLinux as usize + 1);
+    assert_eq!(GAPS.len(), Gap::Vp9PluginLinux as usize + 1);
     // Every code has a row and every row a fix: plain text, no path.
     let all = |c: GuidanceCode| match c {
         GuidanceCode::HevcExtensions
@@ -221,6 +224,7 @@ fn guidance_rows_name_their_direction() {
         | Gap::GpuDriverDecode
         | Gap::ProResPlugin
         | Gap::H26xPluginLinux
+        | Gap::Vp9PluginLinux
         | Gap::HeAacPluginLinux => Some(Decode),
         Gap::EncoderFailedClip
         | Gap::EncoderHungClip
@@ -662,9 +666,13 @@ fn codes_audio(row: &fin_media::jobs::AudioCodecCaps) -> Vec<(GuidanceCode, Opti
 }
 
 /// 6B-2 Task 10: Linux's backends are dav1d, libvpx and SVT-AV1, and its VP9 row decodes in
-/// software through libvpx (no fixture: libvpx is built in). Compiled everywhere, run on Linux.
+/// software through libvpx (no fixture: libvpx is built in). Compiled everywhere, run on Linux
+/// x86_64 (libvpx is gated off on aarch64: `fin-vpx-sys`).
 #[test]
-#[cfg_attr(not(target_os = "linux"), ignore = "the Linux rows")]
+#[cfg_attr(
+    not(all(target_os = "linux", target_arch = "x86_64")),
+    ignore = "the Linux x86_64 rows"
+)]
 fn vp9_decodes_with_libvpx() {
     let b = probe::backends();
     let dec: Vec<_> = b.decoders().iter().map(|d| d.entry().name).collect();

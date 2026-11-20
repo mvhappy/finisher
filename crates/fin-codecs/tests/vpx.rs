@@ -1,13 +1,18 @@
 //! libvpx VP9 decode on Linux (6B-2 plan Task 9): every committed libvpx test vector decodes
 //! to libvpx's own `.md5` (profiles 0 and 2; profile 1 is refused `reason: chroma`), a cut frame
 //! is `DECODE_FAILED`, more threads give the same pictures as one, `FrameReader` seeks, and a
-//! vector re-muxed into MP4 and into WebM by the test decodes in exactly its frame order.
-#![cfg(target_os = "linux")]
+//! vector re-muxed into MP4 and into WebM by the test decodes in exactly its frame order. The
+//! hostile-input rows (the 6B-2 Batch C review) write their packets with `testing::vp9`: a
+//! picture over `max_pixels` in any frame of a packet, a 12-bit or 4:4:4 frame anywhere in a
+//! superframe, a corrupt superframe index, and a flush that must forget the references.
+//! libvpx is built for Linux x86_64 only (aarch64 is gated off until it can be built and tested).
+#![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
 use std::io::Cursor;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use fin_codecs::testing::vp9;
 use fin_codecs::vpx::LibvpxBackend;
 use fin_codecs::{
     DecodeThreads, DecodedFrame, DecoderBackend, DecoderConfig, FrameReader, ProbeResult,
@@ -178,17 +183,16 @@ fn truncated_frame_is_decode_failed() {
     let (track, pk) = packets("vp90-2-03-deltaq.webm");
     let key = &pk[0];
     let mut dec = open(&track, DecodeThreads::SINGLE);
-    let mut failed = None;
+    // Every cut of the keyframe fails, each on a decoder flushed after the last.
     for cut in [key.len() / 2, key.len() / 4, 3, 1] {
         dec.flush().unwrap();
-        if let Err(e) = dec.send(&key[..cut], 0).and_then(|_| dec.receive()) {
-            failed = Some(e);
-            break;
-        }
+        let e = dec
+            .send(&key[..cut], 0)
+            .and_then(|_| dec.receive())
+            .expect_err(&format!("the keyframe cut to {cut} of {} bytes", key.len()));
+        assert_eq!(e.code, "DECODE_FAILED", "cut {cut}: {e:?}");
+        assert_eq!(e.details["backend"], "libvpx", "cut {cut}");
     }
-    let e = failed.expect("a cut keyframe fails to decode");
-    assert_eq!(e.code, "DECODE_FAILED", "{e:?}");
-    assert_eq!(e.details["backend"], "libvpx");
     // The decoder is still usable: the whole stream decodes after a flush.
     dec.flush().unwrap();
     let frames = decode_all(dec.as_mut(), &pk).unwrap();
@@ -198,6 +202,200 @@ fn truncated_frame_is_decode_failed() {
     );
     // An empty packet is refused, not taken as libvpx's end-of-stream flush.
     assert_eq!(dec.send(&[], 9).unwrap_err().code, "DECODE_FAILED");
+}
+
+/// A superframe index whose first size runs past the packet is libvpx's corrupt frame.
+#[test]
+fn corrupt_superframe_index_is_decode_failed() {
+    let (track, pk) = packets("vp90-2-03-deltaq.webm");
+    let key = &pk[0];
+    assert_ne!(
+        key.last().unwrap() & 0xe0,
+        0xc0,
+        "the keyframe is no superframe"
+    );
+    let mut sf = vp9::superframe(&[key, key]);
+    // The index: marker, two 4-byte sizes, marker.
+    let n = sf.len();
+    sf[n - 9..n - 5].copy_from_slice(&(2 * n as u32).to_le_bytes());
+    let e = open(&track, DecodeThreads::SINGLE)
+        .send(&sf, 0)
+        .unwrap_err();
+    assert_eq!(e.code, "DECODE_FAILED", "{e:?}");
+    assert_eq!(e.details["name"], "corruptFrame", "{e:?}");
+    let detail = e.details["detail"].as_str().unwrap_or_default();
+    assert!(detail.contains("index"), "{e:?}");
+}
+
+fn limited(track: &VideoTrack, max_pixels: u32) -> Box<dyn VideoDecoder> {
+    LibvpxBackend
+        .open(&DecoderConfig {
+            threads: DecodeThreads::SINGLE,
+            max_pixels,
+            ..DecoderConfig::new(track)
+        })
+        .unwrap()
+}
+
+#[track_caller]
+fn assert_size_refused(e: &CoreError, max_pixels: u32) {
+    assert_eq!(e.code, "DECODE_FAILED", "{e:?}");
+    assert_eq!(e.details["reason"], "size", "{e:?}");
+    assert_eq!(e.details["backend"], "libvpx", "{e:?}");
+    assert_eq!(e.details["maxPixels"], max_pixels, "{e:?}");
+}
+
+/// An intra-only frame names its size with `is_kf` 0 in libvpx's peek: it is held to
+/// `max_pixels` as a keyframe is, at 8 and 10 bits.
+#[test]
+fn intra_only_frame_over_max_pixels_is_refused() {
+    let (track, _) = packets("vp90-2-03-deltaq.webm");
+    let max = 640 * 480;
+    for (profile, depth) in [(0, 8), (2, 10)] {
+        let e = limited(&track, max)
+            .send(&vp9::intra_only(profile, depth, 1024, 1024), 0)
+            .unwrap_err();
+        assert_size_refused(&e, max);
+        assert_eq!(e.details["width"], 1024, "{e:?}");
+        assert_eq!(e.details["height"], 1024, "{e:?}");
+    }
+    let e = limited(&track, max)
+        .send(&vp9::keyframe(0, 8, 1024, 1024), 0)
+        .unwrap_err();
+    assert_size_refused(&e, max);
+    // A header within the limit goes to libvpx, which fails on the missing rest (not on size).
+    let e = limited(&track, max)
+        .send(&vp9::intra_only(0, 8, 640, 480), 0)
+        .unwrap_err();
+    assert_ne!(e.details["reason"], "size", "{e:?}");
+}
+
+/// Only the first frame of a superframe is peeked by libvpx: the second is held to the limit
+/// too.
+#[test]
+fn superframe_second_frame_over_max_pixels_is_refused() {
+    let (track, pk) = packets("vp90-2-03-deltaq.webm");
+    let key = &pk[0];
+    assert_ne!(
+        key.last().unwrap() & 0xe0,
+        0xc0,
+        "the keyframe is no superframe"
+    );
+    let max = track.coded.width * track.coded.height;
+    for big in [
+        vp9::intra_only(0, 8, 1024, 1024),
+        vp9::keyframe(0, 8, 1024, 1024),
+    ] {
+        let sf = vp9::superframe(&[key, &big]);
+        let e = limited(&track, max).send(&sf, 0).unwrap_err();
+        assert_size_refused(&e, max);
+    }
+    // The keyframe alone decodes at its own size.
+    let mut dec = limited(&track, max);
+    dec.send(key, 0).unwrap();
+    assert!(dec.receive().unwrap().is_some());
+}
+
+/// Every vector decodes with `max_pixels` its largest picture, and one pixel less refuses it:
+/// the limit is exact, never short of a picture within it.
+#[test]
+fn every_vector_decodes_within_its_own_pixel_limit() {
+    for name in vectors().iter().filter(|n| !n.starts_with("vp91-")) {
+        let (track, pk) = packets(name);
+        let frames = decode_all(open(&track, DecodeThreads::SINGLE).as_mut(), &pk).unwrap();
+        let max = frames
+            .iter()
+            .map(|f| f.size.width * f.size.height)
+            .max()
+            .unwrap();
+        let got = decode_all(limited(&track, max).as_mut(), &pk)
+            .unwrap_or_else(|e| panic!("{name} at {max} pixels: {e:?}"));
+        assert_eq!(
+            got.iter().map(md5).collect::<Vec<_>>(),
+            md5s(name),
+            "{name}"
+        );
+        let e = decode_all(limited(&track, max - 1).as_mut(), &pk).unwrap_err();
+        assert_size_refused(&e, max - 1);
+    }
+}
+
+/// 12-bit (profile 2 or 3) and 4:4:4 (profile 1) frames are refused from their headers before
+/// libvpx decodes anything, wherever they sit in a superframe.
+#[test]
+fn twelve_bit_and_444_refused_in_every_frame() {
+    let (track, pk) = packets("vp90-2-03-deltaq.webm");
+    let key = &pk[0];
+    let twelve = [
+        vp9::keyframe(2, 12, 64, 64),
+        vp9::intra_only(2, 12, 64, 64),
+        vp9::superframe(&[key, &vp9::intra_only(2, 12, 64, 64)]),
+    ];
+    for p in &twelve {
+        let e = open(&track, DecodeThreads::SINGLE).send(p, 0).unwrap_err();
+        assert_eq!(e.code, "CODEC_UNAVAILABLE", "{e:?}");
+        assert_eq!(e.details["reason"], "bitDepth", "{e:?}");
+        assert_eq!(e.details["bitDepth"], 12, "{e:?}");
+    }
+    let e = open(&track, DecodeThreads::SINGLE)
+        .send(&vp9::superframe(&[key, &vp9::keyframe(1, 8, 64, 64)]), 0)
+        .unwrap_err();
+    assert_eq!(e.code, "CODEC_UNAVAILABLE", "{e:?}");
+    assert_eq!(e.details["reason"], "chroma", "{e:?}");
+    assert_eq!(e.details["profile"], 1, "{e:?}");
+    // A 10-bit header passes to libvpx, which fails on the missing rest, not on the depth.
+    let e = open(&track, DecodeThreads::SINGLE)
+        .send(&vp9::keyframe(2, 10, 64, 64), 0)
+        .unwrap_err();
+    assert_eq!(e.code, "DECODE_FAILED", "{e:?}");
+}
+
+/// What each packet gave: its shown frames' sums, or the error's code.
+fn per_packet(dec: &mut dyn VideoDecoder, packets: &[Vec<u8>]) -> Vec<Result<Vec<String>, String>> {
+    let mut out = Vec::new();
+    for (i, p) in packets.iter().enumerate() {
+        let mut one = || -> Result<Vec<String>, CoreError> {
+            dec.send(p, i as i64)?;
+            let mut sums = Vec::new();
+            while let Some(f) = dec.receive()? {
+                sums.push(md5(&f));
+            }
+            Ok(sums)
+        };
+        out.push(one().map_err(|e| e.code));
+    }
+    out
+}
+
+/// A seek flushes and sends from a sync sample, which a container may mark on a frame that is
+/// no keyframe: after the flush, what decodes from it is what a new decoder gives (libvpx's
+/// references from before the seek are gone).
+#[test]
+fn flush_forgets_the_references() {
+    for name in [
+        "vp90-2-02-size-130x132.webm",
+        "vp90-2-16-intra-only.webm",
+        "vp90-2-20-big_superframe-01.webm",
+    ] {
+        let (track, pk) = packets(name);
+        for k in [1, pk.len() / 2] {
+            let fresh = per_packet(open(&track, DecodeThreads::SINGLE).as_mut(), &pk[k..]);
+            let mut dec = open(&track, DecodeThreads::SINGLE);
+            decode_all(dec.as_mut(), &pk).unwrap();
+            dec.flush().unwrap();
+            let after = per_packet(dec.as_mut(), &pk[k..]);
+            assert_eq!(after, fresh, "{name} from packet {k}");
+        }
+    }
+    // An inter frame with no keyframe before it does not decode.
+    let (track, pk) = packets("vp90-2-02-size-130x132.webm");
+    let mut dec = open(&track, DecodeThreads::SINGLE);
+    decode_all(dec.as_mut(), &pk).unwrap();
+    dec.flush().unwrap();
+    assert_eq!(
+        per_packet(dec.as_mut(), &pk[1..2]),
+        [Err("DECODE_FAILED".to_string())]
+    );
 }
 
 #[test]

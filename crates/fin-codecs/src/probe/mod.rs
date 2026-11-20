@@ -39,7 +39,8 @@
 //!   number of times (`apps/finisherd/src/media/caps.ts`).
 //!
 //! Per OS: `apple.rs` (macOS), `mf.rs` (Windows 11: Media Foundation, plan Tasks 6–8) and
-//! `linux.rs` (Linux and any other Unix: 6A's software pair; VA-API is 6B-2).
+//! `linux.rs` (Linux and any other Unix: Finisher's own software decoders and encoder; Linux
+//! hardware decode, VA-API, is issue #18).
 
 mod clip;
 pub mod guidance;
@@ -52,7 +53,7 @@ use apple as os;
 mod mf;
 #[cfg(windows)]
 use mf as os;
-// Linux, and any other Unix: 6A's software pair (VA-API is 6B-2).
+// Linux, and any other Unix: Finisher's own software (VA-API is issue #18).
 #[cfg(not(any(target_os = "macos", windows)))]
 mod linux;
 #[cfg(not(any(target_os = "macos", windows)))]

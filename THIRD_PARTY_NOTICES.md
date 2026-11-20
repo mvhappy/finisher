@@ -854,10 +854,11 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-## libvpx (BSD-3-Clause) — `fin-vpx-sys` (VP9 decode, Linux only)
-status: used (sub-batch 6B-2 Task 9: VP9 decode on Linux; moved out of 6B-1 by its plan's
-Decision 16; no libvpx on Windows or macOS, 6B-2 OD11), built from source: the git submodule
-`third_party/libvpx` at tag v1.17.0 (2026-08-21, commit 6df3ec34557879fff673706f4a1d9fbd0f3a6f0e),
+## libvpx (BSD-3-Clause) — `fin-vpx-sys` (VP9 decode, Linux x86_64 only)
+status: used (sub-batch 6B-2 Task 9: VP9 decode on Linux x86_64; moved out of 6B-1 by its plan's
+Decision 16; no libvpx on Windows or macOS, 6B-2 OD11; not built for Linux aarch64 until it can
+be built and tested there, so aarch64 binaries carry none of it), built from source: the git
+submodule `third_party/libvpx` at tag v1.17.0 (2026-08-21, commit 6df3ec34557879fff673706f4a1d9fbd0f3a6f0e),
 the VP9 decoder library only (high bit depth; no encoder, no VP8, no post-processing, no tools),
 linked statically through `fin-vpx-sys` (whose `shim/fin_vpx.c` is Finisher's own, MIT) from the
 configuration `scripts/gen-vpx-config.mjs` generates with libvpx's own `configure` (committed

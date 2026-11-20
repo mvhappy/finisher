@@ -2,9 +2,14 @@
 //! submodule `third_party/libvpx` into `OUT_DIR`, and the shim `shim/fin_vpx.c` (6B-2 plan
 //! Task 9; spec §6.4: built from source at a pinned tag, never a prebuilt download).
 //!
-//! **Linux only** (6B-2 OD11: no libvpx on Windows; macOS decodes VP9 with VideoToolbox): on
-//! every other target this script compiles nothing and the crate is empty; `fin-codecs` takes
-//! it only under `cfg(target_os = "linux")` (`scripts/check-crate-deps.mjs`).
+//! **Linux x86_64 only** (6B-2 OD11: no libvpx on Windows; macOS decodes VP9 with
+//! VideoToolbox): on every other target this script compiles nothing and the crate is empty;
+//! `fin-codecs` takes it only under `cfg(target_os = "linux")` (`scripts/check-crate-deps.mjs`)
+//! and uses it only on x86_64. **Linux aarch64 is gated off** (6B-2 Batch C review, S3): no
+//! aarch64 Linux host, cross toolchain or CI job builds and tests it yet (#376, "libvpx
+//! VP9 decode on Linux aarch64"). Its configuration stays committed under
+//! `config/aarch64-unknown-linux-gnu/`, and the NEON branch below with it, so lifting the gate
+//! is widening the target check here and `BUILT` in `src/lib.rs`.
 //!
 //! No configure, no make: libvpx's configuration for each shipped Linux target is committed
 //! under `config/<triple>/` by `scripts/gen-vpx-config.mjs` (the generated `vpx_config.h`,
@@ -45,7 +50,8 @@ fn main() {
     println!("cargo:rerun-if-changed={}", root.join("vpx_util").display());
     println!("cargo:rerun-if-env-changed=FIN_VPX_CHECK_ONLY");
     println!("cargo:rerun-if-env-changed=FIN_VPX_TSAN");
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("linux") {
+    let linux = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux");
+    if !linux || env::var("CARGO_CFG_TARGET_ARCH").as_deref() != Ok("x86_64") {
         return;
     }
     // `cargo check --target <linux triple>` from another host type-checks without compiling C.

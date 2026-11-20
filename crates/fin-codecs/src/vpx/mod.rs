@@ -1,16 +1,24 @@
-//! VP9 decoding with libvpx (6B-2 plan Task 9; spec §6.4), **Linux only** (OD11: no libvpx on
-//! Windows, where D3D11VA and Media Foundation decode VP9; macOS has VideoToolbox).
+//! VP9 decoding with libvpx (6B-2 plan Task 9; spec §6.4), **Linux x86_64 only** (OD11: no
+//! libvpx on Windows, where D3D11VA and Media Foundation decode VP9; macOS has VideoToolbox;
+//! Linux aarch64 is gated off until it can be built and tested, see `fin-vpx-sys`).
 //!
 //! libvpx v1.17.0's VP9 decoder, built from the pinned submodule by `fin-vpx-sys` with high bit
-//! depth: profile 0 (8-bit 4:2:0) and profile 2 (10-bit 4:2:0) decode; profiles 1 and 3 (4:2:2,
-//! 4:4:0, 4:4:4) are refused `CODEC_UNAVAILABLE {reason: chroma}` from the frame header before
-//! any decoding, and a 12-bit profile 2 picture `CODEC_UNAVAILABLE {reason: bitDepth}`. The
-//! decoder is synchronous (VP9 decoding in libvpx has no frame threading): every packet's shown
-//! frame (none for a hidden one) is out as soon as the packet is in, with that packet's pts.
-//! More threads decode rows in parallel (`VP9D_SET_ROW_MT`), bit-exact with one.
+//! depth: profile 0 (8-bit 4:2:0) and profile 2 (10-bit 4:2:0) decode. Every frame of a packet
+//! (each of a superframe's, `header.rs`) is checked from its header before libvpx sees it:
+//! profiles 1 and 3 (4:2:2, 4:4:0, 4:4:4) are refused `CODEC_UNAVAILABLE {reason: chroma}`, a
+//! 12-bit key or intra-only frame `CODEC_UNAVAILABLE {reason: bitDepth}`, and a key or
+//! intra-only frame over `max_pixels` `DECODE_FAILED {reason: size}` (as dav1d's limit
+//! answers). What a header does not say (an inter frame's size, frames after the first with no
+//! superframe index) is held by the shim's frame-buffer pool, which refuses any buffer larger
+//! than a picture within `max_pixels` needs (`DECODE_FAILED {reason: size}` too), and every
+//! picture out is checked again. The decoder is synchronous (VP9 decoding in libvpx has no frame
+//! threading): every packet's shown frame (none for a hidden one) is out as soon as the packet
+//! is in, with that packet's pts. More threads decode rows in parallel (`VP9D_SET_ROW_MT`),
+//! bit-exact with one. `flush` starts libvpx again, so no reference survives a seek.
 
 #[allow(unsafe_code)]
 mod ffi;
+mod header;
 
 use std::collections::VecDeque;
 
@@ -119,21 +127,51 @@ pub struct VpxDecoder {
     max_pixels: u32,
 }
 
+fn not_started(e: &ffi::VpxError) -> CoreError {
+    failed(
+        format!("libvpx could not start ({})", e.name()),
+        json!({ "error": e.code }),
+    )
+}
+
 impl VpxDecoder {
     /// A decoder refusing pictures of more than `max_pixels` pixels (libvpx itself refuses
     /// frames over 16384 × 16384 before allocating).
     pub fn new(threads: DecodeThreads, max_pixels: u32) -> Result<VpxDecoder, CoreError> {
-        let dec = ffi::Decoder::open(thread_count(threads)).map_err(|e| {
-            failed(
-                format!("libvpx could not start ({})", e.name()),
-                json!({ "error": e.code }),
-            )
-        })?;
+        let dec =
+            ffi::Decoder::open(thread_count(threads), max_pixels).map_err(|e| not_started(&e))?;
         Ok(VpxDecoder {
             dec,
             ready: VecDeque::new(),
             max_pixels,
         })
+    }
+
+    /// Refuses a packet from its frame headers, before libvpx decodes any of it.
+    fn check(&self, data: &[u8]) -> Result<(), CoreError> {
+        for frame in header::frames(data) {
+            if let Some(p @ (1 | 3)) = profile(frame) {
+                return Err(unavailable(
+                    "chroma",
+                    format!("VP9 profile {p} (4:2:2, 4:4:0 or 4:4:4) does not decode here"),
+                    json!({ "profile": p }),
+                ));
+            }
+            let Some(h) = header::header(frame) else {
+                continue;
+            };
+            if let Some(d @ 12) = h.bit_depth {
+                return Err(unavailable(
+                    "bitDepth",
+                    format!("{d}-bit VP9 does not decode here"),
+                    json!({ "bitDepth": d }),
+                ));
+            }
+            if let Some(e) = h.size.and_then(|(w, h)| self.too_big(w, h)) {
+                return Err(e);
+            }
+        }
+        Ok(())
     }
 
     fn too_big(&self, w: u32, h: u32) -> Option<CoreError> {
@@ -191,24 +229,19 @@ impl VideoDecoder for VpxDecoder {
         if data.is_empty() {
             return Err(failed("an empty VP9 packet".into(), json!({})));
         }
-        if let Some(p @ (1 | 3)) = profile(data) {
-            return Err(unavailable(
-                "chroma",
-                format!("VP9 profile {p} (4:2:2, 4:4:0 or 4:4:4) does not decode here"),
-                json!({ "profile": p }),
-            ));
-        }
-        if let Some(e) = ffi::peek(data)
-            .filter(|p| p.keyframe)
-            .and_then(|p| self.too_big(p.width, p.height))
-        {
-            return Err(e);
-        }
-        self.dec.decode(data).map_err(|e| {
-            failed(
+        self.check(data)?;
+        self.dec.decode(data).map_err(|e| match e.refused {
+            Some(bytes) => failed(
+                format!(
+                    "a picture in this packet is over this decoder's limit of {} pixels",
+                    self.max_pixels
+                ),
+                json!({ "reason": "size", "maxPixels": self.max_pixels, "bufferBytes": bytes }),
+            ),
+            None => failed(
                 format!("libvpx could not decode a packet ({})", e.name()),
-                json!({ "error": e.code, "detail": e.detail }),
-            )
+                json!({ "error": e.code, "name": e.name(), "detail": e.detail }),
+            ),
         })?;
         while let Some(p) = self.dec.next() {
             let f = self.frame(p, pts)?;
@@ -225,9 +258,12 @@ impl VideoDecoder for VpxDecoder {
         Ok(())
     }
 
+    /// Drops the pictures waiting and starts libvpx again with the same configuration: a seek
+    /// may send from a sync sample that is no keyframe, which must not decode against the
+    /// references from before it.
     fn flush(&mut self) -> Result<(), CoreError> {
         self.ready.clear();
-        Ok(())
+        self.dec.reset().map_err(|e| not_started(&e))
     }
 
     fn backend(&self) -> BackendId {

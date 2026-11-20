@@ -214,9 +214,12 @@ mod tests {
 
     /// 6B-2 Task 10: Linux's own answer (the worker's platform backends): the VP9 row decodes in
     /// software through libvpx, H.264 and HEVC decode only through the codec plugin, and no
-    /// line waits on a later batch for 6B-2.
+    /// line waits on a later batch for 6B-2. Linux x86_64 only: libvpx is gated off on aarch64.
     #[test]
-    #[cfg_attr(not(target_os = "linux"), ignore = "the Linux answer")]
+    #[cfg_attr(
+        not(all(target_os = "linux", target_arch = "x86_64")),
+        ignore = "the Linux x86_64 answer"
+    )]
     fn linux_answer_with_libvpx_serialises() {
         use serde_json::json;
         let report = probe::probe(&probe::backends());
