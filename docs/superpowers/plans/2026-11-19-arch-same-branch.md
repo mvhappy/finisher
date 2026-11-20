@@ -636,8 +636,9 @@ answers a submit with the owner's own active job of that key (`jobs/submit.ts`; 
 principal's `{kind, id}`). While a job of a `txId` runs, the same key sent by the same owner for
 another branch, or under another stamped author (local runs share the `local` owner; several
 agent sessions may share one credential's owner), is answered by that running job: the second
-caller gets the first branch's or author's commit. The log replays hold the whole D3 scope
-since #305 and #340; the in-flight job does not.
+caller gets the first branch's or author's commit. The log replays hold the author, the kind
+and the branch since #305 and #340 (the source and records made before #351: decision 7); the
+in-flight job holds none of them.
 
 **Files.** `apps/finisherd/src/jobs/kinds/media.matteEncode.ts` (`dedupe`, module docs);
 `apps/finisherd/src/media/matte.ts` (docs); `apps/finisherd/test/media-matte.test.ts`; spec

@@ -311,7 +311,8 @@ describe("the job", () => {
     const all = [...(await on("main")), ...(await on(feature))];
     expect(all, "one matte per txId").toHaveLength(4);
     expect(matteFiles(p).sort(), "no orphan").toEqual([...new Set(all.map((x) => x.path.slice("assets/".length)))].sort());
-    expect(readdirSync(join(serverData, "media", "mattes")), "every staging is gone").toEqual([]);
+    // A joined request's unused staging is released asynchronously.
+    await until(() => readdirSync(join(serverData, "media", "mattes")).length === 0, "every staging is gone");
   }, 900_000);
 
   test("without a producer the RPC is MATTE_PRODUCER_UNAVAILABLE, before any job", async () => {
