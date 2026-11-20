@@ -130,9 +130,12 @@ const KINDS: &[&str] = &[
     "$transition",
 ];
 
+/// The fields naming an op's target, with their values.
+type Target = Vec<(&'static str, Value)>;
+
 /// The one op a step plans that names no new placeholder, by command: its kind and the fields
 /// naming its target, as the input gives them (the op carries them as sent).
-fn claim(cmd: &str, args: &Value) -> Option<(&'static str, Vec<(&'static str, Value)>)> {
+fn claim(cmd: &str, args: &Value) -> Option<(&'static str, Target)> {
     let item = || vec![("item", args["item"].clone())];
     let clip = || vec![("item", args["clip"].clone())];
     let key = || {
@@ -207,7 +210,7 @@ fn claim_by_count(ops: &[Op], inputs: &[Value], cmds: &[&str], owner: &mut Owner
     let json: Vec<Value> = (ops.iter())
         .map(|op| serde_json::to_value(op).unwrap_or(Value::Null))
         .collect();
-    let mut claims: BTreeMap<String, (&str, Vec<(&str, Value)>, Vec<usize>)> = BTreeMap::new();
+    let mut claims: BTreeMap<String, (&str, Target, Vec<usize>)> = BTreeMap::new();
     for (s, (cmd, input)) in cmds.iter().zip(inputs).enumerate() {
         let Some((kind, target)) = claim(cmd, &input["args"]) else {
             continue;
@@ -260,8 +263,8 @@ fn align(lines: &[usize], kinds: &[&BTreeSet<&str>], cmds: &[&str]) -> Option<Ve
     // ways[k][p]: assignments of groups k.. with group k at step p, counted up to 2 (a sum
     // of capped counts below 2 is exact, and at 2 or more it means several).
     let mut ways = vec![vec![0u32; n]; g];
-    for p in 0..n {
-        ways[g - 1][p] = u32::from(fits(g - 1, p));
+    for (p, w) in ways[g - 1].iter_mut().enumerate() {
+        *w = u32::from(fits(g - 1, p));
     }
     for k in (0..g - 1).rev() {
         let gap = lines[k + 1] - lines[k];

@@ -519,13 +519,8 @@ fn committed_echo_finds_the_clip_by_placeholder() {
     };
     let mut single = json!({ "at": "0", "in": "1", "duration": "2", "out": "3" });
     let clip = json!({ "cmd": "clip.insert", "args": { "noAudio": true } });
-    echo::from_commit(
-        &mut single,
-        std::slice::from_ref(&clip),
-        &committed(&ops),
-        None,
-        &[Some(0); 4],
-    );
+    let (inputs, all) = (std::slice::from_ref(&clip), [Some(0); 4]);
+    echo::from_commit(&mut single, inputs, &committed(&ops), None, &all);
     assert_eq!(
         single,
         json!({ "at": "7", "in": "1", "duration": "2", "out": "3",
