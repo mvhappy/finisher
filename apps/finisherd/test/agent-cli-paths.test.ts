@@ -531,7 +531,8 @@ describe("the CLI-home guard as a property (spec §7.4)", () => {
       // Above the tree it walks the tree only, home files included.
       const above = visits(path.dirname(root));
       expect(above.some((v) => v.rel.includes("agent-cli-paths-beside-"))).toBe(false);
-      expect(above.some((v) => v.rel === `${path.basename(root)}/${path.basename(HOME)}/.claude.json`)).toBe(true);
+      const claudeJson = `${path.basename(root)}/${path.basename(HOME)}/.claude.json`.normalize("NFC");
+      expect(above.some((v) => v.rel.normalize("NFC") === claudeJson)).toBe(true);
     } finally {
       rmSync(beside, { recursive: true, force: true });
     }
