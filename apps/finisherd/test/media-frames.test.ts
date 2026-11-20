@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError, JobView } from "@finisher/contracts";
-import type { EntryMeta, FeedGpu, FramesParams, GpuAdapter } from "@finisher/core-types";
+import type { EntryMeta, FeedGpu, FramesParams, FramesPlan, GpuAdapter } from "@finisher/core-types";
 import { Engine, mediaFeedGpu, mediaFramesPlan, validateJobParams } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
@@ -84,11 +84,12 @@ const MEDIA_INFO = {
 const REPORT = (gpu: unknown = ADAPTER) => ({ gpu, codecs: [{ codec: "av1", bitDepth: 8, backends: [{ name: "dav1d", direction: "decode", hw: false }] }] });
 
 /** A service over fakes: one project `p1` with video asset `a1` (fingerprint `fp`), the report `report`, jobs answered by `answer`. */
-function fakes(opts: { report?: unknown; reprobed?: unknown; answer?: (params: FramesParams, n: number) => Partial<JobView>; hits?: Set<string> } = {}) {
+function fakes(opts: { report?: unknown; reprobed?: unknown; answer?: (params: FramesParams, n: number) => Partial<JobView>; wait?: (id: string) => Partial<JobView> | "timeout"; hits?: Set<string> } = {}) {
   const dir = mkdtempSync(join(work, "fake-"));
   writeFileSync(join(dir, "clip.mp4"), "x");
   const submitted: FramesParams[] = [];
   let reprobes = 0;
+  let report: unknown = opts.report ?? REPORT();
   const deps: FramesServiceDeps = {
     registry: {
       ensure: (id: string) => (id === "p1" || id === "p2" ? Effect.void : Effect.fail(finError("PROJECT_NOT_FOUND", `no project ${id}`, { projectId: id }))),
@@ -105,10 +106,14 @@ function fakes(opts: { report?: unknown; reprobed?: unknown; answer?: (params: F
         const v = { id: `j${submitted.length}`, kind: MEDIA_FRAMES, state: "succeeded", result: { items: {} }, ...opts.answer?.(p, submitted.length) };
         return Effect.succeed(v as JobView);
       },
-      wait: (ids: ReadonlyArray<string>) => Effect.succeed(ids.map((id) => ({ id, state: "succeeded" })) as never),
+      wait: (ids: ReadonlyArray<string>) => {
+        const views = ids.map((id) => opts.wait?.(id) ?? {});
+        if (views.includes("timeout")) return Effect.fail(finError("WAIT_TIMEOUT", "still running", { ids }));
+        return Effect.succeed(ids.map((id, i) => ({ id, kind: MEDIA_FRAMES, state: "succeeded", ...(views[i] as Partial<JobView>) })) as never);
+      },
       get: () => Effect.die("unused"),
     } as never,
-    capabilities: () => Effect.succeed(opts.report ?? REPORT()),
+    capabilities: () => Effect.succeed(report),
     reprobe: () => {
       reprobes++;
       return Effect.succeed(opts.reprobed ?? REPORT());
@@ -121,7 +126,10 @@ function fakes(opts: { report?: unknown; reprobed?: unknown; answer?: (params: F
       }) as never,
     probe: async () => JSON.stringify({ media: MEDIA_INFO }),
   };
-  return { deps, submitted, reprobes: () => reprobes, service: makeFramesService(deps) };
+  const setReport = (r: unknown) => {
+    report = r;
+  };
+  return { deps, dir, submitted, setReport, reprobes: () => reprobes, service: makeFramesService(deps) };
 }
 
 const STRIDE = { stride: { everyFrames: 1 } } as const;
@@ -193,6 +201,11 @@ describe("the GPU identity", () => {
     expect(once.submitted[1]!.gpu).toEqual(actual);
     expect(once.submitted[1]!.key).toBe(planFor(actual).key);
     expect(a).toMatchObject({ key: planFor(actual).key, state: "ready" });
+    // The service remembers the worker's identity: the next request submits one job, keyed with it.
+    const b = await run(once.service.request(OWNER, REQ));
+    expect(once.submitted).toHaveLength(3);
+    expect(once.submitted[2]!.gpu).toEqual(actual);
+    expect(b).toMatchObject({ key: planFor(actual).key, state: "ready" });
     // It differs again: the request fails, no loop.
     const twice = fakes({ answer: () => changed });
     const e = await fail(twice.service.request(OWNER, REQ));
@@ -225,6 +238,120 @@ describe("the GPU identity", () => {
     const b = mediaFeedGpu({ ...mac, name: "Apple M3" })!;
     expect(a.driverId).not.toBe(mac.driverId);
     expect(a.driverId).not.toBe(b.driverId);
+  });
+});
+
+/** A feed entry `checkFeedEntry` accepts for `plan`, made on `gpu`, in `dir`. */
+function writeFeedEntry(dir: string, plan: FramesPlan, gpu: FeedGpu) {
+  mkdirSync(dir, { recursive: true });
+  const frameBytes = plan.width * plan.height * (plan.format === "rgb8" ? 3 : 1);
+  const meta = { version: 1, width: plan.width, height: plan.height, format: plan.format, colour: { primaries: "bt709", transfer: "srgb", range: "full" }, frames: plan.frames, chunkFrames: plan.frames, outOfRange: 0, rotationApplied: 0, decoder: { backend: "dav1d", class: "software" }, gpu };
+  const index = Buffer.alloc(16 + 22 * plan.frames);
+  index.write("FINFRIX\0", 0, "latin1");
+  index.writeUInt32LE(1, 8);
+  index.writeUInt32LE(plan.frames, 12);
+  for (let i = 0; i < plan.frames; i++) {
+    const at = 16 + 22 * i;
+    index.writeUInt32LE(i, at);
+    index.writeBigInt64LE(BigInt(i), at + 4);
+    index.writeUInt32LE(30, at + 12);
+    index.writeUInt16LE(0, at + 16);
+    index.writeUInt32LE(i * frameBytes, at + 18);
+  }
+  writeFileSync(join(dir, "feed.json"), JSON.stringify(meta));
+  writeFileSync(join(dir, "index.bin"), index);
+  writeFileSync(join(dir, "frames-0.bin"), Buffer.alloc(plan.frames * frameBytes));
+}
+
+// Decision 17, design 2026-11-20: the service remembers the worker's own GPU identity, whoever
+// waited for the job that named it, and keys with it while the report names the same GPU.
+describe("the worker's GPU identity", () => {
+  const REPORTED = mediaFeedGpu(ADAPTER)!;
+  const A1: FeedGpu = { backend: "vulkan", name: "AMD Radeon RX 9070 XT", vendor: 0x1002, device: 0x7550, software: false, driverId: "00112233445566aa" };
+  const A2: FeedGpu = { ...A1, name: "NVIDIA RTX 5080", vendor: 0x10de, device: 0x2c02, driverId: "00112233445566bb" };
+  const changed = (actual: unknown): Partial<JobView> => ({ state: "failed", error: { code: "GPU_UNAVAILABLE", message: "another GPU", details: { reason: "adapterChanged", actual } } });
+  const ended = (id: string, view: Partial<JobView>): JobView => ({ id, kind: MEDIA_FRAMES, ...view }) as JobView;
+  /** A first request that is left `making` (job `j1`), whose job then ends `adapterChanged` with `actual`. */
+  const learned = async (f: ReturnType<typeof fakes>, actual: unknown) => {
+    const first = await run(f.service.request(OWNER, { ...REQ, wait: false }));
+    expect(first).toEqual({ key: planFor(REPORTED).key, state: "making", job: "j1" });
+    f.service.jobEnded(ended("j1", changed(actual)));
+  };
+  const queuedFirst = (params: FramesParams, n: number): Partial<JobView> => (n === 1 ? { state: "queued" } : {});
+
+  for (const wait of [false, true]) {
+    test(`a caller that did not wait asks again and gets a feed keyed with the worker's GPU (wait: ${wait})`, async () => {
+      const f = fakes({ answer: queuedFirst });
+      await learned(f, A1);
+      const again = await run(f.service.request(OWNER, { ...REQ, wait }));
+      expect(f.submitted).toHaveLength(2);
+      expect(f.submitted[1]!.gpu).toEqual(A1);
+      expect(f.submitted[1]!.key).toBe(planFor(A1).key);
+      expect(again).toMatchObject({ key: planFor(A1).key, state: "ready", job: "j2" });
+    });
+  }
+
+  test("a wait that timed out: the job's later adapterChanged keys the next request", async () => {
+    const f = fakes({ answer: (_, n) => (n === 1 ? { state: "running" } : {}), wait: (id) => (id === "j1" ? "timeout" : {}) });
+    expect(await fail(f.service.request(OWNER, REQ))).toMatchObject({ code: "WAIT_TIMEOUT", details: { job: "j1" } });
+    f.service.jobEnded(ended("j1", changed(A1)));
+    await run(f.service.request(OWNER, REQ));
+    expect(f.submitted.map((p) => p.gpu)).toEqual([REPORTED, A1]);
+  });
+
+  test("a cache hit under the learned key answers at once", async () => {
+    const hits = new Set<string>();
+    const f = fakes({ answer: queuedFirst, hits });
+    await learned(f, A1);
+    writeFeedEntry(join(f.dir, "entry"), planFor(A1), A1);
+    hits.add(planFor(A1).key);
+    const a = await run(f.service.request(OWNER, REQ));
+    expect(a).toMatchObject({ key: planFor(A1).key, state: "ready", cached: true, result: { gpu: A1 } });
+    expect(f.submitted).toHaveLength(1);
+  });
+
+  test("a second mismatch from the learned identity fails after two jobs; the newer one is kept", async () => {
+    const f = fakes({ answer: (_, n) => (n === 1 ? { state: "queued" } : n <= 3 ? changed(A2) : {}) });
+    await learned(f, A1);
+    expect(await fail(f.service.request(OWNER, REQ))).toMatchObject({ code: "GPU_UNAVAILABLE", details: { reason: "adapterChanged" } });
+    expect(f.submitted.slice(1).map((p) => p.gpu)).toEqual([A1, A2]);
+    await run(f.service.request(OWNER, REQ));
+    expect(f.submitted).toHaveLength(4);
+    expect(f.submitted[3]!.gpu).toEqual(A2);
+  });
+
+  test("another GPU in the report sets the learned identity aside", async () => {
+    const f = fakes({ answer: queuedFirst });
+    await learned(f, A1);
+    const other = { ...ADAPTER, driverId: "fedcba9876543210" };
+    f.setReport(REPORT(other));
+    await run(f.service.request(OWNER, REQ));
+    expect(f.submitted[1]!.gpu).toEqual(mediaFeedGpu(other));
+  });
+
+  test("other kinds, other errors, other outcomes and other jobs teach nothing", async () => {
+    const cases: ReadonlyArray<JobView> = [
+      { ...ended("j1", changed(A1)), kind: "media.proxy" },
+      ended("j1", { state: "failed", error: { code: "GPU_UNAVAILABLE", message: "gone", details: { reason: "deviceRemoved", actual: A1 } } }),
+      ended("j1", { state: "failed", error: { code: "DECODE_FAILED", message: "bad", details: { reason: "adapterChanged", actual: A1 } } }),
+      ended("j1", { ...changed(A1), state: "cancelled" }),
+      // A job this service did not submit (another run's, or another caller's).
+      ended("j9", changed(A1)),
+    ];
+    for (const job of cases) {
+      const f = fakes({ answer: queuedFirst });
+      await run(f.service.request(OWNER, { ...REQ, wait: false }));
+      f.service.jobEnded(job);
+      await run(f.service.request(OWNER, REQ));
+      expect(f.submitted.map((p) => p.gpu)).toEqual([REPORTED, REPORTED]);
+    }
+  });
+
+  test("a malformed actual is not kept", async () => {
+    const f = fakes({ answer: queuedFirst });
+    await learned(f, { backend: "vulkan", name: 7 });
+    await run(f.service.request(OWNER, REQ));
+    expect(f.submitted.map((p) => p.gpu)).toEqual([REPORTED, REPORTED]);
   });
 });
 
@@ -391,7 +518,11 @@ describe("the job and the RPC", () => {
     const report = await Effect.runPromise(Effect.result(caps(OWNER)));
     if (report._tag === "Failure" && noGpu(report.failure)) return;
     await run(t.engine.pause({ all: true }));
-    const first = await run(frames.request(OWNER, req));
+    // A report without an adapter answers, and the request refuses: no GPU here either.
+    const asked = await Effect.runPromise(Effect.result(frames.request(OWNER, req)));
+    if (asked._tag === "Failure" && noGpu(asked.failure)) return;
+    if (asked._tag === "Failure") throw asked.failure;
+    const first = asked.success;
     expect(first).toMatchObject({ state: "making", job: expect.any(String) });
     const second = await run(frames.request(OWNER, req));
     expect(second).toEqual(first);

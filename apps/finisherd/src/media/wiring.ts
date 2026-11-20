@@ -28,6 +28,7 @@ import type { Tickets } from "../auth/tickets.ts";
 import type { ListenerPolicy } from "../http/policy.ts";
 import type { JobEngine } from "../jobs/api.ts";
 import { MEDIA_LISTEN } from "../jobs/kinds/media.listen.ts";
+import { MEDIA_FRAMES } from "../jobs/kinds/media.frames.ts";
 import { MEDIA_LOOK } from "../jobs/kinds/media.look.ts";
 import type { ProxyKindDeps } from "../jobs/kinds/media.proxy.ts";
 import { MEDIA_THUMBS } from "../jobs/kinds/media.thumbs.ts";
@@ -167,7 +168,10 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       shaderCache?.bind(engine, capabilities);
       // The pins of a look or thumbnails job on the proxies its manifest lists (6B-1 Tasks 16 and
       // 15), and of a listen on its pcm48 entries (6C Task 21), end with the job, however it ends.
+      // A frame feed job that ended teaches the frames service the worker's GPU (6B-2 Decision 17).
+      let frames: FramesService | undefined;
       engine.onDone((job) => {
+        if (job.kind === MEDIA_FRAMES) frames?.jobEnded(job);
         if (job.kind === MEDIA_LOOK || job.kind === MEDIA_THUMBS || job.kind === MEDIA_LISTEN) void mediaCache.cache?.release(`job:${job.id}`).catch(() => undefined);
         const missing = adapterMissingOf(job);
         if (missing !== undefined) capabilities.adapterMissing(missing);
@@ -190,7 +194,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       void mattes?.sweep();
       // 6B-2 Task 16: frame feeds; a cached answer without a driver identity is probed again by a
       // capability job of its own (the cache keeps its answer for the run).
-      const frames = makeFramesService({ registry: projects, engine, capabilities, reprobe: capabilityReprobe(engine), cache: () => mediaCache.cache });
+      frames = makeFramesService({ registry: projects, engine, capabilities, reprobe: capabilityReprobe(engine), cache: () => mediaCache.cache });
       return { capabilities, proxies, thumbs: makeThumbsService({ engine, capabilities, proxies, cache: () => mediaCache.cache }), frames, pcm, wave, ...(mattes === undefined ? {} : { mattes }), ...(vetted === undefined ? {} : { vetted }) };
     },
   };
