@@ -248,7 +248,7 @@ command registry (`crates/fin/src/registry*.rs`) is parked (7G, arch D54).
   principal, with no id in details; `dir` and `projectId` together, neither, and `relocate` with
   an id: `INVALID_REQUEST`; an open project attaches by id; a device outside its roots:
   `PATH_NOT_ALLOWED` (`device-roots.test.ts`).
-- [ ] **2.5 Create without a folder:** blocked on E-5 (owner question on #318).
+- [x] **2.5 Create without a folder:** owner decision 2026-11-20 (E-5 option 1); built on branch `arch-318-create` (`project-place.ts`, `allProjects` on the rule, tests in `project-place.test.ts`, `project-list.test.ts`, `device-roots.test.ts`).
 - [ ] **2.6 Console.** `finisherd project list [--json]` (dispatched before the target check).
 - [ ] **2.7 Spec.** Control-plane §1.2, §4.4 stage 3, §4.5 scope table, §5.7, §9, the Decision 20
   row; arch §6.6 and §17 "not built" notes.
