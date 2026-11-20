@@ -21,8 +21,8 @@ use std::process::Stdio;
 
 use serde_json::{Value, json};
 
-use super::Runner;
 use super::lines::fresh_uuid;
+use super::{Ev, Runner};
 use crate::claude::script::{Ask, Spawn, WriteFile};
 
 const UNKNOWN_BACKGROUND: &str = "<tool_use_error>InputValidationError: Bash failed due to the following issue:\nAn unexpected parameter `run_in_background` was provided</tool_use_error>";
@@ -102,25 +102,70 @@ impl Runner {
             }
         } else {
             let (shell, args) = login_shell(&command);
-            let out = std::process::Command::new(&shell)
+            let argv = json!([&shell, &args[0], &args[1], &args[2]]);
+            let started = std::process::Command::new(&shell)
                 .args(&args)
                 .stdin(Stdio::null())
-                .output();
-            let code = out.as_ref().ok().and_then(|o| o.status.code());
-            self.observed.push(
-                "spawned",
-                json!({"argv": [&shell, &args[0], &args[1], &args[2]], "code": code}),
-            );
-            match out {
-                Ok(o) => {
-                    let mut text = String::from_utf8_lossy(&o.stdout).into_owned();
-                    text.push_str(&String::from_utf8_lossy(&o.stderr));
-                    (text, !o.status.success())
-                }
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn();
+            match started {
+                Ok(child) => match self.wait_bash(child) {
+                    Some((text, code)) => {
+                        self.observed
+                            .push("spawned", json!({"argv": argv, "code": code}));
+                        (text, code != Some(0))
+                    }
+                    None => {
+                        // Stopped by an interrupt: its result (marked `user-rejected`) is written.
+                        self.observed
+                            .push("spawned", json!({"argv": argv, "interrupted": true}));
+                        return;
+                    }
+                },
                 Err(e) => (e.to_string(), true),
             }
         };
         self.tool_result(tool_use_id, &content, is_error);
+    }
+
+    /// Waits for a foreground command while serving stdin, as the CLI does: its output and exit
+    /// code, or `None` when an interrupt ended the turn first. The CLI then stops the shell
+    /// itself (here `SIGKILL`, the shell alone) and writes the call's `user-rejected` result (2.1.321
+    /// `interrupt.jsonl`); what the command started in the background keeps running.
+    fn wait_bash(&mut self, mut child: std::process::Child) -> Option<(String, Option<i32>)> {
+        let read = |r: Option<Box<dyn std::io::Read + Send>>| {
+            std::thread::spawn(move || {
+                let mut buf = Vec::new();
+                if let Some(mut r) = r {
+                    let _ = r.read_to_end(&mut buf);
+                }
+                buf
+            })
+        };
+        let out = read(child.stdout.take().map(|r| Box::new(r) as _));
+        let err = read(child.stderr.take().map(|r| Box::new(r) as _));
+        loop {
+            if let Ok(Some(status)) = child.try_wait() {
+                let mut text =
+                    String::from_utf8_lossy(&out.join().unwrap_or_default()).into_owned();
+                text.push_str(&String::from_utf8_lossy(&err.join().unwrap_or_default()));
+                return Some((text, status.code()));
+            }
+            if self.eof {
+                std::thread::sleep(super::POLL);
+                continue;
+            }
+            match self.next(Some(super::POLL)) {
+                Ev::Interrupted => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+                Ev::User(u) => self.pending.push_back(u),
+                _ => {}
+            }
+        }
     }
 
     /// The call's `tool_result`, in the transcript too (as the CLI writes it): an answered call

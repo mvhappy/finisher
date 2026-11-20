@@ -505,7 +505,10 @@ impl Runner {
                 } else {
                     self.branch(&s.on_allow);
                 }
-                self.emit(&json!({"type": "control_cancel_request", "request_id": rid}));
+                // An interrupt that stopped the call withdrew its prompt with the turn.
+                if !self.interrupted {
+                    self.emit(&json!({"type": "control_cancel_request", "request_id": rid}));
+                }
             }
             match outcome {
                 Outcome::Interrupted => return,

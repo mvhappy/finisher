@@ -115,7 +115,8 @@
 //!    tool as 2.1.321 does: an `assistant` `tool_use` before the prompt (whose fields are the
 //!    CLI's Bash request's); once answered, an allowed `input.command` runs with `/bin/sh -c`
 //!    and the call's `tool_result` is written (an error one when denied), recorded under
-//!    `spawned`. `input.run_in_background: true` is refused before any prompt under
+//!    `spawned`; an interrupt while it runs kills the shell alone (what it started in the
+//!    background keeps running) and the call's result is the interrupt's `user-rejected` one. `input.run_in_background: true` is refused before any prompt under
 //!    `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`; without it the process is not waited for.
 //!    `mcp: true` plays a tool of an SDK MCP server (`tool` = `mcp__<server>__<tool>`; 7D Task
 //!    20 removed Finisher's brokered shell, so no Finisher tool is served this way today):
