@@ -6,7 +6,7 @@
 //   `cataloguePricing` (a non-local model without a price cannot start).
 // - Secrets: the file `SecretStore` (none on Windows before 5B) behind `ModelGateway`, whose
 //   grants and refusals are audited as `grant`.
-// - Adapters: the built-in loop (`BuiltinAdapter` with both presets' clients, `nodes` for resume,
+// - Adapters: the built-in loop (`BuiltinAdapter` on `LocalModelGateway`, which holds both presets' clients, `nodes` for resume,
 //   `index` for its write/read split) and its tools under `tools.builtin`; the scripted `fake`
 //   harness only in a test-hooks build run with `FIN_TEST_HOOKS=1`.
 // - The runtime gets the core's journal (Task 10) and boots (crash recovery, the outbox, the
@@ -23,7 +23,8 @@ import type { Audit } from "../control/audit.ts";
 import type { ControlStore } from "../control/db.ts";
 import type { RenderHooks } from "../media/render-hooks.ts";
 import type { SecretBox } from "../secrets/box.ts";
-import { ModelGateway, type RunningSessions } from "../secrets/gateway.ts";
+import { LocalModelGateway, type RunningSessions } from "../secrets/gateway.ts";
+import { localFrameReader } from "./builtin/tool-images.ts";
 import { FileSecretStore, type SecretStore } from "../secrets/store.ts";
 import type { ProviderAdapter } from "./adapter.ts";
 import { AgentAdmin, listLocalModels } from "./admin.ts";
@@ -305,24 +306,6 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
       ...(d.options?.fetch === undefined ? {} : { fetch: d.options.fetch }),
       audit: (by, details) => d.audit.append({ kind: "settings.write", principal: { kind: by.kind, id: by.id }, outcome: "ok", details }),
     });
-    const gateway =
-      secrets === undefined
-        ? undefined
-        : new ModelGateway(
-            secrets,
-            gatewaySessions(core.store),
-            {
-              record: (g) =>
-                d.audit.append({
-                  kind: "grant",
-                  principal: { kind: "agent", id: g.sessionId },
-                  outcome: g.outcome === "granted" ? "ok" : "denied",
-                  // The key's scope (`project` or `server`), never the key.
-                  details: { projectId: g.projectId, credentialId: g.sessionId, ...(g.reason === undefined ? {} : { reason: g.reason }), ...(g.scope === undefined ? {} : { value: g.scope }) },
-                }),
-            },
-            core.clock,
-          );
     const cachingFor = (model: string) => catalogue.describe("openrouter", model).capabilities.caching;
     const openrouter = openrouterClient({ cachingFor, clock: core.clock });
     const locals = new Map<string, ModelClient>();
@@ -334,12 +317,28 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
       if (c === undefined) locals.set(local.baseUrl, (c = localClient(local.baseUrl, { clock: core.clock })));
       return c;
     };
+    const gateway = new LocalModelGateway(
+      secrets,
+      gatewaySessions(core.store),
+      {
+        record: (g) =>
+          d.audit.append({
+            kind: "grant",
+            principal: { kind: "agent", id: g.sessionId },
+            outcome: g.outcome === "granted" ? "ok" : "denied",
+            // The key's scope (`project` or `server`), never the key.
+            details: { projectId: g.projectId, credentialId: g.sessionId, ...(g.reason === undefined ? {} : { reason: g.reason }), ...(g.scope === undefined ? {} : { value: g.scope }) },
+          }),
+      },
+      core.clock,
+      client,
+    );
     const adapters = new Map<Harness, ProviderAdapter>();
     adapters.set(
       "builtin",
       BuiltinAdapter({
-        client,
-        ...(gateway === undefined ? {} : { gateway }),
+        gateway,
+        frames: localFrameReader((projectId) => d.registry.dirOf(projectId)),
         catalogue,
         finPath,
         index: () => finIndex(finPath).catch(() => undefined),
@@ -372,7 +371,7 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
       roles,
       catalogue,
       harnesses: () => new Set(adapters.keys()),
-      hasKey: (projectId) => admin.hasKey(projectId),
+      hasKey: (projectId) => gateway.status(projectId).ready,
       local: () => admin.local(),
       localModels: (e) => listLocalModels(e.baseUrl, d.options?.fetch),
       // Claude Code plans only when detected and enabled, read at each plan.
