@@ -48,6 +48,13 @@ describe("bundled roles", () => {
     }
   });
 
+  it("specialist_roles_may_run_auto (#357)", () => {
+    const ceilings = Object.fromEntries([...BUNDLED_ROLES].map(([n, r]) => [n, r.modeCeiling]));
+    expect(ceilings).toEqual({ editor: "auto", "caption-stylist": "auto", colourist: "auto", mixer: "auto", fixer: "draft", "clip-finder": "draft", critic: "draft" });
+    // The default stays below the ceiling: a child never starts in `auto` unasked.
+    for (const n of ["caption-stylist", "colourist", "mixer"]) expect(BUNDLED_ROLES.get(n)?.defaultMode).toBe("draft");
+  });
+
   it("bundled_roles_carry_default_rules", () => {
     for (const role of BUNDLED_ROLES.values()) {
       const by = (cmd: string) => role.rules.find((r) => r.command === cmd);
