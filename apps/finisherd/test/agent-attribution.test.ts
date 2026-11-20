@@ -489,7 +489,12 @@ describe("over fake-claude", () => {
   withFake("the CLI's run_in_background is refused before any prompt: no card, no window, nothing runs", async () => {
     const r = await claudeServer(bashTurn({ command: `${q(FIN)} bin add --name never`, run_in_background: true }));
     const s = await start(r);
-    expect((await settle(s.id)).status).toBe("idle");
+    await settle(s.id);
+    // The rejection carries no `non_execution_kind`, and the flag is the model's: in manual mode
+    // the backstop takes the call as run without an allow and stops the instance (review of 7D
+    // Task 20; agent-claude-auto).
+    const killed = nodes(s.id).filter((n) => n.kind === "notice" && Object.hasOwn(n.payload as object, "unapprovedTool"));
+    expect(killed).toHaveLength(1);
     expect(store().approvals(s.id)).toEqual([]);
     expect(results(s.id)).toEqual([expect.objectContaining({ ok: false })]);
     await new Promise((res) => setTimeout(res, 500));
