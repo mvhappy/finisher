@@ -23,13 +23,20 @@
 //! `.smbdelete*`. Sync temp files (`.syncthing.*.tmp`, `~syncthing~*.tmp`) are
 //! `NotArrived { Temp }`.
 //!
-//! Decoding is stateless apart from the [`Scanner`] cache: only *verified* segments and
-//! snapshots are cached, keyed by path and `(len, mtime)`. Names are content-addressed and
-//! files are write-once, so a hit needs no read. `NotArrived`, `Damaged`, `Foreign` and
-//! `Unreadable` are never cached, because sync roots hydrate out of order and a file that
-//! looks bad now may be valid on the next poll. Entries whose files leave the listing are
-//! evicted. A placeholder is never read; its status comes from the directory entry's own
-//! metadata.
+//! - `segments/<copy>/*`, where `<copy>` is a sync client's copy of a branch directory: one
+//!   level, every file `Foreign` with the directory's provider as `conflict_copy`, decoded
+//!   like any foreign file, so its segments' records reach quarantine (Gitea #50). A
+//!   conflicted `snapshots/` directory is not entered (snapshots are derived).
+//!
+//! Decoding is stateless apart from the [`Scanner`] cache: only *verified* files are cached,
+//! keyed by path, `(len, mtime)` and the file's identity (`file::file_identity`): segments and
+//! snapshots, and foreign files that decode as a verified segment or snapshot or as a newer
+//! format (a conflict copy is otherwise read again on every pass, Gitea #50). Names are
+//! content-addressed and files are write-once, so a hit needs no read. `NotArrived`,
+//! `Damaged`, `Unreadable` and foreign files that are not a verified Finisher file are never
+//! cached, because sync roots hydrate out of order and a file that looks bad now may be
+//! valid on the next poll. Entries whose files leave the listing are evicted. A placeholder
+//! is never read; its status comes from the directory entry's own metadata.
 //!
 //! Size caps (from `metadata().len()`, before reading): a segment above [`SEGMENT_CAP`] or a
 //! snapshot above [`SNAPSHOT_CAP`] is `Damaged("too large")`; a foreign file above
@@ -148,6 +155,9 @@ pub enum Entry {
 struct Cached {
     len: u64,
     modified: SystemTime,
+    /// `file::file_identity` when cached: a file replaced under the same name (a sync client's
+    /// rename over it, with the remote's length and mtime) is read again.
+    id: Option<(u64, u128)>,
     entry: Entry,
 }
 
@@ -166,6 +176,9 @@ enum Place<'a> {
     Loose,
     Seg(&'a str),
     Snap(&'a str),
+    /// In a sync client's copy of a branch directory under `segments/` (spec §3.6.1, Gitea
+    /// #50): every file is a conflict copy of that provider's.
+    Conflicted(Provider),
     /// Directly in `compaction/`.
     Compaction,
 }
@@ -235,10 +248,15 @@ impl Scanner {
                         .and_then(|n| n.to_str())
                         .and_then(crate::conflict_names::classify_branch_dir);
                     w.out.push(Entry::Foreign {
-                        path,
+                        path: path.clone(),
                         conflict_copy,
                         content: None,
                     });
+                    // A conflicted segments directory is entered, one level, so the
+                    // records of its segments reach quarantine like any conflict copy's.
+                    if let Some(p) = conflict_copy.filter(|_| is_seg) {
+                        file::conflicted_dir(&mut w, &path, p);
+                    }
                     continue;
                 };
                 listed.push(path.clone());
@@ -351,6 +369,7 @@ fn list(dir: &Path) -> io::Result<Vec<(PathBuf, fs::Metadata)>> {
 thread_local! {
     static HOOKED: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
     static LOCKED: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+    static PENDING_DELETE: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
     static READS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static REFRESHES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static KEEP_PROBES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -382,15 +401,42 @@ fn hooked_placeholder(path: &Path) -> bool {
     }
 }
 
-/// Whether a read of `path` fails as with a transient error (test hook [`lock_for_test`]).
+/// Whether a read of `path` fails as with a transient error (test hooks [`lock_for_test`],
+/// [`pending_deletion_for_test`]).
 fn hooked_locked(path: &Path) -> bool {
     #[cfg(any(test, feature = "test-hooks"))]
-    return LOCKED.with(|h| h.borrow().iter().any(|p| p == path));
+    return LOCKED.with(|h| h.borrow().iter().any(|p| p == path)) || hooked_pending_deletion(path);
     #[cfg(not(any(test, feature = "test-hooks")))]
     {
         let _ = path;
         false
     }
+}
+
+/// Whether a stat of `path` fails as for a file pending deletion (test hook
+/// [`pending_deletion_for_test`]).
+fn hooked_pending_deletion(path: &Path) -> bool {
+    #[cfg(any(test, feature = "test-hooks"))]
+    return PENDING_DELETE.with(|h| h.borrow().iter().any(|p| p == path));
+    #[cfg(not(any(test, feature = "test-hooks")))]
+    {
+        let _ = path;
+        false
+    }
+}
+
+/// `(len, mtime)` of a file the scan could not use (damaged, incomplete or locked), read
+/// again after the scan to tell whether it changes; `(0, None)` when even a stat fails, as on
+/// Windows for a file pending deletion (`crate::verify::DamageSeen::observe`).
+pub(crate) fn stat_now(path: &Path) -> (u64, Option<SystemTime>) {
+    if hooked_pending_deletion(path) {
+        return (0, None);
+    }
+    let m = fs::metadata(path).ok();
+    (
+        m.as_ref().map_or(0, fs::Metadata::len),
+        m.and_then(|m| m.modified().ok()),
+    )
 }
 
 /// Test hook: on this thread, scans read `path` as momentarily locked (a transient error, as
@@ -403,6 +449,22 @@ pub fn lock_for_test(path: &Path, locked: bool) {
         let mut h = h.borrow_mut();
         h.retain(|p| p != path);
         if locked {
+            h.push(path.to_path_buf());
+        }
+    });
+}
+
+/// Test hook: on this thread, `path` behaves as a file deleted while another client still
+/// holds it open (Windows: pending deletion): it is still listed, but every read fails as
+/// with a transient error and a stat after the listing fails too, so it is seen without
+/// length or mtime. `false` undoes it.
+#[cfg(any(test, feature = "test-hooks"))]
+#[doc(hidden)]
+pub fn pending_deletion_for_test(path: &Path, pending: bool) {
+    PENDING_DELETE.with(|h| {
+        let mut h = h.borrow_mut();
+        h.retain(|p| p != path);
+        if pending {
             h.push(path.to_path_buf());
         }
     });

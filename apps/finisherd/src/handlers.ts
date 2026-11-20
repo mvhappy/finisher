@@ -1,6 +1,6 @@
 // `FinRpcs` handlers. Every failure reaches the client as `FinError { code, message, details, fix }`.
 import { randomBytes } from "node:crypto";
-import { type FinError, FinRpcs, PROTOCOL_VERSION } from "@finisher/contracts";
+import { type FinError, FinRpcs } from "@finisher/contracts";
 import { Effect, Option, Stream } from "effect";
 import { SERVER_VERSION } from "./config.ts";
 import { HandshakeTag, revokeSelf } from "./auth/handshake.ts";
@@ -17,6 +17,8 @@ import { settingsHandlers } from "./net/settings-rpc.ts";
 import { EnvironmentTag, envMoved } from "./env/descriptor.ts";
 import { envHandlers } from "./env/rpc.ts";
 import { chainOf, credentialOf, withChain, writeGuardOf } from "./chain/chain.ts";
+import { byIdAnswer, createProject, openTarget, projectListHandlers } from "./project-list.ts";
+import { patchStream } from "./patch-stream.ts";
 import { withoutVia } from "./chain/client-via.ts";
 import { AuditTag } from "./control/audit.ts";
 import { ConnectionRegistryTag, ConnectionsTag } from "./connections.ts";
@@ -65,7 +67,7 @@ import { commandHandlers, PluginCommandsTag } from "./plugins/host/command-rpc.t
 import { SvgChecksTag } from "./media/svg-check.ts";
 import { TemplateChecksTag } from "./media/template-check.ts";
 import { txToCommit } from "./plugins/host/commit-channel.ts";
-import type { PluginCommandRunRequest } from "@finisher/core-types";
+import type { CommittedTx, PluginCommandRunRequest } from "@finisher/core-types";
 import { PluginsTag } from "./plugins/registries.ts";
 import { assetProbe } from "./handlers-asset.ts";
 import { ProjectRegistry } from "./projects.ts";
@@ -175,6 +177,8 @@ export const HandlersLive = FinRpcs.toLayer(
     const mediaDeps = { registry, engine };
     // 6B-1 Task 14: the server's one capability cache and its proxy service, when it has them.
     const mediaProxy = Option.getOrUndefined(yield* Effect.serviceOption(MediaProxyTag));
+    // 6E Task 25: the vetted-originals record (probes noted, commits matched), where media runs.
+    const vetted = mediaProxy?.vetted;
     const capabilitiesOf = mediaProxy?.capabilities ?? mediaCapabilities(mediaDeps);
     const proxiesOf = <A>(f: (p: ProxyService) => Effect.Effect<A, FinError>): Effect.Effect<A, FinError> =>
       mediaProxy === undefined ? Effect.fail(finError("SERVER_UNAVAILABLE", "proxies are not served here", { feature: "mediaProxy" })) : f(mediaProxy.proxies);
@@ -232,8 +236,8 @@ export const HandlersLive = FinRpcs.toLayer(
       "server.hello": (req, { client }) =>
         guard(
           "server.hello",
-          Effect.map(handshake.hello(connections.get(client.id), connections.endpoint(), req), (proof) => ({
-            protocolVersion: PROTOCOL_VERSION,
+          Effect.map(handshake.hello(connections.get(client.id), connections.endpoint(), req), ({ protocolVersion, ...proof }) => ({
+            protocolVersion,
             serverVersion: SERVER_VERSION,
             capabilities: CAPABILITIES,
             ...proof,
@@ -381,15 +385,15 @@ export const HandlersLive = FinRpcs.toLayer(
         ),
       // Paths are absolute and normalised, or `INVALID_PATH` (5A Decision 35), counted in rpc.stats.
       "project.create": ({ dir, name, rate, idemKey }) =>
-        guard("project.create", Effect.flatMap(requireAbsolute("dir", dir), (d) => registry.create(d, name, rate, idemKey))),
+        guard("project.create", createProject(admin.control.serverData, { dir, name, rate, idemKey }, registry.create)), // without `dir`: in the server's project folder (#318)
       // The chain resolved `dir` to its real path and read the project it names: the registry
       // opens only that project, and only attaches when loading needed a scope not checked (H2).
-      "project.open": ({ dir, relocate }, options) =>
+      "project.open": ({ dir, relocate, projectId }, options) =>
         guard(
           "project.open",
-          Effect.flatMap(requireAbsolute("dir", dir), (d) => {
+          Effect.flatMap(openTarget(dir, projectId, chainOf(options)?.openedProject), (d) => {
             const c = chainOf(options);
-            return registry.open(d, relocate, { projectId: c?.openedProject, attachOnly: c?.facts.attached === true });
+            return byIdAnswer(projectId, registry.open(d, relocate, { projectId: c?.openedProject, attachOnly: c?.facts.attached === true }));
           }).pipe(
             // A project open means looks are coming: a media worker is started now (a family or
             // a pool that cannot, or an engine that is closing, is nothing the caller needs).
@@ -400,13 +404,14 @@ export const HandlersLive = FinRpcs.toLayer(
       // SVG checked in `media.svgCheck`'s throwaway worker and its unpinned fonts refused
       // (`handlers-asset.ts`).
       "asset.probe": ({ projectId, path, as, branch }, options) =>
-        guard("asset.probe", assetProbe({ registry, projects, ...(svgChecks === undefined ? {} : { svgChecks }), ...(templateChecks === undefined ? {} : { templateChecks }) }, chainOf(options)?.principal, projectId, path, as, branch)),
+        guard("asset.probe", assetProbe({ registry, projects, ...(svgChecks === undefined ? {} : { svgChecks }), ...(templateChecks === undefined ? {} : { templateChecks }), ...(vetted === undefined ? {} : { vetted }) }, chainOf(options)?.principal, projectId, path, as, branch)),
       // The chain already strips a client's `via`; this is the backstop for a chainless caller.
       // The plugin host's own commit (sp8b Task 9, `commit-channel.ts`) adds its `via`, or checks
       // everything and commits nothing for a dry run.
       "tx.commit": ({ projectId, tx, generation }, options) => {
         const sent = txToCommit(tx, options, withoutVia);
-        return guard("tx.commit", withMeta(options, (m) => ("dryRun" in sent ? Effect.succeed(sent as never) : registry.commit(projectId, sent.tx, generation, m, { principal: chainOf(options)?.principal, projects }))));
+        const vet = (c: CommittedTx) => vetted?.committed(projectId, chainOf(options)?.principal, c, projects.dirOf(projectId)) ?? Effect.void;
+        return guard("tx.commit", withMeta(options, (m) => ("dryRun" in sent ? Effect.succeed(sent as never) : Effect.tap(registry.commit(projectId, sent.tx, generation, m, { principal: chainOf(options)?.principal, projects }), vet))));
       },
       "snapshot.get": ({ projectId, branch }) => guard("snapshot.get", registry.snapshot(projectId, branch)),
       // Errors (unknown project, bad range) travel in the stream's error channel.
@@ -414,6 +419,7 @@ export const HandlersLive = FinRpcs.toLayer(
         registry
           .subscribe(projectId, branch, fromRev, generation)
           .pipe(Stream.catchDefect((defect) => Stream.fail(toFinError(defect)))),
+      "patches.subscribe": ({ projectId, branch, fromRev, generation }) => patchStream(registry.subscribe, projectId, branch, fromRev, generation).pipe(Stream.catchDefect((defect) => Stream.fail(toFinError(defect)))),
       "project.events": ({ projectId }) =>
         registry.events(projectId).pipe(Stream.catchDefect((defect) => Stream.fail(toFinError(defect)))),
       "project.status": ({ projectId }) => guard("project.status", registry.status(projectId)),
@@ -552,7 +558,8 @@ export const HandlersLive = FinRpcs.toLayer(
       ...hooksHandlers({ guard, hooks: agentRuntime.hooks, dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id) }),
       ...savedPromptHandlers({ guard, runtime: agentRuntime.runtime, principalOf, hooks: agentRuntime.hooks, prompts: new SavedPrompts({ serverData: agentRuntime.rules.serverData, roles: agentRuntime.roles, dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id), trustOf: (id) => agentRuntime.ruleStore.trustOf(id) }) }),
       // 5B: pairing, devices, settings writes and the environment.
-      ...reviewHandlers({ guard, reviews, projects, audit, transport: connections.transport, roles: () => new Set(agentRuntime.roles.keys()) }),
+      ...projectListHandlers({ guard, registry }),
+      ...reviewHandlers({ guard, reviews, projects, audit, transport: connections.transport, roles: () => new Set(agentRuntime.roles.keys()), sessionOf: (p) => reach.sessionOf(p) }),
       ...deviceHandlers({ guard, pairing, access: deviceAccess, connections }),
       ...settingsHandlers({
         guard,

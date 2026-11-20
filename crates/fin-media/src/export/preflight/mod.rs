@@ -11,7 +11,9 @@
 //!   the policy: no `gpu` encoder for an export, no built-in HEVC, never another codec), the
 //!   output size (`fit::output_size`) and, for H.264, the level (`fit::h264_level`), merged
 //!   into one refusal whose `missing` lists each problem. The level refusal gains the
-//!   template's name and, in its `missing` row, the profile and the highest level (`62`).
+//!   template's name and, in its `missing` row, the profile and the highest level (`62`); a
+//!   level Table A-1 has but no candidate encoder signals (`fit::h264_level_within`: past 5.2
+//!   on VideoToolbox) is the same refusal, its row naming the encoders' highest level.
 //! - **range** (`INVALID_RANGE`): `jobs::RenderRange::of` over the facts' range.
 //! - **destination** (`EXPORT_DESTINATION`): the problem `finisherd` found (`exists`,
 //!   `protected`, `notWritable`, `name`) and free space: below [`size_cap`] on the
@@ -136,9 +138,6 @@ pub struct PreflightReport {
     pub warnings: Vec<CoreError>,
 }
 
-/// The highest H.264 level (`level_idc`): Table A-1 ends at 6.2.
-const MAX_H264_LEVEL: u8 = 62;
-
 /// The refusals and warnings of `f`, in Decision 9's order.
 pub fn check(f: &PreflightFacts) -> PreflightReport {
     let mut r = PreflightReport::default();
@@ -237,9 +236,13 @@ fn template(f: &PreflightFacts, r: &mut PreflightReport) -> Option<Shape> {
     let os = f.os.unwrap_or_else(Os::current);
     let view = f.caps_view();
     let mut errs = Vec::new();
-    if let Err(e) = choose::encoders_for(t, &view, os, f.purpose.encode_purpose()) {
-        errs.push(e);
-    }
+    let chosen = match choose::encoders_for(t, &view, os, f.purpose.encode_purpose()) {
+        Ok(c) => Some(c),
+        Err(e) => {
+            errs.push(e);
+            None
+        }
+    };
     let res = f.render.resolution;
     let timeline = Size::new(res.width, res.height);
     let rate = f.render.range.rate;
@@ -248,10 +251,20 @@ fn template(f: &PreflightFacts, r: &mut PreflightReport) -> Option<Shape> {
         Err(e) => errs.push(e),
         Ok(size) => {
             let video = fit::bitrate(t, size, rate);
-            if t.video.codec == VideoCodec::H264
-                && let Err(e) = fit::h264_level(size, rate, video)
-            {
-                errs.push(level_refusal(t, e));
+            if t.video.codec == VideoCodec::H264 {
+                match fit::h264_level(size, rate, video) {
+                    Err(e) => errs.push(level_refusal(t, e, fit::H264_MAX_LEVEL)),
+                    Ok(level) => {
+                        let backends: Vec<&str> = (chosen.iter())
+                            .flat_map(|c| c.video.candidates.iter())
+                            .map(|c| c.backend.as_str())
+                            .collect();
+                        if let Err(e) = fit::h264_level_within(level, &backends) {
+                            let top = e.details["missing"][0]["level"].clone();
+                            errs.push(level_refusal(t, e, top));
+                        }
+                    }
+                }
             }
             let vp = fit::fit_inside(timeline, size);
             if vp.has_bars() {
@@ -266,12 +279,12 @@ fn template(f: &PreflightFacts, r: &mut PreflightReport) -> Option<Shape> {
     shape
 }
 
-/// Task 3's level refusal with the template's name, its profile and the highest level.
-fn level_refusal(t: &FormatTemplate, mut e: CoreError) -> CoreError {
+/// A level refusal with the template's name, its profile and the highest level `top`.
+fn level_refusal(t: &FormatTemplate, mut e: CoreError, top: impl Into<Value>) -> CoreError {
     e.details["template"] = json!(t.name);
     if let Some(row) = e.details["missing"].get_mut(0) {
         row["profile"] = json!(t.video.profile);
-        row["level"] = json!(MAX_H264_LEVEL);
+        row["level"] = top.into();
     }
     e.message = format!("{}: {}", t.name, e.message);
     e

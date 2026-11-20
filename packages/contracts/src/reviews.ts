@@ -90,6 +90,12 @@ export const ReviewItemSchema = Schema.Struct({
   /** Made by the server after a move or a reset, not requested (Decision 22). */
   rederived: Schema.Boolean,
   subject: Schema.optional(Schema.Unknown),
+  /**
+   * A `branchReview` that is one writer's review of a branch several sessions write (arch D42,
+   * #307): the record author `agent:<role>:<sessionId>` whose records it covers. Absent: the
+   * whole branch (a person's request, a re-derived item, every item before reviews 0003).
+   */
+  author: Schema.optional(Schema.String),
 });
 export type ReviewItem = typeof ReviewItemSchema.Type;
 

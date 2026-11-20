@@ -35,6 +35,9 @@ use crate::unix::foreign::Seen;
 use crate::unix::watchdog::Watchdog;
 use crate::{GroupId, GroupSpec, KillTree, LogFn};
 
+/// How long [`CgroupRoot::setup`] retries a busy root before falling back to process groups.
+const BUSY_WAIT: Duration = Duration::from_secs(2);
+
 static NEXT_DIR: AtomicU64 = AtomicU64::new(1);
 /// The tasks allowed per process of `job_limits.active_processes` (see the module doc).
 pub(crate) const TASKS_PER_PROCESS: u32 = 256;
@@ -163,11 +166,25 @@ impl CgroupRoot {
     }
 
     /// Moves this process into `<cg>/host`, enables the controllers on `<cg>` and `<cg>/jobs`.
+    ///
+    /// Enabling them on `<cg>` fails `EBUSY` while `<cg>` itself holds a task. Writing
+    /// `cgroup.procs` moves every thread, but a thread still exiting (one of a host just
+    /// dropped, say) is not moved and keeps `<cg>` busy for a moment; a thread started during
+    /// the move lands in `<cg>` too. So the move and the enable are retried together on
+    /// `EBUSY` for up to [`BUSY_WAIT`].
     pub fn setup(&self) -> io::Result<()> {
         let host = self.dir.join("host");
         mkdir(&host)?;
-        fs::write(host.join("cgroup.procs"), std::process::id().to_string())?;
-        self.enable(&self.dir)?;
+        let until = Instant::now() + BUSY_WAIT;
+        loop {
+            fs::write(host.join("cgroup.procs"), std::process::id().to_string())?;
+            match self.enable(&self.dir) {
+                Err(e) if e.raw_os_error() == Some(libc::EBUSY) && Instant::now() < until => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                r => break r?,
+            }
+        }
         mkdir(&self.jobs())?;
         self.enable(&self.jobs())
     }

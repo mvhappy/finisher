@@ -78,6 +78,7 @@ mod plugin_calls;
 mod private_dir;
 mod private_file;
 mod qr;
+mod read_beneath;
 mod registry;
 mod sandbox;
 mod sandbox_acl;
@@ -116,6 +117,7 @@ pub use pipe_client::{PipeClient, PipeOpenFlags, pipe_client_open_flags};
 pub use pipe_server::{PipeOptions, PipeServer};
 pub use private_dir::{PrivateDirReport, check_private_dir, make_private_dir};
 pub use private_file::{PrivateFile, create_private_file};
+pub use read_beneath::{ReadBeneathTask, read_beneath};
 pub use registry::{Registry, validate_manifest};
 pub use server_lock::{
     ServerIdentityReport, ServerLock, lock_exclusive, server_id, server_identity,

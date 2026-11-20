@@ -4,11 +4,12 @@
 // (plugin@version, project, authority key) (`keys.ts`, `authority.ts`); the process gets
 // `childEnv()`, the protocol version and its key's private temp and nothing else (no
 // `FamilySpec.env`, no credential, no socket to finisherd: 5C passes only stdio), its caller's
-// `pluginData` directory when `fs pluginData` is granted, 2 GiB of memory, 8 processes and
+// holder's `pluginData` directory when `fs pluginData` is granted (`plugin-data.ts`), 2 GiB of memory, 8 processes and
 // 1,024 open files. 5C's worker codes become the plugin codes of spec §13 when a job fails.
 import { type FinErrorData, JOB_ERROR_CODES } from "@finisher/contracts";
 import { FIN_ERROR_CODES } from "../../console/exit-codes.ts";
-import { type AuthorityGenerations, jobAuthority, jobDataDir, memoryGenerations } from "./authority.ts";
+import { type AuthorityGenerations, memoryGenerations } from "./authority.ts";
+import { holderOfClass, jobDataDir } from "./plugin-data.ts";
 import { childEnv } from "../../env.ts";
 import { finError } from "../../errors.ts";
 import type { FamilySpec, KindRegistry, MemoryRule, ProgramSpec } from "../../jobs/kinds.ts";
@@ -35,6 +36,9 @@ export interface PluginFamilyDeps {
   readonly rootSessionOf?: RootSessionOf;
   /** The classes' policy generations (`storedGenerations` in the server; all 0 when omitted). */
   readonly generations?: AuthorityGenerations;
+  /** Whether a holder's `pluginData` directory is refused (an ended holder, an unmoved one; `plugin-data.ts`). */
+  readonly refuseData?: (holder: string, path: string) => boolean;
+
   /**
    * Told every key a process is started for (its temp directory is removed once it stops);
    * `coldJob`: the job a cold process was started for (its calls check that key, Task 7).
@@ -115,8 +119,8 @@ export function pluginProgram(deps: PluginFamilyDeps, job: Parameters<typeof plu
         // The one package in the store; Node itself outside server data.
         { path: rt.storeDir, mode: "read" },
         ...(rt.runtime === "node" ? [{ path: rt.path, mode: "read" as const }] : []),
-        // With `fs pluginData`, the caller's data directory in its mode (7C's `plugin_input`
-        // takes exactly `plugins/data/…` or `plugins/authdata/…`; audit PLUG-2).
+        // With `fs pluginData`, the holder's data directory in its mode (7C's `plugin_input`
+        // takes exactly `plugins/pdata/@pub/name/<project|_>/<holder>`; audit PLUG-2, #310).
         ...(data === undefined ? [] : [{ path: data.path, mode: data.write ? ("readWrite" as const) : ("read" as const) }]),
       ],
       limits: PLUGIN_LIMITS,
@@ -125,13 +129,12 @@ export function pluginProgram(deps: PluginFamilyDeps, job: Parameters<typeof plu
 }
 
 /**
- * `PluginContext.dirs.data` of `job` (spec §5.1; Task 7 names it in the context): the caller's
- * `pluginData` directory for the job's authority, created on this first use; `undefined`
- * without an `fs pluginData` grant.
+ * `PluginContext.dirs.data` of `job` (spec §5.1; Task 7 names it in the context): its holder's
+ * `pluginData` directory (the holder of the job's class, arch D53), created on this first use;
+ * `undefined` without an `fs pluginData` grant or when `refuseData` refuses it.
  */
-export function pluginDataFor(deps: Pick<PluginFamilyDeps, "serverData" | "rootSessionOf" | "generations">, job: Parameters<typeof pluginWarmKey>[0]): { readonly path: string; readonly write: boolean } | undefined {
-  const authority = jobAuthority(job, principalClass(job.owner, deps.rootSessionOf), deps.generations ?? memoryGenerations());
-  return jobDataDir(deps.serverData, job, authority);
+export function pluginDataFor(deps: Pick<PluginFamilyDeps, "serverData" | "rootSessionOf" | "refuseData">, job: Parameters<typeof pluginWarmKey>[0]): { readonly path: string; readonly write: boolean; readonly holder: string } | undefined {
+  return jobDataDir(deps.serverData, job, holderOfClass(principalClass(job.owner, deps.rootSessionOf)), deps.refuseData);
 }
 
 export function pluginFamily(deps: PluginFamilyDeps): FamilySpec {

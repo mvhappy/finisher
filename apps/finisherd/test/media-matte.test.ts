@@ -116,7 +116,7 @@ describe("the kinds", () => {
     expect(validateJobParams(MEDIA_TEST_MATTE_PRODUCER, 1, { frames: 2, width: 64, height: 64 })).toMatchObject({ ok: true });
     const r = makeKindRegistry();
     const no = () => Effect.die(0);
-    registerMediaKinds(r, { serverData: "/sd", projects: { prepareMediaJob: no, dirOf: () => undefined, onBranch: no, snapshot: no, commit: no, txGet: no, branches: no, ensure: no } });
+    registerMediaKinds(r, { serverData: "/sd", projects: { prepareMediaJob: no, dirOf: () => undefined, onBranch: no, snapshot: no, commit: no, txGet: no, branches: no, ensure: no, resolveBranch: no } });
     expect(r.kind(MEDIA_MATTE_ENCODE)?.warm).toBe(false);
     expect(r.kind(MEDIA_TEST_MATTE_PRODUCER)?.warm).toBe(false);
   });
@@ -152,8 +152,8 @@ async function setup(opts: { serverData?: string; journal?: boolean } = {}) {
   const st = matteStagings(t.engine, serverData);
   stagings.push(st);
   const deps = { registry: p.registry, engine: t.engine, stagings: st };
-  const encode = (txId: string, hasProducer = true, meta: CallMeta = caller()) =>
-    Effect.runPromise(matteEncode(deps as never, OWNER, meta, { projectId: p.projectId, source: "a1", branch: "main", txId, author: "test" }, hasProducer));
+  const encode = (txId: string, hasProducer = true, meta: CallMeta = caller(), author = "test") =>
+    Effect.runPromise(matteEncode(deps as never, OWNER, meta, { projectId: p.projectId, source: "a1", branch: "main", txId, author }, hasProducer));
   return { p, t, serverData, encode };
 }
 
@@ -216,6 +216,11 @@ describe("the job", () => {
     const jobs = t.engine.list({}).jobs.length;
     const again = (await encode("txm2")) as Record<string, unknown>;
     expect(again).toEqual({ asset: first.asset, path: first.path, rev: first.rev, txId: "txm2" });
+    expect(t.engine.list({}).jobs.length).toBe(jobs);
+    // Another author's retry of the key is refused naming both, never answered (D3, #305).
+    const theirs = (await Effect.runPromise(Effect.flip(Effect.tryPromise({ try: () => encode("txm2", true, caller(), "bob"), catch: (x) => x as FinError })))) as FinError;
+    expect(theirs.code).toBe("IDEM_KEY_REUSED");
+    expect(theirs.details).toMatchObject({ txId: "txm2", author: "test", requestedAuthor: "bob" });
     expect(t.engine.list({}).jobs.length).toBe(jobs);
     // A txId another command committed is refused, never answered as a matte.
     const e = (await Effect.runPromise(Effect.flip(Effect.tryPromise({ try: () => encode("t0"), catch: (x) => x as FinError })))) as FinError;
