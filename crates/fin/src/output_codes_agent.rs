@@ -42,8 +42,8 @@ pub(super) const AGENT_VALIDATION_CODES: &[&str] = &[
     // cap; a file `workspace_write {mode: create}` finds already there.
     "FILE_TOO_LARGE",
     // 7G (reserved by Task 1): `asset.update` refused (`details.reason`: `kindChanged`,
-    // `tooShort`, `slotsMissing`, `sameContent`); a `fin guide` topic the server does not have
-    // (`details.topic`, `topics`).
+    // `fontPinned`, `tooShort`, `slotsMissing`, `sameContent`); a `fin guide` topic the server
+    // does not have (`details.topic`, `topics`).
     "ASSET_UPDATE_INVALID",
     "GUIDE_TOPIC_UNKNOWN",
 ];
