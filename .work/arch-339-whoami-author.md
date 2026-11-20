@@ -1,7 +1,7 @@
 # arch-339-whoami-author
 
 Goal: #339, fin learns its stamped author from auth.whoami and refuses another author's keyed record (owner decision (a)).
-Status: review fixes in (rustfmt, strict whoami answer, testable cache, plugin command author test); re-review next.
-Next step: Codex review, full set, landing.
+Status: reviewed (Codex twice, no blockers), full set run; landing.
+Next step: land.
 Blockers/questions: none.
-Last verification: 2026-11-20 fmt check, cargo test -p fin, clippy -p fin, vitest plugins-commands-server + stamped-author + agent-credentials, typecheck: all pass.
+Last verification: 2026-11-20 full set: pnpm test 5658 pass, gates 42/42, e2e pass, clippy clean, cargo test pass but two fin-workers flakes (#348, #381); after merging integration: typecheck, vitest 90/90, cargo test -p fin, workspace clippy, gates 42/42.
