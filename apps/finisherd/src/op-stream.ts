@@ -278,7 +278,13 @@ export function opStream<T extends { readonly rev: number } = CommittedTx>(
             behind = false;
             const h = yield* Effect.result(retryBusy(onOpen<number>(projectId, async (e) => String(await e.head(branch)))));
             if (h._tag === "Failure") ending = h.failure;
-            else if (h.success > last) fillTo = h.success;
+            else if (h.success > last) {
+              // What reached the hub during the head read goes first (a rewind's marker moves
+              // `known` before the log is read: #347 review), then the log up to the head.
+              inbox = [...(yield* PubSub.takeUpTo(live, BATCH_RECORDS))];
+              while (inbox.length > 0 && fillTo === undefined && ending === undefined && out.length < BATCH_RECORDS) ending = look(inbox.shift()!);
+              if (ending === undefined) fillTo = Math.max(fillTo ?? 0, h.success);
+            }
             continue;
           }
           if (inbox.length === 0) {

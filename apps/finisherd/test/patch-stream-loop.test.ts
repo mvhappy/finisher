@@ -12,7 +12,7 @@ const rec = (rev: number) => ({ rev, tx: { txId: `t${rev}`, branch: "main" }, bi
 const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
 
 /** A fake engine whose pages honour `maxBytes` (at least one patch), counted, optionally held. */
-type At = { generation: Generation; head: number; pad: number; hold?: Promise<void>; closed?: boolean; afterRead?: (() => void) | undefined };
+type At = { generation: Generation; head: number; pad: number; hold?: Promise<void>; closed?: boolean; afterRead?: (() => void) | undefined; headHold?: Promise<void> | undefined };
 function fake(at: At, capacity = 16) {
   const hubs = new Hubs(capacity);
   let reads = 0;
@@ -38,10 +38,17 @@ function fake(at: At, capacity = 16) {
       return answer;
     },
   };
-  const engine = { head: async () => at.head } as never;
+  let heads = 0;
+  const engine = {
+    head: async () => {
+      heads += 1;
+      await at.headHold;
+      return at.head;
+    },
+  } as never;
   const call = <A>(f: (e: never) => Promise<string>) => Effect.tryPromise({ try: async () => JSON.parse(await f(engine)) as A, catch: (e) => e as FinError });
   const deps = { hubs, resolveBranch: (_p: string, b: string) => Effect.succeed(b), on: <A>(_p: string, f: (e: never) => Promise<string>) => call<A>(f), onOpen: <A>(_p: string, f: (e: never) => Promise<string>) => call<A>(f), released: () => {} };
-  return { hubs, source, deps, reads: () => reads };
+  return { hubs, source, deps, reads: () => reads, heads: () => heads };
 }
 
 describe("patches through the op stream's loop", () => {
@@ -314,6 +321,35 @@ describe("patches through the op stream's loop", () => {
     release();
     await sleep(150);
     expect(f.reads()).toBe(1);
+    // The subscribe's head, then one recovery read of the head.
+    expect(f.heads()).toBe(2);
+    await Effect.runPromise(Fiber.interrupt(fiber));
+  });
+
+  test("a rewind marker that comes during the recovery head read is taken before the log (ops, #347 review)", async () => {
+    const g0 = { incarnation: "i", n: 0 };
+    const g1 = { incarnation: "i", n: 1 };
+    let release!: () => void;
+    const at: At = { generation: g0, head: 9, pad: 0, hold: new Promise<void>((r) => (release = r)) };
+    const f = fake(at, 2);
+    const seen: number[] = [];
+    const fiber = Effect.runFork(Stream.runForEach(opStream(f.deps as never, "p", "main", 9, g0, { ...f.source, live: true }), (p) => Effect.sync(() => seen.push(p.rev))));
+    await sleep(30);
+    // Older notices overflow the hub while the first read is held: a gap, so a recovery head read.
+    for (let i = 0; i < 4; i++) f.hubs.publishTx("p", rec(5), g0);
+    let headRelease!: () => void;
+    at.headHold = new Promise<void>((r) => (headRelease = r));
+    release();
+    await sleep(30);
+    // While that head read is in flight: rev 10 is rewound (none reported) and rewritten at g1.
+    f.hubs.rewind("p", "main", 10, historyRewound({ branch: "main", rev: 10 }), g1);
+    at.generation = g1;
+    at.head = 10;
+    at.headHold = undefined;
+    headRelease();
+    await sleep(150);
+    expect(seen).toEqual([10]);
+    expect(fiber.pollUnsafe()).toBeUndefined();
     await Effect.runPromise(Fiber.interrupt(fiber));
   });
 });
