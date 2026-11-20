@@ -11,7 +11,7 @@ import { Effect, PubSub, Stream } from "effect";
 import type { Engine } from "@finisher/fin-node";
 import { retryBusy } from "./busy-retry.ts";
 import { finError } from "./errors.ts";
-import { type Ending, follower, type Hubs, type Stamped } from "./hubs.ts";
+import { type Ending, follower, gapless, type Hubs, type Stamped } from "./hubs.ts";
 
 /** The most records one batch (one RPC chunk) holds. */
 export const BATCH_RECORDS = 256;
@@ -74,7 +74,10 @@ export interface StreamSource<T extends { readonly rev: number }> {
 /** `ops.subscribe`'s: the log's records, live ones as they come. */
 export const OPS_SOURCE: StreamSource<CommittedTx> = { page: (e, branch, after) => e.opsSinceAt(branch, after, PAGE_RECORDS), key: "ops", live: true };
 
-/** The generation a subscriber accounts for; `n` absent: any of the incarnation (after a rebuild it passed). */
+/**
+ * The generation a subscriber accounts for; `n` absent: a rebuild it passed, until its next log
+ * read pins it (#347): nothing is sent in between, so a later rewind is checked again.
+ */
 export type Known = { readonly incarnation: string; readonly n?: number | undefined };
 
 const sameAs = (g: Generation, known: Known): boolean => g.incarnation === known.incarnation && (known.n === undefined || g.n === known.n);
@@ -142,6 +145,10 @@ export function opStream<T extends { readonly rev: number } = CommittedTx>(
       // Subscribe before reading the backlog: a commit landing in between is then
       // both in the backlog and on the hub, and the rev filter below drops the copy.
       const live = yield* PubSub.subscribe(channel.pubsub);
+      // Publication numbers since subscribing (no yield in between): an item that shows a gap means
+      // the sliding hub dropped some, maybe a commit's only notice (#347): the head is read then.
+      const lost = gapless(channel);
+      let behind = false;
       // The head is read before the backlog; a rewind landing in between is caught by the
       // generation check below. This first read may reopen the project; every later one is on
       // the engine open now (`onOpen`, NODE-9), and every one re-resolves it.
@@ -178,6 +185,8 @@ export function opStream<T extends { readonly rev: number } = CommittedTx>(
 
       /** `read`'s records above `last` up to `fillTo`; a read at another generation is the ending. */
       const take = (read: Read<T>): FinError | undefined => {
+        // After a rebuild (`n` absent) the first read of the same incarnation pins the generation (#347).
+        if (known.n === undefined && sameAs(read.generation, known)) known = read.generation;
         if (!sameAs(read.generation, known)) {
           // A log rewound or rebuilt since this subscriber's view holds other history: the
           // stream ends before any of it (its own ending may not have reached the hub yet).
@@ -201,8 +210,14 @@ export function opStream<T extends { readonly rev: number } = CommittedTx>(
       const look = (item: Stamped<CommittedTx>): FinError | undefined => {
         const ended = check(item, last, known);
         if (ended !== undefined) return ended;
+        if (lost(item)) behind = true;
         const c = item.value;
         if (c === undefined || c.rev <= last) return undefined;
+        // Unpinned after a rebuild (#347): never sent from the hub; the log read pins the generation.
+        if (known.n === undefined) {
+          fillTo = Math.max(fillTo ?? 0, c.rev);
+          return undefined;
+        }
         if (item.generation !== undefined && !sameAs(item.generation, known)) {
           // NODE-6: a record written at a generation this subscriber has not seen the ending
           // for (a write's answer can reach the loop before the rewind event that preceded it).
@@ -256,6 +271,14 @@ export function opStream<T extends { readonly rev: number } = CommittedTx>(
             }
             mismatches = 0;
             ending = read._tag === "Success" ? take(read.success) : read.failure;
+            continue;
+          }
+          // The hub dropped items (#347): read the head on the engine open now (never reopening, NODE-9), and the log up to it.
+          if (behind && inbox.length === 0 && stale === undefined) {
+            behind = false;
+            const h = yield* Effect.result(retryBusy(onOpen<number>(projectId, async (e) => String(await e.head(branch)))));
+            if (h._tag === "Failure") ending = h.failure;
+            else if (h.success > last) fillTo = h.success;
             continue;
           }
           if (inbox.length === 0) {

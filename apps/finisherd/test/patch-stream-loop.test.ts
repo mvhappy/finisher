@@ -257,4 +257,63 @@ describe("patches through the op stream's loop", () => {
     clearInterval(dup);
     expect(result).toMatchObject({ code: "HISTORY_REWOUND", details: { reason: "GENERATION" } });
   });
+
+  for (const live of [true, false]) {
+    test(`a commit's notice pushed out of the hub by older ones is still delivered (${live ? "ops" : "patches"}, #347)`, async () => {
+      const g0 = { incarnation: "i", n: 0 };
+      let release!: () => void;
+      const at: At = { generation: g0, head: 9, pad: 0, hold: new Promise<void>((r) => (release = r)) };
+      const f = fake(at, 2);
+      const seen: number[] = [];
+      const fiber = Effect.runFork(Stream.runForEach(opStream(f.deps as never, "p", "main", 9, g0, { ...f.source, live }), (p) => Effect.sync(() => seen.push(p.rev))));
+      await sleep(30);
+      // While its first read is held: rev 10, then older notices push it out of the 2-slot hub.
+      at.head = 10;
+      f.hubs.publishTx("p", rec(10), g0);
+      for (let i = 0; i < 4; i++) f.hubs.publishTx("p", rec(5), g0);
+      // The held read saw the log before rev 10.
+      at.head = 9;
+      at.afterRead = () => {
+        at.head = 10;
+        at.afterRead = undefined;
+      };
+      release();
+      await sleep(200);
+      expect(seen).toEqual([10]);
+      await Effect.runPromise(Fiber.interrupt(fiber));
+    });
+  }
+
+  test("after a rebuild, a patch of a later rewind without its marker is never sent (#347)", async () => {
+    const at: At = { generation: { incarnation: "a", n: 0 }, head: 0, pad: 0 };
+    const f = fake(at);
+    const seen: number[] = [];
+    const ended = Effect.runPromise(Effect.flip(Stream.runForEach(opStream(f.deps as never, "p", "main", 0, at.generation, f.source), (p) => Effect.sync(() => seen.push(p.rev)))));
+    await sleep(30);
+    f.hubs.endAll("p", 1, (b) => historyRewound({ branch: b, rev: 1, reason: "REBUILT" }), { incarnation: "b" });
+    at.generation = { incarnation: "b", n: 0 };
+    at.head = 2;
+    f.hubs.publishTx("p", rec(2), { incarnation: "b", n: 0 });
+    await sleep(80);
+    expect(seen).toEqual([1, 2]);
+    at.generation = { incarnation: "b", n: 1 };
+    at.head = 3;
+    f.hubs.publishTx("p", rec(3), { incarnation: "b", n: 1 });
+    expect(await ended).toMatchObject({ code: "HISTORY_REWOUND", details: { reason: "GENERATION" } });
+    expect(seen).toEqual([1, 2]);
+  });
+
+  test("a gap with nothing new in the log costs no page read (#347)", async () => {
+    const g0 = { incarnation: "i", n: 0 };
+    let release!: () => void;
+    const at: At = { generation: g0, head: 9, pad: 0, hold: new Promise<void>((r) => (release = r)) };
+    const f = fake(at, 2);
+    const fiber = Effect.runFork(Stream.runDrain(opStream(f.deps as never, "p", "main", 9, g0, f.source)));
+    await sleep(30);
+    for (let i = 0; i < 4; i++) f.hubs.publishTx("p", rec(5), g0);
+    release();
+    await sleep(150);
+    expect(f.reads()).toBe(1);
+    await Effect.runPromise(Fiber.interrupt(fiber));
+  });
 });
