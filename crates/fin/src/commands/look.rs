@@ -59,7 +59,8 @@ pub struct LookArgs {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub out: Option<String>,
     /// The frame size, e.g. 960x540 (default: the timeline's resolution, scaled down to at
-    /// most 2000 px on its long side, keeping the aspect; name a size for a larger frame).
+    /// most 2000 px on its long side and about 1.3 megapixels, keeping the aspect, so 1920x1080
+    /// and 3840x2160 give 1500x844; name a size for a larger frame).
     #[arg(long, value_name = "WxH")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<String>,
@@ -200,6 +201,8 @@ mod tests {
         assert_eq!(fit_size(4096, 512, 2000, P), Some((2000, 250)));
         assert_eq!(fit_size(4000, 3000, 2000, P), Some((1299, 974)));
         assert_eq!(fit_size(2000, 2000, 2000, P), Some((1125, 1125)));
+        // Near-square portrait rounds to a square: 1125 * 4095 / 4096 = 1124.7 → 1125.
+        assert_eq!(fit_size(4095, 4096, 2000, P), Some((1125, 1125)));
         // An exact half rounds up (not to even): 2001 * 2000 / 4000 = 1000.5.
         assert_eq!(fit_size(4000, 2001, 2000, u32::MAX), Some((2000, 1001)));
         assert_eq!(fit_size(8192, 1, 2000, P), Some((2000, 1)));
@@ -210,7 +213,7 @@ mod tests {
     #[test]
     fn every_default_fit_is_the_largest_within_both_caps() {
         let short_of = |lf: u64, l: u64, s: u64| ((2 * s * lf + l) / (2 * l)).max(1);
-        let sides = (1..=8192u32).step_by(97).chain([2000, 2001, 1500, 1125, 1126, 8192]);
+        let sides = (1..=8192u32).step_by(97).chain([2000, 2001, 1500, 1125, 1126, 4095, 4096, 8192]);
         let sides: Vec<u32> = sides.collect();
         for &w in &sides {
             for &h in &sides {
@@ -221,7 +224,8 @@ mod tests {
                     continue;
                 };
                 assert!(!within, "{w}x{h} fits as it is");
-                assert_eq!(w >= h, fw >= fh, "{w}x{h} keeps its orientation");
+                // Orientation is kept, a fit that rounds to a square excepted.
+                assert!(fw == fh || (w >= h) == (fw >= fh), "{w}x{h} -> {fw}x{fh}");
                 let (lf, sf) = (u64::from(fw.max(fh)), u64::from(fw.min(fh)));
                 assert!(lf * sf <= u64::from(P), "{w}x{h} -> {fw}x{fh}");
                 assert!(lf <= l.min(2000), "{w}x{h} -> {fw}x{fh}");

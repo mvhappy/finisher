@@ -5,14 +5,14 @@
 opaque PNGs (looks, thumbs, sprites) written as RGB. Plan: arch-vision.md Task #362.
 
 ## Status
-- Design decided (Fable review, 2026-11-20); code, tests, specs written.
+- Design decided (Fable); code, tests, specs done; Codex review fixed (e2e pins, help, sweep).
 
 ## Next step
-- Run targeted tests (fin look/images, fin-workers png_out/media_look/media_thumbs, finisherd
-  agent-builtin-images, e2e lib), then the full set, then Codex review, then land.
+- Full set running (debuginfo off, disk watchdog); then re-review, land.
+
 
 ## Blockers/questions
 - None. No overlap with sp7g-* branches.
 
 ## Last verification
-- node --test scripts/e2e/layers-lib.test.mjs: pass.
+- Targeted: fin look/images 6, png_out 4, media_look/thumbs/images/captions/blend, cli_look_fit_online, finisherd images 45, e2e lib: pass.

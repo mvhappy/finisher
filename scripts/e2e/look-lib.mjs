@@ -30,6 +30,12 @@ export function filesDigest(paths) {
 export const machineClass = () => `${process.platform === "win32" ? "windows" : process.platform === "darwin" ? "macos" : process.platform}-${process.arch === "x64" ? "x86_64" : process.arch === "arm64" ? "aarch64" : process.arch}`;
 
 /**
+ * The scenarios' timeline size, named on each look that checks frames at it: a default look is
+ * fitted to about 1.3 MP (#362), so 1080x1920 would be drawn at 844x1500.
+ */
+export const TIMELINE_SIZE = "1080x1920";
+
+/**
  * Decodes an 8-bit, non-interlaced PNG the worker writes, RGBA or (a fully opaque frame, #362)
  * RGB: `{width, height, rgba}`, RGB expanded with alpha 255.
  */

@@ -25,7 +25,7 @@ import { join } from "node:path";
 import { ROOT, WIN, assertEqual, connectWs, fin, live, log, removeTmp, scenarioTmp, startServer, stopServer, waitFor } from "./lib.mjs";
 import { checkGolden } from "./reel-lib.mjs";
 import { realCache, seedFonts } from "./reel-real.mjs";
-import { copyJobAside, filesDigest, finAsync, machineClass } from "./look-lib.mjs";
+import { TIMELINE_SIZE, copyJobAside, filesDigest, finAsync, machineClass } from "./look-lib.mjs";
 import { GOLDEN_DIR, blessing, checkT0, writeStills } from "./layers-lib.mjs";
 import { withAgentsOff } from "./cli-guard.mjs";
 
@@ -97,12 +97,12 @@ const stats = (xs) => {
  * cycling through the looked-at times, then `runs` looks of all five; each timed end to end by
  * `fin`'s wall clock (the CLI, the RPC, the job and the worker's frame and PNG). Per frame: the
  * one-frame looks' times, and each five-frame look's time over five. At the timeline's own size
- * (1080 × 1920), `--originals`, as the scenario's look.
+ * (1080 × 1920, named: a default look is fitted, #362), `--originals`, as the scenario's look.
  */
 async function lookPerf(sd, project, runs) {
   const look = async (at) => {
     const started = Date.now();
-    const r = await finAsync(sd, project, ["look", "--at", at.join(","), "--originals"]);
+    const r = await finAsync(sd, project, ["look", "--size", TIMELINE_SIZE, "--at", at.join(","), "--originals"]);
     if (r.status !== 0) throw new Error(`fin look exited ${r.status}: ${r.text} ${r.stderr}`);
     if (r.json.skipped.length > 0) throw new Error(`skipped in a timed look: ${JSON.stringify(r.json.skipped)}`);
     return Date.now() - started;

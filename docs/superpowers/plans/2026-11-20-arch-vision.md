@@ -275,5 +275,10 @@ caller.
 - [x] **2. Implement** the fit, the constant, the encoder and the readers.
 - [x] **3. Specs:** "Design (2026-11-20, #362)" in agent §4.4 and arch §2 under D54; `look.rs`
   header, `--size` help, `write_png` doc.
-- [ ] **4. Verify:** the full set before landing (`cargo test --workspace`, clippy, `pnpm
+- [x] **4. Review** (Codex, 2026-11-20): the look, proxy and layers e2e scenarios name
+  `--size 1080x1920` (`TIMELINE_SIZE`; their checks are at the timeline's size); the `--size`
+  help names the pixel cap; the sweep allows a fit that rounds to a square. Not taken: a
+  `RENDER_VERSION` bump (pixels unchanged; it would rebuild every cache for an encoding
+  change), recorded in agent §4.4 with the agent-history note.
+- [ ] **5. Verify:** the full set before landing (`cargo test --workspace`, clippy, `pnpm
   test`, `node scripts/gates.mjs`, `pnpm e2e`).
