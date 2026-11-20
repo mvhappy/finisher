@@ -20,6 +20,7 @@ const fn cmd(
         summary,
         write: false,
         mutates: false,
+        composable: false,
         schema,
     }
 }
