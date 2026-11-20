@@ -5,7 +5,10 @@
 
 use super::*;
 
-const SKILLS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../apps/finisherd/src/agent/skills");
+const SKILLS: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../apps/finisherd/src/agent/skills"
+);
 
 /// Each `fin …` of a Markdown text: lines of fenced blocks that start with `fin `, and inline
 /// code spans that do.
