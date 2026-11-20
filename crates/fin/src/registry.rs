@@ -505,7 +505,7 @@ pub const COMMANDS: &[Command] = &[
 const LAST: &[&str] = &["batch", "meta"];
 
 /// Every command: the 4B ones, then the 4C edits and settings, the 8A plugin and registry
-/// commands, the 5C-2 job commands, the 5D library commands, the 7B approval commands, then
+/// commands, the 5C-2 job commands, the 5D library commands, the 7B approval commands, the 7G ones, then
 /// `batch`, `help` and `schema`.
 pub fn commands() -> impl Iterator<Item = &'static Command> {
     let head = COMMANDS.iter().filter(|c| !LAST.contains(&c.group));
@@ -518,6 +518,7 @@ pub fn commands() -> impl Iterator<Item = &'static Command> {
         .chain(crate::registry_library::LIBRARY_COMMANDS)
         .chain(crate::registry_plugins::APPROVAL_COMMANDS)
         .chain(crate::registry_plugins::AGENT_COMMANDS)
+        .chain(crate::registry_agent::AGENT7G_COMMANDS)
         .chain(tail)
 }
 

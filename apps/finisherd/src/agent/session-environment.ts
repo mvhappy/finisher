@@ -1,0 +1,39 @@
+// What every session is opened with (plan 7A Decision 13; 7G Task 8, OD7): the built-in
+// environment (`builtin/environment.ts`: the role prompt, the `fin` map, the workspace and the
+// allow-listed environment) for every harness that runs `fin` (built-in, Claude Code, Codex: the
+// CLIs receive `system` as their appended system prompt or developer instructions), and the role
+// prompt alone for the scripted `fake`, which runs no `fin`. The role prompt is the role's text
+// and its topic block (`guide.ts`), the same for every harness.
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import type { Session } from "@finisher/contracts";
+import { childEnv } from "../env.ts";
+import { finError } from "../errors.ts";
+import { builtinEnvironment } from "./builtin/environment.ts";
+import { rolePromptOf, type Topic } from "./guide.ts";
+import type { Role } from "./roles.ts";
+import type { OpenEnvironment, SessionEnvironment } from "./runtime-deps.ts";
+
+export interface SessionEnvironmentDeps {
+  readonly roles: ReadonlyMap<string, Role>;
+  readonly topics: ReadonlyMap<string, Topic>;
+  readonly finPath: string;
+  readonly server: string;
+  readonly projectDirOf: (projectId: string) => string | undefined;
+}
+
+export function sessionEnvironment(d: SessionEnvironmentDeps): SessionEnvironment {
+  const rolePrompt = (role: string) => rolePromptOf((d.roles.get(role) ?? d.roles.get("editor"))!, d.topics);
+  const builtin = builtinEnvironment({ finPath: d.finPath, server: d.server, projectDirOf: d.projectDirOf, rolePrompt });
+  return {
+    async prepare(s: Session): Promise<OpenEnvironment> {
+      if (s.harness !== "fake") return builtin.prepare(s);
+      // The fake runs no `fin`: the role prompt alone, the same workspace and environment.
+      const dir = d.projectDirOf(s.projectId);
+      if (dir === undefined) throw finError("PROJECT_NOT_FOUND", "the session's project is not open on this server", { projectId: s.projectId });
+      const cwd = join(dir, "workspace", s.id);
+      await mkdir(cwd, { recursive: true, mode: 0o700 });
+      return { system: rolePrompt(s.role), cwd, env: childEnv({ FIN_SERVER: d.server, FIN_SESSION: s.id, FIN_PROJECT_DIR: dir }) };
+    },
+  };
+}

@@ -33,11 +33,11 @@ pub use ids::{ID_KINDS, IdAlloc, IdKind, MemIds};
 pub use layout::{FaceRef, Measured, TextLayout, TextMeasurer, TextRequest, TextStyle};
 pub use model::*;
 pub use ops::{
-    AssetAdd, AssetMove, AssetReprobe, BinAdd, BinMove, BinRemove, DeleteMode, Edge, InsertMode,
-    ItemDelete, ItemInsert, ItemLink, ItemMove, ItemRemove, ItemRestore, ItemSlide, ItemSlip,
-    ItemSplit, ItemTrim, ItemUnlink, MarkerAdd, MarkerRemove, MarkerSet, Op, ParamSet, SlideSides,
-    TimelineAdd, TimelineRemove, TimelineRestore, TimelineSet, TrackAdd, TrackMove, TrackRemove,
-    TrackRestore, TrackSet, TransitionRemove, TransitionSet, TrimMode, normalize,
+    AssetAdd, AssetMove, AssetReprobe, AssetUpdate, BinAdd, BinMove, BinRemove, DeleteMode, Edge,
+    InsertMode, ItemDelete, ItemInsert, ItemLink, ItemMove, ItemRemove, ItemRestore, ItemSlide,
+    ItemSlip, ItemSplit, ItemTrim, ItemUnlink, MarkerAdd, MarkerRemove, MarkerSet, Op, ParamSet,
+    SlideSides, TimelineAdd, TimelineRemove, TimelineRestore, TimelineSet, TrackAdd, TrackMove,
+    TrackRemove, TrackRestore, TrackSet, TransitionRemove, TransitionSet, TrimMode, normalize,
 };
 pub use ops::{
     CaptionMerge, CaptionSetStyle, CaptionSetText, CaptionSetWords, CaptionSplit, FontPinOp,

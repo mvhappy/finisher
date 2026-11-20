@@ -13,7 +13,7 @@ import type { MergeOutcome, ReviewWorkflow } from "./workflow.ts";
 export const CONFLICTS_KEPT = 200;
 
 /** Who the system's own writes are. */
-const SYSTEM = "system:finisherd";
+export const SYSTEM = "system:finisherd";
 
 const titleOf = (from: string, into: string): string => [...`Merging ${from} into ${into} conflicts`].slice(0, REVIEW_TITLE_MAX).join("");
 

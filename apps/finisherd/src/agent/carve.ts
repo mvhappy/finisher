@@ -11,7 +11,8 @@
 // - **Reserved with the child's record** (`LedgerStore.carve`, inside `AgentStore.createSession`'s
 //   transaction): the parent's `reserved` += the carve, the child's `budgets` rows hold it as
 //   their limits, and `budget_carves` (agent migration 0007) records it; re-checked there, so a
-//   race fails `BUDGET_EXCEEDED` on the parent and records nothing.
+//   race fails `BUDGET_EXCEEDED` on the parent and records nothing; an ended or gone parent is
+//   `SESSION_ENDED` (`DbLedger.carve`).
 // - **Settled at the child's end** (`settleCarve`, in the transaction of the child's `ended`,
 //   whichever path ends it: its brief, a person, a cascade, a delete): the parent's `reserved`
 //   drops by the carve and its `used` rises by what the child spent. The carves the child still
