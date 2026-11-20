@@ -55,5 +55,5 @@ export { journalReviewVerdicts } from "./verdicts.ts";
  */
 export function startReviews(control: ControlStore, options: ReviewsOptions = {}): { reviews: Reviews; suggestions: PluginSuggestions; opened: (projectId: string) => void } {
   const reviews = makeReviews(control, options);
-  return { reviews, suggestions: pluginSuggestions(reviews.store), opened: (id) => void Effect.runPromise(rederive(reviews.workflow, id)) };
+  return { reviews, suggestions: pluginSuggestions(reviews.store), opened: (id) => void Effect.runPromise(rederive(reviews.workflow, id)).catch(() => undefined) };
 }

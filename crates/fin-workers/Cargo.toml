@@ -58,6 +58,8 @@ fin-media = { path = "../fin-media" }
 fin-shm = { path = "../fin-shm" }
 fin-text = { path = "../fin-text" }
 png = "0.18"
+# `media.previewFrames`' lossless WebP (6F Task 19; the version `fin-graphics` already locks).
+image-webp = "0.2.4"
 # The `library` family: the walker, the safe opener, probe and hash (plan 5D Decision 1).
 fin-library = { path = "../fin-library" }
 serde = "1"
