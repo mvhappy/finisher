@@ -17,10 +17,11 @@ Plan docs/superpowers/plans/2026-11-17-sub-project-7h-eval-harness.md Batch B: t
 - Task 9 note: e2e cli-guard.mjs refuses a real Claude CLI; eval server needs its own check
 - Task 11 note: setup lines label a tx with a leading `--label <name>` (setup.ts)
 
-- Batch B review fixed on sp7h-b-fix (all 14 items; drive.test.ts deep test moved to server.test.ts); at merge add: check.ts removeServerData after drive, drive.ts project.json dir relative to runDir, cli.ts `clean` command
+- Batch B review fixed on sp7h-b-fix (all 14 items); the three at-merge items done 2026-11-20
 
 ## Next step
-Merge undo-wrong-edit; batch B review (running) + its fixes; full set (build fin first: check/drive tests need target/*/fin); land. Task 6 when AM-0 lands.
+- 2026-11-20 (landing coordinator): undo-wrong-edit recommitted (matchesReplay), clean wired into cli.ts, check removes its server data, project.json dir relative. Full set, Codex review of these, land.
+- Task 6 is not in this landing: its migration number follows U2 (DB 11 on u2-s1); own branch sp7h-t6-trigger after U2 (follow-up issue).
 
 ## Blockers/questions
 - Task 6 lands: set EVAL_TAG_SUPPORTED in drive.ts, assert tag + trigger in drive.test.ts
