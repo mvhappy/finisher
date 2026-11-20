@@ -8,6 +8,7 @@ export * from "./agent-events.ts";
 export * from "./agent.ts";
 export * from "./client-context.ts";
 export * from "./agent-admin.ts";
+export * from "./agent-guide.ts";
 export * from "./rules.ts";
 export * from "./saved-prompts.ts";
 export * from "./hooks.ts";

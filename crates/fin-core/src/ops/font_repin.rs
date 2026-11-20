@@ -1,7 +1,8 @@
 //! `font.repin`: points a pinned face at another file (plan 4C Decision 29), e.g. a newer
-//! catalog version's. Only this op moves a pin: a catalog update never changes a project's
-//! layout. The key must be pinned (`NOT_FOUND`) and `pin` checked as `font.pin` checks it (its
-//! face stays the key's). The fallback place is kept. An identical pin records nothing. The
+//! catalog version's. Only this op and `asset.update` (the pins naming the font asset it gives a
+//! new file, plan 7G OD11) move a pin: a catalog update never changes a project's layout. The
+//! key must be pinned (`NOT_FOUND`) and `pin` checked as `font.pin` checks it (its face stays
+//! the key's). The fallback place is kept. An identical pin records nothing. The
 //! diff records `font/<key>`'s `sha256`; the inverse repins the old pin.
 
 use schemars::JsonSchema;

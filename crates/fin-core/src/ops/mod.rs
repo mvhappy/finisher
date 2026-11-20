@@ -4,7 +4,7 @@
 //! Client ops: `asset.add`, `item.insert`, `item.trim`, `item.delete`, `item.slip`,
 //! `item.split`, `item.move`, `item.slide`, `item.link`, `item.unlink`, `transition.set`,
 //! `transition.remove`, `track.add|remove|move|set`, `timeline.add|set|remove`,
-//! `marker.add|set|remove`, `bin.add|move|remove`, `asset.move|remove|reprobe`, `param.set`,
+//! `marker.add|set|remove`, `bin.add|move|remove`, `asset.move|remove|reprobe|update`, `param.set`,
 //! `effect.add|remove|move`, `keyframe.set|remove`, `style.add|set|remove`,
 //! `font.pin|unpin|repin`, `caption.setText|split|merge|setStyle`, `mask.set|remove` (and the
 //! `clip.*` aliases of `item.insert`, `item.trim` and `item.delete`, [`alias`]). Internal ops
@@ -31,6 +31,7 @@ mod asset_add;
 mod asset_move;
 mod asset_remove;
 mod asset_reprobe;
+mod asset_update;
 mod bin_add;
 mod bin_move;
 mod bin_remove;
@@ -124,7 +125,7 @@ pub use track_move::TrackMove;
 pub use track_remove::TrackRemove;
 pub use track_restore::TrackRestore;
 pub use track_set::TrackSet;
-pub use {asset_move::AssetMove, asset_reprobe::AssetReprobe};
+pub use {asset_move::AssetMove, asset_reprobe::AssetReprobe, asset_update::AssetUpdate};
 pub use {marker_add::MarkerAdd, marker_remove::MarkerRemove, marker_set::MarkerSet};
 pub use {style_add::StyleAdd, style_remove::StyleRemove, style_set::StyleSet};
 

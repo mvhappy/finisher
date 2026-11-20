@@ -373,6 +373,8 @@ pub const ROWS: &[Row] = &[
         rpc!("agent.session.interrupt"),
         &["sessionId"]
     ),
+    // 7G Task 8: the bundled skill topics.
+    row!("guide", rpc!("agent.guide"), &["topic"]),
     row!("help", rpc!(), NONE),
     row!("whoami", rpc!(), NONE),
     row!("schema", rpc!(), NONE),

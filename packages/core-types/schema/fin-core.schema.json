@@ -1644,6 +1644,63 @@
       ],
       "type": "object"
     },
+    "AssetUpdate": {
+      "description": "`asset.update`: asset `id` now points at `path` with what probing it found.",
+      "properties": {
+        "audio": {
+          "$ref": "#/$defs/AudioInfo"
+        },
+        "duration": {
+          "$ref": "#/$defs/Rational"
+        },
+        "fingerprint": {
+          "type": "string"
+        },
+        "font": {
+          "$ref": "#/$defs/FontFile"
+        },
+        "id": {
+          "type": "string"
+        },
+        "image": {
+          "$ref": "#/$defs/ImageInfo"
+        },
+        "kind": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/AssetKind"
+            }
+          ],
+          "description": "What the new file probed as; it must be the asset's kind (`kindChanged`)."
+        },
+        "lottie": {
+          "$ref": "#/$defs/LottieInfo"
+        },
+        "lut": {
+          "$ref": "#/$defs/LutInfo"
+        },
+        "path": {
+          "type": "string"
+        },
+        "pins": {
+          "additionalProperties": {
+            "$ref": "#/$defs/FontPin"
+          },
+          "description": "Internal (an inverse's): the font pins to put back as they were, by key.",
+          "type": "object"
+        },
+        "video": {
+          "$ref": "#/$defs/VideoInfo"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "path",
+        "fingerprint"
+      ],
+      "type": "object"
+    },
     "Attach": {
       "description": "`attach`: a helper's job, its files only, and its directories.",
       "properties": {
@@ -14807,6 +14864,26 @@
         {
           "allOf": [
             {
+              "$ref": "#/$defs/AssetUpdate"
+            },
+            {
+              "properties": {
+                "op": {
+                  "const": "asset.update",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            }
+          ],
+          "description": "Replaces an asset's file in place: same id, new path, fingerprint and probe fields\n(schema 8)."
+        },
+        {
+          "allOf": [
+            {
               "$ref": "#/$defs/TrackRestore"
             },
             {
@@ -26429,5 +26506,5 @@
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "FinCore",
-  "x-schemaVersion": 7
+  "x-schemaVersion": 8
 }
