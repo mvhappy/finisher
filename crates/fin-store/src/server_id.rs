@@ -8,33 +8,39 @@
 //!
 //! # Clones ([`server_identity`])
 //!
-//! A copy of the server data (`cp -a`, a backup restored beside the original, a cloned VM)
-//! must not be the same server: it would take the original's lease as its own through the
-//! restart shortcut, and the two would write in turns. So `server-id.origin` records, beside
-//! the id, the identity of the server-data directory (`identity::dir_identity`) and the OS
-//! machine id (`identity::machine_id`). When either differs from what the files say, this is
-//! a clone: a **new** id is minted (and the reason reported), and the clone follows like any
-//! other server. A server data moved to another filesystem gets a new id too, harmlessly.
-//! Without a readable machine id or directory identity a clone cannot be told apart, so the
-//! restart shortcut is off ([`ServerIdentity::shortcut_ok`]). The check runs under an OS lock
-//! on `server-id.lock`, so racing processes of one server data mint at most once.
+//! The server id belongs to the server-data directory (spec 4 §4.9.1). A copy of the server
+//! data (`cp -a`, a backup restored beside the original, a cloned VM) must not be the same
+//! server: it would take the original's lease as its own through the restart shortcut, and
+//! the two would write in turns. So `server-id.origin` records, beside the id, the identity of
+//! the server-data directory (`identity::dir_identity`, the one signal a copy cannot carry),
+//! the OS machine id (`identity::machine_id`) and this process's instance where the OS has
+//! one (`identity::instance`: on Linux the container id and the DMI `product_uuid`). The rules,
+//! for values recorded and readable now:
+//! - **The directory identity differs**: a copy, and a **new** id is minted (the reason
+//!   reported); it follows like any other server. The word names what else differs:
+//!   `otherMachine`, else `otherInstance` (container id or `product_uuid`), else
+//!   `otherDirectory`. A server data moved to another filesystem gets a new id too,
+//!   harmlessly.
+//! - **Same directory, only the container id differs**: a recreated container (an image
+//!   upgrade, a pod restart). The id is kept and the origin records the new container.
+//! - **Same directory, the machine id or `product_uuid` differs**: renewed (`otherMachine`,
+//!   else `otherInstance`), pending an owner question (spec 4 §4.9.7).
 //!
-//! The origin also records this process's instance where the OS has one
-//! (`identity::instance`, spec §4.9.1): on Linux the container id and the DMI
-//! `product_uuid`, which tell a container or VM clone whose machine id is its source's
-//! (`otherInstance`). The instance ids are optional, so their rules are exact:
+//! Without a readable machine id or directory identity a clone cannot be told apart, so the
+//! restart shortcut is off ([`ServerIdentity::shortcut_ok`]); an unreadable directory
+//! identity compares as the same directory. The check runs under an OS lock on
+//! `server-id.lock`, so racing processes of one server data mint at most once.
+//!
+//! The instance ids are optional, so their rules are exact:
 //! - **Absent from the origin** (written by older code, or never readable): no evidence, no
 //!   renewal. The values read now are filled in at this open, keeping the id.
 //! - **Recorded, now unreadable** (`product_uuid` recorded as root, now run as a user; a
 //!   container id under a cgroup namespace that hides it): no renewal, and the recorded
 //!   value is kept in the origin, so a later readable read is still compared with it.
-//! - **Recorded, readable and different**: a clone, renewed.
 //! - **After a renewal** the origin records only what is read now: the source's values do not
 //!   follow the new id.
 //!
-//! Only a readable, different value of the machine id or directory identity renews too, as
-//! before; those are rewritten with what is read now. When several differ, the word is
-//! `otherMachine`, else `otherInstance`, else `otherDirectory`.
+//! The directory identity and machine id are rewritten with what is read now.
 //!
 //! # Twins ([`mark_shared`])
 //!
@@ -97,7 +103,7 @@ fn renewal_message(reason: &str) -> &'static str {
             "the server data was made on another machine (a copy or a cloned machine): this is a new server"
         }
         "otherInstance" => {
-            "the server data was made in another container or virtual machine (a clone, or a new container on the same files): this is a new server"
+            "the server data was made in another container or virtual machine (a clone): this is a new server"
         }
         "sharedId" => {
             "another live server was found using this server id (a clone running at the same time): this is a new server"
@@ -143,14 +149,30 @@ pub fn server_identity(server_data: &Path) -> Result<ServerIdentity, StoreError>
         then.is_some() && now.is_some() && then != now
     };
     let clone = origin.as_ref().filter(|o| o.server_id == id).and_then(|o| {
-        if differs(&o.machine, &machine) {
-            Some("otherMachine")
-        } else if differs(&o.container, &instance.container)
-            || differs(&o.product_uuid, &instance.product_uuid)
-        {
-            Some("otherInstance")
+        let machine_differs = differs(&o.machine, &machine);
+        let uuid_differs = differs(&o.product_uuid, &instance.product_uuid);
+        if differs(&o.dir, &dir) {
+            // A copy: the instance values only name the reason.
+            Some(if machine_differs {
+                "otherMachine"
+            } else if uuid_differs || differs(&o.container, &instance.container) {
+                "otherInstance"
+            } else {
+                "otherDirectory"
+            })
+        } else if machine_differs || uuid_differs {
+            // Owner question (2026-11-20): on the same directory, a machine id or DMI UUID that
+            // differs (a cloned disk image, a reinstall or a moved disk) still renews, as
+            // before; spec 4 §4.9.7 asks whether to keep the id instead.
+            Some(if machine_differs {
+                "otherMachine"
+            } else {
+                "otherInstance"
+            })
         } else {
-            differs(&o.dir, &dir).then_some("otherDirectory")
+            // A container id that differs alone is a recreated container: the id is kept, and
+            // the origin below records the new container.
+            None
         }
     });
     let renewed_reason = clone.or((shared == Some(true)).then_some("sharedId"));

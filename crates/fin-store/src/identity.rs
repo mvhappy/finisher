@@ -12,10 +12,12 @@
 //! - [`machine_id`]: the OS's machine id: `/etc/machine-id` (or `/var/lib/dbus/machine-id`)
 //!   on Linux, the host UUID (`gethostuuid`, the IOPlatformUUID) on macOS, `MachineGuid`
 //!   under `HKLM\SOFTWARE\Microsoft\Cryptography` on Windows. `None` when it cannot be read.
-//! - [`instance`] (spec §4.9.1 "Clones mint a server id at first run"): what tells a container
-//!   or VM clone from its source when the machine id does not (an image's baked-in
-//!   `/etc/machine-id`, an un-sysprepped VM). On Linux only, each field `None` when absent or
-//!   unreadable:
+//! - [`instance`] (spec §4.9.1 "Clones mint a server id at first run"): clone signals the
+//!   machine id misses (an image's baked-in `/etc/machine-id`, an un-sysprepped VM). The
+//!   server id belongs to the server-data directory ([`dir_identity`]); these values name why
+//!   a copied directory is renewed, and a container id that differs on the same directory is
+//!   a recreated container, which keeps the id (`server_id::server_identity`). On Linux only,
+//!   each field `None` when absent or unreadable:
 //!   - the container id: the 64-hex id a runtime (Docker, containerd/CRI, CRI-O, Podman) gives
 //!     the container, found as the last 64-hex component of a `/proc/self/cgroup` path, bare
 //!     (`/docker/<id>`, cgroup v1, Kubernetes) or as a scope (`docker-<id>.scope`,

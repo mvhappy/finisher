@@ -18,9 +18,10 @@
 //!    nothing holds. Both record `DEVICE_TAG_COLLISION` (shown for 24 h).
 //! 3. The claim is read by name and written (`write_once`) when missing. Its `nonce` is kept
 //!    in `meta` `namespaceNonce.<n>`; a claim read back with another nonce means a twin (two
-//!    live servers with one id): `SERVER_ID_SHARED`, nothing more is allocated under this
-//!    device, and the server id is renewed at the next open. A database that never saw the
-//!    nonce (rebuilt from the folder) adopts the claim's.
+//!    live servers with one id): `SERVER_ID_SHARED`, and every write is refused (each one
+//!    runs [`ensure`] again, which finds `meta` `serverIdShared`) until the next open renews
+//!    the server id. A database that never saw the nonce (rebuilt from the folder) adopts the
+//!    claim's.
 //!
 //! `meta` `namespaceDevice` names the device the cached namespace belongs to: a server data
 //! that is a clone gets a new id, so a new device, and the copied cache is ignored.
@@ -108,7 +109,7 @@ fn shared_error(tag: &str) -> StoreError {
     CoreError::new(
         "SERVER_ID_SHARED",
         format!(
-            "another live server uses this server's id: nothing more is allocated under tag {tag}"
+            "another live server uses this server's id (tag {tag}): every write is refused until the next open renews the id"
         ),
     )
     .with_details(json!({ "tag": tag }))
