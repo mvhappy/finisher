@@ -1,5 +1,5 @@
 // Owner decision D3 in the server's own replays of a key (`media/idem-author.ts`, #305, #340):
-// the author, then the kind, then the branch, each in the store's shape.
+// the author, then the kind, then the args hash (#351), then the branch, each in the store's shape.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,7 +9,7 @@ import { Effect, Exit } from "effect";
 import { describe, expect, test } from "vitest";
 import { attemptJson, finError } from "../src/errors.ts";
 import { matteFromLog } from "../src/jobs/kinds/media.matteEncode.ts";
-import { anotherAuthors, anotherBranch, anotherKind } from "../src/media/idem-author.ts";
+import { anotherArgs, anotherAuthors, anotherBranch, anotherKind } from "../src/media/idem-author.ts";
 
 const record = (over: Record<string, unknown> = {}) => ({ rev: 4, tx: { txId: "k", author: "ann", branch: "main", ops: [] }, ...over });
 const resolveTo =
@@ -23,6 +23,16 @@ describe("a key's scope in the server's replays", () => {
     expect(anotherAuthors("k", 4, "ann", "ann")).toBeUndefined();
     expect(anotherAuthors("k", 4, "", "bob")).toBeUndefined();
     expect(anotherAuthors("k", 4, "ann", undefined)).toBeUndefined();
+  });
+
+  test("another command: both args hashes set and different, in the store's same_args_hash shape; a record without one is not compared (#351)", () => {
+    const c = record({ tx: { txId: "k", author: "ann", branch: "main", argsHash: "blake3:a", ops: [{ op: "asset.add" }] } });
+    const e = anotherArgs("k", c as never, "blake3:b");
+    expect(e?.code).toBe("IDEM_KEY_REUSED");
+    expect(e?.details).toEqual({ txId: "k", rev: 4, committedOps: [{ op: "asset.add" }] });
+    expect(anotherArgs("k", c as never, "blake3:a")).toBeUndefined();
+    expect(anotherArgs("k", c as never, undefined)).toBeUndefined();
+    expect(anotherArgs("k", record() as never, "blake3:b")).toBeUndefined();
   });
 
   test("another kind: a record with a link that is no edit, in the store's key_reused shape", () => {

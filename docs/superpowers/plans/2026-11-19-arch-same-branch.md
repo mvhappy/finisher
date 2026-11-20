@@ -628,6 +628,173 @@ check beside the author one), `media/matte.ts`, `jobs/kinds/media.matteEncode.ts
    job's dedupe key `[kind, projectId, txId]` ignores the branch for an in-flight job.
 6. No escalation.
 
+## Task #351: the matte job's dedupe key holds the key's whole scope (D3) — tier: sonnet
+
+**Why.** `media.matte.encode` submits a `media.matteEncode` job whose `dedupe` is
+`[kind, projectId, txId]` (`apps/finisherd/src/jobs/kinds/media.matteEncode.ts`). The engine
+answers a submit with the owner's own active job of that key (`jobs/submit.ts`; owner = the
+principal's `{kind, id}`). While a job of a `txId` runs, the same key sent by the same owner for
+another branch, or under another stamped author (local runs share the `local` owner; several
+agent sessions may share one credential's owner), is answered by that running job: the second
+caller gets the first branch's or author's commit. The log replays hold the author, the kind
+and the branch since #305 and #340 (the source and records made before #351: decision 7); the
+in-flight job holds none of them.
+
+**Files.** `apps/finisherd/src/jobs/kinds/media.matteEncode.ts` (`dedupe`, module docs);
+`apps/finisherd/src/media/matte.ts` (docs); `apps/finisherd/test/media-matte.test.ts`; spec
+sub-project 5 §3.8, sub-project 6 matte (6D Task 17).
+
+**Steps.**
+- [ ] Test first (kind): `dedupe` of params that differ only in `branch`, or only in `author`,
+  differ; equal params give equal keys; no `txId`: none.
+- [ ] Test first (RPC, real engine and workers): two `media.matte.encode` calls with one `txId`
+  sent together, one on `main` and one on another branch (then: one under another author): two
+  jobs run; exactly one commits; the other is `IDEM_KEY_REUSED` in the store's shapes
+  (`{txId, rev, branch, requestedBranch}` or `{txId, rev, author, requestedAuthor}`); one matte
+  asset, no orphan file. The same scope twice together still shares one job.
+- [ ] `dedupe`: `[kind, projectId, txId, branch, author]` (decision 1).
+- [ ] Docs, spec notes "Design (2026-11-20, #351)", plan ticked.
+
+**Open design points.**
+1. *Where the scope is held.* (a) The dedupe key carries the resolved branch and the stamped
+   author: only a same-scope request shares the running job; another scope runs its own job and
+   is refused at its commit by the log replay (`matteFromLog`, `anotherBranch`) or by the store,
+   in the store's shapes with the winner's `rev`. Costs a second encode for a misused key. If the
+   first job fails, the second one commits (the key was never bound). (b) Keep the key; after
+   the submit answers another job of the `txId` (`taken` false), compare its `params.branch` and
+   `params.author` with the request's and refuse at once: no second encode, but no `rev` in the
+   details (nothing committed yet), the producer has already run, and a first job that later
+   fails has refused a request that could have committed. (c) Both. **Recommend (a)**: the job's
+   identity is the request's scope, and the existing two-owner path (two jobs, one record) is
+   already the race this falls into.
+2. *Keys of jobs in flight at upgrade.* An unfinished job keeps its old three-part key; a same
+   scope request after the upgrade runs a second job, which the log replay answers with the
+   first one's record (same author and branch) or which commits first and the old job's commit
+   is answered from it. **Recommend:** accept, no migration.
+
+**Decided (design review, 2026-11-20):**
+1. (a): `dedupe` is `[kind, projectId, txId, branch ?? "main", author ?? ""]`; the loser is
+   refused in the store's shapes with the winner's `rev`; (b) would refuse a request whose rival
+   later fails. Whichever job reaches its commit first binds the key.
+2. In-flight jobs at upgrade: accepted, no migration.
+3. Key values verbatim (`dedupe` is synchronous): the RPC always passes the resolved branch id;
+   the public `jobs.submit` refuses the kind (`JOB_KIND_UNKNOWN`, no `rpc: true`), and an internal
+   submit without `host` fails `prepare`.
+4. An absent author is `""`: an empty and a named author run two jobs; the second is answered from
+   the log (`anotherAuthors` skips an empty side, as the store does). One extra encode, the same
+   answer.
+5. Plan changes: the kind test's old key updated, with `branch` absent = `"main"` and `author`
+   absent = `""`; the RPC test gates the first job's commit until the second job is submitted (two
+   job ids); a hook-level test: a record on `main`, a job for another branch fails
+   `{txId, rev, branch, requestedBranch}` before placing a file; a first job that fails lets the
+   other scope commit; empty vs named author: two jobs, one record, one asset; both producers'
+   stagings gone. Docs: `matte.ts` "another job of this key's scope", the kind's header, the spec
+   note says a misused key costs a producer run and an encode (and counts against the owner's job
+   limit). No change to `matteFromLog`, `onSucceeded` or `submit.ts`.
+6. No escalation.
+
+**Decided (design review of the code review, 2026-11-20):**
+7. The scope is branch, author and args hash: another `source` under the same key joined the
+   running job and was answered with the first matte (the `asset.add` names no source). The
+   server makes the hash (`matteArgsHash(source)`: `blake3:` of `{cmd: "media.matte.encode",
+   args: {source}}`, the store's form), from `p.source` at the commit and `req.source` in the
+   RPC's replay; not a job param (`MatteEncodeParams` is closed and carries `source`), no
+   payload field. The commit carries it, so the store's `same_args_hash` refuses a racing
+   commit; `matteFromLog` compares it after the shape (`anotherArgs`, `{txId, rev,
+   committedOps}`); a record without one answers as before. `dedupe` gains `source`.
+8. A replayed job answered or refused from the log leaves its pre-crash file: follow-up #363.
+9. The RPC test's commit gate waits for both matte submits to return and fails on a timeout;
+   author and source pairs run under it.
+
+## Task #353, #354, #356: review authors follow-ups (arch D42) — tier: sonnet
+
+**Why.** Three follow-ups of #307 (merge 2e67ce746) in the 5E review workflow, sharing
+`reviews/workflow.ts`/`rederive.ts`, one branch and one landing.
+- #353: `ReviewWorkflow.#reopens` reopens a `changesRequested` item for the source branch's
+  author by comparing `branch.createdBy` with `authorOf(principal)` (`agent:<sessionId>`). A
+  session's root is created with `author: sessionAuthor` of that session (`openSession` calls the
+  registry directly), and a session's own branches carry the chain's stamp `sessionAuthor(s)`, so
+  for a session only the requester rule reopens.
+- #354 (2): an open author-less item a session requested for its own root before reviews
+  migration 0003 stays author-less; since #307 `notOwnBranch` requires `item.author ===
+  sessionAuthor(s)`, so auto merge never takes it (even on an unshared root), and the session's
+  next `review.request` for its root finds no open author item and opens a second item beside it.
+- #354 (1): a co-writer that ends without asking for a review has no author item; its records
+  reach the target only through an author-less item a person asks for or re-derivation opens
+  (at project load). An item naming another author needs `review.request {author}` (a contract
+  addition) or a server-side open.
+- #356: `rederive` reads the project's items once before its loop; an author item opened while
+  it plans an earlier branch is unseen, so it can open a redundant author-less item.
+
+**Files.** `apps/finisherd/src/reviews/workflow.ts` (`#reopens`, `request`),
+`reviews/store.ts` (an `adopt` / `setAuthor` write, if decision 2a), `reviews/rederive.ts`;
+tests `test/reviews-authors.test.ts`, `test/reviews-rederive.test.ts`,
+`test/reviews-workflow.test.ts`; spec sub-project 5 §8.1/§8.2 "Design (2026-11-20, #353/#354/#356)".
+
+**Open design points.**
+1. *#353 reopen by the branch's author.* (a) `createdBy` matches `authorOf(p)` **or**
+   `c.session?.author` (keeps today's parent-reopens-child match, adds the session itself).
+   (b) Only `c.session.author` for a session (drops the parent match). **Recommend (a)**: the
+   parent match is existing behaviour and a parent may already merge its child's branch (7B).
+2. *#354 (2) pre-0003 author-less items.* (a) **Adopt:** on `review.request` from a session for
+   its own root, when the author has no open item but the pair has an open author-less item
+   whose `requestedBy.principal` is this caller (`principalKey`), set its `author` (one store
+   write, the unique open-pair index allows it as no open author item exists) and replan it
+   (`#replan`, reopening it per `#reopens`); answer `existing: true`. Comments, accepts and the
+   id survive. After 0003 a session never asks author-less for its own root, so only a pre-0003
+   item (or one asked before a co-writer joined, i.e. none in a release) matches. (b) Supersede
+   it at the session's next request and open the author item (loses comments and accepts).
+   (c) Adopt in a migration 0004 (requestedBy is JSON and the principal is not the session's
+   author: the server cannot map it without the agent store, so not in SQL). **Recommend (a).**
+   Auto merge's `notOwnBranch` stays strict (an author-less item is never the session's).
+3. *#354 (1) an ended co-writer's records.* (a) No contract addition: record in the spec that
+   such records are reviewed through a whole-branch item (a person's request, or re-derivation),
+   and that the parent's strict author item excludes them; close the part as documented.
+   (b) At a writer's end with open records of its own and no review of its own (the
+   `sessionEnded` check), when the root has another recorded writer, the server opens that
+   author's item (`requestedBy: system:finisherd`, as re-derivation) so it shows up in the
+   inbox; a sole writer keeps today's behaviour. (c) `review.request {author}` for a person and
+   for a live writer of the root (contract addition: owner). **Recommend (a)**; (b) is the
+   no-contract alternative if the gap matters before an owner call on (c).
+4. *#356 re-check.* (a) In `rederive`, re-read the pair's items and recompute `seen`/coverage
+   in the same synchronous step as `store.open` (one `Effect.sync`: nothing interleaves on the
+   event loop, the plan is the one already made). (b) A store-level `openUnlessCovered` inside
+   the store transaction. **Recommend (a)**: the coverage needs the planner's scope (agent store
+   reads), not SQL; a sync step is atomic in-process.
+
+**Steps.** Test first for each: a top-level session's `changesRequested` author-less item on
+its root reopens on its own request (#353); a pre-0003 author-less item (written directly with
+no author) is adopted by the session's request, keeps its comments, and then passes
+`notOwnBranch` (#354); an author item opened during re-derivation's plan of the branch makes it
+skip that branch (#356, a planner whose `now` opens the item before answering). Then the
+fixes, spec notes, the full set.
+
+**Decided (design review, 2026-11-20):**
+1. #353: `#reopens` matches the source's `createdBy` against `authorOf(p)` (non-session
+   credentials) **or** `c.session?.author`, for **author-less items only**; an author's item stays
+   reopenable by its author or requester. No parent-reopens-child match exists or is added (a
+   co-writer's root was made by its parent, which must not reopen the co-writer's item).
+2. #354 (2): adopt. `request` looks up the author item first (it wins; the orphan is left);
+   else `store.adopt(id, author, by)` in one store transaction re-checking open, `branchReview`,
+   `author IS NULL`, `requestedBy.principal === by` and no open author item of the pair (else
+   that item); recorded as a `refreshed` event `{reason: "adopted"}` (no new event kind); the
+   cached whole-branch plan evicted; then `#replan` (reopening per `#reopens`). Accepts on a
+   co-writer's origins stay recorded but inert (scope filters them).
+3. #354 (1): documented, no contract addition: an ended co-writer's records are reviewed by an
+   author-less item (a person's request, or re-derivation on a credential-made root; a root on a
+   person's branch is never re-derived). `review.request {author}` filed for the owner.
+4. #356: re-read the pair's items after the plan and recompute both `seen` and the coverage
+   right before `store.open`, with no yield between (synchronous `node:sqlite` calls); this also
+   stops reporting an author-less item opened during the plan as `made`.
+Plan changes: tests per the review (refresh by the root's session reopens a person's/re-derived
+author-less item; a try's request reopens a person's item; the parent does not reopen a
+co-writer's author item nor a child's root's item; adoption negatives: a person's, a re-derived,
+another session's item, a non-root source; author item wins; adopted item open, same id and
+comments, `adopted` event; an accept on a co-writer's origin is not merged; then `notOwnBranch`
+passes; rederive: an author-less item opened during the plan is neither duplicated nor in
+`made`). Spec: sub-project 5 §8.1/§8.2, sub-project 7 §6.5. Follow-up issue: `rederive`'s outer
+`catchDefect` answers `[]` after items were made.
+
 ## Task #339: `fin` learns its stamped author from `auth.whoami` (D3) — tier: sonnet
 
 **Why.** Under an agent or MCP credential the server stamps the author of every record

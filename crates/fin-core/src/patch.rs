@@ -23,7 +23,7 @@ use crate::model::{
     Asset, Bin, CaptionStyle, Fonts, Item, Marker, Project, Resolution, Timeline, Track, TrackKind,
     Transition, is_false, is_zero,
 };
-use crate::record::RecordKind;
+use crate::record::{Record, RecordKind};
 use crate::time::Rational;
 use crate::tx::CommittedTx;
 
@@ -235,6 +235,28 @@ impl PatchRecord {
             removes: Vec::new(),
             project: None,
             resync: true,
+        }
+    }
+
+    /// The record of the stored `record` carrying `patch` (`None`: a [`PatchRecord::resync`]
+    /// record), for a reader that has the record and not its [`CommittedTx`]: the same fields
+    /// as [`PatchRecord::new`] gives, with `txId`, `author` and `branch` its intent's and `kind`
+    /// its own (the kind of its [`Record::link`]).
+    pub fn from_record(record: &Record, patch: Option<Patch>) -> PatchRecord {
+        let (resync, patch) = match patch {
+            Some(p) => (false, p),
+            None => (true, Patch::default()),
+        };
+        PatchRecord {
+            rev: record.seq,
+            tx_id: record.intent.tx_id.clone(),
+            author: record.intent.author.clone(),
+            branch: record.intent.branch.clone(),
+            kind: Some(record.kind).filter(|k| *k != RecordKind::Edit),
+            upserts: patch.upserts,
+            removes: patch.removes,
+            project: patch.project,
+            resync,
         }
     }
 
