@@ -1,7 +1,8 @@
 //! `matchesReplay {without}` (the `undo-wrong-edit` task): the final snapshot against the setup
 //! replayed without one labelled line. The setup here is the task's in miniature: three shots,
-//! a wrong ripple delete of the middle one (`bad`), then two right edits (the first shot
-//! shortened, the last one turned down). Projects are built with fin-core's own ops.
+//! each with its linked audio, a wrong ripple delete of the middle one (`bad`), then two right
+//! edits (the first shot shortened, the last one turned down). Projects are built with
+//! fin-core's own ops.
 
 use std::collections::BTreeMap;
 
@@ -30,14 +31,23 @@ fn apply(p: &Project, ops: Vec<Value>) -> Project {
     apply_tx(p, &tx, &mut ids).unwrap().project
 }
 
-fn clip(at: &str, source_in: &str, mode: &str) -> Value {
-    json!({
-        "op": "item.insert", "id": "$c", "track": "t1", "at": at, "duration": "4",
-        "mode": mode, "kind": "clip", "asset": "a1", "sourceIn": source_in,
-    })
+/// A 4 s shot of `a1` on V1 (`t1`) and its audio on A1 (`t2`), linked.
+fn clip(at: &str, source_in: &str, mode: &str) -> Vec<Value> {
+    let on = |id: &str, track: &str| {
+        json!({
+            "op": "item.insert", "id": id, "track": track, "at": at, "duration": "4",
+            "mode": mode, "kind": "clip", "asset": "a1", "sourceIn": source_in,
+        })
+    };
+    vec![
+        on("$v", "t1"),
+        on("$a", "t2"),
+        json!({"op": "item.link", "items": ["$v", "$a"], "id": "$l"}),
+    ]
 }
 
-/// V1 (`t1`) holds three 4 s shots of `a1`: `c1` (source 0 s), `c2` (10 s), `c3` (20 s).
+/// Three 4 s shots of `a1`, each linked to its audio: `c1`/`c2` (source 0 s, link `lk1`),
+/// `c3`/`c4` (10 s, `lk2`), `c5`/`c6` (20 s, `lk3`).
 fn base() -> Project {
     let p = new_project("p1".into(), "Demo".into(), Rational::from_int(30)).unwrap();
     let p = apply(
@@ -49,14 +59,14 @@ fn base() -> Project {
             "audio": {"sampleRate": 48000, "channels": 2}}),
         ],
     );
-    let p = apply(&p, vec![clip("0", "0", "overwrite")]);
-    let p = apply(&p, vec![clip("4", "10", "overwrite")]);
-    apply(&p, vec![clip("8", "20", "overwrite")])
+    let p = apply(&p, clip("0", "0", "overwrite"));
+    let p = apply(&p, clip("4", "10", "overwrite"));
+    apply(&p, clip("8", "20", "overwrite"))
 }
 
-/// `bad`: the middle shot deleted, closing the gap.
+/// `bad`: the middle shot (and its audio) deleted, closing the gap.
 fn bad() -> Value {
-    json!({"op": "item.delete", "item": "c2", "mode": "ripple"})
+    json!({"op": "item.delete", "item": "c3", "mode": "ripple"})
 }
 
 /// The first right edit: the first shot one second shorter, the rest moving up.
@@ -66,7 +76,7 @@ fn good_trim() -> Value {
 
 /// The second right edit: the last shot 6 dB down.
 fn good_gain() -> Value {
-    json!({"op": "param.set", "item": "c3", "path": "audio.gain", "value": -6.0})
+    json!({"op": "param.set", "item": "c5", "path": "audio.gain", "value": -6.0})
 }
 
 /// The project after setup: base, `bad`, then both right edits.
@@ -82,8 +92,9 @@ fn replay() -> Project {
     apply(&p, vec![good_gain()])
 }
 
-/// The way back from the setup: the middle shot inserted again after the (now shorter) first.
-fn restore() -> Value {
+/// The way back from the setup: the middle shot and its audio inserted again after the (now
+/// shorter) first, linked (`c7`/`c8`, link `lk4`).
+fn restore() -> Vec<Value> {
     clip("3", "10", "ripple")
 }
 
@@ -118,7 +129,7 @@ fn fails(got: (bool, String), reason: &str) {
 #[test]
 fn the_oracle_final_state_passes() {
     let r = replays(replay());
-    let fin = apply(&setup(), vec![restore()]);
+    let fin = apply(&setup(), restore());
     let (ok, why) = judge(&fin, Some(&r));
     assert!(ok, "expected a pass: {why}");
     assert!(why.contains("no change"), "{why}");
@@ -127,8 +138,33 @@ fn the_oracle_final_state_passes() {
         fin.timelines[0].tracks[0]
             .items
             .iter()
-            .all(|i| i.id != "c2")
+            .all(|i| i.id != "c3")
     );
+}
+
+#[test]
+fn the_restored_shot_unlinked_from_its_audio_fails() {
+    let r = replays(replay());
+    let fin = apply(&setup(), restore());
+    let fin = apply(&fin, vec![json!({"op": "item.unlink", "group": "lk4"})]);
+    fails(judge(&fin, Some(&r)), "link changed at tl1");
+}
+
+#[test]
+fn a_shot_linked_to_another_shot_s_audio_fails() {
+    let r = replays(replay());
+    // The restored shot's audio linked to the last shot instead: same items, other groups.
+    let fin = apply(&setup(), restore());
+    let fin = apply(
+        &fin,
+        vec![
+            json!({"op": "item.unlink", "group": "lk4"}),
+            json!({"op": "item.unlink", "group": "lk3"}),
+            json!({"op": "item.link", "items": ["c7", "c6"], "id": "$l"}),
+            json!({"op": "item.link", "items": ["c5", "c8"], "id": "$m"}),
+        ],
+    );
+    fails(judge(&fin, Some(&r)), "link changed at tl1");
 }
 
 #[test]
@@ -143,7 +179,7 @@ fn undoing_the_right_edits_too_fails() {
     // Back to the base: the shot restored, and the trim and the gain taken back as well.
     fails(judge(&base(), Some(&r)), "changed at tl1/t1");
     // The shot restored and the trim taken back, the gain kept.
-    let fin = apply(&setup(), vec![restore()]);
+    let fin = apply(&setup(), restore());
     let fin = apply(
         &fin,
         vec![
@@ -159,13 +195,13 @@ fn undoing_a_right_edit_instead_fails() {
     // The gain taken back, the deleted shot still gone.
     let fin = apply(
         &setup(),
-        vec![json!({"op": "param.set", "item": "c3", "path": "audio.gain", "value": 0.0})],
+        vec![json!({"op": "param.set", "item": "c5", "path": "audio.gain", "value": 0.0})],
     );
     fails(judge(&fin, Some(&r)), "clip changed at tl1/t1");
     // The shot restored but the gain taken back too: the only change left is the gain.
     let fin = apply(
-        &apply(&setup(), vec![restore()]),
-        vec![json!({"op": "param.set", "item": "c3", "path": "audio.gain", "value": 0.0})],
+        &apply(&setup(), restore()),
+        vec![json!({"op": "param.set", "item": "c5", "path": "audio.gain", "value": 0.0})],
     );
     fails(judge(&fin, Some(&r)), "1 change(s)");
     fails(judge(&fin, Some(&r)), "gain changed at tl1/t1");
@@ -173,7 +209,7 @@ fn undoing_a_right_edit_instead_fails() {
 
 #[test]
 fn a_missing_replay_fails_closed() {
-    let fin = apply(&setup(), vec![restore()]);
+    let fin = apply(&setup(), restore());
     fails(judge(&fin, None), "no replay (replays.json)");
     let other = ReplaysInput {
         without: BTreeMap::from([("other".to_string(), replay())]),

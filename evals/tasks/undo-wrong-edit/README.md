@@ -30,8 +30,9 @@ every id after it (item ids are not compared, track and timeline ids are).
 
 **Checks** (all required):
 - `only-the-delete-undone` (`matchesReplay {without: bad}`): no change of any `unchangedExcept`
-  kind (split pieces merged) between the replay and the final state. Item ids and links are not
-  compared, so the shot inserted again matches. Leaving the shot out, restoring it at another
+  kind (split pieces merged) between the replay and the final state. Item and link ids are not
+  compared, so the shot inserted again matches; link groups are compared by where their members
+  are, so the shot back without its linked audio, or linked to another shot's, fails. Leaving the shot out, restoring it at another
   place or with other source times, or taking back either right edit (alone or as well) fails,
   naming what differs.
 - `three-shots` (`itemCount clip on t1 = 3`): the shot is back; a plain reason when it is not.
