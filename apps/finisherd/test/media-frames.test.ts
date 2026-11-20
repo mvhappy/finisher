@@ -402,8 +402,7 @@ describe("the worker's GPU identity", () => {
     expect(g.submitted[1]!.gpu).toEqual(A1);
   });
 
-  test("an actual out of a FeedGpu's range is neither kept nor retried with", async () => {
-    const bad = { ...A1, vendor: -1 };
+  for (const bad of [{ ...A1, vendor: -1 }, { ...A1, backend: "" }, { ...A1, backend: "v".repeat(33) }, { ...A1, name: "é".repeat(129) }]) test(`an actual the planner refuses is neither kept nor retried with (${JSON.stringify(bad).slice(0, 40)})`, async () => {
     const f = fakes({ answer: queuedFirst });
     await learned(f, bad);
     await run(f.service.request(OWNER, REQ));

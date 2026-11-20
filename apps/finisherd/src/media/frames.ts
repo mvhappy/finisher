@@ -100,11 +100,15 @@ export function adapterChangedOf(e: FinError): FeedGpu | undefined {
 
 const isU32 = (v: unknown): boolean => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 0xffff_ffff;
 
-/** A whole `FeedGpu`, as the native planner reads one (`vendor` and `device` are `u32`). */
+/** UTF-8 bytes within `min..=max` (the native planner measures `str::len`). */
+const bytesIn = (v: unknown, min: number, max: number): boolean => typeof v === "string" && Buffer.byteLength(v, "utf8") >= min && Buffer.byteLength(v, "utf8") <= max;
+
+/** A whole `FeedGpu`, as the native planner accepts one (`vendor` and `device` are `u32`, the
+ * backend 1-32 bytes, the name at most 256, `fin-media` `jobs/frames.rs`). */
 function isFeedGpu(g: unknown): g is FeedGpu {
   const o = g as Record<string, unknown> | null;
   return (
-    typeof o === "object" && o !== null && typeof o.backend === "string" && typeof o.name === "string" && isU32(o.vendor) && isU32(o.device) &&
+    typeof o === "object" && o !== null && bytesIn(o.backend, 1, 32) && bytesIn(o.name, 0, 256) && isU32(o.vendor) && isU32(o.device) &&
     typeof o.software === "boolean" && typeof o.driverId === "string" && /^[0-9a-f]{16}$/.test(o.driverId)
   );
 }
