@@ -1007,11 +1007,12 @@ fn expecting(id: &str, branch: &str, archived: bool, head: u64) -> BranchSet {
 fn branch_set_with_its_expected_head_archives() {
     let e = env();
     let mut s = project(&e);
+    let br1 = tg(&s, "br1");
     new_branch(&mut s, "b1", MAIN, "feature");
-    s.commit(tx("f1", "br1", 2, vec![insert("$e", 0, 2)]))
+    s.commit(tx("f1", &br1, 2, vec![insert(&s, "$e", 0, 2)]))
         .unwrap();
-    assert_eq!(s.head("br1"), 3);
-    let r = s.set_branch(expecting("a1", "br1", true, 3)).unwrap();
+    assert_eq!(s.head(&br1), 3);
+    let r = s.set_branch(expecting("a1", &br1, true, 3)).unwrap();
     assert_eq!(r.tx.branch, MAIN);
     assert_eq!(s.branches(true).unwrap()[1].state, BranchState::Archived);
 }
@@ -1020,22 +1021,23 @@ fn branch_set_with_its_expected_head_archives() {
 fn branch_set_whose_branch_moved_is_conflict_head_moved_and_writes_nothing() {
     let e = env();
     let mut s = project(&e);
+    let br1 = tg(&s, "br1");
     new_branch(&mut s, "b1", MAIN, "feature");
     // Read at 2, then a commit moves it to 3.
-    s.commit(tx("f1", "br1", 2, vec![insert("$e", 0, 2)]))
+    s.commit(tx("f1", &br1, 2, vec![insert(&s, "$e", 0, 2)]))
         .unwrap();
     let before = rows(&s);
-    let err = code(s.set_branch(expecting("a1", "br1", true, 2)).unwrap_err());
+    let err = code(s.set_branch(expecting("a1", &br1, true, 2)).unwrap_err());
     assert_eq!(err.code, "CONFLICT");
     assert_eq!(err.details["reason"], "headMoved");
-    assert_eq!(err.details["branch"], "br1");
+    assert_eq!(err.details["branch"], br1.as_str());
     assert_eq!(err.details["expectHead"], 2);
     assert_eq!(err.details["head"], 3);
     assert!(err.details.get("conflicts").is_none());
     assert_eq!(err.fix.as_deref(), Some("read the branch again"));
     assert_eq!(rows(&s), before);
     // Without one, as before: the archive is written.
-    s.set_branch(set("a2", "br1", None, Some(true))).unwrap();
+    s.set_branch(set("a2", &br1, None, Some(true))).unwrap();
     assert_eq!(s.branches(true).unwrap()[1].state, BranchState::Archived);
 }
 
@@ -1043,14 +1045,15 @@ fn branch_set_whose_branch_moved_is_conflict_head_moved_and_writes_nothing() {
 fn branch_set_replay_with_a_stale_expected_head_answers_the_stored_record() {
     let e = env();
     let mut s = project(&e);
+    let br1 = tg(&s, "br1");
     new_branch(&mut s, "b1", MAIN, "feature");
-    let first = s.set_branch(expecting("a1", "br1", true, 2)).unwrap();
+    let first = s.set_branch(expecting("a1", &br1, true, 2)).unwrap();
     // Restored and moved since: the same key answers its record, and changes nothing.
-    s.set_branch(set("r1", "br1", None, Some(false))).unwrap();
-    s.commit(tx("f1", "br1", 2, vec![insert("$e", 0, 2)]))
+    s.set_branch(set("r1", &br1, None, Some(false))).unwrap();
+    s.commit(tx("f1", &br1, 2, vec![insert(&s, "$e", 0, 2)]))
         .unwrap();
     let before = rows(&s);
-    let again = s.set_branch(expecting("a1", "br1", true, 2)).unwrap();
+    let again = s.set_branch(expecting("a1", &br1, true, 2)).unwrap();
     assert_eq!(again, first);
     assert_eq!(rows(&s), before);
     assert_eq!(s.branches(true).unwrap()[1].state, BranchState::Active);
