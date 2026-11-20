@@ -20,7 +20,8 @@
 // sha256, bytes}]}` with a matching hash and size, a licence in VECTOR_LICENCES, at most
 // VECTOR_MAX_FILE bytes each and VECTOR_MAX_TOTAL bytes together.
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { report, rootArg, walk } from "./walk.mjs";
@@ -179,7 +180,10 @@ function checkVectors(root, names) {
   const errs = [];
   const at = (f) => `${VECTOR_DIR}/${f}`;
   let entries = [];
-  const raw = existsSync(join(root, VECTOR_MANIFEST)) ? readFileSync(join(root, VECTOR_MANIFEST), "utf8") : undefined;
+  // A link is refused, the manifest's or a vector's: a clean checkout may lack its target.
+  const kind = lstatOf(join(root, VECTOR_MANIFEST));
+  if (kind !== undefined && !kind.isFile()) return [`${VECTOR_MANIFEST}: not a regular file`];
+  const raw = kind === undefined ? undefined : readFileSync(join(root, VECTOR_MANIFEST), "utf8");
   if (raw === undefined) {
     if (names.length) errs.push(`${VECTOR_MANIFEST}: missing`);
   } else {
@@ -214,6 +218,10 @@ function checkVectors(root, names) {
   }
   let total = 0;
   for (const name of names) {
+    if (!lstatOf(join(root, at(name)))?.isFile()) {
+      errs.push(`${at(name)}: conformance vector is not a regular file`);
+      continue;
+    }
     const buf = readFileSync(join(root, at(name)));
     total += buf.length;
     const it = byFile.get(name);
@@ -226,6 +234,21 @@ function checkVectors(root, names) {
   }
   if (total > VECTOR_MAX_TOTAL) errs.push(`${VECTOR_DIR}: ${names.length} conformance vectors total ${total} bytes, over the 2 MiB cap`);
   return errs;
+}
+
+function lstatOf(path) {
+  try {
+    return lstatSync(path);
+  } catch {
+    return undefined;
+  }
+}
+
+/** The files git tracks under archive/ in the checkout at `root` (none outside a checkout):
+ * archive/ is git-ignored scratch, exempt only while it stays untracked. */
+function trackedArchive(root) {
+  const git = spawnSync("git", ["ls-files", "-z", "--cached", "--", "archive/"], { cwd: root, encoding: "utf8" });
+  return new Set(git.status === 0 ? git.stdout.split("\0").filter(Boolean) : []);
 }
 
 /** The manifest, the tasks' fixture refs and the tree, under `root`. */
@@ -257,8 +280,9 @@ export function checkEvalFixtures(root, opts = {}) {
     }
   }
   const vectors = [];
+  const archived = trackedArchive(root);
   for (const f of walk(root)) {
-    if (f.startsWith("archive/")) continue;
+    if (f.startsWith("archive/") && !archived.has(f)) continue;
     if (MEDIA.test(f) && posix.dirname(f) === VECTOR_DIR) vectors.push(posix.basename(f));
     else if (MEDIA.test(f)) errs.push(`${f}: media or corpus file in a tracked path (fixtures live in the cache, FIN_MEDIA_FIXTURES)`);
     let size = 0;

@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkEvalFixtures, checkManifest } from "./check-eval-fixtures.mjs";
 import { fixtureRoot, runGate } from "./gate-helpers.mjs";
@@ -305,6 +308,39 @@ test("media_elsewhere_still_refused: other folders, subfolders and lookalike pat
   assert.ok(gate(vectorTree({ "a.mp4": clip }, { entries: [] })).some((e) => e.startsWith(`${VEC}/a.mp4: conformance vector has no entry`)));
   // The manifest and the text files are not media.
   assert.deepEqual(gate(vectorTree({}, { entries: [], extra: { [`${VEC}/README.md`]: "x", [`${VEC}/SHA1SUMS`]: "x" } })), []);
+});
+
+/** `root` as a git checkout, archive/ ignored, every other file staged (symlinks as links); `force`: archive/ too. */
+function gitTree(root, force = false) {
+  const git = (...a) => assert.equal(spawnSync("git", a, { cwd: root, encoding: "utf8" }).status, 0, a.join(" "));
+  git("init", "-q");
+  writeFileSync(join(root, ".gitignore"), "archive/\n");
+  git("add", "-A", ...(force ? ["-f"] : []));
+  return root;
+}
+
+test("conformance_vector_symlink_refused: a vector or the manifest that is a link, not a regular file", () => {
+  const root = vectorTree({ "a.webm": clip });
+  // The link's target is local scratch (ignored): a clean checkout has a dangling link.
+  mkdirSync(join(root, "archive"));
+  writeFileSync(join(root, "archive/b.webm"), clip);
+  symlinkSync("../../../../../archive/b.webm", join(root, `${VEC}/b.webm`));
+  writeFileSync(join(root, `${VEC}/MANIFEST.json`), JSON.stringify({ v: 1, vectors: [entry("a.webm", clip), entry("b.webm", clip)] }));
+  const errs = gate(gitTree(root));
+  assert.ok(errs.includes(`${VEC}/b.webm: conformance vector is not a regular file`), errs.join("\n"));
+  const linked = vectorTree({ "a.webm": clip }, { rawManifest: "{}" });
+  mkdirSync(join(linked, "archive"));
+  writeFileSync(join(linked, "archive/real.json"), JSON.stringify({ v: 1, vectors: [entry("a.webm", clip)] }));
+  const m = join(linked, `${VEC}/MANIFEST.json`);
+  rmSync(m);
+  symlinkSync("../../../../../archive/real.json", m);
+  assert.deepEqual(gate(gitTree(linked)), [`${VEC}/MANIFEST.json: not a regular file`]);
+});
+
+test("tracked_archive_media_refused: archive/ is exempt only while it is not tracked", () => {
+  const root = fixtureRoot({ "evals/fixtures.json": goodManifest, "archive/clip.webm": clip });
+  assert.deepEqual(gate(root), []); // a plain folder: archive/ is scratch
+  assert.deepEqual(gate(gitTree(root, true)), ["archive/clip.webm: media or corpus file in a tracked path (fixtures live in the cache, FIN_MEDIA_FIXTURES)"]);
 });
 
 test("the real tree passes the gate, vectors included", () => {
