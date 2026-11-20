@@ -100,3 +100,114 @@ Recommended: no byte-driven fit; file a follow-up only if evaluation shows it ha
   (the default is part of `fin look`'s contract); the `look.rs` header.
 - [ ] **5. Verify:** `cargo test -p fin`, `cargo clippy -p fin`, `pnpm --filter finisherd test`,
   `pnpm typecheck`; before landing the full set.
+
+---
+
+## Task #359: a setting that stops rendered frames reaching the model provider
+
+**Branch:** `arch-359-frames-off`. **Files:** `apps/finisherd/src/agent/settings.ts` (the key and
+its reader), `apps/finisherd/src/agent/builtin/tool-images.ts` (the withheld note),
+`apps/finisherd/src/agent/builtin/loop.ts` and `apps/finisherd/src/agent/wiring.ts` (read per
+use); tests `apps/finisherd/test/agent-builtin-images.test.ts` and an agent-settings test; specs:
+agent §4.4 and the `agents.*` settings list (`settings.ts` header). **Parked:** every
+`apps/finisherd/src/agent/claude/*` and the Claude Code fakes are on `sp7d-t20` (7D/7E-2), which
+has not landed: the CLI-provider part is a follow-up issue, not edited here.
+
+**Today.** Since #324 a frame a `fin` result names reaches the model as an image part whenever
+the catalogue says the model takes images (`info.capabilities.images`, read at open): `attachImages`
+turns a result's frames into references and a label; before each request `materialise` reads the
+shown ones and adds the images. Claude Code and Codex read the PNG themselves (their own file
+and image tools) and send it to their provider; Finisher does not see that step.
+
+**Owner decision (2026-11-20, #359):** rendered frames keep going to the provider by default
+(D52). A server setting, overridable per project, stops it: with it off, image tool results
+reach the model as a text note saying frames are withheld by the owner's setting, and the
+agent keeps working on non-pixel evidence. Default on.
+
+### Open design points (options; recommendation first)
+
+**H1. The setting's name, place and override.**
+- (a) *Recommended:* `settings.json` `agents.frames: {send?: boolean, projects?: {<projectId>:
+  boolean}}`: `send` absent or `true` is on; a project's entry, either way, wins over `send`.
+  Owner-only by construction (the sandbox denies agents `settings.json`, §8), hand-edited like
+  `agents.claudeCode.autoMode` (no new RPC), read per use. A bad value is one reported problem
+  naming the key and **fails closed: withheld** (the privacy-safe reading, unlike `autoMode`'s).
+- (b) A key in `finisher.project.json` (as `collect`, set by an RPC like
+  `diagnostics.project`): travels with the project, but a project file is shared data, so a
+  collaborator's copy could turn sending back on against this server's owner; and it needs a new
+  RPC and command.
+- (c) A control-plane table row per project (as `branch_policy`) with an owner RPC: durable and
+  auditable, more surface than the decision asks.
+
+**H2. When it is read.** (a) *Recommended:* per use: at each attach (a tool result) and at each
+request (`materialise`), so turning it off withholds frames already in the conversation from the
+next request on; turning it back on shows them again (the references were kept). (b) At session
+open only (as `capabilities.images`): simpler, but a running session keeps sending after the owner
+says stop.
+
+**H3. The note.** (a) *Recommended:* the same wire form as a frame that is not shown: the label's
+user message, each frame listed with `not shown (withheld: the owner's setting stops rendered
+frames reaching the model provider; use non-pixel evidence such as fin view, fin probe or
+captions)`, no image parts, so a resume and a live request read alike and the window counts no
+image tokens. (b) One line appended to the tool message's text.
+
+**H4. Models without image input.** (a) *Recommended:* unchanged (today's text byte for byte):
+they were never sent frames, so there is nothing to withhold. (b) The note for them too.
+
+**H5. Audit.** (a) *Recommended:* a `notice {framesWithheld: {providerId, count}}` per result
+withheld, beside `toolImages`, so the session shows why the model saw no frames; no journal
+change. (b) Nothing beyond the label.
+
+**H6. CLI providers (Claude Code, Codex).** Their file and image tools read the PNG directly, so
+Finisher must deny those reads (Claude Code: a permission rule denying `Read` of `*.png` under the
+workspace, or its MCP host's image result; Codex: `view_image` off) and tell the model why. The
+files are on `sp7d-t20`; recommended: a follow-up issue naming both mechanisms, done after that
+branch lands.
+
+**Decided (design review, 2026-11-20):**
+- *H1:* (a), `agents.frames: {send?, projects?: {<projectId>: boolean}}`, hand-edited, no RPC;
+  the key is not built-in-only, so the CLI follow-up reuses it. The loop gets it through a
+  dependency, `BuiltinDeps.sendFrames?: (projectId) => FramesPolicy` (absent: on), wired in
+  `wiring.ts` to a `settings.ts` reader: `builtin/` never reads server data. **Fail closed**
+  (the owner's 2026-11-18 rule, a mistyped value never turns sending on): an unreadable file or
+  a non-object `agents`, `agents.frames` or `projects` withholds for every project; a non-boolean
+  `send` withholds except for a project with a valid boolean entry; a non-boolean project entry
+  withholds for that project. Its own reader; the problem is logged once at start through
+  `readAgentSettings`, never per use.
+- *H2:* (a) per use, but withheld only in `materialise`; `attachImages` is unchanged (references
+  are local metadata), so off → on shows the same frames again and resume needs no change. Read
+  just before `materialise` in the model call; a request in flight finishes as built, retries
+  included.
+- *H3:* (a), the label's user message with no image parts and **one note line per result**:
+  "No frame of this result is shown: the owner's setting stops rendered frames reaching the
+  model provider. Work from non-pixel evidence (fin view, fin probe, captions)." `imageTokensOf`
+  counts 0 when withheld (the gate, the 85 % stop and compaction).
+- *H4:* (a) unchanged byte for byte (no `frames` for those models, no notice).
+- *H5:* (a) `notice {framesWithheld: {providerId, count, reason: "off" | "invalid"}}` at attach
+  when withheld (a result attached while on and withheld later gets none); check that unknown
+  notice names are ignored downstream.
+- *H6:* follow-up issue. Until it lands, "off" does not cover Claude Code or Codex: say so in
+  §4.4 and the `settings.ts` header, and log one line at start from `wiring.ts` when frames are
+  off anywhere and a CLI is enabled. The follow-up is best-effort with named residuals (the
+  CLI's shell can read a PNG; auto mode's self-approved calls never reach Finisher) or needs a
+  sandbox read-deny on the frame folders.
+- *Residual (spec):* `workspace_read` of a `.png` gives lossy UTF-8 text (≤ 256 KiB), not an
+  image; not blocked.
+- *Escalation:* none; reported to the owner: the key is hand-edited (no command or UI, keyed
+  by project id), the fail-closed reading, and the CLI gap until the follow-up.
+
+### Steps
+
+- [ ] **1. Failing tests:** settings reader (`send` absent/true/false, a project entry either
+  way, the fail-closed granularity above); `attachImages` unchanged; `materialise(…,
+  {withheld})` emits no image parts and one note line per result; `imageTokensOf` 0 when
+  withheld; on → off → on in one session shows the same references again; a resumed session and
+  a compaction call with it off send no image parts;
+  the loop with the setting off sends no image parts on a model that takes images, and with it
+  on sends them (both values); a model without images is byte-identical either way.
+- [ ] **2. Implement** the reader, the `withheld` path, the per-use read in the loop.
+- [ ] **3. Specs:** "Design (2026-11-20, #359)" in agent §4.4 and the `agents.*` settings list;
+  `settings.ts` header.
+- [ ] **4. Follow-up issue** for H6: filed as #365.
+- [ ] **5. Verify:** `pnpm --filter finisherd test`, typecheck, gates; the full set before landing
+  (`pnpm e2e` if the server path changed).

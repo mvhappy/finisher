@@ -30,6 +30,14 @@
 //   as on; it never turns the CLI itself off;
 // - `agents.savedPrompts`: the owner's saved prompts (7B Task 10), a list read as-is here and
 //   decoded one by one by `saved-prompts.ts` (a bad one is reported, never the whole list);
+// - `agents.frames` (#359): `{send?, projects?: {<projectId>: boolean}}`, whether rendered
+//   frames reach the model provider, **default on** (arch D52); a project's entry wins over
+//   `send` either way (ids compared in lower case). Hand-edited by the owner, read per use
+//   (`framesPolicy`). It **fails closed** (the owner's rule that a mistyped value never turns a
+//   privacy switch on): an unusable file, `agents`, `agents.frames` or `projects` withholds for
+//   every project, a non-boolean `send` withholds except for a project naming a boolean, a
+//   non-boolean entry withholds for that project; each is a reported problem. *Built-in loop
+//   only* until the CLI follow-up (#365): Claude Code and Codex read the PNG themselves;
 // - `training.closedModelTargets`: the counsel gate, default `pendingCounsel` (an unusable value
 //   reads as the default: it never clears the gate by accident).
 //
@@ -43,6 +51,7 @@ import { cargoProfileDirs } from "../cargo-target.ts";
 import { settingsPath } from "../config.ts";
 import { finError } from "../errors.ts";
 import { patchSection } from "../settings-write.ts";
+import { type FramesPolicy, SEND_FRAMES } from "./builtin/tool-images.ts";
 import { checkBaseUrl } from "./builtin/transport.ts";
 import type { ExtraModel } from "./catalogue/catalogue.ts";
 
@@ -244,6 +253,7 @@ export function readAgentSettings(serverData: string): { settings: AgentSettings
   if (agents.savedPrompts !== undefined && savedPrompts === undefined) problems.push("agents.savedPrompts must be a list");
   const claudeCode = readClaudeCode(agents.claudeCode, problems);
   const codex = readCodex(agents.codex, problems);
+  problems.push(...readFrames(agents.frames).problems);
   const settings: AgentSettings = {
     models,
     claudeCode,
@@ -256,6 +266,47 @@ export function readAgentSettings(serverData: string): { settings: AgentSettings
     ...(savedPrompts === undefined ? {} : { savedPrompts }),
   };
   return problems.length === 0 ? { settings } : { settings, error: problems.join("; ") };
+}
+
+const INVALID_FRAMES: FramesPolicy = { send: false, reason: "invalid" };
+const FRAMES_OFF: FramesPolicy = { send: false, reason: "off" };
+const sendOf = (v: unknown): FramesPolicy | undefined => (v === true ? SEND_FRAMES : v === false ? FRAMES_OFF : undefined);
+
+/** `agents.frames` read: the server's policy, the projects' (lower-case ids), and its problems. */
+function readFrames(v: unknown): { send: FramesPolicy; projects: ReadonlyMap<string, FramesPolicy>; problems: string[] } {
+  const projects = new Map<string, FramesPolicy>();
+  if (v === undefined) return { send: SEND_FRAMES, projects, problems: [] };
+  if (!isObject(v)) return { send: INVALID_FRAMES, projects, problems: ["agents.frames must be an object"] };
+  const problems: string[] = [];
+  const send = v.send === undefined ? SEND_FRAMES : (sendOf(v.send) ?? (problems.push("agents.frames.send must be true or false"), INVALID_FRAMES));
+  if (v.projects !== undefined && !isObject(v.projects)) return { send: INVALID_FRAMES, projects, problems: [...problems, "agents.frames.projects must be an object of project ids"] };
+  for (const [id, x] of Object.entries(v.projects ?? {})) {
+    const p = sendOf(x);
+    if (p === undefined) problems.push(`agents.frames.projects.${id} must be true or false`);
+    projects.set(id.toLowerCase(), p ?? INVALID_FRAMES);
+  }
+  return { send, projects, problems };
+}
+
+/** `agents.frames` of `settings.json` now. */
+function framesNow(serverData: string): ReturnType<typeof readFrames> {
+  const { raw, error } = readRaw(serverData);
+  if (error !== undefined) return { send: INVALID_FRAMES, projects: new Map(), problems: [] };
+  const agents = raw.agents;
+  if (agents !== undefined && !isObject(agents)) return { send: INVALID_FRAMES, projects: new Map(), problems: [] };
+  return readFrames(agents?.frames);
+}
+
+/** Whether rendered frames reach the model provider for `projectId` now (#359; read per use, never logged here). */
+export function framesPolicy(serverData: string, projectId: string): FramesPolicy {
+  const f = framesNow(serverData);
+  return f.projects.get(projectId.toLowerCase()) ?? f.send;
+}
+
+/** Whether any project may have its frames withheld (the start's warning about the CLIs). */
+export function framesOffAnywhere(serverData: string): boolean {
+  const f = framesNow(serverData);
+  return !f.send.send || [...f.projects.values()].some((p) => !p.send);
 }
 
 /** The local endpoint now (re-read at each use: the owner may set it while the server runs). */

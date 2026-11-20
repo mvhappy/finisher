@@ -42,7 +42,7 @@ import type { FinIndex } from "./fin-tool.ts";
 import { boundOutput, historyFromNodes, INTERRUPTED_RESULT, renderResult } from "./loop-history.ts";
 import { causeOf, pathFree } from "./path-free.ts";
 import { imageWeight, type ModelMessage, type ModelRequest, type Preset, type ToolCall, type ToolImages } from "./request.ts";
-import { attachImages, type FrameReader, imageTokensOf, materialise } from "./tool-images.ts";
+import { attachImages, type FrameReader, type FramesPolicy, IMAGE_LIMITS, imageTokensOf, materialise, SEND_FRAMES } from "./tool-images.ts";
 import { FIN_TOOL, isWrite, TOOL_DEFS, TOOL_NAMES } from "./tools.ts";
 
 export interface LoopLimits {
@@ -82,6 +82,8 @@ export interface BuiltinDeps {
   readonly gateway: ModelGateway;
   /** Reads the frames a `fin` result names, for a model that takes images (arch D52); absent: results stay text. */
   readonly frames?: FrameReader;
+  /** Whether frames reach the model provider for a project (`agents.frames`, #359), read before each request; absent: they do. */
+  readonly sendFrames?: (projectId: string) => FramesPolicy;
   readonly catalogue: Catalogue;
   /** The `fin` binary the tools run (`detect` reports whether it is there). */
   readonly finPath: string;
@@ -131,6 +133,8 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
       // Image tool results only for a model that takes images (read once, at open).
       const frames = info.capabilities.images ? deps.frames : undefined;
       const frameCtx = { projectId: spec.projectId, sessionId: spec.sessionId };
+      const framesPolicy = () => deps.sendFrames?.(spec.projectId) ?? SEND_FRAMES;
+      const withheld = () => frames !== undefined && !framesPolicy().send;
 
       /** The conversation of the stored nodes, without those of `starting` (its prompt is stored before the session opens). */
       const rebuild = (starting?: string) =>
@@ -170,7 +174,7 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
         });
 
       // Images count by their pixels (`imageTokensOf`); the messages hold references, not bytes.
-      const freshTokens = (req: ModelRequest) => estimate(JSON.stringify({ s: req.system, t: req.tools, m: req.messages }).length) + imageTokensOf(req.messages);
+      const freshTokens = (req: ModelRequest) => estimate(JSON.stringify({ s: req.system, t: req.tools, m: req.messages }).length) + imageTokensOf(req.messages, IMAGE_LIMITS, withheld());
       /**
        * The prompt tokens of `req`: the last call's count plus the new messages, else all of it.
        * The images are counted over the whole request (the window may have moved), in place of
@@ -179,7 +183,7 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
       const promptTokens = (req: ModelRequest) => {
         if (known !== null && known.covers <= req.messages.length) {
           const fresh = req.messages.slice(known.covers);
-          return Math.max(0, known.tokens - known.images) + estimate(JSON.stringify(fresh).length) + imageTokensOf(req.messages);
+          return Math.max(0, known.tokens - known.images) + estimate(JSON.stringify(fresh).length) + imageTokensOf(req.messages, IMAGE_LIMITS, withheld());
         }
         return freshTokens(req);
       };
@@ -211,7 +215,8 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
           settle(cost);
         };
         try {
-          const sent = frames === undefined ? req : { ...req, messages: await materialise(frameCtx, req.messages, frames) };
+          // The owner's setting is read here: it decides what this request (and its retries) carries.
+          const sent = frames === undefined ? req : { ...req, messages: await materialise(frameCtx, req.messages, frames, IMAGE_LIMITS, { withheld: withheld() }) };
           // An interrupt while the frames were read: nothing is sent.
           if (signal.aborted) throw new Stopped();
           sentImages = imageWeight(sent.messages).tokens;
@@ -313,6 +318,8 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
                 if (att !== undefined) {
                   st.images.set(r.id, att);
                   emit({ type: "notice", name: "toolImages", details: { providerId: r.id, label: att.label, images: att.refs } });
+                  const policy = framesPolicy();
+                  if (!policy.send) emit({ type: "notice", name: "framesWithheld", details: { providerId: r.id, count: att.refs.length, reason: policy.reason } });
                 }
               }
             }
