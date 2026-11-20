@@ -10,7 +10,8 @@
 //   outside the session's subtree, links nothing.
 // - **A session that ends** (any reason but `deleted`) with a root branch whose own records are
 //   not all on its fork parent (a fresh review plan of the root into its parent has an open
-//   entry of the root, as 5E's re-derivation decides) and no review of its root recorded emits
+//   entry of the root by the session's own author, #307: a co-writer's open records are not its
+//   own), and no review of its root recorded, emits
 //   `branchReady` without `reviewId`, once: `ended` is final. A session with no `session_txs`
 //   row made no commit, and is not planned.
 // - **`branchReady` is an in-process event**, never an RPC: `onBranchReady` subscribes (7F's
@@ -30,7 +31,7 @@ import { Effect, Option } from "effect";
 import type { ChainHooks } from "../chain/hooks.ts";
 import { isOpenEntry } from "../reviews/plan.ts";
 import type { Reviews } from "../reviews/service.ts";
-import type { BranchReach } from "./reach.ts";
+import { type BranchReach, sessionAuthor } from "./reach.ts";
 import type { AgentStore } from "./store.ts";
 
 /** A session's branch is ready for review (spec §9.1 `BranchReady`): internal, never on the wire. */
@@ -78,6 +79,26 @@ export function reviewPort(reviews: Reviews): ReviewPort {
     plan: (projectId, source, target) => w.planner.now(projectId, source, target),
     archived: (projectId, branch, by) => w.observeArchived(projectId, branch, by),
   };
+}
+
+/**
+ * The record authors of `branch`'s live writer sessions (arch D42: the sessions, not ended, whose
+ * root it is), for 5E's archive check (`ReviewWorkflow.bindWriters`).
+ */
+export function liveWriters(store: Pick<AgentStore, "get" | "tree">): (projectId: string, branch: string) => ReadonlyArray<string> {
+  return (projectId, branch) =>
+    store.tree.liveRoots(projectId).flatMap((o) => {
+      const s = o.rootBranch === branch ? store.get(o.id) : undefined;
+      return s === undefined ? [] : [sessionAuthor(s)];
+    });
+}
+
+/**
+ * The sessions that wrote `branch` as their root (any `session_txs` row on it, whatever its
+ * outcome, ended sessions too), for 5E's per-author scope and archive check (#307).
+ */
+export function recordedWriters(store: Pick<AgentStore, "outcomes">): (projectId: string, branch: string) => ReadonlyArray<string> {
+  return (projectId, branch) => store.outcomes.writersOfRoot(projectId, branch);
 }
 
 export interface ReviewLinkDeps {
@@ -151,7 +172,8 @@ export class ReviewLink {
       const root = (yield* port.branches(s.projectId)).find((b) => b.id === s.rootBranch);
       if (root === undefined || root.state !== "active" || root.parent == null) return;
       const plan = yield* port.plan(s.projectId, root.id, root.parent);
-      if (!plan.entries.some((e) => e.branch === root.id && isOpenEntry(e))) return;
+      const author = sessionAuthor(s);
+      if (!plan.entries.some((e) => e.branch === root.id && isOpenEntry(e) && e.author === author)) return;
       this.#emit({ sessionId: s.id, projectId: s.projectId, branch: root.id, headSeq: root.head });
     });
     this.#track(Effect.runPromise(this.#quiet(task, `cannot check session ${s.id}'s branch at its end`)));

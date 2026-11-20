@@ -435,15 +435,13 @@ describe("the plugin family's configuration", () => {
     for (const access of ["read", "readWrite"] as const) {
       const program = pluginProgram(deps(sd), withData(PERSON, access));
       const grants = "path" in program ? (program.process?.grants ?? []) : [];
-      const dir = join(sd, "plugins", "data", "@test", "probe", "p1");
-      expect(grants.filter((g) => g.path.startsWith(join(sd, "plugins", "data")))).toEqual([{ path: dir, mode: access }]);
+      const dir = join(sd, "plugins", "pdata", "@test", "probe", "p1", "owner");
+      expect(grants.filter((g) => g.path.startsWith(join(sd, "plugins", "pdata")))).toEqual([{ path: dir, mode: access }]);
     }
-    // An agent's directory is its authority's, under `authdata/`.
+    // An agent's directory is its session tree's (arch D53, #310).
     const agent = pluginProgram(deps(sd), withData({ kind: "agent", id: "s1" }, "readWrite"));
     const grants = "path" in agent ? (agent.process?.grants ?? []) : [];
-    const own = grants.filter((g) => g.path.startsWith(join(sd, "plugins", "authdata", "@test", "probe", "p1")));
-    expect(own).toHaveLength(1);
-    expect(own[0]!.mode).toBe("readWrite");
+    expect(grants.filter((g) => g.path.startsWith(join(sd, "plugins", "pdata")))).toEqual([{ path: join(sd, "plugins", "pdata", "@test", "probe", "p1", "session-s1"), mode: "readWrite" }]);
   });
 
   test("native runs the platform's executable with no arguments", () => {

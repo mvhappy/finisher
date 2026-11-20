@@ -67,8 +67,8 @@ export type FinRpcTag = RpcGroup.Rpcs<typeof FinRpcs>["_tag"];
 /**
  * What the chain resolves before it authorises (spec §4.4 stage 3):
  * - `project`: the payload's project (`projectId`, `fonts.fetch.pinned`), checked for reach;
- * - `openDir` / `createDir`: `dir`, canonicalised; `openDir` reads its project's id
- *   (`finisher.project.json`) and whether that project is open here;
+ * - `openDir` / `createDir`: `dir` canonicalised (`openDir` by `projectId`: its recorded folder,
+ *   none for an unknown id, #318); `openDir` reads the folder's project id and if it is open here;
  * - `probePath` / `importDir`: the path, canonical and absolute (`INVALID_PATH` otherwise);
  * - `outDir`: the payload's `out`, an absolute folder the call writes files into (optional),
  *   canonical; for an agent or MCP principal it must lie inside the call's project folder, for
@@ -87,10 +87,9 @@ export type FinRpcTag = RpcGroup.Rpcs<typeof FinRpcs>["_tag"];
  * - `review` (5E): the payload's `itemId` as the item's project (reach), `source` and `target`
  *   branch ids (added to the resolved payload, so `writes: ["target"]` finds them); an unknown
  *   item and one outside the caller's reach are both `REVIEW_NOT_FOUND`. A rule with
- *   `protectedNeeds` also gets `RuleFacts.protectedTarget` from the project's policy.
+ *   `protectedNeeds` also gets `RuleFacts.protectedTarget` from the project's policy;
+ * - `pluginCommand`: `plugin.command.run`'s `name` as whether it writes (`RuleFacts.commandWrites`).
  */
-/** `libraryRoot`, `registryPaths`: `library.add`'s root and `registry.add`'s folder and root file, checked against a device's roots (5B Decision 32). */
-/** `pluginCommand`: `plugin.command.run`'s `name` as whether that command writes (`RuleFacts.commandWrites`). */
 export type ResolverName = "project" | "openDir" | "createDir" | "probePath" | "importDir" | "outDir" | "outFile" | "libraryRoot" | "registryPaths" | "txPaths" | "branch" | "jobProject" | "jobKind" | "job" | "review" | "pluginCommand";
 
 /** Resolved facts an escalation may read. */
@@ -253,7 +252,8 @@ export const RPC_SCOPES: { readonly [T in FinRpcTag]: RuleOf<T> } = {
   "auth.credential.revoke": { scopes: ["auth.admin"] },
   // Review of Tasks 8–9, M3: a new `credential.master`, which ends every credential.
   "auth.credential.rotateMaster": { scopes: ["auth.admin"] },
-  "project.create": { scopes: ["project.create"], resolve: ["createDir"] },
+  "project.create": { scopes: ["project.create"], resolve: ["createDir"], allProjects: (p) => p.dir === undefined }, // #318: no folder named, so any project's
+  "project.list": { scopes: ["project.read"] }, // arch D50 (#318): the handler filters by reach
   // Attaching to a project already open here only reads it; loading one may take its lease.
   "project.open": {
     scopes: ["project.read"],
@@ -264,7 +264,7 @@ export const RPC_SCOPES: { readonly [T in FinRpcTag]: RuleOf<T> } = {
   "asset.probe": { scopes: ["project.write"], resolve: ["project", "branch", "probePath"] },
   "tx.commit": { scopes: ["project.write"], resolve: [...BRANCH, "txPaths"], writes: ["tx.branch"] }, // txPaths: its `PATH_OPS` files reached as a probe's path (audit CTRL-9, 6E Task 24)
   "snapshot.get": { scopes: ["project.read"], resolve: BRANCH },
-  "ops.subscribe": { scopes: ["project.read"], resolve: BRANCH },
+  "ops.subscribe": { scopes: ["project.read"], resolve: BRANCH }, "patches.subscribe": { scopes: ["project.read"], resolve: BRANCH }, // #320: the same reads as patches
   "project.status": { scopes: ["project.read"], resolve: PROJECT },
   // Ends every client's streams of the project (they reconnect, which reopens it).
   "project.close": { scopes: ["project.admin"], resolve: PROJECT },

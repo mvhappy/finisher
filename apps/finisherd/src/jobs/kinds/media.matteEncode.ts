@@ -42,6 +42,7 @@ import { placeContentOnce, probe, probeAsMatte } from "@finisher/fin-node";
 import { Effect } from "effect";
 import type { CallMeta } from "../../diagnostics.ts";
 import { attemptJson, finError, toFinError } from "../../errors.ts";
+import { anotherAuthors, anotherBranch, anotherKind } from "../../media/idem-author.ts";
 import type { ProjectRegistryShape } from "../../projects.ts";
 import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
@@ -153,7 +154,7 @@ export function mediaTestMatteProducerKind(deps: { readonly serverData: string }
 
 export interface MatteKindDeps {
   readonly serverData: string;
-  readonly projects: Pick<ProjectRegistryShape, "ensure" | "onBranch" | "dirOf" | "snapshot" | "commit" | "txGet" | "branches">;
+  readonly projects: Pick<ProjectRegistryShape, "ensure" | "onBranch" | "dirOf" | "snapshot" | "commit" | "txGet" | "branches" | "resolveBranch">;
   /** The durable auth store: a caller's credential must still be live (review B3). */
   readonly credentials?: { isLive(p: { readonly kind: string; readonly id: string }): boolean } | undefined;
   /** `<server-data>/jobs` (default: `join(serverData, "jobs")`). */
@@ -241,16 +242,25 @@ interface AssetAddRecord {
   readonly path?: string;
 }
 
-/** The answer of the record committed under `txId`, or `undefined`. */
-export function matteFromLog(found: unknown, txId: string): { readonly asset: string; readonly rev: number; readonly path: string } | { readonly error: FinError } | undefined {
+/**
+ * The answer of the record committed under `txId`, or `undefined`. A record of another author
+ * than `author` (the request's, as the chain stamped it) is `IDEM_KEY_REUSED` first (D3, #305),
+ * then one that is no edit (#340); `branch` is the record's, for the caller's branch check
+ * (`anotherBranch`; none where the store itself answered).
+ */
+export function matteFromLog(found: unknown, txId: string, author: string | undefined): { readonly asset: string; readonly rev: number; readonly path: string; readonly branch: string } | { readonly error: FinError } | undefined {
   const c = found as Partial<CommittedTx> | null;
   if (c === null || typeof c !== "object" || c.tx === undefined || typeof c.rev !== "number") return undefined;
+  const theirs = anotherAuthors(txId, c.rev, c.tx.author, author);
+  if (theirs !== undefined) return { error: theirs };
+  const kind = anotherKind(txId, c);
+  if (kind !== undefined) return { error: kind };
   const op = (c.tx.ops?.[0] ?? {}) as AssetAddRecord;
   if (c.tx.ops?.length !== 1 || op.op !== "asset.add" || op.kind !== "matte" || typeof op.path !== "string" || !MATTE_FILE.test(op.path)) {
     return { error: finError("IDEM_KEY_REUSED", `transaction ${txId} was committed by another command`, { txId }, "make the matte with a new transaction id") };
   }
   const added = c.diff?.changes?.find((ch) => ch.kind === "asset" && ch.change === "added");
-  return { asset: added?.id ?? "", rev: c.rev, path: op.path };
+  return { asset: added?.id ?? "", rev: c.rev, path: op.path, branch: c.tx.branch };
 }
 
 /** `media.matteEncode` v1. */
@@ -307,8 +317,12 @@ export function mediaMatteEncodeKind(deps: MatteKindDeps): KindSpec<MatteEncodeP
           yield* deps.projects.ensure(p.projectId);
           const dir = deps.projects.dirOf(p.projectId);
           if (dir === undefined) return yield* Effect.fail(finError("PROJECT_NOT_FOUND", `project ${p.projectId} is not open`, { projectId: p.projectId }));
-          const logged = matteFromLog(yield* deps.projects.txGet(p.projectId, txId), txId);
+          const logged = matteFromLog(yield* deps.projects.txGet(p.projectId, txId), txId, p.author);
           if (logged !== undefined && "error" in logged) return yield* Effect.fail(logged.error);
+          // The key is bound to its branch too (D3, #340): `branch` is the RPC's resolved id, or
+          // a direct submit's reference.
+          const elsewhere = logged === undefined ? undefined : yield* anotherBranch(txId, logged.rev, logged.branch, branch, (r) => deps.projects.resolveBranch(p.projectId, r));
+          if (elsewhere !== undefined) return yield* Effect.fail(elsewhere);
           if (logged !== undefined) return { ...result, asset: logged.asset, path: logged.path, rev: logged.rev, txId } satisfies MatteCommitted;
           const meta = matteCaller(ctx.host);
           if (meta === undefined) return yield* Effect.fail(noCaller());
@@ -333,7 +347,7 @@ export function mediaMatteEncodeKind(deps: MatteKindDeps): KindSpec<MatteEncodeP
               ops: [{ op: "asset.add", id: "$m", kind: "matte", path, fingerprint: probed.fingerprint, duration: probed.duration, video: probed.video }],
             };
             const committed = yield* deps.projects.commit(p.projectId, tx, undefined, meta);
-            const answer = matteFromLog(committed, txId);
+            const answer = matteFromLog(committed, txId, p.author);
             if (answer === undefined || "error" in answer) return yield* Effect.fail(answer?.error ?? finError("INTERNAL", "the commit answered no record", { txId }));
             // Another attempt's record answered the commit: this attempt's file is nobody's.
             if (answer.path !== path) yield* cleanup;

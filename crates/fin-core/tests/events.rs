@@ -608,7 +608,7 @@ fn name_tables_match_pattern() {
     ] {
         assert!(t.get("other").is_some(), "{}", t.table);
     }
-    for stream in ["ops.subscribe", "project.events"] {
+    for stream in ["ops.subscribe", "patches.subscribe", "project.events"] {
         assert!(names::RPC_METHODS.get(stream).is_some());
     }
 }
