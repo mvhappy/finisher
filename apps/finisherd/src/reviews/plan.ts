@@ -187,6 +187,18 @@ export const scopeChanged = (itemId: string, txIds: ReadonlyArray<string>): FinE
     "Refresh the review, check what it lists, then decide or merge again.",
   );
 
+/**
+ * `REVIEW_STALE {reason: rewound}` for fin-store's `HISTORY_REWOUND` (#355): the source was rewound
+ * between the fresh plan whose generation a merge or drop pinned (`sourceGeneration`) and the
+ * store's write, which wrote nothing.
+ */
+export const whenRewound =
+  (itemId: string) =>
+  (e: FinError): FinError =>
+    e.code !== "HISTORY_REWOUND"
+      ? e
+      : finError("REVIEW_STALE", "the source branch was rewound since the review last checked it", { itemId, reason: "rewound" }, "Refresh the review, check what it lists, then decide or merge again.");
+
 /** The plan without the source branch's records above `sourceSeq` (the merge's `sourceUpTo`). */
 export function restrict(plan: ReviewPlan, sourceSeq: number): ReviewPlan {
   const source = plan.source.branch;

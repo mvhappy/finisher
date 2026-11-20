@@ -5,7 +5,7 @@ import type { FinError, Principal } from "@finisher/contracts";
 import type { PluginCommandRunRequest } from "@finisher/core-types";
 import { Context, Effect } from "effect";
 import { chainOf } from "../../chain/chain.ts";
-import { authorOf } from "../../chain/policy.ts";
+import { authorOf, stampedAuthor } from "../../chain/policy.ts";
 import { finError } from "../../errors.ts";
 import type { JobEngine } from "../../jobs/api.ts";
 import type { ProjectRegistryShape } from "../../projects.ts";
@@ -62,7 +62,7 @@ export function commandHandlers(d: CommandHandlerDeps) {
       projects: d.projects,
       commit,
       ...(d.sessionRootOf === undefined ? {} : { sessionRootOf: d.sessionRootOf }),
-      authorOf: (p) => d.authorOf?.(p) ?? authorOf(p),
+      authorOf: (p) => stampedAuthor(p, d) ?? authorOf(p),
       ...(s.onRun === undefined ? {} : { onRun: s.onRun }),
     });
   };

@@ -159,8 +159,8 @@ const settled = () => srv().agents.hookWiring.engine.settled();
 const hookNotices = (sessionId: string) => nodes(sessionId).filter((x) => x.kind === "notice" && payloadOf(x).hook !== undefined).map((x) => payloadOf(x).hook as Record<string, unknown>);
 
 /** A session `local` started on the fake harness, in its first run; its credential's client. */
-async function started(b: Booted) {
-  const { session } = ok<{ session: Session }>(await b.local.call("agent.session.start", { projectId: b.projectId, harness: "fake", prompt: "go" }));
+async function started(b: Booted, mode?: "plan") {
+  const { session } = ok<{ session: Session }>(await b.local.call("agent.session.start", { projectId: b.projectId, harness: "fake", prompt: "go", ...(mode === undefined ? {} : { mode }) }));
   await until(() => status(session.id) === "running", `${session.id} running`);
   return { session, a: await srv().agent(credentialPath(srv().core.store.root, session.id)) };
 }
@@ -690,7 +690,8 @@ describe("a plugin's failing guard blocks (fail closed)", () => {
     const a2 = await srv().agent(credentialPath(srv().core.store.root, session.id));
     const running = async () => (await hookJobs(b)).find((j) => j.state === "running" || j.state === "queued");
 
-    // The agent's own cancel is refused: the job is the agent's, but cancelling needs `jobs.submit`.
+    // The agent's own cancel is refused: the job is the agent's, but the host submitted it (`via`),
+    // so cancelling it needs `jobs.control` (`jobs/access.ts`), which no session holds.
     const first = edit(a, b.projectId, root);
     const job = await until(running, "the guard's job");
     expect(job.owner).toMatchObject({ kind: "agent" });
@@ -709,6 +710,24 @@ describe("a plugin's failing guard blocks (fail closed)", () => {
     expect(code(blocked)).toBe("HOOK_BLOCKED");
     expect(details(blocked)).toMatchObject({ hook: name("guard"), reason: "failed", plugin: PLUGIN, handler: "guard", failure: "unavailable" });
     expect(await head(b.local, b.projectId, root)).toBe(before + 1);
+  });
+
+  test("plan_session_calls_not_delivered_to_guards (#21): a plan session's call reaches no guard, so no hook job is its", { timeout: 30_000 }, async () => {
+    const b = await boot({ hooks: [{ event: "PreCommand", handler: "guard" }], grants: [observe("PreCommand")] });
+    const { session, a } = await started(b, "plan");
+    expect(session.mode).toBe("plan");
+    // A `plan` session has no root branch, so the host gives it no project reach (`rightsFor`'s
+    // sessionless agent) and the guard is not delivered its calls (Gitea #21 decides what changes).
+    // That the host's own `plugin.hook` jobs pass a plan session's mode is pinned in `agent-jobs-modes.test.ts`.
+    ok(await a.call("branch.list", { projectId: b.projectId }));
+    expect((await hookJobs(b)).filter((j) => j.owner.id === session.id)).toEqual([]);
+  });
+
+  test("draft_session_meets_an_allowing_guard: the guard's job is the session's, through the host", { timeout: 30_000 }, async () => {
+    const b = await boot({ hooks: [{ event: "PreCommand", handler: "guard" }], grants: [observe("PreCommand")] });
+    const { session, a } = await started(b);
+    ok(await a.call("branch.list", { projectId: b.projectId }));
+    expect((await hookJobs(b)).find((j) => j.owner.id === session.id)).toMatchObject({ state: "succeeded", via: { plugin: expect.stringContaining(PLUGIN) } });
   });
 
   test("advisory_guard_with_on_timeout_allow_lets_the_crafted_command_through_with_the_notice", { timeout: 30_000 }, async () => {
