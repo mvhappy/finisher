@@ -22,6 +22,15 @@
 //   prompt waited), and neither Finisher's interrupt in flight nor the model's
 //   `run_in_background` flag says the command did not run. The command's own output is never
 //   read for this: it is the model's.
+// - **Reaped after an interrupt** (owner decision 2026-11-20, spec 7 §8.6.4; `reaped`): the
+//   CLI marks `user-rejected` a call its interrupt stopped, also one that was running ("it may
+//   have run in part or in full"), so the mark keeps it from being a completion, and what it
+//   started in the background (`nohup x &`) would outlive the interrupt. When such a call was
+//   not allowed (Finisher was asked and did not allow it, its tool is outside the launch set, or
+//   in manual mode it came unprompted), the session kills the instance's group at the end of
+//   that turn (`notice {reapedAfterInterrupt}`), the turn not failed. The stream does not tell a
+//   prompted call the CLI never started from one a user hook ran, so both are reaped. An allowed
+//   call, and in auto mode an unprompted one (the CLI's own allow), are not.
 // - **Not stray in auto mode:** a completion Finisher was never asked about is the CLI's own
 //   allow (a classifier allow, the read-only allowlist, the in-cwd edit shortcut, or a sandboxed
 //   command): `harnessDecision {decision: "allow", by: "harness"}` before its `toolCompleted`
@@ -92,7 +101,7 @@ export class AutoCalls {
   completed(line: UserMsg, toolUseId: string, isError: boolean): boolean {
     if (!isError) return true;
     if (this.#calls.get(toolUseId)?.tool !== "Bash") return false;
-    return !this.#denied.has(toolUseId) && !notExecuted(line.tool_result_meta, toolUseId);
+    return !this.#denied.has(toolUseId) && nonExecution(line.tool_result_meta, toolUseId) === undefined;
   }
 
   #launched(tool: string): boolean {
@@ -116,6 +125,23 @@ export class AutoCalls {
       if (this.#plan.mode === "manual" && this.#plan.asked.includes(tool)) return { tool, toolUseId: id, why: "unapproved" };
     }
     return null;
+  }
+
+  /** The `tool_use_id`s `line` marks `user-rejected` whose calls were not allowed (module docs, "Reaped after an interrupt"). */
+  reaped(line: UserMsg): string[] {
+    if (line.parent_tool_use_id != null || typeof line.message.content === "string") return [];
+    const out: string[] = [];
+    for (const b of line.message.content) {
+      if (b.type !== "tool_result" || nonExecution(line.tool_result_meta, b.tool_use_id) !== "user-rejected") continue;
+      const call = this.#calls.get(b.tool_use_id);
+      if (call === undefined) continue;
+      const { tool, input } = call;
+      const id = b.tool_use_id;
+      if (this.#launched(tool) && this.#prompts.approved(id, tool, input)) continue;
+      const asked = this.#prompts.prompted(id, tool, input) || (this.#plan.mode === "manual" && this.#plan.asked.includes(tool));
+      if (!this.#launched(tool) || asked) out.push(id);
+    }
+    return out;
   }
 
   /** In auto mode, the CLI's own allow of a call Finisher was never asked about (before its `toolCompleted`). */
@@ -152,10 +178,19 @@ export class AutoCalls {
   }
 }
 
-/** Whether the CLI's `tool_result_meta` marks call `id` as not executed (2.1.321, s2a). */
-function notExecuted(meta: unknown, id: string): boolean {
-  if (!Array.isArray(meta)) return false;
-  return meta.some((m) => typeof m === "object" && m !== null && (m as { id?: unknown }).id === id && typeof (m as { non_execution_kind?: unknown }).non_execution_kind === "string");
+/** How the CLI's `tool_result_meta` marks call `id` as not executed (2.1.321, s2a), if it does. */
+function nonExecution(meta: unknown, id: string): string | undefined {
+  if (!Array.isArray(meta)) return undefined;
+  for (const m of meta) {
+    const k = typeof m === "object" && m !== null && (m as { id?: unknown }).id === id ? (m as { non_execution_kind?: unknown }).non_execution_kind : undefined;
+    if (typeof k === "string") return k;
+  }
+  return undefined;
+}
+
+/** The notices of a group reaped after an interrupt (module docs), one per call. */
+export function reapedNotices(toolUseIds: readonly string[]): ProviderEvent[] {
+  return toolUseIds.map((id) => ({ type: "notice", name: "reapedAfterInterrupt", details: { harness: "claudeCode", toolUseId: id.slice(0, 64) } }));
 }
 
 /** Whether a rule pattern names a provider tool (`tool:*`). */

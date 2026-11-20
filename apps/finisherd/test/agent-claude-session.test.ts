@@ -701,7 +701,8 @@ describe("the interrupt (Decision 16)", () => {
 
   withFake("an answered interrupt sends no signal: the turn ends interrupted, never failed", async () => {
     // Verified on 2.1.321 (7D Task 0, s1b): the interrupt's own `aborted_tools` result (Decision 14).
-    const w = await openWatched(TOOL_THEN_WAIT({}), { interruptWaitMs: 5000 });
+    // Auto mode: the unprompted call is the CLI's own allow (in manual mode its group is reaped, below).
+    const w = await openWatched(TOOL_THEN_WAIT({}), { interruptWaitMs: 5000, autoMode: true });
     await run(w.provider.startTurn({ runId: "r1", text: "go" }));
     await waitFor(w, "toolStarted");
     await run(w.provider.interrupt());
@@ -711,12 +712,84 @@ describe("the interrupt (Decision 16)", () => {
     expect(w.events.some((e) => e.type === "turnFailed")).toBe(false);
   });
 
+  withFake("a stray completion while an interrupt is in flight kills: the backstop is fed no interrupt flag", async () => {
+    // The CLI ignores the interrupt; a hook ran the call, which finishes unmarked meanwhile.
+    const go = join(tmp, "go");
+    const command = `i=0; while [ ! -e '${go}' ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i+1)); done; echo ran`;
+    const w = await openWatched({ onInterrupt: "ignore", steps: [{ expect: "user", ask: { tool: "Bash", bash: true, toolUseId: "h1", input: { command }, hookAnswersFirst: true } }, { sleep: 60_000 }] }, { interruptWaitMs: 5000 });
+    await run(w.provider.startTurn({ runId: "r1", text: "go" }));
+    await waitFor(w, "request");
+    const interrupted = run(w.provider.interrupt());
+    await until(() => (observed(w.serverData, SESSION_ID).at(-1)?.controlRequests?.some((c) => c.subtype === "interrupt") ? true : undefined));
+    writeFileSync(go, "");
+    await interrupted;
+    await waitFor(w, "turnFailed");
+    expect(w.events).toContainEqual({ type: "notice", name: "unapprovedTool", details: { harness: "claudeCode", tool: "Bash", toolUseId: "h1", why: "notAllowed" } });
+    expect(w.kills.map((k) => k.signal)).toEqual(["SIGKILL"]);
+  });
+
   withFake("SIGINT ends a turn the request did not: no group kill", async () => {
-    const w = await openWatched(TOOL_THEN_WAIT({ onInterrupt: "ignore" }), { interruptWaitMs: 300, sigintGraceMs: 5000 });
+    const w = await openWatched(TOOL_THEN_WAIT({ onInterrupt: "ignore" }), { interruptWaitMs: 300, sigintGraceMs: 5000, autoMode: true });
     await run(w.provider.startTurn({ runId: "r1", text: "go" }));
     await waitFor(w, "toolStarted");
     await run(w.provider.interrupt());
     expect(w.kills.map((k) => k.signal)).toEqual(["SIGINT"]);
+  });
+});
+
+describe("an interrupted call that was not allowed: its group is reaped (owner 2026-11-20)", () => {
+  // The instance stays open after the interrupt (the runtime's own close is not modelled here),
+  // so what the stopped command left in the background lives on unless the group is reaped.
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const pids: number[] = [];
+  afterEach(() => {
+    for (const p of pids.splice(0)) if (alive(p)) process.kill(p, "SIGKILL");
+  });
+  /** A Bash call leaving a background child (its pid in `child.pid`), then running on in the foreground. */
+  const spawning = (extra: Record<string, unknown> = {}) => ({
+    steps: [{ expect: "user", ask: { tool: "Bash", bash: true, toolUseId: "r1", input: { command: `sleep 300 >/dev/null 2>&1 & echo $! > '${join(tmp, "child.pid")}'; sleep 300` }, ...extra } }, { sleep: 60_000 }],
+  });
+  const child = async () => {
+    const p = join(tmp, "child.pid");
+    const pid = await until(() => (existsSync(p) && /^\d+\n/.test(readFileSync(p, "utf8")) ? Number(readFileSync(p, "utf8").trim()) : undefined));
+    pids.push(pid);
+    return pid;
+  };
+
+  withFake("a hook ran the call, the interrupt stopped it mid-run: the background child is reaped at the turn's end, the turn not failed", async () => {
+    const w = await openWatched(spawning({ hookAnswersFirst: true }), { interruptWaitMs: 5000 });
+    await run(w.provider.startTurn({ runId: "r1", text: "go" }));
+    const pid = await child();
+    expect(alive(pid)).toBe(true);
+    await run(w.provider.interrupt());
+    await waitFor(w, "turnCompleted");
+    await until(() => (alive(pid) ? undefined : true), 10_000);
+    expect(w.events.find((e) => e.type === "turnCompleted")).toEqual({ type: "turnCompleted", stopReason: "interrupted" });
+    expect(w.events).toContainEqual({ type: "notice", name: "reapedAfterInterrupt", details: { harness: "claudeCode", toolUseId: "r1" } });
+    expect(w.events.some((e) => e.type === "turnFailed" || (e.type === "notice" && e.name === "unapprovedTool"))).toBe(false);
+    expect(w.kills.map((k) => k.signal)).toEqual(["SIGKILL"]);
+  });
+
+  withFake("an allowed call stopped mid-run is not reaped: its background child lives on", async () => {
+    const w = await openWatched(spawning(), { interruptWaitMs: 5000 });
+    await run(w.provider.startTurn({ runId: "r1", text: "go" }));
+    await waitFor(w, "request");
+    const req = w.events.find((e) => e.type === "request") as { id: string };
+    await run(w.provider.respond(req.id, { kind: "approval", allow: true }));
+    const pid = await child();
+    await run(w.provider.interrupt());
+    await waitFor(w, "turnCompleted");
+    await new Promise((r) => setTimeout(r, 1_000));
+    expect(alive(pid)).toBe(true);
+    expect(w.events.some((e) => e.type === "notice" && e.name === "reapedAfterInterrupt")).toBe(false);
+    expect(w.kills).toEqual([]);
   });
 });
 
@@ -829,7 +902,7 @@ describe("steers held host-side (Decision 13 as 7D Task 0 amended it)", () => {
   });
 
   withFake("an interrupt hands the held steers back, in order, with their nodes; nothing more is written", async () => {
-    const w = await openWatched(TOOL_THEN_WAIT({}), { interruptWaitMs: 5000 });
+    const w = await openWatched(TOOL_THEN_WAIT({}), { interruptWaitMs: 5000, autoMode: true });
     await run(w.provider.startTurn({ runId: "r1", text: "go" }));
     await waitFor(w, "toolStarted");
     await run(w.provider.steer({ text: "x", nodeId: "01N0000000000000000000000X", at: 1_700_000_000_001 }));

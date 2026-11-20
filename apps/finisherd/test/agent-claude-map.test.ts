@@ -271,21 +271,32 @@ describe("the backstop and a Bash error result (7D Task 20, review B1)", () => {
     expect(m.unapproved(result("t6"))).toEqual({ tool: "Bash", toolUseId: "t6", why: "unapproved" });
     m.map(use("t6m", { command: "sleep 9", run_in_background: true }));
     expect(m.unapproved(result("t6m", [{ id: "t6m", non_execution_kind: "permission-rule" }]))).toBeNull();
-    // The CLI marks the call its interrupt stopped (2.1.321 `interrupt.jsonl`); an unmarked one
-    // that finished while the interrupt was in flight is a completion (agent-claude-auto).
+    // The CLI marks the call its interrupt stopped (2.1.321 `interrupt.jsonl`), also one that was
+    // running: not a completion, but one not allowed (here unprompted in manual mode) has its
+    // group reaped at the turn's end (owner 2026-11-20); an unmarked one that finished while the
+    // interrupt was in flight is a completion (agent-claude-session).
     m.map(use("t7m"));
-    expect(m.unapproved(result("t7m", [{ id: "t7m", non_execution_kind: "user-rejected" }]))).toBeNull();
+    const rejected = result("t7m", [{ id: "t7m", non_execution_kind: "user-rejected" }]);
+    expect(m.unapproved(rejected)).toBeNull();
+    expect(m.reaped(rejected)).toEqual(["t7m"]);
+    // Prompted and never allowed (a hook ran it, or the CLI never started it): reaped too.
+    m.map(use("t5"));
+    expect(m.reaped(result("t5", [{ id: "t5", non_execution_kind: "user-rejected" }]))).toEqual(["t5"]);
+    // Another mark is no interrupt: nothing reaped.
+    expect(m.reaped(result("t5m", [{ id: "t5m", non_execution_kind: "permission-rule" }]))).toEqual([]);
+    // Allowed by Finisher: not reaped.
+    const allowed = new LineMapper(undefined, prompts({ prompted: ["t9"], approved: ["t9"] }), plan("manual"));
+    allowed.map(use("t9"));
+    expect(allowed.reaped(result("t9", [{ id: "t9", non_execution_kind: "user-rejected" }]))).toEqual([]);
     // The CLI's own denial line.
     m.map(dec({ type: "system", subtype: "permission_denied", tool_name: "Bash", tool_use_id: "t8", decision_reason_type: "classifier" }));
     m.map(use("t8"));
     expect(m.unapproved(result("t8"))).toBeNull();
   });
 
-  test("an interrupt in flight changes nothing: the session feeds the backstop no interrupt flag", () => {
-    // The runtime closes the run when the interrupt starts, so a kill then shows in no node:
-    // the wiring is checked here (review of 7D Task 20: an interrupted call is judged by the CLI's mark only).
-    const src = readFileSync(new URL("../src/agent/claude/session.ts", import.meta.url), "utf8");
-    expect(src).toMatch(/this\.#map\.unapproved\(l\);/);
+  test("an interrupt in flight changes nothing: an unmarked result is a completion", () => {
+    // The session's wiring (no interrupt flag fed to the backstop) is checked over fake-claude in
+    // agent-claude-session ("a stray completion while an interrupt is in flight kills").
     const m = new LineMapper(undefined, prompts({ prompted: ["t7"] }), plan("manual"));
     m.map(use("t7"));
     expect(m.map(result("t7"), true).find((e) => e.type === "toolCompleted")).toBeDefined();
@@ -298,8 +309,16 @@ describe("the backstop and a Bash error result (7D Task 20, review B1)", () => {
     expect(auto.map(result("a1"))[0]).toEqual({ type: "harnessDecision", providerId: "a1", decision: "allow", by: "harness" });
     auto.map(use("a2"));
     expect(auto.map(result("a2"), true)[0]).toEqual({ type: "harnessDecision", providerId: "a2", decision: "allow", by: "harness" });
+    // Marked `user-rejected`: no completion to record; unprompted in auto mode it is the CLI's own
+    // allow, so nothing is reaped either (owner 2026-11-20).
     auto.map(use("a3"));
-    expect(auto.map(result("a3", [{ id: "a3", non_execution_kind: "user-rejected" }]), true).filter((e) => e.type === "harnessDecision")).toEqual([]);
+    const a3 = result("a3", [{ id: "a3", non_execution_kind: "user-rejected" }]);
+    expect(auto.map(a3, true).filter((e) => e.type === "harnessDecision")).toEqual([]);
+    expect(auto.reaped(a3)).toEqual([]);
+    // Escalated to Finisher and never allowed: reaped in auto mode too.
+    const asked = new LineMapper(undefined, prompts({ prompted: ["a4"] }), plan("auto"));
+    asked.map(use("a4"));
+    expect(asked.reaped(result("a4", [{ id: "a4", non_execution_kind: "user-rejected" }]))).toEqual(["a4"]);
   });
 });
 

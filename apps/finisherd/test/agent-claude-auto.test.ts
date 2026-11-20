@@ -124,6 +124,7 @@ const answers = (r: Running) => {
   return o.filter((x) => x.argv.includes("-p")).flatMap((x) => x.answers ?? []);
 };
 const killed = (id: string) => noticesOf(id, "unapprovedTool");
+const reaped = (id: string) => noticesOf(id, "reapedAfterInterrupt");
 
 describe("what the classifier decides", () => {
   withFake("classifier_allow_is_recorded_not_killed: Read, Grep, Skill and Bash complete with no can_use_tool; approval nodes by harness", async () => {
@@ -340,6 +341,47 @@ describe("a Bash call that exits non-zero is a completion (review B1)", () => {
     ok(await r.local.call("agent.session.interrupt", { sessionId: s.id }));
     const done = await settle(s.id);
     expect(done.status).toBe("interrupted");
+    expect(killed(s.id)).toEqual([]);
+    // The stream cannot tell this call (never started) from one a hook ran (owner 2026-11-20):
+    // its group is reaped too, harmlessly, the turn still interrupted and not failed.
+    expect(await until(() => (reaped(s.id).length > 0 ? reaped(s.id) : undefined))).toEqual([{ harness: "claudeCode", toolUseId: "i1" }]);
+    expect(store().get(s.id)!.status).toBe("interrupted");
+    expect(errorsOf(s.id)).toEqual([]);
+  }, 60_000);
+});
+
+describe("an interrupted call that was not allowed: its group is reaped (owner 2026-11-20)", () => {
+  // Through the runtime an interrupt also closes the instance (`stopProvider`), whose group goes
+  // with it; that the reap kills what the stopped call left running while the instance stays is
+  // shown in agent-claude-session. Here: what the session records.
+  const bash = (id: string, command: string, extra: Record<string, unknown> = {}) => ({ ask: { tool: "Bash", bash: true, toolUseId: id, input: { command }, ...extra } });
+  const started = () => join(tmp, "started");
+  /** Writes `started`, then runs on for up to 30 s. */
+  const waiting = () => `: > '${started()}'; i=0; while [ $i -lt 600 ]; do sleep 0.05; i=$((i+1)); done`;
+  const running = () => until(() => (existsSync(started()) ? true : undefined));
+
+  withFake("manual: a hook runs the command, the person interrupts mid-run: notice {reapedAfterInterrupt}, the turn interrupted, not failed", async () => {
+    const r = await claudeServer(turn(bash("r1", waiting(), { hookAnswersFirst: true })), { autoMode: false });
+    const s = await start(r);
+    await openCard(s.id);
+    await running();
+    ok(await r.local.call("agent.session.interrupt", { sessionId: s.id }));
+    expect((await settle(s.id)).status).toBe("interrupted");
+    expect(await until(() => (reaped(s.id).length > 0 ? reaped(s.id) : undefined))).toEqual([{ harness: "claudeCode", toolUseId: "r1" }]);
+    expect(killed(s.id)).toEqual([]);
+    expect(errorsOf(s.id)).toEqual([]);
+  }, 60_000);
+
+  withFake("manual: an allowed call interrupted mid-run is not reaped", async () => {
+    const r = await claudeServer(turn(bash("r2", waiting())), { autoMode: false });
+    const s = await start(r);
+    const card = await openCard(s.id);
+    ok(await confirmed(r.owner, "agent.approval.answer", { id: card.id, decision: "allow" }));
+    await running();
+    ok(await r.local.call("agent.session.interrupt", { sessionId: s.id }));
+    expect((await settle(s.id)).status).toBe("interrupted");
+    await new Promise((res) => setTimeout(res, 500));
+    expect(reaped(s.id)).toEqual([]);
     expect(killed(s.id)).toEqual([]);
   }, 60_000);
 });

@@ -36,6 +36,7 @@
 import type { FinError, ProviderEvent } from "@finisher/contracts";
 import { finError } from "../../errors.ts";
 import { AutoCalls, type Stray } from "./auto.ts";
+export { reapedNotices } from "./auto.ts";
 import { CLI_TOOLS, type LaunchPlan, SKILL_TOOL } from "./launch.ts";
 import type { AssistantMsg, CliLine, RateLimit, ResultMsg, UserMsg } from "./protocol.ts";
 import { ClaudeUsage, type UsageSource } from "./usage.ts";
@@ -275,6 +276,11 @@ export class LineMapper {
   /** The backstop (module docs): the first stray call `line` completes, else null. Feed it each `user` line before `map`. */
   unapproved(line: CliLine): Stray | null {
     return line.kind === "user" ? this.#calls.stray(line) : null;
+  }
+
+  /** The calls `line` marks `user-rejected` that were not allowed (`auto.ts`): the group is reaped at the turn's end. */
+  reaped(line: CliLine): readonly string[] {
+    return line.kind === "user" ? this.#calls.reaped(line) : [];
   }
 
   #user(l: UserMsg): Event[] {

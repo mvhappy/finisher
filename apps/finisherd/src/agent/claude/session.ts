@@ -27,7 +27,7 @@
 //   "runEnded"}` (the caller sends it again: a new run).
 // - **Interrupt** (Decision 16): the `interrupt` request, then up to `interruptWaitMs` (5 s) for
 //   the turn's `result`; then SIGINT and up to `sigintGraceMs`; then the sandbox's group kill.
-//   Never SIGTERM (it records no result).
+//   Never SIGTERM (it records no result). A stopped call not allowed reaps the group (`auto.ts`).
 // - **Exit**: the process's end (after its last line) is `exited {code, signal}`, then the
 //   stream ends. Closing the instance's scope drops its later lines and kills it.
 // - **One process of a session** (Task 10): `CliSession` (`../cli/instances.ts`) runs a session's
@@ -38,7 +38,7 @@ import { finError } from "../../errors.ts";
 import type { BoundEvent, CallGate, ProjectedUsage, ProviderRef, ProviderSession, RuntimeAnswer, TurnInput, UserInput } from "../adapter.ts";
 import type { SandboxedChild } from "../sandbox.ts";
 import type { LaunchPlan } from "./launch.ts";
-import { type Denial, LineMapper, UNAPPROVED_FIX, type UsageSource } from "./map.ts";
+import { type Denial, LineMapper, reapedNotices, UNAPPROVED_FIX, type UsageSource } from "./map.ts";
 import { isMcpToolCall, type McpHostPort, mcpHost } from "./mcp-host.ts";
 import { claudePermissions } from "./permissions.ts";
 import { type CheckOptions, firstTurnGate } from "./probe-check.ts";
@@ -80,7 +80,6 @@ export interface RequestPort {
   /** A `result` ended the turn: forget its prompts (the events of those it withdrew, `requestCancelled`). */
   turnEnded?(): readonly ProviderEvent[] | void;
 }
-
 
 export interface InstanceOptions {
   /** This instance's id (a ULID): every event carries it. */
@@ -140,8 +139,9 @@ export class ClaudeInstance implements CliInstance {
   /** The gate reserved for the open turn and no `usage` has settled it yet. */
   #reserved = false;
   #closed = false;
-  /** The gate refused the init, or a line did not decode: later lines are dropped. */
+  /** The gate refused the init, a line did not decode, or the group was reaped: later lines are dropped. */
   #refused = false;
+  #reap: string[] = []; // The calls an interrupt stopped that were not allowed (`auto.ts`).
   #exit: { code: number | null; signal: string | null } | null = null;
   /** A failed `result` before any turn and before the `initialize` answer (an unknown `--resume`). */
   #early: { readonly subtype: string; readonly text: string } | null = null;
@@ -427,7 +427,8 @@ export class ClaudeInstance implements CliInstance {
       this.#deliver([{ type: "notice", name: "unapprovedTool", details: { harness: "claudeCode", tool: past.tool, toolUseId: past.toolUseId.slice(0, 64), why: past.why } }]);
       return this.#refuse(finError("PROVIDER_PROTOCOL", `Claude Code ran ${past.tool} without Finisher's approval`, { harness: "claudeCode", reason: "unapprovedTool", tool: past.tool }, UNAPPROVED_FIX));
     }
-    const more = l.kind === "result" && !l.is_error && this.#turnOpen && !this.#interrupting && this.#held.length > 0;
+    this.#reap.push(...this.#map.reaped(l));
+    const more = l.kind === "result" && !l.is_error && this.#turnOpen && !this.#interrupting && this.#held.length > 0 && this.#reap.length === 0;
     const mapped = this.#map.map(l, this.#interrupting);
     const events = more ? mapped.filter((e) => e.type !== "turnCompleted") : mapped;
     if (events.some((e) => e.type === "usage")) this.#reserved = false;
@@ -445,6 +446,10 @@ export class ClaudeInstance implements CliInstance {
       this.#reserved = false;
       this.#turnOpen = false;
       this.#notify();
+      if (this.#reap.length === 0) return; // Else reaped at the turn's end, not failed (`auto.ts`, owner 2026-11-20).
+      this.#deliver(reapedNotices(this.#reap.splice(0)));
+      this.#refused = true;
+      this.#o.child.kill("SIGKILL");
     }
   }
 
