@@ -339,14 +339,25 @@ describe("the deadline and the slots (Decision 10)", () => {
     await until(() => (alive(pid) ? undefined : true));
   });
 
-  test("slot_wait_counts_against_timeout: nine hooks of 1 s at a 1.5 s timeout, the ninth times out", async () => {
+  test("slot_wait_counts_against_timeout: a hook waiting for a slot spends its own deadline", async () => {
+    // The slots are held directly, not by eight running hooks (#380: a 1 s hook at a 1.5 s
+    // timeout missed its deadline while its process started under load).
     const f = fixture();
-    const d = deps(f, { slots: new HookSlots(8) });
-    const hooks = Array.from({ length: 9 }, (_, i) => userHook(f, ["--sleep", "1000", "--reply", "allow"], { timeoutS: 1 }, `h${i}`));
-    // `timeoutS` is whole seconds: 1.5 s through the deps' override.
-    const results = await Promise.all(hooks.map((h, i) => (i === 8 ? new Promise<void>((r) => setTimeout(r, 50)).then(() => run(h, request(f), { ...d, timeoutMs: 1500 })) : run(h, request(f), { ...d, timeoutMs: 1500 }))));
-    expect(results.slice(0, 8)).toEqual(Array(8).fill({ reply: "allow" }));
-    expect(results[8]).toMatchObject({ kind: "timeout" });
+    const slots = new HookSlots(8);
+    const held = await Promise.all(Array.from({ length: 8 }, () => slots.acquire(Date.now() + 60_000)));
+    const d = deps(f, { slots });
+    const h = userHook(f, ["--sleep", "1000", "--reply", "allow"], { timeoutS: 1 }, "h9");
+    // No slot within its deadline: it never starts.
+    const t0 = Date.now();
+    const none = await run(h, request(f), { ...d, timeoutMs: 300 });
+    expect(none).toMatchObject({ kind: "timeout", detail: "no process slot within 300 ms" });
+    expect(none).not.toHaveProperty("started");
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(250);
+    // A slot freed 700 ms into a 1.5 s deadline leaves the 1 s hook too little: it starts, and
+    // is stopped at the deadline counted from the call (with 1.5 s of its own it would reply).
+    setTimeout(() => held[0]!(), 700);
+    expect(await run(h, request(f), { ...d, timeoutMs: 1500 })).toMatchObject({ kind: "timeout", started: true });
+    held.slice(1).forEach((r) => r!());
   });
 
   test("hook_slots_bound_processes", async () => {
