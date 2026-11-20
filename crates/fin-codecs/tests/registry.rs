@@ -405,13 +405,17 @@ fn session_hw_is_what_the_encoder_reported() {
         .arc();
     let s = open_encoder(&cfg(H264, EncodePurpose::Proxy), &probe(vec![], vec![soft])).unwrap();
     assert_eq!((s.entry().name, s.hw()), ("mf-hw", false));
-    let silent = FakeEncoderBackend::new("mf-hw", true, &[H264]).arc();
+    assert_eq!(s.hw_reported(), Some(false));
+    let silent = FakeEncoderBackend::new("mf-hw", true, &[H264])
+        .reporting_hw(None)
+        .arc();
     let s = open_encoder(
         &cfg(H264, EncodePurpose::Proxy),
         &probe(vec![], vec![silent]),
     )
     .unwrap();
     assert!(s.hw());
+    assert_eq!(s.hw_reported(), None, "it said nothing");
 }
 
 /// B-frames only for test fixtures (Decision 8: proxies and exports seek frame-accurately):

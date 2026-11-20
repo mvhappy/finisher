@@ -689,6 +689,8 @@ Royalty-free codecs and the encoders the OS or the GPU driver provides only; **n
 
 **Design (2026-11-20, mf-hw held back):** `finisherd`'s encoder-quality rows leave out `mf-hw` (no check, no `exportQuality`) until 6E Task 33 (#146) lands: Media Foundation's encoder has no H.264 level or peak-rate handling yet and render verification does not check the level, so Windows exports stay on `mf-ms` as before OD4.
 
+**As built (re-review, 2026-11-20):** qualifying needs the session's own `UsingHardwareAcceleratedVideoEncoder` answer (`EncoderSession::hw_reported` `Some(true)`; an unknown mode is `ENCODER_NOT_HARDWARE`, no verdict), `vouch` takes an unknown mode on an OS or GPU backend as hardware and runs before every encode pass (a restart's too), and `QUALITY_CHECK_VERSION` is 2, so v1 verdicts are stale.
+
 ### Task 32: The template's software opt-out — tier: sonnet — J (parallel with 30)
 
 **Depends on:** nothing.

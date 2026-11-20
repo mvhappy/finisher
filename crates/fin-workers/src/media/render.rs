@@ -265,9 +265,14 @@ fn render(
     .map_err(job_error)?;
     let session = render_encode::open(&cfg, &allowed).map_err(job_error)?;
     // A session on hardware the host did not qualify fails the export (a software-held one
-    // VideoToolbox still ran on hardware); a restart is checked where the file is finished.
-    render_encode::vouch(session.entry(), session.hw(), &p.qualified, cfg.codec)
-        .map_err(job_error)?;
+    // VideoToolbox still ran on hardware); every encode pass, a restart's too, is checked again.
+    render_encode::vouch(
+        session.entry(),
+        render_encode::modes(&session),
+        &p.qualified,
+        cfg.codec,
+    )
+    .map_err(job_error)?;
     let (timescale, tick) = timing(frames.range.rate).map_err(job_error)?;
     let mux = ExportMux {
         path: path.clone(),

@@ -404,3 +404,25 @@ fn a_software_session_is_no_hardware_verdict() {
     assert!(!c.failure.unwrap().verdict());
     assert_eq!(vt.opened.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
+
+/// 6E Batch J re-review: a session that does not say whether it is hardware (no
+/// `UsingHardwareAcceleratedVideoEncoder` answer) qualifies nothing either: a hardware verdict
+/// needs the session's own `Some(true)`, not its backend's preference.
+#[test]
+fn a_session_of_unknown_mode_is_no_hardware_verdict() {
+    use fin_codecs::testing::fake::FakeEncoderBackend;
+    let decoders = ProbeResult::software_only();
+    let r = row("videotoolbox", VendorClass::Os, VideoCodec::H264, true);
+    let silent = FakeEncoderBackend::new("videotoolbox", true, &[VideoCodec::H264])
+        .reporting_hw(None)
+        .arc();
+    let coder = Machine {
+        encoder: silent,
+        codec: VideoCodec::H264,
+        decoders: &decoders,
+    };
+    let c = check(&r, &coder, &SMALL);
+    assert_eq!(c.failure, Some(QualifyFailure::Encode));
+    assert_eq!(c.code.as_deref(), Some("ENCODER_NOT_HARDWARE"));
+    assert!(!c.failure.unwrap().verdict());
+}

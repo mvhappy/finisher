@@ -456,7 +456,13 @@ fn hang_restarts_from_zero_with_next_candidate() {
         .arc();
     let h264 = FakeEncoderBackend::new("mf-ms", false, &[VideoCodec::H264]).arc();
     let caps = probe(vec![h264.clone(), Arc::new(SvtBackend), hung.clone()]);
-    let m = mux(&j.job, &rg, Some(&a));
+    let plan = [QualifiedEncoder {
+        codec: VideoCodec::Av1,
+        ..qualified("svt-av1")
+    }];
+    let mut m = mux(&j.job, &rg, Some(&a));
+    // The hardware fake is the plan's (a pass on unlisted hardware is refused, `vouch`).
+    m.qualified = &plan;
     let mut src = Pattern::new(SMALL, rg.frames);
     let out = export(
         &caps,
@@ -516,7 +522,13 @@ fn hang_falls_back_within_h264() {
         .arc();
     let ms = FakeEncoderBackend::new("mf-ms", false, &[VideoCodec::H264]).arc();
     let caps = probe(vec![ms, vt]);
-    let m = mux(&j.job, &rg, None);
+    let plan = [QualifiedEncoder {
+        codec: VideoCodec::H264,
+        ..qualified("videotoolbox")
+    }];
+    let mut m = mux(&j.job, &rg, None);
+    // The hardware fake is the plan's (a pass on unlisted hardware is refused, `vouch`).
+    m.qualified = &plan;
     let mut src = Pattern::new(size, rg.frames);
     src.flat = true;
     let out = export(
@@ -549,7 +561,13 @@ fn hang_without_candidate_fails_encoder_hung() {
     let hung = FakeEncoderBackend::new("svt-av1", true, &[VideoCodec::Av1])
         .behaving(EncodeBehaviour::HangAfter(5))
         .arc();
-    let m = mux(&j.job, &rg, None);
+    let plan = [QualifiedEncoder {
+        codec: VideoCodec::Av1,
+        ..qualified("svt-av1")
+    }];
+    let mut m = mux(&j.job, &rg, None);
+    // The hardware fake is the plan's (a pass on unlisted hardware is refused, `vouch`).
+    m.qualified = &plan;
     let mut src = Pattern::new(SMALL, rg.frames);
     let e = export(
         &probe(vec![hung]),
@@ -860,13 +878,78 @@ fn a_hardware_session_on_an_unqualified_backend_fails_the_export() {
     assert!(!m.path.exists(), "the output is removed");
     // The check the render makes right after the open.
     let entry = fin_media::backend::backend("videotoolbox").unwrap();
-    let refused = vouch(entry, true, &[], VideoCodec::H264).err().unwrap();
+    let refused = vouch(entry, (true, Some(true)), &[], VideoCodec::H264)
+        .err()
+        .unwrap();
     assert_eq!(refused.details["reason"], "unqualifiedHardware");
     let mut q = qualified("videotoolbox");
-    vouch(entry, true, std::slice::from_ref(&q), VideoCodec::H264).unwrap();
-    vouch(entry, false, &[], VideoCodec::H264).unwrap();
+    vouch(
+        entry,
+        (true, Some(true)),
+        std::slice::from_ref(&q),
+        VideoCodec::H264,
+    )
+    .unwrap();
+    vouch(entry, (false, Some(false)), &[], VideoCodec::H264).unwrap();
+    // A session that does not say is hardware on the OS's backend, unqualified: refused; a
+    // software backend that does not say (SVT-AV1) is software.
+    let unknown = vouch(entry, (false, None), &[], VideoCodec::H264)
+        .err()
+        .unwrap();
+    assert_eq!(unknown.details["reason"], "unqualifiedHardware");
+    let svt = fin_media::backend::backend("svt-av1").unwrap();
+    vouch(svt, (false, None), &[], VideoCodec::Av1).unwrap();
     q.codec = VideoCodec::Hevc;
-    assert!(vouch(entry, true, &[q], VideoCodec::H264).is_err());
+    assert!(vouch(entry, (true, Some(true)), &[q], VideoCodec::H264).is_err());
+}
+
+/// 6E Batch J re-review: a restart is vouched for before its pass encodes: a qualified
+/// hardware encoder that hangs, falling back to a software-held one the OS still ran on
+/// hardware, fails the export before a frame reaches the fallback; the output is removed.
+#[test]
+fn a_hardware_fallback_is_refused_before_it_encodes() {
+    let j = job();
+    let rg = range(1);
+    let size = Size::new(64, 64);
+    let cfg = h264(size, RenderPurpose::Export);
+    let gpu = FakeEncoderBackend::new("mf-hw", true, &[VideoCodec::H264])
+        .behaving(EncodeBehaviour::HangAfter(3))
+        .arc();
+    let leaky = FakeEncoderBackend::new("videotoolbox", false, &[VideoCodec::H264])
+        .reporting_hw(Some(true))
+        .behaving(EncodeBehaviour::FailAfter(0));
+    let vt = FakeEncoderBackend::new("videotoolbox", true, &[VideoCodec::H264])
+        .with_software(leaky)
+        .arc();
+    let plan = [qualified("mf-hw")];
+    let software = ["videotoolbox".to_string()];
+    let caps = qualified_only(
+        &probe(vec![gpu, vt]),
+        VideoCodec::H264,
+        &plan,
+        Some(&software),
+        false,
+    )
+    .unwrap();
+    let mut m = mux(&j.job, &rg, None);
+    m.qualified = &plan;
+    let mut src = Pattern::new(size, rg.frames);
+    src.flat = true;
+    let e = export(
+        &caps,
+        &cfg,
+        &m,
+        &mut src,
+        &mut Ctl::default(),
+        Some(Duration::from_secs(2)),
+    )
+    .err()
+    .unwrap();
+    // The fallback fails any frame it is sent (`FailAfter(0)`): the refusal came first.
+    assert_eq!(e.code, "ENCODE_FAILED", "{e:?}");
+    assert_eq!(e.details["reason"], "unqualifiedHardware", "{e:?}");
+    assert_eq!(e.details["backend"], "videotoolbox");
+    assert!(!m.path.exists(), "the output is removed");
 }
 
 /// 6E Batch J review (Windows dual GPU): the plan's check must be of the encoder's own adapter;
@@ -959,7 +1042,13 @@ fn hung_hardware_falls_back_to_software() {
         false,
     )
     .unwrap();
-    let m = mux(&j.job, &rg, None);
+    let plan = [QualifiedEncoder {
+        codec: VideoCodec::H264,
+        ..qualified("mf-hw")
+    }];
+    let mut m = mux(&j.job, &rg, None);
+    // The hardware fake is the plan's (a pass on unlisted hardware is refused, `vouch`).
+    m.qualified = &plan;
     let mut src = Pattern::new(size, rg.frames);
     src.flat = true;
     let out = export(

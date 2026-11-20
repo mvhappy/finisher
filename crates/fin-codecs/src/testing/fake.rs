@@ -189,7 +189,9 @@ pub struct FakeEncoderBackend {
     pub hw: bool,
     pub codecs: Vec<VideoCodec>,
     pub behaviour: EncodeBehaviour,
-    /// What an open session says of its hardware (`VideoEncoder::hardware`).
+    /// What an open session says of its hardware (`VideoEncoder::hardware`): its `hw` by
+    /// default, as Media Foundation's and VideoToolbox's sessions say; `None` for one that
+    /// says nothing ([`Self::reporting_hw`]).
     pub session_hw: Option<bool>,
     /// Sessions opened.
     pub opened: AtomicU32,
@@ -216,7 +218,7 @@ impl FakeEncoderBackend {
             hw,
             codecs: codecs.to_vec(),
             behaviour: EncodeBehaviour::Correct,
-            session_hw: None,
+            session_hw: Some(hw),
             opened: AtomicU32::new(0),
             live: Arc::new(AtomicU32::new(0)),
             session_limit: None,

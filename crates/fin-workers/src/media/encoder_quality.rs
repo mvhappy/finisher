@@ -149,8 +149,9 @@ impl Coder for Machine<'_> {
         let only = ProbeResult::new(Vec::new(), vec![self.encoder.clone()]);
         let mut session = open_encoder(&self.config(spec), &only).map_err(enc)?;
         // A hardware-preferring backend's session that runs in software (VideoToolbox may give
-        // one) judges nothing of the hardware encoder: no verdict (`encode`).
-        if self.encoder.hw() && !session.hw() {
+        // one), or that does not say (`hw_reported` `None`), judges nothing of the hardware
+        // encoder: no verdict (`encode`).
+        if self.encoder.hw() && session.hw_reported() != Some(true) {
             session.close();
             return Err(TripError::Encode("ENCODER_NOT_HARDWARE".into()));
         }

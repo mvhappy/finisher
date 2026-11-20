@@ -20,8 +20,10 @@ use crate::backend::VendorClass;
 use crate::format::VideoCodec;
 
 /// The check's version: a result made by another is stale (it runs again). Bump it with any
-/// change to what is encoded, how it is measured or the floors.
-pub const QUALITY_CHECK_VERSION: u32 = 1;
+/// change to what is encoded, how it is measured or the floors. 2 (6E Batch J review): a
+/// verdict needs the session's own hardware report and the adapter the check ran on, so v1
+/// verdicts, made without either, are stale.
+pub const QUALITY_CHECK_VERSION: u32 = 2;
 /// Frames encoded (2 s at 30 fps).
 pub const CHECK_FRAMES: u32 = 60;
 /// The check's picture and rate.

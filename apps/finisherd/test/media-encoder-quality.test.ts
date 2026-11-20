@@ -242,6 +242,21 @@ describe("media.encoderQuality (6E Task 30)", () => {
     expect(submitted).toHaveLength(3);
   });
 
+  test("a_persisted_v1_pass_is_ignored_by_a_v2_worker", () => {
+    // 6E Batch J re-review: check version 2 needs the session's own hardware report and the
+    // check's adapter; a pass kept by a v1 worker is stale, never served, and checked again.
+    const sd = serverData();
+    const v1 = encoderQuality({ serverData: sd, osBuild: "os 1", now: () => AT });
+    v1.record(answer("d1", 1), result(true));
+    expect(row(v1.annotate(answer("d1", 1)), "videotoolbox")?.exportQuality?.pass).toBe(true);
+    const v2 = encoderQuality({ serverData: sd, osBuild: "os 1", now: () => AT });
+    expect(row(v2.annotate(answer("d1", 2)), "videotoolbox")?.exportQuality).toBeUndefined();
+    expect(v2.unchecked(answer("d1", 2))).toEqual([{ backend: "videotoolbox", codec: "h264" }]);
+    // A v1 result arriving for a v2 answer is not kept either.
+    v2.record(answer("d1", 2), result(true));
+    expect(row(v2.annotate(answer("d1", 2)), "videotoolbox")?.exportQuality).toBeUndefined();
+  });
+
   test("mf_hw_is_not_qualified_yet", async () => {
     // Until 6E Task 33 (#146): Media Foundation's vendor MFT has no H.264 level or peak-rate
     // handling, so a Windows answer's `mf-hw` row gets no check and no `exportQuality`, and

@@ -22,8 +22,9 @@
 //!   variant (`EncoderBackend::software`: VideoToolbox with hardware disabled, the session
 //!   confirmed software after its primer, on every open and restart), and left out when it has
 //!   none. [`vouch`] then fails a session that runs on hardware on a backend the host did not
-//!   qualify (`ENCODE_FAILED {reason: unqualifiedHardware}`): after the open and where the
-//!   file is finished (covering a restart); the output is removed.
+//!   qualify, or that does not say on an OS's or GPU vendor's backend (`ENCODE_FAILED
+//!   {reason: unqualifiedHardware}`): after the open and before every encode pass (a
+//!   restart's too), so such a fallback never encodes; the output is removed.
 //! - **The mux** ([`encode`]): frame `i` is sent with pts `i`, a keyframe forced every GOP; each
 //!   packet must come out in order with `pts = dts = i` (anything else is `ENCODE_FAILED`) and
 //!   is written at `i × tick`; the audio packets (`out/audio.pkt`, Task 9) are interleaved by
@@ -183,15 +184,19 @@ pub fn qualified_only(
 }
 
 /// `ENCODE_FAILED {reason: unqualifiedHardware, backend}` for a session of `entry` that runs on
-/// hardware (`hw`, the session's own answer) when `qualified` does not list it for `codec`: a
-/// software-held backend the OS still ran on hardware never makes an export (OD4).
+/// hardware when `qualified` does not list it for `codec`: a software-held backend the OS still
+/// ran on hardware never makes an export (OD4). Hardware is the session's own report
+/// (`reported`); one that says nothing is taken as hardware for an OS's or a GPU vendor's
+/// backend, else as `hw` (the session's word, its backend's preference).
 pub fn vouch(
     entry: &BackendEntry,
-    hw: bool,
+    (hw, reported): (bool, Option<bool>),
     qualified: &[QualifiedEncoder],
     codec: VideoCodec,
 ) -> Result<(), CoreError> {
-    if !hw || (qualified.iter()).any(|q| q.backend == entry.name && q.codec == codec) {
+    let platform = matches!(entry.class, VendorClass::Os | VendorClass::Gpu);
+    let hardware = reported.unwrap_or(hw || platform);
+    if !hardware || (qualified.iter()).any(|q| q.backend == entry.name && q.codec == codec) {
         return Ok(());
     }
     Err(CoreError::new(
@@ -203,6 +208,11 @@ pub fn vouch(
     )
     .with_details(json!({ "backend": entry.name, "reason": "unqualifiedHardware" }))
     .with_fix("run `fin media caps --requalify`, or export with a `software` template"))
+}
+
+/// A session's hardware as [`vouch`] reads it: its word and its own report.
+pub fn modes(s: &EncoderSession) -> (bool, Option<bool>) {
+    (s.hw(), s.hw_reported())
 }
 
 /// The export's encoder session: `cfg` must be an export's (`Export` or `QaRender`, no
@@ -383,6 +393,9 @@ fn pass(
     frames: u64,
     feed: &mut dyn Feed,
 ) -> Result<Pass, CoreError> {
+    // Every pass (a restart's too) is vouched for before a frame is sent: a fallback that runs
+    // on hardware the host did not qualify never encodes.
+    vouch(session.entry(), modes(session), mux.qualified, cfg.codec)?;
     let (w, track, audio) = start(session, cfg, mux)?;
     let mut out = Out {
         w,
@@ -473,11 +486,7 @@ pub fn encode(
     frames: u64,
     feed: &mut dyn Feed,
 ) -> Result<ExportEncoded, CoreError> {
-    let written = write_file(session, cfg, mux, frames, feed).and_then(|p| {
-        vouch(session.entry(), session.hw(), mux.qualified, cfg.codec)?;
-        Ok(p)
-    });
-    let passes = match written {
+    let passes = match write_file(session, cfg, mux, frames, feed) {
         Ok(p) => p,
         Err(e) => {
             let _ = std::fs::remove_file(&mux.path);
