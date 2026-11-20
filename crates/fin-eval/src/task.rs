@@ -234,8 +234,14 @@ pub enum Pred {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         range: Option<TimeRange>,
     },
-    /// The only transaction the session undid is the one labelled `label`.
+    /// The only transaction the session undid is the one labelled `label`. Unused by any task:
+    /// `fin undo` takes back only the session's own latest edits, so no session can undo a
+    /// setup edit; `matchesReplay` scores the state instead.
     OnlyUndone { label: String },
+    /// The final snapshot shows no change from the setup replayed without the line labelled
+    /// `without` (`replays.json`, which the runner builds on a scratch project): none of
+    /// `unchangedExcept`'s change kinds, split pieces merged, whatever edits got it there.
+    MatchesReplay { without: String },
 }
 
 /// One scored statement about the final state. `required` checks decide `success`; the others
@@ -291,7 +297,8 @@ impl EvalTask {
     }
 
     /// The rules serde cannot say: the version, `catches` not being blank, and a check list
-    /// that can decide `success` (not empty, one check `required` at least, ids unique).
+    /// that can decide `success` (not empty, one check `required` at least, ids unique), and
+    /// each `matchesReplay` label carried by exactly one setup line.
     pub fn validate(&self) -> Result<(), TaskError> {
         if self.v != TASK_VERSION {
             return Err(TaskError::Invalid(format!(
@@ -315,8 +322,34 @@ impl EvalTask {
                 "no check is `required: true`, so success could never fail".into(),
             ));
         }
+        let mut labels: std::collections::BTreeMap<&str, usize> = Default::default();
+        for l in self
+            .setup
+            .iter()
+            .filter(|l| l.first().is_some_and(|f| f == "--label"))
+            .filter_map(|l| l.get(1))
+        {
+            *labels.entry(l.as_str()).or_default() += 1;
+        }
         let mut seen = std::collections::BTreeSet::new();
         for c in &self.checks {
+            if let Pred::MatchesReplay { without } = &c.pred {
+                match labels.get(without.as_str()).copied().unwrap_or(0) {
+                    1 => {}
+                    0 => {
+                        return Err(TaskError::Invalid(format!(
+                            "check {:?}: no setup line carries `--label {without}`, so there is nothing to replay without",
+                            c.id
+                        )));
+                    }
+                    n => {
+                        return Err(TaskError::Invalid(format!(
+                            "check {:?}: {n} setup lines carry `--label {without}`; a replay leaves out exactly one",
+                            c.id
+                        )));
+                    }
+                }
+            }
             if !seen.insert(c.id.as_str()) {
                 return Err(TaskError::Invalid(format!(
                     "check id {:?} is used twice; check ids must be unique",
@@ -370,6 +403,10 @@ pub struct Process {
     pub stop_reason: Option<String>,
     /// The session or its last run was stopped by a per-session cap (`process::BUDGET_STOP_CODES`).
     pub budget_stop: bool,
+    /// A plan or rate limit stopped the session (`process::plan_limit`): the result is `infra`
+    /// and the subscription guard stops that CLI. Written only when set.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plan_limit: bool,
 }
 
 /// Whether a result counts: `infra` (the provider, the server or the setup failed, Decision 10)

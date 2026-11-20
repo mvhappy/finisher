@@ -257,6 +257,7 @@ impl Store {
             db_lock: None,
             damage: RefCell::new(crate::verify::DamageSeen::default()),
             quarantine_seen: RefCell::new(None),
+            patch_ends: RefCell::default(),
             compact: crate::compact::CompactState::default(),
             measurer: opts.measurer.clone(),
             write_outcome: None,
