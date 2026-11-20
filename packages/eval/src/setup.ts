@@ -79,6 +79,10 @@ export interface FinResult {
   readonly stderr: string;
 }
 
+/** `fin`'s exit codes for an unavailable server and an internal error (`crates/fin/src/output.rs`): infra, not the task's. */
+const EXIT_UNAVAILABLE = 5;
+const EXIT_INTERNAL = 6;
+
 /** The variables a `fin` the runner runs must not inherit: it is the `local` principal of the eval server, nobody else. */
 const NOT_INHERITED = ["FIN_SERVER", "FIN_CREDENTIAL", "FIN_PROJECT_DIR", "FIN_CALL", "FIN_AUTHOR"];
 
@@ -241,16 +245,21 @@ export async function buildReplays(o: { fin: string; server: ServerRef; task: Ev
     if (left !== 1) throw new ReplayTaskError(`replay without ${label}: ${left} setup lines carry the label (exactly one must)`);
     // A fresh folder this call owns (never an existing one: its removal below must delete nothing else).
     const dir = mkdtempSync(`${o.projectDir}-replay-`);
-    const projectId = await makeProject(o.server, dir, projectName(o.task), []);
+    let projectId: string | undefined;
     let ok = false;
     try {
+      projectId = await makeProject(o.server, dir, projectName(o.task), []);
       for (const [i, line] of o.task.setup.entries()) {
         if (line[0] === GENERATE) continue;
         const parsed = parseSetupLine(line);
         if (parsed.label === label) continue;
         const r = runFin(o.fin, o.server, dir, parsed.argv, o.projectDir);
-        // The same line passed in the full setup: failing here, it needs the left-out line (a task error, not infra).
-        if (r.status !== 0 || r.json === undefined) throw new ReplayTaskError(`replay without ${label}: setup line ${i + 1} (${parsed.argv.slice(0, 2).join(" ")}) exited ${r.status}: it needs the left-out line`);
+        // No answer, a timeout, the server unavailable or an internal error: infra, retried.
+        if (r.status === null || r.json === undefined || r.status === EXIT_UNAVAILABLE || r.status === EXIT_INTERNAL) {
+          throw new SetupError(`replay without ${label}: setup line ${i + 1} (${parsed.argv.slice(0, 2).join(" ")}) exited ${r.status}`);
+        }
+        // Refused, having passed in the full setup: it needs the left-out line (a task error, not infra).
+        if (r.status !== 0) throw new ReplayTaskError(`replay without ${label}: setup line ${i + 1} (${parsed.argv.slice(0, 2).join(" ")}) exited ${r.status}: it needs the left-out line`);
       }
       const { project } = await localCall<{ project: unknown }>(o.server, "snapshot.get", { projectId, branch: "main" });
       const problem = replayIdProblem(label, o.setup, project);
@@ -258,9 +267,10 @@ export async function buildReplays(o: { fin: string; server: ServerRef; task: Ev
       without[label] = project;
       ok = true;
     } finally {
-      // Closed and removed whatever happened (only its snapshot is kept); on a failure, a close
-      // that fails too leaves the folder and does not hide the first error.
-      const closed = await localCall(o.server, "project.close", { projectId }).then(
+      // Closed and removed whatever happened (only its snapshot is kept); a project never made
+      // leaves only the folder, removed too. On a failure, a close that fails too leaves the
+      // folder (the server may still hold it) and does not hide the first error.
+      const closed = projectId === undefined ? true : await localCall(o.server, "project.close", { projectId }).then(
         () => true,
         (e: unknown) => {
           if (ok) throw e;

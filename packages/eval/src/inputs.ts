@@ -156,4 +156,3 @@ export const infraRecord = (harness: string, code: string, sessionId?: string): 
     approvals: [],
   };
 };
-
