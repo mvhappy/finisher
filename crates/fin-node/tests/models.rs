@@ -782,7 +782,11 @@ fn a_rewrite_in_the_recording_tick_is_caught() {
         fs::read_dir(root)
             .unwrap()
             .flatten()
-            .filter(|e| e.file_name().to_string_lossy().starts_with(settle::PROBE_PREFIX))
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with(settle::PROBE_PREFIX)
+            })
             .count()
     };
     assert_eq!(probes(&fx.root), 0);
@@ -797,7 +801,11 @@ fn a_rewrite_in_the_recording_tick_is_caught() {
 fn settle_gives_up_at_its_cap() {
     let tmp = tempfile::tempdir().unwrap();
     let started = std::time::Instant::now();
-    assert!(!settle::settle(tmp.path(), i64::MAX, Duration::from_millis(50)));
+    assert!(!settle::settle(
+        tmp.path(),
+        i64::MAX,
+        Duration::from_millis(50)
+    ));
     assert!(started.elapsed() < Duration::from_secs(2));
     assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
     // A change time in the past is passed at once.
