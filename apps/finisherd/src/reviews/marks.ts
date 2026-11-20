@@ -60,14 +60,16 @@ export class SourceMarks {
    */
   exclusive<A, E>(projectId: string, source: string, ready: () => boolean, e: Effect.Effect<A, E>): Effect.Effect<A | undefined, E> {
     const key = this.#key(projectId, source);
-    return Effect.suspend(() => {
+    // Uninterruptible from the mark to its finalizer: an interruption between the two would
+    // leave the source marked for good; `e` itself stays interruptible.
+    return Effect.uninterruptibleMask((restore) => Effect.suspend(() => {
       const m = this.#marks.get(key);
       if ((m !== undefined && (m.readers > 0 || m.archiving !== undefined)) || !ready()) return Effect.succeed(undefined);
       let end!: () => void;
       const done = new Promise<void>((r) => (end = r));
       this.#marks.set(key, { readers: 0, archiving: { done, end } });
       return Effect.ensuring(
-        e,
+        restore(e),
         Effect.sync(() => {
           const now = this.#marks.get(key);
           if (now !== undefined) {
@@ -77,7 +79,7 @@ export class SourceMarks {
           end();
         }),
       );
-    });
+    }));
   }
 
   /** Whether anything holds the source (tests). */
