@@ -12,7 +12,11 @@ use support::{Server, fin, ok};
 fn rendered(run: support::Run) -> Option<serde_json::Value> {
     if run.code != 0 && run.json["error"]["code"] == "GPU_UNAVAILABLE" {
         let required = std::env::var("FIN_REQUIRE_GPU").is_ok_and(|v| v == "1");
-        assert!(!required, "FIN_REQUIRE_GPU=1 but no adapter: {}", run.stdout);
+        assert!(
+            !required,
+            "FIN_REQUIRE_GPU=1 but no adapter: {}",
+            run.stdout
+        );
         eprintln!("SKIPPED rendering: no GPU adapter here (set FIN_REQUIRE_GPU=1 to fail)");
         return None;
     }
@@ -26,17 +30,33 @@ fn a_default_look_on_a_4k_timeline_fits_2000_px_keeping_the_aspect() {
         return;
     };
     let (sd, root) = (&server.sd, &server.root);
-    ok(fin(sd, root, &["project", "create", "film", "--name", "Film"]));
+    ok(fin(
+        sd,
+        root,
+        &["project", "create", "film", "--name", "Film"],
+    ));
     let dir = root.join("film");
-    ok(fin(sd, &dir, &["timeline", "set", "tl1", "resolution", "3840x2160"]));
+    ok(fin(
+        sd,
+        &dir,
+        &["timeline", "set", "tl1", "resolution", "3840x2160"],
+    ));
 
     let Some(doc) = rendered(fin(sd, &dir, &["look", "--at", "0"])) else {
         return;
     };
     let frame = &doc["frames"][0];
-    assert_eq!((&frame["width"], &frame["height"]), (&2000.into(), &1125.into()), "{doc}");
+    assert_eq!(
+        (&frame["width"], &frame["height"]),
+        (&2000.into(), &1125.into()),
+        "{doc}"
+    );
 
     let doc = ok(fin(sd, &dir, &["look", "--at", "0", "--size", "64x36"]));
     let frame = &doc["frames"][0];
-    assert_eq!((&frame["width"], &frame["height"]), (&64.into(), &36.into()), "{doc}");
+    assert_eq!(
+        (&frame["width"], &frame["height"]),
+        (&64.into(), &36.into()),
+        "{doc}"
+    );
 }

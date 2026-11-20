@@ -95,7 +95,11 @@ fn fit_size(width: u32, height: u32, max: u32) -> Option<(u32, u32)> {
     let m = u64::from(max);
     let scaled = ((2 * short * m + long) / (2 * long)).max(1);
     let scaled = u32::try_from(scaled).unwrap_or(max);
-    Some(if width >= height { (max, scaled) } else { (scaled, max) })
+    Some(if width >= height {
+        (max, scaled)
+    } else {
+        (scaled, max)
+    })
 }
 
 /// The `size` a look sends: the named one, else the timeline's resolution fitted inside the
@@ -177,8 +181,14 @@ mod tests {
 
     #[test]
     fn the_size_sent_is_the_named_one_else_the_fitted_one() {
-        let uhd = Resolution { width: 3840, height: 2160 };
-        let hd = Resolution { width: 1920, height: 1080 };
+        let uhd = Resolution {
+            width: 3840,
+            height: 2160,
+        };
+        let hd = Resolution {
+            width: 1920,
+            height: 1080,
+        };
         assert_eq!(
             look_size(None, uhd).unwrap(),
             Some(json!({ "width": 2000, "height": 1125 }))
