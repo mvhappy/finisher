@@ -26,6 +26,8 @@ interface Opts {
   readonly openThrows?: Record<number, () => never>;
   /** `list` throws from this call on (1-based). */
   readonly listThrowsFrom?: number;
+  /** `remember` throws. */
+  readonly rememberThrows?: boolean;
 }
 
 function fake(o: Opts) {
@@ -64,7 +66,9 @@ function fake(o: Opts) {
         return Effect.succeed({ source: { seq: 1 }, target: { seq: 1 }, entries: [{ branch: id, status: "pending", origin: `o-${id}` }] });
       },
       scope: () => ({ origins: new Set<string>(), whole: true }),
-      remember: () => undefined,
+      remember: () => {
+        if (o.rememberThrows === true) throw new Error("cache broke");
+      },
     },
   };
   return { w: w as unknown as ReviewWorkflow, warnings, planCalls, marks, items };
@@ -103,6 +107,23 @@ describe("re-derivation failures (#360)", () => {
     expect(f.marks.held(P, "b1")).toBe(false);
   });
 
+  test("a_remember_failing_after_the_open_still_answers_the_item", async () => {
+    const f = fake({ branches: 2, rememberThrows: true });
+    expect(await Effect.runPromise(rederive(f.w, P))).toEqual(["i1", "i2"]);
+    expect(f.warnings).toHaveLength(2);
+    expect(f.marks.held(P, "b1")).toBe(false);
+  });
+
+  test("an_item_opened_during_the_plan_is_not_doubled", async () => {
+    const f = fake({ branches: 1 });
+    const now = f.w.planner.now.bind(f.w.planner);
+    // Another request opens the pair's author-less item while the branch is planned.
+    (f.w.planner as { now: unknown }).now = (p: string, id: string, t: string) =>
+      Effect.tap(now(p, id, t), () => Effect.sync(() => void f.w.store.open({ source: id, target: t } as never)));
+    expect(await Effect.runPromise(rederive(f.w, P))).toEqual([]);
+    expect(f.items).toHaveLength(1);
+  });
+
   test("a_read_throwing_after_one_item_answers_that_item", async () => {
     // Calls: header(b1) 1, after-plan(b1) 2, header(b2) 3 throws, outside any branch body.
     const f = fake({ branches: 3, listThrowsFrom: 3 });
@@ -128,7 +149,8 @@ describe("re-derivation failures (#360)", () => {
     const on = (e: unknown) => void unhandled.push(e);
     process.on("unhandledRejection", on);
     try {
-      const engine = { branches: () => { throw new Error("engine is gone"); } } as unknown as ReviewEngine;
+      // An interruption passes rederive's catches: only the service's handler keeps `opened` from rejecting.
+      const engine = { branches: () => Effect.interrupt } as unknown as ReviewEngine;
       const { opened } = startReviews(control, { engine });
       expect(opened(P)).toBeUndefined();
       await new Promise((r) => setTimeout(r, 50));

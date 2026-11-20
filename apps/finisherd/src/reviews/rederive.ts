@@ -70,18 +70,19 @@ export function rederive(w: ReviewWorkflow, projectId: string): Effect.Effect<Re
               if ((yield* w.engine.branches(projectId)).find((x) => x.id === b.id)?.state !== "active") return;
               const plan = yield* w.planner.now(projectId, b.id, b.parent!);
               // #356: the pair's items are read again after the plan, and `seen`, the coverage and the
-              // open below run with no yield between (`node:sqlite` and the scope are synchronous), so
-              // an item opened while the branch was planned is counted and never answered as `made`.
-              const items = ofPair(read(), b);
-              if (seen(items)) return;
-              const covering = items
-                .filter((i) => i.author !== undefined && (REVIEW_OPEN_STATES.includes(i.state) || i.state === "dismissed"))
-                .map((i) => w.planner.scope(i, plan));
-              if (!plan.entries.some((e) => e.branch === b.id && isOpenEntry(e) && !covering.some((s) => s.origins.has(e.origin)))) return;
-              const snapshot = snapshotOf(plan, w.clock());
+              // open run in one synchronous step (`node:sqlite` and the scope are synchronous; no
+              // yield between), so an item opened while the branch was planned is counted and never
+              // answered as `made`. A throwing open is a typed failure.
               const opened = yield* Effect.try({
-                try: () =>
-                  w.store.open({
+                try: () => {
+                  const items = ofPair(read(), b);
+                  if (seen(items)) return undefined;
+                  const covering = items
+                    .filter((i) => i.author !== undefined && (REVIEW_OPEN_STATES.includes(i.state) || i.state === "dismissed"))
+                    .map((i) => w.planner.scope(i, plan));
+                  if (!plan.entries.some((e) => e.branch === b.id && isOpenEntry(e) && !covering.some((s) => s.origins.has(e.origin)))) return undefined;
+                  const snapshot = snapshotOf(plan, w.clock());
+                  const item = w.store.open({
                     projectId,
                     kind: "branchReview",
                     source: b.id,
@@ -90,11 +91,15 @@ export function rederive(w: ReviewWorkflow, projectId: string): Effect.Effect<Re
                     title: [...`Review of ${b.name}`].slice(0, REVIEW_TITLE_MAX).join(""),
                     requestedBy: { principal: SYSTEM },
                     rederived: true,
-                  }),
+                  });
+                  return { item, snapshot };
+                },
                 catch: toFinError,
               });
-              w.planner.remember(opened, snapshot, plan);
-              made.push(opened.id);
+              if (opened === undefined) return;
+              // Answered as soon as it is opened; a failing `remember` only costs the cached plan.
+              made.push(opened.item.id);
+              yield* Effect.sync(() => w.planner.remember(opened.item, opened.snapshot, plan));
             }),
           )
           .pipe(
