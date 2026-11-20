@@ -157,9 +157,9 @@ export abstract class RuntimeEngine {
     return b;
   }
 
-  /** The first budget `s` has used up (`Budget.spent`, with this runtime's defaults), or null (7B Task 12). */
-  budgetSpent(s: Session): Reading | null {
-    return (this.#budgets.get(s.id) ?? new Budget(this.store.ledger(), s.id, limitsOf(s.budget, this.deps.defaults ?? DEFAULT_BUDGET), this.clock)).spent();
+  /** `s`'s budget, the live one (with its run's call counts) or a fresh one, which writes the ledger (`setLimit` of unset limits, `tick`): `spent` (7B Task 12), `readings` (7G Task 6). */
+  budgetOf(s: Session): Budget {
+    return this.#budgets.get(s.id) ?? new Budget(this.store.ledger(), s.id, limitsOf(s.budget, this.deps.defaults ?? DEFAULT_BUDGET), this.clock);
   }
 
   protected forgetBudget(sessionId: string): void {

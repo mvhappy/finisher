@@ -28,7 +28,9 @@ pub(crate) fn avoid_of(job: &StartJob) -> Result<BackendAvoid, JobError> {
 /// (a `fin_media::backend` name and a codec's wire name), a fake hardware decoder of that name
 /// whose every packet fails (`DECODE_FAILED`) goes first: a platform decoder that opens but does
 /// not decode, on any machine. `<backend>:<codec>:failOpen` makes one whose `open` fails
-/// instead, so the next candidate decodes (6E Task 16 review: the job reports that one).
+/// instead, so the next candidate decodes (6E Task 16 review: the job reports that one);
+/// `<backend>:<codec>:hang` one whose `send` never returns (6B-2 Decision 9: as `d3d11va`, a
+/// session's hang, its fallback and the worker's retirement).
 pub(crate) fn machine() -> ProbeResult {
     machine_on(None)
 }
@@ -47,9 +49,10 @@ fn with_fake(p: ProbeResult) -> ProbeResult {
     };
     let (name, rest) = spec
         .split_once(':')
-        .expect("FIN_TEST_FAKE_DECODER=<backend>:<codec>[:failOpen]");
+        .expect("FIN_TEST_FAKE_DECODER=<backend>:<codec>[:failOpen|:hang]");
     let (codec, behaviour) = match rest.split_once(':') {
         Some((codec, "failOpen")) => (codec, DecodeBehaviour::FailOpen),
+        Some((codec, "hang")) => (codec, DecodeBehaviour::Hang),
         Some((_, other)) => panic!("FIN_TEST_FAKE_DECODER: {other} is no behaviour"),
         None => (rest, DecodeBehaviour::Corrupt),
     };

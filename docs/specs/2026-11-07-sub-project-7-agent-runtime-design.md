@@ -910,6 +910,7 @@ The numbers are the **plan's** Decision numbers (`docs/superpowers/plans/2026-11
 - **`fin guide <task>`:** the role's skills by topic, versioned with the server.
   - **Decided (owner, 2026-11-17; plan 7G OD9):** plugin `skills` packs are not consumed in 7G; `fin guide` serves the bundled topics only.
 - **`fin note <text>`:** a note node in the session and a workspace file; content, not a marker.
+  - *Design (2026-11-20; plan 7G Task 7):* `agent.note {projectId, text}`, a session's own (a person is `SCOPE_DENIED {reason: noSession}`, another project `PROJECT_NOT_FOUND`); the node joins the active run, else the latest, and a session that never ran is `INVALID_REQUEST {reason: noRun}` (owner, 2026-11-20). The server creates the file through fin-node `createBeneath`, the write twin of `readBeneath` (arch D52): no link on the way, exclusive create. The text reaches the trace store as the `fin note` tool call's `args`; nothing is added to the journal.
 - **`fin budget`:** remaining tokens, money, wall clock and the run's call caps (*render minutes dropped 2026-11-17, OD10*).
 - **`fin mcp`** (§4.3; *deferred 2026-11-17, OD8: not built in 7G*), **`fin agent …`** (7B), **`fin approval wait`** (7B). (Revision 2's `fin credential model-key` is dropped with the CLI API-key path, §10.)
 - **The map stays under 1.5k tokens** (its test); new groups appear in the map by name only.

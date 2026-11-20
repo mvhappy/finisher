@@ -35,6 +35,8 @@ export const MEDIA_SCOPES: { readonly [T in MediaTag]: RuleOf<T> } = {
   "media.previewFrames": { scopes: ["project.read"], resolve: BRANCH }, // 6F Task 19: read-only preview frames (Decision 22).
   // Thumbnails and filmstrips (6B-1 Task 15): read the project, submit the job.
   "media.thumbs": { scopes: ["project.read", "jobs.submit"], resolve: BRANCH },
+  // 6B-2 Task 16: an analysis frame feed reads the project and submits the job.
+  "media.frames": { scopes: ["project.read", "jobs.submit"], resolve: BRANCH },
   // 6C Task 18: an asset's PCM feed reads the project and may submit a job.
   "media.pcm": { scopes: ["project.read", "jobs.submit"], resolve: BRANCH },
   // 6C Task 19: an asset's waveform peaks, the same.

@@ -15,8 +15,14 @@
 //   licence; `derived.recipe` one of RECIPES (a segment cut also names `segment {startUs, endUs}`).
 // Every `evals/tasks/*/task.json` may name only manifest items in `fixtures[].ref`, and no
 // media or corpus file may sit in a tracked (or untracked, unignored) path.
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+// One exception (owner decision 2026-11-19): codec conformance vectors in VECTOR_DIR, exactly that
+// folder, each listed in its MANIFEST.json `{v: 1, vectors: [{file, url, licence, licensor,
+// sha256, bytes}]}` with a matching hash and size, a licence in VECTOR_LICENCES, at most
+// VECTOR_MAX_FILE bytes each and VECTOR_MAX_TOTAL bytes together.
+import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { report, rootArg, walk } from "./walk.mjs";
 
@@ -45,6 +51,14 @@ export const RECIPES = {
 const MEDIA = /(?<!\.d)\.mts$|\.(mp4|m4v|mov|mkv|webm|avi|mxf|m2ts|ogv|mpg|mpeg|3gp|y4m|ivf|obu|h264|264|h265|265|hevc|wav|flac|mp3|m4a|aac|ogg|oga|opus|aif|aiff|caf|wma|sph|zip|tar|gz|tgz|xz|bz2|7z|textgrid|stm)$|\.words\.xml$|\.trans\.txt$|(^|\/)(transcripts|segments)\.txt$/i;
 /** No tracked file outside `archive/` is bigger (no allow-list: the largest tracked file is far below). */
 export const MAX_TRACKED_BYTES = 5 * 1024 * 1024;
+
+/** The one folder where listed conformance vectors may be committed, and what it may hold. */
+export const VECTOR_DIR = "crates/fin-codecs/tests/data/vp9";
+export const VECTOR_MANIFEST = `${VECTOR_DIR}/MANIFEST.json`;
+export const VECTOR_LICENCES = ["BSD-3-Clause"];
+export const VECTOR_MAX_FILE = 256 * 1024;
+export const VECTOR_MAX_TOTAL = 2 * 1024 * 1024;
+const VECTOR_KEYS = ["file", "url", "licence", "licensor", "sha256", "bytes"];
 
 const str = (v) => typeof v === "string" && v.trim() !== "";
 const fromList = (from) => (typeof from === "string" ? [from] : from);
@@ -160,6 +174,83 @@ export function checkManifest(m, { today = new Date().toISOString().slice(0, 10)
   return errs;
 }
 
+/** The conformance vectors (media files directly in VECTOR_DIR, `names` the plain file names
+ * found there) against VECTOR_MANIFEST: an entry, hash, size, licence and the caps each. */
+function checkVectors(root, names) {
+  const errs = [];
+  const at = (f) => `${VECTOR_DIR}/${f}`;
+  let entries = [];
+  // A link is refused, the manifest's or a vector's: a clean checkout may lack its target.
+  const kind = lstatOf(join(root, VECTOR_MANIFEST));
+  if (kind !== undefined && !kind.isFile()) return [`${VECTOR_MANIFEST}: not a regular file`];
+  const raw = kind === undefined ? undefined : readFileSync(join(root, VECTOR_MANIFEST), "utf8");
+  if (raw === undefined) {
+    if (names.length) errs.push(`${VECTOR_MANIFEST}: missing`);
+  } else {
+    let m;
+    try {
+      m = JSON.parse(raw);
+    } catch (e) {
+      errs.push(`${VECTOR_MANIFEST}: not JSON (${e.message})`);
+    }
+    if (m !== undefined && m?.v !== 1) errs.push(`${VECTOR_MANIFEST}: v must be 1`);
+    else if (m !== undefined && !Array.isArray(m.vectors)) errs.push(`${VECTOR_MANIFEST}: vectors must be a list`);
+    else if (m !== undefined) entries = m.vectors;
+  }
+  const byFile = new Map();
+  entries.forEach((it, i) => {
+    const name = it && typeof it === "object" && FILE.test(it.file ?? "") ? it.file : `vectors[${i}]`;
+    const here = `${VECTOR_MANIFEST}: ${name}`;
+    if (!it || typeof it !== "object" || Array.isArray(it)) return errs.push(`${here}: not an object`);
+    for (const k of Object.keys(it)) if (!VECTOR_KEYS.includes(k)) errs.push(`${here}: unknown key ${k}`);
+    if (!FILE.test(it.file ?? "")) errs.push(`${here}: file must be one plain file name`);
+    else if (byFile.has(it.file)) errs.push(`${here}: listed twice`);
+    else byFile.set(it.file, it);
+    if (!httpsUrl(it.url)) errs.push(`${here}: url must be the https page the vector was downloaded from`);
+    if (!VECTOR_LICENCES.includes(it.licence)) errs.push(`${here}: licence ${JSON.stringify(it.licence)} is not on the allow-list (${VECTOR_LICENCES.join(", ")})`);
+    if (!str(it.licensor)) errs.push(`${here}: licensor is missing`);
+    if (!HEX64.test(it.sha256 ?? "")) errs.push(`${here}: sha256 must be 64 lower-case hex`);
+    if (!(Number.isSafeInteger(it.bytes) && it.bytes > 0)) errs.push(`${here}: bytes must be a positive integer`);
+  });
+  for (const file of byFile.keys()) {
+    if (!MEDIA.test(file)) errs.push(`${VECTOR_MANIFEST}: ${file} is not a media file`);
+    else if (!names.includes(file)) errs.push(`${VECTOR_MANIFEST}: ${file} is listed but ${at(file)} does not exist`);
+  }
+  let total = 0;
+  for (const name of names) {
+    if (!lstatOf(join(root, at(name)))?.isFile()) {
+      errs.push(`${at(name)}: conformance vector is not a regular file`);
+      continue;
+    }
+    const buf = readFileSync(join(root, at(name)));
+    total += buf.length;
+    const it = byFile.get(name);
+    if (!it) errs.push(`${at(name)}: conformance vector has no entry in ${VECTOR_MANIFEST}`);
+    else {
+      if (HEX64.test(it.sha256 ?? "") && createHash("sha256").update(buf).digest("hex") !== it.sha256) errs.push(`${at(name)}: sha256 does not match its entry in ${VECTOR_MANIFEST}`);
+      if (Number.isSafeInteger(it.bytes) && it.bytes !== buf.length) errs.push(`${at(name)}: bytes ${buf.length} does not match its entry (${it.bytes})`);
+    }
+    if (buf.length > VECTOR_MAX_FILE) errs.push(`${at(name)}: ${buf.length} bytes is over the 256 KiB cap for a conformance vector`);
+  }
+  if (total > VECTOR_MAX_TOTAL) errs.push(`${VECTOR_DIR}: ${names.length} conformance vectors total ${total} bytes, over the 2 MiB cap`);
+  return errs;
+}
+
+function lstatOf(path) {
+  try {
+    return lstatSync(path);
+  } catch {
+    return undefined;
+  }
+}
+
+/** The files git tracks under archive/ in the checkout at `root` (none outside a checkout):
+ * archive/ is git-ignored scratch, exempt only while it stays untracked. */
+function trackedArchive(root) {
+  const git = spawnSync("git", ["ls-files", "-z", "--cached", "--", "archive/"], { cwd: root, encoding: "utf8" });
+  return new Set(git.status === 0 ? git.stdout.split("\0").filter(Boolean) : []);
+}
+
 /** The manifest, the tasks' fixture refs and the tree, under `root`. */
 export function checkEvalFixtures(root, opts = {}) {
   const errs = [];
@@ -188,15 +279,19 @@ export function checkEvalFixtures(root, opts = {}) {
       if (!ids.has(f?.ref)) errs.push(`${rel}: fixture ${f?.ref} is not in ${MANIFEST}`);
     }
   }
+  const vectors = [];
+  const archived = trackedArchive(root);
   for (const f of walk(root)) {
-    if (f.startsWith("archive/")) continue;
-    if (MEDIA.test(f)) errs.push(`${f}: media or corpus file in a tracked path (fixtures live in the cache, FIN_MEDIA_FIXTURES)`);
+    if (f.startsWith("archive/") && !archived.has(f)) continue;
+    if (MEDIA.test(f) && posix.dirname(f) === VECTOR_DIR) vectors.push(posix.basename(f));
+    else if (MEDIA.test(f)) errs.push(`${f}: media or corpus file in a tracked path (fixtures live in the cache, FIN_MEDIA_FIXTURES)`);
     let size = 0;
     try {
       size = statSync(join(root, f)).size;
     } catch {} // listed but gone, or not a file
     if (size > MAX_TRACKED_BYTES) errs.push(`${f}: ${size} bytes is over 5 MB; large files live in the cache, not in a tracked path`);
   }
+  errs.push(...checkVectors(root, vectors));
   return errs;
 }
 

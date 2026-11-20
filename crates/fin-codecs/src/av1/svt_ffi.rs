@@ -76,18 +76,22 @@ impl Encoder {
         Ok(out)
     }
 
-    /// Sends a tight 8-bit 4:2:0 picture.
+    /// Sends a tight 4:2:0 picture of `sample` bytes a sample: 1 (8-bit), or 2 (16-bit
+    /// little-endian samples, LSB-aligned, for `input-depth` 10; testing only). Strides are
+    /// in samples, as SVT-AV1 reads them.
     pub fn send(
         &mut self,
         [y, u, v]: [&[u8]; 3],
         size: Size,
+        sample: u32,
         pts: i64,
         key: bool,
     ) -> Result<(), i32> {
         let (width, height) = (size.width, size.height);
         let cw = width.div_ceil(2);
-        if y.len() < (width * height) as usize
-            || u.len() < (cw * height.div_ceil(2)) as usize
+        if !matches!(sample, 1 | 2)
+            || y.len() < (width * height * sample) as usize
+            || u.len() < (cw * height.div_ceil(2) * sample) as usize
             || v.len() < u.len()
         {
             return Err(-1);
@@ -101,7 +105,7 @@ impl Encoder {
                 v.as_ptr(),
                 width,
                 cw,
-                width * height,
+                width * height * sample,
                 pts,
                 key as i32,
             )

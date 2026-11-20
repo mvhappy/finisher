@@ -141,9 +141,9 @@ fn task_refuses_duplicate_check_ids() {
     assert!(err.contains("check id \"card\" is used twice"), "{err}");
 }
 
-/// The sixteen predicates of Decision 7, no more: a new one is added in `checks.rs` with tests
-/// (and here), never invented in a task file.
-const PREDS: [&str; 16] = [
+/// The sixteen predicates of Decision 7 and `matchesReplay`, no more: a new one is added in
+/// `checks.rs` with tests (and here), never invented in a task file.
+const PREDS: [&str; 17] = [
     "itemCount",
     "itemAt",
     "duration",
@@ -160,6 +160,7 @@ const PREDS: [&str; 16] = [
     "noOverflow",
     "unchangedExcept",
     "onlyUndone",
+    "matchesReplay",
 ];
 
 #[test]
@@ -202,12 +203,14 @@ fn pred_set_is_closed() {
         json!({"type": "noOverflow"}),
         json!({"type": "unchangedExcept", "kinds": ["gain"]}),
         json!({"type": "onlyUndone", "label": "bad"}),
+        json!({"type": "matchesReplay", "without": "bad"}),
     ];
     assert_eq!(each.len(), PREDS.len());
     for (pred, name) in each.iter().zip(PREDS) {
         assert_eq!(pred["type"], name);
         let mut t = sample();
         t["checks"][0]["pred"] = pred.clone();
+        t["setup"] = json!([["--label", "bad", "import", "tone.wav"]]);
         let task = parse(&t).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(
             serde_json::to_value(&task.checks[0].pred).unwrap(),

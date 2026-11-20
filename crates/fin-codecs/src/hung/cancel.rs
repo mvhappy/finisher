@@ -11,16 +11,16 @@ use fin_core::CoreError;
 const CANCEL_POLL: Duration = Duration::from_millis(10);
 
 /// `JOB_CANCELLED`: the session's cancel token was set while it waited.
-pub(super) fn cancelled() -> CoreError {
+pub(crate) fn cancelled() -> CoreError {
     CoreError::new("JOB_CANCELLED", "the job was cancelled")
 }
 
-pub(super) fn is_set(cancel: Option<&AtomicBool>) -> bool {
+pub(crate) fn is_set(cancel: Option<&AtomicBool>) -> bool {
     cancel.is_some_and(|c| c.load(Ordering::SeqCst))
 }
 
 /// Waits up to `deadline` for `rx`, in slices that look at `cancel` (one wait without it).
-pub(super) fn wait<T>(
+pub(crate) fn wait<T>(
     rx: &Receiver<T>,
     deadline: Duration,
     cancel: Option<&AtomicBool>,

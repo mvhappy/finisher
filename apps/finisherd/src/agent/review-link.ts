@@ -19,7 +19,8 @@
 //   (`ReviewPort.archiveFinished`, `reviews/archive.ts`). It is a step of its own, after the
 //   `branchReady` check and not behind its returns, each with its own catch: best effort, a
 //   failure is a warning, never the end's. It reads the session argument only (a deleted
-//   session's rows are gone by then).
+//   session's rows are gone by then). A joiner whose open failed after its record is ended by
+//   `openSession`, not the runtime: `SessionCredentials.ended` brings that end here too (#367).
 // - **`branchReady` is an in-process event**, never an RPC: `onBranchReady` subscribes (7F's
 //   `BranchReady` hooks, Task 12's `auto` merge trigger); none by default. Listeners run on a
 //   later turn of the event loop, after the call that caused it has answered, each on its own; what they throw or fail with is
