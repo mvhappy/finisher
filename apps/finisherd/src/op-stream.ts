@@ -237,6 +237,8 @@ export function opStream<T extends { readonly rev: number } = CommittedTx>(
       // never sends a patch of a history it has not accounted for; as it reports revs later
       // than an op subscriber, a rewind of revs it has not reported yet does not end it.
       let stale: Read<T> | undefined;
+      /** When the held page's wait for the hub ends: one budget per held page, whatever wakes it (#320 review). */
+      let staleUntil = 0;
       let mismatches = 0;
       ending = take(first);
       const next: Effect.Effect<[T, ...T[]], FinError> = Effect.gen(function* () {
@@ -248,6 +250,7 @@ export function opStream<T extends { readonly rev: number } = CommittedTx>(
             if (read._tag === "Success" && !source.live && !sameAs(read.success.generation, known) && mismatches < RECONCILE_TRIES) {
               mismatches += 1;
               stale = read.success;
+              staleUntil = Date.now() + RECONCILE_MS;
               continue;
             }
             mismatches = 0;
@@ -257,7 +260,8 @@ export function opStream<T extends { readonly rev: number } = CommittedTx>(
           if (inbox.length === 0) {
             if (stale !== undefined) {
               const now = yield* PubSub.takeUpTo(live, BATCH_RECORDS);
-              const one = now.length > 0 ? undefined : yield* Effect.timeoutOption(PubSub.take(live), RECONCILE_MS);
+              const left = staleUntil - Date.now();
+              const one = now.length > 0 || left <= 0 ? undefined : yield* Effect.timeoutOption(PubSub.take(live), left);
               inbox = now.length > 0 ? [...now] : one?._tag === "Some" ? [one.value] : [];
               if (inbox.length === 0) stale = undefined;
               continue;
@@ -268,7 +272,13 @@ export function opStream<T extends { readonly rev: number } = CommittedTx>(
             inbox = [...more];
           }
           while (inbox.length > 0 && (fillTo === undefined || stale !== undefined) && ending === undefined && out.length < BATCH_RECORDS) {
+            const before = known;
             ending = look(inbox.shift()!);
+            // The hub moved past the held page's generation (a later rewind): it is read again now.
+            if (stale !== undefined && known !== before && !sameAs(stale.generation, known)) {
+              stale = undefined;
+              continue;
+            }
             if (stale !== undefined && ending === undefined && sameAs(stale.generation, known)) {
               // Its marker came: the held page goes out before the items after it; a rev the hub
               // named while it was held, past the page, is still read.

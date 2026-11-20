@@ -210,4 +210,31 @@ describe("patches through the op stream's loop", () => {
     expect(await ended).toMatchObject({ code: "ENGINE_CLOSED" });
     expect(seen).toEqual([10]);
   });
+
+  test("duplicate notices do not keep a held page waiting: its wait is one bounded budget", async () => {
+    const g0 = { incarnation: "i", n: 0 };
+    const g2 = { incarnation: "i", n: 2 };
+    let release!: () => void;
+    const at: At = { generation: g0, head: 9, pad: 0, hold: Promise.resolve() };
+    const f = fake(at);
+    const seen: number[] = [];
+    const fiber = Effect.runFork(Stream.runForEach(opStream(f.deps as never, "p", "main", 9, g0, f.source), (p) => Effect.sync(() => seen.push(p.rev))));
+    await sleep(50);
+    at.hold = new Promise<void>((r) => (release = r));
+    at.head = 10;
+    f.hubs.publishTx("p", rec(10), g0);
+    await sleep(50);
+    // The page comes back at g1; the hub then explains only a later generation (g2, a second
+    // rewind past rev 10), so the held page never matches, while old duplicates keep coming.
+    at.generation = { incarnation: "i", n: 1 };
+    release();
+    await sleep(20);
+    at.generation = g2;
+    f.hubs.rewind("p", "main", 11, historyRewound({ branch: "main", rev: 11 }), g2);
+    const dup = setInterval(() => f.hubs.publishTx("p", rec(9), g0), 100);
+    await sleep(1_200);
+    clearInterval(dup);
+    expect(seen).toEqual([10]);
+    await Effect.runPromise(Fiber.interrupt(fiber));
+  });
 });
