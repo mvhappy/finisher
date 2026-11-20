@@ -110,10 +110,10 @@ function engineMerge(w: ReviewWorkflow, c: Caller, item: ReviewItem, include: Re
  * its session is idle). A writer that went live between the live writers' read and the archive
  * (a co-writer's join, whose second look refuses an archived root) un-archives it
  * (`<idemKey>.unarchive`); a restore that fails leaves it archived (`true`, recorded), for a
- * person to restore; a retry never un-archives. The answer is the branch's state. Never fails the merge: a refused archive (a branch-limited
+ * person to restore; a same-key retry never un-archives. The answer is the branch's state. Never fails the merge: a refused archive (a branch-limited
  * reviewer's guard) is `false`.
  */
-function archiveIfFinished(w: ReviewWorkflow, c: Caller, item: ReviewItem, idemKey: string): Effect.Effect<boolean> {
+function archiveIfFinished(w: ReviewWorkflow, c: Caller, item: ReviewItem, idemKey: string, retry = false): Effect.Effect<boolean> {
   const self = Effect.gen(function* () {
     const source = (yield* w.engine.branches(item.projectId)).find((b) => b.id === item.source);
     if (source === undefined || !CREDENTIAL_AUTHOR.test(source.createdBy)) return false;
@@ -145,7 +145,9 @@ function archiveIfFinished(w: ReviewWorkflow, c: Caller, item: ReviewItem, idemK
     if (shared(authors, live)) return false;
     yield* set(true);
     const seen = new Set(live);
-    if (w.liveWriters(item.projectId, source.id).some((a) => !seen.has(a))) return yield* restore;
+    // Only the first call undoes its archive: a retry's `branchSet` replays the stored record, and
+    // the archive in effect may by then be a person's.
+    if (!retry && w.liveWriters(item.projectId, source.id).some((a) => !seen.has(a))) return yield* restore;
     // A retry whose archive was undone answers from the log: the branch as it is now.
     if ((yield* w.engine.branches(item.projectId)).find((b) => b.id === source.id)?.state !== "archived") return false;
     yield* w.observeArchived(item.projectId, source.id, principalKey(c.principal));
@@ -171,7 +173,7 @@ export function mergeReview(w: ReviewWorkflow, c: Caller, req: ReviewMergeReq): 
       // A retry: fin-store answers the merge from the log (an empty include copies nothing new);
       // an archive the first call did not get to is made now.
       const report = yield* engineMerge(w, c, item, [], req.idemKey);
-      return { item, merge: report, targetMoved: yield* targetMoved(w, item, report), archived: yield* archiveIfFinished(w, c, item, req.idemKey) };
+      return { item, merge: report, targetMoved: yield* targetMoved(w, item, report), archived: yield* archiveIfFinished(w, c, item, req.idemKey, true) };
     }
     if (item.state !== "open" && item.state !== "changesRequested") return yield* Effect.fail(reviewClosed(item));
     yield* w.checkExpect(item, req.expect);

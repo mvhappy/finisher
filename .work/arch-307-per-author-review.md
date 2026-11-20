@@ -12,5 +12,8 @@ Review fixes (2026-11-20): strictness also from `session_txs` writers of the roo
   archived root (`BRANCH_ARCHIVED`); a replan-stale view answers stale without a plan.
 Next step: spec notes for the review fixes (owner), full set + e2e, land; file follow-up issues.
 Blockers/questions: none. `handlers.ts` (parked): one line.
-Last verification: review fixes: agent-* + reviews-* vitest 112 files (2954 pass, parked tests
-  unedited); tsc finisherd + contracts clean; check-file-size clean; diff --check clean.
+Last verification (2026-11-20): Codex review rounds: 5 + 3 + 1 + 1 blockers fixed test-first
+  (agent-store strictness, scopeChanged, archive/join two-sided check, stale view, truncation,
+  restore semantics); limits documented in sub-project 5 §8.1/§8.2. Full set: gates 42/42;
+  pnpm test 342 files; e2e pass (an earlier journal-purge miss passed on re-run); clippy 0;
+  cargo test 5388 pass + #348 flake; review-area vitest 240 pass on the final commit.

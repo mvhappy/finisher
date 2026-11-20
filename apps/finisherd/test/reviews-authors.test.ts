@@ -611,6 +611,33 @@ describe("archive races (#307 review)", () => {
   });
 });
 
+describe("archive retries (#307 final review)", () => {
+  test("a same-key retry whose archive replays while a writer joins never un-archives", async () => {
+    const live: string[] = [];
+    const writes: string[] = [];
+    let joinOnArchive = false;
+    const f = await fixture((engine) => ({
+      ...engine,
+      write: (p, op, payload, meta) => {
+        const req = payload as { txId?: string; archived?: boolean };
+        if (op === "branchSet") writes.push(`${req.txId}:${req.archived}`);
+        if (op === "branchSet" && req.archived === true && joinOnArchive) live.push(B);
+        return engine.write(p, op, payload, meta);
+      },
+    }));
+    f.w.bindWriters(() => [...live]);
+    await f.commitAs(A, "a1");
+    const a = (await request(f, session(A, f.shared))).item;
+    const first = await run(merge(f, a, "mk", { acceptPending: true }));
+    expect(first.archived).toBe(true);
+    // A person restores the branch; on the retry a writer joins as its archive replays.
+    await f.e.branchSet(JSON.stringify({ txId: "restore-1", author: "u", branch: f.shared, archived: false }));
+    joinOnArchive = true;
+    await run(mergeReview(f.w, person, { itemId: a.id, expect: first.item.snapshot!, idemKey: "mk" }));
+    expect(writes.filter((w) => w.endsWith(":false"))).toEqual([]);
+  });
+});
+
 describe("a decision whose final read cannot be planned (#307 review)", () => {
   test("a rejection on an evicted snapshot whose source keeps moving answers stale with no plan; a retry writes no second drop", async () => {
     let moves = 0;
