@@ -15,10 +15,10 @@ import { join } from "node:path";
 import type { FinError, Principal, ReviewItem, ReviewView } from "@finisher/contracts";
 import type { BranchView, CommittedTx, ReviewEntry, ReviewPlan, WriteGuard } from "@finisher/core-types";
 import { Engine } from "@finisher/fin-node";
-import { Effect } from "effect";
+import { Effect, Fiber } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
-import { toFinError } from "../src/errors.ts";
+import { finError, toFinError } from "../src/errors.ts";
 import { LOCAL } from "../src/principal.ts";
 import { policyCaller, tryAutoMerge } from "../src/reviews/auto-merge.ts";
 import { mergeReview, type ReviewMerged } from "../src/reviews/merge.ts";
@@ -480,89 +480,204 @@ describe("archive at the last writer's end (#352)", () => {
     expect(writes).toEqual([{ actor: { kind: "system", session: SA }, guard: { allowBranches: [last.shared], denyBranches: ["main"] } }]);
   });
 
+  type Gate = () => Promise<"fail" | void>;
+  /** One-shot gates around the engine: each runs once, at the first call that reaches it. */
+  interface Gates {
+    beforePlan?: Gate;
+    afterPlan?: Gate;
+    afterBranches?: Gate;
+    beforeArchive?: Gate;
+    afterArchive?: Gate;
+  }
+  const isArchive = (op: string, payload: unknown) => op === "branchSet" && String((payload as { txId?: unknown }).txId).endsWith(".end.archive");
+
   /**
-   * `shared` (A's `a1`) merged into `main` with B live, B then ended; `during` runs while the end's
-   * archive write is pending (after every read before it). The archive notices are recorded.
+   * A fixture whose `shared` (A's `a1`) was merged into `main` with B live (not archived), B then
+   * ended; the engine's gates, and who observed an archive.
    */
-  async function pendingArchive(during: (f: Fixture) => Promise<void>) {
-    let f: Fixture | undefined;
-    const paused = (e: ReviewEngine): ReviewEngine => ({
+  async function gated(merged = true) {
+    const gates: Gates = {};
+    const hook = (k: keyof Gates) =>
+      Effect.suspend(() => {
+        const g = gates[k];
+        delete gates[k];
+        return g === undefined ? Effect.void : Effect.flatMap(Effect.promise(g), (r) => (r === "fail" ? Effect.fail(finError("INTERNAL", `gated ${k}`, {})) : Effect.void));
+      });
+    const f = await fixture((e) => ({
       ...e,
-      write: (p, op, payload, meta) =>
-        op === "branchSet" && String((payload as { txId?: unknown }).txId).endsWith(".end.archive") ? Effect.andThen(Effect.promise(() => during(f!)), e.write(p, op, payload, meta)) : e.write(p, op, payload, meta),
-    });
-    f = await fixture(paused);
+      plan: (p, from, into, include) => Effect.andThen(hook("beforePlan"), Effect.tap(e.plan(p, from, into, include), () => hook("afterPlan"))),
+      branches: (p) => Effect.tap(e.branches(p), () => hook("afterBranches")),
+      write: (p, op, payload, meta) => (isArchive(op, payload) ? Effect.andThen(hook("beforeArchive"), Effect.tap(e.write(p, op, payload, meta), () => hook("afterArchive"))) : e.write(p, op, payload, meta)),
+    }));
     f.w.bindWriters(() => [B]);
     await f.commitAs(A, "a1");
-    const { item } = await request(f, person);
-    expect((await run(merge(f, item, "m1", { acceptPending: true }))).archived).toBe(false);
+    if (merged) {
+      const { item } = await request(f, person);
+      expect((await run(merge(f, item, "m1", { acceptPending: true }))).archived).toBe(false);
+    }
     f.w.bindWriters(() => []);
     const observed: Array<string | undefined> = [];
     const observe = f.w.observeArchived.bind(f.w);
     f.w.observeArchived = (p, b, by) => (observed.push(by), observe(p, b, by));
-    return { f, observed };
+    /** Gate `k`: resolves `reached` when it is hit, holds the call until `release` (`"fail"` fails it). */
+    const pause = (k: keyof Gates) => {
+      let reached!: () => void;
+      let release!: (r?: "fail") => void;
+      const at = new Promise<void>((r) => (reached = r));
+      const held = new Promise<"fail" | void>((r) => (release = r));
+      gates[k] = () => (reached(), held);
+      return { reached: at, release };
+    };
+    return { f, gates, observed, pause };
   }
+  const end = (f: Fixture, s = SA) => run(f.w.archiveFinished(P, f.shared, s));
+  const tick = () => new Promise((r) => setTimeout(r, 20));
 
-  test("a commit to the root while the archive is written undoes it", async () => {
-    const { f, observed } = await pendingArchive((g) => g.commitAs(A, "a2"));
-    expect(await run(f.w.archiveFinished(P, f.shared, SA))).toBe(false);
+  test("a commit to the root after the end's plan: fin-store refuses the archive (headMoved), nothing to undo", async () => {
+    const { f, gates, observed } = await gated();
+    gates.afterPlan = () => f.commitAs(A, "a2");
+    expect(await end(f)).toBe(false);
     expect(await state(f, f.shared)).not.toBe("archived");
-    expect(await branchSets(f)).toEqual([[`${SA}.end.archive`, "system:finisherd"], [`${SA}.end.unarchive`, "system:finisherd"]]);
+    expect(await branchSets(f)).toEqual([]);
     expect(observed).toEqual([]);
-    expect(Object.keys(await plain(f))).toContain("a2");
   });
 
-  test("a review opened for the root while the archive is written undoes it", async () => {
+  test("a request mid-plan while the end runs: the end does not archive, the item opens on an active root", async () => {
+    const { f, observed, pause } = await gated();
+    const gate = pause("beforePlan");
+    const asked = request(f, person);
+    await gate.reached;
+    expect(await end(f)).toBe(false);
+    gate.release();
+    expect((await asked).item.state).toBe("open");
+    expect(await state(f, f.shared)).not.toBe("archived");
+    expect(await branchSets(f)).toEqual([]);
+    expect(observed).toEqual([]);
+  });
+
+  test("a request that starts during the archive write waits, then finds the root archived", async () => {
+    const { f, observed, pause } = await gated();
+    const gate = pause("beforeArchive");
+    const ended = end(f);
+    await gate.reached;
+    let settled = false;
+    const asked = fail(f.w.request(person, { projectId: P, source: f.shared, title: "Please look" })).finally(() => (settled = true));
+    await tick();
+    expect(settled).toBe(false);
+    gate.release();
+    expect(await ended).toBe(true);
+    expect(await asked).toMatchObject({ code: "INVALID_REQUEST", details: { reason: "archived" } });
+    expect(observed).toEqual(["system:finisherd"]);
+    expect(f.w.marks.held(P, f.shared)).toBe(false);
+  });
+
+  test("a request waiting on an archive whose write fails then opens its item on the active root", async () => {
+    const { f, pause } = await gated();
+    const gate = pause("beforeArchive");
+    const ended = fail(f.w.archiveFinished(P, f.shared, SA));
+    await gate.reached;
+    const asked = request(f, person);
+    await tick();
+    gate.release("fail");
+    expect((await ended).message).toBe("gated beforeArchive");
+    expect((await asked).item.state).toBe("open");
+    expect(await state(f, f.shared)).not.toBe("archived");
+  });
+
+  test("an item opened between the end's first read and its last step: not archived", async () => {
+    const { f, gates, observed } = await gated();
     let opened: ReviewItem | undefined;
-    const { f, observed } = await pendingArchive(async (g) => void (opened = (await request(g, person)).item));
-    expect(await run(f.w.archiveFinished(P, f.shared, SA))).toBe(false);
+    gates.afterPlan = async () => void (opened = (await request(f, person)).item);
+    expect(await end(f)).toBe(false);
     expect(opened?.state).toBe("open");
     expect(await state(f, f.shared)).not.toBe("archived");
-    expect(await branchSets(f)).toEqual([[`${SA}.end.archive`, "system:finisherd"], [`${SA}.end.unarchive`, "system:finisherd"]]);
+    expect(await branchSets(f)).toEqual([]);
     expect(observed).toEqual([]);
   });
 
-  test("two ends that both pass every read before either writes archive it once", async () => {
+  test("a re-derivation across the archive reads the branch again under its mark: no item on the archived root", async () => {
+    const { f, gates } = await gated(false);
+    // Reviewed into `other` alone: `main`, the fork parent, still lacks `a1`.
+    const other = await branchOf(f, "other", "ann", "main");
+    f.w.bindWriters(() => [B]);
+    const { item } = await run(f.w.request(person, { projectId: P, source: f.shared, into: other, title: "Please look" }));
+    await run(merge(f, item, "m-other", { acceptPending: true }));
+    f.w.bindWriters(() => []);
+    // A later record keeps it active (`merged` once all of it is merged somewhere): re-derivation
+    // lists it so, then the record reaches `other` and the end archives the root.
+    await f.commitAs(A, "a2");
+    expect(await state(f, f.shared)).toBe("active");
+    let archived: boolean | undefined;
+    gates.afterBranches = async () => {
+      await f.e.merge(JSON.stringify({ txId: "plain", author: "ann", from: f.shared, into: other }));
+      archived = await end(f);
+    };
+    expect(await run(rederive(f.w, P))).toEqual([]);
+    expect(archived).toBe(true);
+    expect(await state(f, f.shared)).toBe("archived");
+    expect(f.reviews.store.list(P, { kind: "branchReview" }).filter((i) => i.target === "main")).toEqual([]);
+  });
+
+  test("a person's restore before a replay of the end: false, nothing observed, conflict items stay open", async () => {
+    const { f, observed } = await gated();
+    expect(await end(f)).toBe(true);
+    await f.e.branchSet(JSON.stringify({ txId: "ann-restore", author: "ann", branch: f.shared, archived: false }));
+    observed.length = 0;
+    const conflict = f.reviews.store.open({ projectId: P, kind: "mergeConflict", source: f.shared, target: "main", title: "Conflicts", requestedBy: { principal: "u" }, subject: { conflicts: [] } });
+    // The same key: fin-store answers the stored record, and the root stays restored.
+    expect(await end(f)).toBe(false);
+    expect(await state(f, f.shared)).not.toBe("archived");
+    expect(observed).toEqual([]);
+    expect(current(f, conflict).state).toBe("open");
+  });
+
+  test("a failing read after the write fails the end's check, leaves the root archived and observes nothing", async () => {
+    const { f, gates, observed } = await gated();
+    gates.afterArchive = async () => void (gates.afterBranches = async () => "fail");
+    expect((await fail(f.w.archiveFinished(P, f.shared, SA))).message).toBe("gated afterBranches");
+    expect(await state(f, f.shared)).toBe("archived");
+    expect(observed).toEqual([]);
+    expect(f.w.marks.held(P, f.shared)).toBe(false);
+  });
+
+  test("a failed or interrupted request releases its mark: a later end archives", async () => {
+    const failed = await gated();
+    failed.gates.beforePlan = async () => "fail";
+    expect((await fail(failed.f.w.request(person, { projectId: P, source: failed.f.shared, title: "Please look" }))).message).toBe("gated beforePlan");
+    expect(await end(failed.f)).toBe(true);
+    const cut = await gated();
+    const gate = cut.pause("beforePlan");
+    const fiber = Effect.runFork(cut.f.w.request(person, { projectId: P, source: cut.f.shared, title: "Please look" }));
+    await gate.reached;
+    expect(cut.f.w.marks.held(P, cut.f.shared)).toBe(true);
+    await Effect.runPromise(Fiber.interrupt(fiber));
+    expect(cut.f.w.marks.held(P, cut.f.shared)).toBe(false);
+    expect(await end(cut.f)).toBe(true);
+  });
+
+  test("two ends that both pass the plan before either writes archive it once", async () => {
+    const { f, gates, observed } = await gated();
+    await f.commitAs(B, "b1");
+    // B's record merged too, so both ends see nothing left.
+    f.w.bindWriters(() => [B]);
+    const { item } = await request(f, person);
+    await run(merge(f, item, "m2", { acceptPending: true }));
+    f.w.bindWriters(() => []);
     let arrived = 0;
     let open!: () => void;
     const barrier = new Promise<void>((r) => (open = r));
-    const both = (e: ReviewEngine): ReviewEngine => ({
-      ...e,
-      write: (p, op, payload, meta) =>
-        op === "branchSet" && String((payload as { txId?: unknown }).txId).endsWith(".end.archive")
-          ? Effect.andThen(
-              Effect.promise(() => (++arrived === 2 && open(), barrier)),
-              e.write(p, op, payload, meta),
-            )
-          : e.write(p, op, payload, meta),
-    });
-    const f = await fixture(both);
-    f.w.bindWriters(() => [B]);
-    await f.commitAs(A, "a1");
-    await f.commitAs(B, "b1");
-    const { item } = await request(f, person);
-    expect((await run(merge(f, item, "m1", { acceptPending: true }))).archived).toBe(false);
-    f.w.bindWriters(() => []);
-    const observed: Array<string | undefined> = [];
-    const observe = f.w.observeArchived.bind(f.w);
-    f.w.observeArchived = (p, b, by) => (observed.push(by), observe(p, b, by));
-    const answers = await Promise.all([run(f.w.archiveFinished(P, f.shared, SA)), run(f.w.archiveFinished(P, f.shared, SB))]);
+    const both: Gate = async () => {
+      if (++arrived === 2) open();
+      else gates.afterPlan = both;
+      await barrier;
+    };
+    gates.afterPlan = both;
+    const answers = await Promise.all([end(f, SA), end(f, SB)]);
     expect(arrived).toBe(2);
     expect([...answers].sort()).toEqual([false, true]);
     expect(await state(f, f.shared)).toBe("archived");
     expect((await branchSets(f)).map(([, author]) => author)).toEqual(["system:finisherd"]);
     expect(observed).toEqual(["system:finisherd"]);
-  });
-
-  test("a replay of an end's archive after a person restored the root answers false and observes nothing", async () => {
-    const { f, observed } = await pendingArchive(async () => undefined);
-    expect(await run(f.w.archiveFinished(P, f.shared, SA))).toBe(true);
-    await f.e.branchSet(JSON.stringify({ txId: "ann-restore", author: "ann", branch: f.shared, archived: false }));
-    observed.length = 0;
-    // The same key: fin-store answers the stored record, and the root stays restored.
-    expect(await run(f.w.archiveFinished(P, f.shared, SA))).toBe(false);
-    expect(await state(f, f.shared)).not.toBe("archived");
-    expect(observed).toEqual([]);
   });
 
   test("a root a person archived is not written again, and the system observes no archive", async () => {

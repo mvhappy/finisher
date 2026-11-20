@@ -11,9 +11,15 @@
 // - It is written by the system: author `system:finisherd`, txId `<sessionId>.end.archive` (one
 //   end per session: `ended` is final), journalled as a `system` actor with that session, under a
 //   guard that allows the root alone and denies every protected branch (a protected root is
-//   refused: not archived). It is checked again after the write and undone when the root changed
-//   meanwhile. No restore step for a joiner: a co-writer joins only through a live writer of the
+//   refused: not archived). No restore step: a co-writer joins only through a live writer of the
 //   root, so none can join once the last one ended.
+// - **Races** (#352 round 2): the write carries `expectHead`, the root's head the plan saw, which
+//   fin-store checks in the write's transaction (`CONFLICT {reason: headMoved}`: a commit landed
+//   meanwhile, not archived); the root's items are read again and the source marked exclusive in
+//   one synchronous step right before the write (`marks.ts`), so no request or re-derivation is
+//   in flight across it, and one that starts during it waits and then finds the root archived.
+//   Nothing is undone after the write. Residuals (spec §8.2): an undo or revert on the target
+//   between the plan and the write; a request in flight at the end that then opens nothing.
 import type { FinError, ReviewItem } from "@finisher/contracts";
 import { REVIEW_OPEN_STATES } from "@finisher/contracts";
 import type { ReviewPlan, WriteGuard } from "@finisher/core-types";
@@ -43,18 +49,15 @@ function reviewsOf(w: ReviewWorkflow, projectId: string, branch: string): { read
   return { open: items.some((i) => REVIEW_OPEN_STATES.includes(i.state)), target: newestMerged(items)?.target };
 }
 
+const reasonOf = (e: FinError): unknown => (e.details as { reason?: unknown } | null)?.reason;
+
 /**
  * At the end of session `sessionId`, whose root is `branch` (an id): archives the root when the
- * rules above hold; whether this call archived it. A root already archived is not written (and
- * nothing is observed for it); a duplicate archive by two ends at once answers `false`. A refused
- * write (a protected root) fails, for the caller to report.
- *
- * fin-store's `branchSet` takes no expected head, so the reads above race the write: afterwards
- * the root must be archived by this write (a replay of the key after a restore answers the stored
- * record, and is `false`), at the head the plan saw, with nothing left in a fresh plan, no review
- * item open and the same newest merged target. Once archived the root takes no commit and no
- * review request, so these reads are final. Else the archive is undone (`<sessionId>.end.unarchive`)
- * and the answer is `false`; a restore that fails leaves it archived, observed, and fails.
+ * rules above hold; whether this call archived it. A root already archived, one that moved since
+ * it was planned, and one a request or re-derivation holds are not archived (`false`, nothing
+ * observed); so is a replay of the key after a person restored the root (fin-store answers the
+ * stored record). A refused write (a protected root) or a failed read fails, for the caller to
+ * report; nothing is undone.
  */
 export function archiveAtLastEnd(w: ReviewWorkflow, projectId: string, branch: string, sessionId: string): Effect.Effect<boolean, FinError> {
   return Effect.gen(function* () {
@@ -65,37 +68,32 @@ export function archiveAtLastEnd(w: ReviewWorkflow, projectId: string, branch: s
     const root = yield* rootNow;
     if (root === undefined || root.state === "archived" || !CREDENTIAL_AUTHOR.test(root.createdBy)) return false;
     const plan = yield* w.planner.now(projectId, branch, target);
-    if (!nothingLeft(plan)) return false;
+    if (!nothingLeft(plan) || root.head !== plan.source.seq) return false;
     // Read after the end was applied: the ending session is not counted.
     if (w.liveWriters(projectId, branch).length > 0) return false;
     const deny = w.store.policy(projectId).protected;
     const guard: WriteGuard = { allowBranches: [branch], ...(deny.length === 0 ? {} : { denyBranches: [...deny] }) };
     const meta: CallMeta = { actor: { kind: "system", session: sessionId }, guard };
-    const set = (archived: boolean) =>
-      w.engine.write(projectId, "branchSet", { projectId, txId: `${sessionId}.end.${archived ? "archive" : "unarchive"}`, author: SYSTEM, branch, archived }, meta);
-    const wrote = yield* Effect.matchEffect(set(true), {
+    const payload = { projectId, txId: `${sessionId}.end.archive`, author: SYSTEM, branch, archived: true, expectHead: plan.source.seq };
+    const write = Effect.matchEffect(w.engine.write(projectId, "branchSet", payload, meta), {
       onSuccess: () => Effect.succeed(true),
-      // Another end (or a person) archived it meanwhile: fin-store has nothing to change.
-      onFailure: (e) => Effect.flatMap(rootNow, (now) => (now?.state === "archived" && e.code === "INVALID_OP" ? Effect.succeed(false) : Effect.fail(e))),
+      onFailure: (e) =>
+        // The root moved since the plan, or another end (or a person) archived it meanwhile.
+        (e.code === "CONFLICT" && reasonOf(e) === "headMoved") || (e.code === "INVALID_OP" && (e.details as { archived?: unknown } | null)?.archived === true)
+          ? Effect.succeed(false)
+          : Effect.fail(e),
     });
-    if (!wrote) return false;
-    const after = yield* rootNow;
-    if (after?.state !== "archived") return false;
-    const stillDone = Effect.gen(function* () {
-      if (after.head !== plan.source.seq) return false;
-      const fresh = yield* w.planner.now(projectId, branch, target);
-      if (fresh.source.seq !== plan.source.seq || !nothingLeft(fresh)) return false;
+    // The last synchronous step before the write: no item opened since the first read, and no
+    // request or re-derivation of the root in flight (the mark).
+    const ready = () => {
       const now = reviewsOf(w, projectId, branch);
       return !now.open && now.target === target;
-    });
-    if (yield* stillDone) {
-      yield* w.observeArchived(projectId, branch, SYSTEM);
-      return true;
-    }
-    // Changed under the archive: undone; a restore that fails leaves it archived, for a person.
-    return yield* Effect.matchEffect(set(false), {
-      onSuccess: () => Effect.succeed(false),
-      onFailure: (e) => Effect.andThen(w.observeArchived(projectId, branch, SYSTEM), Effect.fail(e)),
-    });
+    };
+    const wrote = yield* w.marks.exclusive(projectId, branch, ready, write);
+    if (wrote !== true) return false;
+    // For the answer only: a replay after a restore answers the stored record, the root active.
+    if ((yield* rootNow)?.state !== "archived") return false;
+    yield* w.observeArchived(projectId, branch, SYSTEM);
+    return true;
   });
 }

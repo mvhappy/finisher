@@ -231,6 +231,7 @@ fn a_branch_create_key_is_bound_to_its_parent_and_a_set_to_its_branch() {
         archived: None,
         dry_run: false,
         args_hash: None,
+        expect_head: None,
     };
     let renamed = p.s.set_branch(set(&p.feature.clone())).unwrap();
     reused(p.s.set_branch(set("other")), "s1", &p.feature, &p.other);
