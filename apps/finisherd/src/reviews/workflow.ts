@@ -71,11 +71,7 @@ export interface WorkflowDeps {
   readonly audit?: Pick<Audit, "append"> | undefined;
   readonly verdicts?: ReviewVerdictSink | undefined;
   readonly clock?: (() => number) | undefined;
-  /** Where a warning goes (stderr by default): what failed beside an answer that stands. */
-  readonly warn?: ((message: string) => void) | undefined;
 }
-
-const warnStderr = (m: string) => void process.stderr.write(`finisherd: warning: ${m}\n`);
 
 export interface ReviewRequest {
   readonly projectId: string;
@@ -157,7 +153,6 @@ export class ReviewWorkflow {
   readonly audit: Pick<Audit, "append"> | undefined;
   readonly verdicts: ReviewVerdictSink;
   readonly clock: () => number;
-  readonly warn: (message: string) => void;
   #writers: LiveWriters | undefined;
   /** Requests and re-derivations against a last writer's end archive, per source (#352). */
   readonly marks = new SourceMarks();
@@ -170,7 +165,6 @@ export class ReviewWorkflow {
     this.audit = deps.audit;
     this.verdicts = deps.verdicts ?? NO_VERDICTS;
     this.clock = deps.clock ?? Date.now;
-    this.warn = deps.warn ?? warnStderr;
   }
 
   get engine(): ReviewEngine {
