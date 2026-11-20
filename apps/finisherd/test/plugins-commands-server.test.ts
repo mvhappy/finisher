@@ -97,6 +97,8 @@ describe("plugin commands on a server", () => {
     expect(done).toMatchObject({ outcome: "accepted", rev: 3 });
     const got = ok<{ tx: { via?: unknown; author: string } }>(await local.call("tx.get", { projectId, txId: done.txId }));
     expect(got.tx.via).toEqual({ plugin: "@test/probe@1.0.0", command: "edit" });
+    // A person's command keeps the author it always had (#339: `stampedAuthor` names none for local).
+    expect(got.tx.author).toMatch(/^local:/);
     expect(code(await run(local, projectId, "plugin:@test/probe/nope", "{}"))).toBe("PLUGIN_NOT_FOUND");
   });
 
@@ -114,6 +116,11 @@ describe("plugin commands on a server", () => {
     const ops = [insert(5, 5)];
     const mine = ok<PluginCommandRunResult>(await run(a, projectId, "plugin:@test/probe/edit", txOut(ops), { branch: root }));
     expect(mine.outcome).toBe("accepted");
+    // The command's record carries the author `auth.whoami` names for the session (D3, #339).
+    const stamped = ok<{ author?: string }>(await a.call("auth.whoami", {})).author;
+    const record = ok<{ tx: { author: string } }>(await local.call("tx.get", { projectId, txId: mine.txId }));
+    expect(stamped).toBe(record.tx.author);
+    expect(stamped).toBe(`agent:editor:${opened.session.id}`);
     const refused = code(await run(a, projectId, "plugin:@test/probe/edit", txOut(ops), { branch: "main" }));
     expect(["BRANCH_NOT_ALLOWED", "PROJECT_NOT_FOUND"]).toContain(refused);
     // A transaction with no ops is refused alike (spec 8 §24.4: only the write is skipped).
