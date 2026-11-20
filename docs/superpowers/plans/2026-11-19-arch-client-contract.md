@@ -602,3 +602,68 @@ used by `project.events` to end on a lost item).
 - [x] **6.2 `op-stream.ts`** only (`hubs.ts` unchanged).
 - [x] **6.3 Spec**: control-plane §9, the #320 design bullet.
 - [ ] **6.4 Verify**: finisherd tests, the full set.
+
+## Task 7 (#366, follow-up of #346): a patch page starts from the previous page's end state
+
+**Today.** `Store::patches_page_at(branch, after, limit, max_bytes)` (`crates/fin-store/src/patches_at.rs`)
+rebuilds its start state with `self.project_at(&id, after)` on every call (rewound from the head's
+state or replayed from the nearest snapshot, up to `SNAPSHOT_EVERY` = 200 replays). A live read
+starts one record behind the head (cheap); a deep catch-up cut by `max_bytes` rebuilds the start
+state again for every page. After the page the loop holds the end state (`project`, `flat`) and drops
+it. The store runs short calls on the libuv pool (`fin-node` `engine.rs` `with_store`, under the
+engine's state mutex), so calls of one engine are serialized but may run on different threads.
+`crates/fin-store/src/lib.rs` (the `Store` struct) is on a parked branch (additive edits only); the
+one construction site is `open.rs` (not parked); `import/mod.rs` destructures `Store`.
+
+### Open design points (recommendations)
+
+- **K-1 Where the end state lives.** (a) A `Store` field `patch_end: RefCell<Option<PageEnd>>`
+  (`PageEnd {branch_id, rev, generation, project, flat}`), set at the end of each non-empty page,
+  read at the start of the next; two additive lines in `lib.rs`, one in `open.rs`, and the
+  `import/mod.rs` destructure; (b) a process-wide `static Mutex<Vec<PageEnd>>` LRU in
+  `patches_at.rs` keyed also by `db_path` (no `lib.rs` edit, but a global cache outliving stores);
+  (c) a `thread_local!` (split across the libuv pool's threads: misses and N copies). *Recommend (a)*.
+- **K-2 When it may be used.** Only when `after == end.rev`, the branch id is the same and the
+  generation read at the start of this call's transaction equals `end.generation` (incarnation and
+  `n`): within one generation the state after a rev of a branch's lineage is fixed (a rewind, an
+  import replacing records or a rebuild bumps it). Otherwise `project_at` as today, and the entry is
+  replaced at the end. *Recommend*; also drop it on any write that bumps the generation (not needed:
+  the generation check covers it) and keep it for one branch only (the subscribed one; several
+  branches' subscribers would thrash: acceptable, or one entry per branch, capped at 4?).
+- **K-3 Memory.** One `Project` (plus its flat map) per store, or per branch with a cap. *Recommend*
+  one per branch, at most 4 (an LRU `Vec`), so two subscribed branches do not evict each other.
+- **K-4 Tests.** A store test: two consecutive pages, the second never calls `project_at` (a counter
+  in a test hook, or a timing-free proof: damage a snapshot row / an inverse the rebuild would need
+  after the first page, and the second page still answers); a page after a rewind (generation bump)
+  rebuilds and equals `between` of `project_at` states; an entry for another branch is not used.
+
+### Decisions (design review, 2026-11-20)
+
+- **K-1** Decided (design review, 2026-11-20): (a), a private `Store` field `patch_ends:
+  RefCell<patches_at::PageEnds>` (a list, not one `Option`): (b) outlives stores and (c) splits
+  across the libuv pool; calls are serialized under the engine's state mutex, so a `RefCell` is
+  enough. `lib.rs` gets the field and its doc, `open.rs` its init; `import/mod.rs` ends its
+  destructure with `..` (no edit), fin-node is unchanged.
+- **K-2** Decided (design review, 2026-11-20): a hit needs the same branch id, `after == end.rev`, the
+  generation read at the start of the call's transaction equal to the entry's, and the txHash at
+  `after` on the lineage equal to the one stored with the entry (a vanished row then misses and
+  `project_at` answers as today; it also guards a path that forgets to bump). A hit takes the entry
+  out (no clone); an entry is stored only for a non-empty page that ends below the head (at the head
+  `project_at` is a clone). Checked: every `DELETE FROM txs` records a rewind; rebuilds and restored
+  backups mint a new incarnation; nothing replaces a record in place. On a hit, damage strictly below
+  `after` is not reported for that page (documented).
+- **K-3** Decided (design review, 2026-11-20): at most 4 entries per store across branches, keyed
+  `(branch id, rev)`, oldest evicted (tighter than the issue's "one per open branch": two catch-ups on
+  one branch do not thrash, and the bound does not grow with branches). A live stream holds none.
+- **K-4** Decided (design review, 2026-11-20): no test hook; proved by damage below the end rev, which
+  only a rebuild reads: a hit; take-on-hit; a generation bump misses; a changed txHash misses;
+  another branch misses; a `max_bytes` catch-up over ≥ 3 pages equals one uncut page; a page reaching
+  the head stores nothing.
+
+### Steps
+
+- [ ] **7.1 Tests first** (`crates/fin-store/tests/patches_at.rs`).
+- [ ] **7.2** `patches_at.rs` (`PageEnd`, `PageEnds` with `take`/`put`, the lookup and store),
+  `lib.rs` (the field), `open.rs` (its init).
+- [ ] **7.3 Spec**: control-plane §9, the #346 sentence "Start-state reuse across pages is not built".
+- [ ] **7.4 Verify**: `cargo test -p fin-store`, clippy, fin-node compile, gates, the full set.
