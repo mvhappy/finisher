@@ -9,7 +9,7 @@
       "dialogue-clarity"
     ]
   },
-  "modeCeiling": "draft",
+  "modeCeiling": "auto",
   "defaultMode": "draft",
   "models": {
     "builtin": "anthropic/claude-sonnet-5.5",

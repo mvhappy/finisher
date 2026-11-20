@@ -1110,3 +1110,21 @@ part: in `archiveIfFinished`, a failed restore followed by a failed branch read 
 7. Tests (fake engine port as in `reviews-rewound.test.ts`, the plan stubbed to 4,097 open origins): decide rejecting 4,097 with the second drop write failing `HISTORY_REWOUND`: two writes (4,096 + 1) with the same `sourceGeneration`, `REVIEW_STALE {rewound}`, no decision stored, one event with the first record's txId; then `pending` on a first-record origin sends an `undrops` naming it; `close {rejected}` with the same failure: open, event recorded, a retried close sends only the remaining origin and the item becomes `rejected`; the first record failing: no event; exactly 4,096 ids: one write.
 8. The reviewer's non-blocking point, in #355: give the cached plan and the fresh plan (`Planner.standing`/`planner.now`) distinct generation tokens and assert the fresh one is sent (not the cached) for merge, close and decide.
 Escalation: none (the follow-up #375 asks the owner whether the limit is accepted for good).
+
+## Task #357: specialist co-writers may run `auto` (arch D42) — tier: sonnet
+
+**Why.** After #306/#307 no shipped child role could run `auto` (only `editor`, which no role may
+spawn), so a co-writer never auto-merged its own item and the per-author auto-merge gates applied
+to the parent only.
+
+**Decided (owner, 2026-11-20, decision comment on #357):** `caption-stylist`, `colourist` and
+`mixer` get `modeCeiling: auto`; their `defaultMode` stays `draft`, and a child never exceeds its
+parent's mode. As co-writers they then auto-merge their own work through the per-author gate.
+`fixer`, `clip-finder` and `critic` stay capped at `draft`. No design review: the owner decided
+the design; the change is the three role files, the spec's role list and tests.
+
+**Files.** `apps/finisherd/src/agent/roles/{caption-stylist,colourist,mixer}.json`; sub-project 7
+§6 roles "As built (7B)" ceilings line ("Design (2026-11-20, #357)"); tests: the roles test's
+ceilings, and a co-writer specialist in `auto` that auto-merges its own author item and never the
+parent's or another co-writer's (`notOwnBranch`), plus a `draft` parent's specialist child capped
+at `draft`.
