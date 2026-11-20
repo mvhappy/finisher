@@ -10,7 +10,7 @@ Land 6B-2 Batches A (T1-4), B (T5-8), E (T15-16) on integration (#119).
   design by Fable, recorded in plan Decision 17 and spec §7.2); re-review fixes 2026-11-20.
 
 ## Next step
-- Second Codex re-review (frames re-review fixes); merge integration; full set; land.
+- Third Codex re-review (frames: per-report learning); merge integration; full set; land.
 
 ## Blockers/questions
 - None.
