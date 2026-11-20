@@ -11,7 +11,9 @@
 // less items of the pair count as seen; open or dismissed author items cover their scope, and an
 // item is made only when some open record of the branch is outside every one of them. The pair's
 // items are read again after a branch is planned and checked in the same synchronous step as the
-// open (#356), so an item opened during the plan is never doubled or reported as made.
+// open (#356), so an item opened during the plan is never doubled or reported as made. Each
+// branch's plan-and-open runs with the branch marked shared (`marks.ts`, #352) and reads its state
+// again under the mark: a branch a last writer's end archived meanwhile gets no item.
 import { REVIEW_OPEN_STATES, REVIEW_TITLE_MAX, type ReviewItem } from "@finisher/contracts";
 import { Effect } from "effect";
 import { isOpenEntry, snapshotOf } from "./plan.ts";
@@ -44,8 +46,9 @@ export function rederive(w: ReviewWorkflow, projectId: string): Effect.Effect<Re
     for (const b of branches) {
       if (made.length >= REDERIVE_MAX) break;
       if (b.state !== "active" || b.parent == null || !CREDENTIAL_AUTHOR.test(b.createdBy) || seen(ofPair(read(), b))) continue;
-      yield* Effect.ignore(
+      yield* Effect.ignore(w.marks.shared(projectId, b.id,
         Effect.gen(function* () {
+          if ((yield* w.engine.branches(projectId)).find((x) => x.id === b.id)?.state !== "active") return;
           const plan = yield* w.planner.now(projectId, b.id, b.parent!);
           // #356: the pair's items are read again after the plan, and `seen`, the coverage and the
           // open below run with no yield between (`node:sqlite` and the scope are synchronous), so
@@ -70,7 +73,7 @@ export function rederive(w: ReviewWorkflow, projectId: string): Effect.Effect<Re
           w.planner.remember(opened, snapshot, plan);
           made.push(opened.id);
         }),
-      );
+      ));
     }
     return made as ReadonlyArray<string>;
   });

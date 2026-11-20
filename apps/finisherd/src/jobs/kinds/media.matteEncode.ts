@@ -32,17 +32,24 @@
 //   guard. A failed commit (or one answered by another attempt's record) removes the file only
 //   when this job created it (this run, or on a replay the run that died) and no asset on any
 //   branch names it.
+// - **Identity** (`dedupe`, D3, #351): project, `txId`, branch, author and source, so a running
+//   job answers only a request of the key's whole scope. Another branch, author or source under
+//   the same `txId` runs its own producer and encode; whichever commits first binds the key, and
+//   the other is refused in the store's shapes (`IDEM_KEY_REUSED` with the winner's `rev`), or
+//   commits when the first failed. An empty author is answered from the first one's record. The
+//   commit carries the request's args hash (`matteArgsHash`: the command and its source, made
+//   here, for the asset.add names no source), which the store and the log replays compare.
 // - Pools: SVT-AV1 is a software encoder, so `cpu` (spec §3.3's `gpu, hwenc` is for the OS matte
 //   encoders that follow 6B-1 on macOS and Windows).
 import { lstat, mkdir, open, rm, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import type { CommittedTx, MatteEncodeParams, MatteEncodeResult, TestMatteProducerParams, TestMatteProducerResult } from "@finisher/core-types";
-import { placeContentOnce, probe, probeAsMatte } from "@finisher/fin-node";
+import { blake3Hex, placeContentOnce, probe, probeAsMatte } from "@finisher/fin-node";
 import { Effect } from "effect";
 import type { CallMeta } from "../../diagnostics.ts";
 import { attemptJson, finError, toFinError } from "../../errors.ts";
-import { anotherAuthors, anotherBranch, anotherKind } from "../../media/idem-author.ts";
+import { anotherArgs, anotherAuthors, anotherBranch, anotherKind } from "../../media/idem-author.ts";
 import type { ProjectRegistryShape } from "../../projects.ts";
 import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
@@ -90,6 +97,11 @@ export function matteCaller(host: unknown): CallMeta | undefined {
 }
 
 const noCaller = (): FinError => finError("INTERNAL", "the matte job carries no caller to commit as", { field: "host" }, "make the matte through the media.matte.encode RPC");
+
+/** The args hash a matte commit carries: the command and its source (D3, #351; the store's form). */
+export function matteArgsHash(source: string): string {
+  return `blake3:${blake3Hex(Buffer.from(JSON.stringify({ cmd: "media.matte.encode", args: { source } })))}`;
+}
 
 /** `out/matte.mp4`'s cap: a raw 4:2:0 frame per frame plus room for the container. */
 export const matteFileCap = (p: Pick<MatteEncodeParams, "frames" | "width" | "height">): number => Math.ceil(p.frames * p.width * p.height * 1.5) + 64 * 1024 * 1024;
@@ -245,10 +257,11 @@ interface AssetAddRecord {
 /**
  * The answer of the record committed under `txId`, or `undefined`. A record of another author
  * than `author` (the request's, as the chain stamped it) is `IDEM_KEY_REUSED` first (D3, #305),
- * then one that is no edit (#340); `branch` is the record's, for the caller's branch check
- * (`anotherBranch`; none where the store itself answered).
+ * then one that is no edit (#340), then another command (its shape, then `argsHash`, the
+ * request's `matteArgsHash`, when the record carries one: #351); `branch` is the record's, for
+ * the caller's branch check (`anotherBranch`; none where the store itself answered).
  */
-export function matteFromLog(found: unknown, txId: string, author: string | undefined): { readonly asset: string; readonly rev: number; readonly path: string; readonly branch: string } | { readonly error: FinError } | undefined {
+export function matteFromLog(found: unknown, txId: string, author: string | undefined, argsHash?: string): { readonly asset: string; readonly rev: number; readonly path: string; readonly branch: string } | { readonly error: FinError } | undefined {
   const c = found as Partial<CommittedTx> | null;
   if (c === null || typeof c !== "object" || c.tx === undefined || typeof c.rev !== "number") return undefined;
   const theirs = anotherAuthors(txId, c.rev, c.tx.author, author);
@@ -259,6 +272,8 @@ export function matteFromLog(found: unknown, txId: string, author: string | unde
   if (c.tx.ops?.length !== 1 || op.op !== "asset.add" || op.kind !== "matte" || typeof op.path !== "string" || !MATTE_FILE.test(op.path)) {
     return { error: finError("IDEM_KEY_REUSED", `transaction ${txId} was committed by another command`, { txId }, "make the matte with a new transaction id") };
   }
+  const args = anotherArgs(txId, c, argsHash);
+  if (args !== undefined) return { error: args };
   const added = c.diff?.changes?.find((ch) => ch.kind === "asset" && ch.change === "added");
   return { asset: added?.id ?? "", rev: c.rev, path: op.path, branch: c.tx.branch };
 }
@@ -280,7 +295,9 @@ export function mediaMatteEncodeKind(deps: MatteKindDeps): KindSpec<MatteEncodeP
     stallS: 300,
     maxAttempts: 2,
     memory: { fixedMiB: 2048 },
-    dedupe: (p) => (p.txId == null ? undefined : JSON.stringify([MEDIA_MATTE_ENCODE, p.projectId, p.txId])),
+    // The key's whole scope (D3, #351): only a request of the same branch, author and source shares a
+    // running job; another scope runs its own and is refused at its commit (`matteFromLog`).
+    dedupe: (p) => (p.txId == null ? undefined : JSON.stringify([MEDIA_MATTE_ENCODE, p.projectId, p.txId, p.branch ?? "main", p.author ?? "", p.source])),
     journal: mediaJournal,
     files: (p) => [
       { name: "in/table.bin", mode: "read" as const },
@@ -317,7 +334,8 @@ export function mediaMatteEncodeKind(deps: MatteKindDeps): KindSpec<MatteEncodeP
           yield* deps.projects.ensure(p.projectId);
           const dir = deps.projects.dirOf(p.projectId);
           if (dir === undefined) return yield* Effect.fail(finError("PROJECT_NOT_FOUND", `project ${p.projectId} is not open`, { projectId: p.projectId }));
-          const logged = matteFromLog(yield* deps.projects.txGet(p.projectId, txId), txId, p.author);
+          const argsHash = matteArgsHash(p.source);
+          const logged = matteFromLog(yield* deps.projects.txGet(p.projectId, txId), txId, p.author, argsHash);
           if (logged !== undefined && "error" in logged) return yield* Effect.fail(logged.error);
           // The key is bound to its branch too (D3, #340): `branch` is the RPC's resolved id, or
           // a direct submit's reference.
@@ -341,13 +359,14 @@ export function mediaMatteEncodeKind(deps: MatteKindDeps): KindSpec<MatteEncodeP
             const tx = {
               txId,
               author: p.author ?? "finisherd",
+              argsHash,
               branch,
               baseRev: snap.rev,
               schemaVersion,
               ops: [{ op: "asset.add", id: "$m", kind: "matte", path, fingerprint: probed.fingerprint, duration: probed.duration, video: probed.video }],
             };
             const committed = yield* deps.projects.commit(p.projectId, tx, undefined, meta);
-            const answer = matteFromLog(committed, txId, p.author);
+            const answer = matteFromLog(committed, txId, p.author, argsHash);
             if (answer === undefined || "error" in answer) return yield* Effect.fail(answer?.error ?? finError("INTERNAL", "the commit answered no record", { txId }));
             // Another attempt's record answered the commit: this attempt's file is nobody's.
             if (answer.path !== path) yield* cleanup;

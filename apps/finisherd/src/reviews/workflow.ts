@@ -15,12 +15,18 @@
 // author-less item the session asked for before reviews 0003 is adopted as its author's
 // (`adopt.ts`, #354), never while an operation that read its scope is in flight (`hold`); an
 // author-less item reopens for the session whose record author made its source (#353).
+//
+// A request runs with its source marked shared (`marks.ts`, #352): a last writer's end archives
+// a root only while no request of it is in flight, and a request that starts during that archive
+// waits for it, so it never opens an item on a root archived under it.
 import type { FinError, Principal, ReviewItem, ReviewView, Snapshot } from "@finisher/contracts";
 import { REVIEW_OPEN_STATES } from "@finisher/contracts";
 import type { CommittedTx, ReviewPlan } from "@finisher/core-types";
 import { Effect } from "effect";
 import { authorOf } from "../chain/policy.ts";
 import { adoptable, settle } from "./adopt.ts";
+import { archiveAtLastEnd } from "./archive.ts";
+import { SourceMarks } from "./marks.ts";
 import { observeArchived, observeMerge } from "./conflicts.ts";
 import type { Audit } from "../control/audit.ts";
 import { ulid } from "../control/ulid.ts";
@@ -147,6 +153,8 @@ export class ReviewWorkflow {
   readonly verdicts: ReviewVerdictSink;
   readonly clock: () => number;
   #writers: LiveWriters | undefined;
+  /** Requests and re-derivations against a last writer's end archive, per source (#352). */
+  readonly marks = new SourceMarks();
   /** Operations in flight per item id (`hold`). */
   readonly #busy = new Map<string, number>();
 
@@ -271,9 +279,12 @@ export class ReviewWorkflow {
    * none open, an author-less one it asked for is adopted once planned for it (`adopt.ts`, #354).
    */
   request(c: Caller, req: ReviewRequest): Effect.Effect<{ item: ReviewItem; existing: boolean }, FinError> {
+    return Effect.flatMap(this.engine.resolveBranch(req.projectId, req.source), (source) => this.marks.shared(req.projectId, source, this.#request(c, req, source)));
+  }
+
+  #request(c: Caller, req: ReviewRequest, source: string): Effect.Effect<{ item: ReviewItem; existing: boolean }, FinError> {
     const self = this;
     return Effect.gen(function* () {
-      const source = yield* self.engine.resolveBranch(req.projectId, req.source);
       const target = yield* self.engine.resolveBranch(req.projectId, req.into ?? "main");
       if (source === target) {
         return yield* Effect.fail(finError("INVALID_REQUEST", "a branch cannot be reviewed into itself", { field: "into", reason: "sameBranch" }, "Name another target branch."));
@@ -527,6 +538,14 @@ export class ReviewWorkflow {
   /** A merge's outcome, for `mergeConflict` items (`conflicts.ts`); never fails. `by` is the merger's `<kind>:<id>`. */
   observeMerge(projectId: string, from: string, into: string, outcome: MergeOutcome, by?: string): Effect.Effect<void> {
     return observeMerge(this, projectId, from, into, outcome, by);
+  }
+
+  /**
+   * Session `sessionId` has ended, `branch` (an id) its root: archived when fully merged by a
+   * review and no writer is live (`archive.ts`, #352); whether this call archived it.
+   */
+  archiveFinished(projectId: string, branch: string, sessionId: string): Effect.Effect<boolean, FinError> {
+    return archiveAtLastEnd(this, projectId, branch, sessionId);
   }
 
   /** A branch (by id) was archived: its open conflict items are superseded; never fails. */

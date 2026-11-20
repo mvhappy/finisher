@@ -965,6 +965,7 @@ fn rename(s: &mut Store, tx: &str, b: &str, name: &str) {
         archived: None,
         dry_run: false,
         args_hash: None,
+        expect_head: None,
     })
     .unwrap();
 }
