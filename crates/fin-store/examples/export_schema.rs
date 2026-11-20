@@ -2,6 +2,7 @@
 //! envelope types the engine sends (and `Tx.via`'s `Via`, by name) that live above it (fin-store's
 //! [`Generation`], [`EngineEvent`], [`TxSetAside`], [`HistoryResult`], [`MergeReport`],
 //! [`HistoryLog`], [`DropReq`] (the one history request whose shape the contracts take from here, plan 5E),
+//! [`DropManyReq`] and [`DropManyReport`] (finisherd's review drops in one transaction, #375),
 //! [`ReviewPlan`] (with fin-core's `ReviewEntry`, plan 5E Decision 7), [`RecoverReport`],
 //! the status fin-node serves ([`ProjectStatusView`]: [`ProjectStatus`] and the font summary),
 //! the [`VerifyReport`], [`RebuildReport`] and [`CompactReport`] of the long calls,
@@ -38,9 +39,10 @@
 use fin_fonts::{FileState, FontCatalog, FontsPlan, FontsStatus};
 use fin_probe::Probe;
 use fin_store::{
-    BranchCreated, BranchView, CompactReport, DropReq, EngineEvent, Generation, HistoryLog,
-    HistoryResult, MergeReport, ProjectStatus, ProjectStatusView, RebuildReport, RecoverGroup,
-    RecoverReport, ReviewPlan, SkippedFile, TxSetAside, VerifyReport, WriteGuard,
+    BranchCreated, BranchView, CompactReport, DropManyReport, DropManyReq, DropReq, EngineEvent,
+    Generation, HistoryLog, HistoryResult, MergeReport, ProjectStatus, ProjectStatusView,
+    RebuildReport, RecoverGroup, RecoverReport, ReviewPlan, SkippedFile, TxSetAside, VerifyReport,
+    WriteGuard,
 };
 
 fn main() {
@@ -57,6 +59,8 @@ fn main() {
         g.subschema_for::<MergeReport>();
         g.subschema_for::<HistoryLog>();
         g.subschema_for::<DropReq>();
+        g.subschema_for::<DropManyReq>();
+        g.subschema_for::<DropManyReport>();
         g.subschema_for::<ReviewPlan>();
         g.subschema_for::<RecoverGroup>();
         g.subschema_for::<SkippedFile>();

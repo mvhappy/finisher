@@ -4733,6 +4733,76 @@
       ],
       "type": "object"
     },
+    "DropManyReport": {
+      "additionalProperties": false,
+      "description": "[`Store::drop_many`]'s answer: the group's `drop` records on the target, in order (planned\nand rolled back for a dry run); a retry answers the stored ones.",
+      "properties": {
+        "committed": {
+          "items": {
+            "$ref": "#/$defs/CommittedTx"
+          },
+          "type": "array"
+        },
+        "groupId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "groupId",
+        "committed"
+      ],
+      "type": "object"
+    },
+    "DropManyReq": {
+      "additionalProperties": false,
+      "description": "[`Store::drop_many`]'s request (finisherd's `dropMany`, internal).\n\n- `tx_id`: the idempotency key, the group id; the records are `<groupId>-<n>` and the\n  store dedupes on `<groupId>-1`;\n- `author`: the records' author;\n- `from`, `into`: branch references, as [`crate::DropReq`]'s;\n- `drops`, `undrops`: origin roots, as [`crate::DropReq`]'s, at most\n  [`MAX_DROP_GROUP_IDS`] together; sorted and deduplicated, drops first, then cut into\n  records of at most `MAX_DROP_IDS` ids;\n- `dry_run`: plan against the local database and keep nothing, on a follower too;\n- `args_hash`: the command input's hash over the whole request (required), stored on\n  every record's intent;\n- `source_generation`: as [`crate::DropReq`]'s, checked once for the whole group.",
+      "properties": {
+        "argsHash": {
+          "type": "string"
+        },
+        "author": {
+          "type": "string"
+        },
+        "drops": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "dryRun": {
+          "default": false,
+          "type": "boolean"
+        },
+        "from": {
+          "type": "string"
+        },
+        "into": {
+          "type": "string"
+        },
+        "sourceGeneration": {
+          "$ref": "#/$defs/Generation"
+        },
+        "txId": {
+          "type": "string"
+        },
+        "undrops": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "txId",
+        "author",
+        "from",
+        "into",
+        "argsHash"
+      ],
+      "type": "object"
+    },
     "DropReq": {
       "additionalProperties": false,
       "description": "[`Store::drop`](crate::Store::drop)'s request (`history.drop`, plan 5E Decision 5).\n\n- `tx_id`: the idempotency key, the `drop` record's txId;\n- `author`: the record's author;\n- `into`: the branch the rejection binds (a reference; the record is written there);\n- `from`: the source branch (a reference; it may be archived);\n- `drops`, `undrops`: origin-root txIds of records on `from`'s lineage after its common\n  point with `into`, at least one in all; sorted and deduplicated at write;\n- `dry_run`: plan against the local database and keep nothing, on a follower too;\n- `args_hash`: the command input's hash, stored on the record's intent; a retry of the\n  txId with another hash is `IDEM_KEY_REUSED`;\n- `source_generation`: the generation of `from` the caller planned at (a review plan's\n  `source.generation`, #355): any rewind of `from` since is `HISTORY_REWOUND` and nothing is\n  written (`history::check` from `u64::MAX`). A retry of a written txId answers from the log\n  whatever it says.",
