@@ -950,3 +950,78 @@ note, the full set.
 - Spec: a note in sub-project 7 §13.1, and one line in `carve.ts`'s header ("Reserved with the child's record: … an ended or gone parent is `SESSION_ENDED`").
 
 **Escalation:** none.
+
+## Task #339: `fin` learns its stamped author from `auth.whoami` (D3) — tier: sonnet
+
+**Why.** Under an agent or MCP credential the server stamps the author of every record
+(`chain.ts` `stampAuthor`, `authorOf` / the agent runtime's `agent:<role>:<session>`), so `fin`
+cannot compare the record a key names with its own author: a keyed replay `fin` answers from
+`tx.get` (a real run, a `--dry-run`, a lost answer) is answered without the principal check
+(sub-project 5 §3.8 known limit). **Owner decision (2026-11-20): option (a)** — `auth.whoami`
+gains an optional field naming the author the server stamps for this caller; `fin` asks once,
+only when a keyed lookup finds a record, and refuses a replay of a record that is not the
+caller's own.
+
+**Files.** `packages/contracts/src/auth.ts` (`AuthWhoamiSuccess`); `apps/finisherd/src/chain/chain.ts`
+(one function for the stamped author), `apps/finisherd/src/handlers.ts` (`auth.whoami`);
+`crates/fin/src/backend.rs` (`Backend::stamped_author`, `Online`), `crates/fin/src/commands/mod.rs`
+(`another_authors`), `crates/fin/src/commands/builder.rs`; tests
+`apps/finisherd/test/` (whoami), `crates/fin/src/commands/idem_author_tests.rs`,
+`crates/fin/tests/agent_session.rs`; spec sub-project 5 §3.8, sub-project 4 §3.11, the
+`auth.whoami` contract notes (sub-project 5 §4.x).
+
+**Steps.**
+- [ ] Test first (server): `auth.whoami` as an agent session answers `author` equal to the
+  author its commits carry (`agent:<role>:<session>`); as an MCP / plain agent credential
+  `agent:<id>` / `mcp:<id>`; as `local` and `console`: no `author`.
+- [ ] Test first (fin unit): stamped, the backend names an author: another author's record is
+  `IDEM_KEY_REUSED {txId, rev, author, requestedAuthor}` (real run, dry run, lost answer), nothing
+  sent; its own record answered; a backend that names none (older server) answers the record as
+  today; `auth.whoami` asked at most once per run, and not at all when no record is found.
+- [ ] Test first (fin integration, `agent_session.rs`): an edit key committed by another
+  principal, retried by a session (and with `--dry-run`): refused, head unchanged.
+- [ ] Contract: `author: optionalKey(String)`; server: shared `stampedAuthor(principal, hooks)`
+  used by the chain's stamp and by `auth.whoami`.
+- [ ] fin: `Backend::stamped_author()` (default `None`; `Online` asks `auth.whoami` once, cached);
+  `another_authors` takes the author to compare with: `self.author` without a credential, the
+  stamped one under one, none (skip) when the server does not name it.
+- [ ] Spec notes "Design (2026-11-20, #339)"; the §3.8 known limit becomes built.
+
+**Open design points.**
+1. *A failing `auth.whoami`* (connection lost, refused) after a record was found. (a) Fail with
+   that error (fail closed: the replay is not answered unchecked). (b) Answer the record as
+   before. **Recommend (a)**, except in the lost-answer path where the original in-flight error is
+   kept (the outcome is unknown either way).
+2. *Older server* (no `author` in the answer). (a) Answer the record as today. (b) Refuse.
+   **Recommend (a)** (owner decision: additive, D39).
+3. *Where the author comes from on the server.* (a) One function shared with the chain's stamp, so
+   whoami can never name another author than the records get. **Recommend (a).**
+
+**Decided (design review, 2026-11-20):**
+1. A failing `auth.whoami` after a record is found fails closed with its error; in the
+   lost-answer path the original in-flight error is kept.
+2. An older server (no `author` in the answer) answers the record as today (additive, D39).
+3. One `stampedAuthor(principal, hooks): string | undefined` in `chain/policy.ts`, `undefined`
+   unless `stampsAuthor(p)`, used by the chain's stamp (`chain.ts`), `auth.whoami` and the plugin
+   command host (`plugins/host/command-rpc.ts`), so whoami can never name another author.
+4. Present for every stamped kind (`agent`, `mcp`, `device`, `plugin`).
+5. `fin` asks only under a credential (`author_stamped()`); without one it compares its own
+   author with no RPC, and never falls back to its own author under a credential.
+6. `Backend::stamped_author() -> Result<Option<String>, CoreError>` (default `Ok(None)`);
+   `Online` caches a successful answer only.
+7. `requestedAuthor` is the stamped author (the store's shape).
+8. `fin whoami` unchanged (it prints the handshake's principal, never calls `auth.whoami`).
+9. Other `tx.get` users (`history.rs`, `try_cmd.rs`) unchanged: they resend with the key and the
+   store's `same_author` decides; the spec note says so.
+10. Plan changes: server tests compare whoami's `author` with the `tx.author` a caller's real
+    commit carries (session, plain agent credential, mcp; `device` named; `local` and `console`
+    absent); fin unit tests for a failing whoami (first lookup, real and dry; lost answer), no
+    whoami unstamped, `TX_SET_ASIDE` first, an empty-author record skipped, an error not cached,
+    the nameless-server case; fin integration with an mcp credential (own key answered, another
+    principal's refused, `--dry-run` too) and a session's own keyed dry run answered. A
+    credential without `server.read` gets `SCOPE_DENIED` from whoami: its keyed replays fail
+    closed (documented, the error's fix names `server.read`). Docs: sub-project 5 §3.8 and its
+    RPC table, the `AuthWhoamiSuccess` comment, sub-project 4 §3.11 note, stale "#339 asks"
+    comments. `handlers.ts` is near the 600-line cap: about one line there.
+11. No escalation. Note for the owner (not blocking): a credential minted without `server.read`
+    loses keyed-replay answers (fail closed).

@@ -102,9 +102,12 @@ export const AuthTicketSuccess = Schema.Struct({ ticket: Schema.String, expiresA
 /**
  * `defaultBranch`: an agent session's own default branch (sub-project 7A Decision 14a; its root,
  * or a `fin try` it made the default), which `fin` writes when no `--branch` is given; absent
- * for every other principal.
+ * for every other principal. `author`: the author the server stamps on this caller's records
+ * (every credential principal: `agent`, `mcp`, `device`, `plugin`; an agent session's
+ * `agent:<role>:<session>`), so `fin` can tell its own keyed record from another's (D3, #339);
+ * absent for a principal whose records carry the author it sends.
  */
-export const AuthWhoamiSuccess = Schema.Struct({ principal: PrincipalSchema, defaultBranch: Schema.optionalKey(Schema.String) });
+export const AuthWhoamiSuccess = Schema.Struct({ principal: PrincipalSchema, defaultBranch: Schema.optionalKey(Schema.String), author: Schema.optionalKey(Schema.String) });
 
 /** How long a console challenge stays valid, in seconds (Decision 30). */
 export const CHALLENGE_TTL_S = 60;
