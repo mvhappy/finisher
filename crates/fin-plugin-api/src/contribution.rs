@@ -7,9 +7,10 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 
 /// The host API this build implements: 1.1 consumes `commands` (8B Decision 14), 1.2 `hooks`
-/// (7F Decision 20), 1.3 `formatTemplates` (6E Task 2b), 1.4 `analyzers` (8C Task 15a). The
-/// TypeScript host's `PLUGIN_HOST_API` names the same version (a test pins them equal).
-pub const HOST_API: (u64, u64, u64) = (1, 4, 0);
+/// (7F Decision 20), 1.3 `formatTemplates` (6E Task 2b), 1.4 `analyzers` (8C Task 15a), 1.5
+/// model schema 8 (`asset.update`, 7G Task 9; no new kind). The TypeScript host's
+/// `PLUGIN_HOST_API` names the same version (a test pins them equal).
+pub const HOST_API: (u64, u64, u64) = (1, 5, 0);
 
 pub fn host_api() -> Version {
     Version::new(HOST_API.0, HOST_API.1, HOST_API.2)
@@ -23,7 +24,7 @@ pub fn host_api() -> Version {
 /// against an older schema reads a newer snapshot by whole entities (`fin-plugin-sdk`'s
 /// `snapshot`). Rows start where the rule was made (Batch W part 2); hosts 1.0 to 1.3 served
 /// schema 7 or older.
-pub const MODEL_SCHEMAS: &[(u64, u32)] = &[(4, 7)];
+pub const MODEL_SCHEMAS: &[(u64, u32)] = &[(4, 7), (5, 8)];
 
 /// The model schema host API `1.<minor>` serves by `table` (a [`MODEL_SCHEMAS`]): the schema of
 /// the last row at or below `minor`; `None` below the first row.
@@ -192,7 +193,8 @@ impl ContributionKind {
 
 /// The kinds a host implementing `host_api` consumes. Host API 1.0: font catalogs and
 /// caption styles (8A); 1.1 adds commands (8B); 1.2 adds hooks (7F); 1.3 adds format templates
-/// (6E); 1.4 adds analyzers (8C). A newly consumed kind is listed from the minor that adds it.
+/// (6E); 1.4 adds analyzers (8C); 1.5 adds none (a model schema bump). A newly consumed kind
+/// is listed from the minor that adds it.
 pub fn consumable(host_api: &Version) -> &'static [ContributionKind] {
     const V1_0: &[ContributionKind] = &[
         ContributionKind::FontCatalogs,
