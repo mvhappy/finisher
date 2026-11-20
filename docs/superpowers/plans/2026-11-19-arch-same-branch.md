@@ -1203,8 +1203,6 @@ warn on stderr, and keep going; stop the loop on `REVIEW_LIMIT` (the next ones w
 answer the ids made so far. (b) Keep the outer catch but answer `made` from a ref. **Recommend
 (a).** Test: `REVIEW_LIMIT` reached mid-pass → the ids made before it are answered, a warning.
 
-
-
 **Decided (design review, 2026-11-20):**
 1. **(a) and (b) together.** Per branch: `store.open` wrapped as a typed failure (`Effect.try` + `toFinError`), the branch body piped through `Effect.catch` and `Effect.catchDefect` (not a blanket cause catch: interruption passes), each warning through `w.warn` with the branch id. `REVIEW_LIMIT` sets a flag that ends the loop.
 2. `made` is hoisted out of the generator (`Effect.suspend`) and the outer catch/catchDefect answers `made`, not `[]`: the loop header's `read()` (synchronous sqlite) can throw outside any branch body.
