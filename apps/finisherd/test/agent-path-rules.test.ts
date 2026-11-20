@@ -1,8 +1,9 @@
 // User path rules on file tools are normalised (readiness audit AGENT-5; spec agent §7.4, D2):
 // a `deny`/`ask` rule naming a file tool's path holds for every spelling of that path — `./`,
 // `//`, `..`, `~`, a link, case where the file system folds it — and for a search (Grep, Glob,
-// LS) rooted at or inside the rule's folder (never above it). A remembered deny is a rule like
-// any other.
+// LS) rooted at or inside the rule's folder (never above it); a rule with no folder part
+// (`password*`, `**/.env`) meets every search in the workspace (owner, 2026-11-19, #284). A
+// remembered deny is a rule like any other.
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,6 +26,9 @@ let root: string;
 let proj: string;
 let ws: string;
 let home: string;
+// A workspace reached through a link (`proj2/workspace/S1` -> `realws`), with a child link out of it.
+let proj2: string;
+let realws: string;
 
 beforeAll(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "agent-path-rules-")));
@@ -35,6 +39,12 @@ beforeAll(() => {
   for (const f of [join(ws, "secret", "a.txt"), join(ws, "notes.txt"), join(ws, ".env"), join(root, "dir", "x.txt"), join(root, "dir", "deep", "y.txt"), join(root, "other", "o.txt"), join(home, "keys", "k")]) writeFileSync(f, "x");
   symlinkSync(join(root, "dir"), join(ws, "l"));
   symlinkSync(join(root, "dir"), join(root, "alias"));
+  proj2 = join(root, "proj2");
+  realws = join(root, "realws");
+  mkdirSync(join(proj2, "workspace"), { recursive: true });
+  mkdirSync(join(realws, "sub"), { recursive: true });
+  symlinkSync(realws, join(proj2, "workspace", "S1"));
+  symlinkSync(join(root, "other"), join(realws, "link"));
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
@@ -128,22 +138,12 @@ describe("AGENT-5: a deny rule on a file tool's path holds for every spelling", 
     expect(await decide([rule("env", "deny", "tool:Read(./.env)")], "Grep", { pattern: "x", path: ".env" })).toBe("deny");
   });
 
-  test("a Grep rule written on its search text does not deny every search", async () => {
-    for (const command of ["tool:Grep(password)", "tool:Grep(password*)"]) {
-      expect(await decide([rule("g", "deny", command)], "Grep", { pattern: "TODO" }), command).toBe("allow");
-      expect(await decide([rule("g", "deny", command)], "Grep", { pattern: "TODO", path: "sub" }), command).toBe("allow");
-    }
+  test("a Grep rule written on its search text without a `*` does not deny every search", async () => {
+    // `password` names one path (the workspace's `password`), so only a search rooted there meets it.
+    expect(await decide([rule("g", "deny", "tool:Grep(password)")], "Grep", { pattern: "TODO" })).toBe("allow");
+    expect(await decide([rule("g", "deny", "tool:Grep(password)")], "Grep", { pattern: "TODO", path: "sub" })).toBe("allow");
     // Its text still matches as text (permissions.ts).
     expect(await decide([rule("g", "deny", "tool:Grep(password)")], "Grep", { pattern: "password" })).toBe("deny");
-  });
-
-  test("a leading-* rule never matches a search", async () => {
-    const rules = () => [rule("env", "deny", "tool:Read(**/.env)")];
-    expect(await decide(rules(), "Read", { file_path: `${ws}/.env` })).toBe("deny");
-    for (const input of [{ pattern: "x" }, { pattern: "x", path: `${ws}/.env` }, { pattern: "x", path: root }]) {
-      expect(await decide(rules(), "Grep", input), JSON.stringify(input)).toBe("allow");
-    }
-    expect(await decide(rules(), "Glob", { pattern: "**/.env" })).toBe("allow");
   });
 
   test("a path that does not normalise is never allowed past a path rule of its family", async () => {
@@ -152,6 +152,126 @@ describe("AGENT-5: a deny rule on a file tool's path holds for every spelling", 
     expect(await decide([rule("dir", "deny", `tool:Read(${root}/dir/*)`)], "Read", { file_path: "x" }, { dirOf: null })).toBe("deny");
     // With no path rule, nothing changes.
     expect(await decide([], "Read", { file_path: "a\0b" })).toBe("allow");
+  });
+});
+
+describe("#284: a rule with no folder part meets every search in the workspace (owner, 2026-11-19)", () => {
+  // Every rule shape whose literal part (up to its first `*`) names no folder.
+  const FOLDERLESS = ["tool:Read(password*)", "tool:Read(*.key)", "tool:Read(**/.env)", "tool:Read(*)", "tool:Read(pass*word/x)", "tool:Grep(password*)", "tool:Glob(*.env)", "tool:LS(secret*)"];
+  // Built per test: `ws` is set in beforeAll, after this block is collected.
+  const AT_ROOT = () => [
+    ["Grep", { pattern: "x" }],
+    ["Grep", { pattern: "x", path: "." }],
+    ["Grep", { pattern: "x", path: ws }],
+    ["Glob", { pattern: "**/*" }],
+    ["Glob", { pattern: "**/*.txt", path: "." }],
+    ["Glob", { pattern: `${ws}/**/*` }],
+    ["LS", {}],
+  ] as const;
+  const IN_SUB = () => [
+    ["Grep", { pattern: "x", path: "sub" }],
+    ["Grep", { pattern: "x", path: `${ws}/secret` }],
+    ["Glob", { pattern: "sub/**/*" }],
+    ["Glob", { pattern: "**/*", path: "sub" }],
+    ["Glob", { pattern: `${ws}/secret/*.txt` }],
+    ["LS", { path: "sub" }],
+  ] as const;
+
+  test("a search rooted at the workspace meets it: deny refuses it, ask asks", async () => {
+    for (const command of FOLDERLESS) {
+      for (const [tool, input] of AT_ROOT()) {
+        expect(await decide([rule("f", "deny", command)], tool, input), `${command} ${tool} ${JSON.stringify(input)}`).toBe("deny");
+      }
+    }
+    expect(await decide([rule("f", "ask", "tool:Read(password*)")], "Grep", { pattern: "x" })).toEqual({ ask: "f" });
+    expect(await decide([rule("f", "ask", "tool:Read(password*)")], "Glob", { pattern: "**/*" })).toEqual({ ask: "f" });
+  });
+
+  test("a search rooted in a subfolder of the workspace meets it", async () => {
+    for (const command of FOLDERLESS) {
+      for (const [tool, input] of IN_SUB()) {
+        expect(await decide([rule("f", "deny", command)], tool, input), `${command} ${tool} ${JSON.stringify(input)}`).toBe("deny");
+      }
+    }
+  });
+
+  test("its card names the search's root", async () => {
+    const explain = Effect.runPromise(providerPermissions({ rules: source([rule("f", "deny", "tool:Read(password*)")]), dirOf: () => proj, home }).explain(session(), { tool: "Grep", input: { pattern: "x", path: "sub" } }));
+    expect(await explain).toMatchObject({ decision: "deny", rule: "f", command: `tool:Grep(${ws}/sub)` });
+  });
+
+  test("a workspace reached through a link: a search rooted inside it meets the rule under either spelling", async () => {
+    // `link` points out of the workspace; a search rooted at it is still a search inside the workspace, by both of its spellings.
+    for (const path of [join(proj2, "workspace", "S1", "link"), join(realws, "link"), "link", join(proj2, "workspace", "S1", "sub"), join(realws, "sub"), join(proj2, "workspace", "S1")]) {
+      expect(await decide([rule("k", "deny", "tool:Read(*.key)")], "Grep", { pattern: "x", path }, { dirOf: proj2 }), path).toBe("deny");
+    }
+    expect(await decide([rule("k", "deny", "tool:Read(*.key)")], "Grep", { pattern: "x", path: join(root, "other") }, { dirOf: proj2 })).toBe("allow");
+  });
+
+  test("a workspace that no longer resolves fails closed: a folder-less rule still meets a search", async () => {
+    // `proj3/workspace/S1` was a link to `realws`, removed while the CLI still works in `realws`.
+    const proj3 = join(root, "proj3");
+    mkdirSync(join(proj3, "workspace"), { recursive: true });
+    for (const path of [join(realws, "sub"), "sub"]) {
+      expect(await decide([rule("k", "deny", "tool:Read(password*)")], "Grep", { pattern: "x", path }, { dirOf: proj3 }), path).toBe("deny");
+    }
+  });
+
+  test("a search rooted outside the workspace does not meet it", async () => {
+    for (const command of FOLDERLESS) {
+      for (const [tool, input] of [
+        ["Grep", { pattern: "x", path: `${root}/other` }],
+        ["Grep", { pattern: "x", path: root }],
+        // (A Glob with no `path` is also rooted at the workspace, its default, so it meets the rule.)
+        ["Glob", { pattern: "**/*", path: `${root}/dir` }],
+        ["LS", { path: `${home}/keys` }],
+      ] as const) {
+        expect(await decide([rule("f", "deny", command)], tool, input), `${command} ${tool} ${JSON.stringify(input)}`).toBe("allow");
+      }
+    }
+  });
+
+  test("a rule with a folder still does not meet a search rooted beside it or above it", async () => {
+    for (const command of ["tool:Read(secret/*)", "tool:Read(./secret/*)", `tool:Read(${ws}/secret/*)`, "tool:Read(secret/password*)"]) {
+      for (const [tool, input] of [
+        ["Grep", { pattern: "x", path: "sub" }],
+        ["Glob", { pattern: "sub/**/*" }],
+        ["Glob", { pattern: "**/*", path: "sub" }],
+        ["LS", { path: "sub" }],
+        // Above it (the stated residual, §7.4).
+        ["Grep", { pattern: "x" }],
+        ["Glob", { pattern: "**/*" }],
+      ] as const) {
+        expect(await decide([rule("s", "deny", command)], tool, input), `${command} ${tool} ${JSON.stringify(input)}`).toBe("allow");
+      }
+      // At or inside it, as before.
+      expect(await decide([rule("s", "deny", command)], "Grep", { pattern: "x", path: command.includes("password") ? "secret/password1" : "secret" }), command).toBe("deny");
+    }
+  });
+
+  test("a name without a `*` is one path: a bare file name, as a remembered card's text can be, leaves workspace searches alone", async () => {
+    for (const command of ["tool:Read(.env)", "tool:Read(notes.txt)", "tool:Grep(password)"]) {
+      for (const [tool, input] of [...AT_ROOT(), ...IN_SUB()]) {
+        expect(await decide([rule("approval:A1", "deny", command)], tool, input), `${command} ${tool} ${JSON.stringify(input)}`).toBe("allow");
+      }
+    }
+    expect(await decide([rule("approval:A1", "deny", "tool:Read(.env)")], "Read", { file_path: ".env" })).toBe("deny");
+  });
+
+  test("Windows and macOS: the workspace folds as the file system folds it", async () => {
+    const win = virtualFs("win32", { "C:\\p\\workspace\\S1\\src\\a.key": "file", "C:\\Data\\x": "file" });
+    for (const path of ["c:\\P\\WORKSPACE\\s1\\src", "C:/p/workspace/S1", "src"]) {
+      expect(await decide([rule("k", "deny", "tool:Read(*.key)")], "Grep", { pattern: "x", path }, { platform: win, dirOf: "C:\\p" }), path).toBe("deny");
+    }
+    expect(await decide([rule("k", "deny", "tool:Read(*.key)")], "Grep", { pattern: "x", path: "C:\\Data" }, { platform: win, dirOf: "C:\\p" })).toBe("allow");
+    const mac = virtualFs("darwin", { "/p/workspace/S1/sub/a.key": "file", "/Users/u/x": "file" });
+    expect(await decide([rule("k", "deny", "tool:Read(*.key)")], "Glob", { pattern: "**/*", path: "/P/Workspace/s1/SUB" }, { platform: mac, dirOf: "/p" })).toBe("deny");
+    expect(await decide([rule("k", "deny", "tool:Read(*.key)")], "Glob", { pattern: "**/*", path: "/Users/u" }, { platform: mac, dirOf: "/p" })).toBe("allow");
+  });
+
+  test("a single file still meets its rule; elsewhere stays allowed", async () => {
+    expect(await decide([rule("f", "deny", "tool:Read(**/.env)")], "Read", { file_path: `${ws}/.env` })).toBe("deny");
+    expect(await decide([rule("f", "deny", "tool:Read(password*)")], "Read", { file_path: "notes.txt" })).toBe("allow");
   });
 });
 

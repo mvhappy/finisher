@@ -17,7 +17,8 @@
 //   `branchSet` by the merger) when an `agent:`/`mcp:` credential made it and nothing of it is
 //   left to merge into the target; a source two or more sessions write also needs no writer
 //   session live (arch D42, #307: `liveWriters`), before the archive and again after it (a
-//   co-writer that joined in between un-archives it).
+//   co-writer that joined in between un-archives it). One deferred for a live writer is made at
+//   the last writer's end (`archive.ts`, #352).
 // - An author's item (#307) lists, includes and counts pending only its scope's origins
 //   (`Planner.scope`); a dependency on another author's record is a conflict its fix explains;
 //   an origin to include that a rewind made another author's is `REVIEW_STALE {scopeChanged}`.
@@ -32,6 +33,7 @@ import type { CommittedTx, MergeReport, ReviewPlan } from "@finisher/core-types"
 import { blake3Hex } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
+import { CREDENTIAL_AUTHOR, nothingLeft } from "./archive.ts";
 import { sessionIdOf } from "./plan.ts";
 import { authorUnchanged, type Caller, principalKey, reviewClosed, sync, wrongKind, type ReviewWorkflow } from "./workflow.ts";
 
@@ -50,12 +52,6 @@ export interface ReviewMerged {
   /** The source was archived (an agent's branch with nothing left to merge). */
   readonly archived: boolean;
 }
-
-/** The prefixes of a credential's author (`authorOf`): an agent's branch is archived once merged. */
-const CREDENTIAL_AUTHOR = /^(agent|mcp):/;
-
-/** Entry statuses that a merge of the source into the target would still copy (`left_to_merge`). */
-const LEFT: ReadonlySet<string> = new Set(["willMerge", "dependsOnSkipped", "conflict"]);
 
 /**
  * The merge's `argsHash`: the item and the pair, so an `idemKey` another item's merge (or any
@@ -142,7 +138,7 @@ function archiveIfFinished(w: ReviewWorkflow, c: Caller, item: ReviewItem, idemK
     if (source.state === "archived") return true;
     const plan: ReviewPlan = yield* w.planner.now(item.projectId, item.source!, item.target!);
     const authors = plan.entries.filter((e) => e.branch === source.id).map((e) => e.author);
-    if (plan.truncated || plan.entries.some((e) => LEFT.has(e.status))) return false;
+    if (!nothingLeft(plan)) return false;
     const live = w.liveWriters(item.projectId, source.id);
     if (shared(authors, live)) return false;
     yield* set(true);

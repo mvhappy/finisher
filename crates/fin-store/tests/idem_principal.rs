@@ -328,6 +328,7 @@ fn branch_create_and_set_keys_are_bound_to_their_author() {
         archived: None,
         dry_run: false,
         args_hash: None,
+        expect_head: None,
     };
     let renamed = p.s.set_branch(set("ann")).unwrap();
     reused(p.s.set_branch(set("bob")), "s1");
