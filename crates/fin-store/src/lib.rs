@@ -267,6 +267,8 @@ pub struct Store {
     /// The last quarantine summary and the database version it was read at
     /// (`status::warnings::quarantine_summary`): status asks on every poll.
     quarantine_seen: RefCell<Option<((i64, u64), QuarantineSummary)>>,
+    /// The last pages' end states, where the next pages start (`patches_at`, #366).
+    patch_ends: RefCell<patches_at::PageEnds>,
     /// What writes check caption overflow with ([`OpenOptions::measurer`]).
     measurer: Option<std::sync::Arc<dyn fin_core::layout::TextMeasurer>>,
     /// What the last write did ([`Store::take_write_outcome`]).
