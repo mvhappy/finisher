@@ -1312,8 +1312,11 @@ describe("adoption races (#354 review)", () => {
     const g1 = pause();
     const g2 = pause();
     const first = run(f.w.request(a, { projectId: P, source: f.shared, title: "t" }));
+    // The gates go to the plans in the order they are reached, so the second request starts
+    // once the first holds `g1` (#380: started together, either could reach its plan first).
+    await g1.reached;
     const second = run(f.w.request(a, { projectId: P, source: f.shared, title: "t" }));
-    await Promise.all([g1.reached, g2.reached]);
+    await g2.reached;
     g1.release();
     const made = await first;
     expect(made).toMatchObject({ existing: false, item: { author: A } });
