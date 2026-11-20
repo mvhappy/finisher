@@ -286,3 +286,78 @@ to the owner on #339**. Also in #305: `asset.reprobe`'s `fromLog` compares the a
 history handler checks the author before the record's kind; fin never swaps its own
 validation error for the store's `IDEM_KEY_REUSED`. Follow-up issue: `tx.commit`'s missing
 kind check and reprobe's missing branch check (D3 gaps other than the principal).
+
+## Task #304: approval grants without the base rev (arch D41) — tier: sonnet
+
+**Why.** An approval's `argsHash` (`apps/finisherd/src/agent/approvals.ts`, `requestArgs`)
+keeps of `tx.commit`'s `tx` the fin-core fields `branch`, `baseRev`, `schemaVersion`, `ops`
+(`TX_FIELDS`), and of the payload every field its RPC declares but the volatile ones
+(`txId`, `author`, `idemKey`, `argsHash`, `challenge`), so also `generation`. With co-writers
+on a branch the head moves between an ask and its retry; `fin` re-plans at the head, the
+retry carries a new `baseRev`, hashes differently, finds no grant and opens a new card: an
+ask-gated write can starve. Arch D41: grants no longer hash the base rev; a retried write
+reuses its approval. Agent spec §7.3's superseded note names the gap.
+
+**What the card and the hash cover.** One function (`requestArgs`) makes both the card's
+`args` and the hash input, so whatever leaves the hash leaves the card too ("what is not on
+the card is not in the hash").
+
+**Files.** `apps/finisherd/src/agent/approvals.ts` (`TX_FIELDS`, module docs at the head),
+`apps/finisherd/test/agent-approvals.test.ts`; spec sub-project 7 §7.3 (the superseded note
+becomes built), arch §2 row D41 unchanged.
+
+**Steps.**
+- [ ] Test first (`agent-approvals.test.ts`): two `tx.commit` subjects that differ only in
+  `tx.baseRev` hash the same (and `generation` per decision 1); the card's `args.tx` holds no
+  `baseRev`; the existing "card holds the fin-core Tx fields only" expectation changes to
+  match. An end-to-end grant case: a session's ask on `tx.commit` at base N is allowed, the
+  retry at base N+1 (another writer committed between) consumes the grant and commits; a
+  second identical retry asks again (one-time grants stay one-time). Run: fails.
+- [ ] `TX_FIELDS` loses `baseRev` (decision 5: the only code change; `generation` stays).
+- [ ] Module docs: "A moved base (`baseRev`, `generation`) is another request" becomes what
+  is decided.
+- [ ] Spec §7.3: the superseded note gets "Design (2026-11-19, #304)" and says it is built.
+- [ ] `pnpm --filter finisherd test agent-approvals`, typecheck, lint; then the full set.
+
+**Open design points.**
+1. *`generation`.* It is the database incarnation plus the branch's rewind count, sent with
+   every commit. It moves only on a rebuild or an import rewind, never on another writer's
+   commit. (a) Keep it in the hash: a rebuild or rewind between ask and retry opens a new
+   card; the person approved ops planned on a history that is gone. (b) Drop it too: it is a
+   freshness token like `baseRev`; the store refuses a stale one with `HISTORY_REWOUND`
+   anyway, and the card shows ops, not state, so the approval was of the ops on the branch.
+   **Recommend (b)**: one rule, "the hash covers what the write does, not when it was
+   planned", and it matches D41's intent (a retry reuses its approval).
+2. *Ops planned at a moved head.* A retry re-planned at a newer head may carry other ops
+   (relative addresses resolve elsewhere: `--at end`), and then hashes differently and asks
+   again. (a) Accept: the person approved those ops; other ops are another request.
+   (b) Hash the command input (`fin`'s `argsHash`) instead of the ops: client-made, so
+   not trustworthy as the approval subject (the module docs leave it out for that reason).
+   **Recommend (a)**, recorded in the docs.
+3. *`seenRev`* (arch D41, #303, not built): when it joins `Tx`, it changes per retry like
+   `baseRev`. `TX_FIELDS` is a whitelist, so it stays out without a change. **Recommend:**
+   say so in the module docs and add a test that an unknown `tx` field is not hashed (it
+   exists: `note`).
+
+**Decided (design review, 2026-11-19):**
+1. `generation` stays in the hash: it moves only on a rebuild or an import rewind, never on a
+   co-writer's commit, so it cannot cause the starvation; D41 names only the base rev, and a
+   rewound history is a discontinuity where asking again is right.
+2. Ops re-planned at a moved head are another request (a client-made hash cannot be the
+   approval subject). The residual goes into §7.3: a relative-address write (`--at end`) can
+   still ask again under co-writers.
+3. `seenRev` stays out through the `TX_FIELDS` whitelist; the module docs say so, and the
+   existing unknown-field test (`note`) gains a `seenRev` field.
+4. Card and hash stay one function (`requestArgs`): the card loses `baseRev` too (§7.3: the
+   hash is of the arguments the card showed).
+5. Plan changes: no per-RPC exclusion step (none exists or is needed); the change is
+   `TX_FIELDS` only, plus its comment and the module docs line 17. Tests: line 209 keeps
+   `generation` and drops `baseRev`; line 430 asserts no `args.tx.baseRev`; a differing
+   `generation` hashes differently; a retry at base N+1 while the card is open answers the
+   same card (no second row or node); the grant end-to-end case goes in `agent-grants.test.ts`
+   beside `grant_is_once_and_exact`. Spec: the §7.3 "As built (7B)" paragraph too. Commit
+   message notes that cards and grants open at upgrade re-ask once. Checked: no other RPC
+   a rule asks on carries a rev (`provider.request`, history writes, `plugin.command.run`).
+   Checked while implementing: `fin` keeps new-entity placeholders as written (`builder.rs`
+   `push`), so a re-plan mints no new ids.
+6. No escalation.
