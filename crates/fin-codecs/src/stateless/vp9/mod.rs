@@ -136,10 +136,10 @@ impl Vp9Machine {
             // Nor does it read the previous frame's motion vectors when they would not be used
             // (a new size, say): that surface goes now, so a larger key frame can make the pool
             // again instead of finding it still held (`refScaling`).
-            if !refs::use_prev_frame_mvs(self.last, size, h.error_resilient_mode) {
-                if let Some(prev) = self.last.take() {
-                    cx.release(prev.surface);
-                }
+            if !refs::use_prev_frame_mvs(self.last, size, h.error_resilient_mode)
+                && let Some(prev) = self.last.take()
+            {
+                cx.release(prev.surface);
             }
         }
         cx.alloc(format, size, 0)?;
