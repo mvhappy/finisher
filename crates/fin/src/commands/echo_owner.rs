@@ -35,6 +35,22 @@ pub(super) fn exact(
     })
 }
 
+/// The ownership of `committed`'s ops: one command (not a `batch`) owns all; a batch's
+/// commit this attempt `sent` (its ops, font pins and each op's step) is owned as planned when
+/// it is that plan ([`exact`]), else by what it proves ([`derive`]).
+pub(super) fn owner(
+    batch: bool,
+    sent: Option<(&[Op], usize, &[usize])>,
+    committed: &[Op],
+    inputs: &[Value],
+) -> Owner {
+    if !batch {
+        return vec![Some(0); committed.len()];
+    }
+    sent.and_then(|(ops, pins, steps)| exact(ops, committed, pins, steps))
+        .unwrap_or_else(|| derive(committed, inputs))
+}
+
 /// A placeholder's kind, without the batch line a step's suffix gave it (`$split2_3` →
 /// `$split`, `$clip3` → `$clip`, `$audio` → `$audio`).
 pub(super) fn root(placeholder: &str) -> &str {

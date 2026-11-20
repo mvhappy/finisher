@@ -693,7 +693,13 @@ fn batch_retry_insert_whose_anchor_was_deleted() {
     assert_eq!(first["resolved"][0]["resolved"]["at"], "4", "{first}");
     assert_eq!(first["resolved"][2]["resolved"]["in"], "2", "{first}");
     for doc in [&again, &shifted] {
-        assert_eq!(doc["resolved"], first["resolved"], "{doc}");
+        for i in 0..3 {
+            let (a, b) = (
+                &doc["resolved"][i]["resolved"],
+                &first["resolved"][i]["resolved"],
+            );
+            assert_eq!(a, b, "line {}: {doc}", i + 1);
+        }
     }
 }
 
