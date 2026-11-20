@@ -230,9 +230,9 @@ fn the_model_vocabulary_is_part_of_the_host_api() {
 
 #[test]
 fn pack_template_with_encoder_needs_the_new_host_api() {
-    // 6E Task 32: a template's `video.encoder` (`auto` or `software`) is a field host 1.5 added;
+    // 6E Task 32: a template's `video.encoder` (`auto` or `software`) is a field host 1.6 added;
     // an older host refuses it as an unknown field, so a pack that sets it in any of its
-    // templates declares ^1.5. Leaving it out keeps 1.3 enough.
+    // templates declares ^1.6. Leaving it out keeps 1.3 enough.
     let files = |encoder: Option<&str>| {
         let mut t = json!({ "name": "reel", "video": { "codec": "h264" } });
         if let Some(e) = encoder {
@@ -259,24 +259,24 @@ fn pack_template_with_encoder_needs_the_new_host_api() {
             .collect::<Vec<_>>()
     };
     for encoder in ["software", "auto"] {
-        for low in ["^1.3", "^1.4", ">=1.3, <2"] {
+        for low in ["^1.3", "^1.4", "^1.5", ">=1.3, <2"] {
             let errs = errs(low, Some(encoder));
             assert_eq!(errs.len(), 1, "{low} {encoder}: {errs:?}");
             assert_eq!(errs[0].reason(), Some("hostApiTooLow"), "{low}");
-            assert_eq!(errs[0].details["needs"], json!("1.5.0"), "{low}");
+            assert_eq!(errs[0].details["needs"], json!("1.6.0"), "{low}");
             assert_eq!(
                 errs[0].details["features"],
                 json!(["formatTemplates[].video.encoder"]),
                 "{low}"
             );
         }
-        let ok = errs("^1.5", Some(encoder));
+        let ok = errs("^1.6", Some(encoder));
         assert!(ok.is_empty(), "{encoder}: {ok:?}");
     }
     let ok = errs("^1.3", None);
     assert!(ok.is_empty(), "{ok:?}");
     assert!(
-        FEATURES.contains(&(5, Feature::Field("formatTemplates[].video.encoder"))),
+        FEATURES.contains(&(6, Feature::Field("formatTemplates[].video.encoder"))),
         "{FEATURES:?}"
     );
 }

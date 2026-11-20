@@ -39,8 +39,9 @@ pub use timeline::{
 /// `VideoInfo` display, rotation and pixel aspect, and `asset.reprobe` (sub-project 6 §6.3). 6:
 /// the audio effect kinds `eq`, `compressor`, `gate` and `deEsser` (sub-project 6 §8.4, plan 6C
 /// Decision 13). 7: `matte` assets (a mask's matte is an asset id), the `fit` item parameter and
-/// `CaptionStyle.animation` (sub-project 6 §4.4, plan 6D Decision 2).
-pub const SCHEMA_VERSION: u32 = 7;
+/// `CaptionStyle.animation` (sub-project 6 §4.4, plan 6D Decision 2). 8: the `asset.update` op
+/// (plan 7G Task 9, Decision 11).
+pub const SCHEMA_VERSION: u32 = 8;
 
 /// The resolution of a new project's timeline, and of a pre-4C project's (owner decision,
 /// plan 4C Decision 9): vertical 1080×1920.

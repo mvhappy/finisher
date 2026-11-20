@@ -892,3 +892,61 @@ Escalation: none. All points are decidable from the code and the existing owner 
 8. D accepted, plus a documented residual: `expect_head` covers the root only; an undo/revert of the merge on the target between the plan and the write leaves an archived root with records left (as `archiveIfFinished` today); no expected target head (a busy `main` would refuse spuriously).
 Tests: fin-store `tests/branches.rs`: expect_head equal archives; a commit first → CONFLICT/headMoved, no record; None as today; a replayed txId with a stale expect_head answers the stored record; archive and restore do not move the head. finisherd: a commit to the root between plan and write (gate the planner) → not archived, no unarchive record; a request gated mid-plan while the end runs → archive `false`, item opens on an active root; a request starting during the archive write waits then gets `INVALID_REQUEST {reason: archived}`; the same with the write failing → the request proceeds and opens; an item opened between the first read and the final step → not archived; a rederive gated mid-plan across the archive opens no item on the archived root; a person archives then restores before a replay of the end → `false`, no observe, conflict items still open; a failing post-write read → the end succeeds, a warning, the root stays archived; the mark is released after a failed or interrupted request (a later end archives). Delete the round-1 compensation tests.
 Escalation: none.
+
+## Task #349: a spawn racing its parent's end carves from the ended parent — tier: sonnet
+
+**Why.** `Subagents.childOf` checks the parent is live before `openSession`; the transaction
+that records the child and carves (`AgentStore.createSession` → `ledger.carve(parent, child,
+carve)`) does not. A parent's end settles its carve in the same transaction that writes
+`ended` (`store.ts` `apply`: `settleCarve` then `setState`); its settle passes the carves it
+holds for children recorded **before** it to its parent (`carve.ts` `settleIn` → `pass`), so
+only a child recorded **after** the parent's end leaks. The top loses nothing (the parent's settle
+already returned its reservation); the late child's carve is reserved on the ended parent's
+ledger, nobody settles it again, and the child's spend is charged there, outside the root's
+accounting. `subagents.adopt` then stops the child and the spawn fails, but it only interrupts a
+forked child, so a person could resume it and it would spend outside the root's budget. `agent/store.ts` is exactly 600 lines and changed by parked branches
+(sp7g-b3-batch, sp7g-d9-model); `store-tables.ts` (`DbLedger`) and `carve.ts` are not.
+
+**Options.**
+1. *Where.* (a) `DbLedger.carve` (`store-tables.ts`), inside the same `control.db`
+   transaction (`createSession`'s, nesting as a savepoint): read the parent's `sessions.status`;
+   `ended` or missing → `SESSION_ENDED {sessionId: parent}` "the parent session ended before its
+   child was recorded", fix "start a new session"; the throw rolls back the child's row
+   (`openSession` then archives the branch made for it, `unmade`). `MemoryLedger` has no sessions
+   and keeps no check (tests only). (b) In `AgentStore.createSession` (the issue's wording):
+   over the line cap, on a file the parked branches change. **Recommend (a).**
+2. *Interrupted or idle parents* are live: only `ended` refuses (an interrupted parent may be
+   resumed and settle later, passing the child's carve as today).
+3. *Every child carves* (`childOf` always passes a carve), so the check covers forks and
+   co-writers; a child with no carve (none in this server) is not checked.
+
+**Steps.** Test first: a spawn paused before its record (a deferred `createSession` or a store
+hook), the mid-level parent ended meanwhile (its carve settled to the top), the child's record
+fails `SESSION_ENDED`, no `budget_carves` row for it, the top's `reserved` back to before; the
+spawn answers the error and its branch is archived. Then the code, spec sub-project 7 §13.1
+note, the full set.
+
+**Decided (design review, 2026-11-20):**
+
+1. **(a) The check goes in `DbLedger.carve`.** Verified in code:
+   - `createSession` runs the insert and `ledger.carve` in one synchronous `cs.tx`; `apply` runs `settleCarve` then `setState` in another. Neither can interleave with the other, so reading `sessions.status` inside `carve`'s nested tx is atomic with the child's record.
+   - The throw rolls back the child's row; `openSession`'s `tapError` then runs `unmade`.
+   - `store.ts` line 99 is the only caller of `carve`.
+   - Put the read in `DbLedger.carve` before `carveIn`, as a prepared `SELECT status FROM sessions WHERE id = ?`. `carve.ts` stays unchanged. `store-tables.ts` is 425 lines, so the cap is not at risk.
+   - Error: `SESSION_ENDED {sessionId: parent}`, the same details shape as `credentials.ts` line 292.
+2. **Agreed: only `ended` or missing refuses.** An interrupted, idle or in-memory "ending" parent settles later, and `settleIn`'s `pass` hands the child's carve up.
+3. **Agreed.** A child without a carve is not checked.
+
+**The plan's claim holds, with one correction to its "Why".**
+- A child recorded before the parent's end is passed up by `pass`; only one recorded after it leaks.
+- The top does not lose anything: the parent's settle already returned its reservation.
+- The actual leak is that the child's carve is reserved on the ended parent, and the child's spend is charged there at its settle, never to the top. `adopt` only interrupts a forked child (`parentEnded`), so a person can resume it and it spends outside the root's budget.
+- A deleted parent takes the same refusal: today it fails `BUDGET_EXCEEDED`, or passes with a carve of 0 and writes a `budgets` row for a gone session.
+
+**Plan changes:**
+- Reword the "Why" as above.
+- Test assertions: besides no `budget_carves` row, assert no `sessions` or `budgets` row for the child, the ended parent's `reserved` unchanged, and the top's `used`/`reserved` equal to after the parent's settle. The plan's "top's reserved back to before" holds even without the fix, so on its own it proves nothing.
+- Add tests for: a deleted parent gives `SESSION_ENDED`; an interrupted parent still carves; a co-writer child (no branch made, nothing to archive, the root's claim unaffected).
+- Spec: a note in sub-project 7 §13.1, and one line in `carve.ts`'s header ("Reserved with the child's record: … an ended or gone parent is `SESSION_ENDED`").
+
+**Escalation:** none.

@@ -286,6 +286,7 @@ export class DbLedger implements LedgerStore {
     this.#cs = cs;
     this.#carves = new DbCarves(cs);
     this.#s = prepare(cs, {
+      status: "SELECT status FROM sessions WHERE id = ?",
       clearReserved: "UPDATE budgets SET reserved = 0 WHERE reserved != 0",
       clearDailyReserved: "UPDATE budget_days SET reserved = 0 WHERE reserved != 0",
       read: 'SELECT "limit" AS "limit", used, reserved FROM budgets WHERE sessionId = ? AND kind = ?',
@@ -326,7 +327,15 @@ export class DbLedger implements LedgerStore {
     return { used: r.used, reserved: r.reserved };
   }
   carve(parentId: string, sessionId: string, carve: Carve): void {
-    this.#cs.tx(() => carveIn(this, this.#carves, parentId, sessionId, carve));
+    this.#cs.tx(() => {
+      // A parent that ended (or is gone) settled its carves already: one recorded now would be
+      // reserved on a ledger nobody settles again (#349). Interrupted and idle parents are live.
+      const parent = this.#s.status!.get(parentId) as { status: string } | undefined;
+      if (parent === undefined || parent.status === "ended") {
+        throw finError("SESSION_ENDED", "the parent session ended before its child was recorded", { sessionId: parentId }, "start a new session");
+      }
+      carveIn(this, this.#carves, parentId, sessionId, carve);
+    });
   }
 
   settleCarve(sessionId: string): void {
