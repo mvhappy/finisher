@@ -86,7 +86,7 @@ pub struct VideoSpec {
 /// `auto`: a hardware encoder that passed this machine's quality check, else software;
 /// `software`: software encoders only, for when the same encoder on every machine matters more
 /// than speed. A class of capability, never a backend (Decision 2); output is still not
-/// byte-identical across machines (Decision 14). A pack template that sets it needs host API 1.5.
+/// byte-identical across machines (Decision 14). A pack template that sets it needs host API 1.6.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum EncoderChoice {

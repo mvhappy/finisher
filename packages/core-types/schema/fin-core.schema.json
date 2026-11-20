@@ -5072,7 +5072,7 @@
       "type": "object"
     },
     "EncoderChoice": {
-      "description": "`auto`: a hardware encoder that passed this machine's quality check, else software;\n`software`: software encoders only, for when the same encoder on every machine matters more\nthan speed. A class of capability, never a backend (Decision 2); output is still not\nbyte-identical across machines (Decision 14). A pack template that sets it needs host API 1.5.",
+      "description": "`auto`: a hardware encoder that passed this machine's quality check, else software;\n`software`: software encoders only, for when the same encoder on every machine matters more\nthan speed. A class of capability, never a backend (Decision 2); output is still not\nbyte-identical across machines (Decision 14). A pack template that sets it needs host API 1.6.",
       "enum": [
         "auto",
         "software"
