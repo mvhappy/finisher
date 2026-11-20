@@ -91,8 +91,9 @@ fn numbers(v: &Value) -> Option<Vec<f64>> {
 fn other(v: &Value) -> Option<SlotValue> {
     let n = numbers(v)?;
     let finite = |x: f64| if x.is_finite() { x } else { 0.0 };
+    // A number is bare or a one-number array (`fin_probe`'s `value_kind`), a keyframe's `s` too.
     Some(match (v.is_number(), n.as_slice()) {
-        (true, [x]) => SlotValue::Number(if *x == 0.0 { 50.0 } else { finite(*x) / 2.0 }),
+        (_, [x]) => SlotValue::Number(if *x == 0.0 { 50.0 } else { finite(*x) / 2.0 }),
         (false, [x, y]) => SlotValue::Vec2([finite(*x) + 10.0, finite(*y) + 10.0]),
         (false, [r, g, b, ..]) => {
             let inv = |c: f64| 1.0 - finite(c).clamp(0.0, 1.0);

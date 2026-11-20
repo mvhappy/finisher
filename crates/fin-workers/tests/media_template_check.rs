@@ -159,7 +159,8 @@ fn many_unused_slots_stay_fast() {
 /// (`Prepared::bound`) but registers no slot, so thorvg refuses a document of it alone: a look
 /// whose plan sets only it fails. The check sets each bound slot alone before them all, so the
 /// template fails here, `TEMPLATE_INVALID {reason: slots, slot}`, whether that slot is its only
-/// one or sits beside a slot thorvg takes (which, set together, hides the refusal).
+/// one or sits beside a slot thorvg takes (which, set together, hides the refusal); and whatever
+/// the form of the slot's number: bare, a one-number array, or a keyframe's `s` (both arrays).
 #[test]
 fn a_slot_thorvg_skips_fails_the_check() {
     let skipped = [
@@ -167,7 +168,15 @@ fn a_slot_thorvg_skips_fails_the_check() {
         json!({ "ty": "mm", "mm": 1, "o": { "a": 0, "k": 50, "sid": "ghost" } }),
         json!({ "ty": "xx", "v": { "a": 0, "k": 3, "sid": "ghost" } }),
     ];
-    for object in skipped {
+    let ghosts = [
+        json!({ "p": { "a": 0, "k": 1 } }),
+        json!({ "p": { "a": 0, "k": [1] } }),
+        json!({ "p": { "a": 1, "k": [{ "t": 0, "s": [1] }, { "t": 10, "s": [3] }] } }),
+    ];
+    for (object, ghost) in skipped
+        .iter()
+        .flat_map(|o| ghosts.iter().map(move |g| (o, g)))
+    {
         for beside in [false, true] {
             let mut t = template("ok", false);
             if !beside {
@@ -178,7 +187,7 @@ fn a_slot_thorvg_skips_fails_the_check() {
                 .as_array_mut()
                 .unwrap()
                 .insert(0, object.clone());
-            t["slots"]["ghost"] = json!({ "p": { "a": 0, "k": 1 } });
+            t["slots"]["ghost"] = ghost.clone();
             let bytes = serde_json::to_vec(&t).unwrap();
             let bound = fin_graphics::lottie::prepare(&bytes).unwrap().bound;
             let want: &[&str] = if beside {
@@ -191,7 +200,7 @@ fn a_slot_thorvg_skips_fails_the_check() {
             let _job = start(&mut p, &t);
             let run = p.drive(no_calls);
             let e = run.error();
-            let what = format!("{} beside: {beside}: {e:?}", object["ty"]);
+            let what = format!("{} {ghost} beside: {beside}: {e:?}", object["ty"]);
             assert_eq!(e.code, "TEMPLATE_INVALID", "{what}");
             assert_eq!(e.details["reason"], "slots", "{what}");
             assert_eq!(e.details["slot"], "ghost", "{what}");
