@@ -205,7 +205,7 @@ export function agentHandlers(deps: AgentRpcDeps) {
     "agent.context": (req: { projectId: string; only?: "budget" }, options: Options) =>
       guard("agent.context", agentContext({ store, projects: deps.projects, budget: (s) => runtime.budgetOf(s).readings(), now: deps.now }, by(options), req)),
     // 7G Task 7: a session's own note (`notes.ts`).
-    "agent.note": (req: { text: string }, options: Options) =>
+    "agent.note": (req: { projectId: string; text: string }, options: Options) =>
       guard("agent.note", agentNote({ store, dirOf: deps.projects.dirOf, append: (n) => runtime.appendNote(n) }, by(options), req)),
     "agent.self": (_: unknown, options: Options) => guard("agent.self", Effect.flatMap(selfOf(store, options), (s) => sync(() => selfView(store, s)))),
     /**

@@ -38,7 +38,7 @@ afterEach(async () => {
 const store = () => server.core.store;
 const clientOf = (s: Session) => server.agent(credentialPath(store().root, s.id));
 const notesDir = (s: Session) => join(projectDir, "workspace", s.id, "notes");
-const note = (c: NdjsonClient, text: string) => c.call("agent.note", { text });
+const note = (c: NdjsonClient, text: string, project = projectId) => c.call("agent.note", { projectId: project, text });
 type Noted = { node: string; file: string };
 
 /** A session with its run going (`running`) or, `idle: true`, with its run ended. */
@@ -79,14 +79,37 @@ describe("agent.note", () => {
     expect(readdirSync(notesDir(s)).sort()).toEqual(["0001.md", "0002.md"]);
   });
 
-  test("note_when_idle: the session's latest run takes the node", async () => {
+  test("note_when_idle: the session's latest run takes the node; a session that never ran is noRun", async () => {
     const s = await session({ idle: true });
+    const { run: second } = store().startRun(s.id, { trigger: "prompt" });
+    store().apply(s.id, { kind: "runEnded", runId: second.id, stop: "end_turn" });
     expect(store().activeRun(s.id)).toBeNull();
+    expect(store().runs(s.id)).toHaveLength(2);
     const answer = ok<Noted>(await note(await clientOf(s), "between runs"));
-    const [run] = store().runs(s.id);
     const n = store().nodes(s.id).find((x) => x.id === answer.node)!;
-    expect(n).toMatchObject({ kind: "note", runId: run!.id });
+    expect(n).toMatchObject({ kind: "note", runId: second.id });
     expect(readFileSync(join(projectDir, answer.file), "utf8")).toBe("between runs");
+
+    // Owner decision (2026-11-20): a session with no run at all is INVALID_REQUEST {reason: noRun}.
+    const { session: fresh } = await open(server.core, local, projectId, { mode: "draft" });
+    const refused = await note(await clientOf(fresh), "too early");
+    expect(code(refused)).toBe("INVALID_REQUEST");
+    expect((refused as { error: { details: { reason: string } } }).error.details.reason).toBe("noRun");
+    expect(existsSync(notesDir(fresh))).toBe(false);
+  });
+
+  test("note_other_project_refused: a session naming another project is PROJECT_NOT_FOUND; no node, no file", async () => {
+    const s = await session();
+    const otherDir = join(tmp, "Q");
+    const other = ok<{ projectId: string }>(await local.call("project.create", { dir: otherDir, name: "Other", rate: "30" })).projectId;
+    const c = await clientOf(s);
+    for (const project of [other, "01NOSUCHPROJECT00000000000"]) {
+      const refused = await note(c, "not mine", project);
+      expect(code(refused), project).toBe("PROJECT_NOT_FOUND");
+    }
+    expect(store().nodes(s.id).filter((n) => n.kind === "note")).toHaveLength(0);
+    expect(existsSync(notesDir(s))).toBe(false);
+    expect(existsSync(join(otherDir, "workspace"))).toBe(false);
   });
 
   test("note_size_limit: 16 KiB fits, 16 KiB + 1 byte is INVALID_REQUEST {field: text}, and an empty text too; nothing is written", async () => {
@@ -135,6 +158,12 @@ describe("agent.note", () => {
     const next = ok<Noted>(await note(await clientOf(s), "mine"));
     expect(next.file).toBe(`workspace/${s.id}/notes/0002.md`);
     expect(readFileSync(join(notesDir(s), "0001.md"), "utf8")).toBe("the agent's own file");
+    // A link planted at the next number is an existing name: stepped over, never followed.
+    symlinkSync(join(outside, "planted.md"), join(notesDir(s), "0003.md"));
+    const past = ok<Noted>(await note(await clientOf(s), "past the link"));
+    expect(past.file).toBe(`workspace/${s.id}/notes/0004.md`);
+    expect(readFileSync(join(notesDir(s), "0004.md"), "utf8")).toBe("past the link");
+    expect(readdirSync(outside)).toEqual([]);
   });
 
   test("notes_in_context: the count, the newest 5 and 200 characters of each", async () => {

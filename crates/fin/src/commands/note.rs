@@ -44,7 +44,7 @@ pub fn run(backend: &dyn Backend, a: &NoteArgs) -> Result<Value, CoreError> {
     } else {
         a.text.clone()
     };
-    backend.server_call("agent.note", json!({ "text": text }))
+    backend.project_call("agent.note", json!({ "text": text }))
 }
 
 /// Stdin as the note, at most [`NOTE_MAX_BYTES`] + 1 bytes (one over is the server's refusal).

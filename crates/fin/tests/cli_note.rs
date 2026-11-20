@@ -109,7 +109,11 @@ fn note_size_limit() {
     split.extend_from_slice("é".as_bytes());
     let cut = note_stdin(&host, &s, &ws, &split);
     assert_error(&cut, 3, "INVALID_REQUEST");
-    assert_eq!(cut.json["error"]["details"]["field"], "text", "{}", cut.stdout);
+    assert_eq!(
+        cut.json["error"]["details"]["field"], "text",
+        "{}",
+        cut.stdout
+    );
     let long = "a".repeat(16 * 1024 + 1);
     let arg = host.agent(&s, &ws, &["note", &long]);
     assert_error(&arg, 3, "INVALID_REQUEST");

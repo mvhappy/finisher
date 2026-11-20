@@ -6,18 +6,25 @@
 // relative to the project folder.
 //
 // - **Session principals only:** a person (or any credential that is no session's) is
-//   `SCOPE_DENIED {reason: noSession}`; the scope rule's `kinds` says the same before the handler.
+//   `SCOPE_DENIED {reason: noSession}` (the scope rule has no `kinds`: that refusal would be
+//   `principalKind`); a session naming another project than its own is `PROJECT_NOT_FOUND`, as
+//   `agent.context` answers. A session that never had a run is `INVALID_REQUEST {reason: noRun}`.
 // - **The file stays in the workspace:** the notes folder is made one segment at a time from the
 //   project folder, each `lstat`ed (a link or file the agent planted at a segment is
-//   `PATH_NOT_ALLOWED`, never followed), and the file is created exclusively (`wx`: no link at
-//   its name is followed, a file already there is stepped over by the next number, never
-//   overwritten). The residual: the agent can swap a segment for a link between the check and the
-//   open, as for any path-based write; the file is then the agent's own to write anyway.
+//   `PATH_NOT_ALLOWED`, never followed). The file is then created through fin-node's
+//   `createBeneath` (the write twin of `readBeneath`, arch D52): its folder is reached on the open
+//   handle with no link on the way beneath the project folder (Windows: beneath the session's
+//   workspace, as `localFrameReader` reads), so a sandboxed session that swaps `notes` for a link
+//   after the `lstat` gets `PATH_NOT_ALLOWED`, not a file where the link leads; the name is
+//   created exclusively, so a file or link already there is stepped over by the next number,
+//   never followed or overwritten. A failed append leaves the file (a stray note in the
+//   session's own workspace is harmless; an unlink by path could follow a swapped link).
 // - **Not keyed:** a note is no project write; `--idem-key` is the flag guard's `USAGE`.
 // - `SessionNotes` reads the notes of a session for `agent.context` (the count and the newest).
-import { open, unlink } from "node:fs/promises";
+import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { type AgentNotePayload, type AgentNoteSuccess, NOTE_MAX_BYTES, type Node, type Principal } from "@finisher/contracts";
+import { createBeneath } from "@finisher/fin-node";
 import type { StatementSync } from "node:sqlite";
 import type { ControlStore } from "../control/db.ts";
 import { attempt, finError } from "../errors.ts";
@@ -66,20 +73,20 @@ const empty = () => finError("INVALID_REQUEST", "a note has no text", { field: "
 
 const outside = (path: string) => finError("PATH_NOT_ALLOWED", "the session's notes folder is not a plain folder of its workspace", { path, reason: "workspaceLink" }, "remove the link or file the session planted at workspace/<session>/notes and run fin note again");
 
-/** The note's file: `<rel>/NNNN.md`, the first free number from `from`; created exclusively. */
-async function writeFile(dir: string, rel: string, from: number, text: string): Promise<string> {
+/**
+ * The note's file: `<rel>/NNNN.md` in `dir`, the first free number from `from`, created beneath
+ * `base` (see the header). A link swapped in on the way is `PATH_NOT_ALLOWED`.
+ */
+async function writeFile(base: string, dir: string, rel: string, from: number, text: string): Promise<string> {
+  const bytes = Buffer.from(text, "utf8");
   for (let seq = from; ; seq++) {
     const name = `${String(seq).padStart(4, "0")}.md`;
     try {
-      const f = await open(join(dir, name), "wx", 0o600);
-      try {
-        await f.writeFile(text, "utf8");
-      } finally {
-        await f.close();
-      }
+      await createBeneath(base, join(dir, name), bytes);
       return `${rel}/${name}`;
     } catch (e) {
-      if (code(e) !== "EEXIST") throw e;
+      if (code(e) === "PATH_NOT_ALLOWED") throw outside(rel);
+      if (code(e) !== "ALREADY_EXISTS") throw e;
     }
   }
 }
@@ -89,6 +96,7 @@ export function agentNote(deps: NoteDeps, p: Principal, req: AgentNotePayload) {
   return attempt(async (): Promise<AgentNoteSuccess> => {
     const s = p.kind === "agent" ? deps.store.get(p.id) : undefined;
     if (s === undefined) throw noSession();
+    if (s.projectId !== req.projectId) throw finError("PROJECT_NOT_FOUND", "no such project", { projectId: req.projectId }, "note in your own project: run fin note without --project");
     const bytes = Buffer.byteLength(req.text, "utf8");
     if (bytes === 0) throw empty();
     if (bytes > NOTE_MAX_BYTES) throw tooLong(bytes);
@@ -97,19 +105,17 @@ export function agentNote(deps: NoteDeps, p: Principal, req: AgentNotePayload) {
     const runId = deps.store.activeRun(s.id) ?? deps.store.runs(s.id).at(-1)?.id;
     if (runId === undefined) throw finError("INVALID_REQUEST", "the session has no run yet: a note is a node of a run", { field: "session", reason: "noRun" }, "write the note once the session has started a run");
     const rel = `workspace/${s.id}/notes`;
-    let dir: string;
     try {
-      dir = await mkdirSafe(root, rel);
+      await mkdirSafe(root, rel);
     } catch (e) {
       throw code(e) === "JOB_FAILED" ? outside(rel) : e;
     }
-    const file = await writeFile(dir, rel, deps.store.notes.count(s.id) + 1, req.text);
-    try {
-      const { node } = await deps.append({ sessionId: s.id, runId, kind: "note", payload: { text: req.text } });
-      return { node: node.id, file };
-    } catch (e) {
-      await unlink(join(root, file)).catch(() => {});
-      throw e;
-    }
+    // The base `createBeneath` decides beneath: the project folder's real path, or on Windows the
+    // session's workspace, as `localFrameReader` reads.
+    const project = await realpath(root);
+    const base = process.platform === "win32" ? join(project, "workspace", s.id) : project;
+    const file = await writeFile(base, join(project, rel), rel, deps.store.notes.count(s.id) + 1, req.text);
+    const { node } = await deps.append({ sessionId: s.id, runId, kind: "note", payload: { text: req.text } });
+    return { node: node.id, file };
   });
 }
