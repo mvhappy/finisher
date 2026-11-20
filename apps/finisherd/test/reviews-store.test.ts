@@ -20,6 +20,7 @@ import { Effect, Exit, Fiber, Schema, Stream } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { type ChainProjects, type ChainReviews, resolve } from "../src/chain/resolve.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
+import { ChainRegistry, CONTROL_CHAINS } from "../src/control/migrations.ts";
 import { ReviewStore } from "../src/reviews/store.ts";
 import { ReviewHub } from "../src/reviews/hub.ts";
 import { makeReviews } from "../src/reviews/service.ts";
@@ -34,8 +35,8 @@ afterEach(async () => {
   await Promise.all(stores.splice(0).map((s) => s.close()));
   rmSync(dir, { recursive: true, force: true });
 });
-const control = (): ControlStore => {
-  const s = openControlStore(dir, { serverId: "sid-1", checkpoint: false });
+const control = (chains?: ChainRegistry): ControlStore => {
+  const s = openControlStore(dir, { serverId: "sid-1", checkpoint: false, ...(chains === undefined ? {} : { chains }) });
   stores.push(s);
   return s;
 };
@@ -57,19 +58,21 @@ describe("the reviews chain", () => {
   test("reviews_chain_migrates_once", async () => {
     const s = control();
     const n = () => s.db.prepare("SELECT COUNT(*) AS n FROM migrations WHERE chain = 'reviews'").get() as { n: number };
-    expect(n().n).toBe(2);
+    expect(n().n).toBe(3);
     const meta = (k: string) => (s.db.prepare("SELECT value FROM meta WHERE key = ?").get(k) as { value: string }).value;
-    // 0002 (7B Task 12) adds `review_verdicts.session`; an older reader ignores it.
-    expect([meta("formatVersion.reviews"), meta("minReaderVersion.reviews")]).toEqual(["2", "1"]);
-    const columns = (s.db.prepare("SELECT name FROM pragma_table_info('review_verdicts')").all() as Array<{ name: string }>).map((c) => c.name);
-    expect(columns).toContain("session");
+    // 0002 (7B Task 12) adds `review_verdicts.session`, which an older reader ignores; 0003
+    // (#307) adds `reviews.author`, which a format-2 reader would read as a whole-branch item.
+    expect([meta("formatVersion.reviews"), meta("minReaderVersion.reviews")]).toEqual(["3", "3"]);
+    const columns = (t: string) => (s.db.prepare(`SELECT name FROM pragma_table_info('${t}')`).all() as Array<{ name: string }>).map((c) => c.name);
+    expect(columns("review_verdicts")).toContain("session");
+    expect(columns("reviews")).toContain("author");
     const tables = (s.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((t) => t.name);
     for (const t of ["reviews", "review_decisions", "review_events", "review_comments", "branch_policy", "review_verdicts"]) expect(tables).toContain(t);
     new ReviewStore(s).open(branchReview());
     await s.close();
     stores.pop();
     const again = control();
-    expect((again.db.prepare("SELECT COUNT(*) AS n FROM migrations WHERE chain = 'reviews'").get() as { n: number }).n).toBe(2);
+    expect((again.db.prepare("SELECT COUNT(*) AS n FROM migrations WHERE chain = 'reviews'").get() as { n: number }).n).toBe(3);
     expect(new ReviewStore(again).list(P)).toHaveLength(1);
   });
 
@@ -92,6 +95,77 @@ describe("the reviews chain", () => {
     const next = store.open(branchReview());
     expect(next.id).not.toBe(a.id);
     expect(next.state).toBe("open");
+  });
+
+  test("reviews 0003 (#307): open items stay author-less, and a format-2 reader refuses the migrated db", async () => {
+    // A control.db a format-2 server made, with an open item and a closed one.
+    const reviews = CONTROL_CHAINS.get("reviews")!;
+    const format2 = new ChainRegistry();
+    const core = CONTROL_CHAINS.get("core")!;
+    format2.register("core", core.migrations, core);
+    format2.register("reviews", reviews.migrations.slice(0, 2), { formatVersion: 2, minReaderVersion: 1 });
+    const old = control(format2);
+    const row = old.db.prepare(
+      "INSERT INTO reviews (id, projectId, kind, state, source, target, snapshot, title, requestedBy, createdAt, updatedAt) VALUES (?, ?, 'branchReview', ?, 'br1', 'main', ?, 'Old', ?, 1, 1)",
+    );
+    row.run("01oldopen0000000000000000a", P, "open", JSON.stringify(snap(5)), JSON.stringify(by));
+    row.run("01oldmerged000000000000000", P, "merged", JSON.stringify(snap(4)), JSON.stringify(by));
+    await old.close();
+    stores.pop();
+    // Migrated: both items have no author; the open one is still the pair's author-less item.
+    const s = control();
+    const store = new ReviewStore(s);
+    expect(store.list(P).map((i) => [i.id, i.author])).toEqual([
+      ["01oldopen0000000000000000a", undefined],
+      ["01oldmerged000000000000000", undefined],
+    ]);
+    expect(store.list(P).every((i) => !("author" in i))).toBe(true);
+    expect(store.findOpen(P, "branchReview", "br1", "main")?.id).toBe("01oldopen0000000000000000a");
+    expect(store.findOpen(P, "branchReview", "br1", "main", "agent:editor:01s1")).toBeUndefined();
+    // An author's item opens beside it.
+    const mine = store.open(branchReview({ author: "agent:editor:01s1" }));
+    expect(mine).toMatchObject({ author: "agent:editor:01s1", state: "open" });
+    expect(mine.id).not.toBe("01oldopen0000000000000000a");
+    await s.close();
+    stores.pop();
+    // A format-2 server would merge every author's records for that item: it refuses to start.
+    expect(() => control(format2)).toThrow(expect.objectContaining({ code: "CONTROL_DB_TOO_NEW" }));
+  });
+
+  test("one open item per (pair, author) beside the author-less one (#307)", () => {
+    const s = control();
+    const store = new ReviewStore(s);
+    const A = "agent:editor:01s1";
+    const B = "agent:fixer:01s2";
+    const whole = store.open(branchReview());
+    const a = store.open(branchReview({ author: A }));
+    const b = store.open(branchReview({ author: B }));
+    expect(new Set([whole.id, a.id, b.id]).size).toBe(3);
+    expect(whole.author).toBeUndefined();
+    expect([a.author, b.author]).toEqual([A, B]);
+    // A second open with the same author answers the first, unchanged.
+    const again = store.open(branchReview({ author: A, title: "Other title" }));
+    expect(again).toMatchObject({ id: a.id, title: "Try 1" });
+    // findOpen never answers another author's item, nor an author's item for the author-less key.
+    expect(store.findOpen(P, "branchReview", "br1", "main")?.id).toBe(whole.id);
+    expect(store.findOpen(P, "branchReview", "br1", "main", A)?.id).toBe(a.id);
+    expect(store.findOpen(P, "branchReview", "br1", "main", B)?.id).toBe(b.id);
+    expect(store.findOpen(P, "branchReview", "br1", "main", "agent:editor:01s3")).toBeUndefined();
+    // Closing one author's item leaves the others open; the next open makes a new one.
+    store.setState(a.id, "dismissed", "local:local");
+    expect(store.findOpen(P, "branchReview", "br1", "main", A)).toBeUndefined();
+    expect(store.findOpen(P, "branchReview", "br1", "main")?.id).toBe(whole.id);
+    expect(store.open(branchReview({ author: A })).id).not.toBe(a.id);
+    // The index holds it too: a second open row of one (pair, author) is refused by SQLite.
+    const dup = s.db.prepare(
+      "INSERT INTO reviews (id, projectId, kind, state, source, target, title, requestedBy, createdAt, updatedAt, author) VALUES (?, ?, 'branchReview', 'open', 'br1', 'main', 't', '{}', 1, 1, ?)",
+    );
+    expect(() => dup.run("01dup000000000000000000000", P, B)).toThrow(/UNIQUE/);
+    expect(() => dup.run("01dup000000000000000000001", P, null)).toThrow(/UNIQUE/);
+    // mergeConflict items stay author-less and one per pair.
+    const conflict = store.open(branchReview({ kind: "mergeConflict", title: "Conflict", snapshot: undefined }));
+    expect(conflict.author).toBeUndefined();
+    expect(store.open(branchReview({ kind: "mergeConflict", title: "Conflict", snapshot: undefined, author: A })).id).toBe(conflict.id);
   });
 
   test("the RPC schemas and the store apply one text rule (Task 5 review, N1, N2)", () => {

@@ -370,6 +370,22 @@ export interface OpenSession extends Omit<NewSession, "id" | "rootBranch" | "bas
   readonly budget: BudgetSpec;
 }
 
+/** fin-store's refusal of a write to an archived branch (`BRANCH_ARCHIVED`), for a join of one. */
+const branchArchived = (b: { readonly id: string; readonly name: string }): FinError =>
+  finError("BRANCH_ARCHIVED", `branch ${b.name}#${b.id} is archived`, { branch: b.id, name: b.name }, `fin branch archive ${b.id} --restore`);
+
+/**
+ * A join's look at its root (#307): an archived root is `BRANCH_ARCHIVED`. A review merge may
+ * archive a root whose writers it read before this join was recorded; the second look, after
+ * the record, closes that gap from this side (the archive's re-read closes it from the other).
+ */
+function rootNotArchived(ops: SessionBranchOps, projectId: string, root: string): Effect.Effect<void, FinError> {
+  return Effect.flatMap(ops.branches(projectId), (bs) => {
+    const b = bs.find((x) => x.id === root);
+    return b?.state === "archived" ? Effect.fail(branchArchived(b)) : Effect.void;
+  });
+}
+
 /** fin-store's longest branch name (`fin-core` `NAME_MAX`). */
 const BRANCH_NAME_MAX = 64;
 
@@ -420,6 +436,7 @@ export function openSession(
       if (req.role === CRITIC_ROLE && deps.ops.underReview?.(req.projectId, base.id) === true) {
         return yield* Effect.fail(finError("INVALID_REQUEST", "a critic cannot work on a branch under review itself", { field: "root", reason: "underReview", branch: base.id }, "Start the critic with that branch as its base: it works on a child branch of it."));
       }
+      if (base.state === "archived") return yield* Effect.fail(branchArchived(base));
       root = base.id;
       yield* deps.creds.claimRoot(req.projectId, root, joiner);
     } else if (req.mode !== "plan") {
@@ -444,8 +461,9 @@ export function openSession(
     );
     // Two starts on one existing root may both pass the first check: the second look, with
     // both recorded, runs the same rule and ends whichever finds the other (a co-writer whose
-    // parent ended meanwhile too).
-    const claimed = root === undefined || req.root === undefined ? Effect.void : deps.creds.claimRoot(req.projectId, root, { ...joiner, id });
+    // parent ended meanwhile too), and one whose root was archived meanwhile.
+    const claimed =
+      root === undefined || req.root === undefined ? Effect.void : Effect.andThen(deps.creds.claimRoot(req.projectId, root, { ...joiner, id }), rootNotArchived(deps.ops, req.projectId, root));
     const minted = yield* Effect.catch(Effect.andThen(claimed, deps.creds.mintForSession(session, root ?? null, by)), (e) =>
       Effect.andThen(
         Effect.sync(() => {
