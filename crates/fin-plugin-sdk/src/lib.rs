@@ -48,6 +48,7 @@ pub mod files;
 pub mod hook;
 pub mod host;
 mod macros;
+pub mod model;
 pub mod prelude;
 pub mod runtime;
 pub mod snapshot;
@@ -62,8 +63,8 @@ pub use hook::HookCall;
 pub use host::{Host, HttpResponse, http_get};
 pub use snapshot::{SetAside, Snapshot};
 
-/// Re-exported so a plugin builds ops and reads snapshots without its own dependency.
-pub use fin_core;
+/// The `fin-core` types a plugin builds ops and reads snapshots with are [`model`]'s, named one
+/// by one (arch D45); these crates are re-exported whole.
 pub use fin_plugin_api;
 pub use serde_json;
 

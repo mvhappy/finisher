@@ -194,7 +194,10 @@ describe("AGENT-5: case, where the file system folds it", () => {
   });
 
   test("Linux: case is a different file", async () => {
-    expect(await decide([rule("dir", "deny", `tool:Read(${root}/dir/*)`)], "Read", { file_path: `${root}/DIR/x.txt` })).toBe("allow");
+    // Over Linux's file system whatever the host's (a case-insensitive APFS folds `DIR` into `dir`, #261).
+    const env = virtualFs("linux", { "/data/dir/x.txt": "file", "/data/DIR/x.txt": "file", "/p/workspace/S1/n.txt": "file" });
+    expect(await decide([rule("dir", "deny", "tool:Read(/data/dir/*)")], "Read", { file_path: "/data/DIR/x.txt" }, { platform: env, dirOf: "/p" })).toBe("allow");
+    expect(await decide([rule("dir", "deny", "tool:Read(/data/dir/*)")], "Read", { file_path: "/data/dir/x.txt" }, { platform: env, dirOf: "/p" })).toBe("deny");
   });
 });
 
@@ -277,7 +280,9 @@ describe("Batch M review: Windows, Codex patches, cards, cost", () => {
 
   test("a rule folder on a mount that never answers does not hold the decision: its lexical form is used", async () => {
     const base = virtualFs("linux", { "/mnt/off/x": "file", "/p/workspace/S1/n.txt": "file" });
-    const env: PathEnv = { ...base, realpathAsync: () => new Promise<string>(() => {}) };
+    // The rule's folder never answers (a request path whose probe never answers fails closed
+    // instead, `path-probe.ts`, `agent-lift-cost.test.ts`).
+    const env: PathEnv = { ...base, realpathAsync: (p) => (p.replace(/\/+$/, "") === "/mnt/off" ? new Promise<string>(() => {}) : Promise.resolve(base.realpath(p))) };
     const pp = providerPermissions({ rules: source([rule("off", "deny", "tool:Read(/mnt/off/*)")]), dirOf: () => "/p", home, platform: env });
     const run = (file_path: string) => Effect.runPromise(pp.decideProviderRequest(session(), { tool: "Read", input: { file_path } }));
     // `//` so that the rule's text does not match first: the path rule decides.

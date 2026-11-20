@@ -160,7 +160,7 @@ impl Store {
             warn(
                 "COMPACTION_ABANDONED",
                 format!(
-                    "compaction {} was abandoned: {}; every file it names is kept (fin project compact checks it again)",
+                    "compaction {} was abandoned: {}; every file it names is kept (fin project compact checks it again; still abandoned after another grace period, the manifest is removed)",
                     p.manifest,
                     p.reason.clone().unwrap_or_default()
                 ),

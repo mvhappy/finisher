@@ -4,7 +4,7 @@
 // killing the worker and copying a job directory aside.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, readFileSync, readdirSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inflateSync } from "node:zlib";
@@ -246,18 +246,34 @@ export function pngsBelow(dir) {
 }
 
 /**
- * Copies a running look's job directory aside as soon as its `in/` holds the snapshot, the
- * manifest and the params (the files `--replay` and `reference_render` read): `dest/in/…`.
- * Resolves with the job directory's path, or `undefined` when none showed up before `stop()`.
+ * Copies a running look's job directory aside as soon as its `in/` holds `files` (by default
+ * the snapshot, the manifest and the params: the files `--replay` and `reference_render` read;
+ * the layers scenario adds the SVG and template checks): `dest/in/…`. Resolves with the job
+ * directory's path, or `undefined` when none showed up before `stop()`.
  */
-export async function copyJobAside(jobsRoot, dest, stop) {
+export async function copyJobAside(jobsRoot, dest, stop, files = ["snapshot.json", "manifest.json", "params.json"]) {
   while (!stop()) {
     for (const name of safeList(jobsRoot)) {
       const inDir = join(jobsRoot, name, "in");
-      if (["snapshot.json", "manifest.json", "params.json"].every((f) => existsSync(join(inDir, f)))) {
+      if (files.every((f) => existsSync(join(inDir, f)))) {
         try {
-          cpSync(inDir, join(dest, "in"), { recursive: true });
-          if (["snapshot.json", "manifest.json", "params.json"].every((f) => existsSync(join(dest, "in", f)))) return join(jobsRoot, name);
+          // File by file: Node's native recursive `cpSync` aborts the whole process (an uncaught
+          // C++ filesystem_error) when the directory goes away mid-copy.
+          mkdirSync(join(dest, "in"), { recursive: true });
+          for (const e of readdirSync(inDir, { withFileTypes: true })) {
+            if (e.isFile()) copyFileSync(join(inDir, e.name), join(dest, "in", e.name));
+          }
+          // The host's writes are not atomic: a JSON file copied mid-write is taken again.
+          const whole = (f) => {
+            if (!f.endsWith(".json")) return true;
+            try {
+              JSON.parse(readFileSync(join(dest, "in", f), "utf8"));
+              return true;
+            } catch {
+              return false;
+            }
+          };
+          if (files.every((f) => existsSync(join(dest, "in", f))) && readdirSync(join(dest, "in")).every(whole)) return join(jobsRoot, name);
         } catch {
           // The job finished and its directory went away mid-copy: the caller runs the look again.
         }
