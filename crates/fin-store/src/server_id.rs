@@ -354,35 +354,96 @@ mod instance_tests {
     }
 
     #[test]
-    fn another_container_or_vm_instance_mints_a_new_id() {
+    fn another_vm_instance_or_machine_mints_a_new_id() {
         let tmp = tempfile::tempdir().unwrap();
         let data = tmp.path().join("data");
         set_machine_id_for_test(Some("machine-1"));
         set_instance_for_test(Some("c1"), Some("u1"));
         let first = server_identity(&data).unwrap();
         assert_eq!(first.renewed, None);
-        // A new container on the same files (the image's machine id is the same).
-        set_instance_for_test(Some("c2"), Some("u1"));
-        let clone = server_identity(&data).unwrap();
-        assert_ne!(clone.id, first.id);
-        assert_eq!(clone.renewed_reason, Some("otherInstance"));
+        // A cloned VM on the same files: the hypervisor's UUID differs (the image's machine id
+        // is the same).
+        set_instance_for_test(Some("c1"), Some("u2"));
+        let vm = server_identity(&data).unwrap();
+        assert_ne!(vm.id, first.id);
+        assert_eq!(vm.renewed_reason, Some("otherInstance"));
         assert!(
-            clone
-                .renewed
+            vm.renewed
                 .unwrap()
                 .contains("another container or virtual machine")
         );
         assert_eq!(server_identity(&data).unwrap().renewed, None, "once");
-        // A cloned VM: the hypervisor's UUID differs.
-        set_instance_for_test(Some("c2"), Some("u2"));
-        let vm = server_identity(&data).unwrap();
-        assert_eq!(vm.renewed_reason, Some("otherInstance"));
         // Another machine as well: that word wins.
         set_machine_id_for_test(Some("machine-2"));
         set_instance_for_test(Some("c3"), Some("u3"));
         assert_eq!(
             server_identity(&data).unwrap().renewed_reason,
             Some("otherMachine")
+        );
+    }
+
+    /// The server id belongs to the server-data directory: a new container on the same
+    /// directory (an image upgrade, a pod restart) keeps it, and the origin names the new one.
+    #[test]
+    fn a_recreated_container_keeps_its_server_id() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("data");
+        set_machine_id_for_test(Some("machine-1"));
+        set_instance_for_test(Some("c1"), Some("u1"));
+        let first = server_identity(&data).unwrap();
+        set_instance_for_test(Some("c2"), Some("u1"));
+        let next = server_identity(&data).unwrap();
+        assert_eq!((next.id.as_str(), next.renewed), (first.id.as_str(), None));
+        assert_eq!(next.renewed_reason, None);
+        assert_eq!(origin(&data)["container"].as_str(), Some("c2"));
+        assert_eq!(server_identity(&data).unwrap(), next, "stable");
+    }
+
+    /// Copies `server-id` and its origin to a new directory `name` beside `data`.
+    fn copy_of(data: &Path, name: &str) -> std::path::PathBuf {
+        let copy = data.parent().unwrap().join(name);
+        fs::create_dir(&copy).unwrap();
+        for f in [SERVER_ID_FILE, ORIGIN_FILE] {
+            fs::copy(data.join(f), copy.join(f)).unwrap();
+        }
+        copy
+    }
+
+    #[test]
+    fn a_copied_data_dir_in_another_container_is_renewed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("data");
+        set_machine_id_for_test(Some("machine-1"));
+        set_instance_for_test(Some("c1"), Some("u1"));
+        let first = server_identity(&data).unwrap();
+        let copy = copy_of(&data, "copy");
+        set_instance_for_test(Some("c2"), Some("u1"));
+        let c = server_identity(&copy).unwrap();
+        assert_ne!(c.id, first.id);
+        assert_eq!(c.renewed_reason, Some("otherInstance"));
+        assert_eq!(origin(&copy)["container"].as_str(), Some("c2"));
+    }
+
+    #[test]
+    fn a_copied_data_dir_alone_is_renewed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("data");
+        set_machine_id_for_test(Some("machine-1"));
+        set_instance_for_test(Some("c1"), Some("u1"));
+        let first = server_identity(&data).unwrap();
+        let copy = copy_of(&data, "copy");
+        let c = server_identity(&copy).unwrap();
+        assert_ne!(c.id, first.id);
+        assert_eq!(c.renewed_reason, Some("otherDirectory"));
+        assert!(
+            c.renewed
+                .unwrap()
+                .contains("not the one this server id was made in")
+        );
+        assert_eq!(
+            server_identity(&data).unwrap(),
+            first,
+            "the source keeps its id"
         );
     }
 
@@ -422,11 +483,17 @@ mod instance_tests {
         set_instance_for_test(None, None);
         assert_eq!(server_identity(&data).unwrap(), first);
         assert_eq!(origin(&data)["container"].as_str(), Some("c1"), "kept");
-        // Readable again and different: a clone.
+        // Readable again and different on the same directory: a recreated container keeps
+        // the id, records the new container and still keeps the unreadable UUID.
         set_instance_for_test(Some("c2"), None);
+        assert_eq!(server_identity(&data).unwrap(), first);
+        assert_eq!(origin(&data)["container"].as_str(), Some("c2"));
+        assert_eq!(origin(&data)["productUuid"].as_str(), Some("u1"), "kept");
+        // Another machine renews; the renewed id records only what is read now, not the
+        // source's values.
+        set_machine_id_for_test(Some("machine-2"));
         let clone = server_identity(&data).unwrap();
-        assert_eq!(clone.renewed_reason, Some("otherInstance"));
-        // A renewed id records only what is read now, not the source's values.
+        assert_eq!(clone.renewed_reason, Some("otherMachine"));
         assert!(
             origin(&data).get("productUuid").is_none(),
             "{}",

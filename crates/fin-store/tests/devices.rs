@@ -7,9 +7,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use fin_core::ids::device_tag;
-use fin_store::Store;
 use fin_store::devices::{Claim, device_hash};
 use fin_store::names::ClaimName;
+use fin_store::{BranchCreate, MAIN, Store};
 use integration_support::*;
 
 fn devices(dir: &Path) -> PathBuf {
@@ -229,9 +229,10 @@ fn a_collision_leaves_the_smaller_device_hash() {
 }
 
 /// A claim read back with a foreign `nonce`: two live servers share one id. The server
-/// allocates nothing more under that tag, and status says so.
+/// refuses every write (a retry, another commit, another kind of write) with
+/// `SERVER_ID_SHARED` until the next open renews the id, and status says so.
 #[test]
-fn a_twin_is_detected_by_nonce() {
+fn a_twin_refuses_every_write_until_reopened() {
     let e = env();
     let mut a = e.create("a");
     commit(&mut a, "x1", vec![asset("/m/a.mov")]);
@@ -243,6 +244,22 @@ fn a_twin_is_detected_by_nonce() {
     a.close().unwrap();
     let mut a = e.open("a");
     let err = try_commit(&mut a, "x2", vec![asset("/m/b.mov")]).unwrap_err();
+    assert_eq!(err.code, "SERVER_ID_SHARED", "{err:?}");
+    // Every later write is refused too, not only the one that found the twin.
+    let err = try_commit(&mut a, "x2b", vec![asset("/m/b2.mov")]).unwrap_err();
+    assert_eq!(err.code, "SERVER_ID_SHARED", "{err:?}");
+    let err = a
+        .create_branch(BranchCreate {
+            tx_id: "b1".into(),
+            author: "test".into(),
+            name: Some("side".into()),
+            from: MAIN.into(),
+            at: None,
+            dry_run: false,
+            args_hash: None,
+        })
+        .map_err(fin_core::CoreError::from)
+        .unwrap_err();
     assert_eq!(err.code, "SERVER_ID_SHARED", "{err:?}");
     assert!(
         a.status()
