@@ -24,6 +24,8 @@ export const BATCH_CHARS = 1 << 20;
 /** How long a page read at a new generation waits for the hub's rewind marker, and how often (#320 review). */
 const RECONCILE_MS = 250;
 const RECONCILE_TRIES = 3;
+/** Hub batches a gap recovery takes before it reads the log anyway (#347 review). */
+const RECOVER_ROUNDS = 4;
 /** The most records one read of the log answers (`opsSinceAt`'s `limit`). */
 export const PAGE_RECORDS = BATCH_RECORDS;
 
@@ -151,6 +153,7 @@ export function opStream<T extends { readonly rev: number } = CommittedTx>(
       let behind = false;
       /** After a gap: the head to read the log up to once the hub is drained. */
       let recoverTo: number | undefined;
+      let recoverRounds = 0;
       // The head is read before the backlog; a rewind landing in between is caught by the
       // generation check below. This first read may reopen the project; every later one is on
       // the engine open now (`onOpen`, NODE-9), and every one re-resolves it.
@@ -301,10 +304,12 @@ export function opStream<T extends { readonly rev: number } = CommittedTx>(
             }
             if (recoverTo !== undefined) {
               const now = yield* PubSub.takeUpTo(live, BATCH_RECORDS);
+              // At most `RECOVER_ROUNDS` batches first, so a steady flow of old notices cannot hold the read off; later ones wait in order.
               if (now.length > 0) inbox = [...now];
-              else {
+              if (now.length === 0 || ++recoverRounds > RECOVER_ROUNDS) {
                 if (recoverTo > last) fillTo = recoverTo;
                 recoverTo = undefined;
+                recoverRounds = 0;
                 continue;
               }
             }

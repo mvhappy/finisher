@@ -379,4 +379,29 @@ describe("patches through the op stream's loop", () => {
     expect(fiber.pollUnsafe()).toBeUndefined();
     await Effect.runPromise(Fiber.interrupt(fiber));
   });
+
+  test("a steady flow of old notices does not hold off the recovery read (#347 review)", async () => {
+    const g0 = { incarnation: "i", n: 0 };
+    let release!: () => void;
+    const at: At = { generation: g0, head: 9, pad: 0, hold: new Promise<void>((r) => (release = r)) };
+    const f = fake(at, 2);
+    const seen: number[] = [];
+    const fiber = Effect.runFork(Stream.runForEach(opStream(f.deps as never, "p", "main", 9, g0, { ...f.source, live: true }), (p) => Effect.sync(() => seen.push(p.rev))));
+    await sleep(30);
+    at.head = 10;
+    f.hubs.publishTx("p", rec(10), g0);
+    for (let i = 0; i < 4; i++) f.hubs.publishTx("p", rec(5), g0);
+    at.head = 9;
+    at.afterRead = () => {
+      at.head = 10;
+      at.afterRead = undefined;
+    };
+    // Retries of an old commit keep the hub busy from now on.
+    const flood = setInterval(() => f.hubs.publishTx("p", rec(5), g0), 0);
+    release();
+    await sleep(300);
+    clearInterval(flood);
+    expect(seen).toEqual([10]);
+    await Effect.runPromise(Fiber.interrupt(fiber));
+  });
 });
