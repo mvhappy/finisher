@@ -440,6 +440,38 @@ test("ort_fetch_models_through_a_feature_fails: forbidden ort features count on 
   assert.match(check(doc(["dep:ort", "ort?/download-binaries"], ["load-dynamic"])).join("\n"), /enables ort\?\/download-binaries/);
 });
 
+test("cros_codecs_features_refused: the trimmed copy has no features, so no member takes one or default features (6B-2 Task 1, OD10)", () => {
+  const members = [...MEMBERS];
+  const ok = { uses_default_features: false, features: [] };
+  assert.deepEqual(check(graph(members, { "fin-codecs": [["cros-codecs", null, ok]] })), []);
+  assert.deepEqual(check(graph(members, { "fin-codecs": [["cros-codecs", null, { ...ok, features: ["vaapi"] }]] })), [
+    "CRATE_DEPENDENCY: fin-codecs takes cros-codecs with its vaapi feature (the trimmed copy has no features: the VA-API and stateless backends are deleted)",
+  ]);
+  assert.deepEqual(check(graph(members, { "fin-codecs": [["cros-codecs", null, { uses_default_features: true }]] })), [
+    "CRATE_DEPENDENCY: fin-codecs takes cros-codecs with its default features (set default-features = false; the trimmed copy has no features)",
+  ]);
+  // A resolved feature (some member's own feature forwarded one) is caught on the node too.
+  const doc = graph(members, { "fin-codecs": [["cros-codecs", null, ok]] });
+  doc.resolve.nodes.find((n) => n.id.endsWith("#cros-codecs@0.0.0")).features = ["backend"];
+  assert.deepEqual(check(doc), ["CRATE_DEPENDENCY: cros-codecs is built with backend (the trimmed copy has no features: some member enables it)"]);
+});
+
+test("cros_libva_refused: libva is never linked (6B-2 Global Constraints; VA-API is issue #18)", () => {
+  const out = check(graph(MEMBERS, { "fin-codecs": [["cros-libva"]] }));
+  assert.deepEqual(out, ["CRATE_DEPENDENCY: fin-codecs reaches cros-libva (libva, gbm and drm are never linked: Linux hardware decode is issue #18)"]);
+  // Through another crate, and from every member.
+  const via = check(graph([...MEMBERS, "fin-core"], { "fin-workers": [["fin-codecs"]], "fin-codecs": [["cros-libva"]] }));
+  assert.ok(via.includes("CRATE_DEPENDENCY: fin-workers reaches cros-libva (libva, gbm and drm are never linked: Linux hardware decode is issue #18)"), via.join("\n"));
+});
+
+test("gbm_refused: gbm, gbm-sys and drm are never linked", () => {
+  for (const c of ["gbm", "gbm-sys", "drm"]) {
+    assert.deepEqual(check(graph(MEMBERS, { "fin-compositor": [[c]] })), [
+      `CRATE_DEPENDENCY: fin-compositor reaches ${c} (libva, gbm and drm are never linked: Linux hardware decode is issue #18)`,
+    ]);
+  }
+});
+
 test("fin_eval_links_only_fin_core: the eval harness's dev crate reaches no other member (sp7h Task 1)", () => {
   const members = [...MEMBERS, "fin-core", "fin-eval"];
   assert.deepEqual(check(graph(members, { "fin-eval": [["fin-core"], ["serde_json"]] })), []);

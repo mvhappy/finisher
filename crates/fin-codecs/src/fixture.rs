@@ -13,6 +13,8 @@ use fin_media::jobs::Profile;
 use fin_media::testing::pattern;
 use fin_media::{ColourTags, HdrInfo, Rotation, Size, VideoCodec};
 
+pub use crate::av1::SvtKnobs;
+use crate::av1::{Av1EncoderConfig, Av1Rc, open_av1_fixture_encoder};
 use crate::config::{EncoderConfig, Gop, RateControl};
 use crate::frame::{EncodedPacket, RawFrame};
 use crate::hung::{EncoderSession, Fed, Output};
@@ -231,4 +233,55 @@ pub fn pattern_clip_with(
         w.write(track, &pk.data, cts, dts, (next - dts) as u32, pk.keyframe)?;
     }
     Ok(w.finish()?.into_inner())
+}
+
+/// SVT-AV1 temporal units of `spec`'s pattern frames in decode order, each with the index of
+/// the frame it shows as its pts, encoded with the testing-only [`SvtKnobs`] (10-bit input,
+/// film grain; 6B-2 Task 7). Raw packets, not muxed: the stateless AV1 machine's tests feed
+/// them one by one. `spec.codec` must be AV1; `spec.profile` is ignored (`knobs.ten_bit`
+/// chooses the depth).
+pub fn av1_packets(spec: &ClipSpec, knobs: SvtKnobs) -> Result<Vec<EncodedPacket>, CoreError> {
+    av1_packets_with(spec, knobs, |i| {
+        let mut s = spec.clone();
+        s.profile = knobs.ten_bit.then_some(Profile::Main10);
+        pattern_frame(&s, i)
+    })
+}
+
+/// [`av1_packets`] with picture `i` from `picture` (I420, or P010 with `knobs.ten_bit`).
+pub fn av1_packets_with(
+    spec: &ClipSpec,
+    knobs: SvtKnobs,
+    mut picture: impl FnMut(u32) -> RawFrame,
+) -> Result<Vec<EncodedPacket>, CoreError> {
+    if spec.codec != VideoCodec::Av1 {
+        return Err(CoreError::new(
+            "CODEC_UNAVAILABLE",
+            "SVT-AV1 packets are AV1",
+        ));
+    }
+    let mut enc = open_av1_fixture_encoder(
+        &Av1EncoderConfig {
+            size: spec.size,
+            rate: spec.rate,
+            preset: spec.preset,
+            rc: Av1Rc::Crf(spec.crf),
+            keyint: spec.keyint.max(1),
+            threads: 1,
+            colour: spec.colour,
+        },
+        knobs,
+    )?;
+    let mut packets = Vec::new();
+    for i in 0..spec.frames {
+        enc.send(&picture(i), i as i64, false)?;
+        while let Some(p) = enc.receive()? {
+            packets.push(p);
+        }
+    }
+    enc.finish()?;
+    while let Some(p) = enc.receive()? {
+        packets.push(p);
+    }
+    Ok(packets)
 }

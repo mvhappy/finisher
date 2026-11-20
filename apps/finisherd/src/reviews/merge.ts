@@ -18,7 +18,9 @@
 //   left to merge into the target; a source two or more sessions write also needs no writer
 //   session live (arch D42, #307: `liveWriters`), before the archive and again after it (a
 //   co-writer that joined in between un-archives it). One deferred for a live writer is made at
-//   the last writer's end (`archive.ts`, #352).
+//   the last writer's end (`archive.ts`, #352). An item merged into a source already archived, or
+//   whose own archive was written (marked before the read that answers `archived`), is marked
+//   `sourceArchived` (#367), so the archive sweep leaves a later restore alone.
 // - An author's item (#307) lists, includes and counts pending only its scope's origins
 //   (`Planner.scope`); a dependency on another author's record is a conflict its fix explains;
 //   an origin to include that a rewind made another author's is `REVIEW_STALE {scopeChanged}`.
@@ -139,12 +141,21 @@ function archiveIfFinished(w: ReviewWorkflow, c: Caller, item: ReviewItem, idemK
     const restore = Effect.suspend(() =>
       Effect.andThen(Effect.ignore(set(false)), () =>
         Effect.flatMap(w.engine.branches(item.projectId), (bs) =>
-          bs.find((b) => b.id === source.id)?.state === "archived" ? Effect.as(w.observeArchived(item.projectId, source.id, principalKey(c.principal)), true) : Effect.succeed(false),
+          bs.find((b) => b.id === source.id)?.state === "archived" ? Effect.as(w.observeArchived(item.projectId, source.id, principalKey(c.principal), true), true) : Effect.succeed(false),
         ),
       ),
     );
+    // The item marked as one its source was archived after (#367): a restore later is a person's,
+    // which the archive sweep leaves alone. Best effort: unmarked, the sweep may archive it once.
+    const mark = () => {
+      try {
+        w.store.markSourceArchived(item.projectId, source.id, item.id);
+      } catch {
+        // See above.
+      }
+    };
     // A retry never un-archives: the archive in effect may be a person's.
-    if (source.state === "archived") return true;
+    if (source.state === "archived") return (mark(), true);
     const plan: ReviewPlan = yield* w.planner.now(item.projectId, item.source!, item.target!);
     const authors = plan.entries.filter((e) => e.branch === source.id).map((e) => e.author);
     if (!nothingLeft(plan)) return false;
@@ -155,9 +166,12 @@ function archiveIfFinished(w: ReviewWorkflow, c: Caller, item: ReviewItem, idemK
     // Only the first call undoes its archive: a retry's `branchSet` replays the stored record, and
     // the archive in effect may by then be a person's.
     if (!retry && w.liveWriters(item.projectId, source.id).some((a) => !seen.has(a))) return yield* restore;
+    // This merge's own archive (or a retry's replay of it) is written: marked before any read, so a
+    // restore landing before the read below leaves it marked.
+    mark();
     // A retry whose archive was undone answers from the log: the branch as it is now.
     if ((yield* w.engine.branches(item.projectId)).find((b) => b.id === source.id)?.state !== "archived") return false;
-    yield* w.observeArchived(item.projectId, source.id, principalKey(c.principal));
+    yield* w.observeArchived(item.projectId, source.id, principalKey(c.principal), true);
     return true;
   });
   return Effect.orElseSucceed(self, () => false);

@@ -613,7 +613,7 @@ describe("the workflow on a fake engine", () => {
       drops: () => Effect.succeed([]),
       write: (_, op) => {
         writes.push(op);
-        return Effect.succeed({ rev: 3, tx: { txId: "d", branch: "main" }, bindings: {} });
+        return Effect.succeed({ groupId: "d", committed: [{ rev: 3, tx: { txId: "d-1", branch: "main" }, bindings: {} }] });
       },
     };
     if (failDecisions) {
@@ -696,7 +696,7 @@ describe("the workflow on a fake engine", () => {
     const exit = await Effect.runPromiseExit(w.decide(caller, { itemId: item.id, expect: snapshot, decisions: [{ txId: "f1", decision: "reject" }] }));
     expect(exit._tag).toBe("Failure");
     // The drop record was written; the item's decisions, which failed after it, are not.
-    expect(writes).toEqual(["drop"]);
+    expect(writes).toEqual(["dropMany"]);
     expect(w.store.decisions(item.id).size).toBe(0);
   });
 });

@@ -69,6 +69,7 @@ export const SAMPLE_PAYLOADS: { readonly [T in FinRpcTag]: Record<string, unknow
   "media.proxy": { projectId: P, asset: "a1" },
   "media.proxy.status": { projectId: P, asset: "a1" },
   "media.thumbs": { projectId: P, asset: "a1", at: ["0"] },
+  "media.frames": { projectId: P, asset: "a1", sample: { stride: { everyFrames: 1 } } },
   "media.previewFrames": { projectId: P, timeline: "tl1", at: ["0"] },
   "media.pcm": { projectId: P, asset: "a1" },
   "media.waveform": { projectId: P, asset: "a1" },

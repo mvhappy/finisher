@@ -1,0 +1,20 @@
+# Finisher's trimmed copy of cros-codecs 0.0.6 (BSD-3-Clause): the VP9 and AV1 parsers and the
+# bit readers they use, nothing else (6B-2 OD1, OD10). Written by scripts/trim-cros-codecs.mjs;
+# see UPSTREAM.md. No features, no dev-dependencies, and `log` without release_max_level_debug,
+# so the log level is Finisher's own.
+[package]
+edition = "2021"
+name = "cros-codecs"
+version = "0.0.6"
+authors = ["The ChromiumOS Authors"]
+description = "Trimmed copy of cros-codecs: the VP9 and AV1 bitstream parsers only"
+license = "BSD-3-Clause"
+repository = "https://github.com/chromeos/cros-codecs"
+publish = false
+
+[dependencies]
+log = "0.4"
+
+[lints.rust.unexpected_cfgs]
+level = "warn"
+priority = 0
