@@ -233,6 +233,7 @@ pub fn merger(a: &Args, em: &mut Emitter) -> Result<(), String> {
         args_hash: None,
         include: None,
         source_up_to: None,
+        source_generation: None,
     });
     let ms = t.elapsed().as_millis() as u64;
     let rep = match r {

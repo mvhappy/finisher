@@ -41,6 +41,7 @@ import { journalVerdicts, OutcomeTracker } from "./agent/outcomes.ts";
 import { ReviewLink } from "./agent/review-link.ts";
 import { AgentJournal } from "./agent/journal.ts";
 import { SessionCredentials } from "./agent/credentials.ts";
+import { agentJobPolicy } from "./agent/job-policy.ts";
 import { BranchLineage } from "./agent/reach.ts";
 import { sweepHostSandboxes } from "./agent/session-dirs.ts";
 import { layerFonts } from "./fonts.ts";
@@ -355,12 +356,9 @@ export const serve = ({
       const agentClock = credentialOptions?.clock === undefined ? systemClock : { now: credentialOptions.clock };
       const agentIds = systemIds(agentClock);
       const agentStore = new AgentStore(Context.get(control, ControlStoreTag), serverData, agentClock, agentIds);
-      const sessionCredentials = new SessionCredentials({
-        store: agentStore,
-        credentials,
-        revoke: { ...revokeDeps, revoke: (ref) => credentials.markEnded(ref, "owner") },
-      });
+      const sessionCredentials = new SessionCredentials({ store: agentStore, credentials, revoke: { ...revokeDeps, revoke: (ref) => credentials.markEnded(ref, "owner") } });
       sessionCredentials.drain();
+      engine.admit(agentJobPolicy(agentStore)); // 7G Task 13: a plan session's jobs only read
       // A revocation lost before it was written (a busy store, then a crash) is done now.
       sessionCredentials.reconcile();
       // Owner decision F2 (plan 7C Decision 23): a profile not enforced on this host runs,

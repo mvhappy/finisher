@@ -65,6 +65,8 @@ export interface JobEngineOptions {
   readonly register?: (kinds: KindRegistry) => void;
   /** The warm workers' held-files check (default: in test-hooks builds; a fake host's tests turn it off). */
   readonly heldFilesCheck?: boolean;
+  /** Told the engine once it is built (tests: the server's own engine, as `main.ts` wires it). */
+  readonly onEngine?: (engine: JobEngine) => void;
 }
 
 /** The engine over `serverData`, its host started; the caller closes it. */
@@ -147,4 +149,4 @@ export const buildJobEngine = (serverData: string, opts: JobEngineOptions = {}):
 
 /** The engine for the enclosing scope: built and started at build, closed at release. */
 export const layerJobEngine = (serverData: string, opts: JobEngineOptions = {}): Layer.Layer<JobEngineTag, ServerStartError, ControlStoreTag | JobEventSinkTag> =>
-  Layer.effect(JobEngineTag, Effect.acquireRelease(buildJobEngine(serverData, opts), (engine) => engine.close()));
+  Layer.effect(JobEngineTag, Effect.acquireRelease(Effect.tap(buildJobEngine(serverData, opts), (engine) => Effect.sync(() => opts.onEngine?.(engine))), (engine) => engine.close()));
