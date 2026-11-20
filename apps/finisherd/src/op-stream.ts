@@ -21,8 +21,9 @@ export const BATCH_RECORDS = 256;
  * chunk's envelope.
  */
 export const BATCH_CHARS = 1 << 20;
-/** How long a page read at a new generation waits for the hub's rewind marker (#320 review). */
+/** How long a page read at a new generation waits for the hub's rewind marker, and how often (#320 review). */
 const RECONCILE_MS = 250;
+const RECONCILE_TRIES = 3;
 /** The most records one read of the log answers (`opsSinceAt`'s `limit`). */
 export const PAGE_RECORDS = BATCH_RECORDS;
 
@@ -224,60 +225,50 @@ export function opStream<T extends { readonly rev: number } = CommittedTx>(
         return undefined;
       };
 
-      /**
-       * A page read at another generation than `known` (a source read from the log only, #320
-       * review): the rewind behind it may already be on the hub, past every rev reported, so the
-       * hub's items are looked at first (their endings move `known`), waiting briefly for one.
-       */
-      const reconcile = (g: Generation) =>
-        Effect.gen(function* () {
-          for (let waited = false; ending === undefined && !sameAs(g, known); ) {
-            if (inbox.length === 0) inbox = [...(yield* PubSub.takeUpTo(live, BATCH_RECORDS))];
-            if (inbox.length === 0) {
-              if (waited) return;
-              waited = true;
-              const one = yield* Effect.timeoutOption(PubSub.take(live), RECONCILE_MS);
-              if (one._tag === "Some") inbox = [one.value];
-              continue;
-            }
-            // A commit of the page's generation queued before the rewind's marker that produced it
-            // (NODE-6's order) waits for the marker: it goes back to the inbox, in order.
-            const deferred: Stamped<CommittedTx>[] = [];
-            while (inbox.length > 0 && ending === undefined && !sameAs(g, known)) {
-              const item = inbox.shift()!;
-              if (item.generation !== undefined && sameAs(item.generation, g) && !covered(item.generation, known)) deferred.push(item);
-              else ending = look(item);
-            }
-            inbox = [...deferred, ...inbox];
-          }
-        });
       /** Characters of the elements held: a source read from the log only stops reading at a batch's worth (#320 review). */
       const held = () => (source.live ? 0 : out.reduce((n, m) => n + JSON.stringify(m).length, 0));
 
+      // A page of another generation than `known` (a source read from the log only, #320 review):
+      // the rewind behind it may still be on the hub, past every rev reported. The page is
+      // dropped, the hub's items go through `look` as any others (its markers move `known`,
+      // waiting up to `RECONCILE_MS` for one), and the page is read again: at most
+      // `RECONCILE_TRIES` times, then the generation check ends the stream. So a patch
+      // subscriber ends exactly where an op subscriber would.
+      let stale = false;
+      let mismatches = 0;
       ending = take(first);
       const next: Effect.Effect<[T, ...T[]], FinError> = Effect.gen(function* () {
         for (;;) {
           if (ending !== undefined) return out.length > 0 ? takeBatch(out) : yield* Effect.fail(ending);
           if (out.length >= BATCH_RECORDS || (out.length > 0 && held() >= BATCH_CHARS)) return takeBatch(out);
-          if (fillTo !== undefined) {
-            const asked = fillTo;
+          if (fillTo !== undefined && !stale) {
             const read = yield* Effect.result(page(last));
-            if (read._tag === "Success" && !source.live && !sameAs(read.success.generation, known)) yield* reconcile(read.success.generation);
-            // A notice reconciled after the read named a later rev than it asked for: kept (#320 review).
-            const raised = fillTo !== undefined && fillTo > asked ? fillTo : undefined;
-            if (ending === undefined) ending = read._tag === "Success" ? take(read.success) : read.failure;
-            if (ending === undefined && raised !== undefined && last < raised) fillTo = raised;
+            if (read._tag === "Success" && !source.live && !sameAs(read.success.generation, known) && mismatches < RECONCILE_TRIES) {
+              mismatches += 1;
+              stale = true;
+              continue;
+            }
+            mismatches = 0;
+            ending = read._tag === "Success" ? take(read.success) : read.failure;
             continue;
           }
           if (inbox.length === 0) {
+            if (stale) {
+              const now = yield* PubSub.takeUpTo(live, BATCH_RECORDS);
+              const one = now.length > 0 ? undefined : yield* Effect.timeoutOption(PubSub.take(live), RECONCILE_MS);
+              inbox = now.length > 0 ? [...now] : one?._tag === "Some" ? [one.value] : [];
+              if (inbox.length === 0) stale = false;
+              continue;
+            }
             // With records in hand, only what the hub holds now joins them; else wait for one.
             const more = out.length > 0 ? yield* PubSub.takeUpTo(live, BATCH_RECORDS) : yield* PubSub.takeAll(live);
             if (more.length === 0) return takeBatch(out);
             inbox = [...more];
           }
-          while (inbox.length > 0 && fillTo === undefined && ending === undefined && out.length < BATCH_RECORDS) {
+          while (inbox.length > 0 && (fillTo === undefined || stale) && ending === undefined && out.length < BATCH_RECORDS) {
             ending = look(inbox.shift()!);
           }
+          if (stale && inbox.length === 0) stale = false;
         }
       });
       const batches = Stream.fromEffectRepeat(next);

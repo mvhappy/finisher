@@ -96,7 +96,7 @@ describe("patches through the op stream's loop", () => {
     await Effect.runPromise(Fiber.interrupt(fiber));
   });
 
-  test("a commit of the new generation queued before the safe rewind's marker waits for it", async () => {
+  test("a rewind marker that comes after the page, on a later tick, is still waited for", async () => {
     const g0 = { incarnation: "i", n: 0 };
     const g1 = { incarnation: "i", n: 1 };
     let release!: () => void;
@@ -109,15 +109,26 @@ describe("patches through the op stream's loop", () => {
     at.head = 10;
     f.hubs.publishTx("p", rec(10), g0);
     await sleep(50);
-    // A write's answer of the new history reaches the hub before the rewind (from 12) behind it.
-    at.head = 11;
-    f.hubs.publishTx("p", rec(11), g1);
-    f.hubs.rewind("p", "main", 12, historyRewound({ branch: "main", rev: 12 }), g1);
     at.generation = g1;
     release();
-    await sleep(150);
-    expect(seen).toEqual([10, 11]);
+    // The page (at g1) is back before the marker of the rewind from 11 is published.
+    await sleep(30);
+    f.hubs.rewind("p", "main", 11, historyRewound({ branch: "main", rev: 11 }), g1);
+    await sleep(400);
+    expect(seen).toEqual([10]);
     expect(fiber.pollUnsafe()).toBeUndefined();
     await Effect.runPromise(Fiber.interrupt(fiber));
+  });
+
+  test("a page at a generation no marker explains ends as an op subscriber would", async () => {
+    const g0 = { incarnation: "i", n: 0 };
+    const at = { generation: g0, head: 9, pad: 0 };
+    const f = fake(at);
+    const ended = Effect.runPromise(Effect.flip(Stream.runDrain(opStream(f.deps as never, "p", "main", 9, g0, f.source))));
+    await sleep(50);
+    at.head = 10;
+    at.generation = { incarnation: "i", n: 5 };
+    f.hubs.publishTx("p", rec(10), g0);
+    expect(await ended).toMatchObject({ code: "HISTORY_REWOUND", details: { reason: "GENERATION" } });
   });
 });
