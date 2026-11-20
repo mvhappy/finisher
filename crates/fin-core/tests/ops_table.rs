@@ -288,6 +288,21 @@ fn every_variant() -> Vec<Op> {
             audio: None,
         }
         .into(),
+        fin_core::AssetUpdate {
+            id: "a1".into(),
+            kind: fin_core::AssetKind::Media,
+            path: "/media/v2.mov".into(),
+            fingerprint: "fp2".into(),
+            duration: Some(r(10)),
+            video: Some(fin_core::VideoInfo::coded(1280, 720, r(25))),
+            audio: None,
+            image: None,
+            lottie: None,
+            font: None,
+            lut: None,
+            pins: std::collections::BTreeMap::new(),
+        }
+        .into(),
         TrackRestore {
             track: busy_track(),
             timeline: "tl1".into(),
@@ -455,6 +470,7 @@ fn every_variant() -> Vec<Op> {
             | Op::BinRemove(_)
             | Op::AssetMove(_)
             | Op::AssetReprobe(_)
+            | Op::AssetUpdate(_)
             | Op::TrackRestore(_)
             | Op::TimelineRestore(_)
             | Op::AssetRemove { .. }
