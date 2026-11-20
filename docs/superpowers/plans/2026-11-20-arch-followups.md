@@ -56,4 +56,3 @@ Not in this stream: #331 (changes the `fin` contract; owner question), #337 (Win
 - [x] **Step 1 (failing test).** The live loop with two replies calling `c1` (the rebuild equals the third request's messages); pure nodes with call ids, an interrupted call before a later run's answered one; the #324 test without call ids also checks each result.
 - [x] **Step 2.** Implement; history, loop and compaction tests pass (85).
 - [ ] **Step 3.** Full set, review, land.
-

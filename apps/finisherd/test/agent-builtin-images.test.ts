@@ -496,13 +496,13 @@ describe("the rebuild with a reused call id", () => {
     n("notice", { toolImages: { providerId: "c1", label: "L", images: refs } });
     n("usage", {});
     n("toolCall", { tool: "fin", input: { argv: ["status"] } }, "c1");
-    n("toolResult", { ok: true, output: { exit: 0 } }, "c1");
+    n("toolResult", { ok: true, output: { exit: 1 } }, "c1");
     n("usage", {});
     n("assistantMessage", { blocks: [{ type: "text", text: "Done." }] });
     const tools = historyFromNodes(nodes, LOOP_LIMITS, { images: true }).filter((m) => m.role === "tool");
     expect(tools.map((m) => (m.role === "tool" ? m.images?.label : null))).toEqual(["L", undefined]);
     // Without call ids each result still binds to its own call (the newest of the id in its run with none).
-    expect(tools.map((m) => (m.role === "tool" ? m.content : null))).toEqual([JSON.stringify({ exit: 0 }), JSON.stringify({ exit: 0 })]);
+    expect(tools.map((m) => (m.role === "tool" ? m.content : null))).toEqual([JSON.stringify({ exit: 0 }), JSON.stringify({ exit: 1 })]);
   });
 
   test("each call keeps its own result when a later reply reuses the id (#334): the rebuild sends the live request", async () => {
