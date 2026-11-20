@@ -52,12 +52,15 @@ fn req(j: &Journal, tx_id: &str, author: &str, branch: Option<&str>) -> Option<R
     })
 }
 
-/// `reviewPlan`'s request: the source and target branch references.
+/// `reviewPlan`'s request: the source and target branch references, and the origin roots a
+/// per-author review's merge would name (`include`, arch D42 #307; absent: no limit).
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ReviewPlanReq {
     from: String,
     into: String,
+    #[serde(default)]
+    include: Option<Vec<String>>,
 }
 
 /// The short history calls (called from [`crate::tasks`]). Every one that writes is logged
@@ -72,7 +75,9 @@ pub(crate) fn run(store: &Shared, call: Call) -> Result<Reply> {
             }
             Call::ReviewPlan { req_json } => {
                 let r = parse::<ReviewPlanReq>("review plan", &req_json)?;
-                let plan = s.review_plan(&r.from, &r.into).map_err(reject)?;
+                let plan = s
+                    .review_plan_including(&r.from, &r.into, r.include.as_deref())
+                    .map_err(reject)?;
                 return Ok(Reply::Json(encode(&plan)?));
             }
             Call::ResolveBranch { name } => {
@@ -315,9 +320,9 @@ impl Engine {
         })
     }
 
-    /// What a merge of `from` into `into` would do at their heads now (`{from, into}` JSON,
-    /// branch references); resolves to the `ReviewPlan` JSON. A read: it writes nothing and
-    /// works on a follower.
+    /// What a merge of `from` into `into` would do at their heads now (`{from, into, include?}`
+    /// JSON, branch references; `include` limits it to those origin roots); resolves to the
+    /// `ReviewPlan` JSON. A read: it writes nothing and works on a follower.
     #[napi(catch_unwind)]
     pub fn review_plan(&self, req_json: String) -> AsyncTask<StoreTask> {
         self.task(Call::ReviewPlan { req_json })

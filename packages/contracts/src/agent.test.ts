@@ -121,6 +121,10 @@ describe("schemas", () => {
     expect(start({ projectId: "p", title: "x".repeat(201) })).toThrow();
     expect(start({ projectId: "p", attachments: Array.from({ length: 9 }, () => ({ type: "text", text: "x" })) })).toThrow();
     expect(start({})).toThrow();
+    // Arch D42 (#306): a child joins its parent's root as a co-writer; a boolean only.
+    expect(Schema.decodeUnknownSync(AgentSessionStartPayload)({ projectId: "p", role: "fixer", prompt: "b", coWriter: true })).toEqual({ projectId: "p", role: "fixer", prompt: "b", coWriter: true });
+    expect(start({ projectId: "p", coWriter: false })).not.toThrow();
+    expect(start({ projectId: "p", coWriter: "yes" })).toThrow();
     expect(Schema.decodeUnknownSync(AgentWatchPayload)({ sessionId: "s", fromNode: "n1" })).toEqual({ sessionId: "s", fromNode: "n1" });
     const tried = (v: unknown) => () => Schema.decodeUnknownSync(AgentSelfTryPayload)(v);
     for (const action of ["record", "setDefault", "clear"]) expect(tried({ action, branch: "try-1" })).not.toThrow();
@@ -148,6 +152,7 @@ const AGENT_RPCS = [
   "agent.providers",
   "agent.self",
   "agent.self.try",
+  "agent.guide",
   "agent.rules.list",
   "agent.rules.add",
   "agent.rules.remove",
@@ -228,6 +233,8 @@ const TABLE: Record<AgentTag, { scopes: string[]; kinds?: string[]; confirmed?: 
   "agent.providers": { scopes: ["server.read"] },
   "agent.self": { scopes: ["project.read"], kinds: ["agent"] },
   "agent.self.try": { scopes: ["project.write"], kinds: ["agent"] },
+  // 7G Task 8: anyone with the project's read reads the topics.
+  "agent.guide": { scopes: ["project.read"] },
   "agent.rules.list": { scopes: ["agent.read"] },
   "agent.rules.add": { scopes: ["agent.admin"], kinds: ["console", "device"], confirmed: true },
   "agent.rules.remove": { scopes: ["agent.admin"], kinds: ["console", "device"], confirmed: true },

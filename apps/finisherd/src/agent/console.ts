@@ -204,7 +204,7 @@ export function answerHint(a: Approval): string {
   return daily ? `the server's daily money budget is used up; it clears at 00:00 UTC, then finisherd agent resume ${a.sessionId}` : `finisherd agent approve ${a.id} allow|deny`;
 }
 
-function itemLine(i: WatchItem): string | undefined {
+export function itemLine(i: WatchItem): string | undefined {
   switch (i.type) {
     case "nodeAdded":
       return nodeLine(i.node);

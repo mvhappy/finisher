@@ -42,8 +42,8 @@ pub enum SecretMode {
 )]
 #[serde(rename_all = "camelCase")]
 pub enum FsScope {
-    /// The caller's plugin data directory (spec §5.1): `<server-data>/plugins/data/<id>/<projectId|_>/`
-    /// for uniform `person`/`system` rights, else `plugins/authdata/<id>/<projectId|_>/<authorityKey>/`.
+    /// The caller's plugin data directory (spec §5.1):
+    /// `<server-data>/plugins/pdata/<id>/<projectId|_>/<holder>/`, one per holder (arch D53).
     /// `workspace` is not in v1.
     PluginData,
 }

@@ -11,6 +11,7 @@ import type { CredentialFile, Node, Run, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { BuiltinAdapter } from "../src/agent/builtin/loop.ts";
+import { fixedGateway } from "../src/secrets/gateway.ts";
 import type { ModelClient, ModelResult, ModelStreamEvent } from "../src/agent/builtin/compat.ts";
 import type { ModelRequest } from "../src/agent/builtin/request.ts";
 import { Catalogue, ZERO_USAGE } from "../src/agent/catalogue/catalogue.ts";
@@ -625,7 +626,7 @@ describe("the built-in loop", () => {
       outcomes,
       ids: systemIds(clock),
     });
-    const adapter = BuiltinAdapter({ catalogue: CATALOGUE, finPath: "/x", client: () => client, nodes: (sid) => store.nodes(sid, 1, 1000) });
+    const adapter = BuiltinAdapter({ catalogue: CATALOGUE, finPath: "/x", gateway: fixedGateway(() => client), nodes: (sid) => store.nodes(sid, 1, 1000) });
     const h = makeRuntime({ store, control }, adapter, { clock, registry, rollbacks, pricing: cataloguePricing(CATALOGUE) });
     try {
       await h.runtime.boot();

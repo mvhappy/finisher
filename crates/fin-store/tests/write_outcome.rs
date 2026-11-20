@@ -135,6 +135,7 @@ fn write_outcome_written_deduped_planned() {
             archived: None,
             dry_run: dry,
             args_hash: None,
+            expect_head: None,
         })
         .unwrap()
     });

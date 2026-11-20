@@ -26,6 +26,32 @@
           "blake3": "0db54d50150f62253b77e49de268cc80b6915bcb8f0bc3a589a8675993b1640b"
         }
       ]
+    },
+    {
+      "class": "macos-aarch64",
+      "fixtures": "ee08741e5241c930c5e40b479668a71c319626ecf5be197b8c406f8c9c6d70c1",
+      "frames": [
+        {
+          "at": "19/40",
+          "blake3": "d9fa486d1a57b8843d5e25f9c717a90d3f870101a9cc417d9be8c3d53b154fd6"
+        },
+        {
+          "at": "1.25s",
+          "blake3": "965a11189d22fe8c5a3733a88fad7230ec4fbf22db6c2ff2e57eab5d91055253"
+        },
+        {
+          "at": "2s",
+          "blake3": "45f198fa5df607b2dfbd419c593751e111a5df2309d8ce8fcf70675c136bea3e"
+        },
+        {
+          "at": "2.6s",
+          "blake3": "6f360641c67aa013ede45c51556eba48ac9235075a7a4c26fc9c55b997f1a025"
+        },
+        {
+          "at": "3.5s",
+          "blake3": "0db54d50150f62253b77e49de268cc80b6915bcb8f0bc3a589a8675993b1640b"
+        }
+      ]
     }
   ]
 }

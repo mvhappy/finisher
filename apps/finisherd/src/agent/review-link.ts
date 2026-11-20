@@ -10,9 +10,16 @@
 //   outside the session's subtree, links nothing.
 // - **A session that ends** (any reason but `deleted`) with a root branch whose own records are
 //   not all on its fork parent (a fresh review plan of the root into its parent has an open
-//   entry of the root, as 5E's re-derivation decides) and no review of its root recorded emits
+//   entry of the root by the session's own author, #307: a co-writer's open records are not its
+//   own), and no review of its root recorded, emits
 //   `branchReady` without `reviewId`, once: `ended` is final. A session with no `session_txs`
 //   row made no commit, and is not planned.
+// - **The end's archive check** (arch D42, #352): every end of a session with a root, `deleted`
+//   too, then asks 5E to archive the root when a review merged all of it and no writer is live
+//   (`ReviewPort.archiveFinished`, `reviews/archive.ts`). It is a step of its own, after the
+//   `branchReady` check and not behind its returns, each with its own catch: best effort, a
+//   failure is a warning, never the end's. It reads the session argument only (a deleted
+//   session's rows are gone by then).
 // - **`branchReady` is an in-process event**, never an RPC: `onBranchReady` subscribes (7F's
 //   `BranchReady` hooks, Task 12's `auto` merge trigger); none by default. Listeners run on a
 //   later turn of the event loop, after the call that caused it has answered, each on its own; what they throw or fail with is
@@ -30,7 +37,7 @@ import { Effect, Option } from "effect";
 import type { ChainHooks } from "../chain/hooks.ts";
 import { isOpenEntry } from "../reviews/plan.ts";
 import type { Reviews } from "../reviews/service.ts";
-import type { BranchReach } from "./reach.ts";
+import { type BranchReach, sessionAuthor } from "./reach.ts";
 import type { AgentStore } from "./store.ts";
 
 /** A session's branch is ready for review (spec §9.1 `BranchReady`): internal, never on the wire. */
@@ -54,6 +61,8 @@ export interface ReviewPort {
   branches(projectId: string): Effect.Effect<ReadonlyArray<BranchView>, FinError>;
   /** Whether `branch` (an id) is the source of an open `branchReview` item. */
   underReview(projectId: string, branch: string): boolean;
+  /** `f` with the project's current protected branches (ids), under its policy gate held shared: a policy write lands before or after all of `f`. */
+  underPolicy?<A, E>(projectId: string, f: (protectedIds: ReadonlyArray<string>) => Effect.Effect<A, E>): Effect.Effect<A, E>;
   /** The open `branchReview` item whose source is `branch` (an id): its target. */
   reviewTarget(projectId: string, branch: string): string | undefined;
   /** A review item's source branch (an id); undefined for an unknown item. */
@@ -62,6 +71,8 @@ export interface ReviewPort {
   plan(projectId: string, source: string, target: string): Effect.Effect<ReviewPlan, FinError>;
   /** `branch` (an id) was archived by `by`: its conflict items are superseded. Never fails. */
   archived(projectId: string, branch: string, by?: string): Effect.Effect<void>;
+  /** Session `sessionId`, whose root `branch` is, has ended: the root archived if nothing is left (#352). */
+  archiveFinished(projectId: string, branch: string, sessionId: string): Effect.Effect<boolean, FinError>;
 }
 
 /** The port over the server's reviews service. */
@@ -72,12 +83,34 @@ export function reviewPort(reviews: Reviews): ReviewPort {
     branches: (projectId) => w.engine.branches(projectId),
     underReview: (projectId, branch) =>
       reviews.store.list(projectId, { kind: "branchReview" }).some((i) => i.source === branch && REVIEW_OPEN_STATES.includes(i.state)),
+    underPolicy: (projectId, f) => reviews.gate.shared(projectId, Effect.suspend(() => f(reviews.store.policy(projectId).protected))),
     reviewTarget: (projectId, branch) =>
       reviews.store.list(projectId, { kind: "branchReview" }).find((i) => i.source === branch && REVIEW_OPEN_STATES.includes(i.state))?.target,
     sourceOf: (itemId) => reviews.store.get(itemId)?.source,
     plan: (projectId, source, target) => w.planner.now(projectId, source, target),
     archived: (projectId, branch, by) => w.observeArchived(projectId, branch, by),
+    archiveFinished: (projectId, branch, sessionId) => w.archiveFinished(projectId, branch, sessionId),
   };
+}
+
+/**
+ * The record authors of `branch`'s live writer sessions (arch D42: the sessions, not ended, whose
+ * root it is), for 5E's archive check (`ReviewWorkflow.bindWriters`).
+ */
+export function liveWriters(store: Pick<AgentStore, "get" | "tree">): (projectId: string, branch: string) => ReadonlyArray<string> {
+  return (projectId, branch) =>
+    store.tree.liveRoots(projectId).flatMap((o) => {
+      const s = o.rootBranch === branch ? store.get(o.id) : undefined;
+      return s === undefined ? [] : [sessionAuthor(s)];
+    });
+}
+
+/**
+ * The sessions that wrote `branch` as their root (any `session_txs` row on it, whatever its
+ * outcome, ended sessions too), for 5E's per-author scope and archive check (#307).
+ */
+export function recordedWriters(store: Pick<AgentStore, "outcomes">): (projectId: string, branch: string) => ReadonlyArray<string> {
+  return (projectId, branch) => store.outcomes.writersOfRoot(projectId, branch);
 }
 
 export interface ReviewLinkDeps {
@@ -140,10 +173,21 @@ export class ReviewLink {
     return this.#quiet(task, `cannot link session ${s.id}'s review request`);
   }
 
-  /** `s` has ended: ready when its root has unmerged records of its own and no review was asked. */
+  /**
+   * `s` has ended: ready when its root has unmerged records of its own and no review was asked
+   * (not for `deleted`); then, for every end, the root's archive check (#352).
+   */
   sessionEnded(s: Session): void {
-    if (s.rootBranch === undefined || s.statusReason === DELETED) return;
-    const task = Effect.gen({ self: this }, function* () {
+    const { id, projectId, rootBranch } = s;
+    if (rootBranch === undefined) return;
+    const ready = s.statusReason === DELETED ? Effect.void : this.#quiet(this.#readyAtEnd(s), `cannot check session ${id}'s branch at its end`);
+    const archive = Effect.suspend(() => this.#port?.archiveFinished(projectId, rootBranch, id) ?? Effect.void);
+    this.#track(Effect.runPromise(Effect.andThen(ready, this.#quiet(Effect.asVoid(archive), `cannot archive session ${id}'s root at its end`))));
+  }
+
+  /** The `branchReady` check of `s`'s end. */
+  #readyAtEnd(s: Session): Effect.Effect<void, FinError> {
+    return Effect.gen({ self: this }, function* () {
       const port = this.#port;
       // A review of the root itself suppresses it; one of a try does not (review N3).
       if (port === undefined || this.#d.store.reviews.of(s.id).some((id) => port.sourceOf(id) === s.rootBranch)) return;
@@ -151,10 +195,10 @@ export class ReviewLink {
       const root = (yield* port.branches(s.projectId)).find((b) => b.id === s.rootBranch);
       if (root === undefined || root.state !== "active" || root.parent == null) return;
       const plan = yield* port.plan(s.projectId, root.id, root.parent);
-      if (!plan.entries.some((e) => e.branch === root.id && isOpenEntry(e))) return;
+      const author = sessionAuthor(s);
+      if (!plan.entries.some((e) => e.branch === root.id && isOpenEntry(e) && e.author === author)) return;
       this.#emit({ sessionId: s.id, projectId: s.projectId, branch: root.id, headSeq: root.head });
     });
-    this.#track(Effect.runPromise(this.#quiet(task, `cannot check session ${s.id}'s branch at its end`)));
   }
 
   /**
@@ -171,6 +215,11 @@ export class ReviewLink {
   }
 
   /** Whether `branch` (an id) is the source of an open `branchReview` (a critic may not take it as its root). */
+  /** `f` under the project's policy gate with its protected branches; with none before the reviews are bound. */
+  underPolicy<A, E>(projectId: string, f: (protectedIds: ReadonlyArray<string>) => Effect.Effect<A, E>): Effect.Effect<A, E> {
+    return this.#port?.underPolicy?.(projectId, f) ?? f([]);
+  }
+
   underReview(projectId: string, branch: string): boolean {
     return this.#port?.underReview(projectId, branch) ?? false;
   }

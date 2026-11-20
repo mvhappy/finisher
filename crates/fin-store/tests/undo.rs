@@ -440,6 +440,7 @@ fn nothing_to_undo_on_fresh_branch() {
         archived: Some(true),
         dry_run: false,
         args_hash: None,
+        expect_head: None,
     })
     .unwrap();
     assert_eq!(

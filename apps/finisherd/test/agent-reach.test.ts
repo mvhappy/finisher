@@ -164,6 +164,36 @@ describe("reach on a server", () => {
     expect(code(await commit(local, projectId, { ...tx(id(), 1, [insert(0, 1, asset)]), branch: sibling }))).toBeUndefined();
   });
 
+  test("co_rooted_reach (arch D42): two live writers of one root both reach it and each other's tries; a forked child's subtree is subtracted for both", async () => {
+    const { local, projectId, s1, a } = await setUp();
+    const root = s1.rootBranch!;
+    // A co-writer: s1's child on s1's root; and a forked child of s1 on a branch of its own.
+    const co = await open(server.core, local, projectId, { root, parent: s1.id });
+    expect(co.session.rootBranch).toBe(root);
+    const b = await server.agent(co.credentialPath);
+    const forked = await open(server.core, local, projectId, { base: root, parent: s1.id });
+    const fork = forked.session.rootBranch!;
+    expect(ok<{ branches: Array<{ id: string; parent?: string }> }>(await local.call("branch.list", { projectId, all: true })).branches.find((x) => x.id === fork)?.parent).toBe(root);
+    const at = async (c: NdjsonClient, branch: string) => code(await commit(c, projectId, { ...tx(id(), 1, [insert(0)]), branch }));
+    // Each one's try, beneath the shared root.
+    const tryOf = async (c: NdjsonClient, name: string) => ok<{ branch: { id: string } }>(await write(c, "branch.create", { projectId, from: root, name })).branch.id;
+    const ta = await tryOf(a, "try-a");
+    const tb = await tryOf(b, "try-b");
+    for (const [who, c] of [["the parent", a], ["the co-writer", b]] as const) {
+      for (const branch of [root, ta, tb]) expect(await at(c, branch), `${who} on ${branch}`).toBeUndefined();
+      expect(await at(c, fork), `${who} on the fork`).toBe("BRANCH_NOT_ALLOWED");
+      expect(code(await write(c, "branch.create", { projectId, from: fork, name: `under-${who.length}` })), who).toBe("BRANCH_NOT_ALLOWED");
+    }
+    // Each one's commits are its own author's.
+    const mine = id();
+    ok(await commit(b, projectId, { ...tx(mine, 1, [insert(0)]), branch: root }));
+    expect(ok<{ tx: { author: string } }>(await a.call("tx.get", { projectId, txId: mine })).tx.author).toBe(sessionAuthor(co.session));
+    // The fork's session ends: its branch is in both writers' reach again.
+    server.core.store.apply(forked.session.id, { kind: "ended", reason: "done" });
+    expect(await at(a, fork)).toBeUndefined();
+    expect(await at(b, fork)).toBeUndefined();
+  });
+
   test("path_reach: another project's folder is PROJECT_NOT_FOUND, any other path PATH_NOT_ALLOWED", async () => {
     const { local, projectId, s1, a } = await setUp();
     const q = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "Q"), name: "Q", rate: "30" })).projectId;

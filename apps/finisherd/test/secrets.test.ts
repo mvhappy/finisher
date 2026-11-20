@@ -7,7 +7,9 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { manualClock, ulidAt } from "../src/agent/clock.ts";
 import { identityBox, type Sealed, type SecretBox, sealedBytes } from "../src/secrets/box.ts";
-import { type GrantAudit, ModelGateway } from "../src/secrets/gateway.ts";
+import type { KeySource, ModelClient } from "../src/agent/builtin/compat.ts";
+import type { ModelRequest, Preset } from "../src/agent/builtin/request.ts";
+import { type GrantAudit, LocalModelGateway, type ModelGateway } from "../src/secrets/gateway.ts";
 import { FileSecretStore } from "../src/secrets/store.ts";
 
 const KEY = "sk-or-v1-0123456789abcdef0123456789abcdef";
@@ -228,6 +230,25 @@ describe("FileSecretStore: privacy and locking (review M2)", () => {
   });
 });
 
+/** A client that records the key each attempt received and answers nothing. */
+function keyClient(preset: Preset, seen: string[]): ModelClient {
+  return {
+    preset,
+    warnings: [],
+    wireBody: () => ({}),
+    stream: (_req: ModelRequest, key: KeySource) =>
+      (async function* () {
+        await key(async (k) => seen.push(k));
+      })(),
+  };
+}
+
+const REQ = { system: "", tools: [], messages: [], model: "m", maxTokens: 1 } as ModelRequest;
+
+async function drain(it: AsyncIterable<unknown>): Promise<void> {
+  for await (const _ of it);
+}
+
 describe("ModelGateway", () => {
   afterEach(() => vi.restoreAllMocks());
 
@@ -238,20 +259,54 @@ describe("ModelGateway", () => {
     if (opts.project) await store.put({ provider: "openrouter", label: "p1", projectId: P1, value: Buffer.from(OTHER) });
     const running = new Set(["s1", "s2"]);
     const audit: GrantAudit[] = [];
-    const gw = new ModelGateway(store, { isRunning: (s) => running.has(s) }, { record: (e) => audit.push(e) }, manualClock());
-    return { box, store, running, audit, gw };
+    const seen: string[] = [];
+    const gw = new LocalModelGateway(store, { isRunning: (s) => running.has(s) }, { record: (e) => audit.push(e) }, manualClock(), (p) => keyClient(p, seen));
+    return { box, store, running, audit, gw, seen };
   }
+
+  it("is the ModelGateway interface: status by basis and scope, keys supplied inside the client", async () => {
+    const { gw, seen, audit } = await setup({ server: true, project: true });
+    const iface: ModelGateway = gw;
+    expect(iface.status(P1)).toEqual({ ready: true, basis: "userKey", scope: "project" });
+    expect(iface.status(P2)).toEqual({ ready: true, basis: "userKey", scope: "server" });
+    await drain(iface.client({ projectId: P1, sessionId: "s1", preset: "openrouter" }).stream(REQ));
+    await drain(iface.client({ projectId: P2, sessionId: "s2", preset: "openrouter" }).stream(REQ));
+    expect(seen).toEqual([OTHER, KEY]);
+    expect(audit.map((a) => [a.sessionId, a.scope])).toEqual([["s1", "project"], ["s2", "server"]]);
+  });
+
+  it("gives the local preset no key, no running check and no audit", async () => {
+    const { gw, seen, audit } = await setup({});
+    await drain(gw.client({ projectId: P1, sessionId: "not-running", preset: "local" }).stream(REQ));
+    expect(seen).toEqual([""]);
+    expect(audit).toEqual([]);
+  });
+
+  it("a store that cannot be read is not ready (no throw from status); an attempt reports the store's error", async () => {
+    const broken = { list: () => { throw Object.assign(new Error("corrupt"), { code: "SECRET_CORRUPT" }); } } as unknown as FileSecretStore;
+    const gw = new LocalModelGateway(broken, { isRunning: () => true }, { record: () => {} }, manualClock(), (p) => keyClient(p, []));
+    expect(gw.status(P1)).toEqual({ ready: false, basis: "none" });
+    expect(await code(drain(gw.client({ projectId: P1, sessionId: "s1", preset: "openrouter" }).stream(REQ)))).toBe("SECRET_CORRUPT");
+  });
+
+  it("without a store is not ready and refuses every openrouter attempt", async () => {
+    const audit: GrantAudit[] = [];
+    const gw = new LocalModelGateway(undefined, { isRunning: () => true }, { record: (e) => audit.push(e) }, manualClock(), (p) => keyClient(p, []));
+    expect(gw.status(P1)).toEqual({ ready: false, basis: "none" });
+    expect(await code(drain(gw.client({ projectId: P1, sessionId: "s1", preset: "openrouter" }).stream(REQ)))).toBe("PROVIDER_AUTH");
+    expect(audit).toEqual([expect.objectContaining({ outcome: "denied", reason: "noKey" })]);
+  });
 
   it("uses the project's key when one is bound, else the server's default", async () => {
     const { gw } = await setup({ server: true, project: true });
     expect(await gw.withKey(P1, "s1", async (k) => k)).toBe(OTHER);
     expect(await gw.withKey(P2, "s1", async (k) => k)).toBe(KEY);
-    expect(gw.hasKey(P2)).toBe(true);
+    expect(gw.status(P2).ready).toBe(true);
   });
 
   it("is PROVIDER_AUTH when no key exists, and audits the refusal", async () => {
     const { gw, audit } = await setup({});
-    expect(gw.hasKey(P1)).toBe(false);
+    expect(gw.status(P1)).toEqual({ ready: false, basis: "none" });
     expect(await code(gw.withKey(P1, "s1", async () => 1))).toBe("PROVIDER_AUTH");
     expect(audit).toEqual([expect.objectContaining({ outcome: "denied", reason: "noKey", sessionId: "s1", projectId: P1 })]);
   });

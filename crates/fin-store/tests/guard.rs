@@ -110,6 +110,7 @@ fn set(tx_id: &str, b: &str, name: Option<&str>, archived: Option<bool>) -> Bran
         archived,
         dry_run: false,
         args_hash: None,
+        expect_head: None,
     }
 }
 

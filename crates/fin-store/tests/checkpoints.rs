@@ -335,6 +335,7 @@ fn checkpoint_names_unique_per_branch() {
         archived: Some(true),
         dry_run: false,
         args_hash: None,
+        expect_head: None,
     })
     .unwrap();
     let err = code(s.checkpoint(cp_req("k6", &br, "v9")).unwrap_err());

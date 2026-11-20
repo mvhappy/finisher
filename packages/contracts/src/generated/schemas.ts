@@ -392,6 +392,8 @@ export const MergeReportSchema = Schema.Struct({
   sourceState: BranchStateSchema,
 });
 export const mergeReportMatches: Same<typeof MergeReportSchema.Type, T.MergeReport> = true;
+export const PatchRecordSchema = opaque<T.PatchRecord>();
+export const patchRecordMatches: Same<typeof PatchRecordSchema.Type, T.PatchRecord> = true;
 export const VideoInfoSchema = Schema.Struct({
   display: Schema.optionalKey(DisplaySizeSchema),
   height: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),

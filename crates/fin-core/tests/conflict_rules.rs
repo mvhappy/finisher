@@ -602,6 +602,25 @@ fn every_op_has_a_footprint() {
             .into(),
             vec![],
         ),
+        (
+            lib.clone(),
+            fin_core::AssetUpdate {
+                id: "a1".into(),
+                kind: fin_core::AssetKind::Media,
+                path: "/media/v2.mov".into(),
+                fingerprint: "fp2".into(),
+                duration: lib.assets["a1"].duration,
+                video: lib.assets["a1"].video.clone(),
+                audio: lib.assets["a1"].audio.clone(),
+                image: None,
+                lottie: None,
+                font: None,
+                lut: None,
+                pins: std::collections::BTreeMap::new(),
+            }
+            .into(),
+            vec![],
+        ),
     ];
     let styles_fonts = styles_and_fonts(&p)
         .into_iter()
@@ -757,6 +776,14 @@ fn every_op_has_a_footprint() {
                     ]
                     && f.uses.is_empty()
             }
+            Op::AssetUpdate(u) => {
+                let params = ["path", "fingerprint", "duration", "video", "audio"];
+                f.touches
+                    == params
+                        .map(|p| (u.id.clone(), Touch::Param(p.into())))
+                        .to_vec()
+                    && f.uses.is_empty()
+            }
             Op::ParamSet(s) => f.touches == [(s.item.clone(), Touch::Param(s.path.clone()))],
             Op::EffectAdd(a) => {
                 f.creates == [format!("c2/{}", a.id)]
@@ -872,7 +899,7 @@ fn every_op_has_a_footprint() {
             "{f:?}"
         );
     }
-    assert_eq!(seen.len(), 53);
+    assert_eq!(seen.len(), 54);
 }
 
 /// What a mask op touches on `item`: its `mask` group, then each mask path.
