@@ -68,7 +68,6 @@ impl Backend for Rejecting {
 fn landed(tx_id: &str) -> CommittedTx {
     serde_json::from_value(json!({
         "rev": 2,
-        // This fin's own author (`$FIN_AUTHOR` or `fin`): a retry of its own commit (#305).
         "tx": { "txId": tx_id, "author": author(), "branch": "main", "baseRev": 1, "schemaVersion": 2,
                 "ops": [{ "op": "item.delete", "item": "c9", "mode": "ripple" }] },
         "bindings": {},
