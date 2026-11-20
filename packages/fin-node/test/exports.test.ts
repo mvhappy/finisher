@@ -30,6 +30,7 @@ const EXPECTED: Record<string, string[]> = {
     "checkPrivateDir",
     "checkServerDataLocal",
     "commitJobOutput",
+    "createBeneath",
     "createPrivateFile",
     "decodePluginCall",
     "endCredential",

@@ -139,6 +139,12 @@ fn main() {
         g.subschema_for::<fin_media::jobs::ThumbsRun>();
         g.subschema_for::<fin_media::jobs::ThumbsPlanRequest>();
         g.subschema_for::<fin_media::jobs::ThumbsPlan>();
+        // `media.previewFrames` (6F Task 19): params, a frame, the result, a frame's plan.
+        g.subschema_for::<fin_media::jobs::PreviewFramesParams>();
+        g.subschema_for::<fin_media::jobs::PreviewFrame>();
+        g.subschema_for::<fin_media::jobs::PreviewFramesResult>();
+        g.subschema_for::<fin_media::jobs::PreviewFramePlanRequest>();
+        g.subschema_for::<fin_media::jobs::PreviewFramePlan>();
         // The audio backend table (6C Task 12).
         g.subschema_for::<fin_media::backend_audio::AudioBackendEntry>();
         // `media.pcm` (6C Task 18): params and an item's value.
