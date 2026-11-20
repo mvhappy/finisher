@@ -358,7 +358,7 @@ describe("the session-side checks", () => {
     const b = await boot();
     policy(b.projectId);
     const parent = await start(b.local, b.projectId, { mode: "auto" });
-    // The author is a child (its mode set to auto behind the server's back: no bundled child role reaches auto).
+    // The author is a child (a clip-finder, whose ceiling is draft: its mode is set to auto behind the server's back).
     const author = await start(parent.client, b.projectId, { role: "clip-finder" });
     const sibling = await start(parent.client, b.projectId, { role: "critic" });
     sql("UPDATE sessions SET mode = 'auto' WHERE id = ?", author.session.id);
@@ -927,6 +927,34 @@ describe("specialist co-writers run auto (arch D42, #357)", () => {
     }
     expect(vi.mocked(tryAutoMerge)).not.toHaveBeenCalled();
     expect(autoAudits()).toBe(1);
+  });
+
+  test("a sibling co-writer's item is not the first co-writer's: notOwnBranch (author, not role)", async () => {
+    const b = await boot();
+    policy(b.projectId);
+    const parent = await start(b.local, b.projectId, { mode: "auto" });
+    const root = parent.session.rootBranch!;
+    const one = await start(parent.client, b.projectId, { role: "mixer", mode: "auto", coWriter: true });
+    const two = await start(parent.client, b.projectId, { role: "mixer", mode: "auto", coWriter: true });
+    await edit(one.client, b.projectId, root, 3);
+    await edit(two.client, b.projectId, root, 4);
+    await request(one.client, b.projectId, root);
+    const theirs = await request(two.client, b.projectId, root);
+    expect(theirs.author).toBe(`agent:mixer:${two.session.id}`);
+    b.source.list = passing(theirs.snapshot!, (await criticOf(b, root)).session.id);
+    vi.mocked(tryAutoMerge).mockClear();
+    const forged: BranchReady = { sessionId: one.session.id, projectId: b.projectId, branch: root, headSeq: theirs.snapshot!.sourceSeq, reviewId: theirs.id };
+    expect(await trigger(forged)).toEqual({ merged: false, reason: "notOwnBranch" });
+    expect(vi.mocked(tryAutoMerge)).not.toHaveBeenCalled();
+    expect((await itemOf(b.local, theirs.id)).state).toBe("open");
+  });
+
+  test("a person's top-level specialist may start in auto; a top-level fixer may not", async () => {
+    const b = await boot();
+    policy(b.projectId);
+    for (const role of ["mixer", "colourist", "caption-stylist"]) expect((await start(b.local, b.projectId, { role, mode: "auto" })).session.mode).toBe("auto");
+    const fixer = await b.local.call("agent.session.start", { projectId: b.projectId, harness: "fake", prompt: "go", role: "fixer", mode: "auto" });
+    expect(fixer).toMatchObject({ error: { code: "MODE_INVALID", details: { ceiling: "draft", role: "fixer" } } });
   });
 
   test("a draft parent cannot start a specialist in auto; a fixer cannot run auto at all", async () => {
