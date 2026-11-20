@@ -14,7 +14,7 @@ import type { MatteEncodeParams, TestMatteProducerParams } from "@finisher/core-
 import { Effect } from "effect";
 import type { CallMeta } from "../diagnostics.ts";
 import { finError } from "../errors.ts";
-import { MEDIA_MATTE_ENCODE, MEDIA_TEST_MATTE_PRODUCER, type MatteHost, TX_ID, matteFromLog } from "../jobs/kinds/media.matteEncode.ts";
+import { MEDIA_MATTE_ENCODE, MEDIA_TEST_MATTE_PRODUCER, type MatteHost, TX_ID, matteArgsHash, matteFromLog } from "../jobs/kinds/media.matteEncode.ts";
 import { anotherBranch } from "./idem-author.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import type { MediaRpcDeps } from "./look.ts";
@@ -67,10 +67,11 @@ function waitFor(deps: MatteDeps, job: JobView, what: string): Effect.Effect<unk
 
 /**
  * The answer of the record committed under `txId`, or `undefined` when there is none; held to
- * the key's scope (D3: author, kind, this command, `matteFromLog`; then the branch, #340).
+ * the key's scope (D3: author, kind, this command and its source, `matteFromLog`, #351; then the
+ * branch, #340).
  */
 function fromLog(deps: MatteDeps, found: unknown, req: MatteEncodeRequest): Effect.Effect<unknown, FinError> | undefined {
-  const logged = matteFromLog(found, req.txId, req.author);
+  const logged = matteFromLog(found, req.txId, req.author, matteArgsHash(req.source));
   if (logged === undefined) return undefined;
   if ("error" in logged) return Effect.fail(logged.error);
   const answer = { asset: logged.asset === "" ? null : logged.asset, path: logged.path, rev: logged.rev, txId: req.txId };
@@ -110,7 +111,7 @@ export function matteEncode(deps: MatteDeps, owner: JobOwner, meta: CallMeta, re
       const params: MatteEncodeParams = { projectId: req.projectId, source: req.source, branch, txId: req.txId, author: req.author, producer: producer.id, frames: src.frames, ...size };
       const host: MatteHost = { meta };
       const job = yield* deps.engine.submit(owner, { kind: MEDIA_MATTE_ENCODE, params, project: req.projectId, host });
-      // Another job of this key's scope (txId, branch, author) answered the submit: it reads its
+      // Another job of this key's scope (txId, branch, author, source) answered the submit: it reads its
       // own producer's staging.
       taken = (job.params as { producer?: unknown } | null)?.producer === producer.id;
       return job;

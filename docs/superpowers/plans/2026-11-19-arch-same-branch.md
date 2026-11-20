@@ -676,8 +676,9 @@ sub-project 5 §3.8, sub-project 6 matte (6D Task 17).
    refused in the store's shapes with the winner's `rev`; (b) would refuse a request whose rival
    later fails. Whichever job reaches its commit first binds the key.
 2. In-flight jobs at upgrade: accepted, no migration.
-3. Key values verbatim (`dedupe` is synchronous): the RPC always passes the resolved branch id; a
-   direct `jobs.submit` has no `host` and fails `prepare`.
+3. Key values verbatim (`dedupe` is synchronous): the RPC always passes the resolved branch id;
+   the public `jobs.submit` refuses the kind (`JOB_KIND_UNKNOWN`, no `rpc: true`), and an internal
+   submit without `host` fails `prepare`.
 4. An absent author is `""`: an empty and a named author run two jobs; the second is answered from
    the log (`anotherAuthors` skips an empty side, as the store does). One extra encode, the same
    answer.
@@ -690,3 +691,16 @@ sub-project 5 §3.8, sub-project 6 matte (6D Task 17).
    note says a misused key costs a producer run and an encode (and counts against the owner's job
    limit). No change to `matteFromLog`, `onSucceeded` or `submit.ts`.
 6. No escalation.
+
+**Decided (design review of the code review, 2026-11-20):**
+7. The scope is branch, author and args hash: another `source` under the same key joined the
+   running job and was answered with the first matte (the `asset.add` names no source). The
+   server makes the hash (`matteArgsHash(source)`: `blake3:` of `{cmd: "media.matte.encode",
+   args: {source}}`, the store's form), from `p.source` at the commit and `req.source` in the
+   RPC's replay; not a job param (`MatteEncodeParams` is closed and carries `source`), no
+   payload field. The commit carries it, so the store's `same_args_hash` refuses a racing
+   commit; `matteFromLog` compares it after the shape (`anotherArgs`, `{txId, rev,
+   committedOps}`); a record without one answers as before. `dedupe` gains `source`.
+8. A replayed job answered or refused from the log leaves its pre-crash file: follow-up #363.
+9. The RPC test's commit gate waits for both matte submits to return and fails on a timeout;
+   author and source pairs run under it.

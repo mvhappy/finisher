@@ -3,7 +3,8 @@
 // (`commit::same_args`). Checked in the store's order: the author first (#305: a record
 // another author committed, the one the chain stamps for a credential principal, is
 // `IDEM_KEY_REUSED` named by both authors, before anything else of it is read), then the kind
-// (#340: a record that is no edit), then the command's own shape, then the branch (#340).
+// (#340: a record that is no edit), then the command's own shape, then its args hash where both
+// carry one (#351: the matte encode's names its source), then the branch (#340).
 // An empty author on either side (a local client that sent none) is not compared, as the
 // store does (`commit::same_author`).
 import type { CommittedTx } from "@finisher/core-types";
@@ -37,6 +38,22 @@ export function anotherKind(txId: string, c: Pick<Partial<CommittedTx>, "link" |
     `transaction ${txId} already committed a record of kind ${kind} at rev ${c.rev} on ${c.tx?.branch}`,
     { txId, rev: c.rev, branch: c.tx?.branch, kind },
     "use a new idempotency key (--idem-key) for this command",
+  );
+}
+
+/**
+ * `IDEM_KEY_REUSED {txId, rev, committedOps}` (the store's `same_args_hash`) when the record and
+ * the request both carry an args hash and the two differ: another command under the key. A
+ * record without one (made before its command hashed) is not compared, as the store does.
+ */
+export function anotherArgs(txId: string, c: Pick<Partial<CommittedTx>, "rev" | "tx">, ours: string | undefined): FinError | undefined {
+  const theirs = c.tx?.argsHash;
+  if (ours === undefined || typeof theirs !== "string" || theirs === ours) return undefined;
+  return finError(
+    "IDEM_KEY_REUSED",
+    `txId ${txId} already committed a different command at rev ${c.rev}`,
+    { txId, rev: c.rev, committedOps: c.tx?.ops },
+    "use a new idempotency key (txId) for a different command",
   );
 }
 
