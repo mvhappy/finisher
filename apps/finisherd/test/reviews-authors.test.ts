@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { toFinError } from "../src/errors.ts";
 import { LOCAL } from "../src/principal.ts";
+import { tryAutoMerge } from "../src/reviews/auto-merge.ts";
 import { mergeReview, type ReviewMerged } from "../src/reviews/merge.ts";
 import { REPLAN_TRIES, type ReviewEngine, scopeOf } from "../src/reviews/plan.ts";
 import { makeReviews, type Reviews } from "../src/reviews/service.ts";
@@ -68,6 +69,8 @@ interface Fixture {
   readonly e: Engine;
   readonly reviews: Reviews;
   readonly w: ReviewWorkflow;
+  /** A second `Reviews` over the same `control.db` and engine: a restart, its plan cache empty. */
+  restarted(): Reviews;
   /** The shared branch's id (`shared`, made by A's session credential). */
   readonly shared: string;
   /** A commit on `branch` by `author`: an asset, or `ops`. */
@@ -90,7 +93,8 @@ async function fixture(wrap: (e: ReviewEngine, raw: Engine) => ReviewEngine = (x
   const control = openControlStore(join(root, "control"), { serverId: "sid-1", checkpoint: false });
   controls.push(control);
   const reviews = makeReviews(control, { engine: wrap(engineOf(e), e) });
-  return { e, reviews, w: reviews.workflow, shared, commitAs };
+  const restarted = () => makeReviews(control, { engine: wrap(engineOf(e), e) });
+  return { e, reviews, w: reviews.workflow, shared, commitAs, restarted };
 }
 
 /** A person (`local`). */
@@ -414,5 +418,36 @@ describe("archive after a merge (arch D42)", () => {
     await unbound.commitAs(A, "a1");
     await unbound.commitAs(B, "b1");
     expect(await mergeAll(unbound)).toBe(true);
+  });
+});
+
+describe("auto merge of an author's item (#307 review)", () => {
+  test("a branch that keeps moving while the item is planned again is refused replanNeeded, never a trigger failure", async () => {
+    let moves = 0;
+    let n = 0;
+    const f = await fixture((engine, raw) => ({
+      ...engine,
+      plan: (p, from, into, include) =>
+        include === undefined
+          ? engine.plan(p, from, into)
+          : Effect.flatMap(
+              Effect.promise(async () => {
+                if (moves-- > 0) await raw.commit(JSON.stringify({ txId: `moved-${++n}`, author: "ann", branch: from, baseRev: await raw.head(from), schemaVersion: 2, ops: [asset(`moved-${n}`)] }));
+              }),
+              () => engine.plan(p, from, into, include),
+            ),
+    }));
+    await f.commitAs(A, "a1");
+    await f.commitAs(B, "b1");
+    const a = (await request(f, session(A, f.shared))).item;
+    f.reviews.store.setPolicy(P, { protected: ["main"], requireReview: false, autoMerge: { enabled: true } }, "console:console");
+    const snapshot = current(f, a).snapshot!;
+    const verdicts = { verdicts: () => [{ kind: "qa" as const, pass: true, verdictId: "qa1", snapshot, at: 1 }, { kind: "critic" as const, pass: true, verdictId: "cr1", snapshot, at: 2 }] };
+    // After a restart the judged list is planned again; the branch moves every time.
+    moves = Number.POSITIVE_INFINITY;
+    const head = await f.e.head("main");
+    const r = await run(tryAutoMerge(a.id, SA, { reviews: f.restarted(), verdicts, available: true, audit: { append: () => undefined } }));
+    expect(r).toEqual({ merged: false, reason: "replanNeeded" });
+    expect(await f.e.head("main")).toBe(head);
   });
 });

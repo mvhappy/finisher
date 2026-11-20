@@ -339,16 +339,16 @@ fin-core edits; scope logic in `plan.ts` (store.ts 497, workflow.ts 423 lines). 
 `reviews-workflow.test.ts`, `reviews-conflicts.test.ts`, `agent-review-link.test.ts`,
 `crates/fin/tests/cli_review.rs` pass unedited.
 **Steps (test-first).**
-- [ ] Engine include: new `crates/fin-store/tests/review_plan_include.rs` (no include = today's
+- [x] Engine include: new `crates/fin-store/tests/review_plan_include.rs` (no include = today's
   plan; a subset marks the rest `excluded`/`NOT_INCLUDED`; an included record needing a
   non-included one is `dependsOnSkipped` with `blame`, and `Store::merge` with the same include
   reports the same conflict; `include: []` excludes all; over `MAX_INCLUDE` is `INVALID_OP
   {field: include}`); then fin-store and fin-node.
-- [ ] Store and migration (`reviews-store.test.ts`): 0003 keeps open items author-less; a
+- [x] Store and migration (`reviews-store.test.ts`): 0003 keeps open items author-less; a
   format-2 reader refuses the migrated db; one open item per `(pair, author)` beside an
   author-less one; a second open with the same author answers the first; `findOpen(…, author)`
   never returns another's; `mergeConflict` uniqueness unchanged.
-- [ ] Scope and workflow (new `reviews-authors.test.ts`): `scopeOf` cases (sole session author
+- [x] Scope and workflow (new `reviews-authors.test.ts`): `scopeOf` cases (sole session author
   plus a person's record covers all; a second session's record makes it strict; an ancestor's
   record of another session does not); request per key; `get` shows others
   `excluded`/`NOT_INCLUDED` and a cross-author dependency `dependsOnSkipped`; `decide` on
@@ -357,19 +357,25 @@ fin-core edits; scope logic in `plan.ts` (store.ts 497, workflow.ts 423 lines). 
   work; heads moved between plans retry then `REVIEW_STALE {replan}`; reopen by the author, not
   a co-writer; archive cases (sole writer live archives; shared with a live writer
   `archived: false`; shared with none archives; unbound port archives).
-- [ ] Re-derivation (`reviews-rederive.test.ts`): covered by an open author item, nothing (twice);
+- [x] Re-derivation (`reviews-rederive.test.ts`): covered by an open author item, nothing (twice);
   another session's uncovered records give one author-less item; a dismissed author-less item
   blocks; a dismissed author item covers.
-- [ ] Agent side (new `agent-cowriter-review.test.ts`): parent and co-writer get two items with
+- [x] Agent side (new `agent-cowriter-review.test.ts`): parent and co-writer get two items with
   their own author; a sole session's item lists a person's commit as its own; a request for a
   try is author-less; a forged payload `author` is ignored or refused; `sessionEnded` per
   author both ways; a person's merge of the parent's item with the co-writer live gives
   `archived: false`; `sessionAuthor` shape matches.
-- [ ] Auto-merge (`agent-auto-merge.test.ts`): replace #306's interim test: on a shared root each
+- [x] Auto-merge (`agent-auto-merge.test.ts`): replace #306's interim test: on a shared root each
   writer's own item passes and merges only its records (inject `available`); an author-less
   item on a session's root is `notOwnBranch`; writer A's event with B's item is `notOwnBranch`.
-- [ ] Specs: "Design (2026-11-20, #307)" in sp5 §8.1, §8.2, §8.4, agent §5.4, §6.5, sp4 §4.5;
+- [x] Specs: "Design (2026-11-20, #307)" in sp5 §8.1, §8.2, §8.4, agent §5.4, §6.5, sp4 §4.5;
   #306's `sharedRoot` note marked replaced.
 - [ ] Full set + `pnpm e2e`. Follow-up issues: archive a shared fully merged branch at its last
   writer's end; `#reopens` never matches a session as `createdBy`; an author item for an ended
   co-writer that never asked; adopting pre-0003 author-less items.
+**Changed after implementation (2026-11-20):** `liveWriters` is bound in `agent/wiring.ts`
+beside `reviewLink.bind` (so `handlers.ts` changes by one line); a forged payload `author` is
+dropped by the schema (ignored, not refused); an author's item whose branch keeps moving while
+`tryAutoMerge` plans it again is `replanNeeded`, not a trigger failure; a rejection on an author's
+item whose heads keep moving keeps its drops and leaves the snapshot (the item reads stale).
+
