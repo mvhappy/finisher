@@ -12,7 +12,9 @@
 // - **End** revokes the credential through 5A's one revoke path; **resume** refreshes its
 //   expiry; both reach this module as `session_outbox` items (`handle`), at least once, so
 //   handling one twice changes nothing.
-// - **One live session per root branch:** `BRANCH_IN_USE` (exit 4).
+// - **A root branch's writers** (arch D42, #306): the sessions, not ended, whose root it is; no
+//   other record. A session joins an existing root only as a co-writer, a live writer's child
+//   (`claimRoot`); anyone else is `BRANCH_IN_USE` (exit 4). A writer leaves by ending.
 // - **A revocation is never lost:** its outbox item stays queued until the credential's end is
 //   written to `control.db` (a busy store keeps it in memory only, and a restart would bring
 //   the credential back); at start `reconcile` ends every live session credential whose
@@ -85,10 +87,16 @@ export function credentialPath(agentsRoot: string, sessionId: string): string {
 export function branchInUse(branch: string, sessionId: string): FinError {
   return finError(
     "BRANCH_IN_USE",
-    `branch ${branch} is the root of session ${sessionId}, which is still live`,
+    `branch ${branch} has a live writer session ${sessionId}`,
     { branch, sessionId },
-    "End that session first, or start this one from another branch.",
+    "End that session first, start this one from another branch, or have a writer of it add a co-writer (`fin agent spawn --co-writer`).",
   );
+}
+
+/** Who joins an existing root (`claimRoot`): its own id once recorded, and its parent session, if any. */
+export interface RootJoiner {
+  readonly id?: string;
+  readonly parent?: string;
 }
 
 /**
@@ -264,17 +272,21 @@ export class SessionCredentials {
     return n;
   }
 
-  /** `BRANCH_IN_USE` when a session (but `except`) that has not ended has `root` as its root branch. */
-  claimRoot(projectId: string, root: string, except?: string): Effect.Effect<void, FinError> {
+  /**
+   * The membership check of a join of `root` (arch D42): the root's writers are the sessions,
+   * not ended, whose root it is (`SessionTree.liveRoots`, the query reach uses), less the joiner.
+   * None, or the joiner's parent among them: it joins. Else `BRANCH_IN_USE` naming the writer
+   * with the lowest id.
+   */
+  claimRoot(projectId: string, root: string, joiner: RootJoiner = {}): Effect.Effect<void, FinError> {
     return Effect.suspend(() => {
-      for (let cursor: string | undefined, page = 0; page < 1000; page++) {
-        const { sessions, next } = this.#d.store.list({ projectId, limit: 200, ...(cursor === undefined ? {} : { cursor }) });
-        const holder = sessions.find((s) => s.rootBranch === root && s.status !== "ended" && s.id !== except);
-        if (holder !== undefined) return Effect.fail(branchInUse(root, holder.id));
-        if (next === undefined) break;
-        cursor = next;
-      }
-      return Effect.void;
+      const writers = this.#d.store.tree
+        .liveRoots(projectId)
+        .filter((s) => s.rootBranch === root && s.id !== joiner.id)
+        .map((s) => s.id)
+        .sort();
+      if (writers.length === 0 || (joiner.parent !== undefined && writers.includes(joiner.parent))) return Effect.void;
+      return Effect.fail(branchInUse(root, writers[0]!));
     });
   }
 }
@@ -342,8 +354,9 @@ export interface OpenSession extends Omit<NewSession, "id" | "rootBranch" | "bas
   /** The branch to start from (a reference; default `main`). */
   readonly base?: string;
   /**
-   * An existing branch to work on instead of a new one (7B's child branches): it must not be
-   * another live session's root (`BRANCH_IN_USE`). `base` is then that branch.
+   * An existing branch to work on instead of a new one: a co-writer's (arch D42, its parent's
+   * root). Joined only when no other live session writes it or `parent` does (`claimRoot`, else
+   * `BRANCH_IN_USE`). `base` is then that branch.
    */
   readonly root?: string;
   /**
@@ -389,6 +402,7 @@ export function openSession(
     if (!ROLE.test(req.role)) return yield* Effect.fail(finError("INVALID_REQUEST", "a role is a lower-case name", { field: "role" }));
     const id = deps.ids.ulid();
     const baseRef = req.root ?? req.base ?? "main";
+    const joiner = req.parent === undefined ? {} : { parent: req.parent };
     const baseId = yield* deps.ops.resolveBranch(req.projectId, baseRef);
     const branches = yield* deps.ops.branches(req.projectId);
     const base = branches.find((b) => b.id === baseId);
@@ -404,7 +418,7 @@ export function openSession(
         return yield* Effect.fail(finError("INVALID_REQUEST", "a critic cannot work on a branch under review itself", { field: "root", reason: "underReview", branch: base.id }, "Start the critic with that branch as its base: it works on a child branch of it."));
       }
       root = base.id;
-      yield* deps.creds.claimRoot(req.projectId, root);
+      yield* deps.creds.claimRoot(req.projectId, root, joiner);
     } else if (req.mode !== "plan") {
       const made = yield* deps.ops.createBranch(req.projectId, {
         txId: deps.ids.ulid(),
@@ -426,8 +440,9 @@ export function openSession(
       () => unmade(deps, req.projectId, id, sessionAuthor({ role: req.role, id }), made),
     );
     // Two starts on one existing root may both pass the first check: the second look, with
-    // both recorded, ends whichever finds the other.
-    const claimed = root === undefined || req.root === undefined ? Effect.void : deps.creds.claimRoot(req.projectId, root, id);
+    // both recorded, runs the same rule and ends whichever finds the other (a co-writer whose
+    // parent ended meanwhile too, unless no writer is left).
+    const claimed = root === undefined || req.root === undefined ? Effect.void : deps.creds.claimRoot(req.projectId, root, { ...joiner, id });
     const minted = yield* Effect.catch(Effect.andThen(claimed, deps.creds.mintForSession(session, root ?? null, by)), (e) =>
       Effect.andThen(
         Effect.sync(() => {

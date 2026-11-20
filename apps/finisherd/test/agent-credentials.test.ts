@@ -137,6 +137,40 @@ describe("sessions on a server", () => {
     expect(again.session.rootBranch).toBe(session.rootBranch);
   });
 
+  test("branch_in_use is a membership check (arch D42): a live writer's child joins; anyone else is refused, naming the lowest-id writer", async () => {
+    await server.start();
+    const local = await server.local();
+    const projectId = await project(local);
+    const { session: s1 } = await open(server.core, local, projectId);
+    const root = s1.rootBranch!;
+    const before = (await branchesOf(local, projectId)).length;
+    // A person's start on it: refused, with the new text.
+    const refused = open(server.core, local, projectId, { root });
+    await expect(refused).rejects.toMatchObject({
+      code: "BRANCH_IN_USE",
+      message: `branch ${root} has a live writer session ${s1.id}`,
+      details: { branch: root, sessionId: s1.id },
+    });
+    await expect(refused).rejects.toMatchObject({ fix: expect.stringContaining("fin agent spawn --co-writer") });
+    // A child of a live writer joins it: no branch is made.
+    const { session: s2 } = await open(server.core, local, projectId, { root, parent: s1.id });
+    expect(s2).toMatchObject({ rootBranch: root, parent: s1.id, base: { branch: root } });
+    expect((await branchesOf(local, projectId)).length).toBe(before);
+    // So does a child of that co-writer; a session whose parent writes another branch does not.
+    const { session: s3 } = await open(server.core, local, projectId, { root, parent: s2.id, rootSession: s1.id, depth: 2 });
+    const { session: other } = await open(server.core, local, projectId);
+    await expect(open(server.core, local, projectId, { root, parent: other.id })).rejects.toMatchObject({ code: "BRANCH_IN_USE", details: { branch: root, sessionId: s1.id } });
+    // The first writer ends: the others still hold it; a child of the ended one is refused (its parent is no member).
+    server.core.store.apply(s1.id, { kind: "ended", reason: "done" });
+    await expect(open(server.core, local, projectId, { root, parent: s1.id })).rejects.toMatchObject({ code: "BRANCH_IN_USE", details: { sessionId: [s2.id, s3.id].sort()[0] } });
+    await expect(open(server.core, local, projectId, { root })).rejects.toMatchObject({ code: "BRANCH_IN_USE" });
+    // Every writer ended: free again. A refused open made nothing.
+    for (const s of [s2, s3]) server.core.store.apply(s.id, { kind: "ended", reason: "done" });
+    const again = await open(server.core, local, projectId, { root });
+    expect(again.session.rootBranch).toBe(root);
+    expect((await branchesOf(local, projectId)).length).toBe(before + 1);
+  });
+
   test("end_revokes_credential: through the outbox, once", async () => {
     await server.start();
     const local = await server.local();
