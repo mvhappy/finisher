@@ -333,7 +333,7 @@ fn history() -> History {
     commit(&mut h, "x09", vec![opacity.into()]);
     let key = |at: &str, v: f64| -> Op {
         KeyframeSet::timed(
-            &id("c2"),
+            id("c2"),
             "opacity",
             r(at),
             ParamValue::Number(v),
