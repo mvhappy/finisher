@@ -5,9 +5,42 @@
 //! fails a row it does not list).
 
 use crate::commands::guide::GuideArgs;
+use crate::commands::{context, note};
 use crate::registry::{Command, schema_of};
 
 pub const AGENT7G_COMMANDS: &[Command] = &[
+    // Task 6: reads of the server's `agent.context` view.
+    Command {
+        name: "context",
+        group: "session",
+        args: "",
+        summary: "where you are: project, branch, session, budget, open cards, children, notes (<=800 tokens; a session takes no --branch)",
+        write: false,
+        mutates: false,
+        composable: false,
+        schema: || schema_of::<context::NoArgs>("context"),
+    },
+    Command {
+        name: "budget",
+        group: "session",
+        args: "",
+        summary: "budget left: tokens, money, wall clock, the run's model and tool calls",
+        write: false,
+        mutates: false,
+        composable: false,
+        schema: || schema_of::<context::NoArgs>("budget"),
+    },
+    // Task 7: a note changes the session's own record, no project write: not keyed, no dry run.
+    Command {
+        name: "note",
+        group: "session",
+        args: "<text>|-",
+        summary: "keep a short note of your own (<=16 KiB; - reads stdin): shown by fin context",
+        write: false,
+        mutates: true,
+        composable: false,
+        schema: || schema_of::<note::NoteArgs>("note"),
+    },
     // Task 8: a read of the server's bundled topics (`agent.guide`).
     Command {
         name: "guide",
