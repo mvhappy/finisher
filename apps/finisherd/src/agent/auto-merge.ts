@@ -17,7 +17,9 @@
 //   then the session side (`sessionSide`): `notAuto` (not, or no longer, an `auto` session),
 //   `policyOff`, `roleNotAdmitted` (`branch_policy.autoMerge.roles`; absent: every role),
 //   `notOwnBranch` (the item's source must be the event's branch and the session's own root:
-//   never a child's or a critic's branch), `targetNotAllowed` (the item's target must be the
+//   never a child's or a critic's branch; and, until per-author gates (#307), a root no other
+//   writer shares: another live session on it, or another session's records on it, fail
+//   closed, arch D42), `targetNotAllowed` (the item's target must be the
 //   policy's `into`, default `main`), `approvalOpen`, `overBudget` (the runtime's `Budget`:
 //   held amounts and the day's money count); then `hookBlocked` (7F's `PreMerge` and `BranchReady`
 //   hooks, `hooks/review.ts`: a `BranchReady` block, then a `PreMerge` block, with the item) and
@@ -80,7 +82,7 @@ export interface AutoMergeTriggerOptions {
 }
 
 export interface AutoMergeTriggerDeps extends AutoMergeTriggerOptions {
-  readonly store: Pick<AgentStore, "get" | "approvals">;
+  readonly store: Pick<AgentStore, "get" | "approvals" | "tree" | "outcomes">;
   readonly reviews: Pick<Reviews, "workflow" | "store" | "gate">;
   readonly audit: Pick<Audit, "append">;
   readonly outcomes: Pick<OutcomeTracker, "observeAutoMerge">;
@@ -96,6 +98,17 @@ const refused = (reason: AutoMergeReason): AutoMergeOutcome => ({ merged: false,
 const treeOf = (s: Session) => s.rootSession ?? s.id;
 
 /**
+ * Whether `s`'s root has another writer (arch D42, #306): a live session on it, or another
+ * session's records on it, whatever their outcome (one merged elsewhere is still on the root and
+ * would go into this item's target). The gates are per branch until #307 makes them per author,
+ * so a shared root fails closed.
+ */
+function sharedRoot(store: AutoMergeTriggerDeps["store"], s: Session, root: string): boolean {
+  if (store.tree.liveRoots(s.projectId).some((o) => o.rootBranch === root && o.id !== s.id)) return true;
+  return store.outcomes.writersOfRoot(s.projectId, root).some((id) => id !== s.id);
+}
+
+/**
  * The session side of `ev` for `item` under `policy`, read now: the first refusal, or none.
  * Run before 5E is asked, and again by 5E under the policy gate (`admit`).
  */
@@ -106,6 +119,7 @@ function sessionSide(deps: AutoMergeTriggerDeps, ev: BranchReady, item: ReviewIt
   const roles = policy.autoMerge.roles;
   if (roles !== undefined && !roles.includes(s.role)) return "roleNotAdmitted";
   if (item.projectId !== s.projectId || s.rootBranch === undefined || item.source !== s.rootBranch || ev.branch !== item.source) return "notOwnBranch";
+  if (sharedRoot(deps.store, s, s.rootBranch)) return "notOwnBranch";
   if (item.kind !== "branchReview" || item.target !== (policy.autoMerge.into ?? AUTO_MERGE_DEFAULT_INTO)) return "targetNotAllowed";
   if (deps.store.approvals(s.id).some((a) => a.status === "open")) return "approvalOpen";
   if (deps.budgetSpent(s) !== null) return "overBudget";

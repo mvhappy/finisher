@@ -223,7 +223,9 @@ const SessionIdPayload = Schema.Struct({ sessionId: Id });
  * `agent.session.start`: every field but `projectId` takes the role's or the server's default
  * (role `editor`, mode `draft`, harness `builtin`, preset `openrouter`). `base` is a branch
  * reference (default: `main`'s head). Answers the new session, and its first run when `prompt`
- * is given.
+ * is given. `coWriter` (arch D42): from a running session only, its child joins the caller's
+ * root branch as a co-writer instead of a child branch of its own (never in `plan` mode); a
+ * person's is `INVALID_REQUEST {field: coWriter, reason: noParent}`. Absent or false: a fork.
  */
 export const AgentSessionStartPayload = Schema.Struct({
   projectId: Id,
@@ -238,6 +240,7 @@ export const AgentSessionStartPayload = Schema.Struct({
   prompt: Schema.optionalKey(Text),
   attachments: Schema.optionalKey(Attachments),
   budget: Schema.optionalKey(BudgetSpec),
+  coWriter: Schema.optionalKey(Schema.Boolean),
 });
 /**
  * A persistent status warning (spec §8.9, §15): never an error, the call went ahead. Before 7C
