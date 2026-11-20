@@ -528,8 +528,10 @@ describe("the CLI-home guard as a property (spec §7.4)", () => {
     try {
       writeFileSync(join(beside, ".credentials.json"), "{}");
       expect(visits(beside)).toEqual([]);
-      // Above the tree it walks the tree only.
-      expect(visits(path.dirname(root)).some((v) => v.rel.includes("agent-cli-paths-beside-"))).toBe(false);
+      // Above the tree it walks the tree only, home files included.
+      const above = visits(path.dirname(root));
+      expect(above.some((v) => v.rel.includes("agent-cli-paths-beside-"))).toBe(false);
+      expect(above.some((v) => v.rel === `${path.basename(root)}/${path.basename(HOME)}/.claude.json`)).toBe(true);
     } finally {
       rmSync(beside, { recursive: true, force: true });
     }
