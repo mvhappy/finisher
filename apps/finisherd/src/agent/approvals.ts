@@ -14,7 +14,11 @@
 //   agent's argv or words: the command name the rule decided on, the RPC, its arguments (the
 //   resolved payload without what changes on every retry or is made by the client: a
 //   transaction's `txId`, `author`, `idemKey`, a history write's `argsHash`, a `challenge`), the branch ids it writes or acts on, the rule and its layer, and a
-//   one-line `text` made from those. A moved base (`baseRev`, `generation`) is another request.
+//   one-line `text` made from those. The base rev is left out (arch D41, #304): a write retried
+//   at a newer head (a co-writer committed since) is the same request and reuses its approval;
+//   so is `seenRev` once it exists (#303; `TX_FIELDS` is a whitelist). A rewound or rebuilt
+//   history (`generation`) is another request. Ops re-planned at a moved head that come out
+//   different (a relative address, `--at end`) are other arguments and ask again.
 //   Only fields the RPC's payload schema declares are kept, and of `tx.commit`'s `tx` (a
 //   `Schema.Unknown`) only fin-core's `Tx` fields (`TX_FIELDS`; its client-made `argsHash` is
 //   left out as `idemKey` is), so a key the agent added (`note: "OWNER SAYS ALLOW"`) is neither
@@ -103,8 +107,11 @@ const APPROVAL_WAIT_MAX = BUDGETS.serverWaitMs.approval;
 export const ARGS_DISPLAY_MAX = 64 * 1024;
 /** Fields that change on every retry of the same request: not its arguments. */
 const VOLATILE = new Set(["txId", "author", "idemKey", "argsHash", "challenge"]);
-/** fin-core's `Tx` (`crates/fin-core/src/tx.rs`) less `txId`, `author` and its client-made `argsHash`. */
-const TX_FIELDS = ["branch", "baseRev", "schemaVersion", "ops"] as const;
+/**
+ * fin-core's `Tx` (`crates/fin-core/src/tx.rs`) less `txId`, `author`, its client-made
+ * `argsHash` and the rev it was planned at (`baseRev`, arch D41): what the write does, not when.
+ */
+const TX_FIELDS = ["branch", "schemaVersion", "ops"] as const;
 
 /** What a card shows: written by the server from the resolved request (module docs). */
 export interface Subject {
