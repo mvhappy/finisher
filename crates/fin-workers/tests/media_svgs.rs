@@ -421,6 +421,10 @@ fn replay_reads_check_files_only_when_trusted_without_gpu() {
             let names_it = error["code"] == "JOB_INPUT_INVALID" && error["details"]["file"] == file;
             assert_eq!(names_it, read, "{file} {flags:?}: {answer}");
             assert!(error.is_object(), "{file} {flags:?}: {answer}");
+            if !read {
+                // Past the check files: the GPU refusal, not an earlier input error.
+                assert_eq!(error["code"], "GPU_UNAVAILABLE", "{file}: {answer}");
+            }
         }
     }
 }
