@@ -8,14 +8,20 @@
 //   `opened`); after a `review.request` releases its mark (`Sweeps.afterRequest`, detached: it
 //   never changes the request's answer or latency). A joiner's failed open runs the end's own step
 //   (`SessionCredentials.ended` → `ReviewLink.sessionEnded`), not the sweep.
-// - **Candidates,** by cheap reads only: a root not archived that an `agent:`/`mcp:` credential made, no
-//   open `branchReview` item, whose newest `merged` one is not marked `sourceArchived`, and no
-//   live writer; newest merge first, at most `SWEEP_MAX` per load (each makes one plan), the
-//   rest on a later load. Then `archiveWhenFinished` with txId `<that item's id>.sweep.archive`
-//   (item ids are ULIDs; fin-store binds the key to its author and branch), actor `{system}`: one
-//   key per merged item, a later merge makes a new one.
-// - **Memory** (reviews 0004): every archive this server makes or observes marks the source's
-//   merged items (`observeArchived`), so a root a person restored after a merge's, an end's, the
+// - **Candidates,** by cheap reads only: a root not archived that an `agent:`/`mcp:` credential
+//   made, with no open `branchReview` item, whose newest `merged` one is not marked
+//   `sourceArchived`, and no live writer; roots this server already swept since that merge
+//   without archiving them (refused, records left, a busy mark: in memory) last, else newest merge
+//   first; at most `SWEEP_MAX` per load (each makes one plan), the rest on later loads.
+//   Each root's newest merged item is read again right before its plan; `archiveWhenFinished`
+//   then runs with txId `<that item's id>.sweep.archive` (item ids are ULIDs; fin-store binds the
+//   key to its author and branch), actor `{system}`, held to that item: still the newest merged
+//   one and unmarked in the write's last synchronous step. One key per merged item.
+// - **Memory** (reviews 0004): every archive in effect this server makes or observes marks the
+//   source's merged items (`observeArchived`, which reads the branch first: a replayed
+//   `branch.set` leaves it active and marks nothing), a review merged into an archived source is
+//   marked at its merge, and an end's or sweep's archive marks the item it planned against as
+//   soon as its write succeeds. So a root a person restored after a merge's, an end's, the
 //   sweep's or their own archive is left alone: the rule alone cannot tell a missed check from a
 //   restore on purpose.
 // - **Writers bound:** the live writers answer none until the agent side binds them, so no sweep
@@ -48,16 +54,17 @@ function unswept(w: ReviewWorkflow, projectId: string, items: ReadonlyArray<Revi
 
 const branchReviews = (w: ReviewWorkflow, projectId: string) => w.store.list(projectId, { kind: "branchReview" });
 
-/** Archives `branch` by the sweep's key once the rule holds; whether it did. */
-function sweepOne(w: ReviewWorkflow, projectId: string, branch: string, item: ReviewItem): Effect.Effect<boolean, FinError> {
-  return archiveWhenFinished(w, projectId, branch, { txId: sweepKey(item.id), ready: () => !w.store.sourceArchived(item.id) });
-}
-
-/** The sweep of one root (`branch`, an id); whether it archived it. */
+/**
+ * The sweep of one root (`branch`, an id); whether it archived it. Its newest merged item is read
+ * right before the plan and keys the archive, which the core holds to that item (`item`); one
+ * that does not archive it (a failure too) is recorded as tried (`Sweeps.tried`).
+ */
 export function sweepRoot(w: ReviewWorkflow, projectId: string, branch: string): Effect.Effect<boolean, FinError> {
   return Effect.suspend(() => {
     const item = unswept(w, projectId, branchReviews(w, projectId), branch);
-    return item === undefined ? Effect.succeed(false) : sweepOne(w, projectId, branch, item);
+    if (item === undefined) return Effect.succeed(false);
+    const archive = archiveWhenFinished(w, projectId, branch, { txId: sweepKey(item.id), item: item.id });
+    return Effect.onExit(archive, (exit) => Effect.sync(() => (exit._tag === "Success" && exit.value ? undefined : w.sweeps.markTried(item.id))));
   });
 }
 
@@ -71,13 +78,14 @@ export function sweepArchives(w: ReviewWorkflow, projectId: string): Effect.Effe
       .filter((b) => b.state !== "archived" && CREDENTIAL_AUTHOR.test(b.createdBy))
       .flatMap((b) => {
         const item = unswept(w, projectId, items, b.id);
-        return item === undefined ? [] : [{ branch: b.id, item, at: item.closedAt ?? 0 }];
+        return item === undefined ? [] : [{ branch: b.id, item, at: item.closedAt ?? 0, tried: w.sweeps.tried(item.id) }];
       })
-      .sort((a, b) => b.at - a.at || (b.item.id > a.item.id ? 1 : b.item.id < a.item.id ? -1 : 0))
+      // Tried ones last, then newest merge first.
+      .sort((a, b) => Number(a.tried) - Number(b.tried) || b.at - a.at || (b.item.id > a.item.id ? 1 : b.item.id < a.item.id ? -1 : 0))
       .slice(0, SWEEP_MAX);
     const archived: string[] = [];
     for (const c of candidates) {
-      const done = yield* Effect.catch(sweepOne(w, projectId, c.branch, c.item), (e) =>
+      const done = yield* Effect.catch(sweepRoot(w, projectId, c.branch), (e) =>
         Effect.sync(() => (w.warn(`cannot archive root ${c.branch} of project ${projectId} in the sweep: ${e.message}`), false)),
       );
       if (done) archived.push(c.branch);
@@ -95,9 +103,20 @@ export function sweepArchives(w: ReviewWorkflow, projectId: string): Effect.Effe
 export class Sweeps {
   readonly #w: ReviewWorkflow;
   readonly #pending = new Set<Promise<void>>();
+  /** Merged items whose root this server swept without archiving it (refused, records left, a busy mark). */
+  readonly #tried = new Set<string>();
 
   constructor(w: ReviewWorkflow) {
     this.#w = w;
+  }
+
+  /** Whether this server swept item `itemId`'s root without archiving it: a load plans it after the others. */
+  tried(itemId: string): boolean {
+    return this.#tried.has(itemId);
+  }
+
+  markTried(itemId: string): void {
+    this.#tried.add(itemId);
   }
 
   /**

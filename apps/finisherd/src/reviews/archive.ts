@@ -47,10 +47,10 @@ export function newestMerged(items: ReadonlyArray<ReviewItem>): ReviewItem | und
   return items.filter((i) => i.state === "merged").reduce<ReviewItem | undefined>((a, i) => (a === undefined || newer(a, i) ? i : a), undefined);
 }
 
-/** The root's review items, whether one is open, and the newest merged one's target. */
-function reviewsOf(w: ReviewWorkflow, projectId: string, branch: string): { readonly open: boolean; readonly target: string | undefined } {
+/** The root's review items: whether one is open, and the newest merged one. */
+function reviewsOf(w: ReviewWorkflow, projectId: string, branch: string): { readonly open: boolean; readonly newest: ReviewItem | undefined } {
   const items = w.store.list(projectId, { kind: "branchReview" }).filter((i) => i.source === branch);
-  return { open: items.some((i) => REVIEW_OPEN_STATES.includes(i.state)), target: newestMerged(items)?.target };
+  return { open: items.some((i) => REVIEW_OPEN_STATES.includes(i.state)), newest: newestMerged(items) };
 }
 
 const reasonOf = (e: FinError): unknown => (e.details as { reason?: unknown } | null)?.reason;
@@ -60,8 +60,12 @@ export interface FinishedArchive {
   readonly txId: string;
   /** The ended session (journalled as `{system, session}`); absent for the sweep (`{system}`). */
   readonly session?: string | undefined;
-  /** A further check of the last synchronous step before the write (the sweep's `sourceArchived`). */
-  readonly ready?: (() => boolean) | undefined;
+  /**
+   * The sweep's: the newest merged item it keyed the archive by. The root's newest merged item
+   * must be that one, not marked `sourceArchived`, at the first read and in the last synchronous
+   * step before the write (an end compares the newest merged item's target only).
+   */
+  readonly item?: string | undefined;
 }
 
 /**
@@ -80,13 +84,17 @@ export function archiveAtLastEnd(w: ReviewWorkflow, projectId: string, branch: s
  * protected root) or a failed read fails, for the caller to report; nothing is undone. The
  * protected list is read and the write made under the project's policy gate held shared
  * (`underPolicy`, #367), taken after the plan and before the mark, so a policy write lands
- * before or after both.
+ * before or after both. The item planned against is marked `sourceArchived` as soon as the write
+ * succeeds, inside that hold: a restore landing before the read after it leaves it marked (#367).
  */
 export function archiveWhenFinished(w: ReviewWorkflow, projectId: string, branch: string, how: FinishedArchive): Effect.Effect<boolean, FinError> {
   return Effect.gen(function* () {
     const before = reviewsOf(w, projectId, branch);
-    if (before.open || before.target === undefined) return false;
-    const target = before.target;
+    const planned = before.newest;
+    if (before.open || planned?.target === undefined) return false;
+    const target = planned.target;
+    const sameItem = () => how.item === undefined || (planned.id === how.item && !w.store.sourceArchived(how.item));
+    if (!sameItem()) return false;
     const rootNow = Effect.map(w.engine.branches(projectId), (bs) => bs.find((b) => b.id === branch));
     const root = yield* rootNow;
     if (root === undefined || root.state === "archived" || !CREDENTIAL_AUTHOR.test(root.createdBy)) return false;
@@ -100,7 +108,15 @@ export function archiveWhenFinished(w: ReviewWorkflow, projectId: string, branch
       const meta: CallMeta = { actor: { kind: "system", ...(how.session === undefined ? {} : { session: how.session }) }, guard };
       const payload = { projectId, txId: how.txId, author: SYSTEM, branch, archived: true, expectHead: plan.source.seq };
       return Effect.matchEffect(w.engine.write(projectId, "branchSet", payload, meta), {
-        onSuccess: () => Effect.succeed(true),
+        onSuccess: () =>
+          Effect.sync(() => {
+            try {
+              w.store.markSourceArchived(projectId, branch, planned.id);
+            } catch (e) {
+              w.warn(`cannot mark review ${planned.id} as archived: ${String(e)}`);
+            }
+            return true;
+          }),
         onFailure: (e) =>
           // The root moved since the plan, or another end (or a person) archived it meanwhile.
           (e.code === "CONFLICT" && reasonOf(e) === "headMoved") || (e.code === "INVALID_OP" && (e.details as { archived?: unknown } | null)?.archived === true)
@@ -112,7 +128,8 @@ export function archiveWhenFinished(w: ReviewWorkflow, projectId: string, branch
     // request or re-derivation of the root in flight (the mark).
     const ready = () => {
       const now = reviewsOf(w, projectId, branch);
-      return !now.open && now.target === target && (how.ready?.() ?? true);
+      if (now.open || now.newest === undefined) return false;
+      return how.item === undefined ? now.newest.target === target : now.newest.id === how.item && sameItem();
     };
     const wrote = yield* w.underPolicy(projectId, Effect.suspend(() => w.marks.exclusive(projectId, branch, ready, write)));
     if (wrote !== true) return false;

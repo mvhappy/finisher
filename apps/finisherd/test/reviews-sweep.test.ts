@@ -71,6 +71,8 @@ interface Gates {
   beforePlan?: Gate;
   afterPlan?: Gate;
   beforeArchive?: Gate;
+  /** After an archive's `branchSet` committed, inside the archive's hold. */
+  afterArchive?: Gate;
 }
 
 interface Fixture {
@@ -88,7 +90,7 @@ interface Fixture {
   readonly warned: string[];
   /** A second `Reviews` over the same `control.db` and engine: a restart, its writers unbound. */
   restarted(): Reviews;
-  commitAs(author: string, txId: string): Promise<void>;
+  commitAs(author: string, txId: string, branch?: string): Promise<void>;
 }
 
 /** A project whose `main` holds an asset and whose `shared` branch A's session made. */
@@ -116,7 +118,7 @@ async function fixture(): Promise<Fixture> {
     plan: (p, from, into, include) => Effect.andThen(Effect.andThen(Effect.sync(() => plans.push(from)), hook("beforePlan")), Effect.tap(base.plan(p, from, into, include), () => hook("afterPlan"))),
     write: (p, op, payload, meta) => {
       if (op === "branchSet") writes.push(meta);
-      return isArchive(op, payload) ? Effect.andThen(hook("beforeArchive"), base.write(p, op, payload, meta)) : base.write(p, op, payload, meta);
+      return isArchive(op, payload) ? Effect.andThen(hook("beforeArchive"), Effect.tap(base.write(p, op, payload, meta), () => hook("afterArchive"))) : base.write(p, op, payload, meta);
     },
   };
   const control = openControlStore(join(root, "control"), { serverId: "sid-1", checkpoint: false });
@@ -124,8 +126,8 @@ async function fixture(): Promise<Fixture> {
   const reviews = makeReviews(control, { engine });
   const warned: string[] = [];
   (reviews.workflow as unknown as { warn: (m: string) => void }).warn = (m) => void warned.push(m);
-  const commitAs = async (author: string, txId: string) => {
-    await e.commit(JSON.stringify({ txId, author, branch: shared, baseRev: await e.head(shared), schemaVersion: 2, ops: [asset(txId)] }));
+  const commitAs = async (author: string, txId: string, branch = shared) => {
+    await e.commit(JSON.stringify({ txId, author, branch, baseRev: await e.head(branch), schemaVersion: 2, ops: [asset(txId)] }));
   };
   return { e, control, reviews, w: reviews.workflow, shared, gates, plans, writes, warned, restarted: () => makeReviews(control, { engine }), commitAs };
 }
@@ -321,6 +323,137 @@ describe("the load sweep (#367)", () => {
     planned.length = 0;
     expect(await Effect.runPromise(sweepArchives(r.workflow, P))).toEqual(["br1"]);
     expect(planned).toEqual(["br1"]);
+  });
+});
+
+describe("the sweep's memory and its candidates (#367 review)", () => {
+  const newestMerged = (f: Fixture, source = f.shared) => f.reviews.store.list(P, { state: "merged" }).filter((i) => i.source === source)[0]!;
+
+  test("a replayed archive (fin-store answers the stored record, the root stays restored) marks nothing: a later deferred merge is swept", async () => {
+    const f = await deferred();
+    const archive = JSON.stringify({ txId: "ann-archive", author: "ann", branch: f.shared, archived: true });
+    await f.e.branchSet(archive);
+    await Effect.runPromise(f.w.observeArchived(P, f.shared, "local:local"));
+    await restore(f, "ann-restore");
+    // A newer review merges with B live: its archive deferred.
+    await f.commitAs(A, "a2");
+    f.w.bindWriters(() => [B]);
+    expect(await mergeAll(f, (await request(f)).item, "m2")).toBe(false);
+    f.w.bindWriters(() => []);
+    // The person's `branch.set` replayed: observed as `branch.set`'s handler does, the root active.
+    await f.e.branchSet(archive);
+    expect(await state(f)).not.toBe("archived");
+    await Effect.runPromise(f.w.observeArchived(P, f.shared, "local:local"));
+    const newest = newestMerged(f);
+    expect(f.reviews.store.sourceArchived(newest.id)).toBe(false);
+    expect(await sweep(f)).toEqual([f.shared]);
+    expect((await branchSets(f)).at(-1)).toEqual([`${newest.id}.sweep.archive`, SYSTEM]);
+  });
+
+  test("a restore committed after the end's write, before its read: false, the planned item marked, the next load leaves it restored", async () => {
+    const f = await deferred();
+    const gate = pause(f, "afterArchive");
+    const ended = run(f.w.archiveFinished(P, f.shared, SA));
+    await gate.reached;
+    await restore(f, "ann-restore");
+    gate.release();
+    expect(await ended).toBe(false);
+    expect(f.reviews.store.sourceArchived(mergedItem(f).id)).toBe(true);
+    expect(await sweep(f)).toEqual([]);
+    expect(await state(f)).not.toBe("archived");
+    expect(f.w.marks.held(P, f.shared)).toBe(false);
+  });
+
+  test("a candidate is read again before its plan: a newer review merged meanwhile gives its own key", async () => {
+    const f = await fixture();
+    const live: string[] = [B];
+    f.w.bindWriters(() => [...live]);
+    const second = (JSON.parse(await f.e.branchCreate(JSON.stringify({ txId: "b-second", author: A, name: "second", from: "main" }))) as { branch: BranchView }).branch.id;
+    await f.commitAs(A, "a1");
+    expect(await mergeAll(f, (await request(f)).item, "m1")).toBe(false);
+    // Merged last: the load plans it first.
+    await f.commitAs(A, "s1", second);
+    expect(await mergeAll(f, (await request(f, { source: second })).item, "m2")).toBe(false);
+    live.length = 0;
+    f.gates.afterPlan = async () => {
+      // While `second` is planned, a newer review of `shared` merges, its archive deferred.
+      live.push(B);
+      await f.commitAs(A, "a2");
+      expect(await mergeAll(f, (await request(f)).item, "m3")).toBe(false);
+      live.length = 0;
+    };
+    expect(await sweep(f)).toEqual([second, f.shared]);
+    const newest = newestMerged(f);
+    expect(newest.mergeId).toBe("m3");
+    expect(await branchSets(f)).toEqual([
+      [`${newestMerged(f, second).id}.sweep.archive`, SYSTEM],
+      [`${newest.id}.sweep.archive`, SYSTEM],
+    ]);
+  });
+
+  test("a newer merge into the same target between the plan and the write: not archived under the older key", async () => {
+    const f = await deferred();
+    f.gates.afterPlan = async () => {
+      // Nothing new on the root (its head stays): a newer review of it merges nothing, deferred.
+      f.w.bindWriters(() => [B]);
+      expect(await mergeAll(f, (await request(f)).item, "m2")).toBe(false);
+      f.w.bindWriters(() => []);
+    };
+    expect(await sweep(f)).toEqual([]);
+    expect(await state(f)).not.toBe("archived");
+    expect(await branchSets(f)).toEqual([]);
+    expect(f.w.marks.held(P, f.shared)).toBe(false);
+    const newest = newestMerged(f);
+    expect(newest.mergeId).toBe("m2");
+    expect(await sweep(f)).toEqual([f.shared]);
+    expect(await branchSets(f)).toEqual([[`${newest.id}.sweep.archive`, SYSTEM]]);
+  });
+});
+
+describe("refused roots (#367 review)", () => {
+  test("a root this server swept without archiving it since its merge is planned after the others", async () => {
+    const control = openControlStore(mkdtempSync(join(tmp, "fake-")), { serverId: "sid-1", checkpoint: false });
+    controls.push(control);
+    const roots: BranchView[] = [1, 2, 3].map((i) => ({ id: `br${i}`, name: `agent.editor-${i}`, display: `agent.editor-${i}`, createdBy: `agent:editor:s${i}`, forkSeq: 1, head: 2, parent: "main", state: "active" }));
+    const planned: string[] = [];
+    const left = new Set(["br1"]);
+    const refusing = new Set(["br3"]);
+    const engine: ReviewEngine = {
+      resolveBranch: (_p, ref) => Effect.succeed(ref),
+      branches: () => Effect.succeed(roots),
+      drops: () => Effect.succeed([]),
+      plan: (_p, from, into) =>
+        Effect.sync(() => {
+          planned.push(from);
+          const entries = left.has(from) ? [{ origin: "t", txId: "t", branch: from, seq: 2, kind: "edit", author: "a", status: "willMerge" }] : [];
+          return { conflicts: [], truncated: false, source: { branch: from, seq: 2 }, target: { branch: into, seq: 1 }, entries } as unknown as ReviewPlan;
+        }),
+      write: (_p, _op, payload) => {
+        const b = roots.find((r) => r.id === (payload as unknown as { branch: string }).branch)!;
+        if (refusing.has(b.id)) return Effect.fail(finError("INVALID_OP", "branch is protected", {}));
+        (b as { state: string }).state = "archived";
+        return Effect.succeed({});
+      },
+    };
+    let now = 1_800_000_000_000;
+    const r = makeReviews(control, { engine, clock: () => ++now });
+    (r.workflow as unknown as { warn: (m: string) => void }).warn = () => undefined;
+    // br1's writer is live at the first load: no candidate then.
+    let live = true;
+    r.workflow.bindWriters((_p, b) => (live && b === "br1" ? ["agent:editor:s1"] : []));
+    for (const b of roots) r.store.setState(r.store.open({ projectId: P, kind: "branchReview", source: b.id, target: "main", title: "Done", requestedBy: { principal: "u" } }).id, "merged", "u");
+    // Newest merge first: br3 refused, br2 archived.
+    expect(await Effect.runPromise(sweepArchives(r.workflow, P))).toEqual(["br2"]);
+    expect(planned).toEqual(["br3", "br2"]);
+    planned.length = 0;
+    live = false;
+    // br3, tried since its merge, goes after br1 (merged before it); br1's record left keeps it.
+    expect(await Effect.runPromise(sweepArchives(r.workflow, P))).toEqual([]);
+    expect(planned).toEqual(["br1", "br3"]);
+    planned.length = 0;
+    // Both tried now: newest merge first again.
+    expect(await Effect.runPromise(sweepArchives(r.workflow, P))).toEqual([]);
+    expect(planned).toEqual(["br3", "br1"]);
   });
 });
 

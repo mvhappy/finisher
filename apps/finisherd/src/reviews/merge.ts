@@ -18,7 +18,8 @@
 //   left to merge into the target; a source two or more sessions write also needs no writer
 //   session live (arch D42, #307: `liveWriters`), before the archive and again after it (a
 //   co-writer that joined in between un-archives it). One deferred for a live writer is made at
-//   the last writer's end (`archive.ts`, #352).
+//   the last writer's end (`archive.ts`, #352). An item merged into a source already archived is
+//   marked `sourceArchived` (#367), so the archive sweep leaves a later restore alone.
 // - An author's item (#307) lists, includes and counts pending only its scope's origins
 //   (`Planner.scope`); a dependency on another author's record is a conflict its fix explains;
 //   an origin to include that a rewind made another author's is `REVIEW_STALE {scopeChanged}`.
@@ -143,8 +144,16 @@ function archiveIfFinished(w: ReviewWorkflow, c: Caller, item: ReviewItem, idemK
         ),
       ),
     );
-    // A retry never un-archives: the archive in effect may be a person's.
-    if (source.state === "archived") return true;
+    // A retry never un-archives: the archive in effect may be a person's. Merged into an archived
+    // source, the item is marked as one archived after it (#367): a restore later is a person's.
+    if (source.state === "archived") {
+      try {
+        w.store.markSourceArchived(item.projectId, source.id, item.id);
+      } catch {
+        // Best effort: unmarked, a restore may be archived once by the sweep.
+      }
+      return true;
+    }
     const plan: ReviewPlan = yield* w.planner.now(item.projectId, item.source!, item.target!);
     const authors = plan.entries.filter((e) => e.branch === source.id).map((e) => e.author);
     if (!nothingLeft(plan)) return false;

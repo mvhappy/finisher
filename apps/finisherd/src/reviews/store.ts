@@ -363,11 +363,13 @@ export class ReviewStore {
   }
 
   /**
-   * The source was archived (#367, reviews 0004): its `merged` `branchReview` items are marked
-   * `sourceArchived`, internal (no event, not published, `updatedAt` unchanged).
+   * The source was archived (#367, reviews 0004): its `merged` `branchReview` items (or only
+   * `itemId`) are marked `sourceArchived`, internal (no event, not published, `updatedAt` unchanged).
    */
-  markSourceArchived(projectId: string, source: string): void {
-    this.#stmt("UPDATE reviews SET sourceArchived = 1 WHERE projectId = ? AND kind = 'branchReview' AND source = ? AND state = 'merged'").run(projectId, source);
+  markSourceArchived(projectId: string, source: string, itemId?: string): void {
+    const sql = "UPDATE reviews SET sourceArchived = 1 WHERE projectId = ? AND kind = 'branchReview' AND source = ? AND state = 'merged'";
+    if (itemId === undefined) this.#stmt(sql).run(projectId, source);
+    else this.#stmt(`${sql} AND id = ?`).run(projectId, source, itemId);
   }
 
   /** Whether the item is marked `sourceArchived` (`markSourceArchived`); false for an unknown one. */

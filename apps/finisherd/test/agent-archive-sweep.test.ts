@@ -144,3 +144,45 @@ describe("a joiner's failed open (#367)", () => {
     expect(checked).toEqual([]);
   });
 });
+
+describe("a review merged while its root was archived (#367 review)", () => {
+  /** A session's root with one record of it, and a person's review of it; the session ended with no check. */
+  async function reviewed(local: NdjsonClient, projectId: string) {
+    const core = server.core;
+    const s = (await open(core, local, projectId)).session;
+    const root = s.rootBranch!;
+    const c = await server.agent(credentialPath(core.store.root, s.id));
+    ok(await commit(c, projectId, { ...tx(id(), 1, [insert(0)]), branch: root }));
+    const { item } = await request(local, projectId, root);
+    core.store.apply(s.id, { kind: "ended", reason: "briefDone" });
+    core.credentials.drain(s.id);
+    return { root, item };
+  }
+
+  test("is marked: restored, it is left alone on the next load", async () => {
+    const { local, projectId } = await boot();
+    // A control root the load does sweep: merged with its co-writer live, both ended without a check.
+    const core = server.core;
+    const parent = (await open(core, local, projectId)).session;
+    const control = parent.rootBranch!;
+    const co = (await open(core, local, projectId, { root: control, parent: parent.id, role: "fixer" })).session;
+    for (const [s, at] of [[parent, 0], [co, 2]] as const) {
+      const c = await server.agent(credentialPath(core.store.root, s.id));
+      ok(await commit(c, projectId, { ...tx(id(), 1, [insert(at)]), branch: control }));
+    }
+    const first = await request(local, projectId, control);
+    expect(ok<{ archived: boolean }>(await local.call("review.merge", { itemId: first.item.id, expect: first.item.snapshot, idemKey: id(), acceptPending: true })).archived).toBe(false);
+    for (const s of [parent, co]) (core.store.apply(s.id, { kind: "ended", reason: "briefDone" }), core.credentials.drain(s.id));
+    // The root a person archives with its review open, then merges and restores (merged last: planned first).
+    const { root, item } = await reviewed(local, projectId);
+    ok(await local.call("branch.set", { projectId, txId: id(), author: "ann", branch: root, archived: true }));
+    ok(await local.call("review.merge", { itemId: item.id, expect: item.snapshot, idemKey: id(), acceptPending: true }));
+    ok(await local.call("branch.set", { projectId, txId: id(), author: "ann", branch: root, archived: false }));
+    // The next load.
+    ok(await local.call("project.close", { projectId }));
+    for (let i = 0; i < 200 && (await stateOf(local, projectId, control)) !== "archived"; i++) await new Promise((r) => setTimeout(r, 25));
+    expect(await stateOf(local, projectId, control)).toBe("archived");
+    expect(await stateOf(local, projectId, root)).not.toBe("archived");
+    expect((await archives(local, projectId, root)).map(([, author]) => author)).toEqual(["ann", "ann"]);
+  });
+});
