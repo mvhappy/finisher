@@ -15,6 +15,7 @@ import { Effect } from "effect";
 import type { CallMeta } from "../diagnostics.ts";
 import { finError } from "../errors.ts";
 import { MEDIA_MATTE_ENCODE, MEDIA_TEST_MATTE_PRODUCER, type MatteHost, TX_ID, matteFromLog } from "../jobs/kinds/media.matteEncode.ts";
+import { anotherBranch } from "./idem-author.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import type { MediaRpcDeps } from "./look.ts";
 import type { MatteStagings } from "./matte-staging.ts";
@@ -64,18 +65,24 @@ function waitFor(deps: MatteDeps, job: JobView, what: string): Effect.Effect<unk
   );
 }
 
-/** The answer of the record committed under `txId`, or `undefined` when there is none. */
-function fromLog(found: unknown, req: MatteEncodeRequest): Effect.Effect<unknown, FinError> | undefined {
+/**
+ * The answer of the record committed under `txId`, or `undefined` when there is none; held to
+ * the key's scope (D3: author, kind, this command, `matteFromLog`; then the branch, #340).
+ */
+function fromLog(deps: MatteDeps, found: unknown, req: MatteEncodeRequest): Effect.Effect<unknown, FinError> | undefined {
   const logged = matteFromLog(found, req.txId, req.author);
   if (logged === undefined) return undefined;
   if ("error" in logged) return Effect.fail(logged.error);
-  return Effect.succeed({ asset: logged.asset === "" ? null : logged.asset, path: logged.path, rev: logged.rev, txId: req.txId });
+  const answer = { asset: logged.asset === "" ? null : logged.asset, path: logged.path, rev: logged.rev, txId: req.txId };
+  return anotherBranch(req.txId, logged.rev, logged.branch, req.branch, (r) => deps.registry.resolveBranch(req.projectId, r)).pipe(
+    Effect.flatMap((e) => (e === undefined ? Effect.succeed(answer) : Effect.fail(e))),
+  );
 }
 
 /**
  * `media.matte.encode`. Errors: `JOB_PARAMS_INVALID` (a `txId` that is not plain), `PROJECT_NOT_FOUND`,
  * `BRANCH_NOT_FOUND`, `ASSET_NOT_FOUND`, `ASSET_TYPE_UNSUPPORTED` (not a video asset),
- * `ASSET_CHANGED`, `MATTE_PRODUCER_UNAVAILABLE`, `IDEM_KEY_REUSED`, `WAIT_TIMEOUT`, then the jobs'
+ * `ASSET_CHANGED`, `MATTE_PRODUCER_UNAVAILABLE`, `IDEM_KEY_REUSED` (the key another author, another kind, another command or another branch's write holds), `WAIT_TIMEOUT`, then the jobs'
  * own (`SHM_REFUSED`, `JOB_INPUT_INVALID`, `CODEC_UNAVAILABLE`, …). Answers `{asset, path, rev,
  * txId, frames, width, height, codec, backend}` (only the first four for a `txId` answered from
  * the log).
@@ -84,7 +91,7 @@ export function matteEncode(deps: MatteDeps, owner: JobOwner, meta: CallMeta, re
   return Effect.gen(function* () {
     if (!TX_ID.test(req.txId)) return yield* Effect.fail(finError("JOB_PARAMS_INVALID", "txId: letters, digits, _ and - only", { field: "txId" }));
     yield* deps.registry.ensure(req.projectId);
-    const logged = fromLog(yield* deps.registry.txGet(req.projectId, req.txId), req);
+    const logged = fromLog(deps, yield* deps.registry.txGet(req.projectId, req.txId), req);
     if (logged !== undefined) return yield* logged;
     const branch = yield* deps.registry.resolveBranch(req.projectId, req.branch);
     const src = yield* deps.registry.onBranch<MatteSource>(req.projectId, branch, (engine, b) => engine.matteSource(b, req.source));

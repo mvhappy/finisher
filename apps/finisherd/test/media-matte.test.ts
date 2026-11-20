@@ -116,7 +116,7 @@ describe("the kinds", () => {
     expect(validateJobParams(MEDIA_TEST_MATTE_PRODUCER, 1, { frames: 2, width: 64, height: 64 })).toMatchObject({ ok: true });
     const r = makeKindRegistry();
     const no = () => Effect.die(0);
-    registerMediaKinds(r, { serverData: "/sd", projects: { prepareMediaJob: no, dirOf: () => undefined, onBranch: no, snapshot: no, commit: no, txGet: no, branches: no, ensure: no } });
+    registerMediaKinds(r, { serverData: "/sd", projects: { prepareMediaJob: no, dirOf: () => undefined, onBranch: no, snapshot: no, commit: no, txGet: no, branches: no, ensure: no, resolveBranch: no } });
     expect(r.kind(MEDIA_MATTE_ENCODE)?.warm).toBe(false);
     expect(r.kind(MEDIA_TEST_MATTE_PRODUCER)?.warm).toBe(false);
   });
