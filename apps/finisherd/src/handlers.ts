@@ -418,8 +418,7 @@ export const HandlersLive = FinRpcs.toLayer(
         registry
           .subscribe(projectId, branch, fromRev, generation)
           .pipe(Stream.catchDefect((defect) => Stream.fail(toFinError(defect)))),
-      "patches.subscribe": ({ projectId, branch, fromRev, generation }) =>
-        patchStream(registry.subscribe, projectId, branch, fromRev, generation).pipe(Stream.catchDefect((defect) => Stream.fail(toFinError(defect)))),
+      "patches.subscribe": ({ projectId, branch, fromRev, generation }) => patchStream(registry.subscribe, projectId, branch, fromRev, generation).pipe(Stream.catchDefect((defect) => Stream.fail(toFinError(defect)))),
       "project.events": ({ projectId }) =>
         registry.events(projectId).pipe(Stream.catchDefect((defect) => Stream.fail(toFinError(defect)))),
       "project.status": ({ projectId }) => guard("project.status", registry.status(projectId)),
