@@ -547,3 +547,31 @@ fn a_head_the_store_cannot_catch_up_with_is_the_pages_error() {
         ("INVALID_FORMAT", &serde_json::json!(6))
     );
 }
+
+#[test]
+fn an_end_state_is_kept_across_a_snapshot() {
+    let e = env();
+    let s = store(&e);
+    // A snapshot row at rev 2 that holds the replay's state (a consistent store).
+    let at2 = s.project_at(MAIN, 2).unwrap();
+    let conn = Connection::open(s.db_path()).unwrap();
+    conn.execute(
+        "INSERT OR REPLACE INTO snapshots (branch, seq, json) VALUES (?1, 2, ?2)",
+        params![MAIN, serde_json::to_string(&at2).unwrap()],
+    )
+    .unwrap();
+    drop(conn);
+    let (_, rest) = s.patches_page_at(MAIN, 3, ALL, ALL).unwrap();
+    // Across it, ending at rev 3; then the rebuild of rev 3 would read row 3 (from the snapshot).
+    s.patches_page_at(MAIN, 1, 2, ALL).unwrap();
+    let conn = Connection::open(s.db_path()).unwrap();
+    conn.execute(
+        "UPDATE txs SET record_bytes = X'7B6E6F74206A736F6E' WHERE branch = ?1 AND seq = 3",
+        params![MAIN],
+    )
+    .unwrap();
+    drop(conn);
+    assert!(s.project_at(MAIN, 3).is_err());
+    let (_, page) = s.patches_page_at(MAIN, 3, ALL, ALL).unwrap();
+    assert_eq!(page, rest);
+}

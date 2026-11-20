@@ -669,5 +669,11 @@ one construction site is `open.rs` (not parked); `import/mod.rs` destructures `S
 - **Review (2026-11-20, Codex, two rounds).** The head is refreshed fallibly (`head_of` answered the
   cached head on a read error); an end state replayed across a snapshot of the lineage is not kept
   (a seeded `.fsnap` is trusted where the log's replay may differ, so another reader's first page
-  could start from a state its snapshot never had). Damage at the cursor on a hit: accepted.
+  could start from a state its snapshot never had); that guard was withdrawn after round 3 showed it
+  partial (K-5). Damage at the cursor on a hit: accepted.
+- **K-5** Decided (design review, 2026-11-20): a seed that disagrees with its log is a store `verify`
+  fails (`replay_matches_live`), and there the cold path has no single state per rev either
+  (`state_near_head` flips between rewind and replay as the head moves): kept end states stay the
+  replay's, documented on the method and in the spec; no snapshot-crossing guard (it cost healthy
+  stores an end state at every multiple of 200 and was partial). Seeded-rebuild checking: follow-up issue.
 - [ ] **7.4 Verify**: `cargo test -p fin-store`, clippy, fin-node compile, gates, the full set.
