@@ -259,6 +259,11 @@ export function opStream<T extends { readonly rev: number } = CommittedTx>(
           }
           if (inbox.length === 0) {
             if (stale !== undefined) {
+              // The budget holds whether or not the hub keeps sending (#320 review): then read again.
+              if (Date.now() >= staleUntil) {
+                stale = undefined;
+                continue;
+              }
               const now = yield* PubSub.takeUpTo(live, BATCH_RECORDS);
               const left = staleUntil - Date.now();
               const one = now.length > 0 || left <= 0 ? undefined : yield* Effect.timeoutOption(PubSub.take(live), left);
@@ -272,6 +277,10 @@ export function opStream<T extends { readonly rev: number } = CommittedTx>(
             inbox = [...more];
           }
           while (inbox.length > 0 && (fillTo === undefined || stale !== undefined) && ending === undefined && out.length < BATCH_RECORDS) {
+            if (stale !== undefined && Date.now() >= staleUntil) {
+              stale = undefined;
+              break;
+            }
             const before = known;
             ending = look(inbox.shift()!);
             // The hub moved past the held page's generation (a later rewind): it is read again now.

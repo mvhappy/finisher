@@ -237,4 +237,24 @@ describe("patches through the op stream's loop", () => {
     expect(seen).toEqual([10]);
     await Effect.runPromise(Fiber.interrupt(fiber));
   });
+
+  test("a steady flow of old notices does not hold a page past its budget", async () => {
+    const g0 = { incarnation: "i", n: 0 };
+    let release!: () => void;
+    const at: At = { generation: g0, head: 9, pad: 0, hold: Promise.resolve() };
+    const f = fake(at);
+    const ended = Effect.runPromise(Effect.flip(Stream.runDrain(opStream(f.deps as never, "p", "main", 9, g0, f.source))));
+    await sleep(50);
+    at.hold = new Promise<void>((r) => (release = r));
+    at.head = 10;
+    f.hubs.publishTx("p", rec(10), g0);
+    await sleep(50);
+    // A generation no marker ever explains, while duplicates keep the hub non-empty.
+    at.generation = { incarnation: "i", n: 1 };
+    const dup = setInterval(() => f.hubs.publishTx("p", rec(9), g0), 2);
+    release();
+    const result = await Promise.race([ended, sleep(3_000).then(() => "open" as const)]);
+    clearInterval(dup);
+    expect(result).toMatchObject({ code: "HISTORY_REWOUND", details: { reason: "GENERATION" } });
+  });
 });
