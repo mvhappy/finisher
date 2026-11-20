@@ -12,6 +12,7 @@ import type { RemoteListener } from "./net/remote.ts";
 import type { DevPlugin } from "./plugins/host/dev.ts";
 import type { EgressTestHooks } from "./plugins/host/egress.ts";
 import type { RegistryOptions } from "./projects.ts";
+import type { PreviewHarnessOptions } from "./http/harness.ts";
 
 export interface ServeOptions {
   readonly serverData: string;
@@ -48,4 +49,6 @@ export interface ServeOptions {
    * launcher passes them; `main` never does.
    */
   readonly plugins?: { readonly egress?: EgressTestHooks };
+  /** 6F Decision 24: `--preview-harness <dir>` (and `--preview-harness-remote`): `<dir>` at `/harness/`, cross-origin isolated. */
+  readonly previewHarness?: PreviewHarnessOptions;
 }

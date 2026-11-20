@@ -26,7 +26,8 @@ import { MINT_DEFAULT_SCOPES } from "./credentials.ts";
 import { HistoryUndoPayload } from "./history.ts";
 import { STREAM_RPCS } from "./diagnostics.ts";
 import { FinRpcs } from "./rpc.ts";
-import { HUMAN_ONLY, needsConfirmation, requiredScopes, ruleOf, SCOPES, WRITE_RPCS } from "./scopes.ts";
+import { needsConfirmation, requiredScopes, ruleOf, WRITE_RPCS } from "./scope-checks.ts";
+import { HUMAN_ONLY, SCOPES } from "./scopes.ts";
 
 const usage = { input: 10, output: 2, cacheRead: 100, cacheWrite: 0, reasoning: 1, moneyMicros: 42, costBasis: "reported", estimated: false } as const;
 const session = {

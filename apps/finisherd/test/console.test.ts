@@ -13,6 +13,8 @@ import { authDir } from "../src/auth/keys.ts";
 import { connectConsole } from "../src/console/client.ts";
 import { CONFIRM_TRIES } from "../src/console/confirm.ts";
 import {
+  ANALYSIS_CONFLICT_CODES,
+  ANALYSIS_UNAVAILABLE_CODES,
   CONFLICT_CODES,
   DENIED_CODES,
   exitCodeOf,
@@ -154,7 +156,7 @@ describe("dispatch and connection", () => {
   });
 
   test("exit codes mirror fin's (crates/fin/src/output_codes.rs)", () => {
-    const rs = ["output_codes.rs", "output_codes_agent.rs", "output_codes_media.rs"].map((f) => readFileSync(join(REPO, "crates/fin/src", f), "utf8")).join("\n");
+    const rs = ["output_codes.rs", "output_codes_agent.rs", "output_codes_media.rs", "output_codes_analysis.rs"].map((f) => readFileSync(join(REPO, "crates/fin/src", f), "utf8")).join("\n");
     const list = (name: string) => {
       const body = new RegExp(`const ${name}: &\\[&str\\] = &\\[([\\s\\S]*?)\\];`).exec(rs)![1]!.replace(/\/\/.*$/gm, "");
       return [...body.matchAll(/"([A-Z0-9_]+)"/g)].map((m) => m[1]);
@@ -170,6 +172,13 @@ describe("dispatch and connection", () => {
     same(VALIDATION_CODES, "VALIDATION_CODES", "AGENT_VALIDATION_CODES");
     same(MEDIA_VALIDATION_CODES, "MEDIA_VALIDATION_CODES");
     same(MEDIA_UNAVAILABLE_CODES, "MEDIA_UNAVAILABLE_CODES");
+    same(ANALYSIS_CONFLICT_CODES, "ANALYSIS_CONFLICT_CODES");
+    same(ANALYSIS_UNAVAILABLE_CODES, "ANALYSIS_UNAVAILABLE_CODES");
+  });
+
+  test("8C's model codes exit as the plan says (Task 13)", () => {
+    for (const code of ["MODEL_DOWNLOAD_FAILED", "MODEL_MISSING", "MODEL_IN_USE"]) expect(exitCodeOf(code), code).toBe(5);
+    expect(exitCodeOf("MODEL_HASH_MISMATCH")).toBe(4);
   });
 
   test("codes_reserved: 7G's reserved codes exit 3 (Task 1)", () => {

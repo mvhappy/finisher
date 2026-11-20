@@ -1,0 +1,66 @@
+//! The raster exports of the main build (Task 10, Decision 16): thin wrappers over
+//! [`crate::core::rasters`]. An answer is a plain object with the pixels as a `Uint8Array`
+//! (`rgba`, premultiplied RGBA8); a refusal is thrown as the core error's `{code, message,
+//! details, fix?}`, so the raster worker tells a refusal from a trap (a `WebAssembly.RuntimeError`).
+
+use fin_core::CoreError;
+use js_sys::{JSON, Reflect, Uint8Array};
+use serde_json::{Value, json};
+use wasm_bindgen::prelude::*;
+
+use crate::core::rasters;
+
+/// `e` as the object a refusal is thrown as.
+fn thrown(e: &CoreError) -> JsValue {
+    serde_json::to_string(e)
+        .ok()
+        .and_then(|text| JSON::parse(&text).ok())
+        .unwrap_or_else(|| JsValue::from_str(&e.message))
+}
+
+/// `meta` as an object, with `rgba` set to a copy of `rgba`.
+fn answer(meta: &Value, rgba: &[u8]) -> Result<JsValue, JsValue> {
+    let o = JSON::parse(&meta.to_string())?;
+    Reflect::set(&o, &JsValue::from_str("rgba"), &Uint8Array::from(rgba))?;
+    Ok(o)
+}
+
+/// An image layer's raster: `{width, height, colour: "srgb" | "displayP3", orientation,
+/// warnings, rgba}` (the look's decode, `fin_graphics::image::decode`).
+#[wasm_bindgen(js_name = rasterImage)]
+pub fn raster_image(bytes: &[u8]) -> Result<JsValue, JsValue> {
+    let img = rasters::image(bytes).map_err(|e| thrown(&e))?;
+    let meta = json!({
+        "width": img.width,
+        "height": img.height,
+        "colour": rasters::colour_name(img.colour),
+        "orientation": img.orientation_applied,
+        "warnings": img.warnings,
+    });
+    answer(&meta, &img.rgba8_premultiplied)
+}
+
+/// An SVG layer's raster at `scale` behind `verdict` (the `media.svgVerdict` answer as JSON;
+/// absent or not a pass: `LAYER_UNAVAILABLE {reason: svgUnchecked}`): `{width, height,
+/// display: {width, height}, fonts, rgba}`.
+#[wasm_bindgen(js_name = rasterSvg)]
+pub fn raster_svg(bytes: &[u8], verdict: Option<String>, scale: f64) -> Result<JsValue, JsValue> {
+    let pass = match verdict.as_deref() {
+        Some(v) => rasters::verdict_pass(v).map_err(|e| thrown(&e))?,
+        None => None,
+    };
+    let r = rasters::svg(bytes, pass.as_ref(), scale).map_err(|e| thrown(&e))?;
+    let meta = json!({
+        "width": r.size.width,
+        "height": r.size.height,
+        "display": { "width": r.display.width, "height": r.display.height },
+        "fonts": r.fonts,
+    });
+    answer(&meta, &r.rgba)
+}
+
+/// The BLAKE3 (hex) of `bytes`: what an SVG verdict names.
+#[wasm_bindgen(js_name = blake3Hex)]
+pub fn blake3_hex(bytes: &[u8]) -> String {
+    rasters::blake3_hex(bytes)
+}
