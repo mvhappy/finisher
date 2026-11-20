@@ -578,7 +578,7 @@ describe("archive races (#307 review)", () => {
     expect(writes).toEqual(["ma.archive:true", "ma.unarchive:false"]);
   });
 
-  test("a restore that fails leaves archived true, and the same key's retry restores it (#307 re-review)", async () => {
+  test("a restore that fails leaves archived true; the same key's retry never un-archives (#307 re-review)", async () => {
     const live: string[] = [];
     const writes: string[] = [];
     let failRestore = true;
@@ -602,11 +602,12 @@ describe("archive races (#307 review)", () => {
     // The answer says what the branch is: still archived, with a live co-writer on it.
     expect(first.archived).toBe(true);
     expect(await state(f, f.shared)).toBe("archived");
-    // The same key again: the merge answers from its record and the archive's compensation is retried.
+    // The same key again: the merge answers from its record; the archive in effect may be a
+    // person's, so a retry never un-archives it.
     const again = await run(mergeReview(f.w, person, { itemId: a.id, expect: first.item.snapshot!, idemKey: "mr" }));
-    expect(again.archived).toBe(false);
-    expect(await state(f, f.shared)).not.toBe("archived");
-    expect(writes.filter((w) => w.endsWith(":false"))).toEqual(["mr.unarchive:false", "mr.unarchive:false"]);
+    expect(again.archived).toBe(true);
+    expect(await state(f, f.shared)).toBe("archived");
+    expect(writes.filter((w) => w.endsWith(":false"))).toEqual(["mr.unarchive:false"]);
   });
 });
 

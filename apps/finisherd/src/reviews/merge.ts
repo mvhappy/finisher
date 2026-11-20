@@ -109,8 +109,8 @@ function engineMerge(w: ReviewWorkflow, c: Caller, item: ReviewItem, include: Re
  * live; whether it did. A single writer's source keeps the single-author rule (archived while
  * its session is idle). A writer that went live between the live writers' read and the archive
  * (a co-writer's join, whose second look refuses an archived root) un-archives it
- * (`<idemKey>.unarchive`); a restore that fails is tried again by the same key's retry. The
- * answer is the branch's state. Never fails the merge: a refused archive (a branch-limited
+ * (`<idemKey>.unarchive`); a restore that fails leaves it archived (`true`, recorded), for a
+ * person to restore; a retry never un-archives. The answer is the branch's state. Never fails the merge: a refused archive (a branch-limited
  * reviewer's guard) is `false`.
  */
 function archiveIfFinished(w: ReviewWorkflow, c: Caller, item: ReviewItem, idemKey: string): Effect.Effect<boolean> {
@@ -127,14 +127,19 @@ function archiveIfFinished(w: ReviewWorkflow, c: Caller, item: ReviewItem, idemK
       }
       return sessions.size >= 2 && live.length > 0;
     };
-    // Archived and now shared with a live writer (a restore that failed before): restored again;
-    // the answer is the branch's state either way.
+    // This merge's own archive undone for a writer that joined meanwhile; a restore that fails
+    // (the name taken meanwhile) leaves the branch archived, recorded so, for a person to restore.
     const restore = Effect.suspend(() =>
-      Effect.andThen(Effect.ignore(set(false)), () => Effect.map(w.engine.branches(item.projectId), (bs) => bs.find((b) => b.id === source.id)?.state === "archived")),
+      Effect.andThen(Effect.ignore(set(false)), () =>
+        Effect.flatMap(w.engine.branches(item.projectId), (bs) =>
+          bs.find((b) => b.id === source.id)?.state === "archived" ? Effect.as(w.observeArchived(item.projectId, source.id, principalKey(c.principal)), true) : Effect.succeed(false),
+        ),
+      ),
     );
+    // A retry never un-archives: the archive in effect may be a person's.
+    if (source.state === "archived") return true;
     const plan: ReviewPlan = yield* w.planner.now(item.projectId, item.source!, item.target!);
     const authors = plan.entries.filter((e) => e.branch === source.id).map((e) => e.author);
-    if (source.state === "archived") return shared(authors, w.liveWriters(item.projectId, source.id)) ? yield* restore : true;
     if (plan.truncated || plan.entries.some((e) => LEFT.has(e.status))) return false;
     const live = w.liveWriters(item.projectId, source.id);
     if (shared(authors, live)) return false;
