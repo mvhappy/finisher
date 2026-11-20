@@ -270,13 +270,15 @@ export function opStream<T extends { readonly rev: number } = CommittedTx>(
           while (inbox.length > 0 && (fillTo === undefined || stale !== undefined) && ending === undefined && out.length < BATCH_RECORDS) {
             ending = look(inbox.shift()!);
             if (stale !== undefined && ending === undefined && sameAs(stale.generation, known)) {
-              // Its marker came: the held page goes out before the items after it.
+              // Its marker came: the held page goes out before the items after it; a rev the hub
+              // named while it was held, past the page, is still read.
+              const want = fillTo;
               mismatches = 0;
               ending = take(stale);
               stale = undefined;
+              if (ending === undefined && want !== undefined && last < want) fillTo = want;
             }
           }
-          if (stale !== undefined && inbox.length === 0) stale = undefined;
         }
       });
       const batches = Stream.fromEffectRepeat(next);

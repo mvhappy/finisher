@@ -12,14 +12,17 @@ const rec = (rev: number) => ({ rev, tx: { txId: `t${rev}`, branch: "main" }, bi
 const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
 
 /** A fake engine whose pages honour `maxBytes` (at least one patch), counted, optionally held. */
-function fake(at: { generation: Generation; head: number; pad: number; hold?: Promise<void> }) {
-  const hubs = new Hubs(16);
+type At = { generation: Generation; head: number; pad: number; hold?: Promise<void>; closed?: boolean; afterRead?: (() => void) | undefined };
+function fake(at: At, capacity = 16) {
+  const hubs = new Hubs(capacity);
   let reads = 0;
   const source: StreamSource<Patch> = {
     key: "patches",
     live: false,
     page: async (_e, _b, after) => {
       reads += 1;
+      // A read started after the engine closed fails; one in flight before it finishes.
+      if (at.closed === true) throw engineEvicted("p", "closed");
       await at.hold;
       const patches: Patch[] = [];
       let chars = 0;
@@ -30,7 +33,9 @@ function fake(at: { generation: Generation; head: number; pad: number; hold?: Pr
         patches.push(p);
         chars += size;
       }
-      return JSON.stringify({ generation: at.generation, patches });
+      const answer = JSON.stringify({ generation: at.generation, patches });
+      at.afterRead?.();
+      return answer;
     },
   };
   const engine = { head: async () => at.head } as never;
@@ -149,6 +154,58 @@ describe("patches through the op stream's loop", () => {
     f.hubs.rewind("p", "main", 11, historyRewound({ branch: "main", rev: 11 }), g1);
     f.hubs.endAll("p", 0, () => engineEvicted("p", "closed"));
     at.generation = g1;
+    release();
+    expect(await ended).toMatchObject({ code: "ENGINE_CLOSED" });
+    expect(seen).toEqual([10]);
+  });
+
+  test("a held empty page taken on a replayed marker keeps the rev the hub then named", async () => {
+    const g0 = { incarnation: "i", n: 0 };
+    const g1 = { incarnation: "i", n: 1 };
+    let release!: () => void;
+    const at = { generation: g0, head: 9, pad: 0, hold: Promise.resolve() as Promise<void> };
+    const f = fake(at, 1);
+    const seen: number[] = [];
+    const fiber = Effect.runFork(Stream.runForEach(opStream(f.deps as never, "p", "main", 9, g0, f.source), (p) => Effect.sync(() => seen.push(p.rev))));
+    await sleep(50);
+    at.hold = new Promise<void>((r) => (release = r));
+    at.head = 10;
+    f.hubs.publishTx("p", rec(10), g0);
+    await sleep(50);
+    // Rev 10 is rewound: the page comes back empty at g1; the new rev 10's notice displaces the marker.
+    at.head = 9;
+    at.generation = g1;
+    f.hubs.rewind("p", "main", 10, historyRewound({ branch: "main", rev: 10 }), g1);
+    f.hubs.publishTx("p", rec(10), g1);
+    // The held read saw the log before the new rev 10 was written: it holds none; later reads do.
+    (at as At).afterRead = () => {
+      at.head = 10;
+      (at as At).afterRead = undefined;
+    };
+    release();
+    await sleep(400);
+    expect(seen).toEqual([10]);
+    await Effect.runPromise(Fiber.interrupt(fiber));
+  });
+
+  test("the held page waits through more than one batch of hub items for its marker", async () => {
+    const g0 = { incarnation: "i", n: 0 };
+    const g1 = { incarnation: "i", n: 1 };
+    let release!: () => void;
+    const at: { generation: Generation; head: number; pad: number; hold: Promise<void>; closed?: boolean } = { generation: g0, head: 9, pad: 0, hold: Promise.resolve() };
+    const f = fake(at, 1024);
+    const seen: number[] = [];
+    const ended = Effect.runPromise(Effect.flip(Stream.runForEach(opStream(f.deps as never, "p", "main", 9, g0, f.source), (p) => Effect.sync(() => seen.push(p.rev)))));
+    await sleep(50);
+    at.hold = new Promise<void>((r) => (release = r));
+    at.head = 10;
+    f.hubs.publishTx("p", rec(10), g0);
+    await sleep(50);
+    for (let i = 0; i < 300; i++) f.hubs.publishTx("p", rec(10), g0);
+    f.hubs.rewind("p", "main", 11, historyRewound({ branch: "main", rev: 11 }), g1);
+    f.hubs.endAll("p", 0, () => engineEvicted("p", "closed"));
+    at.generation = g1;
+    at.closed = true;
     release();
     expect(await ended).toMatchObject({ code: "ENGINE_CLOSED" });
     expect(seen).toEqual([10]);
