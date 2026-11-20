@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { runCheck } from "./check.ts";
 import { renderReport } from "./report.ts";
 import { findRunDir, readResults, ResultError, TASK_ID } from "./results.ts";
-import { evalPlan, evalResume, evalRun, type Terminal } from "./run.ts";
+import { evalClean, evalPlan, evalResume, evalRun, type Terminal } from "./run.ts";
 
 /** Each command, what it does and the plan 7H task that builds it (`null`: built). */
 export const COMMANDS = {
@@ -17,6 +17,7 @@ export const COMMANDS = {
   report: { about: "write the per-task report of a run: report <runId> [--against <runId>]", task: null },
   check: { about: "validate tasks: schema, fixtures, oracle and null solution (--task <id>)", task: null },
   fixtures: { about: "fetch, derive or locate a fixture in the cache: fixtures fetch|derive|path <id>", task: null },
+  clean: { about: "remove a run's server data kept outside archive/ (and stop its server): clean <runId>", task: null },
 } as const;
 
 type Command = keyof typeof COMMANDS;
@@ -60,6 +61,7 @@ export function main(argv: readonly string[], out: Out, ctx: Context = {}): numb
   if (cmd === "plan") return evalPlan(rest, out, root);
   if (cmd === "run") return evalRun(rest, out, root, ctx.terminal);
   if (cmd === "resume") return evalResume(rest, out, root);
+  if (cmd === "clean") return evalClean(rest, out, root);
   if (cmd === "check") return runCheck(rest.includes("--root") ? rest : [...rest, "--root", root], out);
   out.error(`eval ${cmd}: not implemented yet (plan 7H Task ${COMMANDS[cmd as Command].task})`);
   return 1;
