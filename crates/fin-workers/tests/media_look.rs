@@ -16,8 +16,8 @@ use fin_jobs::{HostMsg, Role};
 use fin_media::jobs::{LookFrame, LookResult, LookSource};
 use fin_media::testing::{Rect, read_id_rgba};
 use media_support::{
-    Fixture, OUT, gpu_or_skip, make_proxy, psnr_rgb, r, read_png, read_png_typed, ssim_luma, worker_env,
-    write_params,
+    Fixture, OUT, gpu_or_skip, make_proxy, psnr_rgb, r, read_png, read_png_typed, ssim_luma,
+    worker_env, write_params,
 };
 use serde_json::Value;
 use support::{Ev, Job, Proc, Run, no_calls, spawn_with};

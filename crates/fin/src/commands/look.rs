@@ -207,13 +207,18 @@ mod tests {
         assert_eq!(fit_size(4000, 2001, 2000, u32::MAX), Some((2000, 1001)));
         assert_eq!(fit_size(8192, 1, 2000, P), Some((2000, 1)));
         assert_eq!(fit_size(1, 8192, 2000, P), Some((1, 2000)));
-        assert_eq!(fit_size(u32::MAX, u32::MAX - 1, 2000, P), Some((1125, 1125)));
+        assert_eq!(
+            fit_size(u32::MAX, u32::MAX - 1, 2000, P),
+            Some((1125, 1125))
+        );
     }
 
     #[test]
     fn every_default_fit_is_the_largest_within_both_caps() {
         let short_of = |lf: u64, l: u64, s: u64| ((2 * s * lf + l) / (2 * l)).max(1);
-        let sides = (1..=8192u32).step_by(97).chain([2000, 2001, 1500, 1125, 1126, 4095, 4096, 8192]);
+        let sides = (1..=8192u32)
+            .step_by(97)
+            .chain([2000, 2001, 1500, 1125, 1126, 4095, 4096, 8192]);
         let sides: Vec<u32> = sides.collect();
         for &w in &sides {
             for &h in &sides {

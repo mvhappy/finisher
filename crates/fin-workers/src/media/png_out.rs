@@ -14,7 +14,12 @@ pub fn opaque(rgba: &[u8]) -> bool {
 }
 
 /// Encodes `rgba` (8-bit RGBA, `width * height * 4` bytes) as a PNG into `w`.
-pub fn encode<W: Write>(w: W, width: u32, height: u32, rgba: &[u8]) -> Result<(), png::EncodingError> {
+pub fn encode<W: Write>(
+    w: W,
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+) -> Result<(), png::EncodingError> {
     let rgb;
     let (colour, data) = if opaque(rgba) {
         rgb = rgba
@@ -66,12 +71,17 @@ mod tests {
 
     /// The colour type and the pixels, expanded to RGBA.
     fn decode(bytes: &[u8]) -> (png::ColorType, Vec<u8>) {
-        let mut r = png::Decoder::new(std::io::Cursor::new(bytes)).read_info().unwrap();
+        let mut r = png::Decoder::new(std::io::Cursor::new(bytes))
+            .read_info()
+            .unwrap();
         let mut buf = vec![0; r.output_buffer_size().unwrap()];
         let info = r.next_frame(&mut buf).unwrap();
         buf.truncate(info.buffer_size());
         let rgba = match info.color_type {
-            png::ColorType::Rgb => buf.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
+            png::ColorType::Rgb => buf
+                .chunks_exact(3)
+                .flat_map(|p| [p[0], p[1], p[2], 255])
+                .collect(),
             png::ColorType::Rgba => buf,
             other => panic!("colour type {other:?}"),
         };
@@ -90,7 +100,11 @@ mod tests {
             assert_eq!(back, rgba, "{w}x{h}");
             // Stored: 3 B/px plus a filter byte a row, plus framing under 4 KiB.
             let stored = 3 * w as usize * h as usize + h as usize;
-            assert!(bytes.len() <= stored + 4096, "{w}x{h}: {} bytes", bytes.len());
+            assert!(
+                bytes.len() <= stored + 4096,
+                "{w}x{h}: {} bytes",
+                bytes.len()
+            );
             assert!(bytes.len() < BYTE_CAP, "{w}x{h}: {} bytes", bytes.len());
         }
     }
