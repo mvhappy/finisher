@@ -231,7 +231,7 @@ fn partial_group(group_id: &str, found: usize, expected: usize) -> StoreError {
     CoreError::new(
         "IDEM_KEY_REUSED",
         format!(
-            "drop group {group_id} holds {found} records, not the {expected} this request writes"
+            "drop group {group_id} does not hold the {expected} records this request writes ({found} found)"
         ),
     )
     .with_details(json!({
