@@ -26,6 +26,7 @@ export const SAMPLE_PAYLOADS: { readonly [T in FinRpcTag]: Record<string, unknow
   "auth.credential.rotateMaster": {},
   "project.create": { dir: "/nowhere/never-created", name: "X", rate: "30" },
   "project.open": { dir: "/nowhere/never-opened" },
+  "project.list": {},
   "asset.probe": { projectId: P, path: "/nowhere/a.png" },
   "tx.commit": { projectId: P, tx: {}, generation: { incarnation: "i", n: 0 } },
   "snapshot.get": { projectId: P, branch: "main" },
