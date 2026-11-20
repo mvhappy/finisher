@@ -232,12 +232,11 @@ describe("the backstop and a Bash error result (7D Task 20, review B1)", () => {
   const use = (id: string, input: Record<string, unknown> = { command: "exit 1" }) => dec({ type: "assistant", session_id: "s", parent_tool_use_id: null, message: { id: "m", model: "claude-opus-5-5", role: "assistant", content: [{ type: "tool_use", id, name: "Bash", input }] } });
   const result = (id: string, meta?: unknown) => dec({ type: "user", session_id: "s", parent_tool_use_id: null, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "x", is_error: true }] }, ...(meta === undefined ? {} : { tool_result_meta: meta }) });
   const plan = (mode: "auto" | "manual") => ({ mode, tools: ["Bash", "Skill"], mcpTools: [], asked: mode === "auto" ? [] : ["Bash", "Skill"] });
-  const prompts = (o: { prompted?: string[]; approved?: string[]; refused?: string[] } = {}) => ({
+  const prompts = (o: { prompted?: string[]; approved?: string[] } = {}) => ({
     asked: () => false,
     turnEnded: () => undefined,
     prompted: (id: string) => (o.prompted ?? []).includes(id),
     approved: (id: string) => (o.approved ?? []).includes(id),
-    refused: (id: string) => (o.refused ?? []).includes(id),
   });
 
   test("an error result of a Bash call that ran is a completion: stray in manual mode, recorded in auto mode", () => {
@@ -253,24 +252,54 @@ describe("the backstop and a Bash error result (7D Task 20, review B1)", () => {
     expect(auto.map(result("t3"))[0]).toEqual({ type: "harnessDecision", providerId: "t3", decision: "allow", by: "harness" });
   });
 
-  test("an error result the CLI marks as no execution, Finisher's own deny, a rejected background call and an interrupt are not", () => {
-    const m = new LineMapper(undefined, prompts({ prompted: ["t5"], refused: ["t5"] }), plan("manual"));
+  test("only the CLI's own mark says a Bash call did not run (review of 7D Task 20)", () => {
+    const m = new LineMapper(undefined, prompts({ prompted: ["t5", "t5m"] }), plan("manual"));
     // 2.1.321's own mark of a refusal (`tool_result_meta`, recorded s2a).
     m.map(use("t4"));
     expect(m.unapproved(result("t4", [{ id: "t4", non_execution_kind: "permission-rule" }]))).toBeNull();
     // Another call's mark names nothing here.
     m.map(use("t4b"));
     expect(m.unapproved(result("t4b", [{ id: "t4", non_execution_kind: "permission-rule" }]))).toMatchObject({ toolUseId: "t4b" });
+    // Finisher denied it, but a hook ran it while the prompt waited: no mark, a completion.
     m.map(use("t5"));
-    expect(m.unapproved(result("t5"))).toBeNull();
+    expect(m.unapproved(result("t5"))).toEqual({ tool: "Bash", toolUseId: "t5", why: "notAllowed" });
+    // Finisher's deny as the CLI writes it (2.1.321 `permission.jsonl`): marked.
+    m.map(use("t5m"));
+    expect(m.unapproved(result("t5m", [{ id: "t5m", non_execution_kind: "permission-rule", permission_decision: { decision: "reject", source: "user_reject" } }]))).toBeNull();
+    // A background-flagged call: the flag is the model's, so only the mark counts.
     m.map(use("t6", { command: "sleep 9", run_in_background: true }));
-    expect(m.unapproved(result("t6"))).toBeNull();
-    m.map(use("t7"));
-    expect(m.unapproved(result("t7"), true)).toBeNull();
+    expect(m.unapproved(result("t6"))).toEqual({ tool: "Bash", toolUseId: "t6", why: "unapproved" });
+    m.map(use("t6m", { command: "sleep 9", run_in_background: true }));
+    expect(m.unapproved(result("t6m", [{ id: "t6m", non_execution_kind: "permission-rule" }]))).toBeNull();
+    // The CLI marks the call its interrupt stopped (2.1.321 `interrupt.jsonl`); an unmarked one
+    // that finished while the interrupt was in flight is a completion (agent-claude-auto).
+    m.map(use("t7m"));
+    expect(m.unapproved(result("t7m", [{ id: "t7m", non_execution_kind: "user-rejected" }]))).toBeNull();
     // The CLI's own denial line.
     m.map(dec({ type: "system", subtype: "permission_denied", tool_name: "Bash", tool_use_id: "t8", decision_reason_type: "classifier" }));
     m.map(use("t8"));
     expect(m.unapproved(result("t8"))).toBeNull();
+  });
+
+  test("an interrupt in flight changes nothing: the session feeds the backstop no interrupt flag", () => {
+    // The runtime closes the run when the interrupt starts, so a kill then shows in no node:
+    // the wiring is checked here (review of 7D Task 20: an interrupted call is judged by the CLI's mark only).
+    const src = readFileSync(new URL("../src/agent/claude/session.ts", import.meta.url), "utf8");
+    expect(src).toMatch(/this\.#map\.unapproved\(l\);/);
+    const m = new LineMapper(undefined, prompts({ prompted: ["t7"] }), plan("manual"));
+    m.map(use("t7"));
+    expect(m.map(result("t7"), true).find((e) => e.type === "toolCompleted")).toBeDefined();
+    expect(m.unapproved(result("t7"))).toEqual({ tool: "Bash", toolUseId: "t7", why: "notAllowed" });
+  });
+
+  test("auto mode: an unmarked background or interrupted call that completes is the CLI's own allow, recorded", () => {
+    const auto = new LineMapper(undefined, prompts(), plan("auto"));
+    auto.map(use("a1", { command: "sleep 9", run_in_background: true }));
+    expect(auto.map(result("a1"))[0]).toEqual({ type: "harnessDecision", providerId: "a1", decision: "allow", by: "harness" });
+    auto.map(use("a2"));
+    expect(auto.map(result("a2"), true)[0]).toEqual({ type: "harnessDecision", providerId: "a2", decision: "allow", by: "harness" });
+    auto.map(use("a3"));
+    expect(auto.map(result("a3", [{ id: "a3", non_execution_kind: "user-rejected" }]), true).filter((e) => e.type === "harnessDecision")).toEqual([]);
   });
 });
 
@@ -329,5 +358,33 @@ describe("the backstop's nits (review of 7D Task 20)", () => {
     const manual = new LineMapper(undefined, port2 as never, { mode: "manual", tools: ["Skill"], mcpTools: ["mcp__finisher__approve"], asked: ["Skill"] });
     manual.map(use("t3", "Skill", input));
     expect(manual.unapproved(done("t3"))).toBeNull();
+  });
+
+  test("an id-less allow covers one call: a second unprompted call of the same command is stray; a turn's end clears it", async () => {
+    const { claudePermissions } = await import("../src/agent/claude/permissions.ts");
+    const input = { command: "make build" };
+    const approve = (rpc: number) => ({ subtype: "mcp_message" as const, server_name: "finisher", message: { jsonrpc: "2.0", id: rpc, method: "tools/call", params: { name: "approve", arguments: { tool_name: "Bash", input } } } });
+    const answer = (port: ReturnType<typeof claudePermissions>, cli: string, rpc: number, allow: boolean) => {
+      const ev = port.request(cli, approve(rpc)).events!.find((e) => e.type === "request")!;
+      port.respond((ev as { id: string }).id, { kind: "approval", allow });
+    };
+    for (const mode of ["auto", "manual"] as const) {
+      const port = claudePermissions();
+      answer(port, "m1", 1, true);
+      const m = new LineMapper(undefined, port as never, { mode, tools: ["Bash"], mcpTools: ["mcp__finisher__approve"], asked: mode === "manual" ? ["Bash"] : [] });
+      m.map(use("b1", "Bash", input));
+      expect(m.unapproved(done("b1")), mode).toBeNull();
+      // Asked again of the same call: still the one it was allowed for.
+      expect(port.approved!("b1", "Bash", input), mode).toBe(true);
+      m.map(use("b2", "Bash", input));
+      expect(m.unapproved(done("b2")), mode).toEqual({ tool: "Bash", toolUseId: "b2", why: "notAllowed" });
+    }
+    // An allow unused at the turn's end does not carry into the next turn.
+    const port = claudePermissions();
+    answer(port, "m2", 2, true);
+    port.turnEnded!();
+    const m = new LineMapper(undefined, port as never, { mode: "manual", tools: ["Bash"], mcpTools: ["mcp__finisher__approve"], asked: ["Bash"] });
+    m.map(use("b3", "Bash", input));
+    expect(m.unapproved(done("b3"))).toEqual({ tool: "Bash", toolUseId: "b3", why: "unapproved" });
   });
 });

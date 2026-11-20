@@ -309,12 +309,28 @@ describe("a Bash call that exits non-zero is a completion (review B1)", () => {
     expect(killed(s1.id)).toEqual([]);
   }, 60_000);
 
-  withFake("non-executions: a background call the CLI rejects before any prompt", async () => {
-    // `run_in_background` under `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`: rejected before any prompt.
+  withFake("a background-flagged call is judged by the CLI's mark only: the unmarked rejection is a completion", async () => {
+    // `run_in_background` under `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`: rejected before any
+    // prompt, with no `non_execution_kind` recorded for it; the flag is the model's, so in manual
+    // mode the call counts as run and nothing allowed it.
     const bg = await claudeServer(turn(bash("d2", "sleep 30", { input: { command: "sleep 30", run_in_background: true } })), { autoMode: false });
     const s2 = await start(bg);
-    expect((await settle(s2.id)).status).toBe("idle");
-    expect(killed(s2.id)).toEqual([]);
+    await settle(s2.id);
+    expect(killed(s2.id)).toEqual([expect.objectContaining({ tool: "Bash", toolUseId: "d2", why: "unapproved" })]);
+  }, 60_000);
+
+  withFake("manual: a hook runs the command while its prompt waits, the person denies mid-run, it exits 1: killed", async () => {
+    // The command waits for the deny (`go`), so it is still running when the answer lands.
+    const go = join(tmp, "go");
+    const command = `i=0; while [ ! -e '${go}' ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i+1)); done; exit 1`;
+    const r = await claudeServer(turn(bash("h1", command, { hookAnswersFirst: true })), { autoMode: false });
+    const s = await start(r);
+    const card = await openCard(s.id);
+    ok(await confirmed(r.owner, "agent.approval.answer", { id: card.id, decision: "deny" }));
+    writeFileSync(go, "");
+    await settle(s.id);
+    expect(killed(s.id)).toEqual([expect.objectContaining({ tool: "Bash", toolUseId: "h1", why: "notAllowed" })]);
+    expect(errorsOf(s.id)[0]).toMatchObject({ code: "PROVIDER_PROTOCOL", details: { reason: "unapprovedTool" } });
   }, 60_000);
 
   withFake("manual: an interrupt while a Bash prompt waits ends the turn as interrupted, nothing killed", async () => {

@@ -69,9 +69,19 @@ impl Runner {
             .as_str()
             .unwrap_or_default()
             .to_string();
-        let (content, is_error) = if !allowed {
-            ("Permission to use Bash has been denied.".to_string(), true)
-        } else if background(ask) {
+        if !allowed {
+            // The CLI's mark of a call the host denied (2.1.321 `permission.jsonl`): not run.
+            let meta = json!([{"id": tool_use_id, "non_execution_kind": "permission-rule",
+                "permission_decision": {"decision": "reject", "source": "user_reject"}}]);
+            self.tool_result_meta(
+                tool_use_id,
+                "Permission to use Bash has been denied.",
+                true,
+                Some(meta),
+            );
+            return;
+        }
+        let (content, is_error) = if background(ask) {
             let (shell, args) = login_shell(&command);
             let started = std::process::Command::new(&shell)
                 .args(&args)
@@ -116,13 +126,29 @@ impl Runner {
     /// The call's `tool_result`, in the transcript too (as the CLI writes it): an answered call
     /// is never dangling for a resume nor given an error result by an interrupt.
     pub(super) fn tool_result(&mut self, tool_use_id: &str, content: &str, is_error: bool) {
-        self.emit_conversation(&json!({
+        self.tool_result_meta(tool_use_id, content, is_error, None);
+    }
+
+    /// `tool_result` with the CLI's `tool_result_meta` (its `non_execution_kind` marks a call it
+    /// did not run, verified on 2.1.321, s2a).
+    pub(super) fn tool_result_meta(
+        &mut self,
+        tool_use_id: &str,
+        content: &str,
+        is_error: bool,
+        meta: Option<Value>,
+    ) {
+        let mut line = json!({
             "type": "user", "session_id": self.session_id, "parent_tool_use_id": null,
             "uuid": fresh_uuid(),
             "message": {"role": "user", "content": [
                 {"type": "tool_result", "tool_use_id": tool_use_id, "content": content, "is_error": is_error},
             ]},
-        }));
+        });
+        if let Some(meta) = meta {
+            line["tool_result_meta"] = meta;
+        }
+        self.emit_conversation(&line);
     }
 }
 

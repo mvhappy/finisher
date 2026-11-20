@@ -201,7 +201,10 @@ impl Runner {
     }
 
     fn refuse(&mut self, ask: &Ask, tool_use_id: &str, text: &str) {
-        self.tool_result(tool_use_id, text, true);
+        // Marked as not run, as the recorded CLI-side refusal is (2.1.321 s2a).
+        let meta = json!([{"id": tool_use_id, "non_execution_kind": "permission-rule",
+            "permission_decision": {"decision": "reject", "source": "config", "reason_type": "other"}}]);
+        self.tool_result_meta(tool_use_id, text, true, Some(meta));
         self.deny(ask, tool_use_id);
         self.observed.push(
             "cliRefused",

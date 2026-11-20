@@ -624,24 +624,35 @@ describe("Git Bash on Windows (7D Task 20, AM-14)", () => {
 });
 
 describe("the providers line names the unconfined-Bash residual (7D Task 20, review S3)", () => {
-  const warned = async (cache?: unknown) => {
+  const warned = async (cache?: unknown, o: { cli?: string; bashSandbox?: false } = {}) => {
     const d = sandboxDeps();
     if (cache !== undefined) {
       mkdirSync(join(d.serverData, "agents"), { recursive: true });
       writeFileSync(join(d.serverData, "agents", "claude-probe.json"), JSON.stringify(cache));
     }
-    // No CLI on this `PATH`: the line has a problem, and the residuals' warning all the same.
-    const info = await Effect.runPromise(claudeProviderInfo({ sandbox: d, pathEnv: join(tmp, "nowhere") }));
+    invalidateClaudeDetection();
+    // No CLI on this `PATH` unless `cli`: the line has a problem, and the residuals' warning all the same.
+    const settings = () => ({ enabled: true, ...(o.bashSandbox === undefined ? {} : { bashSandbox: o.bashSandbox }) });
+    const info = await Effect.runPromise(claudeProviderInfo({ sandbox: d, pathEnv: o.cli ?? join(tmp, "nowhere"), settings }));
     return (info.warnings ?? []).map((w) => w.message).join(" ");
   };
-  const entry = (proof?: "pass" | "fail") => ({ version: "2.1.322", flagsHash: "h", os: process.platform, result: { version: "2.1.322", permissionPath: "stdio", tools: [], models: [], capabilities: [], bashSandbox: { enabled: true, ...(proof === undefined ? {} : { proof }) } } });
+  const entry = (proof?: "pass" | "fail", version = "2.1.322") => ({ version, flagsHash: "h", os: process.platform, result: { version, permissionPath: "stdio", tools: [], models: [], capabilities: [], bashSandbox: { enabled: true, ...(proof === undefined ? {} : { proof }) } } });
 
-  test("named while no probe proved the sandbox on this host; not once one did", async () => {
+  test("named unless a probe proved the sandbox for the detected CLI version", async () => {
     expect(await warned()).toContain("am-qb-bash-unconfined");
     expect(await warned({ entries: [entry()] })).toContain("am-qb-bash-unconfined");
     expect(await warned({ entries: [entry("fail")] })).toContain("am-qb-bash-unconfined");
-    const proven = await warned({ entries: [entry("pass")] });
+    // No CLI detected: no version a proof could be for.
+    expect(await warned({ entries: [entry("pass")] })).toContain("am-qb-bash-unconfined");
+  });
+
+  test.skipIf(NO_FAKE)("a passed probe of this version with the setting on drops it; another version's or the setting off keeps it", async () => {
+    needFake();
+    const cli = installFake("s3-version", { version: "2.1.322", auth: { email: "owner-s3@example.invalid", authMethod: "claude.ai" } });
+    const proven = await warned({ entries: [entry("pass")] }, { cli });
     expect(proven).not.toContain("am-qb-bash-unconfined");
     expect(proven).toContain("am-q1b-bash-home");
+    expect(await warned({ entries: [entry("pass", "2.1.321")] }, { cli })).toContain("am-qb-bash-unconfined");
+    expect(await warned({ entries: [entry("pass")] }, { cli, bashSandbox: false })).toContain("am-qb-bash-unconfined");
   });
 });

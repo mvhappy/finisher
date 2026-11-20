@@ -76,9 +76,11 @@ impl Runner {
     pub(super) fn abort_tools(&mut self) -> bool {
         let open = self.transcript.open_calls();
         for (id, _, _) in &open {
+            // The CLI marks the call its interrupt stopped (2.1.321 `interrupt.jsonl`).
             let line = json!({"type": "user", "session_id": self.session_id, "parent_tool_use_id": null,
                 "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "is_error": true,
-                    "content": "Error: the tool was stopped while running"}]}});
+                    "content": "Error: the tool was stopped while running"}]},
+                "tool_result_meta": [{"id": id, "non_execution_kind": "user-rejected"}]});
             self.emit_script_line(&line);
         }
         if !open.is_empty() {
