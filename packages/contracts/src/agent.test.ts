@@ -154,6 +154,7 @@ const AGENT_RPCS = [
   "agent.self.try",
   "agent.context",
   "agent.note",
+  "agent.guide",
   "agent.rules.list",
   "agent.rules.add",
   "agent.rules.remove",
@@ -238,6 +239,8 @@ const TABLE: Record<AgentTag, { scopes: string[]; kinds?: string[]; confirmed?: 
   "agent.context": { scopes: ["project.read"] },
   // 7G Task 7: a session's own; a person is the handler's `noSession`.
   "agent.note": { scopes: ["project.read"] },
+  // 7G Task 8: anyone with the project's read reads the topics.
+  "agent.guide": { scopes: ["project.read"] },
   "agent.rules.list": { scopes: ["agent.read"] },
   "agent.rules.add": { scopes: ["agent.admin"], kinds: ["console", "device"], confirmed: true },
   "agent.rules.remove": { scopes: ["agent.admin"], kinds: ["console", "device"], confirmed: true },

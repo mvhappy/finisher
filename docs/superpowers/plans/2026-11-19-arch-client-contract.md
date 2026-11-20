@@ -546,3 +546,59 @@ sub-project 9 plan whether plugin surfaces receive `ClientContext`.
   owner decision; agent-runtime spec (prompt payload rows, the block beside hook context); arch
   §17 note; plugins spec ~562 a pointer.
 - [ ] **4.5 Verify.** Contracts and finisherd agent tests, typecheck, gates, the full set.
+
+## Task 6 (#347, follow-up of #320): the op stream after a rebuild, and a commit's notice lost to the sliding hub
+
+**Today.** The stream loop shared by `ops.subscribe` and `patches.subscribe` (`apps/finisherd/src/op-stream.ts`)
+tracks the generation it accounts for as `known: {incarnation, n?}`. A rebuild's ending produces
+`{incarnation}` without `n` (`hubs.ts` `Ending.produces`), and `sameAs(g, known)` with `n` undefined
+accepts every generation of that incarnation: after the rebuild marker passes, a later rewind whose
+marker is still pending lets a record (or a patch) of the new history through against revs reported
+under the old one. Separately, the hub is a sliding `PubSub` (`Channel`, capacity per hub): older
+items (a retried commit's republished record, a duplicate) can push out the last commit's notice,
+`look` drops the survivors as duplicates (`rev <= last`), and the subscriber waits with that rev in
+the log until another commit. The hub already numbers every publication (`Stamped.n`, `gapless`,
+used by `project.events` to end on a lost item).
+
+### Open design points (recommendations; decided by the design review)
+
+- **R-1 After a rebuild.** (a) When an ending without `n` passes, force a log read (`fillTo` to the
+  head, or a sentinel "read now") and take `n` from that read's generation (`take`: `known.n`
+  undefined and the same incarnation → `known = read.generation`); until then live records of that
+  incarnation are not delivered directly but read from the log (as with a generation not yet
+  accounted for). (b) Have the store's rebuild ending carry the new generation's `n` (fin-node event
+  payload): exact, but touches the engine event and every producer. *Recommend (a)*: confined to
+  the loop.
+- **R-2 A lost notice.** (a) Track publication numbers with `gapless` per subscriber; when an item
+  shows a gap (`lost(item)`), read the log from `last` to the head (a fill with an open target,
+  cleared when a page brings nothing new) instead of trusting the survivors; (b) on a run of only
+  duplicates, read the head. *Recommend (a)*: exact, the counter exists, and a gap is the only way a
+  notice is lost.
+- **R-3 Parity.** Both changes are in the shared loop, so `ops.subscribe` changes too: it reads the log
+  after a rebuild and after a gap where it trusted the hub before. *Recommend*: accept (both are
+  correctness fixes; the extra reads are rare).
+- **R-4 Tests.** Fake hub/engine tests for each (`test/op-stream.test.ts` style): a rebuild then a
+  pending rewind no longer lets a new-history record through; a burst of old duplicates that
+  evicts the last notice still delivers that rev without another commit; both for ops and patches.
+
+### Decisions (design review, 2026-11-20)
+
+- **R-1** Decided (design review, 2026-11-20): (a) as a lazy pin. "Unpinned" is `known.n` absent (only
+  after a rebuild ending passed). While unpinned no record is sent from the hub (`look` only raises
+  `fillTo`), and the first log read of the same incarnation sets `known` to its generation (`take`),
+  even an empty one; a rewind marker pins as before. Nothing is sent while unpinned.
+- **R-2** Decided (design review, 2026-11-20): `gapless` per subscriber (made right after subscribing);
+  an item that shows a gap marks the subscriber `behind`; once its inbox is empty and no page is held,
+  it reads the head (on the engine open now, never reopening) and fills to it when it is past `last`.
+- **R-3** Decided (design review, 2026-11-20): both sources change (`ops.subscribe` too): the same
+  records in the same order; the bug case now ends with `GENERATION` before the wrong record, and a
+  lost rev arrives without another commit.
+- **R-4** Decided (design review, 2026-11-20): tests for both cases on ops and patches, plus guards (a
+  pinned read does not end a healthy subscriber; a gap with nothing new costs no page read).
+
+### Steps
+
+- [x] **6.1 Tests first** (`test/op-stream.test.ts`, `test/patch-stream-loop.test.ts`).
+- [x] **6.2 `op-stream.ts`** only (`hubs.ts` unchanged).
+- [x] **6.3 Spec**: control-plane §9, the #320 design bullet.
+- [ ] **6.4 Verify**: finisherd tests, the full set.

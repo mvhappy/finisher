@@ -69,6 +69,8 @@ export const AGENT_RPC_SCOPES: { readonly [T in AgentRpcTag]: RuleOf<T> } = {
   // 7G Task 7: a session's own note. No `kinds`: that would answer a person `reason:
   // principalKind`, Decision 17 names `noSession` (the handler: any caller with no session).
   "agent.note": { scopes: ["project.read"] },
+  // 7G Task 8: the skill topics; a session lists its role's, a person every one.
+  "agent.guide": { scopes: ["project.read"], resolve: PROJECT },
   // Command rules (7B Decision 7): reading them is `agent.read`; the `local` layer and project
   // trust are the owner's (`agent.admin`), people only (an agent is `SCOPE_DENIED` by kind), each
   // change with the typed code. A rule's or trust's project is checked for reach.

@@ -386,6 +386,8 @@ pub const ROWS: &[Row] = &[
     ),
     // 7G Task 7: a session's own note.
     row!("note", rpc!("agent.note"), NONE),
+    // 7G Task 8: the bundled skill topics.
+    row!("guide", rpc!("agent.guide"), &["topic"]),
     row!("help", rpc!(), NONE),
     row!("whoami", rpc!(), NONE),
     row!("schema", rpc!(), NONE),

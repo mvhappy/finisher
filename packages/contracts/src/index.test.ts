@@ -32,6 +32,7 @@ test("the group exposes exactly the protocol 2 RPC tags", () => {
       "agent.approval.list",
       "agent.approval.wait",
       "agent.context",
+      "agent.guide",
       "agent.hooks.list",
       "agent.key.list",
       "agent.key.remove",

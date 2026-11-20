@@ -199,7 +199,7 @@ describe("units", () => {
   });
 
   test("render_is_named_from_a_render_job: a deny render refuses it", () => {
-    const names = commandsOf("jobs.submit", { kind: "render", project: "01P" });
+    const names = commandsOf("jobs.submit", { kind: "media.render", project: "01P" });
     expect(names).toEqual(["render", "rpc:jobs.submit"]);
     expect(new RuleSet([rule("local", "deny", "render")]).decide(names, SESSION, NOTHING_RESOLVED)).toMatchObject({ effect: "deny", command: "render" });
     expect(new RuleSet([rule("local", "deny", "render")]).decide(commandsOf("jobs.submit", { kind: "media.look" }), SESSION, NOTHING_RESOLVED).effect).toBe("allow");
@@ -209,15 +209,14 @@ describe("units", () => {
     const editor = BUNDLED_ROLES.get("editor")!;
     expect(effect(editor.rules, "plugin.install")).toBe("deny");
     expect(effect(editor.rules, "workspace.gc")).toBe("ask");
-    // `ask asset.add` of an unlicensed download: inert until 7G resolves the condition.
+    // No rule on asset.add (7G OD2 removed `default.asset-add`).
     expect(effect(editor.rules, "asset.add")).toBe("allow");
-    expect(decide(editor.rules, "asset.add", { ...NOTHING_RESOLVED, unlicensedDownload: true }).effect).toBe("ask");
     // `ask render` holds over 10 minutes in draft only.
     const long: Resolved = { ...NOTHING_RESOLVED, minutes: 11 };
     expect(decide(editor.rules, "render", long).effect).toBe("ask");
     expect(decide(editor.rules, "render", { ...NOTHING_RESOLVED, minutes: 10 }).effect).toBe("allow");
     expect(decide(editor.rules, "render", long, { ...SESSION, mode: "auto" }).effect).toBe("allow");
-    // Unknown minutes (no render job kind yet): the condition does not hold.
+    // Unknown minutes: the condition does not hold.
     expect(decide(editor.rules, "render").effect).toBe("allow");
   });
 });
@@ -268,10 +267,10 @@ describe("the policy", () => {
     expect(await outcome([rule("user", "deny", "rpc:snapshot.get", { branch: "main" })], "snapshot.get", { projectId: "01P", branch: "main" })).toMatchObject({ deny: { code: "RULE_DENIED" } });
     // minutesOver on the resolved minutes.
     const long = [rule("role", "ask", "render", { minutesOver: 10, mode: "draft" })];
-    const minutes = (m: number) => ({ minutes: () => m });
-    expect(await outcome(long, "jobs.submit", { kind: "render", project: "01P" }, minutes(11))).toMatchObject({ ask: {} });
-    expect(await outcome(long, "jobs.submit", { kind: "render", project: "01P" }, minutes(9))).toBeUndefined();
-    expect(await outcome(long, "jobs.submit", { kind: "render", project: "01P" })).toBeUndefined();
+    const minutes = (m: number) => ({ minutes: () => Effect.succeed(m) });
+    expect(await outcome(long, "jobs.submit", { kind: "media.render", project: "01P" }, minutes(11))).toMatchObject({ ask: {} });
+    expect(await outcome(long, "jobs.submit", { kind: "media.render", project: "01P" }, minutes(9))).toBeUndefined();
+    expect(await outcome(long, "jobs.submit", { kind: "media.render", project: "01P" })).toBeUndefined();
     // bytesOver on the files an asset.add adds.
     const big = [rule("user", "deny", "asset.add", { bytesOver: 1000 })];
     const sizes = (n: number) => ({ sizeOf: async () => n });
@@ -530,7 +529,7 @@ describe("rules on a server", () => {
     const minted = ok<{ file: CredentialFile }>(await confirmed(owner, "auth.credential.mint", { kind: "agent", label: "jobs", scopes: ["jobs.submit", "jobs.read"], projects: [projectId] }));
     const { client, exit } = await server.proveAs(minted.file);
     ok(exit);
-    const render = () => client.call("jobs.submit", { kind: "render", project: projectId, params: {} });
+    const render = () => client.call("jobs.submit", { kind: "media.render", project: projectId, params: {} });
     expect(code(await render())).not.toBe("RULE_DENIED");
     const { rule: added } = ok<{ rule: Rule }>(await confirmed(owner, "agent.rules.add", { effect: "deny", command: "render", projectId }));
     expect(denied(await render())).toEqual({ code: "RULE_DENIED", rule: added.id, layer: "local" });
@@ -555,7 +554,7 @@ describe("rules on a server", () => {
     const { owner, session } = await setUp();
     ok(await confirmed(owner, "agent.rules.add", { effect: "deny", command: "render", sessionId: session.id }));
     const { rules } = ok<{ rules: Array<Rule & { applies: boolean; sessionId?: string }> }>(await owner.call("agent.rules.list", { sessionId: session.id }));
-    expect(rules.filter((r) => r.layer === "role").map((r) => r.id)).toEqual(expect.arrayContaining(["default.plugin-install", "default.asset-add"]));
+    expect(rules.filter((r) => r.layer === "role").map((r) => r.id)).toEqual(expect.arrayContaining(["default.plugin-install", "default.render-long-draft"]));
     expect(rules.find((r) => r.layer === "local")).toMatchObject({ sessionId: session.id, applies: true });
   });
 });

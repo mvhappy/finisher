@@ -16,11 +16,13 @@ pub mod context;
 pub mod diagnostics;
 pub mod drop;
 mod echo;
+mod echo_owner;
 pub mod edit;
 pub mod effect;
 pub mod eval;
 mod fixes;
 pub mod fonts;
+pub mod guide;
 pub mod history;
 pub mod inspect;
 pub mod item;
@@ -28,6 +30,7 @@ pub mod job;
 pub mod keyframe;
 pub mod library;
 pub(crate) mod library_set;
+pub(crate) mod lines;
 pub mod listen;
 pub mod log;
 pub mod look;
@@ -94,8 +97,14 @@ pub struct Globals {
     #[arg(long, global = true, value_name = "b")]
     pub branch: Option<String>,
     /// Timeline that commands naming no track, item or timeline act on (track add, marker
-    /// add): an id; default the first timeline.
-    #[arg(long, global = true, value_name = "tl")]
+    /// add): an id; default the first timeline. Its clap id is not `timeline`, so `timeline
+    /// remove <tl>`'s own argument of that name does not fill it too.
+    #[arg(
+        id = "outer_timeline",
+        long = "timeline",
+        global = true,
+        value_name = "tl"
+    )]
     pub timeline: Option<String>,
 }
 
@@ -176,17 +185,33 @@ thread_local! {
     pub(crate) static STAMPED: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
-/// `IDEM_KEY_REUSED` when `committed`, the record a key names, is another author's than
-/// `author`, the one this `fin` sends (D3, #305): the store's answer to the same request,
-/// `details {txId, rev, author, requestedAuthor}`. `None` when the record is this author's, when
-/// either author is empty, or when the server stamps this `fin`'s author ([`author_stamped`]:
-/// fin cannot tell; #339 asks the owner whether `auth.whoami` should name it).
-pub(crate) fn another_authors(committed: &CommittedTx, author: &str) -> Option<CoreError> {
+/// `IDEM_KEY_REUSED` when `committed`, the record a key names, is another author's than this
+/// `fin`'s (D3, #305): the store's answer to the same request, `details {txId, rev, author,
+/// requestedAuthor}`. This `fin`'s author is `author`, the one it sends, or under a credential
+/// ([`author_stamped`]) the one the server stamps, asked once through `auth.whoami` (#339); a
+/// server that names none (older) leaves the record answered. `Ok(None)` when the record is
+/// this author's or either author is empty; `Err` when `auth.whoami` fails (fail closed).
+pub(crate) fn another_authors(
+    backend: &dyn Backend,
+    committed: &CommittedTx,
+    author: &str,
+) -> Result<Option<CoreError>, CoreError> {
     let theirs = committed.tx.author.as_str();
-    if author_stamped() || author.is_empty() || theirs.is_empty() || author == theirs {
-        return None;
+    if theirs.is_empty() {
+        return Ok(None);
     }
-    Some(
+    let ours = if author_stamped() {
+        match backend.stamped_author().map_err(whoami_refused)? {
+            Some(stamped) => stamped,
+            None => return Ok(None),
+        }
+    } else {
+        author.to_string()
+    };
+    if ours.is_empty() || ours == theirs {
+        return Ok(None);
+    }
+    Ok(Some(
         CoreError::new(
             "IDEM_KEY_REUSED",
             format!(
@@ -198,10 +223,49 @@ pub(crate) fn another_authors(committed: &CommittedTx, author: &str) -> Option<C
             "txId": committed.tx.tx_id,
             "rev": committed.rev,
             "author": theirs,
-            "requestedAuthor": author,
+            "requestedAuthor": ours,
         }))
         .with_fix("use a new --idem-key: this one is another author's"),
-    )
+    ))
+}
+
+/// `auth.whoami`'s `author` (#339), asked through `ask` once: a valid answer is kept in `cell`,
+/// an error is not (the next keyed lookup asks again). An answer without the field (an older
+/// server) is `None`; one without a `principal` object, or whose `author` is not a non-empty
+/// string, is refused (fail closed).
+pub(crate) fn stamped_author_once(
+    cell: &std::cell::OnceCell<Option<String>>,
+    ask: impl FnOnce() -> Result<Value, CoreError>,
+) -> Result<Option<String>, CoreError> {
+    if let Some(a) = cell.get() {
+        return Ok(a.clone());
+    }
+    let answer = ask()?;
+    let answered = answer
+        .as_object()
+        .filter(|o| o.get("principal").is_some_and(Value::is_object));
+    let author = match answered.map(|o| o.get("author")) {
+        Some(None) => None,
+        Some(Some(Value::String(a))) if !a.is_empty() => Some(a.clone()),
+        _ => {
+            let why = "no principal, or an author that is not a non-empty string";
+            return Err(crate::error_bounds::undecodable(
+                "auth.whoami",
+                why,
+                &answer,
+            ));
+        }
+    };
+    Ok(cell.get_or_init(|| author).clone())
+}
+
+/// A credential without `server.read` cannot ask its author: its keyed replays fail closed.
+fn whoami_refused(e: CoreError) -> CoreError {
+    if e.code == "SCOPE_DENIED" {
+        e.with_fix("a keyed retry needs the credential's server.read scope (auth.whoami)")
+    } else {
+        e
+    }
 }
 
 /// One write command's input, as typed flags or as a `batch` line.
@@ -211,8 +275,45 @@ pub enum Write {
     ClipInsert(clip::InsertArgs),
     ClipTrim(clip::TrimArgs),
     ClipDelete(clip::DeleteArgs),
-    /// The 4C edit commands (not batchable, Decision 44).
+    /// The 4C edit commands.
     Edit(Edit),
+}
+
+impl Write {
+    /// The write a parsed command holds, the same for a shell call and a `batch` or `apply`
+    /// line (plan 7G Decision 3); `Err` hands back a command no `Write` holds (a read, or one
+    /// that makes its own history). The registry's `composable` rows are exactly the `Ok`s.
+    pub(crate) fn from_cmd(cmd: crate::Cmd) -> Result<Write, Box<crate::Cmd>> {
+        use crate::Cmd as C;
+        use asset::{AssetCmd, AssetEdit};
+        use fonts::{FontEdit, FontsCmd};
+        Ok(match cmd {
+            C::Asset(AssetCmd::Add(a)) => Write::AssetAdd(a),
+            C::Clip(clip::ClipCmd::Insert(a)) => Write::ClipInsert(a),
+            C::Clip(clip::ClipCmd::Trim(a)) => Write::ClipTrim(a),
+            C::Clip(clip::ClipCmd::Delete(a)) => Write::ClipDelete(a),
+            C::Asset(AssetCmd::Move(a)) => Write::Edit(Edit::Asset(AssetEdit::Move(a))),
+            C::Asset(AssetCmd::Remove(a)) => Write::Edit(Edit::Asset(AssetEdit::Remove(a))),
+            C::Image(c) => Write::Edit(Edit::Image(c)),
+            C::Graphic(c) => Write::Edit(Edit::Graphic(c)),
+            C::Item(c) => Write::Edit(Edit::Item(c)),
+            C::Transition(c) => Write::Edit(Edit::Transition(c)),
+            C::Track(c) if !matches!(c, track::TrackCmd::Ls(_)) => Write::Edit(Edit::Track(c)),
+            C::Timeline(c) => Write::Edit(Edit::Timeline(c)),
+            C::Marker(c) => Write::Edit(Edit::Marker(c)),
+            C::Bin(c) if !matches!(c, bin::BinCmd::Ls(_)) => Write::Edit(Edit::Bin(c)),
+            C::Param(c) => Write::Edit(Edit::Param(c)),
+            C::Keyframe(c) => Write::Edit(Edit::Keyframe(c)),
+            C::Effect(c) if !matches!(c, effect::EffectCmd::Ls(_)) => Write::Edit(Edit::Effect(c)),
+            C::Mask(c) => Write::Edit(Edit::Mask(c)),
+            C::Caption(c) => Write::Edit(Edit::Caption(c)),
+            C::Style(c) if !matches!(c, style::StyleCmd::Ls) => Write::Edit(Edit::Style(c)),
+            C::Fonts(FontsCmd::Pin(a)) => Write::Edit(Edit::Font(FontEdit::Pin(a))),
+            C::Fonts(FontsCmd::Repin(a)) => Write::Edit(Edit::Font(FontEdit::Repin(a))),
+            C::Fonts(FontsCmd::Unpin(a)) => Write::Edit(Edit::Font(FontEdit::Unpin(a))),
+            other => return Err(Box::new(other)),
+        })
+    }
 }
 
 /// `tx.get`: `Some` when `tx_id` committed, `None` when the server never saw it, and
@@ -323,25 +424,33 @@ pub(crate) fn input(step: &Write) -> Value {
     json!({ "cmd": cmd, "args": args })
 }
 
+/// What one step's input hashes to in `argsHash` ([`input`]): `--timeline` (the line's own,
+/// else the outer call's) and `--branch` only when given (Decision 7: an equivalent 4B call is
+/// unchanged). An explicit `--branch` names the target, so the same key on another branch is
+/// another command (review #26); the default branch is not hashed: it may move between
+/// attempts (`fin try`), and a retry then still answers from the log. Pure: a keyed run hashes
+/// its input before planning anything, to look its key up first.
+pub(crate) fn hashed_input(step: &Write, timeline: Option<&str>, branch: Option<&str>) -> Value {
+    let mut hashed = input(step);
+    if let Some(tl) = timeline {
+        hashed["timeline"] = json!(tl);
+    }
+    if let Some(branch) = branch {
+        hashed["branch"] = json!(branch);
+    }
+    hashed
+}
+
 /// Plans one write step; `n` numbers placeholders in a batch (`$clip3`), `None` for a single
 /// command (`$clip`). Returns the step's resolved values.
 pub fn plan(b: &mut Builder<'_>, step: &Write, n: Option<usize>) -> Result<Value, CoreError> {
-    let mut hashed = input(step);
-    // `--timeline` and `--branch` are hashed only when given (Decision 7: an equivalent 4B call
-    // is unchanged). An explicit `--branch` names the target, so the same key on another
-    // branch is another command (review #26); the default branch is not hashed: it may move
-    // between attempts (`fin try`), and a retry then still answers from the log.
-    if let Some(tl) = &b.timeline {
-        hashed["timeline"] = json!(tl);
-    }
-    if let Some(branch) = &b.explicit_branch {
-        hashed["branch"] = json!(branch);
-    }
+    let hashed = hashed_input(step, b.timeline.as_deref(), b.explicit_branch.as_deref());
     crate::diag::note_input(&hashed);
     b.inputs.push(hashed);
     let suffix = n.map(|n| n.to_string()).unwrap_or_default();
+    let held = b.holds_error();
     let resolved = match step {
-        Write::AssetAdd(a) => asset::plan_add(b, a, &format!("$asset{suffix}")),
+        Write::AssetAdd(a) => asset::plan_add(b, a, &builder::suffixed("$asset", &suffix)),
         Write::ClipInsert(a) => clip::plan_insert(b, a, &suffix),
         Write::ClipTrim(a) => clip::plan_trim(b, a),
         Write::ClipDelete(a) => clip::plan_delete(b, a),
@@ -359,37 +468,28 @@ pub fn plan(b: &mut Builder<'_>, step: &Write, n: Option<usize>) -> Result<Value
             Value::Null
         }
     };
+    b.tag_step(b.inputs.len() - 1);
+    if let Some(n) = n {
+        b.tag_line(n);
+        // A lenient build holds an op's validation error for the server: it names its line too.
+        if !held {
+            b.detail_held("line", json!(n));
+        }
+    }
     Ok(resolved)
 }
 
 /// Runs one write command.
 pub fn write(backend: &dyn Backend, globals: &Globals, step: Write) -> Result<Value, CoreError> {
     let mut b = Builder::new(backend, globals)?;
+    let hashed = hashed_input(
+        &step,
+        globals.timeline.as_deref(),
+        globals.branch.as_deref(),
+    );
+    b.look_up(globals, &[hashed])?;
     let resolved = plan(&mut b, &step, None)?;
     b.finish(globals, resolved)
-}
-
-fn batch_step(cmd: &str, args: Value) -> Result<Write, CoreError> {
-    let parse_err = |e: serde_json::Error| {
-        usage(
-            format!("invalid args for {cmd}: {e}"),
-            json!({ "cmd": cmd }),
-            format!("see `fin schema {cmd}`"),
-        )
-    };
-    Ok(match cmd {
-        "asset.add" => Write::AssetAdd(serde_json::from_value(args).map_err(parse_err)?),
-        "clip.insert" => Write::ClipInsert(serde_json::from_value(args).map_err(parse_err)?),
-        "clip.trim" => Write::ClipTrim(serde_json::from_value(args).map_err(parse_err)?),
-        "clip.delete" => Write::ClipDelete(serde_json::from_value(args).map_err(parse_err)?),
-        other => {
-            return Err(usage(
-                format!("{other} cannot be batched"),
-                json!({ "cmd": other, "alternatives": crate::registry::BATCHABLE }),
-                "batch only write commands",
-            ));
-        }
-    })
 }
 
 /// A batch line's envelope, closed as its schema says (`registry::batch_line`: `cmd`, and an
@@ -432,8 +532,11 @@ fn batch_envelope(entry: &Value, n: usize) -> Result<(String, Value), CoreError>
     Ok((cmd.to_string(), args))
 }
 
-/// `fin batch`: JSONL of `{ "cmd", "args" }` on stdin → one transaction. Line `n` binds
-/// `$clipN` / `$assetN`.
+/// `fin batch`: JSONL of `{ "cmd", "args" }` on stdin → one transaction for the whole input
+/// (plan 7G OD1). A line may hold any composable command (the registry's `composable` rows),
+/// parsed as its command line is (`lines.rs`); line `n` binds the ids it creates as `$clipN`,
+/// `$trackN`, `$fxN`, …. Every line is parsed, then every line is planned, before anything is
+/// sent: the first failure names its `line` and nothing is committed.
 pub fn batch(backend: &dyn Backend, globals: &Globals, input: &str) -> Result<Value, CoreError> {
     let mut steps = Vec::new();
     for (i, line) in input.lines().enumerate() {
@@ -450,7 +553,7 @@ pub fn batch(backend: &dyn Backend, globals: &Globals, input: &str) -> Result<Va
             ))
         })?;
         let (cmd, args) = batch_envelope(&entry, n).map_err(at_line)?;
-        let step = batch_step(&cmd, args).map_err(at_line)?;
+        let step = lines::parse(n, &cmd, &args, globals.project.as_deref()).map_err(at_line)?;
         steps.push((n, cmd, step));
     }
     if steps.is_empty() {
@@ -461,9 +564,22 @@ pub fn batch(backend: &dyn Backend, globals: &Globals, input: &str) -> Result<Va
         ));
     }
     let mut b = Builder::new(backend, globals)?;
+    // A keyed batch looks its key up before planning a line: a committed key is answered from
+    // its commit (Task 3 design, 2026-11-20).
+    let hashed: Vec<Value> = (steps.iter())
+        .map(|(_, _, l)| {
+            let tl = l.timeline.as_deref().or(globals.timeline.as_deref());
+            hashed_input(&l.step, tl, globals.branch.as_deref())
+        })
+        .collect();
+    b.look_up(globals, &hashed)?;
     let mut resolved = Vec::with_capacity(steps.len());
     for (n, cmd, step) in &steps {
-        let r = plan(&mut b, step, Some(*n)).map_err(|e| with_detail(e, "line", json!(n)))?;
+        // An error naming its line already (a failure an earlier line held) keeps it.
+        let r = lines::plan(&mut b, step, Some(*n)).map_err(|e| match e.details.get("line") {
+            Some(_) => e,
+            None => with_detail(e, "line", json!(n)),
+        })?;
         resolved.push(json!({ "line": n, "cmd": cmd, "resolved": r }));
     }
     b.finish(globals, Value::Array(resolved))

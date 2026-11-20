@@ -155,6 +155,7 @@ agent interrupt 01s
 context
 budget
 note tighten-the-intro
+guide timeline-basics
 batch
 help clip
 whoami

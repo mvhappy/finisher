@@ -154,20 +154,6 @@ export function parsedArgs(argv: ReadonlyArray<string>, index: CommandIndex): Pa
     if (flags.has(key) && d === undefined) return undefined;
     flags.set(key, [...(flags.get(key) ?? []), ...values]);
   }
-  // A global flag the command lacks shares its id with one of its positionals (`timeline
-  // remove <timeline>`): clap propagates the positional's value up as that global, and the
-  // parse reads it as both. Given as a flag as well, the reading is unknown.
-  const own = new Set((command.flags ?? []).map((f) => f.long));
-  for (const g of index.globals) {
-    if (g.long === undefined || own.has(g.long)) continue;
-    const name = g.long.slice(2);
-    const k = (command.positionals ?? []).indexOf(name);
-    if (k < 0) continue;
-    if (flags.has(name)) return undefined;
-    const last = k === (command.positionals ?? []).length - 1;
-    const values = last ? positionals.slice(k) : positionals.slice(k, k + 1);
-    if (values.length > 0) flags.set(name, values);
-  }
   // `fin schema param` is clap's `schema` with the positional `param` (`describe`'s special case).
   const args = command.name === "schema.param" ? ["param", ...positionals] : positionals;
   const sorted: Record<string, string[]> = {};

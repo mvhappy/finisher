@@ -26,6 +26,7 @@ pub static RPC_METHODS: NameTable = NameTable::new(
         "agent.approval.list",
         "agent.approval.wait",
         "agent.context",
+        "agent.guide",
         "agent.hooks.list",
         "agent.key.list",
         "agent.key.remove",
