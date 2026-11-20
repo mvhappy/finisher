@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { type AgentContextSuccess, NOTE_MAX_BYTES, type Node, type Session, type WatchItem } from "@finisher/contracts";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { credentialPath } from "../src/agent/credentials.ts";
+import { NOTE_NAME_TRIES } from "../src/agent/notes.ts";
 import { AgentServer, code, open } from "./support/agent-server.ts";
 import { addAsset, commit, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 
@@ -164,6 +165,12 @@ describe("agent.note", () => {
     expect(past.file).toBe(`workspace/${s.id}/notes/0004.md`);
     expect(readFileSync(join(notesDir(s), "0004.md"), "utf8")).toBe("past the link");
     expect(readdirSync(outside)).toEqual([]);
+    // A crowd of planted names is a bounded search: refused, nothing written, no node.
+    for (let i = 5; i < 5 + NOTE_NAME_TRIES; i++) writeFileSync(join(notesDir(s), `${String(i).padStart(4, "0")}.md`), "planted");
+    const crowded = await note(await clientOf(s), "no room");
+    expect(code(crowded)).toBe("PATH_NOT_ALLOWED");
+    expect(crowded.ok ? undefined : crowded.error.details).toMatchObject({ reason: "noFreeName" });
+    expect(store().nodes(s.id).filter((n) => n.kind === "note")).toHaveLength(2);
   });
 
   test("notes_in_context: the count, the newest 5 and 200 characters of each", async () => {

@@ -73,13 +73,16 @@ const empty = () => finError("INVALID_REQUEST", "a note has no text", { field: "
 
 const outside = (path: string) => finError("PATH_NOT_ALLOWED", "the session's notes folder is not a plain folder of its workspace", { path, reason: "workspaceLink" }, "remove the link or file the session planted at workspace/<session>/notes and run fin note again");
 
+/** How many numbers past the next one a note tries before its folder counts as crowded. */
+export const NOTE_NAME_TRIES = 64;
+
 /**
  * The note's file: `<rel>/NNNN.md` in `dir`, the first free number from `from`, created beneath
  * `base` (see the header). A link swapped in on the way is `PATH_NOT_ALLOWED`.
  */
 async function writeFile(base: string, dir: string, rel: string, from: number, text: string): Promise<string> {
   const bytes = Buffer.from(text, "utf8");
-  for (let seq = from; ; seq++) {
+  for (let seq = from; seq < from + NOTE_NAME_TRIES; seq++) {
     const name = `${String(seq).padStart(4, "0")}.md`;
     try {
       await createBeneath(base, join(dir, name), bytes);
@@ -89,6 +92,7 @@ async function writeFile(base: string, dir: string, rel: string, from: number, t
       if (code(e) !== "ALREADY_EXISTS") throw e;
     }
   }
+  throw finError("PATH_NOT_ALLOWED", "the session's notes folder has no free name", { path: rel, reason: "noFreeName", tried: NOTE_NAME_TRIES }, "remove the files the session planted in workspace/<session>/notes and run fin note again");
 }
 
 /** `agent.note` for `p`. */
