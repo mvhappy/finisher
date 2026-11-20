@@ -11,12 +11,16 @@
 //
 // Per author (arch D42, #307): a session's request for its own root opens its author's item;
 // decisions, merges and a rejection's drops name only the origins of the item's scope
-// (`Planner.scope`), and refuse an origin a rewind made another author's (`scopeChanged`).
+// (`Planner.scope`), and refuse an origin a rewind made another author's (`scopeChanged`). An
+// author-less item the session asked for before reviews 0003 is adopted as its author's
+// (`adopt.ts`, #354), never while an operation that read its scope is in flight (`hold`); an
+// author-less item reopens for the session whose record author made its source (#353).
 import type { FinError, Principal, ReviewItem, ReviewView, Snapshot } from "@finisher/contracts";
 import { REVIEW_OPEN_STATES } from "@finisher/contracts";
 import type { CommittedTx, ReviewPlan } from "@finisher/core-types";
 import { Effect } from "effect";
 import { authorOf } from "../chain/policy.ts";
+import { adoptable, settle } from "./adopt.ts";
 import { observeArchived, observeMerge } from "./conflicts.ts";
 import type { Audit } from "../control/audit.ts";
 import { ulid } from "../control/ulid.ts";
@@ -121,6 +125,18 @@ export function openOrigins(plan: ReviewPlan): ReadonlyArray<string> {
   return [...new Set(plan.entries.filter(isOpenEntry).map((e) => e.origin))];
 }
 
+/**
+ * `REVIEW_STALE {reason: replan}` unless the stored item still has the author `item` was planned
+ * with: a merge or a rejection's drops re-check it after their last wait, before they write (#354).
+ */
+export function authorUnchanged(w: ReviewWorkflow, item: ReviewItem): Effect.Effect<void, FinError> {
+  return Effect.suspend(() =>
+    w.store.get(item.id)?.author === item.author
+      ? Effect.void
+      : Effect.fail(finError("REVIEW_STALE", "the review's author changed while it was planned", { itemId: item.id, reason: "replan" }, "Read the review again, then decide or merge.")),
+  );
+}
+
 /** An item's pair and author, as `Planner.of` plans it. */
 const planTarget = (item: ReviewItem) => ({ id: item.id, projectId: item.projectId, source: item.source!, target: item.target!, author: item.author });
 
@@ -131,6 +147,8 @@ export class ReviewWorkflow {
   readonly verdicts: ReviewVerdictSink;
   readonly clock: () => number;
   #writers: LiveWriters | undefined;
+  /** Operations in flight per item id (`hold`). */
+  readonly #busy = new Map<string, number>();
 
   constructor(deps: WorkflowDeps) {
     this.store = deps.store;
@@ -156,6 +174,29 @@ export class ReviewWorkflow {
   /** The live writers' record authors of `branch` (an id); none while unbound. */
   liveWriters(projectId: string, branch: string): ReadonlyArray<string> {
     return this.#writers?.(projectId, branch) ?? [];
+  }
+
+  /**
+   * Runs `e` with `itemId` held. Every operation that reads an item's scope, waits, then writes
+   * or remembers a list for it (a merge, a close, a decision, a refresh, a read) holds it, and
+   * an item held is never adopted (#354), so none of them acts on an author it did not read.
+   */
+  hold<A, E>(itemId: string, e: Effect.Effect<A, E>): Effect.Effect<A, E> {
+    return Effect.acquireUseRelease(
+      Effect.sync(() => void this.#busy.set(itemId, (this.#busy.get(itemId) ?? 0) + 1)),
+      () => e,
+      () =>
+        Effect.sync(() => {
+          const n = (this.#busy.get(itemId) ?? 1) - 1;
+          if (n > 0) this.#busy.set(itemId, n);
+          else this.#busy.delete(itemId);
+        }),
+    );
+  }
+
+  /** Whether an operation holds `itemId` (`hold`). */
+  busy(itemId: string): boolean {
+    return this.#busy.has(itemId);
   }
 
   /** The item, or `REVIEW_NOT_FOUND`. */
@@ -197,28 +238,37 @@ export class ReviewWorkflow {
   view(item: ReviewItem): Effect.Effect<ReviewView, FinError> {
     const rest = { decisions: [...this.store.decisions(item.id).values()], comments: this.store.comments(item.id) };
     if (item.kind !== "branchReview" || item.snapshot === undefined) return Effect.succeed({ item, stale: false, ...rest });
-    return Effect.map(this.planner.atSnapshot(item), ({ plan, stale }): ReviewView => ({ item, stale, plan, ...rest })).pipe(
-      Effect.catchIf(isReplan, () => Effect.succeed<ReviewView>({ item, stale: true, ...rest })),
-    );
+    const planned = Effect.map(this.planner.atSnapshot(item), ({ plan, stale }): ReviewView => ({ item, stale, plan, ...rest }));
+    return this.hold(item.id, planned.pipe(Effect.catchIf(isReplan, () => Effect.succeed<ReviewView>({ item, stale: true, ...rest }))));
   }
 
   get(itemId: string): Effect.Effect<ReviewView, FinError> {
-    return Effect.flatMap(this.item(itemId), (item) => this.view(item));
+    return this.hold(itemId, Effect.flatMap(this.item(itemId), (item) => this.view(item)));
   }
 
-  /** Whether `c` may hand a `changesRequested` item back: the source's author, who asked for the review, or the item's author. */
+  /**
+   * Whether `c` may hand a `changesRequested` item back: who asked for the review; an author's
+   * item, its author; an author-less one, the source's author, the branch's `createdBy` being
+   * `authorOf(p)` or the calling session's record author (#353: a session's root and tries carry
+   * it). A parent never reopens a co-writer's item on the root it made, unless it asked for it.
+   */
   #reopens(c: Caller, item: ReviewItem): Effect.Effect<boolean, FinError> {
     if (item.state !== "changesRequested") return Effect.succeed(false);
     if (item.requestedBy.principal === principalKey(c.principal)) return Effect.succeed(true);
-    if (item.author !== undefined && c.session?.author === item.author) return Effect.succeed(true);
+    if (item.author !== undefined) return Effect.succeed(c.session?.author === item.author);
     const p = c.principal;
     if (p.kind === "policy") return Effect.succeed(false);
-    return Effect.map(this.engine.branches(item.projectId), (bs) => bs.find((b) => b.id === item.source)?.createdBy === authorOf(p));
+    const mine = new Set([authorOf(p), ...(c.session === undefined ? [] : [c.session.author])]);
+    return Effect.map(this.engine.branches(item.projectId), (bs) => {
+      const by = bs.find((b) => b.id === item.source)?.createdBy;
+      return by !== undefined && mine.has(by);
+    });
   }
 
   /**
    * Decision 12: plans the change list and opens the item; the open item of the pair answers
-   * `existing: true`. A session asking for its own root gets its author's item (#307).
+   * `existing: true`. A session asking for its own root gets its author's item (#307); with
+   * none open, an author-less one it asked for is adopted once planned for it (`adopt.ts`, #354).
    */
   request(c: Caller, req: ReviewRequest): Effect.Effect<{ item: ReviewItem; existing: boolean }, FinError> {
     const self = this;
@@ -235,26 +285,25 @@ export class ReviewWorkflow {
       const author = c.session !== undefined && c.session.root === source ? c.session.author : undefined;
       const existing = self.store.findOpen(req.projectId, "branchReview", source, target, author);
       if (existing !== undefined) {
-        if (!(yield* self.#reopens(c, existing))) return { item: existing, existing: true };
-        return { item: yield* self.#replan(c, existing, true), existing: true };
+        // Read again under the hold: an adoption between the lookup and the hold (the fiber may
+        // yield there) changed its scope, and the request is looked up afresh.
+        const held = yield* self.hold(
+          existing.id,
+          Effect.suspend(() => {
+            const now = self.store.get(existing.id);
+            if (now === undefined || now.author !== existing.author || !REVIEW_OPEN_STATES.includes(now.state)) return Effect.succeed(undefined);
+            return Effect.flatMap(self.#reopens(c, now), (reopen) => (reopen ? Effect.map(self.#replan(c, now, true), (item) => ({ item, existing: true })) : Effect.succeed({ item: now, existing: true })));
+          }),
+        );
+        return held ?? (yield* self.request(c, req));
       }
-      const plan = yield* self.planner.of({ projectId: req.projectId, source, target, author });
+      const pair = { projectId: req.projectId, source, target };
+      // An item in use is answered unchanged; `settle` checks it again after the plan.
+      const old = author === undefined ? undefined : adoptable(self, c, pair);
+      if (old !== undefined && self.busy(old.id)) return { item: old, existing: true };
+      const plan = yield* self.planner.of({ ...pair, author, ...(old === undefined ? {} : { id: old.id }) });
       const snapshot = snapshotOf(plan, self.clock());
-      const item = yield* sync(() =>
-        self.store.open({
-          projectId: req.projectId,
-          kind: "branchReview",
-          source,
-          target,
-          snapshot,
-          title: req.title,
-          ...(req.summary === undefined ? {} : { summary: req.summary }),
-          requestedBy: { principal: principalKey(c.principal), actor: c.meta.actor },
-          ...(author === undefined ? {} : { author }),
-        }),
-      );
-      self.planner.remember(item.id, snapshot, plan);
-      return { item, existing: false };
+      return yield* sync(() => settle(self, c, req, pair, author, plan, snapshot));
     });
   }
 
@@ -262,7 +311,7 @@ export class ReviewWorkflow {
   #replan(c: Caller, item: ReviewItem, reopen: boolean): Effect.Effect<ReviewItem, FinError> {
     return Effect.flatMap(this.planner.of(planTarget(item)), (plan) => {
       const snapshot = snapshotOf(plan, this.clock());
-      this.planner.remember(item.id, snapshot, plan);
+      this.planner.remember(item, snapshot, plan);
       const by = principalKey(c.principal);
       return sync(() => (reopen ? this.store.setState(item.id, "open", by, { snapshot }) : this.store.setSnapshot(item.id, snapshot, by)));
     });
@@ -271,11 +320,11 @@ export class ReviewWorkflow {
   /** Re-plans at both heads now; decisions are keyed by origin and survive it. */
   refresh(c: Caller, itemId: string): Effect.Effect<ReviewView, FinError> {
     const self = this;
-    return Effect.gen(function* () {
+    return this.hold(itemId, Effect.gen(function* () {
       const item = yield* self.openBranchReview(itemId);
       const updated = yield* self.#replan(c, item, yield* self.#reopens(c, item));
       return yield* self.view(updated);
-    });
+    }));
   }
 
   comment(c: Caller, req: ReviewCommentReq) {
@@ -345,6 +394,10 @@ export class ReviewWorkflow {
    * before the decisions are; `requestChanges` hands the branch back (`changesRequested`).
    */
   decide(c: Caller, req: ReviewDecide): Effect.Effect<ReviewView, FinError> {
+    return this.hold(req.itemId, this.#decide(c, req));
+  }
+
+  #decide(c: Caller, req: ReviewDecide): Effect.Effect<ReviewView, FinError> {
     const self = this;
     return Effect.gen(function* () {
       let item = yield* self.openBranchReview(req.itemId);
@@ -432,7 +485,7 @@ export class ReviewWorkflow {
       const moved = snapshotOf(plan, this.clock());
       const own = moved.sourceSeq === snap.sourceSeq && (moved.sourceHash ?? null) === (snap.sourceHash ?? null) && moved.targetSeq === written[written.length - 1]!.rev;
       if (!own) return Effect.succeed(item);
-      this.planner.remember(item.id, moved, plan);
+      this.planner.remember(item, moved, plan);
       return sync(() => this.store.setSnapshot(item.id, moved, principalKey(c.principal), { reason: "ownDrop" }));
     });
   }
@@ -443,6 +496,10 @@ export class ReviewWorkflow {
    * it in), within its scope now (#307); `dismissed` writes nothing.
    */
   close(c: Caller, req: ReviewClose): Effect.Effect<{ item: ReviewItem }, FinError> {
+    return this.hold(req.itemId, this.#close(c, req));
+  }
+
+  #close(c: Caller, req: ReviewClose): Effect.Effect<{ item: ReviewItem }, FinError> {
     const self = this;
     return Effect.gen(function* () {
       const item = yield* self.item(req.itemId);
@@ -459,6 +516,7 @@ export class ReviewWorkflow {
       const scope = self.planner.scope(item, plan);
       const origins = openOrigins(plan).filter((o) => scope.origins.has(o));
       yield* self.planner.ownOrigins(item, scope, plan, origins);
+      yield* authorUnchanged(self, item);
       yield* self.writeDrops(c, item, origins, []);
       const closed = yield* sync(() => self.store.setState(item.id, "rejected", by));
       self.emit(c, closed, "rejected", origins, "rejected");
