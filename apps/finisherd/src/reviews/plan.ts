@@ -221,6 +221,11 @@ export class PlanCache {
     while (this.#plans.size > this.#max) this.#plans.delete(this.#plans.keys().next().value as string);
   }
 
+  /** Drops every list of `itemId` (an item whose scope changed: `ReviewWorkflow.request`'s adoption). */
+  forget(itemId: string): void {
+    for (const k of [...this.#plans.keys()]) if (k.startsWith(`${itemId}|`)) this.#plans.delete(k);
+  }
+
   get size(): number {
     return this.#plans.size;
   }
@@ -317,6 +322,11 @@ export class Planner {
   /** Keeps `plan` as the change list of `item` at `snapshot`. */
   remember(itemId: string, snapshot: Snapshot, plan: ReviewPlan): void {
     this.cache.set(itemId, snapshot, plan);
+  }
+
+  /** Drops the item's cached lists: they were planned under another scope (#354's adoption). */
+  forget(itemId: string): void {
+    this.cache.forget(itemId);
   }
 
   /**

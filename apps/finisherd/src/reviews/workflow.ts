@@ -11,7 +11,9 @@
 //
 // Per author (arch D42, #307): a session's request for its own root opens its author's item;
 // decisions, merges and a rejection's drops name only the origins of the item's scope
-// (`Planner.scope`), and refuse an origin a rewind made another author's (`scopeChanged`).
+// (`Planner.scope`), and refuse an origin a rewind made another author's (`scopeChanged`). An
+// author-less item the session asked for before reviews 0003 is adopted as its author's (#354);
+// an author-less item reopens for the session whose record author made its source (#353).
 import type { FinError, Principal, ReviewItem, ReviewView, Snapshot } from "@finisher/contracts";
 import { REVIEW_OPEN_STATES } from "@finisher/contracts";
 import type { CommittedTx, ReviewPlan } from "@finisher/core-types";
@@ -206,19 +208,45 @@ export class ReviewWorkflow {
     return Effect.flatMap(this.item(itemId), (item) => this.view(item));
   }
 
-  /** Whether `c` may hand a `changesRequested` item back: the source's author, who asked for the review, or the item's author. */
+  /**
+   * Whether `c` may hand a `changesRequested` item back: who asked for the review; an author's
+   * item, its author; an author-less one, the source's author, the branch's `createdBy` being
+   * `authorOf(p)` or the calling session's record author (#353: a session's root and tries carry
+   * it). A parent never reopens a co-writer's item on the root it made.
+   */
   #reopens(c: Caller, item: ReviewItem): Effect.Effect<boolean, FinError> {
     if (item.state !== "changesRequested") return Effect.succeed(false);
     if (item.requestedBy.principal === principalKey(c.principal)) return Effect.succeed(true);
-    if (item.author !== undefined && c.session?.author === item.author) return Effect.succeed(true);
+    if (item.author !== undefined) return Effect.succeed(c.session?.author === item.author);
     const p = c.principal;
     if (p.kind === "policy") return Effect.succeed(false);
-    return Effect.map(this.engine.branches(item.projectId), (bs) => bs.find((b) => b.id === item.source)?.createdBy === authorOf(p));
+    const mine = new Set([authorOf(p), ...(c.session === undefined ? [] : [c.session.author])]);
+    return Effect.map(this.engine.branches(item.projectId), (bs) => {
+      const by = bs.find((b) => b.id === item.source)?.createdBy;
+      return by !== undefined && mine.has(by);
+    });
+  }
+
+  /**
+   * #354: the pair's open author-less item `c` asked for, made `author`'s (`store.adopt`), with
+   * its cached whole-branch lists dropped; or the open item of `author` the store found first;
+   * else undefined. Only a session's request of its own root from before reviews 0003 matches.
+   */
+  #adopt(c: Caller, projectId: string, source: string, target: string, author: string): { readonly item: ReviewItem; readonly adopted: boolean } | undefined {
+    const old = this.store.findOpen(projectId, "branchReview", source, target);
+    const by = principalKey(c.principal);
+    if (old === undefined || old.requestedBy.principal !== by) return undefined;
+    const item = this.store.adopt(old.id, author, by);
+    if (item === undefined) return undefined;
+    const adopted = item.id === old.id;
+    if (adopted) this.planner.forget(old.id);
+    return { item, adopted };
   }
 
   /**
    * Decision 12: plans the change list and opens the item; the open item of the pair answers
-   * `existing: true`. A session asking for its own root gets its author's item (#307).
+   * `existing: true`. A session asking for its own root gets its author's item (#307); with
+   * none open, an author-less one it asked for is adopted and planned again (#354).
    */
   request(c: Caller, req: ReviewRequest): Effect.Effect<{ item: ReviewItem; existing: boolean }, FinError> {
     const self = this;
@@ -234,9 +262,13 @@ export class ReviewWorkflow {
       }
       const author = c.session !== undefined && c.session.root === source ? c.session.author : undefined;
       const existing = self.store.findOpen(req.projectId, "branchReview", source, target, author);
-      if (existing !== undefined) {
-        if (!(yield* self.#reopens(c, existing))) return { item: existing, existing: true };
-        return { item: yield* self.#replan(c, existing, true), existing: true };
+      const adoption = existing === undefined && author !== undefined ? yield* sync(() => self.#adopt(c, req.projectId, source, target, author)) : undefined;
+      const found = existing ?? adoption?.item;
+      if (found !== undefined) {
+        const reopen = yield* self.#reopens(c, found);
+        // An adopted item is planned again under its author's scope, reopened or not.
+        if (!reopen && adoption?.adopted !== true) return { item: found, existing: true };
+        return { item: yield* self.#replan(c, found, reopen), existing: true };
       }
       const plan = yield* self.planner.of({ projectId: req.projectId, source, target, author });
       const snapshot = snapshotOf(plan, self.clock());

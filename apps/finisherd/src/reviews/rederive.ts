@@ -9,8 +9,10 @@
 //
 // Per author (arch D42, #307): the item made is author-less (the whole branch), and only author-
 // less items of the pair count as seen; open or dismissed author items cover their scope, and an
-// item is made only when some open record of the branch is outside every one of them.
-import { REVIEW_OPEN_STATES, REVIEW_TITLE_MAX } from "@finisher/contracts";
+// item is made only when some open record of the branch is outside every one of them. The pair's
+// items are read again after a branch is planned and checked in the same synchronous step as the
+// open (#356), so an item opened during the plan is never doubled or reported as made.
+import { REVIEW_OPEN_STATES, REVIEW_TITLE_MAX, type ReviewItem } from "@finisher/contracts";
 import { Effect } from "effect";
 import { isOpenEntry, snapshotOf } from "./plan.ts";
 import type { ReviewWorkflow } from "./workflow.ts";
@@ -23,6 +25,9 @@ const SYSTEM = "system:finisherd";
 
 const CREDENTIAL_AUTHOR = /^(agent|mcp):/;
 
+/** A branch and the parent it is reviewed into. */
+type Pair = { readonly id: string; readonly parent?: string | null };
+
 /** Re-derives the project's reviews; answers the ids of the items it opened. Never fails. */
 export function rederive(w: ReviewWorkflow, projectId: string): Effect.Effect<ReadonlyArray<string>> {
   const task = Effect.gen(function* () {
@@ -30,17 +35,23 @@ export function rederive(w: ReviewWorkflow, projectId: string): Effect.Effect<Re
     const branches = yield* w.engine.branches(projectId);
     // Skipped: a branch with an open review into its parent, or one a person dismissed or rejected.
     // A `merged` (or superseded) review does not count: changes left after a partial merge are reviewed again.
-    const reviews = w.store.list(projectId, { kind: "branchReview" });
-    const ofPair = (b: { readonly id: string; readonly parent?: string | null }) => reviews.filter((i) => i.source === b.id && i.target === b.parent);
-    const seen = (b: { readonly id: string; readonly parent?: string | null }) =>
-      ofPair(b).some((i) => i.author === undefined && (REVIEW_OPEN_STATES.includes(i.state) || i.state === "dismissed" || i.state === "rejected"));
+    const read = () => w.store.list(projectId, { kind: "branchReview" });
+    const before = read();
+    const ofPair = (items: ReadonlyArray<ReviewItem>, b: Pair) => items.filter((i) => i.source === b.id && i.target === b.parent);
+    const seen = (items: ReadonlyArray<ReviewItem>) =>
+      items.some((i) => i.author === undefined && (REVIEW_OPEN_STATES.includes(i.state) || i.state === "dismissed" || i.state === "rejected"));
     for (const b of branches) {
       if (made.length >= REDERIVE_MAX) break;
-      if (b.state !== "active" || b.parent == null || !CREDENTIAL_AUTHOR.test(b.createdBy) || seen(b)) continue;
+      if (b.state !== "active" || b.parent == null || !CREDENTIAL_AUTHOR.test(b.createdBy) || seen(ofPair(before, b))) continue;
       yield* Effect.ignore(
         Effect.gen(function* () {
           const plan = yield* w.planner.now(projectId, b.id, b.parent!);
-          const covering = ofPair(b)
+          // #356: the pair's items are read again after the plan, and `seen`, the coverage and the
+          // open below run with no yield between (`node:sqlite` and the scope are synchronous), so
+          // an item opened while the branch was planned is counted and never answered as `made`.
+          const items = ofPair(read(), b);
+          if (seen(items)) return;
+          const covering = items
             .filter((i) => i.author !== undefined && (REVIEW_OPEN_STATES.includes(i.state) || i.state === "dismissed"))
             .map((i) => w.planner.scope(i, plan));
           if (!plan.entries.some((e) => e.branch === b.id && isOpenEntry(e) && !covering.some((s) => s.origins.has(e.origin)))) return;
