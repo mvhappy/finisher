@@ -955,7 +955,7 @@ describe("a decision whose final read cannot be planned (#307 review)", () => {
             ),
       write: (p, op, payload, meta) => {
         // From the drop on, the source keeps moving.
-        if (op === "drop") (drops++, (moves = Number.POSITIVE_INFINITY));
+        if (op === "dropMany") (drops++, (moves = Number.POSITIVE_INFINITY));
         return engine.write(p, op, payload, meta);
       },
     }));

@@ -487,7 +487,7 @@ export function startAgentReviews(d: AgentReviewsDeps): ReturnType<typeof startR
   d.hooks.bindReviews(started.reviews.workflow);
   const hooks = reviewHooks({ engine: d.hooks.engine, sessions: d.core.store, ...(d.hooks.notices === undefined ? {} : { notices: d.hooks.notices }) });
   d.core.reviewLink.onBranchReady(hooks.branchReady);
-  const autoMerge = { store: d.core.store, reviews: started.reviews, audit: d.audit, outcomes: d.core.outcomes, projects: registryProjects(d.projects), budgetSpent: d.runtime.budgetSpent.bind(d.runtime), preMerge: hooks.preMerge, ...d.autoMerge };
+  const autoMerge = { store: d.core.store, reviews: started.reviews, audit: d.audit, outcomes: d.core.outcomes, projects: registryProjects(d.projects), budgetSpent: (s: Session) => d.runtime.budgetOf(s).spent(), preMerge: hooks.preMerge, ...d.autoMerge };
   d.core.reviewLink.onBranchReady(hooks.afterMerge(autoMergeTrigger(autoMerge)));
   const creds = d.core.credentials.base.credentials;
   const pluginHooks = pluginHooksOf(d.jobs.kinds);

@@ -40,7 +40,7 @@ export interface ReviewEngine {
    */
   readonly drops: (projectId: string, branch: string) => Effect.Effect<ReadonlyArray<CommittedTx>, FinError>;
   /** A write through the registry's one path (the commit lock, the hubs, the guard in `meta`). */
-  readonly write: (projectId: string, op: Extract<HistoryOp, "merge" | "drop" | "branchSet">, payload: HistoryPayload, meta: CallMeta) => Effect.Effect<unknown, FinError>;
+  readonly write: (projectId: string, op: Extract<HistoryOp, "merge" | "dropMany" | "branchSet">, payload: HistoryPayload, meta: CallMeta) => Effect.Effect<unknown, FinError>;
 }
 
 /** Records per read of a lineage (`dropsOf`). */

@@ -90,7 +90,7 @@ export interface AutoMergeTriggerDeps extends AutoMergeTriggerOptions {
   readonly outcomes: Pick<OutcomeTracker, "observeAutoMerge">;
   /** For the outcome ledger's branch lineage. */
   readonly projects: ChainProjects;
-  /** The runtime's budget check (`Runtime.budgetSpent`): what `s` has used up, or null. */
+  /** The runtime's budget check (`Runtime.budgetOf(s).spent()`): what `s` has used up, or null. */
   readonly budgetSpent: (s: Session) => unknown;
 }
 

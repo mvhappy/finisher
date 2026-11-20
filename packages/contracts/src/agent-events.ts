@@ -25,6 +25,7 @@ export const NodeKind = Schema.Literals([
   "notice",
   "error",
   "summary",
+  "note", // `fin note` (7G Task 7): payload `{text}`
 ]);
 export type NodeKind = typeof NodeKind.Type;
 
