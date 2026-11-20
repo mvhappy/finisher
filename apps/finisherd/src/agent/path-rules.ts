@@ -23,7 +23,7 @@
 //   path rule limits searches rooted inside its folder; the sandbox and the CLI-home deny-list
 //   guard secrets). A pattern with no folder part, a `*` with no separator before it
 //   (`password*`, `*.key`, `**/.env`), meets every search rooted at or inside the workspace
-//   (owner, 2026-11-19, #284); a name without a `*` (`.env`) is one path, as above.
+//   (its real path or as given; owner, 2026-11-19, #284); a name without a `*` (`.env`) is one path, as above.
 // - **Codex's `apply_patch`** writes every path of its `changes` (each `path` and each
 //   `kind.move_path`): it is denied when any path is, asks when any path asks.
 // - **Fail closed:** a request whose path does not normalise (`spell` refuses it, no path where
@@ -145,11 +145,11 @@ interface Lexical {
   readonly star: boolean;
   readonly folder: string | undefined;
   readonly rest: string;
-  /** No folder part (a `*` with no separator before it): the workspace, every search at or inside which meets it (#284). */
-  readonly anywhere: string | undefined;
+  /** No folder part (a `*` with no separator before it): the workspace (its real path and as given), every search at or inside which meets it (#284). */
+  readonly anywhere: readonly string[] | undefined;
 }
 
-function lexicalOf(raw: string, cwd: string | undefined, home: string | undefined, env: PathEnv): Lexical {
+function lexicalOf(raw: string, cwd: string | undefined, home: string | undefined, env: PathEnv, given: string | undefined): Lexical {
   const t = raw.trim();
   const star = t.indexOf("*");
   const literal = star < 0 ? t : t.slice(0, star);
@@ -161,7 +161,7 @@ function lexicalOf(raw: string, cwd: string | undefined, home: string | undefine
       break;
     }
   }
-  const own: Lexical = { text: t, star: star >= 0, folder: undefined, rest: "", anywhere: star >= 0 && cut < 0 ? cwd : undefined };
+  const own: Lexical = { text: t, star: star >= 0, folder: undefined, rest: "", anywhere: star >= 0 && cut < 0 && cwd !== undefined ? [...new Set([cwd, given ?? cwd])] : undefined };
   if (star === 0) return own;
   const dirText = star < 0 ? t : literal.slice(0, cut + 1);
   // Windows: `/` after the folder is a separator too (`C:/Data/*/a.txt`).
@@ -184,8 +184,8 @@ function patternOf(l: Lexical, real: string | null | undefined, env: PathEnv, fo
   const globsOf = (gs: readonly string[]) => [...new Set(gs)].map((g) => ({ glob: `tool:(${g})`, prefix: g.slice(0, g.includes("*") ? g.indexOf("*") : g.length) }));
   const sep = env.path.sep;
   const withSep = (d: string) => (d.endsWith(sep) ? d : d + sep);
-  // No folder part: the workspace (its real path) is the root every search inside meets (#284).
-  const anywhere = l.anywhere === undefined ? undefined : [fold(withSep(l.anywhere))];
+  // No folder part: the workspace, by its real path and as given, is the root every search inside meets (#284).
+  const anywhere = l.anywhere === undefined ? undefined : [...new Set(l.anywhere.map((d) => fold(withSep(d))))];
   if (l.folder === undefined) return { globs: globsOf([fold(l.text)]), roots: anywhere ?? [] };
   const dirs = [...new Set(real === null || real === undefined ? [l.folder] : [l.folder, real])];
   const join = (d: string) => (l.rest === "" ? d : withSep(d) + l.rest);
@@ -200,14 +200,14 @@ function patternOf(l: Lexical, real: string | null | undefined, env: PathEnv, fo
 const lexicals = new WeakMap<PathEnv, Map<string, Lexical>>();
 const patterns = new WeakMap<Lexical, { readonly real: string | null | undefined; readonly pattern: Pattern }>();
 
-function lexicalCached(raw: string, cwd: string | undefined, home: string | undefined, env: PathEnv): Lexical {
+function lexicalCached(raw: string, cwd: string | undefined, home: string | undefined, env: PathEnv, given: string | undefined): Lexical {
   let m = lexicals.get(env);
   if (m === undefined) lexicals.set(env, (m = new Map()));
-  const key = `${cwd ?? ""}\0${home ?? ""}\0${raw}`;
+  const key = `${cwd ?? ""}\0${given ?? ""}\0${home ?? ""}\0${raw}`;
   let l = m.get(key);
   if (l === undefined) {
     if (m.size >= RESOLVE_MAX) m.delete(m.keys().next().value!);
-    m.set(key, (l = lexicalOf(raw, cwd, home, env)));
+    m.set(key, (l = lexicalOf(raw, cwd, home, env, given)));
   }
   return l;
 }
@@ -474,7 +474,9 @@ export async function pathRuleHit(rules: readonly Rule[], s: Session, tool: stri
   const env = envOf(ctx.platform);
   const fold = foldFor(env.platform);
   const { spelled, cwd } = await paths.spelling();
-  const lexical = spelled === null ? [] : applicable.map((r) => lexicalCached(split(r.command)!.path, cwd, ctx.home, env));
+  // The workspace as given, normalised: a search spelled through it (a link to the real path) is inside it too.
+  const given = ctx.workspace === undefined || cwd === undefined ? undefined : (cliResolve(ctx.workspace, cwd, ctx.home ?? "", env) ?? undefined);
+  const lexical = spelled === null ? [] : applicable.map((r) => lexicalCached(split(r.command)!.path, cwd, ctx.home, env, given));
   const real = await resolveFolders(new Set(lexical.flatMap((l) => (l.folder === undefined ? [] : [l.folder]))), env);
   let ask: PathRuleHit | undefined;
   for (const [i, r] of applicable.entries()) {

@@ -26,6 +26,9 @@ let root: string;
 let proj: string;
 let ws: string;
 let home: string;
+// A workspace reached through a link (`proj2/workspace/S1` -> `realws`), with a child link out of it.
+let proj2: string;
+let realws: string;
 
 beforeAll(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "agent-path-rules-")));
@@ -36,6 +39,12 @@ beforeAll(() => {
   for (const f of [join(ws, "secret", "a.txt"), join(ws, "notes.txt"), join(ws, ".env"), join(root, "dir", "x.txt"), join(root, "dir", "deep", "y.txt"), join(root, "other", "o.txt"), join(home, "keys", "k")]) writeFileSync(f, "x");
   symlinkSync(join(root, "dir"), join(ws, "l"));
   symlinkSync(join(root, "dir"), join(root, "alias"));
+  proj2 = join(root, "proj2");
+  realws = join(root, "realws");
+  mkdirSync(join(proj2, "workspace"), { recursive: true });
+  mkdirSync(join(realws, "sub"), { recursive: true });
+  symlinkSync(realws, join(proj2, "workspace", "S1"));
+  symlinkSync(join(root, "other"), join(realws, "link"));
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
@@ -149,7 +158,8 @@ describe("AGENT-5: a deny rule on a file tool's path holds for every spelling", 
 describe("#284: a rule with no folder part meets every search in the workspace (owner, 2026-11-19)", () => {
   // Every rule shape whose literal part (up to its first `*`) names no folder.
   const FOLDERLESS = ["tool:Read(password*)", "tool:Read(*.key)", "tool:Read(**/.env)", "tool:Read(*)", "tool:Read(pass*word/x)", "tool:Grep(password*)", "tool:Glob(*.env)", "tool:LS(secret*)"];
-  const AT_ROOT = [
+  // Built per test: `ws` is set in beforeAll, after this block is collected.
+  const AT_ROOT = () => [
     ["Grep", { pattern: "x" }],
     ["Grep", { pattern: "x", path: "." }],
     ["Grep", { pattern: "x", path: ws }],
@@ -158,7 +168,7 @@ describe("#284: a rule with no folder part meets every search in the workspace (
     ["Glob", { pattern: `${ws}/**/*` }],
     ["LS", {}],
   ] as const;
-  const IN_SUB = [
+  const IN_SUB = () => [
     ["Grep", { pattern: "x", path: "sub" }],
     ["Grep", { pattern: "x", path: `${ws}/secret` }],
     ["Glob", { pattern: "sub/**/*" }],
@@ -169,7 +179,7 @@ describe("#284: a rule with no folder part meets every search in the workspace (
 
   test("a search rooted at the workspace meets it: deny refuses it, ask asks", async () => {
     for (const command of FOLDERLESS) {
-      for (const [tool, input] of AT_ROOT) {
+      for (const [tool, input] of AT_ROOT()) {
         expect(await decide([rule("f", "deny", command)], tool, input), `${command} ${tool} ${JSON.stringify(input)}`).toBe("deny");
       }
     }
@@ -179,7 +189,7 @@ describe("#284: a rule with no folder part meets every search in the workspace (
 
   test("a search rooted in a subfolder of the workspace meets it", async () => {
     for (const command of FOLDERLESS) {
-      for (const [tool, input] of IN_SUB) {
+      for (const [tool, input] of IN_SUB()) {
         expect(await decide([rule("f", "deny", command)], tool, input), `${command} ${tool} ${JSON.stringify(input)}`).toBe("deny");
       }
     }
@@ -188,6 +198,14 @@ describe("#284: a rule with no folder part meets every search in the workspace (
   test("its card names the search's root", async () => {
     const explain = Effect.runPromise(providerPermissions({ rules: source([rule("f", "deny", "tool:Read(password*)")]), dirOf: () => proj, home }).explain(session(), { tool: "Grep", input: { pattern: "x", path: "sub" } }));
     expect(await explain).toMatchObject({ decision: "deny", rule: "f", command: `tool:Grep(${ws}/sub)` });
+  });
+
+  test("a workspace reached through a link: a search rooted inside it meets the rule under either spelling", async () => {
+    // `link` points out of the workspace; a search rooted at it is still a search inside the workspace, by both of its spellings.
+    for (const path of [join(proj2, "workspace", "S1", "link"), join(realws, "link"), "link", join(proj2, "workspace", "S1", "sub"), join(realws, "sub"), join(proj2, "workspace", "S1")]) {
+      expect(await decide([rule("k", "deny", "tool:Read(*.key)")], "Grep", { pattern: "x", path }, { dirOf: proj2 }), path).toBe("deny");
+    }
+    expect(await decide([rule("k", "deny", "tool:Read(*.key)")], "Grep", { pattern: "x", path: join(root, "other") }, { dirOf: proj2 })).toBe("allow");
   });
 
   test("a search rooted outside the workspace does not meet it", async () => {
@@ -224,7 +242,7 @@ describe("#284: a rule with no folder part meets every search in the workspace (
 
   test("a name without a `*` is one path: a bare file name, as a remembered card's text can be, leaves workspace searches alone", async () => {
     for (const command of ["tool:Read(.env)", "tool:Read(notes.txt)", "tool:Grep(password)"]) {
-      for (const [tool, input] of [...AT_ROOT, ...IN_SUB]) {
+      for (const [tool, input] of [...AT_ROOT(), ...IN_SUB()]) {
         expect(await decide([rule("approval:A1", "deny", command)], tool, input), `${command} ${tool} ${JSON.stringify(input)}`).toBe("allow");
       }
     }
