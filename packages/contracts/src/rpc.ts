@@ -8,9 +8,11 @@ import type {
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 import { TxSetAsideSchema } from "./tx-set-aside.ts";
+import { ProjectListPayload, ProjectListSuccess } from "./project-rpcs.ts";
 import {
   CommittedTxSchema,
   CompactReportSchema,
+  PatchRecordSchema,
   ProbeSchema,
   ProjectStatusViewSchema,
   RebuildReportSchema,
@@ -236,7 +238,8 @@ export type CommittedTxPayload = CommittedTx;
  * than `PROJECT_EXISTS`; the same key with another name or rate is `IDEM_KEY_REUSED`.
  */
 export const ProjectCreatePayload = Schema.Struct({
-  dir: Schema.String,
+  /** Absent (#318): the project goes into the server's first project folder, named after it. */
+  dir: Schema.optional(Schema.String),
   name: Schema.String,
   rate: Schema.String,
   idemKey: Schema.optional(Schema.String),
@@ -247,7 +250,9 @@ export const ProjectCreatePayload = Schema.Struct({
  * automatically.
  */
 export const ProjectOpenPayload = Schema.Struct({
-  dir: Schema.String,
+  /** The project's folder, or `projectId` (arch D50, #318): exactly one of them. */
+  dir: Schema.optional(Schema.String),
+  projectId: Schema.optional(Schema.String),
   relocate: Schema.optional(Schema.Boolean),
   /** The console's challenge code of a relocation (5A Decision 30). */
   challenge: ChallengeField,
@@ -416,6 +421,7 @@ export const FinRpcs = RpcGroup.make(
   Rpc.make("auth.credential.rotateMaster", { payload: CredentialRotateMasterPayload, success: CredentialRotateMasterSuccess, error: FinError }),
   Rpc.make("project.create", { payload: ProjectCreatePayload, success: ProjectRefSuccess, error: FinError }),
   Rpc.make("project.open", { payload: ProjectOpenPayload, success: ProjectRefSuccess, error: FinError }),
+  Rpc.make("project.list", { payload: ProjectListPayload, success: ProjectListSuccess, error: FinError }),
   /** Review #11: closes the engine now (flushed, lease released); `false` when it was not open. The next call reopens it. */
   Rpc.make("project.close", { payload: ProjectIdPayload, success: Schema.Struct({ closed: Schema.Boolean }), error: FinError }),
   Rpc.make("asset.probe", {
@@ -450,6 +456,8 @@ export const FinRpcs = RpcGroup.make(
     error: FinError,
     stream: true,
   }),
+  /** Arch D50 (#320): `ops.subscribe`'s stream as entity-level patches (changed values), for a client that does not replay ops. */
+  Rpc.make("patches.subscribe", { payload: OpsSubscribePayload, success: PatchRecordSchema, error: FinError, stream: true }),
   Rpc.make("project.status", { payload: ProjectIdPayload, success: ProjectStatusSchema, error: FinError }),
   Rpc.make("project.takeover", { payload: ProjectTakeoverPayload, success: ProjectStatusSchema, error: FinError }),
   /** fin-store's `VerifyReport`: `{ ok, checks: [{ name, ok, details }] }`. */

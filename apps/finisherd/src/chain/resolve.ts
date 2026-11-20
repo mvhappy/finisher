@@ -88,6 +88,8 @@ export interface Resolved {
    * principals with roots are checked by the project it names (a folder is reach by its id).
    */
   readonly openDir?: string;
+  /** By id (#318): the recorded folder, shown in a refusal instead of `openDir` (where a link in its place leads). */
+  readonly openDirShown?: string;
 }
 
 const field = (payload: unknown, path: string): unknown =>
@@ -128,6 +130,11 @@ const NO_FOLLOW = (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
  * flood (review of Task 5, M3).
  */
 export async function projectIdIn(dir: string): Promise<string | undefined> {
+  return (await projectFileIn(dir))?.id;
+}
+
+/** The id and name `<dir>/finisher.project.json` names, read as `projectIdIn` reads it (`project.list`, #318). */
+export async function projectFileIn(dir: string): Promise<{ id: string; name?: string } | undefined> {
   let handle;
   try {
     handle = await open(join(dir, "finisher.project.json"), constants.O_RDONLY | NO_FOLLOW);
@@ -140,8 +147,10 @@ export async function projectIdIn(dir: string): Promise<string | undefined> {
     const buf = Buffer.alloc(PROJECT_FILE_MAX + 1);
     const { bytesRead } = await handle.read(buf, 0, buf.length, 0);
     if (bytesRead > PROJECT_FILE_MAX) return undefined;
-    const id = (JSON.parse(buf.toString("utf8", 0, bytesRead)) as { id?: unknown } | null)?.id;
-    return typeof id === "string" && id.length > 0 ? id : undefined;
+    const file = JSON.parse(buf.toString("utf8", 0, bytesRead)) as { id?: unknown; name?: unknown } | null;
+    const id = file?.id;
+    if (typeof id !== "string" || id.length === 0) return undefined;
+    return typeof file?.name === "string" ? { id, name: file.name } : { id };
   } catch {
     return undefined;
   } finally {
@@ -169,6 +178,7 @@ export function resolve(
     let facts: RuleFacts = {};
     let openedProject: string | undefined;
     let openDir: string | undefined;
+    let openDirShown: string | undefined;
     if (want.has("project")) {
       for (const k of ["projectId", "pinned"]) {
         const v = field(payload, k);
@@ -224,14 +234,33 @@ export function resolve(
     }
     // The handler gets the canonical folder, so it opens what was checked (review H2).
     if (want.has("openDir")) {
-      const dir = yield* Effect.flatMap(requireAbsolute("dir", String(out.dir)), canonical);
-      out = { ...out, dir };
-      openDir = dir;
-      openedProject = yield* Effect.promise(() => projectIdIn(dir));
-      if (openedProject !== undefined) projects.push(openedProject);
-      facts = { ...facts, attached: openedProject !== undefined && deps.isOpen(openedProject) };
+      // By folder or by id (arch D50, #318), exactly one. By id the folder is the recorded one.
+      // This stage runs before the scope check, so it never fails on an id: for a caller without
+      // the rule's scopes or the id in reach nothing is even looked up (neither the answer nor its
+      // timing tells it which ids exist); an unknown or moved id resolves no project, so the
+      // authoriser answers a limited caller as for one out of reach, a device's roots are still
+      // checked on the folder, and the handler refuses the rest (a stale recorded path is none).
+      const byId = typeof out.projectId === "string" ? out.projectId : undefined;
+      if ((byId === undefined) === (out.dir === undefined) || (byId !== undefined && out.relocate !== undefined)) {
+        return yield* Effect.fail(finError("INVALID_REQUEST", "project.open takes a folder (dir) or a project id, one of them, and a relocation only a folder", {}, "Send dir or projectId."));
+      }
+      const p = job?.principal;
+      const reaches = byId !== undefined && p !== undefined && rule.scopes.every((s) => p.scopes.includes(s)) && (p.projects === "*" || p.projects.includes(byId));
+      const found = reaches ? (deps.dirOf(byId) ?? deps.indexedDirOf?.(byId)) : undefined;
+      const recorded = found === undefined ? undefined : yield* Effect.option(requireAbsolute("dir", found));
+      if (byId === undefined || recorded?._tag === "Some") {
+        const dir = yield* Effect.flatMap(byId === undefined ? requireAbsolute("dir", String(out.dir)) : Effect.succeed(found!), canonical);
+        out = { ...out, dir };
+        openDir = dir;
+        if (byId !== undefined) openDirShown = found;
+        const named = yield* Effect.promise(() => projectIdIn(dir));
+        openedProject = byId === undefined || named === byId ? named : undefined;
+        if (openedProject !== undefined) projects.push(openedProject);
+        facts = { ...facts, attached: openedProject !== undefined && deps.isOpen(openedProject) };
+      }
     }
-    if (want.has("createDir")) {
+    // Without `dir` (#318) the handler places the project in the server's project folder: no path named, none checked.
+    if (want.has("createDir") && out.dir !== undefined) {
       const dir = yield* Effect.flatMap(requireAbsolute("dir", String(out.dir)), canonical);
       paths.push(dir);
       out = { ...out, dir };
@@ -346,6 +375,7 @@ export function resolve(
       ...(openedProject === undefined ? {} : { openedProject }),
       ...(pathsIn === undefined ? {} : { pathsIn }),
       ...(openDir === undefined ? {} : { openDir }),
+      ...(openDirShown === undefined ? {} : { openDirShown }),
     };
   });
 }

@@ -77,6 +77,7 @@ export class SessionTxOutcomes {
       bySession: "SELECT txId, via, verdict, by, sessionId, at, emitted, details FROM session_tx_outcomes WHERE sessionId = ? ORDER BY seq",
       unmergedOfRoot: `SELECT t.txId, t.sessionId, t.at FROM session_txs t WHERE t.projectId = ? AND t.rootBranch = ? AND ${UNMERGED} ORDER BY t.at, t.txId`,
       unmergedOfSession: `SELECT t.txId, t.sessionId, t.at FROM session_txs t WHERE t.sessionId = ? AND ${UNMERGED} ORDER BY t.at, t.txId`,
+      writersOfRoot: "SELECT DISTINCT sessionId FROM session_txs WHERE projectId = ? AND rootBranch = ? ORDER BY sessionId",
     };
     this.#s = Object.fromEntries(Object.entries(sql).map(([k, v]) => [k, cs.db.prepare(v)]));
   }
@@ -114,6 +115,15 @@ export class SessionTxOutcomes {
   /** The unmerged transactions of every session whose root was `root` (deleted ones too). */
   unmergedOfRoot(projectId: string, root: string): OpenTx[] {
     return this.#s.unmergedOfRoot!.all(projectId, root) as unknown as OpenTx[];
+  }
+
+  /**
+   * The sessions with any record written on `root` (its `session_txs` rows, whatever their
+   * outcome: a record merged elsewhere is still on the root), oldest id first: 5E's per-author
+   * scope and archive check (#307).
+   */
+  writersOfRoot(projectId: string, root: string): string[] {
+    return (this.#s.writersOfRoot!.all(projectId, root) as unknown as { sessionId: string }[]).map((r) => r.sessionId);
   }
 
   /** A session's unmerged transactions. */

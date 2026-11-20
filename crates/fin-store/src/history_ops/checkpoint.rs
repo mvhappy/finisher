@@ -17,7 +17,7 @@ use serde_json::json;
 
 use crate::branch::create::{check_key, key_reused, metadata_draft};
 use crate::branch::{index, lineage};
-use crate::commit::{check_args_hash, same_scope};
+use crate::commit::{check_args_hash, same_author, same_scope};
 use crate::db::{self, to_i64, to_u64};
 use crate::write::WriteCtx;
 use crate::{Store, StoreError};
@@ -62,11 +62,14 @@ impl Store {
             }
             // Deduped; gone again (an import rewound it since): the checkpoint runs again.
             if let Some(existing) = db::find_tx(&self.conn, &r.tx_id)? {
+                // The author first (D3, #305): another principal's record is never described further.
+                let existing = same_author(&r.author, existing)?;
                 return match existing.link.as_deref() {
                     Some(Link::Checkpoint { .. }) => {
                         let bound = existing.tx.branch.clone();
                         same_scope(
                             &self.conn,
+                            &r.author,
                             r.args_hash.as_deref(),
                             &r.branch,
                             &bound,

@@ -3,7 +3,8 @@
 // approval's command (its subject's, as the server wrote it), visible in `agent.rules.list`
 // with its source (`approval:<id>`), revocable like any rule, audited `agent.rule.add {from:
 // <approval id>, layer}`. Only a person answers (`agent.approve`, human-only), so only a
-// person remembers. Where it is written (owner decision 2026-11-08):
+// person remembers. A card whose subject says `remember: false` (a shell under the managed
+// `sandbox.notEnforced` rule: no rule could lift it) is refused `notRememberable`. Where it is written (owner decision 2026-11-08):
 //
 // - `session`: the user's `local` layer (`control.db`, never travels), for that session only;
 // - `projectLocal`: the `local` layer, for the session's project;
@@ -37,7 +38,7 @@ import { Schema } from "effect";
 import type { Audit } from "../control/audit.ts";
 import { ulid } from "../control/ulid.ts";
 import { finError } from "../errors.ts";
-import type { Remembered } from "./approvals.ts";
+import { notRememberable, type Remembered, rememberable } from "./approvals.ts";
 import type { Clock } from "./clock.ts";
 import type { ProjectTrust, RuleStore } from "./rule-store.ts";
 import { hashOf, NO_FILE, RULES_FILE, RULES_FILE_MAX } from "./trust.ts";
@@ -127,14 +128,28 @@ const NEW_MODE = 0o644;
 
 const NOTICE_UNTRUSTED = "The rule is written to finisher.rules.json and does not apply until a person trusts the project (finisherd project trust); this answer's one-time grant still applies.";
 
+/**
+ * Whether `command` can be remembered as an exact rule (module docs): it holds no `*` (a rule
+ * would read it as a glob and match more), is not a bare tool name (`tool:Read` would cover
+ * every call of the tool, Batch M review) and fits `RuleCommand` (at most 200 characters of
+ * `[A-Za-z0-9_.:@/*() -]`). Cards whose command fails it offer no remember (`provider-requests.ts`).
+ */
+export function exactlyRememberable(command: string): boolean {
+  return command.length <= RULE_COMMAND_MAX && !command.includes("*") && !/^tool:[^(]*$/.test(command) && Schema.is(RuleCommand)(command);
+}
+/** `RuleCommand`'s length cap, checked first so a long input is never pattern-matched. */
+const RULE_COMMAND_MAX = 200;
+
 /** The rule a `remember` asks for, written where its scope says (module docs). */
 export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecision, scope: RememberScope, by: Principal): Remembered {
+  // A card no rule could lift offers no remember (plan 7D/7E auto modes AM-2; `approvals.ts` refuses first).
+  if (!rememberable(a)) throw notRememberable(a);
   const command = isObject(a.subject) && typeof a.subject.command === "string" ? a.subject.command : undefined;
   if (command === undefined) throw finError("INVALID_REQUEST", "this approval names no command to remember", { field: "remember", reason: "noCommand" }, "answer without remember");
   // Exactly the card's command: one a rule cannot hold, holding a `*` (a rule would read it as a
   // glob and match more), or a bare tool name (`tool:Read`: every call of the tool, Batch M
   // review) is refused, so a remembered rule never breaks a layer or widens.
-  if (command.includes("*") || /^tool:[^(]*$/.test(command) || !Schema.is(RuleCommand)(command)) {
+  if (!exactlyRememberable(command)) {
     throw finError("INVALID_REQUEST", "this approval's command cannot be written as an exact rule", { field: "remember", reason: "notExact" }, "answer without remember, and add a rule by hand if you want one (`finisherd agent rules add`)");
   }
   const s = d.sessions.get(a.sessionId);

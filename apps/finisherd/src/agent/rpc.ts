@@ -9,7 +9,9 @@
 // - **Start** passes the call's actor and the chain's guard (`{...actorFor(by, headers), guard}`),
 //   so the root branch is created exactly as the starter's own `branch.create` would be. From a
 //   session it spawns a child of that session (7B Task 6; a `base` is refused: a child starts
-//   from its parent's branch); `agent.session.list` from a session lists its own children.
+//   from its parent's branch; `coWriter` joins the parent's root, arch D42, and from a person is
+//   `INVALID_REQUEST {field: coWriter, reason: noParent}`); `agent.session.list` from a session
+//   lists its own children.
 // - **Watch** takes `fromNode` (a node id) as the seq after it, and a `WATCH_LAGGING` names the
 //   last node delivered (`lastNode`) beside its seq, so the client watches again from it.
 // - `agent.self` and `agent.self.try` (Task 7, Decision 14a): the calling session's own default
@@ -106,7 +108,11 @@ export function agentHandlers(deps: AgentRpcDeps) {
       guard("agent.session.start", Effect.suspend(() => {
         const p = by(options);
         const parent = p.kind === "agent" ? store.get(p.id) : undefined;
-        if (parent === undefined) return withHookWarnings(req.projectId, runtime.start(req, p, metaOf(options)));
+        if (parent === undefined) {
+          // A co-writer is a running session's child (arch D42): a person has no branch to share.
+          if (req.coWriter === true) return Effect.fail(finError("INVALID_REQUEST", "only a running session adds a co-writer of its own branch", { field: "coWriter", reason: "noParent" }, "start it without coWriter"));
+          return withHookWarnings(req.projectId, runtime.start(req, p, metaOf(options)));
+        }
         if (req.base !== undefined) return Effect.fail(finError("INVALID_REQUEST", "a child starts from its parent's branch", { field: "base", reason: "subagent" }, "spawn it without base"));
         if (req.prompt === undefined || req.prompt.trim() === "") return Effect.fail(finError("INVALID_REQUEST", "a child starts with a brief", { field: "prompt", reason: "subagent" }, "spawn it with a brief (`fin agent spawn --brief`)"));
         // Reach keeps a session to its project; a child is of its parent's in any case.

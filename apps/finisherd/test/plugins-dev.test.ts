@@ -298,10 +298,16 @@ describe("developer mode", () => {
     expect(typed.shown.join("\n")).toContain(`To confirm, type the plugin's id: ${ID}`);
 
     // Data an earlier run left is named on the screen.
-    mkdirSync(join(sd, "plugins", "data", "@dev", "probe"), { recursive: true });
+    mkdirSync(join(sd, "plugins", "pdata", "@dev", "probe"), { recursive: true });
     const again = fakePrompt(["y"]);
     await approveDevPlugin(folder, sd, again);
-    expect(again.shown.join("\n")).toContain(`Existing plugin data will be visible to it: ${join(sd, "plugins", "data", "@dev", "probe")}`);
+    expect(again.shown.join("\n")).toContain(`Existing plugin data will be visible to it: ${join(sd, "plugins", "pdata", "@dev", "probe")}`);
+    // So is data in the layout before #310 (the next start moves it).
+    rmSync(join(sd, "plugins", "pdata"), { recursive: true, force: true });
+    mkdirSync(join(sd, "plugins", "data", "@dev", "probe"), { recursive: true });
+    const legacy = fakePrompt(["y"]);
+    await approveDevPlugin(folder, sd, legacy);
+    expect(legacy.shown.join("\n")).toContain(`Existing plugin data will be visible to it: ${join(sd, "plugins", "data", "@dev", "probe")}`);
 
     // A folder that is, holds or sits inside server data is refused before anything is asked.
     const inside = join(sd, "dev-plugin");
