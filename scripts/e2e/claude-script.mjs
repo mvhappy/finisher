@@ -1,8 +1,9 @@
 // What `fake-claude` plays in the "claude" scenario (7D Task 16): one script file per phase, read by
 // each CLI process when it starts (the sidecar names it), so the scenario rewrites it between
-// processes. Finisher's own shell (`mcp__finisher__shell`, Claude Code's only shell since plan 7D
-// Task 19) is the editing route: each call asks (`can_use_tool`), then runs `fin` as a fresh
-// process of the session's sandbox with the session's credential, on the session's branch.
+// processes. Claude Code's own `Bash` (7D Task 20, owner Q1(b)) is the editing route: its `fin`
+// runs as the CLI's child with the session's credential, on the session's branch. In manual mode
+// each call asks (`can_use_tool`); in auto mode the fake's classifier allows the markers and
+// escalates `curl` (`classifier`, read in auto mode only).
 import { FIN } from "./lib.mjs";
 
 export const PROMPTS = {
@@ -18,11 +19,10 @@ export const PROMPTS = {
 export const LABELS = { work: "intro", steered: "outro", killed: "credits" };
 
 const q = (s) => `'${s.replaceAll("'", "'\\''")}'`;
-/** A shell call as the CLI announces it (Finisher's brokered shell), run when the runtime allows it. */
-export const bash = (command, description, toolUseId) => {
-  void description; // the shell takes `{command, timeoutMs?}` only
-  return { ask: { tool: "mcp__finisher__shell", mcp: true, input: { command }, ...(toolUseId === undefined ? {} : { toolUseId }) } };
-};
+/** A `Bash` call as the CLI announces it; `classifier` is auto mode's verdict (allow unless said). */
+export const bash = (command, description, toolUseId, classifier = "allow") => ({
+  ask: { tool: "Bash", bash: true, input: { command, description }, classifier, ...(toolUseId === undefined ? {} : { toolUseId }) },
+});
 /** `fin marker add` at `at` seconds. */
 export const mark = (label, at = 1) => bash(`${q(FIN)} marker add --at ${at}s --label ${label}`, `mark ${label}`);
 
@@ -42,7 +42,7 @@ export function sessionA() {
     ...SIGNED,
     steps: [
       { expect: "user", ...mark(LABELS.work) },
-      bash(CURL, "check curl"),
+      bash(CURL, "check curl", undefined, "ask"),
       result(),
       { expect: "user", ...mark(LABELS.steered, 2) },
       result(),

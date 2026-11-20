@@ -98,7 +98,7 @@ impl Runner {
                 "user_output_styles_dir": user_styles,
                 "pid": std::process::id(),
                 "claude_code_version": self.version,
-                "current_permission_mode": self.mode,
+                "current_permission_mode": self.effective_mode(),
             })
             .as_object()
             .expect("an object"),
@@ -177,7 +177,7 @@ impl Runner {
                 "tools": self.init_tools(),
                 "mcp_servers": self.mcp_servers_json(),
                 "model": self.model(),
-                "permissionMode": self.mode,
+                "permissionMode": self.effective_mode(),
                 "claude_code_version": self.version,
                 "output_style": self.output_style(),
                 "uuid": fresh_uuid(),
