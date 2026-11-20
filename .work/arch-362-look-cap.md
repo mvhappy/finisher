@@ -5,7 +5,7 @@
 opaque PNGs (looks, thumbs, sprites) written as RGB. Plan: arch-vision.md Task #362.
 
 ## Status
-- Design decided (Fable); code, tests, specs done; Codex review fixed (e2e pins, help, sweep).
+- Design decided (Fable); code, tests, specs done; Codex reviews 1+2 fixed (e2e pins, help, sweep, thumbs/strip recipe v2).
 
 ## Next step
 - Full set running (debuginfo off, disk watchdog); then re-review, land.

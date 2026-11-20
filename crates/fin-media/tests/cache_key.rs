@@ -62,6 +62,8 @@ fn recipes_are_named_and_versioned() {
     assert_eq!(recipe("proxy-540"), Some(PROXY_540));
     assert_eq!(recipe("thumbs"), Some(THUMBS));
     assert_eq!(recipe("strip"), Some(STRIP));
+    // v2: an opaque thumbnail or sprite is an RGB PNG (#362), so v1 (RGBA) entries are other keys.
+    assert_eq!((THUMBS.version, STRIP.version), (2, 2));
     assert_eq!(recipe("proxy-360"), None);
     for r in RECIPES {
         assert!(r.version >= 1);
