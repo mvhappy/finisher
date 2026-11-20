@@ -132,6 +132,9 @@ const NO_LIFTS: Lifts = { remembered: new Map(), projectIds: [] };
  */
 export type FileTargets = readonly { readonly name: string; readonly liftable: boolean }[] | null;
 
+/** Whether `rule` can decide a call named `command`: an `allow` never does (only a remembered one lifts an ask, and it has no `where`). */
+const decides = (rule: Rule, command: string): boolean => rule.effect !== "allow" && globMatch(rule.command, command);
+
 /** The applicable rules of one call, every layer together. */
 export class RuleSet {
   readonly rules: readonly Rule[];
@@ -152,7 +155,7 @@ export class RuleSet {
     const covered = input.files !== undefined ? undefined : this.#covered(input.liftedBy === undefined ? [input.command] : [input.command, input.liftedBy], input.session);
     let ask: Rule | undefined;
     for (const rule of this.rules) {
-      if (rule.effect === "allow" || !globMatch(rule.command, input.command) || !holds(rule.where, input.session, input.resolved)) continue;
+      if (!decides(rule, input.command) || !holds(rule.where, input.session, input.resolved)) continue;
       if (rule.effect === "deny") return { effect: "deny", rule, layer: rule.layer };
       if (ask === undefined && !(covered === undefined ? this.#filesLift(rule, input.files!, input.session) : this.#lifted(rule, covered))) ask = rule;
     }
@@ -371,25 +374,30 @@ function addedPaths(input: PolicyInput): string[] | undefined {
   return out;
 }
 
-/** What `where` needs of this call, resolved only for the conditions some rule names. */
-function resolveFor(rules: readonly Rule[], input: PolicyInput, projectId: string | undefined, o: CommandRulesOptions): Effect.Effect<Resolved> {
+/**
+ * What `where` needs of this call, resolved only for the conditions a rule that can decide one of
+ * its `names` sets (#342: no other rule's `where` is read, so a call none of them decides opens no
+ * engine). Branch references resolve only once the call names a branch: with none, no
+ * `where.branch` holds whatever they are.
+ */
+function resolveFor(rules: readonly Rule[], names: readonly string[], input: PolicyInput, projectId: string | undefined, o: CommandRulesOptions): Effect.Effect<Resolved> {
   return Effect.gen(function* () {
-    const wheres = rules.flatMap((r) => (r.where === undefined ? [] : [r.where]));
+    const wheres = rules.flatMap((r) => (r.where === undefined || !names.some((n) => decides(r, n)) ? [] : [r.where]));
     const refNames = [...new Set(wheres.flatMap((w) => (w.branch === undefined ? [] : [w.branch])))];
     const refs = new Map<string, string>();
     const branches: string[] = [];
     if (refNames.length > 0 && projectId !== undefined) {
       const quiet = <A>(e: Effect.Effect<A, FinError>) => Effect.orElseSucceed(Effect.map(e, (v): A | undefined => v), () => undefined);
-      for (const ref of refNames) {
-        const id = yield* quiet(input.projects.resolveBranch(projectId, ref));
-        if (id !== undefined) refs.set(ref, id);
-      }
       branches.push(...((yield* quiet(resolveWrites(input.rule, input.payload, input.projects))) ?? []));
       for (const key of ["from", "branch"]) {
         const v = field(input.payload, key);
         if (typeof v !== "string") continue;
         const id = yield* quiet(input.projects.resolveBranch(projectId, v));
         if (id !== undefined) branches.push(id);
+      }
+      for (const ref of branches.length === 0 ? [] : refNames) {
+        const id = yield* quiet(input.projects.resolveBranch(projectId, ref));
+        if (id !== undefined) refs.set(ref, id);
       }
     }
     let bytes: number | undefined = 0;
@@ -427,7 +435,7 @@ export function commandRules(rules: RuleSource, sessions: RuleSessions, options:
       const set = new RuleSet(all, lifts);
       // A plugin host's commit is named by its plugin command too (`via` from the host's channel only).
       const names = commandsOf(input.tag, input.payload, input.host === undefined ? undefined : { via: input.host.via });
-      const resolved = yield* resolveFor(set.rules, input, projectId, options);
+      const resolved = yield* resolveFor(set.rules, names, input, projectId, options);
       const outcome = set.decide(names, session, resolved);
       if (outcome.effect === "deny") return { deny: ruleDenied(outcome.command ?? names[0]!, outcome.rule, outcome.layer) } satisfies Outcome;
       // A dry run keeps nothing: an ask lets it through (no card, no quota); a deny still refuses it.
