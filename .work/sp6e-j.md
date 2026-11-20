@@ -13,7 +13,7 @@ Plan `docs/superpowers/plans/2026-11-14-sub-project-6e-export.md` Batch J: Task 
 - Gaps filed: #391, #392, #393; Windows test notes on #146. Audio GPU policy unchanged (OD4).
 
 ## Next step
-- Codex re-review; merge integration; full set with `pnpm e2e render` on lavapipe; land. Then Tasks 33 (Windows, #146), 34 (macOS, #147).
+- Merge integration; full set with `pnpm e2e render` on lavapipe; land. Then Tasks 33 (Windows, #146), 34 (macOS, #147).
 
 ## Blockers/questions
 - None.
@@ -26,3 +26,5 @@ Plan `docs/superpowers/plans/2026-11-14-sub-project-6e-export.md` Batch J: Task 
 - Mac 2026-11-20 on cca70ed65: clippy clean; apple_encode 14/14 (the hold refuses VT's
   hardware session, typed); Task 20 rows, vt_hang, encoder_quality, render_encode,
   media_render_platform 3/3, media_encoder_quality ok.
+- Re-review 3 (2026-11-20): one macOS fixture blocker, fixed (7eba3d398); Mac on 7eba3d398:
+  fin-workers bins 37/37, clippy clean; apple_encode 14/14 and platform rows on 3c1e924e4.
