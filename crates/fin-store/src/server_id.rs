@@ -415,7 +415,10 @@ mod instance_tests {
         let first = server_identity(&data).unwrap();
         set_instance_for_test(Some("c2"), Some("u1"));
         let next = server_identity(&data).unwrap();
-        assert_eq!((next.id.as_str(), next.renewed), (first.id.as_str(), None));
+        assert_eq!(
+            (next.id.as_str(), next.renewed.as_deref()),
+            (first.id.as_str(), None)
+        );
         assert_eq!(next.renewed_reason, None);
         assert_eq!(origin(&data)["container"].as_str(), Some("c2"));
         assert_eq!(server_identity(&data).unwrap(), next, "stable");
@@ -483,7 +486,10 @@ mod instance_tests {
         );
         set_instance_for_test(Some("c1"), Some("u1"));
         let next = server_identity(&data).unwrap();
-        assert_eq!((next.id.as_str(), next.renewed), (first.id.as_str(), None));
+        assert_eq!(
+            (next.id.as_str(), next.renewed.as_deref()),
+            (first.id.as_str(), None)
+        );
         let o = origin(&data);
         assert_eq!(
             (o["container"].as_str(), o["productUuid"].as_str()),

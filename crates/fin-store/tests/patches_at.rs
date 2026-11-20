@@ -58,7 +58,18 @@ fn asset() -> Op {
     .into()
 }
 
-fn insert(id: &str, at: i64) -> Op {
+/// `id` as `s` mints it (spec 4 §4.9.1): `a1` → `a1_<tag>`, the tag of `s`'s namespace or of
+/// the one its first claim takes.
+fn tg(s: &Store, id: &str) -> String {
+    let tag = s.namespace().map_or_else(
+        || fin_core::ids::device_tag(s.project_id(), s.server_id(), 0),
+        |(_, t)| t,
+    );
+    format!("{id}_{tag}")
+}
+
+/// A clip of `asset` (the store's tagged `a1`).
+fn insert(asset: &str, id: &str, at: i64) -> Op {
     fin_core::ItemInsert {
         id: id.into(),
         track: "t1".into(),
@@ -66,7 +77,7 @@ fn insert(id: &str, at: i64) -> Op {
         duration: secs(2),
         mode: fin_core::InsertMode::Ripple,
         body: fin_core::ItemBody::Clip {
-            asset: "a1".into(),
+            asset: asset.into(),
             source_in: secs(0),
             speed: secs(1),
         },
@@ -100,8 +111,14 @@ fn commit(s: &mut Store, branch: &str, id: &str, ops: Vec<Op>) {
 fn store(e: &Env) -> Store {
     let mut s = Store::create(&e.data, &e.dir, "Demo", secs(30), None).unwrap();
     commit(&mut s, MAIN, "m1", vec![asset()]);
+    let a1 = tg(&s, "a1");
     for (i, id) in ["$x", "$y", "$z"].iter().enumerate() {
-        commit(&mut s, MAIN, &format!("m{}", i + 2), vec![insert(id, 0)]);
+        commit(
+            &mut s,
+            MAIN,
+            &format!("m{}", i + 2),
+            vec![insert(&a1, id, 0)],
+        );
     }
     commit(&mut s, MAIN, "m5", vec![marker("intro")]);
     s.undo(HistoryReq {
@@ -150,7 +167,7 @@ fn page_is_between_consecutive_states() {
     let (_, page) = s.patches_page_at(MAIN, 0, ALL, ALL).unwrap();
     // A ripple insert at the start upserts the clips it shifted.
     let ids: Vec<&str> = page[3].upserts.iter().map(|u| u.id()).collect();
-    assert_eq!(ids, ["t1", "c1", "c2", "c3"]);
+    assert_eq!(ids, ["t1", &tg(&s, "c1"), &tg(&s, "c2"), &tg(&s, "c3")]);
     // The undo is an `undo` record that takes the marker out of the timeline again.
     let undo = &page[5];
     assert_eq!(
@@ -193,10 +210,11 @@ fn page_across_a_fork_reads_the_ancestors_records() {
         })
         .unwrap();
     let br = created.branch.id.clone();
-    commit(&mut s, &br, "f1", vec![insert("$f", 4)]);
+    let a1 = tg(&s, "a1");
+    commit(&mut s, &br, "f1", vec![insert(&a1, "$f", 4)]);
     commit(&mut s, &br, "f2", vec![marker("feature")]);
     // Main moves on; the branch does not see it.
-    commit(&mut s, MAIN, "m9", vec![insert("$late", 0)]);
+    commit(&mut s, MAIN, "m9", vec![insert(&a1, "$late", 0)]);
     let head = s.head(&br);
     let (_, page) = s.patches_page_at(&br, 0, ALL, ALL).unwrap();
     assert_eq!(page.len() as u64, head);
@@ -271,7 +289,7 @@ fn a_patch_over_4_mib_is_a_resync_record() {
     assert!(!page[2].resync);
     assert_eq!(
         page[2].upserts.iter().map(|u| u.id()).collect::<Vec<_>>(),
-        ["a2"]
+        [tg(&s, "a2")]
     );
 }
 

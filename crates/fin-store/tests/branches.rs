@@ -1063,10 +1063,11 @@ fn branch_set_replay_with_a_stale_expected_head_answers_the_stored_record() {
 fn archive_and_restore_do_not_move_the_branch_head() {
     let e = env();
     let mut s = project(&e);
+    let br1 = tg(&s, "br1");
     new_branch(&mut s, "b1", MAIN, "feature");
-    s.set_branch(expecting("a1", "br1", true, 2)).unwrap();
-    assert_eq!(s.head("br1"), 2);
-    s.set_branch(expecting("r1", "br1", false, 2)).unwrap();
-    assert_eq!(s.head("br1"), 2);
+    s.set_branch(expecting("a1", &br1, true, 2)).unwrap();
+    assert_eq!(s.head(&br1), 2);
+    s.set_branch(expecting("r1", &br1, false, 2)).unwrap();
+    assert_eq!(s.head(&br1), 2);
     assert_eq!(s.head(MAIN), 5);
 }

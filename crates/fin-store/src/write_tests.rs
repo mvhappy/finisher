@@ -359,13 +359,14 @@ fn a_dry_run_edit_under_a_checkpoints_key_is_idem_key_reused() {
     // D3's kind (#340) on the dry-run path too: the plan of an edit never answers another
     // kind's record as its commit.
     let (_tmp, mut s) = store();
+    let a1 = tg(&s, "a1");
     s.write("cp-key", false, |ctx| {
         let d = checkpoint(ctx, "cp-key", "cp")?;
         ctx.append(d)
     })
     .unwrap();
     let e: fin_core::CoreError = s
-        .commit_in(tx("cp-key", 2, vec![insert("$x", 5, 1)]), None, true)
+        .commit_in(tx("cp-key", 2, vec![insert(&a1, "$x", 5, 1)]), None, true)
         .unwrap_err()
         .into();
     assert_eq!(e.code, "IDEM_KEY_REUSED", "{e:?}");
