@@ -26,8 +26,8 @@ import { type JobEvent, type RunStats, doneEvent, newStats, withProgress } from 
 
 export type { JobEvent } from "./view.ts";
 export { stoppedRun, type WarmLease } from "./attempt-flow.ts";
-export { type EngineDeps, type JobEngine, JobEngineTag, type SubmitSpec, type WorkersView } from "./api.ts";
-import type { EngineDeps, JobEngine, SubmitSpec, WorkersView } from "./api.ts";
+export { type EngineDeps, type JobAdmission, type JobEngine, JobEngineTag, type SubmitSpec, type WorkersView } from "./api.ts";
+import type { EngineDeps, JobAdmission, JobEngine, SubmitSpec, WorkersView } from "./api.ts";
 import { jobNotFound, ownerKey, ownerLimited } from "./access.ts";
 
 export const QUEUE_LIMIT = 50_000;
@@ -84,6 +84,8 @@ export class Engine implements JobEngine {
   /** `pause {all}`: nothing is dispatched until `resume {all}` (persisted, CTRL-J6). */
   pausedAll = false;
   closing = false;
+  /** Asked for every job at submit (7G Task 13: a `plan` session's jobs are the read-only kinds). */
+  admission: JobAdmission | undefined;
   /** The first `close` (a second one waits for it). */
   closeDone: Promise<void> | undefined;
   /** A simulated crash (tests): nothing more is written. */
@@ -459,6 +461,11 @@ export class Engine implements JobEngine {
   wakeWaiters(id: string): void {
     const set = this.waiters.get(id);
     if (set !== undefined) for (const w of [...set]) w();
+  }
+
+  /** Installs the admission check of session-owned jobs (`agent/job-policy.ts`); `submitJob` asks it. */
+  admit(policy: JobAdmission | undefined): void {
+    this.admission = policy;
   }
 
   submit(owner: JobOwner, spec: SubmitSpec): Effect.Effect<JobView, FinError> {

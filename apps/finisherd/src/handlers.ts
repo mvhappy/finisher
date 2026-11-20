@@ -33,7 +33,7 @@ import { withOutcomes } from "./agent/outcomes.ts";
 import { agentChainHooks, BranchReach, PathReach } from "./agent/reach.ts";
 import { withReviewLink } from "./agent/review-link.ts";
 import { agentHandlers } from "./agent/rpc.ts";
-import { commandRules } from "./agent/rules.ts";
+import { commandRules, renderMinutes } from "./agent/rules.ts";
 import { rulesHandlers } from "./agent/rules-rpc.ts";
 import { SavedPrompts } from "./agent/saved-prompts.ts";
 import { savedPromptHandlers } from "./agent/saved-prompts-rpc.ts";
@@ -212,7 +212,7 @@ export const HandlersLive = FinRpcs.toLayer(
     // Then command rules (7B Task 2), for agent principals only; a person's allow is a one-time grant (Task 5).
     // Then protected branches (5E Task 6), for every principal without `branch.protected`.
     // Then the `PreCommand` and `PreMerge` hooks (7F Task 7): a rule's deny or ask comes first.
-    const policies = [reach.policy, agentBranchLimitsExcept((p) => reach.covers(p)), protectedBranches, commandRules(agentRuntime.rules, agents.store, { grants: agentRuntime.grants }), ...agentRuntime.hookWiring.policies];
+    const policies = [reach.policy, agentBranchLimitsExcept((p) => reach.covers(p)), protectedBranches, commandRules(agentRuntime.rules, agents.store, { grants: agentRuntime.grants, minutes: renderMinutes(registry) }), ...agentRuntime.hookWiring.policies];
     // A running session's rule ask becomes a durable card (7B Task 4): `APPROVAL_PENDING`.
     const agentAsk = agentAskPort(agentRuntime.approvals, agents.store, agentRuntime.approvalKey);
     /** An agent session's default branch, for `auth.whoami` (Decision 14a); none for any other principal. */

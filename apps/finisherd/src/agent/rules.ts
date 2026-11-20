@@ -3,7 +3,7 @@
 // transport (`fin`, `fin mcp`, a hand-written client, the built-in tool all reach the same RPC).
 //
 // - **Names.** A call is named by every command it could be (`commandsOf`: shared RPCs, alias
-//   ops, `batch` for several ops, `render` for a render job, always `rpc:<method>` last); each
+//   ops, `batch` for several ops, `render` for a `media.render` job, always `rpc:<method>` last); each
 //   name is evaluated and the strictest outcome wins, so a payload shaped to look like another
 //   command can only tighten.
 // - **Layers** (`managed` > `local` > `project` > `user` > `role`; owner decision 2026-11-08,
@@ -36,10 +36,9 @@
 //   provider), `bytesOver` (the files a transaction's `asset.add` ops add, by size on disk, a
 //   relative path in the project folder as the store resolves it; a call adding none is 0
 //   bytes; **a size that cannot be known holds**, failing closed: only `deny` and `ask` rules
-//   are ever evaluated). **Inert until their source exists** (a condition with no value never
-//   holds, by design until 7G and a render job kind): `minutesOver` (a render's output minutes:
-//   no render job kind yet; `CommandRulesOptions.minutes` supplies it), `costOver` (no per-call
-//   cost estimate yet) and `unlicensedDownload` (7G records downloads and licences).
+//   are ever evaluated), `minutesOver` (a render's output minutes, from its payload:
+//   `render-minutes.ts`, 7G Task 13; unknown minutes do not hold). **Inert until its source
+//   exists:** `costOver` (no per-call cost estimate yet; a condition with no value never holds).
 // - **Outcomes.** `deny` is `RULE_DENIED {rule, layer}` (exit 7). `ask` names the command, rule
 //   and layer for the chain's ask: a session with an active run gets a durable card and
 //   `APPROVAL_PENDING` (exit 8, `approvals.ts`), anything else 5A's `APPROVAL_REQUIRED`.
@@ -66,6 +65,8 @@ import { globMatch } from "./glob.ts";
 import type { Role } from "./roles.ts";
 import type { LocalRule, RuleStore } from "./rule-store.ts";
 import { managedRules, type ProjectRules, projectRules, userRules } from "./trust.ts";
+/** The long-render rule's minutes (7G Task 13), re-exported for the handlers' policy list. */
+export { renderMinutes } from "./render-minutes.ts";
 
 export type Layer = RuleLayer;
 export type RuleOutcome = { readonly effect: "allow" } | { readonly effect: "deny"; readonly rule: Rule; readonly layer: Layer } | { readonly effect: "ask"; readonly rule: Rule; readonly layer: Layer };
@@ -84,7 +85,6 @@ export interface Resolved {
   readonly bytes?: number;
   readonly minutes?: number;
   readonly costMicros?: number;
-  readonly unlicensedDownload?: boolean;
 }
 
 export const NOTHING_RESOLVED: Resolved = { branches: [], refs: new Map(), bytes: 0 };
@@ -98,8 +98,6 @@ export function holds(w: RuleWhere | undefined, session: Session | undefined, r:
     const id = r.refs.get(w.branch);
     if (id === undefined || !r.branches.includes(id)) return false;
   }
-  // 7G resolves whether an `asset.add` is a download without a recorded licence; until then it never holds.
-  if (w.unlicensedDownload !== undefined && r.unlicensedDownload !== true) return false;
   const over = (limit: number | undefined, value: number | undefined) => limit === undefined || (value !== undefined && value > limit);
   // Unknown bytes hold (fail closed); unknown minutes and cost do not (inert, module docs).
   const bytes = w.bytesOver === undefined || r.bytes === undefined || r.bytes > w.bytesOver;
@@ -333,8 +331,8 @@ export function ruleDenied(command: string, rule: Rule, layer: Layer): FinError 
 }
 
 export interface CommandRulesOptions {
-  /** A render's output minutes (`where.minutesOver`); none until a render job kind exists. */
-  readonly minutes?: (tag: string, payload: unknown) => number | undefined;
+  /** A render's output minutes (`where.minutesOver`, `renderMinutes`); none: not known, so it does not hold. */
+  readonly minutes?: (input: PolicyInput) => Effect.Effect<number | undefined>;
   /** File sizes for `where.bytesOver` (tests); default: the size on disk. */
   readonly sizeOf?: (path: string) => Promise<number | undefined>;
   /** One-time grants (7B Task 5): an `ask` a person allowed for exactly this call goes ahead once. */
@@ -411,7 +409,7 @@ function resolveFor(rules: readonly Rule[], names: readonly string[], input: Pol
       const sizes = paths === undefined ? undefined : yield* Effect.promise(() => Promise.all(paths.map((p) => (o.sizeOf ?? diskSize)(p))));
       bytes = sizes === undefined || sizes.some((s) => s === undefined) ? undefined : sizes.reduce<number>((a, s) => a + s!, 0);
     }
-    const minutes = wheres.some((w) => w.minutesOver !== undefined) ? o.minutes?.(input.tag, input.payload) : undefined;
+    const minutes = wheres.some((w) => w.minutesOver !== undefined) && o.minutes !== undefined ? yield* o.minutes(input) : undefined;
     return { branches, refs, ...(bytes === undefined ? {} : { bytes }), ...(minutes === undefined ? {} : { minutes }) };
   });
 }

@@ -439,8 +439,9 @@ describe("the media adapter pin", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(kinds.familyEnv(MEDIA_FAMILY)).toEqual({ FIN_GPU_ADAPTER: "dx12:1002:7550" });
     expect(retired).toEqual([MEDIA_FAMILY]);
-    // Review O2: the re-probe is the server's own job, not the first caller's.
-    expect(owners).toEqual([OWNER, { kind: "system", id: "media" }]);
+    // Review O2: the re-probe is the server's own job; so is the first probe (7G Task 13 review):
+    // it is shared by every concurrent caller, so no caller owns it (none can cancel it for the others).
+    expect(owners).toEqual([{ kind: "system", id: "media" }, { kind: "system", id: "media" }]);
   });
 
   test("adapterMissingOf reads a media job that failed with its pinned adapter missing", () => {
