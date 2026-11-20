@@ -411,6 +411,136 @@ fn batch_takes_4c_edits() {
     assert_eq!(r["resolved"][5]["resolved"]["value"], 0.5, "{r}");
 }
 
+/// A line edits an effect an earlier line added, through its binding in the parameter path
+/// (`effects.$fx1.radius`): set, keyed and removed, the path echoed as given.
+#[test]
+fn batch_edits_new_effect_by_binding() {
+    let path = "effects.$fx1.radius";
+    let r = offline_batch(&[
+        line("effect.add", json!({ "item": "c1", "kind": "blur" })),
+        line(
+            "param.set",
+            json!({ "target": "c1", "path": path, "value": 4 }),
+        ),
+        line(
+            "keyframe.set",
+            json!({ "item": "c1", "path": path, "at": "1s", "value": 2 }),
+        ),
+        line(
+            "keyframe.remove",
+            json!({ "item": "c1", "path": path, "key": "$kf3" }),
+        ),
+    ]);
+    assert_eq!(r.code, 0, "{}", r.stdout);
+    for i in 1..4 {
+        assert_eq!(
+            r.json["resolved"][i]["resolved"]["path"], path,
+            "{}",
+            r.stdout
+        );
+    }
+    assert_eq!(
+        r.json["resolved"][3]["resolved"]["key"], r.json["resolved"][2]["resolved"]["key"],
+        "{}",
+        r.stdout
+    );
+}
+
+/// A keyed batch whose first line holds a validation error for the server and whose second
+/// cannot be planned reports the first line (nothing committed under the key).
+#[test]
+fn batch_reports_first_failure() {
+    let Some(server) = Server::start("batch_reports_first_failure") else {
+        return;
+    };
+    let dir = project(&server);
+    let sd = &server.sd;
+    let head = rev(sd, &dir);
+    let lines = jsonl(&[
+        line("track.move", json!({ "track": "t1", "index": 999 })),
+        line(
+            "param.set",
+            json!({ "target": "c999", "path": "opacity", "value": 0.5 }),
+        ),
+    ]);
+    for args in [&["--idem-key", "first-failure"][..], &[]] {
+        let r = batch_in(sd, &dir, args, None, &lines);
+        assert_eq!(r.code, 3, "{args:?}: {}", r.stdout);
+        let e = &r.json["error"];
+        assert_eq!(e["code"], "INVALID_RANGE", "{args:?}: {}", r.stdout);
+        assert_eq!(e["details"]["line"], 1, "{args:?}: {}", r.stdout);
+        assert_eq!(rev(sd, &dir), head);
+    }
+}
+
+/// A key inserted by time echoes the id the server minted (not the working copy's guess, a
+/// removed key's id) on its own line.
+#[test]
+fn batch_keyframe_echoes_committed_key() {
+    let Some(server) = Server::start("batch_keyframe_echoes_committed_key") else {
+        return;
+    };
+    let dir = project(&server);
+    let sd = &server.sd;
+    let set = ok(fin(
+        sd,
+        &dir,
+        &["keyframe", "set", "c1", "opacity", "--at", "1s", "0.5"],
+    ));
+    let old = set["resolved"]["key"].as_str().unwrap().to_string();
+    ok(fin(
+        sd,
+        &dir,
+        &["keyframe", "remove", "c1", "opacity", "--key", &old],
+    ));
+    let r = ok(batch_in(
+        sd,
+        &dir,
+        &[],
+        None,
+        &jsonl(&[
+            line("marker.add", json!({ "at": "1s", "label": "m" })),
+            line(
+                "keyframe.set",
+                json!({ "item": "c1", "path": "opacity", "at": "1s", "value": 0.25 }),
+            ),
+        ]),
+    ));
+    let minted = r["bindings"]["$kf2"].as_str().unwrap();
+    assert_ne!(minted, old, "{r}");
+    assert_eq!(r["resolved"][1]["resolved"]["key"], minted, "{r}");
+}
+
+/// A keyed retry answered from the log gives each split line its own cuts.
+#[test]
+fn batch_retry_splits_per_line() {
+    let Some(server) = Server::start("batch_retry_splits_per_line") else {
+        return;
+    };
+    let dir = project(&server);
+    let sd = &server.sd;
+    let lines = jsonl(&[
+        line("item.split", json!({ "item": "c1", "at": "2s" })),
+        line("item.split", json!({ "item": "c2", "at": "6s" })),
+    ]);
+    let args = ["--idem-key", "split-retry"];
+    let first = ok(batch_in(sd, &dir, &args, None, &lines));
+    let again = ok(batch_in(sd, &dir, &args, None, &lines));
+    assert_eq!(again["rev"], first["rev"], "{again}");
+    let ids = |doc: &Value, i: usize| -> Vec<Value> {
+        doc["resolved"][i]["resolved"]["splits"]
+            .as_array()
+            .unwrap_or_else(|| panic!("line {}: {doc}", i + 1))
+            .iter()
+            .map(|s| s["id"].clone())
+            .collect()
+    };
+    for i in 0..2 {
+        assert_eq!(ids(&first, i).len(), 1, "{first}");
+        assert_eq!(ids(&again, i), ids(&first, i), "line {}: {again}", i + 1);
+    }
+}
+
 #[test]
 fn server_tests_ran_or_explicitly_skipped() {
     support::server_tests_ran_or_explicitly_skipped();

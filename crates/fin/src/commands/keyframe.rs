@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::Builder;
-use super::param::item_spec;
+use super::param::{item_spec, working_path};
 use crate::addr;
 use crate::output::usage;
 use crate::values;
@@ -155,7 +155,8 @@ pub fn plan(b: &mut Builder<'_>, cmd: &KeyframeCmd, suffix: &str) -> Result<Valu
                 return Err(needs_key("set", false));
             }
             let item = b.id(&a.item);
-            let (spec, rate) = item_spec(&b.work, &item, &a.path)?;
+            let path = working_path(b, &a.path);
+            let (spec, rate) = item_spec(&b.work, &item, &path)?;
             let at =
                 a.at.as_deref()
                     .map(|t| addr::time_at(rate, "at", t))
@@ -169,9 +170,7 @@ pub fn plan(b: &mut Builder<'_>, cmd: &KeyframeCmd, suffix: &str) -> Result<Valu
             let line_key = Some(super::builder::suffixed("$kf", suffix))
                 .filter(|k| !suffix.is_empty() && b.id(k) == *k);
             let key = match (&a.key, at, line_key) {
-                (None, Some(_), Some(k))
-                    if find_key(&b.work, &item, &a.path, None, at).is_none() =>
-                {
+                (None, Some(_), Some(k)) if find_key(&b.work, &item, &path, None, at).is_none() => {
                     Some(k)
                 }
                 (k, _, _) => k.clone(),
@@ -187,8 +186,8 @@ pub fn plan(b: &mut Builder<'_>, cmd: &KeyframeCmd, suffix: &str) -> Result<Valu
             // On the working copy the key is where the op put it (an insert under the id a dry
             // run mints; a commit's own id replaces it).
             let found = match &key {
-                Some(k) => find_key(&b.work, &item, &a.path, Some(&b.id(k)), None),
-                None => find_key(&b.work, &item, &a.path, None, at),
+                Some(k) => find_key(&b.work, &item, &path, Some(&b.id(k)), None),
+                None => find_key(&b.work, &item, &path, None, at),
             };
             let key = found
                 .as_ref()
@@ -204,13 +203,15 @@ pub fn plan(b: &mut Builder<'_>, cmd: &KeyframeCmd, suffix: &str) -> Result<Valu
                 return Err(needs_key("remove", a.at.is_some()));
             }
             let item = b.id(&a.item);
-            let (_, rate) = item_spec(&b.work, &item, &a.path)?;
+            let path = working_path(b, &a.path);
+            let (_, rate) = item_spec(&b.work, &item, &path)?;
             let at =
                 a.at.as_deref()
                     .map(|t| addr::time_at(rate, "at", t))
                     .transpose()?;
             // Looked up before the removal: the echo names the key and its time.
-            let found = find_key(&b.work, &item, &a.path, a.key.as_deref(), at);
+            let key = a.key.as_deref().map(|k| b.id(k));
+            let found = find_key(&b.work, &item, &path, key.as_deref(), at);
             b.push(Op::from(KeyframeRemove {
                 item: a.item.clone(),
                 path: a.path.clone(),
@@ -229,23 +230,54 @@ pub fn plan(b: &mut Builder<'_>, cmd: &KeyframeCmd, suffix: &str) -> Result<Valu
 /// A committed keyframe write's `resolved.key`: the key its committed op names (the server
 /// stores the key form, spec §5.12.3), an insert's placeholder (`$kf0`, or `--key $k`) read
 /// through the commit's bindings. So an insert echoes the id the server minted, not the one
-/// the working copy guessed (the server never reuses the id of a removed key).
+/// the working copy guessed (the server never reuses the id of a removed key). A batch's
+/// keyframe lines each take their own op: every keyframe op of a commit is one keyframe line's,
+/// in line order.
 pub(super) fn echo_key(resolved: &mut Value, committed: &CommittedTx) {
-    let Some(map) = resolved.as_object_mut() else {
-        return;
-    };
-    if !map.contains_key("key") {
+    let mut ops = (committed.tx.ops.iter())
+        .filter(|op| matches!(op, Op::KeyframeSet(_) | Op::KeyframeRemove(_)));
+    match resolved {
+        Value::Array(lines) => {
+            for line in lines {
+                if !(line["cmd"].as_str()).is_some_and(|c| c.starts_with("keyframe.")) {
+                    continue;
+                }
+                if let Some(op) = ops.next() {
+                    set_key(&mut line["resolved"], op, committed);
+                }
+            }
+        }
+        single => {
+            if let Some(op) = ops.find(|op| names_target(single, op)) {
+                set_key(single, op, committed);
+            }
+        }
+    }
+}
+
+/// The item and path of a keyframe op, as sent.
+fn target(op: &Op) -> Option<(&str, &str, Option<&String>)> {
+    match op {
+        Op::KeyframeSet(k) => Some((&k.item, &k.path, k.key.as_ref())),
+        Op::KeyframeRemove(k) => Some((&k.item, &k.path, k.key.as_ref())),
+        _ => None,
+    }
+}
+
+/// Whether `op` writes the key a step's echo names (its `item` and `path`).
+fn names_target(echo: &Value, op: &Op) -> bool {
+    target(op).is_some_and(|(item, path, _)| echo["item"] == item && echo["path"] == path)
+}
+
+/// Sets the echo's `key` to the id `op` names, when the echo has one and `op` is its write.
+fn set_key(echo: &mut Value, op: &Op, committed: &CommittedTx) {
+    if !names_target(echo, op) {
         return;
     }
-    let (Some(item), Some(path)) = (map.get("item"), map.get("path")) else {
+    let Some(map) = echo.as_object_mut().filter(|m| m.contains_key("key")) else {
         return;
     };
-    let key = committed.tx.ops.iter().find_map(|op| match op {
-        Op::KeyframeSet(k) if json!(k.item) == *item && json!(k.path) == *path => k.key.as_ref(),
-        Op::KeyframeRemove(k) if json!(k.item) == *item && json!(k.path) == *path => k.key.as_ref(),
-        _ => None,
-    });
-    if let Some(key) = key {
+    if let Some((_, _, Some(key))) = target(op) {
         let id = committed.bindings.get(key).unwrap_or(key);
         map.insert("key".into(), json!(id));
     }

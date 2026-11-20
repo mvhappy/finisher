@@ -207,7 +207,7 @@ impl<'a> Ctx<'a> {
                     .min();
                 set(map, "at", at.map(|a| json!(a)));
             }
-            "item.split" => self.split(map, args),
+            "item.split" => self.split(map, args, suffix),
             "track.add" => self.track_add(map, suffix),
             "track.remove" => {
                 let i = self.find("track.remove", &[]);
@@ -309,10 +309,11 @@ impl<'a> Ctx<'a> {
         out
     }
 
-    /// `item split`: the cuts and the link of the right parts from the ops; the time from the
-    /// item's start after the commit (the left part keeps it) and the first cut's offset.
-    fn split(&mut self, map: &mut Map<String, Value>, args: &Value) {
-        let splits = self.splits("");
+    /// `item split` (`suffix`: its batch line's): the cuts and the link of the right parts from
+    /// the ops; the time from the item's start after the commit (the left part keeps it) and
+    /// the first cut's offset.
+    fn split(&mut self, map: &mut Map<String, Value>, args: &Value, suffix: &str) {
+        let splits = self.splits(suffix);
         let item = args["item"].as_str().unwrap_or_default();
         let at = self.after(None).and_then(|p| {
             let (_, _, it) = addr::item(p, self.id(item)).ok()?;
@@ -321,9 +322,10 @@ impl<'a> Ctx<'a> {
             it.start.checked_add(offset).ok()
         });
         map.insert("at".into(), at.map_or(Value::Null, |a| json!(a)));
-        let link = self.find("item.link", &[("id", &json!("$link"))]);
+        let link = json!(suffixed("$link", suffix));
+        let linked = self.find("item.link", &[("id", &link)]);
         put(map, "splits", Some(json!(splits)));
-        put(map, "link", link.map(|_| json!("$link")));
+        put(map, "link", linked.map(|_| link));
     }
 
     /// `track add`: the track the commit added, read after it; else what its op says.
