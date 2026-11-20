@@ -41,7 +41,7 @@ import type { InstalledFull, PluginTables } from "../tables.ts";
 import { makeCrashLoop } from "./crash-loop.ts";
 import { PLUGIN_FAMILY, registerPluginFamily } from "./family.ts";
 import { type Authority, type AuthorityGenerations, authorityOfWarmKey, classSlug, jobAuthority, storedGenerations } from "./authority.ts";
-import { endsWithCredential, holderLive, holderOfClass, type HolderView, holderView, type LiveCredentials, migratePluginData, sweepHolderData } from "./plugin-data.ts";
+import { endsWithCredential, holderLive, holderOfClass, type HolderView, holderView, type LiveCredentials, migratePluginData, sweepHolderData, sweepReport } from "./plugin-data.ts";
 import { pluginDataFor } from "./family.ts";
 import { type CallDeps, makeHostCalls, PAGE_BYTES } from "./calls.ts";
 import { bareKey, keyTmpDir, pluginWarmKey, principalClass, sessionRoots, sessionRootsStrict } from "./keys.ts";
@@ -153,7 +153,7 @@ export function makePluginHost(d: PluginHostDeps) {
     const v = view();
     if (v === undefined) return;
     swept = true;
-    sweepHolderData(d.serverData, v, (m) => serverLog("warning", m));
+    sweepHolderData(d.serverData, v, (m) => serverLog("warning", m), (n, bytes) => serverLog("info", sweepReport(n, bytes)));
   };
   /**
    * No `pluginData` directory for an ended holder, a `session-`/`cred-` holder known to have no

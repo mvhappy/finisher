@@ -14,12 +14,14 @@
 // - a class that is not a plain `<kind>:<id>` gets a hashed name (`x<hex>`).
 // A generation bump (`authority.ts`) never touches data. Nothing is removed while the server
 // runs: a `session-`/`cred-` holder no live credential maps to gets no directory, and its
-// directories go in the start's sweep (`sweepHolderData`), before any plugin process exists;
+// directories go in the start's sweep (`sweepHolderData`), before any plugin process exists,
+// and the start logs how many it removed and their size. The disk an ended holder keeps until
+// then is an accepted cost (#336: no runtime removal can prove no plugin process still uses it);
 // `owner` goes only with `plugin rm --purge-data`.
 // The layout before #310 (`data/`, shared; `authdata/<authorityKey>/`, per rights) is moved at
 // host start (`migratePluginData`).
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { JobView } from "@finisher/contracts";
 import { isJobRights } from "@finisher/contracts";
@@ -191,20 +193,40 @@ export const endsWithCredential = (holder: string): boolean => holder.startsWith
  * At start: removes the `session-*` and `cred-*` directories whose holder `view` knows has no
  * live credential. Fails closed: what the view cannot tell is kept. A directory that cannot be
  * removed is warned about and left for a later start, never a reason not to start. How many
- * were removed.
+ * were removed; `report` hears it once with their size, when any were (#336).
  */
-export function sweepHolderData(serverData: string, view: HolderView | undefined, warn: (message: string) => void = () => {}): number {
+export function sweepHolderData(serverData: string, view: HolderView | undefined, warn: (message: string) => void = () => {}, report?: (removed: number, bytes: number) => void): number {
   let n = 0;
+  let bytes = 0;
   eachHolderDir(join(serverData, ...PLUGIN_DATA), (dir, h) => {
     if (holderLive(view, h) !== false) return;
+    const size = report === undefined ? 0 : sizeOf(dir);
     try {
       rmSync(dir, { recursive: true, force: true });
       n++;
+      bytes += size;
     } catch (e) {
       warn(`cannot remove the plugin data of an ended holder ${dir}: ${String(e)}`);
     }
   });
+  if (n > 0) report?.(n, bytes);
   return n;
+}
+
+/** The bytes of the files under `path`, links not followed; what cannot be read counts 0. */
+function sizeOf(path: string): number {
+  try {
+    const st = lstatSync(path);
+    if (!st.isDirectory()) return st.isFile() ? st.size : 0;
+    return readdirSync(path).reduce((sum, name) => sum + sizeOf(join(path, name)), 0);
+  } catch {
+    return 0;
+  }
+}
+
+/** The start's sweep line (#336): `removed the plugin data of 2 ended holders (1.5 MiB)`. */
+export function sweepReport(removed: number, bytes: number): string {
+  return `removed the plugin data of ${removed} ended holder${removed === 1 ? "" : "s"} (${(bytes / (1024 * 1024)).toFixed(1)} MiB)`;
 }
 
 /** Removes `dir` and its parents up to (not including) `stop` while they are empty. */

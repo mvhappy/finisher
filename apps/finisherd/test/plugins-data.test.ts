@@ -2,7 +2,7 @@
 // each class, the directory path, the removal of an ended holder, the start sweep (fails
 // closed) and the move of the layout before #310 (`data/`, `authdata/`). Pure file-system
 // tests; the host's use of them is in `plugins-authority.test.ts`.
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { JobView } from "@finisher/contracts";
@@ -122,6 +122,33 @@ describe("removal and the start sweep", () => {
   });
 });
 
+describe("what the start sweep reports (#336)", () => {
+  test("sweep_report: the count and bytes of the ended holders removed, once; kept data and link targets are not counted", () => {
+    const sd = serverData();
+    const outside = join(sd, "outside.bin");
+    writeFileSync(outside, Buffer.alloc(5000));
+    mkdirSync(at(sd, "p1", "session-GONE"), { recursive: true });
+    writeFileSync(join(at(sd, "p1", "session-GONE"), "a"), Buffer.alloc(10));
+    mkdirSync(join(at(sd, "_", "cred-mcp-GONE"), "deep"), { recursive: true });
+    writeFileSync(join(at(sd, "_", "cred-mcp-GONE"), "deep", "b"), Buffer.alloc(20));
+    symlinkSync(outside, join(at(sd, "_", "cred-mcp-GONE"), "link"));
+    for (const kept of [OWNER_HOLDER, "session-LIVE"]) {
+      mkdirSync(at(sd, "p1", kept), { recursive: true });
+      writeFileSync(join(at(sd, "p1", kept), "big"), Buffer.alloc(1000));
+    }
+    const reports: [number, number][] = [];
+    const view = { holders: new Set(["session-LIVE"]), sessionsKnown: true, validUntil: Infinity };
+    expect(sweepHolderData(sd, view, () => {}, (n, bytes) => reports.push([n, bytes]))).toBe(2);
+    expect(reports).toEqual([[2, 30]]);
+    expect(existsSync(outside)).toBe(true);
+    // Nothing left to remove, or a view that cannot tell: no report.
+    expect(sweepHolderData(sd, view, () => {}, (n, bytes) => reports.push([n, bytes]))).toBe(0);
+    plant(at(sd, "p1", "session-GONE"));
+    expect(sweepHolderData(sd, undefined, () => {}, (n, bytes) => reports.push([n, bytes]))).toBe(0);
+    expect(reports).toHaveLength(1);
+  });
+});
+
 describe("migration of the layout before #310", () => {
   test("data/ moves to pdata/…/owner, authdata/ is removed, and a second run changes nothing", () => {
     const sd = serverData();
@@ -183,7 +210,10 @@ describe("migration of the layout before #310", () => {
       for (const d of [stuck, auth]) if (existsSync(d)) chmodSync(d, 0o700);
     });
     const warnings: string[] = [];
-    expect(() => sweepHolderData(sd, { holders: new Set(), sessionsKnown: true, validUntil: Infinity }, (m) => warnings.push(m))).not.toThrow();
+    const reports: number[] = [];
+    expect(() => sweepHolderData(sd, { holders: new Set(), sessionsKnown: true, validUntil: Infinity }, (m) => warnings.push(m), (n) => reports.push(n))).not.toThrow();
+    // A holder that could not be removed is not counted as removed (#336).
+    expect(reports).toEqual([]);
     expect(() => migratePluginData(sd, (m) => warnings.push(m))).not.toThrow();
     expect(warnings.length).toBeGreaterThanOrEqual(2);
   });
