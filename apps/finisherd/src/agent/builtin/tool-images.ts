@@ -14,6 +14,9 @@
 //   only and steps by 10, so an older message changes once per ten new images, not on each: with
 //   N images, those numbered above `10·max(0, ⌈N/10⌉ − 2)` are shown, and the byte cap moves it
 //   by whole steps (then by single images when the newest step alone is too large).
+// - **Over the byte cap** (#362): the label names a `--size` of the same aspect that fits
+//   whatever the frame shows (`fittingSize`), from the result's `width`/`height`, which are
+//   untrusted and used for that hint only.
 // - **The conversation holds references** (`ImageRef`); `materialise` reads the shown ones just
 //   before each request, checks each hash, and gives the tool message its `shown` parts: the
 //   images, then the label. A frame missing or changed is named in the label (`[frame no longer
@@ -131,7 +134,9 @@ export function localFrameReader(projectDir: (projectId: string) => string | und
   };
 }
 
-type Named = { readonly file: string; readonly at?: unknown };
+type Named = { readonly file: string; readonly at?: unknown; readonly width?: number; readonly height?: number };
+
+const dim = (v: unknown) => (Number.isSafeInteger(v) && (v as number) > 0 ? (v as number) : undefined);
 
 /** The frames a `fin` result names, in order; undefined when it names none. */
 export function framesIn(answer: { readonly ok: boolean; readonly output: unknown }): Named[] | undefined {
@@ -146,7 +151,10 @@ export function framesIn(answer: { readonly ok: boolean; readonly output: unknow
     if (!Array.isArray(l)) continue;
     for (const f of l) {
       const file = (f as { file?: unknown } | null)?.file;
-      if (typeof file === "string" && file.toLowerCase().endsWith(".png")) named.push({ file, ...((f as { at?: unknown }).at === undefined ? {} : { at: (f as { at?: unknown }).at }) });
+      if (typeof file !== "string" || !file.toLowerCase().endsWith(".png")) continue;
+      const { at, width, height } = f as { at?: unknown; width?: unknown; height?: unknown };
+      const [w, h] = [dim(width), dim(height)];
+      named.push({ file, ...(at === undefined ? {} : { at }), ...(w === undefined || h === undefined ? {} : { width: w, height: h }) });
     }
   }
   return named.length === 0 ? undefined : named;
@@ -160,6 +168,26 @@ const REFUSED: Record<FrameRefusal, string> = {
   tooLarge: "larger than the image limit; call fin look again with a smaller --size of the same aspect",
   notPng: "not a PNG",
 };
+
+/**
+ * Worst-case bytes per pixel of `fin look`'s PNG (8-bit RGBA, so 4 stored, plus each row's filter
+ * byte and the deflate framing): a frame of at most `bytes / 4.1` pixels fits the byte cap
+ * whatever it shows (#362).
+ */
+const PNG_WORST_BYTES_PER_PIXEL = 4.1;
+
+/**
+ * `--size` of the same aspect sure to be shown: at most `bytes / 4.1` pixels and `side` on its
+ * long side, sides rounded down. Undefined when the frame's own size from the JSON (untrusted,
+ * used for this hint only) is missing, already that small, or so narrow a side rounds to 0.
+ */
+function fittingSize(f: Named, l: ImageLimits): string | undefined {
+  if (f.width === undefined || f.height === undefined) return undefined;
+  const s = Math.min(Math.sqrt(l.bytes / PNG_WORST_BYTES_PER_PIXEL / (f.width * f.height)), l.side / Math.max(f.width, f.height));
+  if (s >= 1) return undefined;
+  const [w, h] = [Math.floor(f.width * s), Math.floor(f.height * s)];
+  return w < 1 || h < 1 ? undefined : `${w}x${h}`;
+}
 
 const atText = (at: unknown) => (at === undefined ? "" : ` at ${typeof at === "string" ? at : JSON.stringify(at)}`);
 
@@ -177,7 +205,8 @@ export async function attachImages(ctx: FrameContext, providerId: string, answer
     }
     const r = await reader.read(ctx, f.file, l.bytes);
     if ("refused" in r) {
-      lines.push(`Frame ${n}${atText(f.at)}: ${f.file}: not shown (${REFUSED[r.refused]})`);
+      const fit = r.refused === "tooLarge" ? fittingSize(f, l) : undefined;
+      lines.push(`Frame ${n}${atText(f.at)}: ${f.file}: not shown (${REFUSED[r.refused]}${fit === undefined ? "" : `, e.g. --size ${fit}`})`);
       continue;
     }
     if (Math.max(r.width, r.height) > l.side) {

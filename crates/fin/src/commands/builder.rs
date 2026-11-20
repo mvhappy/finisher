@@ -298,12 +298,10 @@ impl<'a> Builder<'a> {
             Some(_) if !self.backend.dry_run_only() => lookup(self.backend, &tx.tx_id)?,
             _ => None,
         };
-        // The key is bound to its author too (D3, #305), when fin knows its own: without a
-        // credential. Under one the server stamps the author, and the record is answered as it
-        // was before #305 (an open question for the owner, #339).
-        if let Some(e) = earlier
-            .as_ref()
-            .and_then(|c| super::another_authors(c, &self.author))
+        // The key is bound to its author too (D3, #305): its own, or under a credential the one
+        // the server stamps (`auth.whoami`, #339).
+        if let Some(c) = earlier.as_ref()
+            && let Some(e) = super::another_authors(self.backend, c, &self.author)?
         {
             return Err(e);
         }
@@ -351,10 +349,12 @@ impl<'a> Builder<'a> {
                 fresh = false;
                 match lookup(self.backend, &tx.tx_id) {
                     // Found: this attempt's commit, or another principal's that claimed the key
-                    // first (D3, #305), when fin knows its own author.
-                    Ok(Some(c)) => match super::another_authors(&c, &self.author) {
-                        Some(theirs) => return Err(theirs),
-                        None => c,
+                    // first (D3, #305, #339). Its author unknown (`auth.whoami` failed): the
+                    // outcome stays the in-flight error.
+                    Ok(Some(c)) => match super::another_authors(self.backend, &c, &self.author) {
+                        Ok(Some(theirs)) => return Err(theirs),
+                        Ok(None) => c,
+                        Err(_) => return Err(e),
                     },
                     Err(aside) if aside.code == "TX_SET_ASIDE" => return Err(aside),
                     _ => return Err(e),
