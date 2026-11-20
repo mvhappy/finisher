@@ -262,7 +262,9 @@ describe("the carve in the ledger", () => {
     expect(fails(() => childCarve(store.ledger(), p, {}, undefined, DEFAULT_BUDGET))).toMatchObject({ code: "BUDGET_EXCEEDED", details: { kind: "tokens", remaining: 1 } });
   });
 
-  test("the in-memory ledger carves, raises and settles as control.db does", () => {
+  test("the in-memory ledger carves, raises and settles as control.db does", async () => {
+    // control.db carves from a recorded parent (#349); the in-memory ledger has no sessions.
+    store.apply((await store.createSession(session({ id: "p" }))).id, { kind: "ready" });
     const run = (l: LedgerStore) => {
       l.setLimit("p", "tokens", 1000);
       l.setLimit("p", "money", 0);
@@ -278,6 +280,32 @@ describe("the carve in the ledger", () => {
     const db = run(store.ledger());
     expect(run(new MemoryLedger())).toEqual(db);
     expect(db).toEqual({ before: { limit: 1000, used: 0, reserved: 400 }, over: "BUDGET_EXCEEDED", after: { limit: 1000, used: 250, reserved: 0 }, child: { limit: 500, used: 250, reserved: 0 } });
+  });
+
+  test("an ended or gone parent is SESSION_ENDED at the child's record, and nothing of the child is written (#349)", async () => {
+    const p = await rootOf(10_000, 4_000_000);
+    store.apply(p, { kind: "ended", reason: "briefDone" });
+    const afterEnd = [row(p, "tokens"), row(p, "money")];
+    const asks = { tokens: 1000, money: 1000 };
+    for (const parent of [p, "gone"]) {
+      const e = fails(() => store.ledger().carve(parent, "kid", asks));
+      expect(e).toMatchObject({ code: "SESSION_ENDED", details: { sessionId: parent }, fix: "start a new session" });
+      // Through the store, the throw rolls the child's own row back.
+      await expect(store.createSession(session({ id: "kid2", parent, rootSession: p, depth: 1, carve: asks }))).rejects.toMatchObject({ code: "SESSION_ENDED" });
+    }
+    expect(store.get("kid2")).toBeUndefined();
+    expect(carves()).toEqual([]);
+    expect(control.db.prepare("SELECT sessionId FROM budgets WHERE sessionId IN ('kid', 'kid2')").all()).toEqual([]);
+    expect([row(p, "tokens"), row(p, "money")]).toEqual(afterEnd);
+  });
+
+  test("an interrupted parent still carves: it may resume and settle later (#349)", async () => {
+    const p = await rootOf(10_000, 4_000_000);
+    store.apply(p, { kind: "interrupted", reason: "user" } as never);
+    expect(store.get(p)?.status).toBe("interrupted");
+    const c = await childOf(p, { tokens: 1000, money: 1000 });
+    expect(row(p, "tokens").reserved).toBe(1000);
+    expect(row(c, "tokens").limit).toBe(1000);
   });
 
   test("carve_property: over spawn, spend (overshooting as a real charge can), raise, end, delete and crash: used + reserved ≤ limit until a charge overshoots, the root sees at least every real spend under it, equals it once settled, no carve outlives its child after recovery, the day's money is real spend once", async () => {

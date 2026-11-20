@@ -8,6 +8,7 @@ import { BUDGETS } from "./budgets.ts";
 import { BudgetSpec, ContentBlock, Harness, Mode, NodeKind, SessionStatus } from "./agent-events.ts";
 import { ChallengeField, PrincipalKind } from "./auth.ts";
 import { ListedRule, ProjectRulesStatus } from "./rules.ts";
+import { ClientContext } from "./client-context.ts";
 
 const Count = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0));
 const Id = Schema.String;
@@ -239,6 +240,8 @@ export const AgentSessionStartPayload = Schema.Struct({
   title: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(AGENT_TITLE_MAX))),
   prompt: Schema.optionalKey(Text),
   attachments: Schema.optionalKey(Attachments),
+  /** The editor's state (#319): accepted and validated; delivered to the provider once 7G's runtime takes it. */
+  context: Schema.optionalKey(ClientContext),
   budget: Schema.optionalKey(BudgetSpec),
   coWriter: Schema.optionalKey(Schema.Boolean),
 });
@@ -262,11 +265,13 @@ export const AgentSessionPromptPayload = Schema.Struct({
   sessionId: Id,
   text: Text,
   attachments: Schema.optionalKey(Attachments),
+  /** The editor's state (#319): accepted and validated; delivered to the provider once 7G's runtime takes it. */
+  context: Schema.optionalKey(ClientContext),
 });
 export const AgentSessionPromptSuccess = Schema.Struct({ run: Run });
 
 /** `agent.session.steer`: into the running turn where the provider supports it, else queued. */
-export const AgentSessionSteerPayload = Schema.Struct({ sessionId: Id, text: Text });
+export const AgentSessionSteerPayload = Schema.Struct({ sessionId: Id, text: Text, context: Schema.optionalKey(ClientContext) });
 export const AgentSessionSteerSuccess = Schema.Struct({ queued: Schema.Boolean });
 
 /** `agent.session.interrupt|resume|end`: the session after the change. Interrupting keeps the branch. */
@@ -279,7 +284,7 @@ export const AgentSessionControlSuccess = Schema.Struct({ session: Session });
  * `resendReturned` instead takes those texts from the last run's notice (joined by a blank line).
  * An agent resumes only its own child, and only after its own interrupt (7B Decision 16 amended).
  */
-export const AgentSessionResumePayload = Schema.Struct({ sessionId: Id, prompt: Schema.optionalKey(Text), resendReturned: Schema.optionalKey(Schema.Boolean) });
+export const AgentSessionResumePayload = Schema.Struct({ sessionId: Id, prompt: Schema.optionalKey(Text), resendReturned: Schema.optionalKey(Schema.Boolean), context: Schema.optionalKey(ClientContext) });
 export const AgentSessionResumeSuccess = Schema.Struct({ session: Session, run: Schema.optionalKey(Run) });
 
 /** `agent.session.list`: newest first; `cursor` is a page's `next`; `limit` 1–200 (default 50). */
