@@ -560,6 +560,14 @@ describe("the session's own branch and the policy's target (review blocker 1, fi
     expect(server.core.store.tree.liveRoots(b.projectId).filter((r) => r.rootBranch === root).map((r) => r.id)).toEqual([author.session.id]);
     const again = await request(author.client, b.projectId, root);
     expect(b.outcomes.at(-1)).toEqual({ merged: false, reason: "notOwnBranch" });
+    // Its records merged elsewhere (a pick onto another branch) are still on this root, unmerged
+    // into the item's target: still fail closed (Codex review of #306, blocker 1).
+    const coTxs = server.core.store.txsOfSession(co.session.id);
+    expect(coTxs.length).toBeGreaterThan(0);
+    for (const t of coTxs) server.core.store.outcomes.record({ txId: t.txId, via: "merge", verdict: "merged", by: "user", sessionId: co.session.id, at: Date.now() });
+    expect(server.core.store.outcomes.unmergedOfRoot(b.projectId, root).filter((t) => t.sessionId === co.session.id)).toEqual([]);
+    await request(author.client, b.projectId, root);
+    expect(b.outcomes.at(-1)).toEqual({ merged: false, reason: "notOwnBranch" });
     expect(vi.mocked(tryAutoMerge)).not.toHaveBeenCalled();
     expect((await itemOf(b.local, again.id)).state).toBe("open");
   });

@@ -275,8 +275,10 @@ export class SessionCredentials {
   /**
    * The membership check of a join of `root` (arch D42): the root's writers are the sessions,
    * not ended, whose root it is (`SessionTree.liveRoots`, the query reach uses), less the joiner.
-   * None, or the joiner's parent among them: it joins. Else `BRANCH_IN_USE` naming the writer
-   * with the lowest id.
+   * A co-writer (a joiner with a parent) joins only while its parent is one of them; anyone else
+   * only when there are none. Else `BRANCH_IN_USE` naming the writer with the lowest id, or, for
+   * a co-writer whose parent ended with no writer left, `SESSION_ENDED` (it would otherwise hold
+   * the root as an orphan of a failed spawn).
    */
   claimRoot(projectId: string, root: string, joiner: RootJoiner = {}): Effect.Effect<void, FinError> {
     return Effect.suspend(() => {
@@ -285,8 +287,9 @@ export class SessionCredentials {
         .filter((s) => s.rootBranch === root && s.id !== joiner.id)
         .map((s) => s.id)
         .sort();
-      if (writers.length === 0 || (joiner.parent !== undefined && writers.includes(joiner.parent))) return Effect.void;
-      return Effect.fail(branchInUse(root, writers[0]!));
+      if (joiner.parent === undefined ? writers.length === 0 : writers.includes(joiner.parent)) return Effect.void;
+      if (writers.length > 0) return Effect.fail(branchInUse(root, writers[0]!));
+      return Effect.fail(finError("SESSION_ENDED", "the parent ended while its co-writer was opened", { sessionId: joiner.parent }, "start a new session"));
     });
   }
 }
@@ -441,7 +444,7 @@ export function openSession(
     );
     // Two starts on one existing root may both pass the first check: the second look, with
     // both recorded, runs the same rule and ends whichever finds the other (a co-writer whose
-    // parent ended meanwhile too, unless no writer is left).
+    // parent ended meanwhile too).
     const claimed = root === undefined || req.root === undefined ? Effect.void : deps.creds.claimRoot(req.projectId, root, { ...joiner, id });
     const minted = yield* Effect.catch(Effect.andThen(claimed, deps.creds.mintForSession(session, root ?? null, by)), (e) =>
       Effect.andThen(

@@ -159,6 +159,12 @@ test covers today), a `fin` arg test; spec sub-project 7 §5.1, §6.3, sub-proje
    #307 replaces it with per-author gates.
 10. No escalation: `coWriter`/`--co-writer` are the surface D42 names; no person-side join or
    leave; `BRANCH_IN_USE` keeps code, exit and details; the guard is narrower than D42.
+**Changed after the independent review (2026-11-20):** decision 3: a co-writer joins only while
+its parent is a live writer (both looks); with its parent ended and no writer left it is
+`SESSION_ENDED`, not admitted (else the spawn's failure leaves an interrupted orphan holding the
+root). Decision 9: the guard refuses any `session_txs` record of another session on the root,
+whatever its outcome (a record merged elsewhere is still on the root and would go into `main`).
+Archiving a root while a writer is live (a person's or the policy's merge) is #307's rule.
 Plan changes: drop the review-link step; tests split the cascade case (a root parent's end
 ends its co-writer and frees the root; a mid-level parent's end interrupts its co-writer, which
 still holds the root against a third start); add tests for a co-writer's failed record not

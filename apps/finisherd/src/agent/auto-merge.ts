@@ -18,8 +18,8 @@
 //   `policyOff`, `roleNotAdmitted` (`branch_policy.autoMerge.roles`; absent: every role),
 //   `notOwnBranch` (the item's source must be the event's branch and the session's own root:
 //   never a child's or a critic's branch; and, until per-author gates (#307), a root no other
-//   writer shares: another live session on it, or another session's unmerged records of it,
-//   fail closed, arch D42), `targetNotAllowed` (the item's target must be the
+//   writer shares: another live session on it, or another session's records on it, fail
+//   closed, arch D42), `targetNotAllowed` (the item's target must be the
 //   policy's `into`, default `main`), `approvalOpen`, `overBudget` (the runtime's `Budget`:
 //   held amounts and the day's money count); then `hookBlocked` (7F's `PreMerge` and `BranchReady`
 //   hooks, `hooks/review.ts`: a `BranchReady` block, then a `PreMerge` block, with the item) and
@@ -99,12 +99,13 @@ const treeOf = (s: Session) => s.rootSession ?? s.id;
 
 /**
  * Whether `s`'s root has another writer (arch D42, #306): a live session on it, or another
- * session's unmerged records of it. The gates are per branch until #307 makes them per author,
+ * session's records on it, whatever their outcome (one merged elsewhere is still on the root and
+ * would go into this item's target). The gates are per branch until #307 makes them per author,
  * so a shared root fails closed.
  */
 function sharedRoot(store: AutoMergeTriggerDeps["store"], s: Session, root: string): boolean {
   if (store.tree.liveRoots(s.projectId).some((o) => o.rootBranch === root && o.id !== s.id)) return true;
-  return store.outcomes.unmergedOfRoot(s.projectId, root).some((t) => t.sessionId !== s.id);
+  return store.outcomes.writersOfRoot(s.projectId, root).some((id) => id !== s.id);
 }
 
 /**

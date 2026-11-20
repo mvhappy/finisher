@@ -168,6 +168,10 @@ describe("sessions on a server", () => {
     await expect(open(server.core, local, projectId, { root })).rejects.toMatchObject({ code: "BRANCH_IN_USE" });
     // Every writer ended: free again. A refused open made nothing.
     for (const s of [s2, s3]) server.core.store.apply(s.id, { kind: "ended", reason: "done" });
+    // A co-writer whose parent ended is refused even on a root no one holds now (Codex review of
+    // #306, blocker 3): it would hold the root as an orphan the spawn's failure leaves behind.
+    await expect(open(server.core, local, projectId, { root, parent: s1.id })).rejects.toMatchObject({ code: "SESSION_ENDED", details: { sessionId: s1.id } });
+    expect(server.core.store.tree.liveRoots(projectId).filter((r) => r.rootBranch === root)).toEqual([]);
     const again = await open(server.core, local, projectId, { root });
     expect(again.session.rootBranch).toBe(root);
     expect((await branchesOf(local, projectId)).length).toBe(before + 1);
