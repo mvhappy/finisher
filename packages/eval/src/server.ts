@@ -31,7 +31,7 @@
 // - **No host paths in the run folder**: `run.json` and `server.json` name a path under the
 //   checkout relative to it, one under the home folder as `~/…` (`portablePath`), and resolve it
 //   on read (`resolvePortable`).
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -340,7 +340,16 @@ export function liveServerPid(dataDir: string): number | undefined {
   return undefined;
 }
 
-/** Starts the eval server on `dataDir` and waits until it is ready. */
+/** SIGKILLs a child that still runs and answers once it has exited (and been reaped). */
+async function killAndWait(child: ChildProcess, exited: Promise<unknown>): Promise<void> {
+  if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+  await exited;
+}
+
+/**
+ * Starts the eval server on `dataDir` and waits until it is ready. On every failure the child
+ * has exited before this throws, so a caller may remove the server data at once.
+ */
 export async function startServer(o: StartOptions): Promise<EvalServer> {
   const { lib, guard } = await e2e();
   const serverData = shortServerData(o.dataDir);
@@ -352,7 +361,11 @@ export async function startServer(o: StartOptions): Promise<EvalServer> {
   const logFd = openSync(join(o.dataDir, "server.log"), "a");
   const child = spawn(cmd, args, { cwd: REPO, stdio: ["ignore", "ignore", logFd], env: withoutApiKeys({ ...process.env, ...o.env, ...EVAL_SERVER_ENV }) });
   closeSync(logFd);
-  const exited = new Promise<number | string>((done) => child.once("exit", (code, signal) => done(code ?? signal ?? "exit")));
+  // A spawn that fails (no such command) emits `error` and never `exit`.
+  const exited = new Promise<number | string>((done) => {
+    child.once("exit", (code, signal) => done(code ?? signal ?? "exit"));
+    child.once("error", (e) => done(e.message));
+  });
   const file = join(o.dataDir, "finisherd.json");
   const tail = () => {
     try {
@@ -378,10 +391,16 @@ export async function startServer(o: StartOptions): Promise<EvalServer> {
       tail,
     );
   } catch (e) {
-    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    await killAndWait(child, exited);
     throw e;
   }
-  writeFileSync(join(o.dataDir, "server.json"), `${JSON.stringify({ pid: info.pid, serverData: portablePath(serverData, o.dataDir) })}\n`);
+  try {
+    writeFileSync(join(o.dataDir, "server.json"), `${JSON.stringify({ pid: info.pid, serverData: portablePath(serverData, o.dataDir) })}\n`);
+  } catch (e) {
+    // No marker names it, so nobody could find and stop it later.
+    await killAndWait(child, exited);
+    throw e;
+  }
   return { serverData, dataDir: o.dataDir, info, pid: info.pid, exited, dead: () => child.exitCode !== null || child.signalCode !== null, attached: false };
 }
 
