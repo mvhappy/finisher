@@ -131,6 +131,8 @@ export const SAMPLE_PAYLOADS: { readonly [T in FinRpcTag]: Record<string, unknow
   "agent.approval.wait": { id: "01dddddddddddddddddddddddd", timeoutMs: 0 },
   "agent.providers": {},
   "agent.self": {},
+  "agent.context": { projectId: P },
+  "agent.note": { projectId: P, text: "sample" },
   "agent.self.try": { action: "record", branch: "try-1" },
   "agent.guide": { projectId: P },
   "agent.rules.list": {},

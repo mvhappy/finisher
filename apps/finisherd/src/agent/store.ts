@@ -25,6 +25,7 @@ import type { Appended, ApprovalRow, NewApproval, NewNode, NewSession, NodeRow, 
 import { type Applied, addUsage, approvalExpired, INLINE_MAX, invalid, outboxOf, SYNTHETIC_RESULT, STORE_SQL, sessionNotFound, stateOf } from "./store-rows.ts";
 import { sessionInsertArgs, sessionListQuery, toApproval, toNode, toRun, toSession, ZERO_USAGE } from "./store-rows.ts";
 import { outboxItems, purgeTxRows, removeSessionRows } from "./store-ledger.ts";
+import { SessionNotes } from "./notes.ts";
 import { SessionTxOutcomes } from "./store-outcomes.ts";
 import { SessionRollbacks } from "./store-rollback.ts";
 import { DbLedger, type SessionBranchState, SessionReviews, type SessionTx, SessionStates, SessionTree, SessionTxs, type TxOutcome } from "./store-tables.ts";
@@ -57,6 +58,7 @@ export class AgentStore {
   readonly tree: SessionTree; // parents, children, live counts (7B Task 6)
   readonly rollbacks: SessionRollbacks; // rolled-back runs' nodes (7B Task 8)
   readonly reviews: SessionReviews; // the review items each session asked for (7B Task 11)
+  readonly notes: SessionNotes; // `fin note`'s nodes (7G Task 7)
   #closed = 0; // synthetic results written since the store opened
   readonly root: string; // `<server-data>/agents`
 
@@ -72,6 +74,7 @@ export class AgentStore {
     this.tree = new SessionTree(control);
     this.rollbacks = new SessionRollbacks(control);
     this.reviews = new SessionReviews(control);
+    this.notes = new SessionNotes(control);
     this.#s = Object.fromEntries(Object.entries(STORE_SQL).map(([k, sql]) => [k, control.db.prepare(sql)]));
   }
 

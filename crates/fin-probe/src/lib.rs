@@ -16,6 +16,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 
 mod audio;
+pub mod create;
 #[cfg(feature = "fixtures")]
 pub mod fixtures;
 mod font;
