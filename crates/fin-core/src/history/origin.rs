@@ -89,7 +89,9 @@ pub(super) fn holds(l: &Lineage, branch: &str, seq: u64) -> bool {
 /// - `undoes_target[j]`: `j` (or the record it copies) is an `undo`, `redo` or `revert`
 ///   whose units include a record that originates on the target, directly or through
 ///   another such record (an undo of a redo of an undo of a merge from the target):
-///   re-running it would undo the target's own edits (`UNDOES_TARGET_RECORDS`).
+///   re-running it would undo the target's own edits (`UNDOES_TARGET_RECORDS`);
+/// - `root_kind[j]`: the kind of `j`'s root record when the log holds it (`j`'s own kind
+///   when it copies nothing): the replay mode of its copy (`merge::rerun_mode`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Roots {
     pub source: Vec<String>,
@@ -97,6 +99,7 @@ pub struct Roots {
     pub on_target: Vec<bool>,
     pub present: Vec<bool>,
     pub undoes_target: Vec<bool>,
+    pub root_kind: Vec<Option<RecordKind>>,
 }
 
 impl Roots {
@@ -132,6 +135,7 @@ impl Roots {
             out.on_target.push(on);
             out.undoes_target
                 .push(ties.inverts_target(held.as_ref().unwrap_or(rec))?);
+            out.root_kind.push(held.as_ref().map(|h| h.record.kind));
             out.source.push(id);
         }
         Ok(out)
