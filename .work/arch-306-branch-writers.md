@@ -6,9 +6,11 @@ check. Plan: `docs/superpowers/plans/2026-11-19-arch-same-branch.md` Task #306.
 Status: implemented (claimRoot membership, childOf co-writer, rpc refusal, interim auto-merge
   guard, fin flag, contracts); spec notes in sub-project 7 §5.1/§5.4/§6.3/§6.5, sub-project 4
   §4.5/§4.9.3. Parked overlap: `agent/runtime.ts` one line (the `childOf` call).
-Next step: full set + `pnpm e2e`, Codex review, land.
+Next step: land.
 Blockers/questions: none. For #307: replace the interim `sharedRoot` guard; `branchReady` on a
   co-writer's end; archive vs live writers; maybe a `session_txs` index.
-Last verification: targeted (implementer): agent-* vitest 105 files pass after an id-order fix;
-  tsc finisherd+contracts clean; cargo test -p fin (bin, cli_idem_guard, cli_agent) and
-  -p fin-core events pass; clippy -p fin -p fin-core clean; check-registry, file-size pass.
+Last verification (2026-11-20): Codex review: 3 + 1 + 1 blockers fixed test-first (guard counts
+  every other writer's record; co-writer joins only under a live parent; a failed co-writer spawn
+  under an ended or deleted parent is ended); final re-review clean. Full set: gates 42/42; pnpm
+  test 340 files; e2e pass; clippy 0; cargo test 5367 pass, cli_settings/cli_view failures were
+  a concurrent `-p fin` rebuild (pass on re-run), family_test is #348 (passes alone).
