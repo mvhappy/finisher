@@ -174,17 +174,33 @@ thread_local! {
     pub(crate) static STAMPED: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
-/// `IDEM_KEY_REUSED` when `committed`, the record a key names, is another author's than
-/// `author`, the one this `fin` sends (D3, #305): the store's answer to the same request,
-/// `details {txId, rev, author, requestedAuthor}`. `None` when the record is this author's, when
-/// either author is empty, or when the server stamps this `fin`'s author ([`author_stamped`]:
-/// fin cannot tell; #339 asks the owner whether `auth.whoami` should name it).
-pub(crate) fn another_authors(committed: &CommittedTx, author: &str) -> Option<CoreError> {
+/// `IDEM_KEY_REUSED` when `committed`, the record a key names, is another author's than this
+/// `fin`'s (D3, #305): the store's answer to the same request, `details {txId, rev, author,
+/// requestedAuthor}`. This `fin`'s author is `author`, the one it sends, or under a credential
+/// ([`author_stamped`]) the one the server stamps, asked once through `auth.whoami` (#339); a
+/// server that names none (older) leaves the record answered. `Ok(None)` when the record is
+/// this author's or either author is empty; `Err` when `auth.whoami` fails (fail closed).
+pub(crate) fn another_authors(
+    backend: &dyn Backend,
+    committed: &CommittedTx,
+    author: &str,
+) -> Result<Option<CoreError>, CoreError> {
     let theirs = committed.tx.author.as_str();
-    if author_stamped() || author.is_empty() || theirs.is_empty() || author == theirs {
-        return None;
+    if theirs.is_empty() {
+        return Ok(None);
     }
-    Some(
+    let ours = if author_stamped() {
+        match backend.stamped_author().map_err(whoami_refused)? {
+            Some(stamped) => stamped,
+            None => return Ok(None),
+        }
+    } else {
+        author.to_string()
+    };
+    if ours.is_empty() || ours == theirs {
+        return Ok(None);
+    }
+    Ok(Some(
         CoreError::new(
             "IDEM_KEY_REUSED",
             format!(
@@ -196,10 +212,19 @@ pub(crate) fn another_authors(committed: &CommittedTx, author: &str) -> Option<C
             "txId": committed.tx.tx_id,
             "rev": committed.rev,
             "author": theirs,
-            "requestedAuthor": author,
+            "requestedAuthor": ours,
         }))
         .with_fix("use a new --idem-key: this one is another author's"),
-    )
+    ))
+}
+
+/// A credential without `server.read` cannot ask its author: its keyed replays fail closed.
+fn whoami_refused(e: CoreError) -> CoreError {
+    if e.code == "SCOPE_DENIED" {
+        e.with_fix("a keyed retry needs the credential's server.read scope (auth.whoami)")
+    } else {
+        e
+    }
 }
 
 /// One write command's input, as typed flags or as a `batch` line.

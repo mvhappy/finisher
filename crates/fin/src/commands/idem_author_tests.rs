@@ -1,7 +1,8 @@
 //! A key is bound to its author (D3, #305), in `fin`'s own answers from `tx.get`: a retry that
-//! finds its key committed before sending, and a commit whose answer was lost. When fin knows
-//! its author (no credential), it compares it; when the server stamps it (an agent or MCP
-//! credential), the record is answered as before (#339 asks the owner how fin should learn it).
+//! finds its key committed before sending, and a commit whose answer was lost. Without a
+//! credential fin compares the author it sends; under one (the server stamps it) the author
+//! `auth.whoami` names (#339), asked only when a record is found; a server that names none
+//! (older) leaves the record answered.
 
 use std::cell::RefCell;
 use std::path::Path;
@@ -21,6 +22,9 @@ struct Scripted {
     after_send: bool,
     answers: RefCell<Vec<Result<CommittedTx, CoreError>>>,
     sent: RefCell<Vec<Tx>>,
+    /// What `auth.whoami` names as the stamped author, and how often it was asked.
+    whoami: Result<Option<String>, CoreError>,
+    asked: std::cell::Cell<u32>,
 }
 
 fn scripted(
@@ -33,6 +37,21 @@ fn scripted(
         after_send,
         answers: RefCell::new(answers),
         sent: RefCell::default(),
+        whoami: Ok(None),
+        asked: std::cell::Cell::new(0),
+    }
+}
+
+/// [`scripted`] under a credential whose `auth.whoami` answers `whoami`.
+fn stamped_as(
+    author: &str,
+    after_send: bool,
+    answers: Vec<Result<CommittedTx, CoreError>>,
+    whoami: Result<Option<String>, CoreError>,
+) -> Scripted {
+    Scripted {
+        whoami,
+        ..scripted(author, after_send, answers)
     }
 }
 
@@ -74,6 +93,10 @@ impl Backend for Scripted {
     }
     fn project_call(&self, _tag: &str, _payload: Value) -> Result<Value, CoreError> {
         unreachable!()
+    }
+    fn stamped_author(&self) -> Result<Option<String>, CoreError> {
+        self.asked.set(self.asked.get() + 1);
+        self.whoami.clone()
     }
     fn rebuild(&self) -> Result<(Value, bool), CoreError> {
         unreachable!()
@@ -137,12 +160,69 @@ fn a_local_lost_answer_found_as_another_authors_key_is_refused() {
     assert_eq!(backend.sent.borrow().len(), 1, "no resend");
 }
 
+/// The session's author as the server stamps it.
+const SESSION: &str = "agent:editor:s2";
+
 #[test]
-fn a_stamped_retry_is_answered_from_the_record_as_before() {
-    // Under a credential fin cannot know the author the server stamps (#339): the record is
-    // the answer, real run or dry run, and nothing is sent.
+fn a_stamped_retry_compares_the_author_whoami_names() {
     for dry_run in [false, true] {
-        let backend = scripted("agent:editor:s2", false, vec![]);
+        // Another principal's record: refused naming the stamped author, nothing sent.
+        let backend = stamped_as(OTHER, false, vec![], Ok(Some(SESSION.into())));
+        let e = run(&backend, true, dry_run).unwrap_err();
+        assert_eq!(e.code, "IDEM_KEY_REUSED", "{e:?}");
+        assert_eq!(e.details["author"], OTHER);
+        assert_eq!(e.details["requestedAuthor"], SESSION);
+        assert!(backend.sent.borrow().is_empty());
+        assert_eq!(backend.asked.get(), 1, "asked once");
+        // Its own record: answered from the log.
+        let backend = stamped_as(SESSION, false, vec![], Ok(Some(SESSION.into())));
+        assert_eq!(run(&backend, true, dry_run).unwrap()["rev"], 2);
+        assert!(backend.sent.borrow().is_empty());
+    }
+}
+
+#[test]
+fn a_stamped_lost_answer_found_as_another_principals_key_is_refused() {
+    let backend = stamped_as(OTHER, true, vec![Err(lost())], Ok(Some(SESSION.into())));
+    let e = run(&backend, true, false).unwrap_err();
+    assert_eq!((e.code.as_str(), &e.details["requestedAuthor"]), ("IDEM_KEY_REUSED", &json!(SESSION)));
+    assert_eq!(backend.sent.borrow().len(), 1, "no resend");
+}
+
+#[test]
+fn a_failing_whoami_fails_closed() {
+    // The first lookup found a record: whoami's error, nothing sent, real run or dry run.
+    let denied = || CoreError::new("SCOPE_DENIED", "no server.read");
+    for dry_run in [false, true] {
+        let backend = stamped_as(SESSION, false, vec![], Err(denied()));
+        let e = run(&backend, true, dry_run).unwrap_err();
+        assert_eq!(e.code, "SCOPE_DENIED");
+        assert!(e.fix.as_deref().is_some_and(|f| f.contains("server.read")), "{e:?}");
+        assert!(backend.sent.borrow().is_empty());
+    }
+    // A lost answer whose author cannot be asked: the in-flight error stands.
+    let backend = stamped_as(SESSION, true, vec![Err(lost())], Err(denied()));
+    assert_eq!(run(&backend, true, false).unwrap_err().code, "SERVER_TIMEOUT");
+}
+
+#[test]
+fn whoami_is_asked_only_under_a_credential_and_only_for_a_record_with_an_author() {
+    // Unstamped: fin compares its own author, no RPC.
+    let backend = stamped_as(OTHER, false, vec![], Ok(Some(SESSION.into())));
+    others(&run(&backend, false, false).unwrap_err());
+    assert_eq!(backend.asked.get(), 0);
+    // A record without an author is not compared.
+    let backend = stamped_as("", false, vec![], Ok(Some(SESSION.into())));
+    assert_eq!(run(&backend, true, false).unwrap()["rev"], 2);
+    assert_eq!(backend.asked.get(), 0);
+}
+
+#[test]
+fn a_server_that_names_no_stamped_author_answers_the_record_as_before() {
+    // An older server: no `author` in `auth.whoami`'s answer.
+    for dry_run in [false, true] {
+        let backend = stamped_as(SESSION, false, vec![], Ok(None));
+        let backend = Scripted { found: committed("k", OTHER), ..backend };
         assert_eq!(run(&backend, true, dry_run).unwrap()["rev"], 2);
         assert!(backend.sent.borrow().is_empty());
     }
