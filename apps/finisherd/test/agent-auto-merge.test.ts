@@ -602,6 +602,23 @@ describe("the session's own branch and the policy's target (review blocker 1, fi
     for (const id of [whole.id, theirs.id, mine.id]) expect((await itemOf(b.local, id)).state).toBe("open");
   });
 
+  test("an author-less item the session asked for before reviews 0003 is adopted by its next request, then passes notOwnBranch (#354)", async () => {
+    const b = await boot();
+    policy(b.projectId);
+    const { author, root, item } = await authored(b);
+    // As migration 0003 left the item of a request made before it: author-less.
+    sql("UPDATE reviews SET author = NULL WHERE id = ?", item.id);
+    const ev = (of: ReviewItem): BranchReady => ({ sessionId: author.session.id, projectId: b.projectId, branch: root, headSeq: of.snapshot!.sourceSeq, reviewId: of.id });
+    expect(await trigger(ev(item))).toEqual({ merged: false, reason: "notOwnBranch" });
+    // The session's next request adopts it and plans it again at the heads now.
+    const adopted = await request(author.client, b.projectId, root);
+    expect(adopted).toMatchObject({ id: item.id, author: `agent:${author.session.role}:${author.session.id}` });
+    const critic = await criticOf(b, root);
+    b.source.list = passing(adopted.snapshot!, critic.session.id);
+    expect(await trigger(ev(adopted))).toMatchObject({ merged: true });
+    expect((await itemOf(b.local, item.id)).state).toBe("merged");
+  });
+
   test("targetNotAllowed: a review into another protected branch; the policy's into admits it", async () => {
     const b = await boot();
     const release = ok<{ branch: BranchView }>(await b.local.call("branch.create", { projectId: b.projectId, txId: id(), author: "ann", name: "release", from: "main" })).branch.id;

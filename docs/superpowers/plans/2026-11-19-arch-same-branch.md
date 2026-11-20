@@ -705,3 +705,92 @@ sub-project 5 §3.8, sub-project 6 matte (6D Task 17).
 8. A replayed job answered or refused from the log leaves its pre-crash file: follow-up #363.
 9. The RPC test's commit gate waits for both matte submits to return and fails on a timeout;
    author and source pairs run under it.
+
+## Task #353, #354, #356: review authors follow-ups (arch D42) — tier: sonnet
+
+**Why.** Three follow-ups of #307 (merge 2e67ce746) in the 5E review workflow, sharing
+`reviews/workflow.ts`/`rederive.ts`, one branch and one landing.
+- #353: `ReviewWorkflow.#reopens` reopens a `changesRequested` item for the source branch's
+  author by comparing `branch.createdBy` with `authorOf(principal)` (`agent:<sessionId>`). A
+  session's root is created with `author: sessionAuthor` of that session (`openSession` calls the
+  registry directly), and a session's own branches carry the chain's stamp `sessionAuthor(s)`, so
+  for a session only the requester rule reopens.
+- #354 (2): an open author-less item a session requested for its own root before reviews
+  migration 0003 stays author-less; since #307 `notOwnBranch` requires `item.author ===
+  sessionAuthor(s)`, so auto merge never takes it (even on an unshared root), and the session's
+  next `review.request` for its root finds no open author item and opens a second item beside it.
+- #354 (1): a co-writer that ends without asking for a review has no author item; its records
+  reach the target only through an author-less item a person asks for or re-derivation opens
+  (at project load). An item naming another author needs `review.request {author}` (a contract
+  addition) or a server-side open.
+- #356: `rederive` reads the project's items once before its loop; an author item opened while
+  it plans an earlier branch is unseen, so it can open a redundant author-less item.
+
+**Files.** `apps/finisherd/src/reviews/workflow.ts` (`#reopens`, `request`),
+`reviews/store.ts` (an `adopt` / `setAuthor` write, if decision 2a), `reviews/rederive.ts`;
+tests `test/reviews-authors.test.ts`, `test/reviews-rederive.test.ts`,
+`test/reviews-workflow.test.ts`; spec sub-project 5 §8.1/§8.2 "Design (2026-11-20, #353/#354/#356)".
+
+**Open design points.**
+1. *#353 reopen by the branch's author.* (a) `createdBy` matches `authorOf(p)` **or**
+   `c.session?.author` (keeps today's parent-reopens-child match, adds the session itself).
+   (b) Only `c.session.author` for a session (drops the parent match). **Recommend (a)**: the
+   parent match is existing behaviour and a parent may already merge its child's branch (7B).
+2. *#354 (2) pre-0003 author-less items.* (a) **Adopt:** on `review.request` from a session for
+   its own root, when the author has no open item but the pair has an open author-less item
+   whose `requestedBy.principal` is this caller (`principalKey`), set its `author` (one store
+   write, the unique open-pair index allows it as no open author item exists) and replan it
+   (`#replan`, reopening it per `#reopens`); answer `existing: true`. Comments, accepts and the
+   id survive. After 0003 a session never asks author-less for its own root, so only a pre-0003
+   item (or one asked before a co-writer joined, i.e. none in a release) matches. (b) Supersede
+   it at the session's next request and open the author item (loses comments and accepts).
+   (c) Adopt in a migration 0004 (requestedBy is JSON and the principal is not the session's
+   author: the server cannot map it without the agent store, so not in SQL). **Recommend (a).**
+   Auto merge's `notOwnBranch` stays strict (an author-less item is never the session's).
+3. *#354 (1) an ended co-writer's records.* (a) No contract addition: record in the spec that
+   such records are reviewed through a whole-branch item (a person's request, or re-derivation),
+   and that the parent's strict author item excludes them; close the part as documented.
+   (b) At a writer's end with open records of its own and no review of its own (the
+   `sessionEnded` check), when the root has another recorded writer, the server opens that
+   author's item (`requestedBy: system:finisherd`, as re-derivation) so it shows up in the
+   inbox; a sole writer keeps today's behaviour. (c) `review.request {author}` for a person and
+   for a live writer of the root (contract addition: owner). **Recommend (a)**; (b) is the
+   no-contract alternative if the gap matters before an owner call on (c).
+4. *#356 re-check.* (a) In `rederive`, re-read the pair's items and recompute `seen`/coverage
+   in the same synchronous step as `store.open` (one `Effect.sync`: nothing interleaves on the
+   event loop, the plan is the one already made). (b) A store-level `openUnlessCovered` inside
+   the store transaction. **Recommend (a)**: the coverage needs the planner's scope (agent store
+   reads), not SQL; a sync step is atomic in-process.
+
+**Steps.** Test first for each: a top-level session's `changesRequested` author-less item on
+its root reopens on its own request (#353); a pre-0003 author-less item (written directly with
+no author) is adopted by the session's request, keeps its comments, and then passes
+`notOwnBranch` (#354); an author item opened during re-derivation's plan of the branch makes it
+skip that branch (#356, a planner whose `now` opens the item before answering). Then the
+fixes, spec notes, the full set.
+
+**Decided (design review, 2026-11-20):**
+1. #353: `#reopens` matches the source's `createdBy` against `authorOf(p)` (non-session
+   credentials) **or** `c.session?.author`, for **author-less items only**; an author's item stays
+   reopenable by its author or requester. No parent-reopens-child match exists or is added (a
+   co-writer's root was made by its parent, which must not reopen the co-writer's item).
+2. #354 (2): adopt. `request` looks up the author item first (it wins; the orphan is left);
+   else `store.adopt(id, author, by)` in one store transaction re-checking open, `branchReview`,
+   `author IS NULL`, `requestedBy.principal === by` and no open author item of the pair (else
+   that item); recorded as a `refreshed` event `{reason: "adopted"}` (no new event kind); the
+   cached whole-branch plan evicted; then `#replan` (reopening per `#reopens`). Accepts on a
+   co-writer's origins stay recorded but inert (scope filters them).
+3. #354 (1): documented, no contract addition: an ended co-writer's records are reviewed by an
+   author-less item (a person's request, or re-derivation on a credential-made root; a root on a
+   person's branch is never re-derived). `review.request {author}` filed for the owner.
+4. #356: re-read the pair's items after the plan and recompute both `seen` and the coverage
+   right before `store.open`, with no yield between (synchronous `node:sqlite` calls); this also
+   stops reporting an author-less item opened during the plan as `made`.
+Plan changes: tests per the review (refresh by the root's session reopens a person's/re-derived
+author-less item; a try's request reopens a person's item; the parent does not reopen a
+co-writer's author item nor a child's root's item; adoption negatives: a person's, a re-derived,
+another session's item, a non-root source; author item wins; adopted item open, same id and
+comments, `adopted` event; an accept on a co-writer's origin is not merged; then `notOwnBranch`
+passes; rederive: an author-less item opened during the plan is neither duplicated nor in
+`made`). Spec: sub-project 5 §8.1/§8.2, sub-project 7 §6.5. Follow-up issue: `rederive`'s outer
+`catchDefect` answers `[]` after items were made.
