@@ -662,8 +662,8 @@ one construction site is `open.rs` (not parked); `import/mod.rs` destructures `S
 
 ### Steps
 
-- [ ] **7.1 Tests first** (`crates/fin-store/tests/patches_at.rs`).
-- [ ] **7.2** `patches_at.rs` (`PageEnd`, `PageEnds` with `take`/`put`, the lookup and store),
+- [x] **7.1 Tests first** (`crates/fin-store/tests/patches_at.rs`).
+- [x] **7.2** `patches_at.rs` (`PageEnd`, `PageEnds` with `take`/`put`, the lookup and store),
   `lib.rs` (the field), `open.rs` (its init).
-- [ ] **7.3 Spec**: control-plane §9, the #346 sentence "Start-state reuse across pages is not built".
+- [x] **7.3 Spec**: control-plane §9, the #346 sentence "Start-state reuse across pages is not built".
 - [ ] **7.4 Verify**: `cargo test -p fin-store`, clippy, fin-node compile, gates, the full set.
