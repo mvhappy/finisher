@@ -22,4 +22,6 @@ only). Carries Task 6 (`fin context`, `fin budget`; reviewed, `.work/sp7g-c6-con
 - none
 
 ## Last verification
-- see the latest commit's message
+- 41c2ec04: cargo test --workspace, clippy -D warnings, registry, pnpm test 5795 passed, gates 42/42,
+  pnpm e2e, pnpm sandbox:suite (8 suites ok) all green; fin-probe `cargo check` for Windows ok
+  (macOS not checkable here: blake3's C build needs a cross compiler).
