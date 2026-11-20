@@ -3,13 +3,15 @@
 // a folder named after the project, made safe on every platform and de-duplicated with
 // " 2" … " 99". A folder that already holds a project is tried (a retry with the same `idemKey`
 // gets the project it made; another is `PROJECT_EXISTS`, and the next name is tried); a folder
-// that exists without one, a file or a link is someone's own and never used. Chosen after
+// that exists without one, a file or a link is someone's own and never used; a free name is
+// claimed with an exclusive mkdir before the store sees it. Chosen after
 // authorisation, by the handler: the caller named no path, so the chain checked none. An
 // unreadable settings file means the default roots, as for a device's roots (`readServerSettings`).
-import { lstatSync, mkdirSync, realpathSync } from "node:fs";
+import { lstatSync, mkdirSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import { Effect, Semaphore } from "effect";
+import { canonicalPath } from "./chain/resolve.ts";
 import { finError } from "./errors.ts";
 import { requireAbsolute } from "./paths.ts";
 import { defaultProjectRoots, readServerSettings } from "./net/server-settings.ts";
@@ -21,15 +23,18 @@ const COPIES_MAX = 99;
 /** Stems Windows reserves for devices, whatever follows the first dot (superscript digits too). */
 const RESERVED = /^(con|prn|aux|nul|conin\$|conout\$|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3])$/i;
 
-/** `s` cut at a code point to `NAME_MAX` characters and `NAME_BYTES` UTF-8 bytes. */
+/** `s` cut at a code point to `NAME_MAX` characters, `NAME_BYTES` UTF-8 bytes and as many decomposed UTF-16 units (HFS+). */
 function clip(s: string): string {
   let out = "";
   let bytes = 0;
+  let nfd = 0;
   for (const c of s) {
     const b = Buffer.byteLength(c);
-    if (out.length + c.length > NAME_MAX || bytes + b > NAME_BYTES) break;
+    const d = c.normalize("NFD").length;
+    if (out.length + c.length > NAME_MAX || bytes + b > NAME_BYTES || nfd + d > NAME_BYTES) break;
     out += c;
     bytes += b;
+    nfd += d;
   }
   return out;
 }
@@ -59,45 +64,72 @@ const placing = Semaphore.makeUnsafe(1);
 const unusable = (root: string, error: unknown) =>
   finError("PROJECT_DIR_UNWRITABLE", `the project folder ${root} cannot be used`, { root, error: String(error) }, "Check server.projectRoots in the Finisher server's settings, or create the project in a folder you name.");
 
-/** What is at `path`, not following a link: nothing, a project's folder, or anything else (a link, a file, someone's folder). */
-function entry(path: string): "none" | "project" | "taken" {
+/** What is at `path`, not following a link: nothing, a project's folder, anything else (a link, a file, someone's folder), or an error reading it. */
+function entry(path: string): "none" | "project" | "taken" | Error {
   try {
     const st = lstatSync(path);
     if (!st.isDirectory()) return "taken";
     return lstatSync(join(path, "finisher.project.json"), { throwIfNoEntry: false })?.isFile() === true ? "project" : "taken";
   } catch (e) {
-    return (e as NodeJS.ErrnoException).code === "ENOENT" ? "none" : "taken";
+    return (e as NodeJS.ErrnoException).code === "ENOENT" ? "none" : (e as Error);
+  }
+}
+
+/** Makes `dir` as a new, empty folder of this create (never one that is there already, whatever it is): `false` when something took the name first. */
+function claim(dir: string): boolean | Error {
+  try {
+    mkdirSync(dir);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EEXIST" ? false : (e as Error);
   }
 }
 
 export function placeProject(roots: ReadonlyArray<string>, name: string, rate: string, idemKey: string | undefined, create: Create): Effect.Effect<{ projectId: string; rev: number }, FinError> {
+  // Uninterruptible once it holds the permit: a caller gone mid-create leaves the create running
+  // (the store's is native), and the next placement must see what it wrote (review of #318).
   return placing.withPermits(1)(
-    Effect.gen(function* () {
-      const configured = roots[0];
-      if (configured === undefined) return yield* Effect.fail(finError("PROJECT_DIR_UNWRITABLE", "this server has no project folder to create a project in", { root: null }, "Set server.projectRoots in the Finisher server's settings, or create the project in a folder you name."));
-      // Made if missing, then used as its real path: the folder a device's roots check is the one used.
-      const root = yield* Effect.try({
-        try: () => {
-          mkdirSync(configured, { recursive: true });
-          const real = realpathSync(configured);
-          if (!lstatSync(real).isDirectory()) throw new Error("not a folder");
-          return real;
-        },
-        catch: (e) => unusable(configured, e),
-      });
-      const base = safeFolderName(name);
-      for (let n = 1; n <= COPIES_MAX; n++) {
-        const dir = join(root, n === 1 ? base : `${base} ${n}`);
-        // A link, a file or someone's own folder is never a place for a project; a project's is
-        // tried (a retry with the same key gets the project it made).
-        const at = entry(dir);
-        if (at === "taken") continue;
-        const made = yield* Effect.result(create(dir, name, rate, idemKey));
-        if (made._tag === "Success") return made.success;
-        if (made.failure.code !== "PROJECT_EXISTS") return yield* Effect.fail(made.failure);
-      }
-      return yield* Effect.fail(finError("PROJECT_EXISTS", `every folder for "${base}" in ${root} is taken`, { root, name: base }, "Name the project differently, or create it in a folder you name."));
-    }),
+    Effect.uninterruptible(
+      Effect.gen(function* () {
+        const configured = roots[0];
+        if (configured === undefined) return yield* Effect.fail(finError("PROJECT_DIR_UNWRITABLE", "this server has no project folder to create a project in", { root: null }, "Set server.projectRoots in the Finisher server's settings, or create the project in a folder you name."));
+        // Made if missing, then used as the path the device-root check resolves (`canonicalPath`).
+        yield* Effect.try({ try: () => mkdirSync(configured, { recursive: true }), catch: (e) => unusable(configured, e) });
+        const root = yield* Effect.promise(() => canonicalPath(configured));
+        const rootEntry = entry(root);
+        if (rootEntry instanceof Error || rootEntry === "none" || !lstatSync(root).isDirectory()) return yield* Effect.fail(unusable(configured, rootEntry instanceof Error ? rootEntry : "not a folder"));
+        const base = safeFolderName(name);
+        const dirs = Array.from({ length: COPIES_MAX }, (_, i) => join(root, i === 0 ? base : `${base} ${i + 1}`));
+        const at = dirs.map(entry);
+        const failed = at.find((e): e is Error => e instanceof Error);
+        if (failed !== undefined) return yield* Effect.fail(unusable(configured, failed));
+        // A retry (same key) finds the project it made wherever it is, even if a name before it was freed since.
+        if (idemKey !== undefined) {
+          for (const [i, dir] of dirs.entries()) {
+            if (at[i] !== "project") continue;
+            const made = yield* Effect.result(create(dir, name, rate, idemKey));
+            if (made._tag === "Success") return made.success;
+            if (made.failure.code !== "PROJECT_EXISTS") return yield* Effect.fail(made.failure);
+          }
+        }
+        for (const [i, dir] of dirs.entries()) {
+          if (at[i] !== "none") continue;
+          // Claimed as a new folder of this create: one made or linked there since is not used.
+          const claimed = claim(dir);
+          if (claimed instanceof Error) return yield* Effect.fail(unusable(configured, claimed));
+          if (!claimed) continue;
+          const made = yield* Effect.result(create(dir, name, rate, idemKey));
+          if (made._tag === "Success") return made.success;
+          try {
+            rmdirSync(dir);
+          } catch {
+            // Not empty any more: left as it is.
+          }
+          if (made.failure.code !== "PROJECT_EXISTS") return yield* Effect.fail(made.failure);
+        }
+        return yield* Effect.fail(finError("PROJECT_EXISTS", `every folder for "${base}" in ${root} is taken`, { root, name: base }, "Name the project differently, or create it in a folder you name."));
+      }),
+    ),
   );
 }
 

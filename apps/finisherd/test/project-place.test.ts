@@ -1,10 +1,10 @@
 // Where a project made without a folder goes (#318, owner decision 2026-11-20): the first of
 // `server.projectRoots`, a folder named after the project, made safe and de-duplicated.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError } from "@finisher/contracts";
-import { Effect, Exit } from "effect";
+import { Effect, Exit, Fiber } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { finError } from "../src/errors.ts";
 import { placeProject, safeFolderName } from "../src/project-place.ts";
@@ -33,6 +33,8 @@ describe("safeFolderName", () => {
     const cjk = safeFolderName("\u6f22".repeat(90));
     expect(Buffer.byteLength(`${cjk} 99`)).toBeLessThanOrEqual(255);
     expect(safeFolderName("\u{1F600}".repeat(80)).endsWith("\u{1F600}")).toBe(true);
+    // HFS+ counts decomposed UTF-16 units (255 at most).
+    expect(`${safeFolderName("\u1f82".repeat(80))} 99`.normalize("NFD").length).toBeLessThanOrEqual(255);
   });
 });
 
@@ -121,5 +123,44 @@ describe("placeProject", () => {
     ]);
     expect(b).toEqual(a);
     expect(made).toEqual([join(root, "Reel")]);
+  });
+
+  test("a retry finds the project it made even when an earlier name was freed since", async () => {
+    const made: string[] = [];
+    const root = join(tmp, "Finisher");
+    mkdirSync(join(root, "Reel"), { recursive: true }); // someone's folder: skipped
+    const a = await Effect.runPromise(placeProject([root], "Reel", "30", "k", fakeCreate(made)));
+    rmSync(join(root, "Reel"), { recursive: true });
+    const b = await Effect.runPromise(placeProject([root], "Reel", "30", "k", fakeCreate(made)));
+    expect(b).toEqual(a);
+    expect(made).toEqual([join(root, "Reel 2")]);
+  });
+
+  test("a caller gone mid-create holds the next placement until the create settles", async () => {
+    const made: string[] = [];
+    const root = join(tmp, "Finisher");
+    const slow = (dir: string, name: string, rate: string, key?: string) =>
+      existsSync(join(dir, "finisher.project.json"))
+        ? fakeCreate(made)(dir, name, rate, key)
+        : Effect.flatMap(Effect.sync(() => mkdirSync(dir, { recursive: true })), () => Effect.flatMap(Effect.sleep(80), () => fakeCreate(made)(dir, name, rate, key)));
+    const first = Effect.runFork(placeProject([root], "Reel", "30", "k", slow));
+    await new Promise((r) => setTimeout(r, 20));
+    // Its client went away: the create goes on (as the native one would) and keeps its place.
+    void Effect.runPromise(Fiber.interrupt(first));
+    const retry = await Effect.runPromise(placeProject([root], "Reel", "30", "k", slow));
+    expect(made).toEqual([join(root, "Reel")]);
+    expect(retry.projectId).toBe(`p:${join(root, "Reel")}`);
+  });
+
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a root the server cannot search is unwritable, not 99 collisions", async () => {
+    const root = join(tmp, "Locked");
+    mkdirSync(root);
+    chmodSync(root, 0o600);
+    try {
+      const exit = await Effect.runPromiseExit(placeProject([root], "Reel", "30", undefined, fakeCreate([])));
+      expect(Exit.isFailure(exit) && JSON.stringify(exit.cause)).toMatch(/PROJECT_DIR_UNWRITABLE/);
+    } finally {
+      chmodSync(root, 0o700);
+    }
   });
 });
