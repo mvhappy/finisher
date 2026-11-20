@@ -1,12 +1,15 @@
 // The closed scope vocabulary (spec §4.5, plan 5A Decision 18), every RPC's rule (`RPC_SCOPES`:
 // its scopes, all required; its resolvers; its escalations; the payload fields naming the
 // branch it writes) and the human-only scopes (spec §4.6). Defaults per principal kind are
-// `defaultScopes` in `auth.ts` (Decision 20).
+// `defaultScopes` in `auth.ts` (Decision 20); what a call needs, read from the rules, is
+// `scope-checks.ts`.
 import { Schema } from "effect";
 import type { Rpc, RpcGroup } from "effect/rpc";
 import type { PrincipalKind } from "./auth.ts";
 import type { FinRpcs } from "./rpc.ts";
+import { MODEL_RULES } from "./analysis-models.ts";
 import { AGENT_RPC_SCOPES } from "./scopes-agent.ts";
+import { MEDIA_SCOPES } from "./scopes-media.ts";
 
 export const SCOPES = [
   "public",
@@ -294,43 +297,10 @@ export const RPC_SCOPES: { readonly [T in FinRpcTag]: RuleOf<T> } = {
   "fonts.status": { scopes: ["server.read"] },
   "fonts.fetch": { scopes: ["fonts.fetch"], resolve: PROJECT },
   "fonts.plan": { scopes: ["project.read"], resolve: BRANCH },
-  // Plan 6A Task 13. A look reads the project and submits a job (`jobs.submit` and the kind's own
-  // `project.read`, spec §6.7); its frames go to `out`, which an agent or MCP principal may name only
-  // inside its project's folder. It commits nothing, so it takes no branch write guard.
-  // A read-only token gets the default place only: naming a folder (`out`) writes files where
-  // the caller chooses, which takes `project.write` (owner decision, review of Tasks 11-12, M1).
-  "media.look": {
-    scopes: ["project.read", "jobs.submit"],
-    resolve: [...BRANCH, "outDir"],
-    escalate: (p) => (p.out === undefined ? [] : ["project.write"]),
-  },
-  // What this machine's media worker can decode and draw on.
-  "media.capabilities": { scopes: ["server.read"] },
-  // The media cache (6B-1 Task 13): its status is the server's to read; evicting is the owner's, as
-  // the other server-wide settings are (no new scope).
-  "media.cache.status": { scopes: ["server.read"] },
-  "media.cache.gc": { scopes: ["settings.admin"] },
-  // 6B-1 Task 17: reach is the handler's (the entry's projects come from the cache index, not the
-  // payload): `project.read`, and over one of the entry's projects, else `NOT_FOUND`.
-  "media.url": { scopes: ["project.read"] },
-  // Plan 6B-1 Task 11: reads the project and submits a job; commits nothing.
-  "media.probeDeep": { scopes: ["project.read", "jobs.submit"], resolve: BRANCH },
-  // 6B-1 Task 14: a proxy reads the project and may submit a job; its status only reads.
-  "media.proxy": { scopes: ["project.read", "jobs.submit"], resolve: BRANCH },
-  "media.proxy.status": { scopes: ["project.read"], resolve: BRANCH },
-  // Thumbnails and filmstrips (6B-1 Task 15): read the project, submit the job.
-  "media.thumbs": { scopes: ["project.read", "jobs.submit"], resolve: BRANCH },
-  // 6C Task 18: an asset's PCM feed reads the project and may submit a job.
-  "media.pcm": { scopes: ["project.read", "jobs.submit"], resolve: BRANCH },
-  // 6C Task 19: an asset's waveform peaks, the same.
-  "media.waveform": { scopes: ["project.read", "jobs.submit"], resolve: BRANCH },
-  // 6C Task 21: `fin listen` reads the project and submits a `media.listen` job.
-  "media.listen": { scopes: ["project.read", "jobs.submit"], resolve: BRANCH },
-  // 6E Task 14: reads and submits a job; `out` or `overwrite` writes: `project.write` (`exportScopes`).
-  "media.render": { scopes: ["project.read", "jobs.submit"], resolve: [...BRANCH, "outFile"], escalate: (p) => (p.out === undefined && p.overwrite !== true ? [] : ["project.write"]) },
-  "media.templates": { scopes: ["server.read"] }, // 6E Task 15: the templates, what this machine produces.
-  // 6D Task 17: a write of the branch (one `asset.add` of a matte, committed by the job it runs).
-  "media.matte.encode": { scopes: ["project.write", "jobs.submit"], resolve: BRANCH, writes: ["branch"] },
+  // 6F Task 5: a pinned font file's capability URL; reach over the project (its pins are the handler's).
+  "fonts.url": { scopes: ["project.read"], resolve: BRANCH },
+  // The `media.*` rules (`scopes-media.ts`).
+  ...MEDIA_SCOPES,
   // 6B-1 Task 11: a write of the branch (one `asset.reprobe` record); `deep` also runs a job.
   "asset.reprobe": {
     scopes: ["project.write"],
@@ -468,59 +438,5 @@ export const RPC_SCOPES: { readonly [T in FinRpcTag]: RuleOf<T> } = {
   "review.close": { scopes: ["review.decide"], resolve: REVIEW, writes: ["target"], protectedNeeds: "review.decide" },
   "review.policy": { scopes: ["auth.admin"], resolve: PROJECT },
   "review.policy.get": { scopes: ["project.read"], resolve: PROJECT },
+  ...MODEL_RULES, // 8C: the model manager (`analysis-models.ts`)
 };
-
-/** The RPCs that write through the store's guard: exactly the rules with `writes`. */
-export const WRITE_RPCS: ReadonlySet<FinRpcTag> = new Set(
-  (Object.keys(RPC_SCOPES) as FinRpcTag[]).filter((t) => (RPC_SCOPES[t] as RpcRule).writes !== undefined),
-);
-
-/** `tag`'s rule with its types erased. */
-export function ruleOf(tag: FinRpcTag): RpcRule {
-  return RPC_SCOPES[tag] as RpcRule;
-}
-
-/** The scopes `tag` needs before any escalation (its rule's own). */
-export function baseScopes(tag: FinRpcTag): ReadonlyArray<Scope> {
-  return ruleOf(tag).scopes;
-}
-
-/** The scopes `tag` needs beyond its own for `payload` and the resolved `facts`. */
-export function escalatedScopes(tag: FinRpcTag, payload: unknown, facts: RuleFacts = {}): ReadonlyArray<Scope> {
-  const r = ruleOf(tag);
-  const more = [...(r.escalate?.(payload as never, facts) ?? []), ...(facts.reopens === true ? (["project.write"] as const) : [])];
-  return [...new Set(more)].filter((s) => !r.scopes.includes(s));
-}
-
-/** The rule's opt-out for `payload`: its `unconfirmedIf` when that answers, else its `unconfirmed`. */
-export function optOutOf(tag: FinRpcTag, payload: unknown): "readOnly" | "service" | undefined {
-  const r = ruleOf(tag);
-  return r.unconfirmedIf?.(payload as never) ?? r.unconfirmed;
-}
-
-/**
- * Whether a call must carry its connection's typed code (`console.challenge`):
- * - a `console` principal's, when it needs a human-only scope and its rule does not opt out
- *   (`unconfirmed`, or `unconfirmedIf` for this payload; 5A Decision 30, review of Task 7 L2);
- * - a `device`'s, only for the rules a service manager calls without a terminal
- *   (`unconfirmed: "service"`: `server.stop`; owner decision of 2026-11-08, narrowing 5B
- *   Decision 22): a person in the app confirms stopping the server, and nothing else;
- * - a non-human's never (it holds no human-only scope); a human kind this code does not know is
- *   held to the console's rule, so a new kind fails closed.
- * `principal` defaults to the console.
- */
-export function needsConfirmation(
-  tag: FinRpcTag,
-  payload: unknown,
-  facts: RuleFacts = {},
-  principal: { readonly kind: PrincipalKind; readonly human: boolean } = { kind: "console", human: true },
-): boolean {
-  if (!principal.human) return false;
-  if (principal.kind === "device") return ruleOf(tag).unconfirmed === "service";
-  return optOutOf(tag, payload) === undefined && requiredScopes(tag, payload, facts).some((s) => HUMAN_ONLY.has(s));
-}
-
-/** Every scope `tag` needs for `payload`, given the resolved `facts`. */
-export function requiredScopes(tag: FinRpcTag, payload: unknown, facts: RuleFacts = {}): ReadonlyArray<Scope> {
-  return [...new Set([...baseScopes(tag), ...escalatedScopes(tag, payload, facts)])];
-}
