@@ -489,12 +489,7 @@ impl Backend for Online {
     }
 
     fn stamped_author(&self) -> Result<Option<String>, CoreError> {
-        if let Some(a) = self.author.get() {
-            return Ok(a.clone());
-        }
-        let v = self.call("auth.whoami", json!({}))?;
-        let a = v.get("author").and_then(Value::as_str).map(str::to_owned);
-        Ok(self.author.get_or_init(|| a).clone())
+        crate::commands::stamped_author_once(&self.author, || self.call("auth.whoami", json!({})))
     }
 
     fn project_id(&self) -> Result<String, CoreError> {

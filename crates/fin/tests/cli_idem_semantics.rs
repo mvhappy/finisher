@@ -470,7 +470,10 @@ fn a_credentials_key_is_bound_to_its_stamped_author() {
         &[("FIN_AUTHOR", std::ffi::OsStr::new("ann"))],
     ));
     let mut console = support::console::Console::open(&server);
-    let minted = console.confirmed_ok("auth.credential.mint", json!({ "kind": "mcp", "label": "m" }));
+    let minted = console.confirmed_ok(
+        "auth.credential.mint",
+        json!({ "kind": "mcp", "label": "m" }),
+    );
     let id = minted["credential"]["id"].as_str().unwrap().to_string();
     let creds = tempfile::tempdir().unwrap();
     let file = creds.path().join("mcp.json");
@@ -497,7 +500,12 @@ fn a_credentials_key_is_bound_to_its_stamped_author() {
         assert_error(&run, 3, "IDEM_KEY_REUSED");
         let details = &run.json["error"]["details"];
         assert_eq!(details["author"], "ann", "{}", run.stdout);
-        assert_eq!(details["requestedAuthor"], format!("mcp:{id}"), "{}", run.stdout);
+        assert_eq!(
+            details["requestedAuthor"],
+            format!("mcp:{id}"),
+            "{}",
+            run.stdout
+        );
     }
     assert_eq!(t.rev("main"), rev, "nothing committed");
     // Its own key, on a branch it may write (main is protected): answered from its record.
@@ -505,6 +513,9 @@ fn a_credentials_key_is_bound_to_its_stamped_author() {
     let own: Vec<&str> = ["--branch", "side"].into_iter().chain(add("m2")).collect();
     let first = ok(as_mcp(&own));
     assert_eq!(ok(as_mcp(&own))["rev"], first["rev"]);
-    let dry: Vec<&str> = ["--dry-run"].into_iter().chain(own.iter().copied()).collect();
+    let dry: Vec<&str> = ["--dry-run"]
+        .into_iter()
+        .chain(own.iter().copied())
+        .collect();
     assert_eq!(ok(as_mcp(&dry))["rev"], first["rev"]);
 }

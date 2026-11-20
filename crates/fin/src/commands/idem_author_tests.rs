@@ -185,7 +185,10 @@ fn a_stamped_retry_compares_the_author_whoami_names() {
 fn a_stamped_lost_answer_found_as_another_principals_key_is_refused() {
     let backend = stamped_as(OTHER, true, vec![Err(lost())], Ok(Some(SESSION.into())));
     let e = run(&backend, true, false).unwrap_err();
-    assert_eq!((e.code.as_str(), &e.details["requestedAuthor"]), ("IDEM_KEY_REUSED", &json!(SESSION)));
+    assert_eq!(
+        (e.code.as_str(), &e.details["requestedAuthor"]),
+        ("IDEM_KEY_REUSED", &json!(SESSION))
+    );
     assert_eq!(backend.sent.borrow().len(), 1, "no resend");
 }
 
@@ -197,12 +200,18 @@ fn a_failing_whoami_fails_closed() {
         let backend = stamped_as(SESSION, false, vec![], Err(denied()));
         let e = run(&backend, true, dry_run).unwrap_err();
         assert_eq!(e.code, "SCOPE_DENIED");
-        assert!(e.fix.as_deref().is_some_and(|f| f.contains("server.read")), "{e:?}");
+        assert!(
+            e.fix.as_deref().is_some_and(|f| f.contains("server.read")),
+            "{e:?}"
+        );
         assert!(backend.sent.borrow().is_empty());
     }
     // A lost answer whose author cannot be asked: the in-flight error stands.
     let backend = stamped_as(SESSION, true, vec![Err(lost())], Err(denied()));
-    assert_eq!(run(&backend, true, false).unwrap_err().code, "SERVER_TIMEOUT");
+    assert_eq!(
+        run(&backend, true, false).unwrap_err().code,
+        "SERVER_TIMEOUT"
+    );
 }
 
 #[test]
@@ -222,7 +231,10 @@ fn a_server_that_names_no_stamped_author_answers_the_record_as_before() {
     // An older server: no `author` in `auth.whoami`'s answer.
     for dry_run in [false, true] {
         let backend = stamped_as(SESSION, false, vec![], Ok(None));
-        let backend = Scripted { found: committed("k", OTHER), ..backend };
+        let backend = Scripted {
+            found: committed("k", OTHER),
+            ..backend
+        };
         assert_eq!(run(&backend, true, dry_run).unwrap()["rev"], 2);
         assert!(backend.sent.borrow().is_empty());
     }
@@ -238,4 +250,58 @@ fn the_stores_idem_key_reused_stands_over_a_local_error() {
     let e = run(&backend, false, false).unwrap_err();
     assert_eq!(e.code, "IDEM_KEY_REUSED", "{e:?}");
     assert_eq!(e.details["author"], OTHER);
+}
+
+#[test]
+fn whoami_answers_are_checked_and_only_a_valid_one_is_kept() {
+    use std::cell::{Cell, OnceCell};
+    let asked = Cell::new(0);
+    let counter = &asked;
+    let cell = OnceCell::new();
+    let ask = |answer: Result<Value, CoreError>| {
+        move || {
+            counter.set(counter.get() + 1);
+            answer
+        }
+    };
+    // A failure is not kept: the next lookup asks again.
+    let e = stamped_author_once(&cell, ask(Err(lost()))).unwrap_err();
+    assert_eq!(e.code, "SERVER_TIMEOUT");
+    assert!(cell.get().is_none());
+    // Malformed answers are refused, never read as an older server.
+    for bad in [
+        json!({ "author": null }),
+        json!({ "author": "" }),
+        json!({ "author": 7 }),
+        json!(null),
+    ] {
+        assert!(
+            stamped_author_once(&cell, ask(Ok(bad.clone()))).is_err(),
+            "{bad}"
+        );
+        assert!(cell.get().is_none(), "{bad}");
+    }
+    // A valid answer is kept: asked once.
+    let named = json!({ "principal": {}, "author": SESSION });
+    assert_eq!(
+        stamped_author_once(&cell, ask(Ok(named)))
+            .unwrap()
+            .as_deref(),
+        Some(SESSION)
+    );
+    let before = asked.get();
+    assert_eq!(
+        stamped_author_once(&cell, ask(Ok(json!({}))))
+            .unwrap()
+            .as_deref(),
+        Some(SESSION)
+    );
+    assert_eq!(asked.get(), before, "the kept answer, not asked again");
+    // An older server: no field, `None`, kept too.
+    let older = OnceCell::new();
+    assert_eq!(
+        stamped_author_once(&older, ask(Ok(json!({ "principal": {} })))).unwrap(),
+        None
+    );
+    assert_eq!(older.get(), Some(&None));
 }
