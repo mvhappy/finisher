@@ -6,7 +6,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import { runCheck } from "./check.ts";
@@ -123,7 +123,7 @@ describe("server data outside archive/", () => {
     expect(isLink(join(d.runDir, "server"))).toBe(false);
     expect(JSON.stringify(plan)).not.toContain(homedir());
     // Each key's project.json names its project folder relative to the run folder (no host path).
-    const projects = readdirSync(d.runDir, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith("project.json"));
+    const projects = readdirSync(d.runDir, { recursive: true, encoding: "utf8" }).filter((f) => basename(f) === "project.json"); // not the project folder's own finisher.project.json
     expect(projects.length).toBeGreaterThan(0);
     for (const f of projects) {
       const dir = json(join(d.runDir, f)).dir as string;
