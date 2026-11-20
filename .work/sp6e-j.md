@@ -10,8 +10,13 @@ Plan `docs/superpowers/plans/2026-11-14-sub-project-6e-export.md` Batch J: Task 
   Second review: the 60 s wait is reverted; a running check is named in the `notQualified`
   refusal; a check that judged nothing is not retried this run; prepare plans by the job's pools
 
+- 2026-11-20 final review: 3 blockers. Host API moved to 1.6.0 (integration took 1.5.0 for
+  7G Task 9); dual-GPU adapter binding, VideoToolbox software hold, mf-hw kept out of
+  qualification until Task 33 (fd783e2f0, 4d677f20e; design by Fable, in plan and spec §6.1).
+
 ## Next step
-Final review, full set (with `pnpm e2e render` on lavapipe here), land; then Tasks 33 (Windows),
+Mac run of the VideoToolbox changes (compile, `vt_software_hold_is_software`, Task 20 rows);
+Codex re-review; full set (with `pnpm e2e render` on lavapipe here), land; then Tasks 33 (Windows),
 34 (macOS). Mac run done 2026-11-20 on 5604ca741: Task 20 rows, vt_hang (`--bin fin-workers`),
 media_render_platform 3/3 ok; the iPhone fixture row skipped (no FIN_MEDIA_FIXTURES there).
 
