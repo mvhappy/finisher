@@ -7282,6 +7282,57 @@ export interface DolbyVision {
   rpu: boolean;
 }
 /**
+ * [`Store::drop_many`]'s answer: the group's `drop` records on the target, in order (planned
+ * and rolled back for a dry run); a retry answers the stored ones.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "DropManyReport".
+ */
+export interface DropManyReport {
+  committed: CommittedTx[];
+  groupId: string;
+}
+/**
+ * [`Store::drop_many`]'s request (finisherd's `dropMany`, internal).
+ *
+ * - `tx_id`: the idempotency key, the group id; the records are `<groupId>-<n>` and the
+ *   store dedupes on `<groupId>-1`;
+ * - `author`: the records' author;
+ * - `from`, `into`: branch references, as [`crate::DropReq`]'s;
+ * - `drops`, `undrops`: origin roots, as [`crate::DropReq`]'s, at most
+ *   [`MAX_DROP_GROUP_IDS`] together; sorted and deduplicated, drops first, then cut into
+ *   records of at most `MAX_DROP_IDS` ids;
+ * - `dry_run`: plan against the local database and keep nothing, on a follower too;
+ * - `args_hash`: the command input's hash over the whole request, stored on the first
+ *   record's intent;
+ * - `source_generation`: as [`crate::DropReq`]'s, checked once for the whole group.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "DropManyReq".
+ */
+export interface DropManyReq {
+  argsHash?: string;
+  author: string;
+  drops?: string[];
+  dryRun?: boolean;
+  from: string;
+  into: string;
+  sourceGeneration?: Generation;
+  txId: string;
+  undrops?: string[];
+}
+/**
+ * A branch generation as a caller holds it: the database's incarnation and the branch's
+ * rewind count in it (module docs).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Generation".
+ */
+export interface Generation {
+  incarnation: string;
+  n: number;
+}
+/**
  * [`Store::drop`](crate::Store::drop)'s request (`history.drop`, plan 5E Decision 5).
  *
  * - `tx_id`: the idempotency key, the `drop` record's txId;
@@ -7311,17 +7362,6 @@ export interface DropReq {
   sourceGeneration?: Generation;
   txId: string;
   undrops?: string[];
-}
-/**
- * A branch generation as a caller holds it: the database's incarnation and the branch's
- * rewind count in it (module docs).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "Generation".
- */
-export interface Generation {
-  incarnation: string;
-  n: number;
 }
 /**
  * A platform decoder the probe dropped from every row of a codec: its one-frame fixture did

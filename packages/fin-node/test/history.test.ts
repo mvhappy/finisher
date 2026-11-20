@@ -179,6 +179,27 @@ describe("history", () => {
     expect(again.merged).toEqual(["t-b2"]);
   });
 
+  test("dropMany: a group of drop records in one transaction (#375)", async () => {
+    const e = await project();
+    await e.branchCreate(req({ txId: "b1", name: "feature", from: "main" }));
+    await e.commit(tx("t-b1", "br1", 2, [insert(10)]));
+    await e.commit(tx("t-b2", "br1", 3, [insert(20)]));
+
+    const group = { txId: "g", into: "main", from: "feature", drops: ["t-b2", "t-b1"] };
+    const planned = await json(e.dropMany(req({ ...group, dryRun: true })));
+    expect(planned.groupId).toBe("g");
+    expect(planned.committed.map((c: { tx: { txId: string } }) => c.tx.txId)).toEqual(["g-1"]);
+    const head = (await json(e.branches(false)))[0].head;
+    const written = await json(e.dropMany(req(group)));
+    expect(written.committed).toHaveLength(1);
+    expect(written.committed[0]).toMatchObject({ rev: head + 1, link: { kind: "drop", from: "br1", drops: ["t-b1", "t-b2"] } });
+    expect(await json(e.dropMany(req(group)))).toEqual(written);
+    // The group's id is taken: a merge under it is refused.
+    expect((await rejection(e.merge(req({ txId: "g", from: "feature", into: "main" })))).code).toBe("IDEM_KEY_REUSED");
+    const unknown = await rejection(e.dropMany(req({ ...group, txId: "h", extra: 1 })));
+    expect(unknown.code).toBe("INVALID_OP");
+  });
+
   test("a merge limited by include and sourceUpTo; the review plan (plan 5E Task 3)", async () => {
     const e = await project();
     await e.branchCreate(req({ txId: "b1", name: "feature", from: "main" }));
