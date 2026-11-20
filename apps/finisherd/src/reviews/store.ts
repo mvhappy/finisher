@@ -32,11 +32,13 @@ import { registerChain } from "../control/migrations.ts";
 import { reviews0001 } from "../control/migrations/reviews/0001.ts";
 import { reviews0002 } from "../control/migrations/reviews/0002.ts";
 import { reviews0003 } from "../control/migrations/reviews/0003.ts";
+import { reviews0004 } from "../control/migrations/reviews/0004.ts";
 import { ulid } from "../control/ulid.ts";
 import { finError } from "../errors.ts";
 
-// 0003's author items would be whole-branch items to a format-2 reader (#307): it must not read them.
-registerChain("reviews", [reviews0001, reviews0002, reviews0003], { formatVersion: 3, minReaderVersion: 3 });
+// 0003's author items would be whole-branch items to a format-2 reader (#307): it must not read
+// them. 0004's internal `sourceArchived` (#367) is ignored by a format-3 reader: it stays a reader.
+registerChain("reviews", [reviews0001, reviews0002, reviews0003, reviews0004], { formatVersion: 4, minReaderVersion: 3 });
 
 /** A new item. `snapshot` is a `branchReview`'s; `subject` a conflict list or `{pluginId}`. */
 export interface NewItem {
@@ -352,6 +354,21 @@ export class ReviewStore {
       return "adopted";
     });
     return found === "adopted" ? this.#changed(id) : found;
+  }
+
+  /**
+   * The source was archived (#367, reviews 0004): its `merged` `branchReview` items (or only
+   * `itemId`) are marked `sourceArchived`, internal (no event, not published, `updatedAt` unchanged).
+   */
+  markSourceArchived(projectId: string, source: string, itemId?: string): void {
+    const sql = "UPDATE reviews SET sourceArchived = 1 WHERE projectId = ? AND kind = 'branchReview' AND source = ? AND state = 'merged'";
+    if (itemId === undefined) this.#stmt(sql).run(projectId, source);
+    else this.#stmt(`${sql} AND id = ?`).run(projectId, source, itemId);
+  }
+
+  /** Whether the item is marked `sourceArchived` (`markSourceArchived`); false for an unknown one. */
+  sourceArchived(id: string): boolean {
+    return (this.#stmt("SELECT sourceArchived FROM reviews WHERE id = ?").get(id) as { sourceArchived: number } | undefined)?.sourceArchived === 1;
   }
 
   /** Replaces an open item's `subject` (a `mergeConflict`'s conflict list) and touches it. */
