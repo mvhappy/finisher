@@ -119,6 +119,8 @@ export const RPC_ONLY: ReadonlySet<FinRpcTag> = new Set<FinRpcTag>([
   "media.previewFrames",
   // 6F Task 10: the SVG verdict a client asks before it rasterises an SVG itself (the preview).
   "media.svgVerdict",
+  // 6F Task 5: a pinned font file's capability URL, for the preview (fonts are fetched by bytes).
+  "fonts.url",
 ]);
 
 type Condition = readonly [path: string, expect: RegistryMatch];

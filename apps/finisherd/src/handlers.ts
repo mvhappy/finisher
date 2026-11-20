@@ -46,7 +46,7 @@ import { JobEngineTag } from "./jobs/layer.ts";
 import { chainJobs, jobHandlers } from "./jobs/rpc.ts";
 import { MediaCacheTag } from "./media/cache.ts";
 import { CapTokensTag, mediaUrl } from "./media/cap-tokens.ts";
-import { fontsUrl } from "./media/font-url.ts";
+import { previewHandlers } from "./media/preview-rpc.ts";
 import { mediaCapabilities } from "./media/caps.ts";
 import { listen as mediaListen } from "./media/listen.ts";
 import { cacheProxyOf, render as mediaRender } from "./media/render.ts";
@@ -65,7 +65,6 @@ import { libraryHandlers } from "./library/rpc.ts";
 import { pluginHandlers } from "./plugins/rpc.ts";
 import { commandHandlers, PluginCommandsTag } from "./plugins/host/command-rpc.ts";
 import { SvgChecksTag } from "./media/svg-check.ts";
-import { makeSvgVerdicts } from "./media/svg-verdict.ts";
 import { TemplateChecksTag } from "./media/template-check.ts";
 import { txToCommit } from "./plugins/host/commit-channel.ts";
 import type { CommittedTx, PluginCommandRunRequest } from "@finisher/core-types";
@@ -128,8 +127,6 @@ export const HandlersLive = FinRpcs.toLayer(
     const pluginCommands = Option.getOrUndefined(yield* Effect.serviceOption(PluginCommandsTag));
     // `media.svgCheck`'s verdicts (6D Decision 13): served where the job engine runs media checks.
     const svgChecks = Option.getOrUndefined(yield* Effect.serviceOption(SvgChecksTag));
-    // 6F Task 10: `media.svgVerdict`, one per server (it keeps file hashes and check outcomes).
-    const svgVerdicts = makeSvgVerdicts({ registry, checks: svgChecks });
     const templateChecks = Option.getOrUndefined(yield* Effect.serviceOption(TemplateChecksTag)); // 6D Decision 17
     const admin: AdminDeps = {
       control: yield* ServerControlTag,
@@ -490,14 +487,8 @@ export const HandlersLive = FinRpcs.toLayer(
       // 6B-1 Task 14: a proxy of a project asset, and the state of its tiers.
       "media.proxy": (req, options) => guard("media.proxy", proxiesOf((p) => p.request(ownerOf(options), req))),
       "media.proxy.status": (req, options) => guard("media.proxy.status", proxiesOf((p) => p.status(ownerOf(options), req))),
-      // 6B-1 Task 15: thumbnails at source times, or the filmstrip, of a video asset.
-      "media.thumbs": (req, options) =>
-        guard(
-          "media.thumbs",
-          mediaProxy?.thumbs === undefined ? Effect.fail(finError("SERVER_UNAVAILABLE", "thumbnails are not served here", { feature: "mediaThumbs" })) : mediaProxy.thumbs.request(ownerOf(options), req),
-        ),
-      // 6F Task 19: server-rendered preview frames (Decision 22), fetched with `media.url`.
-      "media.previewFrames": (req, options) => guard("media.previewFrames", mediaProxy?.previewFrames === undefined ? Effect.fail(finError("SERVER_UNAVAILABLE", "preview frames are not served here", { feature: "mediaPreviewFrames" })) : mediaProxy.previewFrames.request(ownerOf(options), req)),
+      // 6B-1 Task 15 thumbnails; 6F's preview frames, SVG verdicts and font URLs (`media/preview-rpc.ts`).
+      ...previewHandlers({ guard, media: mediaProxy, registry, svgChecks, ownerOf, principalOf }),
       // 6C Task 18: an asset's pcm48 or pcm16m feed.
       "media.pcm": (req, options) =>
         guard("media.pcm", mediaProxy?.pcm === undefined ? Effect.fail(finError("SERVER_UNAVAILABLE", "PCM feeds are not served here", { feature: "mediaPcm" })) : mediaProxy.pcm.request(ownerOf(options), req)),
@@ -514,8 +505,6 @@ export const HandlersLive = FinRpcs.toLayer(
       // 6D Task 17: a matte asset for a video asset (a producer, then `media.matteEncode`).
       "media.matte.encode": (req, options) =>
         guard("media.matte.encode", withMeta(options, (m) => matteEncode({ ...mediaDeps, stagings: mediaProxy?.mattes }, ownerOf(options), m, req, testHooks !== undefined))),
-      // 6F Task 10: the verdict of an SVG asset's current bytes, for a client that rasterises SVG (a miss starts a check).
-      "media.svgVerdict": (req) => guard("media.svgVerdict", svgVerdicts.answer(req)),
       "asset.reprobe": (req, options) =>
         guard(
           "asset.reprobe",
@@ -527,7 +516,6 @@ export const HandlersLive = FinRpcs.toLayer(
       "fonts.fetch": (req) =>
         guard("fonts.fetch", Effect.andThen(req.pinned === undefined ? Effect.void : registry.ensure(req.pinned), fonts.fetch(req))),
       "fonts.plan": ({ projectId, branch, ops }) => guard("fonts.plan", registry.fontsPlan(projectId, branch, ops)),
-      "fonts.url": (req, options) => guard("fonts.url", fontsUrl(mediaProxy?.fontUrls, principalOf(options), req)), // 6F Task 5: a pinned font file's capability URL
       "diagnostics.status": () => guard("diagnostics.status", diagnostics.status()),
       // Content only on explicit request (`content: true`, human-only); otherwise, and for a caller
       // that is not a person, it is removed (Decision 22; owner decision, review of Task 7 L4).
