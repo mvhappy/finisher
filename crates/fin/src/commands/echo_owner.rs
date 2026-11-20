@@ -178,6 +178,11 @@ pub(super) fn derive(ops: &[Op], inputs: &[Value]) -> Owner {
     let mut seen = BTreeSet::new();
     let mut groups: BTreeMap<usize, (Vec<usize>, BTreeSet<&str>)> = BTreeMap::new();
     for (i, op) in ops.iter().enumerate() {
+        // A keyframe's placeholder is the user's (`--key $name`) or `$kf<line>`, never a kind's
+        // allocation: keyframe ops are owned by `claim` only.
+        if matches!(op, Op::KeyframeSet(_)) {
+            continue;
+        }
         let Some(p) = op.allocates() else { continue };
         if !seen.insert(p) {
             continue;

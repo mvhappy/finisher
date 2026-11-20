@@ -108,3 +108,31 @@ fn exact_ownership_needs_the_planned_ops() {
     let other = [trim("c1"), track("$track1")];
     assert_eq!(exact(&sent, &other, 0, &[0, 1]), None);
 }
+
+/// A keyframe's key is the user's (`--key $transition3`) or `$kf<line>`, never a kind's
+/// allocation: it must not make two transition lines' alignment look unique.
+#[test]
+fn user_named_key_is_not_a_kind_allocation() {
+    let transition = |id: &str, between: [&str; 2]| {
+        op(
+            json!({ "op": "transition.set", "id": id, "track": "t1", "between": between, "kind": "dissolve", "duration": "1" }),
+        )
+    };
+    let ops = [
+        transition("t1", ["c1", "c2"]),
+        transition("$transition2", ["c3", "c4"]),
+        op(
+            json!({ "op": "keyframe.set", "item": "c1", "path": "opacity", "key": "$transition3", "at": "1",
+            "value": 0.5, "interp": { "type": "linear" } }),
+        ),
+    ];
+    let inputs = [
+        input("transition.set", json!({ "between": ["c1", "c2"] })),
+        input("transition.set", json!({ "between": ["c3", "c4"] })),
+        input(
+            "keyframe.set",
+            json!({ "item": "c1", "path": "opacity", "key": "$transition3" }),
+        ),
+    ];
+    assert_eq!(derive(&ops, &inputs), [None, None, Some(2)]);
+}
