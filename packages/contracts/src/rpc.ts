@@ -75,6 +75,8 @@ import {
   AgentRulesRemoveSuccess,
 } from "./rules.ts";
 import { AgentHooksListPayload, AgentHooksListSuccess } from "./hooks.ts";
+import { AgentContextPayload, AgentContextSuccess } from "./agent-context.ts";
+import { AgentNotePayload, AgentNoteSuccess } from "./agent-note.ts";
 import { AgentGuidePayload, AgentGuideSuccess } from "./agent-guide.ts";
 import { AgentSavedPromptListPayload, AgentSavedPromptListSuccess, AgentSavedPromptRunPayload, AgentSavedPromptRunSuccess } from "./saved-prompts.ts";
 import {
@@ -570,6 +572,8 @@ export const FinRpcs = RpcGroup.make(
   Rpc.make("agent.providers", { payload: Schema.Struct({}), success: AgentProvidersSuccess, error: FinError }),
   Rpc.make("agent.self", { payload: Schema.Struct({}), success: AgentSelfSuccess, error: FinError }),
   Rpc.make("agent.self.try", { payload: AgentSelfTryPayload, success: AgentSelfSuccess, error: FinError }),
+  Rpc.make("agent.context", { payload: AgentContextPayload, success: AgentContextSuccess, error: FinError }), // 7G Task 6
+  Rpc.make("agent.note", { payload: AgentNotePayload, success: AgentNoteSuccess, error: FinError }), // 7G Task 7
   Rpc.make("agent.guide", { payload: AgentGuidePayload, success: AgentGuideSuccess, error: FinError }), // 7G Task 8
   // Command rules and project trust (7B Task 2); saved prompts (Task 10).
   Rpc.make("agent.rules.list", { payload: AgentRulesListPayload, success: AgentRulesListSuccess, error: FinError }),

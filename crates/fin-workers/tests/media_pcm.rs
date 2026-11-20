@@ -20,6 +20,8 @@ use fin_jobs::HostMsg;
 use fin_media::AudioCodec;
 use fin_media::backend::VendorClass;
 use fin_media::cache::{EntryMeta, META_FILE};
+#[cfg(target_os = "macos")]
+use fin_media::jobs::pcm_plan_key;
 use fin_media::jobs::{
     MANIFEST_VERSION, ManifestAsset, ManifestFonts, OriginalFile, PcmLayout, PcmParams, PcmRecipe,
     PcmResult, ProxyLibraryFile, RenderManifest, chunk_name, pcm_key,

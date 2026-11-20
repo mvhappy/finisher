@@ -573,6 +573,11 @@ export class Runtime extends RuntimeEngine {
     return super.append(this.#contexts.returned(n));
   }
 
+  /** `fin note` (7G Task 7): a node stored and published to `agent.watch` like the others. */
+  appendNote(n: NewNode): Promise<Appended> {
+    return this.append(n);
+  }
+
   /** `agent.watch`: the stored nodes from `fromSeq`, the status, then live items until `ended`. */
   watch(sessionId: string, fromSeq?: number): Stream.Stream<WatchItem, FinError> {
     return this.hub.watch(this.store, sessionId, fromSeq, this.deps.watchBufferSize);

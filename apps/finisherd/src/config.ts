@@ -5,6 +5,7 @@ import { homedir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { PROTOCOL_VERSION } from "@finisher/contracts";
 import { checkPrivateDir, checkServerDataLocal, makePrivateDir } from "@finisher/fin-node";
+import { harnessDirOf, type PreviewHarnessOptions } from "./http/harness.ts";
 
 export const SERVER_VERSION = "0.0.0";
 
@@ -45,11 +46,15 @@ export interface CliArgs {
   readonly serverData: string;
   /** Developer mode (sp8b Task 11): one unpacked `@dev/<name>` plugin for this run. */
   readonly pluginDir?: string;
+  /** 6F Decision 24: `--preview-harness <dir>`, `--preview-harness-remote` (test tooling; off by default). */
+  readonly previewHarness?: PreviewHarnessOptions;
 }
 
 export function parseArgs(argv: ReadonlyArray<string>, env: NodeJS.ProcessEnv = process.env): CliArgs {
   let serverData: string | undefined;
   let pluginDir: string | undefined;
+  let harness: string | undefined;
+  let harnessRemote = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--server-data") {
@@ -64,11 +69,20 @@ export function parseArgs(argv: ReadonlyArray<string>, env: NodeJS.ProcessEnv = 
       pluginDir = resolve(value);
     } else if (arg?.startsWith("--plugin-dir=")) {
       pluginDir = resolve(arg.slice("--plugin-dir=".length));
+    } else if (arg === "--preview-harness" || arg?.startsWith("--preview-harness=")) {
+      const value = arg === "--preview-harness" ? argv[++i] : arg.slice("--preview-harness=".length);
+      if (!value) throw new Error("--preview-harness needs a directory");
+      harness = resolve(value);
+      harnessDirOf(harness);
+    } else if (arg === "--preview-harness-remote") {
+      harnessRemote = true;
     } else {
       throw new Error(`unknown argument: ${arg}`);
     }
   }
-  return { serverData: serverData ?? defaultServerData(env), ...(pluginDir === undefined ? {} : { pluginDir }) };
+  if (harnessRemote && harness === undefined) throw new Error("--preview-harness-remote needs --preview-harness <dir>");
+  const previewHarness = harness === undefined ? undefined : { dir: harness, ...(harnessRemote ? { remote: true } : {}) };
+  return { serverData: serverData ?? defaultServerData(env), ...(pluginDir === undefined ? {} : { pluginDir }), ...(previewHarness === undefined ? {} : { previewHarness }) };
 }
 
 /**
