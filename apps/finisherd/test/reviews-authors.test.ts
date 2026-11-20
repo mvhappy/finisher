@@ -158,6 +158,14 @@ describe("scopeOf", () => {
     expect(p.entries.every((e) => s.covers(e))).toBe(true);
   });
 
+  test("a truncated plan cannot show the source has one writer: an author's item is strict (#307 re-review)", () => {
+    const p = { ...plan([entry("a1", A), entry("p1", "local:local")]), truncated: true };
+    const s = scopeOf({ author: A }, p);
+    expect(s.whole).toBe(false);
+    expect(origins(s)).toEqual(["a1"]);
+    expect(scopeOf({}, p).whole).toBe(true);
+  });
+
   test("another session's record on the source makes it strictly its author's", () => {
     const p = plan([entry("a1", A), entry("p1", "local:local"), entry("b1", B), entry("a2", A)]);
     const s = scopeOf({ author: A }, p);
@@ -568,6 +576,37 @@ describe("archive races (#307 review)", () => {
     expect(merged.archived).toBe(false);
     expect(await state(f, f.shared)).not.toBe("archived");
     expect(writes).toEqual(["ma.archive:true", "ma.unarchive:false"]);
+  });
+
+  test("a restore that fails leaves archived true, and the same key's retry restores it (#307 re-review)", async () => {
+    const live: string[] = [];
+    const writes: string[] = [];
+    let failRestore = true;
+    const f = await fixture((engine) => ({
+      ...engine,
+      write: (p, op, payload, meta) => {
+        const req = payload as { txId?: string; archived?: boolean };
+        if (op === "branchSet") writes.push(`${req.txId}:${req.archived}`);
+        if (op === "branchSet" && req.archived === true) live.push(B);
+        if (op === "branchSet" && req.archived === false && failRestore) {
+          failRestore = false;
+          return Effect.fail(toFinError(Object.assign(new Error("taken"), { code: "NAME_TAKEN" })));
+        }
+        return engine.write(p, op, payload, meta);
+      },
+    }));
+    f.w.bindWriters(() => [...live]);
+    await f.commitAs(A, "a1");
+    const a = (await request(f, session(A, f.shared))).item;
+    const first = await run(merge(f, a, "mr", { acceptPending: true }));
+    // The answer says what the branch is: still archived, with a live co-writer on it.
+    expect(first.archived).toBe(true);
+    expect(await state(f, f.shared)).toBe("archived");
+    // The same key again: the merge answers from its record and the archive's compensation is retried.
+    const again = await run(mergeReview(f.w, person, { itemId: a.id, expect: first.item.snapshot!, idemKey: "mr" }));
+    expect(again.archived).toBe(false);
+    expect(await state(f, f.shared)).not.toBe("archived");
+    expect(writes.filter((w) => w.endsWith(":false"))).toEqual(["mr.unarchive:false", "mr.unarchive:false"]);
   });
 });
 

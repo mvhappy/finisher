@@ -109,31 +109,35 @@ function engineMerge(w: ReviewWorkflow, c: Caller, item: ReviewItem, include: Re
  * live; whether it did. A single writer's source keeps the single-author rule (archived while
  * its session is idle). A writer that went live between the live writers' read and the archive
  * (a co-writer's join, whose second look refuses an archived root) un-archives it
- * (`<idemKey>.unarchive`): `false`. Never fails the merge: a refused archive (a branch-limited
+ * (`<idemKey>.unarchive`); a restore that fails is tried again by the same key's retry. The
+ * answer is the branch's state. Never fails the merge: a refused archive (a branch-limited
  * reviewer's guard) is `false`.
  */
 function archiveIfFinished(w: ReviewWorkflow, c: Caller, item: ReviewItem, idemKey: string): Effect.Effect<boolean> {
   const self = Effect.gen(function* () {
     const source = (yield* w.engine.branches(item.projectId)).find((b) => b.id === item.source);
     if (source === undefined || !CREDENTIAL_AUTHOR.test(source.createdBy)) return false;
-    if (source.state === "archived") return true;
+    const set = (archived: boolean) =>
+      w.engine.write(item.projectId, "branchSet", { projectId: item.projectId, txId: `${idemKey}.${archived ? "archive" : "unarchive"}`, author: c.author, branch: source.id, archived }, c.meta);
+    const shared = (authors: ReadonlyArray<string>, live: ReadonlyArray<string>) => {
+      const sessions = new Set<string>(w.planner.recorded(item.projectId, source.id));
+      for (const author of [...authors, ...live]) {
+        const id = sessionIdOf(author);
+        if (id !== undefined) sessions.add(id);
+      }
+      return sessions.size >= 2 && live.length > 0;
+    };
+    // Archived and now shared with a live writer (a restore that failed before): restored again;
+    // the answer is the branch's state either way.
+    const restore = Effect.andThen(Effect.ignore(set(false)), () => Effect.map(w.engine.branches(item.projectId), (bs) => bs.find((b) => b.id === source.id)?.state === "archived"));
+    if (source.state === "archived") return shared([], w.liveWriters(item.projectId, source.id)) ? yield* restore : true;
     const plan: ReviewPlan = yield* w.planner.now(item.projectId, item.source!, item.target!);
     if (plan.truncated || plan.entries.some((e) => LEFT.has(e.status))) return false;
     const live = w.liveWriters(item.projectId, source.id);
-    const sessions = new Set<string>(w.planner.recorded(item.projectId, source.id));
-    for (const author of [...plan.entries.filter((e) => e.branch === source.id).map((e) => e.author), ...live]) {
-      const id = sessionIdOf(author);
-      if (id !== undefined) sessions.add(id);
-    }
-    if (sessions.size >= 2 && live.length > 0) return false;
-    const set = (archived: boolean) =>
-      w.engine.write(item.projectId, "branchSet", { projectId: item.projectId, txId: `${idemKey}.${archived ? "archive" : "unarchive"}`, author: c.author, branch: source.id, archived }, c.meta);
+    if (shared(plan.entries.filter((e) => e.branch === source.id).map((e) => e.author), live)) return false;
     yield* set(true);
     const seen = new Set(live);
-    if (w.liveWriters(item.projectId, source.id).some((a) => !seen.has(a))) {
-      yield* set(false);
-      return false;
-    }
+    if (w.liveWriters(item.projectId, source.id).some((a) => !seen.has(a))) return yield* restore;
     // A retry whose archive was undone answers from the log: the branch as it is now.
     if ((yield* w.engine.branches(item.projectId)).find((b) => b.id === source.id)?.state !== "archived") return false;
     yield* w.observeArchived(item.projectId, source.id, principalKey(c.principal));

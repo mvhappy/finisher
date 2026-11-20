@@ -122,9 +122,12 @@ export interface Scope {
 export function scopeOf(item: { readonly author?: string | undefined }, plan: ReviewPlan, recorded: ReadonlyArray<string> = []): Scope {
   const author = item.author;
   const own = author === undefined ? undefined : sessionIdOf(author);
+  // A truncated list cannot show that the source has one writer: an author's item is then strict.
   const strict =
     author !== undefined &&
-    (plan.entries.some((e) => e.branch === plan.source.branch && e.author !== author && SESSION_AUTHOR.test(e.author)) || recorded.some((id) => id !== own));
+    (plan.truncated ||
+      plan.entries.some((e) => e.branch === plan.source.branch && e.author !== author && SESSION_AUTHOR.test(e.author)) ||
+      recorded.some((id) => id !== own));
   const covers = strict ? (e: ReviewEntry) => e.author === author : () => true;
   const all = new Map<string, boolean>();
   for (const e of plan.entries) all.set(e.origin, (all.get(e.origin) ?? true) && covers(e));
