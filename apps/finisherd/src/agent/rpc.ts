@@ -26,6 +26,7 @@ import { actorFor, type CallMeta } from "../diagnostics.ts";
 import { finError, toFinError } from "../errors.ts";
 import type { PolicyGate } from "../reviews/gate.ts";
 import { approvalHandlers } from "./approvals-rpc.ts";
+import { BUNDLED_TOPICS, guide } from "./guide.ts";
 import type { BranchReach } from "./reach.ts";
 import { rollbackGuard } from "./rollback.ts";
 import { projectsFilter, sessionInReach } from "./session-access.ts";
@@ -213,6 +214,13 @@ export function agentHandlers(deps: AgentRpcDeps) {
           return yield* sync(() => selfView(store, s));
         }),
       ),
+    // 7G Task 8: a session's role's topics, a person's every topic (`guide.ts`).
+    "agent.guide": ({ topic }: { readonly projectId: string; readonly topic?: string }, options: Options) =>
+      guard("agent.guide", Effect.suspend(() => {
+        const p = by(options);
+        const s = p.kind === "agent" ? store.get(p.id) : undefined;
+        return guide(BUNDLED_TOPICS, s === undefined ? undefined : (agents.roles.get(s.role) ?? agents.roles.get("editor")), topic);
+      })),
     // The owner's settings (`admin.ts`).
     "agent.key.set": (req: { provider: string; key: string; label?: string; projectId?: string }, options: Options) =>
       guard("agent.key.set", promised(async () => ({ key: await admin.keySet(by(options), req) }))),

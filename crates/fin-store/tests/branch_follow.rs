@@ -112,6 +112,7 @@ fn set(
         archived,
         dry_run: false,
         args_hash: None,
+        expect_head: None,
     })
     .unwrap()
 }

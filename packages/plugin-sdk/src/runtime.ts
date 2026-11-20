@@ -59,7 +59,7 @@ export interface PluginDefinition {
  * when it was built (a test pins them equal; the SDK bundles without core-types at run time).
  * Stamped on every transaction a command returns (audit PLUG-1).
  */
-export const MODEL_SCHEMA = 7;
+export const MODEL_SCHEMA = 8;
 
 /** The `CommandOut` a handler's return value is sent as. */
 export function toCommandOut(r: CommandResult): CommandOut {
