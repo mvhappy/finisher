@@ -6,8 +6,9 @@
 // plugins' models are registered, and the triggers of Decision 21, are 8C Tasks 15a and 18's.
 import type { DatabaseSync } from "node:sqlite";
 import type { FinError } from "@finisher/contracts";
-import { Effect, Stream } from "effect";
+import { Effect, Option, Stream } from "effect";
 import { readAnalysisSettings } from "../config.ts";
+import { ControlStoreTag } from "../control/db.ts";
 import { finError, toFinError } from "../errors.ts";
 import { ModelManager } from "./models.ts";
 import { modelHandlers } from "./models-rpc.ts";
@@ -42,6 +43,10 @@ export function lazyModels({ serverData, db, log }: Omit<ModelWiring, "guard">):
 }
 
 const unavailable = (): FinError => finError("SERVER_UNAVAILABLE", "this server has no model store (no control store)", {});
+
+/** `modelRpcs` over the server's control store, when it has one (8C Task 13; `handlers.ts` takes call-site lines only). */
+export const modelRpcsLive = (w: Omit<ModelWiring, "db">) =>
+  Effect.map(Effect.serviceOption(ControlStoreTag), (c) => modelRpcs({ ...w, db: Option.getOrUndefined(c)?.db }));
 
 /** The `models.*` handlers over the lazily opened manager. */
 export function modelRpcs(w: ModelWiring) {
