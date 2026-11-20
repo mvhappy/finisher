@@ -10,7 +10,8 @@ import { nullScript, oracleScript } from "./harness/fake.ts";
 import { checkLoopback } from "./harness/local.ts";
 import { midpoint } from "./inputs.ts";
 import { berlinDate, checkRunDir } from "./server.ts";
-import { parseSetupLine, SetupError } from "./setup.ts";
+import type { EvalTask } from "./generated/eval-types.ts";
+import { parseSetupLine, replayLabels, SetupError } from "./setup.ts";
 
 const dirs: string[] = [];
 const tmp = () => {
@@ -61,6 +62,16 @@ describe("setup lines", () => {
     expect(parseSetupLine(["--label", "bad", "marker", "add", "--at", "1s", "--label", "m"])).toEqual({ argv: ["marker", "add", "--at", "1s", "--label", "m"], label: "bad" });
     expect(parseSetupLine(["marker", "add", "--label", "m"])).toEqual({ argv: ["marker", "add", "--label", "m"] });
     for (const bad of [["--label"], ["--label", "x"], ["--label", "--x", "view"], ["--label", "", "view"]]) expect(() => parseSetupLine(bad), JSON.stringify(bad)).toThrow(SetupError);
+  });
+
+  it("builds one replay per label a matchesReplay check names, none without such a check", () => {
+    const checks = [
+      { id: "a", required: true, pred: { type: "matchesReplay", without: "bad" } },
+      { id: "b", required: false, pred: { type: "matchesReplay", without: "bad" } },
+      { id: "c", required: true, pred: { type: "itemCount", kind: "clip", op: "eq", n: 3 } },
+    ];
+    expect(replayLabels({ checks } as unknown as EvalTask)).toEqual(["bad"]);
+    expect(replayLabels({ checks: checks.slice(2) } as unknown as EvalTask)).toEqual([]);
   });
 });
 

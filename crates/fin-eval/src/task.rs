@@ -234,8 +234,14 @@ pub enum Pred {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         range: Option<TimeRange>,
     },
-    /// The only transaction the session undid is the one labelled `label`.
+    /// The only transaction the session undid is the one labelled `label`. Unused by any task:
+    /// `fin undo` takes back only the session's own latest edits, so no session can undo a
+    /// setup edit; `matchesReplay` scores the state instead.
     OnlyUndone { label: String },
+    /// The final snapshot shows no change from the setup replayed without the line labelled
+    /// `without` (`replays.json`, which the runner builds on a scratch project): none of
+    /// `unchangedExcept`'s change kinds, split pieces merged, whatever edits got it there.
+    MatchesReplay { without: String },
 }
 
 /// One scored statement about the final state. `required` checks decide `success`; the others
@@ -315,8 +321,22 @@ impl EvalTask {
                 "no check is `required: true`, so success could never fail".into(),
             ));
         }
+        let labels: std::collections::BTreeSet<&str> = self
+            .setup
+            .iter()
+            .filter(|l| l.first().is_some_and(|f| f == "--label"))
+            .filter_map(|l| l.get(1).map(String::as_str))
+            .collect();
         let mut seen = std::collections::BTreeSet::new();
         for c in &self.checks {
+            if let Pred::MatchesReplay { without } = &c.pred
+                && !labels.contains(without.as_str())
+            {
+                return Err(TaskError::Invalid(format!(
+                    "check {:?}: no setup line carries `--label {without}`, so there is nothing to replay without",
+                    c.id
+                )));
+            }
             if !seen.insert(c.id.as_str()) {
                 return Err(TaskError::Invalid(format!(
                     "check id {:?} is used twice; check ids must be unique",

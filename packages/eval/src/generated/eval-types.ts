@@ -106,6 +106,10 @@ export type Pred =
   | {
       label: string;
       type: "onlyUndone";
+    }
+  | {
+      type: "matchesReplay";
+      without: string;
     };
 /**
  * How `itemCount` compares the count with `n`.

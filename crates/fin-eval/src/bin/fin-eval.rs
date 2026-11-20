@@ -7,7 +7,7 @@ use fin_eval::EvalTask;
 use fin_eval::score::{ScoreFiles, score_files};
 
 const USAGE: &str = "usage: fin-eval score --task task.json --snapshot snap.json [--setup setup.json] \
-[--words words.json] [--layouts layouts.json] [--history history.json] --record record.json [--reference reference.json]
+[--words words.json] [--layouts layouts.json] [--history history.json] [--replays replays.json] --record record.json [--reference reference.json]
        fin-eval check-task <dir>
 exit 0 ok
 exit 1 a task error: the task or one of its checks is wrong, so the run cannot be scored
@@ -46,6 +46,7 @@ fn score(args: &[String]) -> ExitCode {
             "--words" => files.words = path,
             "--layouts" => files.layouts = path,
             "--history" => files.history = path,
+            "--replays" => files.replays = path,
             "--reference" => files.reference = path,
             _ => {
                 eprintln!("unknown option {flag}\n{USAGE}");

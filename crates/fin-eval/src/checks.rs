@@ -18,8 +18,8 @@
 //!   timeline's.
 //!
 //! The predicates live here (timelines and items), `checks_text.rs` (captions, text, gain,
-//! overflow, undo), `checks_words.rs` and `checks_diff.rs` (`unchangedExcept`, with the audio
-//! comparison of its `range` in `checks_audio.rs`).
+//! overflow, undo), `checks_words.rs` and `checks_diff.rs` (`unchangedExcept` and `matchesReplay`,
+//! with the audio comparison of `unchangedExcept`'s `range` in `checks_audio.rs`).
 
 use std::cell::OnceCell;
 use std::fmt;
@@ -265,6 +265,7 @@ impl<'a> Cx<'a> {
             Pred::NoOverflow { range } => self.no_overflow(range.as_ref()),
             Pred::UnchangedExcept { kinds, range } => self.unchanged_except(kinds, range.as_ref()),
             Pred::OnlyUndone { label } => self.only_undone(label),
+            Pred::MatchesReplay { without } => self.matches_replay(without),
         }
     }
 }

@@ -2,9 +2,10 @@
 // key `(cli, task, attempt)`:
 //
 //   fresh project (fixtures from the cache; a missing one: `skipped: fixture`) → setup lines
-//   (`setup.ts`) → [guard] → `agent.session.start` → `agent.session.wait`, answering every card
-//   that opens (Decision 14) → `snapshot.get` of the session branch → injected inputs
-//   (`inputs.ts`) → word table → `fin-eval score` → `appendResult` → [guard]
+//   (`setup.ts`) → the replays its `matchesReplay` checks need (`setup.ts`) → [guard] →
+//   `agent.session.start` → `agent.session.wait`, answering every card that opens (Decision 14)
+//   → `snapshot.get` of the session branch → injected inputs (`inputs.ts`) → word table →
+//   `fin-eval score` → `appendResult` → [guard]
 //
 // Variants alternate per task (task 1 on every CLI, then task 2, ...). Progress is written to
 // `attempts.jsonl` (`attempts.ts`) before each step goes on, so `pnpm eval resume` continues a run
@@ -29,7 +30,7 @@ import { emptyProcess, infraRecord, readHistory, readLayouts, writeJson, writeWo
 import { readRecord, type SessionView } from "./record.ts";
 import { appendResult, readResults, type ResultEntry, resultKey } from "./results.ts";
 import { type EvalServer, attachServer, checkRunDir, consoleCall, localCall, startServer, stopServer } from "./server.ts";
-import { FixtureMissing, SetupError, makeProject, runSetup, taskFixtures } from "./setup.ts";
+import { FixtureMissing, SetupError, buildReplays, makeProject, projectName, runSetup, taskFixtures } from "./setup.ts";
 
 /**
  * Task 6: the server takes `eval {runId, taskId, variant}` on `agent.session.start` (and records
@@ -314,10 +315,12 @@ class Driver {
         while (existsSync(join(this.o.runDir, "projects", `${key.replaceAll(":", "-")}-${n}`))) n++;
         const projectDir = join(this.o.runDir, "projects", `${key.replaceAll(":", "-")}-${n}`);
         mkdirSync(join(this.o.runDir, "projects"), { recursive: true });
-        const projectId = await makeProject(server, projectDir, `eval ${task.id}`, fixtures);
+        const projectId = await makeProject(server, projectDir, projectName(task), fixtures);
         appendAttempt(this.attemptsFile, { type: "project", key, projectId });
         const setup = await runSetup({ fin: this.o.fin, server, projectId, projectDir, lines: task.setup });
         writeJson(keyDir, "setup.json", setup);
+        const replays = await buildReplays({ fin: this.o.fin, server, task, projectDir });
+        if (replays !== undefined) writeJson(keyDir, "replays.json", replays);
         writeJson(keyDir, "project.json", { projectId, dir: projectDir });
         appendAttempt(this.attemptsFile, { type: "setup", key });
         state = keyState(this.lines(), key);
@@ -452,6 +455,7 @@ class Driver {
     const reference = p.t.task.reference ? join(k.dir, p.t.task.reference) : undefined;
     const args = ["score", "--task", join(k.dir, "task.json"), "--snapshot", files.snapshot, "--setup", join(keyDir, "setup.json"), "--layouts", files.layouts, "--history", files.history, "--record", files.record];
     if (words !== undefined) args.push("--words", words);
+    if (existsSync(join(keyDir, "replays.json"))) args.push("--replays", join(keyDir, "replays.json"));
     if (reference !== undefined) args.push("--reference", reference);
     const r = spawnSync(this.o.finEval, args, { encoding: "utf8", timeout: 120_000 });
     if (r.status === 3) return this.infra(p, attempt, "SCORE_INPUT", sessionId);

@@ -24,6 +24,12 @@
 //! items is allowed only when the main timeline's audio outside the range is as after setup
 //! (`checks_audio.rs`, whatever else the kinds allow). A track's own gain and a gain change on
 //! another timeline count as outside any range.
+//!
+//! **`matchesReplay {without}`** compares the other way round: no change of any kind from the
+//! setup replayed without the line labelled `without` (`replays.json`) to the final snapshot.
+//! The replay runs on a scratch project from the same lines, so the ids it allocates agree
+//! with the eval project's as long as the left-out line allocates none; item ids and links are
+//! not compared in any case, so an item the session deleted and inserted again matches.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -407,6 +413,35 @@ impl Cx<'_> {
         fail(format!(
             "changes outside {list} since setup: {}",
             bad.join("; ")
+        ))
+    }
+}
+
+impl Cx<'_> {
+    pub(super) fn matches_replay(&self, label: &str) -> Outcome {
+        let Some(replays) = self.inputs.replays else {
+            return fail("no replay (replays.json) was given, so the expected state is unknown");
+        };
+        let Some(expected) = replays.without.get(label) else {
+            return fail(format!(
+                "replays.json holds no replay without {label:?}, so the expected state is unknown"
+            ));
+        };
+        let all = changes(expected, self.project())?;
+        if all.is_empty() {
+            return pass(format!(
+                "no change from the setup replayed without {label:?}"
+            ));
+        }
+        let total = all.len();
+        let shown: Vec<String> = all
+            .iter()
+            .take(8)
+            .map(|c| format!("{} changed at {}", c.kind, c.at))
+            .collect();
+        fail(format!(
+            "{total} change(s) from the setup replayed without {label:?}: {}",
+            shown.join("; ")
         ))
     }
 }

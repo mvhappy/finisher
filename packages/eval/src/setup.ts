@@ -14,6 +14,16 @@
 // - **`setup.json`** (Decision 16) is `{snapshot, labels, txIds}`: the main branch after the last
 //   line, the labels, and every txId the lines committed, oldest first (the units `onlyUndone`
 //   protects).
+// - **`replays.json`** (Decision 16; the `matchesReplay` predicate) is `{without: {<label>:
+//   snapshot}}`: per label a `matchesReplay` check names, the setup lines replayed without the
+//   line that carried it, on a scratch project of the same name beside the key's (`<project>-
+//   replay-<label>`), then closed. The lines run with the key's project as their working
+//   directory, so `asset add media/x.mp4` imports the very file (same absolute path, same
+//   fingerprint) and fixtures and generated media are not made twice. Ids are allocated from
+//   per-project counters, so the replay's agree with the key's project up to the left-out
+//   line, and after it too when that line allocates none (a delete, a trim, a parameter): the
+//   task's to keep so. The key's project, its main branch and its history are not touched, and
+//   the session's credential cannot reach the scratch project.
 // - A line that exits non-zero, prints no JSON, or a labelled line without a txId is a
 //   `SetupError`: the key is `infra` (Decision 10), retried once.
 import { spawnSync } from "node:child_process";
@@ -57,11 +67,11 @@ export interface FinResult {
 /** The variables a `fin` the runner runs must not inherit: it is the `local` principal of the eval server, nobody else. */
 const NOT_INHERITED = ["FIN_SERVER", "FIN_CREDENTIAL", "FIN_PROJECT_DIR", "FIN_CALL", "FIN_AUTHOR"];
 
-/** Runs `fin <argv> --project <dir>` against the eval server (its `finisherd.json`), whatever the exit code. */
-export function runFin(fin: string, server: ServerRef, projectDir: string, argv: readonly string[]): FinResult {
+/** Runs `fin <argv> --project <dir>` (in `cwd`, default the project) against the eval server (its `finisherd.json`), whatever the exit code. */
+export function runFin(fin: string, server: ServerRef, projectDir: string, argv: readonly string[], cwd: string = projectDir): FinResult {
   const env: Record<string, string | undefined> = { ...process.env, FIN_SERVER_DATA: server.serverData, FIN_TRAINING: "off" };
   for (const k of NOT_INHERITED) delete env[k];
-  const r = spawnSync(fin, [...argv, "--project", projectDir], { cwd: projectDir, encoding: "utf8", env, timeout: 120_000 });
+  const r = spawnSync(fin, [...argv, "--project", projectDir], { cwd, encoding: "utf8", env, timeout: 120_000 });
   if (r.error) return { status: null, json: undefined, stderr: r.error.message };
   let json: unknown;
   try {
@@ -97,6 +107,9 @@ export function taskFixtures(task: EvalTask, opts: { root: string; env: Readonly
     }
   });
 }
+
+/** The name of a key's project (and of its replays, which must match it). */
+export const projectName = (task: EvalTask): string => `eval ${task.id}`;
 
 /** Makes the key's project at `dir` (as `local`) and copies the fixtures in; answers its id. */
 export async function makeProject(server: ServerRef, dir: string, name: string, fixtures: readonly ResolvedFixture[]): Promise<string> {
@@ -155,4 +168,38 @@ export async function runSetup(o: { fin: string; server: ServerRef; projectId: s
   }
   const { project } = await localCall<{ project: unknown }>(o.server, "snapshot.get", { projectId: o.projectId, branch: "main" });
   return { snapshot: project, labels, txIds };
+}
+
+/** The labels the task's `matchesReplay` checks name, each once, in check order. */
+export const replayLabels = (task: EvalTask): string[] => [...new Set(task.checks.flatMap((c) => (c.pred.type === "matchesReplay" ? [c.pred.without] : [])))];
+
+/**
+ * `replays.json`'s content for the key whose setup ran in `projectDir`, or `undefined` when no
+ * check needs one: per label, the setup lines without that line on a scratch project, its main
+ * branch read and the project closed.
+ */
+export async function buildReplays(o: { fin: string; server: ServerRef; task: EvalTask; projectDir: string }): Promise<{ without: Record<string, unknown> } | undefined> {
+  const labels = replayLabels(o.task);
+  if (labels.length === 0) return undefined;
+  const without: Record<string, unknown> = {};
+  for (const label of labels) {
+    const dir = `${o.projectDir}-replay-${label}`;
+    const projectId = await makeProject(o.server, dir, projectName(o.task), []);
+    let left = 0;
+    for (const [i, line] of o.task.setup.entries()) {
+      if (line[0] === GENERATE) continue;
+      const parsed = parseSetupLine(line);
+      if (parsed.label === label) {
+        left++;
+        continue;
+      }
+      const r = runFin(o.fin, o.server, dir, parsed.argv, o.projectDir);
+      if (r.status !== 0 || r.json === undefined) throw new SetupError(`replay without ${label}: setup line ${i + 1} (${parsed.argv.slice(0, 2).join(" ")}) exited ${r.status}`);
+    }
+    if (left !== 1) throw new SetupError(`replay without ${label}: ${left} setup lines carry the label`);
+    const { project } = await localCall<{ project: unknown }>(o.server, "snapshot.get", { projectId, branch: "main" });
+    without[label] = project;
+    await localCall(o.server, "project.close", { projectId });
+  }
+  return { without };
 }
