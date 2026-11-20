@@ -635,3 +635,125 @@ describe("the journal", () => {
     }
   });
 });
+
+describe("a spawn racing its parent's end (#349)", () => {
+  /**
+   * Holds the next `createSession` (the child's record) until `release`; `waiting` settles once a spawn is
+   * there; `recorded` settles with what the record did (the error it threw, or undefined). The spawn's own
+   * answer is not the place to see it: an ended parent's connection is closed (`CREDENTIAL_REVOKED`).
+   */
+  function pauseRecord() {
+    const store = server.core.store;
+    const real = store.createSession.bind(store);
+    let release!: () => void;
+    let reached!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const waiting = new Promise<void>((r) => (reached = r));
+    let done!: (e: unknown) => void;
+    const recorded = new Promise<unknown>((r) => (done = r));
+    store.createSession = async (s) => {
+      reached();
+      await gate;
+      try {
+        const made = await real(s);
+        done(undefined);
+        return made;
+      } catch (e) {
+        done(e);
+        throw e;
+      }
+    };
+    return { waiting, release, recorded };
+  }
+
+  const branchViews = async (c: NdjsonClient, projectId: string) => ok<{ branches: Array<{ id: string; state?: string }> }>(await c.call("branch.list", { projectId, all: true })).branches;
+  const money = (sessionId: string) => server.core.store.ledger().read(sessionId, "money");
+  const tokens = (sessionId: string) => server.core.store.ledger().read(sessionId, "tokens");
+  const rows = (sql: string, ...args: string[]) => {
+    const db = new DatabaseSync(join(serverData, "control.db"), { readOnly: true });
+    try {
+      return db.prepare(sql).all(...args);
+    } finally {
+      db.close();
+    }
+  };
+
+  test("the parent ended meanwhile: the child's record is SESSION_ENDED, nothing of it recorded", async () => {
+    const { local, projectId } = await boot([PARENT, WORKING]);
+    const r = await root(local, projectId);
+    const mid = await spawn(r.client, projectId, "clip-finder");
+    const gate = pauseRecord();
+    const racing = spawnRaw(mid.client, projectId, "clip-finder");
+    await gate.waiting;
+    ok(await local.call("agent.session.end", { sessionId: mid.session.id }));
+    const settled = { top: [tokens(r.session.id), money(r.session.id)], mid: [tokens(mid.session.id), money(mid.session.id)] };
+    gate.release();
+    const failed = (await gate.recorded) as { code?: string; details?: unknown };
+    expect(failed.code).toBe("SESSION_ENDED");
+    expect(failed.details).toEqual({ sessionId: mid.session.id });
+    await racing;
+    // Nothing of the child is recorded, and the ledgers stand as after the parent's settle.
+    const kids = rows("SELECT id FROM sessions WHERE parent = ?", mid.session.id);
+    expect(kids).toEqual([]);
+    expect(rows("SELECT sessionId FROM budgets WHERE sessionId NOT IN (SELECT id FROM sessions)")).toEqual([]);
+    expect(rows("SELECT sessionId FROM budget_carves WHERE parentId = ?", mid.session.id)).toEqual([]);
+    expect([tokens(r.session.id), money(r.session.id)]).toEqual(settled.top);
+    expect([tokens(mid.session.id), money(mid.session.id)]).toEqual(settled.mid);
+    expect(settled.mid[0]!.reserved).toBe(0);
+    // Not asserted: the branch made for the spawn. `openSession`'s failure path archives it with the
+    // caller's own guard, which the parent's end has revoked (`CREDENTIAL_REVOKED`, ignored), so it stays
+    // active (#349 follow-up).
+  });
+
+  test("a deleted parent is SESSION_ENDED too", async () => {
+    const { local, projectId } = await boot([PARENT, WORKING]);
+    const r = await root(local, projectId);
+    const mid = await spawn(r.client, projectId, "clip-finder");
+    const gate = pauseRecord();
+    const racing = spawnRaw(mid.client, projectId, "clip-finder");
+    await gate.waiting;
+    ok(await local.call("agent.session.end", { sessionId: mid.session.id }));
+    const db = new DatabaseSync(join(serverData, "control.db"));
+    try {
+      db.exec("PRAGMA foreign_keys = OFF");
+      db.prepare("DELETE FROM sessions WHERE id = ?").run(mid.session.id);
+    } finally {
+      db.close();
+    }
+    gate.release();
+    expect(((await gate.recorded) as { code?: string }).code).toBe("SESSION_ENDED");
+    await racing;
+  });
+
+  test("an interrupted parent still carves (it may resume and settle later)", async () => {
+    const { local, projectId } = await boot([PARENT, WORKING]);
+    const r = await root(local, projectId);
+    const mid = await spawn(r.client, projectId, "clip-finder");
+    const gate = pauseRecord();
+    const racing = spawnRaw(mid.client, projectId, "clip-finder");
+    await gate.waiting;
+    ok(await local.call("agent.session.interrupt", { sessionId: mid.session.id }));
+    gate.release();
+    // Whatever else the interrupt did to the spawn, the record was not refused as ended.
+    expect(await gate.recorded).toBeUndefined();
+    await racing;
+    expect(rows("SELECT sessionId FROM budget_carves WHERE parentId = ? AND settled = 0", mid.session.id).length).toBeGreaterThan(0);
+  });
+
+  test("a co-writer child of an ended parent: SESSION_ENDED, no branch made, the branch not archived", async () => {
+    const { local, projectId } = await boot([PARENT, WORKING]);
+    const r = await root(local, projectId);
+    const mid = await spawn(r.client, projectId, "clip-finder");
+    const before = await branches(local, projectId);
+    const gate = pauseRecord();
+    const racing = spawnRaw(mid.client, projectId, "clip-finder", { coWriter: true });
+    await gate.waiting;
+    ok(await local.call("agent.session.end", { sessionId: mid.session.id }));
+    gate.release();
+    expect(((await gate.recorded) as { code?: string }).code).toBe("SESSION_ENDED");
+    await racing;
+    const after = await branches(local, projectId);
+    expect(after.map((b) => b.id).sort()).toEqual(before.map((b) => b.id).sort());
+    expect((await branchViews(local, projectId)).find((b) => b.id === mid.session.rootBranch)?.state).not.toBe("archived");
+  });
+});
