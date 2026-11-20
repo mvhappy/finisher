@@ -127,7 +127,7 @@ describe("patches.subscribe", () => {
     expect(Exit.isFailure(ended) && JSON.stringify(ended.cause)).toMatch(/HISTORY_REWOUND/);
   }, 60_000);
 
-  test("each_subscriber_reads_its_own_pages_and_gets_the_same_patches", async () => {
+  test("subscribers_in_step_share_a_page_read_and_get_the_same_patches", async () => {
     const r = await registry();
     const { projectId } = await run(r.create(join(tmp, "p"), "Demo", "30"));
     const g = (await run(r.snapshot(projectId, "main"))).generation;
@@ -139,8 +139,8 @@ describe("patches.subscribe", () => {
     const both = await Promise.all([take(patchStream(r.subscribe, projectId, "main", 0, g), 3), take(patchStream(r.subscribe, projectId, "main", 0, g), 3)]);
     expect(both[0].map((p) => p.rev)).toEqual([1, 2, 3]);
     expect(both[1]).toEqual(both[0]);
-    // No read is shared (review of #320: a read shared by cursor alone can miss a rev).
-    expect(reads).toBe(2);
+    // One read for both (#346): the second joined it, and it held patches at its generation.
+    expect(reads).toBe(1);
   }, 60_000);
 });
 
