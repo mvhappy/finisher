@@ -90,7 +90,7 @@ describe("runtime enums", () => {
     expect(Mode.literals).toEqual(["plan", "draft", "auto"]);
     expect(SessionStatus.literals).toEqual(["starting", "idle", "running", "waitingApproval", "interrupted", "ended"]);
     expect(NodeKind.literals).toContain("toolCall");
-    expect(NodeKind.literals).toHaveLength(12);
+    expect(NodeKind.literals).toHaveLength(13);
     expect(Schema.decodeUnknownSync(BudgetSpec)({ tokens: 5, moneyMicros: 0 })).toEqual({ tokens: 5, moneyMicros: 0 });
     expect(() => Schema.decodeUnknownSync(BudgetSpec)({ tokens: -5 })).toThrow();
   });

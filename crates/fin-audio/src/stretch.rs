@@ -173,6 +173,52 @@ impl Wsola {
         }
     }
 
+    /// Pre-sizes the source history so that `process` calls of up to `chunk` frames never
+    /// allocate (6F Decision 14: the worklet's quantum). The history holds at most the frames
+    /// from the drop point `c_j − HOP − SEARCH` to the pushed end (`< HOP·speed + 2·FRAME` once
+    /// a call's regions are emitted), plus the `8·FRAME` batch [`Held::drop_before`] keeps or
+    /// as much again (it drains only when at least half the history goes), plus one call's
+    /// input. Nothing it emits changes.
+    pub fn reserve(&mut self, chunk: usize) {
+        let cap = self.history_len(chunk);
+        let h = &mut self.held;
+        for v in [&mut h.l, &mut h.r, &mut h.a] {
+            v.reserve(cap.saturating_sub(v.len()));
+        }
+    }
+
+    /// The frames each of the source history's three buffers holds at most with `process`
+    /// calls of up to `chunk` frames (see [`Wsola::reserve`]); 0 at speed 1.
+    pub fn history_len(&self, chunk: usize) -> usize {
+        if self.bypass() {
+            return 0;
+        }
+        let hop_speed = usize::try_from((i128::from(HOP_I) * self.p + self.q - 1) / self.q)
+            .expect("a stretch speed's hop fits memory");
+        8 * FRAME + 3 * (hop_speed + 4 * FRAME + chunk)
+    }
+
+    /// Moves the source history into `bufs` (appended to what they hold) and takes them as its
+    /// own, giving back its previous buffers in `bufs` (6F Decision 14: the mixer lends a
+    /// stretcher pre-sized buffers when its item starts). Nothing it emits changes, whatever
+    /// the stretcher already held.
+    pub(crate) fn adopt_history(&mut self, bufs: &mut [Vec<f32>; 3]) {
+        let h = &self.held;
+        for (b, v) in bufs.iter_mut().zip([&h.l, &h.r, &h.a]) {
+            b.extend_from_slice(v);
+        }
+        self.swap_history(bufs);
+    }
+
+    /// Swaps the source history's buffers (`L`, `R`, analysis) with `bufs`, contents and all
+    /// (the mixer takes a stretcher's buffers back when its item ends).
+    pub(crate) fn swap_history(&mut self, bufs: &mut [Vec<f32>; 3]) {
+        let h = &mut self.held;
+        std::mem::swap(&mut h.l, &mut bufs[0]);
+        std::mem::swap(&mut h.r, &mut bufs[1]);
+        std::mem::swap(&mut h.a, &mut bufs[2]);
+    }
+
     /// A stretcher that starts at region `j`, output frame `j·HOP` of the item, with
     /// `δ_j = 0` (as frame 0 starts): the pre-roll start of a range that clips the item (audit
     /// RENDER-3; module docs, "Starting mid-item"). It reads no source frame before
