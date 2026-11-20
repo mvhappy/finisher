@@ -1,9 +1,13 @@
 // Owner decision D3 in the server's own replays of a key (`media/idem-author.ts`, #305, #340):
 // the author, then the kind, then the branch, each in the store's shape.
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { FinError } from "@finisher/contracts";
+import { Engine } from "@finisher/fin-node";
 import { Effect, Exit } from "effect";
 import { describe, expect, test } from "vitest";
-import { finError } from "../src/errors.ts";
+import { attemptJson, finError } from "../src/errors.ts";
 import { matteFromLog } from "../src/jobs/kinds/media.matteEncode.ts";
 import { anotherAuthors, anotherBranch, anotherKind } from "../src/media/idem-author.ts";
 
@@ -50,7 +54,27 @@ describe("a key's scope in the server's replays", () => {
     expect(theirs !== undefined && "error" in theirs && theirs.error.details).toMatchObject({ author: "ann", requestedAuthor: "bob" });
     const copied = matteFromLog(matte({ link: { kind: "cherryPick", origin: "o", from: "br1" } }), "k", "ann");
     expect(copied !== undefined && "error" in copied && copied.error.details).toMatchObject({ kind: "cherryPick" });
+    // Both wrong: the author answers, never the record's kind.
+    const both = matteFromLog(matte({ link: { kind: "cherryPick", origin: "o", from: "br1" } }), "k", "bob");
+    expect(both !== undefined && "error" in both && both.error.details).toMatchObject({ author: "ann", requestedAuthor: "bob" });
     const own = matteFromLog(matte(), "k", "ann");
     expect(own !== undefined && !("error" in own) && own.branch).toBe("br2");
+  });
+
+  test("another branch through the store's own resolver: an archived branch's id is another branch; its former name, unclaimed, names none", async () => {
+    const work = mkdtempSync(join(tmpdir(), "fin-idem-scope-"));
+    const engine = await Engine.create(join(work, "sd"), join(work, "p"), "P", "25");
+    try {
+      const made = JSON.parse(await engine.branchCreate(JSON.stringify({ txId: "b1", author: "ann", name: "feature", from: "main" }))) as { branch: { id: string } };
+      const id = made.branch.id;
+      await engine.branchSet(JSON.stringify({ txId: "s1", author: "ann", branch: id, archived: true }));
+      const resolve = (r: string) => attemptJson<string>(() => engine.resolveBranch(r));
+      const byId = await Effect.runPromise(anotherBranch("k", 1, "main", id, resolve));
+      expect(byId?.details).toEqual({ txId: "k", rev: 1, branch: "main", requestedBranch: id });
+      expect(await Effect.runPromise(anotherBranch("k", 1, "main", "feature", resolve))).toBeUndefined();
+    } finally {
+      await engine.close();
+      rmSync(work, { recursive: true, force: true });
+    }
   });
 });
