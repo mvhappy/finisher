@@ -117,7 +117,8 @@ interface Running {
 
 function settings(serverData: string, binary: string, extra: Record<string, unknown> = {}): void {
   mkdirSync(serverData, { recursive: true, mode: 0o700 });
-  writeFileSync(join(serverData, "settings.json"), JSON.stringify({ agents: { claudeCode: { enabled: true, path: binary, ...extra } } }));
+  // Manual mode (7D Task 20): the crash points sit on calls Finisher is asked about.
+  writeFileSync(join(serverData, "settings.json"), JSON.stringify({ agents: { claudeCode: { enabled: true, path: binary, autoMode: false, ...extra } } }));
   signInClaude(serverData);
 }
 
@@ -351,10 +352,10 @@ interface Crashed {
  * `killed` is written in the session's workspace (a shell that waits for it runs on after the
  * server). `slowCallMs`: the child stores each `toolCall` node that much later (a loaded server).
  */
-async function crashAt(script: Record<string, unknown>, point: string, slowCallMs = 0): Promise<Crashed> {
+async function crashAt(script: Record<string, unknown>, point: string, slowCallMs = 0, extra: Record<string, unknown> = {}): Promise<Crashed> {
   const binary = install(script);
   const serverData = join(tmp, "server-data");
-  settings(serverData, binary);
+  settings(serverData, binary, extra);
   const projectDir = join(tmp, "P");
   const child = spawn(process.execPath, [CHILD, serverData, projectDir, point, String(slowCallMs)], { cwd: dirname(CHILD), env: { ...process.env, FIN_TEST_HOOKS: "1" }, stdio: ["ignore", "pipe", "pipe"] });
   children.push(child);
@@ -425,7 +426,8 @@ describe("crash and resume", () => {
 
   test.each(["announce", "started", "commit", "result"] as const)("server_killed_mid_tool_no_rerun (%s)", async (point) => {
     if (WIN || (!existsSync(FAKE) && !REQUIRE)) return;
-    const c = await crashAt(POINTS[point], WAIT[point], SLOW_CALL_MS);
+    // Auto mode: the CLI runs the call with no prompt, its own allow (7D Task 20, AM-3).
+    const c = await crashAt(POINTS[point], WAIT[point], SLOW_CALL_MS, { autoMode: true });
     // The resumed CLI asks again for the call its transcript left without a result (modelled), and is refused.
     rescript(c.binary, { ...PLAIN, onResumeDangling: "reask" });
     const r = await restart(c);

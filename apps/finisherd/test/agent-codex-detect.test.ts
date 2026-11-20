@@ -12,7 +12,7 @@ import { ALLOWED_METHODS } from "../src/agent/codex/rpc.ts";
 import { accountKey, accountsOf } from "../src/agent/cli/account.ts";
 import { AUTH_TTL_MS, accountAnswer, CODEX_CAPABILITIES, type CodexDetectDeps, codexProviderInfo, codexSigninCommands, codexSigninLines, detectCodex, invalidateCodexDetection, parseCodexVersion } from "../src/agent/codex/detect.ts";
 import { providerLine } from "../src/agent/console.ts";
-import { disabledFeatures, pinnedFeatures } from "../src/agent/codex/launch.ts";
+import { DETECT_FEATURES, disabledFeatures, pinnedFeatures } from "../src/agent/codex/launch.ts";
 import { type PinDeps, pinnedCodexVersion } from "../src/agent/codex/pin.ts";
 import type { SessionSandboxDeps } from "../src/agent/sandbox.ts";
 import { readAgentSettings } from "../src/agent/settings.ts";
@@ -295,9 +295,12 @@ describe("detection", () => {
     // probe's only), and none of the overrides the 2026-11-14 decision removed.
     expect(server.flags.strictConfig).toBe(false);
     expect(server.flags.config).toEqual({ check_for_update_on_startup: "false", project_doc_max_bytes: "0", "agents.enabled": "false" });
-    // Decision 6's `off` rows only: the user's hooks, plugins and apps are theirs to switch.
-    expect(server.flags.disable).toEqual(disabledFeatures(pinnedFeatures(PIN)));
-    for (const f of ["shell_tool", "unified_exec", "multi_agent", "daemon_auto_start"]) expect(server.flags.disable, f).toContain(f);
+    // Decision 6's `off` rows, and (Task 9S) Codex's shell, its snapshot and the guardian: the
+    // short app server runs no turn, so it is a role without commands in manual mode. The user's
+    // hooks, plugins and apps are theirs to switch.
+    expect(server.flags.disable).toEqual(disabledFeatures(pinnedFeatures(PIN), DETECT_FEATURES));
+    expect(DETECT_FEATURES).toEqual({ commands: false, mode: "manual" });
+    for (const f of ["shell_tool", "unified_exec", "shell_snapshot", "guardian_approval", "multi_agent", "daemon_auto_start"]) expect(server.flags.disable, f).toContain(f);
     for (const f of ["hooks", "plugins", "apps"]) expect(server.flags.disable, f).not.toContain(f);
   });
 
