@@ -124,7 +124,8 @@ export class LocalModelGateway implements ModelGateway {
 
   client(ctx: GatewayContext): SessionModelClient {
     const c = this.clients(ctx.preset);
-    if (ctx.preset === "local") return { stream: (req, signal) => c.stream(req, (f) => (this.localUse(ctx), f("")), signal) };
+    // A request cancelled before it is sent is no use (the transport still asks for its key).
+    if (ctx.preset === "local") return { stream: (req, signal) => c.stream(req, (f) => (signal?.aborted === true ? undefined : this.localUse(ctx), f("")), signal) };
     return { stream: (req, signal) => c.stream(req, (f) => this.withKey(ctx.projectId, ctx.sessionId, f), signal) };
   }
 

@@ -92,6 +92,6 @@ Not in this stream: #331 (changes the `fin` contract; owner question), #337 (Win
 - Decided (design review, 2026-11-20): tracked in LocalModelGateway (owns per-session `granted` and `forget(sessionId)`): a second set `localUsed`, cleared by forget. A use = a request about to be sent (inside the local key source, `(f) => { auditOnce(); return f(""); }`, as withKey audits before f(key)); client() alone is not a use; a missing endpoint (thrown in wiring.ts before the gateway) is not audited. No running check, no denied rows. No contract edit: grant kind exists; row `value: "local"`, projectId, credentialId: sessionId (no host/port/URL). Steps: gateway.ts GrantAudit.provider "openrouter"|"local", set + record, header comment; wiring.ts ~L326 sink value: g.scope ?? (g.provider === "local" ? "local" : undefined); spec §10 L880/L884 drop "still not built", state row shape. Tests (test/secrets.test.ts): two local streams one session -> one granted row; forget then stream -> second row; client() w/o stream -> none; openrouter rows unchanged; wiring row decodes against audit schema, holds no address. Check renderers that print `value` as a key scope.
 
 - [x] **Step 1 (failing test).** Two local streams in one session give one `granted` row naming `local`; `forget` then a stream gives a second; a client alone gives none; the row (`grantAuditRow`) holds `value: "local"`, no address, and its details are valid for `grant`; OpenRouter rows unchanged.
-- [ ] **Step 2.** Implement; run the secrets tests.
-- [ ] **Step 3.** Full set, review, land.
-
+- [x] **Step 2.** Implement; secrets tests pass.
+   - Review (Codex, 2026-11-20): a request whose signal is already aborted no longer counts as the first use (the transport still asks for its key); `forget` has no production caller, for `granted` since 7A too: follow-up #399.
+- [ ] **Step 3.** Full set, land.

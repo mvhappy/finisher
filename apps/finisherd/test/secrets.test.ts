@@ -278,9 +278,11 @@ describe("ModelGateway", () => {
 
   it("gives the local preset no key and no running check; its first use per session is audited, like a grant (#332)", async () => {
     const { gw, seen, audit } = await setup({});
-    // A client alone is no use.
+    // A client alone is no use, nor a request cancelled before it is sent.
     gw.client({ projectId: P1, sessionId: "not-running", preset: "local" });
+    await drain(gw.client({ projectId: P1, sessionId: "not-running", preset: "local" }).stream(REQ, AbortSignal.abort()));
     expect(audit).toEqual([]);
+    seen.length = 0;
     await drain(gw.client({ projectId: P1, sessionId: "not-running", preset: "local" }).stream(REQ));
     await drain(gw.client({ projectId: P1, sessionId: "not-running", preset: "local" }).stream(REQ));
     expect(seen).toEqual(["", ""]);
