@@ -500,9 +500,11 @@ fn a_credentials_key_is_bound_to_its_stamped_author() {
         assert_eq!(details["requestedAuthor"], format!("mcp:{id}"), "{}", run.stdout);
     }
     assert_eq!(t.rev("main"), rev, "nothing committed");
-    let first = ok(as_mcp(&add("m2")));
-    assert_eq!(ok(as_mcp(&add("m2")))["rev"], first["rev"]);
-    let mut dry = vec!["--dry-run"];
-    dry.extend(add("m2"));
+    // Its own key, on a branch it may write (main is protected): answered from its record.
+    ok(support::fin(&server.sd, &dir, &["branch", "new", "side"]));
+    let own: Vec<&str> = ["--branch", "side"].into_iter().chain(add("m2")).collect();
+    let first = ok(as_mcp(&own));
+    assert_eq!(ok(as_mcp(&own))["rev"], first["rev"]);
+    let dry: Vec<&str> = ["--dry-run"].into_iter().chain(own.iter().copied()).collect();
     assert_eq!(ok(as_mcp(&dry))["rev"], first["rev"]);
 }
