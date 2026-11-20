@@ -6,7 +6,8 @@ Status: cause: `read_beneath` was the one napi export not re-exported from `lib.
   registers nothing under cfg(test), so the lib-test lint saw it unused. Fixed by the
   `pub use read_beneath::{ReadBeneathTask, read_beneath}` its siblings have. No unit test: the
   crate's lib has `test = false` (napi symbols resolve only in Node).
-Next step: full clippy, Codex review, land.
+Next step: Codex review, land.
 Blockers/questions: none.
 Last verification: `cargo clippy -p fin-node --all-targets -- -D warnings` failed before
-  (read_beneath never used), clean after.
+  (read_beneath never used), clean after; `cargo clippy --workspace --all-targets -- -D
+  warnings` clean (2026-11-20).
