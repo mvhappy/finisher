@@ -669,6 +669,7 @@ fn new_edit_reactivates_merged_branch() {
         archived: Some(true),
         dry_run: false,
         args_hash: None,
+        expect_head: None,
     })
     .unwrap();
     assert_eq!(branch_state(&s, "br1"), BranchState::Archived);
