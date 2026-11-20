@@ -2,6 +2,9 @@
 // re-exports this file.
 import { call, native, sync } from "./native.js";
 
+// Declared in `journal.d.ts` beside the journal; their wrappers live in `events.js`.
+export { kindNames, kindVersion, validatePrivacy } from "./events.js";
+
 /** The diagnostics journal of a server data folder (the engines opened on it record into it). */
 export class Journal {
   #native;

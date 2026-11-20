@@ -1,5 +1,6 @@
-// The package entry point exports the same names as before #345 split index.js into area
-// modules: a split that drops or retypes an export fails here (test-hooks build).
+// The package entry point keeps every name it exported before #345 split index.js into area
+// modules, each of the same kind: a split that drops or retypes one fails here (test-hooks
+// build). New exports are free to appear.
 import { expect, test } from "vitest";
 
 import * as finNode from "../index.js";
@@ -107,7 +108,17 @@ const EXPECTED: Record<string, string[]> = {
 };
 
 test("the entry point keeps its exports and their kinds", () => {
-  const actual: Record<string, string[]> = {};
-  for (const name of Object.keys(finNode).sort()) (actual[typeof (finNode as Record<string, unknown>)[name]] ??= []).push(name);
-  expect(actual).toEqual(EXPECTED);
+  const exported = finNode as Record<string, unknown>;
+  const missing: string[] = [];
+  for (const [kind, names] of Object.entries(EXPECTED)) {
+    for (const name of names) if (!(name in exported) || typeof exported[name] !== kind) missing.push(`${name}: ${kind}`);
+  }
+  expect(missing).toEqual([]);
+});
+
+test("journal.js exports what journal.d.ts declares", async () => {
+  const journal = (await import("../journal.js")) as Record<string, unknown>;
+  for (const name of ["Journal", "rpcMethods", "blake3Hex", "blake3KeyedHex", "kindNames", "kindVersion", "validatePrivacy"]) {
+    expect(typeof journal[name], name).toBe("function");
+  }
 });
