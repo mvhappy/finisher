@@ -7253,7 +7253,11 @@ export interface DolbyVision {
  *   point with `into`, at least one in all; sorted and deduplicated at write;
  * - `dry_run`: plan against the local database and keep nothing, on a follower too;
  * - `args_hash`: the command input's hash, stored on the record's intent; a retry of the
- *   txId with another hash is `IDEM_KEY_REUSED`.
+ *   txId with another hash is `IDEM_KEY_REUSED`;
+ * - `source_generation`: the generation of `from` the caller planned at (a review plan's
+ *   `source.generation`, #355): any rewind of `from` since is `HISTORY_REWOUND` and nothing is
+ *   written (`history::check` from `u64::MAX`). A retry of a written txId answers from the log
+ *   whatever it says.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "DropReq".
@@ -7265,8 +7269,20 @@ export interface DropReq {
   dryRun?: boolean;
   from: string;
   into: string;
+  sourceGeneration?: Generation;
   txId: string;
   undrops?: string[];
+}
+/**
+ * A branch generation as a caller holds it: the database's incarnation and the branch's
+ * rewind count in it (module docs).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Generation".
+ */
+export interface Generation {
+  incarnation: string;
+  n: number;
 }
 /**
  * A platform decoder the probe dropped from every row of a codec: its one-frame fixture did
@@ -8458,17 +8474,6 @@ export interface TransitionState {
   kind: TransitionKind;
   progress: number;
   role: Role;
-}
-/**
- * A branch generation as a caller holds it: the database's incarnation and the branch's
- * rewind count in it (module docs).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "Generation".
- */
-export interface Generation {
-  incarnation: string;
-  n: number;
 }
 /**
  * The GPU adapter frames were composited on (numeric ids, spec §21 decision 7).
@@ -12048,13 +12053,16 @@ export interface ReviewEntry {
 /**
  * A branch head as a review plan saw it: the branch id, its head seq and the `txHash` of the
  * record there (absent at a root's start), so a rewind to the same seq is told apart (plan 5E
- * Decision 9).
+ * Decision 9); `generation`: the branch's generation, read in the plan's own transaction, so
+ * a merge or drop of what the plan listed can pin it (`MergeReq`/`DropReq`
+ * `sourceGeneration`, #355). Always set by `review_plan`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ReviewHead".
  */
 export interface ReviewHead {
   branch: string;
+  generation?: Generation;
   hash?: string;
   seq: number;
 }
