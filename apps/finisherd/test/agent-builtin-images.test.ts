@@ -712,6 +712,7 @@ describe("frames withheld by the owner's setting", () => {
   });
 
   test("one reading per step: the context stop judges the request that is sent", async () => {
+    const textOnly: number[] = [];
     for (const first of [ON, OFF]) {
       const p = project();
       const file = p.put("workspace/shared/look/a.png", png(2000, 2000));
@@ -724,7 +725,10 @@ describe("frames withheld by the owner's setting", () => {
       for (const [i, body] of client.bodies.entries()) {
         const images = (JSON.stringify(body).match(/data:image\/png;base64,/g) ?? []).length;
         if (images > 0) expect(d.gate.projected[i]!, `request ${i} carried a frame past the stop`).toBeLessThanOrEqual(170_000);
+        else if (i > 0) textOnly.push(i);
       }
     }
+    // Under one of the two readings the request after the look goes out without its frame: it fits.
+    expect(textOnly).toEqual([1]);
   });
 });
