@@ -129,12 +129,15 @@ function archiveIfFinished(w: ReviewWorkflow, c: Caller, item: ReviewItem, idemK
     };
     // Archived and now shared with a live writer (a restore that failed before): restored again;
     // the answer is the branch's state either way.
-    const restore = Effect.andThen(Effect.ignore(set(false)), () => Effect.map(w.engine.branches(item.projectId), (bs) => bs.find((b) => b.id === source.id)?.state === "archived"));
-    if (source.state === "archived") return shared([], w.liveWriters(item.projectId, source.id)) ? yield* restore : true;
+    const restore = Effect.suspend(() =>
+      Effect.andThen(Effect.ignore(set(false)), () => Effect.map(w.engine.branches(item.projectId), (bs) => bs.find((b) => b.id === source.id)?.state === "archived")),
+    );
     const plan: ReviewPlan = yield* w.planner.now(item.projectId, item.source!, item.target!);
+    const authors = plan.entries.filter((e) => e.branch === source.id).map((e) => e.author);
+    if (source.state === "archived") return shared(authors, w.liveWriters(item.projectId, source.id)) ? yield* restore : true;
     if (plan.truncated || plan.entries.some((e) => LEFT.has(e.status))) return false;
     const live = w.liveWriters(item.projectId, source.id);
-    if (shared(plan.entries.filter((e) => e.branch === source.id).map((e) => e.author), live)) return false;
+    if (shared(authors, live)) return false;
     yield* set(true);
     const seen = new Set(live);
     if (w.liveWriters(item.projectId, source.id).some((a) => !seen.has(a))) return yield* restore;
