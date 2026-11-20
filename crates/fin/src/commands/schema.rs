@@ -82,8 +82,7 @@ pub fn index(cli: &clap::Command) -> Value {
                 })
                 .collect();
             let flags = cmd.map(flags).unwrap_or_default();
-            // The positionals' ids in order: one that shares a global flag's id (`timeline
-            // remove <timeline>`) also reads as that flag in a parse (`diag::describe`).
+            // The positionals' ids in order (`diag::describe` maps a parse's values to them).
             let positionals: Vec<&str> = cmd
                 .map(|x| x.get_positionals().map(|a| a.get_id().as_str()).collect())
                 .unwrap_or_default();

@@ -1306,10 +1306,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "fin-fetch"
+version = "0.0.0"
+dependencies = [
+ "fin-core",
+ "fin-fetch",
+ "rcgen",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "ureq",
+]
+
+[[package]]
 name = "fin-fonts"
 version = "0.0.0"
 dependencies = [
  "fin-core",
+ "fin-fetch",
  "fin-fonts",
  "fin-testfonts",
  "fin-text",
@@ -1319,7 +1335,6 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "tempfile",
- "ureq",
  "zip",
 ]
 
@@ -1432,6 +1447,7 @@ dependencies = [
  "blake3",
  "fin-container",
  "fin-core",
+ "fin-fetch",
  "fin-fonts",
  "fin-jobhost",
  "fin-jobs",
@@ -1456,10 +1472,12 @@ dependencies = [
  "ring",
  "rqrr",
  "rusqlite",
+ "rustls",
  "secret-service",
  "semver",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "tempfile",
  "windows-sys 0.61.2",
 ]
@@ -1739,6 +1757,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "fin-wasm"
+version = "0.0.0"
+dependencies = [
+ "blake3",
+ "fin-audio",
+ "fin-captions",
+ "fin-codecs",
+ "fin-compositor",
+ "fin-container",
+ "fin-core",
+ "fin-fonts",
+ "fin-graphics",
+ "fin-media",
+ "fin-store",
+ "fin-testfonts",
+ "fin-text",
+ "js-sys",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+]
+
+[[package]]
 name = "fin-workers"
 version = "0.0.0"
 dependencies = [
@@ -1761,6 +1806,7 @@ dependencies = [
  "fin-testfonts",
  "fin-text",
  "fin-workers",
+ "image-webp",
  "libc",
  "png",
  "serde",

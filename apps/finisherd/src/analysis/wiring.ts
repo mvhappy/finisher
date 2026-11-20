@@ -1,0 +1,69 @@
+// The model manager in the server (plan 8C Task 13), kept out of `main.ts` and `handlers.ts`:
+// the store and the manager open on the first `models.*` call (a server whose plugins name no
+// model never touches `plugins/models/`), then check the ready models against their recorded
+// identities. `analysis.models.autoFetch` is read from `settings.json` when an analysis asks;
+// an unusable file keeps the last good value, or before any fetches nothing unasked. Which
+// plugins' models are registered, and the triggers of Decision 21, are 8C Tasks 15a and 18's.
+import type { DatabaseSync } from "node:sqlite";
+import type { FinError } from "@finisher/contracts";
+import { Effect, Option, Stream } from "effect";
+import { readAnalysisSettings } from "../config.ts";
+import { ControlStoreTag } from "../control/db.ts";
+import { finError, toFinError } from "../errors.ts";
+import { ModelManager } from "./models.ts";
+import { modelHandlers } from "./models-rpc.ts";
+
+type Guard = <A>(tag: string, self: Effect.Effect<A, FinError>) => Effect.Effect<A, FinError>;
+
+export interface ModelWiring {
+  readonly serverData: string | undefined;
+  readonly db: DatabaseSync | undefined;
+  readonly guard: Guard;
+  readonly log?: (message: string) => void;
+}
+
+/** The server's one manager, made on first use (`undefined`: this server has no control store). */
+export function lazyModels({ serverData, db, log }: Omit<ModelWiring, "guard">): () => ModelManager | undefined {
+  let manager: ModelManager | undefined;
+  let last: boolean | undefined;
+  const autoFetch = (): boolean => {
+    if (serverData === undefined) return false;
+    const r = readAnalysisSettings(serverData);
+    if (r.error === undefined) last = r.autoFetch ?? true;
+    else log?.(`finisherd: warning: settings.json ignored for analysis.models (${last === undefined ? "auto-fetch off until it is fixed" : "keeping the last good value"}): ${r.error}`);
+    return last ?? false;
+  };
+  return () => {
+    if (manager !== undefined || serverData === undefined || serverData === "" || db === undefined) return manager;
+    const store = ModelManager.openStore(serverData, db);
+    manager = new ModelManager({ db, store, autoFetch, ...(log === undefined ? {} : { log }) });
+    manager.start().catch((e: unknown) => log?.(`finisherd: model check at start failed: ${toFinError(e).message}`));
+    return manager;
+  };
+}
+
+const unavailable = (): FinError => finError("SERVER_UNAVAILABLE", "this server has no model store (no control store)", {});
+
+/** `modelRpcs` over the server's control store, when it has one (8C Task 13; `handlers.ts` takes call-site lines only). */
+export const modelRpcsLive = (w: Omit<ModelWiring, "db">) =>
+  Effect.map(Effect.serviceOption(ControlStoreTag), (c) => modelRpcs({ ...w, db: Option.getOrUndefined(c)?.db }));
+
+/** The `models.*` handlers over the lazily opened manager. */
+export function modelRpcs(w: ModelWiring) {
+  const get = lazyModels(w);
+  const with_ = (): Effect.Effect<ReturnType<typeof modelHandlers>, FinError> =>
+    Effect.suspend(() => {
+      try {
+        const m = get();
+        return m === undefined ? Effect.fail(unavailable()) : Effect.succeed(modelHandlers({ manager: m, guard: w.guard }));
+      } catch (e) {
+        return Effect.fail(toFinError(e));
+      }
+    });
+  return {
+    "models.list": (req: object, o: object) => Effect.flatMap(with_(), (h) => h["models.list"](req, o)),
+    "models.fetch": (req: { models: ReadonlyArray<string> }, o: object) => Effect.flatMap(with_(), (h) => h["models.fetch"](req, o)),
+    "models.watch": (req: object, o: object) => Stream.unwrap(Effect.map(with_(), (h) => h["models.watch"](req, o))),
+    "models.rm": (req: { models: ReadonlyArray<string> }, o: object) => Effect.flatMap(with_(), (h) => h["models.rm"](req, o)),
+  };
+}

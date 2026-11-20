@@ -91,8 +91,13 @@ pub const WAVE: Recipe = Recipe {
     version: 1,
 };
 
+/// Server-rendered preview frames (6F Decision 22; `jobs::preview_frames`).
+pub use crate::jobs::PREVIEW;
+
 /// Every recipe this build makes.
-pub const RECIPES: &[Recipe] = &[PROXY_540, PROXY_1080, THUMBS, STRIP, PCM48, PCM16M, WAVE];
+pub const RECIPES: &[Recipe] = &[
+    PROXY_540, PROXY_1080, THUMBS, STRIP, PCM48, PCM16M, WAVE, PREVIEW,
+];
 
 /// The recipe of this build named `name`.
 pub fn recipe(name: &str) -> Option<Recipe> {
