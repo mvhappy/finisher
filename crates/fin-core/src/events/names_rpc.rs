@@ -16,8 +16,8 @@ use super::names::NameTable;
 /// (5E Task 4), `history.log` (review batch L), 6B-1's `media.cache.status|gc`,
 /// `asset.reprobe`, `media.proxy`, `media.proxy.status`, `media.thumbs` and `media.url`, 6C's
 /// `media.pcm`, `media.waveform` and `media.listen`, 6D's `media.matte.encode`, 6E's `media.render`
-/// and `media.templates`, and
-/// `agent.hooks.list` (7F Task 2).
+/// and `media.templates`, `agent.hooks.list` (7F Task 2), and 8C's model manager
+/// `models.list|fetch|watch|rm`.
 pub static RPC_METHODS: NameTable = NameTable::new(
     "RPC_METHODS",
     &[
@@ -25,6 +25,7 @@ pub static RPC_METHODS: NameTable = NameTable::new(
         "agent.approval.answer",
         "agent.approval.list",
         "agent.approval.wait",
+        "agent.guide",
         "agent.hooks.list",
         "agent.key.list",
         "agent.key.remove",
@@ -138,6 +139,10 @@ pub static RPC_METHODS: NameTable = NameTable::new(
         "media.thumbs",
         "media.url",
         "media.waveform",
+        "models.fetch",
+        "models.list",
+        "models.rm",
+        "models.watch",
         "ops.subscribe",
         "patches.subscribe",
         "plugin.command.run",

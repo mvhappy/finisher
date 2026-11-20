@@ -12,7 +12,7 @@ const rec = (rev: number) => ({ rev, tx: { txId: `t${rev}`, branch: "main" }, bi
 const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
 
 /** A fake engine whose pages honour `maxBytes` (at least one patch), counted, optionally held. */
-type At = { generation: Generation; head: number; pad: number; hold?: Promise<void>; closed?: boolean; afterRead?: (() => void) | undefined };
+type At = { generation: Generation; head: number; pad: number; hold?: Promise<void>; closed?: boolean; afterRead?: (() => void) | undefined; headHold?: Promise<void> | undefined };
 function fake(at: At, capacity = 16) {
   const hubs = new Hubs(capacity);
   let reads = 0;
@@ -38,10 +38,17 @@ function fake(at: At, capacity = 16) {
       return answer;
     },
   };
-  const engine = { head: async () => at.head } as never;
+  let heads = 0;
+  const engine = {
+    head: async () => {
+      heads += 1;
+      await at.headHold;
+      return at.head;
+    },
+  } as never;
   const call = <A>(f: (e: never) => Promise<string>) => Effect.tryPromise({ try: async () => JSON.parse(await f(engine)) as A, catch: (e) => e as FinError });
   const deps = { hubs, resolveBranch: (_p: string, b: string) => Effect.succeed(b), on: <A>(_p: string, f: (e: never) => Promise<string>) => call<A>(f), onOpen: <A>(_p: string, f: (e: never) => Promise<string>) => call<A>(f), released: () => {} };
-  return { hubs, source, deps, reads: () => reads };
+  return { hubs, source, deps, reads: () => reads, heads: () => heads };
 }
 
 describe("patches through the op stream's loop", () => {
@@ -256,5 +263,145 @@ describe("patches through the op stream's loop", () => {
     const result = await Promise.race([ended, sleep(3_000).then(() => "open" as const)]);
     clearInterval(dup);
     expect(result).toMatchObject({ code: "HISTORY_REWOUND", details: { reason: "GENERATION" } });
+  });
+
+  for (const live of [true, false]) {
+    test(`a commit's notice pushed out of the hub by older ones is still delivered (${live ? "ops" : "patches"}, #347)`, async () => {
+      const g0 = { incarnation: "i", n: 0 };
+      let release!: () => void;
+      const at: At = { generation: g0, head: 9, pad: 0, hold: new Promise<void>((r) => (release = r)) };
+      const f = fake(at, 2);
+      const seen: number[] = [];
+      const fiber = Effect.runFork(Stream.runForEach(opStream(f.deps as never, "p", "main", 9, g0, { ...f.source, live }), (p) => Effect.sync(() => seen.push(p.rev))));
+      await sleep(30);
+      // While its first read is held: rev 10, then older notices push it out of the 2-slot hub.
+      at.head = 10;
+      f.hubs.publishTx("p", rec(10), g0);
+      for (let i = 0; i < 4; i++) f.hubs.publishTx("p", rec(5), g0);
+      // The held read saw the log before rev 10.
+      at.head = 9;
+      at.afterRead = () => {
+        at.head = 10;
+        at.afterRead = undefined;
+      };
+      release();
+      await sleep(200);
+      expect(seen).toEqual([10]);
+      await Effect.runPromise(Fiber.interrupt(fiber));
+    });
+  }
+
+  test("after a rebuild, a patch of a later rewind without its marker is never sent (#347)", async () => {
+    const at: At = { generation: { incarnation: "a", n: 0 }, head: 0, pad: 0 };
+    const f = fake(at);
+    const seen: number[] = [];
+    const ended = Effect.runPromise(Effect.flip(Stream.runForEach(opStream(f.deps as never, "p", "main", 0, at.generation, f.source), (p) => Effect.sync(() => seen.push(p.rev)))));
+    await sleep(30);
+    f.hubs.endAll("p", 1, (b) => historyRewound({ branch: b, rev: 1, reason: "REBUILT" }), { incarnation: "b" });
+    at.generation = { incarnation: "b", n: 0 };
+    at.head = 2;
+    f.hubs.publishTx("p", rec(2), { incarnation: "b", n: 0 });
+    await sleep(80);
+    expect(seen).toEqual([1, 2]);
+    at.generation = { incarnation: "b", n: 1 };
+    at.head = 3;
+    f.hubs.publishTx("p", rec(3), { incarnation: "b", n: 1 });
+    expect(await ended).toMatchObject({ code: "HISTORY_REWOUND", details: { reason: "GENERATION" } });
+    expect(seen).toEqual([1, 2]);
+  });
+
+  test("a gap with nothing new in the log costs no page read (#347)", async () => {
+    const g0 = { incarnation: "i", n: 0 };
+    let release!: () => void;
+    const at: At = { generation: g0, head: 9, pad: 0, hold: new Promise<void>((r) => (release = r)) };
+    const f = fake(at, 2);
+    const fiber = Effect.runFork(Stream.runDrain(opStream(f.deps as never, "p", "main", 9, g0, f.source)));
+    await sleep(30);
+    for (let i = 0; i < 4; i++) f.hubs.publishTx("p", rec(5), g0);
+    release();
+    await sleep(150);
+    expect(f.reads()).toBe(1);
+    // The subscribe's head, then one recovery read of the head.
+    expect(f.heads()).toBe(2);
+    await Effect.runPromise(Fiber.interrupt(fiber));
+  });
+
+  test("a rewind marker that comes during the recovery head read is taken before the log (ops, #347 review)", async () => {
+    const g0 = { incarnation: "i", n: 0 };
+    const g1 = { incarnation: "i", n: 1 };
+    let release!: () => void;
+    const at: At = { generation: g0, head: 9, pad: 0, hold: new Promise<void>((r) => (release = r)) };
+    const f = fake(at, 2);
+    const seen: number[] = [];
+    const fiber = Effect.runFork(Stream.runForEach(opStream(f.deps as never, "p", "main", 9, g0, { ...f.source, live: true }), (p) => Effect.sync(() => seen.push(p.rev))));
+    await sleep(30);
+    // Older notices overflow the hub while the first read is held: a gap, so a recovery head read.
+    for (let i = 0; i < 4; i++) f.hubs.publishTx("p", rec(5), g0);
+    let headRelease!: () => void;
+    at.headHold = new Promise<void>((r) => (headRelease = r));
+    release();
+    await sleep(30);
+    // While that head read is in flight: rev 10 is rewound (none reported) and rewritten at g1.
+    f.hubs.rewind("p", "main", 10, historyRewound({ branch: "main", rev: 10 }), g1);
+    at.generation = g1;
+    at.head = 10;
+    at.headHold = undefined;
+    headRelease();
+    await sleep(150);
+    expect(seen).toEqual([10]);
+    expect(fiber.pollUnsafe()).toBeUndefined();
+    await Effect.runPromise(Fiber.interrupt(fiber));
+  });
+
+  test("a rewind marker queued behind a full batch of old notices during the recovery head read is still taken first (ops, #347 review)", async () => {
+    const g0 = { incarnation: "i", n: 0 };
+    const g1 = { incarnation: "i", n: 1 };
+    let release!: () => void;
+    const at: At = { generation: g0, head: 9, pad: 0, hold: new Promise<void>((r) => (release = r)) };
+    const f = fake(at, 600);
+    const seen: number[] = [];
+    const fiber = Effect.runFork(Stream.runForEach(opStream(f.deps as never, "p", "main", 9, g0, { ...f.source, live: true }), (p) => Effect.sync(() => seen.push(p.rev))));
+    await sleep(30);
+    for (let i = 0; i < 700; i++) f.hubs.publishTx("p", rec(5), g0);
+    let headRelease!: () => void;
+    at.headHold = new Promise<void>((r) => (headRelease = r));
+    release();
+    await sleep(30);
+    // The hub now holds more than one batch: 300 old notices, then the rewind's marker.
+    for (let i = 0; i < 300; i++) f.hubs.publishTx("p", rec(5), g0);
+    f.hubs.rewind("p", "main", 10, historyRewound({ branch: "main", rev: 10 }), g1);
+    at.generation = g1;
+    at.head = 10;
+    at.headHold = undefined;
+    headRelease();
+    await sleep(200);
+    expect(seen).toEqual([10]);
+    expect(fiber.pollUnsafe()).toBeUndefined();
+    await Effect.runPromise(Fiber.interrupt(fiber));
+  });
+
+  test("a steady flow of old notices does not hold off the recovery read (#347 review)", async () => {
+    const g0 = { incarnation: "i", n: 0 };
+    let release!: () => void;
+    const at: At = { generation: g0, head: 9, pad: 0, hold: new Promise<void>((r) => (release = r)) };
+    const f = fake(at, 2);
+    const seen: number[] = [];
+    const fiber = Effect.runFork(Stream.runForEach(opStream(f.deps as never, "p", "main", 9, g0, { ...f.source, live: true }), (p) => Effect.sync(() => seen.push(p.rev))));
+    await sleep(30);
+    at.head = 10;
+    f.hubs.publishTx("p", rec(10), g0);
+    for (let i = 0; i < 4; i++) f.hubs.publishTx("p", rec(5), g0);
+    at.head = 9;
+    at.afterRead = () => {
+      at.head = 10;
+      at.afterRead = undefined;
+    };
+    // Retries of an old commit keep the hub busy from now on.
+    const flood = setInterval(() => f.hubs.publishTx("p", rec(5), g0), 0);
+    release();
+    await sleep(300);
+    clearInterval(flood);
+    expect(seen).toEqual([10]);
+    await Effect.runPromise(Fiber.interrupt(fiber));
   });
 });

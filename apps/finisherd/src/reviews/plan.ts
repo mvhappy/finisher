@@ -1,5 +1,5 @@
 // A branch review's change list (5E plan Decisions 7 and 9): fin-store's `ReviewPlan`, derived at
-// the item's snapshot of both heads and never stored. It is cached in memory per `(item,
+// the item's snapshot of both heads and never stored. It is cached in memory per `(item, author,
 // snapshot)` (the newest `PLAN_CACHE_MAX`) and planned again on a miss.
 //
 // A plan made now matches the snapshot when both heads have the same seq and hash; otherwise the
@@ -187,6 +187,18 @@ export const scopeChanged = (itemId: string, txIds: ReadonlyArray<string>): FinE
     "Refresh the review, check what it lists, then decide or merge again.",
   );
 
+/**
+ * `REVIEW_STALE {reason: rewound}` for fin-store's `HISTORY_REWOUND` (#355): the source was rewound
+ * between the fresh plan whose generation a merge or drop pinned (`sourceGeneration`) and the
+ * store's write, which wrote nothing.
+ */
+export const whenRewound =
+  (itemId: string) =>
+  (e: FinError): FinError =>
+    e.code !== "HISTORY_REWOUND"
+      ? e
+      : finError("REVIEW_STALE", "the source branch was rewound since the review last checked it", { itemId, reason: "rewound" }, "Refresh the review, check what it lists, then decide or merge again.");
+
 /** The plan without the source branch's records above `sourceSeq` (the merge's `sourceUpTo`). */
 export function restrict(plan: ReviewPlan, sourceSeq: number): ReviewPlan {
   const source = plan.source.branch;
@@ -195,7 +207,16 @@ export function restrict(plan: ReviewPlan, sourceSeq: number): ReviewPlan {
 
 const keyOf = (s: Snapshot) => `${s.sourceSeq}:${s.sourceHash ?? ""}:${s.targetSeq}:${s.targetHash ?? ""}`;
 
-/** The newest `max` change lists by `(item, snapshot)`. */
+/** What a change list is kept for: an item and the author it was planned as (absent: the whole branch). */
+export interface Keyed {
+  readonly id: string;
+  readonly author?: string | undefined;
+}
+
+/**
+ * The newest `max` change lists by `(item, author, snapshot)`. The author is in the key, so a
+ * list planned for an item while it was author-less is never served to it once adopted (#354).
+ */
 export class PlanCache {
   readonly #max: number;
   readonly #plans = new Map<string, ReviewPlan>();
@@ -204,8 +225,8 @@ export class PlanCache {
     this.#max = max;
   }
 
-  get(itemId: string, s: Snapshot): ReviewPlan | undefined {
-    const k = `${itemId}|${keyOf(s)}`;
+  get(item: Keyed, s: Snapshot): ReviewPlan | undefined {
+    const k = `${item.id}|${item.author ?? ""}|${keyOf(s)}`;
     const plan = this.#plans.get(k);
     if (plan !== undefined) {
       this.#plans.delete(k);
@@ -214,11 +235,16 @@ export class PlanCache {
     return plan;
   }
 
-  set(itemId: string, s: Snapshot, plan: ReviewPlan): void {
-    const k = `${itemId}|${keyOf(s)}`;
+  set(item: Keyed, s: Snapshot, plan: ReviewPlan): void {
+    const k = `${item.id}|${item.author ?? ""}|${keyOf(s)}`;
     this.#plans.delete(k);
     this.#plans.set(k, plan);
     while (this.#plans.size > this.#max) this.#plans.delete(this.#plans.keys().next().value as string);
+  }
+
+  /** Drops every list of `itemId` (an adopted item's whole-branch lists: `ReviewWorkflow.request`). */
+  forget(itemId: string): void {
+    for (const k of [...this.#plans.keys()]) if (k.startsWith(`${itemId}|`)) this.#plans.delete(k);
   }
 
   get size(): number {
@@ -314,9 +340,14 @@ export class Planner {
     });
   }
 
-  /** Keeps `plan` as the change list of `item` at `snapshot`. */
-  remember(itemId: string, snapshot: Snapshot, plan: ReviewPlan): void {
-    this.cache.set(itemId, snapshot, plan);
+  /** Keeps `plan` as the change list of `item` (as its author) at `snapshot`. */
+  remember(item: Keyed, snapshot: Snapshot, plan: ReviewPlan): void {
+    this.cache.set(item, snapshot, plan);
+  }
+
+  /** Drops the item's cached lists: they were planned under another scope (#354's adoption). */
+  forget(itemId: string): void {
+    this.cache.forget(itemId);
   }
 
   /**
@@ -333,7 +364,7 @@ export class Planner {
     if (snapshot === undefined || source === undefined || target === undefined) {
       return Effect.die(new Error(`review item ${item.id} has no snapshot to plan at`));
     }
-    const cached = this.cache.get(item.id, snapshot);
+    const cached = this.cache.get(item, snapshot);
     // A list planned under another scope than the item's now (a co-writer's first record since)
     // is planned again, so the list and the decisions on it agree.
     const planned = cached === undefined || item.author === undefined ? undefined : this.#plannedWhole.get(cached);
@@ -346,7 +377,7 @@ export class Planner {
     return Effect.map(this.of({ id: item.id, projectId: item.projectId, source, target, author: item.author }, snapshot.sourceSeq), (plan) => {
       const now = snapshotOf(plan, snapshot.plannedAt);
       if (sameSnapshot(now, snapshot)) {
-        this.remember(item.id, snapshot, plan);
+        this.remember(item, snapshot, plan);
         return { plan, stale: false, approximate: false };
       }
       const sourceMoved = now.sourceSeq !== snapshot.sourceSeq || (now.sourceHash ?? null) !== (snapshot.sourceHash ?? null);

@@ -390,6 +390,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 
 - Agents write SVG, PNG, Lottie JSON, downloads, scripts and notes under `workspace/`.
 - `fin asset add` hashes the file, copies it into `assets/` (write-once) and records `asset.add`. `fin asset update` creates a new version. *Amended 2026-11-17 (owner, plan 7G OD3, OD4): a file the user owns is linked in place, as professional editors link media; only a file from an agent's `workspace/` is copied into `assets/`, stored by content. `fin asset update` replaces the asset's file in place (same id); undo restores the old one.* *Decided 2026-11-19 (owner, D40): `asset.update` records a relative location `(root, relative path)`, never an absolute host path, from U2 stage 1.*
+  - *Amended 2026-11-18 (owner decisions OD11, OD12 on plan 7G):* `fin asset update` moves the font pins naming the asset to the matching faces of the new file (refused only when a pinned face is missing; undo puts the old file and pins back in one step), so `font.repin` is no longer the only op that moves a pin. A file changed on disk at its path is updated in place by the same op on the same path; there is no separate refresh op.
 - **Validation:**
   - SVG: sanitised, rendered by resvg.
   - Lottie: validated against the template-slot schema in v1. Raw Lottie comes after v1.
@@ -419,7 +420,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
    - entities: `c12`, `t1`, `m3`, `s7`, `face:2`
    - relative and time: `after:c12`, `+2s`, `12.4s`, `00:12.4`, `f300`
    - handles: `r:3`
-   - Resolved values are always echoed. A keyed retry, a lost answer found again or a rebased commit echoes what the commit made; a value the commit cannot tell (an edge once later edits moved it) is `null`, never a fresh plan's.
+   - Resolved values are always echoed. A keyed retry, a lost answer found again or a rebased commit echoes what the commit made; a value the commit cannot tell (an edge once later edits moved it) is `null`, never a fresh plan's. A keyed write looks its key up before planning: a committed key is answered from the commit alone (a retry's plan only shapes the echo and never fails the call), and a batch line echoes a committed op only when the op is provably its own (its line suffix, or the only op of its kind and target), never another line's.
 3. **Views:**
    - `fin view` (screenplay-style, `--budget`, `--range`)
    - `fin status`
@@ -436,6 +437,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 11. **Domain commands:** `fin asset`, `fin preset`, `fin gen`, `fin search`, `fin plugin search|info` (install is human-only by default).
 12. **One registry:** MCP tools and plugin command groups are generated into help, schema and MCP.
     - **Decided (owner, 2026-11-19; D54):** the command registry is the single source of `fin`'s contract: each command has a stable id, optional aliases with a deprecation window, and a declared output schema checked in tests; a gate fails on a rename without an alias. 7G builds it; not built yet.
+    - **Decided (owner, 2026-11-20; #331):** `fin look` with no `--size` fits the model's image limit, keeping the aspect; a named `--size` behaves as before. **Design (2026-11-20, #331), as built** (`crates/fin/src/commands/look.rs`): the limit is the long side in `packages/contracts/images.json` (`modelImage.maxSide`, 2000), compiled into `fin` (`images.rs`) and read by the built-in loop's side cap (agent spec §4.4), so the two cannot drift; `fin` scales the timeline's resolution down only (a timeline that fits sends no `size`, as before), the long side to the limit and the short side rounded half up, at least 1 (3840×2160 → 2000×1125). No new flag or output field: each frame's `width`/`height` says what was drawn. The `media.look` RPC is unchanged (no `size` is still the timeline's resolution).
 13. **Eval harness** scores CLI changes (§22).
 
 **Idempotency, waits and timeouts (owner decisions 2026-11-16, D3 and D4; Batch Q builds them).**
@@ -699,7 +701,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 
 - **Stack:** React 19, TanStack, Tailwind v4, Base UI primitives (forked from T3 and rethemed), `dnd-timeline` + `@dnd-kit/core`, the legacy timeline helpers adapted, virtualised items.
 - **State:** a store per subscription, fed by committed ops replayed through `fin-wasm`; selector reads.
-  - **Decided (owner, 2026-11-19; D50):** the server contract gains `project.list` and open/create by id (reopening sub-project 5 owner decision 20, "no project lists"; folder paths remain a local-server convenience), a `ClientContext` on agent prompts (selection, playhead, visible range), the patch-stream subscribe mode, pending ops in the WASM core and the presence channel (§6.6). Built: `project.list` and open by id (2026-11-19, #318) and the patch stream `patches.subscribe` (#320; sub-project 5 §9). Create without a folder is built too (2026-11-20, #318; owner decision: the first `server.projectRoots` entry, named after the project). Not built: the rest.
+  - **Decided (owner, 2026-11-19; D50):** the server contract gains `project.list` and open/create by id (reopening sub-project 5 owner decision 20, "no project lists"; folder paths remain a local-server convenience), a `ClientContext` on agent prompts (selection, playhead, visible range), the patch-stream subscribe mode, pending ops in the WASM core and the presence channel (§6.6). Built: `project.list` and open by id (2026-11-19, #318) and the patch stream `patches.subscribe` (#320; sub-project 5 §9). Create without a folder is built too (2026-11-20, #318; owner decision: the first `server.projectRoots` entry, named after the project), and `ClientContext`'s contract (#319; ids only, `branch`/`rev` with D41 by owner decision; delivery to the provider waits for 7G). Not built: the rest.
   - **Decided (owner, 2026-11-19; D53):** the UI gates what it shows on the principal's scopes, never on its kind.
 - **Layout (CapCut-inspired):**
   - **Left rail:** Media/Libraries, Templates, Captions, Text/Lottie, Effects, Audio, Generate, Plugins.

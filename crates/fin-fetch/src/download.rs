@@ -1,17 +1,22 @@
-//! One resumable download (4C Decision 32) into `<sha256>.part`, with `<sha256>.part.json`
-//! `{url, received}` beside it. A later attempt (in this process or another) at the same URL
-//! asks for the rest with `Range`; a server answering `200` restarts it. The body may never
-//! exceed the expected size, and the finished file must hash to the expected SHA-256.
-//! The caller holds the file's fetch lock.
+//! One resumable download (4C Decision 32) into `<dir>/<sha256>.part`, with
+//! `<dir>/<sha256>.part.json` `{url, received}` beside it. A later attempt (in this process or
+//! another) at the same URL asks for the rest with `Range`; a server answering `200` restarts
+//! it. The body may never exceed the expected size, and the finished file must hash to the
+//! expected SHA-256. The caller holds whatever lock keeps a second writer away.
+//!
+//! Under a model policy ([`Http::strict`]) a `Content-Range` whose end is not `size − 1` or whose
+//! total is not `size` fails at once, a body with another digest is never retried, and disk
+//! errors are retryable (plan 8C Decision 10).
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::cache::{FontCache, hash_file};
-use crate::http::{Failure, Http};
+use crate::http::Http;
+use crate::{Failure, hash_file};
 
 /// `part.json` is rewritten after this many bytes.
 const JSON_EVERY: u64 = 1024 * 1024;
@@ -22,15 +27,26 @@ struct PartInfo {
     received: u64,
 }
 
-/// What to fetch and where it must end up.
-pub(crate) struct Target<'a> {
+/// What to fetch and what it must be.
+#[derive(Debug, Clone, Copy)]
+pub struct Target<'a> {
     pub url: &'a str,
     pub sha256: &'a str,
     pub size: u64,
 }
 
-fn io_failure(e: &io::Error) -> Failure {
-    Failure::new("io", e.to_string(), false)
+/// `<dir>/<sha256>.part`.
+pub fn part_path(dir: &Path, sha256: &str) -> PathBuf {
+    dir.join(format!("{sha256}.part"))
+}
+
+/// `<dir>/<sha256>.part.json`.
+pub fn json_path(dir: &Path, sha256: &str) -> PathBuf {
+    dir.join(format!("{sha256}.part.json"))
+}
+
+fn io_failure(e: &io::Error, retry: bool) -> Failure {
+    Failure::new("io", e.to_string(), retry)
 }
 
 fn write_json(path: &Path, url: &str, received: u64) {
@@ -61,16 +77,17 @@ fn discard(part: &Path, json: &Path) {
     let _ = fs::remove_file(json);
 }
 
-/// Downloads `t` into the cache's `<sha256>.part` and returns its path once it is complete
-/// and verified. `progress(received, size)` follows the body.
-pub(crate) fn download(
+/// Downloads `t` into `<dir>/<sha256>.part` and returns its path once it is complete and
+/// verified (`part.json` is left for the caller to remove once the file is placed).
+/// `progress(received, size)` follows the body.
+pub fn download(
     http: &Http,
-    cache: &FontCache,
     t: &Target<'_>,
+    dir: &Path,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<PathBuf, Failure> {
-    let part = cache.part_path(t.sha256);
-    let json = cache.part_json_path(t.sha256);
+    let part = part_path(dir, t.sha256);
+    let json = json_path(dir, t.sha256);
     let mut received = resumable(&part, &json, t.url);
     let resumed = received > 0;
     if received < t.size {
@@ -88,14 +105,38 @@ pub(crate) fn download(
         Ok(h) if h == t.sha256 => Ok(part),
         Ok(h) => {
             discard(&part, &json);
-            // A resumed file may hold an earlier, different body: start afresh once more.
+            // A resumed file may hold an earlier, different body: fonts start afresh once more.
             Err(Failure::new(
                 "hashMismatch",
                 format!("{} has SHA-256 {h}, not {}", t.url, t.sha256),
-                resumed,
+                resumed && !http.strict(),
             ))
         }
-        Err(e) => Err(io_failure(&e)),
+        Err(e) => Err(io_failure(&e, http.strict())),
+    }
+}
+
+/// [`download`], retrying what [`Failure::retry`] allows: `backoff[i]` is the wait before
+/// attempt `i + 2` (so `[1 s, 4 s, 16 s]` is one attempt and three retries), each resuming from
+/// `part.json`. `sleep` waits (a test records the waits instead).
+pub fn download_with_retry(
+    http: &Http,
+    t: &Target<'_>,
+    dir: &Path,
+    backoff: &[Duration],
+    sleep: &mut dyn FnMut(Duration),
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<PathBuf, Failure> {
+    let mut attempt = 0;
+    loop {
+        match download(http, t, dir, progress) {
+            Ok(p) => return Ok(p),
+            Err(f) if !f.retry || attempt >= backoff.len() => return Err(f),
+            Err(_) => {
+                sleep(backoff[attempt]);
+                attempt += 1;
+            }
+        }
     }
 }
 
@@ -108,17 +149,24 @@ fn fetch_rest(
     received: u64,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<u64, Failure> {
+    let strict = http.strict();
     let body = http.get(t.url, received)?;
-    if body.start > 0 && body.total != Some(t.size) {
-        // Some CDNs range over another representation (a compressed one): start afresh.
+    let exact = body.total == Some(t.size) && (!strict || body.last == t.size.checked_sub(1));
+    if body.start > 0 && !exact {
+        // Some CDNs range over another representation (a compressed one): fonts start afresh;
+        // a model fetch fails at once.
         discard(part, json);
         return Err(Failure::new(
             "badRange",
             format!(
-                "{} ranges over {:?} bytes, not {}",
-                t.url, body.total, t.size
+                "{} ranges to {:?} of {:?} bytes, not {} of {}",
+                t.url,
+                body.last,
+                body.total,
+                t.size.saturating_sub(1),
+                t.size
             ),
-            true,
+            !strict,
         ));
     }
     let mut file = OpenOptions::new()
@@ -126,12 +174,12 @@ fn fetch_rest(
         .write(true)
         .truncate(false)
         .open(part)
-        .map_err(|e| io_failure(&e))?;
+        .map_err(|e| io_failure(&e, strict))?;
     // A `200` restarts from zero; a `206` continues at `received`.
     let mut received = body.start;
-    file.set_len(received).map_err(|e| io_failure(&e))?;
+    file.set_len(received).map_err(|e| io_failure(&e, strict))?;
     file.seek(SeekFrom::Start(received))
-        .map_err(|e| io_failure(&e))?;
+        .map_err(|e| io_failure(&e, strict))?;
     if body
         .length
         .is_some_and(|n| received.saturating_add(n) > t.size)
@@ -146,7 +194,15 @@ fn fetch_rest(
     }
     write_json(json, t.url, received);
     progress(received, t.size);
-    let result = copy_limited(body.reader, &mut file, &mut received, t, json, progress);
+    let result = copy_limited(
+        body.reader,
+        &mut file,
+        &mut received,
+        t,
+        json,
+        strict,
+        progress,
+    );
     let synced = file.sync_all();
     drop(file);
     write_json(json, t.url, received);
@@ -157,7 +213,9 @@ fn fetch_rest(
             format!("{} ended after {received} of {} bytes", t.url, t.size),
             true,
         )),
-        Ok(()) => synced.map(|()| received).map_err(|e| io_failure(&e)),
+        Ok(()) => synced
+            .map(|()| received)
+            .map_err(|e| io_failure(&e, strict)),
         Err(f) => Err(f),
     }
 }
@@ -169,6 +227,7 @@ fn copy_limited(
     received: &mut u64,
     t: &Target<'_>,
     json: &Path,
+    strict: bool,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<(), Failure> {
     let mut buf = vec![0u8; 64 * 1024];
@@ -191,7 +250,8 @@ fn copy_limited(
                 ));
             }
         };
-        file.write_all(&buf[..n]).map_err(|e| io_failure(&e))?;
+        file.write_all(&buf[..n])
+            .map_err(|e| io_failure(&e, strict))?;
         *received += n as u64;
         since_json += n as u64;
         if since_json >= JSON_EVERY {

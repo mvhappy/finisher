@@ -627,3 +627,567 @@ check beside the author one), `media/matte.ts`, `jobs/kinds/media.matteEncode.ts
    `same_scope` and the reprobe/matte error lists. Out of scope, a separate issue: the matte
    job's dedupe key `[kind, projectId, txId]` ignores the branch for an in-flight job.
 6. No escalation.
+
+## Task #351: the matte job's dedupe key holds the key's whole scope (D3) — tier: sonnet
+
+**Why.** `media.matte.encode` submits a `media.matteEncode` job whose `dedupe` is
+`[kind, projectId, txId]` (`apps/finisherd/src/jobs/kinds/media.matteEncode.ts`). The engine
+answers a submit with the owner's own active job of that key (`jobs/submit.ts`; owner = the
+principal's `{kind, id}`). While a job of a `txId` runs, the same key sent by the same owner for
+another branch, or under another stamped author (local runs share the `local` owner; several
+agent sessions may share one credential's owner), is answered by that running job: the second
+caller gets the first branch's or author's commit. The log replays hold the author, the kind
+and the branch since #305 and #340 (the source and records made before #351: decision 7); the
+in-flight job holds none of them.
+
+**Files.** `apps/finisherd/src/jobs/kinds/media.matteEncode.ts` (`dedupe`, module docs);
+`apps/finisherd/src/media/matte.ts` (docs); `apps/finisherd/test/media-matte.test.ts`; spec
+sub-project 5 §3.8, sub-project 6 matte (6D Task 17).
+
+**Steps.**
+- [ ] Test first (kind): `dedupe` of params that differ only in `branch`, or only in `author`,
+  differ; equal params give equal keys; no `txId`: none.
+- [ ] Test first (RPC, real engine and workers): two `media.matte.encode` calls with one `txId`
+  sent together, one on `main` and one on another branch (then: one under another author): two
+  jobs run; exactly one commits; the other is `IDEM_KEY_REUSED` in the store's shapes
+  (`{txId, rev, branch, requestedBranch}` or `{txId, rev, author, requestedAuthor}`); one matte
+  asset, no orphan file. The same scope twice together still shares one job.
+- [ ] `dedupe`: `[kind, projectId, txId, branch, author]` (decision 1).
+- [ ] Docs, spec notes "Design (2026-11-20, #351)", plan ticked.
+
+**Open design points.**
+1. *Where the scope is held.* (a) The dedupe key carries the resolved branch and the stamped
+   author: only a same-scope request shares the running job; another scope runs its own job and
+   is refused at its commit by the log replay (`matteFromLog`, `anotherBranch`) or by the store,
+   in the store's shapes with the winner's `rev`. Costs a second encode for a misused key. If the
+   first job fails, the second one commits (the key was never bound). (b) Keep the key; after
+   the submit answers another job of the `txId` (`taken` false), compare its `params.branch` and
+   `params.author` with the request's and refuse at once: no second encode, but no `rev` in the
+   details (nothing committed yet), the producer has already run, and a first job that later
+   fails has refused a request that could have committed. (c) Both. **Recommend (a)**: the job's
+   identity is the request's scope, and the existing two-owner path (two jobs, one record) is
+   already the race this falls into.
+2. *Keys of jobs in flight at upgrade.* An unfinished job keeps its old three-part key; a same
+   scope request after the upgrade runs a second job, which the log replay answers with the
+   first one's record (same author and branch) or which commits first and the old job's commit
+   is answered from it. **Recommend:** accept, no migration.
+
+**Decided (design review, 2026-11-20):**
+1. (a): `dedupe` is `[kind, projectId, txId, branch ?? "main", author ?? ""]`; the loser is
+   refused in the store's shapes with the winner's `rev`; (b) would refuse a request whose rival
+   later fails. Whichever job reaches its commit first binds the key.
+2. In-flight jobs at upgrade: accepted, no migration.
+3. Key values verbatim (`dedupe` is synchronous): the RPC always passes the resolved branch id;
+   the public `jobs.submit` refuses the kind (`JOB_KIND_UNKNOWN`, no `rpc: true`), and an internal
+   submit without `host` fails `prepare`.
+4. An absent author is `""`: an empty and a named author run two jobs; the second is answered from
+   the log (`anotherAuthors` skips an empty side, as the store does). One extra encode, the same
+   answer.
+5. Plan changes: the kind test's old key updated, with `branch` absent = `"main"` and `author`
+   absent = `""`; the RPC test gates the first job's commit until the second job is submitted (two
+   job ids); a hook-level test: a record on `main`, a job for another branch fails
+   `{txId, rev, branch, requestedBranch}` before placing a file; a first job that fails lets the
+   other scope commit; empty vs named author: two jobs, one record, one asset; both producers'
+   stagings gone. Docs: `matte.ts` "another job of this key's scope", the kind's header, the spec
+   note says a misused key costs a producer run and an encode (and counts against the owner's job
+   limit). No change to `matteFromLog`, `onSucceeded` or `submit.ts`.
+6. No escalation.
+
+**Decided (design review of the code review, 2026-11-20):**
+7. The scope is branch, author and args hash: another `source` under the same key joined the
+   running job and was answered with the first matte (the `asset.add` names no source). The
+   server makes the hash (`matteArgsHash(source)`: `blake3:` of `{cmd: "media.matte.encode",
+   args: {source}}`, the store's form), from `p.source` at the commit and `req.source` in the
+   RPC's replay; not a job param (`MatteEncodeParams` is closed and carries `source`), no
+   payload field. The commit carries it, so the store's `same_args_hash` refuses a racing
+   commit; `matteFromLog` compares it after the shape (`anotherArgs`, `{txId, rev,
+   committedOps}`); a record without one answers as before. `dedupe` gains `source`.
+8. A replayed job answered or refused from the log leaves its pre-crash file: follow-up #363.
+9. The RPC test's commit gate waits for both matte submits to return and fails on a timeout;
+   author and source pairs run under it.
+
+## Task #353, #354, #356: review authors follow-ups (arch D42) — tier: sonnet
+
+**Why.** Three follow-ups of #307 (merge 2e67ce746) in the 5E review workflow, sharing
+`reviews/workflow.ts`/`rederive.ts`, one branch and one landing.
+- #353: `ReviewWorkflow.#reopens` reopens a `changesRequested` item for the source branch's
+  author by comparing `branch.createdBy` with `authorOf(principal)` (`agent:<sessionId>`). A
+  session's root is created with `author: sessionAuthor` of that session (`openSession` calls the
+  registry directly), and a session's own branches carry the chain's stamp `sessionAuthor(s)`, so
+  for a session only the requester rule reopens.
+- #354 (2): an open author-less item a session requested for its own root before reviews
+  migration 0003 stays author-less; since #307 `notOwnBranch` requires `item.author ===
+  sessionAuthor(s)`, so auto merge never takes it (even on an unshared root), and the session's
+  next `review.request` for its root finds no open author item and opens a second item beside it.
+- #354 (1): a co-writer that ends without asking for a review has no author item; its records
+  reach the target only through an author-less item a person asks for or re-derivation opens
+  (at project load). An item naming another author needs `review.request {author}` (a contract
+  addition) or a server-side open.
+- #356: `rederive` reads the project's items once before its loop; an author item opened while
+  it plans an earlier branch is unseen, so it can open a redundant author-less item.
+
+**Files.** `apps/finisherd/src/reviews/workflow.ts` (`#reopens`, `request`),
+`reviews/store.ts` (an `adopt` / `setAuthor` write, if decision 2a), `reviews/rederive.ts`;
+tests `test/reviews-authors.test.ts`, `test/reviews-rederive.test.ts`,
+`test/reviews-workflow.test.ts`; spec sub-project 5 §8.1/§8.2 "Design (2026-11-20, #353/#354/#356)".
+
+**Open design points.**
+1. *#353 reopen by the branch's author.* (a) `createdBy` matches `authorOf(p)` **or**
+   `c.session?.author` (keeps today's parent-reopens-child match, adds the session itself).
+   (b) Only `c.session.author` for a session (drops the parent match). **Recommend (a)**: the
+   parent match is existing behaviour and a parent may already merge its child's branch (7B).
+2. *#354 (2) pre-0003 author-less items.* (a) **Adopt:** on `review.request` from a session for
+   its own root, when the author has no open item but the pair has an open author-less item
+   whose `requestedBy.principal` is this caller (`principalKey`), set its `author` (one store
+   write, the unique open-pair index allows it as no open author item exists) and replan it
+   (`#replan`, reopening it per `#reopens`); answer `existing: true`. Comments, accepts and the
+   id survive. After 0003 a session never asks author-less for its own root, so only a pre-0003
+   item (or one asked before a co-writer joined, i.e. none in a release) matches. (b) Supersede
+   it at the session's next request and open the author item (loses comments and accepts).
+   (c) Adopt in a migration 0004 (requestedBy is JSON and the principal is not the session's
+   author: the server cannot map it without the agent store, so not in SQL). **Recommend (a).**
+   Auto merge's `notOwnBranch` stays strict (an author-less item is never the session's).
+3. *#354 (1) an ended co-writer's records.* (a) No contract addition: record in the spec that
+   such records are reviewed through a whole-branch item (a person's request, or re-derivation),
+   and that the parent's strict author item excludes them; close the part as documented.
+   (b) At a writer's end with open records of its own and no review of its own (the
+   `sessionEnded` check), when the root has another recorded writer, the server opens that
+   author's item (`requestedBy: system:finisherd`, as re-derivation) so it shows up in the
+   inbox; a sole writer keeps today's behaviour. (c) `review.request {author}` for a person and
+   for a live writer of the root (contract addition: owner). **Recommend (a)**; (b) is the
+   no-contract alternative if the gap matters before an owner call on (c).
+4. *#356 re-check.* (a) In `rederive`, re-read the pair's items and recompute `seen`/coverage
+   in the same synchronous step as `store.open` (one `Effect.sync`: nothing interleaves on the
+   event loop, the plan is the one already made). (b) A store-level `openUnlessCovered` inside
+   the store transaction. **Recommend (a)**: the coverage needs the planner's scope (agent store
+   reads), not SQL; a sync step is atomic in-process.
+
+**Steps.** Test first for each: a top-level session's `changesRequested` author-less item on
+its root reopens on its own request (#353); a pre-0003 author-less item (written directly with
+no author) is adopted by the session's request, keeps its comments, and then passes
+`notOwnBranch` (#354); an author item opened during re-derivation's plan of the branch makes it
+skip that branch (#356, a planner whose `now` opens the item before answering). Then the
+fixes, spec notes, the full set.
+
+**Decided (design review, 2026-11-20):**
+1. #353: `#reopens` matches the source's `createdBy` against `authorOf(p)` (non-session
+   credentials) **or** `c.session?.author`, for **author-less items only**; an author's item stays
+   reopenable by its author or requester. No parent-reopens-child match exists or is added (a
+   co-writer's root was made by its parent, which must not reopen the co-writer's item).
+2. #354 (2): adopt. `request` looks up the author item first (it wins; the orphan is left);
+   else `store.adopt(id, author, by)` in one store transaction re-checking open, `branchReview`,
+   `author IS NULL`, `requestedBy.principal === by` and no open author item of the pair (else
+   that item); recorded as a `refreshed` event `{reason: "adopted"}` (no new event kind); the
+   cached whole-branch plan evicted; then `#replan` (reopening per `#reopens`). Accepts on a
+   co-writer's origins stay recorded but inert (scope filters them).
+3. #354 (1): documented, no contract addition: an ended co-writer's records are reviewed by an
+   author-less item (a person's request, or re-derivation on a credential-made root; a root on a
+   person's branch is never re-derived). `review.request {author}` filed for the owner.
+4. #356: re-read the pair's items after the plan and recompute both `seen` and the coverage
+   right before `store.open`, with no yield between (synchronous `node:sqlite` calls); this also
+   stops reporting an author-less item opened during the plan as `made`.
+Plan changes: tests per the review (refresh by the root's session reopens a person's/re-derived
+author-less item; a try's request reopens a person's item; the parent does not reopen a
+co-writer's author item nor a child's root's item; adoption negatives: a person's, a re-derived,
+another session's item, a non-root source; author item wins; adopted item open, same id and
+comments, `adopted` event; an accept on a co-writer's origin is not merged; then `notOwnBranch`
+passes; rederive: an author-less item opened during the plan is neither duplicated nor in
+`made`). Spec: sub-project 5 §8.1/§8.2, sub-project 7 §6.5. Follow-up issue: `rederive`'s outer
+`catchDefect` answers `[]` after items were made.
+
+## Task #352: archive a shared, fully merged branch at its last writer's end (arch D42) — tier: sonnet
+
+**Why.** Since #307 (merge 2e67ce746) a review merge archives a **shared** source (two or more
+session authors among the fresh plan's source records, the agent store's recorded writers and
+its live writers) only when none of its writer sessions is live (`reviews/merge.ts`
+`archiveIfFinished`, sub-project 5 §8.2). When the last writer ends later, nothing archives the
+branch although nothing is left to merge; it stays active until a person archives it.
+
+**What exists.** `archiveIfFinished(w, c, item, idemKey, retry)`: source made by a credential
+(`agent:`/`mcp:`), not archived; a fresh plan of `item.source` into `item.target`, not
+truncated, no entry `willMerge|dependsOnSkipped|conflict`; not shared-with-a-live-writer;
+`branchSet {archived: true}` (txId `<idemKey>.archive`, the merger's author); re-reads live
+writers and un-archives for one that joined; `observeArchived`. The agent runtime calls
+`ReviewLink.sessionEnded(s)` for every end (`runtime.ts`); it already plans the root into its
+fork parent for `branchReady`. `ReviewWorkflow.liveWriters`, `planner.recorded` are bound.
+A co-writer joins only through a live writer of the root (#306), and an archived root refuses a
+join (`BRANCH_ARCHIVED`, both looks), so after the last writer's end no writer can appear.
+
+**Files.** `apps/finisherd/src/reviews/merge.ts` (the plan condition shared), a new
+`reviews/archive.ts` if merge.ts grows (it is 235 lines), `reviews/workflow.ts` (a method the
+agent side calls), `agent/review-link.ts` (`ReviewPort.archiveFinished`, `sessionEnded` calls
+it), tests `test/agent-cowriter-review.test.ts`, `test/reviews-authors.test.ts`; spec
+sub-project 5 §8.2 (replace "Nothing archives ... (a follow-up issue)"), sub-project 7 §5.1.
+`runtime.ts` untouched (parked branches).
+
+**Open design points.**
+1. *Trigger.* (a) `ReviewLink.sessionEnded`, for every end reason including `deleted` (the
+   condition is the branch's, not the session's work), after the `branchReady` check, in the
+   same tracked task. (b) Only non-deleted ends. **Recommend (a).**
+2. *Which target.* (a) The target of the root's newest `merged` `branchReview` item (author or
+   not), and only when the root has no open `branchReview` item (an open one archives at its
+   own merge, or a person decides); a root that was never merged by a review is left alone (no
+   review, no archive: as for a sole writer today). (b) The fork parent, whatever was reviewed
+   (the issue's wording): archives a branch nobody reviewed when its records happen to be on the
+   parent. **Recommend (a)**: it completes exactly the archive the merge deferred.
+3. *Scope.* (a) Any root whose last writer ended and that meets 2 (shared or not; a sole
+   writer's merge already archived it unless records were left, which still block). (b) Only
+   shared roots (two or more recorded writers). **Recommend (a)**: one rule, "archived when
+   fully merged and no writer is live"; (b) differs only in an edge (a sole writer whose left
+   records were later dropped), where archiving is also right.
+4. *Who and idempotency.* `branchSet {archived: true}` with author `system:finisherd`, txId
+   `<sessionId>.end.archive` (one per ended session; a replay answers the stored record);
+   `observeArchived(projectId, branch, "system:finisherd")`. No restore step: no writer can
+   join a root with no live writer (see What exists). The live-writer read happens after the
+   session's end is applied, so the ending session is not counted.
+5. *Two writers ending together.* Both ends run the check; each sees no live writer once both
+   are ended; the second `branchSet` on an archived branch: skip when already archived (as the
+   merge's retry does). No lock needed: a duplicate archive is a no-op.
+6. *Failure.* Best effort, never fails the end; a warning on stderr (the link's `#quiet`).
+
+**Steps.** Test first (`agent-cowriter-review.test.ts`): parent and co-writer write the root;
+the parent's author item merges while the co-writer is live (not archived, as today); the
+co-writer's records reviewed and merged by the whole-branch item; the co-writer ends → root
+archived, conflict items superseded; variants: an open item left → not archived; a record left
+→ not archived; never merged → not archived; deleted end → archived. Then the code, spec notes,
+the full set and `pnpm e2e`.
+
+**Decided (design review, 2026-11-20):**
+
+1. Trigger: (a), every end reason including `deleted`. Verified: `runtime-engine.ts` `apply` runs `store.apply` (status `ended`) before `after`, and `runtime.ts:442` calls `sessionEnded(applied.session)` from `after`; `liveRoots` is `status != 'ended'`, so the ending session is never counted. The delete path also goes `#endIn("deleted")` -> `apply` -> `after`, so `sessionEnded` is reached before `store.delete`. The plan's "after the branchReady check, same tracked task" is wrong as written, see plan change A.
+2. Target: (a), the newest `merged` `branchReview` item with `source == root` (order by `closedAt`, tie by id), and only when no `branchReview` item of that source is in `REVIEW_OPEN_STATES` (any target, any author). The fork parent is wrong for a root reviewed into another target, and would archive a never-reviewed branch. A root merged only by plain `history.merge` is left alone.
+3. Scope: (a), one rule. Reuse merge.ts's conditions without the `shared` test: created by `agent:`/`mcp:`, state `active`, fresh plan not truncated, no `LEFT` entry, `liveWriters` empty.
+4. Who and idempotency: author `system:finisherd`, txId `<sessionId>.end.archive`. This is sound: `ended` is final, so there is one end and one root per session, and `same_scope` binds a `branchSet` key to its author and branch. No restore step is needed. Verified: the only `openSession` caller is `runtime.ts:261`, and `root` is set only by `subagents.childOf` with `coWriter`, which needs a parent that is not ended and is itself a writer (`claimRoot`: `writers.includes(joiner.parent)`); `rpc.ts` refuses `coWriter` from a non-session; `ended` absorbs every event, so no resume. A joiner recorded before the last end counts as live (`starting`), so no archive. A joiner recorded after it fails its second `claimRoot` (`SESSION_ENDED`) and `rootNotArchived`.
+   - Correct the plan's wording: `claimRoot` itself admits a parentless joiner on a root with no writers; the guarantee comes from no caller passing `root` without a parent. Say so in the spec note.
+   - The plan omits the `CallMeta`. Use actor `{kind: "system", session: s.id}` with a guard `allowBranches: [root]` and `denyBranches` the policy's protected ids, as `reviews/auto-merge.ts:159` builds its guard. A refusal means not archived.
+5. Two writers ending together: as planned. Each check reads `liveWriters` after an await, so the later end sees none. Skip when the state is already `archived`, and call `observeArchived` only after this call's own archive (as the merge retry does not claim a person's archive).
+6. Failure: best effort through `#quiet`, never failing the end. The archive step must have its own catch so a failed branchReady plan does not skip it, and the reverse.
+
+Plan changes:
+- A. `sessionEnded` restructure (blocker for the main test). It returns early today for `deleted`, for a session with a review of its root recorded (the plan's main scenario: the co-writer asked for a review), for no `session_txs` rows, and for a root that is not open into its parent. The archive check must be a separate step run for every end with a `rootBranch`, not placed behind those returns. It should take `projectId`, `rootBranch` and `id` from the `Session` argument only, because after a delete the session's rows are gone when the async task runs.
+- B. Put the rule in `reviews/archive.ts` (`archiveAtLastEnd(w, projectId, branch, sessionId)`), sharing `CREDENTIAL_AUTHOR`, `LEFT` and the plan condition with merge.ts. Expose it as `ReviewWorkflow.archiveFinished` and `ReviewPort.archiveFinished`. `review-link.ts` is 260 lines, so there is room.
+- C. Known gap, to document in the §8.2 note rather than fix here: `openSession`'s failure path (`credentials.ts:470`) ends a recorded session with `store.apply` directly, so `after` and `sessionEnded` never run. If the last real writer ends while a co-writer is recorded but its open then fails, that end sees a live writer and nothing checks again. The same holds for a crash between an end and its check. The branch stays active for a person, as today. Closing it needs `runtime.ts` or a load-time sweep; file a Gitea follow-up rather than widen #352.
+- D. Extra tests:
+  - the ending session had requested a review of its root (early-return path) -> archived;
+  - two merged items with different targets -> the newest one's target decides;
+  - an open author item of another writer -> not archived;
+  - root already archived by a person -> no write, no `observeArchived` attributed to the system;
+  - a deleted end whose own unmerged records remain -> not archived (the plan has `willMerge`);
+  - both writers ending in one tick -> archived once;
+  - protected source -> refused, the end succeeds, warning only;
+  - the `branchSet` record carries author `system:finisherd`, and fin-store accepts it. No existing log record with that author was found (auto-merge writes `policy:autoMerge`; `system:finisherd` is so far only a review-item principal), so this must be asserted, not assumed;
+  - a sole-writer root with nothing left after a later drop -> archived at its end (scope a).
+- E. Spec: in sub-project 5 §8.2 (the #307 note at line 1273) replace "Nothing archives ... (a follow-up issue)" with the rule, the txId, the actor, the "no restore" argument as corrected in 4, and gap C. In sub-project 7 §5.1 and the `review-link.ts` header, say the end also runs the archive check, for `deleted` too.
+
+Escalation: none. All points are decidable from the code and the existing owner decisions. Gap C is a documented residual with a follow-up issue, not an owner decision.
+
+**Decided (design review, 2026-11-20, #352 round 2):** A, B, C, D accepted with amendments.
+1. A: drop compensation, the `.end.unarchive` key and the `stillDone` re-plan. Keep one post-write read of the root's state, for the answer only: archived → `observeArchived(SYSTEM)` and `true`; not archived → `false`, no observe (a replay of the key after a person's restore: fin-store's dedupe answers the stored record before `plan_set`). A failing read fails without observing (the link's `#quiet` warns); nothing to undo.
+2. B: error `CONFLICT` with `details {reason: "headMoved", branch, expectHead, head}`, no `conflicts` list, fix "read the branch again" (no stale-head refusal to reuse; `CONFLICT` + `details.reason` is the convention; no new code: `output_codes.rs` and `console/exit-codes.ts` are on u2-s1).
+3. B edit: `#[serde(default)] pub expect_head: Option<u64>` on `BranchSet`; in `plan_set` after `ctx.guarded(&info)?` and the `main` refusal, before "nothing to change": `if let Some(e) = r.expect_head && ctx.head(&info.id)?.rev != e` → CONFLICT. The root's own head (the record lands on the parent's log, so an archive/restore never moves it). u2-s1 touches only the `id_number` import and the `try-<n>` name lines in create.rs. ~15 `BranchSet { .. }` literals in `crates/fin-store/tests/*.rs` and `fin-node/src/tasks.rs` get `expect_head: None` (u2-s1 edits `tests/write_outcome.rs`: one line there). One line in the doc comment's error order.
+4. B TS: `BranchSet` is not generated; `BranchSetPayload` (`packages/contracts/src/history.ts`) stays unchanged (no public `expectHead`). `archive.ts` passes `expectHead: plan.source.seq` through `w.engine.write`, returns `false` before writing when `root.head !== plan.source.seq`; on failure `CONFLICT {headMoved}` → `false`, `INVALID_OP` with `details.archived === true` → `false` (no re-read), else fail.
+5. C: shared/exclusive per `projectId\0sourceId` on `ReviewWorkflow` (in-process, like `#busy`): requests shared (a count), the archive exclusive (a flag plus a `Deferred`). Request waits, never refuses early: after `resolveBranch`, in one sync step: archiving → await its `Deferred` and re-check; else count++; release in `acquireUseRelease`; then its existing archived check answers exactly (a failed archive never yields a spurious "archived"). Wrap the public `request` only (the recursive `self.request` is count-reentrant; no deadlock: the flag is set only at count 0). Archive refuses, never waits: one final sync step with no yield after the plan and `liveWriters`: re-read the root's items (none open, same newest merged target), count 0, set the flag; write; clear the flag and resolve the `Deferred` in `ensuring`. Count > 0 → `false`, no write.
+6. New residual (document): a request in flight at the end that then opens nothing (its plan failed) leaves the root active with nothing checking again — same class as gap C (#367; a load-time sweep closes both).
+7. `rederive` must be covered: wrap each branch's plan-and-open in the same request mark and re-read the branch's state under it (skip if archived). `store.adopt`/`#replan`'s reopen act only on open items (already blocking). `mergeConflict`/`pluginSuggestion` opens are out of scope.
+8. D accepted, plus a documented residual: `expect_head` covers the root only; an undo/revert of the merge on the target between the plan and the write leaves an archived root with records left (as `archiveIfFinished` today); no expected target head (a busy `main` would refuse spuriously).
+Tests: fin-store `tests/branches.rs`: expect_head equal archives; a commit first → CONFLICT/headMoved, no record; None as today; a replayed txId with a stale expect_head answers the stored record; archive and restore do not move the head. finisherd: a commit to the root between plan and write (gate the planner) → not archived, no unarchive record; a request gated mid-plan while the end runs → archive `false`, item opens on an active root; a request starting during the archive write waits then gets `INVALID_REQUEST {reason: archived}`; the same with the write failing → the request proceeds and opens; an item opened between the first read and the final step → not archived; a rederive gated mid-plan across the archive opens no item on the archived root; a person archives then restores before a replay of the end → `false`, no observe, conflict items still open; a failing post-write read → the end succeeds, a warning, the root stays archived; the mark is released after a failed or interrupted request (a later end archives). Delete the round-1 compensation tests.
+Escalation: none.
+
+## Task #349: a spawn racing its parent's end carves from the ended parent — tier: sonnet
+
+**Why.** `Subagents.childOf` checks the parent is live before `openSession`; the transaction
+that records the child and carves (`AgentStore.createSession` → `ledger.carve(parent, child,
+carve)`) does not. A parent's end settles its carve in the same transaction that writes
+`ended` (`store.ts` `apply`: `settleCarve` then `setState`); its settle passes the carves it
+holds for children recorded **before** it to its parent (`carve.ts` `settleIn` → `pass`), so
+only a child recorded **after** the parent's end leaks. The top loses nothing (the parent's settle
+already returned its reservation); the late child's carve is reserved on the ended parent's
+ledger, nobody settles it again, and the child's spend is charged there, outside the root's
+accounting. `subagents.adopt` then stops the child and the spawn fails, but it only interrupts a
+forked child, so a person could resume it and it would spend outside the root's budget. `agent/store.ts` is exactly 600 lines and changed by parked branches
+(sp7g-b3-batch, sp7g-d9-model); `store-tables.ts` (`DbLedger`) and `carve.ts` are not.
+
+**Options.**
+1. *Where.* (a) `DbLedger.carve` (`store-tables.ts`), inside the same `control.db`
+   transaction (`createSession`'s, nesting as a savepoint): read the parent's `sessions.status`;
+   `ended` or missing → `SESSION_ENDED {sessionId: parent}` "the parent session ended before its
+   child was recorded", fix "start a new session"; the throw rolls back the child's row
+   (`openSession` then archives the branch made for it, `unmade`). `MemoryLedger` has no sessions
+   and keeps no check (tests only). (b) In `AgentStore.createSession` (the issue's wording):
+   over the line cap, on a file the parked branches change. **Recommend (a).**
+2. *Interrupted or idle parents* are live: only `ended` refuses (an interrupted parent may be
+   resumed and settle later, passing the child's carve as today).
+3. *Every child carves* (`childOf` always passes a carve), so the check covers forks and
+   co-writers; a child with no carve (none in this server) is not checked.
+
+**Steps.** Test first: a spawn paused before its record (a deferred `createSession` or a store
+hook), the mid-level parent ended meanwhile (its carve settled to the top), the child's record
+fails `SESSION_ENDED`, no `budget_carves` row for it, the top's `reserved` back to before; the
+spawn answers the error and its branch is archived. Then the code, spec sub-project 7 §13.1
+note, the full set.
+
+**Decided (design review, 2026-11-20):**
+
+1. **(a) The check goes in `DbLedger.carve`.** Verified in code:
+   - `createSession` runs the insert and `ledger.carve` in one synchronous `cs.tx`; `apply` runs `settleCarve` then `setState` in another. Neither can interleave with the other, so reading `sessions.status` inside `carve`'s nested tx is atomic with the child's record.
+   - The throw rolls back the child's row; `openSession`'s `tapError` then runs `unmade`.
+   - `store.ts` line 99 is the only caller of `carve`.
+   - Put the read in `DbLedger.carve` before `carveIn`, as a prepared `SELECT status FROM sessions WHERE id = ?`. `carve.ts` stays unchanged. `store-tables.ts` is 425 lines, so the cap is not at risk.
+   - Error: `SESSION_ENDED {sessionId: parent}`, the same details shape as `credentials.ts` line 292.
+2. **Agreed: only `ended` or missing refuses.** An interrupted, idle or in-memory "ending" parent settles later, and `settleIn`'s `pass` hands the child's carve up.
+3. **Agreed.** A child without a carve is not checked.
+
+**The plan's claim holds, with one correction to its "Why".**
+- A child recorded before the parent's end is passed up by `pass`; only one recorded after it leaks.
+- The top does not lose anything: the parent's settle already returned its reservation.
+- The actual leak is that the child's carve is reserved on the ended parent, and the child's spend is charged there at its settle, never to the top. `adopt` only interrupts a forked child (`parentEnded`), so a person can resume it and it spends outside the root's budget.
+- A deleted parent takes the same refusal: today it fails `BUDGET_EXCEEDED`, or passes with a carve of 0 and writes a `budgets` row for a gone session.
+
+**Plan changes:**
+- Reword the "Why" as above.
+- Test assertions: besides no `budget_carves` row, assert no `sessions` or `budgets` row for the child, the ended parent's `reserved` unchanged, and the top's `used`/`reserved` equal to after the parent's settle. The plan's "top's reserved back to before" holds even without the fix, so on its own it proves nothing.
+- Add tests for: a deleted parent gives `SESSION_ENDED`; an interrupted parent still carves; a co-writer child (no branch made, nothing to archive, the root's claim unaffected).
+- Spec: a note in sub-project 7 §13.1, and one line in `carve.ts`'s header ("Reserved with the child's record: … an ended or gone parent is `SESSION_ENDED`").
+
+**Escalation:** none.
+
+## Task #339: `fin` learns its stamped author from `auth.whoami` (D3) — tier: sonnet
+
+**Why.** Under an agent or MCP credential the server stamps the author of every record
+(`chain.ts` `stampAuthor`, `authorOf` / the agent runtime's `agent:<role>:<session>`), so `fin`
+cannot compare the record a key names with its own author: a keyed replay `fin` answers from
+`tx.get` (a real run, a `--dry-run`, a lost answer) is answered without the principal check
+(sub-project 5 §3.8 known limit). **Owner decision (2026-11-20): option (a)** — `auth.whoami`
+gains an optional field naming the author the server stamps for this caller; `fin` asks once,
+only when a keyed lookup finds a record, and refuses a replay of a record that is not the
+caller's own.
+
+**Files.** `packages/contracts/src/auth.ts` (`AuthWhoamiSuccess`); `apps/finisherd/src/chain/chain.ts`
+(one function for the stamped author), `apps/finisherd/src/handlers.ts` (`auth.whoami`);
+`crates/fin/src/backend.rs` (`Backend::stamped_author`, `Online`), `crates/fin/src/commands/mod.rs`
+(`another_authors`), `crates/fin/src/commands/builder.rs`; tests
+`apps/finisherd/test/` (whoami), `crates/fin/src/commands/idem_author_tests.rs`,
+`crates/fin/tests/agent_session.rs`; spec sub-project 5 §3.8, sub-project 4 §3.11, the
+`auth.whoami` contract notes (sub-project 5 §4.x).
+
+**Steps.**
+- [ ] Test first (server): `auth.whoami` as an agent session answers `author` equal to the
+  author its commits carry (`agent:<role>:<session>`); as an MCP / plain agent credential
+  `agent:<id>` / `mcp:<id>`; as `local` and `console`: no `author`.
+- [ ] Test first (fin unit): stamped, the backend names an author: another author's record is
+  `IDEM_KEY_REUSED {txId, rev, author, requestedAuthor}` (real run, dry run, lost answer), nothing
+  sent; its own record answered; a backend that names none (older server) answers the record as
+  today; `auth.whoami` asked at most once per run, and not at all when no record is found.
+- [ ] Test first (fin integration, `agent_session.rs`): an edit key committed by another
+  principal, retried by a session (and with `--dry-run`): refused, head unchanged.
+- [ ] Contract: `author: optionalKey(String)`; server: shared `stampedAuthor(principal, hooks)`
+  used by the chain's stamp and by `auth.whoami`.
+- [ ] fin: `Backend::stamped_author()` (default `None`; `Online` asks `auth.whoami` once, cached);
+  `another_authors` takes the author to compare with: `self.author` without a credential, the
+  stamped one under one, none (skip) when the server does not name it.
+- [ ] Spec notes "Design (2026-11-20, #339)"; the §3.8 known limit becomes built.
+
+**Open design points.**
+1. *A failing `auth.whoami`* (connection lost, refused) after a record was found. (a) Fail with
+   that error (fail closed: the replay is not answered unchecked). (b) Answer the record as
+   before. **Recommend (a)**, except in the lost-answer path where the original in-flight error is
+   kept (the outcome is unknown either way).
+2. *Older server* (no `author` in the answer). (a) Answer the record as today. (b) Refuse.
+   **Recommend (a)** (owner decision: additive, D39).
+3. *Where the author comes from on the server.* (a) One function shared with the chain's stamp, so
+   whoami can never name another author than the records get. **Recommend (a).**
+
+**Decided (design review, 2026-11-20):**
+1. A failing `auth.whoami` after a record is found fails closed with its error; in the
+   lost-answer path the original in-flight error is kept.
+2. An older server (no `author` in the answer) answers the record as today (additive, D39).
+3. One `stampedAuthor(principal, hooks): string | undefined` in `chain/policy.ts`, `undefined`
+   unless `stampsAuthor(p)`, used by the chain's stamp (`chain.ts`), `auth.whoami` and the plugin
+   command host (`plugins/host/command-rpc.ts`), so whoami can never name another author.
+4. Present for every stamped kind (`agent`, `mcp`, `device`, `plugin`).
+5. `fin` asks only under a credential (`author_stamped()`); without one it compares its own
+   author with no RPC, and never falls back to its own author under a credential.
+6. `Backend::stamped_author() -> Result<Option<String>, CoreError>` (default `Ok(None)`);
+   `Online` caches a successful answer only.
+7. `requestedAuthor` is the stamped author (the store's shape).
+8. `fin whoami` unchanged (it prints the handshake's principal, never calls `auth.whoami`).
+9. Other `tx.get` users (`history.rs`, `try_cmd.rs`) unchanged: they resend with the key and the
+   store's `same_author` decides; the spec note says so.
+10. Plan changes: server tests compare whoami's `author` with the `tx.author` a caller's real
+    commit carries (session, plain agent credential, mcp; `device` named; `local` and `console`
+    absent); fin unit tests for a failing whoami (first lookup, real and dry; lost answer), no
+    whoami unstamped, `TX_SET_ASIDE` first, an empty-author record skipped, an error not cached,
+    the nameless-server case; fin integration with an mcp credential (own key answered, another
+    principal's refused, `--dry-run` too) and a session's own keyed dry run answered. A
+    credential without `server.read` gets `SCOPE_DENIED` from whoami: its keyed replays fail
+    closed (documented, the error's fix names `server.read`). Docs: sub-project 5 §3.8 and its
+    RPC table, the `AuthWhoamiSuccess` comment, sub-project 4 §3.11 note, stale "#339 asks"
+    comments. `handlers.ts` is near the 600-line cap: about one line there.
+11. No escalation. Note for the owner (not blocking): a credential minted without `server.read`
+    loses keyed-replay answers (fail closed).
+
+## Task #355: review merges pin the source generation — tier: sonnet
+
+**Why.** `review.merge` (`reviews/merge.ts` `mergeReview`) checks a fresh plan
+(`Planner.standing`, and for an author's item `ownOrigins` → `REVIEW_STALE {scopeChanged}`),
+then calls the store's merge with `include` (origin roots) and `sourceUpTo`
+(`fin-store` `history_ops/merge.rs` `MergeReq`, `fin-core` `history/limits.rs` `MergeLimits`).
+Between the fresh check and the store's write transaction (two awaits; another RPC or an
+imported sync pass can run) a rewind can replace a listed record with another of the same
+origin (another author's, or other content), and the merge copies it. A rejection's `drop`
+(`close {rejected}`) has the same window. Applies to whole-branch items too. Second, smaller
+part: in `archiveIfFinished`, a failed restore followed by a failed branch read answers
+`archived: false` and skips `observeArchived` (a double failure). Recorded in sub-project 5
+§8.2 Design (#307) as an accepted limit.
+
+**Options.**
+1. *Fix or document.* (a) Fix in the store (below). (b) Close as documented: the window is an
+   in-process gap between two awaits; a rewind needs an imported sync pass (sub-project 4 §3.6)
+   that rewrites the source's records exactly then; every earlier read (view, decide, the fresh
+   check) already refuses a swap. **Recommend (a) only if small** (see 2a); else (b).
+2. *How the store pins.* (a) `MergeLimits.expect: Option<&BTreeSet<String>>` — the txIds of the
+   source-branch records the review's fresh plan listed under `include` (`ReviewEntry.tx_id`):
+   a candidate of the source branch itself whose txId is not in it is left out
+   (`notIncluded`, so a dependent is `DEPENDS_ON_SKIPPED`, a conflict, and nothing is written:
+   `REVIEW_HAS_CONFLICTS`); ancestors' candidates unaffected. Same for `drop` (`DropReq.expect`).
+   Plumbed through fin-node `merge`/`drop` (`expect?: string[]`, at most `MAX_INCLUDE`) and the
+   TS engine port. Covers author and whole-branch items. (b) `MergeLimits.author` (only
+   candidates by the item's author): author items only, and a merge that silently leaves a
+   swapped record out. (c) Per-origin record hashes: no hash on `ReviewEntry`; more plumbing.
+   **Recommend (a).**
+3. *A left-out swapped record.* (a) As any `notIncluded` with dependents: a conflict, the
+   merge writes nothing; without dependents it is left on the source and the merge lands the
+   rest (the item merged, the record reviewed later: re-derivation / a new item). (b) Refuse the
+   whole merge with `REVIEW_STALE {scopeChanged}` when any expected-mismatch candidate exists
+   (needs a new store error or report field). **Recommend (a)**: no new error, safety holds
+   (nothing unreviewed is copied).
+4. *The double failure.* (a) Leave it, noted in the spec (both a `branchSet` and a branch read
+   must fail; the item's merge succeeded; a person's next `branch.set` or the next merge's
+   archive observes it). (b) On a failed read after a failed restore, answer `archived: true`
+   and call `observeArchived` (may supersede conflict items of a branch that is not archived).
+   **Recommend (a).**
+
+
+**Decided (design review, 2026-11-20):**
+
+1. **Fix in the store, but not with txId pinning: pin the source branch's generation.** The window is close to unreachable: a rewind needs an `AppliedLineLost` import pass (sub-project 4 §3.6.2 step 6a; leased folders only, never a sync folder) landing between the fresh plan's read and the merge's write transaction, and the winning line must put a record of the same origin root at or below `sourceUpTo`. That alone would justify closing as documented. But an exact pin already exists and costs about 50 lines, so fix it.
+2. **Better option (d): `sourceGeneration`.** Every rewind, diverged tail and cascade bumps the branch's generation, and `history::check(conn, branch, expected, base_rev)` in `crates/fin-store/src/history.rs` already refuses `HISTORY_REWOUND` (`REWOUND` / `REBUILT`). Design:
+   - `ReviewHead` (`crates/fin-store/src/wire.rs`) gains optional `generation: Generation`, read in `plan_capped`'s own transaction (`history::generation(&txn, &from)`), so entries and generation are one read.
+   - `MergeReq` and `DropReq` gain `source_generation: Option<Generation>`. Each `plan()` in `history_ops/merge.rs` and `history_ops/drop.rs` calls `history::check(txn, &from, gen, base)` right after resolving `from`, inside the write transaction. Merge uses `base = source_up_to.unwrap_or(u64::MAX)`; drop uses `u64::MAX` (any rewind since refuses).
+   - TS: `engineMerge` and `writeDrops` pass `sourceGeneration: fresh.source.generation` from `Planner.standing`'s plan; the same-`mergeId` retry path passes none.
+   - Why it beats (a): no change in fin-core at all (`merge.rs` and `limits.rs` untouched, so no clash with sp7g-d9-model). No napi change, because fin-node parses `MergeReq`/`DropReq` with serde. One small field instead of up to 10,000 txIds per call. It also catches what txIds miss: a winner's record under the same txId, and a rebuilt database.
+   - Ancestors are covered, not "unaffected": a candidate on an ancestor can only be lost with the source's own `branch` record, which cascades and bumps the source's generation from rev 0 (`import/cascade.rs`). Read from the module docs, not run; see the test below.
+   - (b) and (c) rejected for the plan's reasons.
+3. **Refuse the whole call; nothing is written** (a refused merge; a refused drop writes nothing in that record, and with more than 4,096 ids the earlier records stay, recorded as the review's own: round 2 below). The store answers the existing `HISTORY_REWOUND`, so no new store error or report field. `mergeReview` and `close {rejected}` map it to `REVIEW_STALE {reason: "rewound", itemId}` with the fix "Refresh the review, check what it lists, then decide or merge again", exit 4 as today. This replaces the plan's 3(a): no silent partial merge of a branch that was rewound mid-merge.
+4. **(a) Leave the double failure, noted in the spec.** Both the `branchSet` and the branch read must fail, which means the engine is down. Answering `archived: true` blind could supersede conflict items of a live branch.
+
+**Plan changes:**
+- Replace the `MergeLimits.expect` / `DropReq.expect` steps with the design in item 2. Regenerate the TS model types (`ReviewHead.generation`); never hand-write them.
+- `packages/contracts/src/review-rpcs.ts` line 106: add `rewound` to the documented `REVIEW_STALE` reasons.
+- `engineMerge`'s `tapError` hands every error to `observeMerge`. Check that a `HISTORY_REWOUND` is not recorded there as a conflict observation.
+- fin-store tests (`history::record` fakes a rewind, as the existing tests in `history.rs` do):
+  - merge with a stale generation and a rewind at or below `sourceUpTo` is `HISTORY_REWOUND` and writes nothing;
+  - a rewind above `sourceUpTo` merges;
+  - no `sourceGeneration` behaves as today;
+  - another incarnation is `REBUILT`;
+  - drop with a stale generation is refused;
+  - a deduped retry still answers from the log;
+  - one import test: an ancestor rewound below the source's fork bumps the source's generation (if an existing cascade test already shows this, cite it instead).
+- finisherd tests: a rewind injected between `standing` and the engine write (an engine port stub answering `HISTORY_REWOUND`) gives `REVIEW_STALE {rewound}`, the item stays open, no `mergeId`; the same for `close {rejected}`; the retry path sends no generation.
+- Spec: sub-project 5 §8.2 and §8.4 (replace "a follow-up issue" in the #307 limits with the pin; note the double-failure limit), and sub-project 4 §3.6.3 (merge and drop take a generation).
+- Tier: sonnet is enough for this shape.
+- If the generation cannot be read in `plan_capped` for a reason not seen in review, fall back to closing as documented, not to txId pinning.
+
+**Escalation:** none.
+
+**Decided (design review, 2026-11-20, #355 round 2):**
+1. Keep chunking (records of at most 4,096 ids) and fix the bookkeeping, in #355. A later record refused (a rewind since the plan, a lease loss, read-only, a guard change) keeps the earlier records: each was valid under the pin when written; only the review's own record of them was wrong.
+2. Raising `MAX_DROP_IDS` is rejected: it is enforced at decode (`fin-core` record link), so it is a record-format change.
+3. One store transaction for all records is a follow-up (#375): a new fin-store entry point, fin-node op, `HistoryOp`, engine-port plumbing and multi-record dedupe rules.
+4. Fix inside `writeDrops`, once: when record n>0 fails, append one item event carrying the `dropTxs` of the records that committed (drop lists only, as `decide` records them), then fail with the same error; no event when nothing committed. Best effort: when `control.db` refuses the event too, a warning on stderr, and those records count as another's (a later `pending` leaves them dropped). *Re-review:* an accept's cancellation audit rows (`auditCancelled`) are written as each record commits, not after the whole call, so a later refusal loses none. `reviewDrops` (`reviews/undrop.ts`) reads `dropTxs` from every event of the item, so `decide` and `close {rejected}` are both covered.
+5. After a partial failure no decision is stored and the item stays open; a retried decide re-drops through the existing `dropped(d.txId)` path; a `pending` lifts the committed record as the review's own; a retried close drops only the origins still open, then sets `rejected`.
+6. Docs: qualify "nothing is written": a refused merge writes nothing; a refused drop writes nothing in that record, and with more than 4,096 ids the earlier records stay, recorded as the review's own (sub-project 5 §8.2 #355 note, this plan's Decided item 3, the `writeDrops` doc comment).
+7. Tests (fake engine port as in `reviews-rewound.test.ts`, the plan stubbed to 4,097 open origins): decide rejecting 4,097 with the second drop write failing `HISTORY_REWOUND`: two writes (4,096 + 1) with the same `sourceGeneration`, `REVIEW_STALE {rewound}`, no decision stored, one event with the first record's txId; then `pending` on a first-record origin sends an `undrops` naming it; `close {rejected}` with the same failure: open, event recorded, a retried close sends only the remaining origin and the item becomes `rejected`; the first record failing: no event; exactly 4,096 ids: one write.
+8. The reviewer's non-blocking point, in #355: give the cached plan and the fresh plan (`Planner.standing`/`planner.now`) distinct generation tokens and assert the fresh one is sent (not the cached) for merge, close and decide.
+Escalation: none (the follow-up #375 asks the owner whether the limit is accepted for good).
+
+## Task #357: specialist co-writers may run `auto` (arch D42) — tier: sonnet
+
+**Why.** After #306/#307 no shipped child role could run `auto` (only `editor`, which no role may
+spawn), so a co-writer never auto-merged its own item and the per-author auto-merge gates applied
+to the parent only.
+
+**Decided (owner, 2026-11-20, decision comment on #357):** `caption-stylist`, `colourist` and
+`mixer` get `modeCeiling: auto`; their `defaultMode` stays `draft`, and a child never exceeds its
+parent's mode. As co-writers they then auto-merge their own work through the per-author gate.
+`fixer`, `clip-finder` and `critic` stay capped at `draft`. No design review: the owner decided
+the design; the change is the three role files, the spec's role list and tests.
+
+**Files.** `apps/finisherd/src/agent/roles/{caption-stylist,colourist,mixer}.json`; sub-project 7
+§6 roles "As built (7B)" ceilings line ("Design (2026-11-20, #357)"); tests: the roles test's
+ceilings, and a co-writer specialist in `auto` that auto-merges its own author item and never the
+parent's or another co-writer's (`notOwnBranch`), plus a `draft` parent's specialist child capped
+at `draft`.
+
+## Task #363: a replayed matte job answered or refused from the log leaves no pre-crash file — tier: sonnet
+
+**Why.** `media.matteEncode`'s `onSucceeded` (`apps/finisherd/src/jobs/kinds/media.matteEncode.ts`)
+places `out/matte.mp4` into `assets/` under its content name, then commits. A run that dies after
+placing and before committing leaves the file; its replay (`ctx.rerun`) reads the log first, and
+when the log answers (another attempt's record) or refuses (another scope's, #351) it returns
+before placing, so the cleanup (`removeUnreferenced`, which runs only after a placement) never
+learns the file's name and the file stays.
+
+**Files.** `apps/finisherd/src/jobs/kinds/media.matteEncode.ts`; `apps/finisherd/test/media-matte.test.ts`;
+spec sub-project 6 matte (6D Task 17), sub-project 5 §3.8 (the #351 note's known gap).
+
+**Steps** (superseded by design review 2 below)**.**
+- [ ] Test first (hook level): a record of another attempt under the `txId`, this job's own bytes
+  already in `assets/` under their content name (the run that died), `rerun: true`: answered from
+  the log, and its file is gone; the same with a refusal (another branch's record): refused, file
+  gone; `rerun: false`: the file is left (a file this attempt did not create, review B1); a replay
+  answered by its own earlier commit keeps the file the record names.
+- [ ] On `ctx.rerun`, when the log answers or refuses, learn the file's name and remove it unless
+  an asset on any branch names it (`removeUnreferenced`).
+- [ ] Spec notes "Design (date, #363)", the #351 gap note resolved, plan ticked.
+
+**Open design points.**
+1. *How the replay learns the name.* (a) Place `out/matte.mp4` again (`placeMatte`: the
+   content-addressed write-once chain answers the existing file's name, `created: false`, or
+   writes it), then `removeUnreferenced` (it keeps a file any asset names). Costs one copy, only on
+   a replay that the log answers. (b) Hash `out/matte.mp4` in JS (`blake3Hex` takes a whole
+   buffer; a matte can be large) to get the name without writing. (c) Persist the placed name
+   before the commit (the job's checkpoint or `extra`) so the replay reads it. **Recommend (a)**:
+   no new API or state, streams in Rust.
+2. *A replay answered by its own earlier commit.* The record names the same content path, so
+   `removeUnreferenced` keeps it. **Recommend:** no special case.
+
+**Decided (design review, 2026-11-20):**
+1. (a): the replay places `out/matte.mp4` again to learn its name (a hook cannot persist state;
+   `restart.ts` keeps a `phase: hooks` job's folder, so the file is there).
+2. On `ctx.rerun`, every exit that did not place (the log's answer or refusal, `anotherBranch`, a
+   failed `txGet`, no caller) runs the cleanup.
+3. Best effort: the re-placement and removal never change the answer or the error.
+4. The log answering with the same path (its own earlier commit) keeps the file without a scan.
+5. `created: true` as before (`placed.created || ctx.rerun`): the hook runs in the project's turn,
+   so no other job is between its placement and its commit.
+6. Also: `placeMatte` removes its temp file when the copy fails. Tests use other bytes for the
+   orphan than for the record; a restart test with a record committed between the two engines;
+   not covered (spec note): a job that ends outside its hook after placing, a pre-crash file whose
+   job folder is gone.
+7. No escalation.
+
+**Decided (design review 2, 2026-11-20; supersedes 1–5 above, 6's temp removal stands):** the
+independent review found that the hook's cleanup could unlink a file an asset still names
+(stored path aliases; a project write between the scan and the unlink; a record undone on its
+branch, as the scan reads heads only) and could turn a known answer into `JOB_TIMEOUT`. The hook
+has neither the whole log, nor the project's write lock, nor time for it, so:
+1. `forgetPreCrash` does not land; #363 lands only `placeMatte`'s temp removal on a failed copy.
+2. Tests pin the safe behaviour: a part-way copy failure leaves no temp file; a replay answered by
+   its own record, or refused for another branch, keeps the file of a record whose add was undone.
+3. The orphan stays a known gap (spec notes); #363 stays open, rescoped to a conservative sweep
+   (project open, under the commit lock, removing `assets/matte-*.mp4` that no `asset.add` in the
+   log names on any branch; paths resolved; doubt keeps), which needs the owner's agreement
+   before it is built (it deletes files in the project folder).
+4. A new issue (#388) for the 6D failed-commit cleanup (`removeUnreferenced`: path string compare, no
+   lock against project commits, heads-only scan with `|| ctx.rerun`).

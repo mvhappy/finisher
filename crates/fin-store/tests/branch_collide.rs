@@ -1100,6 +1100,7 @@ fn branch_set_after_a_lost_collision_is_inert() {
         archived: Some(true),
         dry_run: false,
         args_hash: None,
+        expect_head: None,
     })
     .unwrap();
     export(&mut x);

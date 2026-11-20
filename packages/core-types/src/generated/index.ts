@@ -480,6 +480,9 @@ export type Op =
   | (AssetReprobe & {
       op: "asset.reprobe";
     })
+  | (AssetUpdate & {
+      op: "asset.update";
+    })
   | (TrackRestore & {
       op: "track.restore";
     })
@@ -723,6 +726,34 @@ export type TransitionKind = "crossfade" | "dissolve";
  */
 export type TrackKind = "video" | "audio" | "caption";
 /**
+ * What an asset is: `media` (video and/or audio; every pre-4C asset), `image`, `svg`,
+ * `lottieTemplate` (a dotLottie template with replaceable slots), `font`, `lut` (a `.cube`
+ * colour lookup table), or `matte` (schema 7: a greyscale video whose luma is a mask's alpha,
+ * carrying `duration` and `video` like `media`; sub-project 6 spec §11.3).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AssetKind".
+ */
+export type AssetKind = "media" | "image" | "svg" | "lottieTemplate" | "font" | "lut" | "matte";
+/**
+ * Where a pinned file comes from: a catalog entry's style (at the catalog version that
+ * pinned it), or an imported font asset.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FontSource".
+ */
+export type FontSource =
+  | {
+      catalog: string;
+      entry: string;
+      style: string;
+      type: "catalog";
+    }
+  | {
+      asset: string;
+      type: "asset";
+    };
+/**
  * One item on a track. On the wire the body's `kind` and fields and the common fields sit
  * next to `id`, `start` and `duration` (both are flattened).
  *
@@ -838,24 +869,6 @@ export type Item1 =
       kind: "nested";
       sourceIn: Rational;
       timeline: string;
-    };
-/**
- * Where a pinned file comes from: a catalog entry's style (at the catalog version that
- * pinned it), or an imported font asset.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "FontSource".
- */
-export type FontSource =
-  | {
-      catalog: string;
-      entry: string;
-      style: string;
-      type: "catalog";
-    }
-  | {
-      asset: string;
-      type: "asset";
     };
 /**
  * An edit intent (content `txIntent`): the transactions as committed (an edit's one tx, or a
@@ -1204,16 +1217,6 @@ export type ChangeKind = "added" | "removed" | "updated";
  */
 export type EntityKind =
   "asset" | "track" | "timeline" | "item" | "transition" | "link" | "marker" | "bin" | "effect" | "style" | "font";
-/**
- * What an asset is: `media` (video and/or audio; every pre-4C asset), `image`, `svg`,
- * `lottieTemplate` (a dotLottie template with replaceable slots), `font`, `lut` (a `.cube`
- * colour lookup table), or `matte` (schema 7: a greyscale video whose luma is a mask's alpha,
- * carrying `duration` and `video` like `media`; sub-project 6 spec §11.3).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "AssetKind".
- */
-export type AssetKind = "media" | "image" | "svg" | "lottieTemplate" | "font" | "lut" | "matte";
 /**
  * How a caption's words animate (schema 7, plan 6D Decision 19): `none`, `pop` (the spoken
  * word bumps in scale), `karaoke` (spoken words take the highlight), `fade` (each word fades
@@ -2671,6 +2674,14 @@ export type MarkSet = "words" | "segments" | "silences" | "fillers";
  * via the `definition` "WorkerSandbox".
  */
 export type WorkerSandbox = "none" | "landlock" | "worker";
+/**
+ * Where a model stands: being downloaded, being hashed, usable, or failed (its files deleted,
+ * fetched again by the next trigger).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ModelState".
+ */
+export type ModelState = "fetching" | "verifying" | "ready" | "failed";
 /**
  * The state of an asset's original file, as the worker's opener would find it.
  *
@@ -4397,6 +4408,60 @@ export interface AssetReprobe {
   video?: VideoInfo;
 }
 /**
+ * `asset.update`: asset `id` now points at `path` with what probing it found.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AssetUpdate".
+ */
+export interface AssetUpdate {
+  audio?: AudioInfo;
+  duration?: Rational;
+  fingerprint: string;
+  font?: FontFile;
+  id: string;
+  image?: ImageInfo;
+  /**
+   * What the new file probed as; it must be the asset's kind (`kindChanged`).
+   */
+  kind: AssetKind;
+  lottie?: LottieInfo;
+  lut?: LutInfo;
+  path: string;
+  /**
+   * Internal (an inverse's): the font pins to put back as they were, by key.
+   */
+  pins?: {
+    [k: string]: FontPin;
+  };
+  video?: VideoInfo;
+}
+/**
+ * One face of one exact file: `face` is the index inside a collection (0 for a single font).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FontPin".
+ */
+export interface FontPin {
+  face: number;
+  family: string;
+  format: FontFormat;
+  italic: boolean;
+  /**
+   * ISO 15924 script codes the face covers (as `fin_text::font_info` reports them).
+   */
+  scripts: string[];
+  /**
+   * The whole file's SHA-256, 64 lowercase hex digits.
+   */
+  sha256: string;
+  /**
+   * The file's size in bytes.
+   */
+  size: number;
+  source: FontSource;
+  weight: number;
+}
+/**
  * `track.restore` (internal): puts `track` back on `timeline` at `index`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -4761,32 +4826,6 @@ export interface FontPinOp {
   fallback?: number;
   key: string;
   pin: FontPin;
-}
-/**
- * One face of one exact file: `face` is the index inside a collection (0 for a single font).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "FontPin".
- */
-export interface FontPin {
-  face: number;
-  family: string;
-  format: FontFormat;
-  italic: boolean;
-  /**
-   * ISO 15924 script codes the face covers (as `fin_text::font_info` reports them).
-   */
-  scripts: string[];
-  /**
-   * The whole file's SHA-256, 64 lowercase hex digits.
-   */
-  sha256: string;
-  /**
-   * The file's size in bytes.
-   */
-  size: number;
-  source: FontSource;
-  weight: number;
 }
 /**
  * `font.unpin`: drops pin `key`.
@@ -7253,7 +7292,11 @@ export interface DolbyVision {
  *   point with `into`, at least one in all; sorted and deduplicated at write;
  * - `dry_run`: plan against the local database and keep nothing, on a follower too;
  * - `args_hash`: the command input's hash, stored on the record's intent; a retry of the
- *   txId with another hash is `IDEM_KEY_REUSED`.
+ *   txId with another hash is `IDEM_KEY_REUSED`;
+ * - `source_generation`: the generation of `from` the caller planned at (a review plan's
+ *   `source.generation`, #355): any rewind of `from` since is `HISTORY_REWOUND` and nothing is
+ *   written (`history::check` from `u64::MAX`). A retry of a written txId answers from the log
+ *   whatever it says.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "DropReq".
@@ -7265,8 +7308,20 @@ export interface DropReq {
   dryRun?: boolean;
   from: string;
   into: string;
+  sourceGeneration?: Generation;
   txId: string;
   undrops?: string[];
+}
+/**
+ * A branch generation as a caller holds it: the database's incarnation and the branch's
+ * rewind count in it (module docs).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Generation".
+ */
+export interface Generation {
+  incarnation: string;
+  n: number;
 }
 /**
  * A platform decoder the probe dropped from every row of a codec: its one-frame fixture did
@@ -8458,17 +8513,6 @@ export interface TransitionState {
   kind: TransitionKind;
   progress: number;
   role: Role;
-}
-/**
- * A branch generation as a caller holds it: the database's incarnation and the branch's
- * rewind count in it (module docs).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "Generation".
- */
-export interface Generation {
-  incarnation: string;
-  n: number;
 }
 /**
  * The GPU adapter frames were composited on (numeric ids, spec §21 decision 7).
@@ -10488,6 +10532,60 @@ export interface MergeReport {
   sourceState: BranchState;
 }
 /**
+ * One `models.watch` event (and fin-node's `ModelStore` status): a model's state and progress.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ModelEvent".
+ */
+export interface ModelEvent {
+  bytes: number;
+  error?: CoreError;
+  id: string;
+  /**
+   * Bytes downloaded so far (`bytes` once downloaded).
+   */
+  received: number;
+  sha256: string;
+  state: ModelState;
+  /**
+   * `ready`, from fin-node only: the files' recorded identities as JSON text, kept unparsed
+   * (its integers can exceed 2^53). Never sent to clients.
+   */
+  verified?: string;
+}
+/**
+ * One `models.list` row: a model an enabled plugin's manifest names, with what people are
+ * shown before and after it downloads (size, licence, attribution).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ModelInfo".
+ */
+export interface ModelInfo {
+  attribution?: string;
+  bytes: number;
+  error?: CoreError;
+  id: string;
+  /**
+   * When a job last used it (Unix ms).
+   */
+  lastUsedAt?: number;
+  /**
+   * The model's SPDX licence id.
+   */
+  licence: string;
+  /**
+   * The enabled plugins whose manifests name it.
+   */
+  plugins: string[];
+  provenance?: string;
+  received: number;
+  sha256: string;
+  /**
+   * Absent: never fetched on this server.
+   */
+  state?: ModelState;
+}
+/**
  * A span of source time, `[startMs, endMs]`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -12048,13 +12146,16 @@ export interface ReviewEntry {
 /**
  * A branch head as a review plan saw it: the branch id, its head seq and the `txHash` of the
  * record there (absent at a root's start), so a rewind to the same seq is told apart (plan 5E
- * Decision 9).
+ * Decision 9); `generation`: the branch's generation, read in the plan's own transaction, so
+ * a merge or drop of what the plan listed can pin it (`MergeReq`/`DropReq`
+ * `sourceGeneration`, #355). Always set by `review_plan`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ReviewHead".
  */
 export interface ReviewHead {
   branch: string;
+  generation?: Generation;
   hash?: string;
   seq: number;
 }
@@ -13219,4 +13320,4 @@ export interface WriteGuard {
 /**
  * The schema version of the model and ops (fin-core's `SCHEMA_VERSION`): a client's `Tx.schemaVersion`.
  */
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;

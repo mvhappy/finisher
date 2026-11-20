@@ -241,6 +241,7 @@ fn a_merge_and_its_revert_keys_are_bound_to_their_author() {
         args_hash: None,
         include: None,
         source_up_to: None,
+        source_generation: None,
     };
     let first = p.s.merge(merge("ann")).unwrap();
     reused(p.s.merge(merge("bob")), "g1-1");
@@ -275,6 +276,7 @@ fn a_drop_key_is_bound_to_its_author() {
         undrops: vec![],
         dry_run: false,
         args_hash: None,
+        source_generation: None,
     };
     let first = p.s.drop(drop("ann")).unwrap();
     reused(p.s.drop(drop("bob")), "d1");
@@ -328,6 +330,7 @@ fn branch_create_and_set_keys_are_bound_to_their_author() {
         archived: None,
         dry_run: false,
         args_hash: None,
+        expect_head: None,
     };
     let renamed = p.s.set_branch(set("ann")).unwrap();
     reused(p.s.set_branch(set("bob")), "s1");
@@ -375,6 +378,7 @@ fn another_authors_key_of_another_kind_names_the_author_first() {
             undrops: vec![],
             dry_run: false,
             args_hash: None,
+            source_generation: None,
         }),
         "k1",
     );

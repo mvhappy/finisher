@@ -381,3 +381,224 @@ op}`), but no values: a client that cannot replay ops through `fin-wasm` (arch �
 - [ ] **3.7 Verify.** `cargo test -p fin-core -p fin-store -p fin-node`, the fin-node rebuild,
   `packages/fin-node`, contracts and finisherd tests, gates (drift, file sizes), the full set,
   `pnpm e2e`.
+
+## Task 5 (#346, follow-up of #320): share patch page reads safely; cut replay and read amplification
+
+**Today (after #320).** Each `patches.subscribe` subscriber reads its own pages
+(`apps/finisherd/src/patch-stream.ts` `PATCH_SOURCE`: `engine.patchesPageAt(branch, after, 256,
+1 MiB)`), because a read shared by `(branch, after)` alone could answer a subscriber that started
+after it (an empty or short page cleared its fill target: a rev missed until the next commit) or
+at another generation. N subscribers of a branch cost N engine reads (each a `project_at` plus a
+replay) per commit. `fin-store` `patches_page_at` (`crates/fin-store/src/patches_at.rs`): one
+transaction; `project_at(after)`; `records_between(after, through)` loads up to `limit` decoded
+commits (with their diffs), then `rows_of` reads their raw rows again; each row is replayed with
+`db::replay_row`, flattened and diffed; the page stops at `max_bytes` after the fact (so a page cut
+after one large patch has replayed and diffed up to 256 records for nothing, and the next read
+rebuilds the start state again). A live fill reads up to 256 records although it needs only up to
+the rev the hub named. The op stream's loop (`op-stream.ts`, `take`) clears the fill target when a
+page brings nothing new (`got === 0`).
+
+### Open design points (recommendations; decided by the design review)
+
+- **S-1 Safe sharing.** (a) A page answers its head: `patches_page_at` returns the branch head it
+  read (`through`'s bound) with the generation; `take` clears a fill target only when the page's
+  head is at or past it (else the page was read before the target existed: read again, unshared).
+  Reads are then shared by `(engine, branch, after)` while in flight, and a subscriber that gets a
+  page older than its target reads again. Generation: a shared page at another generation already
+  goes through the held-page path (#320), so it is never applied blindly. (b) Share only reads that
+  started after the joiner's target was committed (a per-read hub sequence stamp). (c) Keep per-
+  subscriber reads; only cut amplification. *Recommend (a)*: one rule in `take` makes any page
+  (shared or not, ops or patches) safe against "older than its target", and sharing becomes a
+  plain in-flight map again.
+- **S-2 Bounded work per page.** `patches_page_at` reads raw rows only (no decoded commits and
+  diffs), lazily, and stops replaying once the page is full (`max_bytes`, `limit`), so work is
+  bounded by what is sent; the `PatchRecord` metadata (`rev, txId, author, branch, kind`) comes
+  from the raw row. *Recommend*; needs the row→`CommittedTx`-metadata read in `db` (crate-private;
+  `db/mod.rs` is on a parked branch: a new function in a new module instead, e.g.
+  `patches_at.rs` reading the columns it needs).
+- **S-3 Live reads capped.** `patchesPageAt(branch, after, limit, maxBytes, upTo?)`: a fill reads
+  only up to the rev it needs (`fillTo`), the backlog up to the head. *Recommend*; an additive
+  optional argument on the napi method and `index.js`.
+- **S-4 Start-state reuse.** Keep the last page's end state in fin-node per `(branch, rev,
+  generation)` so the next page (the same subscriber's or another's) starts from it instead of
+  `project_at` again. (a) Now, an LRU of one entry per open branch; (b) later. *Recommend (a)* only
+  if S-1 sharing does not already make the common case one read per commit; otherwise (b).
+- **S-5 Tests.** Two subscribers in step share one engine read per commit; a subscriber whose
+  shared page is older than its target reads again and gets the rev (no further commit); a page
+  cut at `max_bytes` replays no record past the cut (a counting hook or timing-free assertion on
+  rows read); a live fill reads only to its target.
+
+### Decisions (design review, 2026-11-20)
+
+- **S-1** Decided (design review, 2026-11-20): share in-flight reads in `patch-stream.ts`, keyed
+  `(engine, branch, after, limit)`; a subscriber that joins a read started before its own call uses
+  the answer only if it is non-empty and at exactly the generation it expects (incarnation and a
+  defined `n`); otherwise it reads again (starts one, or joins one started after its call), at
+  most two awaits per call. Not the draft's "page head" rule in `take` (a target above the head is
+  legitimate after a rewind: it would spin), and a first read must never join another
+  generation's page (it would end with `HISTORY_REWOUND`). `op-stream.ts` only passes
+  `want: {generation, to}` to `StreamSource.page` (three spots); `ops.subscribe` ignores it.
+- **S-2** Decided (design review, 2026-11-20): `patches_page_at` reads raw lineage rows only, in
+  chunks of 16, and stops at the first record that does not fit; no decoded commits or diffs (and
+  no pending-diff fill on this read path); metadata from the `Record` `replay_row` parses.
+- **S-3** Decided (design review, 2026-11-20): a live read is capped through `limit`
+  (`clamp(to - after, 1, 256)`); no new argument, no fin-node or `index.js` change.
+- **S-4** Decided (design review, 2026-11-20): start-state reuse later (follow-up issue).
+- **S-5** Decided (design review, 2026-11-20): bounded work asserted by damaging a row past the
+  cut through a second connection; sharing and its fallbacks with a fake engine.
+
+### Steps
+
+- [ ] **5.1 fin-store and fin-core (test first, delegated).** `branch/lineage.rs`
+  `rows_between`; `db/records.rs` `replay_row_record` (`replay_row` delegates); `fin-core`
+  `patch.rs` a constructor from `&Record`; `patches_at.rs` chunked rows, early stop, `rows_of`
+  removed. Tests: damage past the cut, `limit = 1`, non-edit `kind` equals `ops_page_at`'s.
+- [ ] **5.2 finisherd (test first).** `op-stream.ts` `want` (three spots); `patch-stream.ts` share
+  map, join rule, `limit` from `want.to`. Tests: two subscribers in step share one read per
+  commit; an empty joined page before the target reads again and gets the rev; a first read
+  never joins another generation; a joined rejection leads to an own read; a target above the
+  head costs at most two reads; a live fill calls with `limit = to - after`. Existing op-stream and
+  patch-loop tests unedited.
+- [ ] **5.3 Spec.** Control-plane §9 #320 bullet: the share rule, the live cap, the work bound.
+- [ ] **5.4 Verify.** `cargo test -p fin-core -p fin-store`, the fin-node rebuild, finisherd tests,
+  the full set; a follow-up issue for start-state reuse.
+
+## Task 4 (#319, arch D50): a `ClientContext` on agent prompts
+
+**Today.** `agent.session.prompt {sessionId, text, attachments?}` (`packages/contracts/src/agent.ts`;
+also `agent.session.start {…, prompt?, attachments?}`, `agent.session.steer {sessionId, text}`,
+`agent.session.resume {…, prompt?}`) carries text and content blocks (`ContentBlock`: text or
+image, `agent-events.ts`) only, so "caption the selected clips" cannot resolve. The handler
+(`apps/finisherd/src/agent/rpc.ts`, not parked) calls `runtime.prompt(sessionId, text, by,
+attachments)` (`agent/runtime.ts`, parked on the 7G branches). `promptIn` stores `{text, trigger,
+attachments?}` in the run's `userMessage` node and hands the provider only `text + suffix`
+(`#limits.enter(s, run.id, text + suffix)`, the suffix being hook context): attachments are stored
+but reach no provider today. The first-class plugins spec (§5.9 `context.get`: selection ids and
+kinds, playhead, project and branch ids; ids only, never paths or names) leaves to the
+sub-project 9 plan whether plugin surfaces receive `ClientContext`.
+
+### Open design points (recommendations; decided by the design review)
+
+- **C-1 Fields.** `ClientContext {timeline?: id, selection?: [{kind: item|track|asset|marker|
+  transition, id}], playhead?: Rational (timeline time), visible?: {from, to}}`; the project and
+  branch are the session's (not repeated). Ids only, never names or paths (as `context.get`).
+  Times as the model's rational strings. *Recommend as written*; `rev?` (the client's snapshot
+  rev the ids refer to) optional, so the agent can tell a stale selection.
+- **C-2 Bounds.** `selection` ≤ 256 entries, ids ≤ 64 characters; unknown fields tolerated
+  (D39). *Recommend*; a larger selection is a client-side summary problem.
+- **C-3 Which RPCs.** `prompt`, `steer`, `start` (with its first prompt) and `resume` (with its
+  prompt) all take `context?`. *Recommend*: all four (a steer is "now do the same for these").
+- **C-4 How it reaches the provider.** (a) At the RPC boundary (`agent/rpc.ts`): validate it and
+  render it into a short, deterministic text preamble of the prompt text (`[client context:
+  timeline tl1 · selection item c1, item c2 · playhead 12.5 · visible 10–20]`), so every
+  provider sees it today without runtime edits; stored as part of the text. (b) A typed field
+  through the runtime (`promptIn(…, clientContext)`), stored in the `userMessage` node as
+  `context` and rendered by the runtime into the provider input: needs edits in the parked
+  `runtime.ts` (and the node payload schema), so its delivery waits for 7G. (c) The contract,
+  validation and plumbing to the runtime boundary now; delivery as in (b) with 7G.
+  *Recommend (c)* as the task brief says ("contract and plumbing up to the runtime boundary;
+  delivery blocked on 7G if it needs substantive runtime edits"), unless the review judges (a)
+  acceptable as the delivery (it changes the stored user text).
+- **C-5 Validation against the project.** (a) None: ids are hints, the agent reads the project
+  with `fin`; (b) check each id exists at the session's branch head (an engine read per prompt).
+  *Recommend (a)*: the agent resolves them, and a stale id is the agent's to report.
+- **C-6 Plugin surfaces.** Not in this task: the first-class plugins spec leaves it to the
+  sub-project 9 plan; `ClientContext`'s shape is chosen to match `context.get` so that plan can
+  adopt it. *Recommend*: record that in the plugins spec row.
+- **C-7 `fin`.** `fin` drives sessions as `local`; it has no selection. No `fin` flag now.
+
+### Decisions (design review, 2026-11-20)
+
+- **C-1** Decided (design review, 2026-11-20): `ClientContext {timeline?: Id, selection?: [{kind:
+  item|track|asset|marker|transition, id}], playhead?: Rational, visible?: {from, to}}`, times the
+  generated `RationalSchema`, ids only (markers and transitions have ids of their own); `rev` is
+  not in it (E-1). **Decided (owner, 2026-11-20; E-1):** optional `branch?` and `rev?` are added
+  together with arch D41's seen-rev reads, not before.
+- **C-2** Decided (design review, 2026-11-20): `selection` ≤ 256 entries; ids 1–128 characters, no
+  control, whitespace or angle-bracket characters; unknown fields tolerated (D39); no `from ≤ to`
+  check; the rendered block does not count against `AGENT_TEXT_MAX`.
+- **C-3** Decided (design review, 2026-11-20): `context?` on `prompt`, `steer`, `start` and
+  `resume`; on `start`/`resume` without a prompt it is ignored.
+- **C-4** Decided (design review, 2026-11-20): (c). Delivery form: the node keeps the typed text and
+  `payload.clientContext`; the provider gets `text`, then `"\n\n" + clientContextBlock(ctx)` when it is not empty, then the hook suffix (a steer carries its own block), a
+  host-authored `<client-context>` block with a fixed note and one line per field, ids escaped as
+  hook text is. The runtime edits (`runtime.ts`, parked on 7G) wait: until then `context` is
+  accepted and validated but neither stored nor delivered.
+- **C-5** Decided (design review, 2026-11-20): no validation of the ids against the project.
+- **C-6** Decided (design review, 2026-11-20): plugin surfaces and the `UserPrompt` hook input do not
+  get it (the sub-project 9 plan decides surfaces).
+- **C-7** Decided (design review, 2026-11-20): no `fin` or console flag.
+
+### Steps
+
+- [ ] **4.1 Contracts (test first).** `contracts/src/client-context.ts` (`ClientContext`,
+  `CLIENT_SELECTION_MAX = 256`, `CLIENT_ID_MAX = 128`), exported (`index.ts`, parked: one line);
+  `context?` on the four payloads (`agent.ts`). Tests: bounds, a bad rational, an unknown kind
+  refused, an unknown field tolerated, payloads without `context` unchanged.
+- [ ] **4.2 The block (test first).** `apps/finisherd/src/agent/client-context.ts`
+  `clientContextBlock(ctx?)` (`""` for none or empty, a fixed field order, escaped ids); unit
+  tests, an id trying to close the block among them. `builtin/loop-history.ts` joins the block back
+  from `userMessage.payload.clientContext` (test with hand-built nodes).
+- [ ] **4.3 Delivery: blocked on 7G** (`runtime.ts`: `prompt`/`promptIn`/`start`/`steer`/`resume`
+  pass it, the node gains `clientContext`, the provider text gains the block; `agent/rpc.ts` passes
+  `context`). Recorded on #319; the issue stays open.
+- [ ] **4.4 Spec.** Control-plane §9 `ClientContext` bullet "Design (2026-11-20, #319)" and the
+  owner decision; agent-runtime spec (prompt payload rows, the block beside hook context); arch
+  §17 note; plugins spec ~562 a pointer.
+- [ ] **4.5 Verify.** Contracts and finisherd agent tests, typecheck, gates, the full set.
+
+## Task 6 (#347, follow-up of #320): the op stream after a rebuild, and a commit's notice lost to the sliding hub
+
+**Today.** The stream loop shared by `ops.subscribe` and `patches.subscribe` (`apps/finisherd/src/op-stream.ts`)
+tracks the generation it accounts for as `known: {incarnation, n?}`. A rebuild's ending produces
+`{incarnation}` without `n` (`hubs.ts` `Ending.produces`), and `sameAs(g, known)` with `n` undefined
+accepts every generation of that incarnation: after the rebuild marker passes, a later rewind whose
+marker is still pending lets a record (or a patch) of the new history through against revs reported
+under the old one. Separately, the hub is a sliding `PubSub` (`Channel`, capacity per hub): older
+items (a retried commit's republished record, a duplicate) can push out the last commit's notice,
+`look` drops the survivors as duplicates (`rev <= last`), and the subscriber waits with that rev in
+the log until another commit. The hub already numbers every publication (`Stamped.n`, `gapless`,
+used by `project.events` to end on a lost item).
+
+### Open design points (recommendations; decided by the design review)
+
+- **R-1 After a rebuild.** (a) When an ending without `n` passes, force a log read (`fillTo` to the
+  head, or a sentinel "read now") and take `n` from that read's generation (`take`: `known.n`
+  undefined and the same incarnation → `known = read.generation`); until then live records of that
+  incarnation are not delivered directly but read from the log (as with a generation not yet
+  accounted for). (b) Have the store's rebuild ending carry the new generation's `n` (fin-node event
+  payload): exact, but touches the engine event and every producer. *Recommend (a)*: confined to
+  the loop.
+- **R-2 A lost notice.** (a) Track publication numbers with `gapless` per subscriber; when an item
+  shows a gap (`lost(item)`), read the log from `last` to the head (a fill with an open target,
+  cleared when a page brings nothing new) instead of trusting the survivors; (b) on a run of only
+  duplicates, read the head. *Recommend (a)*: exact, the counter exists, and a gap is the only way a
+  notice is lost.
+- **R-3 Parity.** Both changes are in the shared loop, so `ops.subscribe` changes too: it reads the log
+  after a rebuild and after a gap where it trusted the hub before. *Recommend*: accept (both are
+  correctness fixes; the extra reads are rare).
+- **R-4 Tests.** Fake hub/engine tests for each (`test/op-stream.test.ts` style): a rebuild then a
+  pending rewind no longer lets a new-history record through; a burst of old duplicates that
+  evicts the last notice still delivers that rev without another commit; both for ops and patches.
+
+### Decisions (design review, 2026-11-20)
+
+- **R-1** Decided (design review, 2026-11-20): (a) as a lazy pin. "Unpinned" is `known.n` absent (only
+  after a rebuild ending passed). While unpinned no record is sent from the hub (`look` only raises
+  `fillTo`), and the first log read of the same incarnation sets `known` to its generation (`take`),
+  even an empty one; a rewind marker pins as before. Nothing is sent while unpinned.
+- **R-2** Decided (design review, 2026-11-20): `gapless` per subscriber (made right after subscribing);
+  an item that shows a gap marks the subscriber `behind`; once its inbox is empty and no page is held,
+  it reads the head (on the engine open now, never reopening) and fills to it when it is past `last`.
+- **R-3** Decided (design review, 2026-11-20): both sources change (`ops.subscribe` too): the same
+  records in the same order; the bug case now ends with `GENERATION` before the wrong record, and a
+  lost rev arrives without another commit.
+- **R-4** Decided (design review, 2026-11-20): tests for both cases on ops and patches, plus guards (a
+  pinned read does not end a healthy subscriber; a gap with nothing new costs no page read).
+
+### Steps
+
+- [x] **6.1 Tests first** (`test/op-stream.test.ts`, `test/patch-stream-loop.test.ts`).
+- [x] **6.2 `op-stream.ts`** only (`hubs.ts` unchanged).
+- [x] **6.3 Spec**: control-plane §9, the #320 design bullet.
+- [ ] **6.4 Verify**: finisherd tests, the full set.

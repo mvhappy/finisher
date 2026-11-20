@@ -4,24 +4,28 @@
 // list is planned with the scope's origins (`include`), so another author's record is
 // `excluded`/`NOT_INCLUDED` and a dependency on it `dependsOnSkipped`; decide, merge and a
 // rejection's drops stay inside the scope; the item's author hands a `changesRequested` item back;
-// a shared source is archived only with no writer session live. Against a real fin-node engine
-// and `control.db` (the harness of `reviews-auto-merge.test.ts`).
+// a shared source is archived only with no writer session live, and at the last writer's end into
+// the newest merged item's target (#352). A session reopens an author-less
+// item of a branch it made (#353) and adopts its own author-less request of its root from before
+// reviews 0003 (#354); re-derivation reads the items again after its plan (#356). Against a real
+// fin-node engine and `control.db` (the harness of `reviews-auto-merge.test.ts`).
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError, Principal, ReviewItem, ReviewView } from "@finisher/contracts";
-import type { BranchView, CommittedTx, ReviewEntry, ReviewPlan } from "@finisher/core-types";
+import type { BranchView, CommittedTx, ReviewEntry, ReviewPlan, WriteGuard } from "@finisher/core-types";
 import { Engine } from "@finisher/fin-node";
-import { Effect } from "effect";
+import { Effect, Fiber } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
-import { toFinError } from "../src/errors.ts";
+import { finError, toFinError } from "../src/errors.ts";
 import { LOCAL } from "../src/principal.ts";
-import { tryAutoMerge } from "../src/reviews/auto-merge.ts";
+import { policyCaller, tryAutoMerge } from "../src/reviews/auto-merge.ts";
 import { mergeReview, type ReviewMerged } from "../src/reviews/merge.ts";
-import { REPLAN_TRIES, type ReviewEngine, scopeOf } from "../src/reviews/plan.ts";
+import { PlanCache, REPLAN_TRIES, type ReviewEngine, scopeOf, snapshotOf } from "../src/reviews/plan.ts";
+import { rederive } from "../src/reviews/rederive.ts";
 import { makeReviews, type Reviews } from "../src/reviews/service.ts";
-import { type Caller, callerOf, type ReviewWorkflow } from "../src/reviews/workflow.ts";
+import { type Caller, callerOf, principalKey, type ReviewWorkflow } from "../src/reviews/workflow.ts";
 import { addAsset } from "./support/ndjson-client.ts";
 
 const P = "01aaaaaaaaaaaaaaaaaaaaaaaa";
@@ -78,7 +82,7 @@ interface Fixture {
 }
 
 /** A project whose `main` holds an asset and whose `shared` branch A's session made. */
-async function fixture(wrap: (e: ReviewEngine, raw: Engine) => ReviewEngine = (x) => x): Promise<Fixture> {
+async function fixture(wrap: (e: ReviewEngine, raw: Engine) => ReviewEngine = (x) => x, clock?: () => number): Promise<Fixture> {
   const root = mkdtempSync(join(tmp, "fx-"));
   mkdirSync(join(root, "sd"));
   mkdirSync(join(root, "control"));
@@ -92,7 +96,7 @@ async function fixture(wrap: (e: ReviewEngine, raw: Engine) => ReviewEngine = (x
   };
   const control = openControlStore(join(root, "control"), { serverId: "sid-1", checkpoint: false });
   controls.push(control);
-  const reviews = makeReviews(control, { engine: wrap(engineOf(e), e) });
+  const reviews = makeReviews(control, { engine: wrap(engineOf(e), e), ...(clock === undefined ? {} : { clock }) });
   const restarted = () => makeReviews(control, { engine: wrap(engineOf(e), e) });
   return { e, reviews, w: reviews.workflow, shared, commitAs, restarted };
 }
@@ -429,6 +433,295 @@ describe("archive after a merge (arch D42)", () => {
   });
 });
 
+describe("archive at the last writer's end (#352)", () => {
+  /** The `branchSet` records on `main` (the shared branch's parent): `[txId, author]`. */
+  const branchSets = async (f: Fixture) =>
+    (JSON.parse(await f.e.opsSince("main", 0)) as CommittedTx[]).filter((r) => r.link?.kind === "branchSet").map((r) => [r.tx.txId, r.tx.author]);
+
+  /**
+   * `shared` (A's `a1`) reviewed into `main` and into `other` with B live, so neither merge
+   * archives it: both items opened first, in one order, and merged in the opposite order (a
+   * controlled clock), so `createdAt` and `closedAt` disagree on the newest; then A's `a2`, merged
+   * plainly into `other` alone; B ended. `lastInto` is the target of the item closed last.
+   */
+  async function twoTargets(lastInto: "main" | "other", wrap?: (e: ReviewEngine) => ReviewEngine): Promise<Fixture> {
+    let now = 1_800_000_000_000;
+    const f = await fixture(wrap, () => ++now);
+    f.w.bindWriters(() => [B]);
+    const other = (JSON.parse(await f.e.branchCreate(JSON.stringify({ txId: "b-other", author: "ann", name: "other", from: "main" }))) as { branch: BranchView }).branch.id;
+    await f.commitAs(A, "a1");
+    const closing = lastInto === "main" ? [other, "main"] : ["main", other];
+    const items: ReviewItem[] = [];
+    // Opened in the reverse of the closing order: the newest created is the first closed.
+    for (const into of [...closing].reverse()) items.push((await run(f.w.request(person, { projectId: P, source: f.shared, into, title: "Please look" }))).item);
+    for (const item of [...items].reverse()) expect((await run(merge(f, item, `m-${item.target}`, { acceptPending: true }))).archived).toBe(false);
+    const [first, last] = closing.map((t) => current(f, items.find((i) => i.target === t)!));
+    expect(first!.createdAt).toBeGreaterThan(last!.createdAt);
+    expect(last!.closedAt).toBeGreaterThan(first!.closedAt!);
+    await f.commitAs(A, "a2");
+    await f.e.merge(JSON.stringify({ txId: "plain", author: "ann", from: f.shared, into: other }));
+    f.w.bindWriters(() => []);
+    return f;
+  }
+
+  test("the target of the item merged last decides, not the newest created nor the fork parent", async () => {
+    // Merged into `other` last, which holds everything: archived, though `main` lacks `a2`.
+    const writes: unknown[] = [];
+    const last = await twoTargets("other", (e) => ({ ...e, write: (p, op, payload, meta) => (op === "branchSet" && writes.push(meta), e.write(p, op, payload, meta)) }));
+    expect(await run(last.w.archiveFinished(P, last.shared, SA))).toBe(true);
+    expect(await state(last, last.shared)).toBe("archived");
+    // Merged into `main` last, which lacks `a2`: kept.
+    const kept = await twoTargets("main");
+    expect(await run(kept.w.archiveFinished(P, kept.shared, SA))).toBe(false);
+    expect(await state(kept, kept.shared)).not.toBe("archived");
+    expect(await branchSets(kept)).toEqual([]);
+    // The system's record, a `system` actor of the ended session, a guard allowing the root alone.
+    expect(await branchSets(last)).toEqual([[`${SA}.end.archive`, "system:finisherd"]]);
+    expect(writes).toEqual([{ actor: { kind: "system", session: SA }, guard: { allowBranches: [last.shared], denyBranches: ["main"] } }]);
+  });
+
+  type Gate = () => Promise<"fail" | void>;
+  /** One-shot gates around the engine: each runs once, at the first call that reaches it. */
+  interface Gates {
+    beforePlan?: Gate;
+    afterPlan?: Gate;
+    afterBranches?: Gate;
+    beforeArchive?: Gate;
+    afterArchive?: Gate;
+  }
+  const isArchive = (op: string, payload: unknown) => op === "branchSet" && String((payload as { txId?: unknown }).txId).endsWith(".end.archive");
+
+  /**
+   * A fixture whose `shared` (A's `a1`) was merged into `main` with B live (not archived), B then
+   * ended; the engine's gates, and who observed an archive.
+   */
+  async function gated(merged = true) {
+    const gates: Gates = {};
+    const hook = (k: keyof Gates) =>
+      Effect.suspend(() => {
+        const g = gates[k];
+        delete gates[k];
+        return g === undefined ? Effect.void : Effect.flatMap(Effect.promise(g), (r) => (r === "fail" ? Effect.fail(finError("INTERNAL", `gated ${k}`, {})) : Effect.void));
+      });
+    const f = await fixture((e) => ({
+      ...e,
+      plan: (p, from, into, include) => Effect.andThen(hook("beforePlan"), Effect.tap(e.plan(p, from, into, include), () => hook("afterPlan"))),
+      branches: (p) => Effect.tap(e.branches(p), () => hook("afterBranches")),
+      write: (p, op, payload, meta) => (isArchive(op, payload) ? Effect.andThen(hook("beforeArchive"), Effect.tap(e.write(p, op, payload, meta), () => hook("afterArchive"))) : e.write(p, op, payload, meta)),
+    }));
+    f.w.bindWriters(() => [B]);
+    await f.commitAs(A, "a1");
+    if (merged) {
+      const { item } = await request(f, person);
+      expect((await run(merge(f, item, "m1", { acceptPending: true }))).archived).toBe(false);
+    }
+    f.w.bindWriters(() => []);
+    const observed: Array<string | undefined> = [];
+    const observe = f.w.observeArchived.bind(f.w);
+    f.w.observeArchived = (p, b, by) => (observed.push(by), observe(p, b, by));
+    /** Gate `k`: resolves `reached` when it is hit, holds the call until `release` (`"fail"` fails it). */
+    const pause = (k: keyof Gates) => {
+      let reached!: () => void;
+      let release!: (r?: "fail") => void;
+      const at = new Promise<void>((r) => (reached = r));
+      const held = new Promise<"fail" | void>((r) => (release = r));
+      gates[k] = () => (reached(), held);
+      return { reached: at, release };
+    };
+    return { f, gates, observed, pause };
+  }
+  const end = (f: Fixture, s = SA) => run(f.w.archiveFinished(P, f.shared, s));
+  const tick = () => new Promise((r) => setTimeout(r, 20));
+
+  test("a commit to the root after the end's plan: fin-store refuses the archive (headMoved), nothing to undo", async () => {
+    const { f, gates, observed } = await gated();
+    gates.afterPlan = () => f.commitAs(A, "a2");
+    expect(await end(f)).toBe(false);
+    expect(await state(f, f.shared)).not.toBe("archived");
+    expect(await branchSets(f)).toEqual([]);
+    expect(observed).toEqual([]);
+  });
+
+  test("a request mid-plan while the end runs: the end does not archive, the item opens on an active root", async () => {
+    const { f, observed, pause } = await gated();
+    const gate = pause("beforePlan");
+    const asked = request(f, person);
+    await gate.reached;
+    expect(await end(f)).toBe(false);
+    gate.release();
+    expect((await asked).item.state).toBe("open");
+    expect(await state(f, f.shared)).not.toBe("archived");
+    expect(await branchSets(f)).toEqual([]);
+    expect(observed).toEqual([]);
+  });
+
+  test("a request that starts during the archive write waits, then finds the root archived", async () => {
+    const { f, observed, pause } = await gated();
+    const gate = pause("beforeArchive");
+    const ended = end(f);
+    await gate.reached;
+    let settled = false;
+    const asked = fail(f.w.request(person, { projectId: P, source: f.shared, title: "Please look" })).finally(() => (settled = true));
+    await tick();
+    expect(settled).toBe(false);
+    gate.release();
+    expect(await ended).toBe(true);
+    expect(await asked).toMatchObject({ code: "INVALID_REQUEST", details: { reason: "archived" } });
+    expect(observed).toEqual(["system:finisherd"]);
+    expect(f.w.marks.held(P, f.shared)).toBe(false);
+  });
+
+  test("a request waiting on an archive whose write fails then opens its item on the active root", async () => {
+    const { f, pause } = await gated();
+    const gate = pause("beforeArchive");
+    const ended = fail(f.w.archiveFinished(P, f.shared, SA));
+    await gate.reached;
+    const asked = request(f, person);
+    await tick();
+    gate.release("fail");
+    expect((await ended).message).toBe("gated beforeArchive");
+    expect((await asked).item.state).toBe("open");
+    expect(await state(f, f.shared)).not.toBe("archived");
+  });
+
+  test("an item opened between the end's first read and its last step: not archived", async () => {
+    const { f, gates, observed } = await gated();
+    let opened: ReviewItem | undefined;
+    gates.afterPlan = async () => void (opened = (await request(f, person)).item);
+    expect(await end(f)).toBe(false);
+    expect(opened?.state).toBe("open");
+    expect(await state(f, f.shared)).not.toBe("archived");
+    expect(await branchSets(f)).toEqual([]);
+    expect(observed).toEqual([]);
+  });
+
+  test("a re-derivation across the archive reads the branch again under its mark: no item on the archived root", async () => {
+    const { f, gates } = await gated(false);
+    // Reviewed into `other` alone: `main`, the fork parent, still lacks `a1`.
+    const other = await branchOf(f, "other", "ann", "main");
+    f.w.bindWriters(() => [B]);
+    const { item } = await run(f.w.request(person, { projectId: P, source: f.shared, into: other, title: "Please look" }));
+    await run(merge(f, item, "m-other", { acceptPending: true }));
+    f.w.bindWriters(() => []);
+    // A later record keeps it active (`merged` once all of it is merged somewhere): re-derivation
+    // lists it so, then the record reaches `other` and the end archives the root.
+    await f.commitAs(A, "a2");
+    expect(await state(f, f.shared)).toBe("active");
+    let archived: boolean | undefined;
+    gates.afterBranches = async () => {
+      await f.e.merge(JSON.stringify({ txId: "plain", author: "ann", from: f.shared, into: other }));
+      archived = await end(f);
+    };
+    expect(await run(rederive(f.w, P))).toEqual([]);
+    expect(archived).toBe(true);
+    expect(await state(f, f.shared)).toBe("archived");
+    expect(f.reviews.store.list(P, { kind: "branchReview" }).filter((i) => i.target === "main")).toEqual([]);
+  });
+
+  test("a person's restore before a replay of the end: false, nothing observed, conflict items stay open", async () => {
+    const { f, observed } = await gated();
+    expect(await end(f)).toBe(true);
+    await f.e.branchSet(JSON.stringify({ txId: "ann-restore", author: "ann", branch: f.shared, archived: false }));
+    observed.length = 0;
+    const conflict = f.reviews.store.open({ projectId: P, kind: "mergeConflict", source: f.shared, target: "main", title: "Conflicts", requestedBy: { principal: "u" }, subject: { conflicts: [] } });
+    // The same key: fin-store answers the stored record, and the root stays restored.
+    expect(await end(f)).toBe(false);
+    expect(await state(f, f.shared)).not.toBe("archived");
+    expect(observed).toEqual([]);
+    expect(current(f, conflict).state).toBe("open");
+  });
+
+  test("a failing read after the write fails the end's check, leaves the root archived and observes nothing", async () => {
+    const { f, gates, observed } = await gated();
+    gates.afterArchive = async () => void (gates.afterBranches = async () => "fail");
+    expect((await fail(f.w.archiveFinished(P, f.shared, SA))).message).toBe("gated afterBranches");
+    expect(await state(f, f.shared)).toBe("archived");
+    expect(observed).toEqual([]);
+    expect(f.w.marks.held(P, f.shared)).toBe(false);
+  });
+
+  test("a failed or interrupted request releases its mark: a later end archives", async () => {
+    const failed = await gated();
+    failed.gates.beforePlan = async () => "fail";
+    expect((await fail(failed.f.w.request(person, { projectId: P, source: failed.f.shared, title: "Please look" }))).message).toBe("gated beforePlan");
+    expect(await end(failed.f)).toBe(true);
+    const cut = await gated();
+    const gate = cut.pause("beforePlan");
+    const fiber = Effect.runFork(cut.f.w.request(person, { projectId: P, source: cut.f.shared, title: "Please look" }));
+    await gate.reached;
+    expect(cut.f.w.marks.held(P, cut.f.shared)).toBe(true);
+    await Effect.runPromise(Fiber.interrupt(fiber));
+    expect(cut.f.w.marks.held(P, cut.f.shared)).toBe(false);
+    expect(await end(cut.f)).toBe(true);
+  });
+
+  test("two ends that both pass the plan before either writes archive it once", async () => {
+    const { f, gates, observed } = await gated();
+    await f.commitAs(B, "b1");
+    // B's record merged too, so both ends see nothing left.
+    f.w.bindWriters(() => [B]);
+    const { item } = await request(f, person);
+    await run(merge(f, item, "m2", { acceptPending: true }));
+    f.w.bindWriters(() => []);
+    let arrived = 0;
+    let open!: () => void;
+    const barrier = new Promise<void>((r) => (open = r));
+    const both: Gate = async () => {
+      if (++arrived === 2) open();
+      else gates.afterPlan = both;
+      await barrier;
+    };
+    gates.afterPlan = both;
+    const answers = await Promise.all([end(f, SA), end(f, SB)]);
+    expect(arrived).toBe(2);
+    expect([...answers].sort()).toEqual([false, true]);
+    expect(await state(f, f.shared)).toBe("archived");
+    expect((await branchSets(f)).map(([, author]) => author)).toEqual(["system:finisherd"]);
+    expect(observed).toEqual(["system:finisherd"]);
+  });
+
+  test("a root a person archived is not written again, and the system observes no archive", async () => {
+    const f = await fixture();
+    f.w.bindWriters(() => [B]);
+    await f.commitAs(A, "a1");
+    const { item } = await request(f, person);
+    expect((await run(merge(f, item, "m1", { acceptPending: true }))).archived).toBe(false);
+    await f.e.branchSet(JSON.stringify({ txId: "ann-archive", author: "ann", branch: f.shared, archived: true }));
+    f.w.bindWriters(() => []);
+    const observed: Array<string | undefined> = [];
+    const observe = f.w.observeArchived.bind(f.w);
+    f.w.observeArchived = (p, b, by) => (observed.push(by), observe(p, b, by));
+    expect(await run(f.w.archiveFinished(P, f.shared, SA))).toBe(false);
+    expect(observed).toEqual([]);
+    expect(await branchSets(f)).toEqual([["ann-archive", "ann"]]);
+  });
+
+  test("a live writer, an open item of any author, or no merged item keeps it; a person's branch is never archived", async () => {
+    const f = await fixture();
+    f.w.bindWriters(() => [B]);
+    await f.commitAs(A, "a1");
+    // No merged item yet.
+    expect(await run(f.w.archiveFinished(P, f.shared, SA))).toBe(false);
+    const { item } = await request(f, person);
+    await run(merge(f, item, "m1", { acceptPending: true }));
+    // B is live.
+    expect(await run(f.w.archiveFinished(P, f.shared, SA))).toBe(false);
+    // B's own item is open (it lists nothing open).
+    const theirs = (await request(f, session(B, f.shared))).item;
+    f.w.bindWriters(() => []);
+    expect(await run(f.w.archiveFinished(P, f.shared, SA))).toBe(false);
+    await run(f.w.close(person, { itemId: theirs.id, state: "dismissed" }));
+    expect(await run(f.w.archiveFinished(P, f.shared, SA))).toBe(true);
+    // A person's branch, fully merged by a review: never archived (as at a merge).
+    const g = await fixture();
+    const own = await branchOf(g, "own", "ann", "main");
+    const mine = (await request(g, person, own)).item;
+    await run(merge(g, mine, "m2", { acceptPending: true }));
+    expect(await run(g.w.archiveFinished(P, own, SA))).toBe(false);
+    expect(await state(g, own)).not.toBe("archived");
+  });
+});
+
 describe("auto merge of an author's item (#307 review)", () => {
   test("a branch that keeps moving while the item is planned again is refused replanNeeded, never a trigger failure", async () => {
     let moves = 0;
@@ -683,5 +976,431 @@ describe("a decision whose final read cannot be planned (#307 review)", () => {
     const read = await run(r.workflow.get(a.id));
     expect(read).toMatchObject({ stale: true });
     expect(read.plan).toBeUndefined();
+  });
+});
+
+/** A branch `author` made of `from`, with one record of its author. */
+async function branchOf(f: Fixture, name: string, author: string, from = f.shared): Promise<string> {
+  const made = JSON.parse(await f.e.branchCreate(JSON.stringify({ txId: `b-${name}`, author, name, from }))) as { branch: BranchView };
+  await f.commitAs(author, `${name}-1`, undefined, made.branch.id);
+  return made.branch.id;
+}
+
+/** An author-less item of `source` that `principal` asked for (as a session's request left it before reviews 0003). */
+async function authorless(f: Fixture, principal: string, source = f.shared, rederived = false): Promise<ReviewItem> {
+  const plan = await run(f.w.planner.now(P, source, "main"));
+  return f.reviews.store.open({ projectId: P, kind: "branchReview", source, target: "main", snapshot: snapshotOf(plan, 1), title: "Before 0003", requestedBy: { principal }, rederived });
+}
+
+const requestChanges = (f: Fixture, item: ReviewItem) => run(decide(f, item, [], { requestChanges: {} }));
+
+describe("reopen by the source's author (#353)", () => {
+  test("the root's session reopens a person's and a re-derived author-less item; a try's request reopens a person's item", async () => {
+    const f = await fixture();
+    await f.commitAs(A, "a1");
+    const a = session(A, f.shared);
+    const whole = (await request(f, person)).item;
+    await requestChanges(f, whole);
+    expect((await refresh(f, whole, a)).item.state).toBe("open");
+    await run(f.w.close(person, { itemId: whole.id, state: "dismissed" }));
+    const derived = await authorless(f, "system:finisherd", f.shared, true);
+    f.reviews.store.setState(derived.id, "changesRequested", principalKey(LOCAL));
+    expect((await refresh(f, derived, a)).item.state).toBe("open");
+    // A try the session made: its request of the try is author-less and hands the person's item back.
+    const onTry = await branchOf(f, "try", A);
+    const tried = (await request(f, person, onTry)).item;
+    await requestChanges(f, tried);
+    expect(await request(f, a, onTry)).toMatchObject({ existing: true, item: { id: tried.id, state: "open" } });
+  });
+
+  test("the parent reopens neither a co-writer's author item on its root nor a person's item on a child's root", async () => {
+    const f = await fixture();
+    await f.commitAs(A, "a1");
+    await f.commitAs(B, "b1");
+    const a = session(A, f.shared);
+    // B's item on the root A made: only B (its author) or its requester hands it back.
+    const b = (await request(f, session(B, f.shared))).item;
+    await requestChanges(f, b);
+    expect((await refresh(f, b, a)).item.state).toBe("changesRequested");
+    expect((await request(f, a)).item.id).not.toBe(b.id);
+    expect(current(f, b).state).toBe("changesRequested");
+    // A child's root, made with the child's author: the parent is not its author.
+    const C = "agent:fixer:01sessc000000000000000000c";
+    const child = await branchOf(f, "child", C, "main");
+    const theirs = (await request(f, person, child)).item;
+    await requestChanges(f, theirs);
+    expect((await refresh(f, theirs, a)).item.state).toBe("changesRequested");
+    expect((await refresh(f, theirs, session(C, child))).item.state).toBe("open");
+  });
+
+  test("a person who made the branch reopens an item another asked for; the policy actor never reopens", async () => {
+    const f = await fixture();
+    const mine = await branchOf(f, "mine", principalKey(LOCAL), "main");
+    // A session's request of a branch that is not its root: author-less, asked for by the session.
+    const asked = (await request(f, session(B, f.shared), mine)).item;
+    expect(asked).toMatchObject({ requestedBy: { principal: `agent:${SB}` } });
+    await requestChanges(f, asked);
+    expect((await refresh(f, asked, session(A, f.shared))).item.state).toBe("changesRequested");
+    expect((await refresh(f, asked, person)).item.state).toBe("open");
+    // A branch whose createdBy reads as the policy actor's: still not reopened by it.
+    const auto = await branchOf(f, "auto", "policy:autoMerge", "main");
+    const item = (await request(f, person, auto)).item;
+    await requestChanges(f, item);
+    const policy = policyCaller({ kind: "policy", policy: "autoMerge", enabledBy: "console:console" }, {} as WriteGuard, undefined);
+    expect((await refresh(f, item, policy)).item.state).toBe("changesRequested");
+  });
+});
+
+describe("adopting a pre-0003 author-less item (#354)", () => {
+  test("the session's request adopts its own: same id, comments and decisions kept, reopened, an adopted event; a co-writer's accept stays out", async () => {
+    const f = await fixture();
+    await f.commitAs(A, "a1");
+    await f.commitAs(B, "b1");
+    const a = session(A, f.shared);
+    const old = await authorless(f, principalKey(a.principal));
+    await run(f.w.comment(person, { itemId: old.id, body: "looks fine" }));
+    await run(decide(f, old, [["a1", "accept"], ["b1", "accept"]]));
+    await requestChanges(f, old);
+    const adopted = await request(f, a);
+    expect(adopted).toMatchObject({ existing: true, item: { id: old.id, author: A, state: "open" } });
+    expect(f.reviews.store.comments(old.id).map((c) => c.body)).toEqual(["looks fine"]);
+    expect([...f.reviews.store.decisions(old.id).keys()]).toEqual(["a1", "b1"]);
+    expect(f.reviews.store.events(old.id).filter((e) => e.kind === "refreshed").map((e) => e.details)).toContainEqual({ reason: "adopted" });
+    expect(f.reviews.store.findOpen(P, "branchReview", f.shared, "main")).toBeUndefined();
+    // Asked again: the same item, not adopted twice.
+    expect((await request(f, a)).item.id).toBe(old.id);
+    expect(f.reviews.store.events(old.id).filter((e) => (e.details as { reason?: unknown }).reason === "adopted")).toHaveLength(1);
+    // The accept on B's record is recorded but outside A's scope: the merge brings A's alone.
+    expect(listed((await get(f, adopted.item)).plan)).toEqual([
+      ["a1", "willMerge"],
+      ["b1", "excluded", "NOT_INCLUDED"],
+    ]);
+    expect((await run(merge(f, adopted.item, "ma"))).merge.merged).toEqual(["a1"]);
+    expect(await plain(f)).toEqual({ a1: "alreadyPresent", b1: "willMerge" });
+  });
+
+  test("a plan that fails adopts nothing; a later request adopts at the heads then", async () => {
+    let moves = 0;
+    let n = 0;
+    const f = await fixture((engine, raw) => ({
+      ...engine,
+      plan: (p, from, into, include) =>
+        include === undefined
+          ? engine.plan(p, from, into)
+          : Effect.flatMap(
+              Effect.promise(async () => {
+                if (moves-- > 0) await raw.commit(JSON.stringify({ txId: `moved-${++n}`, author: "ann", branch: from, baseRev: await raw.head(from), schemaVersion: 2, ops: [asset(`moved-${n}`)] }));
+              }),
+              () => engine.plan(p, from, into, include),
+            ),
+    }));
+    await f.commitAs(A, "a1");
+    await f.commitAs(B, "b1");
+    const a = session(A, f.shared);
+    const old = await authorless(f, principalKey(a.principal));
+    // Its whole-branch list is cached, as a read before the adoption leaves it.
+    expect(listed((await get(f, old)).plan).map(([, s]) => s)).toEqual(["willMerge", "willMerge"]);
+    moves = Number.POSITIVE_INFINITY;
+    expect(await fail(f.w.request(a, { projectId: P, source: f.shared, title: "t" }))).toMatchObject({ code: "REVIEW_STALE", details: { reason: "replan" } });
+    expect(current(f, old)).toMatchObject({ snapshot: old.snapshot });
+    expect(current(f, old).author).toBeUndefined();
+    expect(f.reviews.store.events(old.id).map((e) => e.kind)).toEqual(["opened"]);
+    moves = 0;
+    const adopted = (await request(f, a)).item;
+    expect(adopted).toMatchObject({ id: old.id, author: A });
+    expect(adopted.snapshot!.sourceSeq).toBe(await f.e.head(f.shared));
+    const view = await get(f, adopted);
+    expect(view.stale).toBe(false);
+    expect(listed(view.plan).filter(([t]) => t === "a1" || t === "b1")).toEqual([
+      ["a1", "willMerge"],
+      ["b1", "excluded", "NOT_INCLUDED"],
+    ]);
+  });
+
+  test("not adopted: a person's, a re-derived or another session's item, or one of a branch that is not the session's root", async () => {
+    const f = await fixture();
+    await f.commitAs(A, "a1");
+    const a = session(A, f.shared);
+    for (const by of [principalKey(LOCAL), "system:finisherd", principalKey(session(B, f.shared).principal)]) {
+      const other = await authorless(f, by, f.shared, by === "system:finisherd");
+      const mine = await request(f, a);
+      expect(mine).toMatchObject({ existing: false, item: { author: A } });
+      expect(current(f, other).author).toBeUndefined();
+      expect(f.reviews.store.events(other.id).map((e) => e.kind)).toEqual(["opened"]);
+      for (const i of [other, mine.item]) await run(f.w.close(person, { itemId: i.id, state: "dismissed" }));
+    }
+    // The session's own author-less request of its try stays author-less.
+    const onTry = await branchOf(f, "try", A);
+    const tried = await authorless(f, principalKey(a.principal), onTry);
+    expect(await request(f, a, onTry)).toMatchObject({ existing: true, item: { id: tried.id } });
+    expect(current(f, tried).author).toBeUndefined();
+  });
+
+  test("the author's open item wins: the request answers it and leaves the old one author-less", async () => {
+    const f = await fixture();
+    await f.commitAs(A, "a1");
+    const a = session(A, f.shared);
+    const mine = (await request(f, a)).item;
+    const old = await authorless(f, principalKey(a.principal));
+    expect(await request(f, a)).toMatchObject({ existing: true, item: { id: mine.id, author: A } });
+    expect(current(f, old).author).toBeUndefined();
+    // The store re-checks it: an author's open item answers it, the old one unchanged.
+    expect(f.reviews.store.adopt(old.id, A, principalKey(a.principal), old.snapshot!)?.id).toBe(mine.id);
+    expect(current(f, old).author).toBeUndefined();
+  });
+
+  test("store.adopt re-checks open, kind, author-less and requester in its transaction; sets the snapshot and reopens", async () => {
+    const f = await fixture();
+    await f.commitAs(A, "a1");
+    const by = principalKey(session(A, f.shared).principal);
+    const old = await authorless(f, by);
+    const at = { ...old.snapshot!, plannedAt: 7 };
+    expect(f.reviews.store.adopt(old.id, A, principalKey(LOCAL), at)).toBeUndefined();
+    expect(f.reviews.store.adopt("01nosuchitem0000000000000x", A, by, at)).toBeUndefined();
+    const conflict = f.reviews.store.open({ projectId: P, kind: "mergeConflict", source: f.shared, target: "main", title: "Conflicts", requestedBy: { principal: by } });
+    expect(f.reviews.store.adopt(conflict.id, A, by, at)).toBeUndefined();
+    f.reviews.store.setState(old.id, "dismissed", by);
+    expect(f.reviews.store.adopt(old.id, A, by, at)).toBeUndefined();
+    expect(current(f, old).author).toBeUndefined();
+    const again = await authorless(f, by);
+    f.reviews.store.setState(again.id, "changesRequested", principalKey(LOCAL));
+    expect(f.reviews.store.adopt(again.id, A, by, at)).toMatchObject({ id: again.id, author: A, state: "open", snapshot: at });
+    expect(f.reviews.store.events(again.id).map((e) => [e.kind, e.details])).toEqual([
+      ["opened", {}],
+      ["changesRequested", {}],
+      ["reopened", {}],
+      ["refreshed", { reason: "adopted" }],
+    ]);
+    expect(f.reviews.store.adopt(again.id, B, by, at)).toBeUndefined();
+  });
+
+  test("the plan cache keys by author: a list kept for an item while author-less is never its author's", () => {
+    const cache = new PlanCache();
+    const at = { sourceSeq: 1, targetSeq: 1, plannedAt: 1 };
+    const plan = { source: { branch: "s", seq: 1 }, target: { branch: "main", seq: 1 }, entries: [], conflicts: [], truncated: false } as unknown as ReviewPlan;
+    cache.set({ id: "i" }, at, plan);
+    expect(cache.get({ id: "i", author: A }, at)).toBeUndefined();
+    expect(cache.get({ id: "i" }, at)).toBe(plan);
+    cache.forget("i");
+    expect(cache.size).toBe(0);
+  });
+});
+
+/** A fixture whose plans wait at the gates `pause` queues: one gate per plan, in order. */
+async function pausable(): Promise<{ f: Fixture; pause: () => { reached: Promise<void>; release: () => void } }> {
+  const gates: Array<{ reached: () => void; release: Promise<void> }> = [];
+  const f = await fixture((engine) => ({
+    ...engine,
+    plan: (p, from, into, include) =>
+      Effect.flatMap(
+        Effect.promise(async () => {
+          const g = gates.shift();
+          if (g !== undefined) (g.reached(), await g.release);
+        }),
+        () => engine.plan(p, from, into, include),
+      ),
+  }));
+  const pause = () => {
+    let reached!: () => void;
+    let release!: () => void;
+    const at = new Promise<void>((r) => (reached = r));
+    gates.push({ reached, release: new Promise<void>((r) => (release = r)) });
+    return { reached: at, release };
+  };
+  return { f, pause };
+}
+
+describe("adoption races (#354 review)", () => {
+  /** A's and B's records, and A's session's author-less item from before 0003. */
+  async function setup() {
+    const { f, pause } = await pausable();
+    await f.commitAs(A, "a1");
+    await f.commitAs(B, "b1");
+    const a = session(A, f.shared);
+    const old = await authorless(f, principalKey(a.principal));
+    return { f, pause, a, old };
+  }
+
+  test("a merge in flight holds the item: the request answers it unchanged and the merge keeps its whole-branch scope", async () => {
+    const { f, pause, a, old } = await setup();
+    await run(decide(f, old, [["a1", "accept"], ["b1", "accept"]]));
+    const gate = pause();
+    const merging = run(merge(f, old, "mw"));
+    await gate.reached;
+    expect(f.w.busy(old.id)).toBe(true);
+    expect(await request(f, a)).toMatchObject({ existing: true, item: { id: old.id } });
+    expect(current(f, old).author).toBeUndefined();
+    gate.release();
+    expect([...(await merging).merge.merged].sort()).toEqual(["a1", "b1"]);
+    expect(f.w.busy(old.id)).toBe(false);
+  });
+
+  test("a rejection in flight holds the item: it drops what it read, the whole branch", async () => {
+    const { f, pause, a, old } = await setup();
+    const gate = pause();
+    const closing = run(f.w.close(person, { itemId: old.id, state: "rejected" }));
+    await gate.reached;
+    expect((await request(f, a)).item).toMatchObject({ id: old.id });
+    expect(current(f, old).author).toBeUndefined();
+    gate.release();
+    expect((await closing).item.state).toBe("rejected");
+    expect(await plain(f)).toEqual({ a1: "dropped", b1: "dropped" });
+  });
+
+  test("a refresh in flight holds the item; adopted after it, the item never reads its whole-branch list", async () => {
+    const { f, pause, a, old } = await setup();
+    const gate = pause();
+    const refreshing = refresh(f, old);
+    await gate.reached;
+    expect((await request(f, a)).item.author).toBeUndefined();
+    gate.release();
+    await refreshing;
+    const adopted = await request(f, a);
+    expect(adopted).toMatchObject({ existing: true, item: { id: old.id, author: A } });
+    expect(listed((await get(f, adopted.item)).plan)).toEqual([
+      ["a1", "willMerge"],
+      ["b1", "excluded", "NOT_INCLUDED"],
+    ]);
+  });
+
+  test("an operation that starts while the adoption is planned stops it at the write", async () => {
+    const { f, pause, a, old } = await setup();
+    const planned = pause();
+    const adopting = run(f.w.request(a, { projectId: P, source: f.shared, title: "t" }));
+    await planned.reached;
+    const read = pause();
+    const refreshing = refresh(f, old);
+    await read.reached;
+    planned.release();
+    expect(await adopting).toMatchObject({ existing: true, item: { id: old.id } });
+    expect(current(f, old).author).toBeUndefined();
+    read.release();
+    await refreshing;
+  });
+
+  test("a merge or rejection whose item was adopted under it is REVIEW_STALE {replan} and writes nothing", async () => {
+    const { f, pause, a, old } = await setup();
+    await run(decide(f, old, [["a1", "accept"], ["b1", "accept"]]));
+    const by = principalKey(a.principal);
+    const gate = pause();
+    const merging = fail(merge(f, old, "mw"));
+    await gate.reached;
+    // Behind the workflow's back (its hold would refuse it).
+    f.reviews.store.adopt(old.id, A, by, current(f, old).snapshot!);
+    gate.release();
+    expect(await merging).toMatchObject({ code: "REVIEW_STALE", details: { reason: "replan", itemId: old.id } });
+    const other = await authorless(f, by);
+    const again = pause();
+    const closing = fail(f.w.close(person, { itemId: other.id, state: "rejected" }));
+    await again.reached;
+    f.reviews.store.adopt(other.id, B, by, current(f, other).snapshot!);
+    again.release();
+    expect(await closing).toMatchObject({ code: "REVIEW_STALE", details: { reason: "replan", itemId: other.id } });
+    expect(await plain(f)).toEqual({ a1: "willMerge", b1: "willMerge" });
+  });
+
+  test("two overlapping requests: the second answers the first's item, existing", async () => {
+    const { f, pause } = await pausable();
+    await f.commitAs(A, "a1");
+    const a = session(A, f.shared);
+    const g1 = pause();
+    const g2 = pause();
+    const first = run(f.w.request(a, { projectId: P, source: f.shared, title: "t" }));
+    const second = run(f.w.request(a, { projectId: P, source: f.shared, title: "t" }));
+    await Promise.all([g1.reached, g2.reached]);
+    g1.release();
+    const made = await first;
+    expect(made).toMatchObject({ existing: false, item: { author: A } });
+    g2.release();
+    expect(await second).toMatchObject({ existing: true, item: { id: made.item.id } });
+  });
+
+  test("an item adopted between a request's lookup and its hold is looked up again, never planned whole", async () => {
+    const { f, a, old } = await setup();
+    const by = principalKey(a.principal);
+    const findOpen = f.reviews.store.findOpen.bind(f.reviews.store);
+    let once = true;
+    // The adoption lands right after the person's lookup, where the fiber may yield.
+    f.reviews.store.findOpen = (...args) => {
+      const found = findOpen(...args);
+      if (once && found?.id === old.id) (once = false, f.reviews.store.adopt(old.id, A, by, current(f, old).snapshot!));
+      return found;
+    };
+    const mine = await request(f, person);
+    expect(mine).toMatchObject({ existing: false });
+    expect(mine.item.id).not.toBe(old.id);
+    expect(mine.item.author).toBeUndefined();
+    expect(current(f, old)).toMatchObject({ author: A, snapshot: old.snapshot });
+  });
+});
+
+describe("re-derivation's re-check (#356)", () => {
+  /** A fixture whose next plan runs `during` before it answers. */
+  async function planning(): Promise<{ f: Fixture; during: (go: () => void) => void }> {
+    let next: (() => void) | undefined;
+    const f = await fixture((engine) => ({
+      ...engine,
+      plan: (p, from, into, include) =>
+        Effect.map(engine.plan(p, from, into, include), (plan) => {
+          const go = next;
+          next = undefined;
+          go?.();
+          return plan;
+        }),
+    }));
+    return { f, during: (go) => void (next = go) };
+  }
+  const snapshot = { sourceSeq: 1, targetSeq: 1, plannedAt: 1 };
+
+  test("an author item opened while the branch is planned covers it: nothing is made", async () => {
+    const { f, during } = await planning();
+    await f.commitAs(A, "a1");
+    during(() => void f.reviews.store.open({ projectId: P, kind: "branchReview", source: f.shared, target: "main", snapshot, title: "Mine", requestedBy: { principal: `agent:${SA}` }, author: A }));
+    expect(await run(rederive(f.w, P))).toEqual([]);
+    expect(f.reviews.store.list(P, { kind: "branchReview" }).map((i) => [i.author, i.rederived])).toEqual([[A, false]]);
+  });
+
+  test("an author-less item opened while the branch is planned is neither doubled nor reported made", async () => {
+    const { f, during } = await planning();
+    await f.commitAs(A, "a1");
+    during(() => void f.reviews.store.open({ projectId: P, kind: "branchReview", source: f.shared, target: "main", snapshot, title: "Look", requestedBy: { principal: principalKey(LOCAL) } }));
+    expect(await run(rederive(f.w, P))).toEqual([]);
+    expect(f.reviews.store.list(P, { kind: "branchReview" }).map((i) => [i.author, i.rederived])).toEqual([[undefined, false]]);
+    // With nothing opened meanwhile it is made, once (below).
+  });
+
+  test("a branch whose item was adopted while an earlier branch was planned is checked live, not skipped", async () => {
+    let onPlan: ((from: string) => void) | undefined;
+    const f = await fixture((engine) => ({
+      ...engine,
+      plan: (p, from, into, include) =>
+        Effect.map(engine.plan(p, from, into, include), (plan) => {
+          onPlan?.(from);
+          return plan;
+        }),
+    }));
+    const x = await branchOf(f, "x", A);
+    const y = await branchOf(f, "y", A);
+    await f.commitAs(B, "y-b", undefined, y);
+    const by = `agent:${SA}`;
+    const yPlan = await run(f.w.planner.now(P, y, f.shared));
+    const legacy = f.reviews.store.open({ projectId: P, kind: "branchReview", source: y, target: f.shared, snapshot: snapshotOf(yPlan, 1), title: "Before 0003", requestedBy: { principal: by } });
+    onPlan = (from) => {
+      if (from !== x) return;
+      onPlan = undefined;
+      f.reviews.store.adopt(legacy.id, A, by, legacy.snapshot!);
+    };
+    const made = await run(rederive(f.w, P));
+    const ofY = f.reviews.store.list(P, { kind: "branchReview" }).filter((i) => i.source === y && i.author === undefined);
+    expect(ofY).toHaveLength(1);
+    expect(ofY[0]).toMatchObject({ rederived: true });
+    expect(made).toContain(ofY[0]!.id);
+  });
+
+  test("an author-less item is made once when nothing is opened meanwhile", async () => {
+    const g = (await planning()).f;
+    await g.commitAs(A, "a1");
+    expect(await run(rederive(g.w, P))).toHaveLength(1);
+    expect(await run(rederive(g.w, P))).toEqual([]);
   });
 });
