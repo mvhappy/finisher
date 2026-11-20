@@ -1128,3 +1128,38 @@ the design; the change is the three role files, the spec's role list and tests.
 ceilings, and a co-writer specialist in `auto` that auto-merges its own author item and never the
 parent's or another co-writer's (`notOwnBranch`), plus a `draft` parent's specialist child capped
 at `draft`.
+
+## Task #367: archive at the last writer's end also on a failed open, a crash, or a request that opened nothing — tier: opus
+
+**Why.** #352 (merge e88fef1d7) archives a fully merged root at its last writer's end from
+`ReviewLink.sessionEnded` (the runtime's `after` stage). Three paths skip it: (1) `openSession`'s
+failure path ends a recorded co-writer with `store.apply` directly (no `after`); (2) a crash
+between an end and its check; (3) a review request in flight at the end holds the root's mark, the
+end refuses, and the request then opens nothing.
+
+**Options.** (a) A sweep: `archiveAtLastEnd`'s rule (no live writer, no open branchReview item,
+the newest merged item's target leaves nothing, credential-made, not archived) run (i) at project
+load for every candidate root (bounded like rederive's `REDERIVE_MAX`), and (ii) after a request
+that held a root's mark ends without opening an item, and (iii) from `openSession`'s failure path
+for the root a recorded co-writer joined. txId for a sweep: `<projectId>.<root>.<newest merged
+itemId>.sweep.archive` (one per merged item; a later merge makes a new key). (b) Only (ii)+(iii)
+at the source, no load sweep (crash stays a residual). (c) Only the load sweep (cheap; paths 1–3
+are fixed at the next load). **Recommend (a)**: the sweep closes all three, the direct calls make
+1 and 3 immediate. runtime.ts must stay untouched if possible (credentials.ts owns the failure path).
+
+
+
+**Decided (design review, 2026-11-20):**
+1. **Option (a), with one addition the plan lacks: a memory of archives.** A memoryless load sweep re-archives a root a person restored (after a merge-time archive `<idemKey>.archive`, an end archive, or their own archive): the rule cannot tell "check missed" from "restored on purpose", and neither a per-item nor a per-session key covers the other paths' archives. So: control.db migration `reviews/0004`, internal column `reviews.sourceArchived` (not on the wire, not in `ReviewItem`); `observeArchived` (every archive this server makes or observes: merge, end, sweep, `branch.set`, runtime) sets it on the branch's `merged` `branchReview` items; the migration sets it on every existing merged item (the sweep covers merges from this version on). The sweep skips a root whose newest merged item has it set. If the migration is judged too much, drop the load sweep (crash stays a residual); never ship the load sweep without the memory.
+2. **One core, two keys.** `archive.ts`: `archiveAtLastEnd` becomes a wrapper over `archiveWhenFinished(w, projectId, branch, {txId, session?})`; rule, author `system:finisherd`, guard (allow the root, deny protected), `expectHead`, `marks.exclusive` + `ready()` and the read-after-write unchanged. End and failed open: `<sessionId>.end.archive`, actor `{system, session}`. Sweep: `<newest merged itemId>.sweep.archive`, actor `{system}` (item ids are ULIDs; no project/root prefix needed; fin-store binds key to author and branch). A later merge is a new key.
+3. **Failed open (path 1), runtime.ts untouched:** `SessionBranchOps.ended?: (s: Session) => void`, wired in `registryBranchOps` from the link (`reviews` pick gains `sessionEnded`). `openSession`'s catch calls it after `store.apply(ended)` + `drain`, only for a joiner (`req.root !== undefined`). It reuses #352's step and key unchanged (one end per session holds; `#readyAtEnd` returns early: no txs). The link's `#track`/`#quiet` keep it detached and never failing the open's error.
+4. **Request that opened nothing (path 3):** in `ReviewWorkflow.request`, after the shared mark is released: if a synchronous prefilter passes (source has a merged item, none open, flag clear, writers bound), run `sweepRoot` detached (tracked, warned, never changes the request's answer or latency). Not added to re-derivation's hold: the load sweep runs after it.
+5. **Load sweep (path 2 and every best-effort failure of the end step: a failed plan, `headMoved`, a busy mark):** `service.ts` `opened` runs `rederive` then `sweepArchives` (new `reviews/sweep.ts`). Candidates by cheap reads only (active, credential-made, newest merged item with flag clear, no open item, no live writer), newest merge first, at most `SWEEP_MAX = 64` plans per load. Never fails the load; a refusal (protected root) is one warning.
+6. **Writers unbound = no sweep.** `liveWriters` answers `[]` while unbound, so a sweep before `bindWriters` (or in a server without the agent side) would archive under a live writer. Add `writersBound` to the workflow; both sweep triggers require it. Boot recovery leaves sessions `interrupted` (live), so they block the archive, correctly.
+7. **Policy gate:** the guard read and the write run under the project's gate held shared (as #349's `archiveBranch`), inside the core: the workflow gets an `underPolicy` dep (default identity; `service.ts` passes `gate.shared`). Plan outside the gate; order gate (may wait) then exclusive mark (never waits), so no cycle. This also fixes the end path, which reads `policy().protected` ungated today.
+8. Marks unchanged: the sweep takes the exclusive mark like the end; a request in flight means `false` and that request's own end triggers item 4.
+
+Tests: failed joiner open after the real writer ended -> archived with `<failedId>.end.archive`; a failed open of a made root unchanged; request whose plan fails at the end -> archived by the sweep key, a request that opens an item or a never-merged source -> no plan made; load: ended session with no check -> archived; unbound writers, interrupted writer, open item, entries left, protected root -> not archived; restored by a person after a merge-time, end or sweep archive -> left alone on every later load; migration marks existing merged items; sweep replay after a restore -> `false`; policy write between plan and write -> refused; 65 candidates -> 64 plans, newest first; mark released on failure.
+
+Plan changes: add the migration + `observeArchived` stamp; add `writersBound`; add `underPolicy` dep; (iii) is `ops.ended` calling the link, not a sweep call; txId loses the `<projectId>.<root>.` prefix; spec §8.2: replace the #367 gap and the "request in flight" residual, add residuals (a control.db reset loses the flag: a restored root may be archived once; roots stuck before this version stay).
+Escalation: none.
