@@ -142,6 +142,7 @@ fn a_merge_and_its_revert_keys_are_bound_to_their_target() {
         args_hash: None,
         include: None,
         source_up_to: None,
+        source_generation: None,
     };
     let first = p.s.merge(merge(MAIN, "feature")).unwrap();
     reused(p.s.merge(merge("other", "feature")), "g1-1", MAIN, &p.other);
@@ -179,6 +180,7 @@ fn a_drop_key_is_bound_to_its_target() {
         undrops: vec![],
         dry_run: false,
         args_hash: None,
+        source_generation: None,
     };
     let first = p.s.drop(drop(MAIN)).unwrap();
     reused(p.s.drop(drop("other")), "d1", MAIN, &p.other);
@@ -231,6 +233,7 @@ fn a_branch_create_key_is_bound_to_its_parent_and_a_set_to_its_branch() {
         archived: None,
         dry_run: false,
         args_hash: None,
+        expect_head: None,
     };
     let renamed = p.s.set_branch(set(&p.feature.clone())).unwrap();
     reused(p.s.set_branch(set("other")), "s1", &p.feature, &p.other);

@@ -424,8 +424,14 @@ describe("priority and restarts", () => {
     const stage = () => testStage("t.long", { knobs: () => ({ delayMs: 2500 }) });
     let s = await setup({ names: ["a.png"], stages: [stage()] });
     const fp = (await probed(s, ["a.png"]))["a.png"]!.fp!;
-    const job = await eventually(async () => active(s.rig).find((j) => j.state === "running"));
-    expect((await stageRows(s, "t.long"))[0]).toMatchObject({ state: "queued", jobId: job.id });
+    // The job can be seen running before the pump's write of its row is visible to the
+    // catalog reader, so wait for both: the running job and its row naming it.
+    const { job, row } = await eventually(async () => {
+      const job = active(s.rig).find((j) => j.state === "running");
+      const row = job === undefined ? undefined : (await stageRows(s, "t.long")).find((r) => r.jobId === job.id);
+      return row === undefined ? undefined : { job: job!, row };
+    });
+    expect(row).toMatchObject({ state: "queued", jobId: job.id });
     await s.rig.crash();
     const rig = await liveRig({ serverData: s.rig.serverData, register: (k) => registerTestStageKind(k) });
     s = { ...s, rig };

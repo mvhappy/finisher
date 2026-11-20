@@ -88,15 +88,25 @@ export function sweepPluginTmp(serverData: string): void {
 
 /**
  * An agent credential's root session from `control.db` (`sessions.rootSession`; the
- * credential id is its session's id). `undefined` where the agent tables are absent.
+ * credential id is its session's id): `undefined` for a credential without a session row;
+ * **throws** when the lookup fails (the agent tables absent, a busy store), so a caller that
+ * deletes by it can tell "no root" from "unknown" (review of #310).
  */
-export function sessionRoots(store: ControlStore): RootSessionOf {
+export function sessionRootsStrict(store: ControlStore): RootSessionOf {
   let stmt: ReturnType<ControlStore["db"]["prepare"]> | undefined;
   return (id) => {
+    stmt ??= store.db.prepare("SELECT rootSession FROM sessions WHERE id = ?");
+    const r = stmt.get(id) as { rootSession?: string | null } | undefined;
+    return r?.rootSession ?? undefined;
+  };
+}
+
+/** `sessionRootsStrict`, with a failed lookup as `undefined` (the credential is its own root). */
+export function sessionRoots(store: ControlStore): RootSessionOf {
+  const strict = sessionRootsStrict(store);
+  return (id) => {
     try {
-      stmt ??= store.db.prepare("SELECT rootSession FROM sessions WHERE id = ?");
-      const r = stmt.get(id) as { rootSession?: string | null } | undefined;
-      return r?.rootSession ?? undefined;
+      return strict(id);
     } catch {
       return undefined;
     }

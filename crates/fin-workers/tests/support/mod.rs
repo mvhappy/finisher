@@ -52,6 +52,8 @@ pub struct Run {
     pub early: Vec<String>,
     /// Each `progress` message's phase, in order.
     pub phases: Vec<Option<String>>,
+    /// Each failed item's whole error, in order (`Ev::ItemFailed` keeps the code).
+    pub item_errors: Vec<(String, JobError)>,
     pub end: End,
 }
 
@@ -175,7 +177,7 @@ impl Proc {
     }
 
     /// The next message other than `alive`, or `None` when the process ended.
-    fn recv(&mut self) -> Option<WorkerMsg> {
+    pub fn recv(&mut self) -> Option<WorkerMsg> {
         loop {
             match self.lines.recv_timeout(WAIT) {
                 Ok(line) => match self.decode(&line) {
@@ -225,6 +227,7 @@ impl Proc {
         let mut events = Vec::new();
         let mut early = Vec::new();
         let mut phases = Vec::new();
+        let mut item_errors = Vec::new();
         let end = loop {
             let Some(msg) = self.recv() else {
                 break End::Died(self.wait());
@@ -234,7 +237,10 @@ impl Proc {
                 WorkerMsg::Item {
                     item, value, error, ..
                 } => events.push(match error {
-                    Some(e) => Ev::ItemFailed(item, e.code),
+                    Some(e) => {
+                        item_errors.push((item.clone(), e.clone()));
+                        Ev::ItemFailed(item, e.code)
+                    }
                     None => Ev::Item(item, value),
                 }),
                 WorkerMsg::Progress(p) => {
@@ -273,6 +279,7 @@ impl Proc {
             events,
             early,
             phases,
+            item_errors,
             end,
         }
     }
@@ -346,8 +353,12 @@ impl Job {
             job: StartJob {
                 id: "j1".into(),
                 kind: kind.into(),
-                // `media.capabilities` is v2 (6B-1 Task 8); every other kind here is v1.
-                kind_version: if kind == "media.capabilities" { 2 } else { 1 },
+                // `media.capabilities` is v2 (6B-1 Task 8), the checks v2 (6D Decision 29); every
+                // other kind here is v1.
+                kind_version: match kind {
+                    "media.capabilities" | "media.svgCheck" | "media.templateCheck" => 2,
+                    _ => 1,
+                },
                 params,
                 checkpoint: None,
                 attempt: 1,

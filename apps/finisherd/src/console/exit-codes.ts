@@ -1,5 +1,5 @@
 // fin's exit codes (arch §17.1, `crates/fin/src/output.rs` `exit_code`): the console exits as `fin`
-// does. `console.test.ts` reads `output_codes.rs` and checks these lists against it.
+// does. `console.test.ts` reads `output_codes.rs`, `output_codes_agent.rs` and `output_codes_media.rs` and checks these lists against it.
 
 export const EXIT = { ok: 0, usage: 2, validation: 3, conflict: 4, unavailable: 5, internal: 6, denied: 7, pending: 8 } as const;
 
@@ -97,33 +97,43 @@ export const VALIDATION_CODES: ReadonlyArray<string> = [
   "PAIRING_EXPIRED", "LISTEN_NEEDS_TLS", "TLS_FILES_INVALID", "IDENTITY_MISMATCH", "SECRETS_KEY_INVALID",
   // Reviews (5E Decision 26).
   "REVIEW_NOT_FOUND", "REVIEW_UNDECIDED",
+  // 7G (reserved by Task 1): `asset.update` refused, an unknown `fin guide` topic.
+  "ASSET_UPDATE_INVALID", "GUIDE_TOPIC_UNKNOWN",
 ];
 
 /** The media engine's (sub-project 6 spec §17; `output_codes_media.rs`): exit 3. */
 export const MEDIA_VALIDATION_CODES: ReadonlyArray<string> = [
-  "UNSUPPORTED_TRANSFORM", "MEDIA_CORRUPT", "MEDIA_LIMIT", "SVG_UNSAFE", "SVG_INVALID", "ASSET_CHANGED", "EXPORT_DESTINATION",
+  "UNSUPPORTED_TRANSFORM", "MEDIA_CORRUPT", "MEDIA_LIMIT", "SVG_UNSAFE", "SVG_INVALID", "TEMPLATE_INVALID", "ASSET_CHANGED", "EXPORT_DESTINATION",
   // 6E Task 14: what an export refuses.
-  "ORIGINALS_MISSING", "CAPTIONS_UNMEASURED", "MATTE_MISSING", "LUT_INVALID", "TEMPLATE_INVALID", "LAYER_UNAVAILABLE", "REV_UNAVAILABLE", "FORMAT_TEMPLATE_INVALID", "AUDIO_EFFECT_UNAVAILABLE",
+  "ORIGINALS_MISSING", "CAPTIONS_UNMEASURED", "MATTE_MISSING", "LUT_INVALID", "LAYER_UNAVAILABLE", "REV_UNAVAILABLE", "FORMAT_TEMPLATE_INVALID", "AUDIO_EFFECT_UNAVAILABLE",
 ];
 
 /** The media engine's (`output_codes_media.rs`): exit 5. */
 export const MEDIA_UNAVAILABLE_CODES: ReadonlyArray<string> = [
   // audit-p review S3: no container-parse permit freed in time (retryable).
   "MEDIA_BUSY",
-  "GPU_UNAVAILABLE", "GPU_DEVICE_LOST", "GPU_OUT_OF_MEMORY", "CODEC_UNAVAILABLE", "ENCODER_HUNG", "CACHE_IO", "PROXY_UNAVAILABLE", "SHM_REFUSED", "SVG_UNCHECKED",
+  "GPU_UNAVAILABLE", "GPU_DEVICE_LOST", "GPU_OUT_OF_MEMORY", "CODEC_UNAVAILABLE", "ENCODER_HUNG", "DECODER_HUNG", "CACHE_IO", "PROXY_UNAVAILABLE", "SHM_REFUSED", "SVG_UNCHECKED",
+  // 6D Task 24: a Lottie template's `media.templateCheck` could not run.
+  "TEMPLATE_UNCHECKED",
   // 6E Task 14: no encoder serves the template; an export's encode or verification failed.
   "EXPORT_TEMPLATE_UNSUPPORTED", "ENCODE_FAILED",
   // 6D Task 17: no matte producer runs on this server.
   "MATTE_PRODUCER_UNAVAILABLE",
 ];
 
+/** The analysis framework's (8C; `output_codes_analysis.rs`): exit 4. */
+export const ANALYSIS_CONFLICT_CODES: ReadonlyArray<string> = ["MODEL_HASH_MISMATCH"];
+
+/** The analysis framework's (`output_codes_analysis.rs`): exit 5. */
+export const ANALYSIS_UNAVAILABLE_CODES: ReadonlyArray<string> = ["MODEL_DOWNLOAD_FAILED", "MODEL_MISSING", "MODEL_IN_USE"];
+
 /** The exit code of an error code, in `fin`'s order: denied, pending, usage, conflict, unavailable, validation, else 6. */
 export function exitCodeOf(code: string): number {
   if (DENIED_CODES.includes(code)) return EXIT.denied;
   if (PENDING_CODES.includes(code)) return EXIT.pending;
   if (USAGE_CODES.includes(code)) return EXIT.usage;
-  if (CONFLICT_CODES.includes(code) || JOB_RESULT_CODES.includes(code)) return EXIT.conflict;
-  if (UNAVAILABLE_CODES.includes(code) || MEDIA_UNAVAILABLE_CODES.includes(code)) return EXIT.unavailable;
+  if (CONFLICT_CODES.includes(code) || JOB_RESULT_CODES.includes(code) || ANALYSIS_CONFLICT_CODES.includes(code)) return EXIT.conflict;
+  if (UNAVAILABLE_CODES.includes(code) || MEDIA_UNAVAILABLE_CODES.includes(code) || ANALYSIS_UNAVAILABLE_CODES.includes(code)) return EXIT.unavailable;
   if (VALIDATION_CODES.includes(code) || MEDIA_VALIDATION_CODES.includes(code)) return EXIT.validation;
   return EXIT.internal;
 }
@@ -139,5 +149,7 @@ export const FIN_ERROR_CODES: ReadonlySet<string> = new Set([
   ...VALIDATION_CODES,
   ...MEDIA_UNAVAILABLE_CODES,
   ...MEDIA_VALIDATION_CODES,
+  ...ANALYSIS_CONFLICT_CODES,
+  ...ANALYSIS_UNAVAILABLE_CODES,
   "INTERNAL",
 ]);

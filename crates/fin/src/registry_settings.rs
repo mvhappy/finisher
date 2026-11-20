@@ -21,6 +21,7 @@ const fn cmd(
         summary,
         write,
         mutates: write,
+        composable: write,
         schema,
     }
 }

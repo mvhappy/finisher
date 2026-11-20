@@ -16,10 +16,11 @@ use serde_json::json;
 use super::{SqlLog, origins};
 use crate::branch::create::{check_key, key_reused};
 use crate::branch::index;
-use crate::commit::{check_args_hash, same_scope};
+use crate::commit::{check_args_hash, same_author, same_scope};
 use crate::db;
+use crate::history;
 use crate::write::{Draft, WriteCtx};
-use crate::{MergeReport, Store, StoreError};
+use crate::{Generation, MergeReport, Store, StoreError};
 
 /// [`Store::merge`]'s request.
 ///
@@ -32,7 +33,11 @@ use crate::{MergeReport, Store, StoreError};
 ///   nothing); `source_up_to`: the newest seq of the source branch's own records it may copy
 ///   (plan 5E Decision 6). What they leave out is `notIncluded`;
 /// - `dry_run`: plan against the local database and keep nothing, on a follower too;
-/// - `args_hash`: the command input's hash, stored on the first record's intent.
+/// - `args_hash`: the command input's hash, stored on the first record's intent;
+/// - `source_generation`: the generation of `from` the caller planned at (a review plan's
+///   `source.generation`, #355): a rewind of `from` since then at or below `source_up_to` (any,
+///   without it) is `HISTORY_REWOUND` and nothing is written (`history::check`). A retried
+///   mergeId answers from the log whatever it says.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MergeReq {
@@ -49,6 +54,8 @@ pub struct MergeReq {
     #[serde(default)]
     pub dry_run: bool,
     pub args_hash: Option<String>,
+    #[serde(default)]
+    pub source_generation: Option<Generation>,
 }
 
 impl Store {
@@ -64,7 +71,8 @@ impl Store {
     /// from the log (`IDEM_KEY_REUSED` when `<mergeId>-1` holds another kind of record or
     /// another `argsHash`); `PROJECT_READ_ONLY`; `IDEM_KEY_REUSED` when the mergeId itself or
     /// a `<mergeId>-<n>` is another record's txId; `BRANCH_NOT_FOUND`, `BRANCH_ARCHIVED` (the
-    /// target); `INVALID_OP` (a branch into itself, no common history); `CONFLICT` with every
+    /// target); `HISTORY_REWOUND` (`source_generation` stale, or another database's); `INVALID_OP`
+    /// (a branch into itself, no common history); `CONFLICT` with every
     /// conflicting candidate in `details.conflicts`, unless `skip_conflicting`. Nothing is
     /// written on any error. A dry run plans against the local database and keeps nothing, on
     /// a follower too (Decision 26).
@@ -97,12 +105,21 @@ impl Store {
         r: &MergeReq,
         existing: CommittedTx,
     ) -> Result<MergeReport, StoreError> {
+        // The author first (D3, #305): another principal's record is never described further.
+        let existing = same_author(&r.author, existing)?;
         let from = match existing.link.as_deref() {
             Some(Link::Merge { merge_id, from, .. }) if *merge_id == r.tx_id => from.clone(),
             _ => return Err(key_reused(&existing)),
         };
         let into = existing.tx.branch.clone();
-        same_scope(&self.conn, r.args_hash.as_deref(), &r.into, &into, existing)?;
+        same_scope(
+            &self.conn,
+            &r.author,
+            r.args_hash.as_deref(),
+            &r.into,
+            &into,
+            existing,
+        )?;
         let ids = origins::merge_group(&self.conn, &r.tx_id)?;
         let mut committed = Vec::with_capacity(ids.len());
         for id in ids {
@@ -139,7 +156,7 @@ fn state_of(conn: &rusqlite::Connection, id: &str) -> Result<BranchState, StoreE
 }
 
 /// `INVALID_OP` for an `include` of more than [`MAX_INCLUDE`] ids.
-fn check_include(include: Option<&[String]>) -> Result<(), StoreError> {
+pub(crate) fn check_include(include: Option<&[String]>) -> Result<(), StoreError> {
     let n = include.map_or(0, <[String]>::len);
     if n <= MAX_INCLUDE {
         return Ok(());
@@ -178,6 +195,10 @@ fn plan(ctx: &mut WriteCtx<'_>, r: &MergeReq) -> Result<MergeReport, StoreError>
     taken(txn, &r.tx_id, &r.tx_id)?;
     let from = index::resolve(txn, &r.from)?.id;
     let into = ctx.target(&r.into)?.id;
+    // Inside the write's transaction: what the caller planned at is what is copied (#355).
+    if let Some(g) = &r.source_generation {
+        history::check(txn, &from, g, r.source_up_to.unwrap_or(u64::MAX))?;
+    }
     let measurer = ctx.measurer.clone();
     let when_lost = ctx.when_lost;
     let head = ctx.head(&into)?;

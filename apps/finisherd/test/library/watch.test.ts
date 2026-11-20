@@ -56,6 +56,10 @@ async function settle(w: Watches, events: WatchEvent[], lib: string, dir: string
     writeFileSync(join(dir, `settle-${i}.mov`), "x");
     await until(() => events.length > 0, 1500).catch(() => undefined);
   }
+  // FSEvents also reports the folders made just before the stream started (as the root, `[]`),
+  // and on a loaded Mac in a delivery of its own, as it can a slow sentinel: wait out every
+  // report before forgetting them, or a late one reads as the test's first event (#32).
+  await arrived(() => events.length, 1000);
   events.length = 0;
 }
 
@@ -176,8 +180,13 @@ describe("Watches", () => {
       await settle(w, events, "01lib", join(root, "settle"));
       writeFileSync(join(root, ".git", "index"), "x");
       writeFileSync(join(root, "a", "x.mov"), "x");
-      await until(() => events.length > 0, WAIT);
-      expect(events[0]).toMatchObject({ type: "watch", all: false, dirs: [{ components: [b64("a")] }] });
+      const named = (e: WatchEvent, dir: string) => e.type === "watch" && e.dirs.some((d) => d.components.length === 1 && d.components[0] === b64(dir));
+      await until(() => events.some((e) => named(e, "a")), WAIT);
+      // `a/`'s write is reported as `a/`, and nothing ever names `.git` (any late report of the
+      // start is the root's, never a dot path's).
+      expect(events.find((e) => named(e, "a"))).toMatchObject({ type: "watch", all: false });
+      expect(events.flatMap((e) => (e.type === "watch" ? e.dirs.map((d) => d.components) : []))).not.toContainEqual([b64(".git")]);
+      expect(events.every((e) => e.type === "watch" && !e.all)).toBe(true);
     } finally {
       w.closeAll();
     }

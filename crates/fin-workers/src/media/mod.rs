@@ -25,6 +25,8 @@
 //!   GPU scale in `scale.rs`, the encoder and muxer in `encode_pipeline.rs`).
 //! - `media.thumbs` v1 (plan 6B-1 Task 15, cold): thumbnails and filmstrips into `out/<key>/`
 //!   (`thumbs.rs`, the frames' source in `thumbs_source.rs`, upright pixels in `pixels.rs`).
+//! - `media.frames` v1 (plan 6B-2 Task 16, cold): an analysis frame feed of an original into
+//!   `out/<key>/` (`frames.rs`, the GPU pass `Compositor::scale_feed`).
 //! - `media.pcm` v1 (plan 6C Task 18, cold): a `pcm48` or `pcm16m` feed into `out/<key>/`
 //!   (`pcm.rs`; decoded audio meets `fin-audio` only in `audio_src.rs`).
 //! - `media.waveform` v1 (plan 6C Task 19, cold): the `wave` peaks of an asset into `out/<key>/`
@@ -42,13 +44,18 @@
 //!   (`render_probe.rs`, `test-hooks` builds only, never listed by `hello`) runs the frames
 //!   alone for `tests/media_render_video.rs`; `test_faults.rs` (`test-hooks` only) injects a
 //!   render's faults.
-//! - `media.svgCheck` v1 (6D Decision 13, cold and single-use): an SVG converted and drawn once
+//! - `media.svgCheck` v2 (6D Decisions 13 and 29, cold and single-use): an SVG converted and drawn once
 //!   at its largest raster under the host's time and memory limits, so a look may draw it
 //!   (`svg_check.rs`; the conversion is `svgs::draw`, the look's own).
+//! - `media.templateCheck` v2 (6D Decisions 17, 27 and 29, cold and single-use): a Lottie template
+//!   loaded by thorvg and four frames drawn at 256 px under the same limits, before `asset.probe`
+//!   or a client's commit accepts it (`template_check.rs`).
 //! - `media.matteEncode` v1 (6D Task 17, cold and single-use): a producer's alpha chunks encoded
 //!   as a full-range luma AV1 at the source's sample table (`matte_encode.rs`); test-hooks
 //!   builds add `media.testMatteProducer`, the producer that writes such chunks
 //!   (`test_family/matte_producer.rs`).
+//! - `media.previewFrames` v1 (6F Task 19, warm): the look pipeline at a preview size, each frame a
+//!   lossless WebP in its own `preview` cache entry (`preview_frames.rs`).
 
 use fin_codecs::ProbeResult;
 use fin_codecs::probe::Report;
@@ -69,6 +76,7 @@ mod encode_pipeline;
 #[cfg(feature = "test-hooks")]
 mod escape;
 mod fonts;
+mod frames;
 mod images;
 mod inputs;
 mod listen;
@@ -84,6 +92,7 @@ mod pairs;
 mod pcm;
 mod pictures;
 mod pixels;
+mod preview_frames;
 mod probe_deep;
 mod proxy;
 mod proxy_audio;
@@ -103,6 +112,9 @@ mod shader_cache;
 mod sources;
 mod svg_check;
 mod svgs;
+mod template_check;
+#[cfg(feature = "test-hooks")]
+pub(crate) use svg_check::limit_address_space;
 #[cfg(feature = "test-hooks")]
 mod test_faults;
 mod thumbs;
@@ -118,15 +130,18 @@ static KINDS: &[KindVersion] = &[
     KindVersion::new("media.probeDeep", 1),
     KindVersion::new("media.proxy", 1),
     KindVersion::new("media.thumbs", 1),
+    KindVersion::new("media.frames", 1),
     KindVersion::new("media.pcm", 1),
     KindVersion::new("media.waveform", 1),
     KindVersion::new("media.listen", 1),
     KindVersion::new("media.shaderCache", 1),
-    KindVersion::new("media.svgCheck", 1),
+    KindVersion::new("media.svgCheck", 2),
+    KindVersion::new("media.templateCheck", 2),
     KindVersion::new("media.matteEncode", 1),
     #[cfg(feature = "test-hooks")]
     KindVersion::new("media.testMatteProducer", 1),
     KindVersion::new(render::KIND, 1),
+    KindVersion::new(preview_frames::KIND, 1),
 ];
 
 /// The GPU state a warm worker keeps.
@@ -143,7 +158,8 @@ pub(crate) struct Warm {
     /// The picture sources' own states (6D Decision 23: one per source module).
     pub pictures: pictures::States,
     /// The backends this machine has (`fin_codecs::probe::backends`, 6B-1 Task 8): what
-    /// `media.capabilities` probes.
+    /// `media.capabilities` probes. Its `decoder_hangs` is the worker's record of hung decoders,
+    /// shared by [`Self::backends`].
     pub probe: ProbeResult,
     /// What the job running opens from: [`Self::probe`] less its `extra.avoid` (`backends.rs`).
     pub backends: ProbeResult,
@@ -157,6 +173,9 @@ pub(crate) struct Warm {
     pub render_stats: diag::RenderBook,
     /// `--replay`: outputs are never replaced (a leftover is refused).
     pub replay: bool,
+    /// `--replay --reference`: a look draws its frames with the CPU reference compositor over
+    /// the same pictures, and opens no GPU (the e2e `layers` scenario's oracle, 6D Task 25).
+    pub reference: bool,
 }
 
 impl Warm {
@@ -185,7 +204,9 @@ impl Warm {
             // Windows: the backends themselves are the adapter's (its hardware encoder MFT), so
             // they are made again and a report probed on another adapter is dropped.
             if cfg!(windows) {
-                self.probe = backends::machine_on(want);
+                // The worker's record of hung decoders stays (6B-2 Decision 9).
+                let hangs = self.probe.decoder_hangs().clone();
+                self.probe = backends::machine_on(want).with_decoder_hangs(hangs);
                 self.report = None;
             }
             self.backends = self.probe.avoiding(&self.avoid).on_adapter(want);
@@ -225,15 +246,18 @@ impl MediaFamily {
                 jobs: 0,
                 render_stats: diag::RenderBook::default(),
                 replay: false,
+                reference: false,
             },
         }
     }
 
     /// The family as `--replay` runs it: outputs are never replaced, and originals open only
-    /// below `confine` (`None`: anywhere, `--originals-anywhere`).
-    pub fn replaying(confine: Option<std::path::PathBuf>) -> Self {
+    /// below `confine` (`None`: anywhere, `--originals-anywhere`); with `reference`, a look
+    /// draws with the CPU reference (`--reference`).
+    pub fn replaying(confine: Option<std::path::PathBuf>, reference: bool) -> Self {
         let mut family = Self::new(false);
         family.state.replay = true;
+        family.state.reference = reference;
         family.state.sources.confine(confine);
         family
     }
@@ -252,6 +276,12 @@ impl Family for MediaFamily {
         self.warm
     }
 
+    /// A decoder hung in one of this worker's sessions (6B-2 Decision 9): the job was served by
+    /// a fallback, and the worker goes rather than keep a device that may be wedged.
+    fn retire_after_job(&mut self) -> bool {
+        self.state.probe.decoder_hangs().any()
+    }
+
     fn run(&mut self, job: &StartJob, ctx: &mut JobCtx<'_>) -> Result<Value, JobError> {
         self.state.jobs += 1;
         // `media.capabilities` probes the full set and opens no source: it leaves a warm look
@@ -266,6 +296,7 @@ impl Family for MediaFamily {
             ("media.probeDeep", 1) => probe_deep::run(job, ctx, &mut self.state),
             ("media.proxy", 1) => proxy::run(job, ctx, &mut self.state),
             ("media.thumbs", 1) => thumbs::run(job, ctx, &mut self.state),
+            ("media.frames", 1) => frames::run(job, ctx, &mut self.state),
             #[cfg(feature = "test-hooks")]
             (escape::KIND, 1) => escape::run(job),
             #[cfg(feature = "test-hooks")]
@@ -274,13 +305,15 @@ impl Family for MediaFamily {
             ("media.waveform", 1) => wave::run(job, ctx, &mut self.state),
             ("media.listen", 1) => listen::run(job, ctx, &mut self.state),
             ("media.shaderCache", 1) => shader_cache::run(job),
-            ("media.svgCheck", 1) => svg_check::run(job, ctx, self.warm),
+            ("media.svgCheck", 2) => svg_check::run(job, ctx, self.warm),
+            ("media.templateCheck", 2) => template_check::run(job, ctx, self.warm),
             ("media.matteEncode", 1) => matte_encode::run(job, ctx, self.warm, &mut self.state),
             #[cfg(feature = "test-hooks")]
             (crate::test_family::matte_producer::KIND, 1) => {
                 crate::test_family::matte_producer::run(job, ctx, self.warm)
             }
             (render::KIND, 1) => render::run(job, ctx, &mut self.state),
+            (preview_frames::KIND, 1) => preview_frames::run(job, ctx, &mut self.state),
             (kind, version) => Err(JobError::new(
                 "JOB_KIND_UNKNOWN",
                 format!("family media has no kind {kind} v{version}"),

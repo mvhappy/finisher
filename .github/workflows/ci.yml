@@ -78,6 +78,24 @@ jobs:
           "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Build fin-node (finisherd needs it for the fin online tests)
         run: pnpm --filter @finisher/fin-node build
+      - name: Release binaries (no H.264 or HEVC symbol, no libva, 6B-2 OD1/OD10)
+        # The shipped artifacts, checked where the step above built them and before `build:test`
+        # below overwrites target/release with the test-hooks build: the media worker and the 7C
+        # launcher (copy-workers.mjs builds each with `-p` alone) and the napi library. The `fin`
+        # CLI links no codec crate, so it is not checked. Fails when an artifact is missing, its
+        # symbol listing is empty or holds a `cros_codecs::codec::h264`/`h265` symbol (`nm -C`;
+        # `llvm-pdbutil dump -publics` over the Windows PDB) or, on Linux, it needs libva, libgbm
+        # or libdrm. llvm-pdbutil comes with the Windows runner's LLVM: PATH first.
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Windows)
+              pdbutil=llvm-pdbutil
+              command -v llvm-pdbutil >/dev/null 2>&1 || pdbutil="C:/Program Files/LLVM/bin/llvm-pdbutil.exe"
+              node scripts/check-release-binaries.mjs --pdbutil "$pdbutil" --artifact target/release/fin-workers.exe --artifact target/release/fin-sandbox-exec.exe --artifact target/release/fin_node.dll ;;
+            macOS) node scripts/check-release-binaries.mjs --artifact target/release/fin-workers --artifact target/release/fin-sandbox-exec --artifact target/release/libfin_node.dylib ;;
+            *) node scripts/check-release-binaries.mjs --artifact target/release/fin-workers --artifact target/release/fin-sandbox-exec --artifact target/release/libfin_node.so ;;
+          esac
       - name: Build fin-node with test hooks (the fin online tests and the finisherd suites that drive fakes load test/native)
         run: pnpm --filter @finisher/fin-node build:test
       - name: Restore the warmed font cache (keyed by the font catalog)
@@ -92,7 +110,7 @@ jobs:
         run: cargo run --release -p fin-fonts --example warm_cache -- "${{ runner.temp }}/fin-font-cache"
       - name: Clippy (the whole workspace, tests and examples included; warnings fail)
         # Linux only: that is where the workspace is verified clean; the macOS and Windows
-        # `cfg` code has not been linted yet (TASKS.md).
+        # `cfg` code has not been linted yet.
         if: runner.os == 'Linux'
         run: |
           cargo clippy --workspace --all-targets -- -D warnings
@@ -116,24 +134,15 @@ jobs:
           # The real-font tests read the warmed cache and fail rather than skip without it.
           FIN_FONT_CACHE: ${{ runner.temp }}/fin-font-cache
           FIN_REQUIRE_FONTS: "1"
-      - name: Release binaries (no H.264 or HEVC symbol, no libva, 6B-2 OD1/OD10)
-        # The shipped artifacts: the `fin` CLI, the media worker and the napi library. Fails when
-        # an artifact is missing, holds a `cros_codecs::codec::h264`/`h265` symbol (`nm -C`;
-        # `llvm-pdbutil dump -publics` over the Windows PDB) or, on Linux, needs libva, libgbm or
-        # libdrm. llvm-pdbutil comes with the Windows runner's LLVM.
-        shell: bash
-        run: |
-          cargo build --release -p fin -p fin-workers -p fin-node
-          case "$RUNNER_OS" in
-            Windows) node scripts/check-release-binaries.mjs --pdbutil "C:/Program Files/LLVM/bin/llvm-pdbutil.exe" --artifact target/release/fin.exe --artifact target/release/fin-workers.exe --artifact target/release/fin_node.dll ;;
-            macOS) node scripts/check-release-binaries.mjs --artifact target/release/fin --artifact target/release/fin-workers --artifact target/release/libfin_node.dylib ;;
-            *) node scripts/check-release-binaries.mjs --artifact target/release/fin --artifact target/release/fin-workers --artifact target/release/libfin_node.so ;;
-          esac
       - name: fin-node's test-hooks native tests (export facts over the library's test overlay)
         # Alone, as the fin-node clippy line above: `test-hooks` must not unify into the default
         # members' build. The overlay marks real files and directories as placeholders, so the
         # export facts' "never opened" checks run on every OS (6E Task 7a).
         run: cargo test --release -p fin-node --features test-hooks --test render_facts
+      - name: fin-fetch's tests (loopback HTTPS through its test hooks)
+        # Alone, as fin-node's test-hooks line: its tests turn on its own `test-hooks` (a
+        # dev-dependency on itself), which must not unify into the default members' build.
+        run: cargo test --release -p fin-fetch
       - name: Plugin conformance (both example plugins through `fin-plugin test --profile command`; the harness's tests)
         # The plugin tooling and the examples are outside the default members, so they are tested
         # here: the Rust example runs from its build output (`--exec`), the TypeScript one from
@@ -177,7 +186,7 @@ jobs:
           rustup target add wasm32-wasip1
           cargo test -p fin-core --target wasm32-wasip1 --test eval_corpus --test eval_range
           cargo test -p fin-text --target wasm32-wasip1 --test measure --test corpus_real --test shape
-          cargo test -p fin-compositor --target wasm32-wasip1 --test reference --test geometry --test adjust --test group --test mask --test frame_blend --test caption
+          cargo test -p fin-compositor --target wasm32-wasip1 --test reference --test geometry --test adjust --test group --test mask --test frame_blend --test caption --test corpus_layers
           cargo test -p fin-audio --features testing --target wasm32-wasip1 --test a0 -- --nocapture
           cargo test -p fin-speech --target wasm32-wasip1 --test a0 -- --nocapture
           # The 6D layer rasters: the caption raster (its T0 goldens, `fin-captions/tests/golden/captions.json`,
@@ -190,6 +199,13 @@ jobs:
           CARGO_TARGET_WASM32_WASIP1_RUNNER: wasmtime --dir . --dir ${{ runner.temp }}/fin-font-cache --env FIN_FONT_CACHE --env FIN_REQUIRE_FONTS
           FIN_FONT_CACHE: ${{ runner.temp }}/fin-font-cache
           FIN_REQUIRE_FONTS: "1"
+      - name: Preview wasm builds and their checks (6F; the artifact tests must not skip)
+        if: runner.os == 'Linux'
+        run: |
+          cargo install wasm-bindgen-cli --version "=$(node -e 'import("./scripts/build-wasm.mjs").then(m => console.log(m.lockedVersion(".", "wasm-bindgen")))')" --locked --root "$RUNNER_TEMP/fin-tools"
+          WASM_BINDGEN="$RUNNER_TEMP/fin-tools/bin/wasm-bindgen" node scripts/build-wasm.mjs
+          FIN_REQUIRE_WASM=1 node --test scripts/build-wasm.test.mjs
+          FIN_REQUIRE_WASM=1 pnpm --filter @finisher/preview test
       - name: Cross-host harness builds (alone)
         run: cargo build --release -p fin-store-xhost
       - name: Restore the pinned Codex download (keyed by the pin)
@@ -211,12 +227,19 @@ jobs:
           FIN_REQUIRE_SERVER: "1"
       - name: Gate tests
         run: pnpm test:gates
-      - name: End-to-end (fin → finisherd → WebSocket subscriber; the look and render scenarios render on FIN_GPU)
+      - name: End-to-end (fin → finisherd → WebSocket subscriber; the look, layers and render scenarios render on FIN_GPU)
         run: pnpm e2e
         env:
-          # The reel scenario's real-font pass seeds its server's cache from the warmed one.
+          # The reel scenario's real-font pass, the look scenario's drawn captions and the layers
+          # scenario's popping captions seed their servers' caches from the warmed one.
           FIN_FONT_CACHE: ${{ runner.temp }}/fin-font-cache
           FIN_REQUIRE_FONTS: "1"
+      - name: cros-codecs trim is reproducible (MANIFEST equals the pinned tarball's trim)
+        # The offline gate compares the tree with MANIFEST, which vouches for itself; this
+        # downloads the pinned crates.io tarball (SHA-256 checked) and compares MANIFEST with the
+        # trim script's output. One OS: the result does not depend on it.
+        if: runner.os == 'Linux'
+        run: node scripts/trim-cros-codecs.mjs --verify
       - name: Install cargo-deny
         if: runner.os != 'Windows'
         run: cargo install cargo-deny --locked --version 0.20.2

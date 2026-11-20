@@ -47,7 +47,7 @@ use objc2_video_toolbox::{
 mod compress;
 mod decompress;
 
-pub(crate) use compress::{Encoded, ProfileLevel, Prop, VtCompressor};
+pub(crate) use compress::{Encoded, H264_LEVELS, ProfileLevel, Prop, RateLimit, VtCompressor};
 pub(crate) use decompress::{Decompressor, Output};
 
 /// An `OSStatus` (`noErr` is 0).

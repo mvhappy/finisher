@@ -21,6 +21,7 @@ test-hooks = [
     "fin-jobhost/test-hooks",
     "fin-jobs/test-hooks",
     "fin-fonts/test-hooks",
+    "fin-fetch/test-hooks",
     "fin-journal/test-hooks",
     "fin-library/test-hooks",
     "fin-sandbox/test-hooks",
@@ -41,6 +42,8 @@ fin-core = { path = "../fin-core" }
 # Decision 15); allowed by `scripts/check-crate-deps.mjs`.
 fin-container = { path = "../fin-container" }
 fin-fonts = { path = "../fin-fonts" }
+# The model manager's downloads (8C Task 13): 4C's resumable download and the model policy.
+fin-fetch = { path = "../fin-fetch" }
 fin-jobhost = { path = "../fin-jobhost" }
 fin-jobs = { path = "../fin-jobs" }
 fin-journal = { path = "../fin-journal" }
@@ -98,7 +101,8 @@ libc = "0.2.191"
 
 # Private server-data directories (owner-only DACLs) and the native pipe listener (5A Task 11:
 # overlapped pipes, an I/O completion port, the client's token, `FilePipeLocalInformation`)
-# on Windows (MIT OR Apache-2.0).
+# on Windows (MIT OR Apache-2.0); a process's parent from the process snapshot (`peer.rs`,
+# AM-Q6).
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Wdk_Storage_FileSystem",
@@ -106,6 +110,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_IO",
     "Win32_System_Pipes",
     "Win32_System_Threading",
@@ -123,6 +128,10 @@ serde_json = "1"
 fin-core = { path = "../fin-core", features = ["test-measurer"] }
 # `tests/bundled.rs` copies a bundled tree to tamper with it (already in the tree).
 tempfile = "3"
+# `tests/models.rs` runs fin-fetch's loopback HTTPS test server (already in the tree).
+fin-fetch = { path = "../fin-fetch", features = ["test-hooks"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+sha2 = "0.11"
 # `tests/cert.rs` decodes the pairing QR code back to its link (MIT OR Apache-2.0; tests only).
 rqrr = { version = "0.11", default-features = false }
 
@@ -136,6 +145,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_Security_Authorization",
     "Win32_Security_Isolation",
     "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_IO",
     "Win32_System_Pipes",
     "Win32_System_Threading",

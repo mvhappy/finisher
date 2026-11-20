@@ -74,6 +74,12 @@ describe("the ticketed WebSocket", () => {
       expect(await con.call("auth.whoami", {})).toMatchObject({ exit: { value: { principal: { kind: "console", human: true } } } });
     } finally {
       con.close();
+    }    // A range offered (arch D39, #299): the 101 names the highest version the server speaks.
+    const ranged = await openWs(s.info.wsPort, ["finisher.v3", "finisher.v2", `finisher.ticket.${await mintTicket(s)}`]);
+    try {
+      expect(ranged.protocol).toBe("finisher.v2");
+    } finally {
+      ranged.close();
     }
   });
 

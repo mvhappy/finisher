@@ -12,7 +12,7 @@ these parsers; it uses none of upstream's decoders or backends.
 | Upstream repository | `https://github.com/chromeos/cros-codecs`, commit `7a4211c57ac2e791412f40df2c22fd2cf81104f6` (from the crate's `.cargo_vcs_info.json`) |
 | Licence | BSD-3-Clause: the tarball's `LICENSE` ("Copyright 2022 The ChromiumOS Authors", three clauses) and `Cargo.toml`'s `license = "BSD-3-Clause"`, both read 2026-11-18 before vendoring. `LICENSE` is kept here; `THIRD_PARTY_NOTICES.md` carries the text and "trimmed copy: VP9 and AV1 parsers only" |
 | Wired in as | `cros-codecs = { version = "=0.0.6", default-features = false }` in the workspace `Cargo.toml` and `[patch.crates-io] cros-codecs = { path = "third_party/cros-codecs" }`; `fin-codecs` depends on it |
-| Size | 6,335 lines of Rust in 10 files (upstream: 47,602 lines in 111 files); the two parsers are 5,235 of them |
+| Size | 6,339 lines of Rust in 10 files (`wc -l` over every `.rs` file of the copy, Finisher's own 14-line `src/lib.rs` included; upstream: 47,602 lines in 111 files); the two `parser.rs` files are 5,235 of them (VP9 1,187, AV1 4,048) |
 
 ## Kept (from the tarball)
 

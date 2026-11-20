@@ -143,7 +143,7 @@ fn check_now(
 /// the delete then rests on the fresh read checked against the database as it is now (module
 /// docs, "Locking"). `Ok(true)`: deleted; `Ok(false)`: absent already. `replaced`: a replaced
 /// segment (the test hooks).
-fn delete_now(
+pub(super) fn delete_now(
     store: &mut Store,
     planned: &Planned,
     min_epoch: u64,
@@ -374,7 +374,12 @@ fn verdicts(res: &Resolution) -> Verdicts {
 /// predecessor is present could otherwise link through a pack once it is gone; a replaced
 /// segment at a higher epoch than its pack would lower a line's epoch.) Resolutions only: no
 /// store, no folder I/O.
-fn verdict_changes(kind: StorageKind, v: &View, files: &[String], ours: Known) -> Option<String> {
+pub(super) fn verdict_changes(
+    kind: StorageKind,
+    v: &View,
+    files: &[String],
+    ours: Known,
+) -> Option<String> {
     let gone: HashSet<&str> = files
         .iter()
         .filter_map(|f| v.by_name.get(f).map(|s| s.hash()))

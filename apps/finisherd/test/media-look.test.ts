@@ -1,6 +1,6 @@
 // `media.look` and `media.capabilities` (6A plan Task 13): the handlers over a real project
 // engine and a real job engine with a real `fin-workers media` (lavapipe with
-// `FIN_GPU=software`; without an adapter the rendering tests skip unless `FIN_REQUIRE_GPU=1`).
+// `FIN_GPU=software` on Linux, the OS adapter elsewhere; without one the rendering tests skip unless `FIN_REQUIRE_GPU=1`).
 import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -24,7 +24,7 @@ let media: string;
 const engines: Engine[] = [];
 
 beforeAll(() => {
-  process.env.FIN_GPU ??= "software";
+  if (process.platform === "linux") process.env.FIN_GPU ??= "software";
   work = mkdtempSync(join(tmpdir(), "fin-media-rpc-"));
   media = join(work, "clip.mp4");
   makeAv1Fixture(media);

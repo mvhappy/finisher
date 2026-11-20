@@ -331,7 +331,7 @@ fn base_build(t: &Target, root: &Path, gen_dir: &Path) -> cc::Build {
             b.flag_if_supported("-fno-align-functions");
         }
     }
-    // A ThreadSanitizer build of dav1d's C (TASKS.md: the stress run). Rust stays
+    // A ThreadSanitizer build of dav1d's C (for the stress run). Rust stays
     // uninstrumented; link with `-C link-arg=-fsanitize=thread`.
     if env::var("FIN_DAV1D_TSAN").as_deref() == Ok("1") {
         b.flag("-fsanitize=thread").flag("-g");

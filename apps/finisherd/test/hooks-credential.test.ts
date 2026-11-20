@@ -26,7 +26,8 @@ import { HookConfig } from "../src/hooks/config.ts";
 import { type HookProcessDeps, HookSlots, isCommandHook, runCommandHook } from "../src/hooks/process.ts";
 import { ulid } from "../src/control/ulid.ts";
 import { CONSOLE, LOCAL } from "../src/principal.ts";
-import { HOOK_CREDENTIAL_ABSOLUTE_S, HOOK_CREDENTIAL_IDLE_S, HOOK_CREDENTIAL_MAKER } from "../src/hooks/credential.ts";
+import { HOOK_CREDENTIAL_ABSOLUTE_S, HOOK_CREDENTIAL_IDLE_S, HOOK_CREDENTIAL_MAKER, HOOK_SCOPES } from "../src/hooks/credential.ts";
+import { MODE_SCOPES } from "../src/agent/credentials.ts";
 import { resolveFinPath } from "../src/agent/settings.ts";
 import { probeLauncher } from "../src/sandbox/status.ts";
 import { AgentServer } from "./support/agent-server.ts";
@@ -153,6 +154,12 @@ function trustProjectHooks(r: Running, hooks: readonly unknown[]): void {
 const credFiles = (serverData: string) => (existsSync(join(serverData, "hooks", "creds")) ? readdirSync(join(serverData, "hooks", "creds")) : []);
 
 describe("the credential's rights (Decision 11)", () => {
+  test("hook_scopes_are_plans_but_jobs_submit (7G Task 13): no session, so no job of its own", () => {
+    expect([...HOOK_SCOPES].sort()).toEqual(["agent.read", "diagnostics.read", "diagnostics.record", "jobs.read", "library.read", "project.read", "server.read"]);
+    expect(MODE_SCOPES.plan).toContain("jobs.submit");
+    expect(HOOK_SCOPES).toEqual(MODE_SCOPES.plan.filter((s) => s !== "jobs.submit"));
+  });
+
   withFin("fin_hook_reads_with_plan_scopes: fin view against the event's project", { timeout: 60_000 }, async () => {
     const r = await started([hook("reader", "UserPrompt", ["--report", "env", ...fin("view")], { fin: true })]);
     const s = await seen(r);
@@ -388,9 +395,10 @@ describe("under the real launcher (Linux)", () => {
       expect(s.fin).toEqual({ code: 0 });
       expect(s.connects[port]).not.toBe("ok");
       // No address at all where the launcher has its namespaces; elsewhere (no user or network
-      // namespace: an AppArmor host) Landlock's TCP rules alone refuse other ports, and the
-      // host warns `SANDBOX_SOCKETS_EXPOSED` (Task 13 runs it on a host with namespaces).
-      if (probeLauncher().kind === "available") expect(s.net).toEqual([]);
+      // namespace: an AppArmor host) Landlock's TCP rules refuse other ports (Task 13 runs it
+      // on a host with namespaces).
+      // The seccomp filter refuses netlink for hooks: a refused list has no address either.
+      if (probeLauncher().kind === "available") expect(typeof s.net === "string" ? [] : s.net).toEqual([]);
     } finally {
       other.close();
     }

@@ -2,6 +2,7 @@
 //! envelope types the engine sends (and `Tx.via`'s `Via`, by name) that live above it (fin-store's
 //! [`Generation`], [`EngineEvent`], [`TxSetAside`], [`HistoryResult`], [`MergeReport`],
 //! [`HistoryLog`], [`DropReq`] (the one history request whose shape the contracts take from here, plan 5E),
+//! [`DropManyReq`] and [`DropManyReport`] (finisherd's review drops in one transaction, #375),
 //! [`ReviewPlan`] (with fin-core's `ReviewEntry`, plan 5E Decision 7), [`RecoverReport`],
 //! the status fin-node serves ([`ProjectStatusView`]: [`ProjectStatus`] and the font summary),
 //! the [`VerifyReport`], [`RebuildReport`] and [`CompactReport`] of the long calls,
@@ -38,9 +39,10 @@
 use fin_fonts::{FileState, FontCatalog, FontsPlan, FontsStatus};
 use fin_probe::Probe;
 use fin_store::{
-    BranchCreated, BranchView, CompactReport, DropReq, EngineEvent, Generation, HistoryLog,
-    HistoryResult, MergeReport, ProjectStatus, ProjectStatusView, RebuildReport, RecoverGroup,
-    RecoverReport, ReviewPlan, SkippedFile, TxSetAside, VerifyReport, WriteGuard,
+    BranchCreated, BranchView, CompactReport, DropManyReport, DropManyReq, DropReq, EngineEvent,
+    Generation, HistoryLog, HistoryResult, MergeReport, ProjectStatus, ProjectStatusView,
+    RebuildReport, RecoverGroup, RecoverReport, ReviewPlan, SkippedFile, TxSetAside, VerifyReport,
+    WriteGuard,
 };
 
 fn main() {
@@ -57,6 +59,8 @@ fn main() {
         g.subschema_for::<MergeReport>();
         g.subschema_for::<HistoryLog>();
         g.subschema_for::<DropReq>();
+        g.subschema_for::<DropManyReq>();
+        g.subschema_for::<DropManyReport>();
         g.subschema_for::<ReviewPlan>();
         g.subschema_for::<RecoverGroup>();
         g.subschema_for::<SkippedFile>();
@@ -110,6 +114,10 @@ fn main() {
         g.subschema_for::<fin_media::jobs::SvgCheckParams>();
         g.subschema_for::<fin_media::jobs::SvgCheckResult>();
         g.subschema_for::<fin_media::jobs::SvgChecks>();
+        // `media.templateCheck` (6D Task 24): params, result, and the look's `in/template-checks.json`.
+        g.subschema_for::<fin_media::jobs::TemplateCheckParams>();
+        g.subschema_for::<fin_media::jobs::TemplateCheckResult>();
+        g.subschema_for::<fin_media::jobs::TemplateChecks>();
         // `media.matteEncode` (6D Task 17) and its test-hooks producer.
         g.subschema_for::<fin_media::jobs::MatteEncodeParams>();
         g.subschema_for::<fin_media::jobs::MatteEncodeResult>();
@@ -135,6 +143,19 @@ fn main() {
         g.subschema_for::<fin_media::jobs::ThumbsRun>();
         g.subschema_for::<fin_media::jobs::ThumbsPlanRequest>();
         g.subschema_for::<fin_media::jobs::ThumbsPlan>();
+        // `media.frames` (6B-2 Task 15): params, result, the GPU identity, `feed.json`, the plan.
+        g.subschema_for::<fin_media::jobs::FramesParams>();
+        g.subschema_for::<fin_media::jobs::FramesResult>();
+        g.subschema_for::<fin_media::jobs::FeedGpu>();
+        g.subschema_for::<fin_media::jobs::FeedMeta>();
+        g.subschema_for::<fin_media::jobs::FramesPlanRequest>();
+        g.subschema_for::<fin_media::jobs::FramesPlan>();
+        // `media.previewFrames` (6F Task 19): params, a frame, the result, a frame's plan.
+        g.subschema_for::<fin_media::jobs::PreviewFramesParams>();
+        g.subschema_for::<fin_media::jobs::PreviewFrame>();
+        g.subschema_for::<fin_media::jobs::PreviewFramesResult>();
+        g.subschema_for::<fin_media::jobs::PreviewFramePlanRequest>();
+        g.subschema_for::<fin_media::jobs::PreviewFramePlan>();
         // The audio backend table (6C Task 12).
         g.subschema_for::<fin_media::backend_audio::AudioBackendEntry>();
         // `media.pcm` (6C Task 18): params and an item's value.

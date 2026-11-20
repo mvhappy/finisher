@@ -2,12 +2,23 @@
 // converted and drawn only in a cold, single-use `fin-workers media` job, never in finisherd: fin-node
 // parses no SVG at all, its probe only sniffs a leading `<` and stages the bytes. `asset.probe`
 // submits a check over the staged bytes on a cache miss and waits; the check's answer gives the
-// size and font families. The verdict is kept by (fingerprint, `RENDER_VERSION`, the SVG stack, the
-// kind's version, the pre-pass's version: `mediaVersions()`, and the host's memory policy), in memory and in
+// size and font families. The verdict is kept by (the staged bytes' BLAKE3, `RENDER_VERSION`, the SVG
+// stack, the kind's version, the pre-pass's version: `mediaVersions()`, and the host's memory policy), in memory and in
 // `<server-data>/media/svg-checks/` (pruned to `SVG_VERDICTS_KEPT` files, least recently used
 // first), so a re-add is instant; `media.look`'s `prepare` lists the passing ones in
 // `in/svg-checks.json` and starts checks for the SVGs it meets without one (their layers are
 // skipped `LAYER_UNAVAILABLE {reason: svgUnchecked}` until a retry finds the verdict).
+//
+// The key is the BLAKE3 of the whole file as the probe staged it (fin-node's `stagedBlake3`; 6D
+// Decision 29, owner 2026-11-17), never the probe's fingerprint, which samples a file of 192 KiB
+// or more: two SVGs sharing a fingerprint are each checked. The job's params carry it, its
+// `dedupe` is it, the worker refuses an input of another BLAKE3, and a pass answering another
+// BLAKE3 is `SVG_UNCHECKED {reason: failed}`. Looks know an SVG only by its manifest fingerprint:
+// an index (`<server-data>/media/svg-check-index/`, the same bound) keeps, per fingerprint, the
+// BLAKE3 a check last passed for it (a refusal never moves it: re-review of 13c4f520 O1), and a
+// look lists that pass; the worker draws only bytes of the listed BLAKE3 (`otherBytes` otherwise).
+// A look's `ensure` starts nothing while that pass is kept; without one, it hashes the original in
+// place and starts nothing when those bytes have a kept refusal, else it stages and checks them.
 //
 // A job's end becomes a verdict (`verdictOf`):
 // - the worker's own `SVG_UNSAFE`/`SVG_INVALID` (the pre-pass or the conversion refused it): as is;
@@ -31,17 +42,18 @@
 // so a pass is kept only when the worker's own high-water mark (`peakRssBytes`, `ru_maxrss`: it
 // sees every peak) is at most half the sampler's limit (`SAMPLED_KEEP_PEAK_BYTES`); otherwise it
 // answers this check but is not kept, and looks back off it (second review of 455bb558, B).
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { mkdirSync, rmSync } from "node:fs";
-import { mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { FinError, FinErrorData, JobOwner, JobView } from "@finisher/contracts";
 import type { RenderManifest, SvgCheckResult, SvgChecked, SvgChecks as SvgChecksFile } from "@finisher/core-types";
-import { mediaVersions, probe } from "@finisher/fin-node";
-import { Context, Effect } from "effect";
+import { mediaVersions, probe, stagedBlake3 } from "@finisher/fin-node";
+import { Cause, Context, Effect, Exit } from "effect";
 import { finError, toFinError } from "../errors.ts";
 import type { JobEngine } from "../jobs/api.ts";
-import { MEDIA_SVG_CHECK, MEDIA_SVG_CHECK_VERSION, SVG_CHECK_MEMORY } from "../jobs/kinds/media.svgCheck.ts";
+import { MEDIA_SVG_CHECK, MEDIA_SVG_CHECK_VERSION, SVG_CHECK_MAX_BYTES, SVG_CHECK_MEMORY } from "../jobs/kinds/media.svgCheck.ts";
+import { crashOf, makeVerdictStore } from "./verdict-store.ts";
 import { type Deadline, deadlineIn, waitLeft } from "./deadline.ts";
 import { BUDGETS } from "@finisher/contracts/budgets";
 
@@ -52,10 +64,6 @@ export const SVG_CHECK_WAIT_MS = BUDGETS.serverWaitMs.svgCheck;
 export const SVG_HUNG_BACKOFF_MS = 10 * 60_000;
 /** Verdict files kept on disk (about 400 B each): past it the least recently used go. */
 export const SVG_VERDICTS_KEPT = 20_000;
-/** Verdicts kept in memory (the rest are read from disk when asked). */
-const KEPT = 4096;
-/** Verdicts stored between prunes of the directory. */
-const PRUNE_EVERY = 256;
 /** Back-offs kept (past it the oldest go; expired ones go as they are met). */
 const BACKOFFS_KEPT = 4096;
 /** Under the `sampled` memory policy, the highest worker peak whose pass is kept: half the sampler's limit. */
@@ -63,11 +71,6 @@ export const SAMPLED_KEEP_PEAK_BYTES = ((SVG_CHECK_MEMORY.sampledMiB ?? 1024) * 
 
 /** A verdict: a passing check's answer, or the error a failed one is. */
 export type SvgVerdict = { readonly ok: true; readonly result: SvgCheckResult } | { readonly ok: false; readonly error: FinErrorData };
-
-interface StoredVerdict {
-  readonly key: string;
-  readonly verdict: SvgVerdict;
-}
 
 type UncheckedReason = "workerUnavailable" | "cancelled" | "timeout" | "failed" | "interrupted";
 
@@ -86,17 +89,6 @@ function unchecked(fingerprint: string, reason: UncheckedReason, cause?: FinErro
 
 const asError = (e: FinErrorData): FinError => finError(e.code, e.message, e.details, e.fix);
 
-/** What a file can make the worker die of: an abort (Rust's, or a failed allocation) and a stack overflow. */
-const CONTENT_SIGNALS = new Set(["abrt", "segv"]);
-/**
- * The same on Windows, where an exit has no signal, only its NTSTATUS: `STATUS_STACK_BUFFER_OVERRUN`
- * (0xC0000409, a `__fastfail`: Rust's `abort`, its failed-allocation handler and `panic = abort`
- * end there), `STATUS_STACK_OVERFLOW` (0xC00000FD) and `STATUS_ACCESS_VIOLATION` (0xC0000005,
- * the Unix `segv`). A kill from outside ends with the code its killer chose (the job host's 137,
- * 1, `STATUS_CONTROL_C_EXIT`), never these.
- */
-const CONTENT_NTSTATUS = new Set([0xc0000409, 0xc00000fd, 0xc0000005]);
-
 /**
  * The verdict a finished `media.svgCheck` job is, and whether it is kept (`keep: false` for a hang,
  * a sampler's kill, or under the `sampled` `policy` a pass whose peak passed
@@ -106,9 +98,12 @@ export function verdictOf(
   job: JobView,
   fingerprint: string,
   policy?: string,
+  blake3?: string,
 ): { readonly verdict: SvgVerdict; readonly keep: boolean; readonly backoff?: boolean } | { readonly unchecked: FinError; readonly backoff?: boolean } {
   if (job.state === "succeeded") {
     const result = job.result as SvgCheckResult;
+    // A pass of other bytes than the key's (`blake3`, when given) is no verdict of these.
+    if (blake3 !== undefined && result.blake3 !== blake3) return { unchecked: unchecked(fingerprint, "failed") };
     const peak = result.peakRssBytes;
     const keep = policy !== "sampled" || (typeof peak === "number" && peak <= SAMPLED_KEEP_PEAK_BYTES);
     return { verdict: { ok: true, result }, keep, ...(keep ? {} : { backoff: true }) };
@@ -130,11 +125,11 @@ export function verdictOf(
       return fail("SVG_UNSAFE", "memory", "the SVG needs more memory than Finisher gives one SVG", !sampled);
     }
     case "WORKER_CRASHED": {
-      const d = (e.details ?? {}) as { stderrTail?: unknown; signal?: unknown; exitCode?: unknown; resourceFault?: unknown; abandoned?: unknown; killed?: unknown; protocol?: unknown };
-      const outside = d.resourceFault === true || d.abandoned === true || d.killed !== undefined || d.protocol !== undefined;
-      const content = CONTENT_SIGNALS.has(String(d.signal)) || (typeof d.exitCode === "number" && CONTENT_NTSTATUS.has(d.exitCode >>> 0));
-      if (outside || !content) return { unchecked: unchecked(fingerprint, "interrupted", e), backoff: true };
-      return /memory allocation of \d+ bytes failed/.test(String(d.stderrTail ?? ""))
+      // What a file can make the worker die of (`crashOf`: an abort, a stack overflow, and on
+      // Windows their NTSTATUS), else an interruption.
+      const crash = crashOf(e.details);
+      if (crash === "outside") return { unchecked: unchecked(fingerprint, "interrupted", e), backoff: true };
+      return crash === "memory"
         ? fail("SVG_UNSAFE", "memory", "the SVG needs more memory than Finisher gives one SVG")
         : fail("SVG_INVALID", "crashed", "the SVG crashed the worker that checked it");
     }
@@ -180,20 +175,43 @@ export interface SvgCheckDeps {
   readonly waitMs?: number;
 }
 
+/**
+ * How a background check (`ensure`) ended (6F Task 10 review S2, for `media.svgVerdict`): `verdict`
+ * (the kept one that made it start nothing, or the check's answer, kept or not), `changed` (the
+ * file's fingerprint is not the one asked for), `backedOff` (it hung or was interrupted lately, so
+ * it is not checked again yet), or `unchecked` (the check could not run or ended without a verdict).
+ */
+export type EnsureOutcome =
+  | { readonly kind: "verdict"; readonly verdict?: SvgVerdict }
+  | { readonly kind: "changed" }
+  | { readonly kind: "backedOff" }
+  | { readonly kind: "unchecked"; readonly error: FinError };
+
 export interface SvgChecks {
   /** Gives the checks the job engine once it runs (`main.ts`). */
   bind(engine: CheckEngine): void;
   /** A fresh path for a probe to stage an SVG's bytes at (`probe(path, stage)`), or none without server data; `discard` removes it. */
   stagePath(): string | undefined;
   discard(stage: string): Promise<void>;
-  /** The staged bytes of a queued check of `fingerprint` (the kind's `prepare`). */
-  staged(fingerprint: string): string | undefined;
-  /** The verdict for `fingerprint`, whose bytes are staged at `stage`: kept, else checked now. Fails with a failed verdict's error or `SVG_UNCHECKED`. */
+  /** The staged bytes of a queued check of the bytes whose BLAKE3 is `blake3` (the kind's `prepare`). */
+  staged(blake3: string): string | undefined;
+  /**
+   * The verdict for the bytes staged at `stage` (the probe of a file whose fingerprint is
+   * `fingerprint`), by their BLAKE3: kept, else checked now. Fails with a failed verdict's error or `SVG_UNCHECKED`.
+   */
   check(fingerprint: string, stage: string): Effect.Effect<SvgCheckResult, FinError>;
-  /** The kept passing verdict of `fingerprint`, as a look lists it (never runs a check). */
+  /** The kept pass of the bytes a check last passed for `fingerprint`, as a look lists it (never runs a check). */
   passing(fingerprint: string): Promise<SvgChecked | undefined>;
-  /** Checks the file at `path` (a project's asset) in the background unless a verdict is kept, one is running or it hung lately; never fails. Resolves when done. */
-  ensure(fingerprint: string, path: string): Promise<void>;
+  /** The kept verdict of the bytes whose BLAKE3 is `blake3`, passing or failed, as `media.svgVerdict` answers it (never runs a check; 6F Task 10). */
+  verdict(blake3: string): Promise<SvgVerdict | undefined>;
+  /**
+   * Checks the file at `path` (a project's asset) in the background unless `fingerprint` has a kept
+   * pass, its bytes a kept refusal, one is running or it hung lately; never fails. Resolves when
+   * done, with how it ended. `blake3` (`media.svgVerdict`, which hashed the file itself): the bytes
+   * the caller holds; only their own kept verdict starts nothing, never a pass of other bytes
+   * sharing the fingerprint, and the file is not hashed again here.
+   */
+  ensure(fingerprint: string, path: string, blake3?: string): Promise<EnsureOutcome>;
   /** Resolves when the store's prunes so far are done (tests). */
   settled(): Promise<void>;
 }
@@ -211,10 +229,12 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
   const owner: JobOwner = deps.owner ?? { kind: "system", id: "media" };
   const hungBackoffMs = deps.hungBackoffMs ?? SVG_HUNG_BACKOFF_MS;
   const keepFiles = deps.keep ?? SVG_VERDICTS_KEPT;
-  const kept = new Map<string, SvgVerdict>();
-  /** Each fingerprint's staged copies, one per waiting check: any of them is the job's input. */
+  const verdicts = makeVerdictStore<SvgVerdict>(dir, keepFiles, deps.log, "svg check");
+  /** Per fingerprint, the BLAKE3 a check last passed for it (looks' way in; a refusal never moves it). */
+  const index = makeVerdictStore<string>(join(serverData, "media", "svg-check-index"), keepFiles, deps.log, "svg check index");
+  /** Each BLAKE3's staged copies, one per waiting check: any of them is the job's input. */
   const stagedBy = new Map<string, Set<string>>();
-  const ensuring = new Map<string, Promise<void>>();
+  const ensuring = new Map<string, Promise<EnsureOutcome>>();
   /** Looks' back-off after a hang, a sampler's kill or an interruption, by key: until when (oldest first). */
   const backoffUntil = new Map<string, number>();
   const stageProbe = deps.stage ?? probe;
@@ -222,8 +242,6 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
   let staging: Promise<unknown> = Promise.resolve();
   let versions: ReturnType<typeof mediaVersions> | undefined;
   let bound: CheckEngine | undefined;
-  let stores = 0;
-  let pruning: Promise<void> = Promise.resolve();
 
   let policy: string | undefined;
   /** The host's memory policy, once an engine with caps is known (`unknown` before: nothing is checked then). */
@@ -234,59 +252,22 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
     policy = memoryPolicy(engine.workers().caps);
     return policy;
   };
-  const keyOf = (fingerprint: string): string => {
+  /** A verdict's key, by the bytes' BLAKE3; the index's and the looks' back-off's, by a fingerprint. */
+  const keyOf = (id: string): string => {
     versions ??= mediaVersions();
-    return JSON.stringify([fingerprint, versions.renderVersion, versions.svgStack, MEDIA_SVG_CHECK, MEDIA_SVG_CHECK_VERSION, versions.svgPrepass, policyNow()]);
+    return JSON.stringify([id, versions.renderVersion, versions.svgStack, MEDIA_SVG_CHECK, MEDIA_SVG_CHECK_VERSION, versions.svgPrepass, policyNow()]);
   };
-  const fileOf = (key: string) => join(dir, `${createHash("sha256").update(key).digest("hex")}.json`);
-  const remember = (key: string, v: SvgVerdict) => {
-    kept.delete(key);
-    kept.set(key, v);
-    if (kept.size > KEPT) kept.delete(kept.keys().next().value as string);
+  const lookup = (blake3: string): Promise<SvgVerdict | undefined> => verdicts.lookup(keyOf(blake3));
+  /** The kept pass of the bytes a check last passed for `fingerprint`. */
+  const passed = async (fingerprint: string): Promise<SvgCheckResult | undefined> => {
+    const blake3 = await index.lookup(keyOf(fingerprint));
+    const verdict = blake3 === undefined ? undefined : await lookup(blake3);
+    return verdict?.ok === true ? verdict.result : undefined;
   };
-
-  async function lookup(fingerprint: string): Promise<SvgVerdict | undefined> {
-    const key = keyOf(fingerprint);
-    const hit = kept.get(key);
-    if (hit !== undefined) return hit;
-    try {
-      const file = fileOf(key);
-      const stored = JSON.parse(await readFile(file, "utf8")) as StoredVerdict;
-      if (stored.key !== key) return undefined;
-      remember(key, stored.verdict);
-      // Used now: the prune keeps the most recently used.
-      const now = new Date();
-      await utimes(file, now, now).catch(() => undefined);
-      return stored.verdict;
-    } catch {
-      return undefined;
-    }
-  }
-
-  /** Keeps the `keepFiles` most recently used verdicts on disk. */
-  async function prune(): Promise<void> {
-    const names = (await readdir(dir).catch(() => [] as string[])).filter((n) => n.endsWith(".json"));
-    if (names.length <= keepFiles) return;
-    const aged = await Promise.all(names.map(async (n) => ({ n, t: await stat(join(dir, n)).then((s) => s.mtimeMs, () => 0) })));
-    aged.sort((a, b) => a.t - b.t);
-    for (const { n } of aged.slice(0, aged.length - keepFiles)) await rm(join(dir, n), { force: true });
-  }
-
-  async function store(fingerprint: string, v: SvgVerdict): Promise<void> {
-    const key = keyOf(fingerprint);
-    remember(key, v);
-    try {
-      await mkdir(dir, { recursive: true, mode: 0o700 });
-      const to = fileOf(key);
-      const tmp = `${to}.${randomUUID()}.tmp`;
-      await writeFile(tmp, JSON.stringify({ key, verdict: v } satisfies StoredVerdict), { mode: 0o600 });
-      await rename(tmp, to);
-      stores += 1;
-      if (stores % PRUNE_EVERY === 1 || keepFiles < PRUNE_EVERY) pruning = pruning.then(prune, prune).catch(() => undefined);
-    } catch (e) {
-      deps.log?.(`svg check: the verdict for ${fingerprint} was not kept on disk: ${toFinError(e).message}`);
-    }
-  }
+  /** `fingerprint`'s bytes `blake3` have the kept verdict `v`: a pass is what looks list from now on. */
+  const point = async (fingerprint: string, blake3: string, v: SvgVerdict): Promise<void> => {
+    if (v.ok && (await index.lookup(keyOf(fingerprint))) !== blake3) await index.store(keyOf(fingerprint), blake3);
+  };
 
   const settle = (v: SvgVerdict): Effect.Effect<SvgCheckResult, FinError> => (v.ok ? Effect.succeed(v.result) : Effect.fail(asError(v.error)));
   const backOff = (fingerprint: string) => {
@@ -302,81 +283,124 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
     if (until !== undefined && Date.now() >= until) backoffUntil.delete(key);
     return until !== undefined && Date.now() < until;
   };
-  const hold = (fingerprint: string, stage: string) => {
-    const s = stagedBy.get(fingerprint) ?? new Set<string>();
+  const hold = (blake3: string, stage: string) => {
+    const s = stagedBy.get(blake3) ?? new Set<string>();
     s.add(stage);
-    stagedBy.set(fingerprint, s);
+    stagedBy.set(blake3, s);
   };
-  const letGo = (fingerprint: string, stage: string) => {
-    const s = stagedBy.get(fingerprint);
+  const letGo = (blake3: string, stage: string) => {
+    const s = stagedBy.get(blake3);
     s?.delete(stage);
-    if (s?.size === 0) stagedBy.delete(fingerprint);
+    if (s?.size === 0) stagedBy.delete(blake3);
   };
 
   /** One job's end, waited for while `stage` is held for it. */
-  const run = (engine: CheckEngine, fingerprint: string, stage: string, deadline: Deadline): Effect.Effect<JobView, FinError> =>
+  const run = (engine: CheckEngine, fingerprint: string, blake3: string, stage: string, deadline: Deadline): Effect.Effect<JobView, FinError> =>
     Effect.gen(function* () {
-      hold(fingerprint, stage);
-      const job = yield* engine.submit(owner, { kind: MEDIA_SVG_CHECK, params: { fingerprint }, maxAttempts: 1 });
+      hold(blake3, stage);
+      const job = yield* engine.submit(owner, { kind: MEDIA_SVG_CHECK, params: { fingerprint, blake3 }, maxAttempts: 1 });
       const [done] = yield* engine.wait([job.id], { timeoutMs: waitLeft(deadline) });
       return done as JobView;
     }).pipe(
       Effect.catch((e: FinError) =>
         Effect.fail(unchecked(fingerprint, e.code === "WAIT_TIMEOUT" ? "timeout" : "workerUnavailable", { code: e.code, message: e.message, details: e.details })),
       ),
-      Effect.ensuring(Effect.sync(() => letGo(fingerprint, stage))),
+      Effect.ensuring(Effect.sync(() => letGo(blake3, stage))),
     );
 
   const check = (fingerprint: string, stage: string): Effect.Effect<SvgCheckResult, FinError> =>
     Effect.gen(function* () {
-      const known = yield* Effect.promise(() => lookup(fingerprint));
-      if (known !== undefined) return yield* settle(known);
+      // The key: the whole staged file's BLAKE3 (module docs). A stage that cannot be read is no verdict.
+      const blake3 = yield* Effect.tryPromise({ try: () => stagedBlake3(stage), catch: toFinError }).pipe(
+        Effect.mapError((e) => unchecked(fingerprint, "failed", { code: e.code, message: e.message, details: e.details })),
+      );
+      const known = yield* Effect.promise(() => lookup(blake3));
+      if (known !== undefined) {
+        yield* Effect.promise(() => point(fingerprint, blake3, known));
+        return yield* settle(known);
+      }
       const engine = deps.engine?.() ?? bound;
       if (engine === undefined) return yield* Effect.fail(unchecked(fingerprint, "workerUnavailable"));
       // One deadline for both runs (D4): `asset.probe` is held at most the table's wait.
       const deadline = deadlineIn(deps.waitMs ?? SVG_CHECK_WAIT_MS);
-      let done = yield* run(engine, fingerprint, stage, deadline);
+      let done = yield* run(engine, fingerprint, blake3, stage, deadline);
       // A deduped job that started after every owner's staging was gone: the joined result, when
       // another owner's job kept one, else once more with these bytes.
       if (done.state === "failed" && done.error?.code === "JOB_INPUT_INVALID") {
-        const joined = yield* Effect.promise(() => lookup(fingerprint));
-        if (joined !== undefined) return yield* settle(joined);
-        done = yield* run(engine, fingerprint, stage, deadline);
+        const joined = yield* Effect.promise(() => lookup(blake3));
+        if (joined !== undefined) {
+          yield* Effect.promise(() => point(fingerprint, blake3, joined));
+          return yield* settle(joined);
+        }
+        done = yield* run(engine, fingerprint, blake3, stage, deadline);
       }
-      const v = verdictOf(done, fingerprint, policyNow());
+      const v = verdictOf(done, fingerprint, policyNow(), blake3);
       if (v.backoff === true) backOff(fingerprint);
       if ("unchecked" in v) return yield* Effect.fail(v.unchecked);
-      if (v.keep) yield* Effect.promise(() => store(fingerprint, v.verdict));
+      if (v.keep) {
+        yield* Effect.promise(() => verdicts.store(keyOf(blake3), v.verdict));
+        yield* Effect.promise(() => point(fingerprint, blake3, v.verdict));
+      }
       return yield* settle(v.verdict);
     });
 
-  const ensure = (fingerprint: string, path: string): Promise<void> => {
-    const running = ensuring.get(fingerprint);
+  const ensure = (fingerprint: string, path: string, blake3?: string): Promise<EnsureOutcome> => {
+    // By file too (6F Task 10 review N5): one content at two paths is two stagings, so the drift
+    // of one file is never the other's answer; the job engine still runs one check per BLAKE3.
+    const at = `${fingerprint}\0${path}\0${blake3 ?? ""}`;
+    const running = ensuring.get(at);
     if (running !== undefined) return running;
-    if (backedOff(fingerprint)) return Promise.resolve();
+    if (backedOff(fingerprint)) return Promise.resolve({ kind: "backedOff" });
     const stage = join(stageDir, `${randomUUID()}.svg`);
-    const p = (async () => {
+    const p = (async (): Promise<EnsureOutcome> => {
       try {
-        if ((await lookup(fingerprint)) !== undefined) return;
+        if (blake3 !== undefined) {
+          // The caller's bytes (`media.svgVerdict`): their own kept verdict, else a check of them.
+          const own = await lookup(blake3);
+          if (own !== undefined) return { kind: "verdict", verdict: own };
+        } else {
+          // A pass kept for this fingerprint: what the look lists, nothing to stage.
+          const pass = await passed(fingerprint);
+          if (pass !== undefined) return { kind: "verdict", verdict: { ok: true, result: pass } };
+          // Else bytes with a kept refusal start nothing (re-review of 13c4f520 O1: a refused file
+          // sharing the fingerprint never stops another's check). Hashing the original in place is
+          // only a read (of no more than a check takes); it decides nothing but this skip, the check
+          // keys the bytes it stages.
+          // One look's read or staging at a time (re-review of fd583fd4: a look meeting several large
+          // unchecked SVGs would otherwise copy them all at once on the libuv pool); the checks
+          // themselves queue in the job engine.
+          // Only a regular file is hashed (`lstat`: a link, a FIFO or a device is never opened here,
+          // so its read cannot hold a pool thread and this queue; the hash refuses one too).
+          const hashed = staging.then(async () => {
+            const st = await lstat(path);
+            return st.isFile() && st.size <= SVG_CHECK_MAX_BYTES ? stagedBlake3(path) : undefined;
+          });
+          staging = hashed.catch(() => undefined);
+          const now = await hashed.catch(() => undefined);
+          const known = now === undefined ? undefined : await lookup(now);
+          if (known !== undefined && !known.ok) return { kind: "verdict", verdict: known };
+        }
         await mkdir(stageDir, { recursive: true, mode: 0o700 });
-        // A sniff and a copy (fin-node parses no SVG): the check reads these bytes. One look's
-        // staging at a time (re-review of fd583fd4: a look meeting several large unchecked SVGs
-        // would otherwise copy them all at once on the libuv pool); the checks themselves queue in
-        // the job engine.
+        // A sniff and a copy (fin-node parses no SVG): the check reads these bytes.
         const copied = staging.then(() => stageProbe(path, stage));
         staging = copied.catch(() => undefined);
         const probed = JSON.parse(await copied) as { kind?: string; fingerprint?: string };
         // The file changed since the manifest was written: the next look meets the new one.
-        if (probed.kind !== "svg" || probed.fingerprint !== fingerprint) return;
-        await Effect.runPromise(Effect.ignore(check(fingerprint, stage)));
+        if (probed.kind !== "svg" || probed.fingerprint !== fingerprint) return { kind: "changed" };
+        const exit = await Effect.runPromiseExit(check(fingerprint, stage));
+        if (Exit.isSuccess(exit)) return { kind: "verdict", verdict: { ok: true, result: exit.value } };
+        const e = Cause.squash(exit.cause) as FinError;
+        if (e.code === "SVG_UNSAFE" || e.code === "SVG_INVALID") return { kind: "verdict", verdict: { ok: false, error: { code: e.code, message: e.message, details: e.details, ...(e.fix === undefined ? {} : { fix: e.fix }) } } };
+        return { kind: "unchecked", error: e.code === "SVG_UNCHECKED" ? e : unchecked(fingerprint, "failed", { code: e.code, message: e.message, details: e.details }) };
       } catch (e) {
         deps.log?.(`svg check: ${fingerprint} was not checked: ${toFinError(e).message}`);
+        return { kind: "unchecked", error: unchecked(fingerprint, "failed") };
       } finally {
-        ensuring.delete(fingerprint);
+        ensuring.delete(at);
         await rm(stage, { force: true }).catch(() => undefined);
       }
     })();
-    ensuring.set(fingerprint, p);
+    ensuring.set(at, p);
     return p;
   };
 
@@ -389,14 +413,18 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
       return join(stageDir, `${randomUUID()}.svg`);
     },
     discard: (stage) => rm(stage, { force: true }).catch(() => undefined),
-    staged: (fingerprint) => stagedBy.get(fingerprint)?.values().next().value,
+    staged: (blake3) => stagedBy.get(blake3)?.values().next().value,
     check,
     passing: async (fingerprint) => {
-      const v = await lookup(fingerprint);
-      return v?.ok === true ? { fingerprint, blake3: v.result.blake3, raster: v.result.raster } : undefined;
+      const pass = await passed(fingerprint);
+      return pass === undefined ? undefined : { fingerprint, blake3: pass.blake3, raster: pass.raster };
     },
+    verdict: lookup,
     ensure,
-    settled: () => pruning,
+    settled: async () => {
+      await verdicts.settled();
+      await index.settled();
+    },
   };
 }
 
@@ -409,7 +437,8 @@ function noChecks(): SvgChecks {
     staged: () => undefined,
     check: (fingerprint) => Effect.fail(unchecked(fingerprint, "workerUnavailable")),
     passing: async () => undefined,
-    ensure: async () => {},
+    verdict: async () => undefined,
+    ensure: async (fingerprint) => ({ kind: "unchecked", error: unchecked(fingerprint, "workerUnavailable") }),
     settled: async () => {},
   };
 }
@@ -420,7 +449,7 @@ function noChecks(): SvgChecks {
  * from its original (`ensure`); its layer is skipped `svgUnchecked` this time. Without `checks`
  * (a host with no media checks) the list is empty and no SVG is drawn.
  */
-export async function writeLookSvgChecks(inDir: string, checks: Pick<SvgChecks, "passing" | "ensure"> | undefined): Promise<void> {
+export async function writeLookSvgChecks(inDir: string, checks: (Pick<SvgChecks, "passing"> & { readonly ensure: (fingerprint: string, path: string) => Promise<unknown> }) | undefined): Promise<void> {
   const listed: SvgChecked[] = [];
   if (checks !== undefined) {
     const manifest = JSON.parse(await readFile(join(inDir, "manifest.json"), "utf8")) as RenderManifest;

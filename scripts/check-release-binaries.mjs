@@ -6,7 +6,9 @@
 //   PDB. With the trimmed `third_party/cros-codecs` this cannot fire unless the copy regresses;
 //   the owner keeps it (OD10);
 // - on Linux, the ELF has a `DT_NEEDED` for `libva*`, `libgbm*` or `libdrm*` (libva is never
-//   linked; Linux hardware decode is issue #18).
+//   linked; Linux hardware decode is issue #18);
+// - the symbol listing has no symbol containing `fin_` or `main` (empty or stripped: a gate that
+//   sees nothing passes nothing).
 // Each breach is RELEASE_BINARY. Tools: `--nm`, `--readelf`, `--pdbutil` name the programs.
 import { existsSync } from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -27,17 +29,29 @@ export function checkNeeded(path, needed) {
   return needed.filter((n) => FORBIDDEN_NEEDED.test(n)).map((n) => `RELEASE_BINARY: ${path} needs ${n} (libva is never linked: Linux hardware decode is issue #18)`);
 }
 
-/** One breach per codec kind: the first symbol line naming it and how many do. */
+// A listing with no symbol containing one of these is empty, stripped or not the binary's: it
+// cannot prove the absence of an H.264 symbol. Every Rust binary Finisher ships has one: the
+// executables define `main` (rustc emits the C entry point), and every crate's own code is
+// named after it (`fin_workers::…`, `fin_node::…`, `fin_sandbox::…`: demangled, or mangled as
+// `_ZN8fin_node…`), which `nm` lists as local symbols too. A release profile with
+// `strip = "symbols"` fails here on purpose: there would be nothing to check.
+const ANCHOR = /fin_|main/;
+
+/** One breach per codec kind: the first symbol line naming it and how many do; one more for a listing with no anchor symbol. */
 export function checkSymbols(path, listing, tool) {
   const hits = new Map();
+  let anchored = false;
   for (const line of listing.split("\n")) {
+    anchored ||= ANCHOR.test(line);
     const m = line.match(H26X);
     if (!m) continue;
     const h = hits.get(m[1]) ?? { first: line.trim().slice(0, 200), count: 0 };
     h.count += 1;
     hits.set(m[1], h);
   }
-  return [...hits].map(([kind, h]) => `RELEASE_BINARY: ${path} holds a ${kind} symbol (${tool}): ${h.first}${h.count > 1 ? ` (+${h.count - 1} more)` : ""}`);
+  const out = [...hits].map(([kind, h]) => `RELEASE_BINARY: ${path} holds a ${kind} symbol (${tool}): ${h.first}${h.count > 1 ? ` (+${h.count - 1} more)` : ""}`);
+  if (!anchored) out.push(`RELEASE_BINARY: ${path} symbol listing (${tool}) has no \`fin_\` or \`main\` symbol: stripped or empty, nothing to check`);
+  return out;
 }
 
 /** The PDB beside a Windows artifact: rustc names it after the crate, with `_` for `-`. */

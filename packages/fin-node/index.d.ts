@@ -16,6 +16,12 @@ export interface FinNodeError extends Error {
  */
 export type TickPoint = "import" | "export" | "compactList" | "compactRead" | "compactWrite" | "compactDelete";
 
+/** The JSON `Engine.patchesPageAt` resolves to. */
+export interface PatchesPage {
+  generation: { incarnation: string; n: number };
+  patches: import("@finisher/core-types").PatchRecord[];
+}
+
 /** `Engine`'s media job calls, declared in `media-jobs.d.ts` (merged into the class). */
 export interface Engine extends EngineMediaJobs {}
 
@@ -78,6 +84,15 @@ export declare class Engine {
    */
   opsSinceAt(branch: string, rev: number, limit?: number): Promise<string>;
   /**
+   * Resolves to {@link PatchesPage} JSON, read together (#320): the records on `branch` with
+   * `rev > after`, each as the patch between the states either side of it. At most `limit`
+   * records (default 256) and `maxBytes` of JSON (default 1 MiB; always one record when there
+   * is one); a record whose patch is over 4 MiB is `{ rev, txId, author, branch, kind?, resync:
+   * true }` (read `snapshot` instead). Rejects with `REV_UNAVAILABLE { reason: "folded" }` when
+   * the state after `after` can no longer be rebuilt.
+   */
+  patchesPageAt(branch: string, after: number, limit?: number, maxBytes?: number): Promise<string>;
+  /**
    * Resolves to the `ProjectStatus` JSON (`fin project status`) plus `busy`: `null`, or
    * `{ operation, sinceMs }` while a long call runs (the status is then the one cached after the
    * last tick or long call).
@@ -136,6 +151,8 @@ export declare class Engine {
   revert(reqJson: string, metaJson?: string): Promise<string>;
   /** `DropReq` JSON (drop or undrop origins of a source branch for a target); resolves to the `CommittedTx` JSON. */
   drop(reqJson: string, metaJson?: string): Promise<string>;
+  /** `DropManyReq` JSON (#375: a review's drops in one transaction, several `drop` records); resolves to the `DropManyReport` JSON. finisherd's review workflow only. */
+  dropMany(reqJson: string, metaJson?: string): Promise<string>;
   /** Long call: lists recoverable groups and, with `create`, makes their branches (`RecoverReq` JSON); resolves to the `RecoverReport` JSON. */
   recover(reqJson: string, metaJson?: string): Promise<string>;
   /** Long call: takes the lease over; resolves to the `ProjectStatus` JSON. */
@@ -469,6 +486,14 @@ export declare function commitJobOutput(from: string, to: string, maxBytes: numb
 export declare function probe(path: string, stage?: string): Promise<string>;
 
 /**
+ * The BLAKE3 (64 hex digits) of the file at `stage` (a probe's copy under the server's data; looks
+ * also hash an SVG's original, only to skip bytes with a kept refusal): the key of the
+ * `media.svgCheck` and `media.templateCheck` verdicts (6D Decision 29, owner 2026-11-17: the whole
+ * file's hash, not the sampled fingerprint). Streamed on the libuv pool; opened without following a link.
+ */
+export declare function stagedBlake3(stage: string): Promise<string>;
+
+/**
  * `probe` of a file that must be inside `root` (a canonical folder): `path` is `root` joined
  * with plain components, none of them a symlink, decided on the open file (Linux `openat2`
  * `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS`; elsewhere one no-follow open per component, or on
@@ -476,63 +501,20 @@ export declare function probe(path: string, stage?: string): Promise<string>;
  * `PATH_NOT_ALLOWED` (`details.reason`: `outsideRoot` or `symlink`). `stage` as `probe`'s.
  */
 export declare function probeBeneath(root: string, path: string, stage?: string): Promise<string>;
-
-/**
- * Resolves a library root for `library.add` (plan 5D Decision 3), on a thread of its own:
- * resolves to `{ root, rootKey, identity, storage }` JSON: the canonical absolute path (links
- * resolved), its lookup key (NFC, `/` separators, lower-cased on a case-insensitive volume),
- * the `VolumeIdentity` (`@finisher/core-types`) and the detected storage kind (`local`,
- * `network`, `sync:<provider>`). Rejects `LIBRARY_ROOT_INVALID` (`details.reason`: `relative`,
- * `notFound`, `notDirectory`, `notUtf8`, `serverData`: the root holds or lies inside
- * `serverData`) or `LIBRARY_ROOT_UNREADABLE` (`details.code`; `TIMEOUT` past `timeoutMs`,
- * default 60 s). Opens no file under the root.
- */
-export declare function libraryCanonicalRoot(path: string, serverData: string, timeoutMs?: number): Promise<string>;
-
-/**
- * A library root's state now against its stored `VolumeIdentity` JSON: resolves to the
- * `RootState` JSON of `@finisher/core-types`. Never runs on the libuv pool or the JS thread.
- * One stat per root is in flight (`fin_library::root_state` is single-flight): a call while one
- * is pending waits on it. Past `timeoutMs` (default 60 s) it resolves `{ state: "timeout" }`
- * and the stat thread is left to finish (that root counts in `libraryProbeStatus().stuckProbes`
- * until a later probe of it answers anything else).
- */
-export declare function libraryProbeRoot(root: string, identityJson: string, timeoutMs?: number): Promise<string>;
-
-/** What the root probes are doing: `stuckProbes` roots whose latest probe timed out. */
-export declare function libraryProbeStatus(): { stuckProbes: number };
-
-/** `fin_probe::PROBE_VERSION`: the probe version the catalog stores per file (a file probed at an older one is probed again). */
-export declare function libraryProbeVersion(): number;
-
-/** A running watch of one library root (`libraryWatchStart`). */
-export interface LibraryWatch {
-  /** Stops the watch (idempotent): no message is delivered after it returns. */
-  close(): void;
-}
-
-/**
- * Linux only (other systems throw `WATCH_UNSUPPORTED`): watches a local library root with one
- * inotify watch per directory, on the root's mount only (nested mounts and automount points
- * are not descended into, nothing is triggered), never a dot-directory, at most `maxWatches`
- * directories, on a thread of its own. `callback` gets JSON strings on the calling thread:
- * `{ ready: number }` after the first walk, `{ dirs: RawRel[] }` (directories whose entries
- * changed), `{ all: true }` (events were lost: poll everything), `{ failed: code }` (the watch
- * stopped: `WATCH_LIMIT`, `ENOSPC`, `EACCES`, `WATCH_ROOT_GONE`, …). Opens no file.
- */
-export declare function libraryWatchStart(root: string, maxWatches: number, callback: (json: string) => void): LibraryWatch;
 // The job host and the job params helpers (`jobhost.js`).
 export * from "./jobhost.js";
 // The sandbox status (`sandbox.js`).
 export * from "./sandbox.js";
-// `asset.probe` of a catalogued library file (`library.js`).
+// The library roots, their probes and watches, and `asset.probe` of a catalogued file (`library.js`).
 export * from "./library.js";
-// The analysis cache (`analysis-cache.js`, 8C Task 14).
+// The analysis cache (`analysis-cache.js`, 8C Task 14), the media cache (`media-cache.js`, 6B-1 Task 13) and the model store (`models.js`, 8C Task 13).
 export * from "./analysis-cache.js";
-// The media cache (`media-cache.js`, 6B-1 Task 13).
 export * from "./media-cache.js";
-// Thumbnail and filmstrip plans (`media-thumbs.js`, 6B-1 Task 15).
+export * from "./models.js";
+// Thumbnail and filmstrip plans (`media-thumbs.js`, 6B-1 Task 15); preview frame plans (`media-preview.js`, 6F Task 19).
 export * from "./media-thumbs.js";
+export * from "./media-preview.js";
+export * from "./media-frames.js";
 // PCM feed plans (`media-pcm.js`, 6C Task 18); proxy plans and the build's versions (`media-proxy.js`, 6B-1 Task 14).
 export * from "./media-pcm.js";
 // Matte assets: the matte probe and the write-once placement (`media-matte.js`, 6D Task 17).
@@ -598,3 +580,5 @@ export declare const testHooks:
       publishToRegistry(dir: string, keysDir: string, specJson: string): void;
     }
   | undefined;
+// Reading a small file beneath a root (`beneath.js`, arch D52).
+export * from "./beneath.js";

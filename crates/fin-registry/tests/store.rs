@@ -470,3 +470,41 @@ fn installed_dirs_lists_versions_with_or_without_a_manifest() {
     assert!(dirs.iter().all(|d| d.2.starts_with("store/@acme/pack/")));
     assert!(fx.plugins().join(&dirs[0].2).is_dir());
 }
+
+/// #310 (arch D53): a plugin's data is `pdata/@pub/name/<project|_>/<holder>/`; a purge removes
+/// every holder's, and the layout before it (`data/@pub/name/`) too.
+#[test]
+fn purge_removes_every_holder_and_the_legacy_layout() {
+    let fx = Fx::new();
+    let id = PluginId::parse("@acme/pack").unwrap();
+    let v1 = semver::Version::new(1, 0, 0);
+    let t = fx.target(&content("@acme/pack", "1.0.0"), &default_files());
+    let plan = fx.plan_target(t).unwrap();
+    fx.store
+        .commit(&plan.plan_id, &plan.digest, &OK, NOW)
+        .unwrap();
+    assert_eq!(
+        fx.store.data_dir(&id),
+        fx.plugins().join("pdata/@acme/pack")
+    );
+    let kept = [
+        fx.plugins().join("pdata/@acme/pack/_/owner"),
+        fx.plugins().join("pdata/@acme/pack/p1/session-01ABC"),
+        fx.plugins().join("pdata/@acme/pack/p1/cred-mcp-01ABC"),
+        fx.plugins().join("data/@acme/pack/p1"),
+    ];
+    let other = fx.plugins().join("pdata/@acme/other/p1/owner");
+    for d in kept.iter().chain([&other]) {
+        fs::create_dir_all(d).unwrap();
+        fs::write(d.join("state.json"), b"{}").unwrap();
+    }
+    fx.store.remove(&id, &v1, true).unwrap();
+    for d in &kept {
+        assert!(!d.exists(), "{}", d.display());
+    }
+    assert!(!fx.plugins().join("data/@acme/pack").exists());
+    assert!(
+        other.join("state.json").exists(),
+        "another plugin's data stays"
+    );
+}

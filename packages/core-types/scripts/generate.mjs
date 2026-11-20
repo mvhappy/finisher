@@ -21,7 +21,8 @@ const out = i === -1 ? pkg : resolve(process.argv[i + 1]);
  * The RPC results contracts validate with generated Effect schemas (with what they reference),
  * and the definitions passed through unvalidated: `CommittedTx` (the record, its `Tx`, ops and
  * diff: ~100 fin-core model definitions that fin-core has validated on commit; the contracts
- * never decode one) stays `Schema.Unknown`, typed as the generated `CommittedTx`.
+ * never decode one) stays `Schema.Unknown`, typed as the generated `CommittedTx`, and so does
+ * `PatchRecord` (#320: `patches.subscribe`'s element, the model's values fin-core produced).
  */
 const ROOTS = [
   "ProjectStatus",
@@ -41,8 +42,10 @@ const ROOTS = [
   "HookEvent",
   "HookReply",
   "HookRequest",
+  // #320: `patches.subscribe`'s element (opaque, below).
+  "PatchRecord",
 ];
-const OPAQUE = ["CommittedTx"];
+const OPAQUE = ["CommittedTx", "PatchRecord"];
 
 const cargo = spawnSync("cargo", ["run", "-q", "-p", "fin-store", "--example", "export_schema"], {
   cwd: repo,

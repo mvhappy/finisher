@@ -13,6 +13,11 @@
 //! `reference_render <jobdir> --export <file.mp4> [--audio-out <file.f32>]` reads a
 //! `media.render` job directory instead and compares every frame of the file it exported with
 //! the reference (T5; [`export`]).
+//!
+//! `reference_render --pairs <reference.png> <frame.png> […]` compares PNGs the reference drew
+//! elsewhere (`fin-workers media --replay <jobdir> --reference`, which draws every layer kind
+//! through the worker's own pictures; the e2e `layers` scenario, 6D Task 25) with frames:
+//! `{"frames": [{"blake3", "t1"}]}`, `blake3` the T0 hash of each reference PNG's RGBA8.
 // A developer tool: it reads the job directory and the originals by path.
 #![allow(clippy::disallowed_methods)]
 
@@ -93,7 +98,7 @@ impl SourceProvider for Decoded<'_> {
 pub(crate) fn fail(msg: &str) -> ! {
     eprintln!("reference_render: {msg}");
     eprintln!(
-        "usage: reference_render <jobdir> [--png <file>]… | <jobdir> --export <mp4> [--audio-out <file>]"
+        "usage: reference_render <jobdir> [--png <file>]… | <jobdir> --export <mp4> [--audio-out <file>] | --pairs <reference.png> <frame.png>…"
     );
     std::process::exit(2)
 }
@@ -101,6 +106,38 @@ pub(crate) fn fail(msg: &str) -> ! {
 pub(crate) fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> T {
     let bytes = std::fs::read(path).unwrap_or_else(|e| fail(&format!("{}: {e}", path.display())));
     serde_json::from_slice(&bytes).unwrap_or_else(|e| fail(&format!("{}: {e}", path.display())))
+}
+
+/// T1 of `frame` against `reference` (sizes must match): the `t1` object of the output.
+fn t1_of(reference: (Size, &[u8]), frame: (Size, &[u8])) -> Value {
+    let pass = reference.0 == frame.0;
+    let t1 = compare::t1(frame.1, reference.1);
+    json!({
+        "psnr": t1.psnr.is_finite().then_some(t1.psnr),
+        "maxAbs": t1.max_abs,
+        "over2": t1.over_2,
+        "sizeMatches": pass,
+        "pass": pass && compare::passes(&t1),
+    })
+}
+
+/// `--pairs`: each reference PNG's T0 hash and the frame's T1 against it.
+fn pairs(files: &[PathBuf]) {
+    if files.is_empty() || !files.len().is_multiple_of(2) {
+        fail("--pairs needs <reference.png> <frame.png> pairs");
+    }
+    let frames: Vec<Value> = files
+        .chunks(2)
+        .map(|pair| {
+            let (rs, reference) = read_png(&pair[0]);
+            let (fs, frame) = read_png(&pair[1]);
+            json!({
+                "blake3": blake3::hash(&reference).to_hex().to_string(),
+                "t1": t1_of((rs, &reference), (fs, &frame)),
+            })
+        })
+        .collect();
+    println!("{}", json!({ "frames": frames }));
 }
 
 /// The RGBA8 pixels of a PNG and its size.
@@ -121,6 +158,10 @@ fn read_png(path: &Path) -> (Size, Vec<u8>) {
 }
 
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "--pairs") {
+        return pairs(&args[1..].iter().map(PathBuf::from).collect::<Vec<_>>());
+    }
     let mut dir = None;
     let mut pngs: Vec<PathBuf> = Vec::new();
     let (mut exported, mut audio_out): (Option<PathBuf>, Option<PathBuf>) = (None, None);
@@ -185,15 +226,7 @@ fn main() {
         });
         if let Some(path) = pngs.get(i) {
             let (got_size, rgba) = read_png(path);
-            let pass = got_size == size;
-            let t1 = compare::t1(&rgba, &rendered.rgba8);
-            frame["t1"] = json!({
-                "psnr": t1.psnr.is_finite().then_some(t1.psnr),
-                "maxAbs": t1.max_abs,
-                "over2": t1.over_2,
-                "sizeMatches": pass,
-                "pass": pass && compare::passes(&t1),
-            });
+            frame["t1"] = t1_of((size, &rendered.rgba8), (got_size, &rgba));
         }
         frames.push(frame);
     }
