@@ -208,7 +208,9 @@ export class Subagents {
   /**
    * After a child's open, in its queue, the spawn's lock held: a parent that stopped meanwhile
    * (its cascade may have counted its children before this one existed) stops the child as the
-   * cascade would, and the spawn fails. A parent whose run ended by itself keeps the child.
+   * cascade would, and the spawn fails. A parent whose run ended by itself keeps the child. A
+   * co-writer whose parent ended is ended, not interrupted (arch D42): it never ran, and an
+   * interrupted one would hold the root as a writer nobody started.
    */
   async adopt(parentId: string, childId: string): Promise<void> {
     await this.#d.afterOpened?.(childId);
@@ -216,7 +218,9 @@ export class Subagents {
     const stopped = p?.status === "idle" && !this.#ending.has(parentId) ? undefined : this.#stopped(p);
     if (stopped === undefined) return;
     const how = this.#cascadeOf(p);
-    if (how.end) await this.#ops!.endIn(childId, how.reason);
+    const child = this.#d.store.get(childId);
+    const coWriter = child?.rootBranch !== undefined && child.rootBranch === p?.rootBranch;
+    if (how.end || (coWriter && p?.status === "ended")) await this.#ops!.endIn(childId, how.reason);
     else await this.#ops!.interruptIn(childId, how.reason);
     throw stopped;
   }

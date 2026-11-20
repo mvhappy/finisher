@@ -75,8 +75,8 @@ let n = 0;
 const id = () => `01T${String(++n).padStart(23, "0")}`;
 
 /** A server whose fake opens `scripts` in order (the last repeats), and a project with an asset on `main`. */
-async function boot(scripts: readonly FakeScript[]) {
-  server = new AgentServer(serverData, { timers: false, fakeScripts: scripts, fakeTools });
+async function boot(scripts: readonly FakeScript[], more: { afterChildOpened?: (childId: string) => Promise<void> } = {}) {
+  server = new AgentServer(serverData, { timers: false, fakeScripts: scripts, fakeTools, ...more });
   await server.start();
   const local = await server.local();
   const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
@@ -311,6 +311,38 @@ describe("leaving by ending", () => {
     // The top session cannot write it either: a live session's root.
     expect(code(await write(top.client, projectId, mr))).toBe("BRANCH_NOT_ALLOWED");
     ok(await local.call("agent.session.end", { sessionId: c.session.id }));
+    const again = await personOn(local, projectId, mr);
+    expect(again.session.rootBranch).toBe(mr);
+  });
+
+  test("a co-writer spawn racing its mid-level parent's end fails and leaves no writer holding the root (#306 re-review)", async () => {
+    let opened!: (id: string) => void;
+    let release!: () => void;
+    const paused = new Promise<string>((r) => (opened = r));
+    const gate = new Promise<void>((r) => (release = r));
+    let pause = false;
+    const { local, projectId } = await boot([WORKING], {
+      afterChildOpened: async (childId) => {
+        if (!pause) return;
+        opened(childId);
+        await gate;
+      },
+    });
+    const top = await root(local, projectId);
+    const m = await spawn(top.client, projectId, "clip-finder", { coWriter: false });
+    const mr = m.session.rootBranch!;
+    pause = true;
+    const spawning = spawnRaw(m.client, projectId, "clip-finder", { coWriter: true });
+    const childId = await paused;
+    expect(get(childId)).toMatchObject({ parent: m.session.id, rootBranch: mr });
+    // The mid-level parent, the root's only other writer, ends before the spawn goes on.
+    ok(await top.client.call("agent.session.end", { sessionId: m.session.id }));
+    release();
+    expect((await spawning).ok).toBe(false);
+    // The child is ended, not left interrupted holding the root; its brief never ran.
+    await status(childId, "ended");
+    expect(runs(childId)).toEqual([]);
+    expect(server.core.store.tree.liveRoots(projectId).filter((r) => r.rootBranch === mr)).toEqual([]);
     const again = await personOn(local, projectId, mr);
     expect(again.session.rootBranch).toBe(mr);
   });
