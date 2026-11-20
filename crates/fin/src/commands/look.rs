@@ -25,7 +25,9 @@
 //!   to fit the model's image limit (2000 px on the long side, `packages/contracts/images.json`;
 //!   the short side rounded half up, at least 1), so the model is shown it without a second
 //!   call (#331); a timeline that fits is drawn at its own size, as the server draws without a
-//!   size. A named `--size` is sent as given.
+//!   size. A named `--size` is sent as given. The fit is from the snapshot `fin` reads; a
+//!   resolution changed between that read and the server's is drawn at the size computed from
+//!   the first (the RPC is unchanged: it draws the size it is sent).
 //! - `--out` is a folder (relative to the current directory); without it the frames go to
 //!   `workspace/shared/look/` of the project. It needs `project.write`.
 
@@ -172,6 +174,8 @@ mod tests {
         assert_eq!(fit_size(4096, 2160, 2000), Some((2000, 1055)));
         assert_eq!(fit_size(2160, 3840, 2000), Some((1125, 2000)));
         assert_eq!(fit_size(2001, 2001, 2000), Some((2000, 2000)));
+        // An exact half rounds up (not to even): 2001 * 2000 / 4000 = 1000.5.
+        assert_eq!(fit_size(4000, 2001, 2000), Some((2000, 1001)));
         assert_eq!(fit_size(8192, 1, 2000), Some((2000, 1)));
         assert_eq!(fit_size(1, 8192, 2000), Some((1, 2000)));
         assert_eq!(fit_size(2000, 1125, 2000), None);
