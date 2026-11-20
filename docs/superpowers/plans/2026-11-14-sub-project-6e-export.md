@@ -683,6 +683,10 @@ Royalty-free codecs and the encoders the OS or the GPU driver provides only; **n
 
 **As decided in review (coordinator, 2026-11-19):** no export waits for a quality check. While the check of an export's only (hardware) encoders is running or not yet started, the `notQualified` refusal says so (`details.checking: true`, fix "a quality check of <encoder> is running; retry in a minute, or `fin media caps --requalify`") and a check is submitted if none runs; a check that judged nothing (an open, encode, hang or decode error) stores no verdict and is not retried until the next server run or a requalify. Hardware is the probe row's `hw` for the chooser, the check and the worker alike: `RenderParams.software` carries the chooser's software list to the worker. `prepare` keeps no hardware encoder when the job's pools hold no `hwenc` slot.
 
+**Design (2026-11-20, Windows dual GPU):** a quality result is kept only under a capability row whose adapter equals the adapter the check reports; the check worker and the cold render bind the compositor GPU before they probe or select an encoder; the worker's backstop requires the planned adapter to equal its own. No LUID in the request or result, no schema change.
+
+**Design (2026-11-20, VideoToolbox session mode):** a backend that prefers hardware but is planned as software is opened through a software-held variant (VideoToolbox with EnableHardwareAcceleratedVideoEncoder = false, confirmed by UsingHardwareAcceleratedVideoEncoder after the primer, on every open and restart); the quality check keeps no verdict from a session that is not hardware; an export whose session is hardware on an unqualified backend fails. A qualified row stays "hardware preferred"; no RequireHardware key.
+
 ### Task 32: The template's software opt-out — tier: sonnet — J (parallel with 30)
 
 **Depends on:** nothing.

@@ -397,6 +397,70 @@ fn export_signals_its_level_and_caps_its_rate() {
     );
 }
 
+/// 6E Batch J review (VideoToolbox session mode): the software-held backend (an export the
+/// plan takes as software) opens with hardware disabled and its session is software
+/// (`UsingHardwareAcceleratedVideoEncoder` false after the primer); an export's level and
+/// `DataRateLimits` are accepted, and every frame decodes back with its id.
+#[test]
+fn vt_software_hold_is_software() {
+    let held = VideoToolboxEncoderBackend
+        .software()
+        .expect("VideoToolbox has a software-held mode");
+    assert_eq!(held.entry().name, "videotoolbox");
+    assert!(!held.hw(), "held to software");
+    let size = Size::new(1920, 1080);
+    let bps = 8_000_000;
+    let c = cfg(
+        VideoCodec::H264,
+        size,
+        gop(30),
+        RateControl::Vbr { bps },
+        EncodePurpose::Export,
+    );
+    let only = ProbeResult::new(Vec::new(), vec![held]);
+    let mut s = match open_encoder(&c, &only) {
+        Ok(s) => s,
+        Err(e) if e.code == "CODEC_UNAVAILABLE" => {
+            return skip(&format!(
+                "no VideoToolbox software H.264 encoder here ({e})"
+            ));
+        }
+        Err(e) => panic!("{e:?}"),
+    };
+    assert!(!s.hw(), "the session is software");
+    let CodecConfig::Avc { avcc } = s.config().unwrap() else {
+        panic!("not avcC")
+    };
+    let level = fin_media::export::fit::h264_level(size, Rational::from_int(30), bps).unwrap();
+    assert_eq!(avcc[1], 100, "H.264 High");
+    assert_eq!(
+        avcc[3],
+        level.idc.max(30),
+        "the export's level is signalled"
+    );
+    let input = nv12_frames(size, 30);
+    let (packets, took) = encode(&mut s, &input);
+    assert!(!s.hw(), "still software after the frames");
+    assert_eq!(packets.len(), input.len(), "one packet a frame");
+    let file = mux(s.config().unwrap(), size, &packets);
+    let mut r = reader(file);
+    for i in 0..input.len() {
+        let f = r.frame(i).unwrap();
+        let y: Vec<u8> = (0..size.height)
+            .flat_map(|row| f.planes[0].row(row, 1).to_vec())
+            .collect();
+        assert_eq!(
+            read_id_y(&y, size.width, size.height),
+            Some(i as u32),
+            "frame {i}"
+        );
+    }
+    eprintln!(
+        "VideoToolbox held to software: 1080p30 at 8 Mb/s, {:.0} fps",
+        input.len() as f64 / took.as_secs_f64()
+    );
+}
+
 /// The record VideoToolbox's first real sample carries equals the one taken before any frame
 /// (the primer): `config()` is right whenever it is asked.
 #[test]

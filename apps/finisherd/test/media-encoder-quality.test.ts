@@ -42,7 +42,7 @@ const answer = (driverId = "d1", qualityCheck: number | null = 1): MediaCapabili
 
 const result = (pass: boolean, psnr = pass ? 50.4 : 31.2): EncoderQualityResult => ({
   checkVersion: 1,
-  checks: [{ backend: "mf-hw", class: "gpu", codec: "h264", pass, worst: { psnr, ssim: pass ? 0.997 : 0.9 }, fps: 342, frames: 60, bytes: 1_900_000, ...(pass ? {} : { failure: "psnr", frame: 3 }) }],
+  checks: [{ backend: "mf-hw", class: "gpu", codec: "h264", adapter: { vendorId: 0x1002, deviceId: 0x7550, driverMajor: 32 }, pass, worst: { psnr, ssim: pass ? 0.997 : 0.9 }, fps: 342, frames: 60, bytes: 1_900_000, ...(pass ? {} : { failure: "psnr", frame: 3 }) }],
 });
 
 const row = (a: MediaCapabilities, backend: string) => a.encoders.find((e) => e.backend === backend);
@@ -238,5 +238,65 @@ describe("media.encoderQuality (6E Task 30)", () => {
     await Effect.runPromise(q.requalify(answer()));
     await q.settled();
     expect(submitted).toHaveLength(3);
+  });
+
+  describe("a result is kept only under the row on the adapter the check ran on (Windows dual GPU)", () => {
+    const IGPU = { vendorId: 0x8086, deviceId: 0x46a6, driverMajor: 31 };
+    const DGPU = { vendorId: 0x10de, deviceId: 0x2684, driverMajor: 32 };
+    const onRow = (adapter: typeof IGPU | undefined): MediaCapabilities =>
+      ({ ...answer(), encoders: [{ ...encoder("mf-hw", "gpu", true, false), ...(adapter ? { adapter } : {}) }] }) as MediaCapabilities;
+    const checkedOn = (adapter: typeof IGPU | undefined): EncoderQualityResult => {
+      const r = result(true);
+      const { adapter: _, ...c } = r.checks[0]!;
+      return { ...r, checks: [{ ...c, ...(adapter ? { adapter } : {}) }] };
+    };
+
+    test("a_check_on_another_adapter_is_not_kept", async () => {
+      const sd = serverData();
+      const logs: string[] = [];
+      const submitted: string[] = [];
+      const engine = {
+        submit: (_o: unknown, spec: { kind: string }) => Effect.sync(() => (submitted.push(spec.kind), { id: `j${submitted.length}` })),
+        wait: (ids: ReadonlyArray<string>) => Effect.sync(() => [{ id: ids[0], kind: MEDIA_ENCODER_QUALITY, state: "succeeded", result: checkedOn(DGPU) }]),
+      } as never;
+      const q = encoderQuality({ serverData: sd, engine, osBuild: "os 1", now: () => AT, log: (m) => logs.push(m) });
+      q.answered(onRow(IGPU));
+      await q.settled();
+      expect(submitted).toHaveLength(1);
+      expect(row(q.annotate(onRow(IGPU)), "mf-hw")?.exportQuality).toBeUndefined();
+      expect(q.unchecked(onRow(IGPU))).toEqual([{ backend: "mf-hw", codec: "h264" }]);
+      expect(logs).toContain("finisherd: the quality check of mf-hw ran on another GPU than the capability answer's; not kept");
+      // Not resubmitted this run.
+      q.answered(onRow(IGPU));
+      await q.settled();
+      expect(submitted).toHaveLength(1);
+      expect((JSON.parse(readFileSync(join(sd, ENCODER_QUALITY_FILE), "utf8")) as { entries: unknown[] }).entries).toEqual([]);
+    });
+
+    test("a_check_without_an_adapter_is_not_kept_for_a_bound_row", () => {
+      const q = encoderQuality({ serverData: serverData(), osBuild: "os 1", now: () => AT });
+      q.record(onRow(IGPU), checkedOn(undefined));
+      expect(row(q.annotate(onRow(IGPU)), "mf-hw")?.exportQuality).toBeUndefined();
+    });
+
+    test("a_check_on_an_adapter_is_not_kept_for_an_unbound_row", () => {
+      const q = encoderQuality({ serverData: serverData(), osBuild: "os 1", now: () => AT });
+      q.record(onRow(undefined), checkedOn(IGPU));
+      expect(row(q.annotate(onRow(undefined)), "mf-hw")?.exportQuality).toBeUndefined();
+    });
+
+    test("a_check_on_the_rows_adapter_is_kept", () => {
+      const q = encoderQuality({ serverData: serverData(), osBuild: "os 1", now: () => AT });
+      q.record(onRow(IGPU), checkedOn(IGPU));
+      expect(row(q.annotate(onRow(IGPU)), "mf-hw")?.exportQuality?.pass).toBe(true);
+      // Another driver major on the same GPU is another adapter state: not kept.
+      const r = encoderQuality({ serverData: serverData(), osBuild: "os 1", now: () => AT });
+      r.record(onRow(IGPU), checkedOn({ ...IGPU, driverMajor: 30 }));
+      expect(row(r.annotate(onRow(IGPU)), "mf-hw")?.exportQuality).toBeUndefined();
+      // Neither bound: kept.
+      const n = encoderQuality({ serverData: serverData(), osBuild: "os 1", now: () => AT });
+      n.record(onRow(undefined), checkedOn(undefined));
+      expect(row(n.annotate(onRow(undefined)), "mf-hw")?.exportQuality?.pass).toBe(true);
+    });
   });
 });

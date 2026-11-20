@@ -12,10 +12,18 @@
 //!   [`qualified_only`] to the software encoders (those the host's chooser took as software,
 //!   `RenderParams::software`: the probe row's `hw`, as the preflight read it) and the hardware
 //!   ones it listed as qualified (`RenderParams::qualified`), whose check this worker can vouch
-//!   for: its own [`QUALITY_CHECK_VERSION`] and the encoder's GPU. A listed one whose check does
-//!   not match is `PLAN_MISMATCH {reason: encoderQuality}`; an unlisted one is never opened; a
+//!   for: its own [`QUALITY_CHECK_VERSION`] and the encoder's GPU (the plan's adapter must be
+//!   the encoder's own: both absent, or the same ids). A listed one whose check does not match
+//!   is `PLAN_MISMATCH {reason: encoderQuality}`; an unlisted one is never opened; a
 //!   `software` template keeps none. Qualified hardware is tried first, so a hung one falls
 //!   back to software (Decision 5).
+//! - **Software held** (6E Batch J review): a backend the plan takes as software that prefers
+//!   hardware (VideoToolbox, whose row said `hw: false`) is opened through its software-held
+//!   variant (`EncoderBackend::software`: VideoToolbox with hardware disabled, the session
+//!   confirmed software after its primer, on every open and restart), and left out when it has
+//!   none. [`vouch`] then fails a session that runs on hardware on a backend the host did not
+//!   qualify (`ENCODE_FAILED {reason: unqualifiedHardware}`): after the open and where the
+//!   file is finished (covering a restart); the output is removed.
 //! - **The mux** ([`encode`]): frame `i` is sent with pts `i`, a keyframe forced every GOP; each
 //!   packet must come out in order with `pts = dts = i` (anything else is `ENCODE_FAILED`) and
 //!   is written at `i × tick`; the audio packets (`out/audio.pkt`, Task 9) are interleaved by
@@ -119,7 +127,9 @@ pub fn export_config(
 /// and each hardware one that `qualified` lists with this worker's check version and the
 /// encoder's own GPU; none when `software_only`. Hardware is the plan's: a `gpu`-class encoder,
 /// or one the host's chooser did not take as software (`software`, from the same probe row's
-/// `hw` the preflight read); without the plan's list, the backend's own `hw()`.
+/// `hw` the preflight read); without the plan's list, the backend's own `hw()`. One the plan
+/// takes as software whose own `hw()` is true is replaced by its software-held variant
+/// (`EncoderBackend::software`), and dropped without one.
 /// `PLAN_MISMATCH {reason: encoderQuality, backend}` for a listed one whose check does not match.
 pub fn qualified_only(
     caps: &ProbeResult,
@@ -142,7 +152,7 @@ pub fn qualified_only(
         };
         let gpu = e.adapter().map(|a| (a.id.vendor_id, a.id.device_id));
         let checked = q.adapter.map(|a| (a.vendor_id, a.device_id));
-        if q.check_version != QUALITY_CHECK_VERSION || (checked.is_some() && checked != gpu) {
+        if q.check_version != QUALITY_CHECK_VERSION || checked != gpu {
             return Err(CoreError::new(
                 "PLAN_MISMATCH",
                 format!(
@@ -158,13 +168,41 @@ pub fn qualified_only(
             .with_fix("run `fin media caps --requalify`, then `fin render` again"));
         }
     }
-    Ok(caps.keeping_encoders(|e| {
-        !hardware(e.as_ref())
-            || (!software_only
-                && qualified
-                    .iter()
-                    .any(|q| q.backend == e.entry().name && q.codec == codec))
+    Ok(caps.mapping_encoders(|e| {
+        if hardware(e.as_ref()) {
+            let listed =
+                (qualified.iter()).any(|q| q.backend == e.entry().name && q.codec == codec);
+            return (!software_only && listed).then(|| e.clone());
+        }
+        if e.hw() {
+            e.software()
+        } else {
+            Some(e.clone())
+        }
     }))
+}
+
+/// `ENCODE_FAILED {reason: unqualifiedHardware, backend}` for a session of `entry` that runs on
+/// hardware (`hw`, the session's own answer) when `qualified` does not list it for `codec`: a
+/// software-held backend the OS still ran on hardware never makes an export (OD4).
+pub fn vouch(
+    entry: &BackendEntry,
+    hw: bool,
+    qualified: &[QualifiedEncoder],
+    codec: VideoCodec,
+) -> Result<(), CoreError> {
+    if !hw || (qualified.iter()).any(|q| q.backend == entry.name && q.codec == codec) {
+        return Ok(());
+    }
+    Err(CoreError::new(
+        "ENCODE_FAILED",
+        format!(
+            "{} encoded on hardware this machine has not qualified for export",
+            entry.name
+        ),
+    )
+    .with_details(json!({ "backend": entry.name, "reason": "unqualifiedHardware" }))
+    .with_fix("run `fin media caps --requalify`, or export with a `software` template"))
 }
 
 /// The export's encoder session: `cfg` must be an export's (`Export` or `QaRender`, no
@@ -188,6 +226,8 @@ pub struct ExportMux<'a> {
     /// Bytes reserved after `ftyp` for the `moov` ([`ExportMux::reserve_for`]).
     pub reserve: u64,
     pub audio: Option<&'a AudioPackets>,
+    /// The plan's qualified hardware encoders ([`vouch`]: the session that made the file).
+    pub qualified: &'a [QualifiedEncoder],
 }
 
 impl ExportMux<'_> {
@@ -433,7 +473,11 @@ pub fn encode(
     frames: u64,
     feed: &mut dyn Feed,
 ) -> Result<ExportEncoded, CoreError> {
-    let passes = match write_file(session, cfg, mux, frames, feed) {
+    let written = write_file(session, cfg, mux, frames, feed).and_then(|p| {
+        vouch(session.entry(), session.hw(), mux.qualified, cfg.codec)?;
+        Ok(p)
+    });
+    let passes = match written {
         Ok(p) => p,
         Err(e) => {
             let _ = std::fs::remove_file(&mux.path);

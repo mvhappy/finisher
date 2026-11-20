@@ -148,6 +148,12 @@ impl Coder for Machine<'_> {
         let enc = |e: CoreError| TripError::Encode(e.code);
         let only = ProbeResult::new(Vec::new(), vec![self.encoder.clone()]);
         let mut session = open_encoder(&self.config(spec), &only).map_err(enc)?;
+        // A hardware-preferring backend's session that runs in software (VideoToolbox may give
+        // one) judges nothing of the hardware encoder: no verdict (`encode`).
+        if self.encoder.hw() && !session.hw() {
+            session.close();
+            return Err(TripError::Encode("ENCODER_NOT_HARDWARE".into()));
+        }
         let started = Instant::now();
         let packets = drive(&mut session, frames).map_err(enc)?;
         let encode_secs = started.elapsed().as_secs_f64();
@@ -417,9 +423,23 @@ pub(crate) fn targets<'a>(
 pub fn run(job: &StartJob, _ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Value, JobError> {
     let params: EncoderQualityParams = serde_json::from_value(job.params.clone())
         .map_err(|e| JobError::new("JOB_PARAMS_INVALID", format!("params: {e}")))?;
+    serde_json::to_value(checks(warm, &params)?)
+        .map_err(|e| job_error(CoreError::new("INTERNAL", e.to_string())))
+}
+
+/// The checks `params` asks for, on the capability probe's GPU: it is opened first (as
+/// `media.capabilities` opens it, `caps::probe_gpu`), so on Windows `warm.probe` is that
+/// adapter's and the encoder checked is the one an export on that GPU opens; a check row
+/// carries its adapter, and `finisherd` keeps it only under the capability row of the same
+/// adapter. No usable GPU still checks (an OS encoder needs none).
+pub(crate) fn checks(
+    warm: &mut Warm,
+    params: &EncoderQualityParams,
+) -> Result<EncoderQualityResult, JobError> {
+    super::caps::probe_gpu(warm)?;
     let report = super::caps::kept(&mut warm.report, || fin_codecs::probe::probe(&warm.probe));
     let mut checks = Vec::new();
-    for row in targets(&report.encoders, &params) {
+    for row in targets(&report.encoders, params) {
         let Some(encoder) = (warm.probe.encoders().iter())
             .find(|e| e.entry().name == row.backend)
             .cloned()
@@ -433,11 +453,10 @@ pub fn run(job: &StartJob, _ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Val
         };
         checks.push(check(row, &coder, &Spec::T5));
     }
-    serde_json::to_value(EncoderQualityResult {
+    Ok(EncoderQualityResult {
         check_version: QUALITY_CHECK_VERSION,
         checks,
     })
-    .map_err(|e| job_error(CoreError::new("INTERNAL", e.to_string())))
 }
 
 #[cfg(test)]

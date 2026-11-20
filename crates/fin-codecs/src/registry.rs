@@ -58,6 +58,13 @@ pub trait EncoderBackend: Send + Sync {
     }
     /// Encodes `codec` (at `profile`, when one is asked for) on this machine.
     fn encodes(&self, codec: VideoCodec, profile: Option<Profile>) -> bool;
+    /// For a backend that prefers hardware ([`Self::hw`]) but may run in software: the same
+    /// backend held to software (same entry, `hw()` false, its sessions refuse a hardware
+    /// encoder). What an export the plan takes as software opens (OD4, 6E Task 31). `None`
+    /// (the default): no such mode.
+    fn software(&self) -> Option<Arc<dyn EncoderBackend>> {
+        None
+    }
     /// Opens a session, on the session's own thread (set per-thread state up here). Only
     /// [`open_encoder`]'s session can call it (`OpenToken`).
     fn open(
@@ -187,6 +194,19 @@ impl ProbeResult {
     pub fn keeping_encoders(&self, keep: impl Fn(&Arc<dyn EncoderBackend>) -> bool) -> ProbeResult {
         ProbeResult {
             encoders: self.encoders.iter().filter(|e| keep(e)).cloned().collect(),
+            ..self.clone()
+        }
+    }
+
+    /// These backends with each encoder replaced by what `f` makes of it, those it gives
+    /// `None` for left out (the filter-map sibling of [`Self::keeping_encoders`]: an export's
+    /// software-held encoders); decoders, preference, avoid set and adapter as they are.
+    pub fn mapping_encoders(
+        &self,
+        f: impl Fn(&Arc<dyn EncoderBackend>) -> Option<Arc<dyn EncoderBackend>>,
+    ) -> ProbeResult {
+        ProbeResult {
+            encoders: self.encoders.iter().filter_map(f).collect(),
             ..self.clone()
         }
     }

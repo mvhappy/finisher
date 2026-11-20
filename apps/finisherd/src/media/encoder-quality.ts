@@ -22,7 +22,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { release, version } from "node:os";
 import { dirname, join } from "node:path";
 import { FinError, type JobOwner } from "@finisher/contracts";
-import type { EncoderCaps, EncoderCheck, EncoderQualityResult, ExportQuality, MediaCapabilities, VideoCodec } from "@finisher/core-types";
+import type { AdapterId, EncoderCaps, EncoderCheck, EncoderQualityResult, ExportQuality, MediaCapabilities, VideoCodec } from "@finisher/core-types";
 import { Effect, Exit } from "effect";
 import { finError } from "../errors.ts";
 import type { MediaRpcDeps } from "./look.ts";
@@ -93,6 +93,15 @@ export function sameKey(a: QualityKey, b: QualityKey): boolean {
     a.osBuild === b.osBuild &&
     a.checkVersion === b.checkVersion
   );
+}
+
+/**
+ * Whether a check on adapter `b` speaks for a row on adapter `a`: both absent, or the same
+ * vendor and device, and the same driver major when both carry one.
+ */
+export function sameAdapter(a: AdapterId | undefined, b: AdapterId | undefined): boolean {
+  if (a === undefined || b === undefined) return a === b;
+  return a.vendorId === b.vendorId && a.deviceId === b.deviceId && (a.driverMajor === undefined || b.driverMajor === undefined || a.driverMajor === b.driverMajor);
 }
 
 /**
@@ -225,7 +234,11 @@ export function encoderQuality(deps: {
     const at = now().toISOString();
     const keyed = rows(answer);
     for (const c of result.checks as EncoderCheck[]) {
-      const k = keyed.find(({ row }) => row.backend === c.backend && row.codec === c.codec)?.key;
+      const of = keyed.filter(({ row }) => row.backend === c.backend && row.codec === c.codec);
+      // Kept only under the row whose adapter is the one the check ran on (a dual-GPU machine
+      // may have bound another): a check on another GPU vouches for no row.
+      const k = of.find(({ row }) => sameAdapter(row.adapter, c.adapter))?.key;
+      if (k === undefined && of.length > 0) deps.log?.(`finisherd: the quality check of ${c.backend} ran on another GPU than the capability answer's; not kept`);
       if (k === undefined || k.checkVersion !== result.checkVersion || !isVerdict(c)) continue;
       // One entry per encoder: an older key of the same encoder (another driver) is replaced.
       entries = entries.filter((e) => !(e.key.backend === k.backend && e.key.codec === k.codec && e.key.adapter?.vendorId === k.adapter?.vendorId && e.key.adapter?.deviceId === k.adapter?.deviceId));

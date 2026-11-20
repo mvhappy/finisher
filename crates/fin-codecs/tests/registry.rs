@@ -498,3 +498,27 @@ fn avoided_backends_are_never_candidates() {
     });
     assert!(decoders(&none, Av1).is_empty());
 }
+
+/// 6E Batch J review: `mapping_encoders` replaces each encoder by what the map makes of it and
+/// drops those it gives `None` for, keeping the adapter; a backend has no software-held mode
+/// unless it says so.
+#[test]
+fn mapping_encoders_replaces_and_drops() {
+    let vt = FakeEncoderBackend::new("videotoolbox", true, &[H264])
+        .held_to_software()
+        .arc();
+    let ms = FakeEncoderBackend::new("mf-ms", false, &[H264]).arc();
+    let hw = FakeEncoderBackend::new("mf-hw", true, &[H264]).arc();
+    assert!(ms.software().is_none() && hw.software().is_none());
+    let caps = probe(vec![], vec![vt, ms, hw]).on_adapter(None);
+    let mapped = caps.mapping_encoders(|e| match e.entry().name {
+        "videotoolbox" => e.software(),
+        "mf-hw" => None,
+        _ => Some(e.clone()),
+    });
+    let got: Vec<_> = (mapped.encoders().iter())
+        .map(|e| (e.entry().name, e.hw()))
+        .collect();
+    assert_eq!(got, [("videotoolbox", false), ("mf-ms", false)]);
+    assert_eq!(caps.encoders().len(), 3, "the original is unchanged");
+}

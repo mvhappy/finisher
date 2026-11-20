@@ -351,3 +351,56 @@ fn a_short_plane_is_a_decode_failure() {
     let e = tight_nv12(PixelFormat::Nv12, Size::new(6, 4), &planes).unwrap_err();
     assert_eq!(e.code, "DECODE_FAILED", "{e:?}");
 }
+
+/// 6E Batch J review (Windows dual GPU): the check opens the capability probe's GPU before it
+/// probes, so the encoders it checks are those of the adapter the job's backends are bound to
+/// (Windows remakes `warm.probe` there, `Warm::bind_adapter`). Lavapipe here (`FIN_GPU`).
+#[test]
+fn the_check_probes_on_the_capability_probes_gpu() {
+    let mut family = crate::media::MediaFamily::new(true);
+    let warm = &mut family.state;
+    assert!(warm.gpu.is_none() && warm.report.is_none());
+    let got = match checks(warm, &EncoderQualityParams::default()) {
+        Ok(r) => r,
+        Err(e) => panic!("the check failed: {e:?}"),
+    };
+    assert_eq!(got.check_version, QUALITY_CHECK_VERSION);
+    let Some(gpu) = warm.gpu.as_ref() else {
+        assert!(
+            std::env::var("FIN_REQUIRE_GPU").as_deref() != Ok("1"),
+            "FIN_REQUIRE_GPU=1 but no GPU opened"
+        );
+        eprintln!("notice: no GPU here; the binding half skipped");
+        return;
+    };
+    assert_eq!(
+        warm.backends.adapter(),
+        Some(crate::media::adapter_binding(&gpu.gpu)),
+        "the check's backends are bound to the probe's GPU"
+    );
+    assert!(warm.report.is_some(), "probed once the GPU was bound");
+}
+
+/// 6E Batch J review (VideoToolbox session mode): a hardware-preferring backend whose session
+/// runs in software gave no verdict on the hardware encoder (`encode`, `ENCODER_NOT_HARDWARE`),
+/// so `finisherd` keeps nothing for it.
+#[test]
+fn a_software_session_is_no_hardware_verdict() {
+    use fin_codecs::testing::fake::FakeEncoderBackend;
+    let vt = FakeEncoderBackend::new("videotoolbox", true, &[VideoCodec::H264])
+        .reporting_hw(Some(false))
+        .arc();
+    let decoders = ProbeResult::software_only();
+    let coder = Machine {
+        encoder: vt.clone(),
+        codec: VideoCodec::H264,
+        decoders: &decoders,
+    };
+    let r = row("videotoolbox", VendorClass::Os, VideoCodec::H264, true);
+    let c = check(&r, &coder, &SMALL);
+    assert!(!c.pass);
+    assert_eq!(c.failure, Some(QualifyFailure::Encode));
+    assert_eq!(c.code.as_deref(), Some("ENCODER_NOT_HARDWARE"));
+    assert!(!c.failure.unwrap().verdict());
+    assert_eq!(vt.opened.load(std::sync::atomic::Ordering::SeqCst), 1);
+}

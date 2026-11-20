@@ -119,7 +119,9 @@ impl VideoEncoders {
     }
 
     /// The candidates taken as software (the answer's row `hw: false`, never class `gpu`): the
-    /// worker opens these without a check, whatever its backend's own `hw()` says.
+    /// worker opens these without a check, held to software: a backend whose own `hw()` is true
+    /// (VideoToolbox) through its software-held variant (`EncoderBackend::software`), or not at
+    /// all when it has none, and a session that still runs on hardware fails the export.
     pub fn software(&self) -> Vec<String> {
         (self.candidates.iter())
             .filter(|c| c.qualified.is_none())

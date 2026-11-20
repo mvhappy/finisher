@@ -72,7 +72,7 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
     // The probe's GPU (6D): the best of up to three enumerations, the identity `finisherd`
     // pins. No usable GPU is `gpu: null`; a failed pin is the job's error (`no_adapter`), never a
     // null the host would keep as final.
-    let gpu = gpu_of(open_gpu(warm, true).map(|state| adapter(state.gpu.info())))?;
+    let gpu = probe_gpu(warm)?;
     // The probe runs once per worker (the server asks once per run, again after a provisional
     // answer): its encoders' test clips and session counts take a few hundred milliseconds.
     let report = kept(&mut warm.report, || probe::probe(&warm.probe));
@@ -87,6 +87,15 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
     }
     serde_json::to_value(result)
         .map_err(|e| job_error(fin_core::CoreError::new("INTERNAL", e.to_string())))
+}
+
+/// The capability probe's GPU, opened (and the job's backends bound to it, `Warm::bind_adapter`:
+/// on Windows `warm.probe` is remade on that adapter): the answer's `gpu`, `None` when no usable
+/// GPU is here and nothing is pinned, the job's error for a failed pin. `media.encoderQuality`
+/// opens it the same way before it probes, so it checks the encoders of the GPU this answer
+/// names (6E Task 30).
+pub(crate) fn probe_gpu(warm: &mut Warm) -> Result<Option<GpuAdapter>, JobError> {
+    gpu_of(open_gpu(warm, true).map(|state| adapter(state.gpu.info())))
 }
 
 /// The answer's `gpu` from opening the probe's GPU.

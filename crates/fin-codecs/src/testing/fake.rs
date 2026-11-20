@@ -13,7 +13,7 @@ use fin_media::jobs::Profile;
 use fin_media::{ColourTags, PixelFormat, Size, VideoCodec};
 use serde_json::json;
 
-use crate::config::{DecoderConfig, EncoderConfig, StreamDesc};
+use crate::config::{AdapterBinding, DecoderConfig, EncoderConfig, StreamDesc};
 use crate::frame::{DecodedFrame, EncodedPacket, Plane, RawFrame};
 use crate::registry::{DecoderBackend, EncoderBackend, OpenToken, entry};
 use crate::traits::{BackendId, VideoDecoder, VideoEncoder};
@@ -203,6 +203,10 @@ pub struct FakeEncoderBackend {
     /// How long dropping a session takes before its slot is free again (a hardware session
     /// torn down slowly).
     pub release: Duration,
+    /// The GPU it is bound to (`EncoderBackend::adapter`).
+    pub adapter: Option<AdapterBinding>,
+    /// Its software-held variant (`EncoderBackend::software`; `None`: it has none).
+    pub held: Option<Arc<FakeEncoderBackend>>,
 }
 
 impl FakeEncoderBackend {
@@ -219,7 +223,30 @@ impl FakeEncoderBackend {
             intra: false,
             intra_behaviour: None,
             release: Duration::ZERO,
+            adapter: None,
+            held: None,
         }
+    }
+
+    /// Bound to `adapter` (a hardware encoder of one GPU).
+    pub fn on_adapter(mut self, adapter: AdapterBinding) -> Self {
+        self.adapter = Some(adapter);
+        self
+    }
+
+    /// Its software-held variant is `held` (as VideoToolbox's with hardware disabled); see
+    /// [`Self::held_to_software`] for the usual one.
+    pub fn with_software(mut self, held: FakeEncoderBackend) -> Self {
+        self.held = Some(Arc::new(held));
+        self
+    }
+
+    /// Its software-held variant: the same name and codecs, `hw()` false, sessions that report
+    /// software.
+    pub fn held_to_software(self) -> Self {
+        let held =
+            FakeEncoderBackend::new(self.name, false, &self.codecs).reporting_hw(Some(false));
+        self.with_software(held)
     }
 
     /// Its sessions report `hw` as what they run on (a hardware backend that fell back to
@@ -272,8 +299,16 @@ impl EncoderBackend for FakeEncoderBackend {
         self.hw
     }
 
+    fn adapter(&self) -> Option<AdapterBinding> {
+        self.adapter
+    }
+
     fn encodes(&self, codec: VideoCodec, _profile: Option<Profile>) -> bool {
         self.codecs.contains(&codec)
+    }
+
+    fn software(&self) -> Option<Arc<dyn EncoderBackend>> {
+        self.held.clone().map(|h| h as Arc<dyn EncoderBackend>)
     }
 
     fn open(&self, cfg: &EncoderConfig, _: OpenToken) -> Result<Box<dyn VideoEncoder>, CoreError> {
