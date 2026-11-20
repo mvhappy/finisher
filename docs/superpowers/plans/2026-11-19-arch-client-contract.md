@@ -348,7 +348,10 @@ op}`), but no values: a client that cannot replay ops through `fin-wasm` (arch Â
 - **P-7** Decided (design review, 2026-11-19): a store page stops at `limit` records or
   `max_bytes` (at least one); batches as op batches; one rev whose patch exceeds 4 MiB is sent
   as `{rev, txId, author, branch, resync: true}` (read `snapshot.get`); `patch-stream.ts`
-  coalesces identical in-flight page reads per `(project, branch)`.
+  coalesces identical in-flight page reads per `(project, branch)`. *Review (2026-11-20): no
+  sharing (a read shared by cursor alone can miss a rev or answer another generation; #346);
+  a catch-up holds about one batch of bytes; a page at a new generation reconciles the hub's
+  queued rewinds first.*
 
 ### Steps
 

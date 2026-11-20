@@ -1,0 +1,74 @@
+// The op stream's loop carrying patches (`op-stream.ts` with a `live: false` source, #320 review):
+// bounded buffering on catch-up and a rewind already queued on the hub reconciled with a page.
+import type { FinError, Generation } from "@finisher/contracts";
+import type { CommittedTx } from "@finisher/core-types";
+import { Effect, Fiber, Stream } from "effect";
+import { describe, expect, test } from "vitest";
+import { Hubs } from "../src/hubs.ts";
+import { BATCH_CHARS, historyRewound, opStream, type StreamSource } from "../src/op-stream.ts";
+
+type Patch = { rev: number; txId: string; pad?: string };
+const rec = (rev: number) => ({ rev, tx: { txId: `t${rev}`, branch: "main" }, bindings: {}, diff: { changes: [], shifts: [] } }) as unknown as CommittedTx;
+const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
+
+/** A fake engine whose pages honour `maxBytes` (at least one patch), counted, optionally held. */
+function fake(at: { generation: Generation; head: number; pad: number; hold?: Promise<void> }) {
+  const hubs = new Hubs(16);
+  let reads = 0;
+  const source: StreamSource<Patch> = {
+    key: "patches",
+    live: false,
+    page: async (_e, _b, after) => {
+      reads += 1;
+      await at.hold;
+      const patches: Patch[] = [];
+      let chars = 0;
+      for (let rev = after + 1; rev <= at.head; rev++) {
+        const p = { rev, txId: `t${rev}`, pad: "x".repeat(at.pad) };
+        const size = JSON.stringify(p).length;
+        if (patches.length > 0 && chars + size > BATCH_CHARS) break;
+        patches.push(p);
+        chars += size;
+      }
+      return JSON.stringify({ generation: at.generation, patches });
+    },
+  };
+  const engine = { head: async () => at.head } as never;
+  const call = <A>(f: (e: never) => Promise<string>) => Effect.tryPromise({ try: async () => JSON.parse(await f(engine)) as A, catch: (e) => e as FinError });
+  const deps = { hubs, resolveBranch: (_p: string, b: string) => Effect.succeed(b), on: <A>(_p: string, f: (e: never) => Promise<string>) => call<A>(f), onOpen: <A>(_p: string, f: (e: never) => Promise<string>) => call<A>(f), released: () => {} };
+  return { hubs, source, deps, reads: () => reads };
+}
+
+describe("patches through the op stream's loop", () => {
+  test("catch_up_buffers_about_one_batch_of_bytes_before_the_first_chunk", async () => {
+    const g = { incarnation: "i", n: 0 };
+    // 600 revs of ~300 KB patches behind: a page holds 3, a batch about 1 MiB.
+    const f = fake({ generation: g, head: 600, pad: 300_000 });
+    const first = await Effect.runPromise(Stream.runCollect(Stream.take(opStream(f.deps as never, "p", "main", 0, g, f.source), 1)));
+    expect([...first].map((p) => p.rev)).toEqual([1]);
+    expect(f.reads()).toBeLessThanOrEqual(3);
+  });
+
+  test("a rewind beyond what was reported, queued while a page was read, does not end the stream", async () => {
+    const g0 = { incarnation: "i", n: 0 };
+    const g1 = { incarnation: "i", n: 1 };
+    let release!: () => void;
+    const at = { generation: g0, head: 9, pad: 0, hold: Promise.resolve() as Promise<void> };
+    const f = fake(at);
+    const seen: number[] = [];
+    const fiber = Effect.runFork(Stream.runForEach(opStream(f.deps as never, "p", "main", 9, g0, f.source), (p) => Effect.sync(() => seen.push(p.rev))));
+    await sleep(50);
+    // Rev 10 commits; its page read is held while revs from 11 on are rewound (none reported).
+    at.hold = new Promise<void>((r) => (release = r));
+    at.head = 10;
+    f.hubs.publishTx("p", rec(10), g0);
+    await sleep(50);
+    f.hubs.rewind("p", "main", 11, historyRewound({ branch: "main", rev: 11 }), g1);
+    at.generation = g1;
+    release();
+    await sleep(100);
+    expect(seen).toEqual([10]);
+    expect(fiber.pollUnsafe()).toBeUndefined();
+    await Effect.runPromise(Fiber.interrupt(fiber));
+  });
+});

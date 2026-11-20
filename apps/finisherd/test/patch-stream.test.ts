@@ -1,6 +1,6 @@
 // `patches.subscribe` (#320, `src/patch-stream.ts`): entity-level patches that, applied in
 // order to the snapshot a client read, give `snapshot.get` at each rev; the op stream's order
-// and endings; one engine read for several subscribers.
+// and endings.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -127,7 +127,7 @@ describe("patches.subscribe", () => {
     expect(Exit.isFailure(ended) && JSON.stringify(ended.cause)).toMatch(/HISTORY_REWOUND/);
   }, 60_000);
 
-  test("subscribers_of_one_branch_share_a_page_read", async () => {
+  test("each_subscriber_reads_its_own_pages_and_gets_the_same_patches", async () => {
     const r = await registry();
     const { projectId } = await run(r.create(join(tmp, "p"), "Demo", "30"));
     const g = (await run(r.snapshot(projectId, "main"))).generation;
@@ -139,7 +139,8 @@ describe("patches.subscribe", () => {
     const both = await Promise.all([take(patchStream(r.subscribe, projectId, "main", 0, g), 3), take(patchStream(r.subscribe, projectId, "main", 0, g), 3)]);
     expect(both[0].map((p) => p.rev)).toEqual([1, 2, 3]);
     expect(both[1]).toEqual(both[0]);
-    expect(reads).toBe(1);
+    // No read is shared (review of #320: a read shared by cursor alone can miss a rev).
+    expect(reads).toBe(2);
   }, 60_000);
 });
 
