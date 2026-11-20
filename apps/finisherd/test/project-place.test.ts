@@ -1,6 +1,6 @@
 // Where a project made without a folder goes (#318, owner decision 2026-11-20): the first of
 // `server.projectRoots`, a folder named after the project, made safe and de-duplicated.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError } from "@finisher/contracts";
@@ -22,10 +22,17 @@ describe("safeFolderName", () => {
     expect(safeFolderName("  trailing dots...  ")).toBe("trailing dots");
     expect(safeFolderName("line\nbreak\ttab")).toBe("line break tab");
     expect(safeFolderName("CON")).toBe("CON project");
-    expect(safeFolderName("nul.txt")).toBe("nul.txt project");
+    // The reserved stem is rewritten, before the extension.
+    expect(safeFolderName("nul.txt")).toBe("nul project.txt");
+    expect(safeFolderName("COM\u00b9")).toBe("COM\u00b9 project");
+    expect(safeFolderName("lpt3.a.b")).toBe("lpt3 project.a.b");
     expect(safeFolderName("..")).toBe("Project");
     expect(safeFolderName("")).toBe("Project");
     expect(safeFolderName("x".repeat(300))).toHaveLength(100);
+    // At a code point, within a byte budget that leaves room for " 99" (ext4: 255 bytes).
+    const cjk = safeFolderName("\u6f22".repeat(90));
+    expect(Buffer.byteLength(`${cjk} 99`)).toBeLessThanOrEqual(255);
+    expect(safeFolderName("\u{1F600}".repeat(80)).endsWith("\u{1F600}")).toBe(true);
   });
 });
 
@@ -80,9 +87,39 @@ describe("placeProject", () => {
     const exit = await Effect.runPromiseExit(placeProject([root], "Reel", "30", "k", reused));
     expect(Exit.isFailure(exit) && JSON.stringify(exit.cause)).toMatch(/IDEM_KEY_REUSED/);
     const none = await Effect.runPromiseExit(placeProject([], "Reel", "30", undefined, fakeCreate([])));
-    expect(Exit.isFailure(none) && JSON.stringify(none.cause)).toMatch(/PROJECT_ROOT_UNAVAILABLE/);
+    expect(Exit.isFailure(none) && JSON.stringify(none.cause)).toMatch(/PROJECT_DIR_UNWRITABLE/);
+    writeFileSync(join(tmp, "a-file"), "");
+    const file = await Effect.runPromiseExit(placeProject([join(tmp, "a-file")], "Reel", "30", undefined, fakeCreate([])));
+    expect(Exit.isFailure(file) && JSON.stringify(file.cause)).toMatch(/PROJECT_DIR_UNWRITABLE/);
     for (let i = 1; i <= 99; i++) mkdirSync(join(root, i === 1 ? "Full" : `Full ${i}`), { recursive: true });
     const full = await Effect.runPromiseExit(placeProject([root], "Full", "30", undefined, fakeCreate([])));
     expect(Exit.isFailure(full) && JSON.stringify(full.cause)).toMatch(/PROJECT_EXISTS/);
+  });
+
+  test("a link at a candidate, dangling or not, is taken; the root is used as its real path", async () => {
+    const made: string[] = [];
+    const real = join(tmp, "real");
+    mkdirSync(join(real, "elsewhere"), { recursive: true });
+    symlinkSync(real, join(tmp, "link"));
+    symlinkSync(join(real, "elsewhere"), join(real, "Reel"));
+    symlinkSync(join(tmp, "missing"), join(real, "Reel 2"));
+    await Effect.runPromise(placeProject([join(tmp, "link")], "Reel", "30", undefined, fakeCreate(made)));
+    expect(made).toEqual([join(real, "Reel 3")]);
+  });
+
+  test("placements wait for each other: a concurrent retry finds the first create's project", async () => {
+    const made: string[] = [];
+    const root = join(tmp, "Finisher");
+    // As the store does: the folder first, its project file a moment later.
+    const slow = (dir: string, name: string, rate: string, key?: string) =>
+      existsSync(join(dir, "finisher.project.json"))
+        ? fakeCreate(made)(dir, name, rate, key)
+        : Effect.flatMap(Effect.sync(() => mkdirSync(dir, { recursive: true })), () => Effect.flatMap(Effect.sleep(50), () => fakeCreate(made)(dir, name, rate, key)));
+    const [a, b] = await Promise.all([
+      Effect.runPromise(placeProject([root], "Reel", "30", "k", slow)),
+      Effect.runPromise(placeProject([root], "Reel", "30", "k", slow)),
+    ]);
+    expect(b).toEqual(a);
+    expect(made).toEqual([join(root, "Reel")]);
   });
 });
