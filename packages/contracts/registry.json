@@ -2720,6 +2720,21 @@
     },
     {
       "argKinds": {},
+      "group": "agent",
+      "identity": [
+        "topic"
+      ],
+      "mutates": false,
+      "name": "guide",
+      "rpcs": [
+        {
+          "method": "agent.guide"
+        }
+      ],
+      "write": false
+    },
+    {
+      "argKinds": {},
       "group": "batch",
       "identity": [
         "projectId",

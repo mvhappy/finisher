@@ -21,6 +21,7 @@ mod endpoint;
 mod error_bounds;
 mod flag_guard;
 mod follow;
+mod images;
 mod interrupt;
 mod map;
 mod output;
@@ -31,6 +32,7 @@ mod pipe_client;
 mod private_windows;
 mod probed;
 mod registry;
+mod registry_agent;
 mod registry_edit;
 mod registry_inspect;
 mod registry_library;
@@ -146,6 +148,7 @@ enum Cmd {
     Approval(ApprovalCmd),
     #[command(subcommand)]
     Agent(AgentCmd),
+    Guide(commands::guide::GuideArgs),
     #[command(subcommand)]
     Library(LibraryCmd),
     Search(SearchArgs),
@@ -386,6 +389,7 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
         Some(Cmd::Wait(a)) => commands::job::wait(backend()?.as_ref(), &a),
         Some(Cmd::Approval(c)) => commands::approval::run(backend()?.as_ref(), &c),
         Some(Cmd::Agent(c)) => commands::agent::run(backend()?.as_ref(), &c, g.project.as_deref()),
+        Some(Cmd::Guide(a)) => commands::guide::run(backend()?.as_ref(), &a),
         Some(Cmd::Library(c)) => commands::library::run(backend()?.as_ref(), &c),
         Some(Cmd::Search(a)) => commands::search::run(backend()?.as_ref(), &a),
         Some(Cmd::Media(c)) => commands::media_caps::run(backend()?.as_ref(), g, &c),
@@ -491,3 +495,7 @@ fn main() {
 #[cfg(test)]
 #[path = "main_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "guide_topics_tests.rs"]
+mod guide_topics_tests;

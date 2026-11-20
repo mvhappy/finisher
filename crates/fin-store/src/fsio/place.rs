@@ -16,9 +16,11 @@
 //! name as theirs (`created`), so a caller that removes "its" file must first check that
 //! nothing references the name.
 
-#[cfg(any(test, feature = "test-hooks"))]
+#[cfg(all(unix, any(test, feature = "test-hooks")))]
 use std::cell::{Cell, RefCell};
-use std::fs::{self, File};
+#[cfg(unix)]
+use std::fs;
+use std::fs::File;
 use std::io::{self, ErrorKind, Read};
 use std::path::Path;
 
@@ -96,10 +98,12 @@ pub fn place_content_once(from: &Path, dir: &Path, prefix: &str, ext: &str) -> i
     })
 }
 
-#[cfg(any(test, feature = "test-hooks"))]
+#[cfg(all(unix, any(test, feature = "test-hooks")))]
 type Between = Box<dyn FnOnce(&Path)>;
 
-#[cfg(any(test, feature = "test-hooks"))]
+// The hooks drive the Unix no-replace chain (link, no-replace rename, checked rename); on
+// Windows `super::rename_noreplace` is one `MoveFileExW`, so there is nothing to hook.
+#[cfg(all(unix, any(test, feature = "test-hooks")))]
 thread_local! {
     static REFUSE_LINKS: Cell<u32> = const { Cell::new(0) };
     static REFUSE_LINKS_WITH: Cell<i32> = const { Cell::new(libc::EPERM) };
@@ -109,7 +113,7 @@ thread_local! {
 
 /// Test hook: the next `n` hard links on this thread are refused as a filesystem without
 /// them refuses (`EPERM`), so [`place_once`] takes its fallbacks.
-#[cfg(any(test, feature = "test-hooks"))]
+#[cfg(all(unix, any(test, feature = "test-hooks")))]
 #[doc(hidden)]
 pub fn refuse_next_links_for_test(n: u32) {
     refuse_next_links_with_for_test(n, libc::EPERM);
@@ -117,7 +121,7 @@ pub fn refuse_next_links_for_test(n: u32) {
 
 /// Test hook: as [`refuse_next_links_for_test`], refused with `errno` (a NAS share that
 /// answers `link()` with `EACCES`).
-#[cfg(any(test, feature = "test-hooks"))]
+#[cfg(all(unix, any(test, feature = "test-hooks")))]
 #[doc(hidden)]
 pub fn refuse_next_links_with_for_test(n: u32, errno: i32) {
     REFUSE_LINKS.with(|c| c.set(n));
@@ -126,7 +130,7 @@ pub fn refuse_next_links_with_for_test(n: u32, errno: i32) {
 
 /// Test hook: the next `n` no-replace renames on this thread are unsupported, so
 /// [`place_once`] takes its last fallback (check, then rename).
-#[cfg(any(test, feature = "test-hooks"))]
+#[cfg(all(unix, any(test, feature = "test-hooks")))]
 #[doc(hidden)]
 pub fn refuse_next_exclusive_renames_for_test(n: u32) {
     REFUSE_EXCLUSIVE.with(|c| c.set(n));
@@ -134,14 +138,14 @@ pub fn refuse_next_exclusive_renames_for_test(n: u32) {
 
 /// Test hook: the next last-fallback rename on this thread runs `f(to)` after its check found
 /// the name free and before it renames (another writer's file appearing in that window).
-#[cfg(any(test, feature = "test-hooks"))]
+#[cfg(all(unix, any(test, feature = "test-hooks")))]
 #[doc(hidden)]
 pub fn between_check_and_rename_for_test(f: impl FnOnce(&Path) + 'static) {
     BETWEEN.with(|b| *b.borrow_mut() = Some(Box::new(f)));
 }
 
 /// Takes one armed count of `hook`.
-#[cfg(any(test, feature = "test-hooks"))]
+#[cfg(all(unix, any(test, feature = "test-hooks")))]
 fn take(hook: &'static std::thread::LocalKey<Cell<u32>>) -> bool {
     hook.with(|c| c.replace(c.get().saturating_sub(1))) > 0
 }

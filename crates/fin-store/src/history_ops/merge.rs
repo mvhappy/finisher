@@ -16,7 +16,7 @@ use serde_json::json;
 use super::{SqlLog, origins};
 use crate::branch::create::{check_key, key_reused};
 use crate::branch::index;
-use crate::commit::{check_args_hash, same_scope};
+use crate::commit::{check_args_hash, same_author, same_scope};
 use crate::db;
 use crate::write::{Draft, WriteCtx};
 use crate::{MergeReport, Store, StoreError};
@@ -97,12 +97,21 @@ impl Store {
         r: &MergeReq,
         existing: CommittedTx,
     ) -> Result<MergeReport, StoreError> {
+        // The author first (D3, #305): another principal's record is never described further.
+        let existing = same_author(&r.author, existing)?;
         let from = match existing.link.as_deref() {
             Some(Link::Merge { merge_id, from, .. }) if *merge_id == r.tx_id => from.clone(),
             _ => return Err(key_reused(&existing)),
         };
         let into = existing.tx.branch.clone();
-        same_scope(&self.conn, r.args_hash.as_deref(), &r.into, &into, existing)?;
+        same_scope(
+            &self.conn,
+            &r.author,
+            r.args_hash.as_deref(),
+            &r.into,
+            &into,
+            existing,
+        )?;
         let ids = origins::merge_group(&self.conn, &r.tx_id)?;
         let mut committed = Vec::with_capacity(ids.len());
         for id in ids {
@@ -139,7 +148,7 @@ fn state_of(conn: &rusqlite::Connection, id: &str) -> Result<BranchState, StoreE
 }
 
 /// `INVALID_OP` for an `include` of more than [`MAX_INCLUDE`] ids.
-fn check_include(include: Option<&[String]>) -> Result<(), StoreError> {
+pub(crate) fn check_include(include: Option<&[String]>) -> Result<(), StoreError> {
     let n = include.map_or(0, <[String]>::len);
     if n <= MAX_INCLUDE {
         return Ok(());

@@ -17,6 +17,7 @@ import { join } from "node:path";
 import type { FinError, Node, ProviderEvent, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { KeyFs } from "../../auth/keys.ts";
+import type { ShellAttribution } from "../cli/attribution.ts";
 import { finError, toFinError } from "../../errors.ts";
 import type { Detection, ProviderAdapter, ProviderRef, ProviderSession, SessionSpec } from "../adapter.ts";
 import { parseClaudeInitialize } from "../catalogue/cli-models.ts";
@@ -59,6 +60,8 @@ export interface ClaudeDeps {
   readonly remaining?: (sessionId: string) => { readonly tokens: number | null; readonly moneyMicros: number | null };
   /** `agents.claudeCode.chargePlanMoney`: a plan sign-in's money is charged too (spec §13.1). */
   readonly chargePlanMoney?: () => boolean;
+  /** Shell calls' attribution windows, opened at their announcement (auto-modes plan AM-5; 7D Task 20 calls it). */
+  readonly attribution?: Pick<ShellAttribution, "ready" | "announced">;
   /** The per-turn projection, in tokens (default `TURN_ESTIMATE_TOKENS`). */
   readonly turnEstimateTokens?: number;
   readonly os?: NodeJS.Platform;

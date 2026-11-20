@@ -459,8 +459,17 @@ pub fn replay_record(project: &Project, bytes: &[u8]) -> Result<Applied, StoreEr
 pub(crate) fn replay_row(
     project: &Project,
     branch: &str,
-    (seq, tx_id, bytes): &RecordRow,
+    row: &RecordRow,
 ) -> Result<Applied, StoreError> {
+    replay_row_record(project, branch, row).map(|(applied, _)| applied)
+}
+
+/// [`replay_row`], and the record it parsed (once) from the row.
+pub(crate) fn replay_row_record(
+    project: &Project,
+    branch: &str,
+    (seq, tx_id, bytes): &RecordRow,
+) -> Result<(Applied, Record), StoreError> {
     let record = parse_record(Some(*seq), bytes)?;
     if record.seq != *seq || record.tx_id != *tx_id || record.intent.branch != branch {
         return Err(CoreError::new(
@@ -475,10 +484,11 @@ pub(crate) fn replay_row(
         .with_fix("the stored history is damaged; restore the project from a backup")
         .into());
     }
-    apply_committed(project, &record.intent, &record.bindings).map_err(|mut e| {
+    let applied = apply_committed(project, &record.intent, &record.bindings).map_err(|mut e| {
         if let serde_json::Value::Object(map) = &mut e.details {
             map.insert("seq".into(), serde_json::json!(seq));
         }
-        e.into()
-    })
+        StoreError::from(e)
+    })?;
+    Ok((applied, record))
 }

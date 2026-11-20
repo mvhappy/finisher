@@ -15,6 +15,7 @@ import { AgentApprovals, argsHash, subjectOf } from "../src/agent/approvals.ts";
 import { pendingApproval, waitingOnApprovals } from "../src/agent/builtin/approval-wait.ts";
 import { type ModelClient, type ModelResult, type ModelStreamEvent } from "../src/agent/builtin/compat.ts";
 import { BuiltinAdapter } from "../src/agent/builtin/loop.ts";
+import { fixedGateway } from "../src/secrets/gateway.ts";
 import type { ModelRequest, ToolCall as ModelToolCall } from "../src/agent/builtin/request.ts";
 import { Catalogue, ZERO_USAGE } from "../src/agent/catalogue/catalogue.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
@@ -181,7 +182,8 @@ describe("provider requests in the runtime", () => {
     const { session: s } = await Effect.runPromise(h.runtime.start({ projectId: "P1", prompt: "go", mode: "plan" }, PEOPLE, META));
     await until(() => store.approvals(s.id).length === 1, "the provider card");
     const card = store.approvals(s.id)[0]!;
-    expect(card).toMatchObject({ kind: "provider", status: "open", subject: { command: "tool:WebFetch", rpc: "provider.request", args: { url: "https://example.com" }, rule: "fetch", layer: "local" } });
+    // A bare `ask tool:WebFetch` rule's card names the request (S-B): a bare name is never remembered.
+    expect(card).toMatchObject({ kind: "provider", status: "open", subject: { command: "tool:WebFetch(https://example.com)", rpc: "provider.request", args: { url: "https://example.com" }, rule: "fetch", layer: "local" } });
     expect(store.get(s.id)!.status).toBe("waitingApproval");
     // The request waits: no answer for req_3 yet.
     expect(adapter.log.answers.map((a) => [a.id, a.answer])).toEqual([
@@ -197,7 +199,7 @@ describe("provider requests in the runtime", () => {
     expect(approvalNodes(s.id)).toEqual([
       expect.objectContaining({ requestId: "req_1", kind: "provider", tool: "Write", decision: "allow", by: "policy", reason: "sandbox" }),
       expect.objectContaining({ requestId: "req_2", kind: "provider", tool: "Write", decision: "deny", by: "policy", reason: "mode" }),
-      expect.objectContaining({ approvalId: card.id, kind: "provider", status: "open", command: "tool:WebFetch", rule: "fetch" }),
+      expect.objectContaining({ approvalId: card.id, kind: "provider", status: "open", command: "tool:WebFetch(https://example.com)", rule: "fetch" }),
       expect.objectContaining({ approvalId: card.id, requestId: "req_3", kind: "provider", decision: "allow", by: "user" }),
     ]);
   });
@@ -365,7 +367,7 @@ describe("the built-in loop", () => {
     const fin = new PendingFin();
     let approvals: AgentApprovals | undefined;
     const tool = waitingOnApprovals(fin, () => approvals, 40);
-    const h = makeRuntime({ store, control }, BuiltinAdapter({ catalogue: CATALOGUE, finPath: "/x", client: () => client }), { clock, tools: { builtin: tool }, pricing: cataloguePricing(CATALOGUE) });
+    const h = makeRuntime({ store, control }, BuiltinAdapter({ catalogue: CATALOGUE, finPath: "/x", gateway: fixedGateway(() => client) }), { clock, tools: { builtin: tool }, pricing: cataloguePricing(CATALOGUE) });
     approvals = new AgentApprovals({ control, store, clock, opened: (s, a, node) => h.runtime.approvalOpened(s, a, node), approve: (id, d, by) => h.runtime.approve(id, d, {}, by) });
     fin.approvals = approvals;
     cleanups.push(() => h.runtime.close());

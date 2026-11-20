@@ -26,7 +26,10 @@ impl Store {
     ///   stored intent holds the id. An unknown one is `BRANCH_NOT_FOUND`, an archived one
     ///   `BRANCH_ARCHIVED` (both checked after the dedupe, the read-only state and the fence).
     /// - A `txId` that is already committed returns that `CommittedTx` unchanged (idempotent
-    ///   retries); the head does not move. When both carry an `argsHash` and they differ, the
+    ///   retries); the head does not move. Another author's key (both authors non-empty) is
+    ///   `IDEM_KEY_REUSED` first (`details {txId, rev, author, requestedAuthor}`, D3, #305), then
+    ///   a key a record of another kind holds (a checkpoint, an undo, …: `details {txId, rev,
+    ///   branch, kind}`, #340). When both carry an `argsHash` and they differ, the
     ///   key was reused for another command: `IDEM_KEY_REUSED` (`details {txId, rev,
     ///   committedOps}`). The same txId sent to another branch (a reference that resolves to
     ///   another branch id) is `IDEM_KEY_REUSED` too, hash or not (`details {txId, rev,
@@ -191,33 +194,75 @@ fn with_tx_id(mut e: CoreError, tx_id: &str) -> CoreError {
 }
 
 /// `existing`, the commit `tx`'s id names, unless it is outside the commit's scope
-/// ([`same_scope`]: D3, readiness audit NODE-7).
+/// ([`same_scope`]: D3, readiness audit NODE-7, #305): another author's first, then a record
+/// of another kind than an edit (`IDEM_KEY_REUSED {txId, rev, branch, kind}`, as history writes
+/// answer, #340), then the `argsHash` and the branch.
 fn same_args(
     conn: &rusqlite::Connection,
     tx: &Tx,
     existing: CommittedTx,
 ) -> Result<CommittedTx, StoreError> {
+    let existing = same_author(&tx.author, existing)?;
+    // An edit's record holds no link (`db::committed_link`); `Link::Edit` is the same kind.
+    if !matches!(existing.link.as_deref(), None | Some(Link::Edit)) {
+        return Err(crate::branch::create::key_reused(&existing));
+    }
     let bound = existing.tx.branch.clone();
-    same_scope(conn, tx.args_hash.as_deref(), &tx.branch, &bound, existing)
+    let args = tx.args_hash.as_deref();
+    same_scope(conn, &tx.author, args, &tx.branch, &bound, existing)
 }
 
 /// `existing` (the record a keyed request's idempotency key names), unless the request is
 /// outside the key's scope (owner decision D3: principal + project + branch + kind + args
-/// hash; the project is the store's, the kind each caller's own `Link` check): both hold an
-/// `argsHash` and they differ (`IDEM_KEY_REUSED {txId, rev, committedOps}`), or `requested`,
-/// the request's branch reference, resolves to another branch than `bound`, the one the key is
-/// bound to (`IDEM_KEY_REUSED {txId, rev, branch, requestedBranch}`). `bound` is the record's
-/// own branch (a commit's, an undo's, a merge's or pick's target, a fork's parent), or the
-/// branch a `branchSet` sets. One check for every keyed write: a commit and each history write.
+/// hash; the project is the store's, the kind each caller's own `Link` check, made after the
+/// author and before this: [`same_args`] for a commit, the history handlers for theirs).
+/// Checked in this order:
+/// - `author`, the request's (the principal as the store knows it: the server stamps every
+///   credential principal's, `chain.ts` `stampAuthor`), and the record's differ, both
+///   non-empty: `IDEM_KEY_REUSED {txId, rev, author, requestedAuthor}`, first, so another
+///   principal's ops never appear (#305);
+/// - both hold an `argsHash` and they differ: `IDEM_KEY_REUSED {txId, rev, committedOps}`;
+/// - `requested`, the request's branch reference, resolves to another branch than `bound`, the
+///   one the key is bound to (the record's own: a commit's, an undo's, a merge's or pick's
+///   target, a fork's parent; or the branch a `branchSet` sets): `IDEM_KEY_REUSED {txId, rev,
+///   branch, requestedBranch}`.
+///
+/// One check for every keyed write: a commit and each history write.
 pub(crate) fn same_scope(
     conn: &rusqlite::Connection,
+    author: &str,
     args_hash: Option<&str>,
     requested: &str,
     bound: &str,
     existing: CommittedTx,
 ) -> Result<CommittedTx, StoreError> {
+    let existing = same_author(author, existing)?;
     let existing = same_args_hash(args_hash, existing)?;
     same_branch(conn, requested, bound, existing)
+}
+
+/// `existing`, unless `author` and the record's author are both non-empty and differ: the key
+/// is another principal's (D3, #305). The details name both authors, never the record's ops.
+pub(crate) fn same_author(author: &str, existing: CommittedTx) -> Result<CommittedTx, StoreError> {
+    let theirs = existing.tx.author.as_str();
+    if author.is_empty() || theirs.is_empty() || author == theirs {
+        return Ok(existing);
+    }
+    Err(CoreError::new(
+        "IDEM_KEY_REUSED",
+        format!(
+            "txId {} already committed by another author at rev {}",
+            existing.tx.tx_id, existing.rev
+        ),
+    )
+    .with_details(json!({
+        "txId": existing.tx.tx_id,
+        "rev": existing.rev,
+        "author": theirs,
+        "requestedAuthor": author,
+    }))
+    .with_fix("use a new idempotency key (txId): this one is another author's")
+    .into())
 }
 
 /// `existing`, unless the branch reference `r` resolves to another branch than `bound`, the one

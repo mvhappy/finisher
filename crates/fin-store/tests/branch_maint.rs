@@ -57,6 +57,7 @@ fn set(s: &mut Store, tx_id: &str, b: &str, name: Option<&str>, archived: Option
         archived,
         dry_run: false,
         args_hash: None,
+        expect_head: None,
     })
     .unwrap();
 }

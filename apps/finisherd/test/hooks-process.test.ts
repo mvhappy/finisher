@@ -709,8 +709,10 @@ describe("the hook profile under the real launcher (Linux and macOS)", () => {
       const r = seen(await run(userHook(f, ["--connect", String(port), "--report", "net"]), request(f), launched(f)));
       expect(r.connect).not.toBe("ok");
       // No address at all where the launcher has its namespaces (else Landlock's TCP rules
-      // alone refuse the connect, and the host warns `SANDBOX_SOCKETS_EXPOSED`).
-      if (LINUX && probeLauncher().kind === "available") expect(r.net).toEqual([]);
+      // and the seccomp filter refuse the connect).
+      // The seccomp filter refuses netlink for hooks, so the list itself may be refused: no
+      // address either way.
+      if (LINUX && probeLauncher().kind === "available") expect(typeof r.net === "string" ? [] : r.net).toEqual([]);
     } finally {
       server.close();
     }

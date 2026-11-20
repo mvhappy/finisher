@@ -561,25 +561,26 @@ fin merge <branch>                           # take its work into your branch
   confined to its workspace, but run agents only on projects and prompts you trust. Agents have
   internet access (by design in this version; on Linux from kernel 6.7 ports 80 and 443 only),
   so whatever they can read, including the CLI's own sign-in, can be sent anywhere.
-- **Linux sandbox limits.** On Linux the OS sandbox uses Landlock alone for now; the seccomp
-  filter is an open hardening item. Landlock confines reads, writes, program starts, links and
-  TCP ports. Agent and hook processes also start in a user and mount namespace where `/run`,
-  `/tmp`, `/var/tmp`, `/dev/shm`, `$XDG_RUNTIME_DIR`, your home directory, the server's data
-  folder and the container managers' socket folders are empty except for the paths the
-  sandbox grants, so the local Unix sockets your user may open (the D-Bus
-  session bus, `ssh-agent`, `gpg-agent`, `docker.sock`, `fin.sock`) are out of reach, and the
-  variables that name them (`SSH_AUTH_SOCK`, `DBUS_SESSION_BUS_ADDRESS`, `DOCKER_HOST`, …) are
-  removed; a hook without network gets an empty network namespace too. Ubuntu 24.04 and later
-  allow that namespace only with Finisher's AppArmor profile
-  (`resources/linux/apparmor/finisher-sandbox-exec`, which the installer loads); where user
-  namespaces are not available the server warns `SANDBOX_SOCKETS_EXPOSED` and those sockets
-  stay reachable. Still open everywhere: a socket inside a folder the sandbox grants (a
-  project folder) or in a place none of those folders covers stays reachable; agents (and hooks that use `fin`) can send UDP and accept
-  TCP connections on an ephemeral port; job workers and plugins get no namespace yet (they
-  can reach the sockets on kernels without Landlock's socket rule, and send UDP); and every
-  profile keeps the rest of the kernel's interface (process creation, `io_uring`, 32-bit
-  system calls, namespaces). On kernels before 6.12 an agent's process can signal its
-  launcher.
+- **Linux sandbox limits.** On Linux the OS sandbox is Landlock plus a seccomp filter.
+  Landlock confines reads, writes, program starts, links and TCP ports. The seccomp filter
+  refuses Unix sockets to agents, hooks, job workers and plugins (so the D-Bus session bus,
+  `ssh-agent`, `gpg-agent`, `docker.sock` and `fin.sock` are out of reach), refuses every
+  socket to workers, plugins and hooks without network, UDP to hooks, and `listen` to
+  everyone; it refuses `io_uring`, `ptrace`, BPF, `perf_event_open`, keyrings, `userfaultfd`,
+  mounts and namespaces, kills any 32-bit or x32 system call, and stops job workers from
+  starting processes. Agent and hook processes also start, where the host allows it, in a user
+  and mount namespace where `/run`, `/tmp`, `/var/tmp`, `/dev/shm`, `$XDG_RUNTIME_DIR`, your
+  home directory, the server's data folder and the container managers' socket folders are
+  empty except for the paths the sandbox grants, and the variables that name sockets
+  (`SSH_AUTH_SOCK`, `DBUS_SESSION_BUS_ADDRESS`, `DOCKER_HOST`, …) are removed everywhere; a
+  hook without network gets an empty network namespace too (Ubuntu 24.04 and later allow the
+  namespace only with Finisher's AppArmor profile, `resources/linux/apparmor/finisher-sandbox-exec`,
+  which the installer loads; without it the seccomp filter still keeps the sockets out of
+  reach). Still open: agents can send UDP anywhere, local UDP services included (name
+  resolution needs it), and read the network interface and route tables; on kernels before
+  6.7 agents and hooks that use `fin` reach any TCP port; on kernels before 6.12 an agent's
+  process can signal its launcher; and where Landlock is turned off nothing is confined, with
+  a warning.
 - **macOS sandbox limits.** A process an agent starts that leaves its process group (`setsid`)
   outlives the session there.
 - **Windows sandbox limits.** Node tools that spawn child processes with piped stdio (npm
@@ -613,7 +614,12 @@ finisherd provider signout claudeCode            # prints the logout command
   project's `CLAUDE.md`, left out. It edits the project through `fin`, on the session's branch.
 - **Every tool call goes through Finisher's rules and approvals**, including reads: an `ask`
   rule puts a card in front of you and the CLI waits. Its own subagents are off (use
-  `fin agent spawn`).
+  `fin agent spawn`). *Planned (2026-11-18), built by plan 7D Task 20:* by default Claude Code
+  runs in its own auto mode and Finisher asks you only about the calls it escalates
+  (`agents.claudeCode.autoMode`, below); in manual mode every call comes to you. On Windows,
+  Claude Code's shell needs Git for Windows (Git Bash); `finisherd agent providers` says when it
+  is missing, and sessions are refused until it is installed or `CLAUDE_CODE_GIT_BASH_PATH` is
+  set for the server.
 - Models come from the CLI itself (`--model default`, `opus`, …). A subscription sign-in shows
   its notional cost and charges tokens only, unless `agents.claudeCode.chargePlanMoney` is on;
   a session with a money budget on any other sign-in also gets the CLI's own `--max-budget-usd`
@@ -628,6 +634,33 @@ finisherd provider signout claudeCode            # prints the logout command
 - Not yet validated on macOS and Windows, or against the CLI's token refresh under the sandbox;
   whether subscription use this way fits Anthropic's terms is open (Gitea issue #91), which is
   why it is off by default.
+
+**The CLIs' auto modes** *(planned 2026-11-18, owner decision 2026-11-16; built by plan 7D
+Task 20 for Claude Code and plan 7E Task 9S for Codex, not yet in this build).*
+`agents.claudeCode.autoMode` (default `true`): Claude Code runs in its own auto mode; its
+classifier decides most tool calls and Finisher asks you about the ones it escalates. Set it to
+`false` for manual mode: Finisher asks you about every call. `agents.codex.guardian` (default
+`true`): Codex's guardian reviews what Codex's sandbox does not allow; `false` sends every
+command and patch approval to you (Codex's own short list of read-only commands still runs
+unasked, and is recorded). In auto mode a call the CLI approves itself is not checked by
+Finisher (owner decision 2026-11-16). A card from a CLI is lifted next time only by your own
+"remember" answer. If auto mode is not available for your sign-in, plan or model, sessions are
+refused until you turn the setting off. A value other than `true` or `false` in either setting
+counts as manual mode, and the server warns about it.
+
+**Agents' commands see your shell's exports.** Codex runs commands with a snapshot of your shell
+and Claude Code's shell is a login shell, so both read your shell startup files (`.bashrc`,
+`.zshrc`, `.profile` and the like): anything you export there, tokens included, is visible to
+every command an agent runs. Do not export secrets you would not give an agent from those files.
+Agents' commands also run with the CLI's own access to its sign-in files. Claude Code's shell runs
+in Claude Code's own sandbox where your version has one (`agents.claudeCode.bashSandbox`, on by
+default); without it, agents' commands run unconfined.
+
+**On Windows, Claude Code's commands are not sandboxed.** Finisher runs each agent CLI on
+Windows the way the plain CLI runs: Codex's commands run in Codex's own Windows sandbox (Finisher
+passes on Codex's setup notices), but Claude Code's shell runs through Git Bash with no sandbox,
+as you, with your access to your files. Claude Code's own sandbox covers macOS, Linux and WSL2
+only. In manual mode (`agents.claudeCode.autoMode` off) you still approve each command first.
 
 **Rules, approvals and subagents.** Command rules (`allow`, `ask` or `deny` on a command
 pattern) apply to every agent call the server gets, however it arrives. They come from
@@ -656,7 +689,9 @@ finisherd agent rollback <session> --to-run <seq> # undo the edits of its later 
   `fin approval wait|ls` for their own cards. A command waiting for your answer exits 8 ("wait,
   then repeat"); a denied one exits 7. Children go at most 3 deep, with 8 live per root session
   (`agents.subagents.maxDepth`, `.maxLive`); at most 4 CLI and 8 built-in sessions run at once
-  (`agents.maxLiveProviders`, `agents.maxLiveBuiltin`), and the rest queue.
+  (`agents.maxLiveProviders`, `agents.maxLiveBuiltin`), and the rest queue. A child works on a
+  branch of its own by default; `fin agent spawn --co-writer` makes it a co-writer of the
+  parent's own branch instead (each writer is its own author and rolls back only its own work).
 
 ## Plugins
 

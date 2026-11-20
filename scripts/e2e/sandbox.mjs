@@ -143,7 +143,7 @@ export async function run() {
     const start = await consoleRpc(server, "agent.session.start", { projectId, harness: "fake", prompt: "go" });
     const id = start.session.id;
     const codes = (start.warnings ?? []).map((w) => w.code);
-    assertEqual(codes.filter((c) => c !== "SANDBOX_SOCKETS_EXPOSED"), [], "the session's sandbox warnings (only exposed sockets may remain)");
+    assertEqual(codes, [], "the session's sandbox warnings");
     const s = await waitSession(server, id, ["idle", "interrupted", "ended"]);
     assertEqual(s.status, "idle", `session ${id} after its turn`);
     const c = childResults(nodesOf(sd, id), Object.keys(kids));
