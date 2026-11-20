@@ -8,6 +8,9 @@
 // the project's policy gate shared for `review.decide|merge|close` until they answer; nothing
 // here takes it again. Review text never goes into an error, an audit row or the journal
 // (`reason` alone, training only: `verdicts.ts`).
+//
+// Per author (arch D42, #307): a session's request for its own root opens its author's item;
+// decisions, merges and a rejection's drops name only the origins of the item's scope (`scopeOf`).
 import type { FinError, Principal, ReviewItem, ReviewView, Snapshot } from "@finisher/contracts";
 import { REVIEW_OPEN_STATES } from "@finisher/contracts";
 import type { CommittedTx, ReviewPlan } from "@finisher/core-types";
@@ -19,7 +22,7 @@ import { ulid } from "../control/ulid.ts";
 import { type CallMeta, type PolicyActor, policyVerdict } from "../diagnostics.ts";
 import { finError, toFinError } from "../errors.ts";
 import { dropPayload } from "../history.ts";
-import { isOpenEntry, Planner, type ReviewEngine, sameSnapshot, snapshotOf } from "./plan.ts";
+import { isOpenEntry, Planner, type ReviewEngine, sameSnapshot, scopeOf, snapshotOf } from "./plan.ts";
 import type { DecisionInput, ReviewStore } from "./store.ts";
 import { auditCancelled, dropIndex, dropUnknown, isReviewsOwn, NO_DROPS, othersDrops, reviewDrops } from "./undrop.ts";
 import { NO_VERDICTS, type ReviewVerdictSink, type ReviewVerdictValue, verdictBy, verdictEntries } from "./verdicts.ts";
@@ -43,7 +46,12 @@ export interface Caller {
   readonly transport: string;
   /** Set only for the auto-merge policy's actor (Decision 19): its verdicts say `by: policy`, `via: autoMerge`. */
   readonly internal?: PolicyActor | undefined;
+  /** An agent session's record author and root branch (#307), from the server's session, never a payload. */
+  readonly session?: { readonly author: string; readonly root: string } | undefined;
 }
+
+/** The record authors of the live writer sessions of a branch (arch D42): the archive check's. */
+export type LiveWriters = (projectId: string, branch: string) => ReadonlyArray<string>;
 
 export interface WorkflowDeps {
   readonly store: ReviewStore;
@@ -109,12 +117,16 @@ export function openOrigins(plan: ReviewPlan): ReadonlyArray<string> {
   return [...new Set(plan.entries.filter(isOpenEntry).map((e) => e.origin))];
 }
 
+/** An item's pair and author, as `Planner.of` plans it. */
+const planTarget = (item: ReviewItem) => ({ id: item.id, projectId: item.projectId, source: item.source!, target: item.target!, author: item.author });
+
 export class ReviewWorkflow {
   readonly store: ReviewStore;
   readonly planner: Planner;
   readonly audit: Pick<Audit, "append"> | undefined;
   readonly verdicts: ReviewVerdictSink;
   readonly clock: () => number;
+  #writers: LiveWriters | undefined;
 
   constructor(deps: WorkflowDeps) {
     this.store = deps.store;
@@ -126,6 +138,16 @@ export class ReviewWorkflow {
 
   get engine(): ReviewEngine {
     return this.planner.engine;
+  }
+
+  /** The agent side's live writers, once it is built (`startAgentReviews`, as `ReviewLink.bind`). */
+  bindWriters(port: LiveWriters): void {
+    this.#writers = port;
+  }
+
+  /** The live writers' record authors of `branch` (an id); none while unbound. */
+  liveWriters(projectId: string, branch: string): ReadonlyArray<string> {
+    return this.#writers?.(projectId, branch) ?? [];
   }
 
   /** The item, or `REVIEW_NOT_FOUND`. */
@@ -170,16 +192,20 @@ export class ReviewWorkflow {
     return Effect.flatMap(this.item(itemId), (item) => this.view(item));
   }
 
-  /** Whether `c` may hand a `changesRequested` item back: the source's author, or who asked for the review. */
+  /** Whether `c` may hand a `changesRequested` item back: the source's author, who asked for the review, or the item's author. */
   #reopens(c: Caller, item: ReviewItem): Effect.Effect<boolean, FinError> {
     if (item.state !== "changesRequested") return Effect.succeed(false);
     if (item.requestedBy.principal === principalKey(c.principal)) return Effect.succeed(true);
+    if (item.author !== undefined && c.session?.author === item.author) return Effect.succeed(true);
     const p = c.principal;
     if (p.kind === "policy") return Effect.succeed(false);
     return Effect.map(this.engine.branches(item.projectId), (bs) => bs.find((b) => b.id === item.source)?.createdBy === authorOf(p));
   }
 
-  /** Decision 12: plans the change list and opens the item; the open item of the pair answers `existing: true`. */
+  /**
+   * Decision 12: plans the change list and opens the item; the open item of the pair answers
+   * `existing: true`. A session asking for its own root gets its author's item (#307).
+   */
   request(c: Caller, req: ReviewRequest): Effect.Effect<{ item: ReviewItem; existing: boolean }, FinError> {
     const self = this;
     return Effect.gen(function* () {
@@ -192,12 +218,13 @@ export class ReviewWorkflow {
       if (branch?.state === "archived") {
         return yield* Effect.fail(finError("INVALID_REQUEST", "the source branch is archived", { field: "source", reason: "archived", branch: source }, "Restore the branch first."));
       }
-      const existing = self.store.findOpen(req.projectId, "branchReview", source, target);
+      const author = c.session !== undefined && c.session.root === source ? c.session.author : undefined;
+      const existing = self.store.findOpen(req.projectId, "branchReview", source, target, author);
       if (existing !== undefined) {
         if (!(yield* self.#reopens(c, existing))) return { item: existing, existing: true };
         return { item: yield* self.#replan(c, existing, true), existing: true };
       }
-      const plan = yield* self.planner.now(req.projectId, source, target);
+      const plan = yield* self.planner.of({ projectId: req.projectId, source, target, author });
       const snapshot = snapshotOf(plan, self.clock());
       const item = yield* sync(() =>
         self.store.open({
@@ -209,6 +236,7 @@ export class ReviewWorkflow {
           title: req.title,
           ...(req.summary === undefined ? {} : { summary: req.summary }),
           requestedBy: { principal: principalKey(c.principal), actor: c.meta.actor },
+          ...(author === undefined ? {} : { author }),
         }),
       );
       self.planner.remember(item.id, snapshot, plan);
@@ -218,7 +246,7 @@ export class ReviewWorkflow {
 
   /** A new snapshot of both heads; `reopen` hands a `changesRequested` item back (`open`). */
   #replan(c: Caller, item: ReviewItem, reopen: boolean): Effect.Effect<ReviewItem, FinError> {
-    return Effect.flatMap(this.planner.now(item.projectId, item.source!, item.target!), (plan) => {
+    return Effect.flatMap(this.planner.of(planTarget(item)), (plan) => {
       const snapshot = snapshotOf(plan, this.clock());
       this.planner.remember(item.id, snapshot, plan);
       const by = principalKey(c.principal);
@@ -308,7 +336,8 @@ export class ReviewWorkflow {
       let item = yield* self.openBranchReview(req.itemId);
       yield* self.checkExpect(item, req.expect);
       const { plan } = yield* self.planner.atSnapshot(item);
-      const decidable = new Set(plan.entries.filter((e) => e.status !== "alreadyPresent").map((e) => e.origin));
+      const scope = scopeOf(item, plan);
+      const decidable = new Set(plan.entries.filter((e) => e.status !== "alreadyPresent" && scope.origins.has(e.origin)).map((e) => e.origin));
       const wanted = new Map<string, DecisionInput>();
       for (const d of req.decisions ?? []) {
         if (!decidable.has(d.txId)) {
@@ -375,7 +404,7 @@ export class ReviewWorkflow {
     const snap = item.snapshot!;
     const direct = written.every((w, i) => w.rev === snap.targetSeq + 1 + i);
     if (!direct) return Effect.succeed(item);
-    return Effect.flatMap(this.planner.now(item.projectId, item.source!, item.target!), (plan) => {
+    return Effect.flatMap(this.planner.of(planTarget(item)), (plan) => {
       const moved = snapshotOf(plan, this.clock());
       const own = moved.sourceSeq === snap.sourceSeq && (moved.sourceHash ?? null) === (snap.sourceHash ?? null) && moved.targetSeq === written[written.length - 1]!.rev;
       if (!own) return Effect.succeed(item);
@@ -387,7 +416,7 @@ export class ReviewWorkflow {
   /**
    * Decision 15: `rejected` drops every transaction the item would still merge into the target
    * (accepted ones too: an accepted mark on a rejected item would let a later plain merge bring
-   * it in); `dismissed` writes nothing.
+   * it in), within its scope now (#307); `dismissed` writes nothing.
    */
   close(c: Caller, req: ReviewClose): Effect.Effect<{ item: ReviewItem }, FinError> {
     const self = this;
@@ -403,7 +432,8 @@ export class ReviewWorkflow {
       // What a merge of the item could still copy: the plan now, up to the snapshot's source seq.
       const plan = yield* self.planner.now(item.projectId, item.source!, item.target!);
       const upTo = item.snapshot?.sourceSeq ?? plan.source.seq;
-      const origins = openOrigins({ ...plan, entries: plan.entries.filter((e) => e.branch !== plan.source.branch || e.seq <= upTo) });
+      const scope = scopeOf(item, plan);
+      const origins = openOrigins({ ...plan, entries: plan.entries.filter((e) => e.branch !== plan.source.branch || e.seq <= upTo) }).filter((o) => scope.origins.has(o));
       yield* self.writeDrops(c, item, origins, []);
       const closed = yield* sync(() => self.store.setState(item.id, "rejected", by));
       self.emit(c, closed, "rejected", origins, "rejected");

@@ -6,8 +6,14 @@
 // item is stale. A stale item's list is the cached one, or, after a miss, the plan made now
 // without the source records above the snapshot's source seq: what the item's merge could still
 // copy (`sourceUpTo`), which is what a decision may name.
+//
+// An author's item (arch D42, #307) covers its scope (`scopeOf`): its author's records, and every
+// other record while the source holds no other session's record. Its change list is planned
+// twice, unlimited to learn the scope, then with the scope's origins as `include`, so another
+// author's record is `excluded`/`NOT_INCLUDED` and a dependency on one `dependsOnSkipped` before
+// the merge, which names the same origins (§8.4).
 import type { FinError, ReviewItem, Snapshot } from "@finisher/contracts";
-import type { BranchView, CommittedTx, EntryStatus, ReviewPlan } from "@finisher/core-types";
+import type { BranchView, CommittedTx, EntryStatus, ReviewEntry, ReviewPlan } from "@finisher/core-types";
 import { Effect } from "effect";
 import type { CallMeta } from "../diagnostics.ts";
 import type { HistoryOp, HistoryPayload } from "../history.ts";
@@ -23,7 +29,8 @@ export interface ReviewEngine {
   readonly resolveBranch: (projectId: string, ref: string) => Effect.Effect<string, FinError>;
   /** Every branch, archived ones too. */
   readonly branches: (projectId: string) => Effect.Effect<ReadonlyArray<BranchView>, FinError>;
-  readonly plan: (projectId: string, from: string, into: string) => Effect.Effect<ReviewPlan, FinError>;
+  /** `include`: the origins a limited merge would name (absent: no limit). */
+  readonly plan: (projectId: string, from: string, into: string, include?: ReadonlyArray<string>) => Effect.Effect<ReviewPlan, FinError>;
   /**
    * The drop records of a branch's whole lineage (each ancestor's up to its fork, then its own),
    * oldest first, read a page at a time (NODE-5); `undrop.ts` reads who dropped an origin.
@@ -70,7 +77,7 @@ export function registryEngine(registry: Pick<ProjectRegistryShape, "resolveBran
     drops: (projectId, branch) => dropsOf(registry, projectId, branch),
     resolveBranch: registry.resolveBranch,
     branches: (projectId) => Effect.map(registry.branches(projectId, true), (r) => r.branches),
-    plan: (projectId, from, into) => registry.history(projectId, "reviewPlan", { projectId, from, into }),
+    plan: (projectId, from, into, include) => registry.history(projectId, "reviewPlan", { projectId, from, into, ...(include === undefined ? {} : { include: [...include] }) }),
     write: registry.history,
   };
 }
@@ -80,6 +87,48 @@ const UNDECIDABLE: ReadonlySet<EntryStatus> = new Set<EntryStatus>(["alreadyPres
 
 /** Whether an entry is still open: neither on the target already nor dropped for it. */
 export const isOpenEntry = (e: { readonly status: EntryStatus }): boolean => !UNDECIDABLE.has(e.status);
+
+/** A session's record author, `agent:<role>:<sessionId>` (`sessionAuthor`), not a credential's `agent:<id>`. */
+export const SESSION_AUTHOR = /^agent:[^:]+:[^:]+$/;
+
+/** What a review item covers of a plan (`scopeOf`). */
+export interface Scope {
+  /** Every entry: an author-less item, or no other session's record on the source. */
+  readonly whole: boolean;
+  readonly covers: (e: ReviewEntry) => boolean;
+  /** The origins every entry of which it covers: what its decisions, merge and drops may name. */
+  readonly origins: ReadonlySet<string>;
+}
+
+/**
+ * An item's scope in `plan` (#307): author-less, the whole branch; an author's, the whole branch
+ * while no entry of the source branch itself is another session's (a person's record, a
+ * credential's, a merge copy and an ancestor's record do not count), else strictly the entries
+ * whose `author` is the item's. Read by the view, `decide`, `mergeReview` and `close`.
+ */
+export function scopeOf(item: { readonly author?: string | undefined }, plan: ReviewPlan): Scope {
+  const author = item.author;
+  const strict = author !== undefined && plan.entries.some((e) => e.branch === plan.source.branch && e.author !== author && SESSION_AUTHOR.test(e.author));
+  const covers = strict ? (e: ReviewEntry) => e.author === author : () => true;
+  const all = new Map<string, boolean>();
+  for (const e of plan.entries) all.set(e.origin, (all.get(e.origin) ?? true) && covers(e));
+  return { whole: !strict, covers, origins: new Set([...all].filter(([, mine]) => mine).map(([o]) => o)) };
+}
+
+/** Times an author's item is planned again when a head moved between its two plans. */
+export const REPLAN_TRIES = 3;
+
+/** What `Planner.of` plans: a pair, and the item's author (absent: the whole branch). */
+export interface PlanTarget {
+  readonly id?: string;
+  readonly projectId: string;
+  readonly source: string;
+  readonly target: string;
+  readonly author?: string | undefined;
+}
+
+const sameHeads = (a: ReviewPlan, b: ReviewPlan) =>
+  a.source.seq === b.source.seq && (a.source.hash ?? null) === (b.source.hash ?? null) && a.target.seq === b.target.seq && (a.target.hash ?? null) === (b.target.hash ?? null);
 
 /** The snapshot a plan was made at. */
 export function snapshotOf(plan: ReviewPlan, plannedAt: number): Snapshot {
@@ -156,6 +205,38 @@ export class Planner {
     });
   }
 
+  /**
+   * The change list of `t` at both heads now: author-less, the plan; an author's, planned
+   * unlimited, then (when its scope is not the whole branch) with `include` the scope's origins
+   * not already on the target. Heads that move between the two are planned again, at most
+   * `REPLAN_TRIES` times, then `REVIEW_STALE {reason: replan}`.
+   */
+  of(t: PlanTarget): Effect.Effect<ReviewPlan, FinError> {
+    if (t.author === undefined) return this.now(t.projectId, t.source, t.target);
+    const self = this;
+    return Effect.gen(function* () {
+      for (let i = 0; i < REPLAN_TRIES; i++) {
+        const whole = yield* self.now(t.projectId, t.source, t.target);
+        const scope = scopeOf(t, whole);
+        if (scope.whole) return whole;
+        const include = [...new Set(whole.entries.filter((e) => e.status !== "alreadyPresent" && scope.origins.has(e.origin)).map((e) => e.origin))].sort();
+        const limited = yield* Effect.suspend(() => {
+          self.planned++;
+          return self.engine.plan(t.projectId, t.source, t.target, include);
+        });
+        if (sameHeads(whole, limited)) return limited;
+      }
+      return yield* Effect.fail(
+        finError(
+          "REVIEW_STALE",
+          "the branch kept moving while the review was planned",
+          { ...(t.id === undefined ? {} : { itemId: t.id }), source: t.source, target: t.target, reason: "replan" },
+          "Try again once the branch's writers pause.",
+        ),
+      );
+    });
+  }
+
   /** Keeps `plan` as the change list of `item` at `snapshot`. */
   remember(itemId: string, snapshot: Snapshot, plan: ReviewPlan): void {
     this.cache.set(itemId, snapshot, plan);
@@ -181,7 +262,7 @@ export class Planner {
         return { plan: cached, stale: head(source) !== snapshot.sourceSeq || head(target) !== snapshot.targetSeq, approximate: false };
       });
     }
-    return Effect.map(this.now(item.projectId, source, target), (plan) => {
+    return Effect.map(this.of({ id: item.id, projectId: item.projectId, source, target, author: item.author }), (plan) => {
       const now = snapshotOf(plan, snapshot.plannedAt);
       if (sameSnapshot(now, snapshot)) {
         this.remember(item.id, snapshot, plan);

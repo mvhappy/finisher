@@ -15,7 +15,10 @@
 //   result says `targetMoved: true`.
 // - Afterwards the item is `merged` with its `mergeId`, and the source is archived (a
 //   `branchSet` by the merger) when an `agent:`/`mcp:` credential made it and nothing of it is
-//   left to merge into the target.
+//   left to merge into the target; a source two or more sessions write also needs no writer
+//   session live (arch D42, #307: `liveWriters`).
+// - An author's item (#307) lists, includes and counts pending only its scope's origins
+//   (`scopeOf`); a dependency on another author's record is a conflict its fix explains.
 // - A retry with the item's own `mergeId` as `idemKey` answers the merge again (fin-store
 //   answers it from the log); any other write on a merged item is `REVIEW_CLOSED`.
 // - The auto-merge policy's actor (`auto-merge.ts`, Decision 19) calls this too, under the gate
@@ -25,6 +28,7 @@ import type { CommittedTx, MergeReport, ReviewPlan } from "@finisher/core-types"
 import { blake3Hex } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
+import { SESSION_AUTHOR, scopeOf } from "./plan.ts";
 import { type Caller, principalKey, reviewClosed, sync, wrongKind, type ReviewWorkflow } from "./workflow.ts";
 
 export interface ReviewMergeReq {
@@ -86,7 +90,9 @@ function engineMerge(w: ReviewWorkflow, c: Caller, item: ReviewItem, include: Re
             "REVIEW_HAS_CONFLICTS",
             "the reviewed transactions do not merge cleanly",
             { itemId: item.id, conflicts: (e.details as { conflicts?: unknown } | null)?.conflicts ?? [] },
-            "Reject the conflicting transactions, or ask for changes and review the branch again.",
+            item.author === undefined
+              ? "Reject the conflicting transactions, or ask for changes and review the branch again."
+              : "Reject the conflicting transactions, or merge the other author's review first, or review the whole branch.",
           )
         : e,
     ),
@@ -95,8 +101,11 @@ function engineMerge(w: ReviewWorkflow, c: Caller, item: ReviewItem, include: Re
 
 /**
  * Archives an agent's source branch once nothing is left to merge into the target (no entry of a
- * fresh plan `willMerge|dependsOnSkipped|conflict`, on the source or an ancestor); whether it
- * did. Never fails the merge: a refused archive (a branch-limited reviewer's guard) is `false`.
+ * fresh plan `willMerge|dependsOnSkipped|conflict`, on the source or an ancestor) and, for a
+ * shared source (two or more session authors among the plan's source entries and its live
+ * writers), no writer session is live; whether it did. A single writer's source keeps the
+ * single-author rule (archived while its session is idle). Never fails the merge: a refused
+ * archive (a branch-limited reviewer's guard) is `false`.
  */
 function archiveIfFinished(w: ReviewWorkflow, c: Caller, item: ReviewItem, idemKey: string): Effect.Effect<boolean> {
   const self = Effect.gen(function* () {
@@ -105,6 +114,9 @@ function archiveIfFinished(w: ReviewWorkflow, c: Caller, item: ReviewItem, idemK
     if (source.state === "archived") return true;
     const plan: ReviewPlan = yield* w.planner.now(item.projectId, item.source!, item.target!);
     if (plan.truncated || plan.entries.some((e) => LEFT.has(e.status))) return false;
+    const live = w.liveWriters(item.projectId, source.id);
+    const authors = new Set([...plan.entries.filter((e) => e.branch === source.id && SESSION_AUTHOR.test(e.author)).map((e) => e.author), ...live]);
+    if (authors.size >= 2 && live.length > 0) return false;
     yield* w.engine.write(item.projectId, "branchSet", { projectId: item.projectId, txId: `${idemKey}.archive`, author: c.author, branch: source.id, archived: true }, c.meta);
     yield* w.observeArchived(item.projectId, source.id, principalKey(c.principal));
     return true;
@@ -143,7 +155,8 @@ export function mergeReview(w: ReviewWorkflow, c: Caller, req: ReviewMergeReq): 
     }
     // What the review lists (not on the target at the snapshot), and where each stands now: a
     // drop or undrop since the snapshot does not change the cached list (B1).
-    const listed = [...new Set(plan.entries.filter((e) => e.status !== "alreadyPresent").map((e) => e.origin))];
+    const scope = scopeOf(item, plan);
+    const listed = [...new Set(plan.entries.filter((e) => e.status !== "alreadyPresent" && scope.origins.has(e.origin)).map((e) => e.origin))];
     const status = yield* w.planner.statusNow(item);
     const live = listed.filter((o) => status.get(o) === "open");
     const decisions = w.store.decisions(item.id);
