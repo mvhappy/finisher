@@ -80,6 +80,7 @@ ahead once you answer y (or, for what cannot be undone, type the name it shows b
   diagnostics consent training <off|unset>  (training is turned on in the Finisher app only)
   diagnostics purge (--all | --project <id> | --before <date>)
   diagnostics project default <projectId>
+  project list [--json]
   project takeover <dir|projectId> --confirm
   project open <dir> --relocate
   agent mint --label <name> [--scope <scope>]... [--project <id>]... [--branch own|<id>]...

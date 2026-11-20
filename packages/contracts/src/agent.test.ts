@@ -122,6 +122,10 @@ describe("schemas", () => {
     expect(start({ projectId: "p", title: "x".repeat(201) })).toThrow();
     expect(start({ projectId: "p", attachments: Array.from({ length: 9 }, () => ({ type: "text", text: "x" })) })).toThrow();
     expect(start({})).toThrow();
+    // Arch D42 (#306): a child joins its parent's root as a co-writer; a boolean only.
+    expect(Schema.decodeUnknownSync(AgentSessionStartPayload)({ projectId: "p", role: "fixer", prompt: "b", coWriter: true })).toEqual({ projectId: "p", role: "fixer", prompt: "b", coWriter: true });
+    expect(start({ projectId: "p", coWriter: false })).not.toThrow();
+    expect(start({ projectId: "p", coWriter: "yes" })).toThrow();
     expect(Schema.decodeUnknownSync(AgentWatchPayload)({ sessionId: "s", fromNode: "n1" })).toEqual({ sessionId: "s", fromNode: "n1" });
     const tried = (v: unknown) => () => Schema.decodeUnknownSync(AgentSelfTryPayload)(v);
     for (const action of ["record", "setDefault", "clear"]) expect(tried({ action, branch: "try-1" })).not.toThrow();

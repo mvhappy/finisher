@@ -8,6 +8,11 @@ use serde_json::json;
 use crate::engine::{Shared, State, lock, with_store};
 use crate::{encode, guarded, reject};
 
+/// `patchesPageAt`'s page bounds when the caller gives none: an op batch's (256 records,
+/// 1 MiB).
+pub(crate) const PATCH_PAGE_RECORDS: u64 = 256;
+pub(crate) const PATCH_PAGE_BYTES: u64 = 1 << 20;
+
 pub(crate) enum Call {
     Head {
         branch: String,
@@ -29,6 +34,14 @@ pub(crate) enum Call {
         branch: String,
         after: f64,
         limit: Option<f64>,
+    },
+    /// A page of records as patches (`patchesPageAt`, #320): at most `limit` records and
+    /// `max_bytes` of JSON (defaults [`PATCH_PAGE_RECORDS`], [`PATCH_PAGE_BYTES`]).
+    PatchesPageAt {
+        branch: String,
+        after: f64,
+        limit: Option<f64>,
+        max_bytes: Option<f64>,
     },
     /// `at`: with the last event number the status covers (`statusAt`).
     Status {
@@ -381,6 +394,25 @@ fn run(store: &Shared, call: Call) -> Result<Reply> {
                 )?))
             })
         }
+        Call::PatchesPageAt {
+            branch,
+            after,
+            limit,
+            max_bytes,
+        } => {
+            let after = parse_count("rev", after)?;
+            let limit = limit.map_or(Ok(PATCH_PAGE_RECORDS), |l| parse_count("limit", l))?;
+            let max_bytes =
+                max_bytes.map_or(Ok(PATCH_PAGE_BYTES), |b| parse_count("maxBytes", b))?;
+            with_store(store, |s| {
+                let (generation, patches) = s
+                    .patches_page_at(&branch, after, limit, max_bytes)
+                    .map_err(reject)?;
+                Ok(Reply::Json(encode(
+                    &json!({ "generation": generation, "patches": patches }),
+                )?))
+            })
+        }
         Call::Status { at } => status(store, at),
         Call::TxGet { tx_id } => with_store(store, |s| {
             tx_json(&tx_id, s.tx_status(&tx_id).map_err(reject)?)
@@ -465,6 +497,7 @@ impl Call {
             Call::Commit { .. } => "tx.commit",
             Call::Snapshot { .. } => "snapshot.get",
             Call::OpsSince { .. } | Call::OpsSinceAt { .. } => "ops.subscribe",
+            Call::PatchesPageAt { .. } => "patches.subscribe",
             Call::Status { .. } => "project.status",
             Call::TxGet { .. } => "tx.get",
             Call::Log { .. } => "history.log",

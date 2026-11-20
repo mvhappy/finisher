@@ -14,6 +14,7 @@ pub mod layout;
 pub mod model;
 pub mod ops;
 pub mod params;
+pub mod patch;
 pub mod rebase;
 pub mod record;
 pub mod replay;

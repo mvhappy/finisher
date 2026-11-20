@@ -47,9 +47,13 @@ export const RPC_ONLY: ReadonlySet<FinRpcTag> = new Set<FinRpcTag>([
   "plugin.content.get",
   "plugin.discard",
   "ops.subscribe",
+  // Arch D50 (#320): for clients without the core; `fin` replays ops.
+  "patches.subscribe",
   "project.events",
   // Server housekeeping: the engine reopens on the next call (review #11).
   "project.close",
+  // Arch D50 (#318): the projects a client may open; `fin` names it once 7G gives it a row.
+  "project.list",
   "diagnostics.record",
   // Jobs are submitted by the server's own features; a `render` job is named `render`
   // (`SERVER_NAMED`). `fin render` itself sends `media.render`, named by its row (6E Task 15).

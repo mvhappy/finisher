@@ -4,9 +4,11 @@
 //! role may spawn; the parent composes by `fin merge <child branch>` into its own branch.
 //!
 //! - `fin agent spawn --role <r> --brief <text|@file> [--mode <m>] [--budget <tokens|usd>]
-//!   [--model <m>]` → `{session, branch}` at once (the brief runs as the child's first run). A
-//!   `@file` brief is read here, confined to the session's workspace and project folder under
-//!   an agent credential. `--budget 50000` is tokens, `--budget 2usd` (or `$2`) money.
+//!   [--model <m>] [--co-writer]` → `{session, branch}` at once (the brief runs as the child's
+//!   first run). A `@file` brief is read here, confined to the session's workspace and project
+//!   folder under an agent credential. `--budget 50000` is tokens, `--budget 2usd` (or `$2`)
+//!   money. `--co-writer` (arch D42): the child joins this session's own branch as a co-writer
+//!   (`branch` is that branch) instead of forking one; not in `plan` mode.
 //! - `fin agent wait <id>… [--any] [--timeout <s>]` (default and most: 90 s, a longer one is
 //!   capped) → `{children: [{child, status, reason?, branch?, summary?}]}` once every child (or,
 //!   with `--any`, one) is done; `WAIT_TIMEOUT` (exit 5) when none is, so wait again.
@@ -50,7 +52,7 @@ const BRIEF_FILE_MAX: u64 = 800_000;
 
 #[derive(Debug, Clone, Subcommand)]
 pub enum AgentCmd {
-    /// Starts a child session on a child branch of this session's branch.
+    /// Starts a child session on a child branch of this session's branch (or, with --co-writer, on it).
     Spawn(SpawnArgs),
     /// Waits at most 90 s for children to be done.
     Wait(WaitArgs),
@@ -89,6 +91,12 @@ pub struct SpawnArgs {
     #[arg(long, value_name = "m")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// Join this session's own branch as a co-writer instead of a child branch: for work on the
+    /// same edit (each writer is its own author and rolls back only its own). Without it the
+    /// child forks a branch of its own, for an independent variant you merge or drop.
+    #[arg(long = "co-writer")]
+    #[serde(default, rename = "coWriter")]
+    pub co_writer: bool,
 }
 
 #[derive(Debug, Clone, Args, Deserialize, Serialize, JsonSchema)]
@@ -246,6 +254,9 @@ pub fn spawn_payload(a: &SpawnArgs, brief: String) -> Result<Value, CoreError> {
     }
     if let Some(m) = &a.model {
         p["model"] = json!(m);
+    }
+    if a.co_writer {
+        p["coWriter"] = json!(true);
     }
     Ok(p)
 }
@@ -407,6 +418,7 @@ mod tests {
             mode: Some("wild".into()),
             budget: None,
             model: None,
+            co_writer: false,
         };
         assert_eq!(spawn_payload(&a, "x".into()).unwrap_err().code, "USAGE");
         a.mode = Some("draft".into());
@@ -414,6 +426,41 @@ mod tests {
         assert_eq!(
             spawn_payload(&a, "fix it".into()).unwrap(),
             json!({ "role": "fixer", "prompt": "fix it", "mode": "draft", "budget": { "tokens": 1000 } })
+        );
+    }
+
+    #[test]
+    fn spawn_co_writer_joins_the_parents_branch() {
+        use clap::Parser;
+        #[derive(Parser)]
+        struct Cli {
+            #[command(subcommand)]
+            agent: AgentCmd,
+        }
+        let parsed = |argv: &[&str]| match Cli::try_parse_from(argv).unwrap().agent {
+            AgentCmd::Spawn(a) => a,
+            _ => unreachable!(),
+        };
+        let a = parsed(&[
+            "fin",
+            "spawn",
+            "--role",
+            "fixer",
+            "--brief",
+            "b",
+            "--co-writer",
+        ]);
+        assert!(a.co_writer);
+        assert_eq!(
+            spawn_payload(&a, "b".into()).unwrap(),
+            json!({ "role": "fixer", "prompt": "b", "coWriter": true })
+        );
+        // Without the flag: a fork, and the payload names no coWriter.
+        let a = parsed(&["fin", "spawn", "--role", "fixer", "--brief", "b"]);
+        assert!(!a.co_writer);
+        assert_eq!(
+            spawn_payload(&a, "b".into()).unwrap(),
+            json!({ "role": "fixer", "prompt": "b" })
         );
     }
 

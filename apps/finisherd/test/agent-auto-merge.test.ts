@@ -11,7 +11,7 @@ import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { type ReviewItem, type Session, type Snapshot, STREAM_RPCS } from "@finisher/contracts";
-import type { BranchView } from "@finisher/core-types";
+import type { BranchView, ReviewPlan } from "@finisher/core-types";
 import { sandboxStatus } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
@@ -202,6 +202,11 @@ async function request(c: NdjsonClient, projectId: string, source: string): Prom
 }
 
 const itemOf = async (local: NdjsonClient, itemId: string) => ok<{ item: ReviewItem }>(await local.call("review.get", { itemId })).item;
+/** A fresh plan of `source` into `main`: an author-less request's change list (a person's). */
+const reviewPlan = async (b: Booted, source: string) => {
+  const { item } = ok<{ item: ReviewItem }>(await b.local.call("review.request", { projectId: b.projectId, source, title: "Plan" }));
+  return ok<{ plan: ReviewPlan }>(await b.local.call("review.refresh", { itemId: item.id })).plan;
+};
 
 /** Passing QA and critic verdicts for `snapshot`, the critic's by `critic`. */
 const passing = (snapshot: Snapshot, critic: string | undefined, at = 1): JudgedVerdict[] => [
@@ -540,6 +545,78 @@ describe("the session's own branch and the policy's target (review blocker 1, fi
     expect(vi.mocked(tryAutoMerge)).not.toHaveBeenCalled();
     expect((await itemOf(b.local, childItem.id)).state).toBe("open");
     expect((await itemOf(b.local, criticItem.id)).state).toBe("open");
+  });
+
+  test("a shared root (arch D42, #307): each writer's own item passes and merges only its own records", async () => {
+    const b = await boot();
+    policy(b.projectId);
+    const author = await start(b.local, b.projectId, { mode: "auto" });
+    const root = author.session.rootBranch!;
+    // No shipped child role may run `auto` (only `editor`, which spawns no editor): set behind the server's back.
+    const co = await start(author.client, b.projectId, { role: "fixer", coWriter: true });
+    sql("UPDATE sessions SET mode = 'auto' WHERE id = ?", co.session.id);
+    expect(co.session.rootBranch).toBe(root);
+    const a1 = await edit(author.client, b.projectId, root);
+    const c1 = await edit(co.client, b.projectId, root, 3);
+    const mine = await request(author.client, b.projectId, root);
+    const theirs = await request(co.client, b.projectId, root);
+    expect([mine.author, theirs.author]).toEqual([`agent:${author.session.role}:${author.session.id}`, `agent:${co.session.role}:${co.session.id}`]);
+    // Each passed the session side: 5E was asked, and found no verdicts yet.
+    expect(b.outcomes).toEqual([
+      { merged: false, reason: "verdictMissing" },
+      { merged: false, reason: "verdictMissing" },
+    ]);
+    const critic = await criticOf(b, root);
+    b.source.list = passing(mine.snapshot!, critic.session.id);
+    const event = (s: Session, item: ReviewItem): BranchReady => ({ sessionId: s.id, projectId: b.projectId, branch: root, headSeq: item.snapshot!.sourceSeq, reviewId: item.id });
+    expect(await trigger(event(author.session, mine))).toMatchObject({ merged: true });
+    const plan = async () => Object.fromEntries((await reviewPlan(b, root)).entries.filter((e) => e.branch === root).map((e) => [e.txId, e.status]));
+    expect(await plan()).toEqual({ [a1]: "alreadyPresent", [c1]: "willMerge" });
+    expect((await itemOf(b.local, theirs.id)).state).toBe("open");
+    // The co-writer's item, at the same heads: its record alone.
+    expect(theirs.snapshot!.sourceSeq).toBe(mine.snapshot!.sourceSeq);
+    expect(await trigger(event(co.session, theirs))).toMatchObject({ merged: true });
+    expect(await plan()).toEqual({ [a1]: "alreadyPresent", [c1]: "alreadyPresent" });
+    expect(autoAudits()).toBe(2);
+  });
+
+  test("notOwnBranch on a shared root: an author-less item, and one writer's event with the other's item", async () => {
+    const b = await boot();
+    policy(b.projectId);
+    const { author, root, item: mine } = await ready(b);
+    // No verdict passes from here: what the real events reach stays open.
+    b.source.list = [];
+    const co = await start(author.client, b.projectId, { role: "fixer", coWriter: true });
+    sql("UPDATE sessions SET mode = 'auto' WHERE id = ?", co.session.id);
+    await edit(co.client, b.projectId, root, 3);
+    const theirs = await request(co.client, b.projectId, root);
+    const whole = ok<{ item: ReviewItem }>(await b.local.call("review.request", { projectId: b.projectId, source: root, title: "All of it" })).item;
+    expect(whole.author).toBeUndefined();
+    b.source.list = passing(theirs.snapshot!, (await criticOf(b, root)).session.id);
+    vi.mocked(tryAutoMerge).mockClear();
+    const ev = (sessionId: string, item: ReviewItem): BranchReady => ({ sessionId, projectId: b.projectId, branch: root, headSeq: item.snapshot!.sourceSeq, reviewId: item.id });
+    for (const forged of [ev(author.session.id, whole), ev(co.session.id, whole), ev(author.session.id, theirs), ev(co.session.id, mine)]) {
+      expect(await trigger(forged), forged.reviewId).toEqual({ merged: false, reason: "notOwnBranch" });
+    }
+    expect(vi.mocked(tryAutoMerge)).not.toHaveBeenCalled();
+    for (const id of [whole.id, theirs.id, mine.id]) expect((await itemOf(b.local, id)).state).toBe("open");
+  });
+
+  test("an author-less item the session asked for before reviews 0003 is adopted by its next request, then passes notOwnBranch (#354)", async () => {
+    const b = await boot();
+    policy(b.projectId);
+    const { author, root, item } = await authored(b);
+    // As migration 0003 left the item of a request made before it: author-less.
+    sql("UPDATE reviews SET author = NULL WHERE id = ?", item.id);
+    const ev = (of: ReviewItem): BranchReady => ({ sessionId: author.session.id, projectId: b.projectId, branch: root, headSeq: of.snapshot!.sourceSeq, reviewId: of.id });
+    expect(await trigger(ev(item))).toEqual({ merged: false, reason: "notOwnBranch" });
+    // The session's next request adopts it and plans it again at the heads now.
+    const adopted = await request(author.client, b.projectId, root);
+    expect(adopted).toMatchObject({ id: item.id, author: `agent:${author.session.role}:${author.session.id}` });
+    const critic = await criticOf(b, root);
+    b.source.list = passing(adopted.snapshot!, critic.session.id);
+    expect(await trigger(ev(adopted))).toMatchObject({ merged: true });
+    expect((await itemOf(b.local, item.id)).state).toBe("merged");
   });
 
   test("targetNotAllowed: a review into another protected branch; the policy's into admits it", async () => {

@@ -15,6 +15,7 @@ import { AgentApprovals, argsHash, subjectOf } from "../src/agent/approvals.ts";
 import { pendingApproval, waitingOnApprovals } from "../src/agent/builtin/approval-wait.ts";
 import { type ModelClient, type ModelResult, type ModelStreamEvent } from "../src/agent/builtin/compat.ts";
 import { BuiltinAdapter } from "../src/agent/builtin/loop.ts";
+import { fixedGateway } from "../src/secrets/gateway.ts";
 import type { ModelRequest, ToolCall as ModelToolCall } from "../src/agent/builtin/request.ts";
 import { Catalogue, ZERO_USAGE } from "../src/agent/catalogue/catalogue.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
@@ -366,7 +367,7 @@ describe("the built-in loop", () => {
     const fin = new PendingFin();
     let approvals: AgentApprovals | undefined;
     const tool = waitingOnApprovals(fin, () => approvals, 40);
-    const h = makeRuntime({ store, control }, BuiltinAdapter({ catalogue: CATALOGUE, finPath: "/x", client: () => client }), { clock, tools: { builtin: tool }, pricing: cataloguePricing(CATALOGUE) });
+    const h = makeRuntime({ store, control }, BuiltinAdapter({ catalogue: CATALOGUE, finPath: "/x", gateway: fixedGateway(() => client) }), { clock, tools: { builtin: tool }, pricing: cataloguePricing(CATALOGUE) });
     approvals = new AgentApprovals({ control, store, clock, opened: (s, a, node) => h.runtime.approvalOpened(s, a, node), approve: (id, d, by) => h.runtime.approve(id, d, {}, by) });
     fin.approvals = approvals;
     cleanups.push(() => h.runtime.close());

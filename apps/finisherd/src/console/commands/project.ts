@@ -1,10 +1,12 @@
-// `finisherd project takeover <dir|projectId> --confirm` and `finisherd project open <dir>
+// `finisherd project list [--json]` (#318), `finisherd project takeover <dir|projectId> --confirm` and `finisherd project open <dir>
 // --relocate` (spec §4.6): a person's decisions about a project's lease and where it lives;
 // `finisherd project trust <dir|id>` (sub-project 7B, `agent/console-rules.ts`): its rules file.
 // All need a terminal and a confirmation (owner decision of 2026-11-08): a takeover the project
 // id's first 8 characters typed back, a relocation the folder's name; trust as `projectTrust` says.
 import { basename, isAbsolute, resolve } from "node:path";
+import type { ProjectListEntry } from "@finisher/contracts";
 import { valueOf } from "../client.ts";
+import { safe } from "../safe.ts";
 import { confirmed, requireTty, typeName } from "../confirm.ts";
 import { has, onlyFlags, usage } from "../format.ts";
 import { projectTrust } from "../../agent/console-rules.ts";
@@ -15,11 +17,29 @@ const isPath = (s: string) => isAbsolute(s) || s.includes("/") || s.includes("\\
 
 export async function project(ctx: CommandContext): Promise<number> {
   const [sub, target, ...more] = ctx.args.words;
+  if (sub === "list") return list(ctx, ctx.args.words.length > 1);
   if (target === undefined || more.length > 0) usage(`project ${sub ?? ""} needs one folder or project id`.replace("  ", " "));
   if (sub === "takeover") return takeover(ctx, target);
   if (sub === "open") return open(ctx, target);
   if (sub === "trust") return projectTrust(ctx, target);
   return usage(sub === undefined ? "project needs a command" : `unknown project command: ${sub}`);
+}
+
+/** `project list [--json]` (arch D50, #318): the projects this server knows, newest first. */
+async function list(ctx: CommandContext, extra: boolean): Promise<number> {
+  onlyFlags(ctx.args, "project list", ["json"]);
+  if (extra) usage("project list takes no arguments");
+  const { projects } = await withConnection(ctx, async (c) => valueOf<{ projects: ProjectListEntry[] }>(await c.call("project.list", {})));
+  if (has(ctx.args, "json")) {
+    ctx.output.out(JSON.stringify({ projects }));
+    return 0;
+  }
+  if (projects.length === 0) ctx.output.out("No projects yet.");
+  for (const p of projects) {
+    const state = p.open ? "open" : p.available ? "closed" : "missing";
+    ctx.output.out(`${p.projectId}  ${state}  ${safe(p.name ?? "(no name)")}${p.dir === undefined ? "" : `  ${safe(p.dir)}`}`);
+  }
+  return 0;
 }
 
 async function takeover(ctx: CommandContext, target: string): Promise<number> {

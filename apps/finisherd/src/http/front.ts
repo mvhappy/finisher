@@ -12,9 +12,10 @@
 // pairing or token path is reported to `onRefused` (the audit: `auth.fail` with the remote
 // address, aggregated). Nothing here logs a body, a header value or a token.
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { DEVICE_ERROR_CODES, FinError, PROTOCOL_VERSION } from "@finisher/contracts";
+import { DEVICE_ERROR_CODES, FinError } from "@finisher/contracts";
 import type { Audit } from "../control/audit.ts";
 import { finError, toFinError } from "../errors.ts";
+import { SERVER_PROTOCOL } from "../protocol-range.ts";
 import { corsHeaders, preflightHeaders } from "./cors.ts";
 import { hostAllowed, type ListenerPolicy, normalOrigin, originAllowed, RPC_PATH } from "./policy.ts";
 
@@ -164,7 +165,7 @@ export function makeFront(
       if (!paths.has(path) || origin === undefined) return send({ status: 404 });
       return send({ status: 204, headers: preflightHeaders(origin) });
     }
-    if (path === RPC_PATH) return send({ status: 426, body: { protocol: { min: PROTOCOL_VERSION, max: PROTOCOL_VERSION } } }, origin);
+    if (path === RPC_PATH) return send({ status: 426, body: { protocol: SERVER_PROTOCOL } }, origin);
     const route = routes[`${method} ${path}`];
     if (route === undefined) return send({ status: 404 }, origin);
     const ctx: HttpCtx = { listener: policy.name, remote, url, host: String(req.headers.host).toLowerCase(), ...(origin === undefined ? {} : { origin }) };

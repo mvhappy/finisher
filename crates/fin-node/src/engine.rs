@@ -308,6 +308,28 @@ impl Engine {
         })
     }
 
+    /// Resolves to `{"generation": {incarnation, n}, "patches": PatchRecord[]}` JSON, read
+    /// together (#320): the records on `branch` with `rev > after`, each as the patch between
+    /// the states either side of it. At most `limit` records (default 256) and `max_bytes` of
+    /// JSON (default 1 MiB; at least one record); a record whose patch is over 4 MiB is
+    /// `{rev, txId, author, branch, kind?, resync: true}`. `REV_UNAVAILABLE {reason: folded}`
+    /// when the state after `after` can no longer be rebuilt.
+    #[napi(catch_unwind)]
+    pub fn patches_page_at(
+        &self,
+        branch: String,
+        after: f64,
+        limit: Option<f64>,
+        max_bytes: Option<f64>,
+    ) -> AsyncTask<StoreTask> {
+        self.task(Call::PatchesPageAt {
+            branch,
+            after,
+            limit,
+            max_bytes,
+        })
+    }
+
     /// Resolves to the `ProjectStatus` JSON.
     #[napi(catch_unwind)]
     pub fn status(&self) -> AsyncTask<StoreTask> {
