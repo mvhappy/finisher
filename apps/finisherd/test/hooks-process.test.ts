@@ -353,10 +353,15 @@ describe("the deadline and the slots (Decision 10)", () => {
     expect(none).toMatchObject({ kind: "timeout", detail: "no process slot within 300 ms" });
     expect(none).not.toHaveProperty("started");
     expect(Date.now() - t0).toBeGreaterThanOrEqual(250);
-    // A slot freed 700 ms into a 1.5 s deadline leaves the 1 s hook too little: it starts, and
-    // is stopped at the deadline counted from the call (with 1.5 s of its own it would reply).
-    setTimeout(() => held[0]!(), 700);
-    expect(await run(h, request(f), { ...d, timeoutMs: 1500 })).toMatchObject({ kind: "timeout", started: true });
+    // A slot freed 2.9 s into a 3 s deadline: the call still ends at its deadline (about 3 s from
+    // the call, the hook never replies), never a full timeout after the slot (5.9 s or more).
+    const never = userHook(f, ["--sleep", "60000"], { timeoutS: 3 }, "h10");
+    setTimeout(() => held[0]!(), 2900);
+    const t1 = Date.now();
+    expect(await run(never, request(f), { ...d, timeoutMs: 3000 })).toMatchObject({ kind: "timeout" });
+    const took = Date.now() - t1;
+    expect(took).toBeGreaterThanOrEqual(2900);
+    expect(took).toBeLessThan(5500);
     held.slice(1).forEach((r) => r!());
   });
 
