@@ -208,6 +208,15 @@ describe("#284: a rule with no folder part meets every search in the workspace (
     expect(await decide([rule("k", "deny", "tool:Read(*.key)")], "Grep", { pattern: "x", path: join(root, "other") }, { dirOf: proj2 })).toBe("allow");
   });
 
+  test("a workspace that no longer resolves fails closed: a folder-less rule still meets a search", async () => {
+    // `proj3/workspace/S1` was a link to `realws`, removed while the CLI still works in `realws`.
+    const proj3 = join(root, "proj3");
+    mkdirSync(join(proj3, "workspace"), { recursive: true });
+    for (const path of [join(realws, "sub"), "sub"]) {
+      expect(await decide([rule("k", "deny", "tool:Read(password*)")], "Grep", { pattern: "x", path }, { dirOf: proj3 }), path).toBe("deny");
+    }
+  });
+
   test("a search rooted outside the workspace does not meet it", async () => {
     for (const command of FOLDERLESS) {
       for (const [tool, input] of [

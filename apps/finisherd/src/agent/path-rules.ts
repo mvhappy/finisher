@@ -332,13 +332,17 @@ function spellingOf(tool: string, input: unknown, ctx: PathRuleContext, env: Pat
   return { targets: [views], search: true };
 }
 
-/** The session's workspace as the CLI's cwd: its real path, else as given (none: unknown). */
-function cwdOf(ctx: PathRuleContext, env: PathEnv): string | undefined {
-  if (ctx.workspace === undefined) return undefined;
+/**
+ * The session's workspace as the CLI's cwd: its real path, else as given (none: unknown), and
+ * whether it resolved. One that does not (its link removed while the CLI still works in the
+ * old target) leaves where a search is rooted unknown to a folder-less rule (#284 re-review).
+ */
+function cwdOf(ctx: PathRuleContext, env: PathEnv): { readonly cwd: string | undefined; readonly resolved: boolean } {
+  if (ctx.workspace === undefined) return { cwd: undefined, resolved: false };
   try {
-    return env.realpath(ctx.workspace);
+    return { cwd: env.realpath(ctx.workspace), resolved: true };
   } catch {
-    return ctx.workspace;
+    return { cwd: ctx.workspace, resolved: false };
   }
 }
 
@@ -405,7 +409,7 @@ export class RequestPaths {
   readonly #input: unknown;
   readonly #ctx: PathRuleContext;
   readonly #big: boolean;
-  #resolved: Promise<{ readonly spelled: Spelling; readonly cwd: string | undefined }> | undefined;
+  #resolved: Promise<{ readonly spelled: Spelling; readonly cwd: string | undefined; readonly resolved: boolean }> | undefined;
 
   constructor(tool: string, input: unknown, ctx: PathRuleContext, big: boolean) {
     this.class = liftClass(tool, ctx.writeTools);
@@ -416,19 +420,19 @@ export class RequestPaths {
   }
 
   /** The request's spellings and the workspace's real path (null: one does not normalise, or is not resolved). */
-  spelling(): Promise<{ readonly spelled: Spelling; readonly cwd: string | undefined }> {
+  spelling(): Promise<{ readonly spelled: Spelling; readonly cwd: string | undefined; readonly resolved: boolean }> {
     return (this.#resolved ??= this.#resolve());
   }
 
-  async #resolve(): Promise<{ readonly spelled: Spelling; readonly cwd: string | undefined }> {
-    const none = { spelled: null, cwd: undefined };
+  async #resolve(): Promise<{ readonly spelled: Spelling; readonly cwd: string | undefined; readonly resolved: boolean }> {
+    const none = { spelled: null, cwd: undefined, resolved: false };
     const { workspace } = this.#ctx;
     const raw = rawOf(this.#tool, this.#input);
     if (this.#big || workspace === undefined || raw === null || raw.targets > MAX_TARGETS) return none;
     const env = envOf(this.#ctx.platform);
     if (!(await answered(probesOf(raw.raw, workspace, this.#ctx.requestHome, env), env))) return none;
-    const cwd = cwdOf(this.#ctx, env);
-    return { spelled: spellingOf(this.#tool, this.#input, this.#ctx, env, cwd), cwd };
+    const { cwd, resolved } = cwdOf(this.#ctx, env);
+    return { spelled: spellingOf(this.#tool, this.#input, this.#ctx, env, cwd), cwd, resolved };
   }
 
   /**
@@ -473,7 +477,7 @@ export async function pathRuleHit(rules: readonly Rule[], s: Session, tool: stri
   if (applicable.length === 0) return undefined;
   const env = envOf(ctx.platform);
   const fold = foldFor(env.platform);
-  const { spelled, cwd } = await paths.spelling();
+  const { spelled, cwd, resolved } = await paths.spelling();
   // The workspace as given, normalised: a search spelled through it (a link to the real path) is inside it too.
   const given = ctx.workspace === undefined || cwd === undefined ? undefined : (cliResolve(ctx.workspace, cwd, ctx.home ?? "", env) ?? undefined);
   const lexical = spelled === null ? [] : applicable.map((r) => lexicalCached(split(r.command)!.path, cwd, ctx.home, env, given));
@@ -494,7 +498,9 @@ export async function pathRuleHit(rules: readonly Rule[], s: Session, tool: stri
       const p = patternCached(l, l.folder === undefined ? undefined : real.get(l.folder), env, fold);
       lifted = true;
       for (const views of spelled.targets) {
-        const hit = views.find((v) => [v.cli, v.real, ...(v.walked === undefined ? [] : [v.walked])].some((x) => reaches(p, fold(x), spelled.search, env)));
+        // A workspace that does not resolve leaves a search's place unknown: a folder-less rule meets it (fail closed).
+        const unplaced = spelled.search && !resolved && l.anywhere !== undefined;
+        const hit = unplaced ? views[0] : views.find((v) => [v.cli, v.real, ...(v.walked === undefined ? [] : [v.walked])].some((x) => reaches(p, fold(x), spelled.search, env)));
         if (hit === undefined) continue;
         const t = targetOf(hit);
         const named = `tool:${tool}(${t.path})`;
