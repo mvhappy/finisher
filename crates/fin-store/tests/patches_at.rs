@@ -506,7 +506,10 @@ fn a_catch_up_cut_by_max_bytes_equals_one_page() {
     let e = env();
     let s = store(&e);
     let (_, all) = s.patches_page_at(MAIN, 0, ALL, ALL).unwrap();
-    let (_, mut got) = s.patches_page_at(MAIN, 0, ALL, 0).unwrap();
+    let (_, mut got) = s
+        .patches_page_at(MAIN, 0, ALL, json_len(&all[0]) + json_len(&all[1]))
+        .unwrap();
+    assert_eq!(got.len(), 2);
     damage(&s, 1);
     let mut pages = 1;
     loop {
@@ -522,4 +525,21 @@ fn a_catch_up_cut_by_max_bytes_equals_one_page() {
     }
     assert!(pages >= 3, "{pages}");
     assert_eq!(got, all);
+}
+
+#[test]
+fn a_head_the_store_cannot_catch_up_with_is_the_pages_error() {
+    let e = env();
+    let s = store(&e);
+    s.patches_page_at(MAIN, 0, 2, ALL).unwrap();
+    // The head row is replaced by one the store cannot read, as another writer's broken commit.
+    let conn = Connection::open(s.db_path()).unwrap();
+    conn.execute(
+        "UPDATE txs SET record_bytes = X'7B6E6F74206A736F6E', tx_hash = 'other' WHERE branch = ?1 AND seq = 6",
+        params![MAIN],
+    )
+    .unwrap();
+    drop(conn);
+    assert!(s.project_at(MAIN, 2).is_err());
+    assert!(s.patches_page_at(MAIN, 2, 1, ALL).is_err());
 }

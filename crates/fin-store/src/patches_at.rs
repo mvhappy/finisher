@@ -68,7 +68,8 @@ impl Store {
     /// (same branch, rev and generation, and the same record at `after`: #366), else
     /// [`Store::project_at`]'s, whose errors are then this call's: `REV_UNAVAILABLE {reason:
     /// folded}` when the store can no longer rebuild it (after a compaction); a page that
-    /// continues another does not read below its start. Each record is then replayed as the store replays its history, from its raw
+    /// continues another reads no record at or below its start (they were read by the page
+    /// that ended there). Each record is then replayed as the store replays its history, from its raw
     /// row: no record past the one that does not fit is replayed or decoded, and nothing is
     /// written (no pending diff is filled).
     pub fn patches_page_at(
@@ -83,7 +84,13 @@ impl Store {
         if db::latest_rev(&self.conn, &id)?.is_none() {
             return Err(branch_not_found(branch).into());
         }
-        let head = self.head_of(&id);
+        // As `project_at` does: a head the store cannot catch up with is this call's error
+        // (`head_of` would answer the cached one), so a kept start state never hides it.
+        let head = {
+            let mut heads = self.heads.borrow_mut();
+            crate::refresh(&self.conn, &mut heads, &id)?;
+            heads.get(&id).map_or(0, |h| h.rev)
+        };
         let through = after.saturating_add(limit.max(1)).min(head);
         let generation = history::generation(&txn, &id)?;
         let mut page = Vec::new();
