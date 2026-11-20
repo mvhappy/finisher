@@ -491,7 +491,8 @@ impl Store {
             identities: Vec::new(),
             rehashed: Vec::new(),
         };
-        let settle_by = std::time::Instant::now() + super::settle::SETTLE_CAP;
+        use super::settle::Clock as _;
+        let settle_by = super::settle::RealClock.mono() + super::settle::SETTLE_CAP;
         for f in &spec.files {
             let path = dir.join(&f.name);
             let before = identity(&f.name, &path).map_err(|e| match e.kind() {

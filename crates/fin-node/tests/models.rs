@@ -796,73 +796,133 @@ fn a_rewrite_in_the_recording_tick_is_caught() {
     assert_eq!(probes(&fx.root), 0);
 }
 
+/// A clock that moves only when slept on (#338): mono from 0, wall from `wall`.
+struct FakeClock {
+    mono: Duration,
+    wall: i64,
+}
+
+impl settle::Clock for FakeClock {
+    fn mono(&mut self) -> Duration {
+        self.mono
+    }
+    fn wall_ns(&mut self) -> i64 {
+        self.wall
+    }
+    fn sleep(&mut self, d: Duration) {
+        self.mono += d;
+        self.wall += d.as_nanos() as i64;
+    }
+}
+
+const SEC: i64 = 1_000_000_000;
+
 /// #338: `settle` ends when the filesystem stamps a newer change time, however many polls that
 /// takes (independent of the filesystem's granularity).
 #[test]
 fn settle_waits_for_a_newer_stamp() {
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let mut clock = FakeClock {
+        mono: Duration::ZERO,
+        wall: 100 * SEC,
+    };
     let mut polls = 0;
     let mut stamp = || {
         polls += 1;
-        Some(if polls <= 4 { 100 } else { 101 })
+        Some(if polls <= 4 { 100 * SEC } else { 100 * SEC + 1 })
     };
-    assert!(settle::settle_with(100, 100, deadline, &mut stamp));
+    assert!(settle::settle_with(
+        100 * SEC,
+        100 * SEC,
+        Duration::from_secs(3),
+        &mut stamp,
+        &mut clock
+    ));
     assert_eq!(polls, 5, "the same tick four times, then a newer one");
+    assert_eq!(clock.mono, Duration::from_millis(4));
 }
 
-/// #338: a stamp that never passes the file's, or no stamp at all, ends at the deadline (or once
-/// the wall clock is past the file's times plus the fallback margin), never at once.
+/// #338: what ends the wait when the stamp never passes the file's, or there is none.
 #[test]
-fn settle_falls_back_at_its_deadline() {
-    let now_ns = || {
-        SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos() as i64
+fn settle_falls_back_to_the_wall_clock_within_its_deadline() {
+    let deadline = Duration::from_secs(3);
+    // A change time in the future (a clock step): polled until the deadline, then given up.
+    let mut clock = FakeClock {
+        mono: Duration::ZERO,
+        wall: 100 * SEC,
     };
     let mut polls = 0;
-    let started = std::time::Instant::now();
-    let deadline = started + Duration::from_millis(50);
-    // A change time in the future (a clock step): the same stamp every poll.
-    let future = now_ns() + 60_000_000_000;
-    assert!(!settle::settle_with(future, future, deadline, &mut || {
+    let future = 160 * SEC;
+    let mut same = || {
         polls += 1;
         Some(future)
-    }));
-    assert!(
-        polls >= 2,
-        "polled until the deadline, not given up at once"
-    );
-    assert!(started.elapsed() >= Duration::from_millis(50));
-    // No stamp (the probe cannot be written): the wall clock decides; a file long settled
-    // returns at once, a fresh one waits for the margin (bounded by the deadline).
-    let start = std::time::Instant::now();
+    };
+    assert!(!settle::settle_with(
+        future, future, deadline, &mut same, &mut clock
+    ));
+    assert!(polls > 2_000, "polled every ms until the deadline: {polls}");
+    assert_eq!(clock.mono, deadline);
+    // No stamp: a file long settled returns at once, with no sleep.
+    let mut clock = FakeClock {
+        mono: Duration::ZERO,
+        wall: 100 * SEC,
+    };
+    assert!(!settle::settle_with(
+        10 * SEC,
+        10 * SEC,
+        deadline,
+        &mut || None,
+        &mut clock
+    ));
+    assert_eq!(clock.mono, Duration::ZERO);
+    // No stamp, a fresh file: until its times plus the 2 s margin.
+    let mut clock = FakeClock {
+        mono: Duration::ZERO,
+        wall: 100 * SEC,
+    };
+    assert!(!settle::settle_with(
+        100 * SEC,
+        99 * SEC,
+        deadline,
+        &mut || None,
+        &mut clock
+    ));
+    assert_eq!(clock.wall, 102 * SEC);
+    // ... bounded by the deadline.
+    let mut clock = FakeClock {
+        mono: Duration::ZERO,
+        wall: 100 * SEC,
+    };
+    let short = Duration::from_millis(80);
+    assert!(!settle::settle_with(
+        100 * SEC,
+        100 * SEC,
+        short,
+        &mut || None,
+        &mut clock
+    ));
+    assert_eq!(clock.mono, short);
+    // A missing change time (0) asks no stamp and goes to the fallback (mtime).
+    let mut clock = FakeClock {
+        mono: Duration::ZERO,
+        wall: 100 * SEC,
+    };
+    let mut asked = false;
     assert!(!settle::settle_with(
         0,
-        0,
-        start + Duration::from_secs(10),
-        &mut || None
+        100 * SEC,
+        deadline,
+        &mut || {
+            asked = true;
+            Some(1)
+        },
+        &mut clock
     ));
-    assert!(start.elapsed() < Duration::from_secs(1));
-    let start = std::time::Instant::now();
-    let fresh = now_ns();
-    assert!(!settle::settle_with(
-        fresh,
-        fresh,
-        start + Duration::from_millis(80),
-        &mut || None
-    ));
-    assert!(
-        start.elapsed() >= Duration::from_millis(80),
-        "waited for the margin up to the deadline"
-    );
+    assert!(!asked);
+    assert_eq!(clock.wall, 102 * SEC);
     // The real probe leaves nothing behind.
     let tmp = tempfile::tempdir().unwrap();
-    assert!(settle::settle(
-        tmp.path(),
-        0,
-        0,
-        std::time::Instant::now() + Duration::from_secs(1)
-    ));
+    use settle::Clock as _;
+    let by = settle::RealClock.mono() + Duration::from_secs(1);
+    assert!(settle::settle(tmp.path(), 1, 1, by));
     assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
 }
