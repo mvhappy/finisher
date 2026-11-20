@@ -1262,9 +1262,10 @@ then skips the hash. A probe here: a 30 kB rewrite between two `chmod`s kept all
 spec sub-project 8 (8C Decision 10, the model store's identity).
 
 **Steps.**
-- [ ] Test first: a file whose identity is recorded and then rewritten in place (same size) at once
-  is hashed again and fails (deterministic: no sleep between record and rewrite); the flaky test
-  passes in a `--release` loop.
+- [x] Test first: `settle_with` over injected stamps (the same tick k times, then newer; a stamp
+  that never passes; none), and as a smoke test a 50-run store-level loop recording an identity
+  and rewriting the file at once (fails without the fix: `after_job` answered Ok); the flaky test
+  passes 30 of 30 in a `--release` loop.
 - [ ] The fix (decision 1).
 - [ ] Spec note "Design (2026-11-20, #338)".
 
@@ -1294,4 +1295,11 @@ spec sub-project 8 (8C Decision 10, the model store's identity).
 4. The settle lives in `models/settle.rs` (`store.rs` is near its line cap). Tests: a 50-run
    store-level loop (verify and `after_job`) with no sleep between record and rewrite; no probe
    left; a stale probe swept; the cap gives up. No escalation.
-
+5. Review (2026-11-20, design review 2): an in-flight write or a handle held across the check by
+   a writer with `finisherd`'s rights is Decision 10's residual, documented, not fixed. When the
+   probe cannot be stamped or no newer stamp comes, the wall clock must pass `max(ctime, mtime)
+   + 2 s` (no stored-shape change, no "untrusted" mode: `after_job` would fail every job).
+6. One deadline per verification (3 s for all its files), not per file.
+7. `settle_with` takes the stamp as a closure so the tests do not depend on the filesystem's
+   granularity; the filesystem loop stays as a smoke test. The spec claim is qualified ("for a
+   write completed before the check") with the residuals.

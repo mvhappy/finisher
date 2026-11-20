@@ -796,18 +796,73 @@ fn a_rewrite_in_the_recording_tick_is_caught() {
     assert_eq!(probes(&fx.root), 0);
 }
 
-/// #338: a change time the probe never passes (a clock step) gives up at the cap, leaving no probe.
+/// #338: `settle` ends when the filesystem stamps a newer change time, however many polls that
+/// takes (independent of the filesystem's granularity).
 #[test]
-fn settle_gives_up_at_its_cap() {
-    let tmp = tempfile::tempdir().unwrap();
+fn settle_waits_for_a_newer_stamp() {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let mut polls = 0;
+    let mut stamp = || {
+        polls += 1;
+        Some(if polls <= 4 { 100 } else { 101 })
+    };
+    assert!(settle::settle_with(100, 100, deadline, &mut stamp));
+    assert_eq!(polls, 5, "the same tick four times, then a newer one");
+}
+
+/// #338: a stamp that never passes the file's, or no stamp at all, ends at the deadline (or once
+/// the wall clock is past the file's times plus the fallback margin), never at once.
+#[test]
+fn settle_falls_back_at_its_deadline() {
+    let now_ns = || {
+        SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos() as i64
+    };
+    let mut polls = 0;
     let started = std::time::Instant::now();
-    assert!(!settle::settle(
-        tmp.path(),
-        i64::MAX,
-        Duration::from_millis(50)
+    let deadline = started + Duration::from_millis(50);
+    // A change time in the future (a clock step): the same stamp every poll.
+    let future = now_ns() + 60_000_000_000;
+    assert!(!settle::settle_with(future, future, deadline, &mut || {
+        polls += 1;
+        Some(future)
+    }));
+    assert!(
+        polls >= 2,
+        "polled until the deadline, not given up at once"
+    );
+    assert!(started.elapsed() >= Duration::from_millis(50));
+    // No stamp (the probe cannot be written): the wall clock decides; a file long settled
+    // returns at once, a fresh one waits for the margin (bounded by the deadline).
+    let start = std::time::Instant::now();
+    assert!(!settle::settle_with(
+        0,
+        0,
+        start + Duration::from_secs(10),
+        &mut || None
     ));
-    assert!(started.elapsed() < Duration::from_secs(2));
+    assert!(start.elapsed() < Duration::from_secs(1));
+    let start = std::time::Instant::now();
+    let fresh = now_ns();
+    assert!(!settle::settle_with(
+        fresh,
+        fresh,
+        start + Duration::from_millis(80),
+        &mut || None
+    ));
+    assert!(
+        start.elapsed() >= Duration::from_millis(80),
+        "waited for the margin up to the deadline"
+    );
+    // The real probe leaves nothing behind.
+    let tmp = tempfile::tempdir().unwrap();
+    assert!(settle::settle(
+        tmp.path(),
+        0,
+        0,
+        std::time::Instant::now() + Duration::from_secs(1)
+    ));
     assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
-    // A change time in the past is passed at once.
-    assert!(settle::settle(tmp.path(), 0, Duration::from_millis(50)));
 }
