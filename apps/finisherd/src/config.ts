@@ -275,6 +275,33 @@ export function readMediaSettings(serverData: string): { cacheMaxGiB?: number; e
 }
 
 /**
+ * `settings.json` `analysis.models.autoFetch` (8C Decision 11, owner question 5 (a)): fetch the
+ * models an analysis needs without being asked (default `true`). `false` makes a missing model
+ * `MODEL_MISSING` with the fetch command as its fix. A present file that cannot be used, or a
+ * value that is not a boolean, is `error` (the caller keeps what it has, or before any good
+ * read fetches nothing unasked).
+ */
+export function readAnalysisSettings(serverData: string): { autoFetch?: boolean; error?: string } {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(settingsPath(serverData), "utf8"));
+  } catch (e) {
+    return (e as { code?: unknown }).code === "ENOENT" ? { autoFetch: true } : { error: (e as Error).message ?? String(e) };
+  }
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return { error: "settings must be a JSON object" };
+  const analysis = (raw as { analysis?: unknown }).analysis;
+  if (analysis === undefined) return { autoFetch: true };
+  if (analysis === null || typeof analysis !== "object" || Array.isArray(analysis)) return { error: "analysis must be an object" };
+  const models = (analysis as { models?: unknown }).models;
+  if (models === undefined) return { autoFetch: true };
+  if (models === null || typeof models !== "object" || Array.isArray(models)) return { error: "analysis.models must be an object" };
+  const on = (models as { autoFetch?: unknown }).autoFetch;
+  if (on === undefined) return { autoFetch: true };
+  if (typeof on !== "boolean") return { error: "analysis.models.autoFetch must be true or false" };
+  return { autoFetch: on };
+}
+
+/**
  * `settings.json`'s raw `privacy` section (plan D, Decision 8): `privacy` is what the file
  * holds (`undefined` when the file or the key is absent); `error` says why a present file can't
  * be used (unreadable, invalid JSON, not an object), which keeps the last good privacy

@@ -48,6 +48,7 @@ import { committedOf } from "../history.ts";
 import { ARGS_HASH_HEADER, type Matched } from "./cli/attribution.ts";
 import { resumeDenied } from "./child-resume.ts";
 import type { SessionTx } from "./store-tables.ts";
+import { planRefusal } from "./job-policy.ts";
 
 /** What reach reads of the agent store (`AgentStore` is one). */
 export interface SessionSource {
@@ -383,7 +384,11 @@ export function agentChainHooks(deps: AgentHookDeps): ChainHooks {
     authorize: (tag, principal, resolved) =>
       (SESSION_REFUSED_RPCS.has(tag) || SESSION_PEOPLE_READS.has(tag)) && deps.reach.covers(principal)
         ? Effect.fail(refusedToSessions(tag))
-        : childCheck(tag, principal, resolved.payload, deps),
+        : Effect.andThen(childCheck(tag, principal, resolved.payload, deps), () => {
+            // 7G Task 13: a plan session's render is the mode's refusal, ahead of the escalations (`job-policy.ts`).
+            const refused = planRefusal(tag, principal, resolved.payload, (p) => deps.reach.sessionOf(p));
+            return refused === undefined ? Effect.void : Effect.fail(refused);
+          }),
     authorOf: (principal) => {
       const s = deps.reach.sessionOf(principal);
       return s === undefined ? undefined : sessionAuthor(s);

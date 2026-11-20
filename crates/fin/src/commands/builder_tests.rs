@@ -284,3 +284,101 @@ fn a_canonicalized_fresh_commit_keeps_the_planned_echo() {
     assert_eq!(*backend.reads.borrow(), 1, "{doc}");
     assert_eq!(doc["resolved"]["at"], "0", "{doc}");
 }
+
+/// An empty project at rev 1 whose key commits while this attempt plans: `tx.get` answers
+/// `Unknown` once, then `committed`. Nothing is ever sent.
+struct Racing {
+    committed: CommittedTx,
+    asked: RefCell<usize>,
+}
+
+impl Backend for Racing {
+    fn snapshot(&self, _branch: &str) -> Result<Snapshot, CoreError> {
+        Ok(Snapshot {
+            rev: 1,
+            project: new_project("p".into(), "P".into(), Rational::from_int(30))?,
+            generation: None,
+        })
+    }
+    fn commit(&self, _tx: &Tx, _generation: Option<&Value>) -> Result<CommittedTx, CoreError> {
+        unreachable!("a committed key is never sent again")
+    }
+    fn tx_get(&self, _tx_id: &str) -> Result<TxLookup, CoreError> {
+        *self.asked.borrow_mut() += 1;
+        Ok(match *self.asked.borrow() {
+            1 => TxLookup::Unknown,
+            _ => TxLookup::Committed(Box::new(self.committed.clone())),
+        })
+    }
+    fn project_call(&self, _tag: &str, _payload: Value) -> Result<Value, CoreError> {
+        unreachable!()
+    }
+    fn rebuild(&self) -> Result<(Value, bool), CoreError> {
+        unreachable!()
+    }
+    fn probe(&self, _path: &Path) -> Result<Probed, CoreError> {
+        unreachable!()
+    }
+    fn create_project(
+        &self,
+        _dir: &Path,
+        _name: &str,
+        _rate: Rational,
+        _idem: Option<&str>,
+    ) -> Result<Value, CoreError> {
+        unreachable!()
+    }
+    fn open_project(&self, _dir: &Path, _relocate: bool) -> Result<Value, CoreError> {
+        unreachable!()
+    }
+}
+
+/// A keyed write whose plan fails (bad input, or a step that cannot plan) looks its key up
+/// once more before answering the failure: committed meanwhile, that commit is the answer.
+#[test]
+fn keyed_plan_error_looks_again() {
+    let set = |at: Option<&str>| {
+        Write::Edit(Edit::Keyframe(keyframe::KeyframeCmd::Set(
+            keyframe::SetArgs {
+                item: "c9".into(),
+                path: "opacity".into(),
+                at: at.map(Into::into),
+                key: None,
+                value: "0.5".into(),
+                interp: None,
+            },
+        )))
+    };
+    // No --at or --key: USAGE; c9 is not in the project: NOT_FOUND.
+    for (step, code) in [(set(None), "USAGE"), (set(Some("1s")), "NOT_FOUND")] {
+        let hash = args_hash(&[input(&step)]);
+        let committed: CommittedTx = serde_json::from_value(json!({
+            "rev": 2,
+            "tx": { "txId": "k", "author": author(), "branch": "main", "baseRev": 1,
+                    "schemaVersion": fin_core::SCHEMA_VERSION, "argsHash": hash,
+                    "ops": [{ "op": "keyframe.set", "item": "c9", "path": "opacity",
+                              "key": "kf1", "at": "1", "value": 0.5, "interp": { "type": "linear" } }] },
+            "bindings": {},
+            "diff": { "changes": [], "shifts": [] },
+        }))
+        .unwrap();
+        let plain = Racing {
+            committed: committed.clone(),
+            asked: RefCell::default(),
+        };
+        let e = write(&plain, &Globals::default(), step.clone()).unwrap_err();
+        assert_eq!(e.code, code, "{e:?}");
+        let backend = Racing {
+            committed,
+            asked: RefCell::default(),
+        };
+        let globals = Globals {
+            idem_key: Some("k".into()),
+            ..Globals::default()
+        };
+        let doc = write(&backend, &globals, step).unwrap_or_else(|e| panic!("{code}: {e:?}"));
+        assert_eq!(doc["rev"], 2, "{doc}");
+        assert_eq!(doc["resolved"]["key"], "kf1", "{doc}");
+        assert_eq!(*backend.asked.borrow(), 2);
+    }
+}

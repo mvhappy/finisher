@@ -1110,3 +1110,84 @@ part: in `archiveIfFinished`, a failed restore followed by a failed branch read 
 7. Tests (fake engine port as in `reviews-rewound.test.ts`, the plan stubbed to 4,097 open origins): decide rejecting 4,097 with the second drop write failing `HISTORY_REWOUND`: two writes (4,096 + 1) with the same `sourceGeneration`, `REVIEW_STALE {rewound}`, no decision stored, one event with the first record's txId; then `pending` on a first-record origin sends an `undrops` naming it; `close {rejected}` with the same failure: open, event recorded, a retried close sends only the remaining origin and the item becomes `rejected`; the first record failing: no event; exactly 4,096 ids: one write.
 8. The reviewer's non-blocking point, in #355: give the cached plan and the fresh plan (`Planner.standing`/`planner.now`) distinct generation tokens and assert the fresh one is sent (not the cached) for merge, close and decide.
 Escalation: none (the follow-up #375 asks the owner whether the limit is accepted for good).
+
+## Task #357: specialist co-writers may run `auto` (arch D42) — tier: sonnet
+
+**Why.** After #306/#307 no shipped child role could run `auto` (only `editor`, which no role may
+spawn), so a co-writer never auto-merged its own item and the per-author auto-merge gates applied
+to the parent only.
+
+**Decided (owner, 2026-11-20, decision comment on #357):** `caption-stylist`, `colourist` and
+`mixer` get `modeCeiling: auto`; their `defaultMode` stays `draft`, and a child never exceeds its
+parent's mode. As co-writers they then auto-merge their own work through the per-author gate.
+`fixer`, `clip-finder` and `critic` stay capped at `draft`. No design review: the owner decided
+the design; the change is the three role files, the spec's role list and tests.
+
+**Files.** `apps/finisherd/src/agent/roles/{caption-stylist,colourist,mixer}.json`; sub-project 7
+§6 roles "As built (7B)" ceilings line ("Design (2026-11-20, #357)"); tests: the roles test's
+ceilings, and a co-writer specialist in `auto` that auto-merges its own author item and never the
+parent's or another co-writer's (`notOwnBranch`), plus a `draft` parent's specialist child capped
+at `draft`.
+
+## Task #363: a replayed matte job answered or refused from the log leaves no pre-crash file — tier: sonnet
+
+**Why.** `media.matteEncode`'s `onSucceeded` (`apps/finisherd/src/jobs/kinds/media.matteEncode.ts`)
+places `out/matte.mp4` into `assets/` under its content name, then commits. A run that dies after
+placing and before committing leaves the file; its replay (`ctx.rerun`) reads the log first, and
+when the log answers (another attempt's record) or refuses (another scope's, #351) it returns
+before placing, so the cleanup (`removeUnreferenced`, which runs only after a placement) never
+learns the file's name and the file stays.
+
+**Files.** `apps/finisherd/src/jobs/kinds/media.matteEncode.ts`; `apps/finisherd/test/media-matte.test.ts`;
+spec sub-project 6 matte (6D Task 17), sub-project 5 §3.8 (the #351 note's known gap).
+
+**Steps** (superseded by design review 2 below)**.**
+- [ ] Test first (hook level): a record of another attempt under the `txId`, this job's own bytes
+  already in `assets/` under their content name (the run that died), `rerun: true`: answered from
+  the log, and its file is gone; the same with a refusal (another branch's record): refused, file
+  gone; `rerun: false`: the file is left (a file this attempt did not create, review B1); a replay
+  answered by its own earlier commit keeps the file the record names.
+- [ ] On `ctx.rerun`, when the log answers or refuses, learn the file's name and remove it unless
+  an asset on any branch names it (`removeUnreferenced`).
+- [ ] Spec notes "Design (date, #363)", the #351 gap note resolved, plan ticked.
+
+**Open design points.**
+1. *How the replay learns the name.* (a) Place `out/matte.mp4` again (`placeMatte`: the
+   content-addressed write-once chain answers the existing file's name, `created: false`, or
+   writes it), then `removeUnreferenced` (it keeps a file any asset names). Costs one copy, only on
+   a replay that the log answers. (b) Hash `out/matte.mp4` in JS (`blake3Hex` takes a whole
+   buffer; a matte can be large) to get the name without writing. (c) Persist the placed name
+   before the commit (the job's checkpoint or `extra`) so the replay reads it. **Recommend (a)**:
+   no new API or state, streams in Rust.
+2. *A replay answered by its own earlier commit.* The record names the same content path, so
+   `removeUnreferenced` keeps it. **Recommend:** no special case.
+
+**Decided (design review, 2026-11-20):**
+1. (a): the replay places `out/matte.mp4` again to learn its name (a hook cannot persist state;
+   `restart.ts` keeps a `phase: hooks` job's folder, so the file is there).
+2. On `ctx.rerun`, every exit that did not place (the log's answer or refusal, `anotherBranch`, a
+   failed `txGet`, no caller) runs the cleanup.
+3. Best effort: the re-placement and removal never change the answer or the error.
+4. The log answering with the same path (its own earlier commit) keeps the file without a scan.
+5. `created: true` as before (`placed.created || ctx.rerun`): the hook runs in the project's turn,
+   so no other job is between its placement and its commit.
+6. Also: `placeMatte` removes its temp file when the copy fails. Tests use other bytes for the
+   orphan than for the record; a restart test with a record committed between the two engines;
+   not covered (spec note): a job that ends outside its hook after placing, a pre-crash file whose
+   job folder is gone.
+7. No escalation.
+
+**Decided (design review 2, 2026-11-20; supersedes 1–5 above, 6's temp removal stands):** the
+independent review found that the hook's cleanup could unlink a file an asset still names
+(stored path aliases; a project write between the scan and the unlink; a record undone on its
+branch, as the scan reads heads only) and could turn a known answer into `JOB_TIMEOUT`. The hook
+has neither the whole log, nor the project's write lock, nor time for it, so:
+1. `forgetPreCrash` does not land; #363 lands only `placeMatte`'s temp removal on a failed copy.
+2. Tests pin the safe behaviour: a part-way copy failure leaves no temp file; a replay answered by
+   its own record, or refused for another branch, keeps the file of a record whose add was undone.
+3. The orphan stays a known gap (spec notes); #363 stays open, rescoped to a conservative sweep
+   (project open, under the commit lock, removing `assets/matte-*.mp4` that no `asset.add` in the
+   log names on any branch; paths resolved; doubt keeps), which needs the owner's agreement
+   before it is built (it deletes files in the project folder).
+4. A new issue (#388) for the 6D failed-commit cleanup (`removeUnreferenced`: path string compare, no
+   lock against project commits, heads-only scan with `|| ctx.rerun`).

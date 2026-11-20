@@ -16,6 +16,7 @@ pub const AGENT7G_COMMANDS: &[Command] = &[
         summary: "your role's skill topics (slug, summary); with a topic, its text",
         write: false,
         mutates: false,
+        composable: false,
         schema: || schema_of::<GuideArgs>("guide"),
     },
 ];
