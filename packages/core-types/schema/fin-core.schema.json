@@ -4355,6 +4355,23 @@
       ],
       "type": "string"
     },
+    "DecoderUsed": {
+      "additionalProperties": false,
+      "description": "The backend that decoded the original, and its class.",
+      "properties": {
+        "backend": {
+          "type": "string"
+        },
+        "class": {
+          "$ref": "#/$defs/VendorClass"
+        }
+      },
+      "required": [
+        "backend",
+        "class"
+      ],
+      "type": "object"
+    },
     "DefaultValue": {
       "anyOf": [
         {
@@ -6641,6 +6658,159 @@
       ],
       "type": "object"
     },
+    "FeedColour": {
+      "additionalProperties": false,
+      "description": "A feed's colour: always Rec.709 primaries, sRGB-encoded, full range (Decision 13).",
+      "properties": {
+        "primaries": {
+          "$ref": "#/$defs/Primaries"
+        },
+        "range": {
+          "$ref": "#/$defs/Range"
+        },
+        "transfer": {
+          "$ref": "#/$defs/Transfer"
+        }
+      },
+      "required": [
+        "primaries",
+        "transfer",
+        "range"
+      ],
+      "type": "object"
+    },
+    "FeedFormat": {
+      "description": "A feed's pixels.",
+      "oneOf": [
+        {
+          "const": "rgb8",
+          "description": "R′, G′, B′ per pixel.",
+          "type": "string"
+        },
+        {
+          "const": "gray8",
+          "description": "BT.709 luma per pixel.",
+          "type": "string"
+        }
+      ]
+    },
+    "FeedGpu": {
+      "additionalProperties": false,
+      "description": "The GPU a feed is computed on (module docs): the adapter's backend, name and PCI ids,\nwhether it is a CPU adapter, and its driver's identity. Software adapters (lavapipe, WARP)\nhave one too.",
+      "properties": {
+        "backend": {
+          "type": "string"
+        },
+        "device": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "driverId": {
+          "description": "16 lower-case hex digits: the compositor's driver identity, or for an adapter without\ndriver strings the digest of its backend, name and OS build (module docs).",
+          "type": "string"
+        },
+        "name": {
+          "description": "The adapter's name as the backend reports it.",
+          "type": "string"
+        },
+        "software": {
+          "type": "boolean"
+        },
+        "vendor": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "backend",
+        "name",
+        "vendor",
+        "device",
+        "software",
+        "driverId"
+      ],
+      "type": "object"
+    },
+    "FeedMeta": {
+      "additionalProperties": false,
+      "description": "`feed.json` (module docs of [`crate::frames`]): the facts of a feed a reader needs.",
+      "properties": {
+        "chunkFrames": {
+          "description": "Frames in every chunk but the last.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "colour": {
+          "$ref": "#/$defs/FeedColour"
+        },
+        "decoder": {
+          "$ref": "#/$defs/DecoderUsed"
+        },
+        "format": {
+          "$ref": "#/$defs/FeedFormat"
+        },
+        "frames": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "gpu": {
+          "$ref": "#/$defs/FeedGpu"
+        },
+        "height": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "outOfRange": {
+          "description": "Requested times not shown from inside the video ([`crate::frames::out_of_range`]).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rotationApplied": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Rotation"
+            }
+          ],
+          "description": "The source's rotation, applied to every frame (frames are upright)."
+        },
+        "toneMapped": {
+          "$ref": "#/$defs/ToneMapped"
+        },
+        "version": {
+          "description": "[`FEED_VERSION`].",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "width": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "width",
+        "height",
+        "format",
+        "colour",
+        "frames",
+        "chunkFrames",
+        "outOfRange",
+        "rotationApplied",
+        "decoder",
+        "gpu"
+      ],
+      "type": "object"
+    },
     "FeedRef": {
       "additionalProperties": false,
       "description": "The audio (or frame) feed the analyzer read: 6C's `pcm16m` key and stage versions\n(media §7.2: stage version `<recipe>.<RENDER_VERSION>.<AUDIO_VERSION>`) and the decoder\nclass that produced the samples. Shared with `fin-plugin-api`'s host calls.",
@@ -7621,6 +7791,410 @@
       },
       "required": [
         "ssim"
+      ],
+      "type": "object"
+    },
+    "FramesParams": {
+      "additionalProperties": false,
+      "description": "`media.frames` v1's params: the feed of `source` the cache knows as `key`.",
+      "properties": {
+        "branch": {
+          "description": "The branch whose head names the asset (`main` when absent). Host only.",
+          "type": "string"
+        },
+        "chunks": {
+          "description": "The chunks the host planned ([`FramesPlan::chunks`]): the job's items, one each. A rate\nthat ends before its planned count (at the video's end) leaves the last ones empty.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "decoderClass": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/VendorClass"
+            }
+          ],
+          "description": "The vendor class the host expects the original's decoder to have (part of the key)."
+        },
+        "display": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Size"
+            }
+          ],
+          "description": "The original's display size (`MediaInfo.video.display`), which the feed's size comes\nfrom ([`feed_size`]); the worker checks it against its source."
+        },
+        "format": {
+          "$ref": "#/$defs/FeedFormat"
+        },
+        "frames": {
+          "description": "The feed frames the host planned ([`sample_count`]); the items follow from it.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "gpu": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/FeedGpu"
+            }
+          ],
+          "description": "The GPU the host keyed the feed for; the worker fails `GPU_UNAVAILABLE {reason:\nadapterChanged, actual}` before writing anything when its own differs."
+        },
+        "key": {
+          "description": "[`frames_key`] of the fields above.",
+          "type": "string"
+        },
+        "maxSide": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "only": {
+          "description": "The chunks still to make (a retry after a crash); all of them when absent.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "projectId": {
+          "description": "The project that asked (host only).",
+          "type": "string"
+        },
+        "range": {
+          "$ref": "#/$defs/FramesRange"
+        },
+        "sample": {
+          "$ref": "#/$defs/FramesSample"
+        },
+        "source": {
+          "$ref": "#/$defs/FramesSource"
+        }
+      },
+      "required": [
+        "source",
+        "sample",
+        "maxSide",
+        "format",
+        "gpu",
+        "decoderClass",
+        "display",
+        "frames",
+        "chunks",
+        "key"
+      ],
+      "type": "object"
+    },
+    "FramesPlan": {
+      "additionalProperties": false,
+      "description": "What the plan answers: the params' planned fields and the job's items.",
+      "properties": {
+        "chunks": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "decoder": {
+          "type": "string"
+        },
+        "decoderClass": {
+          "$ref": "#/$defs/VendorClass"
+        },
+        "format": {
+          "$ref": "#/$defs/FeedFormat"
+        },
+        "frames": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "height": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "items": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "key": {
+          "type": "string"
+        },
+        "maxSide": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "width": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "key",
+        "decoder",
+        "decoderClass",
+        "maxSide",
+        "format",
+        "width",
+        "height",
+        "frames",
+        "chunks",
+        "items"
+      ],
+      "type": "object"
+    },
+    "FramesPlanRequest": {
+      "additionalProperties": false,
+      "description": "What the host plans a `media.frames` job from: the request, the GPU identity of the\ncapability report, and the original's probe.",
+      "properties": {
+        "decoders": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "display": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Size"
+            }
+          ],
+          "description": "`MediaInfo.video.display`, `.frames` and `MediaInfo.duration`."
+        },
+        "duration": {
+          "$ref": "#/$defs/Rational"
+        },
+        "fingerprint": {
+          "type": "string"
+        },
+        "format": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/FeedFormat"
+            }
+          ],
+          "description": "`rgb8` when absent."
+        },
+        "gpu": {
+          "$ref": "#/$defs/FeedGpu"
+        },
+        "maxSide": {
+          "description": "[`DEFAULT_FEED_SIDE`] when absent.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "range": {
+          "$ref": "#/$defs/FramesRange"
+        },
+        "sample": {
+          "$ref": "#/$defs/FramesSample"
+        },
+        "sourceCodec": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/VideoCodec"
+            }
+          ],
+          "description": "The original's video codec and the report's backends for it, in the order tried."
+        },
+        "sourceFrames": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "fingerprint",
+        "sample",
+        "gpu",
+        "sourceCodec",
+        "decoders",
+        "display",
+        "sourceFrames",
+        "duration"
+      ],
+      "type": "object"
+    },
+    "FramesRange": {
+      "additionalProperties": false,
+      "description": "A span of source seconds `[start, end)` (rates only).",
+      "properties": {
+        "end": {
+          "$ref": "#/$defs/Rational"
+        },
+        "start": {
+          "$ref": "#/$defs/Rational"
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "type": "object"
+    },
+    "FramesResult": {
+      "additionalProperties": false,
+      "description": "What `media.frames` v1 answers.",
+      "properties": {
+        "chunks": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "decoder": {
+          "$ref": "#/$defs/DecoderUsed"
+        },
+        "frames": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "gpu": {
+          "$ref": "#/$defs/FeedGpu"
+        },
+        "height": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "key": {
+          "type": "string"
+        },
+        "outOfRange": {
+          "description": "Requested times not shown from inside the video ([`crate::frames::out_of_range`]).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "toneMapped": {
+          "description": "An HDR source was tone-mapped to SDR.",
+          "type": "boolean"
+        },
+        "width": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "key",
+        "width",
+        "height",
+        "frames",
+        "chunks",
+        "outOfRange",
+        "decoder",
+        "gpu",
+        "toneMapped"
+      ],
+      "type": "object"
+    },
+    "FramesSample": {
+      "description": "Which frames a feed holds ([`crate::frames`]' sampling rules).",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "The frame `frame_at` shows at each time (source seconds, ≥ 0, at most 4,096).",
+          "properties": {
+            "times": {
+              "additionalProperties": false,
+              "properties": {
+                "times": {
+                  "items": {
+                    "$ref": "#/$defs/Rational"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "times"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "times"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Every `every_frames`-th presented frame (≥ 1), from the first.",
+          "properties": {
+            "stride": {
+              "additionalProperties": false,
+              "properties": {
+                "everyFrames": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "everyFrames"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "stride"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "`fps` times a second (0 < `fps` ≤ 60), through `frame_at`.",
+          "properties": {
+            "rate": {
+              "additionalProperties": false,
+              "properties": {
+                "fps": {
+                  "$ref": "#/$defs/Rational"
+                }
+              },
+              "required": [
+                "fps"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "rate"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "FramesSource": {
+      "additionalProperties": false,
+      "description": "The original a feed is made of: a project asset through the job's manifest.",
+      "properties": {
+        "asset": {
+          "type": "string"
+        },
+        "fingerprint": {
+          "description": "Its content fingerprint (the manifest's must be this, else `ASSET_CHANGED`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "fingerprint",
+        "asset"
       ],
       "type": "object"
     },

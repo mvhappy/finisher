@@ -5,6 +5,7 @@ import { Rpc } from "effect/rpc";
 import { Schema } from "effect";
 import { MediaListenPayload, MediaListenSuccess, MediaPcmPayload, MediaPcmSuccess, MediaWaveformPayload, MediaWaveformSuccess } from "./audio.ts";
 import { FinError } from "./errors.ts";
+import { MediaFramesPayload, MediaFramesSuccess } from "./media-frames.ts";
 import { MediaRenderPayload, MediaRenderSuccess, MediaTemplatesPayload, MediaTemplatesSuccess } from "./render.ts";
 import { AssetReprobePayload, AssetReprobeSuccess, MediaCacheGcPayload, MediaCacheGcSuccess, MediaCacheStatusSuccess, MediaCapabilitiesSuccess, MediaLookPayload, MediaLookSuccess, MediaMatteEncodePayload, MediaMatteEncodeSuccess, MediaPreviewFramesPayload, MediaPreviewFramesSuccess, MediaProbeDeepPayload, MediaProbeDeepSuccess, MediaProxyPayload, MediaProxyStatusPayload, MediaProxyStatusSuccess, MediaProxySuccess, MediaThumbsPayload, MediaThumbsSuccess, MediaUrlPayload, MediaUrlSuccess } from "./media.ts";
 import { FontsUrlPayload, MediaSvgVerdictPayload, MediaSvgVerdictSuccess } from "./media.ts";
@@ -27,6 +28,8 @@ export const MEDIA_RPCS = [
   Rpc.make("media.proxy.status", { payload: MediaProxyStatusPayload, success: MediaProxyStatusSuccess, error: FinError }),
   /** 6B-1 Task 15: thumbnails at source times, or the filmstrip, of a video asset. */
   Rpc.make("media.thumbs", { payload: MediaThumbsPayload, success: MediaThumbsSuccess, error: FinError }),
+  /** 6B-2 Task 16: an analysis frame feed of a video asset's original, computed on this machine's GPU (payloads in `media-frames.ts`). */
+  Rpc.make("media.frames", { payload: MediaFramesPayload, success: MediaFramesSuccess, error: FinError }),
   /** 6C Task 18: an asset's `pcm48` or `pcm16m` feed (payloads in `audio.ts`). */
   Rpc.make("media.pcm", { payload: MediaPcmPayload, success: MediaPcmSuccess, error: FinError }),
   /** 6C Task 19: an asset's waveform peaks (payloads in `audio.ts`). */

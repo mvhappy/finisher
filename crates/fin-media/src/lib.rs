@@ -12,6 +12,7 @@ pub mod cache;
 pub mod colour;
 pub mod export;
 pub mod format;
+pub mod frames;
 pub mod info;
 pub mod jobs;
 pub mod quality;
