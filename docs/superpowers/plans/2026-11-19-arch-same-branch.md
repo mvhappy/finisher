@@ -1,0 +1,174 @@
+# Architecture streams B and E: same-branch agents — Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development
+> (recommended) or superpowers:executing-plans to implement this plan task by task. Steps use
+> checkbox (`- [ ]`) syntax for tracking. Each task names a **model tier** for its implementer.
+
+*Stream E's tasks (2026-11-20, CET). Stream B's tasks (#305, #304, #339, #340) are on their own
+branches and join this file when they land; neither stream edits the other's sections.*
+
+**Spec:** `docs/specs/2026-11-01-finisher-architecture-design.md` §2 (rows D42, D43); sub-project 4
+§4.5, §4.9.3; sub-project 5 §8.1–§8.2; sub-project 7 §4.6, §5.1, §5.3, §5.4, §6.3, §6.5, §8.6.
+
+## Task #343: integration clippy clean again (fin-node `read_beneath`) — tier: sonnet
+
+Landed 2026-11-20. Cause: `read_beneath` was the one napi export not re-exported from
+`crates/fin-node/src/lib.rs`; napi-derive registers nothing under `cfg(test)`, so the lib-test
+lint saw it as dead. Fix: the `pub use` its siblings have (no lint allowance; the lib has
+`test = false`, so no native unit test).
+- [x] `cargo clippy -p fin-node --all-targets -- -D warnings` fails before, passes after; the
+  workspace run is clean.
+
+## Task #345: split `packages/fin-node/index.js` — tier: sonnet
+
+Landed 2026-11-20. The journal (its runtime counterpart of `journal.d.ts`), font manager,
+private files and server lock, probe and job commit, and test hooks move to modules beside it;
+`index.js` re-exports them. The export header that parked branches add to stays untouched.
+- [x] Guard `test/exports.test.ts`: every pre-split export keeps its name and kind (new ones
+  may appear); `journal.js` exports what `journal.d.ts` declares.
+
+## Task #306: branch writer membership (arch D42) — tier: opus
+
+**Why.** Arch D42: a branch has a set of writer sessions; a parent can add a child as a
+co-writer of its branch instead of forking (forking stays the default); `BRANCH_IN_USE` becomes a
+membership check. Today a session has one `rootBranch`; `claimRoot`
+(`apps/finisherd/src/agent/credentials.ts`) refuses any second live session on a root, and
+nothing reaches `openSession`'s `root` path (`agent.session.start` has no such field, a child's
+`ChildOpen` always gets a new branch). Review items, auto-merge gates and archiving per author
+are #307, not this task.
+
+**What exists to build on.** `openSession` opens a session on an existing branch
+(`OpenSession.root`, `claimRoot` before and again after the record). Branch reach
+(`agent/reach.ts` `#reach`) already keeps a co-rooted session's subtree: it skips another live
+session whose `rootBranch` equals its own. Every write carries its own session's author
+(`agent:<role>:<sessionId>`, `authorOf`); rollback undoes that author's units only, from
+`session_txs` rows of that session (`rollback.ts`). `session_txs` rows carry the writer's
+`sessionId` and a snapshot of its `rootBranch`. Budgets are per session, a child's carved from
+its parent's (`carve.ts`). `session_state.defaultBranch` starts at `rootBranch`.
+
+**Files.** `agent/credentials.ts` (`claimRoot` → membership check, `branchInUse` text);
+`agent/subagents.ts` (`childOf(parent, coWriter)`, `ChildOpen.root`); `agent/runtime.ts` (one
+argument at the `childOf` call: smallest additive edit, the file is on parked `sp7g-b3-batch` and
+`sp7g-d9-model`); `packages/contracts/src/agent.ts` (`AgentSessionStartPayload.coWriter`),
+generated types if the payload is generated; `agent/planner.ts` or the start handler (refusals
+below); `agent/review-link.ts` (decision 6); `crates/fin/src/commands/agent.rs`
+(`fin agent spawn --co-writer`); tests `apps/finisherd/test/agent-cowriter.test.ts` (new),
+`agent-credentials.test.ts` (`branch_in_use`), `agent-reach.test.ts` (co-rooted reach, which no
+test covers today), a `fin` arg test; spec sub-project 7 §5.1, §6.3, sub-project 4 §4.5 and
+§4.9.3 "Design (2026-11-20, #306)" notes.
+
+**Steps.**
+- [ ] Test first (`agent-cowriter.test.ts`, the runtime harness `agent-subagents.test.ts` uses):
+  a running parent spawns `{role, prompt, coWriter: true}`; the child's `rootBranch` is the
+  parent's root, no branch is created, `fin agent ls`/`ChildResult.branch` name the root; both
+  write the root, each as its own author; each one's rollback undoes only its own units; the
+  parent's other (forked) child's subtree is still refused to both; a third session started by a
+  person on that root (`OpenSession.root`) is `BRANCH_IN_USE`; after the parent ends, the
+  co-writer (interrupted by the cascade, not ended) still holds the branch; once every writer has
+  ended, the root is free again. Run: fails (`coWriter` unknown).
+- [ ] Reach test (`agent-reach.test.ts`): two co-rooted live sessions both reach the root and
+  each other's tries; a forked child's subtree is subtracted for both.
+- [ ] `claimRoot(projectId, root, joiner)` → the membership check (decision 3); `openSession`
+  passes the joiner's `parent`; the second look after the record runs the same rule.
+- [ ] `ChildOpen.root` and `childOf(parent, coWriter)`; contracts `coWriter`; refusals
+  (decision 2); `runtime.ts` passes `req.coWriter === true`.
+- [ ] `fin agent spawn --co-writer` → `coWriter: true`; `fin` test of the payload.
+- [ ] Decision 6 (review-link end) with its test.
+- [ ] Spec notes; doc comments (`credentials.ts` header "One live session per root branch",
+  `claimRoot`, `ChildOpen`, the payload).
+- [ ] `pnpm vitest run apps/finisherd/test/agent-*`, `cargo test -p fin`, typecheck, clippy;
+  then the full set and `pnpm e2e` (the server path changed).
+
+**Open design points.**
+1. *The membership record.* (a) Implicit: a branch's writers are the sessions, not ended, whose
+   `rootBranch` is that branch; a co-writer is a session whose `parent` has the same
+   `rootBranch` (derivable, no column). No migration; reach, `liveRoots`, rollback and
+   `session_txs` already key the right way. (b) An explicit `branch_writers {projectId, branch,
+   sessionId, addedBy, addedAt, leftAt}` table (agent migration 0013), the source of truth for
+   `claimRoot`, reach and #307's archive check. **Recommend (a)**: the session row already is the
+   record; (b) duplicates `rootBranch` and can disagree with it.
+2. *How a co-writer is added.* `agent.session.start {coWriter: true}` from a session principal
+   for its own child only (the spawn path; depth, live and `maxChildren` limits count it; budget
+   carved as for any child; mode at most the parent's; same harness and provider). It joins the
+   parent's **root** (not the parent's current default, which may be a try: a co-writer rooted at
+   a try would be subtracted from the parent's own reach). Refusals: `coWriter` from a person or
+   a non-session agent `SCOPE_DENIED {reason: noSession}` (as spawn); with `base`
+   `INVALID_REQUEST` (as spawn); a `plan` child `INVALID_REQUEST {field: coWriter, reason:
+   planMode}` (it would have no branch); a critic child on a root under review keeps
+   `openSession`'s existing `underReview` refusal. Alternatives: (b) also let a person add a
+   co-writer (`root` on the payload); (c) a separate `agent.session.share {child}` that moves an
+   existing child onto the parent's branch. **Recommend 2 as stated**: D42 names the parent
+   adding a child; (b)/(c) widen the contract.
+3. *`BRANCH_IN_USE` as a membership check.* Joining branch R is allowed only when the joiner's
+   parent is a live member of R (not ended, `rootBranch === R`); otherwise `BRANCH_IN_USE`
+   naming a live member (details unchanged). Both looks (before and after the record) apply it,
+   so a parent that ended in between leaves the join refused. A new root cannot be in use.
+4. *How a co-writer is removed.* (a) By its session's end only (`fin agent stop`, its own
+   `briefDone`, a cascade, a person's end); interrupted is still live, so still a member.
+   (b) An explicit `agent.session.leave` that ends its write reach without ending it. **Recommend
+   (a)**: a session with no branch has nothing to do; ending is the existing removal.
+5. *`session_txs` per branch.* Rows already carry the writer `sessionId` and the `rootBranch`
+   snapshot, so "per author within a branch" is `(projectId, rootBranch, sessionId)`.
+   (a) No schema change here; #307 adds an index if its queries need one. (b) Add an index on
+   `(projectId, rootBranch, sessionId)` now. **Recommend (a).**
+6. *A co-writer's end and `branchReady`.* `review-link.ts` `sessionEnded` emits `branchReady` for
+   the root when a session with records of its own ends; for a co-writer that fires while the
+   parent still writes the branch. (a) Suppress it while another writer of the root is live
+   (the branch is not ready while someone writes it); the last writer's end emits as today.
+   (b) Leave it to #307 (per-author review). **Recommend (a)**, small and in line with D42's
+   "archived only when no writer session is live".
+7. *Visibility.* (a) No new field: `Session.rootBranch` is the shared branch and `parent` says
+   who added it; `fin agent ls` shows the branch. (b) A `coWriter: true` on the session view and
+   the journal's `agent.session`. **Recommend (a)** (the journal module is on a parked branch).
+
+**Decided (design review, 2026-11-20):**
+1. Implicit membership: a branch's writers are the sessions, not ended, whose `rootBranch` is
+   it; no table, no migration (reach, `liveRoots`, `session_txs.rootBranch` and
+   `unmergedOfRoot` already key on it, so a second record could only disagree). `claimRoot`
+   reads `store.tree.liveRoots(projectId)`, the query reach uses, not a paged `store.list` that
+   stops at the first holder.
+2. As planned: `agent.session.start {coWriter: true}` from a session for its own child only; it
+   joins the parent's root (also its base), never the parent's current default; limits, carve,
+   mode ceiling and harness/provider rule as for any child; no person-side `root`, no
+   `agent.session.share`. A person's `coWriter: true` is `INVALID_REQUEST {field: coWriter,
+   reason: noParent}` in `rpc.ts` (a person holds `agent.run`: not a scope matter; mirrors
+   `{field: base, reason: subagent}`); a non-session agent is already `SCOPE_DENIED {noSession}`
+   (`childCheck`). The plan-mode refusal `INVALID_REQUEST {field: coWriter, reason: planMode}`
+   tests the planned mode (`childOf`, after `planner.plan`). `coWriter` with `base` is the
+   existing `base` refusal; `coWriter: false` is a fork.
+3. `claimRoot(projectId, root, joiner {id?, parent?})`: M = live sessions with `rootBranch ===
+   root` less the joiner; pass when M is empty or the joiner's parent is in M, else
+   `BRANCH_IN_USE {branch, sessionId}` naming M's lowest id; both looks apply it (a parent that
+   ended in between with M empty passes; `subagents.adopt` then stops the child and fails the
+   spawn). Message "branch X has a live writer session Y"; fix adds "or have a writer of it add
+   a co-writer (`fin agent spawn --co-writer`)". Code, exit and details unchanged.
+4. A co-writer leaves by ending only; interrupted is still a member. D42 names no leave
+   operation, and an ended session is never resumed, so membership is never re-claimed.
+5. No `session_txs` change: `(projectId, rootBranch, sessionId)` is on every row; #307 adds an
+   index if its queries need one.
+6. (b): `review-link.ts` `sessionEnded` unchanged in #306. (a) loses the parent's emit when a
+   root's end ends its co-writer that wrote nothing, and #307's per-author items would reverse
+   it; the early event has no `reviewId`, so auto-merge answers `noReview`.
+7. No new field: `rootBranch` plus `parent` identify a co-writer; the journal stays untouched.
+8. Co-writers share the whole subtree (each reaches the others' tries: the existing co-rooted
+   exception); isolation stays per author (rollback) and by forking. Recorded in §5.1.
+9. Added to #306: a fail-closed interim guard in `agent/auto-merge.ts` `sessionSide`:
+   `notOwnBranch` also when the root has another live writer or unmerged records of another
+   session (#306 breaks the "own root" premise; latent while `AUTO_MERGE_AVAILABLE` is false);
+   #307 replaces it with per-author gates.
+10. No escalation: `coWriter`/`--co-writer` are the surface D42 names; no person-side join or
+   leave; `BRANCH_IN_USE` keeps code, exit and details; the guard is narrower than D42.
+Plan changes: drop the review-link step; tests split the cascade case (a root parent's end
+ends its co-writer and frees the root; a mid-level parent's end interrupts its co-writer, which
+still holds the root against a third start); add tests for a co-writer's failed record not
+archiving the root, a co-writer adding a co-writer (depth still applies), a co-writer's fork
+named `<root>.<role>-<n>` and subtracted for all writers, a parent on a try (child's root and
+default are the parent's root), plan-mode refusal (explicit and defaulted), the person refusal,
+the parent's rollback with a live co-writer `SESSION_BUSY {liveChildren}`, the auto-merge guard.
+`fin` artefacts: `packages/contracts/registry.json` (`scripts/check-registry.mjs`),
+`crates/fin/tests/fixtures/registry-samples.txt`, the `SpawnArgs` literal in `agent.rs`'s test,
+`packages/contracts/src/agent.test.ts`, README's `fin agent spawn`. Spec: sub-project 4 §4.9.3
+(no session binding is built, nothing to do), sub-project 7 §5.4 (a co-writer's branch is the
+parent's: nothing to merge), §6.5 (the interim guard). Sequencing note: D41 `seenRev` is not
+built, so co-writers write at head with no stale-read refusal (a person can already write a
+session's root concurrently); D41 should land before co-writing is advertised in role prompts.
