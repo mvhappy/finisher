@@ -23,6 +23,7 @@
 //! Stored diffs (`txs.diff`) are not versioned themselves: [`upcast_diff`] reads their shape
 //! (plan 4C Decision 5, [`diff_v1`]).
 
+pub mod client_ops;
 mod diff_v1;
 mod record_v1;
 mod record_v2;

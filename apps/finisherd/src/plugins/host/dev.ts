@@ -23,7 +23,7 @@ import { finError } from "../../errors.ts";
 import { currentSandboxStatus, profileWarning, type SandboxStatus, type SandboxWarning } from "../../sandbox/status.ts";
 import { canonical } from "../plans.ts";
 import type { PluginTables } from "../tables.ts";
-import { PLUGIN_DATA } from "./authority.ts";
+import { LEGACY_DATA, PLUGIN_DATA } from "./plugin-data.ts";
 
 /** The publisher every developer plugin has. */
 export const DEV_PUBLISHER = "@dev/";
@@ -56,8 +56,11 @@ const within = (outer: string, inner: string): boolean => {
   return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
 };
 
-/** Where `id`'s shared plugin data lives (`authority.ts`'s `pluginDataPath` for person rights). */
+/** Where `id`'s plugin data lives, every project's and holder's (`plugin-data.ts`; #310). */
 export const devDataDir = (serverData: string, id: string): string => join(serverData, ...PLUGIN_DATA, ...id.split("/"));
+
+/** The same in the layout before #310 (`plugins/data/`), which the next start moves. */
+export const legacyDevDataDir = (serverData: string, id: string): string => join(serverData, ...LEGACY_DATA, ...id.split("/"));
 
 /**
  * Validates `dir` as a developer plugin served from `serverData`; throws the `FinError` that

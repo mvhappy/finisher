@@ -13,8 +13,7 @@
 //!   host's broker and returns `{status, title}`, `title` being the trimmed text of the first
 //!   `<title>` element, or `null`.
 
-use fin_plugin_sdk::fin_core::model::{Project, TrackKind};
-use fin_plugin_sdk::fin_core::{DeleteMode, ItemDelete, Op, Rational};
+use fin_plugin_sdk::model::{DeleteMode, ItemDelete, Op, Project, Rational, TrackKind};
 use fin_plugin_sdk::prelude::*;
 
 /// The one origin the manifest's `net` permission names.

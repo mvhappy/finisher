@@ -91,7 +91,8 @@ export interface AutoMergeDeps<R extends string = never> {
  * `changesRequested` (a person handed the branch back; only an `open` item is merged), and
  * `replanNeeded` (the change list of the judged snapshot is gone, after a restart or an
  * eviction, and the source moved since, so it cannot be planned again exactly: a person
- * refreshes the review and it is judged again), and `dropsChanged` (an accepted origin was
+ * refreshes the review and it is judged again; an author's item whose branch kept moving while
+ * it was planned again, `REVIEW_STALE {reason: replan}`, too, #307), and `dropsChanged` (an accepted origin was
  * dropped, or a rejected one undropped, since the decision: the review merge's
  * `REVIEW_STALE {reason: acceptedDropped | rejectedUndropped}`; a person decides again).
  */
@@ -120,6 +121,9 @@ const refused = (reason: AutoMergeRefusal): AutoMergeResult => ({ merged: false,
 /** The review merge's refusal for drops that changed since the decisions (Task 7 round 2). */
 const dropsChanged = (e: FinError): boolean =>
   e.code === "REVIEW_STALE" && ["acceptedDropped", "rejectedUndropped"].includes(String((e.details as { reason?: unknown } | null)?.reason));
+
+/** An author's item whose branch kept moving while it was planned again (#307): a person refreshes it. */
+const replan = (e: FinError): boolean => e.code === "REVIEW_STALE" && (e.details as { reason?: unknown } | null)?.reason === "replan";
 
 /** The audit principal of the policy actor (it has no connection). */
 const POLICY_PRINCIPAL = { kind: "policy", id: "autoMerge" } as const;
@@ -216,7 +220,11 @@ export function tryAutoMerge<R extends string = never>(itemId: string, session: 
         const judged = judge(deps.verdicts.verdicts(item.id), snapshot);
         if (typeof judged === "string") return refused(judged);
         // The judged snapshot's list: planned again when the source has not moved; otherwise gone.
-        if ((yield* w.planner.atSnapshot(item)).approximate) return refused("replanNeeded");
+        const judgedList = yield* w.planner.atSnapshot(item).pipe(
+          Effect.map((r) => r.approximate),
+          Effect.catchIf(replan, () => Effect.succeed(true)),
+        );
+        if (judgedList) return refused("replanNeeded");
         const details = {
           projectId: item.projectId,
           item: item.id,
@@ -236,7 +244,9 @@ export function tryAutoMerge<R extends string = never>(itemId: string, session: 
         const merged = yield* mergeReview(w, caller, { itemId: item.id, expect: snapshot, acceptPending: true, idemKey: idemKeyOf(item) }).pipe(
           Effect.map((m) => ({ ok: m }) as const),
           Effect.catchIf(dropsChanged, () => Effect.succeed({ ok: undefined })),
+          Effect.catchIf(replan, () => Effect.succeed({ ok: null })),
         );
+        if (merged.ok === null) return refused("replanNeeded");
         if (merged.ok === undefined) return refused("dropsChanged");
         deps.audit.append({ kind: "review.merge", principal: POLICY_PRINCIPAL, outcome: "ok", details });
         return { merged: true, mergeId: merged.ok.merge.mergeId, review: merged.ok } as const;

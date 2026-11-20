@@ -251,6 +251,7 @@ pub static CLI_FLAGS: NameTable = NameTable::new(
         "check",
         "choke",
         "clear",
+        "co-writer",
         "codec",
         "color",
         "confirm",
