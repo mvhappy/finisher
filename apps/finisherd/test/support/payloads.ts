@@ -125,6 +125,7 @@ export const SAMPLE_PAYLOADS: { readonly [T in FinRpcTag]: Record<string, unknow
   "agent.providers": {},
   "agent.self": {},
   "agent.context": { projectId: P },
+  "agent.note": { text: "sample" },
   "agent.self.try": { action: "record", branch: "try-1" },
   "agent.rules.list": {},
   "agent.rules.add": { effect: "deny", command: "render" },

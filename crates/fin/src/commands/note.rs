@@ -60,6 +60,11 @@ fn stdin() -> Result<String, CoreError> {
                 "pipe the text to fin note -, or pass it as the argument",
             )
         })?;
+    // Past the cap the server refuses the size (`INVALID_REQUEST {field: text}`); the cut may
+    // split a character, which is no reason to answer USAGE instead.
+    if bytes.len() > NOTE_MAX_BYTES {
+        return Ok(String::from_utf8_lossy(&bytes).into_owned());
+    }
     String::from_utf8(bytes).map_err(|_| {
         usage(
             "the note on stdin is not UTF-8 text",

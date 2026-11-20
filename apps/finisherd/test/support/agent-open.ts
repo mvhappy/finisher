@@ -38,8 +38,6 @@ export interface OpenOptions {
   readonly depth?: number;
   /** The scripted `fake` harness (a test-hooks build with `FIN_TEST_HOOKS=1`) instead of the built-in one. */
   readonly harness?: "builtin" | "fake";
-  /** A child of this session (7G Task 6's reach tests): recorded as its parent's, one level down. */
-  readonly parent?: string;
 }
 
 /** Opens a session on `projectId` as `local` (Decision 15 steps 2–5). */

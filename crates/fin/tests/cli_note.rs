@@ -104,6 +104,12 @@ fn note_size_limit() {
         "{}",
         over.stdout
     );
+    // The cap cutting a two-byte character in half is still the size refusal, never USAGE.
+    let mut split = vec![b'a'; 16 * 1024];
+    split.extend_from_slice("é".as_bytes());
+    let cut = note_stdin(&host, &s, &ws, &split);
+    assert_error(&cut, 3, "INVALID_REQUEST");
+    assert_eq!(cut.json["error"]["details"]["field"], "text", "{}", cut.stdout);
     let long = "a".repeat(16 * 1024 + 1);
     let arg = host.agent(&s, &ws, &["note", &long]);
     assert_error(&arg, 3, "INVALID_REQUEST");
