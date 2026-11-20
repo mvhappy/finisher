@@ -21,6 +21,7 @@ mod endpoint;
 mod error_bounds;
 mod flag_guard;
 mod follow;
+mod images;
 mod interrupt;
 mod map;
 mod output;

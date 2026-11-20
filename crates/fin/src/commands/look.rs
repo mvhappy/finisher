@@ -21,11 +21,17 @@
 //!   An original that is gone is drawn from its proxy (never in an export), and the frame's
 //!   `notices` say so: `{asset, reason: "originalOffline", message: "original offline, using
 //!   proxy"}` (owner answer 4, spec 6 §26.7); with `--originals` it is skipped as missing.
+//! - With no `--size` the frame is the timeline's resolution scaled down, keeping the aspect,
+//!   to fit the model's image limit (2000 px on the long side, `packages/contracts/images.json`;
+//!   the short side rounded half up, at least 1), so the model is shown it without a second
+//!   call (#331); a timeline that fits is drawn at its own size, as the server draws without a
+//!   size. A named `--size` is sent as given.
 //! - `--out` is a folder (relative to the current directory); without it the frames go to
 //!   `workspace/shared/look/` of the project. It needs `project.write`.
 
 use clap::Args;
 use fin_core::CoreError;
+use fin_core::model::Resolution;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -46,7 +52,8 @@ pub struct LookArgs {
     #[arg(long, value_name = "dir")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub out: Option<String>,
-    /// The frame size, e.g. 960x540 (default: the timeline's resolution).
+    /// The frame size, e.g. 960x540 (default: the timeline's resolution, scaled down to at
+    /// most 2000 px on its long side, keeping the aspect; name a size for a larger frame).
     #[arg(long, value_name = "WxH")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<String>,
@@ -78,6 +85,29 @@ fn parse_size(input: &str) -> Result<Value, CoreError> {
     Ok(json!({ "width": side(w)?, "height": side(h)? }))
 }
 
+/// `(width, height)` scaled down so the long side is `max`, keeping the aspect (the short side
+/// rounded half up, at least 1); `None` when the frame already fits (#331).
+fn fit_size(width: u32, height: u32, max: u32) -> Option<(u32, u32)> {
+    let (long, short) = (u64::from(width.max(height)), u64::from(width.min(height)));
+    if long <= u64::from(max) {
+        return None;
+    }
+    let m = u64::from(max);
+    let scaled = ((2 * short * m + long) / (2 * long)).max(1);
+    let scaled = u32::try_from(scaled).unwrap_or(max);
+    Some(if width >= height { (max, scaled) } else { (scaled, max) })
+}
+
+/// The `size` a look sends: the named one, else the timeline's resolution fitted inside the
+/// model's image limit (`None`: the timeline's own, as the server draws without a size).
+fn look_size(named: Option<&str>, res: Resolution) -> Result<Option<Value>, CoreError> {
+    if let Some(size) = named {
+        return parse_size(size).map(Some);
+    }
+    Ok(fit_size(res.width, res.height, crate::images::max_side())
+        .map(|(w, h)| json!({ "width": w, "height": h })))
+}
+
 pub fn run(backend: &dyn Backend, globals: &Globals, a: &LookArgs) -> Result<Value, CoreError> {
     if backend.dry_run_only() {
         return Err(
@@ -100,8 +130,8 @@ pub fn run(backend: &dyn Backend, globals: &Globals, a: &LookArgs) -> Result<Val
                 .to_string()
         );
     }
-    if let Some(size) = &a.size {
-        payload["size"] = parse_size(size)?;
+    if let Some(size) = look_size(a.size.as_deref(), tl.resolution)? {
+        payload["size"] = size;
     }
     if a.originals {
         payload["originals"] = json!(true);
@@ -118,6 +148,8 @@ pub fn run(backend: &dyn Backend, globals: &Globals, a: &LookArgs) -> Result<Val
 mod tests {
     use super::*;
 
+    use fin_core::model::Resolution;
+
     #[test]
     fn sizes_are_width_x_height() {
         assert_eq!(
@@ -128,5 +160,34 @@ mod tests {
         for bad in ["960", "x", "960x", "0.5x1", "-1x2", "axb"] {
             assert_eq!(parse_size(bad).unwrap_err().code, "USAGE", "{bad}");
         }
+    }
+
+    #[test]
+    fn a_default_look_fits_the_model_limit_keeping_the_aspect() {
+        assert_eq!(fit_size(3840, 2160, 2000), Some((2000, 1125)));
+        assert_eq!(fit_size(4096, 2160, 2000), Some((2000, 1055)));
+        assert_eq!(fit_size(2160, 3840, 2000), Some((1125, 2000)));
+        assert_eq!(fit_size(2001, 2001, 2000), Some((2000, 2000)));
+        assert_eq!(fit_size(8192, 1, 2000), Some((2000, 1)));
+        assert_eq!(fit_size(1, 8192, 2000), Some((1, 2000)));
+        assert_eq!(fit_size(2000, 1125, 2000), None);
+        assert_eq!(fit_size(1920, 1080, 2000), None);
+        assert_eq!(fit_size(u32::MAX, u32::MAX - 1, 2000), Some((2000, 2000)));
+    }
+
+    #[test]
+    fn the_size_sent_is_the_named_one_else_the_fitted_one() {
+        let uhd = Resolution { width: 3840, height: 2160 };
+        let hd = Resolution { width: 1920, height: 1080 };
+        assert_eq!(
+            look_size(None, uhd).unwrap(),
+            Some(json!({ "width": 2000, "height": 1125 }))
+        );
+        assert_eq!(look_size(None, hd).unwrap(), None);
+        assert_eq!(
+            look_size(Some("3000x10"), uhd).unwrap(),
+            Some(json!({ "width": 3000, "height": 10 }))
+        );
+        assert_eq!(look_size(Some("wide"), uhd).unwrap_err().code, "USAGE");
     }
 }

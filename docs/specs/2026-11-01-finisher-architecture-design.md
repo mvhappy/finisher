@@ -436,6 +436,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 11. **Domain commands:** `fin asset`, `fin preset`, `fin gen`, `fin search`, `fin plugin search|info` (install is human-only by default).
 12. **One registry:** MCP tools and plugin command groups are generated into help, schema and MCP.
     - **Decided (owner, 2026-11-19; D54):** the command registry is the single source of `fin`'s contract: each command has a stable id, optional aliases with a deprecation window, and a declared output schema checked in tests; a gate fails on a rename without an alias. 7G builds it; not built yet.
+    - **Decided (owner, 2026-11-20; #331):** `fin look` with no `--size` fits the model's image limit, keeping the aspect; a named `--size` behaves as before. **Design (2026-11-20, #331), as built** (`crates/fin/src/commands/look.rs`): the limit is the long side in `packages/contracts/images.json` (`modelImage.maxSide`, 2000), compiled into `fin` (`images.rs`) and read by the built-in loop's side cap (agent spec §4.4), so the two cannot drift; `fin` scales the timeline's resolution down only (a timeline that fits sends no `size`, as before), the long side to the limit and the short side rounded half up, at least 1 (3840×2160 → 2000×1125). No new flag or output field: each frame's `width`/`height` says what was drawn. The `media.look` RPC is unchanged (no `size` is still the timeline's resolution).
 13. **Eval harness** scores CLI changes (§22).
 
 **Idempotency, waits and timeouts (owner decisions 2026-11-16, D3 and D4; Batch Q builds them).**
