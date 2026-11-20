@@ -185,3 +185,191 @@ the parent's rollback with a live co-writer `SESSION_BUSY {liveChildren}`, the a
 parent's: nothing to merge), §6.5 (the interim guard). Sequencing note: D41 `seenRev` is not
 built, so co-writers write at head with no stale-read refusal (a person can already write a
 session's root concurrently); D41 should land before co-writing is advertised in role prompts.
+
+## Task #307: review, rollback, budgets and gates per author within a branch (arch D42) — tier: opus
+
+**Why.** Arch D42: "Review items, rollback, budgets and auto-merge gates are per author within a
+branch. A branch is archived only when no writer session is live." #306 lets several sessions
+write one root (co-writers, each its own author `agent:<role>:<sessionId>`). Today 5E treats a
+branch as one author's work: one open `branchReview` per `(projectId, source, target)` over every
+record of the source (`reviews_open_pair`, `ReviewStore.findOpen`); a merge includes every
+accepted origin of the source; `review.close {rejected}` drops every open origin;
+`archiveIfFinished` (`reviews/merge.ts`) archives an agent-created source after a merge whatever
+session still writes it; `agent/review-link.ts` `sessionEnded` checks any author's open entry;
+the session-side auto-merge trigger fails closed on a shared root (#306's interim `sharedRoot`).
+
+**What is per author already.** Rollback (`agent/rollback.ts`: `txsOfSession` plus undo by
+`sessionAuthor`), budgets (per session, a child's carved from its parent's), the critic and
+approval gates (per session). Each `ReviewEntry` carries its record's `author` (fin-core
+`history/review.rs`; a merge or pick copy carries the merging author). `Store::merge`'s
+`include` already restricts a merge to any set of origins (`MergeLimits`), and an included
+record depending on a non-included one is `DEPENDS_ON_SKIPPED` (a conflict for a review merge).
+So per-author merges need no Rust change.
+
+**Parked overlap.** `crates/fin-core/src/history/*` (sp7g-d9-model), `apps/finisherd/src/main.ts`
+(sp6f-int), and the test files `reviews-workflow.test.ts`, `reviews-conflicts.test.ts`,
+`agent-review-link.test.ts`, `crates/fin/tests/cli_review.rs` (u2-s1): no edits there; new tests
+go in new files.
+
+**Files (expected).** `control/migrations/reviews/0003.ts` (an `author` column and the open-pair
+index with it), `reviews/store.ts` (registration, `findOpen`/`open` keyed with the author),
+`reviews/workflow.ts` (request, view, decide, close by author), `reviews/merge.ts` (include and
+pending by author; the archive check), `reviews/plan.ts` (an author filter helper),
+`reviews/rederive.ts` (decision 6), `agent/auto-merge.ts` (per-author gate replaces
+`sharedRoot`), `agent/review-link.ts` (`sessionEnded` by author), the wiring that builds the
+workflow (a `liveWriters(projectId, branch)` port from the agent store), contracts
+`reviews.ts` (`ReviewItem.author?`), `fin review ls|show` output if it lists items' fields;
+tests `apps/finisherd/test/reviews-authors.test.ts`, `agent-cowriter-review.test.ts` (new);
+spec sub-project 5 §8.1, §8.2, agent spec §6.5, sub-project 4 §4.5 "Design (2026-11-20, #307)".
+
+**Open design points.**
+1. *The item key.* (a) `reviews.author TEXT NULL` (migration 0003); the open-pair index becomes
+   `(projectId, kind, source, target, COALESCE(author, ''))`. An item with an author covers
+   only that author's records on the source; one without covers every record (today's item).
+   (b) No column; one item per pair and per-author views computed from `ReviewEntry.author`
+   (decisions and merges still pair-wide). **Recommend (a).**
+2. *Which requests are per author.* (a) A session's `review.request` (an agent principal that is
+   a session) opens or answers the item of **its** author (the chain-stamped
+   `agent:<role>:<sessionId>`, `Caller.author`); a person's, an MCP credential's and a re-derived
+   one have no author (the whole branch, as today). (b) Per author only when the source has, or
+   had, another session writing it (`session_txs` of another session on the root); a sole
+   writer's item stays whole-branch, so records a person or a merge put on an agent's branch
+   stay in its review. (c) Every request per author, a person's too (one item per author with
+   open records). **Recommend (b)** if it can be read cheaply at request time, else (a): (a)
+   changes what a sole writer's review covers (a person's own commit on the agent's branch, or
+   another author's copied records, would no longer be in it); (c) widens what a person sees.
+3. *The change list of an author's item.* (a) `review.get`'s `plan` keeps every entry, and the
+   ones of other authors are `excluded` with reason `NOT_INCLUDED` (no new status; the merge
+   would leave them), so a reader sees the whole branch and which part is this review's;
+   decisions on them are `notInSnapshot`. (b) Only the author's entries (others hidden).
+   **Recommend (a).**
+4. *Dependencies across authors.* An author's record that depends on another author's unmerged
+   record (a rebase or an undo unit) is `DEPENDS_ON_SKIPPED` at merge (`REVIEW_HAS_CONFLICTS`).
+   (a) Leave it to the merge (the plan, planned without limits, does not show it; the person
+   merges the other author's item first or reviews the whole branch); the error's fix says so.
+   (b) Plan the author's item with `include` (a `review_plan` that takes limits: a fin-store and
+   fin-node change) so the list shows `dependsOnSkipped` up front. **Recommend (a)** now, (b) a
+   follow-up issue.
+5. *Decide, merge and close by author.* `decide`'s decidable origins, `merge`'s listed, pending,
+   `requireReview` and `include`, and `close {rejected}`'s drops are all limited to the item's
+   author's origins (an origin is the author's when its entry's `author` is the item's); an
+   author-less item stays whole-branch. Drops record the reviewer as today.
+6. *Re-derivation.* (a) Unchanged: one author-less item per agent-created branch with open
+   records (a person's catch-all). (b) One per author with open records. **Recommend (a).**
+7. *Archive after merge.* `archiveIfFinished` also requires that no writer session of the source
+   is live (the sessions, not ended, whose root it is: a `liveWriters` port the agent side gives
+   the review workflow); the plan condition (nothing of any author left `willMerge`,
+   `dependsOnSkipped`, `conflict`) stays. When the last writer ends later, nothing archives it
+   automatically. (a) Leave it (a later merge, a person's `branch set --archived`, or
+   re-derivation's next item handles it). (b) Archive at the last writer's end when a merged
+   item left nothing. **Recommend (a).**
+8. *Auto-merge per author.* `sessionSide`'s `notOwnBranch` becomes: the item's source is the
+   session's root **and** the item's author is the session's author; #306's `sharedRoot` goes.
+   An author-less item on a shared root is never the session's. The verdicts stay per item
+   (an item is one author's).
+9. *The review link.* `sessionEnded`'s open-entry check counts only the session's own author's
+   entries; `requested` is unchanged (the item it gets back is its author's).
+10. *Reopen.* `#reopens` also reopens an item for a caller whose stamped author is the item's
+   author (today it compares the branch's `createdBy` with `authorOf(principal)`, `kind:id`,
+   which never matches a session's `agent:<role>:<sessionId>`).
+11. *Contract.* `ReviewItem.author?: string` (additive; absent = whole branch); `review.list`
+   unchanged; `fin review ls|show` show it when present.
+12. *Rollback and budgets.* Already per author (per session); recorded in the spec, no change.
+
+**Decided (design review, 2026-11-20):**
+1. Item key (a): reviews migration 0003 adds `reviews.author TEXT`; `reviews_open_pair` is
+   recreated on `(projectId, kind, source, target, COALESCE(author, ''))` with the same `WHERE`;
+   the chain registers `{formatVersion: 3, minReaderVersion: 3}` (a format-2 server would read an
+   author item as whole-branch and merge every author's records). `mergeConflict` items stay
+   author-less.
+2. A stateless form of (b): a session's `review.request` whose source is its own `rootBranch`
+   opens or answers its author's item; the author is derived server-side
+   (`sessionAuthor(reach.sessionOf(principal))` through a `sessionOf` port on `reviewHandlers`;
+   `Caller.author` of a read RPC is `agent:<id>`, not the record author), never from the
+   payload. Every other request is author-less (whole branch, as today): a person's, an MCP or
+   non-session agent credential's, a re-derived one, a session's for another branch of its
+   subtree. An author item's scope: its author's records, and, while the source branch holds no
+   record of another session (no source-branch entry whose author is another
+   `agent:<role>:<id>`), every other entry too, so a sole writer's item is today's; once another
+   session's record is on the source, strictly its author's (a person's commit on a shared
+   branch then reaches the target through an author-less item). Scope is read from the item's
+   snapshot list. Open pre-0003 items stay author-less.
+3. Change list (a), from the engine: `review.get` keeps every entry; those outside the scope are
+   `excluded`/`NOT_INCLUDED`; a decision on one is `notInSnapshot`. Scope is by entry author,
+   not status.
+4. (b), in this item: the engine's `reviewPlan` takes an optional `include`
+   (`Store::review_plan` passes it as `MergeLimits.include`, the merge's `MAX_INCLUDE` check);
+   an author item is planned unlimited to learn the scope, then with `include` = the scoped
+   origins not `alreadyPresent`, so cross-author dependencies show as `dependsOnSkipped` or
+   `conflict` up front and the list and the merge agree (§8.4); heads that moved between the
+   two plans retry up to 3 times, then `REVIEW_STALE {reason: replan}`. An author item's
+   `REVIEW_HAS_CONFLICTS` fix adds "merge the other author's review first, or review the whole
+   branch".
+5. One helper `scopeOf(item, plan)` (`reviews/plan.ts`) for `decide`'s decidable origins,
+   `mergeReview`'s listed (live, pending, `requireReview`, accepted, include,
+   `nothingAccepted`) and `close {rejected}`'s drops; author-less is whole-branch; decisions on
+   origins that left the scope are ignored; drops record the reviewer as today.
+6. Re-derivation (a) with a coverage check: one author-less item per agent-created branch;
+   `seen` counts only author-less items of the pair; one is opened only when some open
+   source-branch entry is outside the scope of every open or dismissed author item of the pair.
+7. Archive: the plan condition stays; a **shared** source (two or more distinct session authors
+   among the fresh plan's source-branch entries and the live writers, a `liveWriters(projectId,
+   branch)` port from `store.tree.liveRoots`) also needs no live writer; a single-writer source
+   keeps today's rule (archived while its session is idle: sp5 §8.2's "single-author rule");
+   an unbound port is no writers; the retry path and the policy actor use the same function.
+   Nothing archives at the last writer's end (a follow-up issue).
+8. `notOwnBranch`: `item.source === s.rootBranch === ev.branch` and `item.author ===
+   sessionAuthor(s)`; `sharedRoot` and its deps go; an author-less item is never a session's.
+   `tryAutoMerge` unchanged.
+9. `sessionEnded`'s open-entry check adds `e.author === sessionAuthor(s)`; `requested` unchanged.
+10. `#reopens` also true for a `changesRequested` item whose `author` is the caller's session
+   author (request and refresh pass it); the author-less `createdBy` mismatch is a follow-up.
+11. Contract: `ReviewItem.author?: string` only; no request field, list filter, status or code;
+   no CLI change (`fin review ls|show` are generic registry rows).
+12. Rollback and budgets: already per session; recorded in the specs.
+13. No escalation: sole-writer flows keep what a review covers and the archive rule; the only
+   public addition is `ReviewItem.author?`. (Owner question only if 2(a), 2(c) or a blanket
+   live-writer archive rule were wanted: "does D42's per-author review and live-writer archive
+   rule apply to a branch with a single writer session?")
+Plan changes: files add `crates/fin-store/src/history_ops/review_plan.rs`,
+`crates/fin-node/src/history.rs` (`include`), `apps/finisherd/src/history.ts` / `reviews/plan.ts`
+(`ReviewEngine.plan(…, include?)`), `reviews/rpc.ts` (`sessionOf`), `handlers.ts` (pass
+`sessionOf`; bind `liveWriters` with a late setter as `ReviewLink.bind` does); drop CLI and
+fin-core edits; scope logic in `plan.ts` (store.ts 497, workflow.ts 423 lines). Regression gate:
+`reviews-workflow.test.ts`, `reviews-conflicts.test.ts`, `agent-review-link.test.ts`,
+`crates/fin/tests/cli_review.rs` pass unedited.
+**Steps (test-first).**
+- [ ] Engine include: new `crates/fin-store/tests/review_plan_include.rs` (no include = today's
+  plan; a subset marks the rest `excluded`/`NOT_INCLUDED`; an included record needing a
+  non-included one is `dependsOnSkipped` with `blame`, and `Store::merge` with the same include
+  reports the same conflict; `include: []` excludes all; over `MAX_INCLUDE` is `INVALID_OP
+  {field: include}`); then fin-store and fin-node.
+- [ ] Store and migration (`reviews-store.test.ts`): 0003 keeps open items author-less; a
+  format-2 reader refuses the migrated db; one open item per `(pair, author)` beside an
+  author-less one; a second open with the same author answers the first; `findOpen(…, author)`
+  never returns another's; `mergeConflict` uniqueness unchanged.
+- [ ] Scope and workflow (new `reviews-authors.test.ts`): `scopeOf` cases (sole session author
+  plus a person's record covers all; a second session's record makes it strict; an ancestor's
+  record of another session does not); request per key; `get` shows others
+  `excluded`/`NOT_INCLUDED` and a cross-author dependency `dependsOnSkipped`; `decide` on
+  another's origin `notInSnapshot`; merge include, `requireReview`, `acceptPending` scoped;
+  `close {rejected}` drops only scoped; after A's merge B's and the author-less items still
+  work; heads moved between plans retry then `REVIEW_STALE {replan}`; reopen by the author, not
+  a co-writer; archive cases (sole writer live archives; shared with a live writer
+  `archived: false`; shared with none archives; unbound port archives).
+- [ ] Re-derivation (`reviews-rederive.test.ts`): covered by an open author item, nothing (twice);
+  another session's uncovered records give one author-less item; a dismissed author-less item
+  blocks; a dismissed author item covers.
+- [ ] Agent side (new `agent-cowriter-review.test.ts`): parent and co-writer get two items with
+  their own author; a sole session's item lists a person's commit as its own; a request for a
+  try is author-less; a forged payload `author` is ignored or refused; `sessionEnded` per
+  author both ways; a person's merge of the parent's item with the co-writer live gives
+  `archived: false`; `sessionAuthor` shape matches.
+- [ ] Auto-merge (`agent-auto-merge.test.ts`): replace #306's interim test: on a shared root each
+  writer's own item passes and merges only its records (inject `available`); an author-less
+  item on a session's root is `notOwnBranch`; writer A's event with B's item is `notOwnBranch`.
+- [ ] Specs: "Design (2026-11-20, #307)" in sp5 §8.1, §8.2, §8.4, agent §5.4, §6.5, sp4 §4.5;
+  #306's `sharedRoot` note marked replaced.
+- [ ] Full set + `pnpm e2e`. Follow-up issues: archive a shared fully merged branch at its last
+  writer's end; `#reopens` never matches a session as `createdBy`; an author item for an ended
+  co-writer that never asked; adopting pre-0003 author-less items.
