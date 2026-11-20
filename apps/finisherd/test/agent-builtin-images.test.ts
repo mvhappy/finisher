@@ -219,8 +219,12 @@ describe("a frame over the byte cap names a size that fits (#362)", () => {
     expect(Math.abs(w / h - 852 / 2000)).toBeLessThan(0.01);
   });
 
-  test("unusable or already-small dimensions keep today's text", async () => {
-    for (const frame of [{}, { width: 0, height: 1125 }, { width: 2000.5, height: 1125 }, { width: "2000", height: 1125 }, { width: 2000 }, { width: -4, height: 2 }, { width: 900, height: 900 }]) {
+  test("an ultrawide frame's hint meets the side cap too", async () => {
+    expect(hinted((await labelFor({ width: 4096, height: 512 })).label)!.slice(1)).toEqual(["2000", "250"]);
+  });
+
+  test("unusable, degenerate or already-small dimensions keep today's text", async () => {
+    for (const frame of [{ width: 1, height: Number.MAX_SAFE_INTEGER }, { width: 3, height: 9000 }, {},{ width: 0, height: 1125 }, { width: 2000.5, height: 1125 }, { width: "2000", height: 1125 }, { width: 2000 }, { width: -4, height: 2 }, { width: 900, height: 900 }]) {
       expect((await labelFor(frame)).label.split("\n")[1], JSON.stringify(frame)).toBe(`Frame 1: workspace/shared/look/f0.png: not shown (${TODAY})`);
     }
   });

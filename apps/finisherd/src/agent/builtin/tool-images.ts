@@ -176,12 +176,17 @@ const REFUSED: Record<FrameRefusal, string> = {
  */
 const PNG_WORST_BYTES_PER_PIXEL = 4.1;
 
-/** `--size` of the same aspect sure to fit the byte cap, or undefined when the frame's own size from the JSON (untrusted, used for this hint only) is missing or already that small. */
+/**
+ * `--size` of the same aspect sure to be shown: at most `bytes / 4.1` pixels and `side` on its
+ * long side, sides rounded down. Undefined when the frame's own size from the JSON (untrusted,
+ * used for this hint only) is missing, already that small, or so narrow a side rounds to 0.
+ */
 function fittingSize(f: Named, l: ImageLimits): string | undefined {
   if (f.width === undefined || f.height === undefined) return undefined;
-  const s = Math.sqrt(l.bytes / PNG_WORST_BYTES_PER_PIXEL / (f.width * f.height));
+  const s = Math.min(Math.sqrt(l.bytes / PNG_WORST_BYTES_PER_PIXEL / (f.width * f.height)), l.side / Math.max(f.width, f.height));
   if (s >= 1) return undefined;
-  return `${Math.max(1, Math.floor(f.width * s))}x${Math.max(1, Math.floor(f.height * s))}`;
+  const [w, h] = [Math.floor(f.width * s), Math.floor(f.height * s)];
+  return w < 1 || h < 1 ? undefined : `${w}x${h}`;
 }
 
 const atText = (at: unknown) => (at === undefined ? "" : ` at ${typeof at === "string" ? at : JSON.stringify(at)}`);
