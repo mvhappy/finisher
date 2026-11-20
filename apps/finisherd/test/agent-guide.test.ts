@@ -221,6 +221,11 @@ describe("agent.guide", () => {
     expect(e.ok ? undefined : e.error.details).toEqual({ topic: "no-such-topic", topics: BUNDLED_ROLES.get("colourist")!.prompt.skills });
     const p = await local.call("agent.guide", { projectId, topic: "no-such-topic" });
     expect(p.ok ? undefined : (p.error.details as { topics: string[] }).topics).toHaveLength(20);
+    // Any name, however long, is the unknown topic with the list, never a schema refusal.
+    const long = "x".repeat(201);
+    const l = await agent.call("agent.guide", { projectId, topic: long });
+    expect(code(l)).toBe("GUIDE_TOPIC_UNKNOWN");
+    expect(l.ok ? undefined : l.error.details).toEqual({ topic: long, topics: BUNDLED_ROLES.get("colourist")!.prompt.skills });
     // The chain checks the project's reach as for every `project.read` call.
     expect(code(await agent.call("agent.guide", { projectId: "01NOTAPROJECT0000000000000" }))).toBeDefined();
   });

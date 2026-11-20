@@ -495,3 +495,7 @@ fn main() {
 #[cfg(test)]
 #[path = "main_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "guide_topics_tests.rs"]
+mod guide_topics_tests;

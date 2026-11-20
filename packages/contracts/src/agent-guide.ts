@@ -5,7 +5,7 @@
 import { Schema } from "effect";
 
 /** Any name: one no file has is `GUIDE_TOPIC_UNKNOWN` with the list, not a schema refusal. */
-export const AgentGuidePayload = Schema.Struct({ projectId: Schema.String, topic: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200))) });
+export const AgentGuidePayload = Schema.Struct({ projectId: Schema.String, topic: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1))) });
 
 export const GuideTopicEntry = Schema.Struct({ slug: Schema.String, title: Schema.String, summary: Schema.String });
 export const GuideTopic = Schema.Struct({ slug: Schema.String, title: Schema.String, version: Schema.Number, text: Schema.String });
