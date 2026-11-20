@@ -22,12 +22,17 @@
 //   fingerprint) and fixtures and generated media are not made twice. Ids are allocated from
 //   per-project counters, so the replay's agree with the key's project up to the left-out
 //   line, and after it too when that line allocates none (a delete, a trim, a parameter): the
-//   task's to keep so. The key's project, its main branch and its history are not touched, and
-//   the session's credential cannot reach the scratch project.
+//   task's to keep so. The runner checks what it can: every id of the key's project after setup
+//   must be in the replay (an id the left-out line allocated, or one a later line got shifted,
+//   is not), else `ReplayTaskError`. The key's project, its main branch and its history are not
+//   touched, and the session's credential cannot reach the scratch project, which is closed and
+//   removed once read, or when its replay fails.
 // - A line that exits non-zero, prints no JSON, or a labelled line without a txId is a
-//   `SetupError`: the key is `infra` (Decision 10), retried once.
+//   `SetupError`: the key is `infra` (Decision 10), retried once. A replay a task cannot have
+//   (its label on other than one line, or ids that shift) is a `ReplayTaskError`, a task error
+//   that stops the run: a retry would fail the same way.
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync } from "node:fs";
+import { copyFileSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, isAbsolute, join, normalize, sep } from "node:path";
 import type { EvalTask } from "./generated/eval-types.ts";
 import { type ResolvedFixture, FixtureError, cacheDirFrom, resolveFixtures } from "./fixtures.ts";
@@ -39,6 +44,15 @@ export class SetupError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "SetupError";
+  }
+}
+
+/** The task's replay cannot be what `matchesReplay` needs: a task error (`EVAL_TASK_ERROR`), not infra. */
+export class ReplayTaskError extends Error {
+  readonly code = "EVAL_TASK_ERROR";
+  constructor(message: string) {
+    super(message);
+    this.name = "ReplayTaskError";
   }
 }
 
@@ -138,7 +152,8 @@ const txIdOf = (json: unknown): string | undefined => {
 
 /** Runs every setup line in order (fail-fast) and answers `setup.json`'s content. */
 export async function runSetup(o: { fin: string; server: ServerRef; projectId: string; projectDir: string; lines: readonly (readonly string[])[] }): Promise<SetupInput> {
-  const labels: Record<string, string> = {};
+  // Null-prototype: a label named `__proto__` is an own key like any other.
+  const labels: Record<string, string> = Object.create(null) as Record<string, string>;
   const txIds: string[] = [];
   for (const [i, line] of o.lines.entries()) {
     if (line[0] === GENERATE) {
@@ -174,32 +189,83 @@ export async function runSetup(o: { fin: string; server: ServerRef; projectId: s
 export const replayLabels = (task: EvalTask): string[] => [...new Set(task.checks.flatMap((c) => (c.pred.type === "matchesReplay" ? [c.pred.without] : [])))];
 
 /**
+ * Every id `snapshot` holds (a project as JSON): each `id` and `link` value below the project
+ * itself, and the keys of its id-keyed maps (bins, assets, styles).
+ */
+export function snapshotIds(snapshot: unknown): Set<string> {
+  const out = new Set<string>();
+  const walk = (v: unknown): void => {
+    if (Array.isArray(v)) {
+      for (const x of v) walk(x);
+      return;
+    }
+    if (v === null || typeof v !== "object") return;
+    for (const [k, x] of Object.entries(v)) {
+      if ((k === "id" || k === "link") && typeof x === "string") out.add(x);
+      else walk(x);
+    }
+  };
+  if (snapshot === null || typeof snapshot !== "object") return out;
+  for (const [k, x] of Object.entries(snapshot)) {
+    if (k === "id") continue;
+    if ((k === "bins" || k === "assets" || k === "styles") && x !== null && typeof x === "object") for (const id of Object.keys(x)) out.add(id);
+    walk(x);
+  }
+  return out;
+}
+
+/**
+ * Why the replay's ids disagree with the key's project after setup, or `undefined`: an id of
+ * the key's project the replay lacks was allocated by the left-out line, or shifted by it.
+ */
+export function replayIdProblem(label: string, key: unknown, replay: unknown): string | undefined {
+  const have = snapshotIds(replay);
+  const missing = [...snapshotIds(key)].filter((id) => !have.has(id)).sort();
+  if (missing.length === 0) return undefined;
+  return `replay without ${label}: the key's project holds ${missing.slice(0, 8).join(", ")}${missing.length > 8 ? ", …" : ""}, which the replay lacks: the left-out line must allocate no ids (a later line's ids would shift)`;
+}
+
+/**
  * `replays.json`'s content for the key whose setup ran in `projectDir`, or `undefined` when no
  * check needs one: per label, the setup lines without that line on a scratch project, its main
  * branch read and the project closed.
  */
-export async function buildReplays(o: { fin: string; server: ServerRef; task: EvalTask; projectDir: string }): Promise<{ without: Record<string, unknown> } | undefined> {
+export async function buildReplays(o: { fin: string; server: ServerRef; task: EvalTask; projectDir: string; setup: unknown }): Promise<{ without: Record<string, unknown> } | undefined> {
   const labels = replayLabels(o.task);
   if (labels.length === 0) return undefined;
-  const without: Record<string, unknown> = {};
+  // Null-prototype: a label named `__proto__` is an own key like any other.
+  const without: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
   for (const label of labels) {
+    const left = o.task.setup.filter((line) => line[0] !== GENERATE && parseSetupLine(line).label === label).length;
+    if (left !== 1) throw new ReplayTaskError(`replay without ${label}: ${left} setup lines carry the label (exactly one must)`);
     const dir = `${o.projectDir}-replay-${label}`;
     const projectId = await makeProject(o.server, dir, projectName(o.task), []);
-    let left = 0;
-    for (const [i, line] of o.task.setup.entries()) {
-      if (line[0] === GENERATE) continue;
-      const parsed = parseSetupLine(line);
-      if (parsed.label === label) {
-        left++;
-        continue;
+    let ok = false;
+    try {
+      for (const [i, line] of o.task.setup.entries()) {
+        if (line[0] === GENERATE) continue;
+        const parsed = parseSetupLine(line);
+        if (parsed.label === label) continue;
+        const r = runFin(o.fin, o.server, dir, parsed.argv, o.projectDir);
+        if (r.status !== 0 || r.json === undefined) throw new SetupError(`replay without ${label}: setup line ${i + 1} (${parsed.argv.slice(0, 2).join(" ")}) exited ${r.status}`);
       }
-      const r = runFin(o.fin, o.server, dir, parsed.argv, o.projectDir);
-      if (r.status !== 0 || r.json === undefined) throw new SetupError(`replay without ${label}: setup line ${i + 1} (${parsed.argv.slice(0, 2).join(" ")}) exited ${r.status}`);
+      const { project } = await localCall<{ project: unknown }>(o.server, "snapshot.get", { projectId, branch: "main" });
+      const problem = replayIdProblem(label, o.setup, project);
+      if (problem !== undefined) throw new ReplayTaskError(problem);
+      without[label] = project;
+      ok = true;
+    } finally {
+      // Closed and removed whatever happened (only its snapshot is kept); on a failure, a close
+      // that fails too leaves the folder and does not hide the first error.
+      const closed = await localCall(o.server, "project.close", { projectId }).then(
+        () => true,
+        (e: unknown) => {
+          if (ok) throw e;
+          return false;
+        },
+      );
+      if (closed) rmSync(dir, { recursive: true, force: true });
     }
-    if (left !== 1) throw new SetupError(`replay without ${label}: ${left} setup lines carry the label`);
-    const { project } = await localCall<{ project: unknown }>(o.server, "snapshot.get", { projectId, branch: "main" });
-    without[label] = project;
-    await localCall(o.server, "project.close", { projectId });
   }
   return { without };
 }

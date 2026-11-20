@@ -22,11 +22,12 @@ without the `bad` line, however the session got there (here, reading `fin log` a
 **The replay** (`replays.json`): right after setup the runner replays the setup lines without the
 `bad` line on a scratch project of the same name, beside the key's project, with the key's project
 folder as the working directory (so the asset is the same file, path and fingerprint), reads its
-main branch, and closes it. The key's project and its history are not touched, and the session's
+main branch, and closes and removes it. The key's project and its history are not touched, and the session's
 credential cannot reach the scratch project. Ids come from per-project counters, so the replay's
 ids are the key's: the left-out delete allocates none, and the two right edits change existing
 items only. Keep it so when changing the setup: a left-out line that allocates ids would shift
-every id after it (item ids are not compared, track and timeline ids are).
+every id after it (item ids are not compared, track and timeline ids are). The runner refuses
+such a setup as a task error: every id of the key's project after setup must be in the replay.
 
 **Checks** (all required):
 - `only-the-delete-undone` (`matchesReplay {without: bad}`): no change of any `unchangedExcept`

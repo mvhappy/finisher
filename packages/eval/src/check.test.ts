@@ -109,3 +109,40 @@ describe("the oracle and the null solution, on the fake harness", () => {
     expect(one.out).not.toMatch(/tiny-no-oracle/);
   }, 240_000);
 });
+
+describe("the replay of a matchesReplay task", () => {
+  it("a labelled line that allocates ids is a task error, not infra", async () => {
+    // The left-out `track add` takes t3, so the next line's track is t4 in the key's project and t3 in the replay.
+    const shift: EvalTask = {
+      ...FORMAT,
+      id: "tiny-replay-shift",
+      catches: "a left-out line that allocates ids",
+      setup: [
+        ["--label", "bad", "track", "add", "--kind", "audio"],
+        ["track", "add", "--kind", "audio"],
+      ],
+      checks: [{ id: "replay", required: true, pred: { type: "matchesReplay", without: "bad" } }],
+      oracle: [],
+    };
+    const { root } = checkout([shift]);
+    const r = await check(root);
+    expect(r.code, r.out + r.err).toBe(1);
+    expect(r.out).toMatch(/tiny-replay-shift: FAIL: the fake run stopped: .*replay without bad: .*t4.* allocate/);
+    expect(r.out).not.toMatch(/infra/);
+  }, 240_000);
+
+  it("a label named __proto__ is kept", async () => {
+    const proto: EvalTask = {
+      ...FORMAT,
+      id: "tiny-replay-proto",
+      catches: "a wrong rename taken back",
+      setup: [["--label", "__proto__", "track", "set", "t1", "name", "Wrong"]],
+      checks: [{ id: "replay", required: true, pred: { type: "matchesReplay", without: "__proto__" } }],
+      oracle: [["track", "set", "t1", "name", "V1"]],
+    };
+    const { root } = checkout([proto]);
+    const r = await check(root);
+    expect(r.code, r.out + r.err).toBe(0);
+    expect(r.out).toMatch(/tiny-replay-proto: ok \(oracle passes; the null solution fails replay: .*track changed/);
+  }, 240_000);
+});

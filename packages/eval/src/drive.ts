@@ -319,7 +319,7 @@ class Driver {
         appendAttempt(this.attemptsFile, { type: "project", key, projectId });
         const setup = await runSetup({ fin: this.o.fin, server, projectId, projectDir, lines: task.setup });
         writeJson(keyDir, "setup.json", setup);
-        const replays = await buildReplays({ fin: this.o.fin, server, task, projectDir });
+        const replays = await buildReplays({ fin: this.o.fin, server, task, projectDir, setup: setup.snapshot });
         if (replays !== undefined) writeJson(keyDir, "replays.json", replays);
         writeJson(keyDir, "project.json", { projectId, dir: portablePath(projectDir, this.o.runDir) });
         appendAttempt(this.attemptsFile, { type: "setup", key });

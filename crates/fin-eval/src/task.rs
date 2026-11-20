@@ -297,7 +297,8 @@ impl EvalTask {
     }
 
     /// The rules serde cannot say: the version, `catches` not being blank, and a check list
-    /// that can decide `success` (not empty, one check `required` at least, ids unique).
+    /// that can decide `success` (not empty, one check `required` at least, ids unique), and
+    /// each `matchesReplay` label carried by exactly one setup line.
     pub fn validate(&self) -> Result<(), TaskError> {
         if self.v != TASK_VERSION {
             return Err(TaskError::Invalid(format!(
@@ -321,21 +322,33 @@ impl EvalTask {
                 "no check is `required: true`, so success could never fail".into(),
             ));
         }
-        let labels: std::collections::BTreeSet<&str> = self
+        let mut labels: std::collections::BTreeMap<&str, usize> = Default::default();
+        for l in self
             .setup
             .iter()
             .filter(|l| l.first().is_some_and(|f| f == "--label"))
-            .filter_map(|l| l.get(1).map(String::as_str))
-            .collect();
+            .filter_map(|l| l.get(1))
+        {
+            *labels.entry(l.as_str()).or_default() += 1;
+        }
         let mut seen = std::collections::BTreeSet::new();
         for c in &self.checks {
-            if let Pred::MatchesReplay { without } = &c.pred
-                && !labels.contains(without.as_str())
-            {
-                return Err(TaskError::Invalid(format!(
-                    "check {:?}: no setup line carries `--label {without}`, so there is nothing to replay without",
-                    c.id
-                )));
+            if let Pred::MatchesReplay { without } = &c.pred {
+                match labels.get(without.as_str()).copied().unwrap_or(0) {
+                    1 => {}
+                    0 => {
+                        return Err(TaskError::Invalid(format!(
+                            "check {:?}: no setup line carries `--label {without}`, so there is nothing to replay without",
+                            c.id
+                        )));
+                    }
+                    n => {
+                        return Err(TaskError::Invalid(format!(
+                            "check {:?}: {n} setup lines carry `--label {without}`; a replay leaves out exactly one",
+                            c.id
+                        )));
+                    }
+                }
             }
             if !seen.insert(c.id.as_str()) {
                 return Err(TaskError::Invalid(format!(

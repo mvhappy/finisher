@@ -234,3 +234,13 @@ fn the_label_must_be_on_a_setup_line() {
     let err = EvalTask::from_json(&task(json!([["clip", "delete", "c3"]]))).unwrap_err();
     assert!(err.to_string().contains("--label bad"), "{err}");
 }
+
+#[test]
+fn the_label_must_be_on_exactly_one_setup_line() {
+    let twice = json!([
+        ["--label", "bad", "clip", "delete", "c3"],
+        ["--label", "bad", "clip", "delete", "c5"],
+    ]);
+    let err = EvalTask::from_json(&task(twice)).unwrap_err();
+    assert!(err.to_string().contains("2 setup lines"), "{err}");
+}

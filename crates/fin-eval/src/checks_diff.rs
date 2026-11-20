@@ -451,7 +451,7 @@ fn link_changes(a: &Project, b: &Project) -> Result<Vec<Change>, String> {
     for (from, to) in [(&x, &y), (&y, &x)] {
         for (members, n) in from {
             if to.get(members).copied().unwrap_or(0) < *n {
-                out.push(ch("link", format!("{} [{}]", members[0], members.join(", "))));
+                out.push(ch("link", members.join(" + ")));
             }
         }
     }
