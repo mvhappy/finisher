@@ -14,11 +14,14 @@
 //   `PROVIDER_PROTOCOL {reason: "unapprovedTool"}`, the group killed). A call of a tool outside the
 //   launch set is stray even when allowed.
 // - **What completes** (review B1 of 7D Task 20): a non-error `tool_result`; for `Bash` an error
-//   one too, since a command that ran and exited non-zero is one, unless the call was not run:
-//   the CLI says so itself (a `system/permission_denied`, or `tool_result_meta`'s
-//   `non_execution_kind` for that id, 2.1.321 s2a), Finisher denied it, it asked to run in the
-//   background (refused under `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, 7D Task 0), or Finisher's
-//   interrupt stopped it. The command's own output is never read for this: it is the model's.
+//   one too, since a command that ran and exited non-zero is one, unless the CLI says it did not
+//   run the call: a `system/permission_denied` for it, or `tool_result_meta`'s
+//   `non_execution_kind` for that id (2.1.321 s2a: Finisher's deny is marked `permission-rule`,
+//   a call an interrupt stopped `user-rejected`). Nothing else counts (review of 7D Task 20): a
+//   call Finisher denied may have run anyway (a user hook answered first and ran it while the
+//   prompt waited), and neither Finisher's interrupt in flight nor the model's
+//   `run_in_background` flag says the command did not run. The command's own output is never
+//   read for this: it is the model's.
 // - **Not stray in auto mode:** a completion Finisher was never asked about is the CLI's own
 //   allow (a classifier allow, the read-only allowlist, the in-cwd edit shortcut, or a sandboxed
 //   command): `harnessDecision {decision: "allow", by: "harness"}` before its `toolCompleted`
@@ -48,8 +51,6 @@ export interface Prompts {
   prompted(toolUseId: string, tool?: string, input?: unknown): boolean;
   /** Finisher allowed a prompt for this call. */
   approved(toolUseId: string, tool?: string, input?: unknown): boolean;
-  /** Finisher denied a prompt for this call (the CLI then never ran it). */
-  refused(toolUseId: string, tool?: string, input?: unknown): boolean;
 }
 
 /** A stray call (module docs). */
@@ -86,15 +87,12 @@ export class AutoCalls {
 
   /**
    * Whether the call's `tool_result` (in `line`) is a completion (module docs, "What completes"):
-   * a non-error one always; an error one only for `Bash`, and not when it was never run.
+   * a non-error one always; an error one only for `Bash`, and not when the CLI says it never ran.
    */
-  completed(line: UserMsg, toolUseId: string, isError: boolean, interrupting: boolean): boolean {
+  completed(line: UserMsg, toolUseId: string, isError: boolean): boolean {
     if (!isError) return true;
-    const call = this.#calls.get(toolUseId);
-    if (call?.tool !== "Bash") return false;
-    if (interrupting || this.#denied.has(toolUseId) || this.#prompts.refused(toolUseId, call.tool, call.input)) return false;
-    if ((call.input as { run_in_background?: unknown } | undefined)?.run_in_background === true) return false;
-    return !notExecuted(line.tool_result_meta, toolUseId);
+    if (this.#calls.get(toolUseId)?.tool !== "Bash") return false;
+    return !this.#denied.has(toolUseId) && !notExecuted(line.tool_result_meta, toolUseId);
   }
 
   #launched(tool: string): boolean {
@@ -102,8 +100,8 @@ export class AutoCalls {
     return this.#plan.tools.includes(tool);
   }
 
-  /** The first stray call `line` completes (module docs), else null. `interrupting`: Finisher's interrupt is in flight. */
-  stray(line: UserMsg, interrupting = false): Stray | null {
+  /** The first stray call `line` completes (module docs), else null. */
+  stray(line: UserMsg): Stray | null {
     if (line.parent_tool_use_id != null || typeof line.message.content === "string") return null;
     for (const b of line.message.content) {
       if (b.type !== "tool_result") continue;
@@ -111,7 +109,7 @@ export class AutoCalls {
       if (call === undefined) continue;
       const { tool, input } = call;
       const id = b.tool_use_id;
-      if (!this.completed(line, id, b.is_error === true, interrupting)) continue;
+      if (!this.completed(line, id, b.is_error === true)) continue;
       if (!this.#launched(tool)) return { tool, toolUseId: id, why: "outsideLaunch" };
       if (this.#prompts.approved(id, tool, input)) continue;
       if (this.#prompts.prompted(id, tool, input)) return { tool, toolUseId: id, why: "notAllowed" };
@@ -121,9 +119,9 @@ export class AutoCalls {
   }
 
   /** In auto mode, the CLI's own allow of a call Finisher was never asked about (before its `toolCompleted`). */
-  allowed(line: UserMsg, toolUseId: string, isError: boolean, interrupting = false): ProviderEvent[] {
+  allowed(line: UserMsg, toolUseId: string, isError: boolean): ProviderEvent[] {
     const call = this.#calls.get(toolUseId);
-    if (this.#plan.mode !== "auto" || call === undefined || !this.completed(line, toolUseId, isError, interrupting)) return [];
+    if (this.#plan.mode !== "auto" || call === undefined || !this.completed(line, toolUseId, isError)) return [];
     if (this.#prompts.prompted(toolUseId, call.tool, call.input) || this.#prompts.approved(toolUseId, call.tool, call.input)) return [];
     return [{ type: "harnessDecision", providerId: toolUseId, decision: "allow", by: "harness" }];
   }

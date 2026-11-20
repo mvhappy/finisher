@@ -91,13 +91,17 @@ export function claudePermissions(opts: PortOptions = {}): RequestPort {
    */
   const asked = new Set<string>();
   const askedCalls = new Set<string>();
-  /** The `tool_use_id`s Finisher allowed, and denied, on this instance (`auto.ts`'s backstop). */
+  /** The `tool_use_id`s Finisher allowed on this instance (`auto.ts`'s backstop). */
   const allowed = new Set<string>();
-  const denied = new Set<string>();
-  /** The same for prompts that named no `tool_use_id` (an MCP `approve`): by `callKey`. */
+  /** What this turn's prompts that named no `tool_use_id` (an MCP `approve`) asked, by `callKey`. */
   const askedNoId = new Set<string>();
-  const allowedNoId = new Set<string>();
-  const deniedNoId = new Set<string>();
+  /**
+   * The allows of those prompts not yet used, by `callKey` (review of 7D Task 20): each covers
+   * the first call that matches it and no other (`noIdAllowed`, the call it went to). Cleared
+   * at each `result`.
+   */
+  const allowedNoId = new Map<string, number>();
+  const noIdAllowed = new Set<string>();
   let generation = 0;
   const ask = (cli: string, tool: string, input: Readonly<Record<string, unknown>>, toolUseId: unknown, rpc?: { id: unknown }, escalation?: ReturnType<typeof escalationOf>) => {
     if (typeof toolUseId === "string") asked.add(toolUseId);
@@ -167,8 +171,11 @@ export function claudePermissions(opts: PortOptions = {}): RequestPort {
       if (a.kind !== "approval") return finError("PROVIDER_PROTOCOL", "a Claude Code permission prompt takes an approval", { id: clip(id), kind: a.kind });
       waiting.delete(id);
       byCli.delete(w.cli);
-      if (w.toolUseId !== undefined) (a.allow ? allowed : denied).add(w.toolUseId);
-      else (a.allow ? allowedNoId : deniedNoId).add(callKey(w.tool, w.input));
+      if (a.allow && w.toolUseId !== undefined) allowed.add(w.toolUseId);
+      else if (a.allow) {
+        const key = callKey(w.tool, w.input);
+        allowedNoId.set(key, (allowedNoId.get(key) ?? 0) + 1);
+      }
       // The input as the CLI sent it, the same object: never rewritten.
       const body: CanUseToolAnswer = a.allow ? { behavior: "allow", updatedInput: w.input } : { behavior: "deny", message: a.message ?? DENIED };
       return answerAt(w.cli, body, w.rpc);
@@ -187,12 +194,21 @@ export function claudePermissions(opts: PortOptions = {}): RequestPort {
       return [{ type: "requestCancelled", id: runtimeId }];
     },
 
-    // A prompt with no `tool_use_id` names its call by tool and input (review nit).
-    approved: (toolUseId: string, tool?: string, input?: unknown) => allowed.has(toolUseId) || (tool !== undefined && allowedNoId.has(callKey(tool, input))),
+    // A prompt with no `tool_use_id` names its call by tool and input (review nit); its allow
+    // goes to the first call that matches it, and stays that call's.
+    approved: (toolUseId: string, tool?: string, input?: unknown) => {
+      if (allowed.has(toolUseId) || noIdAllowed.has(toolUseId)) return true;
+      if (tool === undefined) return false;
+      const key = callKey(tool, input);
+      const left = allowedNoId.get(key) ?? 0;
+      if (left === 0) return false;
+      if (left === 1) allowedNoId.delete(key);
+      else allowedNoId.set(key, left - 1);
+      noIdAllowed.add(toolUseId);
+      return true;
+    },
 
     prompted: (toolUseId: string, tool?: string, input?: unknown) => asked.has(toolUseId) || (tool !== undefined && askedNoId.has(callKey(tool, input))),
-
-    refused: (toolUseId: string, tool?: string, input?: unknown) => denied.has(toolUseId) || (tool !== undefined && deniedNoId.has(callKey(tool, input))),
 
     asked: (d: Denial) => (d.tool_use_id !== undefined && asked.has(d.tool_use_id)) || (d.tool_input !== undefined && askedCalls.has(callKey(d.tool_name, d.tool_input))),
 
@@ -200,6 +216,8 @@ export function claudePermissions(opts: PortOptions = {}): RequestPort {
       asked.clear();
       askedCalls.clear();
       askedNoId.clear();
+      allowedNoId.clear();
+      noIdAllowed.clear();
     },
   };
 }

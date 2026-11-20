@@ -76,8 +76,6 @@ export interface PromptMemory {
   approved?(toolUseId: string, tool?: string, input?: unknown): boolean;
   /** Whether a prompt of this turn named this call (the backstop; absent: never). */
   prompted?(toolUseId: string, tool?: string, input?: unknown): boolean;
-  /** Whether Finisher denied a prompt for this call (the backstop; absent: never). */
-  refused?(toolUseId: string, tool?: string, input?: unknown): boolean;
   /** A `result` ended the turn: the turn's prompts are forgotten; the events of the prompts it withdrew. */
   turnEnded(): readonly Event[] | void;
 }
@@ -169,7 +167,7 @@ export class LineMapper {
     this.#usage = usage;
     this.#announce = announce;
     this.#prompts = prompts;
-    this.#calls = new AutoCalls(plan, { prompted: (id, t, i) => prompts.prompted?.(id, t, i) === true, approved: (id, t, i) => prompts.approved?.(id, t, i) === true, refused: (id, t, i) => prompts.refused?.(id, t, i) === true });
+    this.#calls = new AutoCalls(plan, { prompted: (id, t, i) => prompts.prompted?.(id, t, i) === true, approved: (id, t, i) => prompts.approved?.(id, t, i) === true });
   }
 
   /** `unknown {name}` the first time `name` is seen on this instance, else nothing. */
@@ -202,7 +200,7 @@ export class LineMapper {
       case "assistant":
         return this.#assistant(line);
       case "user":
-        return this.#user(line, interrupting);
+        return this.#user(line);
       case "result":
         return this.#result(line, interrupting);
       case "rateLimit":
@@ -275,11 +273,11 @@ export class LineMapper {
   }
 
   /** The backstop (module docs): the first stray call `line` completes, else null. Feed it each `user` line before `map`. */
-  unapproved(line: CliLine, interrupting = false): Stray | null {
-    return line.kind === "user" ? this.#calls.stray(line, interrupting) : null;
+  unapproved(line: CliLine): Stray | null {
+    return line.kind === "user" ? this.#calls.stray(line) : null;
   }
 
-  #user(l: UserMsg, interrupting = false): Event[] {
+  #user(l: UserMsg): Event[] {
     const sub = this.#subagent(l.parent_tool_use_id);
     if (sub !== null) return sub;
     if (typeof l.message.content === "string") return [];
@@ -287,7 +285,7 @@ export class LineMapper {
     for (const b of l.message.content) {
       if (b.type === "tool_result") {
         // Auto mode: the CLI's own allow first (AM-3), so the call's node shows who decided it.
-        out.push(...this.#calls.allowed(l, b.tool_use_id, b.is_error === true, interrupting));
+        out.push(...this.#calls.allowed(l, b.tool_use_id, b.is_error === true));
         out.push({ type: "toolCompleted", providerId: b.tool_use_id, ok: b.is_error !== true, output: b.content ?? null });
       }
       else if (b.type === "unknown") out.push(...this.#unknown(`user/${b.name}`));

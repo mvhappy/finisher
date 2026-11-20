@@ -85,7 +85,6 @@ export function mcpHost(port: RequestPort, o: McpHostOptions): McpHostPort {
     ...(port.asked === undefined ? {} : { asked: port.asked }),
     ...(port.approved === undefined ? {} : { approved: port.approved }),
     ...(port.prompted === undefined ? {} : { prompted: port.prompted }),
-    ...(port.refused === undefined ? {} : { refused: port.refused }),
     turnEnded: () => [...(port.turnEnded?.() ?? [])],
     closed: () => {},
   };

@@ -34,7 +34,7 @@ import { safe } from "../../console/safe.ts";
 import { finError } from "../../errors.ts";
 import type { Capabilities } from "../adapter.ts";
 import { openHostSandbox, type SandboxedChild, type SessionSandbox, type SessionSandboxDeps } from "../sandbox.ts";
-import { type ClaudeCodeSettings, claudeCodeSettings } from "../settings.ts";
+import { type ClaudeCodeSettings, claudeBashSandbox, claudeCodeSettings } from "../settings.ts";
 import { installTreeRead } from "./install.ts";
 import { accountChanged, accountCheck, accountIdentified, accountKey, accountProblem, accountsOf } from "../cli/account.ts";
 import { labelOfOutput } from "./account.ts";
@@ -513,11 +513,14 @@ export function claudeProviderInfo(deps: ClaudeDetectDeps): Effect.Effect<Provid
       // A sandbox that cannot open, or any other failure, is a problem on the line, never a failed RPC.
       Effect.catchCause((c) => Effect.succeed<ProviderInfo>({ ...base, detected: false, problem: { code: "INTERNAL", message: `detection failed: ${String(c).slice(0, 200)}` } })),
       // On with residuals (spec §8.6.4): the warning, whatever detection found; never an off switch.
-      // The unconfined-`Bash` one goes only once a probe proved the Bash sandbox on this host (S3).
+      // The unconfined-`Bash` one goes only while the setting is on and a cached probe of this
+      // CLI version proved the Bash sandbox on this host (S3, review of 7D Task 20).
       Effect.flatMap((info) =>
         Effect.promise(() => readProbeCache(deps.sandbox.serverData).catch(() => [])).pipe(
           Effect.map((entries): ProviderInfo => {
-            const proven = entries.some((e) => e.result.bashSandbox?.proof === "pass");
+            const version = info.version;
+            const proven =
+              claudeBashSandbox(settings) && version !== undefined && entries.some((e) => e.version === version && e.os === platform && e.result.bashSandbox?.proof === "pass");
             const w = residualsWarning(proven ? instanceResiduals(false, residuals) : residuals);
             return w === undefined ? info : { ...info, warnings: [...(info.warnings ?? []), w] };
           }),
