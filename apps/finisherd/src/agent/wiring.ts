@@ -69,7 +69,7 @@ import { remainingIn } from "./claude/usage.ts";
 import { type ClaudeAccess, ClaudeModelCache, claudeAccess, withClaudePricing } from "./claude/models.ts";
 import { type SessionSandboxDeps, sessionSandboxes } from "./sandbox.ts";
 import { launcherServer } from "./sandbox-input.ts";
-import { claudeCodeSettings, codexSettings, readAgentSettings, resolveFinPath } from "./settings.ts";
+import { claudeCodeSettings, codexSettings, framesOffAnywhere, framesPolicy, readAgentSettings, resolveFinPath } from "./settings.ts";
 import type { AgentStore } from "./store.ts";
 import { liveWriters, recordedWriters, reviewPort } from "./review-link.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
@@ -259,6 +259,10 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const read = readAgentSettings(serverData);
     if (read.error !== undefined) log(`settings.json agents: ${read.error} (defaults used)`);
     const settings = read.settings;
+    // `agents.frames` (#359) covers the built-in loop only until the CLI follow-up.
+    if (framesOffAnywhere(serverData) && (settings.claudeCode.enabled || settings.codex.enabled)) {
+      log("agents.frames withholds frames from the built-in agent only: Claude Code and Codex sessions still read frames themselves");
+    }
     const prices = new OpenRouterPrices(join(serverData, "agents", "openrouter-models.json"), core.clock);
     let catalogue: Catalogue;
     try {
@@ -339,6 +343,7 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
       BuiltinAdapter({
         gateway,
         frames: localFrameReader((projectId) => d.registry.dirOf(projectId)),
+        sendFrames: (projectId) => framesPolicy(serverData, projectId),
         catalogue,
         finPath,
         index: () => finIndex(finPath).catch(() => undefined),

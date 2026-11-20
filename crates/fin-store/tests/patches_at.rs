@@ -308,3 +308,87 @@ fn folded_start_is_rev_unavailable() {
     let (_, page) = s.patches_page_at(MAIN, 3, 10, ALL).unwrap();
     assert_eq!(page.iter().map(|r| r.rev).collect::<Vec<_>>(), [4, 5, 6]);
 }
+
+/// Makes the row at `rev` on main unreadable (not JSON) through a second connection.
+fn damage(s: &Store, rev: u64) {
+    let conn = Connection::open(s.db_path()).unwrap();
+    let n = conn
+        .execute(
+            "UPDATE txs SET record_bytes = X'7B6E6F74206A736F6E' WHERE branch = ?1 AND seq = ?2",
+            params![MAIN, rev as i64],
+        )
+        .unwrap();
+    assert_eq!(n, 1);
+}
+
+fn assert_damaged(s: &Store, after: u64, limit: u64, rev: u64) {
+    let err = s.patches_page_at(MAIN, after, limit, ALL).unwrap_err();
+    let e = fin_core::CoreError::from(err);
+    assert_eq!(e.code, "INVALID_FORMAT", "{e}");
+    assert_eq!(e.details["seq"], rev);
+}
+
+#[test]
+fn a_page_cut_by_max_bytes_reads_no_record_past_the_cut() {
+    let e = env();
+    let s = store(&e);
+    let (_, all) = s.patches_page_at(MAIN, 0, ALL, ALL).unwrap();
+    let a = json_len(&all[0]);
+    // The page is cut after rev 1; rev 2 is the record that does not fit, rev 3 is damaged.
+    damage(&s, 3);
+    let (_, page) = s.patches_page_at(MAIN, 0, ALL, a).unwrap();
+    assert_eq!(page, all[..1]);
+    let (_, page) = s.patches_page_at(MAIN, 1, ALL, json_len(&all[1])).unwrap();
+    assert_eq!(page, all[1..2]);
+    // The next page reaches the damage and reports it.
+    assert_damaged(&s, 2, ALL, 3);
+    assert_damaged(&s, 1, ALL, 3);
+}
+
+#[test]
+fn a_page_cut_by_limit_reads_no_record_past_the_cut() {
+    let e = env();
+    let s = store(&e);
+    let (_, all) = s.patches_page_at(MAIN, 0, ALL, ALL).unwrap();
+    damage(&s, 3);
+    for after in [0, 1] {
+        let (_, page) = s.patches_page_at(MAIN, after, 1, ALL).unwrap();
+        assert_eq!(page, all[after as usize..after as usize + 1]);
+    }
+    assert_damaged(&s, 2, 1, 3);
+}
+
+#[test]
+fn a_records_kind_is_its_ops_page_links() {
+    let e = env();
+    let mut s = store(&e);
+    let created = s
+        .create_branch(BranchCreate {
+            tx_id: "b1".into(),
+            author: "ann".into(),
+            name: Some("feature".into()),
+            from: MAIN.into(),
+            at: None,
+            dry_run: false,
+            args_hash: None,
+        })
+        .unwrap();
+    commit(&mut s, &created.branch.id, "f1", vec![marker("feature")]);
+    let (_, page) = s.patches_page_at(MAIN, 0, ALL, ALL).unwrap();
+    let (_, ops) = s.ops_page_at(MAIN, 0, ALL).unwrap();
+    assert_eq!(page.len(), ops.len());
+    let kinds: Vec<Option<RecordKind>> = ops
+        .iter()
+        .map(|c| {
+            c.link
+                .as_deref()
+                .map(|l| l.kind())
+                .filter(|k| *k != RecordKind::Edit)
+        })
+        .collect();
+    assert_eq!(page.iter().map(|r| r.kind).collect::<Vec<_>>(), kinds);
+    // The undo, and the `branch` record main holds for the new branch.
+    assert!(kinds.contains(&Some(RecordKind::Undo)), "{kinds:?}");
+    assert!(kinds.contains(&Some(RecordKind::Branch)), "{kinds:?}");
+    assert!(kinds.contains(&None));
+}

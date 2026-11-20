@@ -1,7 +1,8 @@
 // The reviews store (5E plan Decisions 8–10, 18): the only module that touches the `reviews`
 // chain's tables. Importing it registers the chain (`main.ts` imports it before it opens the
 // control store). Review text (titles, summaries, comments, reasons) is content: it is stored
-// and returned, never put in an error or an audit row.
+// and returned, never put in an error or an audit row. An item's author is set when it opens, or
+// once by `adopt` (#354), never changed after.
 import {
   type BranchPolicy,
   type Comment,
@@ -325,6 +326,29 @@ export class ReviewStore {
       this.#event(id, "refreshed", by, details);
     });
     return this.#changed(id);
+  }
+
+  /**
+   * Makes an open author-less `branchReview` `author`'s at `snapshot`, planned for that author
+   * (#354: a session's request of its own root made before reviews 0003). One transaction
+   * re-checks that the pair has no open item of `author` (else it answers that one, unchanged)
+   * and that the item is open, author-less and was requested by `by`; sets the author and the
+   * snapshot, reopens a `changesRequested` item (its requester asks), and answers it, else
+   * undefined. Recorded `refreshed {reason: adopted}` (after `reopened`, when it reopens).
+   */
+  adopt(id: string, author: string, by: string, snapshot: Snapshot): ReviewItem | undefined {
+    const found = this.#store.tx((): ReviewItem | "adopted" | undefined => {
+      const item = this.get(id);
+      if (item?.kind !== "branchReview" || item.source === undefined || item.target === undefined) return undefined;
+      const theirs = this.findOpen(item.projectId, "branchReview", item.source, item.target, author);
+      if (theirs !== undefined) return theirs;
+      if (!REVIEW_OPEN_STATES.includes(item.state) || item.author !== undefined || item.requestedBy.principal !== by) return undefined;
+      this.#stmt("UPDATE reviews SET author = ?, snapshot = ?, state = 'open', updatedAt = ? WHERE id = ?").run(author, json(snapshot), this.#clock(), id);
+      if (item.state === "changesRequested") this.#event(id, "reopened", by);
+      this.#event(id, "refreshed", by, { reason: "adopted" });
+      return "adopted";
+    });
+    return found === "adopted" ? this.#changed(id) : found;
   }
 
   /** Replaces an open item's `subject` (a `mergeConflict`'s conflict list) and touches it. */

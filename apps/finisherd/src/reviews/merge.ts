@@ -21,6 +21,8 @@
 // - An author's item (#307) lists, includes and counts pending only its scope's origins
 //   (`Planner.scope`); a dependency on another author's record is a conflict its fix explains;
 //   an origin to include that a rewind made another author's is `REVIEW_STALE {scopeChanged}`.
+//   The merge holds the item (no adoption meanwhile, #354) and re-checks its author right before
+//   the engine write (`REVIEW_STALE {replan}`).
 // - A retry with the item's own `mergeId` as `idemKey` answers the merge again (fin-store
 //   answers it from the log); any other write on a merged item is `REVIEW_CLOSED`.
 // - The auto-merge policy's actor (`auto-merge.ts`, Decision 19) calls this too, under the gate
@@ -31,7 +33,7 @@ import { blake3Hex } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
 import { sessionIdOf } from "./plan.ts";
-import { type Caller, principalKey, reviewClosed, sync, wrongKind, type ReviewWorkflow } from "./workflow.ts";
+import { authorUnchanged, type Caller, principalKey, reviewClosed, sync, wrongKind, type ReviewWorkflow } from "./workflow.ts";
 
 export interface ReviewMergeReq {
   readonly itemId: string;
@@ -166,7 +168,8 @@ const undecided = (item: ReviewItem, pending: number, reason?: string) =>
 
 /** `review.merge` (Decision 14). */
 export function mergeReview(w: ReviewWorkflow, c: Caller, req: ReviewMergeReq): Effect.Effect<ReviewMerged, FinError> {
-  return Effect.gen(function* () {
+  // Held (`ReviewWorkflow.hold`): the item is not adopted while it merges (#354).
+  return w.hold(req.itemId, Effect.gen(function* () {
     const item = yield* w.item(req.itemId);
     if (item.kind !== "branchReview") return yield* Effect.fail(wrongKind(item));
     if (item.state === "merged" && item.mergeId === req.idemKey) {
@@ -215,6 +218,7 @@ export function mergeReview(w: ReviewWorkflow, c: Caller, req: ReviewMergeReq): 
     if (include.length === 0 && live.length > 0) return yield* Effect.fail(undecided(item, pending.length, "nothingAccepted"));
     // A rewind may have remade a listed origin as another author's record (#307 review).
     yield* w.planner.ownOrigins(item, scope, fresh, include);
+    yield* authorUnchanged(w, item);
     const report = yield* engineMerge(w, c, item, include, req.idemKey);
     const by = principalKey(c.principal);
     const merged = yield* sync(() => w.store.setState(item.id, "merged", by, { mergeId: report.mergeId }));
@@ -231,5 +235,5 @@ export function mergeReview(w: ReviewWorkflow, c: Caller, req: ReviewMergeReq): 
     w.emit(c, merged, "merged", report.merged, "accepted");
     const moved = yield* targetMoved(w, item, report);
     return { item: merged, merge: report, targetMoved: moved, archived: yield* archiveIfFinished(w, c, item, req.idemKey) };
-  });
+  }));
 }
