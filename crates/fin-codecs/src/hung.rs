@@ -41,7 +41,7 @@ use crate::frame::{EncodedPacket, RawFrame};
 use crate::registry::{Allowed, EncoderBackend};
 use crate::traits::VideoEncoder;
 
-mod cancel;
+pub(crate) mod cancel;
 use cancel::{cancelled, is_set, wait};
 
 /// What only the session's thread (`serve`) can make (the field is private to this module):

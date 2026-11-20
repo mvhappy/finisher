@@ -90,6 +90,7 @@ pub use export::FailPoint;
 pub use guard::{WriteGuard, credential_ended, end_credential, live_credential};
 pub use history::Generation;
 pub use history_ops::checkpoint::CheckpointReq;
+pub use history_ops::drop_many::{DropManyReport, DropManyReq, MAX_DROP_GROUP_IDS};
 pub use history_ops::merge::MergeReq;
 pub use history_ops::pick::{CherryPickReq, RevertReq};
 pub use history_ops::review_plan::REVIEW_PLAN_MAX;

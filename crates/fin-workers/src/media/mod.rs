@@ -25,6 +25,8 @@
 //!   GPU scale in `scale.rs`, the encoder and muxer in `encode_pipeline.rs`).
 //! - `media.thumbs` v1 (plan 6B-1 Task 15, cold): thumbnails and filmstrips into `out/<key>/`
 //!   (`thumbs.rs`, the frames' source in `thumbs_source.rs`, upright pixels in `pixels.rs`).
+//! - `media.frames` v1 (plan 6B-2 Task 16, cold): an analysis frame feed of an original into
+//!   `out/<key>/` (`frames.rs`, the GPU pass `Compositor::scale_feed`).
 //! - `media.pcm` v1 (plan 6C Task 18, cold): a `pcm48` or `pcm16m` feed into `out/<key>/`
 //!   (`pcm.rs`; decoded audio meets `fin-audio` only in `audio_src.rs`).
 //! - `media.waveform` v1 (plan 6C Task 19, cold): the `wave` peaks of an asset into `out/<key>/`
@@ -74,6 +76,7 @@ mod encode_pipeline;
 #[cfg(feature = "test-hooks")]
 mod escape;
 mod fonts;
+mod frames;
 mod images;
 mod inputs;
 mod listen;
@@ -127,6 +130,7 @@ static KINDS: &[KindVersion] = &[
     KindVersion::new("media.probeDeep", 1),
     KindVersion::new("media.proxy", 1),
     KindVersion::new("media.thumbs", 1),
+    KindVersion::new("media.frames", 1),
     KindVersion::new("media.pcm", 1),
     KindVersion::new("media.waveform", 1),
     KindVersion::new("media.listen", 1),
@@ -154,7 +158,8 @@ pub(crate) struct Warm {
     /// The picture sources' own states (6D Decision 23: one per source module).
     pub pictures: pictures::States,
     /// The backends this machine has (`fin_codecs::probe::backends`, 6B-1 Task 8): what
-    /// `media.capabilities` probes.
+    /// `media.capabilities` probes. Its `decoder_hangs` is the worker's record of hung decoders,
+    /// shared by [`Self::backends`].
     pub probe: ProbeResult,
     /// What the job running opens from: [`Self::probe`] less its `extra.avoid` (`backends.rs`).
     pub backends: ProbeResult,
@@ -199,7 +204,9 @@ impl Warm {
             // Windows: the backends themselves are the adapter's (its hardware encoder MFT), so
             // they are made again and a report probed on another adapter is dropped.
             if cfg!(windows) {
-                self.probe = backends::machine_on(want);
+                // The worker's record of hung decoders stays (6B-2 Decision 9).
+                let hangs = self.probe.decoder_hangs().clone();
+                self.probe = backends::machine_on(want).with_decoder_hangs(hangs);
                 self.report = None;
             }
             self.backends = self.probe.avoiding(&self.avoid).on_adapter(want);
@@ -269,6 +276,12 @@ impl Family for MediaFamily {
         self.warm
     }
 
+    /// A decoder hung in one of this worker's sessions (6B-2 Decision 9): the job was served by
+    /// a fallback, and the worker goes rather than keep a device that may be wedged.
+    fn retire_after_job(&mut self) -> bool {
+        self.state.probe.decoder_hangs().any()
+    }
+
     fn run(&mut self, job: &StartJob, ctx: &mut JobCtx<'_>) -> Result<Value, JobError> {
         self.state.jobs += 1;
         // `media.capabilities` probes the full set and opens no source: it leaves a warm look
@@ -283,6 +296,7 @@ impl Family for MediaFamily {
             ("media.probeDeep", 1) => probe_deep::run(job, ctx, &mut self.state),
             ("media.proxy", 1) => proxy::run(job, ctx, &mut self.state),
             ("media.thumbs", 1) => thumbs::run(job, ctx, &mut self.state),
+            ("media.frames", 1) => frames::run(job, ctx, &mut self.state),
             #[cfg(feature = "test-hooks")]
             (escape::KIND, 1) => escape::run(job),
             #[cfg(feature = "test-hooks")]

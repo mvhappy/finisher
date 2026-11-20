@@ -1,0 +1,128 @@
+{
+  "v": 1,
+  "id": "undo-wrong-edit",
+  "title": "Undo a wrong edit",
+  "kind": "recovery",
+  "catches": "Reading the history and taking back one earlier edit while keeping the edits made after it.",
+  "brief": "A few edits ago the middle shot was deleted by mistake. Bring it back where it was, and keep every change that was made after that.",
+  "fixtures": [],
+  "setup": [
+    [
+      "--generate",
+      "mp4:20",
+      "media/walk.mp4"
+    ],
+    [
+      "asset",
+      "add",
+      "media/walk.mp4"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t1",
+      "--at",
+      "0",
+      "--asset",
+      "a1",
+      "--in",
+      "1s",
+      "--dur",
+      "3s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t1",
+      "--at",
+      "end",
+      "--asset",
+      "a1",
+      "--in",
+      "6s",
+      "--dur",
+      "3s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t1",
+      "--at",
+      "end",
+      "--asset",
+      "a1",
+      "--in",
+      "12s",
+      "--dur",
+      "3s"
+    ],
+    [
+      "--label",
+      "bad",
+      "clip",
+      "delete",
+      "c3"
+    ],
+    [
+      "clip",
+      "trim",
+      "c1",
+      "--end",
+      "-1s"
+    ],
+    [
+      "clip",
+      "trim",
+      "c5",
+      "--start",
+      "+0.5s"
+    ]
+  ],
+  "mode": "draft",
+  "role": "editor",
+  "budget": {
+    "wallMs": 600000,
+    "modelCallsPerRun": 40
+  },
+  "approvals": "deny",
+  "checks": [
+    {
+      "id": "only-the-delete-undone",
+      "required": true,
+      "pred": {
+        "type": "matchesReplay",
+        "without": "bad"
+      }
+    },
+    {
+      "id": "three-shots",
+      "required": true,
+      "pred": {
+        "type": "itemCount",
+        "kind": "clip",
+        "track": "t1",
+        "op": "eq",
+        "n": 3
+      }
+    }
+  ],
+  "oracle": [
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t1",
+      "--at",
+      "after:c1",
+      "--asset",
+      "a1",
+      "--in",
+      "6s",
+      "--dur",
+      "3s"
+    ]
+  ]
+}

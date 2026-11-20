@@ -1067,7 +1067,6 @@ part: in `archiveIfFinished`, a failed restore followed by a failed branch read 
    and call `observeArchived` (may supersede conflict items of a branch that is not archived).
    **Recommend (a).**
 
-
 **Decided (design review, 2026-11-20):**
 
 1. **Fix in the store, but not with txId pinning: pin the source branch's generation.** The window is close to unreachable: a rewind needs an `AppliedLineLost` import pass (sub-project 4 §3.6.2 step 6a; leased folders only, never a sync folder) landing between the fresh plan's read and the merge's write transaction, and the winning line must put a record of the same origin root at or below `sourceUpTo`. That alone would justify closing as documented. But an exact pin already exists and costs about 50 lines, so fix it.
@@ -1191,3 +1190,126 @@ has neither the whole log, nor the project's write lock, nor time for it, so:
    before it is built (it deletes files in the project folder).
 4. A new issue (#388) for the 6D failed-commit cleanup (`removeUnreferenced`: path string compare, no
    lock against project commits, heads-only scan with `|| ctx.rerun`).
+
+## Task #360: re-derivation answers no items when a later step throws — tier: sonnet
+
+**Why.** `reviews/rederive.ts` wraps the pass in `Effect.catch`/`catchDefect` answering `[]`; a
+throw in the synchronous body after earlier branches opened items (`REVIEW_LIMIT` from
+`store.open`, a defect there) reports none made.
+
+**Options.** (a) Catch per branch, failures and defects (`Effect.catchCause` per branch body),
+warn on stderr, and keep going; stop the loop on `REVIEW_LIMIT` (the next ones would fail too);
+answer the ids made so far. (b) Keep the outer catch but answer `made` from a ref. **Recommend
+(a).** Test: `REVIEW_LIMIT` reached mid-pass → the ids made before it are answered, a warning.
+
+**Decided (design review, 2026-11-20):**
+1. **(a) and (b) together.** Per branch: `store.open` wrapped as a typed failure (`Effect.try` + `toFinError`), the branch body piped through `Effect.catch` and `Effect.catchDefect` (not a blanket cause catch: interruption passes), each warning through `w.warn` with the branch id. `REVIEW_LIMIT` sets a flag that ends the loop.
+2. `made` is hoisted out of the generator (`Effect.suspend`) and the outer catch/catchDefect answers `made`, not `[]`: the loop header's `read()` (synchronous sqlite) can throw outside any branch body.
+3. The shared mark is released by `acquireUseRelease` on both paths; no change to marks.
+
+Tests: `REVIEW_LIMIT` at the third branch -> two ids answered, one warning, no further plan calls; a defect in one branch's plan -> later branches still get items; `read()` throwing after one item -> that id answered; `marks.held` false after a failure; `opened` never rejects.
+Plan changes: add the outer `made` backstop and the interruption rule. Escalation: none.
+
+## Task #348: the family test's worker sees only stdio (flaky fd 3) — tier: sonnet
+
+**Why.** `crates/fin-workers/tests/family_test.rs` `sleep_echo_and_flood` asserts that `test.echo`
+reports only fds 0–2; loaded workspace runs saw `[0, 1, 2, 3]`. **Cause (reproduced):** those runs go
+through a `flock` wrapper, and `flock(1)` gives its command the lock's descriptor as fd 3 without
+close-on-exec (`flock <file> sh -c 'ls -l /proc/$$/fd'` shows `3 -> <lock file>`). cargo, the test
+binary and the test's own raw `Command` spawn pass it on to the worker. It is not a product leak:
+the job host marks every descriptor from 3 close-on-exec before exec (`fin-jobhost`
+`unix/linux_spawn.rs`; `host_unix.rs` `only_stdio_is_inherited` holds 50 such fds). Runs "alone"
+passed because they were not run under the wrapper.
+
+**Steps.**
+- [x] Test first: `only_stdio_reaches_the_worker_whatever_this_process_inherited` holds a
+  descriptor without close-on-exec (`dup(0)`) and runs `test.echo`: fails before the fix.
+- [x] The harness's `spawn` marks fds from 3 close-on-exec in `pre_exec` (`close_range`
+  with the `CLOEXEC` flag, else `FD_CLOEXEC` up to `RLIMIT_NOFILE`), as the host does.
+- [x] Run before and after under `flock` (the heavy-slot wrapper): the base harness fails with
+  `[0, 1, 2, 3]`, the fixed one passes 15 of 15; clippy and fmt clean. Linux only here: on macOS
+  the closure takes the `fcntl` loop (no `close_range`), on Windows it is a no-op (`cfg(unix)`).
+
+**Open design points.**
+1. *Where.* (a) The harness spawn, mirroring the host (the test asserts the worker's view, and the
+   host already guarantees it). (b) The worker closes inherited fds at start (a product change the
+   host already makes redundant). (c) The assertion ignores fds the test process itself holds
+   (weaker: the check would then not show a real leak). **Recommend (a).**
+
+**Decided (design review, 2026-11-20):**
+1. (a), the harness: the host already guarantees only stdio on Linux (`cloexec_from_3`) and macOS
+   (`POSIX_SPAWN_CLOEXEC_DEFAULT`), covered by `host_unix.rs`; (b) is redundant, (c) would hide a
+   real leak. The `pre_exec` closure is async-signal-safe (syscalls only, `getrlimit` in the
+   parent) and sets flags rather than closing.
+2. The fallback loop stops at 4096 (what `test.echo` scans), not a raised `RLIMIT_NOFILE`.
+3. The issue's suggested `readlink` report in `test.echo` is not needed: the cause is known.
+4. No other test needs it (the other raw spawns assert nothing about fds). No escalation.
+
+## Task #375: rejections over 4,096 origins in one store transaction — tier: opus
+
+**Why.** `ReviewWorkflow.writeDrops` writes one fin-store `drop` record per 4,096 ids
+(`MAX_DROP_IDS`, enforced at decode), each its own transaction; a refusal of a later one keeps the
+earlier ones (since #355 recorded as the review's own, best effort). The owner asked to fix it.
+
+**Options.** (a) fin-store `Store::drop_many(reqs: Vec<DropReq>)` (or `DropReq.more`): one
+`write` closure appending several drop records (merge already appends several in one closure),
+one dedupe key for the call (the first record's txId? a group id like merge's `mergeId`), each
+record pinned to the same `source_generation`, all or nothing; fin-node `dropMany`; a `HistoryOp`
+`dropMany`; the engine port; `writeDrops` sends one call. Dedupe/answer: a retried group answers
+its stored records (as merge's group does); `argsHash` over the whole group. (b) A drop record
+with more ids by a new record format (rejected in #355: older readers refuse). (c) Keep as is.
+**Recommend (a)** modelled on the merge group (`merge_id_taken`, group answer). Rust in
+fin-store `history_ops/drop.rs` (+ a new module if it grows), fin-node `history.rs`, TS
+`history.ts`/`projects.ts` op tables, generated types if `DropReq` is generated (it is:
+`packages/core-types` has `DropReq.sourceGeneration`).
+
+**Decided (design review, 2026-11-20):**
+1. **(a), store-chunked, no record format change.** `Store::drop_many(DropManyReq {tx_id (group id), author, from, into, drops, undrops, dry_run, args_hash, source_generation})` -> `DropManyReport {group_id, committed}`. Not `Vec<DropReq>`: the store sorts and dedupes both lists, refuses an id in both, and cuts drops-then-undrops into `MAX_DROP_IDS` chunks itself, so the group is a pure function of the request. Bound: `MAX_DROP_GROUP_IDS = 4 * MAX_DROP_IDS` (16,384 >= `REVIEW_PLAN_MAX` 10,000), `INVALID_OP {count, max}` above it.
+2. **Group key as merge:** records `<groupId>-<n>`, dedupe on `<groupId>-1` through the one `write` closure; all records or none. No new link field or column (the group is found by txId, so older readers and followers read plain `drop` records; a follower with a prefix applies it, as a merge's).
+3. **Namespace:** in the closure `merge_id_taken(groupId)` and, per record, `merge_id_taken(<g>-<n>)` plus "no record holds `<g>-<n>`" (`IDEM_KEY_REUSED`, merge's `taken`). A later merge with mergeId `g` dedupes on `<g>-1`, finds a drop and is refused; one with mergeId `<g>-<n>` hits `taken`.
+4. **`source_generation`:** one `history::check(txn, from, g, u64::MAX)` before any append (one transaction, so one check pins every record). One `check_drop` over the whole lists before the first append (ids are disjoint across chunks, so it equals per-record checks and costs one pass).
+5. **argsHash** on the first record's intent only, over the whole request (`dropPayload` shape with both full lists). **Retry answer:** `<g>-1` found -> `same_author`, must be `Link::Drop` (else `key_reused`), `same_scope`; then `<g>-2..` while each is a drop on the same branch at `rev = first.rev + n - 1`; a count other than the request's chunk count is `IDEM_KEY_REUSED {reason: partialGroup}` (only an import rewind can cut a group).
+   *Amended (review, 2026-11-20):* `dropMany` requires an `argsHash` (`INVALID_OP` without one; finisherd always sends `dropPayload`'s) and every record of the group carries it; `DropManyReq.argsHash` is a required `String` (generated TS `argsHash: string`); a retry recomputes the request's chunks (the write's pure cut) and takes record `n` only when it is a `drop` on the same branch, by the same author, at the first's rev + n - 1, with the same `argsHash` and exactly chunk `n`'s drops and undrops (so an ordinary drop reusing `<g>-n` is never a member); a first record that does not match is plain `IDEM_KEY_REUSED`, a walk that breaks after a matching prefix `partialGroup`; it succeeds iff all the request's chunks match. `close {rejected}` records its records' `dropTxs` in the `closed` event.
+6. **Plumbing:** `history_ops/drop_many.rs` (drop.rs stays; `lib.rs` gets one re-export line, the only edit near u2-s1); fin-node `Call::DropMany` + `drop_many`; generated `DropManyReq`/`DropManyReport`; TS `HistoryOp` `dropMany` in `history.ts` and the `ReviewEngine.write` union, published as a merge's `committed` list. Internal only: no RPC tag, no `fin` command; public `history.drop` and its 4,096 limit unchanged.
+7. **`writeDrops`: one path, no chunked fallback.** Always `dropMany` (a small request is a group of one, `review-<ulid>-1`); fin-node is in-process, so no version skew to fall back for. `DROP_RECORD_MAX` and the chunk loop go (workflow.ts is at 597/600).
+8. **Remove #355's `recordOwnDrops` (store.ts), `keepOwn` and the `onCommitted` parameter:** nothing is kept on a refusal. `decide` calls `auditCancelled` once after the write returns. `reviewDrops` keeps reading `dropTxs` from every `decided` event, so stored `partialDrops` events still count. Audit: one `history.drop {item, count: all ids, records: n}` per call. `#afterOwnDrops`'s contiguous-rev test already fits a group.
+
+Tests (Rust): 2 and 4 chunks commit contiguous revs in one transaction; a bad id in the last chunk, a guard refusal, a stale generation, an archived target -> nothing written; retry answers the same records; other author / other argsHash / other `into` -> `IDEM_KEY_REUSED`; group id that is a merge id, `<g>-2` already taken, merge with mergeId `g` afterwards; partial group after a rewind; over the bound; id in both lists; dry run keeps nothing; drops reading (`dropped`) sees all chunks; segment export/import of a group. (TS): close-rejected and decide with >4,096 origins write one group and record every `dropTx`; a refusal leaves no drop, no decision, no audit row, no `partialDrops` event; cancellation audit rows after success; snapshot moves over a multi-record group; old `partialDrops` events still read as own.
+
+Plan changes: request is one struct, not `Vec<DropReq>`/`DropReq.more`; add the bound, the partial-group answer, the single checks, "internal only", and the #355 removals. Sequence after #355 lands.
+Escalation: none. To verify while building (not owner questions): `publishResult` and fin-node's `CommitRecord` take a record list for a non-merge op; `Effect.try` is this Effect version's name.
+
+## Task #367: archive at the last writer's end also on a failed open, a crash, or a request that opened nothing — tier: opus
+
+**Why.** #352 (merge e88fef1d7) archives a fully merged root at its last writer's end from
+`ReviewLink.sessionEnded` (the runtime's `after` stage). Three paths skip it: (1) `openSession`'s
+failure path ends a recorded co-writer with `store.apply` directly (no `after`); (2) a crash
+between an end and its check; (3) a review request in flight at the end holds the root's mark, the
+end refuses, and the request then opens nothing.
+
+**Options.** (a) A sweep: `archiveAtLastEnd`'s rule (no live writer, no open branchReview item,
+the newest merged item's target leaves nothing, credential-made, not archived) run (i) at project
+load for every candidate root (bounded like rederive's `REDERIVE_MAX`), and (ii) after a request
+that held a root's mark ends without opening an item, and (iii) from `openSession`'s failure path
+for the root a recorded co-writer joined. txId for a sweep: `<projectId>.<root>.<newest merged
+itemId>.sweep.archive` (one per merged item; a later merge makes a new key). (b) Only (ii)+(iii)
+at the source, no load sweep (crash stays a residual). (c) Only the load sweep (cheap; paths 1–3
+are fixed at the next load). **Recommend (a)**: the sweep closes all three, the direct calls make
+1 and 3 immediate. runtime.ts must stay untouched if possible (credentials.ts owns the failure path).
+
+
+
+**Decided (design review, 2026-11-20):**
+1. **Option (a), with one addition the plan lacks: a memory of archives.** A memoryless load sweep re-archives a root a person restored (after a merge-time archive `<idemKey>.archive`, an end archive, or their own archive): the rule cannot tell "check missed" from "restored on purpose", and neither a per-item nor a per-session key covers the other paths' archives. So: control.db migration `reviews/0004`, internal column `reviews.sourceArchived` (not on the wire, not in `ReviewItem`); `observeArchived` (every archive this server makes or observes: merge, end, sweep, `branch.set`, runtime) sets it on the branch's `merged` `branchReview` items; the migration sets it on every existing merged item (the sweep covers merges from this version on). The sweep skips a root whose newest merged item has it set. If the migration is judged too much, drop the load sweep (crash stays a residual); never ship the load sweep without the memory.
+2. **One core, two keys.** `archive.ts`: `archiveAtLastEnd` becomes a wrapper over `archiveWhenFinished(w, projectId, branch, {txId, session?})`; rule, author `system:finisherd`, guard (allow the root, deny protected), `expectHead`, `marks.exclusive` + `ready()` and the read-after-write unchanged. End and failed open: `<sessionId>.end.archive`, actor `{system, session}`. Sweep: `<newest merged itemId>.sweep.archive`, actor `{system}` (item ids are ULIDs; no project/root prefix needed; fin-store binds key to author and branch). A later merge is a new key.
+3. **Failed open (path 1), runtime.ts untouched:** `SessionBranchOps.ended?: (s: Session) => void`, wired in `registryBranchOps` from the link (`reviews` pick gains `sessionEnded`). `openSession`'s catch calls it after `store.apply(ended)` + `drain`, only for a joiner (`req.root !== undefined`). It reuses #352's step and key unchanged (one end per session holds; `#readyAtEnd` returns early: no txs). The link's `#track`/`#quiet` keep it detached and never failing the open's error.
+4. **Request that opened nothing (path 3):** in `ReviewWorkflow.request`, after the shared mark is released: if a synchronous prefilter passes (source has a merged item, none open, flag clear, writers bound), run `sweepRoot` detached (tracked, warned, never changes the request's answer or latency). Not added to re-derivation's hold: the load sweep runs after it.
+5. **Load sweep (path 2 and every best-effort failure of the end step: a failed plan, `headMoved`, a busy mark):** `service.ts` `opened` runs `rederive` then `sweepArchives` (new `reviews/sweep.ts`). Candidates by cheap reads only (active, credential-made, newest merged item with flag clear, no open item, no live writer), newest merge first, at most `SWEEP_MAX = 64` plans per load. Never fails the load; a refusal (protected root) is one warning.
+6. **Writers unbound = no sweep.** `liveWriters` answers `[]` while unbound, so a sweep before `bindWriters` (or in a server without the agent side) would archive under a live writer. Add `writersBound` to the workflow; both sweep triggers require it. Boot recovery leaves sessions `interrupted` (live), so they block the archive, correctly.
+7. **Policy gate:** the guard read and the write run under the project's gate held shared (as #349's `archiveBranch`), inside the core: the workflow gets an `underPolicy` dep (default identity; `service.ts` passes `gate.shared`). Plan outside the gate; order gate (may wait) then exclusive mark (never waits), so no cycle. This also fixes the end path, which reads `policy().protected` ungated today.
+8. Marks unchanged: the sweep takes the exclusive mark like the end; a request in flight means `false` and that request's own end triggers item 4.
+
+Tests: failed joiner open after the real writer ended -> archived with `<failedId>.end.archive`; a failed open of a made root unchanged; request whose plan fails at the end -> archived by the sweep key, a request that opens an item or a never-merged source -> no plan made; load: ended session with no check -> archived; unbound writers, interrupted writer, open item, entries left, protected root -> not archived; restored by a person after a merge-time, end or sweep archive -> left alone on every later load; migration marks existing merged items; sweep replay after a restore -> `false`; policy write between plan and write -> refused; 65 candidates -> 64 plans, newest first; mark released on failure.
+
+Plan changes: add the migration + `observeArchived` stamp; add `writersBound`; add `underPolicy` dep; (iii) is `ops.ended` calling the link, not a sweep call; txId loses the `<projectId>.<root>.` prefix; spec §8.2: replace the #367 gap and the "request in flight" residual, add residuals (a control.db reset loses the flag: a restored root may be archived once; roots stuck before this version stay).
+Escalation: none.

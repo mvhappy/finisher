@@ -2014,6 +2014,13 @@ export type ExportConfine = "project";
  */
 export type RenderPurpose = "export" | "qaRender";
 /**
+ * A feed's pixels.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FeedFormat".
+ */
+export type FeedFormat = "rgb8" | "gray8";
+/**
  * A catalog file's state in this server (Decision 34).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -2096,6 +2103,28 @@ export type ItemKind = "clip" | "caption" | "graphic" | "image" | "adjustment" |
  * via the `definition` "Role".
  */
 export type Role = "out" | "in";
+/**
+ * Which frames a feed holds ([`crate::frames`]' sampling rules).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FramesSample".
+ */
+export type FramesSample =
+  | {
+      times: {
+        times: Rational[];
+      };
+    }
+  | {
+      stride: {
+        everyFrames: number;
+      };
+    }
+  | {
+      rate: {
+        fps: Rational;
+      };
+    };
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "FsAccess".
@@ -7110,6 +7139,16 @@ export interface Ctx {
   txId?: IdRef;
 }
 /**
+ * The backend that decoded the original, and its class.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "DecoderUsed".
+ */
+export interface DecoderUsed {
+  backend: string;
+  class: VendorClass;
+}
+/**
  * Where the export would be written and the room there (Decision 17; `finisherd` checks the
  * rules and measures the volumes).
  *
@@ -7291,6 +7330,57 @@ export interface DolbyVision {
   rpu: boolean;
 }
 /**
+ * [`Store::drop_many`]'s answer: the group's `drop` records on the target, in order (planned
+ * and rolled back for a dry run); a retry answers the stored ones.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "DropManyReport".
+ */
+export interface DropManyReport {
+  committed: CommittedTx[];
+  groupId: string;
+}
+/**
+ * [`Store::drop_many`]'s request (finisherd's `dropMany`, internal).
+ *
+ * - `tx_id`: the idempotency key, the group id; the records are `<groupId>-<n>` and the
+ *   store dedupes on `<groupId>-1`;
+ * - `author`: the records' author;
+ * - `from`, `into`: branch references, as [`crate::DropReq`]'s;
+ * - `drops`, `undrops`: origin roots, as [`crate::DropReq`]'s, at most
+ *   [`MAX_DROP_GROUP_IDS`] together; sorted and deduplicated, drops first, then cut into
+ *   records of at most `MAX_DROP_IDS` ids;
+ * - `dry_run`: plan against the local database and keep nothing, on a follower too;
+ * - `args_hash`: the command input's hash over the whole request (required), stored on
+ *   every record's intent;
+ * - `source_generation`: as [`crate::DropReq`]'s, checked once for the whole group.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "DropManyReq".
+ */
+export interface DropManyReq {
+  argsHash: string;
+  author: string;
+  drops?: string[];
+  dryRun?: boolean;
+  from: string;
+  into: string;
+  sourceGeneration?: Generation;
+  txId: string;
+  undrops?: string[];
+}
+/**
+ * A branch generation as a caller holds it: the database's incarnation and the branch's
+ * rewind count in it (module docs).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Generation".
+ */
+export interface Generation {
+  incarnation: string;
+  n: number;
+}
+/**
  * [`Store::drop`](crate::Store::drop)'s request (`history.drop`, plan 5E Decision 5).
  *
  * - `tx_id`: the idempotency key, the `drop` record's txId;
@@ -7320,17 +7410,6 @@ export interface DropReq {
   sourceGeneration?: Generation;
   txId: string;
   undrops?: string[];
-}
-/**
- * A branch generation as a caller holds it: the database's incarnation and the branch's
- * rewind count in it (module docs).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "Generation".
- */
-export interface Generation {
-  incarnation: string;
-  n: number;
 }
 /**
  * A platform decoder the probe dropped from every row of a codec: its one-frame fixture did
@@ -8089,6 +8168,72 @@ export interface ReportVideo {
   profile: Profile;
 }
 /**
+ * A feed's colour: always Rec.709 primaries, sRGB-encoded, full range (Decision 13).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FeedColour".
+ */
+export interface FeedColour {
+  primaries: Primaries;
+  range: Range;
+  transfer: Transfer;
+}
+/**
+ * The GPU a feed is computed on (module docs): the adapter's backend, name and PCI ids,
+ * whether it is a CPU adapter, and its driver's identity. Software adapters (lavapipe, WARP)
+ * have one too.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FeedGpu".
+ */
+export interface FeedGpu {
+  backend: string;
+  device: number;
+  /**
+   * 16 lower-case hex digits: the compositor's driver identity, or for an adapter without
+   * driver strings the digest of its backend, name and OS build (module docs).
+   */
+  driverId: string;
+  /**
+   * The adapter's name as the backend reports it.
+   */
+  name: string;
+  software: boolean;
+  vendor: number;
+}
+/**
+ * `feed.json` (module docs of [`crate::frames`]): the facts of a feed a reader needs.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FeedMeta".
+ */
+export interface FeedMeta {
+  /**
+   * Frames in every chunk but the last.
+   */
+  chunkFrames: number;
+  colour: FeedColour;
+  decoder: DecoderUsed;
+  format: FeedFormat;
+  frames: number;
+  gpu: FeedGpu;
+  height: number;
+  /**
+   * Requested times not shown from inside the video ([`crate::frames::out_of_range`]).
+   */
+  outOfRange: number;
+  /**
+   * The source's rotation, applied to every frame (frames are upright).
+   */
+  rotationApplied: Rotation;
+  toneMapped?: ToneMapped;
+  /**
+   * [`FEED_VERSION`].
+   */
+  version: number;
+  width: number;
+}
+/**
  * Which entries to read. Empty fields match everything.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -8522,6 +8667,154 @@ export interface TransitionState {
   kind: TransitionKind;
   progress: number;
   role: Role;
+}
+/**
+ * `media.frames` v1's params: the feed of `source` the cache knows as `key`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FramesParams".
+ */
+export interface FramesParams {
+  /**
+   * The branch whose head names the asset (`main` when absent). Host only.
+   */
+  branch?: string;
+  /**
+   * The chunks the host planned ([`FramesPlan::chunks`]): the job's items, one each. A rate
+   * that ends before its planned count (at the video's end) leaves the last ones empty.
+   */
+  chunks: number;
+  /**
+   * The vendor class the host expects the original's decoder to have (part of the key).
+   */
+  decoderClass: VendorClass;
+  /**
+   * The original's display size (`MediaInfo.video.display`), which the feed's size comes
+   * from ([`feed_size`]); the worker checks it against its source.
+   */
+  display: Size;
+  format: FeedFormat;
+  /**
+   * The feed frames the host planned ([`sample_count`]); the items follow from it.
+   */
+  frames: number;
+  /**
+   * The GPU the host keyed the feed for; the worker fails `GPU_UNAVAILABLE {reason:
+   * adapterChanged, actual}` before writing anything when its own differs.
+   */
+  gpu: FeedGpu;
+  /**
+   * [`frames_key`] of the fields above.
+   */
+  key: string;
+  maxSide: number;
+  /**
+   * The chunks still to make (a retry after a crash); all of them when absent.
+   */
+  only?: string[];
+  /**
+   * The project that asked (host only).
+   */
+  projectId?: string;
+  range?: FramesRange;
+  sample: FramesSample;
+  source: FramesSource;
+}
+/**
+ * A span of source seconds `[start, end)` (rates only).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FramesRange".
+ */
+export interface FramesRange {
+  end: Rational;
+  start: Rational;
+}
+/**
+ * The original a feed is made of: a project asset through the job's manifest.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FramesSource".
+ */
+export interface FramesSource {
+  asset: string;
+  /**
+   * Its content fingerprint (the manifest's must be this, else `ASSET_CHANGED`).
+   */
+  fingerprint: string;
+}
+/**
+ * What the plan answers: the params' planned fields and the job's items.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FramesPlan".
+ */
+export interface FramesPlan {
+  chunks: number;
+  decoder: string;
+  decoderClass: VendorClass;
+  format: FeedFormat;
+  frames: number;
+  height: number;
+  items: string[];
+  key: string;
+  maxSide: number;
+  width: number;
+}
+/**
+ * What the host plans a `media.frames` job from: the request, the GPU identity of the
+ * capability report, and the original's probe.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FramesPlanRequest".
+ */
+export interface FramesPlanRequest {
+  decoders: string[];
+  /**
+   * `MediaInfo.video.display`, `.frames` and `MediaInfo.duration`.
+   */
+  display: Size;
+  duration: Rational;
+  fingerprint: string;
+  /**
+   * `rgb8` when absent.
+   */
+  format?: FeedFormat;
+  gpu: FeedGpu;
+  /**
+   * [`DEFAULT_FEED_SIDE`] when absent.
+   */
+  maxSide?: number;
+  range?: FramesRange;
+  sample: FramesSample;
+  /**
+   * The original's video codec and the report's backends for it, in the order tried.
+   */
+  sourceCodec: VideoCodec;
+  sourceFrames: number;
+}
+/**
+ * What `media.frames` v1 answers.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FramesResult".
+ */
+export interface FramesResult {
+  chunks: number;
+  decoder: DecoderUsed;
+  frames: number;
+  gpu: FeedGpu;
+  height: number;
+  key: string;
+  /**
+   * Requested times not shown from inside the video ([`crate::frames::out_of_range`]).
+   */
+  outOfRange: number;
+  /**
+   * An HDR source was tone-mapped to SDR.
+   */
+  toneMapped: boolean;
+  width: number;
 }
 /**
  * The GPU adapter frames were composited on (numeric ids, spec §21 decision 7).

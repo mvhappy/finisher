@@ -4,7 +4,7 @@
 use fin_jobs::KindParams;
 use fin_jobs::kinds::{find, schema_as, validate_as};
 use fin_media::jobs::{
-    CapabilitiesParams, ListenParams, LookParams, MatteEncodeParams, PcmParams,
+    CapabilitiesParams, FramesParams, ListenParams, LookParams, MatteEncodeParams, PcmParams,
     PreviewFramesParams, ProbeDeepParams, ProxyParams, RenderParams, ShaderCacheParams,
     SvgCheckParams, TemplateCheckParams, TestMatteProducerParams, ThumbsParams, WaveParams,
 };
@@ -71,6 +71,12 @@ static MEDIA: &[KindParams] = &[
         version: 1,
         validate: validate_thumbs,
         schema: schema_as::<ThumbsParams>,
+    },
+    KindParams {
+        kind: "media.frames",
+        version: 1,
+        validate: validate_frames,
+        schema: schema_as::<FramesParams>,
     },
     KindParams {
         kind: "media.pcm",
@@ -194,6 +200,15 @@ fn validate_proxy(params: &Value) -> Result<Value, Vec<String>> {
 fn validate_thumbs(params: &Value) -> Result<Value, Vec<String>> {
     let filled = validate_as::<ThumbsParams>(params)?;
     let p: ThumbsParams =
+        serde_json::from_value(filled.clone()).map_err(|e| vec![e.to_string()])?;
+    p.check().map_err(|e| vec![e.message])?;
+    Ok(filled)
+}
+
+/// `FramesParams`, then its sizes, counts, chunks and key (6B-2 Task 16).
+fn validate_frames(params: &Value) -> Result<Value, Vec<String>> {
+    let filled = validate_as::<FramesParams>(params)?;
+    let p: FramesParams =
         serde_json::from_value(filled.clone()).map_err(|e| vec![e.to_string()])?;
     p.check().map_err(|e| vec![e.message])?;
     Ok(filled)

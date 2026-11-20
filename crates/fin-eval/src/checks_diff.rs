@@ -24,6 +24,15 @@
 //! items is allowed only when the main timeline's audio outside the range is as after setup
 //! (`checks_audio.rs`, whatever else the kinds allow). A track's own gain and a gain change on
 //! another timeline count as outside any range.
+//!
+//! **`matchesReplay {without}`** compares the other way round: no change of any kind from the
+//! setup replayed without the line labelled `without` (`replays.json`) to the final snapshot.
+//! The replay runs on a scratch project from the same lines, so the ids it allocates agree
+//! with the eval project's as long as the left-out line allocates none (the runner checks
+//! that). Item and link ids are not compared, so an item the session deleted and inserted
+//! again matches; link groups are compared by membership instead (`link`): each group as the
+//! places (timeline, track, start and end) of its members, so a shot left unlinked from its
+//! audio, or linked to another shot's, is a change. `unchangedExcept` does not compare links.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -407,6 +416,74 @@ impl Cx<'_> {
         fail(format!(
             "changes outside {list} since setup: {}",
             bad.join("; ")
+        ))
+    }
+}
+
+/// Every link group of `p` as its members' places, each `timeline/track start..end`, sorted.
+fn link_groups(p: &Project) -> Result<BTreeMap<Vec<String>, usize>, String> {
+    let mut groups: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for tl in &p.timelines {
+        for track in &tl.tracks {
+            for item in &track.items {
+                if let Some(link) = &item.common.link {
+                    let end = item.end().map_err(core)?;
+                    groups
+                        .entry(link.as_str())
+                        .or_default()
+                        .push(format!("{}/{} {}..{end}", tl.id, track.id, item.start));
+                }
+            }
+        }
+    }
+    let mut out: BTreeMap<Vec<String>, usize> = BTreeMap::new();
+    for mut members in groups.into_values() {
+        members.sort();
+        *out.entry(members).or_default() += 1;
+    }
+    Ok(out)
+}
+
+/// The link groups of `a` and `b` that the other lacks, by membership (link ids aside).
+fn link_changes(a: &Project, b: &Project) -> Result<Vec<Change>, String> {
+    let (x, y) = (link_groups(a)?, link_groups(b)?);
+    let mut out = Vec::new();
+    for (from, to) in [(&x, &y), (&y, &x)] {
+        for (members, n) in from {
+            if to.get(members).copied().unwrap_or(0) < *n {
+                out.push(ch("link", members.join(" + ")));
+            }
+        }
+    }
+    Ok(out)
+}
+
+impl Cx<'_> {
+    pub(super) fn matches_replay(&self, label: &str) -> Outcome {
+        let Some(replays) = self.inputs.replays else {
+            return fail("no replay (replays.json) was given, so the expected state is unknown");
+        };
+        let Some(expected) = replays.without.get(label) else {
+            return fail(format!(
+                "replays.json holds no replay without {label:?}, so the expected state is unknown"
+            ));
+        };
+        let mut all = changes(expected, self.project())?;
+        all.extend(link_changes(expected, self.project())?);
+        if all.is_empty() {
+            return pass(format!(
+                "no change from the setup replayed without {label:?}"
+            ));
+        }
+        let total = all.len();
+        let shown: Vec<String> = all
+            .iter()
+            .take(8)
+            .map(|c| format!("{} changed at {}", c.kind, c.at))
+            .collect();
+        fail(format!(
+            "{total} change(s) from the setup replayed without {label:?}: {}",
+            shown.join("; ")
         ))
     }
 }

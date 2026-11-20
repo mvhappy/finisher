@@ -150,7 +150,7 @@ describe("branches", () => {
 
 describe("history", () => {
   test("history calls are named, non-enumerable methods", () => {
-    for (const name of ["drop", "merge", "undo", "branchCreate"] as const) {
+    for (const name of ["drop", "dropMany", "merge", "undo", "branchCreate"] as const) {
       const d = Object.getOwnPropertyDescriptor(Engine.prototype, name);
       expect(d?.enumerable, name).toBe(false);
       expect((d?.value as { name: string }).name).toBe(name);
@@ -183,6 +183,32 @@ describe("history", () => {
     await e.drop(req({ txId: "d3", into: "main", from: "feature", undrops: ["t-b2"] }));
     const again = await json(e.merge(req({ txId: "m2", from: "feature", into: "main" })));
     expect(again.merged).toEqual(["t-b2"]);
+  });
+
+  test("dropMany: a group of drop records in one transaction (#375)", async () => {
+    const e = await project();
+    await e.branchCreate(req({ txId: "b1", name: "feature", from: "main" }));
+    await e.commit(tx("t-b1", "br1", 2, [insert(10)]));
+    await e.commit(tx("t-b2", "br1", 3, [insert(20)]));
+
+    const group = { txId: "g", into: "main", from: "feature", drops: ["t-b2", "t-b1"], argsHash: `blake3:${"ab".repeat(32)}` };
+    const planned = await json(e.dropMany(req({ ...group, dryRun: true })));
+    expect(planned.groupId).toBe("g");
+    expect(planned.committed.map((c: { tx: { txId: string } }) => c.tx.txId)).toEqual(["g-1"]);
+    const head = (await json(e.branches(false)))[0].head;
+    const written = await json(e.dropMany(req(group)));
+    expect(written.committed).toHaveLength(1);
+    expect(written.committed[0]).toMatchObject({ rev: head + 1, link: { kind: "drop", from: "br1", drops: ["t-b1", "t-b2"] } });
+    expect(await json(e.dropMany(req(group)))).toEqual(written);
+    // The group's id is taken: a merge under it is refused.
+    expect((await rejection(e.merge(req({ txId: "g", from: "feature", into: "main" })))).code).toBe("IDEM_KEY_REUSED");
+    const unknown = await rejection(e.dropMany(req({ ...group, txId: "h", extra: 1 })));
+    expect(unknown.code).toBe("INVALID_OP");
+    // A group always carries an argsHash: the request does not decode without one.
+    const { argsHash: _argsHash, ...unhashed } = group;
+    const noHash = await rejection(e.dropMany(req({ ...unhashed, txId: "h" })));
+    expect(noHash.code).toBe("INVALID_OP");
+    expect(String((noHash.details as { reason?: unknown }).reason)).toContain("argsHash");
   });
 
   test("a merge limited by include and sourceUpTo; the review plan (plan 5E Task 3)", async () => {
