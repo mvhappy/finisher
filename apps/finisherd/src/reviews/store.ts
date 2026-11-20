@@ -301,9 +301,11 @@ export class ReviewStore {
   /**
    * Moves an item to `state` (an open one to any state; `open` ↔ `changesRequested`; a closed
    * one is `REVIEW_CLOSED`). `extra.snapshot` replaces the snapshot (a refresh); `extra.mergeId`
-   * records a merge. A terminal state stamps `closedAt` and `closedBy`.
+   * records a merge; `extra.dropTxs`, the drop records a rejection wrote, joins a terminal
+   * state's event (#375), so `reviewDrops` counts them as the review's own. A terminal state
+   * stamps `closedAt` and `closedBy`.
    */
-  setState(id: string, state: ReviewState, by: string, extra: { readonly mergeId?: string; readonly snapshot?: Snapshot } = {}): ReviewItem {
+  setState(id: string, state: ReviewState, by: string, extra: { readonly mergeId?: string; readonly snapshot?: Snapshot; readonly dropTxs?: ReadonlyArray<string> } = {}): ReviewItem {
     this.#store.tx(() => {
       const item = this.#writable(id);
       const now = this.#clock();
@@ -313,7 +315,8 @@ export class ReviewStore {
       ).run(state, now, terminal ? now : null, terminal ? by : null, extra.mergeId ?? null, extra.snapshot === undefined ? null : json(extra.snapshot), id);
       const kind: ReviewEventKind =
         state === "merged" ? "merged" : state === "changesRequested" ? "changesRequested" : state === "superseded" ? "superseded" : terminal ? "closed" : item.state === "changesRequested" ? "reopened" : "refreshed";
-      this.#event(id, kind, by, terminal ? { state } : {});
+      const own = extra.dropTxs === undefined || extra.dropTxs.length === 0 ? {} : { dropTxs: [...extra.dropTxs] };
+      this.#event(id, kind, by, terminal ? { state, ...own } : {});
     });
     return this.#changed(id);
   }

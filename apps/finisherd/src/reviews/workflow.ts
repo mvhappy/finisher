@@ -531,8 +531,9 @@ export class ReviewWorkflow {
       yield* self.planner.ownOrigins(item, scope, plan, origins);
       yield* authorUnchanged(self, item);
       // Pinned to the plan the origins were chosen from (#355).
-      yield* self.writeDrops(c, item, origins, [], now.source.generation);
-      const closed = yield* sync(() => self.store.setState(item.id, "rejected", by));
+      const written = yield* self.writeDrops(c, item, origins, [], now.source.generation);
+      // The review's own drop records, as a decision's (`reviewDrops` reads every event's).
+      const closed = yield* sync(() => self.store.setState(item.id, "rejected", by, { dropTxs: ownDropTxs(written) }));
       self.emit(c, closed, "rejected", origins, "rejected");
       return { item: closed };
     });

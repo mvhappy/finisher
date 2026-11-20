@@ -13,12 +13,14 @@ import type { FinError, ReviewItem } from "@finisher/contracts";
 import type { BranchView, CommittedTx, Generation, ReviewEntry, ReviewPlan } from "@finisher/core-types";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { Audit, type AuditInput } from "../src/control/audit.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { finError } from "../src/errors.ts";
 import { LOCAL } from "../src/principal.ts";
 import { mergeReview } from "../src/reviews/merge.ts";
 import type { ReviewEngine } from "../src/reviews/plan.ts";
 import { ReviewStore } from "../src/reviews/store.ts";
+import { dropIndex, isReviewsOwn, reviewDrops } from "../src/reviews/undrop.ts";
 import { callerOf, ReviewWorkflow } from "../src/reviews/workflow.ts";
 
 /** fin-core's `MAX_DROP_IDS`: the ids of one `drop` record of a group. */
@@ -47,6 +49,9 @@ interface Write {
   /** How many plans had been made when it was sent (the newest plan's generation `n`). */
   readonly plans: number;
 }
+
+/** A project id as the audit log's schema takes one. */
+const PROJECT = "01jc0000000000000000000prj";
 
 /** Another principal, whose drop record `bob-1` holds the first `othersDropped` origins at the start. */
 const BOB = "agent:01jc0000000000000000000bob";
@@ -129,10 +134,17 @@ function setup(n: number, refuse: (i: number) => FinError | undefined = () => un
       return Effect.succeed({ groupId: payload.txId, committed });
     },
   };
-  const audit = { append: (row: object) => void audited.push(row as AuditRow) };
+  // Each row is kept as sent and in a real audit log over the control store (its closed schema).
+  const persisted = new Audit(control);
+  const audit = {
+    append: (row: AuditInput) => {
+      audited.push(row as unknown as AuditRow);
+      persisted.append(row);
+    },
+  };
   const w = new ReviewWorkflow({ store, engine, audit });
   const snapshot = { sourceSeq: n, sourceHash: "h", targetSeq: target(), targetHash: "t", plannedAt: 0 };
-  const item = store.open({ projectId: "p", kind: "branchReview", source: "s", target: "main", snapshot, title: "t", requestedBy: { principal: "local:local" } });
+  const item = store.open({ projectId: PROJECT, kind: "branchReview", source: "s", target: "main", snapshot, title: "t", requestedBy: { principal: "local:local" } });
   const origins = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => `o${from + i}`);
   const decide = (txIds: ReadonlyArray<string>, decision: "accept" | "reject" | "pending") =>
     w.decide(caller, { itemId: item.id, expect: store.get(item.id)!.snapshot!, decisions: txIds.map((txId) => ({ txId, decision })) });
@@ -142,7 +154,14 @@ function setup(n: number, refuse: (i: number) => FinError | undefined = () => un
   const cancellations = () => audited.filter((a) => a.details.txId !== undefined).map((a) => [a.details.txId, a.details.dropTx, a.details.droppedBy]);
   /** The `history.drop` rows of the review's own writes: `[count, records]`. */
   const groupRows = () => audited.filter((a) => a.details.txId === undefined).map((a) => [a.details.count, a.details.records]);
-  return { w, item, store, writes, records, origins, decide, ownDropEvents, snapshot, audited, cancellations, groupRows, record };
+  /** The persisted `history.drop` rows of the review's own writes, oldest first: their details. */
+  const persistedRows = () =>
+    persisted
+      .list({ kind: "history.drop" })
+      .entries.filter((e) => e.details.txId === undefined)
+      .map((e) => e.details)
+      .reverse();
+  return { w, item, store, writes, records, origins, decide, ownDropEvents, snapshot, audited, cancellations, groupRows, record, persistedRows };
 }
 
 const stale = (item: ReviewItem) => ({ code: "REVIEW_STALE", details: { itemId: item.id, reason: "rewound" } });
@@ -164,6 +183,7 @@ describe("a review's drops in one store transaction (#375)", () => {
     expect(s.ownDropEvents()).toEqual([[`${group}-1`, `${group}-2`]]);
     expect(s.store.decisions(s.item.id).size).toBe(n);
     expect(s.groupRows()).toEqual([[n, 2]]);
+    expect(s.persistedRows()).toEqual([{ projectId: PROJECT, item: s.item.id, count: n, records: 2, transport: "pipe" }]);
   });
 
   test("close {rejected}: one group of every open origin; the item closes", async () => {
@@ -174,6 +194,13 @@ describe("a review's drops in one store transaction (#375)", () => {
     expect(groups(s).map((x) => x.payload.drops?.length)).toEqual([n]);
     expect(s.records).toHaveLength(2);
     expect(s.groupRows()).toEqual([[n, 2]]);
+    expect(s.persistedRows()).toEqual([{ projectId: PROJECT, item: s.item.id, count: n, records: 2, transport: "pipe" }]);
+    // The closed event names both records, so they count as the review's own.
+    const own = txIds(s.records);
+    expect(s.store.events(s.item.id).find((e) => e.kind === "closed")?.details).toEqual({ state: "rejected", dropTxs: own });
+    expect([...reviewDrops(s.w, s.item.id)].sort()).toEqual(own);
+    const index = await run(dropIndex(s.w, s.item));
+    for (const o of ["o0", `o${RECORD_MAX}`]) expect(isReviewsOwn(index, reviewDrops(s.w, s.item.id), o)).toBe(true);
   });
 
   test("a refusal leaves no drop, no decision, no audit row and no event; the retry writes the whole group", async () => {
