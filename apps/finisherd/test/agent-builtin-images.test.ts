@@ -13,7 +13,7 @@ import { Effect, Exit, Scope, Stream } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
 import type { CallGate, SessionSpec } from "../src/agent/adapter.ts";
 import type { ModelClient, ModelResult, ModelStreamEvent } from "../src/agent/builtin/compat.ts";
-import { historyFromNodes } from "../src/agent/builtin/loop-history.ts";
+import { historyFromNodes, INTERRUPTED_RESULT } from "../src/agent/builtin/loop-history.ts";
 import { BuiltinAdapter, type BuiltinDeps, LOOP_LIMITS } from "../src/agent/builtin/loop.ts";
 import { chatBody, imageWeight, type ModelMessage, type ModelRequest, type ToolCall } from "../src/agent/builtin/request.ts";
 import { attachImages, type FramesPolicy, type FrameReader, framesIn, FRAMES_WITHHELD, IMAGE_LIMITS, imageTokensOf, localFrameReader, materialise, shownRefs } from "../src/agent/builtin/tool-images.ts";
@@ -501,19 +501,69 @@ describe("the rebuild with a reused call id", () => {
     n("assistantMessage", { blocks: [{ type: "text", text: "Done." }] });
     const tools = historyFromNodes(nodes, LOOP_LIMITS, { images: true }).filter((m) => m.role === "tool");
     expect(tools.map((m) => (m.role === "tool" ? m.images?.label : null))).toEqual(["L", undefined]);
+    // Without call ids each result still binds to its own call (the newest of the id in its run with none).
+    expect(tools.map((m) => (m.role === "tool" ? m.content : null))).toEqual([JSON.stringify({ exit: 0 }), JSON.stringify({ exit: 0 })]);
+  });
+
+  test("each call keeps its own result when a later reply reuses the id (#334): the rebuild sends the live request", async () => {
+    const client = scripted([[finCall("c1")], [finCall("c1")], []]);
+    let k = 0;
+    const d = await drive({ gateway: fixedGateway(() => client), images: false }, async () => ({ ok: true, output: { exit: 0, stdout: { answer: ++k } } }));
+    expect(await d.turn("R1", "go")).toEqual({ type: "turnCompleted", stopReason: "endTurn" });
+    const live = client.requests[2]!.messages;
+    const tools = live.filter((m) => m.role === "tool");
+    expect(tools.map((m) => (m.role === "tool" ? m.content : ""))).toEqual([expect.stringContaining('"answer":1'), expect.stringContaining('"answer":2')]);
+    expect(historyFromNodes(nodesOf(d.events, "R1", "go"), LOOP_LIMITS).slice(0, live.length)).toEqual(live);
+  });
+
+  test("results bind by call id: a reused id in one run, and an interrupted call before a later run's answered one (#334)", () => {
+    const nodes: Node[] = [];
+    const n = (run: string, kind: Node["kind"], payload: unknown, providerId?: string, callId?: string) =>
+      nodes.push({ id: `n${nodes.length}`, runId: run, sessionId: "S1", seq: nodes.length, kind, payload, createdAt: 0, ...(providerId === undefined ? {} : { providerId }), ...(callId === undefined ? {} : { callId }) } as Node);
+    const call = (run: string, callId: string) => n(run, "toolCall", { tool: "fin", input: { argv: ["status"] } }, "c1", callId);
+    const result = (run: string, callId: string, answer: number) => n(run, "toolResult", { ok: true, output: { answer } }, "c1", callId);
+    n("R1", "userMessage", { text: "go", trigger: "prompt" });
+    n("R1", "usage", {});
+    call("R1", "01CALLA");
+    result("R1", "01CALLA", 1);
+    n("R1", "usage", {});
+    call("R1", "01CALLB");
+    result("R1", "01CALLB", 2);
+    n("R1", "usage", {});
+    // An interrupted call: no result node.
+    call("R1", "01CALLC");
+    n("R2", "userMessage", { text: "again", trigger: "prompt" });
+    n("R2", "usage", {});
+    call("R2", "01CALLD");
+    result("R2", "01CALLD", 4);
+    n("R2", "usage", {});
+    n("R2", "assistantMessage", { blocks: [{ type: "text", text: "Done." }] });
+    const tools = historyFromNodes(nodes, LOOP_LIMITS).filter((m) => m.role === "tool");
+    expect(tools.map((m) => (m.role === "tool" ? m.content : ""))).toEqual([JSON.stringify({ answer: 1 }), JSON.stringify({ answer: 2 }), INTERRUPTED_RESULT, JSON.stringify({ answer: 4 })]);
   });
 });
 
 /** The nodes the runtime would store for one run of `events` (the kinds the rebuild reads). */
 function nodesOf(events: ProviderEvent[], runId: string, prompt: string): Node[] {
   const out: Node[] = [];
-  const n = (kind: Node["kind"], payload: unknown, providerId?: string) => out.push({ id: `n${out.length}`, runId, sessionId: "S1", seq: out.length, kind, payload, createdAt: 0, ...(providerId === undefined ? {} : { providerId }) } as Node);
+  const n = (kind: Node["kind"], payload: unknown, providerId?: string, callId?: string) =>
+    out.push({ id: `n${out.length}`, runId, sessionId: "S1", seq: out.length, kind, payload, createdAt: 0, ...(providerId === undefined ? {} : { providerId }), ...(callId === undefined ? {} : { callId }) } as Node);
+  /** The runtime's call id of each provider id's call still waiting for its result (it stores both nodes with it). */
+  const open = new Map<string, string>();
+  let calls = 0;
   n("userMessage", { text: prompt, trigger: "prompt" });
   for (const e of events) {
     if (e.type === "usage") n("usage", {});
     if (e.type === "message") n("assistantMessage", { blocks: e.blocks });
-    if (e.type === "toolStarted") n("toolCall", { tool: e.tool, input: e.input }, e.providerId);
-    if (e.type === "toolCompleted") n("toolResult", { ok: e.ok, output: e.output }, e.providerId);
+    if (e.type === "toolStarted") {
+      const callId = `01CALL${String(++calls).padStart(20, "0")}`;
+      open.set(e.providerId, callId);
+      n("toolCall", { tool: e.tool, input: e.input }, e.providerId, callId);
+    }
+    if (e.type === "toolCompleted") {
+      n("toolResult", { ok: e.ok, output: e.output }, e.providerId, open.get(e.providerId));
+      open.delete(e.providerId);
+    }
     if (e.type === "notice") n("notice", { [e.name]: e.details });
   }
   return out;

@@ -60,7 +60,11 @@ export function boundOutput(output: unknown, max: number): unknown {
   return { truncated: true, bytes, head: Buffer.from(text, "utf8").subarray(0, max).toString("utf8") };
 }
 
-type Slot = { readonly call: ToolCall; readonly index?: number; readonly content?: string; images?: ToolImages };
+/**
+ * One call of a reply: `content` when the loop answered it itself, else `result` once its
+ * `toolResult` is read (#334: bound to this call, by its stored `callId`, not by provider id).
+ */
+type Slot = { readonly call: ToolCall; readonly callId?: string; readonly index?: number; readonly content?: string; result?: string; images?: ToolImages };
 interface Reply {
   /** The run whose model call this is. */
   readonly run: string;
@@ -95,7 +99,6 @@ export function historyFromNodes(nodes: ReadonlyArray<Node>, limits: CutLimits, 
     runs.push(run);
   };
   let run = "";
-  const results = new Map<string, string>();
   const steers: string[] = [];
   /** `hookContext` texts of the run whose first message is still to come. */
   const context: { run: string; item: HookContextItem }[] = [];
@@ -122,6 +125,14 @@ export function historyFromNodes(nodes: ReadonlyArray<Node>, limits: CutLimits, 
     const r = reply as Reply | null;
     return r !== null && (r.text !== undefined || r.slots.length > 0);
   };
+  /** The newest slot of the reply being read, then of the replies still to be written, that `match` takes. */
+  const newest = (match: (s: Slot, r: Reply) => boolean): Slot | undefined => {
+    for (const r of [reply as Reply | null, ...[...pending].reverse()]) {
+      if (r === null) continue;
+      for (let i = r.slots.length - 1; i >= 0; i--) if (match(r.slots[i]!, r)) return r.slots[i];
+    }
+    return undefined;
+  };
   const write = () => {
     for (const r of pending) {
       // The calls in reply order: the locally answered at their index, the announced around them.
@@ -141,7 +152,7 @@ export function historyFromNodes(nodes: ReadonlyArray<Node>, limits: CutLimits, 
         ...(r.reasoning === undefined ? {} : { reasoning: r.reasoning }),
       }, r.run);
       for (const s of calls) {
-        put({ role: "tool", toolCallId: s.call.id, content: s.content ?? results.get(s.call.id) ?? INTERRUPTED_RESULT, ...(s.images === undefined ? {} : { images: s.images }) }, r.run);
+        put({ role: "tool", toolCallId: s.call.id, content: s.content ?? s.result ?? INTERRUPTED_RESULT, ...(s.images === undefined ? {} : { images: s.images }) }, r.run);
       }
     }
     pending = [];
@@ -173,7 +184,7 @@ export function historyFromNodes(nodes: ReadonlyArray<Node>, limits: CutLimits, 
         // A result's frames belong to its own call: the newest one with the id (a later reply may reuse it).
         const shown = opts.images === true ? imagesOf(p.toolImages) : undefined;
         if (shown !== undefined) {
-          const slot = [reply as Reply | null, ...[...pending].reverse()].flatMap((r) => (r === null ? [] : [...r.slots].reverse())).find((x) => x.call.id === shown.providerId);
+          const slot = newest((x) => x.call.id === shown.providerId);
           if (slot !== undefined) slot.images = shown.images;
         }
         const item = contextItem(p.hookContext);
@@ -203,12 +214,19 @@ export function historyFromNodes(nodes: ReadonlyArray<Node>, limits: CutLimits, 
       }
       case "toolCall":
         if (n.providerId === undefined) break;
-        open().slots.push({ call: { id: n.providerId, name: typeof p.tool === "string" ? p.tool : "fin", arguments: p.input === undefined ? "{}" : (JSON.stringify(p.input) ?? "null") } });
+        open().slots.push({ call: { id: n.providerId, name: typeof p.tool === "string" ? p.tool : "fin", arguments: p.input === undefined ? "{}" : (JSON.stringify(p.input) ?? "null") }, ...(n.callId === undefined ? {} : { callId: n.callId }) });
         break;
       case "toolResult": {
         if (n.providerId === undefined) break;
         const body = n.payload === undefined ? `[the result is stored as ${n.blobRef ?? "a blob"}]` : renderResult(n.providerId, { ok: p.ok !== false, output: p.output }, limits);
-        results.set(n.providerId, body);
+        // Its own call: the one stored with its call id; without one (either side), the newest
+        // unanswered call of the id in its run. A result no call takes is left out.
+        const id = n.providerId;
+        const callId = n.callId;
+        const slot =
+          (callId === undefined ? undefined : newest((x) => x.callId === callId)) ??
+          newest((x, r) => x.call.id === id && r.run === n.runId && x.content === undefined && x.result === undefined && (callId === undefined || x.callId === undefined));
+        if (slot !== undefined) slot.result = body;
         break;
       }
       case "summary": {
