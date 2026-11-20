@@ -153,7 +153,9 @@ export function historyFromNodes(nodes: ReadonlyArray<Node>, limits: CutLimits, 
     const p = (n.payload ?? {}) as Record<string, unknown>;
     switch (n.kind) {
       case "userMessage": {
-        const text = typeof p.text === "string" ? p.text : "";
+        // The editor's state the message was sent with (#319), right after its text, as the provider got it.
+        const client = clientContextBlock(p.clientContext as ClientContext | undefined);
+        const text = (typeof p.text === "string" ? p.text : "") + (client === "" ? "" : `\n\n${client}`);
         if (opened.has(run) && (p.trigger === "steer" || p.trigger === "hook")) {
           // A steer enters the conversation where the loop took it (`steersTaken`).
           steers.push(text);
@@ -163,9 +165,8 @@ export function historyFromNodes(nodes: ReadonlyArray<Node>, limits: CutLimits, 
         write();
         opened.add(run);
         const own = context.splice(0).filter((c) => c.run === run).map((c) => c.item);
-        // The editor's state the prompt was sent with (#319), then hooks' context, as the provider got them.
-        const client = clientContextBlock(p.clientContext as ClientContext | undefined);
-        const suffix = (client === "" ? "" : `\n\n${client}`) + (own.length === 0 ? "" : `\n\n${hookContextBlock(own)}`);
+        // Then hooks' context, as the provider got it.
+        const suffix = own.length === 0 ? "" : `\n\n${hookContextBlock(own)}`;
         put({ role: "user", content: [{ type: "text", text: text + suffix }] }, run);
         break;
       }

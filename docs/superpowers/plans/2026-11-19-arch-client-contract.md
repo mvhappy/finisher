@@ -520,7 +520,7 @@ sub-project 9 plan whether plugin surfaces receive `ClientContext`.
 - **C-3** Decided (design review, 2026-11-20): `context?` on `prompt`, `steer`, `start` and
   `resume`; on `start`/`resume` without a prompt it is ignored.
 - **C-4** Decided (design review, 2026-11-20): (c). Delivery form: the node keeps the typed text and
-  `payload.clientContext`; the provider gets `text + clientContextBlock(ctx) + hookSuffix`, a
+  `payload.clientContext`; the provider gets `text`, then `"\n\n" + clientContextBlock(ctx)` when it is not empty, then the hook suffix (a steer carries its own block), a
   host-authored `<client-context>` block with a fixed note and one line per field, ids escaped as
   hook text is. The runtime edits (`runtime.ts`, parked on 7G) wait: until then `context` is
   accepted and validated but neither stored nor delivered.

@@ -37,4 +37,22 @@ describe("the built-in loop's history", () => {
     const first = history[0] as unknown as { content: Array<{ text: string }> };
     expect(first.content[0]!.text).toBe(`caption these\n\n${clientContextBlock({ selection: [{ kind: "item", id: "c1" }] })}`);
   });
+
+  test("a steer keeps its own context, in order", async () => {
+    const ctx = (id: string) => ({ selection: [{ kind: "item" as const, id }] });
+    const nodes = [
+      { id: "n1", seq: 1, runId: "r1", kind: "userMessage", payload: { text: "caption these", trigger: "prompt", clientContext: ctx("c1") } },
+      { id: "n2", seq: 2, runId: "r1", kind: "userMessage", payload: { text: "caption these too", trigger: "steer", clientContext: ctx("c2") } },
+      { id: "n3", seq: 3, runId: "r1", kind: "notice", payload: { steersTaken: { count: 1 } } },
+    ] as unknown as Node[];
+    const texts = JSON.stringify(historyFromNodes(nodes, LOOP_LIMITS));
+    expect(texts).toContain(JSON.stringify(`caption these too\n\n${clientContextBlock(ctx("c2"))}`).slice(1, -1));
+  });
+});
+
+test("client_context_times_are_bounded", async () => {
+  const { Schema } = await import("effect");
+  const { ClientContext } = await import("@finisher/contracts");
+  expect(() => Schema.decodeUnknownSync(ClientContext)({ playhead: "1".repeat(100) })).toThrow();
+  expect(() => Schema.decodeUnknownSync(ClientContext)({ playhead: "30000/1001" })).not.toThrow();
 });

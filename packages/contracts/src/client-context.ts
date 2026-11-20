@@ -18,11 +18,14 @@ export const ClientSelected = Schema.Struct({
   id: ClientId,
 });
 
+/** A time: the model's rational, at most 64 characters (#319 review: the block stays small). */
+const ClientTime = RationalSchema.check(Schema.isMaxLength(64));
+
 /** Unknown fields are tolerated and dropped (arch D39). */
 export const ClientContext = Schema.Struct({
   timeline: Schema.optionalKey(ClientId),
   selection: Schema.optionalKey(Schema.Array(ClientSelected).check(Schema.isMaxLength(CLIENT_SELECTION_MAX))),
-  playhead: Schema.optionalKey(RationalSchema),
-  visible: Schema.optionalKey(Schema.Struct({ from: RationalSchema, to: RationalSchema })),
+  playhead: Schema.optionalKey(ClientTime),
+  visible: Schema.optionalKey(Schema.Struct({ from: ClientTime, to: ClientTime })),
 });
 export type ClientContext = typeof ClientContext.Type;
