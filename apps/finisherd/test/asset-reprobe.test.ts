@@ -123,6 +123,15 @@ describe("asset.reprobe", () => {
     expect(await run({ author: "ann" })).toMatchObject({ rev: first.rev });
   }, 60_000);
 
+  test("the key's branch: the same key on another branch is IDEM_KEY_REUSED (D3, #340)", async () => {
+    const { rev, run, fail } = await setup();
+    const first = (await run()) as { rev: number };
+    const e = await fail({ branch: "other", txId: "01reprobe0000000000000001" });
+    expect(e.code).toBe("IDEM_KEY_REUSED");
+    expect(e.details).toMatchObject({ txId: "01reprobe0000000000000001", branch: "main", requestedBranch: "other" });
+    expect(await rev()).toBe(first.rev);
+  }, 60_000);
+
   test("a reprobe that finds the streams recorded commits nothing", async () => {
     const { rev, run } = await setup();
     const first = (await run()) as { rev: number };

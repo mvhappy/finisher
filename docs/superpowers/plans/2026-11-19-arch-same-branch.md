@@ -361,3 +361,69 @@ becomes built), arch §2 row D41 unchanged.
    Checked while implementing: `fin` keeps new-entity placeholders as written (`builder.rs`
    `push`), so a re-plan mints no new ids.
 6. No escalation.
+
+## Task #340: D3's kind and branch in the remaining replays — tier: sonnet
+
+**Why.** Owner decision D3 binds a key to principal + project + branch + kind + args hash
+(sub-project 5 §3.8). Two replays still skip a part (found by #305's review):
+`commit::same_args` (`crates/fin-store/src/commit.rs`) never checks the record's kind, so an
+ordinary edit sent under a key a checkpoint, an undo or a branch record holds gets that record
+back as a successful commit; `asset.reprobe`'s server-side replay
+(`apps/finisherd/src/media/reprobe.ts` `fromLog`) compares op, asset, `argsHash` and (since
+#305) the author, but not the branch, so the same command with the same key on another branch
+answers the first branch's record. The matte encode's replay
+(`apps/finisherd/src/jobs/kinds/media.matteEncode.ts` `matteFromLog`, used by
+`media/matte.ts` and the job's commit step) has the same branch gap.
+
+**Files.** `crates/fin-store/src/commit.rs`; `crates/fin-store/tests/idem_principal.rs` (or a new
+`idem_kind.rs`); `apps/finisherd/src/media/reprobe.ts`, `media/idem-author.ts` (a shared branch
+check beside the author one), `media/matte.ts`, `jobs/kinds/media.matteEncode.ts`;
+`apps/finisherd/test/asset-reprobe.test.ts`, `test/media-matte.test.ts`; spec sub-project 5
+§3.8, sub-project 4 §3.11.
+
+**Steps.**
+- [ ] Test first (store): an edit (`tx.commit`) under a key that a checkpoint, an undo and a
+  branch create hold is `IDEM_KEY_REUSED` (the `key_reused` shape history writes use), head
+  unchanged; another author's record of another kind still answers the author error first.
+  An edit's own retry, and a legacy edit record (link `None`), still answer from the log.
+- [ ] Test first (server): `asset.reprobe` with a key committed on `main`, sent on another
+  branch: `IDEM_KEY_REUSED {txId, rev, branch, requestedBranch}`; a reference that names no
+  branch any more answers from the log. The same for `media.matte.encode`.
+- [ ] `same_args`: after the author check, a record whose link is not an edit (`None` or
+  `Link::Edit`) is `key_reused`, then the `argsHash` and branch checks as today.
+- [ ] `fromLog` / `matteFromLog`: after the author check, the record's branch against the
+  request's branch resolved as the store resolves it; unresolvable: no refusal.
+- [ ] Spec notes ("Design (date, #340)"), plan steps ticked.
+
+**Open design points.**
+1. *Order in `same_args`.* (a) author, kind, `argsHash`, branch (the history handlers' order
+   since #305). (b) kind last. **Recommend (a).**
+2. *What an edit record is.* (a) link `None` (as stored: `committed_link` maps `Link::Edit` to
+   `None`) or `Some(Link::Edit)`; every other link is another kind. **Recommend (a).**
+3. *Branch in the server replays.* (a) Resolve `req.branch` with the registry before the log
+   lookup's answer; a reference that names no branch any more leaves the record's branch
+   standing (the store's `same_branch` rule), details `{txId, rev, branch, requestedBranch}`.
+   (b) Compare the raw reference with the record's id (refuses a retry by name). **Recommend (a).**
+4. *Matte too.* The issue names reprobe only; the matte replay has the same gap.
+   (a) Fix both in #340. (b) A separate issue. **Recommend (a).**
+
+**Decided (design review, 2026-11-20):**
+1. Order in `same_args`: author, kind, `argsHash`, branch (the history handlers' order).
+2. An edit record is `link` `None` (`committed_link` maps an edit to `None`; `Some(Link::Edit)`
+   is accepted, harmlessly unreachable). No legitimate `tx.commit` retry meets a non-edit
+   record: `commit.rs` `plan` is the only edit writer; merge and recover copies get their own ids.
+3. Server replays resolve the branch as the store does; only `BRANCH_NOT_FOUND` means "answer
+   from the log", other errors propagate; resolve lazily (only when a record is found and the
+   raw reference differs from the record's branch). Check how the registry's `resolveBranch`
+   treats an archived id against the store's `index::resolve`, with a test.
+4. Matte too, through the shared helper.
+5. Plan changes: the TS replays also check the kind (`c.link === undefined` after the author
+   check: a pick or merge copy of a reprobe or matte edit carries the same op under its own
+   key), with a test; `matteFromLog` takes the branch as an optional parameter: none at the
+   job's own commit answer (`media.matteEncode.ts` ~342, already checked by the store), the
+   resolved id at `matte.ts`, the job's `p.branch` at the replayed step (~316); store tests
+   add the dry-run commit and the normalise-failure path, details `{txId, rev, branch, kind}`
+   (as `key_reused` gives) and no `committedOps`; doc comments of `Store::commit`,
+   `same_scope` and the reprobe/matte error lists. Out of scope, a separate issue: the matte
+   job's dedupe key `[kind, projectId, txId]` ignores the branch for an in-flight job.
+6. No escalation.
