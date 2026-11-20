@@ -73,6 +73,8 @@ interface Gates {
   beforeArchive?: Gate;
   /** After an archive's `branchSet` committed, inside the archive's hold. */
   afterArchive?: Gate;
+  /** After a branch list was read (its answer already made). */
+  afterBranches?: Gate;
 }
 
 interface Fixture {
@@ -115,6 +117,7 @@ async function fixture(): Promise<Fixture> {
   const isArchive = (op: string, payload: unknown) => op === "branchSet" && String((payload as { txId?: unknown }).txId).endsWith(".archive");
   const engine: ReviewEngine = {
     ...base,
+    branches: (p) => Effect.tap(base.branches(p), () => hook("afterBranches")),
     plan: (p, from, into, include) => Effect.andThen(Effect.andThen(Effect.sync(() => plans.push(from)), hook("beforePlan")), Effect.tap(base.plan(p, from, into, include), () => hook("afterPlan"))),
     write: (p, op, payload, meta) => {
       if (op === "branchSet") writes.push(meta);
@@ -362,6 +365,42 @@ describe("the sweep's memory and its candidates (#367 review)", () => {
     expect(await sweep(f)).toEqual([]);
     expect(await state(f)).not.toBe("archived");
     expect(f.w.marks.held(P, f.shared)).toBe(false);
+  });
+
+  test("an end planned against an older review marks the newest merged one at its write: a restore before its read is left alone", async () => {
+    const f = await deferred();
+    const older = mergedItem(f);
+    const written = pause(f, "afterArchive");
+    f.gates.afterPlan = async () => {
+      // A newer review of the root into the same target merges nothing new (the head stays), its archive deferred.
+      f.w.bindWriters(() => [B]);
+      expect(await mergeAll(f, (await request(f)).item, "m2")).toBe(false);
+      f.w.bindWriters(() => []);
+    };
+    const ended = run(f.w.archiveFinished(P, f.shared, SA));
+    await written.reached;
+    await restore(f, "ann-restore");
+    written.release();
+    expect(await ended).toBe(false);
+    const newest = mergedItem(f);
+    expect(newest.id).not.toBe(older.id);
+    expect(f.reviews.store.sourceArchived(newest.id)).toBe(true);
+    expect(await sweep(f)).toEqual([]);
+    expect(await state(f)).not.toBe("archived");
+  });
+
+  test("a review merge's archive confirmed by its own read is marked, though a restore lands before the observer", async () => {
+    const f = await fixture();
+    f.w.bindWriters(() => []);
+    await f.commitAs(A, "a1");
+    const { item } = await request(f);
+    // After the merge's archive commits, its confirming read returns, then a person restores.
+    f.gates.afterArchive = async () => void (f.gates.afterBranches = async () => void (await restore(f, "ann-restore")));
+    expect(await mergeAll(f, item, "m1")).toBe(true);
+    expect(await state(f)).not.toBe("archived");
+    expect(f.reviews.store.sourceArchived(item.id)).toBe(true);
+    expect(await sweep(f)).toEqual([]);
+    expect(await state(f)).not.toBe("archived");
   });
 
   test("a candidate is read again before its plan: a newer review merged meanwhile gives its own key", async () => {

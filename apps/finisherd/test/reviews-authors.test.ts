@@ -518,7 +518,7 @@ describe("archive at the last writer's end (#352)", () => {
     f.w.bindWriters(() => []);
     const observed: Array<string | undefined> = [];
     const observe = f.w.observeArchived.bind(f.w);
-    f.w.observeArchived = (p, b, by) => (observed.push(by), observe(p, b, by));
+    f.w.observeArchived = (p, b, by, confirmed) => (observed.push(by), observe(p, b, by, confirmed));
     /** Gate `k`: resolves `reached` when it is hit, holds the call until `release` (`"fail"` fails it). */
     const pause = (k: keyof Gates) => {
       let reached!: () => void;
@@ -696,7 +696,7 @@ describe("archive at the last writer's end (#352)", () => {
     f.w.bindWriters(() => []);
     const observed: Array<string | undefined> = [];
     const observe = f.w.observeArchived.bind(f.w);
-    f.w.observeArchived = (p, b, by) => (observed.push(by), observe(p, b, by));
+    f.w.observeArchived = (p, b, by, confirmed) => (observed.push(by), observe(p, b, by, confirmed));
     expect(await run(f.w.archiveFinished(P, f.shared, SA))).toBe(false);
     expect(observed).toEqual([]);
     expect(await branchSets(f)).toEqual([["ann-archive", "ann"]]);

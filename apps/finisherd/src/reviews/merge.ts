@@ -140,7 +140,7 @@ function archiveIfFinished(w: ReviewWorkflow, c: Caller, item: ReviewItem, idemK
     const restore = Effect.suspend(() =>
       Effect.andThen(Effect.ignore(set(false)), () =>
         Effect.flatMap(w.engine.branches(item.projectId), (bs) =>
-          bs.find((b) => b.id === source.id)?.state === "archived" ? Effect.as(w.observeArchived(item.projectId, source.id, principalKey(c.principal)), true) : Effect.succeed(false),
+          bs.find((b) => b.id === source.id)?.state === "archived" ? Effect.as(w.observeArchived(item.projectId, source.id, principalKey(c.principal), true), true) : Effect.succeed(false),
         ),
       ),
     );
@@ -166,7 +166,7 @@ function archiveIfFinished(w: ReviewWorkflow, c: Caller, item: ReviewItem, idemK
     if (!retry && w.liveWriters(item.projectId, source.id).some((a) => !seen.has(a))) return yield* restore;
     // A retry whose archive was undone answers from the log: the branch as it is now.
     if ((yield* w.engine.branches(item.projectId)).find((b) => b.id === source.id)?.state !== "archived") return false;
-    yield* w.observeArchived(item.projectId, source.id, principalKey(c.principal));
+    yield* w.observeArchived(item.projectId, source.id, principalKey(c.principal), true);
     return true;
   });
   return Effect.orElseSucceed(self, () => false);

@@ -581,8 +581,8 @@ export class ReviewWorkflow {
     return archiveAtLastEnd(this, projectId, branch, sessionId);
   }
 
-  /** A branch (by id) was archived: its open conflict items are superseded; never fails. */
-  observeArchived(projectId: string, branchId: string, by?: string): Effect.Effect<void> {
-    return observeArchived(this, projectId, branchId, by);
+  /** A branch (by id) was archived (`confirmed`: read archived after the caller's write): `conflicts.ts`; never fails. */
+  observeArchived(projectId: string, branchId: string, by?: string, confirmed?: boolean): Effect.Effect<void> {
+    return observeArchived(this, projectId, branchId, by, confirmed);
   }
 }

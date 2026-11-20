@@ -12,16 +12,17 @@
 //   made, with no open `branchReview` item, whose newest `merged` one is not marked
 //   `sourceArchived`, and no live writer; roots this server already swept since that merge
 //   without archiving them (refused, records left, a busy mark: in memory) last, else newest merge
-//   first; at most `SWEEP_MAX` per load (each makes one plan), the rest on later loads.
+//   first; at most `SWEEP_MAX` per load (each makes one plan), the rest on later loads (the set
+//   is never evicted and does not rotate: 64 newer untried roots on every load starve a tried one).
 //   Each root's newest merged item is read again right before its plan; `archiveWhenFinished`
 //   then runs with txId `<that item's id>.sweep.archive` (item ids are ULIDs; fin-store binds the
 //   key to its author and branch), actor `{system}`, held to that item: still the newest merged
 //   one and unmarked in the write's last synchronous step. One key per merged item.
 // - **Memory** (reviews 0004): every archive in effect this server makes or observes marks the
-//   source's merged items (`observeArchived`, which reads the branch first: a replayed
-//   `branch.set` leaves it active and marks nothing), a review merged into an archived source is
-//   marked at its merge, and an end's or sweep's archive marks the item it planned against as
-//   soon as its write succeeds. So a root a person restored after a merge's, an end's, the
+//   source's merged items (`observeArchived`; `branch.set`'s and the runtime's read the branch
+//   first, so a replayed `branch.set` that leaves it active marks nothing), a review merged into
+//   an archived source is marked at its merge, and an end's or sweep's archive marks the newest
+//   merged item its last synchronous step read as soon as its write succeeds. So a root a person restored after a merge's, an end's, the
 //   sweep's or their own archive is left alone: the rule alone cannot tell a missed check from a
 //   restore on purpose.
 // - **Writers bound:** the live writers answer none until the agent side binds them, so no sweep

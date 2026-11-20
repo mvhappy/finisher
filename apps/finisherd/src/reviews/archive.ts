@@ -84,8 +84,10 @@ export function archiveAtLastEnd(w: ReviewWorkflow, projectId: string, branch: s
  * protected root) or a failed read fails, for the caller to report; nothing is undone. The
  * protected list is read and the write made under the project's policy gate held shared
  * (`underPolicy`, #367), taken after the plan and before the mark, so a policy write lands
- * before or after both. The item planned against is marked `sourceArchived` as soon as the write
- * succeeds, inside that hold: a restore landing before the read after it leaves it marked (#367).
+ * before or after both. The newest merged item as the last synchronous step before the write read
+ * it (the one planned against, or a newer review merged into the same target meanwhile) is
+ * marked `sourceArchived` as soon as the write succeeds, inside that hold: a restore landing
+ * before the read after it leaves it marked (#367).
  */
 export function archiveWhenFinished(w: ReviewWorkflow, projectId: string, branch: string, how: FinishedArchive): Effect.Effect<boolean, FinError> {
   return Effect.gen(function* () {
@@ -102,6 +104,8 @@ export function archiveWhenFinished(w: ReviewWorkflow, projectId: string, branch
     if (!nothingLeft(plan) || root.head !== plan.source.seq) return false;
     // Read after the end was applied: the ending session is not counted.
     if (w.liveWriters(projectId, branch).length > 0) return false;
+    // The newest merged item when the mark was taken (`ready`): the one the write archives after.
+    let atWrite: ReviewItem = planned;
     const write = Effect.suspend(() => {
       const deny = w.store.policy(projectId).protected;
       const guard: WriteGuard = { allowBranches: [branch], ...(deny.length === 0 ? {} : { denyBranches: [...deny] }) };
@@ -111,9 +115,9 @@ export function archiveWhenFinished(w: ReviewWorkflow, projectId: string, branch
         onSuccess: () =>
           Effect.sync(() => {
             try {
-              w.store.markSourceArchived(projectId, branch, planned.id);
+              w.store.markSourceArchived(projectId, branch, atWrite.id);
             } catch (e) {
-              w.warn(`cannot mark review ${planned.id} as archived: ${String(e)}`);
+              w.warn(`cannot mark review ${atWrite.id} as archived: ${String(e)}`);
             }
             return true;
           }),
@@ -129,13 +133,15 @@ export function archiveWhenFinished(w: ReviewWorkflow, projectId: string, branch
     const ready = () => {
       const now = reviewsOf(w, projectId, branch);
       if (now.open || now.newest === undefined) return false;
-      return how.item === undefined ? now.newest.target === target : now.newest.id === how.item && sameItem();
+      const ok = how.item === undefined ? now.newest.target === target : now.newest.id === how.item && sameItem();
+      if (ok) atWrite = now.newest;
+      return ok;
     };
     const wrote = yield* w.underPolicy(projectId, Effect.suspend(() => w.marks.exclusive(projectId, branch, ready, write)));
     if (wrote !== true) return false;
     // For the answer only: a replay after a restore answers the stored record, the root active.
     if ((yield* rootNow)?.state !== "archived") return false;
-    yield* w.observeArchived(projectId, branch, SYSTEM);
+    yield* w.observeArchived(projectId, branch, SYSTEM, true);
     return true;
   });
 }
