@@ -239,7 +239,7 @@ export class Runtime extends RuntimeEngine {
       const ops = registryBranchOps(this.deps.registry, meta, {
         archived: (p, b) => link.archived(p, b, principalRef(by)),
         underReview: (p, b) => link.underReview(p, b),
-        protectedOf: (p) => link.protectedOf(p),
+        underPolicy: (p, f) => link.underPolicy(p, f),
         reviewedHead: (p, b) => link.reviewedHead(p, b),
       });
       const opened = await exitOf(

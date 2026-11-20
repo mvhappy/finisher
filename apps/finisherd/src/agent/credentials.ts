@@ -332,11 +332,11 @@ export function registryBranchOps(
   meta: CallMeta,
   reviews: Pick<SessionBranchOps, "underReview" | "reviewedHead"> & {
     readonly archived?: (projectId: string, branch: string) => Effect.Effect<void>;
-    /** The project's protected branches (ids): the failed-record cleanup never archives one. */
-    readonly protectedOf?: (projectId: string) => ReadonlyArray<string>;
+    /** `f` with the project's protected branches (ids) under its policy gate: the failed-record cleanup never archives one, and a policy write lands before or after it. */
+    readonly underPolicy?: <A, E>(projectId: string, f: (protectedIds: ReadonlyArray<string>) => Effect.Effect<A, E>) => Effect.Effect<A, E>;
   } = {},
 ): SessionBranchOps {
-  const { archived, underReview, reviewedHead, protectedOf } = reviews;
+  const { archived, underReview, reviewedHead, underPolicy } = reviews;
   return {
     ...(underReview === undefined ? {} : { underReview }),
     ...(reviewedHead === undefined ? {} : { reviewedHead }),
@@ -347,9 +347,13 @@ export function registryBranchOps(
     // The server's own cleanup of a failed record (#349): written by the system, limited to that
     // branch, so a starter whose credential ended meanwhile (its parent's end) cannot block it.
     archiveBranch: (projectId, { session, ...req }) => {
-      const deny = protectedOf?.(projectId) ?? [];
-      const sys: CallMeta = session === undefined ? meta : { actor: { kind: "system", session }, guard: { allowBranches: [req.branch], ...(deny.length === 0 ? {} : { denyBranches: [...deny] }) } };
-      return Effect.tap(registry.history(projectId, "branchSet", { projectId, ...req, archived: true }, sys), () => archived?.(projectId, req.branch) ?? Effect.void);
+      const write = (deny: ReadonlyArray<string>) => {
+        const sys: CallMeta = session === undefined ? meta : { actor: { kind: "system", session }, guard: { allowBranches: [req.branch], ...(deny.length === 0 ? {} : { denyBranches: [...deny] }) } };
+        return registry.history(projectId, "branchSet", { projectId, ...req, archived: true }, sys);
+      };
+      // The protected list is read and the write made under one hold of the policy gate.
+      const done = underPolicy === undefined ? write([]) : underPolicy(projectId, write);
+      return Effect.tap(done, () => archived?.(projectId, req.branch) ?? Effect.void);
     },
   };
 }
