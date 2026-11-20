@@ -41,6 +41,10 @@ import { NO_VERDICTS, type ReviewVerdictSink, type ReviewVerdictValue, verdictBy
 /** fin-core's `MAX_DROP_IDS`: origins one `drop` record names, drops and undrops together. */
 export const DROP_RECORD_MAX = 4096;
 
+/** The txIds of the records among `written` that drop (not only undrop): the review's own drops (`dropTxs`). */
+const ownDropTxs = (written: ReadonlyArray<CommittedTx>): ReadonlyArray<string> =>
+  written.filter((w) => w.link?.kind === "drop" && (w.link as { drops?: ReadonlyArray<string> }).drops !== undefined).map((w) => w.tx.txId);
+
 /** The principal of the server-internal auto-merge actor (`auto-merge.ts`): never a connection's. */
 export interface PolicyPrincipal {
   readonly kind: "policy";
@@ -360,37 +364,56 @@ export class ReviewWorkflow {
    * `drop` records on the item's target naming `drops` and `undrops` (at most `DROP_RECORD_MAX`
    * ids each), each audited `history.drop {item, count}`; the records written. Each is pinned to
    * `sourceGeneration` (the fresh plan's, #355) when given: any rewind of the source since is
-   * `REVIEW_STALE {rewound}` and that record is not written.
+   * `REVIEW_STALE {rewound}` and that record is not written. Each record is its own store
+   * transaction (one for all is #375): when a later one is refused (a rewind, a lease loss, a guard
+   * change), the earlier ones stay, valid under the pin when written, and are recorded as the
+   * review's own (`recordOwnDrops`, their drop lists only) before the call fails with that error.
    */
   writeDrops(c: Caller, item: ReviewItem, drops: ReadonlyArray<string>, undrops: ReadonlyArray<string>, sourceGeneration?: Generation): Effect.Effect<ReadonlyArray<CommittedTx>, FinError> {
     const ids = [...drops.map((id) => ({ id, drop: true })), ...undrops.map((id) => ({ id, drop: false }))];
     const chunks: Array<typeof ids> = [];
     for (let i = 0; i < ids.length; i += DROP_RECORD_MAX) chunks.push(ids.slice(i, i + DROP_RECORD_MAX));
-    return Effect.forEach(chunks, (chunk) => {
-      const d = chunk.filter((x) => x.drop).map((x) => x.id);
-      const u = chunk.filter((x) => !x.drop).map((x) => x.id);
-      const request: { projectId: string; txId: string; author: string; from: string; into: string; drops?: string[]; undrops?: string[]; argsHash?: string; sourceGeneration?: Generation } = {
-        projectId: item.projectId,
-        txId: `review-${ulid(this.clock())}`,
-        author: c.author,
-        from: item.source!,
-        into: item.target!,
-        ...(d.length === 0 ? {} : { drops: d }),
-        ...(u.length === 0 ? {} : { undrops: u }),
-        ...(sourceGeneration === undefined ? {} : { sourceGeneration }),
-      };
-      const payload = dropPayload(request);
-      const written = Effect.mapError(this.engine.write(item.projectId, "drop", payload, c.meta), whenRewound(item.id));
-      return Effect.tap(Effect.map(written, (r) => r as CommittedTx), () =>
-        Effect.sync(() =>
-          this.audit?.append({
-            kind: "history.drop",
-            principal: { kind: c.principal.kind, id: c.principal.id },
-            outcome: "ok",
-            details: { projectId: item.projectId, item: item.id, count: chunk.length, transport: c.transport },
+    // Per run: the records this run committed.
+    return Effect.suspend(() => {
+      const committed: CommittedTx[] = [];
+      // Best effort: the refusal is the answer, whatever happens to this record of it.
+      const keepOwn = Effect.sync(() => {
+        const dropTxs = ownDropTxs(committed);
+        if (dropTxs.length === 0) return;
+        try {
+          this.store.recordOwnDrops(item.id, principalKey(c.principal), dropTxs);
+        } catch {
+          // control.db failed too: a later pending of those origins leaves them dropped.
+        }
+      });
+      const records = Effect.forEach(chunks, (chunk) => {
+        const d = chunk.filter((x) => x.drop).map((x) => x.id);
+        const u = chunk.filter((x) => !x.drop).map((x) => x.id);
+        const request: { projectId: string; txId: string; author: string; from: string; into: string; drops?: string[]; undrops?: string[]; argsHash?: string; sourceGeneration?: Generation } = {
+          projectId: item.projectId,
+          txId: `review-${ulid(this.clock())}`,
+          author: c.author,
+          from: item.source!,
+          into: item.target!,
+          ...(d.length === 0 ? {} : { drops: d }),
+          ...(u.length === 0 ? {} : { undrops: u }),
+          ...(sourceGeneration === undefined ? {} : { sourceGeneration }),
+        };
+        const payload = dropPayload(request);
+        const written = Effect.mapError(this.engine.write(item.projectId, "drop", payload, c.meta), whenRewound(item.id));
+        return Effect.tap(Effect.map(written, (r) => r as CommittedTx), (r) =>
+          Effect.sync(() => {
+            committed.push(r);
+            this.audit?.append({
+              kind: "history.drop",
+              principal: { kind: c.principal.kind, id: c.principal.id },
+              outcome: "ok",
+              details: { projectId: item.projectId, item: item.id, count: chunk.length, transport: c.transport },
+            });
           }),
-        ),
-      );
+        );
+      });
+      return Effect.tapError(records, () => keepOwn);
     });
   }
 
@@ -458,7 +481,7 @@ export class ReviewWorkflow {
       const cancelled = yield* othersDrops(c, item, index, own, undropped);
       const written = yield* self.writeDrops(c, item, drops, undrops, standing?.plan.source.generation);
       // The records the review wrote, so a later decision can tell its own drop from a newer one.
-      const dropTxs = written.filter((w) => w.link?.kind === "drop" && (w.link as { drops?: ReadonlyArray<string> }).drops !== undefined).map((w) => w.tx.txId);
+      const dropTxs = ownDropTxs(written);
       const dropDetails = { ...(fresh.length === 0 ? {} : { ownDrops: fresh }), ...(joined.length === 0 ? {} : { joinedDrops: joined }), ...(dropTxs.length === 0 ? {} : { dropTxs }) };
       const by = principalKey(c.principal);
       auditCancelled(self, c, item, cancelled);
