@@ -1,5 +1,5 @@
 // fin's exit codes (arch §17.1, `crates/fin/src/output.rs` `exit_code`): the console exits as `fin`
-// does. `console.test.ts` reads `output_codes.rs` and checks these lists against it.
+// does. `console.test.ts` reads `output_codes.rs`, `output_codes_agent.rs` and `output_codes_media.rs` and checks these lists against it.
 
 export const EXIT = { ok: 0, usage: 2, validation: 3, conflict: 4, unavailable: 5, internal: 6, denied: 7, pending: 8 } as const;
 
@@ -97,6 +97,8 @@ export const VALIDATION_CODES: ReadonlyArray<string> = [
   "PAIRING_EXPIRED", "LISTEN_NEEDS_TLS", "TLS_FILES_INVALID", "IDENTITY_MISMATCH", "SECRETS_KEY_INVALID",
   // Reviews (5E Decision 26).
   "REVIEW_NOT_FOUND", "REVIEW_UNDECIDED",
+  // 7G (reserved by Task 1): `asset.update` refused, an unknown `fin guide` topic.
+  "ASSET_UPDATE_INVALID", "GUIDE_TOPIC_UNKNOWN",
 ];
 
 /** The media engine's (sub-project 6 spec §17; `output_codes_media.rs`): exit 3. */

@@ -156,27 +156,33 @@ describe("dispatch and connection", () => {
   });
 
   test("exit codes mirror fin's (crates/fin/src/output_codes.rs)", () => {
-    const rs = ["output_codes.rs", "output_codes_media.rs", "output_codes_analysis.rs"].map((f) => readFileSync(join(REPO, "crates/fin/src", f), "utf8")).join("");
+    const rs = ["output_codes.rs", "output_codes_agent.rs", "output_codes_media.rs", "output_codes_analysis.rs"].map((f) => readFileSync(join(REPO, "crates/fin/src", f), "utf8")).join("\n");
     const list = (name: string) => {
       const body = new RegExp(`const ${name}: &\\[&str\\] = &\\[([\\s\\S]*?)\\];`).exec(rs)![1]!.replace(/\/\/.*$/gm, "");
       return [...body.matchAll(/"([A-Z0-9_]+)"/g)].map((m) => m[1]);
     };
-    expect(DENIED_CODES).toEqual(list("DENIED_CODES"));
-    expect(PENDING_CODES).toEqual(list("PENDING_CODES"));
-    expect(USAGE_CODES).toEqual(list("USAGE_CODES"));
-    expect(CONFLICT_CODES).toEqual(list("CONFLICT_CODES"));
-    expect(JOB_RESULT_CODES).toEqual(list("JOB_RESULT_CODES"));
-    expect(UNAVAILABLE_CODES).toEqual(list("UNAVAILABLE_CODES"));
-    expect(VALIDATION_CODES).toEqual(list("VALIDATION_CODES"));
-    expect(MEDIA_VALIDATION_CODES).toEqual(list("MEDIA_VALIDATION_CODES"));
-    expect(MEDIA_UNAVAILABLE_CODES).toEqual(list("MEDIA_UNAVAILABLE_CODES"));
-    expect(ANALYSIS_CONFLICT_CODES).toEqual(list("ANALYSIS_CONFLICT_CODES"));
-    expect(ANALYSIS_UNAVAILABLE_CODES).toEqual(list("ANALYSIS_UNAVAILABLE_CODES"));
+    // The Rust tables of one exit are split across files (`output_codes_agent.rs`, 7G Task 1): compare as sets of codes.
+    const same = (ts: ReadonlyArray<string>, ...names: string[]) => expect([...ts].sort()).toEqual(names.flatMap(list).sort());
+    same(DENIED_CODES, "DENIED_CODES", "AGENT_DENIED_CODES");
+    same(PENDING_CODES, "PENDING_CODES");
+    same(USAGE_CODES, "USAGE_CODES", "AGENT_USAGE_CODES");
+    same(CONFLICT_CODES, "CONFLICT_CODES", "AGENT_CONFLICT_CODES");
+    same(JOB_RESULT_CODES, "JOB_RESULT_CODES");
+    same(UNAVAILABLE_CODES, "UNAVAILABLE_CODES", "AGENT_UNAVAILABLE_CODES");
+    same(VALIDATION_CODES, "VALIDATION_CODES", "AGENT_VALIDATION_CODES");
+    same(MEDIA_VALIDATION_CODES, "MEDIA_VALIDATION_CODES");
+    same(MEDIA_UNAVAILABLE_CODES, "MEDIA_UNAVAILABLE_CODES");
+    same(ANALYSIS_CONFLICT_CODES, "ANALYSIS_CONFLICT_CODES");
+    same(ANALYSIS_UNAVAILABLE_CODES, "ANALYSIS_UNAVAILABLE_CODES");
   });
 
   test("8C's model codes exit as the plan says (Task 13)", () => {
     for (const code of ["MODEL_DOWNLOAD_FAILED", "MODEL_MISSING", "MODEL_IN_USE"]) expect(exitCodeOf(code), code).toBe(5);
     expect(exitCodeOf("MODEL_HASH_MISMATCH")).toBe(4);
+  });
+
+  test("codes_reserved: 7G's reserved codes exit 3 (Task 1)", () => {
+    for (const code of ["ASSET_UPDATE_INVALID", "GUIDE_TOPIC_UNKNOWN"]) expect(exitCodeOf(code), code).toBe(3);
   });
 
   test("6B-1's codes exit as the plan says (Task 19)", () => {
