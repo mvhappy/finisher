@@ -716,3 +716,90 @@ comments, `adopted` event; an accept on a co-writer's origin is not merged; then
 passes; rederive: an author-less item opened during the plan is neither duplicated nor in
 `made`). Spec: sub-project 5 §8.1/§8.2, sub-project 7 §6.5. Follow-up issue: `rederive`'s outer
 `catchDefect` answers `[]` after items were made.
+
+## Task #352: archive a shared, fully merged branch at its last writer's end (arch D42) — tier: sonnet
+
+**Why.** Since #307 (merge 2e67ce746) a review merge archives a **shared** source (two or more
+session authors among the fresh plan's source records, the agent store's recorded writers and
+its live writers) only when none of its writer sessions is live (`reviews/merge.ts`
+`archiveIfFinished`, sub-project 5 §8.2). When the last writer ends later, nothing archives the
+branch although nothing is left to merge; it stays active until a person archives it.
+
+**What exists.** `archiveIfFinished(w, c, item, idemKey, retry)`: source made by a credential
+(`agent:`/`mcp:`), not archived; a fresh plan of `item.source` into `item.target`, not
+truncated, no entry `willMerge|dependsOnSkipped|conflict`; not shared-with-a-live-writer;
+`branchSet {archived: true}` (txId `<idemKey>.archive`, the merger's author); re-reads live
+writers and un-archives for one that joined; `observeArchived`. The agent runtime calls
+`ReviewLink.sessionEnded(s)` for every end (`runtime.ts`); it already plans the root into its
+fork parent for `branchReady`. `ReviewWorkflow.liveWriters`, `planner.recorded` are bound.
+A co-writer joins only through a live writer of the root (#306), and an archived root refuses a
+join (`BRANCH_ARCHIVED`, both looks), so after the last writer's end no writer can appear.
+
+**Files.** `apps/finisherd/src/reviews/merge.ts` (the plan condition shared), a new
+`reviews/archive.ts` if merge.ts grows (it is 235 lines), `reviews/workflow.ts` (a method the
+agent side calls), `agent/review-link.ts` (`ReviewPort.archiveFinished`, `sessionEnded` calls
+it), tests `test/agent-cowriter-review.test.ts`, `test/reviews-authors.test.ts`; spec
+sub-project 5 §8.2 (replace "Nothing archives ... (a follow-up issue)"), sub-project 7 §5.1.
+`runtime.ts` untouched (parked branches).
+
+**Open design points.**
+1. *Trigger.* (a) `ReviewLink.sessionEnded`, for every end reason including `deleted` (the
+   condition is the branch's, not the session's work), after the `branchReady` check, in the
+   same tracked task. (b) Only non-deleted ends. **Recommend (a).**
+2. *Which target.* (a) The target of the root's newest `merged` `branchReview` item (author or
+   not), and only when the root has no open `branchReview` item (an open one archives at its
+   own merge, or a person decides); a root that was never merged by a review is left alone (no
+   review, no archive: as for a sole writer today). (b) The fork parent, whatever was reviewed
+   (the issue's wording): archives a branch nobody reviewed when its records happen to be on the
+   parent. **Recommend (a)**: it completes exactly the archive the merge deferred.
+3. *Scope.* (a) Any root whose last writer ended and that meets 2 (shared or not; a sole
+   writer's merge already archived it unless records were left, which still block). (b) Only
+   shared roots (two or more recorded writers). **Recommend (a)**: one rule, "archived when
+   fully merged and no writer is live"; (b) differs only in an edge (a sole writer whose left
+   records were later dropped), where archiving is also right.
+4. *Who and idempotency.* `branchSet {archived: true}` with author `system:finisherd`, txId
+   `<sessionId>.end.archive` (one per ended session; a replay answers the stored record);
+   `observeArchived(projectId, branch, "system:finisherd")`. No restore step: no writer can
+   join a root with no live writer (see What exists). The live-writer read happens after the
+   session's end is applied, so the ending session is not counted.
+5. *Two writers ending together.* Both ends run the check; each sees no live writer once both
+   are ended; the second `branchSet` on an archived branch: skip when already archived (as the
+   merge's retry does). No lock needed: a duplicate archive is a no-op.
+6. *Failure.* Best effort, never fails the end; a warning on stderr (the link's `#quiet`).
+
+**Steps.** Test first (`agent-cowriter-review.test.ts`): parent and co-writer write the root;
+the parent's author item merges while the co-writer is live (not archived, as today); the
+co-writer's records reviewed and merged by the whole-branch item; the co-writer ends → root
+archived, conflict items superseded; variants: an open item left → not archived; a record left
+→ not archived; never merged → not archived; deleted end → archived. Then the code, spec notes,
+the full set and `pnpm e2e`.
+
+**Decided (design review, 2026-11-20):**
+
+1. Trigger: (a), every end reason including `deleted`. Verified: `runtime-engine.ts` `apply` runs `store.apply` (status `ended`) before `after`, and `runtime.ts:442` calls `sessionEnded(applied.session)` from `after`; `liveRoots` is `status != 'ended'`, so the ending session is never counted. The delete path also goes `#endIn("deleted")` -> `apply` -> `after`, so `sessionEnded` is reached before `store.delete`. The plan's "after the branchReady check, same tracked task" is wrong as written, see plan change A.
+2. Target: (a), the newest `merged` `branchReview` item with `source == root` (order by `closedAt`, tie by id), and only when no `branchReview` item of that source is in `REVIEW_OPEN_STATES` (any target, any author). The fork parent is wrong for a root reviewed into another target, and would archive a never-reviewed branch. A root merged only by plain `history.merge` is left alone.
+3. Scope: (a), one rule. Reuse merge.ts's conditions without the `shared` test: created by `agent:`/`mcp:`, state `active`, fresh plan not truncated, no `LEFT` entry, `liveWriters` empty.
+4. Who and idempotency: author `system:finisherd`, txId `<sessionId>.end.archive`. This is sound: `ended` is final, so there is one end and one root per session, and `same_scope` binds a `branchSet` key to its author and branch. No restore step is needed. Verified: the only `openSession` caller is `runtime.ts:261`, and `root` is set only by `subagents.childOf` with `coWriter`, which needs a parent that is not ended and is itself a writer (`claimRoot`: `writers.includes(joiner.parent)`); `rpc.ts` refuses `coWriter` from a non-session; `ended` absorbs every event, so no resume. A joiner recorded before the last end counts as live (`starting`), so no archive. A joiner recorded after it fails its second `claimRoot` (`SESSION_ENDED`) and `rootNotArchived`.
+   - Correct the plan's wording: `claimRoot` itself admits a parentless joiner on a root with no writers; the guarantee comes from no caller passing `root` without a parent. Say so in the spec note.
+   - The plan omits the `CallMeta`. Use actor `{kind: "system", session: s.id}` with a guard `allowBranches: [root]` and `denyBranches` the policy's protected ids, as `reviews/auto-merge.ts:159` builds its guard. A refusal means not archived.
+5. Two writers ending together: as planned. Each check reads `liveWriters` after an await, so the later end sees none. Skip when the state is already `archived`, and call `observeArchived` only after this call's own archive (as the merge retry does not claim a person's archive).
+6. Failure: best effort through `#quiet`, never failing the end. The archive step must have its own catch so a failed branchReady plan does not skip it, and the reverse.
+
+Plan changes:
+- A. `sessionEnded` restructure (blocker for the main test). It returns early today for `deleted`, for a session with a review of its root recorded (the plan's main scenario: the co-writer asked for a review), for no `session_txs` rows, and for a root that is not open into its parent. The archive check must be a separate step run for every end with a `rootBranch`, not placed behind those returns. It should take `projectId`, `rootBranch` and `id` from the `Session` argument only, because after a delete the session's rows are gone when the async task runs.
+- B. Put the rule in `reviews/archive.ts` (`archiveAtLastEnd(w, projectId, branch, sessionId)`), sharing `CREDENTIAL_AUTHOR`, `LEFT` and the plan condition with merge.ts. Expose it as `ReviewWorkflow.archiveFinished` and `ReviewPort.archiveFinished`. `review-link.ts` is 260 lines, so there is room.
+- C. Known gap, to document in the §8.2 note rather than fix here: `openSession`'s failure path (`credentials.ts:470`) ends a recorded session with `store.apply` directly, so `after` and `sessionEnded` never run. If the last real writer ends while a co-writer is recorded but its open then fails, that end sees a live writer and nothing checks again. The same holds for a crash between an end and its check. The branch stays active for a person, as today. Closing it needs `runtime.ts` or a load-time sweep; file a Gitea follow-up rather than widen #352.
+- D. Extra tests:
+  - the ending session had requested a review of its root (early-return path) -> archived;
+  - two merged items with different targets -> the newest one's target decides;
+  - an open author item of another writer -> not archived;
+  - root already archived by a person -> no write, no `observeArchived` attributed to the system;
+  - a deleted end whose own unmerged records remain -> not archived (the plan has `willMerge`);
+  - both writers ending in one tick -> archived once;
+  - protected source -> refused, the end succeeds, warning only;
+  - the `branchSet` record carries author `system:finisherd`, and fin-store accepts it. No existing log record with that author was found (auto-merge writes `policy:autoMerge`; `system:finisherd` is so far only a review-item principal), so this must be asserted, not assumed;
+  - a sole-writer root with nothing left after a later drop -> archived at its end (scope a).
+- E. Spec: in sub-project 5 §8.2 (the #307 note at line 1273) replace "Nothing archives ... (a follow-up issue)" with the rule, the txId, the actor, the "no restore" argument as corrected in 4, and gap C. In sub-project 7 §5.1 and the `review-link.ts` header, say the end also runs the archive check, for `deleted` too.
+
+Escalation: none. All points are decidable from the code and the existing owner decisions. Gap C is a documented residual with a follow-up issue, not an owner decision.
+
