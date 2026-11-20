@@ -347,6 +347,38 @@ describe("the worker's GPU identity", () => {
     }
   });
 
+  test("a request the plan refuses for any GPU keeps the learned identity", async () => {
+    const f = fakes({ answer: queuedFirst });
+    await learned(f, A1);
+    expect((await fail(f.service.request(OWNER, { ...REQ, maxSide: 1 }))).code).not.toBe("GPU_UNAVAILABLE");
+    await run(f.service.request(OWNER, REQ));
+    expect(f.submitted.map((p) => p.gpu)).toEqual([REPORTED, A1]);
+  });
+
+  test("an older job's late mismatch does not replace what a newer one taught", async () => {
+    const f = fakes({ answer: (_, n) => (n <= 2 ? { state: "queued" } : {}) });
+    await run(f.service.request(OWNER, { ...REQ, wait: false })); // j1, keyed under the first report
+    const other = { ...ADAPTER, driverId: "fedcba9876543210" };
+    f.setReport(REPORT(other));
+    await run(f.service.request(OWNER, { ...REQ, wait: false })); // j2, under the newer report
+    f.service.jobEnded(ended("j2", changed(A1)));
+    f.service.jobEnded(ended("j1", changed(A1))); // late, and under the older report
+    await run(f.service.request(OWNER, REQ));
+    expect(f.submitted.map((p) => p.gpu)).toEqual([REPORTED, mediaFeedGpu(other), A1]);
+  });
+
+  test("an actual out of a FeedGpu's range is neither kept nor retried with", async () => {
+    const bad = { ...A1, vendor: -1 };
+    const f = fakes({ answer: queuedFirst });
+    await learned(f, bad);
+    await run(f.service.request(OWNER, REQ));
+    expect(f.submitted.map((p) => p.gpu)).toEqual([REPORTED, REPORTED]);
+    // A waiting request whose job names it fails with the worker's refusal, after one job.
+    const g = fakes({ answer: () => changed(bad) });
+    expect(await fail(g.service.request(OWNER, REQ))).toMatchObject({ code: "GPU_UNAVAILABLE", details: { reason: "adapterChanged" } });
+    expect(g.submitted).toHaveLength(1);
+  });
+
   test("a malformed actual is not kept", async () => {
     const f = fakes({ answer: queuedFirst });
     await learned(f, { backend: "vulkan", name: 7 });

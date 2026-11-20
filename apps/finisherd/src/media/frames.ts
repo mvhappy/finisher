@@ -87,18 +87,21 @@ function errorOf(job: JobView): FinError {
   return e === undefined || e === null ? finError("JOB_FAILED", `the frame feed job ended ${job.state}`, { job: job.id, state: job.state }) : finError(e.code, e.message, e.details, e.fix);
 }
 
-/** The worker's own GPU identity a failed job names (`adapterChanged`), else `undefined`. */
+/** The worker's own GPU identity a failed job names (`adapterChanged`), else `undefined`; one
+ * that is not a whole `FeedGpu` is not an identity to key with (nor to retry with). */
 export function adapterChangedOf(e: FinError): FeedGpu | undefined {
   if (e.code !== "GPU_UNAVAILABLE") return undefined;
   const d = e.details as { reason?: unknown; actual?: unknown } | undefined;
-  return d?.reason === "adapterChanged" && typeof d.actual === "object" && d.actual !== null ? (d.actual as FeedGpu) : undefined;
+  return d?.reason === "adapterChanged" && isFeedGpu(d.actual) ? d.actual : undefined;
 }
 
-/** A whole `FeedGpu` (what a worker's `actual` must be to be kept). */
+const isU32 = (v: unknown): boolean => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 0xffff_ffff;
+
+/** A whole `FeedGpu`, as the native planner reads one (`vendor` and `device` are `u32`). */
 function isFeedGpu(g: unknown): g is FeedGpu {
   const o = g as Record<string, unknown> | null;
   return (
-    typeof o === "object" && o !== null && typeof o.backend === "string" && typeof o.name === "string" && Number.isSafeInteger(o.vendor) && Number.isSafeInteger(o.device) &&
+    typeof o === "object" && o !== null && typeof o.backend === "string" && typeof o.name === "string" && isU32(o.vendor) && isU32(o.device) &&
     typeof o.software === "boolean" && typeof o.driverId === "string" && /^[0-9a-f]{16}$/.test(o.driverId)
   );
 }
@@ -132,20 +135,23 @@ export function capabilityReprobe(engine: Pick<JobEngine, "submit" | "wait">, ti
 
 export function makeFramesService(deps: FramesServiceDeps): FramesService {
   const probe = deps.probe ?? probeFile;
-  /** The worker's own GPU identity and the report identity it was learned under (Decision 17). */
-  let learned: { readonly report: FeedGpu; readonly actual: FeedGpu } | undefined;
-  /** The report identity each running job this service submitted was keyed under. */
-  const reportOf = new Map<string, FeedGpu>();
-  const learn = (report: FeedGpu, e: FinError): void => {
-    const actual = adapterChangedOf(e);
-    if (actual !== undefined && isFeedGpu(actual)) learned = { report, actual };
+  /** The worker's own GPU identity, the report identity it was learned under, and the order of
+   * the job that taught it (Decision 17): a job submitted earlier never replaces it. */
+  let learned: { readonly report: FeedGpu; readonly actual: FeedGpu; readonly order: number } | undefined;
+  let submits = 0;
+  /** Each unended job this service submitted: the report identity it was keyed under, its order. */
+  const pending = new Map<string, { readonly report: FeedGpu; readonly order: number }>();
+  /** A job's end, learned once whichever path sees it first (the waiter or the engine's `onDone`). */
+  const ended = (id: string, e: FinError | undefined): void => {
+    const p = pending.get(id);
+    if (p === undefined) return;
+    pending.delete(id);
+    const actual = e === undefined ? undefined : adapterChangedOf(e);
+    if (actual !== undefined && (learned === undefined || p.order >= learned.order)) learned = { report: p.report, actual, order: p.order };
   };
   const jobEnded = (job: JobView): void => {
     if (job.kind !== MEDIA_FRAMES || MAKING.has(job.state)) return;
-    const report = reportOf.get(job.id);
-    if (report === undefined) return;
-    reportOf.delete(job.id);
-    if (job.state === "failed") learn(report, errorOf(job));
+    ended(job.id, job.state === "failed" ? errorOf(job) : undefined);
   };
 
   /** The original's probe (`ASSET_NOT_FOUND`, `ASSET_TYPE_UNSUPPORTED`, `ORIGINALS_MISSING`). */
@@ -224,7 +230,8 @@ export function makeFramesService(deps: FramesServiceDeps): FramesService {
         branch: src.branch,
       });
       // The worker's identity while the report names the GPU it was learned under; a learned one
-      // the plan refuses is forgotten.
+      // is forgotten only when the plan refuses it and takes the report's (a request the plan
+      // refuses whatever the GPU keeps it).
       const slot = learned;
       let feedOf = slot !== undefined && sameGpu(slot.report, feed) ? slot.actual : feed;
       let planned: FramesPlan;
@@ -232,9 +239,9 @@ export function makeFramesService(deps: FramesServiceDeps): FramesService {
       if (first._tag === "Success") planned = first.success;
       else if (feedOf === feed) return yield* Effect.fail(first.failure);
       else {
-        if (learned === slot) learned = undefined;
         feedOf = feed;
         planned = yield* planFor(feedOf);
+        if (learned === slot) learned = undefined;
       }
       const hit = (key: string): Effect.Effect<FramesAnswer | undefined, FinError> =>
         Effect.gen(function* () {
@@ -251,17 +258,16 @@ export function makeFramesService(deps: FramesServiceDeps): FramesService {
         const cached = yield* hit(planned.key);
         if (cached !== undefined) return cached;
         const job = yield* deps.engine.submit(owner, { kind: MEDIA_FRAMES, params: paramsOf(planned, feedOf), project: req.projectId, priority: "normal" });
-        if (MAKING.has(job.state)) reportOf.set(job.id, feed);
-        const ended = (view: JobView): Effect.Effect<FeedGpu, FinError> => {
-          reportOf.delete(view.id);
+        if (job.state !== "succeeded" && !pending.has(job.id)) pending.set(job.id, { report: feed, order: ++submits });
+        const failed = (view: JobView): Effect.Effect<FeedGpu, FinError> => {
           const e = errorOf(view);
-          learn(feed, e);
+          ended(view.id, e);
           const actual = adapterChangedOf(e);
           return actual !== undefined && attemptNo === 0 ? Effect.succeed(actual) : Effect.fail(e);
         };
         let actual: FeedGpu;
         if (!MAKING.has(job.state) && job.state !== "succeeded") {
-          actual = yield* ended(job);
+          actual = yield* failed(job);
         } else if (req.wait === false && job.state !== "succeeded") {
           return { key: planned.key, state: "making", job: job.id };
         } else {
@@ -270,11 +276,11 @@ export function makeFramesService(deps: FramesServiceDeps): FramesService {
           );
           const view = done as JobView;
           if (view.state === "succeeded") {
-            reportOf.delete(job.id);
+            ended(job.id, undefined);
             const result = (view.result as { result?: FramesResult } | null | undefined)?.result;
             return { key: planned.key, state: "ready", job: job.id, ...(result === undefined ? {} : { result }) };
           }
-          actual = yield* ended(view);
+          actual = yield* failed(view);
         }
         feedOf = actual;
         planned = yield* planFor(feedOf);
