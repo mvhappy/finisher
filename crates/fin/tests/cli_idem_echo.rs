@@ -407,3 +407,35 @@ fn keyed_retry_after_the_default_branch_moved_is_refused_then_echoes_on_its_bran
     let again = t.run(&trim);
     assert_eq!(again, first);
 }
+
+/// A keyed retry whose re-plan now fails with a state-dependent `USAGE` (an A/V insert's
+/// automatic audio, once the audio track is gone) answers the commit its key made, the echo
+/// built from the committed ops.
+#[test]
+fn keyed_single_retry_answers_commit_despite_usage() {
+    let (server, dir) = setup!("keyed_single_retry_answers_commit_despite_usage");
+    let t = T(&server, &dir);
+    let insert = [
+        "--idem-key",
+        "usage-key",
+        "clip",
+        "insert",
+        "--track",
+        "t1",
+        "--at",
+        "end",
+        "--asset",
+        "a1",
+        "--dur",
+        "1s",
+    ];
+    let first = t.run(&insert);
+    assert_eq!(first["resolved"]["audio"]["track"], "t2", "{first}");
+    t.run(&["track", "remove", "t2", "--with-items"]);
+    let head = t.rev();
+    let again = t.run(&insert);
+    assert_eq!(again["rev"], first["rev"], "{again}");
+    assert_eq!(again["bindings"], first["bindings"], "{again}");
+    assert_eq!(again["resolved"], first["resolved"], "{again}");
+    assert_eq!(t.rev(), head, "a retry commits nothing");
+}

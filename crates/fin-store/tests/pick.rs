@@ -112,6 +112,7 @@ fn merge(s: &mut Store, id: &str, from: &str, into: &str) -> MergeReport {
         args_hash: None,
         include: None,
         source_up_to: None,
+        source_generation: None,
     })
     .unwrap()
 }
@@ -635,6 +636,7 @@ fn merged_state_when_nothing_left() {
             args_hash: None,
             include: None,
             source_up_to: None,
+            source_generation: None,
         })
         .unwrap();
     assert_eq!(part.merged, ["e1"]);
@@ -678,6 +680,7 @@ fn merged_state_when_nothing_left() {
             args_hash: None,
             include: None,
             source_up_to: None,
+            source_generation: None,
         })
         .unwrap();
     assert_eq!(dry.source_state, BranchState::Merged);

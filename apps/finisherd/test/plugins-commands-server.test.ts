@@ -100,6 +100,8 @@ describe("plugin commands on a server", () => {
     expect(done).toMatchObject({ outcome: "accepted", rev: 3 });
     const got = ok<{ tx: { via?: unknown; author: string } }>(await local.call("tx.get", { projectId, txId: done.txId }));
     expect(got.tx.via).toEqual({ plugin: "@test/probe@1.0.0", command: "edit" });
+    // A person's command keeps the author it always had (#339: `stampedAuthor` names none for local).
+    expect(got.tx.author).toMatch(/^local:/);
     expect(code(await run(local, projectId, "plugin:@test/probe/nope", "{}"))).toBe("PLUGIN_NOT_FOUND");
   });
 
@@ -117,6 +119,11 @@ describe("plugin commands on a server", () => {
     const ops = [insert(5, 5, asset)];
     const mine = ok<PluginCommandRunResult>(await run(a, projectId, "plugin:@test/probe/edit", txOut(ops), { branch: root }));
     expect(mine.outcome).toBe("accepted");
+    // The command's record carries the author `auth.whoami` names for the session (D3, #339).
+    const stamped = ok<{ author?: string }>(await a.call("auth.whoami", {})).author;
+    const record = ok<{ tx: { author: string } }>(await local.call("tx.get", { projectId, txId: mine.txId }));
+    expect(stamped).toBe(record.tx.author);
+    expect(stamped).toBe(`agent:editor:${opened.session.id}`);
     const refused = code(await run(a, projectId, "plugin:@test/probe/edit", txOut(ops), { branch: "main" }));
     expect(["BRANCH_NOT_ALLOWED", "PROJECT_NOT_FOUND"]).toContain(refused);
     // A transaction with no ops is refused alike (spec 8 §24.4: only the write is skipped).
@@ -144,6 +151,21 @@ describe("plugin commands on a server", () => {
     // A deny rule on the plugin's commands holds at its commit too.
     ok(await confirmed(owner, "agent.rules.add", { effect: "deny", command: "plugin:@test/*", sessionId: opened.session.id }));
     expect(code(await run(a, projectId, "plugin:@test/probe/edit", txOut([insert(15, 5, asset)]), { branch: root }))).toBe("RULE_DENIED");
+  });
+
+  test("plan_session_command_answers_as_before_7g (7G Task 13 review): the host's plugin.command job passes the mode", async () => {
+    const { local, projectId } = await setUp();
+    const opened = await open(server.core, local, projectId, { mode: "plan" });
+    const a = await server.agent(opened.credentialPath);
+    const e = await run(a, projectId, "plugin:@test/probe/look", '{"kind":"data","value":{"n":2}}');
+    // Never the mode's refusal (the host's job carries `via`, admitted as before 7G). As before 7G
+    // it is refused for its rights: a plan session has no root branch, and an agent's job rights
+    // must carry one (`isJobRights`; Gitea #21). The same command from draft runs.
+    expect(code(e)).not.toBe("MODE_FORBIDS");
+    expect(e.ok ? undefined : { code: e.error.code, field: (e.error.details as { field?: string }).field }).toEqual({ code: "INVALID_REQUEST", field: "rights" });
+    const draft = await open(server.core, local, projectId, { mode: "draft" });
+    const d = await server.agent(draft.credentialPath);
+    expect(ok<PluginCommandRunResult>(await run(d, projectId, "plugin:@test/probe/look", '{"kind":"data","value":{"n":2}}'))).toEqual({ outcome: "data", data: { n: 2 } });
   });
 
   test("command_runs_are_journaled: plugin.command with training args, txId and op counts; refusals too; no raw plugin id", async () => {

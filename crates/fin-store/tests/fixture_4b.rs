@@ -388,6 +388,7 @@ fn merge_of_4b_branch_after_upgrade() {
         args_hash: None,
         include: None,
         source_up_to: None,
+        source_generation: None,
     };
     let m = s.merge(req("m-4c", true)).unwrap();
     assert!(m.skipped.is_empty(), "{m:?}");

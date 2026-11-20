@@ -256,6 +256,7 @@ fn checkpoint_record_has_no_ops_and_is_skipped_by_stacks() {
         args_hash: None,
         include: None,
         source_up_to: None,
+        source_generation: None,
     };
     s.merge(m.clone()).unwrap();
     assert_eq!(branch_state(&s, &br), BranchState::Merged);
@@ -719,6 +720,7 @@ fn checkpoint_and_undo_to_retry_same_tx_id() {
         args_hash: None,
         include: None,
         source_up_to: None,
+        source_generation: None,
     })
     .unwrap();
     let err = code(s.checkpoint(cp_req("m", MAIN, "v4")).unwrap_err());

@@ -276,7 +276,9 @@ pub struct HistoryLog {
 
 /// A branch head as a review plan saw it: the branch id, its head seq and the `txHash` of the
 /// record there (absent at a root's start), so a rewind to the same seq is told apart (plan 5E
-/// Decision 9).
+/// Decision 9); `generation`: the branch's generation, read in the plan's own transaction, so
+/// a merge or drop of what the plan listed can pin it (`MergeReq`/`DropReq`
+/// `sourceGeneration`, #355). Always set by `review_plan`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReviewHead {
@@ -284,6 +286,8 @@ pub struct ReviewHead {
     pub seq: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<crate::Generation>,
 }
 
 /// [`Store::review_plan`](crate::Store::review_plan)'s answer (plan 5E Decision 7): what a
@@ -379,7 +383,11 @@ pub struct RecoverReport {
 ///   point with `into`, at least one in all; sorted and deduplicated at write;
 /// - `dry_run`: plan against the local database and keep nothing, on a follower too;
 /// - `args_hash`: the command input's hash, stored on the record's intent; a retry of the
-///   txId with another hash is `IDEM_KEY_REUSED`.
+///   txId with another hash is `IDEM_KEY_REUSED`;
+/// - `source_generation`: the generation of `from` the caller planned at (a review plan's
+///   `source.generation`, #355): any rewind of `from` since is `HISTORY_REWOUND` and nothing is
+///   written (`history::check` from `u64::MAX`). A retry of a written txId answers from the log
+///   whatever it says.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DropReq {
@@ -395,4 +403,6 @@ pub struct DropReq {
     pub dry_run: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub args_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_generation: Option<crate::Generation>,
 }

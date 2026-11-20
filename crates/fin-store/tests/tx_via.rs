@@ -219,6 +219,7 @@ fn via_survives_merge() {
             args_hash: None,
             include: None,
             source_up_to: None,
+            source_generation: None,
         })
         .unwrap();
     assert_eq!(report.merged, vec!["f1".to_string()], "{report:?}");

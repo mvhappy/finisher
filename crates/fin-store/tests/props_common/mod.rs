@@ -307,6 +307,7 @@ impl Script {
                     args_hash: None,
                     include: None,
                     source_up_to: None,
+                    source_generation: None,
                 });
                 allowed(r)
             }

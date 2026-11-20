@@ -1,9 +1,9 @@
 //! The HTTP client (4C Decision 33): `ureq` over `rustls` with the `ring` provider and the
 //! platform verifier (the OS trust store, so corporate CAs work); connect timeout 10 s, idle
 //! read timeout 30 s. `https` only, except plain `http` to loopback in `test-hooks` builds
-//! when asked.
+//! when asked (fonts only).
 //!
-//! **Proxies** are `ureq::Proxy::try_from_env`'s:
+//! **Proxies** (fonts only; a [`ModelPolicy`] goes direct) are `ureq::Proxy::try_from_env`'s:
 //! - the first of `ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY` (and their lowercase forms) that
 //!   parses is used for every request, so `ALL_PROXY` wins over `HTTPS_PROXY`; `NO_PROXY`
 //!   (exact hosts, `*.x`, `.x`, `*`) bypasses it. An HTTP proxy is used with `CONNECT`;
@@ -17,35 +17,21 @@ use std::io::Read;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
+use ureq::tls::{Certificate, RootCerts, TlsConfig, TlsProvider};
+use ureq::unversioned::resolver::DefaultResolver;
+use ureq::unversioned::transport::DefaultConnector;
 
-pub(crate) use crate::validate::is_loopback_http;
+use crate::policy::{AddressRefused, MAX_REDIRECTS, ModelPolicy, PolicyResolver, join};
+use crate::{Failure, is_loopback_http};
 
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) const READ_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Why a request failed, and whether another attempt at the same URL may succeed.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Failure {
-    /// A short camelCase reason (`http500`, `network`, `insecureUrl`, …).
-    pub reason: String,
-    pub message: String,
-    pub retry: bool,
-}
-
-impl Failure {
-    pub fn new(reason: impl Into<String>, message: impl Into<String>, retry: bool) -> Failure {
-        Failure {
-            reason: reason.into(),
-            message: message.into(),
-            retry,
-        }
-    }
-}
-
 /// A response body to read: from the start (`200`) or from `start` (`206`).
-pub(crate) struct Body {
+pub struct Body {
     pub start: u64,
+    /// The last byte a `206` states (`Content-Range: bytes <start>-<last>/…`).
+    pub last: Option<u64>,
     /// The whole representation's size a `206` states (`Content-Range: …/<total>`).
     pub total: Option<u64>,
     /// `Content-Length` when sent.
@@ -53,38 +39,86 @@ pub(crate) struct Body {
     pub reader: Box<dyn Read + Send>,
 }
 
-pub(crate) struct Http {
+/// How to build an [`Http`].
+#[derive(Debug, Clone)]
+pub struct HttpOptions {
+    pub user_agent: String,
+    /// Plain `http` to loopback; honoured only in `test-hooks` builds and without a policy.
+    pub allow_loopback_http: bool,
+    /// Proxies from the environment (and the Windows system proxy); ignored under a policy.
+    pub proxy_from_env: bool,
+    /// The model fetch policy; `None` for fonts.
+    pub policy: Option<ModelPolicy>,
+}
+
+pub struct Http {
     agent: ureq::Agent,
     allow_loopback_http: bool,
+    policy: Option<ModelPolicy>,
 }
 
 impl Http {
-    /// `allow_loopback_http` takes effect only in `test-hooks` builds.
-    pub fn new(allow_loopback_http: bool, proxy_from_env: bool) -> Http {
-        let allow_loopback_http = allow_loopback_http && cfg!(feature = "test-hooks");
+    pub fn new(opts: HttpOptions) -> Http {
+        let strict = opts.policy.is_some();
+        let allow_loopback_http =
+            opts.allow_loopback_http && !strict && cfg!(feature = "test-hooks");
+        let roots = opts
+            .policy
+            .as_ref()
+            .map(ModelPolicy::roots)
+            .unwrap_or_default();
+        let root_certs = if roots.is_empty() {
+            RootCerts::PlatformVerifier
+        } else {
+            RootCerts::new_with_certs(
+                &roots
+                    .iter()
+                    .map(|d| Certificate::from_der(d).to_owned())
+                    .collect::<Vec<_>>(),
+            )
+        };
         let tls = TlsConfig::builder()
             .provider(TlsProvider::Rustls)
-            .root_certs(RootCerts::PlatformVerifier)
+            .root_certs(root_certs)
             .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
             .build();
         let config = ureq::Agent::config_builder()
             .tls_config(tls)
-            .proxy(if proxy_from_env {
+            .proxy(if opts.proxy_from_env && !strict {
                 ureq::Proxy::try_from_env()
             } else {
                 None
             })
             .https_only(!allow_loopback_http)
             .http_status_as_error(false)
-            .max_redirects(5)
+            // Under a policy every hop is followed (and checked) by `get` itself.
+            .max_redirects(if strict { 0 } else { 5 })
             .timeout_connect(Some(CONNECT_TIMEOUT))
             .timeout_per_read(Some(READ_TIMEOUT))
-            .user_agent(concat!("finisher-fonts/", env!("CARGO_PKG_VERSION")))
+            .user_agent(opts.user_agent.as_str())
             .build();
+        let agent = match &opts.policy {
+            Some(p) => ureq::Agent::with_parts(
+                config,
+                DefaultConnector::default(),
+                PolicyResolver { policy: p.clone() },
+            ),
+            None => ureq::Agent::with_parts(
+                config,
+                DefaultConnector::default(),
+                DefaultResolver::default(),
+            ),
+        };
         Http {
-            agent: config.into(),
+            agent,
             allow_loopback_http,
+            policy: opts.policy,
         }
+    }
+
+    /// Whether the model policy's rules apply (statuses, ranges and disk errors).
+    pub fn strict(&self) -> bool {
+        self.policy.is_some()
     }
 
     /// Refuses anything but `https` (and loopback `http` when allowed).
@@ -100,8 +134,38 @@ impl Http {
     }
 
     /// `GET url`, asking for the bytes from `from` on when `from > 0`. A `206` that does not
-    /// start at `from` is refused (`badRange`); a `200` is a body from the start.
+    /// start at `from` is refused (`badRange`); a `200` is a body from the start. Under a
+    /// policy, redirects are followed here, each hop checked.
     pub fn get(&self, url: &str, from: u64) -> Result<Body, Failure> {
+        let Some(policy) = &self.policy else {
+            return self.get_once(url, from).map(|r| match r {
+                Hop::Body(b) => b,
+                Hop::Redirect(_) => unreachable!("ureq follows redirects without a policy"),
+            });
+        };
+        let mut url = url.to_string();
+        for hop in 0..=MAX_REDIRECTS {
+            self.check_url(&url)?;
+            policy.check_origin(&url)?;
+            match self.get_once(&url, from)? {
+                Hop::Body(b) => return Ok(b),
+                Hop::Redirect(_) if hop == MAX_REDIRECTS => break,
+                Hop::Redirect(loc) => {
+                    url = join(&url, &loc).ok_or_else(|| {
+                        Failure::new("redirect", format!("{url} redirects to {loc:?}"), false)
+                    })?;
+                }
+            }
+        }
+        Err(Failure::new(
+            "redirect",
+            format!("more than {MAX_REDIRECTS} redirects"),
+            false,
+        ))
+    }
+
+    fn get_once(&self, url: &str, from: u64) -> Result<Hop, Failure> {
+        let strict = self.strict();
         self.check_url(url)?;
         let mut req = self.agent.get(url);
         if from > 0 {
@@ -120,22 +184,32 @@ impl Http {
         };
         let length = header("content-length").and_then(|v| v.trim().parse::<u64>().ok());
         let range = header("content-range").unwrap_or_default();
-        let (start, total) = match status {
-            200 => (0, None),
+        let (start, last, total) = match status {
+            200 => (0, None, None),
             206 if from > 0 => {
-                let (first, total) = content_range(&range);
+                let (first, last, total) = content_range(&range);
                 if first != Some(from) {
                     return Err(Failure::new(
                         "badRange",
                         format!("asked for bytes from {from}, got {range:?}"),
-                        true,
+                        !strict,
                     ));
                 }
-                (from, total)
+                (from, last, total)
+            }
+            301 | 302 | 303 | 307 | 308 if strict => {
+                return match header("location") {
+                    Some(loc) => Ok(Hop::Redirect(loc)),
+                    None => Err(Failure::new(
+                        "redirect",
+                        format!("{url} redirects nowhere"),
+                        false,
+                    )),
+                };
             }
             s => {
-                // 408, 425, 429 and 5xx may pass; other statuses will not.
-                let retry = matches!(s, 408 | 425 | 429) || s >= 500;
+                // 408, 425, 429 and 5xx may pass for fonts; a model fetch fails at once.
+                let retry = !strict && (matches!(s, 408 | 425 | 429) || s >= 500);
                 return Err(Failure::new(
                     format!("http{s}"),
                     format!("{url} answered {s}"),
@@ -144,23 +218,32 @@ impl Http {
             }
         };
         let reader = Box::new(resp.into_body().into_reader());
-        Ok(Body {
+        Ok(Hop::Body(Body {
             start,
+            last,
             total,
             length,
             reader,
-        })
+        }))
     }
 }
 
+enum Hop {
+    Body(Body),
+    Redirect(String),
+}
+
 /// A failed call's reason and whether the same URL is worth another attempt: TLS and
-/// certificate errors, redirect loops, refused redirects and bad URLs fail over to the next
-/// source at once; network trouble is retried.
+/// certificate errors, redirect loops, refused redirects, refused addresses and bad URLs fail
+/// at once; network trouble is retried.
 fn classify(e: &ureq::Error) -> (&'static str, bool) {
     use ureq::Error as E;
     match e {
         E::Rustls(_) | E::Tls(_) | E::Pem(_) | E::TlsRequired => ("tls", false),
         E::Io(io) if io.get_ref().is_some_and(|i| i.is::<rustls::Error>()) => ("tls", false),
+        E::Io(io) if io.get_ref().is_some_and(|i| i.is::<AddressRefused>()) => {
+            ("privateAddress", false)
+        }
         E::TooManyRedirects | E::RedirectFailed => ("redirect", false),
         E::RequireHttpsOnly(_) => ("insecureUrl", false),
         E::BadUri(_) | E::Http(_) | E::InvalidProxyUrl => ("badUrl", false),
@@ -168,14 +251,18 @@ fn classify(e: &ureq::Error) -> (&'static str, bool) {
     }
 }
 
-/// The first byte and the total of `bytes <first>-<last>/<total>`.
-fn content_range(v: &str) -> (Option<u64>, Option<u64>) {
+/// The first byte, the last byte and the total of `bytes <first>-<last>/<total>`.
+fn content_range(v: &str) -> (Option<u64>, Option<u64>, Option<u64>) {
     let Some(rest) = v.trim().strip_prefix("bytes ") else {
-        return (None, None);
+        return (None, None, None);
     };
-    let first = rest.split('-').next().and_then(|f| f.trim().parse().ok());
-    let total = rest.rsplit('/').next().and_then(|t| t.trim().parse().ok());
-    (first, total)
+    let (span, total) = rest.split_once('/').unwrap_or((rest, ""));
+    let (first, last) = span.split_once('-').unwrap_or((span, ""));
+    (
+        first.trim().parse().ok(),
+        last.trim().parse().ok(),
+        total.trim().parse().ok(),
+    )
 }
 
 #[cfg(test)]
@@ -213,8 +300,14 @@ mod tests {
 
     #[test]
     fn content_range_parses() {
-        assert_eq!(content_range("bytes 100-199/200"), (Some(100), Some(200)));
-        assert_eq!(content_range("bytes 100-199/*"), (Some(100), None));
-        assert_eq!(content_range("bytes */200"), (None, Some(200)));
+        assert_eq!(
+            content_range("bytes 100-199/200"),
+            (Some(100), Some(199), Some(200))
+        );
+        assert_eq!(
+            content_range("bytes 100-199/*"),
+            (Some(100), Some(199), None)
+        );
+        assert_eq!(content_range("bytes */200"), (None, None, Some(200)));
     }
 }

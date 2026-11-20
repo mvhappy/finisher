@@ -249,6 +249,7 @@ fn merge(from: &str, into: &str) -> MergeReq {
         args_hash: None,
         include: None,
         source_up_to: None,
+        source_generation: None,
     }
 }
 
@@ -611,6 +612,7 @@ fn deny_branches_hold_through_a_rename_between_check_and_write() {
             undrops: vec![],
             dry_run: false,
             args_hash: None,
+            source_generation: None,
         })
     });
     check(e, "drop");
@@ -640,6 +642,7 @@ fn deny_branches_hold_through_a_rename_between_check_and_write() {
             undrops: vec![],
             dry_run: false,
             args_hash: None,
+            source_generation: None,
         })
     });
     assert_eq!(e.code, "BRANCH_PROTECTED", "{e:?}");

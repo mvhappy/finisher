@@ -39,8 +39,9 @@ import { sessionAuthor } from "./reach.ts";
 import type { AgentStore, NewSession, OutboxItem } from "./store.ts";
 
 /**
- * The scopes of each mode (spec §6.1), as far as they are built: `jobs.submit` is a follow-up
- * (5C-2 has landed), `auto`'s render and critic jobs wait for 6E and sub-project 10. `draft`
+ * The scopes of each mode (spec §6.1), as far as they are built: every mode holds `jobs.submit`
+ * (7G Task 13), a `plan` session's jobs limited to the read-only kinds by the job engine's
+ * admission (`job-policy.ts`); `auto`'s critic jobs wait for sub-project 10. `draft`
  * and `auto` hold `agent.run` (7B Decision 16): a session starts and drives its own children
  * only (`reach.ts`); and `review.write` (7B Decision 25): it asks for a review of its branch
  * (`review.request`), comments on and refreshes items (`review-link.ts`). A credential keeps
@@ -52,7 +53,7 @@ import type { AgentStore, NewSession, OutboxItem } from "./store.ts";
 export const MODE_SCOPES: { readonly [M in Mode]: ReadonlyArray<Scope> } = (() => {
   // `agent.read` (7B Task 5): a session waits on and lists its own approval cards; every other
   // `agent.read` RPC stays people's (`SESSION_PEOPLE_READS`, `reach.ts`).
-  const plan: ReadonlyArray<Scope> = ["server.read", "project.read", "library.read", "jobs.read", "diagnostics.read", "diagnostics.record", "agent.read"];
+  const plan: ReadonlyArray<Scope> = ["server.read", "project.read", "library.read", "jobs.read", "diagnostics.read", "diagnostics.record", "agent.read", "jobs.submit"];
   const draft: ReadonlyArray<Scope> = [...plan, "project.write", "agent.run", "review.write"];
   return { plan, draft, auto: draft };
 })();

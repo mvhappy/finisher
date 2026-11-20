@@ -989,6 +989,7 @@ fn merge(s: &mut Store, tx: &str, from: &str, into: &str) -> fin_store::MergeRep
         args_hash: None,
         include: None,
         source_up_to: None,
+        source_generation: None,
     })
     .unwrap()
 }

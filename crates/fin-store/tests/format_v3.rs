@@ -69,6 +69,7 @@ fn drop_req(id: &str, from: &str, into: &str, origin: &str) -> DropReq {
         undrops: vec![],
         dry_run: false,
         args_hash: None,
+        source_generation: None,
     }
 }
 

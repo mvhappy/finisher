@@ -1,0 +1,39 @@
+// The preview engine's media RPCs (6F), out of `handlers.ts` (call-site lines only there):
+// `media.thumbs` (6B-1 Task 15), `media.previewFrames` (6F Task 19, Decision 22),
+// `media.svgVerdict` (6F Task 10) and `fonts.url` (6F Task 5).
+import type { FinError, JobOwner, Principal } from "@finisher/contracts";
+import { Effect } from "effect";
+import { finError } from "../errors.ts";
+import { fontsUrl, type FontUrlRequest, type FontUrlService } from "./font-url.ts";
+import type { PreviewFramesRequest, PreviewFramesService } from "./preview-frames.ts";
+import { makeSvgVerdicts, type SvgVerdictDeps, type SvgVerdictRequest } from "./svg-verdict.ts";
+import type { ThumbsRequest, ThumbsService } from "./thumbs.ts";
+
+type Guard = <A, R>(tag: string, self: Effect.Effect<A, FinError, R>) => Effect.Effect<A, FinError, R>;
+
+export interface PreviewRpcDeps {
+  readonly guard: Guard;
+  readonly media: { readonly thumbs?: ThumbsService; readonly previewFrames?: PreviewFramesService; readonly fontUrls?: FontUrlService } | undefined;
+  readonly registry: SvgVerdictDeps["registry"];
+  readonly svgChecks: SvgVerdictDeps["checks"];
+  readonly ownerOf: (options: object) => JobOwner;
+  readonly principalOf: (options: object) => Principal;
+}
+
+const unserved = (what: string, feature: string) => Effect.fail(finError("SERVER_UNAVAILABLE", `${what} are not served here`, { feature }));
+
+export function previewHandlers({ guard, media, registry, svgChecks, ownerOf, principalOf }: PreviewRpcDeps) {
+  // One per handler layer (each transport builds its own): it keeps file hashes and check outcomes.
+  const svgVerdicts = makeSvgVerdicts({ registry, checks: svgChecks });
+  return {
+    // Thumbnails at source times, or the filmstrip, of a video asset.
+    "media.thumbs": (req: ThumbsRequest, options: object) => guard("media.thumbs", media?.thumbs === undefined ? unserved("thumbnails", "mediaThumbs") : media.thumbs.request(ownerOf(options), req)),
+    // Server-rendered preview frames, fetched with `media.url`.
+    "media.previewFrames": (req: PreviewFramesRequest, options: object) =>
+      guard("media.previewFrames", media?.previewFrames === undefined ? unserved("preview frames", "mediaPreviewFrames") : media.previewFrames.request(ownerOf(options), req)),
+    // The verdict of an SVG asset's current bytes, for a client that rasterises SVG (a miss starts a check).
+    "media.svgVerdict": (req: SvgVerdictRequest) => guard("media.svgVerdict", svgVerdicts.answer(req)),
+    // A pinned font file's capability URL.
+    "fonts.url": (req: FontUrlRequest, options: object) => guard("fonts.url", fontsUrl(media?.fontUrls, principalOf(options), req)),
+  };
+}

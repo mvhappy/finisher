@@ -950,3 +950,244 @@ note, the full set.
 - Spec: a note in sub-project 7 §13.1, and one line in `carve.ts`'s header ("Reserved with the child's record: … an ended or gone parent is `SESSION_ENDED`").
 
 **Escalation:** none.
+
+## Task #339: `fin` learns its stamped author from `auth.whoami` (D3) — tier: sonnet
+
+**Why.** Under an agent or MCP credential the server stamps the author of every record
+(`chain.ts` `stampAuthor`, `authorOf` / the agent runtime's `agent:<role>:<session>`), so `fin`
+cannot compare the record a key names with its own author: a keyed replay `fin` answers from
+`tx.get` (a real run, a `--dry-run`, a lost answer) is answered without the principal check
+(sub-project 5 §3.8 known limit). **Owner decision (2026-11-20): option (a)** — `auth.whoami`
+gains an optional field naming the author the server stamps for this caller; `fin` asks once,
+only when a keyed lookup finds a record, and refuses a replay of a record that is not the
+caller's own.
+
+**Files.** `packages/contracts/src/auth.ts` (`AuthWhoamiSuccess`); `apps/finisherd/src/chain/chain.ts`
+(one function for the stamped author), `apps/finisherd/src/handlers.ts` (`auth.whoami`);
+`crates/fin/src/backend.rs` (`Backend::stamped_author`, `Online`), `crates/fin/src/commands/mod.rs`
+(`another_authors`), `crates/fin/src/commands/builder.rs`; tests
+`apps/finisherd/test/` (whoami), `crates/fin/src/commands/idem_author_tests.rs`,
+`crates/fin/tests/agent_session.rs`; spec sub-project 5 §3.8, sub-project 4 §3.11, the
+`auth.whoami` contract notes (sub-project 5 §4.x).
+
+**Steps.**
+- [ ] Test first (server): `auth.whoami` as an agent session answers `author` equal to the
+  author its commits carry (`agent:<role>:<session>`); as an MCP / plain agent credential
+  `agent:<id>` / `mcp:<id>`; as `local` and `console`: no `author`.
+- [ ] Test first (fin unit): stamped, the backend names an author: another author's record is
+  `IDEM_KEY_REUSED {txId, rev, author, requestedAuthor}` (real run, dry run, lost answer), nothing
+  sent; its own record answered; a backend that names none (older server) answers the record as
+  today; `auth.whoami` asked at most once per run, and not at all when no record is found.
+- [ ] Test first (fin integration, `agent_session.rs`): an edit key committed by another
+  principal, retried by a session (and with `--dry-run`): refused, head unchanged.
+- [ ] Contract: `author: optionalKey(String)`; server: shared `stampedAuthor(principal, hooks)`
+  used by the chain's stamp and by `auth.whoami`.
+- [ ] fin: `Backend::stamped_author()` (default `None`; `Online` asks `auth.whoami` once, cached);
+  `another_authors` takes the author to compare with: `self.author` without a credential, the
+  stamped one under one, none (skip) when the server does not name it.
+- [ ] Spec notes "Design (2026-11-20, #339)"; the §3.8 known limit becomes built.
+
+**Open design points.**
+1. *A failing `auth.whoami`* (connection lost, refused) after a record was found. (a) Fail with
+   that error (fail closed: the replay is not answered unchecked). (b) Answer the record as
+   before. **Recommend (a)**, except in the lost-answer path where the original in-flight error is
+   kept (the outcome is unknown either way).
+2. *Older server* (no `author` in the answer). (a) Answer the record as today. (b) Refuse.
+   **Recommend (a)** (owner decision: additive, D39).
+3. *Where the author comes from on the server.* (a) One function shared with the chain's stamp, so
+   whoami can never name another author than the records get. **Recommend (a).**
+
+**Decided (design review, 2026-11-20):**
+1. A failing `auth.whoami` after a record is found fails closed with its error; in the
+   lost-answer path the original in-flight error is kept.
+2. An older server (no `author` in the answer) answers the record as today (additive, D39).
+3. One `stampedAuthor(principal, hooks): string | undefined` in `chain/policy.ts`, `undefined`
+   unless `stampsAuthor(p)`, used by the chain's stamp (`chain.ts`), `auth.whoami` and the plugin
+   command host (`plugins/host/command-rpc.ts`), so whoami can never name another author.
+4. Present for every stamped kind (`agent`, `mcp`, `device`, `plugin`).
+5. `fin` asks only under a credential (`author_stamped()`); without one it compares its own
+   author with no RPC, and never falls back to its own author under a credential.
+6. `Backend::stamped_author() -> Result<Option<String>, CoreError>` (default `Ok(None)`);
+   `Online` caches a successful answer only.
+7. `requestedAuthor` is the stamped author (the store's shape).
+8. `fin whoami` unchanged (it prints the handshake's principal, never calls `auth.whoami`).
+9. Other `tx.get` users (`history.rs`, `try_cmd.rs`) unchanged: they resend with the key and the
+   store's `same_author` decides; the spec note says so.
+10. Plan changes: server tests compare whoami's `author` with the `tx.author` a caller's real
+    commit carries (session, plain agent credential, mcp; `device` named; `local` and `console`
+    absent); fin unit tests for a failing whoami (first lookup, real and dry; lost answer), no
+    whoami unstamped, `TX_SET_ASIDE` first, an empty-author record skipped, an error not cached,
+    the nameless-server case; fin integration with an mcp credential (own key answered, another
+    principal's refused, `--dry-run` too) and a session's own keyed dry run answered. A
+    credential without `server.read` gets `SCOPE_DENIED` from whoami: its keyed replays fail
+    closed (documented, the error's fix names `server.read`). Docs: sub-project 5 §3.8 and its
+    RPC table, the `AuthWhoamiSuccess` comment, sub-project 4 §3.11 note, stale "#339 asks"
+    comments. `handlers.ts` is near the 600-line cap: about one line there.
+11. No escalation. Note for the owner (not blocking): a credential minted without `server.read`
+    loses keyed-replay answers (fail closed).
+
+## Task #355: review merges pin the source generation — tier: sonnet
+
+**Why.** `review.merge` (`reviews/merge.ts` `mergeReview`) checks a fresh plan
+(`Planner.standing`, and for an author's item `ownOrigins` → `REVIEW_STALE {scopeChanged}`),
+then calls the store's merge with `include` (origin roots) and `sourceUpTo`
+(`fin-store` `history_ops/merge.rs` `MergeReq`, `fin-core` `history/limits.rs` `MergeLimits`).
+Between the fresh check and the store's write transaction (two awaits; another RPC or an
+imported sync pass can run) a rewind can replace a listed record with another of the same
+origin (another author's, or other content), and the merge copies it. A rejection's `drop`
+(`close {rejected}`) has the same window. Applies to whole-branch items too. Second, smaller
+part: in `archiveIfFinished`, a failed restore followed by a failed branch read answers
+`archived: false` and skips `observeArchived` (a double failure). Recorded in sub-project 5
+§8.2 Design (#307) as an accepted limit.
+
+**Options.**
+1. *Fix or document.* (a) Fix in the store (below). (b) Close as documented: the window is an
+   in-process gap between two awaits; a rewind needs an imported sync pass (sub-project 4 §3.6)
+   that rewrites the source's records exactly then; every earlier read (view, decide, the fresh
+   check) already refuses a swap. **Recommend (a) only if small** (see 2a); else (b).
+2. *How the store pins.* (a) `MergeLimits.expect: Option<&BTreeSet<String>>` — the txIds of the
+   source-branch records the review's fresh plan listed under `include` (`ReviewEntry.tx_id`):
+   a candidate of the source branch itself whose txId is not in it is left out
+   (`notIncluded`, so a dependent is `DEPENDS_ON_SKIPPED`, a conflict, and nothing is written:
+   `REVIEW_HAS_CONFLICTS`); ancestors' candidates unaffected. Same for `drop` (`DropReq.expect`).
+   Plumbed through fin-node `merge`/`drop` (`expect?: string[]`, at most `MAX_INCLUDE`) and the
+   TS engine port. Covers author and whole-branch items. (b) `MergeLimits.author` (only
+   candidates by the item's author): author items only, and a merge that silently leaves a
+   swapped record out. (c) Per-origin record hashes: no hash on `ReviewEntry`; more plumbing.
+   **Recommend (a).**
+3. *A left-out swapped record.* (a) As any `notIncluded` with dependents: a conflict, the
+   merge writes nothing; without dependents it is left on the source and the merge lands the
+   rest (the item merged, the record reviewed later: re-derivation / a new item). (b) Refuse the
+   whole merge with `REVIEW_STALE {scopeChanged}` when any expected-mismatch candidate exists
+   (needs a new store error or report field). **Recommend (a)**: no new error, safety holds
+   (nothing unreviewed is copied).
+4. *The double failure.* (a) Leave it, noted in the spec (both a `branchSet` and a branch read
+   must fail; the item's merge succeeded; a person's next `branch.set` or the next merge's
+   archive observes it). (b) On a failed read after a failed restore, answer `archived: true`
+   and call `observeArchived` (may supersede conflict items of a branch that is not archived).
+   **Recommend (a).**
+
+
+**Decided (design review, 2026-11-20):**
+
+1. **Fix in the store, but not with txId pinning: pin the source branch's generation.** The window is close to unreachable: a rewind needs an `AppliedLineLost` import pass (sub-project 4 §3.6.2 step 6a; leased folders only, never a sync folder) landing between the fresh plan's read and the merge's write transaction, and the winning line must put a record of the same origin root at or below `sourceUpTo`. That alone would justify closing as documented. But an exact pin already exists and costs about 50 lines, so fix it.
+2. **Better option (d): `sourceGeneration`.** Every rewind, diverged tail and cascade bumps the branch's generation, and `history::check(conn, branch, expected, base_rev)` in `crates/fin-store/src/history.rs` already refuses `HISTORY_REWOUND` (`REWOUND` / `REBUILT`). Design:
+   - `ReviewHead` (`crates/fin-store/src/wire.rs`) gains optional `generation: Generation`, read in `plan_capped`'s own transaction (`history::generation(&txn, &from)`), so entries and generation are one read.
+   - `MergeReq` and `DropReq` gain `source_generation: Option<Generation>`. Each `plan()` in `history_ops/merge.rs` and `history_ops/drop.rs` calls `history::check(txn, &from, gen, base)` right after resolving `from`, inside the write transaction. Merge uses `base = source_up_to.unwrap_or(u64::MAX)`; drop uses `u64::MAX` (any rewind since refuses).
+   - TS: `engineMerge` and `writeDrops` pass `sourceGeneration: fresh.source.generation` from `Planner.standing`'s plan; the same-`mergeId` retry path passes none.
+   - Why it beats (a): no change in fin-core at all (`merge.rs` and `limits.rs` untouched, so no clash with sp7g-d9-model). No napi change, because fin-node parses `MergeReq`/`DropReq` with serde. One small field instead of up to 10,000 txIds per call. It also catches what txIds miss: a winner's record under the same txId, and a rebuilt database.
+   - Ancestors are covered, not "unaffected": a candidate on an ancestor can only be lost with the source's own `branch` record, which cascades and bumps the source's generation from rev 0 (`import/cascade.rs`). Read from the module docs, not run; see the test below.
+   - (b) and (c) rejected for the plan's reasons.
+3. **Refuse the whole call; nothing is written** (a refused merge; a refused drop writes nothing in that record, and with more than 4,096 ids the earlier records stay, recorded as the review's own: round 2 below). The store answers the existing `HISTORY_REWOUND`, so no new store error or report field. `mergeReview` and `close {rejected}` map it to `REVIEW_STALE {reason: "rewound", itemId}` with the fix "Refresh the review, check what it lists, then decide or merge again", exit 4 as today. This replaces the plan's 3(a): no silent partial merge of a branch that was rewound mid-merge.
+4. **(a) Leave the double failure, noted in the spec.** Both the `branchSet` and the branch read must fail, which means the engine is down. Answering `archived: true` blind could supersede conflict items of a live branch.
+
+**Plan changes:**
+- Replace the `MergeLimits.expect` / `DropReq.expect` steps with the design in item 2. Regenerate the TS model types (`ReviewHead.generation`); never hand-write them.
+- `packages/contracts/src/review-rpcs.ts` line 106: add `rewound` to the documented `REVIEW_STALE` reasons.
+- `engineMerge`'s `tapError` hands every error to `observeMerge`. Check that a `HISTORY_REWOUND` is not recorded there as a conflict observation.
+- fin-store tests (`history::record` fakes a rewind, as the existing tests in `history.rs` do):
+  - merge with a stale generation and a rewind at or below `sourceUpTo` is `HISTORY_REWOUND` and writes nothing;
+  - a rewind above `sourceUpTo` merges;
+  - no `sourceGeneration` behaves as today;
+  - another incarnation is `REBUILT`;
+  - drop with a stale generation is refused;
+  - a deduped retry still answers from the log;
+  - one import test: an ancestor rewound below the source's fork bumps the source's generation (if an existing cascade test already shows this, cite it instead).
+- finisherd tests: a rewind injected between `standing` and the engine write (an engine port stub answering `HISTORY_REWOUND`) gives `REVIEW_STALE {rewound}`, the item stays open, no `mergeId`; the same for `close {rejected}`; the retry path sends no generation.
+- Spec: sub-project 5 §8.2 and §8.4 (replace "a follow-up issue" in the #307 limits with the pin; note the double-failure limit), and sub-project 4 §3.6.3 (merge and drop take a generation).
+- Tier: sonnet is enough for this shape.
+- If the generation cannot be read in `plan_capped` for a reason not seen in review, fall back to closing as documented, not to txId pinning.
+
+**Escalation:** none.
+
+**Decided (design review, 2026-11-20, #355 round 2):**
+1. Keep chunking (records of at most 4,096 ids) and fix the bookkeeping, in #355. A later record refused (a rewind since the plan, a lease loss, read-only, a guard change) keeps the earlier records: each was valid under the pin when written; only the review's own record of them was wrong.
+2. Raising `MAX_DROP_IDS` is rejected: it is enforced at decode (`fin-core` record link), so it is a record-format change.
+3. One store transaction for all records is a follow-up (#375): a new fin-store entry point, fin-node op, `HistoryOp`, engine-port plumbing and multi-record dedupe rules.
+4. Fix inside `writeDrops`, once: when record n>0 fails, append one item event carrying the `dropTxs` of the records that committed (drop lists only, as `decide` records them), then fail with the same error; no event when nothing committed. Best effort: when `control.db` refuses the event too, a warning on stderr, and those records count as another's (a later `pending` leaves them dropped). *Re-review:* an accept's cancellation audit rows (`auditCancelled`) are written as each record commits, not after the whole call, so a later refusal loses none. `reviewDrops` (`reviews/undrop.ts`) reads `dropTxs` from every event of the item, so `decide` and `close {rejected}` are both covered.
+5. After a partial failure no decision is stored and the item stays open; a retried decide re-drops through the existing `dropped(d.txId)` path; a `pending` lifts the committed record as the review's own; a retried close drops only the origins still open, then sets `rejected`.
+6. Docs: qualify "nothing is written": a refused merge writes nothing; a refused drop writes nothing in that record, and with more than 4,096 ids the earlier records stay, recorded as the review's own (sub-project 5 §8.2 #355 note, this plan's Decided item 3, the `writeDrops` doc comment).
+7. Tests (fake engine port as in `reviews-rewound.test.ts`, the plan stubbed to 4,097 open origins): decide rejecting 4,097 with the second drop write failing `HISTORY_REWOUND`: two writes (4,096 + 1) with the same `sourceGeneration`, `REVIEW_STALE {rewound}`, no decision stored, one event with the first record's txId; then `pending` on a first-record origin sends an `undrops` naming it; `close {rejected}` with the same failure: open, event recorded, a retried close sends only the remaining origin and the item becomes `rejected`; the first record failing: no event; exactly 4,096 ids: one write.
+8. The reviewer's non-blocking point, in #355: give the cached plan and the fresh plan (`Planner.standing`/`planner.now`) distinct generation tokens and assert the fresh one is sent (not the cached) for merge, close and decide.
+Escalation: none (the follow-up #375 asks the owner whether the limit is accepted for good).
+
+## Task #357: specialist co-writers may run `auto` (arch D42) — tier: sonnet
+
+**Why.** After #306/#307 no shipped child role could run `auto` (only `editor`, which no role may
+spawn), so a co-writer never auto-merged its own item and the per-author auto-merge gates applied
+to the parent only.
+
+**Decided (owner, 2026-11-20, decision comment on #357):** `caption-stylist`, `colourist` and
+`mixer` get `modeCeiling: auto`; their `defaultMode` stays `draft`, and a child never exceeds its
+parent's mode. As co-writers they then auto-merge their own work through the per-author gate.
+`fixer`, `clip-finder` and `critic` stay capped at `draft`. No design review: the owner decided
+the design; the change is the three role files, the spec's role list and tests.
+
+**Files.** `apps/finisherd/src/agent/roles/{caption-stylist,colourist,mixer}.json`; sub-project 7
+§6 roles "As built (7B)" ceilings line ("Design (2026-11-20, #357)"); tests: the roles test's
+ceilings, and a co-writer specialist in `auto` that auto-merges its own author item and never the
+parent's or another co-writer's (`notOwnBranch`), plus a `draft` parent's specialist child capped
+at `draft`.
+
+## Task #363: a replayed matte job answered or refused from the log leaves no pre-crash file — tier: sonnet
+
+**Why.** `media.matteEncode`'s `onSucceeded` (`apps/finisherd/src/jobs/kinds/media.matteEncode.ts`)
+places `out/matte.mp4` into `assets/` under its content name, then commits. A run that dies after
+placing and before committing leaves the file; its replay (`ctx.rerun`) reads the log first, and
+when the log answers (another attempt's record) or refuses (another scope's, #351) it returns
+before placing, so the cleanup (`removeUnreferenced`, which runs only after a placement) never
+learns the file's name and the file stays.
+
+**Files.** `apps/finisherd/src/jobs/kinds/media.matteEncode.ts`; `apps/finisherd/test/media-matte.test.ts`;
+spec sub-project 6 matte (6D Task 17), sub-project 5 §3.8 (the #351 note's known gap).
+
+**Steps** (superseded by design review 2 below)**.**
+- [ ] Test first (hook level): a record of another attempt under the `txId`, this job's own bytes
+  already in `assets/` under their content name (the run that died), `rerun: true`: answered from
+  the log, and its file is gone; the same with a refusal (another branch's record): refused, file
+  gone; `rerun: false`: the file is left (a file this attempt did not create, review B1); a replay
+  answered by its own earlier commit keeps the file the record names.
+- [ ] On `ctx.rerun`, when the log answers or refuses, learn the file's name and remove it unless
+  an asset on any branch names it (`removeUnreferenced`).
+- [ ] Spec notes "Design (date, #363)", the #351 gap note resolved, plan ticked.
+
+**Open design points.**
+1. *How the replay learns the name.* (a) Place `out/matte.mp4` again (`placeMatte`: the
+   content-addressed write-once chain answers the existing file's name, `created: false`, or
+   writes it), then `removeUnreferenced` (it keeps a file any asset names). Costs one copy, only on
+   a replay that the log answers. (b) Hash `out/matte.mp4` in JS (`blake3Hex` takes a whole
+   buffer; a matte can be large) to get the name without writing. (c) Persist the placed name
+   before the commit (the job's checkpoint or `extra`) so the replay reads it. **Recommend (a)**:
+   no new API or state, streams in Rust.
+2. *A replay answered by its own earlier commit.* The record names the same content path, so
+   `removeUnreferenced` keeps it. **Recommend:** no special case.
+
+**Decided (design review, 2026-11-20):**
+1. (a): the replay places `out/matte.mp4` again to learn its name (a hook cannot persist state;
+   `restart.ts` keeps a `phase: hooks` job's folder, so the file is there).
+2. On `ctx.rerun`, every exit that did not place (the log's answer or refusal, `anotherBranch`, a
+   failed `txGet`, no caller) runs the cleanup.
+3. Best effort: the re-placement and removal never change the answer or the error.
+4. The log answering with the same path (its own earlier commit) keeps the file without a scan.
+5. `created: true` as before (`placed.created || ctx.rerun`): the hook runs in the project's turn,
+   so no other job is between its placement and its commit.
+6. Also: `placeMatte` removes its temp file when the copy fails. Tests use other bytes for the
+   orphan than for the record; a restart test with a record committed between the two engines;
+   not covered (spec note): a job that ends outside its hook after placing, a pre-crash file whose
+   job folder is gone.
+7. No escalation.
+
+**Decided (design review 2, 2026-11-20; supersedes 1–5 above, 6's temp removal stands):** the
+independent review found that the hook's cleanup could unlink a file an asset still names
+(stored path aliases; a project write between the scan and the unlink; a record undone on its
+branch, as the scan reads heads only) and could turn a known answer into `JOB_TIMEOUT`. The hook
+has neither the whole log, nor the project's write lock, nor time for it, so:
+1. `forgetPreCrash` does not land; #363 lands only `placeMatte`'s temp removal on a failed copy.
+2. Tests pin the safe behaviour: a part-way copy failure leaves no temp file; a replay answered by
+   its own record, or refused for another branch, keeps the file of a record whose add was undone.
+3. The orphan stays a known gap (spec notes); #363 stays open, rescoped to a conservative sweep
+   (project open, under the commit lock, removing `assets/matte-*.mp4` that no `asset.add` in the
+   log names on any branch; paths resolved; doubt keeps), which needs the owner's agreement
+   before it is built (it deletes files in the project folder).
+4. A new issue (#388) for the 6D failed-commit cleanup (`removeUnreferenced`: path string compare, no
+   lock against project commits, heads-only scan with `|| ctx.rerun`).

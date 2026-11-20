@@ -37,3 +37,22 @@ Not in this stream: #331 (changes the `fin` contract; owner question), #337 (Win
 - [ ] **Step 1 (failing test).** In `agent-rules.test.ts`, a `ChainProjects` whose `resolveBranch` counts its calls: `project.list` under `deny * where branch review` and `snapshot.get` without a branch resolve nothing; `allow ** where branch review` alone on a checkpoint resolves nothing; `deny checkpoint where branch review` on `snapshot.get {branch: br2}` resolves nothing; `deny * where branch review` with a branch that does not resolve resolves no reference and allows; on `branch: review` it is still `RULE_DENIED`; a `bytesOver` rule that does not match the name never calls `sizeOf`.
 - [ ] **Step 2.** Implement (a); run the rules tests, `pnpm --filter finisherd typecheck`.
 - [ ] **Step 3.** Design note in the agent spec; full set before landing.
+
+---
+
+## Task 2: a resumed conversation keeps each call's own result (#334)
+
+**Problem.** `historyFromNodes` (`apps/finisherd/src/agent/builtin/loop-history.ts`) kept tool results in a map keyed by the provider call id and wrote tool messages only at the run's next prompt, steer, summary or end. `uniqueIds` makes ids unique within one reply only, so two replies of one run calling `c1` both got the second result in the rebuild while the live conversation had each its own. #324 fixed the same case for frames.
+
+**Files.** `apps/finisherd/src/agent/builtin/loop-history.ts`; test `apps/finisherd/test/agent-builtin-images.test.ts` (`nodesOf` stores call ids as the runtime does; the reused-id describe); agent spec §3 (Resume) design note.
+
+**Open design points** (recommendation first):
+
+1. **How a result finds its call.** (a) *Recommended:* the newest slot with its provider id that has no result and is not locally answered, as frames bind. (b) Key results by (reply ordinal, id): the node does not carry the reply.
+   - Decided (design review, 2026-11-20): a result binds to its call by the stored `callId` (toolCall and toolResult nodes both carry the runtime's per-call ULID, `store.ts` appendNode requires it); when either node lacks one, the newest slot with its provider id in the result's own run that has no result and is not locally answered. The `results` map goes; `Slot` gains `callId?` and `result?`; write uses `content ?? result ?? INTERRUPTED_RESULT`; a result with no slot is dropped. Frames keep "newest slot with the id" (the notice has no callId and follows its result); one shared newest-first slot walker with a predicate serves both. (a) alone is ordering-dependent; (b) needs a reply ordinal the node lacks.
+   - Tests (real loop two replies both `c1` -> rebuild equals live third request; pure nodes with distinct callIds; pure nodes without callId (fallback); first c1 interrupted + later run c1 answered; #324 frames test still passes. `nodesOf` sets callId per toolStarted, reused on toolCompleted.)
+   - Out of scope: renderResult's cut note names only the provider id (ambiguous on reuse; live and rebuild agree).
+
+- [x] **Step 1 (failing test).** The live loop with two replies calling `c1` (the rebuild equals the third request's messages); pure nodes with call ids, an interrupted call before a later run's answered one; the #324 test without call ids also checks each result.
+- [x] **Step 2.** Implement; history, loop and compaction tests pass (85).
+- [ ] **Step 3.** Full set, review, land.

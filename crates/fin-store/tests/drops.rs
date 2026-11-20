@@ -62,6 +62,7 @@ fn req(id: &str, from: &str, into: &str, drops: &[&str], undrops: &[&str]) -> Dr
         undrops: ids(undrops),
         dry_run: false,
         args_hash: None,
+        source_generation: None,
     }
 }
 
@@ -76,6 +77,7 @@ fn merge_req(id: &str, from: &str, into: &str) -> MergeReq {
         args_hash: None,
         include: None,
         source_up_to: None,
+        source_generation: None,
     }
 }
 

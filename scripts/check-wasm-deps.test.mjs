@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { denyAllow, licenceViolations, packages, wasmOnly } from "./check-wasm-deps.mjs";
+import { CRATES, denyAllow, licenceViolations, packages, wasmOnly } from "./check-wasm-deps.mjs";
 
 test("packages strips cargo tree markers", () => {
   const p = packages("fin-core v0.0.0 (/repo/crates/fin-core)\nserde v1.0.0\nserde v1.0.0 (*)\nserde_derive v1.0.0 (proc-macro)\n");
@@ -34,4 +34,8 @@ test("a wasm-only package passes only with an allowed licence, never MPL-2.0 or 
     ["gpl", "mpl", "bare"],
   );
   assert.match(bad[2], /unlicensed/);
+});
+
+test("fin_wasm_listed: fin-wasm's own wasm32 tree is checked too (6F Task 1)", () => {
+  assert.ok(CRATES.includes("fin-wasm"));
 });

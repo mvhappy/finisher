@@ -2684,6 +2684,14 @@ export type MarkSet = "words" | "segments" | "silences" | "fillers";
  */
 export type WorkerSandbox = "none" | "landlock" | "worker";
 /**
+ * Where a model stands: being downloaded, being hashed, usable, or failed (its files deleted,
+ * fetched again by the next trigger).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ModelState".
+ */
+export type ModelState = "fetching" | "verifying" | "ready" | "failed";
+/**
  * The state of an asset's original file, as the worker's opener would find it.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -7293,7 +7301,11 @@ export interface DolbyVision {
  *   point with `into`, at least one in all; sorted and deduplicated at write;
  * - `dry_run`: plan against the local database and keep nothing, on a follower too;
  * - `args_hash`: the command input's hash, stored on the record's intent; a retry of the
- *   txId with another hash is `IDEM_KEY_REUSED`.
+ *   txId with another hash is `IDEM_KEY_REUSED`;
+ * - `source_generation`: the generation of `from` the caller planned at (a review plan's
+ *   `source.generation`, #355): any rewind of `from` since is `HISTORY_REWOUND` and nothing is
+ *   written (`history::check` from `u64::MAX`). A retry of a written txId answers from the log
+ *   whatever it says.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "DropReq".
@@ -7305,8 +7317,20 @@ export interface DropReq {
   dryRun?: boolean;
   from: string;
   into: string;
+  sourceGeneration?: Generation;
   txId: string;
   undrops?: string[];
+}
+/**
+ * A branch generation as a caller holds it: the database's incarnation and the branch's
+ * rewind count in it (module docs).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Generation".
+ */
+export interface Generation {
+  incarnation: string;
+  n: number;
 }
 /**
  * A platform decoder the probe dropped from every row of a codec: its one-frame fixture did
@@ -8498,17 +8522,6 @@ export interface TransitionState {
   kind: TransitionKind;
   progress: number;
   role: Role;
-}
-/**
- * A branch generation as a caller holds it: the database's incarnation and the branch's
- * rewind count in it (module docs).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "Generation".
- */
-export interface Generation {
-  incarnation: string;
-  n: number;
 }
 /**
  * The GPU adapter frames were composited on (numeric ids, spec §21 decision 7).
@@ -10528,6 +10541,60 @@ export interface MergeReport {
   sourceState: BranchState;
 }
 /**
+ * One `models.watch` event (and fin-node's `ModelStore` status): a model's state and progress.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ModelEvent".
+ */
+export interface ModelEvent {
+  bytes: number;
+  error?: CoreError;
+  id: string;
+  /**
+   * Bytes downloaded so far (`bytes` once downloaded).
+   */
+  received: number;
+  sha256: string;
+  state: ModelState;
+  /**
+   * `ready`, from fin-node only: the files' recorded identities as JSON text, kept unparsed
+   * (its integers can exceed 2^53). Never sent to clients.
+   */
+  verified?: string;
+}
+/**
+ * One `models.list` row: a model an enabled plugin's manifest names, with what people are
+ * shown before and after it downloads (size, licence, attribution).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ModelInfo".
+ */
+export interface ModelInfo {
+  attribution?: string;
+  bytes: number;
+  error?: CoreError;
+  id: string;
+  /**
+   * When a job last used it (Unix ms).
+   */
+  lastUsedAt?: number;
+  /**
+   * The model's SPDX licence id.
+   */
+  licence: string;
+  /**
+   * The enabled plugins whose manifests name it.
+   */
+  plugins: string[];
+  provenance?: string;
+  received: number;
+  sha256: string;
+  /**
+   * Absent: never fetched on this server.
+   */
+  state?: ModelState;
+}
+/**
  * A span of source time, `[startMs, endMs]`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -11266,6 +11333,147 @@ export interface UnmeasuredCaption {
 export interface PreflightReport {
   refusals: CoreError[];
   warnings: CoreError[];
+}
+/**
+ * One rendered frame of a `media.previewFrames`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PreviewFrame".
+ */
+export interface PreviewFrame {
+  at: Rational;
+  /**
+   * The WebP's size in bytes (6F Owner question 6 (a): bytes and time per frame).
+   */
+  bytes: number;
+  /**
+   * The entry's file (lossless WebP).
+   */
+  file: string;
+  height: number;
+  /**
+   * The cache entry the frame is in.
+   */
+  key: string;
+  notices?: LookNotice[];
+  /**
+   * The plan's BLAKE3 (lowercase hex).
+   */
+  plan: string;
+  proxyFallbacks?: LookProxyFallback[];
+  /**
+   * Decode, composite and readback of this frame, in microseconds (the WebP encode excluded).
+   */
+  renderMicros: number;
+  source: LookSource;
+  width: number;
+}
+/**
+ * One planned frame: its plan hash, cache key, size and file name.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PreviewFramePlan".
+ */
+export interface PreviewFramePlan {
+  at: Rational;
+  /**
+   * The entry's one file.
+   */
+  file: string;
+  height: number;
+  key: string;
+  /**
+   * The selection, normalised; absent for a full frame.
+   */
+  layers?: string[];
+  /**
+   * The plan's BLAKE3 (lowercase hex).
+   */
+  plan: string;
+  width: number;
+}
+/**
+ * What `mediaPreviewFramesPlan` (fin-node) is asked: one frame before its job is submitted.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PreviewFramePlanRequest".
+ */
+export interface PreviewFramePlanRequest {
+  /**
+   * The snapshot's assets: id → content fingerprint.
+   */
+  assets: {
+    [k: string]: string;
+  };
+  at: Rational;
+  /**
+   * The selection, as the request gave it (normalised here).
+   */
+  layers?: string[];
+  maxSide: number;
+  /**
+   * The plan at `at` exactly as `eval.frame` answers it (its compact JSON).
+   */
+  planJson: string;
+}
+/**
+ * `media.previewFrames` v1: frames of `timeline` at each time of `at`, each into the cache
+ * entry `out/<keys[i]>/`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PreviewFramesParams".
+ */
+export interface PreviewFramesParams {
+  /**
+   * Distinct timeline times in seconds (not negative), 1 to [`PREVIEW_MAX_TIMES`] of them.
+   */
+  at: Rational[];
+  branch?: string;
+  /**
+   * The cache key of each frame, in `at` order, as the host planned it.
+   */
+  keys: string[];
+  /**
+   * Draw these items alone on transparent black (sorted, distinct, 1 to
+   * [`PREVIEW_MAX_LAYERS`]); every layer when absent. Top-level layers only: an item inside a
+   * nested timeline is not selectable (select its group item instead). A video layer's
+   * straight-alpha raster clips where its source is out of gamut (RGB above 1.0).
+   */
+  layers?: string[];
+  /**
+   * The longest side drawn, 1 to [`PREVIEW_MAX_SIDE`]: the timeline's resolution fitted
+   * inside, never enlarged ([`preview_size`]).
+   */
+  maxSide: number;
+  /**
+   * One sample per time, as `media.look`'s: `prepare` hands them to the worker as
+   * `extra.planSamples`; a submitter leaves them out.
+   */
+  planSamples?: PlanSample[];
+  /**
+   * The project, branch and rev the host planned from (the kind's `dedupe` and `prepare`).
+   */
+  projectId?: string;
+  rev?: number;
+  timeline: string;
+}
+/**
+ * What `media.previewFrames` v1 answers.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PreviewFramesResult".
+ */
+export interface PreviewFramesResult {
+  adapter: GpuAdapter;
+  /**
+   * In `at` order.
+   */
+  frames: PreviewFrame[];
+  /**
+   * Every frame's, in `at` order (the selected layers' only, for a layer-only render).
+   */
+  skipped: LookSkipped[];
+  stats: LookStats;
 }
 /**
  * `settings.json` `privacy` (Decision 8). Absent keys fall through to the defaults; unknown
@@ -12088,13 +12296,16 @@ export interface ReviewEntry {
 /**
  * A branch head as a review plan saw it: the branch id, its head seq and the `txHash` of the
  * record there (absent at a root's start), so a rewind to the same seq is told apart (plan 5E
- * Decision 9).
+ * Decision 9); `generation`: the branch's generation, read in the plan's own transaction, so
+ * a merge or drop of what the plan listed can pin it (`MergeReq`/`DropReq`
+ * `sourceGeneration`, #355). Always set by `review_plan`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ReviewHead".
  */
 export interface ReviewHead {
   branch: string;
+  generation?: Generation;
   hash?: string;
   seq: number;
 }
