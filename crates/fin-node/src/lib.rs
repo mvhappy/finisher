@@ -51,6 +51,7 @@ mod auto;
 mod bundled;
 mod cert;
 mod commit_log;
+mod create_beneath;
 mod engine;
 mod eval;
 mod fonts;
@@ -94,6 +95,7 @@ mod vault;
 mod worker;
 
 pub use analysis::{AnalysisCache, analysis_artifact_ref, analysis_cache_open};
+pub use create_beneath::{CreateBeneathTask, create_beneath};
 pub use engine::Engine;
 pub use fonts::napi::FontManager;
 pub use jobhost::{
