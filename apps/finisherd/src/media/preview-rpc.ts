@@ -23,7 +23,7 @@ export interface PreviewRpcDeps {
 const unserved = (what: string, feature: string) => Effect.fail(finError("SERVER_UNAVAILABLE", `${what} are not served here`, { feature }));
 
 export function previewHandlers({ guard, media, registry, svgChecks, ownerOf, principalOf }: PreviewRpcDeps) {
-  // One per server: it keeps file hashes and check outcomes.
+  // One per handler layer (each transport builds its own): it keeps file hashes and check outcomes.
   const svgVerdicts = makeSvgVerdicts({ registry, checks: svgChecks });
   return {
     // Thumbnails at source times, or the filmstrip, of a video asset.
