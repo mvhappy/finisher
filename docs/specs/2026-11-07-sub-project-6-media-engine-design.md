@@ -904,7 +904,7 @@ All errors use the one shape `{code, message, details, fix?}` (arch §19). Job-l
 | `MATTE_PRODUCER_UNAVAILABLE` | `media.matte.encode` found no matte producer on this server (exit 5; sub-project 8's plugins bring them) | `source` |
 | `TEMPLATE_INVALID` | a Lottie template failed validation or crashed the check | `asset`, `reason` |
 | `SVG_UNSAFE`, `SVG_INVALID` | sanitising refused or parsing failed; the `media.svgCheck` worker ran out of memory (`SVG_UNSAFE {reason: memory}`), aborted or overflowed its stack (`SVG_INVALID {reason: crashed}`) or hung (`SVG_INVALID {reason: hung}`) | `reason` |
-| `SVG_UNCHECKED` | an SVG's `media.svgCheck` could not run, or was ended from outside (exit 5, retryable) | `fingerprint`, `reason: workerUnavailable\|cancelled\|timeout\|failed\|interrupted` |
+| `SVG_UNCHECKED` | an SVG's `media.svgCheck` could not run, or was ended from outside (exit 5, retryable); `media.svgVerdict` (6F) answers it, terminal for its retry window, when a check of the asset's current file ended without a verdict | `fingerprint`, `reason: workerUnavailable\|cancelled\|timeout\|failed\|interrupted\|backedOff` (`backedOff`: it hung or was interrupted lately, so it is not checked again yet), `cause?` (the check's own code, e.g. `WAIT_TIMEOUT`, `WORKER_UNAVAILABLE`); from `media.svgVerdict` also `retryable: true` and `retryAfterMs` (when to ask again) |
 | `LUT_INVALID` | a `.cube` failed to parse | `line` |
 | `SOURCE_OUT_OF_RANGE` | (warning in results) a source time past the asset | `item`, `time` |
 | `EXPORT_TEMPLATE_UNSUPPORTED` | a template's codec or level cannot be produced here | `missing` |
