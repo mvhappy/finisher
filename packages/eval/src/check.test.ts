@@ -131,6 +131,26 @@ describe("the replay of a matchesReplay task", () => {
     expect(r.out).not.toMatch(/infra/);
   }, 240_000);
 
+  it("a later line that needs the left-out line is a task error, not infra", async () => {
+    // `track set t3` renames the track the left-out `track add` made: the replay has no t3.
+    const needs: EvalTask = {
+      ...FORMAT,
+      id: "tiny-replay-needs",
+      catches: "a later line that needs the left-out one",
+      setup: [
+        ["--label", "bad", "track", "add", "--kind", "audio"],
+        ["track", "set", "t3", "name", "Renamed"],
+      ],
+      checks: [{ id: "replay", required: true, pred: { type: "matchesReplay", without: "bad" } }],
+      oracle: [],
+    };
+    const { root } = checkout([needs]);
+    const r = await check(root);
+    expect(r.code, r.out + r.err).toBe(1);
+    expect(r.out).toMatch(/tiny-replay-needs: FAIL: the fake run stopped: .*replay without bad: setup line 2 .*needs the left-out line/);
+    expect(r.out).not.toMatch(/infra/);
+  }, 240_000);
+
   it("a label named __proto__ is kept", async () => {
     const proto: EvalTask = {
       ...FORMAT,
@@ -144,5 +164,8 @@ describe("the replay of a matchesReplay task", () => {
     const r = await check(root);
     expect(r.code, r.out + r.err).toBe(0);
     expect(r.out).toMatch(/tiny-replay-proto: ok \(oracle passes; the null solution fails replay: .*track changed/);
+    // Each replay ran in a folder of its own, removed after: none is left beside the key projects.
+    const left = readdirSync(root, { recursive: true, encoding: "utf8" }).filter((p) => /-replay-/.test(p));
+    expect(left).toEqual([]);
   }, 240_000);
 });

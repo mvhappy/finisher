@@ -16,8 +16,8 @@
 //   protects).
 // - **`replays.json`** (Decision 16; the `matchesReplay` predicate) is `{without: {<label>:
 //   snapshot}}`: per label a `matchesReplay` check names, the setup lines replayed without the
-//   line that carried it, on a scratch project of the same name beside the key's (`<project>-
-//   replay-<label>`), then closed. The lines run with the key's project as their working
+//   line that carried it, on a scratch project of the same name beside the key's (a fresh
+//   `<project>-replay-XXXXXX` folder this call makes, so its removal deletes nothing else), then closed. The lines run with the key's project as their working
 //   directory, so `asset add media/x.mp4` imports the very file (same absolute path, same
 //   fingerprint) and fixtures and generated media are not made twice. Ids are allocated from
 //   per-project counters, so the replay's agree with the key's project up to the left-out
@@ -29,10 +29,11 @@
 //   removed once read, or when its replay fails.
 // - A line that exits non-zero, prints no JSON, or a labelled line without a txId is a
 //   `SetupError`: the key is `infra` (Decision 10), retried once. A replay a task cannot have
-//   (its label on other than one line, or ids that shift) is a `ReplayTaskError`, a task error
+//   (its label on other than one line, ids that shift, or a later line that fails without the
+//   left-out one, having passed in the full setup) is a `ReplayTaskError`, a task error
 //   that stops the run: a retry would fail the same way.
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, rmSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { dirname, isAbsolute, join, normalize, sep } from "node:path";
 import type { EvalTask } from "./generated/eval-types.ts";
 import { type ResolvedFixture, FixtureError, cacheDirFrom, resolveFixtures } from "./fixtures.ts";
@@ -238,7 +239,8 @@ export async function buildReplays(o: { fin: string; server: ServerRef; task: Ev
   for (const label of labels) {
     const left = o.task.setup.filter((line) => line[0] !== GENERATE && parseSetupLine(line).label === label).length;
     if (left !== 1) throw new ReplayTaskError(`replay without ${label}: ${left} setup lines carry the label (exactly one must)`);
-    const dir = `${o.projectDir}-replay-${label}`;
+    // A fresh folder this call owns (never an existing one: its removal below must delete nothing else).
+    const dir = mkdtempSync(`${o.projectDir}-replay-`);
     const projectId = await makeProject(o.server, dir, projectName(o.task), []);
     let ok = false;
     try {
@@ -247,7 +249,8 @@ export async function buildReplays(o: { fin: string; server: ServerRef; task: Ev
         const parsed = parseSetupLine(line);
         if (parsed.label === label) continue;
         const r = runFin(o.fin, o.server, dir, parsed.argv, o.projectDir);
-        if (r.status !== 0 || r.json === undefined) throw new SetupError(`replay without ${label}: setup line ${i + 1} (${parsed.argv.slice(0, 2).join(" ")}) exited ${r.status}`);
+        // The same line passed in the full setup: failing here, it needs the left-out line (a task error, not infra).
+        if (r.status !== 0 || r.json === undefined) throw new ReplayTaskError(`replay without ${label}: setup line ${i + 1} (${parsed.argv.slice(0, 2).join(" ")}) exited ${r.status}: it needs the left-out line`);
       }
       const { project } = await localCall<{ project: unknown }>(o.server, "snapshot.get", { projectId, branch: "main" });
       const problem = replayIdProblem(label, o.setup, project);
