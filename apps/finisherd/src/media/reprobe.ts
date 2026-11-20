@@ -19,7 +19,7 @@ import { Effect } from "effect";
 import type { ChainProjects } from "../chain/resolve.ts";
 import type { CallMeta } from "../diagnostics.ts";
 import { finError } from "../errors.ts";
-import { anotherAuthors } from "./idem-author.ts";
+import { anotherAuthors, anotherBranch, anotherKind } from "./idem-author.ts";
 import { probeFor } from "../probe.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import { deadlineIn } from "./deadline.ts";
@@ -63,13 +63,19 @@ function canonical(v: unknown): string {
   );
 }
 
-/** The answer of a record already committed under `req.txId`, or `undefined` when there is none. */
-function fromLog(req: ReprobeRequest, found: unknown): Effect.Effect<unknown, FinError> | undefined {
+/**
+ * The answer of a record already committed under `req.txId`, or `undefined` when there is none.
+ * The key's scope (D3, `idem-author.ts`): its author, its kind, this command and its branch
+ * (`resolve`, the registry's, as the store resolves a reference).
+ */
+function fromLog(req: ReprobeRequest, found: unknown, resolve: (reference: string) => Effect.Effect<string, FinError>): Effect.Effect<unknown, FinError> | undefined {
   const c = found as Partial<CommittedTx> | null;
   if (c === null || typeof c !== "object" || c.tx === undefined || typeof c.rev !== "number") return undefined;
   // The key is bound to its principal first (D3, #305): `req.author` is the chain's stamp.
   const theirs = anotherAuthors(req.txId, c.rev, c.tx.author, req.author);
   if (theirs !== undefined) return Effect.fail(theirs);
+  const kind = anotherKind(req.txId, c);
+  if (kind !== undefined) return Effect.fail(kind);
   const op = (c.tx.ops?.[0] ?? {}) as ReprobeOp;
   const same = c.tx.ops?.length === 1 && op.op === "asset.reprobe" && op.asset === req.asset && c.tx.argsHash === req.argsHash;
   if (!same) {
@@ -77,7 +83,9 @@ function fromLog(req: ReprobeRequest, found: unknown): Effect.Effect<unknown, Fi
       finError("IDEM_KEY_REUSED", `transaction ${req.txId} was committed by another command`, { txId: req.txId }, "run the command with a new --idem-key"),
     );
   }
-  return Effect.succeed({ asset: req.asset, ...(op.video === undefined ? {} : { video: op.video }), ...(op.audio === undefined ? {} : { audio: op.audio }), rev: c.rev, txId: c.tx.txId });
+  const answer = { asset: req.asset, ...(op.video === undefined ? {} : { video: op.video }), ...(op.audio === undefined ? {} : { audio: op.audio }), rev: c.rev, txId: c.tx.txId };
+  const rev = c.rev;
+  return anotherBranch(req.txId, rev, c.tx.branch, req.branch, resolve).pipe(Effect.flatMap((e) => (e === undefined ? Effect.succeed(answer) : Effect.fail(e))));
 }
 
 interface ProbeDeepAnswer {
@@ -91,7 +99,7 @@ interface ProbeDeepAnswer {
  * `ASSET_TYPE_UNSUPPORTED` (not a `media` asset), the probe's (`ASSET_UNREADABLE`,
  * `PATH_NOT_ALLOWED`, `UNSUPPORTED_CONTAINER`, …), `ASSET_CHANGED` (`reason: fingerprint`, or
  * `kind` for a file that is no longer media), with `deep` `CODEC_UNAVAILABLE` and
- * `media.probeDeep`'s, `IDEM_KEY_REUSED` for a `txId` another author (first) or another command committed, then the
+ * `media.probeDeep`'s, `IDEM_KEY_REUSED` for a `txId` another author (first), another kind, another command or another branch's write committed, then the
  * commit's. Answers `{asset, video?, audio?, deep?, rev, txId}`, `unchanged: true` and the
  * head's `rev` when nothing changed, or `dryRun: true`.
  */
@@ -105,7 +113,7 @@ export function reprobe(
   return Effect.gen(function* () {
     yield* deps.registry.ensure(req.projectId);
     if (req.dryRun !== true) {
-      const logged = fromLog(req, yield* deps.registry.txGet(req.projectId, req.txId));
+      const logged = fromLog(req, yield* deps.registry.txGet(req.projectId, req.txId), (r) => deps.registry.resolveBranch(req.projectId, r));
       if (logged !== undefined) return yield* logged;
     }
     // `--deep`: one deadline for the file's probe and the deep probe after it (D4), the one
