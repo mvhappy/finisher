@@ -58,7 +58,7 @@ test covers today), a `fin` arg test; spec sub-project 7 §5.1, §6.3, sub-proje
 §4.9.3 "Design (2026-11-20, #306)" notes.
 
 **Steps.**
-- [ ] Test first (`agent-cowriter.test.ts`, the runtime harness `agent-subagents.test.ts` uses):
+- [x] Test first (`agent-cowriter.test.ts`, the runtime harness `agent-subagents.test.ts` uses):
   a running parent spawns `{role, prompt, coWriter: true}`; the child's `rootBranch` is the
   parent's root, no branch is created, `fin agent ls`/`ChildResult.branch` name the root; both
   write the root, each as its own author; each one's rollback undoes only its own units; the
@@ -66,17 +66,18 @@ test covers today), a `fin` arg test; spec sub-project 7 §5.1, §6.3, sub-proje
   person on that root (`OpenSession.root`) is `BRANCH_IN_USE`; after the parent ends, the
   co-writer (interrupted by the cascade, not ended) still holds the branch; once every writer has
   ended, the root is free again. Run: fails (`coWriter` unknown).
-- [ ] Reach test (`agent-reach.test.ts`): two co-rooted live sessions both reach the root and
+- [x] Reach test (`agent-reach.test.ts`): two co-rooted live sessions both reach the root and
   each other's tries; a forked child's subtree is subtracted for both.
-- [ ] `claimRoot(projectId, root, joiner)` → the membership check (decision 3); `openSession`
+- [x] `claimRoot(projectId, root, joiner)` → the membership check (decision 3); `openSession`
   passes the joiner's `parent`; the second look after the record runs the same rule.
-- [ ] `ChildOpen.root` and `childOf(parent, coWriter)`; contracts `coWriter`; refusals
+- [x] `ChildOpen.root` and `childOf(parent, coWriter)`; contracts `coWriter`; refusals
   (decision 2); `runtime.ts` passes `req.coWriter === true`.
-- [ ] `fin agent spawn --co-writer` → `coWriter: true`; `fin` test of the payload.
-- [ ] Decision 6 (review-link end) with its test.
-- [ ] Spec notes; doc comments (`credentials.ts` header "One live session per root branch",
+- [x] `fin agent spawn --co-writer` → `coWriter: true`; `fin` test of the payload.
+- [x] ~~Decision 6 (review-link end)~~: dropped by decided item 6 (b); the interim auto-merge guard
+  (decided item 9) instead, with its test.
+- [x] Spec notes; doc comments (`credentials.ts` header "One live session per root branch",
   `claimRoot`, `ChildOpen`, the payload).
-- [ ] `pnpm vitest run apps/finisherd/test/agent-*`, `cargo test -p fin`, typecheck, clippy;
+- [x] `pnpm vitest run apps/finisherd/test/agent-*`, `cargo test -p fin`, typecheck, clippy;
   then the full set and `pnpm e2e` (the server path changed).
 
 **Open design points.**
