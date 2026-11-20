@@ -440,10 +440,10 @@ describe("onSucceeded", () => {
 
   describe("a replay that ends without placing removes the file its dead run placed (#363)", () => {
     /** A record of another attempt under `txId` (other bytes), and a replay whose dead run placed `media`. */
-    async function replayed(txId: string, opts: { rerun?: boolean; placed?: boolean; out?: string; projects?: Partial<Project["registry"]>; branch?: string } = {}) {
+    async function replayed(txId: string, opts: { rerun?: boolean; placed?: boolean; out?: string; projects?: Partial<Project["registry"]> } = {}) {
       const record = await hook({ txId, out: media2, job: "ja" });
       const first = (await record.run()).value!;
-      const replay = await hook({ txId, p: record.p, rerun: opts.rerun ?? true, job: "jb", out: opts.out ?? media, projects: opts.projects, branch: opts.branch });
+      const replay = await hook({ txId, p: record.p, rerun: opts.rerun ?? true, job: "jb", out: opts.out ?? media, ...(opts.projects === undefined ? {} : { projects: opts.projects }) });
       const orphan = join(record.p.dir, contentPath(media));
       if (opts.placed ?? true) place(orphan, readFileSync(media));
       return { p: record.p, first, replay, orphan, assets: () => readdirSync(join(record.p.dir, "assets")).sort() };
