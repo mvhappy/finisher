@@ -1210,3 +1210,38 @@ answer the ids made so far. (b) Keep the outer catch but answer `made` from a re
 
 Tests: `REVIEW_LIMIT` at the third branch -> two ids answered, one warning, no further plan calls; a defect in one branch's plan -> later branches still get items; `read()` throwing after one item -> that id answered; `marks.held` false after a failure; `opened` never rejects.
 Plan changes: add the outer `made` backstop and the interruption rule. Escalation: none.
+
+## Task #348: the family test's worker sees only stdio (flaky fd 3) — tier: sonnet
+
+**Why.** `crates/fin-workers/tests/family_test.rs` `sleep_echo_and_flood` asserts that `test.echo`
+reports only fds 0–2; loaded workspace runs saw `[0, 1, 2, 3]`. **Cause (reproduced):** those runs go
+through a `flock` wrapper, and `flock(1)` gives its command the lock's descriptor as fd 3 without
+close-on-exec (`flock <file> sh -c 'ls -l /proc/$$/fd'` shows `3 -> <lock file>`). cargo, the test
+binary and the test's own raw `Command` spawn pass it on to the worker. It is not a product leak:
+the job host marks every descriptor from 3 close-on-exec before exec (`fin-jobhost`
+`unix/linux_spawn.rs`; `host_unix.rs` `only_stdio_is_inherited` holds 50 such fds). Runs "alone"
+passed because they were not run under the wrapper.
+
+**Steps.**
+- [x] Test first: `only_stdio_reaches_the_worker_whatever_this_process_inherited` holds a
+  descriptor without close-on-exec (`dup(0)`) and runs `test.echo`: fails before the fix.
+- [x] The harness's `spawn` marks fds from 3 close-on-exec in `pre_exec` (`close_range`
+  with the `CLOEXEC` flag, else `FD_CLOEXEC` up to `RLIMIT_NOFILE`), as the host does.
+- [x] Run before and after under `flock` (the heavy-slot wrapper): the base harness fails with
+  `[0, 1, 2, 3]`, the fixed one passes 15 of 15; clippy and fmt clean. Linux only here: on macOS
+  the closure takes the `fcntl` loop (no `close_range`), on Windows it is a no-op (`cfg(unix)`).
+
+**Open design points.**
+1. *Where.* (a) The harness spawn, mirroring the host (the test asserts the worker's view, and the
+   host already guarantees it). (b) The worker closes inherited fds at start (a product change the
+   host already makes redundant). (c) The assertion ignores fds the test process itself holds
+   (weaker: the check would then not show a real leak). **Recommend (a).**
+
+**Decided (design review, 2026-11-20):**
+1. (a), the harness: the host already guarantees only stdio on Linux (`cloexec_from_3`) and macOS
+   (`POSIX_SPAWN_CLOEXEC_DEFAULT`), covered by `host_unix.rs`; (b) is redundant, (c) would hide a
+   real leak. The `pre_exec` closure is async-signal-safe (syscalls only, `getrlimit` in the
+   parent) and sets flags rather than closing.
+2. The fallback loop stops at 4096 (what `test.echo` scans), not a raised `RLIMIT_NOFILE`.
+3. The issue's suggested `readlink` report in `test.echo` is not needed: the cause is known.
+4. No other test needs it (the other raw spawns assert nothing about fds). No escalation.
