@@ -194,6 +194,8 @@ fn fin_refuses_server_without_proof() {
         let hello = fake.seen.lock().unwrap()[0]["payload"].clone();
         assert_eq!(hello["env"], ENV);
         assert_eq!(hello["credential"], json!({ "kind": "local" }));
+        // Arch D39 (#299): fin states its range, exactly its own version.
+        assert_eq!(hello["protocol"], json!({ "min": 2, "max": 2 }));
         assert_eq!(
             B64.decode(hello["clientNonce"].as_str().unwrap())
                 .unwrap()

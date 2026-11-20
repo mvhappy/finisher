@@ -49,7 +49,8 @@ test("rpc_scopes_cover_every_rpc", () => {
     const fields = Object.keys(rpc.payloadSchema.fields ?? {});
     for (const f of fields) {
       // An export's `out` is a file, maybe relative to the project's folder (6E Task 14).
-      const need = f === "dir" ? (tag === "project.create" ? "createDir" : "openDir") : f === "out" && tag === "media.render" ? "outFile" : NEEDS[f];
+      // `project.open`'s `projectId` is its folder by id (`openDir`, #318).
+      const need = f === "dir" || (f === "projectId" && tag === "project.open") ? (tag === "project.create" ? "createDir" : "openDir") : f === "out" && tag === "media.render" ? "outFile" : NEEDS[f];
       // `library.file`'s `path` and `library.files`' `dir` are relative to a library root, not a filesystem path to resolve;
       // `settings.write`'s `path` names a settings section (5B Decision 27).
       const notAFile = (tag.startsWith("library.") && (f === "path" || f === "dir")) || (tag === "settings.write" && f === "path");

@@ -421,7 +421,7 @@ fn plugin_input() -> PluginInput {
         call_dir: abs("data/jobs/j1"),
         tmp: abs("data/jobs/j1/tmp"),
         plugin_data: Some(PluginData {
-            dir: abs("data/plugins/data/acme.denoise/proj-1"),
+            dir: abs("data/plugins/pdata/@acme/denoise/proj-1/session-a"),
             write: true,
         }),
         gpu: vec![],
@@ -460,17 +460,28 @@ fn plugin_matches_sp8_16_1() {
         ("data/jobs/j1/out/mask.raw", true, true),
         ("data/jobs/j1/tmp/scratch", true, true),
         (
-            "data/plugins/data/acme.denoise/proj-1/state.json",
+            "data/plugins/pdata/@acme/denoise/proj-1/session-a/state.json",
             true,
             true,
         ),
+        // Another holder of the same plugin and project (arch D53, #310).
         (
-            "data/plugins/data/acme.denoise/proj-2/state.json",
+            "data/plugins/pdata/@acme/denoise/proj-1/session-b/state.json",
             false,
             false,
         ),
         (
-            "data/plugins/data/other.plugin/proj-1/state.json",
+            "data/plugins/pdata/@acme/denoise/proj-1/owner/state.json",
+            false,
+            false,
+        ),
+        (
+            "data/plugins/pdata/@acme/denoise/proj-2/session-a/state.json",
+            false,
+            false,
+        ),
+        (
+            "data/plugins/pdata/@other/plugin/proj-1/session-a/state.json",
             false,
             false,
         ),
@@ -500,15 +511,15 @@ fn plugin_matches_sp8_16_1() {
     // Read-only plugin data; GPU only as granted and never a display node; the memory cap.
     let ro = plugin(&PluginInput {
         plugin_data: Some(PluginData {
-            dir: abs("data/plugins/data/acme.denoise/proj-1"),
+            dir: abs("data/plugins/pdata/@acme/denoise/proj-1/session-a"),
             write: false,
         }),
         ..plugin_input()
     })
     .unwrap();
     assert!(
-        ro.readable(&abs("data/plugins/data/acme.denoise/proj-1/x"))
-            && !ro.writable(&abs("data/plugins/data/acme.denoise/proj-1/x"))
+        ro.readable(&abs("data/plugins/pdata/@acme/denoise/proj-1/session-a/x"))
+            && !ro.writable(&abs("data/plugins/pdata/@acme/denoise/proj-1/session-a/x"))
     );
     let render = DeviceRule {
         path: abs("dev/dri/renderD128"),

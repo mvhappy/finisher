@@ -238,6 +238,20 @@ describe("OpenRouter preset", () => {
 });
 
 describe("failed attempts, stalls and routing (review B2, M4, L3)", () => {
+  it("sends nothing on a signal that was aborted before the stream started (#324)", async () => {
+    const s = await serve({ sse: sse("text") });
+    const ctl = new AbortController();
+    ctl.abort(new Error("stopped"));
+    let code = "none";
+    try {
+      for await (const _ of client(s).stream(req(), key, ctl.signal));
+    } catch (e) {
+      code = (e as { code?: string }).code ?? "thrown";
+    }
+    expect(code).toBe("SESSION_INTERRUPTED");
+    expect(s.requests().filter((r) => r.method === "POST")).toHaveLength(0);
+  });
+
   it("does not retry an attempt that already streamed past the threshold; charges it", async () => {
     const text = sse("text");
     const s = await serve({ sse: text, cutAfter: text.indexOf("finish_reason\":\"stop") }, { sse: text });
