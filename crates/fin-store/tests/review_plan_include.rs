@@ -179,6 +179,7 @@ fn a_subset_marks_the_rest_not_included() {
             args_hash: None,
             include: Some(ids(&["bb1"])),
             source_up_to: Some(b.source.seq),
+            source_generation: None,
         })
         .unwrap_err(),
     );

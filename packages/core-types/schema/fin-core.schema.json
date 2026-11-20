@@ -4718,7 +4718,7 @@
     },
     "DropReq": {
       "additionalProperties": false,
-      "description": "[`Store::drop`](crate::Store::drop)'s request (`history.drop`, plan 5E Decision 5).\n\n- `tx_id`: the idempotency key, the `drop` record's txId;\n- `author`: the record's author;\n- `into`: the branch the rejection binds (a reference; the record is written there);\n- `from`: the source branch (a reference; it may be archived);\n- `drops`, `undrops`: origin-root txIds of records on `from`'s lineage after its common\n  point with `into`, at least one in all; sorted and deduplicated at write;\n- `dry_run`: plan against the local database and keep nothing, on a follower too;\n- `args_hash`: the command input's hash, stored on the record's intent; a retry of the\n  txId with another hash is `IDEM_KEY_REUSED`.",
+      "description": "[`Store::drop`](crate::Store::drop)'s request (`history.drop`, plan 5E Decision 5).\n\n- `tx_id`: the idempotency key, the `drop` record's txId;\n- `author`: the record's author;\n- `into`: the branch the rejection binds (a reference; the record is written there);\n- `from`: the source branch (a reference; it may be archived);\n- `drops`, `undrops`: origin-root txIds of records on `from`'s lineage after its common\n  point with `into`, at least one in all; sorted and deduplicated at write;\n- `dry_run`: plan against the local database and keep nothing, on a follower too;\n- `args_hash`: the command input's hash, stored on the record's intent; a retry of the\n  txId with another hash is `IDEM_KEY_REUSED`;\n- `source_generation`: the generation of `from` the caller planned at (a review plan's\n  `source.generation`, #355): any rewind of `from` since is `HISTORY_REWOUND` and nothing is\n  written (`history::check` from `u64::MAX`). A retry of a written txId answers from the log\n  whatever it says.",
       "properties": {
         "argsHash": {
           "type": "string"
@@ -4742,6 +4742,9 @@
         },
         "into": {
           "type": "string"
+        },
+        "sourceGeneration": {
+          "$ref": "#/$defs/Generation"
         },
         "txId": {
           "type": "string"
@@ -13905,6 +13908,47 @@
       ],
       "type": "object"
     },
+    "ModelEvent": {
+      "additionalProperties": false,
+      "description": "One `models.watch` event (and fin-node's `ModelStore` status): a model's state and progress.",
+      "properties": {
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "error": {
+          "$ref": "#/$defs/CoreError"
+        },
+        "id": {
+          "type": "string"
+        },
+        "received": {
+          "description": "Bytes downloaded so far (`bytes` once downloaded).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/ModelState"
+        },
+        "verified": {
+          "description": "`ready`, from fin-node only: the files' recorded identities as JSON text, kept unparsed\n(its integers can exceed 2^53). Never sent to clients.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sha256",
+        "id",
+        "state",
+        "received",
+        "bytes"
+      ],
+      "type": "object"
+    },
     "ModelFile": {
       "additionalProperties": false,
       "description": "One file of a model's file set, stored at `name` in the model's directory.",
@@ -13930,6 +13974,70 @@
         "url",
         "sha256",
         "bytes"
+      ],
+      "type": "object"
+    },
+    "ModelInfo": {
+      "additionalProperties": false,
+      "description": "One `models.list` row: a model an enabled plugin's manifest names, with what people are\nshown before and after it downloads (size, licence, attribution).",
+      "properties": {
+        "attribution": {
+          "type": "string"
+        },
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "error": {
+          "$ref": "#/$defs/CoreError"
+        },
+        "id": {
+          "type": "string"
+        },
+        "lastUsedAt": {
+          "description": "When a job last used it (Unix ms).",
+          "format": "int64",
+          "type": "integer"
+        },
+        "licence": {
+          "description": "The model's SPDX licence id.",
+          "type": "string"
+        },
+        "plugins": {
+          "description": "The enabled plugins whose manifests name it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "provenance": {
+          "type": "string"
+        },
+        "received": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "state": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ModelState"
+            }
+          ],
+          "description": "Absent: never fetched on this server."
+        }
+      },
+      "required": [
+        "id",
+        "sha256",
+        "bytes",
+        "licence",
+        "plugins",
+        "received"
       ],
       "type": "object"
     },
@@ -14013,6 +14121,16 @@
         "purpose"
       ],
       "type": "object"
+    },
+    "ModelState": {
+      "description": "Where a model stands: being downloaded, being hashed, usable, or failed (its files deleted,\nfetched again by the next trigger).",
+      "enum": [
+        "fetching",
+        "verifying",
+        "ready",
+        "failed"
+      ],
+      "type": "string"
     },
     "MsRange": {
       "additionalProperties": false,
@@ -20887,10 +21005,13 @@
     },
     "ReviewHead": {
       "additionalProperties": false,
-      "description": "A branch head as a review plan saw it: the branch id, its head seq and the `txHash` of the\nrecord there (absent at a root's start), so a rewind to the same seq is told apart (plan 5E\nDecision 9).",
+      "description": "A branch head as a review plan saw it: the branch id, its head seq and the `txHash` of the\nrecord there (absent at a root's start), so a rewind to the same seq is told apart (plan 5E\nDecision 9); `generation`: the branch's generation, read in the plan's own transaction, so\na merge or drop of what the plan listed can pin it (`MergeReq`/`DropReq`\n`sourceGeneration`, #355). Always set by `review_plan`.",
       "properties": {
         "branch": {
           "type": "string"
+        },
+        "generation": {
+          "$ref": "#/$defs/Generation"
         },
         "hash": {
           "type": "string"

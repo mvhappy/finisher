@@ -30,8 +30,7 @@ export const RuleCommand = Schema.String.check(
   Schema.isPattern(/^(?:tool:.*|[^A-Z]*)$/, { message: "a command pattern is lowercase (only a tool: rule names a capitalised tool)" }),
 );
 
-/** The conditions a rule applies under; all that are present must hold (resolved values). */
-export const RuleWhere = Schema.Struct({
+const RuleWhereFields = Schema.Struct({
   /** A branch reference, resolved per project. */
   branch: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200))),
   mode: Schema.optionalKey(Mode),
@@ -40,13 +39,20 @@ export const RuleWhere = Schema.Struct({
   bytesOver: Schema.optionalKey(Count),
   /** Micro-units of the session's currency. */
   costOver: Schema.optionalKey(Count),
+  /** A render's output minutes (its range, or the whole timeline). */
   minutesOver: Schema.optionalKey(Count),
-  /**
-   * An `asset.add` of a download without a recorded licence (plan 7B Decision 5): 7G records
-   * downloads and fills it; until then it never holds.
-   */
-  unlicensedDownload: Schema.optionalKey(Schema.Literal(true)),
 });
+const WHERE_KEYS: ReadonlySet<string> = new Set(Object.keys(RuleWhereFields.fields));
+
+/**
+ * The conditions a rule applies under; all that are present must hold (resolved values).
+ * **Strict wherever it is decoded** (a rules file, a stored row, `agent.rules.add`, plan 7G
+ * Task 13): a key it does not know, such as the removed `unlicensedDownload` (OD2), is refused,
+ * never dropped, since dropping a condition would widen the rule to every call it names.
+ */
+export const RuleWhere = Schema.Record(Schema.String, Schema.Unknown)
+  .check(Schema.makeFilter((w) => Object.keys(w).every((k) => WHERE_KEYS.has(k)) || `where has no condition ${JSON.stringify(Object.keys(w).find((k) => !WHERE_KEYS.has(k)))}`))
+  .pipe(Schema.decodeTo(RuleWhereFields));
 export type RuleWhere = typeof RuleWhere.Type;
 
 export const Rule = Schema.Struct({
@@ -81,6 +87,8 @@ export const ListedRule = Schema.Struct({
   applies: Schema.Boolean,
   /** A person's `remember` wrote this allow (the server's record proves it): it lifts a matching ask of its project. */
   remembered: Schema.optionalKey(Schema.Literal(true)),
+  /** A stored row standing as a deny of everything, and why (`whereInvalid`: it names a condition that is not one now, 7G Task 13). */
+  refused: Schema.optionalKey(Schema.Literal("whereInvalid")),
 });
 export type ListedRule = typeof ListedRule.Type;
 

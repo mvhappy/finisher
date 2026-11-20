@@ -505,10 +505,10 @@ export * from "./jobhost.js";
 export * from "./sandbox.js";
 // The library roots, their probes and watches, and `asset.probe` of a catalogued file (`library.js`).
 export * from "./library.js";
-// The analysis cache (`analysis-cache.js`, 8C Task 14).
+// The analysis cache (`analysis-cache.js`, 8C Task 14), the media cache (`media-cache.js`, 6B-1 Task 13) and the model store (`models.js`, 8C Task 13).
 export * from "./analysis-cache.js";
-// The media cache (`media-cache.js`, 6B-1 Task 13).
 export * from "./media-cache.js";
+export * from "./models.js";
 // Thumbnail and filmstrip plans (`media-thumbs.js`, 6B-1 Task 15).
 export * from "./media-thumbs.js";
 // PCM feed plans (`media-pcm.js`, 6C Task 18); proxy plans and the build's versions (`media-proxy.js`, 6B-1 Task 14).

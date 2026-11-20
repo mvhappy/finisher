@@ -22,6 +22,10 @@ pub(crate) mod undo;
 #[path = "stack_rows_tests.rs"]
 mod stack_rows_tests;
 
+#[cfg(test)]
+#[path = "generation_tests.rs"]
+mod generation_tests;
+
 use std::collections::{HashMap, HashSet};
 
 use fin_core::history::{DropMark, Lineage, LogRec, LogView, StackRec};

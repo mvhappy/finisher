@@ -144,6 +144,10 @@ test("the group exposes exactly the protocol 2 RPC tags", () => {
       "media.thumbs",
       "media.url",
       "media.waveform",
+      "models.fetch",
+      "models.list",
+      "models.rm",
+      "models.watch",
       "ops.subscribe",
       "patches.subscribe",
       "plugin.command.run",
@@ -204,7 +208,7 @@ test("the group exposes exactly the protocol 2 RPC tags", () => {
 });
 
 test("ops.subscribe, project.events, the watches and auth.pair.pending are streaming rpcs and the others are not", () => {
-  const streams = new Set(["ops.subscribe", "patches.subscribe", "project.events", "jobs.watch", "library.watch", "agent.watch", "auth.pair.pending", "auth.devices.watch", "review.watch"]);
+  const streams = new Set(["ops.subscribe", "patches.subscribe", "project.events", "jobs.watch", "library.watch", "agent.watch", "auth.pair.pending", "auth.devices.watch", "review.watch", "models.watch"]);
   for (const [tag, rpc] of FinRpcs.requests) {
     expect(RpcSchema.isStreamSchema(rpc.successSchema), tag).toBe(streams.has(tag));
   }

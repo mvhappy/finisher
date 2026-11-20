@@ -3,7 +3,8 @@
 //! (`fin_core::history::plan_merge_limited`'s explain sink), so a review and its merge can
 //! never disagree on a status. A read: it plans inside a transaction that is rolled back
 //! (IMMEDIATE, as a dry run's, `crate::write`), with no read-only, lease or guard check, so it
-//! works on a follower; the heads it reports are read in the same transaction.
+//! works on a follower; the heads it reports, and their generations (#355: what a review's merge
+//! or drop pins as `sourceGeneration`), are read in the same transaction.
 //!
 //! An `include` (arch D42, #307) plans the merge a per-author review item would make: the
 //! origins left out are `excluded`/`NOT_INCLUDED`, and what depends on them `dependsOnSkipped`,
@@ -18,6 +19,7 @@ use rusqlite::{Transaction, TransactionBehavior};
 use super::SqlLog;
 use super::merge::check_include;
 use crate::branch::index;
+use crate::history;
 use crate::wire::{ReviewHead, ReviewPlan};
 use crate::{Store, StoreError, branch_not_found, refresh};
 
@@ -106,14 +108,17 @@ impl Store {
             conflicts.truncate(cap);
             truncated = true;
         }
-        let head = |branch: String, h: &crate::Head| ReviewHead {
-            branch,
-            seq: h.rev,
-            hash: h.tip.clone(),
+        let head = |branch: String, h: &crate::Head| -> Result<ReviewHead, StoreError> {
+            Ok(ReviewHead {
+                generation: Some(history::generation(&txn, &branch)?),
+                branch,
+                seq: h.rev,
+                hash: h.tip.clone(),
+            })
         };
         Ok(ReviewPlan {
-            source: head(from, &source),
-            target: head(into, &target),
+            source: head(from, &source)?,
+            target: head(into, &target)?,
             entries,
             conflicts,
             truncated,

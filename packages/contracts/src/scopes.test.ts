@@ -4,7 +4,8 @@ import { DEVICE_RPCS } from "./device-rpcs.ts";
 import { STREAM_RPCS } from "./diagnostics.ts";
 import { REVIEW_RPCS } from "./review-rpcs.ts";
 import { FinRpcs } from "./rpc.ts";
-import { HUMAN_ONLY, needsConfirmation, RPC_SCOPES, requiredScopes, type ResolverName, ruleOf, SCOPES, WRITE_RPCS } from "./scopes.ts";
+import { needsConfirmation, requiredScopes, ruleOf, WRITE_RPCS } from "./scope-checks.ts";
+import { HUMAN_ONLY, RPC_SCOPES, type ResolverName, SCOPES } from "./scopes.ts";
 
 /** The rules that opt out of the typed confirmation, and why. */
 const OPTED_OUT: Record<string, "readOnly" | "service"> = {
