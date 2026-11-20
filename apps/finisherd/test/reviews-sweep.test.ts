@@ -403,6 +403,19 @@ describe("the sweep's memory and its candidates (#367 review)", () => {
     expect(await state(f)).not.toBe("archived");
   });
 
+  test("a restore right after a review merge's archive commits, before the merge reads the branch: the item marked, left alone", async () => {
+    const f = await fixture();
+    f.w.bindWriters(() => []);
+    await f.commitAs(A, "a1");
+    const { item } = await request(f);
+    f.gates.afterArchive = async () => void (await restore(f, "ann-restore"));
+    expect(await mergeAll(f, item, "m1")).toBe(false);
+    expect(await state(f)).not.toBe("archived");
+    expect(f.reviews.store.sourceArchived(item.id)).toBe(true);
+    expect(await sweep(f)).toEqual([]);
+    expect(await state(f)).not.toBe("archived");
+  });
+
   test("a candidate is read again before its plan: a newer review merged meanwhile gives its own key", async () => {
     const f = await fixture();
     const live: string[] = [B];
