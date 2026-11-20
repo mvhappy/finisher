@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "ES2022",
+    "moduleResolution": "Bundler",
+    "noEmit": false,
+    "allowImportingTsExtensions": false,
+    "outDir": "dist",
+    "rootDir": "harness",
+    "declaration": false,
+    "sourceMap": false,
+    "types": []
+  },
+  "include": ["harness/harness.ts"]
+}

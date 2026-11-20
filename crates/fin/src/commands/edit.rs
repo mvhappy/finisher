@@ -101,7 +101,7 @@ impl Edit {
             Edit::Bin(c) => bin::plan(b, c, suffix),
             Edit::Asset(c) => asset::plan_edit(b, c),
             Edit::Param(c) => param::plan(b, c),
-            Edit::Keyframe(c) => keyframe::plan(b, c),
+            Edit::Keyframe(c) => keyframe::plan(b, c, suffix),
             Edit::Effect(c) => effect::plan(b, c, suffix),
             Edit::Mask(c) => mask::plan(b, c),
             Edit::Caption(c) => caption::plan(b, c, suffix),

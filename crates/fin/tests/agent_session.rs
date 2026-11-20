@@ -324,6 +324,34 @@ fn a_keyed_write_is_bound_to_its_principal() {
         "{}",
         run.stdout
     );
+    // Its own key again as a dry run: answered from the record, as before.
+    let mut dry = vec!["--dry-run"];
+    dry.extend(&keyed);
+    assert_eq!(ok(host.agent(&s, &ws, &dry))["rev"], first["rev"]);
+    // A person's edit key on the root, retried by the session (#339: fin learns the author the
+    // server stamps through `auth.whoami`): refused before anything is sent, dry run too.
+    let mut person = vec!["--idem-key", "p2", "--branch", &root];
+    person.extend(INSERT);
+    ok(host.fin(&dir, &person));
+    let items = items_on(&host, &dir, &root);
+    let mut theirs = vec!["--idem-key", "p2"];
+    theirs.extend(INSERT);
+    let mut dry_theirs = vec!["--dry-run"];
+    dry_theirs.extend(&theirs);
+    for args in [&theirs, &dry_theirs] {
+        let run = host.agent(&s, &ws, args);
+        assert_error(&run, 3, "IDEM_KEY_REUSED");
+        let details = &run.json["error"]["details"];
+        assert_eq!(details["author"], "fin", "{}", run.stdout);
+        assert!(
+            details["requestedAuthor"]
+                .as_str()
+                .is_some_and(|a| a.starts_with("agent:") && a.ends_with(&s.id)),
+            "{}",
+            run.stdout
+        );
+    }
+    assert_eq!(items_on(&host, &dir, &root), items, "nothing committed");
 }
 
 #[test]

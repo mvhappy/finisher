@@ -149,9 +149,10 @@ fn invalid(rule: &str, at: Option<String>, message: impl Into<String>) -> CoreEr
     CoreError::new("PLUGIN_OUTPUT_INVALID", message).with_details(details)
 }
 
-/// C0 and C1 controls, the bidi marks, embeddings, overrides and isolates, and the line and
-/// paragraph separators.
-fn forbidden(c: char) -> bool {
+/// Whether a transcript string may not hold `c`: C0 and C1 controls, the bidi marks,
+/// embeddings, overrides and isolates, and the line and paragraph separators. Public so the
+/// speech stages drop exactly what [`Transcript::validate`] refuses.
+pub fn forbidden_char(c: char) -> bool {
     c.is_control()
         || matches!(
             c,
@@ -189,7 +190,7 @@ fn check_text(s: &str, field: &str, at: &str) -> Result<(), CoreError> {
             format!("{field} is {} bytes, over {MAX_WORD_BYTES}", s.len()),
         ));
     }
-    if s.chars().any(forbidden) {
+    if s.chars().any(forbidden_char) {
         return Err(invalid(
             "wordCharacter",
             Some(at.into()),

@@ -1,0 +1,217 @@
+// Node loader and T0 checks for the main (render-worker) build: Task 4's session plan hashes;
+// the raster corpus of Task 10 extends this.
+// Usage: `import { loadMain } from "./t0.mjs"`; run directly (`node crates/fin-wasm/tests/node/t0.mjs`,
+// after `node scripts/build-wasm.mjs`), it runs the checks below under `node:test`.
+import { readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const crate = resolve(here, "../..");
+export const wasmDir = () => process.env.FIN_WASM_DIR ?? resolve(here, "../../../../packages/preview/dist/wasm");
+
+/** The wasm-bindgen glue with the module instantiated synchronously (no fetch, no WebGPU needed). */
+export async function loadMain(dir = wasmDir()) {
+  const glue = await import(pathToFileURL(join(dir, "fin_wasm.js")).href);
+  glue.initSync({ module: readFileSync(join(dir, "fin_wasm_bg.wasm")) });
+  return glue;
+}
+
+/**
+ * The session golden (`tests/session_plans.json`, checked natively against `fin_core` by
+ * `tests/session.rs`), its 4C corpus project as `snapshot.get` would send it, and that project's
+ * `schemaVersion` (the one transactions against it carry).
+ */
+export function sessionGolden() {
+  const golden = JSON.parse(readFileSync(join(crate, "tests/session_plans.json"), "utf8"));
+  const file = join(crate, "../fin-core/tests/eval_corpus/projects", `${golden.case}.json`);
+  const parsed = JSON.parse(readFileSync(file, "utf8")).project;
+  return { golden, project: JSON.stringify(parsed), schemaVersion: parsed.schemaVersion };
+}
+
+/**
+ * A `CommittedTx` at `rev` with no ops (enough to reach the rev check, and to apply), at the
+ * fixture project's `schemaVersion`; `bindings` defaults to none.
+ */
+const emptyTx = (rev, schemaVersion, bindings = {}) =>
+  JSON.stringify({
+    rev,
+    tx: { txId: `t${rev}`, author: "test", branch: "main", baseRev: rev - 1, schemaVersion, ops: [] },
+    diff: { changes: [], shifts: [] },
+    bindings,
+  });
+
+/** What `f()` throws. */
+function thrown(f) {
+  try {
+    f();
+  } catch (e) {
+    return e;
+  }
+  throw new Error("expected a throw");
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  const { test } = await import("node:test");
+  const { default: assert } = await import("node:assert/strict");
+  const wasm = await loadMain();
+
+  test("node_session_exports_present", () => {
+    assert.equal(typeof wasm.version(), "string");
+    assert.equal(typeof wasm.Session, "function", "the main build exports the Session class");
+    assert.equal(typeof wasm.Session.fromSnapshot, "function");
+    for (const m of ["apply", "frameJson", "frameHash", "audioJson", "audioHash", "stateHash", "free"]) {
+      assert.equal(typeof wasm.Session.prototype[m], "function", `Session.prototype.${m}`);
+    }
+    for (const g of ["rev", "generation"]) {
+      assert.equal(typeof Object.getOwnPropertyDescriptor(wasm.Session.prototype, g)?.get, "function", `Session.${g}`);
+    }
+    // Task 5: the fetched fonts and the session's measurer over them.
+    assert.equal(typeof wasm.Session.prototype.setFonts, "function", "Session.prototype.setFonts");
+    assert.equal(typeof wasm.FetchedFonts, "function", "the main build exports the FetchedFonts class");
+    for (const m of ["insert", "has", "free"]) assert.equal(typeof wasm.FetchedFonts.prototype[m], "function", `FetchedFonts.prototype.${m}`);
+    assert.equal(typeof Object.getOwnPropertyDescriptor(wasm.FetchedFonts.prototype, "size")?.get, "function", "FetchedFonts.size");
+  });
+
+  test("fonts_measure_equal_under_wasm", () => {
+    // Task 5: `tests/golden/fonts.json` (checked natively against fin-text over a font cache by
+    // `tests/fonts.rs`): the caption case measured with fetched fonts gives the same plan hashes.
+    const golden = JSON.parse(readFileSync(join(crate, "tests/golden/fonts.json"), "utf8"));
+    const fonts = new wasm.FetchedFonts();
+    const s = wasm.Session.fromSnapshot(JSON.stringify(golden.project), 1, undefined);
+    try {
+      const files = golden.fonts.map((f) => ({ sha256: f.sha256, bytes: new Uint8Array(Buffer.from(f.bytes, "base64")) }));
+      // Bytes under another file's name: refused, nothing kept.
+      const bad = thrown(() => fonts.insert(files[1].sha256, files[0].bytes));
+      assert.equal(bad.code, "FONT_FETCH_FAILED");
+      assert.deepEqual(bad.details, { sha256: files[1].sha256, got: files[0].sha256, reason: "hashMismatch" });
+      assert.equal(thrown(() => fonts.insert(files[0].sha256.toUpperCase(), files[0].bytes)).code, "INVALID_FORMAT");
+      assert.equal(fonts.size, 0);
+      // Without fonts the captions are unmeasured; with them, the native plans exactly.
+      const t0 = golden.frames.find((f) => f.t === "1/4");
+      assert.notEqual(s.frameHash(golden.timeline, t0.t), t0.blake3, "unmeasured differs");
+      for (const f of files) fonts.insert(f.sha256, f.bytes);
+      assert.equal(fonts.size, files.length);
+      assert.ok(fonts.has(files[0].sha256));
+      s.setFonts(fonts);
+      for (const { t, blake3 } of golden.frames) assert.equal(s.frameHash(golden.timeline, t), blake3, `t=${t}`);
+      const plan = JSON.parse(s.frameJson(golden.timeline, t0.t));
+      const caption = plan.layers.find((l) => l.kind === "caption");
+      assert.ok(caption?.caption.layout, "the caption is measured");
+      // The JS object stays the caller's: it can be used (and set) again.
+      assert.equal(fonts.size, files.length);
+    } finally {
+      s.free();
+      fonts.free();
+    }
+  });
+
+  test("plan_hashes_equal_under_wasm", () => {
+    const { golden, project } = sessionGolden();
+    assert.equal(golden.frames.length, 12);
+    const s = wasm.Session.fromSnapshot(project, 7, undefined);
+    try {
+      assert.equal(s.rev, 7);
+      assert.equal(s.generation, undefined);
+      for (const { t, blake3 } of golden.frames) assert.equal(s.frameHash(golden.timeline, t), blake3, `t=${t}`);
+      for (const { range: [from, to], blake3 } of golden.audio) assert.equal(s.audioHash(golden.timeline, from, to), blake3, `${from}..${to}`);
+      // The plan JSON is the plan hashed.
+      const plan = JSON.parse(s.frameJson(golden.timeline, golden.frames[2].t));
+      assert.equal(plan.timeline, golden.timeline);
+      assert.equal(plan.t, golden.frames[2].t);
+    } finally {
+      s.free();
+    }
+  });
+
+  test("session_errors_are_structured", () => {
+    const { project, schemaVersion } = sessionGolden();
+    const bad = thrown(() => wasm.Session.fromSnapshot("{", 0, undefined));
+    assert.equal(bad.code, "INVALID_FORMAT");
+    assert.equal(typeof bad.message, "string");
+    assert.ok("details" in bad);
+    assert.equal(thrown(() => wasm.Session.fromSnapshot(project, 1.5, undefined)).code, "INVALID_FORMAT");
+    const s = wasm.Session.fromSnapshot(project, 7, JSON.stringify({ incarnation: "i", n: 2 }));
+    try {
+      assert.deepEqual(JSON.parse(s.generation), { incarnation: "i", n: 2 });
+      const gap = thrown(() => s.apply(emptyTx(9, schemaVersion)));
+      assert.equal(gap.code, "REV_GAP");
+      assert.deepEqual(gap.details, { have: 7, got: 9 });
+      assert.match(gap.fix, /snapshot\.get/);
+      assert.equal(s.rev, 7);
+      assert.equal(thrown(() => s.frameHash("tl1", "1.5")).code, "INVALID_TIME");
+      assert.equal(s.apply(emptyTx(8, schemaVersion)), 8);
+      assert.equal(s.rev, 8);
+      // A replay failure keeps fin-core's code and details but carries the client's fix.
+      const before = s.stateHash();
+      const failed = thrown(() => s.apply(emptyTx(9, schemaVersion, { $bogus: "clip-bogus" })));
+      assert.equal(failed.code, "REPLAY_FAILED");
+      assert.equal(failed.details.txId, "t9");
+      assert.equal(typeof failed.details.cause?.code, "string");
+      assert.match(failed.fix, /snapshot\.get/);
+      assert.doesNotMatch(failed.fix, /backup/);
+      assert.equal(s.rev, 8);
+      assert.equal(s.stateHash(), before);
+    } finally {
+      s.free();
+    }
+  });
+
+  test("revisions_stay_safe_integers", () => {
+    const { project, schemaVersion } = sessionGolden();
+    const MAX = Number.MAX_SAFE_INTEGER;
+    assert.equal(thrown(() => wasm.Session.fromSnapshot(project, MAX + 1, undefined)).code, "INVALID_FORMAT");
+    const s = wasm.Session.fromSnapshot(project, MAX, undefined);
+    try {
+      assert.equal(s.rev, MAX);
+      assert.ok(Number.isSafeInteger(s.rev));
+      const before = s.stateHash();
+      // 2^53 (the next rev) and 2^53 + 1 (which a JS number cannot even hold) as the server's text.
+      for (const rev of ["9007199254740992", "9007199254740993"]) {
+        const item = emptyTx(2 ** 53, schemaVersion).replace('"rev":9007199254740992,', `"rev":${rev},`);
+        const e = thrown(() => s.apply(item));
+        assert.equal(e.code, "INVALID_FORMAT", `rev ${rev}`);
+        assert.equal(e.details.what, "rev");
+        assert.equal(s.rev, MAX, "an unsafe item is refused before replay");
+        assert.ok(Number.isSafeInteger(s.rev));
+        assert.equal(s.stateHash(), before);
+      }
+    } finally {
+      s.free();
+    }
+  });
+}
+
+// Task 10: `raster_hashes_equal_under_wasm`: the raster corpus of `tests/rasters.rs` (its bytes in
+// `tests/golden/rasters.json`) drawn by the main build's `rasterImage`/`rasterSvg`: every T0 case
+// (PNG, WebP) equals its committed BLAKE3; JPEG and SVG (per architecture, 6D Decision 25) are
+// printed for wasm32, informational. The SVG cases draw under a pass of their own bytes.
+export const rastersGolden = () => JSON.parse(readFileSync(resolve(here, "../golden/rasters.json"), "utf8"));
+
+/** One line per case; throws on the first T0 mismatch. */
+export function rasterHashesEqualUnderWasm(wasm, golden = rastersGolden()) {
+  const lines = [];
+  for (const c of golden.cases) {
+    const bytes = new Uint8Array(Buffer.from(c.bytes, "base64"));
+    const r =
+      c.kind === "svg"
+        ? wasm.rasterSvg(bytes, JSON.stringify({ state: "pass", blake3: c.bytesBlake3, raster: c.checked }), c.scale)
+        : wasm.rasterImage(bytes);
+    const hash = wasm.blake3Hex(r.rgba);
+    if (r.width !== c.width || r.height !== c.height) throw new Error(`${c.name}: ${r.width}×${r.height}, the golden has ${c.width}×${c.height}`);
+    if (c.kind === "image" && r.colour !== c.colour) throw new Error(`${c.name}: colour ${r.colour}, the golden has ${c.colour}`);
+    if (c.tier === "T0") {
+      if (hash !== c.blake3) throw new Error(`raster_hashes_equal_under_wasm: ${c.name}: ${hash}, the committed T0 hash is ${c.blake3}`);
+      lines.push(`ok ${c.name} T0 ${hash}`);
+    } else {
+      lines.push(`info ${c.name} wasm32 ${hash} (x86_64 ${c.arch?.x86_64 ?? "?"})`);
+    }
+  }
+  return lines;
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  const wasm = await loadMain();
+  for (const line of rasterHashesEqualUnderWasm(wasm)) console.log(line);
+  console.log("raster_hashes_equal_under_wasm: ok");
+}

@@ -67,6 +67,22 @@ export function stampsAuthor(p: Principal): boolean {
   return CREDENTIAL_KINDS.has(p.kind);
 }
 
+/**
+ * The author the server stamps on `p`'s records, `undefined` when it keeps the one sent (a
+ * person's `fin`, the console): the one rule of the chain's stamp, `auth.whoami`'s `author` and a
+ * plugin command's tx (D3, #339). `authorOf` is the runtime's own (an agent session's
+ * `agent:<role>:<session>`), else [`authorOf`].
+ */
+export function stampedAuthor(p: Principal, hooks?: { readonly authorOf?: ((p: Principal) => string | undefined) | undefined }): string | undefined {
+  return stampsAuthor(p) ? (hooks?.authorOf?.(p) ?? authorOf(p)) : undefined;
+}
+
+/** `auth.whoami`'s `author` field: present only for a principal whose author is stamped. */
+export function whoamiAuthor(p: Principal, hooks?: Parameters<typeof stampedAuthor>[1]): { readonly author?: string } {
+  const author = stampedAuthor(p, hooks);
+  return author === undefined ? {} : { author };
+}
+
 const projectOf = (payload: unknown): string | undefined => {
   const v = (payload as { projectId?: unknown } | null)?.projectId;
   return typeof v === "string" ? v : undefined;

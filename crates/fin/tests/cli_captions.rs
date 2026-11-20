@@ -385,6 +385,45 @@ fn caption_import_overflow_refused_online() {
     ));
 }
 
+/// A batch line the server refuses at commit (`CAPTION_OVERFLOW`, after the font pin planned
+/// ahead of the batch's ops) names its line.
+#[test]
+fn batch_caption_overflow_names_line() {
+    use std::io::Write as _;
+    let fonts = FontServer::start();
+    let Some((f, dir)) = caption_project("batch_caption_overflow_names_line", &fonts) else {
+        return;
+    };
+    let sd = &f.server.sd;
+    ok(fin(sd, &dir, &["fonts", "fetch", "sans"]));
+    ok(fin(
+        sd,
+        &dir,
+        &["style", "set", "st1", "text.size", "600px"],
+    ));
+    ok(fin(sd, &dir, &["style", "set", "st1", "maxLines", "1"]));
+    let words = json!([{ "text": "Unbreakablewordthatcannotfit", "start": 0, "end": 2 }]);
+    std::fs::write(dir.join("long.json"), words.to_string()).unwrap();
+    let lines = [
+        json!({ "cmd": "marker.add", "args": { "at": "1s", "label": "m" } }),
+        json!({ "cmd": "caption.import",
+                "args": { "track": "t3", "words": "long.json", "style": "st1" } }),
+    ];
+    let input: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    let mut cmd = support::fin_cmd(sd, &dir, &["batch"]);
+    cmd.stdin(std::process::Stdio::piped());
+    let mut child = cmd.spawn().unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    let r = support::finish(&["batch"], child.wait_with_output().unwrap());
+    support::assert_error(&r, 3, "CAPTION_OVERFLOW");
+    assert_eq!(r.json["error"]["details"]["line"], 2, "{}", r.stdout);
+}
+
 #[test]
 fn server_tests_ran_or_explicitly_skipped() {
     support::server_tests_ran_or_explicitly_skipped();
