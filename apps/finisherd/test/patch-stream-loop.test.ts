@@ -5,7 +5,7 @@ import type { CommittedTx } from "@finisher/core-types";
 import { Effect, Fiber, Stream } from "effect";
 import { describe, expect, test } from "vitest";
 import { Hubs } from "../src/hubs.ts";
-import { BATCH_CHARS, historyRewound, opStream, type StreamSource } from "../src/op-stream.ts";
+import { BATCH_CHARS, engineEvicted, historyRewound, opStream, type StreamSource } from "../src/op-stream.ts";
 
 type Patch = { rev: number; txId: string; pad?: string };
 const rec = (rev: number) => ({ rev, tx: { txId: `t${rev}`, branch: "main" }, bindings: {}, diff: { changes: [], shifts: [] } }) as unknown as CommittedTx;
@@ -120,7 +120,7 @@ describe("patches through the op stream's loop", () => {
     await Effect.runPromise(Fiber.interrupt(fiber));
   });
 
-  test("a page at a generation no marker explains ends as an op subscriber would", async () => {
+  test("a page at a generation no marker explains ends the patch stream with GENERATION (its fallback)", async () => {
     const g0 = { incarnation: "i", n: 0 };
     const at = { generation: g0, head: 9, pad: 0 };
     const f = fake(at);
@@ -130,5 +130,27 @@ describe("patches through the op stream's loop", () => {
     at.generation = { incarnation: "i", n: 5 };
     f.hubs.publishTx("p", rec(10), g0);
     expect(await ended).toMatchObject({ code: "HISTORY_REWOUND", details: { reason: "GENERATION" } });
+  });
+
+  test("a page its rewind marker accounts for goes out before a later ending on the hub", async () => {
+    const g0 = { incarnation: "i", n: 0 };
+    const g1 = { incarnation: "i", n: 1 };
+    let release!: () => void;
+    const at = { generation: g0, head: 9, pad: 0, hold: Promise.resolve() as Promise<void> };
+    const f = fake(at);
+    const seen: number[] = [];
+    const ended = Effect.runPromise(Effect.flip(Stream.runForEach(opStream(f.deps as never, "p", "main", 9, g0, f.source), (p) => Effect.sync(() => seen.push(p.rev)))));
+    await sleep(50);
+    at.hold = new Promise<void>((r) => (release = r));
+    at.head = 10;
+    f.hubs.publishTx("p", rec(10), g0);
+    await sleep(50);
+    // While rev 10 is read: a rewind from 11 (none reported), then the engine closes.
+    f.hubs.rewind("p", "main", 11, historyRewound({ branch: "main", rev: 11 }), g1);
+    f.hubs.endAll("p", 0, () => engineEvicted("p", "closed"));
+    at.generation = g1;
+    release();
+    expect(await ended).toMatchObject({ code: "ENGINE_CLOSED" });
+    expect(seen).toEqual([10]);
   });
 });

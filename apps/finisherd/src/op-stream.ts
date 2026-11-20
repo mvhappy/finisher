@@ -229,23 +229,25 @@ export function opStream<T extends { readonly rev: number } = CommittedTx>(
       const held = () => (source.live ? 0 : out.reduce((n, m) => n + JSON.stringify(m).length, 0));
 
       // A page of another generation than `known` (a source read from the log only, #320 review):
-      // the rewind behind it may still be on the hub, past every rev reported. The page is
-      // dropped, the hub's items go through `look` as any others (its markers move `known`,
-      // waiting up to `RECONCILE_MS` for one), and the page is read again: at most
-      // `RECONCILE_TRIES` times, then the generation check ends the stream. So a patch
-      // subscriber ends exactly where an op subscriber would.
-      let stale = false;
+      // the rewind behind it may still be on the hub, past every rev reported. The page is held,
+      // the hub's items go through `look` as any others (its markers move `known`, waiting up to
+      // `RECONCILE_MS` for one); once they account for the page's generation it goes out, before
+      // any later item (an ending among them included); otherwise it is read again, at most
+      // `RECONCILE_TRIES` times, then the generation check ends the stream. A patch subscriber
+      // never sends a patch of a history it has not accounted for; as it reports revs later
+      // than an op subscriber, a rewind of revs it has not reported yet does not end it.
+      let stale: Read<T> | undefined;
       let mismatches = 0;
       ending = take(first);
       const next: Effect.Effect<[T, ...T[]], FinError> = Effect.gen(function* () {
         for (;;) {
           if (ending !== undefined) return out.length > 0 ? takeBatch(out) : yield* Effect.fail(ending);
           if (out.length >= BATCH_RECORDS || (out.length > 0 && held() >= BATCH_CHARS)) return takeBatch(out);
-          if (fillTo !== undefined && !stale) {
+          if (fillTo !== undefined && stale === undefined) {
             const read = yield* Effect.result(page(last));
             if (read._tag === "Success" && !source.live && !sameAs(read.success.generation, known) && mismatches < RECONCILE_TRIES) {
               mismatches += 1;
-              stale = true;
+              stale = read.success;
               continue;
             }
             mismatches = 0;
@@ -253,11 +255,11 @@ export function opStream<T extends { readonly rev: number } = CommittedTx>(
             continue;
           }
           if (inbox.length === 0) {
-            if (stale) {
+            if (stale !== undefined) {
               const now = yield* PubSub.takeUpTo(live, BATCH_RECORDS);
               const one = now.length > 0 ? undefined : yield* Effect.timeoutOption(PubSub.take(live), RECONCILE_MS);
               inbox = now.length > 0 ? [...now] : one?._tag === "Some" ? [one.value] : [];
-              if (inbox.length === 0) stale = false;
+              if (inbox.length === 0) stale = undefined;
               continue;
             }
             // With records in hand, only what the hub holds now joins them; else wait for one.
@@ -265,10 +267,16 @@ export function opStream<T extends { readonly rev: number } = CommittedTx>(
             if (more.length === 0) return takeBatch(out);
             inbox = [...more];
           }
-          while (inbox.length > 0 && (fillTo === undefined || stale) && ending === undefined && out.length < BATCH_RECORDS) {
+          while (inbox.length > 0 && (fillTo === undefined || stale !== undefined) && ending === undefined && out.length < BATCH_RECORDS) {
             ending = look(inbox.shift()!);
+            if (stale !== undefined && ending === undefined && sameAs(stale.generation, known)) {
+              // Its marker came: the held page goes out before the items after it.
+              mismatches = 0;
+              ending = take(stale);
+              stale = undefined;
+            }
           }
-          if (stale && inbox.length === 0) stale = false;
+          if (stale !== undefined && inbox.length === 0) stale = undefined;
         }
       });
       const batches = Stream.fromEffectRepeat(next);
