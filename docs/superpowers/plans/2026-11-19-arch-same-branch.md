@@ -1191,3 +1191,24 @@ has neither the whole log, nor the project's write lock, nor time for it, so:
    before it is built (it deletes files in the project folder).
 4. A new issue (#388) for the 6D failed-commit cleanup (`removeUnreferenced`: path string compare, no
    lock against project commits, heads-only scan with `|| ctx.rerun`).
+
+## Task #360: re-derivation answers no items when a later step throws — tier: sonnet
+
+**Why.** `reviews/rederive.ts` wraps the pass in `Effect.catch`/`catchDefect` answering `[]`; a
+throw in the synchronous body after earlier branches opened items (`REVIEW_LIMIT` from
+`store.open`, a defect there) reports none made.
+
+**Options.** (a) Catch per branch, failures and defects (`Effect.catchCause` per branch body),
+warn on stderr, and keep going; stop the loop on `REVIEW_LIMIT` (the next ones would fail too);
+answer the ids made so far. (b) Keep the outer catch but answer `made` from a ref. **Recommend
+(a).** Test: `REVIEW_LIMIT` reached mid-pass → the ids made before it are answered, a warning.
+
+
+
+**Decided (design review, 2026-11-20):**
+1. **(a) and (b) together.** Per branch: `store.open` wrapped as a typed failure (`Effect.try` + `toFinError`), the branch body piped through `Effect.catch` and `Effect.catchDefect` (not a blanket cause catch: interruption passes), each warning through `w.warn` with the branch id. `REVIEW_LIMIT` sets a flag that ends the loop.
+2. `made` is hoisted out of the generator (`Effect.suspend`) and the outer catch/catchDefect answers `made`, not `[]`: the loop header's `read()` (synchronous sqlite) can throw outside any branch body.
+3. The shared mark is released by `acquireUseRelease` on both paths; no change to marks.
+
+Tests: `REVIEW_LIMIT` at the third branch -> two ids answered, one warning, no further plan calls; a defect in one branch's plan -> later branches still get items; `read()` throwing after one item -> that id answered; `marks.held` false after a failure; `opened` never rejects.
+Plan changes: add the outer `made` backstop and the interruption rule. Escalation: none.
