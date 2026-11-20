@@ -42,7 +42,7 @@ import type { FinIndex } from "./fin-tool.ts";
 import { boundOutput, historyFromNodes, INTERRUPTED_RESULT, renderResult } from "./loop-history.ts";
 import { causeOf, pathFree } from "./path-free.ts";
 import { imageWeight, type ModelMessage, type ModelRequest, type Preset, type ToolCall, type ToolImages } from "./request.ts";
-import { attachImages, type FrameReader, imageTokensOf, materialise } from "./tool-images.ts";
+import { attachImages, type FrameReader, type FramesPolicy, IMAGE_LIMITS, imageTokensOf, materialise, SEND_FRAMES } from "./tool-images.ts";
 import { FIN_TOOL, isWrite, TOOL_DEFS, TOOL_NAMES } from "./tools.ts";
 
 export interface LoopLimits {
@@ -82,6 +82,8 @@ export interface BuiltinDeps {
   readonly gateway: ModelGateway;
   /** Reads the frames a `fin` result names, for a model that takes images (arch D52); absent: results stay text. */
   readonly frames?: FrameReader;
+  /** Whether frames reach the model provider for a project (`agents.frames`, #359), read before each request; absent: they do. */
+  readonly sendFrames?: (projectId: string) => FramesPolicy;
   readonly catalogue: Catalogue;
   /** The `fin` binary the tools run (`detect` reports whether it is there). */
   readonly finPath: string;
@@ -131,6 +133,8 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
       // Image tool results only for a model that takes images (read once, at open).
       const frames = info.capabilities.images ? deps.frames : undefined;
       const frameCtx = { projectId: spec.projectId, sessionId: spec.sessionId };
+      const framesPolicy = () => deps.sendFrames?.(spec.projectId) ?? SEND_FRAMES;
+      const withheld = () => frames !== undefined && !framesPolicy().send;
 
       /** The conversation of the stored nodes, without those of `starting` (its prompt is stored before the session opens). */
       const rebuild = (starting?: string) =>
@@ -150,9 +154,11 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
       let running: Promise<void> | null = null;
       let ctl: AbortController | null = null;
       /** Tokens of the last call's prompt and reply, the history length they cover, and the image tokens estimated in them. */
-      let known: { tokens: number; covers: number; images: number } | null = null;
+      let known: { tokens: number; covers: number; images: number; withheld: boolean } | null = null;
       /** The estimated image tokens of the last request sent (the images it carried, not the window's references). */
       let sentImages = 0;
+      /** Whether the last request sent had its frames withheld (its count is no shortcut for a request under the other reading). */
+      let sentWithheld = false;
 
       const waitFor = (id: string) =>
         new Promise<ToolAnswer>((resolve, reject) => {
@@ -170,18 +176,19 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
         });
 
       // Images count by their pixels (`imageTokensOf`); the messages hold references, not bytes.
-      const freshTokens = (req: ModelRequest) => estimate(JSON.stringify({ s: req.system, t: req.tools, m: req.messages }).length) + imageTokensOf(req.messages);
+      const freshTokens = (req: ModelRequest, hold = withheld()) => estimate(JSON.stringify({ s: req.system, t: req.tools, m: req.messages }).length) + imageTokensOf(req.messages, IMAGE_LIMITS, hold);
       /**
        * The prompt tokens of `req`: the last call's count plus the new messages, else all of it.
        * The images are counted over the whole request (the window may have moved), in place of
        * the last call's.
        */
-      const promptTokens = (req: ModelRequest) => {
-        if (known !== null && known.covers <= req.messages.length) {
+      const promptTokens = (req: ModelRequest, hold = withheld()) => {
+        // Under another reading of the owner's setting than the last call's, its count is no base (#359).
+        if (known !== null && known.covers <= req.messages.length && known.withheld === hold) {
           const fresh = req.messages.slice(known.covers);
-          return Math.max(0, known.tokens - known.images) + estimate(JSON.stringify(fresh).length) + imageTokensOf(req.messages);
+          return Math.max(0, known.tokens - known.images) + estimate(JSON.stringify(fresh).length) + imageTokensOf(req.messages, IMAGE_LIMITS, hold);
         }
-        return freshTokens(req);
+        return freshTokens(req, hold);
       };
 
       /** Charges one attempt: its usage, else the gate's reservation is released. */
@@ -201,8 +208,8 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
        * (emitted by the caller, after the capture), or — when the stream throws or ends without
        * either — the gate's reservation is released (the `finally`).
        */
-      async function modelCall(req: ModelRequest, signal: AbortSignal, quiet = false): Promise<{ result: ModelResult } | { refused: FinError }> {
-        const projected: ProjectedUsage = { input: promptTokens(req), output: req.maxTokens, cacheRead: 0, cacheWrite: 0, reasoning: 0 };
+      async function modelCall(req: ModelRequest, signal: AbortSignal, quiet = false, hold = withheld()): Promise<{ result: ModelResult } | { refused: FinError }> {
+        const projected: ProjectedUsage = { input: promptTokens(req, hold), output: req.maxTokens, cacheRead: 0, cacheWrite: 0, reasoning: 0 };
         const first = admit(projected);
         if (first) return { refused: first };
         let open = true;
@@ -211,10 +218,11 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
           settle(cost);
         };
         try {
-          const sent = frames === undefined ? req : { ...req, messages: await materialise(frameCtx, req.messages, frames) };
+          const sent = frames === undefined ? req : { ...req, messages: await materialise(frameCtx, req.messages, frames, IMAGE_LIMITS, { withheld: hold }) };
           // An interrupt while the frames were read: nothing is sent.
           if (signal.aborted) throw new Stopped();
           sentImages = imageWeight(sent.messages).tokens;
+          sentWithheld = hold;
           const it = client.stream(sent, signal)[Symbol.asyncIterator]();
           for (;;) {
             const step = await it.next();
@@ -313,6 +321,8 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
                 if (att !== undefined) {
                   st.images.set(r.id, att);
                   emit({ type: "notice", name: "toolImages", details: { providerId: r.id, label: att.label, images: att.refs } });
+                  const policy = framesPolicy();
+                  if (!policy.send) emit({ type: "notice", name: "framesWithheld", details: { providerId: r.id, count: att.refs.length, reason: policy.reason } });
                 }
               }
             }
@@ -342,7 +352,10 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
             }
             if (calls >= limits.modelCalls) return emit({ type: "turnCompleted", stopReason: "modelCallCap" });
             let req: ModelRequest = { system: spec.system, tools: TOOL_DEFS, messages: [...history], model: spec.model, maxTokens };
-            let tokens = promptTokens(req);
+            // One reading of the owner's setting per step (#359): the context stop, compaction, the
+            // gate and the request sent all judge the same request.
+            const hold = withheld();
+            let tokens = promptTokens(req, hold);
             let skipped: string | undefined;
             if (tokens > limits.compactRatio * info.window && runStart > 0 && !compactTried) {
               compactTried = true;
@@ -350,11 +363,11 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
                 next: req,
                 older: history.slice(0, runStart),
                 current: history.slice(runStart),
-                tokens: promptTokens,
-                fresh: freshTokens,
+                tokens: (r) => promptTokens(r, hold),
+                fresh: (r) => freshTokens(r, hold),
                 fits: limits.contextRatio * info.window,
                 window: info.window,
-                call: (r) => modelCall(r, signal, true),
+                call: (r) => modelCall(r, signal, true, hold),
                 emit,
                 aborted: () => signal.aborted,
               });
@@ -368,14 +381,14 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
                 runStart = 1;
                 known = null;
                 req = { ...req, messages: [...history] };
-                tokens = promptTokens(req);
+                tokens = promptTokens(req, hold);
               }
             }
             if (tokens > limits.contextRatio * info.window) {
               const e = finError("MODEL_CONTEXT_EXCEEDED", "the conversation fills 85 % of the model's context window", { tokens, window: info.window, ...(skipped === undefined ? {} : { compaction: skipped }) }, "start a new run or session");
               return emit({ type: "turnFailed", error: { code: e.code, message: e.message, details: e.details, fix: e.fix! } });
             }
-            const answer = await modelCall(req, signal);
+            const answer = await modelCall(req, signal, false, hold);
             if ("refused" in answer) return refusedEnd(answer.refused);
             const r = answer.result;
             // The journal's order: the capture, then the usage it joins, then the content.
@@ -396,7 +409,7 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
                   ...(r.reasoning.length === 0 ? {} : { reasoning: r.reasoning }),
                 });
               }
-              known = { tokens: tokensNow, covers: history.length, images: sentImages };
+              known = { tokens: tokensNow, covers: history.length, images: sentImages, withheld: sentWithheld };
             };
             if (r.toolCalls.length === 0) {
               reply([]);
