@@ -627,3 +627,39 @@ check beside the author one), `media/matte.ts`, `jobs/kinds/media.matteEncode.ts
    `same_scope` and the reprobe/matte error lists. Out of scope, a separate issue: the matte
    job's dedupe key `[kind, projectId, txId]` ignores the branch for an in-flight job.
 6. No escalation.
+
+## Task #358: what is left in the journal after `diagnostics.purge --all` (flaky e2e auth) — tier: sonnet
+
+**Why.** `scripts/e2e/auth.mjs` step 7 counts the journal after `diagnostics.purge {selector:
+"all"}` and expects 0; two full `pnpm e2e` runs found 1, then 2; alone it passes. The leftover
+entries were never named, so the cause is not known yet.
+
+**Candidates (read in the code, design review 2026-11-20).** (a) The open stats window: `purge_all`
+(`crates/fin-journal/src/purge.rs`) keeps it and the drop count, and the export's own flush rolls
+a due window. It does not fit: a roll writes one `rpc.stats` per RPC tag, and every e2e call is
+timed under `server.hello` and its own tag, so 3 or more entries, never 1; and its rate (a
+minute boundary inside the purge-to-export gap, ~1–2 % a run) does not depend on load. (b) An
+entry recorded after the purge's control message: `fin`'s `cli.command` is sent fire-and-forget
+at exit (`crates/fin/src/diag.rs` `finish`); a job's `job.done` / `worker.exit` finishing late
+under load; `journal.dropped`. These give 1–2 entries and depend on load.
+
+**Steps.**
+- [x] The e2e names what is left (kind, source, time, what it is about) and the purge's time.
+- [ ] Reproduce under load (the auth scenario in a loop beside a loaded workspace run) until a
+  failure names the entries; then fix the cause, test first.
+- [ ] Separately, `purge(All)` drops the open stats window and the drop count, and the server does
+  not time `diagnostics.purge` (as `fin` does not record it): what §21.1 promises ("leaves
+  nothing behind"), with fin-journal tests.
+
+**Decided (design review, 2026-11-20):**
+1. Identify before fixing: the e2e names the leftover entries first.
+2. A purge of all drops the open stats window and zeroes the drop count (keep the process
+   counter); `Before` stays as it is (it selects by entry time).
+3. The server does not observe `diagnostics.purge` (its sample would open a window that the
+   shutdown writes, leaving an entry and a new key).
+4. In the e2e, only `rpc.stats` of `server.hello` and `diagnostics.export` (calls made after the
+   purge) may remain; anything else fails and is printed.
+5. If late `cli.command` is the cause: the e2e waits for the expected `cli.command` count
+   before the purge; the purge does not cover later records (that would change the contract).
+6. Escalate only if the confirmed cause needs a server-side purge that waits for or discards
+   in-flight records.

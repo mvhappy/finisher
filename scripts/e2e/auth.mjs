@@ -394,8 +394,11 @@ export async function run() {
     const hits = secretHits(sources, needles);
     assertEqual(hits, [], "secrets found in logs, the journal or the audit export");
     log(`leak grep: ${needles.size} needles over ${sources.length} sources, no hit`);
+    const purgedAt = Date.now();
     const all = await consoleRpc(server, "diagnostics.purge", { selector: "all" });
-    assertEqual((await storedEntries(server)).length, 0, `the journal after purge --all (${JSON.stringify(all)})`);
+    // What is left, named (#358): its kind, source, time and what it is about.
+    const left = (await storedEntries(server)).map((e) => ({ kind: e.kind, source: e.source, ts: e.ts, about: e.payload?.key ?? e.payload?.command ?? e.payload?.kind }));
+    assertEqual(left.length, 0, `the journal after purge --all at ${purgedAt} (${JSON.stringify(all)}): ${JSON.stringify(left)}`);
     log(`PASS in ${((Date.now() - started) / 1000).toFixed(1)}s`);
   } finally {
     for (const s of sockets) s.close();
