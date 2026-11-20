@@ -60,6 +60,12 @@ export const RPC_ONLY: ReadonlySet<FinRpcTag> = new Set<FinRpcTag>([
   "jobs.submit",
   "jobs.watch",
   "jobs.workers",
+  // 8C's model manager: `finisherd models` (the console) and the server's own analyses; no `fin`
+  // command names them yet.
+  "models.list",
+  "models.fetch",
+  "models.watch",
+  "models.rm",
   // The library's person-only and internal RPCs (the `fin library` ones are its commands'), and
   // the training store.
   "library.add",

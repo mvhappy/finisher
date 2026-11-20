@@ -62,6 +62,7 @@ import { LibraryServiceTag } from "./library/layer.ts";
 import { cataloguedAt } from "./library/reach.ts";
 import { libraryHandlers } from "./library/rpc.ts";
 import { pluginHandlers } from "./plugins/rpc.ts";
+import { modelRpcsLive } from "./analysis/wiring.ts";
 import { commandHandlers, PluginCommandsTag } from "./plugins/host/command-rpc.ts";
 import { SvgChecksTag } from "./media/svg-check.ts";
 import { TemplateChecksTag } from "./media/template-check.ts";
@@ -572,6 +573,7 @@ export const HandlersLive = FinRpcs.toLayer(
         },
       }),
       ...envHandlers({ guard, env: environment }),
+      ...(yield* modelRpcsLive({ serverData: admin.control.serverData, guard, log: (m) => void process.stderr.write(`${m}\n`) })), // 8C Task 13
     }), {
       connections,
       projects,

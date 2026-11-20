@@ -23,11 +23,14 @@ pub const PENDING: i32 = 8;
 mod codes;
 #[path = "output_codes_agent.rs"]
 mod codes_agent;
+#[path = "output_codes_analysis.rs"]
+mod codes_analysis;
 #[path = "output_codes_media.rs"]
 mod codes_media;
 pub use codes::DENIED_CODES;
 use codes::*;
 use codes_agent::*;
+use codes_analysis::*;
 use codes_media::*;
 
 /// The one place error codes become exit codes.
@@ -38,13 +41,15 @@ pub fn exit_code(code: &str) -> i32 {
         c if USAGE_CODES.contains(&c) || AGENT_USAGE_CODES.contains(&c) => USAGE,
         c if CONFLICT_CODES.contains(&c)
             || AGENT_CONFLICT_CODES.contains(&c)
-            || JOB_RESULT_CODES.contains(&c) =>
+            || JOB_RESULT_CODES.contains(&c)
+            || ANALYSIS_CONFLICT_CODES.contains(&c) =>
         {
             CONFLICT
         }
         c if UNAVAILABLE_CODES.contains(&c)
             || AGENT_UNAVAILABLE_CODES.contains(&c)
-            || MEDIA_UNAVAILABLE_CODES.contains(&c) =>
+            || MEDIA_UNAVAILABLE_CODES.contains(&c)
+            || ANALYSIS_UNAVAILABLE_CODES.contains(&c) =>
         {
             UNAVAILABLE
         }
