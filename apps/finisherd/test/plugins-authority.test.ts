@@ -578,6 +578,22 @@ describe("holder liveness (review of #310)", () => {
     again.register({ registerFamily: () => {}, registerKind: () => {} } as unknown as Parameters<PluginHost["register"]>[0]);
     expect(again.dataDirOf(mcpJob("M"))?.path).toBe(s.dir("cred-mcp-M"));
   });
+  test("the start logs what its sweep removed, once (#336)", async () => {
+    const creds = fake([]);
+    const s = standalone(creds, 200);
+    mkdirSync(s.dir("cred-mcp-GONE"), { recursive: true });
+    writeFileSync(join(s.dir("cred-mcp-GONE"), "state.json"), Buffer.alloc(3 * 1024 * 1024));
+    const logs: [string, string][] = [];
+    const host = makePluginHost({ serverData: s.sd, control: s.control, tables: new PluginTables(s.control), credentials: creds, log: (level, message) => logs.push([level, message]) });
+    host.register({ registerFamily: () => {}, registerKind: () => {} } as unknown as Parameters<PluginHost["register"]>[0]);
+    expect(existsSync(s.dir("cred-mcp-GONE"))).toBe(false);
+    // Another ended holder's data after the start's sweep: a later watch sweeps (and logs) nothing.
+    mkdirSync(s.dir("cred-mcp-LATER"), { recursive: true });
+    host.watch({ credentials: creds });
+    expect(existsSync(s.dir("cred-mcp-LATER"))).toBe(true);
+    // A warning: the server log's level that is shown (`main.ts` turns `info` into `debug`).
+    expect(logs.filter(([, m]) => m.includes("ended holders"))).toEqual([["warning", "removed 1 plugin data directory of ended holders (3.0 MiB)"]]);
+  });
   test("a credential minted for an ended tree (a resumed child) lives again: its data is handed out and not removed", async () => {
     const creds = fake([]);
     const s = standalone(creds, 200);
