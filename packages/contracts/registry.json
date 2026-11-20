@@ -2875,6 +2875,22 @@
     {
       "argKinds": {},
       "composable": false,
+      "group": "agent",
+      "identity": [
+        "topic"
+      ],
+      "mutates": false,
+      "name": "guide",
+      "rpcs": [
+        {
+          "method": "agent.guide"
+        }
+      ],
+      "write": false
+    },
+    {
+      "argKinds": {},
+      "composable": false,
       "group": "batch",
       "identity": [
         "projectId",

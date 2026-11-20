@@ -4,9 +4,22 @@
 //! to `registry_agent_tests.rs`, which pins `write`, `mutates` and the global flags per row and
 //! fails a row it does not list).
 
-use crate::registry::Command;
+use crate::commands::guide::GuideArgs;
+use crate::registry::{Command, schema_of};
 
-pub const AGENT7G_COMMANDS: &[Command] = &[];
+pub const AGENT7G_COMMANDS: &[Command] = &[
+    // Task 8: a read of the server's bundled topics (`agent.guide`).
+    Command {
+        name: "guide",
+        group: "agent",
+        args: "[<topic>]",
+        summary: "your role's skill topics (slug, summary); with a topic, its text",
+        write: false,
+        mutates: false,
+        composable: false,
+        schema: || schema_of::<GuideArgs>("guide"),
+    },
+];
 
 #[cfg(test)]
 #[path = "registry_agent_tests.rs"]

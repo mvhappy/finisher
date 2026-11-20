@@ -64,6 +64,8 @@ export const AGENT_RPC_SCOPES: { readonly [T in AgentRpcTag]: RuleOf<T> } = {
   // subtree by the handler (the payload names no project, so the policy stage cannot).
   "agent.self": { scopes: ["project.read"], kinds: SESSION_OWN },
   "agent.self.try": { scopes: ["project.write"], resolve: ["branch"], kinds: SESSION_OWN },
+  // 7G Task 8: the skill topics; a session lists its role's, a person every one.
+  "agent.guide": { scopes: ["project.read"], resolve: PROJECT },
   // Command rules (7B Decision 7): reading them is `agent.read`; the `local` layer and project
   // trust are the owner's (`agent.admin`), people only (an agent is `SCOPE_DENIED` by kind), each
   // change with the typed code. A rule's or trust's project is checked for reach.

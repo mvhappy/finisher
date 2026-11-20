@@ -53,7 +53,7 @@ describe("bundled roles", () => {
       const by = (cmd: string) => role.rules.find((r) => r.command === cmd);
       expect(by("plugin.install")?.effect).toBe("deny");
       expect(by("render")).toMatchObject({ effect: "ask", where: { minutesOver: 10, mode: "draft" } });
-      expect(by("asset.add")).toMatchObject({ effect: "ask", where: { unlicensedDownload: true } });
+      expect(by("asset.add")).toBeUndefined();
       expect(by("workspace.gc")?.effect).toBe("ask");
       for (const r of role.rules) {
         expect(r).toMatchObject({ layer: "role", source: `role:${role.name}` });
@@ -87,7 +87,7 @@ describe("bundled roles", () => {
     }
     expect(invalid(broken("critic.json", (r) => { r.defaultMode = "auto"; })).details).toMatchObject({ file: "critic.json", field: "defaultMode" });
     expect(invalid(broken("critic.json", (r) => { r.tools = { allow: ["fin", "agent.approve"] }; })).details).toMatchObject({ file: "critic.json", field: "tools.allow[1]" });
-    expect(invalid(broken("critic.json", (r) => { (r.rules as unknown[]).push({ id: "x", effect: "allow", command: "agent.approve" }); })).details).toMatchObject({ file: "critic.json", field: "rules[4].command" });
+    expect(invalid(broken("critic.json", (r) => { (r.rules as unknown[]).push({ id: "x", effect: "allow", command: "agent.approve" }); })).details).toMatchObject({ file: "critic.json", field: "rules[3].command" });
     // A role cannot claim another layer or source for its rules.
     expect(invalid(broken("critic.json", (r) => { (r.rules as Record<string, unknown>[])[0]!.layer = "managed"; })).details).toMatchObject({ file: "critic.json", field: "rules[0].layer" });
   });

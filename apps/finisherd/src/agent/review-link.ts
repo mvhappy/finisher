@@ -61,6 +61,8 @@ export interface ReviewPort {
   branches(projectId: string): Effect.Effect<ReadonlyArray<BranchView>, FinError>;
   /** Whether `branch` (an id) is the source of an open `branchReview` item. */
   underReview(projectId: string, branch: string): boolean;
+  /** `f` with the project's current protected branches (ids), under its policy gate held shared: a policy write lands before or after all of `f`. */
+  underPolicy?<A, E>(projectId: string, f: (protectedIds: ReadonlyArray<string>) => Effect.Effect<A, E>): Effect.Effect<A, E>;
   /** The open `branchReview` item whose source is `branch` (an id): its target. */
   reviewTarget(projectId: string, branch: string): string | undefined;
   /** A review item's source branch (an id); undefined for an unknown item. */
@@ -81,6 +83,7 @@ export function reviewPort(reviews: Reviews): ReviewPort {
     branches: (projectId) => w.engine.branches(projectId),
     underReview: (projectId, branch) =>
       reviews.store.list(projectId, { kind: "branchReview" }).some((i) => i.source === branch && REVIEW_OPEN_STATES.includes(i.state)),
+    underPolicy: (projectId, f) => reviews.gate.shared(projectId, Effect.suspend(() => f(reviews.store.policy(projectId).protected))),
     reviewTarget: (projectId, branch) =>
       reviews.store.list(projectId, { kind: "branchReview" }).find((i) => i.source === branch && REVIEW_OPEN_STATES.includes(i.state))?.target,
     sourceOf: (itemId) => reviews.store.get(itemId)?.source,
@@ -212,6 +215,11 @@ export class ReviewLink {
   }
 
   /** Whether `branch` (an id) is the source of an open `branchReview` (a critic may not take it as its root). */
+  /** `f` under the project's policy gate with its protected branches; with none before the reviews are bound. */
+  underPolicy<A, E>(projectId: string, f: (protectedIds: ReadonlyArray<string>) => Effect.Effect<A, E>): Effect.Effect<A, E> {
+    return this.#port?.underPolicy?.(projectId, f) ?? f([]);
+  }
+
   underReview(projectId: string, branch: string): boolean {
     return this.#port?.underReview(projectId, branch) ?? false;
   }

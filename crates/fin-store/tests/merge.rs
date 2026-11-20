@@ -121,6 +121,7 @@ fn req(id: &str, from: &str, into: &str) -> MergeReq {
         args_hash: None,
         include: None,
         source_up_to: None,
+        source_generation: None,
     }
 }
 
@@ -896,6 +897,7 @@ fn mixed(s: &mut Store) {
         undrops: vec![],
         dry_run: false,
         args_hash: None,
+        source_generation: None,
     })
     .unwrap();
     edit(s, MAIN, "t1", "bob", vec![delete("c2")]);

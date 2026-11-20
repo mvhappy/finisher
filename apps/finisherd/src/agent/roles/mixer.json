@@ -31,14 +31,6 @@
       }
     },
     {
-      "id": "default.asset-add",
-      "effect": "ask",
-      "command": "asset.add",
-      "where": {
-        "unlicensedDownload": true
-      }
-    },
-    {
       "id": "default.workspace-gc",
       "effect": "ask",
       "command": "workspace.gc"

@@ -214,7 +214,7 @@ impl<'a> Builder<'a> {
     /// Takes `committed`, the record the key names, as the answer, unless it is another
     /// author's, another command's or on another branch.
     fn adopt(&mut self, committed: CommittedTx) -> Result<(), CoreError> {
-        if let Some(e) = super::another_authors(&committed, &self.author) {
+        if let Some(e) = super::another_authors(self.backend, &committed, &self.author)? {
             return Err(e);
         }
         if let (Some(ours), Some(theirs)) = (&self.hash, &committed.tx.args_hash)
@@ -494,10 +494,12 @@ impl<'a> Builder<'a> {
                 fresh = false;
                 match lookup(self.backend, &tx.tx_id) {
                     // Found: this attempt's commit, or another principal's that claimed the key
-                    // first (D3, #305), when fin knows its own author.
-                    Ok(Some(c)) => match super::another_authors(&c, &self.author) {
-                        Some(theirs) => return Err(theirs),
-                        None => c,
+                    // first (D3, #305, #339). Its author unknown (`auth.whoami` failed): the
+                    // outcome stays the in-flight error.
+                    Ok(Some(c)) => match super::another_authors(self.backend, &c, &self.author) {
+                        Ok(Some(theirs)) => return Err(theirs),
+                        Ok(None) => c,
+                        Err(_) => return Err(e),
                     },
                     Err(aside) if aside.code == "TX_SET_ASIDE" => return Err(aside),
                     _ => return Err(e),
