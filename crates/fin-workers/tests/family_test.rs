@@ -138,18 +138,10 @@ impl Drop for Proc {
 #[cfg(unix)]
 fn only_stdio(cmd: &mut Command) {
     use std::os::unix::process::CommandExt;
-    // SAFETY: a zeroed rlimit is a valid out-buffer; getrlimit writes one.
-    let mut lim: libc::rlimit = unsafe { std::mem::zeroed() };
-    let nofile = if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) } == 0 {
-        // `test.echo` reports fds below 4096 only; no need to walk a raised limit.
-        lim.rlim_cur.min(4096) as libc::c_int
-    } else {
-        4096
-    };
     // SAFETY: the closure makes plain syscalls on the child's descriptor table and allocates
     // nothing (async-signal-safe between fork and exec).
     unsafe {
-        cmd.pre_exec(move || {
+        cmd.pre_exec(|| {
             #[cfg(target_os = "linux")]
             let done = libc::syscall(
                 libc::SYS_close_range,
@@ -160,7 +152,9 @@ fn only_stdio(cmd: &mut Command) {
             #[cfg(not(target_os = "linux"))]
             let done = false;
             if !done {
-                for fd in 3..nofile {
+                // Every fd `test.echo` reports (below 4096), whatever the soft limit says:
+                // a descriptor opened before the limit was lowered can sit above it.
+                for fd in 3..4096 {
                     libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
                 }
             }
@@ -323,13 +317,15 @@ fn sleep_echo_and_flood() {
 #[cfg(unix)]
 #[test]
 fn only_stdio_reaches_the_worker_whatever_this_process_inherited() {
-    // SAFETY: dup of stdin, without close-on-exec; closed below.
-    let extra = unsafe { libc::dup(0) };
-    assert!(extra > 2);
+    use std::os::fd::{FromRawFd as _, OwnedFd};
+    // SAFETY: dup of stdin, without close-on-exec; owned, so closed even if the test panics.
+    // Every spawn in this file goes through `only_stdio`, so no other test's worker gets it.
+    let extra = unsafe { OwnedFd::from_raw_fd(libc::dup(0)) };
+    let fd = std::os::fd::AsRawFd::as_raw_fd(&extra);
+    assert!(fd > 2 && fd < 4096, "within test.echo's scan: {fd}");
     let mut p = run("test.echo", json!({ "value": 1, "report": ["fds"] }));
     let v = p.result();
-    // SAFETY: closes our own copy.
-    unsafe { libc::close(extra) };
+    drop(extra);
     assert_eq!(v["fds"], json!([0, 1, 2]), "only stdio is open");
 }
 
@@ -759,7 +755,10 @@ fn helper_exit_early_exits_nonzero() {
 
 #[test]
 fn version_prints_the_envelope_id() {
-    let out = Command::new(BIN).arg("--version").output().unwrap();
+    let mut cmd = Command::new(BIN);
+    cmd.arg("--version");
+    only_stdio(&mut cmd);
+    let out = cmd.output().unwrap();
     assert!(out.status.success());
     assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), envelope_id());
 }
@@ -773,11 +772,10 @@ fn unknown_family_exits_2() {
         &["--helper", "test:nope"],
         &["test", "--cold"],
     ] {
-        let out = Command::new(BIN)
-            .args(args)
-            .stdin(Stdio::null())
-            .output()
-            .unwrap();
+        let mut cmd = Command::new(BIN);
+        cmd.args(args).stdin(Stdio::null());
+        only_stdio(&mut cmd);
+        let out = cmd.output().unwrap();
         assert_eq!(out.status.code(), Some(2), "{args:?}");
         assert!(out.stdout.is_empty(), "{args:?}");
     }
