@@ -18,6 +18,7 @@ import { EnvironmentTag, envMoved } from "./env/descriptor.ts";
 import { envHandlers } from "./env/rpc.ts";
 import { chainOf, credentialOf, withChain, writeGuardOf } from "./chain/chain.ts";
 import { byIdAnswer, openTarget, projectListHandlers } from "./project-list.ts";
+import { patchStream } from "./patch-stream.ts";
 import { withoutVia } from "./chain/client-via.ts";
 import { AuditTag } from "./control/audit.ts";
 import { ConnectionRegistryTag, ConnectionsTag } from "./connections.ts";
@@ -417,6 +418,8 @@ export const HandlersLive = FinRpcs.toLayer(
         registry
           .subscribe(projectId, branch, fromRev, generation)
           .pipe(Stream.catchDefect((defect) => Stream.fail(toFinError(defect)))),
+      "patches.subscribe": ({ projectId, branch, fromRev, generation }) =>
+        patchStream(registry.subscribe, projectId, branch, fromRev, generation).pipe(Stream.catchDefect((defect) => Stream.fail(toFinError(defect)))),
       "project.events": ({ projectId }) =>
         registry.events(projectId).pipe(Stream.catchDefect((defect) => Stream.fail(toFinError(defect)))),
       "project.status": ({ projectId }) => guard("project.status", registry.status(projectId)),
