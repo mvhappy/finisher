@@ -132,6 +132,11 @@ describe("what the start sweep reports (#336)", () => {
     mkdirSync(join(at(sd, "_", "cred-mcp-GONE"), "deep"), { recursive: true });
     writeFileSync(join(at(sd, "_", "cred-mcp-GONE"), "deep", "b"), Buffer.alloc(20));
     symlinkSync(outside, join(at(sd, "_", "cred-mcp-GONE"), "link"));
+    if (process.platform === "linux") {
+      // A name that is not UTF-8 still counts (5 bytes more).
+      const raw = Buffer.concat([Buffer.from(join(at(sd, "_", "cred-mcp-GONE"), "deep") + "/"), Buffer.from([0x66, 0xff])]);
+      writeFileSync(raw, Buffer.alloc(5));
+    }
     for (const kept of [OWNER_HOLDER, "session-LIVE"]) {
       mkdirSync(at(sd, "p1", kept), { recursive: true });
       writeFileSync(join(at(sd, "p1", kept), "big"), Buffer.alloc(1000));
@@ -139,7 +144,7 @@ describe("what the start sweep reports (#336)", () => {
     const reports: [number, number][] = [];
     const view = { holders: new Set(["session-LIVE"]), sessionsKnown: true, validUntil: Infinity };
     expect(sweepHolderData(sd, view, () => {}, (n, bytes) => reports.push([n, bytes]))).toBe(2);
-    expect(reports).toEqual([[2, 30]]);
+    expect(reports).toEqual([[2, process.platform === "linux" ? 35 : 30]]);
     expect(existsSync(outside)).toBe(true);
     // Nothing left to remove, or a view that cannot tell: no report.
     expect(sweepHolderData(sd, view, () => {}, (n, bytes) => reports.push([n, bytes]))).toBe(0);

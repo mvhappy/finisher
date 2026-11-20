@@ -22,7 +22,7 @@
 // host start (`migratePluginData`).
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import type { JobView } from "@finisher/contracts";
 import { isJobRights } from "@finisher/contracts";
 import type { Permission } from "@finisher/core-types";
@@ -213,12 +213,17 @@ export function sweepHolderData(serverData: string, view: HolderView | undefined
   return n;
 }
 
-/** The bytes of the files under `path`, links not followed; what cannot be read counts 0. */
-function sizeOf(path: string): number {
+/**
+ * The bytes of the files under `path`, links not followed, names kept as raw bytes (a name that
+ * is not UTF-8 is still counted); what cannot be read counts 0. It runs at the start, before
+ * any plugin process exists, and only feeds the start's log line.
+ */
+function sizeOf(path: string | Buffer): number {
   try {
     const st = lstatSync(path);
     if (!st.isDirectory()) return st.isFile() ? st.size : 0;
-    return readdirSync(path).reduce((sum, name) => sum + sizeOf(join(path, name)), 0);
+    const dir = Buffer.isBuffer(path) ? path : Buffer.from(path);
+    return readdirSync(dir, { encoding: "buffer" }).reduce((sum, name) => sum + sizeOf(Buffer.concat([dir, Buffer.from(sep), name])), 0);
   } catch {
     return 0;
   }

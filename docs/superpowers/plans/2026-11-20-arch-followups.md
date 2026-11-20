@@ -78,4 +78,3 @@ Not in this stream: #331 (changes the `fin` contract; owner question), #337 (Win
 ## Task 4: `agent.providers` reports a `managed` basis (#333) — blocked
 
 - Decided (design review, 2026-11-20): defer, no code now. Spec §10 (Design 2026-11-19, #324) already records "a `managed` field in `agent.providers` would be a contracts change, left to the cloud work"; doing it now widens a public contract beyond the spec. Shape stays open until the hosted gateway exists (status is per project, agent.providers server-wide). LocalModelGateway yields only userKey|none, which keySet/projects express. Candidate: `openrouter.basis?: "userKey"|"managed"|"none"` (optional, additive); touch points contracts agent.ts L468-475, agent/admin.ts providers(), agent/console.ts L464-475. Blocked on the cloud work.
-

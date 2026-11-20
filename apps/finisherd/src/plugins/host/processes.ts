@@ -153,7 +153,7 @@ export function makePluginHost(d: PluginHostDeps) {
     const v = view();
     if (v === undefined) return;
     swept = true;
-    sweepHolderData(d.serverData, v, (m) => serverLog("warning", m), (n, bytes) => serverLog("info", sweepReport(n, bytes)));
+    sweepHolderData(d.serverData, v, (m) => serverLog("warning", m), (n, bytes) => serverLog("warning", sweepReport(n, bytes)));
   };
   /**
    * No `pluginData` directory for an ended holder, a `session-`/`cred-` holder known to have no

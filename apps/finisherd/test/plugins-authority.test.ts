@@ -586,9 +586,13 @@ describe("holder liveness (review of #310)", () => {
     const logs: [string, string][] = [];
     const host = makePluginHost({ serverData: s.sd, control: s.control, tables: new PluginTables(s.control), credentials: creds, log: (level, message) => logs.push([level, message]) });
     host.register({ registerFamily: () => {}, registerKind: () => {} } as unknown as Parameters<PluginHost["register"]>[0]);
-    host.watch({ credentials: creds });
     expect(existsSync(s.dir("cred-mcp-GONE"))).toBe(false);
-    expect(logs.filter(([, m]) => m.includes("ended holder"))).toEqual([["info", "removed the plugin data of 1 ended holder (3.0 MiB)"]]);
+    // Another ended holder's data after the start's sweep: a later watch sweeps (and logs) nothing.
+    mkdirSync(s.dir("cred-mcp-LATER"), { recursive: true });
+    host.watch({ credentials: creds });
+    expect(existsSync(s.dir("cred-mcp-LATER"))).toBe(true);
+    // A warning: the server log's level that is shown (`main.ts` turns `info` into `debug`).
+    expect(logs.filter(([, m]) => m.includes("ended holder"))).toEqual([["warning", "removed the plugin data of 1 ended holder (3.0 MiB)"]]);
   });
   test("a credential minted for an ended tree (a resumed child) lives again: its data is handed out and not removed", async () => {
     const creds = fake([]);
