@@ -174,7 +174,7 @@ describe("reach on a server", () => {
     const forked = await open(server.core, local, projectId, { base: root, parent: s1.id });
     const fork = forked.session.rootBranch!;
     expect(ok<{ branches: Array<{ id: string; parent?: string }> }>(await local.call("branch.list", { projectId, all: true })).branches.find((x) => x.id === fork)?.parent).toBe(root);
-    const at = async (c: NdjsonClient, branch: string) => code(await commit(c, projectId, { ...tx(id(), 1, [insert(0)]), branch }));
+    const at = async (c: NdjsonClient, branch: string) => code(await commit(c, projectId, { ...tx(id(), 1, [insert(0, 1, asset)]), branch }));
     // Each one's try, beneath the shared root.
     const tryOf = async (c: NdjsonClient, name: string) => ok<{ branch: { id: string } }>(await write(c, "branch.create", { projectId, from: root, name })).branch.id;
     const ta = await tryOf(a, "try-a");
@@ -186,7 +186,7 @@ describe("reach on a server", () => {
     }
     // Each one's commits are its own author's.
     const mine = id();
-    ok(await commit(b, projectId, { ...tx(mine, 1, [insert(0)]), branch: root }));
+    ok(await commit(b, projectId, { ...tx(mine, 1, [insert(0, 1, asset)]), branch: root }));
     expect(ok<{ tx: { author: string } }>(await a.call("tx.get", { projectId, txId: mine })).tx.author).toBe(sessionAuthor(co.session));
     // The fork's session ends: its branch is in both writers' reach again.
     server.core.store.apply(forked.session.id, { kind: "ended", reason: "done" });

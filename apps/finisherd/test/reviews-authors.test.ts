@@ -538,7 +538,9 @@ describe("archive at the last writer's end (#352)", () => {
 
   test("a commit to the root after the end's plan: fin-store refuses the archive (headMoved), nothing to undo", async () => {
     const { f, gates, observed } = await gated();
-    gates.afterPlan = () => f.commitAs(A, "a2");
+    gates.afterPlan = async () => {
+      await f.commitAs(A, "a2");
+    };
     expect(await end(f)).toBe(false);
     expect(await state(f, f.shared)).not.toBe("archived");
     expect(await branchSets(f)).toEqual([]);
