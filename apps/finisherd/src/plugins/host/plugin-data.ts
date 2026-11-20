@@ -229,9 +229,9 @@ function sizeOf(path: string | Buffer): number {
   }
 }
 
-/** The start's sweep line (#336): `removed the plugin data of 2 ended holders (1.5 MiB)`. */
+/** The start's sweep line (#336), per directory (a holder has one per project): `removed 2 plugin data directories of ended holders (1.5 MiB)`. */
 export function sweepReport(removed: number, bytes: number): string {
-  return `removed the plugin data of ${removed} ended holder${removed === 1 ? "" : "s"} (${(bytes / (1024 * 1024)).toFixed(1)} MiB)`;
+  return `removed ${removed} plugin data director${removed === 1 ? "y" : "ies"} of ended holders (${(bytes / (1024 * 1024)).toFixed(1)} MiB)`;
 }
 
 /** Removes `dir` and its parents up to (not including) `stop` while they are empty. */
