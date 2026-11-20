@@ -107,6 +107,17 @@ describe("project.list", () => {
     expect((await list(c)).find((r) => r.projectId === a.id)).toMatchObject({ open: false, available: false });
   });
 
+  test("project_list_after_an_agent_call_under_a_branch_rule: the rules open no closed project (#342)", async () => {
+    await start();
+    const a = await create(await as(), "Alpha");
+    writeFileSync(join(serverData, "settings.json"), JSON.stringify({ agents: { rules: [{ id: "u1", effect: "deny", command: "**", where: { branch: "review" } }] } }));
+    await start();
+    // An agent call naming the closed project and no branch: no rule can decide it, nothing is opened.
+    const agent = await agentWith({ scopes: ["jobs.read"], projects: [a.id] });
+    ok(await agent.call("jobs.list", { project: a.id }));
+    expect((await list(await as())).find((r) => r.projectId === a.id)).toMatchObject({ open: false, available: true });
+  });
+
   test("project_list_reach: a limited principal sees its own projects only; without project.read it is denied", async () => {
     await start();
     const c = await as();

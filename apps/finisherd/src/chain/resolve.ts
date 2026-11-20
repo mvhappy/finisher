@@ -411,6 +411,16 @@ export function inside(path: string, root: string): boolean {
 }
 
 /**
+ * The folder the index records for a project that is not open, canonical, and only while it still
+ * names the project (an index entry is stale once the project moved); never opens it.
+ */
+export function indexedProjectDir(deps: ChainProjects, id: string): Effect.Effect<string | undefined> {
+  const indexed = deps.indexedDirOf?.(id);
+  if (indexed === undefined) return Effect.succeed(undefined);
+  return Effect.flatMap(canonical(indexed), (d) => Effect.map(Effect.promise(() => projectIdIn(d)), (named) => (named === id ? d : undefined)));
+}
+
+/**
  * The folders a principal with roots may use (`agent`, `mcp`, `device`: spec §4.4): its
  * projects' folders, each with its `workspace/`, canonical; an open project's from the
  * registry, one that is not open from the index it would be reopened from, and only while that
@@ -437,9 +447,7 @@ export function rootsOf(principal: Principal, deps: ChainProjects, only?: string
     Effect.forEach(ids, (id) => {
       const open = deps.dirOf(id);
       if (open !== undefined) return Effect.map(canonical(open), (d): string | undefined => d);
-      const indexed = deps.indexedDirOf?.(id);
-      if (indexed === undefined) return Effect.succeed(undefined);
-      return Effect.flatMap(canonical(indexed), (d) => Effect.map(Effect.promise(() => projectIdIn(d)), (named) => (named === id ? d : undefined)));
+      return indexedProjectDir(deps, id);
     }),
     (dirs) => dirs.filter((d): d is string => d !== undefined),
   );
