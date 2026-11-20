@@ -21,6 +21,7 @@
 //   request reads the same as a resumed one.
 import { realpath } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
+import { IMAGES } from "@finisher/contracts/images";
 import { blake3Hex, readBeneath } from "@finisher/fin-node";
 import { imageTokens, type ImageRef, type InputBlock, type ModelMessage, type ToolImages } from "./request.ts";
 
@@ -35,7 +36,8 @@ export interface ImageLimits {
 
 export const IMAGE_LIMITS: ImageLimits = {
   bytes: Math.floor(3.75 * 1024 * 1024),
-  side: 2000,
+  /** The one number `fin look` reads too: its default frame fits it (#331). */
+  side: IMAGES.modelImage.maxSide,
   perResult: 8,
   perRequest: 20,
   requestBytes: 12 * 1024 * 1024,
