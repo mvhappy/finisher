@@ -682,6 +682,7 @@ describe("a spawn racing its parent's end (#349)", () => {
     const { local, projectId } = await boot([PARENT, WORKING]);
     const r = await root(local, projectId);
     const mid = await spawn(r.client, projectId, "clip-finder");
+    const before = (await branches(local, projectId)).map((b) => b.id);
     const gate = pauseRecord();
     const racing = spawnRaw(mid.client, projectId, "clip-finder");
     await gate.waiting;
@@ -700,9 +701,16 @@ describe("a spawn racing its parent's end (#349)", () => {
     expect([tokens(r.session.id), money(r.session.id)]).toEqual(settled.top);
     expect([tokens(mid.session.id), money(mid.session.id)]).toEqual(settled.mid);
     expect(settled.mid[0]!.reserved).toBe(0);
-    // Not asserted: the branch made for the spawn. `openSession`'s failure path archives it with the
-    // caller's own guard, which the parent's end has revoked (`CREDENTIAL_REVOKED`, ignored), so it stays
-    // active (#349 follow-up).
+    await racing;
+    const made = (await branches(local, projectId)).filter((b) => !before.includes(b.id));
+    expect(made.length).toBe(1);
+    // The branch made for the spawn is archived by the server, though the starter's credential is revoked.
+    let state: string | undefined;
+    for (let i = 0; i < 300 && state !== "archived"; i++) {
+      state = (await branchViews(local, projectId)).find((b) => b.id === made[0]!.id)?.state;
+      if (state !== "archived") await new Promise((r) => setTimeout(r, 10));
+    }
+    expect(state).toBe("archived");
   });
 
   test("a deleted parent is SESSION_ENDED too", async () => {

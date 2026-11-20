@@ -306,7 +306,7 @@ export interface SessionBranchOps {
     req: { readonly txId: string; readonly author: string; readonly name: string; readonly from: string; readonly at: { readonly seq: number } },
   ): Effect.Effect<BranchView, FinError>;
   /** `branch.set {archived: true}` as the starter: a branch made for a session never recorded. */
-  archiveBranch?(projectId: string, req: { readonly txId: string; readonly author: string; readonly branch: string }): Effect.Effect<unknown, FinError>;
+  archiveBranch?(projectId: string, req: { readonly txId: string; readonly author: string; readonly branch: string; readonly session?: string }): Effect.Effect<unknown, FinError>;
   /** Whether `branch` (an id) is the source of an open `branchReview` (7B Task 11): no critic takes it as its root. */
   underReview?(projectId: string, branch: string): boolean;
   /** The head (seq and hash) of a branch under review, from a review plan of it (7B Task 12); undefined when none. */
@@ -340,14 +340,18 @@ export function registryBranchOps(
     resolveBranch: (projectId, ref) => registry.resolveBranch(projectId, ref),
     createBranch: (projectId, req) =>
       Effect.map(registry.history(projectId, "branchCreate", { projectId, ...req }, meta), (r) => (r as BranchCreated).branch),
-    archiveBranch: (projectId, req) =>
-      Effect.tap(registry.history(projectId, "branchSet", { projectId, ...req, archived: true }, meta), () => archived?.(projectId, req.branch) ?? Effect.void),
+    // The server's own cleanup of a failed record (#349): written by the system, limited to that
+    // branch, so a starter whose credential ended meanwhile (its parent's end) cannot block it.
+    archiveBranch: (projectId, { session, ...req }) => {
+      const sys: CallMeta = session === undefined ? meta : { actor: { kind: "system", session }, guard: { allowBranches: [req.branch] } };
+      return Effect.tap(registry.history(projectId, "branchSet", { projectId, ...req, archived: true }, sys), () => archived?.(projectId, req.branch) ?? Effect.void);
+    },
   };
 }
 
 /** A session whose record failed: the branch made for it archived, its directories removed (best effort). */
 function unmade(deps: { readonly store: AgentStore; readonly ops: SessionBranchOps; readonly ids: Ids }, projectId: string, id: string, author: string, branch: string | undefined): Effect.Effect<void> {
-  const archive = branch === undefined || deps.ops.archiveBranch === undefined ? Effect.void : Effect.ignore(deps.ops.archiveBranch(projectId, { txId: deps.ids.ulid(), author, branch }));
+  const archive = branch === undefined || deps.ops.archiveBranch === undefined ? Effect.void : Effect.ignore(Effect.tapError(deps.ops.archiveBranch(projectId, { txId: deps.ids.ulid(), author, branch, session: id }), (e) => Effect.sync(() => console.error(`finisherd: could not archive ${branch} of the failed session ${id}: ${e.code}`))));
   const dirs = Effect.promise(() => (deps.store.get(id) === undefined ? removeSessionDir(deps.store.root, id).catch(() => undefined) : Promise.resolve()));
   return Effect.andThen(archive, dirs);
 }
