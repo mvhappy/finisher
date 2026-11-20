@@ -9,10 +9,12 @@ Plan 7G Task 13: `jobs.submit` in the modes, the long-render rule live, the unli
 - Follow-ups in Gitea #20 (render minutes at one head) and #21 (plan sessions and plugin guards; separate branch after this merges).
 
 ## Next step
-- Fix or relax `agent-jobs-modes.test.ts` "plan_look_and_listen_with_cold_cache" (races the commit's background first-use pcm job; see Blockers), then rerun that file and finish the set: `pnpm test`, build:test, gates, `pnpm e2e`, `pnpm sandbox:suite`.
+- Run agent-jobs-modes.test.ts (the cold-cache test, alone and twice), then the landing full set
+  (cargo test, clippy, pnpm test, gates, e2e, sandbox:suite) on the merged head; land after c8.
 
 ## Blockers/questions
-- `plan_look_and_listen_with_cold_cache` (line 241) fails alone, same at 52da3324 and merged 070cc439: first `media.listen` reports sourcesFromCache 1, sourcesDecoded 0 (expected 0/1). Hypothesis (not confirmed): NODE-4's background first-use pcm job (c27c43117) warms the cache before listen runs on a quiet host.
+- None. The cold-cache test races the server's first-use pcm48 (NODE-4); fixed in the test
+  (Design 2026-11-20 under plan Task 13), not yet run.
 
 ## Last verification
 - 2026-11-19 on merged head 070cc439 (sp4c-edit-breadth 2e6883ca in): fmt, clippy -D warnings, fin-node build and build:test PASS; cargo test --workspace --no-fail-fast PASS (5349 passed, 0 failed, 5 ignored).

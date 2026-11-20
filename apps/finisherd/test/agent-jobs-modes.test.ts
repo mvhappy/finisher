@@ -234,11 +234,21 @@ describe("sessions on a server", () => {
   }, 120_000);
 
   test("plan_look_and_listen_with_cold_cache: no proxy or pcm cached, look and listen still succeed in plan", async () => {
-    const { projectId, as } = await setUp();
-    const { client } = await as("plan");
+    const { projectId, asset, as } = await setUp();
+    const { client, session: s } = await as("plan");
     const listened = await client.call("media.listen", { projectId });
     expect(code(listened), JSON.stringify(forbids(listened))).toBeUndefined();
-    expect(ok<{ stats: { sourcesFromCache: number; sourcesDecoded: number } }>(listened).stats).toMatchObject({ sourcesFromCache: 0, sourcesDecoded: 1 });
+    // Listen attaches the pcm48 the cache holds and decodes the rest; the server's own first-use
+    // pcm48 (NODE-4, the setUp's item on t2) may or may not have landed: one source either way.
+    const { stats } = ok<{ stats: { sourcesFromCache: number; sourcesDecoded: number } }>(listened);
+    expect(stats.sourcesFromCache + stats.sourcesDecoded).toBe(1);
+    // Cold by construction: first use never makes pcm16m, so this is the session's own media.pcm job.
+    const feed = ok<{ state: string; cached?: boolean; job?: string }>(await client.call("media.pcm", { projectId, asset, recipe: "pcm16m" }));
+    expect(feed).toMatchObject({ state: "ready" });
+    expect(feed.cached).toBeUndefined();
+    expect((await waitJob(client, feed.job!)).owner).toMatchObject({ kind: "agent", id: s.id });
+    // No proxy exists for this audio-only project (the proxy first-use finds nothing to proxy):
+    // the look draws from the original.
     const look = jobOf(await client.call("media.look", { projectId, at: ["1"], wait: false }));
     const done = await waitJob(client, look.id);
     // A host without a GPU adapter cannot draw (skipped there unless `FIN_REQUIRE_GPU=1`); the mode never refuses it.
