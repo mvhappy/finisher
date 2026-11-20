@@ -7,4 +7,4 @@ Parked-branch files touched (smallest additive edits): media.look.ts (resolveBra
 Next step: full set, land. Codex review: 2 test-coverage must-fixes, fixed (matte registration fixture, archived id via the real resolver).
 Follow-up filed: #351 (matte job dedupe key).
 Blockers/questions: none.
-Last verification: fin-store idem_* + lib ok; vitest media-idem-scope, asset-reprobe, media-matte ok; tsc ok.
+Last verification (8d28dc42): cargo test --workspace 604 ok + fin-workers flake (passes alone); clippy ok; pnpm test 343/345 + 2 flakes passing alone; gates 42/42; e2e ok.
