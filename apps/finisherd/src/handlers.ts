@@ -46,6 +46,7 @@ import { JobEngineTag } from "./jobs/layer.ts";
 import { chainJobs, jobHandlers } from "./jobs/rpc.ts";
 import { MediaCacheTag } from "./media/cache.ts";
 import { CapTokensTag, mediaUrl } from "./media/cap-tokens.ts";
+import { previewHandlers } from "./media/preview-rpc.ts";
 import { mediaCapabilities } from "./media/caps.ts";
 import { listen as mediaListen } from "./media/listen.ts";
 import { cacheProxyOf, render as mediaRender } from "./media/render.ts";
@@ -482,17 +483,13 @@ export const HandlersLive = FinRpcs.toLayer(
       "media.cache.status": () => guard("media.cache.status", mediaCache.status()),
       "media.cache.gc": ({ toGiB }) => guard("media.cache.gc", mediaCache.gc(toGiB)),
       // 6B-1 Task 17: a capability URL, with reach over the entry's projects (the chain checked `project.read`).
-      "media.url": (req, options) => guard("media.url", mediaUrl({ cache: mediaCache, tokens: capTokens }, principalOf(options), req)),
+      "media.url": (req, options) => guard("media.url", mediaUrl({ cache: mediaCache, tokens: capTokens, assets: mediaProxy?.assetUrls }, principalOf(options), req)),
       "media.probeDeep": (req, options) => guard("media.probeDeep", probeDeep({ ...mediaDeps, capabilities: capabilitiesOf }, ownerOf(options), req)),
       // 6B-1 Task 14: a proxy of a project asset, and the state of its tiers.
       "media.proxy": (req, options) => guard("media.proxy", proxiesOf((p) => p.request(ownerOf(options), req))),
       "media.proxy.status": (req, options) => guard("media.proxy.status", proxiesOf((p) => p.status(ownerOf(options), req))),
-      // 6B-1 Task 15: thumbnails at source times, or the filmstrip, of a video asset.
-      "media.thumbs": (req, options) =>
-        guard(
-          "media.thumbs",
-          mediaProxy?.thumbs === undefined ? Effect.fail(finError("SERVER_UNAVAILABLE", "thumbnails are not served here", { feature: "mediaThumbs" })) : mediaProxy.thumbs.request(ownerOf(options), req),
-        ),
+      // 6B-1 Task 15 thumbnails; 6F's preview frames, SVG verdicts and font URLs (`media/preview-rpc.ts`).
+      ...previewHandlers({ guard, media: mediaProxy, registry, svgChecks, ownerOf, principalOf }),
       // 6C Task 18: an asset's pcm48 or pcm16m feed.
       "media.pcm": (req, options) =>
         guard("media.pcm", mediaProxy?.pcm === undefined ? Effect.fail(finError("SERVER_UNAVAILABLE", "PCM feeds are not served here", { feature: "mediaPcm" })) : mediaProxy.pcm.request(ownerOf(options), req)),

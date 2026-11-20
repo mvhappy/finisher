@@ -720,3 +720,119 @@ fn warm_reads_stay_within_their_input_bound() {
         }
     }
 }
+
+/// The reads a [`Logged`] source saw.
+type ReadLog = Rc<std::cell::RefCell<Vec<(usize, i64, usize)>>>;
+
+/// A source that logs every read `(asset index, at, frames)` (assets sorted: gap, mo, st).
+struct Logged(Box<dyn PcmSource>, usize, ReadLog);
+
+impl PcmSource for Logged {
+    fn layout(&self) -> SourceLayout {
+        self.0.layout()
+    }
+
+    fn read(&mut self, at: i64, frames: usize, out: &mut Canonical) -> Result<(), CoreError> {
+        self.2.borrow_mut().push((self.1, at, frames));
+        self.0.read(at, frames, out)
+    }
+}
+
+/// Primes `m` for blocks of 128 in steps of `step` frames until done, checking that every
+/// step reads exactly what it wanted and at most `step` frames over all items; answers the
+/// steps taken.
+fn prime_all(m: &mut Mixer, log: &ReadLog, step: usize) -> usize {
+    let mut wants = vec![fin_audio::Want::default(); 16];
+    let mut steps = 0;
+    loop {
+        let n = m.prime_wants_into(128, step, &mut wants);
+        if n == 0 {
+            return steps;
+        }
+        let want: Vec<(usize, i64, usize)> = wants[..n]
+            .iter()
+            .filter(|w| w.frames > 0)
+            .map(|w| (w.source, w.at, w.frames))
+            .collect();
+        assert!(
+            want.iter().map(|w| w.2).sum::<usize>() <= step,
+            "a step of {step} wants {want:?}"
+        );
+        log.borrow_mut().clear();
+        let more = m.prime(128, step).unwrap();
+        assert_eq!(*log.borrow(), want, "step {steps} read what it wanted");
+        assert_eq!(more, m.prime_wants_into(128, step, &mut []) > 0);
+        steps += 1;
+        assert!(steps < 100_000, "priming never ends");
+    }
+}
+
+/// 6F × Batch X: priming and the pre-roll are one path. A prepared mixer whose items a range
+/// clips (stretched at 3/2 and 2 from a later grain region, under the pool; unstretched with
+/// effects) primes their pre-rolls in budgeted steps that read exactly their wants, and its
+/// renders are then the unprimed mix bit for bit; so are they after `Mixer::warm` ran part of
+/// the pre-roll before the pool was made and lent (warm, then lend).
+#[test]
+fn primed_pre_rolls_are_the_warm() {
+    let items = json!([
+        clip(
+            "c1",
+            "st",
+            "1",
+            "8",
+            "2",
+            json!({"effects": [eq("fx1"), compressor("fx2", 80.0)]})
+        ),
+        clip(
+            "c2",
+            "mo",
+            "2",
+            "7",
+            "1",
+            json!({"speed": "3/2", "effects": [gate("fx4")]})
+        ),
+        clip("c3", "gap", "3/2", "7", "0", json!({"speed": "2"})),
+    ]);
+    let p = project(track(items), None);
+    let plan = eval_audio(&p, "tl1", r("4"), r("5")).unwrap();
+    assert!(
+        plan.items
+            .iter()
+            .all(|it| it.pre_roll.as_ref().is_some_and(|pr| pr.from > pr.origin))
+    );
+    let want = mix(&plan, 48_000);
+    for (warm_first, step) in [(0, 512), (0, 128), (777, 512), (5_000, 1_024)] {
+        let log = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let srcs: BTreeMap<String, Box<dyn PcmSource>> = sources()
+            .into_iter()
+            .enumerate()
+            .map(|(i, (a, s))| (a, Box::new(Logged(s, i, log.clone())) as Box<dyn PcmSource>))
+            .collect();
+        let mut m = Mixer::new(&plan, srcs).unwrap();
+        if warm_first > 0 {
+            for _ in 0..2 {
+                assert!(
+                    !m.warm(warm_first).unwrap(),
+                    "a part of the pre-roll warmed"
+                );
+            }
+        }
+        m.prepare(128, step);
+        let steps = prime_all(&mut m, &log, step);
+        // Three pre-rolls of 24,000 to 24,512 frames (a stretched one's input more).
+        assert!(steps > 24_000 / step, "{steps} steps of {step}");
+        assert!(m.warm(step).unwrap(), "priming finished the pre-rolls");
+        let mut got = Stereo::default();
+        while got.l.len() < 48_000 {
+            let mut b = Stereo::silence(128.min(48_000 - got.l.len()));
+            m.render(&mut b).unwrap();
+            got.l.extend_from_slice(&b.l);
+            got.r.extend_from_slice(&b.r);
+        }
+        let same = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits());
+        assert!(
+            same(&got.l, &want.l) && same(&got.r, &want.r),
+            "warmed {warm_first}, primed in steps of {step}: not the unprimed mix"
+        );
+    }
+}
