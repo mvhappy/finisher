@@ -423,7 +423,9 @@ pub fn read_png_typed(path: &Path) -> (png::ColorType, Size, Vec<u8>) {
     let rgba = match info.color_type {
         // The worker writes a fully opaque frame as RGB (#362).
         png::ColorType::Rgb => buf
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .flat_map(|p| [p[0], p[1], p[2], 255])
             .collect(),
         png::ColorType::Rgba => buf,

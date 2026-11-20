@@ -10,7 +10,7 @@ use std::io::Write;
 
 /// Whether every pixel of an 8-bit RGBA buffer has alpha 255.
 pub fn opaque(rgba: &[u8]) -> bool {
-    rgba.chunks_exact(4).all(|p| p[3] == 255)
+    rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255)
 }
 
 /// Encodes `rgba` (8-bit RGBA, `width * height * 4` bytes) as a PNG into `w`.
@@ -23,7 +23,9 @@ pub fn encode<W: Write>(
     let rgb;
     let (colour, data) = if opaque(rgba) {
         rgb = rgba
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .flat_map(|p| [p[0], p[1], p[2]])
             .collect::<Vec<u8>>();
         (png::ColorType::Rgb, rgb.as_slice())
@@ -79,7 +81,9 @@ mod tests {
         buf.truncate(info.buffer_size());
         let rgba = match info.color_type {
             png::ColorType::Rgb => buf
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .flat_map(|p| [p[0], p[1], p[2], 255])
                 .collect(),
             png::ColorType::Rgba => buf,
