@@ -86,9 +86,9 @@ const look = (frames: unknown[]) => ({ ok: true, output: { exit: 0, stdout: { ti
 describe("which results name frames", () => {
   test("fin look, fin job show and fin wait shapes; nothing else", () => {
     const f = { at: "62/5", file: "/p/workspace/shared/look/a.png", width: 4, height: 2 };
-    expect(framesIn(look([f]))).toEqual([{ file: f.file, at: "62/5" }]);
-    expect(framesIn({ ok: true, output: { exit: 0, stdout: { id: "j1", result: { frames: [f] } } } })).toEqual([{ file: f.file, at: "62/5" }]);
-    expect(framesIn({ ok: true, output: { exit: 0, stdout: { jobs: [{ result: { frames: [f] } }, { result: null }] } } })).toEqual([{ file: f.file, at: "62/5" }]);
+    expect(framesIn(look([f]))).toEqual([{ file: f.file, at: "62/5", width: 4, height: 2 }]);
+    expect(framesIn({ ok: true, output: { exit: 0, stdout: { id: "j1", result: { frames: [f] } } } })).toEqual([{ file: f.file, at: "62/5", width: 4, height: 2 }]);
+    expect(framesIn({ ok: true, output: { exit: 0, stdout: { jobs: [{ result: { frames: [f] } }, { result: null }] } } })).toEqual([{ file: f.file, at: "62/5", width: 4, height: 2 }]);
     expect(framesIn({ ok: false, output: look([f]).output })).toBeUndefined();
     expect(framesIn({ ok: true, output: { ...look([f]).output, stdoutTruncated: true } })).toBeUndefined();
     expect(framesIn({ ok: true, output: { exit: 0, stdout: "frames: a.png" } })).toBeUndefined();
@@ -197,6 +197,38 @@ describe("attaching a result's frames", () => {
     expect(lines[9]).toContain("not shown (a result shows its first 8 frames)");
     expect(lines).toHaveLength(11);
     expect(await attachImages(CTX, "c2", { ok: true, output: { exit: 0, stdout: {} } }, p.reader)).toBeUndefined();
+  });
+});
+
+describe("a frame over the byte cap names a size that fits (#362)", () => {
+  const TODAY = "larger than the image limit; call fin look again with a smaller --size of the same aspect";
+  const big: FrameReader = { read: async () => ({ refused: "tooLarge" }) };
+  const labelFor = async (frame: Record<string, unknown>) => (await attachImages(CTX, "c1", look([{ file: "workspace/shared/look/f0.png", ...frame }]), big))!;
+  const hinted = (label: string) => /e\.g\. --size (\d+)x(\d+)\)$/.exec(label.split("\n")[1]!);
+
+  test("a 16:9 default look: the same aspect at most bytes/4.1 pixels, sides rounded down", async () => {
+    const att = await labelFor({ width: 2000, height: 1125 });
+    expect(att.label.split("\n")[1]).toBe(`Frame 1: workspace/shared/look/f0.png: not shown (${TODAY}, e.g. --size 1305x734)`);
+    expect(att.refs).toEqual([]);
+  });
+
+  test("portrait keeps its aspect and stays under the pixel budget", async () => {
+    const m = hinted((await labelFor({ width: 852, height: 2000 })).label)!;
+    const [w, h] = [Number(m[1]), Number(m[2])];
+    expect(w * h).toBeLessThanOrEqual(IMAGE_LIMITS.bytes / 4.1);
+    expect(Math.abs(w / h - 852 / 2000)).toBeLessThan(0.01);
+  });
+
+  test("unusable or already-small dimensions keep today's text", async () => {
+    for (const frame of [{}, { width: 0, height: 1125 }, { width: 2000.5, height: 1125 }, { width: "2000", height: 1125 }, { width: 2000 }, { width: -4, height: 2 }, { width: 900, height: 900 }]) {
+      expect((await labelFor(frame)).label.split("\n")[1], JSON.stringify(frame)).toBe(`Frame 1: workspace/shared/look/f0.png: not shown (${TODAY})`);
+    }
+  });
+
+  test("other refusals are unchanged", async () => {
+    const gone: FrameReader = { read: async () => ({ refused: "notFound" }) };
+    const att = (await attachImages(CTX, "c1", look([{ file: "workspace/shared/look/f0.png", width: 2000, height: 1125 }]), gone))!;
+    expect(att.label.split("\n")[1]).toBe("Frame 1: workspace/shared/look/f0.png: not shown (not found)");
   });
 });
 
