@@ -378,3 +378,10 @@ beside `reviewLink.bind` (so `handlers.ts` changes by one line); a forged payloa
 dropped by the schema (ignored, not refused); an author's item whose branch keeps moving while
 `tryAutoMerge` plans it again is `replanNeeded`, not a trigger failure; a rejection on an author's
 item whose heads keep moving keeps its drops and leaves the snapshot (the item reads stale).
+**Changed after the independent review (2026-11-20):** strictness also reads the agent store
+(`session_txs` session ids of the root, a late-bound port; unbound = none), one rule for every
+reader, the plan side cut at the snapshot; a fresh-plan check makes a decision, rejection or merge
+whose origins now carry another author's entry `REVIEW_STALE {reason: scopeChanged}`; the archive
+re-reads live writers after its `branchSet` and un-archives when one joined, and a co-writer join
+refuses an archived root (`BRANCH_ARCHIVED`); a read that cannot be planned again answers
+`stale: true` without a plan. Follow-up: re-derivation re-checks coverage right before opening.
