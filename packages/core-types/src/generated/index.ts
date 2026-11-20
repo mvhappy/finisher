@@ -480,6 +480,9 @@ export type Op =
   | (AssetReprobe & {
       op: "asset.reprobe";
     })
+  | (AssetUpdate & {
+      op: "asset.update";
+    })
   | (TrackRestore & {
       op: "track.restore";
     })
@@ -723,6 +726,34 @@ export type TransitionKind = "crossfade" | "dissolve";
  */
 export type TrackKind = "video" | "audio" | "caption";
 /**
+ * What an asset is: `media` (video and/or audio; every pre-4C asset), `image`, `svg`,
+ * `lottieTemplate` (a dotLottie template with replaceable slots), `font`, `lut` (a `.cube`
+ * colour lookup table), or `matte` (schema 7: a greyscale video whose luma is a mask's alpha,
+ * carrying `duration` and `video` like `media`; sub-project 6 spec §11.3).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AssetKind".
+ */
+export type AssetKind = "media" | "image" | "svg" | "lottieTemplate" | "font" | "lut" | "matte";
+/**
+ * Where a pinned file comes from: a catalog entry's style (at the catalog version that
+ * pinned it), or an imported font asset.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FontSource".
+ */
+export type FontSource =
+  | {
+      catalog: string;
+      entry: string;
+      style: string;
+      type: "catalog";
+    }
+  | {
+      asset: string;
+      type: "asset";
+    };
+/**
  * One item on a track. On the wire the body's `kind` and fields and the common fields sit
  * next to `id`, `start` and `duration` (both are flattened).
  *
@@ -838,24 +869,6 @@ export type Item1 =
       kind: "nested";
       sourceIn: Rational;
       timeline: string;
-    };
-/**
- * Where a pinned file comes from: a catalog entry's style (at the catalog version that
- * pinned it), or an imported font asset.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "FontSource".
- */
-export type FontSource =
-  | {
-      catalog: string;
-      entry: string;
-      style: string;
-      type: "catalog";
-    }
-  | {
-      asset: string;
-      type: "asset";
     };
 /**
  * An edit intent (content `txIntent`): the transactions as committed (an edit's one tx, or a
@@ -1204,16 +1217,6 @@ export type ChangeKind = "added" | "removed" | "updated";
  */
 export type EntityKind =
   "asset" | "track" | "timeline" | "item" | "transition" | "link" | "marker" | "bin" | "effect" | "style" | "font";
-/**
- * What an asset is: `media` (video and/or audio; every pre-4C asset), `image`, `svg`,
- * `lottieTemplate` (a dotLottie template with replaceable slots), `font`, `lut` (a `.cube`
- * colour lookup table), or `matte` (schema 7: a greyscale video whose luma is a mask's alpha,
- * carrying `duration` and `video` like `media`; sub-project 6 spec §11.3).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "AssetKind".
- */
-export type AssetKind = "media" | "image" | "svg" | "lottieTemplate" | "font" | "lut" | "matte";
 /**
  * How a caption's words animate (schema 7, plan 6D Decision 19): `none`, `pop` (the spoken
  * word bumps in scale), `karaoke` (spoken words take the highlight), `fade` (each word fades
@@ -2773,6 +2776,64 @@ export type ParamType =
       type: "assetRef";
     };
 /**
+ * The kinds of entity a patch upserts or removes, in the order a patch lists them.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PatchKind".
+ */
+export type PatchKind = "asset" | "bin" | "style" | "timeline" | "track" | "item";
+/**
+ * What a record does (spec §4.2). Sub-project 4A writes only edits; 4B adds the rest up to
+ * `branchSet`; 5E adds `drop` (durable rejections, sub-project 5 spec §8.3).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RecordKind".
+ */
+export type RecordKind =
+  "edit" | "undo" | "redo" | "merge" | "cherryPick" | "revert" | "checkpoint" | "branch" | "branchSet" | "drop";
+/**
+ * One entity's whole value after a change, tagged by `kind`. An item names its track, a track
+ * its timeline; a track lists its items and a timeline its tracks by id, in order.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Upsert".
+ */
+export type Upsert =
+  | {
+      id: string;
+      kind: "asset";
+      value: Asset;
+    }
+  | {
+      id: string;
+      kind: "bin";
+      value: Bin;
+    }
+  | {
+      id: string;
+      kind: "style";
+      value: CaptionStyle;
+    }
+  | {
+      id: string;
+      kind: "timeline";
+      tracks: string[];
+      value: PatchTimeline;
+    }
+  | {
+      id: string;
+      items: string[];
+      kind: "track";
+      timeline: string;
+      value: PatchTrack;
+    }
+  | {
+      id: string;
+      kind: "item";
+      track: string;
+      value: Item;
+    };
+/**
  * A feed's channels: one, or two interleaved `L R`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -2843,15 +2904,6 @@ export type PurgeSelector =
   | {
       before: number;
     };
-/**
- * What a record does (spec §4.2). Sub-project 4A writes only edits; 4B adds the rest up to
- * `branchSet`; 5E adds `drop` (durable rejections, sub-project 5 spec §8.3).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "RecordKind".
- */
-export type RecordKind =
-  "edit" | "undo" | "redo" | "merge" | "cherryPick" | "revert" | "checkpoint" | "branch" | "branchSet" | "drop";
 /**
  * A root's state (Decision 17): `online` carries the identity measured now (its key may
  * differ from the stored one when the change was confirmed harmless); every other state
@@ -4348,6 +4400,60 @@ export interface AssetReprobe {
   video?: VideoInfo;
 }
 /**
+ * `asset.update`: asset `id` now points at `path` with what probing it found.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AssetUpdate".
+ */
+export interface AssetUpdate {
+  audio?: AudioInfo;
+  duration?: Rational;
+  fingerprint: string;
+  font?: FontFile;
+  id: string;
+  image?: ImageInfo;
+  /**
+   * What the new file probed as; it must be the asset's kind (`kindChanged`).
+   */
+  kind: AssetKind;
+  lottie?: LottieInfo;
+  lut?: LutInfo;
+  path: string;
+  /**
+   * Internal (an inverse's): the font pins to put back as they were, by key.
+   */
+  pins?: {
+    [k: string]: FontPin;
+  };
+  video?: VideoInfo;
+}
+/**
+ * One face of one exact file: `face` is the index inside a collection (0 for a single font).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FontPin".
+ */
+export interface FontPin {
+  face: number;
+  family: string;
+  format: FontFormat;
+  italic: boolean;
+  /**
+   * ISO 15924 script codes the face covers (as `fin_text::font_info` reports them).
+   */
+  scripts: string[];
+  /**
+   * The whole file's SHA-256, 64 lowercase hex digits.
+   */
+  sha256: string;
+  /**
+   * The file's size in bytes.
+   */
+  size: number;
+  source: FontSource;
+  weight: number;
+}
+/**
  * `track.restore` (internal): puts `track` back on `timeline` at `index`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -4712,32 +4818,6 @@ export interface FontPinOp {
   fallback?: number;
   key: string;
   pin: FontPin;
-}
-/**
- * One face of one exact file: `face` is the index inside a collection (0 for a single font).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "FontPin".
- */
-export interface FontPin {
-  face: number;
-  family: string;
-  format: FontFormat;
-  italic: boolean;
-  /**
-   * ISO 15924 script codes the face covers (as `fin_text::font_info` reports them).
-   */
-  scripts: string[];
-  /**
-   * The whole file's SHA-256, 64 lowercase hex digits.
-   */
-  sha256: string;
-  /**
-   * The file's size in bytes.
-   */
-  size: number;
-  source: FontSource;
-  weight: number;
 }
 /**
  * `font.unpin`: drops pin `key`.
@@ -10565,6 +10645,84 @@ export interface ParamSpec {
   unit?: string | null;
 }
 /**
+ * The project's own fields: a `Project` without its assets, bins and styles (entities of their
+ * own) and with its timelines as ids, the main one first.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PatchProject".
+ */
+export interface PatchProject {
+  fonts?: Fonts;
+  id: string;
+  name: string;
+  rate: Rational;
+  schemaVersion: number;
+  timelines: string[];
+}
+/**
+ * One committed record as a patch (`patches.subscribe`'s element): `rev` and `txId` let a
+ * client match its own commit; `branch` is the branch that holds the record (an ancestor's
+ * below a fork, as `CommittedTx.tx.branch`); `kind` is the record's kind, omitted for an
+ * `edit`. A `resync` record carries no values: its patch was too large to send, and the
+ * client reads `snapshot.get` instead. Empty parts are omitted.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PatchRecord".
+ */
+export interface PatchRecord {
+  author: string;
+  branch: string;
+  kind?: RecordKind;
+  project?: PatchProject;
+  removes?: Removed[];
+  resync?: boolean;
+  rev: number;
+  txId: string;
+  upserts?: Upsert[];
+}
+/**
+ * An entity the change took out.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Removed".
+ */
+export interface Removed {
+  id: string;
+  kind: PatchKind;
+}
+/**
+ * A `Timeline` without its tracks (the upsert lists their ids): the same fields, the same JSON.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PatchTimeline".
+ */
+export interface PatchTimeline {
+  id: string;
+  markers?: Marker[];
+  name: string;
+  rate: Rational;
+  resolution: Resolution;
+}
+/**
+ * A `Track` without its items (the upsert lists their ids): the same fields, the same JSON.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PatchTrack".
+ */
+export interface PatchTrack {
+  /**
+   * Decibels.
+   */
+  gain?: number;
+  id: string;
+  kind: TrackKind;
+  lock?: boolean;
+  mute?: boolean;
+  name: string;
+  solo?: boolean;
+  transitions?: Transition[];
+}
+/**
  * The backend that decoded the source, and its class.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -10743,12 +10901,13 @@ export interface PluginCommandRunResult {
    */
   dryRun?: boolean;
   /**
-   * The proposed ops (dry run, conflict).
+   * The proposed ops (dry run, conflict, a transaction with no ops: `[]`).
    */
   ops?: Op[];
   outcome: CommandOutcome;
   /**
-   * The committed revision; for a dry run or a conflict, the revision the plugin saw.
+   * The committed revision; for a dry run, a conflict or a transaction with no ops, the
+   * revision the plugin saw.
    */
   rev?: number;
   /**
@@ -10791,8 +10950,8 @@ export interface PluginContext {
 export interface PluginDirs {
   /**
    * The caller's `pluginData` directory, only when `fs pluginData` is granted (spec §5.1):
-   * `plugins/data/@pub/name/<projectId|_>/` for uniform `person`/`system` rights, else
-   * `plugins/authdata/@pub/name/<projectId|_>/<authorityKey>/`.
+   * `plugins/pdata/@pub/name/<projectId|_>/<holder>/`, the holder being the server's owner
+   * (people and host work), the caller's agent session tree, or its credential (arch D53).
    */
   data?: string;
   /**
@@ -13091,4 +13250,4 @@ export interface WriteGuard {
 /**
  * The schema version of the model and ops (fin-core's `SCHEMA_VERSION`): a client's `Tx.schemaVersion`.
  */
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;

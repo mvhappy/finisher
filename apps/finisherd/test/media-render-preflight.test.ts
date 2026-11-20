@@ -198,8 +198,24 @@ describe("confinement by file identity (Task 14 review)", () => {
     const dir = join(base, "project");
     const sibling = join(base, "Project");
     mkdirSync(dir);
-    mkdirSync(sibling);
-    if (statSync(dir).ino === statSync(sibling).ino) return; // a case-insensitive volume: one folder
+    let oneFolder = false;
+    try {
+      mkdirSync(sibling);
+      oneFolder = statSync(dir).ino === statSync(sibling).ino;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+      oneFolder = true; // a case-insensitive volume (APFS's default): `Project` is `project`
+    }
+    if (oneFolder) {
+      // Here `Project` is the project folder itself, spelled otherwise: a confined export there
+      // passes, and its commit walks from the project's real root, never from the other spelling.
+      const st = statSync(dir, { bigint: true });
+      expect(statSync(sibling, { bigint: true }).ino).toBe(st.ino);
+      const there = await exportDestination(dir, join(sibling, "x.mp4"), "export", "x", false, [], { confine: true });
+      expect(there.problem).toBeUndefined();
+      expect(there.confined).toEqual({ root: realpathSync(dir), rootId: `${st.dev}:${st.ino}`, path: join(realpathSync(dir), "x.mp4") });
+      return;
+    }
     const before = process.env.FIN_TEST_FOLD_PATHS;
     process.env.FIN_TEST_FOLD_PATHS = "1";
     vi.resetModules();

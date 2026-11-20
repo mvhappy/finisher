@@ -32,6 +32,10 @@ export interface OpenOptions {
   readonly role?: string;
   readonly base?: string;
   readonly root?: string;
+  /** A child's: its parent session (arch D42: a parent that writes `root` lets it join), the top of its tree and its depth. */
+  readonly parent?: string;
+  readonly rootSession?: string;
+  readonly depth?: number;
   /** The scripted `fake` harness (a test-hooks build with `FIN_TEST_HOOKS=1`) instead of the built-in one. */
   readonly harness?: "builtin" | "fake";
   /** A child of this session (7G Task 6's reach tests): recorded as its parent's, one level down. */
@@ -54,7 +58,7 @@ export async function open(core: AgentCore, starter: NdjsonClient, projectId: st
         createdBy: { principal: { kind: "local", id: "local" } },
         ...(o.base === undefined ? {} : { base: o.base }),
         ...(o.root === undefined ? {} : { root: o.root }),
-        ...(o.parent === undefined ? {} : { parent: o.parent, rootSession: o.parent, depth: 1 }),
+        ...(o.parent === undefined ? {} : { parent: o.parent, rootSession: o.rootSession ?? o.parent, depth: o.depth ?? 1 }),
       },
       LOCAL,
     ),

@@ -17,7 +17,10 @@
 //   then the session side (`sessionSide`): `notAuto` (not, or no longer, an `auto` session),
 //   `policyOff`, `roleNotAdmitted` (`branch_policy.autoMerge.roles`; absent: every role),
 //   `notOwnBranch` (the item's source must be the event's branch and the session's own root:
-//   never a child's or a critic's branch), `targetNotAllowed` (the item's target must be the
+//   never a child's or a critic's branch; and the item must be the session's own author's, arch
+//   D42 #307: on a root co-writers share, each writer's item covers its own records, and an
+//   author-less item, a person's whole-branch review, is never a session's), `targetNotAllowed`
+//   (the item's target must be the
 //   policy's `into`, default `main`), `approvalOpen`, `overBudget` (the runtime's `Budget`:
 //   held amounts and the day's money count); then `hookBlocked` (7F's `PreMerge` and `BranchReady`
 //   hooks, `hooks/review.ts`: a `BranchReady` block, then a `PreMerge` block, with the item) and
@@ -44,6 +47,7 @@ import { type AutoMergeRefusal, newestVerdict, storedVerdicts, tryAutoMerge, typ
 import { AUTO_MERGE_AVAILABLE } from "../reviews/policy.ts";
 import type { Reviews } from "../reviews/service.ts";
 import { CRITIC_ROLE, type OutcomeTracker } from "./outcomes.ts";
+import { sessionAuthor } from "./reach.ts";
 import type { BranchReady } from "./review-link.ts";
 import type { AgentStore } from "./store.ts";
 
@@ -106,6 +110,7 @@ function sessionSide(deps: AutoMergeTriggerDeps, ev: BranchReady, item: ReviewIt
   const roles = policy.autoMerge.roles;
   if (roles !== undefined && !roles.includes(s.role)) return "roleNotAdmitted";
   if (item.projectId !== s.projectId || s.rootBranch === undefined || item.source !== s.rootBranch || ev.branch !== item.source) return "notOwnBranch";
+  if (item.author !== sessionAuthor(s)) return "notOwnBranch";
   if (item.kind !== "branchReview" || item.target !== (policy.autoMerge.into ?? AUTO_MERGE_DEFAULT_INTO)) return "targetNotAllowed";
   if (deps.store.approvals(s.id).some((a) => a.status === "open")) return "approvalOpen";
   if (deps.budgetSpent(s) !== null) return "overBudget";

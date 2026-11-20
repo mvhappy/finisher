@@ -16,6 +16,7 @@ import type { CallGate, ProviderSession } from "../src/agent/adapter.ts";
 import { COMPACTION_PROMPT, COMPACTION_PROMPT_ID, SUMMARY_HEADER, summaryMessage } from "../src/agent/builtin/compact.ts";
 import { type ModelClient, type ModelResult, type ModelStreamEvent, openrouterClient } from "../src/agent/builtin/compat.ts";
 import { BuiltinAdapter, type BuiltinDeps, LOOP_LIMITS } from "../src/agent/builtin/loop.ts";
+import { fixedGateway } from "../src/secrets/gateway.ts";
 import { historyFromNodes } from "../src/agent/builtin/loop-history.ts";
 import { TOOL_DEFS } from "../src/agent/builtin/tools.ts";
 import type { ModelMessage, ModelRequest, ToolCall } from "../src/agent/builtin/request.ts";
@@ -89,13 +90,13 @@ async function harness(replies: readonly FakeResponse[]) {
   const clock = manualClock(Date.now());
   const control = openControlStore(dir, { serverId: "sid", checkpoint: false });
   const client = openrouterClient({ testBaseUrl: server.baseUrl, cachingFor: () => "none", clock });
-  const gateway = { withKey: <A>(_p: string, _s: string, f: (key: string) => Promise<A>) => f("sk-or-v1-test") };
+  const gateway = fixedGateway(() => client, "sk-or-v1-test");
   const tool = new FinTool();
   const open = () => {
     const store = new AgentStore(control, dir, clock, systemIds(clock));
     const journal = new AgentJournal({ diagnostics: stores.diag, traces: stores.traces, store, ids: systemIds(clock), clock });
     // Every node's payload, its blob read (`wiring.ts`), as the server rebuilds a conversation.
-    const adapter = BuiltinAdapter({ catalogue: CATALOGUE, finPath: "/x", client: () => client, gateway, nodes: (sid) => allNodes(store, sid) });
+    const adapter = BuiltinAdapter({ catalogue: CATALOGUE, finPath: "/x", gateway, nodes: (sid) => allNodes(store, sid) });
     return { store, h: makeRuntime({ store, control }, adapter, { clock, journal, tools: { builtin: tool }, pricing: cataloguePricing(CATALOGUE) }) };
   };
   let live = open();
@@ -396,7 +397,7 @@ function scripted(replies: Reply[]): ModelClient & { requests: ModelRequest[] } 
 const openGate: CallGate = { beforeCall: () => ({ ok: true }), release: () => {} };
 
 async function drive(client: ModelClient, nodes?: BuiltinDeps["nodes"], gate: CallGate = openGate) {
-  const adapter = BuiltinAdapter({ catalogue: CATALOGUE, finPath: "/x", client: () => client, ...(nodes === undefined ? {} : { nodes }) });
+  const adapter = BuiltinAdapter({ catalogue: CATALOGUE, finPath: "/x", gateway: fixedGateway(() => client), ...(nodes === undefined ? {} : { nodes }) });
   const scope = await Effect.runPromise(Scope.make());
   cleanups.push(() => Effect.runPromise(Scope.close(scope, Exit.void)));
   const session: ProviderSession = await Effect.runPromise(

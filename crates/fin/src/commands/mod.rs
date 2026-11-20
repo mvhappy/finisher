@@ -160,6 +160,50 @@ pub fn author() -> String {
 /// What an agent session's `fin` sends as the author: the server replaces it with the session's.
 pub const AGENT_AUTHOR: &str = "agent";
 
+/// Whether the server stamps this `fin`'s author (it writes for a credential: `FIN_CREDENTIAL`
+/// names an agent or MCP credential), so the author fin sends is not the one its records carry.
+pub(crate) fn author_stamped() -> bool {
+    #[cfg(test)]
+    if let Some(stamped) = STAMPED.get() {
+        return stamped;
+    }
+    std::env::var_os(crate::auth::CREDENTIAL_ENV).is_some_and(|v| !v.is_empty())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A unit test's [`author_stamped`], per test thread (the environment is the process's).
+    pub(crate) static STAMPED: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// `IDEM_KEY_REUSED` when `committed`, the record a key names, is another author's than
+/// `author`, the one this `fin` sends (D3, #305): the store's answer to the same request,
+/// `details {txId, rev, author, requestedAuthor}`. `None` when the record is this author's, when
+/// either author is empty, or when the server stamps this `fin`'s author ([`author_stamped`]:
+/// fin cannot tell; #339 asks the owner whether `auth.whoami` should name it).
+pub(crate) fn another_authors(committed: &CommittedTx, author: &str) -> Option<CoreError> {
+    let theirs = committed.tx.author.as_str();
+    if author_stamped() || author.is_empty() || theirs.is_empty() || author == theirs {
+        return None;
+    }
+    Some(
+        CoreError::new(
+            "IDEM_KEY_REUSED",
+            format!(
+                "--idem-key {} was already used by another author at rev {}",
+                committed.tx.tx_id, committed.rev
+            ),
+        )
+        .with_details(json!({
+            "txId": committed.tx.tx_id,
+            "rev": committed.rev,
+            "author": theirs,
+            "requestedAuthor": author,
+        }))
+        .with_fix("use a new --idem-key: this one is another author's"),
+    )
+}
+
 /// One write command's input, as typed flags or as a `batch` line.
 #[derive(Debug, Clone)]
 pub enum Write {
@@ -433,3 +477,6 @@ mod builder_tests;
 
 #[cfg(test)]
 mod error_bound_tests;
+
+#[cfg(test)]
+mod idem_author_tests;

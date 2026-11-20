@@ -7,7 +7,7 @@ use std::time::Instant;
 use super::manifest::Manifest;
 use super::planned::{Planned, Point};
 use super::state::{self, ObservePlan, Observed, Seen, State};
-use super::{CompactReport, OVERTAKEN, REPLAN, RETRY, Step, TRIGGER, finish, pack, view};
+use super::{CompactReport, OVERTAKEN, REPLAN, RETRY, Step, TRIGGER, cleanup, finish, pack, view};
 use crate::names::ManifestName;
 use crate::{Store, StoreAccess, StoreError, db};
 
@@ -32,11 +32,13 @@ fn unpacked(store: &Store, branch: &str) -> usize {
 fn cannot_run(store: &mut Store) -> Option<String> {
     if let Some(r) = store.read_only() {
         store.compact.seen.clear();
+        store.compact.orphans.clear();
         return Some(format!("the project is read-only ({})", r.code()));
     }
     // In memory only: every write and delete takes the full check first.
     if let Err(e) = store.export.lease.quick_check() {
         store.compact.seen.clear();
+        store.compact.orphans.clear();
         return Some(e.message);
     }
     None
@@ -117,7 +119,13 @@ pub(crate) fn run_with<A: StoreAccess>(
     };
     let read = observe.read();
     planned.at(Point::CompactList);
-    match with!(access, |s| state::observe(s, &planned, read, now, now_ms))? {
+    match with!(access, |s| {
+        let o = state::observe(s, &planned, read, now, now_ms)?;
+        if o == Observed::Listed {
+            cleanup::note_orphans(s, now);
+        }
+        Ok::<_, StoreError>(o)
+    })? {
         Observed::Listed => {}
         Observed::Unlisted => return Ok(Some(report)),
         Observed::Overtaken => {
@@ -140,6 +148,60 @@ pub(crate) fn run_with<A: StoreAccess>(
         if with!(access, |s| phase2_done(s, &mut report, name, step, now))? {
             stopped = true;
             break;
+        }
+    }
+    // Cleanup (`cleanup`): abandoned manifests past another grace period, then orphan packs.
+    for (name, m) in with!(access, |s| cleanup::expired(s, now)) {
+        if units == 0 || stopped {
+            break;
+        }
+        units -= 1;
+        let mut deleted = 0;
+        let step = cleanup::remove_abandoned(access, &planned, &name, &m, &mut deleted)?;
+        report.deleted += deleted;
+        let Some(step) = step else {
+            return Ok(None);
+        };
+        stopped = with!(access, |s| cleanup::removed(
+            s,
+            &mut report,
+            &name,
+            step,
+            now
+        ))?;
+    }
+    for branch in with!(access, |s| cleanup::orphan_branches(s, now)) {
+        if units == 0 || stopped {
+            break;
+        }
+        units -= 1;
+        let mut deleted = 0;
+        let step = cleanup::orphans(access, &planned, &branch, now, &mut deleted)?;
+        report.deleted += deleted;
+        let Some(step) = step else {
+            return Ok(None);
+        };
+        match step {
+            // What is left of the branch's orphans was kept: looked at again later.
+            Step::Done(()) | Step::Gone | Step::Abandon(_) => {
+                with!(access, |s| cleanup::keep_until(s, &branch, now + RETRY));
+            }
+            Step::Wait(why) => {
+                with!(access, |s| cleanup::keep_until(s, &branch, now + RETRY));
+                report.waiting.push((branch.clone(), why));
+            }
+            Step::Stopped(why) => {
+                report.skipped = Some(why);
+                with!(access, |s| {
+                    s.compact.seen.clear();
+                    s.compact.orphans.clear();
+                });
+                stopped = true;
+            }
+            Step::Overtaken => {
+                report.skipped = Some(OVERTAKEN.into());
+                stopped = true;
+            }
         }
     }
     for branch in with!(access, |s| db::branches(&s.conn))? {
@@ -195,7 +257,11 @@ pub(crate) fn due_with<A: StoreAccess>(
         if state::observe(s, &planned, read, now, now_ms)? != Observed::Listed {
             return Ok(false);
         }
-        if !ready(s, now).is_empty() {
+        cleanup::note_orphans(s, now);
+        if !ready(s, now).is_empty()
+            || !cleanup::expired(s, now).is_empty()
+            || !cleanup::orphan_branches(s, now).is_empty()
+        {
             return Ok(true);
         }
         for branch in db::branches(&s.conn)? {
@@ -239,12 +305,14 @@ fn phase2_done(
             state::set_abandoned(store, &all)?;
             if let Some(s) = store.compact.seen.get_mut(&name) {
                 s.state = State::Abandoned(why.clone());
+                s.abandoned_at = Some(now);
             }
             report.abandoned.push((label, why));
         }
         Step::Stopped(why) => {
             report.skipped = Some(why);
             store.compact.seen.clear();
+            store.compact.orphans.clear();
             return Ok(true);
         }
         Step::Overtaken => {

@@ -219,7 +219,7 @@ export class Runtime extends RuntimeEngine {
     return attempt(async () => {
       this.#guard();
       const plan = await this.deps.planner.plan(req, by, parent);
-      const child: ChildOpen | undefined = parent === undefined ? undefined : this.subagents.childOf(parent);
+      const child: ChildOpen | undefined = parent === undefined ? undefined : this.subagents.childOf(parent, { coWriter: req.coWriter === true, mode: plan.mode });
       // A child's budget is carved from its parent's remaining (7B Decision 22, `carve.ts`); the
       // parent's `Budget` puts its limits in the ledger first. Re-checked as the child is recorded.
       if (parent !== undefined) this.budget(parent);

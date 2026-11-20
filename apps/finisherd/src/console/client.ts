@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { b64u, canonicalEndpoint, helloProof, nonce, proveMac, sameMac } from "../auth/crypto.ts";
 import { authDir, KEY_FILES, readKeyFile } from "../auth/keys.ts";
 import { infoPath } from "../config.ts";
+import { SERVER_PROTOCOL } from "../protocol-range.ts";
 import { type Exit, NdjsonClient } from "./ndjson.ts";
 
 /** A server or console error, as printed. */
@@ -44,6 +45,15 @@ const untrusted = (reason: string) =>
     "the server at this socket did not prove it is this Finisher server",
     { reason },
     "Another program may be using the server's socket. Stop it, start finisherd again, then try again.",
+  );
+
+/** The server answered a version this console does not speak: the running server is of another release. */
+const mismatch = (version: unknown) =>
+  consoleError(
+    "PROTOCOL_MISMATCH",
+    `the running Finisher server speaks protocol ${typeof version === "number" ? version : "(none)"}, this command ${SERVER_PROTOCOL.max}`,
+    { server: typeof version === "number" ? version : null, client: SERVER_PROTOCOL.max },
+    "The Finisher server still running is of another release than this command: restart the Finisher server, then try again.",
   );
 
 interface Info {
@@ -109,9 +119,13 @@ export async function connectConsole(serverData: string): Promise<ConsoleConnect
       env: info.envId,
       endpoint,
       credential: { kind: "console" },
+      protocol: SERVER_PROTOCOL,
     });
     if (!hello.ok) throw untrusted("helloFailed");
-    const answer = hello.value as { envId?: string; endpoint?: string; serverNonce?: string; proof?: string };
+    const answer = (typeof hello.value === "object" && hello.value !== null ? hello.value : {}) as { protocolVersion?: unknown; envId?: string; endpoint?: string; serverNonce?: string; proof?: string };
+    // The version before the proof (arch D39): another one is a server of another release.
+    const version = answer.protocolVersion;
+    if (typeof version !== "number" || version < SERVER_PROTOCOL.min || version > SERVER_PROTOCOL.max) throw mismatch(version);
     if (answer.envId !== info.envId) throw untrusted("envMismatch");
     if (answer.endpoint !== endpoint) throw untrusted("endpointMismatch");
     const serverNonce = answer.serverNonce === undefined ? null : b64u.decode(answer.serverNonce);
