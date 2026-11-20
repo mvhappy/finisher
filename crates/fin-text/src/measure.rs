@@ -4,7 +4,11 @@
 //! allows there): a greedy breaker adds words to a line while the line still fits, and each
 //! candidate line is shaped on its own with `Wrap::None`, `Shaping::Advanced`, no hinting and
 //! the request's alignment inside `max_width`. A word wider than `max_width` takes a line of
-//! its own and overflows.
+//! its own and overflows. **Lines stop at `max_lines + 1`** (RENDER-4a, #225): a text with
+//! more lines than its `max_lines` is laid out up to the first line past them, which is all
+//! the overflow needs; the words after that line are never shaped, and each gets a zero box at
+//! `x` 0 on line `lines.len()`, one past the last (no glyphs, no ink, no `missing` code
+//! points, no `faces`).
 //!
 //! **Bidi.** The paragraph direction comes from the whole paragraph (UAX #9 P2–P3, first
 //! strong character). A line whose own first strong character gives the other direction (or
@@ -426,11 +430,18 @@ pub(crate) fn pass_by(
             end_word: line.words.end as u32,
         });
         first = line.words.end;
+        // One line past `max_lines` is enough to know the text overflows (RENDER-4a, #225):
+        // the rest is never shaped, and its words stay unplaced (`past`).
+        if req.max_lines.is_some_and(|m| out.lines.len() > m as usize) {
+            out.overflow = true;
+            break;
+        }
+    }
+    let past = out.lines.len() as u32;
+    for w in &mut out.words[first..] {
+        w.line = past;
     }
     out.height = (out.lines.len() as i32).saturating_mul(height);
-    if req.max_lines.is_some_and(|m| out.lines.len() > m as usize) {
-        out.overflow = true;
-    }
     out.missing = missing.into_iter().collect();
     for (face, _) in sys.faces.iter().zip(used).filter(|(_, u)| *u) {
         if !out.faces.contains(&face.sha256) {
