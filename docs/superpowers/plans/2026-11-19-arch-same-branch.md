@@ -378,4 +378,3 @@ beside `reviewLink.bind` (so `handlers.ts` changes by one line); a forged payloa
 dropped by the schema (ignored, not refused); an author's item whose branch keeps moving while
 `tryAutoMerge` plans it again is `replanNeeded`, not a trigger failure; a rejection on an author's
 item whose heads keep moving keeps its drops and leaves the snapshot (the item reads stale).
-
