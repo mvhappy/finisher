@@ -687,6 +687,8 @@ Royalty-free codecs and the encoders the OS or the GPU driver provides only; **n
 
 **Design (2026-11-20, VideoToolbox session mode):** a backend that prefers hardware but is planned as software is opened through a software-held variant (VideoToolbox with EnableHardwareAcceleratedVideoEncoder = false, confirmed by UsingHardwareAcceleratedVideoEncoder after the primer, on every open and restart); the quality check keeps no verdict from a session that is not hardware; an export whose session is hardware on an unqualified backend fails. A qualified row stays "hardware preferred"; no RequireHardware key.
 
+**Design (2026-11-20, mf-hw held back):** `finisherd`'s encoder-quality rows leave out `mf-hw` (no check, no `exportQuality`) until 6E Task 33 (#146) lands: Media Foundation's encoder has no H.264 level or peak-rate handling yet and render verification does not check the level, so Windows exports stay on `mf-ms` as before OD4.
+
 ### Task 32: The template's software opt-out — tier: sonnet — J (parallel with 30)
 
 **Depends on:** nothing.
