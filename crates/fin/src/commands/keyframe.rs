@@ -243,8 +243,13 @@ pub(super) fn echo_key(resolved: &mut Value, committed: &CommittedTx) {
                     continue;
                 }
                 if let Some(op) = ops.next() {
-                    set_key(&mut line["resolved"], op, committed);
+                    keyed(&mut line["resolved"], op, committed);
                 }
+            }
+        }
+        Value::Null => {
+            if let Some(op) = ops.next() {
+                keyed(resolved, op, committed);
             }
         }
         single => {
@@ -253,6 +258,22 @@ pub(super) fn echo_key(resolved: &mut Value, committed: &CommittedTx) {
             }
         }
     }
+}
+
+/// A step's echo with `op`'s key: a step the attempt could not plan (a retry whose item a
+/// later line of the commit deleted) echoes the committed op itself.
+fn keyed(echo: &mut Value, op: &Op, committed: &CommittedTx) {
+    if echo.is_null() {
+        *echo = match op {
+            Op::KeyframeSet(k) => json!({ "item": k.item, "path": k.path, "key": k.key,
+                                          "at": k.at, "value": k.value, "interp": k.interp }),
+            Op::KeyframeRemove(k) => {
+                json!({ "item": k.item, "path": k.path, "key": k.key, "at": k.at })
+            }
+            _ => return,
+        };
+    }
+    set_key(echo, op, committed);
 }
 
 /// The item and path of a keyframe op, as sent.

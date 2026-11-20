@@ -10,7 +10,7 @@ use super::{
     target_branch,
 };
 use crate::backend::{Backend, Snapshot};
-use crate::output::{VALIDATION, exit_code, usage};
+use crate::output::{USAGE, VALIDATION, exit_code, usage};
 
 /// Accumulates ops for one transaction while tracking the state they produce.
 pub struct Builder<'a> {
@@ -146,7 +146,24 @@ impl<'a> Builder<'a> {
             self.unplanned.get_or_insert(e);
             return Ok(());
         }
+        // A step's bad input after a held failure: the held one came first, and is the answer
+        // (no commit took this input, so no key can have committed it).
+        if exit_code(&e.code) == USAGE
+            && let Some(first) = self.first_held()
+        {
+            return Err(first.clone());
+        }
         Err(e)
+    }
+
+    /// The first failure a lenient build held: an op's validation error or a step that could
+    /// not be planned, whichever came first.
+    fn first_held(&self) -> Option<&CoreError> {
+        match (&self.deferred, &self.unplanned) {
+            (Some(d), Some(_)) if self.deferred_first => Some(d),
+            (_, Some(u)) => Some(u),
+            (d, None) => d.as_ref(),
+        }
     }
 
     /// Whether a local validation error is held for [`Builder::finish`] (a lenient build).
@@ -353,11 +370,10 @@ impl<'a> Builder<'a> {
         }
         // Nothing committed under the key: the first failure (a held op error or a step that
         // could not be planned, whichever came first) is the answer.
-        if let (None, Some(e)) = (&earlier, &self.unplanned) {
-            return Err(match &self.deferred {
-                Some(d) if self.deferred_first => d.clone(),
-                _ => e.clone(),
-            });
+        if let (None, Some(_)) = (&earlier, &self.unplanned)
+            && let Some(first) = self.first_held()
+        {
+            return Err(first.clone());
         }
         let mut fonts = None;
         if earlier.is_none() {

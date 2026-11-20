@@ -179,6 +179,25 @@ impl<'a> Ctx<'a> {
         Some(i)
     }
 
+    /// The batch line suffix the commit gave the step whose first op is the next unused one
+    /// named `name` with a `base` placeholder `id` (`$split2_3` → `3`). Not the retry's own
+    /// line number (`fallback`): blank lines are not part of the input a key covers, so a retry
+    /// may number the same steps otherwise. One command (no suffix) keeps its own.
+    fn line_suffix(&self, name: &str, base: &str, fallback: &str) -> String {
+        if fallback.is_empty() {
+            return String::new();
+        }
+        let committed = (0..self.ops.len()).find_map(|i| {
+            if self.used[i] || self.committed.tx.ops[i].name() != name {
+                return None;
+            }
+            let rest = self.ops[i]["id"].as_str()?.strip_prefix(base)?;
+            let line = rest.rsplit_once('_').map_or(rest, |(_, l)| l);
+            (!line.is_empty() && line.chars().all(|c| c.is_ascii_digit())).then_some(line)
+        });
+        committed.unwrap_or(fallback).to_string()
+    }
+
     fn step(&mut self, r: &mut Value, input: &Value, suffix: &str) {
         let cmd = input["cmd"].as_str().unwrap_or_default();
         let args = &input["args"];
@@ -192,10 +211,17 @@ impl<'a> Ctx<'a> {
         match cmd {
             "clip.insert" => {
                 let list = args["noAudio"] != true;
-                self.insert(map, "$clip", suffix, list);
+                let s = self.line_suffix("item.insert", "$clip", suffix);
+                self.insert(map, "$clip", &s, list);
             }
-            "image.insert" => self.insert(map, "$image", suffix, false),
-            "graphic.insert" => self.insert(map, "$graphic", suffix, false),
+            "image.insert" => {
+                let s = self.line_suffix("item.insert", "$image", suffix);
+                self.insert(map, "$image", &s, false);
+            }
+            "graphic.insert" => {
+                let s = self.line_suffix("item.insert", "$graphic", suffix);
+                self.insert(map, "$graphic", &s, false);
+            }
             "caption.import" => {
                 let at = (self.committed.tx.ops.iter())
                     .filter_map(|op| match op {
@@ -207,8 +233,14 @@ impl<'a> Ctx<'a> {
                     .min();
                 set(map, "at", at.map(|a| json!(a)));
             }
-            "item.split" => self.split(map, args, suffix),
-            "track.add" => self.track_add(map, suffix),
+            "item.split" => {
+                let s = self.line_suffix("item.split", "$split", suffix);
+                self.split(map, args, &s);
+            }
+            "track.add" => {
+                let s = self.line_suffix("track.add", "$track", suffix);
+                self.track_add(map, &s);
+            }
             "track.remove" => {
                 let i = self.find("track.remove", &[]);
                 set(map, "items", i.map(|i| json!(self.removed(i).len())));

@@ -447,7 +447,8 @@ fn batch_edits_new_effect_by_binding() {
 }
 
 /// A keyed batch whose first line holds a validation error for the server and whose second
-/// cannot be planned reports the first line (nothing committed under the key).
+/// cannot be planned (a missing item, or a bad input) reports the first line (nothing
+/// committed under the key).
 #[test]
 fn batch_reports_first_failure() {
     let Some(server) = Server::start("batch_reports_first_failure") else {
@@ -456,20 +457,33 @@ fn batch_reports_first_failure() {
     let dir = project(&server);
     let sd = &server.sd;
     let head = rev(sd, &dir);
-    let lines = jsonl(&[
-        line("track.move", json!({ "track": "t1", "index": 999 })),
+    let seconds = [
         line(
             "param.set",
             json!({ "target": "c999", "path": "opacity", "value": 0.5 }),
         ),
-    ]);
-    for args in [&["--idem-key", "first-failure"][..], &[]] {
-        let r = batch_in(sd, &dir, args, None, &lines);
-        assert_eq!(r.code, 3, "{args:?}: {}", r.stdout);
-        let e = &r.json["error"];
-        assert_eq!(e["code"], "INVALID_RANGE", "{args:?}: {}", r.stdout);
-        assert_eq!(e["details"]["line"], 1, "{args:?}: {}", r.stdout);
-        assert_eq!(rev(sd, &dir), head);
+        line(
+            "keyframe.set",
+            json!({ "item": "c1", "path": "opacity", "at": "1s", "value": 0.5, "interp": "bogus" }),
+        ),
+    ];
+    for second in seconds {
+        let lines = jsonl(&[
+            line("track.move", json!({ "track": "t1", "index": 999 })),
+            second.clone(),
+        ]);
+        for args in [&["--idem-key", "first-failure"][..], &[]] {
+            let r = batch_in(sd, &dir, args, None, &lines);
+            assert_eq!(r.code, 3, "{second} {args:?}: {}", r.stdout);
+            let e = &r.json["error"];
+            assert_eq!(
+                e["code"], "INVALID_RANGE",
+                "{second} {args:?}: {}",
+                r.stdout
+            );
+            assert_eq!(e["details"]["line"], 1, "{second} {args:?}: {}", r.stdout);
+            assert_eq!(rev(sd, &dir), head);
+        }
     }
 }
 
@@ -511,7 +525,8 @@ fn batch_keyframe_echoes_committed_key() {
     assert_eq!(r["resolved"][1]["resolved"]["key"], minted, "{r}");
 }
 
-/// A keyed retry answered from the log gives each split line its own cuts.
+/// A keyed retry answered from the log gives each split line its own cuts, also when the
+/// retry's lines sit at other line numbers (a leading blank line).
 #[test]
 fn batch_retry_splits_per_line() {
     let Some(server) = Server::start("batch_retry_splits_per_line") else {
@@ -527,6 +542,8 @@ fn batch_retry_splits_per_line() {
     let first = ok(batch_in(sd, &dir, &args, None, &lines));
     let again = ok(batch_in(sd, &dir, &args, None, &lines));
     assert_eq!(again["rev"], first["rev"], "{again}");
+    let shifted = ok(batch_in(sd, &dir, &args, None, &format!("\n{lines}")));
+    assert_eq!(shifted["rev"], first["rev"], "{shifted}");
     let ids = |doc: &Value, i: usize| -> Vec<Value> {
         doc["resolved"][i]["resolved"]["splits"]
             .as_array()
@@ -538,7 +555,42 @@ fn batch_retry_splits_per_line() {
     for i in 0..2 {
         assert_eq!(ids(&first, i).len(), 1, "{first}");
         assert_eq!(ids(&again, i), ids(&first, i), "line {}: {again}", i + 1);
+        assert_eq!(
+            ids(&shifted, i),
+            ids(&first, i),
+            "step {}: {shifted}",
+            i + 1
+        );
     }
+}
+
+/// A keyed retry answered from the log echoes a keyframe line's committed key even when the
+/// retry cannot plan that line (its item is gone: a later line deleted it).
+#[test]
+fn batch_retry_keyframe_line_keeps_key() {
+    let Some(server) = Server::start("batch_retry_keyframe_line_keeps_key") else {
+        return;
+    };
+    let dir = project(&server);
+    let sd = &server.sd;
+    let lines = jsonl(&[
+        line(
+            "keyframe.set",
+            json!({ "item": "c1", "path": "opacity", "at": "1s", "value": 0.5 }),
+        ),
+        line("clip.delete", json!({ "clip": "c1" })),
+    ]);
+    let args = ["--idem-key", "keyframe-retry"];
+    let first = ok(batch_in(sd, &dir, &args, None, &lines));
+    let key = first["bindings"]["$kf1"].clone();
+    assert!(key.is_string(), "{first}");
+    assert_eq!(first["resolved"][0]["resolved"]["key"], key, "{first}");
+    let again = ok(batch_in(sd, &dir, &args, None, &lines));
+    assert_eq!(again["rev"], first["rev"], "{again}");
+    let echo = &again["resolved"][0]["resolved"];
+    assert_eq!(echo["key"], key, "{again}");
+    assert_eq!(echo["item"], "c1", "{again}");
+    assert_eq!(echo["path"], "opacity", "{again}");
 }
 
 #[test]
