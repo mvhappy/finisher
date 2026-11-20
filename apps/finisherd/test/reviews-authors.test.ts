@@ -4,24 +4,27 @@
 // list is planned with the scope's origins (`include`), so another author's record is
 // `excluded`/`NOT_INCLUDED` and a dependency on it `dependsOnSkipped`; decide, merge and a
 // rejection's drops stay inside the scope; the item's author hands a `changesRequested` item back;
-// a shared source is archived only with no writer session live. Against a real fin-node engine
-// and `control.db` (the harness of `reviews-auto-merge.test.ts`).
+// a shared source is archived only with no writer session live. A session reopens an author-less
+// item of a branch it made (#353) and adopts its own author-less request of its root from before
+// reviews 0003 (#354); re-derivation reads the items again after its plan (#356). Against a real
+// fin-node engine and `control.db` (the harness of `reviews-auto-merge.test.ts`).
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError, Principal, ReviewItem, ReviewView } from "@finisher/contracts";
-import type { BranchView, CommittedTx, ReviewEntry, ReviewPlan } from "@finisher/core-types";
+import type { BranchView, CommittedTx, ReviewEntry, ReviewPlan, WriteGuard } from "@finisher/core-types";
 import { Engine } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { toFinError } from "../src/errors.ts";
 import { LOCAL } from "../src/principal.ts";
-import { tryAutoMerge } from "../src/reviews/auto-merge.ts";
+import { policyCaller, tryAutoMerge } from "../src/reviews/auto-merge.ts";
 import { mergeReview, type ReviewMerged } from "../src/reviews/merge.ts";
-import { REPLAN_TRIES, type ReviewEngine, scopeOf } from "../src/reviews/plan.ts";
+import { PlanCache, REPLAN_TRIES, type ReviewEngine, scopeOf, snapshotOf } from "../src/reviews/plan.ts";
+import { rederive } from "../src/reviews/rederive.ts";
 import { makeReviews, type Reviews } from "../src/reviews/service.ts";
-import { type Caller, callerOf, type ReviewWorkflow } from "../src/reviews/workflow.ts";
+import { type Caller, callerOf, principalKey, type ReviewWorkflow } from "../src/reviews/workflow.ts";
 import { addAsset } from "./support/ndjson-client.ts";
 
 const P = "01aaaaaaaaaaaaaaaaaaaaaaaa";
@@ -683,5 +686,431 @@ describe("a decision whose final read cannot be planned (#307 review)", () => {
     const read = await run(r.workflow.get(a.id));
     expect(read).toMatchObject({ stale: true });
     expect(read.plan).toBeUndefined();
+  });
+});
+
+/** A branch `author` made of `from`, with one record of its author. */
+async function branchOf(f: Fixture, name: string, author: string, from = f.shared): Promise<string> {
+  const made = JSON.parse(await f.e.branchCreate(JSON.stringify({ txId: `b-${name}`, author, name, from }))) as { branch: BranchView };
+  await f.commitAs(author, `${name}-1`, undefined, made.branch.id);
+  return made.branch.id;
+}
+
+/** An author-less item of `source` that `principal` asked for (as a session's request left it before reviews 0003). */
+async function authorless(f: Fixture, principal: string, source = f.shared, rederived = false): Promise<ReviewItem> {
+  const plan = await run(f.w.planner.now(P, source, "main"));
+  return f.reviews.store.open({ projectId: P, kind: "branchReview", source, target: "main", snapshot: snapshotOf(plan, 1), title: "Before 0003", requestedBy: { principal }, rederived });
+}
+
+const requestChanges = (f: Fixture, item: ReviewItem) => run(decide(f, item, [], { requestChanges: {} }));
+
+describe("reopen by the source's author (#353)", () => {
+  test("the root's session reopens a person's and a re-derived author-less item; a try's request reopens a person's item", async () => {
+    const f = await fixture();
+    await f.commitAs(A, "a1");
+    const a = session(A, f.shared);
+    const whole = (await request(f, person)).item;
+    await requestChanges(f, whole);
+    expect((await refresh(f, whole, a)).item.state).toBe("open");
+    await run(f.w.close(person, { itemId: whole.id, state: "dismissed" }));
+    const derived = await authorless(f, "system:finisherd", f.shared, true);
+    f.reviews.store.setState(derived.id, "changesRequested", principalKey(LOCAL));
+    expect((await refresh(f, derived, a)).item.state).toBe("open");
+    // A try the session made: its request of the try is author-less and hands the person's item back.
+    const onTry = await branchOf(f, "try", A);
+    const tried = (await request(f, person, onTry)).item;
+    await requestChanges(f, tried);
+    expect(await request(f, a, onTry)).toMatchObject({ existing: true, item: { id: tried.id, state: "open" } });
+  });
+
+  test("the parent reopens neither a co-writer's author item on its root nor a person's item on a child's root", async () => {
+    const f = await fixture();
+    await f.commitAs(A, "a1");
+    await f.commitAs(B, "b1");
+    const a = session(A, f.shared);
+    // B's item on the root A made: only B (its author) or its requester hands it back.
+    const b = (await request(f, session(B, f.shared))).item;
+    await requestChanges(f, b);
+    expect((await refresh(f, b, a)).item.state).toBe("changesRequested");
+    expect((await request(f, a)).item.id).not.toBe(b.id);
+    expect(current(f, b).state).toBe("changesRequested");
+    // A child's root, made with the child's author: the parent is not its author.
+    const C = "agent:fixer:01sessc000000000000000000c";
+    const child = await branchOf(f, "child", C, "main");
+    const theirs = (await request(f, person, child)).item;
+    await requestChanges(f, theirs);
+    expect((await refresh(f, theirs, a)).item.state).toBe("changesRequested");
+    expect((await refresh(f, theirs, session(C, child))).item.state).toBe("open");
+  });
+
+  test("a person who made the branch reopens an item another asked for; the policy actor never reopens", async () => {
+    const f = await fixture();
+    const mine = await branchOf(f, "mine", principalKey(LOCAL), "main");
+    // A session's request of a branch that is not its root: author-less, asked for by the session.
+    const asked = (await request(f, session(B, f.shared), mine)).item;
+    expect(asked).toMatchObject({ requestedBy: { principal: `agent:${SB}` } });
+    await requestChanges(f, asked);
+    expect((await refresh(f, asked, session(A, f.shared))).item.state).toBe("changesRequested");
+    expect((await refresh(f, asked, person)).item.state).toBe("open");
+    // A branch whose createdBy reads as the policy actor's: still not reopened by it.
+    const auto = await branchOf(f, "auto", "policy:autoMerge", "main");
+    const item = (await request(f, person, auto)).item;
+    await requestChanges(f, item);
+    const policy = policyCaller({ kind: "policy", policy: "autoMerge", enabledBy: "console:console" }, {} as WriteGuard, undefined);
+    expect((await refresh(f, item, policy)).item.state).toBe("changesRequested");
+  });
+});
+
+describe("adopting a pre-0003 author-less item (#354)", () => {
+  test("the session's request adopts its own: same id, comments and decisions kept, reopened, an adopted event; a co-writer's accept stays out", async () => {
+    const f = await fixture();
+    await f.commitAs(A, "a1");
+    await f.commitAs(B, "b1");
+    const a = session(A, f.shared);
+    const old = await authorless(f, principalKey(a.principal));
+    await run(f.w.comment(person, { itemId: old.id, body: "looks fine" }));
+    await run(decide(f, old, [["a1", "accept"], ["b1", "accept"]]));
+    await requestChanges(f, old);
+    const adopted = await request(f, a);
+    expect(adopted).toMatchObject({ existing: true, item: { id: old.id, author: A, state: "open" } });
+    expect(f.reviews.store.comments(old.id).map((c) => c.body)).toEqual(["looks fine"]);
+    expect([...f.reviews.store.decisions(old.id).keys()]).toEqual(["a1", "b1"]);
+    expect(f.reviews.store.events(old.id).filter((e) => e.kind === "refreshed").map((e) => e.details)).toContainEqual({ reason: "adopted" });
+    expect(f.reviews.store.findOpen(P, "branchReview", f.shared, "main")).toBeUndefined();
+    // Asked again: the same item, not adopted twice.
+    expect((await request(f, a)).item.id).toBe(old.id);
+    expect(f.reviews.store.events(old.id).filter((e) => (e.details as { reason?: unknown }).reason === "adopted")).toHaveLength(1);
+    // The accept on B's record is recorded but outside A's scope: the merge brings A's alone.
+    expect(listed((await get(f, adopted.item)).plan)).toEqual([
+      ["a1", "willMerge"],
+      ["b1", "excluded", "NOT_INCLUDED"],
+    ]);
+    expect((await run(merge(f, adopted.item, "ma"))).merge.merged).toEqual(["a1"]);
+    expect(await plain(f)).toEqual({ a1: "alreadyPresent", b1: "willMerge" });
+  });
+
+  test("a plan that fails adopts nothing; a later request adopts at the heads then", async () => {
+    let moves = 0;
+    let n = 0;
+    const f = await fixture((engine, raw) => ({
+      ...engine,
+      plan: (p, from, into, include) =>
+        include === undefined
+          ? engine.plan(p, from, into)
+          : Effect.flatMap(
+              Effect.promise(async () => {
+                if (moves-- > 0) await raw.commit(JSON.stringify({ txId: `moved-${++n}`, author: "ann", branch: from, baseRev: await raw.head(from), schemaVersion: 2, ops: [asset(`moved-${n}`)] }));
+              }),
+              () => engine.plan(p, from, into, include),
+            ),
+    }));
+    await f.commitAs(A, "a1");
+    await f.commitAs(B, "b1");
+    const a = session(A, f.shared);
+    const old = await authorless(f, principalKey(a.principal));
+    // Its whole-branch list is cached, as a read before the adoption leaves it.
+    expect(listed((await get(f, old)).plan).map(([, s]) => s)).toEqual(["willMerge", "willMerge"]);
+    moves = Number.POSITIVE_INFINITY;
+    expect(await fail(f.w.request(a, { projectId: P, source: f.shared, title: "t" }))).toMatchObject({ code: "REVIEW_STALE", details: { reason: "replan" } });
+    expect(current(f, old)).toMatchObject({ snapshot: old.snapshot });
+    expect(current(f, old).author).toBeUndefined();
+    expect(f.reviews.store.events(old.id).map((e) => e.kind)).toEqual(["opened"]);
+    moves = 0;
+    const adopted = (await request(f, a)).item;
+    expect(adopted).toMatchObject({ id: old.id, author: A });
+    expect(adopted.snapshot!.sourceSeq).toBe(await f.e.head(f.shared));
+    const view = await get(f, adopted);
+    expect(view.stale).toBe(false);
+    expect(listed(view.plan).filter(([t]) => t === "a1" || t === "b1")).toEqual([
+      ["a1", "willMerge"],
+      ["b1", "excluded", "NOT_INCLUDED"],
+    ]);
+  });
+
+  test("not adopted: a person's, a re-derived or another session's item, or one of a branch that is not the session's root", async () => {
+    const f = await fixture();
+    await f.commitAs(A, "a1");
+    const a = session(A, f.shared);
+    for (const by of [principalKey(LOCAL), "system:finisherd", principalKey(session(B, f.shared).principal)]) {
+      const other = await authorless(f, by, f.shared, by === "system:finisherd");
+      const mine = await request(f, a);
+      expect(mine).toMatchObject({ existing: false, item: { author: A } });
+      expect(current(f, other).author).toBeUndefined();
+      expect(f.reviews.store.events(other.id).map((e) => e.kind)).toEqual(["opened"]);
+      for (const i of [other, mine.item]) await run(f.w.close(person, { itemId: i.id, state: "dismissed" }));
+    }
+    // The session's own author-less request of its try stays author-less.
+    const onTry = await branchOf(f, "try", A);
+    const tried = await authorless(f, principalKey(a.principal), onTry);
+    expect(await request(f, a, onTry)).toMatchObject({ existing: true, item: { id: tried.id } });
+    expect(current(f, tried).author).toBeUndefined();
+  });
+
+  test("the author's open item wins: the request answers it and leaves the old one author-less", async () => {
+    const f = await fixture();
+    await f.commitAs(A, "a1");
+    const a = session(A, f.shared);
+    const mine = (await request(f, a)).item;
+    const old = await authorless(f, principalKey(a.principal));
+    expect(await request(f, a)).toMatchObject({ existing: true, item: { id: mine.id, author: A } });
+    expect(current(f, old).author).toBeUndefined();
+    // The store re-checks it: an author's open item answers it, the old one unchanged.
+    expect(f.reviews.store.adopt(old.id, A, principalKey(a.principal), old.snapshot!)?.id).toBe(mine.id);
+    expect(current(f, old).author).toBeUndefined();
+  });
+
+  test("store.adopt re-checks open, kind, author-less and requester in its transaction; sets the snapshot and reopens", async () => {
+    const f = await fixture();
+    await f.commitAs(A, "a1");
+    const by = principalKey(session(A, f.shared).principal);
+    const old = await authorless(f, by);
+    const at = { ...old.snapshot!, plannedAt: 7 };
+    expect(f.reviews.store.adopt(old.id, A, principalKey(LOCAL), at)).toBeUndefined();
+    expect(f.reviews.store.adopt("01nosuchitem0000000000000x", A, by, at)).toBeUndefined();
+    const conflict = f.reviews.store.open({ projectId: P, kind: "mergeConflict", source: f.shared, target: "main", title: "Conflicts", requestedBy: { principal: by } });
+    expect(f.reviews.store.adopt(conflict.id, A, by, at)).toBeUndefined();
+    f.reviews.store.setState(old.id, "dismissed", by);
+    expect(f.reviews.store.adopt(old.id, A, by, at)).toBeUndefined();
+    expect(current(f, old).author).toBeUndefined();
+    const again = await authorless(f, by);
+    f.reviews.store.setState(again.id, "changesRequested", principalKey(LOCAL));
+    expect(f.reviews.store.adopt(again.id, A, by, at)).toMatchObject({ id: again.id, author: A, state: "open", snapshot: at });
+    expect(f.reviews.store.events(again.id).map((e) => [e.kind, e.details])).toEqual([
+      ["opened", {}],
+      ["changesRequested", {}],
+      ["reopened", {}],
+      ["refreshed", { reason: "adopted" }],
+    ]);
+    expect(f.reviews.store.adopt(again.id, B, by, at)).toBeUndefined();
+  });
+
+  test("the plan cache keys by author: a list kept for an item while author-less is never its author's", () => {
+    const cache = new PlanCache();
+    const at = { sourceSeq: 1, targetSeq: 1, plannedAt: 1 };
+    const plan = { source: { branch: "s", seq: 1 }, target: { branch: "main", seq: 1 }, entries: [], conflicts: [], truncated: false } as unknown as ReviewPlan;
+    cache.set({ id: "i" }, at, plan);
+    expect(cache.get({ id: "i", author: A }, at)).toBeUndefined();
+    expect(cache.get({ id: "i" }, at)).toBe(plan);
+    cache.forget("i");
+    expect(cache.size).toBe(0);
+  });
+});
+
+/** A fixture whose plans wait at the gates `pause` queues: one gate per plan, in order. */
+async function pausable(): Promise<{ f: Fixture; pause: () => { reached: Promise<void>; release: () => void } }> {
+  const gates: Array<{ reached: () => void; release: Promise<void> }> = [];
+  const f = await fixture((engine) => ({
+    ...engine,
+    plan: (p, from, into, include) =>
+      Effect.flatMap(
+        Effect.promise(async () => {
+          const g = gates.shift();
+          if (g !== undefined) (g.reached(), await g.release);
+        }),
+        () => engine.plan(p, from, into, include),
+      ),
+  }));
+  const pause = () => {
+    let reached!: () => void;
+    let release!: () => void;
+    const at = new Promise<void>((r) => (reached = r));
+    gates.push({ reached, release: new Promise<void>((r) => (release = r)) });
+    return { reached: at, release };
+  };
+  return { f, pause };
+}
+
+describe("adoption races (#354 review)", () => {
+  /** A's and B's records, and A's session's author-less item from before 0003. */
+  async function setup() {
+    const { f, pause } = await pausable();
+    await f.commitAs(A, "a1");
+    await f.commitAs(B, "b1");
+    const a = session(A, f.shared);
+    const old = await authorless(f, principalKey(a.principal));
+    return { f, pause, a, old };
+  }
+
+  test("a merge in flight holds the item: the request answers it unchanged and the merge keeps its whole-branch scope", async () => {
+    const { f, pause, a, old } = await setup();
+    await run(decide(f, old, [["a1", "accept"], ["b1", "accept"]]));
+    const gate = pause();
+    const merging = run(merge(f, old, "mw"));
+    await gate.reached;
+    expect(f.w.busy(old.id)).toBe(true);
+    expect(await request(f, a)).toMatchObject({ existing: true, item: { id: old.id } });
+    expect(current(f, old).author).toBeUndefined();
+    gate.release();
+    expect([...(await merging).merge.merged].sort()).toEqual(["a1", "b1"]);
+    expect(f.w.busy(old.id)).toBe(false);
+  });
+
+  test("a rejection in flight holds the item: it drops what it read, the whole branch", async () => {
+    const { f, pause, a, old } = await setup();
+    const gate = pause();
+    const closing = run(f.w.close(person, { itemId: old.id, state: "rejected" }));
+    await gate.reached;
+    expect((await request(f, a)).item).toMatchObject({ id: old.id });
+    expect(current(f, old).author).toBeUndefined();
+    gate.release();
+    expect((await closing).item.state).toBe("rejected");
+    expect(await plain(f)).toEqual({ a1: "dropped", b1: "dropped" });
+  });
+
+  test("a refresh in flight holds the item; adopted after it, the item never reads its whole-branch list", async () => {
+    const { f, pause, a, old } = await setup();
+    const gate = pause();
+    const refreshing = refresh(f, old);
+    await gate.reached;
+    expect((await request(f, a)).item.author).toBeUndefined();
+    gate.release();
+    await refreshing;
+    const adopted = await request(f, a);
+    expect(adopted).toMatchObject({ existing: true, item: { id: old.id, author: A } });
+    expect(listed((await get(f, adopted.item)).plan)).toEqual([
+      ["a1", "willMerge"],
+      ["b1", "excluded", "NOT_INCLUDED"],
+    ]);
+  });
+
+  test("an operation that starts while the adoption is planned stops it at the write", async () => {
+    const { f, pause, a, old } = await setup();
+    const planned = pause();
+    const adopting = run(f.w.request(a, { projectId: P, source: f.shared, title: "t" }));
+    await planned.reached;
+    const read = pause();
+    const refreshing = refresh(f, old);
+    await read.reached;
+    planned.release();
+    expect(await adopting).toMatchObject({ existing: true, item: { id: old.id } });
+    expect(current(f, old).author).toBeUndefined();
+    read.release();
+    await refreshing;
+  });
+
+  test("a merge or rejection whose item was adopted under it is REVIEW_STALE {replan} and writes nothing", async () => {
+    const { f, pause, a, old } = await setup();
+    await run(decide(f, old, [["a1", "accept"], ["b1", "accept"]]));
+    const by = principalKey(a.principal);
+    const gate = pause();
+    const merging = fail(merge(f, old, "mw"));
+    await gate.reached;
+    // Behind the workflow's back (its hold would refuse it).
+    f.reviews.store.adopt(old.id, A, by, current(f, old).snapshot!);
+    gate.release();
+    expect(await merging).toMatchObject({ code: "REVIEW_STALE", details: { reason: "replan", itemId: old.id } });
+    const other = await authorless(f, by);
+    const again = pause();
+    const closing = fail(f.w.close(person, { itemId: other.id, state: "rejected" }));
+    await again.reached;
+    f.reviews.store.adopt(other.id, B, by, current(f, other).snapshot!);
+    again.release();
+    expect(await closing).toMatchObject({ code: "REVIEW_STALE", details: { reason: "replan", itemId: other.id } });
+    expect(await plain(f)).toEqual({ a1: "willMerge", b1: "willMerge" });
+  });
+
+  test("two overlapping requests: the second answers the first's item, existing", async () => {
+    const { f, pause } = await pausable();
+    await f.commitAs(A, "a1");
+    const a = session(A, f.shared);
+    const g1 = pause();
+    const g2 = pause();
+    const first = run(f.w.request(a, { projectId: P, source: f.shared, title: "t" }));
+    const second = run(f.w.request(a, { projectId: P, source: f.shared, title: "t" }));
+    await Promise.all([g1.reached, g2.reached]);
+    g1.release();
+    const made = await first;
+    expect(made).toMatchObject({ existing: false, item: { author: A } });
+    g2.release();
+    expect(await second).toMatchObject({ existing: true, item: { id: made.item.id } });
+  });
+
+  test("an item adopted between a request's lookup and its hold is looked up again, never planned whole", async () => {
+    const { f, a, old } = await setup();
+    const by = principalKey(a.principal);
+    const findOpen = f.reviews.store.findOpen.bind(f.reviews.store);
+    let once = true;
+    // The adoption lands right after the person's lookup, where the fiber may yield.
+    f.reviews.store.findOpen = (...args) => {
+      const found = findOpen(...args);
+      if (once && found?.id === old.id) (once = false, f.reviews.store.adopt(old.id, A, by, current(f, old).snapshot!));
+      return found;
+    };
+    const mine = await request(f, person);
+    expect(mine).toMatchObject({ existing: false });
+    expect(mine.item.id).not.toBe(old.id);
+    expect(mine.item.author).toBeUndefined();
+    expect(current(f, old)).toMatchObject({ author: A, snapshot: old.snapshot });
+  });
+});
+
+describe("re-derivation's re-check (#356)", () => {
+  /** A fixture whose next plan runs `during` before it answers. */
+  async function planning(): Promise<{ f: Fixture; during: (go: () => void) => void }> {
+    let next: (() => void) | undefined;
+    const f = await fixture((engine) => ({
+      ...engine,
+      plan: (p, from, into, include) =>
+        Effect.map(engine.plan(p, from, into, include), (plan) => {
+          const go = next;
+          next = undefined;
+          go?.();
+          return plan;
+        }),
+    }));
+    return { f, during: (go) => void (next = go) };
+  }
+  const snapshot = { sourceSeq: 1, targetSeq: 1, plannedAt: 1 };
+
+  test("an author item opened while the branch is planned covers it: nothing is made", async () => {
+    const { f, during } = await planning();
+    await f.commitAs(A, "a1");
+    during(() => void f.reviews.store.open({ projectId: P, kind: "branchReview", source: f.shared, target: "main", snapshot, title: "Mine", requestedBy: { principal: `agent:${SA}` }, author: A }));
+    expect(await run(rederive(f.w, P))).toEqual([]);
+    expect(f.reviews.store.list(P, { kind: "branchReview" }).map((i) => [i.author, i.rederived])).toEqual([[A, false]]);
+  });
+
+  test("an author-less item opened while the branch is planned is neither doubled nor reported made", async () => {
+    const { f, during } = await planning();
+    await f.commitAs(A, "a1");
+    during(() => void f.reviews.store.open({ projectId: P, kind: "branchReview", source: f.shared, target: "main", snapshot, title: "Look", requestedBy: { principal: principalKey(LOCAL) } }));
+    expect(await run(rederive(f.w, P))).toEqual([]);
+    expect(f.reviews.store.list(P, { kind: "branchReview" }).map((i) => [i.author, i.rederived])).toEqual([[undefined, false]]);
+    // With nothing opened meanwhile it is made, once (below).
+  });
+
+  test("a branch whose item was adopted while an earlier branch was planned is checked live, not skipped", async () => {
+    let onPlan: ((from: string) => void) | undefined;
+    const f = await fixture((engine) => ({
+      ...engine,
+      plan: (p, from, into, include) =>
+        Effect.map(engine.plan(p, from, into, include), (plan) => {
+          onPlan?.(from);
+          return plan;
+        }),
+    }));
+    const x = await branchOf(f, "x", A);
+    const y = await branchOf(f, "y", A);
+    await f.commitAs(B, "y-b", undefined, y);
+    const by = `agent:${SA}`;
+    const yPlan = await run(f.w.planner.now(P, y, f.shared));
+    const legacy = f.reviews.store.open({ projectId: P, kind: "branchReview", source: y, target: f.shared, snapshot: snapshotOf(yPlan, 1), title: "Before 0003", requestedBy: { principal: by } });
+    onPlan = (from) => {
+      if (from !== x) return;
+      onPlan = undefined;
+      f.reviews.store.adopt(legacy.id, A, by, legacy.snapshot!);
+    };
+    const made = await run(rederive(f.w, P));
+    const ofY = f.reviews.store.list(P, { kind: "branchReview" }).filter((i) => i.source === y && i.author === undefined);
+    expect(ofY).toHaveLength(1);
+    expect(ofY[0]).toMatchObject({ rederived: true });
+    expect(made).toContain(ofY[0]!.id);
+  });
+
+  test("an author-less item is made once when nothing is opened meanwhile", async () => {
+    const g = (await planning()).f;
+    await g.commitAs(A, "a1");
+    expect(await run(rederive(g.w, P))).toHaveLength(1);
+    expect(await run(rederive(g.w, P))).toEqual([]);
   });
 });
