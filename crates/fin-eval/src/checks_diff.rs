@@ -428,10 +428,10 @@ fn link_groups(p: &Project) -> Result<BTreeMap<Vec<String>, usize>, String> {
             for item in &track.items {
                 if let Some(link) = &item.common.link {
                     let end = item.end().map_err(core)?;
-                    groups.entry(link.as_str()).or_default().push(format!(
-                        "{}/{} {}..{end}",
-                        tl.id, track.id, item.start
-                    ));
+                    groups
+                        .entry(link.as_str())
+                        .or_default()
+                        .push(format!("{}/{} {}..{end}", tl.id, track.id, item.start));
                 }
             }
         }
