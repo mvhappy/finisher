@@ -329,19 +329,22 @@ export class ReviewStore {
   }
 
   /**
-   * Makes an open author-less `branchReview` `author`'s (#354: a session's request of its own
-   * root made before reviews 0003). One transaction re-checks that the pair has no open item of
-   * `author` (else it answers that one, unchanged) and that the item is open, author-less and was
-   * requested by `by`; answers the adopted item, else undefined. Recorded `refreshed {reason: adopted}`.
+   * Makes an open author-less `branchReview` `author`'s at `snapshot`, planned for that author
+   * (#354: a session's request of its own root made before reviews 0003). One transaction
+   * re-checks that the pair has no open item of `author` (else it answers that one, unchanged)
+   * and that the item is open, author-less and was requested by `by`; sets the author and the
+   * snapshot, reopens a `changesRequested` item (its requester asks), and answers it, else
+   * undefined. Recorded `refreshed {reason: adopted}` (after `reopened`, when it reopens).
    */
-  adopt(id: string, author: string, by: string): ReviewItem | undefined {
+  adopt(id: string, author: string, by: string, snapshot: Snapshot): ReviewItem | undefined {
     const found = this.#store.tx((): ReviewItem | "adopted" | undefined => {
       const item = this.get(id);
       if (item?.kind !== "branchReview" || item.source === undefined || item.target === undefined) return undefined;
       const theirs = this.findOpen(item.projectId, "branchReview", item.source, item.target, author);
       if (theirs !== undefined) return theirs;
       if (!REVIEW_OPEN_STATES.includes(item.state) || item.author !== undefined || item.requestedBy.principal !== by) return undefined;
-      this.#stmt("UPDATE reviews SET author = ?, updatedAt = ? WHERE id = ?").run(author, this.#clock(), id);
+      this.#stmt("UPDATE reviews SET author = ?, snapshot = ?, state = 'open', updatedAt = ? WHERE id = ?").run(author, json(snapshot), this.#clock(), id);
+      if (item.state === "changesRequested") this.#event(id, "reopened", by);
       this.#event(id, "refreshed", by, { reason: "adopted" });
       return "adopted";
     });

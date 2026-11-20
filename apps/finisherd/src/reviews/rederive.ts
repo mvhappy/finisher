@@ -66,7 +66,7 @@ export function rederive(w: ReviewWorkflow, projectId: string): Effect.Effect<Re
             requestedBy: { principal: SYSTEM },
             rederived: true,
           });
-          w.planner.remember(opened.id, snapshot, plan);
+          w.planner.remember(opened, snapshot, plan);
           made.push(opened.id);
         }),
       );
