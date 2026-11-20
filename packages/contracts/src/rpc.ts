@@ -32,6 +32,7 @@ import {
   FramePlanSchema,
 } from "./media.ts";
 import { MEDIA_RPCS } from "./media-rpcs.ts";
+import { MODEL_RPCS } from "./analysis-models.ts";
 import {
   AgentApprovalAnswerPayload,
   AgentApprovalAnswerSuccess,
@@ -74,6 +75,7 @@ import {
   AgentRulesRemoveSuccess,
 } from "./rules.ts";
 import { AgentHooksListPayload, AgentHooksListSuccess } from "./hooks.ts";
+import { AgentGuidePayload, AgentGuideSuccess } from "./agent-guide.ts";
 import { AgentSavedPromptListPayload, AgentSavedPromptListSuccess, AgentSavedPromptRunPayload, AgentSavedPromptRunSuccess } from "./saved-prompts.ts";
 import {
   AgentAccountConfirmPayload,
@@ -568,6 +570,7 @@ export const FinRpcs = RpcGroup.make(
   Rpc.make("agent.providers", { payload: Schema.Struct({}), success: AgentProvidersSuccess, error: FinError }),
   Rpc.make("agent.self", { payload: Schema.Struct({}), success: AgentSelfSuccess, error: FinError }),
   Rpc.make("agent.self.try", { payload: AgentSelfTryPayload, success: AgentSelfSuccess, error: FinError }),
+  Rpc.make("agent.guide", { payload: AgentGuidePayload, success: AgentGuideSuccess, error: FinError }), // 7G Task 8
   // Command rules and project trust (7B Task 2); saved prompts (Task 10).
   Rpc.make("agent.rules.list", { payload: AgentRulesListPayload, success: AgentRulesListSuccess, error: FinError }),
   Rpc.make("agent.rules.add", { payload: AgentRulesAddPayload, success: AgentRulesAddSuccess, error: FinError }),
@@ -588,4 +591,5 @@ export const FinRpcs = RpcGroup.make(
   Rpc.make("training.closedTargets.set", { payload: TrainingClosedTargetsSetPayload, success: TrainingClosedTargetsSuccess, error: FinError }),
   ...DEVICE_RPCS, // 5B: pairing, devices, the environment and settings writes (`device-rpcs.ts`)
   ...REVIEW_RPCS, // 5E: the review workflow, its policy and `history.drop` (`review-rpcs.ts`)
+  ...MODEL_RPCS, // 8C: the model manager (`analysis-models.ts`)
 );

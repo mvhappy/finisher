@@ -386,6 +386,7 @@ fn merge_of_4b_branch_after_upgrade() {
             args_hash: None,
             include: None,
             source_up_to: None,
+            source_generation: None,
         })
         .unwrap();
     assert!(m.skipped.is_empty(), "{m:?}");

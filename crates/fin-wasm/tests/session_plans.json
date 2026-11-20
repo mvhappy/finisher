@@ -1,0 +1,84 @@
+{
+  "case": "20-mixed-reel",
+  "timeline": "tl1",
+  "frames": [
+    {
+      "t": "0",
+      "blake3": "1ba86bf2e041c175398afaccb9f5f011d16f4d8954a39b2cfdb638701fceb842"
+    },
+    {
+      "t": "1/30",
+      "blake3": "31822824ec9f9067080548608fd77203223e20486d7df69e8a6af8f6795ff81a"
+    },
+    {
+      "t": "15/4",
+      "blake3": "7156e5a0d77997c2d66719871bc282e15944fe03096fc80399676413bb5d1256"
+    },
+    {
+      "t": "4",
+      "blake3": "7fbb6374d073374a3b786679f4a2f8843887a7990b4ff93df6a924d5fb699278"
+    },
+    {
+      "t": "17/4",
+      "blake3": "04f7556f7da77178bf9394cc74cec8f5a261cbf79569dfb01aa82c3363722d7e"
+    },
+    {
+      "t": "15/2",
+      "blake3": "750b0a7895b6d42abb257b69cef5ab0a560dadcd45ac7f6c50041aff3317c70c"
+    },
+    {
+      "t": "8",
+      "blake3": "8244f64f2ff1343d0e099743b8a6fa17c9f73df493958746966357307be68071"
+    },
+    {
+      "t": "17/2",
+      "blake3": "f779e121282db91f68e9f2c5b7db21740a2adb7f5f424aac3deeb255e38e2c9a"
+    },
+    {
+      "t": "9",
+      "blake3": "805dbccd8e6fadd68bb3cc7bfa2c85ca3473edae29b522354b2da77609d8a931"
+    },
+    {
+      "t": "19/2",
+      "blake3": "7f21842cc7122f43bab0b2f71ff1ec43a228d37f1fa354c2eac4dc9ac560ed55"
+    },
+    {
+      "t": "13",
+      "blake3": "0d13ece6adf7bf5430831094e9283f49e546a643a8bc9223cb14c44ccfcd0212"
+    },
+    {
+      "t": "27/2",
+      "blake3": "1f7ad77713bb90b1b2a826808c65bb545678ba4d80bf80308f56c5147fa5d79f"
+    }
+  ],
+  "audio": [
+    {
+      "range": [
+        "0",
+        "14"
+      ],
+      "blake3": "e395b642238bc80ee7c06cbbde86ff3a0acdd104962dad21d3230f7c6f61e039"
+    },
+    {
+      "range": [
+        "7/2",
+        "9/2"
+      ],
+      "blake3": "4ede49003bdc4a27ccee9a7e9b682ba1d62b4c6c9d73702e6625c623162c087d"
+    },
+    {
+      "range": [
+        "15/2",
+        "17/2"
+      ],
+      "blake3": "24e7eca4271b4f37f4e40e286e8b5f9860af487b46be10f9cbaf696fdad86849"
+    },
+    {
+      "range": [
+        "12",
+        "14"
+      ],
+      "blake3": "77245235dcce1cfe72beda65d3479fcbf8294689b82ee0f35ccbb400199896ba"
+    }
+  ]
+}

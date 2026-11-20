@@ -31,6 +31,7 @@ test("the group exposes exactly the protocol 2 RPC tags", () => {
       "agent.approval.answer",
       "agent.approval.list",
       "agent.approval.wait",
+      "agent.guide",
       "agent.hooks.list",
       "agent.key.list",
       "agent.key.remove",
@@ -101,6 +102,7 @@ test("the group exposes exactly the protocol 2 RPC tags", () => {
       "fonts.fetch",
       "fonts.plan",
       "fonts.status",
+      "fonts.url",
       "history.cherryPick",
       "history.drop",
       "history.checkpoint",
@@ -135,14 +137,20 @@ test("the group exposes exactly the protocol 2 RPC tags", () => {
       "media.look",
       "media.matte.encode",
       "media.pcm",
+      "media.previewFrames",
       "media.probeDeep",
       "media.proxy",
       "media.proxy.status",
       "media.render",
+      "media.svgVerdict",
       "media.templates",
       "media.thumbs",
       "media.url",
       "media.waveform",
+      "models.fetch",
+      "models.list",
+      "models.rm",
+      "models.watch",
       "ops.subscribe",
       "patches.subscribe",
       "plugin.command.run",
@@ -203,7 +211,7 @@ test("the group exposes exactly the protocol 2 RPC tags", () => {
 });
 
 test("ops.subscribe, project.events, the watches and auth.pair.pending are streaming rpcs and the others are not", () => {
-  const streams = new Set(["ops.subscribe", "patches.subscribe", "project.events", "jobs.watch", "library.watch", "agent.watch", "auth.pair.pending", "auth.devices.watch", "review.watch"]);
+  const streams = new Set(["ops.subscribe", "patches.subscribe", "project.events", "jobs.watch", "library.watch", "agent.watch", "auth.pair.pending", "auth.devices.watch", "review.watch", "models.watch"]);
   for (const [tag, rpc] of FinRpcs.requests) {
     expect(RpcSchema.isStreamSchema(rpc.successSchema), tag).toBe(streams.has(tag));
   }

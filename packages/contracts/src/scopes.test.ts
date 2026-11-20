@@ -4,7 +4,8 @@ import { DEVICE_RPCS } from "./device-rpcs.ts";
 import { STREAM_RPCS } from "./diagnostics.ts";
 import { REVIEW_RPCS } from "./review-rpcs.ts";
 import { FinRpcs } from "./rpc.ts";
-import { HUMAN_ONLY, needsConfirmation, RPC_SCOPES, requiredScopes, type ResolverName, ruleOf, SCOPES, WRITE_RPCS } from "./scopes.ts";
+import { needsConfirmation, requiredScopes, ruleOf, WRITE_RPCS } from "./scope-checks.ts";
+import { HUMAN_ONLY, RPC_SCOPES, type ResolverName, SCOPES } from "./scopes.ts";
 
 /** The rules that opt out of the typed confirmation, and why. */
 const OPTED_OUT: Record<string, "readOnly" | "service"> = {
@@ -89,6 +90,10 @@ test("media_look_needs_project_write_only_to_name_a_folder (6A Tasks 11-12 revie
   expect(requiredScopes("media.cache.gc", { toGiB: 1 })).toEqual(["settings.admin"]);
   // 6B-1 Task 17: a capability URL takes `project.read` (reach over the entry's projects is the handler's).
   expect(requiredScopes("media.url", { key: "k", file: "proxy.mp4" })).toEqual(["project.read"]);
+  // 6F Decision 17: the asset form, its project resolved for reach.
+  expect(requiredScopes("media.url", { projectId: "01jp", asset: "as1", branch: "main" })).toEqual(["project.read"]);
+  // 6F Task 5 (Decision 18): a pinned font file's URL, its project resolved for reach.
+  expect(requiredScopes("fonts.url", { projectId: "01jp", sha256: "a".repeat(64) })).toEqual(["project.read"]);
 });
 
 test("diagnostics_admin_guards_consent_purge_project_default_and_content (5A Task 7)", () => {

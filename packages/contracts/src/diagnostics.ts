@@ -28,6 +28,7 @@ export const STREAM_RPCS: ReadonlyArray<string> = [
   "auth.pair.pending",
   "auth.devices.watch",
   "review.watch",
+  "models.watch",
 ];
 
 export const DiagnosticsStatusPayload = Schema.Struct({});

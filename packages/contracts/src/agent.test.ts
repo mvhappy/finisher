@@ -26,7 +26,8 @@ import { MINT_DEFAULT_SCOPES } from "./credentials.ts";
 import { HistoryUndoPayload } from "./history.ts";
 import { STREAM_RPCS } from "./diagnostics.ts";
 import { FinRpcs } from "./rpc.ts";
-import { HUMAN_ONLY, needsConfirmation, requiredScopes, ruleOf, SCOPES, WRITE_RPCS } from "./scopes.ts";
+import { needsConfirmation, requiredScopes, ruleOf, WRITE_RPCS } from "./scope-checks.ts";
+import { HUMAN_ONLY, SCOPES } from "./scopes.ts";
 
 const usage = { input: 10, output: 2, cacheRead: 100, cacheWrite: 0, reasoning: 1, moneyMicros: 42, costBasis: "reported", estimated: false } as const;
 const session = {
@@ -152,6 +153,7 @@ const AGENT_RPCS = [
   "agent.providers",
   "agent.self",
   "agent.self.try",
+  "agent.guide",
   "agent.rules.list",
   "agent.rules.add",
   "agent.rules.remove",
@@ -232,6 +234,8 @@ const TABLE: Record<AgentTag, { scopes: string[]; kinds?: string[]; confirmed?: 
   "agent.providers": { scopes: ["server.read"] },
   "agent.self": { scopes: ["project.read"], kinds: ["agent"] },
   "agent.self.try": { scopes: ["project.write"], kinds: ["agent"] },
+  // 7G Task 8: anyone with the project's read reads the topics.
+  "agent.guide": { scopes: ["project.read"] },
   "agent.rules.list": { scopes: ["agent.read"] },
   "agent.rules.add": { scopes: ["agent.admin"], kinds: ["console", "device"], confirmed: true },
   "agent.rules.remove": { scopes: ["agent.admin"], kinds: ["console", "device"], confirmed: true },

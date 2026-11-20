@@ -22,7 +22,8 @@ export function branchReads(
     fontsPlan: (projectId, requested, ops) => at<FontsPlan>(projectId, requested, (e, b) => e.fontsPlan(b, JSON.stringify(ops))),
     prepareMediaJob: (projectId, requested, timeline, times, inputDir, fontCache, paramsJson) =>
       at<MediaJobPrepared>(projectId, requested, (e, b) =>
-        e.prepareMediaJob(b, timeline, [...times], inputDir, { fontCache: fontCache ?? null, paramsJson: paramsJson ?? null }),
+        // napi's `Option<String>` takes `undefined`, not `null`: an absent `paramsJson` is left out (6F Task 19).
+        e.prepareMediaJob(b, timeline, [...times], inputDir, { fontCache: fontCache ?? null, ...(paramsJson === undefined ? {} : { paramsJson }) }),
       ),
     // Review batch L: resolved like every other branch read.
     historyLog: (projectId, requested, before, limit) => at<HistoryLogResult>(projectId, requested, (e, b) => e.log(b, before, limit)),
