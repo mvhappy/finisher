@@ -1038,7 +1038,7 @@ learns the file's name and the file stays.
 **Files.** `apps/finisherd/src/jobs/kinds/media.matteEncode.ts`; `apps/finisherd/test/media-matte.test.ts`;
 spec sub-project 6 matte (6D Task 17), sub-project 5 §3.8 (the #351 note's known gap).
 
-**Steps.**
+**Steps** (superseded by design review 2 below)**.**
 - [ ] Test first (hook level): a record of another attempt under the `txId`, this job's own bytes
   already in `assets/` under their content name (the run that died), `rerun: true`: answered from
   the log, and its file is gone; the same with a refusal (another branch's record): refused, file
@@ -1086,6 +1086,5 @@ has neither the whole log, nor the project's write lock, nor time for it, so:
    (project open, under the commit lock, removing `assets/matte-*.mp4` that no `asset.add` in the
    log names on any branch; paths resolved; doubt keeps), which needs the owner's agreement
    before it is built (it deletes files in the project folder).
-4. A new issue for the 6D failed-commit cleanup (`removeUnreferenced`: path string compare, no
+4. A new issue (#388) for the 6D failed-commit cleanup (`removeUnreferenced`: path string compare, no
    lock against project commits, heads-only scan with `|| ctx.rerun`).
-

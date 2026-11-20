@@ -453,26 +453,40 @@ describe("onSucceeded", () => {
       });
       const { p, run } = await hook({ txId: "txf1", open: failing });
       expect((await run()).error).toBeDefined();
+      expect(reads, "the copy had started").toBe(2);
       const assets = join(p.dir, "assets");
       expect(existsSync(assets) ? readdirSync(assets) : [], "no temp file left").toEqual([]);
     }, 120_000);
 
+    /** The replay never reads `out/` (no re-placement): its file is not looked at. */
+    let opened = 0;
+    const untouched = async () => {
+      opened++;
+      throw new Error("the replay opened out/matte.mp4");
+    };
+
     test("a replay answered by its own record keeps its file, though the record's add was undone", async () => {
-      const { p, run, file } = await hook({ txId: "txu1" });
+      const { p, run, file } = await hook({ txId: "txu1", author: "test" });
       const first = (await run()).value!;
       await p.engine.undo(JSON.stringify({ txId: "u1", author: "test", branch: "main" }));
-      const again = await hook({ txId: "txu1", p, rerun: true, job: "jb" });
+      expect(await mattes(p), "the matte is undone on main").toHaveLength(0);
+      opened = 0;
+      const again = await hook({ txId: "txu1", p, rerun: true, job: "jb", author: "test", open: untouched });
       expect((await again.run()).value).toMatchObject({ path: first.path, rev: first.rev });
+      expect(opened).toBe(0);
       expect(existsSync(file), "the record's file stays for a redo").toBe(true);
     }, 120_000);
 
     test("a replay refused for another branch keeps the same bytes' file, whose record was undone", async () => {
-      const { p, run, file } = await hook({ txId: "txu2" });
+      const { p, run, file } = await hook({ txId: "txu2", author: "test" });
       const first = (await run()).value!;
       await p.engine.undo(JSON.stringify({ txId: "u2", author: "test", branch: "main" }));
+      expect(await mattes(p), "the matte is undone on main").toHaveLength(0);
       const feature = (JSON.parse(await p.engine.branchCreate(JSON.stringify({ txId: "b1", author: "test", name: "feature", from: "main" }))) as { branch: { id: string } }).branch.id;
-      const replay = await hook({ txId: "txu2", p, rerun: true, job: "jb", branch: feature });
+      opened = 0;
+      const replay = await hook({ txId: "txu2", p, rerun: true, job: "jb", author: "test", branch: feature, open: untouched });
       expect((await replay.run()).error).toMatchObject({ code: "IDEM_KEY_REUSED", details: { txId: "txu2", rev: first.rev } });
+      expect(opened).toBe(0);
       expect(existsSync(file)).toBe(true);
     }, 120_000);
   });
