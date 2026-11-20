@@ -1,7 +1,8 @@
 // The reviews store (5E plan Decisions 8–10, 18): the only module that touches the `reviews`
 // chain's tables. Importing it registers the chain (`main.ts` imports it before it opens the
 // control store). Review text (titles, summaries, comments, reasons) is content: it is stored
-// and returned, never put in an error or an audit row.
+// and returned, never put in an error or an audit row. An item's author is set when it opens, or
+// once by `adopt` (#354), never changed after.
 import {
   type BranchPolicy,
   type Comment,
@@ -30,10 +31,12 @@ import type { ControlStore } from "../control/db.ts";
 import { registerChain } from "../control/migrations.ts";
 import { reviews0001 } from "../control/migrations/reviews/0001.ts";
 import { reviews0002 } from "../control/migrations/reviews/0002.ts";
+import { reviews0003 } from "../control/migrations/reviews/0003.ts";
 import { ulid } from "../control/ulid.ts";
 import { finError } from "../errors.ts";
 
-registerChain("reviews", [reviews0001, reviews0002], { formatVersion: 2, minReaderVersion: 1 });
+// 0003's author items would be whole-branch items to a format-2 reader (#307): it must not read them.
+registerChain("reviews", [reviews0001, reviews0002, reviews0003], { formatVersion: 3, minReaderVersion: 3 });
 
 /** A new item. `snapshot` is a `branchReview`'s; `subject` a conflict list or `{pluginId}`. */
 export interface NewItem {
@@ -47,6 +50,8 @@ export interface NewItem {
   readonly requestedBy: RequestedBy;
   readonly rederived?: boolean;
   readonly subject?: unknown;
+  /** A `branchReview`'s author (`agent:<role>:<sessionId>`, #307); absent: the whole branch. Other kinds ignore it. */
+  readonly author?: string | undefined;
 }
 
 export interface NewComment {
@@ -89,10 +94,11 @@ interface Row {
   mergeId: string | null;
   rederived: number;
   subject: string | null;
+  author: string | null;
 }
 
 const COLUMNS =
-  "id, projectId, kind, state, source, target, snapshot, title, summary, requestedBy, createdAt, updatedAt, closedAt, closedBy, mergeId, rederived, subject";
+  "id, projectId, kind, state, source, target, snapshot, title, summary, requestedBy, createdAt, updatedAt, closedAt, closedBy, mergeId, rederived, subject, author";
 const OPEN_SQL = REVIEW_OPEN_STATES.map((s) => `'${s}'`).join(", ");
 
 const invalid = (field: string, reason: string, extra: object = {}) =>
@@ -129,6 +135,7 @@ function itemOf(r: Row): ReviewItem {
     ...(r.mergeId === null ? {} : { mergeId: r.mergeId }),
     rederived: r.rederived === 1,
     ...(r.subject === null ? {} : { subject: JSON.parse(r.subject) as unknown }),
+    ...(r.author === null ? {} : { author: r.author }),
   };
 }
 
@@ -164,11 +171,14 @@ export class ReviewStore {
     return r === undefined ? undefined : itemOf(r);
   }
 
-  /** The open `branchReview` or `mergeConflict` of a pair, if any (an open one is unique). */
-  findOpen(projectId: string, kind: ReviewKind, source: string, target: string): ReviewItem | undefined {
+  /**
+   * The open `branchReview` or `mergeConflict` of a pair and `author` (absent: the author-less,
+   * whole-branch one), if any: an open one is unique per pair and author (reviews 0003).
+   */
+  findOpen(projectId: string, kind: ReviewKind, source: string, target: string, author?: string): ReviewItem | undefined {
     const r = this.#stmt(
-      `SELECT ${COLUMNS} FROM reviews WHERE projectId = ? AND kind = ? AND source = ? AND target = ? AND state IN (${OPEN_SQL})`,
-    ).get(projectId, kind, source, target) as Row | undefined;
+      `SELECT ${COLUMNS} FROM reviews WHERE projectId = ? AND kind = ? AND source = ? AND target = ? AND COALESCE(author, '') = ? AND state IN (${OPEN_SQL})`,
+    ).get(projectId, kind, source, target, author ?? "") as Row | undefined;
     return r === undefined ? undefined : itemOf(r);
   }
 
@@ -195,16 +205,18 @@ export class ReviewStore {
   }
 
   /**
-   * Opens an item. A second open `branchReview` or `mergeConflict` for the same pair answers the
-   * open one unchanged (Decision 10; `findOpen` first when the caller must tell). At most
+   * Opens an item. A second open `branchReview` or `mergeConflict` for the same pair (and, for a
+   * `branchReview`, the same `author`) answers the open one unchanged (Decision 10; `findOpen`
+   * first when the caller must tell). At most
    * `REVIEW_LIMIT` open items per project (`REVIEW_LIMIT`, exit 4).
    */
   open(item: NewItem): ReviewItem {
     checkText("title", item.title, { min: 1, max: REVIEW_TITLE_MAX });
     if (item.summary !== undefined) checkText("summary", item.summary, { max: REVIEW_SUMMARY_MAX, bytes: true });
+    const author = item.kind === "branchReview" ? item.author : undefined;
     return this.#store.tx(() => {
       if (item.source !== undefined && item.target !== undefined && item.kind !== "pluginSuggestion") {
-        const existing = this.findOpen(item.projectId, item.kind, item.source, item.target);
+        const existing = this.findOpen(item.projectId, item.kind, item.source, item.target, author);
         if (existing !== undefined) return existing;
       }
       if (item.kind !== "pluginSuggestion" && this.openCount(item.projectId) >= REVIEW_LIMIT) {
@@ -218,7 +230,7 @@ export class ReviewStore {
       const now = this.#clock();
       const id = ulid(now);
       this.#stmt(
-        `INSERT INTO reviews (${COLUMNS}) VALUES (?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?)`,
+        `INSERT INTO reviews (${COLUMNS}) VALUES (?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?)`,
       ).run(
         id,
         item.projectId,
@@ -233,6 +245,7 @@ export class ReviewStore {
         now,
         item.rederived === true ? 1 : 0,
         item.subject === undefined ? null : json(item.subject),
+        author ?? null,
       );
       this.#event(id, "opened", item.requestedBy.principal, item.rederived === true ? { rederived: true } : {});
       return this.#changed(id);
@@ -313,6 +326,29 @@ export class ReviewStore {
       this.#event(id, "refreshed", by, details);
     });
     return this.#changed(id);
+  }
+
+  /**
+   * Makes an open author-less `branchReview` `author`'s at `snapshot`, planned for that author
+   * (#354: a session's request of its own root made before reviews 0003). One transaction
+   * re-checks that the pair has no open item of `author` (else it answers that one, unchanged)
+   * and that the item is open, author-less and was requested by `by`; sets the author and the
+   * snapshot, reopens a `changesRequested` item (its requester asks), and answers it, else
+   * undefined. Recorded `refreshed {reason: adopted}` (after `reopened`, when it reopens).
+   */
+  adopt(id: string, author: string, by: string, snapshot: Snapshot): ReviewItem | undefined {
+    const found = this.#store.tx((): ReviewItem | "adopted" | undefined => {
+      const item = this.get(id);
+      if (item?.kind !== "branchReview" || item.source === undefined || item.target === undefined) return undefined;
+      const theirs = this.findOpen(item.projectId, "branchReview", item.source, item.target, author);
+      if (theirs !== undefined) return theirs;
+      if (!REVIEW_OPEN_STATES.includes(item.state) || item.author !== undefined || item.requestedBy.principal !== by) return undefined;
+      this.#stmt("UPDATE reviews SET author = ?, snapshot = ?, state = 'open', updatedAt = ? WHERE id = ?").run(author, json(snapshot), this.#clock(), id);
+      if (item.state === "changesRequested") this.#event(id, "reopened", by);
+      this.#event(id, "refreshed", by, { reason: "adopted" });
+      return "adopted";
+    });
+    return found === "adopted" ? this.#changed(id) : found;
   }
 
   /** Replaces an open item's `subject` (a `mergeConflict`'s conflict list) and touches it. */

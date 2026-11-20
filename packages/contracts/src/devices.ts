@@ -40,7 +40,10 @@ export const ENV_STATES = ["ok", "moved"] as const;
 export const EnvStateSchema = Schema.Literals(ENV_STATES);
 export type EnvState = typeof EnvStateSchema.Type;
 
-export const ProtocolRangeSchema = Schema.Struct({ min: Schema.Number, max: Schema.Number });
+/** A range of protocol versions, both ends included (arch D39, spec §3.6). */
+const ProtocolNumber = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1));
+export const ProtocolRangeSchema = Schema.Struct({ min: ProtocolNumber, max: ProtocolNumber });
+export type ProtocolRange = typeof ProtocolRangeSchema.Type;
 
 /**
  * `env.describe` (Decision 30): the environment a device pairs with. `spki` is

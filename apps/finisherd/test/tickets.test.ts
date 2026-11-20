@@ -202,6 +202,30 @@ describe("upgrade check", () => {
     expect(tickets.take(ticket)).toEqual(LOCAL);
   });
 
+  test("ws_range_offer_picks_the_highest_both_speak", () => {
+    const { tickets, req } = setup();
+    const offer = (versions: string, t = tickets.mint(LOCAL).ticket) => req({ "sec-websocket-protocol": `${versions}, finisher.ticket.${t}` });
+    expect(offer("finisher.v2, finisher.v3")).toMatchObject({ ok: true, protocol: "finisher.v2" });
+    expect(offer("finisher.v3, finisher.v2")).toMatchObject({ ok: true, protocol: "finisher.v2" });
+    const { ticket } = tickets.mint(LOCAL);
+    expect(offer("finisher.v3", ticket)).toEqual({ ok: false, status: 426, reason: "badVersion", body: { protocol: { min: 2, max: 2 } } });
+    // Malformed versions are not versions; the ticket of a refused upgrade is not used up.
+    for (const bad of ["finisher.v02", "finisher.v2x", "finisher.v", "finisher.v-2", "finisher.v2.0"]) {
+      expect(failed(offer(bad, ticket)), bad).toEqual({ status: 426, reason: "badVersion" });
+    }
+    expect(tickets.take(ticket)).toEqual(LOCAL);
+  });
+
+  test("ws_range_against_a_wider_server", () => {
+    const tickets = new Tickets();
+    const check = makeUpgradeCheck({ port: () => PORT, tickets, origins: () => [], protocol: { min: 2, max: 3 } });
+    const offer = (versions: string) =>
+      check({ url: "/rpc", headers: { host: `127.0.0.1:${PORT}`, "sec-websocket-protocol": `${versions}, finisher.ticket.${tickets.mint(LOCAL).ticket}` } });
+    expect(offer("finisher.v2, finisher.v3, finisher.v4")).toMatchObject({ ok: true, protocol: "finisher.v3" });
+    expect(offer("finisher.v2")).toMatchObject({ ok: true, protocol: "finisher.v2" });
+    expect(offer("finisher.v1")).toMatchObject({ ok: false, status: 426, body: { protocol: { min: 2, max: 3 } } });
+  });
+
   test("the path is /rpc", () => {
     const { tickets, req } = setup();
     expect(failed(req(proto(tickets.mint(LOCAL).ticket), "/"))).toEqual({ status: 404, reason: "badPath" });

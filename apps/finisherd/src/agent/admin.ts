@@ -83,11 +83,6 @@ export class AgentAdmin {
     registerAccountAudit(deps.serverData, (by, d, harness) => deps.audit({ kind: by.kind, id: by.id } as Principal, { rpc: "agent.account.confirm", value: `${harness}.taken`, ...d }));
   }
 
-  /** Whether an OpenRouter key would be used for `projectId`: its own, else the server's default. */
-  hasKey(projectId?: string): boolean {
-    return this.#keys().some((k) => k.projectId === undefined || (projectId !== undefined && k.projectId === projectId));
-  }
-
   #keys(): ProviderKey[] {
     try {
       return this.deps.secrets?.list().filter((k) => k.provider === "openrouter") ?? [];
