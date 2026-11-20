@@ -117,15 +117,16 @@ export class SessionTxOutcomes {
     return this.#s.unmergedOfRoot!.all(projectId, root) as unknown as OpenTx[];
   }
 
-  /** A session's unmerged transactions. */
   /**
    * The sessions with any record written on `root` (its `session_txs` rows, whatever their
-   * outcome: a record merged elsewhere is still on the root), oldest id first.
+   * outcome: a record merged elsewhere is still on the root), oldest id first: 5E's per-author
+   * scope and archive check (#307).
    */
   writersOfRoot(projectId: string, root: string): string[] {
     return (this.#s.writersOfRoot!.all(projectId, root) as unknown as { sessionId: string }[]).map((r) => r.sessionId);
   }
 
+  /** A session's unmerged transactions. */
   unmergedOfSession(sessionId: string): OpenTx[] {
     return this.#s.unmergedOfSession!.all(sessionId) as unknown as OpenTx[];
   }
