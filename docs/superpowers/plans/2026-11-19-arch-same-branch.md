@@ -165,8 +165,12 @@ its parent is a live writer (both looks); with its parent ended and no writer le
 root). Decision 9: the guard refuses any `session_txs` record of another session on the root,
 whatever its outcome (a record merged elsewhere is still on the root and would go into `main`).
 Archiving a root while a writer is live (a person's or the policy's merge) is #307's rule.
-After the re-review: a co-writer spawn that fails because its parent ended after the record
-ends the child (`Subagents.adopt`), never leaves it interrupted holding the root.
+After the re-review: a co-writer spawn that fails because its parent ended or was deleted after
+the record ends the child (`Subagents.adopt`, which tells a co-writer by its row: its base is its
+root), never leaves it interrupted holding the root. Not changed: a co-writer interrupted for any
+other reason (a first turn that fails to start, a provider exit) whose mid-level parent then
+ends stays a member until a person resumes or ends it, as decided (decision 4: interrupted is
+still a writer; the same as after a successful spawn).
 Plan changes: drop the review-link step; tests split the cascade case (a root parent's end
 ends its co-writer and frees the root; a mid-level parent's end interrupts its co-writer, which
 still holds the root against a third start); add tests for a co-writer's failed record not

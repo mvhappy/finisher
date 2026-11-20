@@ -17,7 +17,7 @@ import { sessionAuthor } from "../src/agent/reach.ts";
 import type { ToolCall, ToolOutcome } from "../src/agent/runtime-deps.ts";
 import { controlDbPath } from "../src/control/db.ts";
 import { AgentServer, code, open } from "./support/agent-server.ts";
-import { addAsset, commit, type Exit, insert, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
+import { addAsset, commit, confirmed, type Exit, insert, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 
 let tmp: string;
 let serverData: string;
@@ -315,7 +315,8 @@ describe("leaving by ending", () => {
     expect(again.session.rootBranch).toBe(mr);
   });
 
-  test("a co-writer spawn racing its mid-level parent's end fails and leaves no writer holding the root (#306 re-review)", async () => {
+  for (const stop of ["end", "delete"] as const) {
+    test(`a co-writer spawn racing its mid-level parent's ${stop} fails and leaves no writer holding the root (#306 re-review)`, async () => {
     let opened!: (id: string) => void;
     let release!: () => void;
     const paused = new Promise<string>((r) => (opened = r));
@@ -335,8 +336,9 @@ describe("leaving by ending", () => {
     const spawning = spawnRaw(m.client, projectId, "clip-finder", { coWriter: true });
     const childId = await paused;
     expect(get(childId)).toMatchObject({ parent: m.session.id, rootBranch: mr });
-    // The mid-level parent, the root's only other writer, ends before the spawn goes on.
-    ok(await top.client.call("agent.session.end", { sessionId: m.session.id }));
+    // The mid-level parent, the root's only other writer, ends (or a person deletes it) before the spawn goes on.
+    if (stop === "end") ok(await top.client.call("agent.session.end", { sessionId: m.session.id }));
+    else ok(await confirmed(await server.console(), "agent.session.delete", { sessionId: m.session.id }));
     release();
     expect((await spawning).ok).toBe(false);
     // The child is ended, not left interrupted holding the root; its brief never ran.
@@ -345,7 +347,8 @@ describe("leaving by ending", () => {
     expect(server.core.store.tree.liveRoots(projectId).filter((r) => r.rootBranch === mr)).toEqual([]);
     const again = await personOn(local, projectId, mr);
     expect(again.session.rootBranch).toBe(mr);
-  });
+    });
+  }
 });
 
 describe("rollback per author", () => {
