@@ -71,4 +71,53 @@ describe("patches through the op stream's loop", () => {
     expect(fiber.pollUnsafe()).toBeUndefined();
     await Effect.runPromise(Fiber.interrupt(fiber));
   });
+
+  test("a duplicate notice met while reconciling never lowers how far to read", async () => {
+    const g0 = { incarnation: "i", n: 0 };
+    const g1 = { incarnation: "i", n: 1 };
+    let release!: () => void;
+    const at = { generation: g0, head: 9, pad: 0, hold: Promise.resolve() as Promise<void> };
+    const f = fake(at);
+    const seen: number[] = [];
+    const fiber = Effect.runFork(Stream.runForEach(opStream(f.deps as never, "p", "main", 9, g0, f.source), (p) => Effect.sync(() => seen.push(p.rev))));
+    await sleep(50);
+    at.hold = new Promise<void>((r) => (release = r));
+    at.head = 13;
+    f.hubs.publishTx("p", rec(13), g0);
+    await sleep(50);
+    // While revs 10–13 are read: a duplicate notice of rev 10, then a rewind from 14 (none reported).
+    f.hubs.publishTx("p", rec(10), g0);
+    f.hubs.rewind("p", "main", 14, historyRewound({ branch: "main", rev: 14 }), g1);
+    at.generation = g1;
+    release();
+    await sleep(150);
+    expect(seen).toEqual([10, 11, 12, 13]);
+    expect(fiber.pollUnsafe()).toBeUndefined();
+    await Effect.runPromise(Fiber.interrupt(fiber));
+  });
+
+  test("a commit of the new generation queued before the safe rewind's marker waits for it", async () => {
+    const g0 = { incarnation: "i", n: 0 };
+    const g1 = { incarnation: "i", n: 1 };
+    let release!: () => void;
+    const at = { generation: g0, head: 9, pad: 0, hold: Promise.resolve() as Promise<void> };
+    const f = fake(at);
+    const seen: number[] = [];
+    const fiber = Effect.runFork(Stream.runForEach(opStream(f.deps as never, "p", "main", 9, g0, f.source), (p) => Effect.sync(() => seen.push(p.rev))));
+    await sleep(50);
+    at.hold = new Promise<void>((r) => (release = r));
+    at.head = 10;
+    f.hubs.publishTx("p", rec(10), g0);
+    await sleep(50);
+    // A write's answer of the new history reaches the hub before the rewind (from 12) behind it.
+    at.head = 11;
+    f.hubs.publishTx("p", rec(11), g1);
+    f.hubs.rewind("p", "main", 12, historyRewound({ branch: "main", rev: 12 }), g1);
+    at.generation = g1;
+    release();
+    await sleep(150);
+    expect(seen).toEqual([10, 11]);
+    expect(fiber.pollUnsafe()).toBeUndefined();
+    await Effect.runPromise(Fiber.interrupt(fiber));
+  });
 });

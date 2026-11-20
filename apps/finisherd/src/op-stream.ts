@@ -209,7 +209,7 @@ export function opStream<T extends { readonly rev: number } = CommittedTx>(
           }
           // A record of the history before a rewind this subscriber passed (written before it,
           // delivered after): its rev holds something else now, so the log supplies it.
-          fillTo = c.rev;
+          fillTo = Math.max(fillTo ?? 0, c.rev);
           return undefined;
         }
         if (c.rev === last + 1 && source.live) {
@@ -218,8 +218,9 @@ export function opStream<T extends { readonly rev: number } = CommittedTx>(
           return undefined;
         }
         // A gap: the sliding hub dropped items for this slow subscriber (or the source reads
-        // every element from the log). Filled from the log.
-        fillTo = c.rev;
+        // every element from the log). Filled from the log; a notice met while a read is
+        // reconciled never lowers how far to read (#320 review).
+        fillTo = Math.max(fillTo ?? 0, c.rev);
         return undefined;
       };
 
@@ -239,7 +240,15 @@ export function opStream<T extends { readonly rev: number } = CommittedTx>(
               if (one._tag === "Some") inbox = [one.value];
               continue;
             }
-            while (inbox.length > 0 && ending === undefined && !sameAs(g, known)) ending = look(inbox.shift()!);
+            // A commit of the page's generation queued before the rewind's marker that produced it
+            // (NODE-6's order) waits for the marker: it goes back to the inbox, in order.
+            const deferred: Stamped<CommittedTx>[] = [];
+            while (inbox.length > 0 && ending === undefined && !sameAs(g, known)) {
+              const item = inbox.shift()!;
+              if (item.generation !== undefined && sameAs(item.generation, g) && !covered(item.generation, known)) deferred.push(item);
+              else ending = look(item);
+            }
+            inbox = [...deferred, ...inbox];
           }
         });
       /** Characters of the elements held: a source read from the log only stops reading at a batch's worth (#320 review). */
@@ -251,9 +260,13 @@ export function opStream<T extends { readonly rev: number } = CommittedTx>(
           if (ending !== undefined) return out.length > 0 ? takeBatch(out) : yield* Effect.fail(ending);
           if (out.length >= BATCH_RECORDS || (out.length > 0 && held() >= BATCH_CHARS)) return takeBatch(out);
           if (fillTo !== undefined) {
+            const asked = fillTo;
             const read = yield* Effect.result(page(last));
             if (read._tag === "Success" && !source.live && !sameAs(read.success.generation, known)) yield* reconcile(read.success.generation);
+            // A notice reconciled after the read named a later rev than it asked for: kept (#320 review).
+            const raised = fillTo !== undefined && fillTo > asked ? fillTo : undefined;
             if (ending === undefined) ending = read._tag === "Success" ? take(read.success) : read.failure;
+            if (ending === undefined && raised !== undefined && last < raised) fillTo = raised;
             continue;
           }
           if (inbox.length === 0) {
