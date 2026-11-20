@@ -402,11 +402,12 @@ pub fn plan(b: &mut Builder<'_>, step: &Write, n: Option<usize>) -> Result<Value
             Value::Null
         }
     };
-    // A lenient build holds an op's validation error for the server: it names its line too.
-    if let Some(n) = n
-        && !held
-    {
-        b.detail_held("line", json!(n));
+    if let Some(n) = n {
+        b.tag_line(n);
+        // A lenient build holds an op's validation error for the server: it names its line too.
+        if !held {
+            b.detail_held("line", json!(n));
+        }
     }
     Ok(resolved)
 }

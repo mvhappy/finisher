@@ -33,6 +33,11 @@ pub struct Builder<'a> {
     /// The first step a lenient build could not plan at all (it pushed no ops): answered from
     /// the log when the key already committed, else returned, never sent as a partial tx.
     unplanned: Option<CoreError>,
+    /// Whether [`Builder::deferred`] was held before [`Builder::unplanned`] (the first failure
+    /// is reported).
+    deferred_first: bool,
+    /// The batch line each planned op came from (empty for one command).
+    lines: Vec<usize>,
     /// Each planned step's command input, `{cmd, args}` ([`args_hash`]).
     pub(super) inputs: Vec<Value>,
     /// `--timeline`: the timeline commands that name none act on (default: the first).
@@ -121,6 +126,8 @@ impl<'a> Builder<'a> {
             lenient,
             deferred: None,
             unplanned: None,
+            deferred_first: false,
+            lines: Vec::new(),
             inputs: Vec::new(),
             project: globals.project.clone(),
             timeline: globals.timeline.clone(),
@@ -133,6 +140,9 @@ impl<'a> Builder<'a> {
     /// attempt changed, e.g. `item unlink lk1` once lk1 is gone). Returns the error otherwise.
     pub(super) fn defer_step(&mut self, e: CoreError) -> Result<(), CoreError> {
         if self.lenient && exit_code(&e.code) == VALIDATION {
+            if self.unplanned.is_none() {
+                self.deferred_first = self.deferred.is_some();
+            }
             self.unplanned.get_or_insert(e);
             return Ok(());
         }
@@ -142,6 +152,26 @@ impl<'a> Builder<'a> {
     /// Whether a local validation error is held for [`Builder::finish`] (a lenient build).
     pub(super) fn holds_error(&self) -> bool {
         self.deferred.is_some()
+    }
+
+    /// Marks the ops planned since the last call as batch line `n`'s.
+    pub(super) fn tag_line(&mut self, n: usize) {
+        self.lines.resize(self.ops.len(), n);
+    }
+
+    /// Adds `line` to an error naming the op it failed on (`details.opIndex`, in a tx whose
+    /// first `pins` ops are planned font pins), unless it names one already.
+    fn at_line(&self, e: CoreError, pins: usize) -> CoreError {
+        if e.details.get("line").is_some() {
+            return e;
+        }
+        let line = (e.details.get("opIndex").and_then(Value::as_u64))
+            .and_then(|i| (i as usize).checked_sub(pins))
+            .and_then(|i| self.lines.get(i).copied());
+        match line {
+            Some(n) => with_detail(e, "line", json!(n)),
+            None => e,
+        }
     }
 
     /// Adds `key: value` to the held validation error (the batch line whose op made it).
@@ -321,15 +351,21 @@ impl<'a> Builder<'a> {
         {
             return Err(e);
         }
+        // Nothing committed under the key: the first failure (a held op error or a step that
+        // could not be planned, whichever came first) is the answer.
         if let (None, Some(e)) = (&earlier, &self.unplanned) {
-            return Err(e.clone());
+            return Err(match &self.deferred {
+                Some(d) if self.deferred_first => d.clone(),
+                _ => e.clone(),
+            });
         }
         let mut fonts = None;
         if earlier.is_none() {
-            let (pins, echo) = self.plan_fonts()?;
+            let (pins, echo) = self.plan_fonts().map_err(|e| self.at_line(e, 0))?;
             fonts = echo;
             tx.ops.splice(0..0, pins);
         }
+        let pins = tx.ops.len() - self.ops.len();
         let resolved = with_fonts(resolved, &fonts);
         if dry && earlier.is_none() {
             // Nothing committed under the key: the plan must hold locally after all.
@@ -356,7 +392,7 @@ impl<'a> Builder<'a> {
         let mut fresh = earlier.is_none();
         let sent = match earlier {
             Some(c) => Ok(c),
-            None => self.backend.commit(&tx, generation),
+            None => (self.backend.commit(&tx, generation)).map_err(|e| self.at_line(e, pins)),
         };
         let committed = match (sent, &self.deferred) {
             (Ok(committed), _) => committed,
