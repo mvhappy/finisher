@@ -520,6 +520,7 @@ fn a_catch_up_cut_by_max_bytes_equals_one_page() {
         let (_, page) = s
             .patches_page_at(MAIN, after, ALL, json_len(&all[after as usize]))
             .unwrap();
+        assert!(!page.is_empty(), "no record after {after}");
         got.extend(page);
         pages += 1;
     }

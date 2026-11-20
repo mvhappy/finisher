@@ -654,7 +654,7 @@ one construction site is `open.rs` (not parked); `import/mod.rs` destructures `S
   `after` is not reported for that page (its records are not decoded again; documented).
 - **K-3** Decided (design review, 2026-11-20): at most 4 entries per store across branches, keyed
   `(branch id, rev)`, oldest evicted (tighter than the issue's "one per open branch": two catch-ups on
-  one branch do not thrash, and the bound does not grow with branches). A live stream holds none.
+  one branch do not thrash, and the bound does not grow with branches). A page that reaches the head it sees keeps none.
 - **K-4** Decided (design review, 2026-11-20): no test hook; proved by damage below the end rev, which
   only a rebuild reads: a hit; take-on-hit; a generation bump misses; a changed txHash misses;
   another branch misses; a `max_bytes` catch-up over ≥ 3 pages equals one uncut page; a page reaching
