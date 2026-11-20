@@ -4,11 +4,12 @@
 // stores no host path; a resume whose link dangles says the data is gone. The short folder is
 // made under a test cache folder (`XDG_CACHE_HOME`), never the user's.
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
+import { runCheck } from "./check.ts";
 import { main } from "./cli.ts";
 import { FORMAT, makeRoot } from "./drive.fixtures.ts";
 import { readResults } from "./results.ts";
@@ -121,7 +122,30 @@ describe("server data outside archive/", () => {
     expect(existsSync(serverData)).toBe(false);
     expect(isLink(join(d.runDir, "server"))).toBe(false);
     expect(JSON.stringify(plan)).not.toContain(homedir());
+    // Each key's project.json names its project folder relative to the run folder (no host path).
+    const projects = readdirSync(d.runDir, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith("project.json"));
+    expect(projects.length).toBeGreaterThan(0);
+    for (const f of projects) {
+      const dir = json(join(d.runDir, f)).dir as string;
+      expect(isAbsolute(dir), `${f}: ${dir}`).toBe(false);
+      expect(existsSync(resolvePortable(dir, d.runDir)), dir).toBe(true);
+    }
   }, 180_000);
+
+  it("check_deep_run_data_removed: pnpm eval check leaves no server data outside archive/", async () => {
+    const d = deepRoot(3);
+    mkdirSync(join(d.root, "evals", "tasks", FORMAT.id), { recursive: true });
+    writeFileSync(join(d.root, "evals", "tasks", FORMAT.id, "task.json"), JSON.stringify(FORMAT, null, 2));
+    const { lines, errs, o } = out();
+    expect(await withEnv(d.env, () => runCheck(["--root", d.root], o)), lines.join("\n") + errs.join("\n")).toBe(0);
+    const dated = join(d.root, "archive", "evals", berlinDate());
+    const runs = readdirSync(dated).filter((n) => n.startsWith("check-"));
+    expect(runs.length).toBe(1);
+    expect(Buffer.byteLength(join(dated, runs[0]!, "server", "run", "fin.sock"))).toBeGreaterThan(108);
+    expect(isLink(join(dated, runs[0]!, "server"))).toBe(false);
+    const cache = join(d.env.XDG_CACHE_HOME, "fin-eval");
+    expect(existsSync(cache) ? readdirSync(cache).filter((n) => n.startsWith("fin-eval-")) : []).toEqual([]);
+  }, 240_000);
 
   it("clean_removes_data_and_link: pnpm eval clean stops the server left running, removes its data and the link", async () => {
     const d = deepRoot(2);
@@ -133,7 +157,8 @@ describe("server data outside archive/", () => {
     // No host path in the run folder's own files.
     for (const f of [join(d.runDir, "run.json"), join(d.runDir, "server", "server.json")]) expect(readFileSync(f, "utf8"), f).not.toContain(homedir());
     const { lines, errs, o } = out();
-    expect(await withEnv(d.env, () => evalClean([d.runId, "--root", d.root], o, d.root)), errs.join("\n")).toBe(0);
+    // Through the CLI (`pnpm eval clean`).
+    expect(await withEnv(d.env, () => main(["clean", d.runId, "--root", d.root], o)), errs.join("\n")).toBe(0);
     expect(lines.join("\n")).toContain(`removed run ${d.runId}'s server data ${serverData}`);
     expect(existsSync(serverData)).toBe(false);
     expect(isLink(join(d.runDir, "server"))).toBe(false);

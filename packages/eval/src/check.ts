@@ -26,7 +26,7 @@ import type { EvalTask } from "./generated/eval-types.ts";
 import { fakeAvailable, fakeHarness } from "./harness/fake.ts";
 import { GENERATE, mediaKind } from "./media.ts";
 import type { ResultEntry } from "./results.ts";
-import { berlinDate, checkRunDir, runDirOf } from "./server.ts";
+import { berlinDate, checkRunDir, removeServerData, runDirOf } from "./server.ts";
 
 /** Every need a task may name: what the harness can tell met from unmet (`drive.ts` `MET_NEEDS`). */
 export const KNOWN_NEEDS: ReadonlySet<string> = new Set(["8C", ...MET_NEEDS]);
@@ -123,6 +123,9 @@ async function solve(root: string, fin: string, finEval: string, tasks: readonly
     const why = `the fake run stopped: ${firstLine((e as Error).message)}`;
     for (const t of tasks) verdicts.set(t.task.id, { status: "failed", detail: why });
     return verdicts;
+  } finally {
+    // A check run is never resumed: its server data (outside `archive/` when the run folder is too deep for a socket) goes now.
+    await removeServerData(runDir);
   }
   for (const { task } of tasks) {
     const oracle = lastOf(results, "fake", task.id);

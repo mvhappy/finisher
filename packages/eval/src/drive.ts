@@ -29,7 +29,7 @@ import { type FakeScriptJson, scriptsFile } from "./harness/fake.ts";
 import { emptyProcess, infraRecord, readHistory, readLayouts, writeJson, writeWords } from "./inputs.ts";
 import { readRecord, type SessionView } from "./record.ts";
 import { appendResult, readResults, type ResultEntry, resultKey } from "./results.ts";
-import { type EvalServer, attachServer, checkRunDir, consoleCall, localCall, startServer, stopServer } from "./server.ts";
+import { type EvalServer, attachServer, checkRunDir, consoleCall, localCall, portablePath, resolvePortable, startServer, stopServer } from "./server.ts";
 import { FixtureMissing, SetupError, buildReplays, makeProject, projectName, runSetup, taskFixtures } from "./setup.ts";
 
 /**
@@ -321,7 +321,7 @@ class Driver {
         writeJson(keyDir, "setup.json", setup);
         const replays = await buildReplays({ fin: this.o.fin, server, task, projectDir });
         if (replays !== undefined) writeJson(keyDir, "replays.json", replays);
-        writeJson(keyDir, "project.json", { projectId, dir: projectDir });
+        writeJson(keyDir, "project.json", { projectId, dir: portablePath(projectDir, this.o.runDir) });
         appendAttempt(this.attemptsFile, { type: "setup", key });
         state = keyState(this.lines(), key);
       }
@@ -334,7 +334,9 @@ class Driver {
       throw e;
     }
     const projectId = state.projectId!;
-    const { dir: pDir } = JSON.parse(readFileSync(join(keyDir, "project.json"), "utf8")) as { dir: string };
+    const stored = (JSON.parse(readFileSync(join(keyDir, "project.json"), "utf8")) as { dir: string }).dir;
+    // Relative to the run folder (an absolute one, from an older run folder, as is).
+    const pDir = resolvePortable(stored, this.o.runDir);
     let sessionId = state.sessionId;
     let resumed = sessionId !== undefined;
     try {
