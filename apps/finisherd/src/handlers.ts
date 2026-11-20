@@ -17,7 +17,7 @@ import { settingsHandlers } from "./net/settings-rpc.ts";
 import { EnvironmentTag, envMoved } from "./env/descriptor.ts";
 import { envHandlers } from "./env/rpc.ts";
 import { chainOf, credentialOf, withChain, writeGuardOf } from "./chain/chain.ts";
-import { byIdAnswer, openTarget, projectListHandlers } from "./project-list.ts";
+import { byIdAnswer, createProject, openTarget, projectListHandlers } from "./project-list.ts";
 import { patchStream } from "./patch-stream.ts";
 import { withoutVia } from "./chain/client-via.ts";
 import { AuditTag } from "./control/audit.ts";
@@ -384,7 +384,7 @@ export const HandlersLive = FinRpcs.toLayer(
         ),
       // Paths are absolute and normalised, or `INVALID_PATH` (5A Decision 35), counted in rpc.stats.
       "project.create": ({ dir, name, rate, idemKey }) =>
-        guard("project.create", Effect.flatMap(requireAbsolute("dir", dir), (d) => registry.create(d, name, rate, idemKey))),
+        guard("project.create", createProject(admin.control.serverData, { dir, name, rate, idemKey }, registry.create)), // without `dir`: in the server's project folder (#318)
       // The chain resolved `dir` to its real path and read the project it names: the registry
       // opens only that project, and only attaches when loading needed a scope not checked (H2).
       "project.open": ({ dir, relocate, projectId }, options) =>

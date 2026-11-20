@@ -1,5 +1,5 @@
 // `project.list` and `project.open {projectId}` (arch D50, #318) on a real server.
-import { cpSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ProjectListEntry } from "@finisher/contracts";
@@ -231,5 +231,33 @@ describe("a by-id open's late refusals", () => {
     expect(busy._tag === "Some" && busy.value.code).toBe("LEASE_HELD");
     // By folder the caller named the path itself: the answer is unchanged.
     expect(run(late, undefined)).toMatchObject({ value: { details: { dir: "/x/B" } } });
+  });
+});
+
+describe("project.create without a folder (owner decision 2026-11-20)", () => {
+  test("create_without_dir_lands_in_the_first_project_root", async () => {
+    const roots = join(tmp, "Roots");
+    mkdirSync(serverData, { recursive: true, mode: 0o700 });
+    writeFileSync(join(serverData, "settings.json"), JSON.stringify({ server: { projectRoots: [roots, join(tmp, "Second")] } }));
+    await start();
+    const c = await as();
+    const a = ok<{ projectId: string }>(await c.call("project.create", { name: "Summer: Reel", rate: "30" })).projectId;
+    const b = ok<{ projectId: string }>(await c.call("project.create", { name: "Summer: Reel", rate: "30" })).projectId;
+    const rows = await list(c);
+    expect(rows.find((r) => r.projectId === a)?.dir).toBe(join(roots, "Summer- Reel"));
+    expect(rows.find((r) => r.projectId === b)?.dir).toBe(join(roots, "Summer- Reel 2"));
+    // A retry of a create (its answer lost) finds the project it made.
+    const k1 = ok<{ projectId: string }>(await c.call("project.create", { name: "Keyed", rate: "30", idemKey: "k-1" })).projectId;
+    expect(ok<{ projectId: string }>(await c.call("project.create", { name: "Keyed", rate: "30", idemKey: "k-1" })).projectId).toBe(k1);
+  });
+
+  test("create_without_dir_needs_every_project_in_reach", async () => {
+    await start();
+    const c = await as();
+    const a = await create(c, "Alpha");
+    const limited = await agentWith({ scopes: ["project.create", "project.read"], projects: [a.id] });
+    const refused = await limited.call("project.create", { name: "Elsewhere", rate: "30" });
+    expect(codeOf(refused)).toBe("SCOPE_DENIED");
+    expect(detailsOf(refused)).toMatchObject({ reason: "reach" });
   });
 });

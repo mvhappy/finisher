@@ -259,7 +259,8 @@ export function resolve(
         facts = { ...facts, attached: openedProject !== undefined && deps.isOpen(openedProject) };
       }
     }
-    if (want.has("createDir")) {
+    // Without `dir` (#318) the handler places the project in the server's project folder: no path named, none checked.
+    if (want.has("createDir") && out.dir !== undefined) {
       const dir = yield* Effect.flatMap(requireAbsolute("dir", String(out.dir)), canonical);
       paths.push(dir);
       out = { ...out, dir };

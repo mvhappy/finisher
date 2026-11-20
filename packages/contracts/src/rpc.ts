@@ -237,7 +237,8 @@ export type CommittedTxPayload = CommittedTx;
  * than `PROJECT_EXISTS`; the same key with another name or rate is `IDEM_KEY_REUSED`.
  */
 export const ProjectCreatePayload = Schema.Struct({
-  dir: Schema.String,
+  /** Absent (#318): the project goes into the server's first project folder, named after it. */
+  dir: Schema.optional(Schema.String),
   name: Schema.String,
   rate: Schema.String,
   idemKey: Schema.optional(Schema.String),

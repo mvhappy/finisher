@@ -1,0 +1,88 @@
+// Where a project made without a folder goes (#318, owner decision 2026-11-20): the first of
+// `server.projectRoots`, a folder named after the project, made safe and de-duplicated.
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { FinError } from "@finisher/contracts";
+import { Effect, Exit } from "effect";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { finError } from "../src/errors.ts";
+import { placeProject, safeFolderName } from "../src/project-place.ts";
+
+let tmp: string;
+beforeEach(() => {
+  tmp = realpathSync(mkdtempSync(join(tmpdir(), "finisherd-place-")));
+});
+afterEach(() => rmSync(tmp, { recursive: true, force: true }));
+
+describe("safeFolderName", () => {
+  test("keeps a plain name and makes the rest safe on every platform", () => {
+    expect(safeFolderName("Summer Reel")).toBe("Summer Reel");
+    expect(safeFolderName("a/b\\c:d*e?f\"g<h>i|j")).toBe("a-b-c-d-e-f-g-h-i-j");
+    expect(safeFolderName("  trailing dots...  ")).toBe("trailing dots");
+    expect(safeFolderName("line\nbreak\ttab")).toBe("line break tab");
+    expect(safeFolderName("CON")).toBe("CON project");
+    expect(safeFolderName("nul.txt")).toBe("nul.txt project");
+    expect(safeFolderName("..")).toBe("Project");
+    expect(safeFolderName("")).toBe("Project");
+    expect(safeFolderName("x".repeat(300))).toHaveLength(100);
+  });
+});
+
+/** A fake `create`: a folder holding `finisher.project.json` is a project (key: its content). */
+function fakeCreate(made: string[]) {
+  return (dir: string, _name: string, _rate: string, idemKey?: string): Effect.Effect<{ projectId: string; rev: number }, FinError> =>
+    Effect.suspend(() => {
+      const file = join(dir, "finisher.project.json");
+      if (existsSync(file)) {
+        const key = (JSON.parse(readFileSync(file, "utf8")) as { key?: string }).key;
+        if (idemKey !== undefined && key === idemKey) return Effect.succeed({ projectId: `p:${dir}`, rev: 0 });
+        return Effect.fail(finError("PROJECT_EXISTS", `${dir} already holds a project`, { path: file }));
+      }
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(file, JSON.stringify({ key: idemKey }));
+      made.push(dir);
+      return Effect.succeed({ projectId: `p:${dir}`, rev: 0 });
+    });
+}
+
+describe("placeProject", () => {
+  test("the first root, created if missing, a folder named after the project", async () => {
+    const made: string[] = [];
+    const roots = [join(tmp, "Finisher"), join(tmp, "Other")];
+    const ref = await Effect.runPromise(placeProject(roots, "Reel", "30", undefined, fakeCreate(made)));
+    expect(made).toEqual([join(tmp, "Finisher", "Reel")]);
+    expect(ref.projectId).toBe(`p:${join(tmp, "Finisher", "Reel")}`);
+  });
+
+  test("taken names get ' 2' … ' 99'; a folder that is not a project is never used", async () => {
+    const made: string[] = [];
+    const root = join(tmp, "Finisher");
+    mkdirSync(join(root, "Reel"), { recursive: true });
+    writeFileSync(join(root, "Reel", "finisher.project.json"), JSON.stringify({ key: "other" }));
+    mkdirSync(join(root, "Reel 2")); // someone's own folder
+    await Effect.runPromise(placeProject([root], "Reel", "30", undefined, fakeCreate(made)));
+    expect(made).toEqual([join(root, "Reel 3")]);
+  });
+
+  test("a retry with the same key finds the project it made", async () => {
+    const made: string[] = [];
+    const root = join(tmp, "Finisher");
+    const a = await Effect.runPromise(placeProject([root], "Reel", "30", "k1", fakeCreate(made)));
+    const b = await Effect.runPromise(placeProject([root], "Reel", "30", "k1", fakeCreate(made)));
+    expect(b).toEqual(a);
+    expect(made).toHaveLength(1);
+  });
+
+  test("other refusals are the caller's; no root, or every name taken, is refused", async () => {
+    const root = join(tmp, "Finisher");
+    const reused = (dir: string) => Effect.fail(finError("IDEM_KEY_REUSED", "reused", { dir }));
+    const exit = await Effect.runPromiseExit(placeProject([root], "Reel", "30", "k", reused));
+    expect(Exit.isFailure(exit) && JSON.stringify(exit.cause)).toMatch(/IDEM_KEY_REUSED/);
+    const none = await Effect.runPromiseExit(placeProject([], "Reel", "30", undefined, fakeCreate([])));
+    expect(Exit.isFailure(none) && JSON.stringify(none.cause)).toMatch(/PROJECT_ROOT_UNAVAILABLE/);
+    for (let i = 1; i <= 99; i++) mkdirSync(join(root, i === 1 ? "Full" : `Full ${i}`), { recursive: true });
+    const full = await Effect.runPromiseExit(placeProject([root], "Full", "30", undefined, fakeCreate([])));
+    expect(Exit.isFailure(full) && JSON.stringify(full.cause)).toMatch(/PROJECT_EXISTS/);
+  });
+});

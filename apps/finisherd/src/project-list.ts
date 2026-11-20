@@ -13,6 +13,7 @@ import { projectFileIn } from "./chain/resolve.ts";
 import { projectIdMoved, projectIdUnknown } from "./chain/fixes.ts";
 import { requireAbsolute } from "./paths.ts";
 import type { ProjectIndex } from "./project-index.ts";
+export { createProject } from "./project-place.ts";
 
 type Guard = <A, R>(tag: string, self: Effect.Effect<A, FinError, R>) => Effect.Effect<A, FinError, R>;
 
