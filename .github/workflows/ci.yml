@@ -139,6 +139,10 @@ jobs:
         # members' build. The overlay marks real files and directories as placeholders, so the
         # export facts' "never opened" checks run on every OS (6E Task 7a).
         run: cargo test --release -p fin-node --features test-hooks --test render_facts
+      - name: fin-fetch's tests (loopback HTTPS through its test hooks)
+        # Alone, as fin-node's test-hooks line: its tests turn on its own `test-hooks` (a
+        # dev-dependency on itself), which must not unify into the default members' build.
+        run: cargo test --release -p fin-fetch
       - name: Plugin conformance (both example plugins through `fin-plugin test --profile command`; the harness's tests)
         # The plugin tooling and the examples are outside the default members, so they are tested
         # here: the Rust example runs from its build output (`--exec`), the TypeScript one from
@@ -195,6 +199,13 @@ jobs:
           CARGO_TARGET_WASM32_WASIP1_RUNNER: wasmtime --dir . --dir ${{ runner.temp }}/fin-font-cache --env FIN_FONT_CACHE --env FIN_REQUIRE_FONTS
           FIN_FONT_CACHE: ${{ runner.temp }}/fin-font-cache
           FIN_REQUIRE_FONTS: "1"
+      - name: Preview wasm builds and their checks (6F; the artifact tests must not skip)
+        if: runner.os == 'Linux'
+        run: |
+          cargo install wasm-bindgen-cli --version "=$(node -e 'import("./scripts/build-wasm.mjs").then(m => console.log(m.lockedVersion(".", "wasm-bindgen")))')" --locked --root "$RUNNER_TEMP/fin-tools"
+          WASM_BINDGEN="$RUNNER_TEMP/fin-tools/bin/wasm-bindgen" node scripts/build-wasm.mjs
+          FIN_REQUIRE_WASM=1 node --test scripts/build-wasm.test.mjs
+          FIN_REQUIRE_WASM=1 pnpm --filter @finisher/preview test
       - name: Cross-host harness builds (alone)
         run: cargo build --release -p fin-store-xhost
       - name: Restore the pinned Codex download (keyed by the pin)

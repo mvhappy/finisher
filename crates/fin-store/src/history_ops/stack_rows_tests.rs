@@ -124,6 +124,7 @@ fn stack_records_equal_the_parsed_records() {
         args_hash: None,
         include: None,
         source_up_to: None,
+        source_generation: None,
     })
     .unwrap();
     s.undo(history("u2", "carol", MAIN)).unwrap();

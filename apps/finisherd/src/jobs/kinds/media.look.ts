@@ -37,6 +37,7 @@ import { type MatteKindDeps, mediaMatteEncodeKind, mediaTestMatteProducerKind } 
 import { type SvgCheckKindDeps, mediaSvgCheckKind } from "./media.svgCheck.ts";
 import { type TemplateCheckKindDeps, mediaTemplateCheckKind } from "./media.templateCheck.ts";
 import { mediaPcmKind } from "./media.pcm.ts";
+import { mediaPreviewFramesKind } from "./media.previewFrames.ts";
 import { mediaProbeDeepKind } from "./media.probeDeep.ts";
 import { mediaRenderKind } from "./media.render.ts";
 import type { RenderHooks } from "../../media/render-hooks.ts";
@@ -71,7 +72,7 @@ export interface MediaKindDeps {
   /** `<server-data>`: the jobs root and the font cache are below it. */
   readonly serverData: string;
   /** The project registry's reads: the engine call and the folder a project lives in. */
-  readonly projects: Pick<ProjectRegistryShape, "prepareMediaJob" | "dirOf"> & Partial<Pick<ProjectRegistryShape, "onBranch" | "snapshot" | "commit" | "txGet" | "branches" | "ensure">>;
+  readonly projects: Pick<ProjectRegistryShape, "prepareMediaJob" | "dirOf"> & Partial<Pick<ProjectRegistryShape, "onBranch" | "snapshot" | "commit" | "txGet" | "branches" | "ensure" | "resolveBranch">>;
   /** The durable auth store `media.matteEncode` checks its caller's credential against. */
   readonly credentials?: MatteKindDeps["credentials"];
   /** `<server-data>/jobs` (default: `join(serverData, "jobs")`, which `ensureJobsRoot` makes). */
@@ -356,7 +357,7 @@ function planSamplesOf(extra: unknown): ReadonlyArray<string> {
  * `projects.onBranch`; `media.proxy` and `media.thumbs` given that and `proxy`, 6B-1 Tasks 14 and 15
  * (`media.frames` likewise, 6B-2 Task 16);
  * `media.pcm` likewise, 6C Task 18; `media.waveform` likewise, 6C Task 19; `media.listen` likewise,
- * 6C Task 21; `media.render` given `projects.onBranch`, 6E Task 13).
+ * 6C Task 21; `media.render` given `projects.onBranch`, 6E Task 13; `media.previewFrames` given `proxy`, 6F Task 19).
  */
 export function registerMediaKinds(registry: KindRegistry, deps: MediaKindDeps): void {
   registerMediaFamily(registry, deps);
@@ -371,6 +372,7 @@ export function registerMediaKinds(registry: KindRegistry, deps: MediaKindDeps):
   if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaProxyKind({ ...deps, ...deps.proxy, projects: { onBranch } }));
   if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaThumbsKind({ ...deps, ...report, cache: deps.proxy.cache, projects: { onBranch } }));
   if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaFramesKind({ ...deps, ...report, cache: deps.proxy.cache, projects: { onBranch } }));
+  if (deps.proxy !== undefined) registry.registerKind(mediaPreviewFramesKind({ ...deps, ...report, cache: deps.proxy.cache })); // 6F Task 19
   if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaPcmKind({ ...deps, cache: deps.proxy.cache, projects: { onBranch } }));
   if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaWaveformKind({ ...deps, cache: deps.proxy.cache, projects: { onBranch } }));
   if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaListenKind({ ...deps, cache: deps.proxy.cache, projects: { onBranch } }));
@@ -380,9 +382,9 @@ export function registerMediaKinds(registry: KindRegistry, deps: MediaKindDeps):
     registry.registerKind(mediaRenderKind({ serverData: deps.serverData, ...(deps.jobsRoot === undefined ? {} : { jobsRoot: deps.jobsRoot }), ...render, projects: { onBranch, dirOf: deps.projects.dirOf } }));
   }
   // 6D Task 17: mattes, with the test-hooks producer only in test builds.
-  const { snapshot, commit, txGet, dirOf, branches, ensure } = deps.projects;
-  if (onBranch !== undefined && snapshot !== undefined && commit !== undefined && txGet !== undefined && branches !== undefined && ensure !== undefined) {
-    registry.registerKind(mediaMatteEncodeKind({ ...deps, projects: { ensure, onBranch, snapshot, commit, txGet, dirOf, branches } }));
+  const { snapshot, commit, txGet, dirOf, branches, ensure, resolveBranch } = deps.projects;
+  if (onBranch !== undefined && snapshot !== undefined && commit !== undefined && txGet !== undefined && branches !== undefined && ensure !== undefined && resolveBranch !== undefined) {
+    registry.registerKind(mediaMatteEncodeKind({ ...deps, projects: { ensure, onBranch, snapshot, commit, txGet, dirOf, branches, resolveBranch } }));
   }
   if (testHooks !== undefined) registry.registerKind(mediaTestMatteProducerKind(deps));
 }

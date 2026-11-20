@@ -12,7 +12,9 @@
 // - **End** revokes the credential through 5A's one revoke path; **resume** refreshes its
 //   expiry; both reach this module as `session_outbox` items (`handle`), at least once, so
 //   handling one twice changes nothing.
-// - **One live session per root branch:** `BRANCH_IN_USE` (exit 4).
+// - **A root branch's writers** (arch D42, #306): the sessions, not ended, whose root it is; no
+//   other record. A session joins an existing root only as a co-writer, a live writer's child
+//   (`claimRoot`); anyone else is `BRANCH_IN_USE` (exit 4). A writer leaves by ending.
 // - **A revocation is never lost:** its outbox item stays queued until the credential's end is
 //   written to `control.db` (a busy store keeps it in memory only, and a restart would bring
 //   the credential back); at start `reconcile` ends every live session credential whose
@@ -37,8 +39,9 @@ import { sessionAuthor } from "./reach.ts";
 import type { AgentStore, NewSession, OutboxItem } from "./store.ts";
 
 /**
- * The scopes of each mode (spec §6.1), as far as they are built: `jobs.submit` is a follow-up
- * (5C-2 has landed), `auto`'s render and critic jobs wait for 6E and sub-project 10. `draft`
+ * The scopes of each mode (spec §6.1), as far as they are built: every mode holds `jobs.submit`
+ * (7G Task 13), a `plan` session's jobs limited to the read-only kinds by the job engine's
+ * admission (`job-policy.ts`); `auto`'s critic jobs wait for sub-project 10. `draft`
  * and `auto` hold `agent.run` (7B Decision 16): a session starts and drives its own children
  * only (`reach.ts`); and `review.write` (7B Decision 25): it asks for a review of its branch
  * (`review.request`), comments on and refreshes items (`review-link.ts`). A credential keeps
@@ -50,7 +53,7 @@ import type { AgentStore, NewSession, OutboxItem } from "./store.ts";
 export const MODE_SCOPES: { readonly [M in Mode]: ReadonlyArray<Scope> } = (() => {
   // `agent.read` (7B Task 5): a session waits on and lists its own approval cards; every other
   // `agent.read` RPC stays people's (`SESSION_PEOPLE_READS`, `reach.ts`).
-  const plan: ReadonlyArray<Scope> = ["server.read", "project.read", "library.read", "jobs.read", "diagnostics.read", "diagnostics.record", "agent.read"];
+  const plan: ReadonlyArray<Scope> = ["server.read", "project.read", "library.read", "jobs.read", "diagnostics.read", "diagnostics.record", "agent.read", "jobs.submit"];
   const draft: ReadonlyArray<Scope> = [...plan, "project.write", "agent.run", "review.write"];
   return { plan, draft, auto: draft };
 })();
@@ -85,10 +88,16 @@ export function credentialPath(agentsRoot: string, sessionId: string): string {
 export function branchInUse(branch: string, sessionId: string): FinError {
   return finError(
     "BRANCH_IN_USE",
-    `branch ${branch} is the root of session ${sessionId}, which is still live`,
+    `branch ${branch} has a live writer session ${sessionId}`,
     { branch, sessionId },
-    "End that session first, or start this one from another branch.",
+    "End that session first, start this one from another branch, or have a writer of it add a co-writer (`fin agent spawn --co-writer`).",
   );
+}
+
+/** Who joins an existing root (`claimRoot`): its own id once recorded, and its parent session, if any. */
+export interface RootJoiner {
+  readonly id?: string;
+  readonly parent?: string;
 }
 
 /**
@@ -264,17 +273,24 @@ export class SessionCredentials {
     return n;
   }
 
-  /** `BRANCH_IN_USE` when a session (but `except`) that has not ended has `root` as its root branch. */
-  claimRoot(projectId: string, root: string, except?: string): Effect.Effect<void, FinError> {
+  /**
+   * The membership check of a join of `root` (arch D42): the root's writers are the sessions,
+   * not ended, whose root it is (`SessionTree.liveRoots`, the query reach uses), less the joiner.
+   * A co-writer (a joiner with a parent) joins only while its parent is one of them; anyone else
+   * only when there are none. Else `BRANCH_IN_USE` naming the writer with the lowest id, or, for
+   * a co-writer whose parent ended with no writer left, `SESSION_ENDED` (it would otherwise hold
+   * the root as an orphan of a failed spawn).
+   */
+  claimRoot(projectId: string, root: string, joiner: RootJoiner = {}): Effect.Effect<void, FinError> {
     return Effect.suspend(() => {
-      for (let cursor: string | undefined, page = 0; page < 1000; page++) {
-        const { sessions, next } = this.#d.store.list({ projectId, limit: 200, ...(cursor === undefined ? {} : { cursor }) });
-        const holder = sessions.find((s) => s.rootBranch === root && s.status !== "ended" && s.id !== except);
-        if (holder !== undefined) return Effect.fail(branchInUse(root, holder.id));
-        if (next === undefined) break;
-        cursor = next;
-      }
-      return Effect.void;
+      const writers = this.#d.store.tree
+        .liveRoots(projectId)
+        .filter((s) => s.rootBranch === root && s.id !== joiner.id)
+        .map((s) => s.id)
+        .sort();
+      if (joiner.parent === undefined ? writers.length === 0 : writers.includes(joiner.parent)) return Effect.void;
+      if (writers.length > 0) return Effect.fail(branchInUse(root, writers[0]!));
+      return Effect.fail(finError("SESSION_ENDED", "the parent ended while its co-writer was opened", { sessionId: joiner.parent }, "start a new session"));
     });
   }
 }
@@ -290,8 +306,8 @@ export interface SessionBranchOps {
     projectId: string,
     req: { readonly txId: string; readonly author: string; readonly name: string; readonly from: string; readonly at: { readonly seq: number } },
   ): Effect.Effect<BranchView, FinError>;
-  /** `branch.set {archived: true}` as the starter: a branch made for a session never recorded. */
-  archiveBranch?(projectId: string, req: { readonly txId: string; readonly author: string; readonly branch: string }): Effect.Effect<unknown, FinError>;
+  /** `branch.set {archived: true}` as the server (a system actor limited to the branch, never a protected one): the cleanup of a branch made for a session never recorded. */
+  archiveBranch?(projectId: string, req: { readonly txId: string; readonly author: string; readonly branch: string; readonly session?: string }): Effect.Effect<unknown, FinError>;
   /** Whether `branch` (an id) is the source of an open `branchReview` (7B Task 11): no critic takes it as its root. */
   underReview?(projectId: string, branch: string): boolean;
   /** The head (seq and hash) of a branch under review, from a review plan of it (7B Task 12); undefined when none. */
@@ -315,9 +331,13 @@ export interface BranchRegistry {
 export function registryBranchOps(
   registry: BranchRegistry,
   meta: CallMeta,
-  reviews: Pick<SessionBranchOps, "underReview" | "reviewedHead"> & { readonly archived?: (projectId: string, branch: string) => Effect.Effect<void> } = {},
+  reviews: Pick<SessionBranchOps, "underReview" | "reviewedHead"> & {
+    readonly archived?: (projectId: string, branch: string) => Effect.Effect<void>;
+    /** `f` with the project's protected branches (ids) under its policy gate: the failed-record cleanup never archives one, and a policy write lands before or after it. */
+    readonly underPolicy?: <A, E>(projectId: string, f: (protectedIds: ReadonlyArray<string>) => Effect.Effect<A, E>) => Effect.Effect<A, E>;
+  } = {},
 ): SessionBranchOps {
-  const { archived, underReview, reviewedHead } = reviews;
+  const { archived, underReview, reviewedHead, underPolicy } = reviews;
   return {
     ...(underReview === undefined ? {} : { underReview }),
     ...(reviewedHead === undefined ? {} : { reviewedHead }),
@@ -325,14 +345,23 @@ export function registryBranchOps(
     resolveBranch: (projectId, ref) => registry.resolveBranch(projectId, ref),
     createBranch: (projectId, req) =>
       Effect.map(registry.history(projectId, "branchCreate", { projectId, ...req }, meta), (r) => (r as BranchCreated).branch),
-    archiveBranch: (projectId, req) =>
-      Effect.tap(registry.history(projectId, "branchSet", { projectId, ...req, archived: true }, meta), () => archived?.(projectId, req.branch) ?? Effect.void),
+    // The server's own cleanup of a failed record (#349): written by the system, limited to that
+    // branch, so a starter whose credential ended meanwhile (its parent's end) cannot block it.
+    archiveBranch: (projectId, { session, ...req }) => {
+      const write = (deny: ReadonlyArray<string>) => {
+        const sys: CallMeta = session === undefined ? meta : { actor: { kind: "system", session }, guard: { allowBranches: [req.branch], ...(deny.length === 0 ? {} : { denyBranches: [...deny] }) } };
+        return registry.history(projectId, "branchSet", { projectId, ...req, archived: true }, sys);
+      };
+      // The protected list is read and the write made under one hold of the policy gate.
+      const done = underPolicy === undefined ? write([]) : underPolicy(projectId, write);
+      return Effect.tap(done, () => archived?.(projectId, req.branch) ?? Effect.void);
+    },
   };
 }
 
 /** A session whose record failed: the branch made for it archived, its directories removed (best effort). */
 function unmade(deps: { readonly store: AgentStore; readonly ops: SessionBranchOps; readonly ids: Ids }, projectId: string, id: string, author: string, branch: string | undefined): Effect.Effect<void> {
-  const archive = branch === undefined || deps.ops.archiveBranch === undefined ? Effect.void : Effect.ignore(deps.ops.archiveBranch(projectId, { txId: deps.ids.ulid(), author, branch }));
+  const archive = branch === undefined || deps.ops.archiveBranch === undefined ? Effect.void : Effect.ignore(Effect.tapError(deps.ops.archiveBranch(projectId, { txId: deps.ids.ulid(), author, branch, session: id }), (e) => Effect.sync(() => console.error(`finisherd: could not archive ${branch} of the failed session ${id}: ${e.code}`))));
   const dirs = Effect.promise(() => (deps.store.get(id) === undefined ? removeSessionDir(deps.store.root, id).catch(() => undefined) : Promise.resolve()));
   return Effect.andThen(archive, dirs);
 }
@@ -342,8 +371,9 @@ export interface OpenSession extends Omit<NewSession, "id" | "rootBranch" | "bas
   /** The branch to start from (a reference; default `main`). */
   readonly base?: string;
   /**
-   * An existing branch to work on instead of a new one (7B's child branches): it must not be
-   * another live session's root (`BRANCH_IN_USE`). `base` is then that branch.
+   * An existing branch to work on instead of a new one: a co-writer's (arch D42, its parent's
+   * root). Joined only when no other live session writes it or `parent` does (`claimRoot`, else
+   * `BRANCH_IN_USE`). `base` is then that branch.
    */
   readonly root?: string;
   /**
@@ -352,6 +382,22 @@ export interface OpenSession extends Omit<NewSession, "id" | "rootBranch" | "bas
    */
   readonly under?: string;
   readonly budget: BudgetSpec;
+}
+
+/** fin-store's refusal of a write to an archived branch (`BRANCH_ARCHIVED`), for a join of one. */
+const branchArchived = (b: { readonly id: string; readonly name: string }): FinError =>
+  finError("BRANCH_ARCHIVED", `branch ${b.name}#${b.id} is archived`, { branch: b.id, name: b.name }, `fin branch archive ${b.id} --restore`);
+
+/**
+ * A join's look at its root (#307): an archived root is `BRANCH_ARCHIVED`. A review merge may
+ * archive a root whose writers it read before this join was recorded; the second look, after
+ * the record, closes that gap from this side (the archive's re-read closes it from the other).
+ */
+function rootNotArchived(ops: SessionBranchOps, projectId: string, root: string): Effect.Effect<void, FinError> {
+  return Effect.flatMap(ops.branches(projectId), (bs) => {
+    const b = bs.find((x) => x.id === root);
+    return b?.state === "archived" ? Effect.fail(branchArchived(b)) : Effect.void;
+  });
 }
 
 /** fin-store's longest branch name (`fin-core` `NAME_MAX`). */
@@ -389,6 +435,7 @@ export function openSession(
     if (!ROLE.test(req.role)) return yield* Effect.fail(finError("INVALID_REQUEST", "a role is a lower-case name", { field: "role" }));
     const id = deps.ids.ulid();
     const baseRef = req.root ?? req.base ?? "main";
+    const joiner = req.parent === undefined ? {} : { parent: req.parent };
     const baseId = yield* deps.ops.resolveBranch(req.projectId, baseRef);
     const branches = yield* deps.ops.branches(req.projectId);
     const base = branches.find((b) => b.id === baseId);
@@ -403,8 +450,9 @@ export function openSession(
       if (req.role === CRITIC_ROLE && deps.ops.underReview?.(req.projectId, base.id) === true) {
         return yield* Effect.fail(finError("INVALID_REQUEST", "a critic cannot work on a branch under review itself", { field: "root", reason: "underReview", branch: base.id }, "Start the critic with that branch as its base: it works on a child branch of it."));
       }
+      if (base.state === "archived") return yield* Effect.fail(branchArchived(base));
       root = base.id;
-      yield* deps.creds.claimRoot(req.projectId, root);
+      yield* deps.creds.claimRoot(req.projectId, root, joiner);
     } else if (req.mode !== "plan") {
       const made = yield* deps.ops.createBranch(req.projectId, {
         txId: deps.ids.ulid(),
@@ -426,8 +474,10 @@ export function openSession(
       () => unmade(deps, req.projectId, id, sessionAuthor({ role: req.role, id }), made),
     );
     // Two starts on one existing root may both pass the first check: the second look, with
-    // both recorded, ends whichever finds the other.
-    const claimed = root === undefined || req.root === undefined ? Effect.void : deps.creds.claimRoot(req.projectId, root, id);
+    // both recorded, runs the same rule and ends whichever finds the other (a co-writer whose
+    // parent ended meanwhile too), and one whose root was archived meanwhile.
+    const claimed =
+      root === undefined || req.root === undefined ? Effect.void : Effect.andThen(deps.creds.claimRoot(req.projectId, root, { ...joiner, id }), rootNotArchived(deps.ops, req.projectId, root));
     const minted = yield* Effect.catch(Effect.andThen(claimed, deps.creds.mintForSession(session, root ?? null, by)), (e) =>
       Effect.andThen(
         Effect.sync(() => {

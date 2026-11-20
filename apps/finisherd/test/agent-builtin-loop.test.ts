@@ -10,6 +10,7 @@ import { Effect, Exit, Scope, Stream } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
 import type { CallGate, ProviderSession, SessionSpec } from "../src/agent/adapter.ts";
 import { BuiltinAdapter, type BuiltinDeps, LOOP_LIMITS, uniqueIds } from "../src/agent/builtin/loop.ts";
+import { fixedGateway } from "../src/secrets/gateway.ts";
 import { boundOutput, historyFromNodes } from "../src/agent/builtin/loop-history.ts";
 import { HOOK_CONTEXT_NOTE } from "../src/agent/hook-context.ts";
 import { type ModelClient, type ModelResult, type ModelStreamEvent, openrouterClient } from "../src/agent/builtin/compat.ts";
@@ -109,8 +110,9 @@ interface Driven {
 
 const echo: Tool = async (_id, _tool, input) => ({ ok: true, output: { echoed: input } });
 
-async function drive(deps: Omit<Partial<BuiltinDeps>, "client"> & { client: ModelClient }, tool: Tool = echo, spec: Partial<SessionSpec> = {}): Promise<Driven> {
-  const adapter = BuiltinAdapter({ catalogue: CATALOGUE, finPath: "/nonexistent/fin", ...deps, client: () => deps.client });
+async function drive(deps: Omit<Partial<BuiltinDeps>, "gateway"> & { client: ModelClient; gateway?: BuiltinDeps["gateway"]; key?: string }, tool: Tool = echo, spec: Partial<SessionSpec> = {}): Promise<Driven> {
+  const { client, key, ...rest } = deps;
+  const adapter = BuiltinAdapter({ catalogue: CATALOGUE, finPath: "/nonexistent/fin", gateway: fixedGateway(() => client, key), ...rest });
   const g = gate();
   const scope = await Effect.runPromise(Scope.make());
   cleanups.push(() => Effect.runPromise(Scope.close(scope, Exit.void)));
@@ -281,7 +283,7 @@ describe("built-in loop", () => {
     const sleeps: number[] = [];
     const client = openrouterClient({ testBaseUrl: server.baseUrl, clock: manualClock(), sleep: async (ms) => void sleeps.push(ms) });
     let runs = 0;
-    const d = await drive({ client, gateway: { withKey: (_p, _s, f) => f("sk-test") } }, async () => {
+    const d = await drive({ client, key: "sk-test" }, async () => {
       runs++;
       return { ok: true, output: { exit: 0 } };
     });
@@ -307,7 +309,7 @@ describe("built-in loop", () => {
     const server = await startFakeModelServer([{ status: 503, body: { error: { message: "busy" } } }, { sse: sse("text") }]);
     cleanups.push(() => server.close());
     const client = openrouterClient({ testBaseUrl: server.baseUrl, clock: manualClock(), sleep: async () => {} });
-    const d = await drive({ client, gateway: { withKey: (_p, _s, f) => f("sk-test") } });
+    const d = await drive({ client, key: "sk-test" });
     const real = d.gate.beforeCall.bind(d.gate);
     d.gate.beforeCall = (p) => (d.gate.calls === 0 ? real(p) : (d.gate.refuse = finError("BUDGET_EXCEEDED", "money", { kind: "money" }), real(p)));
     expect(await d.turn("go")).toMatchObject({ type: "turnFailed", error: { code: "BUDGET_EXCEEDED" } });
@@ -338,7 +340,7 @@ describe("built-in loop", () => {
   });
 
   test("a_model_without_tools_is_refused_at_open", async () => {
-    const adapter = BuiltinAdapter({ catalogue: CATALOGUE, finPath: "/x", client: () => scripted([]) });
+    const adapter = BuiltinAdapter({ catalogue: CATALOGUE, finPath: "/x", gateway: fixedGateway(() => scripted([])) });
     const scope = await Effect.runPromise(Scope.make());
     const exit = await Effect.runPromiseExit(
       Scope.provide(scope)(adapter.open({ sessionId: "S", projectId: "P", provider: "openrouter", model: "acme-closed/notools", role: "editor", mode: "draft", system: "", cwd: "/w", env: {}, providerRef: null })),
@@ -573,7 +575,7 @@ describe("built-in loop in the runtime", () => {
     const store = new AgentStore(control, dir, clock, systemIds(clock));
     const client = scripted([{ calls: [["c1", "fin", { argv: ["item", "trim", "c1"] }]] }, { text: "Trimmed." }]);
     const tool = new FinTool();
-    const h = makeRuntime({ store, control }, BuiltinAdapter({ catalogue: CATALOGUE, finPath: "/x", client: () => client }), { clock, tools: { builtin: tool }, tool, pricing: cataloguePricing(CATALOGUE) });
+    const h = makeRuntime({ store, control }, BuiltinAdapter({ catalogue: CATALOGUE, finPath: "/x", gateway: fixedGateway(() => client) }), { clock, tools: { builtin: tool }, tool, pricing: cataloguePricing(CATALOGUE) });
     cleanups.push(async () => {
       await h.runtime.close();
       await control.close();

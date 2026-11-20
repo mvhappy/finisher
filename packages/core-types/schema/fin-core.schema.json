@@ -1644,6 +1644,63 @@
       ],
       "type": "object"
     },
+    "AssetUpdate": {
+      "description": "`asset.update`: asset `id` now points at `path` with what probing it found.",
+      "properties": {
+        "audio": {
+          "$ref": "#/$defs/AudioInfo"
+        },
+        "duration": {
+          "$ref": "#/$defs/Rational"
+        },
+        "fingerprint": {
+          "type": "string"
+        },
+        "font": {
+          "$ref": "#/$defs/FontFile"
+        },
+        "id": {
+          "type": "string"
+        },
+        "image": {
+          "$ref": "#/$defs/ImageInfo"
+        },
+        "kind": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/AssetKind"
+            }
+          ],
+          "description": "What the new file probed as; it must be the asset's kind (`kindChanged`)."
+        },
+        "lottie": {
+          "$ref": "#/$defs/LottieInfo"
+        },
+        "lut": {
+          "$ref": "#/$defs/LutInfo"
+        },
+        "path": {
+          "type": "string"
+        },
+        "pins": {
+          "additionalProperties": {
+            "$ref": "#/$defs/FontPin"
+          },
+          "description": "Internal (an inverse's): the font pins to put back as they were, by key.",
+          "type": "object"
+        },
+        "video": {
+          "$ref": "#/$defs/VideoInfo"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "path",
+        "fingerprint"
+      ],
+      "type": "object"
+    },
     "Attach": {
       "description": "`attach`: a helper's job, its files only, and its directories.",
       "properties": {
@@ -4678,7 +4735,7 @@
     },
     "DropReq": {
       "additionalProperties": false,
-      "description": "[`Store::drop`](crate::Store::drop)'s request (`history.drop`, plan 5E Decision 5).\n\n- `tx_id`: the idempotency key, the `drop` record's txId;\n- `author`: the record's author;\n- `into`: the branch the rejection binds (a reference; the record is written there);\n- `from`: the source branch (a reference; it may be archived);\n- `drops`, `undrops`: origin-root txIds of records on `from`'s lineage after its common\n  point with `into`, at least one in all; sorted and deduplicated at write;\n- `dry_run`: plan against the local database and keep nothing, on a follower too;\n- `args_hash`: the command input's hash, stored on the record's intent; a retry of the\n  txId with another hash is `IDEM_KEY_REUSED`.",
+      "description": "[`Store::drop`](crate::Store::drop)'s request (`history.drop`, plan 5E Decision 5).\n\n- `tx_id`: the idempotency key, the `drop` record's txId;\n- `author`: the record's author;\n- `into`: the branch the rejection binds (a reference; the record is written there);\n- `from`: the source branch (a reference; it may be archived);\n- `drops`, `undrops`: origin-root txIds of records on `from`'s lineage after its common\n  point with `into`, at least one in all; sorted and deduplicated at write;\n- `dry_run`: plan against the local database and keep nothing, on a follower too;\n- `args_hash`: the command input's hash, stored on the record's intent; a retry of the\n  txId with another hash is `IDEM_KEY_REUSED`;\n- `source_generation`: the generation of `from` the caller planned at (a review plan's\n  `source.generation`, #355): any rewind of `from` since is `HISTORY_REWOUND` and nothing is\n  written (`history::check` from `u64::MAX`). A retry of a written txId answers from the log\n  whatever it says.",
       "properties": {
         "argsHash": {
           "type": "string"
@@ -4702,6 +4759,9 @@
         },
         "into": {
           "type": "string"
+        },
+        "sourceGeneration": {
+          "$ref": "#/$defs/Generation"
         },
         "txId": {
           "type": "string"
@@ -8079,7 +8139,7 @@
       "oneOf": [
         {
           "const": "pluginData",
-          "description": "The caller's plugin data directory (spec §5.1): `<server-data>/plugins/data/<id>/<projectId|_>/`\nfor uniform `person`/`system` rights, else `plugins/authdata/<id>/<projectId|_>/<authorityKey>/`.\n`workspace` is not in v1.",
+          "description": "The caller's plugin data directory (spec §5.1):\n`<server-data>/plugins/pdata/<id>/<projectId|_>/<holder>/`, one per holder (arch D53).\n`workspace` is not in v1.",
           "type": "string"
         }
       ]
@@ -14422,6 +14482,47 @@
       ],
       "type": "object"
     },
+    "ModelEvent": {
+      "additionalProperties": false,
+      "description": "One `models.watch` event (and fin-node's `ModelStore` status): a model's state and progress.",
+      "properties": {
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "error": {
+          "$ref": "#/$defs/CoreError"
+        },
+        "id": {
+          "type": "string"
+        },
+        "received": {
+          "description": "Bytes downloaded so far (`bytes` once downloaded).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/ModelState"
+        },
+        "verified": {
+          "description": "`ready`, from fin-node only: the files' recorded identities as JSON text, kept unparsed\n(its integers can exceed 2^53). Never sent to clients.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sha256",
+        "id",
+        "state",
+        "received",
+        "bytes"
+      ],
+      "type": "object"
+    },
     "ModelFile": {
       "additionalProperties": false,
       "description": "One file of a model's file set, stored at `name` in the model's directory.",
@@ -14447,6 +14548,70 @@
         "url",
         "sha256",
         "bytes"
+      ],
+      "type": "object"
+    },
+    "ModelInfo": {
+      "additionalProperties": false,
+      "description": "One `models.list` row: a model an enabled plugin's manifest names, with what people are\nshown before and after it downloads (size, licence, attribution).",
+      "properties": {
+        "attribution": {
+          "type": "string"
+        },
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "error": {
+          "$ref": "#/$defs/CoreError"
+        },
+        "id": {
+          "type": "string"
+        },
+        "lastUsedAt": {
+          "description": "When a job last used it (Unix ms).",
+          "format": "int64",
+          "type": "integer"
+        },
+        "licence": {
+          "description": "The model's SPDX licence id.",
+          "type": "string"
+        },
+        "plugins": {
+          "description": "The enabled plugins whose manifests name it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "provenance": {
+          "type": "string"
+        },
+        "received": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "state": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ModelState"
+            }
+          ],
+          "description": "Absent: never fetched on this server."
+        }
+      },
+      "required": [
+        "id",
+        "sha256",
+        "bytes",
+        "licence",
+        "plugins",
+        "received"
       ],
       "type": "object"
     },
@@ -14530,6 +14695,16 @@
         "purpose"
       ],
       "type": "object"
+    },
+    "ModelState": {
+      "description": "Where a model stands: being downloaded, being hashed, usable, or failed (its files deleted,\nfetched again by the next trigger).",
+      "enum": [
+        "fetching",
+        "verifying",
+        "ready",
+        "failed"
+      ],
+      "type": "string"
     },
     "MsRange": {
       "additionalProperties": false,
@@ -15262,6 +15437,26 @@
             }
           ],
           "description": "Replaces a media asset's video and audio with a fresh probe's (schema 5)."
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/AssetUpdate"
+            },
+            {
+              "properties": {
+                "op": {
+                  "const": "asset.update",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            }
+          ],
+          "description": "Replaces an asset's file in place: same id, new path, fingerprint and probe fields\n(schema 8)."
         },
         {
           "allOf": [
@@ -16473,6 +16668,171 @@
       ],
       "description": "A parameter value: finite numbers round-trip bit for bit through stored JSON (serde_json's\n`float_roundtrip`). Times, rationals, colours (`#rrggbb[aa]`) and enum values are text; an\nasset reference is `{\"asset\": id}`, so every id a value carries is found without the\nregistry (plan 4C Decision 24)."
     },
+    "PatchKind": {
+      "description": "The kinds of entity a patch upserts or removes, in the order a patch lists them.",
+      "enum": [
+        "asset",
+        "bin",
+        "style",
+        "timeline",
+        "track",
+        "item"
+      ],
+      "type": "string"
+    },
+    "PatchProject": {
+      "description": "The project's own fields: a `Project` without its assets, bins and styles (entities of their\nown) and with its timelines as ids, the main one first.",
+      "properties": {
+        "fonts": {
+          "$ref": "#/$defs/Fonts"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "rate": {
+          "$ref": "#/$defs/Rational"
+        },
+        "schemaVersion": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "timelines": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "schemaVersion",
+        "rate",
+        "timelines"
+      ],
+      "type": "object"
+    },
+    "PatchRecord": {
+      "description": "One committed record as a patch (`patches.subscribe`'s element): `rev` and `txId` let a\nclient match its own commit; `branch` is the branch that holds the record (an ancestor's\nbelow a fork, as `CommittedTx.tx.branch`); `kind` is the record's kind, omitted for an\n`edit`. A `resync` record carries no values: its patch was too large to send, and the\nclient reads `snapshot.get` instead. Empty parts are omitted.",
+      "properties": {
+        "author": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/RecordKind"
+        },
+        "project": {
+          "$ref": "#/$defs/PatchProject"
+        },
+        "removes": {
+          "items": {
+            "$ref": "#/$defs/Removed"
+          },
+          "type": "array"
+        },
+        "resync": {
+          "type": "boolean"
+        },
+        "rev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "txId": {
+          "type": "string"
+        },
+        "upserts": {
+          "items": {
+            "$ref": "#/$defs/Upsert"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "rev",
+        "txId",
+        "author",
+        "branch"
+      ],
+      "type": "object"
+    },
+    "PatchTimeline": {
+      "description": "A `Timeline` without its tracks (the upsert lists their ids): the same fields, the same JSON.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "markers": {
+          "items": {
+            "$ref": "#/$defs/Marker"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "rate": {
+          "$ref": "#/$defs/Rational"
+        },
+        "resolution": {
+          "$ref": "#/$defs/Resolution"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "rate",
+        "resolution"
+      ],
+      "type": "object"
+    },
+    "PatchTrack": {
+      "description": "A `Track` without its items (the upsert lists their ids): the same fields, the same JSON.",
+      "properties": {
+        "gain": {
+          "description": "Decibels.",
+          "format": "double",
+          "type": "number"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/TrackKind"
+        },
+        "lock": {
+          "type": "boolean"
+        },
+        "mute": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "solo": {
+          "type": "boolean"
+        },
+        "transitions": {
+          "items": {
+            "$ref": "#/$defs/Transition"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "name"
+      ],
+      "type": "object"
+    },
     "PcmDecoder": {
       "additionalProperties": false,
       "description": "The backend that decoded the source, and its class.",
@@ -17618,7 +17978,7 @@
       "description": "Directories the plugin may use, as absolute paths on the host.",
       "properties": {
         "data": {
-          "description": "The caller's `pluginData` directory, only when `fs pluginData` is granted (spec §5.1):\n`plugins/data/@pub/name/<projectId|_>/` for uniform `person`/`system` rights, else\n`plugins/authdata/@pub/name/<projectId|_>/<authorityKey>/`.",
+          "description": "The caller's `pluginData` directory, only when `fs pluginData` is granted (spec §5.1):\n`plugins/pdata/@pub/name/<projectId|_>/<holder>/`, the holder being the server's owner\n(people and host work), the caller's agent session tree, or its credential (arch D53).",
           "type": "string"
         },
         "input": {
@@ -18342,6 +18702,254 @@
       "required": [
         "refusals",
         "warnings"
+      ],
+      "type": "object"
+    },
+    "PreviewFrame": {
+      "description": "One rendered frame of a `media.previewFrames`.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Rational"
+        },
+        "bytes": {
+          "description": "The WebP's size in bytes (6F Owner question 6 (a): bytes and time per frame).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "file": {
+          "description": "The entry's file (lossless WebP).",
+          "type": "string"
+        },
+        "height": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "key": {
+          "description": "The cache entry the frame is in.",
+          "type": "string"
+        },
+        "notices": {
+          "items": {
+            "$ref": "#/$defs/LookNotice"
+          },
+          "type": "array"
+        },
+        "plan": {
+          "description": "The plan's BLAKE3 (lowercase hex).",
+          "type": "string"
+        },
+        "proxyFallbacks": {
+          "items": {
+            "$ref": "#/$defs/LookProxyFallback"
+          },
+          "type": "array"
+        },
+        "renderMicros": {
+          "description": "Decode, composite and readback of this frame, in microseconds (the WebP encode excluded).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "source": {
+          "$ref": "#/$defs/LookSource"
+        },
+        "width": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "at",
+        "key",
+        "file",
+        "width",
+        "height",
+        "plan",
+        "source",
+        "bytes",
+        "renderMicros"
+      ],
+      "type": "object"
+    },
+    "PreviewFramePlan": {
+      "description": "One planned frame: its plan hash, cache key, size and file name.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Rational"
+        },
+        "file": {
+          "description": "The entry's one file.",
+          "type": "string"
+        },
+        "height": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "key": {
+          "type": "string"
+        },
+        "layers": {
+          "description": "The selection, normalised; absent for a full frame.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "plan": {
+          "description": "The plan's BLAKE3 (lowercase hex).",
+          "type": "string"
+        },
+        "width": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "at",
+        "plan",
+        "key",
+        "width",
+        "height",
+        "file"
+      ],
+      "type": "object"
+    },
+    "PreviewFramePlanRequest": {
+      "additionalProperties": false,
+      "description": "What `mediaPreviewFramesPlan` (fin-node) is asked: one frame before its job is submitted.",
+      "properties": {
+        "assets": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The snapshot's assets: id → content fingerprint.",
+          "type": "object"
+        },
+        "at": {
+          "$ref": "#/$defs/Rational"
+        },
+        "layers": {
+          "description": "The selection, as the request gave it (normalised here).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "maxSide": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "planJson": {
+          "description": "The plan at `at` exactly as `eval.frame` answers it (its compact JSON).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "planJson",
+        "assets",
+        "maxSide"
+      ],
+      "type": "object"
+    },
+    "PreviewFramesParams": {
+      "additionalProperties": false,
+      "description": "`media.previewFrames` v1: frames of `timeline` at each time of `at`, each into the cache\nentry `out/<keys[i]>/`.",
+      "properties": {
+        "at": {
+          "description": "Distinct timeline times in seconds (not negative), 1 to [`PREVIEW_MAX_TIMES`] of them.",
+          "items": {
+            "$ref": "#/$defs/Rational"
+          },
+          "type": "array"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "keys": {
+          "description": "The cache key of each frame, in `at` order, as the host planned it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "layers": {
+          "description": "Draw these items alone on transparent black (sorted, distinct, 1 to\n[`PREVIEW_MAX_LAYERS`]); every layer when absent. Top-level layers only: an item inside a\nnested timeline is not selectable (select its group item instead). A video layer's\nstraight-alpha raster clips where its source is out of gamut (RGB above 1.0).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "maxSide": {
+          "description": "The longest side drawn, 1 to [`PREVIEW_MAX_SIDE`]: the timeline's resolution fitted\ninside, never enlarged ([`preview_size`]).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "planSamples": {
+          "default": [],
+          "description": "One sample per time, as `media.look`'s: `prepare` hands them to the worker as\n`extra.planSamples`; a submitter leaves them out.",
+          "items": {
+            "$ref": "#/$defs/PlanSample"
+          },
+          "type": "array"
+        },
+        "projectId": {
+          "description": "The project, branch and rev the host planned from (the kind's `dedupe` and `prepare`).",
+          "type": "string"
+        },
+        "rev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "timeline": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "timeline",
+        "at",
+        "maxSide",
+        "keys"
+      ],
+      "type": "object"
+    },
+    "PreviewFramesResult": {
+      "description": "What `media.previewFrames` v1 answers.",
+      "properties": {
+        "adapter": {
+          "$ref": "#/$defs/GpuAdapter"
+        },
+        "frames": {
+          "description": "In `at` order.",
+          "items": {
+            "$ref": "#/$defs/PreviewFrame"
+          },
+          "type": "array"
+        },
+        "skipped": {
+          "description": "Every frame's, in `at` order (the selected layers' only, for a layer-only render).",
+          "items": {
+            "$ref": "#/$defs/LookSkipped"
+          },
+          "type": "array"
+        },
+        "stats": {
+          "$ref": "#/$defs/LookStats"
+        }
+      },
+      "required": [
+        "frames",
+        "skipped",
+        "adapter",
+        "stats"
       ],
       "type": "object"
     },
@@ -20593,6 +21201,22 @@
       ],
       "type": "object"
     },
+    "Removed": {
+      "description": "An entity the change took out.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/PatchKind"
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ],
+      "type": "object"
+    },
     "RenderFacts": {
       "description": "What `renderFacts` answers for `[from, to)` of a timeline at `rev`.",
       "properties": {
@@ -21203,10 +21827,13 @@
     },
     "ReviewHead": {
       "additionalProperties": false,
-      "description": "A branch head as a review plan saw it: the branch id, its head seq and the `txHash` of the\nrecord there (absent at a root's start), so a rewind to the same seq is told apart (plan 5E\nDecision 9).",
+      "description": "A branch head as a review plan saw it: the branch id, its head seq and the `txHash` of the\nrecord there (absent at a root's start), so a rewind to the same seq is told apart (plan 5E\nDecision 9); `generation`: the branch's generation, read in the plan's own transaction, so\na merge or drop of what the plan listed can pin it (`MergeReq`/`DropReq`\n`sourceGeneration`, #355). Always set by `review_plan`.",
       "properties": {
         "branch": {
           "type": "string"
+        },
+        "generation": {
+          "$ref": "#/$defs/Generation"
         },
         "hash": {
           "type": "string"
@@ -25322,6 +25949,153 @@
       ],
       "type": "string"
     },
+    "Upsert": {
+      "description": "One entity's whole value after a change, tagged by `kind`. An item names its track, a track\nits timeline; a track lists its items and a timeline its tracks by id, in order.",
+      "oneOf": [
+        {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "asset",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Asset"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "bin",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Bin"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "style",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/CaptionStyle"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "timeline",
+              "type": "string"
+            },
+            "tracks": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "value": {
+              "$ref": "#/$defs/PatchTimeline"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "value",
+            "tracks"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "track",
+              "type": "string"
+            },
+            "timeline": {
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/PatchTrack"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "timeline",
+            "value",
+            "items"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "item",
+              "type": "string"
+            },
+            "track": {
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Item"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "track",
+            "value"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "ValidationReport": {
       "description": "`validateManifest`: the manifest when valid, else every violation.",
       "properties": {
@@ -26560,5 +27334,5 @@
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "FinCore",
-  "x-schemaVersion": 7
+  "x-schemaVersion": 8
 }

@@ -16,6 +16,12 @@ export interface FinNodeError extends Error {
  */
 export type TickPoint = "import" | "export" | "compactList" | "compactRead" | "compactWrite" | "compactDelete";
 
+/** The JSON `Engine.patchesPageAt` resolves to. */
+export interface PatchesPage {
+  generation: { incarnation: string; n: number };
+  patches: import("@finisher/core-types").PatchRecord[];
+}
+
 /** `Engine`'s media job calls, declared in `media-jobs.d.ts` (merged into the class). */
 export interface Engine extends EngineMediaJobs {}
 
@@ -77,6 +83,15 @@ export declare class Engine {
    * `limit`: at most that many records, revs `rev + 1 ..= rev + limit` (a page; NODE-2).
    */
   opsSinceAt(branch: string, rev: number, limit?: number): Promise<string>;
+  /**
+   * Resolves to {@link PatchesPage} JSON, read together (#320): the records on `branch` with
+   * `rev > after`, each as the patch between the states either side of it. At most `limit`
+   * records (default 256) and `maxBytes` of JSON (default 1 MiB; always one record when there
+   * is one); a record whose patch is over 4 MiB is `{ rev, txId, author, branch, kind?, resync:
+   * true }` (read `snapshot` instead). Rejects with `REV_UNAVAILABLE { reason: "folded" }` when
+   * the state after `after` can no longer be rebuilt.
+   */
+  patchesPageAt(branch: string, after: number, limit?: number, maxBytes?: number): Promise<string>;
   /**
    * Resolves to the `ProjectStatus` JSON (`fin project status`) plus `busy`: `null`, or
    * `{ operation, sinceMs }` while a long call runs (the status is then the one cached after the
@@ -490,11 +505,13 @@ export * from "./jobhost.js";
 export * from "./sandbox.js";
 // The library roots, their probes and watches, and `asset.probe` of a catalogued file (`library.js`).
 export * from "./library.js";
-// The analysis cache (`analysis-cache.js`, 8C Task 14) and the media cache (`media-cache.js`, 6B-1 Task 13).
+// The analysis cache (`analysis-cache.js`, 8C Task 14), the media cache (`media-cache.js`, 6B-1 Task 13) and the model store (`models.js`, 8C Task 13).
 export * from "./analysis-cache.js";
 export * from "./media-cache.js";
-// Thumbnail and filmstrip plans (`media-thumbs.js`, 6B-1 Task 15); frame feed plans (`media-frames.js`, 6B-2 Task 16).
+export * from "./models.js";
+// Thumbnail and filmstrip plans (`media-thumbs.js`, 6B-1 Task 15); preview frame plans (`media-preview.js`, 6F Task 19).
 export * from "./media-thumbs.js";
+export * from "./media-preview.js";
 export * from "./media-frames.js";
 // PCM feed plans (`media-pcm.js`, 6C Task 18); proxy plans and the build's versions (`media-proxy.js`, 6B-1 Task 14).
 export * from "./media-pcm.js";
@@ -561,3 +578,5 @@ export declare const testHooks:
       publishToRegistry(dir: string, keysDir: string, specJson: string): void;
     }
   | undefined;
+// Reading a small file beneath a root (`beneath.js`, arch D52).
+export * from "./beneath.js";

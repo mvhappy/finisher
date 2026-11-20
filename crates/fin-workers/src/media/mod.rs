@@ -54,6 +54,8 @@
 //!   as a full-range luma AV1 at the source's sample table (`matte_encode.rs`); test-hooks
 //!   builds add `media.testMatteProducer`, the producer that writes such chunks
 //!   (`test_family/matte_producer.rs`).
+//! - `media.previewFrames` v1 (6F Task 19, warm): the look pipeline at a preview size, each frame a
+//!   lossless WebP in its own `preview` cache entry (`preview_frames.rs`).
 
 use fin_codecs::ProbeResult;
 use fin_codecs::probe::Report;
@@ -90,6 +92,7 @@ mod pairs;
 mod pcm;
 mod pictures;
 mod pixels;
+mod preview_frames;
 mod probe_deep;
 mod proxy;
 mod proxy_audio;
@@ -138,6 +141,7 @@ static KINDS: &[KindVersion] = &[
     #[cfg(feature = "test-hooks")]
     KindVersion::new("media.testMatteProducer", 1),
     KindVersion::new(render::KIND, 1),
+    KindVersion::new(preview_frames::KIND, 1),
 ];
 
 /// The GPU state a warm worker keeps.
@@ -309,6 +313,7 @@ impl Family for MediaFamily {
                 crate::test_family::matte_producer::run(job, ctx, self.warm)
             }
             (render::KIND, 1) => render::run(job, ctx, &mut self.state),
+            (preview_frames::KIND, 1) => preview_frames::run(job, ctx, &mut self.state),
             (kind, version) => Err(JobError::new(
                 "JOB_KIND_UNKNOWN",
                 format!("family media has no kind {kind} v{version}"),

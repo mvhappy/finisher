@@ -20,6 +20,7 @@ export type {
 /** The RPCs whose success is a stream: never timed into `rpc.stats` (a call's lifetime is not a latency). */
 export const STREAM_RPCS: ReadonlyArray<string> = [
   "ops.subscribe",
+  "patches.subscribe",
   "project.events",
   "jobs.watch",
   "library.watch",
@@ -27,6 +28,7 @@ export const STREAM_RPCS: ReadonlyArray<string> = [
   "auth.pair.pending",
   "auth.devices.watch",
   "review.watch",
+  "models.watch",
 ];
 
 export const DiagnosticsStatusPayload = Schema.Struct({});

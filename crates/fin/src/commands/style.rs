@@ -84,7 +84,7 @@ pub fn plan(b: &mut Builder<'_>, cmd: &StyleCmd, suffix: &str) -> Result<Value, 
                 other => (other.map(|f| b.id(f)), BTreeMap::new(), None),
             };
             set.extend(own);
-            let id = format!("$style{suffix}");
+            let id = super::builder::suffixed("$style", suffix);
             b.push(Op::StyleAdd(StyleAdd {
                 id: id.clone(),
                 name: a.name.clone(),

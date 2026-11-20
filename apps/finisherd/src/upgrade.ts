@@ -2,7 +2,8 @@
 // offers `Sec-WebSocket-Protocol: finisher.v2, finisher.ticket.<ticket>` with a one-time ticket
 // it minted over an authenticated connection (`auth.ticket`). Checked in this order:
 //   1. the path is `/rpc` (404);
-//   2. `finisher.v2` is offered (426 with `{"protocol":{"min":2,"max":2}}`);
+//   2. a `finisher.v<n>` in the server's range is offered (the highest is answered; arch D39),
+//      else 426 with the range, `{"protocol":{"min":2,"max":2}}`;
 //   3. `Host` is `127.0.0.1:<port>`, `localhost:<port>` or `[::1]:<port>` (403): DNS rebinding;
 //   4. `Origin` is absent (not a browser), one of those origins, or in `settings.json`
 //      `server.origins` (403);
@@ -27,7 +28,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import type { Duplex } from "node:stream";
-import { PROTOCOL_VERSION, WS_PROTOCOL_PREFIX, WS_TICKET_PREFIX } from "@finisher/contracts";
+import { type ProtocolRange, WS_PROTOCOL_PREFIX, WS_TICKET_PREFIX } from "@finisher/contracts";
 import { Context, Effect, Exit, Fiber, Scope } from "effect";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Socket from "effect/socket/Socket";
@@ -36,19 +37,34 @@ import { WebSocketServer, type WebSocket } from "ws";
 import { isMediaRequest, MAX_MEDIA_STREAMS, type MediaRequestHandler } from "./media/http.ts";
 import type { Principal } from "./principal.ts";
 import { principalKeyOf, type Tickets } from "./auth/tickets.ts";
+import { SERVER_PROTOCOL } from "./protocol-range.ts";
 import { hostAllowed, type ListenerPolicy, loopbackPolicy, MAX_UNAUTHENTICATED, originAllowed, RPC_PATH } from "./http/policy.ts";
 
 export { RPC_PATH } from "./http/policy.ts";
-export const WS_PROTOCOL = `${WS_PROTOCOL_PREFIX}${PROTOCOL_VERSION}` as const;
+/** A version's subprotocol, `finisher.v<n>`. */
+export type WsProtocol = `${typeof WS_PROTOCOL_PREFIX}${number}`;
+/** The subprotocol of the server's newest version (named in a 426). */
+export const WS_PROTOCOL: WsProtocol = `${WS_PROTOCOL_PREFIX}${SERVER_PROTOCOL.max}`;
+const VERSION_RE = /^finisher\.v([1-9]\d*)$/;
+
+/** The highest offered `finisher.v<n>` inside `range` (strictly spelled), or `undefined`. */
+export function chooseProtocol(offers: Iterable<string>, range: ProtocolRange = SERVER_PROTOCOL): WsProtocol | undefined {
+  let best: number | undefined;
+  for (const p of offers) {
+    const n = Number(VERSION_RE.exec(p)?.[1]);
+    if (Number.isSafeInteger(n) && n >= range.min && n <= range.max && (best === undefined || n > best)) best = n;
+  }
+  return best === undefined ? undefined : `${WS_PROTOCOL_PREFIX}${best}`;
+}
 
 export type UpgradeFailure = "badPath" | "badVersion" | "badHost" | "badOrigin" | "noTicket" | "badTicket" | "tooMany";
 
 export type UpgradeResult =
   /** `owner`: who minted the ticket (`ownerOf` in `tickets.ts`), for the per-owner cap. */
-  | { ok: true; principal: Principal; owner: string; protocol: typeof WS_PROTOCOL }
+  | { ok: true; principal: Principal; owner: string; protocol: WsProtocol }
   | { ok: false; status: 401 | 403 | 404 | 426 | 503; reason: UpgradeFailure; body?: unknown };
 
-export type UpgradeCheckOptions =
+export type UpgradeCheckOptions = (
   | {
       /** The port the server is bound to (known once it listens): the loopback listener's lists. */
       readonly port: () => number;
@@ -60,7 +76,11 @@ export type UpgradeCheckOptions =
       /** The listener's own Host and Origin lists (5B Decision 11: the remote listener's). */
       readonly policy: ListenerPolicy;
       readonly tickets: Tickets;
-    };
+    }
+) & {
+  /** The range this server speaks (tests); `SERVER_PROTOCOL` by default. */
+  readonly protocol?: ProtocolRange;
+};
 
 export { loopbackHosts, normalOrigin } from "./http/policy.ts";
 
@@ -85,16 +105,16 @@ export function makeUpgradeCheck(opts: UpgradeCheckOptions): (req: Pick<Incoming
     }
     if (path !== RPC_PATH) return { ok: false, status: 404, reason: "badPath" };
     const protocols = offered(req);
-    if (!protocols.includes(WS_PROTOCOL)) {
-      return { ok: false, status: 426, reason: "badVersion", body: { protocol: { min: PROTOCOL_VERSION, max: PROTOCOL_VERSION } } };
-    }
+    const range = opts.protocol ?? SERVER_PROTOCOL;
+    const protocol = chooseProtocol(protocols, range);
+    if (protocol === undefined) return { ok: false, status: 426, reason: "badVersion", body: { protocol: range } };
     if (!hostAllowed(policy, req.headers.host)) return { ok: false, status: 403, reason: "badHost" };
     if (!originAllowed(policy, req.headers.origin)) return { ok: false, status: 403, reason: "badOrigin" };
     const tickets = protocols.filter((p) => p.startsWith(WS_TICKET_PREFIX));
     if (tickets.length !== 1) return { ok: false, status: 401, reason: "noTicket" };
     const redeemed = opts.tickets.redeem(tickets[0]!.slice(WS_TICKET_PREFIX.length));
     if (redeemed === undefined) return { ok: false, status: 401, reason: "badTicket" };
-    return { ok: true, principal: redeemed.principal, owner: redeemed.owner, protocol: WS_PROTOCOL };
+    return { ok: true, principal: redeemed.principal, owner: redeemed.owner, protocol };
   };
 }
 
@@ -231,7 +251,9 @@ export class WebSocketSlots {
  */
 export const makeTicketedWebSocketServer = (options: WebSocketServerOptions) =>
   Effect.gen(function* () {
-    const wss = new WebSocketServer({ noServer: true, maxPayload: options.maxPayload, handleProtocols: () => WS_PROTOCOL });
+    // The subprotocol answered is the one the check chose for this request (review of #299).
+    const chosen = new WeakMap<IncomingMessage, WsProtocol>();
+    const wss = new WebSocketServer({ noServer: true, maxPayload: options.maxPayload, handleProtocols: (_offers, req) => chosen.get(req) ?? false });
     type Accepted = { conn: WebSocket; principal: Principal };
     const pending: Accepted[] = [];
     let onConnection = (a: Accepted) => void pending.push(a);
@@ -255,7 +277,7 @@ export const makeTicketedWebSocketServer = (options: WebSocketServerOptions) =>
           // 5A: nothing is served over plain HTTP.
           const status = req.url?.split("?")[0] === RPC_PATH ? 426 : 404;
           res.writeHead(status, { "content-type": "application/json", connection: "close" });
-          res.end(status === 426 ? JSON.stringify({ protocol: { min: PROTOCOL_VERSION, max: PROTOCOL_VERSION } }) : "");
+          res.end(status === 426 ? JSON.stringify({ protocol: SERVER_PROTOCOL }) : "");
         };
         const front = options.onRequest ?? plain;
         const media = options.media;
@@ -355,6 +377,7 @@ export const makeTicketedWebSocketServer = (options: WebSocketServerOptions) =>
         return;
       }
       socket.once("close", release);
+      chosen.set(req, result.protocol);
       // Over TLS the upgrade comes on the `TLSSocket`; the pool tracked its raw socket (`_parent`).
       (unauthenticated.get(socket) ?? unauthenticated.get((socket as Duplex & { _parent?: Duplex })._parent as Duplex))?.upgraded();
       wss.handleUpgrade(req, socket, head, (conn) => {

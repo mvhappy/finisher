@@ -68,7 +68,7 @@ impl Backend for Rejecting {
 fn landed(tx_id: &str) -> CommittedTx {
     serde_json::from_value(json!({
         "rev": 2,
-        "tx": { "txId": tx_id, "author": "fin", "branch": "main", "baseRev": 1, "schemaVersion": 2,
+        "tx": { "txId": tx_id, "author": author(), "branch": "main", "baseRev": 1, "schemaVersion": 2,
                 "ops": [{ "op": "item.delete", "item": "c9", "mode": "ripple" }] },
         "bindings": {},
         "diff": { "changes": [], "shifts": [] },
@@ -458,8 +458,8 @@ fn args_hash_of_4b_inputs_is_unchanged() {
     let pinned = expected["argsHashes"].as_array().unwrap();
     assert_eq!(pinned.len(), 3);
     for case in pinned {
-        let args = case["args"].clone();
-        let step = batch_step(case["cmd"].as_str().unwrap(), args).unwrap();
+        let cmd = case["cmd"].as_str().unwrap();
+        let step = lines::parse(1, cmd, &case["args"], None).unwrap().step;
         assert_eq!(
             input(&step),
             json!({ "cmd": case["cmd"], "args": case["args"] })
@@ -519,12 +519,8 @@ fn committed_echo_finds_the_clip_by_placeholder() {
     };
     let mut single = json!({ "at": "0", "in": "1", "duration": "2", "out": "3" });
     let clip = json!({ "cmd": "clip.insert", "args": { "noAudio": true } });
-    echo::from_commit(
-        &mut single,
-        std::slice::from_ref(&clip),
-        &committed(&ops),
-        None,
-    );
+    let (inputs, all) = (std::slice::from_ref(&clip), [Some(0); 4]);
+    echo::from_commit(&mut single, inputs, &committed(&ops), None, &all);
     assert_eq!(
         single,
         json!({ "at": "7", "in": "1", "duration": "2", "out": "3",
@@ -542,7 +538,8 @@ fn committed_echo_finds_the_clip_by_placeholder() {
     ]);
     let asset = json!({ "cmd": "asset.add", "args": {} });
     let inputs = [asset, clip.clone(), clip];
-    echo::from_commit(&mut batch, &inputs, &committed(&ops), None);
+    let owner = super::echo_owner::derive(&ops, &inputs);
+    echo::from_commit(&mut batch, &inputs, &committed(&ops), None, &owner);
     assert_eq!(batch[0]["resolved"], planned);
     assert_eq!(
         batch[1]["resolved"],

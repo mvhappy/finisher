@@ -11,7 +11,7 @@
 import { existsSync } from "node:fs";
 import type { CommandContribution } from "@finisher/core-types";
 import { permissionRisks } from "@finisher/fin-node";
-import { type DevPlugin, devDataDir, devUnconfined, loadDevPlugin } from "../plugins/host/dev.ts";
+import { type DevPlugin, devDataDir, devUnconfined, legacyDevDataDir, loadDevPlugin } from "../plugins/host/dev.ts";
 import type { SandboxWarning } from "../sandbox/status.ts";
 import { ConsoleError } from "./client.ts";
 import { ask, proceed, requireTty, typeName } from "./confirm.ts";
@@ -26,7 +26,7 @@ export const PLUGIN_DIR_FLAG = "--plugin-dir";
 /** What the screen needs besides the plugin: the warning, and whether its data folder exists. */
 export interface DevScreen {
   readonly unconfined: SandboxWarning | undefined;
-  /** `plugins/data/@dev/<name>/` from an earlier run, when it exists. */
+  /** `plugins/pdata/@dev/<name>/` (or the older `plugins/data/…`) from an earlier run, when it exists. */
   readonly existingData?: string | undefined;
 }
 
@@ -69,8 +69,8 @@ export async function approveDevPlugin(pluginDir: string | undefined, serverData
   requireTty(asked, PLUGIN_DIR_FLAG);
   const dev = await loadDevPlugin(pluginDir, serverData);
   const id = String(dev.manifest.id);
-  const data = devDataDir(serverData, id);
-  const lines = devPluginLines(dev, { unconfined: unconfined(), existingData: existsSync(data) ? data : undefined });
+  const data = [devDataDir(serverData, id), legacyDevDataDir(serverData, id)].find((d) => existsSync(d));
+  const lines = devPluginLines(dev, { unconfined: unconfined(), existingData: data });
   await ask(asked, lines.join("\n"), highRisk(dev) ? typeName("plugin's id", id) : proceed, PLUGIN_DIR_FLAG);
   return dev;
 }

@@ -487,6 +487,7 @@ describe("BranchReady through the real session notices (Task 8's owed case)", ()
 describe("handlers.ts takes call-site lines only", () => {
   test("within its budget", () => {
     const lines = readFileSync(join(import.meta.dirname, "..", "src", "handlers.ts"), "utf8").split("\n").length;
-    expect(lines).toBeLessThanOrEqual(595);
+    // 595, plus 8C Task 13's two call-site lines (the `models.*` handlers, `analysis/wiring.ts`).
+    expect(lines).toBeLessThanOrEqual(597);
   });
 });

@@ -14,8 +14,10 @@ export {
 export { kindNames, kindVersion, validatePrivacy } from "./events.js";
 export { AnalysisCache, analysisArtifactRef } from "./analysis-cache.js";
 export { MEDIA_READ_MAX, MediaCache } from "./media-cache.js";
+export { ModelStore } from "./models.js";
 export { mediaThumbsPlan } from "./media-thumbs.js";
 export { mediaFeedGpu, mediaFeedSize, mediaFramesPlan } from "./media-frames.js";
+export { mediaPreviewFramesPlan } from "./media-preview.js";
 export { mediaPcmPlan, mediaWavePlan } from "./media-pcm.js";
 export { placeContentOnce, probeAsMatte } from "./media-matte.js";
 export { mediaProxyPlan, mediaVersions } from "./media-proxy.js";
@@ -25,6 +27,11 @@ export { decodePluginCall, permissionRisks, PluginCommandArgs, pluginCommandOutc
 export { checkServerDataLocal, serverId } from "./server-data.js";
 export * from "./sandbox.js";
 export * from "./vault.js"; // 5B: the vault, the identity key; certificates and QR codes (`tls.js`)
+export { Journal, blake3Hex, blake3KeyedHex, rpcMethods } from "./journal.js";
+export { FontManager } from "./fonts.js";
+export { checkPrivateDir, createPrivateFile, lockExclusive, makePrivateDir } from "./private-fs.js";
+export { CommitCancel, commitJobOutput, probe, probeBeneath, stagedBlake3 } from "./probe.js";
+export { testHooks } from "./test-hooks.js";
 
 const HISTORY_CALLS = ["branchCreate", "branchSet", "undo", "redo", "checkpoint", "merge", "cherryPick", "revert", "drop", "recover"];
 
@@ -81,6 +88,7 @@ export class Engine {
   opsSinceAt(branch, rev, limit) {
     return call(this.#native.opsSinceAt(branch, rev, limit ?? null));
   }
+  patchesPageAt(branch, after, limit, maxBytes) { return call(this.#native.patchesPageAt(branch, after, limit ?? null, maxBytes ?? null)); }
 
   status() {
     return call(this.#native.status());
@@ -277,284 +285,10 @@ export class Engine {
   }
 }
 
-/** The diagnostics journal of a server data folder (the engines opened on it record into it). */
-export class Journal {
-  #native;
-
-  /** @internal Use `Journal.open`. */
-  constructor(nativeJournal) {
-    if (!(nativeJournal instanceof native.Journal)) throw new TypeError("use Journal.open");
-    this.#native = nativeJournal;
-  }
-
-  static open(serverData, privacyJson, hostname, testOptions) {
-    const test = testOptions === undefined ? null : JSON.stringify(testOptions);
-    return new Journal(sync(() => native.Journal.open(serverData, privacyJson ?? null, hostname, test)));
-  }
-
-  /** The agent-trace store of the folder (`<serverData>/agent-traces`); open `Journal.open` first. */
-  static openTraces(serverData, privacyJson, hostname, testOptions) {
-    const test = testOptions === undefined ? null : JSON.stringify(testOptions);
-    return new Journal(sync(() => native.Journal.openTraces(serverData, privacyJson ?? null, hostname, test)));
-  }
-
-  get openWarning() {
-    return this.#native.openWarning ?? undefined;
-  }
-
-  get training() {
-    return this.#native.training;
-  }
-
-  recordsProject(projectId) {
-    return sync(() => this.#native.recordsProject(projectId));
-  }
-
-  attachBlob(bytes, mediaType) {
-    const body = sync(() => this.#native.attachBlob(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), mediaType));
-    return body === null || body === undefined ? undefined : JSON.parse(body);
-  }
-
-  get session() {
-    return this.#native.session ?? undefined;
-  }
-
-  get enabled() {
-    return this.#native.enabled;
-  }
-
-  applySettings(privacyJson) {
-    return sync(() => this.#native.applySettings(privacyJson ?? null)) ?? undefined;
-  }
-
-  consent() {
-    return sync(() => this.#native.consent());
-  }
-
-  startSession(startJson, timeoutMs = 100) {
-    return sync(() => this.#native.startSession(startJson, timeoutMs));
-  }
-
-  async endSession(uptimeS) {
-    return JSON.parse(await call(sync(() => this.#native.endSession(uptimeS))));
-  }
-
-  record(kind, kv, ctxJson, payloadJson, source, session) {
-    sync(() => this.#native.record(kind, kv, ctxJson ?? null, payloadJson, source, session ?? null));
-  }
-
-  recordSync(kind, kv, ctxJson, payloadJson, source, timeoutMs) {
-    return sync(() => this.#native.recordSync(kind, kv, ctxJson ?? null, payloadJson, source, timeoutMs));
-  }
-
-  recordPlugin(kind, kv, pluginId, payloadJson) { sync(() => this.#native.recordPlugin(kind, kv, pluginId, payloadJson)); }
-
-  observe(metric, key, micros, code) {
-    this.#native.observe(metric, key, micros, code ?? null);
-  }
-
-  async status() {
-    return call(sync(() => this.#native.status()));
-  }
-
-  statusNow() {
-    return sync(() => this.#native.statusNow());
-  }
-
-  async export(filterJson, cursor, limit, asUpload, redact) {
-    return call(sync(() => this.#native.export(filterJson, cursor ?? null, limit, asUpload ?? null, redact === true)));
-  }
-
-  async purge(selectorJson) {
-    return call(sync(() => this.#native.purge(selectorJson)));
-  }
-
-  setProjectPolicy(projectId, policy) {
-    sync(() => this.#native.setProjectPolicy(projectId, policy ?? null));
-  }
-
-  projectPolicies() {
-    return sync(() => this.#native.projectPolicies());
-  }
-
-  async close() {
-    await call(this.#native.close());
-  }
-
-  #hook(name) {
-    if (!this.#native[name]) throw new Error("fin-node was built without the test-hooks feature");
-    return this.#native[name].bind(this.#native);
-  }
-
-  /** @internal Test builds only. */
-  panicOnThreadForTest(thread) {
-    return this.#hook("panicOnThreadForTest")(thread);
-  }
-
-  /** @internal Test builds only. */
-  panicWriterForTest() {
-    this.#hook("panicWriterForTest")();
-  }
-
-  /** @internal Test builds only. */
-  idRefForTest(raw) {
-    return this.#hook("idRefForTest")(raw) ?? undefined;
-  }
-
-  /** @internal Test builds only. */
-  pauseWriterForTest() {
-    return this.#hook("pauseWriterForTest")();
-  }
-
-  /** @internal Test builds only. */
-  resumeWriterForTest() {
-    this.#hook("resumeWriterForTest")();
-  }
-
-  /** @internal Test builds only. */
-  previousHookCallsForTest() {
-    return this.#hook("previousHookCallsForTest")();
-  }
-}
-
-/** fin-core's `RPC_METHODS`: the keys `rpc.stats` accepts (`other` for the rest). */
-export function rpcMethods() {
-  return native.rpcMethods();
-}
-
-/** The BLAKE3 of `data`, 64 lower-case hex digits (the `blake3` crate). */
-export function blake3Hex(data) {
-  return native.blake3Hex(data);
-}
-
-/** The BLAKE3 of `data` keyed with a 32-byte `key`, 64 lower-case hex digits. */
-export function blake3KeyedHex(key, data) {
-  return sync(() => native.blake3KeyedHex(key, data));
-}
-
-/** The font manager of a server data folder (shared with the engines opened on it). */
-export class FontManager {
-  #native;
-
-  constructor(nativeManager) {
-    if (!(nativeManager instanceof native.FontManager)) throw new TypeError("use FontManager.open");
-    this.#native = nativeManager;
-  }
-
-  static open(serverData) {
-    try {
-      return new FontManager(native.FontManager.open(serverData));
-    } catch (e) {
-      throw toFinError(e);
-    }
-  }
-
-  get autoFetch() {
-    return this.#native.autoFetch;
-  }
-
-  setAutoFetch(on) {
-    this.#native.setAutoFetch(on === true);
-  }
-
-  /** `[{id, catalogs: [text]}]` JSON → `{rejected: [{id, code, message, details}]}` JSON. */
-  setExtraCatalogs(packsJson) {
-    try {
-      return this.#native.setExtraCatalogs(packsJson);
-    } catch (e) {
-      throw toFinError(e);
-    }
-  }
-
-  catalog() {
-    try {
-      return this.#native.catalog();
-    } catch (e) {
-      throw toFinError(e);
-    }
-  }
-
-  status() {
-    return call(this.#native.status());
-  }
-
-  fetch(reqJson) {
-    let promise;
-    try {
-      promise = this.#native.fetch(reqJson);
-    } catch (e) {
-      return Promise.reject(toFinError(e));
-    }
-    return call(promise);
-  }
-}
-
-/**
- * Kernel-held exclusive lock (flock / LockFileEx) on `path`; throws `SERVER_RUNNING` if held.
- * Keep the returned `ServerLock` until shutdown, then call `release()`.
- */
-export function lockExclusive(path) {
-  return sync(() => native.lockExclusive(path));
-}
-
-/** Windows: owner and DACL private to this user; elsewhere `{ ok: true }`. */
-export function checkPrivateDir(path) {
-  const r = sync(() => native.checkPrivateDir(path));
-  return { ok: r.ok, ...(r.owner == null ? {} : { owner: r.owner }), problems: r.problems };
-}
-
-/** Creates `path` private to this user (protected owner-only DACL on Windows, 0700 elsewhere). */
-export function makePrivateDir(path) {
-  sync(() => native.makePrivateDir(path));
-}
-
-/** A new file private to this user, checked before anything is written (5A Task 9, review M2). */
-class PrivateFile {
-  #native;
-  constructor(n) {
-    this.#native = n;
-  }
-  get path() {
-    return this.#native.path;
-  }
-  commit(text) {
-    sync(() => this.#native.commit(text));
-  }
-  discard() {
-    this.#native.discard();
-  }
-}
-
-/** Creates `path` new and private to this user; see `index.d.ts`. */
-export function createPrivateFile(path) {
-  return new PrivateFile(sync(() => native.createPrivateFile(path)));
-}
-
 /** Ends an agent/MCP credential (`<kind>:<id>`) for every store write of this process (5A Task 9). */
 export function endCredential(credential) {
   sync(() => native.endCredential(credential));
 }
-
-export function probe(path, stage) {
-  return call(native.probe(path, stage ?? null));
-}
-
-export function probeBeneath(root, path, stage) {
-  return call(native.probeBeneath(root, path, stage ?? null));
-}
-
-/** The BLAKE3 (hex) of a probe's staged copy; see `index.d.ts`. */
-export function stagedBlake3(stage) {
-  return call(native.stagedBlake3(stage));
-}
-
-export async function commitJobOutput(from, to, maxBytes, copy, options, cancel) {
-  // Options it refuses (a malformed `confineRootId`) throw before the task starts: a rejection too.
-  return call(sync(() => native.commitJobOutput(from, to, maxBytes, copy ?? null, options ?? null, cancel ?? null)));
-}
-
-/** A commit's cancel flag (6E Task 13); see `index.d.ts`. */
-export const CommitCancel = native.CommitCancel;
 
 /** The plugin store and registries of a server (`registry.js`). */
 export const Registry = defineRegistry({ native, call, toFinError });
@@ -563,37 +297,4 @@ export function validateManifest(dir, source) {
   return call(native.validateManifest(dir, source ?? null));
 }
 
-/** A native test hook whose errors are `FinError`s. */
-const typedHook = (f) => (...args) => {
-  try {
-    return f(...args);
-  } catch (e) {
-    throw toFinError(e);
-  }
-};
-
-/** @internal Present only in binaries built with the `test-hooks` feature (`build:test`). */
-export const testHooks = native.writeFixtureMp4ForTest
-  ? {
-      testFont: typedHook((name) => native.testFontForTest(name)),
-      measure: typedHook((serverData, requestJson) => native.measureForTest(serverData, requestJson)),
-      writeFixtureMp4: typedHook((path, { seconds = 2, fps = 25, audio = true, sampleRate = 48000 } = {}) => {
-        native.writeFixtureMp4ForTest(path, seconds, fps, audio, sampleRate);
-      }),
-      writeFixture: typedHook((kind, path) => {
-        native.writeFixtureForTest(kind, path);
-      }),
-      heldPaths: typedHook((pid) => native.heldPathsForTest(pid)),
-      libraryProbeHang: (root, hang) => native.libraryProbeHangForTest(root, hang),
-      libraryProbeStarted: (root) => native.libraryProbeStartedForTest(root),
-      packPlugin: typedHook((src, out) => native.packPluginForTest(src, out)),
-      buildRegistry: typedHook((dir, keysDir, specJson) => native.buildRegistryForTest(dir, keysDir, specJson)),
-      treeHash: typedHook((dir) => native.treeHashForTest(dir)),
-      commitThrottle: (bytesPerSecond) => native.commitThrottleForTest(bytesPerSecond),
-      commitFail: (errno) => native.commitFailForTest(errno),
-      commitNoLinks: (on) => native.commitNoLinksForTest(on),
-      publishToRegistry: typedHook((dir, keysDir, specJson) => {
-        native.publishToRegistryForTest(dir, keysDir, specJson);
-      }),
-    }
-  : undefined;
+export * from "./beneath.js"; // arch D52: a small file read beneath a root

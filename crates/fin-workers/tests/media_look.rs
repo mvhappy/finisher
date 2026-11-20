@@ -86,7 +86,8 @@ fn hello_lists_the_media_kinds() {
             "media.matteEncode",
             // Test-hooks builds only (these tests' self dev-dependency enables the feature).
             "media.testMatteProducer",
-            "media.render"
+            "media.render",
+            "media.previewFrames"
         ]
     );
     assert!(WORKER_FAMILIES.get("media").is_some());

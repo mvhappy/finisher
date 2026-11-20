@@ -186,6 +186,10 @@ pub fn check_project(explicit: Option<&Path>) -> Result<(), CoreError> {
 /// folder, both from the runtime (`FIN_PROJECT_DIR`), never from `--project` or the working
 /// directory. `None` without an agent credential.
 pub fn roots(project: Option<&Path>) -> Result<Option<(PathBuf, PathBuf)>, CoreError> {
+    #[cfg(test)]
+    if let Some(r) = TEST_ROOTS.with(|r| r.borrow().clone()) {
+        return Ok(Some(r));
+    }
     let Some(session) = crate::agent_session::session_id() else {
         return Ok(None);
     };
@@ -225,6 +229,14 @@ pub fn check(path: &str, project: Option<&Path>) -> Result<(), CoreError> {
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Unit tests: `(workspace, project folder)` as an agent session's credential would give
+    /// them (this thread only; the process environment stays a person's).
+    pub static TEST_ROOTS: std::cell::RefCell<Option<(PathBuf, PathBuf)>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// Every [`PATH_ARGS`] value of the parsed command, confined (an agent credential only).

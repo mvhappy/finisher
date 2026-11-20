@@ -108,6 +108,7 @@ fn write_outcome_written_deduped_planned() {
             archived: None,
             dry_run: dry,
             args_hash: None,
+            expect_head: None,
         })
         .unwrap()
     });
@@ -139,6 +140,7 @@ fn write_outcome_written_deduped_planned() {
             args_hash: None,
             include: None,
             source_up_to: None,
+            source_generation: None,
         })
         .unwrap()
     });

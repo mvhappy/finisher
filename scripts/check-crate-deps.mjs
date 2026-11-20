@@ -28,6 +28,13 @@
 //   media engine (`fin-codecs`);
 // - `fin-schema-subset` (audit PLUG-8) links no workspace member: fin-core can call it at replay.
 // - `fin` and `fin-node` link neither the SDK nor the harness (`fin-plugin-test`).
+// - `fin-wasm` (the browser's engine, 6F Task 1) links `fin-core`, `fin-text`, `fin-media`,
+//   `fin-container`, `fin-compositor`, `fin-audio`, `fin-captions` and `fin-graphics` (features
+//   `image` and `svg` only) and nothing else of the workspace: never `fin-codecs`, `fin-shm`,
+//   `fin-store`, `fin-node`, `fin-fonts` (its fetcher), `fin-thorvg-sys` or `fin-graphics/lottie`.
+//   fin-wasm's own feature resolution (`cargo tree -p fin-wasm --all-features`, per target, no
+//   workspace unification) shows neither fin-graphics' `lottie` feature nor fin-thorvg-sys, and
+//   its declarations take fin-graphics without default features and name no `fin-graphics/lottie`.
 // - ONNX bindings (`ort`, `ort-sys`; 8C Task 1, plan Global Constraints) are linked only by
 //   `fin-analyze` and by `fin-plugin-sdk`, which takes `ort` as an optional dependency behind
 //   its `onnx` feature; every declaration turns default features off and enables none that
@@ -59,6 +66,9 @@ export const RULES = [
   { from: "fin-node", forbid: SVG_PARSERS, why: "fin-node parses no SVG: the pre-pass and usvg run in media.svgCheck's worker" },
   { from: "fin-probe", forbid: SVG_PARSERS, why: "fin-probe only sniffs an SVG: the pre-pass and usvg run in media.svgCheck's worker" },
 ];
+/** Why `fin-wasm` is confined; the crates it may reach (6F Global Constraints). */
+export const WASM_WHY = "fin-wasm runs in the browser: it links fin-core, fin-text, fin-media, fin-container, fin-compositor, fin-audio, fin-captions and fin-graphics (image, svg) only (6F)";
+export const WASM_MAY = ["fin-core", "fin-text", "fin-media", "fin-container", "fin-compositor", "fin-audio", "fin-captions", "fin-graphics"];
 /** Members whose closure may hold no other workspace member than the listed ones. */
 export const CONFINED = [
   { crate: "fin-dataset-inputs", may: ["fin-core"], why: "the dataset builder reads the journal's files only, never control.db" },
@@ -71,6 +81,11 @@ export const CONFINED = [
   { crate: "fin-eval", may: ["fin-core"], why: "the eval crate is a dev crate: it links fin-core only" },
   // Audit PLUG-8: fin-core checks pinned slot schemas at replay, so the checker links no member.
   { crate: "fin-schema-subset", may: [], why: "the schema subset checker is a leaf: fin-core and fin-plugin-api both call it" },
+  // fin-thorvg-sys is tolerated in this closure only because `cargo metadata --all-features`
+  // unifies features across the workspace (the workers' `lottie` shows on fin-graphics' node, so
+  // fin-wasm's edge to fin-graphics reaches it). That is blind to what fin-wasm itself enables:
+  // its declarations (below) and its own feature resolution ({@link treeWasm}) are the checks.
+  { crate: "fin-wasm", may: [...WASM_MAY, "fin-thorvg-sys"], why: WASM_WHY },
 ];
 /** External (non-workspace) crates a member may declare as normal or build dependencies;
  * dev-dependencies are free. CONFINED sees only workspace members, so this guards the rest. */
@@ -126,6 +141,8 @@ const BANNED = [
   // 6B-2 Global Constraints: libva is never linked (Linux hardware decode is issue #18).
   ...["cros-libva", "gbm", "gbm-sys", "drm"].map((name) => ({ name, why: "libva, gbm and drm are never linked: Linux hardware decode is issue #18" })),
 ];
+
+const LOTTIE_OWN = "CRATE_DEPENDENCY: fin-wasm enables fin-graphics' lottie feature";
 
 export function check(doc) {
   const g = new Graph(doc);
@@ -183,6 +200,23 @@ export function check(doc) {
   }
   for (const b of BANNED)
     for (const id of g.members) if (reach(g.name(id)).has(b.name)) breach(g.name(id), b.name, b.why);
+  // fin-graphics' `lottie` feature is thorvg (C++, native only): never in fin-wasm, which uses
+  // dotlottie-web in the browser (6F Decision 21). Its declarations: the dependency's features
+  // and default features, and any `fin-graphics/lottie` its own `[features]` forwards. What the
+  // build resolves to is {@link treeWasm}'s.
+  const wasm = g.packages.get(g.member("fin-wasm"));
+  for (const d of wasm?.dependencies ?? []) {
+    if (d.name === "fin-thorvg-sys" && d.kind !== "dev") breach("fin-wasm", d.name, WASM_WHY);
+    if (d.name !== "fin-graphics" || d.kind === "dev") continue;
+    if ((d.features ?? []).includes("lottie"))
+      out.push("CRATE_DEPENDENCY: fin-wasm takes fin-graphics with its lottie feature (thorvg is C++ and native only: the browser's Lottie is dotlottie-web)");
+    else if (d.uses_default_features !== false)
+      out.push("CRATE_DEPENDENCY: fin-wasm takes fin-graphics with its default features (use default-features = false: the features are listed, never inherited)");
+  }
+  for (const [feature, values] of Object.entries(wasm?.features ?? {}))
+    for (const v of values)
+      if (/^fin-graphics\??\/lottie$/.test(v))
+        out.push(`${LOTTIE_OWN} through its feature table (${v} in ${feature})`);
   out.push(...ortRules(g));
   out.push(...crosCodecsRules(g));
   const workers = g.packages.get(g.member("fin-workers"));
@@ -288,12 +322,40 @@ export function treeTarget(root, triple, run = spawnSync) {
   return out;
 }
 
+/** fin-wasm's own feature resolution, as cargo builds it (`cargo tree -p fin-wasm --all-features`,
+ * without the workspace's unification: the workers' `lottie` does not count), for the browser's
+ * target and the host: fin-graphics shows no `lottie` feature and fin-thorvg-sys is not in the
+ * tree. `cargo metadata` unifies features across the workspace, so it cannot say this. */
+export function treeWasm(root, run = spawnSync, targets = [WASM_TARGET, null]) {
+  const out = [];
+  const tree = (target, edges, pkg, what) => {
+    const args = ["tree", "-q", "--manifest-path", join(root, "Cargo.toml"), "-p", "fin-wasm", "--all-features", ...(target ? ["--target", target] : []), "-e", edges, "--prefix", "none", "--format", "{p}", "-i", pkg];
+    const r = run("cargo", args, { encoding: "utf8", maxBuffer: 1 << 26 });
+    // A package the workspace does not hold (fin-thorvg-sys before 6D) is not in the tree.
+    if (r.status !== 0 && /did not match any packages/.test(r.stderr ?? "")) return "";
+    if (r.error || r.status !== 0) throw new Error(`cargo tree -p fin-wasm ${what}${target ? ` --target ${target}` : ""} failed: ${r.stderr ?? r.error?.message}`);
+    return r.stdout;
+  };
+  for (const target of targets) {
+    const on = target ?? "the host";
+    const features = tree(target, "features,normal,build", "fin-graphics", "-i fin-graphics");
+    if (/^fin-graphics feature "lottie"/m.test(features.replace(/^\s+/gm, "")))
+      out.push(`${LOTTIE_OWN} on ${on} (a fin-graphics feature "lottie" in fin-wasm's own feature resolution)`);
+    for (const who of dependents(tree(target, "normal,build", "fin-thorvg-sys", "-i fin-thorvg-sys"), "fin-thorvg-sys"))
+      out.push(`CRATE_DEPENDENCY: ${who} reaches fin-thorvg-sys on ${on} (fin-wasm's own feature resolution links no thorvg)`);
+  }
+  return out;
+}
+const WASM_TARGET = "wasm32-unknown-unknown";
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const root = rootArg();
   try {
     const found = documents(process.argv, () => [metadata(root)]).flatMap(check);
-    if (!process.argv.includes("--metadata"))
+    if (!process.argv.includes("--metadata")) {
       for (const t of denyTargets(root).filter((x) => !x.includes("linux"))) found.push(...treeTarget(root, t));
+      found.push(...treeWasm(root));
+    }
     report(found);
   } catch (e) {
     report([`CRATE_DEPENDENCY: ${e.message}`]);

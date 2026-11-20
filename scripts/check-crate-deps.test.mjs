@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { check, checkTarget, treeTarget } from "./check-crate-deps.mjs";
+import { check, checkTarget, treeTarget, treeWasm } from "./check-crate-deps.mjs";
 import { metadata } from "./cargo-graph.mjs";
 import { fixtureRoot, runGate } from "./gate-helpers.mjs";
 
-/** A fake `cargo metadata` graph: `deps` maps a member to [name, kind?, declaration?]. */
-function graph(members, deps, others = []) {
+/** A fake `cargo metadata` graph: `deps` maps a member to [name, kind?, declaration?]; `features` maps a member to its `[features]` table. */
+function graph(members, deps, others = [], features = {}) {
   const id = (n) => `path+file:///w/${n}#${n}@0.0.0`;
   const names = [...new Set([...members, ...others, ...Object.values(deps).flat().map((d) => d[0])])];
   return {
@@ -17,6 +17,7 @@ function graph(members, deps, others = []) {
       id: id(name),
       name,
       version: "0.0.0",
+      features: features[name] ?? {},
       dependencies: (deps[name] ?? []).map(([d, kind, decl]) => ({ name: d, kind: kind ?? null, uses_default_features: true, features: [], ...decl })),
     })),
     resolve: {
@@ -256,7 +257,7 @@ test("fin-captions links no Finisher crate but fin-core and fin-text", () => {
 
 test("fin-graphics is linked by fin-workers and fin-wasm only; fin-thorvg-sys only by fin-graphics", () => {
   const members = [...MEMBERS, "fin-graphics", "fin-thorvg-sys", "fin-wasm"];
-  assert.deepEqual(check(graph(members, { "fin-workers": [["fin-graphics"]], "fin-wasm": [["fin-graphics"]], "fin-graphics": [["fin-thorvg-sys"]] })), []);
+  assert.deepEqual(check(graph(members, { "fin-workers": [["fin-graphics"]], "fin-wasm": [["fin-graphics", null, { uses_default_features: false }]], "fin-graphics": [["fin-thorvg-sys"]] })), []);
   assert.deepEqual(check(graph(members, { "fin-compositor": [["fin-graphics"]] })), [
     "CRATE_DEPENDENCY: fin-compositor reaches fin-graphics (only fin-workers and fin-wasm may link it)",
   ]);
@@ -277,6 +278,95 @@ test("fin_node_parses_no_svg: neither fin-node nor fin-probe links an XML, CSS o
   );
   // Directly too, not only through fin-probe.
   assert.deepEqual(check(graph(members, { "fin-node": [["simplecss"]] })), [`CRATE_DEPENDENCY: fin-node reaches simplecss (${whyNode})`]);
+});
+
+const WASM_MEMBERS = [...MEMBERS, "fin-wasm", "fin-core", "fin-text", "fin-graphics", "fin-audio", "fin-captions", "fin-thorvg-sys", "fin-store"];
+const WASM_OK = ["fin-core", "fin-text", "fin-media", "fin-container", "fin-compositor", "fin-audio", "fin-captions", "fin-graphics"];
+const whyWasm = "fin-wasm runs in the browser: it links fin-core, fin-text, fin-media, fin-container, fin-compositor, fin-audio, fin-captions and fin-graphics (image, svg) only (6F)";
+/** fin-wasm's fin-graphics dependency as the crate declares it: no default features, image and svg. */
+const GRAPHICS = ["fin-graphics", null, { uses_default_features: false, features: ["image", "svg"] }];
+const wasmDeps = (graphics = GRAPHICS) => ({ "fin-wasm": WASM_OK.map((c) => (c === "fin-graphics" ? graphics : [c])) });
+const lottieOwn = "CRATE_DEPENDENCY: fin-wasm enables fin-graphics' lottie feature";
+
+test("fin-wasm may link the browser-safe crates and graphics' image and svg features", () => {
+  assert.deepEqual(check(graph(WASM_MEMBERS, wasmDeps())), []);
+  assert.deepEqual(check(graph(WASM_MEMBERS, wasmDeps(["fin-graphics", null, { uses_default_features: false, features: ["svg"] }]))), []);
+  const main = ["dep:fin-compositor", "dep:fin-graphics", "dep:wasm-bindgen"];
+  assert.deepEqual(check(graph(WASM_MEMBERS, wasmDeps(), [], { "fin-wasm": { default: ["main"], main, worklet: [], parity: ["main", "fin-compositor/reference"] } })), []);
+});
+
+test("fin_wasm_may_not_link_codecs: neither directly nor through another crate (6F Task 1)", () => {
+  // The ONLY rule names it first; the pair is reported once.
+  assert.deepEqual(check(graph(WASM_MEMBERS, { "fin-wasm": [["fin-codecs"]] })), ["CRATE_DEPENDENCY: fin-wasm reaches fin-codecs (only fin-workers may link it)"]);
+  const out = check(graph(WASM_MEMBERS, { "fin-wasm": [["fin-container"]], "fin-container": [["fin-codecs"]] }));
+  assert.ok(out.some((l) => l.startsWith("CRATE_DEPENDENCY: fin-wasm reaches fin-codecs")), out.join("\n"));
+});
+
+test("fin_wasm_may_not_link_lottie: not fin-thorvg-sys, not fin-graphics' lottie feature (6F Task 1)", () => {
+  const out = check(graph(WASM_MEMBERS, { "fin-wasm": [["fin-thorvg-sys"]] }));
+  assert.ok(out.includes(`CRATE_DEPENDENCY: fin-wasm reaches fin-thorvg-sys (${whyWasm})`), out.join("\n"));
+  assert.deepEqual(check(graph(WASM_MEMBERS, { "fin-wasm": [["fin-graphics", null, { uses_default_features: false, features: ["image", "lottie"] }]] })), [
+    "CRATE_DEPENDENCY: fin-wasm takes fin-graphics with its lottie feature (thorvg is C++ and native only: the browser's Lottie is dotlottie-web)",
+  ]);
+});
+
+test("fin_wasm_may_not_enable_lottie_through_its_own_feature_table: `fin-graphics/lottie` and `fin-graphics?/lottie` (review of Task 1)", () => {
+  for (const spec of ["fin-graphics/lottie", "fin-graphics?/lottie"]) {
+    const features = { "fin-wasm": { main: ["dep:fin-graphics", spec], parity: ["main", spec] } };
+    const out = check(graph(WASM_MEMBERS, wasmDeps(), [], features));
+    assert.ok(out.includes(`${lottieOwn} through its feature table (${spec} in main)`), `${spec}: ${out.join("\n")}`);
+    assert.ok(out.includes(`${lottieOwn} through its feature table (${spec} in parity)`), `${spec}: ${out.join("\n")}`);
+  }
+  // Features that merely mention fin-graphics are fine.
+  assert.deepEqual(check(graph(WASM_MEMBERS, wasmDeps(), [], { "fin-wasm": { main: ["dep:fin-graphics", "fin-graphics/svg", "fin-graphics?/image"] } })), []);
+});
+
+test("fin_wasm_may_not_take_fin_graphics_with_default_features (review of Task 1)", () => {
+  const out = check(graph(WASM_MEMBERS, wasmDeps(["fin-graphics", null, { features: ["image", "svg"] }])));
+  assert.deepEqual(out, ["CRATE_DEPENDENCY: fin-wasm takes fin-graphics with its default features (use default-features = false: the features are listed, never inherited)"]);
+});
+
+test("fin_wasm_may_not_link_store_or_shm: nor fin-node nor fin-fonts' fetcher (6F Task 1)", () => {
+  const members = [...WASM_MEMBERS, "fin-fonts"];
+  // Only the fin-wasm rule forbids these: the message is the rule's own, not another rule's.
+  for (const c of ["fin-store", "fin-shm", "fin-node", "fin-fonts"]) {
+    const out = check(graph(members, { "fin-wasm": [[c]] }));
+    assert.ok(out.includes(`CRATE_DEPENDENCY: fin-wasm reaches ${c} (${whyWasm})`), `${c}: ${out.join("\n")}`);
+  }
+});
+
+test("fin-wasm's dev-dependencies are free", () => {
+  assert.deepEqual(check(graph(WASM_MEMBERS, { "fin-wasm": [["fin-core"], ["fin-codecs", "dev"]] })), []);
+});
+
+test("treeWasm: fin-wasm's own feature resolution, per target, shows no fin-graphics lottie and no thorvg", () => {
+  const ran = [];
+  const clean = (_, args) => {
+    ran.push(args);
+    if (args.includes("fin-thorvg-sys")) return { status: 101, stdout: "", stderr: "error: package ID specification `fin-thorvg-sys` did not match any packages" };
+    return { status: 0, stdout: 'fin-graphics v0.0.0 (/w)\nfin-graphics feature "default"\nfin-graphics feature "image"\nfin-wasm v0.0.0 (/w)\n' };
+  };
+  assert.deepEqual(treeWasm("/w", clean), []);
+  // Two targets (the browser's and the host), two queries each, fin-wasm alone with its own all-features.
+  assert.equal(ran.length, 4);
+  assert.deepEqual(ran.map((a) => a.includes("--target") ? a[a.indexOf("--target") + 1] : "host"), ["wasm32-unknown-unknown", "wasm32-unknown-unknown", "host", "host"]);
+  for (const a of ran) {
+    assert.ok(a.includes("-p") && a[a.indexOf("-p") + 1] === "fin-wasm" && a.includes("--all-features") && !a.includes("--workspace"), a.join(" "));
+  }
+  const lottie = (_, args) =>
+    args.includes("fin-thorvg-sys") ? { status: 0, stdout: "fin-thorvg-sys v0.0.0\nfin-graphics v0.0.0 (/w)\nfin-wasm v0.0.0 (/w)\n" } : { status: 0, stdout: 'fin-graphics v0.0.0\nfin-graphics feature "lottie"\n' };
+  const out = treeWasm("/w", lottie, ["wasm32-unknown-unknown"]);
+  assert.deepEqual(out, [
+    `${lottieOwn} on wasm32-unknown-unknown (a fin-graphics feature "lottie" in fin-wasm's own feature resolution)`,
+    "CRATE_DEPENDENCY: fin-graphics reaches fin-thorvg-sys on wasm32-unknown-unknown (fin-wasm's own feature resolution links no thorvg)",
+    "CRATE_DEPENDENCY: fin-wasm reaches fin-thorvg-sys on wasm32-unknown-unknown (fin-wasm's own feature resolution links no thorvg)",
+  ]);
+  assert.throws(() => treeWasm("/w", () => ({ status: 101, stderr: "boom" })), /boom/);
+});
+
+test("the real fin-wasm resolves no fin-graphics lottie and no thorvg for the browser or the host (6F Decision 21)", () => {
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  assert.deepEqual(treeWasm(root), []);
 });
 
 test("fin-speech links fin-core only of the workspace (libm and serde are external)", () => {

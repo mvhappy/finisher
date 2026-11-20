@@ -1,6 +1,6 @@
 // `FinRpcs` handlers. Every failure reaches the client as `FinError { code, message, details, fix }`.
 import { randomBytes } from "node:crypto";
-import { type FinError, FinRpcs, PROTOCOL_VERSION } from "@finisher/contracts";
+import { type FinError, FinRpcs } from "@finisher/contracts";
 import { Effect, Option, Stream } from "effect";
 import { SERVER_VERSION } from "./config.ts";
 import { HandshakeTag, revokeSelf } from "./auth/handshake.ts";
@@ -17,6 +17,8 @@ import { settingsHandlers } from "./net/settings-rpc.ts";
 import { EnvironmentTag, envMoved } from "./env/descriptor.ts";
 import { envHandlers } from "./env/rpc.ts";
 import { chainOf, credentialOf, withChain, writeGuardOf } from "./chain/chain.ts";
+import { byIdAnswer, createProject, openTarget, projectListHandlers } from "./project-list.ts";
+import { patchStream } from "./patch-stream.ts";
 import { withoutVia } from "./chain/client-via.ts";
 import { AuditTag } from "./control/audit.ts";
 import { ConnectionRegistryTag, ConnectionsTag } from "./connections.ts";
@@ -31,12 +33,12 @@ import { withOutcomes } from "./agent/outcomes.ts";
 import { agentChainHooks, BranchReach, PathReach } from "./agent/reach.ts";
 import { withReviewLink } from "./agent/review-link.ts";
 import { agentHandlers } from "./agent/rpc.ts";
-import { commandRules } from "./agent/rules.ts";
+import { commandRules, renderMinutes } from "./agent/rules.ts";
 import { rulesHandlers } from "./agent/rules-rpc.ts";
 import { SavedPrompts } from "./agent/saved-prompts.ts";
 import { savedPromptHandlers } from "./agent/saved-prompts-rpc.ts";
 import { AgentRuntimeTag } from "./agent/wiring.ts";
-import { agentBranchLimitsExcept } from "./chain/policy.ts";
+import { agentBranchLimitsExcept, whoamiAuthor } from "./chain/policy.ts";
 import { protectedBranches } from "./chain/protected.ts";
 import { Fonts } from "./fonts.ts";
 import { hooksHandlers } from "./hooks/rpc.ts";
@@ -44,6 +46,7 @@ import { JobEngineTag } from "./jobs/layer.ts";
 import { chainJobs, jobHandlers } from "./jobs/rpc.ts";
 import { MediaCacheTag } from "./media/cache.ts";
 import { CapTokensTag, mediaUrl } from "./media/cap-tokens.ts";
+import { previewHandlers } from "./media/preview-rpc.ts";
 import { mediaCapabilities } from "./media/caps.ts";
 import { listen as mediaListen } from "./media/listen.ts";
 import { cacheProxyOf, render as mediaRender } from "./media/render.ts";
@@ -60,6 +63,7 @@ import { LibraryServiceTag } from "./library/layer.ts";
 import { cataloguedAt } from "./library/reach.ts";
 import { libraryHandlers } from "./library/rpc.ts";
 import { pluginHandlers } from "./plugins/rpc.ts";
+import { modelRpcsLive } from "./analysis/wiring.ts";
 import { commandHandlers, PluginCommandsTag } from "./plugins/host/command-rpc.ts";
 import { SvgChecksTag } from "./media/svg-check.ts";
 import { TemplateChecksTag } from "./media/template-check.ts";
@@ -210,7 +214,7 @@ export const HandlersLive = FinRpcs.toLayer(
     // Then command rules (7B Task 2), for agent principals only; a person's allow is a one-time grant (Task 5).
     // Then protected branches (5E Task 6), for every principal without `branch.protected`.
     // Then the `PreCommand` and `PreMerge` hooks (7F Task 7): a rule's deny or ask comes first.
-    const policies = [reach.policy, agentBranchLimitsExcept((p) => reach.covers(p)), protectedBranches, commandRules(agentRuntime.rules, agents.store, { grants: agentRuntime.grants }), ...agentRuntime.hookWiring.policies];
+    const policies = [reach.policy, agentBranchLimitsExcept((p) => reach.covers(p)), protectedBranches, commandRules(agentRuntime.rules, agents.store, { grants: agentRuntime.grants, minutes: renderMinutes(registry) }), ...agentRuntime.hookWiring.policies];
     // A running session's rule ask becomes a durable card (7B Task 4): `APPROVAL_PENDING`.
     const agentAsk = agentAskPort(agentRuntime.approvals, agents.store, agentRuntime.approvalKey);
     /** An agent session's default branch, for `auth.whoami` (Decision 14a); none for any other principal. */
@@ -233,8 +237,8 @@ export const HandlersLive = FinRpcs.toLayer(
       "server.hello": (req, { client }) =>
         guard(
           "server.hello",
-          Effect.map(handshake.hello(connections.get(client.id), connections.endpoint(), req), (proof) => ({
-            protocolVersion: PROTOCOL_VERSION,
+          Effect.map(handshake.hello(connections.get(client.id), connections.endpoint(), req), ({ protocolVersion, ...proof }) => ({
+            protocolVersion,
             serverVersion: SERVER_VERSION,
             capabilities: CAPABILITIES,
             ...proof,
@@ -270,7 +274,7 @@ export const HandlersLive = FinRpcs.toLayer(
           "auth.whoami",
           Effect.sync(() => {
             const principal = principalOf(options);
-            return { principal, ...defaultBranchOf(principal) };
+            return { principal, ...defaultBranchOf(principal), ...whoamiAuthor(principal, hooks) };
           }),
         ),
       "auth.revokeSelf": (_, options) => {
@@ -382,15 +386,15 @@ export const HandlersLive = FinRpcs.toLayer(
         ),
       // Paths are absolute and normalised, or `INVALID_PATH` (5A Decision 35), counted in rpc.stats.
       "project.create": ({ dir, name, rate, idemKey }) =>
-        guard("project.create", Effect.flatMap(requireAbsolute("dir", dir), (d) => registry.create(d, name, rate, idemKey))),
+        guard("project.create", createProject(admin.control.serverData, { dir, name, rate, idemKey }, registry.create)), // without `dir`: in the server's project folder (#318)
       // The chain resolved `dir` to its real path and read the project it names: the registry
       // opens only that project, and only attaches when loading needed a scope not checked (H2).
-      "project.open": ({ dir, relocate }, options) =>
+      "project.open": ({ dir, relocate, projectId }, options) =>
         guard(
           "project.open",
-          Effect.flatMap(requireAbsolute("dir", dir), (d) => {
+          Effect.flatMap(openTarget(dir, projectId, chainOf(options)?.openedProject), (d) => {
             const c = chainOf(options);
-            return registry.open(d, relocate, { projectId: c?.openedProject, attachOnly: c?.facts.attached === true });
+            return byIdAnswer(projectId, registry.open(d, relocate, { projectId: c?.openedProject, attachOnly: c?.facts.attached === true }));
           }).pipe(
             // A project open means looks are coming: a media worker is started now (a family or
             // a pool that cannot, or an engine that is closing, is nothing the caller needs).
@@ -416,6 +420,7 @@ export const HandlersLive = FinRpcs.toLayer(
         registry
           .subscribe(projectId, branch, fromRev, generation)
           .pipe(Stream.catchDefect((defect) => Stream.fail(toFinError(defect)))),
+      "patches.subscribe": ({ projectId, branch, fromRev, generation }) => patchStream(registry.subscribe, projectId, branch, fromRev, generation).pipe(Stream.catchDefect((defect) => Stream.fail(toFinError(defect)))),
       "project.events": ({ projectId }) =>
         registry.events(projectId).pipe(Stream.catchDefect((defect) => Stream.fail(toFinError(defect)))),
       "project.status": ({ projectId }) => guard("project.status", registry.status(projectId)),
@@ -478,23 +483,13 @@ export const HandlersLive = FinRpcs.toLayer(
       "media.cache.status": () => guard("media.cache.status", mediaCache.status()),
       "media.cache.gc": ({ toGiB }) => guard("media.cache.gc", mediaCache.gc(toGiB)),
       // 6B-1 Task 17: a capability URL, with reach over the entry's projects (the chain checked `project.read`).
-      "media.url": (req, options) => guard("media.url", mediaUrl({ cache: mediaCache, tokens: capTokens }, principalOf(options), req)),
+      "media.url": (req, options) => guard("media.url", mediaUrl({ cache: mediaCache, tokens: capTokens, assets: mediaProxy?.assetUrls }, principalOf(options), req)),
       "media.probeDeep": (req, options) => guard("media.probeDeep", probeDeep({ ...mediaDeps, capabilities: capabilitiesOf }, ownerOf(options), req)),
       // 6B-1 Task 14: a proxy of a project asset, and the state of its tiers.
       "media.proxy": (req, options) => guard("media.proxy", proxiesOf((p) => p.request(ownerOf(options), req))),
       "media.proxy.status": (req, options) => guard("media.proxy.status", proxiesOf((p) => p.status(ownerOf(options), req))),
-      // 6B-1 Task 15: thumbnails at source times, or the filmstrip, of a video asset.
-      "media.thumbs": (req, options) =>
-        guard(
-          "media.thumbs",
-          mediaProxy?.thumbs === undefined ? Effect.fail(finError("SERVER_UNAVAILABLE", "thumbnails are not served here", { feature: "mediaThumbs" })) : mediaProxy.thumbs.request(ownerOf(options), req),
-        ),
-      // 6B-2 Task 16: an analysis frame feed of a video asset's original.
-      "media.frames": (req, options) =>
-        guard(
-          "media.frames",
-          mediaProxy?.frames === undefined ? Effect.fail(finError("SERVER_UNAVAILABLE", "frame feeds are not served here", { feature: "mediaFrames" })) : mediaProxy.frames.request(ownerOf(options), req as never),
-        ),
+      // 6B-1 Task 15 thumbnails; 6F's preview frames, SVG verdicts and font URLs (`media/preview-rpc.ts`).
+      ...previewHandlers({ guard, media: mediaProxy, registry, svgChecks, ownerOf, principalOf }),
       // 6C Task 18: an asset's pcm48 or pcm16m feed.
       "media.pcm": (req, options) =>
         guard("media.pcm", mediaProxy?.pcm === undefined ? Effect.fail(finError("SERVER_UNAVAILABLE", "PCM feeds are not served here", { feature: "mediaPcm" })) : mediaProxy.pcm.request(ownerOf(options), req)),
@@ -560,7 +555,8 @@ export const HandlersLive = FinRpcs.toLayer(
       ...hooksHandlers({ guard, hooks: agentRuntime.hooks, dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id) }),
       ...savedPromptHandlers({ guard, runtime: agentRuntime.runtime, principalOf, hooks: agentRuntime.hooks, prompts: new SavedPrompts({ serverData: agentRuntime.rules.serverData, roles: agentRuntime.roles, dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id), trustOf: (id) => agentRuntime.ruleStore.trustOf(id) }) }),
       // 5B: pairing, devices, settings writes and the environment.
-      ...reviewHandlers({ guard, reviews, projects, audit, transport: connections.transport, roles: () => new Set(agentRuntime.roles.keys()) }),
+      ...projectListHandlers({ guard, registry }),
+      ...reviewHandlers({ guard, reviews, projects, audit, transport: connections.transport, roles: () => new Set(agentRuntime.roles.keys()), sessionOf: (p) => reach.sessionOf(p) }),
       ...deviceHandlers({ guard, pairing, access: deviceAccess, connections }),
       ...settingsHandlers({
         guard,
@@ -574,6 +570,7 @@ export const HandlersLive = FinRpcs.toLayer(
         },
       }),
       ...envHandlers({ guard, env: environment }),
+      ...(yield* modelRpcsLive({ serverData: admin.control.serverData, guard, log: (m) => void process.stderr.write(`${m}\n`) })), // 8C Task 13
     }), {
       connections,
       projects,

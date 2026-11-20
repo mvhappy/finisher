@@ -11,6 +11,8 @@ members = ["crates/*", "examples/plugins/rust-tools"]
 # from `third_party/vo-aacenc`; empty elsewhere; 6D adds `fin-thorvg-sys`, thorvg built with cc
 # as C++17 from `third_party/thorvg`). `fin-codecs`' own fixtures:
 # `cargo test -p fin-codecs --features testing`.
+# `fin-wasm` (6F) is a default member only for its native `core` tests; its real builds are
+# `cargo build -p fin-wasm --target wasm32-unknown-unknown` (scripts/gates.mjs).
 # The plugin SDK, its harness and the example plugins (sub-project 8B) are members outside the
 # defaults, like `fin-plugin-cli`: plugin authors' tooling, not part of the app; `--workspace`
 # builds and tests them.
@@ -48,6 +50,7 @@ default-members = [
     "crates/fin-testfonts",
     "crates/fin-text",
     "crates/fin-thorvg-sys",
+    "crates/fin-wasm",
     "crates/fin-workers",
 ]
 
