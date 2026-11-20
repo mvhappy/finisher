@@ -1,11 +1,13 @@
 // The closed scope vocabulary (spec §4.5, plan 5A Decision 18), every RPC's rule (`RPC_SCOPES`:
 // its scopes, all required; its resolvers; its escalations; the payload fields naming the
 // branch it writes) and the human-only scopes (spec §4.6). Defaults per principal kind are
-// `defaultScopes` in `auth.ts` (Decision 20).
+// `defaultScopes` in `auth.ts` (Decision 20); what a call needs, read from the rules, is
+// `scope-checks.ts`.
 import { Schema } from "effect";
 import type { Rpc, RpcGroup } from "effect/rpc";
 import type { PrincipalKind } from "./auth.ts";
 import type { FinRpcs } from "./rpc.ts";
+import { MODEL_RULES } from "./analysis-models.ts";
 import { AGENT_RPC_SCOPES } from "./scopes-agent.ts";
 
 export const SCOPES = [
@@ -468,59 +470,5 @@ export const RPC_SCOPES: { readonly [T in FinRpcTag]: RuleOf<T> } = {
   "review.close": { scopes: ["review.decide"], resolve: REVIEW, writes: ["target"], protectedNeeds: "review.decide" },
   "review.policy": { scopes: ["auth.admin"], resolve: PROJECT },
   "review.policy.get": { scopes: ["project.read"], resolve: PROJECT },
+  ...MODEL_RULES, // 8C: the model manager (`analysis-models.ts`)
 };
-
-/** The RPCs that write through the store's guard: exactly the rules with `writes`. */
-export const WRITE_RPCS: ReadonlySet<FinRpcTag> = new Set(
-  (Object.keys(RPC_SCOPES) as FinRpcTag[]).filter((t) => (RPC_SCOPES[t] as RpcRule).writes !== undefined),
-);
-
-/** `tag`'s rule with its types erased. */
-export function ruleOf(tag: FinRpcTag): RpcRule {
-  return RPC_SCOPES[tag] as RpcRule;
-}
-
-/** The scopes `tag` needs before any escalation (its rule's own). */
-export function baseScopes(tag: FinRpcTag): ReadonlyArray<Scope> {
-  return ruleOf(tag).scopes;
-}
-
-/** The scopes `tag` needs beyond its own for `payload` and the resolved `facts`. */
-export function escalatedScopes(tag: FinRpcTag, payload: unknown, facts: RuleFacts = {}): ReadonlyArray<Scope> {
-  const r = ruleOf(tag);
-  const more = [...(r.escalate?.(payload as never, facts) ?? []), ...(facts.reopens === true ? (["project.write"] as const) : [])];
-  return [...new Set(more)].filter((s) => !r.scopes.includes(s));
-}
-
-/** The rule's opt-out for `payload`: its `unconfirmedIf` when that answers, else its `unconfirmed`. */
-export function optOutOf(tag: FinRpcTag, payload: unknown): "readOnly" | "service" | undefined {
-  const r = ruleOf(tag);
-  return r.unconfirmedIf?.(payload as never) ?? r.unconfirmed;
-}
-
-/**
- * Whether a call must carry its connection's typed code (`console.challenge`):
- * - a `console` principal's, when it needs a human-only scope and its rule does not opt out
- *   (`unconfirmed`, or `unconfirmedIf` for this payload; 5A Decision 30, review of Task 7 L2);
- * - a `device`'s, only for the rules a service manager calls without a terminal
- *   (`unconfirmed: "service"`: `server.stop`; owner decision of 2026-11-08, narrowing 5B
- *   Decision 22): a person in the app confirms stopping the server, and nothing else;
- * - a non-human's never (it holds no human-only scope); a human kind this code does not know is
- *   held to the console's rule, so a new kind fails closed.
- * `principal` defaults to the console.
- */
-export function needsConfirmation(
-  tag: FinRpcTag,
-  payload: unknown,
-  facts: RuleFacts = {},
-  principal: { readonly kind: PrincipalKind; readonly human: boolean } = { kind: "console", human: true },
-): boolean {
-  if (!principal.human) return false;
-  if (principal.kind === "device") return ruleOf(tag).unconfirmed === "service";
-  return optOutOf(tag, payload) === undefined && requiredScopes(tag, payload, facts).some((s) => HUMAN_ONLY.has(s));
-}
-
-/** Every scope `tag` needs for `payload`, given the resolved `facts`. */
-export function requiredScopes(tag: FinRpcTag, payload: unknown, facts: RuleFacts = {}): ReadonlyArray<Scope> {
-  return [...new Set([...baseScopes(tag), ...escalatedScopes(tag, payload, facts)])];
-}

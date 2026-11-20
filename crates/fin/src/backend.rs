@@ -130,6 +130,11 @@ pub trait Backend {
     fn server_call(&self, tag: &str, _payload: Value) -> Result<Value, CoreError> {
         Err(offline_only(tag))
     }
+    /// The author the server stamps on this caller's records (`auth.whoami`'s `author`, D3,
+    /// #339), asked once per run; `None` when it names none (an older server).
+    fn stamped_author(&self) -> Result<Option<String>, CoreError> {
+        Ok(None)
+    }
     /// The project's id on the server (`fonts.fetch {pinned}`).
     fn project_id(&self) -> Result<String, CoreError> {
         Err(offline_only("project.open"))
@@ -262,6 +267,7 @@ pub struct Online {
     project: Option<PathBuf>,
     client: RefCell<Option<Client>>,
     project_id: OnceCell<String>,
+    author: OnceCell<Option<String>>,
 }
 
 impl Online {
@@ -270,6 +276,7 @@ impl Online {
             project,
             client: RefCell::new(None),
             project_id: OnceCell::new(),
+            author: OnceCell::new(),
         }
     }
 
@@ -479,6 +486,10 @@ impl Backend for Online {
 
     fn server_call(&self, tag: &str, payload: Value) -> Result<Value, CoreError> {
         self.call(tag, payload)
+    }
+
+    fn stamped_author(&self) -> Result<Option<String>, CoreError> {
+        crate::commands::stamped_author_once(&self.author, || self.call("auth.whoami", json!({})))
     }
 
     fn project_id(&self) -> Result<String, CoreError> {

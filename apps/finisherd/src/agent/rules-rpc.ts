@@ -55,6 +55,7 @@ function listed(r: Rule | LocalRule, applies: boolean, remembered = false): List
     createdAt: r.createdAt,
     ...(l.projectId === undefined ? {} : { projectId: l.projectId }),
     ...(l.sessionId === undefined ? {} : { sessionId: l.sessionId }),
+    ...(l.refused === undefined ? {} : { refused: l.refused }),
     applies,
     ...(remembered ? { remembered: true as const } : {}),
   };

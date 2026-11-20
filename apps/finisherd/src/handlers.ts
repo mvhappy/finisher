@@ -33,12 +33,12 @@ import { withOutcomes } from "./agent/outcomes.ts";
 import { agentChainHooks, BranchReach, PathReach } from "./agent/reach.ts";
 import { withReviewLink } from "./agent/review-link.ts";
 import { agentHandlers } from "./agent/rpc.ts";
-import { commandRules } from "./agent/rules.ts";
+import { commandRules, renderMinutes } from "./agent/rules.ts";
 import { rulesHandlers } from "./agent/rules-rpc.ts";
 import { SavedPrompts } from "./agent/saved-prompts.ts";
 import { savedPromptHandlers } from "./agent/saved-prompts-rpc.ts";
 import { AgentRuntimeTag } from "./agent/wiring.ts";
-import { agentBranchLimitsExcept } from "./chain/policy.ts";
+import { agentBranchLimitsExcept, whoamiAuthor } from "./chain/policy.ts";
 import { protectedBranches } from "./chain/protected.ts";
 import { Fonts } from "./fonts.ts";
 import { hooksHandlers } from "./hooks/rpc.ts";
@@ -62,6 +62,7 @@ import { LibraryServiceTag } from "./library/layer.ts";
 import { cataloguedAt } from "./library/reach.ts";
 import { libraryHandlers } from "./library/rpc.ts";
 import { pluginHandlers } from "./plugins/rpc.ts";
+import { modelRpcsLive } from "./analysis/wiring.ts";
 import { commandHandlers, PluginCommandsTag } from "./plugins/host/command-rpc.ts";
 import { SvgChecksTag } from "./media/svg-check.ts";
 import { TemplateChecksTag } from "./media/template-check.ts";
@@ -212,7 +213,7 @@ export const HandlersLive = FinRpcs.toLayer(
     // Then command rules (7B Task 2), for agent principals only; a person's allow is a one-time grant (Task 5).
     // Then protected branches (5E Task 6), for every principal without `branch.protected`.
     // Then the `PreCommand` and `PreMerge` hooks (7F Task 7): a rule's deny or ask comes first.
-    const policies = [reach.policy, agentBranchLimitsExcept((p) => reach.covers(p)), protectedBranches, commandRules(agentRuntime.rules, agents.store, { grants: agentRuntime.grants }), ...agentRuntime.hookWiring.policies];
+    const policies = [reach.policy, agentBranchLimitsExcept((p) => reach.covers(p)), protectedBranches, commandRules(agentRuntime.rules, agents.store, { grants: agentRuntime.grants, minutes: renderMinutes(registry) }), ...agentRuntime.hookWiring.policies];
     // A running session's rule ask becomes a durable card (7B Task 4): `APPROVAL_PENDING`.
     const agentAsk = agentAskPort(agentRuntime.approvals, agents.store, agentRuntime.approvalKey);
     /** An agent session's default branch, for `auth.whoami` (Decision 14a); none for any other principal. */
@@ -272,7 +273,7 @@ export const HandlersLive = FinRpcs.toLayer(
           "auth.whoami",
           Effect.sync(() => {
             const principal = principalOf(options);
-            return { principal, ...defaultBranchOf(principal) };
+            return { principal, ...defaultBranchOf(principal), ...whoamiAuthor(principal, hooks) };
           }),
         ),
       "auth.revokeSelf": (_, options) => {
@@ -572,6 +573,7 @@ export const HandlersLive = FinRpcs.toLayer(
         },
       }),
       ...envHandlers({ guard, env: environment }),
+      ...(yield* modelRpcsLive({ serverData: admin.control.serverData, guard, log: (m) => void process.stderr.write(`${m}\n`) })), // 8C Task 13
     }), {
       connections,
       projects,

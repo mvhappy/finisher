@@ -121,6 +121,10 @@ jobs:
         # members' build. The overlay marks real files and directories as placeholders, so the
         # export facts' "never opened" checks run on every OS (6E Task 7a).
         run: cargo test --release -p fin-node --features test-hooks --test render_facts
+      - name: fin-fetch's tests (loopback HTTPS through its test hooks)
+        # Alone, as fin-node's test-hooks line: its tests turn on its own `test-hooks` (a
+        # dev-dependency on itself), which must not unify into the default members' build.
+        run: cargo test --release -p fin-fetch
       - name: Plugin conformance (both example plugins through `fin-plugin test --profile command`; the harness's tests)
         # The plugin tooling and the examples are outside the default members, so they are tested
         # here: the Rust example runs from its build output (`--exec`), the TypeScript one from

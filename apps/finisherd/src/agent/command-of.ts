@@ -55,11 +55,17 @@ export const RPC_ONLY: ReadonlySet<FinRpcTag> = new Set<FinRpcTag>([
   // Arch D50 (#318): the projects a client may open; `fin` names it once 7G gives it a row.
   "project.list",
   "diagnostics.record",
-  // Jobs are submitted by the server's own features; a `render` job is named `render`
+  // Jobs are submitted by the server's own features; a `media.render` job is named `render`
   // (`SERVER_NAMED`). `fin render` itself sends `media.render`, named by its row (6E Task 15).
   "jobs.submit",
   "jobs.watch",
   "jobs.workers",
+  // 8C's model manager: `finisherd models` (the console) and the server's own analyses; no `fin`
+  // command names them yet.
+  "models.list",
+  "models.fetch",
+  "models.watch",
+  "models.rm",
   // The library's person-only and internal RPCs (the `fin library` ones are its commands'), and
   // the training store.
   "library.add",
@@ -143,11 +149,11 @@ const BY_METHOD: ReadonlyMap<string, readonly Candidate[]> = (() => {
 })();
 
 /**
- * Names the server gives RPCs no registry row covers yet. `jobs.submit` of a `render` job is
- * `render` until a `fin` render command exists; its registry row then replaces this entry.
+ * Names the server gives RPCs no registry row covers. `jobs.submit` of a `media.render` job is
+ * `render`, as `fin render`'s `media.render` is (7G Task 13: the kind's name, not the stale `render`).
  */
 const SERVER_NAMED: Readonly<Record<string, readonly Candidate[]>> = {
-  "jobs.submit": [{ name: "render", conditions: [["kind", "render"]] }],
+  "jobs.submit": [{ name: "render", conditions: [["kind", "media.render"]] }],
 };
 
 /** The values at a dotted path (`*` stands for every element of an array); none for a miss or a `null`. */
