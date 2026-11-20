@@ -892,3 +892,77 @@ Escalation: none. All points are decidable from the code and the existing owner 
 8. D accepted, plus a documented residual: `expect_head` covers the root only; an undo/revert of the merge on the target between the plan and the write leaves an archived root with records left (as `archiveIfFinished` today); no expected target head (a busy `main` would refuse spuriously).
 Tests: fin-store `tests/branches.rs`: expect_head equal archives; a commit first → CONFLICT/headMoved, no record; None as today; a replayed txId with a stale expect_head answers the stored record; archive and restore do not move the head. finisherd: a commit to the root between plan and write (gate the planner) → not archived, no unarchive record; a request gated mid-plan while the end runs → archive `false`, item opens on an active root; a request starting during the archive write waits then gets `INVALID_REQUEST {reason: archived}`; the same with the write failing → the request proceeds and opens; an item opened between the first read and the final step → not archived; a rederive gated mid-plan across the archive opens no item on the archived root; a person archives then restores before a replay of the end → `false`, no observe, conflict items still open; a failing post-write read → the end succeeds, a warning, the root stays archived; the mark is released after a failed or interrupted request (a later end archives). Delete the round-1 compensation tests.
 Escalation: none.
+
+## Task #355: review merges pin the source generation — tier: sonnet
+
+**Why.** `review.merge` (`reviews/merge.ts` `mergeReview`) checks a fresh plan
+(`Planner.standing`, and for an author's item `ownOrigins` → `REVIEW_STALE {scopeChanged}`),
+then calls the store's merge with `include` (origin roots) and `sourceUpTo`
+(`fin-store` `history_ops/merge.rs` `MergeReq`, `fin-core` `history/limits.rs` `MergeLimits`).
+Between the fresh check and the store's write transaction (two awaits; another RPC or an
+imported sync pass can run) a rewind can replace a listed record with another of the same
+origin (another author's, or other content), and the merge copies it. A rejection's `drop`
+(`close {rejected}`) has the same window. Applies to whole-branch items too. Second, smaller
+part: in `archiveIfFinished`, a failed restore followed by a failed branch read answers
+`archived: false` and skips `observeArchived` (a double failure). Recorded in sub-project 5
+§8.2 Design (#307) as an accepted limit.
+
+**Options.**
+1. *Fix or document.* (a) Fix in the store (below). (b) Close as documented: the window is an
+   in-process gap between two awaits; a rewind needs an imported sync pass (sub-project 4 §3.6)
+   that rewrites the source's records exactly then; every earlier read (view, decide, the fresh
+   check) already refuses a swap. **Recommend (a) only if small** (see 2a); else (b).
+2. *How the store pins.* (a) `MergeLimits.expect: Option<&BTreeSet<String>>` — the txIds of the
+   source-branch records the review's fresh plan listed under `include` (`ReviewEntry.tx_id`):
+   a candidate of the source branch itself whose txId is not in it is left out
+   (`notIncluded`, so a dependent is `DEPENDS_ON_SKIPPED`, a conflict, and nothing is written:
+   `REVIEW_HAS_CONFLICTS`); ancestors' candidates unaffected. Same for `drop` (`DropReq.expect`).
+   Plumbed through fin-node `merge`/`drop` (`expect?: string[]`, at most `MAX_INCLUDE`) and the
+   TS engine port. Covers author and whole-branch items. (b) `MergeLimits.author` (only
+   candidates by the item's author): author items only, and a merge that silently leaves a
+   swapped record out. (c) Per-origin record hashes: no hash on `ReviewEntry`; more plumbing.
+   **Recommend (a).**
+3. *A left-out swapped record.* (a) As any `notIncluded` with dependents: a conflict, the
+   merge writes nothing; without dependents it is left on the source and the merge lands the
+   rest (the item merged, the record reviewed later: re-derivation / a new item). (b) Refuse the
+   whole merge with `REVIEW_STALE {scopeChanged}` when any expected-mismatch candidate exists
+   (needs a new store error or report field). **Recommend (a)**: no new error, safety holds
+   (nothing unreviewed is copied).
+4. *The double failure.* (a) Leave it, noted in the spec (both a `branchSet` and a branch read
+   must fail; the item's merge succeeded; a person's next `branch.set` or the next merge's
+   archive observes it). (b) On a failed read after a failed restore, answer `archived: true`
+   and call `observeArchived` (may supersede conflict items of a branch that is not archived).
+   **Recommend (a).**
+
+
+**Decided (design review, 2026-11-20):**
+
+1. **Fix in the store, but not with txId pinning: pin the source branch's generation.** The window is close to unreachable: a rewind needs an `AppliedLineLost` import pass (sub-project 4 §3.6.2 step 6a; leased folders only, never a sync folder) landing between the fresh plan's read and the merge's write transaction, and the winning line must put a record of the same origin root at or below `sourceUpTo`. That alone would justify closing as documented. But an exact pin already exists and costs about 50 lines, so fix it.
+2. **Better option (d): `sourceGeneration`.** Every rewind, diverged tail and cascade bumps the branch's generation, and `history::check(conn, branch, expected, base_rev)` in `crates/fin-store/src/history.rs` already refuses `HISTORY_REWOUND` (`REWOUND` / `REBUILT`). Design:
+   - `ReviewHead` (`crates/fin-store/src/wire.rs`) gains optional `generation: Generation`, read in `plan_capped`'s own transaction (`history::generation(&txn, &from)`), so entries and generation are one read.
+   - `MergeReq` and `DropReq` gain `source_generation: Option<Generation>`. Each `plan()` in `history_ops/merge.rs` and `history_ops/drop.rs` calls `history::check(txn, &from, gen, base)` right after resolving `from`, inside the write transaction. Merge uses `base = source_up_to.unwrap_or(u64::MAX)`; drop uses `u64::MAX` (any rewind since refuses).
+   - TS: `engineMerge` and `writeDrops` pass `sourceGeneration: fresh.source.generation` from `Planner.standing`'s plan; the same-`mergeId` retry path passes none.
+   - Why it beats (a): no change in fin-core at all (`merge.rs` and `limits.rs` untouched, so no clash with sp7g-d9-model). No napi change, because fin-node parses `MergeReq`/`DropReq` with serde. One small field instead of up to 10,000 txIds per call. It also catches what txIds miss: a winner's record under the same txId, and a rebuilt database.
+   - Ancestors are covered, not "unaffected": a candidate on an ancestor can only be lost with the source's own `branch` record, which cascades and bumps the source's generation from rev 0 (`import/cascade.rs`). Read from the module docs, not run; see the test below.
+   - (b) and (c) rejected for the plan's reasons.
+3. **Refuse the whole call; nothing is written.** The store answers the existing `HISTORY_REWOUND`, so no new store error or report field. `mergeReview` and `close {rejected}` map it to `REVIEW_STALE {reason: "rewound", itemId}` with the fix "Refresh the review, check what it lists, then decide or merge again", exit 4 as today. This replaces the plan's 3(a): no silent partial merge of a branch that was rewound mid-merge.
+4. **(a) Leave the double failure, noted in the spec.** Both the `branchSet` and the branch read must fail, which means the engine is down. Answering `archived: true` blind could supersede conflict items of a live branch.
+
+**Plan changes:**
+- Replace the `MergeLimits.expect` / `DropReq.expect` steps with the design in item 2. Regenerate the TS model types (`ReviewHead.generation`); never hand-write them.
+- `packages/contracts/src/review-rpcs.ts` line 106: add `rewound` to the documented `REVIEW_STALE` reasons.
+- `engineMerge`'s `tapError` hands every error to `observeMerge`. Check that a `HISTORY_REWOUND` is not recorded there as a conflict observation.
+- fin-store tests (`history::record` fakes a rewind, as the existing tests in `history.rs` do):
+  - merge with a stale generation and a rewind at or below `sourceUpTo` is `HISTORY_REWOUND` and writes nothing;
+  - a rewind above `sourceUpTo` merges;
+  - no `sourceGeneration` behaves as today;
+  - another incarnation is `REBUILT`;
+  - drop with a stale generation is refused;
+  - a deduped retry still answers from the log;
+  - one import test: an ancestor rewound below the source's fork bumps the source's generation (if an existing cascade test already shows this, cite it instead).
+- finisherd tests: a rewind injected between `standing` and the engine write (an engine port stub answering `HISTORY_REWOUND`) gives `REVIEW_STALE {rewound}`, the item stays open, no `mergeId`; the same for `close {rejected}`; the retry path sends no generation.
+- Spec: sub-project 5 §8.2 and §8.4 (replace "a follow-up issue" in the #307 limits with the pin; note the double-failure limit), and sub-project 4 §3.6.3 (merge and drop take a generation).
+- Tier: sonnet is enough for this shape.
+- If the generation cannot be read in `plan_capped` for a reason not seen in review, fall back to closing as documented, not to txId pinning.
+
+**Escalation:** none.
