@@ -2773,6 +2773,64 @@ export type ParamType =
       type: "assetRef";
     };
 /**
+ * The kinds of entity a patch upserts or removes, in the order a patch lists them.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PatchKind".
+ */
+export type PatchKind = "asset" | "bin" | "style" | "timeline" | "track" | "item";
+/**
+ * What a record does (spec §4.2). Sub-project 4A writes only edits; 4B adds the rest up to
+ * `branchSet`; 5E adds `drop` (durable rejections, sub-project 5 spec §8.3).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RecordKind".
+ */
+export type RecordKind =
+  "edit" | "undo" | "redo" | "merge" | "cherryPick" | "revert" | "checkpoint" | "branch" | "branchSet" | "drop";
+/**
+ * One entity's whole value after a change, tagged by `kind`. An item names its track, a track
+ * its timeline; a track lists its items and a timeline its tracks by id, in order.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Upsert".
+ */
+export type Upsert =
+  | {
+      id: string;
+      kind: "asset";
+      value: Asset;
+    }
+  | {
+      id: string;
+      kind: "bin";
+      value: Bin;
+    }
+  | {
+      id: string;
+      kind: "style";
+      value: CaptionStyle;
+    }
+  | {
+      id: string;
+      kind: "timeline";
+      tracks: string[];
+      value: PatchTimeline;
+    }
+  | {
+      id: string;
+      items: string[];
+      kind: "track";
+      timeline: string;
+      value: PatchTrack;
+    }
+  | {
+      id: string;
+      kind: "item";
+      track: string;
+      value: Item;
+    };
+/**
  * A feed's channels: one, or two interleaved `L R`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -2843,15 +2901,6 @@ export type PurgeSelector =
   | {
       before: number;
     };
-/**
- * What a record does (spec §4.2). Sub-project 4A writes only edits; 4B adds the rest up to
- * `branchSet`; 5E adds `drop` (durable rejections, sub-project 5 spec §8.3).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "RecordKind".
- */
-export type RecordKind =
-  "edit" | "undo" | "redo" | "merge" | "cherryPick" | "revert" | "checkpoint" | "branch" | "branchSet" | "drop";
 /**
  * A root's state (Decision 17): `online` carries the identity measured now (its key may
  * differ from the stored one when the change was confirmed harmless); every other state
@@ -10563,6 +10612,84 @@ export interface ParamSpec {
   scope: Scope;
   type: ParamType;
   unit?: string | null;
+}
+/**
+ * The project's own fields: a `Project` without its assets, bins and styles (entities of their
+ * own) and with its timelines as ids, the main one first.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PatchProject".
+ */
+export interface PatchProject {
+  fonts?: Fonts;
+  id: string;
+  name: string;
+  rate: Rational;
+  schemaVersion: number;
+  timelines: string[];
+}
+/**
+ * One committed record as a patch (`patches.subscribe`'s element): `rev` and `txId` let a
+ * client match its own commit; `branch` is the branch that holds the record (an ancestor's
+ * below a fork, as `CommittedTx.tx.branch`); `kind` is the record's kind, omitted for an
+ * `edit`. A `resync` record carries no values: its patch was too large to send, and the
+ * client reads `snapshot.get` instead. Empty parts are omitted.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PatchRecord".
+ */
+export interface PatchRecord {
+  author: string;
+  branch: string;
+  kind?: RecordKind;
+  project?: PatchProject;
+  removes?: Removed[];
+  resync?: boolean;
+  rev: number;
+  txId: string;
+  upserts?: Upsert[];
+}
+/**
+ * An entity the change took out.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Removed".
+ */
+export interface Removed {
+  id: string;
+  kind: PatchKind;
+}
+/**
+ * A `Timeline` without its tracks (the upsert lists their ids): the same fields, the same JSON.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PatchTimeline".
+ */
+export interface PatchTimeline {
+  id: string;
+  markers?: Marker[];
+  name: string;
+  rate: Rational;
+  resolution: Resolution;
+}
+/**
+ * A `Track` without its items (the upsert lists their ids): the same fields, the same JSON.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PatchTrack".
+ */
+export interface PatchTrack {
+  /**
+   * Decibels.
+   */
+  gain?: number;
+  id: string;
+  kind: TrackKind;
+  lock?: boolean;
+  mute?: boolean;
+  name: string;
+  solo?: boolean;
+  transitions?: Transition[];
 }
 /**
  * The backend that decoded the source, and its class.

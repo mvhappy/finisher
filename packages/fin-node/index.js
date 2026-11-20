@@ -85,6 +85,7 @@ export class Engine {
   opsSinceAt(branch, rev, limit) {
     return call(this.#native.opsSinceAt(branch, rev, limit ?? null));
   }
+  patchesPageAt(branch, after, limit, maxBytes) { return call(this.#native.patchesPageAt(branch, after, limit ?? null, maxBytes ?? null)); }
 
   status() {
     return call(this.#native.status());

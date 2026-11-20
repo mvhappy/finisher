@@ -12,6 +12,7 @@ import { ProjectListPayload, ProjectListSuccess } from "./project-rpcs.ts";
 import {
   CommittedTxSchema,
   CompactReportSchema,
+  PatchRecordSchema,
   ProbeSchema,
   ProjectStatusViewSchema,
   RebuildReportSchema,
@@ -453,6 +454,8 @@ export const FinRpcs = RpcGroup.make(
     error: FinError,
     stream: true,
   }),
+  /** Arch D50 (#320): `ops.subscribe`'s stream as entity-level patches (changed values), for a client that does not replay ops. */
+  Rpc.make("patches.subscribe", { payload: OpsSubscribePayload, success: PatchRecordSchema, error: FinError, stream: true }),
   Rpc.make("project.status", { payload: ProjectIdPayload, success: ProjectStatusSchema, error: FinError }),
   Rpc.make("project.takeover", { payload: ProjectTakeoverPayload, success: ProjectStatusSchema, error: FinError }),
   /** fin-store's `VerifyReport`: `{ ok, checks: [{ name, ok, details }] }`. */

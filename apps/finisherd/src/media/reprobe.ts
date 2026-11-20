@@ -19,6 +19,7 @@ import { Effect } from "effect";
 import type { ChainProjects } from "../chain/resolve.ts";
 import type { CallMeta } from "../diagnostics.ts";
 import { finError } from "../errors.ts";
+import { anotherAuthors } from "./idem-author.ts";
 import { probeFor } from "../probe.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import { deadlineIn } from "./deadline.ts";
@@ -66,6 +67,9 @@ function canonical(v: unknown): string {
 function fromLog(req: ReprobeRequest, found: unknown): Effect.Effect<unknown, FinError> | undefined {
   const c = found as Partial<CommittedTx> | null;
   if (c === null || typeof c !== "object" || c.tx === undefined || typeof c.rev !== "number") return undefined;
+  // The key is bound to its principal first (D3, #305): `req.author` is the chain's stamp.
+  const theirs = anotherAuthors(req.txId, c.rev, c.tx.author, req.author);
+  if (theirs !== undefined) return Effect.fail(theirs);
   const op = (c.tx.ops?.[0] ?? {}) as ReprobeOp;
   const same = c.tx.ops?.length === 1 && op.op === "asset.reprobe" && op.asset === req.asset && c.tx.argsHash === req.argsHash;
   if (!same) {
@@ -87,7 +91,7 @@ interface ProbeDeepAnswer {
  * `ASSET_TYPE_UNSUPPORTED` (not a `media` asset), the probe's (`ASSET_UNREADABLE`,
  * `PATH_NOT_ALLOWED`, `UNSUPPORTED_CONTAINER`, …), `ASSET_CHANGED` (`reason: fingerprint`, or
  * `kind` for a file that is no longer media), with `deep` `CODEC_UNAVAILABLE` and
- * `media.probeDeep`'s, `IDEM_KEY_REUSED` for a `txId` another command committed, then the
+ * `media.probeDeep`'s, `IDEM_KEY_REUSED` for a `txId` another author (first) or another command committed, then the
  * commit's. Answers `{asset, video?, audio?, deep?, rev, txId}`, `unchanged: true` and the
  * head's `rev` when nothing changed, or `dryRun: true`.
  */
