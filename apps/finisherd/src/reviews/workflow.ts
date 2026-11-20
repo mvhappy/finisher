@@ -74,7 +74,11 @@ export interface WorkflowDeps {
   readonly audit?: Pick<Audit, "append"> | undefined;
   readonly verdicts?: ReviewVerdictSink | undefined;
   readonly clock?: (() => number) | undefined;
+  /** Where a warning goes (stderr by default): what failed beside an answer that stands. */
+  readonly warn?: ((message: string) => void) | undefined;
 }
+
+const warnStderr = (m: string) => void process.stderr.write(`finisherd: warning: ${m}\n`);
 
 export interface ReviewRequest {
   readonly projectId: string;
@@ -156,6 +160,7 @@ export class ReviewWorkflow {
   readonly audit: Pick<Audit, "append"> | undefined;
   readonly verdicts: ReviewVerdictSink;
   readonly clock: () => number;
+  readonly warn: (message: string) => void;
   #writers: LiveWriters | undefined;
   /** Requests and re-derivations against a last writer's end archive, per source (#352). */
   readonly marks = new SourceMarks();
@@ -168,6 +173,7 @@ export class ReviewWorkflow {
     this.audit = deps.audit;
     this.verdicts = deps.verdicts ?? NO_VERDICTS;
     this.clock = deps.clock ?? Date.now;
+    this.warn = deps.warn ?? warnStderr;
   }
 
   get engine(): ReviewEngine {
@@ -367,9 +373,11 @@ export class ReviewWorkflow {
    * `REVIEW_STALE {rewound}` and that record is not written. Each record is its own store
    * transaction (one for all is #375): when a later one is refused (a rewind, a lease loss, a guard
    * change), the earlier ones stay, valid under the pin when written, and are recorded as the
-   * review's own (`recordOwnDrops`, their drop lists only) before the call fails with that error.
+   * review's own (`recordOwnDrops`, their drop lists only, best effort: a warning when that fails
+   * too) before the call fails with that error. `onCommitted` hears each record as it commits (an
+   * accept's cancellation audit rows), so a later refusal never loses what it says.
    */
-  writeDrops(c: Caller, item: ReviewItem, drops: ReadonlyArray<string>, undrops: ReadonlyArray<string>, sourceGeneration?: Generation): Effect.Effect<ReadonlyArray<CommittedTx>, FinError> {
+  writeDrops(c: Caller, item: ReviewItem, drops: ReadonlyArray<string>, undrops: ReadonlyArray<string>, sourceGeneration?: Generation, onCommitted: (r: CommittedTx) => void = () => undefined): Effect.Effect<ReadonlyArray<CommittedTx>, FinError> {
     const ids = [...drops.map((id) => ({ id, drop: true })), ...undrops.map((id) => ({ id, drop: false }))];
     const chunks: Array<typeof ids> = [];
     for (let i = 0; i < ids.length; i += DROP_RECORD_MAX) chunks.push(ids.slice(i, i + DROP_RECORD_MAX));
@@ -382,8 +390,9 @@ export class ReviewWorkflow {
         if (dropTxs.length === 0) return;
         try {
           this.store.recordOwnDrops(item.id, principalKey(c.principal), dropTxs);
-        } catch {
-          // control.db failed too: a later pending of those origins leaves them dropped.
+        } catch (e) {
+          // A later pending of those origins leaves them dropped: they count as another's.
+          this.warn(`review ${item.id}: drop records ${dropTxs.join(", ")} were written but not recorded as the review's own: ${String(e)}`);
         }
       });
       const records = Effect.forEach(chunks, (chunk) => {
@@ -410,6 +419,7 @@ export class ReviewWorkflow {
               outcome: "ok",
               details: { projectId: item.projectId, item: item.id, count: chunk.length, transport: c.transport },
             });
+            onCommitted(r);
           }),
         );
       });
@@ -479,12 +489,16 @@ export class ReviewWorkflow {
       const joined = drops.filter((id) => !fresh.includes(id));
       // Drops someone else made that these accepts cancel: only a reviewer of the target may (owner, 2026-11-12).
       const cancelled = yield* othersDrops(c, item, index, own, undropped);
-      const written = yield* self.writeDrops(c, item, drops, undrops, standing?.plan.source.generation);
+      // Each cancellation is audited as the record lifting it commits: a later record refused loses none.
+      const audit = (r: CommittedTx) => {
+        const lifted = new Set((r.link as { undrops?: ReadonlyArray<string> } | undefined)?.undrops ?? []);
+        auditCancelled(self, c, item, cancelled.filter((d) => lifted.has(d.txId)));
+      };
+      const written = yield* self.writeDrops(c, item, drops, undrops, standing?.plan.source.generation, audit);
       // The records the review wrote, so a later decision can tell its own drop from a newer one.
       const dropTxs = ownDropTxs(written);
       const dropDetails = { ...(fresh.length === 0 ? {} : { ownDrops: fresh }), ...(joined.length === 0 ? {} : { joinedDrops: joined }), ...(dropTxs.length === 0 ? {} : { dropTxs }) };
       const by = principalKey(c.principal);
-      auditCancelled(self, c, item, cancelled);
       if (all.length > 0) yield* sync(() => self.store.setDecisions(item.id, all, by, dropDetails));
       if (req.requestChanges !== undefined) item = yield* sync(() => self.store.setState(item.id, "changesRequested", by));
       if (written.length > 0) item = yield* self.#afterOwnDrops(c, item, written);

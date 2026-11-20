@@ -43,18 +43,34 @@ interface Write {
   readonly plans: number;
 }
 
+/** Another principal, whose drop record `bob-1` holds the first `othersDropped` origins at the start. */
+const BOB = "agent:01jc0000000000000000000bob";
+
+interface AuditRow {
+  readonly kind: string;
+  readonly details: { readonly count: number; readonly txId?: string; readonly dropTx?: string; readonly droppedBy?: string };
+}
+
 /**
  * An open item over `n` origins `o0`.. of source `s` into `main`. Plan `k` (from 1) reports the
  * source generation `{incarnation: "inc", n: k}` and the origins dropped so far; a drop write is
- * applied unless `refuse(i)` (the i-th drop write, from 0) answers an error.
+ * applied unless `refuse(i)` (the i-th drop write, from 0) answers an error. `othersDropped`
+ * origins start dropped by `BOB`; audit rows and warnings are collected.
  */
-function setup(n: number, refuse: (i: number) => FinError | undefined = () => undefined) {
+function setup(n: number, refuse: (i: number) => FinError | undefined = () => undefined, othersDropped = 0) {
   mkdirSync(join(tmp, "control"), { recursive: true, mode: 0o700 });
   const control = openControlStore(join(tmp, "control"), { serverId: "sid-1", checkpoint: false });
   controls.push(control);
   const store = new ReviewStore(control);
   const dropped = new Set<string>();
   const records: CommittedTx[] = [];
+  const audited: AuditRow[] = [];
+  const warnings: string[] = [];
+  if (othersDropped > 0) {
+    const theirs = Array.from({ length: othersDropped }, (_, i) => `o${i}`);
+    for (const o of theirs) dropped.add(o);
+    records.push({ rev: 3, tx: { txId: "bob-1", author: BOB, branch: "main" }, link: { kind: "drop", from: "s", drops: theirs }, bindings: {} } as unknown as CommittedTx);
+  }
   const writes: Write[] = [];
   let plans = 0;
   let dropWrites = 0;
@@ -98,7 +114,8 @@ function setup(n: number, refuse: (i: number) => FinError | undefined = () => un
       return Effect.succeed(record);
     },
   };
-  const w = new ReviewWorkflow({ store, engine });
+  const audit = { append: (row: object) => void audited.push(row as AuditRow) };
+  const w = new ReviewWorkflow({ store, engine, audit, warn: (m) => void warnings.push(m) });
   const snapshot = { sourceSeq: n, sourceHash: "h", targetSeq: 2, targetHash: "t", plannedAt: 0 };
   const item = store.open({ projectId: "p", kind: "branchReview", source: "s", target: "main", snapshot, title: "t", requestedBy: { principal: "local:local" } });
   const origins = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => `o${from + i}`);
@@ -106,7 +123,9 @@ function setup(n: number, refuse: (i: number) => FinError | undefined = () => un
     w.decide(caller, { itemId: item.id, expect: snapshot, decisions: txIds.map((txId) => ({ txId, decision })) });
   /** The `dropTxs` of each item event that carries them. */
   const ownDropEvents = () => store.events(item.id).flatMap((e) => ((e.details as { dropTxs?: string[] }).dropTxs === undefined ? [] : [(e.details as { dropTxs: string[] }).dropTxs]));
-  return { w, item, store, writes, records, origins, decide, ownDropEvents, snapshot };
+  /** The cancellation audit rows (one per drop of another an accept lifted), by origin. */
+  const cancellations = () => audited.filter((a) => a.details.txId !== undefined).map((a) => [a.details.txId, a.details.dropTx, a.details.droppedBy]);
+  return { w, item, store, writes, records, origins, decide, ownDropEvents, snapshot, audited, warnings, cancellations };
 }
 
 const stale = (item: ReviewItem) => ({ code: "REVIEW_STALE", details: { itemId: item.id, reason: "rewound" } });
@@ -145,7 +164,50 @@ describe("a review's drops in several records (#355 round 2)", () => {
     expect(await fail(s.w.close(caller, { itemId: s.item.id, state: "rejected" }))).toMatchObject(stale(s.item));
     expect(drops(s)).toHaveLength(1);
     expect(s.ownDropEvents()).toEqual([]);
+    expect(s.store.events(s.item.id).filter((e) => (e.details as { reason?: string }).reason === "partialDrops")).toEqual([]);
     expect(s.store.get(s.item.id)?.state).toBe("open");
+  });
+
+  test("accepts lifting another's drops: each cancellation is audited when its record commits, so a later refusal loses none", async () => {
+    const n = DROP_RECORD_MAX + 1;
+    const s = setup(n, (i) => (i === 1 ? rewind : undefined), n);
+    expect(await fail(s.decide(s.origins(0, n), "accept"))).toMatchObject(stale(s.item));
+    expect(drops(s).map((x) => x.payload.undrops?.length)).toEqual([DROP_RECORD_MAX, 1]);
+    // The committed record's cancellations, each once; the refused record's, none.
+    expect(s.cancellations()).toEqual(s.origins(0, DROP_RECORD_MAX).map((o) => [o, "bob-1", BOB]));
+    expect(s.audited.filter((a) => a.details.txId === undefined).map((a) => a.details.count)).toEqual([DROP_RECORD_MAX]);
+    // An undrop-only record is not the review's own drop.
+    expect(s.ownDropEvents()).toEqual([]);
+    // The retry sees the first record's origins open: it lifts and audits only the last.
+    await run(s.decide(s.origins(0, n), "accept"));
+    expect(drops(s)[2]!.payload.undrops).toEqual([`o${DROP_RECORD_MAX}`]);
+    expect(s.cancellations()).toEqual(s.origins(0, n).map((o) => [o, "bob-1", BOB]));
+  });
+
+  test("accepts lifting another's drops in one record: each cancellation audited once", async () => {
+    const s = setup(2, undefined, 2);
+    const view = await run(s.decide(["o0", "o1"], "accept"));
+    expect(view.undropped).toEqual([
+      { txId: "o0", dropTx: "bob-1", droppedBy: BOB },
+      { txId: "o1", dropTx: "bob-1", droppedBy: BOB },
+    ]);
+    expect(s.cancellations()).toEqual([
+      ["o0", "bob-1", BOB],
+      ["o1", "bob-1", BOB],
+    ]);
+    expect(s.audited.filter((a) => a.details.txId === undefined).map((a) => a.details.count)).toEqual([2]);
+  });
+
+  test("recording the committed records as the review's own fails too: a warning, and the refusal is the answer", async () => {
+    const n = DROP_RECORD_MAX + 1;
+    const s = setup(n, (i) => (i === 1 ? rewind : undefined));
+    s.store.recordOwnDrops = () => {
+      throw new Error("control.db is gone");
+    };
+    expect(await fail(s.decide(s.origins(0, n), "reject"))).toMatchObject(stale(s.item));
+    expect(s.warnings).toHaveLength(1);
+    expect(s.warnings[0]).toContain(s.records[0]!.tx.txId);
+    expect(s.warnings[0]).toContain("control.db is gone");
   });
 
   test("exactly DROP_RECORD_MAX ids: one record", async () => {
