@@ -10,7 +10,8 @@
 // project's OpenRouter key, else the server's default, opened for one attempt, the buffer it
 // was opened into zero-filled when the attempt settles. A session that is not running gets no
 // key. The first grant per session and every refusal are audited. The `local` preset passes
-// through with no key, no running check and no audit.
+// through with no key and no running check; its first use per session (a request about to be
+// sent) is audited as a `grant` naming `local`, never the endpoint's address (spec §10, #332).
 //
 // What zero-filling does and does not do (review L1): `f` receives the key as a JS string,
 // because the HTTP client needs one; strings are immutable and live until the garbage
@@ -27,7 +28,7 @@ import type { SecretStore } from "./store.ts";
 export interface GrantAudit {
   readonly kind: "grant";
   readonly outcome: "granted" | "denied";
-  readonly provider: "openrouter";
+  readonly provider: "openrouter" | "local";
   readonly sessionId: string;
   readonly projectId: string;
   /** The key used: its id and whether it is the project's or the server's default. */
@@ -39,6 +40,20 @@ export interface GrantAudit {
 
 export interface AuditSink {
   record(e: GrantAudit): void;
+}
+
+/**
+ * The audit row of a grant record: `value` is the key's scope (`project` or `server`), or
+ * `local` for the local endpoint, never a key or an address.
+ */
+export function grantAuditRow(g: GrantAudit): { kind: "grant"; principal: { kind: "agent"; id: string }; outcome: "ok" | "denied"; details: Record<string, string> } {
+  const value = g.scope ?? (g.provider === "local" ? "local" : undefined);
+  return {
+    kind: "grant",
+    principal: { kind: "agent", id: g.sessionId },
+    outcome: g.outcome === "granted" ? "ok" : "denied",
+    details: { projectId: g.projectId, credentialId: g.sessionId, ...(g.reason === undefined ? {} : { reason: g.reason }), ...(value === undefined ? {} : { value }) },
+  };
 }
 
 export interface RunningSessions {
@@ -78,6 +93,8 @@ export interface ModelGateway {
 
 export class LocalModelGateway implements ModelGateway {
   private readonly granted = new Set<string>();
+  /** Sessions whose first local request was audited (#332). */
+  private readonly localUsed = new Set<string>();
   private readonly store: SecretStore | undefined;
   private readonly sessions: RunningSessions;
   private readonly audit: AuditSink;
@@ -107,7 +124,7 @@ export class LocalModelGateway implements ModelGateway {
 
   client(ctx: GatewayContext): SessionModelClient {
     const c = this.clients(ctx.preset);
-    if (ctx.preset === "local") return { stream: (req, signal) => c.stream(req, (f) => f(""), signal) };
+    if (ctx.preset === "local") return { stream: (req, signal) => c.stream(req, (f) => (this.localUse(ctx), f("")), signal) };
     return { stream: (req, signal) => c.stream(req, (f) => this.withKey(ctx.projectId, ctx.sessionId, f), signal) };
   }
 
@@ -151,6 +168,14 @@ export class LocalModelGateway implements ModelGateway {
 
   forget(sessionId: string): void {
     this.granted.delete(sessionId);
+    this.localUsed.delete(sessionId);
+  }
+
+  /** A session's first local request is audited like a grant: `local`, no key, no address. */
+  private localUse(ctx: GatewayContext): void {
+    if (this.localUsed.has(ctx.sessionId)) return;
+    this.localUsed.add(ctx.sessionId);
+    this.audit.record({ kind: "grant", outcome: "granted", provider: "local", sessionId: ctx.sessionId, projectId: ctx.projectId, at: this.clock.now() });
   }
 
   private pick(projectId: string): { id: string; scope: "project" | "server" } | undefined {
