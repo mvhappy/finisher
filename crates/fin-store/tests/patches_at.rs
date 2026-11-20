@@ -541,5 +541,9 @@ fn a_head_the_store_cannot_catch_up_with_is_the_pages_error() {
     .unwrap();
     drop(conn);
     assert!(s.project_at(MAIN, 2).is_err());
-    assert!(s.patches_page_at(MAIN, 2, 1, ALL).is_err());
+    let err = fin_core::CoreError::from(s.patches_page_at(MAIN, 2, 1, ALL).unwrap_err());
+    assert_eq!(
+        (err.code.as_str(), &err.details["seq"]),
+        ("INVALID_FORMAT", &serde_json::json!(6))
+    );
 }

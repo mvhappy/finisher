@@ -650,8 +650,8 @@ one construction site is `open.rs` (not parked); `import/mod.rs` destructures `S
   `project_at` answers as today; it also guards a path that forgets to bump). A hit takes the entry
   out (no clone); an entry is stored only for a non-empty page that ends below the head (at the head
   `project_at` is a clone). Checked: every `DELETE FROM txs` records a rewind; rebuilds and restored
-  backups mint a new incarnation; nothing replaces a record in place. On a hit, damage strictly below
-  `after` is not reported for that page (documented).
+  backups mint a new incarnation; nothing replaces a record in place. On a hit, damage at or below
+  `after` is not reported for that page (its records are not decoded again; documented).
 - **K-3** Decided (design review, 2026-11-20): at most 4 entries per store across branches, keyed
   `(branch id, rev)`, oldest evicted (tighter than the issue's "one per open branch": two catch-ups on
   one branch do not thrash, and the bound does not grow with branches). A live stream holds none.
@@ -666,4 +666,8 @@ one construction site is `open.rs` (not parked); `import/mod.rs` destructures `S
 - [x] **7.2** `patches_at.rs` (`PageEnd`, `PageEnds` with `take`/`put`, the lookup and store),
   `lib.rs` (the field), `open.rs` (its init).
 - [x] **7.3 Spec**: control-plane §9, the #346 sentence "Start-state reuse across pages is not built".
+- **Review (2026-11-20, Codex, two rounds).** The head is refreshed fallibly (`head_of` answered the
+  cached head on a read error); an end state replayed across a snapshot of the lineage is not kept
+  (a seeded `.fsnap` is trusted where the log's replay may differ, so another reader's first page
+  could start from a state its snapshot never had). Damage at the cursor on a hit: accepted.
 - [ ] **7.4 Verify**: `cargo test -p fin-store`, clippy, fin-node compile, gates, the full set.

@@ -123,7 +123,7 @@ impl Store {
                 at = hi;
             }
             let end = after + page.len() as u64;
-            if !page.is_empty() && end < head {
+            if !page.is_empty() && end < head && !snapshot_within(&self.conn, &id, after, end)? {
                 let hash = branch::lineage::hash_at(&self.conn, &id, end)?;
                 self.patch_ends.borrow_mut().put(PageEnd {
                     branch: id.clone(),
@@ -158,6 +158,35 @@ impl Store {
         let flat = patch::flatten(&project);
         Ok((project, flat))
     }
+}
+
+/// Whether a snapshot of the lineage of `branch` lies at a rev in `after + 1 ..= end`. An end
+/// state replayed across one is not kept (#366 review): a seeded snapshot is trusted where the
+/// log replay may differ, and the store's own states past it (its head, a rewind from it, a
+/// replay from it) follow the snapshot, so a state replayed from below it may differ from the
+/// one another reader starting there rebuilds.
+fn snapshot_within(
+    conn: &rusqlite::Connection,
+    branch: &str,
+    after: u64,
+    end: u64,
+) -> Result<bool, StoreError> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT EXISTS (SELECT 1 FROM snapshots WHERE branch = ?1 AND seq > ?2 AND seq <= ?3)",
+    )?;
+    for seg in branch::lineage::lineage(conn, branch)? {
+        let hi = seg.through.map_or(end, |t| t.min(end));
+        if hi > after && hi >= seg.after {
+            let found: bool = stmt.query_row(
+                rusqlite::params![seg.branch, db::to_i64(after)?, db::to_i64(hi)?],
+                |r| r.get(0),
+            )?;
+            if found {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 fn json_len(record: &PatchRecord) -> Result<u64, StoreError> {
@@ -223,6 +252,25 @@ mod tests {
         // An empty page keeps nothing either.
         s.patches_page_at(MAIN, 3, 1, u64::MAX).unwrap();
         assert_eq!(kept(&s), []);
+    }
+
+    #[test]
+    fn an_end_replayed_across_a_snapshot_is_not_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = store(tmp.path(), 4);
+        // A snapshot at rev 2, as a rebuild seeded from the folder's `.fsnap` writes one.
+        let at2 = s.project_at(MAIN, 2).unwrap();
+        crate::db::insert_snapshot(&s.conn, MAIN, 2, &at2).unwrap();
+        // Ending at it, or past it, keeps nothing.
+        s.patches_page_at(MAIN, 0, 2, u64::MAX).unwrap();
+        assert_eq!(kept(&s), []);
+        s.patches_page_at(MAIN, 1, 2, u64::MAX).unwrap();
+        assert_eq!(kept(&s), []);
+        // Below it, or from it, as before.
+        s.patches_page_at(MAIN, 0, 1, u64::MAX).unwrap();
+        assert_eq!(kept(&s), [(MAIN.to_string(), 1)]);
+        s.patches_page_at(MAIN, 2, 1, u64::MAX).unwrap();
+        assert_eq!(kept(&s), [(MAIN.to_string(), 1), (MAIN.to_string(), 3)]);
     }
 
     #[test]
