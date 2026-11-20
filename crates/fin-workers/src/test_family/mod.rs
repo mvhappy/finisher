@@ -20,6 +20,7 @@ mod batch;
 pub mod helper;
 mod kinds;
 pub mod matte_producer;
+pub mod template_hooks;
 #[cfg(windows)]
 mod windows;
 
@@ -240,11 +241,13 @@ pub(crate) fn spawn_grandchild(detach: Detach, sleep_ms: u64) -> std::io::Result
         Detach::None => "none",
         Detach::Setsid => "setsid",
     };
+    // Pipes, not `/dev/null`: a worker under the `worker` profile may open no device, and the
+    // refusal its test checks is the process creation itself (plan 7C Task 4).
     let mut mid = Command::new(exe)
         .args(["--test-spawn-mid", detach, &sleep_ms.to_string()])
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()?;
     let mut line = String::new();
     BufReader::new(mid.stdout.take().expect("piped")).read_line(&mut line)?;

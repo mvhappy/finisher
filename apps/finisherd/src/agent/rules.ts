@@ -89,7 +89,8 @@ export interface Resolved {
 
 export const NOTHING_RESOLVED: Resolved = { branches: [], refs: new Map(), bytes: 0 };
 
-function holds(w: RuleWhere | undefined, session: Session | undefined, r: Resolved): boolean {
+/** Whether a rule's `where` holds for one call. */
+export function holds(w: RuleWhere | undefined, session: Session | undefined, r: Resolved): boolean {
   if (w === undefined) return true;
   if (w.mode !== undefined && session?.mode !== w.mode) return false;
   if (w.preset !== undefined && session?.provider !== w.preset) return false;
@@ -123,6 +124,14 @@ export interface Lifts {
 
 const NO_LIFTS: Lifts = { remembered: new Map(), projectIds: [] };
 
+/**
+ * A file tool's targets as the kernel resolves them (`path-rules.ts` `RequestPaths.targets`):
+ * each one's name, `tool:<Tool>(<resolved path>)`, and whether a remembered allow of it may lift
+ * an ask (not when its `..` walk reaches another file). Null: never lifted (a search, a path that
+ * does not normalise or is not resolved, more than `MAX_TARGETS`, an oversized input).
+ */
+export type FileTargets = readonly { readonly name: string; readonly liftable: boolean }[] | null;
+
 /** The applicable rules of one call, every layer together. */
 export class RuleSet {
   readonly rules: readonly Rule[];
@@ -137,21 +146,44 @@ export class RuleSet {
    * One name's outcome: a `deny` anywhere, else the highest-layer `ask` no remembered allow of
    * exactly this name lifts (a managed one never is), else `allow`.
    */
-  evaluate(input: { readonly command: string; readonly principal?: Principal; readonly session?: Session; readonly resolved: Resolved }): RuleOutcome {
-    // The projects a remembered allow of exactly this name covers (for its session, if it has one).
-    const covered = new Set<string>();
-    for (const rule of this.rules) {
-      const scope = rule.effect === "allow" ? this.#lifts.remembered.get(rule) : undefined;
-      if (scope === undefined || rule.where !== undefined || rule.command !== input.command) continue;
-      if (scope.sessionId === undefined || scope.sessionId === input.session?.id) covered.add(scope.projectId);
-    }
+  evaluate(input: { readonly command: string; readonly liftedBy?: string; readonly files?: FileTargets; readonly principal?: Principal; readonly session?: Session; readonly resolved: Resolved }): RuleOutcome {
+    // A file tool's ask is lifted by its targets' resolved names alone, never by its text (a
+    // link's spelling; review B-1 of 87d6dc149).
+    const covered = input.files !== undefined ? undefined : this.#covered(input.liftedBy === undefined ? [input.command] : [input.command, input.liftedBy], input.session);
     let ask: Rule | undefined;
     for (const rule of this.rules) {
       if (rule.effect === "allow" || !globMatch(rule.command, input.command) || !holds(rule.where, input.session, input.resolved)) continue;
       if (rule.effect === "deny") return { effect: "deny", rule, layer: rule.layer };
-      if (ask === undefined && !this.#lifted(rule, covered)) ask = rule;
+      if (ask === undefined && !(covered === undefined ? this.#filesLift(rule, input.files!, input.session) : this.#lifted(rule, covered))) ask = rule;
     }
     return ask === undefined ? { effect: "allow" } : { effect: "ask", rule: ask, layer: ask.layer };
+  }
+
+  /** The projects a remembered allow of exactly one of `names` covers (for its session, if it has one). */
+  #covered(names: readonly string[], session: Session | undefined): Set<string> {
+    const covered = new Set<string>();
+    for (const rule of this.rules) {
+      const scope = rule.effect === "allow" ? this.#lifts.remembered.get(rule) : undefined;
+      if (scope === undefined || rule.where !== undefined || !names.includes(rule.command)) continue;
+      if (scope.sessionId === undefined || scope.sessionId === session?.id) covered.add(scope.projectId);
+    }
+    return covered;
+  }
+
+  /** Whether a remembered allow of exactly `command` lifts `ask` (`evaluate`'s rule): never a deny or a managed ask. */
+  lifts(ask: Rule, command: string, session: Session | undefined): boolean {
+    return ask.effect === "ask" && this.#lifted(ask, this.#covered([command], session));
+  }
+
+  /** A file tool's ask is lifted when each target is liftable and lifts it by its own resolved name. */
+  #filesLift(ask: Rule, files: FileTargets, session: Session | undefined): boolean {
+    return files !== null && files.length > 0 && files.every((t) => t.liftable && this.#lifted(ask, this.#covered([t.name], session)));
+  }
+
+  /** The name a file tool's card for `ask` names: its first target not lifted, else its first; undefined when it does not normalise. */
+  #cardOf(ask: Rule, files: FileTargets, session: Session | undefined): string | undefined {
+    if (files === null || files.length === 0) return undefined;
+    return (files.find((t) => !(t.liftable && this.#lifted(ask, this.#covered([t.name], session)))) ?? files[0]!).name;
   }
 
   /** An ask is lifted when every project it applies to in this call is covered; a managed one never is. */
@@ -162,16 +194,50 @@ export class RuleSet {
     return projects.length > 0 && projects.every((p) => covered.has(p));
   }
 
-  /** The strictest outcome over every name a call could be, with the name it was decided on. */
-  decide(commands: readonly string[], session: Session | undefined, resolved: Resolved): RuleOutcome & { readonly command?: string } {
-    let ask: (RuleOutcome & { readonly command: string }) | undefined;
+  /**
+   * The strictest outcome over every name a call could be, with the name it was decided on. A
+   * bare tool name (`tool:X`) is never remembered (`remember.ts`), so an ask on it stands for the
+   * request: its card names `specific` (the request's most specific name), whose remembered allow
+   * lifts it for this request only. A file tool's (`files`, `path-rules.ts` `RequestPaths`) card
+   * names a target's resolved path instead, and only remembered allows of every target's resolved
+   * name lift its asks, bare or not (review B-1 of 87d6dc149: a link's spelling never lifts); an
+   * ask none could lift (null, or a target never liftable) says `remember: false` for its card.
+   */
+  decide(commands: readonly string[], session: Session | undefined, resolved: Resolved, specific?: string, files?: FileTargets): RuleOutcome & { readonly command?: string; readonly remember?: false } {
+    let ask: (RuleOutcome & { readonly command: string; readonly remember?: false }) | undefined;
+    const never = files === null || (files !== undefined && (files.length === 0 || files.some((t) => !t.liftable)));
     for (const command of commands) {
-      const o = this.evaluate({ command, ...(session === undefined ? {} : { session }), resolved });
+      const stand = specific !== undefined && specific !== command && BARE_TOOL.test(command) ? specific : undefined;
+      const o = this.evaluate({ command, ...(stand === undefined ? {} : { liftedBy: stand }), ...(files === undefined ? {} : { files }), ...(session === undefined ? {} : { session }), resolved });
       if (o.effect === "deny") return { ...o, command };
-      if (o.effect === "ask") ask ??= { ...o, command };
+      if (o.effect === "ask") ask ??= { ...o, command: (files === undefined ? undefined : this.#cardOf(o.rule, files, session)) ?? stand ?? command, ...(never ? { remember: false as const } : {}) };
     }
     return ask ?? { effect: "allow" };
   }
+}
+
+/** A bare tool name: `tool:X`, no input text. */
+const BARE_TOOL = /^tool:[^(]*$/;
+
+/** The rule a CLI harness's request no rule decided asks under (`harnessLift`; never stored or listed). */
+export const HARNESS_ASK_RULE = "harness.ask";
+
+/**
+ * What lifts `harness.ask` for a CLI harness's request that no rule decided (plan 7D/7E auto
+ * modes, AM-2; owner, 2026-11-18, Q2(a)): only a proven remembered allow (`lifts.remembered`,
+ * `RuleStore.proves`) whose command is exactly `name` (the request's most specific name), with no
+ * `where`, given in the session's project and, when session-scoped, in this session. An exact
+ * lookup, never a glob match (review B-1: a name is the request's whole input, up to 1 MiB, and
+ * matching it as a pattern was quadratic). Answers the remembered rule, else undefined (ask).
+ */
+export function harnessLift(name: string, s: Session, rules: readonly Rule[], lifts: Lifts | undefined): Rule | undefined {
+  if (lifts === undefined) return undefined;
+  for (const rule of rules) {
+    if (rule.effect !== "allow" || rule.where !== undefined || rule.command !== name) continue;
+    const scope = lifts.remembered.get(rule);
+    if (scope !== undefined && scope.projectId === s.projectId && (scope.sessionId === undefined || scope.sessionId === s.id)) return rule;
+  }
+  return undefined;
 }
 
 /** Where a call stands for the rule layers. */

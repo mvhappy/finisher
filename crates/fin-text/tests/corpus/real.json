@@ -421,6 +421,182 @@
       },
       "maxWidth": 600.0,
       "maxLines": 2
+    },
+    {
+      "id": "ukrainian",
+      "what": "Ukrainian letters: Ґ, ї, the apostrophe (ASCII and U+02BC)",
+      "fonts": [
+        "noto-sans:regular"
+      ],
+      "words": [
+        "Ґанок",
+        "з'їсти",
+        "зʼїсти",
+        "Київ"
+      ],
+      "style": {
+        "family": "Noto Sans",
+        "weight": 400,
+        "italic": false,
+        "size": 64,
+        "lineHeight": 1.25,
+        "letterSpacing": 0.0,
+        "align": "left"
+      }
+    },
+    {
+      "id": "ukrainian-inter",
+      "what": "Ukrainian letters in Inter",
+      "fonts": [
+        "inter:regular"
+      ],
+      "words": [
+        "Ґанок",
+        "з'їсти",
+        "зʼїсти",
+        "Київ"
+      ],
+      "style": {
+        "family": "Inter Variable",
+        "weight": 400,
+        "italic": false,
+        "size": 64,
+        "lineHeight": 1.25,
+        "letterSpacing": 0.0,
+        "align": "left"
+      }
+    },
+    {
+      "id": "decomposed-short-i",
+      "what": "й precomposed, then и + U+0306 (normalised to the same glyph)",
+      "fonts": [
+        "noto-sans:regular"
+      ],
+      "words": [
+        "йод",
+        "йод"
+      ],
+      "style": {
+        "family": "Noto Sans",
+        "weight": 400,
+        "italic": false,
+        "size": 64,
+        "lineHeight": 1.25,
+        "letterSpacing": 0.0,
+        "align": "left"
+      }
+    },
+    {
+      "id": "stress-mark",
+      "what": "Cyrillic vowels + U+0301 (no precomposed form: GPOS mark attachment)",
+      "fonts": [
+        "noto-sans:regular"
+      ],
+      "words": [
+        "за́мок",
+        "замо́к"
+      ],
+      "style": {
+        "family": "Noto Sans",
+        "weight": 400,
+        "italic": false,
+        "size": 64,
+        "lineHeight": 1.25,
+        "letterSpacing": 0.0,
+        "align": "left"
+      }
+    },
+    {
+      "id": "emoji-flag",
+      "what": "a regional-indicator flag (🇺🇦)",
+      "fonts": [
+        "noto-sans:regular",
+        "noto-sans-arabic:regular",
+        "noto-sans-hebrew:regular",
+        "noto-sans-cjk:regular",
+        "noto-color-emoji:regular"
+      ],
+      "words": [
+        "🇺🇦"
+      ],
+      "style": {
+        "family": "Noto Sans",
+        "weight": 400,
+        "italic": false,
+        "size": 64,
+        "lineHeight": 1.25,
+        "letterSpacing": 0.0,
+        "align": "left"
+      }
+    },
+    {
+      "id": "emoji-zwj-family",
+      "what": "a ZWJ family sequence",
+      "fonts": [
+        "noto-sans:regular",
+        "noto-sans-arabic:regular",
+        "noto-sans-hebrew:regular",
+        "noto-sans-cjk:regular",
+        "noto-color-emoji:regular"
+      ],
+      "words": [
+        "👨‍👩‍👧‍👦"
+      ],
+      "style": {
+        "family": "Noto Sans",
+        "weight": 400,
+        "italic": false,
+        "size": 64,
+        "lineHeight": 1.25,
+        "letterSpacing": 0.0,
+        "align": "left"
+      }
+    },
+    {
+      "id": "emoji-skin-tone",
+      "what": "a skin-tone modifier sequence (👍🏽)",
+      "fonts": [
+        "noto-sans:regular",
+        "noto-sans-arabic:regular",
+        "noto-sans-hebrew:regular",
+        "noto-sans-cjk:regular",
+        "noto-color-emoji:regular"
+      ],
+      "words": [
+        "👍🏽"
+      ],
+      "style": {
+        "family": "Noto Sans",
+        "weight": 400,
+        "italic": false,
+        "size": 64,
+        "lineHeight": 1.25,
+        "letterSpacing": 0.0,
+        "align": "left"
+      }
+    },
+    {
+      "id": "tracking-zwj",
+      "what": "letter spacing over a ZWJ sequence (one cluster: spacing only around it)",
+      "fonts": [
+        "noto-sans:regular",
+        "noto-sans-arabic:regular",
+        "noto-sans-hebrew:regular",
+        "noto-sans-cjk:regular",
+        "noto-color-emoji:regular"
+      ],
+      "words": [
+        "a👨‍👩‍👧‍👦b"
+      ],
+      "style": {
+        "family": "Noto Sans",
+        "weight": 400,
+        "italic": false,
+        "size": 64,
+        "lineHeight": 1.25,
+        "letterSpacing": 0.25,
+        "align": "left"
+      }
     }
   ]
 }

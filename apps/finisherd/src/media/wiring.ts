@@ -14,11 +14,13 @@
 // first media spawn against the capability answer and warmed when its key changed
 // (`FIN_SHADER_CACHE=off` turns the cache off: nothing read, nothing warmed; the test-hooks build
 // warms only with `FIN_SHADER_CACHE=on`, so test servers do not each run one).
-// 6D Decision 13: `media.svgCheck`'s verdicts (`svg-check.ts`), bound to the engine by `start`.
+// 6D Decision 13: `media.svgCheck`'s verdicts (`svg-check.ts`), bound to the engine by `start`;
+// 6D Decisions 17 and 27: `media.templateCheck`'s (`template-check.ts`) and the commit gate over them.
 // 6E Task 13: `media.render`'s `PostRender` binder (bound by `startAgentReviews`) and the sweep
 // of export commit temporaries a killed server left, started here, before any job runs; once the
 // engine runs, the export record's entries settle as their jobs end (and at start for those that
 // ended meanwhile), so only settled ones are ever pruned (Task 13 delayed review).
+import type { DatabaseSync } from "node:sqlite";
 import type { CommittedTx } from "@finisher/core-types";
 import { testHooks } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -38,14 +40,18 @@ import { adapterMissingOf, type CapabilitiesCache, mediaCapabilities, pinFirst }
 import { itemsOf, makePcmService, type PcmService, pcm16mStage } from "./pcm.ts";
 import { MEDIA_SYSTEM_OWNER, type ProxyService, makeProxyService } from "./proxy.ts";
 import { type ThumbsService, makeThumbsService } from "./thumbs.ts";
+import { coalesced } from "./coalesce.ts";
 import { type WaveService, makeWaveService } from "./wave.ts";
 import { proxy540Stage } from "./stages.ts";
 import { ShaderCache } from "./shader-cache.ts";
 import { makeSvgChecks, type SvgChecks } from "./svg-check.ts";
+import { makeTemplateChecks, type TemplateChecks } from "./template-check.ts";
+import { type CommitGate, templateGate } from "./template-gate.ts";
 import { exportRecordSettler, sweepExportTemporaries } from "./destination.ts";
 import { MEDIA_RENDER } from "../jobs/kinds/media.render.ts";
 import { RenderHooks } from "./render-hooks.ts";
 import { type MatteStagings, matteStagings } from "./matte-staging.ts";
+import { VettedOriginals } from "./vetted.ts";
 
 export interface MediaWiring {
   /** The capability URL tokens (Task 17), dropped with their principal. */
@@ -60,6 +66,10 @@ export interface MediaWiring {
   readonly shaderCache: ShaderCache | undefined;
   /** For `registerMediaKinds`' `svgChecks` and `asset.probe` (bound to the engine by `start`). */
   readonly svgChecks: SvgChecks;
+  /** For `registerMediaKinds`' `templateChecks` and `asset.probe` (bound to the engine by `start`). */
+  readonly templateChecks: TemplateChecks;
+  /** The registry's `commitGate` (6D Decision 27). */
+  readonly commitGate: CommitGate;
   /** For `registerMediaKinds`' `renderHooks` (bound to the hook engine by `startAgentReviews`). */
   readonly renderHooks: RenderHooks;
   /** For `registerMediaKinds`' `exportsSwept`: the start-up sweep of export commit temporaries. */
@@ -69,7 +79,7 @@ export interface MediaWiring {
     engine: JobEngine,
     library: Pick<LibraryService, "registerStage" | "registry">,
     projects: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf">,
-  ) => { readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs: ThumbsService; readonly pcm: PcmService; readonly wave: WaveService; readonly mattes?: MatteStagings };
+  ) => { readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs: ThumbsService; readonly pcm: PcmService; readonly wave: WaveService; readonly mattes?: MatteStagings; readonly vetted?: VettedOriginals };
 }
 
 /**
@@ -82,14 +92,17 @@ export function probeAtStart(libraries: number, env: Readonly<Record<string, str
   return libraries > 0 || (!testBuild && pinFirst(env));
 }
 
-export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets, "onDrop">, log: (message: string) => void, serverData?: string): MediaWiring {
+export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets, "onDrop">, log: (message: string) => void, serverData?: string, control?: DatabaseSync): MediaWiring {
   const capTokens = new CapTokens();
+  // 6E Task 25: the originals this server vetted (in `control.db`, never in a project).
+  const vetted = control === undefined ? undefined : new VettedOriginals(control, { log });
   const setting = process.env.FIN_SHADER_CACHE;
   const shaderCache = serverData === undefined ? undefined : new ShaderCache({ serverData, enabled: setting !== "off", warm: testHooks === undefined ? setting !== "off" : setting === "on", log });
   tickets.onDrop((pred) => capTokens.dropWhere(pred));
   // No shared fallback dir (another local user could plant a verdict there): without server data
   // nothing is staged or kept, and every SVG is `SVG_UNCHECKED`.
   const svgChecks = makeSvgChecks({ ...(serverData === undefined ? {} : { serverData }), log });
+  const templateChecks = makeTemplateChecks({ ...(serverData === undefined ? {} : { serverData }), log });
   const exportsSwept =
     serverData === undefined
       ? undefined
@@ -103,6 +116,8 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
   let pcm: PcmService | undefined;
   /** Projects opened (or committed to) before `start`: scanned whole once the service runs. */
   const early = new Set<string>();
+  const pcmUses = coalesced((id, branch, items) => pcm?.used(id, items, branch) ?? Promise.resolve());
+  const proxyUses = coalesced((id, branch, assets) => proxies?.used(id, assets, branch) ?? Promise.resolve());
   return {
     capTokens,
     http: (policy) => makeMediaHttp({ tokens: capTokens, cache: () => mediaCache.cache }, policy),
@@ -111,24 +126,31 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       else void proxies.used(id);
       if (pcm !== undefined) void pcm.used(id);
     },
+    // NODE-4: on the branch the record was written on (a merge's or pick's too, through the
+    // registry's `history`), coalesced per branch so a burst of commits reads one snapshot.
     onCommitted: (id, committed) => {
+      // 6E Task 25: an asset a record removed (an `asset.remove`, an undo of its add) loses its vetted row.
+      vetted?.recorded(id, committed);
       const items = itemsOf(committed);
       if (items.length > 0) {
         if (pcm === undefined) early.add(id);
-        else void pcm.used(id, items);
+        else pcmUses.add(id, committed.tx.branch, items);
       }
       const added = committed.diff.changes.filter((c) => c.kind === "asset" && c.change === "added").map((c) => c.id);
       if (added.length === 0) return;
       if (proxies === undefined) early.add(id);
-      else void proxies.used(id, added);
+      else proxyUses.add(id, committed.tx.branch, added);
     },
     kindDeps: { cache: () => mediaCache.cache, report: () => caps?.current() },
     shaderCache,
     svgChecks,
+    templateChecks,
+    commitGate: templateGate({ checks: templateChecks }),
     renderHooks: new RenderHooks(),
     exportsSwept,
     start(engine, library, projects) {
       svgChecks.bind(engine);
+      templateChecks.bind(engine);
       if (serverData !== undefined) void exportRecordSettler(serverData, engine, MEDIA_RENDER).catch((e: unknown) => log(`finisherd: the export record could not be settled: ${e instanceof Error ? e.message : String(e)}`));
       let staged = false;
       const capabilities = mediaCapabilities({
@@ -165,7 +187,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       // 6D Task 17 review S4: the matte stagings go with their jobs; an earlier run's at start.
       const mattes = serverData === undefined ? undefined : matteStagings(engine, serverData, log);
       void mattes?.sweep();
-      return { capabilities, proxies, thumbs: makeThumbsService({ engine, capabilities, proxies, cache: () => mediaCache.cache }), pcm, wave, ...(mattes === undefined ? {} : { mattes }) };
+      return { capabilities, proxies, thumbs: makeThumbsService({ engine, capabilities, proxies, cache: () => mediaCache.cache }), pcm, wave, ...(mattes === undefined ? {} : { mattes }), ...(vetted === undefined ? {} : { vetted }) };
     },
   };
 }

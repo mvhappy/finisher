@@ -88,6 +88,8 @@ export interface Resolved {
    * principals with roots are checked by the project it names (a folder is reach by its id).
    */
   readonly openDir?: string;
+  /** By id (#318): the recorded folder, shown in a refusal instead of `openDir` (where a link in its place leads). */
+  readonly openDirShown?: string;
 }
 
 const field = (payload: unknown, path: string): unknown =>
@@ -128,6 +130,11 @@ const NO_FOLLOW = (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
  * flood (review of Task 5, M3).
  */
 export async function projectIdIn(dir: string): Promise<string | undefined> {
+  return (await projectFileIn(dir))?.id;
+}
+
+/** The id and name `<dir>/finisher.project.json` names, read as `projectIdIn` reads it (`project.list`, #318). */
+export async function projectFileIn(dir: string): Promise<{ id: string; name?: string } | undefined> {
   let handle;
   try {
     handle = await open(join(dir, "finisher.project.json"), constants.O_RDONLY | NO_FOLLOW);
@@ -140,8 +147,10 @@ export async function projectIdIn(dir: string): Promise<string | undefined> {
     const buf = Buffer.alloc(PROJECT_FILE_MAX + 1);
     const { bytesRead } = await handle.read(buf, 0, buf.length, 0);
     if (bytesRead > PROJECT_FILE_MAX) return undefined;
-    const id = (JSON.parse(buf.toString("utf8", 0, bytesRead)) as { id?: unknown } | null)?.id;
-    return typeof id === "string" && id.length > 0 ? id : undefined;
+    const file = JSON.parse(buf.toString("utf8", 0, bytesRead)) as { id?: unknown; name?: unknown } | null;
+    const id = file?.id;
+    if (typeof id !== "string" || id.length === 0) return undefined;
+    return typeof file?.name === "string" ? { id, name: file.name } : { id };
   } catch {
     return undefined;
   } finally {
@@ -169,6 +178,7 @@ export function resolve(
     let facts: RuleFacts = {};
     let openedProject: string | undefined;
     let openDir: string | undefined;
+    let openDirShown: string | undefined;
     if (want.has("project")) {
       for (const k of ["projectId", "pinned"]) {
         const v = field(payload, k);
@@ -224,14 +234,33 @@ export function resolve(
     }
     // The handler gets the canonical folder, so it opens what was checked (review H2).
     if (want.has("openDir")) {
-      const dir = yield* Effect.flatMap(requireAbsolute("dir", String(out.dir)), canonical);
-      out = { ...out, dir };
-      openDir = dir;
-      openedProject = yield* Effect.promise(() => projectIdIn(dir));
-      if (openedProject !== undefined) projects.push(openedProject);
-      facts = { ...facts, attached: openedProject !== undefined && deps.isOpen(openedProject) };
+      // By folder or by id (arch D50, #318), exactly one. By id the folder is the recorded one.
+      // This stage runs before the scope check, so it never fails on an id: for a caller without
+      // the rule's scopes or the id in reach nothing is even looked up (neither the answer nor its
+      // timing tells it which ids exist); an unknown or moved id resolves no project, so the
+      // authoriser answers a limited caller as for one out of reach, a device's roots are still
+      // checked on the folder, and the handler refuses the rest (a stale recorded path is none).
+      const byId = typeof out.projectId === "string" ? out.projectId : undefined;
+      if ((byId === undefined) === (out.dir === undefined) || (byId !== undefined && out.relocate !== undefined)) {
+        return yield* Effect.fail(finError("INVALID_REQUEST", "project.open takes a folder (dir) or a project id, one of them, and a relocation only a folder", {}, "Send dir or projectId."));
+      }
+      const p = job?.principal;
+      const reaches = byId !== undefined && p !== undefined && rule.scopes.every((s) => p.scopes.includes(s)) && (p.projects === "*" || p.projects.includes(byId));
+      const found = reaches ? (deps.dirOf(byId) ?? deps.indexedDirOf?.(byId)) : undefined;
+      const recorded = found === undefined ? undefined : yield* Effect.option(requireAbsolute("dir", found));
+      if (byId === undefined || recorded?._tag === "Some") {
+        const dir = yield* Effect.flatMap(byId === undefined ? requireAbsolute("dir", String(out.dir)) : Effect.succeed(found!), canonical);
+        out = { ...out, dir };
+        openDir = dir;
+        if (byId !== undefined) openDirShown = found;
+        const named = yield* Effect.promise(() => projectIdIn(dir));
+        openedProject = byId === undefined || named === byId ? named : undefined;
+        if (openedProject !== undefined) projects.push(openedProject);
+        facts = { ...facts, attached: openedProject !== undefined && deps.isOpen(openedProject) };
+      }
     }
-    if (want.has("createDir")) {
+    // Without `dir` (#318) the handler places the project in the server's project folder: no path named, none checked.
+    if (want.has("createDir") && out.dir !== undefined) {
       const dir = yield* Effect.flatMap(requireAbsolute("dir", String(out.dir)), canonical);
       paths.push(dir);
       out = { ...out, dir };
@@ -284,6 +313,29 @@ export function resolve(
         if (pid !== undefined) pathsIn = pid;
       }
     }
+    // A commit's file paths (readiness audit CTRL-9; 6E Task 24, the precondition of refreshing
+    // a vetted original): each `PATH_OPS` op's `path`, reached as a probe's path is, inside the
+    // committing project's folder, a library root its project references (`extraRoots`) or a
+    // library row the principal reaches; checked and never rewritten (the model keeps the path
+    // as sent). A relative path is the project folder's, followed through `..` and links; one
+    // whose folder is not known is inside no root. An unrestricted principal has no roots:
+    // nothing is resolved for it.
+    if (want.has("txPaths")) {
+      const p = job?.principal;
+      const restricted = p === undefined || p.kind === "device" || p.projects !== "*";
+      const added = restricted ? opPaths(field(out, "tx.ops")) : [];
+      if (added.length > 0) {
+        const pid = typeof out.projectId === "string" ? out.projectId : undefined;
+        const dir = pid === undefined ? undefined : (deps.dirOf(pid) ?? deps.indexedDirOf?.(pid));
+        for (const path of added) {
+          const abs = isAbsolute(path) ? path : dir === undefined ? undefined : join(dir, path);
+          const real = abs === undefined ? path : yield* canonical(abs);
+          paths.push(real);
+          probePaths.push(real);
+        }
+        if (pid !== undefined) pathsIn = pid;
+      }
+    }
     // `library.add`'s root is checked, never rewritten: the library canonicalises it natively
     // (a network share's form). A relative one stays as given: it is inside no root.
     const checkOnly = (p: unknown) => (typeof p !== "string" ? Effect.void : Effect.map(isAbsolute(p) ? canonical(p) : Effect.succeed(p), (c) => void paths.push(c)));
@@ -323,6 +375,7 @@ export function resolve(
       ...(openedProject === undefined ? {} : { openedProject }),
       ...(pathsIn === undefined ? {} : { pathsIn }),
       ...(openDir === undefined ? {} : { openDir }),
+      ...(openDirShown === undefined ? {} : { openDirShown }),
     };
   });
 }
@@ -333,6 +386,23 @@ export function resolveWrites(rule: RpcRule, payload: unknown, deps: ChainProjec
   const refs = [...(rule.writes ?? []), ...(rule.targets ?? [])].map((f) => field(payload, f)).filter((v): v is string => typeof v === "string");
   if (typeof projectId !== "string" || refs.length === 0) return Effect.succeed([]);
   return Effect.forEach(refs, (ref) => deps.resolveBranch(projectId, ref));
+}
+
+/**
+ * The ops whose `path` names a file the model records as an asset's: a principal with roots may
+ * commit one only for a file inside them (`txPaths`). 7G Task 9's `asset.update` is listed
+ * ahead of the op, so its landing cannot reopen the hole.
+ */
+export const PATH_OPS: ReadonlySet<string> = new Set(["asset.add", "asset.update"]);
+
+/** The file paths a tx's `ops` name: each [`PATH_OPS`] op's `path`. */
+export function opPaths(ops: unknown): string[] {
+  if (!Array.isArray(ops)) return [];
+  return ops.flatMap((o) => {
+    const op = field(o, "op");
+    const path = field(o, "path");
+    return typeof op === "string" && PATH_OPS.has(op) && typeof path === "string" ? [path] : [];
+  });
 }
 
 /** Whether `path` is `root` or inside it. */

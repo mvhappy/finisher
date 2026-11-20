@@ -28,6 +28,7 @@ import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import type { EntryMeta, ProxyParams, ProxyResult, ProxyStatus, ProxyTierStatus } from "@finisher/core-types";
 import { type MediaCache, mediaProxyPlan, probe as probeFile } from "@finisher/fin-node";
 import { Context, Effect } from "effect";
+import { retryBusy } from "../busy-retry.ts";
 import { attempt, finError } from "../errors.ts";
 import type { JobEngine } from "../jobs/api.ts";
 import { MEDIA_PROXY, decodersOf, encodeRefusal, intraOk, proxyCodec, withGuidance } from "../jobs/kinds/media.proxy.ts";
@@ -104,10 +105,12 @@ export interface ProxyService {
    */
   readonly asset: (projectId: string, asset: string, branch?: string | undefined) => Effect.Effect<AssetFacts, FinError>;
   /**
-   * A project opened (or, with `assets`, a commit added those assets) here: a background `1080`
-   * proxy of each video asset of `main` not asked for yet this run. Resolves when all were asked.
+   * A project opened (or, with `assets`, a commit on `branch` added those assets) here: a
+   * background `1080` proxy of each video asset of `branch` (default `main`) not asked for yet
+   * this run. Resolves when all were asked. Assets already asked for are skipped before any
+   * snapshot is read (NODE-4).
    */
-  readonly used: (projectId: string, assets?: ReadonlyArray<string>) => Promise<void>;
+  readonly used: (projectId: string, assets?: ReadonlyArray<string>, branch?: string) => Promise<void>;
 }
 
 interface AssetJson {
@@ -191,7 +194,7 @@ export const CONTENT_FAILURES: ReadonlySet<string> = new Set([
 const endedWithout = (job: JobView): boolean => !MAKING.has(job.state) && job.state !== "succeeded";
 
 /** The server's capability cache and proxy service, for the handlers (absent in handler tests built without them). */
-export class MediaProxyTag extends Context.Service<MediaProxyTag, { readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs?: ThumbsService; readonly pcm?: PcmService; readonly wave?: WaveService; readonly mattes?: import("./matte-staging.ts").MatteStagings }>()("finisherd/MediaProxy") {}
+export class MediaProxyTag extends Context.Service<MediaProxyTag, { readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs?: ThumbsService; readonly pcm?: PcmService; readonly wave?: WaveService; readonly mattes?: import("./matte-staging.ts").MatteStagings; readonly vetted?: import("./vetted.ts").VettedOriginals }>()("finisherd/MediaProxy") {}
 
 /**
  * `e` with the absolute `path` of asset `asset`'s file kept out of it (Task 15's review): fin-node's
@@ -212,6 +215,8 @@ export function makeProxyService(deps: ProxyServiceDeps): ProxyService {
   const jobs = new Map<string, string>();
   /** `<project>\0<fingerprint>` already asked for at first use this run. */
   const used = new Set<string>();
+  /** `<project>\0<asset id>` of the assets `used` holds, so a commit's ids are checked before a snapshot (NODE-4). */
+  const usedIds = new Set<string>();
   /** `<project>\0<fingerprint>` being asked for now (two scans at once ask once). */
   const asking = new Set<string>();
   /** The content failure of each key this run (`CONTENT_FAILURES`). */
@@ -433,9 +438,9 @@ export function makeProxyService(deps: ProxyServiceDeps): ProxyService {
     });
 
   /** Asks for the first-use `1080` proxy of one asset; whether it counts as asked for. */
-  const askFirstUse = (projectId: string, id: string, a: AssetJson): Effect.Effect<void, FinError> =>
+  const askFirstUse = (projectId: string, branch: string, id: string, a: AssetJson): Effect.Effect<void, FinError> =>
     Effect.gen(function* () {
-      const src = yield* sourceOf(projectId, "main", id, a);
+      const src = yield* sourceOf(projectId, branch, id, a);
       const report = yield* deps.capabilities(MEDIA_SYSTEM_OWNER);
       const planned = yield* plan(report, src, "1080", undefined);
       if ((yield* hit(planned.key, projectId)) !== undefined) return;
@@ -444,10 +449,14 @@ export function makeProxyService(deps: ProxyServiceDeps): ProxyService {
       system.note(planned.key, (yield* submit(MEDIA_SYSTEM_OWNER, planned)).id);
     });
 
-  const usedHere = (projectId: string, only?: ReadonlyArray<string>): Promise<void> =>
+  const usedHere = (projectId: string, only?: ReadonlyArray<string>, branch = "main"): Promise<void> =>
     Effect.runPromise(
       Effect.gen(function* () {
-        const assets = yield* assetsOf(projectId, "main");
+        // Dedupe first (NODE-4): a commit's assets all asked for already read no snapshot.
+        if (only !== undefined && only.every((id) => usedIds.has(`${projectId}\0${id}`))) return;
+        // The branch the commit wrote on: an asset added on a branch is found there. A brief
+        // ENGINE_BUSY is retried; a longer one fails the run, whose ids are kept (`coalesce.ts`).
+        const assets = yield* retryBusy(assetsOf(projectId, branch));
         const ids = only === undefined ? Object.keys(assets) : only.filter((id) => Object.hasOwn(assets, id));
         for (const id of ids) {
           const a = assets[id]!;
@@ -455,10 +464,13 @@ export function makeProxyService(deps: ProxyServiceDeps): ProxyService {
           const seen = `${projectId}\0${a.fingerprint}`;
           if (used.has(seen) || asking.has(seen)) continue;
           asking.add(seen);
-          const asked = yield* Effect.result(askFirstUse(projectId, id, a));
+          const asked = yield* Effect.result(askFirstUse(projectId, branch, id, a));
           asking.delete(seen);
           // Asked for, or failed for good: not again this run. A transient failure is tried again.
-          if (asked._tag === "Success" || CONTENT_FAILURES.has(asked.failure.code)) used.add(seen);
+          if (asked._tag === "Success" || CONTENT_FAILURES.has(asked.failure.code)) {
+            used.add(seen);
+            usedIds.add(`${projectId}\0${id}`);
+          }
           if (asked._tag === "Failure") log(`finisherd: media proxy: no 1080 proxy of ${id} in ${projectId} (${asked.failure.code})`);
         }
       }),

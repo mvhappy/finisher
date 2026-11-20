@@ -2,21 +2,21 @@
 //!
 //! Reads, by allow-list: the toolchains, the project folder (other sessions' workspaces of
 //! the same project included: owner decision 2026-11-08), the referenced library roots, the
-//! session directory's `credential.json`, `settings/`, `tmp/`, `provider/` and `git/`, and the
-//! harness's sign-in store (detection's host sandbox also reads the whole sign-in home, plan 7D
-//! Decision 19). Writes: the session's workspace, `workspace/shared/` (not in
-//! `plan`), `tmp/`, `provider/` and the sign-in store file (not Codex's detection, which only
-//! reads it: plan 7E Task 5). Protected: the project's state
+//! session directory's `credential.json`, `settings/`, `tmp/`, `provider/` and `git/`, and, for
+//! the CLI process alone, the CLI's own home (`cli_home`, spec §8.6.3, plan 7D Task 19).
+//! Writes: the session's workspace, `workspace/shared/` (not in `plan`), `tmp/`, `provider/` and
+//! the CLI's home (the CLI process only, in every mode). Protected: the project's state
 //! (`.finisher/`, `assets/`, `finisher.project.json`, `finisher.rules.json`) and the session's
 //! credential and settings. Denied as a second layer: server data (the session directory's
-//! listed files and the store file are holes in it), the sensitive home paths and, for Claude
-//! Code, the project's `CLAUDE.md`, `CLAUDE.local.md` and `.claude/`.
+//! listed files are holes in it), the sensitive home paths (`~/.claude`, `~/.claude.json` and
+//! `~/.codex` among them; a CLI process's own home roots are lifted for it alone) and, for
+//! Claude Code, the project's `CLAUDE.md`, `CLAUDE.local.md` and `.claude/`.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use fin_core::events::payloads::agent::{AgentMode, Harness};
 
-use super::{component, exactly, finish, inside, not_over, not_under, path, paths, sensitive_home};
+use super::{component, exactly, finish, not_over, not_under, path, paths, sensitive_home};
 use crate::error::PolicyError;
 use crate::inputs::{AgentInput, FinEndpoint};
 use crate::policy::{Limits, Net, Os, Profile, ReadPolicy, SandboxPolicy, headless_devices, under};
@@ -29,9 +29,18 @@ pub const PROJECT_STATE: &[&str] = &[
     "finisher.rules.json",
 ];
 /// What Claude Code would load from the project folder by itself (spec §4.5).
+/// TODO(owner O1): denied to the CLI (the default), not loaded as the plain CLI would.
 pub const CLAUDE_PROJECT_FILES: &[&str] = &["CLAUDE.md", "CLAUDE.local.md", ".claude"];
-/// A host sandbox's id prefix (`agents/host-<ulid>/`, plan 7D Task 3b; `session-dirs.ts`).
-const HOST_PREFIX: &str = "host-";
+/// Each harness's CLI home under `home` (spec §8.6.1): the only denied paths its CLI process's
+/// `cli_home` may lift, its own CLI's alone (`$CLAUDE_CONFIG_DIR` and `$CODEX_HOME` elsewhere
+/// lift nothing).
+fn cli_homes(h: Harness) -> &'static [&'static str] {
+    match h {
+        Harness::ClaudeCode => &[".claude", ".claude.json"],
+        Harness::Codex => &[".codex"],
+        Harness::Fake | Harness::Builtin | Harness::Plugin => &[],
+    }
+}
 /// The session directory's entries the sandbox reads (spec §8.5); `blobs/` is not one.
 const SESSION_READ: &[&str] = &["credential.json", "settings", "tmp", "provider", "git"];
 
@@ -52,7 +61,7 @@ fn harness_dir(h: Harness) -> Result<&'static str, PolicyError> {
 }
 
 pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
-    let harness = harness_dir(i.harness)?;
+    harness_dir(i.harness)?;
     component("sessionId", &i.session_id)?;
     if i.session_id == "shared" {
         return Err(PolicyError::input(
@@ -70,8 +79,15 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
         path(field, p)?;
     }
     paths("sharedDir", &i.shared_dir)?;
-    paths("signInStore", &i.sign_in_store)?;
-    paths("signInHome", &i.sign_in_home)?;
+    paths("cliHome", &i.cli_home)?;
+    if os == Os::Windows && !i.cli_home.is_empty() {
+        // TODO(owner O10): a CLI-only capability on Windows means the ACL broker walks the home
+        // and rewrites the DACL of every object in it, the credential files included.
+        return Err(PolicyError::input(
+            "cliHome",
+            "not on Windows: the CLI's home is never granted there (owner question O10)",
+        ));
+    }
     paths("toolchains", &i.toolchains)?;
     paths("libraryRoots", &i.library_roots)?;
 
@@ -89,24 +105,8 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
         &i.session_dir,
         &under(&i.server_data, "agents").join(&i.session_id),
     )?;
-    let home = under(&i.server_data, &format!("providers/{harness}/home"));
-    if let Some(store) = &i.sign_in_store {
-        inside("signInStore", store, &home)?;
-    }
-    if let Some(h) = &i.sign_in_home {
-        detect_home(os, i, h, &home)?;
-    }
-
-    let mut deny = vec![i.server_data.clone()];
-    deny.extend(sensitive_home(os, &i.home));
-    if i.harness == Harness::ClaudeCode {
-        deny.extend(
-            CLAUDE_PROJECT_FILES
-                .iter()
-                .map(|f| under(&i.project_dir, f)),
-        );
-    }
-    // Only the session's own files and the store are holes in the denied paths.
+    let deny = cli_home(i, agent_deny_read(os, i))?;
+    // Only the session's own files (and a CLI process's home) are holes in the denied paths.
     not_under("projectDir", [&i.project_dir], &deny)?;
     not_under("toolchains", &i.toolchains, &deny)?;
     // Nor above one, or the home: a process's `extraRead` (the CLI's install, plan 7D Task 14)
@@ -122,8 +122,7 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
     read.push(i.project_dir.clone());
     read.extend(i.library_roots.iter().cloned());
     read.extend(SESSION_READ.iter().map(|f| under(&i.session_dir, f)));
-    read.extend(i.sign_in_store.iter().cloned());
-    read.extend(i.sign_in_home.iter().cloned());
+    read.extend(i.cli_home.iter().cloned());
 
     let mut write = vec![
         i.workspace_dir.clone(),
@@ -133,9 +132,7 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
     if i.mode != AgentMode::Plan {
         write.extend(i.shared_dir.iter().cloned());
     }
-    if !store_read_only(i) {
-        write.extend(i.sign_in_store.iter().cloned());
-    }
+    write.extend(i.cli_home.iter().cloned());
 
     let mut protect: Vec<PathBuf> = PROJECT_STATE
         .iter()
@@ -173,6 +170,23 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
     })
 }
 
+/// The `agent` profile's `deny_read` before a CLI process's own home is lifted: server data,
+/// the sensitive home paths of `os` and, for Claude Code, the project's `CLAUDE.md`,
+/// `CLAUDE.local.md` and `.claude/`. Finisher's file-tool guard refuses exactly this list while a
+/// session is unconfined (napi `sandboxAgentDenyRead`, owner decision 2026-11-15): one source.
+pub fn agent_deny_read(os: Os, i: &AgentInput) -> Vec<PathBuf> {
+    let mut deny = vec![i.server_data.clone()];
+    deny.extend(sensitive_home(os, &i.home));
+    if i.harness == Harness::ClaudeCode {
+        deny.extend(
+            CLAUDE_PROJECT_FILES
+                .iter()
+                .map(|f| under(&i.project_dir, f)),
+        );
+    }
+    deny
+}
+
 /// The harness's own CLI reads (`data/<os>/toolchain-<harness>.txt`, plan 7D Task 14), as the
 /// policy takes them. An entry that is not absolute on this host (a Linux list built for a
 /// golden on Windows) or starts with a Windows variable (`%…%`, expanded by the broker's
@@ -187,43 +201,43 @@ fn harness_reads(os: Os, h: Harness) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Codex's detection (plan 7E Task 5): a Codex host sandbox reads the sign-in store and never
-/// writes it (a token refresh is a session's). Only detection's host sandbox has a store (the
-/// probe never, Decision 8), so any `host-` id of a Codex input with one is detection's; the
-/// prefix alone decides, failing closed. Windows grants the store to the harness's sign-in
-/// capability, which every session holds (TODO(7E Task 15)): the policy is read-only there too,
-/// the grant is not.
-fn store_read_only(i: &AgentInput) -> bool {
-    i.harness == Harness::Codex && i.session_id.starts_with(HOST_PREFIX)
-}
-
-/// A ULID: 26 characters of Crockford's base 32, upper case, the first at most `7`.
-fn ulid(s: &str) -> bool {
-    s.len() == 26
-        && s.as_bytes()[0] <= b'7'
-        && s.bytes()
-            .all(|b| b.is_ascii_digit() || (b.is_ascii_uppercase() && !b"ILOU".contains(&b)))
-}
-
-/// Plan 7D Decision 19 (review of the follow-up, S1): only detection's host sandbox reads the
-/// sign-in home (Claude Code's `auth status` finds the account's profile there; verified on
-/// 2.1.321 that a read-only home still answers): a Claude Code `host-<ULID>`, `plan`, no `fin`,
-/// the home exactly. Never a session's; not on Windows, where a store is granted to the
-/// harness's sign-in capability that every session holds (TODO(7D Task 13)).
-fn detect_home(os: Os, i: &AgentInput, given: &Path, home: &Path) -> Result<(), PolicyError> {
-    let host = i.session_id.strip_prefix(HOST_PREFIX).is_some_and(ulid);
-    let why = if i.harness != Harness::ClaudeCode {
-        "only Claude Code's detection reads its sign-in home"
-    } else if !host || i.mode != AgentMode::Plan || i.fin.is_some() {
-        "only detection's host sandbox (host-<ULID>, plan, no fin) reads the sign-in home"
-    } else if os == Os::Windows {
-        "not on Windows (TODO(7D Task 13))"
-    } else if given != home {
-        "must be <serverData>/providers/claudeCode/home"
-    } else {
-        return Ok(());
-    };
-    Err(PolicyError::input("signInHome", why))
+/// The CLI process's home (spec §8.6.3, plan 7D Task 19): checks `i.cli_home` and answers
+/// `deny` without the denied paths inside one of its roots (`~/.claude`, `~/.claude.json`,
+/// `~/.codex`), for this process alone. A root may not lie in server data, the project folder,
+/// a library root or a denied path it does not lift, and may not be or hold the home, server
+/// data, the project folder or a denied path it keeps: `deny_read` takes out only the listed
+/// paths, so `~` or `~/.config` would hand the process everything beside them.
+fn cli_home(i: &AgentInput, deny: Vec<PathBuf>) -> Result<Vec<PathBuf>, PolicyError> {
+    if i.cli_home.is_empty() {
+        return Ok(deny);
+    }
+    let (lifted, kept): (Vec<PathBuf>, Vec<PathBuf>) = deny
+        .into_iter()
+        .partition(|d| i.cli_home.iter().any(|r| d.starts_with(r)));
+    // Only a CLI's own home is lifted, and only as a root itself: a root above a denied path,
+    // or one naming another denied path (`~/.ssh`), is refused.
+    let own: Vec<PathBuf> = cli_homes(i.harness)
+        .iter()
+        .map(|f| under(&i.home, f))
+        .collect();
+    if let Some(d) = lifted
+        .iter()
+        .find(|d| !i.cli_home.contains(d) || !own.contains(d))
+    {
+        return Err(PolicyError::input(
+            "cliHome",
+            format!("a root holds the denied path {}", d.display()),
+        ));
+    }
+    let mut inside: Vec<PathBuf> = kept.clone();
+    inside.push(i.project_dir.clone());
+    inside.extend(i.library_roots.iter().cloned());
+    not_under("cliHome", &i.cli_home, &inside)?;
+    let mut guarded = kept.clone();
+    guarded.extend([i.home.clone(), i.server_data.clone(), i.project_dir.clone()]);
+    guarded.extend(i.library_roots.iter().cloned());
+    not_over("cliHome", &i.cli_home, &guarded)?;
+    Ok(kept)
 }
 
 #[cfg(test)]
@@ -243,8 +257,7 @@ mod tests {
             project_dir: project,
             library_roots: vec![],
             session_dir: data.join("agents").join("s1"),
-            sign_in_home: None,
-            sign_in_store: None,
+            cli_home: vec![],
             toolchains: vec![],
             server_data: data,
             home: root.join("home"),
@@ -297,6 +310,60 @@ mod tests {
         ] {
             i.toolchains = vec![ok.clone()];
             assert!(agent_on(os, &i).is_ok(), "{ok:?}");
+        }
+    }
+
+    #[test]
+    fn the_guards_deny_list_is_the_policys_on_every_os() {
+        // Drift test (review 7D opus-r3 S6): Finisher's unconfined file-tool guard takes
+        // `agent_deny_read` (napi `sandboxAgentDenyRead`); the policy's `deny_read` must be that
+        // list exactly, less only what a CLI process's own home lifts.
+        let root = PathBuf::from(if cfg!(windows) { "C:\\r" } else { "/r" });
+        for os in [Os::Linux, Os::Macos, Os::Windows] {
+            if cfg!(windows) != (os == Os::Windows) {
+                continue;
+            }
+            for harness in [Harness::ClaudeCode, Harness::Codex, Harness::Fake] {
+                let mut i = input(&root);
+                i.harness = harness;
+                // `finish` sorts the policy's lists: compared as sorted.
+                let sorted = |mut v: Vec<PathBuf>| {
+                    v.sort();
+                    v.dedup();
+                    v
+                };
+                let list = agent_deny_read(os, &i);
+                assert_eq!(
+                    sorted(agent_on(os, &i).unwrap().deny_read),
+                    sorted(list.clone()),
+                    "{os:?} {harness:?}"
+                );
+                assert!(list.contains(&i.server_data), "{os:?}");
+                for f in CLAUDE_PROJECT_FILES {
+                    let p = under(&i.project_dir, f);
+                    assert_eq!(
+                        list.contains(&p),
+                        harness == Harness::ClaudeCode,
+                        "{os:?} {harness:?} {f}"
+                    );
+                }
+                if os != Os::Windows && harness != Harness::Fake {
+                    i.cli_home = cli_homes(harness)
+                        .iter()
+                        .map(|f| under(&i.home, f))
+                        .collect();
+                    let lifted: Vec<PathBuf> = list
+                        .iter()
+                        .filter(|d| !i.cli_home.iter().any(|r| d.starts_with(r)))
+                        .cloned()
+                        .collect();
+                    assert_eq!(
+                        sorted(agent_on(os, &i).unwrap().deny_read),
+                        sorted(lifted),
+                        "{os:?} {harness:?} lifted"
+                    );
+                }
+            }
         }
     }
 

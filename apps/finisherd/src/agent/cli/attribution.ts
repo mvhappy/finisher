@@ -4,10 +4,20 @@
 //
 // A CLI's shell cannot be given `FIN_CALL` per tool call, so a commit its `fin` makes arrives
 // with no call. The runtime ties it to a call by what it saw:
-// - **The window** of a shell call opens at the runtime's allow decision for it (a policy
-//   allow, or a person's answer to its card: while the sandbox is not enforced every shell call
-//   asks, owner Q3a) and closes at its tool result (the live one, or the synthetic one an
-//   interrupt or recovery writes): `allowed` before the answer is sent, `journal`'s `toolResult`.
+// - **The window** of a shell call opens when the adapter decodes the call's announcement (plan
+//   7D/7E auto modes, AM-5: Claude Code's `Bash` `tool_use`, Codex's `item/started`), before the
+//   line reaches the runtime: `announced`, keyed by `(sessionId, providerId)`, since a call a CLI
+//   approves itself never reaches the runtime's allow and the CLI may run it before the runtime
+//   has stored its node. The runtime binds it to its call when it stores the call node (`bind`,
+//   through `journal`'s `toolCall`). It closes at its tool result (the live one, or the synthetic
+//   one an interrupt or recovery writes: `journal`'s `toolResult`). A denied call (`denied`) runs
+//   nothing, so its window matches no commit from then on; its result still ends it.
+//   `allowed` (the runtime's allow, before its answer goes out: the 7D window) is a fallback that
+//   opens a window only where none was announced for that call.
+// - **The index is read once** (`ready`, which an adapter awaits at its open; `fin schema
+//   commands` is cached per binary): a window announced before it is read is **pending**, treated
+//   as opaque, and completed when the read resolves, so a commit meeting it is `ambiguous`, never
+//   misattributed.
 // - **The key** is the hash `fin` sends in its `fin-args-hash` header (`crates/fin/src/diag.rs`
 //   `describe`: `{args, cmd, flags}` of the parse, BLAKE3 of its JSON). At the allow, each `fin`
 //   run the command string shows statically (`shell-words.ts`) is read with `fin schema
@@ -16,7 +26,8 @@
 //   among the session's open windows, the candidates are those whose derived hashes hold the
 //   request's and those that may run `fin` unseen (opaque: shell expansion, a script, an
 //   interpreter). Exactly one candidate, matched by its hash: `inferred`, the commit carries
-//   that call. Several, or only opaque ones: `ambiguous`, no call on the commit, and the
+//   that call (a window not yet bound: `inferred` with no call on the commit, its txIds named on
+//   the call's tool result). Several, or only opaque ones: `ambiguous`, no call on the commit, and the
 //   txIds listed on every candidate's tool result. None (no window open, or none that could
 //   run `fin`, e.g. a process an earlier call left in the background): `none`.
 // - The header is the session's own word (only `agent` principals are matched): a session can
@@ -173,11 +184,17 @@ export function derive(command: string, index: CommandIndex | undefined, finPath
 }
 
 interface Window {
-  readonly callId: string;
-  readonly hashes: ReadonlySet<string>;
-  readonly opaque: boolean;
-  /** The txIds matched ambiguously while it was open. */
-  readonly ambiguous: string[];
+  /** Its call, once bound (an `allowed` window is bound from the start). */
+  callId: string | undefined;
+  readonly command: string;
+  hashes: ReadonlySet<string>;
+  opaque: boolean;
+  /** Announced before the index was read: a candidate as opaque until it is (module docs). */
+  pending: boolean;
+  /** Its call was denied: it matches no commit. */
+  denied: boolean;
+  /** The txIds named on its result: matched ambiguously, or inferred before its bind. */
+  readonly named: string[];
 }
 
 export interface ShellAttributionDeps {
@@ -186,7 +203,12 @@ export interface ShellAttributionDeps {
   /** The configured `fin` (`agents.finPath`, resolved): a command naming it by this exact path is a `fin` run. */
   readonly finPath?: string;
   readonly shellTools?: ReadonlySet<string>;
+  /** The clock of the index's back-off (ms; default `Date.now`). */
+  readonly now?: () => number;
 }
+
+/** How long a failed index read is not retried (review N6): no `fin schema commands` per announcement. */
+export const INDEX_RETRY_MS = 60_000;
 
 /** The match of one commit: the call it carries and its attribution. */
 export interface Matched {
@@ -196,8 +218,13 @@ export interface Matched {
 
 export class ShellAttribution {
   readonly #d: ShellAttributionDeps;
-  /** Open windows by session, then call. */
+  /** Open windows by session, then key: `p:<providerId>` (announced) or `c:<callId>` (`allowed`). */
   readonly #open = new Map<string, Map<string, Window>>();
+  /** The index once read (module docs). */
+  #index: CommandIndex | undefined;
+  #loading: Promise<void> | undefined;
+  /** When the last read failed: none is tried again before `INDEX_RETRY_MS` after it. */
+  #failedAt: number | undefined;
 
   constructor(deps: ShellAttributionDeps) {
     this.#d = deps;
@@ -214,36 +241,118 @@ export class ShellAttribution {
   }
 
   /**
-   * The runtime allowed call `callId` of `sessionId` (a policy allow or a person's): a shell
-   * call's window opens. Resolves once it is open, so the answer goes out after it.
+   * Reads the index once and keeps it (module docs): an adapter awaits it at its open, so a call
+   * it announces after that derives its hashes at once. Completes the windows announced while it
+   * was unread. A failed read is not retried for `INDEX_RETRY_MS` (review N6); meanwhile windows
+   * are derived without it (opaque where they may run `fin`), never left pending.
    */
-  async allowed(sessionId: string, callId: string | undefined, tool: string, input: unknown): Promise<void> {
+  ready(): Promise<void> {
+    if (this.#index !== undefined || this.#backingOff()) return this.#loading ?? Promise.resolve();
+    this.#loading ??= this.#d.index().catch(() => undefined).then((ix) => {
+      this.#loading = undefined;
+      if (ix !== undefined) this.#index = ix;
+      else this.#failedAt = this.#now();
+      for (const calls of this.#open.values()) {
+        for (const w of calls.values()) {
+          if (!w.pending) continue;
+          const { hashes, opaque } = derive(w.command, ix, this.#d.finPath);
+          w.hashes = hashes;
+          w.opaque = opaque;
+          w.pending = false;
+        }
+      }
+    });
+    return this.#loading;
+  }
+
+  #now(): number {
+    return (this.#d.now ?? Date.now)();
+  }
+
+  #backingOff(): boolean {
+    return this.#loading === undefined && this.#failedAt !== undefined && this.#now() - this.#failedAt < INDEX_RETRY_MS;
+  }
+
+  #calls(sessionId: string): Map<string, Window> {
+    let calls = this.#open.get(sessionId);
+    if (calls === undefined) this.#open.set(sessionId, (calls = new Map()));
+    return calls;
+  }
+
+  #byCall(sessionId: string, callId: string): [string, Window] | undefined {
+    for (const e of this.#open.get(sessionId) ?? []) if (e[1].callId === callId) return e;
+    return undefined;
+  }
+
+  /**
+   * The adapter decoded call `providerId`'s announcement (module docs): a shell call's window
+   * opens now, synchronously, before the line reaches the runtime; pending if the index is not
+   * read yet. A second announcement of the same call changes nothing.
+   */
+  announced(sessionId: string, providerId: string, tool: string, input: unknown): void {
+    const command = this.commandOf(tool, input);
+    if (command === undefined) return;
+    const calls = this.#calls(sessionId);
+    if (calls.has(`p:${providerId}`)) return;
+    const ix = this.#index;
+    // Unread and not backing off: pending until the read resolves; backing off: derived without it.
+    const pending = ix === undefined && !this.#backingOff();
+    const derived = pending ? { hashes: new Set<string>(), opaque: true } : derive(command, ix, this.#d.finPath);
+    calls.set(`p:${providerId}`, { callId: undefined, command, ...derived, pending, denied: false, named: [] });
+    if (pending) void this.ready();
+  }
+
+  /** The runtime stored call `callId` for `providerId` (module docs): its announced window is bound to it. */
+  bind(sessionId: string, providerId: string, callId: string): void {
+    const w = this.#open.get(sessionId)?.get(`p:${providerId}`);
+    if (w !== undefined && w.callId === undefined) w.callId = callId;
+  }
+
+  /** Call `providerId` was denied (module docs): its window matches no commit; its result still ends it. */
+  denied(sessionId: string, providerId: string): void {
+    const w = this.#open.get(sessionId)?.get(`p:${providerId}`);
+    if (w !== undefined) w.denied = true;
+  }
+
+  /**
+   * The runtime allowed call `callId` of `sessionId` (a policy allow or a person's): the fallback
+   * of module docs, a window opens only when none was announced for the call (by `providerId`,
+   * else by its bound call). Resolves once it is open, so the answer goes out after it.
+   */
+  async allowed(sessionId: string, callId: string | undefined, tool: string, input: unknown, providerId?: string): Promise<void> {
     // The CLI writes a call's `assistant` `tool_use` before its `can_use_tool` (whose
     // `tool_use_id` names it), so the call is announced and `callId` known here (verified
     // 2.1.321, Task 0). A prompt for a call not yet announced opens no window (its commits are
     // `none`). The window is short: allow → tool result took 7–46 ms for local tools there.
     const command = this.commandOf(tool, input);
     if (callId === undefined || command === undefined) return;
-    const index = await this.#d.index().catch(() => undefined);
+    const announced = providerId === undefined ? undefined : this.#open.get(sessionId)?.get(`p:${providerId}`);
+    if (announced !== undefined) {
+      announced.callId ??= callId;
+      return;
+    }
+    if (this.#byCall(sessionId, callId) !== undefined) return;
+    await this.ready();
+    const index = this.#index;
+    if (this.#byCall(sessionId, callId) !== undefined) return;
     const { hashes, opaque } = derive(command, index, this.#d.finPath);
-    let calls = this.#open.get(sessionId);
-    if (calls === undefined) this.#open.set(sessionId, (calls = new Map()));
-    calls.set(callId, { callId, hashes, opaque, ambiguous: [] });
+    this.#calls(sessionId).set(`c:${callId}`, { callId, command, hashes, opaque, pending: false, denied: false, named: [] });
   }
 
-  /** Call `callId`'s result came: its window closes; answers the txIds matched ambiguously to it. */
+  /** Call `callId`'s result came: its window closes; answers the txIds named on it while it was open. */
   close(sessionId: string, callId: string): string[] {
-    const calls = this.#open.get(sessionId);
-    const w = calls?.get(callId);
-    if (w === undefined) return [];
-    calls!.delete(callId);
-    if (calls!.size === 0) this.#open.delete(sessionId);
-    return w.ambiguous;
+    const hit = this.#byCall(sessionId, callId);
+    if (hit === undefined) return [];
+    const calls = this.#open.get(sessionId)!;
+    calls.delete(hit[0]);
+    if (calls.size === 0) this.#open.delete(sessionId);
+    return hit[1].named;
   }
 
-  /** Whether a call of `sessionId` is open (tests). */
+  /** Whether a call of `sessionId` has a window that can still match (tests). */
   isOpen(sessionId: string, callId: string): boolean {
-    return this.#open.get(sessionId)?.has(callId) === true;
+    const w = this.#byCall(sessionId, callId)?.[1];
+    return w !== undefined && !w.denied;
   }
 
   /**
@@ -251,27 +360,37 @@ export class ShellAttribution {
    * header (anything else counts as none). Ambiguous `txIds` are kept on every candidate.
    */
   match(sessionId: string, argsHash: string | undefined, txIds: ReadonlyArray<string>): Matched {
-    const open = [...(this.#open.get(sessionId)?.values() ?? [])];
+    const open = [...(this.#open.get(sessionId)?.values() ?? [])].filter((w) => !w.denied);
     const hash = argsHash !== undefined && HASH.test(argsHash) ? argsHash : undefined;
     // Without a hash, any call that may run `fin` is a candidate.
     const exact = open.filter((w) => (hash === undefined ? w.hashes.size > 0 : w.hashes.has(hash)));
     const candidates = open.filter((w) => w.opaque || exact.includes(w));
     if (candidates.length === 0) return { callId: null, attribution: "none" };
-    if (candidates.length === 1 && hash !== undefined && exact.length === 1) return { callId: candidates[0]!.callId, attribution: "inferred" };
-    for (const w of candidates) w.ambiguous.push(...txIds);
+    if (candidates.length === 1 && hash !== undefined && exact.length === 1) {
+      const w = candidates[0]!;
+      // Before its bind the commit carries no call; its txIds are named on the call's result.
+      if (w.callId === undefined) w.named.push(...txIds);
+      return { callId: w.callId ?? null, attribution: "inferred" };
+    }
+    for (const w of candidates) w.named.push(...txIds);
     return { callId: null, attribution: "ambiguous" };
   }
 
   /**
-   * `inner` with each tool result closing its call's window first (a live result or a synthetic
-   * one), and naming the txIds matched ambiguously to it (`agent.toolResult.txIds`).
+   * `inner` with each stored call binding its announced window, and each tool result closing its
+   * call's window first (a live result or a synthetic one) and naming the txIds named on it
+   * (`agent.toolResult.txIds`).
    */
   journal(inner: RuntimeJournal): RuntimeJournal {
     return {
       session: (...a) => inner.session(...a),
       turn: (r) => inner.turn(r),
       capture: (r) => inner.capture(r),
-      toolCall: (r) => inner.toolCall(r),
+      // The call node is stored: its announced window is bound to it (module docs).
+      toolCall: (r) => {
+        this.bind(r.session.id, r.providerId, r.callId);
+        inner.toolCall(r);
+      },
       toolResult: (r) => {
         const ambiguous = [...this.close(r.sessionId, r.callId), ...(r.ambiguous ?? [])];
         inner.toolResult(ambiguous.length === 0 ? r : { ...r, ambiguous });

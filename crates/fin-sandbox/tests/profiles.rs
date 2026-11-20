@@ -45,8 +45,7 @@ fn session(harness: Harness, mode: AgentMode) -> AgentInput {
         shared_dir: Some(abs("projects/p/workspace/shared")),
         library_roots: vec![abs("media/lib")],
         session_dir: abs("data/agents/s1"),
-        sign_in_home: None,
-        sign_in_store: Some(abs("data/providers/codex/home/auth.json")),
+        cli_home: vec![],
         toolchains: vec![abs("usr/bin"), abs("usr/lib")],
         server_data: abs("data"),
         home: abs("home/u"),
@@ -83,7 +82,6 @@ fn agent_reads_only_allow_list() {
         "data/agents/s1/tmp",
         "data/agents/s1/provider",
         "data/agents/s1/git",
-        "data/providers/codex/home/auth.json",
     ]
     .iter()
     .map(|r| abs(r))
@@ -95,7 +93,6 @@ fn agent_reads_only_allow_list() {
         "projects/p/workspace/shared",
         "data/agents/s1/tmp",
         "data/agents/s1/provider",
-        "data/providers/codex/home/auth.json",
     ]
     .iter()
     .map(|r| abs(r))
@@ -111,6 +108,9 @@ fn agent_reads_only_allow_list() {
         "home/u/.ssh/id_ed25519",
         "home/u/.claude/settings.json",
         "home/u/.codex/config.toml",
+        "home/u/.codex/auth.json",
+        "home/u/.claude.json",
+        "home/u/.claude/.credentials.json",
         "data/auth/local.key",
         "data/auth/console.key",
         "data/auth/credential.master",
@@ -128,13 +128,18 @@ fn agent_reads_only_allow_list() {
     for yes in [
         "data/agents/s1/credential.json",
         "data/agents/s1/git/config",
-        "data/providers/codex/home/auth.json",
         "usr/bin/git",
     ] {
         assert!(p.readable(&abs(yes)), "{yes} is not readable");
     }
     // The second layer holds a widened toolchain entry too.
-    for d in ["data", "home/u/.ssh", "home/u/.claude", "home/u/.codex"] {
+    for d in [
+        "data",
+        "home/u/.ssh",
+        "home/u/.claude",
+        "home/u/.claude.json",
+        "home/u/.codex",
+    ] {
         assert!(p.deny_read.contains(&abs(d)), "{d} is not denied");
     }
 }
@@ -152,8 +157,7 @@ fn agent_reads_same_project_workspaces_only() {
 
 #[test]
 fn agent_claude_denies_claude_md() {
-    let mut i = session(Harness::ClaudeCode, AgentMode::Draft);
-    i.sign_in_store = Some(abs("data/providers/claudeCode/home/.credentials.json"));
+    let i = session(Harness::ClaudeCode, AgentMode::Draft);
     let claude = agent(&i).unwrap();
     for f in [
         "CLAUDE.md",
@@ -166,14 +170,13 @@ fn agent_claude_denies_claude_md() {
     assert!(claude.readable(&abs("projects/p/sources/a.mov")));
     let codex = agent(&session(Harness::Codex, AgentMode::Draft)).unwrap();
     assert!(codex.readable(&abs("projects/p/CLAUDE.md")));
-    // The store of one harness is not the other's.
-    input_error(
-        agent(&AgentInput {
-            harness: Harness::Codex,
-            ..i
-        }),
-        "signInStore",
-    );
+    // The CLI process's grant on its home lifts none of the project's denials.
+    let cli = agent(&AgentInput {
+        cli_home: vec![abs(CLAUDE_DIR), abs(CLAUDE_JSON)],
+        ..i
+    })
+    .unwrap();
+    assert!(!cli.readable(&abs("projects/p/.claude/settings.json")));
 }
 
 #[test]
@@ -239,14 +242,6 @@ fn agent_inputs_are_checked() {
             ..s()
         }),
         "sessionDir",
-    );
-    input_error(
-        agent(&AgentInput {
-            sign_in_home: None,
-            sign_in_store: Some(abs("data/providers/codex/home")),
-            ..s()
-        }),
-        "signInStore",
     );
     input_error(
         agent(&AgentInput {
@@ -426,7 +421,7 @@ fn plugin_input() -> PluginInput {
         call_dir: abs("data/jobs/j1"),
         tmp: abs("data/jobs/j1/tmp"),
         plugin_data: Some(PluginData {
-            dir: abs("data/plugins/data/acme.denoise/proj-1"),
+            dir: abs("data/plugins/pdata/@acme/denoise/proj-1/session-a"),
             write: true,
         }),
         gpu: vec![],
@@ -465,17 +460,28 @@ fn plugin_matches_sp8_16_1() {
         ("data/jobs/j1/out/mask.raw", true, true),
         ("data/jobs/j1/tmp/scratch", true, true),
         (
-            "data/plugins/data/acme.denoise/proj-1/state.json",
+            "data/plugins/pdata/@acme/denoise/proj-1/session-a/state.json",
             true,
             true,
         ),
+        // Another holder of the same plugin and project (arch D53, #310).
         (
-            "data/plugins/data/acme.denoise/proj-2/state.json",
+            "data/plugins/pdata/@acme/denoise/proj-1/session-b/state.json",
             false,
             false,
         ),
         (
-            "data/plugins/data/other.plugin/proj-1/state.json",
+            "data/plugins/pdata/@acme/denoise/proj-1/owner/state.json",
+            false,
+            false,
+        ),
+        (
+            "data/plugins/pdata/@acme/denoise/proj-2/session-a/state.json",
+            false,
+            false,
+        ),
+        (
+            "data/plugins/pdata/@other/plugin/proj-1/session-a/state.json",
             false,
             false,
         ),
@@ -505,15 +511,15 @@ fn plugin_matches_sp8_16_1() {
     // Read-only plugin data; GPU only as granted and never a display node; the memory cap.
     let ro = plugin(&PluginInput {
         plugin_data: Some(PluginData {
-            dir: abs("data/plugins/data/acme.denoise/proj-1"),
+            dir: abs("data/plugins/pdata/@acme/denoise/proj-1/session-a"),
             write: false,
         }),
         ..plugin_input()
     })
     .unwrap();
     assert!(
-        ro.readable(&abs("data/plugins/data/acme.denoise/proj-1/x"))
-            && !ro.writable(&abs("data/plugins/data/acme.denoise/proj-1/x"))
+        ro.readable(&abs("data/plugins/pdata/@acme/denoise/proj-1/session-a/x"))
+            && !ro.writable(&abs("data/plugins/pdata/@acme/denoise/proj-1/session-a/x"))
     );
     let render = DeviceRule {
         path: abs("dev/dri/renderD128"),
@@ -717,7 +723,7 @@ fn inputs_schema_is_generated() {
 }
 
 /// A host sandbox's input (plan 7D Task 3b): `host-<ulid>`, plan mode, no shared folder.
-fn host(harness: Harness, store: &str, home: Option<&str>) -> AgentInput {
+fn host(harness: Harness, cli_home: &[&str]) -> AgentInput {
     let id = "host-01JQ0000000000000000000000";
     AgentInput {
         session_id: id.into(),
@@ -728,8 +734,7 @@ fn host(harness: Harness, store: &str, home: Option<&str>) -> AgentInput {
         shared_dir: None,
         library_roots: vec![],
         session_dir: abs(&format!("data/agents/{id}")),
-        sign_in_home: home.map(abs),
-        sign_in_store: Some(abs(store)),
+        cli_home: cli_home.iter().map(|r| abs(r)).collect(),
         toolchains: vec![abs("usr/bin")],
         server_data: abs("data"),
         home: abs("home/u"),
@@ -737,109 +742,132 @@ fn host(harness: Harness, store: &str, home: Option<&str>) -> AgentInput {
     }
 }
 
-const CLAUDE_HOME: &str = "data/providers/claudeCode/home";
-const CLAUDE_STORE: &str = "data/providers/claudeCode/home/store";
+const CLAUDE_DIR: &str = "home/u/.claude";
+const CLAUDE_JSON: &str = "home/u/.claude.json";
+const CODEX_DIR: &str = "home/u/.codex";
 
-#[test]
-fn agent_detect_host_reads_the_sign_in_home_and_writes_only_its_store() {
-    // Plan 7D Decision 19 (review of the follow-up, S1): detection's `auth status` reads the
-    // account's profile from the sign-in home (verified on 2.1.321: a read-only home still
-    // answers), so the host sandbox reads the home and writes only the store inside it; it never
-    // rewrites the profile, plants settings or hooks, or leaves a lock there.
-    let p = agent(&host(Harness::ClaudeCode, CLAUDE_STORE, Some(CLAUDE_HOME))).unwrap();
-    for f in [
-        ".claude.json",
-        "settings.json",
-        ".claude.json.lock",
-        "backups/x",
-    ] {
-        let f = abs(&format!("{CLAUDE_HOME}/{f}"));
-        assert!(p.readable(&f) && !p.writable(&f), "{}", f.display());
+fn cli(harness: Harness, mode: AgentMode, roots: &[&str]) -> AgentInput {
+    AgentInput {
+        cli_home: roots.iter().map(|r| abs(r)).collect(),
+        ..session(harness, mode)
     }
-    let creds = abs(&format!("{CLAUDE_STORE}/.credentials.json"));
-    assert!(p.readable(&creds) && p.writable(&creds));
-    assert!(!p.readable(&abs("data/providers/codex/home/auth.json")));
-    assert!(!p.readable(&abs("data/agents/s1/credential.json")));
-    // The store alone (no home) as before.
-    let only = agent(&host(Harness::ClaudeCode, CLAUDE_STORE, None)).unwrap();
-    assert!(!only.readable(&abs(&format!("{CLAUDE_HOME}/.claude.json"))));
-    // The whole home is never the store.
-    input_error(
-        agent(&host(Harness::ClaudeCode, CLAUDE_HOME, None)),
-        "signInStore",
-    );
-    // Never another harness's home (a Codex host given its own), never above it.
-    input_error(
-        agent(&host(
-            Harness::Codex,
-            "data/providers/codex/home/auth.json",
-            Some("data/providers/codex/home"),
-        )),
-        "signInHome",
-    );
-    input_error(
-        agent(&host(
-            Harness::ClaudeCode,
-            CLAUDE_STORE,
-            Some("data/providers/claudeCode"),
-        )),
-        "signInHome",
-    );
-    // Only detection's host: a `host-<ULID>` id, `plan`, no `fin`; never a session's.
-    let mut s = session(Harness::ClaudeCode, AgentMode::Draft);
-    s.sign_in_store = Some(abs(CLAUDE_STORE));
-    s.sign_in_home = Some(abs(CLAUDE_HOME));
-    input_error(agent(&s), "signInHome");
-    let mut h = host(Harness::ClaudeCode, CLAUDE_STORE, Some(CLAUDE_HOME));
-    h.mode = AgentMode::Draft;
-    input_error(agent(&h), "signInHome");
-    let mut h = host(Harness::ClaudeCode, CLAUDE_STORE, Some(CLAUDE_HOME));
-    h.fin = Some(FinEndpoint::Tcp { port: 7000 });
-    input_error(agent(&h), "signInHome");
-    for id in [
-        "host-x",
-        "host-01JQ000000000000000000000U",
-        "host-01jq0000000000000000000000",
-    ] {
-        let mut h = host(Harness::ClaudeCode, CLAUDE_STORE, Some(CLAUDE_HOME));
-        h.workspace_dir = abs(&format!("hosts/h/workspace/{id}"));
-        h.session_dir = abs(&format!("data/agents/{id}"));
-        h.session_id = id.into();
-        input_error(agent(&h), "signInHome");
-    }
-    // Windows grants a store to the harness's sign-in capability, which every session holds:
-    // no home there (TODO(7D Task 13)).
-    input_error(
-        fin_sandbox::profile::for_os::agent(
-            fin_sandbox::Os::Windows,
-            &host(Harness::ClaudeCode, CLAUDE_STORE, Some(CLAUDE_HOME)),
-        ),
-        "signInHome",
-    );
 }
 
-const CODEX_STORE: &str = "data/providers/codex/home/auth.json";
+#[test]
+fn only_the_cli_process_reaches_the_cli_home() {
+    // Spec §8.6.3 (plan 7D Task 19): the CLI process's own input carries its home, read and
+    // written (in `plan` too: the CLI keeps its state there); every other process of the
+    // session (Finisher's shell) has none and keeps the home denied.
+    for mode in [AgentMode::Plan, AgentMode::Draft] {
+        let p = agent(&cli(Harness::ClaudeCode, mode, &[CLAUDE_DIR, CLAUDE_JSON])).unwrap();
+        for f in [
+            "home/u/.claude/settings.json",
+            "home/u/.claude/.credentials.json",
+            "home/u/.claude/projects/-w/x.jsonl",
+            "home/u/.claude.json",
+        ] {
+            assert!(p.readable(&abs(f)) && p.writable(&abs(f)), "{mode:?} {f}");
+        }
+        assert!(!p.deny_read.contains(&abs(CLAUDE_DIR)));
+        assert!(!p.deny_read.contains(&abs(CLAUDE_JSON)));
+        for f in [
+            "home/u/.ssh/id_ed25519",
+            "home/u/.codex/auth.json",
+            "home/u/notes.txt",
+            "home/u/.claude.json.lock",
+            "home/u/.claude-other/x",
+        ] {
+            assert!(!p.readable(&abs(f)) && !p.writable(&abs(f)), "{mode:?} {f}");
+        }
+        for d in ["home/u/.ssh", "home/u/.codex", "data"] {
+            assert!(p.deny_read.contains(&abs(d)), "{d}");
+        }
+    }
+    let shell = agent(&session(Harness::ClaudeCode, AgentMode::Draft)).unwrap();
+    for f in [
+        "home/u/.claude/settings.json",
+        "home/u/.claude/.credentials.json",
+        "home/u/.claude.json",
+    ] {
+        assert!(!shell.readable(&abs(f)) && !shell.writable(&abs(f)), "{f}");
+    }
+    let codex = agent(&cli(Harness::Codex, AgentMode::Draft, &[CODEX_DIR])).unwrap();
+    assert!(codex.readable(&abs("home/u/.codex/auth.json")));
+    assert!(codex.writable(&abs("home/u/.codex/config.toml")));
+    assert!(!codex.readable(&abs("home/u/.claude/.credentials.json")));
+    // A home the user set elsewhere (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`).
+    let moved = agent(&cli(Harness::ClaudeCode, AgentMode::Draft, &["srv/claude"])).unwrap();
+    assert!(moved.readable(&abs("srv/claude/.claude.json")));
+    assert!(moved.writable(&abs("srv/claude/.claude.json.tmp.1.ab")));
+    // Detection's host sandbox gets the same grant (it runs only the CLI).
+    let d = agent(&host(Harness::ClaudeCode, &[CLAUDE_DIR, CLAUDE_JSON])).unwrap();
+    assert!(d.readable(&abs("home/u/.claude/.credentials.json")));
+    assert!(d.writable(&abs("home/u/.claude/.credentials.json")));
+    let d = agent(&host(Harness::Codex, &[CODEX_DIR])).unwrap();
+    assert!(d.writable(&abs("home/u/.codex/auth.json")));
+}
 
 #[test]
-fn detect_host_reads_store_never_writes() {
-    // Plan 7E Task 5: Codex's detection reads the sign-in store through the link in its own
-    // `provider/` and never writes it (a refresh happens in a session, never in detection).
-    let p = agent(&host(Harness::Codex, CODEX_STORE, None)).unwrap();
-    let store = abs(CODEX_STORE);
-    assert!(p.readable(&store), "the store is not readable");
-    assert!(!p.writable(&store), "the store is writable");
-    assert!(!p.write.contains(&store));
-    // Its own throwaway `provider/` stays writable (Codex keeps its state there).
-    let own = abs("data/agents/host-01JQ0000000000000000000000/provider/installation_id");
-    assert!(p.writable(&own));
-    // Nothing else of the sign-in home.
-    assert!(!p.readable(&abs("data/providers/codex/home/config.toml")));
-    // A session's store stays read-write: its CLI refreshes the sign-in in place.
-    let s = agent(&session(Harness::Codex, AgentMode::Draft)).unwrap();
-    assert!(s.readable(&store) && s.writable(&store));
-    // Claude Code's detection still writes its store (plan 7D Decision 19).
-    let claude = agent(&host(Harness::ClaudeCode, CLAUDE_STORE, Some(CLAUDE_HOME))).unwrap();
-    assert!(claude.writable(&abs(&format!("{CLAUDE_STORE}/.credentials.json"))));
+fn cli_home_inputs_are_checked() {
+    // A root may not be or hold the home, server data or a denied path, nor lie in server data,
+    // the project folder or another denied path.
+    for bad in [
+        "",
+        "home",
+        "home/u",
+        "home/u/.ssh",
+        "home/u/.ssh/claude",
+        "home/u/.config",
+        "data",
+        "data/agents/s1/provider",
+        "data/providers/claudeCode/home",
+        "projects/p",
+        "projects/p/workspace/s1/.claude",
+        "projects",
+        "media/lib/.claude",
+    ] {
+        input_error(
+            agent(&cli(Harness::ClaudeCode, AgentMode::Draft, &[bad])),
+            "cliHome",
+        );
+    }
+    let e = agent(&cli(
+        Harness::ClaudeCode,
+        AgentMode::Draft,
+        &["home/u/.claude/.."],
+    ))
+    .unwrap_err()
+    .to_string();
+    assert!(e.contains("cliHome"), "{e}");
+    // Each harness lifts only its own CLI's home (review 7D-1 nit): Codex never `~/.claude`,
+    // Claude Code never `~/.codex`, the fake neither.
+    for (h, root) in [
+        (Harness::Codex, CLAUDE_DIR),
+        (Harness::Codex, CLAUDE_JSON),
+        (Harness::ClaudeCode, CODEX_DIR),
+        (Harness::Fake, CLAUDE_DIR),
+        (Harness::Fake, CODEX_DIR),
+    ] {
+        input_error(agent(&cli(h, AgentMode::Draft, &[root])), "cliHome");
+    }
+    agent(&cli(Harness::Codex, AgentMode::Draft, &[CODEX_DIR])).unwrap();
+    agent(&cli(
+        Harness::ClaudeCode,
+        AgentMode::Draft,
+        &[CLAUDE_DIR, CLAUDE_JSON],
+    ))
+    .unwrap();
+    // Windows: no grant until owner question O10 (the broker would rewrite the DACL of every
+    // object in the home, the credential files included).
+    for h in [Harness::ClaudeCode, Harness::Codex] {
+        input_error(
+            fin_sandbox::profile::for_os::agent(
+                fin_sandbox::Os::Windows,
+                &cli(h, AgentMode::Draft, &[CLAUDE_DIR]),
+            ),
+            "cliHome",
+        );
+    }
 }
 
 #[cfg(unix)]

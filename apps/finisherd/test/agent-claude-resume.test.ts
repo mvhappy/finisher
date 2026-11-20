@@ -7,7 +7,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import type { Node, Session } from "@finisher/contracts";
@@ -25,7 +25,7 @@ import { processStart } from "../src/sandbox/process-start.ts";
 import { type SandboxStatus, setSandboxStatusSource } from "../src/sandbox/status.ts";
 import { AgentServer } from "./support/agent-server.ts";
 import { addAsset, commit, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
-import { signInClaude } from "./support/claude-sign-in.ts";
+import { claudeHomeOf, signInClaude } from "./support/claude-sign-in.ts";
 import { debugBin } from "./support/debug-bin.ts";
 
 const WIN = process.platform === "win32";
@@ -100,8 +100,11 @@ const rescript = (binary: string, script: Record<string, unknown>) => writeFileS
 
 type Observed = { pid: number; argv: string[]; resume?: { found: boolean; dangling?: string[] }; userLines?: { content: { type: string; text?: string }[] }[]; reran?: string[]; rerunDenied?: string[] }[];
 const observed = (serverData: string, sessionId: string): Observed => {
-  const p = join(serverData, "agents", sessionId, "provider", "observed.json");
-  return existsSync(p) ? (JSON.parse(readFileSync(p, "utf8")) as Observed) : [];
+  // `@config/` is the CLI's own home (plan 7D Task 19): one file for every process; this session's
+  // name its own `agents/<id>/` settings in their argv.
+  const p = join(claudeHomeOf(serverData), "observed.json");
+  const mine = (o: { argv: string[] }) => o.argv.some((a) => a.includes(`${sep}agents${sep}${sessionId}${sep}`));
+  return existsSync(p) ? (JSON.parse(readFileSync(p, "utf8")) as Observed).filter(mine) : [];
 };
 
 interface Running {
@@ -284,14 +287,17 @@ describe("the provider.pid record and its sweep", () => {
     expect(lastBaseline(dir)).toBeUndefined();
   });
 
-  test("third review: no record without a start time outside Windows; a sweep that cannot kill keeps the record; the last result's baseline survives an unseen end", () => {
+  test("third review: no record without a start time (Windows too since AM-Q6); a sweep that cannot kill keeps the record; the last result's baseline survives an unseen end", () => {
     const dir = join(tmp, "t3");
     mkdirSync(dir);
     // S2: a live process whose start time cannot be read is never recorded (the adapter kills it).
     expect(() => recordProcess(dir, "01A", process.pid, { platform: "linux", start: () => null })).toThrow(/start time/);
     expect(existsSync(join(dir, PROVIDER_PID))).toBe(false);
-    recordProcess(dir, "01W", process.pid, { platform: "win32", start: () => null });
-    expect(JSON.parse(readFileSync(join(dir, PROVIDER_PID), "utf8")).processes).toEqual([{ instance: "01W", pid: process.pid, start: null }]);
+    // Windows too (AM-Q6): the creation time, which the agent-process check matches records by.
+    expect(() => recordProcess(dir, "01W", process.pid, { platform: "win32", start: () => null })).toThrow(/start time/);
+    expect(existsSync(join(dir, PROVIDER_PID))).toBe(false);
+    recordProcess(dir, "01W", process.pid, { platform: "win32", start: () => "win32:133456789012345678" });
+    expect(JSON.parse(readFileSync(join(dir, PROVIDER_PID), "utf8")).processes).toEqual([{ instance: "01W", pid: process.pid, start: "win32:133456789012345678" }]);
     rmSync(join(dir, PROVIDER_PID));
     // O1: a process still alive after the wait is not counted killed, and its record is kept.
     const t = (costMicros: number) => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costMicros });
@@ -583,7 +589,8 @@ describe("the resumed instance", () => {
     const s = await start(r);
     expect((await settle(r, s.id)).status).toBe("idle");
     ok(await r.local.call("agent.session.interrupt", { sessionId: s.id }));
-    rmSync(join(r.serverData, "agents", s.id, "provider", "projects"), { recursive: true, force: true });
+    // The transcript is in the CLI's own home (plan 7D Task 19): the user removed it.
+    rmSync(join(claudeHomeOf(r.serverData), "projects"), { recursive: true, force: true });
     ok(await r.local.call("agent.session.resume", { sessionId: s.id }));
     const e = await r.local.call("agent.session.prompt", { sessionId: s.id, text: "again" });
     expect(e.ok ? undefined : e.error).toMatchObject({ code: "PROVIDER_EXITED", details: { reason: "transcriptLost" } });

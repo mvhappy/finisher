@@ -56,7 +56,7 @@
 - Commits use Conventional Commits, author `mvhappy <333925574+mvhappy@users.noreply.github.com>`, trailer `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 - Prefix shell commands with `rtk`, after `source .superpowers/env.sh`.
 - **The repo is public:** no host names, IPs, user names or key names in tracked files, fixtures included.
-- **Tracker:** each task ticks its line in `TASKS.md` under the heading "Sub-project 8A: packages, registries and lifecycle", in the same commit.
+- **Tracker:** each task ticks its line in the branch's `.work/` handoff file, in the same commit.
 - **Batches.** Each batch must be green before the next starts:
   - A, gate, types and packages: Tasks 1–3 (parallel);
   - B, TUF and registries: Tasks 4a, 4b, 5, 6, 7 (4a first; then 4b, 5, 6, 7 in parallel); Task 8 and Task 11 may run beside batch B;
@@ -94,7 +94,7 @@
 22. **Content packs** enable at install. Font catalogs merge into the server's catalog by entry id (new ids only; an id taken by the built-in catalog or another pack is refused at plan time, `PLUGIN_MANIFEST_INVALID {reason: "catalogIdTaken"}`). Caption styles are copied into the project by `fin style add --from @pub/pack:<name>` through the existing `style.add` op.
 23. **Automatic updates** (spec §5.3): only for content packs with `autoUpdate` on (default off), only when nothing widens, never for agent-facing kinds (none are consumable in 8A; the rule is implemented and tested with a test-only kind flag), and **never from a refresh made by a non-human principal**: such a refresh updates trusted metadata and applies `disable` advisories only.
 24. **Bundled plugins (no TUF):** sources in `resources/plugins/bundled/<id>/` (unpacked); `crates/fin-node/build.rs` hashes each tree (`fin-registry::package::tree_hash`) and generates `BUNDLED_PLUGINS: &[(id, version, tree_hash)]`; at start `finisherd` re-hashes each tree, installs or refreshes matching ones without approval (a bundled update that widens permissions is applied, because the app update was the approval, and is audited with its diff) and marks mismatching ones `revoked` with `PLUGIN_BUNDLED_MISMATCH` in status. 8A ships one bundled pack, `@finisher/captions-basic` (three caption styles from the built-in presets).
-25. **What release builds ship before sub-project 11's signing:** there are no signed releases before sub-project 11; any build made before it (CI artifacts, local release builds) is an unsigned development build. Its bundled plugins are verified **only** by the compiled-in hashes, which detects corruption and partial updates but not a local user (or malware with the user's rights) who rewrites both the resources and the binary. `finisherd status` reports `bundledIntegrity: hashesOnly` on unsigned builds and `signed` once sub-project 11 adds the code-signature check; a TASKS follow-up for sub-project 11 adds that check.
+25. **What release builds ship before sub-project 11's signing:** there are no signed releases before sub-project 11; any build made before it (CI artifacts, local release builds) is an unsigned development build. Its bundled plugins are verified **only** by the compiled-in hashes, which detects corruption and partial updates but not a local user (or malware with the user's rights) who rewrites both the resources and the binary. `finisherd status` reports `bundledIntegrity: hashesOnly` on unsigned builds and `signed` once sub-project 11 adds the code-signature check; a Gitea issue for sub-project 11 adds that check.
 26. **Remove** refuses bundled plugins (`PLUGIN_BUNDLED`). Removing a pack whose fonts a project pinned keeps the font files (fonts are content-addressed and pinned by hash, 4C); its catalog entries disappear for new pins.
 
 ### Events, audit, scopes
@@ -132,19 +132,19 @@ Spec §20 records them. **Decision 1** (third-party code plugins allowed before 
 **Files:**
 - Create: `archive/spikes/sp8a-tuf/` (git-ignored): a branch-local patch that adds `tough` (no `http`) to `fin-node` beside `fin-fonts`, a throwaway napi function that does one HTTPS GET through `fin-fonts`' client and one through a `rustls` client with the `aws_lc_rs` provider, and a small program that exercises `tough` on a repository built with its editor; build logs and sizes.
 - Create (kept): `crates/fin-fonts/tests/provider.rs` (`no_process_default_provider`: builds every `fin-fonts` client config and asserts none relies on a process default).
-- Modify: `crates/fin-fonts/src/http.rs` (if any `ClientConfig` is built without `builder_with_provider`), `TASKS.md`.
+- Modify: `crates/fin-fonts/src/http.rs` (if any `ClientConfig` is built without `builder_with_provider`).
 
 - [ ] **Step 1: Build** on macOS arm64, Windows 11 x64 (MSVC) and Linux x64 from a clean target dir: record whether `aws-lc-sys` needs CMake, NASM (Windows x64) or Go, whether `prebuilt-nasm` avoids NASM, build time, the size added to the release `fin-node` `.node`, and `cargo deny check licenses` with the current `deny.toml`.
 - [ ] **Step 2: Fetch over HTTPS** on all three OSes from the same `.node` through both clients with no process default installed (the URL comes from the environment of the run; none is tracked). Record that neither panics.
 - [ ] **Step 3: Check `tough`'s behaviour:** (a) `ExpirationEnforcement::Unsafe` loads an expired repository but still refuses a bad signature, a lower version and a wrong target hash; (b) during a root chain update, each new root is on disk (temp then rename) before the next is fetched (inspect the datastore code and kill the process between roots in a test); (c) after a timestamp-key rotation, a lower timestamp version signed by the new key is accepted (fast-forward recovery). Record each result.
-- [ ] **Step 4: Decide** per Decision 8 and write the result (path, versions, features, sizes, behaviour gaps that `fin-registry` must cover) into `TASKS.md` and the commit body. **Commit** `docs: record the TUF crate gate for 8A` (plus `fix(fonts): name the rustls provider on every client config` if Step 2 needed a change).
+- [ ] **Step 4: Decide** per Decision 8 and write the result (path, versions, features, sizes, behaviour gaps that `fin-registry` must cover) into the spec and the commit body. **Commit** `docs: record the TUF crate gate for 8A` (plus `fix(fonts): name the rustls provider on every client config` if Step 2 needed a change).
 
 ### Task 2: `fin-plugin-api`: manifest, permissions, risks, licences, consumable kinds — tier: opus
 
 **Files:**
 - Create: `crates/fin-plugin-api/{Cargo.toml, src/lib.rs, src/manifest/{mod.rs, id.rs, runtime.rs, contributes.rs}, src/permission.rs, src/risk.rs, src/licence.rs, src/contribution.rs, src/validate/{mod.rs, files.rs, messages.rs, content.rs}, src/schema.rs}`.
 - Test: `crates/fin-plugin-api/tests/{manifest.rs, permission.rs, licence.rs, validate.rs}`, small JSON fixtures under `tests/fixtures/`.
-- Modify: `Cargo.toml` (member, default member), `crates/fin-store/examples/export_schema.rs`, `packages/core-types` (regenerate), `scripts/check-wasm-deps.mjs`, `TASKS.md`.
+- Modify: `Cargo.toml` (member, default member), `crates/fin-store/examples/export_schema.rs`, `packages/core-types` (regenerate), `scripts/check-wasm-deps.mjs`.
 
 **Interfaces:**
 ```rust
@@ -179,7 +179,7 @@ pub fn validate(manifest_json: &[u8], files: &dyn PackageFiles, ctx: &ValidateCt
 **Files:**
 - Create: `crates/fin-registry/{Cargo.toml, src/lib.rs, src/package/{mod.rs, read.rs, names.rs, limits.rs, pack.rs, tree.rs}}`.
 - Test: `crates/fin-registry/tests/package.rs`, `crates/fin-registry/tests/support/hostile.rs` (hostile archives built in code).
-- Modify: `Cargo.toml`, `TASKS.md`.
+- Modify: `Cargo.toml`.
 
 **Interfaces:**
 ```rust
@@ -199,7 +199,7 @@ pub fn pack(src: &Path, executables: &[String], out: &Path) -> Result<PackInfo, 
 **Files:**
 - Create: `crates/fin-registry/src/tuf/{mod.rs, trusted.rs, store.rs, custom.rs}`, `crates/fin-registry/src/editor/{mod.rs, keys.rs, publish.rs, rotate.rs}` (**non-test**: the RepoBuilder that `fin-plugin` and the tests share), `crates/fin-registry/src/transport/{mod.rs, fs.rs}`, `tests/fixtures/tuf/vectors/` (two tiny `test-only` repositories).
 - Test: `crates/fin-registry/tests/{tuf_happy.rs, editor.rs}`.
-- Modify: `crates/fin-registry/Cargo.toml` (the crypto path chosen in Task 1), `TASKS.md`.
+- Modify: `crates/fin-registry/Cargo.toml` (the crypto path chosen in Task 1).
 
 **Interfaces:**
 ```rust
@@ -236,7 +236,6 @@ pub mod editor {
 **Files:**
 - Create: `crates/fin-registry/src/tuf/{freshness.rs, clock.rs, recovery.rs}` (only what Task 1 found missing in the crate).
 - Test: `crates/fin-registry/tests/{tuf_attacks.rs, tuf_rotation.rs, tuf_freshness.rs}`.
-- Modify: `TASKS.md`.
 
 - [ ] **Step 1: Write failing tests** (one each): tampered target bytes (`tampered_target_refused`); target longer than its signed length (`length_cap_enforced`); timestamp, snapshot, targets and delegated-role version rollback; mix-and-match (a snapshot naming an older targets version); timestamp signed by a revoked key; root rotation without the old threshold; `@a`'s role listing `@b/x` (`TufError::Delegation`); oversized timestamp; 33 root versions in one refresh; root chain 1→2→3 with threshold 1→2→1, killed between roots and resumed (`each_root_saved_atomically`); timestamp-key rotation with fast-forward recovery; publisher key rotation by re-delegation; a revoked publisher's new versions refused; freshness: expired within 7 days → `REGISTRY_STALE`, beyond → `TUF_EXPIRED`, a root with `maxStaleDays: 30` and with `200` (clamped to 90); `Unsafe` still refuses bad signatures (`unsafe_expiry_only`); `CLOCK_SUSPECT` per Decision 13.
 - [ ] **Step 2: Implement** the gaps.
@@ -247,7 +246,7 @@ pub mod editor {
 **Files:**
 - Create: `crates/fin-registry/src/transport/http.rs` (behind `test-http`), `crates/fin-registry/examples/tuf_conformance_client.rs` (the CLI that `tuf-conformance` drives: `init`, `refresh`, `download`).
 - Test: `crates/fin-registry/tests/http_transport.rs` (a loopback server in the test).
-- Modify: `crates/fin-registry/Cargo.toml` (feature `test-http`, off by default), `scripts/check-test-hooks.mjs` (no default member enables it), `TASKS.md`.
+- Modify: `crates/fin-registry/Cargo.toml` (feature `test-http`, off by default), `scripts/check-test-hooks.mjs` (no default member enables it).
 
 - [ ] **Step 1: Write failing tests:** `http_transport_matches_fs_transport` (the same repository served both ways refreshes to the same trusted set), `http_respects_length_caps`, `feature_off_in_default_members` (the gate).
 - [ ] **Step 2: Implement** with a client whose `rustls` config names its provider (Decision 8 rule).
@@ -258,7 +257,7 @@ pub mod editor {
 **Files:**
 - Create: `crates/fin-plugin-cli/{Cargo.toml, src/main.rs, src/cmd/{new.rs, validate.rs, pack.rs, registry.rs}, src/keys.rs}`.
 - Test: `crates/fin-plugin-cli/tests/cli.rs`.
-- Modify: `Cargo.toml` (member, not in the app packaging list), `TASKS.md`.
+- Modify: `Cargo.toml` (member, not in the app packaging list).
 
 **Interfaces:** `fin-plugin new content|code <dir>`; `validate <dir>`; `pack <dir> -o <file>`; `registry init <dir> --root-keys <k…> --threshold <n> [--max-stale-days <d>]`, `registry delegate <dir> --publisher <p> --key <pub>`, `registry publish <dir> <pkg> --key <k>`, `registry yank <dir> <id>@<v>`, `registry advise <dir> --plugin <id> --versions <range> --action warn|disable --summary <text> --key <k>`, `registry rotate-key <dir> --role <r> --new <k…> [--threshold <n>]`, `registry resign-timestamp <dir> [--expires <days>]`. JSON on stdout, errors as `{code, message, details, fix?}`, `fin`'s exit codes. A `--help` note: "a git registry is a clone of a repository holding this folder; commit and push it, and users `git pull`".
 
@@ -271,7 +270,6 @@ pub mod editor {
 **Files:**
 - Create: `crates/fin-registry/src/{registry.rs, advisory.rs, search.rs}`.
 - Test: `crates/fin-registry/tests/{registry.rs, advisories.rs}`.
-- Modify: `TASKS.md`.
 
 **Interfaces:**
 ```rust
@@ -298,7 +296,7 @@ impl Registry {
 **Files:**
 - Create: `crates/fin-registry/src/{store.rs, plan.rs}`, `crates/fin-node/src/registry.rs`.
 - Test: `crates/fin-registry/tests/{plan.rs, store.rs}`, `packages/fin-node/test/registry.test.ts`.
-- Modify: `crates/fin-node/src/lib.rs`, `crates/fin-node/Cargo.toml`, `packages/fin-node` (typings), `crates/fin-store/examples/export_schema.rs` (`InstallPlan`, `RegistryStatus`, `InstalledPlugin`), `TASKS.md`.
+- Modify: `crates/fin-node/src/lib.rs`, `crates/fin-node/Cargo.toml`, `packages/fin-node` (typings), `crates/fin-store/examples/export_schema.rs` (`InstallPlan`, `RegistryStatus`, `InstalledPlugin`).
 
 **Interfaces:**
 ```rust
@@ -337,7 +335,7 @@ export function validateManifest(dir: string): ValidationReport;
 **Files:**
 - Create: `apps/finisherd/src/plugins/{registries.ts, rpc.ts}`, `apps/finisherd/src/control/migrations/m00NN-plugins.ts`, `packages/contracts/src/plugins.ts`.
 - Test: `apps/finisherd/test/plugins-scopes.test.ts`, `apps/finisherd/test/plugins-registries.test.ts`.
-- Modify: `packages/contracts/src/{rpc.ts, scopes.ts, index.ts, errors.ts}`, `apps/finisherd/src/handlers.ts` (call sites), `apps/finisherd/src/control/audit.ts` (kinds), `crates/fin/src/output.rs` (codes), `TASKS.md`.
+- Modify: `packages/contracts/src/{rpc.ts, scopes.ts, index.ts, errors.ts}`, `apps/finisherd/src/handlers.ts` (call sites), `apps/finisherd/src/control/audit.ts` (kinds), `crates/fin/src/output.rs` (codes).
 
 **RPCs:** `registry.list`, `registry.status {id}`, `registry.add {cfg, root}`, `registry.remove {id}`, `registry.forget {rootSha256}`, `registry.refresh {id?}`; `plugin.list` (with `registryStaleDays`), `plugin.search`, `plugin.info`. Scopes per Decision 29.
 
@@ -350,7 +348,7 @@ export function validateManifest(dir: string): ValidationReport;
 **Files:**
 - Create: `apps/finisherd/src/plugins/{lifecycle.ts, plans.ts}`.
 - Test: `apps/finisherd/test/plugins-lifecycle.test.ts`.
-- Modify: `apps/finisherd/src/plugins/rpc.ts`, `TASKS.md`.
+- Modify: `apps/finisherd/src/plugins/rpc.ts`.
 
 **RPCs:** `plugin.plan {id, version?, registry?, update?, allowDowngrade?}`, `plugin.install {planId, digest, accept}`, `plugin.remove {id, purgeData?}`, `plugin.enable {id}`, `plugin.disable {id}`, `plugin.suggest {id, reason, projectId}`.
 
@@ -359,7 +357,7 @@ export function validateManifest(dir: string): ValidationReport;
 - **M3, downgrades:** `plugin.plan {version}` sets `PlanRequest.version` (`fin-registry` refuses a package of another version, `versionMismatch`, and a downgrade without `version`, `PLUGIN_DOWNGRADE_REFUSED`; Task 8 fix); `allowDowngrade` is accepted only from a human principal together with `version`, and the console asks for the version typed back.
 - **M4, who made the plan:** `plugin_plans` stores `by` (principal kind and id) and `human`; `plugin.install` reads them inside the same transaction and refuses an agent-made (or `system`-made) plan with `HUMAN_ONLY` whoever submits it, before `Registry.commit` runs.
 
-- [ ] **Step 1: Write failing tests:** `commit_rechecks_installed_state` (M2: the installed version, its grants or the taken catalog ids changed between plan and install → `PLAN_MISMATCH {reason: installed}`, nothing installed, `control.db` unchanged); `downgrade_needs_named_version_and_human` (M3); `plan_maker_recorded_and_enforced` (M4: `by`/`human` stored; an agent-made plan is `HUMAN_ONLY` at install, from the console too); `approval_matrix` (console, owner-device stub, `local`, `agent` × plan maker human/agent × risk low/high); `agent_plan_refused_for_human_submit`; `fin_install_is_human_only_for_local_and_agent`; `digest_must_match`; `plan_expires`; `widening_update_needs_approval`; `content_autoupdate_only_when_nothing_widens`; `agent_facing_kind_never_autoupdates` (test-only kind flag); `agent_refresh_installs_nothing` (an agent's refresh updates metadata and applies a `disable` advisory, installs no update); `code_plugin_installs_disabled`, `enable_code_plugin_is_runtime_unavailable` (never `SANDBOX_UNAVAILABLE`); `third_party_code_needs_acceptance` (`THIRD_PARTY_CODE_NOT_ACCEPTED` without `accept.thirdPartyCode`; the audit row records the acceptance); `third_party_code_update_needs_acceptance_again` (a non-widening update too); `advisory_disable_on_refresh`; `refresh_failure_keeps_installed_plugins_running`; `audit_details_allow_list`; `suggest_records_plugin_suggestion` (a `pluginSuggestion` review item if 5E has landed, else a `plugin_suggestions` row with the same fields and a TASKS follow-up).
+- [ ] **Step 1: Write failing tests:** `commit_rechecks_installed_state` (M2: the installed version, its grants or the taken catalog ids changed between plan and install → `PLAN_MISMATCH {reason: installed}`, nothing installed, `control.db` unchanged); `downgrade_needs_named_version_and_human` (M3); `plan_maker_recorded_and_enforced` (M4: `by`/`human` stored; an agent-made plan is `HUMAN_ONLY` at install, from the console too); `approval_matrix` (console, owner-device stub, `local`, `agent` × plan maker human/agent × risk low/high); `agent_plan_refused_for_human_submit`; `fin_install_is_human_only_for_local_and_agent`; `digest_must_match`; `plan_expires`; `widening_update_needs_approval`; `content_autoupdate_only_when_nothing_widens`; `agent_facing_kind_never_autoupdates` (test-only kind flag); `agent_refresh_installs_nothing` (an agent's refresh updates metadata and applies a `disable` advisory, installs no update); `code_plugin_installs_disabled`, `enable_code_plugin_is_runtime_unavailable` (never `SANDBOX_UNAVAILABLE`); `third_party_code_needs_acceptance` (`THIRD_PARTY_CODE_NOT_ACCEPTED` without `accept.thirdPartyCode`; the audit row records the acceptance); `third_party_code_update_needs_acceptance_again` (a non-widening update too); `advisory_disable_on_refresh`; `refresh_failure_keeps_installed_plugins_running`; `audit_details_allow_list`; `suggest_records_plugin_suggestion` (a `pluginSuggestion` review item if 5E has landed, else a `plugin_suggestions` row with the same fields and a Gitea issue).
 - [ ] **Step 2: Implement.**
 - [ ] **Step 3: Run** the gates → PASS. **Commit** `feat(finisherd): plugin lifecycle with plans, owner approval and audit`.
 
@@ -368,7 +366,7 @@ export function validateManifest(dir: string): ValidationReport;
 **Files:**
 - Create: `resources/plugins/bundled/captions-basic/` (manifest, three styles, `en` catalogue), `crates/fin-node/build.rs` (generates `BUNDLED_PLUGINS`), `crates/fin-node/src/bundled.rs`, `apps/finisherd/src/plugins/bundled.ts`.
 - Test: `apps/finisherd/test/plugins-bundled.test.ts`, `crates/fin-node/tests/bundled.rs`.
-- Modify: `apps/finisherd/src/main.ts` (call site after the control store opens), `apps/finisherd/src/status.ts` or 5A's status handler (`bundledIntegrity`), `TASKS.md` (follow-up for sub-project 11: verify the app's code signature over bundled resources and report `signed`).
+- Modify: `apps/finisherd/src/main.ts` (call site after the control store opens), `apps/finisherd/src/status.ts` or 5A's status handler (`bundledIntegrity`), the branch's `.work/` handoff file (follow-up for sub-project 11: verify the app's code signature over bundled resources and report `signed`).
 
 - [ ] **Step 1: Write failing tests:** `bundled_installs_at_first_start`, `bundled_updates_with_app` (a newer compiled-in version replaces the old one without a plan; a widening is applied and audited with its diff), `tampered_bundled_tree_revoked` (server starts; the plugin is `revoked` with `PLUGIN_BUNDLED_MISMATCH` in status), `bundled_cannot_be_removed`, `status_reports_hashes_only_on_unsigned_builds` (Decision 25).
 - [ ] **Step 2: Implement.** The build script reuses `fin_registry::package::tree_hash` (a build-dependency on `fin-registry` with default features off).
@@ -378,7 +376,7 @@ export function validateManifest(dir: string): ValidationReport;
 
 **Files:**
 - Create: `crates/fin-core/src/events/payloads/plugin.rs`.
-- Modify: `crates/fin-core/src/events/{kinds.rs, names.rs, payloads/mod.rs}`, `crates/fin-store/examples/export_schema.rs`, `packages/core-types` (regenerate), `TASKS.md`. (Emitters land with Task 8's `fin-node` registry code once both exist; if Task 8 lands first, this task adds them.)
+- Modify: `crates/fin-core/src/events/{kinds.rs, names.rs, payloads/mod.rs}`, `crates/fin-store/examples/export_schema.rs`, `packages/core-types` (regenerate). (Emitters land with Task 8's `fin-node` registry code once both exist; if Task 8 lands first, this task adds them.)
 
 **Interfaces:** `PluginLifecycle { action: Name(PLUGIN_ACTIONS), outcome, code: Option<Code>, plugin: PluginRef, source: SourceName, kind: PluginKindName, permissions_added: u8, risk: RiskName, bytes_log2: u8, micros: u64 }`; `RegistryRefresh { outcome, code: Option<Code>, roles_updated: u16, targets_log2: u8, stale_days: Option<u16>, by_human: bool, micros: u64 }`; `PluginRef = Bundled(Name(BUNDLED_PLUGINS)) | Hashed(Hashed)`.
 
@@ -391,7 +389,7 @@ export function validateManifest(dir: string): ValidationReport;
 **Files:**
 - Create: `apps/finisherd/src/plugins/content.ts`.
 - Test: `apps/finisherd/test/plugins-content.test.ts`, `crates/fin-fonts/tests/merged.rs`.
-- Modify: `crates/fin-fonts/src/catalog.rs` (`FontCatalog::merged(&self, extra: &[FontCatalog]) -> Result<FontCatalog, CoreError>`), `crates/fin-node/src/fonts/*` (`FontManager::set_extra_catalogs`), `packages/contracts/src/plugins.ts` (`plugin.content.get`), `TASKS.md`.
+- Modify: `crates/fin-fonts/src/catalog.rs` (`FontCatalog::merged(&self, extra: &[FontCatalog]) -> Result<FontCatalog, CoreError>`), `crates/fin-node/src/fonts/*` (`FontManager::set_extra_catalogs`), `packages/contracts/src/plugins.ts` (`plugin.content.get`).
 
 - [ ] **Step 1: Write failing tests:** `pack_fonts_join_the_catalog` (listed by `fonts.catalog`; disabling the pack removes them; a pinned font stays usable), `merge_refuses_taken_ids`, `content_get_returns_style`, `content_get_respects_enabled_state`.
 - [ ] **Step 2: Implement.**
@@ -402,7 +400,7 @@ export function validateManifest(dir: string): ValidationReport;
 **Files:**
 - Create: `apps/finisherd/src/console/plugin.ts`.
 - Test: `apps/finisherd/test/console-plugin.test.ts`.
-- Modify: 5A's console dispatch (call site), `TASKS.md`.
+- Modify: 5A's console dispatch (call site).
 
 **Commands** (owner, cp §4.6): `finisherd registry add <id> --dir <path> [--root <file> | --root-sha256 <hex>]`, `registry ls|status|refresh|rm|forget`; `finisherd plugin search|info|ls`, `plugin install <id>[@<v>] [--registry <r>] [--accept-copyleft]` (prints the plan with risks and asks for `yes`; for third-party code it prints the `thirdPartyCode` high-risk warning first, lists each permission on its own line and asks for the plugin's id typed back instead of `yes`, which sets `accept.thirdPartyCode`), `plugin update <id>`, `plugin rm <id> [--purge-data]`, `plugin enable|disable <id>`.
 
@@ -415,7 +413,7 @@ export function validateManifest(dir: string): ValidationReport;
 **Files:**
 - Create: `crates/fin/src/commands/plugin.rs`.
 - Test: `crates/fin/tests/plugin_cmd.rs`.
-- Modify: `crates/fin/src/commands/style.rs` (`--from @pub/pack:<name>` → `plugin.content.get`), `crates/fin/src/registry.rs` (new commands), `TASKS.md`.
+- Modify: `crates/fin/src/commands/style.rs` (`--from @pub/pack:<name>` → `plugin.content.get`), `crates/fin/src/registry.rs` (new commands).
 
 **Commands:** `fin plugin search <q>`, `fin plugin info <id>`, `fin plugin ls`, `fin plugin validate <dir>` (offline, links `fin-plugin-api`), `fin plugin suggest <id> --reason <text>`, `fin plugin install <id>` (exit 7 `HUMAN_ONLY` naming the console command).
 
@@ -427,7 +425,7 @@ export function validateManifest(dir: string): ValidationReport;
 
 **Files:**
 - Create: `scripts/e2e/plugins.mjs`, `scripts/tuf-conformance/` (job definition, suite pinned by commit SHA; Python only in CI).
-- Modify: `scripts/e2e.mjs`, `.github/workflows/*` (a Linux-only job; actions pinned to SHAs), `TASKS.md`.
+- Modify: `scripts/e2e.mjs`, `.github/workflows/*` (a Linux-only job; actions pinned to SHAs).
 
 - [ ] **Step 1:** e2e: start a server; the bundled pack is installed; `fin-plugin` builds a local registry (once as a plain folder and once as a local git clone the test commits to and resets, without network) with a content pack and a code plugin; the console adds it (root by hash); `fin plugin search` finds both; `fin plugin install` is exit 7; the console installs the pack (permission plan printed) and the code plugin (high-risk `thirdPartyCode` warning, accepted by typing its id; installed, disabled until 8B); `fin style add --from` works; publish 1.1 with an added `net` permission → the console update shows the widening and needs `yes`; an agent-credential refresh installs nothing; a `disable` advisory revokes 1.0; a reset of the git clone to an older commit is refused (`TUF_ROLLBACK`) and installed plugins keep working; removing and re-adding the registry keeps trust; journal grep for free text; audit rows present.
 - [ ] **Step 2:** CI: `tuf-conformance` against `tuf_conformance_client` (feature `test-http`) on Linux; record skipped cases in the job summary.
@@ -436,7 +434,7 @@ export function validateManifest(dir: string): ValidationReport;
 ### Task 14: Spec "as built", architecture pointer, notices, tracker — tier: sonnet
 
 **Files:**
-- Modify: `docs/specs/2026-11-07-sub-project-8-plugins-design.md` (§4–6 rewritten as built, with a "Decisions taken by the 8A plan" table), `docs/specs/2026-11-01-finisher-architecture-design.md` (§27 pointer for 8A; §14.4 and §15 cross-references; §15 "git registries are local folders"), `THIRD_PARTY_NOTICES.md` (`tough`, `aws-lc-rs` or the `ring` fork, `spdx`, `semver`), `README.md` (plugins: registries and the console), `TASKS.md`.
+- Modify: `docs/specs/2026-11-07-sub-project-8-plugins-design.md` (§4–6 rewritten as built, with a "Decisions taken by the 8A plan" table), `docs/specs/2026-11-01-finisher-architecture-design.md` (§27 pointer for 8A; §14.4 and §15 cross-references; §15 "git registries are local folders"), `THIRD_PARTY_NOTICES.md` (`tough`, `aws-lc-rs` or the `ring` fork, `spdx`, `semver`), `README.md` (plugins: registries and the console).
 
 - [ ] **Step 1:** Write the as-built text; list deviations from the spec.
 - [ ] **Step 2: Run** the gates → PASS. **Commit** `docs: record sub-project 8A as built`.
@@ -444,4 +442,4 @@ export function validateManifest(dir: string): ValidationReport;
 ### Task 15: Cross-platform validation (controller-run; needs hosts) — tier: opus (controller)
 
 - [ ] **Step 1:** On macOS arm64, Windows 11 x64 and the Linux VM: the full test suite, `pnpm e2e` (plugins scenario), `fin-plugin pack` hash equality across the three OSes for the same tree, a local registry on the NAS share used by 4A Task 19 and on a synced folder (paths from the environment, never in the repo), read-only store attributes on Windows, Windows-reserved names refused on all three, a bundled tree edited after build → `revoked`.
-- [ ] **Step 2:** Record results in the spec's validation subsection and `TASKS.md`. **Commit** `docs: record 8A cross-platform validation`.
+- [ ] **Step 2:** Record results in the branch's `.work/` handoff file. **Commit** `docs: record 8A cross-platform validation`.

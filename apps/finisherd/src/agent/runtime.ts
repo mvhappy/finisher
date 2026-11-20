@@ -45,7 +45,7 @@ import { DEFAULT_LIMITS } from "./settings.ts";
 import type { Appended, Applied, NewNode, Recovery } from "./store.ts";
 import { type ChildOpen, Subagents } from "./subagents.ts";
 import { conversationOps, type RollbackResult, type Rollbacks } from "./rollback.ts";
-import { agentWarnings } from "./warnings.ts";
+import { sessionWarnings } from "./warnings.ts";
 
 export type { RuntimeDeps } from "./runtime-engine.ts";
 export type { BudgetRaise } from "./runtime-util.ts";
@@ -219,7 +219,7 @@ export class Runtime extends RuntimeEngine {
     return attempt(async () => {
       this.#guard();
       const plan = await this.deps.planner.plan(req, by, parent);
-      const child: ChildOpen | undefined = parent === undefined ? undefined : this.subagents.childOf(parent);
+      const child: ChildOpen | undefined = parent === undefined ? undefined : this.subagents.childOf(parent, { coWriter: req.coWriter === true, mode: plan.mode });
       // A child's budget is carved from its parent's remaining (7B Decision 22, `carve.ts`); the
       // parent's `Budget` puts its limits in the ledger first. Re-checked as the child is recorded.
       if (parent !== undefined) this.budget(parent);
@@ -277,7 +277,7 @@ export class Runtime extends RuntimeEngine {
         if (child !== undefined) await this.subagents.adopt(child.parent, id);
         await this.deps.hooks?.sessionStart(this.session(id), by, pre);
         const run = req.prompt === undefined ? undefined : await this.promptIn(id, req.prompt, "prompt", req.attachments);
-        return { session: this.session(id), ...(run === undefined ? {} : { run }), warnings: agentWarnings() };
+        return { session: this.session(id), ...(run === undefined ? {} : { run }), warnings: [...sessionWarnings(this.lives.get(id)?.sandbox), ...(this.deps.startWarnings?.(plan.harness) ?? [])] };
       });
     });
   }
@@ -342,12 +342,12 @@ export class Runtime extends RuntimeEngine {
 
   /**
    * Once per opened instance of a sandboxed session: a `notice` per persistent warning of the
-   * `agent` profile (F2: `SANDBOX_DISABLED`, spec §8.9), so a person sees it on the session.
+   * `agent` profile (F2, spec §8.9) and of its own sandbox (O5), so a person sees it on the session.
    */
   async #sandboxNotices(live: Live, runId: string): Promise<void> {
     if (live.sandbox === undefined || live.noticed) return;
     live.noticed = true;
-    for (const w of agentWarnings()) {
+    for (const w of sessionWarnings(live.sandbox)) {
       await this.append(sandboxWarningNotice(live.sessionId, runId, w));
     }
   }

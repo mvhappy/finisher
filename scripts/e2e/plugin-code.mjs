@@ -14,8 +14,9 @@
 //   5. an agent session on another project cannot reach the first (`PROJECT_NOT_FOUND`);
 //   6. authority isolation: the person's marker (memory, temp, pluginData) is invisible to the
 //      agent session and to its child, still the person's afterwards; the child's start bumps
-//      the tree's generation and retires the root's older process, temp and pluginData (the root
-//      then sees none of its own marker); the session's end does the same for the new ones;
+//      the tree's generation and retires the root's older process and temp (the root then sees
+//      none of its memory or temp marker, but its tree's pluginData, which the child reads too:
+//      arch D53, #310); the session's end retires the new ones and leaves the data to the next start;
 //   7. the probe's process killed during three runs: `crashLoop` and its audit row;
 //   8. disable with work running and queued: the queued run fails `PLUGIN_DISABLED`;
 //   9. `PLUGINS_UNCONFINED` counts what is still enabled and active;
@@ -33,6 +34,7 @@ import { finAsync } from "./auth-lib.mjs";
 import { waitSession } from "./agent-lib.mjs";
 import { TEST_NATIVE_DIR, writeFixture } from "./fixture.mjs";
 import { API, PLATFORM, TITLE, alive, examplesRunHere, filesHolding, stageExamples, stageProbe, startOrigin } from "./plugin-code-lib.mjs";
+import { withAgentsOff } from "./cli-guard.mjs";
 
 const step = (n, text) => log(`step ${n}: ${text}`);
 const SWITCHES = ["FIN_DIAGNOSTICS", "FIN_TRAINING", "DO_NOT_TRACK"];
@@ -71,7 +73,7 @@ export async function run() {
   const resolveFile = join(tmp, "resolve.json");
   mkdirSync(work, { recursive: true });
   mkdirSync(sd, { recursive: true, mode: 0o700 });
-  writeFileSync(join(sd, "settings.json"), `${JSON.stringify({ agents: { finPath: FIN }, fonts: { autoFetch: false } })}\n`);
+  writeFileSync(join(sd, "settings.json"), `${JSON.stringify(withAgentsOff({ agents: { finPath: FIN }, fonts: { autoFetch: false } }))}\n`);
   const resolveTo = (addresses) => writeFileSync(resolveFile, JSON.stringify(addresses));
   resolveTo(["127.0.0.1"]);
   // The fake harness: every run waits for an answer that never comes, so the root session can
@@ -192,30 +194,39 @@ export async function run() {
     const tree = `agent:${session.id}`;
     const markerFiles = (text) => filesHolding(join(sd, "plugins"), text);
     assertEqual(markerFiles("agent-one").length, 2, "the agent's temp and pluginData markers");
+    const pdata = (files) => files.filter((f) => f.startsWith(join(sd, "plugins", "pdata")));
     // A child's start changes the session tree: the tree's generation goes up, and the root's
-    // older-generation process, temp and pluginData are retired (the as-built stand-in for a
-    // narrowed credential, which is never narrowed in place).
+    // older-generation process and temp are retired (the as-built stand-in for a narrowed
+    // credential, which is never narrowed in place). The tree's pluginData stays: it is keyed
+    // by the tree's session, not by rights (arch D53, #310).
     const spawnedAt = generation(tree);
     const child = asAgent(session.id, ["agent", "spawn", "--role", "fixer", "--brief", "look at the cut"]);
     need(child.status === 0, `fin agent spawn: ${child.text} ${child.stderr}`);
     const childId = child.json.session.id ?? child.json.session;
     await waitSession(server, childId, ["running"]);
     need(generation(tree) > spawnedAt, "the child's start did not bump its tree's generation");
-    await waitFor("the root's older-generation process, temp and pluginData to go", () => !alive(agentSaw.pid) && markerFiles("agent-one").length === 0, 70_000, () => `: alive ${alive(agentSaw.pid)}, files ${JSON.stringify(markerFiles("agent-one"))}`, 100);
+    await waitFor("the root's older-generation process and temp to go", () => !alive(agentSaw.pid) && markerFiles("agent-one").length === 1, 70_000, () => `: alive ${alive(agentSaw.pid)}, files ${JSON.stringify(markerFiles("agent-one"))}`, 100);
+    assertEqual(pdata(markerFiles("agent-one")).length, 1, "the tree's pluginData marker stays");
     mkdirSync(join(other, "workspace", childId), { recursive: true });
     const childSaw = marker(asAgent(childId, [probe.id, "run", "--op", "marker"]), "the child's marker");
-    assertEqual({ ...childSaw, pid: undefined }, { ...nothing, pid: undefined }, "the child sees none of the person's marker");
+    // The child is of the root's tree: it reads the tree's pluginData, never the person's, and
+    // none of the root's memory or temp.
+    assertEqual({ ...childSaw, pid: undefined }, { ...nothing, data: "agent-one", pid: undefined }, "the child sees its tree's pluginData and nothing else");
     need(![first.pid, agentSaw.pid].includes(childSaw.pid), "the child ran in another caller's process");
-    // The root again, under the new generation: nothing of its retired state, a process of its own.
+    // The root again, under the new generation: nothing of its retired memory and temp, its
+    // tree's pluginData kept, a process of its own.
     const rootAgain = marker(asAgent(session.id, [probe.id, "run", "--op", "marker", "--set", "agent-two"]), "the root's marker after the bump");
-    assertEqual({ ...rootAgain, pid: undefined }, { ...nothing, pid: undefined }, "the root's retired memory, temp and pluginData are gone");
+    assertEqual({ ...rootAgain, pid: undefined }, { ...nothing, data: "agent-one", pid: undefined }, "the root's retired memory and temp are gone, its pluginData kept");
     need(![first.pid, agentSaw.pid, childSaw.pid].includes(rootAgain.pid), "the root ran in a retired or another caller's process");
     assertEqual(markerFiles("agent-two").length, 2, "the root's new temp and pluginData markers");
     const again = asPersonMarker();
     assertEqual([again.memory, again.tmp, again.data], ["person-one", "person-one", "person-one"], "the person still sees its own marker");
     const endedAt = generation(tree);
     await consoleCall(server, "agent.session.end", { sessionId: session.id });
-    await waitFor("the agent's process, temp and pluginData to go", () => !alive(rootAgain.pid) && markerFiles("agent-two").length === 0, 70_000, () => `: alive ${alive(rootAgain.pid)}, files ${JSON.stringify(markerFiles("agent-two"))}`, 100);
+    // Its process and temp go; its pluginData is never handed out again and goes at the next
+    // start, when no plugin process can be using it (#310).
+    await waitFor("the agent's process and temp to go", () => !alive(rootAgain.pid) && markerFiles("agent-two").length === 1, 70_000, () => `: alive ${alive(rootAgain.pid)}, files ${JSON.stringify(markerFiles("agent-two"))}`, 100);
+    assertEqual(pdata(markerFiles("agent-two")).length, 1, "the ended tree's pluginData waits for the next start");
     need(generation(tree) > endedAt, "the session's end did not bump its tree's generation");
     assertEqual(markerFiles("person-one").length, 2, "the person's markers stay");
     need(alive(again.pid), "the person's process was retired with the agent's");

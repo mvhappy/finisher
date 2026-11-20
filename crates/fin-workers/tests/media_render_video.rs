@@ -374,16 +374,33 @@ fn skip_refuses_by_severity() {
     assert_eq!(e.details["items"][0]["code"], "LAYER_UNAVAILABLE");
     assert_eq!(e.details["frame"], 30, "the first frame at 2 s");
     assert!(out_is_empty(&job));
-    // A clip whose source cannot be decoded: `CODEC_UNAVAILABLE` refuses too (a look skips it).
+    // A clip whose source cannot be decoded refuses too (a look skips it): the H.264 stub is
+    // `CODEC_UNAVAILABLE` where nothing decodes H.264 (Linux), and `MEDIA_CORRUPT` (its `avcC`
+    // is a stub) where Media Foundation (Windows, 6B-1 Task 8) or VideoToolbox (macOS, 6B-1
+    // Task 4) does.
     let fx = small(ClipSpec::default());
     let p = params(&fx, r("1"), r("3"), None);
     let job = fx.job(None);
     let e = run(&job, &p).error().clone();
-    assert_eq!(e.code, "CODEC_UNAVAILABLE", "{e:?}");
     // Spec §17's top-level shape, then where and what.
     assert_eq!(e.details["asset"], json!(fx.h264_id), "{e:?}");
-    assert_eq!(e.details["codec"], "h264");
-    assert_eq!(e.details["direction"], "decode");
+    let platform = if cfg!(windows) {
+        Some("mf-ms")
+    } else if cfg!(target_os = "macos") {
+        Some("videotoolbox")
+    } else {
+        None
+    };
+    if let (Some(backend), "MEDIA_CORRUPT") = (platform, e.code.as_str()) {
+        assert_eq!(
+            (&e.details["backend"], &e.details["box"]),
+            (&json!(backend), &json!("avcC"))
+        );
+    } else {
+        assert_eq!(e.code, "CODEC_UNAVAILABLE", "{e:?}");
+        assert_eq!(e.details["codec"], "h264");
+        assert_eq!(e.details["direction"], "decode");
+    }
     assert_eq!(
         (&e.details["frame"], &e.details["items"][0]["item"]),
         (&json!(30), &json!("c2"))

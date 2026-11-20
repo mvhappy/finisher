@@ -122,8 +122,12 @@ impl<'a, R: Read + Seek> Reader<'a, R> {
     }
 
     /// The headers of the boxes in `[from, to)`; trailing bytes too short for a header (zero
-    /// padding some writers add) are ignored.
+    /// padding some writers add) are ignored. A range starting past its end (a body shorter
+    /// than what the caller skips) is `MEDIA_CORRUPT`.
     pub fn children(&mut self, from: u64, to: u64, depth: u8) -> Result<Vec<BoxHeader>, CoreError> {
+        if from > to {
+            return Err(corrupt("a box body is cut short", from, "body"));
+        }
         let mut out = Vec::new();
         let mut at = from;
         while to - at >= 8 {
@@ -195,4 +199,22 @@ pub(crate) fn full_box_count(body: &[u8], h: &BoxHeader) -> Result<u32, CoreErro
             &h.name(),
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Cursor;
+
+    use super::*;
+
+    /// A range that starts past its end (a body shorter than the bytes a caller skips) is
+    /// refused, never walked.
+    #[test]
+    fn children_refuse_a_range_past_its_end() {
+        let mut file = Cursor::new(vec![0u8; 32]);
+        let mut rd = Reader::new(&mut file, Limits::default()).unwrap();
+        let e = rd.children(12, 8, 1).unwrap_err();
+        assert_eq!(e.code, "MEDIA_CORRUPT", "{e:?}");
+        assert!(rd.children(8, 8, 1).unwrap().is_empty());
+    }
 }

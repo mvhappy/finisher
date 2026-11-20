@@ -1,0 +1,298 @@
+// User path rules on file tools are normalised (readiness audit AGENT-5; spec agent §7.4, D2):
+// a `deny`/`ask` rule naming a file tool's path holds for every spelling of that path — `./`,
+// `//`, `..`, `~`, a link, case where the file system folds it — and for a search (Grep, Glob,
+// LS) rooted at or inside the rule's folder (never above it). A remembered deny is a rule like
+// any other.
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Rule, Session } from "@finisher/contracts";
+import { Effect } from "effect";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import type { PathEnv } from "../src/agent/cli-paths.ts";
+import { manualClock } from "../src/agent/clock.ts";
+import { providerPermissions } from "../src/agent/permissions.ts";
+import { remember } from "../src/agent/remember.ts";
+import type { RuleSource } from "../src/agent/rules.ts";
+import { PEOPLE } from "./support/runtime-doubles.ts";
+import { virtualFs } from "./support/virtual-fs.ts";
+
+const rule = (id: string, effect: Rule["effect"], command: string): Rule => ({ id, effect, command, layer: "local", source: "test", createdAt: 0 });
+const source = (rules: Rule[]): RuleSource => ({ layers: () => ({ rules, projects: new Map() }) });
+const session = (mode: Session["mode"] = "draft") => ({ id: "S1", projectId: "P1", mode, role: "editor", provider: "openrouter" }) as unknown as Session;
+
+let root: string;
+let proj: string;
+let ws: string;
+let home: string;
+
+beforeAll(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), "agent-path-rules-")));
+  proj = join(root, "proj");
+  ws = join(proj, "workspace", "S1");
+  home = join(root, "home");
+  for (const d of [join(ws, "secret"), join(ws, "sub"), join(root, "dir", "deep"), join(root, "other"), join(home, "keys")]) mkdirSync(d, { recursive: true });
+  for (const f of [join(ws, "secret", "a.txt"), join(ws, "notes.txt"), join(ws, ".env"), join(root, "dir", "x.txt"), join(root, "dir", "deep", "y.txt"), join(root, "other", "o.txt"), join(home, "keys", "k")]) writeFileSync(f, "x");
+  symlinkSync(join(root, "dir"), join(ws, "l"));
+  symlinkSync(join(root, "dir"), join(root, "alias"));
+});
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+const decide = (rules: Rule[], tool: string, input: unknown, o: { mode?: Session["mode"]; platform?: NodeJS.Platform | PathEnv; dirOf?: string | null } = {}) =>
+  Effect.runPromise(
+    providerPermissions({ rules: source(rules), dirOf: () => (o.dirOf === null ? undefined : (o.dirOf ?? proj)), home, ...(o.platform === undefined ? {} : { platform: o.platform }) }).decideProviderRequest(session(o.mode), { tool, input }),
+  );
+
+describe("AGENT-5: a deny rule on a file tool's path holds for every spelling", () => {
+  test("`//`, `./`, `..` and a link reach the same file: denied", async () => {
+    const rules = () => [rule("dir", "deny", `tool:Read(${root}/dir/*)`)];
+    for (const file_path of [
+      `${root}/dir/x.txt`,
+      `${root}//dir/x.txt`,
+      `${root}/dir/./x.txt`,
+      `${root}/other/../dir/x.txt`,
+      `${root}/dir/deep/../x.txt`,
+      "../../../dir/x.txt",
+      "l/x.txt",
+      `${ws}/l/deep/y.txt`,
+      `${root}/alias/x.txt`,
+    ]) {
+      expect(await decide(rules(), "Read", { file_path }), file_path).toBe("deny");
+    }
+    // Elsewhere stays allowed.
+    expect(await decide(rules(), "Read", { file_path: `${root}/other/o.txt` })).toBe("allow");
+    expect(await decide(rules(), "Read", { file_path: "notes.txt" })).toBe("allow");
+  });
+
+  test("a rule written with `~`, `..` or a link names the folder it resolves to", async () => {
+    expect(await decide([rule("k", "deny", "tool:Read(~/keys/*)")], "Read", { file_path: `${home}/keys/k` })).toBe("deny");
+    expect(await decide([rule("k", "deny", `tool:Read(${home}/keys/*)`)], "Read", { file_path: "~/keys/k" })).toBe("deny");
+    expect(await decide([rule("d", "deny", `tool:Read(${root}/other/../dir/*)`)], "Read", { file_path: `${root}/dir/x.txt` })).toBe("deny");
+    expect(await decide([rule("a", "deny", `tool:Read(${root}/alias/*)`)], "Read", { file_path: `${root}/dir/x.txt` })).toBe("deny");
+  });
+
+  test("a relative rule is the workspace's, as a relative path is", async () => {
+    const rules = () => [rule("s", "deny", "tool:Read(secret/*)")];
+    for (const file_path of ["secret/a.txt", "./secret/a.txt", "sub/../secret/a.txt", `${ws}/secret/a.txt`, `${ws}//secret//a.txt`]) {
+      expect(await decide(rules(), "Read", { file_path }), file_path).toBe("deny");
+    }
+    expect(await decide(rules(), "Read", { file_path: "notes.txt" })).toBe("allow");
+  });
+
+  test("a remembered deny (the card's raw command) holds for every spelling of its path", async () => {
+    const remembered = () => [rule("approval:A1", "deny", "tool:Read(./secret/a.txt)")];
+    for (const file_path of ["./secret/a.txt", "secret/a.txt", "sub/../secret/a.txt", `${ws}/secret/a.txt`]) {
+      expect(await decide(remembered(), "Read", { file_path }), file_path).toBe("deny");
+    }
+  });
+
+  test("a search rooted at or inside the rule's folder is denied (Grep, Glob, LS)", async () => {
+    const rules = () => [rule("dir", "deny", `tool:Read(${root}/dir/*)`)];
+    expect(await decide(rules(), "Grep", { pattern: "x", path: `${root}/dir` })).toBe("deny");
+    expect(await decide(rules(), "Grep", { pattern: "x", path: `${root}/dir/deep` })).toBe("deny");
+    expect(await decide(rules(), "Grep", { pattern: "x", path: "l/deep" })).toBe("deny");
+    expect(await decide(rules(), "Glob", { pattern: `${root}/dir/**/*.txt` })).toBe("deny");
+    expect(await decide(rules(), "Glob", { pattern: "**/*.txt", path: `${root}/alias` })).toBe("deny");
+    expect(await decide(rules(), "LS", { path: `${root}/dir/` })).toBe("deny");
+    // A search beside the folder is not.
+    expect(await decide(rules(), "Grep", { pattern: "x", path: `${root}/other` })).toBe("allow");
+    // A search rule of its own holds the same way.
+    expect(await decide([rule("g", "deny", `tool:Grep(${root}/dir/*)`)], "Grep", { pattern: "x", path: `${root}/dir/deep` })).toBe("deny");
+  });
+
+  test("a search rooted above the rule's folder is not matched (the stated residual, §7.4)", async () => {
+    const rules = () => [rule("dir", "deny", `tool:Read(${root}/dir/*)`)];
+    expect(await decide(rules(), "Grep", { pattern: "x", path: root })).toBe("allow");
+    expect(await decide(rules(), "Grep", { pattern: "x", path: "../../.." })).toBe("allow");
+    expect(await decide(rules(), "Glob", { pattern: `${root}/**/*.txt` })).toBe("allow");
+    expect(await decide(rules(), "LS", { path: `${root}/` })).toBe("allow");
+    // A literal prefix in the last segment names entries, not their folder.
+    expect(await decide([rule("s", "deny", `tool:Read(${root}/dir/de*)`)], "Grep", { pattern: "x", path: `${root}/dir` })).toBe("allow");
+    expect(await decide([rule("s", "deny", `tool:Read(${root}/dir/de*)`)], "Grep", { pattern: "x", path: `${root}/dir/deep` })).toBe("deny");
+  });
+
+  test("a single-file rule or a remembered deny leaves workspace searches alone", async () => {
+    for (const r of [rule("env", "deny", "tool:Read(./.env)"), rule("approval:A1", "deny", "tool:Read(./secret/a.txt)"), rule("abs", "deny", `tool:Read(${ws}/.env)`)]) {
+      for (const [tool, input] of [
+        ["Grep", { pattern: "x" }],
+        ["Grep", { pattern: "x", path: "." }],
+        ["Glob", { pattern: "**/*" }],
+        ["Glob", { pattern: "**/.env", path: ws }],
+        ["LS", {}],
+      ] as const) {
+        expect(await decide([r], tool, input), `${r.command} ${tool} ${JSON.stringify(input)}`).toBe("allow");
+      }
+    }
+    // The file itself is still denied, and a search rooted at it.
+    expect(await decide([rule("env", "deny", "tool:Read(./.env)")], "Read", { file_path: ".env" })).toBe("deny");
+    expect(await decide([rule("env", "deny", "tool:Read(./.env)")], "Grep", { pattern: "x", path: ".env" })).toBe("deny");
+  });
+
+  test("a Grep rule written on its search text does not deny every search", async () => {
+    for (const command of ["tool:Grep(password)", "tool:Grep(password*)"]) {
+      expect(await decide([rule("g", "deny", command)], "Grep", { pattern: "TODO" }), command).toBe("allow");
+      expect(await decide([rule("g", "deny", command)], "Grep", { pattern: "TODO", path: "sub" }), command).toBe("allow");
+    }
+    // Its text still matches as text (permissions.ts).
+    expect(await decide([rule("g", "deny", "tool:Grep(password)")], "Grep", { pattern: "password" })).toBe("deny");
+  });
+
+  test("a leading-* rule never matches a search", async () => {
+    const rules = () => [rule("env", "deny", "tool:Read(**/.env)")];
+    expect(await decide(rules(), "Read", { file_path: `${ws}/.env` })).toBe("deny");
+    for (const input of [{ pattern: "x" }, { pattern: "x", path: `${ws}/.env` }, { pattern: "x", path: root }]) {
+      expect(await decide(rules(), "Grep", input), JSON.stringify(input)).toBe("allow");
+    }
+    expect(await decide(rules(), "Glob", { pattern: "**/.env" })).toBe("allow");
+  });
+
+  test("a path that does not normalise is never allowed past a path rule of its family", async () => {
+    expect(await decide([rule("dir", "deny", `tool:Read(${root}/dir/*)`)], "Read", { file_path: "a\0b" })).toBe("deny");
+    expect(await decide([rule("dir", "ask", `tool:Read(${root}/dir/*)`)], "Read", { file_path: "a\0b" })).toEqual({ ask: "dir" });
+    expect(await decide([rule("dir", "deny", `tool:Read(${root}/dir/*)`)], "Read", { file_path: "x" }, { dirOf: null })).toBe("deny");
+    // With no path rule, nothing changes.
+    expect(await decide([], "Read", { file_path: "a\0b" })).toBe("allow");
+  });
+});
+
+describe("AGENT-5: write rules", () => {
+  test("an ask on a write path holds for every spelling and every write tool", async () => {
+    const rules = () => [rule("w", "ask", `tool:Write(${root}/dir/*)`)];
+    expect(await decide(rules(), "Write", { file_path: `${root}/dir/../dir/n.txt` })).toEqual({ ask: "w" });
+    expect(await decide(rules(), "Write", { file_path: "l/n.txt" })).toEqual({ ask: "w" });
+    expect(await decide(rules(), "Edit", { file_path: `${root}/dir/x.txt` })).toEqual({ ask: "w" });
+    expect(await decide(rules(), "NotebookEdit", { notebook_path: `${root}//dir/n.ipynb` })).toEqual({ ask: "w" });
+    expect(await decide(rules(), "Write", { file_path: "notes.txt" })).toBe("allow");
+    // A write rule is not a read rule.
+    expect(await decide(rules(), "Read", { file_path: `${root}/dir/x.txt` })).toBe("allow");
+  });
+
+  test("a deny on a write path denies an alias of it", async () => {
+    const rules = () => [rule("w", "deny", "tool:Edit(secret/*)")];
+    expect(await decide(rules(), "Write", { file_path: `${ws}/./secret/a.txt` })).toBe("deny");
+    expect(await decide(rules(), "MultiEdit", { file_path: "sub/../secret/a.txt" })).toBe("deny");
+  });
+});
+
+describe("AGENT-5: case, where the file system folds it", () => {
+  test("macOS: a rule's folder in another case is the same folder", async () => {
+    const env = virtualFs("darwin", { "/Users/u/Secret/a.txt": "file", "/p/workspace/S1/n.txt": "file" });
+    const rules = () => [rule("s", "deny", "tool:Read(/Users/u/Secret/*)")];
+    for (const file_path of ["/users/u/secret/a.txt", "/USERS/U/SECRET/A.TXT", "/Users/u/Secret/a.txt"]) {
+      expect(await decide(rules(), "Read", { file_path }, { platform: env, dirOf: "/p" }), file_path).toBe("deny");
+    }
+    expect(await decide(rules(), "Grep", { pattern: "x", path: "/USERS/U/SECRET" }, { platform: env, dirOf: "/p" })).toBe("deny");
+    expect(await decide(rules(), "Grep", { pattern: "x", path: "/USERS" }, { platform: env, dirOf: "/p" })).toBe("allow");
+  });
+
+  test("Windows: case and separators fold", async () => {
+    const env = virtualFs("win32", { "C:\\Data\\Secret\\a.txt": "file", "C:\\p\\workspace\\S1\\n.txt": "file" });
+    const rules = () => [rule("s", "deny", "tool:Read(C:\\Data\\Secret\\*)")];
+    for (const file_path of ["c:\\data\\secret\\a.txt", "C:/DATA/SECRET/a.txt", "C:\\Data\\Other\\..\\Secret\\a.txt"]) {
+      expect(await decide(rules(), "Read", { file_path }, { platform: env, dirOf: "C:\\p" }), file_path).toBe("deny");
+    }
+  });
+
+  test("Linux: case is a different file", async () => {
+    // Over Linux's file system whatever the host's (a case-insensitive APFS folds `DIR` into `dir`, #261).
+    const env = virtualFs("linux", { "/data/dir/x.txt": "file", "/data/DIR/x.txt": "file", "/p/workspace/S1/n.txt": "file" });
+    expect(await decide([rule("dir", "deny", "tool:Read(/data/dir/*)")], "Read", { file_path: "/data/DIR/x.txt" }, { platform: env, dirOf: "/p" })).toBe("allow");
+    expect(await decide([rule("dir", "deny", "tool:Read(/data/dir/*)")], "Read", { file_path: "/data/dir/x.txt" }, { platform: env, dirOf: "/p" })).toBe("deny");
+  });
+});
+
+describe("Batch M review: Windows, Codex patches, cards, cost", () => {
+  test("Windows: `/` after the first `*` is a separator too", async () => {
+    const env = virtualFs("win32", { "C:\\Data\\Secret\\a.txt": "file", "C:\\p\\workspace\\S1\\src\\x\\a.txt": "file" });
+    const o = { platform: env, dirOf: "C:\\p" } as const;
+    expect(await decide([rule("d", "deny", "tool:Read(C:/Data/*/a.txt)")], "Read", { file_path: "C:\\Data\\Secret\\a.txt" }, o)).toBe("deny");
+    expect(await decide([rule("d", "deny", "tool:Read(C:/Data/*/a.txt)")], "Read", { file_path: "c:/data/secret/A.TXT" }, o)).toBe("deny");
+    for (const file_path of ["src\\x\\a.txt", "src/x/a.txt", "C:\\p\\workspace\\S1\\src\\x\\a.txt"]) {
+      expect(await decide([rule("s", "deny", "tool:Read(src/*/a.txt)")], "Read", { file_path }, o), file_path).toBe("deny");
+    }
+    expect(await decide([rule("s", "deny", "tool:Read(src/*/a.txt)")], "Read", { file_path: "src\\x\\b.txt" }, o)).toBe("allow");
+  });
+
+  const patch = (...changes: Array<[string, { type: "add" | "delete" } | { type: "update"; move_path: string | null }]>) => ({ changes: changes.map(([path, kind]) => ({ path, kind, diff: "" })) });
+
+  test("Codex apply_patch: every path of the patch is a write", async () => {
+    // An unrelated deny leaves a patch alone (it used to fail closed against every write rule).
+    const etc = () => [rule("etc", "deny", "tool:Write(/etc/*)")];
+    expect(await decide(etc(), "apply_patch", patch([`${ws}/notes.txt`, { type: "update", move_path: null }], ["new.txt", { type: "add" }]))).toBe("allow");
+    // Any path denied denies the patch; a move into a denied folder too.
+    const dir = () => [rule("dir", "deny", `tool:Edit(${root}/dir/*)`)];
+    expect(await decide(dir(), "apply_patch", patch(["notes.txt", { type: "update", move_path: null }], [`${root}/dir/x.txt`, { type: "delete" }]))).toBe("deny");
+    expect(await decide(dir(), "apply_patch", patch(["notes.txt", { type: "update", move_path: "l/moved.txt" }]))).toBe("deny");
+    expect(await decide(dir(), "apply_patch", patch(["notes.txt", { type: "update", move_path: "sub/moved.txt" }]))).toBe("allow");
+    // Any path asked asks.
+    expect(await decide([rule("s", "ask", "tool:Write(secret/*)")], "apply_patch", patch(["notes.txt", { type: "add" }], ["./secret/b.txt", { type: "add" }]))).toEqual({ ask: "s" });
+    // A path that does not normalise, or a patch naming none, still fails closed.
+    expect(await decide(dir(), "apply_patch", patch(["notes.txt", { type: "add" }], ["a\0b", { type: "add" }]))).toBe("deny");
+    expect(await decide(dir(), "apply_patch", { changes: [] })).toBe("deny");
+    expect(await decide(dir(), "apply_patch", { changes: [{ path: 7, kind: { type: "add" } }] })).toBe("deny");
+  });
+
+  test("a fail-closed path rule's card carries the request's text, never a bare tool name", async () => {
+    const explain = (rules: Rule[], tool: string, input: unknown, dirOf: string | null = proj) =>
+      Effect.runPromise(providerPermissions({ rules: source(rules), dirOf: () => dirOf ?? undefined, home }).explain(session(), { tool, input }));
+    expect(await explain([rule("dir", "ask", `tool:Read(${root}/dir/*)`)], "Read", { file_path: "a\0b" })).toMatchObject({ decision: "ask", rule: "dir", command: "tool:Read(a\0b)" });
+    expect(await explain([rule("dir", "deny", `tool:Read(${root}/dir/*)`)], "Read", { file_path: "x" }, null)).toMatchObject({ decision: "deny", command: "tool:Read(x)" });
+    expect(await explain([rule("dir", "ask", `tool:Write(${root}/dir/*)`)], "Write", { content: "x" })).toMatchObject({ decision: "ask", command: 'tool:Write({"content":"x"})' });
+  });
+
+  test("a bare tool-name command is never remembered", () => {
+    const deps = { ruleStore: undefined as never, sessions: { get: () => session() }, dirOf: () => proj, audit: undefined as never, clock: manualClock(0) };
+    for (const command of ["tool:Read", "tool:apply_patch", "tool:Bash"]) {
+      const a = { id: "A1", sessionId: "S1", kind: "provider", status: "open", subject: { command }, argsHash: "h", requestedAt: 0, expiresAt: 1 } as const;
+      for (const decision of ["allow", "deny"] as const) {
+        expect(() => remember(deps, a, decision, "projectLocal", PEOPLE), command).toThrow(expect.objectContaining({ code: "INVALID_REQUEST", details: expect.objectContaining({ reason: "notExact" }) }));
+      }
+    }
+  });
+
+  test("500 path rules: each rule's folder is resolved once, not on every decision", async () => {
+    const entries: Record<string, "file"> = { "/p/workspace/S1/n.txt": "file" };
+    for (let i = 0; i < 500; i++) entries[`/data/r${i}/f`] = "file";
+    const base = virtualFs("linux", entries);
+    let calls = 0;
+    const env: PathEnv = { ...base, realpath: (p) => (calls++, base.realpath(p)) };
+    const rules = Array.from({ length: 500 }, (_, i) => rule(`r${i}`, "deny", `tool:Read(/data/r${i}/*)`));
+    const pp = providerPermissions({ rules: source(rules), dirOf: () => "/p", home, platform: env });
+    const run = (file_path: string) => Effect.runPromise(pp.decideProviderRequest(session(), { tool: "Read", input: { file_path } }));
+    expect(await run("/data/r499/f")).toBe("deny");
+    // The first decision a path rule takes resolves every rule's folder (`//`: the text rule does not decide first).
+    expect(await run("/data//r499/f")).toBe("deny");
+    expect(calls).toBeGreaterThanOrEqual(500);
+    calls = 0;
+    const times: number[] = [];
+    for (let i = 0; i < 21; i++) {
+      const t0 = performance.now();
+      expect(await run("/p/workspace/S1/n.txt")).toBe("allow");
+      times.push(performance.now() - t0);
+    }
+    // Only the request's own spelling touches the file system now (a few calls per decision).
+    expect(calls / 21).toBeLessThan(5);
+    const median = times.sort((a, b) => a - b)[10]!;
+    console.log(`500 path rules, warm: median ${median.toFixed(2)} ms per decision`);
+    // About 2 ms on an idle machine; the bound leaves room for a loaded one.
+    expect(median).toBeLessThan(20);
+  });
+
+  test("a rule folder on a mount that never answers does not hold the decision: its lexical form is used", async () => {
+    const base = virtualFs("linux", { "/mnt/off/x": "file", "/p/workspace/S1/n.txt": "file" });
+    // The rule's folder never answers (a request path whose probe never answers fails closed
+    // instead, `path-probe.ts`, `agent-lift-cost.test.ts`).
+    const env: PathEnv = { ...base, realpathAsync: (p) => (p.replace(/\/+$/, "") === "/mnt/off" ? new Promise<string>(() => {}) : Promise.resolve(base.realpath(p))) };
+    const pp = providerPermissions({ rules: source([rule("off", "deny", "tool:Read(/mnt/off/*)")]), dirOf: () => "/p", home, platform: env });
+    const run = (file_path: string) => Effect.runPromise(pp.decideProviderRequest(session(), { tool: "Read", input: { file_path } }));
+    // `//` so that the rule's text does not match first: the path rule decides.
+    let t0 = performance.now();
+    expect(await run("/mnt//off/x")).toBe("deny");
+    expect(performance.now() - t0).toBeLessThan(1000);
+    // The pending resolution is not waited for again.
+    t0 = performance.now();
+    expect(await run("/mnt//off/x")).toBe("deny");
+    expect(await run("/p/workspace/S1/n.txt")).toBe("allow");
+    expect(performance.now() - t0).toBeLessThan(50);
+  });
+});

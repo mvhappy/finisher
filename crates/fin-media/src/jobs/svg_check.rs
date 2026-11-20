@@ -43,13 +43,15 @@ pub const SVG_CHECKS_FILE: &str = "in/svg-checks.json";
 /// [`SvgChecks::version`].
 pub const SVG_CHECKS_VERSION: u32 = 1;
 
-/// `media.svgCheck` v1: check the SVG in `in/svg.svg`, whose probe fingerprint is
-/// `fingerprint` (the identity the host caches the verdict under; the worker answers the
-/// bytes' BLAKE3 beside it).
+/// `media.svgCheck` v2: check the SVG in `in/svg.svg`, whose BLAKE3 is `blake3` (the identity
+/// the host keeps the verdict and dedupes the job under, 6D Decision 29; v1 had none; the worker
+/// refuses other bytes and answers it again) and whose probe fingerprint is `fingerprint`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SvgCheckParams {
     pub fingerprint: String,
+    /// The BLAKE3 (hex) of the whole input, as the host staged it.
+    pub blake3: String,
 }
 
 /// What a passing check answers.

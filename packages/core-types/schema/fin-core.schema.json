@@ -294,8 +294,15 @@
     },
     "AgentInput": {
       "additionalProperties": false,
-      "description": "A CLI agent session (spec §8.1, §8.5, §8.6; plan 7C Decision 6).",
+      "description": "A CLI agent session (spec §8.1, §8.5, §8.6; plan 7C Decision 6, 7D Task 19).",
       "properties": {
+        "cliHome": {
+          "description": "The CLI's own home (spec §8.6.3, plan 7D Task 19): Claude Code's `~/.claude/` (or\n`$CLAUDE_CONFIG_DIR`) and `~/.claude.json`, Codex's `~/.codex/` (or `$CODEX_HOME`), read\nand written. Set only on the CLI process's own input (the adapters' CLI spawn and\ndetection's), never on a process Finisher's shell starts: each root is lifted from\n`deny_read` for that process alone. Never on Windows until owner question O10 is answered.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "fin": {
           "$ref": "#/$defs/FinEndpoint"
         },
@@ -337,14 +344,6 @@
         },
         "sharedDir": {
           "description": "`<projectDir>/workspace/shared`; written only outside `plan` mode.",
-          "type": "string"
-        },
-        "signInHome": {
-          "description": "Detection's host sandbox only (plan 7D Decision 19; Claude Code, `host-<ULID>`, `plan`,\nno `fin`, not Windows): `<serverData>/providers/claudeCode/home`, **read only** (`auth\nstatus` reads the account's profile there); the store inside it stays read-write.",
-          "type": "string"
-        },
-        "signInStore": {
-          "description": "The harness's sign-in store, inside `<serverData>/providers/<harness>/home/` (spec\n§8.6): read and written in place (a file, or Claude Code's `store/` directory).",
           "type": "string"
         },
         "toolchains": {
@@ -1690,6 +1689,13 @@
           },
           "type": "array"
         },
+        "decodeProfiles": {
+          "description": "The profiles beyond the base one it also decodes (of the codecs in `decode`); every\nencoder encodes the base profile only.",
+          "items": {
+            "$ref": "#/$defs/AudioProfile"
+          },
+          "type": "array"
+        },
         "encode": {
           "items": {
             "$ref": "#/$defs/AudioCodec"
@@ -1704,7 +1710,8 @@
         "name",
         "class",
         "decode",
-        "encode"
+        "encode",
+        "decodeProfiles"
       ],
       "type": "object"
     },
@@ -1736,7 +1743,7 @@
       ]
     },
     "AudioCodecCaps": {
-      "description": "One audio codec on this machine: the build's audio backends (6C) that serve it, with\nguidance for a gap (OS AAC on macOS and Windows: 6C Tasks 15–17).",
+      "description": "One audio codec (and profile, when the row is about one: HE-AAC) on this machine: the\nbuild's audio backends (6C) that serve it, with guidance for a gap (6C Tasks 15–17).",
       "properties": {
         "backends": {
           "items": {
@@ -1758,6 +1765,14 @@
             "$ref": "#/$defs/Guidance"
           },
           "type": "array"
+        },
+        "profile": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/AudioProfile"
+            }
+          ],
+          "description": "Absent: the codec as a whole (AAC: AAC-LC)."
         }
       },
       "required": [
@@ -1769,7 +1784,7 @@
       "type": "object"
     },
     "AudioCodecEntry": {
-      "description": "One audio codec on this machine (none before 6C: the rows carry the guidance).",
+      "description": "One audio codec (and profile, for HE-AAC) on this machine.",
       "properties": {
         "backends": {
           "items": {
@@ -1791,6 +1806,14 @@
             "$ref": "#/$defs/GuidanceEntry"
           },
           "type": "array"
+        },
+        "profile": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Name"
+            }
+          ],
+          "description": "The profile the row is about (`MEDIA_PROFILES`: `heAac`); absent, the codec as a whole."
         }
       },
       "required": [
@@ -1986,6 +2009,16 @@
         "items"
       ],
       "type": "object"
+    },
+    "AudioProfile": {
+      "description": "An audio codec profile a capability row is about, beyond the codec's base one (a row without\none is the codec as a whole: for AAC, AAC-LC).",
+      "oneOf": [
+        {
+          "const": "heAac",
+          "description": "HE-AAC and HE-AAC v2 (SBR, PS): decoded by the OS codec on macOS (AudioToolbox), by the\ncodec plugin on Linux (6C Decision 9).",
+          "type": "string"
+        }
+      ]
     },
     "AudioSpec": {
       "additionalProperties": false,
@@ -3585,6 +3618,12 @@
                 "$ref": "#/$defs/Op"
               },
               "type": "array"
+            },
+            "schemaVersion": {
+              "description": "The model schema the ops are written in: the plugin's own fin-core (or core-types),\nwhich the SDKs stamp (audit PLUG-1). The host accepts its own schema and an older\none whose steps up are identities for client ops, as for a client's transaction;\nany other is `SCHEMA_VERSION`. Absent: the host's own.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
             }
           },
           "required": [
@@ -3631,7 +3670,7 @@
         },
         {
           "const": "data",
-          "description": "The command returned data, or a dry run validated its transaction.",
+          "description": "The command returned data, a dry run validated its transaction, or the transaction had\nno ops (a no-op: nothing was committed).",
           "type": "string"
         }
       ]
@@ -4073,7 +4112,7 @@
       "type": "object"
     },
     "ContributionKind": {
-      "description": "Every key of spec §4.2, consumed or not.",
+      "description": "Every key of spec §4.2, consumed or not. The UI kinds sit under `contributes.ui`, one key\nper surface (first-class spec §3.13, §5.3), and are named `ui.<surface>`; `fileCommands`\nreplaced the cut `importers` (§3.11; audit PLUG-6).",
       "enum": [
         "fontCatalogs",
         "captionStyles",
@@ -4097,10 +4136,19 @@
         "qaProfiles",
         "duckingRules",
         "editPresets",
-        "ui",
+        "ui.surfaces",
+        "ui.inspectors",
+        "ui.overlays",
+        "ui.railItems",
+        "ui.menus",
+        "ui.keybindings",
+        "ui.keymaps",
+        "ui.themes",
+        "ui.layouts",
+        "ui.panels",
         "agentProviders",
         "slots",
-        "importers",
+        "fileCommands",
         "embedders"
       ],
       "type": "string"
@@ -6079,7 +6127,7 @@
               "type": "string"
             },
             "kv": {
-              "const": 3,
+              "const": 4,
               "type": "integer"
             },
             "payload": {
@@ -7457,7 +7505,7 @@
       "oneOf": [
         {
           "const": "pluginData",
-          "description": "The caller's plugin data directory (spec §5.1): `<server-data>/plugins/data/<id>/<projectId|_>/`\nfor uniform `person`/`system` rights, else `plugins/authdata/<id>/<projectId|_>/<authorityKey>/`.\n`workspace` is not in v1.",
+          "description": "The caller's plugin data directory (spec §5.1):\n`<server-data>/plugins/pdata/<id>/<projectId|_>/<holder>/`, one per holder (arch D53).\n`workspace` is not in v1.",
           "type": "string"
         }
       ]
@@ -8201,6 +8249,17 @@
       ],
       "type": "object"
     },
+    "HookHarness": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Harness"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "description": "The session's harness as the hook protocol carries it: one this build knows, or a newer\nhost's kept as sent (review of audit PLUG-1: a new harness must not fail an older plugin's\ndecode, which would fail its blocking hooks closed). fin-core's [`Harness`] stays closed."
+    },
     "HookInput": {
       "additionalProperties": false,
       "description": "A hook command (spec §8.10; plan 7C Decision 7).",
@@ -8252,6 +8311,17 @@
         "home"
       ],
       "type": "object"
+    },
+    "HookMode": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AgentMode"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "description": "The session's mode as the hook protocol carries it: as [`HookHarness`], for [`AgentMode`]."
     },
     "HookOnTimeout": {
       "description": "What a hook's timeout or other failure answers (Decision 3; `HookSpec.onTimeout` in\n`@finisher/contracts` for a command hook, `HookContribution.onTimeout` for a\nplugin handler).",
@@ -8397,13 +8467,13 @@
       "description": "The session an event belongs to.",
       "properties": {
         "harness": {
-          "$ref": "#/$defs/Harness"
+          "$ref": "#/$defs/HookHarness"
         },
         "id": {
           "type": "string"
         },
         "mode": {
-          "$ref": "#/$defs/AgentMode"
+          "$ref": "#/$defs/HookMode"
         },
         "role": {
           "description": "The session's role name.",
@@ -13548,7 +13618,7 @@
       "type": "object"
     },
     "MediaCapabilitiesEvent": {
-      "description": "`media.capabilities` (`kv` 3, 6B-1 plan Decision 19; 6D): once per server run, what the media\nworker can decode and encode per codec, profile and bit depth (with the guidance codes of\nevery gap), its audio rows, the encoders that passed their test clip with their session\nlimits and adapters, the GPU it draws on (with how it was chosen and whether it was pinned)\nand the sandbox it runs in. `kv` 1 (6A) and 2 (6B-1, no choice or pin) are gone, as\n`job.done` 1 went: no upcaster.",
+      "description": "`media.capabilities` (`kv` 4, 6B-1 plan Decision 19; 6D; 6C: audio profile rows): once per server run, what the media\nworker can decode and encode per codec, profile and bit depth (with the guidance codes of\nevery gap), its audio rows, the encoders that passed their test clip with their session\nlimits and adapters, the GPU it draws on (with how it was chosen and whether it was pinned)\nand the sandbox it runs in. `kv` 1 (6A) and 2 (6B-1, no choice or pin) are gone, as\n`job.done` 1 went: no upcaster.",
       "properties": {
         "audio": {
           "items": {
@@ -15829,6 +15899,171 @@
       ],
       "description": "A parameter value: finite numbers round-trip bit for bit through stored JSON (serde_json's\n`float_roundtrip`). Times, rationals, colours (`#rrggbb[aa]`) and enum values are text; an\nasset reference is `{\"asset\": id}`, so every id a value carries is found without the\nregistry (plan 4C Decision 24)."
     },
+    "PatchKind": {
+      "description": "The kinds of entity a patch upserts or removes, in the order a patch lists them.",
+      "enum": [
+        "asset",
+        "bin",
+        "style",
+        "timeline",
+        "track",
+        "item"
+      ],
+      "type": "string"
+    },
+    "PatchProject": {
+      "description": "The project's own fields: a `Project` without its assets, bins and styles (entities of their\nown) and with its timelines as ids, the main one first.",
+      "properties": {
+        "fonts": {
+          "$ref": "#/$defs/Fonts"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "rate": {
+          "$ref": "#/$defs/Rational"
+        },
+        "schemaVersion": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "timelines": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "schemaVersion",
+        "rate",
+        "timelines"
+      ],
+      "type": "object"
+    },
+    "PatchRecord": {
+      "description": "One committed record as a patch (`patches.subscribe`'s element): `rev` and `txId` let a\nclient match its own commit; `branch` is the branch that holds the record (an ancestor's\nbelow a fork, as `CommittedTx.tx.branch`); `kind` is the record's kind, omitted for an\n`edit`. A `resync` record carries no values: its patch was too large to send, and the\nclient reads `snapshot.get` instead. Empty parts are omitted.",
+      "properties": {
+        "author": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/RecordKind"
+        },
+        "project": {
+          "$ref": "#/$defs/PatchProject"
+        },
+        "removes": {
+          "items": {
+            "$ref": "#/$defs/Removed"
+          },
+          "type": "array"
+        },
+        "resync": {
+          "type": "boolean"
+        },
+        "rev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "txId": {
+          "type": "string"
+        },
+        "upserts": {
+          "items": {
+            "$ref": "#/$defs/Upsert"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "rev",
+        "txId",
+        "author",
+        "branch"
+      ],
+      "type": "object"
+    },
+    "PatchTimeline": {
+      "description": "A `Timeline` without its tracks (the upsert lists their ids): the same fields, the same JSON.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "markers": {
+          "items": {
+            "$ref": "#/$defs/Marker"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "rate": {
+          "$ref": "#/$defs/Rational"
+        },
+        "resolution": {
+          "$ref": "#/$defs/Resolution"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "rate",
+        "resolution"
+      ],
+      "type": "object"
+    },
+    "PatchTrack": {
+      "description": "A `Track` without its items (the upsert lists their ids): the same fields, the same JSON.",
+      "properties": {
+        "gain": {
+          "description": "Decibels.",
+          "format": "double",
+          "type": "number"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/TrackKind"
+        },
+        "lock": {
+          "type": "boolean"
+        },
+        "mute": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "solo": {
+          "type": "boolean"
+        },
+        "transitions": {
+          "items": {
+            "$ref": "#/$defs/Transition"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "name"
+      ],
+      "type": "object"
+    },
     "PcmDecoder": {
       "additionalProperties": false,
       "description": "The backend that decoded the source, and its class.",
@@ -16883,7 +17118,7 @@
           "type": "boolean"
         },
         "ops": {
-          "description": "The proposed ops (dry run, conflict).",
+          "description": "The proposed ops (dry run, conflict, a transaction with no ops: `[]`).",
           "items": {
             "$ref": "#/$defs/Op"
           },
@@ -16893,7 +17128,7 @@
           "$ref": "#/$defs/CommandOutcome"
         },
         "rev": {
-          "description": "The committed revision; for a dry run or a conflict, the revision the plugin saw.",
+          "description": "The committed revision; for a dry run, a conflict or a transaction with no ops, the\nrevision the plugin saw.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -16974,7 +17209,7 @@
       "description": "Directories the plugin may use, as absolute paths on the host.",
       "properties": {
         "data": {
-          "description": "The caller's `pluginData` directory, only when `fs pluginData` is granted (spec §5.1):\n`plugins/data/@pub/name/<projectId|_>/` for uniform `person`/`system` rights, else\n`plugins/authdata/@pub/name/<projectId|_>/<authorityKey>/`.",
+          "description": "The caller's `pluginData` directory, only when `fs pluginData` is granted (spec §5.1):\n`plugins/pdata/@pub/name/<projectId|_>/<holder>/`, the holder being the server's owner\n(people and host work), the caller's agent session tree, or its credential (arch D53).",
           "type": "string"
         },
         "input": {
@@ -19949,6 +20184,22 @@
       ],
       "type": "object"
     },
+    "Removed": {
+      "description": "An entity the change took out.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/PatchKind"
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ],
+      "type": "object"
+    },
     "RenderFacts": {
       "description": "What `renderFacts` answers for `[from, to)` of a timeline at `rev`.",
       "properties": {
@@ -22348,14 +22599,19 @@
     },
     "SvgCheckParams": {
       "additionalProperties": false,
-      "description": "`media.svgCheck` v1: check the SVG in `in/svg.svg`, whose probe fingerprint is\n`fingerprint` (the identity the host caches the verdict under; the worker answers the\nbytes' BLAKE3 beside it).",
+      "description": "`media.svgCheck` v2: check the SVG in `in/svg.svg`, whose BLAKE3 is `blake3` (the identity\nthe host keeps the verdict and dedupes the job under, 6D Decision 29; v1 had none; the worker\nrefuses other bytes and answers it again) and whose probe fingerprint is `fingerprint`.",
       "properties": {
+        "blake3": {
+          "description": "The BLAKE3 (hex) of the whole input, as the host staged it.",
+          "type": "string"
+        },
         "fingerprint": {
           "type": "string"
         }
       },
       "required": [
-        "fingerprint"
+        "fingerprint",
+        "blake3"
       ],
       "type": "object"
     },
@@ -22522,6 +22778,99 @@
         "permissionsDigest",
         "manifestSha256",
         "bytesUnpacked"
+      ],
+      "type": "object"
+    },
+    "TemplateCheckParams": {
+      "additionalProperties": false,
+      "description": "`media.templateCheck` v2: check the dotLottie in `in/template.lottie`, whose BLAKE3 is\n`blake3` (the identity the host keeps the verdict and dedupes the job under; v1 had none) and\nwhose probe fingerprint is `fingerprint` (for errors). `asset`: the asset id the commit gate\nchecks it for (absent for `asset.probe`: no id yet), for its errors.",
+      "properties": {
+        "asset": {
+          "type": "string"
+        },
+        "blake3": {
+          "description": "The BLAKE3 (hex) of the whole input, as the host staged it: the worker refuses other bytes.",
+          "type": "string"
+        },
+        "fingerprint": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "fingerprint",
+        "blake3"
+      ],
+      "type": "object"
+    },
+    "TemplateCheckResult": {
+      "description": "What a passing check answers.",
+      "properties": {
+        "blake3": {
+          "description": "BLAKE3 of the bytes checked (hex): the params' (the worker refuses other bytes), answered so\nthe host keeps a pass only under the key it names.",
+          "type": "string"
+        },
+        "frames": {
+          "description": "The frames drawn ([`TEMPLATE_CHECK_FRAMES`]).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "millis": {
+          "description": "Wall time of the check inside the worker (read, load, frames).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "peakRssBytes": {
+          "description": "The worker's own resident high-water mark when it answered (`ru_maxrss`), as\n`media.svgCheck`'s: where memory is only sampled (macOS), finisherd keeps a pass only when\nthis is at most half the sampler's limit. None on Windows.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "blake3",
+        "frames",
+        "millis"
+      ],
+      "type": "object"
+    },
+    "TemplateChecked": {
+      "additionalProperties": false,
+      "description": "One passing template check, as the look needs it: the BLAKE3 a check last passed for the\nfingerprint.",
+      "properties": {
+        "blake3": {
+          "type": "string"
+        },
+        "fingerprint": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "fingerprint",
+        "blake3"
+      ],
+      "type": "object"
+    },
+    "TemplateChecks": {
+      "additionalProperties": false,
+      "description": "`in/template-checks.json` of a `media.look`: the passing checks of the manifest's template\nassets. A template asset whose fingerprint is not listed (or whose bytes' BLAKE3 differs) is\nskipped `TEMPLATE_UNCHECKED {reason: noVerdict|otherBytes}` (only `noVerdict` retryable), never\nloaded. A missing file lists nothing.",
+      "properties": {
+        "checks": {
+          "items": {
+            "$ref": "#/$defs/TemplateChecked"
+          },
+          "type": "array"
+        },
+        "version": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "checks"
       ],
       "type": "object"
     },
@@ -24579,6 +24928,153 @@
         "noMeasurer"
       ],
       "type": "string"
+    },
+    "Upsert": {
+      "description": "One entity's whole value after a change, tagged by `kind`. An item names its track, a track\nits timeline; a track lists its items and a timeline its tracks by id, in order.",
+      "oneOf": [
+        {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "asset",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Asset"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "bin",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Bin"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "style",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/CaptionStyle"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "timeline",
+              "type": "string"
+            },
+            "tracks": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "value": {
+              "$ref": "#/$defs/PatchTimeline"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "value",
+            "tracks"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "track",
+              "type": "string"
+            },
+            "timeline": {
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/PatchTrack"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "timeline",
+            "value",
+            "items"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "item",
+              "type": "string"
+            },
+            "track": {
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Item"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "track",
+            "value"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "ValidationReport": {
       "description": "`validateManifest`: the manifest when valid, else every violation.",

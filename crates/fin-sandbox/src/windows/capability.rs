@@ -13,7 +13,6 @@
 //! | container `finisher-plugin-<hash>` | one plugin in one project | its store directory, its models |
 //! | `finisher-session-<sessionId>` | one agent session | its session directory and workspace |
 //! | `finisher-toolchain` | every `agent`, `hook` and `plugin` process | the toolchain roots (read, execute), once |
-//! | `finisher-signin-<harness>` | the agents of a harness with a sign-in store | the store directory |
 //! | `finisher-hook-<hash>` | one hook call | its private temp |
 //! | `finisher-job-<jobId>` | a cold worker | its job's `in/`, `out/`, temp and sources |
 //! | `finisher-worker-<name>` | a warm worker | its own directory (plan Decision 19) |
@@ -147,13 +146,6 @@ pub fn session(session_id: &str) -> Result<String, String> {
         format!("finisher-session-{session_id}"),
         MAX_CAPABILITY_NAME,
     )
-}
-
-/// The capability of a harness's sign-in store (S9 point 12: one static capability per
-/// harness, granted on the store alone).
-pub fn sign_in(harness: &str) -> Result<String, String> {
-    check_component("harness", harness)?;
-    bounded(format!("finisher-signin-{harness}"), MAX_CAPABILITY_NAME)
 }
 
 /// The capability of one hook call, named after its private temp.

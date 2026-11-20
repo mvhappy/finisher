@@ -5,13 +5,13 @@
 use super::mipchain::Image;
 use super::{ingest, rgba};
 use crate::blend_frames::mix;
-use crate::picture::{FramePair, Picture};
+use crate::picture::{FramePair, PartPicture, Picture};
 
 /// A picture as premultiplied R′G′B′A at level 0.
 pub(crate) fn ingest_picture(p: &Picture) -> Image {
     match p {
         Picture::Yuv(f) => ingest::ingest(f),
-        Picture::Rgba(r) => rgba::ingest(r),
+        Picture::Rgba(r) | Picture::Part(PartPicture { raster: r, .. }) => rgba::ingest(r),
     }
 }
 

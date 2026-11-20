@@ -15,14 +15,14 @@
 //   `loggedIn`, a one-word `authMethod` and the account's keyed hash (Decision 19: its e-mail,
 //   else its organization; neither is `PROVIDER_AUTH`) are kept: never a label, an e-mail or a token.
 //
-// Both commands run in a host sandbox (`openHostSandbox("detect")`) with the sign-in store
-// variable, so the CLI reads its own store, and, off Windows, the sign-in home as
-// `CLAUDE_CONFIG_DIR` (Decision 19 as 7D Task 0 amended it: `auth status` names the account only
-// from the profile there, which the person's `auth login` writes; the CLI also writes its
-// `.claude.json` and `backups/` there, as that sign-in did). On Windows it stays the host
-// directory's throwaway one (TODO(7D Task 13): the sign-in capability every session holds would
-// get the home too). **Finisher opens nothing under `providers/`**: only the CLI, in the
-// sandbox, reads the home; the sign-in commands below are printed for a person to run.
+// Both commands run in a host sandbox (`openHostSandbox("detect")`). `auth status` runs on the
+// user's own home (plan 7D Task 19, spec §8.6.1: `~/.claude` with `~/.claude.json`, or
+// `CLAUDE_CONFIG_DIR` from `finisherd`'s environment; its spawn sets `SpawnOptions.cliHome`, so
+// that process alone has the grant), where the plain CLI's `auth status` names the account from
+// the profile its own login wrote; `--version` keeps the host directory's throwaway `HOME`.
+// **Finisher opens nothing in the CLI's home**: only the CLI reads it; the sign-in commands
+// below are printed for a person to run, and are the plain CLI's own.
+import { homeOverlapProblem } from "../cli-overlap.ts";
 import { realpathSync, statSync, accessSync, constants } from "node:fs";
 import { posix, win32 } from "node:path";
 import type { FinError, ProviderInfo } from "@finisher/contracts";
@@ -35,6 +35,7 @@ import { type ClaudeCodeSettings, claudeCodeSettings } from "../settings.ts";
 import { installTreeRead } from "./install.ts";
 import { accountChanged, accountCheck, accountIdentified, accountKey, accountProblem, accountsOf } from "../cli/account.ts";
 import { labelOfOutput } from "./account.ts";
+import { CLAUDE_CODE_RESIDUALS, type ClaudeCodeResidual, residualsOffFix, residualsWarning } from "./residuals.ts";
 
 /**
  * The lowest supported version (Decision 9): at least 2.1.314 (the `--setting-sources` leak fix)
@@ -109,6 +110,8 @@ export interface ClaudeDetectDeps {
   readonly sandbox: SessionSandboxDeps;
   /** `agents.claudeCode` (default: read from `settings.json` at each call). */
   readonly settings?: () => ClaudeCodeSettings;
+  /** The documented residuals the line warns about (default `CLAUDE_CODE_RESIDUALS`; tests). */
+  readonly residuals?: readonly ClaudeCodeResidual[];
   /** The server's `PATH` (default: this process's). */
   readonly pathEnv?: string;
   readonly platform?: NodeJS.Platform;
@@ -252,10 +255,10 @@ async function finish(child: SandboxedChild, ms: number, step: string): Promise<
   return { code: r.code, stdout: stdout.slice(0, OUTPUT_CAP) };
 }
 
-/** Runs the CLI once in `box` (its folder readable), to its end. */
-function run(box: SessionSandbox, real: string, args: readonly string[], ms: number, platform: NodeJS.Platform): Effect.Effect<Ran, FinError> {
-  const env = { DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" };
-  return box.spawn([real, ...args], { cwd: box.workspace, stdio: "pipe", env, extraRead: installTreeRead(real, platform) }).pipe(
+/** Runs the CLI once in `box` (its folder readable), to its end; on the user's own home with `cliHome`. */
+function run(box: SessionSandbox, real: string, args: readonly string[], ms: number, platform: NodeJS.Platform, cliHome = false): Effect.Effect<Ran, FinError> {
+  const env = { DISABLE_AUTOUPDATER: "1" };
+  return box.spawn([real, ...args], { cwd: box.workspace, stdio: "pipe", env, extraRead: installTreeRead(real, platform), ...(cliHome ? { cliHome: true as const } : {}) }).pipe(
     Effect.flatMap((child) => Effect.tryPromise({ try: () => finish(child, ms, args.join(" ")), catch: (e) => e as FinError })),
   );
 }
@@ -271,37 +274,34 @@ interface AuthAnswer {
   readonly fresh?: boolean;
 }
 
-/** `<server-data>/providers/claudeCode/home`: a path only, never opened here. */
-const signInHome = (serverData: string, platform: NodeJS.Platform) => pathOf(platform).join(serverData, "providers", HARNESS, "home");
+/** The plain CLI's own sign-in (plan 7D Task 19): what every Claude Code sign-in problem's fix says. */
+export const CLAUDE_LOGIN_FIX = "sign Claude Code in with `claude auth login`, as for the plain CLI";
 
 /**
- * Signed in, but the sign-in home names no account (Decision 19): sessions cannot tell it apart.
- * TODO(7D Task 18): assumes the person's `auth login` fills the sign-in home's `.claude.json`
- * with the profile (only the owner's long-lived config dir was observed); if it does not, every
- * fresh sign-in is refused here until the CLI has written the profile.
+ * Signed in, but the sign-in names no account (Decision 19): sessions cannot tell it apart.
+ * TODO(7D Task 18): assumes the user's own `auth login` fills the home's `.claude.json` with the
+ * profile (only the owner's long-lived config dir was observed).
  */
-const noAccount = () =>
+export const noAccount = (): FinError =>
   finError(
     "PROVIDER_AUTH",
     "Claude Code is signed in, but its sign-in names no account (no e-mail, no organization) that Finisher could tell apart from another",
     { harness: HARNESS, reason: "noAccount" },
-    "sign it in again with the commands `finisherd provider signin claudeCode` prints",
+    CLAUDE_LOGIN_FIX,
   );
 
 /**
  * `auth status`'s answer with the account hashed at once (`account.ts`): the label goes no
- * further. With `home` (detection's config dir is the sign-in home, off Windows: Decision 19 as
- * 7D Task 0 amended it) the answer names the account (verified on 2.1.321, 04-auth-status D:
- * `email`, `orgId` from the home's profile), and a sign-in naming neither is `PROVIDER_AUTH`
- * (case B's `null`s: never hashed). Without it (Windows) a sign-in naming none is signed in with
- * no hash and no problem; each instance's `initialize.account` may name it (`adapter.ts`).
+ * further. On the user's own home the answer names the account (verified on 2.1.321,
+ * 04-auth-status D: `email`, `orgId` from the home's profile), and a sign-in naming neither is
+ * `PROVIDER_AUTH` (case B's `null`s: never hashed).
  */
-function authAnswer(serverData: string, r: Ran, home: boolean): AuthAnswer {
+function authAnswer(serverData: string, r: Ran): AuthAnswer {
   const a = parseAuthStatus(r.code, r.stdout);
   if (!a.signedIn) return a;
   const label = labelOfOutput(r.stdout);
   const status = { ...a, ...(label === undefined ? {} : { label }) };
-  if (!accountIdentified(status)) return home ? { ...a, problem: noAccount() } : a;
+  if (!accountIdentified(status)) return { ...a, problem: noAccount() };
   try {
     return { ...a, accountHash: accountCheck(status, accountKey(serverData), null).hash };
   } catch (e) {
@@ -350,9 +350,9 @@ function probe(deps: ClaudeDetectDeps, real: string, key: string | undefined, pl
           if (key !== undefined && gen === generation) versions.set(key, version);
         }
         if (compareVersions(version, CLAUDE_FLOOR) >= 0 && auth === undefined) {
-          const home = box.env.CLAUDE_CONFIG_DIR === signInHome(deps.sandbox.serverData, platform);
           const readAt = Date.now();
-          const a = yield* Effect.result(run(box, real, ["auth", "status", "--json"], ms, platform).pipe(Effect.flatMap((r) => sync(() => authAnswer(deps.sandbox.serverData, r, home)))));
+          // On the user's own home (`cliHome`): the CLI process alone is granted it.
+          const a = yield* Effect.result(run(box, real, ["auth", "status", "--json"], ms, platform, true).pipe(Effect.flatMap((r) => sync(() => authAnswer(deps.sandbox.serverData, r)))));
           auth = { ...(a._tag === "Failure" ? { signedIn: null, problem: a.failure } : a.success), readAt };
           if (authKey !== undefined && gen === generation) auths.set(authKey, { at: now(), answer: auth });
           fresh = true;
@@ -371,7 +371,7 @@ function probe(deps: ClaudeDetectDeps, real: string, key: string | undefined, pl
 /**
  * Finds the CLI, reads its version (`PROVIDER_VERSION {version, floor}` below the floor) and
  * whether it is signed in. Runs the CLI in a host sandbox (twice at most; answers are reused, see
- * above); reads nothing under `providers/`.
+ * above); reads nothing in the CLI's home.
  */
 export function detectClaude(deps: ClaudeDetectDeps): Effect.Effect<ClaudeDetection, FinError> {
   const platform = deps.platform ?? deps.sandbox.platform ?? process.platform;
@@ -421,14 +421,16 @@ const problemOf = (e: FinError) => ({ code: e.code, message: e.message, ...(e.fi
  * signed in and how (one word), the account's keyed hash, and whether sessions may start on it.
  * Never a label or token (`account` stays unset). Each fresh answer is recorded (`account.ts`): an
  * account other than the recorded one, unconfirmed, is the problem `PROVIDER_ACCOUNT_CHANGED`,
- * which stops new sessions. Off (`agents.claudeCode.enabled`, the default): the CLI is looked
- * for but not run.
+ * which stops new sessions. Off (`agents.claudeCode.enabled: false`; on by default, owner
+ * 2026-11-16): the CLI is looked for but not run, and the fix names the documented residuals. On
+ * with residuals (`residuals.ts`), whatever detection found, the line warns `claudeCodeResiduals`.
  */
 export function claudeProviderInfo(deps: ClaudeDetectDeps): Effect.Effect<ProviderInfo> {
   const platform = deps.platform ?? deps.sandbox.platform ?? process.platform;
   return Effect.suspend(() => {
     const settings = (deps.settings ?? (() => claudeCodeSettings(deps.sandbox.serverData)))();
     const base = { harness: HARNESS, capabilities: CLAUDE_CAPABILITIES, floor: CLAUDE_FLOOR, enabled: settings.enabled } as const;
+    const residuals = deps.residuals ?? CLAUDE_CODE_RESIDUALS;
     if (!settings.enabled) {
       let found = false;
       try {
@@ -440,7 +442,7 @@ export function claudeProviderInfo(deps: ClaudeDetectDeps): Effect.Effect<Provid
       return Effect.succeed<ProviderInfo>({
         ...base,
         detected: found,
-        problem: { code: "PROVIDER_UNAVAILABLE", message: "Claude Code is off on this server", fix: "set agents.claudeCode.enabled to true in settings.json" },
+        problem: { code: "PROVIDER_UNAVAILABLE", message: "Claude Code is off on this server", fix: residualsOffFix(residuals) },
       });
     }
     return detectClaude({ ...deps, settings: () => settings }).pipe(
@@ -472,6 +474,15 @@ export function claudeProviderInfo(deps: ClaudeDetectDeps): Effect.Effect<Provid
           ...(problem === undefined ? {} : { problem: problemOf(problem) }),
         };
       }),
+      // The server-wide overlap (review 7D codexo-13): a CLI-home inventory source in any session's
+      // writable area is the user's layout, so the line says so with the fix, for every session alike.
+      Effect.flatMap((info) =>
+        info.problem !== undefined
+          ? Effect.succeed(info)
+          : Effect.promise(() => homeOverlapProblem("claudeCode", deps.sandbox.serverData, platform, deps.sandbox.parent ?? process.env, deps.sandbox.projectDirs?.() ?? [], deps.sandbox.sessionRoots?.()).catch(() => undefined)).pipe(
+              Effect.map((o): ProviderInfo => (o === undefined ? info : { ...info, problem: { code: o.code, message: o.message, ...(o.fix === undefined ? {} : { fix: o.fix }) } })),
+            ),
+      ),
       Effect.catch((e: FinError) => {
         const version = (e.details as { version?: unknown } | null)?.version;
         // Found but unusable (too old, garbled, a shim) is detected; not found or no sandbox is not.
@@ -487,6 +498,11 @@ export function claudeProviderInfo(deps: ClaudeDetectDeps): Effect.Effect<Provid
       }),
       // A sandbox that cannot open, or any other failure, is a problem on the line, never a failed RPC.
       Effect.catchCause((c) => Effect.succeed<ProviderInfo>({ ...base, detected: false, problem: { code: "INTERNAL", message: `detection failed: ${String(c).slice(0, 200)}` } })),
+      // On with residuals (spec §8.6.4): the warning, whatever detection found; never an off switch.
+      Effect.map((info): ProviderInfo => {
+        const w = residualsWarning(residuals);
+        return w === undefined ? info : { ...info, warnings: [...(info.warnings ?? []), w] };
+      }),
     );
   });
 }
@@ -496,58 +512,33 @@ export function claudeProviderInfo(deps: ClaudeDetectDeps): Effect.Effect<Provid
 const shQuote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
 /** PowerShell treats `'` and U+2018 to U+201B alike as a single quote: each is doubled. */
 const psQuote = (s: string) => `'${s.replace(/['\u2018-\u201b]/g, (c) => c + c)}'`;
-/** Variables that make the CLI use a credential, endpoint or cloud route other than its own store. */
-const CRED_VARS = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_REFRESH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"];
 
 /**
  * The commands a person runs in a terminal on the server to sign the CLI in (`login`) or out
- * (`logout`) with its own flow, into `<server-data>/providers/claudeCode/home` (Decision 23).
- * Unix: a subshell with `umask 077`, the store folder made 0700, and the CLI run without
- * any of `CRED_VARS` (API key, tokens, base URL, cloud routes); Windows: the PowerShell form (server data's
- * owner-only DACL is inherited). Lines starting with `#` are comments in both shells.
+ * (`logout`): the plain CLI's own (plan 7D Task 19, Decision 23 as amended), on its own home,
+ * with the detected path. No variable, no folder: `finisherd` runs Claude Code on `~/.claude`
+ * (or `CLAUDE_CONFIG_DIR` when set in its environment), as the plain CLI does. Lines starting
+ * with `#` are comments in both shells.
  */
-export function signinCommands(verb: "login" | "logout", i: { path: string; serverData: string; platform: NodeJS.Platform; enabled?: boolean; source?: "setting" | "path" }): string[] {
-  const p = pathOf(i.platform);
+export function signinCommands(verb: "login" | "logout", i: { path: string; platform: NodeJS.Platform; enabled?: boolean; source?: "setting" | "path" }): string[] {
   // Printed text never carries a control character (a path could hold an escape sequence).
   const exe = safe(i.path);
-  const home = safe(p.join(i.serverData, "providers", HARNESS, "home"));
-  const store = safe(p.join(i.serverData, "providers", HARNESS, "home", "store"));
   const off = i.enabled === false ? ["# Claude Code is off on this server: sessions start on it once agents.claudeCode.enabled is true in settings.json."] : [];
   const where =
     i.source === undefined
       ? []
       : [i.source === "setting" ? "# The CLI is the one agents.claudeCode.path names." : "# The CLI was found on this console's PATH, which can differ from the server's; agents.claudeCode.path in settings.json overrides the search."];
-  const alt = `# Or run /${verb} inside an interactive claude started with the same variables.`;
+  const home = "# finisherd uses Claude Code's own home (~/.claude, or CLAUDE_CONFIG_DIR when finisherd's environment sets it): sign in there as you would for the plain CLI.";
+  const alt = `# Or run /${verb} inside an interactive claude.`;
   if (i.platform === "win32") {
-    return [
-      `# Run in a new PowerShell window on this server, as the account that runs finisherd (it changes that window's environment).`,
-      ...off,
-      ...where,
-      ...(verb === "login" ? [`New-Item -ItemType Directory -Force -Path ${psQuote(store)} | Out-Null`] : []),
-      `Remove-Item ${CRED_VARS.map((v) => `Env:${v}`).join(", ")} -ErrorAction SilentlyContinue`,
-      `$env:CLAUDE_CONFIG_DIR = ${psQuote(home)}`,
-      `$env:CLAUDE_SECURESTORAGE_CONFIG_DIR = ${psQuote(store)}`,
-      "$env:DISABLE_AUTOUPDATER = '1'",
-      `& ${psQuote(exe)} auth ${verb}`,
-      alt,
-    ];
+    return [`# Run in PowerShell on this server, as the account that runs finisherd.`, ...off, ...where, home, `& ${psQuote(exe)} auth ${verb}`, alt];
   }
-  return [
-    "# Run in sh, bash or zsh on this server, as the account that runs finisherd.",
-    ...off,
-    ...where,
-    "(",
-    "  umask 077",
-    ...(verb === "login" ? [`  mkdir -p ${shQuote(store)}`, `  chmod 700 ${shQuote(store)}`] : []),
-    `  env ${CRED_VARS.map((v) => `-u ${v}`).join(" ")} CLAUDE_CONFIG_DIR=${shQuote(home)} CLAUDE_SECURESTORAGE_CONFIG_DIR=${shQuote(store)} DISABLE_AUTOUPDATER=1 ${shQuote(exe)} auth ${verb}`,
-    ")",
-    alt,
-  ];
+  return ["# Run in sh, bash or zsh on this server, as the account that runs finisherd.", ...off, ...where, home, `${shQuote(exe)} auth ${verb}`, alt];
 }
 
 /**
  * `finisherd provider signin|signout claudeCode`: the CLI as detection would find it, and the
- * commands for it. Runs nothing and opens nothing under `providers/`; throws `PROVIDER_UNAVAILABLE`.
+ * commands for it. Runs nothing and opens nothing; throws `PROVIDER_UNAVAILABLE`.
  */
 export function signinLines(
   serverData: string,
@@ -555,14 +546,7 @@ export function signinLines(
   o: { platform?: NodeJS.Platform; pathEnv?: string; isFile?: (p: string) => boolean; settings?: ClaudeCodeSettings } = {},
 ): string[] {
   const platform = o.platform ?? process.platform;
-  // The server's own spelling of server data (links resolved), as its sandboxes name the store.
-  let data = serverData;
-  try {
-    data = realpathSync(serverData);
-  } catch {
-    // Not made yet: as given.
-  }
   const settings = o.settings ?? claudeCodeSettings(serverData);
   const path = resolveClaudePath({ setting: settings.path, pathEnv: o.pathEnv ?? process.env.PATH ?? process.env.Path, platform, ...(o.isFile === undefined ? {} : { isFile: o.isFile }) });
-  return signinCommands(verb, { path, serverData: data, platform, enabled: settings.enabled, source: settings.path === undefined ? "path" : "setting" });
+  return signinCommands(verb, { path, platform, enabled: settings.enabled, source: settings.path === undefined ? "path" : "setting" });
 }

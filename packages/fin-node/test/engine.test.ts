@@ -171,6 +171,8 @@ describe("panics", () => {
     expect(err.code).toBe("INTERNAL");
     expect(err.message).toBe("internal error in fin-node");
     expect(err.details.panic).toBe("fin-node test panic");
+    // NODE-1: the marker finisherd evicts on (any other INTERNAL keeps the engine).
+    expect(err.details.panicked).toBe(true);
 
     const dead = await rejection(engine.head("main"));
     expect(dead.code).toBe("ENGINE_CLOSED");

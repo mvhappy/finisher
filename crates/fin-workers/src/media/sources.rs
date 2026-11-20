@@ -429,7 +429,7 @@ impl SourceProvider for Sources<'_> {
     fn frame(&mut self, l: &Layer) -> Result<SourceFrame<'_>, LayerIssue> {
         match self.frames(l, false)?.a {
             Picture::Yuv(f) => Ok(f),
-            Picture::Rgba(_) => unreachable!("clip frames are decoded video"),
+            Picture::Rgba(_) | Picture::Part(_) => unreachable!("clip frames are decoded video"),
         }
     }
 }

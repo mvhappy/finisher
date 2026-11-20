@@ -561,7 +561,13 @@ fn peak_only_template_limits_without_gain() {
     assert!(l.before.true_peak.unwrap() > 0.0, "{:?}", l.before);
     assert!(l.after.true_peak.unwrap() <= -0.9, "{:?}", l.after);
     assert!(out.warnings.is_empty(), "{:?}", out.warnings);
-    assert_eq!(out.report.encoder, "vo-aacenc");
+    // AAC-LC: vo-aacenc on Linux, AudioToolbox on macOS (6C Task 15).
+    let aac = if cfg!(target_os = "macos") {
+        "audiotoolbox"
+    } else {
+        "vo-aacenc"
+    };
+    assert_eq!(out.report.encoder, aac);
     // Peaking at −3 dBTP: untouched, sample for sample.
     let quiet = sine(997.0, 10f64.powf(-3.0 / 20.0));
     let (_j, out) = ok(&one(s(0), s(5)), &t, &mut Synth::of(quiet));
@@ -886,10 +892,11 @@ fn opus_export_priming_exact() {
     priming_exact(&t, 50 * 960 + 77);
 }
 
-/// AAC export encoding exists on Linux only (vo-aacenc); macOS and Windows arrive with 6C Tasks 15–16.
-#[cfg(target_os = "linux")]
+/// AAC export encoding: vo-aacenc on Linux, AudioToolbox on macOS (6C Task 15); Windows'
+/// Media Foundation arrives with 6C Task 16.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
-fn aac_linux_export_priming_exact() {
+fn aac_export_priming_exact() {
     let t = template("test-av1-aac");
     priming_exact(&t, 47 * 1024);
     priming_exact(&t, 47 * 1024 + 77);

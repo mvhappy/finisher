@@ -3,8 +3,8 @@
 // the host's demux check, the mode, idempotent reruns, a cancellable copy, a full disk, the
 // temporaries record), `PostRender` once per job, the 5C change (`hookTimeoutS` as a function of
 // the params, read by every hook), and whole jobs through a real `fin-workers media` (lavapipe with
-// `FIN_GPU=software`; without an adapter the worker tests skip unless `FIN_REQUIRE_GPU=1`): a
-// retry after a crash, cancel, a server stop, pause, dedupe.
+// `FIN_GPU=software` on Linux, the OS adapter elsewhere; without one the worker tests skip unless
+// `FIN_REQUIRE_GPU=1`): a retry after a crash, cancel, a server stop, pause, dedupe.
 import { chmodSync, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -37,7 +37,7 @@ let longClip: string;
 const engines: Engine[] = [];
 
 beforeAll(() => {
-  process.env.FIN_GPU ??= "software";
+  if (process.platform === "linux") process.env.FIN_GPU ??= "software";
   work = realpathSync(mkdtempSync(join(tmpdir(), "fin-render-kind-")));
   clip = join(work, "clip.mp4");
   longClip = join(work, "long.mp4");
@@ -469,7 +469,10 @@ describe("a real export (fin-workers media)", () => {
       // emptied `out/` (5C) from frame 0.
       const out = join(r.serverData, "jobs", v.id, "out");
       await until(() => (existsSync(out) && readdirSync(out).includes("export.mp4")) || r.t.jobs.get(v.id)?.finishedAt !== undefined, 300_000);
-      expect(r.t.jobs.get(v.id)?.finishedAt).toBeUndefined();
+      // Progress comes before the GPU is asked for, so a host without an adapter fails here.
+      const begun = r.t.jobs.get(v.id);
+      if (begun?.finishedAt !== undefined && noGpu(begun)) return;
+      expect(begun?.finishedAt).toBeUndefined();
       hostOf(r.t.engine).killProcForTest?.(proc);
       const done = await waitThroughBackoff(r.t, clock, v.id, [], 600_000);
       expect(done.error).toBeUndefined();

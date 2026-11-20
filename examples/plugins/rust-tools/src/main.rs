@@ -13,8 +13,7 @@
 //!   host's broker and returns `{status, title}`, `title` being the trimmed text of the first
 //!   `<title>` element, or `null`.
 
-use fin_plugin_sdk::fin_core::model::{Project, TrackKind};
-use fin_plugin_sdk::fin_core::{DeleteMode, ItemDelete, Op, Rational};
+use fin_plugin_sdk::model::{DeleteMode, ItemDelete, Op, Project, Rational, TrackKind};
 use fin_plugin_sdk::prelude::*;
 
 /// The one origin the manifest's `net` permission names.
@@ -32,13 +31,13 @@ impl Plugin for RustTools {
                     Some("ripple") => DeleteMode::Ripple,
                     _ => DeleteMode::Lift,
                 };
-                let project = host.snapshot()?;
+                let project = host.snapshot()?.into_project()?;
                 let ops = silent_items(&project, label)
                     .into_iter()
                     .map(|item| Op::ItemDelete(ItemDelete { item, mode }))
                     .collect::<Vec<_>>();
                 host.log(Level::Info, &format!("trim-silence: {} items", ops.len()));
-                Ok(CommandOut::Tx { ops })
+                Ok(CommandOut::tx(ops))
             }
             "fetch-title" => {
                 let path = arg_str(&call, "path").unwrap_or("/");

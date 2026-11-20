@@ -69,6 +69,8 @@ fn exit_codes_follow_the_contract() {
         "SANDBOX_UNAVAILABLE",
         // 6D Task 17: `media.matte.encode` on a server with no matte producer.
         "MATTE_PRODUCER_UNAVAILABLE",
+        // audit-p review S3: no container-parse permit freed in time.
+        "MEDIA_BUSY",
     ] {
         assert_eq!(exit_code(code), 5, "{code}");
     }
@@ -92,6 +94,8 @@ fn exit_codes_follow_the_contract() {
         "EXPORT_TEMPLATE_UNSUPPORTED",
         "ENCODE_FAILED",
         "CODEC_UNAVAILABLE",
+        // 6D Task 24: a template check that could not run (retryable).
+        "TEMPLATE_UNCHECKED",
     ] {
         assert_eq!(exit_code(code), 5, "{code}");
     }

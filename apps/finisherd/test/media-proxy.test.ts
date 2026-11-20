@@ -39,7 +39,7 @@ let media: string;
 const engines: Engine[] = [];
 
 beforeAll(() => {
-  process.env.FIN_GPU ??= "software";
+  if (process.platform === "linux") process.env.FIN_GPU ??= "software";
   work = realpathSync(mkdtempSync(join(tmpdir(), "fin-proxy-")));
   media = join(work, "clip.mp4");
   makeAv1Fixture(media, 12);
@@ -286,7 +286,7 @@ async function setup(fp = "fp-a1", engineOpts: { diagnostics?: () => boolean } =
   const registry = {
     ensure: () => Effect.void,
     resolveBranch: (_: string, b: string) => Effect.succeed(b),
-    snapshot: (_: string, b: string) => Effect.tryPromise({ try: async () => JSON.parse(await engine.snapshot(b)) as { rev: number; project: unknown }, catch: toFinError }),
+    snapshot: (_: string, b: string) => Effect.tryPromise({ try: async () => JSON.parse(await engine.snapshot(b)) as { rev: number; project: unknown; generation: { incarnation: string; n: number } }, catch: toFinError }),
     dirOf: projects.dirOf,
   };
   const proxies = makeProxyService({ registry, engine: t.engine, capabilities: caps, cache: () => cache });
@@ -494,6 +494,7 @@ describe("first use", () => {
     const submitted: Array<{ owner: unknown; req: { params: ProxyParams; priority?: string } }> = [];
     const snapshot = {
       rev: 1,
+      generation: { incarnation: "i", n: 0 },
       project: {
         assets: {
           a1: { kind: "media", path: media, fingerprint: "fp-a1", video: { width: 160, height: 90 } },
@@ -542,6 +543,7 @@ describe("registration", () => {
 const failedView = (id: string, code: string): JobView => ({ id, state: "failed", finishedAt: 1, error: { code, message: code, details: {} } }) as unknown as JobView;
 const SNAP = {
   rev: 1,
+  generation: { incarnation: "i", n: 0 },
   project: {
     assets: {
       a1: { kind: "media", path: "clip.mp4", fingerprint: "fp-a1", video: { width: 160, height: 90 } },
@@ -552,15 +554,16 @@ const SNAP = {
 };
 
 /** A proxy service over fakes: the submits, the snapshots and probes it made, and the jobs' views. */
-function fakeService(over: { submit?: (n: number) => JobView; capabilities?: ProxyServiceDeps["capabilities"]; cache?: MediaCache; onWait?: (id: string) => void } = {}) {
+function fakeService(over: { submit?: (n: number) => JobView; capabilities?: ProxyServiceDeps["capabilities"]; cache?: MediaCache; onWait?: (id: string) => void; busy?: number } = {}) {
   const submitted: Array<{ owner: unknown; req: { params: ProxyParams; priority?: string } }> = [];
   const views = new Map<string, JobView>();
-  const counts = { snapshots: 0, probes: 0 };
+  const counts = { snapshots: 0, probes: 0, branches: [] as string[], busy: over.busy ?? 0 };
   const proxies = makeProxyService({
     registry: {
       ensure: () => Effect.void,
       resolveBranch: (_, b) => Effect.succeed(b),
-      snapshot: () => Effect.sync(() => (counts.snapshots++, SNAP)),
+      // `busy`: that many snapshots answer ENGINE_BUSY first (a long call has the project).
+      snapshot: (_, b) => Effect.suspend(() => (counts.busy > 0 ? (counts.busy--, Effect.fail(finErrorOf("ENGINE_BUSY"))) : Effect.sync(() => (counts.snapshots++, counts.branches.push(b), SNAP)))),
       dirOf: () => work,
     },
     engine: {
@@ -632,12 +635,30 @@ describe("first use, scanned", () => {
     await proxies.used("p1");
     expect(counts.snapshots).toBe(2);
     expect(submitted.map((s) => s.req.params.asset).sort()).toEqual(["a1", "a3"]);
-    // A commit adding `a3` looks at `a3` only (nothing new: asked already).
+    // A commit adding `a3`, asked for already: deduped before any snapshot (NODE-4).
     const probes = counts.probes;
     await proxies.used("p1", ["a3"]);
-    expect(counts.snapshots).toBe(3);
+    expect(counts.snapshots).toBe(2);
     expect(counts.probes).toBe(probes);
     expect(submitted).toHaveLength(2);
+  });
+
+  test("a first-use snapshot answered ENGINE_BUSY once is read again (NODE-3 review)", async () => {
+    const { proxies, submitted, counts } = fakeService({ busy: 1 });
+    await proxies.used("p1", ["a1"], "br7");
+    expect(counts.busy).toBe(0);
+    expect(submitted.map((s) => s.req.params.asset)).toEqual(["a1"]);
+  });
+
+  test("a commit's assets are looked up on the branch it wrote on (NODE-4)", async () => {
+    const { proxies, submitted, counts } = fakeService();
+    await proxies.used("p1", ["a1"], "br7");
+    expect(counts.branches).toEqual(["br7"]);
+    expect(submitted.map((s) => s.req.params.asset)).toEqual(["a1"]);
+    // Asked for once this run, whichever branch adds it next.
+    await proxies.used("p1", ["a1"], "main");
+    expect(counts.branches).toEqual(["br7"]);
+    expect(submitted).toHaveLength(1);
   });
 });
 

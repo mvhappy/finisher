@@ -6,6 +6,10 @@
 //   `tool:<Tool>(<text>)` (a shell command, a URL, a path, a query; else the input's canonical
 //   JSON), so a rule `ask "tool:WebFetch"` or `ask "tool:Bash(curl *)"` in the same rule store
 //   (every layer, `rules.ts`) marks it. Both names are evaluated and the strictest wins.
+// - **File tools' path rules** (readiness audit AGENT-5, spec §7.4 "User path rules"): a `deny`
+//   or `ask` rule on a file tool's path is also matched on the normalised path, by every
+//   spelling, case-folded where the file system folds, a search by its root (`path-rules.ts`).
+//   Shell-text rules stay text, a best effort.
 // - **Order.** A `deny` rule denies; then **what the mode forbids** is denied: in `plan` a write
 //   (a file tool that writes: `WRITE_TOOLS`) whose path is outside `workspace/<session>/` (a
 //   relative path is the workspace's; a write tool naming no path is outside); then an `ask`
@@ -17,47 +21,103 @@
 //   not matched at all and is never allowed: denied when a `deny` rule names the tool (its
 //   pattern before `(` matches `tool:<Tool>`), else asked (the `ask` rule that names the tool,
 //   else the server's `tool.oversized`).
-// - **The shell's two names** (7D Decision 21): Claude Code's `Bash` and Finisher's brokered
-//   `mcp__finisher__shell` are one shell, so a request of either is evaluated under both tool
-//   names: a rule written for `tool:Bash(...)` holds for the brokered shell and the reverse.
+// - **The shell's names** (7D Decision 21; plan 7D/7E auto modes AM-7): Claude Code's `Bash` and
+//   Finisher's brokered `mcp__finisher__shell` are one shell, so a request of either is evaluated
+//   under both tool names: a rule written for `tool:Bash(...)` holds for the brokered shell and
+//   the reverse. Codex's own `shell` is a shell too (`SHELL_TOOLS`) and is evaluated under both of
+//   those names as well, so `tool:Bash(...)` rules hold for it; the reverse (a `tool:shell(...)`
+//   rule for Claude Code's shell) waits on 7D Task 20, which drops the brokered name.
+// - **A CLI harness's request no rule decided asks** (plan 7D/7E auto modes AM-2; owner,
+//   2026-11-18, Q2(a)): where the order below ends in "allow", a request whose `finalAsk` is set
+//   (the runtime sets it for the harnesses of `HARNESS_POLICY`, `provider-requests.ts`) asks a
+//   person under `harness.ask`, which only a proven remembered allow of exactly its most specific
+//   name, applying to the session's project (or session), lifts (`rules.ts` `harnessLift`: an
+//   exact lookup, never a glob match, review B-1; a name no rule can hold, `exactlyRememberable`,
+//   asks at once). A plain `allow` rule never does. A lifted request is recorded `reason:
+//   "remembered"` with the remembered rule. The built-in agent and `fake` keep "no match → allow".
+// - **Remembered allows lift asks here too** (7B Decision 12, wired by AM-0): the rule layers'
+//   `lifts` are passed to the rule set and to the path rules, so a person's remembered allow of
+//   exactly a request's name lifts a matching user, project, local or role `ask tool:*` rule
+//   (never a managed one, never a `deny`), a path rule's ask included (`path-rules.ts`). A bare
+//   `ask tool:X` rule's card names the request's most specific name, never the bare tool (which
+//   is never remembered); a remembered allow of that name lifts it for that request only.
+// - **A file tool's names are its resolved paths** (review B-1 of 87d6dc149): for a read or a
+//   write of one path and `apply_patch`, every ask's card (a bare, text or path rule's, and
+//   `harness.ask`'s) names a target as the kernel resolves it (`path-rules.ts` `RequestPaths`),
+//   and only remembered allows of every target's resolved name lift it, never the request's
+//   text: retargeting a link never carries a lift to another file. A path that does not
+//   normalise, or whose `..` walk reaches another file, a search (Glob, Grep, LS,
+//   `workspace_list`), more than 16 targets and an oversized input are never lifted, and their
+//   cards say `remember: false` (`Explained.remember`; `path-rules.ts` "Lifts" and "Cost": the
+//   targets are resolved once, only when an ask needs them).
 // - **While the `agent` profile is not enforced** (owner Q3a, 2026-11-12; the request's
-//   `unconfined`: its session sandbox runs `direct`, or under a launcher that confines nothing),
+//   `unconfined`: its session sandbox runs `direct`, or under a launcher that confines nothing;
+//   `"cli"` when only the CLI process starts `direct`, owner question O5, and then only the
+//   write check below applies, since Finisher's shell is still confined; for a CLI's own shell,
+//   `nativeShell`, the shell is the CLI's child, so `"cli"` reads as unconfined (AM-7), and its
+//   request asks under the managed rule before any other ask, since nothing could lift it),
 //   a managed-layer rule applies: a write tool's path outside `workspace/<session>/` is denied in
 //   every mode (as `plan` denies it always), and a shell command is asked (`UNCONFINED_SHELL_RULE`,
 //   layer `managed`: no remembered allow lifts it), so a person sees every shell command until
-//   the sandbox is on. With no sandbox to stop a link, the write's path is resolved as the kernel
-//   would (`realTarget`: every existing component's links followed, `..` after them, the
-//   workspace's own real path; on macOS and Windows compared case-folded) and **denied when it
-//   cannot be resolved** (a loop, a dangling link, `..` past a missing component, no workspace).
-//   A link swapped after the decision (a TOCTOU race) is outside what an unconfined host can stop:
-//   that limit is why Q3a asks for every shell command while the profile is off. A `deny` rule still denies first. Once the profile is enforced the
+//   the sandbox is on. The write's path is taken as the CLI opens it (`cli-paths.ts`
+//   `insideAsOpened`: 2.1.321's own normalisation, then, with no sandbox to stop a link, its
+//   kernel path too) and **denied when it does not normalise** (a NUL, past `PATH_MAX`, `~` with
+//   no CLI home known, a spelling that looks like the home, a loop, a dangling link). A link
+//   swapped after the decision (a TOCTOU race) is outside what an unconfined host can stop:
+//   that limit is why Q3a asks for every shell command while the profile is off. A `deny` rule
+//   still denies first. Once the profile is enforced the
 //   normal order above applies.
+// - **The CLI's own home** (spec §7.4 as amended 2026-11-14, plan 7D Task 19; the request's
+//   `cliHome`, `cli-home.ts`): the CLI process may read and write its home, so the OS sandbox no
+//   longer stops a CLI file tool there (final owner decision 2026-11-15, two layers: confined, the
+//   OS bounds everything else and this check is the home's; unconfined, it is the only bound,
+//   `ruleFor`). A file tool (`CLI_HOME_TOOLS`) reaching the home is
+//   denied in every mode, as the managed rule `cliHome` that no allow rule or remembered allow
+//   lifts, right after a `deny` rule. One function decides it for every tool and field
+//   (`cli-paths.ts` `cliHomeDenied`, whose module docs give the design): each path normalised
+//   exactly as 2.1.321 does, then resolved as the kernel will; containment both ways (a target
+//   inside the home, a search root above it); the exceptions (`skills/`, `plugins/` and
+//   `projects/<encoded workspace>/` read, its `memory/` written) applied after resolution;
+//   whatever does not normalise denied. The race that remains (a link swapped after the
+//   decision) is there too.
 // - A layer that cannot be read denies (its synthetic `deny **`, `trust.ts`), so a broken file
 //   never opens a tool.
-import { lstatSync, realpathSync } from "node:fs";
-import { dirname, isAbsolute, join, parse, relative, resolve } from "node:path";
+import { homedir } from "node:os";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import type { FinError, Harness, Rule, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
 import { canonicalJson } from "./approvals.ts";
+import { type CliHomeRule, ruleFor } from "./cli-home-rule.ts";
+import { envOf, type PathEnv } from "./cli-kernel.ts";
+import { cliHomeVerdict, insideAsOpened } from "./cli-paths.ts";
+import { inventory } from "./cli-inventory.ts";
+import { overlapOf } from "./cli-overlap.ts";
 import { globMatch } from "./glob.ts";
-import { type Layer, NOTHING_RESOLVED, type RuleSource, RuleSet } from "./rules.ts";
+import { pathRuleHit, RequestPaths } from "./path-rules.ts";
+import { exactlyRememberable } from "./remember.ts";
+import { HARNESS_ASK_RULE, harnessLift, type Layer, NOTHING_RESOLVED, type RuleSource, RuleSet } from "./rules.ts";
 
 /** The file tools that write (Claude Code's, Codex's patch, the built-in loop's). */
 export const WRITE_TOOLS: ReadonlySet<string> = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit", "apply_patch", "workspace_write"]);
-/** The shell's names (7D Decision 21): the CLI's own and Finisher's brokered one. */
-export const SHELL_TOOLS: readonly string[] = ["Bash", "mcp__finisher__shell"];
+/** The shell's names (7D Decision 21, AM-7): Claude Code's, Finisher's brokered one and Codex's. */
+export const SHELL_TOOLS: readonly string[] = ["Bash", "mcp__finisher__shell", "shell"];
 /**
  * The shell tools a harness's own CLI runs commands with, by its tool name, whose commands
- * `cli/attribution.ts` matches (inferred attribution): Claude Code's `Bash`; Codex's `shell`
- * (7E Decision 9: Finisher's dynamic tool, attributed exactly, so only the Owner question 2(b)
- * fallback would infer through it). Other harnesses run no CLI shell.
+ * `cli/attribution.ts` matches (inferred attribution): Claude Code's `Bash`; Codex's own `shell`
+ * (owner decision 2026-11-16, D2b: Finisher's dynamic `shell` is gone, Codex's commands are its
+ * own and attributed by inference, plan 7E Task 12N). Other harnesses run no CLI shell.
  */
 export function shellToolsOf(harness: Harness): ReadonlySet<string> {
   return CLI_SHELL_TOOLS[harness] ?? NO_TOOLS;
 }
 const CLI_SHELL_TOOLS: Partial<Record<Harness, ReadonlySet<string>>> = { claudeCode: new Set(["Bash"]), codex: new Set(["shell"]) };
 const NO_TOOLS: ReadonlySet<string> = new Set();
+/** The CLI file tools the `cliHome` rule governs (module docs; Codex's `apply_patch` joins in 7E Task 11). */
+export const CLI_HOME_TOOLS: ReadonlySet<string> = new Set(["Read", "Glob", "Grep", "LS", "Edit", "Write", "MultiEdit", "NotebookEdit", "WebFetch"]);
+/** The managed rule a CLI file tool in the CLI's home is denied under (module docs). */
+export const CLI_HOME_RULE = "cliHome";
+
 /** The managed rule a shell command asks under while the `agent` profile is not enforced (module docs). */
 export const UNCONFINED_SHELL_RULE = "sandbox.notEnforced";
 /** The input fields that hold a request's text, in order. */
@@ -71,21 +131,34 @@ export const OVERSIZED_RULE = "tool.oversized";
 
 export type ProviderDecision = "allow" | "deny" | { readonly ask: string };
 
-/** One provider request: its tool, input, and whether its session's `agent` profile confines nothing (module docs). */
+/**
+ * One provider request: its tool, input, and what of its session the `agent` profile does not
+ * confine (module docs): `true` nothing, `"cli"` the CLI process alone (owner question O5).
+ */
 export interface ProviderRequest {
   readonly tool: string;
   readonly input: unknown;
-  readonly unconfined?: boolean;
+  readonly unconfined?: boolean | "cli";
+  /** The instance's CLI home (`cli-home.ts`): a file tool's path in it is denied (module docs). */
+  readonly cliHome?: CliHomeRule;
+  /** A CLI harness's request: no match asks under `harness.ask` (module docs; set by the runtime). */
+  readonly finalAsk?: boolean;
+  /** The CLI's own shell (`shellToolsOf`): `unconfined: "cli"` reads as unconfined (module docs; set by the runtime). */
+  readonly nativeShell?: boolean;
 }
 
 /** A decision and why: the rule and layer that decided, or the mode. */
 export interface Explained {
   readonly decision: "allow" | "deny" | "ask";
-  readonly reason: "rule" | "mode" | "unconfined" | "sandbox" | "size";
+  readonly reason: "rule" | "mode" | "unconfined" | "sandbox" | "size" | "cliHome" | "harness" | "remembered";
   readonly rule?: string;
   readonly layer?: Layer;
   /** The name the rules decided on (`tool:<Tool>…`), for a card. */
   readonly command: string;
+  /** `cliHome.inventoryWritable`: the CLI-home folder that reaches where a session can write (review 7D codexo-13). */
+  readonly folder?: string;
+  /** An ask no remembered allow can lift (a search, a path that does not normalise or walks elsewhere): its card offers no remember. */
+  readonly remember?: false;
 }
 
 const field = (input: unknown, key: string): unknown => (input !== null && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>)[key] : undefined);
@@ -100,8 +173,10 @@ function textOf(input: unknown): string {
   return input === undefined || input === null ? "" : canonicalJson(input);
 }
 
-/** The tool names a request of `tool` is evaluated under: both of the shell's, else its own. */
-const aliasesOf = (tool: string): readonly string[] => (SHELL_TOOLS.includes(tool) ? [tool, ...SHELL_TOOLS.filter((t) => t !== tool)] : [tool]);
+/** The shell names rules are written under (7D Decision 21): every shell request is evaluated under them. */
+const SHELL_RULE_NAMES: readonly string[] = ["Bash", "mcp__finisher__shell"];
+/** The tool names a request of `tool` is evaluated under: its own, then the shell's rule names (module docs), else its own. */
+const aliasesOf = (tool: string): readonly string[] => (SHELL_TOOLS.includes(tool) ? [tool, ...SHELL_RULE_NAMES.filter((t) => t !== tool)] : [tool]);
 
 /** Every name a request is evaluated under (module docs), the plain tool name first. */
 export function toolNames(tool: string, input: unknown): string[] {
@@ -130,66 +205,18 @@ export function insideWorkspace(workspace: string, path: string): boolean {
   const rel = relative(workspace, resolve(workspace, path));
   return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
 }
-
-/**
- * `path` (absolute, or relative to `workspace`) resolved as the kernel resolves it (module docs),
- * or null when it cannot be: links of every existing component followed in order, `..` taken
- * after them, components past the deepest existing one kept as written (`..` among them: null).
- */
-export function realTarget(workspace: string, path: string): string | null {
-  try {
-    const root = isAbsolute(path) ? parse(path).root : "";
-    let cur = realpathSync.native(root === "" ? workspace : root);
-    let missing = false;
-    // `\` separates only on Windows (on POSIX it is a file name's character).
-    for (const c of path.slice(root.length).split(process.platform === "win32" ? /[\\/]+/ : /\/+/)) {
-      if (c === "" || c === ".") continue;
-      if (c === "..") {
-        if (missing) return null;
-        cur = dirname(cur);
-        continue;
-      }
-      const next = join(cur, c);
-      if (missing) {
-        cur = next;
-        continue;
-      }
-      let link: boolean;
-      try {
-        link = lstatSync(next).isSymbolicLink();
-      } catch (e) {
-        if ((e as { code?: unknown }).code !== "ENOENT") return null;
-        missing = true;
-        cur = next;
-        continue;
-      }
-      // A link's target, wholly resolved; a dangling or looping one throws (null).
-      cur = link ? realpathSync.native(next) : next;
-    }
-    return cur;
-  } catch {
-    return null;
-  }
-}
-
-/** Whether `path` really lies inside `workspace` (`realTarget`; case-folded on macOS and Windows); false when unresolvable. */
-export function insideWorkspaceReal(workspace: string, path: string, platform: NodeJS.Platform = process.platform): boolean {
-  const target = realTarget(workspace, path);
-  let ws: string;
-  try {
-    ws = realpathSync.native(workspace);
-  } catch {
-    return false;
-  }
-  if (target === null) return false;
-  const fold = platform === "darwin" || platform === "win32" ? (p: string) => p.toLowerCase() : (p: string) => p;
-  return insideWorkspace(fold(ws), fold(target));
-}
+/** A request's most specific name (module docs): the last name of its own tool. */
+const specificOf = (names: readonly string[]): string => {
+  const own = names.filter((n) => n === names[0] || n.startsWith(`${names[0]}(`));
+  return own[own.length - 1]!;
+};
 
 export interface PermissionsDeps {
   readonly rules: RuleSource;
-  /** The OS whose file system the paths are on (case folding); default this process's. */
-  readonly platform?: NodeJS.Platform;
+  /** The OS whose file system the paths are on (case folding), or a test's file system; default this process's. */
+  readonly platform?: NodeJS.Platform | PathEnv;
+  /** The home a path rule's `~` names (`path-rules.ts`); default this process's. */
+  readonly home?: string;
   /** The folder of a project (its session's workspace is `workspace/<sessionId>/` in it). */
   readonly dirOf: (projectId: string) => string | undefined;
 }
@@ -209,25 +236,88 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
       const text = textOf(req.input);
       const big = text.length > TOOL_TEXT_MAX;
       const names = namesOf(req.tool, big ? "" : text);
-      const o = new RuleSet(big ? naming(layered.rules, req.tool) : layered.rules).decide(names, s, NOTHING_RESOLVED);
+      const dirOfSession = d.dirOf(s.projectId);
+      const pathCtx = {
+        workspace: dirOfSession === undefined ? undefined : join(dirOfSession, "workspace", s.id),
+        home: d.home ?? homedir(),
+        requestHome: req.cliHome?.home ?? d.home ?? homedir(),
+        platform: d.platform ?? process.platform,
+        writeTools: WRITE_TOOLS,
+        text,
+        ...(layered.lifts === undefined ? {} : { lifts: layered.lifts }),
+      };
+      // A file tool's cards and lifts name its targets' resolved paths (module docs), resolved once
+      // and only when an ask needs them (`path-rules.ts` "Cost"): until then it is never lifted.
+      const paths = new RequestPaths(req.tool, req.input, pathCtx, big);
+      const targets = Effect.tryPromise({ try: () => paths.targets(), catch: (e) => finError("INTERNAL", `file paths cannot be resolved: ${String(e)}`) });
+      const specific = specificOf(names);
+      // The lifts are the layers' own (a big input's renamed rules match no remembered allow).
+      const set = new RuleSet(big ? naming(layered.rules, req.tool) : layered.rules, layered.lifts);
+      let o = set.decide(names, s, NOTHING_RESOLVED, specific, paths.class === "text" ? undefined : null);
       const command = o.command ?? names[0]!;
       if (o.effect === "deny") return { decision: "deny", reason: "rule", rule: o.rule.id, layer: o.layer, command } satisfies Explained;
-      // A textual check (7C's sandbox is the real bound): it does not resolve symlinks inside the
-      // workspace (a link there to a file outside passes), and compares paths with the case they
-      // are given (on a case-insensitive file system `Workspace/S1` names the same folder and is
-      // refused; a differently cased path into another folder could pass).
-      const unconfined = req.unconfined === true;
+      // A file tool's path rules, matched on its normalised path (`path-rules.ts`, AGENT-5).
+      const p = yield* Effect.tryPromise({
+        try: () => pathRuleHit(layered.rules, s, req.tool, pathCtx, paths),
+        catch: (e) => finError("INTERNAL", `path rules cannot be decided: ${String(e)}`),
+      });
+      if (p?.effect === "deny") return { decision: "deny", reason: "rule", rule: p.rule.id, layer: p.rule.layer, command: p.command } satisfies Explained;
+      const unconfined = req.unconfined === true || req.unconfined === "cli";
+      if (req.cliHome !== undefined && CLI_HOME_TOOLS.has(req.tool)) {
+        const dir = d.dirOf(s.projectId);
+        // An unknown project folder would judge the path against `/` and fail open (review 7D opt2
+        // S3): deny instead, since the CLI still resolves against its workspace.
+        if (dir === undefined) return { decision: "deny", reason: "cliHome", rule: `${CLI_HOME_RULE}.unresolvable`, layer: "managed", command } satisfies Explained;
+        // Two layers (owner 2026-11-15, spec §8.6.2): confined, the OS bounds the CLI process and the
+        // guard is its home's alone; unconfined, the guard is the only bound and also refuses the
+        // profile's deny-read list (`ruleFor`, spec §8.6.4 trade-off 9).
+        const rule = ruleFor(req.cliHome, unconfined);
+        const verdict = cliHomeVerdict(rule, join(dir, "workspace", s.id), req.tool, req.input, d.platform);
+        if (verdict === "inventoryWritable") {
+          let writable: readonly string[] | undefined;
+          try {
+            writable = rule.writableNow?.() ?? rule.writable;
+          } catch {
+            writable = undefined;
+          }
+          const o = writable === undefined ? undefined : overlapOf(inventory(rule, envOf(d.platform)), writable, envOf(d.platform), true);
+          return { decision: "deny", reason: "cliHome", rule: `${CLI_HOME_RULE}.inventoryWritable`, layer: "managed", command, ...(o === undefined ? {} : { folder: o.folder }) } satisfies Explained;
+        }
+        if (verdict !== false) return { decision: "deny", reason: "cliHome", rule: verdict === "home" ? CLI_HOME_RULE : `${CLI_HOME_RULE}.${verdict}`, layer: "managed", command } satisfies Explained;
+      }
+      // `plan`: the path as the CLI opens it (`insideAsOpened`), textually (7C's sandbox is the
+      // real bound). Unconfined (either way, the CLI process holds its file tools' writes to the
+      // workspace): its kernel path too, since nothing else stops a link. A shell command is
+      // asked only where Finisher's shell is unconfined too.
       if ((s.mode === "plan" || unconfined) && WRITE_TOOLS.has(req.tool)) {
         const dir = d.dirOf(s.projectId);
-        const path = PATH_FIELDS.map((k) => field(req.input, k)).find((v): v is string => typeof v === "string" && v !== "");
-        const ws = dir === undefined ? undefined : join(dir, "workspace", s.id);
-        // Unconfined, nothing else stops a link: the real path decides (module docs).
-        const inside = ws !== undefined && path !== undefined && (unconfined ? insideWorkspaceReal(ws, path, d.platform) : insideWorkspace(ws, path));
+        const written = PATH_FIELDS.map((k) => field(req.input, k)).find((v) => v !== undefined && v !== null && v !== "");
+        const inside = dir !== undefined && written !== undefined && insideAsOpened(join(dir, "workspace", s.id), written, req.cliHome?.home, unconfined, d.platform);
         if (!inside) return { decision: "deny", reason: s.mode === "plan" ? "mode" : "unconfined", command } satisfies Explained;
       }
-      if (o.effect === "ask") return { decision: "ask", reason: "rule", rule: o.rule.id, layer: o.layer, command } satisfies Explained;
+      // A CLI's own shell is its child: under "cli" it is unconfined too (AM-7), and nothing lifts
+      // its managed ask, so it is decided there before any other ask (AM-2).
+      const shell = SHELL_TOOLS.includes(req.tool);
+      if (shell && req.nativeShell === true && unconfined) return { decision: "ask", reason: "unconfined", rule: UNCONFINED_SHELL_RULE, layer: "managed", command } satisfies Explained;
+      // An ask a remembered allow of the file tool's targets might lift: decided again with them.
+      if (o.effect === "ask" && paths.class === "file") o = set.decide(names, s, NOTHING_RESOLVED, specific, yield* targets);
+      const never = (x: { readonly remember?: false }) => (x.remember === false ? { remember: false as const } : {});
+      if (o.effect === "ask") return { decision: "ask", reason: "rule", rule: o.rule.id, layer: o.layer, command: o.command ?? names[0]!, ...never(o) } satisfies Explained;
+      if (p?.effect === "ask") return { decision: "ask", reason: "rule", rule: p.rule.id, layer: p.rule.layer, command: p.command, ...never(p) } satisfies Explained;
       if (big) return { decision: "ask", reason: "size", rule: OVERSIZED_RULE, layer: "managed", command } satisfies Explained;
-      if (unconfined && SHELL_TOOLS.includes(req.tool)) return { decision: "ask", reason: "unconfined", rule: UNCONFINED_SHELL_RULE, layer: "managed", command } satisfies Explained;
+      if (req.unconfined === true && shell) return { decision: "ask", reason: "unconfined", rule: UNCONFINED_SHELL_RULE, layer: "managed", command } satisfies Explained;
+      if (req.finalAsk === true) {
+        // A file tool's: every target's resolved name must be remembered (none when it is never
+        // lifted: a search, a path that does not normalise or walks elsewhere); its card names the
+        // first that is not.
+        const files = yield* targets;
+        const all = files === undefined ? [{ name: specific, liftable: true }] : (files ?? []);
+        const lifted = all.map((t) => (t.liftable && exactlyRememberable(t.name) ? harnessLift(t.name, s, layered.rules, layered.lifts) : undefined));
+        const miss = lifted.findIndex((l) => l === undefined);
+        const remember = all.length === 0 || all.some((t) => !t.liftable) ? { remember: false as const } : {};
+        if (all.length === 0 || miss >= 0) return { decision: "ask", reason: "harness", rule: HARNESS_ASK_RULE, layer: "local", command: all[miss]?.name ?? specific, ...remember } satisfies Explained;
+        return { decision: "allow", reason: "remembered", rule: lifted[0]!.id, layer: lifted[0]!.layer, command: all[0]!.name } satisfies Explained;
+      }
       return { decision: "allow", reason: "sandbox", command } satisfies Explained;
     });
   return {

@@ -1,9 +1,10 @@
 //! File probe and fast file fingerprint used to register assets. The kind comes from the
-//! file's first bytes, never its name: MP4/MOV/M4A, WebM/MKV and WAV (`media`), PNG/JPEG/WebP
+//! file's first bytes, never its name: MP4/MOV/M4A, WebM/MKV, WAV and the audio containers
+//! AIFF/AIFC, CAF, FLAC, Ogg and MP3 (`media`; `audio.rs`, symphonia's readers), PNG/JPEG/WebP
 //! (`image`), SVG (`svg`), dotLottie (`lottieTemplate`), TTF/OTF/TTC (`font`) and `.cube`
 //! (`lut`).
 //!
-//! Every entry reads through one handle: [`probe_reader`] over any `Read + Seek` (the
+//! Every entry reads through one handle: [`probe_reader`] over any `Read + Seek + Send + Sync` (the
 //! fingerprint first, so a file that fails to probe keeps it), [`probe_with`] over a file the
 //! caller opens, and [`probe`] for a plain path. **A library file is opened only by
 //! `fin_library::open_for_read`** (plan 5D Decision 20): its callers use [`probe_with`] or
@@ -14,13 +15,17 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 
+mod audio;
 #[cfg(feature = "fixtures")]
 pub mod fixtures;
 mod font;
+mod gate;
 mod image;
-mod lottie;
+pub mod lottie;
 mod lut;
+mod ogg_opus;
 mod open;
+pub mod read;
 pub mod svg;
 mod table;
 mod wav;
@@ -31,26 +36,28 @@ use fin_core::{
     Rational, VideoInfo,
 };
 use fin_media::MediaInfo;
+pub use gate::{
+    HeldPermit, PERMIT_WAIT, PROBE_PERMITS, container_parses_peak, hold_permit_for_test,
+    set_permit_wait_for_test,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 pub use table::video_table;
 
 /// The version of what [`probe_reader`] puts in a [`Probe`] (plan 5D Decision 35). The library
-/// catalog stores it per file; a higher number re-queues only the probe stage. **Bump it
-/// whenever probe output changes** for the same bytes: a new kind or field, a changed
-/// decision (sub-project 6 does, from 6A-2 on). 2: WebM/Matroska probes as media (6B-1
-/// Task 12; refused before). 3: SVGs are sanitised (`SVG_UNSAFE`, `SVG_INVALID`) and report
-/// `svgFonts` (6D Task 14). 4: an SVG is only sniffed (a leading `<`): no size, no sanitiser
-/// (6D Decision 13: the pre-pass and the size are `media.svgCheck`'s). 5: the sniff also needs
-/// `<svg` in the first 64 KiB, so XML, HTML and XMP files are refused again (Task 14 re-review
-/// of fd583fd4, S4). 6: the first element after the prolog must be `<svg` or `<PREFIX:svg` (an
-/// HTML page with an inline icon is no SVG, `<s:svg>` is; follow-up review of 6b3cffbb). 7: an
-/// MP4 audio track's edit list is read run by run: `AudioTrackInfo.start` (an initial empty
-/// edit), its presented end in the duration, `MEDIA_CORRUPT` on an overflowing presentation
-/// (readiness audit MEDIAIO-1, MEDIAIO-4). Each bump re-probes every catalogued file of every
-/// kind once.
-pub const PROBE_VERSION: u32 = 7;
+/// catalog stores it per file; a higher number re-queues only the probe stage, re-probing every
+/// catalogued file once. **Bump it whenever probe output changes** for the same bytes. 2: WebM
+/// probes as media (6B-1 Task 12). 3: SVGs sanitised, `svgFonts` (6D Task 14). 4: an SVG only
+/// sniffed (6D Decision 13). 5: the sniff needs `<svg` in the first 64 KiB (Task 14 re-review
+/// S4). 6: the first element after the prolog is `<svg` or `<PREFIX:svg` (review of 6b3cffbb).
+/// 7: an MP4 audio edit list read run by run, `AudioTrackInfo.start`, `MEDIA_CORRUPT` on an
+/// overflowing presentation (MEDIAIO-1, MEDIAIO-4). 8: AIFF/AIFC, CAF, FLAC, Ogg and MP3 probe
+/// as media (6C Task 17). 9 (6C Task 15 follow-ups): an MP4 AAC track's channels are its
+/// AudioSpecificConfig's; with no edit list `iTunSMPB` sets its trim and duration; signalled
+/// HE-AAC (MP4, CAF) reports the decoder's rate and channels; an AAC CAF whose `pakt` does not
+/// fit its packets, or two, cut or early `pakt`s, is `MEDIA_CORRUPT`.
+pub const PROBE_VERSION: u32 = 9;
 
 const SAMPLE: u64 = 64 * 1024;
 /// Files smaller than this are hashed whole instead of as head/middle/tail samples.
@@ -159,8 +166,8 @@ pub(crate) fn unsupported(path: &Path, reason: &str) -> CoreError {
     )
     .with_details(json!({ "path": absolute(path).to_string_lossy(), "reason": reason }))
     .with_fix(
-        "use an MP4, MOV, M4A, WebM, MKV or WAV file, a PNG, JPEG, WebP or SVG image, a dotLottie \
-         template, a TTF, OTF or TTC font, or a 3D .cube LUT",
+        "use an MP4, MOV, M4A, WebM, MKV, WAV, AIFF, CAF, FLAC, Ogg or MP3 file, a PNG, JPEG, WebP \
+         or SVG image, a dotLottie template, a TTF, OTF or TTC font, or a 3D .cube LUT",
     )
 }
 
@@ -171,6 +178,8 @@ enum Sniffed {
     Media,
     Image,
     Wav,
+    /// AIFF/AIFC, CAF, FLAC, Ogg, MP3: symphonia's format readers (`audio.rs`).
+    Audio(audio::AudioKind),
     Zip,
     Font(fin_core::FontFormat),
     Woff,
@@ -192,6 +201,8 @@ fn sniff(head: &[u8]) -> Sniffed {
         Sniffed::Image
     } else if at(0, b"RIFF") && at(8, b"WAVE") {
         Sniffed::Wav
+    } else if let Some(kind) = audio::sniff(head) {
+        Sniffed::Audio(kind)
     } else if at(0, b"PK\x03\x04") {
         Sniffed::Zip
     } else if at(0, b"ttcf") {
@@ -358,11 +369,15 @@ pub fn probe_svg(
 /// [`probe`] over any reader of `meta.size` bytes. The fingerprint is computed first and
 /// survives a failed probe (a probe failure never loses it); both read through `r` alone.
 /// Equal bytes and `meta` give the same [`Probe`] as [`probe`] of a file holding them.
-pub fn probe_reader<R: Read + Seek>(r: R, meta: FileMeta, path: &Path) -> ProbeOutcome {
+pub fn probe_reader<R: Read + Seek + Send + Sync>(
+    r: R,
+    meta: FileMeta,
+    path: &Path,
+) -> ProbeOutcome {
     probe_reader_keeping(r, meta, path, None)
 }
 
-fn probe_reader_keeping<R: Read + Seek>(
+fn probe_reader_keeping<R: Read + Seek + Send + Sync>(
     mut r: R,
     meta: FileMeta,
     path: &Path,
@@ -386,7 +401,7 @@ fn probe_reader_keeping<R: Read + Seek>(
 }
 
 /// The kind and its fields, from the reader's first bytes.
-fn probe_kind<R: Read + Seek>(
+fn probe_kind<R: Read + Seek + Send + Sync>(
     file: &mut R,
     size: u64,
     path: &Path,
@@ -410,7 +425,19 @@ fn probe_kind<R: Read + Seek>(
         }
         Sniffed::Image => image::probe(file, path),
         Sniffed::Wav => wav::probe(file, size, path),
-        Sniffed::Zip => lottie::probe(file, size, path),
+        // symphonia's readers are not fuzzed here: a panic is a corrupt file, never the
+        // server's end (the same guard as MP4).
+        Sniffed::Audio(kind) => {
+            catch_unwind(AssertUnwindSafe(|| audio::probe(file, size, path, kind))).unwrap_or_else(
+                |_| {
+                    Err(with_path(
+                        CoreError::new("MEDIA_CORRUPT", "the audio container could not be read"),
+                        path,
+                    ))
+                },
+            )
+        }
+        Sniffed::Zip => lottie::probe_staged(file, size, path, stage),
         Sniffed::Font(format) => font::probe(file, size, format, path),
         Sniffed::Woff => Err(unsupported(path, "WOFF and WOFF2 fonts are not supported")),
         Sniffed::Text => probe_text(file, size, path, stage),
@@ -448,7 +475,7 @@ pub(crate) fn io_error(path: &Path, e: &io::Error) -> CoreError {
 }
 
 /// `e` with the file's absolute `details.path` (and the unsupported-container fix).
-fn with_path(mut e: CoreError, path: &Path) -> CoreError {
+pub(crate) fn with_path(mut e: CoreError, path: &Path) -> CoreError {
     if !e.details.is_object() {
         e.details = json!({});
     }
@@ -469,6 +496,8 @@ fn with_path(mut e: CoreError, path: &Path) -> CoreError {
 /// the display geometry (`display`, `rotation`, `pixelAspect`, as `MediaInfo` reads them);
 /// `media` carries the rest and is never stored.
 fn parse<R: Read + Seek>(file: &mut R, path: &Path) -> Result<Probe, CoreError> {
+    // Held until the tables drop at the end of this function (MEDIAIO-2); else `MEDIA_BUSY`.
+    let _permit = gate::permit().map_err(|e| with_path(e, path))?;
     let d = Demuxer::open(io::BufReader::new(file), &Limits::default())
         .map_err(|e| with_path(e, path))?;
     let info = d.info().clone();

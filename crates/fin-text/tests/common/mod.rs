@@ -2,6 +2,8 @@
 //! `FontBytes`, and the layout hash (BLAKE3 of compact JSON).
 #![allow(dead_code)]
 
+pub mod real;
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 

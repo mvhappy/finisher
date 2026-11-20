@@ -25,6 +25,8 @@ export const steps = [
   // The fin-node tarball carries the runtime files, not its tests or the test-hooks binaries.
   ["node", ["scripts/check-pack-files.mjs"]],
   ["node", ["scripts/check-strip-types.mjs"]],
+  // The Rust SDK's recorded public set only grows by new entries (arch D45, #311).
+  ["node", ["scripts/check-sdk-surface.mjs"]],
   ["node", ["scripts/check-rust-fmt.mjs"]],
   ["node", ["scripts/check-test-hooks.mjs"]],
   // Workers never start processes (5C-1 plan Decision 24).
@@ -62,6 +64,8 @@ export const steps = [
   ["cargo", ["build", "-q", "-p", "fin-speech", "--target", "wasm32-unknown-unknown"]],
   // The compositor builds for the browser too (spec §5.3); 6A checks it, fin-wasm (6F) links it.
   ["cargo", ["check", "-q", "-p", "fin-compositor", "--features", "reference", "--target", "wasm32-unknown-unknown"]],
+  // Eval fixtures (7H Task 2): permissive licences with URL and read date, task refs pinned, no media in the tree.
+  ["node", ["scripts/check-eval-fixtures.mjs"]],
 ];
 // The licence, advisory, source and ban gate (cargo-deny). Off Windows a missing cargo-deny fails
 // the gates (audit XCUT-14) unless FIN_SKIP_DENY=1 skips it on purpose; a skip is named in the

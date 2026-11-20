@@ -2,6 +2,8 @@
 import type { AclGrant, AgentInput, HookInput, SandboxMechanism, SandboxStatus } from "@finisher/core-types";
 
 export type { AclGrant, SandboxMechanism, SandboxStatus };
+// The agent-process check's reads (`peer.d.ts`, Task AM-Q6 of the auto-modes plan).
+export { type ProcessFacts, processInfo, processStartTime, unixPeerPid } from "./peer.js";
 
 /**
  * Every sandbox profile's status on this host (`fin_sandbox::status::all`): `enforced`,
@@ -25,6 +27,14 @@ export declare function sandboxSessionGitConfig(): string;
  * dropped (plan 7C Task 11; Task 10 review B1).
  */
 export declare function sandboxToolchainBase(): string[];
+/**
+ * Every mount point of this host (macOS: `getfsstat(MNT_NOWAIT)`'s `f_mntonname`), for the
+ * CLI-home guard's search check (review 7D codexo-16 A1). Throws where the table cannot be read,
+ * and on any OS but macOS (finisherd reads Linux's table itself; Windows needs none).
+ */
+export declare function mountPoints(): string[];
+/** The `agent` profile's deny-read list for a session input on `os` ("linux"/"macos"/"windows", or Node's "darwin"/"win32"), before a CLI's own home is lifted; throws for any other OS (owner 2026-11-15). */
+export declare function sandboxAgentDenyRead(os: string, input: AgentInput): string[];
 
 /** `null` when `fin-sandbox` builds an `agent` policy from `input`, else why not. Plan 7C Task 11. */
 export declare function sandboxAgentCheck(input: AgentInput): string | null;

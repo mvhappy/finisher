@@ -23,14 +23,18 @@
 //   `roxmltree` or `simplecss` (6D Tasks 1, 14: fin-node parses no SVG).
 // - `fin-speech` (sp8c Task 5) links only `fin-core` of the workspace, besides `libm` and `serde`.
 // - the plugin SDK (`fin-plugin-sdk`, sp8b Task 1) links only `fin-core`, `fin-jobs`,
-//   `fin-plugin-api` and `fin-shm` of the workspace, and never wgpu: a plugin built on it carries
-//   nothing of the server (`fin-node`, `fin-registry`) or the media engine (`fin-codecs`);
+//   `fin-plugin-api` (with its `fin-schema-subset`) and `fin-shm` of the workspace, and never
+//   wgpu: a plugin built on it carries nothing of the server (`fin-node`, `fin-registry`) or the
+//   media engine (`fin-codecs`);
+// - `fin-schema-subset` (audit PLUG-8) links no workspace member: fin-core can call it at replay.
 // - `fin` and `fin-node` link neither the SDK nor the harness (`fin-plugin-test`).
 // - ONNX bindings (`ort`, `ort-sys`; 8C Task 1, plan Global Constraints) are linked only by
 //   `fin-analyze` and by `fin-plugin-sdk`, which takes `ort` as an optional dependency behind
 //   its `onnx` feature; every declaration turns default features off and enables none that
 //   downloads or copies ONNX Runtime binaries, fetches models or links a system copy (the host
 //   provides the one pinned library, Decision 12), and no resolved `ort-sys` is built with one.
+// - `fin-eval` (the eval harness's scorers, sp7h Task 1) is a dev crate: it links only `fin-core` of
+//   the workspace, and no other member links it (dev-dependencies stay free).
 // Each breach is CRATE_DEPENDENCY naming the path's two ends.
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
@@ -62,7 +66,11 @@ export const CONFINED = [
   // 8C Task 5 (libm and serde are external crates, not workspace members, so the rule names only fin-core).
   { crate: "fin-speech", may: ["fin-core"], why: "the speech crate is pure: it links fin-core, libm and serde only" },
   { crate: "fin-captions", may: ["fin-core", "fin-text"], why: "the caption raster is pure: it links fin-core and fin-text only" },
-  { crate: "fin-plugin-sdk", may: ["fin-core", "fin-jobs", "fin-plugin-api", "fin-shm"], why: "a plugin built on the SDK carries nothing of the server or the media engine" },
+  { crate: "fin-plugin-sdk", may: ["fin-core", "fin-jobs", "fin-plugin-api", "fin-schema-subset", "fin-shm"], why: "a plugin built on the SDK carries nothing of the server or the media engine" },
+  // 7H Task 1: the eval harness's scorers read a `fin_core::Project` and nothing else.
+  { crate: "fin-eval", may: ["fin-core"], why: "the eval crate is a dev crate: it links fin-core only" },
+  // Audit PLUG-8: fin-core checks pinned slot schemas at replay, so the checker links no member.
+  { crate: "fin-schema-subset", may: [], why: "the schema subset checker is a leaf: fin-core and fin-plugin-api both call it" },
 ];
 /** External (non-workspace) crates a member may declare as normal or build dependencies;
  * dev-dependencies are free. CONFINED sees only workspace members, so this guards the rest. */
@@ -90,6 +98,8 @@ export const ONLY = [
   // 8C: ONNX Runtime bindings only in the analyzer binary and the SDK's `onnx` feature.
   { crate: "ort", by: ["fin-analyze", "fin-plugin-sdk"] },
   { crate: "ort-sys", by: ["fin-analyze", "fin-plugin-sdk"] },
+  // 7H Task 1: a dev crate; nothing shipped depends on it (it has no other member to link it).
+  { crate: "fin-eval", by: [], why: "only members of the eval harness may link it" },
 ];
 
 /** `ort` features that download, copy or link ONNX Runtime binaries, or fetch models (8C
@@ -134,7 +144,7 @@ export function check(doc) {
     for (const id of g.members) {
       const name = g.name(id);
       if (name === o.crate || o.by.includes(name)) continue;
-      if (reach(name).has(o.crate)) breach(name, o.crate, `only ${o.by.join(" and ")} may link it`);
+      if (reach(name).has(o.crate)) breach(name, o.crate, o.why ?? `only ${o.by.join(" and ")} may link it`);
     }
   }
   for (const c of CONFINED) {

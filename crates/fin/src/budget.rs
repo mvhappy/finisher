@@ -80,8 +80,9 @@ pub fn agent_wait() -> Duration {
 }
 
 /// The read timeout of a call the server holds for its own wait (CLI-3): `media.look`,
-/// `media.probeDeep`, `asset.reprobe --deep`, `asset.probe` (an SVG is checked by a job; the
-/// server sniffs it, so every probe may be one) and `media.capabilities`: the server's wait
+/// `media.probeDeep`, `asset.reprobe --deep`, `asset.probe` (an SVG or a template is checked by a
+/// job; the server sniffs it, so every probe may be one), a `tx.commit` adding a template (the
+/// commit gate checks its file first, 6D Decision 27) and `media.capabilities`: the server's wait
 /// plus [`slack`]. Each server wait is one deadline over every phase of the call (the capability
 /// answer a look or deep probe waits for first, a second SVG check run; finisherd's
 /// `media/deadline.ts`), so a look with `wait: false` is held too: its capability answer.
@@ -93,10 +94,19 @@ pub fn held(tag: &str, payload: &Value) -> Option<Duration> {
         "media.probeDeep" => w.probe_deep,
         "asset.reprobe" if payload["deep"] == Value::Bool(true) => w.probe_deep,
         "asset.probe" => w.svg_check,
+        "tx.commit" if adds_template(payload) => w.svg_check,
         "media.capabilities" => w.capabilities,
         _ => return None,
     };
     Some(ms(hold) + slack())
+}
+
+/// Whether a `tx.commit` payload's `tx.ops` carries an `asset.add` of kind `lottieTemplate`.
+fn adds_template(payload: &Value) -> bool {
+    payload["tx"]["ops"].as_array().is_some_and(|ops| {
+        ops.iter()
+            .any(|op| op["op"] == "asset.add" && op["kind"] == "lottieTemplate")
+    })
 }
 
 #[cfg(test)]
@@ -162,5 +172,13 @@ mod tests {
             Some(ms(w.capabilities) + slack())
         );
         assert_eq!(held("tx.get", &json!({})), None);
+        // A commit adding a template waits for its check; any other commit is not held.
+        let add = |kind: &str| json!({ "tx": { "ops": [{ "op": "marker.add" }, { "op": "asset.add", "kind": kind }] } });
+        assert_eq!(
+            held("tx.commit", &add("lottieTemplate")),
+            Some(ms(w.svg_check) + slack())
+        );
+        assert_eq!(held("tx.commit", &add("media")), None);
+        assert_eq!(held("tx.commit", &json!({})), None);
     }
 }

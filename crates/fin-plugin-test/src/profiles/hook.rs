@@ -36,8 +36,8 @@ pub fn sample_request(event: HookEvent, project: &str, dir: &str) -> HookRequest
     let session = HookSession {
         id: "s-fin-plugin-test".into(),
         role: "editor".into(),
-        mode: fin_core::events::payloads::AgentMode::Draft,
-        harness: fin_core::events::payloads::Harness::Builtin,
+        mode: fin_core::events::payloads::AgentMode::Draft.into(),
+        harness: fin_core::events::payloads::Harness::Builtin.into(),
         root_branch: Some("agent/s-fin-plugin-test".into()),
     };
     let command = json!({ "rpc": "history.list", "command": "history list", "commands": ["history list"], "payload": {} });

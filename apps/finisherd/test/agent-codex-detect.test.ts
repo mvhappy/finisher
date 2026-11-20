@@ -12,6 +12,7 @@ import { ALLOWED_METHODS } from "../src/agent/codex/rpc.ts";
 import { accountKey, accountsOf } from "../src/agent/cli/account.ts";
 import { AUTH_TTL_MS, accountAnswer, CODEX_CAPABILITIES, type CodexDetectDeps, codexProviderInfo, codexSigninCommands, codexSigninLines, detectCodex, invalidateCodexDetection, parseCodexVersion } from "../src/agent/codex/detect.ts";
 import { providerLine } from "../src/agent/console.ts";
+import { disabledFeatures, pinnedFeatures } from "../src/agent/codex/launch.ts";
 import { type PinDeps, pinnedCodexVersion } from "../src/agent/codex/pin.ts";
 import type { SessionSandboxDeps } from "../src/agent/sandbox.ts";
 import { readAgentSettings } from "../src/agent/settings.ts";
@@ -47,18 +48,24 @@ afterEach(() => {
 });
 
 const NOT_READY = (): SandboxStatus => ({ ...sandboxStatus(), agent: { kind: "disabled", reason: "profileNotReady" } });
-const parent = WIN ? { Path: process.env.Path ?? process.env.PATH ?? "", SystemRoot: process.env.SystemRoot ?? "C:\\Windows" } : { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: "/home/u", LANG: "C.UTF-8" };
+/** The user's own Codex home these tests' finisherd names (`CODEX_HOME`, plan 7D Task 19). */
+const codexHome = () => join(tmp, "codex-home");
+const parent = () =>
+  WIN
+    ? { Path: process.env.Path ?? process.env.PATH ?? "", SystemRoot: process.env.SystemRoot ?? "C:\\Windows", CODEX_HOME: codexHome() }
+    : { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: "/home/u", LANG: "C.UTF-8", CODEX_HOME: codexHome() };
 
 function sandboxDeps(): SessionSandboxDeps {
   const data = join(tmp, "data");
-  mkdirSync(join(data, "providers", "codex", "home"), { recursive: true, mode: 0o700 });
+  mkdirSync(data, { recursive: true, mode: 0o700 });
+  mkdirSync(codexHome(), { recursive: true, mode: 0o700 });
   mkdirSync(join(tmp, "hosts"), { recursive: true });
-  return { serverData: data, projectDirOf: () => undefined, finPath: "/bin/sh", localEndpoint: join(data, "run", "fin.sock"), status: NOT_READY, killGraceMs: 2000, parent, hostRoot: join(tmp, "hosts") };
+  return { serverData: data, projectDirOf: () => undefined, finPath: "/bin/sh", localEndpoint: join(data, "run", "fin.sock"), status: NOT_READY, killGraceMs: 2000, parent: parent(), hostRoot: join(tmp, "hosts") };
 }
 
-/** What a person's `codex login` left: `auth.json` in the sign-in home (the fake reads `account` from it). */
-function signIn(d: SessionSandboxDeps, account?: Record<string, unknown>): void {
-  writeFileSync(join(d.serverData, "providers", "codex", "home", "auth.json"), JSON.stringify({ account: account ?? {}, tokens: { access_token: "TOKEN-must-not-leak" } }));
+/** What the user's own `codex login` left: `auth.json` in their Codex home (the fake reads `account` from it). */
+function signIn(_d: SessionSandboxDeps, account?: Record<string, unknown>): void {
+  writeFileSync(join(codexHome(), "auth.json"), JSON.stringify({ account: account ?? {}, tokens: { access_token: "TOKEN-must-not-leak" } }));
 }
 
 /** `fake-codex` as `<dir>/codex` with its sidecar; `observed` records what it received. */
@@ -254,7 +261,7 @@ describe("detection", () => {
     expect(() => process.kill(server.pid, 0)).toThrow();
   });
 
-  test.skipIf(NO_FAKE)("detect_uses_isolating_flags", async () => {
+  test.skipIf(NO_FAKE)("detect_runs_on_the_cli_home", async () => {
     // `accountRead: "hang"` holds the app-server open, so its CODEX_HOME can be looked at while it runs.
     const { bin, observed } = installFake("iso", { script: { accountRead: "hang" } });
     const d = deps(bin, { timeoutMs: 4_000 });
@@ -270,7 +277,8 @@ describe("detection", () => {
     };
     for (let i = 0; i < 400 && !reading(); i++) await new Promise((r) => setTimeout(r, 20));
     expect(reading()).toBe(true);
-    // The app-server's CODEX_HOME is the host sandbox's `provider/`, holding the `auth.json` link.
+    // The app-server runs on the user's own Codex home (plan 7D Task 19: `finisherd`'s
+    // `CODEX_HOME`), and nothing is linked into the host sandbox's directory.
     const homes: string[] = [];
     const walk = (dir: string) => {
       for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -279,19 +287,18 @@ describe("detection", () => {
       }
     };
     walk(join(d.sandbox.serverData, "agents"));
-    expect(homes).toHaveLength(1);
-    expect(readdirSync(homes[0]!)).not.toContain("skills");
+    expect(homes).toEqual([]);
     await running;
     const runs = JSON.parse(readFileSync(observed, "utf8")) as { argv: string[]; flags: { strictConfig: boolean; config: Record<string, string>; disable: string[] } }[];
     const server = runs.find((r) => r.argv.includes("app-server"))!;
-    expect(server.flags.strictConfig).toBe(true);
-    expect(server.flags.config).toMatchObject({
-      "skills.bundled.enabled": "false",
-      check_for_update_on_startup: "false",
-      "analytics.enabled": "false",
-      "history.persistence": '"none"',
-      cli_auth_credentials_store: '"file"',
-    });
+    // The user's `config.toml` may hold keys the pin does not know: no `--strict-config` (the
+    // probe's only), and none of the overrides the 2026-11-14 decision removed.
+    expect(server.flags.strictConfig).toBe(false);
+    expect(server.flags.config).toEqual({ check_for_update_on_startup: "false", project_doc_max_bytes: "0", "agents.enabled": "false" });
+    // Decision 6's `off` rows only: the user's hooks, plugins and apps are theirs to switch.
+    expect(server.flags.disable).toEqual(disabledFeatures(pinnedFeatures(PIN)));
+    for (const f of ["shell_tool", "unified_exec", "multi_agent", "daemon_auto_start"]) expect(server.flags.disable, f).toContain(f);
+    for (const f of ["hooks", "plugins", "apps"]) expect(server.flags.disable, f).not.toContain(f);
   });
 
   test.skipIf(NO_FAKE)("stale_cache_never_clears_pending_change", async () => {
@@ -336,24 +343,39 @@ describe("detection", () => {
     expect(plan.join("\n")).not.toContain("example.invalid");
   });
 
-  test("disabled_by_default", async () => {
+  test("enabled_by_default_explicit_false_turns_it_off", async () => {
     const d = sandboxDeps();
+    const settings = (v: unknown) => writeFileSync(join(d.serverData, "settings.json"), JSON.stringify(v));
+    // Owner 2026-11-16 "ship": both CLIs on when nothing says otherwise.
+    expect(readAgentSettings(d.serverData).settings.codex).toEqual({ enabled: true });
+    expect(readAgentSettings(d.serverData).settings.claudeCode).toEqual({ enabled: true });
+    settings({ agents: { codex: { idleCloseS: 60 } } });
+    expect(readAgentSettings(d.serverData).settings.codex).toEqual({ enabled: true, idleCloseS: 60 });
+    settings({ agents: { codex: { enabled: false } } });
     expect(readAgentSettings(d.serverData).settings.codex).toEqual({ enabled: false });
-    writeFileSync(join(d.serverData, "settings.json"), JSON.stringify({ agents: { codex: { enabled: "yes", idleCloseS: 0, chargePlanMoney: 1 } } }));
+    // An unusable value is reported and fails closed.
+    settings({ agents: { codex: { enabled: "yes", idleCloseS: 0, chargePlanMoney: 1 } } });
     const bad = readAgentSettings(d.serverData);
     expect(bad.settings.codex).toEqual({ enabled: false });
     expect(bad.error).toMatch(/agents\.codex\.enabled.*agents\.codex\.chargePlanMoney.*agents\.codex\.idleCloseS|agents\.codex\.enabled/);
-    writeFileSync(join(d.serverData, "settings.json"), JSON.stringify({ agents: { codex: { enabled: true, idleCloseS: 60, chargePlanMoney: true } } }));
+    settings({ agents: { codex: [] } });
+    expect(readAgentSettings(d.serverData).settings.codex).toEqual({ enabled: false });
+    settings({ agents: { codex: { enabled: true, idleCloseS: 60, chargePlanMoney: true } } });
     expect(readAgentSettings(d.serverData).settings.codex).toEqual({ enabled: true, idleCloseS: 60, chargePlanMoney: true });
-    expect(readAgentSettings(d.serverData).settings.claudeCode).toEqual({ enabled: false });
-    writeFileSync(join(d.serverData, "settings.json"), "{}");
-    // Off: the line says so and the binary is never run.
+    expect(readAgentSettings(d.serverData).settings.claudeCode).toEqual({ enabled: true });
     if (NO_FAKE) return;
+    // Explicitly off: the line says so and the binary is never run.
+    settings({ agents: { codex: { enabled: false } } });
     const { bin, observed } = installFake("off");
     const info = await Effect.runPromise(codexProviderInfo({ sandbox: d, pin: pinDeps(bin) }));
-    expect(info).toMatchObject({ harness: "codex", detected: true, enabled: false, problem: { code: "PROVIDER_UNAVAILABLE", fix: expect.stringContaining("agents.codex.enabled") } });
+    expect(info).toMatchObject({ harness: "codex", detected: true, enabled: false, problem: { code: "PROVIDER_UNAVAILABLE", message: "Codex is off on this server", fix: "set agents.codex.enabled to true in settings.json" } });
     expect(existsSync(observed)).toBe(false);
     expect(info.signedIn).toBeUndefined();
+    // With no setting it is on, and detection runs it.
+    writeFileSync(join(d.serverData, "settings.json"), "{}");
+    const on = await Effect.runPromise(codexProviderInfo({ sandbox: d, pin: pinDeps(bin) }));
+    expect(on).toMatchObject({ harness: "codex", detected: true, enabled: true, version: PIN });
+    expect(existsSync(observed)).toBe(true);
   });
 });
 
@@ -372,27 +394,24 @@ describe("signin", () => {
     const output = { out: (s: string) => void lines.push(s), err: (s: string) => void errs.push(s) };
     expect(await runConsole(["provider", "signin", "codex", "--server-data", data], { output }), errs.join("\n")).toBe(0);
     const text = lines.join("\n");
-    const home = join(data, "providers", "codex", "home");
+    // On by default (owner 2026-11-16 "ship"): no "off" line.
+    expect(text).not.toContain("Codex is off on this server");
     expect(existsSync(marker)).toBe(false);
     expect(existsSync(join(data, "providers"))).toBe(false);
     expect(text).toContain("login");
     expect(text).toContain("--device-auth");
-    expect(text).toContain("cli_auth_credentials_store");
+    // The CLI's own sign-in into its own home (spec §8.6.1): no variable, store, umask or directory.
+    for (const gone of ["cli_auth_credentials_store", "CODEX_HOME=", "$env:CODEX_HOME", "providers", "umask", "mkdir", "chmod", "New-Item"]) expect(text, gone).not.toContain(gone);
     if (!WIN) {
       const q = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
-      expect(text).toContain(`CODEX_HOME=${q(home)} ${q(path)} -c 'cli_auth_credentials_store="file"' login`);
-      expect(text).toContain(`CODEX_HOME=${q(home)} ${q(path)} -c 'cli_auth_credentials_store="file"' login --device-auth`);
-      expect(text).toContain("  umask 077");
-      expect(text).toContain(`mkdir -p ${q(home)}`);
+      expect(text).toContain(`-u OPENAI_PROJECT_ID ${q(path)} login\n`);
+      expect(text).toContain(`-u OPENAI_PROJECT_ID ${q(path)} login --device-auth`);
       for (const v of ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "OPENAI_BASE_URL"]) expect(text, v).toContain(`-u ${v}`);
       lines.length = 0;
       expect(await runConsole(["provider", "signout", "codex", "--server-data", data], { output })).toBe(0);
       const out = lines.join("\n");
-      expect(out).toContain(`CODEX_HOME=${q(home)} ${q(path)} -c 'cli_auth_credentials_store="file"' logout`);
-      expect(out).not.toContain("mkdir");
+      expect(out).toContain(`-u OPENAI_PROJECT_ID ${q(path)} logout`);
       expect(out).not.toContain("--device-auth");
-    } else {
-      expect(text).toContain("$env:CODEX_HOME = ");
     }
     expect(existsSync(marker)).toBe(false);
     const rest = text.replaceAll(tmp, "");
@@ -414,54 +433,41 @@ describe("signin", () => {
   });
 
   test("signin_commands_golden_unix", () => {
-    const i = { path: "/opt/it's fin/codex", serverData: "/srv/fin data", platform: "linux" as const };
+    const i = { path: "/opt/it's fin/codex", platform: "linux" as const };
     const env = "env -u OPENAI_API_KEY -u CODEX_API_KEY -u CODEX_ACCESS_TOKEN -u OPENAI_BASE_URL -u OPENAI_ORG_ID -u OPENAI_PROJECT_ID";
-    const home = "'/srv/fin data/providers/codex/home'";
-    const run = `  ${env} CODEX_HOME=${home} '/opt/it'\\''s fin/codex' -c 'cli_auth_credentials_store="file"'`;
+    const run = `${env} '/opt/it'\\''s fin/codex'`;
+    const where = "# It signs in the Codex home finisherd runs on: ~/.codex, or the CODEX_HOME set in finisherd's environment (set it here the same way).";
     expect(codexSigninCommands("login", i)).toEqual([
       "# Run in sh, bash or zsh on this server, as the account that runs finisherd.",
+      where,
       "# Sign in with a browser (a ChatGPT account, or an API key it offers):",
-      "(",
-      "  umask 077",
-      `  mkdir -p ${home}`,
-      `  chmod 700 ${home}`,
       `${run} login`,
-      ")",
       "# Or, on a headless server, with a device code:",
-      "(",
-      "  umask 077",
-      `  mkdir -p ${home}`,
-      `  chmod 700 ${home}`,
       `${run} login --device-auth`,
-      ")",
     ]);
     expect(codexSigninCommands("logout", { ...i, enabled: false })).toEqual([
       "# Run in sh, bash or zsh on this server, as the account that runs finisherd.",
       "# Codex is off on this server: sessions start on it once agents.codex.enabled is true in settings.json.",
-      "(",
-      "  umask 077",
+      where,
       `${run} logout`,
-      ")",
     ]);
   });
 
   test("signin_commands_powershell_quotes", () => {
-    // On any host: the printer's Windows form, with `'` and U+2019 in the paths (each doubled).
-    const login = codexSigninCommands("login", { path: "C:\\Users\\O'Neil\\codex.exe", serverData: "C:\\Fin\u2019s Data", platform: "win32" });
-    const home = "'C:\\Fin\u2019\u2019s Data\\providers\\codex\\home'";
+    // On any host: the printer's Windows form, with `'` and U+2019 in the path (each doubled).
+    const login = codexSigninCommands("login", { path: "C:\\Users\\O'Neil\\codex.exe", platform: "win32" });
     const exe = "'C:\\Users\\O''Neil\\codex.exe'";
     expect(login).toEqual([
       "# Run in a new PowerShell window on this server, as the account that runs finisherd (it changes that window's environment).",
-      `New-Item -ItemType Directory -Force -Path ${home} | Out-Null`,
+      "# It signs in the Codex home finisherd runs on: ~/.codex, or the CODEX_HOME set in finisherd's environment (set it here the same way).",
       "Remove-Item Env:OPENAI_API_KEY, Env:CODEX_API_KEY, Env:CODEX_ACCESS_TOKEN, Env:OPENAI_BASE_URL, Env:OPENAI_ORG_ID, Env:OPENAI_PROJECT_ID -ErrorAction SilentlyContinue",
-      `$env:CODEX_HOME = ${home}`,
       "# Sign in with a browser (a ChatGPT account, or an API key it offers):",
-      `& ${exe} -c 'cli_auth_credentials_store="file"' login`,
+      `& ${exe} login`,
       "# Or, on a headless server, with a device code:",
-      `& ${exe} -c 'cli_auth_credentials_store="file"' login --device-auth`,
+      `& ${exe} login --device-auth`,
     ]);
-    const logout = codexSigninCommands("logout", { path: "C:\\Users\\O\u2019Neil\\codex.exe", serverData: "C:\\Data", platform: "win32" });
-    expect(logout).toContain("& 'C:\\Users\\O\u2019\u2019Neil\\codex.exe' -c 'cli_auth_credentials_store=\"file\"' logout");
-    expect(logout.join("\n")).not.toContain("New-Item");
+    const logout = codexSigninCommands("logout", { path: "C:\\Users\\O\u2019Neil\\codex.exe", platform: "win32" });
+    expect(logout).toContain("& 'C:\\Users\\O\u2019\u2019Neil\\codex.exe' logout");
+    expect(logout.join("\n")).not.toMatch(/New-Item|CODEX_HOME =|cli_auth_credentials_store/);
   });
 });

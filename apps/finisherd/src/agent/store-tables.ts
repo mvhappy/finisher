@@ -373,6 +373,7 @@ export class SessionTree {
       liveBelowIds: "SELECT id FROM sessions WHERE rootSession = ? AND id != ? AND status != 'ended' ORDER BY depth DESC, id",
       liveRoots: "SELECT id, rootBranch FROM sessions WHERE projectId = ? AND status != 'ended' AND rootBranch IS NOT NULL",
       active: "SELECT id, harness FROM sessions WHERE status IN ('running', 'waitingApproval')",
+      live: "SELECT id, projectId FROM sessions WHERE status != 'ended'",
       lastAssistant: "SELECT seq FROM nodes WHERE sessionId = ? AND kind = 'assistantMessage' ORDER BY seq DESC LIMIT 1",
     };
     this.#s = Object.fromEntries(Object.entries(sql).map(([k, q]) => [k, store.db.prepare(q)]));
@@ -405,6 +406,11 @@ export class SessionTree {
   /** The root branches of `projectId`'s sessions that have not ended (Decision 18). */
   liveRoots(projectId: string): Array<{ readonly id: string; readonly rootBranch: string }> {
     return this.#s.liveRoots!.all(projectId) as Array<{ id: string; rootBranch: string }>;
+  }
+
+  /** Every session that has not ended and its project (the session folders an agent can write: review 7D codexo-15 S2). */
+  live(): Array<{ readonly id: string; readonly projectId: string }> {
+    return this.#s.live!.all() as Array<{ id: string; projectId: string }>;
   }
 
   /** The sessions in a run (`running`, `waitingApproval`) and their harnesses (Decision 19). */

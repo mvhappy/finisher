@@ -16,6 +16,12 @@ export interface FinNodeError extends Error {
  */
 export type TickPoint = "import" | "export" | "compactList" | "compactRead" | "compactWrite" | "compactDelete";
 
+/** The JSON `Engine.patchesPageAt` resolves to. */
+export interface PatchesPage {
+  generation: { incarnation: string; n: number };
+  patches: import("@finisher/core-types").PatchRecord[];
+}
+
 /** `Engine`'s media job calls, declared in `media-jobs.d.ts` (merged into the class). */
 export interface Engine extends EngineMediaJobs {}
 
@@ -25,8 +31,8 @@ export interface Engine extends EngineMediaJobs {}
  * order, on the engine's own worker thread. Automatic maintenance never holds the store that
  * way: once the engine has been quiet for 30 s, the daily backup runs off the store (calls go
  * on; a long call cancels it) and compaction one short step at a time. While a
- * long call runs, a short call waits up to 250 ms and then rejects with `ENGINE_BUSY`
- * (`details: { operation, sinceMs }`, transient); `status()` answers at once from a cached
+ * long call runs, a short call rejects with `ENGINE_BUSY` at once, parking no pool thread
+ * (`details: { operation, sinceMs }`, transient: the caller retries); `status()` answers at once from a cached
  * status with `busy` set. Every method rejects with a
  * `FinNodeError`. JSON payloads follow the fin-core schema (`@finisher/core-types`) and the
  * fin-store `ProjectStatus` / report shapes (camelCase).
@@ -63,15 +69,29 @@ export declare class Engine {
    * `{denyBranches?, allowBranches?}`) is checked by the store inside the write transaction
    * against the branch the call changes (`BRANCH_PROTECTED`, `BRANCH_NOT_ALLOWED`). A
    * `metaJson` or `guard` that does not decode is `INVALID_OP`. Every writing branch and
-   * history call (and `recover`) takes it too.
+   * history call (and `recover`) takes it too. With `generations: true` in it (NODE-6) the
+   * answer is `{ result, generations: { [branchId]: { incarnation, n } } }`: the usual JSON as
+   * `result`, and the generation of each branch it holds records on, read with the write.
    */
   commit(txJson: string, generationJson?: string, metaJson?: string): Promise<string>;
   /** Resolves to `{ rev, project, generation: { incarnation, n } }` JSON, read together. */
   snapshot(branch: string): Promise<string>;
   /** Resolves to the `CommittedTx[]` JSON with `rev > rev`. */
   opsSince(branch: string, rev: number): Promise<string>;
-  /** Resolves to `{ generation: { incarnation, n }, ops: CommittedTx[] }` JSON, read together. */
-  opsSinceAt(branch: string, rev: number): Promise<string>;
+  /**
+   * Resolves to `{ generation: { incarnation, n }, ops: CommittedTx[] }` JSON, read together.
+   * `limit`: at most that many records, revs `rev + 1 ..= rev + limit` (a page; NODE-2).
+   */
+  opsSinceAt(branch: string, rev: number, limit?: number): Promise<string>;
+  /**
+   * Resolves to {@link PatchesPage} JSON, read together (#320): the records on `branch` with
+   * `rev > after`, each as the patch between the states either side of it. At most `limit`
+   * records (default 256) and `maxBytes` of JSON (default 1 MiB; always one record when there
+   * is one); a record whose patch is over 4 MiB is `{ rev, txId, author, branch, kind?, resync:
+   * true }` (read `snapshot` instead). Rejects with `REV_UNAVAILABLE { reason: "folded" }` when
+   * the state after `after` can no longer be rebuilt.
+   */
+  patchesPageAt(branch: string, after: number, limit?: number, maxBytes?: number): Promise<string>;
   /**
    * Resolves to the `ProjectStatus` JSON (`fin project status`) plus `busy`: `null`, or
    * `{ operation, sinceMs }` while a long call runs (the status is then the one cached after the
@@ -464,6 +484,14 @@ export declare function commitJobOutput(from: string, to: string, maxBytes: numb
 export declare function probe(path: string, stage?: string): Promise<string>;
 
 /**
+ * The BLAKE3 (64 hex digits) of the file at `stage` (a probe's copy under the server's data; looks
+ * also hash an SVG's original, only to skip bytes with a kept refusal): the key of the
+ * `media.svgCheck` and `media.templateCheck` verdicts (6D Decision 29, owner 2026-11-17: the whole
+ * file's hash, not the sampled fingerprint). Streamed on the libuv pool; opened without following a link.
+ */
+export declare function stagedBlake3(stage: string): Promise<string>;
+
+/**
  * `probe` of a file that must be inside `root` (a canonical folder): `path` is `root` joined
  * with plain components, none of them a symlink, decided on the open file (Linux `openat2`
  * `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS`; elsewhere one no-follow open per component, or on
@@ -471,56 +499,11 @@ export declare function probe(path: string, stage?: string): Promise<string>;
  * `PATH_NOT_ALLOWED` (`details.reason`: `outsideRoot` or `symlink`). `stage` as `probe`'s.
  */
 export declare function probeBeneath(root: string, path: string, stage?: string): Promise<string>;
-
-/**
- * Resolves a library root for `library.add` (plan 5D Decision 3), on a thread of its own:
- * resolves to `{ root, rootKey, identity, storage }` JSON: the canonical absolute path (links
- * resolved), its lookup key (NFC, `/` separators, lower-cased on a case-insensitive volume),
- * the `VolumeIdentity` (`@finisher/core-types`) and the detected storage kind (`local`,
- * `network`, `sync:<provider>`). Rejects `LIBRARY_ROOT_INVALID` (`details.reason`: `relative`,
- * `notFound`, `notDirectory`, `notUtf8`, `serverData`: the root holds or lies inside
- * `serverData`) or `LIBRARY_ROOT_UNREADABLE` (`details.code`; `TIMEOUT` past `timeoutMs`,
- * default 60 s). Opens no file under the root.
- */
-export declare function libraryCanonicalRoot(path: string, serverData: string, timeoutMs?: number): Promise<string>;
-
-/**
- * A library root's state now against its stored `VolumeIdentity` JSON: resolves to the
- * `RootState` JSON of `@finisher/core-types`. Never runs on the libuv pool or the JS thread.
- * One stat per root is in flight (`fin_library::root_state` is single-flight): a call while one
- * is pending waits on it. Past `timeoutMs` (default 60 s) it resolves `{ state: "timeout" }`
- * and the stat thread is left to finish (that root counts in `libraryProbeStatus().stuckProbes`
- * until a later probe of it answers anything else).
- */
-export declare function libraryProbeRoot(root: string, identityJson: string, timeoutMs?: number): Promise<string>;
-
-/** What the root probes are doing: `stuckProbes` roots whose latest probe timed out. */
-export declare function libraryProbeStatus(): { stuckProbes: number };
-
-/** `fin_probe::PROBE_VERSION`: the probe version the catalog stores per file (a file probed at an older one is probed again). */
-export declare function libraryProbeVersion(): number;
-
-/** A running watch of one library root (`libraryWatchStart`). */
-export interface LibraryWatch {
-  /** Stops the watch (idempotent): no message is delivered after it returns. */
-  close(): void;
-}
-
-/**
- * Linux only (other systems throw `WATCH_UNSUPPORTED`): watches a local library root with one
- * inotify watch per directory, on the root's mount only (nested mounts and automount points
- * are not descended into, nothing is triggered), never a dot-directory, at most `maxWatches`
- * directories, on a thread of its own. `callback` gets JSON strings on the calling thread:
- * `{ ready: number }` after the first walk, `{ dirs: RawRel[] }` (directories whose entries
- * changed), `{ all: true }` (events were lost: poll everything), `{ failed: code }` (the watch
- * stopped: `WATCH_LIMIT`, `ENOSPC`, `EACCES`, `WATCH_ROOT_GONE`, …). Opens no file.
- */
-export declare function libraryWatchStart(root: string, maxWatches: number, callback: (json: string) => void): LibraryWatch;
 // The job host and the job params helpers (`jobhost.js`).
 export * from "./jobhost.js";
 // The sandbox status (`sandbox.js`).
 export * from "./sandbox.js";
-// `asset.probe` of a catalogued library file (`library.js`).
+// The library roots, their probes and watches, and `asset.probe` of a catalogued file (`library.js`).
 export * from "./library.js";
 // The analysis cache (`analysis-cache.js`, 8C Task 14).
 export * from "./analysis-cache.js";
@@ -564,10 +547,11 @@ export declare const testHooks:
       libraryProbeStarted(root: string): number;
       /** Writes a small `png`/`jpeg`/`webp` (64x48), `svg` (640x360), `dotlottie`, `cube`
        * (4³), `wav` (1 s, 48 kHz stereo; `wav:<seconds>`, 1–600, for longer), `m4a` (2 s,
-       * 48 kHz stereo) or `mp4-r90` (a portrait clip: 320x180 coded, a 90° `tkhd` matrix)
-       * fixture. */
+       * 48 kHz stereo), `mp4-r90` (a portrait clip: 320x180 coded, a 90° `tkhd` matrix), or an
+       * audio container: `flac`, `aiff`, `caf` (2 s, 48 kHz stereo), `ogg` (Vorbis silence,
+       * 12,800 frames at 48 kHz) or `mp3` (200 frames at 48 kHz behind a Xing frame) fixture. */
       writeFixture(
-        kind: "png" | "jpeg" | "webp" | "svg" | "dotlottie" | "cube" | "wav" | `wav:${number}` | "m4a" | "mp4-r90",
+        kind: "png" | "jpeg" | "webp" | "svg" | "dotlottie" | "cube" | "wav" | `wav:${number}` | "m4a" | "mp4-r90" | "flac" | "aiff" | "caf" | "ogg" | "mp3",
         path: string,
       ): void;
       /** Packs an unpacked plugin into a `.finpkg`; returns the archive's SHA-256. */
@@ -592,3 +576,5 @@ export declare const testHooks:
       publishToRegistry(dir: string, keysDir: string, specJson: string): void;
     }
   | undefined;
+// Reading a small file beneath a root (`beneath.js`, arch D52).
+export * from "./beneath.js";

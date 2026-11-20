@@ -42,9 +42,12 @@
 //!   (`render_probe.rs`, `test-hooks` builds only, never listed by `hello`) runs the frames
 //!   alone for `tests/media_render_video.rs`; `test_faults.rs` (`test-hooks` only) injects a
 //!   render's faults.
-//! - `media.svgCheck` v1 (6D Decision 13, cold and single-use): an SVG converted and drawn once
+//! - `media.svgCheck` v2 (6D Decisions 13 and 29, cold and single-use): an SVG converted and drawn once
 //!   at its largest raster under the host's time and memory limits, so a look may draw it
 //!   (`svg_check.rs`; the conversion is `svgs::draw`, the look's own).
+//! - `media.templateCheck` v2 (6D Decisions 17, 27 and 29, cold and single-use): a Lottie template
+//!   loaded by thorvg and four frames drawn at 256 px under the same limits, before `asset.probe`
+//!   or a client's commit accepts it (`template_check.rs`).
 //! - `media.matteEncode` v1 (6D Task 17, cold and single-use): a producer's alpha chunks encoded
 //!   as a full-range luma AV1 at the source's sample table (`matte_encode.rs`); test-hooks
 //!   builds add `media.testMatteProducer`, the producer that writes such chunks
@@ -58,6 +61,8 @@ use fin_jobs::{JobError, KindVersion, Retry, StartJob};
 use fin_media::jobs::BackendAvoid;
 use serde_json::Value;
 
+#[cfg(all(test, windows))]
+mod adapter_tests;
 mod audio_src;
 mod backends;
 mod caps;
@@ -101,6 +106,9 @@ mod shader_cache;
 mod sources;
 mod svg_check;
 mod svgs;
+mod template_check;
+#[cfg(feature = "test-hooks")]
+pub(crate) use svg_check::limit_address_space;
 #[cfg(feature = "test-hooks")]
 mod test_faults;
 mod thumbs;
@@ -120,7 +128,8 @@ static KINDS: &[KindVersion] = &[
     KindVersion::new("media.waveform", 1),
     KindVersion::new("media.listen", 1),
     KindVersion::new("media.shaderCache", 1),
-    KindVersion::new("media.svgCheck", 1),
+    KindVersion::new("media.svgCheck", 2),
+    KindVersion::new("media.templateCheck", 2),
     KindVersion::new("media.matteEncode", 1),
     #[cfg(feature = "test-hooks")]
     KindVersion::new("media.testMatteProducer", 1),
@@ -155,6 +164,9 @@ pub(crate) struct Warm {
     pub render_stats: diag::RenderBook,
     /// `--replay`: outputs are never replaced (a leftover is refused).
     pub replay: bool,
+    /// `--replay --reference`: a look draws its frames with the CPU reference compositor over
+    /// the same pictures, and opens no GPU (the e2e `layers` scenario's oracle, 6D Task 25).
+    pub reference: bool,
 }
 
 impl Warm {
@@ -165,7 +177,38 @@ impl Warm {
             self.sources.close_all();
             self.avoid = avoid;
         }
-        self.backends = self.probe.avoiding(&self.avoid);
+        self.backends = self
+            .probe
+            .avoiding(&self.avoid)
+            .on_adapter(self.backends.adapter());
+        self.bind_adapter();
+    }
+
+    /// Binds every decoder and encoder session the job opens to the compositor's adapter, once
+    /// the worker's GPU is open (plan 6B-1 Task 6, arch §27.3: a Media Foundation decoder makes
+    /// its D3D11 device on it); before that, the OS's default adapter. Sources opened on another
+    /// adapter are closed (their decoder's device is there).
+    pub(crate) fn bind_adapter(&mut self) {
+        let want = self.gpu.as_ref().map(|g| adapter_binding(&g.gpu));
+        if want != self.backends.adapter() {
+            self.sources.close_all();
+            // Windows: the backends themselves are the adapter's (its hardware encoder MFT), so
+            // they are made again and a report probed on another adapter is dropped.
+            if cfg!(windows) {
+                self.probe = backends::machine_on(want);
+                self.report = None;
+            }
+            self.backends = self.probe.avoiding(&self.avoid).on_adapter(want);
+        }
+    }
+}
+
+/// The compositor's adapter as a codec session names it: PCI ids and, on Windows' D3D12, its
+/// LUID.
+pub(crate) fn adapter_binding(gpu: &fin_compositor::Gpu) -> fin_codecs::AdapterBinding {
+    fin_codecs::AdapterBinding {
+        id: gpu.adapter_id(),
+        luid: gpu.luid(),
     }
 }
 
@@ -192,15 +235,18 @@ impl MediaFamily {
                 jobs: 0,
                 render_stats: diag::RenderBook::default(),
                 replay: false,
+                reference: false,
             },
         }
     }
 
     /// The family as `--replay` runs it: outputs are never replaced, and originals open only
-    /// below `confine` (`None`: anywhere, `--originals-anywhere`).
-    pub fn replaying(confine: Option<std::path::PathBuf>) -> Self {
+    /// below `confine` (`None`: anywhere, `--originals-anywhere`); with `reference`, a look
+    /// draws with the CPU reference (`--reference`).
+    pub fn replaying(confine: Option<std::path::PathBuf>, reference: bool) -> Self {
         let mut family = Self::new(false);
         family.state.replay = true;
+        family.state.reference = reference;
         family.state.sources.confine(confine);
         family
     }
@@ -241,7 +287,8 @@ impl Family for MediaFamily {
             ("media.waveform", 1) => wave::run(job, ctx, &mut self.state),
             ("media.listen", 1) => listen::run(job, ctx, &mut self.state),
             ("media.shaderCache", 1) => shader_cache::run(job),
-            ("media.svgCheck", 1) => svg_check::run(job, ctx, self.warm),
+            ("media.svgCheck", 2) => svg_check::run(job, ctx, self.warm),
+            ("media.templateCheck", 2) => template_check::run(job, ctx, self.warm),
             ("media.matteEncode", 1) => matte_encode::run(job, ctx, self.warm, &mut self.state),
             #[cfg(feature = "test-hooks")]
             (crate::test_family::matte_producer::KIND, 1) => {

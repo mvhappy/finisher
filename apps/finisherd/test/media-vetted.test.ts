@@ -1,0 +1,267 @@
+// The server's record of vetted originals (6E Task 25, OD2): a row only for an asset whose file
+// this server probed for that project and saw committed by the same principal with the probe's
+// canonical path and fingerprint; kept in `control.db`, never in the project. Over a real project
+// engine and fin-node's real probe; the agent runtime's unconfined stamp over the fake provider.
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, relative } from "node:path";
+import type { FinError, Principal, Probe } from "@finisher/contracts";
+import type { CommittedTx } from "@finisher/core-types";
+import { Engine, probe } from "@finisher/fin-node";
+import { Effect } from "effect";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { manualClock, systemIds } from "../src/agent/clock.ts";
+import { FakeAdapter, type FakeScript } from "../src/agent/fake.ts";
+import type { SessionSandbox } from "../src/agent/sandbox-input.ts";
+import { AgentStore } from "../src/agent/store.ts";
+import type { ChainProjects } from "../src/chain/resolve.ts";
+import { type ControlStore, controlDbPath, openControlStore } from "../src/control/db.ts";
+import { assetProbe } from "../src/handlers-asset.ts";
+import { mediaWiring } from "../src/media/wiring.ts";
+import { lastUnconfinedSessionAt, PROBE_LEDGER_TTL_MS, UnconfinedSessions, VettedOriginals } from "../src/media/vetted.ts";
+import { CONSOLE, LOCAL } from "../src/principal.ts";
+import { makeRuntime, META, PEOPLE } from "./support/runtime-doubles.ts";
+
+/** A 1×1 PNG. */
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+
+let work: string;
+let control: ControlStore;
+let engine: Engine;
+let dir: string;
+let now: number;
+let vetted: VettedOriginals;
+
+beforeEach(async () => {
+  work = realpathSync(mkdtempSync(join(tmpdir(), "fin-vetted-")));
+  for (const d of ["sd", "sd2"]) mkdirSync(join(work, d));
+  control = openControlStore(join(work, "sd"), { serverId: "sid", checkpoint: false });
+  dir = join(work, "projects", "film");
+  engine = await Engine.create(join(work, "engine-sd"), dir, "P", "25");
+  now = 1_000_000;
+  vetted = new VettedOriginals(control.db, { clock: () => now });
+});
+
+afterEach(async () => {
+  await engine.close();
+  await control.close();
+  rmSync(work, { recursive: true, force: true });
+});
+
+const agent = (projectId: string): Principal => ({ kind: "agent", id: "01agent000000000000000000a", scopes: ["project.write"], projects: [projectId], branches: "*", human: false });
+const png = (path: string): string => {
+  mkdirSync(join(path, ".."), { recursive: true });
+  writeFileSync(path, PNG);
+  return path;
+};
+const projects = (): ChainProjects => ({ isOpen: () => true, dirOf: () => dir, resolveBranch: (_p, b) => Effect.succeed(b), branches: () => Effect.succeed([]) });
+
+/** `asset.probe` for `principal`, as the handler runs it after the chain (fin-node's real probe). */
+const probeAs = (principal: Principal, path: string, projectId = engine.projectId): Promise<Probe> =>
+  Effect.runPromise(assetProbe({ registry: { ensure: () => Effect.void, snapshot: () => Effect.die("unused") }, projects: projects(), vetted }, principal, projectId, path) as Effect.Effect<Probe, FinError>);
+
+let txs = 0;
+/** Commits `ops` on `main` and runs the handler's step after `tx.commit` for `principal`. */
+async function commit(principal: Principal, ops: unknown[]): Promise<CommittedTx> {
+  const baseRev = JSON.parse(await engine.snapshot("main")).rev as number;
+  const c = JSON.parse(await engine.commit(JSON.stringify({ txId: `t${++txs}`, author: "test", branch: "main", baseRev, schemaVersion: 3, ops }))) as CommittedTx;
+  await Effect.runPromise(vetted.committed(engine.projectId, principal, c, dir));
+  vetted.recorded(engine.projectId, c);
+  return c;
+}
+const add = (p: Probe, path: string, id = "$a") => ({ op: "asset.add", id, kind: "image", path, fingerprint: p.fingerprint, image: p.image });
+
+describe("the vetted-originals record (6E Task 25)", () => {
+  test("vetted_after_probe_and_add", async () => {
+    // A person's file anywhere, by its absolute path.
+    const outside = png(join(work, "home", "footage", "take.png"));
+    const p = await probeAs(CONSOLE, outside);
+    const c = await commit(CONSOLE, [add(p, outside)]);
+    const id = c.bindings.$a!;
+    const st = statSync(outside, { bigint: true });
+    expect(vetted.get(engine.projectId, id)).toEqual({
+      projectId: engine.projectId,
+      asset: id,
+      path: outside,
+      fileId: { dev: String(st.dev), ino: String(st.ino) },
+      fingerprint: p.fingerprint,
+      vettedAt: now,
+      by: "person",
+      how: "probe",
+      declined: [],
+    });
+    // An agent's file inside its project, added by a path relative to the project's folder.
+    const inside = png(join(dir, "clip.png"));
+    const q = await probeAs(agent(engine.projectId), inside);
+    const d = await commit(agent(engine.projectId), [add(q, "clip.png", "$b")]);
+    expect(vetted.get(engine.projectId, d.bindings.$b!)).toMatchObject({ path: inside, by: "agent", how: "probe" });
+  });
+
+  test("replayed_commit_keeps_the_row", async () => {
+    // A retried `txId` returns the same committed tx after its probe was used: the row stays.
+    const file = png(join(work, "home", "again.png"));
+    const p = await probeAs(CONSOLE, file);
+    const c = await commit(CONSOLE, [add(p, file)]);
+    await Effect.runPromise(vetted.committed(engine.projectId, CONSOLE, c, dir));
+    expect(vetted.get(engine.projectId, c.bindings.$a!)).toMatchObject({ path: file, fingerprint: p.fingerprint });
+  });
+
+  test("not_vetted_without_probe", async () => {
+    const file = png(join(work, "home", "take.png"));
+    // The right fingerprint, read here, not by a probe the server made: a raw commit.
+    const p = JSON.parse(await probe(file)) as Probe;
+    const raw = await commit(CONSOLE, [add(p, file)]);
+    expect(vetted.get(engine.projectId, raw.bindings.$a!)).toBeUndefined();
+    // Probed by one principal, committed by another; probed, then committed with another fingerprint.
+    await probeAs(CONSOLE, file);
+    const other = await commit(LOCAL, [add(p, file)]);
+    expect(vetted.get(engine.projectId, other.bindings.$a!)).toBeUndefined();
+    const wrong = await commit(CONSOLE, [add({ ...p, fingerprint: "fp1:00" }, file)]);
+    expect(vetted.get(engine.projectId, wrong.bindings.$a!)).toBeUndefined();
+    expect(vetted.list(engine.projectId)).toEqual([]);
+  });
+
+  test("not_vetted_from_an_opened_project", async () => {
+    // A project folder opened with assets already in it (copied in, imported, merged or pulled):
+    // its records arrive through the registry's hooks, never through a client's commit.
+    const file = png(join(work, "home", "take.png"));
+    const p = JSON.parse(await probe(file)) as Probe;
+    const baseRev = JSON.parse(await engine.snapshot("main")).rev as number;
+    const c = JSON.parse(await engine.commit(JSON.stringify({ txId: "copied", author: "elsewhere", branch: "main", baseRev, schemaVersion: 3, ops: [add(p, file)] }))) as CommittedTx;
+    const media = mediaWiring({} as never, { onDrop: () => undefined }, () => undefined, undefined, control.db);
+    await engine.close();
+    engine = await Engine.open(join(work, "engine-sd"), dir);
+    media.onOpened(engine.projectId);
+    media.onCommitted(engine.projectId, c);
+    expect(new VettedOriginals(control.db).list(engine.projectId)).toEqual([]);
+  });
+
+  test("probe_ledger_is_per_project_and_expires", async () => {
+    const file = png(join(work, "home", "take.png"));
+    // A probe for another project vets nothing here.
+    const p = await probeAs(CONSOLE, file, "01otherproject000000000000");
+    expect((await commit(CONSOLE, [add(p, file)])).bindings.$a).toSatisfy((id: string) => vetted.get(engine.projectId, id) === undefined);
+    // Older than 10 minutes: nothing; within them: vetted, once (the commit consumes the probe).
+    await probeAs(CONSOLE, file);
+    now += PROBE_LEDGER_TTL_MS + 1;
+    expect(vetted.get(engine.projectId, (await commit(CONSOLE, [add(p, file)])).bindings.$a!)).toBeUndefined();
+    await probeAs(CONSOLE, file);
+    now += PROBE_LEDGER_TTL_MS - 1;
+    const first = await commit(CONSOLE, [add(p, file)]);
+    expect(vetted.get(engine.projectId, first.bindings.$a!)).toMatchObject({ fingerprint: p.fingerprint });
+    const again = await commit(CONSOLE, [add(p, file)]);
+    expect(vetted.get(engine.projectId, again.bindings.$a!)).toBeUndefined();
+    expect(vetted.ledger.size).toBe(0);
+  });
+
+  test("vetted_record_not_in_the_project", async () => {
+    const file = png(join(work, "home", "take.png"));
+    const p = await probeAs(CONSOLE, file);
+    const c = await commit(CONSOLE, [add(p, file)]);
+    const row = vetted.get(engine.projectId, c.bindings.$a!)!;
+    expect(row).toBeDefined();
+    await engine.close();
+    // The model keeps the asset's own path and fingerprint (its `asset.add`); the record of
+    // having vetted them is the server's: no file of the folder (`.finisher/` included) is a
+    // control database or holds the record's file identity.
+    const files = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(d, e.name)) : [join(d, e.name)]));
+    expect(files(dir).filter((f) => /control\.db|vetted/.test(relative(dir, f)))).toEqual([]);
+    expect(controlDbPath(join(work, "sd")).startsWith(dir)).toBe(false);
+    for (const f of files(dir)) expect(readFileSync(f).includes(`"ino":"${row.fileId.ino}"`)).toBe(false);
+    // The folder carried to another server (its own `control.db`) brings no row.
+    engine = await Engine.open(join(work, "engine-sd"), dir);
+    const elsewhere = openControlStore(join(work, "sd2"), { serverId: "sid2", checkpoint: false });
+    expect(new VettedOriginals(elsewhere.db).list(engine.projectId)).toEqual([]);
+    await elsewhere.close();
+  });
+
+  test("remove_and_undo_drop_the_row", async () => {
+    const a = png(join(work, "home", "a.png"));
+    const b = png(join(work, "home", "b.png"));
+    const pa = await probeAs(CONSOLE, a);
+    const pb = await probeAs(CONSOLE, b);
+    const ca = await commit(CONSOLE, [add(pa, a)]);
+    const cb = await commit(CONSOLE, [add(pb, b)]);
+    const [ia, ib] = [ca.bindings.$a!, cb.bindings.$a!];
+    expect(vetted.list(engine.projectId).map((r) => r.asset).sort()).toEqual([ia, ib].sort());
+    await commit(CONSOLE, [{ op: "asset.remove", id: ia }]);
+    expect(vetted.get(engine.projectId, ia)).toBeUndefined();
+    // The undo of b's add: every record the history op wrote goes through `recorded`.
+    const undone = JSON.parse(await engine.undo(JSON.stringify({ txId: "u1", author: "test", branch: "main" }))) as { committed: CommittedTx[] };
+    for (const r of undone.committed) vetted.recorded(engine.projectId, r);
+    // The last record was the remove of a: its undo re-adds a (no row), and b's row stays.
+    expect(vetted.get(engine.projectId, ia)).toBeUndefined();
+    expect(vetted.get(engine.projectId, ib)).toBeDefined();
+    const again = JSON.parse(await engine.undo(JSON.stringify({ txId: "u2", author: "test", branch: "main" }))) as { committed: CommittedTx[] };
+    for (const r of again.committed) vetted.recorded(engine.projectId, r);
+    expect(vetted.get(engine.projectId, ib)).toBeUndefined();
+  });
+});
+
+describe("lastUnconfinedSessionAt (6E Task 25)", () => {
+  let agentDir: string;
+  let agentControl: ControlStore;
+  let store: AgentStore;
+  const clock = manualClock(5_000_000);
+  const closers: Array<() => Promise<void>> = [];
+
+  beforeEach(() => {
+    agentDir = mkdtempSync(join(tmpdir(), "fin-unconfined-"));
+    agentControl = openControlStore(agentDir, { serverId: "sid", checkpoint: false });
+    store = new AgentStore(agentControl, agentDir, clock, systemIds(clock));
+  });
+  afterEach(async () => {
+    for (const c of closers.splice(0)) await c();
+    await agentControl.close();
+    rmSync(agentDir, { recursive: true, force: true });
+  });
+
+  const simple = (): FakeScript => JSON.parse(readFileSync(new URL("./fixtures/fake-scripts/simple.json", import.meta.url), "utf8")) as FakeScript;
+  /** A fake session whose instance opens in a sandbox of `status`, prompted once; its runtime stays up until `close`. */
+  async function promptIn(status: "enforced" | "disabled", unconfined: UnconfinedSessions): Promise<() => Promise<void>> {
+    const box = { env: {}, status: { kind: status }, mode: "launcher", workspace: agentDir, spawn: () => Effect.die("unused") } as unknown as SessionSandbox;
+    const h = makeRuntime({ store, control: agentControl }, FakeAdapter([simple()]), { clock, unconfined, sandboxes: { check: () => undefined, open: () => Effect.succeed(box) } });
+    const close = () => h.runtime.close();
+    closers.push(close);
+    await h.runtime.boot();
+    const { session } = await Effect.runPromise(h.runtime.start({ projectId: "P1" }, PEOPLE, META));
+    await Effect.runPromise(h.runtime.prompt(session.id, "go", PEOPLE));
+    for (const t0 = Date.now(); store.get(session.id)!.status !== "idle"; ) {
+      if (Date.now() - t0 > 5000) throw new Error("timed out waiting for idle");
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    return close;
+  }
+
+  test("unconfined_session_stamped", async () => {
+    const unconfined = new UnconfinedSessions(agentControl.db, () => clock.now());
+    // Enforced: nothing stamped, and nothing live unconfined at the next start.
+    await (await promptIn("enforced", unconfined))();
+    unconfined.atStart();
+    expect(lastUnconfinedSessionAt(agentControl.db)).toBeUndefined();
+    // Disabled: stamped when its instance opened for the prompt.
+    clock.advance(1_000);
+    await promptIn("disabled", unconfined);
+    const stamped = clock.now();
+    expect(unconfined.lastAt()).toBe(stamped);
+    // Still live when the server stopped: the next start stamps again, once.
+    clock.advance(60_000);
+    unconfined.atStart();
+    expect(unconfined.lastAt()).toBe(stamped + 60_000);
+    clock.advance(60_000);
+    unconfined.atStart();
+    expect(unconfined.lastAt()).toBe(stamped + 60_000);
+  });
+
+  test("unconfined_session_live_reads_as_now", () => {
+    // Task 27 asks "no unconfined session since vetting": one still live counts as now.
+    const unconfined = new UnconfinedSessions(agentControl.db, () => clock.now());
+    unconfined.seen("s-live");
+    const stamped = clock.now();
+    clock.advance(5_000);
+    expect(unconfined.lastAt()).toBe(stamped + 5_000);
+    unconfined.ended("s-live");
+    clock.advance(5_000);
+    expect(unconfined.lastAt()).toBe(stamped);
+  });
+});

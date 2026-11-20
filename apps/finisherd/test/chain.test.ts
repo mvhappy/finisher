@@ -9,12 +9,12 @@ import { probe } from "@finisher/fin-node";
 import { Effect, Exit, Stream } from "effect";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { unauthenticated } from "../src/auth/handshake.ts";
-import { checkScopes } from "../src/chain/authorize.ts";
+import { checkScopes, ticketRefused } from "../src/chain/authorize.ts";
 import { type ChainDeps, chainOf, type PolicyRule, withChain, writeGuardOf } from "../src/chain/chain.ts";
 import { confirmationRequired, issueChallenge } from "../src/auth/challenges.ts";
 import { approvalRequired, branchNotAllowed, consentUiOnly, humanOnlyFixes, pathNotAllowed, scopeDenied } from "../src/chain/fixes.ts";
 import { canonicalPath, type ChainProjects, PROJECT_FILE_MAX, projectIdIn } from "../src/chain/resolve.ts";
-import { ConnectionRegistry, Connections } from "../src/connections.ts";
+import { ConnectionRegistry, Connections, type Transport } from "../src/connections.ts";
 import { probeFor } from "../src/probe.ts";
 import type { Audit, AuditInput } from "../src/control/audit.ts";
 import { ANONYMOUS, CONSOLE, LOCAL } from "../src/principal.ts";
@@ -59,10 +59,10 @@ interface Seen {
 const reviews = { item: () => ({ projectId: A, source: "other", target: "mine" }), protectedBranches: () => ["main"] };
 
 /** A chain over recording handlers; `principal` is bound to client 1. */
-function harness(principal: Principal, more: Partial<ChainDeps> = {}, real: Record<string, unknown> = {}) {
+function harness(principal: Principal, more: Partial<ChainDeps> = {}, real: Record<string, unknown> = {}, transport: Transport = "socket") {
   const seen: Seen[] = [];
   const audited: AuditInput[] = [];
-  const connections = new Connections("socket", () => "/sd/run/fin.sock");
+  const connections = new Connections(transport, () => "/sd/run/fin.sock");
   connections.attach(1, { close() {}, closeAfterReply() {}, terminate() {} });
   connections.get(1)!.principal = principal;
   const unary = (tag: string, answer: (p: Record<string, unknown>) => unknown = () => ({ ok: true })) => (payload: unknown, options: Record<string, unknown>) =>
@@ -97,7 +97,7 @@ function harness(principal: Principal, more: Partial<ChainDeps> = {}, real: Reco
     Effect.runPromiseExit(Stream.runCollect(chained[tag]!(payload, { client: { id: 1 }, headers: {} }) as Stream.Stream<unknown, FinError>));
   /** A fresh `console.challenge` code of client 1. */
   const challenge = () => issueChallenge(connections.get(1)!).code;
-  return { seen, audited, call, stream, challenge };
+  return { seen, audited, call, stream, challenge, connections };
 }
 
 const code = (exit: Exit.Exit<unknown, FinError>): string | undefined =>
@@ -279,6 +279,29 @@ describe("the chain", () => {
     // The handler gets the canonical path.
     expect(h.seen[0]!.payload).toMatchObject({ path: join(dirA, "clip.png") });
     expect(code(await harness(LOCAL).call("asset.probe", { path: join(tmp, "outside.png") }))).toBeUndefined();
+  });
+
+  // Readiness audit CTRL-9: a commit's `asset.add` paths are reached as a probe's path is, so a
+  // principal with roots cannot record a file outside them (a plugin command commits through
+  // this same `tx.commit`).
+  test("commit_asset_add_outside_roots_is_path_not_allowed", async () => {
+    open = new Set([A]);
+    const add = (path: string) => ({ op: "asset.add", id: "$a", kind: "image", path, fingerprint: "fp1:x", image: { width: 1, height: 1 } });
+    const tx = (...ops: object[]) => ({ projectId: A, tx: { txId: "t1", branch: "mine", author: "a", ops } });
+    const h = harness(agent());
+    expect(error(await h.call("tx.commit", tx(add(join(tmp, "outside.png")))))).toMatchObject({ code: "PATH_NOT_ALLOWED", details: { path: join(tmp, "outside.png") } });
+    // One op outside is enough, wherever it is in the tx; `..` and a link out are followed.
+    expect(code(await h.call("tx.commit", tx({ op: "track.add", kind: "video" }, add(join(dirA, "clip.png")), add("/etc/passwd"))))).toBe("PATH_NOT_ALLOWED");
+    expect(code(await h.call("tx.commit", tx(add("../outside.png"))))).toBe("PATH_NOT_ALLOWED");
+    if (fileLinks) expect(code(await h.call("tx.commit", tx(add("workspace/sneaky.png"))))).toBe("PATH_NOT_ALLOWED");
+    expect(h.seen).toEqual([]);
+    // Inside the project, absolute or relative to its folder: committed, with the paths as sent.
+    expect(code(await h.call("tx.commit", tx(add(join(dirA, "clip.png")), add("clip.png"), add("workspace/later.png"))))).toBeUndefined();
+    expect((h.seen[0]!.payload as { tx: { ops: Array<{ path: string }> } }).tx.ops.map((o) => o.path)).toEqual([join(dirA, "clip.png"), "clip.png", "workspace/later.png"]);
+    // Another project of the principal's is not this commit's folder.
+    expect(code(await harness(agent({ projects: [A, B] })).call("tx.commit", tx(add(join(dirB, "workspace", "x.png")))))).toBe("PATH_NOT_ALLOWED");
+    // Unrestricted principals add files from where they are.
+    expect(code(await harness(LOCAL).call("tx.commit", tx(add(join(tmp, "outside.png")))))).toBeUndefined();
   });
 
   test("media_look_needs_jobs_submit_and_keeps_out_inside_the_project (6A Task 13)", async () => {
@@ -716,5 +739,139 @@ describe("review of Tasks 8–9", () => {
     expect(h.audited.map((e) => e.kind)).toEqual(["console.refused"]);
     // With its own connection's code, it stops.
     expect(code(await h.call("server.stop", { challenge: h.challenge() }))).toBeUndefined();
+  });
+});
+
+// Plan 7D/7E auto modes, Task AM-Q6 (AM-16, owner 2026-11-18): a human principal whose
+// connection's peer process descends from a live session's CLI process (`agent/cli-lineage.ts`)
+// is refused every human-only scope, and a WebSocket ticket, whatever key it proved.
+describe("agent processes", () => {
+  /**
+   * A lineage where `pid` 400 descends from session S1's CLI while `live.s1` holds, and 600's
+   * process cannot be cleared (review B1: it has exited). `pinned`: the starts it was asked with.
+   */
+  function rig(principal: Principal, pid: number | undefined, transport: Transport = "socket") {
+    const h = harness(principal, {}, {}, transport);
+    const live = { s1: true };
+    const pinned: Array<string | null | undefined> = [];
+    let walks = 0;
+    h.connections.useLineage({
+      match: (p, start) => {
+        walks++;
+        pinned.push(start);
+        if (p === 600) return { unverified: "peerGone" };
+        return p === 400 && live.s1 ? { session: "S1", pid: 200, start: "t:20" } : undefined;
+      },
+      lives: (m) => m.session === "S1" && live.s1,
+    });
+    if (pid !== undefined) Object.assign(h.connections.get(1)!, { peer: { pid }, peerStart: `${pid}0` });
+    return { ...h, live, pinned, walks: () => walks };
+  }
+  const answer = (h: { challenge(): string }) => ({ id: "01dddddddddddddddddddddddd", decision: "allow", challenge: h.challenge() });
+  const details = (exit: Exit.Exit<unknown, FinError>) => error(exit).details as Record<string, unknown>;
+
+  test("human_only_refused_for_agent_process", async () => {
+    // `checkScopes` (the RPC's own scopes and the escalations): every human-only scope.
+    for (const scope of HUMAN_ONLY) {
+      const refused = checkScopes("test.rpc", [scope], { ...CONSOLE, scopes: [...SCOPES] }, () => ({ session: "S1" }));
+      expect(refused?.code, scope).toBe("HUMAN_ONLY");
+      expect(refused?.details, scope).toMatchObject({ tag: "test.rpc", scope, reason: "agentProcess", session: "S1", where: "console" });
+      expect(refused?.fix).toMatch(/a program an agent session started/);
+      expect(refused?.fix).not.toMatch(/`|\bfinisherd [a-z-]+|\bfin [a-z-]+/);
+    }
+    // `authorize`, through the chain: the approval answer and an escalation, with their codes.
+    const h = rig(CONSOLE, 400);
+    for (const [tag, payload] of [
+      ["agent.approval.answer", answer(h)],
+      ["project.takeover", { projectId: A, confirm: true, challenge: h.challenge() }],
+      ["diagnostics.purge", { selector: "all", challenge: h.challenge() }],
+    ] as const) {
+      const exit = await h.call(tag, payload);
+      expect(code(exit), tag).toBe("HUMAN_ONLY");
+      expect(details(exit), tag).toMatchObject({ tag, reason: "agentProcess", session: "S1" });
+    }
+    expect(h.seen).toEqual([]);
+    expect(h.audited[0]).toMatchObject({ kind: "auth.denied", code: "HUMAN_ONLY", details: { rpc: "agent.approval.answer", rule: "humanOnly", reason: "agentProcess", scope: "agent.approve" } });
+  });
+
+  test("human_only_allowed_for_other_process", async () => {
+    const h = rig(CONSOLE, 500);
+    expect(code(await h.call("agent.approval.answer", answer(h)))).toBeUndefined();
+    expect(h.seen.length).toBe(1);
+    // The walk is given the start pinned when the connection was accepted (review B1).
+    expect(h.pinned).toEqual(["5000"]);
+    // A WebSocket has no peer process: its ticket was checked at the mint.
+    for (const transport of ["ws", "wss"] as const) {
+      const w = rig(CONSOLE, undefined, transport);
+      expect(code(await w.call("agent.approval.answer", answer(w))), transport).toBeUndefined();
+    }
+    expect(checkScopes("test.rpc", ["agent.approve"], { ...CONSOLE, scopes: [...SCOPES] }, () => undefined)).toBeUndefined();
+  });
+
+  test("unverified_peer_refused", async () => {
+    // Review should-fix 2: a local connection (socket or pipe) with no peer process is never
+    // cleared as a person's.
+    for (const transport of ["socket", "pipe"] as const) {
+      const h = rig(CONSOLE, undefined, transport);
+      const exit = await h.call("agent.approval.answer", answer(h));
+      expect(code(exit), transport).toBe("HUMAN_ONLY");
+      expect(details(exit), transport).toMatchObject({ reason: "agentProcess", cause: "noPeer" });
+      expect(details(exit).session).toBeUndefined();
+      expect(h.seen).toEqual([]);
+    }
+    // Review B1, B2: a peer the lineage cannot clear (gone, walk too deep) is refused, naming why.
+    const gone = rig(CONSOLE, 600);
+    const exit = await gone.call("agent.approval.answer", answer(gone));
+    expect(code(exit)).toBe("HUMAN_ONLY");
+    expect(details(exit)).toMatchObject({ reason: "agentProcess", cause: "peerGone" });
+    expect(ticketRefused(CONSOLE, () => ({ unverified: "walkTooDeep" }))?.details).toMatchObject({ tag: "auth.ticket", reason: "agentProcess", cause: "walkTooDeep" });
+    // Nothing is kept for an unverified peer: the next request asks again.
+    await gone.call("agent.approval.answer", answer(gone));
+    expect(gone.walks()).toBe(2);
+  });
+
+  test("non_human_only_unaffected", async () => {
+    const h = rig(CONSOLE, 400);
+    expect(code(await h.call("tx.commit", commit("main")))).toBeUndefined();
+    expect(code(await h.call("fonts.status", {}))).toBeUndefined();
+    // Nothing needed a person: no walk at all.
+    expect(h.walks()).toBe(0);
+  });
+
+  test("agent_principal_unaffected", async () => {
+    const h = rig(agent({ scopes: [...MINT, "agent.approve"] }), 400);
+    const exit = await h.call("agent.approval.answer", { id: "01dddddddddddddddddddddddd", decision: "allow" });
+    // The ordinary refusal of a non-human principal, not the agent-process one.
+    expect(code(exit)).toBe("HUMAN_ONLY");
+    expect(details(exit).reason).toBeUndefined();
+    expect(code(await h.call("tx.commit", commit("feature")))).toBeUndefined();
+    expect(h.walks()).toBe(0);
+    // Its tickets carry its own principal: not refused.
+    expect(ticketRefused(agent(), () => ({ session: "S1" }))).toBeUndefined();
+  });
+
+  test("checked_per_request", async () => {
+    const h = rig(CONSOLE, 400);
+    expect(code(await h.call("agent.approval.answer", answer(h)))).toBe("HUMAN_ONLY");
+    expect(code(await h.call("agent.approval.answer", answer(h)))).toBe("HUMAN_ONLY");
+    // The match is kept on the connection while its record lives: one walk.
+    expect(h.walks()).toBe(1);
+    // The session's CLI ended: the next request walks again and goes through.
+    h.live.s1 = false;
+    expect(code(await h.call("agent.approval.answer", answer(h)))).toBeUndefined();
+    // A later match is found again (no answer is kept for a process that did not match).
+    h.live.s1 = true;
+    expect(code(await h.call("agent.approval.answer", answer(h)))).toBe("HUMAN_ONLY");
+  });
+
+  test("the ticket mint is refused to a human principal in an agent's process", () => {
+    const refused = ticketRefused(CONSOLE, () => ({ session: "S1" }));
+    expect(refused?.code).toBe("HUMAN_ONLY");
+    expect(refused?.details).toMatchObject({ tag: "auth.ticket", reason: "agentProcess", session: "S1" });
+    expect(ticketRefused(CONSOLE, () => undefined)).toBeUndefined();
+    // An agent principal's ticket needs no walk.
+    let asked = 0;
+    ticketRefused(agent(), () => (asked++, { session: "S1" }));
+    expect(asked).toBe(0);
   });
 });

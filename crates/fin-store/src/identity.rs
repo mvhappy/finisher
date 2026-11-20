@@ -7,6 +7,8 @@
 //!   `FILE_FLAG_BACKUP_SEMANTICS`. A zero volume serial or file index (FAT/exFAT, some
 //!   redirectors) is unknown (`None`). A hard-linked copy (`cp -al`, rsnapshot) has new
 //!   directories, so it is never the same directory.
+//! - `file_identity` (Windows): a regular file the same way, for the scan cache (Unix takes
+//!   device and inode from the listing itself).
 //! - [`machine_id`]: the OS's machine id: `/etc/machine-id` (or `/var/lib/dbus/machine-id`)
 //!   on Linux, the host UUID (`gethostuuid`, the IOPlatformUUID) on macOS, `MachineGuid`
 //!   under `HKLM\SOFTWARE\Microsoft\Cryptography` on Windows. `None` when it cannot be read.
@@ -23,16 +25,37 @@ pub(crate) fn dir_identity(p: &Path) -> Option<String> {
 #[cfg(windows)]
 pub(crate) fn dir_identity(p: &Path) -> Option<String> {
     use std::os::windows::fs::OpenOptionsExt;
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_ID_INFO, FileIdInfo,
-        GetFileInformationByHandle, GetFileInformationByHandleEx,
-    };
+    use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
     let f = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
         .open(p)
         .ok()?;
+    Some(match win_id(&f)? {
+        (serial, WinId::Full(id)) => {
+            let hex: String = id.iter().map(|b| format!("{b:02x}")).collect();
+            format!("win:{serial}:{hex}")
+        }
+        (serial, WinId::Index(index)) => format!("win:{serial}:{index:x}"),
+    })
+}
+
+/// A Windows file id: the 128-bit `FileIdInfo` id (ReFS), or the 64-bit file index.
+#[cfg(windows)]
+enum WinId {
+    Full([u8; 16]),
+    Index(u64),
+}
+
+/// The volume serial number and file id of the file or directory open as `f`; `None` when
+/// either is zero (unknown: FAT/exFAT, some redirectors).
+#[cfg(windows)]
+fn win_id(f: &std::fs::File) -> Option<(u64, WinId)> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_ID_INFO, FileIdInfo, GetFileInformationByHandle,
+        GetFileInformationByHandleEx,
+    };
     let h = f.as_raw_handle() as _;
     // SAFETY: an all-zero FILE_ID_INFO is a valid value of that plain struct.
     let mut id: FILE_ID_INFO = unsafe { std::mem::zeroed() };
@@ -46,20 +69,38 @@ pub(crate) fn dir_identity(p: &Path) -> Option<String> {
         )
     };
     if ok != 0 && id.VolumeSerialNumber != 0 && id.FileId.Identifier.iter().any(|b| *b != 0) {
-        let hex: String = id
-            .FileId
-            .Identifier
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        return Some(format!("win:{}:{hex}", id.VolumeSerialNumber));
+        return Some((id.VolumeSerialNumber, WinId::Full(id.FileId.Identifier)));
     }
     // SAFETY: as above, for the older call.
     let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
     let ok = unsafe { GetFileInformationByHandle(h, &mut info) };
     let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
     (ok != 0 && info.dwVolumeSerialNumber != 0 && index != 0)
-        .then(|| format!("win:{}:{index:x}", info.dwVolumeSerialNumber))
+        .then_some((u64::from(info.dwVolumeSerialNumber), WinId::Index(index)))
+}
+
+/// A regular file's identity for the scan cache (`crate::scan`): on Windows the volume serial
+/// number and file id, from a handle opened for attributes only (no data access, every
+/// sharing mode, so a file another program holds open still answers). Unlike the creation
+/// time, it changes when a file is renamed over the name, also within NTFS tunnelling's
+/// 15 s or by `ReplaceFile`. `None`: unknown.
+#[cfg(windows)]
+pub(crate) fn file_identity(p: &Path) -> Option<(u64, u128)> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        FILE_SHARE_WRITE,
+    };
+    let f = std::fs::OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(p)
+        .ok()?;
+    Some(match win_id(&f)? {
+        (serial, WinId::Full(id)) => (serial, u128::from_le_bytes(id)),
+        (serial, WinId::Index(index)) => (serial, u128::from(index)),
+    })
 }
 
 #[cfg(not(any(unix, windows)))]

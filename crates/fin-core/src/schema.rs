@@ -57,6 +57,7 @@ fn definitions(
     generator.subschema_for::<crate::params::ParamSpec>();
     generator.subschema_for::<FramePlan>();
     generator.subschema_for::<AudioPlan>();
+    generator.subschema_for::<crate::patch::PatchRecord>();
     extra(&mut generator);
     generator.take_definitions(true)
 }

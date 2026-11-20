@@ -92,7 +92,7 @@ jobs:
         run: cargo run --release -p fin-fonts --example warm_cache -- "${{ runner.temp }}/fin-font-cache"
       - name: Clippy (the whole workspace, tests and examples included; warnings fail)
         # Linux only: that is where the workspace is verified clean; the macOS and Windows
-        # `cfg` code has not been linted yet (TASKS.md).
+        # `cfg` code has not been linted yet.
         if: runner.os == 'Linux'
         run: |
           cargo clippy --workspace --all-targets -- -D warnings
@@ -163,12 +163,13 @@ jobs:
         run: |
           rustup target add wasm32-wasip1
           cargo test -p fin-core --target wasm32-wasip1 --test eval_corpus --test eval_range
-          cargo test -p fin-text --target wasm32-wasip1 --test measure --test corpus_real
-          cargo test -p fin-compositor --target wasm32-wasip1 --test reference --test geometry --test adjust --test group --test mask --test frame_blend
+          cargo test -p fin-text --target wasm32-wasip1 --test measure --test corpus_real --test shape
+          cargo test -p fin-compositor --target wasm32-wasip1 --test reference --test geometry --test adjust --test group --test mask --test frame_blend --test caption --test corpus_layers
           cargo test -p fin-audio --features testing --target wasm32-wasip1 --test a0 -- --nocapture
           cargo test -p fin-speech --target wasm32-wasip1 --test a0 -- --nocapture
-          # The 6D layer rasters: the caption raster, and the pure `image` and `svg` paths of fin-graphics (never `lottie`).
-          cargo test -p fin-captions --target wasm32-wasip1
+          # The 6D layer rasters: the caption raster (its T0 goldens, `fin-captions/tests/golden/captions.json`,
+          # real-font and emoji cases included), and the pure `image` and `svg` paths of fin-graphics (never `lottie`).
+          cargo test -p fin-captions --target wasm32-wasip1 --lib --test raster --test limits --test emoji --test animate
           cargo test -p fin-graphics --no-default-features --features image,svg --target wasm32-wasip1
         env:
           # `--dir .` gives the tests their corpus files (cargo runs them in the package
@@ -197,10 +198,11 @@ jobs:
           FIN_REQUIRE_SERVER: "1"
       - name: Gate tests
         run: pnpm test:gates
-      - name: End-to-end (fin → finisherd → WebSocket subscriber; the look and render scenarios render on FIN_GPU)
+      - name: End-to-end (fin → finisherd → WebSocket subscriber; the look, layers and render scenarios render on FIN_GPU)
         run: pnpm e2e
         env:
-          # The reel scenario's real-font pass seeds its server's cache from the warmed one.
+          # The reel scenario's real-font pass, the look scenario's drawn captions and the layers
+          # scenario's popping captions seed their servers' caches from the warmed one.
           FIN_FONT_CACHE: ${{ runner.temp }}/fin-font-cache
           FIN_REQUIRE_FONTS: "1"
       - name: Install cargo-deny

@@ -8,9 +8,11 @@ import type {
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 import { TxSetAsideSchema } from "./tx-set-aside.ts";
+import { ProjectListPayload, ProjectListSuccess } from "./project-rpcs.ts";
 import {
   CommittedTxSchema,
   CompactReportSchema,
+  PatchRecordSchema,
   ProbeSchema,
   ProjectStatusViewSchema,
   RebuildReportSchema,
@@ -235,7 +237,8 @@ export type CommittedTxPayload = CommittedTx;
  * than `PROJECT_EXISTS`; the same key with another name or rate is `IDEM_KEY_REUSED`.
  */
 export const ProjectCreatePayload = Schema.Struct({
-  dir: Schema.String,
+  /** Absent (#318): the project goes into the server's first project folder, named after it. */
+  dir: Schema.optional(Schema.String),
   name: Schema.String,
   rate: Schema.String,
   idemKey: Schema.optional(Schema.String),
@@ -246,7 +249,9 @@ export const ProjectCreatePayload = Schema.Struct({
  * automatically.
  */
 export const ProjectOpenPayload = Schema.Struct({
-  dir: Schema.String,
+  /** The project's folder, or `projectId` (arch D50, #318): exactly one of them. */
+  dir: Schema.optional(Schema.String),
+  projectId: Schema.optional(Schema.String),
   relocate: Schema.optional(Schema.Boolean),
   /** The console's challenge code of a relocation (5A Decision 30). */
   challenge: ChallengeField,
@@ -308,8 +313,8 @@ export const SnapshotGetPayload = Schema.Struct({
 export const SnapshotGetSuccess = Schema.Struct({
   rev: Schema.Number,
   project: Schema.Unknown,
-  /** Read together with `rev`: pass it to `tx.commit`. */
-  generation: Schema.optional(GenerationSchema),
+  /** Read together with `rev`: pass it to `tx.commit` and `ops.subscribe` (required since protocol 2, NODE-8). */
+  generation: GenerationSchema,
 });
 
 /** Every project-scoped storage RPC takes just the project. */
@@ -376,6 +381,11 @@ export type TxGetResult = CommittedTx | TxSetAside | null;
  * `generation`: what the caller read `fromRev` at (from `snapshot.get`). When the branch was
  * rewound or the database rebuilt since, the stream ends at once with `HISTORY_REWOUND`
  * instead of continuing a history the caller never saw. Required since protocol 2.
+ *
+ * The items (`CommittedTx`, every rev once, in order) arrive in bounded batches (owner decision
+ * D6, NODE-2): each RPC `Chunk` holds at most 256 records and about 1 MiB of JSON, far below
+ * `MAX_FRAME`, and the client acknowledges each chunk (`Ack`) as for any stream. The server reads
+ * the backlog and any gap a page at a time. The item type is unchanged.
  */
 export const OpsSubscribePayload = Schema.Struct({
   projectId: Schema.String,
@@ -410,6 +420,7 @@ export const FinRpcs = RpcGroup.make(
   Rpc.make("auth.credential.rotateMaster", { payload: CredentialRotateMasterPayload, success: CredentialRotateMasterSuccess, error: FinError }),
   Rpc.make("project.create", { payload: ProjectCreatePayload, success: ProjectRefSuccess, error: FinError }),
   Rpc.make("project.open", { payload: ProjectOpenPayload, success: ProjectRefSuccess, error: FinError }),
+  Rpc.make("project.list", { payload: ProjectListPayload, success: ProjectListSuccess, error: FinError }),
   /** Review #11: closes the engine now (flushed, lease released); `false` when it was not open. The next call reopens it. */
   Rpc.make("project.close", { payload: ProjectIdPayload, success: Schema.Struct({ closed: Schema.Boolean }), error: FinError }),
   Rpc.make("asset.probe", {
@@ -417,6 +428,17 @@ export const FinRpcs = RpcGroup.make(
     success: AssetProbeSuccess,
     error: FinError,
   }),
+  /**
+   * 6D Decision 27: an `asset.add` of kind `lottieTemplate` commits only with a passing
+   * `media.templateCheck` verdict of the staged bytes' BLAKE3 (6D Decision 29: the gate probes the
+   * op's file; kept from `asset.probe`, else checked now in a throwaway worker while the call
+   * waits, every template of the commit within one `serverWaitMs.svgCheck`, which `fin` holds such
+   * a commit for, plus its slack): a failed check is `TEMPLATE_INVALID {asset,
+   * fingerprint, reason: crashed|hung|memory|loadFailed|slots|renderFailed}` (exit 3), one that
+   * cannot run `TEMPLATE_UNCHECKED {asset, fingerprint, reason}` (exit 5, retryable), a file that is
+   * not the template the op names `ASSET_CHANGED`; nothing commits. Records arriving by sync or
+   * import are not gated.
+   */
   Rpc.make("tx.commit", {
     payload: TxCommitPayload,
     success: CommittedTxSchema,
@@ -433,6 +455,8 @@ export const FinRpcs = RpcGroup.make(
     error: FinError,
     stream: true,
   }),
+  /** Arch D50 (#320): `ops.subscribe`'s stream as entity-level patches (changed values), for a client that does not replay ops. */
+  Rpc.make("patches.subscribe", { payload: OpsSubscribePayload, success: PatchRecordSchema, error: FinError, stream: true }),
   Rpc.make("project.status", { payload: ProjectIdPayload, success: ProjectStatusSchema, error: FinError }),
   Rpc.make("project.takeover", { payload: ProjectTakeoverPayload, success: ProjectStatusSchema, error: FinError }),
   /** fin-store's `VerifyReport`: `{ ok, checks: [{ name, ok, details }] }`. */

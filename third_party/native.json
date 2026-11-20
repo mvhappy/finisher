@@ -60,6 +60,24 @@
       "note": "release 0.1.3 (configure.ac) at upstream mstorsjo/vo-aacenc's last commit (2017-06-28, after the v0.1.3 tag), from Finisher's fork (spec §6.4). Linux only: the encoder library (fixed point, static; Makefile.am libvo_aacenc_la_SOURCES: common/cmnMemory.c, aacenc/basic_op, aacenc/src), compiled by crates/fin-aacenc-sys/build.rs with cc (no autotools) for Linux targets only; no ARMv5E/ARMv7 assembly, no example program. Apache-2.0 (VisualOn, Android Open Source Project; the COPYING text and the section 4(d) NOTICE). Its patent grant covers VisualOn's contributions only; AAC patent licensing is counsel item 6.1 (aacenc/patent_disclaimer.txt: no grant of patent rights). crates/fin-aacenc-sys/shim/fin_aacenc_shim.c is Finisher's own (MIT)"
     },
     {
+      "name": "thorvg",
+      "package": "fin-thorvg-sys",
+      "path": "third_party/thorvg",
+      "tag": "v1.1.3",
+      "commit": "589bc4120f2097fb1b135e552c2ef39f6581612b",
+      "license": "MIT AND Zlib AND FTL AND MPL-2.0 AND (LicenseRef-Public-Domain OR Apache-2.0)",
+      "files": {
+        "LICENSE": "09029c71eeca6d42a14e6e3c1db2db2e5538e4e05673ded1cb4ad4e2d94eb876",
+        "src/loaders/lottie/rapidjson/LICENSE": "01b223a61035954e97969bfa6946591964c4c28b37d189bc1362023504aa6c22",
+        "src/loaders/png/tvgLodePng.cpp": "2ab39c2f6860c723694928a495a03490b5d7b1a2dd12f09c35197a26c4b011b8",
+        "src/loaders/png/tvgLodePngUtil.cpp": "ed3674e2f215967b4750938039c95a313db3fb24e685ff458fc24fca0b7b3f2f",
+        "src/loaders/jpg/tvgJpgd.cpp": "9c373e430027b70b761d608afe2afd5e5fe59bfdfd141f2e2d5cd147df395849",
+        "src/renderer/cpu_engine/tvgSwRle.cpp": "f99fcb39166776b8b2b44da61b7d7a116117a82f06bf7cc8d1be4c8a3e6b9cd6",
+        "src/loaders/lottie/tvgLottieInterpolator.cpp": "0baeb001985753149f3d418f2d12a2b138a4c45da11aa69ef553919ef2a3d3d7"
+      },
+      "note": "release 1.1.3 (2026-10-15; the newest non-pre-release tag at least 7 days old when 6D Task 22 ran, 6D plan Decision 28). The Lottie loader, the CPU (software) engine, the PNG, JPEG and raw loaders and the C API only (static; the src/common, src/renderer, src/renderer/cpu_engine, src/loaders/{lottie,png,jpg,raw} and src/bindings/capi meson.build source_file lists), compiled by crates/fin-thorvg-sys/build.rs with cc as C++17 (no meson): no JerryScript or Lottie expressions, no SVG/TTF/WebP/media loaders, no GL/WebGPU engines, no GIF saver, no AVX2/NEON raster, no threads, OpenMP, file I/O or logging. MIT (the ThorVG project; RapidJSON, header-only, THL A29 Limited and Milo Yip), Zlib (LodePNG, Lode Vandevenne: tvgLodePng.cpp, tvgLodePngUtil.cpp), FTL (the FreeType-derived scan converter in tvgSwRle.cpp), MPL-2.0 (the cubic-Bezier easing in tvgLottieInterpolator.cpp, unmodified; its source is the public tag, THIRD_PARTY_NOTICES.md's MPL-2.0 §3.2 section), and jpgd (Richard Geldreich, tvgJpgd.cpp), offered as public domain or Apache-2.0, which thorvg takes as public domain; the hashed files carry those texts (THIRD_PARTY_NOTICES.md has them in full). RapidJSON's msinttypes headers (BSD-3-Clause) are included only by MSVC older than 2013 and its uri.h (IBM) by no compiled file. crates/fin-thorvg-sys/csrc/tvg_shim.c is Finisher's own (MIT)"
+    },
+    {
       "name": "SQLite",
       "package": "libsqlite3-sys",
       "version": "0.39",
@@ -112,7 +130,9 @@
     "Zlib",
     "Apache-2.0",
     "CC0-1.0",
-    "blessing"
+    "blessing",
+    "FTL",
+    "MPL-2.0"
   ],
   "patentLicences": [
     "AOMedia-Patent-License-1.0",

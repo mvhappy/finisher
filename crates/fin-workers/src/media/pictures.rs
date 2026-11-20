@@ -19,11 +19,11 @@ use std::sync::Arc;
 use fin_compositor::{
     FramePair, LayerIssue, Lut3d, MattePicture, Picture, PictureProvider, SourceProvider,
 };
-use fin_core::AssetKind;
 use fin_core::eval::{ItemKind, Layer, MaskPlan};
 use fin_core::model::Resolution;
+use fin_core::{AssetKind, CoreError, Project};
 use fin_media::Size;
-use fin_media::jobs::{LayerReads, RenderManifest, SvgChecks};
+use fin_media::jobs::{LayerReads, RenderManifest, SvgChecks, TemplateChecks};
 use serde_json::json;
 
 use super::fonts::Fonts;
@@ -61,10 +61,15 @@ pub(super) struct Ctx<'a> {
     pub confine: Option<&'a Path>,
     /// The project's fonts (the measurer and the pinned faces).
     pub fonts: &'a Fonts,
+    /// The job's snapshot of the project (a caption's request, 6D Task 20).
+    pub project: &'a Project,
     /// Whether a layer may read a proxy (`--originals`: never).
     pub reads: LayerReads,
     /// The passing `media.svgCheck`s (`in/svg-checks.json`): an SVG draws only with one.
     pub svg_checks: &'a SvgChecks,
+    /// The passing `media.templateCheck`s (`in/template-checks.json`): a template is loaded only
+    /// with one of the same bytes.
+    pub template_checks: &'a TemplateChecks,
     /// The output size (the job's effective size; inside a nested group, the group target's):
     /// with `frame`, the `out / timeline` factor of a picture's raster size (Decision 13's
     /// ladder, `fin_media::raster::ladder_size`).
@@ -74,12 +79,23 @@ pub(super) struct Ctx<'a> {
     pub frame: Resolution,
 }
 
+/// The passing checks a job's pictures draw with: a look's `in/svg-checks.json` and
+/// `in/template-checks.json` (none: nothing of either kind is drawn). Every provider that draws
+/// SVG or template layers through [`Pictures`] (a look; an export once it renders them) passes
+/// its job's lists here.
+#[derive(Default)]
+pub(crate) struct Checks {
+    pub svgs: SvgChecks,
+    pub templates: TemplateChecks,
+}
+
 /// One frame's pictures: the clip sources and the other kinds' modules.
 pub struct Pictures<'a> {
     pub sources: Sources<'a>,
     fonts: &'a Fonts,
+    project: &'a Project,
     states: &'a mut States,
-    svg_checks: &'a SvgChecks,
+    checks: &'a Checks,
     confine: Option<PathBuf>,
     out: Size,
     frame: Resolution,
@@ -90,8 +106,9 @@ impl<'a> Pictures<'a> {
     pub(crate) fn new(
         sources: Sources<'a>,
         fonts: &'a Fonts,
+        project: &'a Project,
         states: &'a mut States,
-        svg_checks: &'a SvgChecks,
+        checks: &'a Checks,
         out: Size,
         frame: Resolution,
     ) -> Self {
@@ -99,12 +116,18 @@ impl<'a> Pictures<'a> {
         Pictures {
             sources,
             fonts,
+            project,
             states,
-            svg_checks,
+            checks,
             confine,
             out,
             frame,
         }
+    }
+
+    /// The `PLAN_MISMATCH` a caption of the frame met (6D Task 20): the look fails with it.
+    pub(crate) fn take_fatal(&mut self) -> Option<CoreError> {
+        self.states.captions.take_fatal()
     }
 }
 
@@ -116,8 +139,10 @@ macro_rules! ctx {
             manifest: $p.sources.manifest,
             confine: $p.confine.as_deref(),
             fonts: $p.fonts,
+            project: $p.project,
             reads: $p.sources.reads,
-            svg_checks: $p.svg_checks,
+            svg_checks: &$p.checks.svgs,
+            template_checks: &$p.checks.templates,
             out: $p.out,
             frame: $p.frame,
         }
@@ -156,6 +181,14 @@ impl PictureProvider for Pictures<'_> {
             return self.sources.frame_pair(l);
         }
         self.picture(l).map(FramePair::single)
+    }
+
+    /// A caption layer's word quads (6D Task 20), from the raster its picture was drawn from.
+    fn quad(&mut self, l: &Layer, index: usize) -> Option<Picture<'_>> {
+        if l.kind != ItemKind::Caption {
+            return None;
+        }
+        captions_src::quad(&self.states.captions, l, index)
     }
 
     /// A nested group's children are drawn in its timeline's frame at its target's size (6D

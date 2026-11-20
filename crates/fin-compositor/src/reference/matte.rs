@@ -122,7 +122,12 @@ fn apply(step: &Pass<'_>) -> Image {
     let mut px = Vec::with_capacity(w * h);
     for y in 0..h {
         for x in 0..w {
-            let a = if p.sampled {
+            let a = if let Some(([bx, by], [sx, sy])) = p.domain {
+                // As `matte.wgsl`: `((p + ½) + before)·(1 / 2^k) − ½`, in that order.
+                let qx = ((x as f32 + 0.5) + bx) * sx - 0.5;
+                let qy = ((y as f32 + 0.5) + by) * sy - 0.5;
+                bilinear(qx, qy, get)
+            } else if p.sampled {
                 // As `matte.wgsl`: `(p + ½)·size_m / size − ½`, in that order.
                 let qx = (x as f32 + 0.5) * faw / fw - 0.5;
                 let qy = (y as f32 + 0.5) * fah / fh - 0.5;

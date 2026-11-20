@@ -169,6 +169,45 @@ fn bitrate_unvalidated_min_above_max_does_not_panic() {
     assert_eq!(fit::bitrate(&bad, size(1920, 1080), r(30, 1)), 3_000_000);
 }
 
+/// The export's H.264 peak (6E Task 20, VideoToolbox's data-rate limit): 1.5 × the average,
+/// never past the level's MaxBR (Table A-1, High: × 1250 bit/s).
+#[test]
+fn h264_peak_within_level() {
+    let l = |idc| fit::H264Level { idc };
+    assert_eq!(l(40).max_bitrate(), Some(25_000_000));
+    assert_eq!(l(51).max_bitrate(), Some(300_000_000));
+    assert_eq!(l(62).max_bitrate(), Some(1_000_000_000));
+    assert_eq!(l(39).max_bitrate(), None);
+    // social-9x16-1080p, master-16x9-1080p (capped by 4.0's 25 Mb/s), master-16x9-2160p.
+    assert_eq!(fit::h264_peak(l(40), 12_000_000), 18_000_000);
+    assert_eq!(fit::h264_peak(l(40), 20_000_000), 25_000_000);
+    assert_eq!(fit::h264_peak(l(51), 45_000_000), 67_500_000);
+}
+
+/// VideoToolbox names H.264 High 3.0 to 5.2 only (6E Task 20): a level past 5.2 is a level
+/// refusal when it is the only encoder, and no refusal while another candidate signals it.
+#[test]
+fn h264_level_beyond_videotoolbox_refused() {
+    let l = |idc| fit::H264Level { idc };
+    assert_eq!(fit::h264_ceiling("videotoolbox"), 52);
+    assert_eq!(fit::h264_ceiling("mf-ms"), fit::H264_MAX_LEVEL);
+    assert!(fit::h264_level_within(l(52), &["videotoolbox"]).is_ok());
+    assert!(fit::h264_level_within(l(60), &["videotoolbox", "x264"]).is_ok());
+    assert!(fit::h264_level_within(l(60), &[]).is_ok());
+    let e = fit::h264_level_within(l(60), &["videotoolbox"]).unwrap_err();
+    assert_eq!(e.code, "EXPORT_TEMPLATE_UNSUPPORTED");
+    assert_eq!(e.details["reason"], "level");
+    assert_eq!(e.details["needs"], 60);
+    assert_eq!(e.details["missing"][0]["level"], 52);
+    assert_eq!(e.details["backends"], json!(["videotoolbox"]));
+    assert!(
+        e.message.contains("5.2") && e.message.contains("6.0"),
+        "{}",
+        e.message
+    );
+    assert!(e.fix.is_some());
+}
+
 #[test]
 fn h264_level_table() {
     let level = |w, h, rate, bps| fit::h264_level(size(w, h), rate, bps);
@@ -317,6 +356,7 @@ fn enc(backend: &str, class: VendorClass, codec: VideoCodec, hw: bool) -> Encode
 fn aac_row(encode: CapLevel, backends: &[(&str, VendorClass)]) -> AudioCodecCaps {
     AudioCodecCaps {
         codec: AudioCodec::Aac,
+        profile: None,
         decode: CapLevel::Sw,
         encode,
         backends: backends
@@ -436,13 +476,13 @@ fn macos_answer_without_videotoolbox_encode_refuses_h264() {
         vec![],
     );
     let e = choose::encoders(t("social-9x16-1080p"), &CapsView::V2(&caps), Os::MacOs).unwrap_err();
-    // AAC on macOS waits for 6C too (no audio row: the static tables): both are listed, video
-    // first.
+    // AAC on macOS is AudioToolbox's (6C Task 15; no audio row: the static tables), so only
+    // the video is missing.
     let m = missing(&e);
+    assert_eq!(m.len(), 1, "{m:?}");
     assert_eq!(m[0]["codec"], "h264");
     assert_eq!(m[0]["reason"], "noEncoder");
     assert_eq!(m[0]["guidance"], json!(["codecPlugin"]));
-    assert_eq!(m[1]["codec"], "aac");
     // AV1 from the same answer: its encode backends only, decoders dropped.
     let ok = choose::encoders(t("av1-web"), &CapsView::V2(&caps), Os::MacOs).unwrap();
     assert_eq!(backends(&ok), (vec!["svt-av1"], vec!["libopus"]));
@@ -696,20 +736,44 @@ fn hevc_main10_picks_the_10_bit_row() {
     assert_eq!(backends(&e).0, vec!["codec-plugin"]);
 }
 
-/// AAC-LC from vo-aacenc on Linux only; macOS and Windows wait for 6C Tasks 15–16.
+/// AAC-LC from vo-aacenc on Linux, AudioToolbox on macOS (6C Task 15) and Media Foundation on
+/// Windows (6C Task 16); both OS codecs are class `os`.
 #[test]
-fn static_aac_linux_only() {
+fn static_aac_every_os() {
     let e = choose::encoders(t("test-av1-aac"), &CapsView::Static, Os::Linux).unwrap();
     assert_eq!(backends(&e), (vec!["svt-av1"], vec!["vo-aacenc"]));
-    for os in [Os::MacOs, Os::Windows] {
-        let e = choose::encoders(t("test-av1-aac"), &CapsView::Static, os).unwrap_err();
-        let m = missing(&e);
-        assert_eq!(m.len(), 1, "{os:?}: {m:?}");
-        assert_eq!(m[0]["codec"], "aac");
-        assert_eq!(m[0]["guidance"], json!(["laterBatch"]));
-        assert_eq!(m[0]["batch"], "6C");
-        // Not an H.264 refusal: no AV1 offer for an AV1 template.
-        assert!(e.details.get("offer").is_none(), "{os:?}");
+    let e = choose::encoders(t("test-av1-aac"), &CapsView::Static, Os::MacOs).unwrap();
+    assert_eq!(backends(&e), (vec!["svt-av1"], vec!["audiotoolbox"]));
+    assert_eq!(e.audio.candidates[0].class, VendorClass::Os);
+    let e = choose::encoders(t("test-av1-aac"), &CapsView::Static, Os::Windows).unwrap();
+    assert_eq!(backends(&e), (vec!["svt-av1"], vec!["mediafoundation"]));
+    assert_eq!(e.audio.candidates[0].class, VendorClass::Os);
+}
+
+/// Media Foundation's AAC encoder takes a set of stereo bitrates (6C Task 16): a template asking
+/// for another (a pack's 200 kb/s, inside the template bounds) is refused at the choice on
+/// Windows, typed and with the set in its fix, not at encode; vo-aacenc (Linux) takes it.
+#[test]
+fn windows_aac_bitrate_checked_at_the_choice() {
+    let mut odd = t("test-av1-aac").clone();
+    odd.audio.bitrate = 200_000;
+    let e = choose::encoders(&odd, &CapsView::Static, Os::Windows).unwrap_err();
+    let m = missing(&e);
+    assert_eq!(m.len(), 1, "{m:?}");
+    assert_eq!(
+        (&m[0]["codec"], &m[0]["reason"]),
+        (&json!("aac"), &json!("bitrate"))
+    );
+    let fix = e.fix.as_deref().unwrap_or("");
+    assert!(fix.contains("320") && fix.contains("96"), "{e:?}");
+    assert_eq!(
+        backends(&choose::encoders(&odd, &CapsView::Static, Os::Linux).unwrap()).1,
+        ["vo-aacenc"]
+    );
+    for bitrate in [96_000, 192_000, 320_000] {
+        odd.audio.bitrate = bitrate;
+        let e = choose::encoders(&odd, &CapsView::Static, Os::Windows).unwrap();
+        assert_eq!(backends(&e).1, ["mediafoundation"], "{bitrate}");
     }
 }
 

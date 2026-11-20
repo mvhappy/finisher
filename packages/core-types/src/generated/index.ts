@@ -1248,6 +1248,14 @@ export type VendorClass = "os" | "gpu" | "software" | "plugin";
  */
 export type AudioCodec = ("aac" | "opus" | "mp3" | "flac" | "alac" | "pcm" | "ac3" | "eac3") | "vorbis" | "other";
 /**
+ * An audio codec profile a capability row is about, beyond the codec's base one (a row without
+ * one is the codec as a whole: for AAC, AAC-LC).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AudioProfile".
+ */
+export type AudioProfile = "heAac";
+/**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "Direction".
  */
@@ -1477,6 +1485,13 @@ export type CommandOut =
   | {
       kind: "tx";
       ops: Op[];
+      /**
+       * The model schema the ops are written in: the plugin's own fin-core (or core-types),
+       * which the SDKs stamp (audit PLUG-1). The host accepts its own schema and an older
+       * one whose steps up are identities for client ops, as for a client's transaction;
+       * any other is `SCHEMA_VERSION`. Absent: the host's own.
+       */
+      schemaVersion?: number;
     }
   | {
       kind: "data";
@@ -1540,7 +1555,9 @@ export type HookEvent =
  */
 export type HookOnTimeout = "allow" | "block";
 /**
- * Every key of spec §4.2, consumed or not.
+ * Every key of spec §4.2, consumed or not. The UI kinds sit under `contributes.ui`, one key
+ * per surface (first-class spec §3.13, §5.3), and are named `ui.<surface>`; `fileCommands`
+ * replaced the cut `importers` (§3.11; audit PLUG-6).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ContributionKind".
@@ -1568,10 +1585,19 @@ export type ContributionKind =
   | "qaProfiles"
   | "duckingRules"
   | "editPresets"
-  | "ui"
+  | "ui.surfaces"
+  | "ui.inspectors"
+  | "ui.overlays"
+  | "ui.railItems"
+  | "ui.menus"
+  | "ui.keybindings"
+  | "ui.keymaps"
+  | "ui.themes"
+  | "ui.layouts"
+  | "ui.panels"
   | "agentProviders"
   | "slots"
-  | "importers"
+  | "fileCommands"
   | "embedders";
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -1939,7 +1965,7 @@ export type EventPayload =
     }
   | {
       kind: "media.capabilities";
-      kv: 3;
+      kv: 4;
       payload: MediaCapabilitiesEvent;
     }
   | {
@@ -2096,6 +2122,22 @@ export type HelloRole = "worker" | "helper";
  * via the `definition` "PlacementOutcome".
  */
 export type PlacementOutcome = "clean" | "relocated" | "conflict";
+/**
+ * The session's harness as the hook protocol carries it: one this build knows, or a newer
+ * host's kept as sent (review of audit PLUG-1: a new harness must not fail an older plugin's
+ * decode, which would fail its blocking hooks closed). fin-core's [`Harness`] stays closed.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "HookHarness".
+ */
+export type HookHarness = Harness | string;
+/**
+ * The session's mode as the hook protocol carries it: as [`HookHarness`], for [`AgentMode`].
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "HookMode".
+ */
+export type HookMode = AgentMode | string;
 /**
  * A hook's answer (Decision 2): one JSON object on stdout, or a `plugin.hook` job's result.
  *
@@ -2731,6 +2773,64 @@ export type ParamType =
       type: "assetRef";
     };
 /**
+ * The kinds of entity a patch upserts or removes, in the order a patch lists them.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PatchKind".
+ */
+export type PatchKind = "asset" | "bin" | "style" | "timeline" | "track" | "item";
+/**
+ * What a record does (spec §4.2). Sub-project 4A writes only edits; 4B adds the rest up to
+ * `branchSet`; 5E adds `drop` (durable rejections, sub-project 5 spec §8.3).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RecordKind".
+ */
+export type RecordKind =
+  "edit" | "undo" | "redo" | "merge" | "cherryPick" | "revert" | "checkpoint" | "branch" | "branchSet" | "drop";
+/**
+ * One entity's whole value after a change, tagged by `kind`. An item names its track, a track
+ * its timeline; a track lists its items and a timeline its tracks by id, in order.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Upsert".
+ */
+export type Upsert =
+  | {
+      id: string;
+      kind: "asset";
+      value: Asset;
+    }
+  | {
+      id: string;
+      kind: "bin";
+      value: Bin;
+    }
+  | {
+      id: string;
+      kind: "style";
+      value: CaptionStyle;
+    }
+  | {
+      id: string;
+      kind: "timeline";
+      tracks: string[];
+      value: PatchTimeline;
+    }
+  | {
+      id: string;
+      items: string[];
+      kind: "track";
+      timeline: string;
+      value: PatchTrack;
+    }
+  | {
+      id: string;
+      kind: "item";
+      track: string;
+      value: Item;
+    };
+/**
  * A feed's channels: one, or two interleaved `L R`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -2801,15 +2901,6 @@ export type PurgeSelector =
   | {
       before: number;
     };
-/**
- * What a record does (spec §4.2). Sub-project 4A writes only edits; 4B adds the rest up to
- * `branchSet`; 5E adds `drop` (durable rejections, sub-project 5 spec §8.3).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "RecordKind".
- */
-export type RecordKind =
-  "edit" | "undo" | "redo" | "merge" | "cherryPick" | "revert" | "checkpoint" | "branch" | "branchSet" | "drop";
 /**
  * A root's state (Decision 17): `online` carries the identity measured now (its key may
  * differ from the stored one when the change was confirmed harmless); every other state
@@ -3128,12 +3219,20 @@ export interface BlobRef {
   mediaType: Name;
 }
 /**
- * A CLI agent session (spec §8.1, §8.5, §8.6; plan 7C Decision 6).
+ * A CLI agent session (spec §8.1, §8.5, §8.6; plan 7C Decision 6, 7D Task 19).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "AgentInput".
  */
 export interface AgentInput {
+  /**
+   * The CLI's own home (spec §8.6.3, plan 7D Task 19): Claude Code's `~/.claude/` (or
+   * `$CLAUDE_CONFIG_DIR`) and `~/.claude.json`, Codex's `~/.codex/` (or `$CODEX_HOME`), read
+   * and written. Set only on the CLI process's own input (the adapters' CLI spawn and
+   * detection's), never on a process Finisher's shell starts: each root is lifted from
+   * `deny_read` for that process alone. Never on Windows until owner question O10 is answered.
+   */
+  cliHome?: string[];
   fin?: FinEndpoint;
   /**
    * `claudeCode`, `codex` or `fake`; the built-in agent needs no sandbox (spec §8.9).
@@ -3159,17 +3258,6 @@ export interface AgentInput {
    * `<projectDir>/workspace/shared`; written only outside `plan` mode.
    */
   sharedDir?: string;
-  /**
-   * Detection's host sandbox only (plan 7D Decision 19; Claude Code, `host-<ULID>`, `plan`,
-   * no `fin`, not Windows): `<serverData>/providers/claudeCode/home`, **read only** (`auth
-   * status` reads the account's profile there); the store inside it stays read-write.
-   */
-  signInHome?: string;
-  /**
-   * The harness's sign-in store, inside `<serverData>/providers/<harness>/home/` (spec
-   * §8.6): read and written in place (a file, or Claude Code's `store/` directory).
-   */
-  signInStore?: string;
   /**
    * The base toolchain list plus the harness's own (files and directories, read-only).
    */
@@ -5327,7 +5415,7 @@ export interface ReviewVerdict {
   via?: VerdictVia;
 }
 /**
- * `media.capabilities` (`kv` 3, 6B-1 plan Decision 19; 6D): once per server run, what the media
+ * `media.capabilities` (`kv` 4, 6B-1 plan Decision 19; 6D; 6C: audio profile rows): once per server run, what the media
  * worker can decode and encode per codec, profile and bit depth (with the guidance codes of
  * every gap), its audio rows, the encoders that passed their test clip with their session
  * limits and adapters, the GPU it draws on (with how it was chosen and whether it was pinned)
@@ -5350,7 +5438,7 @@ export interface MediaCapabilitiesEvent {
   sandbox: Sandbox;
 }
 /**
- * One audio codec on this machine (none before 6C: the rows carry the guidance).
+ * One audio codec (and profile, for HE-AAC) on this machine.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "AudioCodecEntry".
@@ -5361,6 +5449,10 @@ export interface AudioCodecEntry {
   decode: SupportClass;
   encode: SupportClass;
   guidance?: GuidanceEntry[];
+  /**
+   * The profile the row is about (`MEDIA_PROFILES`: `heAac`); absent, the codec as a whole.
+   */
+  profile?: Name;
 }
 /**
  * A backend, who provides it (spec §6.1's vendor class), which way it serves the row and
@@ -5783,12 +5875,17 @@ export interface FileGrant {
 export interface AudioBackendEntry {
   class: VendorClass;
   decode: AudioCodec[];
+  /**
+   * The profiles beyond the base one it also decodes (of the codecs in `decode`); every
+   * encoder encodes the base profile only.
+   */
+  decodeProfiles: AudioProfile[];
   encode: AudioCodec[];
   name: string;
 }
 /**
- * One audio codec on this machine: the build's audio backends (6C) that serve it, with
- * guidance for a gap (OS AAC on macOS and Windows: 6C Tasks 15–17).
+ * One audio codec (and profile, when the row is about one: HE-AAC) on this machine: the
+ * build's audio backends (6C) that serve it, with guidance for a gap (6C Tasks 15–17).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "AudioCodecCaps".
@@ -5799,6 +5896,10 @@ export interface AudioCodecCaps {
   decode: CapLevel;
   encode: CapLevel;
   guidance?: Guidance[];
+  /**
+   * Absent: the codec as a whole (AAC: AAC-LC).
+   */
+  profile?: AudioProfile;
 }
 /**
  * A backend that serves a codec row, by its `fin_media::backend` name.
@@ -8644,9 +8745,9 @@ export interface HookRequest {
  * via the `definition` "HookSession".
  */
 export interface HookSession {
-  harness: Harness;
+  harness: HookHarness;
   id: string;
-  mode: AgentMode;
+  mode: HookMode;
   /**
    * The session's role name.
    */
@@ -10513,6 +10614,84 @@ export interface ParamSpec {
   unit?: string | null;
 }
 /**
+ * The project's own fields: a `Project` without its assets, bins and styles (entities of their
+ * own) and with its timelines as ids, the main one first.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PatchProject".
+ */
+export interface PatchProject {
+  fonts?: Fonts;
+  id: string;
+  name: string;
+  rate: Rational;
+  schemaVersion: number;
+  timelines: string[];
+}
+/**
+ * One committed record as a patch (`patches.subscribe`'s element): `rev` and `txId` let a
+ * client match its own commit; `branch` is the branch that holds the record (an ancestor's
+ * below a fork, as `CommittedTx.tx.branch`); `kind` is the record's kind, omitted for an
+ * `edit`. A `resync` record carries no values: its patch was too large to send, and the
+ * client reads `snapshot.get` instead. Empty parts are omitted.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PatchRecord".
+ */
+export interface PatchRecord {
+  author: string;
+  branch: string;
+  kind?: RecordKind;
+  project?: PatchProject;
+  removes?: Removed[];
+  resync?: boolean;
+  rev: number;
+  txId: string;
+  upserts?: Upsert[];
+}
+/**
+ * An entity the change took out.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Removed".
+ */
+export interface Removed {
+  id: string;
+  kind: PatchKind;
+}
+/**
+ * A `Timeline` without its tracks (the upsert lists their ids): the same fields, the same JSON.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PatchTimeline".
+ */
+export interface PatchTimeline {
+  id: string;
+  markers?: Marker[];
+  name: string;
+  rate: Rational;
+  resolution: Resolution;
+}
+/**
+ * A `Track` without its items (the upsert lists their ids): the same fields, the same JSON.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PatchTrack".
+ */
+export interface PatchTrack {
+  /**
+   * Decibels.
+   */
+  gain?: number;
+  id: string;
+  kind: TrackKind;
+  lock?: boolean;
+  mute?: boolean;
+  name: string;
+  solo?: boolean;
+  transitions?: Transition[];
+}
+/**
  * The backend that decoded the source, and its class.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -10691,12 +10870,13 @@ export interface PluginCommandRunResult {
    */
   dryRun?: boolean;
   /**
-   * The proposed ops (dry run, conflict).
+   * The proposed ops (dry run, conflict, a transaction with no ops: `[]`).
    */
   ops?: Op[];
   outcome: CommandOutcome;
   /**
-   * The committed revision; for a dry run or a conflict, the revision the plugin saw.
+   * The committed revision; for a dry run, a conflict or a transaction with no ops, the
+   * revision the plugin saw.
    */
   rev?: number;
   /**
@@ -10739,8 +10919,8 @@ export interface PluginContext {
 export interface PluginDirs {
   /**
    * The caller's `pluginData` directory, only when `fs pluginData` is granted (spec §5.1):
-   * `plugins/data/@pub/name/<projectId|_>/` for uniform `person`/`system` rights, else
-   * `plugins/authdata/@pub/name/<projectId|_>/<authorityKey>/`.
+   * `plugins/pdata/@pub/name/<projectId|_>/<holder>/`, the holder being the server's owner
+   * (people and host work), the caller's agent session tree, or its credential (arch D53).
    */
   data?: string;
   /**
@@ -12118,14 +12298,18 @@ export interface StripTile {
   frame: number;
 }
 /**
- * `media.svgCheck` v1: check the SVG in `in/svg.svg`, whose probe fingerprint is
- * `fingerprint` (the identity the host caches the verdict under; the worker answers the
- * bytes' BLAKE3 beside it).
+ * `media.svgCheck` v2: check the SVG in `in/svg.svg`, whose BLAKE3 is `blake3` (the identity
+ * the host keeps the verdict and dedupes the job under, 6D Decision 29; v1 had none; the worker
+ * refuses other bytes and answers it again) and whose probe fingerprint is `fingerprint`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "SvgCheckParams".
  */
 export interface SvgCheckParams {
+  /**
+   * The BLAKE3 (hex) of the whole input, as the host staged it.
+   */
+  blake3: string;
   fingerprint: string;
 }
 /**
@@ -12214,6 +12398,74 @@ export interface TargetCustom {
   platforms?: Platform[];
   version: string;
   yanked?: boolean;
+}
+/**
+ * `media.templateCheck` v2: check the dotLottie in `in/template.lottie`, whose BLAKE3 is
+ * `blake3` (the identity the host keeps the verdict and dedupes the job under; v1 had none) and
+ * whose probe fingerprint is `fingerprint` (for errors). `asset`: the asset id the commit gate
+ * checks it for (absent for `asset.probe`: no id yet), for its errors.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TemplateCheckParams".
+ */
+export interface TemplateCheckParams {
+  asset?: string;
+  /**
+   * The BLAKE3 (hex) of the whole input, as the host staged it: the worker refuses other bytes.
+   */
+  blake3: string;
+  fingerprint: string;
+}
+/**
+ * What a passing check answers.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TemplateCheckResult".
+ */
+export interface TemplateCheckResult {
+  /**
+   * BLAKE3 of the bytes checked (hex): the params' (the worker refuses other bytes), answered so
+   * the host keeps a pass only under the key it names.
+   */
+  blake3: string;
+  /**
+   * The frames drawn ([`TEMPLATE_CHECK_FRAMES`]).
+   */
+  frames: number;
+  /**
+   * Wall time of the check inside the worker (read, load, frames).
+   */
+  millis: number;
+  /**
+   * The worker's own resident high-water mark when it answered (`ru_maxrss`), as
+   * `media.svgCheck`'s: where memory is only sampled (macOS), finisherd keeps a pass only when
+   * this is at most half the sampler's limit. None on Windows.
+   */
+  peakRssBytes?: number;
+}
+/**
+ * One passing template check, as the look needs it: the BLAKE3 a check last passed for the
+ * fingerprint.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TemplateChecked".
+ */
+export interface TemplateChecked {
+  blake3: string;
+  fingerprint: string;
+}
+/**
+ * `in/template-checks.json` of a `media.look`: the passing checks of the manifest's template
+ * assets. A template asset whose fingerprint is not listed (or whose bytes' BLAKE3 differs) is
+ * skipped `TEMPLATE_UNCHECKED {reason: noVerdict|otherBytes}` (only `noVerdict` retryable), never
+ * loaded. A missing file lists nothing.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TemplateChecks".
+ */
+export interface TemplateChecks {
+  checks: TemplateChecked[];
+  version: number;
 }
 /**
  * `test.badHello` (family `testbad`): its `hello` claims another envelope.

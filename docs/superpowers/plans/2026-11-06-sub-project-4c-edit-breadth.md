@@ -131,7 +131,7 @@ Parent: `docs/specs/2026-11-01-finisher-architecture-design.md` §6.2–6.4, §7
 - Commits use Conventional Commits, author `mvhappy <333925574+mvhappy@users.noreply.github.com>`, trailer `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 - Prefix shell commands with `rtk`, after `source .superpowers/env.sh` (Node 24).
 - **The repo is public:** no host names, IPs, user names or key names in tracked files, fixtures included. Cross-host details stay in `archive/hosts.md`. Spikes and scratch work go in `archive/`.
-- **Tracker:** each task ticks its line in `TASKS.md` under "Sub-project 4C: edit breadth", in the same commit.
+- **Tracker:** each task ticks its line in the branch's `.work/` handoff file, in the same commit.
 - **Batches** (spec §8). Each batch must be green before the next starts:
   - A, foundations, model and structural edits: Tasks 1–10;
   - B, params, structure ops and eval: Tasks 11–17;
@@ -386,7 +386,7 @@ Parent: `docs/specs/2026-11-01-finisher-architecture-design.md` §6.2–6.4, §7
     - a 4C-created project opens read-only on a patched 4B, or not at all on an unpatched one;
     - a 4C DB is refused by 4B;
     - old projects pin no fonts until their first caption edit.
-48. **Last-batch kinds:** adjustment and blend stay in 4C. **The nested-insert and mask edits move to sub-project 6** (the model, registry paths, eval and guards stay). It is a TASKS follow-up.
+48. **Last-batch kinds:** adjustment and blend stay in 4C. **The nested-insert and mask edits move to sub-project 6** (the model, registry paths, eval and guards stay). It is a Gitea issue.
 
 ## Questions for the owner (answered 2026-11-06)
 
@@ -1233,7 +1233,7 @@ Its test feeds it `x.powf(2.0)`, `f64::sin(x)` and `libm::exp(x)` and expects th
 - [ ] **Step 3: wasm32:**
   - run `rtk rustup target add wasm32-wasip1`, install wasmtime locally in `archive/tools/`, and run both corpora under it with `--dir .`;
   - if dev-dependencies (proptest) keep the target from building, gate the property code behind `cfg(not(target_os = "wasi"))`;
-  - if wasm cannot run in CI, keep the native run and say so in TASKS.md and spec §5.4 (the spec allows it).
+  - if wasm cannot run in CI, keep the native run and say so in spec §5.4 (the spec allows it).
 - [ ] **Step 4: Run** the three gates → PASS. **Commit** `test(core): plan-hash determinism corpus, float gate, wasm32 runner`. **Batch B is done.**
 
 ### Task 18: Captions, styles and font pins in the model — tier: opus
@@ -1515,7 +1515,7 @@ Values:
 
 ### Task 26: Property suite and time budget — tier: opus
 
-**Files:** create `crates/fin-core/tests/{props_ops_4c.rs, props_rebase_4c.rs, props_history_4c.rs, common/gen4c.rs}`; modify `crates/fin-store/tests/props_replay.rs`, `crates/fin-core/tests/common/memlog.rs`, `TASKS.md`.
+**Files:** create `crates/fin-core/tests/{props_ops_4c.rs, props_rebase_4c.rs, props_history_4c.rs, common/gen4c.rs}`; modify `crates/fin-store/tests/props_replay.rs`, `crates/fin-core/tests/common/memlog.rs`.
 
 **Properties:**
 1. `apply_then_inverse_is_exact_for_every_4c_op` (256). Every client and internal op, `strict` and the font ops included. The inverse is exact and involutive, its shifts are in reverse order (B5), and every op passes `ids_cover_every_id_in_json` (B6).
@@ -1539,7 +1539,7 @@ Values:
   - `rtk proxy bash -c 'time cargo test -p fin-core --test props_ops_4c --test props_rebase_4c --test props_history_4c --test props_apply --test props_history --test rebase_props --test pick_props --test undo_to_props --test shift_map'`;
   - `rtk proxy bash -c 'time cargo test -p fin-store --test props_replay --test chain_props'`.
 
-  The total must stay < 30 s; record it in TASKS.md.
+  The total must stay < 30 s; record it in the spec.
 - [ ] **Step 3:** Fix what the properties find, each fix with a regression test. Run the gates → PASS. **Commit** `test(core): 4C property suite`.
 
 ### Task 27: e2e reel scenario — tier: sonnet
@@ -1582,7 +1582,7 @@ Values:
     - catalogs from the registry are sub-project 8.
 - `docs/specs/2026-11-01-finisher-architecture-design.md`: a §27 item 15 pointer for 4C, noting that §27.10's bundled-fonts condition is now pinned fetched fonts.
 - `README.md`: "Run it" gains a reel example and `fin fonts`. **"Upgrading from 4B"** states Decision 47; a "Fonts" note covers the cache location, auto-fetch, the offline switch and proxies.
-- `TASKS.md`:
+- the branch's `.work/` handoff file:
   - tick the 4C section and the SP2 "fin output" follow-up;
   - add the follow-ups: drop the `clip.*` aliases; nested and mask edits (sub-project 6); `fin fonts gc` and a cache size cap; registry and signed catalogs (sub-project 8); caching caption layouts; colour-emoji painting (sub-project 6); variable fonts in the catalog.
 
@@ -1612,4 +1612,4 @@ Values:
   - the follower fetches the pinned fonts on its own;
   - a follower kept offline reports `unmeasured` and nothing else differs.
 - [ ] **Step 7: Sizes:** `fin` (no `fin-text`, `fin-fonts` or TLS) and the `fin-node` package (no fonts; the TLS stack added), recorded by hand.
-- [ ] **Step 8:** Fix defects, each with a regression test in the owning crate; re-run the affected rows; record the conclusions in spec §5.10 and TASKS.md. **Commit** `test(storage): cross-host 4C rows; record 4C validation`.
+- [ ] **Step 8:** Fix defects, each with a regression test in the owning crate; re-run the affected rows; record the conclusions in spec §5.10 . **Commit** `test(storage): cross-host 4C rows; record 4C validation`.
