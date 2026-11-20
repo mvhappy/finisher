@@ -188,6 +188,206 @@ parent's: nothing to merge), §6.5 (the interim guard). Sequencing note: D41 `se
 built, so co-writers write at head with no stale-read refusal (a person can already write a
 session's root concurrently); D41 should land before co-writing is advertised in role prompts.
 
+## Task #307: review, rollback, budgets and gates per author within a branch (arch D42) — tier: opus
+
+**Why.** Arch D42: "Review items, rollback, budgets and auto-merge gates are per author within a
+branch. A branch is archived only when no writer session is live." #306 lets several sessions
+write one root (co-writers, each its own author `agent:<role>:<sessionId>`). Today 5E treats a
+branch as one author's work: one open `branchReview` per `(projectId, source, target)` over every
+record of the source (`reviews_open_pair`, `ReviewStore.findOpen`); a merge includes every
+accepted origin of the source; `review.close {rejected}` drops every open origin;
+`archiveIfFinished` (`reviews/merge.ts`) archives an agent-created source after a merge whatever
+session still writes it; `agent/review-link.ts` `sessionEnded` checks any author's open entry;
+the session-side auto-merge trigger fails closed on a shared root (#306's interim `sharedRoot`).
+
+**What is per author already.** Rollback (`agent/rollback.ts`: `txsOfSession` plus undo by
+`sessionAuthor`), budgets (per session, a child's carved from its parent's), the critic and
+approval gates (per session). Each `ReviewEntry` carries its record's `author` (fin-core
+`history/review.rs`; a merge or pick copy carries the merging author). `Store::merge`'s
+`include` already restricts a merge to any set of origins (`MergeLimits`), and an included
+record depending on a non-included one is `DEPENDS_ON_SKIPPED` (a conflict for a review merge).
+So per-author merges need no Rust change.
+
+**Parked overlap.** `crates/fin-core/src/history/*` (sp7g-d9-model), `apps/finisherd/src/main.ts`
+(sp6f-int), and the test files `reviews-workflow.test.ts`, `reviews-conflicts.test.ts`,
+`agent-review-link.test.ts`, `crates/fin/tests/cli_review.rs` (u2-s1): no edits there; new tests
+go in new files.
+
+**Files (expected).** `control/migrations/reviews/0003.ts` (an `author` column and the open-pair
+index with it), `reviews/store.ts` (registration, `findOpen`/`open` keyed with the author),
+`reviews/workflow.ts` (request, view, decide, close by author), `reviews/merge.ts` (include and
+pending by author; the archive check), `reviews/plan.ts` (an author filter helper),
+`reviews/rederive.ts` (decision 6), `agent/auto-merge.ts` (per-author gate replaces
+`sharedRoot`), `agent/review-link.ts` (`sessionEnded` by author), the wiring that builds the
+workflow (a `liveWriters(projectId, branch)` port from the agent store), contracts
+`reviews.ts` (`ReviewItem.author?`), `fin review ls|show` output if it lists items' fields;
+tests `apps/finisherd/test/reviews-authors.test.ts`, `agent-cowriter-review.test.ts` (new);
+spec sub-project 5 §8.1, §8.2, agent spec §6.5, sub-project 4 §4.5 "Design (2026-11-20, #307)".
+
+**Open design points.**
+1. *The item key.* (a) `reviews.author TEXT NULL` (migration 0003); the open-pair index becomes
+   `(projectId, kind, source, target, COALESCE(author, ''))`. An item with an author covers
+   only that author's records on the source; one without covers every record (today's item).
+   (b) No column; one item per pair and per-author views computed from `ReviewEntry.author`
+   (decisions and merges still pair-wide). **Recommend (a).**
+2. *Which requests are per author.* (a) A session's `review.request` (an agent principal that is
+   a session) opens or answers the item of **its** author (the chain-stamped
+   `agent:<role>:<sessionId>`, `Caller.author`); a person's, an MCP credential's and a re-derived
+   one have no author (the whole branch, as today). (b) Per author only when the source has, or
+   had, another session writing it (`session_txs` of another session on the root); a sole
+   writer's item stays whole-branch, so records a person or a merge put on an agent's branch
+   stay in its review. (c) Every request per author, a person's too (one item per author with
+   open records). **Recommend (b)** if it can be read cheaply at request time, else (a): (a)
+   changes what a sole writer's review covers (a person's own commit on the agent's branch, or
+   another author's copied records, would no longer be in it); (c) widens what a person sees.
+3. *The change list of an author's item.* (a) `review.get`'s `plan` keeps every entry, and the
+   ones of other authors are `excluded` with reason `NOT_INCLUDED` (no new status; the merge
+   would leave them), so a reader sees the whole branch and which part is this review's;
+   decisions on them are `notInSnapshot`. (b) Only the author's entries (others hidden).
+   **Recommend (a).**
+4. *Dependencies across authors.* An author's record that depends on another author's unmerged
+   record (a rebase or an undo unit) is `DEPENDS_ON_SKIPPED` at merge (`REVIEW_HAS_CONFLICTS`).
+   (a) Leave it to the merge (the plan, planned without limits, does not show it; the person
+   merges the other author's item first or reviews the whole branch); the error's fix says so.
+   (b) Plan the author's item with `include` (a `review_plan` that takes limits: a fin-store and
+   fin-node change) so the list shows `dependsOnSkipped` up front. **Recommend (a)** now, (b) a
+   follow-up issue.
+5. *Decide, merge and close by author.* `decide`'s decidable origins, `merge`'s listed, pending,
+   `requireReview` and `include`, and `close {rejected}`'s drops are all limited to the item's
+   author's origins (an origin is the author's when its entry's `author` is the item's); an
+   author-less item stays whole-branch. Drops record the reviewer as today.
+6. *Re-derivation.* (a) Unchanged: one author-less item per agent-created branch with open
+   records (a person's catch-all). (b) One per author with open records. **Recommend (a).**
+7. *Archive after merge.* `archiveIfFinished` also requires that no writer session of the source
+   is live (the sessions, not ended, whose root it is: a `liveWriters` port the agent side gives
+   the review workflow); the plan condition (nothing of any author left `willMerge`,
+   `dependsOnSkipped`, `conflict`) stays. When the last writer ends later, nothing archives it
+   automatically. (a) Leave it (a later merge, a person's `branch set --archived`, or
+   re-derivation's next item handles it). (b) Archive at the last writer's end when a merged
+   item left nothing. **Recommend (a).**
+8. *Auto-merge per author.* `sessionSide`'s `notOwnBranch` becomes: the item's source is the
+   session's root **and** the item's author is the session's author; #306's `sharedRoot` goes.
+   An author-less item on a shared root is never the session's. The verdicts stay per item
+   (an item is one author's).
+9. *The review link.* `sessionEnded`'s open-entry check counts only the session's own author's
+   entries; `requested` is unchanged (the item it gets back is its author's).
+10. *Reopen.* `#reopens` also reopens an item for a caller whose stamped author is the item's
+   author (today it compares the branch's `createdBy` with `authorOf(principal)`, `kind:id`,
+   which never matches a session's `agent:<role>:<sessionId>`).
+11. *Contract.* `ReviewItem.author?: string` (additive; absent = whole branch); `review.list`
+   unchanged; `fin review ls|show` show it when present.
+12. *Rollback and budgets.* Already per author (per session); recorded in the spec, no change.
+
+**Decided (design review, 2026-11-20):**
+1. Item key (a): reviews migration 0003 adds `reviews.author TEXT`; `reviews_open_pair` is
+   recreated on `(projectId, kind, source, target, COALESCE(author, ''))` with the same `WHERE`;
+   the chain registers `{formatVersion: 3, minReaderVersion: 3}` (a format-2 server would read an
+   author item as whole-branch and merge every author's records). `mergeConflict` items stay
+   author-less.
+2. A stateless form of (b): a session's `review.request` whose source is its own `rootBranch`
+   opens or answers its author's item; the author is derived server-side
+   (`sessionAuthor(reach.sessionOf(principal))` through a `sessionOf` port on `reviewHandlers`;
+   `Caller.author` of a read RPC is `agent:<id>`, not the record author), never from the
+   payload. Every other request is author-less (whole branch, as today): a person's, an MCP or
+   non-session agent credential's, a re-derived one, a session's for another branch of its
+   subtree. An author item's scope: its author's records, and, while the source branch holds no
+   record of another session (no source-branch entry whose author is another
+   `agent:<role>:<id>`), every other entry too, so a sole writer's item is today's; once another
+   session's record is on the source, strictly its author's (a person's commit on a shared
+   branch then reaches the target through an author-less item). Scope is read from the item's
+   snapshot list. Open pre-0003 items stay author-less.
+3. Change list (a), from the engine: `review.get` keeps every entry; those outside the scope are
+   `excluded`/`NOT_INCLUDED`; a decision on one is `notInSnapshot`. Scope is by entry author,
+   not status.
+4. (b), in this item: the engine's `reviewPlan` takes an optional `include`
+   (`Store::review_plan` passes it as `MergeLimits.include`, the merge's `MAX_INCLUDE` check);
+   an author item is planned unlimited to learn the scope, then with `include` = the scoped
+   origins not `alreadyPresent`, so cross-author dependencies show as `dependsOnSkipped` or
+   `conflict` up front and the list and the merge agree (§8.4); heads that moved between the
+   two plans retry up to 3 times, then `REVIEW_STALE {reason: replan}`. An author item's
+   `REVIEW_HAS_CONFLICTS` fix adds "merge the other author's review first, or review the whole
+   branch".
+5. One helper `scopeOf(item, plan)` (`reviews/plan.ts`) for `decide`'s decidable origins,
+   `mergeReview`'s listed (live, pending, `requireReview`, accepted, include,
+   `nothingAccepted`) and `close {rejected}`'s drops; author-less is whole-branch; decisions on
+   origins that left the scope are ignored; drops record the reviewer as today.
+6. Re-derivation (a) with a coverage check: one author-less item per agent-created branch;
+   `seen` counts only author-less items of the pair; one is opened only when some open
+   source-branch entry is outside the scope of every open or dismissed author item of the pair.
+7. Archive: the plan condition stays; a **shared** source (two or more distinct session authors
+   among the fresh plan's source-branch entries and the live writers, a `liveWriters(projectId,
+   branch)` port from `store.tree.liveRoots`) also needs no live writer; a single-writer source
+   keeps today's rule (archived while its session is idle: sp5 §8.2's "single-author rule");
+   an unbound port is no writers; the retry path and the policy actor use the same function.
+   Nothing archives at the last writer's end (a follow-up issue).
+8. `notOwnBranch`: `item.source === s.rootBranch === ev.branch` and `item.author ===
+   sessionAuthor(s)`; `sharedRoot` and its deps go; an author-less item is never a session's.
+   `tryAutoMerge` unchanged.
+9. `sessionEnded`'s open-entry check adds `e.author === sessionAuthor(s)`; `requested` unchanged.
+10. `#reopens` also true for a `changesRequested` item whose `author` is the caller's session
+   author (request and refresh pass it); the author-less `createdBy` mismatch is a follow-up.
+11. Contract: `ReviewItem.author?: string` only; no request field, list filter, status or code;
+   no CLI change (`fin review ls|show` are generic registry rows).
+12. Rollback and budgets: already per session; recorded in the specs.
+13. No escalation: sole-writer flows keep what a review covers and the archive rule; the only
+   public addition is `ReviewItem.author?`. (Owner question only if 2(a), 2(c) or a blanket
+   live-writer archive rule were wanted: "does D42's per-author review and live-writer archive
+   rule apply to a branch with a single writer session?")
+Plan changes: files add `crates/fin-store/src/history_ops/review_plan.rs`,
+`crates/fin-node/src/history.rs` (`include`), `apps/finisherd/src/history.ts` / `reviews/plan.ts`
+(`ReviewEngine.plan(…, include?)`), `reviews/rpc.ts` (`sessionOf`), `handlers.ts` (pass
+`sessionOf`; bind `liveWriters` with a late setter as `ReviewLink.bind` does); drop CLI and
+fin-core edits; scope logic in `plan.ts` (store.ts 497, workflow.ts 423 lines). Regression gate:
+`reviews-workflow.test.ts`, `reviews-conflicts.test.ts`, `agent-review-link.test.ts`,
+`crates/fin/tests/cli_review.rs` pass unedited.
+**Steps (test-first).**
+- [x] Engine include: new `crates/fin-store/tests/review_plan_include.rs` (no include = today's
+  plan; a subset marks the rest `excluded`/`NOT_INCLUDED`; an included record needing a
+  non-included one is `dependsOnSkipped` with `blame`, and `Store::merge` with the same include
+  reports the same conflict; `include: []` excludes all; over `MAX_INCLUDE` is `INVALID_OP
+  {field: include}`); then fin-store and fin-node.
+- [x] Store and migration (`reviews-store.test.ts`): 0003 keeps open items author-less; a
+  format-2 reader refuses the migrated db; one open item per `(pair, author)` beside an
+  author-less one; a second open with the same author answers the first; `findOpen(…, author)`
+  never returns another's; `mergeConflict` uniqueness unchanged.
+- [x] Scope and workflow (new `reviews-authors.test.ts`): `scopeOf` cases (sole session author
+  plus a person's record covers all; a second session's record makes it strict; an ancestor's
+  record of another session does not); request per key; `get` shows others
+  `excluded`/`NOT_INCLUDED` and a cross-author dependency `dependsOnSkipped`; `decide` on
+  another's origin `notInSnapshot`; merge include, `requireReview`, `acceptPending` scoped;
+  `close {rejected}` drops only scoped; after A's merge B's and the author-less items still
+  work; heads moved between plans retry then `REVIEW_STALE {replan}`; reopen by the author, not
+  a co-writer; archive cases (sole writer live archives; shared with a live writer
+  `archived: false`; shared with none archives; unbound port archives).
+- [x] Re-derivation (`reviews-rederive.test.ts`): covered by an open author item, nothing (twice);
+  another session's uncovered records give one author-less item; a dismissed author-less item
+  blocks; a dismissed author item covers.
+- [x] Agent side (new `agent-cowriter-review.test.ts`): parent and co-writer get two items with
+  their own author; a sole session's item lists a person's commit as its own; a request for a
+  try is author-less; a forged payload `author` is ignored or refused; `sessionEnded` per
+  author both ways; a person's merge of the parent's item with the co-writer live gives
+  `archived: false`; `sessionAuthor` shape matches.
+- [x] Auto-merge (`agent-auto-merge.test.ts`): replace #306's interim test: on a shared root each
+  writer's own item passes and merges only its records (inject `available`); an author-less
+  item on a session's root is `notOwnBranch`; writer A's event with B's item is `notOwnBranch`.
+- [x] Specs: "Design (2026-11-20, #307)" in sp5 §8.1, §8.2, §8.4, agent §5.4, §6.5, sp4 §4.5;
+  #306's `sharedRoot` note marked replaced.
+- [ ] Full set + `pnpm e2e`. Follow-up issues: archive a shared fully merged branch at its last
+  writer's end; `#reopens` never matches a session as `createdBy`; an author item for an ended
+  co-writer that never asked; adopting pre-0003 author-less items.
+**Changed after implementation (2026-11-20):** `liveWriters` is bound in `agent/wiring.ts`
+beside `reviewLink.bind` (so `handlers.ts` changes by one line); a forged payload `author` is
+dropped by the schema (ignored, not refused); an author's item whose branch keeps moving while
+`tryAutoMerge` plans it again is `replanNeeded`, not a trigger failure; a rejection on an author's
+item whose heads keep moving keeps its drops and leaves the snapshot (the item reads stale).
+**Changed after the independent review (2026-11-20):** strictness also reads the agent store
+(`session_txs` session ids of the root, a late-bound port; unbound = none), one rule for every
+reader, the plan side cut at the snapshot; a fresh-plan check makes a decision, rejection or merge
+whose origins now carry another author's entry `REVIEW_STALE {reason: scopeChanged}`; the archive
+re-reads live writers after its `branchSet` and un-archives when one joined, and a co-writer join
+refuses an archived root (`BRANCH_ARCHIVED`); a read that cannot be planned again answers
+`stale: true` without a plan. Follow-up: re-derivation re-checks coverage right before opening.
+
 ## Task #305: the txId dedupe scope includes the principal — tier: sonnet
 
 **Why.** Owner decision D3 (sub-project 5 §3.8, sub-project 4 §3.10–§3.11) binds an idempotency key
@@ -286,3 +486,144 @@ to the owner on #339**. Also in #305: `asset.reprobe`'s `fromLog` compares the a
 history handler checks the author before the record's kind; fin never swaps its own
 validation error for the store's `IDEM_KEY_REUSED`. Follow-up issue: `tx.commit`'s missing
 kind check and reprobe's missing branch check (D3 gaps other than the principal).
+
+## Task #304: approval grants without the base rev (arch D41) — tier: sonnet
+
+**Why.** An approval's `argsHash` (`apps/finisherd/src/agent/approvals.ts`, `requestArgs`)
+keeps of `tx.commit`'s `tx` the fin-core fields `branch`, `baseRev`, `schemaVersion`, `ops`
+(`TX_FIELDS`), and of the payload every field its RPC declares but the volatile ones
+(`txId`, `author`, `idemKey`, `argsHash`, `challenge`), so also `generation`. With co-writers
+on a branch the head moves between an ask and its retry; `fin` re-plans at the head, the
+retry carries a new `baseRev`, hashes differently, finds no grant and opens a new card: an
+ask-gated write can starve. Arch D41: grants no longer hash the base rev; a retried write
+reuses its approval. Agent spec §7.3's superseded note names the gap.
+
+**What the card and the hash cover.** One function (`requestArgs`) makes both the card's
+`args` and the hash input, so whatever leaves the hash leaves the card too ("what is not on
+the card is not in the hash").
+
+**Files.** `apps/finisherd/src/agent/approvals.ts` (`TX_FIELDS`, module docs at the head),
+`apps/finisherd/test/agent-approvals.test.ts`; spec sub-project 7 §7.3 (the superseded note
+becomes built), arch §2 row D41 unchanged.
+
+**Steps.**
+- [ ] Test first (`agent-approvals.test.ts`): two `tx.commit` subjects that differ only in
+  `tx.baseRev` hash the same (and `generation` per decision 1); the card's `args.tx` holds no
+  `baseRev`; the existing "card holds the fin-core Tx fields only" expectation changes to
+  match. An end-to-end grant case: a session's ask on `tx.commit` at base N is allowed, the
+  retry at base N+1 (another writer committed between) consumes the grant and commits; a
+  second identical retry asks again (one-time grants stay one-time). Run: fails.
+- [ ] `TX_FIELDS` loses `baseRev` (decision 5: the only code change; `generation` stays).
+- [ ] Module docs: "A moved base (`baseRev`, `generation`) is another request" becomes what
+  is decided.
+- [ ] Spec §7.3: the superseded note gets "Design (2026-11-19, #304)" and says it is built.
+- [ ] `pnpm --filter finisherd test agent-approvals`, typecheck, lint; then the full set.
+
+**Open design points.**
+1. *`generation`.* It is the database incarnation plus the branch's rewind count, sent with
+   every commit. It moves only on a rebuild or an import rewind, never on another writer's
+   commit. (a) Keep it in the hash: a rebuild or rewind between ask and retry opens a new
+   card; the person approved ops planned on a history that is gone. (b) Drop it too: it is a
+   freshness token like `baseRev`; the store refuses a stale one with `HISTORY_REWOUND`
+   anyway, and the card shows ops, not state, so the approval was of the ops on the branch.
+   **Recommend (b)**: one rule, "the hash covers what the write does, not when it was
+   planned", and it matches D41's intent (a retry reuses its approval).
+2. *Ops planned at a moved head.* A retry re-planned at a newer head may carry other ops
+   (relative addresses resolve elsewhere: `--at end`), and then hashes differently and asks
+   again. (a) Accept: the person approved those ops; other ops are another request.
+   (b) Hash the command input (`fin`'s `argsHash`) instead of the ops: client-made, so
+   not trustworthy as the approval subject (the module docs leave it out for that reason).
+   **Recommend (a)**, recorded in the docs.
+3. *`seenRev`* (arch D41, #303, not built): when it joins `Tx`, it changes per retry like
+   `baseRev`. `TX_FIELDS` is a whitelist, so it stays out without a change. **Recommend:**
+   say so in the module docs and add a test that an unknown `tx` field is not hashed (it
+   exists: `note`).
+
+**Decided (design review, 2026-11-19):**
+1. `generation` stays in the hash: it moves only on a rebuild or an import rewind, never on a
+   co-writer's commit, so it cannot cause the starvation; D41 names only the base rev, and a
+   rewound history is a discontinuity where asking again is right.
+2. Ops re-planned at a moved head are another request (a client-made hash cannot be the
+   approval subject). The residual goes into §7.3: a relative-address write (`--at end`) can
+   still ask again under co-writers.
+3. `seenRev` stays out through the `TX_FIELDS` whitelist; the module docs say so, and the
+   existing unknown-field test (`note`) gains a `seenRev` field.
+4. Card and hash stay one function (`requestArgs`): the card loses `baseRev` too (§7.3: the
+   hash is of the arguments the card showed).
+5. Plan changes: no per-RPC exclusion step (none exists or is needed); the change is
+   `TX_FIELDS` only, plus its comment and the module docs line 17. Tests: line 209 keeps
+   `generation` and drops `baseRev`; line 430 asserts no `args.tx.baseRev`; a differing
+   `generation` hashes differently; a retry at base N+1 while the card is open answers the
+   same card (no second row or node); the grant end-to-end case goes in `agent-grants.test.ts`
+   beside `grant_is_once_and_exact`. Spec: the §7.3 "As built (7B)" paragraph too. Commit
+   message notes that cards and grants open at upgrade re-ask once. Checked: no other RPC
+   a rule asks on carries a rev (`provider.request`, history writes, `plugin.command.run`).
+   Checked while implementing: `fin` keeps new-entity placeholders as written (`builder.rs`
+   `push`), so a re-plan mints no new ids.
+6. No escalation.
+
+## Task #340: D3's kind and branch in the remaining replays — tier: sonnet
+
+**Why.** Owner decision D3 binds a key to principal + project + branch + kind + args hash
+(sub-project 5 §3.8). Two replays still skip a part (found by #305's review):
+`commit::same_args` (`crates/fin-store/src/commit.rs`) never checks the record's kind, so an
+ordinary edit sent under a key a checkpoint, an undo or a branch record holds gets that record
+back as a successful commit; `asset.reprobe`'s server-side replay
+(`apps/finisherd/src/media/reprobe.ts` `fromLog`) compares op, asset, `argsHash` and (since
+#305) the author, but not the branch, so the same command with the same key on another branch
+answers the first branch's record. The matte encode's replay
+(`apps/finisherd/src/jobs/kinds/media.matteEncode.ts` `matteFromLog`, used by
+`media/matte.ts` and the job's commit step) has the same branch gap.
+
+**Files.** `crates/fin-store/src/commit.rs`; `crates/fin-store/tests/idem_principal.rs` (or a new
+`idem_kind.rs`); `apps/finisherd/src/media/reprobe.ts`, `media/idem-author.ts` (a shared branch
+check beside the author one), `media/matte.ts`, `jobs/kinds/media.matteEncode.ts`;
+`apps/finisherd/test/asset-reprobe.test.ts`, `test/media-matte.test.ts`; spec sub-project 5
+§3.8, sub-project 4 §3.11.
+
+**Steps.**
+- [ ] Test first (store): an edit (`tx.commit`) under a key that a checkpoint, an undo and a
+  branch create hold is `IDEM_KEY_REUSED` (the `key_reused` shape history writes use), head
+  unchanged; another author's record of another kind still answers the author error first.
+  An edit's own retry, and a legacy edit record (link `None`), still answer from the log.
+- [ ] Test first (server): `asset.reprobe` with a key committed on `main`, sent on another
+  branch: `IDEM_KEY_REUSED {txId, rev, branch, requestedBranch}`; a reference that names no
+  branch any more answers from the log. The same for `media.matte.encode`.
+- [ ] `same_args`: after the author check, a record whose link is not an edit (`None` or
+  `Link::Edit`) is `key_reused`, then the `argsHash` and branch checks as today.
+- [ ] `fromLog` / `matteFromLog`: after the author check, the record's branch against the
+  request's branch resolved as the store resolves it; unresolvable: no refusal.
+- [ ] Spec notes ("Design (date, #340)"), plan steps ticked.
+
+**Open design points.**
+1. *Order in `same_args`.* (a) author, kind, `argsHash`, branch (the history handlers' order
+   since #305). (b) kind last. **Recommend (a).**
+2. *What an edit record is.* (a) link `None` (as stored: `committed_link` maps `Link::Edit` to
+   `None`) or `Some(Link::Edit)`; every other link is another kind. **Recommend (a).**
+3. *Branch in the server replays.* (a) Resolve `req.branch` with the registry before the log
+   lookup's answer; a reference that names no branch any more leaves the record's branch
+   standing (the store's `same_branch` rule), details `{txId, rev, branch, requestedBranch}`.
+   (b) Compare the raw reference with the record's id (refuses a retry by name). **Recommend (a).**
+4. *Matte too.* The issue names reprobe only; the matte replay has the same gap.
+   (a) Fix both in #340. (b) A separate issue. **Recommend (a).**
+
+**Decided (design review, 2026-11-20):**
+1. Order in `same_args`: author, kind, `argsHash`, branch (the history handlers' order).
+2. An edit record is `link` `None` (`committed_link` maps an edit to `None`; `Some(Link::Edit)`
+   is accepted, harmlessly unreachable). No legitimate `tx.commit` retry meets a non-edit
+   record: `commit.rs` `plan` is the only edit writer; merge and recover copies get their own ids.
+3. Server replays resolve the branch as the store does; only `BRANCH_NOT_FOUND` means "answer
+   from the log", other errors propagate; resolve lazily (only when a record is found and the
+   raw reference differs from the record's branch). Check how the registry's `resolveBranch`
+   treats an archived id against the store's `index::resolve`, with a test.
+4. Matte too, through the shared helper.
+5. Plan changes: the TS replays also check the kind (`c.link === undefined` after the author
+   check: a pick or merge copy of a reprobe or matte edit carries the same op under its own
+   key), with a test; `matteFromLog` takes the branch as an optional parameter: none at the
+   job's own commit answer (`media.matteEncode.ts` ~342, already checked by the store), the
+   resolved id at `matte.ts`, the job's `p.branch` at the replayed step (~316); store tests
+   add the dry-run commit and the normalise-failure path, details `{txId, rev, branch, kind}`
+   (as `key_reused` gives) and no `committedOps`; doc comments of `Store::commit`,
+   `same_scope` and the reprobe/matte error lists. Out of scope, a separate issue: the matte
+   job's dedupe key `[kind, projectId, txId]` ignores the branch for an in-flight job.
+6. No escalation.

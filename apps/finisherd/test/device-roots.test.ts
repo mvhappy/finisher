@@ -68,6 +68,15 @@ describe("a device's roots over a server", () => {
     expect(codeOf(await exitOf(ws, "project.create", { dir: join(roots, "Inside"), name: "I", rate: "30" }))).toBe("ok");
   });
 
+  test("device_create_without_a_folder_goes_into_the_first_root (#318), made if missing", async () => {
+    rmSync(roots, { recursive: true, force: true });
+    const { ws } = await deviceWs();
+    const made = await exitOf(ws, "project.create", { name: "From the app", rate: "30" });
+    expect(codeOf(made)).toBe("ok");
+    const listed = (await exitOf(ws, "project.list", {})) as { _tag: "Success"; value: { projects: Array<{ dir?: string }> } };
+    expect(listed.value.projects.map((p) => p.dir)).toEqual([join(roots, "From the app")]);
+  });
+
   test("device_open_outside_roots_refused", async () => {
     const { ws } = await deviceWs();
     mkdirSync(join(tmp, "NotAProject"));

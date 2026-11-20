@@ -71,7 +71,7 @@ import { type SessionSandboxDeps, sessionSandboxes } from "./sandbox.ts";
 import { launcherServer } from "./sandbox-input.ts";
 import { claudeCodeSettings, codexSettings, readAgentSettings, resolveFinPath } from "./settings.ts";
 import type { AgentStore } from "./store.ts";
-import { reviewPort } from "./review-link.ts";
+import { liveWriters, recordedWriters, reviewPort } from "./review-link.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import type { Journal } from "@finisher/fin-node";
 import { journalReviewVerdicts, registryEngine, startReviews } from "../reviews/service.ts";
@@ -486,6 +486,7 @@ export interface AgentReviewsDeps {
 export function startAgentReviews(d: AgentReviewsDeps): ReturnType<typeof startReviews> {
   const started = startReviews(d.control, { engine: registryEngine(d.projects), audit: d.audit, verdicts: journalReviewVerdicts(d.journal) });
   d.core.reviewLink.bind(reviewPort(started.reviews));
+  started.reviews.workflow.bindWriters(liveWriters(d.core.store), recordedWriters(d.core.store));
   // `review.merge`'s `PreMerge` reads its item through the workflow (7F Task 7).
   d.hooks.bindReviews(started.reviews.workflow);
   const hooks = reviewHooks({ engine: d.hooks.engine, sessions: d.core.store, ...(d.hooks.notices === undefined ? {} : { notices: d.hooks.notices }) });
