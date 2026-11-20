@@ -679,4 +679,36 @@ describe("frames withheld by the owner's setting", () => {
     }
     expect(bodies[0]).toEqual(bodies[1]);
   });
+
+  test("one reading of the setting per request: what the gate admitted is what is sent", async () => {
+    const p = project();
+    const file = p.put("workspace/shared/look/a.png", png(2000, 2000));
+    const client = scripted([[finCall("c1")], [finCall("c2")], [finCall("c3")], [finCall("c4")], []]);
+    // The owner flips the setting between any two readings.
+    let reads = 0;
+    const d = await drive({ gateway: fixedGateway(() => client), images: true, frames: p.reader, sendFrames: () => (reads++ % 2 === 0 ? ON : OFF) }, async () => look([{ file }]));
+    await d.turn("R1", "look");
+    expect(client.bodies).toHaveLength(5);
+    for (const [i, body] of client.bodies.entries()) {
+      const images = (JSON.stringify(body).match(/data:image\/png;base64,/g) ?? []).length;
+      // A 2000x2000 frame is 5334 tokens: the projection covers each one the request carries.
+      expect(d.gate.projected[i]! >= images * 5334, `request ${i}: ${images} images, projected ${d.gate.projected[i]}`).toBe(true);
+      if (images === 0) expect(d.gate.projected[i]!).toBeLessThan(5334);
+    }
+  });
+
+  test("turning frames off keeps counting the earlier text when the provider counted images lower", async () => {
+    const p = project();
+    const file = p.put("workspace/shared/look/a.png", png(2000, 2000));
+    // The provider reports 4000 tokens whatever the request holds: less than the frame's 5334.
+    const client = scripted([[finCall("c1")], [], []], () => 4000);
+    let policy: FramesPolicy = ON;
+    const d = await drive({ gateway: fixedGateway(() => client), images: true, frames: p.reader, sendFrames: () => policy }, async () => look([{ file }]));
+    await d.turn("R1", "y".repeat(40_000));
+    policy = OFF;
+    await d.turn("R2", "again");
+    // The first prompt alone is 10,000 tokens by the estimate.
+    expect(d.gate.projected.at(-1)!).toBeGreaterThan(10_000);
+  });
 });
+

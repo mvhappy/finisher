@@ -154,9 +154,11 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
       let running: Promise<void> | null = null;
       let ctl: AbortController | null = null;
       /** Tokens of the last call's prompt and reply, the history length they cover, and the image tokens estimated in them. */
-      let known: { tokens: number; covers: number; images: number } | null = null;
+      let known: { tokens: number; covers: number; images: number; withheld: boolean } | null = null;
       /** The estimated image tokens of the last request sent (the images it carried, not the window's references). */
       let sentImages = 0;
+      /** Whether the last request sent had its frames withheld (its count is no shortcut for a request under the other reading). */
+      let sentWithheld = false;
 
       const waitFor = (id: string) =>
         new Promise<ToolAnswer>((resolve, reject) => {
@@ -174,18 +176,19 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
         });
 
       // Images count by their pixels (`imageTokensOf`); the messages hold references, not bytes.
-      const freshTokens = (req: ModelRequest) => estimate(JSON.stringify({ s: req.system, t: req.tools, m: req.messages }).length) + imageTokensOf(req.messages, IMAGE_LIMITS, withheld());
+      const freshTokens = (req: ModelRequest, hold = withheld()) => estimate(JSON.stringify({ s: req.system, t: req.tools, m: req.messages }).length) + imageTokensOf(req.messages, IMAGE_LIMITS, hold);
       /**
        * The prompt tokens of `req`: the last call's count plus the new messages, else all of it.
        * The images are counted over the whole request (the window may have moved), in place of
        * the last call's.
        */
-      const promptTokens = (req: ModelRequest) => {
-        if (known !== null && known.covers <= req.messages.length) {
+      const promptTokens = (req: ModelRequest, hold = withheld()) => {
+        // Under another reading of the owner's setting than the last call's, its count is no base (#359).
+        if (known !== null && known.covers <= req.messages.length && known.withheld === hold) {
           const fresh = req.messages.slice(known.covers);
-          return Math.max(0, known.tokens - known.images) + estimate(JSON.stringify(fresh).length) + imageTokensOf(req.messages, IMAGE_LIMITS, withheld());
+          return Math.max(0, known.tokens - known.images) + estimate(JSON.stringify(fresh).length) + imageTokensOf(req.messages, IMAGE_LIMITS, hold);
         }
-        return freshTokens(req);
+        return freshTokens(req, hold);
       };
 
       /** Charges one attempt: its usage, else the gate's reservation is released. */
@@ -206,7 +209,9 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
        * either — the gate's reservation is released (the `finally`).
        */
       async function modelCall(req: ModelRequest, signal: AbortSignal, quiet = false): Promise<{ result: ModelResult } | { refused: FinError }> {
-        const projected: ProjectedUsage = { input: promptTokens(req), output: req.maxTokens, cacheRead: 0, cacheWrite: 0, reasoning: 0 };
+        // One reading of the owner's setting per request (#359): what the gate admits is what is sent.
+        const hold = withheld();
+        const projected: ProjectedUsage = { input: promptTokens(req, hold), output: req.maxTokens, cacheRead: 0, cacheWrite: 0, reasoning: 0 };
         const first = admit(projected);
         if (first) return { refused: first };
         let open = true;
@@ -215,11 +220,11 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
           settle(cost);
         };
         try {
-          // The owner's setting is read here: it decides what this request (and its retries) carries.
-          const sent = frames === undefined ? req : { ...req, messages: await materialise(frameCtx, req.messages, frames, IMAGE_LIMITS, { withheld: withheld() }) };
+          const sent = frames === undefined ? req : { ...req, messages: await materialise(frameCtx, req.messages, frames, IMAGE_LIMITS, { withheld: hold }) };
           // An interrupt while the frames were read: nothing is sent.
           if (signal.aborted) throw new Stopped();
           sentImages = imageWeight(sent.messages).tokens;
+          sentWithheld = hold;
           const it = client.stream(sent, signal)[Symbol.asyncIterator]();
           for (;;) {
             const step = await it.next();
@@ -403,7 +408,7 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
                   ...(r.reasoning.length === 0 ? {} : { reasoning: r.reasoning }),
                 });
               }
-              known = { tokens: tokensNow, covers: history.length, images: sentImages };
+              known = { tokens: tokensNow, covers: history.length, images: sentImages, withheld: sentWithheld };
             };
             if (r.toolCalls.length === 0) {
               reply([]);

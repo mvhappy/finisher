@@ -32,7 +32,7 @@
 //   decoded one by one by `saved-prompts.ts` (a bad one is reported, never the whole list);
 // - `agents.frames` (#359): `{send?, projects?: {<projectId>: boolean}}`, whether rendered
 //   frames reach the model provider, **default on** (arch D52); a project's entry wins over
-//   `send` either way (ids compared in lower case). Hand-edited by the owner, read per use
+//   `send` either way (ids compared in lower case; one named twice is invalid for it). Hand-edited by the owner, read per use
 //   (`framesPolicy`). It **fails closed** (the owner's rule that a mistyped value never turns a
 //   privacy switch on): an unusable file, `agents`, `agents.frames` or `projects` withholds for
 //   every project, a non-boolean `send` withholds except for a project naming a boolean, a
@@ -283,7 +283,12 @@ function readFrames(v: unknown): { send: FramesPolicy; projects: ReadonlyMap<str
   for (const [id, x] of Object.entries(v.projects ?? {})) {
     const p = sendOf(x);
     if (p === undefined) problems.push(`agents.frames.projects.${id} must be true or false`);
-    projects.set(id.toLowerCase(), p ?? INVALID_FRAMES);
+    const key = id.toLowerCase();
+    // Two spellings of one id: neither wins (a later `true` never undoes a `false`).
+    if (projects.has(key)) {
+      problems.push(`agents.frames.projects names ${key} more than once`);
+      projects.set(key, INVALID_FRAMES);
+    } else projects.set(key, p ?? INVALID_FRAMES);
   }
   return { send, projects, problems };
 }

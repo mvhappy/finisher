@@ -78,4 +78,12 @@ describe("agents.frames", () => {
     expect(framesPolicy(dir, Q)).toEqual(SEND);
     expect(readAgentSettings(dir).error).toContain(`agents.frames.projects.${P} must be true or false`);
   });
+
+  test("two entries for one project in different case are invalid for it, whatever their values", () => {
+    for (const [a, b] of [[false, true], ["no", true], [true, true]] as const) {
+      write({ frames: { send: false, projects: { [P]: a, [P.toUpperCase()]: b } } });
+      expect(framesPolicy(dir, P), `${a} ${b}`).toEqual(INVALID);
+      expect(readAgentSettings(dir).error).toContain(`agents.frames.projects names ${P} more than once`);
+    }
+  });
 });
