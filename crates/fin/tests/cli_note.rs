@@ -67,8 +67,7 @@ fn note_appends_node_and_file() {
     assert_eq!(c["notes"]["newest"][0]["node"], b["node"], "{c}");
     assert_eq!(c["notes"]["newest"][0]["text"], "second", "{c}");
     assert_eq!(
-        c["notes"]["newest"][1]["text"],
-        "the intro is the weak spot",
+        c["notes"]["newest"][1]["text"], "the intro is the weak spot",
         "{c}"
     );
 }
@@ -101,8 +100,7 @@ fn note_size_limit() {
     let over = note_stdin(&host, &s, &ws, &vec![b'a'; 16 * 1024 + 1]);
     assert_error(&over, 3, "INVALID_REQUEST");
     assert_eq!(
-        over.json["error"]["details"]["field"],
-        "text",
+        over.json["error"]["details"]["field"], "text",
         "{}",
         over.stdout
     );
@@ -124,8 +122,7 @@ fn note_from_person_refused() {
     let refused = host.fin(&dir, &["note", "I am a person"]);
     assert_error(&refused, 7, "SCOPE_DENIED");
     assert_eq!(
-        refused.json["error"]["details"]["reason"],
-        "noSession",
+        refused.json["error"]["details"]["reason"], "noSession",
         "{}",
         refused.stdout
     );

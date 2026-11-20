@@ -138,7 +138,7 @@ describe("agent.context", () => {
   test("context_lapsed_cards_are_not_open: a card past its expiresAt is not counted, before any sweep", async () => {
     const { session } = await open(server.core, local, projectId, { mode: "draft" });
     const live = card(session, "checkpoint");
-    card(session, "merge", Date.now() - 1_000);
+    card(session, "merge", 1); // long past on the server's test clock, whatever the load
     expect(store().approvals(session.id).filter((a) => a.status === "open")).toHaveLength(2);
     const got = await context(await clientOf(session));
     expect(got.approvals).toEqual({ open: 1, newest: [{ id: live.id, kind: "rule", command: "checkpoint" }] });

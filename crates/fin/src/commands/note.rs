@@ -34,10 +34,16 @@ pub struct NoteArgs {
 /// `fin note`.
 pub fn run(backend: &dyn Backend, a: &NoteArgs) -> Result<Value, CoreError> {
     if backend.dry_run_only() {
-        return Err(unavailable(json!({ "mode": "offline", "operation": "agent.note" }))
-            .with_fix("notes are the server's: start finisherd and run fin note again"));
+        return Err(
+            unavailable(json!({ "mode": "offline", "operation": "agent.note" }))
+                .with_fix("notes are the server's: start finisherd and run fin note again"),
+        );
     }
-    let text = if a.text == "-" { stdin()? } else { a.text.clone() };
+    let text = if a.text == "-" {
+        stdin()?
+    } else {
+        a.text.clone()
+    };
     backend.server_call("agent.note", json!({ "text": text }))
 }
 

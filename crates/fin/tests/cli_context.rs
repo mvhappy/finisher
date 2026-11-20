@@ -179,7 +179,10 @@ fn context_under_800_tokens() {
     for n in c["notes"]["newest"].as_array().unwrap() {
         let text = n["text"].as_str().unwrap();
         assert_eq!(text.chars().count(), 200, "{n}");
-        assert!(seeded_notes.iter().any(|p| text.starts_with(p.as_str())), "{n}");
+        assert!(
+            seeded_notes.iter().any(|p| text.starts_with(p.as_str())),
+            "{n}"
+        );
     }
     // Every entry shown is a seeded one, whole: nothing is cut inside a field.
     for a in c["approvals"]["newest"].as_array().unwrap() {

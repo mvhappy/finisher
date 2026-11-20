@@ -154,7 +154,7 @@ agent resume 01s go on
 agent interrupt 01s
 context
 budget
-note keep the intro tight
+note tighten-the-intro
 batch
 help clip
 whoami

@@ -2754,6 +2754,19 @@
     },
     {
       "argKinds": {},
+      "group": "session",
+      "identity": [],
+      "mutates": true,
+      "name": "note",
+      "rpcs": [
+        {
+          "method": "agent.note"
+        }
+      ],
+      "write": false
+    },
+    {
+      "argKinds": {},
       "group": "batch",
       "identity": [
         "projectId",

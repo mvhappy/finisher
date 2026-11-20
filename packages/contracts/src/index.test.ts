@@ -40,6 +40,7 @@ test("the group exposes exactly the protocol 2 RPC tags", () => {
       "agent.local.set",
       "agent.local.show",
       "agent.local.test",
+      "agent.note",
       "agent.project.trust",
       "agent.providers",
       "agent.rules.add",
