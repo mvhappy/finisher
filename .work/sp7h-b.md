@@ -20,7 +20,7 @@ Plan docs/superpowers/plans/2026-11-17-sub-project-7h-eval-harness.md Batch B: t
 - Batch B review fixed on sp7h-b-fix (all 14 items); the three at-merge items done 2026-11-20
 
 ## Next step
-- 2026-11-20 (landing coordinator): undo-wrong-edit recommitted (matchesReplay), clean wired into cli.ts, check removes its server data, project.json dir relative. Full set, Codex review of these, land.
+- 2026-11-20: Codex review's 3 blockers fixed (matchesReplay link groups; replay id shift and label count as task errors, __proto__ label; startServer awaits exit on failure). Coordinator: full set (gates, e2e, pnpm eval check), land.
 - Task 6 is not in this landing: its migration number follows U2 (DB 11 on u2-s1); own branch sp7h-t6-trigger after U2 (follow-up issue).
 
 ## Blockers/questions
@@ -28,4 +28,4 @@ Plan docs/superpowers/plans/2026-11-17-sub-project-7h-eval-harness.md Batch B: t
 - Task 9: startServer guard (cli-guard.mjs) refuses a real claude; the eval server needs its own switch check
 
 ## Last verification
-- 2026-11-19: vitest packages/eval 101/101, tsc, check-file-size, pnpm e2e rc=0 (GPU steps skipped)
+- 2026-11-20: cargo test/clippy -p fin-eval ok (86); vitest packages/eval/src 149/149; tsc; check-file-size; pnpm eval check --task undo-wrong-edit ok. Not run: gates, e2e, other tasks' check
