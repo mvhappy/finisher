@@ -8,7 +8,10 @@
 // copy (`sourceUpTo`), which is what a decision may name.
 //
 // An author's item (arch D42, #307) covers its scope (`scopeOf`): its author's records, and every
-// other record while the source holds no other session's record. Its change list is planned
+// other record while no other session wrote the source (no other session's record on it up to
+// the snapshot, and none the agent store recorded on that root: `RecordedWriters`, since the plan
+// lists only records past the common point with the target, cut at the snapshot and at its
+// cap). Every reader takes it from `Planner.scope`, so they agree. Its change list is planned
 // twice, unlimited to learn the scope, then with the scope's origins as `include`, so another
 // author's record is `excluded`/`NOT_INCLUDED` and a dependency on one `dependsOnSkipped` before
 // the merge, which names the same origins (§8.4).
@@ -91,6 +94,15 @@ export const isOpenEntry = (e: { readonly status: EntryStatus }): boolean => !UN
 /** A session's record author, `agent:<role>:<sessionId>` (`sessionAuthor`), not a credential's `agent:<id>`. */
 export const SESSION_AUTHOR = /^agent:[^:]+:[^:]+$/;
 
+/** The record author's session id (`agent:<role>:<sessionId>`), else undefined. */
+export const sessionIdOf = (author: string): string | undefined => (SESSION_AUTHOR.test(author) ? author.split(":")[2] : undefined);
+
+/**
+ * The sessions that wrote a root branch: any `session_txs` row whose `rootBranch` it is, whatever
+ * its outcome (the agent store's, bound late; unbound: none). Session ids.
+ */
+export type RecordedWriters = (projectId: string, branch: string) => ReadonlyArray<string>;
+
 /** What a review item covers of a plan (`scopeOf`). */
 export interface Scope {
   /** Every entry: an author-less item, or no other session's record on the source. */
@@ -103,12 +115,16 @@ export interface Scope {
 /**
  * An item's scope in `plan` (#307): author-less, the whole branch; an author's, the whole branch
  * while no entry of the source branch itself is another session's (a person's record, a
- * credential's, a merge copy and an ancestor's record do not count), else strictly the entries
- * whose `author` is the item's. Read by the view, `decide`, `mergeReview` and `close`.
+ * credential's, a merge copy and an ancestor's record do not count) and `recorded` (the
+ * sessions that wrote the root) names no other session, else strictly the entries whose
+ * `author` is the item's. Readers call it through `Planner.scope`.
  */
-export function scopeOf(item: { readonly author?: string | undefined }, plan: ReviewPlan): Scope {
+export function scopeOf(item: { readonly author?: string | undefined }, plan: ReviewPlan, recorded: ReadonlyArray<string> = []): Scope {
   const author = item.author;
-  const strict = author !== undefined && plan.entries.some((e) => e.branch === plan.source.branch && e.author !== author && SESSION_AUTHOR.test(e.author));
+  const own = author === undefined ? undefined : sessionIdOf(author);
+  const strict =
+    author !== undefined &&
+    (plan.entries.some((e) => e.branch === plan.source.branch && e.author !== author && SESSION_AUTHOR.test(e.author)) || recorded.some((id) => id !== own));
   const covers = strict ? (e: ReviewEntry) => e.author === author : () => true;
   const all = new Map<string, boolean>();
   for (const e of plan.entries) all.set(e.origin, (all.get(e.origin) ?? true) && covers(e));
@@ -145,6 +161,28 @@ export function snapshotOf(plan: ReviewPlan, plannedAt: number): Snapshot {
 export function sameSnapshot(a: Snapshot, b: Snapshot): boolean {
   return a.sourceSeq === b.sourceSeq && (a.sourceHash ?? null) === (b.sourceHash ?? null) && a.targetSeq === b.targetSeq && (a.targetHash ?? null) === (b.targetHash ?? null);
 }
+
+/**
+ * The origins of `origins` that `plan` (a fresh one) holds an entry of another author for: a
+ * rewind remade the source under an origin an author's item listed (#307). Empty for an
+ * author-less item.
+ */
+export function foreignOrigins(item: { readonly author?: string | undefined }, plan: ReviewPlan, origins: Iterable<string>): string[] {
+  if (item.author === undefined) return [];
+  const want = new Set(origins);
+  const out = new Set<string>();
+  for (const e of plan.entries) if (want.has(e.origin) && e.author !== item.author) out.add(e.origin);
+  return [...out].sort();
+}
+
+/** `REVIEW_STALE {reason: scopeChanged}`: an origin to be merged or dropped is no longer only the item author's. */
+export const scopeChanged = (itemId: string, txIds: ReadonlyArray<string>): FinError =>
+  finError(
+    "REVIEW_STALE",
+    "transaction(s) the review lists are now another author's",
+    { itemId, reason: "scopeChanged", txIds: [...txIds] },
+    "Refresh the review, check what it lists, then decide or merge again.",
+  );
 
 /** The plan without the source branch's records above `sourceSeq` (the merge's `sourceUpTo`). */
 export function restrict(plan: ReviewPlan, sourceSeq: number): ReviewPlan {
@@ -191,10 +229,39 @@ export class Planner {
   readonly cache: PlanCache;
   /** Plans made (tests: a cache hit makes none). */
   planned = 0;
+  #recorded: RecordedWriters = () => [];
+  /** Whether each author's plan `of` made was planned as the whole branch (its scope then). */
+  readonly #plannedWhole = new WeakMap<ReviewPlan, boolean>();
 
   constructor(engine: ReviewEngine, cache = new PlanCache()) {
     this.engine = engine;
     this.cache = cache;
+  }
+
+  /** The agent store's writers of a root, once it is built (`ReviewWorkflow.bindWriters`). */
+  bindRecorded(port: RecordedWriters): void {
+    this.#recorded = port;
+  }
+
+  /** The sessions that wrote `branch` (an id) as their root; none while unbound. */
+  recorded(projectId: string, branch: string): ReadonlyArray<string> {
+    return this.#recorded(projectId, branch);
+  }
+
+  /** `item`'s scope in `plan`, with the root's recorded writers: the one every reader uses. */
+  scope(item: { readonly projectId: string; readonly author?: string | undefined }, plan: ReviewPlan): Scope {
+    return scopeOf(item, plan, item.author === undefined ? [] : this.recorded(item.projectId, plan.source.branch));
+  }
+
+  /**
+   * Fails `REVIEW_STALE {scopeChanged}` when an author's item in a strict scope (`scope`, or
+   * the scope in `fresh` now) is about to merge or drop an origin that `fresh` holds another
+   * author's entry for.
+   */
+  ownOrigins(item: ReviewItem, scope: Scope, fresh: ReviewPlan, origins: Iterable<string>): Effect.Effect<void, FinError> {
+    if (item.author === undefined || (scope.whole && this.scope(item, fresh).whole)) return Effect.void;
+    const foreign = foreignOrigins(item, fresh, origins);
+    return foreign.length === 0 ? Effect.void : Effect.fail(scopeChanged(item.id, foreign));
   }
 
   /** A plan of `source` into `target` at their heads now. */
@@ -209,22 +276,29 @@ export class Planner {
    * The change list of `t` at both heads now: author-less, the plan; an author's, planned
    * unlimited, then (when its scope is not the whole branch) with `include` the scope's origins
    * not already on the target. Heads that move between the two are planned again, at most
-   * `REPLAN_TRIES` times, then `REVIEW_STALE {reason: replan}`.
+   * `REPLAN_TRIES` times, then `REVIEW_STALE {reason: replan}`. `upTo`: the scope is read from
+   * the source's records up to that seq (an item's snapshot), as every other reader reads it.
    */
-  of(t: PlanTarget): Effect.Effect<ReviewPlan, FinError> {
+  of(t: PlanTarget, upTo?: number): Effect.Effect<ReviewPlan, FinError> {
     if (t.author === undefined) return this.now(t.projectId, t.source, t.target);
     const self = this;
     return Effect.gen(function* () {
       for (let i = 0; i < REPLAN_TRIES; i++) {
         const whole = yield* self.now(t.projectId, t.source, t.target);
-        const scope = scopeOf(t, whole);
-        if (scope.whole) return whole;
+        const scope = self.scope(t, upTo === undefined ? whole : restrict(whole, upTo));
+        if (scope.whole) {
+          self.#plannedWhole.set(whole, true);
+          return whole;
+        }
         const include = [...new Set(whole.entries.filter((e) => e.status !== "alreadyPresent" && scope.origins.has(e.origin)).map((e) => e.origin))].sort();
         const limited = yield* Effect.suspend(() => {
           self.planned++;
           return self.engine.plan(t.projectId, t.source, t.target, include);
         });
-        if (sameHeads(whole, limited)) return limited;
+        if (sameHeads(whole, limited)) {
+          self.#plannedWhole.set(limited, false);
+          return limited;
+        }
       }
       return yield* Effect.fail(
         finError(
@@ -244,7 +318,8 @@ export class Planner {
 
   /**
    * The change list at the item's snapshot and whether either head moved since. A cache hit
-   * compares the heads' seqs with the branch list (no plan; there is no cheap read of a head's
+   * (an author's list only while its scope is the one it was planned under) compares the heads'
+   * seqs with the branch list (no plan; there is no cheap read of a head's
    * hash, so a rewind to the same seq is seen only on a miss); a miss plans now and compares seqs
    * and hashes. `approximate`: a miss whose source moved, so the list is the plan now cut at the
    * snapshot's source seq and may hold records the snapshot never had (a rewind re-resolved at
@@ -256,13 +331,16 @@ export class Planner {
       return Effect.die(new Error(`review item ${item.id} has no snapshot to plan at`));
     }
     const cached = this.cache.get(item.id, snapshot);
-    if (cached !== undefined) {
+    // A list planned under another scope than the item's now (a co-writer's first record since)
+    // is planned again, so the list and the decisions on it agree.
+    const planned = cached === undefined || item.author === undefined ? undefined : this.#plannedWhole.get(cached);
+    if (cached !== undefined && (planned === undefined || planned === this.scope(item, cached).whole)) {
       return Effect.map(this.engine.branches(item.projectId), (branches) => {
         const head = (id: string) => branches.find((b) => b.id === id)?.head;
         return { plan: cached, stale: head(source) !== snapshot.sourceSeq || head(target) !== snapshot.targetSeq, approximate: false };
       });
     }
-    return Effect.map(this.of({ id: item.id, projectId: item.projectId, source, target, author: item.author }), (plan) => {
+    return Effect.map(this.of({ id: item.id, projectId: item.projectId, source, target, author: item.author }, snapshot.sourceSeq), (plan) => {
       const now = snapshotOf(plan, snapshot.plannedAt);
       if (sameSnapshot(now, snapshot)) {
         this.remember(item.id, snapshot, plan);
@@ -280,17 +358,23 @@ export class Planner {
    * snapshot list, which a later drop or undrop does not change.
    */
   statusNow(item: ReviewItem): Effect.Effect<ReadonlyMap<string, "open" | "present" | "dropped">, FinError> {
+    return Effect.map(this.standing(item), (s) => s.status);
+  }
+
+  /** `statusNow`, with the fresh plan it read, cut at the snapshot's source seq (`ownOrigins`). */
+  standing(item: ReviewItem): Effect.Effect<{ readonly status: ReadonlyMap<string, "open" | "present" | "dropped">; readonly plan: ReviewPlan }, FinError> {
     return Effect.flatMap(this.now(item.projectId, item.source!, item.target!), (plan) => {
       // A cut list cannot say where the origins past it stand: never guess them not open.
       if (plan.truncated) {
         return Effect.fail(finError("REVIEW_STALE", "the branch has more transactions than one review plans", { itemId: item.id, reason: "truncated" }, "Merge or review the branch in smaller parts."));
       }
       const out = new Map<string, "open" | "present" | "dropped">();
-      for (const e of restrict(plan, item.snapshot!.sourceSeq).entries) {
+      const cut = restrict(plan, item.snapshot!.sourceSeq);
+      for (const e of cut.entries) {
         const s = e.status === "alreadyPresent" ? "present" : e.status === "dropped" ? "dropped" : "open";
         if (out.get(e.origin) !== "open") out.set(e.origin, s);
       }
-      return Effect.succeed(out);
+      return Effect.succeed({ status: out, plan: cut });
     });
   }
 }

@@ -10,12 +10,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ReviewItem, ReviewView, Session } from "@finisher/contracts";
 import type { BranchView, MergeReport, ReviewPlan } from "@finisher/core-types";
+import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { credentialPath } from "../src/agent/credentials.ts";
+import { credentialPath, openSession, type SessionBranchOps } from "../src/agent/credentials.ts";
 import type { FakeScript } from "../src/agent/fake.ts";
 import { sessionAuthor } from "../src/agent/reach.ts";
 import type { BranchReady } from "../src/agent/review-link.ts";
+import { LOCAL } from "../src/principal.ts";
 import { SESSION_AUTHOR } from "../src/reviews/plan.ts";
+import { rpcBranchOps } from "./support/agent-open.ts";
 import { AgentServer } from "./support/agent-server.ts";
 import { addAsset, commit, insert, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 
@@ -208,5 +211,79 @@ describe("archive with a writer live (arch D42)", () => {
     expect((await branchOf(b.local, b.projectId, root)).state).not.toBe("archived");
     // Not a person's branch (which is never archived): only the live co-writer keeps it.
     expect((await branchOf(b.local, b.projectId, root)).createdBy).toMatch(/^(agent|mcp):/);
+  });
+});
+
+describe("a co-writer's records hidden from the plan (#307 review)", () => {
+  test("a target forked after the co-writer's record, the co-writer ended: the parent's item is strict, its merge leaves a person's edit, and the root stays while the parent is live", async () => {
+    const b = await boot();
+    const { parent, co, root } = await writers(b);
+    await edit(co.client, b.projectId, root);
+    // A person's fork of the root after the co-writer's record: that record is common history.
+    const fork = ok<{ branch: BranchView }>(await b.local.call("branch.create", { projectId: b.projectId, txId: id(), author: "ann", name: "fork", from: root })).branch;
+    ok(await b.local.call("agent.session.end", { sessionId: co.session.id }));
+    await server.core.reviewLink.settled();
+    const a1 = await edit(parent.client, b.projectId, root, 2);
+    const p1 = id();
+    ok(await commit(b.local, b.projectId, { ...tx(p1, 1, [insert(4)]), branch: root, author: "ann" }));
+    const { item } = await request(parent.client, b.projectId, root, { into: fork.id });
+    expect(item).toMatchObject({ author: sessionAuthor(parent.session), target: fork.id });
+    expect(statuses((await viewOf(b.local, item.id)).plan)).toEqual({ [a1]: "willMerge", [p1]: "excluded" });
+    const merged = ok<{ item: ReviewItem; merge: MergeReport; archived: boolean }>(await b.local.call("review.merge", { itemId: item.id, expect: item.snapshot, idemKey: id(), acceptPending: true }));
+    expect(merged.merge.merged).toEqual([a1]);
+    expect(merged.archived).toBe(false);
+    // The person's edit reaches the fork through the whole branch's item; the parent is live, so the root stays.
+    const whole = await request(b.local, b.projectId, root, { into: fork.id });
+    expect(whole.item.author).toBeUndefined();
+    const last = ok<{ merge: MergeReport; archived: boolean }>(await b.local.call("review.merge", { itemId: whole.item.id, expect: whole.item.snapshot, idemKey: id(), acceptPending: true }));
+    expect(last.merge.merged).toEqual([p1]);
+    expect(last.archived).toBe(false);
+    expect((await branchOf(b.local, b.projectId, root)).state).not.toBe("archived");
+  });
+});
+
+describe("a co-writer's join of an archived root (#307 review)", () => {
+  const joinReq = (projectId: string, parent: Session, root: string) => ({
+    projectId,
+    harness: "fake" as const,
+    provider: "local" as const,
+    model: "fake",
+    weights: "unknown" as const,
+    mode: "draft" as const,
+    budget: {},
+    createdBy: { principal: { kind: "local" as const, id: "local" } },
+    role: "fixer",
+    root,
+    parent: parent.id,
+    rootSession: parent.id,
+    depth: 1,
+  });
+
+  test("a root archived after the join's first look is refused at its second, and the joiner ends", async () => {
+    const b = await boot();
+    const parent = await start(b.local, b.projectId);
+    const root = parent.session.rootBranch!;
+    const base = rpcBranchOps(b.local);
+    let looks = 0;
+    // The archive lands between the join's first look and its record.
+    const archive = Effect.promise(() => b.local.call("branch.set", { projectId: b.projectId, txId: id(), author: "ann", branch: root, archived: true }));
+    const ops: SessionBranchOps = { ...base, branches: (p) => Effect.tap(base.branches(p), () => (looks++ === 0 ? Effect.asVoid(archive) : Effect.void)) };
+    const core = server.core;
+    const refused = await Effect.runPromise(Effect.flip(openSession({ creds: core.credentials, store: core.store, ops, ids: core.ids }, joinReq(b.projectId, parent.session, root), LOCAL)));
+    expect(refused).toMatchObject({ code: "BRANCH_ARCHIVED", details: { branch: root } });
+    const joiners = core.store.list({}).sessions.filter((s) => s.parent === parent.session.id);
+    expect(joiners).toHaveLength(1);
+    expect(joiners[0]!.status).toBe("ended");
+  });
+
+  test("a root archived before the join is refused before any record", async () => {
+    const b = await boot();
+    const parent = await start(b.local, b.projectId);
+    const root = parent.session.rootBranch!;
+    ok(await b.local.call("branch.set", { projectId: b.projectId, txId: id(), author: "ann", branch: root, archived: true }));
+    const core = server.core;
+    const refused = await Effect.runPromise(Effect.flip(openSession({ creds: core.credentials, store: core.store, ops: rpcBranchOps(b.local), ids: core.ids }, joinReq(b.projectId, parent.session, root), LOCAL)));
+    expect(refused).toMatchObject({ code: "BRANCH_ARCHIVED", details: { branch: root } });
+    expect(core.store.list({}).sessions.filter((s) => s.parent === parent.session.id)).toEqual([]);
   });
 });

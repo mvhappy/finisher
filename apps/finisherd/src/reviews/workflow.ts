@@ -10,7 +10,8 @@
 // (`reason` alone, training only: `verdicts.ts`).
 //
 // Per author (arch D42, #307): a session's request for its own root opens its author's item;
-// decisions, merges and a rejection's drops name only the origins of the item's scope (`scopeOf`).
+// decisions, merges and a rejection's drops name only the origins of the item's scope
+// (`Planner.scope`), and refuse an origin a rewind made another author's (`scopeChanged`).
 import type { FinError, Principal, ReviewItem, ReviewView, Snapshot } from "@finisher/contracts";
 import { REVIEW_OPEN_STATES } from "@finisher/contracts";
 import type { CommittedTx, ReviewPlan } from "@finisher/core-types";
@@ -22,7 +23,7 @@ import { ulid } from "../control/ulid.ts";
 import { type CallMeta, type PolicyActor, policyVerdict } from "../diagnostics.ts";
 import { finError, toFinError } from "../errors.ts";
 import { dropPayload } from "../history.ts";
-import { isOpenEntry, Planner, type ReviewEngine, sameSnapshot, scopeOf, snapshotOf } from "./plan.ts";
+import { isOpenEntry, Planner, type RecordedWriters, type ReviewEngine, restrict, sameSnapshot, snapshotOf } from "./plan.ts";
 import type { DecisionInput, ReviewStore } from "./store.ts";
 import { auditCancelled, dropIndex, dropUnknown, isReviewsOwn, NO_DROPS, othersDrops, reviewDrops } from "./undrop.ts";
 import { NO_VERDICTS, type ReviewVerdictSink, type ReviewVerdictValue, verdictBy, verdictEntries } from "./verdicts.ts";
@@ -112,6 +113,9 @@ export const sync = <A>(f: () => A): Effect.Effect<A, FinError> => Effect.try({ 
 
 const isOpen = (item: ReviewItem) => REVIEW_OPEN_STATES.includes(item.state);
 
+/** `REVIEW_STALE {reason: replan}`: the branch kept moving while an author's item was planned. */
+export const isReplan = (e: FinError): boolean => e.code === "REVIEW_STALE" && (e.details as { reason?: unknown } | null)?.reason === "replan";
+
 /** The distinct origins of the plan's entries that are still open (not on the target, not dropped). */
 export function openOrigins(plan: ReviewPlan): ReadonlyArray<string> {
   return [...new Set(plan.entries.filter(isOpenEntry).map((e) => e.origin))];
@@ -140,9 +144,13 @@ export class ReviewWorkflow {
     return this.planner.engine;
   }
 
-  /** The agent side's live writers, once it is built (`startAgentReviews`, as `ReviewLink.bind`). */
-  bindWriters(port: LiveWriters): void {
+  /**
+   * The agent side's live writers and the sessions it recorded on each root, once it is built
+   * (`startAgentReviews`, as `ReviewLink.bind`).
+   */
+  bindWriters(port: LiveWriters, recorded?: RecordedWriters): void {
     this.#writers = port;
+    if (recorded !== undefined) this.planner.bindRecorded(recorded);
   }
 
   /** The live writers' record authors of `branch` (an id); none while unbound. */
@@ -181,11 +189,17 @@ export class ReviewWorkflow {
     );
   }
 
-  /** The item with its change list at its snapshot, `stale`, its decisions and comments. */
+  /**
+   * The item with its change list at its snapshot, `stale`, its decisions and comments. An
+   * author's item whose branch kept moving while it was planned again (`REVIEW_STALE {replan}`)
+   * is answered `stale` with no list, so a decision that was written still answers.
+   */
   view(item: ReviewItem): Effect.Effect<ReviewView, FinError> {
     const rest = { decisions: [...this.store.decisions(item.id).values()], comments: this.store.comments(item.id) };
     if (item.kind !== "branchReview" || item.snapshot === undefined) return Effect.succeed({ item, stale: false, ...rest });
-    return Effect.map(this.planner.atSnapshot(item), ({ plan, stale }) => ({ item, stale, plan, ...rest }));
+    return Effect.map(this.planner.atSnapshot(item), ({ plan, stale }): ReviewView => ({ item, stale, plan, ...rest })).pipe(
+      Effect.catchIf(isReplan, () => Effect.succeed<ReviewView>({ item, stale: true, ...rest })),
+    );
   }
 
   get(itemId: string): Effect.Effect<ReviewView, FinError> {
@@ -336,7 +350,7 @@ export class ReviewWorkflow {
       let item = yield* self.openBranchReview(req.itemId);
       yield* self.checkExpect(item, req.expect);
       const { plan } = yield* self.planner.atSnapshot(item);
-      const scope = scopeOf(item, plan);
+      const scope = self.planner.scope(item, plan);
       const decidable = new Set(plan.entries.filter((e) => e.status !== "alreadyPresent" && scope.origins.has(e.origin)).map((e) => e.origin));
       const wanted = new Map<string, DecisionInput>();
       for (const d of req.decisions ?? []) {
@@ -355,7 +369,10 @@ export class ReviewWorkflow {
       // an undrop lifts every drop of an origin, so a pending lifts it only when the newest drop
       // is the review's alone (`isReviewsOwn`); an accept lifts any, and one the review did not
       // make goes through the owner's rule (`othersDrops`: listed in `undropped`, audited).
-      const status = all.length === 0 ? new Map<string, string>() : yield* self.planner.statusNow(item);
+      const standing = all.length === 0 ? undefined : yield* self.planner.standing(item);
+      const status: ReadonlyMap<string, string> = standing?.status ?? new Map<string, string>();
+      // A rewind may have remade a listed origin as another author's record: nothing is written.
+      if (standing !== undefined) yield* self.planner.ownOrigins(item, scope, standing.plan, all.map((d) => d.txId));
       const dropped = (id: string) => status.get(id) === "dropped";
       // A separate read from the plan above: an undrop landing between them makes the origin
       // `dropUnknown`, a `REVIEW_STALE` the caller retries.
@@ -437,10 +454,11 @@ export class ReviewWorkflow {
         return { item: closed };
       }
       // What a merge of the item could still copy: the plan now, up to the snapshot's source seq.
-      const plan = yield* self.planner.now(item.projectId, item.source!, item.target!);
-      const upTo = item.snapshot?.sourceSeq ?? plan.source.seq;
-      const scope = scopeOf(item, plan);
-      const origins = openOrigins({ ...plan, entries: plan.entries.filter((e) => e.branch !== plan.source.branch || e.seq <= upTo) }).filter((o) => scope.origins.has(o));
+      const now = yield* self.planner.now(item.projectId, item.source!, item.target!);
+      const plan = restrict(now, item.snapshot?.sourceSeq ?? now.source.seq);
+      const scope = self.planner.scope(item, plan);
+      const origins = openOrigins(plan).filter((o) => scope.origins.has(o));
+      yield* self.planner.ownOrigins(item, scope, plan, origins);
       yield* self.writeDrops(c, item, origins, []);
       const closed = yield* sync(() => self.store.setState(item.id, "rejected", by));
       self.emit(c, closed, "rejected", origins, "rejected");

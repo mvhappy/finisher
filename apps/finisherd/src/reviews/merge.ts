@@ -16,9 +16,11 @@
 // - Afterwards the item is `merged` with its `mergeId`, and the source is archived (a
 //   `branchSet` by the merger) when an `agent:`/`mcp:` credential made it and nothing of it is
 //   left to merge into the target; a source two or more sessions write also needs no writer
-//   session live (arch D42, #307: `liveWriters`).
+//   session live (arch D42, #307: `liveWriters`), before the archive and again after it (a
+//   co-writer that joined in between un-archives it).
 // - An author's item (#307) lists, includes and counts pending only its scope's origins
-//   (`scopeOf`); a dependency on another author's record is a conflict its fix explains.
+//   (`Planner.scope`); a dependency on another author's record is a conflict its fix explains;
+//   an origin to include that a rewind made another author's is `REVIEW_STALE {scopeChanged}`.
 // - A retry with the item's own `mergeId` as `idemKey` answers the merge again (fin-store
 //   answers it from the log); any other write on a merged item is `REVIEW_CLOSED`.
 // - The auto-merge policy's actor (`auto-merge.ts`, Decision 19) calls this too, under the gate
@@ -28,7 +30,7 @@ import type { CommittedTx, MergeReport, ReviewPlan } from "@finisher/core-types"
 import { blake3Hex } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
-import { SESSION_AUTHOR, scopeOf } from "./plan.ts";
+import { sessionIdOf } from "./plan.ts";
 import { type Caller, principalKey, reviewClosed, sync, wrongKind, type ReviewWorkflow } from "./workflow.ts";
 
 export interface ReviewMergeReq {
@@ -102,10 +104,13 @@ function engineMerge(w: ReviewWorkflow, c: Caller, item: ReviewItem, include: Re
 /**
  * Archives an agent's source branch once nothing is left to merge into the target (no entry of a
  * fresh plan `willMerge|dependsOnSkipped|conflict`, on the source or an ancestor) and, for a
- * shared source (two or more session authors among the plan's source entries and its live
- * writers), no writer session is live; whether it did. A single writer's source keeps the
- * single-author rule (archived while its session is idle). Never fails the merge: a refused
- * archive (a branch-limited reviewer's guard) is `false`.
+ * shared source (two or more sessions among the plan's source-branch session authors, the
+ * sessions the agent store recorded on the root and its live writers), no writer session is
+ * live; whether it did. A single writer's source keeps the single-author rule (archived while
+ * its session is idle). A writer that went live between the live writers' read and the archive
+ * (a co-writer's join, whose second look refuses an archived root) un-archives it
+ * (`<idemKey>.unarchive`): `false`. Never fails the merge: a refused archive (a branch-limited
+ * reviewer's guard) is `false`.
  */
 function archiveIfFinished(w: ReviewWorkflow, c: Caller, item: ReviewItem, idemKey: string): Effect.Effect<boolean> {
   const self = Effect.gen(function* () {
@@ -115,9 +120,22 @@ function archiveIfFinished(w: ReviewWorkflow, c: Caller, item: ReviewItem, idemK
     const plan: ReviewPlan = yield* w.planner.now(item.projectId, item.source!, item.target!);
     if (plan.truncated || plan.entries.some((e) => LEFT.has(e.status))) return false;
     const live = w.liveWriters(item.projectId, source.id);
-    const authors = new Set([...plan.entries.filter((e) => e.branch === source.id && SESSION_AUTHOR.test(e.author)).map((e) => e.author), ...live]);
-    if (authors.size >= 2 && live.length > 0) return false;
-    yield* w.engine.write(item.projectId, "branchSet", { projectId: item.projectId, txId: `${idemKey}.archive`, author: c.author, branch: source.id, archived: true }, c.meta);
+    const sessions = new Set<string>(w.planner.recorded(item.projectId, source.id));
+    for (const author of [...plan.entries.filter((e) => e.branch === source.id).map((e) => e.author), ...live]) {
+      const id = sessionIdOf(author);
+      if (id !== undefined) sessions.add(id);
+    }
+    if (sessions.size >= 2 && live.length > 0) return false;
+    const set = (archived: boolean) =>
+      w.engine.write(item.projectId, "branchSet", { projectId: item.projectId, txId: `${idemKey}.${archived ? "archive" : "unarchive"}`, author: c.author, branch: source.id, archived }, c.meta);
+    yield* set(true);
+    const seen = new Set(live);
+    if (w.liveWriters(item.projectId, source.id).some((a) => !seen.has(a))) {
+      yield* set(false);
+      return false;
+    }
+    // A retry whose archive was undone answers from the log: the branch as it is now.
+    if ((yield* w.engine.branches(item.projectId)).find((b) => b.id === source.id)?.state !== "archived") return false;
     yield* w.observeArchived(item.projectId, source.id, principalKey(c.principal));
     return true;
   });
@@ -155,9 +173,9 @@ export function mergeReview(w: ReviewWorkflow, c: Caller, req: ReviewMergeReq): 
     }
     // What the review lists (not on the target at the snapshot), and where each stands now: a
     // drop or undrop since the snapshot does not change the cached list (B1).
-    const scope = scopeOf(item, plan);
+    const scope = w.planner.scope(item, plan);
     const listed = [...new Set(plan.entries.filter((e) => e.status !== "alreadyPresent" && scope.origins.has(e.origin)).map((e) => e.origin))];
-    const status = yield* w.planner.statusNow(item);
+    const { status, plan: fresh } = yield* w.planner.standing(item);
     const live = listed.filter((o) => status.get(o) === "open");
     const decisions = w.store.decisions(item.id);
     const pending = live.filter((o) => !decisions.has(o));
@@ -181,6 +199,8 @@ export function mergeReview(w: ReviewWorkflow, c: Caller, req: ReviewMergeReq): 
     const include = [...accepted, ...(req.acceptPending === true ? pending : [])].sort();
     // Nothing accepted while the review still lists open transactions: not a merge (S2).
     if (include.length === 0 && live.length > 0) return yield* Effect.fail(undecided(item, pending.length, "nothingAccepted"));
+    // A rewind may have remade a listed origin as another author's record (#307 review).
+    yield* w.planner.ownOrigins(item, scope, fresh, include);
     const report = yield* engineMerge(w, c, item, include, req.idemKey);
     const by = principalKey(c.principal);
     const merged = yield* sync(() => w.store.setState(item.id, "merged", by, { mergeId: report.mergeId }));

@@ -7,8 +7,10 @@ Status: implemented (reviews 0003 `author`, `scopeOf`, two-pass plan with fin-st
   `review_plan_including`, per-author decide/merge/close, rederive coverage, shared-source
   archive rule via `liveWriters`, per-author `notOwnBranch`, review-link by author); spec notes
   in sub-project 5 §8.1/§8.2/§8.4, sub-project 7 §5.4/§6.5, sub-project 4 §4.5.
-Next step: full set + e2e, Codex review, land; then file the follow-up issues (plan list).
+Review fixes (2026-11-20): strictness also from `session_txs` writers of the root (`Planner.scope`,
+  one for every reader); rewind `scopeChanged`; archive re-read + unarchive; join refuses an
+  archived root (`BRANCH_ARCHIVED`); a replan-stale view answers stale without a plan.
+Next step: spec notes for the review fixes (owner), full set + e2e, land; file follow-up issues.
 Blockers/questions: none. `handlers.ts` (parked): one line.
-Last verification: targeted (implementer, serial): fin-store review_plan_include 4 + merge 21;
-  cli_review 10 (unedited); clippy fin-store/fin-node clean; agent-* + reviews-* vitest 112 files
-  pass (parked tests unedited); tsc clean; cheap gates pass. reviews-authors + auto-merge 39 pass.
+Last verification: review fixes: agent-* + reviews-* vitest 112 files (2954 pass, parked tests
+  unedited); tsc finisherd + contracts clean; check-file-size clean; diff --check clean.

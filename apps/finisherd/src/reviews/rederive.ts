@@ -12,7 +12,7 @@
 // item is made only when some open record of the branch is outside every one of them.
 import { REVIEW_OPEN_STATES, REVIEW_TITLE_MAX } from "@finisher/contracts";
 import { Effect } from "effect";
-import { isOpenEntry, scopeOf, snapshotOf } from "./plan.ts";
+import { isOpenEntry, snapshotOf } from "./plan.ts";
 import type { ReviewWorkflow } from "./workflow.ts";
 
 /** Items one load may make. */
@@ -42,7 +42,7 @@ export function rederive(w: ReviewWorkflow, projectId: string): Effect.Effect<Re
           const plan = yield* w.planner.now(projectId, b.id, b.parent!);
           const covering = ofPair(b)
             .filter((i) => i.author !== undefined && (REVIEW_OPEN_STATES.includes(i.state) || i.state === "dismissed"))
-            .map((i) => scopeOf(i, plan));
+            .map((i) => w.planner.scope(i, plan));
           if (!plan.entries.some((e) => e.branch === b.id && isOpenEntry(e) && !covering.some((s) => s.origins.has(e.origin)))) return;
           const snapshot = snapshotOf(plan, w.clock());
           const opened = w.store.open({

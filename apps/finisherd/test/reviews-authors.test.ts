@@ -451,3 +451,170 @@ describe("auto merge of an author's item (#307 review)", () => {
     expect(await f.e.head("main")).toBe(head);
   });
 });
+
+describe("one strictness for every reader (#307 review)", () => {
+  test("after a co-writer's first record and an eviction, get, decide and merge agree a person's record is out of scope", async () => {
+    const f = await fixture();
+    const recorded = [SA];
+    f.w.bindWriters(() => [A], (p, b) => (p === P && b === f.shared ? recorded : []));
+    await f.commitAs(A, "a1");
+    await f.commitAs("ann", "p1");
+    const a = (await request(f, session(A, f.shared))).item;
+    // A sole writer's item: the person's record is A's to review, and is accepted.
+    expect(listed((await get(f, a)).plan)).toEqual([
+      ["a1", "willMerge"],
+      ["p1", "willMerge"],
+    ]);
+    await run(decide(f, a, [["a1", "accept"], ["p1", "accept"]]));
+    // B's first record, above the snapshot; the plan cache is gone (a restart).
+    await f.commitAs(B, "b1");
+    recorded.push(SB);
+    // The snapshot's cached list was planned whole: read again under the scope now.
+    expect(listed((await get(f, a)).plan)).toEqual([
+      ["a1", "willMerge"],
+      ["p1", "excluded", "NOT_INCLUDED"],
+    ]);
+    const r = f.restarted();
+    r.workflow.bindWriters(() => [A], (p, b) => (p === P && b === f.shared ? recorded : []));
+    const view = (await run(r.workflow.get(a.id))) as ReviewView & { plan: ReviewPlan };
+    expect(view.stale).toBe(true);
+    expect(listed(view.plan)).toEqual([
+      ["a1", "willMerge"],
+      ["p1", "excluded", "NOT_INCLUDED"],
+    ]);
+    const snapshot = current(f, a).snapshot!;
+    const refused = await fail(r.workflow.decide(person, { itemId: a.id, expect: snapshot, decisions: [{ txId: "p1", decision: "accept" }] }));
+    expect(refused).toMatchObject({ code: "INVALID_REQUEST", details: { reason: "notInSnapshot", txId: "p1" } });
+    const merged = await run(mergeReview(r.workflow, person, { itemId: a.id, expect: snapshot, idemKey: "ma" }));
+    expect(merged.merge.merged).toEqual(["a1"]);
+    expect(await plain(f)).toEqual({ a1: "alreadyPresent", p1: "willMerge", b1: "willMerge" });
+  });
+
+  test("without the port the plan alone decides, the same way for every reader", async () => {
+    const f = await fixture();
+    await f.commitAs(A, "a1");
+    await f.commitAs("ann", "p1");
+    const a = (await request(f, session(A, f.shared))).item;
+    await f.commitAs(B, "b1");
+    const r = f.restarted();
+    const view = (await run(r.workflow.get(a.id))) as ReviewView & { plan: ReviewPlan };
+    // B's record is above the snapshot: the item, cut there, holds no other session's record.
+    expect(listed(view.plan)).toEqual([
+      ["a1", "willMerge"],
+      ["p1", "willMerge"],
+    ]);
+    const snapshot = current(f, a).snapshot!;
+    await run(r.workflow.decide(person, { itemId: a.id, expect: snapshot, decisions: [{ txId: "p1", decision: "accept" }, { txId: "a1", decision: "accept" }] }));
+    expect([...(await run(mergeReview(r.workflow, person, { itemId: a.id, expect: snapshot, idemKey: "ma" }))).merge.merged].sort()).toEqual(["a1", "p1"]);
+  });
+});
+
+describe("a rewind that swaps in another author's record (#307 review)", () => {
+  test("an origin the item listed as A's and now B's: accept, merge and reject are REVIEW_STALE {scopeChanged}; nothing is written", async () => {
+    let rewound = false;
+    // The source rewound and remade at the same seq: B's cherry-pick of x where A's was.
+    const f = await fixture((engine) => ({
+      ...engine,
+      plan: (p, from, into, include) =>
+        Effect.map(engine.plan(p, from, into, include), (plan) =>
+          rewound ? { ...plan, entries: plan.entries.map((e) => (e.origin === "x" ? { ...e, author: B, txId: "b-pick" } : e)) } : plan,
+        ),
+    }));
+    await f.e.branchCreate(JSON.stringify({ txId: "b-other", author: "ann", name: "other", from: "main" }));
+    await f.commitAs("ann", "x", [asset("x")], "other");
+    await f.commitAs(A, "a1");
+    await f.e.cherryPick(JSON.stringify({ txId: "a-pick", author: A, origin: "x", into: f.shared }));
+    await f.commitAs(B, "b1");
+    f.w.bindWriters(() => [A, B], () => [SA, SB]);
+    const a = (await request(f, session(A, f.shared))).item;
+    expect(listed((await get(f, a)).plan)).toEqual([
+      ["a1", "willMerge"],
+      ["a-pick", "willMerge"],
+      ["b1", "excluded", "NOT_INCLUDED"],
+    ]);
+    await run(decide(f, a, [["a1", "accept"], ["x", "accept"]]));
+    rewound = true;
+    const head = await f.e.head("main");
+    // The cached list (same seqs) still says x is A's.
+    expect((await get(f, a)).stale).toBe(false);
+    const stale = { code: "REVIEW_STALE", details: { reason: "scopeChanged", itemId: a.id, txIds: ["x"] } };
+    expect(await fail(merge(f, a, "ma"))).toMatchObject(stale);
+    expect(await fail(decide(f, a, [["x", "accept"]]))).toMatchObject(stale);
+    expect(await fail(decide(f, a, [["x", "reject"]]))).toMatchObject(stale);
+    expect(await f.e.head("main")).toBe(head);
+    expect(current(f, a).state).toBe("open");
+    expect(f.reviews.store.decisions(a.id).get("x")?.decision).toBe("accept");
+  });
+});
+
+describe("archive races (#307 review)", () => {
+  test("a co-writer recorded between the archive's read and its write: the branch is unarchived and archived is false", async () => {
+    const live: string[] = [];
+    const writes: string[] = [];
+    const f = await fixture((engine) => ({
+      ...engine,
+      write: (p, op, payload, meta) => {
+        const req = payload as { txId?: string; archived?: boolean };
+        if (op === "branchSet") writes.push(`${req.txId}:${req.archived}`);
+        // The archive paused after its read: a co-writer joins the root meanwhile.
+        if (op === "branchSet" && req.archived === true) live.push(B);
+        return engine.write(p, op, payload, meta);
+      },
+    }));
+    f.w.bindWriters(() => [...live]);
+    await f.commitAs(A, "a1");
+    const a = (await request(f, session(A, f.shared))).item;
+    const merged = await run(merge(f, a, "ma", { acceptPending: true }));
+    expect(merged.archived).toBe(false);
+    expect(await state(f, f.shared)).not.toBe("archived");
+    expect(writes).toEqual(["ma.archive:true", "ma.unarchive:false"]);
+  });
+});
+
+describe("a decision whose final read cannot be planned (#307 review)", () => {
+  test("a rejection on an evicted snapshot whose source keeps moving answers stale with no plan; a retry writes no second drop", async () => {
+    let moves = 0;
+    let n = 0;
+    let drops = 0;
+    const f = await fixture((engine, raw) => ({
+      ...engine,
+      plan: (p, from, into, include) =>
+        include === undefined
+          ? engine.plan(p, from, into)
+          : Effect.flatMap(
+              Effect.promise(async () => {
+                if (moves-- > 0) await raw.commit(JSON.stringify({ txId: `moved-${++n}`, author: "ann", branch: from, baseRev: await raw.head(from), schemaVersion: 2, ops: [asset(`moved-${n}`)] }));
+              }),
+              () => engine.plan(p, from, into, include),
+            ),
+      write: (p, op, payload, meta) => {
+        // From the drop on, the source keeps moving.
+        if (op === "drop") (drops++, (moves = Number.POSITIVE_INFINITY));
+        return engine.write(p, op, payload, meta);
+      },
+    }));
+    await f.commitAs(A, "a1");
+    await f.commitAs(B, "b1");
+    const a = (await request(f, session(A, f.shared))).item;
+    // The source moves once after the snapshot, and the snapshot's list is evicted (a restart).
+    await f.commitAs("ann", "p1");
+    const r = f.restarted();
+    const snapshot = current(f, a).snapshot!;
+    const reject = () => r.workflow.decide(person, { itemId: a.id, expect: snapshot, decisions: [{ txId: "a1", decision: "reject" }] });
+    const view = await run(reject());
+    expect(view.stale).toBe(true);
+    expect(view.plan).toBeUndefined();
+    expect(view.decisions.map((d) => [d.txId, d.decision])).toEqual([["a1", "reject"]]);
+    expect((await plain(f)).a1).toBe("dropped");
+    expect(drops).toBe(1);
+    // The same decision again, the source still moving: nothing more is written.
+    const head = await f.e.head("main");
+    await Effect.runPromise(Effect.ignore(reject()));
+    expect(await f.e.head("main")).toBe(head);
+    expect(drops).toBe(1);
+    // A read of the item answers it stale, with no plan, rather than failing.
+    const read = await run(r.workflow.get(a.id));
+    expect(read).toMatchObject({ stale: true });
+    expect(read.plan).toBeUndefined();
+  });
+});

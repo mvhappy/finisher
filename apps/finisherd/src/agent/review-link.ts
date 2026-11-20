@@ -93,6 +93,14 @@ export function liveWriters(store: Pick<AgentStore, "get" | "tree">): (projectId
     });
 }
 
+/**
+ * The sessions that wrote `branch` as their root (any `session_txs` row on it, whatever its
+ * outcome, ended sessions too), for 5E's per-author scope and archive check (#307).
+ */
+export function recordedWriters(store: Pick<AgentStore, "outcomes">): (projectId: string, branch: string) => ReadonlyArray<string> {
+  return (projectId, branch) => store.outcomes.writersOfRoot(projectId, branch);
+}
+
 export interface ReviewLinkDeps {
   readonly store: AgentStore;
   readonly warn?: (message: string) => void;
