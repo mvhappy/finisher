@@ -950,3 +950,51 @@ note, the full set.
 - Spec: a note in sub-project 7 §13.1, and one line in `carve.ts`'s header ("Reserved with the child's record: … an ended or gone parent is `SESSION_ENDED`").
 
 **Escalation:** none.
+
+## Task #363: a replayed matte job answered or refused from the log leaves no pre-crash file — tier: sonnet
+
+**Why.** `media.matteEncode`'s `onSucceeded` (`apps/finisherd/src/jobs/kinds/media.matteEncode.ts`)
+places `out/matte.mp4` into `assets/` under its content name, then commits. A run that dies after
+placing and before committing leaves the file; its replay (`ctx.rerun`) reads the log first, and
+when the log answers (another attempt's record) or refuses (another scope's, #351) it returns
+before placing, so the cleanup (`removeUnreferenced`, which runs only after a placement) never
+learns the file's name and the file stays.
+
+**Files.** `apps/finisherd/src/jobs/kinds/media.matteEncode.ts`; `apps/finisherd/test/media-matte.test.ts`;
+spec sub-project 6 matte (6D Task 17), sub-project 5 §3.8 (the #351 note's known gap).
+
+**Steps.**
+- [ ] Test first (hook level): a record of another attempt under the `txId`, this job's own bytes
+  already in `assets/` under their content name (the run that died), `rerun: true`: answered from
+  the log, and its file is gone; the same with a refusal (another branch's record): refused, file
+  gone; `rerun: false`: the file is left (a file this attempt did not create, review B1); a replay
+  answered by its own earlier commit keeps the file the record names.
+- [ ] On `ctx.rerun`, when the log answers or refuses, learn the file's name and remove it unless
+  an asset on any branch names it (`removeUnreferenced`).
+- [ ] Spec notes "Design (date, #363)", the #351 gap note resolved, plan ticked.
+
+**Open design points.**
+1. *How the replay learns the name.* (a) Place `out/matte.mp4` again (`placeMatte`: the
+   content-addressed write-once chain answers the existing file's name, `created: false`, or
+   writes it), then `removeUnreferenced` (it keeps a file any asset names). Costs one copy, only on
+   a replay that the log answers. (b) Hash `out/matte.mp4` in JS (`blake3Hex` takes a whole
+   buffer; a matte can be large) to get the name without writing. (c) Persist the placed name
+   before the commit (the job's checkpoint or `extra`) so the replay reads it. **Recommend (a)**:
+   no new API or state, streams in Rust.
+2. *A replay answered by its own earlier commit.* The record names the same content path, so
+   `removeUnreferenced` keeps it. **Recommend:** no special case.
+
+**Decided (design review, 2026-11-20):**
+1. (a): the replay places `out/matte.mp4` again to learn its name (a hook cannot persist state;
+   `restart.ts` keeps a `phase: hooks` job's folder, so the file is there).
+2. On `ctx.rerun`, every exit that did not place (the log's answer or refusal, `anotherBranch`, a
+   failed `txGet`, no caller) runs the cleanup.
+3. Best effort: the re-placement and removal never change the answer or the error.
+4. The log answering with the same path (its own earlier commit) keeps the file without a scan.
+5. `created: true` as before (`placed.created || ctx.rerun`): the hook runs in the project's turn,
+   so no other job is between its placement and its commit.
+6. Also: `placeMatte` removes its temp file when the copy fails. Tests use other bytes for the
+   orphan than for the record; a restart test with a record committed between the two engines;
+   not covered (spec note): a job that ends outside its hook after placing, a pre-crash file whose
+   job folder is gone.
+7. No escalation.
