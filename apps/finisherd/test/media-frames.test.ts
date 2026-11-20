@@ -367,6 +367,41 @@ describe("the worker's GPU identity", () => {
     expect(f.submitted.map((p) => p.gpu)).toEqual([REPORTED, mediaFeedGpu(other), A1]);
   });
 
+  test("a request under an older report teaches that report only", async () => {
+    const f = fakes({ answer: (_, n) => (n <= 2 ? { state: "queued" } : {}) });
+    const other = { ...ADAPTER, driverId: "fedcba9876543210" };
+    f.setReport(REPORT(other));
+    await run(f.service.request(OWNER, { ...REQ, wait: false })); // j1, under the newer report
+    f.service.jobEnded(ended("j1", changed(A1)));
+    f.setReport(REPORT()); // a request that read the older report, finishing later
+    await run(f.service.request(OWNER, { ...REQ, wait: false })); // j2
+    f.service.jobEnded(ended("j2", changed(A2)));
+    f.setReport(REPORT(other));
+    await run(f.service.request(OWNER, REQ));
+    expect(f.submitted.map((p) => p.gpu)).toEqual([mediaFeedGpu(other), REPORTED, A1]);
+  });
+
+  test("the latest observation under a report wins, whichever job was submitted first", async () => {
+    const f = fakes({ answer: (_, n) => (n <= 2 ? { state: "queued" } : {}) });
+    await run(f.service.request(OWNER, { ...REQ, wait: false })); // j1
+    await run(f.service.request(OWNER, { ...REQ, wait: false, maxSide: 48 })); // j2, another key
+    f.service.jobEnded(ended("j2", changed(A1)));
+    f.service.jobEnded(ended("j1", changed(A2))); // resumed after the GPU changed again
+    await run(f.service.request(OWNER, REQ));
+    expect(f.submitted[2]!.gpu).toEqual(A2);
+  });
+
+  test("an actual with fields a FeedGpu lacks is kept and retried with as its six fields", async () => {
+    const extra = { ...A1, driverMajor: 5 };
+    const f = fakes({ answer: queuedFirst });
+    await learned(f, extra);
+    await run(f.service.request(OWNER, REQ));
+    expect(f.submitted[1]!.gpu).toEqual(A1);
+    const g = fakes({ answer: (_, n) => (n === 1 ? changed(extra) : {}) });
+    expect(await run(g.service.request(OWNER, REQ))).toMatchObject({ key: planFor(A1).key, state: "ready" });
+    expect(g.submitted[1]!.gpu).toEqual(A1);
+  });
+
   test("an actual out of a FeedGpu's range is neither kept nor retried with", async () => {
     const bad = { ...A1, vendor: -1 };
     const f = fakes({ answer: queuedFirst });

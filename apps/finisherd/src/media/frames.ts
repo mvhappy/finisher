@@ -16,9 +16,9 @@
 // - **`adapterChanged`** (Decision 17): a worker whose GPU is not the keyed one fails the job
 //   `GPU_UNAVAILABLE {reason: adapterChanged, actual}`; the request is planned again once with
 //   `actual` (a cache hit for that identity answers at once); a second mismatch fails the request.
-//   The service remembers `actual` (design 2026-11-20): one slot per run, learned from any of its
+//   The service remembers `actual` (design 2026-11-20): per report identity, learned from any of its
 //   jobs that ends so (`jobEnded`, from the wiring's `onDone`, whoever waited for it) under the
-//   report identity it was keyed for; a request keys with it while the report names that GPU.
+//   report identity it was keyed for (the latest end wins); a request keys with it under that report.
 import { stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import type { FinError, JobOwner, JobView } from "@finisher/contracts";
@@ -92,7 +92,10 @@ function errorOf(job: JobView): FinError {
 export function adapterChangedOf(e: FinError): FeedGpu | undefined {
   if (e.code !== "GPU_UNAVAILABLE") return undefined;
   const d = e.details as { reason?: unknown; actual?: unknown } | undefined;
-  return d?.reason === "adapterChanged" && isFeedGpu(d.actual) ? d.actual : undefined;
+  if (d?.reason !== "adapterChanged" || !isFeedGpu(d.actual)) return undefined;
+  // Its six fields only: the planner refuses a field it does not know.
+  const { backend, name, vendor, device, software, driverId } = d.actual;
+  return { backend, name, vendor, device, software, driverId };
 }
 
 const isU32 = (v: unknown): boolean => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 0xffff_ffff;
@@ -106,7 +109,10 @@ function isFeedGpu(g: unknown): g is FeedGpu {
   );
 }
 
-const sameGpu = (a: FeedGpu, b: FeedGpu): boolean => a.backend === b.backend && a.name === b.name && a.vendor === b.vendor && a.device === b.device && a.software === b.software && a.driverId === b.driverId;
+/** A report identity's key among the learned ones. */
+const gpuKey = (g: FeedGpu): string => JSON.stringify([g.backend, g.name, g.vendor, g.device, g.software, g.driverId]);
+/** Report identities a run remembers a worker identity for (they change on a driver update). */
+const LEARNED_MAX = 8;
 
 const gpuOf = (report: unknown): GpuAdapter | undefined => {
   const g = typeof report === "object" && report !== null ? (report as { gpu?: unknown }).gpu : undefined;
@@ -135,19 +141,22 @@ export function capabilityReprobe(engine: Pick<JobEngine, "submit" | "wait">, ti
 
 export function makeFramesService(deps: FramesServiceDeps): FramesService {
   const probe = deps.probe ?? probeFile;
-  /** The worker's own GPU identity, the report identity it was learned under, and the order of
-   * the job that taught it (Decision 17): a job submitted earlier never replaces it. */
-  let learned: { readonly report: FeedGpu; readonly actual: FeedGpu; readonly order: number } | undefined;
-  let submits = 0;
-  /** Each unended job this service submitted: the report identity it was keyed under, its order. */
-  const pending = new Map<string, { readonly report: FeedGpu; readonly order: number }>();
+  /** The worker's own GPU identity under each report identity (Decision 17): the latest job end
+   * that named it wins, and a report's entry is never touched by a job keyed under another. */
+  const learned = new Map<string, FeedGpu>();
+  /** Each unended job this service submitted: the report identity it was keyed under. */
+  const pending = new Map<string, FeedGpu>();
   /** A job's end, learned once whichever path sees it first (the waiter or the engine's `onDone`). */
   const ended = (id: string, e: FinError | undefined): void => {
-    const p = pending.get(id);
-    if (p === undefined) return;
+    const report = pending.get(id);
+    if (report === undefined) return;
     pending.delete(id);
     const actual = e === undefined ? undefined : adapterChangedOf(e);
-    if (actual !== undefined && (learned === undefined || p.order >= learned.order)) learned = { report: p.report, actual, order: p.order };
+    if (actual === undefined) return;
+    const k = gpuKey(report);
+    learned.delete(k);
+    learned.set(k, actual);
+    if (learned.size > LEARNED_MAX) learned.delete(learned.keys().next().value!);
   };
   const jobEnded = (job: JobView): void => {
     if (job.kind !== MEDIA_FRAMES || MAKING.has(job.state)) return;
@@ -232,8 +241,8 @@ export function makeFramesService(deps: FramesServiceDeps): FramesService {
       // The worker's identity while the report names the GPU it was learned under; a learned one
       // is forgotten only when the plan refuses it and takes the report's (a request the plan
       // refuses whatever the GPU keeps it).
-      const slot = learned;
-      let feedOf = slot !== undefined && sameGpu(slot.report, feed) ? slot.actual : feed;
+      const slot = learned.get(gpuKey(feed));
+      let feedOf = slot ?? feed;
       let planned: FramesPlan;
       const first = yield* Effect.result(planFor(feedOf));
       if (first._tag === "Success") planned = first.success;
@@ -241,7 +250,7 @@ export function makeFramesService(deps: FramesServiceDeps): FramesService {
       else {
         feedOf = feed;
         planned = yield* planFor(feedOf);
-        if (learned === slot) learned = undefined;
+        if (learned.get(gpuKey(feed)) === slot) learned.delete(gpuKey(feed));
       }
       const hit = (key: string): Effect.Effect<FramesAnswer | undefined, FinError> =>
         Effect.gen(function* () {
@@ -258,7 +267,7 @@ export function makeFramesService(deps: FramesServiceDeps): FramesService {
         const cached = yield* hit(planned.key);
         if (cached !== undefined) return cached;
         const job = yield* deps.engine.submit(owner, { kind: MEDIA_FRAMES, params: paramsOf(planned, feedOf), project: req.projectId, priority: "normal" });
-        if (job.state !== "succeeded" && !pending.has(job.id)) pending.set(job.id, { report: feed, order: ++submits });
+        if (job.state !== "succeeded" && !pending.has(job.id)) pending.set(job.id, feed);
         const failed = (view: JobView): Effect.Effect<FeedGpu, FinError> => {
           const e = errorOf(view);
           ended(view.id, e);
