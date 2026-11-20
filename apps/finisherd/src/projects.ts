@@ -11,7 +11,7 @@ import type { CommitGate, CommitReach } from "./media/template-gate.ts";
 import { callEngine, type HistoryOp, type HistoryPayload, type HistoryResults, metaJson, publishResult, writeMetaJson, type Written } from "./history.ts";
 import { Hubs } from "./hubs.ts";
 import { routeEngineEvent } from "./engine-events.ts";
-import { engineEvicted, opStream } from "./op-stream.ts";
+import { engineEvicted, opStream, type StreamSource } from "./op-stream.ts";
 import { projectIdIn } from "./chain/resolve.ts";
 import { holdLibraries, movedFrom, type OpenProject } from "./open-project.ts";
 import { projectEvents, type StatusAt } from "./project-events.ts";
@@ -69,13 +69,15 @@ export interface ProjectRegistryShape {
    * order. Ends with `HISTORY_REWOUND` once history it reported (or started from) is rewound,
    * at once when `generation` (what the caller read `fromRev` at) is not the branch's now,
    * and with `ENGINE_CLOSED` when the engine is evicted (subscribe again to reopen it).
+   * `source` (#320): what it carries, op records by default (`patch-stream.ts`: patches).
    */
-  readonly subscribe: (
+  readonly subscribe: <T extends { readonly rev: number } = CommittedTx>(
     projectId: string,
     branch: string,
     fromRev: number,
     generation?: Generation,
-  ) => Stream.Stream<CommittedTx, FinError>;
+    source?: StreamSource<T>,
+  ) => Stream.Stream<T, FinError>;
   /**
    * `project.close`: ends its subscribers with `ENGINE_CLOSED {reason: closed}`, waits for the
    * commit lock and closes the engine (in-flight calls finish; the export is flushed and the
@@ -551,8 +553,8 @@ export function makeProjectRegistry(
           )),
         ),
 
-      subscribe: (projectId, requested, fromRev, generation) =>
-        opStream({ hubs, resolveBranch, on, onOpen, released: () => touch(projectId) }, projectId, requested, fromRev, generation),
+      subscribe: (projectId, requested, fromRev, generation, source) =>
+        opStream({ hubs, resolveBranch, on, onOpen, released: () => touch(projectId) }, projectId, requested, fromRev, generation, source),
 
       events: (projectId) => projectEvents({ hubs, capacity: hubCapacity, statusAt, released: () => touch(projectId) }, projectId),
       close: (projectId) =>

@@ -542,6 +542,36 @@ describe("the session's own branch and the policy's target (review blocker 1, fi
     expect((await itemOf(b.local, criticItem.id)).state).toBe("open");
   });
 
+  test("notOwnBranch while the root is shared (arch D42 interim guard, #306): a live co-writer, then an ended one's unmerged records", async () => {
+    const b = await boot();
+    policy(b.projectId);
+    const { author, root } = await ready(b);
+    // Alone on its root, the author's first request passed the session side.
+    expect(b.outcomes).toEqual([{ merged: false, reason: "verdictMissing" }]);
+    // A co-writer joins the root: with passing verdicts, still fail closed, and 5E is never asked.
+    const co = await start(author.client, b.projectId, { role: "fixer", coWriter: true });
+    expect(co.session.rootBranch).toBe(root);
+    await request(author.client, b.projectId, root);
+    expect(b.outcomes.at(-1)).toEqual({ merged: false, reason: "notOwnBranch" });
+    // The co-writer writes the root and ends: no other writer is live, but its records are unmerged.
+    await edit(co.client, b.projectId, root, 3);
+    ok(await b.local.call("agent.session.end", { sessionId: co.session.id }));
+    await server.core.reviewLink.settled();
+    expect(server.core.store.tree.liveRoots(b.projectId).filter((r) => r.rootBranch === root).map((r) => r.id)).toEqual([author.session.id]);
+    const again = await request(author.client, b.projectId, root);
+    expect(b.outcomes.at(-1)).toEqual({ merged: false, reason: "notOwnBranch" });
+    // Its records merged elsewhere (a pick onto another branch) are still on this root, unmerged
+    // into the item's target: still fail closed (Codex review of #306, blocker 1).
+    const coTxs = server.core.store.txsOfSession(co.session.id);
+    expect(coTxs.length).toBeGreaterThan(0);
+    for (const t of coTxs) server.core.store.outcomes.record({ txId: t.txId, via: "merge", verdict: "merged", by: "user", sessionId: co.session.id, at: Date.now() });
+    expect(server.core.store.outcomes.unmergedOfRoot(b.projectId, root).filter((t) => t.sessionId === co.session.id)).toEqual([]);
+    await request(author.client, b.projectId, root);
+    expect(b.outcomes.at(-1)).toEqual({ merged: false, reason: "notOwnBranch" });
+    expect(vi.mocked(tryAutoMerge)).not.toHaveBeenCalled();
+    expect((await itemOf(b.local, again.id)).state).toBe("open");
+  });
+
   test("targetNotAllowed: a review into another protected branch; the policy's into admits it", async () => {
     const b = await boot();
     const release = ok<{ branch: BranchView }>(await b.local.call("branch.create", { projectId: b.projectId, txId: id(), author: "ann", name: "release", from: "main" })).branch.id;

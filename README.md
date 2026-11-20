@@ -691,7 +691,9 @@ finisherd agent rollback <session> --to-run <seq> # undo the edits of its later 
   `fin approval wait|ls` for their own cards. A command waiting for your answer exits 8 ("wait,
   then repeat"); a denied one exits 7. Children go at most 3 deep, with 8 live per root session
   (`agents.subagents.maxDepth`, `.maxLive`); at most 4 CLI and 8 built-in sessions run at once
-  (`agents.maxLiveProviders`, `agents.maxLiveBuiltin`), and the rest queue.
+  (`agents.maxLiveProviders`, `agents.maxLiveBuiltin`), and the rest queue. A child works on a
+  branch of its own by default; `fin agent spawn --co-writer` makes it a co-writer of the
+  parent's own branch instead (each writer is its own author and rolls back only its own work).
 
 ## Plugins
 

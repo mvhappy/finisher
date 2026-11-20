@@ -66,7 +66,7 @@ function waitFor(deps: MatteDeps, job: JobView, what: string): Effect.Effect<unk
 
 /** The answer of the record committed under `txId`, or `undefined` when there is none. */
 function fromLog(found: unknown, req: MatteEncodeRequest): Effect.Effect<unknown, FinError> | undefined {
-  const logged = matteFromLog(found, req.txId);
+  const logged = matteFromLog(found, req.txId, req.author);
   if (logged === undefined) return undefined;
   if ("error" in logged) return Effect.fail(logged.error);
   return Effect.succeed({ asset: logged.asset === "" ? null : logged.asset, path: logged.path, rev: logged.rev, txId: req.txId });

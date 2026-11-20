@@ -12,7 +12,7 @@ use rusqlite::{OptionalExtension, params};
 
 use super::{SqlLog, origins};
 use crate::branch::create::{check_key, key_reused};
-use crate::commit::{check_args_hash, same_scope};
+use crate::commit::{check_args_hash, same_author, same_scope};
 use crate::db::{self, Counters};
 use crate::write::{Draft, WriteCtx};
 use crate::{HistoryResult, Store, StoreError};
@@ -69,6 +69,8 @@ impl Which {
 /// The parts both requests share.
 struct Common<'a> {
     tx_id: &'a str,
+    /// The request's author, part of the key's scope (D3, #305).
+    author: &'a str,
     dry_run: bool,
     args_hash: Option<&'a str>,
     /// The target branch reference, part of the key's scope (D3).
@@ -90,6 +92,7 @@ impl Store {
     pub fn cherry_pick(&mut self, r: CherryPickReq) -> Result<HistoryResult, StoreError> {
         let common = Common {
             tx_id: &r.tx_id,
+            author: &r.author,
             dry_run: r.dry_run,
             args_hash: r.args_hash.as_deref(),
             branch: &r.into,
@@ -129,6 +132,7 @@ impl Store {
     pub fn revert(&mut self, r: RevertReq) -> Result<HistoryResult, StoreError> {
         let common = Common {
             tx_id: &r.tx_id,
+            author: &r.author,
             dry_run: r.dry_run,
             args_hash: r.args_hash.as_deref(),
             branch: &r.branch,
@@ -202,13 +206,22 @@ impl Store {
             }
             // Deduped; gone again (an import rewound it since): the operation runs again.
             if let Some(existing) = db::find_tx(&self.conn, c.tx_id)? {
+                // The author first (D3, #305): another principal's record is never described further.
+                let existing = same_author(c.author, existing)?;
                 if existing.link.as_deref().map(Link::kind) != Some(which.kind()) {
                     return Err(key_reused(&existing));
                 }
                 let bound = existing.tx.branch.clone();
                 let r = result(
                     Ok((
-                        same_scope(&self.conn, c.args_hash, c.branch, &bound, existing)?,
+                        same_scope(
+                            &self.conn,
+                            c.author,
+                            c.args_hash,
+                            c.branch,
+                            &bound,
+                            existing,
+                        )?,
                         db::placements_of(&self.conn, c.tx_id)?,
                     )),
                     false,
