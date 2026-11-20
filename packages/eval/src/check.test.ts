@@ -165,7 +165,7 @@ describe("the replay of a matchesReplay task", () => {
     expect(r.code, r.out + r.err).toBe(0);
     expect(r.out).toMatch(/tiny-replay-proto: ok \(oracle passes; the null solution fails replay: .*track changed/);
     // Each replay ran in a folder of its own, removed after: none is left beside the key projects.
-    const left = readdirSync(root, { recursive: true, encoding: "utf8" }).filter((p) => /-replay-/.test(p));
+    const left = readdirSync(root, { recursive: true, encoding: "utf8" }).filter((p) => /-replay-[^/-]{6}$/.test(p)); // mkdtemp's `<project>-replay-XXXXXX`
     expect(left).toEqual([]);
   }, 240_000);
 });
