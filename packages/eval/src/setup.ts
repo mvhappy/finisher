@@ -79,6 +79,18 @@ export interface FinResult {
   readonly stderr: string;
 }
 
+/** How long the replay's `project.close` may take: an unanswered close must not hold back the error that led to it. */
+const CLOSE_DEADLINE_MS = 30_000;
+
+/** `p`, or a rejection naming `what` after `ms` (the RPC itself has no deadline). */
+function withDeadline<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new SetupError(`${what} did not answer in ${ms / 1000} s`)), ms);
+  });
+  return Promise.race([p, late]).finally(() => clearTimeout(timer));
+}
+
 /** `fin`'s exit codes for an unavailable server and an internal error (`crates/fin/src/output.rs`): infra, not the task's. */
 const EXIT_UNAVAILABLE = 5;
 const EXIT_INTERNAL = 6;
@@ -256,7 +268,7 @@ export async function buildReplays(o: { fin: string; server: ServerRef; task: Ev
         const r = runFin(o.fin, o.server, dir, parsed.argv, o.projectDir);
         // No answer, a timeout, the server unavailable or an internal error: infra, retried.
         if (r.status === null || r.json === undefined || r.status === EXIT_UNAVAILABLE || r.status === EXIT_INTERNAL) {
-          throw new SetupError(`replay without ${label}: setup line ${i + 1} (${parsed.argv.slice(0, 2).join(" ")}) exited ${r.status}`);
+          throw new SetupError(`replay without ${label}: setup line ${i + 1} (${parsed.argv.slice(0, 2).join(" ")}) exited ${r.status}: ${r.stderr.split("\n")[0] ?? ""}`);
         }
         // Refused, having passed in the full setup: it needs the left-out line (a task error, not infra).
         if (r.status !== 0) throw new ReplayTaskError(`replay without ${label}: setup line ${i + 1} (${parsed.argv.slice(0, 2).join(" ")}) exited ${r.status}: it needs the left-out line`);
@@ -270,7 +282,7 @@ export async function buildReplays(o: { fin: string; server: ServerRef; task: Ev
       // Closed and removed whatever happened (only its snapshot is kept); a project never made
       // leaves only the folder, removed too. On a failure, a close that fails too leaves the
       // folder (the server may still hold it) and does not hide the first error.
-      const closed = projectId === undefined ? true : await localCall(o.server, "project.close", { projectId }).then(
+      const closed = projectId === undefined ? true : await withDeadline(localCall(o.server, "project.close", { projectId }), CLOSE_DEADLINE_MS, "project.close of the replay").then(
         () => true,
         (e: unknown) => {
           if (ok) throw e;
