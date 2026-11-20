@@ -22,12 +22,16 @@
 //!   `notices` say so: `{asset, reason: "originalOffline", message: "original offline, using
 //!   proxy"}` (owner answer 4, spec 6 §26.7); with `--originals` it is skipped as missing.
 //! - With no `--size` the frame is the timeline's resolution scaled down, keeping the aspect,
-//!   to fit the model's image limit (2000 px on the long side, `packages/contracts/images.json`;
-//!   the short side rounded half up, at least 1), so the model is shown it without a second
-//!   call (#331); a timeline that fits is drawn at its own size, as the server draws without a
-//!   size. A named `--size` is sent as given. The fit is from the snapshot `fin` reads; a
-//!   resolution changed between that read and the server's is drawn at the size computed from
-//!   the first (the RPC is unchanged: it draws the size it is sent).
+//!   to fit the model's image limits (#331, #362): at most 2000 px on the long side
+//!   (`packages/contracts/images.json`) and at most 1,266,000 pixels (about 1.3 MP,
+//!   `images::DEFAULT_FRAME_MAX_PIXELS`), the long side the largest that fits both and the short
+//!   side rounded half up, at least 1 (1920x1080 and 3840x2160 → 1500x844). The worker writes an
+//!   opaque frame as RGB, so a default frame is under the loop's 3.75 MiB byte cap whatever it
+//!   shows, and the model is shown it without a second call. A timeline within both is drawn at
+//!   its own size, as the server draws without a size. A named `--size` is sent as given. The
+//!   fit is from the snapshot `fin` reads; a resolution changed between that read and the
+//!   server's is drawn at the size computed from the first (the RPC is unchanged: it draws the
+//!   size it is sent).
 //! - `--out` is a folder (relative to the current directory); without it the frames go to
 //!   `workspace/shared/look/` of the project. It needs `project.write`.
 
@@ -87,31 +91,42 @@ fn parse_size(input: &str) -> Result<Value, CoreError> {
     Ok(json!({ "width": side(w)?, "height": side(h)? }))
 }
 
-/// `(width, height)` scaled down so the long side is `max`, keeping the aspect (the short side
-/// rounded half up, at least 1); `None` when the frame already fits (#331).
-fn fit_size(width: u32, height: u32, max: u32) -> Option<(u32, u32)> {
-    let (long, short) = (u64::from(width.max(height)), u64::from(width.min(height)));
-    if long <= u64::from(max) {
+/// `(width, height)` scaled down, keeping the aspect, to the largest size whose long side is at
+/// most `max_side` and whose area is at most `max_pixels` (#331, #362): the long side `Lf` is
+/// the largest in `1..=min(max_side, L)` with `Lf * short(Lf) <= max_pixels`, the short side
+/// `short(Lf)` rounded half up, at least 1 (integers only). `None` when the frame already fits
+/// both, drawn at its own size. Never scales up.
+fn fit_size(width: u32, height: u32, max_side: u32, max_pixels: u32) -> Option<(u32, u32)> {
+    let (l, s) = (u64::from(width.max(height)), u64::from(width.min(height)));
+    let short = |lf: u64| ((2 * s * lf + l) / (2 * l)).max(1);
+    let fits = |lf: u64| lf * short(lf) <= u64::from(max_pixels);
+    let top = l.min(u64::from(max_side).max(1));
+    if top == l && fits(l) {
         return None;
     }
-    let m = u64::from(max);
-    let scaled = ((2 * short * m + long) / (2 * long)).max(1);
-    let scaled = u32::try_from(scaled).unwrap_or(max);
-    Some(if width >= height {
-        (max, scaled)
-    } else {
-        (scaled, max)
-    })
+    // `lf * short(lf)` grows with `lf`, and `lf = 1` always fits (`short(1)` is 1).
+    let (mut lo, mut hi) = (1, top);
+    while lo < hi {
+        let mid = lo + (hi - lo).div_ceil(2);
+        if fits(mid) { lo = mid } else { hi = mid - 1 }
+    }
+    let (lf, sf) = (lo as u32, short(lo) as u32);
+    Some(if width >= height { (lf, sf) } else { (sf, lf) })
 }
 
 /// The `size` a look sends: the named one, else the timeline's resolution fitted inside the
-/// model's image limit (`None`: the timeline's own, as the server draws without a size).
+/// model's image limits (`None`: the timeline's own, as the server draws without a size).
 fn look_size(named: Option<&str>, res: Resolution) -> Result<Option<Value>, CoreError> {
     if let Some(size) = named {
         return parse_size(size).map(Some);
     }
-    Ok(fit_size(res.width, res.height, crate::images::max_side())
-        .map(|(w, h)| json!({ "width": w, "height": h })))
+    Ok(fit_size(
+        res.width,
+        res.height,
+        crate::images::max_side(),
+        crate::images::DEFAULT_FRAME_MAX_PIXELS,
+    )
+    .map(|(w, h)| json!({ "width": w, "height": h })))
 }
 
 pub fn run(backend: &dyn Backend, globals: &Globals, a: &LookArgs) -> Result<Value, CoreError> {
@@ -168,19 +183,57 @@ mod tests {
         }
     }
 
+    const P: u32 = crate::images::DEFAULT_FRAME_MAX_PIXELS;
+
     #[test]
     fn a_default_look_fits_the_model_limit_keeping_the_aspect() {
-        assert_eq!(fit_size(3840, 2160, 2000), Some((2000, 1125)));
-        assert_eq!(fit_size(4096, 2160, 2000), Some((2000, 1055)));
-        assert_eq!(fit_size(2160, 3840, 2000), Some((1125, 2000)));
-        assert_eq!(fit_size(2001, 2001, 2000), Some((2000, 2000)));
+        // The owner's 16:9 case (#362), from 4K and from HD alike, and portrait.
+        assert_eq!(fit_size(3840, 2160, 2000, P), Some((1500, 844)));
+        assert_eq!(fit_size(1920, 1080, 2000, P), Some((1500, 844)));
+        assert_eq!(fit_size(2160, 3840, 2000, P), Some((844, 1500)));
+        assert_eq!(fit_size(1080, 1920, 2000, P), Some((844, 1500)));
+        // Within both caps: drawn at its own size (no `size` sent).
+        assert_eq!(fit_size(1280, 720, 2000, P), None);
+        assert_eq!(fit_size(1500, 844, 2000, P), None);
+        assert_eq!(fit_size(1501, 844, 2000, P), Some((1500, 843)));
+        // The side alone binds a wide frame, as before #362.
+        assert_eq!(fit_size(4096, 512, 2000, P), Some((2000, 250)));
+        assert_eq!(fit_size(4000, 3000, 2000, P), Some((1299, 974)));
+        assert_eq!(fit_size(2000, 2000, 2000, P), Some((1125, 1125)));
         // An exact half rounds up (not to even): 2001 * 2000 / 4000 = 1000.5.
-        assert_eq!(fit_size(4000, 2001, 2000), Some((2000, 1001)));
-        assert_eq!(fit_size(8192, 1, 2000), Some((2000, 1)));
-        assert_eq!(fit_size(1, 8192, 2000), Some((1, 2000)));
-        assert_eq!(fit_size(2000, 1125, 2000), None);
-        assert_eq!(fit_size(1920, 1080, 2000), None);
-        assert_eq!(fit_size(u32::MAX, u32::MAX - 1, 2000), Some((2000, 2000)));
+        assert_eq!(fit_size(4000, 2001, 2000, u32::MAX), Some((2000, 1001)));
+        assert_eq!(fit_size(8192, 1, 2000, P), Some((2000, 1)));
+        assert_eq!(fit_size(1, 8192, 2000, P), Some((1, 2000)));
+        assert_eq!(fit_size(u32::MAX, u32::MAX - 1, 2000, P), Some((1125, 1125)));
+    }
+
+    #[test]
+    fn every_default_fit_is_the_largest_within_both_caps() {
+        let short_of = |lf: u64, l: u64, s: u64| ((2 * s * lf + l) / (2 * l)).max(1);
+        let sides = (1..=8192u32).step_by(97).chain([2000, 2001, 1500, 1125, 1126, 8192]);
+        let sides: Vec<u32> = sides.collect();
+        for &w in &sides {
+            for &h in &sides {
+                let (l, s) = (u64::from(w.max(h)), u64::from(w.min(h)));
+                let within = l <= 2000 && l * s <= u64::from(P);
+                let Some((fw, fh)) = fit_size(w, h, 2000, P) else {
+                    assert!(within, "{w}x{h} needs a fit");
+                    continue;
+                };
+                assert!(!within, "{w}x{h} fits as it is");
+                assert_eq!(w >= h, fw >= fh, "{w}x{h} keeps its orientation");
+                let (lf, sf) = (u64::from(fw.max(fh)), u64::from(fw.min(fh)));
+                assert!(lf * sf <= u64::from(P), "{w}x{h} -> {fw}x{fh}");
+                assert!(lf <= l.min(2000), "{w}x{h} -> {fw}x{fh}");
+                assert_eq!(sf, short_of(lf, l, s), "{w}x{h} -> {fw}x{fh}");
+                // One more pixel on the long side breaks a cap.
+                let next = lf + 1;
+                assert!(
+                    next > l.min(2000) || next * short_of(next, l, s) > u64::from(P),
+                    "{w}x{h} -> {fw}x{fh} is not the largest"
+                );
+            }
+        }
     }
 
     #[test]
@@ -193,11 +246,24 @@ mod tests {
             width: 1920,
             height: 1080,
         };
-        assert_eq!(
-            look_size(None, uhd).unwrap(),
-            Some(json!({ "width": 2000, "height": 1125 }))
-        );
-        assert_eq!(look_size(None, hd).unwrap(), None);
+        let small = Resolution {
+            width: 1280,
+            height: 720,
+        };
+        for res in [uhd, hd] {
+            assert_eq!(
+                look_size(None, res).unwrap(),
+                Some(json!({ "width": 1500, "height": 844 }))
+            );
+        }
+        assert_eq!(look_size(None, small).unwrap(), None);
+        // A named size is sent as given, whatever the caps.
+        for (named, w, h) in [("2000x1125", 2000, 1125), ("3840x2160", 3840, 2160)] {
+            assert_eq!(
+                look_size(Some(named), uhd).unwrap(),
+                Some(json!({ "width": w, "height": h }))
+            );
+        }
         assert_eq!(
             look_size(Some("3000x10"), uhd).unwrap(),
             Some(json!({ "width": 3000, "height": 10 }))

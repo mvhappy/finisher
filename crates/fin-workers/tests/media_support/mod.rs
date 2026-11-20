@@ -412,15 +412,30 @@ impl SourceProvider for Decoded {
     }
 }
 
-/// The RGBA pixels of a PNG.
-pub fn read_png(path: &Path) -> (Size, Vec<u8>) {
+/// The colour type and the pixels of an 8-bit PNG, RGB expanded to RGBA (alpha 255).
+pub fn read_png_typed(path: &Path) -> (png::ColorType, Size, Vec<u8>) {
     let d = png::Decoder::new(std::io::BufReader::new(File::open(path).unwrap()));
     let mut r = d.read_info().unwrap();
     let mut buf = vec![0; r.output_buffer_size().unwrap()];
     let info = r.next_frame(&mut buf).unwrap();
-    assert_eq!(info.color_type, png::ColorType::Rgba);
+    assert_eq!(info.bit_depth, png::BitDepth::Eight);
     buf.truncate(info.buffer_size());
-    (Size::new(info.width, info.height), buf)
+    let rgba = match info.color_type {
+        // The worker writes a fully opaque frame as RGB (#362).
+        png::ColorType::Rgb => buf
+            .chunks_exact(3)
+            .flat_map(|p| [p[0], p[1], p[2], 255])
+            .collect(),
+        png::ColorType::Rgba => buf,
+        other => panic!("{}: colour type {other:?}", path.display()),
+    };
+    (info.color_type, Size::new(info.width, info.height), rgba)
+}
+
+/// The RGBA pixels of a PNG (an RGB one expanded, alpha 255).
+pub fn read_png(path: &Path) -> (Size, Vec<u8>) {
+    let (_, size, rgba) = read_png_typed(path);
+    (size, rgba)
 }
 
 /// Writes `params` as `in/params.json` (what `--replay` reads by default).

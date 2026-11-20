@@ -29,13 +29,17 @@ export function filesDigest(paths) {
 /** `{os}-{arch}` as the encode golden names a machine class. */
 export const machineClass = () => `${process.platform === "win32" ? "windows" : process.platform === "darwin" ? "macos" : process.platform}-${process.arch === "x64" ? "x86_64" : process.arch === "arm64" ? "aarch64" : process.arch}`;
 
-/** Decodes an 8-bit RGBA, non-interlaced PNG (what the worker writes): `{width, height, rgba}`. */
+/**
+ * Decodes an 8-bit, non-interlaced PNG the worker writes, RGBA or (a fully opaque frame, #362)
+ * RGB: `{width, height, rgba}`, RGB expanded with alpha 255.
+ */
 export function readPng(path) {
   const b = readFileSync(path);
   if (b.readUInt32BE(0) !== 0x89504e47) throw new Error(`${path}: not a PNG`);
   let pos = 8;
   let width = 0;
   let height = 0;
+  let bpp = 4;
   const idat = [];
   while (pos < b.length) {
     const len = b.readUInt32BE(pos);
@@ -44,21 +48,22 @@ export function readPng(path) {
     if (type === "IHDR") {
       width = data.readUInt32BE(0);
       height = data.readUInt32BE(4);
-      if (data[8] !== 8 || data[9] !== 6 || data[12] !== 0) throw new Error(`${path}: not 8-bit RGBA, non-interlaced (depth ${data[8]}, colour ${data[9]})`);
+      if (data[8] !== 8 || (data[9] !== 6 && data[9] !== 2) || data[12] !== 0) throw new Error(`${path}: not 8-bit RGB or RGBA, non-interlaced (depth ${data[8]}, colour ${data[9]})`);
+      bpp = data[9] === 6 ? 4 : 3;
     } else if (type === "IDAT") idat.push(data);
     else if (type === "IEND") break;
     pos += 12 + len;
   }
   const raw = inflateSync(Buffer.concat(idat));
-  const stride = width * 4;
-  const rgba = Buffer.alloc(stride * height);
+  const stride = width * bpp;
+  const px = Buffer.alloc(stride * height);
   for (let y = 0; y < height; y++) {
     const filter = raw[y * (stride + 1)];
     const line = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
     for (let x = 0; x < stride; x++) {
-      const left = x >= 4 ? rgba[y * stride + x - 4] : 0;
-      const up = y > 0 ? rgba[(y - 1) * stride + x] : 0;
-      const upLeft = x >= 4 && y > 0 ? rgba[(y - 1) * stride + x - 4] : 0;
+      const left = x >= bpp ? px[y * stride + x - bpp] : 0;
+      const up = y > 0 ? px[(y - 1) * stride + x] : 0;
+      const upLeft = x >= bpp && y > 0 ? px[(y - 1) * stride + x - bpp] : 0;
       let v = line[x];
       if (filter === 1) v += left;
       else if (filter === 2) v += up;
@@ -68,9 +73,12 @@ export function readPng(path) {
         const [pa, pb, pc] = [Math.abs(p - left), Math.abs(p - up), Math.abs(p - upLeft)];
         v += pa <= pb && pa <= pc ? left : pb <= pc ? up : upLeft;
       } else if (filter !== 0) throw new Error(`${path}: PNG filter ${filter}`);
-      rgba[y * stride + x] = v & 0xff;
+      px[y * stride + x] = v & 0xff;
     }
   }
+  if (bpp === 4) return { width, height, rgba: px };
+  const rgba = Buffer.alloc(width * height * 4, 255);
+  for (let i = 0; i < width * height; i++) px.copy(rgba, i * 4, i * 3, i * 3 + 3);
   return { width, height, rgba };
 }
 

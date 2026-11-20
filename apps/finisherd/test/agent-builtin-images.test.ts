@@ -108,6 +108,34 @@ describe("the local frame reader", () => {
     expect(await p.reader.read(CTX, "workspace/S1/own.png", IMAGE_LIMITS.bytes)).toMatchObject({ width: 2 });
   });
 
+  test("a grainy default look (1500x844, opaque, RGB stored) is read, not refused as too large (#362)", async () => {
+    const [w, h] = [1500, 844];
+    const raw = Buffer.alloc((w * 3 + 1) * h);
+    let s = 0x362;
+    for (let i = 0; i < raw.length; i++) {
+      s = (Math.imul(s, 1103515245) + 12345) >>> 0;
+      raw[i] = i % (w * 3 + 1) === 0 ? 0 : s >>> 24;
+    }
+    const chunk = (type: string, data: Buffer) => {
+      const len = Buffer.alloc(4);
+      len.writeUInt32BE(data.length);
+      const td = Buffer.concat([Buffer.from(type, "latin1"), data]);
+      const crc = Buffer.alloc(4);
+      crc.writeUInt32BE(crc32(td));
+      return Buffer.concat([len, td, crc]);
+    };
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(w, 0);
+    ihdr.writeUInt32BE(h, 4);
+    ihdr[8] = 8;
+    ihdr[9] = 2;
+    const data = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw, { level: 0 })), chunk("IEND", Buffer.alloc(0))]);
+    expect(data.length).toBeLessThan(IMAGE_LIMITS.bytes);
+    const p = project();
+    const file = p.put("workspace/shared/look/grain.png", data);
+    expect(await p.reader.read(CTX, file, IMAGE_LIMITS.bytes)).toMatchObject({ width: w, height: h });
+  });
+
   test("refuses another session's folder, a link out, a non-PNG, a large file and an unknown project", async () => {
     const p = project();
     const other = p.put("workspace/S2/x.png", png(2, 2));

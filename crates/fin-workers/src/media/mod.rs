@@ -87,6 +87,7 @@ mod pairs;
 mod pcm;
 mod pictures;
 mod pixels;
+mod png_out;
 mod probe_deep;
 mod proxy;
 mod proxy_audio;

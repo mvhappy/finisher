@@ -16,7 +16,7 @@ use fin_jobs::{HostMsg, Role};
 use fin_media::jobs::{LookFrame, LookResult, LookSource};
 use fin_media::testing::{Rect, read_id_rgba};
 use media_support::{
-    Fixture, OUT, gpu_or_skip, make_proxy, psnr_rgb, r, read_png, ssim_luma, worker_env,
+    Fixture, OUT, gpu_or_skip, make_proxy, psnr_rgb, r, read_png, read_png_typed, ssim_luma, worker_env,
     write_params,
 };
 use serde_json::Value;
@@ -137,7 +137,9 @@ fn frames_match_the_reference_and_the_nearest_frame() {
         assert_eq!(frame.file, format!("look-{i}.png"));
         assert_eq!((frame.width, frame.height), (OUT.width, OUT.height));
         assert_eq!(frame.plan, params.plan_samples[i].blake3);
-        let (size, rgba) = read_png(&job.out().join(&frame.file));
+        let (colour, size, rgba) = read_png_typed(&job.out().join(&frame.file));
+        // An opaque frame is written as RGB (#362).
+        assert_eq!(colour, png::ColorType::Rgb);
         assert_eq!(size, OUT);
         let whole = Rect {
             x: 0.0,
