@@ -104,6 +104,45 @@ pub(crate) fn open_beneath(root: &Path, path: &Path) -> Result<(File, Metadata),
     regular(sys::open_beneath(root, rel)?)
 }
 
+/// The folder `rel` beneath `root` (`root` itself when `rel` is empty), reached as
+/// [`open_beneath`] reaches a file: no symlink at the root or in any component, decided on the
+/// handle. A component that is not a folder is `Outside("notAFolder")`. `rel` holds plain
+/// components only (the caller checks).
+pub(crate) fn open_folder_beneath(root: &Path, rel: &Path) -> Result<File, Refused> {
+    let dir = if rel.as_os_str().is_empty() {
+        sys::open_root(root)?
+    } else {
+        sys::open_beneath(root, rel).map_err(not_a_folder)?
+    };
+    if !dir.metadata()?.is_dir() {
+        return Err(Refused::Outside("notAFolder"));
+    }
+    Ok(dir)
+}
+
+/// A file met where a folder was walked through (`ENOTDIR`) is the caller's refusal, not I/O.
+fn not_a_folder(r: Refused) -> Refused {
+    match r {
+        #[cfg(unix)]
+        Refused::Io(e) if e.raw_os_error() == Some(libc::ENOTDIR) => Refused::Outside("notAFolder"),
+        other => other,
+    }
+}
+
+/// A new file `name` in the folder `dir` (opened by [`open_folder_beneath`] from `root`),
+/// created exclusively (a file or link already at the name is `AlreadyExists`, never followed
+/// or overwritten), owner-only, open for writing. On Windows `path` (the file's full path) is
+/// created and its handle's final path must be inside `dir`'s.
+pub(crate) fn create_in(dir: &File, path: &Path) -> Result<File, Refused> {
+    sys::create_in(dir, path)
+}
+
+/// The no-`openat2` walk, for the create side's tests.
+#[cfg(all(test, unix))]
+pub(crate) fn walk_for_test(dir: &File, rel: &Path) -> Result<File, Refused> {
+    sys::walk(dir, rel).map_err(sys::refused)
+}
+
 #[cfg(unix)]
 mod sys {
     use std::ffi::CString;
@@ -151,7 +190,19 @@ mod sys {
     }
 
     pub(super) fn open_beneath(root: &Path, rel: &Path) -> Result<File, Refused> {
-        let dir = OpenOptions::new()
+        let dir = open_root(root)?;
+        #[cfg(target_os = "linux")]
+        match openat2(&dir, rel) {
+            // No openat2 here: the walk decides the same.
+            Err(e) if matches!(e.raw_os_error(), Some(libc::ENOSYS | libc::EPERM)) => {}
+            other => return other.map_err(refused),
+        }
+        walk(&dir, rel).map_err(refused)
+    }
+
+    /// The root folder, itself not followed.
+    pub(super) fn open_root(root: &Path) -> Result<File, Refused> {
+        OpenOptions::new()
             .read(true)
             // The root itself is not followed either (review of Task 7, L3): callers pass it
             // canonical, so a symlink there was swapped in after their check.
@@ -165,14 +216,28 @@ mod sys {
                     Refused::Outside("symlink")
                 }
                 _ => refused(e),
-            })?;
-        #[cfg(target_os = "linux")]
-        match openat2(&dir, rel) {
-            // No openat2 here: the walk decides the same.
-            Err(e) if matches!(e.raw_os_error(), Some(libc::ENOSYS | libc::EPERM)) => {}
-            other => return other.map_err(refused),
+            })
+    }
+
+    /// `O_CREAT | O_EXCL` never follows a link at the name (it is `EEXIST`, as a file is).
+    pub(super) fn create_in(dir: &File, path: &Path) -> Result<File, Refused> {
+        let name = path
+            .file_name()
+            .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+        let c = c_path(name)?;
+        let flags = libc::O_WRONLY
+            | libc::O_CREAT
+            | libc::O_EXCL
+            | libc::O_NOFOLLOW
+            | libc::O_NOCTTY
+            | libc::O_CLOEXEC;
+        // SAFETY: valid fd and NUL-terminated name; the mode is the variadic third argument.
+        let fd = unsafe { libc::openat(dir.as_raw_fd(), c.as_ptr(), flags, 0o600 as libc::c_uint) };
+        if fd < 0 {
+            return Err(refused(io::Error::last_os_error()));
         }
-        walk(&dir, rel).map_err(refused)
+        // SAFETY: openat returned a new descriptor that nothing else owns.
+        Ok(unsafe { File::from_raw_fd(fd) })
     }
 
     #[cfg(target_os = "linux")]
@@ -276,16 +341,38 @@ mod sys {
         }
     }
 
-    pub(super) fn open_beneath(root: &Path, rel: &Path) -> Result<File, Refused> {
-        let flags = FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS;
-        // The root itself is not followed either (review of Task 7, L3).
+    const FLAGS: u32 = FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS;
+
+    /// The root folder, itself not followed (review of Task 7, L3).
+    pub(super) fn open_root(root: &Path) -> Result<File, Refused> {
         let dir = OpenOptions::new()
             .read(true)
-            .custom_flags(flags)
+            .custom_flags(FLAGS)
             .open(root)?;
         if dir.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
             return Err(Refused::Outside("symlink"));
         }
+        Ok(dir)
+    }
+
+    /// `CREATE_NEW` on the link itself (`FILE_FLAG_OPEN_REPARSE_POINT`): a file or link at the
+    /// name is `AlreadyExists`. A folder swapped for a junction after `dir` was opened leaves an
+    /// empty file where it leads, refused here before a byte is written.
+    pub(super) fn create_in(dir: &File, path: &Path) -> Result<File, Refused> {
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)?;
+        if !final_path(&file)?.starts_with(final_path(dir)?) {
+            return Err(Refused::Outside("outsideRoot"));
+        }
+        Ok(file)
+    }
+
+    pub(super) fn open_beneath(root: &Path, rel: &Path) -> Result<File, Refused> {
+        let flags = FLAGS;
+        let dir = open_root(root)?;
         let file = OpenOptions::new()
             .read(true)
             .custom_flags(flags)

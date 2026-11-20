@@ -481,11 +481,13 @@ export function startAgentReviews(d: AgentReviewsDeps): ReturnType<typeof startR
   const started = startReviews(d.control, { engine: registryEngine(d.projects), audit: d.audit, verdicts: journalReviewVerdicts(d.journal) });
   d.core.reviewLink.bind(reviewPort(started.reviews));
   started.reviews.workflow.bindWriters(liveWriters(d.core.store), recordedWriters(d.core.store));
+  // A joiner whose open failed after its record ends outside the runtime: its root's end check (#367).
+  d.core.credentials.bindEnded((s) => d.core.reviewLink.sessionEnded(s));
   // `review.merge`'s `PreMerge` reads its item through the workflow (7F Task 7).
   d.hooks.bindReviews(started.reviews.workflow);
   const hooks = reviewHooks({ engine: d.hooks.engine, sessions: d.core.store, ...(d.hooks.notices === undefined ? {} : { notices: d.hooks.notices }) });
   d.core.reviewLink.onBranchReady(hooks.branchReady);
-  const autoMerge = { store: d.core.store, reviews: started.reviews, audit: d.audit, outcomes: d.core.outcomes, projects: registryProjects(d.projects), budgetSpent: d.runtime.budgetSpent.bind(d.runtime), preMerge: hooks.preMerge, ...d.autoMerge };
+  const autoMerge = { store: d.core.store, reviews: started.reviews, audit: d.audit, outcomes: d.core.outcomes, projects: registryProjects(d.projects), budgetSpent: (s: Session) => d.runtime.budgetOf(s).spent(), preMerge: hooks.preMerge, ...d.autoMerge };
   d.core.reviewLink.onBranchReady(hooks.afterMerge(autoMergeTrigger(autoMerge)));
   const creds = d.core.credentials.base.credentials;
   const pluginHooks = pluginHooksOf(d.jobs.kinds);

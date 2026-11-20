@@ -2875,6 +2875,56 @@
     {
       "argKinds": {},
       "composable": false,
+      "group": "session",
+      "identity": [],
+      "mutates": false,
+      "name": "context",
+      "rpcs": [
+        {
+          "match": {
+            "only": {
+              "present": false
+            }
+          },
+          "method": "agent.context"
+        }
+      ],
+      "write": false
+    },
+    {
+      "argKinds": {},
+      "composable": false,
+      "group": "session",
+      "identity": [],
+      "mutates": false,
+      "name": "budget",
+      "rpcs": [
+        {
+          "match": {
+            "only": "budget"
+          },
+          "method": "agent.context"
+        }
+      ],
+      "write": false
+    },
+    {
+      "argKinds": {},
+      "composable": false,
+      "group": "session",
+      "identity": [],
+      "mutates": true,
+      "name": "note",
+      "rpcs": [
+        {
+          "method": "agent.note"
+        }
+      ],
+      "write": false
+    },
+    {
+      "argKinds": {},
+      "composable": false,
       "group": "agent",
       "identity": [
         "topic"
