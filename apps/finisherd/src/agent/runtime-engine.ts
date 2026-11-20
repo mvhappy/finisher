@@ -29,8 +29,9 @@ import { budgetError, errorShape, harnessUnknown, limitsOf, NO_JOURNAL, parseRef
 import { call, closeLive, closeScope, type Live, openLive, unconfinedEnded, unconfinedSeen } from "./runtime-live.ts";
 import { OutboxDrainer } from "./runtime-outbox.ts";
 import { UsageAccounting } from "./runtime-usage.ts";
+import { harnessDecisionNode, requestContext } from "./engine-harness.ts";
 import { handleRequest } from "./provider-requests.ts";
-import { type SessionSandboxes, unconfinedOf } from "./sandbox.ts";
+import type { SessionSandboxes } from "./sandbox.ts";
 import type { SessionEvent } from "./session.ts";
 import type { AgentStore, Appended, Applied, NewNode } from "./store.ts";
 import { sessionNotFound } from "./store-rows.ts";
@@ -390,19 +391,12 @@ export abstract class RuntimeEngine {
         return this.#toolStarted(live, runId, e);
       case "toolCompleted":
         return this.#toolCompleted(live, e);
-      case "request":
-        // Through the provider permissions (7B Task 5, `provider-requests.ts`).
-        return handleRequest(this.deps.requests, {
-          session: this.session(sessionId),
-          runId,
-          node: async (payload) => void (await node("approval", payload)),
-          respond: (a) => call(live.provider.respond(e.id, a)),
-          log: (m, d) => this.log(m, { sessionId, ...d }),
-          ...{ unconfined: unconfinedOf(live.sandbox), cliHome: live.sandbox?.cliHome },
-          callId: e.providerId === undefined ? undefined : live.calls.get(e.providerId)?.callId,
-        }, e);
+      case "request": // Through the provider permissions (7B Task 5, `provider-requests.ts`; its context: `engine-harness.ts`).
+        return handleRequest(this.deps.requests, requestContext(live, this.session(sessionId), runId, e, async (payload) => void (await node("approval", payload)), (m, d) => this.log(m, { sessionId, ...d })), e);
       case "requestCancelled":
         return this.deps.requests?.withdraw(sessionId, e.id);
+      case "harnessDecision": // A CLI's own decision: a session node only (`engine-harness.ts`).
+        return void (await node("approval", harnessDecisionNode(e, live.calls.get(e.providerId)?.callId)));
       case "usage":
         return this.#charge(live, runId, e);
       case "turnCompleted":

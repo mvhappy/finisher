@@ -152,6 +152,9 @@ describe("SDK examples through the real plugin host", () => {
     expect(r.host.calls.heldSnapshots()).toBe(0);
     // A dry run commits nothing.
     expect(value(await r.run("trim-silence", { mode: "ripple" }, { dryRun: true }))).toMatchObject({ outcome: "data", dryRun: true, ops: [] });
+    // Run again with nothing left to trim, it is a no-op (spec 8 §24.4): nothing committed.
+    expect(value(await r.run("trim-silence", {}))).toEqual({ outcome: "data", rev: base + 1, ops: [] });
+    expect(await r.head()).toBe(base + 1);
 
     // `fetch-title`: `net.fetch`, then the body in three `net.read` pages.
     expect(value(await r.run("fetch-title", { path: "/" }))).toEqual({ outcome: "data", data: { status: 200, title: TITLE } });

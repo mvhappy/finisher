@@ -17,7 +17,6 @@
 // rotation first notifies `onReset` once it committed (pairing ends its offers and requests,
 // CTRL-5).
 import type { EnvState, Environment as EnvironmentView, WellKnown } from "@finisher/contracts";
-import { PROTOCOL_VERSION } from "@finisher/contracts";
 import { Context } from "effect";
 import { generateIdentityKey, type IdentityKey } from "@finisher/fin-node";
 import { ulid } from "../control/ulid.ts";
@@ -26,11 +25,10 @@ import { checkedName } from "../auth/devices.ts";
 import type { Audit } from "../control/audit.ts";
 import type { ControlStore } from "../control/db.ts";
 import { finError } from "../errors.ts";
+import { SERVER_PROTOCOL } from "../protocol-range.ts";
 import type { Routes } from "../net/routes.ts";
 import { type ServerSecrets, writeIdentitySpki } from "../secrets/vault.ts";
 
-/** The oldest protocol a device may speak (protocol 2: 5A's handshake). */
-export const PROTOCOL_MIN = 2;
 export const DEFAULT_ENV_NAME = "Finisher";
 export const ENV_NAME_META = "envName";
 export const ENV_STATE_META = "envState";
@@ -111,7 +109,7 @@ export class Environment {
       name: meta(this.#d.store, ENV_NAME_META) ?? DEFAULT_ENV_NAME,
       spki: this.spki(),
       serverIds: [...this.serverIds()],
-      protocol: { min: PROTOCOL_MIN, max: PROTOCOL_VERSION },
+      protocol: SERVER_PROTOCOL,
       routes: [...this.#d.routes.current()],
       capabilities: [...this.#d.capabilities],
       state: this.state(),
@@ -120,7 +118,7 @@ export class Environment {
 
   /** `GET /.well-known/finisher` (anonymous): never the name, the routes or the server ids. */
   wellKnown(): WellKnown {
-    return { envId: this.#d.store.envId, protocol: { min: PROTOCOL_MIN, max: PROTOCOL_VERSION }, spki: this.spki() };
+    return { envId: this.#d.store.envId, protocol: SERVER_PROTOCOL, spki: this.spki() };
   }
 
   onChange(f: () => void): () => void {

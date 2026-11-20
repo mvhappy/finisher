@@ -298,6 +298,15 @@ impl<'a> Builder<'a> {
             Some(_) if !self.backend.dry_run_only() => lookup(self.backend, &tx.tx_id)?,
             _ => None,
         };
+        // The key is bound to its author too (D3, #305), when fin knows its own: without a
+        // credential. Under one the server stamps the author, and the record is answered as it
+        // was before #305 (an open question for the owner, #339).
+        if let Some(e) = earlier
+            .as_ref()
+            .and_then(|c| super::another_authors(c, &self.author))
+        {
+            return Err(e);
+        }
         if let (None, Some(e)) = (&earlier, &self.unplanned) {
             return Err(e.clone());
         }
@@ -341,15 +350,26 @@ impl<'a> Builder<'a> {
             (Err(e), _) if IN_FLIGHT_CODES.contains(&e.code.as_str()) => {
                 fresh = false;
                 match lookup(self.backend, &tx.tx_id) {
-                    Ok(Some(c)) => c,
+                    // Found: this attempt's commit, or another principal's that claimed the key
+                    // first (D3, #305), when fin knows its own author.
+                    Ok(Some(c)) => match super::another_authors(&c, &self.author) {
+                        Some(theirs) => return Err(theirs),
+                        None => c,
+                    },
                     Err(aside) if aside.code == "TX_SET_ASIDE" => return Err(aside),
                     _ => return Err(e),
                 }
             }
             // The server also rejected it as invalid, so it was not a retry after all: report the
             // local error, which names the failing input. Any other server answer (conflict,
-            // shutting down, internal, transport) is the more useful one and keeps its exit code.
-            (Err(e), Some(local)) if exit_code(&e.code) == VALIDATION => return Err(local.clone()),
+            // shutting down, internal, transport) is the more useful one and keeps its exit code,
+            // and so is the store's verdict on the key (`IDEM_KEY_REUSED`: another command or
+            // another principal holds it, maybe claimed after this attempt looked, #305).
+            (Err(e), Some(local))
+                if e.code != "IDEM_KEY_REUSED" && exit_code(&e.code) == VALIDATION =>
+            {
+                return Err(local.clone());
+            }
             (Err(e), _) => return Err(e),
         };
         // The command input's hash decides when both have one; a commit without one (an older

@@ -283,6 +283,7 @@ fn drop_only_of_unmerged_origins() {
         archived: Some(true),
         dry_run: false,
         args_hash: None,
+        expect_head: None,
     })
     .unwrap();
     let again = code(s.drop(req("d", "br1", MAIN, &["e2"], &[])));

@@ -6,6 +6,7 @@ import { Schema } from "effect";
 import type { Rpc, RpcGroup } from "effect/rpc";
 import type { PrincipalKind } from "./auth.ts";
 import type { FinRpcs } from "./rpc.ts";
+import { AGENT_RPC_SCOPES } from "./scopes-agent.ts";
 
 export const SCOPES = [
   "public",
@@ -67,8 +68,8 @@ export type FinRpcTag = RpcGroup.Rpcs<typeof FinRpcs>["_tag"];
 /**
  * What the chain resolves before it authorises (spec §4.4 stage 3):
  * - `project`: the payload's project (`projectId`, `fonts.fetch.pinned`), checked for reach;
- * - `openDir` / `createDir`: `dir`, canonicalised; `openDir` reads its project's id
- *   (`finisher.project.json`) and whether that project is open here;
+ * - `openDir` / `createDir`: `dir` canonicalised (`openDir` by `projectId`: its recorded folder,
+ *   none for an unknown id, #318); `openDir` reads the folder's project id and if it is open here;
  * - `probePath` / `importDir`: the path, canonical and absolute (`INVALID_PATH` otherwise);
  * - `outDir`: the payload's `out`, an absolute folder the call writes files into (optional),
  *   canonical; for an agent or MCP principal it must lie inside the call's project folder, for
@@ -87,10 +88,9 @@ export type FinRpcTag = RpcGroup.Rpcs<typeof FinRpcs>["_tag"];
  * - `review` (5E): the payload's `itemId` as the item's project (reach), `source` and `target`
  *   branch ids (added to the resolved payload, so `writes: ["target"]` finds them); an unknown
  *   item and one outside the caller's reach are both `REVIEW_NOT_FOUND`. A rule with
- *   `protectedNeeds` also gets `RuleFacts.protectedTarget` from the project's policy.
+ *   `protectedNeeds` also gets `RuleFacts.protectedTarget` from the project's policy;
+ * - `pluginCommand`: `plugin.command.run`'s `name` as whether it writes (`RuleFacts.commandWrites`).
  */
-/** `libraryRoot`, `registryPaths`: `library.add`'s root and `registry.add`'s folder and root file, checked against a device's roots (5B Decision 32). */
-/** `pluginCommand`: `plugin.command.run`'s `name` as whether that command writes (`RuleFacts.commandWrites`). */
 export type ResolverName = "project" | "openDir" | "createDir" | "probePath" | "importDir" | "outDir" | "outFile" | "libraryRoot" | "registryPaths" | "txPaths" | "branch" | "jobProject" | "jobKind" | "job" | "review" | "pluginCommand";
 
 /** Resolved facts an escalation may read. */
@@ -215,17 +215,6 @@ export interface RpcRule {
 const PROJECT: ReadonlyArray<ResolverName> = ["project"];
 const BRANCH: ReadonlyArray<ResolverName> = ["project", "branch"];
 const REVIEW: ReadonlyArray<ResolverName> = ["review"];
-/** Who drives agent sessions in 7A: people, through `fin` (`local`), the console and the app (Decision 15). */
-const SESSION_DRIVERS: ReadonlyArray<PrincipalKind> = ["local", "console", "device"];
-/** The only kind with a session of its own. */
-const SESSION_OWN: ReadonlyArray<PrincipalKind> = ["agent"];
-/**
- * Who drives a session's children (7B Decision 16): people, and a parent session, which
- * `agentChainHooks().authorize` admits for its own children only.
- */
-const CHILD_DRIVERS: ReadonlyArray<PrincipalKind> = [...SESSION_DRIVERS, "agent"];
-/** People's own principals (7B Decision 7: rule writes and project trust; never `local`, `agent`, `mcp`). */
-const PEOPLE: ReadonlyArray<PrincipalKind> = ["console", "device"];
 
 /**
  * Every RPC's rule (spec §4.5 and §4.8); the mapped type makes a missing RPC a type error and
@@ -253,7 +242,8 @@ export const RPC_SCOPES: { readonly [T in FinRpcTag]: RuleOf<T> } = {
   "auth.credential.revoke": { scopes: ["auth.admin"] },
   // Review of Tasks 8–9, M3: a new `credential.master`, which ends every credential.
   "auth.credential.rotateMaster": { scopes: ["auth.admin"] },
-  "project.create": { scopes: ["project.create"], resolve: ["createDir"] },
+  "project.create": { scopes: ["project.create"], resolve: ["createDir"], allProjects: (p) => p.dir === undefined }, // #318: no folder named, so any project's
+  "project.list": { scopes: ["project.read"] }, // arch D50 (#318): the handler filters by reach
   // Attaching to a project already open here only reads it; loading one may take its lease.
   "project.open": {
     scopes: ["project.read"],
@@ -264,7 +254,7 @@ export const RPC_SCOPES: { readonly [T in FinRpcTag]: RuleOf<T> } = {
   "asset.probe": { scopes: ["project.write"], resolve: ["project", "branch", "probePath"] },
   "tx.commit": { scopes: ["project.write"], resolve: [...BRANCH, "txPaths"], writes: ["tx.branch"] }, // txPaths: its `PATH_OPS` files reached as a probe's path (audit CTRL-9, 6E Task 24)
   "snapshot.get": { scopes: ["project.read"], resolve: BRANCH },
-  "ops.subscribe": { scopes: ["project.read"], resolve: BRANCH },
+  "ops.subscribe": { scopes: ["project.read"], resolve: BRANCH }, "patches.subscribe": { scopes: ["project.read"], resolve: BRANCH }, // #320: the same reads as patches
   "project.status": { scopes: ["project.read"], resolve: PROJECT },
   // Ends every client's streams of the project (they reconnect, which reopens it).
   "project.close": { scopes: ["project.admin"], resolve: PROJECT },
@@ -443,71 +433,7 @@ export const RPC_SCOPES: { readonly [T in FinRpcTag]: RuleOf<T> } = {
   "library.lookup": { scopes: ["library.read"], escalate: (p) => (p.hashCandidates === true ? ["library.scan", "jobs.submit"] : []) },
   "library.scan": { scopes: ["library.scan", "jobs.submit"] },
   "library.watch": { scopes: ["library.read"] },
-  // The agent runtime (sub-project 7A Task 2, spec §3.5). Starting and driving sessions is
-  // `agent.run` and, in 7A, a person's through a human-driven kind (`SESSION_DRIVERS`); a start
-  // creates the root branch as the starter and mints the session's credential from the mode
-  // table, so the starter must itself hold `project.write` unless the session is `plan`.
-  // Reading sessions is `agent.read`; answering an approval is a person's (`agent.approve`,
-  // human-only), deleting a session the owner's (`agent.admin`), both with the challenge code. A
-  // session's id is not a project: the handlers check the principal's reach.
-  "agent.session.start": {
-    scopes: ["agent.run"],
-    resolve: PROJECT,
-    escalate: (p) => (p.mode === "plan" ? ["project.read"] : ["project.read", "project.write"]),
-    kinds: CHILD_DRIVERS,
-  },
-  // 7B Decision 16: a session starts children (`fin agent spawn`) and drives its own ones; a
-  // delete stays people's, and so does a resume except of a child the parent itself interrupted
-  // (owner decision 2026-11-13: stage 4, `child-resume.ts`).
-  "agent.session.prompt": { scopes: ["agent.run"], kinds: CHILD_DRIVERS },
-  "agent.session.steer": { scopes: ["agent.run"], kinds: CHILD_DRIVERS },
-  "agent.session.interrupt": { scopes: ["agent.run"], kinds: CHILD_DRIVERS },
-  "agent.session.resume": { scopes: ["agent.run"], kinds: CHILD_DRIVERS },
-  "agent.session.end": { scopes: ["agent.run"], kinds: CHILD_DRIVERS },
-  "agent.session.wait": { scopes: ["agent.run"], kinds: CHILD_DRIVERS },
-  // 7B Decision 23 (owner decision 2026-11-08): people, and a parent for its own direct children
-  // only (stage 4, `reach.ts`), never itself, a sibling or a grandchild.
-  "agent.session.rollback": { scopes: ["agent.run"], kinds: CHILD_DRIVERS },
-  "agent.session.list": { scopes: ["agent.read"], resolve: PROJECT },
-  "agent.session.get": { scopes: ["agent.read"] },
-  "agent.session.delete": { scopes: ["agent.admin"], kinds: SESSION_DRIVERS },
-  "agent.watch": { scopes: ["agent.read"] },
-  "agent.approval.list": { scopes: ["agent.read"], resolve: PROJECT },
-  // A person's, from any device or the console: never an agent's (`agent.approve` is human-only).
-  "agent.approval.answer": { scopes: ["agent.approve"] },
-  // A session waits on its own cards (the handler checks it is its own), a person on any in reach.
-  "agent.approval.wait": { scopes: ["agent.read"], kinds: [...SESSION_DRIVERS, "agent"] },
-  // Server facts: detection, sign-in state as reported, whether keys are set (never a value).
-  "agent.providers": { scopes: ["server.read"] },
-  // The calling session's own default branch and tries; `branch` is checked against the session's
-  // subtree by the handler (the payload names no project, so the policy stage cannot).
-  "agent.self": { scopes: ["project.read"], kinds: SESSION_OWN },
-  "agent.self.try": { scopes: ["project.write"], resolve: ["branch"], kinds: SESSION_OWN },
-  // Command rules (7B Decision 7): reading them is `agent.read`; the `local` layer and project
-  // trust are the owner's (`agent.admin`), people only (an agent is `SCOPE_DENIED` by kind), each
-  // change with the typed code. A rule's or trust's project is checked for reach.
-  "agent.rules.list": { scopes: ["agent.read"], resolve: PROJECT },
-  "agent.rules.add": { scopes: ["agent.admin"], resolve: PROJECT, kinds: PEOPLE },
-  "agent.rules.remove": { scopes: ["agent.admin"], kinds: PEOPLE },
-  "agent.project.trust": { scopes: ["agent.admin"], resolve: PROJECT, kinds: PEOPLE },
-  "agent.hooks.list": { scopes: ["agent.admin"], resolve: PROJECT, kinds: PEOPLE, unconfirmed: "readOnly" }, // 7F: the hooks, a person's to read
-  // Saved prompts (7B Task 10, spec §6.4): anyone may read the list; running one starts a session
-  // as the starter (so the root branch and mode's scopes need `project.write`), people only.
-  "agent.savedPrompt.list": { scopes: ["agent.read"], resolve: PROJECT },
-  "agent.savedPrompt.run": { scopes: ["agent.run", "project.read", "project.write"], resolve: PROJECT, kinds: SESSION_DRIVERS },
-  // The owner's agent settings (Task 12): the key, the local endpoint (`agent.admin`) and the
-  // counsel gate (`settings.admin`), each change with the challenge code; reading them needs none.
-  // A key's project is checked for reach when named.
-  "agent.key.set": { scopes: ["agent.admin"], resolve: PROJECT },
-  "agent.key.list": { scopes: ["agent.admin"], unconfirmed: "readOnly" },
-  "agent.key.remove": { scopes: ["agent.admin"] },
-  "agent.local.set": { scopes: ["agent.admin"] },
-  "agent.local.show": { scopes: ["agent.admin"], unconfirmed: "readOnly" },
-  "agent.local.test": { scopes: ["agent.admin"], unconfirmed: "readOnly" },
-  "agent.local.remove": { scopes: ["agent.admin"] },
-  // 7D Decision 19: taking Claude Code's new account is a person's at the server's console (y/N),
-  // never a device's or an agent's.
-  "agent.account.confirm": { scopes: ["agent.admin"], kinds: ["console"] },
+  ...AGENT_RPC_SCOPES,
   "training.closedTargets.get": { scopes: ["server.read"] },
   "training.closedTargets.set": { scopes: ["settings.admin"] },
   // 5B (plan Decision 1, spec §5.9): pairing, devices and the environment are the owner's
