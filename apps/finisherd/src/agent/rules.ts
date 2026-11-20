@@ -58,7 +58,7 @@ import { isAbsolute, join } from "node:path";
 import type { FinError, Principal, Rule, RuleLayer, RuleWhere, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { Outcome, PolicyInput, PolicyRule } from "../chain/policy.ts";
-import { resolveWrites } from "../chain/resolve.ts";
+import { indexedProjectDir, resolveWrites } from "../chain/resolve.ts";
 import { finError } from "../errors.ts";
 import { type GrantPort, isDryRun } from "./approvals.ts";
 import { commandsOf } from "./command-of.ts";
@@ -354,24 +354,29 @@ async function diskSize(path: string): Promise<number | undefined> {
 
 /**
  * The files a call adds (every `asset.add` op of a transaction), a relative path in the project
- * folder as the store resolves it; `undefined` when one cannot be named (fail closed).
+ * folder as the store resolves it (a closed project's from the index, never opening it: #342);
+ * `undefined` when one cannot be named (fail closed).
  */
-function addedPaths(input: PolicyInput): string[] | undefined {
-  if (input.tag !== "tx.commit") return [];
-  const ops = field(field(input.payload, "tx"), "ops");
-  if (!Array.isArray(ops)) return [];
-  const paths = ops.filter((o) => field(o, "op") === "asset.add").map((o) => field(o, "path"));
-  if (paths.length === 0) return [];
-  if (paths.some((p) => typeof p !== "string" || p === "")) return undefined;
-  const projectId = field(input.payload, "projectId");
-  const dir = typeof projectId === "string" ? input.projects.dirOf(projectId) : undefined;
-  const out: string[] = [];
-  for (const p of paths as string[]) {
-    if (isAbsolute(p)) out.push(p);
-    else if (dir === undefined) return undefined;
-    else out.push(join(dir, p));
-  }
-  return out;
+function addedPaths(input: PolicyInput): Effect.Effect<string[] | undefined> {
+  return Effect.gen(function* () {
+    if (input.tag !== "tx.commit") return [];
+    const ops = field(field(input.payload, "tx"), "ops");
+    if (!Array.isArray(ops)) return [];
+    const paths = ops.filter((o) => field(o, "op") === "asset.add").map((o) => field(o, "path"));
+    if (paths.length === 0) return [];
+    if (paths.some((p) => typeof p !== "string" || p === "")) return undefined;
+    const projectId = field(input.payload, "projectId");
+    const relative = (paths as string[]).some((p) => !isAbsolute(p));
+    let dir: string | undefined;
+    if (relative && typeof projectId === "string") dir = input.projects.dirOf(projectId) ?? (yield* indexedProjectDir(input.projects, projectId));
+    const out: string[] = [];
+    for (const p of paths as string[]) {
+      if (isAbsolute(p)) out.push(p);
+      else if (dir === undefined) return undefined;
+      else out.push(join(dir, p));
+    }
+    return out;
+  });
 }
 
 /**
@@ -402,7 +407,7 @@ function resolveFor(rules: readonly Rule[], names: readonly string[], input: Pol
     }
     let bytes: number | undefined = 0;
     if (wheres.some((w) => w.bytesOver !== undefined)) {
-      const paths = addedPaths(input);
+      const paths = yield* addedPaths(input);
       const sizes = paths === undefined ? undefined : yield* Effect.promise(() => Promise.all(paths.map((p) => (o.sizeOf ?? diskSize)(p))));
       bytes = sizes === undefined || sizes.some((s) => s === undefined) ? undefined : sizes.reduce<number>((a, s) => a + s!, 0);
     }

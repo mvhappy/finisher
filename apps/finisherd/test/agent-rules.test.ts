@@ -2,13 +2,13 @@
 // names, every layer combined (a `deny` anywhere wins, then `ask`, then `allow`), `where` on
 // resolved values, and the stage-5 policy for agent principals whatever the transport.
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CredentialFile, Principal, Rule, RuleLayer, Session } from "@finisher/contracts";
 import { RuleCommand, ruleOf } from "@finisher/contracts";
 import { Effect, Schema } from "effect";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { builtinTools } from "../src/agent/builtin/tools.ts";
 import { commandsOf } from "../src/agent/command-of.ts";
 import { globMatch } from "../src/agent/glob.ts";
@@ -321,6 +321,28 @@ describe("the policy", () => {
     expect(stats).toBe(0);
     expect(await run([rule("user", "deny", "asset.add", { bytesOver: 1000 })], "tx.commit", add, { sizeOf })).toMatchObject({ deny: { code: "RULE_DENIED" } });
     expect(stats).toBe(1);
+  });
+
+  test("closed_project_sizes_from_the_index (#342 review): a relative add's size is read from the indexed folder while it names the project", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "finisher-rules-closed-"));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    writeFileSync(join(dir, "finisher.project.json"), JSON.stringify({ id: "01P", name: "p" }));
+    let indexed = dir;
+    // Closed here: no open folder, only the index's.
+    const closed: ChainProjects = { ...PROJECTS, dirOf: () => undefined, indexedDirOf: () => indexed };
+    const seen: string[] = [];
+    const run = (rules: readonly Rule[], payload: Record<string, unknown>) =>
+      Effect.runPromise(commandRules(source(rules), { get: (id) => (id === SESSION.id ? SESSION : undefined) }, { sizeOf: async (p: string) => (seen.push(p), 10) })({ ...policyInput("tx.commit", payload), projects: closed }));
+    const big = [rule("user", "deny", "asset.add", { bytesOver: 1000 })];
+    const relative = { projectId: "01P", tx: { branch: "br1", ops: [{ ...addAsset(), path: "media/a.mov" }] } };
+    expect(await run(big, relative)).toBeUndefined();
+    expect(seen).toEqual([join(realpathSync(dir), "media", "a.mov")]);
+    // A stale index entry (the folder names another project) gives no folder: the size is unknown, fail closed.
+    writeFileSync(join(dir, "finisher.project.json"), JSON.stringify({ id: "01OTHER", name: "p" }));
+    expect(await run(big, relative)).toMatchObject({ deny: { code: "RULE_DENIED" } });
+    indexed = join(dir, "missing");
+    expect(await run(big, relative)).toMatchObject({ deny: { code: "RULE_DENIED" } });
+    expect(seen).toHaveLength(1);
   });
 
   test("dry_run_passes_ask: a dry run keeps nothing, so an ask lets it through; a deny still denies it; only an RPC that takes dryRun", async () => {
