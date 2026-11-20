@@ -352,4 +352,31 @@ describe("patches through the op stream's loop", () => {
     expect(fiber.pollUnsafe()).toBeUndefined();
     await Effect.runPromise(Fiber.interrupt(fiber));
   });
+
+  test("a rewind marker queued behind a full batch of old notices during the recovery head read is still taken first (ops, #347 review)", async () => {
+    const g0 = { incarnation: "i", n: 0 };
+    const g1 = { incarnation: "i", n: 1 };
+    let release!: () => void;
+    const at: At = { generation: g0, head: 9, pad: 0, hold: new Promise<void>((r) => (release = r)) };
+    const f = fake(at, 600);
+    const seen: number[] = [];
+    const fiber = Effect.runFork(Stream.runForEach(opStream(f.deps as never, "p", "main", 9, g0, { ...f.source, live: true }), (p) => Effect.sync(() => seen.push(p.rev))));
+    await sleep(30);
+    for (let i = 0; i < 700; i++) f.hubs.publishTx("p", rec(5), g0);
+    let headRelease!: () => void;
+    at.headHold = new Promise<void>((r) => (headRelease = r));
+    release();
+    await sleep(30);
+    // The hub now holds more than one batch: 300 old notices, then the rewind's marker.
+    for (let i = 0; i < 300; i++) f.hubs.publishTx("p", rec(5), g0);
+    f.hubs.rewind("p", "main", 10, historyRewound({ branch: "main", rev: 10 }), g1);
+    at.generation = g1;
+    at.head = 10;
+    at.headHold = undefined;
+    headRelease();
+    await sleep(200);
+    expect(seen).toEqual([10]);
+    expect(fiber.pollUnsafe()).toBeUndefined();
+    await Effect.runPromise(Fiber.interrupt(fiber));
+  });
 });

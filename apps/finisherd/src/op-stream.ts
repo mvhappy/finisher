@@ -149,6 +149,8 @@ export function opStream<T extends { readonly rev: number } = CommittedTx>(
       // the sliding hub dropped some, maybe a commit's only notice (#347): the head is read then.
       const lost = gapless(channel);
       let behind = false;
+      /** After a gap: the head to read the log up to once the hub is drained. */
+      let recoverTo: number | undefined;
       // The head is read before the backlog; a rewind landing in between is caught by the
       // generation check below. This first read may reopen the project; every later one is on
       // the engine open now (`onOpen`, NODE-9), and every one re-resolves it.
@@ -278,13 +280,9 @@ export function opStream<T extends { readonly rev: number } = CommittedTx>(
             behind = false;
             const h = yield* Effect.result(retryBusy(onOpen<number>(projectId, async (e) => String(await e.head(branch)))));
             if (h._tag === "Failure") ending = h.failure;
-            else if (h.success > last) {
-              // What reached the hub during the head read goes first (a rewind's marker moves
-              // `known` before the log is read: #347 review), then the log up to the head.
-              inbox = [...(yield* PubSub.takeUpTo(live, BATCH_RECORDS))];
-              while (inbox.length > 0 && fillTo === undefined && ending === undefined && out.length < BATCH_RECORDS) ending = look(inbox.shift()!);
-              if (ending === undefined) fillTo = Math.max(fillTo ?? 0, h.success);
-            }
+            // The log up to it is read once the hub is drained: what reached the hub meanwhile (a
+            // rewind's marker, records that cover it) goes first (#347 review).
+            else if (h.success > last) recoverTo = Math.max(recoverTo ?? 0, h.success);
             continue;
           }
           if (inbox.length === 0) {
@@ -301,8 +299,17 @@ export function opStream<T extends { readonly rev: number } = CommittedTx>(
               if (inbox.length === 0) stale = undefined;
               continue;
             }
+            if (recoverTo !== undefined) {
+              const now = yield* PubSub.takeUpTo(live, BATCH_RECORDS);
+              if (now.length > 0) inbox = [...now];
+              else {
+                if (recoverTo > last) fillTo = recoverTo;
+                recoverTo = undefined;
+                continue;
+              }
+            }
             // With records in hand, only what the hub holds now joins them; else wait for one.
-            const more = out.length > 0 ? yield* PubSub.takeUpTo(live, BATCH_RECORDS) : yield* PubSub.takeAll(live);
+            const more = inbox.length > 0 ? inbox : out.length > 0 ? yield* PubSub.takeUpTo(live, BATCH_RECORDS) : yield* PubSub.takeAll(live);
             if (more.length === 0) return takeBatch(out);
             inbox = [...more];
           }
