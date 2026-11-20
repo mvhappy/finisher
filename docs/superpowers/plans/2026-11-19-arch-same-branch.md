@@ -1067,7 +1067,6 @@ part: in `archiveIfFinished`, a failed restore followed by a failed branch read 
    and call `observeArchived` (may supersede conflict items of a branch that is not archived).
    **Recommend (a).**
 
-
 **Decided (design review, 2026-11-20):**
 
 1. **Fix in the store, but not with txId pinning: pin the source branch's generation.** The window is close to unreachable: a rewind needs an `AppliedLineLost` import pass (sub-project 4 §3.6.2 step 6a; leased folders only, never a sync folder) landing between the fresh plan's read and the merge's write transaction, and the winning line must put a record of the same origin root at or below `sourceUpTo`. That alone would justify closing as documented. But an exact pin already exists and costs about 50 lines, so fix it.
@@ -1191,3 +1190,36 @@ has neither the whole log, nor the project's write lock, nor time for it, so:
    before it is built (it deletes files in the project folder).
 4. A new issue (#388) for the 6D failed-commit cleanup (`removeUnreferenced`: path string compare, no
    lock against project commits, heads-only scan with `|| ctx.rerun`).
+
+## Task #375: rejections over 4,096 origins in one store transaction — tier: opus
+
+**Why.** `ReviewWorkflow.writeDrops` writes one fin-store `drop` record per 4,096 ids
+(`MAX_DROP_IDS`, enforced at decode), each its own transaction; a refusal of a later one keeps the
+earlier ones (since #355 recorded as the review's own, best effort). The owner asked to fix it.
+
+**Options.** (a) fin-store `Store::drop_many(reqs: Vec<DropReq>)` (or `DropReq.more`): one
+`write` closure appending several drop records (merge already appends several in one closure),
+one dedupe key for the call (the first record's txId? a group id like merge's `mergeId`), each
+record pinned to the same `source_generation`, all or nothing; fin-node `dropMany`; a `HistoryOp`
+`dropMany`; the engine port; `writeDrops` sends one call. Dedupe/answer: a retried group answers
+its stored records (as merge's group does); `argsHash` over the whole group. (b) A drop record
+with more ids by a new record format (rejected in #355: older readers refuse). (c) Keep as is.
+**Recommend (a)** modelled on the merge group (`merge_id_taken`, group answer). Rust in
+fin-store `history_ops/drop.rs` (+ a new module if it grows), fin-node `history.rs`, TS
+`history.ts`/`projects.ts` op tables, generated types if `DropReq` is generated (it is:
+`packages/core-types` has `DropReq.sourceGeneration`).
+
+**Decided (design review, 2026-11-20):**
+1. **(a), store-chunked, no record format change.** `Store::drop_many(DropManyReq {tx_id (group id), author, from, into, drops, undrops, dry_run, args_hash, source_generation})` -> `DropManyReport {group_id, committed}`. Not `Vec<DropReq>`: the store sorts and dedupes both lists, refuses an id in both, and cuts drops-then-undrops into `MAX_DROP_IDS` chunks itself, so the group is a pure function of the request. Bound: `MAX_DROP_GROUP_IDS = 4 * MAX_DROP_IDS` (16,384 >= `REVIEW_PLAN_MAX` 10,000), `INVALID_OP {count, max}` above it.
+2. **Group key as merge:** records `<groupId>-<n>`, dedupe on `<groupId>-1` through the one `write` closure; all records or none. No new link field or column (the group is found by txId, so older readers and followers read plain `drop` records; a follower with a prefix applies it, as a merge's).
+3. **Namespace:** in the closure `merge_id_taken(groupId)` and, per record, `merge_id_taken(<g>-<n>)` plus "no record holds `<g>-<n>`" (`IDEM_KEY_REUSED`, merge's `taken`). A later merge with mergeId `g` dedupes on `<g>-1`, finds a drop and is refused; one with mergeId `<g>-<n>` hits `taken`.
+4. **`source_generation`:** one `history::check(txn, from, g, u64::MAX)` before any append (one transaction, so one check pins every record). One `check_drop` over the whole lists before the first append (ids are disjoint across chunks, so it equals per-record checks and costs one pass).
+5. **argsHash** on the first record's intent only, over the whole request (`dropPayload` shape with both full lists). **Retry answer:** `<g>-1` found -> `same_author`, must be `Link::Drop` (else `key_reused`), `same_scope`; then `<g>-2..` while each is a drop on the same branch at `rev = first.rev + n - 1`; a count other than the request's chunk count is `IDEM_KEY_REUSED {reason: partialGroup}` (only an import rewind can cut a group).
+6. **Plumbing:** `history_ops/drop_many.rs` (drop.rs stays; `lib.rs` gets one re-export line, the only edit near u2-s1); fin-node `Call::DropMany` + `drop_many`; generated `DropManyReq`/`DropManyReport`; TS `HistoryOp` `dropMany` in `history.ts` and the `ReviewEngine.write` union, published as a merge's `committed` list. Internal only: no RPC tag, no `fin` command; public `history.drop` and its 4,096 limit unchanged.
+7. **`writeDrops`: one path, no chunked fallback.** Always `dropMany` (a small request is a group of one, `review-<ulid>-1`); fin-node is in-process, so no version skew to fall back for. `DROP_RECORD_MAX` and the chunk loop go (workflow.ts is at 597/600).
+8. **Remove #355's `recordOwnDrops` (store.ts), `keepOwn` and the `onCommitted` parameter:** nothing is kept on a refusal. `decide` calls `auditCancelled` once after the write returns. `reviewDrops` keeps reading `dropTxs` from every `decided` event, so stored `partialDrops` events still count. Audit: one `history.drop {item, count: all ids, records: n}` per call. `#afterOwnDrops`'s contiguous-rev test already fits a group.
+
+Tests (Rust): 2 and 4 chunks commit contiguous revs in one transaction; a bad id in the last chunk, a guard refusal, a stale generation, an archived target -> nothing written; retry answers the same records; other author / other argsHash / other `into` -> `IDEM_KEY_REUSED`; group id that is a merge id, `<g>-2` already taken, merge with mergeId `g` afterwards; partial group after a rewind; over the bound; id in both lists; dry run keeps nothing; drops reading (`dropped`) sees all chunks; segment export/import of a group. (TS): close-rejected and decide with >4,096 origins write one group and record every `dropTx`; a refusal leaves no drop, no decision, no audit row, no `partialDrops` event; cancellation audit rows after success; snapshot moves over a multi-record group; old `partialDrops` events still read as own.
+
+Plan changes: request is one struct, not `Vec<DropReq>`/`DropReq.more`; add the bound, the partial-group answer, the single checks, "internal only", and the #355 removals. Sequence after #355 lands.
+Escalation: none. To verify while building (not owner questions): `publishResult` and fin-node's `CommitRecord` take a record list for a non-merge op; `Effect.try` is this Effect version's name.
