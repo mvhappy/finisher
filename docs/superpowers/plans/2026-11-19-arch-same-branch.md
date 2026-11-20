@@ -802,4 +802,3 @@ Plan changes:
 - E. Spec: in sub-project 5 §8.2 (the #307 note at line 1273) replace "Nothing archives ... (a follow-up issue)" with the rule, the txId, the actor, the "no restore" argument as corrected in 4, and gap C. In sub-project 7 §5.1 and the `review-link.ts` header, say the end also runs the archive check, for `deleted` too.
 
 Escalation: none. All points are decidable from the code and the existing owner decisions. Gap C is a documented residual with a follow-up issue, not an owner decision.
-

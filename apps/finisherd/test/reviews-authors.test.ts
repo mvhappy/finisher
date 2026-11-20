@@ -82,7 +82,7 @@ interface Fixture {
 }
 
 /** A project whose `main` holds an asset and whose `shared` branch A's session made. */
-async function fixture(wrap: (e: ReviewEngine, raw: Engine) => ReviewEngine = (x) => x): Promise<Fixture> {
+async function fixture(wrap: (e: ReviewEngine, raw: Engine) => ReviewEngine = (x) => x, clock?: () => number): Promise<Fixture> {
   const root = mkdtempSync(join(tmp, "fx-"));
   mkdirSync(join(root, "sd"));
   mkdirSync(join(root, "control"));
@@ -96,7 +96,7 @@ async function fixture(wrap: (e: ReviewEngine, raw: Engine) => ReviewEngine = (x
   };
   const control = openControlStore(join(root, "control"), { serverId: "sid-1", checkpoint: false });
   controls.push(control);
-  const reviews = makeReviews(control, { engine: wrap(engineOf(e), e) });
+  const reviews = makeReviews(control, { engine: wrap(engineOf(e), e), ...(clock === undefined ? {} : { clock }) });
   const restarted = () => makeReviews(control, { engine: wrap(engineOf(e), e) });
   return { e, reviews, w: reviews.workflow, shared, commitAs, restarted };
 }
@@ -439,40 +439,130 @@ describe("archive at the last writer's end (#352)", () => {
     (JSON.parse(await f.e.opsSince("main", 0)) as CommittedTx[]).filter((r) => r.link?.kind === "branchSet").map((r) => [r.tx.txId, r.tx.author]);
 
   /**
-   * `shared` (A's `a1`) reviewed into `first`, then later into the other target, with B live so
-   * neither merge archives it; then A's `a2`, merged plainly into `other` alone; B ended.
+   * `shared` (A's `a1`) reviewed into `main` and into `other` with B live, so neither merge
+   * archives it: both items opened first, in one order, and merged in the opposite order (a
+   * controlled clock), so `createdAt` and `closedAt` disagree on the newest; then A's `a2`, merged
+   * plainly into `other` alone; B ended. `lastInto` is the target of the item closed last.
    */
-  async function twoTargets(first: "main" | "other", wrap?: (e: ReviewEngine) => ReviewEngine): Promise<Fixture> {
-    const f = await fixture(wrap);
+  async function twoTargets(lastInto: "main" | "other", wrap?: (e: ReviewEngine) => ReviewEngine): Promise<Fixture> {
+    let now = 1_800_000_000_000;
+    const f = await fixture(wrap, () => ++now);
     f.w.bindWriters(() => [B]);
     const other = (JSON.parse(await f.e.branchCreate(JSON.stringify({ txId: "b-other", author: "ann", name: "other", from: "main" }))) as { branch: BranchView }).branch.id;
     await f.commitAs(A, "a1");
-    for (const into of first === "main" ? ["main", other] : [other, "main"]) {
-      const { item } = await run(f.w.request(person, { projectId: P, source: f.shared, into, title: "Please look" }));
-      expect((await run(merge(f, item, `m-${into}`, { acceptPending: true }))).archived).toBe(false);
-      // `closedAt` orders the merged items.
-      await new Promise((r) => setTimeout(r, 5));
-    }
+    const closing = lastInto === "main" ? [other, "main"] : ["main", other];
+    const items: ReviewItem[] = [];
+    // Opened in the reverse of the closing order: the newest created is the first closed.
+    for (const into of [...closing].reverse()) items.push((await run(f.w.request(person, { projectId: P, source: f.shared, into, title: "Please look" }))).item);
+    for (const item of [...items].reverse()) expect((await run(merge(f, item, `m-${item.target}`, { acceptPending: true }))).archived).toBe(false);
+    const [first, last] = closing.map((t) => current(f, items.find((i) => i.target === t)!));
+    expect(first!.createdAt).toBeGreaterThan(last!.createdAt);
+    expect(last!.closedAt).toBeGreaterThan(first!.closedAt!);
     await f.commitAs(A, "a2");
     await f.e.merge(JSON.stringify({ txId: "plain", author: "ann", from: f.shared, into: other }));
     f.w.bindWriters(() => []);
     return f;
   }
 
-  test("the newest merged item's target decides, not the fork parent", async () => {
-    // Reviewed into `other` last, which holds everything: archived, though `main` lacks `a2`.
+  test("the target of the item merged last decides, not the newest created nor the fork parent", async () => {
+    // Merged into `other` last, which holds everything: archived, though `main` lacks `a2`.
     const writes: unknown[] = [];
-    const last = await twoTargets("main", (e) => ({ ...e, write: (p, op, payload, meta) => (op === "branchSet" && writes.push(meta), e.write(p, op, payload, meta)) }));
+    const last = await twoTargets("other", (e) => ({ ...e, write: (p, op, payload, meta) => (op === "branchSet" && writes.push(meta), e.write(p, op, payload, meta)) }));
     expect(await run(last.w.archiveFinished(P, last.shared, SA))).toBe(true);
     expect(await state(last, last.shared)).toBe("archived");
-    // Into `main` last, which lacks `a2`: kept.
-    const kept = await twoTargets("other");
+    // Merged into `main` last, which lacks `a2`: kept.
+    const kept = await twoTargets("main");
     expect(await run(kept.w.archiveFinished(P, kept.shared, SA))).toBe(false);
     expect(await state(kept, kept.shared)).not.toBe("archived");
     expect(await branchSets(kept)).toEqual([]);
     // The system's record, a `system` actor of the ended session, a guard allowing the root alone.
     expect(await branchSets(last)).toEqual([[`${SA}.end.archive`, "system:finisherd"]]);
     expect(writes).toEqual([{ actor: { kind: "system", session: SA }, guard: { allowBranches: [last.shared], denyBranches: ["main"] } }]);
+  });
+
+  /**
+   * `shared` (A's `a1`) merged into `main` with B live, B then ended; `during` runs while the end's
+   * archive write is pending (after every read before it). The archive notices are recorded.
+   */
+  async function pendingArchive(during: (f: Fixture) => Promise<void>) {
+    let f: Fixture | undefined;
+    const paused = (e: ReviewEngine): ReviewEngine => ({
+      ...e,
+      write: (p, op, payload, meta) =>
+        op === "branchSet" && String((payload as { txId?: unknown }).txId).endsWith(".end.archive") ? Effect.andThen(Effect.promise(() => during(f!)), e.write(p, op, payload, meta)) : e.write(p, op, payload, meta),
+    });
+    f = await fixture(paused);
+    f.w.bindWriters(() => [B]);
+    await f.commitAs(A, "a1");
+    const { item } = await request(f, person);
+    expect((await run(merge(f, item, "m1", { acceptPending: true }))).archived).toBe(false);
+    f.w.bindWriters(() => []);
+    const observed: Array<string | undefined> = [];
+    const observe = f.w.observeArchived.bind(f.w);
+    f.w.observeArchived = (p, b, by) => (observed.push(by), observe(p, b, by));
+    return { f, observed };
+  }
+
+  test("a commit to the root while the archive is written undoes it", async () => {
+    const { f, observed } = await pendingArchive((g) => g.commitAs(A, "a2"));
+    expect(await run(f.w.archiveFinished(P, f.shared, SA))).toBe(false);
+    expect(await state(f, f.shared)).not.toBe("archived");
+    expect(await branchSets(f)).toEqual([[`${SA}.end.archive`, "system:finisherd"], [`${SA}.end.unarchive`, "system:finisherd"]]);
+    expect(observed).toEqual([]);
+    expect(Object.keys(await plain(f))).toContain("a2");
+  });
+
+  test("a review opened for the root while the archive is written undoes it", async () => {
+    let opened: ReviewItem | undefined;
+    const { f, observed } = await pendingArchive(async (g) => void (opened = (await request(g, person)).item));
+    expect(await run(f.w.archiveFinished(P, f.shared, SA))).toBe(false);
+    expect(opened?.state).toBe("open");
+    expect(await state(f, f.shared)).not.toBe("archived");
+    expect(await branchSets(f)).toEqual([[`${SA}.end.archive`, "system:finisherd"], [`${SA}.end.unarchive`, "system:finisherd"]]);
+    expect(observed).toEqual([]);
+  });
+
+  test("two ends that both pass every read before either writes archive it once", async () => {
+    let arrived = 0;
+    let open!: () => void;
+    const barrier = new Promise<void>((r) => (open = r));
+    const both = (e: ReviewEngine): ReviewEngine => ({
+      ...e,
+      write: (p, op, payload, meta) =>
+        op === "branchSet" && String((payload as { txId?: unknown }).txId).endsWith(".end.archive")
+          ? Effect.andThen(
+              Effect.promise(() => (++arrived === 2 && open(), barrier)),
+              e.write(p, op, payload, meta),
+            )
+          : e.write(p, op, payload, meta),
+    });
+    const f = await fixture(both);
+    f.w.bindWriters(() => [B]);
+    await f.commitAs(A, "a1");
+    await f.commitAs(B, "b1");
+    const { item } = await request(f, person);
+    expect((await run(merge(f, item, "m1", { acceptPending: true }))).archived).toBe(false);
+    f.w.bindWriters(() => []);
+    const observed: Array<string | undefined> = [];
+    const observe = f.w.observeArchived.bind(f.w);
+    f.w.observeArchived = (p, b, by) => (observed.push(by), observe(p, b, by));
+    const answers = await Promise.all([run(f.w.archiveFinished(P, f.shared, SA)), run(f.w.archiveFinished(P, f.shared, SB))]);
+    expect(arrived).toBe(2);
+    expect([...answers].sort()).toEqual([false, true]);
+    expect(await state(f, f.shared)).toBe("archived");
+    expect((await branchSets(f)).map(([, author]) => author)).toEqual(["system:finisherd"]);
+    expect(observed).toEqual(["system:finisherd"]);
+  });
+
+  test("a replay of an end's archive after a person restored the root answers false and observes nothing", async () => {
+    const { f, observed } = await pendingArchive(async () => undefined);
+    expect(await run(f.w.archiveFinished(P, f.shared, SA))).toBe(true);
+    await f.e.branchSet(JSON.stringify({ txId: "ann-restore", author: "ann", branch: f.shared, archived: false }));
+    observed.length = 0;
+    // The same key: fin-store answers the stored record, and the root stays restored.
+    expect(await run(f.w.archiveFinished(P, f.shared, SA))).toBe(false);
+    expect(await state(f, f.shared)).not.toBe("archived");
+    expect(observed).toEqual([]);
   });
 
   test("a root a person archived is not written again, and the system observes no archive", async () => {
