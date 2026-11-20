@@ -5,7 +5,9 @@
 //! none. The group is a pure function of the request, so a retry finds the same records.
 //!
 //! Like a merge group (Decision 26), the store dedupes on `<groupId>-1` and a retry answers the
-//! stored group; the group id and its record ids share the merge ids' namespace. The records
+//! stored group; the group id and its record ids share the merge ids' namespace. Every record
+//! carries the request's argsHash (required), so a retry tells the group's records from an
+//! ordinary drop that took a record id `<groupId>-<n>` after them. The records
 //! carry no group field: older readers and followers read plain `drop` records, and a follower
 //! with a prefix of the group applies that prefix, as a merge's. Internal to finisherd's review
 //! workflow: no RPC and no `fin` command name it (`history.drop` keeps its one record).
@@ -41,8 +43,8 @@ pub const MAX_DROP_GROUP_IDS: usize = 4 * MAX_DROP_IDS;
 ///   [`MAX_DROP_GROUP_IDS`] together; sorted and deduplicated, drops first, then cut into
 ///   records of at most `MAX_DROP_IDS` ids;
 /// - `dry_run`: plan against the local database and keep nothing, on a follower too;
-/// - `args_hash`: the command input's hash over the whole request, stored on the first
-///   record's intent;
+/// - `args_hash`: the command input's hash over the whole request, required, stored on every
+///   record's intent (a retry tells the group's records by it);
 /// - `source_generation`: as [`crate::DropReq`]'s, checked once for the whole group.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -79,7 +81,7 @@ impl Store {
     /// Appends the `drop` records `<groupId>-<n>` dropping (and undropping) origins of `from`
     /// on `into`, in one transaction, and returns them.
     ///
-    /// Errors, in order: `INVALID_OP` (empty txId, bad `argsHash`, no id, more than
+    /// Errors, in order: `INVALID_OP` (empty txId, no or a bad `argsHash`, no id, more than
     /// [`MAX_DROP_GROUP_IDS`] ids `{count, max}`, an id in both lists `{txId}`); a retried group
     /// id answers with its records (`IDEM_KEY_REUSED` when `<groupId>-1` is another author's,
     /// holds another kind of record, another `argsHash` or another target, and `{reason:
@@ -105,7 +107,15 @@ impl Store {
 
     fn drop_group(&mut self, r: DropManyReq, chunk: usize) -> Result<DropManyReport, StoreError> {
         check_key(&r.tx_id)?;
-        check_args_hash(r.args_hash.as_deref(), &r.tx_id)?;
+        let Some(args_hash) = r.args_hash.as_deref() else {
+            return Err(
+                CoreError::new("INVALID_OP", "a drop group carries an argsHash")
+                    .with_details(json!({ "field": "argsHash", "txId": r.tx_id }))
+                    .with_fix("send the blake3 hash of the whole request as blake3:<hex>")
+                    .into(),
+            );
+        };
+        check_args_hash(Some(args_hash), &r.tx_id)?;
         let chunks = cut(&r, chunk)?;
         let first = record_id(&r.tx_id, 1);
         loop {
@@ -122,7 +132,10 @@ impl Store {
         }
     }
 
-    /// The answer to a retried group: its records as committed, `count` of them.
+    /// The answer to a retried group: its records as committed, `count` of them. A record of
+    /// the group is a `drop` on the first's branch at the next rev, by the same author, with
+    /// the request's argsHash (every record carries it): an ordinary drop that took a record
+    /// id `<g>-<n>` is never one.
     fn dropped_before(
         &self,
         r: &DropManyReq,
@@ -143,19 +156,25 @@ impl Store {
             &into,
             existing,
         )?;
+        let ours = |c: &CommittedTx| {
+            matches!(c.link.as_deref(), Some(Link::Drop { .. }))
+                && c.tx.branch == into
+                && c.tx.author == first.tx.author
+                && c.tx.args_hash == r.args_hash
+        };
+        if !ours(&first) {
+            // A `drop` under `<g>-1` that is not a group's (no or another argsHash).
+            return Err(key_reused(&first));
+        }
         let rev = first.rev;
-        let mut committed = vec![first];
-        // The rest follow the first directly on its branch; one more is read to tell a longer
-        // stored group (another request under the same id without an argsHash).
+        let mut committed = vec![first.clone()];
+        // One more is read than the request writes, to tell a longer stored group.
         while committed.len() <= count {
             let n = committed.len() + 1;
             let Some(next) = db::find_tx(&self.conn, &record_id(&r.tx_id, n))? else {
                 break;
             };
-            let follows = next.tx.branch == into
-                && next.rev == rev + n as u64 - 1
-                && matches!(next.link.as_deref(), Some(Link::Drop { .. }));
-            if !follows {
+            if next.rev != rev + n as u64 - 1 || !ours(&next) {
                 break;
             }
             committed.push(next);
@@ -300,9 +319,7 @@ fn plan(
         let id = record_id(&r.tx_id, i + 1);
         let link = Link::new_drop(from.clone(), d.clone(), u.clone())?;
         let mut draft = metadata_draft(ctx, &into, &id, &r.author, link.clone())?;
-        if i == 0 {
-            draft.intent.args_hash = r.args_hash.clone();
-        }
+        draft.intent.args_hash = r.args_hash.clone();
         let c = ctx.append(draft)?;
         // What was written reads back as the link it was built from.
         if c.link.as_deref() != Some(&link) {

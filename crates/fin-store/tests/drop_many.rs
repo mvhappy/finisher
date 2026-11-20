@@ -48,7 +48,7 @@ fn new_branch(s: &mut Store, key: &str, name: &str, from: &str) -> String {
     .id
 }
 
-/// A group `id` from `br1` into `into`.
+/// A group `id` from `br1` into `into`, with the argsHash every group carries.
 fn req(id: &str, into: &str, drops: &[String], undrops: &[String]) -> DropManyReq {
     DropManyReq {
         tx_id: id.into(),
@@ -58,9 +58,25 @@ fn req(id: &str, into: &str, drops: &[String], undrops: &[String]) -> DropManyRe
         drops: drops.to_vec(),
         undrops: undrops.to_vec(),
         dry_run: false,
-        args_hash: None,
+        args_hash: hash("aa"),
         source_generation: None,
     }
+}
+
+/// An ordinary `drop` record `id` of `drops` from `br1` into main (no argsHash).
+fn plain_drop(s: &mut Store, id: &str, drops: &[String]) -> CommittedTx {
+    s.drop(DropReq {
+        tx_id: id.into(),
+        author: "rev".into(),
+        into: MAIN.into(),
+        from: "br1".into(),
+        drops: drops.to_vec(),
+        undrops: vec![],
+        dry_run: false,
+        args_hash: None,
+        source_generation: None,
+    })
+    .unwrap()
 }
 
 fn ids(range: std::ops::Range<usize>) -> Vec<String> {
@@ -142,9 +158,9 @@ fn two_chunks_at_the_real_size_commit_contiguous_revs_in_one_write() {
         .map(|c| (c.tx.tx_id.as_str(), c.rev, lists(c).0.len()))
         .collect();
     assert_eq!(got, [("g-1", head + 1, MAX_DROP_IDS), ("g-2", head + 2, 1)]);
-    // The argsHash is on the first record's intent only; both are the reviewer's.
+    // Every record carries the group's argsHash; both are the reviewer's.
     assert_eq!(g.committed[0].tx.args_hash, hash("ab"));
-    assert_eq!(g.committed[1].tx.args_hash, None);
+    assert_eq!(g.committed[1].tx.args_hash, hash("ab"));
     assert!(
         g.committed
             .iter()
@@ -468,6 +484,16 @@ fn the_request_is_checked_before_anything_is_read() {
         ..req("g", MAIN, &ids(0..1), &[])
     };
     assert_eq!(code(s.drop_many(bad_hash)).code, "INVALID_OP");
+    // A group always carries an argsHash: a retry tells its records by it.
+    let no_hash = DropManyReq {
+        args_hash: None,
+        ..req("g", MAIN, &ids(0..1), &[])
+    };
+    let err = code(s.drop_many(no_hash));
+    assert_eq!(
+        (err.code.as_str(), &err.details["field"]),
+        ("INVALID_OP", &"argsHash".into())
+    );
     assert_eq!(tx_count(&s), before);
 }
 
@@ -537,4 +563,69 @@ fn a_follower_applies_a_prefix_of_the_group_then_the_rest() {
     assert_eq!(dropped(&f, MAIN), ids(0..4));
     assert_eq!(all_segments(&dir).len(), all_segments(&e.dir).len());
     assert!(f.verify().ok);
+}
+
+/// A retry tells the group's records from an ordinary drop that reuses a record id after them:
+/// the group's argsHash is on every record.
+#[test]
+fn a_retry_tells_its_records_from_an_ordinary_drop_after_them() {
+    let e = is::env();
+    let mut s = writer(&e, 5);
+    let r = req("g", MAIN, &ids(0..1), &[]);
+    let first = chunked(&mut s, r.clone(), 2).unwrap();
+    // An ordinary drop takes `g-2` at the next rev on the same target, by the same author.
+    let other = plain_drop(&mut s, "g-2", &ids(1..2));
+    assert_eq!(other.rev, first[0].rev + 1);
+    // The group is intact: the retry answers it.
+    assert_eq!(chunked(&mut s, r, 2).unwrap(), first);
+}
+
+/// The reverse: an import rewind cut a two-record group to its first record, and an ordinary
+/// drop then took `g-2` at the next rev. The retry is a partial group, not a group with it.
+#[test]
+fn a_cut_group_is_partial_whatever_record_took_its_place() {
+    let e = is::env();
+    let mut s = writer(&e, 5);
+    let r = req("g", MAIN, &ids(0..4), &[]);
+    let got = chunked(&mut s, r.clone(), 2).unwrap();
+    let c = Connection::open(s.db_path()).unwrap();
+    let cut = i64::try_from(got[1].rev).unwrap();
+    for table in ["txs", "drops"] {
+        c.execute(
+            &format!("DELETE FROM {table} WHERE branch = ?1 AND seq >= ?2"),
+            rusqlite::params![MAIN, cut],
+        )
+        .unwrap();
+    }
+    c.execute("DELETE FROM record_links WHERE tx_id = 'g-2'", [])
+        .unwrap();
+    let other = plain_drop(&mut s, "g-2", &ids(4..5));
+    assert_eq!(other.rev, got[1].rev);
+    let err = code(chunked(&mut s, r, 2));
+    assert_eq!(
+        (err.code.as_str(), &err.details["reason"]),
+        ("IDEM_KEY_REUSED", &"partialGroup".into())
+    );
+}
+
+/// A later record's append fails after the first was appended: the transaction rolls back
+/// and nothing of the group stays.
+#[test]
+fn a_failed_later_append_rolls_back_the_first() {
+    let e = is::env();
+    let mut s = writer(&e, 4);
+    let before = (tx_count(&s), s.head(MAIN));
+    let c = Connection::open(s.db_path()).unwrap();
+    c.execute_batch(
+        "CREATE TRIGGER fail_g2 BEFORE INSERT ON txs WHEN NEW.tx_id = 'g-2'
+         BEGIN SELECT RAISE(ABORT, 'injected'); END;",
+    )
+    .unwrap();
+    let r = req("g", MAIN, &ids(0..4), &[]);
+    assert!(chunked(&mut s, r.clone(), 2).is_err());
+    assert_eq!((tx_count(&s), s.head(MAIN)), before, "nothing written");
+    assert!(dropped(&s, MAIN).is_empty());
+    c.execute_batch("DROP TRIGGER fail_g2;").unwrap();
+    assert_eq!(chunked(&mut s, r, 2).unwrap().len(), 2);
+    assert_eq!(dropped(&s, MAIN), ids(0..4));
 }

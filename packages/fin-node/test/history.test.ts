@@ -185,7 +185,7 @@ describe("history", () => {
     await e.commit(tx("t-b1", "br1", 2, [insert(10)]));
     await e.commit(tx("t-b2", "br1", 3, [insert(20)]));
 
-    const group = { txId: "g", into: "main", from: "feature", drops: ["t-b2", "t-b1"] };
+    const group = { txId: "g", into: "main", from: "feature", drops: ["t-b2", "t-b1"], argsHash: `blake3:${"ab".repeat(32)}` };
     const planned = await json(e.dropMany(req({ ...group, dryRun: true })));
     expect(planned.groupId).toBe("g");
     expect(planned.committed.map((c: { tx: { txId: string } }) => c.tx.txId)).toEqual(["g-1"]);
@@ -198,6 +198,10 @@ describe("history", () => {
     expect((await rejection(e.merge(req({ txId: "g", from: "feature", into: "main" })))).code).toBe("IDEM_KEY_REUSED");
     const unknown = await rejection(e.dropMany(req({ ...group, txId: "h", extra: 1 })));
     expect(unknown.code).toBe("INVALID_OP");
+    // A group always carries an argsHash.
+    const { argsHash: _argsHash, ...unhashed } = group;
+    const noHash = await rejection(e.dropMany(req({ ...unhashed, txId: "h" })));
+    expect([noHash.code, noHash.details]).toMatchObject(["INVALID_OP", { field: "argsHash" }]);
   });
 
   test("a merge limited by include and sourceUpTo; the review plan (plan 5E Task 3)", async () => {
