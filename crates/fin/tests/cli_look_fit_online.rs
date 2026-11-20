@@ -57,7 +57,11 @@ fn a_default_look_on_a_4k_timeline_fits_2000_px_keeping_the_aspect() {
     let id = job["job"]["id"].as_str().expect("a job id").to_string();
     let waited = ok(fin(sd, &dir, &["wait", &id]));
     let frame = &waited["jobs"][0]["result"]["frames"][0];
-    assert_eq!((&frame["width"], &frame["height"]), (&2000.into(), &1125.into()), "{waited}");
+    assert_eq!(
+        (&frame["width"], &frame["height"]),
+        (&2000.into(), &1125.into()),
+        "{waited}"
+    );
 
     let doc = ok(fin(sd, &dir, &["look", "--at", "0", "--size", "64x36"]));
     let frame = &doc["frames"][0];
