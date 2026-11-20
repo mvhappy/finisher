@@ -252,6 +252,8 @@ AgentContextSuccess = {
 - [ ] **Step 1: Failing tests:** `batch_takes_4c_edits` (a `param.set`, `effect.add`, `caption.set-text` and `clip.trim` in one input: one commit); `batch_bindings_for_every_create` (`$trackN`, `$effectN`, `$captionN` …: each op kind that creates an id binds it); `batch_line_error_commits_nothing` (line 7 invalid: `details.line = 7`, the branch head unchanged); `batch_key_scope` (a retry with the same key and input answers the commit; with one line changed, `IDEM_KEY_REUSED`); `batchable_list_is_derived` (no hand list left: exactly the `composable` rows are accepted; `undo` in a line is `notComposable`); `batch_dry_run_delta`. Mutants: a non-composable command accepted; partial commit on a late error.
 - [ ] **Step 2: Implement.** **Step 3:** gates → PASS. **Commit** `feat(fin): batch takes every composable write`.
 
+*Design (2026-11-20): a keyed `write`, `batch` or `apply` looks its key up before planning, and a committed key is answered from the commit alone: the re-plan only shapes the echo and can never fail the call, and a line echoes a committed op's values only when the op is provably its own (its line suffix, or the only op of its kind and target); any other state-dependent value is `null` (arch §9.2), never a fresh plan's or another line's.*
+
 ### Task 4: `fin apply` with `expect.rev` — tier: opus — branch `sp7g-b4-apply`
 
 **Depends on:** Task 3.

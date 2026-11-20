@@ -230,30 +230,34 @@ pub fn plan(b: &mut Builder<'_>, cmd: &KeyframeCmd, suffix: &str) -> Result<Valu
 /// A committed keyframe write's `resolved.key`: the key its committed op names (the server
 /// stores the key form, spec §5.12.3), an insert's placeholder (`$kf0`, or `--key $k`) read
 /// through the commit's bindings. So an insert echoes the id the server minted, not the one
-/// the working copy guessed (the server never reuses the id of a removed key). A batch's
-/// keyframe lines each take their own op: every keyframe op of a commit is one keyframe line's,
-/// in line order.
-pub(super) fn echo_key(resolved: &mut Value, committed: &CommittedTx) {
-    let mut ops = (committed.tx.ops.iter())
-        .filter(|op| matches!(op, Op::KeyframeSet(_) | Op::KeyframeRemove(_)));
+/// the working copy guessed (the server never reuses the id of a removed key). Each step reads
+/// only the keyframe op it owns (`owner`, `echo_owner`): a batch line with none keeps its echo.
+pub(super) fn echo_key(resolved: &mut Value, committed: &CommittedTx, owner: &[Option<usize>]) {
+    let ops = &committed.tx.ops;
+    let own = |step: usize| {
+        (0..ops.len())
+            .filter(move |&i| owner.get(i).copied().flatten() == Some(step))
+            .map(|i| &ops[i])
+            .filter(|op| matches!(op, Op::KeyframeSet(_) | Op::KeyframeRemove(_)))
+    };
     match resolved {
         Value::Array(lines) => {
-            for line in lines {
+            for (step, line) in lines.iter_mut().enumerate() {
                 if !(line["cmd"].as_str()).is_some_and(|c| c.starts_with("keyframe.")) {
                     continue;
                 }
-                if let Some(op) = ops.next() {
+                if let Some(op) = own(step).next() {
                     keyed(&mut line["resolved"], op, committed);
                 }
             }
         }
         Value::Null => {
-            if let Some(op) = ops.next() {
+            if let Some(op) = own(0).next() {
                 keyed(resolved, op, committed);
             }
         }
         single => {
-            if let Some(op) = ops.find(|op| names_target(single, op)) {
+            if let Some(op) = own(0).find(|op| names_target(single, op)) {
                 set_key(single, op, committed);
             }
         }

@@ -524,6 +524,7 @@ fn committed_echo_finds_the_clip_by_placeholder() {
         std::slice::from_ref(&clip),
         &committed(&ops),
         None,
+        &[Some(0); 4],
     );
     assert_eq!(
         single,
@@ -542,7 +543,8 @@ fn committed_echo_finds_the_clip_by_placeholder() {
     ]);
     let asset = json!({ "cmd": "asset.add", "args": {} });
     let inputs = [asset, clip.clone(), clip];
-    echo::from_commit(&mut batch, &inputs, &committed(&ops), None);
+    let owner = super::echo_owner::derive(&ops, &inputs);
+    echo::from_commit(&mut batch, &inputs, &committed(&ops), None, &owner);
     assert_eq!(batch[0]["resolved"], planned);
     assert_eq!(
         batch[1]["resolved"],

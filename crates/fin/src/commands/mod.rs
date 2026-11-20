@@ -15,6 +15,7 @@ pub mod clip;
 pub mod diagnostics;
 pub mod drop;
 mod echo;
+mod echo_owner;
 pub mod edit;
 pub mod effect;
 pub mod eval;
@@ -365,20 +366,27 @@ pub(crate) fn input(step: &Write) -> Value {
     json!({ "cmd": cmd, "args": args })
 }
 
+/// What one step's input hashes to in `argsHash` ([`input`]): `--timeline` (the line's own,
+/// else the outer call's) and `--branch` only when given (Decision 7: an equivalent 4B call is
+/// unchanged). An explicit `--branch` names the target, so the same key on another branch is
+/// another command (review #26); the default branch is not hashed: it may move between
+/// attempts (`fin try`), and a retry then still answers from the log. Pure: a keyed run hashes
+/// its input before planning anything, to look its key up first.
+pub(crate) fn hashed_input(step: &Write, timeline: Option<&str>, branch: Option<&str>) -> Value {
+    let mut hashed = input(step);
+    if let Some(tl) = timeline {
+        hashed["timeline"] = json!(tl);
+    }
+    if let Some(branch) = branch {
+        hashed["branch"] = json!(branch);
+    }
+    hashed
+}
+
 /// Plans one write step; `n` numbers placeholders in a batch (`$clip3`), `None` for a single
 /// command (`$clip`). Returns the step's resolved values.
 pub fn plan(b: &mut Builder<'_>, step: &Write, n: Option<usize>) -> Result<Value, CoreError> {
-    let mut hashed = input(step);
-    // `--timeline` and `--branch` are hashed only when given (Decision 7: an equivalent 4B call
-    // is unchanged). An explicit `--branch` names the target, so the same key on another
-    // branch is another command (review #26); the default branch is not hashed: it may move
-    // between attempts (`fin try`), and a retry then still answers from the log.
-    if let Some(tl) = &b.timeline {
-        hashed["timeline"] = json!(tl);
-    }
-    if let Some(branch) = &b.explicit_branch {
-        hashed["branch"] = json!(branch);
-    }
+    let hashed = hashed_input(step, b.timeline.as_deref(), b.explicit_branch.as_deref());
     crate::diag::note_input(&hashed);
     b.inputs.push(hashed);
     let suffix = n.map(|n| n.to_string()).unwrap_or_default();
@@ -402,6 +410,7 @@ pub fn plan(b: &mut Builder<'_>, step: &Write, n: Option<usize>) -> Result<Value
             Value::Null
         }
     };
+    b.tag_step(b.inputs.len() - 1);
     if let Some(n) = n {
         b.tag_line(n);
         // A lenient build holds an op's validation error for the server: it names its line too.
@@ -415,6 +424,12 @@ pub fn plan(b: &mut Builder<'_>, step: &Write, n: Option<usize>) -> Result<Value
 /// Runs one write command.
 pub fn write(backend: &dyn Backend, globals: &Globals, step: Write) -> Result<Value, CoreError> {
     let mut b = Builder::new(backend, globals)?;
+    let hashed = hashed_input(
+        &step,
+        globals.timeline.as_deref(),
+        globals.branch.as_deref(),
+    );
+    b.look_up(globals, &[hashed])?;
     let resolved = plan(&mut b, &step, None)?;
     b.finish(globals, resolved)
 }
@@ -491,6 +506,15 @@ pub fn batch(backend: &dyn Backend, globals: &Globals, input: &str) -> Result<Va
         ));
     }
     let mut b = Builder::new(backend, globals)?;
+    // A keyed batch looks its key up before planning a line: a committed key is answered from
+    // its commit (Task 3 design, 2026-11-20).
+    let hashed: Vec<Value> = (steps.iter())
+        .map(|(_, _, l)| {
+            let tl = l.timeline.as_deref().or(globals.timeline.as_deref());
+            hashed_input(&l.step, tl, globals.branch.as_deref())
+        })
+        .collect();
+    b.look_up(globals, &hashed)?;
     let mut resolved = Vec::with_capacity(steps.len());
     for (n, cmd, step) in &steps {
         // An error naming its line already (a failure an earlier line held) keeps it.

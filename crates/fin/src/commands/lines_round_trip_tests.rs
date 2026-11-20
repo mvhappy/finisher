@@ -1,5 +1,6 @@
 //! `every_composable_command_round_trips` (plan 7G Task 2): each composable command's example,
-//! planned through a line and through the shell words, sends the same ops and `argsHash`.
+//! planned through a line and through the shell words, sends the same ops and `argsHash`; and
+//! each placeholder kind a line allocates is one `echo_owner` knows its command makes.
 
 use std::cell::RefCell;
 use std::path::Path;
@@ -300,6 +301,13 @@ fn batch_bindings_for_every_create() {
             assert!(
                 p.ends_with('3') && crate::commands::builder::suffixed(base, "3") == p,
                 "{cmd}: {} binds {p}, not a line-3 name",
+                op.name()
+            );
+            // A retry's echo owns it by this kind (`echo_owner`; keys by count instead).
+            let kind = crate::commands::echo_owner::root(p);
+            assert!(
+                kind == "$kf" || crate::commands::echo_owner::may_allocate(cmd).contains(&kind),
+                "{cmd}: {} allocates {kind}, not in echo_owner::may_allocate",
                 op.name()
             );
             binds.insert(op.name());

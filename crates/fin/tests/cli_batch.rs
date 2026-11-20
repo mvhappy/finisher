@@ -593,6 +593,328 @@ fn batch_retry_keyframe_line_keeps_key() {
     assert_eq!(echo["path"], "opacity", "{again}");
 }
 
+/// A keyed batch, run once and retried with the same key (also behind a leading blank line,
+/// which renumbers the retry's lines): every retry answers the first commit.
+fn keyed_twice(sd: &Path, dir: &Path, key: &str, lines: &[Value]) -> (Value, Value, Value) {
+    let args = ["--idem-key", key];
+    let first = ok(batch_in(sd, dir, &args, None, &jsonl(lines)));
+    let again = ok(batch_in(sd, dir, &args, None, &jsonl(lines)));
+    let shifted = ok(batch_in(
+        sd,
+        dir,
+        &args,
+        None,
+        &format!("\n{}", jsonl(lines)),
+    ));
+    for doc in [&again, &shifted] {
+        assert_eq!(doc["rev"], first["rev"], "{doc}");
+        assert_eq!(doc["bindings"], first["bindings"], "{doc}");
+    }
+    assert_eq!(rev(sd, dir), first["rev"]);
+    (first, again, shifted)
+}
+
+/// A nested insert's overwrite split is its own line's on a retry: a later `item.split` line
+/// echoes its own cut, not the insert's (review: echo.rs, media.rs:246).
+#[test]
+fn batch_retry_nested_insert_owns_its_splits() {
+    let Some(server) = Server::start("batch_retry_nested_insert_owns_its_splits") else {
+        return;
+    };
+    let dir = project(&server);
+    let sd = &server.sd;
+    // tl2 holds a 2 s clip, so it can be nested.
+    ok(fin(sd, &dir, &["timeline", "add", "--name", "N"]));
+    let t = ok(fin(
+        sd,
+        &dir,
+        &["--timeline", "tl2", "track", "add", "--kind", "video"],
+    ));
+    let track = t["bindings"]["$track"].as_str().unwrap().to_string();
+    ok(fin(
+        sd,
+        &dir,
+        &[
+            "clip", "insert", "--track", &track, "--at", "0", "--asset", "a2", "--dur", "2s",
+        ],
+    ));
+    let lines = [
+        line(
+            "item.insert",
+            json!({ "track": "t1", "at": "1s", "nested": "tl2", "dur": "1s" }),
+        ),
+        line("item.split", json!({ "item": "c2", "at": "6s" })),
+    ];
+    let (first, again, shifted) = keyed_twice(sd, &dir, "nested-retry", &lines);
+    assert_eq!(
+        first["resolved"][0]["resolved"]["split"]["item"], "c1",
+        "{first}"
+    );
+    assert_eq!(
+        first["resolved"][1]["resolved"]["splits"][0]["item"], "c2",
+        "{first}"
+    );
+    for doc in [&again, &shifted] {
+        for i in 0..2 {
+            let (a, b) = (
+                &doc["resolved"][i]["resolved"],
+                &first["resolved"][i]["resolved"],
+            );
+            assert_eq!(a["split"], b["split"], "line {}: {doc}", i + 1);
+            assert_eq!(a["splits"], b["splits"], "line {}: {doc}", i + 1);
+        }
+        let insert = &doc["resolved"][0]["resolved"];
+        assert_eq!(insert["at"], "1", "{doc}");
+        assert_eq!(insert["duration"], "1", "{doc}");
+    }
+}
+
+/// A retry that cannot plan an insert any more (its anchor `after:c1` is gone: a later line
+/// deleted it) still echoes that insert from its committed op, and the next insert its own.
+#[test]
+fn batch_retry_insert_whose_anchor_was_deleted() {
+    let Some(server) = Server::start("batch_retry_insert_whose_anchor_was_deleted") else {
+        return;
+    };
+    let dir = project(&server);
+    let sd = &server.sd;
+    let lines = [
+        line(
+            "clip.insert",
+            json!({ "track": "t1", "at": "after:c1", "asset": "a2", "dur": "1s", "noAudio": true }),
+        ),
+        line("clip.delete", json!({ "clip": "c1" })),
+        line(
+            "clip.insert",
+            json!({ "track": "t1", "at": "end", "asset": "a2", "in": "2s", "dur": "2s", "noAudio": true }),
+        ),
+    ];
+    let (first, again, shifted) = keyed_twice(sd, &dir, "anchor-retry", &lines);
+    assert_eq!(first["resolved"][0]["resolved"]["at"], "4", "{first}");
+    assert_eq!(first["resolved"][2]["resolved"]["in"], "2", "{first}");
+    for doc in [&again, &shifted] {
+        assert_eq!(doc["resolved"], first["resolved"], "{doc}");
+    }
+}
+
+/// A retry's re-plan that fails with a state-dependent `USAGE` (an A/V insert's automatic
+/// audio once a later line removed the audio track) is still answered from the commit.
+#[test]
+fn batch_retry_answers_commit_despite_usage() {
+    let Some(server) = Server::start("batch_retry_answers_commit_despite_usage") else {
+        return;
+    };
+    let dir = project(&server);
+    let sd = &server.sd;
+    let lines = [
+        line(
+            "clip.insert",
+            json!({ "track": "t1", "at": "end", "asset": "a1", "dur": "1s" }),
+        ),
+        line("track.remove", json!({ "track": "t2", "withItems": true })),
+    ];
+    let (first, again, shifted) = keyed_twice(sd, &dir, "usage-retry", &lines);
+    let audio = &first["resolved"][0]["resolved"]["audio"];
+    assert_eq!(audio["track"], "t2", "{first}");
+    for doc in [&again, &shifted] {
+        let insert = &doc["resolved"][0]["resolved"];
+        for k in ["at", "duration", "in", "out", "mode", "track", "asset"] {
+            assert_eq!(insert[k], first["resolved"][0]["resolved"][k], "{k}: {doc}");
+        }
+        assert_eq!(insert["audio"]["track"], "t2", "{doc}");
+    }
+}
+
+/// A line that is not provably the owner of a committed op echoes `null` for what the op
+/// would tell: two `transition.set` lines, the first updating a transition (no new id), the
+/// second adding one: the commit's one new transition may be either line's once blank lines
+/// may have moved, so neither line names it.
+#[test]
+fn batch_retry_ambiguous_op_is_null() {
+    let Some(server) = Server::start("batch_retry_ambiguous_op_is_null") else {
+        return;
+    };
+    let dir = project(&server);
+    let sd = &server.sd;
+    for _ in 0..2 {
+        ok(fin(
+            sd,
+            &dir,
+            &[
+                "clip", "insert", "--track", "t1", "--at", "end", "--asset", "a2", "--in", "4s",
+                "--dur", "2s",
+            ],
+        ));
+    }
+    ok(fin(
+        sd,
+        &dir,
+        &[
+            "transition",
+            "set",
+            "--between",
+            "c2",
+            "c3",
+            "--dur",
+            "0.5s",
+        ],
+    ));
+    let lines = [
+        line(
+            "transition.set",
+            json!({ "between": ["c2", "c3"], "dur": "1s" }),
+        ),
+        line(
+            "transition.set",
+            json!({ "between": ["c3", "c4"], "dur": "1s" }),
+        ),
+    ];
+    let (first, again, shifted) = keyed_twice(sd, &dir, "ambiguous-retry", &lines);
+    assert_eq!(
+        first["resolved"][0]["resolved"]["transitions"][0]["updated"], true,
+        "{first}"
+    );
+    assert!(
+        first["resolved"][1]["resolved"]["transitions"][0]["id"].is_string(),
+        "{first}"
+    );
+    for doc in [&again, &shifted] {
+        for i in 0..2 {
+            let t = &doc["resolved"][i]["resolved"]["transitions"];
+            assert!(t.is_null(), "line {}: {doc}", i + 1);
+        }
+    }
+}
+
+/// Two `transition.set` lines that each add a transition: each echoes its own on a retry.
+#[test]
+fn batch_retry_two_transition_sets() {
+    let Some(server) = Server::start("batch_retry_two_transition_sets") else {
+        return;
+    };
+    let dir = project(&server);
+    let sd = &server.sd;
+    for _ in 0..2 {
+        ok(fin(
+            sd,
+            &dir,
+            &[
+                "clip", "insert", "--track", "t1", "--at", "end", "--asset", "a2", "--in", "4s",
+                "--dur", "2s",
+            ],
+        ));
+    }
+    let lines = [
+        line(
+            "transition.set",
+            json!({ "between": ["c2", "c3"], "dur": "1s" }),
+        ),
+        line(
+            "transition.set",
+            json!({ "between": ["c3", "c4"], "dur": "1s" }),
+        ),
+    ];
+    let (first, again, shifted) = keyed_twice(sd, &dir, "transitions-retry", &lines);
+    for doc in [&again, &shifted] {
+        for i in 0..2 {
+            let (a, b) = (
+                &doc["resolved"][i]["resolved"],
+                &first["resolved"][i]["resolved"],
+            );
+            assert_eq!(a["transitions"], b["transitions"], "line {}: {doc}", i + 1);
+        }
+    }
+}
+
+/// Two `caption.import` lines: each echoes where its own captions start on a retry.
+#[test]
+fn batch_retry_two_caption_imports() {
+    let fonts = FontServer::start();
+    let bytes = fin_testfonts::test_sans();
+    let url = fonts.serve("sans.ttf", &bytes);
+    let catalog = fontserver::catalog_json(
+        "2026.11.1",
+        &[CatalogFile {
+            id: "sans",
+            family: "Test Sans",
+            weight: 400,
+            bytes: &bytes,
+            url,
+        }],
+        &["sans"],
+    );
+    let Some(f) = fontserver::start("batch_retry_two_caption_imports", &catalog) else {
+        return;
+    };
+    let dir = project(&f.server);
+    let sd = &f.server.sd;
+    let words = json!([{ "text": "Hello", "start": 0, "end": 0.5 }]);
+    std::fs::write(dir.join("w.json"), words.to_string()).unwrap();
+    ok(fin(sd, &dir, &["track", "add", "--kind", "caption"]));
+    ok(fin(
+        sd,
+        &dir,
+        &[
+            "style",
+            "add",
+            "--name",
+            "S",
+            "--set",
+            "text.family=Test Sans",
+            "--set",
+            "text.weight=400",
+        ],
+    ));
+    let import = |at: &str| {
+        line(
+            "caption.import",
+            json!({ "track": "t3", "words": "w.json", "style": "st1", "at": at }),
+        )
+    };
+    let lines = [import("1s"), import("6s")];
+    let (first, again, shifted) = keyed_twice(sd, &dir, "captions-retry", &lines);
+    assert_eq!(first["resolved"][1]["resolved"]["at"], "6", "{first}");
+    for doc in [&again, &shifted] {
+        for i in 0..2 {
+            let (a, b) = (
+                &doc["resolved"][i]["resolved"],
+                &first["resolved"][i]["resolved"],
+            );
+            assert_eq!(a["at"], b["at"], "line {}: {doc}", i + 1);
+        }
+    }
+}
+
+/// A keyed retry with a line changed is `IDEM_KEY_REUSED`, also when the changed line would
+/// not even plan (a bad `--interp`, `USAGE` at planning): the key is looked up first.
+#[test]
+fn batch_retry_changed_line_is_reused_before_planning() {
+    let Some(server) = Server::start("batch_retry_changed_line_is_reused_before_planning") else {
+        return;
+    };
+    let dir = project(&server);
+    let sd = &server.sd;
+    let key = |interp: &str| {
+        line(
+            "keyframe.set",
+            json!({ "item": "c1", "path": "opacity", "at": "1s", "value": 0.5, "interp": interp }),
+        )
+    };
+    let args = ["--idem-key", "changed-retry"];
+    let marker = line("marker.add", json!({ "at": "1s", "label": "m" }));
+    let first = ok(batch_in(
+        sd,
+        &dir,
+        &args,
+        None,
+        &jsonl(&[marker.clone(), key("hold")]),
+    ));
+    let r = batch_in(sd, &dir, &args, None, &jsonl(&[marker, key("bogus")]));
+    assert_eq!(r.code, 3, "{}", r.stdout);
+    assert_eq!(r.json["error"]["code"], "IDEM_KEY_REUSED", "{}", r.stdout);
+    assert_eq!(rev(sd, &dir), first["rev"]);
+}
+
 #[test]
 fn server_tests_ran_or_explicitly_skipped() {
     support::server_tests_ran_or_explicitly_skipped();
