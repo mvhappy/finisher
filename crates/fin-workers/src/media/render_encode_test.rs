@@ -619,7 +619,13 @@ fn vt_hang_falls_back_none_left() {
     let rg = range(1);
     let size = Size::new(64, 64);
     let cfg = export_config(t, size, rg.rate, RenderPurpose::Export).unwrap();
-    let m = mux(&j.job, &rg, None);
+    let plan = [QualifiedEncoder {
+        codec: VideoCodec::H264,
+        ..qualified("videotoolbox")
+    }];
+    let mut m = mux(&j.job, &rg, None);
+    // The hardware fake is the plan's (a pass on unlisted hardware is refused, `vouch`).
+    m.qualified = &plan;
     let mut src = Pattern::new(size, rg.frames);
     src.flat = true;
     let e = export(
