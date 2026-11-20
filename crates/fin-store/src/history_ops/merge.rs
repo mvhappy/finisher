@@ -139,7 +139,7 @@ fn state_of(conn: &rusqlite::Connection, id: &str) -> Result<BranchState, StoreE
 }
 
 /// `INVALID_OP` for an `include` of more than [`MAX_INCLUDE`] ids.
-fn check_include(include: Option<&[String]>) -> Result<(), StoreError> {
+pub(crate) fn check_include(include: Option<&[String]>) -> Result<(), StoreError> {
     let n = include.map_or(0, <[String]>::len);
     if n <= MAX_INCLUDE {
         return Ok(());

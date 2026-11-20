@@ -4,11 +4,19 @@
 //! never disagree on a status. A read: it plans inside a transaction that is rolled back
 //! (IMMEDIATE, as a dry run's, `crate::write`), with no read-only, lease or guard check, so it
 //! works on a follower; the heads it reports are read in the same transaction.
+//!
+//! An `include` (arch D42, #307) plans the merge a per-author review item would make: the
+//! origins left out are `excluded`/`NOT_INCLUDED`, and what depends on them `dependsOnSkipped`,
+//! as the merge with the same `include` reports them (`MergeLimits.include`, the merge's
+//! `MAX_INCLUDE` check).
+
+use std::collections::BTreeSet;
 
 use fin_core::history::{MergeLimits, ReviewEntry, plan_merge_limited};
 use rusqlite::{Transaction, TransactionBehavior};
 
 use super::SqlLog;
+use super::merge::check_include;
 use crate::branch::index;
 use crate::wire::{ReviewHead, ReviewPlan};
 use crate::{Store, StoreError, branch_not_found, refresh};
@@ -23,7 +31,19 @@ impl Store {
     /// Errors: `BRANCH_NOT_FOUND`; `INVALID_OP` (a branch into itself, no common history);
     /// what the log's reads fail with. Archived branches are planned like any.
     pub fn review_plan(&self, from: &str, into: &str) -> Result<ReviewPlan, StoreError> {
-        self.review_plan_capped(from, into, REVIEW_PLAN_MAX)
+        self.review_plan_including(from, into, None)
+    }
+
+    /// [`Store::review_plan`] of a merge limited to the origin roots `include` (when given; at
+    /// most `MAX_INCLUDE`, else `INVALID_OP {field: include}` before anything is read).
+    pub fn review_plan_including(
+        &self,
+        from: &str,
+        into: &str,
+        include: Option<&[String]>,
+    ) -> Result<ReviewPlan, StoreError> {
+        check_include(include)?;
+        self.plan_capped(from, into, include, REVIEW_PLAN_MAX)
     }
 
     /// [`Store::review_plan`] holding at most `cap` entries and conflicts (tests).
@@ -32,6 +52,16 @@ impl Store {
         &self,
         from: &str,
         into: &str,
+        cap: usize,
+    ) -> Result<ReviewPlan, StoreError> {
+        self.plan_capped(from, into, None, cap)
+    }
+
+    fn plan_capped(
+        &self,
+        from: &str,
+        into: &str,
+        include: Option<&[String]>,
         cap: usize,
     ) -> Result<ReviewPlan, StoreError> {
         // Rolled back on drop: planning may fill derived rows, which a replay computes again.
@@ -56,7 +86,11 @@ impl Store {
                 truncated = true;
             }
         };
-        let none = MergeLimits::default();
+        let include: Option<BTreeSet<String>> = include.map(|i| i.iter().cloned().collect());
+        let limits = MergeLimits {
+            include: include.as_ref(),
+            source_up_to: None,
+        };
         let plan = plan_merge_limited(
             &log,
             &from,
@@ -64,7 +98,7 @@ impl Store {
             "",
             "review",
             true,
-            none,
+            limits,
             Some(&mut sink),
         )?;
         let mut conflicts = plan.conflicts;
