@@ -356,11 +356,7 @@ export const serve = ({
       const agentClock = credentialOptions?.clock === undefined ? systemClock : { now: credentialOptions.clock };
       const agentIds = systemIds(agentClock);
       const agentStore = new AgentStore(Context.get(control, ControlStoreTag), serverData, agentClock, agentIds);
-      const sessionCredentials = new SessionCredentials({
-        store: agentStore,
-        credentials,
-        revoke: { ...revokeDeps, revoke: (ref) => credentials.markEnded(ref, "owner") },
-      });
+      const sessionCredentials = new SessionCredentials({ store: agentStore, credentials, revoke: { ...revokeDeps, revoke: (ref) => credentials.markEnded(ref, "owner") } });
       sessionCredentials.drain();
       engine.admit(agentJobPolicy(agentStore)); // 7G Task 13: a plan session's jobs only read
       // A revocation lost before it was written (a busy store, then a crash) is done now.

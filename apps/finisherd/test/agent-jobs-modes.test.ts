@@ -246,7 +246,8 @@ describe("sessions on a server", () => {
     const feed = ok<{ state: string; cached?: boolean; job?: string }>(await client.call("media.pcm", { projectId, asset, recipe: "pcm16m" }));
     expect(feed).toMatchObject({ state: "ready" });
     expect(feed.cached).toBeUndefined();
-    expect((await waitJob(client, feed.job!)).owner).toMatchObject({ kind: "agent", id: s.id });
+    expect(typeof feed.job).toBe("string");
+    expect(await waitJob(client, feed.job!)).toMatchObject({ kind: "media.pcm", owner: { kind: "agent", id: s.id } });
     // No proxy exists for this audio-only project (the proxy first-use finds nothing to proxy):
     // the look draws from the original.
     const look = jobOf(await client.call("media.look", { projectId, at: ["1"], wait: false }));

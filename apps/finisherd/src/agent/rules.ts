@@ -65,6 +65,8 @@ import { globMatch } from "./glob.ts";
 import type { Role } from "./roles.ts";
 import type { LocalRule, RuleStore } from "./rule-store.ts";
 import { managedRules, type ProjectRules, projectRules, userRules } from "./trust.ts";
+/** The long-render rule's minutes (7G Task 13), re-exported for the handlers' policy list. */
+export { renderMinutes } from "./render-minutes.ts";
 
 export type Layer = RuleLayer;
 export type RuleOutcome = { readonly effect: "allow" } | { readonly effect: "deny"; readonly rule: Rule; readonly layer: Layer } | { readonly effect: "ask"; readonly rule: Rule; readonly layer: Layer };
