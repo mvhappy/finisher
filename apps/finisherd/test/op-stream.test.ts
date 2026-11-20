@@ -212,3 +212,44 @@ describe("a closed project (NODE-9)", () => {
   }, 60_000);
 });
 
+
+describe("after a rebuild, and a lost notice (#347)", () => {
+  const rebuilt = (f: ReturnType<typeof fakeStream>, incarnation: string) =>
+    f.hubs.endAll("p", 1, (b) => historyRewound({ branch: b, rev: 1, reason: "REBUILT" }), { incarnation });
+
+  test("after a rebuild it passed, a record of a later rewind it has no marker for ends it before the record", async () => {
+    const at = { generation: { incarnation: "a", n: 0 }, head: 0 };
+    const f = fakeStream(at);
+    await sleep(50);
+    rebuilt(f, "b");
+    at.generation = { incarnation: "b", n: 0 };
+    at.head = 2;
+    f.hubs.publishTx("p", rec(1), { incarnation: "b", n: 0 });
+    f.hubs.publishTx("p", rec(2), { incarnation: "b", n: 0 });
+    await sleep(80);
+    expect(f.seen).toEqual([1, 2]);
+    // Rev 3 of the history after a rewind (b/1) whose marker has not come.
+    f.hubs.publishTx("p", rec(3), { incarnation: "b", n: 1 });
+    expect(await f.ended()).toMatchObject({ code: "HISTORY_REWOUND", details: { reason: "GENERATION" } });
+    expect(f.seen).toEqual([1, 2]);
+  });
+
+  test("the first read after a rebuild pins its generation: a rewind it already read does not end it", async () => {
+    const at = { generation: { incarnation: "a", n: 0 }, head: 0 };
+    const f = fakeStream(at);
+    await sleep(50);
+    rebuilt(f, "b");
+    at.generation = { incarnation: "b", n: 1 };
+    at.head = 2;
+    f.hubs.publishTx("p", rec(1), { incarnation: "b", n: 1 });
+    f.hubs.publishTx("p", rec(2), { incarnation: "b", n: 1 });
+    await sleep(80);
+    f.hubs.rewind("p", "main", 5, historyRewound({ branch: "main", rev: 5 }), { incarnation: "b", n: 1 });
+    at.head = 3;
+    f.hubs.publishTx("p", rec(3), { incarnation: "b", n: 1 });
+    await sleep(80);
+    expect(f.seen).toEqual([1, 2, 3]);
+    await Effect.runPromise(Fiber.interrupt(f.fiber));
+  });
+
+});

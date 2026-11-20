@@ -38,7 +38,7 @@ import { rulesHandlers } from "./agent/rules-rpc.ts";
 import { SavedPrompts } from "./agent/saved-prompts.ts";
 import { savedPromptHandlers } from "./agent/saved-prompts-rpc.ts";
 import { AgentRuntimeTag } from "./agent/wiring.ts";
-import { agentBranchLimitsExcept } from "./chain/policy.ts";
+import { agentBranchLimitsExcept, whoamiAuthor } from "./chain/policy.ts";
 import { protectedBranches } from "./chain/protected.ts";
 import { Fonts } from "./fonts.ts";
 import { hooksHandlers } from "./hooks/rpc.ts";
@@ -273,7 +273,7 @@ export const HandlersLive = FinRpcs.toLayer(
           "auth.whoami",
           Effect.sync(() => {
             const principal = principalOf(options);
-            return { principal, ...defaultBranchOf(principal) };
+            return { principal, ...defaultBranchOf(principal), ...whoamiAuthor(principal, hooks) };
           }),
         ),
       "auth.revokeSelf": (_, options) => {
