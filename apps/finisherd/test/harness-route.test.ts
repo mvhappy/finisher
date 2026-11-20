@@ -80,7 +80,7 @@ async function listen(
 ): Promise<Get> {
   const scope = Effect.runSync(Scope.make());
   scopes.push(scope);
-  const wiring = mediaWiring({ cache: undefined } as never, { onDrop: () => {} } as never, (m) => logs.push(m), undefined, harness);
+  const wiring = mediaWiring({ cache: undefined } as never, { onDrop: () => {} } as never, (m) => logs.push(m), undefined, undefined, harness);
   let port = 0;
   const policy = kind === "loopback" ? loopbackPolicy(() => port, () => []) : remotePolicy(() => port);
   const built = await Effect.runPromise(

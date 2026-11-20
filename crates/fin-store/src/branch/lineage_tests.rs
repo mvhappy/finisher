@@ -442,3 +442,81 @@ fn store_log_windows() {
     assert_eq!(s.log(MAIN, None, 100).unwrap().records.len(), 5);
     assert!(s.log("nope", None, 1).is_err());
 }
+
+/// Gitea #47: `diffs::fill` reads a page of rows at a time, never the whole branch, and gives
+/// exactly what a full replay gave: every diff and every snapshot at a multiple of
+/// `SNAPSHOT_EVERY` below the seed, the seed's own row dropped, rows above it untouched.
+#[test]
+fn a_paged_fill_matches_the_full_replay() {
+    let (_tmp, mut s) = store();
+    let (n, seed) = (430, 417);
+    main_with(&mut s, n);
+    let rows = |c: &Connection, sql: &str| -> Vec<(i64, String)> {
+        let mut st = c.prepare(sql).unwrap();
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    let diffs = "SELECT seq, diff FROM txs WHERE branch = 'main' ORDER BY seq";
+    let snaps = "SELECT seq, json FROM snapshots WHERE branch = 'main' ORDER BY seq";
+    let (want_diffs, want_snaps) = (rows(&s.conn, diffs), rows(&s.conn, snaps));
+    assert_eq!(want_diffs.len(), n as usize);
+    assert!(
+        want_snaps.iter().any(|(q, _)| *q == 400),
+        "{:?}",
+        want_snaps.len()
+    );
+    // As a rebuild seeded from a folder snapshot at `seed` leaves it.
+    let at_seed = state_at(&s.conn, MAIN, seed).unwrap();
+    s.conn
+        .execute_batch(&format!(
+            "UPDATE txs SET diff = 'null' WHERE branch = 'main' AND seq <= {seed};
+             DELETE FROM snapshots WHERE branch = 'main' AND seq > 0 AND seq <= {seed};"
+        ))
+        .unwrap();
+    db::insert_snapshot(&s.conn, MAIN, seed, &at_seed).unwrap();
+    crate::diffs::set_pending(&s.conn, MAIN, seed).unwrap();
+    crate::diffs::fill_paged(&s.conn, MAIN, 7).unwrap();
+    assert_eq!(crate::diffs::pending(&s.conn, MAIN).unwrap(), None);
+    assert_eq!(rows(&s.conn, diffs), want_diffs);
+    assert_eq!(rows(&s.conn, snaps), want_snaps);
+}
+
+/// Review of #47: a gap in seqs wider than a page leaves a page empty; `fill_paged` reads on
+/// past it and gives what one unpaged read gives.
+#[test]
+fn a_paged_fill_reads_past_a_gap() {
+    let (_tmp, mut s) = store();
+    main_with(&mut s, 40);
+    s.conn
+        .execute(
+            "DELETE FROM txs WHERE branch = 'main' AND seq BETWEEN 10 AND 20",
+            [],
+        )
+        .unwrap();
+    let diffs = |c: &Connection| -> Vec<(i64, String)> {
+        let mut st = c
+            .prepare("SELECT seq, diff FROM txs WHERE branch = 'main' ORDER BY seq")
+            .unwrap();
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    let fill = |page: u64| {
+        s.conn
+            .execute(
+                "UPDATE txs SET diff = 'null' WHERE branch = 'main' AND seq <= 37",
+                [],
+            )
+            .unwrap();
+        crate::diffs::set_pending(&s.conn, MAIN, 37).unwrap();
+        crate::diffs::fill_paged(&s.conn, MAIN, page).unwrap();
+        assert_eq!(crate::diffs::pending(&s.conn, MAIN).unwrap(), None);
+        diffs(&s.conn)
+    };
+    let whole = fill(u64::MAX);
+    assert!(whole.iter().all(|(_, d)| d != "null"), "{whole:?}");
+    assert_eq!(fill(3), whole);
+}

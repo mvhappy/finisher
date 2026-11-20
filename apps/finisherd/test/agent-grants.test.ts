@@ -25,7 +25,7 @@ import { exitCodeOf } from "../src/console/exit-codes.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { finError } from "../src/errors.ts";
 import { AgentServer, code, open } from "./support/agent-server.ts";
-import { addAsset, commit, confirmed, type Exit as WireExit, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
+import { addAsset, commit, confirmed, type Exit as WireExit, insert, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 
 let dir: string;
 
@@ -394,6 +394,33 @@ describe("on a server", () => {
     expect(code(again)).toBe("APPROVAL_PENDING");
     expect(details(again)!.approval).not.toBe(approvalId);
     expect(await head(local, projectId, root)).toBe(before + 1);
+  });
+
+  test("a grant survives a moved base (arch D41, #304): a co-writer commits between the ask and the retry; the retry at the new head answers the open card, then uses the grant once", async () => {
+    const { local, owner, projectId, session, a } = await setUp();
+    const root = session.rootBranch!;
+    ok(await confirmed(owner, "agent.rules.add", { effect: "ask", command: "rpc:tx.commit", sessionId: session.id }));
+    const at = async (base: number) => commit(a, projectId, { ...tx(id(), base, [insert(0)]), branch: root });
+    const base = await head(local, projectId, root);
+    const first = await at(base);
+    expect(code(first)).toBe("APPROVAL_PENDING");
+    const approvalId = String(details(first)!.approval);
+    // Another writer commits on the branch: the head moves past the agent's base.
+    ok(await commit(local, projectId, { ...tx(id(), base, [addAsset("$b")]), branch: root }));
+    const moved = await head(local, projectId, root);
+    expect(moved).toBe(base + 1);
+    // Retried at the new head while the card is open: the same card, not a second one.
+    const waiting = await at(moved);
+    expect(code(waiting)).toBe("APPROVAL_PENDING");
+    expect(details(waiting)!.approval).toBe(approvalId);
+    expect(server.core.store.approvals(session.id).filter((x) => x.decision === undefined)).toHaveLength(1);
+    ok(await answer(owner, approvalId, "allow"));
+    // Allowed, and retried at the head again: the grant covers it, once.
+    const done = await at(moved);
+    expect(code(done)).toBeUndefined();
+    expect(await head(local, projectId, root)).toBe(moved + 1);
+    expect(server.core.store.approval(approvalId)!.consumedAt).toBeTypeOf("number");
+    expect(code(await at(moved + 1))).toBe("APPROVAL_PENDING");
   });
 
   test("grant_survives_no_crash_double: a crash between consume and commit loses the grant; the retry asks again, one commit in all", async () => {

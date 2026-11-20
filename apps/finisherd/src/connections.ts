@@ -18,7 +18,7 @@
 //   interrupts fibers; closing the socket ends the protocol's per-socket scope, so the link
 //   `protocol.ts` registers here closes it.
 import type { AgentMatch, Lineage, UnverifiedPeer } from "./agent/cli-lineage.ts";
-import type { FinError } from "@finisher/contracts";
+import type { FinError, ProtocolRange } from "@finisher/contracts";
 import { Context } from "effect";
 import { ANONYMOUS, isProved, type Principal } from "./principal.ts";
 
@@ -62,6 +62,8 @@ export interface Connection {
   readonly openedAt: number;
   principal: Principal;
   hello?: Hello | undefined;
+  /** Set by a hello whose protocol range did not meet the server's: the next prove fails (arch D39). */
+  mismatch?: { readonly serverRange: ProtocolRange; readonly clientRange: ProtocolRange } | undefined;
   failures: number;
   /** As the audit shows it (`pid`, `sid`): its start is kept apart, in `peerStart`. */
   peer?: Peer;

@@ -21,7 +21,7 @@
 import type { Node } from "@finisher/contracts";
 import { type HookContextItem, hookContextBlock } from "../hook-context.ts";
 import { summaryMessage } from "./compact.ts";
-import type { ModelMessage, ToolCall } from "./request.ts";
+import type { ImageRef, ModelMessage, ToolCall, ToolImages } from "./request.ts";
 
 /** A `hookContext` notice's item as written (`texts` kept only when it is a list of strings). */
 function contextItem(v: unknown): HookContextItem | undefined {
@@ -60,7 +60,7 @@ export function boundOutput(output: unknown, max: number): unknown {
   return { truncated: true, bytes, head: Buffer.from(text, "utf8").subarray(0, max).toString("utf8") };
 }
 
-type Slot = { readonly call: ToolCall; readonly index?: number; readonly content?: string };
+type Slot = { readonly call: ToolCall; readonly index?: number; readonly content?: string; images?: ToolImages };
 interface Reply {
   /** The run whose model call this is. */
   readonly run: string;
@@ -69,8 +69,24 @@ interface Reply {
   reasoning?: unknown[];
 }
 
-/** The conversation of a session's nodes (user prompts, replies, tool calls and results). */
-export function historyFromNodes(nodes: ReadonlyArray<Node>, limits: CutLimits): ModelMessage[] {
+/** A `toolImages` notice's frames as written (arch D52), or undefined when it is not one. */
+function imagesOf(v: unknown): { providerId: string; images: ToolImages } | undefined {
+  const t = v as { providerId?: unknown; label?: unknown; images?: unknown } | undefined;
+  if (typeof t?.providerId !== "string" || typeof t.label !== "string" || !Array.isArray(t.images)) return undefined;
+  const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : 0);
+  const refs: ImageRef[] = t.images.flatMap((r) => {
+    const i = r as Record<string, unknown> | null;
+    return i !== null && typeof i.file === "string" && typeof i.hash === "string" ? [{ n: num(i.n), file: i.file, width: num(i.width), height: num(i.height), bytes: num(i.bytes), hash: i.hash }] : [];
+  });
+  return { providerId: t.providerId, images: { label: t.label, refs } };
+}
+
+/**
+ * The conversation of a session's nodes (user prompts, replies, tool calls and results). With
+ * `images` (a model that takes them), a result's frames come back from its `toolImages` notice
+ * as references; without, results are text only.
+ */
+export function historyFromNodes(nodes: ReadonlyArray<Node>, limits: CutLimits, opts: { readonly images?: boolean } = {}): ModelMessage[] {
   const out: ModelMessage[] = [];
   /** The run of each message of `out` (`""`: a summary, of no run). */
   const runs: string[] = [];
@@ -124,7 +140,9 @@ export function historyFromNodes(nodes: ReadonlyArray<Node>, limits: CutLimits):
         ...(calls.length === 0 ? {} : { toolCalls: calls.map((s) => s.call) }),
         ...(r.reasoning === undefined ? {} : { reasoning: r.reasoning }),
       }, r.run);
-      for (const s of calls) put({ role: "tool", toolCallId: s.call.id, content: s.content ?? results.get(s.call.id) ?? INTERRUPTED_RESULT }, r.run);
+      for (const s of calls) {
+        put({ role: "tool", toolCallId: s.call.id, content: s.content ?? results.get(s.call.id) ?? INTERRUPTED_RESULT, ...(s.images === undefined ? {} : { images: s.images }) }, r.run);
+      }
     }
     pending = [];
   };
@@ -152,6 +170,12 @@ export function historyFromNodes(nodes: ReadonlyArray<Node>, limits: CutLimits):
         flush();
         break;
       case "notice": {
+        // A result's frames belong to its own call: the newest one with the id (a later reply may reuse it).
+        const shown = opts.images === true ? imagesOf(p.toolImages) : undefined;
+        if (shown !== undefined) {
+          const slot = [reply as Reply | null, ...[...pending].reverse()].flatMap((r) => (r === null ? [] : [...r.slots].reverse())).find((x) => x.call.id === shown.providerId);
+          if (slot !== undefined) slot.images = shown.images;
+        }
         const item = contextItem(p.hookContext);
         if (item !== undefined) context.push({ run, item });
         const taken = (p.steersTaken as { count?: unknown } | undefined)?.count;

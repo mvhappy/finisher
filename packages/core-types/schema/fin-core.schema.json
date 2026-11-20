@@ -3670,7 +3670,7 @@
         },
         {
           "const": "data",
-          "description": "The command returned data, or a dry run validated its transaction.",
+          "description": "The command returned data, a dry run validated its transaction, or the transaction had\nno ops (a no-op: nothing was committed).",
           "type": "string"
         }
       ]
@@ -7505,7 +7505,7 @@
       "oneOf": [
         {
           "const": "pluginData",
-          "description": "The caller's plugin data directory (spec §5.1): `<server-data>/plugins/data/<id>/<projectId|_>/`\nfor uniform `person`/`system` rights, else `plugins/authdata/<id>/<projectId|_>/<authorityKey>/`.\n`workspace` is not in v1.",
+          "description": "The caller's plugin data directory (spec §5.1):\n`<server-data>/plugins/pdata/<id>/<projectId|_>/<holder>/`, one per holder (arch D53).\n`workspace` is not in v1.",
           "type": "string"
         }
       ]
@@ -15899,6 +15899,171 @@
       ],
       "description": "A parameter value: finite numbers round-trip bit for bit through stored JSON (serde_json's\n`float_roundtrip`). Times, rationals, colours (`#rrggbb[aa]`) and enum values are text; an\nasset reference is `{\"asset\": id}`, so every id a value carries is found without the\nregistry (plan 4C Decision 24)."
     },
+    "PatchKind": {
+      "description": "The kinds of entity a patch upserts or removes, in the order a patch lists them.",
+      "enum": [
+        "asset",
+        "bin",
+        "style",
+        "timeline",
+        "track",
+        "item"
+      ],
+      "type": "string"
+    },
+    "PatchProject": {
+      "description": "The project's own fields: a `Project` without its assets, bins and styles (entities of their\nown) and with its timelines as ids, the main one first.",
+      "properties": {
+        "fonts": {
+          "$ref": "#/$defs/Fonts"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "rate": {
+          "$ref": "#/$defs/Rational"
+        },
+        "schemaVersion": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "timelines": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "schemaVersion",
+        "rate",
+        "timelines"
+      ],
+      "type": "object"
+    },
+    "PatchRecord": {
+      "description": "One committed record as a patch (`patches.subscribe`'s element): `rev` and `txId` let a\nclient match its own commit; `branch` is the branch that holds the record (an ancestor's\nbelow a fork, as `CommittedTx.tx.branch`); `kind` is the record's kind, omitted for an\n`edit`. A `resync` record carries no values: its patch was too large to send, and the\nclient reads `snapshot.get` instead. Empty parts are omitted.",
+      "properties": {
+        "author": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/RecordKind"
+        },
+        "project": {
+          "$ref": "#/$defs/PatchProject"
+        },
+        "removes": {
+          "items": {
+            "$ref": "#/$defs/Removed"
+          },
+          "type": "array"
+        },
+        "resync": {
+          "type": "boolean"
+        },
+        "rev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "txId": {
+          "type": "string"
+        },
+        "upserts": {
+          "items": {
+            "$ref": "#/$defs/Upsert"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "rev",
+        "txId",
+        "author",
+        "branch"
+      ],
+      "type": "object"
+    },
+    "PatchTimeline": {
+      "description": "A `Timeline` without its tracks (the upsert lists their ids): the same fields, the same JSON.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "markers": {
+          "items": {
+            "$ref": "#/$defs/Marker"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "rate": {
+          "$ref": "#/$defs/Rational"
+        },
+        "resolution": {
+          "$ref": "#/$defs/Resolution"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "rate",
+        "resolution"
+      ],
+      "type": "object"
+    },
+    "PatchTrack": {
+      "description": "A `Track` without its items (the upsert lists their ids): the same fields, the same JSON.",
+      "properties": {
+        "gain": {
+          "description": "Decibels.",
+          "format": "double",
+          "type": "number"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/TrackKind"
+        },
+        "lock": {
+          "type": "boolean"
+        },
+        "mute": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "solo": {
+          "type": "boolean"
+        },
+        "transitions": {
+          "items": {
+            "$ref": "#/$defs/Transition"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "name"
+      ],
+      "type": "object"
+    },
     "PcmDecoder": {
       "additionalProperties": false,
       "description": "The backend that decoded the source, and its class.",
@@ -16953,7 +17118,7 @@
           "type": "boolean"
         },
         "ops": {
-          "description": "The proposed ops (dry run, conflict).",
+          "description": "The proposed ops (dry run, conflict, a transaction with no ops: `[]`).",
           "items": {
             "$ref": "#/$defs/Op"
           },
@@ -16963,7 +17128,7 @@
           "$ref": "#/$defs/CommandOutcome"
         },
         "rev": {
-          "description": "The committed revision; for a dry run or a conflict, the revision the plugin saw.",
+          "description": "The committed revision; for a dry run, a conflict or a transaction with no ops, the\nrevision the plugin saw.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -17044,7 +17209,7 @@
       "description": "Directories the plugin may use, as absolute paths on the host.",
       "properties": {
         "data": {
-          "description": "The caller's `pluginData` directory, only when `fs pluginData` is granted (spec §5.1):\n`plugins/data/@pub/name/<projectId|_>/` for uniform `person`/`system` rights, else\n`plugins/authdata/@pub/name/<projectId|_>/<authorityKey>/`.",
+          "description": "The caller's `pluginData` directory, only when `fs pluginData` is granted (spec §5.1):\n`plugins/pdata/@pub/name/<projectId|_>/<holder>/`, the holder being the server's owner\n(people and host work), the caller's agent session tree, or its credential (arch D53).",
           "type": "string"
         },
         "input": {
@@ -20264,6 +20429,22 @@
         "plugins",
         "advisories",
         "maxStaleDays"
+      ],
+      "type": "object"
+    },
+    "Removed": {
+      "description": "An entity the change took out.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/PatchKind"
+        }
+      },
+      "required": [
+        "kind",
+        "id"
       ],
       "type": "object"
     },
@@ -24995,6 +25176,153 @@
         "noMeasurer"
       ],
       "type": "string"
+    },
+    "Upsert": {
+      "description": "One entity's whole value after a change, tagged by `kind`. An item names its track, a track\nits timeline; a track lists its items and a timeline its tracks by id, in order.",
+      "oneOf": [
+        {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "asset",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Asset"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "bin",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Bin"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "style",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/CaptionStyle"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "timeline",
+              "type": "string"
+            },
+            "tracks": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "value": {
+              "$ref": "#/$defs/PatchTimeline"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "value",
+            "tracks"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "track",
+              "type": "string"
+            },
+            "timeline": {
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/PatchTrack"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "timeline",
+            "value",
+            "items"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "item",
+              "type": "string"
+            },
+            "track": {
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Item"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "track",
+            "value"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "ValidationReport": {
       "description": "`validateManifest`: the manifest when valid, else every violation.",
