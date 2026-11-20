@@ -39,6 +39,7 @@ pub mod names;
 mod newer;
 mod open;
 pub mod orphans;
+mod patches_at;
 mod paths;
 mod project_at;
 pub mod project_file;

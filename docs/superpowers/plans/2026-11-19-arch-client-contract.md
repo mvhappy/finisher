@@ -254,3 +254,130 @@ command registry (`crates/fin/src/registry*.rs`) is parked (7G, arch D54).
   row; arch §6.6 and §17 "not built" notes.
 - [ ] **2.8 Verify.** `cargo test -p fin-core -p fin-journal`, the fin-node rebuild, contracts and
   finisherd tests, typecheck, gates, the full set, `pnpm e2e`.
+
+## Task 3 (#320, arch D50): a patch-stream subscribe mode that carries changed values
+
+**Today.** `ops.subscribe {projectId, branch, fromRev, generation}` streams `CommittedTx`
+records (`packages/contracts/src/rpc.ts`; `apps/finisherd/src/op-stream.ts`: the backlog from the
+log in pages, then live commits from the registry's hubs, every rev once and in order, batches
+of ≤ 256 records / 1 MiB, ended by `HISTORY_REWOUND`, `ENGINE_CLOSED`, `WATCH_LAGGING`). A
+record's `diff` (`fin-core` `tx.rs` `Diff`) names the entities each op changed
+(`{kind, id, change: added|removed|updated, op, track?, edge?, path?, by?}`, kinds `asset`,
+`track`, `timeline`, `item`, `transition`, `link`, …) and the ripple `shifts` (`{track, from, by,
+op}`), but no values: a client that cannot replay ops through `fin-wasm` (arch §6.6) refetches
+`snapshot.get` after each commit. Building blocks: `fin-store` `Store::project_at(branch, rev)`
+(the project after a rev, replayed from the nearest snapshot or rewound from the head) and
+`fin-core` `replay::apply_committed`. `crates/fin-node/src/lib.rs` and
+`crates/fin-core/src/model/mod.rs` are on parked branches (additive edits only); `op-stream.ts`,
+`hubs.ts`, `fin-node/src/engine.rs` and `fin-store/src/project_at.rs` are not. `rpc.ts` is parked.
+
+### Open design points (recommendations; decided by the design review)
+
+- **P-1 The patch shape.** (a) **Entity-level replace**: per rev, `upserts: [{kind, id, value}]`
+  (the entity's whole JSON after the rev) and `removes: [{kind, id}]`, plus the project's own
+  scalar fields when they change; (b) RFC 6902 JSON Patch against the snapshot's JSON (paths into
+  `timelines[i].tracks[j].items[k]`: array indices shift under inserts, so a client must apply
+  every patch in order against the exact same JSON); (c) a field-level merge patch per entity.
+  *Recommend (a)*: ids are stable keys, an upsert is idempotent, it matches what `diff` already
+  names, and a client keeps an id-indexed store; the cost is sending a whole item when one field
+  changed (items are small).
+- **P-2 What is upserted.** The entities the diff names (added/updated → upsert the post-state
+  value, removed → remove), and every item a `shift` moved (all items on `track` at or after
+  `from`, whose times changed without a `change` entry), and the containers whose order changed
+  (a track's item order, a timeline's track order: the container is upserted with its id list).
+  *Recommend*: upsert containers by value only as ordered id lists, never their children inline
+  (an item is its own entity), so a timeline upsert does not resend every item.
+- **P-3 Where it is computed.** (a) **fin-node**: an additive `Engine.patchesSinceAt(branch, rev,
+  limit)` that reads the records after `rev` (as `opsSinceAt`), takes `project_at(rev)` once,
+  replays each record with `apply_committed` and extracts the named entities' values (an
+  entity-lookup function in `fin-core`, a new module, not an op); (b) TypeScript: keep a model per
+  subscriber and apply the diff (would need the op semantics in TS: no); (c) TypeScript from the
+  head snapshot after each commit (wrong for a batch of several revs). *Recommend (a)*, the
+  extraction in a new `fin-core` module (`patch.rs`), the napi method in `engine.rs`, the store
+  call in a new `fin-node` task arm.
+- **P-4 The stream contract.** (a) `ops.subscribe` gains `mode?: "ops" | "patches"` and its
+  element becomes a union of `CommittedTx` and `PatchRecord` (a reader of the default mode sees
+  no change); (b) a new stream RPC `patches.subscribe` with its own element. The issue says "a
+  subscribe mode". *Recommend (a)* if the RPC element union stays readable for older readers
+  (D39: they never ask for patches, so they never see one), else (b).
+- **P-5 A patch record.** `{rev, txId, generation?, kind (edit|undo|…, from `link`), upserts,
+  removes, project?}`: `rev` and `txId` let a client match its own commit; the source record's
+  `tx` is left out (a patch client does not replay).
+- **P-6 Resync after lag and rewinds.** The patch stream ends exactly as the op stream does
+  (same endings, same `generation` rule: `HISTORY_REWOUND` when `generation` is not the branch's,
+  `WATCH_LAGGING` for a slow reader, `ENGINE_CLOSED`); the client re-reads `snapshot.get` and
+  subscribes from its rev, as today. *Recommend*: reuse `op-stream.ts`'s follower and endings
+  and map each batch of records to patches with one engine call (`patchesFor(branch, fromRev,
+  toRev)`: `project_at(fromRev)` once a batch), so ordering and lag stay one implementation.
+- **P-7 Bounds.** A batch of patches is bounded as op batches are (records and characters); a
+  `project_at` per batch is bounded by the store's snapshot interval. A lone huge upsert goes
+  alone.
+
+### Decisions (design review, 2026-11-19)
+
+- **P-1** Decided (design review, 2026-11-19): (a) entity-level replace; values are the generated
+  model types themselves. Upsert kinds `asset`, `bin`, `style`, `item` (`{track, value}`),
+  `track` (`{timeline, value` without `items`, `items: [ids]}`), `timeline` (`{value` without
+  `tracks`, `tracks: [ids]}`); `project?` (without `timelines`, `assets`, `bins`, `styles`, with
+  `timelines: [ids]`) when its own fields or the timeline order change. Markers and transitions
+  stay inline in their timeline or track; effects, keyframes and links inside their item.
+- **P-2** Decided (design review, 2026-11-19): the patch is derived from the two states
+  (`fin_core::patch::between(pre, post)`), not from the diff (which names sub-entities, carries
+  no shifted items and is not a complete value index); the diff is only cross-checked in tests.
+- **P-3** Decided (design review, 2026-11-19): Rust. `fin-core/src/patch.rs` is pure (`between`,
+  and `flatten`/`apply`/`unflatten` for tests and clients; not an op); the page read is
+  `fin-store/src/patches_at.rs` `Store::patches_page_at(branch, after, limit, max_bytes) ->
+  (Generation, Vec<PatchRecord>)`, replaying with `db::replay_row` in one transaction as
+  `ops_page_at`; fin-node adds a `Call` arm and a napi method. No op semantics in TS.
+- **P-4** Decided (design review, 2026-11-19): its own stream RPC **`patches.subscribe`**
+  (payload `OpsSubscribePayload`, element `PatchRecord`), not a `mode` field on
+  `ops.subscribe`: an older server drops an unknown field and would send op records to a patch
+  client, while an unknown RPC is refused and `capabilities` names it (D39). Not an owner
+  question: same capability, payload and scope as D50's "subscribe mode"; the spec says the
+  mode is delivered as its own stream.
+- **P-5** Decided (design review, 2026-11-19): `PatchRecord {rev, txId, author, branch, kind?,
+  upserts, removes: [{kind, id}], project?, resync?}`; no generation, `tx`, `diff` or
+  `bindings`. The sub-project 9 WASM client stays on `ops.subscribe` (pending-op rebase needs
+  ops); patches are for clients without the core.
+- **P-6** Decided (design review, 2026-11-19): one implementation: `op-stream.ts` generalised
+  over its element and page reader; in patch mode a live hub item only moves the fill target
+  and the page read supplies the patch. Endings as `ops.subscribe` (`HISTORY_REWOUND` incl.
+  `GENERATION`/`TOO_FAR_BEHIND`, `ENGINE_CLOSED`, `BASE_REV_AHEAD`; no `WATCH_LAGGING`: a slow
+  reader is refilled from the log), plus `REV_UNAVAILABLE {reason: folded}` when the state at
+  the start can no longer be rebuilt (fix: read `snapshot.get` and subscribe from its rev).
+- **P-7** Decided (design review, 2026-11-19): a store page stops at `limit` records or
+  `max_bytes` (at least one); batches as op batches; one rev whose patch exceeds 4 MiB is sent
+  as `{rev, txId, author, branch, resync: true}` (read `snapshot.get`); `patch-stream.ts`
+  coalesces identical in-flight page reads per `(project, branch)`. *Review (2026-11-20): no
+  sharing (a read shared by cursor alone can miss a rev or answer another generation; #346);
+  a catch-up holds about one batch of bytes; a page at a new generation reconciles the hub's
+  queued rewinds first.*
+
+### Steps
+
+- [ ] **3.1 fin-core (test first).** `src/patch.rs` (`between`, `flatten`/`apply`/`unflatten`,
+  `PatchRecord`, `Upsert`, `Removed`, `JsonSchema`); `tests/patch.rs`: round trip
+  `unflatten(apply(flatten(pre), between(pre, post))) == post` over add, update, remove, ripple,
+  track move, timeline add/remove/restore, link, effect and keyframe edits, marker, style, font
+  pin, bin; idempotence; every entity the diff names appears. `lib.rs` (parked) one `pub mod`;
+  `schema.rs` one `subschema_for`; `events/names_rpc.rs` (parked) `patches.subscribe`.
+- [ ] **3.2 fin-store, fin-node (test first).** `fin-store/src/patches_at.rs` + one `mod` line
+  (`lib.rs`, parked); tests: a page equals `between` of consecutive `project_at` states, across
+  a fork, generation read together, `REV_UNAVAILABLE folded`, the `max_bytes` cut, `resync`.
+  `fin-node` `tasks.rs` arm and `engine.rs` method; `packages/fin-node/index.js`/`index.d.ts`
+  wrappers (parked, additive) and a `storage.test.ts` case.
+- [ ] **3.3 Generated types.** `core-types/scripts/generate.mjs` `OPAQUE` gains `PatchRecord`;
+  regenerate (drift gate).
+- [ ] **3.4 finisherd (test first).** `op-stream.ts` generic (its tests unchanged);
+  `patch-stream.ts` (page reader, coalescing, `REV_UNAVAILABLE` fix text, the registry wiring);
+  `handlers.ts` one entry; `command-of.ts`, `payloads.ts`, engine fakes.
+  `test/patch-stream.test.ts`: a TS applier equals `snapshot.get` after each commit (edit,
+  ripple, undo, merge); backlog then live; a slow reader refilled; rewinds; close; coalescing;
+  `ops.subscribe` unchanged.
+- [ ] **3.5 Contracts.** `rpc.ts` one `Rpc.make` + import; `scopes.ts` rule (net zero lines);
+  `diagnostics.ts` `STREAM_RPCS`; `index.test.ts` streams and tags.
+- [ ] **3.6 Spec.** Arch §6.6 and §17; control-plane §9 "Design (2026-11-19, #320)" and the live
+  streams list.
+- [ ] **3.7 Verify.** `cargo test -p fin-core -p fin-store -p fin-node`, the fin-node rebuild,
+  `packages/fin-node`, contracts and finisherd tests, gates (drift, file sizes), the full set,
+  `pnpm e2e`.

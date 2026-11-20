@@ -16,6 +16,12 @@ export interface FinNodeError extends Error {
  */
 export type TickPoint = "import" | "export" | "compactList" | "compactRead" | "compactWrite" | "compactDelete";
 
+/** The JSON `Engine.patchesPageAt` resolves to. */
+export interface PatchesPage {
+  generation: { incarnation: string; n: number };
+  patches: import("@finisher/core-types").PatchRecord[];
+}
+
 /** `Engine`'s media job calls, declared in `media-jobs.d.ts` (merged into the class). */
 export interface Engine extends EngineMediaJobs {}
 
@@ -77,6 +83,15 @@ export declare class Engine {
    * `limit`: at most that many records, revs `rev + 1 ..= rev + limit` (a page; NODE-2).
    */
   opsSinceAt(branch: string, rev: number, limit?: number): Promise<string>;
+  /**
+   * Resolves to {@link PatchesPage} JSON, read together (#320): the records on `branch` with
+   * `rev > after`, each as the patch between the states either side of it. At most `limit`
+   * records (default 256) and `maxBytes` of JSON (default 1 MiB; always one record when there
+   * is one); a record whose patch is over 4 MiB is `{ rev, txId, author, branch, kind?, resync:
+   * true }` (read `snapshot` instead). Rejects with `REV_UNAVAILABLE { reason: "folded" }` when
+   * the state after `after` can no longer be rebuilt.
+   */
+  patchesPageAt(branch: string, after: number, limit?: number, maxBytes?: number): Promise<string>;
   /**
    * Resolves to the `ProjectStatus` JSON (`fin project status`) plus `busy`: `null`, or
    * `{ operation, sinceMs }` while a long call runs (the status is then the one cached after the

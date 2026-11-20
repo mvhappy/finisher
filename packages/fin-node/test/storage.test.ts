@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { Engine, type FinNodeError } from "../index.js";
+import { Engine, type FinNodeError, type PatchesPage } from "../index.js";
 
 let tmp: string;
 let serverData: string;
@@ -214,6 +214,44 @@ describe("storage", () => {
     expect((await rejection(engine.commit(tx("tx-3", 1, [addAsset]), "{bad"))).code).toBe("INVALID_OP");
     expect(await engine.acknowledgeRewind("main", 7)).toBe(false);
     expect(await engine.acknowledgeSalvage("project.fdb.corrupt-x")).toBe(false);
+  });
+
+  test("patchesPageAt answers records as patches, with the generation", async () => {
+    const engine = keep(await Engine.create(serverData, projectDir, "Demo", "30"));
+    await engine.commit(tx("tx-1", 0, [addAsset]));
+    const marker = { op: "marker.add", id: "$m", timeline: "tl1", at: "1", label: "intro" };
+    await engine.commit(tx("tx-2", 1, [marker]));
+    const page = JSON.parse(await engine.patchesPageAt("main", 0)) as PatchesPage;
+    expect(page.generation).toEqual(JSON.parse(await engine.opsSinceAt("main", 0)).generation);
+    expect(page.patches.map((p) => p.rev)).toEqual([1, 2]);
+    expect(page.patches[0]).toMatchObject({ rev: 1, txId: "tx-1", upserts: [{ kind: "asset", id: "a1" }] });
+    expect(page.patches[1]).toEqual({
+      rev: 2,
+      txId: "tx-2",
+      author: "test",
+      branch: "main",
+      upserts: [
+        {
+          kind: "timeline",
+          id: "tl1",
+          value: {
+            id: "tl1",
+            name: "Timeline 1",
+            rate: "30",
+            resolution: { width: 1080, height: 1920 },
+            markers: [{ id: "m1", at: "1", label: "intro" }],
+          },
+          tracks: ["t1", "t2"],
+        },
+      ],
+    });
+    const revs = async (...a: [number, number?, number?]) =>
+      (JSON.parse(await engine.patchesPageAt("main", ...a)) as PatchesPage).patches.map((p) => p.rev);
+    expect(await revs(0, 1)).toEqual([1]);
+    expect(await revs(0, undefined, 0)).toEqual([1]);
+    expect(await revs(2)).toEqual([]);
+    expect((await rejection(engine.patchesPageAt("main", -1))).code).toBe("INVALID_RANGE");
+    expect((await rejection(engine.patchesPageAt("nope", 0))).code).toBe("BRANCH_NOT_FOUND");
   });
 
   test("verify returns report", async () => {

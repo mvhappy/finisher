@@ -21,6 +21,9 @@ export const BATCH_RECORDS = 256;
  * chunk's envelope.
  */
 export const BATCH_CHARS = 1 << 20;
+/** How long a page read at a new generation waits for the hub's rewind marker, and how often (#320 review). */
+const RECONCILE_MS = 250;
+const RECONCILE_TRIES = 3;
 /** The most records one read of the log answers (`opsSinceAt`'s `limit`). */
 export const PAGE_RECORDS = BATCH_RECORDS;
 
@@ -52,7 +55,23 @@ export function engineEvicted(projectId: string, reason: "evicted" | "closed" = 
     : finError("ENGINE_CLOSED", "the project's engine stopped; its history may have changed since", { projectId, reason }, "read the project again and subscribe again (that reopens it)");
 }
 
-type Read = { generation: Generation; ops: CommittedTx[] };
+type Read<T> = { generation: Generation; items: T[] };
+
+/**
+ * What a stream carries (#320): op records as the log holds them (`ops.subscribe`), or another
+ * element read from the log page by page (`patches.subscribe`). `live`: a live hub record goes
+ * out as it is; otherwise it only says how far to read, and the page read supplies it, so every
+ * element passes the same generation check, order and endings.
+ */
+export interface StreamSource<T extends { readonly rev: number }> {
+  /** One page after `after`: its JSON (`key` holds the elements) and the generation it was read at. */
+  readonly page: (engine: Engine, branch: string, after: number) => Promise<string>;
+  readonly key: string;
+  readonly live: boolean;
+}
+
+/** `ops.subscribe`'s: the log's records, live ones as they come. */
+export const OPS_SOURCE: StreamSource<CommittedTx> = { page: (e, branch, after) => e.opsSinceAt(branch, after, PAGE_RECORDS), key: "ops", live: true };
 
 /** The generation a subscriber accounts for; `n` absent: any of the incarnation (after a rebuild it passed). */
 type Known = { readonly incarnation: string; readonly n?: number | undefined };
@@ -76,7 +95,7 @@ export interface OpStreamDeps {
 }
 
 /** The first records of `out` that fit one batch (at least one), taken out of it. */
-export function takeBatch(out: CommittedTx[]): [CommittedTx, ...CommittedTx[]] {
+export function takeBatch<T>(out: T[]): [T, ...T[]] {
   let n = 0;
   let chars = 0;
   while (n < out.length && n < BATCH_RECORDS) {
@@ -85,17 +104,18 @@ export function takeBatch(out: CommittedTx[]): [CommittedTx, ...CommittedTx[]] {
     chars += size;
     n += 1;
   }
-  return out.splice(0, n) as [CommittedTx, ...CommittedTx[]];
+  return out.splice(0, n) as [T, ...T[]];
 }
 
-/** See `ProjectRegistryShape.subscribe`. */
-export function opStream(
+/** See `ProjectRegistryShape.subscribe`; `source` (#320): what the stream carries, op records by default. */
+export function opStream<T extends { readonly rev: number } = CommittedTx>(
   { hubs, resolveBranch, on, onOpen, released }: OpStreamDeps,
   projectId: string,
   requested: string,
   fromRev: number,
   generation: Generation | undefined,
-): Stream.Stream<CommittedTx, FinError> {
+  source: StreamSource<T> = OPS_SOURCE as unknown as StreamSource<T>,
+): Stream.Stream<T, FinError> {
   return Stream.unwrap(
     Effect.gen(function* () {
       // Hubs are keyed by id: a name, or `<name>#<id>`, resolves before anything else.
@@ -126,7 +146,8 @@ export function opStream(
       // the engine open now (`onOpen`, NODE-9), and every one re-resolves it.
       // Every read retries a brief ENGINE_BUSY (a long call has the store; NODE-3 review).
       const head = yield* retryBusy(on<number>(projectId, async (e) => String(await e.head(branch))));
-      const page = (after: number): Effect.Effect<Read, FinError> => retryBusy(onOpen<Read>(projectId, (e) => e.opsSinceAt(branch, after, PAGE_RECORDS)));
+      const page = (after: number): Effect.Effect<Read<T>, FinError> =>
+        Effect.map(retryBusy(onOpen<Record<string, unknown>>(projectId, (e) => source.page(e, branch, after))), (r) => ({ generation: r.generation as Generation, items: r[source.key] as T[] }));
       const first = yield* page(fromRev);
       if (generation !== undefined && !sameAs(first.generation, generation)) {
         return yield* Effect.fail(
@@ -146,7 +167,7 @@ export function opStream(
       known = first.generation;
       let last = fromRev;
       /** Records read, not sent yet. */
-      const out: CommittedTx[] = [];
+      const out: T[] = [];
       /** Live items taken from the hub, not looked at yet. */
       let inbox: Stamped<CommittedTx>[] = [];
       /** Revs up to this one are read from the log before any further live item: the backlog, then each gap. */
@@ -155,7 +176,7 @@ export function opStream(
       let ending: FinError | undefined;
 
       /** `read`'s records above `last` up to `fillTo`; a read at another generation is the ending. */
-      const take = (read: Read): FinError | undefined => {
+      const take = (read: Read<T>): FinError | undefined => {
         if (!sameAs(read.generation, known)) {
           // A log rewound or rebuilt since this subscriber's view holds other history: the
           // stream ends before any of it (its own ending may not have reached the hub yet).
@@ -164,7 +185,7 @@ export function opStream(
         }
         const to = fillTo ?? last;
         let got = 0;
-        for (const m of read.ops) {
+        for (const m of read.items) {
           if (m.rev <= last || m.rev > to) continue;
           out.push(m);
           last = m.rev;
@@ -189,37 +210,93 @@ export function opStream(
           }
           // A record of the history before a rewind this subscriber passed (written before it,
           // delivered after): its rev holds something else now, so the log supplies it.
-          fillTo = c.rev;
+          fillTo = Math.max(fillTo ?? 0, c.rev);
           return undefined;
         }
-        if (c.rev === last + 1) {
-          out.push(c);
+        if (c.rev === last + 1 && source.live) {
+          out.push(c as unknown as T);
           last = c.rev;
           return undefined;
         }
-        // A gap: the sliding hub dropped items for this slow subscriber. Filled from the log.
-        fillTo = c.rev;
+        // A gap: the sliding hub dropped items for this slow subscriber (or the source reads
+        // every element from the log). Filled from the log; a notice met while a read is
+        // reconciled never lowers how far to read (#320 review).
+        fillTo = Math.max(fillTo ?? 0, c.rev);
         return undefined;
       };
 
+      /** Characters of the elements held: a source read from the log only stops reading at a batch's worth (#320 review). */
+      const held = () => (source.live ? 0 : out.reduce((n, m) => n + JSON.stringify(m).length, 0));
+
+      // A page of another generation than `known` (a source read from the log only, #320 review):
+      // the rewind behind it may still be on the hub, past every rev reported. The page is held,
+      // the hub's items go through `look` as any others (its markers move `known`, waiting up to
+      // `RECONCILE_MS` for one); once they account for the page's generation it goes out, before
+      // any later item (an ending among them included); otherwise it is read again, at most
+      // `RECONCILE_TRIES` times, then the generation check ends the stream. A patch subscriber
+      // never sends a patch of a history it has not accounted for; as it reports revs later
+      // than an op subscriber, a rewind of revs it has not reported yet does not end it.
+      let stale: Read<T> | undefined;
+      /** When the held page's wait for the hub ends: one budget per held page, whatever wakes it (#320 review). */
+      let staleUntil = 0;
+      let mismatches = 0;
       ending = take(first);
-      const next: Effect.Effect<[CommittedTx, ...CommittedTx[]], FinError> = Effect.gen(function* () {
+      const next: Effect.Effect<[T, ...T[]], FinError> = Effect.gen(function* () {
         for (;;) {
           if (ending !== undefined) return out.length > 0 ? takeBatch(out) : yield* Effect.fail(ending);
-          if (out.length >= BATCH_RECORDS) return takeBatch(out);
-          if (fillTo !== undefined) {
+          if (out.length >= BATCH_RECORDS || (out.length > 0 && held() >= BATCH_CHARS)) return takeBatch(out);
+          if (fillTo !== undefined && stale === undefined) {
             const read = yield* Effect.result(page(last));
+            if (read._tag === "Success" && !source.live && !sameAs(read.success.generation, known) && mismatches < RECONCILE_TRIES) {
+              mismatches += 1;
+              stale = read.success;
+              staleUntil = Date.now() + RECONCILE_MS;
+              continue;
+            }
+            mismatches = 0;
             ending = read._tag === "Success" ? take(read.success) : read.failure;
             continue;
           }
           if (inbox.length === 0) {
+            if (stale !== undefined) {
+              // The budget holds whether or not the hub keeps sending (#320 review): then read again.
+              if (Date.now() >= staleUntil) {
+                stale = undefined;
+                continue;
+              }
+              const now = yield* PubSub.takeUpTo(live, BATCH_RECORDS);
+              const left = staleUntil - Date.now();
+              const one = now.length > 0 || left <= 0 ? undefined : yield* Effect.timeoutOption(PubSub.take(live), left);
+              inbox = now.length > 0 ? [...now] : one?._tag === "Some" ? [one.value] : [];
+              if (inbox.length === 0) stale = undefined;
+              continue;
+            }
             // With records in hand, only what the hub holds now joins them; else wait for one.
             const more = out.length > 0 ? yield* PubSub.takeUpTo(live, BATCH_RECORDS) : yield* PubSub.takeAll(live);
             if (more.length === 0) return takeBatch(out);
             inbox = [...more];
           }
-          while (inbox.length > 0 && fillTo === undefined && ending === undefined && out.length < BATCH_RECORDS) {
+          while (inbox.length > 0 && (fillTo === undefined || stale !== undefined) && ending === undefined && out.length < BATCH_RECORDS) {
+            if (stale !== undefined && Date.now() >= staleUntil) {
+              stale = undefined;
+              break;
+            }
+            const before = known;
             ending = look(inbox.shift()!);
+            // The hub moved past the held page's generation (a later rewind): it is read again now.
+            if (stale !== undefined && known !== before && !sameAs(stale.generation, known)) {
+              stale = undefined;
+              continue;
+            }
+            if (stale !== undefined && ending === undefined && sameAs(stale.generation, known)) {
+              // Its marker came: the held page goes out before the items after it; a rev the hub
+              // named while it was held, past the page, is still read.
+              const want = fillTo;
+              mismatches = 0;
+              ending = take(stale);
+              stale = undefined;
+              if (ending === undefined && want !== undefined && last < want) fillTo = want;
+            }
           }
         }
       });
