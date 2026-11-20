@@ -28,4 +28,4 @@ Plan docs/superpowers/plans/2026-11-17-sub-project-7h-eval-harness.md Batch B: t
 - Task 9: startServer guard (cli-guard.mjs) refuses a real claude; the eval server needs its own switch check
 
 ## Last verification
-- 2026-11-20: cargo test/clippy -p fin-eval ok (86); vitest packages/eval/src 149/149; tsc; check-file-size; pnpm eval check --task undo-wrong-edit ok. Not run: gates, e2e, other tasks' check
+- 2026-11-20 on the re-merged head: cargo test 5747/0, clippy clean, vitest 6007 passed + 1 failed (a too-broad test regex, fixed: check.test.ts 9/9), gates 47/47. Codex review 3 rounds; last blocker (close deadline) fixed after it.
