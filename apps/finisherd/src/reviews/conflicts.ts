@@ -49,9 +49,14 @@ export function observeMerge(w: ReviewWorkflow, projectId: string, from: string,
   return Effect.ignore(task.pipe(Effect.catchDefect(() => Effect.void)));
 }
 
-/** Branch `branchId` was archived: its open conflict items are superseded. Never fails. */
+/**
+ * Branch `branchId` was archived: its `merged` review items are marked `sourceArchived` (#367:
+ * the archive sweep leaves a root restored after it alone), and its open conflict items are
+ * superseded. Never fails.
+ */
 export function observeArchived(w: ReviewWorkflow, projectId: string, branchId: string, by: string = SYSTEM): Effect.Effect<void> {
   const task = Effect.sync(() => {
+    w.store.markSourceArchived(projectId, branchId);
     for (const item of w.store.list(projectId, { kind: "mergeConflict" })) {
       if (item.source === branchId && (item.state === "open" || item.state === "changesRequested")) w.store.setState(item.id, "superseded", by);
     }

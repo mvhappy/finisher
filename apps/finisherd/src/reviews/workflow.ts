@@ -18,7 +18,8 @@
 //
 // A request runs with its source marked shared (`marks.ts`, #352): a last writer's end archives
 // a root only while no request of it is in flight, and a request that starts during that archive
-// waits for it, so it never opens an item on a root archived under it.
+// waits for it, so it never opens an item on a root archived under it; once it released the mark,
+// the root's archive sweep may run detached (`sweep.ts`, #367).
 import type { FinError, Principal, ReviewItem, ReviewView, Snapshot } from "@finisher/contracts";
 import { REVIEW_OPEN_STATES } from "@finisher/contracts";
 import type { CommittedTx, Generation, ReviewPlan } from "@finisher/core-types";
@@ -27,6 +28,7 @@ import { authorOf } from "../chain/policy.ts";
 import { adoptable, settle } from "./adopt.ts";
 import { archiveAtLastEnd } from "./archive.ts";
 import { SourceMarks } from "./marks.ts";
+import { Sweeps } from "./sweep.ts";
 import { observeArchived, observeMerge } from "./conflicts.ts";
 import type { Audit } from "../control/audit.ts";
 import { ulid } from "../control/ulid.ts";
@@ -34,6 +36,7 @@ import { type CallMeta, type PolicyActor, policyVerdict } from "../diagnostics.t
 import { finError, toFinError } from "../errors.ts";
 import { dropPayload } from "../history.ts";
 import { isOpenEntry, Planner, type RecordedWriters, type ReviewEngine, restrict, sameSnapshot, snapshotOf, whenRewound } from "./plan.ts";
+import type { ReviewClose, ReviewCommentReq, ReviewDecide, ReviewRequest } from "./requests.ts";
 import type { DecisionInput, ReviewStore } from "./store.ts";
 import { auditCancelled, dropIndex, dropUnknown, isReviewsOwn, NO_DROPS, othersDrops, reviewDrops } from "./undrop.ts";
 import { NO_VERDICTS, type ReviewVerdictSink, type ReviewVerdictValue, verdictBy, verdictEntries } from "./verdicts.ts";
@@ -76,36 +79,13 @@ export interface WorkflowDeps {
   readonly clock?: (() => number) | undefined;
   /** Where a warning goes (stderr by default): what failed beside an answer that stands. */
   readonly warn?: ((message: string) => void) | undefined;
+  /** `e` under the project's policy gate held shared (the service's `gate.shared`); by default `e` alone. */
+  readonly underPolicy?: (<A, E>(projectId: string, e: Effect.Effect<A, E>) => Effect.Effect<A, E>) | undefined;
 }
 
 const warnStderr = (m: string) => void process.stderr.write(`finisherd: warning: ${m}\n`);
 
-export interface ReviewRequest {
-  readonly projectId: string;
-  readonly source: string;
-  readonly into?: string | undefined;
-  readonly title: string;
-  readonly summary?: string | undefined;
-}
-
-export interface ReviewDecide {
-  readonly itemId: string;
-  readonly expect: Snapshot;
-  readonly decisions?: ReadonlyArray<DecisionInput> | undefined;
-  readonly requestChanges?: { readonly reason?: string | undefined } | undefined;
-}
-
-export interface ReviewClose {
-  readonly itemId: string;
-  readonly state: "rejected" | "dismissed";
-}
-
-export interface ReviewCommentReq {
-  readonly itemId: string;
-  readonly body: string;
-  readonly at?: string | undefined;
-  readonly txId?: string | undefined;
-}
+export type { ReviewClose, ReviewCommentReq, ReviewDecide, ReviewRequest } from "./requests.ts";
 
 /** A merge's outcome as `observeMerge` hears it (Task 8): the report, or the error that refused it. */
 export type MergeOutcome = { readonly report: unknown } | { readonly error: FinError };
@@ -161,9 +141,12 @@ export class ReviewWorkflow {
   readonly verdicts: ReviewVerdictSink;
   readonly clock: () => number;
   readonly warn: (message: string) => void;
+  readonly underPolicy: <A, E>(projectId: string, e: Effect.Effect<A, E>) => Effect.Effect<A, E>;
   #writers: LiveWriters | undefined;
   /** Requests and re-derivations against a last writer's end archive, per source (#352). */
   readonly marks = new SourceMarks();
+  /** The archive sweeps a request started (#367). */
+  readonly sweeps: Sweeps = new Sweeps(this);
   /** Operations in flight per item id (`hold`). */
   readonly #busy = new Map<string, number>();
 
@@ -174,6 +157,7 @@ export class ReviewWorkflow {
     this.verdicts = deps.verdicts ?? NO_VERDICTS;
     this.clock = deps.clock ?? Date.now;
     this.warn = deps.warn ?? warnStderr;
+    this.underPolicy = deps.underPolicy ?? ((_projectId, e) => e);
   }
 
   get engine(): ReviewEngine {
@@ -187,6 +171,11 @@ export class ReviewWorkflow {
   bindWriters(port: LiveWriters, recorded?: RecordedWriters): void {
     this.#writers = port;
     if (recorded !== undefined) this.planner.bindRecorded(recorded);
+  }
+
+  /** Whether the agent side bound its live writers (`bindWriters`): no archive sweep before (#367). */
+  get writersBound(): boolean {
+    return this.#writers !== undefined;
   }
 
   /** The live writers' record authors of `branch` (an id); none while unbound. */
@@ -289,7 +278,9 @@ export class ReviewWorkflow {
    * none open, an author-less one it asked for is adopted once planned for it (`adopt.ts`, #354).
    */
   request(c: Caller, req: ReviewRequest): Effect.Effect<{ item: ReviewItem; existing: boolean }, FinError> {
-    return Effect.flatMap(this.engine.resolveBranch(req.projectId, req.source), (source) => this.marks.shared(req.projectId, source, this.#request(c, req, source)));
+    return Effect.flatMap(this.engine.resolveBranch(req.projectId, req.source), (source) =>
+      Effect.ensuring(this.marks.shared(req.projectId, source, this.#request(c, req, source)), this.sweeps.afterRequest(req.projectId, source)),
+    );
   }
 
   #request(c: Caller, req: ReviewRequest, source: string): Effect.Effect<{ item: ReviewItem; existing: boolean }, FinError> {

@@ -126,9 +126,28 @@ export interface SessionCredentialDeps {
 
 export class SessionCredentials {
   readonly #d: SessionCredentialDeps;
+  #ended: ((s: Session) => void) | undefined;
 
   constructor(deps: SessionCredentialDeps) {
     this.#d = deps;
+  }
+
+  /**
+   * The end check of a session `openSession` ended (#367: a joiner's failed open, which no
+   * runtime `after` stage sees): the review link's `sessionEnded`, bound with the reviews
+   * (`startAgentReviews`); nothing before.
+   */
+  bindEnded(f: (s: Session) => void): void {
+    this.#ended = f;
+  }
+
+  /** `s` ended in `openSession`: the bound end check, detached; never fails the open. */
+  ended(s: Session): void {
+    try {
+      this.#ended?.(s);
+    } catch (e) {
+      process.stderr.write(`finisherd: warning: cannot check session ${s.id}'s root at its end: ${String(e)}\n`);
+    }
   }
 
   /** 5A's credentials and its one revoke path, for the server's other agent credentials (7F's hooks). */
@@ -424,7 +443,8 @@ export function nextBranchName(branches: ReadonlyArray<{ readonly name: string }
 /**
  * Decision 15, steps 2–5: the root branch (unless `plan`), the session record, its credential
  * and file, then `idle`. A failure after the record ends the session (its branch stays, as on
- * any end) and revokes what was minted.
+ * any end) and revokes what was minted; a joiner's end then runs its root's end check
+ * (`SessionCredentials.ended`, #367), as the runtime's end does.
  */
 export function openSession(
   deps: { readonly creds: SessionCredentials; readonly store: AgentStore; readonly ops: SessionBranchOps; readonly ids: Ids },
@@ -481,8 +501,10 @@ export function openSession(
     const minted = yield* Effect.catch(Effect.andThen(claimed, deps.creds.mintForSession(session, root ?? null, by)), (e) =>
       Effect.andThen(
         Effect.sync(() => {
-          deps.store.apply(id, { kind: "ended", reason: e.code });
+          const { session: ended } = deps.store.apply(id, { kind: "ended", reason: e.code });
           deps.creds.drain(id);
+          // A joiner may have counted as a live writer at the last real writer's end (#367).
+          if (req.root !== undefined) deps.creds.ended(ended);
         }),
         Effect.fail(e),
       ),
