@@ -32,6 +32,11 @@
 //   guard. A failed commit (or one answered by another attempt's record) removes the file only
 //   when this job created it (this run, or on a replay the run that died) and no asset on any
 //   branch names it.
+// - **Identity** (`dedupe`, D3, #351): project, `txId`, branch and author, so a running job
+//   answers only a request of the key's whole scope. Another branch or author under the same
+//   `txId` runs its own producer and encode; whichever commits first binds the key, and the other
+//   is refused in the store's shapes (`IDEM_KEY_REUSED` with the winner's `rev`), or commits when
+//   the first failed. An empty author is answered from the first one's record.
 // - Pools: SVT-AV1 is a software encoder, so `cpu` (spec §3.3's `gpu, hwenc` is for the OS matte
 //   encoders that follow 6B-1 on macOS and Windows).
 import { lstat, mkdir, open, rm, unlink } from "node:fs/promises";
@@ -280,7 +285,9 @@ export function mediaMatteEncodeKind(deps: MatteKindDeps): KindSpec<MatteEncodeP
     stallS: 300,
     maxAttempts: 2,
     memory: { fixedMiB: 2048 },
-    dedupe: (p) => (p.txId == null ? undefined : JSON.stringify([MEDIA_MATTE_ENCODE, p.projectId, p.txId])),
+    // The key's whole scope (D3, #351): only a request of the same branch and author shares a
+    // running job; another scope runs its own and is refused at its commit (`matteFromLog`).
+    dedupe: (p) => (p.txId == null ? undefined : JSON.stringify([MEDIA_MATTE_ENCODE, p.projectId, p.txId, p.branch ?? "main", p.author ?? ""])),
     journal: mediaJournal,
     files: (p) => [
       { name: "in/table.bin", mode: "read" as const },

@@ -627,3 +627,66 @@ check beside the author one), `media/matte.ts`, `jobs/kinds/media.matteEncode.ts
    `same_scope` and the reprobe/matte error lists. Out of scope, a separate issue: the matte
    job's dedupe key `[kind, projectId, txId]` ignores the branch for an in-flight job.
 6. No escalation.
+
+## Task #351: the matte job's dedupe key holds the key's whole scope (D3) — tier: sonnet
+
+**Why.** `media.matte.encode` submits a `media.matteEncode` job whose `dedupe` is
+`[kind, projectId, txId]` (`apps/finisherd/src/jobs/kinds/media.matteEncode.ts`). The engine
+answers a submit with the owner's own active job of that key (`jobs/submit.ts`; owner = the
+principal's `{kind, id}`). While a job of a `txId` runs, the same key sent by the same owner for
+another branch, or under another stamped author (local runs share the `local` owner; several
+agent sessions may share one credential's owner), is answered by that running job: the second
+caller gets the first branch's or author's commit. The log replays hold the whole D3 scope
+since #305 and #340; the in-flight job does not.
+
+**Files.** `apps/finisherd/src/jobs/kinds/media.matteEncode.ts` (`dedupe`, module docs);
+`apps/finisherd/src/media/matte.ts` (docs); `apps/finisherd/test/media-matte.test.ts`; spec
+sub-project 5 §3.8, sub-project 6 matte (6D Task 17).
+
+**Steps.**
+- [ ] Test first (kind): `dedupe` of params that differ only in `branch`, or only in `author`,
+  differ; equal params give equal keys; no `txId`: none.
+- [ ] Test first (RPC, real engine and workers): two `media.matte.encode` calls with one `txId`
+  sent together, one on `main` and one on another branch (then: one under another author): two
+  jobs run; exactly one commits; the other is `IDEM_KEY_REUSED` in the store's shapes
+  (`{txId, rev, branch, requestedBranch}` or `{txId, rev, author, requestedAuthor}`); one matte
+  asset, no orphan file. The same scope twice together still shares one job.
+- [ ] `dedupe`: `[kind, projectId, txId, branch, author]` (decision 1).
+- [ ] Docs, spec notes "Design (2026-11-20, #351)", plan ticked.
+
+**Open design points.**
+1. *Where the scope is held.* (a) The dedupe key carries the resolved branch and the stamped
+   author: only a same-scope request shares the running job; another scope runs its own job and
+   is refused at its commit by the log replay (`matteFromLog`, `anotherBranch`) or by the store,
+   in the store's shapes with the winner's `rev`. Costs a second encode for a misused key. If the
+   first job fails, the second one commits (the key was never bound). (b) Keep the key; after
+   the submit answers another job of the `txId` (`taken` false), compare its `params.branch` and
+   `params.author` with the request's and refuse at once: no second encode, but no `rev` in the
+   details (nothing committed yet), the producer has already run, and a first job that later
+   fails has refused a request that could have committed. (c) Both. **Recommend (a)**: the job's
+   identity is the request's scope, and the existing two-owner path (two jobs, one record) is
+   already the race this falls into.
+2. *Keys of jobs in flight at upgrade.* An unfinished job keeps its old three-part key; a same
+   scope request after the upgrade runs a second job, which the log replay answers with the
+   first one's record (same author and branch) or which commits first and the old job's commit
+   is answered from it. **Recommend:** accept, no migration.
+
+**Decided (design review, 2026-11-20):**
+1. (a): `dedupe` is `[kind, projectId, txId, branch ?? "main", author ?? ""]`; the loser is
+   refused in the store's shapes with the winner's `rev`; (b) would refuse a request whose rival
+   later fails. Whichever job reaches its commit first binds the key.
+2. In-flight jobs at upgrade: accepted, no migration.
+3. Key values verbatim (`dedupe` is synchronous): the RPC always passes the resolved branch id; a
+   direct `jobs.submit` has no `host` and fails `prepare`.
+4. An absent author is `""`: an empty and a named author run two jobs; the second is answered from
+   the log (`anotherAuthors` skips an empty side, as the store does). One extra encode, the same
+   answer.
+5. Plan changes: the kind test's old key updated, with `branch` absent = `"main"` and `author`
+   absent = `""`; the RPC test gates the first job's commit until the second job is submitted (two
+   job ids); a hook-level test: a record on `main`, a job for another branch fails
+   `{txId, rev, branch, requestedBranch}` before placing a file; a first job that fails lets the
+   other scope commit; empty vs named author: two jobs, one record, one asset; both producers'
+   stagings gone. Docs: `matte.ts` "another job of this key's scope", the kind's header, the spec
+   note says a misused key costs a producer run and an encode (and counts against the owner's job
+   limit). No change to `matteFromLog`, `onSucceeded` or `submit.ts`.
+6. No escalation.

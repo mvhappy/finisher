@@ -110,7 +110,8 @@ export function matteEncode(deps: MatteDeps, owner: JobOwner, meta: CallMeta, re
       const params: MatteEncodeParams = { projectId: req.projectId, source: req.source, branch, txId: req.txId, author: req.author, producer: producer.id, frames: src.frames, ...size };
       const host: MatteHost = { meta };
       const job = yield* deps.engine.submit(owner, { kind: MEDIA_MATTE_ENCODE, params, project: req.projectId, host });
-      // Another job of this txId answered the submit: it reads its own producer's staging.
+      // Another job of this key's scope (txId, branch, author) answered the submit: it reads its
+      // own producer's staging.
       taken = (job.params as { producer?: unknown } | null)?.producer === producer.id;
       return job;
     }).pipe(Effect.ensuring(Effect.sync(() => (taken ? undefined : deps.stagings?.release(producer.id)))));

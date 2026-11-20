@@ -96,7 +96,12 @@ describe("the kinds", () => {
     expect(k).toMatchObject({ kind: MEDIA_MATTE_ENCODE, version: 1, family: "media", warm: false, defaultPriority: "normal", requiresProject: true, scopes: ["project.write"] });
     const files = k.files as (p: MatteEncodeParams) => ReadonlyArray<{ name: string; mode: string }>;
     expect(files(params()).map((f) => f.name)).toEqual(["in/table.bin", "in/alpha-000000.bin", "in/alpha-000001.bin", "out/"]);
-    expect(k.dedupe!(params())).toBe(JSON.stringify([MEDIA_MATTE_ENCODE, "p1", "tx1"]));
+    expect(k.dedupe!(params())).toBe(JSON.stringify([MEDIA_MATTE_ENCODE, "p1", "tx1", "main", ""]));
+    // The key's whole scope (D3, #351): another branch or author is another job.
+    expect(k.dedupe!(params({ branch: "main", author: "" }))).toBe(k.dedupe!(params()));
+    expect(k.dedupe!(params({ branch: "b2" }))).not.toBe(k.dedupe!(params()));
+    expect(k.dedupe!(params({ author: "bob" }))).not.toBe(k.dedupe!(params({ author: "ann" })));
+    expect(k.dedupe!(params({ author: "ann" }))).toBe(k.dedupe!(params({ author: "ann" })));
     const { txId: _, ...noTx } = params();
     expect(k.dedupe!(noTx)).toBeUndefined();
   });
@@ -145,15 +150,16 @@ async function project(serverData: string, journal = false) {
   return { engine, dir, registry, projectId: engine.projectId };
 }
 
-async function setup(opts: { serverData?: string; journal?: boolean } = {}) {
+async function setup(opts: { serverData?: string; journal?: boolean; commit?: (p: Project) => Project["registry"]["commit"] } = {}) {
   const serverData = opts.serverData ?? mkdtempSync(join(work, "sd-"));
   const p = await project(serverData, opts.journal);
-  const t = await testEngine({ serverData, register: (r) => registerMediaKinds(r, { serverData, credentials: LIVE, projects: { ...p.registry, prepareMediaJob: () => Effect.die(0) } }) });
+  const commit = opts.commit?.(p) ?? p.registry.commit;
+  const t = await testEngine({ serverData, register: (r) => registerMediaKinds(r, { serverData, credentials: LIVE, projects: { ...p.registry, commit, prepareMediaJob: () => Effect.die(0) } }) });
   const st = matteStagings(t.engine, serverData);
   stagings.push(st);
   const deps = { registry: p.registry, engine: t.engine, stagings: st };
-  const encode = (txId: string, hasProducer = true, meta: CallMeta = caller(), author = "test") =>
-    Effect.runPromise(matteEncode(deps as never, OWNER, meta, { projectId: p.projectId, source: "a1", branch: "main", txId, author }, hasProducer));
+  const encode = (txId: string, hasProducer = true, meta: CallMeta = caller(), author = "test", branch = "main") =>
+    Effect.runPromise(matteEncode(deps as never, OWNER, meta, { projectId: p.projectId, source: "a1", branch, txId, author }, hasProducer));
   return { p, t, serverData, encode };
 }
 
@@ -229,6 +235,57 @@ describe("the job", () => {
     expect(Object.values(snap.project.assets).filter((a) => a.kind === "matte")).toHaveLength(1);
   }, 300_000);
 
+  test("one txId sent together: the same scope shares one job; another branch runs its own and the first commit binds the key (D3, #351)", async () => {
+    // Every commit waits until both producers have ended and both stagings are gone: the second
+    // request's matte job was submitted (and took its staging) or was answered by the first's.
+    let tt: TestEngine | undefined;
+    let sd = "";
+    const settled = () => {
+      const jobs = tt?.engine.list({}).jobs ?? [];
+      const producers = jobs.filter((j) => j.kind === MEDIA_TEST_MATTE_PRODUCER && j.state === "succeeded");
+      const fresh = producers.filter((j) => !seen.has(j.id));
+      return fresh.length >= 2 && fresh.every((j) => !existsSync(matteStaging(sd, j.id)));
+    };
+    const seen = new Set<string>();
+    const { p, t, serverData, encode } = await setup({
+      commit: (p) => (id, tx, g, meta) =>
+        Effect.promise(async () => {
+          for (let i = 0; i < 1200 && !settled(); i++) await new Promise((r) => setTimeout(r, 50));
+        }).pipe(Effect.flatMap(() => p.registry.commit(id, tx, g, meta))),
+    });
+    tt = t;
+    sd = serverData;
+    const feature = (JSON.parse(await p.engine.branchCreate(JSON.stringify({ txId: "b1", author: "test", name: "feature", from: "main" }))) as { branch: { id: string } }).branch.id;
+    const mattesOf = (txId: string) => t.engine.list({}).jobs.filter((j) => j.kind === MEDIA_MATTE_ENCODE && (j.params as { txId?: string }).txId === txId);
+    const pair = async (txId: string, branches: [string, string]) => {
+      const out = await Promise.allSettled(branches.map((b) => encode(txId, true, caller(), "test", b)));
+      for (const j of t.engine.list({}).jobs) if (j.kind === MEDIA_TEST_MATTE_PRODUCER) seen.add(j.id);
+      return out;
+    };
+
+    const same = await pair("txw1", ["main", "main"]);
+    expect(same.map((r) => r.status), JSON.stringify(same)).toEqual(["fulfilled", "fulfilled"]);
+    const [a, b] = same.map((r) => (r as PromiseFulfilledResult<Record<string, unknown>>).value);
+    expect(b).toEqual(a);
+    expect(mattesOf("txw1"), "the same scope shares the running job").toHaveLength(1);
+
+    const split = await pair("txw2", ["main", feature]);
+    expect(mattesOf("txw2").map((j) => j.id), "another branch is another job").toHaveLength(2);
+    const won = split.findIndex((r) => r.status === "fulfilled");
+    const lost = split.findIndex((r) => r.status === "rejected");
+    expect([won, lost].sort(), JSON.stringify(split)).toEqual([0, 1]);
+    const answer = (split[won] as PromiseFulfilledResult<Record<string, unknown>>).value;
+    const refused = (split[lost] as PromiseRejectedResult).reason as FinError;
+    const names = ["main", feature];
+    expect(refused.code).toBe("IDEM_KEY_REUSED");
+    expect(refused.details).toEqual({ txId: "txw2", rev: answer.rev, branch: names[won], requestedBranch: names[lost] });
+    const on = async (b: string) => Object.values((JSON.parse(await p.engine.snapshot(b)) as Snapshot).project.assets).filter((x) => x.kind === "matte");
+    const all = [...(await on("main")), ...(await on(feature))];
+    expect(all, "txw1's matte and one of txw2").toHaveLength(2);
+    expect(matteFiles(p).sort(), "no orphan").toEqual([...new Set(all.map((x) => x.path.slice("assets/".length)))].sort());
+    expect(readdirSync(join(serverData, "media", "mattes")), "every staging is gone").toEqual([]);
+  }, 600_000);
+
   test("without a producer the RPC is MATTE_PRODUCER_UNAVAILABLE, before any job", async () => {
     const { t, encode } = await setup();
     const e = (await encode("txm3", false).catch((x: unknown) => x)) as FinError;
@@ -271,13 +328,13 @@ describe("the job", () => {
 type Project = Awaited<ReturnType<typeof project>>;
 
 /** The kind's `onSucceeded` over a real project, its `out/matte.mp4` the clip (no worker). */
-async function hook(opts: { txId: string; host?: unknown; out?: string; p?: Project; rerun?: boolean; projects?: Partial<Project["registry"]>; credentials?: Pick<Credentials, "isLive">; job?: string }) {
+async function hook(opts: { txId: string; host?: unknown; out?: string; p?: Project; rerun?: boolean; projects?: Partial<Project["registry"]>; credentials?: Pick<Credentials, "isLive">; job?: string; branch?: string; author?: string }) {
   const serverData = mkdtempSync(join(work, "sd-"));
   const p = opts.p ?? (await project(serverData));
   const out = opts.out ?? media;
   const kind = mediaMatteEncodeKind({ serverData, projects: { ...p.registry, ...opts.projects }, credentials: opts.credentials ?? LIVE } as MatteKindDeps);
   const ctx = {
-    job: { id: opts.job ?? "jm1", params: params({ projectId: p.projectId, width: 160, height: 90, txId: opts.txId, branch: "main" }) },
+    job: { id: opts.job ?? "jm1", params: params({ projectId: p.projectId, width: 160, height: 90, txId: opts.txId, branch: opts.branch ?? "main", ...(opts.author === undefined ? {} : { author: opts.author }) }) },
     attempt: 1,
     host: opts.host === undefined ? host() : opts.host,
     open: () => open(out, "r"),
@@ -309,6 +366,31 @@ describe("onSucceeded", () => {
     expect((await run()).error?.code).toBe("BRANCH_PROTECTED");
     expect(await mattes(p)).toHaveLength(0);
     expect(existsSync(file)).toBe(false);
+  }, 120_000);
+
+  test("a record on main refuses a job of another branch before it places a file; a refused first job leaves the key unbound (D3, #351)", async () => {
+    const { p, run } = await hook({ txId: "txb1" });
+    const first = (await run()).value!;
+    const feature = (JSON.parse(await p.engine.branchCreate(JSON.stringify({ txId: "b1", author: "test", name: "feature", from: "main" }))) as { branch: { id: string } }).branch.id;
+    const before = matteFiles(p);
+    const other = await hook({ txId: "txb1", p, branch: feature, out: media2, job: "jm2" });
+    expect((await other.run()).error).toMatchObject({ code: "IDEM_KEY_REUSED", details: { txId: "txb1", rev: first.rev, branch: "main", requestedBranch: feature } });
+    expect(matteFiles(p), "nothing placed").toEqual(before);
+    // The first job of txb2 is refused at its commit: the other branch's job binds the key.
+    const refused = await hook({ txId: "txb2", p, host: host(caller(U(3), { denyBranches: ["main"] })), out: media2, job: "jm3" });
+    expect((await refused.run()).error?.code).toBe("BRANCH_PROTECTED");
+    const second = await hook({ txId: "txb2", p, branch: feature, out: media2, job: "jm4" });
+    expect((await second.run()).value).toMatchObject({ txId: "txb2", path: second.path });
+  }, 120_000);
+
+  test("an empty author's job of a named author's key is answered from its record, as the store answers it (D3, #351)", async () => {
+    const { p, run } = await hook({ txId: "txa1", author: "ann" });
+    const first = (await run()).value!;
+    const empty = await hook({ txId: "txa1", p, author: "", out: media2, job: "jm2" });
+    expect((await empty.run()).value).toMatchObject({ asset: first.asset, path: first.path, rev: first.rev });
+    expect(await mattes(p)).toHaveLength(1);
+    const bob = await hook({ txId: "txa1", p, author: "bob", out: media2, job: "jm3" });
+    expect((await bob.run()).error).toMatchObject({ code: "IDEM_KEY_REUSED", details: { author: "ann", requestedAuthor: "bob" } });
   }, 120_000);
 
   test("a job without a caller is refused, never committed under an open guard", async () => {
