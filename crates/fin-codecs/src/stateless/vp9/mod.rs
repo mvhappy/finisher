@@ -133,6 +133,14 @@ impl Vp9Machine {
                 h.refresh_frame_flags
             };
             self.refs.clear(mask, cx);
+            // Nor does it read the previous frame's motion vectors when they would not be used
+            // (a new size, say): that surface goes now, so a larger key frame can make the pool
+            // again instead of finding it still held (`refScaling`).
+            if !refs::use_prev_frame_mvs(self.last, size, h.error_resilient_mode) {
+                if let Some(prev) = self.last.take() {
+                    cx.release(prev.surface);
+                }
+            }
         }
         cx.alloc(format, size, 0)?;
         let target = cx.target()?;
