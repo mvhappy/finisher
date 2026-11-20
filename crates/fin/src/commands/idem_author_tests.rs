@@ -227,6 +227,20 @@ fn whoami_is_asked_only_under_a_credential_and_only_for_a_record_with_an_author(
 }
 
 #[test]
+fn a_credentialed_miss_asks_nothing() {
+    // No record under the key: the commit goes out, and auth.whoami is never asked.
+    let backend = stamped_as(
+        SESSION,
+        true,
+        vec![Ok(committed("k", SESSION))],
+        Ok(Some(SESSION.into())),
+    );
+    assert_eq!(run(&backend, true, false).unwrap()["rev"], 2);
+    assert_eq!(backend.sent.borrow().len(), 1);
+    assert_eq!(backend.asked.get(), 0);
+}
+
+#[test]
 fn a_server_that_names_no_stamped_author_answers_the_record_as_before() {
     // An older server: no `author` in `auth.whoami`'s answer.
     for dry_run in [false, true] {
@@ -273,6 +287,8 @@ fn whoami_answers_are_checked_and_only_a_valid_one_is_kept() {
         json!({ "author": null }),
         json!({ "author": "" }),
         json!({ "author": 7 }),
+        json!({}),
+        json!({ "principal": {}, "author": null }),
         json!(null),
     ] {
         assert!(

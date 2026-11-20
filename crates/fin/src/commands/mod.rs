@@ -220,7 +220,8 @@ pub(crate) fn another_authors(
 
 /// `auth.whoami`'s `author` (#339), asked through `ask` once: a valid answer is kept in `cell`,
 /// an error is not (the next keyed lookup asks again). An answer without the field (an older
-/// server) is `None`; one whose `author` is not a non-empty string is refused (fail closed).
+/// server) is `None`; one without a `principal` object, or whose `author` is not a non-empty
+/// string, is refused (fail closed).
 pub(crate) fn stamped_author_once(
     cell: &std::cell::OnceCell<Option<String>>,
     ask: impl FnOnce() -> Result<Value, CoreError>,
@@ -229,11 +230,14 @@ pub(crate) fn stamped_author_once(
         return Ok(a.clone());
     }
     let answer = ask()?;
-    let author = match answer.as_object().map(|o| o.get("author")) {
+    let answered = answer
+        .as_object()
+        .filter(|o| o.get("principal").is_some_and(Value::is_object));
+    let author = match answered.map(|o| o.get("author")) {
         Some(None) => None,
         Some(Some(Value::String(a))) if !a.is_empty() => Some(a.clone()),
         _ => {
-            let why = "author is not a non-empty string";
+            let why = "no principal, or an author that is not a non-empty string";
             return Err(crate::error_bounds::undecodable(
                 "auth.whoami",
                 why,
