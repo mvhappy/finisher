@@ -10,6 +10,8 @@
 
 #[path = "../src/models/fetch.rs"]
 mod fetch;
+#[path = "../src/models/settle.rs"]
+mod settle;
 #[path = "../src/models/store.rs"]
 mod store;
 #[path = "../../fin-fetch/tests/support/mod.rs"]
@@ -743,4 +745,61 @@ fn unknown_manifest_source_refused() {
         matches!(fetch::origins_for(&spec), Origins::Listed(h) if h.is_empty()),
         "an unknown source admits no origin"
     );
+}
+
+/// #338: a same-size in-place rewrite right after the identity was recorded (in the same
+/// change-time tick, before the fix) is hashed and caught, by `verify` and by `after_job`.
+#[test]
+fn a_rewrite_in_the_recording_tick_is_caught() {
+    let fx = Fx::new();
+    let body = bytes(23, 30_000);
+    let spec = fx.model("r", &[("m.onnx", body.clone())], plain);
+    ready(&fx.fetcher.fetch(spec.clone()).wait());
+    let file = fx.root.join(&spec.sha256).join("m.onnx");
+    let flip = |on: bool| {
+        writable(&file, || {
+            let mut b = body.clone();
+            if on {
+                b[7] ^= 1;
+            }
+            fs::write(&file, b).unwrap();
+        })
+    };
+    for i in 0..50 {
+        let recorded = fx.store.verify(&spec, None).unwrap().identities;
+        flip(true);
+        let e = fx.store.verify(&spec, Some(&recorded)).unwrap_err();
+        assert_eq!(e.code, "MODEL_HASH_MISMATCH", "run {i}: {e:?}");
+        flip(false);
+        let recorded = fx.store.verify(&spec, None).unwrap().identities;
+        flip(true);
+        let e = fx.store.after_job(&spec, &recorded).unwrap_err();
+        assert_eq!(e.code, "ANALYSIS_FAILED", "run {i}: {e:?}");
+        flip(false);
+    }
+    // The probe never outlives a check.
+    let probes = |root: &Path| {
+        fs::read_dir(root)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with(settle::PROBE_PREFIX))
+            .count()
+    };
+    assert_eq!(probes(&fx.root), 0);
+    // A leftover (a crash mid-wait) is swept at start.
+    fs::write(fx.root.join(format!("{}9-9", settle::PROBE_PREFIX)), b"x").unwrap();
+    fx.store.sweep(&[]);
+    assert_eq!(probes(&fx.root), 0);
+}
+
+/// #338: a change time the probe never passes (a clock step) gives up at the cap, leaving no probe.
+#[test]
+fn settle_gives_up_at_its_cap() {
+    let tmp = tempfile::tempdir().unwrap();
+    let started = std::time::Instant::now();
+    assert!(!settle::settle(tmp.path(), i64::MAX, Duration::from_millis(50)));
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
+    // A change time in the past is passed at once.
+    assert!(settle::settle(tmp.path(), 0, Duration::from_millis(50)));
 }

@@ -5,6 +5,7 @@
 //! `verified` JSON as text and hands it back unparsed.
 
 pub(crate) mod fetch;
+pub(crate) mod settle;
 pub(crate) mod store;
 #[cfg(windows)]
 mod win_identity;

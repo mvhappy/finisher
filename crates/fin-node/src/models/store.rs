@@ -10,7 +10,9 @@
 //!   `finisherd`'s user). Only this module opens them for writing, to remove them.
 //! - **Identity** ([`FileIdentity`]: size, mtime and ctime in ns, device, inode; on Windows the
 //!   volume serial, the 128-bit file id and the change time) is taken before a file is hashed
-//!   and recorded only if it is the same after. A file whose identity matches the recorded one
+//!   and recorded only if it is the same after; before the hash, the check waits until the
+//!   filesystem's change-time stamp has moved past the file's (`settle`, #338), so a recorded
+//!   identity is never "racily clean". A file whose identity matches the recorded one
 //!   is not hashed again ([`Store::verify`]); after a job, any difference discards the job's
 //!   artifact ([`Store::after_job`]). This guards against accidental change, not against a
 //!   writer with `finisherd`'s rights (Decision 10's residual while plugins run unconfined).
@@ -500,6 +502,8 @@ impl Store {
                 out.identities.push(before);
                 continue;
             }
+            // A change in the tick of `before` is read by the hash; one after it moves the ctime.
+            super::settle::settle(&self.root, before.ctime_ns, super::settle::SETTLE_CAP);
             between(&path);
             let digest = fin_fetch::hash_file(&path).map_err(|e| io_error("hash", &path, &e))?;
             if digest != f.sha256 {
