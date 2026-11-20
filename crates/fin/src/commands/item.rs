@@ -372,11 +372,7 @@ pub fn plan(b: &mut Builder<'_>, cmd: &ItemCmd, suffix: &str) -> Result<Value, C
             )
         }
         ItemCmd::Link(a) => {
-            let id = if suffix.is_empty() {
-                "$link".to_string()
-            } else {
-                format!("$link{suffix}")
-            };
+            let id = super::builder::suffixed("$link", suffix);
             b.push(
                 ItemLink {
                     items: a.items.clone(),
