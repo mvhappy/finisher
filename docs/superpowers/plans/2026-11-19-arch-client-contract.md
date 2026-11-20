@@ -381,3 +381,84 @@ op}`), but no values: a client that cannot replay ops through `fin-wasm` (arch �
 - [ ] **3.7 Verify.** `cargo test -p fin-core -p fin-store -p fin-node`, the fin-node rebuild,
   `packages/fin-node`, contracts and finisherd tests, gates (drift, file sizes), the full set,
   `pnpm e2e`.
+
+## Task 5 (#346, follow-up of #320): share patch page reads safely; cut replay and read amplification
+
+**Today (after #320).** Each `patches.subscribe` subscriber reads its own pages
+(`apps/finisherd/src/patch-stream.ts` `PATCH_SOURCE`: `engine.patchesPageAt(branch, after, 256,
+1 MiB)`), because a read shared by `(branch, after)` alone could answer a subscriber that started
+after it (an empty or short page cleared its fill target: a rev missed until the next commit) or
+at another generation. N subscribers of a branch cost N engine reads (each a `project_at` plus a
+replay) per commit. `fin-store` `patches_page_at` (`crates/fin-store/src/patches_at.rs`): one
+transaction; `project_at(after)`; `records_between(after, through)` loads up to `limit` decoded
+commits (with their diffs), then `rows_of` reads their raw rows again; each row is replayed with
+`db::replay_row`, flattened and diffed; the page stops at `max_bytes` after the fact (so a page cut
+after one large patch has replayed and diffed up to 256 records for nothing, and the next read
+rebuilds the start state again). A live fill reads up to 256 records although it needs only up to
+the rev the hub named. The op stream's loop (`op-stream.ts`, `take`) clears the fill target when a
+page brings nothing new (`got === 0`).
+
+### Open design points (recommendations; decided by the design review)
+
+- **S-1 Safe sharing.** (a) A page answers its head: `patches_page_at` returns the branch head it
+  read (`through`'s bound) with the generation; `take` clears a fill target only when the page's
+  head is at or past it (else the page was read before the target existed: read again, unshared).
+  Reads are then shared by `(engine, branch, after)` while in flight, and a subscriber that gets a
+  page older than its target reads again. Generation: a shared page at another generation already
+  goes through the held-page path (#320), so it is never applied blindly. (b) Share only reads that
+  started after the joiner's target was committed (a per-read hub sequence stamp). (c) Keep per-
+  subscriber reads; only cut amplification. *Recommend (a)*: one rule in `take` makes any page
+  (shared or not, ops or patches) safe against "older than its target", and sharing becomes a
+  plain in-flight map again.
+- **S-2 Bounded work per page.** `patches_page_at` reads raw rows only (no decoded commits and
+  diffs), lazily, and stops replaying once the page is full (`max_bytes`, `limit`), so work is
+  bounded by what is sent; the `PatchRecord` metadata (`rev, txId, author, branch, kind`) comes
+  from the raw row. *Recommend*; needs the row→`CommittedTx`-metadata read in `db` (crate-private;
+  `db/mod.rs` is on a parked branch: a new function in a new module instead, e.g.
+  `patches_at.rs` reading the columns it needs).
+- **S-3 Live reads capped.** `patchesPageAt(branch, after, limit, maxBytes, upTo?)`: a fill reads
+  only up to the rev it needs (`fillTo`), the backlog up to the head. *Recommend*; an additive
+  optional argument on the napi method and `index.js`.
+- **S-4 Start-state reuse.** Keep the last page's end state in fin-node per `(branch, rev,
+  generation)` so the next page (the same subscriber's or another's) starts from it instead of
+  `project_at` again. (a) Now, an LRU of one entry per open branch; (b) later. *Recommend (a)* only
+  if S-1 sharing does not already make the common case one read per commit; otherwise (b).
+- **S-5 Tests.** Two subscribers in step share one engine read per commit; a subscriber whose
+  shared page is older than its target reads again and gets the rev (no further commit); a page
+  cut at `max_bytes` replays no record past the cut (a counting hook or timing-free assertion on
+  rows read); a live fill reads only to its target.
+
+### Decisions (design review, 2026-11-20)
+
+- **S-1** Decided (design review, 2026-11-20): share in-flight reads in `patch-stream.ts`, keyed
+  `(engine, branch, after, limit)`; a subscriber that joins a read started before its own call uses
+  the answer only if it is non-empty and at exactly the generation it expects (incarnation and a
+  defined `n`); otherwise it reads again (starts one, or joins one started after its call), at
+  most two awaits per call. Not the draft's "page head" rule in `take` (a target above the head is
+  legitimate after a rewind: it would spin), and a first read must never join another
+  generation's page (it would end with `HISTORY_REWOUND`). `op-stream.ts` only passes
+  `want: {generation, to}` to `StreamSource.page` (three spots); `ops.subscribe` ignores it.
+- **S-2** Decided (design review, 2026-11-20): `patches_page_at` reads raw lineage rows only, in
+  chunks of 16, and stops at the first record that does not fit; no decoded commits or diffs (and
+  no pending-diff fill on this read path); metadata from the `Record` `replay_row` parses.
+- **S-3** Decided (design review, 2026-11-20): a live read is capped through `limit`
+  (`clamp(to - after, 1, 256)`); no new argument, no fin-node or `index.js` change.
+- **S-4** Decided (design review, 2026-11-20): start-state reuse later (follow-up issue).
+- **S-5** Decided (design review, 2026-11-20): bounded work asserted by damaging a row past the
+  cut through a second connection; sharing and its fallbacks with a fake engine.
+
+### Steps
+
+- [ ] **5.1 fin-store and fin-core (test first, delegated).** `branch/lineage.rs`
+  `rows_between`; `db/records.rs` `replay_row_record` (`replay_row` delegates); `fin-core`
+  `patch.rs` a constructor from `&Record`; `patches_at.rs` chunked rows, early stop, `rows_of`
+  removed. Tests: damage past the cut, `limit = 1`, non-edit `kind` equals `ops_page_at`'s.
+- [ ] **5.2 finisherd (test first).** `op-stream.ts` `want` (three spots); `patch-stream.ts` share
+  map, join rule, `limit` from `want.to`. Tests: two subscribers in step share one read per
+  commit; an empty joined page before the target reads again and gets the rev; a first read
+  never joins another generation; a joined rejection leads to an own read; a target above the
+  head costs at most two reads; a live fill calls with `limit = to - after`. Existing op-stream and
+  patch-loop tests unedited.
+- [ ] **5.3 Spec.** Control-plane §9 #320 bullet: the share rule, the live cap, the work bound.
+- [ ] **5.4 Verify.** `cargo test -p fin-core -p fin-store`, the fin-node rebuild, finisherd tests,
+  the full set; a follow-up issue for start-state reuse.
