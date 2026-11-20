@@ -397,23 +397,20 @@ fn caption_import_overflow_refused_online() {
 fn batch_caption_overflow_names_line() {
     use std::io::Write as _;
     let fonts = FontServer::start();
-    let Some((f, dir)) = caption_project("batch_caption_overflow_names_line", &fonts) else {
+    let Some((f, dir, t)) = caption_project("batch_caption_overflow_names_line", &fonts) else {
         return;
     };
     let sd = &f.server.sd;
+    let (t3, st1) = (t.id("t3"), t.id("st1"));
     ok(fin(sd, &dir, &["fonts", "fetch", "sans"]));
-    ok(fin(
-        sd,
-        &dir,
-        &["style", "set", "st1", "text.size", "600px"],
-    ));
-    ok(fin(sd, &dir, &["style", "set", "st1", "maxLines", "1"]));
+    ok(fin(sd, &dir, &["style", "set", &st1, "text.size", "600px"]));
+    ok(fin(sd, &dir, &["style", "set", &st1, "maxLines", "1"]));
     let words = json!([{ "text": "Unbreakablewordthatcannotfit", "start": 0, "end": 2 }]);
     std::fs::write(dir.join("long.json"), words.to_string()).unwrap();
     let lines = [
         json!({ "cmd": "marker.add", "args": { "at": "1s", "label": "m" } }),
         json!({ "cmd": "caption.import",
-                "args": { "track": "t3", "words": "long.json", "style": "st1" } }),
+                "args": { "track": t3, "words": "long.json", "style": st1 } }),
     ];
     let input: String = lines.iter().map(|l| format!("{l}\n")).collect();
     let mut cmd = support::fin_cmd(sd, &dir, &["batch"]);

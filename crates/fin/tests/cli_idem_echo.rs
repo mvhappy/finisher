@@ -413,8 +413,9 @@ fn keyed_retry_after_the_default_branch_moved_is_refused_then_echoes_on_its_bran
 /// built from the committed ops.
 #[test]
 fn keyed_single_retry_answers_commit_despite_usage() {
-    let (server, dir) = setup!("keyed_single_retry_answers_commit_despite_usage");
-    let t = T(&server, &dir);
+    let (server, dir, tag) = setup!("keyed_single_retry_answers_commit_despite_usage");
+    let t = T(&server, &dir, &tag);
+    let a1 = t.id("a1");
     let insert = [
         "--idem-key",
         "usage-key",
@@ -425,7 +426,7 @@ fn keyed_single_retry_answers_commit_despite_usage() {
         "--at",
         "end",
         "--asset",
-        "a1",
+        &a1,
         "--dur",
         "1s",
     ];

@@ -4,12 +4,14 @@
 //! missing, unless `FIN_REQUIRE_SERVER=1`).
 
 mod support;
+mod tagged;
 
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use support::fontserver::{self, CatalogFile, FontServer};
 use support::{Run, Server, fin, fin_cmd, finish, media, media_av, ok};
+use tagged::Tag;
 
 /// `fin <args> batch` in `cwd` with `lines` on stdin (`sd`: server data; with `snapshot`, the
 /// offline hook instead of a server).
@@ -49,6 +51,15 @@ fn jsonl(lines: &[Value]) -> String {
 
 fn line(cmd: &str, args: Value) -> Value {
     json!({ "cmd": cmd, "args": args })
+}
+
+/// The ids the online tests name that the server mints (spec 4 §4.9.1: they carry the
+/// project's device tag). `c99`/`c999` name nothing either way and stay bare.
+const MINTED: &[&str] = &["a1", "a2", "c1", "c2", "c3", "c4", "tl2", "t3", "st1"];
+
+/// [`line`] with the [`MINTED`] ids in `args` under `t`'s tag.
+fn tline(t: &Tag, cmd: &str, args: Value) -> Value {
+    line(cmd, t.json(args, MINTED))
 }
 
 /// The registry's composable commands, from `fin schema --registry`.
@@ -189,8 +200,9 @@ fn batch_line_timeline() {
 }
 
 /// A server and a project `film` holding `av.mp4` (10 s, video and audio) as a1 and `v.mp4`
-/// (10 s, video only) as a2, with c1 (a2, 0–4 s) and c2 (a2, 4–8 s) on t1.
-fn project(server: &Server) -> PathBuf {
+/// (10 s, video only) as a2, with c1 (a2, 0–4 s) and c2 (a2, 4–8 s) on t1, and the project's
+/// device tag (`a1_<tag>`, `c1_<tag>`).
+fn project(server: &Server) -> (PathBuf, Tag) {
     let dir = server.root.join("film");
     ok(fin(
         &server.sd,
@@ -199,19 +211,20 @@ fn project(server: &Server) -> PathBuf {
     ));
     media_av(&dir.join("av.mp4"), 10);
     media(&dir.join("v.mp4"), 10);
-    for f in ["av.mp4", "v.mp4"] {
-        ok(fin(&server.sd, &dir, &["asset", "add", f]));
-    }
+    let added = ok(fin(&server.sd, &dir, &["asset", "add", "av.mp4"]));
+    let t = Tag::of(&added["bindings"]["$asset"]);
+    ok(fin(&server.sd, &dir, &["asset", "add", "v.mp4"]));
+    let a2 = t.id("a2");
     for at in ["0", "end"] {
         ok(fin(
             &server.sd,
             &dir,
             &[
-                "clip", "insert", "--track", "t1", "--at", at, "--asset", "a2", "--dur", "4s",
+                "clip", "insert", "--track", "t1", "--at", at, "--asset", &a2, "--dur", "4s",
             ],
         ));
     }
-    dir
+    (dir, t)
 }
 
 fn rev(sd: &Path, dir: &Path) -> Value {
@@ -225,37 +238,39 @@ fn batch_line_error_commits_nothing() {
     let Some(server) = Server::start("batch_line_error_commits_nothing") else {
         return;
     };
-    let dir = project(&server);
+    let (dir, t) = project(&server);
     let sd = &server.sd;
     let head = rev(sd, &dir);
     let six = [
-        line("track.add", json!({ "kind": "video" })),
-        line("marker.add", json!({ "at": "1s", "label": "m" })),
-        line("effect.add", json!({ "item": "c1", "kind": "blur" })),
-        line(
+        tline(&t, "track.add", json!({ "kind": "video" })),
+        tline(&t, "marker.add", json!({ "at": "1s", "label": "m" })),
+        tline(&t, "effect.add", json!({ "item": "c1", "kind": "blur" })),
+        tline(
+            &t,
             "param.set",
             json!({ "target": "c2", "path": "opacity", "value": 0.5 }),
         ),
-        line("bin.add", json!({ "name": "B" })),
-        line("clip.trim", json!({ "clip": "c1", "end": "-1s" })),
+        tline(&t, "bin.add", json!({ "name": "B" })),
+        tline(&t, "clip.trim", json!({ "clip": "c1", "end": "-1s" })),
     ];
     for (seventh, exit, code) in [
         (
-            line("clip.trim", json!({ "clip": "c99", "end": "-1s" })),
+            tline(&t, "clip.trim", json!({ "clip": "c99", "end": "-1s" })),
             3,
             "NOT_FOUND",
         ),
         (
-            line(
+            tline(
+                &t,
                 "param.set",
                 json!({ "target": "c1", "path": "opacity", "value": 9 }),
             ),
             3,
             "",
         ),
-        (line("undo", json!({})), 2, "USAGE"),
+        (tline(&t, "undo", json!({})), 2, "USAGE"),
         (
-            line("clip.delete", json!({ "clip": "c1", "nope": true })),
+            tline(&t, "clip.delete", json!({ "clip": "c1", "nope": true })),
             2,
             "USAGE",
         ),
@@ -294,12 +309,12 @@ fn batch_key_scope() {
     let Some(server) = Server::start("batch_key_scope") else {
         return;
     };
-    let dir = project(&server);
+    let (dir, t) = project(&server);
     let sd = &server.sd;
     let lines = [
-        line("marker.add", json!({ "at": "1s", "label": "m" })),
-        line("effect.add", json!({ "item": "c1", "kind": "blur" })),
-        line("clip.trim", json!({ "clip": "c2", "end": "-1s" })),
+        tline(&t, "marker.add", json!({ "at": "1s", "label": "m" })),
+        tline(&t, "effect.add", json!({ "item": "c1", "kind": "blur" })),
+        tline(&t, "clip.trim", json!({ "clip": "c2", "end": "-1s" })),
     ];
     let args = ["--idem-key", "batch-scope"];
     let first = ok(batch_in(sd, &dir, &args, None, &jsonl(&lines)));
@@ -310,7 +325,7 @@ fn batch_key_scope() {
     assert_eq!(again["txId"], first["txId"], "{again}");
     assert_eq!(again["bindings"], first["bindings"], "{again}");
     let mut changed = lines.to_vec();
-    changed[1] = line("effect.add", json!({ "item": "c2", "kind": "blur" }));
+    changed[1] = tline(&t, "effect.add", json!({ "item": "c2", "kind": "blur" }));
     let r = batch_in(sd, &dir, &args, None, &jsonl(&changed));
     assert_eq!(r.code, 3, "{}", r.stdout);
     assert_eq!(r.json["error"]["code"], "IDEM_KEY_REUSED", "{}", r.stdout);
@@ -324,13 +339,13 @@ fn batch_dry_run_delta() {
     let Some(server) = Server::start("batch_dry_run_delta") else {
         return;
     };
-    let dir = project(&server);
+    let (dir, t) = project(&server);
     let sd = &server.sd;
     let head = rev(sd, &dir);
     let lines = jsonl(&[
-        line("track.add", json!({ "kind": "audio" })),
-        line("effect.add", json!({ "item": "c1", "kind": "blur" })),
-        line("clip.trim", json!({ "clip": "c2", "end": "-1s" })),
+        tline(&t, "track.add", json!({ "kind": "audio" })),
+        tline(&t, "effect.add", json!({ "item": "c1", "kind": "blur" })),
+        tline(&t, "clip.trim", json!({ "clip": "c2", "end": "-1s" })),
     ]);
     let dry = ok(batch_in(sd, &dir, &["--dry-run"], None, &lines));
     assert_eq!(dry["dryRun"], true, "{dry}");
@@ -370,7 +385,7 @@ fn batch_takes_4c_edits() {
     let Some(f) = fontserver::start("batch_takes_4c_edits", &catalog) else {
         return;
     };
-    let dir = project(&f.server);
+    let (dir, t) = project(&f.server);
     let sd = &f.server.sd;
     let words = json!([
         { "text": "Hello", "start": 0, "end": 0.5 },
@@ -379,25 +394,29 @@ fn batch_takes_4c_edits() {
     std::fs::write(dir.join("w.json"), words.to_string()).unwrap();
     let head = rev(sd, &dir).as_u64().unwrap();
     let lines = jsonl(&[
-        line("track.add", json!({ "kind": "caption" })),
-        line(
+        tline(&t, "track.add", json!({ "kind": "caption" })),
+        tline(
+            &t,
             "style.add",
             json!({ "name": "S", "set": ["text.family=Test Sans", "text.weight=400"] }),
         ),
-        line(
+        tline(
+            &t,
             "caption.import",
             json!({ "track": "$track1", "words": "w.json", "style": "$style2" }),
         ),
-        line(
+        tline(
+            &t,
             "caption.set-text",
             json!({ "item": "$cap1_3", "text": "Hi there" }),
         ),
-        line("effect.add", json!({ "item": "c1", "kind": "blur" })),
-        line(
+        tline(&t, "effect.add", json!({ "item": "c1", "kind": "blur" })),
+        tline(
+            &t,
             "param.set",
             json!({ "target": "c2", "path": "opacity", "value": 0.5 }),
         ),
-        line("clip.trim", json!({ "clip": "c2", "end": "-1s" })),
+        tline(&t, "clip.trim", json!({ "clip": "c2", "end": "-1s" })),
     ]);
     let r = ok(batch_in(sd, &dir, &[], None, &lines));
     assert_eq!(r["rev"], head + 1, "{r}");
@@ -454,22 +473,24 @@ fn batch_reports_first_failure() {
     let Some(server) = Server::start("batch_reports_first_failure") else {
         return;
     };
-    let dir = project(&server);
+    let (dir, t) = project(&server);
     let sd = &server.sd;
     let head = rev(sd, &dir);
     let seconds = [
-        line(
+        tline(
+            &t,
             "param.set",
             json!({ "target": "c999", "path": "opacity", "value": 0.5 }),
         ),
-        line(
+        tline(
+            &t,
             "keyframe.set",
             json!({ "item": "c1", "path": "opacity", "at": "1s", "value": 0.5, "interp": "bogus" }),
         ),
     ];
     for second in seconds {
         let lines = jsonl(&[
-            line("track.move", json!({ "track": "t1", "index": 999 })),
+            tline(&t, "track.move", json!({ "track": "t1", "index": 999 })),
             second.clone(),
         ]);
         for args in [&["--idem-key", "first-failure"][..], &[]] {
@@ -494,18 +515,26 @@ fn batch_keyframe_echoes_committed_key() {
     let Some(server) = Server::start("batch_keyframe_echoes_committed_key") else {
         return;
     };
-    let dir = project(&server);
+    let (dir, t) = project(&server);
     let sd = &server.sd;
     let set = ok(fin(
         sd,
         &dir,
-        &["keyframe", "set", "c1", "opacity", "--at", "1s", "0.5"],
+        &[
+            "keyframe",
+            "set",
+            &t.id("c1"),
+            "opacity",
+            "--at",
+            "1s",
+            "0.5",
+        ],
     ));
     let old = set["resolved"]["key"].as_str().unwrap().to_string();
     ok(fin(
         sd,
         &dir,
-        &["keyframe", "remove", "c1", "opacity", "--key", &old],
+        &["keyframe", "remove", &t.id("c1"), "opacity", "--key", &old],
     ));
     let r = ok(batch_in(
         sd,
@@ -513,8 +542,9 @@ fn batch_keyframe_echoes_committed_key() {
         &[],
         None,
         &jsonl(&[
-            line("marker.add", json!({ "at": "1s", "label": "m" })),
-            line(
+            tline(&t, "marker.add", json!({ "at": "1s", "label": "m" })),
+            tline(
+                &t,
                 "keyframe.set",
                 json!({ "item": "c1", "path": "opacity", "at": "1s", "value": 0.25 }),
             ),
@@ -532,11 +562,11 @@ fn batch_retry_splits_per_line() {
     let Some(server) = Server::start("batch_retry_splits_per_line") else {
         return;
     };
-    let dir = project(&server);
+    let (dir, t) = project(&server);
     let sd = &server.sd;
     let lines = jsonl(&[
-        line("item.split", json!({ "item": "c1", "at": "2s" })),
-        line("item.split", json!({ "item": "c2", "at": "6s" })),
+        tline(&t, "item.split", json!({ "item": "c1", "at": "2s" })),
+        tline(&t, "item.split", json!({ "item": "c2", "at": "6s" })),
     ]);
     let args = ["--idem-key", "split-retry"];
     let first = ok(batch_in(sd, &dir, &args, None, &lines));
@@ -571,14 +601,15 @@ fn batch_retry_keyframe_line_keeps_key() {
     let Some(server) = Server::start("batch_retry_keyframe_line_keeps_key") else {
         return;
     };
-    let dir = project(&server);
+    let (dir, t) = project(&server);
     let sd = &server.sd;
     let lines = jsonl(&[
-        line(
+        tline(
+            &t,
             "keyframe.set",
             json!({ "item": "c1", "path": "opacity", "at": "1s", "value": 0.5 }),
         ),
-        line("clip.delete", json!({ "clip": "c1" })),
+        tline(&t, "clip.delete", json!({ "clip": "c1" })),
     ]);
     let args = ["--idem-key", "keyframe-retry"];
     let first = ok(batch_in(sd, &dir, &args, None, &lines));
@@ -589,7 +620,7 @@ fn batch_retry_keyframe_line_keeps_key() {
     assert_eq!(again["rev"], first["rev"], "{again}");
     let echo = &again["resolved"][0]["resolved"];
     assert_eq!(echo["key"], key, "{again}");
-    assert_eq!(echo["item"], "c1", "{again}");
+    assert_eq!(echo["item"], t.id("c1"), "{again}");
     assert_eq!(echo["path"], "opacity", "{again}");
 }
 
@@ -621,37 +652,56 @@ fn batch_retry_nested_insert_owns_its_splits() {
     let Some(server) = Server::start("batch_retry_nested_insert_owns_its_splits") else {
         return;
     };
-    let dir = project(&server);
+    let (dir, t) = project(&server);
     let sd = &server.sd;
     // tl2 holds a 2 s clip, so it can be nested.
     ok(fin(sd, &dir, &["timeline", "add", "--name", "N"]));
-    let t = ok(fin(
+    let added = ok(fin(
         sd,
         &dir,
-        &["--timeline", "tl2", "track", "add", "--kind", "video"],
+        &[
+            "--timeline",
+            &t.id("tl2"),
+            "track",
+            "add",
+            "--kind",
+            "video",
+        ],
     ));
-    let track = t["bindings"]["$track"].as_str().unwrap().to_string();
+    let track = added["bindings"]["$track"].as_str().unwrap().to_string();
     ok(fin(
         sd,
         &dir,
         &[
-            "clip", "insert", "--track", &track, "--at", "0", "--asset", "a2", "--dur", "2s",
+            "clip",
+            "insert",
+            "--track",
+            &track,
+            "--at",
+            "0",
+            "--asset",
+            &t.id("a2"),
+            "--dur",
+            "2s",
         ],
     ));
     let lines = [
-        line(
+        tline(
+            &t,
             "item.insert",
             json!({ "track": "t1", "at": "1s", "nested": "tl2", "dur": "1s" }),
         ),
-        line("item.split", json!({ "item": "c2", "at": "6s" })),
+        tline(&t, "item.split", json!({ "item": "c2", "at": "6s" })),
     ];
     let (first, again, shifted) = keyed_twice(sd, &dir, "nested-retry", &lines);
     assert_eq!(
-        first["resolved"][0]["resolved"]["split"]["item"], "c1",
+        first["resolved"][0]["resolved"]["split"]["item"],
+        t.id("c1"),
         "{first}"
     );
     assert_eq!(
-        first["resolved"][1]["resolved"]["splits"][0]["item"], "c2",
+        first["resolved"][1]["resolved"]["splits"][0]["item"],
+        t.id("c2"),
         "{first}"
     );
     for doc in [&again, &shifted] {
@@ -676,15 +726,17 @@ fn batch_retry_insert_whose_anchor_was_deleted() {
     let Some(server) = Server::start("batch_retry_insert_whose_anchor_was_deleted") else {
         return;
     };
-    let dir = project(&server);
+    let (dir, t) = project(&server);
     let sd = &server.sd;
     let lines = [
-        line(
+        tline(
+            &t,
             "clip.insert",
             json!({ "track": "t1", "at": "after:c1", "asset": "a2", "dur": "1s", "noAudio": true }),
         ),
-        line("clip.delete", json!({ "clip": "c1" })),
-        line(
+        tline(&t, "clip.delete", json!({ "clip": "c1" })),
+        tline(
+            &t,
             "clip.insert",
             json!({ "track": "t1", "at": "end", "asset": "a2", "in": "2s", "dur": "2s", "noAudio": true }),
         ),
@@ -710,14 +762,19 @@ fn batch_retry_answers_commit_despite_usage() {
     let Some(server) = Server::start("batch_retry_answers_commit_despite_usage") else {
         return;
     };
-    let dir = project(&server);
+    let (dir, t) = project(&server);
     let sd = &server.sd;
     let lines = [
-        line(
+        tline(
+            &t,
             "clip.insert",
             json!({ "track": "t1", "at": "end", "asset": "a1", "dur": "1s" }),
         ),
-        line("track.remove", json!({ "track": "t2", "withItems": true })),
+        tline(
+            &t,
+            "track.remove",
+            json!({ "track": "t2", "withItems": true }),
+        ),
     ];
     let (first, again, shifted) = keyed_twice(sd, &dir, "usage-retry", &lines);
     let audio = &first["resolved"][0]["resolved"]["audio"];
@@ -740,15 +797,25 @@ fn batch_retry_ambiguous_op_is_null() {
     let Some(server) = Server::start("batch_retry_ambiguous_op_is_null") else {
         return;
     };
-    let dir = project(&server);
+    let (dir, t) = project(&server);
     let sd = &server.sd;
     for _ in 0..2 {
         ok(fin(
             sd,
             &dir,
             &[
-                "clip", "insert", "--track", "t1", "--at", "end", "--asset", "a2", "--in", "4s",
-                "--dur", "2s",
+                "clip",
+                "insert",
+                "--track",
+                "t1",
+                "--at",
+                "end",
+                "--asset",
+                &t.id("a2"),
+                "--in",
+                "4s",
+                "--dur",
+                "2s",
             ],
         ));
     }
@@ -759,18 +826,20 @@ fn batch_retry_ambiguous_op_is_null() {
             "transition",
             "set",
             "--between",
-            "c2",
-            "c3",
+            &t.id("c2"),
+            &t.id("c3"),
             "--dur",
             "0.5s",
         ],
     ));
     let lines = [
-        line(
+        tline(
+            &t,
             "transition.set",
             json!({ "between": ["c2", "c3"], "dur": "1s" }),
         ),
-        line(
+        tline(
+            &t,
             "transition.set",
             json!({ "between": ["c3", "c4"], "dur": "1s" }),
         ),
@@ -798,24 +867,36 @@ fn batch_retry_two_transition_sets() {
     let Some(server) = Server::start("batch_retry_two_transition_sets") else {
         return;
     };
-    let dir = project(&server);
+    let (dir, t) = project(&server);
     let sd = &server.sd;
     for _ in 0..2 {
         ok(fin(
             sd,
             &dir,
             &[
-                "clip", "insert", "--track", "t1", "--at", "end", "--asset", "a2", "--in", "4s",
-                "--dur", "2s",
+                "clip",
+                "insert",
+                "--track",
+                "t1",
+                "--at",
+                "end",
+                "--asset",
+                &t.id("a2"),
+                "--in",
+                "4s",
+                "--dur",
+                "2s",
             ],
         ));
     }
     let lines = [
-        line(
+        tline(
+            &t,
             "transition.set",
             json!({ "between": ["c2", "c3"], "dur": "1s" }),
         ),
-        line(
+        tline(
+            &t,
             "transition.set",
             json!({ "between": ["c3", "c4"], "dur": "1s" }),
         ),
@@ -852,7 +933,7 @@ fn batch_retry_two_caption_imports() {
     let Some(f) = fontserver::start("batch_retry_two_caption_imports", &catalog) else {
         return;
     };
-    let dir = project(&f.server);
+    let (dir, t) = project(&f.server);
     let sd = &f.server.sd;
     let words = json!([{ "text": "Hello", "start": 0, "end": 0.5 }]);
     std::fs::write(dir.join("w.json"), words.to_string()).unwrap();
@@ -872,7 +953,8 @@ fn batch_retry_two_caption_imports() {
         ],
     ));
     let import = |at: &str| {
-        line(
+        tline(
+            &t,
             "caption.import",
             json!({ "track": "t3", "words": "w.json", "style": "st1", "at": at }),
         )
@@ -898,16 +980,17 @@ fn batch_retry_changed_line_is_reused_before_planning() {
     let Some(server) = Server::start("batch_retry_changed_line_is_reused_before_planning") else {
         return;
     };
-    let dir = project(&server);
+    let (dir, t) = project(&server);
     let sd = &server.sd;
     let key = |interp: &str| {
-        line(
+        tline(
+            &t,
             "keyframe.set",
             json!({ "item": "c1", "path": "opacity", "at": "1s", "value": 0.5, "interp": interp }),
         )
     };
     let args = ["--idem-key", "changed-retry"];
-    let marker = line("marker.add", json!({ "at": "1s", "label": "m" }));
+    let marker = tline(&t, "marker.add", json!({ "at": "1s", "label": "m" }));
     let first = ok(batch_in(
         sd,
         &dir,

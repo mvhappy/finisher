@@ -327,8 +327,10 @@ fn a_keyed_write_is_bound_to_its_principal() {
     let s = host.open(&project, "draft");
     let ws = host.workspace(&dir, &s);
     let root = s.root.clone().unwrap();
+    let insert = insert_of(&host, &dir);
+    let insert = strs(&insert);
     let mut keyed = vec!["--idem-key", "e1"];
-    keyed.extend(INSERT);
+    keyed.extend(&insert);
     let first = ok(host.agent(&s, &ws, &keyed));
     let again = ok(host.agent(&s, &ws, &keyed));
     assert_eq!(again["rev"], first["rev"], "{again}");
@@ -357,11 +359,11 @@ fn a_keyed_write_is_bound_to_its_principal() {
     // A person's edit key on the root, retried by the session (#339: fin learns the author the
     // server stamps through `auth.whoami`): refused before anything is sent, dry run too.
     let mut person = vec!["--idem-key", "p2", "--branch", &root];
-    person.extend(INSERT);
+    person.extend(&insert);
     ok(host.fin(&dir, &person));
     let items = items_on(&host, &dir, &root);
     let mut theirs = vec!["--idem-key", "p2"];
-    theirs.extend(INSERT);
+    theirs.extend(&insert);
     let mut dry_theirs = vec!["--dry-run"];
     dry_theirs.extend(&theirs);
     for args in [&theirs, &dry_theirs] {
