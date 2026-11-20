@@ -692,7 +692,6 @@ finisherd agent rollback <session> --to-run <seq> # undo the edits of its later 
   (`agents.maxLiveProviders`, `agents.maxLiveBuiltin`), and the rest queue. A child works on a
   branch of its own by default; `fin agent spawn --co-writer` makes it a co-writer of the
   parent's own branch instead (each writer is its own author and rolls back only its own work).
-  While a branch has a live writer, a session started on it by anyone else is `BRANCH_IN_USE`.
 
 ## Plugins
 

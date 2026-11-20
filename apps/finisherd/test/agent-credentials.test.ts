@@ -159,7 +159,9 @@ describe("sessions on a server", () => {
     // So does a child of that co-writer; a session whose parent writes another branch does not.
     const { session: s3 } = await open(server.core, local, projectId, { root, parent: s2.id, rootSession: s1.id, depth: 2 });
     const { session: other } = await open(server.core, local, projectId);
-    await expect(open(server.core, local, projectId, { root, parent: other.id })).rejects.toMatchObject({ code: "BRANCH_IN_USE", details: { branch: root, sessionId: s1.id } });
+    // Ids made in one millisecond need not be in order: the lowest is named, not the first.
+    const lowest = [s1.id, s2.id, s3.id].sort()[0];
+    await expect(open(server.core, local, projectId, { root, parent: other.id })).rejects.toMatchObject({ code: "BRANCH_IN_USE", details: { branch: root, sessionId: lowest } });
     // The first writer ends: the others still hold it; a child of the ended one is refused (its parent is no member).
     server.core.store.apply(s1.id, { kind: "ended", reason: "done" });
     await expect(open(server.core, local, projectId, { root, parent: s1.id })).rejects.toMatchObject({ code: "BRANCH_IN_USE", details: { sessionId: [s2.id, s3.id].sort()[0] } });
