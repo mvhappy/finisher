@@ -710,5 +710,21 @@ describe("frames withheld by the owner's setting", () => {
     // The first prompt alone is 10,000 tokens by the estimate.
     expect(d.gate.projected.at(-1)!).toBeGreaterThan(10_000);
   });
-});
 
+  test("one reading per step: the context stop judges the request that is sent", async () => {
+    for (const first of [ON, OFF]) {
+      const p = project();
+      const file = p.put("workspace/shared/look/a.png", png(2000, 2000));
+      // Usage as a server would count it, so the next estimate builds on a true count.
+      const client = scripted([[finCall("c1")], []], (req) => Math.ceil(JSON.stringify(req).length / 4) + imageWeight(req.messages).tokens);
+      let reads = 0;
+      const d = await drive({ gateway: fixedGateway(() => client), images: true, frames: p.reader, sendFrames: () => ((reads++ % 2 === 0) === first.send ? ON : OFF) }, async () => look([{ file }]));
+      // About 166k tokens of text: under the 85 % stop (170k of 200k) alone, over it with the frame (5334).
+      await d.turn("R1", "y".repeat(664_000));
+      for (const [i, body] of client.bodies.entries()) {
+        const images = (JSON.stringify(body).match(/data:image\/png;base64,/g) ?? []).length;
+        if (images > 0) expect(d.gate.projected[i]!, `request ${i} carried a frame past the stop`).toBeLessThanOrEqual(170_000);
+      }
+    }
+  });
+});

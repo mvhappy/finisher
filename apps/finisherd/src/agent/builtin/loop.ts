@@ -208,9 +208,7 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
        * (emitted by the caller, after the capture), or — when the stream throws or ends without
        * either — the gate's reservation is released (the `finally`).
        */
-      async function modelCall(req: ModelRequest, signal: AbortSignal, quiet = false): Promise<{ result: ModelResult } | { refused: FinError }> {
-        // One reading of the owner's setting per request (#359): what the gate admits is what is sent.
-        const hold = withheld();
+      async function modelCall(req: ModelRequest, signal: AbortSignal, quiet = false, hold = withheld()): Promise<{ result: ModelResult } | { refused: FinError }> {
         const projected: ProjectedUsage = { input: promptTokens(req, hold), output: req.maxTokens, cacheRead: 0, cacheWrite: 0, reasoning: 0 };
         const first = admit(projected);
         if (first) return { refused: first };
@@ -354,7 +352,10 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
             }
             if (calls >= limits.modelCalls) return emit({ type: "turnCompleted", stopReason: "modelCallCap" });
             let req: ModelRequest = { system: spec.system, tools: TOOL_DEFS, messages: [...history], model: spec.model, maxTokens };
-            let tokens = promptTokens(req);
+            // One reading of the owner's setting per step (#359): the context stop, compaction, the
+            // gate and the request sent all judge the same request.
+            const hold = withheld();
+            let tokens = promptTokens(req, hold);
             let skipped: string | undefined;
             if (tokens > limits.compactRatio * info.window && runStart > 0 && !compactTried) {
               compactTried = true;
@@ -362,11 +363,11 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
                 next: req,
                 older: history.slice(0, runStart),
                 current: history.slice(runStart),
-                tokens: promptTokens,
-                fresh: freshTokens,
+                tokens: (r) => promptTokens(r, hold),
+                fresh: (r) => freshTokens(r, hold),
                 fits: limits.contextRatio * info.window,
                 window: info.window,
-                call: (r) => modelCall(r, signal, true),
+                call: (r) => modelCall(r, signal, true, hold),
                 emit,
                 aborted: () => signal.aborted,
               });
@@ -380,14 +381,14 @@ export function BuiltinAdapter(deps: BuiltinDeps): ProviderAdapter {
                 runStart = 1;
                 known = null;
                 req = { ...req, messages: [...history] };
-                tokens = promptTokens(req);
+                tokens = promptTokens(req, hold);
               }
             }
             if (tokens > limits.contextRatio * info.window) {
               const e = finError("MODEL_CONTEXT_EXCEEDED", "the conversation fills 85 % of the model's context window", { tokens, window: info.window, ...(skipped === undefined ? {} : { compaction: skipped }) }, "start a new run or session");
               return emit({ type: "turnFailed", error: { code: e.code, message: e.message, details: e.details, fix: e.fix! } });
             }
-            const answer = await modelCall(req, signal);
+            const answer = await modelCall(req, signal, false, hold);
             if ("refused" in answer) return refusedEnd(answer.refused);
             const r = answer.result;
             // The journal's order: the capture, then the usage it joins, then the content.
