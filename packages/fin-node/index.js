@@ -32,7 +32,7 @@ export { checkPrivateDir, createPrivateFile, lockExclusive, makePrivateDir } fro
 export { CommitCancel, commitJobOutput, probe, probeBeneath, stagedBlake3 } from "./probe.js";
 export { testHooks } from "./test-hooks.js";
 
-const HISTORY_CALLS = ["branchCreate", "branchSet", "undo", "redo", "checkpoint", "merge", "cherryPick", "revert", "drop", "recover"];
+const HISTORY_CALLS = ["branchCreate", "branchSet", "undo", "redo", "checkpoint", "merge", "cherryPick", "revert", "drop", "dropMany", "recover"];
 
 export class Engine {
   #native;

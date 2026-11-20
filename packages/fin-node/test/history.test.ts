@@ -144,7 +144,7 @@ describe("branches", () => {
 
 describe("history", () => {
   test("history calls are named, non-enumerable methods", () => {
-    for (const name of ["drop", "merge", "undo", "branchCreate"] as const) {
+    for (const name of ["drop", "dropMany", "merge", "undo", "branchCreate"] as const) {
       const d = Object.getOwnPropertyDescriptor(Engine.prototype, name);
       expect(d?.enumerable, name).toBe(false);
       expect((d?.value as { name: string }).name).toBe(name);

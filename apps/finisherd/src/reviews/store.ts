@@ -299,15 +299,6 @@ export class ReviewStore {
   }
 
   /**
-   * Records `dropTxs`, drop records the review wrote before a later one of the same call was
-   * refused (#355 round 2), as a `decided` event deciding nothing, so `reviewDrops` counts them
-   * as the review's own. The item is unchanged.
-   */
-  recordOwnDrops(id: string, by: string, dropTxs: ReadonlyArray<string>): void {
-    this.#event(id, "decided", by, { accepted: 0, rejected: 0, pending: 0, dropTxs: [...dropTxs], reason: "partialDrops" });
-  }
-
-  /**
    * Moves an item to `state` (an open one to any state; `open` ↔ `changesRequested`; a closed
    * one is `REVIEW_CLOSED`). `extra.snapshot` replaces the snapshot (a refresh); `extra.mergeId`
    * records a merge. A terminal state stamps `closedAt` and `closedBy`.
