@@ -1,0 +1,7 @@
+{
+  "$comment": "Model image limits that more than one side reads (arch D52, #324; #331). The one source: fin reads it at build time (crates/fin/src/images.rs, include_str!) to fit a default `fin look` frame, finisherd through @finisher/contracts/images for the built-in loop's side cap (agent/builtin/tool-images.ts). Limits only finisherd reads stay there.",
+  "version": 1,
+  "modelImage": {
+    "maxSide": 2000
+  }
+}

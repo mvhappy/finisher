@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { crc32, deflateSync } from "node:zlib";
 import type { Node, ProviderEvent } from "@finisher/contracts";
+import { IMAGES } from "@finisher/contracts/images";
 import { Effect, Exit, Scope, Stream } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
 import type { CallGate, SessionSpec } from "../src/agent/adapter.ts";
@@ -172,6 +173,13 @@ describe("the local frame reader", () => {
     symlinkSync(join(p.dir, "workspace/S2"), join(p.dir, "workspace/shared/look/s2"));
     expect(await p.reader.read(CTX, "workspace/shared/look/s2/y.png", IMAGE_LIMITS.bytes)).toEqual({ refused: "outside" });
     expect(other).toContain("S2");
+  });
+});
+
+describe("the side cap's one source (#331)", () => {
+  test("is the table fin look fits a default frame to", () => {
+    expect(IMAGE_LIMITS.side).toBe(IMAGES.modelImage.maxSide);
+    expect(IMAGES.modelImage.maxSide).toBe(2000);
   });
 });
 
