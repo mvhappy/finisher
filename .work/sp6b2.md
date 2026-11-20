@@ -19,3 +19,6 @@ Land 6B-2 Batches A (T1-4), B (T5-8), E (T15-16) on integration (#119).
 - 2026-11-20 CET: gate tests 20/20 and gate on the tree; fin-codecs stateless_vp9 15/15,
   stateless_core, stateless_fuzz, vp9_vectors green; vitest media-frames 22/22, wiring
   importers 114/115 (1 skipped); finisherd typecheck clean.
+- 2026-11-20 CET on the 6F merge (48516c6ea, reviewed: no blockers): cargo workspace (only
+  sleep_echo_and_flood: flock's fd 3, #348, passes unwrapped), clippy, vitest 5937/5972, gates
+  50/50, e2e all plus look/proxy/render/layers/sandbox on lavapipe.
