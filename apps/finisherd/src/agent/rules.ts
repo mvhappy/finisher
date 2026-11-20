@@ -58,7 +58,7 @@ import { isAbsolute, join } from "node:path";
 import type { FinError, Principal, Rule, RuleLayer, RuleWhere, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { Outcome, PolicyInput, PolicyRule } from "../chain/policy.ts";
-import { resolveWrites } from "../chain/resolve.ts";
+import { indexedProjectDir, resolveWrites } from "../chain/resolve.ts";
 import { finError } from "../errors.ts";
 import { type GrantPort, isDryRun } from "./approvals.ts";
 import { commandsOf } from "./command-of.ts";
@@ -132,6 +132,9 @@ const NO_LIFTS: Lifts = { remembered: new Map(), projectIds: [] };
  */
 export type FileTargets = readonly { readonly name: string; readonly liftable: boolean }[] | null;
 
+/** Whether `rule` can decide a call named `command`: an `allow` never does (only a remembered one lifts an ask, and it has no `where`). */
+const decides = (rule: Rule, command: string): boolean => rule.effect !== "allow" && globMatch(rule.command, command);
+
 /** The applicable rules of one call, every layer together. */
 export class RuleSet {
   readonly rules: readonly Rule[];
@@ -152,7 +155,7 @@ export class RuleSet {
     const covered = input.files !== undefined ? undefined : this.#covered(input.liftedBy === undefined ? [input.command] : [input.command, input.liftedBy], input.session);
     let ask: Rule | undefined;
     for (const rule of this.rules) {
-      if (rule.effect === "allow" || !globMatch(rule.command, input.command) || !holds(rule.where, input.session, input.resolved)) continue;
+      if (!decides(rule, input.command) || !holds(rule.where, input.session, input.resolved)) continue;
       if (rule.effect === "deny") return { effect: "deny", rule, layer: rule.layer };
       if (ask === undefined && !(covered === undefined ? this.#filesLift(rule, input.files!, input.session) : this.#lifted(rule, covered))) ask = rule;
     }
@@ -351,39 +354,45 @@ async function diskSize(path: string): Promise<number | undefined> {
 
 /**
  * The files a call adds (every `asset.add` op of a transaction), a relative path in the project
- * folder as the store resolves it; `undefined` when one cannot be named (fail closed).
+ * folder as the store resolves it (a closed project's from the index, never opening it: #342);
+ * `undefined` when one cannot be named (fail closed).
  */
-function addedPaths(input: PolicyInput): string[] | undefined {
-  if (input.tag !== "tx.commit") return [];
-  const ops = field(field(input.payload, "tx"), "ops");
-  if (!Array.isArray(ops)) return [];
-  const paths = ops.filter((o) => field(o, "op") === "asset.add").map((o) => field(o, "path"));
-  if (paths.length === 0) return [];
-  if (paths.some((p) => typeof p !== "string" || p === "")) return undefined;
-  const projectId = field(input.payload, "projectId");
-  const dir = typeof projectId === "string" ? input.projects.dirOf(projectId) : undefined;
-  const out: string[] = [];
-  for (const p of paths as string[]) {
-    if (isAbsolute(p)) out.push(p);
-    else if (dir === undefined) return undefined;
-    else out.push(join(dir, p));
-  }
-  return out;
+function addedPaths(input: PolicyInput): Effect.Effect<string[] | undefined> {
+  return Effect.gen(function* () {
+    if (input.tag !== "tx.commit") return [];
+    const ops = field(field(input.payload, "tx"), "ops");
+    if (!Array.isArray(ops)) return [];
+    const paths = ops.filter((o) => field(o, "op") === "asset.add").map((o) => field(o, "path"));
+    if (paths.length === 0) return [];
+    if (paths.some((p) => typeof p !== "string" || p === "")) return undefined;
+    const projectId = field(input.payload, "projectId");
+    const relative = (paths as string[]).some((p) => !isAbsolute(p));
+    let dir: string | undefined;
+    if (relative && typeof projectId === "string") dir = input.projects.dirOf(projectId) ?? (yield* indexedProjectDir(input.projects, projectId));
+    const out: string[] = [];
+    for (const p of paths as string[]) {
+      if (isAbsolute(p)) out.push(p);
+      else if (dir === undefined) return undefined;
+      else out.push(join(dir, p));
+    }
+    return out;
+  });
 }
 
-/** What `where` needs of this call, resolved only for the conditions some rule names. */
-function resolveFor(rules: readonly Rule[], input: PolicyInput, projectId: string | undefined, o: CommandRulesOptions): Effect.Effect<Resolved> {
+/**
+ * What `where` needs of this call, resolved only for the conditions a rule that can decide one of
+ * its `names` sets (#342: no other rule's `where` is read, so a call none of them decides opens no
+ * engine). Branch references resolve only once the call names a branch: with none, no
+ * `where.branch` holds whatever they are.
+ */
+function resolveFor(rules: readonly Rule[], names: readonly string[], input: PolicyInput, projectId: string | undefined, o: CommandRulesOptions): Effect.Effect<Resolved> {
   return Effect.gen(function* () {
-    const wheres = rules.flatMap((r) => (r.where === undefined ? [] : [r.where]));
+    const wheres = rules.flatMap((r) => (r.where === undefined || !names.some((n) => decides(r, n)) ? [] : [r.where]));
     const refNames = [...new Set(wheres.flatMap((w) => (w.branch === undefined ? [] : [w.branch])))];
     const refs = new Map<string, string>();
     const branches: string[] = [];
     if (refNames.length > 0 && projectId !== undefined) {
       const quiet = <A>(e: Effect.Effect<A, FinError>) => Effect.orElseSucceed(Effect.map(e, (v): A | undefined => v), () => undefined);
-      for (const ref of refNames) {
-        const id = yield* quiet(input.projects.resolveBranch(projectId, ref));
-        if (id !== undefined) refs.set(ref, id);
-      }
       branches.push(...((yield* quiet(resolveWrites(input.rule, input.payload, input.projects))) ?? []));
       for (const key of ["from", "branch"]) {
         const v = field(input.payload, key);
@@ -391,10 +400,14 @@ function resolveFor(rules: readonly Rule[], input: PolicyInput, projectId: strin
         const id = yield* quiet(input.projects.resolveBranch(projectId, v));
         if (id !== undefined) branches.push(id);
       }
+      for (const ref of branches.length === 0 ? [] : refNames) {
+        const id = yield* quiet(input.projects.resolveBranch(projectId, ref));
+        if (id !== undefined) refs.set(ref, id);
+      }
     }
     let bytes: number | undefined = 0;
     if (wheres.some((w) => w.bytesOver !== undefined)) {
-      const paths = addedPaths(input);
+      const paths = yield* addedPaths(input);
       const sizes = paths === undefined ? undefined : yield* Effect.promise(() => Promise.all(paths.map((p) => (o.sizeOf ?? diskSize)(p))));
       bytes = sizes === undefined || sizes.some((s) => s === undefined) ? undefined : sizes.reduce<number>((a, s) => a + s!, 0);
     }
@@ -427,7 +440,7 @@ export function commandRules(rules: RuleSource, sessions: RuleSessions, options:
       const set = new RuleSet(all, lifts);
       // A plugin host's commit is named by its plugin command too (`via` from the host's channel only).
       const names = commandsOf(input.tag, input.payload, input.host === undefined ? undefined : { via: input.host.via });
-      const resolved = yield* resolveFor(set.rules, input, projectId, options);
+      const resolved = yield* resolveFor(set.rules, names, input, projectId, options);
       const outcome = set.decide(names, session, resolved);
       if (outcome.effect === "deny") return { deny: ruleDenied(outcome.command ?? names[0]!, outcome.rule, outcome.layer) } satisfies Outcome;
       // A dry run keeps nothing: an ask lets it through (no card, no quota); a deny still refuses it.
