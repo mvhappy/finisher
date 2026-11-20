@@ -141,7 +141,8 @@ fn only_stdio(cmd: &mut Command) {
     // SAFETY: a zeroed rlimit is a valid out-buffer; getrlimit writes one.
     let mut lim: libc::rlimit = unsafe { std::mem::zeroed() };
     let nofile = if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) } == 0 {
-        lim.rlim_cur.min(1 << 20) as libc::c_int
+        // `test.echo` reports fds below 4096 only; no need to walk a raised limit.
+        lim.rlim_cur.min(4096) as libc::c_int
     } else {
         4096
     };
