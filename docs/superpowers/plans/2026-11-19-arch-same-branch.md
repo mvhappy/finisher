@@ -900,9 +900,11 @@ that records the child and carves (`AgentStore.createSession` → `ledger.carve(
 carve)`) does not. A parent's end settles its carve in the same transaction that writes
 `ended` (`store.ts` `apply`: `settleCarve` then `setState`); its settle passes the carves it
 holds for children recorded **before** it to its parent (`carve.ts` `settleIn` → `pass`), so
-only a child recorded **after** the parent's end leaks: its carve is reserved on a ledger
-nobody settles again, and the top session never gets it back. `subagents.adopt` then stops the
-child and the spawn fails. `agent/store.ts` is exactly 600 lines and changed by parked branches
+only a child recorded **after** the parent's end leaks. The top loses nothing (the parent's settle
+already returned its reservation); the late child's carve is reserved on the ended parent's
+ledger, nobody settles it again, and the child's spend is charged there, outside the root's
+accounting. `subagents.adopt` then stops the child and the spawn fails, but it only interrupts a
+forked child, so a person could resume it and it would spend outside the root's budget. `agent/store.ts` is exactly 600 lines and changed by parked branches
 (sp7g-b3-batch, sp7g-d9-model); `store-tables.ts` (`DbLedger`) and `carve.ts` are not.
 
 **Options.**

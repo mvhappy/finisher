@@ -305,7 +305,7 @@ export interface SessionBranchOps {
     projectId: string,
     req: { readonly txId: string; readonly author: string; readonly name: string; readonly from: string; readonly at: { readonly seq: number } },
   ): Effect.Effect<BranchView, FinError>;
-  /** `branch.set {archived: true}` as the starter: a branch made for a session never recorded. */
+  /** `branch.set {archived: true}` as the server (a system actor limited to the branch, never a protected one): the cleanup of a branch made for a session never recorded. */
   archiveBranch?(projectId: string, req: { readonly txId: string; readonly author: string; readonly branch: string; readonly session?: string }): Effect.Effect<unknown, FinError>;
   /** Whether `branch` (an id) is the source of an open `branchReview` (7B Task 11): no critic takes it as its root. */
   underReview?(projectId: string, branch: string): boolean;
@@ -330,9 +330,13 @@ export interface BranchRegistry {
 export function registryBranchOps(
   registry: BranchRegistry,
   meta: CallMeta,
-  reviews: Pick<SessionBranchOps, "underReview" | "reviewedHead"> & { readonly archived?: (projectId: string, branch: string) => Effect.Effect<void> } = {},
+  reviews: Pick<SessionBranchOps, "underReview" | "reviewedHead"> & {
+    readonly archived?: (projectId: string, branch: string) => Effect.Effect<void>;
+    /** The project's protected branches (ids): the failed-record cleanup never archives one. */
+    readonly protectedOf?: (projectId: string) => ReadonlyArray<string>;
+  } = {},
 ): SessionBranchOps {
-  const { archived, underReview, reviewedHead } = reviews;
+  const { archived, underReview, reviewedHead, protectedOf } = reviews;
   return {
     ...(underReview === undefined ? {} : { underReview }),
     ...(reviewedHead === undefined ? {} : { reviewedHead }),
@@ -343,7 +347,8 @@ export function registryBranchOps(
     // The server's own cleanup of a failed record (#349): written by the system, limited to that
     // branch, so a starter whose credential ended meanwhile (its parent's end) cannot block it.
     archiveBranch: (projectId, { session, ...req }) => {
-      const sys: CallMeta = session === undefined ? meta : { actor: { kind: "system", session }, guard: { allowBranches: [req.branch] } };
+      const deny = protectedOf?.(projectId) ?? [];
+      const sys: CallMeta = session === undefined ? meta : { actor: { kind: "system", session }, guard: { allowBranches: [req.branch], ...(deny.length === 0 ? {} : { denyBranches: [...deny] }) } };
       return Effect.tap(registry.history(projectId, "branchSet", { projectId, ...req, archived: true }, sys), () => archived?.(projectId, req.branch) ?? Effect.void);
     },
   };

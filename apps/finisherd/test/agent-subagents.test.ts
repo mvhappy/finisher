@@ -667,6 +667,15 @@ describe("a spawn racing its parent's end (#349)", () => {
   }
 
   const branchViews = async (c: NdjsonClient, projectId: string) => ok<{ branches: Array<{ id: string; state?: string }> }>(await c.call("branch.list", { projectId, all: true })).branches;
+  /** The branch's state once the failed record's cleanup had its chance (archived, or still what it was). */
+  const archivedBy = async (c: NdjsonClient, projectId: string, branch: string, wait = 3000) => {
+    let state: string | undefined;
+    for (let t = 0; t < wait && state !== "archived"; t += 10) {
+      state = (await branchViews(c, projectId)).find((b) => b.id === branch)?.state;
+      if (state !== "archived") await new Promise((r) => setTimeout(r, 10));
+    }
+    return state;
+  };
   const money = (sessionId: string) => server.core.store.ledger().read(sessionId, "money");
   const tokens = (sessionId: string) => server.core.store.ledger().read(sessionId, "tokens");
   const rows = (sql: string, ...args: string[]) => {
@@ -692,7 +701,8 @@ describe("a spawn racing its parent's end (#349)", () => {
     const failed = (await gate.recorded) as { code?: string; details?: unknown };
     expect(failed.code).toBe("SESSION_ENDED");
     expect(failed.details).toEqual({ sessionId: mid.session.id });
-    await racing;
+    // The spawn's own answer is the revoked parent's connection, never the record's error.
+    expect(code(await racing)).toBe("CREDENTIAL_REVOKED");
     // Nothing of the child is recorded, and the ledgers stand as after the parent's settle.
     const kids = rows("SELECT id FROM sessions WHERE parent = ?", mid.session.id);
     expect(kids).toEqual([]);
@@ -701,16 +711,29 @@ describe("a spawn racing its parent's end (#349)", () => {
     expect([tokens(r.session.id), money(r.session.id)]).toEqual(settled.top);
     expect([tokens(mid.session.id), money(mid.session.id)]).toEqual(settled.mid);
     expect(settled.mid[0]!.reserved).toBe(0);
-    await racing;
     const made = (await branches(local, projectId)).filter((b) => !before.includes(b.id));
     expect(made.length).toBe(1);
     // The branch made for the spawn is archived by the server, though the starter's credential is revoked.
-    let state: string | undefined;
-    for (let i = 0; i < 300 && state !== "archived"; i++) {
-      state = (await branchViews(local, projectId)).find((b) => b.id === made[0]!.id)?.state;
-      if (state !== "archived") await new Promise((r) => setTimeout(r, 10));
-    }
-    expect(state).toBe("archived");
+    expect(await archivedBy(local, projectId, made[0]!.id)).toBe("archived");
+  });
+
+  test("a branch protected while the spawn was paused is not archived by the cleanup; the spawn still fails", async () => {
+    const { local, projectId } = await boot([PARENT, WORKING]);
+    const r = await root(local, projectId);
+    const mid = await spawn(r.client, projectId, "clip-finder");
+    const before = (await branches(local, projectId)).map((b) => b.id);
+    const gate = pauseRecord();
+    const racing = spawnRaw(mid.client, projectId, "clip-finder");
+    await gate.waiting;
+    const made = (await branches(local, projectId)).filter((b) => !before.includes(b.id));
+    expect(made.length).toBe(1);
+    ok(await confirmed(await server.console(), "review.policy", { projectId, protected: [made[0]!.id] }));
+    ok(await local.call("agent.session.end", { sessionId: mid.session.id }));
+    gate.release();
+    expect(((await gate.recorded) as { code?: string }).code).toBe("SESSION_ENDED");
+    expect(code(await racing)).toBe("CREDENTIAL_REVOKED");
+    // Give the cleanup its chance: the guard denies the protected branch, so it stays.
+    expect(await archivedBy(local, projectId, made[0]!.id, 500)).toBe("active");
   });
 
   test("a deleted parent is SESSION_ENDED too", async () => {
@@ -759,7 +782,9 @@ describe("a spawn racing its parent's end (#349)", () => {
     ok(await local.call("agent.session.end", { sessionId: mid.session.id }));
     gate.release();
     expect(((await gate.recorded) as { code?: string }).code).toBe("SESSION_ENDED");
-    await racing;
+    expect(code(await racing)).toBe("CREDENTIAL_REVOKED");
+    expect(rows("SELECT id FROM sessions WHERE parent = ?", mid.session.id)).toEqual([]);
+    expect(server.core.store.tree.liveRoots(projectId).filter((o) => o.rootBranch === mid.session.rootBranch).map((o) => o.id)).toEqual([]);
     const after = await branches(local, projectId);
     expect(after.map((b) => b.id).sort()).toEqual(before.map((b) => b.id).sort());
     expect((await branchViews(local, projectId)).find((b) => b.id === mid.session.rootBranch)?.state).not.toBe("archived");

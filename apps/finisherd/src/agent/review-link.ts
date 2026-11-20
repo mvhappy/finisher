@@ -61,6 +61,8 @@ export interface ReviewPort {
   branches(projectId: string): Effect.Effect<ReadonlyArray<BranchView>, FinError>;
   /** Whether `branch` (an id) is the source of an open `branchReview` item. */
   underReview(projectId: string, branch: string): boolean;
+  /** The project's protected branches (ids). */
+  protectedOf?(projectId: string): ReadonlyArray<string>;
   /** The open `branchReview` item whose source is `branch` (an id): its target. */
   reviewTarget(projectId: string, branch: string): string | undefined;
   /** A review item's source branch (an id); undefined for an unknown item. */
@@ -81,6 +83,7 @@ export function reviewPort(reviews: Reviews): ReviewPort {
     branches: (projectId) => w.engine.branches(projectId),
     underReview: (projectId, branch) =>
       reviews.store.list(projectId, { kind: "branchReview" }).some((i) => i.source === branch && REVIEW_OPEN_STATES.includes(i.state)),
+    protectedOf: (projectId) => reviews.store.policy(projectId).protected,
     reviewTarget: (projectId, branch) =>
       reviews.store.list(projectId, { kind: "branchReview" }).find((i) => i.source === branch && REVIEW_OPEN_STATES.includes(i.state))?.target,
     sourceOf: (itemId) => reviews.store.get(itemId)?.source,
@@ -212,6 +215,11 @@ export class ReviewLink {
   }
 
   /** Whether `branch` (an id) is the source of an open `branchReview` (a critic may not take it as its root). */
+  /** The project's protected branches (ids), none before the reviews are bound. */
+  protectedOf(projectId: string): ReadonlyArray<string> {
+    return this.#port?.protectedOf?.(projectId) ?? [];
+  }
+
   underReview(projectId: string, branch: string): boolean {
     return this.#port?.underReview(projectId, branch) ?? false;
   }
