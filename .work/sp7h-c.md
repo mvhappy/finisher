@@ -15,7 +15,8 @@ Plan docs/superpowers/plans/2026-11-17-sub-project-7h-eval-harness.md Tasks 9 an
 Merge 9 and 13; fresh review; full set; land. Then Task 14 (docs).
 
 ## Blockers/questions
-- none
+- PAUSED by owner (2026-11-21 ~01:50 CET): Tasks 9 and 13 left to finish; start nothing new until resume
+- On resume: agree with the U2 audit coordinator (olhapi-t3code) who writes U2 Q11's packages/eval change (device tag after project.create, substituted into setup/oracle/task.json; retag the matchesReplay scratch project); fin-eval unchanged
 
 ## Last verification
 - none yet
