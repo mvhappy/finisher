@@ -124,5 +124,18 @@ Not reproduced in 120 loaded runs (60 alone under 8 CPU burners; 60 as four conc
 
 **Diagnosis (2026-11-21, paused before design review).** `apps/finisherd/test/console-plugin.test.ts` `non_tty_mutations_are_console_needs_tty_and_reads_run_anywhere` starts a server and then spawns 14 console children one after another (`node src/main.ts <command>`: 8 mutating commands that must refuse without a terminal, 6 reads). Timed per step: idle (load ~3) 17.6 s, the server start 1.3 s and ~1.15 s per child; under 10 un-niced CPU burners (the test at nice 10, load ~11) 20 of 20 runs time out: the server start waits first (18-24 s), then 10-22 s per child. Each child imports the whole server through `src/main.ts`, so the cost is 14 child starts in series.
 
-**Open design points** (to the design review on resume): (a) console commands load the server modules lazily in `main.ts` (a faster console start in production too); (b) one child per gate class, the rest checked in process; (c) the children in parallel; (d) a larger timeout under the `FIN_STRICT_TIMING` convention.
+**What the children add.** Every mutating command reaches `confirm.ts` (`if (!prompt.isInteractive()) throw needsTty(command)`), and the real terminal test is one predicate, the default prompt's `stdin.isTTY && stdout.isTTY` (`console/prompt.ts:32`). The in-process runs (`NOT_A_TERMINAL`) already check each command's gate; a child adds the default prompt's detection, `main.ts`'s dispatch, the exit code and the stderr line, the same for every command. Measured: importing `src/main.ts` 1.08 s, `src/console/main.ts` alone 0.63 s.
+
+**Files.** `apps/finisherd/test/console-plugin.test.ts`; (if 1b) `apps/finisherd/src/main.ts`.
+
+**Open design points** (recommendation first):
+
+1. **The test.** (a) *Recommended:* one child for a mutating command and one for a read (real stdin and stdout pipes, `main.ts`'s exit code and stderr), every command of both lists in process as now: 2 children instead of 14 (~2.5 s idle against 17.6 s), the same claims. (b) Keep 14 children, spawn them in parallel: on a saturated host the starts still compete for the CPU. (c) A larger timeout: hides the cost rather than removing it.
+2. **The console start.** (a) *Recommended:* not in this issue: loading the server modules lazily for console commands (`main.ts` imports `console/main.ts` first and the server only for `serve`) saves ~0.45 s per console run in production, but it changes a production entry point for a test's sake; a follow-up issue. (b) Do it here.
+
+- Decided (design review, 2026-11-21): 1 (a), amended: every mutating gate is the one `requireTty` (`plugin.ts`, `registry.ts`), and the process path is already covered across the commands by `console.test.ts` `non_tty_is_console_needs_tty`; the reads have no child-only behaviour (one `withConnection`), only that a read's process exits on its own. So: two children at once (`plugin install`, `registry status team`, a read that connects), the 90 s timeout kept (a hang guard); all eight mutations in process; all six reads in process too (only `plugin search` was), with a prompt that throws on `show` or `ask`, `code` 0 and an empty stderr. 2 (a): the lazy server import is a follow-up issue (a production entry point with ordering constraints: `threadpool.ts` first, `isEntry`, tests import `serve`/`start`). Also a follow-up: `console.test.ts`'s own spawned list (`spawnedAll`, 120 s) has the same latent cost. No escalation.
+
+- [x] **Step 1 (reproduction).** The per-step timings above (20/20 time out under 10 burners).
+- [x] **Step 2.** Implemented; the file passes (15).
+- [ ] **Step 3.** Full set, review, land.
 
