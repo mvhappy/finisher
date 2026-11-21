@@ -77,7 +77,8 @@ function spawned(argv: string[]): Promise<{ code: number | null; out: string; er
     child.stdout.setEncoding("utf8").on("data", (d: string) => (out += d));
     child.stderr.setEncoding("utf8").on("data", (d: string) => (err += d));
     child.stdin.end("yes\nyes\nyes\n");
-    child.once("exit", (c) => resolve({ code: c, out, err }));
+    // `close`: after the pipes drained, so the last stderr chunk is in `err`.
+    child.once("close", (c) => resolve({ code: c, out, err }));
   });
 }
 
@@ -126,7 +127,13 @@ describe("the terminal gate", () => {
     expect(mutation.code).toBe(7);
     expect(mutation.err).toMatch(/^finisherd: CONSOLE_NEEDS_TTY: /);
     expect(read.code, read.err).toBe(0);
-    for (const argv of MUTATING) expect((await run(argv, NOT_A_TERMINAL)).code, argv.join(" ")).toBe(7);
+    for (const argv of MUTATING) {
+      // Exit 7 alone would also be a confirmation refused after connecting: the gate's own error.
+      const r = await run(argv, NOT_A_TERMINAL);
+      expect(r.code, argv.join(" ")).toBe(7);
+      expect(r.err, argv.join(" ")).toMatch(/CONSOLE_NEEDS_TTY/);
+      expect(r.err, argv.join(" ")).not.toMatch(/CONFIRMATION_REQUIRED/);
+    }
     expect(await plugins()).toEqual(expect.not.arrayContaining([expect.objectContaining({ id: "@acme/pack" })]));
     // Reading needs no terminal and no code: a prompt that refuses any use.
     const untouchable: Prompt = {

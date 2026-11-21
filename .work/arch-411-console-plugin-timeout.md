@@ -3,4 +3,4 @@ Goal: #411, console-plugin non_tty_mutations… hits its 90 s timeout under load
 Status: fixed (two children at once, every command in process); design review done.
 Next step: loop under 10 burners (20 runs), full set, Codex review, land; follow-up issues (lazy server import in main.ts; console.test spawnedAll).
 Blockers/questions: none.
-Last verification: timing laps per step (a local-only instrumentation of the test, not committed); idle 1 run, loaded 20 runs.
+Last verification: console-plugin 15/15; a removed registry rm gate fails the test; finisherd typecheck ok. Loaded loop to rerun (cancelled by a server restart).
