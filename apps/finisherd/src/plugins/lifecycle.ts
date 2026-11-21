@@ -358,13 +358,21 @@ export function makeLifecycle(deps: LifecycleDeps) {
       }),
     );
 
-  /** A revoked bundled plugin whose resources match the app again: back to what the owner had (on, unless they switched it off). */
+  /**
+   * A revoked bundled plugin whose resources match the app again: back to what the owner had (on,
+   * unless they switched it off). Turning it on is an enable: its installed manifest (the copy
+   * that is served) must pass this host's check, or it stays revoked (#300).
+   */
   const restoreBundled = (id: string): Effect.Effect<"enabled" | "kept" | false> =>
     locked(
-      Effect.sync(() => {
+      Effect.gen(function* () {
         const row = tables.installedOne(id);
         if (row === undefined || row.source !== "bundled" || row.state !== "revoked") return false;
         const on = row.kind === "content" && row.enabled;
+        if (on) {
+          const refused = yield* Effect.flip(deps.manifestCheck(tables.installedFull(id)!)).pipe(Effect.option);
+          if (refused._tag === "Some") return false;
+        }
         if (!tables.setState(id, on, on ? "active" : "disabled", clock())) return false;
         return on ? "enabled" : "kept"; // "kept": the owner had it off, and it stays off
       }),

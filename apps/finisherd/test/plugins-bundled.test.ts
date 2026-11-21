@@ -2,7 +2,7 @@
 // install at start without a plan, update with the app, and are revoked when their files do
 // not match the hashes built into the binary. Over fin-node's `Registry` and the real
 // `resources/plugins/bundled`; the update and tamper cases copy it into a temporary folder.
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
@@ -229,6 +229,29 @@ describe("tampered resources", () => {
     await run(fixed.plugins.syncBundled());
     expect(fixed.tables.installedOne(ID)).toMatchObject({ enabled: true, state: "active" });
     expect((await run(fixed.h["plugin.list"]())).bundled?.plugins[0]).toEqual({ id: ID, version: "1.0.0", ok: true });
+  });
+
+  test("restore_checks_the_installed_manifest_against_this_host", async () => {
+    // #300: restoring a revoked bundled pack is an enable: the installed copy (what is served)
+    // is checked, so one whose `requires` names an id this host lacks stays revoked.
+    const root = copyOfReal();
+    const s = f.service({ bundledRoot: root });
+    await run(s.plugins.syncBundled());
+    const style = join(root, "captions-basic", "styles", "bold.json");
+    const original = readFileSync(style);
+    writeFileSync(style, original.toString("utf8").replace('"maxChars": 24', '"maxChars": 240'));
+    const again = f.service({ bundledRoot: root });
+    await run(again.plugins.syncBundled());
+    expect(again.tables.installedOne(ID)).toMatchObject({ state: "revoked" });
+    const file = join(f.serverData, "plugins", again.tables.installedFull(ID)!.dir, "finisher-plugin.json");
+    const manifest = JSON.parse(readFileSync(file, "utf8")) as { requires?: string[] };
+    chmodSync(file, 0o644);
+    writeFileSync(file, JSON.stringify({ ...manifest, requires: [...(manifest.requires ?? []), "call:job.submit"] }));
+    writeFileSync(style, original);
+    const fixed = f.service({ bundledRoot: root });
+    await run(fixed.plugins.syncBundled());
+    expect(fixed.tables.installedOne(ID)).toMatchObject({ enabled: true, state: "revoked" });
+    expect(fixed.rows().filter((r) => r.kind === "plugin.enable")).toEqual([]);
   });
 
   test("revoke_and_restore_keep_an_owner_disabled_pack_off", async () => {
