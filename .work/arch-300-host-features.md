@@ -8,7 +8,8 @@ Plan `docs/superpowers/plans/2026-11-19-arch-plugins.md` Task 6: feature ids per
 - Steps 6.1–6.5 done; full set green on the first commits.
 - Review 1 blockers fixed (one availability set, `requires: null`); re-review blocker fixed:
   content-pack enable runs the manifest check (`manifest-check.ts`, host-dependent errors only).
-- Issue #428 filed (registry prefilter); #10 commented.
+- Re-review 3 blockers fixed: bundled restore and plan approval run the manifest check (#435).
+- Issue #428 filed (registry prefilter); #10 commented; #435 closes with the merge.
 
 ## Next step
 - Full set; Codex re-review of the content-pack fix; land.
