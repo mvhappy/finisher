@@ -16,7 +16,8 @@ import { Audit, type AuditInput } from "../src/control/audit.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { CONSOLE as CONSOLE_P, LOCAL as LOCAL_P } from "../src/principal.ts";
 import { makePlugins, type MakePluginsOptions } from "../src/plugins/registries.ts";
-import type { ManifestCheck } from "../src/plugins/manifest-check.ts";
+import { type ManifestCheck, refusalOf } from "../src/plugins/manifest-check.ts";
+import type { ValidationReport } from "@finisher/core-types";
 import { finError } from "../src/errors.ts";
 import { pluginHandlers } from "../src/plugins/rpc.ts";
 import { ReviewStore } from "../src/reviews/store.ts";
@@ -400,6 +401,22 @@ describe("approval", () => {
     expect((await run(s.h["plugin.enable"]({ id: "@acme/pack" }, as(CONSOLE)))).plugin).toMatchObject({ enabled: true, state: "active" });
   });
 
+  test("a_manifest_this_host_cannot_read_is_refused_at_enable_and_approval", async () => {
+    const report = (code: string, reason?: string) => ({ ok: false, errors: [{ code, message: code, details: reason === undefined ? {} : { reason } }] }) as unknown as ValidationReport;
+    // A key from a newer build (a schema error): refused for any plugin, at enable and approval.
+    for (const kind of ["content", "code"] as const) {
+      for (const mode of ["enable", "approve"] as const) expect(refusalOf(report("PLUGIN_MANIFEST_INVALID", "schema"), kind, mode)?.code).toBe("PLUGIN_MANIFEST_INVALID");
+    }
+    // A damaged content file: an enabled pack still turns on (found when served), but an approval refuses it.
+    expect(refusalOf(report("PLUGIN_MANIFEST_INVALID", "contentInvalid"), "content", "enable")).toBeUndefined();
+    expect(refusalOf(report("PLUGIN_MANIFEST_INVALID", "contentInvalid"), "content", "approve")?.code).toBe("PLUGIN_MANIFEST_INVALID");
+    // What this host lacks first, for every kind and mode.
+    const both = { ok: false, errors: [{ code: "PLUGIN_MANIFEST_INVALID", message: "x", details: { reason: "contentInvalid" } }, { code: "PLUGIN_HOST_API", message: "y", details: { missing: ["call:job.submit"] } }] } as unknown as ValidationReport;
+    expect(refusalOf(both, "content", "enable")?.code).toBe("PLUGIN_HOST_API");
+    expect(refusalOf(both, "code", "approve")?.code).toBe("PLUGIN_HOST_API");
+    expect(refusalOf({ ok: true } as ValidationReport, "code", "approve")).toBeUndefined();
+  });
+
   test("approve_checks_the_placed_manifest_against_this_host", async () => {
     // #300: a plan made on another build (one that served what the pack requires) and approved
     // here: the commit checks the placed manifest against this host and installs nothing.
@@ -414,7 +431,7 @@ describe("approval", () => {
     expect(snapshot()).toEqual(before);
     expect(storeDirs("@acme/pack")).toEqual([]);
     // The plan is spent: approving it again is not found.
-    expect(await codeOf(s.life.install({ planId: plan.planId, digest: plan.digest }, CONSOLE))).toMatch(/^PLAN_/);
+    expect(await failure(s.life.install({ planId: plan.planId, digest: plan.digest }, CONSOLE))).toMatchObject({ code: "PLAN_EXPIRED", details: { reason: "missing" } });
   });
 
   test("remove_deletes_the_store_directory_and_refuses_bundled", async () => {

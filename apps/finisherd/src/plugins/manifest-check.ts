@@ -14,21 +14,41 @@ import type { InstalledFull } from "./tables.ts";
 /** The parts of a stored plugin the check reads. */
 export type CheckedRow = Pick<InstalledFull, "id" | "source" | "dir" | "kind">;
 
-/** Why stored `row` cannot be enabled here, if it cannot. */
-export type ManifestCheck = (row: CheckedRow) => Effect.Effect<void, FinError>;
+/**
+ * `enable`: an installed plugin is turned on (console, RPC, a bundled restore). `approve`: an
+ * approved plan's placed copy, before its rows are written (the plan may come from another build).
+ */
+export type CheckMode = "enable" | "approve";
+
+/** Why stored `row` cannot be turned on here, if it cannot. */
+export type ManifestCheck = (row: CheckedRow, mode?: CheckMode) => Effect.Effect<void, FinError>;
+
+type Problem = NonNullable<ValidationReport["errors"]>[number];
+
+/**
+ * The refusal of `report` for a plugin of `kind`, if any: what this host lacks first (platform,
+ * host API and required feature ids, Node); then a manifest this host cannot read (`schema`,
+ * e.g. a key of a newer build); then, except for a content pack being enabled, anything else. A
+ * damaged file of an installed pack is found when it is served (`content.ts`), as before #300.
+ */
+export function refusalOf(report: ValidationReport, kind: CheckedRow["kind"], mode: CheckMode): Problem | undefined {
+  if (report.ok) return undefined;
+  const errors = report.errors ?? [];
+  const reason = (x: Problem) => (x.details as { reason?: unknown } | undefined)?.reason;
+  return (
+    errors.find((x) => x.code !== "PLUGIN_MANIFEST_INVALID") ??
+    errors.find((x) => reason(x) === "schema") ??
+    (kind === "content" && mode === "enable" ? undefined : errors[0])
+  );
+}
 
 /** The check over the store of `serverData` (links resolved). */
 export function makeManifestCheck(serverData: string): ManifestCheck {
-  return (row) =>
+  return (row, mode = "enable") =>
     Effect.gen(function* () {
       const report = yield* attemptJson<ValidationReport>(() => validateManifest(storeDirOf(serverData, row), row.source));
-      // The host-dependent refusals first (platform, host API, Node); then, for a code plugin,
-      // anything else. A content pack is refused only for what this host lacks: a damaged file
-      // of an enabled pack is found when it is served (`content.ts`), as before #300.
-      const errors = report.errors ?? [];
-      const hostDependent = errors.find((x) => x.code !== "PLUGIN_MANIFEST_INVALID");
-      const first = row.kind === "code" ? (hostDependent ?? errors[0]) : hostDependent;
-      if (!report.ok && first !== undefined) return yield* Effect.fail(finError(first.code, first.message, { ...first.details, plugin: row.id }));
+      const first = refusalOf(report, row.kind, mode);
+      if (first !== undefined) return yield* Effect.fail(finError(first.code, first.message, { ...first.details, plugin: row.id }));
       // A code plugin's `models` enable when the model licence gate passes: validation above
       // refused a bundled manifest with an off-list model (`MODEL_LICENCE_REFUSED`) and any
       // non-commercial one (`licenceNonCommercial`); a registry or dev one is off-list only as an
