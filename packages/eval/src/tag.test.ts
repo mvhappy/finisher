@@ -8,7 +8,7 @@ import { FIN, FORMAT } from "./drive.fixtures.ts";
 import type { EvalTask } from "./generated/eval-types.ts";
 import { type EvalServer, localCall, startServer, stopServer } from "./server.ts";
 import { makeProject, runFin, snapshotIds } from "./setup.ts";
-import { plansDryRuns, TagTaskError, leftoverTag, resolveTask, retag, tagOf, tagProblem, usesTag, withTag } from "./tag.ts";
+import { learnTagOn, TagTaskError, leftoverTag, resolveTask, retag, tagOf, tagProblem, usesTag, withTag } from "./tag.ts";
 
 const TAGGED: EvalTask = {
   ...FORMAT,
@@ -65,11 +65,11 @@ describe("the replay's retag", () => {
     expect(tagProblem(["t1", "a1_r9x"], "k7q2", "setup")).toMatch(/setup: no minted id carries the learnt tag k7q2 \(a1_r9x\)/);
   });
 
-  it("a server that does not announce tx.commit.dryRun is never sent the probe (an older one would commit it)", () => {
-    expect(plansDryRuns({ capabilities: ["tx.commit", "tx.commit.dryRun"] })).toBe(true);
-    expect(plansDryRuns({ capabilities: ["tx.commit"] })).toBe(false);
-    expect(plansDryRuns({})).toBe(false);
-    expect(plansDryRuns(null)).toBe(false);
+  it("a server that does not announce tx.commit.dryRun is never sent the probe (an older one would commit it)", async () => {
+    const calls: string[] = [];
+    const older = { capabilities: ["tx.commit", "snapshot.get"], call: async <T>(tag: string): Promise<T> => (calls.push(tag), { rev: 0, generation: {} } as T) };
+    await expect(learnTagOn(older, "p")).rejects.toThrow(/does not announce tx\.commit\.dryRun/);
+    expect(calls).toEqual([]);
   });
 
   it("the tag is the text after the last _", () => {

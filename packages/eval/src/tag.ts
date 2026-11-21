@@ -5,7 +5,7 @@
 // docs; this module holds the pieces.
 import { randomUUID } from "node:crypto";
 import type { EvalTask } from "./generated/eval-types.ts";
-import { type ServerRef, localCall } from "./server.ts";
+import { type ServerRef, type Session, localSession } from "./server.ts";
 
 /** What a task writes where a project's tag goes. */
 export const TAG = "<tag>";
@@ -101,22 +101,22 @@ export function tagOf(id: unknown): string | undefined {
 /** The `server.hello` capability of a server that plans `tx.commit {dryRun: true}` (`@finisher/contracts`). */
 const DRY_RUN_CAPABILITY = "tx.commit.dryRun";
 
-/** Whether a `server.hello` answer announces the dry run: an older server ignores `dryRun` and would commit the probe. */
-export function plansDryRuns(hello: unknown): boolean {
-  const caps = (hello as { capabilities?: unknown } | null)?.capabilities;
-  return Array.isArray(caps) && caps.includes(DRY_RUN_CAPABILITY);
-}
-
 /**
  * The tag `projectId` mints under: a `tx.commit {dryRun: true}` (nothing kept) of one
- * `track.add` bound to `$x` on the genesis timeline, read off `bindings.$x`. Sent only to a
- * server that announces the dry run (an attached server of an older build would commit it).
+ * `track.add` bound to `$x` on the genesis timeline, read off `bindings.$x`. Sent only on a
+ * connection whose server announced the dry run (an older server ignores `dryRun` and would
+ * commit the probe), on that same connection.
  */
 export async function learnTag(server: ServerRef, projectId: string): Promise<string> {
-  if (!plansDryRuns(await localCall(server, "server.hello", {}))) throw new Error(`the eval server does not announce ${DRY_RUN_CAPABILITY} (an older finisherd): start the run again on a current build`);
-  const snap = await localCall<{ rev: number; generation: unknown }>(server, "snapshot.get", { projectId, branch: "main" });
+  return localSession(server, (s) => learnTagOn(s, projectId));
+}
+
+/** [`learnTag`] on one proved connection `s`. */
+export async function learnTagOn(s: Session, projectId: string): Promise<string> {
+  if (!s.capabilities.includes(DRY_RUN_CAPABILITY)) throw new Error(`the eval server does not announce ${DRY_RUN_CAPABILITY} (an older finisherd): start the run again on a current build`);
+  const snap = await s.call<{ rev: number; generation: unknown }>("snapshot.get", { projectId, branch: "main" });
   const tx = { txId: `eval-tag-${randomUUID()}`, author: "eval", branch: "main", baseRev: snap.rev, schemaVersion: 8, ops: [{ op: "track.add", id: "$x", timeline: "tl1", kind: "audio" }] };
-  const planned = await localCall<{ bindings?: Record<string, unknown> }>(server, "tx.commit", { projectId, tx, generation: snap.generation, dryRun: true });
+  const planned = await s.call<{ bindings?: Record<string, unknown> }>("tx.commit", { projectId, tx, generation: snap.generation, dryRun: true });
   const tag = tagOf(planned.bindings?.$x);
   if (tag === undefined) throw new Error(`the dry run bound $x to ${JSON.stringify(planned.bindings?.$x)}, not a tagged id`);
   return tag;

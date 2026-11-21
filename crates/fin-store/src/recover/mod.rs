@@ -127,10 +127,11 @@ fn listing(
     let (groups, order) = forest.groups();
     let (problems, notes, shown) = {
         let mut r = Runner::new(conn, &forest, &groups, author, "plan")?.measuring(measurer);
-        // A listing plans on a device that may have claimed no namespace yet (a follower):
-        // it shows ids under the tag its claim would take (spec 4 §4.9.1).
+        // A listing plans on a device that may have claimed no namespace yet (a follower), or
+        // whose cached one a lower device hash now also claims: it shows ids under the tag its
+        // claim would take (spec 4 §4.9.1).
         if let Some(tag) = planned
-            && crate::db::meta(conn, crate::counters::NAMESPACE_TAG)?.is_none()
+            && crate::db::meta(conn, crate::counters::NAMESPACE_TAG)?.as_deref() != Some(tag)
         {
             r.ids = crate::counters::Counters::unclaimed(tag);
         }
