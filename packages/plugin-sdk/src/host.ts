@@ -64,6 +64,15 @@ export class Host {
     this.#call = call;
   }
 
+  /**
+   * Whether the host announced the host-API feature `id` (`call:media.pcm`, `kind:analyzers`;
+   * arch D39): a plugin that can do without a feature asks before relying on it. A host built
+   * before feature ids announces none.
+   */
+  hasFeature(id: string): boolean {
+    return Array.isArray(this.context.features) && this.context.features.includes(id);
+  }
+
   /** The page size to ask for: the context's `pageBytes`, at most `PAGE_BYTES`. */
   get #pageBytes(): number {
     const p = this.context.limits.pageBytes;

@@ -1,7 +1,8 @@
 //! Manifest validation in Rust (spec §4.1), one module per rule family:
 //! - [`kind`]: id, version, publisher, per-kind fields, runtimes, and compatibility with this
 //!   host (`PLUGIN_HOST_API`, `PLUGIN_PLATFORM`, `PLUGIN_NODE_VERSION`);
-//! - [`host_api`]: `hostApi` admits no host older than the features used (`hostApiTooLow`);
+//! - [`host_api`]: `requires` lists every derivable feature used (`featureUndeclared`); without
+//!   it, `hostApi` admits no host older than the features used (`hostApiTooLow`);
 //! - [`permissions`]: grammar, duplicates, `hooks:modify` within `hooks:observe`;
 //! - [`files`]: every referenced file is a safe package path and present;
 //! - [`messages`]: catalogues and message keys in the `en` catalogue;
@@ -30,11 +31,14 @@ mod messages;
 pub mod models;
 mod permissions;
 
+use std::collections::BTreeSet;
+
 use schemars::JsonSchema;
 use semver::Version;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
+use crate::features::FeatureId;
 use crate::licence::{LicenceClass, classify};
 use crate::manifest::{Manifest, Platform};
 
@@ -99,6 +103,10 @@ pub enum SourceClass {
 pub struct ValidateCtx<'a> {
     /// The running host's API version.
     pub host_api: Version,
+    /// The feature ids the running host has ([`crate::features::host_features`]; an older host
+    /// is modelled by [`crate::features::legacy_features`]): which kinds it consumes, and what a
+    /// manifest's `requires` is checked against (arch D39).
+    pub features: BTreeSet<FeatureId>,
     /// The running platform, when compatibility should be checked.
     pub platform: Option<Platform>,
     pub source: SourceClass,

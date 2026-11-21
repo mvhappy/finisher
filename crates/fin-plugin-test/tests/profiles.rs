@@ -250,7 +250,7 @@ fn broken_plugin_fails_with_its_findings() {
                 x.check,
                 x.code.as_str(),
                 x.details
-                    .get("availableFrom")
+                    .get("feature")
                     .or(x.details.get("reason"))
                     .cloned(),
             )
@@ -259,7 +259,7 @@ fn broken_plugin_fails_with_its_findings() {
     assert_eq!(
         odd,
         [
-            ("protocol", "INVALID_REQUEST", Some(json!("8C"))),
+            ("protocol", "INVALID_REQUEST", Some(json!("call:media.pcm"))),
             ("protocol", "INVALID_REQUEST", Some(json!("unknownMethod"))),
             ("protocol", "PLUGIN_PROTOCOL", None),
         ],
@@ -447,4 +447,29 @@ fn hook_profile_runs_each_declared_handler() {
             ("audit", "reply")
         ]
     );
+}
+
+#[test]
+fn the_fake_host_announces_what_it_serves() {
+    // Arch D39 (#300): the host table less the 8C methods this harness does not serve yet, as
+    // the real host's `contextOf` does.
+    let f: Vec<String> = fin_plugin_test::calls::announced_features()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    let mut sorted = f.clone();
+    sorted.sort();
+    assert_eq!(f, sorted);
+    for id in [
+        "kind:commands",
+        "kind:hooks",
+        "call:log",
+        "call:project.snapshot",
+        "model:asset.update",
+    ] {
+        assert!(f.iter().any(|x| x == id), "{id}: {f:?}");
+    }
+    for id in ["call:media.pcm", "call:job.submit", "call:media.frames"] {
+        assert!(!f.iter().any(|x| x == id), "{id}: {f:?}");
+    }
 }

@@ -8,6 +8,7 @@ const never = new Promise<never>(() => {});
 definePlugin({
   commands: {
     echo: (args, host) => ({ data: { args, run: host.run, context: host.context, pid: process.pid } }),
+    features: (_args, host) => ({ data: { log: host.hasFeature("call:log"), frames: host.hasFeature("call:media.frames") } }),
     snapshot: async (_args, host) => ({ data: await host.snapshot() }),
     view: async (args, host) => ({ data: await host.view(args) }),
     fetch: async (args, host) => {
