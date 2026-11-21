@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { measureControlBudget } from "../scripts/control-budget.ts";
 import { type ControlStore, controlDbPath, openControlStore } from "../src/control/db.ts";
 import { ChainRegistry, CONTROL_CHAINS, type Migration } from "../src/control/migrations.ts";
-import { AUDIT_COUNT_SINCE_SQL, AUDIT_MIN_ID_SQL, Audit, auditPageSql } from "../src/control/audit.ts";
+import { AUDIT_COUNT_SINCE_SQL, AUDIT_MIN_ID_SQL, Audit, auditCountBelowSql, auditPageSql } from "../src/control/audit.ts";
 import { isUlid } from "../src/control/ulid.ts";
 
 const WIN = process.platform === "win32";
@@ -290,6 +290,8 @@ describe("control store", () => {
     expect(plan(AUDIT_MIN_ID_SQL, 0)).toMatch(/SEARCH audit USING COVERING INDEX audit_at/);
     expect(plan(AUDIT_COUNT_SINCE_SQL, 0, 204)).toMatch(/SEARCH audit USING COVERING INDEX audit_at/);
     expect(plan(AUDIT_COUNT_SINCE_SQL, 0, 204)).not.toMatch(/SCAN audit(?! USING)/);
+    expect(plan(auditCountBelowSql(false), 100, 1024)).toMatch(/SEARCH audit USING INTEGER PRIMARY KEY \(rowid<\?/);
+    expect(plan(auditCountBelowSql(true), 100, "auth.denied", 1024)).toMatch(/SEARCH audit USING COVERING INDEX audit_kind \(kind=\? AND id<\?/);
   });
 
   test("audit_list_since_is_exact", () => {

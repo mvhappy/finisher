@@ -75,9 +75,14 @@ export async function measureControlBudget(dir: string, rows = 100_000): Promise
     const sinceMany = time(500, () => audit.list({ since: 0, limit: 50 }));
     const sinceLastPage = time(500, () => audit.list({ since: many.at, cursor: lastPage, limit: 50 }));
     const sinceKind = time(500, () => audit.list({ since: few, kind: "credential.mint", limit: 50 }));
-    // A clock that stepped back: the oldest rows by id are as new by time as the newest, so the
-    // few rows after `since` sit at both ends of the log.
-    store.db.prepare("UPDATE audit SET at = ? WHERE id <= 3 OR id = (SELECT MAX(id) FROM audit)").run(now + 86_400_000);
+    // The first page of a long listing with a kind only ~20 rows have, and its oldest page.
+    const sinceRareKind = time(500, () => audit.list({ since: 0, kind: "auth.fail", limit: 50 }));
+    const oldest = String(row(Number((store.db.prepare("SELECT COUNT(*) AS n FROM audit").get() as { n: number }).n) - 51).id);
+    const sinceOldestPage = time(500, () => audit.list({ since: 0, cursor: oldest, limit: 50 }));
+    // A clock that stepped back: 300 of the oldest rows by id are as new by time as the newest,
+    // so the rows after `since` sit at both ends of the log (more than a window, fewer than
+    // `AUDIT_FEW_ROWS`).
+    store.db.prepare("UPDATE audit SET at = ? WHERE id <= 299 OR id = (SELECT MAX(id) FROM audit)").run(now + 86_400_000);
     const sinceRollback = time(500, () => audit.list({ since: now + 86_400_000, limit: 50 }));
     const envId = store.db.prepare("SELECT value FROM meta WHERE key = 'envId'");
     const meta = time(2000, () => envId.get());
@@ -103,8 +108,8 @@ export async function measureControlBudget(dir: string, rows = 100_000): Promise
     }
     return {
       rows,
-      p99Ms: { append: p99(append), authFail: p99(fail), list: p99(page), listByKind: p99(byKind), listSinceFew: p99(sinceFew), listSinceMany: p99(sinceMany), listSinceLastPage: p99(sinceLastPage), listSinceKind: p99(sinceKind), listSinceRollback: p99(sinceRollback), meta: p99(meta), sweepAge: p99(sweepAge), sweepMax: p99(sweepMax), sweepRows: p99(sweepRows) },
-      p50Ms: { append: p50(append), authFail: p50(fail), list: p50(page), listByKind: p50(byKind), listSinceFew: p50(sinceFew), listSinceMany: p50(sinceMany), listSinceLastPage: p50(sinceLastPage), listSinceKind: p50(sinceKind), listSinceRollback: p50(sinceRollback), meta: p50(meta), sweepAge: p50(sweepAge), sweepMax: p50(sweepMax), sweepRows: p50(sweepRows) },
+      p99Ms: { append: p99(append), authFail: p99(fail), list: p99(page), listByKind: p99(byKind), listSinceFew: p99(sinceFew), listSinceMany: p99(sinceMany), listSinceLastPage: p99(sinceLastPage), listSinceKind: p99(sinceKind), listSinceRollback: p99(sinceRollback), listSinceRareKind: p99(sinceRareKind), listSinceOldestPage: p99(sinceOldestPage), meta: p99(meta), sweepAge: p99(sweepAge), sweepMax: p99(sweepMax), sweepRows: p99(sweepRows) },
+      p50Ms: { append: p50(append), authFail: p50(fail), list: p50(page), listByKind: p50(byKind), listSinceFew: p50(sinceFew), listSinceMany: p50(sinceMany), listSinceLastPage: p50(sinceLastPage), listSinceKind: p50(sinceKind), listSinceRollback: p50(sinceRollback), listSinceRareKind: p50(sinceRareKind), listSinceOldestPage: p50(sinceOldestPage), meta: p50(meta), sweepAge: p50(sweepAge), sweepMax: p50(sweepMax), sweepRows: p50(sweepRows) },
       sweepMs: p99(sweeps),
     };
   } finally {
