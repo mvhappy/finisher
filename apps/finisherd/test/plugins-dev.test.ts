@@ -5,7 +5,7 @@
 // agent or MCP principal. The plugin is the test-only probe (`fixtures/plugins/probe`) under the
 // real plugin host, job engine, project registry and middleware chain.
 import { spawn } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -368,13 +368,17 @@ describe("developer mode where plugins are confined (sp8b Task 16, decision G)",
     const home = realpathSync(mkdtempSync(join(tmpdir(), "fin-dev-home-")));
     const data = realpathSync(mkdtempSync(join(tmpdir(), "fin-dev-data-")));
     const saved = process.env.HOME;
+    const savedProfile = process.env.USERPROFILE;
     cleanups.push(() => {
       if (saved === undefined) delete process.env.HOME;
       else process.env.HOME = saved;
+      if (savedProfile === undefined) delete process.env.USERPROFILE;
+      else process.env.USERPROFILE = savedProfile;
       rmSync(home, { recursive: true, force: true });
       rmSync(data, { recursive: true, force: true });
     });
     process.env.HOME = home;
+    process.env.USERPROFILE = home;
     const inDocuments = join(home, "Documents", "dev-plugin");
     mkdirSync(dirname(inDocuments), { recursive: true });
     cpSync(devFolder(), inDocuments, { recursive: true });
@@ -384,6 +388,15 @@ describe("developer mode where plugins are confined (sp8b Task 16, decision G)",
     // Enforced: refused with a fix; not enforced: it runs unconfined, as before.
     await expect(loadDevPlugin(inDocuments, data, enforced)).rejects.toMatchObject({ code: "USAGE", details: { reason: "devDirConfined" } });
     expect((await loadDevPlugin(inDocuments, data, disabled)).dir).toBe(realpathSync(inDocuments));
+    // A home reached through a link is the same home (the review of sp8b Task 16): the real
+    // `Documents` is refused too.
+    if (process.platform !== "win32") {
+      const link = join(data, "home-link");
+      symlinkSync(home, link);
+      process.env.HOME = link;
+      await expect(loadDevPlugin(inDocuments, data, enforced)).rejects.toMatchObject({ code: "USAGE", details: { reason: "devDirConfined" } });
+      process.env.HOME = home;
+    }
     // A folder of its own outside the personal folders loads where enforced.
     const own = join(home, "src", "dev-plugin");
     mkdirSync(dirname(own), { recursive: true });

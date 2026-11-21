@@ -81,6 +81,11 @@ fn a_named_package_that_is_not_granted_or_is_misplaced_is_refused() {
         ("/srv", vec![g("/srv", FileMode::Read)]),
         ("/home", vec![g("/home", FileMode::Read)]),
         ("/", vec![g("/", FileMode::Read)]),
+        // The whole store, named or not.
+        (
+            "/srv/fin/plugins/store",
+            vec![g("/srv/fin/plugins/store", FileMode::Read)],
+        ),
         // A store package other than the one named, beside the named dev folder.
         (
             DEV,

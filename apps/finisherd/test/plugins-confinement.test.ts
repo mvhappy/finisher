@@ -114,6 +114,8 @@ describe.skipIf(!UNIX || !LANDLOCK)("plugins under the plugin profile (sp8b Task
   test("not_ready_runs_with_warning: unconfined, it runs", async () => {
     host(false);
     const { t, submit } = await engine();
+    // A production `READY` row for this OS makes the profile enforced without the hook.
+    if (t.engine.workers().caps.profiles.plugin === "enforced") return;
     expect(t.engine.workers().caps.profiles.plugin).toBe("disabled");
     const v = await submit({ op: "env" });
     expect(v.state, JSON.stringify(v.error)).toBe("succeeded");

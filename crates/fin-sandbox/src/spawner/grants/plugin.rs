@@ -80,6 +80,9 @@ pub fn plugin_input(
                     return Err(refuse(g, "a second plugin data directory"));
                 }
             }
+            FileMode::Read if g.path == store => {
+                return Err(refuse(g, "the whole plugin store is no package"));
+            }
             FileMode::Read if g.path.starts_with(&store) => {
                 if package.as_ref().is_some_and(|p| p != &g.path) {
                     return Err(refuse(g, "not the package the request names"));

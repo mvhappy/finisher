@@ -442,6 +442,7 @@ fn a_dev_rows_package_is_outside_server_data_and_personal_folders() {
     .unwrap();
     assert!(p.readable(&dev.join("main.mjs")) && !p.writable(&dev.join("main.mjs")));
     for bad in [
+        abs("data/plugins/store"),
         abs("data/jobs/x"),
         abs("data"),
         abs(""),

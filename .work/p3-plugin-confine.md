@@ -18,7 +18,7 @@ after an ABI 3 and a Landlock-disabled run; PLUGINS_UNCONFINED gone where enforc
 - Owner (G): a @dev folder in Documents/Desktop/Downloads can't run where enforced; built as
   refuse-with-fix meanwhile.
 - Owner (C, F): macOS 26 run; ABI 3 kernel and Landlock-disabled boot (needs a VM, host setup).
-- Windows: `ssh finisher-win` refused on port 22 (21:45 UTC and again later); Windows rows owed.
+- Windows: runs over SSH (Tailscale) through a non-elevated scheduled task; plugin tests owed.
 
 ## Last verification
 - Linux: fin-sandbox tests + clippy ok; plugin tests (22 files + warm + confinement +

@@ -327,10 +327,15 @@ fn plugin_steps(policy: &crate::SandboxPolicy, cmd: &mut PlatformCommand) -> Res
     Ok(())
 }
 
-/// The host process's home directory (`HOME`; on Windows `USERPROFILE`).
+/// The host process's home directory (`HOME`; on Windows `USERPROFILE`), with its links
+/// resolved on Unix: the grants are canonical, so the profile's home denials must be too (a
+/// `HOME` reached through a link would otherwise let a `@dev` folder in its `Documents` pass).
 fn home_dir() -> Option<PathBuf> {
     let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    std::env::var_os(var).map(PathBuf::from)
+    let home = PathBuf::from(std::env::var_os(var)?);
+    #[cfg(unix)]
+    let home = std::fs::canonicalize(&home).unwrap_or(home);
+    Some(home)
 }
 
 /// macOS: the program is rewritten to `sandbox-exec -p <profile> -D… -- <program> <args…>`

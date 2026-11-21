@@ -64,6 +64,12 @@ pub fn plugin_on(os: Os, i: &PluginInput) -> Result<SandboxPolicy, PolicyError> 
     // The package: in the store, or a `@dev` row's own folder (sp8b Task 16, decision G),
     // which is outside server data, holds neither it nor home, and is no personal or sensitive
     // folder (it is read-only to the plugin as the store is).
+    if i.store_dir == store {
+        return Err(PolicyError::input(
+            "storeDir",
+            "the whole plugin store is no package",
+        ));
+    }
     if !i.store_dir.starts_with(&store) {
         if i.store_dir.starts_with(&i.server_data) {
             inside("storeDir", &i.store_dir, &store)?;

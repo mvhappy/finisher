@@ -38,8 +38,10 @@ import { API, PLATFORM, TITLE, alive, examplesRunHere, filesHolding, stageExampl
 import { withAgentsOff } from "./cli-guard.mjs";
 
 const step = (n, text) => log(`step ${n}: ${text}`);
-/** Whether this run confines plugins: the `plugin` row on (the test-hooks fin-node's table) on a host that enforces it. */
-const CONFINED = (process.env.FIN_TEST_SANDBOX_READY ?? "").split(",").includes("plugin") && !["disabled", "unavailable"].includes(process.env.FIN_TEST_SANDBOX_STATUS ?? "");
+/** Whether the test hooks put the `plugin` row on (a production row needs no hook). */
+const HOOKED_ON = (process.env.FIN_TEST_SANDBOX_READY ?? "").split(",").includes("plugin") && !["disabled", "unavailable"].includes(process.env.FIN_TEST_SANDBOX_STATUS ?? "");
+/** Whether this run confines plugins: the server's answer (the first plan's warning), set in step 2. */
+let CONFINED = false;
 const SWITCHES = ["FIN_DIAGNOSTICS", "FIN_TRAINING", "DO_NOT_TRACK"];
 const STDERR_TEXT = "probe-stderr-e2e-marker-text";
 const need = (cond, what) => {
@@ -115,6 +117,11 @@ export async function run() {
     for (const p of [ts, rust, probe]) {
       const plan = await console_("plugin.plan", { id: p.id });
       const warning = plan.warnings.find((w) => w.code === "thirdPartyCode");
+      if (p === ts) {
+        CONFINED = warning?.details?.confined === true;
+        need(CONFINED || !HOOKED_ON, "the plugin row is on but the server does not confine plugins");
+        log(`plugins ${CONFINED ? "confined" : "unconfined"} on this host`);
+      }
       assertEqual([plan.warnings[0]?.code, warning?.details?.confined], ["thirdPartyCode", CONFINED], `${p.id}'s plan warning`);
       const done = await asPerson("plugin.install", { planId: plan.planId, digest: plan.digest, accept: { thirdPartyCode: true } });
       assertEqual([done.plugin.kind, done.plugin.enabled], ["code", false], `${p.id} installed switched off`);

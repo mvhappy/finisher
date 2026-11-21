@@ -110,7 +110,15 @@ pub fn mount_points() -> Result<Vec<String>> {
 /// the profile is enforced, instead of failing every start.
 #[napi]
 pub fn sandbox_plugin_package_check(dir: String, server_data: String) -> Option<String> {
-    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?;
+    let home = std::path::PathBuf::from(std::env::var_os(if cfg!(windows) {
+        "USERPROFILE"
+    } else {
+        "HOME"
+    })?);
+    // As the spawner does: links resolved, so a package in the real `Documents` of a home
+    // reached through a link is caught.
+    #[cfg(unix)]
+    let home = std::fs::canonicalize(&home).unwrap_or(home);
     let sd = std::path::PathBuf::from(server_data);
     let tmp = sd.join("plugins").join("tmp").join("package-check");
     let input = fin_sandbox::PluginInput {
