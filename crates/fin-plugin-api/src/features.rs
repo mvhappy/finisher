@@ -4,8 +4,9 @@
 //! `[a-z][A-Za-z0-9.\[\]]*`, at most [`MAX_FEATURE_ID_BYTES`] bytes. The areas: `kind:` a
 //! contribution kind by its `contributes` key, `field:` a field a later step added
 //! (`field:<key>[].<path>`), `call:` a host method by its name, `model:` an op or a model
-//! member (`model:<op name | Type.member>`), `wire:` a protocol behaviour no key names. `kind:`
-//! and `call:` ids derive from the key or the method's name, never hand-assigned; an unknown
+//! member (`model:<op name | type.member>`, the type lowercased as op names are:
+//! `model:asset.pins`), `wire:` a protocol behaviour no key names. `kind:` and `call:` ids
+//! derive from the key or the method's name, never hand-assigned; an unknown
 //! area parses (a newer pack on an older host). Ids are never reused or renamed: a removal is a
 //! major.
 //!
@@ -109,7 +110,7 @@ pub enum Feature {
     Field(&'static str),
     /// A host method: `call:<name>`.
     Call(HostMethod),
-    /// An op or model member, `<op name | Type.member>`: `model:<it>`.
+    /// An op or model member, `<op name | type.member>` (type lowercased): `model:<it>`.
     Model(&'static str),
 }
 
