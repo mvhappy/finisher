@@ -159,7 +159,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
       const prev = tables.installedFull(row.pluginId);
       // The plan was checked against the host that made it; the one approving it may be another
       // build (a restart within the plan's life): the placed manifest is checked here too (#300).
-      yield* deps.manifestCheck({ id: placed.id, source: placed.source, dir: placed.dir, kind: placed.kind }, "approve").pipe(
+      yield* deps.manifestCheck({ id: placed.id, source: placed.source, dir: placed.dir, kind: placed.kind }).pipe(
         Effect.tapError(() =>
           Effect.sync(() => tables.deletePlan(row.id)).pipe(Effect.andThen(prev?.dir === placed.dir ? Effect.void : Effect.ignore(attempt(() => native.removePlugin(placed.id, placed.version, false))))),
         ),

@@ -408,30 +408,18 @@ describe("approval", () => {
     expect((await run(s.h["plugin.enable"]({ id: "@acme/pack" }, as(CONSOLE)))).plugin).toMatchObject({ enabled: true, state: "active" });
   });
 
-  test("a_manifest_this_host_cannot_read_is_refused_at_enable_and_approval", async () => {
+  test("any_validation_problem_refuses_an_enable_what_the_host_lacks_named_first", () => {
     const report = (code: string, reason?: string) => ({ ok: false, errors: [{ code, message: code, details: reason === undefined ? {} : { reason } }] }) as unknown as ValidationReport;
-    // A key from a newer build (a schema error): refused for any plugin, at enable and approval.
-    for (const kind of ["content", "code"] as const) {
-      for (const mode of ["enable", "approve"] as const) expect(refusalOf(report("PLUGIN_MANIFEST_INVALID", "schema"), kind, mode)?.code).toBe("PLUGIN_MANIFEST_INVALID");
+    // A newer key or `manifestVersion`, a bad `requires` id, an unreadable manifest, a damaged
+    // contribution file: every problem refuses, for content packs and code plugins alike.
+    for (const reason of ["schema", "manifestVersion", "featureId", "duplicateFeature", "utf8", "missing", "captionStyle", "fileMissing", "duplicateTemplate"]) {
+      expect(refusalOf(report("PLUGIN_MANIFEST_INVALID", reason))?.code).toBe("PLUGIN_MANIFEST_INVALID");
     }
-    // Anything else wrong with the manifest itself is refused too: a newer `manifestVersion`, a
-    // bad or repeated `requires` id, an unreadable or missing manifest.
-    for (const reason of ["manifestVersion", "featureId", "duplicateFeature", "notUtf8", undefined]) {
-      expect(refusalOf(report("PLUGIN_MANIFEST_INVALID", reason), "content", "enable")?.code).toBe("PLUGIN_MANIFEST_INVALID");
-    }
-    expect(refusalOf(report("MANIFEST_TOO_LARGE"), "content", "enable")?.code).toBe("MANIFEST_TOO_LARGE");
-    // Only a damaged contribution file lets an installed pack turn on (it is found when served);
-    // an approval refuses it.
-    for (const reason of ["captionStyle", "fontCatalog", "formatTemplate", "formatTemplateSize", "fileMissing"]) {
-      expect(refusalOf(report("PLUGIN_MANIFEST_INVALID", reason), "content", "enable")).toBeUndefined();
-      expect(refusalOf(report("PLUGIN_MANIFEST_INVALID", reason), "content", "approve")?.code).toBe("PLUGIN_MANIFEST_INVALID");
-      expect(refusalOf(report("PLUGIN_MANIFEST_INVALID", reason), "code", "enable")?.code).toBe("PLUGIN_MANIFEST_INVALID");
-    }
-    // What this host lacks first, for every kind and mode.
+    expect(refusalOf(report("MANIFEST_TOO_LARGE"))?.code).toBe("MANIFEST_TOO_LARGE");
+    // What this host lacks is the error named, whatever else is wrong.
     const both = { ok: false, errors: [{ code: "PLUGIN_MANIFEST_INVALID", message: "x", details: { reason: "captionStyle" } }, { code: "PLUGIN_HOST_API", message: "y", details: { missing: ["call:job.submit"] } }] } as unknown as ValidationReport;
-    expect(refusalOf(both, "content", "enable")?.code).toBe("PLUGIN_HOST_API");
-    expect(refusalOf(both, "code", "approve")?.code).toBe("PLUGIN_HOST_API");
-    expect(refusalOf({ ok: true } as ValidationReport, "code", "approve")).toBeUndefined();
+    expect(refusalOf(both)?.code).toBe("PLUGIN_HOST_API");
+    expect(refusalOf({ ok: true } as ValidationReport)).toBeUndefined();
   });
 
   test("approve_checks_the_placed_manifest_against_this_host", async () => {
