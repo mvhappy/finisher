@@ -1,9 +1,10 @@
-// The Codex launch plan (plan 7E Task 7, reworked by Task 9R; Decisions 4–7, 9, 19, 21 as
-// amended 2026-11-14): the `app-server` argv per OS on the user's own Codex home, every `true`
-// row of the pinned `features.txt` classified in `FEATURE_POLICY` and each `off` row disabled,
-// `--strict-config` on the probe only, the session environment held to the sandbox contract, `thread/start` and
-// `thread/resume` built separately from the generated protocol types, the role's allow-set
-// mapped to Codex's tools, and the granular fallback of Decision 7.
+// The Codex launch plan (plan 7E Task 7, reworked by Task 9R and Task 9S; Decisions 4–7, 9, 19,
+// 21 as amended 2026-11-14 and by the owner decision D2b of 2026-11-16): the `app-server` argv
+// per OS and mode on the user's own Codex home, every `true` row of the pinned `features.txt`
+// classified in `FEATURE_POLICY` (`off`, `default`, `role`, `reviewer`) and disabled as the role
+// and mode say, `--strict-config` on the probe only, the session environment held to the sandbox
+// contract, `thread/start` and `thread/resume` per mode (AM-8) from the generated protocol types,
+// the role's allow-set mapped to Codex's tools, no dynamic tool, and AM-8's fallback.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { FinError, Session } from "@finisher/contracts";
@@ -12,12 +13,12 @@ import { describe, expect, test } from "vitest";
 import type { SessionSpec } from "../src/agent/adapter.ts";
 import {
   type CodexLaunch,
+  type CodexMode,
   codexLaunch,
   codexPinFacts,
   codexTools,
   disabledFeatures,
   FEATURE_POLICY,
-  SHELL_DYNAMIC_TOOL,
   threadResumeParams,
   tomlString,
   tomlTable,
@@ -46,7 +47,7 @@ const PROMPT = "You are Finisher's editor. ROLE-PROMPT-MARKER \"quoted\" and\nmu
 const MODEL = "gpt-6.1-sol";
 
 const session = { id: SID, harness: "codex" } as Session;
-const PROBE: CodexProbe = { version: "0.167.0", sandbox: "read-only", approval: "on-request", models: [{ id: MODEL, displayName: "GPT-6.1 Sol", isDefault: true }] };
+const PROBE: CodexProbe = { version: "0.167.0", mode: "auto", finServer: "socket", codexSandbox: "ok", models: [{ id: MODEL, displayName: "GPT-6.1 Sol", isDefault: true }] };
 const COMMITTED = readFileSync(new URL("../../../vendor/codex/0.167.0/features.txt", import.meta.url), "utf8");
 
 const dirs = (os: Os) => sessionDirs(ROOT[os], SID, os);
@@ -65,8 +66,9 @@ const spec = (over: Partial<SessionSpec> = {}, os: Os = "linux"): SessionSpec =>
   tools: EDITOR,
   ...over,
 });
-const launch = (os: Os = "linux", s: Partial<SessionSpec> = {}, p: Partial<CodexProbe> = {}, features?: string): CodexLaunch =>
-  codexLaunch(session, spec(s, os), { ...PROBE, ...p }, os, { binary: BIN[os], ...(features === undefined ? {} : { features }) });
+const launch = (os: Os = "linux", s: Partial<SessionSpec> = {}, p: Partial<CodexProbe> = {}, features?: string, mode: CodexMode = "auto"): CodexLaunch =>
+  codexLaunch(session, spec(s, os), { ...PROBE, mode, finServer: os === "win32" ? "pipe" : "socket", ...p }, os, { binary: BIN[os], mode, ...(features === undefined ? {} : { features }) });
+const manual = (os: Os = "linux", s: Partial<SessionSpec> = {}, p: Partial<CodexProbe> = {}) => launch(os, s, p, undefined, "manual");
 const caught = (f: () => unknown): FinError => {
   try {
     f();
@@ -89,9 +91,9 @@ const defaultOn = (text: string) =>
 const unclassified = (text: string) => defaultOn(text).filter((f) => !Object.hasOwn(FEATURE_POLICY, f));
 
 /**
- * The 0.167.0 pin's default-on rows Finisher switches off (`features.txt` order): Decision 6's
- * `off` rows as amended, spelled out here (not read from `FEATURE_POLICY`), with the rows owner
- * question O9 leaves open built `off`.
+ * The 0.167.0 pin's default-on rows Finisher always switches off (`features.txt` order):
+ * Decision 6's `off` rows as amended by Task 9S, spelled out here (not read from
+ * `FEATURE_POLICY`), with the rows owner question O9 leaves open built `off`.
  */
 const OFF_0167 = [
   "api_key_cyber_access_programs",
@@ -108,8 +110,6 @@ const OFF_0167 = [
   "daemon_auto_start",
   "fast_mode",
   "goals",
-  "guardian_approval",
-  "guardian_reuse_parent_compaction",
   "image_generation",
   "in_app_browser",
   "in_app_chat",
@@ -121,17 +121,22 @@ const OFF_0167 = [
   "mentions_v2",
   "multi_agent",
   "prediction_preserve_parent_tools",
-  "shell_snapshot",
-  "shell_tool",
   "skill_mcp_dependency_install",
   "sleep_tool",
   "ultrafast_mode",
-  "unified_exec",
-  "unified_exec_tty",
   "view_image",
   "workspace_dependencies",
-  "write_stdin_approval",
 ];
+
+/** Codex's own shell and its snapshot (AM-9): on for a role that runs commands, else off. */
+const ROLE_0167 = ["shell_snapshot", "shell_tool", "unified_exec", "unified_exec_tty", "write_stdin_approval"];
+/** The guardian's rows (AM-10): on in auto mode, off in manual mode. */
+const REVIEWER_0167 = ["guardian_approval", "guardian_reuse_parent_compaction"];
+/** `--disable`d for a role and mode, in `features.txt` order. */
+const offFor = (commands: boolean, mode: CodexMode) => {
+  const off = new Set([...OFF_0167, ...(commands ? [] : ROLE_0167), ...(mode === "manual" ? REVIEWER_0167 : [])]);
+  return defaultOn(COMMITTED).filter((f) => off.has(f));
+};
 
 /** The default-on rows the user's configuration (or Codex's default) decides: never `--disable`d. */
 const DEFAULT_0167 = [
@@ -173,7 +178,7 @@ const tomlSet = (env: Readonly<Record<string, string>>) =>
     .map((k) => `${k}=${JSON.stringify(env[k])}`)
     .join(", ")}}`;
 
-function golden(os: Os, web: "disabled" | "live" = "disabled"): string[] {
+function golden(os: Os, web: "disabled" | "live" = "disabled", mode: CodexMode = "auto", commands = true): string[] {
   return [
     BIN[os],
     "app-server",
@@ -185,15 +190,24 @@ function golden(os: Os, web: "disabled" | "live" = "disabled"): string[] {
     ...["-c", 'shell_environment_policy.inherit="none"'],
     ...["-c", tomlSet(envOf(os))],
     ...["-c", "agents.enabled=false"],
-    ...OFF_0167.flatMap((f) => ["--disable", f]),
+    ...offFor(commands, mode).flatMap((f) => ["--disable", f]),
   ];
 }
 
 describe("Codex launch plan", () => {
   test.each(["linux", "darwin", "win32"] as const)("argv_matches_decision_4 (%s)", (os) => {
+    // Auto mode (AM-8, AM-9, AM-10): a command role keeps Codex's shell, its snapshot and the guardian.
     const l = launch(os);
     expect(l.argv).toEqual(golden(os));
     expect(l.disabledFeatures).toEqual(OFF_0167);
+    expect(l.mode).toBe("auto");
+    for (const f of [...ROLE_0167, ...REVIEWER_0167]) expect(disables(l.argv), f).not.toContain(f);
+    // Manual mode: the guardian's rows are disabled, the shell stays the role's.
+    const m = manual(os);
+    expect(m.argv).toEqual(golden(os, "disabled", "manual"));
+    expect(m.mode).toBe("manual");
+    expect(disables(m.argv)).toEqual(expect.arrayContaining(["guardian_approval", "guardian_reuse_parent_compaction"]));
+    for (const f of ROLE_0167) expect(disables(m.argv), f).not.toContain(f);
     // The role prompt travels over the protocol only (Decision 4, spec §4.6): no argv, no file.
     const prompt = l.argv.filter((a) => a.includes("ROLE-PROMPT-MARKER") || a.includes("Finisher's editor"));
     expect(prompt).toEqual([]);
@@ -208,19 +222,47 @@ describe("Codex launch plan", () => {
     expect(l.argv.some((a) => /^--(dangerously|enable|profile|yolo|full-auto)/.test(a))).toBe(false);
   });
 
+  test("role_without_commands_disables_shell_and_snapshot", () => {
+    for (const mode of ["auto", "manual"] as const) {
+      for (const tools of [["Read", "Edit", "Write"], [], ["WebSearch"]]) {
+        const l = launch("linux", { tools }, {}, undefined, mode);
+        expect(l.tools.commands).toBe(false);
+        expect(disables(l.argv)).toEqual(offFor(false, mode));
+        for (const f of ROLE_0167) expect(disables(l.argv), f).toContain(f);
+      }
+    }
+  });
+
+  test("shell_snapshot_on_for_command_roles", () => {
+    // Q5(b), owner, 2026-11-18: the snapshot as in the plain CLI, for a role that runs commands.
+    for (const mode of ["auto", "manual"] as const) {
+      for (const tools of [["fin"], ["Bash"], EDITOR, CRITIC]) {
+        const l = launch("linux", { tools }, {}, undefined, mode);
+        expect(l.tools.commands).toBe(true);
+        expect(disables(l.argv)).not.toContain("shell_snapshot");
+        expect(disables(l.argv)).not.toContain("shell_tool");
+      }
+    }
+  });
+
   test("every_feature_row_is_classified", () => {
-    const l = launch();
     // Every `true` row of the committed `features.txt` is classified, and nothing else is.
     expect(unclassified(COMMITTED)).toEqual([]);
     expect(Object.keys(FEATURE_POLICY).sort()).toEqual(defaultOn(COMMITTED).sort());
-    expect(new Set([...OFF_0167, ...DEFAULT_0167])).toEqual(new Set(defaultOn(COMMITTED)));
-    // Every `off` row has its `--disable`, no `default` row has one, and no `false` row either.
-    expect(disables(l.argv)).toEqual(defaultOn(COMMITTED).filter((f) => FEATURE_POLICY[f] === "off"));
-    expect(disables(l.argv)).toEqual(OFF_0167);
+    expect(new Set([...OFF_0167, ...ROLE_0167, ...REVIEWER_0167, ...DEFAULT_0167])).toEqual(new Set(defaultOn(COMMITTED)));
+    // The four values, each row where Task 9S puts it.
     for (const f of DEFAULT_0167) expect(FEATURE_POLICY[f], f).toBe("default");
     for (const f of OFF_0167) expect(FEATURE_POLICY[f], f).toBe("off");
-    // Finisher's design, whatever the user configures: Codex's shell, subagents, a skill's MCP install.
-    for (const f of ["shell_tool", "unified_exec", "shell_snapshot", "multi_agent", "skill_mcp_dependency_install", "code_mode_host", "guardian_approval"]) expect(disables(l.argv), f).toContain(f);
+    for (const f of ROLE_0167) expect(FEATURE_POLICY[f], f).toBe("role");
+    for (const f of REVIEWER_0167) expect(FEATURE_POLICY[f], f).toBe("reviewer");
+    expect(new Set(Object.values(FEATURE_POLICY))).toEqual(new Set(["off", "default", "role", "reviewer"]));
+    // Each role and mode disables exactly its rows, in the file's order.
+    for (const commands of [true, false]) {
+      for (const mode of ["auto", "manual"] as const) expect(disabledFeatures(COMMITTED, { commands, mode }), `${commands} ${mode}`).toEqual(offFor(commands, mode));
+    }
+    // Finisher's design, whatever the user configures: subagents, a skill's MCP install, code mode.
+    const l = launch();
+    for (const f of ["multi_agent", "skill_mcp_dependency_install", "code_mode_host"]) expect(disables(l.argv), f).toContain(f);
     // The user's extensions load (accepted trade-offs, spec §8.6.4).
     for (const f of ["hooks", "plugins", "apps", "skill_search"]) expect(disables(l.argv), f).not.toContain(f);
     // A row a re-pin turns on that the table lacks is no launch: decided at the re-pin, never by default.
@@ -228,34 +270,38 @@ describe("Codex launch plan", () => {
     expect(unclassified(planted)).toEqual(["brand_new_default"]);
     const e = caught(() => launch("linux", {}, {}, planted));
     expect({ code: e.code, ...(e.details as object) }).toMatchObject({ code: "INTERNAL", feature: "brand_new_default" });
-    expect(caught(() => disabledFeatures(`${COMMITTED}another_one   under development   true\n`)).code).toBe("INTERNAL");
+    const both = { commands: true, mode: "auto" } as const;
+    expect(caught(() => disabledFeatures(`${COMMITTED}another_one   under development   true\n`, both)).code).toBe("INTERNAL");
     // A new row that is off by default needs no decision.
-    expect(disabledFeatures(`${COMMITTED}quiet_one   under development   false\n`)).toEqual(OFF_0167);
+    expect(disabledFeatures(`${COMMITTED}quiet_one   under development   false\n`, both)).toEqual(OFF_0167);
     // A row that is neither true nor false is no feature list: fail closed.
-    expect(caught(() => disabledFeatures(`${COMMITTED}garbled stable maybe\n`)).code).toBe("INTERNAL");
-    expect(caught(() => disabledFeatures("")).code).toBe("INTERNAL");
+    expect(caught(() => disabledFeatures(`${COMMITTED}garbled stable maybe\n`, both)).code).toBe("INTERNAL");
+    expect(caught(() => disabledFeatures("", both)).code).toBe("INTERNAL");
   });
 
-  test("thread_params_match", () => {
-    for (const os of ["linux", "darwin", "win32"] as const) {
-      const l = launch(os);
-      expect(l.startParams).toEqual({
-        cwd: CWD[os],
-        model: MODEL,
-        sandbox: "read-only",
-        approvalPolicy: "on-request",
-        approvalsReviewer: "user",
-        developerInstructions: PROMPT,
-        ephemeral: false,
-        serviceName: "finisher",
-        dynamicTools: [SHELL_DYNAMIC_TOOL],
-        config: {},
-      });
-      // The generated type takes it as is (no key Codex does not know).
-      expect(Schema.decodeUnknownSync(ThreadStartParams)(l.startParams, { onExcessProperty: "error" })).toEqual(l.startParams);
+  test("no_dynamic_tools_declared", () => {
+    // Codex runs its own shell (D2b): Finisher declares no dynamic tool, for any role or mode.
+    for (const mode of ["auto", "manual"] as const) {
+      for (const tools of [EDITOR, CRITIC, ["fin"], ["Bash"], [], ["Read"]]) {
+        const l = launch("linux", { tools }, {}, undefined, mode);
+        expect(l.startParams).not.toHaveProperty("dynamicTools");
+        expect(JSON.stringify(l)).not.toMatch(/dynamicTools|"shell"/);
+      }
     }
-    expect(SHELL_DYNAMIC_TOOL).toMatchObject({ type: "function", name: "shell", inputSchema: { type: "object", required: ["command"] } });
-    expect(Object.keys((SHELL_DYNAMIC_TOOL.inputSchema as { properties: object }).properties).sort()).toEqual(["command", "timeoutMs"]);
+  });
+
+  test("thread_params_per_mode", () => {
+    for (const os of ["linux", "darwin", "win32"] as const) {
+      const common = { cwd: CWD[os], model: MODEL, developerInstructions: PROMPT, ephemeral: false, serviceName: "finisher", config: {} };
+      // AM-8 auto: the guardian reviews what the workspace sandbox does not permit.
+      const a = launch(os);
+      expect(a.startParams).toEqual({ ...common, sandbox: "workspace-write", approvalPolicy: "on-request", approvalsReviewer: "auto_review" });
+      // AM-8 manual: read-only and `untrusted`, every request to a person.
+      const m = manual(os);
+      expect(m.startParams).toEqual({ ...common, sandbox: "read-only", approvalPolicy: "untrusted", approvalsReviewer: "user" });
+      // The generated type takes them as they are (no key Codex does not know).
+      for (const l of [a, m]) expect(Schema.decodeUnknownSync(ThreadStartParams)(l.startParams, { onExcessProperty: "error" })).toEqual(l.startParams);
+    }
     // The cwd is the session's own workspace, nothing else.
     expect(caught(() => launch("linux", { cwd: "/p/P/workspace/OTHER" })).code).toBe("INTERNAL");
     expect(caught(() => launch("linux", { cwd: `/p/P/elsewhere/${SID}` })).code).toBe("INTERNAL");
@@ -266,32 +312,87 @@ describe("Codex launch plan", () => {
     expect(v.details).toMatchObject({ harness: "codex", version: "0.166.0", pinned: "0.167.0" });
   });
 
-  test("tools_mapping_from_allow_set", () => {
-    expect(codexTools(EDITOR)).toEqual({ shell: true, patches: true, webSearch: false, dropped: ["Read", "Grep", "Glob"] });
-    expect(codexTools(CRITIC)).toEqual({ shell: true, patches: false, webSearch: false, dropped: ["Read", "Grep", "Glob"] });
-    expect(codexTools(["MultiEdit"])).toEqual({ shell: false, patches: true, webSearch: false, dropped: [] });
-    expect(codexTools(["Write"]).patches).toBe(true);
-    expect(codexTools(["WebSearch", "WebFetch", "NotebookEdit"])).toEqual({ shell: false, patches: false, webSearch: true, dropped: ["WebFetch", "NotebookEdit"] });
-    // The built-in agent's own tools are not CLI tools: neither mapped nor noticed.
-    expect(codexTools(["workspace_read", "workspace_write", "workspace_list"])).toEqual({ shell: false, patches: false, webSearch: false, dropped: [] });
-    expect(codexTools(undefined)).toEqual({ shell: false, patches: false, webSearch: false, dropped: [] });
-    // The plan carries the mapping and the dropped names, for the session's notice.
-    const l = launch("linux", { tools: [...CRITIC, "WebFetch"] });
-    expect(l.tools).toEqual({ shell: true, patches: false, webSearch: false, dropped: ["Read", "Grep", "Glob", "WebFetch"] });
-    expect(l.startParams.dynamicTools).toEqual([SHELL_DYNAMIC_TOOL]);
+  test("fallback_when_codex_sandbox_unavailable", () => {
+    // AM-8's fallback where the probe found Codex's own sandbox cannot start, or blocks `fin`'s
+    // server: full access with `untrusted` in both modes, so non-safe commands still reach the
+    // guardian or a person. The argv is unchanged: the fallback is thread parameters only.
+    for (const codexSandbox of ["unavailable", "blocksFin"] as const) {
+      const a = launch("linux", {}, { codexSandbox });
+      expect(a.startParams).toMatchObject({ sandbox: "danger-full-access", approvalPolicy: "untrusted", approvalsReviewer: "auto_review" });
+      expect(a.argv).toEqual(launch("linux").argv);
+      const m = manual("linux", {}, { codexSandbox });
+      expect(m.startParams).toMatchObject({ sandbox: "danger-full-access", approvalPolicy: "untrusted", approvalsReviewer: "user" });
+      expect(m.argv).toEqual(manual("linux").argv);
+      for (const l of [a, m]) expect(Schema.decodeUnknownSync(ThreadStartParams)(l.startParams, { onExcessProperty: "error" })).toEqual(l.startParams);
+    }
   });
 
-  test("no_shell_tool_without_fin_or_bash", () => {
-    for (const tools of [["Read", "Edit", "Write"], [], ["WebSearch"]]) {
-      const l = launch("linux", { tools });
-      expect(l.startParams).not.toHaveProperty("dynamicTools");
-      expect(l.tools.shell).toBe(false);
-      // Codex's own shells stay off whatever the role says (Decision 9).
-      expect(disables(l.argv)).toEqual(expect.arrayContaining(["shell_tool", "unified_exec", "unified_exec_tty", "shell_snapshot", "write_stdin_approval"]));
-      // Such a role resumes normally: nothing to restore (Decision 4).
-      expect(() => threadResumeParams(l, "t-1", { version: "0.167.0", resumeRestoresDynamicTools: false })).not.toThrow();
+  test("server_run_dir_never_writable", () => {
+    // Review B1 (#292): `fin`'s socket folder (`<server-data>/run`, here `/run`) is never among
+    // Codex's writable roots, in any mode or proof result: an unreviewed command could replace
+    // `fin.sock` and impersonate the server. A socket `blocksFin` takes AM-8's fallback instead.
+    for (const os of ["linux", "darwin"] as const) {
+      for (const mode of ["auto", "manual"] as const) {
+        for (const codexSandbox of ["ok", "unavailable", "blocksFin", "notProbed"] as const) {
+          const l = launch(os, {}, { codexSandbox }, undefined, mode);
+          const label = `${os} ${mode} ${codexSandbox}`;
+          const flags = overrides(l.argv).filter((o) => !o.startsWith("shell_environment_policy.set="));
+          expect(flags.filter((o) => o.startsWith("sandbox_workspace_write.")), label).toEqual([]);
+          expect(flags.some((o) => o.includes("/run")), label).toBe(false);
+          expect(JSON.stringify(l.startParams), label).not.toMatch(/writable_?[rR]oots|"\/run"/);
+        }
+      }
     }
-    for (const tools of [["fin"], ["Bash"]]) expect(launch("linux", { tools }).startParams.dynamicTools).toEqual([SHELL_DYNAMIC_TOOL]);
+    // Not even from a probe that claims the old socket-root re-run (a cache written before B1).
+    const legacy = { codexSandbox: "ok", finSocketRoot: true } as unknown as Partial<CodexProbe>;
+    expect(overrides(launch("linux", {}, legacy).argv).filter((o) => o.startsWith("sandbox_workspace_write."))).toEqual([]);
+    expect(launch("linux", {}, { codexSandbox: "blocksFin" }).startParams).toMatchObject({ sandbox: "danger-full-access", approvalPolicy: "untrusted" });
+  });
+
+  test("probe_of_another_mode_or_server_refused", () => {
+    // Review S4: a probe is per mode and per FIN_SERVER kind; a launch planned from another
+    // mode's or another kind's proof is refused, never silently reused.
+    const wrongMode = caught(() => launch("linux", {}, { mode: "manual" }));
+    expect({ code: wrongMode.code, ...(wrongMode.details as object) }).toMatchObject({ code: "INTERNAL", probeMode: "manual", mode: "auto" });
+    expect(caught(() => manual("linux", {}, { mode: "auto" })).code).toBe("INTERNAL");
+    const wrongKind = caught(() => launch("linux", {}, { finServer: "tcp" }));
+    expect({ code: wrongKind.code, ...(wrongKind.details as object) }).toMatchObject({ code: "INTERNAL", probeFinServer: "tcp", finServer: "socket" });
+    expect(caught(() => launch("linux", { env: { ...envOf("linux"), FIN_SERVER: "tcp:127.0.0.1:4000" } })).code).toBe("INTERNAL");
+    expect(launch("linux", { env: { ...envOf("linux"), FIN_SERVER: "tcp:127.0.0.1:4000" } }, { finServer: "tcp" }).mode).toBe("auto");
+    expect(caught(() => launch("win32", {}, { finServer: "socket" })).code).toBe("INTERNAL");
+  });
+
+  test("windows_no_sandbox_proof_or_fallback", () => {
+    // Q-W (owner, 2026-11-18): Codex's own Windows sandbox as the plain CLI's; no proof, no fallback.
+    for (const codexSandbox of ["notProbed", "unavailable", "blocksFin"] as const) {
+      expect(launch("win32", {}, { codexSandbox }).startParams).toMatchObject({ sandbox: "workspace-write", approvalPolicy: "on-request", approvalsReviewer: "auto_review" });
+      expect(manual("win32", {}, { codexSandbox }).startParams).toMatchObject({ sandbox: "read-only", approvalPolicy: "untrusted", approvalsReviewer: "user" });
+    }
+  });
+
+  test("windows_sandbox_keys_not_set", () => {
+    // Finisher pins no Windows sandbox implementation and no `[windows]` key (Q-W).
+    for (const os of ["linux", "darwin", "win32"] as const) {
+      for (const l of [launch(os), manual(os), launch(os, {}, { codexSandbox: "blocksFin" })]) {
+        const all = JSON.stringify(l);
+        expect(all).not.toMatch(/windows\.sandbox|\[windows\]|allowedWindowsSandboxImplementations|windowsSandbox/i);
+        expect(overrides(l.argv).filter((o) => /^windows/.test(o))).toEqual([]);
+      }
+    }
+  });
+
+  test("tools_mapping_from_allow_set", () => {
+    expect(codexTools(EDITOR)).toEqual({ commands: true, patches: true, webSearch: false, dropped: ["Read", "Grep", "Glob"] });
+    expect(codexTools(CRITIC)).toEqual({ commands: true, patches: false, webSearch: false, dropped: ["Read", "Grep", "Glob"] });
+    expect(codexTools(["MultiEdit"])).toEqual({ commands: false, patches: true, webSearch: false, dropped: [] });
+    expect(codexTools(["Write"]).patches).toBe(true);
+    expect(codexTools(["WebSearch", "WebFetch", "NotebookEdit"])).toEqual({ commands: false, patches: false, webSearch: true, dropped: ["WebFetch", "NotebookEdit"] });
+    // The built-in agent's own tools are not CLI tools: neither mapped nor noticed.
+    expect(codexTools(["workspace_read", "workspace_write", "workspace_list"])).toEqual({ commands: false, patches: false, webSearch: false, dropped: [] });
+    expect(codexTools(undefined)).toEqual({ commands: false, patches: false, webSearch: false, dropped: [] });
+    // The plan carries the mapping and the dropped names, for the session's notice.
+    const l = launch("linux", { tools: [...CRITIC, "WebFetch"] });
+    expect(l.tools).toEqual({ commands: true, patches: false, webSearch: false, dropped: ["Read", "Grep", "Glob", "WebFetch"] });
   });
 
   test("web_search_only_when_allowed", () => {
@@ -315,16 +416,16 @@ describe("Codex launch plan", () => {
       // CLI process (`cliHome`: the sandbox gives it `finisherd`'s at spawn), the probe's is not.
       expect(merged.CODEX_HOME).toBeUndefined();
       expect(l.cliHome).toBe(true);
-      void d.provider;
       expect(merged.HOME).toBe(d.home);
       if (os === "win32") expect(merged.USERPROFILE).toBe(d.home);
       else expect(merged.SHELL).toBe(sessionShell());
       expect(merged).not.toHaveProperty("RUST_LOG");
-      // The second layer, for commands Codex would run itself: the same session environment.
+      // Load-bearing now (§3.1): the environment of Codex's own commands is the session's.
       const set = overrides(l.argv).find((o) => o.startsWith("shell_environment_policy.set="))!;
       expect(set).toBe(tomlSet(envOf(os)));
       expect(set).toContain(`HOME=${JSON.stringify(d.home)}`);
       expect(set).not.toContain(JSON.stringify(PARENT[os].HOME ?? PARENT[os].USERPROFILE));
+      expect(overrides(l.argv)).toContain('shell_environment_policy.inherit="none"');
     }
     // A session environment whose `HOME` is the user's is refused, not launched.
     const user = caught(() => launch("linux", { env: { ...envOf("linux"), HOME: "/home/u" } }));
@@ -336,23 +437,27 @@ describe("Codex launch plan", () => {
     expect(caught(() => launch("linux", { env: { ...envOf("linux"), RUST_LOG: "trace" } })).code).toBe("SANDBOX_ENV");
   });
 
-  test("resume_shares_common_settings", () => {
-    const pin = { version: "0.167.0", resumeRestoresDynamicTools: false };
+  test("resume_params_per_mode", () => {
     for (const os of ["linux", "darwin", "win32"] as const) {
-      const l = launch(os, { tools: ["Read", "Edit"] });
-      const s = l.startParams;
-      expect(threadResumeParams(l, "thr-1", pin)).toEqual({
-        threadId: "thr-1",
-        cwd: s.cwd,
-        model: s.model,
-        sandbox: s.sandbox,
-        approvalPolicy: s.approvalPolicy,
-        approvalsReviewer: s.approvalsReviewer,
-        developerInstructions: s.developerInstructions,
-        config: s.config,
-      });
+      for (const l of [launch(os), manual(os), launch(os, { tools: ["Read", "Edit"] }, { codexSandbox: "unavailable" })]) {
+        const s = l.startParams;
+        expect(threadResumeParams(l, "thr-1")).toEqual({
+          threadId: "thr-1",
+          cwd: s.cwd,
+          model: s.model,
+          sandbox: s.sandbox,
+          approvalPolicy: s.approvalPolicy,
+          approvalsReviewer: s.approvalsReviewer,
+          developerInstructions: s.developerInstructions,
+          config: s.config,
+        });
+      }
     }
-    expect(caught(() => threadResumeParams(launch("linux", { tools: [] }), "", pin)).code).toBe("INVALID_REQUEST");
+    expect(threadResumeParams(manual("linux"), "thr-1")).toMatchObject({ sandbox: "read-only", approvalPolicy: "untrusted", approvalsReviewer: "user" });
+    expect(threadResumeParams(launch("linux"), "thr-1")).toMatchObject({ sandbox: "workspace-write", approvalPolicy: "on-request", approvalsReviewer: "auto_review" });
+    // A command role resumes as any other: there is no dynamic tool to restore (D2b).
+    expect(codexPinFacts()).toEqual({ version: "0.167.0" });
+    expect(caught(() => threadResumeParams(launch("linux", { tools: [] }), "")).code).toBe("INVALID_REQUEST");
   });
 
   test("start_only_fields_absent_on_resume", () => {
@@ -360,27 +465,12 @@ describe("Codex launch plan", () => {
     // The pin's schema has no such fields on resume (Decision 4): checked against the generated type.
     const resumeKeys = new Set(Object.keys(ThreadResumeParams.fields));
     for (const k of START_ONLY) expect(resumeKeys.has(k), k).toBe(false);
-    for (const l of [launch("linux", { tools: [] }), launch("linux", {}, {}, undefined)]) {
-      const r = threadResumeParams(l, "thr-1", { version: "0.167.0", resumeRestoresDynamicTools: true });
+    for (const l of [launch("linux", { tools: [] }), launch("linux"), manual("linux")]) {
+      const r = threadResumeParams(l, "thr-1");
       for (const k of Object.keys(r)) expect(resumeKeys.has(k), k).toBe(true);
       for (const k of START_ONLY) expect(r).not.toHaveProperty(k);
       expect(Schema.decodeUnknownSync(ThreadResumeParams)(r, { onExcessProperty: "error" })).toEqual(r);
     }
-  });
-
-  test("resume_with_shell_refused_until_pin_says_restored", () => {
-    // Today's pin has not recorded the fact (Task 0 Step 3 is signed-in): absent is false.
-    expect(codexPinFacts()).toEqual({ version: "0.167.0", resumeRestoresDynamicTools: false });
-    const l = launch("linux");
-    for (const pin of [undefined, { version: "0.167.0", resumeRestoresDynamicTools: false }]) {
-      const e = caught(() => (pin === undefined ? threadResumeParams(l, "thr-1") : threadResumeParams(l, "thr-1", pin)));
-      expect(e.code).toBe("PROVIDER_VERSION");
-      expect(e.details).toMatchObject({ harness: "codex", version: "0.167.0", missing: "resumeDynamicTools" });
-      expect(e.fix).toBe("start a new session");
-    }
-    const r = threadResumeParams(l, "thr-1", { version: "0.167.0", resumeRestoresDynamicTools: true });
-    expect(r.threadId).toBe("thr-1");
-    expect(r).not.toHaveProperty("dynamicTools");
   });
 
   test("no_forced_login_override", () => {
@@ -396,26 +486,6 @@ describe("Codex launch plan", () => {
       expect(overrides(a.argv).filter((o) => o.startsWith("cli_auth_credentials_store="))).toEqual([]);
       expect(a.startParams.config).toEqual({});
     }
-  });
-
-  test("granular_fallback_params", () => {
-    const GRANULAR = { granular: { sandbox_approval: true, rules: true, mcp_elicitations: false, request_permissions: false, skill_approval: false } };
-    const l = launch("linux", {}, { sandbox: "danger-full-access", approval: "granular" });
-    expect(l.startParams.sandbox).toBe("danger-full-access");
-    expect(l.startParams.approvalPolicy).toEqual(GRANULAR);
-    expect(l.startParams.approvalsReviewer).toBe("user");
-    expect(Schema.decodeUnknownSync(ThreadStartParams)(l.startParams, { onExcessProperty: "error" })).toEqual(l.startParams);
-    // The argv is the same as the read-only launch's: the fallback is thread parameters only.
-    expect(l.argv).toEqual(launch("linux").argv);
-    const r = threadResumeParams(l, "thr-1", { version: "0.167.0", resumeRestoresDynamicTools: true });
-    expect(r.sandbox).toBe("danger-full-access");
-    expect(r.approvalPolicy).toEqual(GRANULAR);
-    // Read-only with granular approvals is a valid pairing (patches still ask).
-    expect(launch("linux", {}, { approval: "granular" }).startParams).toMatchObject({ sandbox: "read-only", approvalPolicy: GRANULAR });
-    // Full access with `on-request` would let patches through unasked: never launched.
-    const e = caught(() => launch("linux", {}, { sandbox: "danger-full-access", approval: "on-request" }));
-    expect(e.code).toBe("PROVIDER_VERSION");
-    expect(e.details).toMatchObject({ harness: "codex", missing: "patchApproval" });
   });
 });
 
@@ -465,7 +535,7 @@ test("the fake's argv fixture is what codexLaunch builds now (FIN_UPDATE_FIXTURE
   const flags = (l: CodexLaunch) => l.argv.slice(1).map((a) => (a.startsWith("shell_environment_policy.set=") ? ENV_STAND_IN : a));
   const id = `host-${"0".repeat(26)}`;
   const env = hostEnv({ harness: "codex", dirs: sessionDirs("/fin/agents", id, "linux"), platform: "linux", parent: { PATH: "/usr/bin:/bin" } });
-  const probe = probeLaunch({ env, workspace: `/fin/project/workspace/${id}` }, "linux", "codex");
+  const probe = probeLaunch({ env, workspace: `/fin/project/workspace/${id}` }, "linux", "auto", "codex");
   const fixture = { session: flags(launch("linux")), probe: flags(probe) };
   // Neither role has `WebSearch`: the two differ by `--strict-config` alone (the probe's only).
   expect(fixture.session).not.toContain("--strict-config");

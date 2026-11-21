@@ -50,8 +50,9 @@ export class CodexModelCache {
       const newest = [...this.#instances.values()].filter((i) => i.version === version).at(-1);
       if (newest !== undefined) return newest.models;
     }
-    const hash = codexProbeFlagsHash(this.#os);
-    const seed = (await readCodexProbeCache(this.#serverData)).filter((e) => e.version === version && e.flagsHash === hash && e.os === this.#os).at(-1);
+    // Either mode's probe (Task 9S: one per mode) lists the same unsigned models.
+    const hashes = new Set([codexProbeFlagsHash(this.#os, "auto"), codexProbeFlagsHash(this.#os, "manual")]);
+    const seed = (await readCodexProbeCache(this.#serverData)).filter((e) => e.version === version && hashes.has(e.flagsHash) && e.os === this.#os).at(-1);
     return seed?.result.models ?? [];
   }
 }

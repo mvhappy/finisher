@@ -29,16 +29,6 @@
       "rtl": false,
       "firstWord": 4,
       "endWord": 6
-    },
-    {
-      "x": 205,
-      "top": 15360,
-      "width": 21094,
-      "height": 5120,
-      "baseline": 19149,
-      "rtl": false,
-      "firstWord": 6,
-      "endWord": 9
     }
   ],
   "words": [
@@ -74,22 +64,22 @@
     },
     {
       "line": 3,
-      "x": 205,
-      "width": 5734
+      "x": 0,
+      "width": 0
     },
     {
       "line": 3,
-      "x": 7373,
-      "width": 6758
+      "x": 0,
+      "width": 0
     },
     {
       "line": 3,
-      "x": 15565,
-      "width": 5734
+      "x": 0,
+      "width": 0
     }
   ],
-  "width": 21094,
-  "height": 20480,
+  "width": 19251,
+  "height": 15360,
   "overflow": true,
   "missing": [],
   "faces": [

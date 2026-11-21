@@ -1,9 +1,11 @@
 // The "claude" scenario (7D Task 16): Claude Code sessions from the console, on the release
 // `finisherd` and `fin` with `fake-claude` as the CLI (`agents.claudeCode.path`, the setting on).
 // Nothing reaches the network and no real sign-in is touched. The fake plays one script per CLI
-// process (`claude-script.mjs`), and runs its commands through Finisher's own shell
-// (`mcp__finisher__shell`, plan 7D Task 19), so every edit is a `fin` call the runtime has to
-// allow. The CLI runs on a temporary home of its own (`CLAUDE_CONFIG_DIR`), never the user's.
+// process (`claude-script.mjs`), and runs its commands through Claude Code's own `Bash` (7D Task
+// 20, owner Q1(b)), so every edit is a `fin` call the CLI runs as its child, attributed by
+// inference. It runs in both permission modes (owner D2a): manual, where every call is a card,
+// and auto (the default), where the fake's classifier allows the markers and escalates `curl`.
+// The CLI runs on a temporary home of its own (`CLAUDE_CONFIG_DIR`), never the user's.
 //   1. `finisherd agent providers` shows Claude Code installed and signed in; `finisherd provider
 //      signin claudeCode` prints the plain CLI's sign-in command and runs nothing (no CLI process
 //      in the invocation log, no file in the CLI's home or under `agents/` changed);
@@ -13,10 +15,10 @@
 //      the steer of step 3) and the call proceeds;
 //   3. a steer sent while turn 1 waits on the person is held and reaches the CLI as the next turn
 //      of the same run; an interrupt ends a held turn;
-//   4. `finisherd` is killed while a shell call holds its commit open; the account label changes
-//      meanwhile; after the restart A is `interrupted` and resumes (a resume is never refused); the
-//      CLI's call into Finisher's shell failed with the server, so nothing is asked again and
-//      neither `session_txs` nor the session branch's history gains a commit;
+//   4. `finisherd` is killed while a `Bash` call holds its commit open; the account label changes
+//      meanwhile; after the restart A is `interrupted` and resumes (a resume is never refused); a
+//      call the CLI's transcript left open is asked again and refused, and neither `session_txs`
+//      nor the session branch's history gains a commit;
 //   5. the account change refuses the next start (`PROVIDER_ACCOUNT_CHANGED`, in `agent providers`
 //      too) until the person confirms it; session B then starts;
 //   6. B's token budget stops it mid-turn (`BUDGET_EXCEEDED`, a `budget` approval); with the card
@@ -24,8 +26,9 @@
 //   7. ending A revokes its credential (`CREDENTIAL_REVOKED`, no fallback to `local`); the leak grep
 //      over every output, console answer, watch, server log and server file.
 // On Linux it runs once more with the `agent` profile made ready by `FIN_TEST_SANDBOX_READY=agent`
-// (the test-hooks fin-node): the CLI then runs under the launcher, `fin` and read-only calls pass by
-// policy, and only the rule's `curl` and the budget open cards. `FIN_REQUIRE_LANDLOCK=1` fails that
+// (the test-hooks fin-node), in auto mode: the CLI then runs under the launcher (its
+// `CLAUDE_CONFIG_DIR` is granted), the classifier passes the markers, and only the escalated
+// `curl` (under the person's rule) and the budget open cards. `FIN_REQUIRE_LANDLOCK=1` fails that
 // run instead of skipping it on a host that cannot enforce the profile.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -61,17 +64,22 @@ export async function run() {
     return;
   }
   if (!existsSync(FAKE_CLAUDE)) throw new Error(`fake-claude is not built (${FAKE_CLAUDE}): cargo build --release -p fin-agent-fakes --bin fake-claude`);
-  await scenario("direct", {});
+  await scenario("direct", {}, "manual");
+  await scenario("direct", {}, "auto");
   if (process.platform !== "linux") return;
   const launcher = { FIN_TEST_HOOKS: "1", FIN_NODE_BINARY_DIR: TEST_NATIVE_DIR, FIN_TEST_SANDBOX_READY: "agent" };
-  await scenario("launcher", launcher);
+  await scenario("launcher", launcher, "auto");
 }
 
-/** One whole run of the scenario on a server of its own; `env` is what the server starts with. */
-async function scenario(mode, env) {
+/**
+ * One whole run of the scenario on a server of its own; `env` is what the server starts with,
+ * `permission` the CLI's permission mode (`agents.claudeCode.autoMode`).
+ */
+async function scenario(mode, env, permission) {
   const started = Date.now();
   const direct = mode === "direct";
-  log(`claude scenario, ${mode} mode`);
+  const auto = permission === "auto";
+  log(`claude scenario, ${mode} mode, ${permission} permissions`);
   const tmp = scenarioTmp("finisher-e2e-claude-");
   live.tmp = tmp;
   const sd = join(tmp, "s");
@@ -92,7 +100,7 @@ async function scenario(mode, env) {
     process.env.CLAUDE_CONFIG_DIR = home;
     fake = installFake(join(tmp, "cli"), { script: sessionA(), home });
     signIn(home, FIRST);
-    writeFileSync(join(sd, "settings.json"), `${JSON.stringify({ agents: { finPath: FIN, claudeCode: { enabled: true, path: fake.binary }, codex: { enabled: false } }, fonts: { autoFetch: false } })}\n`);
+    writeFileSync(join(sd, "settings.json"), `${JSON.stringify({ agents: { finPath: FIN, claudeCode: { enabled: true, path: fake.binary, autoMode: auto }, codex: { enabled: false } }, fonts: { autoFetch: false } })}\n`);
     let server = await startServer(sd, env);
     servers.push(server);
     if (!direct) {
@@ -146,14 +154,14 @@ async function scenario(mode, env) {
     const records = () => fake.records(sd, A.id);
     const watchA = startWatch(sd, A.id);
     watches.push(watchA);
-    // Every card but the curl one is the person's quick yes (direct mode: each shell call asks); curl is answered by hand.
+    // Every card but the curl one is the person's quick yes (manual mode: each call asks); curl is answered by hand.
     const isCurl = (card) => subjectText(card).includes("curl");
     const attendA = attend(server, A.id, (card) => !isCurl(card));
     attendants.push(attendA);
     const open = await until("an open curl card", async () => (await cardsOf(server, A.id, "open")).find(isCurl), 60_000);
     log(`the curl card: ${open.kind} ${subjectText(open).slice(0, 120)}`);
     assertEqual((await getSession(server, A.id)).status, "waitingApproval", "A waits on the person while the curl call is asked");
-    assertEqual(txsOf(sd, A.id).length, 1, `the intro marker is committed before curl is asked (the CLI's shell calls: ${JSON.stringify(records().flatMap((r) => r.mcpCalls ?? []).map((c) => c.result ?? c.error)).slice(0, 800)})`);
+    assertEqual(txsOf(sd, A.id).length, 1, `the intro marker is committed before curl is asked (the CLI's commands: ${JSON.stringify(records().flatMap((r) => r.spawned ?? [])).slice(0, 800)})`);
 
     step(3, "a steer sent while turn 1 waits on the person reaches the CLI as the next turn of the same run; an interrupt ends a held turn");
     const steer = consoleCli(sd, ["agent", "steer", A.id, PROMPTS.steer, "--json"]);
@@ -164,8 +172,14 @@ async function scenario(mode, env) {
     await waitFor("the curl call's result", () => nodesOf(sd, A.id).filter((n) => n.kind === "toolResult").length >= 2, 30_000);
     const cardsSeen = [...attendA.answered, open];
     assertEqual(cardsSeen.filter(isCurl).length, 1, "exactly one curl card");
-    if (!direct) assertEqual(cardsSeen.length, 1, "launcher mode: fin passes by policy, only curl asked");
-    log(`${direct ? "direct mode: every shell call asked" : "launcher mode: only curl asked"} (${cardsSeen.length} card(s))`);
+    // Auto mode: the classifier passes the markers, only the escalated curl reaches Finisher.
+    if (auto) assertEqual(cardsSeen.length, 1, "auto mode: only the escalated curl asked");
+    log(`${auto ? "auto mode: only curl asked" : "manual mode: every call asked"} (${cardsSeen.length} card(s))`);
+    if (auto) {
+      // The CLI's own allows are recorded, never invented: one approval node `by: harness` per marker.
+      const harness = nodesOf(sd, A.id).filter((n) => n.kind === "approval" && n.payload?.by === "harness");
+      assertEqual(harness.length >= 1, true, "auto mode: the classifier's allows are approval nodes by harness");
+    }
     await waitFor("A idle after the steer's turn", () => nodesOf(sd, A.id).filter((n) => n.kind === "toolResult").length >= 3 && txsOf(sd, A.id).length === 2, 60_000, () => ` (${txsOf(sd, A.id).length} commits)`);
     const idleA = await waitSession(server, A.id, ["idle"]);
     assertEqual(idleA.status, "idle", "A after the steered turn");
@@ -178,8 +192,8 @@ async function scenario(mode, env) {
     assertEqual(nodesOfRun(sd, A.id).some((n) => n.kind === "notice" && JSON.stringify(n.payload).includes("steerReturned")), false, "no steer was handed back");
     const root = (await getSession(server, A.id)).rootBranch;
     const rows = txsOf(sd, A.id);
-    // Finisher's shell sets `FIN_CALL`: exact (plan 7D Task 19, the shell on by default).
-    assertEqual(rows.map((r) => r.attribution), ["exact", "exact"], "A's commits are attributed to their shell calls");
+    // Claude Code's `Bash` has no `FIN_CALL`: each commit is inferred to its call (AM-5).
+    assertEqual(rows.map((r) => r.attribution), ["inferred", "inferred"], "A's commits are attributed to their Bash calls");
     assertEqual(rows.every((r) => r.callId !== null), true, "each commit names its call");
     for (const r of rows) {
       const got = (await ws.call("tx.get", { projectId, txId: r.txId })).tx;
@@ -224,21 +238,16 @@ async function scenario(mode, env) {
     const procsBefore = records().length;
     const carried = consoleCli(sd, ["agent", "prompt", A.id, PROMPTS.carryOn, "--json"]);
     assertEqual(carried.status, 0, `agent prompt after the restart (${carried.stderr})`);
-    // Finisher's shell is the CLI's MCP call into finisherd (plan 7D Task 19). Direct, the CLI
-    // outlives the server: its call failed with it and went into its transcript as an error, so
-    // the resumed CLI finds nothing open. Under the launcher the CLI dies with it (the reaper's
-    // parent-death signal) before it can write that: the call stays open, the resumed CLI asks it
-    // again and the runtime refuses it. Either way the credits marker is never committed twice.
+    // The `Bash` call is the CLI's own child (7D Task 20): it was still running when the server
+    // died, so the CLI's transcript holds it without a result, unless the CLI wrote one first
+    // (the kernel decides that race). The resumed CLI asks an open call again and the runtime
+    // refuses it; either way the credits marker is never committed twice.
     const resumed = await until("the resumed CLI process", () => (records().length > procsBefore ? records().at(-1) : undefined), 60_000);
     assertEqual(resumed.argv.some((a) => a.startsWith("--resume")), true, "the new process resumed the CLI's transcript");
-    // Under the launcher the CLI usually dies with finisherd before it records the failed call,
-    // but the kernel decides that race: it can record it first (seen in full e2e runs, about one
-    // solo run in four on a loaded host), and then nothing is left open, as direct. Both outcomes
-    // are asserted to the end; neither commits twice.
     const dangling = resumed.resume.dangling;
-    const leftOpen = direct || (dangling.length === 0 && !process.env.E2E_CLAUDE_REQUIRE_OPEN) ? [] : ["toolu_crash_1"];
-    if (!direct) log(`launcher mode: the killed CLI ${leftOpen.length === 0 ? "recorded its failed shell call before it died" : "died before it recorded its shell call"}`);
-    assertEqual([resumed.resume.found, dangling], [true, leftOpen], direct ? "the CLI's shell call ended with the server: nothing left open" : leftOpen.length === 0 ? "the CLI recorded its shell call's failure before it died: nothing left open" : "the CLI died with the launcher: only its shell call left open");
+    const leftOpen = dangling.length === 0 && !process.env.E2E_CLAUDE_REQUIRE_OPEN ? [] : ["toolu_crash_1"];
+    log(`the killed CLI ${leftOpen.length === 0 ? "recorded its call's end before it died" : "left its Bash call open"}`);
+    assertEqual([resumed.resume.found, dangling], [true, leftOpen], leftOpen.length === 0 ? "nothing left open" : "only the Bash call left open");
     await waitSession(server, A.id, ["idle", "interrupted"]).then((s) => assertEqual([s.status, s.statusReason ?? null], ["idle", null], "A after the resumed turn"));
     // The re-ask happens at the turn's start, after the record first appears: read it once the turn ended.
     const turned = records().at(-1);
@@ -328,7 +337,7 @@ async function scenario(mode, env) {
     assertEqual(secretHits([{ name: "control", text: `x${secrets[0]}x ${FIRST}` }], [secrets[0], FIRST]).length, 2, "the grep finds a planted key and label (control)");
     assertEqual(secretHits(sources, secrets), [], "secrets found outside their files");
     assertEqual(secretHits(sources, [FIRST, SECOND]), [], "an account label outside the CLI's own files");
-    log(`claude scenario (${mode}) passed in ${((Date.now() - started) / 1000).toFixed(1)} s (${sources.length} grep sources)`);
+    log(`claude scenario (${mode}, ${permission}) passed in ${((Date.now() - started) / 1000).toFixed(1)} s (${sources.length} grep sources)`);
   } finally {
     for (const a of attendants) await a.stop().catch(() => undefined);
     for (const w of watches) w.kill();
