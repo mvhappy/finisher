@@ -133,6 +133,13 @@ impl Counters {
             )
             .into());
         };
+        Counters::of_tag(conn, &tag)
+    }
+
+    /// The counters of namespace `tag` as this database holds them (its rows and the bare
+    /// ids'), whether or not the device has claimed it: a plan under the tag a claim would take.
+    pub(crate) fn of_tag(conn: &Connection, tag: &str) -> Result<Counters, StoreError> {
+        let tag = tag.to_string();
         let mut next = genesis_seed();
         let mut stmt = conn.prepare("SELECT kind, next FROM id_counters WHERE tag IN ('', ?1)")?;
         let mut rows = stmt.query(params![tag])?;

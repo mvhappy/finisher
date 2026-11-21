@@ -133,7 +133,7 @@ fn listing(
         if let Some(tag) = planned
             && crate::db::meta(conn, crate::counters::NAMESPACE_TAG)?.as_deref() != Some(tag)
         {
-            r.ids = crate::counters::Counters::unclaimed(tag);
+            r.ids = crate::counters::Counters::of_tag(conn, tag)?;
         }
         r.run(&order)?;
         (r.problems, r.notes, r.shown)
