@@ -29,7 +29,7 @@ import { type FakeScriptJson, scriptsFile } from "./harness/fake.ts";
 import { emptyProcess, infraRecord, readHistory, readLayouts, writeJson, writeWords } from "./inputs.ts";
 import { readRecord, type SessionView } from "./record.ts";
 import { appendResult, readResults, type ResultEntry, resultKey } from "./results.ts";
-import { type EvalServer, attachServer, checkRunDir, consoleCall, localCall, portablePath, resolvePortable, startServer, stopServer } from "./server.ts";
+import { type AgentCli, type EvalServer, attachServer, checkRunDir, consoleCall, localCall, portablePath, resolvePortable, startServer, stopServer } from "./server.ts";
 import { FixtureMissing, SetupError, buildReplays, makeProject, projectName, runSetup, taskFixtures } from "./setup.ts";
 
 /**
@@ -99,6 +99,8 @@ export interface DriveOptions {
   readonly finBlake3?: string;
   readonly finEval: string;
   readonly guard?: RunGuard;
+  /** The real CLIs the eval server may run (`server.ts` `checkCliSwitches`): `run.ts`'s permit, given after the preflight. */
+  readonly realClis?: readonly AgentCli[];
   /** The fixture cache's environment (`FIN_MEDIA_FIXTURES`). */
   readonly env?: Readonly<Record<string, string | undefined>>;
   /** Resume: end a session still running instead of waiting for it. */
@@ -204,7 +206,7 @@ class Driver {
       Object.assign(agents, h.agents?.() ?? {});
     }
     Object.assign(env, scriptsFile(this.o.runDir, queue.scripts));
-    const server = await startServer({ dataDir: this.dataDir, settings: { finPath: this.o.fin, agents }, env });
+    const server = await startServer({ dataDir: this.dataDir, settings: { finPath: this.o.fin, agents }, env, ...(this.o.realClis === undefined ? {} : { realClis: this.o.realClis }) });
     this.server = server;
     this.boot = { queue: queue.keys, opens: 0 };
     for (const h of this.o.harnesses) await h.afterStart?.(server);
