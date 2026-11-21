@@ -178,13 +178,17 @@ fn choose(conn: &Connection, d: &Device<'_>) -> Result<(u32, Option<Collision>),
     Ok((n, collision))
 }
 
-/// The tag a plan (a dry run, a recovery listing) mints under on a device that may not have
-/// claimed yet: the namespace [`ensure`] would take, with nothing written.
+/// The tag a plan (a dry run, a recovery listing) mints under on a device that has not
+/// claimed in this open: the namespace [`ensure`] would take, chosen as it chooses (a cached
+/// namespace a lower device hash now also claims moves on), with nothing written.
 pub(crate) fn planned_tag(conn: &Connection, d: &Device<'_>) -> Result<String, StoreError> {
-    if let Some(ns) = cached(conn, d.project_id, d.server_id) {
-        return Ok(ns.tag);
-    }
     Ok(d.tag(choose(conn, d)?.0))
+}
+
+/// Whether this device found its server id shared with a live twin (`SERVER_ID_SHARED`):
+/// nothing it does may change the folder until the next open renews the id.
+pub(crate) fn shared_here(conn: &Connection, d: &Device<'_>) -> bool {
+    read_json::<Shared>(conn, SHARED).is_some_and(|s| s.device == d.hash())
 }
 
 /// The device's current namespace, claimed in the folder (module docs).
@@ -212,7 +216,11 @@ fn claim(conn: &Connection, d: &Device<'_>, me: &str, n: u32, tag: &str) -> Resu
     let name = ClaimName::new(&me[..12], n).expect("a device hash is hex");
     let key = nonce_key(n);
     let known = meta(conn, &key)?;
-    let found = claims::read_by_name(d.project_dir, &name);
+    // A claim compaction folded into a claim set counts as its file would (review, 2026-11-21).
+    let found = claims::read_by_name(d.project_dir, &name).or_else(|| {
+        let listing = claims::list(d.project_dir).ok()?;
+        listing.of(me).find(|c| c.n == n).cloned()
+    });
     let nonce = match (found, known) {
         (Some(c), None) => {
             // Rebuilt from the folder: the claim is ours.

@@ -98,11 +98,22 @@ export function tagOf(id: unknown): string | undefined {
   return at > 0 && /^[a-z0-9]+$/.test(tag) ? tag : undefined;
 }
 
+/** The `server.hello` capability of a server that plans `tx.commit {dryRun: true}` (`@finisher/contracts`). */
+const DRY_RUN_CAPABILITY = "tx.commit.dryRun";
+
+/** Whether a `server.hello` answer announces the dry run: an older server ignores `dryRun` and would commit the probe. */
+export function plansDryRuns(hello: unknown): boolean {
+  const caps = (hello as { capabilities?: unknown } | null)?.capabilities;
+  return Array.isArray(caps) && caps.includes(DRY_RUN_CAPABILITY);
+}
+
 /**
  * The tag `projectId` mints under: a `tx.commit {dryRun: true}` (nothing kept) of one
- * `track.add` bound to `$x` on the genesis timeline, read off `bindings.$x`.
+ * `track.add` bound to `$x` on the genesis timeline, read off `bindings.$x`. Sent only to a
+ * server that announces the dry run (an attached server of an older build would commit it).
  */
 export async function learnTag(server: ServerRef, projectId: string): Promise<string> {
+  if (!plansDryRuns(await localCall(server, "server.hello", {}))) throw new Error(`the eval server does not announce ${DRY_RUN_CAPABILITY} (an older finisherd): start the run again on a current build`);
   const snap = await localCall<{ rev: number; generation: unknown }>(server, "snapshot.get", { projectId, branch: "main" });
   const tx = { txId: `eval-tag-${randomUUID()}`, author: "eval", branch: "main", baseRev: snap.rev, schemaVersion: 8, ops: [{ op: "track.add", id: "$x", timeline: "tl1", kind: "audio" }] };
   const planned = await localCall<{ bindings?: Record<string, unknown> }>(server, "tx.commit", { projectId, tx, generation: snap.generation, dryRun: true });

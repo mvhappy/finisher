@@ -8,7 +8,7 @@ import { FIN, FORMAT } from "./drive.fixtures.ts";
 import type { EvalTask } from "./generated/eval-types.ts";
 import { type EvalServer, localCall, startServer, stopServer } from "./server.ts";
 import { makeProject, runFin, snapshotIds } from "./setup.ts";
-import { TagTaskError, leftoverTag, resolveTask, retag, tagOf, tagProblem, usesTag, withTag } from "./tag.ts";
+import { plansDryRuns, TagTaskError, leftoverTag, resolveTask, retag, tagOf, tagProblem, usesTag, withTag } from "./tag.ts";
 
 const TAGGED: EvalTask = {
   ...FORMAT,
@@ -63,6 +63,13 @@ describe("the replay's retag", () => {
     expect(tagProblem(["t1", "tl1", "a1_k7q2"], "k7q2", "setup")).toBeUndefined();
     expect(tagProblem(["t1", "tl1"], "k7q2", "setup")).toBeUndefined(); // nothing minted
     expect(tagProblem(["t1", "a1_r9x"], "k7q2", "setup")).toMatch(/setup: no minted id carries the learnt tag k7q2 \(a1_r9x\)/);
+  });
+
+  it("a server that does not announce tx.commit.dryRun is never sent the probe (an older one would commit it)", () => {
+    expect(plansDryRuns({ capabilities: ["tx.commit", "tx.commit.dryRun"] })).toBe(true);
+    expect(plansDryRuns({ capabilities: ["tx.commit"] })).toBe(false);
+    expect(plansDryRuns({})).toBe(false);
+    expect(plansDryRuns(null)).toBe(false);
   });
 
   it("the tag is the text after the last _", () => {

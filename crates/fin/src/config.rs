@@ -138,14 +138,14 @@ fn update<T>(sd: &Path, f: impl FnOnce(&mut Value) -> T) -> Result<T, CoreError>
 }
 
 /// The try branch ids recorded for `project_id`, newest first (`fin context`, 7G Task 6): by
-/// the number of the id (`br10` after `br2`; the file's keys come back sorted as strings), an
+/// the number of the id (`br10` after `br2`, `br3_7kq3` too; the file's keys come back sorted as strings), an
 /// id of another shape last.
 pub fn tries(sd: &Path, project_id: &str) -> Result<Vec<String>, CoreError> {
     let mut ids: Vec<String> = load(sd)?["tries"][project_id]
         .as_object()
         .map(|m| m.keys().cloned().collect())
         .unwrap_or_default();
-    let n = |id: &str| id.strip_prefix("br").and_then(|d| d.parse::<u64>().ok());
+    let n = fin_core::branch::id_number;
     ids.sort_by(|a, b| n(b).cmp(&n(a)).then_with(|| a.cmp(b)));
     Ok(ids)
 }
@@ -285,10 +285,14 @@ mod tests {
     fn tries_newest_first_by_number() {
         let dir = tempfile::tempdir().unwrap();
         let sd = dir.path();
-        for b in ["br2", "br10", "br9", "x"] {
+        for b in ["br2", "br10", "br9", "x", "br3_7kq3", "br11_7kq3"] {
             start_try(sd, "p", b, "main").unwrap();
         }
-        assert_eq!(tries(sd, "p").unwrap(), ["br10", "br9", "br2", "x"]);
+        // Device-tagged ids (spec 4 §4.9.1) sort by their number too.
+        assert_eq!(
+            tries(sd, "p").unwrap(),
+            ["br11_7kq3", "br10", "br9", "br3_7kq3", "br2", "x"]
+        );
         assert!(tries(sd, "q").unwrap().is_empty());
     }
 

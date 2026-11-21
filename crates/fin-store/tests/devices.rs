@@ -199,7 +199,20 @@ fn collide(above: bool) {
     );
     a.close().unwrap();
     let mut a = e.open("a");
+    // A plan after reopening takes the namespace the write will move to (review, 2026-11-21).
+    let plan = |id: &str| fin_core::Tx {
+        tx_id: id.into(),
+        author: "test".into(),
+        branch: MAIN.into(),
+        base_rev: 1,
+        schema_version: fin_core::SCHEMA_VERSION,
+        args_hash: None,
+        via: None,
+        ops: vec![asset("/m/b.mov")],
+    };
+    let planned = a.plan_commit_at_generation(plan("x2"), None).unwrap();
     let c = commit(&mut a, "x2", vec![asset("/m/b.mov")]);
+    assert_eq!(planned.bindings, c.bindings);
     // The greater device hash moves to the smallest n' > n whose tag nothing holds.
     let want = if above { 0 } else { 1 };
     assert_eq!(a.namespace().unwrap().0, want);
@@ -261,6 +274,9 @@ fn a_twin_refuses_every_write_until_reopened() {
         .map_err(fin_core::CoreError::from)
         .unwrap_err();
     assert_eq!(err.code, "SERVER_ID_SHARED", "{err:?}");
+    // Nor does compaction change the folder (review, 2026-11-21).
+    let skipped = a.compact(true).unwrap().skipped.unwrap_or_default();
+    assert!(skipped.contains("SERVER_ID_SHARED"), "{skipped}");
     assert!(
         a.status()
             .warnings
@@ -329,6 +345,22 @@ fn claim_sets_fold_and_a_returning_device_finds_its_namespace() {
     let c = commit(&mut a, "x2", vec![asset("/m/b.mov")]);
     assert_eq!(c.bindings["$a"], format!("a2_{t}"));
     assert_eq!(a.namespace(), Some((0, t)));
+    // The rebuilt database adopted the folded claim's nonce: no claim file beside the set
+    // (review, 2026-11-21).
+    assert_eq!(claim_files(&e.dir).len(), 1, "{:?}", claim_files(&e.dir));
+    // A folded claim with another nonce than the database's is a twin, as a claim file is.
+    let set = devices(&e.dir).join(&claim_files(&e.dir)[0]);
+    let mut v: serde_json::Value = serde_json::from_slice(&fs::read(&set).unwrap()).unwrap();
+    for c in v["claims"].as_array_mut().unwrap() {
+        if c["device"] == me(&a) {
+            c["nonce"] = "twin".into();
+        }
+    }
+    fs::write(&set, serde_json::to_vec(&v).unwrap()).unwrap();
+    a.close().unwrap();
+    let mut a = e.open("a");
+    let err = try_commit(&mut a, "x3", vec![asset("/m/c.mov")]).unwrap_err();
+    assert_eq!(err.code, "SERVER_ID_SHARED", "{err:?}");
 }
 
 /// A recovery listing plans without claiming: on a device that has written nothing it works
