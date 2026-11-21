@@ -5,14 +5,23 @@
 opaque PNGs (looks, thumbs, sprites) written as RGB. Plan: arch-vision.md Task #362.
 
 ## Status
-- Design decided (Fable); code, tests, specs done; Codex reviews 1+2 fixed (e2e pins, help, sweep, thumbs/strip recipe v2).
+- PAUSED by owner order (2026-11-21 ~01:50 CET): no new runs, no landing until resumed.
+- Design decided (Fable); code, tests, specs done; Codex reviews 1-3 fixed (e2e pins, help,
+  sweep, thumbs/strip recipe v2, rustfmt, as_chunks). No open review findings.
+- Integration merged at d6a091c1a (after the last full set).
 
 ## Next step
-- Full set done (see below); rerun of affected tests after integration merge, then land.
-
+- On resume: rerun the merge-affected tests (fin-media, fin-workers png_out/media_look/
+  media_thumbs, fin look::/images::, finisherd media-thumbs + agent-builtin-images, e2e lib
+  tests), then land per the brief (merge commit, close #362, delete branch, clean target dir).
 
 ## Blockers/questions
-- None. No overlap with sp7g-* branches.
+- Heavy-lock queue is long: two runs hit the 2 h background limit while waiting.
+- No Vulkan driver on this host: GPU render checks (worker look/thumb colour type, online look,
+  e2e look) skip here; png_out unit tests cover the encoder directly.
 
 ## Last verification
-- Full set 2026-11-20: gates, e2e pass (GPU scenarios skip: no Vulkan here); clippy clean after as_chunks; flaky-only failures pass alone (family_test fails only under flock: inherited fd 3).
+- Full set before the last integration merge: gates pass, e2e pass (GPU scenarios skip),
+  clippy clean after as_chunks, cargo fmt clean; failures were load/stale only and pass alone
+  (cli_note after fin-node rebuild, watch_linux, svg-check, plugins-registries, engine.test;
+  family_test fails only under flock: the lock's inherited fd 3).
