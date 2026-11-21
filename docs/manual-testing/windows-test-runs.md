@@ -33,11 +33,15 @@ cmd /c "`"$vc\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
 $env:PATH = "<node dir>;<nasm dir>;$env:USERPROFILE\.cargo\bin;$env:PATH"
 $env:CARGO_TARGET_DIR = "<target dir outside the checkout>"
 Set-Location "<checkout>"
+$failed = 0
 & {
   whoami /groups | Select-String "Mandatory Label"   # must say Medium
   cargo test -p fin-sandbox --features test-hooks --test escape_windows 2>&1
+  if ($LASTEXITCODE -ne 0) { $script:failed = 1 }
   node scripts/sandbox-suite.mjs 2>&1
+  if ($LASTEXITCODE -ne 0) { $script:failed = 1 }
 } *> "<log file>"
+exit $failed   # the task's LastTaskResult
 ```
 
 ## A clone made over SSH

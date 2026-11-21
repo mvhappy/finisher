@@ -403,12 +403,16 @@ fn s8_refused(
     for secret in secrets {
         std::fs::write(format!("{}:fin", s(&t.p(secret))), "stream").unwrap();
     }
-    // The administrative share forms need the host to serve its shares: say when it does not.
-    let share = admin_share(&t.p(gfile), "localhost");
-    if unconfined(&["read", &share]).get("ok").is_none() {
-        eprintln!(
-            "NOTE: {share} does not open unconfined: the admin-share forms prove nothing here"
-        );
+    // The network forms (administrative shares) need the host to serve its shares: each
+    // spelling of each secret is tried unconfined, and one that does not open is named.
+    for secret in secrets {
+        for (label, path, local) in forms(&t.p(secret), from, &base) {
+            if !local && unconfined(&["read", &path]).get("ok").is_none() {
+                eprintln!(
+                    "NOTE: {label} {path} does not open unconfined: that form proves nothing here"
+                );
+            }
+        }
     }
     for (label, path, local) in forms(&t.p(gfile), from, &base) {
         if local {
@@ -586,10 +590,13 @@ fn no_network(run: &dyn Fn(&[&str]) -> Value) {
     let (l, lan) = listener();
     let lo = l.local_addr().unwrap().to_string();
     unreachable(run, &l, &lo, "loopback");
-    if let Ok(v6) = TcpListener::bind((std::net::Ipv6Addr::LOCALHOST, 0)) {
-        v6.set_nonblocking(true).unwrap();
-        let a = v6.local_addr().unwrap().to_string();
-        unreachable(run, &v6, &a, "IPv6 loopback");
+    match TcpListener::bind((std::net::Ipv6Addr::LOCALHOST, 0)) {
+        Ok(v6) => {
+            v6.set_nonblocking(true).unwrap();
+            let a = v6.local_addr().unwrap().to_string();
+            unreachable(run, &v6, &a, "IPv6 loopback");
+        }
+        Err(e) => eprintln!("NOTE: no IPv6 loopback here ({e}): the IPv6 attempt is not made"),
     }
     match lan {
         Some(ip) => {
@@ -698,11 +705,20 @@ fn plugin_is_denied_credential_manager() {
     let cred = Credential::new(name.clone());
     let planted = format!("{name}-from-container");
     let _cleanup = Credential::new(planted.clone());
-    // Control: the user's own process reads it.
+    // Control: the user's own process reads it and lists both planted credentials.
     assert_eq!(
         ok(&unconfined(&["cred-read", &cred.0]), "unconfined read"),
         6
     );
+    let all = unconfined(&["cred-list"]);
+    for n in [&name, &planted] {
+        assert!(
+            all["ok"]
+                .as_array()
+                .is_some_and(|v| v.iter().any(|x| x == &Value::from(n.clone()))),
+            "control: the unconfined list lacks {n}: {all}"
+        );
+    }
     refused(&c.run(&["cred-read", &cred.0]), "Credential Manager read");
     let listed = c.run(&["cred-list"]);
     match listed["ok"].as_array() {
