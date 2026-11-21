@@ -20,7 +20,7 @@ import { hookCtx, hookTimeoutOf, runHook } from "./hooks.ts";
 import type { RunControl } from "./run-control.ts";
 import { checkNoLinks, checkPrepared, createFiles, createJobDir, isPrepared, type JobDirs, jobDirs, mappedPath, markPrepared } from "./files.ts";
 import { helperNames } from "./helpers.ts";
-import { type EngineHost, type JobHostExitInfo, type JobSpawnRequest, type ProcEvent, exitVerdict } from "./host.ts";
+import { type EngineHost, type JobHostExitInfo, type JobSpawnRequest, type ProcEvent, exitVerdict, refusedBySandbox } from "./host.ts";
 import { type FamilySpec, hostMemoryRule, type ItemOutcome, type KindRegistry, type KindSpec, type MemoryRule, NO_EXTRAS, resolveOrFn, type SpawnExtras } from "./kinds.ts";
 import type { JobRow } from "./store.ts";
 import type { WriterEnv } from "./writers.ts";
@@ -215,7 +215,12 @@ class ColdAttempt extends AttemptBase {
       await env.host.spawn(this.#group, this.#request(), (e, proc) => this.#onEvent(e, proc, memoryBytes, grants), row.id);
     } catch (e) {
       await this.#endGroup();
-      return { ok: false, error: toFinError(e), cause: "spawn" };
+      const error = toFinError(e);
+      // A plugin process the sandbox refused to start still ends in `plugin.exit {reason:
+      // sandbox}` (sp8b Task 16): its spawn never reported an exit of its own.
+      const info: JobHostExitInfo = { reason: "spawnFailed", what: error.message, stderrTail: "", lifetimeMs: 0 };
+      if (family.profile === "plugin" && refusedBySandbox(info)) this.workerExit(info, { reason: "spawnFailed", error }, 0);
+      return { ok: false, error, cause: "spawn" };
     }
     return done;
   }

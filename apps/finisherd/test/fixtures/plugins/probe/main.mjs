@@ -94,6 +94,19 @@ async function run(job) {
       });
       return out;
     }
+    case "connect": {
+      // A TCP connection to `port` on loopback (sp8b Task 16): Node's permission model has no
+      // network control, so only the OS sandbox refuses it.
+      const net = await import("node:net");
+      return await new Promise((resolve) => {
+        const s = net.connect(v.port, "127.0.0.1");
+        s.on("connect", () => {
+          s.destroy();
+          resolve({ connected: true });
+        });
+        s.on("error", (e) => resolve({ connected: false, error: e.code }));
+      });
+    }
     case "calls": {
       // Each `{method, params}` in turn (after `pauseMs` from the one before); the replies.
       const out = [];
