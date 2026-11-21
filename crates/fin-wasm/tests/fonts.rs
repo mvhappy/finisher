@@ -223,9 +223,10 @@ fn measure_with_fetched_fonts_equals_native() {
     assert!(golden == want, "{}", stale(&golden, &want));
 }
 
-/// Why the golden is stale: the keys that differ and, when the frames do, whether the text engine
-/// changed (expected after a `FIN_TEXT_REVISION` or shaping-dependency bump: every measured
-/// hash names it) or the plans changed under the same engine.
+/// Why the golden is stale: the keys that differ and, when the frames do, what became of the text
+/// engine the golden was blessed under. A changed engine (a `FIN_TEXT_REVISION` or
+/// shaping-dependency bump) moves every measured hash by itself, but can coincide with a real
+/// change, so the message never calls the frames expected.
 fn stale(golden: &Value, want: &Value) -> String {
     let keys = golden
         .as_object()
@@ -237,16 +238,18 @@ fn stale(golden: &Value, want: &Value) -> String {
         .collect::<std::collections::BTreeSet<_>>();
     let mut why = format!("tests/golden/fonts.json is stale ({keys:?} differ)");
     if keys.contains("frames") {
-        let (now, was) = (&golden["textEngine"], &want["textEngine"]);
-        if now == was {
-            why += &format!(
+        let now = &golden["textEngine"];
+        why += &match want.get("textEngine") {
+            None => format!(
+                "; the golden names no text engine (blessed before it recorded one), now {now}: find why the frames differ"
+            ),
+            Some(was) if was == now => format!(
                 "; the text engine is unchanged ({now}), so the plans themselves changed: find the cause before blessing"
-            );
-        } else {
-            why += &format!(
-                "; the text engine changed (was {was}, now {now}): expected after a fin-text revision or shaping-dependency bump"
-            );
-        }
+            ),
+            Some(was) => format!(
+                "; the text engine changed (was {was}, now {now}), which moves every measured hash: check the frames differ for no other reason"
+            ),
+        };
     }
     why + ": FIN_WASM_FONTS_BLESS=1 after review"
 }
