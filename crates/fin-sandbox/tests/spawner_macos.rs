@@ -225,9 +225,14 @@ fn a_plugin_runs_under_sandbox_exec() {
 fn a_plugin_gets_its_open_files_limit() {
     let t = Tree::new();
     let mut req = t.plugin_req();
-    // `/bin/sh` stands for the plugin's program here, so it is granted as its package would be
-    // (the profile's system roots hold no tool, plan 7C Task 16).
-    req.grants.push(g(Path::new("/bin/sh"), FileMode::Read));
+    // `/bin/sh` stands for the plugin's program here, so it and what it reads (macOS's `sh`
+    // picks its shell through `/private/var/select/sh`) are granted as a package would be:
+    // the profile's system roots hold no tool (plan 7C Task 16).
+    req.grants.extend(
+        fin_sandbox::data::toolchain_base_resolved(fin_sandbox::Os::Macos)
+            .iter()
+            .map(|p| g(p, FileMode::Read)),
+    );
     req.program = Program::Path("/bin/sh".into());
     req.args = vec!["-c".into(), "ulimit -Sn; ulimit -Hn".into()];
     let mut c = cmd(&req);
