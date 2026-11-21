@@ -11,9 +11,10 @@
 //! major.
 //!
 //! [`HOST_FEATURES`] is the one table of what this host has: the kinds it consumes, the methods
-//! it types, the fields and the model step 1.5 was taken for. A batch adds its row's id in the
-//! commit that makes it consumable; the host-API version ([`crate::HOST_API`]) no longer moves
-//! for additive steps. A manifest with `requires` is checked by ids; one without is a legacy 1.x
+//! it serves (typed but unserved ones wait in [`PENDING_FEATURES`]), the fields and the model
+//! step 1.5 was taken for. A batch adds its row's id in the commit that makes it consumable; the
+//! host-API version ([`crate::HOST_API`]) no longer moves for additive steps. A manifest with
+//! `requires` is checked by ids; one without is a legacy 1.x
 //! manifest, checked by [`LEGACY_MINORS`], the frozen minor of each kind and field a 1.x minor
 //! added.
 
@@ -141,9 +142,11 @@ pub const HOOK_ON_TIMEOUT: Feature = Feature::Field("hooks[].onTimeout");
 pub const TEMPLATE_ENCODER: Feature = Feature::Field("formatTemplates[].video.encoder");
 
 /// Every feature this host has (first-class §3's Feature column for its built rows): the six
-/// kinds it consumes, the two fields, the nine methods `fin-plugin-api` types and the model
-/// step of host API 1.5 (`asset.update`, model schema 8, 7G Task 9). A batch adds its row here in
-/// the commit that makes it consumable.
+/// kinds it consumes, the two fields, the five methods it serves and the model step of host API
+/// 1.5 (`asset.update`, model schema 8, 7G Task 9). It is the one availability set: what a
+/// manifest's `requires` is validated against ([`host_features`]) and what the host announces
+/// (`PluginContext.features`, through `fin-node`'s `pluginHostFeatures`). A batch adds its row
+/// here in the commit that makes it consumable or serves it.
 pub const HOST_FEATURES: &[Feature] = &[
     Feature::Kind(ContributionKind::FontCatalogs),
     Feature::Kind(ContributionKind::CaptionStyles),
@@ -158,12 +161,24 @@ pub const HOST_FEATURES: &[Feature] = &[
     Feature::Call(HostMethod::NetFetch),
     Feature::Call(HostMethod::NetRead),
     Feature::Call(HostMethod::Log),
-    Feature::Call(HostMethod::MediaPcm),
-    Feature::Call(HostMethod::AnalysisGet),
-    Feature::Call(HostMethod::AnalysisFind),
-    Feature::Call(HostMethod::JobSubmit),
     Feature::Model("asset.update"),
 ];
+
+/// `(feature, batch)`: features `fin-plugin-api` already types that the host does not serve
+/// yet, with the batch that serves them. They are in neither [`host_features`] nor the
+/// announcement, so a manifest requiring one is `PLUGIN_HOST_API {missing}` and a call answers
+/// `featureMissing`; the batch moves its rows into [`HOST_FEATURES`] in one commit.
+pub const PENDING_FEATURES: &[(Feature, &str)] = &[
+    (Feature::Call(HostMethod::MediaPcm), "8C Task 16"),
+    (Feature::Call(HostMethod::AnalysisGet), "8C Task 16"),
+    (Feature::Call(HostMethod::AnalysisFind), "8C Task 16"),
+    (Feature::Call(HostMethod::JobSubmit), "8C Task 16"),
+];
+
+/// Whether `m` is a typed method the host does not serve yet ([`PENDING_FEATURES`]).
+pub fn pending_method(m: HostMethod) -> bool {
+    PENDING_FEATURES.iter().any(|(f, _)| *f == Feature::Call(m))
+}
 
 /// The ids of [`HOST_FEATURES`]: what this host announces (`PluginContext.features`) and
 /// validates `requires` against.

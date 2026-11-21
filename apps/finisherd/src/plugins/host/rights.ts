@@ -34,7 +34,8 @@ export const PLUGIN_SCOPES: ReadonlyArray<PluginScope> = Object.values(SCOPE_OF_
 /**
  * Host methods `fin-plugin-api` types whose host side is 8C's (plan 8C Task 16): until it lands,
  * `calls.ts` answers them `INVALID_REQUEST {method, feature: "call:<method>", reason:
- * featureMissing}` before decoding, `contextOf` does not announce their ids (arch D39), and they
+ * featureMissing}` before decoding, their ids are `fin-plugin-api`'s `PENDING_FEATURES` (not
+ * announced or validated against, arch D39; `plugins-calls.test.ts` checks none is announced), and they
  * have no permission row, so nothing can authorize them by accident.
  */
 export const PENDING_METHODS = ["media.pcm", "analysis.get", "analysis.find", "job.submit"] as const satisfies ReadonlyArray<HostMethod>;

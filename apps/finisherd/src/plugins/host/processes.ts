@@ -51,31 +51,16 @@ import { type CommandRunEventLike, type CommandRunExtra, commandRunOf, journalPl
 import { makePluginStats } from "./stats.ts";
 import { splitVia, storeDirOf } from "./program.ts";
 import type { JobRights, Permission, PluginContext } from "@finisher/core-types";
-import { type Invoker, PENDING_METHODS, rightsFor } from "./rights.ts";
+import { type Invoker, rightsFor } from "./rights.ts";
 
 /**
  * The host API a code plugin must accept to be enabled (sp8b Decision 14): 1.2 consumes hooks
  * (7F Decision 20), 1.3 format templates (6E Task 2b), 1.4 analyzers (8C Task 15a), 1.5 model
  * schema 8 (7G Task 9), 1.6 a format template's `video.encoder` (6E Task 32), in step with
  * `fin_plugin_api::HOST_API` (a test pins them equal). It stays 1.6.0 for the rest of 1.x: an
- * additive step adds a feature id (arch D39, `pluginFeatures`), never a minor.
+ * additive step adds a feature id (arch D39, fin-node's `pluginHostFeatures`), never a minor.
  */
 export const PLUGIN_HOST_API = "1.6.0";
-
-let announced: ReadonlyArray<string> | undefined;
-
-/**
- * The feature ids `PluginContext.features` announces (arch D39, #300): fin-plugin-api's host
- * table through fin-node, less the `call:` ids of the methods this host types but does not
- * serve yet (`PENDING_METHODS`, 8C Task 16), sorted.
- */
-export function pluginFeatures(): ReadonlyArray<string> {
-  if (announced === undefined) {
-    const pending = new Set<string>(PENDING_METHODS.map((m) => `call:${m}`));
-    announced = pluginHostFeatures().filter((f) => !pending.has(f));
-  }
-  return announced;
-}
 
 /** What the lifecycle asks of the plugin processes. */
 export interface PluginHostHooks {
@@ -466,7 +451,7 @@ export function makePluginHost(d: PluginHostDeps) {
     /**
      * `start.extra`'s `PluginContext` for `job` (Task 9's kind puts it in): the plugin, its
      * grants, its package, the caller's `pluginData` (with `fs pluginData`), the key's temp and the
-     * host's feature ids (`pluginFeatures`).
+     * host's feature ids (fin-node's `pluginHostFeatures`: the one set validation uses too).
      */
     contextOf(job: JobView, opts: { readonly timeoutS: number; readonly locale?: string }): PluginContext {
       const { id, version } = splitVia(job.via?.plugin ?? "");
@@ -480,7 +465,7 @@ export function makePluginHost(d: PluginHostDeps) {
         dirs: { plugin: storeDirOf(d.serverData, row), ...(data === undefined ? {} : { data: data.path }), tmp: keyTmpDir(d.serverData, warmKeyOf(job)) },
         locale: opts.locale ?? "en",
         limits: { timeoutS: opts.timeoutS, messageBytes: MESSAGE_BYTES, pageBytes: PAGE_BYTES },
-        features: [...pluginFeatures()],
+        features: pluginHostFeatures(),
       };
     },
     /** `PluginContext.dirs.data` of `job` (Task 7), created on first use; only with `fs pluginData`. */

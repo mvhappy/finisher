@@ -11,8 +11,8 @@ use std::collections::BTreeSet;
 
 use fin_plugin_api::contribution::consumable;
 use fin_plugin_api::features::{
-    Feature, FeatureId, HOST_FEATURES, LEGACY_MINORS, MAX_FEATURE_ID_BYTES, host_features,
-    legacy_features,
+    Feature, FeatureId, HOST_FEATURES, LEGACY_MINORS, MAX_FEATURE_ID_BYTES, PENDING_FEATURES,
+    host_features, legacy_features,
 };
 use fin_plugin_api::protocol::HostMethod;
 use fin_plugin_api::protocol::calls::{RESERVED_METHODS, reserved_method};
@@ -144,9 +144,12 @@ fn every_consumed_kind_and_served_method_has_one_id() {
             format!("kind:{}", kind.key())
         );
     }
+    // Every typed method has one id: in the host's table once it is served, else in
+    // `PENDING_FEATURES` with the batch that serves it (never both).
     for m in HostMethod::ALL {
         let n = HOST_FEATURES
             .iter()
+            .chain(PENDING_FEATURES.iter().map(|(f, _)| f))
             .filter(|f| **f == Feature::Call(m))
             .count();
         assert_eq!(n, 1, "{m:?}");
@@ -182,13 +185,49 @@ fn the_host_announces_the_built_rows() {
             "call:net.fetch",
             "call:net.read",
             "call:log",
-            "call:media.pcm",
-            "call:analysis.get",
-            "call:analysis.find",
-            "call:job.submit",
             "model:asset.update",
         ])
     );
+}
+
+#[test]
+fn typed_but_unserved_methods_are_pending_not_hosted() {
+    // The 8C methods `fin-plugin-api` types are not served until 8C Task 16: they are kept as
+    // ids with their batch, outside what the host validates against and announces.
+    let pending: Vec<(String, &str)> = PENDING_FEATURES
+        .iter()
+        .map(|(f, b)| (f.id().to_string(), *b))
+        .collect();
+    assert_eq!(
+        pending,
+        [
+            ("call:media.pcm".to_string(), "8C Task 16"),
+            ("call:analysis.get".to_string(), "8C Task 16"),
+            ("call:analysis.find".to_string(), "8C Task 16"),
+            ("call:job.submit".to_string(), "8C Task 16"),
+        ]
+    );
+    for (f, _) in PENDING_FEATURES {
+        assert!(!host_features().contains(&f.id()), "{f:?}");
+    }
+}
+
+#[test]
+fn requiring_an_unserved_method_is_host_api() {
+    // A pack that requires a typed but unserved method is refused at validation (install,
+    // enable, `fin-plugin validate`), as the host would answer the call `featureMissing`.
+    for m in [
+        "call:job.submit",
+        "call:media.pcm",
+        "call:analysis.get",
+        "call:analysis.find",
+    ] {
+        let v = requiring(commands(), &["kind:commands", m]);
+        let errs = check_with(&v, &files(), &ctx(SourceClass::Registry)).unwrap_err();
+        assert_eq!(errs.len(), 1, "{m}: {errs:?}");
+        assert_eq!(errs[0].code, "PLUGIN_HOST_API");
+        assert_eq!(errs[0].details["missing"], json!([m]));
+    }
 }
 
 #[test]

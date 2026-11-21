@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use fin_jobs::JobError;
+use fin_plugin_api::features::pending_method;
 use fin_plugin_api::protocol::HostMethod;
 use fin_plugin_api::protocol::calls::{
     HttpRequest, Log, NetFetch, NetRead, ProjectSnapshot, ProjectView, decode_params,
@@ -26,23 +27,10 @@ use serde_json::{Value, json};
 use crate::fake_https::FakeApi;
 use crate::fixtures::Snapshot;
 
-/// The methods `fin-plugin-api` types that this harness does not serve yet (the host's
-/// `PENDING_METHODS`, 8C Task 16).
-const PENDING: [HostMethod; 4] = [
-    HostMethod::MediaPcm,
-    HostMethod::AnalysisGet,
-    HostMethod::AnalysisFind,
-    HostMethod::JobSubmit,
-];
-
-/// The feature ids the fake host announces in its context, as the real host does (arch D39):
-/// the host table less the `call:` ids of [`PENDING`], sorted.
+/// The feature ids the fake host announces in its context: the host's one availability set
+/// (`fin_plugin_api::host_features`, arch D39), as the real host's.
 pub fn announced_features() -> Vec<FeatureId> {
-    let pending: Vec<FeatureId> = PENDING.iter().map(|m| FeatureId::call(m.name())).collect();
-    fin_plugin_api::host_features()
-        .into_iter()
-        .filter(|f| !pending.contains(f))
-        .collect()
+    fin_plugin_api::host_features().into_iter().collect()
 }
 
 /// A page of a paged reply, in bytes before base64 (the host's `PAGE_BYTES`, spec §24).
@@ -155,8 +143,8 @@ impl Calls {
         let method = method.as_str();
         // The 8C methods are typed but not served by this harness until its `analyzer`
         // profile (8C Task 26): answered as a feature this host lacks, as the host does before
-        // Task 16 (and neither announces them, [`announced_features`]).
-        let pending = HostMethod::from_name(raw_method).is_some_and(|m| PENDING.contains(&m));
+        // Task 16 (`fin_plugin_api::features::PENDING_FEATURES`; neither announces them).
+        let pending = HostMethod::from_name(raw_method).is_some_and(pending_method);
         let Some(m) = HostMethod::from_name(raw_method).filter(|_| !pending) else {
             let feature = if pending {
                 Some(FeatureId::call(method))

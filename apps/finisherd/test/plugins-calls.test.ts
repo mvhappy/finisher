@@ -408,17 +408,16 @@ describe("host calls", () => {
     expect(r.host.contextOf(r.jobOf({ grants: [READ] }), { timeoutS: 10, locale: "de" })).not.toHaveProperty("dirs.data");
   });
 
-  test("plugin_context_announces_features: the Rust host table, less the methods not served yet", async () => {
-    // Arch D39 (#300): `features` is fin-plugin-api's host table through fin-node, sorted; the
-    // 8C methods this host does not serve yet are not announced; no model schema is (D45).
+  test("plugin_context_announces_features: exactly the Rust host table", async () => {
+    // Arch D39 (#300): `features` is fin-plugin-api's host table through fin-node, as is: the
+    // one set validation uses too. The 8C methods typed but not served yet are not in it, and
+    // this host refuses them; no model schema is announced (D45).
     const r = await rig();
     const c = r.host.contextOf(r.jobOf(), { timeoutS: 10 });
-    const pending = new Set(PENDING_METHODS.map((m) => `call:${m}`));
-    expect(c.features).toEqual(pluginHostFeatures().filter((f) => !pending.has(f)));
+    expect(c.features).toEqual(pluginHostFeatures());
     expect([...(c.features ?? [])].sort()).toEqual(c.features);
     expect(c.features).toEqual(expect.arrayContaining(["kind:commands", "kind:hooks", "field:hooks[].onTimeout", "call:project.snapshot", "call:log", "model:asset.update"]));
-    expect(c.features).not.toContain("call:media.pcm");
-    expect(pluginHostFeatures()).toContain("call:media.pcm");
+    for (const m of PENDING_METHODS) expect(pluginHostFeatures()).not.toContain(`call:${m}`);
     expect(c).not.toHaveProperty("modelSchema");
   });
 });
