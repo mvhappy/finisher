@@ -249,9 +249,12 @@ describe("tampered resources", () => {
     writeFileSync(file, JSON.stringify({ ...manifest, requires: [...(manifest.requires ?? []), "call:job.submit"] }));
     writeFileSync(style, original);
     const fixed = f.service({ bundledRoot: root });
-    await run(fixed.plugins.syncBundled());
+    const status = await run(fixed.plugins.syncBundled());
     expect(fixed.tables.installedOne(ID)).toMatchObject({ enabled: true, state: "revoked" });
     expect(fixed.rows().filter((r) => r.kind === "plugin.enable")).toEqual([]);
+    // The status says why it stays revoked.
+    expect(status.plugins).toEqual([{ id: ID, version: "1.0.0", ok: false, code: "PLUGIN_HOST_API" }]);
+    expect((await run(fixed.h["plugin.list"]())).bundled?.plugins[0]).toMatchObject({ ok: false, code: "PLUGIN_HOST_API" });
   });
 
   test("revoke_and_restore_keep_an_owner_disabled_pack_off", async () => {
