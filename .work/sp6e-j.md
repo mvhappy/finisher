@@ -13,13 +13,12 @@ Plan `docs/superpowers/plans/2026-11-14-sub-project-6e-export.md` Batch J: Task 
 - Gaps filed: #391, #392, #393; Windows test notes on #146. Audio GPU policy unchanged (OD4).
 
 ## Next step
-- Merge integration; full set with `pnpm e2e render` on lavapipe; land. Then Tasks 33 (Windows, #146), 34 (macOS, #147).
+- Full set on the lavapipe host after the integration merge; Codex review of the fixes; land.
+  Then Tasks 33 (Windows, #146), 34 (macOS, #147).
 
 ## Blockers/questions
-- Full set on worker1 at 216e189f3 (after the 6F/6B-2/6D merge): fix before landing:
-  `fin` diag::tests::registry_names_are_in_core_tables (`--requalify` not in CLI_FLAGS);
-  fin-wasm fonts golden stale (#409); fin-node render-prepare.test.ts expects no `software`
-  in params.json. Everything else green (clippy, gates 50/50, e2e all incl. render).
+- Worker1's three failures: `--requalify` added to CLI_FLAGS; fonts golden fixed on
+  integration (#409); render-prepare.test.ts now expects the chooser's `software` list.
 
 ## Last verification
 - 2026-11-20: Mac run on 5604ca741 (before the fixes): Task 20 rows, vt_hang,
