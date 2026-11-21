@@ -9,6 +9,8 @@ Plan docs/superpowers/plans/2026-11-17-sub-project-7h-eval-harness.md Tasks 9 an
 - Task 10 waits on 7E-2 Task 13 (Codex plan-limit code); Task 12 on 8C transcripts and word addressing
 - Task 9 delegated (sp7h-t9-claude); Task 13 delegated (sp7h-t13-e2e)
 
+- Before each push: overlap check vs home arch-*/d6-*/land-* (owner's architecture session); none on 2026-11-21 01:15 CET
+
 ## Next step
 Merge 9 and 13; fresh review; full set; land. Then Task 14 (docs).
 
