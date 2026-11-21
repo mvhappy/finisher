@@ -138,4 +138,4 @@ Not reproduced in 120 loaded runs (60 alone under 8 CPU burners; 60 as four conc
 - [x] **Step 1 (reproduction).** The per-step timings above (20/20 time out under 10 burners).
 - [x] **Step 2.** Implemented; the file passes (15).
   - Review (Codex, 2026-11-21): blocker: exit 7 alone would also pass a mutation whose gate was removed (it connects, the empty answer is `CONFIRMATION_REQUIRED`, also exit 7). Fixed: each in-process mutation asserts `CONSOLE_NEEDS_TTY` and no `CONFIRMATION_REQUIRED`; checked by removing `registry rm`'s `requireTty`: the test fails on `registry rm team`. Taken: `spawned` resolves on `close` (stderr drained); the plan says `console.test.ts` covers the process path with other commands.
-- [ ] **Step 3.** Full set, review, land.
+- [x] **Step 3.** Full set, review, land. Loaded loop (10 burners, load 5-15): 20/20 (0/20 before). Full set: `cargo test --workspace` ok; `pnpm test` 388/388 files apart from #397 (asset-url); gates 50/50. Follow-ups: #421 (lazy server import for console commands), #422 (`console.test.ts`'s own child per command).
