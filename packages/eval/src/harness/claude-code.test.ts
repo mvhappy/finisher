@@ -103,7 +103,7 @@ function installFake(root: string, script: unknown, o: { signedIn?: boolean; sid
   return { binary, home, invocations };
 }
 
-/** A CLI process that ran a session (not detection's `--version` or `auth status`). */
+/** A CLI process that ran a model (a session or the capability probe; not detection's `--version` or `auth status`). */
 const sessionProcess = (argv: readonly string[]) => argv.includes("--model");
 
 function rootOf(tasks: readonly EvalTask[]) {
@@ -120,7 +120,7 @@ async function evalCli(cmd: "plan" | "run", tasks: readonly EvalTask[], script: 
   const args = [cmd, "--cli", "claude", "--claude-path", fake.binary, "--root", root, "--tasks", tasksDir, ...(cmd === "run" ? ["--run-id", "c", "--yes"] : []), ...(o.args ?? [])];
   const code = await withEnv({ CLAUDE_CONFIG_DIR: fake.home, FIN_MEDIA_FIXTURES: cache }, () => main(args, r.o));
   const dir = join(root, "archive", "evals");
-  const runDir = readdirSync(dir)
+  const runDir = (existsSync(dir) ? readdirSync(dir) : [])
     .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
     .map((d) => join(dir, d, "c"))
     .find((d) => existsSync(d));
@@ -148,10 +148,11 @@ describe("the claude variant", () => {
     expect(r.results[0]!.record?.nodes.filter((n) => n.kind === "notice")).toEqual([]);
     expect(r.guard?.stopped).toEqual({});
     expect(r.ledger).toEqual(["claude:tiny-format:1"]);
-    // One session process, on the default model; the rest is detection (`--version`, `auth status`).
-    const sessions = r.fake.invocations().filter(sessionProcess);
-    expect(sessions).toHaveLength(1);
-    expect(sessions[0]![sessions[0]!.indexOf("--model") + 1]).toBe("default");
+    // The CLI ran on the default model (the session, and 7D's capability probe with its flags);
+    // the rest is detection (`--version`, `auth status`).
+    const models = r.fake.invocations().filter(sessionProcess).map((argv) => argv[argv.indexOf("--model") + 1]);
+    expect(models.length).toBeGreaterThan(0);
+    expect(new Set(models)).toEqual(new Set(["default"]));
     // Claude Code was turned on in the eval server's own settings, at the fake, and nothing else.
     const settings = JSON.parse(readFileSync(join(r.root, "archive", "evals", readdirSync(join(r.root, "archive", "evals")).find((d) => /^\d{4}/.test(d))!, "c", "server", "settings.json"), "utf8")) as { agents: Record<string, unknown> };
     expect(settings.agents.claudeCode).toEqual({ enabled: true, path: r.fake.binary });
