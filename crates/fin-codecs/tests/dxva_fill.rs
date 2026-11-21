@@ -145,7 +145,7 @@ fn vp9_of(a: &Assembled) -> &Vp9Buffers {
 
 fn av1_of(a: &Assembled) -> (&PicParamsAv1, &[TileAv1]) {
     match &a.picture {
-        DxvaPicture::Av1 { pic, tiles } => (pic, tiles),
+        DxvaPicture::Av1 { pic, tiles } => (&**pic, tiles),
         DxvaPicture::Vp9(_) => panic!("a VP9 picture"),
     }
 }

@@ -3,7 +3,7 @@
 //! `DecoderEndFrame` on the device's video context. The buffers' bytes come from the portable
 //! filling (`d3d11va/dxva/`); this copies them into the driver's memory.
 
-use windows::Win32::Foundation::{E_PENDING, E_POINTER};
+use windows::Win32::Foundation::E_POINTER;
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_VIDEO_DECODER_BUFFER_BITSTREAM, D3D11_VIDEO_DECODER_BUFFER_DESC,
     D3D11_VIDEO_DECODER_BUFFER_PICTURE_PARAMETERS, D3D11_VIDEO_DECODER_BUFFER_SLICE_CONTROL,
@@ -16,6 +16,9 @@ use serde_json::json;
 
 use super::super::dxva::BufferKind;
 use super::super::{BACKEND, hr_error};
+
+/// `E_PENDING` (0x8000000A): the `windows` 0.62 crate has no constant for it.
+const E_PENDING: i32 = 0x8000_000A_u32 as i32;
 
 fn err(e: windows::core::Error, call: &str) -> CoreError {
     hr_error(e.code().0, call)
@@ -49,7 +52,7 @@ pub(super) fn begin(
     // content key (clear bitstreams).
     match unsafe { ctx.DecoderBeginFrame(dec, view, 0, None) } {
         Ok(()) => Ok(true),
-        Err(e) if e.code() == E_PENDING => Ok(false),
+        Err(e) if e.code().0 == E_PENDING => Ok(false),
         Err(e) => Err(err(e, "DecoderBeginFrame")),
     }
 }

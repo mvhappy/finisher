@@ -29,9 +29,10 @@ use cros_codecs::codec::av1::parser::{
 
 use super::super::super::stateless::{REF_SLOTS, SurfaceId};
 use super::surface_index;
-use super::types::{
-    CdefAv1, CdefStrength, CodingAv1, FilmGrainAv1, FormatAv1, LoopFilterAv1, NO_PICTURE,
-    PicEntryAv1, PicParamsAv1, QuantAv1, SegmentationAv1, TileAv1, TilesAv1,
+use super::types::NO_PICTURE;
+use super::types_av1::{
+    CdefAv1, CdefStrength, CodingAv1, FilmGrainAv1, FormatAv1, LoopFilterAv1, PicEntryAv1,
+    PicParamsAv1, QuantAv1, SegmentationAv1, TileAv1, TilesAv1,
 };
 
 /// An AV1 picture's slots, as `PictureDesc::Av1` gives them.

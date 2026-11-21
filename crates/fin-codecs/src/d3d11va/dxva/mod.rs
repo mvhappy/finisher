@@ -134,7 +134,8 @@ pub enum BufferKind {
 pub enum DxvaPicture {
     Vp9(Vp9Buffers),
     Av1 {
-        pic: PicParamsAv1,
+        /// Boxed: the AV1 parameters are four times the VP9 ones.
+        pic: Box<PicParamsAv1>,
         tiles: Vec<TileAv1>,
     },
 }
@@ -223,7 +224,7 @@ impl Assembler {
                     .ok_or_else(|| failed("the picture is not this codec's", "codec"))?;
                 p.status_report_feedback_number = self.status;
                 DxvaPicture::Av1 {
-                    pic: p,
+                    pic: Box::new(p),
                     tiles: Vec::new(),
                 }
             }
