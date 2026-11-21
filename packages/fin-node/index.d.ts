@@ -314,19 +314,15 @@ export declare function validateManifest(dir: string, source?: "registry" | "bun
 export declare function permissionRisks(permissions: ReadonlyArray<unknown>): Array<"low" | "medium" | "high">;
 
 /**
- * A plugin host call's params decoded by its `fin-plugin-api` type (unknown fields refused):
- * `{ok: true, params}` (canonical), `{ok: false, feature}` (a reserved method: the `call:` feature
- * id it arrives under, arch D39), `{ok: false, unknown: true}` or `{ok: false, error}` (sp8b Task 7).
+ * A plugin host call's params decoded by its `fin-plugin-api` type (unknown fields refused): `{ok: true, params}`
+ * (canonical), `{ok: false, feature}` (a reserved method's `call:` id, arch D39), `{ok: false, unknown: true}` or `{ok: false, error}`.
  */
 export declare function decodePluginCall(
   method: string,
   params: unknown,
 ): { ok: true; params: unknown } | { ok: false; feature: string } | { ok: false; unknown: true } | { ok: false; error: string };
 
-/**
- * The host-API feature ids this host has (`fin_plugin_api::features::HOST_FEATURES`), sorted
- * (arch D39, #300): what `PluginContext.features` announces.
- */
+/** The host-API feature ids this host has (`features::HOST_FEATURES`, sorted; arch D39): what `PluginContext.features` announces. */
 export declare function pluginHostFeatures(): string[];
 
 /**
