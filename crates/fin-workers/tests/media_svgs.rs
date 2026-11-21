@@ -14,14 +14,15 @@ mod support;
 use fin_compositor::{LayerIssue, Picture, PictureProvider, RgbaColour, RgbaPicture, compare};
 use fin_core::eval::{FramePlan, Layer, eval_frame};
 use fin_core::{
-    AssetAdd, AssetKind, ImageInfo, InsertMode, ItemBody, ItemInsert, MemIds, Op, Project,
-    Rational, Resolution, SCHEMA_VERSION, Tx, apply_tx, new_project,
+    AssetAdd, AssetKind, FontFormat, FontPin, FontSource, ImageInfo, InsertMode, ItemBody,
+    ItemInsert, MemIds, Op, Project, Rational, Resolution, SCHEMA_VERSION, Tx, apply_tx,
+    new_project,
 };
 use fin_jobs::HostMsg;
 use fin_media::Size;
 use fin_media::jobs::{
     JobSnapshot, LookParams, LookResult, MANIFEST_VERSION, ManifestAsset, ManifestFonts,
-    OriginalFile, PlanSample, RenderManifest, SVG_CHECKS_VERSION, SvgChecked, SvgChecks,
+    OriginalFile, PlanSample, RenderManifest, SVG_CHECKS_VERSION, SvgChecked, SvgChecks, SvgFace,
 };
 use media_support::{OUT, gpu_or_skip, plan_hash, read_png, worker_env};
 use serde_json::Value;
@@ -37,6 +38,8 @@ struct Svg {
     dir: tempfile::TempDir,
     project: Project,
     asset: String,
+    /// The faces the listed check converted with (#275).
+    faces: Vec<SvgFace>,
 }
 
 impl Svg {
@@ -94,7 +97,41 @@ impl Svg {
             dir,
             project,
             asset,
+            faces: Vec::new(),
         }
+    }
+
+    /// `bytes` pinned as `family` (Regular), its file in the job's font cache.
+    fn pin(&mut self, family: &str, bytes: &[u8]) -> FontPin {
+        let sha256 = fin_fonts::sha256_hex(bytes);
+        let cache = self.dir.path().join("fonts");
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(cache.join(&sha256), bytes).unwrap();
+        let pin = FontPin {
+            family: family.into(),
+            weight: 400,
+            italic: false,
+            face: 0,
+            sha256,
+            size: bytes.len() as u64,
+            format: FontFormat::Ttf,
+            scripts: vec!["Latn".into()],
+            source: FontSource::Asset { asset: "f".into() },
+        };
+        let key = format!("{family}|400|normal");
+        self.project.fonts.pins.insert(key, pin.clone());
+        pin
+    }
+
+    /// The check converted with `pins`' faces.
+    fn checked_with(&mut self, pins: &[&FontPin]) {
+        self.faces = pins
+            .iter()
+            .map(|p| SvgFace {
+                sha256: p.sha256.clone(),
+                face: p.face,
+            })
+            .collect();
     }
 
     fn path(&self) -> std::path::PathBuf {
@@ -133,7 +170,10 @@ impl Svg {
                 refused: None,
                 proxies: Vec::new(),
             }],
-            fonts: ManifestFonts::default(),
+            fonts: ManifestFonts {
+                cache: Some(self.dir.path().join("fonts").to_str().unwrap().into()),
+                files: Vec::new(),
+            },
             pcm: Default::default(),
         };
         std::fs::write(
@@ -155,6 +195,7 @@ impl Svg {
                     fingerprint: "fp-svg".into(),
                     blake3: blake3::hash(b).to_hex().to_string(),
                     raster: fin_graphics::svg::largest_raster(Size::new(64, 32)),
+                    faces: self.faces.clone(),
                 })
                 .into_iter()
                 .collect(),
@@ -374,6 +415,186 @@ fn replay_grants_checks_only_when_trusted() {
             assert_eq!(skip[0]["code"], "LAYER_UNAVAILABLE", "{skip}");
             assert_eq!(skip[0]["details"]["reason"], "svgUnchecked", "{skip}");
         }
+    }
+}
+
+/// A look of `fx`'s job replayed by the CPU reference (`--replay --reference`: no GPU), and its
+/// frame.
+fn replay_reference(fx: &Svg) -> (LookResult, Vec<u8>) {
+    let job = fx.job();
+    std::fs::write(
+        job.path("in/params.json"),
+        serde_json::to_vec(&fx.params()).unwrap(),
+    )
+    .unwrap();
+    let out = std::process::Command::new(support::BIN)
+        .args(["media", "--replay", job.dir.path().to_str().unwrap()])
+        .args(["--originals-anywhere", "--reference"])
+        .env_clear()
+        .env("FIN_GPU", "none")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let answer: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let res: LookResult = serde_json::from_value(answer["result"].clone()).unwrap();
+    let (size, rgba) = read_png(&job.out().join(&res.frames[0].file));
+    assert_eq!(size, OUT);
+    (res, rgba)
+}
+
+/// An SVG with text in a pinned family (`TestSans`), on a dark box.
+const TEXT: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32" viewBox="0 0 64 32">
+  <rect width="64" height="32" fill="#203040"/>
+  <text x="4" y="24" font-size="20" font-family="TestSans" fill="#ffffff">abc</text>
+</svg>"##;
+
+/// [`TEXT`] and text in a family no pin names.
+const TEXT_UNPINNED: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32" viewBox="0 0 64 32">
+  <rect width="64" height="32" fill="#203040"/>
+  <text x="4" y="24" font-size="20" font-family="TestSans" fill="#ffffff">abc</text>
+  <text x="44" y="24" font-size="20" font-family="Arial" fill="#ffffff">x</text>
+</svg>"##;
+
+struct Bytes(Vec<u8>);
+
+impl fin_text::FontBytes for Bytes {
+    fn get(&self, sha256: &str) -> Option<std::sync::Arc<[u8]>> {
+        (fin_fonts::sha256_hex(&self.0) == sha256).then(|| self.0.clone().into())
+    }
+}
+
+/// `text` rastered as the worker must (see [`Raster`]), its text with `pins`' faces of `font`.
+fn rastered(text: &str, font: &[u8], pins: &[FontPin]) -> Raster {
+    let size = fin_graphics::svg::raster_size(Size::new(64, 32), 10.0);
+    let tree = fin_graphics::svg::load(text.as_bytes(), &Bytes(font.to_vec()), pins).unwrap();
+    Raster(fin_graphics::svg::raster(&tree, size).unwrap(), size)
+}
+
+/// Pixels whose red is past 200 (the text is white, the box dark).
+fn white(rgba: &[u8]) -> usize {
+    rgba.as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|p| p[0] > 200)
+        .count()
+}
+
+/// #275: the look converts an SVG's text with the faces its check converted with that the
+/// project pins, so pinned text draws; the CPU reference's replay of the look (no GPU here) is
+/// the reference's frame over that raster, bit for bit.
+#[test]
+fn replay_reference_draws_svg_text_with_pinned_faces() {
+    let sans = fin_testfonts::test_sans();
+    let mut fx = Svg::new(TEXT);
+    let pin = fx.pin("TestSans", &sans);
+    fx.checked_with(&[&pin]);
+    let (res, rgba) = replay_reference(&fx);
+    assert!(res.skipped.is_empty(), "{:?}", res.skipped);
+    let mut src = rastered(TEXT, &sans, &[pin]);
+    let reference = fin_compositor::reference::render(&fx.plan(), &mut src, OUT).rgba8;
+    assert!(
+        rgba == reference,
+        "the replayed frame is not the reference's"
+    );
+    // The text is drawn: without the face the same SVG has no white at all.
+    let none = rastered(TEXT, &sans, &[]);
+    assert_eq!(white(&none.0), 0);
+    assert!(white(&src.0) > 1000, "{}", white(&src.0));
+    assert!(white(&rgba) > 1000, "{}", white(&rgba));
+}
+
+/// The same look on the GPU: within T1 of the CPU reference over the same raster.
+#[test]
+fn look_draws_svg_text_with_pinned_faces() {
+    if !gpu_or_skip("look_draws_svg_text_with_pinned_faces") {
+        return;
+    }
+    let sans = fin_testfonts::test_sans();
+    let mut fx = Svg::new(TEXT);
+    let pin = fx.pin("TestSans", &sans);
+    fx.checked_with(&[&pin]);
+    let job = fx.job();
+    let (res, rgba) = look(&job, &fx.params());
+    assert!(res.skipped.is_empty(), "{:?}", res.skipped);
+    let mut src = rastered(TEXT, &sans, &[pin]);
+    let reference = fin_compositor::reference::render(&fx.plan(), &mut src, OUT).rgba8;
+    let t1 = compare::t1(&rgba, &reference);
+    assert!(compare::passes(&t1), "T1: {t1:?}");
+    assert!(white(&rgba) > 1000, "{}", white(&rgba));
+}
+
+/// What an SVG's text leaves out is a part skip of the drawn layer (`drawn: true`): a family no
+/// pin names `FONT_UNPINNED {families}` (never a system or fallback face), and a pinned one whose
+/// faces its check did not convert with `LAYER_UNAVAILABLE {reason: svgUnchecked, why:
+/// otherFaces}`; a face the check named but the project no longer pins is not used.
+#[test]
+fn svg_text_left_out_is_the_drawn_layers_part_skip() {
+    let sans = fin_testfonts::test_sans();
+    // (pinned, checked with the face, the skips: code and families).
+    type Case<'a> = (bool, bool, &'a [(&'a str, &'a [&'a str])]);
+    let cases: [Case; 3] = [
+        // Pinned, but the check converted without faces.
+        (
+            true,
+            false,
+            &[
+                ("FONT_UNPINNED", &["Arial"]),
+                ("LAYER_UNAVAILABLE", &["TestSans"]),
+            ],
+        ),
+        // Pinned and checked with its face: only the unpinned family is left out.
+        (true, true, &[("FONT_UNPINNED", &["Arial"])]),
+        // Checked with the face, but the project pins it no more.
+        (false, true, &[("FONT_UNPINNED", &["Arial", "TestSans"])]),
+    ];
+    for (pinned, checked, want) in cases {
+        let mut fx = Svg::new(TEXT_UNPINNED);
+        let pin = fx.pin("TestSans", &sans);
+        fx.checked_with(&[&pin]);
+        if !checked {
+            fx.checked_with(&[]);
+        }
+        if !pinned {
+            fx.project.fonts.pins.clear();
+        }
+        let (res, rgba) = replay_reference(&fx);
+        let skips = serde_json::to_value(&res.skipped).unwrap();
+        let got: Vec<(String, Vec<String>)> = res
+            .skipped
+            .iter()
+            .map(|k| {
+                let families = serde_json::from_value(k.details["families"].clone()).unwrap();
+                (k.code.clone(), families)
+            })
+            .collect();
+        let want: Vec<(String, Vec<String>)> = want
+            .iter()
+            .map(|(c, f)| (c.to_string(), f.iter().map(|f| f.to_string()).collect()))
+            .collect();
+        assert_eq!(got, want, "{skips}");
+        for k in skips.as_array().unwrap() {
+            assert_eq!(k["drawn"], true, "{k}");
+            assert_eq!(k["details"]["asset"], fx.asset, "{k}");
+        }
+        if let Some(k) = res.skipped.iter().find(|k| k.code == "LAYER_UNAVAILABLE") {
+            assert_eq!(k.details["reason"], "svgUnchecked");
+            assert_eq!(k.details["why"], "otherFaces");
+            assert_eq!(k.details["retryable"], true);
+        }
+        // The layer is drawn, its text with the faces used (none, but in the second case).
+        let pins = if pinned && checked { vec![pin] } else { vec![] };
+        let mut src = rastered(TEXT_UNPINNED, &sans, &pins);
+        let reference = fin_compositor::reference::render(&fx.plan(), &mut src, OUT).rgba8;
+        assert!(
+            rgba == reference,
+            "{pinned} {checked}: not the reference's frame"
+        );
+        assert_eq!(white(&rgba) > 1000, pinned && checked, "{pinned} {checked}");
     }
 }
 

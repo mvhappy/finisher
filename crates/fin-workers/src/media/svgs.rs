@@ -3,35 +3,39 @@
 //! lists the passing checks of the manifest's SVG assets in `in/svg-checks.json`
 //! (`fin_media::jobs::SvgChecks`), and an asset whose fingerprint is not listed, or whose bytes'
 //! BLAKE3 is not the checked one, is skipped `LAYER_UNAVAILABLE {reason: svgUnchecked}`
-//! (retryable: the host starts the check). The check ran [`draw`], the same function, on the
-//! same bytes with the same faces (none yet, see Fonts) at the largest raster any look can ask
-//! for, in a single-use worker that exited; usvg and resvg are deterministic over their inputs,
-//! so this conversion recurses no deeper, and allocates no more than that one did, and a raster
-//! here is never larger on either axis than the checked one (it is clamped to it).
+//! (retryable: the host starts the check). The check ran [`prepare`] and [`draw`], the same
+//! functions, on the same bytes with the same faces (see Fonts) at the largest raster any look
+//! can ask for, in a single-use worker that exited; usvg and resvg are deterministic over their
+//! inputs, so this conversion recurses no deeper, and allocates no more than that one did, and a
+//! raster here is never larger on either axis than the checked one (it is clamped to it).
 //!
 //! The manifest's file is opened by the no-follow opener (checked against its recorded size and
 //! mtime: a changed file is `ORIGINALS_MISSING {reason: changed}`), **sanitised again** by the
-//! one pre-pass (`fin_graphics::svg::sanitise`: defence in depth), converted by
-//! `fin-graphics::svg` with the project's pinned faces only, and rasterised at the ladder size
-//! of its effective scale (`fit` base box × transform scale × `out / timeline`; Decision 3).
-//! Rasters are cached by (checked BLAKE3, raster size) in [`State`]; the parsed tree is not
-//! (Decision 14: parsing is cheap, the raster is what is kept).
+//! one pre-pass with the text bound of the faces (`fin_graphics::svg::sanitise_for`: defence in
+//! depth, and #130's bound before shaping), converted by `fin-graphics::svg` with those faces
+//! only, and rasterised at the ladder size of its effective scale (`fit` base box × transform
+//! scale × `out / timeline`; Decision 3). Rasters are cached by (checked BLAKE3, raster size,
+//! faces) in [`State`]; the parsed tree is not (Decision 14: parsing is cheap, the raster is
+//! what is kept).
 //!
-//! **Fonts.** The picture provider's frame context does not yet carry the project's pins or
-//! the worker font cache's bytes, so text is converted against an empty pin set, here and in
-//! the check: an SVG's text draws nothing (never a system or fallback face), and its
-//! `FONT_UNPINNED` part skip needs a channel the provider does not have yet. When the look gains
-//! pinned faces the check must convert with the same faces (and its verdict key name them),
-//! or the argument above no longer holds.
+//! **Fonts** (#275). The frame context carries the project's pins (`Ctx::project`) and the
+//! bytes of its font files (`Ctx::fonts`, the worker's font cache and the manifest's font
+//! assets, as captions read them). Text is converted with the faces the listed check converted
+//! with (`SvgChecked::faces`) that the project pins, whose bytes are there: never a system, a
+//! fallback or an unpinned face, and never a face the check did not bound. What the drawn layer
+//! leaves out is reported as its part skips ([`notes`], through `PictureProvider::notes`):
+//! families no pin names (or generic ones) as `FONT_UNPINNED {families}`, and pinned families
+//! none of whose faces the text was converted with (the check converted without them, or their
+//! bytes are not here) as `LAYER_UNAVAILABLE {reason: svgUnchecked, why: otherFaces, families}`.
 
 use std::io::Read;
-use std::sync::Arc;
 
 use fin_compositor::{LayerIssue, Picture, RgbaColour, RgbaPicture, base_box};
 use fin_core::eval::Layer;
-use fin_core::{CoreError, FontPin};
+use fin_core::{CoreError, FontPin, Project};
+use fin_graphics::svg::{Faces, SvgFacts};
 use fin_media::Size;
-use fin_media::jobs::ManifestAsset;
+use fin_media::jobs::{ManifestAsset, SvgFace};
 use fin_text::FontBytes;
 use serde_json::json;
 
@@ -50,6 +54,13 @@ struct Raster {
     /// The checked bytes' BLAKE3.
     blake3: String,
     size: Size,
+    /// The faces named for it (the check's the project pins) and those its text was converted
+    /// with (`Faces::loaded`: fewer when a file's bytes were not here; such a raster is never
+    /// reused, so a face whose bytes arrive later is drawn).
+    named: Vec<SvgFace>,
+    faces: Vec<(String, u32)>,
+    /// The font families its text asked for (`svgFonts`).
+    families: Vec<String>,
     rgba: Vec<u8>,
 }
 
@@ -60,15 +71,8 @@ struct Raster {
 pub(crate) struct State {
     intrinsic: Vec<(String, Size)>,
     rasters: Vec<Raster>,
-}
-
-/// No font bytes: what the frame context gives until it carries the pinned faces.
-pub(super) struct NoFonts;
-
-impl FontBytes for NoFonts {
-    fn get(&self, _: &str) -> Option<Arc<[u8]>> {
-        None
-    }
+    /// The part skips of the last picture given, by its layer's item ([`notes`]).
+    notes: Option<(String, Vec<LayerIssue>)>,
 }
 
 fn issue(e: CoreError) -> LayerIssue {
@@ -99,8 +103,10 @@ fn read(asset: &ManifestAsset, ctx: &Ctx<'_>) -> Result<Vec<u8>, LayerIssue> {
     Ok(bytes)
 }
 
-/// The pre-pass's facts of `bytes` (`SVG_UNSAFE`, `SVG_INVALID`).
-pub(super) fn sanitise(bytes: &[u8]) -> Result<fin_graphics::svg::SvgFacts, CoreError> {
+/// **The one pre-pass** of an SVG with the faces it is converted with, used by `media.svgCheck`
+/// and by the look: its facts, or `SVG_UNSAFE`/`SVG_INVALID` (text whose layout with `faces`
+/// would take more than `MAX_TEXT_MEMORY` included, before anything is shaped: #130).
+pub(super) fn prepare(bytes: &[u8], faces: &Faces) -> Result<SvgFacts, CoreError> {
     let text = std::str::from_utf8(bytes).map_err(|_| {
         CoreError::new(
             "SVG_INVALID",
@@ -108,22 +114,26 @@ pub(super) fn sanitise(bytes: &[u8]) -> Result<fin_graphics::svg::SvgFacts, Core
         )
         .with_details(json!({ "reason": "the SVG is not UTF-8" }))
     })?;
-    fin_graphics::svg::sanitise(text)
+    fin_graphics::svg::sanitise_for(text, faces)
 }
 
-/// **The one conversion and raster** of an SVG, after the pre-pass (`sanitise`) ran on the same
-/// bytes in this worker, used by `media.svgCheck` and by the look: `fin_graphics::svg::convert`
-/// with `pins`' faces, then `raster` at `size`, both on the conversion's 16 MiB thread (usvg
-/// converts and resvg renders recursively). Answers the raster and the font families usvg asked
-/// for. A panic is `SVG_INVALID`.
+/// The faces `named` (sorted) whose bytes `fonts` has: what the check and the look convert with.
+pub(super) fn faces_of(fonts: &dyn FontBytes, named: &[SvgFace]) -> Faces {
+    Faces::of(fonts, named.iter().map(|f| (f.sha256.as_str(), f.face)))
+}
+
+/// **The one conversion and raster** of an SVG, after [`prepare`] ran on the same bytes with
+/// the same `faces` in this worker, used by `media.svgCheck` and by the look:
+/// `fin_graphics::svg::convert_with` those faces, then `raster` at `size`, both on the
+/// conversion's 16 MiB thread (usvg converts and resvg renders recursively). Answers the raster
+/// and the font families usvg asked for. A panic is `SVG_INVALID`.
 pub(super) fn draw(
     bytes: &[u8],
     size: Size,
-    fonts: &dyn FontBytes,
-    pins: &[FontPin],
+    faces: &Faces,
 ) -> Result<(Vec<u8>, Vec<String>), CoreError> {
     fin_graphics::svg::on_convert_stack(|| {
-        let c = fin_graphics::svg::convert(bytes, fonts, pins)?;
+        let c = fin_graphics::svg::convert_with(bytes, faces)?;
         let rgba = fin_graphics::svg::raster(&c.tree, size)?;
         Ok((rgba, c.fonts))
     })
@@ -154,11 +164,92 @@ fn effective_scale(intrinsic: Size, l: &Layer, ctx: &Ctx<'_>) -> f64 {
     fit * sx.abs().max(sy.abs()) * out
 }
 
+/// The asset's bytes when they are the checked ones (`otherBytes` otherwise).
+fn read_checked(
+    asset: &ManifestAsset,
+    ctx: &Ctx<'_>,
+    blake3: &str,
+    name: &str,
+) -> Result<Vec<u8>, LayerIssue> {
+    let bytes = read(asset, ctx)?;
+    if blake3::hash(&bytes).to_hex().as_str() != blake3 {
+        return Err(unchecked(name, "otherBytes"));
+    }
+    Ok(bytes)
+}
+
+/// The faces of `checked` (a check's, sorted) that `project` pins.
+fn pinned_faces(checked: &[SvgFace], project: &Project) -> Vec<SvgFace> {
+    let pins = &project.fonts.pins;
+    let mut named: Vec<SvgFace> = checked
+        .iter()
+        .filter(|f| {
+            pins.values()
+                .any(|p| p.sha256 == f.sha256 && p.face == f.face)
+        })
+        .cloned()
+        .collect();
+    named.sort();
+    named.dedup();
+    named
+}
+
+/// What a drawn SVG's text left out (its part skips): the families no pin names (generic ones
+/// always) as `FONT_UNPINNED {families}`, and the pinned ones none of whose pinned faces it was
+/// converted with (`loaded`) as `LAYER_UNAVAILABLE {reason: svgUnchecked, why: otherFaces}`.
+fn text_issues(
+    asset: &str,
+    families: &[String],
+    loaded: &[(String, u32)],
+    project: &Project,
+) -> Vec<LayerIssue> {
+    let pins: Vec<FontPin> = project.fonts.pins.values().cloned().collect();
+    let unpinned = fin_graphics::svg::unpinned(families, &pins);
+    let undrawn: Vec<&String> = families
+        .iter()
+        .filter(|f| !unpinned.contains(f))
+        .filter(|f| {
+            !pins.iter().any(|p| {
+                p.family == **f && loaded.iter().any(|(s, i)| *s == p.sha256 && *i == p.face)
+            })
+        })
+        .collect();
+    let mut out = Vec::new();
+    if !unpinned.is_empty() {
+        out.push(LayerIssue {
+            code: "FONT_UNPINNED".into(),
+            details: json!({ "asset": asset, "families": unpinned }),
+        });
+    }
+    if !undrawn.is_empty() {
+        out.push(LayerIssue {
+            code: "LAYER_UNAVAILABLE".into(),
+            details: json!({
+                "reason": "svgUnchecked", "why": "otherFaces", "asset": asset,
+                "families": undrawn, "retryable": true,
+            }),
+        });
+    }
+    out
+}
+
+/// The part skips of the picture `picture` last gave `l` (once: they are taken).
+pub(super) fn notes(s: &mut State, l: &Layer) -> Vec<LayerIssue> {
+    match s.notes.take() {
+        Some((item, notes)) if item == l.item => notes,
+        other => {
+            s.notes = other;
+            Vec::new()
+        }
+    }
+}
+
 pub(super) fn picture<'a>(
     s: &'a mut State,
     ctx: &Ctx<'_>,
     l: &Layer,
 ) -> Result<Picture<'a>, LayerIssue> {
+    s.notes = None;
     let src = l
         .source
         .as_ref()
@@ -172,24 +263,25 @@ pub(super) fn picture<'a>(
         .svg_checks
         .of(fp)
         .ok_or_else(|| unchecked(&src.asset, "noVerdict"))?;
-    // The intrinsic size: kept, else from this read's sanitiser run.
-    let mut read_now = None;
+    // The faces: the check's that the project still pins (their bytes are read only to draw).
+    let named = pinned_faces(&check.faces, ctx.project);
     // Both caches are keyed by the checked bytes' BLAKE3, so whatever they hold was drawn from
     // the bytes this job's check names.
     let key = check.blake3.as_str();
+    // The intrinsic size: kept, else from this read's pre-pass (with the faces: the raster is
+    // drawn from the same read).
+    let mut read_now: Option<(Vec<u8>, Faces)> = None;
     let intrinsic = match s.intrinsic.iter().find(|(k, _)| k == key) {
         Some(&(_, size)) => size,
         None => {
-            let bytes = read(asset, ctx)?;
-            if blake3::hash(&bytes).to_hex().as_str() != check.blake3 {
-                return Err(unchecked(&src.asset, "otherBytes"));
-            }
-            let size = sanitise(&bytes).map_err(issue)?.size;
+            let bytes = read_checked(asset, ctx, key, &src.asset)?;
+            let faces = faces_of(ctx.fonts.bytes(), &named);
+            let size = prepare(&bytes, &faces).map_err(issue)?.size;
             if s.intrinsic.len() == SIZES_KEPT {
                 s.intrinsic.remove(0);
             }
             s.intrinsic.push((key.to_string(), size));
-            read_now = Some(bytes);
+            read_now = Some((bytes, faces));
             size
         }
     };
@@ -199,32 +291,35 @@ pub(super) fn picture<'a>(
         size.width.min(check.raster.width),
         size.height.min(check.raster.height),
     );
-    let cached = s
-        .rasters
-        .iter()
-        .position(|r| r.blake3 == key && r.size == size);
+    // A cached raster of these bytes and size, drawn with every face named.
+    let cached = s.rasters.iter().position(|r| {
+        r.blake3 == key && r.size == size && r.named == named && r.faces.len() == named.len()
+    });
     let raster = match cached {
         Some(i) => s.rasters.remove(i),
         None => {
-            let bytes = match read_now {
-                Some(b) => b,
+            let (bytes, faces) = match read_now {
+                Some(read) => read,
                 None => {
-                    let b = read(asset, ctx)?;
-                    if blake3::hash(&b).to_hex().as_str() != check.blake3 {
-                        return Err(unchecked(&src.asset, "otherBytes"));
-                    }
-                    sanitise(&b).map_err(issue)?;
-                    b
+                    let b = read_checked(asset, ctx, key, &src.asset)?;
+                    let faces = faces_of(ctx.fonts.bytes(), &named);
+                    prepare(&b, &faces).map_err(issue)?;
+                    (b, faces)
                 }
             };
-            let (rgba, _) = draw(&bytes, size, &NoFonts, &[]).map_err(issue)?;
+            let (rgba, families) = draw(&bytes, size, &faces).map_err(issue)?;
             Raster {
                 blake3: key.to_string(),
                 size,
+                faces: faces.loaded().to_vec(),
+                named,
+                families,
                 rgba,
             }
         }
     };
+    let notes = text_issues(&src.asset, &raster.families, &raster.faces, ctx.project);
+    s.notes = Some((l.item.clone(), notes));
     s.rasters.insert(0, raster);
     let mut kept = 0;
     s.rasters.retain(|r| {

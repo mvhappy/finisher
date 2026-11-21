@@ -12182,7 +12182,24 @@ export interface SvgCheckParams {
    * The BLAKE3 (hex) of the whole input, as the host staged it.
    */
   blake3: string;
+  /**
+   * The faces the text is converted with, each font file in [`svg_check_font`] (the job's
+   * grant): the check refuses (`JOB_INPUT_INVALID`) a file missing or not of its SHA-256,
+   * never converting with fewer. None: text lays out nothing. Part of the verdict's key.
+   */
+  faces?: SvgFace[];
   fingerprint: string;
+}
+/**
+ * A face an SVG's text is converted with: a pinned font file, by its SHA-256 (64 lowercase hex
+ * digits), and the face's index in it. Lists of faces are sorted and without duplicates.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SvgFace".
+ */
+export interface SvgFace {
+  face: number;
+  sha256: string;
 }
 /**
  * What a passing check answers.
@@ -12195,6 +12212,11 @@ export interface SvgCheckResult {
    * BLAKE3 of the bytes checked (hex): a look draws only these bytes.
    */
   blake3: string;
+  /**
+   * The faces the text was converted with (the params', sorted): what a look's listing of
+   * this pass names ([`SvgChecked::faces`]).
+   */
+  faces?: SvgFace[];
   fingerprint: string;
   /**
    * The font families usvg asked for (`svgFonts`), sorted.
@@ -12228,6 +12250,12 @@ export interface SvgCheckResult {
  */
 export interface SvgChecked {
   blake3: string;
+  /**
+   * The faces the check converted with ([`SvgCheckResult::faces`]): the look converts with
+   * those of them the project pins, never another (a pinned family whose faces are not here
+   * draws nothing, a part skip `LAYER_UNAVAILABLE {reason: svgUnchecked, why: otherFaces}`).
+   */
+  faces?: SvgFace[];
   fingerprint: string;
   /**
    * The raster the check drew: a look's raster is at most this on each axis.
