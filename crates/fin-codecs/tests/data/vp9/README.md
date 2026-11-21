@@ -27,3 +27,9 @@ the output of libvpx's own decoder. They are the VP9 T3 reference where libvpx i
 
 Total size: under 1 MiB (budget 2 MiB, checked by the test). Real footage stays in
 `FIN_MEDIA_FIXTURES`.
+
+`MANIFEST.json` lists every `.webm` here with its source URL, licence (`BSD-3-Clause`, licensor
+libvpx (WebM project)), SHA-256 and byte size. This is the one folder where media may be committed
+(owner decision 2026-11-19): `scripts/check-eval-fixtures.mjs` (in `pnpm gates`) refuses a media
+file without a matching entry, one over **256 KiB**, and the folder over **2 MiB** in total. Adding
+a vector means adding its line to `SHA1SUMS` and its entry to `MANIFEST.json`.

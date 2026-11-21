@@ -16,7 +16,10 @@
 //!
 //! - `mediaProxyPlan` (`proxy.rs`, 6B-1 Task 14): a proxy's cache key, before its job.
 //! - `mediaThumbsPlan` (`thumbs.rs`, 6B-1 Task 15): the same for thumbnails and filmstrips.
+//! - `mediaFramesPlan`, `mediaFeedGpu` (`frames.rs`, 6B-2 Task 16): the same for analysis frame
+//!   feeds, and the feed identity of the report's GPU.
 //! - `mediaPcmPlan` (`pcm.rs`, 6C Task 18): the same for the `pcm48` and `pcm16m` feeds.
+//! - `mediaPreviewFramesPlan` (`preview.rs`, 6F Task 19): the same for one preview frame.
 //! - `Engine::prepare_listen_job` (`listen.rs`, 6C Task 21): the inputs of a `media.listen`.
 //! - `Engine::matte_source` and `Engine::prepare_matte_job` (`matte_job.rs`, 6D Task 17): a
 //!   matte's shape, and the inputs of a `media.matteEncode` (the source's table, the chunks).
@@ -39,12 +42,14 @@ mod asset_job;
 pub mod cache;
 pub mod export_check;
 mod facts;
+pub mod frames;
 mod inputs;
 pub mod listen;
 mod locate;
 pub mod matte_job;
 mod matte_stage;
 pub mod pcm;
+pub mod preview;
 pub mod proxy;
 pub mod render;
 pub mod render_facts;

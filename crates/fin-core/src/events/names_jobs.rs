@@ -43,14 +43,17 @@ pub static JOB_KINDS: NameTable = NameTable::new(
         "media.probeDeep",
         "media.proxy",
         "media.thumbs",
+        "media.frames",
         "media.pcm",
         "media.waveform",
         "media.listen",
         "media.shaderCache",
         "media.svgCheck",
+        "media.templateCheck",
         "media.matteEncode",
         "media.testMatteProducer",
         "media.render",
+        "media.previewFrames",
     ],
 );
 

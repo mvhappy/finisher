@@ -3,7 +3,8 @@
 //! rasterises it at the ladder size of its effective scale, and hands the raster to the
 //! compositor; the frame is within T1 of the CPU reference over the same raster. A file the
 //! sanitiser refuses is the layer's skip, never drawn, and so is one with no passing check
-//! (`LAYER_UNAVAILABLE {reason: svgUnchecked}`).
+//! (`LAYER_UNAVAILABLE {reason: svgUnchecked}`). `--replay --reference` draws the same job
+//! directory with the CPU reference (6D Task 25).
 // Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
@@ -261,17 +262,18 @@ fn unsafe_svg_is_the_layers_skip() {
     assert!(rgba.as_chunks::<4>().0.iter().all(|p| p[..3] == [0, 0, 0]));
 }
 
-/// An SVG with no passing check is never converted at look: skipped `svgUnchecked`
-/// (retryable), whether the list does not name it or names other bytes.
+/// An SVG with no passing check is never converted at look: skipped `svgUnchecked`, whether the
+/// list does not name it (retryable: the host starts a check) or names other bytes (not: the
+/// host keeps listing that pass until the fingerprint changes, #282).
 #[test]
 fn unchecked_svg_is_skipped_at_look() {
     if !gpu_or_skip("unchecked_svg_is_skipped_at_look") {
         return;
     }
     let fx = Svg::new(LOGO);
-    for (bytes, why) in [
-        (None, "noVerdict"),
-        (Some(&b"other bytes"[..]), "otherBytes"),
+    for (bytes, why, retryable) in [
+        (None, "noVerdict", true),
+        (Some(&b"other bytes"[..]), "otherBytes", false),
     ] {
         let job = fx.job();
         fx.checked(&job, bytes);
@@ -280,8 +282,171 @@ fn unchecked_svg_is_skipped_at_look() {
         assert_eq!(skip[0]["code"], "LAYER_UNAVAILABLE", "{skip}");
         assert_eq!(skip[0]["details"]["reason"], "svgUnchecked", "{skip}");
         assert_eq!(skip[0]["details"]["why"], why, "{skip}");
-        assert_eq!(skip[0]["details"]["retryable"], true, "{skip}");
+        assert_eq!(skip[0]["details"]["retryable"], retryable, "{skip}");
         assert!(rgba.as_chunks::<4>().0.iter().all(|p| p[..3] == [0, 0, 0]));
+    }
+}
+
+/// `--replay --reference` (6D Task 25, the e2e `layers` scenario's oracle): the job
+/// directory's look drawn by the CPU reference over the worker's own pictures. No GPU is opened
+/// (`FIN_GPU` names none), the SVG is drawn (`in/svg-checks.json` is granted as a host grants
+/// it), and the PNG is the reference's frame over the same raster, bit for bit.
+#[test]
+fn replay_reference_is_the_cpu_reference() {
+    let fx = Svg::new(LOGO);
+    let job = fx.job();
+    std::fs::write(
+        job.path("in/params.json"),
+        serde_json::to_vec(&fx.params()).unwrap(),
+    )
+    .unwrap();
+    let out = std::process::Command::new(support::BIN)
+        .args(["media", "--replay", job.dir.path().to_str().unwrap()])
+        .args(["--originals-anywhere", "--reference"])
+        .env_clear()
+        .env("FIN_GPU", "none")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let answer: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let res: LookResult = serde_json::from_value(answer["result"].clone()).unwrap();
+    assert!(res.skipped.is_empty(), "{:?}", res.skipped);
+    assert_eq!(
+        [
+            res.adapter.backend.as_str(),
+            res.adapter.device_type.as_str()
+        ],
+        ["reference", "cpu"]
+    );
+    let (size, rgba) = read_png(&job.out().join(&res.frames[0].file));
+    assert_eq!(size, OUT);
+    let raster = fin_graphics::svg::raster_size(Size::new(64, 32), 10.0);
+    let tree = fin_graphics::svg::load(LOGO.as_bytes(), &NoFonts, &[]).unwrap();
+    let mut src = Raster(fin_graphics::svg::raster(&tree, raster).unwrap(), raster);
+    let reference = fin_compositor::reference::render(&fx.plan(), &mut src, OUT).rgba8;
+    assert!(
+        rgba == reference,
+        "the replayed frame is not the reference's"
+    );
+}
+
+/// A replay trusts nothing in its directory (review of 6D Task 25, S1): without `--reference`
+/// or `--trust-checks` the directory's `in/svg-checks.json` is not granted, so its SVG is never
+/// converted (`LAYER_UNAVAILABLE {reason: svgUnchecked}`), however the file vouches for it; with
+/// `--trust-checks` it is drawn.
+#[test]
+fn replay_grants_checks_only_when_trusted() {
+    if !gpu_or_skip("replay_grants_checks_only_when_trusted") {
+        return;
+    }
+    let fx = Svg::new(LOGO);
+    for (flags, drawn) in [(&[][..], false), (&["--trust-checks"][..], true)] {
+        let job = fx.job();
+        std::fs::write(
+            job.path("in/params.json"),
+            serde_json::to_vec(&fx.params()).unwrap(),
+        )
+        .unwrap();
+        let out = std::process::Command::new(support::BIN)
+            .args(["media", "--replay", job.dir.path().to_str().unwrap()])
+            .arg("--originals-anywhere")
+            .args(flags)
+            .env_clear()
+            .envs(worker_env())
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{flags:?}: {} {}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let answer: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let res: LookResult = serde_json::from_value(answer["result"].clone()).unwrap();
+        if drawn {
+            assert!(res.skipped.is_empty(), "{flags:?}: {:?}", res.skipped);
+        } else {
+            let skip = serde_json::to_value(&res.skipped).unwrap();
+            assert_eq!(skip[0]["code"], "LAYER_UNAVAILABLE", "{skip}");
+            assert_eq!(skip[0]["details"]["reason"], "svgUnchecked", "{skip}");
+        }
+    }
+}
+
+/// A replay of the job directory `job` with `flags`, `FIN_GPU` naming no GPU: its answer.
+fn replay_without_gpu(fx: &Svg, job: &Job, flags: &[&str]) -> Value {
+    std::fs::write(
+        job.path("in/params.json"),
+        serde_json::to_vec(&fx.params()).unwrap(),
+    )
+    .unwrap();
+    let out = std::process::Command::new(support::BIN)
+        .args(["media", "--replay", job.dir.path().to_str().unwrap()])
+        .arg("--originals-anywhere")
+        .args(flags)
+        .env_clear()
+        .env("FIN_GPU", "none")
+        .output()
+        .unwrap();
+    let answer: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+        panic!(
+            "{flags:?}: {e}: {} {}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+    });
+    let code = if answer.get("result").is_some() { 0 } else { 1 };
+    assert_eq!(out.status.code(), Some(code), "{flags:?}: {answer}");
+    answer
+}
+
+/// [`replay_grants_checks_only_when_trusted`] without a GPU (#282), for both check files: a
+/// truncated `in/svg-checks.json` or `in/template-checks.json` is never read by default (the
+/// look goes on to open the GPU, which `FIN_GPU=none` refuses), and is the look's
+/// `JOB_INPUT_INVALID` naming that file with `--trust-checks`, before any GPU is opened.
+#[test]
+fn replay_reads_check_files_only_when_trusted_without_gpu() {
+    let fx = Svg::new(LOGO);
+    for file in ["in/svg-checks.json", "in/template-checks.json"] {
+        for (flags, read) in [(&[][..], false), (&["--trust-checks"][..], true)] {
+            let job = fx.job();
+            std::fs::write(job.path(file), br#"{"version": 1, "che"#).unwrap();
+            let answer = replay_without_gpu(&fx, &job, flags);
+            let error = &answer["error"];
+            let names_it = error["code"] == "JOB_INPUT_INVALID" && error["details"]["file"] == file;
+            assert_eq!(names_it, read, "{file} {flags:?}: {answer}");
+            assert!(error.is_object(), "{file} {flags:?}: {answer}");
+            if !read {
+                // Past the check files: the GPU refusal, not an earlier input error.
+                assert_eq!(error["code"], "GPU_UNAVAILABLE", "{file}: {answer}");
+            }
+        }
+    }
+}
+
+/// `--replay --reference` (no GPU) skips an SVG with no passing check of its bytes as a look
+/// does (`unchecked_svg_is_skipped_at_look`): `noVerdict` retryable, `otherBytes` not (#282).
+#[test]
+fn replay_reference_skips_unchecked_svg() {
+    let fx = Svg::new(LOGO);
+    for (bytes, why, retryable) in [
+        (None, "noVerdict", true),
+        (Some(&b"other bytes"[..]), "otherBytes", false),
+    ] {
+        let job = fx.job();
+        fx.checked(&job, bytes);
+        let answer = replay_without_gpu(&fx, &job, &["--reference"]);
+        let res: LookResult = serde_json::from_value(answer["result"].clone()).unwrap();
+        let skip = serde_json::to_value(&res.skipped).unwrap();
+        assert_eq!(skip[0]["code"], "LAYER_UNAVAILABLE", "{skip}");
+        assert_eq!(skip[0]["details"]["reason"], "svgUnchecked", "{skip}");
+        assert_eq!(skip[0]["details"]["why"], why, "{skip}");
+        assert_eq!(skip[0]["details"]["retryable"], retryable, "{skip}");
     }
 }
 

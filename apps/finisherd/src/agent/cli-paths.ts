@@ -242,7 +242,7 @@ const field = (input: unknown, key: string): unknown => (input !== null && typeo
  * wildcard segment), absolute or resolved against `base`, spelled as a path; null where it
  * cannot be bounded (`..` at or after a wildcard segment, a NUL) or does not normalise: deny.
  */
-function globRoot(pattern: string, base: string, cwd: string, home: string | undefined, env: PathEnv): Spelled | null {
+export function globRoot(pattern: string, base: string, cwd: string, home: string | undefined, env: PathEnv): Spelled | null {
   const t = pattern.trim();
   if (t === "") return spell(base, cwd, home, env);
   const segments = t.split(env.platform === "win32" ? /[\\/]+/ : /\/+/);

@@ -4,6 +4,10 @@
     "reason": "The test overlay reads its own .fin-fake.json and appends to its open log by path (test-hooks builds only; never a library file)."
   },
   {
+    "path": "crates/fin-media/src/frames/gpu.rs",
+    "reason": "Reads macOS's /System/Library/CoreServices/SystemVersion.plist (the OS build a frame feed's GPU identity carries), never a library or project path."
+  },
+  {
     "path": "crates/fin-library/src/volume/linux.rs",
     "reason": "Reads /proc/self/mountinfo, which is never under a library root."
   },
@@ -53,7 +57,7 @@
   },
   {
     "path": "crates/fin-node/src/svg_stage.rs",
-    "reason": "Writes the SVG bytes a probe read to a staging file under the server's own data (finisherd's tmp/svg-check/), never a library path."
+    "reason": "Writes the SVG or template bytes a probe read to a staging file under the server's own data (finisherd's tmp/svg-check/, tmp/template-check/) and hashes that file (stagedBlake3), never a library path."
   },
   {
     "path": "crates/fin-node/src/test_hooks.rs",
@@ -144,6 +148,10 @@
     "reason": "Canonicalises the server data directory to key the one ACL broker per server (plan 7C Task 10)."
   },
   {
+    "path": "crates/fin-node/src/peer.rs",
+    "reason": "Reads /proc/<pid>/stat for a process's parent and start time (the agent-process check, Task AM-Q6); never a library path."
+  },
+  {
     "path": "crates/fin-node/tests/acl_broker.rs",
     "reason": "Tests build and inspect temporary trees and the broker's log by path; none is a library reader."
   },
@@ -194,6 +202,14 @@
   {
     "path": "crates/fin-node/tests/media_cache_pcm.rs",
     "reason": "Tests build and inspect temporary cache trees by path; none is a library reader."
+  },
+  {
+    "path": "crates/fin-node/src/models",
+    "reason": "The model store's own directories under server data (plugins/models/), never a library path."
+  },
+  {
+    "path": "crates/fin-node/tests/models.rs",
+    "reason": "Tests build and inspect temporary trees by path; none is a library reader."
   },
   {
     "path": "crates/fin-workers/src/media/listen_tests.rs",

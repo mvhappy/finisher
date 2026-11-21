@@ -16,15 +16,17 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 
 mod audio;
+pub mod create;
 #[cfg(feature = "fixtures")]
 pub mod fixtures;
 mod font;
 mod gate;
 mod image;
-mod lottie;
+pub mod lottie;
 mod lut;
 mod ogg_opus;
 mod open;
+pub mod read;
 pub mod svg;
 mod table;
 mod wav;
@@ -436,7 +438,7 @@ fn probe_kind<R: Read + Seek + Send + Sync>(
                 },
             )
         }
-        Sniffed::Zip => lottie::probe(file, size, path),
+        Sniffed::Zip => lottie::probe_staged(file, size, path, stage),
         Sniffed::Font(format) => font::probe(file, size, format, path),
         Sniffed::Woff => Err(unsupported(path, "WOFF and WOFF2 fonts are not supported")),
         Sniffed::Text => probe_text(file, size, path, stage),

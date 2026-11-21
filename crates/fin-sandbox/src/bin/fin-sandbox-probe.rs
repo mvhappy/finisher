@@ -18,7 +18,8 @@
 //!   `open-tree <dir> <rel>` (a clone of the mounts at `dir`, then `connect` to `rel` in it),
 //!   `unshare-user` (a nested user namespace), `fork` (a child that exits at once),
 //!   `setsid-child <file>` (a child in a session of its own that says its pid in `file` and
-//!   sleeps, left behind); macOS only:
+//!   sleeps, left behind); Linux only: the seccomp attempts of `probe/seccomp_linux.rs`
+//!   (`socket`, `socketpair`, `sys <name>`); macOS only:
 //!   `mach-lookup <service>` (`bootstrap_look_up`; a refusal is reported as `EPERM`),
 //!   `shm-open <name>` (read-only), `sysctl <name>`, `system-socket` (`PF_SYSTEM`),
 //!   `signal-self`.
@@ -58,6 +59,10 @@ mod probe {
     use std::path::Path;
 
     use fin_sandbox::SandboxPolicy;
+
+    #[cfg(target_os = "linux")]
+    #[path = "seccomp_linux.rs"]
+    mod seccomp_linux;
 
     /// A Landlock ABI (`--abi`, Linux).
     #[cfg_attr(target_os = "macos", allow(dead_code))]
@@ -421,6 +426,11 @@ mod probe {
                 .unwrap_or_else(|| usage(&format!("{op} needs {i} argument(s)")))
         };
         let port = |i: usize| -> u16 { a(i).parse().unwrap_or_else(|_| usage("a port")) };
+        #[cfg(target_os = "linux")]
+        if let Some(r) = seccomp_linux::attempt(op, &|i| args.get(i).cloned().unwrap_or_default()) {
+            let errno = r.err();
+            return serde_json::json!({ "op": op, "errno": errno }).to_string();
+        }
         // SAFETY: each arm is a plain syscall on valid C strings.
         let r = unsafe {
             match op {

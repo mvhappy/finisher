@@ -1306,10 +1306,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "fin-eval"
+version = "0.0.0"
+dependencies = [
+ "fin-core",
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "fin-fetch"
+version = "0.0.0"
+dependencies = [
+ "fin-core",
+ "fin-fetch",
+ "rcgen",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "ureq",
+]
+
+[[package]]
 name = "fin-fonts"
 version = "0.0.0"
 dependencies = [
  "fin-core",
+ "fin-fetch",
  "fin-fonts",
  "fin-testfonts",
  "fin-text",
@@ -1319,7 +1345,6 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "tempfile",
- "ureq",
  "zip",
 ]
 
@@ -1328,17 +1353,20 @@ name = "fin-graphics"
 version = "0.0.0"
 dependencies = [
  "blake3",
+ "fin-captions",
  "fin-core",
  "fin-graphics",
  "fin-media",
  "fin-testfonts",
  "fin-text",
+ "fin-thorvg-sys",
  "image-webp",
  "imagesize",
  "kamadak-exif",
  "memchr",
  "png",
  "resvg",
+ "serde",
  "serde_json",
  "sha2 0.11.1",
  "simplecss",
@@ -1429,6 +1457,7 @@ dependencies = [
  "blake3",
  "fin-container",
  "fin-core",
+ "fin-fetch",
  "fin-fonts",
  "fin-jobhost",
  "fin-jobs",
@@ -1453,10 +1482,12 @@ dependencies = [
  "ring",
  "rqrr",
  "rusqlite",
+ "rustls",
  "secret-service",
  "semver",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "tempfile",
  "windows-sys 0.61.2",
 ]
@@ -1510,8 +1541,10 @@ dependencies = [
  "fin-plugin-api",
  "fin-plugin-sdk",
  "fin-shm",
+ "quote",
  "serde",
  "serde_json",
+ "syn 2.0.119",
  "tempfile",
 ]
 
@@ -1601,6 +1634,7 @@ dependencies = [
  "libc",
  "proptest",
  "schemars",
+ "seccompiler",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -1724,6 +1758,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "fin-thorvg-sys"
+version = "0.0.0"
+dependencies = [
+ "blake3",
+ "cc",
+ "serde_json",
+]
+
+[[package]]
+name = "fin-wasm"
+version = "0.0.0"
+dependencies = [
+ "blake3",
+ "fin-audio",
+ "fin-captions",
+ "fin-codecs",
+ "fin-compositor",
+ "fin-container",
+ "fin-core",
+ "fin-fonts",
+ "fin-graphics",
+ "fin-media",
+ "fin-store",
+ "fin-testfonts",
+ "fin-text",
+ "js-sys",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+]
+
+[[package]]
 name = "fin-workers"
 version = "0.0.0"
 dependencies = [
@@ -1746,6 +1816,7 @@ dependencies = [
  "fin-testfonts",
  "fin-text",
  "fin-workers",
+ "image-webp",
  "libc",
  "png",
  "serde",
@@ -3896,6 +3967,15 @@ name = "scopeguard"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
+
+[[package]]
+name = "seccompiler"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a4ae55de56877481d112a559bbc12667635fdaf5e005712fd4e2b2fa50ffc884"
+dependencies = [
+ "libc",
+]
 
 [[package]]
 name = "secret-service"

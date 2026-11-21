@@ -480,6 +480,9 @@ export type Op =
   | (AssetReprobe & {
       op: "asset.reprobe";
     })
+  | (AssetUpdate & {
+      op: "asset.update";
+    })
   | (TrackRestore & {
       op: "track.restore";
     })
@@ -723,6 +726,34 @@ export type TransitionKind = "crossfade" | "dissolve";
  */
 export type TrackKind = "video" | "audio" | "caption";
 /**
+ * What an asset is: `media` (video and/or audio; every pre-4C asset), `image`, `svg`,
+ * `lottieTemplate` (a dotLottie template with replaceable slots), `font`, `lut` (a `.cube`
+ * colour lookup table), or `matte` (schema 7: a greyscale video whose luma is a mask's alpha,
+ * carrying `duration` and `video` like `media`; sub-project 6 spec §11.3).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AssetKind".
+ */
+export type AssetKind = "media" | "image" | "svg" | "lottieTemplate" | "font" | "lut" | "matte";
+/**
+ * Where a pinned file comes from: a catalog entry's style (at the catalog version that
+ * pinned it), or an imported font asset.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FontSource".
+ */
+export type FontSource =
+  | {
+      catalog: string;
+      entry: string;
+      style: string;
+      type: "catalog";
+    }
+  | {
+      asset: string;
+      type: "asset";
+    };
+/**
  * One item on a track. On the wire the body's `kind` and fields and the common fields sit
  * next to `id`, `start` and `duration` (both are flattened).
  *
@@ -838,24 +869,6 @@ export type Item1 =
       kind: "nested";
       sourceIn: Rational;
       timeline: string;
-    };
-/**
- * Where a pinned file comes from: a catalog entry's style (at the catalog version that
- * pinned it), or an imported font asset.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "FontSource".
- */
-export type FontSource =
-  | {
-      catalog: string;
-      entry: string;
-      style: string;
-      type: "catalog";
-    }
-  | {
-      asset: string;
-      type: "asset";
     };
 /**
  * An edit intent (content `txIntent`): the transactions as committed (an edit's one tx, or a
@@ -1204,16 +1217,6 @@ export type ChangeKind = "added" | "removed" | "updated";
  */
 export type EntityKind =
   "asset" | "track" | "timeline" | "item" | "transition" | "link" | "marker" | "bin" | "effect" | "style" | "font";
-/**
- * What an asset is: `media` (video and/or audio; every pre-4C asset), `image`, `svg`,
- * `lottieTemplate` (a dotLottie template with replaceable slots), `font`, `lut` (a `.cube`
- * colour lookup table), or `matte` (schema 7: a greyscale video whose luma is a mask's alpha,
- * carrying `duration` and `video` like `media`; sub-project 6 spec §11.3).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "AssetKind".
- */
-export type AssetKind = "media" | "image" | "svg" | "lottieTemplate" | "font" | "lut" | "matte";
 /**
  * How a caption's words animate (schema 7, plan 6D Decision 19): `none`, `pop` (the spoken
  * word bumps in scale), `karaoke` (spoken words take the highlight), `fade` (each word fades
@@ -2002,6 +2005,13 @@ export type ExportConfine = "project";
  */
 export type RenderPurpose = "export" | "qaRender";
 /**
+ * A feed's pixels.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FeedFormat".
+ */
+export type FeedFormat = "rgb8" | "gray8";
+/**
  * A catalog file's state in this server (Decision 34).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -2084,6 +2094,28 @@ export type ItemKind = "clip" | "caption" | "graphic" | "image" | "adjustment" |
  * via the `definition` "Role".
  */
 export type Role = "out" | "in";
+/**
+ * Which frames a feed holds ([`crate::frames`]' sampling rules).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FramesSample".
+ */
+export type FramesSample =
+  | {
+      times: {
+        times: Rational[];
+      };
+    }
+  | {
+      stride: {
+        everyFrames: number;
+      };
+    }
+  | {
+      rate: {
+        fps: Rational;
+      };
+    };
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "FsAccess".
@@ -2672,6 +2704,14 @@ export type MarkSet = "words" | "segments" | "silences" | "fillers";
  */
 export type WorkerSandbox = "none" | "landlock" | "worker";
 /**
+ * Where a model stands: being downloaded, being hashed, usable, or failed (its files deleted,
+ * fetched again by the next trigger).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ModelState".
+ */
+export type ModelState = "fetching" | "verifying" | "ready" | "failed";
+/**
  * The state of an asset's original file, as the worker's opener would find it.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -2773,6 +2813,64 @@ export type ParamType =
       type: "assetRef";
     };
 /**
+ * The kinds of entity a patch upserts or removes, in the order a patch lists them.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PatchKind".
+ */
+export type PatchKind = "asset" | "bin" | "style" | "timeline" | "track" | "item";
+/**
+ * What a record does (spec §4.2). Sub-project 4A writes only edits; 4B adds the rest up to
+ * `branchSet`; 5E adds `drop` (durable rejections, sub-project 5 spec §8.3).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RecordKind".
+ */
+export type RecordKind =
+  "edit" | "undo" | "redo" | "merge" | "cherryPick" | "revert" | "checkpoint" | "branch" | "branchSet" | "drop";
+/**
+ * One entity's whole value after a change, tagged by `kind`. An item names its track, a track
+ * its timeline; a track lists its items and a timeline its tracks by id, in order.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Upsert".
+ */
+export type Upsert =
+  | {
+      id: string;
+      kind: "asset";
+      value: Asset;
+    }
+  | {
+      id: string;
+      kind: "bin";
+      value: Bin;
+    }
+  | {
+      id: string;
+      kind: "style";
+      value: CaptionStyle;
+    }
+  | {
+      id: string;
+      kind: "timeline";
+      tracks: string[];
+      value: PatchTimeline;
+    }
+  | {
+      id: string;
+      items: string[];
+      kind: "track";
+      timeline: string;
+      value: PatchTrack;
+    }
+  | {
+      id: string;
+      kind: "item";
+      track: string;
+      value: Item;
+    };
+/**
  * A feed's channels: one, or two interleaved `L R`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -2843,15 +2941,6 @@ export type PurgeSelector =
   | {
       before: number;
     };
-/**
- * What a record does (spec §4.2). Sub-project 4A writes only edits; 4B adds the rest up to
- * `branchSet`; 5E adds `drop` (durable rejections, sub-project 5 spec §8.3).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "RecordKind".
- */
-export type RecordKind =
-  "edit" | "undo" | "redo" | "merge" | "cherryPick" | "revert" | "checkpoint" | "branch" | "branchSet" | "drop";
 /**
  * A root's state (Decision 17): `online` carries the identity measured now (its key may
  * differ from the stored one when the change was confirmed harmless); every other state
@@ -4348,6 +4437,60 @@ export interface AssetReprobe {
   video?: VideoInfo;
 }
 /**
+ * `asset.update`: asset `id` now points at `path` with what probing it found.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AssetUpdate".
+ */
+export interface AssetUpdate {
+  audio?: AudioInfo;
+  duration?: Rational;
+  fingerprint: string;
+  font?: FontFile;
+  id: string;
+  image?: ImageInfo;
+  /**
+   * What the new file probed as; it must be the asset's kind (`kindChanged`).
+   */
+  kind: AssetKind;
+  lottie?: LottieInfo;
+  lut?: LutInfo;
+  path: string;
+  /**
+   * Internal (an inverse's): the font pins to put back as they were, by key.
+   */
+  pins?: {
+    [k: string]: FontPin;
+  };
+  video?: VideoInfo;
+}
+/**
+ * One face of one exact file: `face` is the index inside a collection (0 for a single font).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FontPin".
+ */
+export interface FontPin {
+  face: number;
+  family: string;
+  format: FontFormat;
+  italic: boolean;
+  /**
+   * ISO 15924 script codes the face covers (as `fin_text::font_info` reports them).
+   */
+  scripts: string[];
+  /**
+   * The whole file's SHA-256, 64 lowercase hex digits.
+   */
+  sha256: string;
+  /**
+   * The file's size in bytes.
+   */
+  size: number;
+  source: FontSource;
+  weight: number;
+}
+/**
  * `track.restore` (internal): puts `track` back on `timeline` at `index`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -4712,32 +4855,6 @@ export interface FontPinOp {
   fallback?: number;
   key: string;
   pin: FontPin;
-}
-/**
- * One face of one exact file: `face` is the index inside a collection (0 for a single font).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "FontPin".
- */
-export interface FontPin {
-  face: number;
-  family: string;
-  format: FontFormat;
-  italic: boolean;
-  /**
-   * ISO 15924 script codes the face covers (as `fin_text::font_info` reports them).
-   */
-  scripts: string[];
-  /**
-   * The whole file's SHA-256, 64 lowercase hex digits.
-   */
-  sha256: string;
-  /**
-   * The file's size in bytes.
-   */
-  size: number;
-  source: FontSource;
-  weight: number;
 }
 /**
  * `font.unpin`: drops pin `key`.
@@ -6447,6 +6564,10 @@ export interface CaptionPlan {
  * `0..max_width` (on either side) or there are more lines than `max_lines`. `missing` lists the code points no face maps (ascending);
  * `faces` the sha256s whose glyphs the layout uses, in request order.
  *
+ * A text with more lines than `max_lines` is laid out to `max_lines + 1` lines only: the
+ * words after them are not laid out (each a zero box at `x` 0 on line `lines.len()`, one past
+ * the last), and `width`, `height`, `missing` and `faces` are those of the lines laid out.
+ *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "TextLayout".
  */
@@ -7013,6 +7134,16 @@ export interface Ctx {
   txId?: IdRef;
 }
 /**
+ * The backend that decoded the original, and its class.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "DecoderUsed".
+ */
+export interface DecoderUsed {
+  backend: string;
+  class: VendorClass;
+}
+/**
  * Where the export would be written and the room there (Decision 17; `finisherd` checks the
  * rules and measures the volumes).
  *
@@ -7194,6 +7325,57 @@ export interface DolbyVision {
   rpu: boolean;
 }
 /**
+ * [`Store::drop_many`]'s answer: the group's `drop` records on the target, in order (planned
+ * and rolled back for a dry run); a retry answers the stored ones.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "DropManyReport".
+ */
+export interface DropManyReport {
+  committed: CommittedTx[];
+  groupId: string;
+}
+/**
+ * [`Store::drop_many`]'s request (finisherd's `dropMany`, internal).
+ *
+ * - `tx_id`: the idempotency key, the group id; the records are `<groupId>-<n>` and the
+ *   store dedupes on `<groupId>-1`;
+ * - `author`: the records' author;
+ * - `from`, `into`: branch references, as [`crate::DropReq`]'s;
+ * - `drops`, `undrops`: origin roots, as [`crate::DropReq`]'s, at most
+ *   [`MAX_DROP_GROUP_IDS`] together; sorted and deduplicated, drops first, then cut into
+ *   records of at most `MAX_DROP_IDS` ids;
+ * - `dry_run`: plan against the local database and keep nothing, on a follower too;
+ * - `args_hash`: the command input's hash over the whole request (required), stored on
+ *   every record's intent;
+ * - `source_generation`: as [`crate::DropReq`]'s, checked once for the whole group.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "DropManyReq".
+ */
+export interface DropManyReq {
+  argsHash: string;
+  author: string;
+  drops?: string[];
+  dryRun?: boolean;
+  from: string;
+  into: string;
+  sourceGeneration?: Generation;
+  txId: string;
+  undrops?: string[];
+}
+/**
+ * A branch generation as a caller holds it: the database's incarnation and the branch's
+ * rewind count in it (module docs).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Generation".
+ */
+export interface Generation {
+  incarnation: string;
+  n: number;
+}
+/**
  * [`Store::drop`](crate::Store::drop)'s request (`history.drop`, plan 5E Decision 5).
  *
  * - `tx_id`: the idempotency key, the `drop` record's txId;
@@ -7204,7 +7386,11 @@ export interface DolbyVision {
  *   point with `into`, at least one in all; sorted and deduplicated at write;
  * - `dry_run`: plan against the local database and keep nothing, on a follower too;
  * - `args_hash`: the command input's hash, stored on the record's intent; a retry of the
- *   txId with another hash is `IDEM_KEY_REUSED`.
+ *   txId with another hash is `IDEM_KEY_REUSED`;
+ * - `source_generation`: the generation of `from` the caller planned at (a review plan's
+ *   `source.generation`, #355): any rewind of `from` since is `HISTORY_REWOUND` and nothing is
+ *   written (`history::check` from `u64::MAX`). A retry of a written txId answers from the log
+ *   whatever it says.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "DropReq".
@@ -7216,6 +7402,7 @@ export interface DropReq {
   dryRun?: boolean;
   from: string;
   into: string;
+  sourceGeneration?: Generation;
   txId: string;
   undrops?: string[];
 }
@@ -7976,6 +8163,72 @@ export interface ReportVideo {
   profile: Profile;
 }
 /**
+ * A feed's colour: always Rec.709 primaries, sRGB-encoded, full range (Decision 13).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FeedColour".
+ */
+export interface FeedColour {
+  primaries: Primaries;
+  range: Range;
+  transfer: Transfer;
+}
+/**
+ * The GPU a feed is computed on (module docs): the adapter's backend, name and PCI ids,
+ * whether it is a CPU adapter, and its driver's identity. Software adapters (lavapipe, WARP)
+ * have one too.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FeedGpu".
+ */
+export interface FeedGpu {
+  backend: string;
+  device: number;
+  /**
+   * 16 lower-case hex digits: the compositor's driver identity, or for an adapter without
+   * driver strings the digest of its backend, name and OS build (module docs).
+   */
+  driverId: string;
+  /**
+   * The adapter's name as the backend reports it.
+   */
+  name: string;
+  software: boolean;
+  vendor: number;
+}
+/**
+ * `feed.json` (module docs of [`crate::frames`]): the facts of a feed a reader needs.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FeedMeta".
+ */
+export interface FeedMeta {
+  /**
+   * Frames in every chunk but the last.
+   */
+  chunkFrames: number;
+  colour: FeedColour;
+  decoder: DecoderUsed;
+  format: FeedFormat;
+  frames: number;
+  gpu: FeedGpu;
+  height: number;
+  /**
+   * Requested times not shown from inside the video ([`crate::frames::out_of_range`]).
+   */
+  outOfRange: number;
+  /**
+   * The source's rotation, applied to every frame (frames are upright).
+   */
+  rotationApplied: Rotation;
+  toneMapped?: ToneMapped;
+  /**
+   * [`FEED_VERSION`].
+   */
+  version: number;
+  width: number;
+}
+/**
  * Which entries to read. Empty fields match everything.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -8411,15 +8664,152 @@ export interface TransitionState {
   role: Role;
 }
 /**
- * A branch generation as a caller holds it: the database's incarnation and the branch's
- * rewind count in it (module docs).
+ * `media.frames` v1's params: the feed of `source` the cache knows as `key`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "Generation".
+ * via the `definition` "FramesParams".
  */
-export interface Generation {
-  incarnation: string;
-  n: number;
+export interface FramesParams {
+  /**
+   * The branch whose head names the asset (`main` when absent). Host only.
+   */
+  branch?: string;
+  /**
+   * The chunks the host planned ([`FramesPlan::chunks`]): the job's items, one each. A rate
+   * that ends before its planned count (at the video's end) leaves the last ones empty.
+   */
+  chunks: number;
+  /**
+   * The vendor class the host expects the original's decoder to have (part of the key).
+   */
+  decoderClass: VendorClass;
+  /**
+   * The original's display size (`MediaInfo.video.display`), which the feed's size comes
+   * from ([`feed_size`]); the worker checks it against its source.
+   */
+  display: Size;
+  format: FeedFormat;
+  /**
+   * The feed frames the host planned ([`sample_count`]); the items follow from it.
+   */
+  frames: number;
+  /**
+   * The GPU the host keyed the feed for; the worker fails `GPU_UNAVAILABLE {reason:
+   * adapterChanged, actual}` before writing anything when its own differs.
+   */
+  gpu: FeedGpu;
+  /**
+   * [`frames_key`] of the fields above.
+   */
+  key: string;
+  maxSide: number;
+  /**
+   * The chunks still to make (a retry after a crash); all of them when absent.
+   */
+  only?: string[];
+  /**
+   * The project that asked (host only).
+   */
+  projectId?: string;
+  range?: FramesRange;
+  sample: FramesSample;
+  source: FramesSource;
+}
+/**
+ * A span of source seconds `[start, end)` (rates only).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FramesRange".
+ */
+export interface FramesRange {
+  end: Rational;
+  start: Rational;
+}
+/**
+ * The original a feed is made of: a project asset through the job's manifest.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FramesSource".
+ */
+export interface FramesSource {
+  asset: string;
+  /**
+   * Its content fingerprint (the manifest's must be this, else `ASSET_CHANGED`).
+   */
+  fingerprint: string;
+}
+/**
+ * What the plan answers: the params' planned fields and the job's items.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FramesPlan".
+ */
+export interface FramesPlan {
+  chunks: number;
+  decoder: string;
+  decoderClass: VendorClass;
+  format: FeedFormat;
+  frames: number;
+  height: number;
+  items: string[];
+  key: string;
+  maxSide: number;
+  width: number;
+}
+/**
+ * What the host plans a `media.frames` job from: the request, the GPU identity of the
+ * capability report, and the original's probe.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FramesPlanRequest".
+ */
+export interface FramesPlanRequest {
+  decoders: string[];
+  /**
+   * `MediaInfo.video.display`, `.frames` and `MediaInfo.duration`.
+   */
+  display: Size;
+  duration: Rational;
+  fingerprint: string;
+  /**
+   * `rgb8` when absent.
+   */
+  format?: FeedFormat;
+  gpu: FeedGpu;
+  /**
+   * [`DEFAULT_FEED_SIDE`] when absent.
+   */
+  maxSide?: number;
+  range?: FramesRange;
+  sample: FramesSample;
+  /**
+   * The original's video codec and the report's backends for it, in the order tried.
+   */
+  sourceCodec: VideoCodec;
+  sourceFrames: number;
+}
+/**
+ * What `media.frames` v1 answers.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FramesResult".
+ */
+export interface FramesResult {
+  chunks: number;
+  decoder: DecoderUsed;
+  frames: number;
+  gpu: FeedGpu;
+  height: number;
+  key: string;
+  /**
+   * Requested times not shown from inside the video ([`crate::frames::out_of_range`]).
+   */
+  outOfRange: number;
+  /**
+   * An HDR source was tone-mapped to SDR.
+   */
+  toneMapped: boolean;
+  width: number;
 }
 /**
  * The GPU adapter frames were composited on (numeric ids, spec §21 decision 7).
@@ -10439,6 +10829,60 @@ export interface MergeReport {
   sourceState: BranchState;
 }
 /**
+ * One `models.watch` event (and fin-node's `ModelStore` status): a model's state and progress.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ModelEvent".
+ */
+export interface ModelEvent {
+  bytes: number;
+  error?: CoreError;
+  id: string;
+  /**
+   * Bytes downloaded so far (`bytes` once downloaded).
+   */
+  received: number;
+  sha256: string;
+  state: ModelState;
+  /**
+   * `ready`, from fin-node only: the files' recorded identities as JSON text, kept unparsed
+   * (its integers can exceed 2^53). Never sent to clients.
+   */
+  verified?: string;
+}
+/**
+ * One `models.list` row: a model an enabled plugin's manifest names, with what people are
+ * shown before and after it downloads (size, licence, attribution).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ModelInfo".
+ */
+export interface ModelInfo {
+  attribution?: string;
+  bytes: number;
+  error?: CoreError;
+  id: string;
+  /**
+   * When a job last used it (Unix ms).
+   */
+  lastUsedAt?: number;
+  /**
+   * The model's SPDX licence id.
+   */
+  licence: string;
+  /**
+   * The enabled plugins whose manifests name it.
+   */
+  plugins: string[];
+  provenance?: string;
+  received: number;
+  sha256: string;
+  /**
+   * Absent: never fetched on this server.
+   */
+  state?: ModelState;
+}
+/**
  * A span of source time, `[startMs, endMs]`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -10563,6 +11007,84 @@ export interface ParamSpec {
   scope: Scope;
   type: ParamType;
   unit?: string | null;
+}
+/**
+ * The project's own fields: a `Project` without its assets, bins and styles (entities of their
+ * own) and with its timelines as ids, the main one first.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PatchProject".
+ */
+export interface PatchProject {
+  fonts?: Fonts;
+  id: string;
+  name: string;
+  rate: Rational;
+  schemaVersion: number;
+  timelines: string[];
+}
+/**
+ * One committed record as a patch (`patches.subscribe`'s element): `rev` and `txId` let a
+ * client match its own commit; `branch` is the branch that holds the record (an ancestor's
+ * below a fork, as `CommittedTx.tx.branch`); `kind` is the record's kind, omitted for an
+ * `edit`. A `resync` record carries no values: its patch was too large to send, and the
+ * client reads `snapshot.get` instead. Empty parts are omitted.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PatchRecord".
+ */
+export interface PatchRecord {
+  author: string;
+  branch: string;
+  kind?: RecordKind;
+  project?: PatchProject;
+  removes?: Removed[];
+  resync?: boolean;
+  rev: number;
+  txId: string;
+  upserts?: Upsert[];
+}
+/**
+ * An entity the change took out.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Removed".
+ */
+export interface Removed {
+  id: string;
+  kind: PatchKind;
+}
+/**
+ * A `Timeline` without its tracks (the upsert lists their ids): the same fields, the same JSON.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PatchTimeline".
+ */
+export interface PatchTimeline {
+  id: string;
+  markers?: Marker[];
+  name: string;
+  rate: Rational;
+  resolution: Resolution;
+}
+/**
+ * A `Track` without its items (the upsert lists their ids): the same fields, the same JSON.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PatchTrack".
+ */
+export interface PatchTrack {
+  /**
+   * Decibels.
+   */
+  gain?: number;
+  id: string;
+  kind: TrackKind;
+  lock?: boolean;
+  mute?: boolean;
+  name: string;
+  solo?: boolean;
+  transitions?: Transition[];
 }
 /**
  * The backend that decoded the source, and its class.
@@ -10743,12 +11265,13 @@ export interface PluginCommandRunResult {
    */
   dryRun?: boolean;
   /**
-   * The proposed ops (dry run, conflict).
+   * The proposed ops (dry run, conflict, a transaction with no ops: `[]`).
    */
   ops?: Op[];
   outcome: CommandOutcome;
   /**
-   * The committed revision; for a dry run or a conflict, the revision the plugin saw.
+   * The committed revision; for a dry run, a conflict or a transaction with no ops, the
+   * revision the plugin saw.
    */
   rev?: number;
   /**
@@ -10791,8 +11314,8 @@ export interface PluginContext {
 export interface PluginDirs {
   /**
    * The caller's `pluginData` directory, only when `fs pluginData` is granted (spec §5.1):
-   * `plugins/data/@pub/name/<projectId|_>/` for uniform `person`/`system` rights, else
-   * `plugins/authdata/@pub/name/<projectId|_>/<authorityKey>/`.
+   * `plugins/pdata/@pub/name/<projectId|_>/<holder>/`, the holder being the server's owner
+   * (people and host work), the caller's agent session tree, or its credential (arch D53).
    */
   data?: string;
   /**
@@ -11098,6 +11621,147 @@ export interface UnmeasuredCaption {
 export interface PreflightReport {
   refusals: CoreError[];
   warnings: CoreError[];
+}
+/**
+ * One rendered frame of a `media.previewFrames`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PreviewFrame".
+ */
+export interface PreviewFrame {
+  at: Rational;
+  /**
+   * The WebP's size in bytes (6F Owner question 6 (a): bytes and time per frame).
+   */
+  bytes: number;
+  /**
+   * The entry's file (lossless WebP).
+   */
+  file: string;
+  height: number;
+  /**
+   * The cache entry the frame is in.
+   */
+  key: string;
+  notices?: LookNotice[];
+  /**
+   * The plan's BLAKE3 (lowercase hex).
+   */
+  plan: string;
+  proxyFallbacks?: LookProxyFallback[];
+  /**
+   * Decode, composite and readback of this frame, in microseconds (the WebP encode excluded).
+   */
+  renderMicros: number;
+  source: LookSource;
+  width: number;
+}
+/**
+ * One planned frame: its plan hash, cache key, size and file name.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PreviewFramePlan".
+ */
+export interface PreviewFramePlan {
+  at: Rational;
+  /**
+   * The entry's one file.
+   */
+  file: string;
+  height: number;
+  key: string;
+  /**
+   * The selection, normalised; absent for a full frame.
+   */
+  layers?: string[];
+  /**
+   * The plan's BLAKE3 (lowercase hex).
+   */
+  plan: string;
+  width: number;
+}
+/**
+ * What `mediaPreviewFramesPlan` (fin-node) is asked: one frame before its job is submitted.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PreviewFramePlanRequest".
+ */
+export interface PreviewFramePlanRequest {
+  /**
+   * The snapshot's assets: id → content fingerprint.
+   */
+  assets: {
+    [k: string]: string;
+  };
+  at: Rational;
+  /**
+   * The selection, as the request gave it (normalised here).
+   */
+  layers?: string[];
+  maxSide: number;
+  /**
+   * The plan at `at` exactly as `eval.frame` answers it (its compact JSON).
+   */
+  planJson: string;
+}
+/**
+ * `media.previewFrames` v1: frames of `timeline` at each time of `at`, each into the cache
+ * entry `out/<keys[i]>/`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PreviewFramesParams".
+ */
+export interface PreviewFramesParams {
+  /**
+   * Distinct timeline times in seconds (not negative), 1 to [`PREVIEW_MAX_TIMES`] of them.
+   */
+  at: Rational[];
+  branch?: string;
+  /**
+   * The cache key of each frame, in `at` order, as the host planned it.
+   */
+  keys: string[];
+  /**
+   * Draw these items alone on transparent black (sorted, distinct, 1 to
+   * [`PREVIEW_MAX_LAYERS`]); every layer when absent. Top-level layers only: an item inside a
+   * nested timeline is not selectable (select its group item instead). A video layer's
+   * straight-alpha raster clips where its source is out of gamut (RGB above 1.0).
+   */
+  layers?: string[];
+  /**
+   * The longest side drawn, 1 to [`PREVIEW_MAX_SIDE`]: the timeline's resolution fitted
+   * inside, never enlarged ([`preview_size`]).
+   */
+  maxSide: number;
+  /**
+   * One sample per time, as `media.look`'s: `prepare` hands them to the worker as
+   * `extra.planSamples`; a submitter leaves them out.
+   */
+  planSamples?: PlanSample[];
+  /**
+   * The project, branch and rev the host planned from (the kind's `dedupe` and `prepare`).
+   */
+  projectId?: string;
+  rev?: number;
+  timeline: string;
+}
+/**
+ * What `media.previewFrames` v1 answers.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PreviewFramesResult".
+ */
+export interface PreviewFramesResult {
+  adapter: GpuAdapter;
+  /**
+   * In `at` order.
+   */
+  frames: PreviewFrame[];
+  /**
+   * Every frame's, in `at` order (the selected layers' only, for a layer-only render).
+   */
+  skipped: LookSkipped[];
+  stats: LookStats;
 }
 /**
  * `settings.json` `privacy` (Decision 8). Absent keys fall through to the defaults; unknown
@@ -11920,13 +12584,16 @@ export interface ReviewEntry {
 /**
  * A branch head as a review plan saw it: the branch id, its head seq and the `txHash` of the
  * record there (absent at a root's start), so a rewind to the same seq is told apart (plan 5E
- * Decision 9).
+ * Decision 9); `generation`: the branch's generation, read in the plan's own transaction, so
+ * a merge or drop of what the plan listed can pin it (`MergeReq`/`DropReq`
+ * `sourceGeneration`, #355). Always set by `review_plan`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ReviewHead".
  */
 export interface ReviewHead {
   branch: string;
+  generation?: Generation;
   hash?: string;
   seq: number;
 }
@@ -12170,14 +12837,18 @@ export interface StripTile {
   frame: number;
 }
 /**
- * `media.svgCheck` v1: check the SVG in `in/svg.svg`, whose probe fingerprint is
- * `fingerprint` (the identity the host caches the verdict under; the worker answers the
- * bytes' BLAKE3 beside it).
+ * `media.svgCheck` v2: check the SVG in `in/svg.svg`, whose BLAKE3 is `blake3` (the identity
+ * the host keeps the verdict and dedupes the job under, 6D Decision 29; v1 had none; the worker
+ * refuses other bytes and answers it again) and whose probe fingerprint is `fingerprint`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "SvgCheckParams".
  */
 export interface SvgCheckParams {
+  /**
+   * The BLAKE3 (hex) of the whole input, as the host staged it.
+   */
+  blake3: string;
   fingerprint: string;
 }
 /**
@@ -12266,6 +12937,74 @@ export interface TargetCustom {
   platforms?: Platform[];
   version: string;
   yanked?: boolean;
+}
+/**
+ * `media.templateCheck` v2: check the dotLottie in `in/template.lottie`, whose BLAKE3 is
+ * `blake3` (the identity the host keeps the verdict and dedupes the job under; v1 had none) and
+ * whose probe fingerprint is `fingerprint` (for errors). `asset`: the asset id the commit gate
+ * checks it for (absent for `asset.probe`: no id yet), for its errors.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TemplateCheckParams".
+ */
+export interface TemplateCheckParams {
+  asset?: string;
+  /**
+   * The BLAKE3 (hex) of the whole input, as the host staged it: the worker refuses other bytes.
+   */
+  blake3: string;
+  fingerprint: string;
+}
+/**
+ * What a passing check answers.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TemplateCheckResult".
+ */
+export interface TemplateCheckResult {
+  /**
+   * BLAKE3 of the bytes checked (hex): the params' (the worker refuses other bytes), answered so
+   * the host keeps a pass only under the key it names.
+   */
+  blake3: string;
+  /**
+   * The frames drawn ([`TEMPLATE_CHECK_FRAMES`]).
+   */
+  frames: number;
+  /**
+   * Wall time of the check inside the worker (read, load, frames).
+   */
+  millis: number;
+  /**
+   * The worker's own resident high-water mark when it answered (`ru_maxrss`), as
+   * `media.svgCheck`'s: where memory is only sampled (macOS), finisherd keeps a pass only when
+   * this is at most half the sampler's limit. None on Windows.
+   */
+  peakRssBytes?: number;
+}
+/**
+ * One passing template check, as the look needs it: the BLAKE3 a check last passed for the
+ * fingerprint.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TemplateChecked".
+ */
+export interface TemplateChecked {
+  blake3: string;
+  fingerprint: string;
+}
+/**
+ * `in/template-checks.json` of a `media.look`: the passing checks of the manifest's template
+ * assets. A template asset whose fingerprint is not listed (or whose bytes' BLAKE3 differs) is
+ * skipped `TEMPLATE_UNCHECKED {reason: noVerdict|otherBytes}` (only `noVerdict` retryable), never
+ * loaded. A missing file lists nothing.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TemplateChecks".
+ */
+export interface TemplateChecks {
+  checks: TemplateChecked[];
+  version: number;
 }
 /**
  * `test.badHello` (family `testbad`): its `hello` claims another envelope.
@@ -13019,4 +13758,4 @@ export interface WriteGuard {
 /**
  * The schema version of the model and ops (fin-core's `SCHEMA_VERSION`): a client's `Tx.schemaVersion`.
  */
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;

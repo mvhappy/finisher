@@ -27,3 +27,6 @@ serde_json = "1"
 # The tests cover `files` too.
 fin-plugin-sdk = { path = ".", features = ["files"] }
 tempfile = "3"
+# The public-surface gate parses `src/model.rs` (arch D45; already locked, no new crate).
+syn = { version = "=2.0.119", features = ["full", "parsing", "printing"] }
+quote = "=1.0.47"

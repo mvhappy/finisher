@@ -1,0 +1,96 @@
+{
+  "v": 1,
+  "id": "title-card",
+  "title": "Title card",
+  "kind": "structure",
+  "catches": "Creating a graphic item at an exact time and setting its text exactly.",
+  "brief": "Add a 3-second title card at the very start of the timeline that reads: Night Market",
+  "fixtures": [],
+  "setup": [
+    [
+      "--generate",
+      "mp4:10",
+      "media/market.mp4"
+    ],
+    [
+      "asset",
+      "add",
+      "media/market.mp4"
+    ],
+    [
+      "--generate",
+      "dotlottie",
+      "media/title.lottie"
+    ],
+    [
+      "asset",
+      "add",
+      "media/title.lottie"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t1",
+      "--at",
+      "0",
+      "--asset",
+      "a1",
+      "--dur",
+      "10s"
+    ]
+  ],
+  "mode": "draft",
+  "role": "editor",
+  "budget": {
+    "wallMs": 600000,
+    "modelCallsPerRun": 40
+  },
+  "approvals": "deny",
+  "checks": [
+    {
+      "id": "card-at-start",
+      "required": true,
+      "pred": {
+        "type": "itemAt",
+        "kind": "graphic",
+        "range": {
+          "startUs": 0,
+          "endUs": 3000000
+        },
+        "tolFrames": 1
+      }
+    },
+    {
+      "id": "card-text",
+      "required": true,
+      "pred": {
+        "type": "textEquals",
+        "selector": "graphic@1.5s",
+        "text": "Night Market"
+      }
+    }
+  ],
+  "oracle": [
+    [
+      "track",
+      "add",
+      "--kind",
+      "video"
+    ],
+    [
+      "graphic",
+      "insert",
+      "--track",
+      "t3",
+      "--at",
+      "0",
+      "--template",
+      "a2",
+      "--dur",
+      "3s",
+      "--slot",
+      "title=Night Market"
+    ]
+  ]
+}

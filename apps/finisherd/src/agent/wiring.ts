@@ -6,34 +6,34 @@
 //   `cataloguePricing` (a non-local model without a price cannot start).
 // - Secrets: the file `SecretStore` (none on Windows before 5B) behind `ModelGateway`, whose
 //   grants and refusals are audited as `grant`.
-// - Adapters: the built-in loop (`BuiltinAdapter` with both presets' clients, `nodes` for resume,
+// - Adapters: the built-in loop (`BuiltinAdapter` on `LocalModelGateway`, which holds both presets' clients, `nodes` for resume,
 //   `index` for its write/read split) and its tools under `tools.builtin`; the scripted `fake`
 //   harness only in a test-hooks build run with `FIN_TEST_HOOKS=1`.
 // - The runtime gets the core's journal (Task 10) and boots (crash recovery, the outbox, the
 //   credential reconcile, then its timers) before the transports serve; it closes on shutdown.
 import { readFileSync, realpathSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { Harness, Node, ProviderInfo, Session } from "@finisher/contracts";
 import { testHooks } from "@finisher/fin-node";
 import { Context, Effect, type Scope } from "effect";
-import { childEnv } from "../env.ts";
 import { finError } from "../errors.ts";
 import type { Audit } from "../control/audit.ts";
 import type { ControlStore } from "../control/db.ts";
 import type { RenderHooks } from "../media/render-hooks.ts";
 import type { SecretBox } from "../secrets/box.ts";
-import { ModelGateway, type RunningSessions } from "../secrets/gateway.ts";
+import { LocalModelGateway, type RunningSessions } from "../secrets/gateway.ts";
+import { localFrameReader } from "./builtin/tool-images.ts";
 import { FileSecretStore, type SecretStore } from "../secrets/store.ts";
 import type { ProviderAdapter } from "./adapter.ts";
 import { AgentAdmin, listLocalModels } from "./admin.ts";
 import { AgentApprovals, approvalKey, type GrantPort, grantPort } from "./approvals.ts";
 import { type AutoMergeTriggerOptions, autoMergeTrigger, registryProjects } from "./auto-merge.ts";
 import { waitingOnApprovals } from "./builtin/approval-wait.ts";
-import { type ProviderPermissions, providerPermissions } from "./permissions.ts";
+import { type ProviderPermissions, providerPermissions, shellToolsOf } from "./permissions.ts";
 import { ProviderRequests } from "./provider-requests.ts";
 import { remember } from "./remember.ts";
-import { builtinEnvironment } from "./builtin/environment.ts";
+import { BUNDLED_TOPICS, checkRoleTopics } from "./guide.ts";
+import { sessionEnvironment } from "./session-environment.ts";
 import { localClient, type ModelClient, openrouterClient } from "./builtin/compat.ts";
 import { finIndex } from "./builtin/fin-tool.ts";
 import { indexOf, ShellAttribution } from "./cli/attribution.ts";
@@ -68,13 +68,14 @@ import { remainingIn } from "./claude/usage.ts";
 import { type ClaudeAccess, ClaudeModelCache, claudeAccess, withClaudePricing } from "./claude/models.ts";
 import { type SessionSandboxDeps, sessionSandboxes } from "./sandbox.ts";
 import { launcherServer } from "./sandbox-input.ts";
-import { claudeCodeSettings, codexSettings, readAgentSettings, resolveFinPath } from "./settings.ts";
+import { claudeCodeSettings, codexSettings, framesOffAnywhere, framesPolicy, readAgentSettings, resolveFinPath } from "./settings.ts";
 import type { AgentStore } from "./store.ts";
-import { reviewPort } from "./review-link.ts";
+import { liveWriters, recordedWriters, reviewPort } from "./review-link.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import type { Journal } from "@finisher/fin-node";
 import { journalReviewVerdicts, registryEngine, startReviews } from "../reviews/service.ts";
 import { AgentLookup } from "./store-lookup.ts";
+import { UnconfinedSessions } from "../media/vetted.ts";
 
 /** `serve`'s agent options (tests). */
 export interface AgentServeOptions {
@@ -257,6 +258,10 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const read = readAgentSettings(serverData);
     if (read.error !== undefined) log(`settings.json agents: ${read.error} (defaults used)`);
     const settings = read.settings;
+    // `agents.frames` (#359) covers the built-in loop only until the CLI follow-up.
+    if (framesOffAnywhere(serverData) && (settings.claudeCode.enabled || settings.codex.enabled)) {
+      log("agents.frames withholds frames from the built-in agent only: Claude Code and Codex sessions still read frames themselves");
+    }
     const prices = new OpenRouterPrices(join(serverData, "agents", "openrouter-models.json"), core.clock);
     let catalogue: Catalogue;
     try {
@@ -304,24 +309,6 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
       ...(d.options?.fetch === undefined ? {} : { fetch: d.options.fetch }),
       audit: (by, details) => d.audit.append({ kind: "settings.write", principal: { kind: by.kind, id: by.id }, outcome: "ok", details }),
     });
-    const gateway =
-      secrets === undefined
-        ? undefined
-        : new ModelGateway(
-            secrets,
-            gatewaySessions(core.store),
-            {
-              record: (g) =>
-                d.audit.append({
-                  kind: "grant",
-                  principal: { kind: "agent", id: g.sessionId },
-                  outcome: g.outcome === "granted" ? "ok" : "denied",
-                  // The key's scope (`project` or `server`), never the key.
-                  details: { projectId: g.projectId, credentialId: g.sessionId, ...(g.reason === undefined ? {} : { reason: g.reason }), ...(g.scope === undefined ? {} : { value: g.scope }) },
-                }),
-            },
-            core.clock,
-          );
     const cachingFor = (model: string) => catalogue.describe("openrouter", model).capabilities.caching;
     const openrouter = openrouterClient({ cachingFor, clock: core.clock });
     const locals = new Map<string, ModelClient>();
@@ -333,12 +320,29 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
       if (c === undefined) locals.set(local.baseUrl, (c = localClient(local.baseUrl, { clock: core.clock })));
       return c;
     };
+    const gateway = new LocalModelGateway(
+      secrets,
+      gatewaySessions(core.store),
+      {
+        record: (g) =>
+          d.audit.append({
+            kind: "grant",
+            principal: { kind: "agent", id: g.sessionId },
+            outcome: g.outcome === "granted" ? "ok" : "denied",
+            // The key's scope (`project` or `server`), never the key.
+            details: { projectId: g.projectId, credentialId: g.sessionId, ...(g.reason === undefined ? {} : { reason: g.reason }), ...(g.scope === undefined ? {} : { value: g.scope }) },
+          }),
+      },
+      core.clock,
+      client,
+    );
     const adapters = new Map<Harness, ProviderAdapter>();
     adapters.set(
       "builtin",
       BuiltinAdapter({
-        client,
-        ...(gateway === undefined ? {} : { gateway }),
+        gateway,
+        frames: localFrameReader((projectId) => d.registry.dirOf(projectId)),
+        sendFrames: (projectId) => framesPolicy(serverData, projectId),
         catalogue,
         finPath,
         index: () => finIndex(finPath).catch(() => undefined),
@@ -349,25 +353,19 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     // Claude Code (plan 7D Task 7): always registered, nothing run at boot; planning decides live
     // (detected and `agents.claudeCode.enabled`), and each open checks the setting again.
     const claude = claudeWiring(() => Effect.runPromise(claudeInfo()), serverData);
-    adapters.set("claudeCode", ClaudeCodeAdapter({ sandbox: sandboxDeps, sessions: core.store, nodes: (id) => allNodes(core.store, id), models: claude.cache, ids: core.ids, remaining: remainingIn(() => core.store.ledger()), chargePlanMoney: () => claudeCodeSettings(serverData).chargePlanMoney === true, log: (m, x) => log(`${m} ${JSON.stringify(x)}`) }));
-    const rolePrompt = (role: string) => (roles.get(role) ?? roles.get("editor"))!.prompt.text;
-    const builtinEnv = builtinEnvironment({ finPath, server: d.endpoint, projectDirOf: d.registry.dirOf, rolePrompt });
-    const environment: SessionEnvironment = {
-      async prepare(s) {
-        if (s.harness !== "fake") return builtinEnv.prepare(s);
-        // The fake runs no `fin`: the role prompt alone, the same workspace and environment.
-        const dir = d.registry.dirOf(s.projectId);
-        if (dir === undefined) throw finError("PROJECT_NOT_FOUND", "the session's project is not open on this server", { projectId: s.projectId });
-        const cwd = join(dir, "workspace", s.id);
-        await mkdir(cwd, { recursive: true, mode: 0o700 });
-        return { system: rolePrompt(s.role), cwd, env: childEnv({ FIN_SERVER: d.endpoint, FIN_SESSION: s.id, FIN_PROJECT_DIR: dir }) };
-      },
-    };
+    // CLI shells' attribution before the adapters (auto-modes plan AM-5): an adapter opens a
+    // window at a call's announcement; the runtime binds it (its journal) and the chains match.
+    // One instance for every CLI harness: Claude Code's `Bash` and Codex's `shell`.
+    const attribution = new ShellAttribution({ index: indexOf(() => finIndex(finPath)), finPath, shellTools: new Set([...shellToolsOf("claudeCode"), ...shellToolsOf("codex")]) });
+    adapters.set("claudeCode", ClaudeCodeAdapter({ attribution, sandbox: sandboxDeps, sessions: core.store, nodes: (id) => allNodes(core.store, id), models: claude.cache, ids: core.ids, remaining: remainingIn(() => core.store.ledger()), chargePlanMoney: () => claudeCodeSettings(serverData).chargePlanMoney === true, log: (m, x) => log(`${m} ${JSON.stringify(x)}`) }));
+    // The role prompt with its topic list, the same for every harness (7G Task 8, OD7).
+    checkRoleTopics(roles, BUNDLED_TOPICS);
+    const environment: SessionEnvironment = sessionEnvironment({ roles, topics: BUNDLED_TOPICS, finPath, server: d.endpoint, projectDirOf: d.registry.dirOf });
     const planner = sessionPlanner({
       roles,
       catalogue,
       harnesses: () => new Set(adapters.keys()),
-      hasKey: (projectId) => admin.hasKey(projectId),
+      hasKey: (projectId) => gateway.status(projectId).ready,
       local: () => admin.local(),
       localModels: (e) => listLocalModels(e.baseUrl, d.options?.fetch),
       // Claude Code plans only when detected and enabled, read at each plan.
@@ -395,11 +393,18 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const permissions = providerPermissions({ rules, dirOf });
     // The approvals need the runtime (their nodes, answers): made after it, looked up late.
     let approvals: AgentApprovals | undefined;
-    const attribution = new ShellAttribution({ index: indexOf(() => finIndex(finPath)), finPath });
     const requests = new ProviderRequests({ permissions, approvals: () => approvals, key, consume: (id) => core.store.consumeApproval(id), attribution });
     const sandboxes = sessionSandboxes(sandboxDeps);
+    // 6E Task 25: a session the last run left live unconfined stamps `lastUnconfinedSessionAt` now.
+    const unconfined = new UnconfinedSessions(d.control.db);
+    try {
+      unconfined.atStart();
+    } catch (e) {
+      log(`agent sessions: the unconfined-session record could not be read: ${e instanceof Error ? e.message : String(e)}`);
+    }
     const runtime = new Runtime({
       core,
+      unconfined,
       requests,
       // The documented residuals on each start on Claude Code, logged once (spec §8.6.4).
       startWarnings: residualStartWarnings(residuals, log),
@@ -475,11 +480,14 @@ export interface AgentReviewsDeps {
 export function startAgentReviews(d: AgentReviewsDeps): ReturnType<typeof startReviews> {
   const started = startReviews(d.control, { engine: registryEngine(d.projects), audit: d.audit, verdicts: journalReviewVerdicts(d.journal) });
   d.core.reviewLink.bind(reviewPort(started.reviews));
+  started.reviews.workflow.bindWriters(liveWriters(d.core.store), recordedWriters(d.core.store));
+  // A joiner whose open failed after its record ends outside the runtime: its root's end check (#367).
+  d.core.credentials.bindEnded((s) => d.core.reviewLink.sessionEnded(s));
   // `review.merge`'s `PreMerge` reads its item through the workflow (7F Task 7).
   d.hooks.bindReviews(started.reviews.workflow);
   const hooks = reviewHooks({ engine: d.hooks.engine, sessions: d.core.store, ...(d.hooks.notices === undefined ? {} : { notices: d.hooks.notices }) });
   d.core.reviewLink.onBranchReady(hooks.branchReady);
-  const autoMerge = { store: d.core.store, reviews: started.reviews, audit: d.audit, outcomes: d.core.outcomes, projects: registryProjects(d.projects), budgetSpent: d.runtime.budgetSpent.bind(d.runtime), preMerge: hooks.preMerge, ...d.autoMerge };
+  const autoMerge = { store: d.core.store, reviews: started.reviews, audit: d.audit, outcomes: d.core.outcomes, projects: registryProjects(d.projects), budgetSpent: (s: Session) => d.runtime.budgetOf(s).spent(), preMerge: hooks.preMerge, ...d.autoMerge };
   d.core.reviewLink.onBranchReady(hooks.afterMerge(autoMergeTrigger(autoMerge)));
   const creds = d.core.credentials.base.credentials;
   const pluginHooks = pluginHooksOf(d.jobs.kinds);

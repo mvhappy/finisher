@@ -15,3 +15,4 @@ Owner decisions about how the repository is run: CI, tracking, branches and comm
 ## CI runs
 
 - **Decided (owner, in force by 2026-11-14; date not recorded):** CI runs are paused for now: CI jobs are still written (for example the sandbox suites in `ci.yml`), but not run.
+- **Decided (owner, 2026-11-18):** the owner confirmed that the CI pause stays in force for now, ahead of D7's "point CI at main"; CI jobs are still written but not run.

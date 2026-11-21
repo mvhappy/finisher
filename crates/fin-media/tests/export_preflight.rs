@@ -432,20 +432,10 @@ fn preflight_size_refusal_is_a_template_refusal() {
     assert_eq!(r.refusals[0].details["template"], "av1-web");
 }
 
-/// H.264 through an OS encoder (a macOS v2 answer) at a size no level admits: Task 3's level
-/// refusal, with the template and the highest level in its details.
-#[test]
-fn preflight_level_refusal_names_template_and_level() {
-    let mut f = base();
-    let mut t = serde_json::to_value(template::find("master-16x9-1080p").unwrap()).unwrap();
-    t["name"] = json!("h264-huge");
-    t["video"]["size"] = json!({ "fixed": { "width": 8192, "height": 8192 } });
-    f["template"] = t;
-    f["os"] = json!("macos");
-    f["render"]["resolution"] = json!({ "width": 8192, "height": 8192 });
-    f["render"]["range"]["rate"] = json!("60");
-    f["render"]["range"]["frames"] = json!(600);
-    f["caps"] = json!({
+/// A macOS v2 capability answer: AV1 in software, H.264 through VideoToolbox, AAC through
+/// AudioToolbox.
+fn macos_caps() -> Value {
+    json!({
         "codecs": [{ "codec": "av1", "profile": "main", "bitDepth": 8, "decode": "sw", "encode": "sw",
                      "backends": [{ "name": "dav1d", "class": "software", "direction": "decode", "hw": false },
                                   { "name": "svt-av1", "class": "software", "direction": "encode", "hw": false }] },
@@ -459,7 +449,23 @@ fn preflight_level_refusal_names_template_and_level() {
         "encoders": [{ "backend": "videotoolbox", "class": "os", "codec": "h264", "hw": true, "intraOnly": true }],
         "gpu": null,
         "worker": { "version": "0", "renderVersion": 2, "sandbox": "none" }
-    });
+    })
+}
+
+/// H.264 through an OS encoder (a macOS v2 answer) at a size no level admits: Task 3's level
+/// refusal, with the template and the highest level in its details.
+#[test]
+fn preflight_level_refusal_names_template_and_level() {
+    let mut f = base();
+    let mut t = serde_json::to_value(template::find("master-16x9-1080p").unwrap()).unwrap();
+    t["name"] = json!("h264-huge");
+    t["video"]["size"] = json!({ "fixed": { "width": 8192, "height": 8192 } });
+    f["template"] = t;
+    f["os"] = json!("macos");
+    f["render"]["resolution"] = json!({ "width": 8192, "height": 8192 });
+    f["render"]["range"]["rate"] = json!("60");
+    f["render"]["range"]["frames"] = json!(600);
+    f["caps"] = macos_caps();
     let r = check(&f);
     assert_eq!(
         codes(&r.refusals),
@@ -473,6 +479,44 @@ fn preflight_level_refusal_names_template_and_level() {
     assert_eq!(e.details["missing"][0]["codec"], "h264");
     assert_eq!(e.details["missing"][0]["profile"], "high");
     assert_eq!(e.details["missing"][0]["level"], 62);
+}
+
+/// VideoToolbox names H.264 High 3.0 to 5.2 only (6E Task 20): an 8K export needs 6.0, which
+/// Table A-1 has but no macOS encoder signals, so the preflight refuses it as a level
+/// refusal naming the template, the encoder and its highest level, instead of letting the
+/// worker fail at open.
+#[test]
+fn preflight_refuses_a_level_past_videotoolbox() {
+    let mut f = base();
+    let mut t = serde_json::to_value(template::find("master-16x9-1080p").unwrap()).unwrap();
+    t["name"] = json!("h264-8k");
+    t["video"]["size"] = json!({ "fixed": { "width": 7680, "height": 4320 } });
+    f["template"] = t;
+    f["os"] = json!("macos");
+    f["caps"] = macos_caps();
+    f["render"]["resolution"] = json!({ "width": 7680, "height": 4320 });
+    let r = check(&f);
+    assert_eq!(
+        codes(&r.refusals),
+        ["EXPORT_TEMPLATE_UNSUPPORTED"],
+        "{:#?}",
+        r.refusals
+    );
+    let e = &r.refusals[0];
+    assert_eq!(e.details["reason"], "level");
+    assert_eq!(e.details["template"], "h264-8k");
+    assert_eq!(e.details["needs"], 60);
+    assert_eq!(e.details["backends"], json!(["videotoolbox"]));
+    let row = &e.details["missing"][0];
+    assert_eq!(row["codec"], "h264");
+    assert_eq!(row["profile"], "high");
+    assert_eq!(row["level"], 52);
+    assert!(e.message.starts_with("h264-8k: "), "{}", e.message);
+    // 4K (level 5.1) is within VideoToolbox's levels.
+    f["template"]["video"]["size"] = json!({ "fixed": { "width": 3840, "height": 2160 } });
+    f["render"]["resolution"] = json!({ "width": 3840, "height": 2160 });
+    let r = check(&f);
+    assert!(r.refusals.is_empty(), "{:#?}", r.refusals);
 }
 
 /// Two template problems are one refusal listing both.

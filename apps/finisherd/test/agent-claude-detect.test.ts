@@ -26,6 +26,7 @@ import {
 } from "../src/agent/claude/detect.ts";
 import { accountCheck, accountKey } from "../src/agent/cli/account.ts";
 import type { ClaudeCodeResidual } from "../src/agent/claude/residuals.ts";
+import { findGitBash, gitBashMissing } from "../src/agent/claude/git-bash.ts";
 import { providerLine } from "../src/agent/console.ts";
 import type { SessionSandboxDeps } from "../src/agent/sandbox.ts";
 import { readAgentSettings } from "../src/agent/settings.ts";
@@ -417,7 +418,8 @@ describe("detection", () => {
     expect(line.account).toBeUndefined();
     // Task 11: the account as its keyed hash only (`claude/account.ts`).
     expect(line.accountHash).toMatch(/^[0-9a-f]{8}$/);
-    expect(Object.keys(line).sort()).toEqual(["accountHash", "authMethod", "capabilities", "detected", "enabled", "floor", "harness", "signedIn", "supported", "version"]);
+    // `warnings`: the documented residuals (7D Task 20 item 11), never a label or token.
+    expect(Object.keys(line).sort()).toEqual(["accountHash", "authMethod", "capabilities", "detected", "enabled", "floor", "harness", "signedIn", "supported", "version", "warnings"]);
     // The schema holds `accountHash` to 8 hex characters.
     expect(() => Schema.decodeUnknownSync(AgentProvidersSuccess)({ ...answer, providers: [{ ...line, accountHash: label }] })).toThrow();
     expect(() => Schema.decodeUnknownSync(AgentProvidersSuccess)({ ...answer, providers: [{ ...line, accountHash: "0a1b2c3d" }] })).not.toThrow();
@@ -447,7 +449,7 @@ describe("detection", () => {
     // Explicitly off: the line says so, and the CLI is looked for but never run.
     settings({ agents: { claudeCode: { enabled: false } } });
     const { dir, marker } = installMarker("off");
-    const info = await Effect.runPromise(claudeProviderInfo({ sandbox: d, pathEnv: dir }));
+    const info = await Effect.runPromise(claudeProviderInfo({ sandbox: d, pathEnv: dir, residuals: [] }));
     expect(info).toMatchObject({
       harness: "claudeCode",
       detected: true,
@@ -583,5 +585,74 @@ describe("the sign-in commands", () => {
     errs.length = 0;
     expect(await runConsole(["provider", "signin", "claudeCode", "--server-data", data], { output })).not.toBe(0);
     expect(errs.join("\n")).toContain("PROVIDER_UNAVAILABLE");
+  });
+});
+
+describe("Git Bash on Windows (7D Task 20, AM-14)", () => {
+  const files = (...present: string[]) => (p: string) => present.includes(p);
+
+  test("windows_git_bash_found_by_env", () => {
+    const env = { CLAUDE_CODE_GIT_BASH_PATH: "D:\\tools\\Git\\bin\\bash.exe", PATH: "C:\\Program Files\\Git\\cmd" };
+    expect(findGitBash({ env, isFile: files("D:\\tools\\Git\\bin\\bash.exe", "C:\\Program Files\\Git\\cmd\\git.exe", "C:\\Program Files\\Git\\bin\\bash.exe") })).toEqual({ path: "D:\\tools\\Git\\bin\\bash.exe", source: "env" });
+    // Set but wrong (not a bash.exe, or missing): none, never a guess elsewhere.
+    expect(findGitBash({ env: { ...env, CLAUDE_CODE_GIT_BASH_PATH: "D:\\tools\\sh.exe" }, isFile: () => true })).toBeNull();
+    expect(findGitBash({ env, isFile: files("C:\\Program Files\\Git\\bin\\bash.exe") })).toBeNull();
+  });
+
+  test("windows_git_bash_found_beside_git", () => {
+    const bash = "C:\\Program Files\\Git\\bin\\bash.exe";
+    for (const dir of ["C:\\Program Files\\Git\\cmd", "C:\\Program Files\\Git\\bin", "C:\\Program Files\\Git\\mingw64\\bin"]) {
+      expect(findGitBash({ env: { Path: `C:\\Windows;relative;${dir}` }, isFile: files(`${dir}\\git.exe`, bash) }), dir).toEqual({ path: bash, source: "git" });
+    }
+    // A relative PATH entry is never looked in.
+    expect(findGitBash({ env: { PATH: "Git\\cmd" }, isFile: () => true })).toBeNull();
+  });
+
+  test("windows_git_bash_missing_reported_with_fix", () => {
+    expect(findGitBash({ env: { PATH: "C:\\Windows" }, isFile: () => false })).toBeNull();
+    const e = gitBashMissing();
+    expect(e).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { harness: "claudeCode", reason: "gitBashMissing", gitBash: "missing" } });
+    expect(e.fix).toBe("install Git for Windows, or set CLAUDE_CODE_GIT_BASH_PATH for the server");
+  });
+
+  test("git_bash_not_checked_off_windows", async () => {
+    // `detectClaude` looks for Git Bash only on win32: elsewhere the detection has no `gitBash`.
+    const src = readFileSync(new URL("../src/agent/claude/detect.ts", import.meta.url), "utf8");
+    expect(src).toMatch(/if \(platform !== "win32"\) return \{ path, version, floor: CLAUDE_FLOOR, \.\.\.auth \}/);
+  });
+
+});
+
+describe("the providers line names the unconfined-Bash residual (7D Task 20, review S3)", () => {
+  const warned = async (cache?: unknown, o: { cli?: string; bashSandbox?: false } = {}) => {
+    const d = sandboxDeps();
+    if (cache !== undefined) {
+      mkdirSync(join(d.serverData, "agents"), { recursive: true });
+      writeFileSync(join(d.serverData, "agents", "claude-probe.json"), JSON.stringify(cache));
+    }
+    invalidateClaudeDetection();
+    // No CLI on this `PATH` unless `cli`: the line has a problem, and the residuals' warning all the same.
+    const settings = () => ({ enabled: true, ...(o.bashSandbox === undefined ? {} : { bashSandbox: o.bashSandbox }) });
+    const info = await Effect.runPromise(claudeProviderInfo({ sandbox: d, pathEnv: o.cli ?? join(tmp, "nowhere"), settings }));
+    return (info.warnings ?? []).map((w) => w.message).join(" ");
+  };
+  const entry = (proof?: "pass" | "fail", version = "2.1.322") => ({ version, flagsHash: "h", os: process.platform, result: { version, permissionPath: "stdio", tools: [], models: [], capabilities: [], bashSandbox: { enabled: true, ...(proof === undefined ? {} : { proof }) } } });
+
+  test("named unless a probe proved the sandbox for the detected CLI version", async () => {
+    expect(await warned()).toContain("am-qb-bash-unconfined");
+    expect(await warned({ entries: [entry()] })).toContain("am-qb-bash-unconfined");
+    expect(await warned({ entries: [entry("fail")] })).toContain("am-qb-bash-unconfined");
+    // No CLI detected: no version a proof could be for.
+    expect(await warned({ entries: [entry("pass")] })).toContain("am-qb-bash-unconfined");
+  });
+
+  test.skipIf(NO_FAKE)("a passed probe of this version with the setting on drops it; another version's or the setting off keeps it", async () => {
+    needFake();
+    const cli = installFake("s3-version", { version: "2.1.322", auth: { email: "owner-s3@example.invalid", authMethod: "claude.ai" } });
+    const proven = await warned({ entries: [entry("pass")] }, { cli });
+    expect(proven).not.toContain("am-qb-bash-unconfined");
+    expect(proven).toContain("am-q1b-bash-home");
+    expect(await warned({ entries: [entry("pass", "2.1.321")] }, { cli })).toContain("am-qb-bash-unconfined");
+    expect(await warned({ entries: [entry("pass")] }, { cli, bashSandbox: false })).toContain("am-qb-bash-unconfined");
   });
 });

@@ -76,15 +76,18 @@ fn hello_lists_the_media_kinds() {
             "media.probeDeep",
             "media.proxy",
             "media.thumbs",
+            "media.frames",
             "media.pcm",
             "media.waveform",
             "media.listen",
             "media.shaderCache",
             "media.svgCheck",
+            "media.templateCheck",
             "media.matteEncode",
             // Test-hooks builds only (these tests' self dev-dependency enables the feature).
             "media.testMatteProducer",
-            "media.render"
+            "media.render",
+            "media.previewFrames"
         ]
     );
     assert!(WORKER_FAMILIES.get("media").is_some());

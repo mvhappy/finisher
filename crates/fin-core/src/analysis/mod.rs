@@ -32,7 +32,7 @@ pub use recipe::{
 };
 pub use transcript::{
     MAX_JSON_BYTES, MAX_WORD_BYTES, MAX_WORDS, Segment, Span, TRANSCRIPT_KV, TWord, Transcript,
-    TranscriptModels, WordTiming,
+    TranscriptModels, WordTiming, forbidden_char,
 };
 pub use words::{
     MAX_QUOTE_CANDIDATES, SourceRange, WordEcho, WordRange, check_range, clip_span, echo,

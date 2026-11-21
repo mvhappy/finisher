@@ -40,9 +40,10 @@ pub trait FontBytes: Send + Sync {
 }
 
 /// Bumped whenever this crate changes a rule its layouts depend on (line breaking, bidi
-/// handling, ink boxes, rounding, coverage), so a plan or golden names the code that produced
-/// it.
-pub const FIN_TEXT_REVISION: u32 = 3;
+/// handling, ink boxes, rounding, coverage, where layout stops), so a plan or golden names the
+/// code that produced it. 4: a text over its `max_lines` is laid out to `max_lines + 1` lines
+/// only (RENDER-4a, #225).
+pub const FIN_TEXT_REVISION: u32 = 4;
 
 /// The code whose rules a layout depends on: this crate's version and [`FIN_TEXT_REVISION`],
 /// then the shaping crates' versions from `Cargo.lock` (`cosmic-text`, and the `harfrust`,

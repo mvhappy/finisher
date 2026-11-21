@@ -104,6 +104,7 @@ fn merge(s: &mut Store, id: &str, from: &str, into: &str) -> MergeReport {
         args_hash: None,
         include: None,
         source_up_to: None,
+        source_generation: None,
     })
     .unwrap()
 }
@@ -596,6 +597,7 @@ fn merged_state_when_nothing_left() {
             args_hash: None,
             include: None,
             source_up_to: None,
+            source_generation: None,
         })
         .unwrap();
     assert_eq!(part.merged, ["e1"]);
@@ -639,6 +641,7 @@ fn merged_state_when_nothing_left() {
             args_hash: None,
             include: None,
             source_up_to: None,
+            source_generation: None,
         })
         .unwrap();
     assert_eq!(dry.source_state, BranchState::Merged);
@@ -669,6 +672,7 @@ fn new_edit_reactivates_merged_branch() {
         archived: Some(true),
         dry_run: false,
         args_hash: None,
+        expect_head: None,
     })
     .unwrap();
     assert_eq!(branch_state(&s, "br1"), BranchState::Archived);

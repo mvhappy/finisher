@@ -121,7 +121,8 @@ describe("decoding", () => {
     expect(lines[0]).toEqual({ kind: "unknown", type: "keep_alive" });
     expect(lines[1]).toEqual({ kind: "unknown", type: "fake_heartbeat" });
     expect(lines[2]).toEqual({ kind: "system", subtype: "status" });
-    expect(lines[3]).toEqual({ kind: "system", subtype: "permission_denied" });
+    // Decoded since 7D Task 20 (`protocol-auto.ts`): the recorded line carries `tool_name` alone.
+    expect(lines[3]).toEqual({ kind: "permissionDenied", tool_name: "Bash" });
     expect(lines[4]).toEqual({ kind: "controlRequest", request_id: "cli-9", request: { subtype: "unknown", name: "elicitation" } });
     expect((lines[5] as Extract<CliLine, { kind: "assistant" }>).message.content).toEqual([{ type: "unknown", name: "server_tool_use" }]);
     expect((lines[6] as Extract<CliLine, { kind: "stream" }>).event).toEqual({ type: "content_block_delta", index: 0, delta: { type: "unknown", name: "citations_delta" } });

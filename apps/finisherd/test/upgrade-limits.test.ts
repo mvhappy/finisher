@@ -4,7 +4,7 @@
 // capped apart from WebSockets and closed if they send nothing; WebSockets are capped per
 // owner, and some are kept for `device` and `console`.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { connect } from "node:net";
+import { connect, createServer, type AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -243,25 +243,64 @@ describe("review of Tasks 8–9: the unauthenticated slots at the cap", () => {
 
 // 5B Task 6 (Decision 12): pre-upgrade pools per listener, a per-address cap on the remote
 // listener, one pool of WebSocket slots for every listener.
-/** A raw socket from `localPort` that stays open until the server closes it: resolves `isOpen`. */
+/**
+ * A raw socket from `localPort` that stays open until the server closes it: resolves `isOpen`.
+ * A local port that cannot be bound (another socket holds it) rejects with the error instead
+ * of leaving the promise pending until the test times out.
+ */
 function hold(port: number, localPort: number): Promise<{ isOpen: () => boolean; close: () => void }> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     let open = true;
-    const sock = connect({ host: "127.0.0.1", port, localPort, localAddress: "127.0.0.1" }, () => resolve({ isOpen: () => open, close: () => sock.destroy() }));
+    let connected = false;
+    const sock = connect({ host: "127.0.0.1", port, localPort, localAddress: "127.0.0.1" }, () => {
+      connected = true;
+      resolve({ isOpen: () => open, close: () => sock.destroy() });
+    });
     sock.on("close", () => (open = false));
-    sock.on("error", () => (open = false));
+    sock.on("error", (e) => {
+      open = false;
+      if (!connected) reject(e);
+    });
   });
 }
 const settle = () => new Promise((r) => setTimeout(r, 150));
 
 describe("per listener (5B)", () => {
+  test("hold rejects a taken local port instead of hanging", { timeout: 5_000 }, async () => {
+    const target = createServer();
+    const taken = createServer();
+    await new Promise<void>((r) => target.listen(0, "127.0.0.1", r));
+    await new Promise<void>((r) => taken.listen(0, "127.0.0.1", r));
+    try {
+      const port = (target.address() as AddressInfo).port;
+      const used = (taken.address() as AddressInfo).port;
+      await expect(hold(port, used)).rejects.toMatchObject({ code: "EADDRINUSE" });
+    } finally {
+      await new Promise((r) => target.close(r));
+      await new Promise((r) => taken.close(r));
+    }
+  });
+
   test("per_address_cap: a fifth socket from one address is closed; another address gets in", { timeout: 20_000 }, async () => {
-    const base = 40_000 + Math.floor(Math.random() * 10_000);
+    // Fixed local ports below every OS's ephemeral range (Linux 32768+, macOS and Windows
+    // 49152+), so the system's own outgoing sockets never hold one; a port still taken by
+    // something else picks another base.
+    let base = 0;
     const remoteOf = (s: { remotePort?: number }) => ((s.remotePort ?? 0) >= base + 100 ? "remote-b" : "remote-a");
     const l = await listener(byHeader({ device }), { perAddress: 4, remoteOf: remoteOf as never });
     try {
-      const a = [];
-      for (let i = 0; i < 5; i++) a.push(await hold(l.port, base + i));
+      let a: Awaited<ReturnType<typeof hold>>[] = [];
+      for (let attempt = 0; a.length < 5; attempt++) {
+        base = 20_000 + Math.floor(Math.random() * 10_000);
+        try {
+          for (let i = 0; i < 5; i++) a.push(await hold(l.port, base + i));
+        } catch (e) {
+          if ((e as { code?: string }).code !== "EADDRINUSE" || attempt >= 4) throw e;
+          for (const x of a) x.close();
+          a = [];
+          await settle();
+        }
+      }
       await settle();
       expect(a.map((x) => x.isOpen())).toEqual([true, true, true, true, false]);
       const b = await hold(l.port, base + 100);

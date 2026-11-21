@@ -1,8 +1,9 @@
 //! `SandboxSpawner` (plan 7C Task 7) on Linux: what `prepare` makes of a request, and the
 //! `plugin` profile's child-side steps applied for real. The steps run in a forked child as
 //! the job host runs them (`pre_exec`, after the host's own), here around `fin-sandbox-probe`,
-//! under an allocator that fails the child if the steps allocate. A denial passes only on an
-//! observed `EACCES` after an unconfined control succeeded.
+//! under an allocator that fails the child if the steps allocate (the seccomp programs are
+//! compiled in `prepare` and only installed there). A denial passes only on an observed
+//! `EACCES` (or the filter's `EPERM`) after an unconfined control succeeded.
 #![cfg(target_os = "linux")]
 
 mod linux_support;
@@ -314,6 +315,58 @@ fn a_plugin_is_confined_by_its_pre_exec_steps() {
         let got = run_steps(prepared(), &["connect-tcp", &port]);
         assert_eq!(got, Outcome::Ran(Some(libc::EACCES)));
     }
+}
+
+#[test]
+fn the_plugin_steps_install_the_seccomp_filter() {
+    let Some(_) = landlock_or_skip("the_plugin_steps_install_the_seccomp_filter") else {
+        return;
+    };
+    // sp8 §16.1: no socket of any family (UDP, `AF_UNIX`, netlink, IPv6 here; TCP is also
+    // Landlock's), `socketpair` kept, and the rest of Decision 11 (`io_uring`, `ptrace`).
+    let t = Tree::new();
+    let req = t.plugin_req();
+    let s = t.spawner(Decision::Pass, Decision::Apply);
+    let prepared = || {
+        let mut c = cmd(&req);
+        s.prepare(&req, &mut c).unwrap();
+        c
+    };
+    let n = |v: i32| v.to_string();
+    let (dgram, raw) = (n(libc::SOCK_DGRAM), n(libc::SOCK_RAW));
+    for (op, want) in [
+        (
+            vec!["socket".to_string(), n(libc::AF_INET), dgram.clone()],
+            libc::EACCES,
+        ),
+        (
+            vec!["socket".into(), n(libc::AF_INET6), dgram.clone()],
+            libc::EACCES,
+        ),
+        (
+            vec!["socket".into(), n(libc::AF_UNIX), n(libc::SOCK_STREAM)],
+            libc::EACCES,
+        ),
+        (
+            vec!["socket".into(), n(libc::AF_NETLINK), raw, "0".into()],
+            libc::EACCES,
+        ),
+        (vec!["sys".into(), "io-uring-setup".into()], libc::EPERM),
+        (vec!["sys".into(), "ptrace-traceme".into()], libc::EPERM),
+    ] {
+        let op: Vec<&str> = op.iter().map(String::as_str).collect();
+        control(&op);
+        assert_eq!(
+            run_steps(prepared(), &op),
+            Outcome::Ran(Some(want)),
+            "{op:?}"
+        );
+    }
+    assert_eq!(run_steps(prepared(), &["socketpair"]), Outcome::Ran(None));
+    assert_eq!(
+        run_steps(prepared(), &["sys", "thread"]),
+        Outcome::Ran(None)
+    );
 }
 
 #[test]

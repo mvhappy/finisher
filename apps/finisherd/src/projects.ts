@@ -7,13 +7,15 @@ import { Engine } from "@finisher/fin-node";
 import { Context, Effect, Layer, type Scope, Semaphore, type Stream } from "effect";
 import { attempt, attemptJson, closedUnder, finError, isEngineDead } from "./errors.ts";
 import type { CallMeta } from "./diagnostics.ts";
+import type { CommitGate, CommitReach } from "./media/template-gate.ts";
 import { callEngine, type HistoryOp, type HistoryPayload, type HistoryResults, metaJson, publishResult, writeMetaJson, type Written } from "./history.ts";
 import { Hubs } from "./hubs.ts";
 import { routeEngineEvent } from "./engine-events.ts";
-import { engineEvicted, opStream } from "./op-stream.ts";
+import { engineEvicted, opStream, type StreamSource } from "./op-stream.ts";
 import { projectIdIn } from "./chain/resolve.ts";
 import { holdLibraries, movedFrom, type OpenProject } from "./open-project.ts";
 import { projectEvents, type StatusAt } from "./project-events.ts";
+import { OpenShare } from "./open-share.ts";
 import { ProjectIndex } from "./project-index.ts";
 import { branchReads } from "./branch-reads.ts";
 
@@ -47,8 +49,8 @@ export interface ProjectRegistryShape {
    * an engine open here already answers (the caller was not checked for loading one).
    */
   readonly open: (dir: string, relocate?: boolean, expect?: OpenExpect) => Effect.Effect<ProjectRef, FinError>;
-  /** With `generation`, refused with `HISTORY_REWOUND` when the branch moved under the caller. */
-  readonly commit: (projectId: string, tx: unknown, generation?: Generation, meta?: CallMeta) => Effect.Effect<CommittedTx, FinError>;
+  /** `generation`: `HISTORY_REWOUND` if the branch moved. `reach`: who commits, for `commitGate` (none: the server). */
+  readonly commit: (projectId: string, tx: unknown, generation?: Generation, meta?: CallMeta, reach?: CommitReach) => Effect.Effect<CommittedTx, FinError>;
   /** `branch`: an id, a name or `<name>#<id>`; resolved to the id first. */
   readonly snapshot: (
     projectId: string,
@@ -67,13 +69,15 @@ export interface ProjectRegistryShape {
    * order. Ends with `HISTORY_REWOUND` once history it reported (or started from) is rewound,
    * at once when `generation` (what the caller read `fromRev` at) is not the branch's now,
    * and with `ENGINE_CLOSED` when the engine is evicted (subscribe again to reopen it).
+   * `source` (#320): what it carries, op records by default (`patch-stream.ts`: patches).
    */
-  readonly subscribe: (
+  readonly subscribe: <T extends { readonly rev: number } = CommittedTx>(
     projectId: string,
     branch: string,
     fromRev: number,
     generation?: Generation,
-  ) => Stream.Stream<CommittedTx, FinError>;
+    source?: StreamSource<T>,
+  ) => Stream.Stream<T, FinError>;
   /**
    * `project.close`: ends its subscribers with `ENGINE_CLOSED {reason: closed}`, waits for the
    * commit lock and closes the engine (in-flight calls finish; the export is flushed and the
@@ -133,6 +137,7 @@ export interface ProjectRegistryShape {
   readonly knownDirs: () => ReadonlyArray<string>;
   /** The folder `app.db` records for a project (where it would be reopened from). */
   readonly indexedDirOf: (projectId: string) => string | undefined;
+  readonly listing: () => { index: ProjectIndex; live: (id: string) => boolean } | undefined; // `project.list` (#318): `app.db`, engines open now
   readonly resolveBranch: (projectId: string, branch: string) => Effect.Effect<string, FinError>;
   /** @internal Tests only: how many live fan-out channels exist. */
   readonly hubCount: () => { ops: number; events: number };
@@ -160,6 +165,8 @@ export interface RegistryOptions {
   readonly onOpened?: (projectId: string) => void; // 5E Decision 22: a project was loaded (re-derived reviews)
   /** A record was written through `commit` or `history` (6B-1 Task 14: assets used for the first time get a 1080 proxy; NODE-4: merges and picks too). */
   readonly onCommitted?: (projectId: string, committed: CommittedTx) => void;
+  /** Asked before `commit` takes the commit lock; a failure commits nothing (6D Decision 27: `media/template-gate.ts`). */
+  readonly commitGate?: CommitGate;
 }
 
 /** 10 minutes. */
@@ -170,7 +177,7 @@ const MAIN = "main";
 
 export function makeProjectRegistry(
   serverData: string,
-  { hubCapacity = DEFAULT_HUB_CAPACITY, libraryUse, idleCloseMs = DEFAULT_IDLE_CLOSE_MS, onOpened, onCommitted }: RegistryOptions = {},
+  { hubCapacity = DEFAULT_HUB_CAPACITY, libraryUse, idleCloseMs = DEFAULT_IDLE_CLOSE_MS, onOpened, onCommitted, commitGate }: RegistryOptions = {},
 ): Effect.Effect<ProjectRegistryShape, never, Scope.Scope> {
   return Effect.gen(function* () {
     const index = yield* Effect.acquireRelease(
@@ -180,7 +187,7 @@ export function makeProjectRegistry(
     const byId = new Map<string, OpenProject>();
     const byDir = new Map<string, string>();
     /** In-flight opens, so concurrent `open(dir)` calls share one Engine. */
-    const opening = new Map<string, Promise<OpenProject>>();
+    const opening = new OpenShare<OpenProject>();
     /** In-flight creates by folder: creates of one folder run one after another. */
     const creating = new Map<string, Promise<OpenProject>>();
     /** Creates with an idempotency key this process made, by folder (`create`'s retries). */
@@ -224,7 +231,7 @@ export function makeProjectRegistry(
       if (byId.get(p.engine.projectId) === p) routeEngineEvent(hubs, p, json, seq, evict);
     };
 
-    const register = (engine: Engine, dir: string): OpenProject => {
+    const register = (engine: Engine, dir: string, name?: string): OpenProject => {
       if (closed) {
         void engine.close().catch(() => undefined);
         throw shuttingDown();
@@ -242,7 +249,7 @@ export function makeProjectRegistry(
       byId.set(engine.projectId, project);
       closedHere.delete(engine.projectId);
       byDir.set(dir, engine.projectId);
-      index.touch(engine.projectId, dir);
+      index.touch(engine.projectId, dir, name);
       engine.onEvent((json, seq) => onEngineEvent(project, json, seq));
       if (libraryUse !== undefined) holdLibraries(project, libraryUse);
       if (onOpened !== undefined) queueMicrotask(() => onOpened(engine.projectId));
@@ -352,11 +359,10 @@ export function makeProjectRegistry(
         index.touch(known.engine.projectId, known.dir);
         return Promise.resolve(known);
       }
-      let pending = opening.get(dir);
-      if (!pending) {
-        // The store checks the folder still holds `expected` before it locks or leases anything;
-        // a closing engine of the folder lets go of its lease and database first.
-        pending = (closingDirs.get(dir) ?? Promise.resolve())
+      // The store checks the folder still holds `expected` before it locks or leases anything;
+      // a closing engine of the folder lets go of its lease and database first.
+      const start = () =>
+        (closingDirs.get(dir) ?? Promise.resolve())
           .then(() => relocation(dir, relocate, expected))
           .then(async (moved) => {
             if (moved !== undefined) return moved;
@@ -367,15 +373,8 @@ export function makeProjectRegistry(
               throw changed(dir, expected);
             }
             return register(engine, dir);
-          })
-          .finally(() => opening.delete(dir));
-        opening.set(dir, pending);
-      }
-      // A caller joining another's open checks its own expectation.
-      return pending.then((p) => {
-        if (expected !== undefined && p.engine.projectId !== expected) throw changed(dir, expected);
-        return p;
-      });
+          });
+      return opening.run(dir, expected, start, changed, () => openDir(dir, relocate, expected));
     };
 
     /**
@@ -442,7 +441,7 @@ export function makeProjectRegistry(
             finError("PROJECT_NOT_FOUND", `no project with id ${projectId}`, { projectId }, "open the project by its directory first"),
           );
         }
-        return Effect.flatMap(attempt(() => openDir(dir, false)), (p) =>
+        return Effect.flatMap(attempt(() => openDir(dir, false, projectId)), (p) =>
           p.engine.projectId === projectId
             ? Effect.succeed(p)
             : Effect.fail(
@@ -489,7 +488,7 @@ export function makeProjectRegistry(
             if (open && idemKey !== undefined && made?.idemKey === idemKey && made.name === name && made.rate === rate) {
               return open;
             }
-            const p = register(await Engine.create(serverData, abs, name, rate, { idemKey }), abs);
+            const p = register(await Engine.create(serverData, abs, name, rate, { idemKey }), abs, name);
             if (idemKey !== undefined) created.set(abs, { idemKey, name, rate, projectId: p.engine.projectId });
             return p;
           };
@@ -522,9 +521,9 @@ export function makeProjectRegistry(
           return Effect.flatMap(attempt(() => openDir(resolve(dir), relocate, expect.projectId)), ref);
         }),
 
-      commit: (projectId, tx, generation, meta) =>
+      commit: (projectId, tx, generation, meta, reach) =>
         withOpen(projectId, (p) =>
-          using(p, p.commitLock.withPermits(1)(
+          using(p, Effect.andThen(commitGate?.(projectId, p.dir, tx, reach) ?? Effect.void, p.commitLock.withPermits(1)(
             Effect.uninterruptible(
               Effect.map(
                 call<Written<CommittedTx>>(p, (e) =>
@@ -533,7 +532,7 @@ export function makeProjectRegistry(
                 (written) => publishResult(hubs, projectId, written, false, (c) => onCommitted?.(projectId, c)),
               ),
             ),
-          )),
+          ))),
         ),
 
       snapshot: (projectId, requested) =>
@@ -554,8 +553,8 @@ export function makeProjectRegistry(
           )),
         ),
 
-      subscribe: (projectId, requested, fromRev, generation) =>
-        opStream({ hubs, resolveBranch, on, onOpen, released: () => touch(projectId) }, projectId, requested, fromRev, generation),
+      subscribe: (projectId, requested, fromRev, generation, source) =>
+        opStream({ hubs, resolveBranch, on, onOpen, released: () => touch(projectId) }, projectId, requested, fromRev, generation, source),
 
       events: (projectId) => projectEvents({ hubs, capacity: hubCapacity, statusAt, released: () => touch(projectId) }, projectId),
       close: (projectId) =>
@@ -580,6 +579,7 @@ export function makeProjectRegistry(
       openDirs: () => [...byId.values()].map((p) => p.dir).concat([...closedHere.values()]),
       knownDirs: () => [...new Set([...byId.values()].map((p) => p.dir).concat([...closedHere.values()], closed ? [] : index.dirs()))],
       indexedDirOf: (projectId) => (closed ? undefined : index.dirOf(projectId)),
+      listing: () => (closed ? undefined : { index, live: (id: string) => byId.has(id) }),
       resolveBranch,
       on,
       ...branchReads(resolveBranch, on),

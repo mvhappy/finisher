@@ -189,7 +189,7 @@ interface Observed {
  * the install's directory as `extraRead`), or `bare`: no isolation flags, no switches. */
 async function launch(box: SessionSandbox, real: string, how: "finisher" | "bare"): Promise<Observed> {
   const dirs = sessionDirs(join(box.env.TMPDIR!, "..", ".."), SID);
-  const plan = instancePlan({ binary: real, dirs, os: process.platform, uuid: sessionUuid(SID), resume: false, tools: ["Read"], shell: false, probe: { permissionPath: "stdio" }, model: "default", system: "role", budgetUsd: null });
+  const plan = instancePlan({ binary: real, dirs, os: process.platform, uuid: sessionUuid(SID), resume: false, tools: ["Read"], mode: "manual", probe: { permissionPath: "stdio" }, model: "default", system: "role", budgetUsd: null });
   await writeLaunchFiles(plan);
   const bare = how === "bare";
   const argv = bare ? [real, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"] : plan.argv;

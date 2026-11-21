@@ -713,12 +713,17 @@ impl Bits {
 /// `refresh` whose size and references are slot 0's; its compressed header and tiles are the
 /// writer's bytes (the parser reads the uncompressed header only).
 fn vp9_frame(key: bool, refresh: u8) -> Vec<u8> {
+    vp9_frame_sized(key, refresh, (64, 64))
+}
+
+/// [`vp9_frame`] with a key frame's `size` (an inter frame's is still slot 0's).
+fn vp9_frame_sized(key: bool, refresh: u8, size: (u32, u32)) -> Vec<u8> {
     let mut b = Bits::default();
     b.put(2, 2).put(0, 2).put(0, 1); // frame_marker, profile 0, not show-existing
     b.put(u32::from(!key), 1).put(1, 1).put(0, 1); // frame_type, shown, not error resilient
     if key {
         b.put(0x49_83_42, 24).put(1, 3).put(0, 1); // frame_sync_code, BT.601, studio range
-        b.put(63, 16).put(63, 16); // 64 × 64
+        b.put(size.0 - 1, 16).put(size.1 - 1, 16); // the frame size
     } else {
         b.put(0, 2).put(u32::from(refresh), 8); // reset_frame_context, refresh_frame_flags
         b.put(0, 4 * 3); // ref_frame_idx 0 and no sign bias, for LAST, GOLDEN and ALTREF
@@ -774,5 +779,27 @@ fn previous_frame_surface_kept_until_the_next_picture_begins() {
                 assert_ne!(w[1].target, w[0].target, "{name} picture {}", k + 1);
             }
         }
+    }
+}
+
+#[test]
+fn larger_key_frame_reallocates_the_pool() {
+    // A key frame predicts from nothing and reads no previous motion vectors: a larger one
+    // after a smaller stream frees every slot and the previous frame's surface, so the pool is
+    // made again at the new size (no `refScaling`), with or without reference scaling.
+    let packets = [
+        vp9_frame_sized(true, 0xff, (64, 64)),
+        vp9_frame(false, 0),
+        vp9_frame_sized(true, 0xff, (128, 96)),
+        vp9_frame(false, 0),
+    ];
+    for opts in [SCALING, NO_SCALING] {
+        let r = run_packets(decoder(opts), &packets);
+        no_error(&r, "synthetic");
+        let sizes: Vec<(u32, u32)> = r.outs.iter().map(|o| o.size).collect();
+        assert_eq!(sizes, [(64, 64), (64, 64), (128, 96), (128, 96)]);
+        let allocs: Vec<(u32, u32)> = r.allocs().iter().map(|a| a.1).collect();
+        assert_eq!(allocs, [(64, 64), (128, 96)]);
+        assert!(!r.pics()[2].use_prev && r.pics()[3].use_prev);
     }
 }

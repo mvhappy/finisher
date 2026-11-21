@@ -41,7 +41,7 @@ use fin_media::jobs::render::{ExportReport, audio_sample_at};
 use fin_media::testing::sync::{beep, beep_onsets, flash_frames, mean_luma, sync_picture};
 use fin_media::{AudioCodec, Size};
 use media_support::gpu_or_skip;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 use media_support::platform_gpu_or_skip;
 use render_support::{
     Media, asset_id, av1_clip, clip, decoded_audio, each_frame, integrated, long_tests, params,
@@ -616,19 +616,61 @@ fn aac_mf_priming_exact() {
     if !platform_gpu_or_skip("aac_mf_priming_exact") {
         return;
     }
+    priming_exact("mediafoundation", 0);
+}
+
+/// AudioToolbox's AAC (macOS, 6C Task 15) at the test template's 192 kb/s and the master
+/// templates' 320 kb/s, each within A1's ±0.1 LU: only Media Foundation's AAC is wider.
+#[cfg(target_os = "macos")]
+#[test]
+fn a1_aac_audiotoolbox() {
+    if !platform_gpu_or_skip("a1_aac_audiotoolbox") {
+        return;
+    }
+    let (_d, root) = dir();
+    let p = noise_project(&root);
+    for kbps in [192, 320] {
+        let mut params = params(&p, "test-av1-aac", q("1/3"), q("2"));
+        params.template.audio.bitrate = kbps * 1000;
+        let (job, report) = render(&p, &params);
+        assert_eq!(report.audio.encoder, "audiotoolbox");
+        assert_eq!(report.audio.bitrate, kbps * 1000);
+        assert_eq!(a1_lu(report.audio.codec, &report.audio.encoder), A1_LU);
+        let row = format!("aac_audiotoolbox {kbps} kb/s");
+        a1(&row, &p, &params, &job.out().join("export.mp4"), &report);
+    }
+}
+
+/// The export's AAC priming is AudioToolbox's 2112 samples (`kAudioConverterPrimeInfo`'s
+/// leading frames, the AAC-LC encoder's whole delay), the edit list starts the track there,
+/// and the decoded track is the range exactly.
+#[cfg(target_os = "macos")]
+#[test]
+fn aac_audiotoolbox_priming_exact() {
+    if !platform_gpu_or_skip("aac_audiotoolbox_priming_exact") {
+        return;
+    }
+    priming_exact("audiotoolbox", 2112);
+}
+
+/// An export of the test template's AAC through `encoder`: its priming is `priming` in the
+/// report and in the edit list's media time, the padding under one packet, the decoded track
+/// the range exactly.
+#[cfg(any(windows, target_os = "macos"))]
+fn priming_exact(encoder: &str, priming: u32) {
     let (_d, root) = dir();
     let p = noise_project(&root);
     let params = params(&p, "test-av1-aac", q("0"), q("1"));
     let (job, report) = render(&p, &params);
     assert_eq!(
         (report.audio.encoder.as_str(), report.audio.priming),
-        ("mediafoundation", 0)
+        (encoder, priming)
     );
     let out = job.out().join("export.mp4");
     let d = fin_container::Demuxer::open(std::fs::File::open(&out).unwrap(), &Default::default())
         .unwrap();
     let a = d.info().audio.clone().unwrap();
-    assert_eq!(a.priming, 0, "the edit's media time");
+    assert_eq!(a.priming, priming, "the edit's media time");
     assert!(a.padding < 1024, "{a:?}");
     let samples = range(&p, params.from, params.to).samples;
     assert_eq!(

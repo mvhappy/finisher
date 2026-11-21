@@ -63,7 +63,8 @@ pub enum CommandOutcome {
     Rebased,
     /// fin-core refused it (`CONFLICT`): nothing was committed; `ops` are what was proposed.
     Conflict,
-    /// The command returned data, or a dry run validated its transaction.
+    /// The command returned data, a dry run validated its transaction, or the transaction had
+    /// no ops (a no-op: nothing was committed).
     Data,
 }
 
@@ -74,13 +75,14 @@ pub struct PluginCommandRunResult {
     /// The committed transaction's id (accepted, rebased).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tx_id: Option<String>,
-    /// The committed revision; for a dry run or a conflict, the revision the plugin saw.
+    /// The committed revision; for a dry run, a conflict or a transaction with no ops, the
+    /// revision the plugin saw.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rev: Option<u64>,
     /// A data command's value as the plugin returned it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<Value>,
-    /// The proposed ops (dry run, conflict).
+    /// The proposed ops (dry run, conflict, a transaction with no ops: `[]`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ops: Option<Vec<fin_core::Op>>,
     /// A dry run: nothing was committed.
