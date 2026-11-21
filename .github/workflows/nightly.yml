@@ -81,7 +81,6 @@ jobs:
       - name: Fuzz fin-codecs (dxva_fill)
         working-directory: crates/fin-codecs/fuzz
         run: mkdir -p regressions/dxva_fill && cargo fuzz run dxva_fill corpus/dxva_fill regressions/dxva_fill -s none -- -max_total_time="$FUZZ_SECONDS" -timeout=10 -rss_limit_mb=2048
-      # dxva_fill (6B-2 Task 12, the DXVA buffer filling) gets its step here when its target lands.
       - name: Print the crashing inputs
         if: failure()
         run: |
