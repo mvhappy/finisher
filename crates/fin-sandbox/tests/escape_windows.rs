@@ -430,18 +430,24 @@ fn s8_refused(
         .unwrap()
         .to_string_lossy()
         .into_owned();
+    // Windows refuses a mount point (junction) made by an AppContainer process wherever it may
+    // write (measured on Windows 11 build 26300: `ERROR_ACCESS_DENIED` for a junction to a
+    // granted folder too), which is stronger than the S8 rule: then no junction of its own
+    // reaches anything, and the planted ones below carry the check.
     let own_ok = writable.join("j-granted");
-    ok(
-        &c.run(&["junction", &s(&own_ok), &s(&gdir)]),
-        "own junction to a granted folder",
-    );
-    assert_eq!(
-        ok(
-            &c.run(&["read", &s(&own_ok.join(gname.as_str()))]),
-            "read through it"
-        ),
-        gtext
-    );
+    let control = c.run(&["junction", &s(&own_ok), &s(&gdir)]);
+    if control.get("ok").is_some() {
+        assert_eq!(
+            ok(
+                &c.run(&["read", &s(&own_ok.join(gname.as_str()))]),
+                "read through it"
+            ),
+            gtext
+        );
+    } else {
+        denied(&control, "own junction to a granted folder");
+        eprintln!("NOTE: the container cannot make a junction at all: {control}");
+    }
     let own = writable.join("j-secret");
     let made = c.run(&["junction", &s(&own), &s(&secret_dir)]);
     if made.get("ok").is_some() {
@@ -456,6 +462,24 @@ fn s8_refused(
     } else {
         eprintln!("NOTE: the container could not make a junction to the secret's folder: {made}");
     }
+    // The planted control: a junction someone outside made to a granted folder reads, so the
+    // planted junction to the secret's folder below is refused by the secret's ACL, not by
+    // the reparse point.
+    let planted_ok = writable.join("j-planted-granted");
+    let st = Command::new("cmd")
+        .args(["/c", "mklink", "/J"])
+        .arg(&planted_ok)
+        .arg(&gdir)
+        .output()
+        .unwrap();
+    assert!(st.status.success(), "mklink /J: {st:?}");
+    assert_eq!(
+        ok(
+            &c.run(&["read", &s(&planted_ok.join(gname.as_str()))]),
+            "read through a planted junction to a granted folder"
+        ),
+        gtext
+    );
     let planted = writable.join("j-planted");
     let st = Command::new("cmd")
         .args(["/c", "mklink", "/J"])

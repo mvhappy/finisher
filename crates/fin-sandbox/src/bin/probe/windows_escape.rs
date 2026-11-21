@@ -59,7 +59,16 @@ fn connect(addr: &str) -> io::Result<Value> {
     let a: SocketAddr = addr
         .parse()
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, format!("{addr}: {e}")))?;
-    let s = TcpStream::connect_timeout(&a, Duration::from_secs(3))?;
+    // A connection the container's filter drops times out with no OS code: report it as
+    // `WSAETIMEDOUT` (10060), so a dropped attempt reads as refused, as a rejected one does
+    // (the caller still checks that nothing reached its listener).
+    let s = TcpStream::connect_timeout(&a, Duration::from_secs(3)).map_err(|e| {
+        if e.kind() == io::ErrorKind::TimedOut && e.raw_os_error().is_none() {
+            io::Error::from_raw_os_error(10060)
+        } else {
+            e
+        }
+    })?;
     drop(s);
     Ok(json!(true))
 }
