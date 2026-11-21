@@ -32,6 +32,15 @@ describe("media.templates", () => {
     }
   });
 
+  test("templates_show_a_software_encoder", async () => {
+    // 6E Task 32: `video.encoder: "software"` is listed; `auto` (or absent) is left out.
+    const same: FormatTemplate = { ...first("av1-web"), name: "same", title: "Same", video: { ...first("av1-web").video, encoder: "software" } };
+    const packs = () => Effect.succeed([{ id: "@acme/pack", version: "1.0.0", ref: "@acme/pack:same", template: same }]);
+    const out = await Effect.runPromise(templates({ packs }, {}));
+    expect(out.templates.find((t) => t.name === "@acme/pack:same")?.encoder).toBe("software");
+    expect(out.templates.find((t) => t.name === "av1-web")?.encoder).toBeUndefined();
+  });
+
   test("templates_note_names_the_fix_otherwise", () => {
     expect(noteOf({ code: "EXPORT_TEMPLATE_UNSUPPORTED", message: "m", details: { offer: "av1-web" } })).toBe("needs the codec plugin; try av1-web");
     expect(noteOf({ code: "EXPORT_TEMPLATE_UNSUPPORTED", message: "m", details: {}, fix: "f" })).toBe("f");

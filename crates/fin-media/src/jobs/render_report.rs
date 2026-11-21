@@ -71,6 +71,11 @@ pub struct ReportVideo {
     pub hw: bool,
     /// The target bitrate, bit/s.
     pub bitrate: u32,
+    // A hardware encoder's quality check on this machine, as the chooser took it (6E Task 31; a
+    // doc comment here would make the generator copy `QualityWorst`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "super::QualityWorst")]
+    pub qualified: Option<super::QualityWorst>,
 }
 
 /// A loudness measurement (`fin_audio::loudness::Measured`); levels that are minus infinity
