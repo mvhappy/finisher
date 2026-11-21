@@ -148,3 +148,26 @@ pub fn plugin_on(os: Os, i: &PluginInput) -> Result<SandboxPolicy, PolicyError> 
         },
     })
 }
+
+/// A `@dev` row's package against the home folders the profile denies, with their links
+/// resolved (the review of sp8b Task 16): `Documents` linked to a folder on another volume
+/// must not let a package there pass the lexical check of [`plugin`]. A package in the store
+/// passes. Reads the file system; `prepare` and finisherd's load check both call it.
+pub fn dev_package_check(
+    os: Os,
+    store_dir: &Path,
+    server_data: &Path,
+    home: &Path,
+) -> Result<(), PolicyError> {
+    if store_dir.starts_with(under(server_data, "plugins/store")) {
+        return Ok(());
+    }
+    let mut denied = sensitive_home(os, home);
+    denied.extend(personal_folders(os, home));
+    let real: Vec<PathBuf> = denied
+        .iter()
+        .filter_map(|d| std::fs::canonicalize(d).ok())
+        .collect();
+    let pkg = std::fs::canonicalize(store_dir).unwrap_or_else(|_| store_dir.to_owned());
+    not_under("storeDir", [&pkg], &real)
+}

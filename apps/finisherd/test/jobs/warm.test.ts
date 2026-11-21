@@ -18,12 +18,17 @@ import { closeTestEngines, failure, hostOf, OWNER, run, type TestEngine, testClo
 // test family's grants, which are no plugin's (no package in the store): the pool's rules are
 // tested here with the profile off; confined plugins are the plugin family's tests
 // (`plugins-*.test.ts`, sp8b Task 16).
+// `disabled` (the mechanism off) runs every profile unconfined, production `READY` rows too.
 const savedReady = process.env.FIN_TEST_SANDBOX_READY;
+const savedStatus = process.env.FIN_TEST_SANDBOX_STATUS;
 beforeAll(() => {
   delete process.env.FIN_TEST_SANDBOX_READY;
+  process.env.FIN_TEST_SANDBOX_STATUS = "disabled";
 });
 afterAll(() => {
   if (savedReady !== undefined) process.env.FIN_TEST_SANDBOX_READY = savedReady;
+  if (savedStatus === undefined) delete process.env.FIN_TEST_SANDBOX_STATUS;
+  else process.env.FIN_TEST_SANDBOX_STATUS = savedStatus;
 });
 
 /** A plugin family's job names its plugin and carries rights for its owner (sp8b Task 6). */

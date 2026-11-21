@@ -964,3 +964,28 @@ fn codex_etc_codex_reach_per_os() {
     let mac = for_os::agent(Os::Macos, &with_base(Os::Macos)).unwrap();
     assert!(mac.readable(&PathBuf::from("/private/etc/codex/config.toml")));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_dev_package_behind_a_linked_documents_folder_is_refused() {
+    // The review of sp8b Task 16: `Documents` a link to a folder elsewhere; a package there
+    // passes the lexical check, so the resolved one refuses it.
+    let d = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(d.path()).unwrap();
+    let (home, elsewhere, sd) = (root.join("home"), root.join("vol/docs"), root.join("data"));
+    for p in [&home, &elsewhere, &sd] {
+        std::fs::create_dir_all(p).unwrap();
+    }
+    std::os::unix::fs::symlink(&elsewhere, home.join("Documents")).unwrap();
+    let pkg = elsewhere.join("acme-tool");
+    std::fs::create_dir_all(&pkg).unwrap();
+    let os = fin_sandbox::Os::current();
+    let e = fin_sandbox::profile::dev_package_check(os, &pkg, &sd, &home).unwrap_err();
+    assert!(e.to_string().contains("storeDir"), "{e}");
+    // A folder of its own elsewhere, and a package in the store, pass.
+    let own = root.join("src/acme-tool");
+    std::fs::create_dir_all(&own).unwrap();
+    fin_sandbox::profile::dev_package_check(os, &own, &sd, &home).unwrap();
+    let store = sd.join("plugins/store/@acme/tool/1.0.0");
+    fin_sandbox::profile::dev_package_check(os, &store, &sd, &home).unwrap();
+}

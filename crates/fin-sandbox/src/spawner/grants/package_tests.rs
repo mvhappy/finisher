@@ -97,4 +97,6 @@ fn a_named_package_that_is_not_granted_or_is_misplaced_is_refused() {
             "{package} {grants:?}"
         );
     }
+    // The whole store without the variable (the request names no package) too.
+    assert!(input(None, &[g("/srv/fin/plugins/store", FileMode::Read)]).is_err());
 }

@@ -253,6 +253,13 @@ impl Spawner for SandboxSpawner {
                 let input =
                     grants::plugin_input(req, server_data, home, &plugin_system()).map_err(fail)?;
                 let policy = crate::profile::plugin(&input).map_err(|e| fail(e.to_string()))?;
+                crate::profile::dev_package_check(
+                    crate::policy::Os::current(),
+                    &input.store_dir,
+                    server_data,
+                    home,
+                )
+                .map_err(|e| fail(e.to_string()))?;
                 // Processes: the leaf's limit where it is enforced (`caps().leafLimits`);
                 // memory stays the group's limit of 5C (Decision 4a).
                 cmd.job_limits.active_processes = policy.limits.processes;
@@ -330,7 +337,7 @@ fn plugin_steps(policy: &crate::SandboxPolicy, cmd: &mut PlatformCommand) -> Res
 /// The host process's home directory (`HOME`; on Windows `USERPROFILE`), with its links
 /// resolved on Unix: the grants are canonical, so the profile's home denials must be too (a
 /// `HOME` reached through a link would otherwise let a `@dev` folder in its `Documents` pass).
-fn home_dir() -> Option<PathBuf> {
+pub fn home_dir() -> Option<PathBuf> {
     let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     let home = PathBuf::from(std::env::var_os(var)?);
     #[cfg(unix)]
