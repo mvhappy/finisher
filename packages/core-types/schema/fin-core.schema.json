@@ -13853,7 +13853,7 @@
           "$ref": "#/$defs/Publisher"
         },
         "requires": {
-          "description": "The host-API feature ids this plugin requires (arch D39, #300): every contribution kind it\ncontributes and every later field it sets (`kind:captionStyles`,\n`field:hooks[].onTimeout`), plus any host method, model or wire feature it relies on\n(`call:media.pcm`). Absent: a legacy 1.x manifest, checked by `hostApi` alone; present,\neven empty: checked by ids, and refused by a host that lacks one (`PLUGIN_HOST_API\n{missing}`). Hosts built before this key refuse it as an unknown field.",
+          "description": "The host-API feature ids this plugin requires (arch D39, #300): every contribution kind it\ncontributes and every later field it sets (`kind:captionStyles`,\n`field:hooks[].onTimeout`), plus any host method, model or wire feature it relies on\n(`call:media.pcm`). Absent: a legacy 1.x manifest, checked by `hostApi` alone; present,\neven empty: checked by ids, and refused by a host that lacks one (`PLUGIN_HOST_API\n{missing}`). Hosts built before this key refuse it as an unknown field.\nAn explicit `null` is refused (a schema error), never read as absent: that would pick\nlegacy validation silently.",
           "items": {
             "$ref": "#/$defs/FeatureId"
           },

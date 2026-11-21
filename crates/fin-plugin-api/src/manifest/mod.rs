@@ -100,7 +100,14 @@ pub struct Manifest {
     /// (`call:media.pcm`). Absent: a legacy 1.x manifest, checked by `hostApi` alone; present,
     /// even empty: checked by ids, and refused by a host that lacks one (`PLUGIN_HOST_API
     /// {missing}`). Hosts built before this key refuse it as an unknown field.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// An explicit `null` is refused (a schema error), never read as absent: that would pick
+    /// legacy validation silently.
+    #[serde(
+        default,
+        deserialize_with = "present_list",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Vec<FeatureId>")]
     pub requires: Option<Vec<FeatureId>>,
     /// An SPDX expression.
     pub license: String,
@@ -122,6 +129,16 @@ pub struct Manifest {
     pub contributes: Contributes,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<ModelRef>,
+}
+
+/// A key that, when present, is a list: `Some` of it (absence is `default`'s `None`); `null` is
+/// an error naming the key.
+fn present_list<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Vec<FeatureId>>, D::Error> {
+    Option::<Vec<FeatureId>>::deserialize(d)?
+        .map(Some)
+        .ok_or_else(|| serde::de::Error::custom("requires: null is not a list of feature ids (leave the key out for a legacy manifest)"))
 }
 
 impl Manifest {

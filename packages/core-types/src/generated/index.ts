@@ -10595,6 +10595,8 @@ export interface Manifest {
    * (`call:media.pcm`). Absent: a legacy 1.x manifest, checked by `hostApi` alone; present,
    * even empty: checked by ids, and refused by a host that lacks one (`PLUGIN_HOST_API
    * {missing}`). Hosts built before this key refuse it as an unknown field.
+   * An explicit `null` is refused (a schema error), never read as absent: that would pick
+   * legacy validation silently.
    */
   requires?: FeatureId[];
   /**

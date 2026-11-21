@@ -521,6 +521,25 @@ fn requires_entries_are_checked() {
     // Not a string: a schema error.
     let v = set(commands(), "/requires", json!([1]));
     assert_eq!(run(&v), ["schema"]);
+    // Absent, `[]` and `null` side by side: absent is legacy, `[]` the new mode, and an
+    // explicit `null` is a schema error (never read as absent, which would pick legacy).
+    let absent = check(&fixture("content-pack")).unwrap();
+    assert_eq!(absent.requires, None);
+    let empty = requiring(fixture("content-pack"), &[]);
+    assert_eq!(reasons(check(&empty)), ["featureUndeclared"]);
+    let null = set(fixture("content-pack"), "/requires", Value::Null);
+    let errs = check(&null).unwrap_err();
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!(errs[0].reason(), Some("schema"));
+    assert!(errs[0].message.contains("requires"), "{}", errs[0].message);
+    // The generated schema has no null either.
+    let schema = serde_json::to_value(schemars::schema_for!(fin_plugin_api::Manifest)).unwrap();
+    assert_eq!(
+        schema["properties"]["requires"]["type"],
+        json!("array"),
+        "{}",
+        schema["properties"]["requires"]
+    );
     // Absent and present-empty differ: absent is legacy.
     let m = check(&fixture("content-pack")).unwrap();
     assert_eq!(m.requires, None);
