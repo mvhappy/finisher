@@ -102,3 +102,32 @@ pub fn mount_points() -> Result<Vec<String>> {
         )
     })
 }
+
+/// Whether a `@dev` row's folder can be a confined plugin's package (sp8b Task 16, decision G):
+/// `null` when `fin_sandbox::profile::plugin` takes `dir` as the package next to `serverData`,
+/// else why not (inside server data, holding it or the home directory, or in a personal or
+/// sensitive folder of the home directory). `finisherd` refuses such a folder at load where
+/// the profile is enforced, instead of failing every start.
+#[napi]
+pub fn sandbox_plugin_package_check(dir: String, server_data: String) -> Option<String> {
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?;
+    let sd = std::path::PathBuf::from(server_data);
+    let tmp = sd.join("plugins").join("tmp").join("package-check");
+    let input = fin_sandbox::PluginInput {
+        store_dir: dir.into(),
+        runtime: vec![],
+        system: vec![],
+        onnx_runtime: None,
+        models: vec![],
+        call_dir: tmp.clone(),
+        tmp,
+        plugin_data: None,
+        gpu: vec![],
+        memory_bytes: None,
+        server_data: sd,
+        home: home.into(),
+    };
+    fin_sandbox::profile::plugin(&input)
+        .err()
+        .map(|e| e.to_string())
+}

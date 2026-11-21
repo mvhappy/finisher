@@ -34,6 +34,10 @@ export function sandboxAgentCheck(input) {
   return native.sandboxAgentCheck(JSON.stringify(input)) ?? null;
 }
 
+export function sandboxPluginPackageCheck(dir, serverData) {
+  return native.sandboxPluginPackageCheck(dir, serverData) ?? null;
+}
+
 export function sandboxHookCheck(input) {
   return native.sandboxHookCheck(JSON.stringify(input)) ?? null;
 }

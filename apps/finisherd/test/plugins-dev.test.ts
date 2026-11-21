@@ -362,3 +362,32 @@ describe("developer mode", () => {
     expect(existsSync(sd)).toBe(false);
   }, 30_000);
 });
+
+describe("developer mode where plugins are confined (sp8b Task 16, decision G)", () => {
+  test("dev_folder_in_a_personal_folder_is_refused_where_enforced: the folder is the package, read-only, never Documents", async () => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), "fin-dev-home-")));
+    const data = realpathSync(mkdtempSync(join(tmpdir(), "fin-dev-data-")));
+    const saved = process.env.HOME;
+    cleanups.push(() => {
+      if (saved === undefined) delete process.env.HOME;
+      else process.env.HOME = saved;
+      rmSync(home, { recursive: true, force: true });
+      rmSync(data, { recursive: true, force: true });
+    });
+    process.env.HOME = home;
+    const inDocuments = join(home, "Documents", "dev-plugin");
+    mkdirSync(dirname(inDocuments), { recursive: true });
+    cpSync(devFolder(), inDocuments, { recursive: true });
+    const real = sandboxStatus();
+    const enforced = { ...real, plugin: { kind: "enforced" as const, detail: "test" } };
+    const disabled = { ...real, plugin: { kind: "disabled" as const, reason: "profileNotReady" as const } };
+    // Enforced: refused with a fix; not enforced: it runs unconfined, as before.
+    await expect(loadDevPlugin(inDocuments, data, enforced)).rejects.toMatchObject({ code: "USAGE", details: { reason: "devDirConfined" } });
+    expect((await loadDevPlugin(inDocuments, data, disabled)).dir).toBe(realpathSync(inDocuments));
+    // A folder of its own outside the personal folders loads where enforced.
+    const own = join(home, "src", "dev-plugin");
+    mkdirSync(dirname(own), { recursive: true });
+    cpSync(devFolder(), own, { recursive: true });
+    expect((await loadDevPlugin(own, data, enforced)).dir).toBe(realpathSync(own));
+  });
+});
