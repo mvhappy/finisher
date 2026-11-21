@@ -4,13 +4,13 @@
 `fin apply <spec.json|->` as one transaction; `expectRev` on `tx.commit` refusing a moved head (Decisions 5–7).
 
 ## Status
-- Implemented and committed (feat commit); mutants killed (plan As built note).
+- Done: implemented, mutants killed (plan As built note), full set green on the merged tree.
 
 ## Next step
-- Full set: fmt, clippy, workspace tests, pnpm test, gates, e2e, sandbox:suite; overlap check before each push.
+- Coordinator review and landing; Task 5 (paper edits) waits for 8C's `compose::paper_edit`.
 
 ## Blockers/questions
 - none
 
 ## Last verification
-- fin unit, cli_apply, agent_paths, fin-store expect_rev, fin-node meta: PASS.
+- fmt, clippy, workspace tests (FIN_REQUIRE_SERVER=1), pnpm test, gates (50/50), e2e, sandbox:suite: PASS.
