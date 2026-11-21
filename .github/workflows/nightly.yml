@@ -4,7 +4,8 @@ name: nightly
 # (`fin-container`, with `mp4-atom` underneath), the shared-memory ring header (`fin-shm`) and
 # the `.cube` LUT parser (`fin-compositor`, plan 6D Task 10), the SVG pre-pass and raster
 # (`fin-graphics`) and the VP9 and AV1 stateless decoders (`fin-codecs`: framing checks, the
-# trimmed cros-codecs parsers and the state machines, 6B-2 Task 8), 60 s each with `cargo fuzz`
+# trimmed cros-codecs parsers and the state machines, 6B-2 Task 8, and the DXVA buffer filling
+# behind them, Task 12), 60 s each with `cargo fuzz`
 # (`scripts/check-fuzz-targets.mjs` checks every target has its step). The
 # targets are not workspace members (crates/*/fuzz has its own `[workspace]`); the stable
 # toolchain from rust-toolchain.toml runs them with RUSTC_BOOTSTRAP=1 and no sanitizer (`-s none`).
@@ -69,13 +70,17 @@ jobs:
         working-directory: crates/fin-graphics/fuzz
         run: mkdir -p corpus/svg_raster && cargo fuzz run svg_raster corpus/svg_raster seeds/svg -s none -- -max_total_time="$FUZZ_SECONDS" -timeout=10 -rss_limit_mb=2048
       # `regressions/<target>` holds the committed inputs earlier runs found (replayed by
-      # `tests/stateless_fuzz.rs` too); new inputs go to the first corpus directory only.
+      # `tests/stateless_fuzz.rs` and `tests/dxva_fill.rs` too); new inputs go to the first corpus
+      # directory only.
       - name: Fuzz fin-codecs (stateless_vp9)
         working-directory: crates/fin-codecs/fuzz
         run: mkdir -p regressions/stateless_vp9 && cargo fuzz run stateless_vp9 corpus/stateless_vp9 regressions/stateless_vp9 -s none -- -max_total_time="$FUZZ_SECONDS" -timeout=10 -rss_limit_mb=2048
       - name: Fuzz fin-codecs (stateless_av1)
         working-directory: crates/fin-codecs/fuzz
         run: mkdir -p regressions/stateless_av1 && cargo fuzz run stateless_av1 corpus/stateless_av1 regressions/stateless_av1 -s none -- -max_total_time="$FUZZ_SECONDS" -timeout=10 -rss_limit_mb=2048
+      - name: Fuzz fin-codecs (dxva_fill)
+        working-directory: crates/fin-codecs/fuzz
+        run: mkdir -p regressions/dxva_fill && cargo fuzz run dxva_fill corpus/dxva_fill regressions/dxva_fill -s none -- -max_total_time="$FUZZ_SECONDS" -timeout=10 -rss_limit_mb=2048
       # dxva_fill (6B-2 Task 12, the DXVA buffer filling) gets its step here when its target lands.
       - name: Print the crashing inputs
         if: failure()
