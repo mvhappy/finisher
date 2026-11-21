@@ -156,7 +156,10 @@ fn at<T: DxvaBytes + Default>(set: impl FnOnce(&mut T)) -> (usize, Vec<u8>) {
     set(&mut t);
     let b = t.to_bytes();
     assert_eq!(b.len(), T::SIZE);
-    let first = b.iter().position(|&x| x != 0).expect("the field is written");
+    let first = b
+        .iter()
+        .position(|&x| x != 0)
+        .expect("the field is written");
     let last = b.iter().rposition(|&x| x != 0).unwrap();
     (first, b[first..=last].to_vec())
 }
@@ -183,40 +186,76 @@ fn struct_sizes_match_dxva_h() {
     assert_eq!(at::<V>(|p| p.frame_type = true), (2, vec![0x01]));
     assert_eq!(at::<V>(|p| p.show_frame = true), (2, vec![0x02]));
     assert_eq!(at::<V>(|p| p.subsampling_y = true), (2, vec![0x10]));
-    assert_eq!(at::<V>(|p| p.frame_parallel_decoding_mode = true), (2, vec![0x80]));
+    assert_eq!(
+        at::<V>(|p| p.frame_parallel_decoding_mode = true),
+        (2, vec![0x80])
+    );
     assert_eq!(at::<V>(|p| p.intra_only = true), (3, vec![0x01]));
     assert_eq!(at::<V>(|p| p.frame_context_idx = 3), (3, vec![0x06]));
     assert_eq!(at::<V>(|p| p.reset_frame_context = 3), (3, vec![0x18]));
-    assert_eq!(at::<V>(|p| p.allow_high_precision_mv = true), (3, vec![0x20]));
+    assert_eq!(
+        at::<V>(|p| p.allow_high_precision_mv = true),
+        (3, vec![0x20])
+    );
     assert_eq!(at::<V>(|p| p.width = w), (4, vec![1, 2, 3, 4]));
     assert_eq!(at::<V>(|p| p.height = w), (8, vec![1, 2, 3, 4]));
     assert_eq!(at::<V>(|p| p.bit_depth_minus8_luma = 2), (12, vec![2]));
     assert_eq!(at::<V>(|p| p.bit_depth_minus8_chroma = 2), (13, vec![2]));
     assert_eq!(at::<V>(|p| p.interp_filter = 4), (14, vec![4]));
     assert_eq!(at::<V>(|p| p.ref_frame_map[0] = 9), (16, vec![9]));
-    assert_eq!(at::<V>(|p| p.ref_frame_coded_width[0] = w), (24, vec![1, 2, 3, 4]));
+    assert_eq!(
+        at::<V>(|p| p.ref_frame_coded_width[0] = w),
+        (24, vec![1, 2, 3, 4])
+    );
     assert_eq!(at::<V>(|p| p.ref_frame_coded_height[7] = 1), (84, vec![1]));
     assert_eq!(at::<V>(|p| p.frame_refs[0] = 3), (88, vec![3]));
     assert_eq!(at::<V>(|p| p.ref_frame_sign_bias[3] = 1), (94, vec![1]));
     assert_eq!(at::<V>(|p| p.filter_level = 7), (95, vec![7]));
     assert_eq!(at::<V>(|p| p.sharpness_level = 7), (96, vec![7]));
-    assert_eq!(at::<V>(|p| p.use_prev_in_find_mv_refs = true), (97, vec![0x04]));
+    assert_eq!(
+        at::<V>(|p| p.use_prev_in_find_mv_refs = true),
+        (97, vec![0x04])
+    );
     assert_eq!(at::<V>(|p| p.ref_deltas[0] = -1), (98, vec![0xFF]));
     assert_eq!(at::<V>(|p| p.mode_deltas[1] = 1), (103, vec![1]));
     assert_eq!(at::<V>(|p| p.base_qindex = 0x0102), (104, vec![2, 1]));
     assert_eq!(at::<V>(|p| p.y_dc_delta_q = 1), (106, vec![1]));
     assert_eq!(at::<V>(|p| p.uv_ac_delta_q = 1), (108, vec![1]));
-    assert_eq!(at::<V>(|p| p.segmentation.abs_delta = true), (109, vec![0x08]));
-    assert_eq!(at::<V>(|p| p.segmentation.tree_probs[0] = 1), (110, vec![1]));
-    assert_eq!(at::<V>(|p| p.segmentation.pred_probs[0] = 1), (117, vec![1]));
-    assert_eq!(at::<V>(|p| p.segmentation.feature_data[0][0] = 1), (120, vec![1]));
-    assert_eq!(at::<V>(|p| p.segmentation.feature_data[7][3] = 1), (182, vec![1]));
-    assert_eq!(at::<V>(|p| p.segmentation.feature_mask[0] = 1), (184, vec![1]));
+    assert_eq!(
+        at::<V>(|p| p.segmentation.abs_delta = true),
+        (109, vec![0x08])
+    );
+    assert_eq!(
+        at::<V>(|p| p.segmentation.tree_probs[0] = 1),
+        (110, vec![1])
+    );
+    assert_eq!(
+        at::<V>(|p| p.segmentation.pred_probs[0] = 1),
+        (117, vec![1])
+    );
+    assert_eq!(
+        at::<V>(|p| p.segmentation.feature_data[0][0] = 1),
+        (120, vec![1])
+    );
+    assert_eq!(
+        at::<V>(|p| p.segmentation.feature_data[7][3] = 1),
+        (182, vec![1])
+    );
+    assert_eq!(
+        at::<V>(|p| p.segmentation.feature_mask[0] = 1),
+        (184, vec![1])
+    );
     assert_eq!(at::<V>(|p| p.log2_tile_cols = 1), (192, vec![1]));
     assert_eq!(at::<V>(|p| p.log2_tile_rows = 1), (193, vec![1]));
-    assert_eq!(at::<V>(|p| p.uncompressed_header_size_byte_aligned = 1), (194, vec![1]));
+    assert_eq!(
+        at::<V>(|p| p.uncompressed_header_size_byte_aligned = 1),
+        (194, vec![1])
+    );
     assert_eq!(at::<V>(|p| p.first_partition_size = 1), (196, vec![1]));
-    assert_eq!(at::<V>(|p| p.status_report_feedback_number = w), (204, vec![1, 2, 3, 4]));
+    assert_eq!(
+        at::<V>(|p| p.status_report_feedback_number = w),
+        (204, vec![1, 2, 3, 4])
+    );
 
     type S = SliceVpxShort;
     assert_eq!(at::<S>(|s| s.bs_nal_unit_data_location = 1), (0, vec![1]));
@@ -247,15 +286,27 @@ fn struct_sizes_match_dxva_h() {
     assert_eq!(at::<A>(|p| p.tiles.rows = 1), (21, vec![1]));
     assert_eq!(at::<A>(|p| p.tiles.context_update_id = 1), (22, vec![1]));
     assert_eq!(at::<A>(|p| p.tiles.widths = vec![1]), (24, vec![1]));
-    assert_eq!(at::<A>(|p| p.tiles.widths = [0; 63].into_iter().chain([1]).collect()), (150, vec![1]));
+    assert_eq!(
+        at::<A>(|p| p.tiles.widths = [0; 63].into_iter().chain([1]).collect()),
+        (150, vec![1])
+    );
     assert_eq!(at::<A>(|p| p.tiles.heights = vec![1]), (152, vec![1]));
-    assert_eq!(at::<A>(|p| p.coding.use_128x128_superblock = true), (280, vec![0x01]));
+    assert_eq!(
+        at::<A>(|p| p.coding.use_128x128_superblock = true),
+        (280, vec![0x01])
+    );
     assert_eq!(at::<A>(|p| p.coding.integer_mv = true), (281, vec![0x01]));
     assert_eq!(at::<A>(|p| p.coding.film_grain = true), (281, vec![0x08]));
     assert_eq!(at::<A>(|p| p.coding.superres = true), (282, vec![0x20]));
     assert_eq!(at::<A>(|p| p.coding.tx_mode = 2), (282, vec![0x80]));
-    assert_eq!(at::<A>(|p| p.coding.use_ref_frame_mvs = true), (283, vec![0x01]));
-    assert_eq!(at::<A>(|p| p.coding.reference_frame_update = true), (283, vec![0x04]));
+    assert_eq!(
+        at::<A>(|p| p.coding.use_ref_frame_mvs = true),
+        (283, vec![0x01])
+    );
+    assert_eq!(
+        at::<A>(|p| p.coding.reference_frame_update = true),
+        (283, vec![0x04])
+    );
     assert_eq!(at::<A>(|p| p.format.frame_type = 3), (284, vec![0x03]));
     assert_eq!(at::<A>(|p| p.format.show_frame = true), (284, vec![0x04]));
     assert_eq!(at::<A>(|p| p.format.mono_chrome = true), (284, vec![0x40]));
@@ -265,48 +316,123 @@ fn struct_sizes_match_dxva_h() {
     assert_eq!(at::<A>(|p| p.frame_refs[0].width = 1), (288, vec![1]));
     assert_eq!(at::<A>(|p| p.frame_refs[0].wmmat[0] = 1), (296, vec![1]));
     assert_eq!(at::<A>(|p| p.frame_refs[6].index = 7), (537, vec![7]));
-    assert_eq!(at::<A>(|p| p.ref_frame_map_texture_index[0] = 1), (540, vec![1]));
-    assert_eq!(at::<A>(|p| p.ref_frame_map_texture_index[7] = 1), (547, vec![1]));
-    assert_eq!(at::<A>(|p| p.loop_filter.filter_level[0] = 1), (548, vec![1]));
-    assert_eq!(at::<A>(|p| p.loop_filter.filter_level_v = 1), (551, vec![1]));
-    assert_eq!(at::<A>(|p| p.loop_filter.sharpness_level = 1), (552, vec![1]));
-    assert_eq!(at::<A>(|p| p.loop_filter.delta_lf_present = true), (553, vec![0x08]));
+    assert_eq!(
+        at::<A>(|p| p.ref_frame_map_texture_index[0] = 1),
+        (540, vec![1])
+    );
+    assert_eq!(
+        at::<A>(|p| p.ref_frame_map_texture_index[7] = 1),
+        (547, vec![1])
+    );
+    assert_eq!(
+        at::<A>(|p| p.loop_filter.filter_level[0] = 1),
+        (548, vec![1])
+    );
+    assert_eq!(
+        at::<A>(|p| p.loop_filter.filter_level_v = 1),
+        (551, vec![1])
+    );
+    assert_eq!(
+        at::<A>(|p| p.loop_filter.sharpness_level = 1),
+        (552, vec![1])
+    );
+    assert_eq!(
+        at::<A>(|p| p.loop_filter.delta_lf_present = true),
+        (553, vec![0x08])
+    );
     assert_eq!(at::<A>(|p| p.loop_filter.ref_deltas[0] = 1), (554, vec![1]));
-    assert_eq!(at::<A>(|p| p.loop_filter.mode_deltas[0] = 1), (562, vec![1]));
+    assert_eq!(
+        at::<A>(|p| p.loop_filter.mode_deltas[0] = 1),
+        (562, vec![1])
+    );
     assert_eq!(at::<A>(|p| p.loop_filter.delta_lf_res = 1), (564, vec![1]));
-    assert_eq!(at::<A>(|p| p.loop_filter.frame_restoration_type[0] = 1), (565, vec![1]));
-    assert_eq!(at::<A>(|p| p.loop_filter.log2_restoration_unit_size[0] = 6), (568, vec![6]));
-    assert_eq!(at::<A>(|p| p.quantization.delta_q_res = 3), (576, vec![0x06]));
+    assert_eq!(
+        at::<A>(|p| p.loop_filter.frame_restoration_type[0] = 1),
+        (565, vec![1])
+    );
+    assert_eq!(
+        at::<A>(|p| p.loop_filter.log2_restoration_unit_size[0] = 6),
+        (568, vec![6])
+    );
+    assert_eq!(
+        at::<A>(|p| p.quantization.delta_q_res = 3),
+        (576, vec![0x06])
+    );
     assert_eq!(at::<A>(|p| p.quantization.base_qindex = 1), (577, vec![1]));
     assert_eq!(at::<A>(|p| p.quantization.v_ac_delta_q = 1), (582, vec![1]));
     assert_eq!(at::<A>(|p| p.quantization.qm_y = 0xFF), (583, vec![0xFF]));
     assert_eq!(at::<A>(|p| p.quantization.qm_v = 0xFF), (585, vec![0xFF]));
     assert_eq!(at::<A>(|p| p.cdef.bits = 3), (588, vec![0x0C]));
-    assert_eq!(at::<A>(|p| p.cdef.y_strengths[0].secondary = 3), (589, vec![0xC0]));
-    assert_eq!(at::<A>(|p| p.cdef.uv_strengths[0].primary = 1), (597, vec![1]));
-    assert_eq!(at::<A>(|p| p.cdef.uv_strengths[7].primary = 1), (604, vec![1]));
+    assert_eq!(
+        at::<A>(|p| p.cdef.y_strengths[0].secondary = 3),
+        (589, vec![0xC0])
+    );
+    assert_eq!(
+        at::<A>(|p| p.cdef.uv_strengths[0].primary = 1),
+        (597, vec![1])
+    );
+    assert_eq!(
+        at::<A>(|p| p.cdef.uv_strengths[7].primary = 1),
+        (604, vec![1])
+    );
     assert_eq!(at::<A>(|p| p.interp_filter = 4), (605, vec![4]));
-    assert_eq!(at::<A>(|p| p.segmentation.temporal_update = true), (606, vec![0x08]));
-    assert_eq!(at::<A>(|p| p.segmentation.feature_mask[0] = 1), (610, vec![1]));
-    assert_eq!(at::<A>(|p| p.segmentation.feature_data[0][0] = 1), (618, vec![1]));
-    assert_eq!(at::<A>(|p| p.segmentation.feature_data[7][7] = 1), (744, vec![1]));
-    assert_eq!(at::<A>(|p| p.film_grain.apply_grain = true), (746, vec![0x01]));
-    assert_eq!(at::<A>(|p| p.film_grain.matrix_coeff_is_identity = true), (747, vec![0x10]));
+    assert_eq!(
+        at::<A>(|p| p.segmentation.temporal_update = true),
+        (606, vec![0x08])
+    );
+    assert_eq!(
+        at::<A>(|p| p.segmentation.feature_mask[0] = 1),
+        (610, vec![1])
+    );
+    assert_eq!(
+        at::<A>(|p| p.segmentation.feature_data[0][0] = 1),
+        (618, vec![1])
+    );
+    assert_eq!(
+        at::<A>(|p| p.segmentation.feature_data[7][7] = 1),
+        (744, vec![1])
+    );
+    assert_eq!(
+        at::<A>(|p| p.film_grain.apply_grain = true),
+        (746, vec![0x01])
+    );
+    assert_eq!(
+        at::<A>(|p| p.film_grain.matrix_coeff_is_identity = true),
+        (747, vec![0x10])
+    );
     assert_eq!(at::<A>(|p| p.film_grain.grain_seed = 1), (748, vec![1]));
-    assert_eq!(at::<A>(|p| p.film_grain.scaling_points_y[0][0] = 1), (750, vec![1]));
+    assert_eq!(
+        at::<A>(|p| p.film_grain.scaling_points_y[0][0] = 1),
+        (750, vec![1])
+    );
     assert_eq!(at::<A>(|p| p.film_grain.num_y_points = 1), (778, vec![1]));
-    assert_eq!(at::<A>(|p| p.film_grain.scaling_points_cb[0][0] = 1), (779, vec![1]));
+    assert_eq!(
+        at::<A>(|p| p.film_grain.scaling_points_cb[0][0] = 1),
+        (779, vec![1])
+    );
     assert_eq!(at::<A>(|p| p.film_grain.num_cb_points = 1), (799, vec![1]));
-    assert_eq!(at::<A>(|p| p.film_grain.scaling_points_cr[0][0] = 1), (800, vec![1]));
+    assert_eq!(
+        at::<A>(|p| p.film_grain.scaling_points_cr[0][0] = 1),
+        (800, vec![1])
+    );
     assert_eq!(at::<A>(|p| p.film_grain.num_cr_points = 1), (820, vec![1]));
     assert_eq!(at::<A>(|p| p.film_grain.ar_coeffs_y[0] = 1), (821, vec![1]));
-    assert_eq!(at::<A>(|p| p.film_grain.ar_coeffs_cb[0] = 1), (845, vec![1]));
-    assert_eq!(at::<A>(|p| p.film_grain.ar_coeffs_cr[24] = 1), (894, vec![1]));
+    assert_eq!(
+        at::<A>(|p| p.film_grain.ar_coeffs_cb[0] = 1),
+        (845, vec![1])
+    );
+    assert_eq!(
+        at::<A>(|p| p.film_grain.ar_coeffs_cr[24] = 1),
+        (894, vec![1])
+    );
     assert_eq!(at::<A>(|p| p.film_grain.cb_mult = 1), (895, vec![1]));
     assert_eq!(at::<A>(|p| p.film_grain.cr_luma_mult = 1), (898, vec![1]));
     assert_eq!(at::<A>(|p| p.film_grain.cb_offset = 1), (900, vec![1]));
     assert_eq!(at::<A>(|p| p.film_grain.cr_offset = 1), (902, vec![1]));
-    assert_eq!(at::<A>(|p| p.status_report_feedback_number = 1), (908, vec![1]));
+    assert_eq!(
+        at::<A>(|p| p.status_report_feedback_number = 1),
+        (908, vec![1])
+    );
 }
 
 fn check_dump(stream: &str, pictures: &[Assembled]) -> Vec<String> {
@@ -379,7 +505,10 @@ fn refs_by_surface_index() {
                     }
                 }
             }
-            assert!(!p.ref_frame_map.contains(&p.curr_pic), "{name}: target is a reference");
+            assert!(
+                !p.ref_frame_map.contains(&p.curr_pic),
+                "{name}: target is a reference"
+            );
             size_of.insert(p.curr_pic, (h.width, h.height));
         }
     }
@@ -399,7 +528,11 @@ fn refs_by_surface_index() {
                 continue;
             }
             assert_eq!(r.index, slot, "reference {i}");
-            assert_eq!(Some(&(r.width, r.height)), size_of.get(&surface), "reference {i}");
+            assert_eq!(
+                Some(&(r.width, r.height)),
+                size_of.get(&surface),
+                "reference {i}"
+            );
         }
         size_of.insert(p.curr_pic_texture_index, (h.upscaled_width, h.frame_height));
     }
@@ -424,12 +557,18 @@ fn tile_offsets_exact() {
             assert_eq!(t.data_size as usize, 10 + i, "tile {i}");
             let at = t.data_offset as usize;
             let bytes = &a.bitstream[at..at + t.data_size as usize];
-            assert!(bytes.iter().all(|&b| b == 0x50 + i as u8), "tile {i}: {bytes:?}");
+            assert!(
+                bytes.iter().all(|&b| b == 0x50 + i as u8),
+                "tile {i}: {bytes:?}"
+            );
         }
         // Group 1 starts where group 0's payload ends.
         assert!(tiles[1].data_offset > tiles[0].data_offset + tiles[0].data_size);
         let end = tiles[3].data_offset + tiles[3].data_size;
-        assert_eq!(a.bitstream.len(), (end as usize).next_multiple_of(BITSTREAM_ALIGN));
+        assert_eq!(
+            a.bitstream.len(),
+            (end as usize).next_multiple_of(BITSTREAM_ALIGN)
+        );
         assert!(a.bitstream[end as usize..].iter().all(|&b| b == 0));
     }
     // A single-group frame (SVT-AV1): offsets are the parser's, from the payload's start.
@@ -504,7 +643,10 @@ fn grain_fields_filled() {
             assert_eq!(fg.scaling_points_y[i], want, "luma point {i}");
         }
         for i in 0..usize::from(g.num_cb_points) {
-            assert_eq!(fg.scaling_points_cb[i], [g.point_cb_value[i], g.point_cb_scaling[i]]);
+            assert_eq!(
+                fg.scaling_points_cb[i],
+                [g.point_cb_value[i], g.point_cb_scaling[i]]
+            );
         }
         // Raw: the `+ 128` values as coded.
         assert_eq!(fg.ar_coeffs_y[..], g.ar_coeffs_y_plus_128[..24]);
@@ -512,7 +654,10 @@ fn grain_fields_filled() {
         assert_eq!(fg.ar_coeffs_cr[..], g.ar_coeffs_cr_plus_128[..25]);
         assert_eq!((fg.cb_mult, fg.cb_luma_mult), (g.cb_mult, g.cb_luma_mult));
         assert_eq!((fg.cr_mult, fg.cr_luma_mult), (g.cr_mult, g.cr_luma_mult));
-        assert_eq!((fg.cb_offset, fg.cr_offset), (g.cb_offset as i16, g.cr_offset as i16));
+        assert_eq!(
+            (fg.cb_offset, fg.cr_offset),
+            (g.cb_offset as i16, g.cr_offset as i16)
+        );
     }
     assert!(grained > 0, "no frame applies grain");
 }
@@ -544,10 +689,18 @@ fn fixed_interp_filter_is_spec_type() {
         if p.frame_type && h.interpolation_filter != InterpolationFilter::Switchable {
             fixed += 1;
             seen.insert(p.interp_filter);
-            assert_ne!(p.interp_filter, literal(h.interpolation_filter), "frame {k}: the literal");
+            assert_ne!(
+                p.interp_filter,
+                literal(h.interpolation_filter),
+                "frame {k}: the literal"
+            );
         }
     }
-    assert_eq!(seen.into_iter().collect::<Vec<_>>(), [0, 1], "EIGHTTAP and SMOOTH");
+    assert_eq!(
+        seen.into_iter().collect::<Vec<_>>(),
+        [0, 1],
+        "EIGHTTAP and SMOOTH"
+    );
     assert!(fixed >= 9, "{fixed} fixed-filter inter frames");
     // The filling is the identity on the specification's types.
     for (f, t) in [
@@ -599,9 +752,18 @@ fn global_motion_params_filled() {
     let one = 1 << 16;
     let identity = [0, 0, one, 0, 0, one];
     for (m, kind) in [
-        (GlobalMotion::Affine([1024, -2048, one, -600, 900, one + 1000]), WarpModelType::Affine),
-        (GlobalMotion::RotZoom([1024, 2048, one, 4000]), WarpModelType::RotZoom),
-        (GlobalMotion::Translation([8192, -16384]), WarpModelType::Translation),
+        (
+            GlobalMotion::Affine([1024, -2048, one, -600, 900, one + 1000]),
+            WarpModelType::Affine,
+        ),
+        (
+            GlobalMotion::RotZoom([1024, 2048, one, 4000]),
+            WarpModelType::RotZoom,
+        ),
+        (
+            GlobalMotion::Translation([8192, -16384]),
+            WarpModelType::Translation,
+        ),
     ] {
         let seq = SeqHeader::default();
         let h = FrameHeader {
@@ -654,7 +816,11 @@ fn global_motion_clip_has_warps() {
     let warped = (pictures.iter())
         .filter(|a| av1_of(a).0.frame_refs.iter().any(|r| r.wmtype != 0))
         .count();
-    assert!(warped > 0, "no global motion in {} pictures", pictures.len());
+    assert!(
+        warped > 0,
+        "no global motion in {} pictures",
+        pictures.len()
+    );
 }
 
 #[test]

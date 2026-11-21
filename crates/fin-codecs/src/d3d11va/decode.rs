@@ -118,8 +118,10 @@ impl<D: VideoDevice> StatelessBackend for D3d11vaBackend<D> {
 
     fn begin_picture(&mut self, pic: &PictureDesc<'_>) -> Result<(), CoreError> {
         if self.open.is_some() {
-            return Err(CoreError::new("DECODE_FAILED", "a picture began inside another")
-                .with_details(json!({ "backend": BACKEND })));
+            return Err(
+                CoreError::new("DECODE_FAILED", "a picture began inside another")
+                    .with_details(json!({ "backend": BACKEND })),
+            );
         }
         self.asm.begin(pic)?;
         if let Err(e) = self.dev.begin_frame(pic.target, self.deadline) {
@@ -161,7 +163,8 @@ impl<D: VideoDevice> StatelessBackend for D3d11vaBackend<D> {
             CoreError::new("DECODE_FAILED", "the surface holds no picture")
                 .with_details(json!({ "backend": BACKEND, "surface": s.0 }))
         })?;
-        self.dev.download(s, size, colour, deadline.min(self.deadline))
+        self.dev
+            .download(s, size, colour, deadline.min(self.deadline))
     }
 
     fn backend(&self) -> BackendId {
@@ -270,7 +273,9 @@ where
             "CODEC_UNAVAILABLE",
             "the d3d11va decoder opens only inside a decoder session",
         )
-        .with_details(json!({ "reason": "session", "backend": BACKEND, "codec": cfg.stream().codec })))
+        .with_details(
+            json!({ "reason": "session", "backend": BACKEND, "codec": cfg.stream().codec }),
+        ))
     }
 
     fn open_local(&self, cfg: &DecoderConfig) -> Result<Box<dyn LocalDecoder>, CoreError> {

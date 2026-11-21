@@ -249,7 +249,9 @@ fn stall_falls_back_like_a_hang() {
     let e = fin_codecs::stalled("d3d11va", Duration::from_millis(7));
     assert!(fin_codecs::is_gpu_hang(&e) && !fin_codecs::is_device_removed(&e));
     assert_eq!(e.details["stalledMs"], 7);
-    assert!(fin_codecs::is_gpu_hang(&fin_codecs::device_removed("d3d11va")));
+    assert!(fin_codecs::is_gpu_hang(&fin_codecs::device_removed(
+        "d3d11va"
+    )));
     let other = CoreError::new("GPU_UNAVAILABLE", "x")
         .with_details(serde_json::json!({ "reason": "adapterChanged" }));
     assert!(!fin_codecs::is_gpu_hang(&other));

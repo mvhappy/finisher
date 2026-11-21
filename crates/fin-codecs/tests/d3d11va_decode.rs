@@ -100,7 +100,12 @@ fn vp9_decoder(host: &FakeHost, deadline: Duration) -> Box<dyn LocalDecoder> {
         .unwrap();
     let backend = D3d11vaBackend::new(D3d11va::new(c, VideoCodec::Vp9), deadline);
     let make = || Vp9Machine::new(Vp9Options { ref_scaling: true });
-    Box::new(StatelessDecoder::new(make, backend, Limits::default(), deadline))
+    Box::new(StatelessDecoder::new(
+        make,
+        backend,
+        Limits::default(),
+        deadline,
+    ))
 }
 
 fn av1_units(frames: u32) -> Vec<Vec<u8>> {
@@ -149,7 +154,11 @@ fn backend_submits_the_dxva_buffers() {
         let want: Vec<_> = md5_lines(name).into_iter().map(|(_, s)| s).collect();
         assert_eq!(sizes, want, "{name}");
         let submitted = host.submissions();
-        assert_eq!(submitted, assembled(&vp9_pictures(&packets).unwrap()), "{name}");
+        assert_eq!(
+            submitted,
+            assembled(&vp9_pictures(&packets).unwrap()),
+            "{name}"
+        );
         for s in &submitted {
             let kinds: Vec<_> = s.iter().map(|(k, _)| *k).collect();
             assert_eq!(
@@ -176,7 +185,10 @@ fn backend_submits_the_dxva_buffers() {
     let mut d = StatelessDecoder::new(make, backend, Limits::default(), SECOND);
     let units = av1_units(12);
     assert_eq!(run(&mut d, &units).unwrap().len(), 12);
-    assert_eq!(host.submissions(), assembled(&av1_pictures(&units).unwrap()));
+    assert_eq!(
+        host.submissions(),
+        assembled(&av1_pictures(&units).unwrap())
+    );
 }
 
 #[test]
@@ -220,7 +232,10 @@ fn pending_begin_is_retried_then_a_stall() {
     let frames = run(&mut *d, &packets).unwrap();
     assert_eq!(frames.len(), md5_lines("vp90-2-02-size-08x08").len());
     let pictures = host.submissions().len();
-    assert_eq!(count(&host, |q| matches!(q, Query::BeginFrame(..))), 4 * pictures);
+    assert_eq!(
+        count(&host, |q| matches!(q, Query::BeginFrame(..))),
+        4 * pictures
+    );
     // For good: `GPU_UNAVAILABLE {reason: stalled}` at the backend's deadline, a session hang.
     let host = FakeHost::new(vec![gpu().pending_begins(u32::MAX)]);
     let deadline = Duration::from_millis(80);
@@ -231,7 +246,11 @@ fn pending_begin_is_retried_then_a_stall() {
     assert_eq!(e.details["reason"], "stalled", "{e:?}");
     assert!(is_gpu_hang(&e) && !is_device_removed(&e));
     assert!(e.details["stalledMs"].as_u64().unwrap() >= 80);
-    assert_eq!(count(&host, |q| matches!(q, Query::EndFrame(..))), 0, "never begun");
+    assert_eq!(
+        count(&host, |q| matches!(q, Query::EndFrame(..))),
+        0,
+        "never begun"
+    );
 }
 
 #[test]
@@ -273,7 +292,11 @@ fn decoder_backend_is_d3d11va_on_the_gpu() {
     assert_eq!(b.entry().name, "d3d11va");
     assert_eq!(b.entry().class, VendorClass::Gpu);
     assert!(b.hw());
-    assert_eq!(b.adapter(), None, "no registry adapter while the copy path is the CPU");
+    assert_eq!(
+        b.adapter(),
+        None,
+        "no registry adapter while the copy path is the CPU"
+    );
     for (codec, depth) in [
         (VideoCodec::Vp9, 8),
         (VideoCodec::Vp9, 10),
@@ -326,10 +349,15 @@ fn open_local_decodes_with_reference_scaling_and_the_download_deadline() {
     let e = run(&mut *d, &av1_units(2)).unwrap_err();
     let took = t.elapsed();
     assert!(is_gpu_hang(&e), "{e:?}");
-    assert!(took >= download_deadline(session) && took < session, "{took:?}");
+    assert!(
+        took >= download_deadline(session) && took < session,
+        "{took:?}"
+    );
     // Not AV1 or VP9: not here.
     let host = FakeHost::new(vec![FakeAdapter::warp(DGPU)]);
-    let e = open_local(&host, &DecoderConfig::new(&track)).err().unwrap();
+    let e = open_local(&host, &DecoderConfig::new(&track))
+        .err()
+        .unwrap();
     assert_eq!(e.code, "CODEC_UNAVAILABLE");
 }
 
@@ -358,7 +386,10 @@ fn stall_falls_back_to_the_next_decoder() {
     let mut r = FrameReader::open(Cursor::new(clip), &DemuxLimits::default(), &probe).unwrap();
     for i in 0..8 {
         let f = r.frame(i).unwrap();
-        assert_eq!(fin_media::testing::read_id_y(&f.planes[0].data, 320, 180), Some(i as u32));
+        assert_eq!(
+            fin_media::testing::read_id_y(&f.planes[0].data, 320, 180),
+            Some(i as u32)
+        );
     }
     assert_eq!(r.backend().0, "dav1d");
     assert!(probe.decoder_hangs().hung("d3d11va"));

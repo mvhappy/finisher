@@ -8,10 +8,10 @@
 use md5::{Digest, Md5};
 
 use super::*;
+use fin_codecs::RawFrame;
 use fin_codecs::d3d11va::{D3d11vaCaps, SysHost, env_override};
 use fin_codecs::fixture::{av1_clip_with, pattern_frame, zooming_frame};
 use fin_codecs::testing::dxva::{bless, blessing};
-use fin_codecs::RawFrame;
 use fin_media::{PixelFormat, Size};
 
 fn required(what: &str) -> bool {
@@ -44,30 +44,45 @@ fn samples(f: &DecodedFrame) -> (u8, [Vec<u16>; 3]) {
     };
     let byte = |p: &fin_codecs::Plane, y: usize, x: usize| u16::from(p.data[y * p.stride + x]);
     let grid = |rows: usize, cols: usize, s: &dyn Fn(usize, usize) -> u16| -> Vec<u16> {
-        (0..rows).flat_map(|y| (0..cols).map(move |x| (y, x))).map(|(y, x)| s(y, x)).collect()
+        (0..rows)
+            .flat_map(|y| (0..cols).map(move |x| (y, x)))
+            .map(|(y, x)| s(y, x))
+            .collect()
     };
     let [p0, p1, p2] = &f.planes;
     match f.format {
-        PixelFormat::Nv12 => (8, [
-            grid(h, w, &|y, x| byte(p0, y, x)),
-            grid(ch, cw, &|y, x| byte(p1, y, 2 * x)),
-            grid(ch, cw, &|y, x| byte(p1, y, 2 * x + 1)),
-        ]),
-        PixelFormat::P010 => (10, [
-            grid(h, w, &|y, x| le(p0, y, x) >> 6),
-            grid(ch, cw, &|y, x| le(p1, y, 2 * x) >> 6),
-            grid(ch, cw, &|y, x| le(p1, y, 2 * x + 1) >> 6),
-        ]),
-        PixelFormat::I420 => (8, [
-            grid(h, w, &|y, x| byte(p0, y, x)),
-            grid(ch, cw, &|y, x| byte(p1, y, x)),
-            grid(ch, cw, &|y, x| byte(p2, y, x)),
-        ]),
-        PixelFormat::I420p10 => (10, [
-            grid(h, w, &|y, x| le(p0, y, x)),
-            grid(ch, cw, &|y, x| le(p1, y, x)),
-            grid(ch, cw, &|y, x| le(p2, y, x)),
-        ]),
+        PixelFormat::Nv12 => (
+            8,
+            [
+                grid(h, w, &|y, x| byte(p0, y, x)),
+                grid(ch, cw, &|y, x| byte(p1, y, 2 * x)),
+                grid(ch, cw, &|y, x| byte(p1, y, 2 * x + 1)),
+            ],
+        ),
+        PixelFormat::P010 => (
+            10,
+            [
+                grid(h, w, &|y, x| le(p0, y, x) >> 6),
+                grid(ch, cw, &|y, x| le(p1, y, 2 * x) >> 6),
+                grid(ch, cw, &|y, x| le(p1, y, 2 * x + 1) >> 6),
+            ],
+        ),
+        PixelFormat::I420 => (
+            8,
+            [
+                grid(h, w, &|y, x| byte(p0, y, x)),
+                grid(ch, cw, &|y, x| byte(p1, y, x)),
+                grid(ch, cw, &|y, x| byte(p2, y, x)),
+            ],
+        ),
+        PixelFormat::I420p10 => (
+            10,
+            [
+                grid(h, w, &|y, x| le(p0, y, x)),
+                grid(ch, cw, &|y, x| le(p1, y, x)),
+                grid(ch, cw, &|y, x| le(p2, y, x)),
+            ],
+        ),
         other => panic!("{other:?} is not a 4:2:0 decode"),
     }
 }
@@ -91,10 +106,20 @@ fn t3_vp9_equals_libvpx_md5() {
     if !required("t3_vp9_equals_libvpx_md5") {
         return;
     }
-    assert!(caps(VideoCodec::Vp9, 8).is_some(), "no adapter decodes VP9 profile 0");
+    assert!(
+        caps(VideoCodec::Vp9, 8).is_some(),
+        "no adapter decodes VP9 profile 0"
+    );
     let ten = caps(VideoCodec::Vp9, 10).is_some();
     let mut names: Vec<String> = (std::fs::read_dir(dir()).unwrap())
-        .filter_map(|e| e.unwrap().file_name().into_string().unwrap().strip_suffix(".webm").map(str::to_string))
+        .filter_map(|e| {
+            e.unwrap()
+                .file_name()
+                .into_string()
+                .unwrap()
+                .strip_suffix(".webm")
+                .map(str::to_string)
+        })
         .filter(|n| !n.starts_with("vp91-"))
         .collect();
     names.sort();
@@ -120,8 +145,12 @@ fn t3_vp9_equals_libvpx_md5() {
 
 /// A `FrameReader` decoding through D3D11VA only (no fallback hides a failure).
 fn d3d11va_reader(file: Vec<u8>, codec: VideoCodec, depth: u8) -> FrameReader<Cursor<Vec<u8>>> {
-    let caps = caps(codec, depth).unwrap_or_else(|| panic!("no adapter decodes {codec:?} {depth}-bit"));
-    let probe = ProbeResult::new(vec![Arc::new(D3d11vaDecoderBackend::new(SysHost, caps))], vec![]);
+    let caps =
+        caps(codec, depth).unwrap_or_else(|| panic!("no adapter decodes {codec:?} {depth}-bit"));
+    let probe = ProbeResult::new(
+        vec![Arc::new(D3d11vaDecoderBackend::new(SysHost, caps))],
+        vec![],
+    );
     FrameReader::open(Cursor::new(file), &DemuxLimits::default(), &probe).unwrap()
 }
 
@@ -140,9 +169,19 @@ fn samples_of(file: &[u8]) -> Vec<Vec<u8>> {
 
 /// Every frame of `file` through D3D11VA equals dav1d's; the golden dump of `stream`, if
 /// named, re-blessed with `FIN_BLESS_DXVA=1`. Returns the pictures' DXVA buffers.
-fn equals_dav1d(stream: &str, file: Vec<u8>, depth: u8, bless_as: Option<&str>) -> Vec<fin_codecs::d3d11va::dxva::Assembled> {
+fn equals_dav1d(
+    stream: &str,
+    file: Vec<u8>,
+    depth: u8,
+    bless_as: Option<&str>,
+) -> Vec<fin_codecs::d3d11va::dxva::Assembled> {
     let mut a = d3d11va_reader(file.clone(), VideoCodec::Av1, depth);
-    let mut b = FrameReader::open(Cursor::new(file.clone()), &DemuxLimits::default(), &ProbeResult::software_only()).unwrap();
+    let mut b = FrameReader::open(
+        Cursor::new(file.clone()),
+        &DemuxLimits::default(),
+        &ProbeResult::software_only(),
+    )
+    .unwrap();
     let n = a.table().len();
     assert!(n > 0, "{stream}");
     for i in 0..n {
@@ -168,21 +207,62 @@ fn t3_av1_equals_dav1d() {
         return;
     }
     // `tests/dxva_fill.rs`'s golden clip (keep the two specs equal).
-    let golden_spec = ClipSpec { frames: 12, keyint: 12, ..ClipSpec::default() };
-    let plain = |s: &ClipSpec| { let s = s.clone(); move |i| pattern_frame(&s, i) };
-    equals_dav1d("svt-av1-8bit-320x180", clip(&golden_spec, SvtKnobs::default(), plain(&golden_spec)), 8, Some("svt-av1-8bit-320x180"));
-    let long = ClipSpec { frames: 48, keyint: 24, ..ClipSpec::default() };
-    equals_dav1d("8bit-48", clip(&long, SvtKnobs::default(), plain(&long)), 8, None);
-    let odd = ClipSpec { frames: 12, size: Size::new(330, 186), ..ClipSpec::default() };
-    equals_dav1d("8bit-330x186", clip(&odd, SvtKnobs::default(), plain(&odd)), 8, None);
-    let qm = SvtKnobs { quant_matrix: true, ..SvtKnobs::default() };
+    let golden_spec = ClipSpec {
+        frames: 12,
+        keyint: 12,
+        ..ClipSpec::default()
+    };
+    let plain = |s: &ClipSpec| {
+        let s = s.clone();
+        move |i| pattern_frame(&s, i)
+    };
+    equals_dav1d(
+        "svt-av1-8bit-320x180",
+        clip(&golden_spec, SvtKnobs::default(), plain(&golden_spec)),
+        8,
+        Some("svt-av1-8bit-320x180"),
+    );
+    let long = ClipSpec {
+        frames: 48,
+        keyint: 24,
+        ..ClipSpec::default()
+    };
+    equals_dav1d(
+        "8bit-48",
+        clip(&long, SvtKnobs::default(), plain(&long)),
+        8,
+        None,
+    );
+    let odd = ClipSpec {
+        frames: 12,
+        size: Size::new(330, 186),
+        ..ClipSpec::default()
+    };
+    equals_dav1d(
+        "8bit-330x186",
+        clip(&odd, SvtKnobs::default(), plain(&odd)),
+        8,
+        None,
+    );
+    let qm = SvtKnobs {
+        quant_matrix: true,
+        ..SvtKnobs::default()
+    };
     let p = equals_dav1d("qm", clip(&long, qm, plain(&long)), 8, None);
-    assert!(p.iter().any(|a| matches!(&a.picture, DxvaPicture::Av1 { pic, .. } if pic.quantization.qm_y != 0xFF)), "no quantiser matrix");
+    assert!(
+        p.iter().any(
+            |a| matches!(&a.picture, DxvaPicture::Av1 { pic, .. } if pic.quantization.qm_y != 0xFF)
+        ),
+        "no quantiser matrix"
+    );
     if caps(VideoCodec::Av1, 10).is_none() {
         eprintln!("10-bit AV1 skipped: no adapter lists it");
         return;
     }
-    let ten = SvtKnobs { ten_bit: true, ..SvtKnobs::default() };
+    let ten = SvtKnobs {
+        ten_bit: true,
+        ..SvtKnobs::default()
+    };
     let mut s10 = long.clone();
     s10.profile = Some(fin_media::jobs::Profile::Main10);
     equals_dav1d("10bit", clip(&long, ten, plain(&s10)), 10, None);
@@ -210,11 +290,23 @@ fn t3_av1_film_grain_equals_dav1d() {
     }
     // The driver writes the grained picture to the target and keeps the grain-free reference
     // (Decision 7, revision 5); dav1d applies the grain too.
-    let spec = ClipSpec { frames: 24, keyint: 24, ..ClipSpec::default() };
-    let knobs = SvtKnobs { film_grain: 20, ..SvtKnobs::default() };
+    let spec = ClipSpec {
+        frames: 24,
+        keyint: 24,
+        ..ClipSpec::default()
+    };
+    let knobs = SvtKnobs {
+        film_grain: 20,
+        ..SvtKnobs::default()
+    };
     let s = spec.clone();
     let p = equals_dav1d("grain", clip(&spec, knobs, move |i| noisy(&s, i)), 8, None);
-    let grained = p.iter().filter(|a| matches!(&a.picture, DxvaPicture::Av1 { pic, .. } if pic.film_grain.apply_grain)).count();
+    let grained = p
+        .iter()
+        .filter(
+            |a| matches!(&a.picture, DxvaPicture::Av1 { pic, .. } if pic.film_grain.apply_grain),
+        )
+        .count();
     assert!(grained > 0, "no frame applies grain");
 }
 
@@ -224,9 +316,19 @@ fn t3_av1_global_motion_equals_dav1d() {
         return;
     }
     // Issue #280: a clip with global motion (PATCHES.md 13 fixed its parsing).
-    let spec = ClipSpec { frames: 24, keyint: 24, preset: 4, ..ClipSpec::default() };
+    let spec = ClipSpec {
+        frames: 24,
+        keyint: 24,
+        preset: 4,
+        ..ClipSpec::default()
+    };
     let s = spec.clone();
-    let p = equals_dav1d("global-motion", clip(&spec, SvtKnobs::default(), move |i| zooming_frame(&s, i)), 8, None);
+    let p = equals_dav1d(
+        "global-motion",
+        clip(&spec, SvtKnobs::default(), move |i| zooming_frame(&s, i)),
+        8,
+        None,
+    );
     let warped = p.iter().filter(|a| matches!(&a.picture, DxvaPicture::Av1 { pic, .. } if pic.frame_refs.iter().any(|r| r.wmtype != 0))).count();
     assert!(warped > 0, "the clip has no global motion");
 }
@@ -248,11 +350,19 @@ fn t3_real_footage() {
     let mut seen = 0;
     for e in entries {
         let path = e.unwrap().path();
-        let Ok(file) = std::fs::read(&path) else { continue };
-        let Ok(demux) = Demuxer::open(Cursor::new(file.clone()), &DemuxLimits::default()) else { continue };
-        let Some(track) = demux.video().cloned() else { continue };
+        let Ok(file) = std::fs::read(&path) else {
+            continue;
+        };
+        let Ok(demux) = Demuxer::open(Cursor::new(file.clone()), &DemuxLimits::default()) else {
+            continue;
+        };
+        let Some(track) = demux.video().cloned() else {
+            continue;
+        };
         let s = StreamDesc::of(&track);
-        if !matches!(s.codec, VideoCodec::Vp9 | VideoCodec::Av1) || caps(s.codec, s.bit_depth).is_none() {
+        if !matches!(s.codec, VideoCodec::Vp9 | VideoCodec::Av1)
+            || caps(s.codec, s.bit_depth).is_none()
+        {
             continue;
         }
         seen += 1;
@@ -262,20 +372,30 @@ fn t3_real_footage() {
             _ => None,
         };
         let mut a = d3d11va_reader(file.clone(), s.codec, s.bit_depth);
-        let mut b = reference.map(|r| FrameReader::open(Cursor::new(file), &DemuxLimits::default(), &r).unwrap());
+        let mut b = reference
+            .map(|r| FrameReader::open(Cursor::new(file), &DemuxLimits::default(), &r).unwrap());
         let n = a.table().len().min(120);
         for i in 0..n {
             let x = samples(a.frame(i).unwrap());
             if let Some(b) = b.as_mut() {
-                assert!(x == samples(b.frame(i).unwrap()), "{}: frame {i}", path.display());
+                assert!(
+                    x == samples(b.frame(i).unwrap()),
+                    "{}: frame {i}",
+                    path.display()
+                );
             }
         }
         assert_eq!(a.backend().0, "d3d11va", "{}", path.display());
-        let against = b.as_ref().map_or("nothing (no VP9 extension)", |b| b.backend().0);
+        let against = b
+            .as_ref()
+            .map_or("nothing (no VP9 extension)", |b| b.backend().0);
         eprintln!("{}: {n} frames, compared with {against}", path.display());
     }
     if seen == 0 {
-        eprintln!("t3_real_footage: no VP9 or AV1 file under {}", dir.display());
+        eprintln!(
+            "t3_real_footage: no VP9 or AV1 file under {}",
+            dir.display()
+        );
     }
 }
 
@@ -285,11 +405,20 @@ fn random_access_through_frame_reader() {
         return;
     }
     // A 30-frame GOP: seeks to its first, a middle and its last frame decode from the key.
-    let file = pattern_clip(&ClipSpec { frames: 30, keyint: 30, ..ClipSpec::default() }).unwrap();
+    let file = pattern_clip(&ClipSpec {
+        frames: 30,
+        keyint: 30,
+        ..ClipSpec::default()
+    })
+    .unwrap();
     let mut r = d3d11va_reader(file, VideoCodec::Av1, 8);
     for i in [0, 17, 29, 17, 0, 29] {
         let f = r.frame(i).unwrap();
-        assert_eq!(fin_media::testing::read_id_y(&f.planes[0].data, 320, 180), Some(i as u32), "frame {i}");
+        assert_eq!(
+            fin_media::testing::read_id_y(&f.planes[0].data, 320, 180),
+            Some(i as u32),
+            "frame {i}"
+        );
     }
     assert_eq!(r.backend().0, "d3d11va");
 }

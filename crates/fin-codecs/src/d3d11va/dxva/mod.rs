@@ -17,6 +17,7 @@
 
 mod av1;
 mod types;
+mod types_av1;
 mod vp9;
 
 use cros_codecs::codec::av1::parser::Tile;
@@ -25,6 +26,7 @@ use serde::Serialize;
 use serde_json::json;
 
 pub use types::*;
+pub use types_av1::*;
 
 use super::BACKEND;
 use crate::stateless::{CodecPicture, PictureDesc, SurfaceId, Unit};
@@ -149,9 +151,10 @@ impl Assembled {
     pub fn buffers(&self) -> [(BufferKind, Vec<u8>); 3] {
         let (pic, control) = match &self.picture {
             DxvaPicture::Vp9(b) => (b.pic.to_bytes(), b.slice.to_bytes()),
-            DxvaPicture::Av1 { pic, tiles } => {
-                (pic.to_bytes(), tiles.iter().flat_map(|t| t.to_bytes()).collect())
-            }
+            DxvaPicture::Av1 { pic, tiles } => (
+                pic.to_bytes(),
+                tiles.iter().flat_map(|t| t.to_bytes()).collect(),
+            ),
         };
         [
             (BufferKind::PictureParameters, pic),
@@ -210,12 +213,14 @@ impl Assembler {
         self.status = self.status.wrapping_add(1).max(1);
         let picture = match &pic.codec {
             CodecPicture::Vp9 { frame, .. } => {
-                let mut b = vp9_buffers(pic, frame).ok_or_else(|| failed("the picture is not this codec's", "codec"))?;
+                let mut b = vp9_buffers(pic, frame)
+                    .ok_or_else(|| failed("the picture is not this codec's", "codec"))?;
                 b.pic.status_report_feedback_number = self.status;
                 DxvaPicture::Vp9(b)
             }
             CodecPicture::Av1 { .. } => {
-                let mut p = av1_picture(pic).ok_or_else(|| failed("the picture is not this codec's", "codec"))?;
+                let mut p = av1_picture(pic)
+                    .ok_or_else(|| failed("the picture is not this codec's", "codec"))?;
                 p.status_report_feedback_number = self.status;
                 DxvaPicture::Av1 {
                     pic: p,
@@ -237,7 +242,11 @@ impl Assembler {
             .ok_or_else(|| failed("data submitted outside a picture", "noPicture"))?;
         let base = u32::try_from(open.bitstream.len()).ok();
         let fits = |data: &[u8]| {
-            base.and_then(|b| u32::try_from(data.len()).ok().and_then(|n| b.checked_add(n)))
+            base.and_then(|b| {
+                u32::try_from(data.len())
+                    .ok()
+                    .and_then(|n| b.checked_add(n))
+            })
         };
         match (unit, &mut open.picture) {
             (Unit::Vp9 { frame }, DxvaPicture::Vp9(b)) if !open.frame => {
@@ -281,7 +290,10 @@ impl Assembler {
             }
         };
         if !complete {
-            return Err(failed("the picture ended before all its data", "incomplete"));
+            return Err(failed(
+                "the picture ended before all its data",
+                "incomplete",
+            ));
         }
         let padded = open.bitstream.len().next_multiple_of(BITSTREAM_ALIGN);
         open.bitstream.resize(padded, 0);

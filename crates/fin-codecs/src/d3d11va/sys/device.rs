@@ -462,12 +462,14 @@ impl VideoDevice for SysDevice {
     }
 
     fn submit_buffers(&mut self, buffers: &[(BufferKind, &[u8])]) -> Result<(), CoreError> {
-        let dec = (self.decoder.as_ref()).ok_or_else(|| CoreError::new("DECODE_FAILED", "no decoder"))?;
+        let dec =
+            (self.decoder.as_ref()).ok_or_else(|| CoreError::new("DECODE_FAILED", "no decoder"))?;
         decoder::submit(&self.video_context, dec, buffers)
     }
 
     fn end_frame(&mut self) -> Result<(), CoreError> {
-        let dec = (self.decoder.as_ref()).ok_or_else(|| CoreError::new("DECODE_FAILED", "no decoder"))?;
+        let dec =
+            (self.decoder.as_ref()).ok_or_else(|| CoreError::new("DECODE_FAILED", "no decoder"))?;
         decoder::end(&self.video_context, dec)
     }
 }

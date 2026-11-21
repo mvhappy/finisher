@@ -268,8 +268,11 @@ impl<D: VideoDevice> D3d11va<D> {
     pub fn begin_frame(&mut self, s: SurfaceId, deadline: Duration) -> Result<(), CoreError> {
         let plan = self.plan()?;
         if s.0 as usize >= plan.count {
-            return Err(CoreError::new("DECODE_FAILED", "the surface is not in the array")
-                .with_details(json!({ "backend": BACKEND, "surface": s.0, "count": plan.count })));
+            return Err(
+                CoreError::new("DECODE_FAILED", "the surface is not in the array").with_details(
+                    json!({ "backend": BACKEND, "surface": s.0, "count": plan.count }),
+                ),
+            );
         }
         download::wait(deadline, || self.device.begin_frame(s.0))
     }

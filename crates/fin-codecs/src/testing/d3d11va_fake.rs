@@ -432,7 +432,9 @@ impl VideoDevice for FakeDevice {
             return Err(fake_error("DecoderBeginFrame out of order"));
         }
         if self.pending > 0 {
-            self.pending = self.pending.saturating_sub(u32::from(self.pending != u32::MAX));
+            self.pending = self
+                .pending
+                .saturating_sub(u32::from(self.pending != u32::MAX));
             return Ok(false);
         }
         self.pending = self.adapter.pending_begins;
@@ -447,8 +449,14 @@ impl VideoDevice for FakeDevice {
         if self.adapter.removed_on_submit {
             return Err(hr_error(0x887A_0005_u32 as i32, "SubmitDecoderBuffers"));
         }
-        if let Some((k, b)) = buffers.iter().find(|(_, b)| b.len() > self.adapter.buffer_size) {
-            return Err(fake_error(&format!("{k:?} of {} bytes does not fit", b.len())));
+        if let Some((k, b)) = buffers
+            .iter()
+            .find(|(_, b)| b.len() > self.adapter.buffer_size)
+        {
+            return Err(fake_error(&format!(
+                "{k:?} of {} bytes does not fit",
+                b.len()
+            )));
         }
         let owned = buffers.iter().map(|(k, b)| (*k, b.to_vec())).collect();
         self.log(Query::Submit(self.luid(), owned));

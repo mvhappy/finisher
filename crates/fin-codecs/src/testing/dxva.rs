@@ -51,7 +51,9 @@ impl StatelessBackend for DxvaRecorder {
 
     fn begin_picture(&mut self, pic: &PictureDesc<'_>) -> Result<(), CoreError> {
         self.asm.begin(pic)?;
-        self.rec.begin_picture(pic).inspect_err(|_| self.asm.abort())
+        self.rec
+            .begin_picture(pic)
+            .inspect_err(|_| self.asm.abort())
     }
 
     fn submit(&mut self, unit: &Unit<'_>) -> Result<(), CoreError> {
@@ -119,12 +121,17 @@ pub fn check_assembled(a: &Assembled) {
         DxvaPicture::Vp9(b) => {
             assert_eq!(buffers[0].1.len(), PicParamsVp9::SIZE);
             assert_eq!(buffers[1].1.len(), SliceVpxShort::SIZE);
-            let end = b.slice.bs_nal_unit_data_location as usize
-                + b.slice.slice_bytes_in_buffer as usize;
+            let end =
+                b.slice.bs_nal_unit_data_location as usize + b.slice.slice_bytes_in_buffer as usize;
             assert!(end <= data, "slice past the bitstream");
             let p = &b.pic;
             assert!(entry_ok(p.curr_pic) && p.curr_pic != NO_PICTURE);
-            assert!(p.ref_frame_map.iter().chain(&p.frame_refs).all(|&e| entry_ok(e)));
+            assert!(
+                p.ref_frame_map
+                    .iter()
+                    .chain(&p.frame_refs)
+                    .all(|&e| entry_ok(e))
+            );
         }
         DxvaPicture::Av1 { pic, tiles } => {
             assert_eq!(buffers[0].1.len(), PicParamsAv1::SIZE);
@@ -139,7 +146,11 @@ pub fn check_assembled(a: &Assembled) {
             assert_eq!(tiles.len(), count, "tiles of the picture");
             assert!(entry_ok(pic.curr_pic_texture_index));
             assert!(pic.ref_frame_map_texture_index.iter().all(|&e| entry_ok(e)));
-            assert!(pic.frame_refs.iter().all(|r| r.index == NO_PICTURE || r.index < 8));
+            assert!(
+                pic.frame_refs
+                    .iter()
+                    .all(|r| r.index == NO_PICTURE || r.index < 8)
+            );
             let g = &pic.film_grain;
             assert!(g.num_y_points <= 14 && g.num_cb_points <= 10 && g.num_cr_points <= 10);
         }
@@ -191,14 +202,15 @@ pub fn golden_mismatches(golden: &Value, pictures: &[Assembled]) -> Vec<String> 
     for want in frames {
         let i = want["picture"].as_u64().unwrap_or(u64::MAX) as usize;
         let Some(a) = pictures.get(i) else {
-            out.push(format!("picture {i}: the stream has {} pictures", pictures.len()));
+            out.push(format!(
+                "picture {i}: the stream has {} pictures",
+                pictures.len()
+            ));
             continue;
         };
         let got = picture_json(i, a);
         if got != want {
-            out.push(format!(
-                "picture {i}:\n  want {want}\n  got  {got}"
-            ));
+            out.push(format!("picture {i}:\n  want {want}\n  got  {got}"));
         }
     }
     out

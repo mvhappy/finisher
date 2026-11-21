@@ -24,8 +24,7 @@ use crate::LocalDecoder;
 use crate::stateless::av1::Av1Machine;
 use crate::stateless::vp9::{Vp9Machine, Vp9Options};
 use crate::stateless::{
-    Call, CodecMachine, Limits, MAX_SURFACES, RecordingBackend, StatelessBackend,
-    StatelessDecoder,
+    Call, CodecMachine, Limits, MAX_SURFACES, RecordingBackend, StatelessBackend, StatelessDecoder,
 };
 use crate::testing::dxva::{DxvaRecorder, check_assembled};
 

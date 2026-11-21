@@ -114,7 +114,11 @@ pub(super) fn picture(h: &Header, r: &Vp9Refs<'_>) -> PicParamsVp9 {
         (p.ref_frame_coded_width[i], p.ref_frame_coded_height[i]) = r.ref_sizes[i];
     }
     for (i, &slot) in h.ref_frame_idx.iter().enumerate() {
-        p.frame_refs[i] = r.refs.get(usize::from(slot)).copied().map_or(NO_PICTURE, entry);
+        p.frame_refs[i] = r
+            .refs
+            .get(usize::from(slot))
+            .copied()
+            .map_or(NO_PICTURE, entry);
     }
     // Indexed by reference frame (0 is INTRA_FRAME, never signed).
     for (i, &s) in h.ref_frame_sign_bias.iter().enumerate() {

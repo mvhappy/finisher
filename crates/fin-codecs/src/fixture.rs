@@ -182,9 +182,15 @@ pub fn zooming_frame(spec: &ClipSpec, i: u32) -> RawFrame {
     };
     let sample = |v: f64, mid: f64, amp: f64| (mid + v * amp).clamp(16.0, 235.0) as u8;
     let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
-    let y = (0..h * w).map(|k| sample(at(k % w, k / w), 128.0, 1.0)).collect();
-    let u = (0..ch * cw).map(|k| sample(at(2 * (k % cw), 2 * (k / cw)), 128.0, 0.4)).collect();
-    let v = (0..ch * cw).map(|k| sample(at(2 * (k % cw) + 1, 2 * (k / cw)), 128.0, -0.3)).collect();
+    let y = (0..h * w)
+        .map(|k| sample(at(k % w, k / w), 128.0, 1.0))
+        .collect();
+    let u = (0..ch * cw)
+        .map(|k| sample(at(2 * (k % cw), 2 * (k / cw)), 128.0, 0.4))
+        .collect();
+    let v = (0..ch * cw)
+        .map(|k| sample(at(2 * (k % cw) + 1, 2 * (k / cw)), 128.0, -0.3))
+        .collect();
     RawFrame::i420(spec.size, y, u, v)
 }
 
@@ -210,7 +216,11 @@ pub fn pattern_clip_with(
 
 /// `spec.frames` packets of `config` (in decode order, each with the index of the frame it
 /// shows as its pts) muxed into MP4 at `spec`'s timing, rotation, colour and edits.
-fn mux(spec: &ClipSpec, config: CodecConfig, packets: &[EncodedPacket]) -> Result<Vec<u8>, CoreError> {
+fn mux(
+    spec: &ClipSpec,
+    config: CodecConfig,
+    packets: &[EncodedPacket],
+) -> Result<Vec<u8>, CoreError> {
     let (timescale, tick) = timing(spec.rate);
     let mut pts = Vec::with_capacity(spec.frames as usize + 1);
     let mut t = 0i64;
