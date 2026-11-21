@@ -2,7 +2,8 @@
 // (CI builds `--release`, a local `cargo build` makes `debug`), under CARGO_TARGET_DIR when it is
 // set, then the checkout's `target/` (`cargoProfileDirs`, as `resolveFinPath` searches); `.exe` on
 // Windows. The first that exists, else the checkout's debug path, so a missing build is reported by
-// the caller's own check. With FIN_REQUIRE_SERVER=1 (CI) a missing binary fails its tests instead
+// the caller's own check. The global setup (`support/fresh-bins.ts`) rebuilds that first copy
+// before the run, so a binary resolved here must be in its `FRESH_BINS` (a test checks). With FIN_REQUIRE_SERVER=1 (CI) a missing binary fails its tests instead
 // of skipping them: `skipWithoutBin` is then false and `needBin` throws (readiness audit XCUT-2).
 import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
