@@ -38,4 +38,4 @@ Not in this stream: #405, #394 and the second half of #380 (they wait for the ow
 
 - [x] **Step 1.** The failing test exists (the stale golden on the integration head).
 - [x] **Step 2.** (if 2a) the message change; `FIN_WASM_FONTS_BLESS=1 cargo test -p fin-wasm --test fonts`; the test and the Node run (`tests/node/t0.mjs` under `pnpm test`) pass.
-- [ ] **Step 3.** Full set, review, land; the commit says why the bless is right.
+- [x] **Step 3.** Full set, review, land; the commit says why the bless is right. Full set: `cargo test --workspace` and `pnpm test` pass apart from #397 (asset-url FileHandle) and two setup misses in a fresh worktree (no production fin-node build: the `fin` server tests and `agent-claude-shell` pass once it is built); `node scripts/gates.mjs` 50/50. Codex review: no blockers, both message suggestions taken.
