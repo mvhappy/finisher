@@ -94,6 +94,13 @@ async function run(job) {
       });
       return out;
     }
+    case "peek": {
+      // Reads each of `read` (another caller's files, sp8b Task 16): what each attempt gave.
+      const fs = await import("node:fs");
+      const value = {};
+      for (const p of v.read ?? []) value[p] = await attempt(() => fs.readFileSync(p));
+      return { kind: "data", value };
+    }
     case "connect": {
       // A TCP connection to `port` on loopback (sp8b Task 16): Node's permission model has no
       // network control, so only the OS sandbox refuses it.

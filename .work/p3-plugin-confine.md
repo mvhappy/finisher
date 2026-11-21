@@ -5,16 +5,21 @@
 after an ABI 3 and a Landlock-disabled run; PLUGINS_UNCONFINED gone where enforced.
 
 ## Status
-- Plan section "Task 16 execution" in the 8B plan (decisions G–K from the 7C Task 16 review).
+- Built: FIN_PLUGIN_PACKAGE (dev folders confined, stripped from the env), warm under the
+  profile, dev-folder refusal at load, SANDBOX_UNAVAILABLE + plugin.exit sandbox,
+  plugins-confinement.test.ts, tests follow caps, e2e plugin-code enforced steps, spec 8 §16.1.
+- Plugin tests pass on Linux with FIN_TEST_SANDBOX_READY=plugin on and off.
 
 ## Next step
-- fin-sandbox: FIN_PLUGIN_PACKAGE mapping and stripping (test-first).
+- e2e plugin-code on/off (running); Mac run; Codex review; full set; land without the row.
+- The Linux row: after the ABI 3 + Landlock-disabled runs (owner: VM); macOS row: owner (26).
 
 ## Blockers/questions
 - Owner (G): a @dev folder in Documents/Desktop/Downloads can't run where enforced; built as
   refuse-with-fix meanwhile.
 - Owner (C, F): macOS 26 run; ABI 3 kernel and Landlock-disabled boot (needs a VM, host setup).
-- Windows: `ssh finisher-win` refused on port 22 at 21:45 UTC; retry at the Windows steps.
+- Windows: `ssh finisher-win` refused on port 22 (21:45 UTC and again later); Windows rows owed.
 
 ## Last verification
-- none yet
+- Linux: fin-sandbox tests + clippy ok; plugin tests (22 files + warm + confinement +
+  diagnostics) pass with the plugin row on and off.
