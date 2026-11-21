@@ -26,20 +26,23 @@ export type ManifestCheck = (row: CheckedRow, mode?: CheckMode) => Effect.Effect
 type Problem = NonNullable<ValidationReport["errors"]>[number];
 
 /**
+ * Reasons of `PLUGIN_MANIFEST_INVALID` that name a damaged contribution file of a readable
+ * manifest (`fin-plugin-api` `validate/content.rs`, `files.rs`). An installed content pack with
+ * only these still turns on: the file is found when it is served (`content.ts`), as before #300.
+ */
+const DAMAGED_FILE_REASONS: ReadonlySet<string> = new Set(["captionStyle", "fontCatalog", "formatTemplate", "formatTemplateSize", "fileMissing"]);
+
+/**
  * The refusal of `report` for a plugin of `kind`, if any: what this host lacks first (platform,
- * host API and required feature ids, Node); then a manifest this host cannot read (`schema`,
- * e.g. a key of a newer build); then, except for a content pack being enabled, anything else. A
- * damaged file of an installed pack is found when it is served (`content.ts`), as before #300.
+ * host API and required feature ids, Node); then any other problem, except that a content pack
+ * being enabled is not refused for a damaged contribution file alone.
  */
 export function refusalOf(report: ValidationReport, kind: CheckedRow["kind"], mode: CheckMode): Problem | undefined {
   if (report.ok) return undefined;
   const errors = report.errors ?? [];
-  const reason = (x: Problem) => (x.details as { reason?: unknown } | undefined)?.reason;
-  return (
-    errors.find((x) => x.code !== "PLUGIN_MANIFEST_INVALID") ??
-    errors.find((x) => reason(x) === "schema") ??
-    (kind === "content" && mode === "enable" ? undefined : errors[0])
-  );
+  const damagedFile = (x: Problem) => x.code === "PLUGIN_MANIFEST_INVALID" && DAMAGED_FILE_REASONS.has(String((x.details as { reason?: unknown } | undefined)?.reason));
+  const lenient = kind === "content" && mode === "enable";
+  return errors.find((x) => x.code !== "PLUGIN_MANIFEST_INVALID") ?? errors.find((x) => !lenient || !damagedFile(x));
 }
 
 /** The check over the store of `serverData` (links resolved). */

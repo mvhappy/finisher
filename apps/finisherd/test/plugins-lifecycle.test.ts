@@ -395,7 +395,14 @@ describe("approval", () => {
     expect(e?.code).toBe("PLUGIN_HOST_API");
     expect(e?.details).toMatchObject({ missing: ["call:job.submit"], plugin: "@acme/pack" });
     expect(s.tables.installedOne("@acme/pack")).toMatchObject({ enabled: false, state: "disabled" });
-    expect(s.rows().filter((r) => r.kind === "plugin.enable").map((r) => [r.kind, r.outcome, r.code])).toEqual([["plugin.enable", "failed", "PLUGIN_HOST_API"]]);
+    // A manifest this host cannot read (a newer `manifestVersion`) is refused too.
+    writeFileSync(file, JSON.stringify({ ...manifest, manifestVersion: 2 }));
+    expect(await failure(s.h["plugin.enable"]({ id: "@acme/pack" }, as(CONSOLE)))).toMatchObject({ code: "PLUGIN_MANIFEST_INVALID" });
+    expect(s.tables.installedOne("@acme/pack")).toMatchObject({ enabled: false, state: "disabled" });
+    expect(s.rows().filter((r) => r.kind === "plugin.enable").map((r) => [r.kind, r.outcome, r.code])).toEqual([
+      ["plugin.enable", "failed", "PLUGIN_HOST_API"],
+      ["plugin.enable", "failed", "PLUGIN_MANIFEST_INVALID"],
+    ]);
     // The same manifest without the unserved id enables.
     writeFileSync(file, JSON.stringify({ ...manifest, requires: ["kind:captionStyles"] }));
     expect((await run(s.h["plugin.enable"]({ id: "@acme/pack" }, as(CONSOLE)))).plugin).toMatchObject({ enabled: true, state: "active" });
@@ -407,11 +414,21 @@ describe("approval", () => {
     for (const kind of ["content", "code"] as const) {
       for (const mode of ["enable", "approve"] as const) expect(refusalOf(report("PLUGIN_MANIFEST_INVALID", "schema"), kind, mode)?.code).toBe("PLUGIN_MANIFEST_INVALID");
     }
-    // A damaged content file: an enabled pack still turns on (found when served), but an approval refuses it.
-    expect(refusalOf(report("PLUGIN_MANIFEST_INVALID", "contentInvalid"), "content", "enable")).toBeUndefined();
-    expect(refusalOf(report("PLUGIN_MANIFEST_INVALID", "contentInvalid"), "content", "approve")?.code).toBe("PLUGIN_MANIFEST_INVALID");
+    // Anything else wrong with the manifest itself is refused too: a newer `manifestVersion`, a
+    // bad or repeated `requires` id, an unreadable or missing manifest.
+    for (const reason of ["manifestVersion", "featureId", "duplicateFeature", "notUtf8", undefined]) {
+      expect(refusalOf(report("PLUGIN_MANIFEST_INVALID", reason), "content", "enable")?.code).toBe("PLUGIN_MANIFEST_INVALID");
+    }
+    expect(refusalOf(report("MANIFEST_TOO_LARGE"), "content", "enable")?.code).toBe("MANIFEST_TOO_LARGE");
+    // Only a damaged contribution file lets an installed pack turn on (it is found when served);
+    // an approval refuses it.
+    for (const reason of ["captionStyle", "fontCatalog", "formatTemplate", "formatTemplateSize", "fileMissing"]) {
+      expect(refusalOf(report("PLUGIN_MANIFEST_INVALID", reason), "content", "enable")).toBeUndefined();
+      expect(refusalOf(report("PLUGIN_MANIFEST_INVALID", reason), "content", "approve")?.code).toBe("PLUGIN_MANIFEST_INVALID");
+      expect(refusalOf(report("PLUGIN_MANIFEST_INVALID", reason), "code", "enable")?.code).toBe("PLUGIN_MANIFEST_INVALID");
+    }
     // What this host lacks first, for every kind and mode.
-    const both = { ok: false, errors: [{ code: "PLUGIN_MANIFEST_INVALID", message: "x", details: { reason: "contentInvalid" } }, { code: "PLUGIN_HOST_API", message: "y", details: { missing: ["call:job.submit"] } }] } as unknown as ValidationReport;
+    const both = { ok: false, errors: [{ code: "PLUGIN_MANIFEST_INVALID", message: "x", details: { reason: "captionStyle" } }, { code: "PLUGIN_HOST_API", message: "y", details: { missing: ["call:job.submit"] } }] } as unknown as ValidationReport;
     expect(refusalOf(both, "content", "enable")?.code).toBe("PLUGIN_HOST_API");
     expect(refusalOf(both, "code", "approve")?.code).toBe("PLUGIN_HOST_API");
     expect(refusalOf({ ok: true } as ValidationReport, "code", "approve")).toBeUndefined();
