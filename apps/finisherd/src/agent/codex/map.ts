@@ -4,26 +4,41 @@
 // notification of its thread that passed the instance gate, and ends turns itself (`turnEnd`).
 //
 // - Deltas: `item/agentMessage/delta` → `messageDelta`, `item/reasoning/summaryTextDelta` →
-//   `reasoningDelta`, `item/fileChange/outputDelta` → `toolOutputDelta` (streamed, never stored).
-//   Raw reasoning deltas, plan deltas and command output are not streamed.
+//   `reasoningDelta`, `item/fileChange/outputDelta`, `item/commandExecution/outputDelta` and
+//   `item/commandExecution/terminalInteraction` (what was written to the command, on its own
+//   item) → `toolOutputDelta` (streamed, never stored). Raw reasoning and plan deltas are not
+//   streamed.
 // - `item/completed`: `agentMessage` → `message {assistant}`; `reasoning` → `reasoning {summary,
 //   text?}` (the raw `content` only where Codex emits it); `plan` → `plan`; `contextCompaction` (or
 //   `thread/compacted`, once per turn) → `notice {compacted}`; `userMessage` (the turn's input and
-//   joined steers) and `dynamicToolCall` (Finisher's `shell`: the runtime's own call nodes,
-//   Tasks 11–12) → nothing.
-// - Tool pairs: `fileChange` → `toolStarted {tool: "apply_patch", input: {changes}}` at
-//   `item/started` and `toolCompleted {ok: status == completed}` at `item/completed`; `webSearch`
+//   joined steers) → nothing.
+// - Tool pairs: `fileChange` → `toolStarted {tool: "apply_patch", input: {changes: [{path, kind:
+//   {type, move_path?}, diff}]}}` (plain JSON: `permissions.ts`'s path rules, the CLI-home check
+//   and the lifts read every `path` and `move_path` of it, #175) at `item/started` and
+//   `toolCompleted {ok: status == completed}` at `item/completed`; Codex's own commands (owner
+//   D2b: `commandExecution` from the agent or unified exec) → `shell {command, cwd}` (a string
+//   command, as `permissions.ts` and attribution read it) and `toolCompleted {ok: status ==
+//   completed, output: {status, exitCode, output}}`, the output capped at `COMMAND_OUTPUT_MAX`;
+//   `webSearch`
 //   → `WebSearch`; `mcpToolCall` (a server of the user's own Codex configuration: Decision 14 as
 //   amended by the owner, 2026-11-14) → `mcp:<server>/<tool>`, never killed. A completion without
 //   its start announces it first.
 // - The user's own hooks: `hookPrompt` and every `hook/*` notification → `notice {hook: <kind>}`;
 //   MCP server status (`mcpServer/*` notifications) → `notice {mcpServer}`.
 // - **Killed, not noticed** (Decision 14 as amended: off by design): `collabAgentToolCall` and
-//   `subAgentActivity` (native subagents), `commandExecution` from the agent or unified exec (or
-//   naming no source: Codex's own shell), `imageGeneration`, `enteredReviewMode` → `notice
-//   {unexpected}` and `kill` (`PROVIDER_VERSION {missing: "unexpectedItem"}`). A `userShell`
-//   command, `exitedReviewMode`, `imageView`, `sleep`, `functionCallOutput` → `notice
-//   {unexpected}` only. A kind this pin does not know → `unknown` once.
+//   `subAgentActivity` (native subagents), a `userShell` command (only `thread/shellCommand`
+//   makes one, which Finisher never sends: AM-12), `imageGeneration`, `enteredReviewMode` →
+//   `notice {unexpected}` and `kill` (`PROVIDER_VERSION {missing: "unexpectedItem"}`).
+//   `exitedReviewMode`, `imageView`, `sleep`, `functionCallOutput` and `dynamicToolCall` (none is
+//   declared since D2b) → `notice {unexpected}` only. A kind this pin does not know → `unknown`
+//   once.
+// - **The guardian** (auto mode, AM-3): `item/autoApprovalReview/completed` → `harnessDecision
+//   {providerId: targetItemId ?? reviewId, decision: approved → allow, else deny, by: "guardian",
+//   reason: rationale (≤ 1 KiB), risk}`; its `started` → nothing. Both are `[UNSTABLE]` in the
+//   pin's schema: one that does not decode is `notice {guardianUnstable}`, never a kill
+//   (`rpc.ts` `UNSTABLE_NOTIFICATIONS`). `autoApprovalReview/strictReviewRequired` → `notice
+//   {strictReview}`; `guardianWarning` → `notice {guardianWarning}`, its message capped. Codex's
+//   Windows sandbox notifications → `notice {codexWindowsSandbox}` (`notices.ts`, Q-W).
 // - `thread/tokenUsage/updated` → `usage` through `UsageSource` (Task 13's `usage.ts` replaces
 //   `TotalDeltaUsage`); `turn/plan/updated` → `plan`; `error {willRetry: true}` → `notice
 //   {retry}` (a final `error` is the turn's, in `turn/completed`); `warning`, `configWarning`,
@@ -33,6 +48,7 @@
 import type { FinError, ProviderEvent } from "@finisher/contracts";
 import { finError } from "../../errors.ts";
 import * as P from "./generated/protocol.ts";
+import { codexSandboxNotices } from "./notices.ts";
 import type { KnownNotification, ServerNotification } from "./rpc.ts";
 
 type Event = ProviderEvent;
@@ -76,12 +92,17 @@ export class TotalDeltaUsage implements UsageSource {
   }
 }
 
-/** Item kinds Finisher's design turned off: their presence kills the instance (`commandExecution` by source). */
+/** The most characters of a command's output its tool result keeps (Codex caps what it runs itself). */
+export const COMMAND_OUTPUT_MAX = 65_536;
+/** The most characters of the guardian's rationale (and of its warnings) a node or notice keeps. */
+export const GUARDIAN_REASON_MAX = 1024;
+
+/** Item kinds Finisher's design turned off: their presence kills the instance (a `userShell` command too). */
 const KILLED: ReadonlySet<string> = new Set(["collabAgentToolCall", "subAgentActivity", "imageGeneration", "enteredReviewMode"]);
 /** Item kinds no Finisher setting asks for, shown but harmless. */
-const NOTICED: ReadonlySet<string> = new Set(["commandExecution", "imageView", "sleep", "exitedReviewMode", "functionCallOutput"]);
-/** A command Codex ran itself (its shell is off): the agent's, unified exec's, or one naming no source. */
-const codexRan = (source: unknown): boolean => source === undefined || source === "agent" || (typeof source === "string" ? source : nameOf(source)).startsWith("unifiedExec");
+const NOTICED: ReadonlySet<string> = new Set(["imageView", "sleep", "exitedReviewMode", "functionCallOutput", "dynamicToolCall"]);
+/** A command from `thread/shellCommand` (never sent, AM-12), not the model's. */
+const userShell = (item: Item): boolean => item instanceof P.UnknownMember || item.type !== "commandExecution" ? false : nameOf(item.source) === "userShell";
 /** Notifications that carry nothing the record needs. */
 const SILENT: ReadonlySet<string> = new Set([
   "remoteControl/status/changed",
@@ -100,8 +121,7 @@ const SILENT: ReadonlySet<string> = new Set([
   "item/plan/delta",
   "item/reasoning/summaryPartAdded",
   "item/reasoning/textDelta",
-  "item/commandExecution/outputDelta",
-  "item/commandExecution/terminalInteraction",
+  "item/autoApprovalReview/started",
   "item/fileChange/patchUpdated",
   "item/mcpToolCall/progress",
 ]);
@@ -116,6 +136,17 @@ function mcpStatus(method: string, params: unknown): Record<string, string> {
   return { method: method.slice(0, 64), ...(name === undefined ? {} : { name }), ...(status === undefined ? {} : { status }) };
 }
 const nameOf = (v: unknown): string => (v instanceof P.UnknownMember ? v.name : typeof v === "string" ? v : "unknown");
+
+/** A patch's changes as plain JSON (`{path, kind: {type, move_path?}, diff}`, #175). */
+function plainChanges(changes: readonly P.FileUpdateChange[]): unknown[] {
+  return changes.map((c) => {
+    const k = c.kind as unknown;
+    const type = k instanceof P.UnknownMember ? k.name : nameOf((k as { type?: unknown } | null)?.type);
+    const move = (k as { move_path?: unknown } | null)?.move_path;
+    const kind = { type, ...(move === undefined ? {} : { move_path: typeof move === "string" ? move : null }) };
+    return { path: c.path, kind, diff: c.diff };
+  });
+}
 const PLAN_STATUS: ReadonlySet<string> = new Set(["pending", "inProgress", "completed"]);
 const planStatus = (s: unknown): "pending" | "inProgress" | "completed" => (typeof s === "string" && PLAN_STATUS.has(s) ? (s as "pending") : "pending");
 
@@ -178,6 +209,15 @@ export function turnEnd(turn: TurnT, interrupting: boolean): Event {
   return failed(finError("PROVIDER_PROTOCOL", `a Codex turn ended ${clip(status, 64)}`, { harness: HARNESS, status: clip(status, 64) }));
 }
 
+/** A completed guardian review as the CLI's own decision (module docs). */
+function guardianDecision(p: Params<"item/autoApprovalReview/completed">): Event {
+  const r = p.review;
+  const reason = typeof r.rationale === "string" && r.rationale !== "" ? { reason: r.rationale.slice(0, GUARDIAN_REASON_MAX) } : {};
+  const risk = r.riskLevel == null ? {} : { risk: nameOf(r.riskLevel).slice(0, 64) };
+  const target = typeof p.targetItemId === "string" && p.targetItemId !== "" ? p.targetItemId : p.reviewId;
+  return { type: "harnessDecision", providerId: target, decision: nameOf(r.status) === "approved" ? "allow" : "deny", by: "guardian", ...reason, ...risk };
+}
+
 /** What one instance's notifications become, with the memory the mapping needs. */
 export class CodexMapper {
   readonly #usage: UsageSource;
@@ -207,6 +247,7 @@ export class CodexMapper {
   map(n: ServerNotification): Mapped {
     const events = (e: Event[]): Mapped => ({ events: e });
     if (n.method === "unknown") {
+      if (n.undecoded === true) return events([{ type: "notice", name: "guardianUnstable", details: { harness: HARNESS, method: n.name } }]);
       if (n.name.startsWith("hook/")) return events([{ type: "notice", name: "hook", details: n.name.slice(0, 64) }]);
       if (n.name.startsWith("mcpServer/")) return events([{ type: "notice", name: "mcpServer", details: mcpStatus(n.name, n.params) }]);
       return events(this.#unknown(n.name));
@@ -218,7 +259,19 @@ export class CodexMapper {
       case "item/reasoning/summaryTextDelta":
         return events(n.params.delta === "" ? [] : [{ type: "reasoningDelta", text: n.params.delta }]);
       case "item/fileChange/outputDelta":
+      case "item/commandExecution/outputDelta":
         return events(n.params.delta === "" ? [] : [{ type: "toolOutputDelta", providerId: n.params.itemId, text: n.params.delta }]);
+      case "item/commandExecution/terminalInteraction":
+        return events(n.params.stdin === "" ? [] : [{ type: "toolOutputDelta", providerId: n.params.itemId, text: n.params.stdin }]);
+      case "item/autoApprovalReview/completed":
+        return events([guardianDecision(n.params)]);
+      case "autoApprovalReview/strictReviewRequired":
+        return events([{ type: "notice", name: "strictReview", details: { harness: HARNESS } }]);
+      case "guardianWarning":
+        return events([{ type: "notice", name: "guardianWarning", details: { harness: HARNESS, message: clip(n.params.message, GUARDIAN_REASON_MAX) } }]);
+      case "windowsSandbox/setupCompleted":
+      case "windows/worldWritableWarning":
+        return events(codexSandboxNotices(n));
       case "item/started":
         return this.#item(n.params.item, false);
       case "item/completed":
@@ -266,19 +319,26 @@ export class CodexMapper {
     const kind = item.type;
     // The user's own hooks (Decision 14 as amended): shown once, when the prompt is complete.
     if (item.type === "hookPrompt") return { events: completed ? [{ type: "notice", name: "hook", details: "hookPrompt" }] : [] };
-    if (KILLED.has(kind) || NOTICED.has(kind)) {
+    if (KILLED.has(kind) || NOTICED.has(kind) || userShell(item)) {
       // Once per item, at whichever of its notifications comes first.
       if (this.#seen.has(item.id)) return { events: [] };
       this.#seen.add(item.id);
       const events: Event[] = [{ type: "notice", name: "unexpected", details: { harness: HARNESS, kind } }];
-      if (!KILLED.has(kind) && !(item.type === "commandExecution" && codexRan(item.source))) return { events };
+      if (!KILLED.has(kind) && !userShell(item)) return { events };
       return { events, kill: finError("PROVIDER_VERSION", `Codex ran a ${kind}, which Finisher turned off`, { harness: HARNESS, missing: "unexpectedItem", item: kind }, "reinstall Finisher") };
     }
     switch (item.type) {
       case "fileChange": {
-        const start = this.#start(item.id, "apply_patch", { changes: item.changes });
+        const start = this.#start(item.id, "apply_patch", { changes: plainChanges(item.changes) });
         if (!completed) return { events: start };
         return { events: [...start, { type: "toolCompleted", providerId: item.id, ok: nameOf(item.status) === "completed", output: { status: nameOf(item.status) } }] };
+      }
+      case "commandExecution": {
+        const start = this.#start(item.id, "shell", { command: item.command, cwd: item.cwd });
+        if (!completed) return { events: start };
+        const status = nameOf(item.status);
+        const output = { status, exitCode: item.exitCode ?? null, output: (item.aggregatedOutput ?? "").slice(0, COMMAND_OUTPUT_MAX) };
+        return { events: [...start, { type: "toolCompleted", providerId: item.id, ok: status === "completed", output }] };
       }
       case "webSearch": {
         const start = this.#start(item.id, "WebSearch", { query: item.query });
@@ -309,7 +369,6 @@ export class CodexMapper {
       case "contextCompaction":
         return { events: this.#compaction() };
       case "userMessage":
-      case "dynamicToolCall":
         return { events: [] };
       default:
         return { events: this.#unknown(`item/${(item as { type: string }).type}`) };

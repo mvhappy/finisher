@@ -6,8 +6,15 @@
 //   (`cli/gate.ts`) until the adapter's handshake hands the instance's facts to `verify`, and
 //   nothing of the instance (the adapter's own notices included) reaches the runtime before the
 //   check passed. A failed check kills the group. Server requests are served only once it passed.
-// - **Server requests** go to one `CodexRequestPort` (`server-requests.ts`): refuse-by-default
-//   until Tasks 11 and 12 plug in.
+// - **Server requests** go to one `CodexRequestPort` (`permissions.ts`: approvals through the
+//   runtime), each served only once the instance has handled every notification read before it
+//   (`rpc.observe` counts them), so a request's item has started (its call node and the item's
+//   changes are known) before the runtime sees the request.
+// - **The backstop** (AM-3, AM-4; `backstop.ts`): each completed item is judged before it is
+//   mapped. A stray call is `notice {unapprovedTool}`, the turn failed `PROVIDER_PROTOCOL
+//   {reason: "unapprovedTool"}` and the group killed (its `toolCompleted` never sent); the CLI's
+//   own allow (auto mode, or a known-safe command in manual mode) is a `harnessDecision` before
+//   it. The guardian's reviews (`harnessDecision {by: "guardian"}`) are recorded with it.
 // - **Turns** (Decision 13): `startTurn` emits `turnStarted` and sends `turn/start {threadId,
 //   input: [facts?, text]}`; the turn ends at `turn/completed` for one of the run's turn ids
 //   (`map.ts` `turnEnd`). The budget gate is asked once per Codex turn (7D Task 9).
@@ -32,11 +39,13 @@ import type { BoundEvent, CallGate, ProjectedUsage, ProviderRef, ProviderSession
 import { type EventGate, eventGate } from "../cli/gate.ts";
 import type { CliInstance, EventSink } from "../cli/instances.ts";
 import type { SandboxedChild } from "../sandbox.ts";
+import { CodexBackstop } from "./backstop.ts";
 import type { Closed, UserInput as CodexInput } from "./generated/protocol.ts";
+import type { CodexMode, CodexTools } from "./launch.ts";
 import { CodexMapper, turnEnd, type UsageSource } from "./map.ts";
+import { CodexItems, type CodexRequestPort } from "./permissions.ts";
 import { type InstanceFacts, type InstanceItem, versionError } from "./probe-check.ts";
 import type { CodexRpc, KnownNotification, ServerNotification } from "./rpc.ts";
-import type { CodexRequestPort, RequestPortFactory } from "./server-requests.ts";
 
 /** Decision 16: how long `turn/completed` may take after `turn/interrupt`. */
 export const INTERRUPT_WAIT_MS = 5_000;
@@ -46,6 +55,11 @@ export const STDIN_GRACE_MS = 2_000;
 export const CLOSE_GRACE_MS = 2_000;
 /** How long a killed instance may take to be gone before `close` reports it still running. */
 export const CLOSE_EXIT_WAIT_MS = 5_000;
+/** How long a server request waits for the notifications before it to be handled. */
+const CATCH_UP_MS = 30_000;
+/** The stray call's fix (AM-4). */
+export const UNAPPROVED_FIX =
+  "a rule or hook in your Codex configuration (~/.codex/rules, a trusted project's rules) let Codex run a call itself, or Codex ran a call Finisher refused or did not launch it with; remove that rule from your configuration, then resume the session";
 
 export interface CodexInstanceOptions {
   /** This instance's id (a ULID): every event carries it. */
@@ -56,8 +70,13 @@ export interface CodexInstanceOptions {
   readonly rpc: CodexRpc;
   /** The instance's check of its facts (the adapter's: `checkInstance` against the plan). */
   readonly check: (facts: InstanceFacts) => FinError | null;
-  /** Makes the instance's server-request port (default in the adapter: `refusingPort`). */
-  readonly requests: RequestPortFactory;
+  /** Makes the instance's server-request port (the adapter's: `codexPermissions`), over the items it saw start. */
+  readonly requests: (emit: (e: ProviderEvent) => void, items: CodexItems) => CodexRequestPort;
+  /** The instance's mode and the role's tools (the backstop's, AM-4). */
+  readonly mode: CodexMode;
+  readonly tools: Pick<CodexTools, "commands" | "patches" | "webSearch">;
+  /** Codex's known-safe commands (default `known-safe.ts`'s: none on 0.167.0; tests). */
+  readonly knownSafe?: (argv: readonly string[]) => boolean;
   /** The adapter's own events (a dropped tool's notice), released once the check passed. */
   readonly notices?: readonly ProviderEvent[];
   readonly usage?: UsageSource;
@@ -88,7 +107,12 @@ export class CodexInstance implements CliInstance {
   readonly #queue: Queue.Queue<BoundEvent, Cause.Done>;
   readonly #gate: EventGate<Item>;
   readonly #map: CodexMapper;
+  readonly #items = new CodexItems();
   #port: CodexRequestPort | null = null;
+  #backstop: CodexBackstop | null = null;
+  /** Notifications read (`rpc.observe`) and handled: a request waits for the ones before it. */
+  #received = 0;
+  #handled = 0;
   #thread: string | null = null;
   /** The adapter's events waiting for the gate. */
   #pending: ProviderEvent[];
@@ -132,6 +156,7 @@ export class CodexInstance implements CliInstance {
   #listen(): void {
     const { child, rpc } = this.#o;
     child.stderr.on("data", () => 0);
+    rpc.observe(() => void this.#received++);
     this.#listening = Effect.runPromise(
       Stream.runForEach(rpc.notifications, (n) => Effect.promise(() => this.#notification(n))).pipe(
         // Drift (`PROVIDER_PROTOCOL`, Review Focus 6) or a defect: the instance stops.
@@ -164,11 +189,21 @@ export class CodexInstance implements CliInstance {
       return step.error;
     }
     if (step.kind !== "forward") return this.#gone() ?? finError("INTERNAL", "the Codex instance gate is closed", {});
+    const port = this.#o.requests((e) => this.notice(e), this.#items);
+    this.#port = port;
+    this.#backstop = new CodexBackstop({ mode: this.#o.mode, tools: this.#o.tools, asked: port, ...(this.#o.knownSafe === undefined ? {} : { knownSafe: this.#o.knownSafe }) });
     this.#flush();
     for (const item of step.lines) if (item.kind === "event") void this.#forwarded(item.event);
-    const port = this.#o.requests((e) => this.notice(e));
-    this.#port = port;
-    this.#o.rpc.serve({ request: (r) => port.request(r) });
+    this.#o.rpc.serve({
+      request: (r) => {
+        // Every notification read before the request is handled first (module docs).
+        const before = this.#received;
+        return Effect.andThen(
+          Effect.promise(() => this.#until(() => this.#handled >= before || this.#gone() !== null, CATCH_UP_MS)),
+          port.request(r),
+        );
+      },
+    });
     return null;
   }
 
@@ -254,6 +289,15 @@ export class CodexInstance implements CliInstance {
   }
 
   async #notification(n: ServerNotification): Promise<void> {
+    try {
+      await this.#handle(n);
+    } finally {
+      this.#handled++;
+      this.#notify();
+    }
+  }
+
+  async #handle(n: ServerNotification): Promise<void> {
     if (this.#closed || this.#refused) return;
     // One thread per instance: another thread's notifications are not this session's.
     const thread = threadOf(n);
@@ -271,7 +315,17 @@ export class CodexInstance implements CliInstance {
       return;
     }
     if (n.method === "turn/completed") return this.#turnCompleted(n.params.turn);
+    if (n.method === "item/started" || n.method === "item/completed") this.#items.see(n.params.item);
+    // The backstop (AM-4): a stray call stops the instance before its completion is mapped.
+    const verdict = n.method === "item/completed" ? this.#backstop?.completed(n.params.item) : undefined;
+    if (verdict !== undefined && "stray" in verdict) {
+      const { tool, itemId, why } = verdict.stray;
+      this.#deliver([{ type: "notice", name: "unapprovedTool", details: { harness: "codex", tool, itemId: itemId.slice(0, 64), why } }]);
+      return this.#refuse(finError("PROVIDER_PROTOCOL", `Codex ran ${tool} without Finisher's approval`, { harness: "codex", reason: "unapprovedTool", tool, why }, UNAPPROVED_FIX));
+    }
+    if (verdict !== undefined) this.#deliver(verdict.events);
     const r = this.#map.map(n);
+    for (const e of r.events) this.#backstop?.reviewed(e);
     if (r.events.some((e) => e.type === "usage")) this.#reserved = false;
     this.#deliver(r.events);
     if (r.kill !== undefined) this.#refuse(r.kill);

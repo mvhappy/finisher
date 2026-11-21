@@ -2,16 +2,17 @@
 // the adapter asks of a new `app-server` before the instance takes a turn. Every method is free
 // (no `turn/start`, no login; `rpc.ts` refuses any method off its allow-list).
 //
-// `initialize {clientInfo, capabilities: {experimentalApi: true}}` (the `dynamicTools` need it) ·
-// `initialized` · `config/read {includeLayers: true}` and `configRequirements/read` as sent ·
-// `skills/list`, `hooks/list`, `plugin/installed`, `mcpServerStatus/list`, `app/installed` ·
-// `model/list` (paged: Decision 10's per-instance list) · then `thread/start` with the plan's
+// `initialize {clientInfo, capabilities: {experimentalApi: true}}` (as the probe: the guardian's
+// `[UNSTABLE]` notifications are experimental API) · `initialized` · `config/read {includeLayers:
+// true}` and `configRequirements/read` as sent · `skills/list {forceReload: true}`, `hooks/list`
+// · `model/list` (paged: Decision 10's per-instance list) · then `thread/start` with the plan's
 // parameters, or `thread/resume` with `threadResumeParams`. The answers are the instance's facts
-// (`InstanceFacts`), which the session's gate checks before anything reaches the runtime.
+// (`InstanceFacts`), which the session's gate checks before anything reaches the runtime. The
+// home is the user's own (Task 9R): `codexHome` is its spellings (`codexHomeSpellings`).
 //
-// - A `thread/start` refusal naming `dynamicTools` is `PROVIDER_VERSION {missing: "dynamicTools"}`.
 // - A `thread/resume` of a thread the home has no rollout of (Task 0: `-32600 "no rollout found
-//   for thread id <id>"`) is `PROVIDER_EXITED {reason: "transcriptLost"}` with 7D's fix text.
+//   for thread id <id>"`; one the user archived or deleted, 9R) is `PROVIDER_EXITED {reason:
+//   "transcriptLost"}` with 7D's fix text.
 import type { FinError } from "@finisher/contracts";
 import { Effect } from "effect";
 import { finError } from "../../errors.ts";
@@ -46,21 +47,18 @@ const lost = (threadId: string) =>
   finError("PROVIDER_EXITED", "Codex has no transcript of this session to resume", { harness: "codex", reason: "transcriptLost", threadId }, "end this session and start a new one");
 
 /**
- * The exchange over `rpc` for one instance of `plan` whose `CODEX_HOME` is `codexHome`
- * (`home.ts`); `resume` resumes that thread instead of starting one. Throws the first failure.
+ * The exchange over `rpc` for one instance of `plan` whose Codex home is `codexHome` (its
+ * spellings); `resume` resumes that thread instead of starting one. Throws the first failure.
  */
-export async function handshake(rpc: CodexRpc, plan: CodexLaunch, o: { readonly codexHome: string; readonly resume?: Closed<ThreadResumeParams> }): Promise<Handshake> {
+export async function handshake(rpc: CodexRpc, plan: CodexLaunch, o: { readonly codexHome: string | readonly string[]; readonly resume?: Closed<ThreadResumeParams> }): Promise<Handshake> {
   const initialize = await run(rpc.request("initialize", { clientInfo: SESSION_CLIENT, capabilities: { experimentalApi: true } }));
   await run(rpc.notify("initialized"));
   const config = (await run(rpc.requestRaw("config/read", { includeLayers: true }))).raw;
   const requirements = (await run(rpc.requestRaw("configRequirements/read", undefined))).raw;
   const cwds = [plan.startParams.cwd!];
   const lists = {
-    skills: await run(rpc.request("skills/list", { cwds })),
+    skills: await run(rpc.request("skills/list", { cwds, forceReload: true })),
     hooks: await run(rpc.request("hooks/list", { cwds })),
-    plugins: await run(rpc.request("plugin/installed", {})),
-    mcpServers: await run(rpc.request("mcpServerStatus/list", {})),
-    apps: await run(rpc.request("app/installed", {})),
   };
   const models = await discoverCodexModels((_m, p) => run(rpc.request("model/list", p)));
   const resume = o.resume;

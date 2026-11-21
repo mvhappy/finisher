@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { FinError, ProviderEvent } from "@finisher/contracts";
 import { Schema } from "effect";
 import { describe, expect, test } from "vitest";
-import { CodexMapper, SIGNIN_FIX, TotalDeltaUsage, turnEnd, turnError } from "../src/agent/codex/map.ts";
+import { CodexMapper, COMMAND_OUTPUT_MAX, GUARDIAN_REASON_MAX, SIGNIN_FIX, TotalDeltaUsage, turnEnd, turnError } from "../src/agent/codex/map.ts";
 import { decodeIncoming, decodeNotification, type ServerNotification } from "../src/agent/codex/rpc.ts";
 
 const decodeEvent = Schema.decodeUnknownSync(ProviderEvent);
@@ -68,7 +68,6 @@ describe("prompt_to_nodes: the turn's content", () => {
       note("item/fileChange/outputDelta", { delta: "applied", itemId: "fc_1", threadId: T, turnId: U }),
       item("completed", { type: "fileChange", id: "fc_1", status: "declined", changes: [{ path: "notes.txt", kind: { type: "add" }, diff: "x\n" }] }),
       item("completed", { type: "userMessage", id: "u1", content: [{ type: "text", text: "go" }] }),
-      item("completed", { type: "dynamicToolCall", id: "call_1", tool: "shell", arguments: { command: "ls" }, status: "completed" }),
     ]);
     expect(kills).toEqual([]);
     expect(events).toEqual([
@@ -195,9 +194,10 @@ describe("unexpected_item_kills_instance", () => {
   // are off by design; their items mean the design no longer holds, so the instance is killed.
   const cases: [string, Record<string, unknown>][] = [
     ["collabAgentToolCall", { type: "collabAgentToolCall", id: "k1", agentsStates: {}, receiverThreadIds: [], senderThreadId: T, status: "inProgress", tool: "spawnAgent" }],
-    ["commandExecution", { type: "commandExecution", id: "k2", command: "ls", commandActions: [], cwd: "/w", status: "inProgress", source: "agent" }],
+    // Codex's own shell is on since D2b (a tool pair); a user-shell command comes only from
+    // `thread/shellCommand`, which Finisher never sends (AM-12).
+    ["commandExecution", { type: "commandExecution", id: "k2", command: "ls", commandActions: [], cwd: "/w", status: "inProgress", source: "userShell" }],
     ["subAgentActivity", { type: "subAgentActivity", id: "k3", agentPath: "a", agentThreadId: T, kind: "started" }],
-    ["commandExecution", { type: "commandExecution", id: "k4", command: "ls", commandActions: [], cwd: "/w", status: "inProgress", source: "unifiedExecStartup" }],
     ["imageGeneration", { type: "imageGeneration", id: "k5", fileId: "f", status: "generating" }],
     ["enteredReviewMode", { type: "enteredReviewMode", id: "k6", review: "r" }],
   ];
@@ -212,17 +212,18 @@ describe("unexpected_item_kills_instance", () => {
     });
   }
 
-  test("a user-shell command, the end of a review or an image view is noticed, not killed", () => {
+  test("the end of a review or an image view is noticed, not killed", () => {
     const { events, kills } = all(new CodexMapper(), [
-      item("completed", { type: "commandExecution", id: "e0", command: "ls", commandActions: [], cwd: "/w", status: "completed", source: "userShell" }),
       item("completed", { type: "exitedReviewMode", id: "e1", review: "r" }),
       item("completed", { type: "imageView", id: "e2", path: "/w/a.png" }),
+      // No dynamic tool is declared since D2b: one cannot run.
+      item("completed", { type: "dynamicToolCall", id: "e3", tool: "shell", arguments: { command: "ls" }, status: "completed" }),
     ]);
     expect(kills).toEqual([]);
     expect(events.map((e) => (e.type === "notice" ? e.details : e))).toEqual([
-      { harness: "codex", kind: "commandExecution" },
       { harness: "codex", kind: "exitedReviewMode" },
       { harness: "codex", kind: "imageView" },
+      { harness: "codex", kind: "dynamicToolCall" },
     ]);
   });
 });
@@ -266,5 +267,129 @@ describe("the turn's end", () => {
     // A failure a newer pin names decodes as unknown and still fails the turn, closed.
     const decoded = decodeTurn(turn("failed", { message: "m", codexErrorInfo: "brandNewFailure" }));
     expect(turnEnd(decoded, false)).toMatchObject({ type: "turnFailed", error: { code: "PROVIDER_UNAVAILABLE", details: { codexErrorInfo: "brandNewFailure" } } });
+  });
+});
+
+// Codex's own shell and its guardian (owner D2b; auto-modes plan §3.2's notification table).
+describe("commands and the guardian", () => {
+  const cmd = (id: string, status: string, extra: Record<string, unknown> = {}) => ({ type: "commandExecution", id, command: "/bin/bash -lc 'ls -la'", commandActions: [], cwd: "/w", status, source: "agent", ...extra });
+
+  test("command_item_is_a_tool_pair: agent and unified-exec commands are the shell tool, never a kill", () => {
+    const { events, kills } = all(new CodexMapper(), [
+      item("started", cmd("c1", "inProgress")),
+      item("completed", cmd("c1", "completed", { exitCode: 0, aggregatedOutput: "a\nb\n", durationMs: 4 })),
+      item("started", cmd("c2", "inProgress", { source: "unifiedExecStartup" })),
+      item("completed", cmd("c2", "failed", { source: "unifiedExecStartup", exitCode: 2, aggregatedOutput: "no" })),
+      item("completed", cmd("c3", "declined", { source: "unifiedExecInteraction" })),
+    ]);
+    expect(kills).toEqual([]);
+    expect(events).toEqual([
+      { type: "toolStarted", providerId: "c1", tool: "shell", input: { command: "/bin/bash -lc 'ls -la'", cwd: "/w" } },
+      { type: "toolCompleted", providerId: "c1", ok: true, output: { status: "completed", exitCode: 0, output: "a\nb\n" } },
+      { type: "toolStarted", providerId: "c2", tool: "shell", input: { command: "/bin/bash -lc 'ls -la'", cwd: "/w" } },
+      { type: "toolCompleted", providerId: "c2", ok: false, output: { status: "failed", exitCode: 2, output: "no" } },
+      { type: "toolStarted", providerId: "c3", tool: "shell", input: { command: "/bin/bash -lc 'ls -la'", cwd: "/w" } },
+      { type: "toolCompleted", providerId: "c3", ok: false, output: { status: "declined", exitCode: null, output: "" } },
+    ]);
+  });
+
+  test("a command's output on its tool result is capped", () => {
+    const long = "x".repeat(COMMAND_OUTPUT_MAX + 10);
+    const { events } = all(new CodexMapper(), [item("completed", cmd("c4", "completed", { exitCode: 0, aggregatedOutput: long }))]);
+    expect((events[1] as { output: { output: string } }).output.output).toHaveLength(COMMAND_OUTPUT_MAX);
+  });
+
+  test("command_output_streamed_not_stored and terminal_interaction_is_output", () => {
+    const { events } = all(new CodexMapper(), [
+      note("item/commandExecution/outputDelta", { delta: "line 1\n", itemId: "c1", threadId: T, turnId: U }),
+      note("item/commandExecution/outputDelta", { delta: "", itemId: "c1", threadId: T, turnId: U }),
+      note("item/commandExecution/terminalInteraction", { itemId: "c1", processId: "p7", stdin: "y\n", threadId: T, turnId: U }),
+    ]);
+    expect(events).toEqual([
+      { type: "toolOutputDelta", providerId: "c1", text: "line 1\n" },
+      { type: "toolOutputDelta", providerId: "c1", text: "y\n" },
+    ]);
+  });
+
+  test("a fileChange is apply_patch {changes: [{path, kind, diff}]}, plain, every move_path kept (#175)", () => {
+    const changes = [
+      { path: "a.txt", kind: { type: "add" }, diff: "x\n" },
+      { path: "b.txt", kind: { type: "update", move_path: "../out/b.txt" }, diff: "y\n" },
+      { path: "c.txt", kind: { type: "delete" }, diff: "" },
+      { path: "d.txt", kind: { type: "update", move_path: null }, diff: "z\n" },
+    ];
+    const { events } = all(new CodexMapper(), [item("started", { type: "fileChange", id: "fc9", status: "inProgress", changes })]);
+    expect(events).toEqual([{ type: "toolStarted", providerId: "fc9", tool: "apply_patch", input: { changes } }]);
+    expect(Object.getPrototypeOf((events[0] as { input: { changes: object[] } }).input.changes[1])).toBe(Object.prototype);
+  });
+
+  const review = (status: string, extra: Record<string, unknown> = {}) =>
+    note("item/autoApprovalReview/completed", {
+      threadId: T,
+      turnId: U,
+      reviewId: "rev_1",
+      targetItemId: "c1",
+      startedAtMs: 1,
+      completedAtMs: 2,
+      decisionSource: "agent",
+      action: { type: "command", command: "rm -rf build", cwd: "/w", source: "shell" },
+      review: { status, riskLevel: status === "approved" ? "low" : "high", userAuthorization: "unknown", rationale: "outside the task" },
+      ...extra,
+    });
+
+  test("guardian_review_becomes_approval_node: each completed review is a harnessDecision by the guardian", () => {
+    const started = note("item/autoApprovalReview/started", { threadId: T, turnId: U, reviewId: "rev_1", targetItemId: "c1", startedAtMs: 1, action: { type: "command", command: "ls", cwd: "/w", source: "shell" }, review: { status: "inProgress" } });
+    const { events, kills } = all(new CodexMapper(), [started, review("approved"), review("denied"), review("timedOut"), review("aborted")]);
+    expect(kills).toEqual([]);
+    expect(events).toEqual([
+      { type: "harnessDecision", providerId: "c1", decision: "allow", by: "guardian", reason: "outside the task", risk: "low" },
+      { type: "harnessDecision", providerId: "c1", decision: "deny", by: "guardian", reason: "outside the task", risk: "high" },
+      { type: "harnessDecision", providerId: "c1", decision: "deny", by: "guardian", reason: "outside the task", risk: "high" },
+      { type: "harnessDecision", providerId: "c1", decision: "deny", by: "guardian", reason: "outside the task", risk: "high" },
+    ]);
+  });
+
+  test("a review without a target is keyed by its review id; its rationale is capped at 1 KiB", () => {
+    const long = "r".repeat(5000);
+    const n = note("item/autoApprovalReview/completed", {
+      threadId: T,
+      turnId: U,
+      reviewId: "rev_9",
+      targetItemId: null,
+      startedAtMs: 1,
+      completedAtMs: 2,
+      decisionSource: "agent",
+      action: { type: "networkAccess", target: "example.com", host: "example.com", protocol: "https", port: 443 },
+      review: { status: "denied", rationale: long },
+    });
+    const { events } = all(new CodexMapper(), [n]);
+    expect(events).toEqual([{ type: "harnessDecision", providerId: "rev_9", decision: "deny", by: "guardian", reason: "r".repeat(GUARDIAN_REASON_MAX) }]);
+  });
+
+  test("guardian_unstable_shape_is_a_notice: a review that does not decode is a notice, the client goes on", () => {
+    const bad = decodeIncoming(JSON.stringify({ method: "item/autoApprovalReview/completed", params: { threadId: T, reviewId: 7, review: "approved" } }));
+    expect(bad).not.toBeInstanceOf(FinError);
+    if (bad instanceof FinError || bad.kind !== "notification") throw new Error("not a notification");
+    const { events, kills } = all(new CodexMapper(), [bad.notification]);
+    expect(kills).toEqual([]);
+    expect(events).toEqual([{ type: "notice", name: "guardianUnstable", details: { harness: "codex", method: "item/autoApprovalReview/completed" } }]);
+    // Any other notice that does not decode still stops the client (Review Focus 6).
+    expect(decodeIncoming(JSON.stringify({ method: "turn/completed", params: { threadId: T } }))).toBeInstanceOf(FinError);
+  });
+
+  test("guardian_warning_is_notice and strict_review_is_notice", () => {
+    const { events } = all(new CodexMapper(), [
+      note("guardianWarning", { threadId: T, message: "w".repeat(3000) }),
+      note("autoApprovalReview/strictReviewRequired", { threadId: T, turnId: U, startedAtMs: 1 }),
+    ]);
+    expect(events).toEqual([
+      { type: "notice", name: "guardianWarning", details: { harness: "codex", message: "w".repeat(1024) } },
+      { type: "notice", name: "strictReview", details: { harness: "codex" } },
+    ]);
+  });
+
+  test("Codex's Windows sandbox notices are surfaced (Q-W)", () => {
+    const { events } = all(new CodexMapper(), [note("windowsSandbox/setupCompleted", { mode: "elevated", success: false, error: "denied" })]);
+    expect(events).toEqual([{ type: "notice", name: "codexWindowsSandbox", details: { event: "setupCompleted", mode: "elevated", success: false, error: "denied" } }]);
   });
 });

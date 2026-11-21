@@ -12,6 +12,14 @@
 // open returns, before the first `turn/start` (Decision 12). Idle close and the lazy resume
 // (`thread/resume`, `threadResumeParams`) are `cli/instances.ts`'s.
 //
+// Each process reads `agents.codex.guardian` at its start (AM-1): the mode decides the probe
+// (per mode and `FIN_SERVER` kind, review S4), the launch (AM-8's thread parameters) and the
+// backstop (AM-4); the instance's first events carry `notice {permissionMode}`, AM-8's
+// `notice {codexSandbox}` where the probe found Codex's sandbox unusable, and in auto mode with
+// `tool:*` rules `notice {rulesAdvisory}` (such rules apply only to what Codex escalates). The
+// app server runs on the user's own Codex home (Task 9R: `SpawnOptions.cliHome`), which its
+// `initialize` must name (`codexHomeSpellings`).
+//
 // The adapter is always registered; planning (live: detected and `agents.codex.enabled`) decides
 // whether a session may start on it, and each open checks the setting again. Nothing runs Codex
 // at boot.
@@ -22,23 +30,26 @@ import type { KeyFs } from "../../auth/keys.ts";
 import { finError, toFinError } from "../../errors.ts";
 import type { Detection, ProviderAdapter, ProviderRef, ProviderSession, SessionSpec } from "../adapter.ts";
 import { turnProjection } from "../claude/usage.ts";
+import { resolveCliHome } from "../cli-home.ts";
 import { accountProblem } from "../cli/account.ts";
+import type { ShellAttribution } from "../cli/attribution.ts";
 import { CliSession, type EventSink, IDLE_CLOSE_MS } from "../cli/instances.ts";
 import { interruptedNote, resumeState, toldIds } from "../cli/resume.ts";
 import type { Ids } from "../clock.ts";
 import { systemIds } from "../clock.ts";
 import { aliveProcesses, forgetProcess, recordProcess } from "../provider-pid.ts";
 import type { SandboxedChild, SessionSandbox, SessionSandboxDeps } from "../sandbox.ts";
-import { codexSettings } from "../settings.ts";
+import { codexGuardian, codexSettings } from "../settings.ts";
 import { CODEX_CAPABILITIES, type CodexDetection, detectCodex } from "./detect.ts";
 import { handshake } from "./handshake.ts";
-import { codexHomeFor } from "./home.ts";
-import { type CodexLaunch, codexLaunch, threadResumeParams } from "./launch.ts";
+import { type CodexLaunch, type CodexMode, type CodexTools, codexLaunch, threadResumeParams } from "./launch.ts";
 import { SIGNIN_FIX, TotalDeltaUsage } from "./map.ts";
 import type { CodexModelCache } from "./models.ts";
+import { codexInstanceNotices } from "./notices.ts";
+import { type CodexItems, codexPermissions, type CodexRequestPort } from "./permissions.ts";
 import { type CodexProbeResult, checkInstance, codexProbeFlagsHash, completeProbe, type InstanceFacts, probeCodex } from "./probe.ts";
+import { codexHomeSpellings } from "./probe-check.ts";
 import { codexRpc } from "./rpc.ts";
-import { type CodexRequestPort, refusingPort } from "./server-requests.ts";
 import { CLOSE_EXIT_WAIT_MS, CodexInstance } from "./session.ts";
 
 /** How long the handshake (initialize … `thread/start`) may take (Task 0: well under a second). */
@@ -46,8 +57,11 @@ export const HANDSHAKE_TIMEOUT_MS = 30_000;
 /** The models of an instance whose account has no hash. */
 export const UNKNOWN_ACCOUNT = "unknown";
 
-/** What makes an instance's request port: `emit` is the instance's, `rerun` names a call an earlier process announced. */
-export type CodexRequests = (emit: (e: ProviderEvent) => void, ctx: { readonly rerun: (callId: string) => boolean }) => CodexRequestPort;
+/**
+ * What makes an instance's request port: `emit` is the instance's, `items` what it saw start,
+ * `rerun` names a call an earlier process announced, `tools` the role's.
+ */
+export type CodexRequests = (emit: (e: ProviderEvent) => void, ctx: { readonly rerun: (itemId: string) => boolean; readonly items: CodexItems; readonly tools: CodexTools }) => CodexRequestPort;
 
 export interface CodexDeps {
   /** The host sandboxes' dependencies (detection, the probe); sessions' processes use `spec.sandbox`. */
@@ -64,17 +78,25 @@ export interface CodexDeps {
   readonly ids?: Ids;
   /** Detection (default `detectCodex` over `sandbox`; tests). */
   readonly detect?: () => Effect.Effect<CodexDetection, FinError>;
-  /** The capability probe of `binary` (default `probeCodex`; tests). */
-  readonly probe?: (binary: string) => Effect.Effect<CodexProbeResult, FinError>;
+  /** The capability probe of `binary` for `mode` (default `probeCodex`; tests). */
+  readonly probe?: (binary: string, mode: CodexMode) => Effect.Effect<CodexProbeResult, FinError>;
   /** `agents.codex.enabled`, read at each open (default: `settings.json`); off refuses the open. */
   readonly enabled?: () => boolean;
-  /** Where server requests go (default `refusingPort`, until Tasks 11–12). */
-  readonly requests?: CodexRequests;
+  /** `agents.codex.guardian`, read at each process start (default: `settings.json`, on): auto mode, else manual (AM-1). */
+  readonly guardian?: () => boolean;
   /**
-   * The instance's check (default `checkInstance` against its plan).
-   * TODO(7E sign-in decision): the rework that runs Codex on the user's own home (owner decision
-   * 2026-11-14) strips the predicate's isolation parts; the session takes whatever it answers.
+   * The number of `tool:*` `deny`/`ask` rules applying to a session (`claude/auto.ts`
+   * `toolRuleCount`): an auto-mode instance's `rulesAdvisory` notice. Absent: none is given (as
+   * Claude Code's: the rule layers are built after the adapters in `wiring.ts`).
    */
+  readonly toolRules?: (sessionId: string) => Promise<number> | number;
+  /** Codex's commands' attribution windows (AM-5): the open awaits the index; Task 12N announces. */
+  readonly attribution?: Pick<ShellAttribution, "ready">;
+  /** Where server requests go (default `codexPermissions`: approvals through the runtime). */
+  readonly requests?: CodexRequests;
+  /** Codex's known-safe commands, for the manual-mode backstop (default: the pin's, none; tests). */
+  readonly knownSafe?: (argv: readonly string[]) => boolean;
+  /** The instance's check (default `checkInstance` against its plan). */
   readonly check?: (facts: InstanceFacts, plan: CodexLaunch) => FinError | null;
   /** Decision 12's idle close (default: `agents.codex.idleCloseS`, 300 s); ≤ 0 never. */
   readonly idleCloseMs?: number;
@@ -111,7 +133,7 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
   const os = deps.os ?? deps.sandbox.platform ?? process.platform;
   const ids = deps.ids ?? systemIds();
   const detect = deps.detect ?? (() => detectCodex({ sandbox: deps.sandbox }));
-  const probe = deps.probe ?? ((binary: string) => probeCodex({ sandbox: deps.sandbox, binary, os }));
+  const probe = deps.probe ?? ((binary: string, mode: CodexMode) => probeCodex({ sandbox: deps.sandbox, binary, os, mode }));
   const log = deps.log ?? (() => {});
   const idleCloseMs = () => deps.idleCloseMs ?? (codexSettings(deps.sandbox.serverData).idleCloseS ?? IDLE_CLOSE_MS / 1000) * 1000;
   const sessionDir = (id: string) => join(deps.sandbox.serverData, "agents", id);
@@ -133,6 +155,8 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
         const state = resumed && deps.nodes !== undefined ? resumeState(yield* Effect.promise(async () => deps.nodes!(spec.sessionId))) : undefined;
         const note = interruptedNote(state?.interrupted ?? []);
         const instance = ids.ulid();
+        // The `fin` index, so a command's window derives its hashes at its announcement (AM-5).
+        if (deps.attribution !== undefined) yield* Effect.promise(() => deps.attribution!.ready());
         const start = ({ resume, sink, rerun }: { readonly resume: boolean; readonly sink: EventSink; readonly rerun: (id: string) => boolean }) =>
           Effect.map(startProcess(spec, box, instance, sink, rerun, threadId, !resumed && !resume), (r) => {
             threadId = r.threadId;
@@ -163,35 +187,46 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
       const d = yield* detect();
       const refused = detectionRefusal(d, deps.sandbox.serverData, newSession);
       if (refused !== null) return yield* Effect.fail(refused);
-      const found = yield* probe(d.path);
+      // The mode (AM-1), read per process start: the probe is the mode's and the session's
+      // `FIN_SERVER` kind's (`codexLaunch` refuses another's, review S4).
+      const mode: CodexMode = (deps.guardian ?? (() => codexGuardian(codexSettings(deps.sandbox.serverData))))() ? "auto" : "manual";
+      const found = yield* probe(d.path, mode);
       const dir = sessionDir(s.id);
       // Decision 17: never a second process beside one still alive on this thread.
       if (aliveProcesses(dir, deps.processStart).length > 0) {
         return yield* Effect.fail(finError("PROVIDER_UNAVAILABLE", "an earlier Codex process of this session is still running", { harness: "codex", reason: "previousProcessAlive" }, "try again in a moment"));
       }
-      // TODO(7E sign-in decision): 7E-1 planned provider hygiene and the `models_cache.json`
-      // removal here, before each instance; the owner's decision of 2026-11-14 (Codex on the
-      // user's own home) drops both, and the rework removes the 7E-1 isolation code.
-      const plan = yield* attempt(() => codexLaunch(s, spec, found, os, { binary: d.path }));
-      // Decision 4: a thread that declared `shell` resumes only on a pin known to restore it.
+      const plan = yield* attempt(() => codexLaunch(s, spec, found, os, { mode, binary: d.path }));
       const resume = thread === null ? undefined : yield* attempt(() => threadResumeParams(plan, thread));
-      const codexHome = yield* attempt(() => codexHomeFor(box.env));
+      // The user's own Codex home (9R), which `initialize` must name: as written or resolved.
+      const home = yield* attempt(() => resolveCliHome("codex", os, deps.sandbox.parent ?? process.env));
+      if (home === undefined) return yield* Effect.fail(finError("INTERNAL", "Codex has no home on this server", { harness: "codex" }));
+      const codexHome = codexHomeSpellings(home);
+      const toolRules = mode === "auto" && deps.toolRules !== undefined ? yield* Effect.promise(async () => deps.toolRules!(s.id)) : 0;
       // The bundled directory holds exactly the pin's kept files (`codex`, `rg`: Task 2's gate), and
       // Codex looks for `rg` beside itself: the directory is read, nothing else of the install.
-      const spawned = yield* box.spawn(plan.argv, { cwd: box.workspace, stdio: "pipe", env: plan.env, extraRead: [dirname(plan.argv[0]!)] });
+      // The app server alone runs on the user's own home (`cliHome`, plan 7D Task 19).
+      const spawned = yield* box.spawn(plan.argv, { cwd: box.workspace, stdio: "pipe", env: plan.env, extraRead: [dirname(plan.argv[0]!)], cliHome: true });
       const child = yield* tracked(dir, instance, spawned);
-      const notices: ProviderEvent[] = plan.tools.dropped.map((tool) => ({ type: "notice", name: "toolDropped", details: { harness: "codex", tool } }));
+      const notices: ProviderEvent[] = [
+        ...codexInstanceNotices({ mode, codexSandbox: plan.codexSandbox }),
+        ...(toolRules > 0 ? [{ type: "notice", name: "rulesAdvisory", details: { harness: "codex", count: toolRules, message: "in auto mode, tool rules apply only to calls Codex escalates" } } satisfies ProviderEvent] : []),
+        ...plan.tools.dropped.map((tool): ProviderEvent => ({ type: "notice", name: "toolDropped", details: { harness: "codex", tool } })),
+      ];
       const rpc = codexRpc({ stdin: child.stdin, stdout: child.stdout });
       const check = deps.check ?? checkInstance;
       let named = thread;
-      const factory = deps.requests ?? ((emit: (e: ProviderEvent) => void) => refusingPort(emit));
+      const factory: CodexRequests = deps.requests ?? ((emit, ctx) => codexPermissions(emit, ctx));
       const i = CodexInstance.start({
         instance,
         sink,
         child,
         rpc,
         check: (facts) => check(facts, plan),
-        requests: (emit) => factory(emit, { rerun }),
+        requests: (emit, items) => factory(emit, { rerun, items, tools: plan.tools }),
+        mode,
+        tools: plan.tools,
+        ...(deps.knownSafe === undefined ? {} : { knownSafe: deps.knownSafe }),
         notices,
         usage: new TotalDeltaUsage(),
         ref: () => (named === null ? null : { kind: "codex", id: named }),
@@ -216,7 +251,7 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
       named = threadId;
       if (models.length > 0) deps.models.recordInstanceModels(d.version, d.accountHash ?? UNKNOWN_ACCOUNT, models);
       if (found.initPending === true) {
-        const key = { version: d.version, flagsHash: codexProbeFlagsHash(os), os };
+        const key = { version: d.version, flagsHash: codexProbeFlagsHash(os, mode), os, finServer: found.finServer };
         void Effect.runPromise(Effect.result(completeProbe(deps.sandbox.serverData, key, facts, plan))).then((r) => {
           if (r._tag === "Failure") log("codex probe not completed", { sessionId: s.id, code: r.failure.code });
         });

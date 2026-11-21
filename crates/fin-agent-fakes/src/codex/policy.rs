@@ -81,7 +81,28 @@ pub fn patch_outside(cwd: &str, changes: &[Value]) -> bool {
         paths.into_iter().flatten().any(|p| {
             let climbs = p.split(['/', '\\']).any(|seg| seg == "..");
             let path = std::path::Path::new(p);
-            climbs || (path.is_absolute() && !path.starts_with(cwd))
+            // A Windows absolute path (`C:\x`, `\\server\x`, `\x`) is absolute on every host
+            // (Gitea #294: on a Unix host `Path` reads it as relative).
+            let b = p.as_bytes();
+            let windows_abs = (b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/')) || p.starts_with('\\');
+            climbs || ((path.is_absolute() || windows_abs) && !path.starts_with(cwd))
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_windows_absolute_path_is_outside_on_every_host() {
+        // Gitea #294: `C:\x` and `\\server\x` were read as relative on a Unix host.
+        for p in ["C:\\Windows\\x.txt", "c:/x.txt", "\\\\server\\share\\x", "\\x"] {
+            assert!(patch_outside("/w", &[json!({"path": p, "kind": {"type": "add"}})]), "{p}");
+        }
+        assert!(!patch_outside("/w", &[json!({"path": "notes.txt", "kind": {"type": "add"}})]));
+        assert!(!patch_outside("/w", &[json!({"path": "/w/notes.txt", "kind": {"type": "add"}})]));
+        assert!(patch_outside("/w", &[json!({"path": "a.txt", "kind": {"type": "update", "move_path": "..\\b.txt"}})]));
+    }
 }
