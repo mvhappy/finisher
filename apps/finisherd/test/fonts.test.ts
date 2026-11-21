@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { testHooks } from "@finisher/fin-node";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { catalogJson, FontServer, sha256, waitFor } from "../../../packages/fin-node/test/fontserver.ts";
-import { commit, addAsset, connectProved, insert, NdjsonClient, ok, type RunningServer, startServer, tx } from "./support/ndjson-client.ts";
+import { commit, addAsset, connectProved, insert, NdjsonClient, minted, ok, type RunningServer, startServer, tx } from "./support/ndjson-client.ts";
 
 let tmp: string;
 let serverData: string;
@@ -129,7 +129,7 @@ describe("eval RPCs", () => {
     const c = await start(catalogJson([]));
     const dir = join(tmp, "p");
     const { projectId } = ok<{ projectId: string }>(await c.call("project.create", { dir, name: "Demo", rate: "30" }));
-    ok(await commit(c, projectId, tx("tx-1", 0, [addAsset(), insert(0, 5)])));
+    const asset = minted(await commit(c, projectId, tx("tx-1", 0, [addAsset(), insert(0, 5, "$a")])));
     const frame = ok<{ timeline: string; t: string; layers: Array<{ kind: string }> }>(
       await c.call("eval.frame", { projectId, at: "1" }),
     );
@@ -140,7 +140,7 @@ describe("eval RPCs", () => {
     expect(audio.timeline).toBe("tl1");
     const bad = await c.call("eval.audio", { projectId, from: "5", to: "1" });
     expect(bad.ok ? undefined : bad.error.code).toBe("INVALID_RANGE");
-    const plan = ok(await c.call("fonts.plan", { projectId, branch: "main", ops: [insert(5, 1)] }));
+    const plan = ok(await c.call("fonts.plan", { projectId, branch: "main", ops: [insert(5, 1, asset)] }));
     expect(plan).toEqual({ ops: [], notes: [] });
     const head = ok<{ rev: number }>(await c.call("snapshot.get", { projectId, branch: "main" }));
     expect(head.rev).toBe(1);

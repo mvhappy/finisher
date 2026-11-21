@@ -21,6 +21,7 @@ import { createHmac } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, sep } from "node:path";
 import { writeFixture } from "./fixture.mjs";
+import { addedIds } from "./ids.mjs";
 import { deviceSecrets, httpsCall, newDeviceKey, redeem, RemoteDevice } from "./device-lib.mjs";
 import { assertEqual, consoleRpc, errorCode, fin, live, log, observed, outputs, proveConnection, removeTmp, scenarioTmp, startServer, stopServer, waitFor } from "./lib.mjs";
 import { secretHits } from "./auth-lib.mjs";
@@ -118,8 +119,9 @@ export async function run() {
     const { value: snap } = await ws.exit("snapshot.get", { projectId, branch: "main" });
     ws.subscribe({ projectId, branch: "main", fromRev: 0, generation: snap.generation }, (tx) => seen.push(tx.rev));
     await writeFixture(join(project, "clip.mp4"));
-    local(["asset", "add", "clip.mp4"]);
-    local(["clip", "insert", "--no-audio", "--track", "t1", "--at", "0", "--asset", "a1", "--dur", "2s"]);
+    // Ids carry the device tag (spec 4 §4.9.1): the asset's id is read from its add.
+    const [asset] = addedIds(local(["asset", "add", "clip.mp4"]), "asset");
+    local(["clip", "insert", "--no-audio", "--track", "t1", "--at", "0", "--asset", asset, "--dur", "2s"]);
     local(["marker", "add", "--at", "1s", "--label", "remote"]);
     await waitFor("the device's stream", () => seen.length >= 3, 15_000, () => ` (saw ${JSON.stringify(seen)})`);
     assertEqual(seen, [...seen.keys()].map((i) => i + 1), "the device's revs, in order");

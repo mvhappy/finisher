@@ -122,6 +122,7 @@ macro_rules! with {
     };
 }
 
+mod claim_sets;
 mod cleanup;
 mod finish;
 mod manifest;

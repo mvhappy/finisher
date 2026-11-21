@@ -48,8 +48,8 @@ export const CAPTION: EvalTask = {
   catches: "a caption that must be measured",
   fixtures: [{ ref: "words", as: "media/words.json" }],
   setup: [
-    ["track", "add", "--kind", "caption"], // t3: a new project has t1 (video) and t2 (audio)
-    ["caption", "import", "--words", "media/words.json", "--track", "t3", "--style", "preset:bold"],
+    ["track", "add", "--kind", "caption"], // t3_<tag>: a new project has t1 (video) and t2 (audio), genesis ids, bare
+    ["caption", "import", "--words", "media/words.json", "--track", "t3_<tag>", "--style", "preset:bold"],
   ],
   checks: [{ id: "fits", required: true, pred: { type: "noOverflow" } }],
   oracle: [],

@@ -23,6 +23,9 @@ use fin_store::{FailPoint, MAIN, ReadOnlyReason, Store, db_path};
 use rusqlite::Connection;
 use tempfile::TempDir;
 
+mod integration_support;
+use integration_support::{tag, tg};
+
 const S: Duration = Duration::from_secs(1);
 
 struct Env {
@@ -67,6 +70,28 @@ fn server(e: &Env, a: &Store, name: &str) -> Store {
     let mut s = Store::open(&e.data(name), &e.dir).unwrap();
     s.set_test_lease(0, true);
     s
+}
+
+/// [`server`] with the server id of server `of`, copied before it first opens and without
+/// `server-id.origin`, so it is kept (a cloned server id, spec 4 §4.9.1): its first claim
+/// adopts `of`'s, and both mint in one namespace. Tests about counters across a takeover use
+/// it, since another device's ids never move a counter.
+fn twin(e: &Env, a: &Store, name: &str, of: &str) -> Store {
+    fs::create_dir_all(e.data(name)).unwrap();
+    fs::copy(e.data(of).join("server-id"), e.data(name).join("server-id")).unwrap();
+    let s = server(e, a, name);
+    assert_eq!(tag(&s), tag(a));
+    s
+}
+
+/// `next` of the counter `kind` in `s`'s namespace.
+fn counter(c: &Connection, s: &Store, kind: &str) -> Option<i64> {
+    c.query_row(
+        "SELECT next FROM id_counters WHERE tag = ?1 AND kind = ?2",
+        [tag(s).as_str(), kind],
+        |r| r.get(0),
+    )
+    .ok()
 }
 
 fn asset(path: &str) -> Op {
@@ -254,9 +279,10 @@ fn second_store_imports_first_stores_segments() {
     let e = env();
     let mut a = create(&e);
     let mut b = server(&e, &a, "b");
+    let a1 = tg(&a, "a1");
     commit(&mut a, "t1", vec![asset("/m/a.mov")]);
-    commit(&mut a, "t2", vec![insert(0, "a1")]);
-    commit(&mut a, "t3", vec![insert(1, "a1")]);
+    commit(&mut a, "t2", vec![insert(0, &a1)]);
+    commit(&mut a, "t3", vec![insert(1, &a1)]);
     assert_eq!(export(&mut a), 1);
     assert_ne!(a.server_id(), b.server_id());
 
@@ -289,7 +315,7 @@ fn second_store_imports_first_stores_segments() {
     assert!(b.import().unwrap().applied.is_empty());
 
     // Following: only the new records.
-    commit(&mut a, "t4", vec![insert(2, "a1")]);
+    commit(&mut a, "t4", vec![insert(2, &a1)]);
     export(&mut a);
     let r = b.import().unwrap();
     assert_eq!(r.applied.len(), 1);
@@ -316,14 +342,14 @@ fn half_frame_record(a: &Store, seq: u64, parent: &str) -> Vec<u8> {
             duration: half,
             mode: fin_core::InsertMode::Ripple,
             body: fin_core::ItemBody::Clip {
-                asset: "a1".into(),
+                asset: tg(a, "a1"),
                 source_in: Rational::from_int(0),
                 speed: fin_core::Rational::from_int(1),
             },
         }
         .into(),
     ];
-    let bindings = BTreeMap::from([("$x".to_string(), "c2".to_string())]);
+    let bindings = BTreeMap::from([("$x".to_string(), tg(a, "c2"))]);
     let mut intent = tx(a, "policy", ops.clone());
     intent.base_rev = seq - 1;
     assert_eq!(
@@ -359,8 +385,9 @@ fn import_upcasts_and_applies_without_policy() {
     let e = env();
     let mut a = create(&e);
     let mut b = server(&e, &a, "b");
+    let (a1, c2) = (tg(&a, "a1"), tg(&a, "c2"));
     commit(&mut a, "t1", vec![asset("/m/a.mov")]);
-    commit(&mut a, "t2", vec![insert(0, "a1")]);
+    commit(&mut a, "t2", vec![insert(0, &a1)]);
     export(&mut a);
     let prev = segments(&e.dir)[0].1.hash.clone();
     let tip = rows(&a)[1].3.clone();
@@ -369,12 +396,12 @@ fn import_upcasts_and_applies_without_policy() {
 
     let r = b.import().unwrap();
     assert_eq!(r.applied.len(), 3, "{r:?}");
-    assert_eq!(r.applied[2].bindings["$x"], "c2");
+    assert_eq!(r.applied[2].bindings["$x"], c2);
     let (_, project) = b.snapshot(MAIN).unwrap();
     let clip = project.timelines[0].tracks[0]
         .items
         .iter()
-        .find(|c| c.id == "c2")
+        .find(|c| c.id == c2)
         .unwrap();
     assert_eq!(clip.duration, "1/60".parse().unwrap());
     let row = &rows(&b)[2];
@@ -405,6 +432,7 @@ fn quarantine_counts_and_keeps_bytes() {
     let mut a = create(&e);
     let mut f = server(&e, &a, "f");
     let x_bytes = stale_line(&e, &mut a);
+    let a1 = tg(&a, "a1");
 
     let r = f.import().unwrap();
     assert_eq!(r.applied.len(), 1);
@@ -420,7 +448,7 @@ fn quarantine_counts_and_keeps_bytes() {
 
     // The stale line is reported again on every poll; it stays one row.
     for i in 2..5 {
-        commit(&mut a, &format!("y{i}"), vec![insert(i, "a1")]);
+        commit(&mut a, &format!("y{i}"), vec![insert(i, &a1)]);
         export(&mut a);
         let r = f.import().unwrap();
         assert_eq!((r.applied.len(), r.quarantined), (1, 1), "poll {i}");
@@ -429,14 +457,18 @@ fn quarantine_counts_and_keeps_bytes() {
     assert_eq!(f.snapshot(MAIN).unwrap(), a.snapshot(MAIN).unwrap());
 }
 
+/// B is a clone of A (one tag, spec 4 §4.9.1): its counters are raised past A's ids. Another
+/// device (`d`) mints in its own namespace, unmoved by A's.
 #[test]
 fn ids_never_reused_after_takeover() {
     let e = env();
     let mut a = create(&e);
-    let mut b = server(&e, &a, "b");
+    let mut b = twin(&e, &a, "b", "a");
+    let mut d = server(&e, &a, "d");
+    let (a1, c5) = (tg(&a, "a1"), tg(&a, "c5"));
     commit(&mut a, "asset", vec![asset("/m/a.mov")]);
     for i in 0..5 {
-        commit(&mut a, &format!("c{i}"), vec![insert(i, "a1")]);
+        commit(&mut a, &format!("c{i}"), vec![insert(i, &a1)]);
     }
     // c5 is deleted: the snapshot no longer holds it, the log still does.
     commit(
@@ -444,7 +476,7 @@ fn ids_never_reused_after_takeover() {
         "del",
         vec![
             fin_core::ItemDelete {
-                item: "c5".into(),
+                item: c5,
                 mode: fin_core::DeleteMode::Ripple,
             }
             .into(),
@@ -453,38 +485,52 @@ fn ids_never_reused_after_takeover() {
     export(&mut a);
     assert_eq!(b.import().unwrap().applied.len(), 7);
     let c = commit(&mut b, "b1", vec![asset("/m/b.mov"), insert(10, "$a")]);
-    assert_eq!(c.bindings["$c"], "c6");
-    assert_eq!(c.bindings["$a"], "a2");
-    let next: i64 = conn(&b)
-        .query_row("SELECT next FROM ids WHERE kind = 'branch'", [], |r| {
-            r.get(0)
-        })
-        .unwrap_or(1);
+    assert_eq!(c.bindings["$c"], tg(&a, "c6"));
+    assert_eq!(c.bindings["$a"], tg(&a, "a2"));
+    let next = counter(&conn(&b), &b, "branch").unwrap_or(1);
     assert_eq!(next, 1, "no branch ids yet");
+    // The new normal: another device's first ids are its own `a1`, `c1`.
+    assert_eq!(d.import().unwrap().applied.len(), 7);
+    d.set_test_lease(1, true);
+    let c = commit(&mut d, "d1", vec![asset("/m/d.mov"), insert(10, "$a")]);
+    assert_ne!(tag(&d), tag(&a));
+    assert_eq!(
+        (c.bindings["$a"].clone(), c.bindings["$c"].clone()),
+        (tg(&d, "a1"), tg(&d, "c1"))
+    );
 }
 
+/// Since spec 4 §4.9.1 a branch counter is per namespace: a tagged name raises its tag's row,
+/// a bare 4B name the bare row (`''`) that every namespace is seeded past.
 #[test]
 fn branch_counter_is_raised_by_branch_names_in_the_log() {
     let e = env();
     let a = create(&e);
     let b = server(&e, &a, "b");
-    // A 4B branch in the DB (only its name matters here).
+    let br7 = tg(&b, "br7");
+    // A 4B branch and one of B's in the DB (only their names matter here).
     let c = conn(&b);
-    c.execute(
-        "INSERT INTO snapshots (branch, seq, json) SELECT 'br4', seq, json FROM snapshots WHERE branch = 'main'",
-        [],
-    )
-    .unwrap();
+    for name in ["br4", br7.as_str()] {
+        c.execute(
+            "INSERT INTO snapshots (branch, seq, json) SELECT ?1, seq, json FROM snapshots WHERE branch = 'main'",
+            [name],
+        )
+        .unwrap();
+    }
     drop(c);
     drop(b);
     // The first pass of a store (here: the one inside open) raises every counter.
     let b = Store::open(&e.data("b"), &e.dir).unwrap();
-    let next: i64 = conn(&b)
-        .query_row("SELECT next FROM ids WHERE kind = 'branch'", [], |r| {
-            r.get(0)
-        })
-        .unwrap();
-    assert_eq!(next, 5);
+    let c = conn(&b);
+    let row = |t: &str| -> i64 {
+        c.query_row(
+            "SELECT next FROM id_counters WHERE tag = ?1 AND kind = 'branch'",
+            [t],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    assert_eq!((row(""), row(&tag(&b))), (5, 8));
 }
 
 #[test]
@@ -575,9 +621,10 @@ fn placeholder_hydrates_then_applies() {
 fn crash_after_rename_is_adopted_by_import() {
     let e = env();
     let mut a = create(&e);
+    let a1 = tg(&a, "a1");
     commit(&mut a, "t1", vec![asset("/m/a.mov")]);
     export(&mut a);
-    commit(&mut a, "t2", vec![insert(0, "a1")]);
+    commit(&mut a, "t2", vec![insert(0, &a1)]);
     a.fail_next_export_at(FailPoint::AfterRename);
     let t = Instant::now();
     a.tick_report(t).unwrap();
@@ -599,7 +646,7 @@ fn crash_after_rename_is_adopted_by_import() {
     );
     assert_eq!(export(&mut a), 0, "nothing left to write");
     // The chain continues from the adopted file.
-    commit(&mut a, "t3", vec![insert(1, "a1")]);
+    commit(&mut a, "t3", vec![insert(1, &a1)]);
     export(&mut a);
     let segs = segments(&e.dir);
     assert_eq!(
@@ -613,14 +660,15 @@ fn diverged_tail_moves_to_quarantine_and_ids_are_not_reused() {
     let e = env();
     let mut a = create(&e);
     let mut b = server(&e, &a, "b");
+    let (a1, b1) = (tg(&a, "a1"), tg(&b, "a1"));
     // B committed at epoch 1 and lost the lease before exporting.
     b.set_test_lease(1, true);
     commit(&mut b, "b-asset", vec![asset("/m/b.mov")]);
     commit(
         &mut b,
         "b-clips",
-        vec![insert(0, "a1"), {
-            let mut op = insert(1, "a1");
+        vec![insert(0, &b1), {
+            let mut op = insert(1, &b1);
             if let Op::ItemInsert(i) = &mut op {
                 i.id = "$d".into();
             }
@@ -631,7 +679,7 @@ fn diverged_tail_moves_to_quarantine_and_ids_are_not_reused() {
     // The client retried "b-clips" against A after failover: same txId, other bytes.
     a.set_test_lease(2, true);
     commit(&mut a, "a-asset", vec![asset("/m/a.mov")]);
-    commit(&mut a, "b-clips", vec![insert(0, "a1")]);
+    commit(&mut a, "b-clips", vec![insert(0, &a1)]);
     export(&mut a);
     let tail: Vec<Vec<u8>> = rows(&b).into_iter().map(|r| r.2).collect();
 
@@ -655,11 +703,12 @@ fn diverged_tail_moves_to_quarantine_and_ids_are_not_reused() {
     }
     // The set-aside tail stays counted on later polls.
     assert_eq!(b.import().unwrap().quarantined, 2);
-    // B's tail allocated a1, c1 and c2; A's line a1 and c1. Nothing is handed out again.
+    // B's set-aside tail allocated a1, c1 and c2 under B's tag: nothing is handed out again.
+    // A's line (a1, c1) is in A's namespace and moves nothing here (spec 4 §4.9.1).
     b.set_test_lease(3, true);
     let c = commit(&mut b, "b-next", vec![asset("/m/c.mov"), insert(5, "$a")]);
-    assert_eq!(c.bindings["$a"], "a2");
-    assert_eq!(c.bindings["$c"], "c3");
+    assert_eq!(c.bindings["$a"], tg(&b, "a2"));
+    assert_eq!(c.bindings["$c"], tg(&b, "c3"));
 }
 
 #[test]
@@ -741,8 +790,9 @@ fn conflict_copy_duplicates_are_harmless_and_unknown_records_are_quarantined() {
     let mut a = create(&e);
     let mut f = server(&e, &a, "f");
     let mut c = server(&e, &a, "c");
+    let a1 = tg(&a, "a1");
     commit(&mut a, "t1", vec![asset("/m/a.mov")]);
-    commit(&mut a, "t2", vec![insert(0, "a1")]);
+    commit(&mut a, "t2", vec![insert(0, &a1)]);
     export(&mut a);
     f.import().unwrap();
     let (path, _) = segments(&e.dir).remove(0);
@@ -763,7 +813,8 @@ fn conflict_copy_duplicates_are_harmless_and_unknown_records_are_quarantined() {
     // A copy holding records nobody exported.
     c.set_test_lease(0, true);
     commit(&mut c, "u1", vec![asset("/m/u.mov")]);
-    commit(&mut c, "u2", vec![insert(0, "a1")]);
+    let c1 = tg(&c, "a1");
+    commit(&mut c, "u2", vec![insert(0, &c1)]);
     c.set_test_lease(0, false);
     let recs: Vec<Vec<u8>> = rows(&c).into_iter().map(|r| r.2).collect();
     let lines: Vec<&[u8]> = recs.iter().map(Vec::as_slice).collect();
@@ -806,6 +857,7 @@ fn resolve_is_skipped_when_nothing_changed() {
     let e = env();
     let mut a = create(&e);
     let mut b = server(&e, &a, "b");
+    let a1 = tg(&a, "a1");
     commit(&mut a, "t1", vec![asset("/m/a.mov")]);
     export(&mut a);
     b.import().unwrap();
@@ -817,7 +869,7 @@ fn resolve_is_skipped_when_nothing_changed() {
         assert!(r.applied.is_empty());
     }
     assert_eq!(b.resolve_calls(), n, "no folder or DB change, no resolve");
-    commit(&mut a, "t2", vec![insert(0, "a1")]);
+    commit(&mut a, "t2", vec![insert(0, &a1)]);
     export(&mut a);
     assert_eq!(b.import().unwrap().applied.len(), 1);
     assert!(b.resolve_calls() > n);
@@ -826,7 +878,7 @@ fn resolve_is_skipped_when_nothing_changed() {
         b.import().unwrap();
         b.resolve_calls()
     };
-    commit(&mut b, "b1", vec![insert(3, "a1")]);
+    commit(&mut b, "b1", vec![insert(3, &a1)]);
     b.import().unwrap();
     assert_eq!(b.resolve_calls(), m + 1);
 }
@@ -836,15 +888,16 @@ fn follower_imports_across_a_pack() {
     let e = env();
     let mut a = create(&e);
     let mut b = server(&e, &a, "b");
+    let a1 = tg(&a, "a1");
     commit(&mut a, "t1", vec![asset("/m/a.mov")]);
-    commit(&mut a, "t2", vec![insert(0, "a1")]);
+    commit(&mut a, "t2", vec![insert(0, &a1)]);
     export(&mut a);
     b.import().unwrap();
     assert_eq!(b.head(MAIN), 2);
-    commit(&mut a, "t3", vec![insert(1, "a1")]);
-    commit(&mut a, "t4", vec![insert(2, "a1")]);
+    commit(&mut a, "t3", vec![insert(1, &a1)]);
+    commit(&mut a, "t4", vec![insert(2, &a1)]);
     export(&mut a);
-    commit(&mut a, "t5", vec![insert(3, "a1")]);
+    commit(&mut a, "t5", vec![insert(3, &a1)]);
     export(&mut a);
     let segs = segments(&e.dir);
     assert_eq!(segs.len(), 3);
@@ -888,7 +941,7 @@ fn follower_imports_across_a_pack() {
     assert!(known.contains(&(segs[2].1.hash.clone(), "imported".into())));
     // B takes over and continues the chain from t5's segment.
     b.set_test_lease(1, true);
-    commit(&mut b, "b1", vec![insert(4, "a1")]);
+    commit(&mut b, "b1", vec![insert(4, &a1)]);
     assert_eq!(export(&mut b), 1);
     let last = segments(&e.dir).pop().unwrap().1;
     assert_eq!(last.header.prev_segment_hash, Some(segs[2].1.hash.clone()));
@@ -900,16 +953,17 @@ fn an_import_that_replaces_a_tail_invalidates_another_store_on_the_db() {
     let mut a = create(&e);
     let mut b1 = server(&e, &a, "b");
     let mut b2 = Store::open(&e.data("b"), &e.dir).unwrap();
+    let (a1, b1_a1) = (tg(&a, "a1"), tg(&b1, "a1"));
     // B1 commits two rows, then loses the lease; B2 (same DB) caches them as its head.
     b1.set_test_lease(1, true);
     commit(&mut b1, "b-1", vec![asset("/m/b.mov")]);
-    commit(&mut b1, "b-2", vec![insert(0, "a1")]);
+    commit(&mut b1, "b-2", vec![insert(0, &b1_a1)]);
     b1.set_test_lease(1, false);
     assert_eq!(b2.snapshot(MAIN).unwrap(), b1.snapshot(MAIN).unwrap());
     // A commits two other rows at epoch 2 and exports: same number of rows.
     a.set_test_lease(2, true);
     commit(&mut a, "a-1", vec![asset("/m/a.mov")]);
-    commit(&mut a, "a-2", vec![insert(3, "a1")]);
+    commit(&mut a, "a-2", vec![insert(3, &a1)]);
     export(&mut a);
     let r = b1.import().unwrap();
     assert_eq!((r.applied.len(), r.quarantined), (2, 2));
@@ -922,7 +976,7 @@ fn an_import_that_replaces_a_tail_invalidates_another_store_on_the_db() {
     );
     // An insert at 0 ripples what is there, so its diff depends on the head it applies to.
     b2.set_test_lease(2, true);
-    let c = commit(&mut b2, "b2-1", vec![insert(0, "a1")]);
+    let c = commit(&mut b2, "b2-1", vec![insert(0, &a1)]);
     let after = b2.snapshot(MAIN).unwrap();
     drop((b1, b2));
     let fresh = Store::open(&e.data("b"), &e.dir).unwrap();
@@ -1002,18 +1056,20 @@ fn a_record_that_cannot_be_replayed_blocks_writes_until_it_is_gone() {
     commit(&mut a, "next", vec![asset("/m/n.mov")]);
 }
 
+/// B is a clone of A (one tag): A's literal `a7_<tag>` raises B's counter.
 #[test]
 fn literal_ids_in_imported_records_raise_the_counters() {
     let e = env();
     let mut a = create(&e);
-    let mut b = server(&e, &a, "b");
+    let mut b = twin(&e, &a, "b", "a");
+    let a7 = tg(&a, "a7");
     commit(&mut a, "t1", vec![asset("/m/a.mov")]);
     export(&mut a);
     let prev = segments(&e.dir)[0].1.hash.clone();
     // Replay accepts literal ids: a7 is added, then removed, all in one import.
     let mut add = asset("/m/x.mov");
     if let Op::AssetAdd(a) = &mut add {
-        a.id = "a7".into();
+        a.id = a7.clone();
     }
     let r2 = raw_record(&a, "lit-add", 2, &rows(&a)[0].3, vec![add]);
     let r3 = raw_record(
@@ -1021,61 +1077,65 @@ fn literal_ids_in_imported_records_raise_the_counters() {
         "lit-del",
         3,
         &hash(&r2),
-        vec![Op::AssetRemove { id: "a7".into() }],
+        vec![Op::AssetRemove { id: a7.clone() }],
     );
     plant(&e.dir, &header(&a, 0, 2, 3, Some(prev)), &[&r2, &r3]);
     let r = b.import().unwrap();
     assert_eq!((r.applied.len(), r.error), (3, None));
-    assert!(!b.snapshot(MAIN).unwrap().1.assets.contains_key("a7"));
+    assert!(!b.snapshot(MAIN).unwrap().1.assets.contains_key(&a7));
     let c = commit(&mut b, "b1", vec![asset("/m/b.mov")]);
-    assert_eq!(c.bindings["$a"], "a8");
+    assert_eq!(c.bindings["$a"], tg(&a, "a8"));
 }
 
+/// B is a clone of A (one tag), so A's ids are in its namespace.
 #[test]
 fn first_pass_after_open_raises_counters_past_the_snapshot() {
     let e = env();
     let mut a = create(&e);
-    let mut b = server(&e, &a, "b");
+    let mut b = twin(&e, &a, "b", "a");
+    let a1 = tg(&a, "a1");
     commit(&mut a, "t1", vec![asset("/m/a.mov")]);
     for i in 0..3 {
-        commit(&mut a, &format!("c{i}"), vec![insert(i, "a1")]);
+        commit(&mut a, &format!("c{i}"), vec![insert(i, &a1)]);
     }
     export(&mut a);
     b.import().unwrap();
     drop(b);
     // Counters fell behind (damage, or a DB from before the repair): nothing new to import.
     let c = Connection::open(db_path(&e.data("b"), a.project_id())).unwrap();
-    c.execute("UPDATE ids SET next = 1", []).unwrap();
+    assert!(c.execute("UPDATE id_counters SET next = 1", []).unwrap() > 0);
     drop(c);
     let mut b = Store::open(&e.data("b"), &e.dir).unwrap();
     assert!(b.import().unwrap().applied.is_empty());
     b.set_test_lease(0, true);
     let c = commit(&mut b, "b1", vec![asset("/m/b.mov"), insert(9, "$a")]);
     assert_eq!(
-        (c.bindings["$a"].as_str(), c.bindings["$c"].as_str()),
-        ("a2", "c4")
+        (c.bindings["$a"].clone(), c.bindings["$c"].clone()),
+        (tg(&a, "a2"), tg(&a, "c4"))
     );
 }
 
 /// B6 (plan 4C Decision 24): the ids nested in a restored item (its effects', its link
-/// group's) raise the counters like any literal id in the log.
+/// group's) raise the counters like any literal id in the log. B is a clone of A (one tag).
 #[test]
 fn counters_see_ids_inside_restores() {
     let e = env();
     let mut a = create(&e);
-    let mut b = server(&e, &a, "b");
+    let mut b = twin(&e, &a, "b", "a");
+    let ta = tag(&a);
+    let t = |id: &str| format!("{id}_{ta}");
     commit(&mut a, "t1", vec![asset("/m/a.mov")]);
     export(&mut a);
     let prev = segments(&e.dir)[0].1.hash.clone();
     let r = Rational::from_int;
-    let mut item = fin_core::Item::clip("c9", "a1", r(0), r(0), r(1));
+    let mut item = fin_core::Item::clip(t("c9"), t("a1"), r(0), r(0), r(1));
     item.common.effects.push(fin_core::Effect {
-        id: "fx7".into(),
+        id: t("fx7"),
         kind: "blur".into(),
         enabled: true,
         params: Default::default(),
     });
-    item.common.link = Some("lk3".into());
+    item.common.link = Some(t("lk3"));
     let restore = Op::from(fin_core::ItemRestore {
         item,
         track: "t1".into(),
@@ -1083,7 +1143,7 @@ fn counters_see_ids_inside_restores() {
     });
     let r2 = raw_record(&a, "restore", 2, &rows(&a)[0].3, vec![restore]);
     let remove = Op::from(fin_core::ItemRemove {
-        id: "c9".into(),
+        id: t("c9"),
         mode: fin_core::DeleteMode::Lift,
     });
     let r3 = raw_record(&a, "remove", 3, &hash(&r2), vec![remove]);
@@ -1092,9 +1152,7 @@ fn counters_see_ids_inside_restores() {
     assert_eq!((report.applied.len(), report.error), (3, None));
     drop(b);
     let c = Connection::open(db_path(&e.data("b"), a.project_id())).unwrap();
-    let next = |kind: &str| -> i64 {
-        c.query_row("SELECT next FROM ids WHERE kind = ?1", [kind], |r| r.get(0))
-            .unwrap()
-    };
+    let b = Store::open(&e.data("b"), &e.dir).unwrap();
+    let next = |kind: &str| counter(&c, &b, kind).unwrap();
     assert_eq!((next("clip"), next("effect"), next("link")), (10, 8, 4));
 }

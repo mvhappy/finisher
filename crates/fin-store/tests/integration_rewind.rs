@@ -42,6 +42,8 @@ struct Split {
     a: Store,
     b: Store,
     f: Store,
+    /// A's first asset (`a1_<A's tag>`), which every `won` clip uses.
+    a1: String,
 }
 
 /// A (epoch 1) creates the project and exports `common` records; F follows. A pauses, B
@@ -102,14 +104,15 @@ fn split(
     if let Some(epoch) = b_epoch {
         b.set_test_lease(epoch, true);
     }
+    let a1 = tg(&a, "a1");
     for id in won {
-        commit(&mut b, id, vec![insert(0, "a1")]);
+        commit(&mut b, id, vec![insert(0, &a1)]);
     }
     e.flush(&mut b);
     for p in &late {
         fin_store::scan::unhide_for_test(p);
     }
-    Split { a, b, f }
+    Split { a, b, f, a1 }
 }
 
 fn rewound(events: &[StoreEvent]) -> Vec<(String, u64, u32, bool, u64)> {
@@ -153,7 +156,7 @@ fn warning<'a>(st: &'a fin_store::ProjectStatus, code: &str) -> Option<&'a str> 
 #[test]
 fn follower_that_applied_a_late_line_rewinds_and_converges() {
     let e = env();
-    let Split { a, b, mut f } = split(&e, 1, &["t1"], false, &["u1"], None);
+    let Split { a, b, mut f, .. } = split(&e, 1, &["t1"], false, &["u1"], None);
     let r = e.poll(&mut f);
     assert_eq!(
         rewound(&r.events),
@@ -213,9 +216,9 @@ fn follower_that_applied_a_late_line_rewinds_and_converges() {
 #[test]
 fn own_lost_records_are_rewound_too_and_reported_as_own() {
     let e = env();
-    let Split { mut a, b, .. } = split(&e, 1, &["t1"], false, &["u1"], None);
+    let Split { mut a, b, a1, .. } = split(&e, 1, &["t1"], false, &["u1"], None);
     // A also has an unexported edit on top of its lost line.
-    commit(&mut a, "t2", vec![insert(0, "a1")]);
+    commit(&mut a, "t2", vec![insert(0, &a1)]);
     // Still holding epoch 1, its lost line holds epoch 1: A has itself lost, no rewind.
     let r = e.poll(&mut a);
     assert!(rewound(&r.events).is_empty());
@@ -265,7 +268,11 @@ fn own_lost_records_are_rewound_too_and_reported_as_own() {
         .commit_at_generation(tx("x2", 1), Some(&gen_of(&a, 0)))
         .unwrap();
     assert_eq!(ok.rev, 3, "a base before the rewind point rebases");
-    assert_eq!(ok.bindings["$a"], "a3", "a2 belonged to a lost record");
+    assert_eq!(
+        ok.bindings["$a"],
+        tg(&a, "a3"),
+        "a2 belonged to a lost record"
+    );
     let ok = a
         .commit_at_generation(tx("x3", 3), Some(&gen_of(&a, 1)))
         .unwrap();
@@ -354,8 +361,8 @@ fn a_long_lost_line_is_reported_as_split_brain() {
 #[test]
 fn a_diverged_tail_is_a_rewind_too() {
     let e = env();
-    let Split { mut a, b, .. } = split(&e, 1, &[], false, &["u1"], None);
-    commit(&mut a, "t1", vec![insert(3, "a1")]);
+    let Split { mut a, b, a1, .. } = split(&e, 1, &[], false, &["u1"], None);
+    commit(&mut a, "t1", vec![insert(3, &a1)]);
     a.set_test_lease(1, false);
     let r = e.poll(&mut a);
     assert_eq!(rewound(&r.events), [(MAIN.to_string(), 2, 1, true, 1)]);
@@ -436,8 +443,8 @@ fn all_orders_converge(e: &Env, n_segments: usize) {
 #[test]
 fn every_arrival_order_ends_in_the_same_state() {
     let e = env();
-    let Split { mut b, .. } = split(&e, 1, &["t1"], false, &["u1"], None);
-    commit(&mut b, "u2", vec![insert(2, "a1")]);
+    let Split { mut b, a1, .. } = split(&e, 1, &["t1"], false, &["u1"], None);
+    commit(&mut b, "u2", vec![insert(2, &a1)]);
     e.flush(&mut b);
     all_orders_converge(&e, 4);
 }
@@ -445,8 +452,8 @@ fn every_arrival_order_ends_in_the_same_state() {
 #[test]
 fn every_arrival_order_of_two_lost_and_two_winning_segments_converges() {
     let e = env();
-    let Split { mut b, .. } = split(&e, 1, &["t1", "t2"], true, &["u1"], None);
-    commit(&mut b, "u2", vec![insert(2, "a1")]);
+    let Split { mut b, a1, .. } = split(&e, 1, &["t1", "t2"], true, &["u1"], None);
+    commit(&mut b, "u2", vec![insert(2, &a1)]);
     e.flush(&mut b);
     all_orders_converge(&e, 5);
 }
@@ -457,7 +464,7 @@ fn a_follower_that_takes_the_lease_still_rewinds_an_older_lost_line() {
     // and F takes the lease (epoch 3). When B's files appear, F (holding) rewinds: the lost
     // range holds only epoch 1, below its own.
     let e = env();
-    let Split { b, mut f, .. } = split(&e, 1, &["t1"], false, &["u1"], None);
+    let Split { b, mut f, a1, .. } = split(&e, 1, &["t1"], false, &["u1"], None);
     let won: Vec<PathBuf> = segments(&e.dir)
         .iter()
         .filter(|s| s.1.epoch() == 2)
@@ -482,7 +489,7 @@ fn a_follower_that_takes_the_lease_still_rewinds_an_older_lost_line() {
     e.advance(10);
     e.poll(&mut f);
     assert_eq!(f.read_only(), None, "caught up");
-    assert_eq!(commit(&mut f, "f1", vec![insert(5, "a1")]).rev, 3);
+    assert_eq!(commit(&mut f, "f1", vec![insert(5, &a1)]).rev, 3);
 }
 
 #[test]

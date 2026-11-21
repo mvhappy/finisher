@@ -81,7 +81,7 @@ async function boot(hooks: unknown[]): Promise<Booted> {
       tx("01T00000000000000000000001", 0, [
         { op: "timeline.set", timeline: "tl1", path: "resolution", value: [160, 90] },
         { op: "asset.add", id: "$a1", path: media, duration: "1/2", video: { width: 160, height: 90, rate: "30" }, fingerprint },
-        { op: "clip.insert", id: "$c1", track: "t1", at: "0", asset: "a1", sourceIn: "0", duration: "1/2" },
+        { op: "clip.insert", id: "$c1", track: "t1", at: "0", asset: "$a1", sourceIn: "0", duration: "1/2" },
       ]),
     ),
   );

@@ -8,16 +8,49 @@
 //!
 //! # Clones ([`server_identity`])
 //!
-//! A copy of the server data (`cp -a`, a backup restored beside the original, a cloned VM)
-//! must not be the same server: it would take the original's lease as its own through the
-//! restart shortcut, and the two would write in turns. So `server-id.origin` records, beside
-//! the id, the identity of the server-data directory (`identity::dir_identity`) and the OS
-//! machine id (`identity::machine_id`). When either differs from what the files say, this is
-//! a clone: a **new** id is minted (and the reason reported), and the clone follows like any
-//! other server. A server data moved to another filesystem gets a new id too, harmlessly.
+//! The server id belongs to the server-data directory (spec 4 §4.9.1). A copy of the server
+//! data (`cp -a`, a backup restored beside the original, a cloned VM) must not be the same
+//! server: it would take the original's lease as its own through the restart shortcut, and
+//! the two would write in turns. So `server-id.origin` records, beside the id, the identity of
+//! the server-data directory (`identity::dir_identity`, the one signal a copy cannot carry),
+//! the OS machine id (`identity::machine_id`) and this process's instance where the OS has
+//! one (`identity::instance`: on Linux the container id and the DMI `product_uuid`). The rules,
+//! for values recorded and readable now:
+//! - **The directory identity differs**: a copy, and a **new** id is minted (the reason
+//!   reported); it follows like any other server. The word names what else differs:
+//!   `otherMachine`, else `otherInstance` (container id or `product_uuid`), else
+//!   `otherDirectory`. A server data moved to another filesystem gets a new id too,
+//!   harmlessly.
+//! - **Same directory, only the container id differs**: a recreated container (an image
+//!   upgrade, a pod restart). The id is kept and the origin records the new container.
+//! - **Same directory, the machine id or `product_uuid` differs**: kept when a container id
+//!   is readable now (the host's identifiers do not describe a container's server data), and
+//!   the origin records the new values; else renewed (`otherMachine`, else `otherInstance`;
+//!   owner, 2026-11-21, spec 4 §4.9.7 question 9).
+//!
 //! Without a readable machine id or directory identity a clone cannot be told apart, so the
-//! restart shortcut is off ([`ServerIdentity::shortcut_ok`]). The check runs under an OS lock
-//! on `server-id.lock`, so racing processes of one server data mint at most once.
+//! restart shortcut is off ([`ServerIdentity::shortcut_ok`]); an unreadable directory
+//! identity compares as the same directory. The check runs under an OS lock on
+//! `server-id.lock`, so racing processes of one server data mint at most once.
+//!
+//! The instance ids are optional, so their rules are exact:
+//! - **Absent from the origin** (written by older code, or never readable): no evidence, no
+//!   renewal. The values read now are filled in at this open, keeping the id.
+//! - **Recorded, now unreadable** (`product_uuid` recorded as root, now run as a user; a
+//!   container id under a cgroup namespace that hides it): no renewal, and the recorded
+//!   value is kept in the origin, so a later readable read is still compared with it.
+//! - **After a renewal** the origin records only what is read now: the source's values do not
+//!   follow the new id.
+//!
+//! The directory identity and machine id are rewritten with what is read now.
+//!
+//! # Twins ([`mark_shared`])
+//!
+//! Two live servers sharing one id (a clone run beside its source, found by a foreign claim
+//! nonce) cannot be told apart from files. The server that finds it calls [`mark_shared`],
+//! which writes `server-id.shared` holding the current id; the next [`server_identity`] mints
+//! a new id (`sharedId`) under the same lock, then removes the marker. A marker naming another
+//! id (a crash after the new id was written) is removed without renewing again.
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind, Write};
@@ -41,13 +74,16 @@ pub struct ServerIdentity {
     pub id: String,
     /// Why the id was just renewed (the server data is a copy, or moved machines).
     pub renewed: Option<String>,
-    /// The same as a closed word (`otherMachine` or `otherDirectory`), for audit rows.
+    /// The same as a closed word (`otherMachine`, `otherInstance`, `otherDirectory` or
+    /// `sharedId`), for audit rows.
     pub renewed_reason: Option<&'static str>,
     /// A clone would have been detected: the directory identity and machine id are known.
     pub shortcut_ok: bool,
 }
 
 const ORIGIN_FILE: &str = "server-id.origin";
+/// The twin marker ([`mark_shared`]): the id found shared, renewed at the next open.
+const SHARED_FILE: &str = "server-id.shared";
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -55,10 +91,33 @@ struct Origin {
     server_id: String,
     dir: Option<String>,
     machine: Option<String>,
+    /// Absent in origins written before instance ids (module docs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    container: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    product_uuid: Option<String>,
 }
 
-/// [`server_id`], checking that the server data is the one the id was made in (module docs).
-pub fn server_identity(server_data: &Path) -> Result<ServerIdentity, StoreError> {
+/// Each closed renewal word and the message shown with it.
+fn renewal_message(reason: &str) -> &'static str {
+    match reason {
+        "otherMachine" => {
+            "the server data was made on another machine (a copy or a cloned machine): this is a new server"
+        }
+        "otherInstance" => {
+            "the server data was made in another container or virtual machine (a clone): this is a new server"
+        }
+        "sharedId" => {
+            "another live server was found using this server id (a clone running at the same time): this is a new server"
+        }
+        _ => {
+            "the server data directory is not the one this server id was made in (a copy, or moved to another disk): this is a new server"
+        }
+    }
+}
+
+/// Takes the OS lock on `server-id.lock` (creating `server_data`), held while the guard lives.
+fn lock(server_data: &Path) -> Result<std::fs::File, StoreError> {
     fs::create_dir_all(server_data).map_err(StoreError::io(server_data))?;
     let lock_path = server_data.join("server-id.lock");
     let lock = OpenOptions::new()
@@ -69,52 +128,110 @@ pub fn server_identity(server_data: &Path) -> Result<ServerIdentity, StoreError>
         .open(&lock_path)
         .map_err(StoreError::io(&lock_path))?;
     let _ = lock.lock(); // best effort: without it, only racing first uses could both mint
+    Ok(lock)
+}
+
+/// [`server_id`], checking that the server data is the one the id was made in (module docs).
+pub fn server_identity(server_data: &Path) -> Result<ServerIdentity, StoreError> {
+    let _lock = lock(server_data)?;
     let mut id = read_or_create(server_data)?;
     let dir = crate::identity::dir_identity(server_data);
     let machine = crate::identity::machine_id();
+    let instance = crate::identity::instance();
     let origin_path = server_data.join(ORIGIN_FILE);
     let origin: Option<Origin> = fs::read(&origin_path)
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok());
-    let mut renewed = None;
-    let mut renewed_reason = None;
-    if let Some(o) = &origin
-        && o.server_id == id
-    {
-        let moved_dir = o.dir.is_some() && dir.is_some() && o.dir != dir;
-        let other_machine = o.machine.is_some() && machine.is_some() && o.machine != machine;
-        if moved_dir || other_machine {
-            renewed_reason = Some(if other_machine {
+    let shared_path = server_data.join(SHARED_FILE);
+    let shared = fs::read_to_string(&shared_path)
+        .ok()
+        .map(|s| s.trim() == id);
+    // Only a value recorded and read now, and different, tells a clone.
+    let differs = |then: &Option<String>, now: &Option<String>| {
+        then.is_some() && now.is_some() && then != now
+    };
+    let clone = origin.as_ref().filter(|o| o.server_id == id).and_then(|o| {
+        let machine_differs = differs(&o.machine, &machine);
+        let uuid_differs = differs(&o.product_uuid, &instance.product_uuid);
+        if differs(&o.dir, &dir) {
+            // A copy: the instance values only name the reason.
+            Some(if machine_differs {
                 "otherMachine"
+            } else if uuid_differs || differs(&o.container, &instance.container) {
+                "otherInstance"
             } else {
                 "otherDirectory"
-            });
-            renewed = Some(if other_machine {
-                "the server data was made on another machine (a copy or a cloned machine): this is a new server".to_string()
+            })
+        } else if (machine_differs || uuid_differs) && instance.container.is_none() {
+            // Owner (2026-11-21, spec 4 §4.9.7 question 9): on the same directory, a machine id
+            // or DMI UUID that differs outside a container (a cloned disk image, a reinstall or
+            // a moved disk) renews. Inside one (a container id readable now) they describe the
+            // host, not the server data, and the id is kept.
+            Some(if machine_differs {
+                "otherMachine"
             } else {
-                "the server data directory is not the one this server id was made in (a copy, or moved to another disk): this is a new server".to_string()
-            });
-            id = ulid::Ulid::new().to_string().to_ascii_lowercase();
-            let path = server_data.join(SERVER_ID_FILE);
-            crate::paths::write_atomic(&path, format!("{id}\n").as_bytes())
-                .map_err(StoreError::io(&path))?;
+                "otherInstance"
+            })
+        } else {
+            // A container id that differs alone is a recreated container, and a container on
+            // another host keeps it too: the id is kept, and the origin below records the new
+            // values.
+            None
         }
+    });
+    let renewed_reason = clone.or((shared == Some(true)).then_some("sharedId"));
+    if renewed_reason.is_some() {
+        id = ulid::Ulid::new().to_string().to_ascii_lowercase();
+        let path = server_data.join(SERVER_ID_FILE);
+        crate::paths::write_atomic(&path, format!("{id}\n").as_bytes())
+            .map_err(StoreError::io(&path))?;
     }
+    // An instance value now unreadable keeps the one recorded for this id; a new id records
+    // only what is read now.
+    let kept = origin.as_ref().filter(|o| o.server_id == id);
+    let keep = |now: Option<String>, then: fn(&Origin) -> &Option<String>| {
+        now.or_else(|| kept.and_then(|o| then(o).clone()))
+    };
     let now = Origin {
         server_id: id.clone(),
         dir: dir.clone(),
         machine: machine.clone(),
+        container: keep(instance.container, |o| &o.container),
+        product_uuid: keep(instance.product_uuid, |o| &o.product_uuid),
     };
     if origin.as_ref() != Some(&now) {
         let bytes = serde_json::to_vec(&now)?;
         crate::paths::write_atomic(&origin_path, &bytes).map_err(StoreError::io(&origin_path))?;
     }
+    if shared.is_some() {
+        // The marker goes last: left behind, it names an id that is no longer this one.
+        let _ = fs::remove_file(&shared_path);
+    }
     Ok(ServerIdentity {
         id,
-        renewed,
+        renewed: renewed_reason.map(|r| renewal_message(r).to_string()),
         renewed_reason,
         shortcut_ok: dir.is_some() && machine.is_some(),
     })
+}
+
+/// Records that this server's current id is shared with another live server (spec §4.9.1
+/// "Twins detected at run time"): the next [`server_identity`] renews it (`sharedId`). The
+/// marker holds the id, written atomically under the `server-id.lock`; no id yet, no marker.
+pub(crate) fn mark_shared(server_data: &Path) -> Result<(), StoreError> {
+    let path = server_data.join(SERVER_ID_FILE);
+    if !path.exists() {
+        return Ok(());
+    }
+    let _lock = lock(server_data)?;
+    let id = match read(&path) {
+        Ok(id) => id,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(StoreError::io(&path)(e)),
+    };
+    let marker = server_data.join(SHARED_FILE);
+    crate::paths::write_atomic(&marker, format!("{id}\n").as_bytes())
+        .map_err(StoreError::io(&marker))
 }
 
 fn read_or_create(server_data: &Path) -> Result<String, StoreError> {
@@ -214,6 +331,8 @@ mod clone_tests {
         let tmp = tempfile::tempdir().unwrap();
         let data = tmp.path().join("data");
         set_machine_id_for_test(Some("machine-1"));
+        // Not a container: a machine id that differs on the same directory renews.
+        crate::identity::set_instance_for_test(None, None);
         let first = server_identity(&data).unwrap();
         assert!(first.renewed.is_none() && first.shortcut_ok);
         assert_eq!(server_identity(&data).unwrap(), first, "stable");
@@ -252,3 +371,7 @@ mod clone_tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "server_id_instance_tests.rs"]
+mod instance_tests;
