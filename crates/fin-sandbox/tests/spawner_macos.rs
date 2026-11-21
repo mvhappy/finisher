@@ -369,9 +369,12 @@ fn the_open_files_wrapper_adds_nothing_to_the_plugins_environment() {
         .push(g(Path::new("/usr/bin/env"), FileMode::Read));
     req.program = Program::Path("/usr/bin/env".into());
     req.args = vec![];
+    // `OLDPWD` is one of the names the shell adds: a value the request names is kept.
+    let tmp = req.env[0].1.clone();
     req.env = vec![
-        (OsString::from("TMPDIR"), req.env[0].1.clone()),
-        (OsString::from("FIN_X"), OsString::from("1")),
+        (OsString::from("TMPDIR"), tmp.clone()),
+        (OsString::from("FIN_X"), OsString::from("a b=c")),
+        (OsString::from("OLDPWD"), OsString::from("/given")),
     ];
     let mut c = cmd(&req);
     c.program = "/usr/bin/env".into();
@@ -387,10 +390,16 @@ fn the_open_files_wrapper_adds_nothing_to_the_plugins_environment() {
         .output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");
-    let mut names: Vec<String> = String::from_utf8_lossy(&out.stdout)
+    let mut got: Vec<String> = String::from_utf8_lossy(&out.stdout)
         .lines()
-        .filter_map(|l| l.split_once('=').map(|(k, _)| k.to_owned()))
+        .map(str::to_owned)
         .collect();
-    names.sort();
-    assert_eq!(names, ["FIN_X", "TMPDIR"], "{out:?}");
+    got.sort();
+    let mut want = vec![
+        "FIN_X=a b=c".to_string(),
+        "OLDPWD=/given".to_string(),
+        format!("TMPDIR={}", tmp.to_string_lossy()),
+    ];
+    want.sort();
+    assert_eq!(got, want, "{out:?}");
 }
