@@ -925,3 +925,34 @@ fn batch_retry_changed_line_is_reused_before_planning() {
 fn server_tests_ran_or_explicitly_skipped() {
     support::server_tests_ran_or_explicitly_skipped();
 }
+
+/// Plan 7G Task 10: an `asset.update` line commits with the other lines, in the one transaction.
+#[test]
+fn batch_line_asset_update() {
+    let Some(server) = Server::start("batch_line_asset_update") else {
+        return;
+    };
+    let dir = project(&server);
+    let sd = &server.sd;
+    let head = rev(sd, &dir).as_u64().unwrap();
+    media(&dir.join("v2.mp4"), 12);
+    let lines = [
+        line("marker.add", json!({ "at": "1s", "label": "swap" })),
+        line("asset.update", json!({ "asset": "a2", "path": "v2.mp4" })),
+        line("clip.trim", json!({ "clip": "c2", "end": "+2s" })),
+    ];
+    let r = ok(batch_in(sd, &dir, &[], None, &jsonl(&lines)));
+    assert_eq!(r["rev"], head + 1, "{r}");
+    assert_eq!(r["resolved"][1]["cmd"], "asset.update", "{r}");
+    let path = dir.join("v2.mp4").display().to_string();
+    assert_eq!(r["resolved"][1]["resolved"]["path"], path.as_str(), "{r}");
+    let listed = ok(fin(sd, &dir, &["asset", "ls"]));
+    let a2 = listed["assets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["id"] == "a2")
+        .cloned()
+        .unwrap();
+    assert_eq!(a2["path"], path.as_str(), "{listed}");
+}

@@ -1151,6 +1151,7 @@ dependencies = [
  "fin-sandbox",
  "fin-store",
  "fin-testfonts",
+ "fin-text",
  "getrandom 0.3.4",
  "hmac 0.13.0",
  "interprocess",

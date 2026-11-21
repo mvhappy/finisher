@@ -582,3 +582,5 @@ export declare const testHooks:
   | undefined;
 // Reading a small file beneath a root (`beneath.js`, arch D52).
 export * from "./beneath.js";
+// Asset limits and placing a workspace file (`asset-place.js`, 7G Task 10).
+export * from "./asset-place.js";

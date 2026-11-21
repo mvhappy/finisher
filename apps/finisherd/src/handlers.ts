@@ -29,6 +29,7 @@ import { cliLineage } from "./agent/cli-lineage.ts";
 import { finError, toFinError } from "./errors.ts";
 import { agentAsk as agentAskPort } from "./agent/approvals.ts";
 import { AgentCoreTag } from "./agent/core.ts";
+import { type PlaceDeps, placingCommit } from "./agent/workspace/place.ts";
 import { withOutcomes } from "./agent/outcomes.ts";
 import { agentChainHooks, BranchReach, PathReach } from "./agent/reach.ts";
 import { withReviewLink } from "./agent/review-link.ts";
@@ -129,6 +130,7 @@ export const HandlersLive = FinRpcs.toLayer(
     // `media.svgCheck`'s verdicts (6D Decision 13): served where the job engine runs media checks.
     const svgChecks = Option.getOrUndefined(yield* Effect.serviceOption(SvgChecksTag));
     const templateChecks = Option.getOrUndefined(yield* Effect.serviceOption(TemplateChecksTag)); // 6D Decision 17
+    const placing: PlaceDeps = { placements: agents.store.placements, dirOf: (id) => registry.dirOf(id), now: agents.clock.now, lock: agents.store.placements.lock }; // 7G Task 10
     const admin: AdminDeps = {
       control: yield* ServerControlTag,
       audit,
@@ -404,15 +406,16 @@ export const HandlersLive = FinRpcs.toLayer(
       // Protocol 2, beneath the project's folder for a principal with roots, `as: "matte"`, an
       // SVG checked in `media.svgCheck`'s throwaway worker and its unpinned fonts refused
       // (`handlers-asset.ts`).
-      "asset.probe": ({ projectId, path, as, branch }, options) =>
-        guard("asset.probe", assetProbe({ registry, projects, ...(svgChecks === undefined ? {} : { svgChecks }), ...(templateChecks === undefined ? {} : { templateChecks }), ...(vetted === undefined ? {} : { vetted }) }, chainOf(options)?.principal, projectId, path, as, branch)),
+      "asset.probe": ({ projectId, path, as, branch, place }, options) =>
+        guard("asset.probe", assetProbe({ registry, projects, place: placing, ...(svgChecks === undefined ? {} : { svgChecks }), ...(templateChecks === undefined ? {} : { templateChecks }), ...(vetted === undefined ? {} : { vetted }) }, chainOf(options)?.principal, projectId, path, as, branch, place)),
       // The chain already strips a client's `via`; this is the backstop for a chainless caller.
       // The plugin host's own commit (sp8b Task 9, `commit-channel.ts`) adds its `via`, or checks
       // everything and commits nothing for a dry run.
       "tx.commit": ({ projectId, tx, generation }, options) => {
         const sent = txToCommit(tx, options, withoutVia);
         const vet = (c: CommittedTx) => vetted?.committed(projectId, chainOf(options)?.principal, c, projects.dirOf(projectId)) ?? Effect.void;
-        return guard("tx.commit", withMeta(options, (m) => ("dryRun" in sent ? Effect.succeed(sent as never) : Effect.tap(registry.commit(projectId, sent.tx, generation, m, { principal: chainOf(options)?.principal, projects }), vet))));
+        // 7G Task 10: no asset path under `workspace/`; a placement it names gets its `committedAt` (`agent/workspace/place.ts`).
+        return guard("tx.commit", withMeta(options, (m) => ("dryRun" in sent ? Effect.succeed(sent as never) : Effect.tap(placingCommit(placing, projectId, sent.tx, registry.commit(projectId, sent.tx, generation, m, { principal: chainOf(options)?.principal, projects })), vet))));
       },
       "snapshot.get": ({ projectId, branch }) => guard("snapshot.get", registry.snapshot(projectId, branch)),
       // Errors (unknown project, bad range) travel in the stream's error channel.

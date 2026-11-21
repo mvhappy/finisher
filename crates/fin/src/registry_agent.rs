@@ -4,11 +4,23 @@
 //! to `registry_agent_tests.rs`, which pins `write`, `mutates` and the global flags per row and
 //! fails a row it does not list).
 
+use crate::commands::asset_update::UpdateArgs;
 use crate::commands::guide::GuideArgs;
 use crate::commands::{context, note};
 use crate::registry::{Command, schema_of};
 
 pub const AGENT7G_COMMANDS: &[Command] = &[
+    // Task 10: a project write a batch or apply line may hold (Decision 11, OD3).
+    Command {
+        name: "asset.update",
+        group: "asset",
+        args: "<aN> <path>",
+        summary: "point an asset at another file, same id (undo restores it); a workspace file is copied into assets/",
+        write: true,
+        mutates: true,
+        composable: true,
+        schema: || schema_of::<UpdateArgs>("asset.update"),
+    },
     // Task 6: reads of the server's `agent.context` view.
     Command {
         name: "context",

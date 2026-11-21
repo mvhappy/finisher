@@ -46,6 +46,7 @@ macro_rules! insert {
 
 pub const EDIT_ROWS: &[Row] = &[
     row!("asset.add", op!("asset.add"), TX),
+    row!("asset.update", op!("asset.update"), TX),
     row!(
         "clip.insert",
         &[

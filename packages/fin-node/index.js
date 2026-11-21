@@ -298,3 +298,4 @@ export function validateManifest(dir, source) {
 }
 
 export * from "./beneath.js"; // arch D52: a small file read beneath a root
+export * from "./asset-place.js"; // 7G Task 10: asset limits and placing
