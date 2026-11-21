@@ -394,8 +394,9 @@ describe("Batch M review: Windows, Codex patches, cards, cost", () => {
     expect(calls / 21).toBeLessThan(5);
     const median = times.sort((a, b) => a - b)[10]!;
     console.log(`500 path rules, warm: median ${median.toFixed(2)} ms per decision`);
-    // About 2 ms on an idle machine; the bound leaves room for a loaded one.
-    expect(median).toBeLessThan(20);
+    // The test's claim is the call count above. The time (about 2 ms idle) is bounded only with
+    // FIN_STRICT_TIMING=1, the repository's pattern (#410: a 23 ms median at load 9 on 6 cores).
+    if (process.env.FIN_STRICT_TIMING === "1") expect(median).toBeLessThan(20);
   });
 
   test("a rule folder on a mount that never answers does not hold the decision: its lexical form is used", async () => {
