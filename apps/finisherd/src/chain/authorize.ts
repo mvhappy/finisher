@@ -106,6 +106,10 @@ export function authorize(
       const outside = resolved.projects.find((p) => !allowed.includes(p));
       if (outside !== undefined) return yield* Effect.fail(outOfReach(outside));
     }
+    // The payload's scopes before its paths: a call the principal may not make at all (a real
+    // `tx.commit` by a reader) is `SCOPE_DENIED`, whatever it names.
+    const escalated = checkScopes(tag, escalatedScopes(tag, payload, resolved.facts), principal, agentProcess);
+    if (escalated !== undefined) return yield* Effect.fail(escalated);
     // A device's `project.open` folder (5B Decision 32), and the recorded folder of a project
     // its call reopens by id (a reopened folder would join its roots; review of Task 11).
     // Other principals' folders are reach by their project's id.
@@ -137,8 +141,6 @@ export function authorize(
       }
     }
     if (hooks.authorize !== undefined) yield* hooks.authorize(tag, principal, resolved);
-    const escalated = checkScopes(tag, escalatedScopes(tag, payload, resolved.facts), principal, agentProcess);
-    if (escalated !== undefined) return yield* Effect.fail(escalated);
     if (principal.projects !== "*" && ruleOf(tag).allProjects?.(payload as never) === true) return yield* Effect.fail(reachDenied(tag, principal));
   });
 }

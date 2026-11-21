@@ -408,9 +408,8 @@ export const HandlersLive = FinRpcs.toLayer(
       // (`handlers-asset.ts`).
       "asset.probe": ({ projectId, path, as, branch }, options) =>
         guard("asset.probe", assetProbe({ registry, projects, ...(svgChecks === undefined ? {} : { svgChecks }), ...(templateChecks === undefined ? {} : { templateChecks }), ...(vetted === undefined ? {} : { vetted }) }, chainOf(options)?.principal, projectId, path, as, branch)),
-      // The chain already strips a client's `via`; this is the backstop for a chainless caller.
-      // The plugin host's own commit (sp8b Task 9, `commit-channel.ts`) adds its `via`, or checks
-      // everything and commits nothing for a dry run. A client's `dryRun` (`isDryRunCommit`, as the scopes read it): the store's plan, no gate, vet or publishing.
+      // The chain strips a client's `via` (backstop here); the plugin host's commit (sp8b Task 9) adds its own or, dry, commits
+      // nothing. A client's `dryRun` (`isDryRunCommit`, as the scopes read it): the store's plan, no gate, vet or publishing.
       "tx.commit": (payload, options) => {
         const [{ projectId, tx, generation }, plan] = [payload, isDryRunCommit(payload)];
         const sent = txToCommit(tx, options, withoutVia);
