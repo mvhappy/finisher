@@ -24,17 +24,19 @@ use serde_json::json;
 use usvg::fontdb;
 
 mod convert;
+mod faces;
 pub mod prepass;
 mod raster;
 
 pub use convert::{
     CONVERT_STACK, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, is_generic_family, on_convert_stack,
 };
+pub use faces::{Faces, MAX_TEXT_MEMORY, TEXT_CHAR_BYTES, TEXT_CHUNK_BYTES, TEXT_POINT_BYTES};
 pub use prepass::{
     MAX_DEPTH, MAX_DRAWN_ELEMENTS, MAX_ELEMENTS, MAX_NESTING, MAX_REFERENCE_EDGES,
     MAX_SELECTOR_COMBINATORS, MAX_STYLE_MATCHES, MAX_TEXT_CHARS, MAX_TEXT_SHAPING, MAX_TREF_SCAN,
     NODES_LIMIT, POSITIONED_CHAR_WEIGHT, REFERENCE_COST, SvgFacts, TEXT_SPAN_WEIGHT, sanitise,
-    scan, xml_options,
+    sanitise_for, scan, xml_options,
 };
 pub use raster::{MAX_RASTER_SIDE, largest_raster, raster, raster_size};
 
@@ -65,14 +67,23 @@ pub(crate) fn invalid(reason: &str) -> CoreError {
 /// pinned file loaded once, and of a collection only the pinned face indices. Nothing else is
 /// ever loaded (no system fonts).
 pub fn font_db(fonts: &dyn FontBytes, pins: &[FontPin]) -> fontdb::Database {
+    font_db_of(fonts, pins.iter().map(|p| (p.sha256.as_str(), p.face))).0
+}
+
+/// [`font_db`] of `(SHA-256, face index)` pairs, and the pairs it loaded, sorted.
+pub(crate) fn font_db_of<'a>(
+    fonts: &dyn FontBytes,
+    faces: impl IntoIterator<Item = (&'a str, u32)>,
+) -> (fontdb::Database, Vec<(String, u32)>) {
+    let mut loaded = Vec::new();
     let mut db = fontdb::Database::new();
     let mut wanted: Vec<(&str, HashSet<u32>)> = Vec::new();
-    for p in pins {
-        match wanted.iter_mut().find(|(sha, _)| *sha == p.sha256) {
+    for (sha256, face) in faces {
+        match wanted.iter_mut().find(|(sha, _)| *sha == sha256) {
             Some((_, faces)) => {
-                faces.insert(p.face);
+                faces.insert(face);
             }
-            None => wanted.push((&p.sha256, HashSet::from([p.face]))),
+            None => wanted.push((sha256, HashSet::from([face]))),
         }
     }
     for (sha, faces) in wanted {
@@ -80,12 +91,17 @@ pub fn font_db(fonts: &dyn FontBytes, pins: &[FontPin]) -> fontdb::Database {
             continue;
         };
         for id in db.load_font_source(fontdb::Source::Binary(Arc::new(bytes))) {
-            if db.face(id).is_some_and(|f| !faces.contains(&f.index)) {
-                db.remove_face(id);
+            match db.face(id).map(|f| f.index) {
+                Some(index) if faces.contains(&index) => loaded.push((sha.to_string(), index)),
+                _ => {
+                    db.remove_face(id);
+                }
             }
         }
     }
-    db
+    loaded.sort();
+    loaded.dedup();
+    (db, loaded)
 }
 
 /// The families of `families` (an SVG's `svgFonts`) no pin names: generic families always,
@@ -118,6 +134,13 @@ pub fn convert(
     fonts: &dyn FontBytes,
     pins: &[FontPin],
 ) -> Result<Converted, CoreError> {
+    convert_with(bytes, &Faces::new(fonts, pins))
+}
+
+/// [`convert`] with `faces` built already (the ones [`sanitise_for`] bounded the text with).
+///
+/// Recursive: call it on [`on_convert_stack`].
+pub fn convert_with(bytes: &[u8], faces: &Faces) -> Result<Converted, CoreError> {
     let text = std::str::from_utf8(bytes).map_err(|_| invalid("the SVG is not UTF-8"))?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     if text.contains("<!ENTITY") {
@@ -136,7 +159,7 @@ pub fn convert(
         font_family: DEFAULT_FAMILY.into(),
         image_href_resolver: convert::refusing_resolver(refused.clone()),
         font_resolver: convert::pinned_only(asked.clone()),
-        fontdb: Arc::new(font_db(fonts, pins)),
+        fontdb: faces.db(),
         ..usvg::Options::default()
     };
     let tree = usvg::Tree::from_xmltree(&doc, &opts);

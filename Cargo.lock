@@ -1345,6 +1345,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "simplecss",
+ "skrifa 0.44.0",
  "usvg",
  "zune-jpeg",
 ]

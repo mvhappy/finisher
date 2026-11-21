@@ -1,6 +1,9 @@
 //! The depth-first walk over the reference graph (see `graph.rs`): iterative, so no input
 //! exhausts the stack.
 
+use super::super::super::faces::{
+    MAX_TEXT_MEMORY, TEXT_CHAR_BYTES, TEXT_CHUNK_BYTES, TEXT_POINT_BYTES,
+};
 use super::super::{MAX_DRAWN_ELEMENTS, MAX_ELEMENTS};
 use super::{BOTTOM, Edge, MAX_NESTING, MAX_TEXT_CHARS, Own, REFERENCE_COST, TEXT, TREE, text};
 
@@ -36,6 +39,7 @@ pub(super) fn walk(
                 if e.flags & TEXT != 0 {
                     s.chars = s.chars.saturating_add(sum[t].chars);
                     s.shaping = s.shaping.saturating_add(sum[t].shaping);
+                    s.memory = s.memory.saturating_add(sum[t].memory);
                 }
                 if e.flags & TREE != 0 {
                     s.style = s.style.saturating_add(sum[t].style);
@@ -80,6 +84,17 @@ pub(super) fn walk(
                     "the SVG's text takes more than {} steps to shape (a text chunk's characters \
                      times its spans)",
                     text::MAX_TEXT_SHAPING
+                ));
+            }
+            if s.memory > MAX_TEXT_MEMORY {
+                return Err(format!(
+                    "the SVG's text needs more than {} MiB to lay out with the pinned faces (a \
+                     character {} B or {} B an outline point of its glyph, a text chunk or span {} B \
+                     more)",
+                    MAX_TEXT_MEMORY >> 20,
+                    TEXT_CHAR_BYTES,
+                    TEXT_POINT_BYTES,
+                    TEXT_CHUNK_BYTES
                 ));
             }
             (cost[i], tree[i], depth[i], sum[i], mark[i]) = (total, copies, deepest, s, 2);
