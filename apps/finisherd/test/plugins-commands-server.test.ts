@@ -79,8 +79,8 @@ async function setUp() {
   return { local, projectId };
 }
 
-const run = (c: NdjsonClient, projectId: string, name: string, out: string, more: Record<string, unknown> = {}) =>
-  c.call("plugin.command.run", { projectId, name, args: { op: "command", out }, ...more });
+const run = (c: NdjsonClient, projectId: string, name: string, out: string, more: Record<string, unknown> = {}, args: Record<string, unknown> = {}) =>
+  c.call("plugin.command.run", { projectId, name, args: { op: "command", out, ...args }, ...more });
 
 describe("plugin commands on a server", () => {
   test("handlers_live_runs_and_commits: the real handlers list, run, dry-run and commit with via", async () => {
@@ -156,13 +156,13 @@ describe("plugin commands on a server", () => {
     const a = await server.agent(opened.credentialPath);
     // The host's plugin.command job passes the mode (`via`), and its rights reach the base read-only.
     const read = '{"kind":"data","value":{"rev":$REV}}';
-    expect(ok<PluginCommandRunResult>(await run(a, projectId, "plugin:@test/probe/look", read, { read: true }))).toEqual({ outcome: "data", data: { rev: 2 } });
+    expect(ok<PluginCommandRunResult>(await run(a, projectId, "plugin:@test/probe/look", read, {}, { read: true }))).toEqual({ outcome: "data", data: { rev: 2 } });
     // Another branch is out of its reach: the plugin's snapshot read is refused (the probe answers -2).
     const other = ok<{ branch: { id: string } }>(await local.call("branch.create", { projectId, txId: "b-other", author: "ann", name: "other", from: "main" })).branch.id;
-    expect(ok<PluginCommandRunResult>(await run(a, projectId, "plugin:@test/probe/look", read, { read: true, branch: other }))).toEqual({ outcome: "data", data: { rev: -2 } });
+    expect(ok<PluginCommandRunResult>(await run(a, projectId, "plugin:@test/probe/look", read, { branch: other }, { read: true }))).toEqual({ outcome: "data", data: { rev: -2 } });
   });
 
-  test("plan_session_write_plugin_command_refused (#21): a writing command is refused before it runs; nothing is committed", async () => {
+  test("plan_session_write_plugin_command_refused (#21): a writing command is refused by the chain before it runs; nothing is committed", async () => {
     const { local, projectId } = await setUp();
     const opened = await open(server.core, local, projectId, { mode: "plan" });
     const a = await server.agent(opened.credentialPath);
@@ -170,8 +170,10 @@ describe("plugin commands on a server", () => {
     const before = await heads();
     for (const more of [{}, { dryRun: true }]) {
       const e = await run(a, projectId, "plugin:@test/probe/edit", txOut([insert(5, 5)]), more);
-      // The plugin has project:write; the plan session's rights do not (spec 8 §3.7: invoker ∩ grants).
-      expect(e.ok ? undefined : { code: e.error.code, details: e.error.details }).toEqual({ code: "PLUGIN_PERMISSION_DENIED", details: { perm: "project:write", missing: "invoker" } });
+      // The plugin has project:write; a writing command escalates to project.write, which a plan
+      // session never holds, so the chain refuses it before the host resolves rights or runs anything
+      // (behind it, the host's own check would answer PLUGIN_PERMISSION_DENIED: plan rights hold no project.write).
+      expect(e.ok ? undefined : { code: e.error.code, details: e.error.details }).toEqual({ code: "SCOPE_DENIED", details: { principal: "agent", scopes: ["project.write"], tag: "plugin.command.run" } });
     }
     // A read-only command whose answer is a transaction is refused too.
     expect(code(await run(a, projectId, "plugin:@test/probe/look", txOut([insert(5, 5)])))).toBe("PLUGIN_TX_INVALID");
