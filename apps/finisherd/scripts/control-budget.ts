@@ -75,9 +75,9 @@ export async function measureControlBudget(dir: string, rows = 100_000): Promise
     const sinceMany = time(500, () => audit.list({ since: 0, limit: 50 }));
     const sinceLastPage = time(500, () => audit.list({ since: many.at, cursor: lastPage, limit: 50 }));
     const sinceKind = time(500, () => audit.list({ since: few, kind: "credential.mint", limit: 50 }));
-    // A clock that stepped back: the oldest rows by id are the newest by time, so the few rows
-    // after `since` sit at both ends of the log.
-    store.db.prepare("UPDATE audit SET at = ? WHERE id <= 3").run(now + 86_400_000);
+    // A clock that stepped back: the oldest rows by id are as new by time as the newest, so the
+    // few rows after `since` sit at both ends of the log.
+    store.db.prepare("UPDATE audit SET at = ? WHERE id <= 3 OR id = (SELECT MAX(id) FROM audit)").run(now + 86_400_000);
     const sinceRollback = time(500, () => audit.list({ since: now + 86_400_000, limit: 50 }));
     const envId = store.db.prepare("SELECT value FROM meta WHERE key = 'envId'");
     const meta = time(2000, () => envId.get());

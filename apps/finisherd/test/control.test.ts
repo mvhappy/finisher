@@ -283,6 +283,8 @@ describe("control store", () => {
         const few = auditPageSql({ cursor, bound: "few", since: true, kind });
         expect(plan(few, ...args), few).not.toMatch(/SCAN audit(?! USING)/);
         expect(plan(few, ...args), few).toMatch(/LIST SUBQUERY[\s\S]*SEARCH audit USING COVERING INDEX audit_at/);
+        // The outer statement looks each listed id up; it never ranges over the log.
+        expect(plan(few, ...args), few).toMatch(kind ? /INDEX audit_kind \(kind=\? AND id=\?/ : /INTEGER PRIMARY KEY \(rowid=\?/);
       }
     }
     expect(plan(AUDIT_MIN_ID_SQL, 0)).toMatch(/SEARCH audit USING COVERING INDEX audit_at/);

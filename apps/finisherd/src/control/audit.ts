@@ -95,6 +95,12 @@ export const AUDIT_MIN_ID_SQL = "SELECT MIN(id) AS id FROM audit INDEXED BY audi
 /** How many rows are at or after a time, counted up to a bound (the covering `at` index). */
 export const AUDIT_COUNT_SINCE_SQL = "SELECT COUNT(*) AS n FROM (SELECT 1 FROM audit INDEXED BY audit_at WHERE at >= ? LIMIT ?)";
 const AUDIT_MAX_ID_SQL = "SELECT MAX(id) AS id FROM audit";
+/**
+ * Up to this many rows at or after `since` (or a window, if more), a page takes exactly those
+ * ids; past it, the smallest of them bounds the page, which after a clock step back can range
+ * over older rows (the 5A spec's residual).
+ */
+export const AUDIT_FEW_ROWS = 1024;
 
 /**
  * A page of `Audit.list`. `bound` (the `since` path): `lo` is `id >= ?`, `few` is `id IN` the
@@ -209,8 +215,9 @@ export class Audit {
    * whole log when fewer rows than a page are newer than `since` (or on a listing's last page,
    * or with a kind few have). First a window of `W = 4 × (limit + 1)` ids under the cursor (a
    * full page there is the answer: every match outside it has a smaller id). Else, when fewer
-   * than `W` rows are at or after `since` (counted on the `at` index), exactly those rows; else
-   * the smallest id among them. Both drop nothing even when `at` does not follow `id`.
+   * than `max(W, AUDIT_FEW_ROWS)` rows are at or after `since` (counted on the `at` index),
+   * exactly those rows; else the smallest id among them. Both drop nothing even when `at` does
+   * not follow `id`.
    */
   list(q: AuditListQuery = {}): { entries: AuditEntry[]; next?: string } {
     const limit = Math.max(1, Math.min(MAX_LIMIT, Math.floor(q.limit ?? 100)));
@@ -235,8 +242,9 @@ export class Audit {
       const hi = before ?? Number((this.#prepared(AUDIT_MAX_ID_SQL).get() as { id: number | null }).id ?? 0) + 1;
       rows = page({ kind: "lo", value: hi - w });
       if (rows.length <= limit) {
-        const newer = Number((this.#prepared(AUDIT_COUNT_SINCE_SQL).get(q.since, w) as { n: number }).n);
-        if (newer < w) rows = page({ kind: "few", value: q.since });
+        const few = Math.max(w, AUDIT_FEW_ROWS);
+        const newer = Number((this.#prepared(AUDIT_COUNT_SINCE_SQL).get(q.since, few) as { n: number }).n);
+        if (newer < few) rows = page({ kind: "few", value: q.since });
         else {
           const lo = (this.#prepared(AUDIT_MIN_ID_SQL).get(q.since) as { id: number | null }).id;
           if (lo !== null && lo < hi - w) rows = page({ kind: "lo", value: lo });
