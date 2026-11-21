@@ -333,8 +333,9 @@ fn home_dir() -> Option<PathBuf> {
 /// carries a fresh Seatbelt mark, which the host's group kill sweeps (Decision 3, macOS
 /// amendment). `posix_spawn` has no resource-limit attribute either, so where the policy has
 /// an open-files limit `/bin/sh` sets it (soft and hard, never above the host's own hard
-/// limit) and `exec`s `sandbox-exec`: `/bin/sh -c 'ulimit -n "$0" && exec "$@"' <n>
-/// /usr/bin/sandbox-exec …` (invoked as `sh`, it reads no startup file).
+/// limit) and `exec`s `sandbox-exec` through `/usr/bin/env -u PWD -u OLDPWD -u SHLVL -u _`
+/// (the variables the shell adds): `/bin/sh -c 'ulimit -n "$0" && exec /usr/bin/env … "$@"'
+/// <n> /usr/bin/sandbox-exec …` (invoked as `sh`, it reads no startup file).
 #[cfg(target_os = "macos")]
 fn plugin_steps(policy: &crate::SandboxPolicy, cmd: &mut PlatformCommand) -> Result<(), String> {
     let mark = fin_jobhost::seatbelt_mark::new_mark().map_err(|e| format!("getentropy: {e}"))?;
@@ -376,7 +377,9 @@ fn plugin_steps(policy: &crate::SandboxPolicy, cmd: &mut PlatformCommand) -> Res
     if limit.is_some() {
         script.push_str("ulimit -n \"$0\" && ");
     }
-    script.push_str("exec \"$@\"");
+    // The shell exports `PWD`, `SHLVL` (and `_`) to what it `exec`s: `env -u` takes them out
+    // again, so the plugin's environment stays the request's (plan 7C Task 16, macOS run).
+    script.push_str("exec /usr/bin/env -u PWD -u OLDPWD -u SHLVL -u _ \"$@\"");
     let mut wrapped: Vec<std::ffi::OsString> = vec![
         "-c".into(),
         script.into(),

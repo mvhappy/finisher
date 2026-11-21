@@ -175,20 +175,24 @@ mod tests {
 
     #[test]
     fn the_plugin_system_list_holds_libraries_not_tools() {
-        for os in [Os::Linux, Os::Macos] {
-            let list = plugin_system(os);
-            assert!(!list.is_empty(), "{os:?}");
-            for p in &list {
-                assert!(
-                    !p.ends_with("/bin") && *p != "/System" && !p.starts_with("/proc"),
-                    "{os:?}: {p}"
-                );
-                assert!(
-                    !["/etc/passwd", "/etc/hosts", "/etc/resolv.conf"].contains(p),
-                    "{os:?}: {p}"
-                );
-            }
+        // Library directories only: never all of `/usr/lib` or `/lib` (tools, package-manager
+        // helpers, `/usr/lib/credstore`), no tool directory, no network files.
+        let list = plugin_system(Os::Linux);
+        assert!(!list.is_empty());
+        for p in &list {
+            assert!(
+                !p.ends_with("/bin")
+                    && !["/usr/lib", "/lib"].contains(p)
+                    && !p.starts_with("/proc"),
+                "{p}"
+            );
+            assert!(
+                !["/etc/passwd", "/etc/hosts", "/etc/resolv.conf"].contains(p),
+                "{p}"
+            );
         }
+        // macOS: the Seatbelt base covers system code; Windows: the container's default ACLs.
+        assert!(plugin_system(Os::Macos).is_empty());
         assert!(plugin_system(Os::Windows).is_empty());
     }
 

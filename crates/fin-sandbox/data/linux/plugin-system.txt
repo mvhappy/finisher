@@ -1,10 +1,15 @@
 # The system read roots of the `plugin` profile on Linux (spec 8 §16.1 "system libraries";
 # plan 7C Task 16, decision A, 2026-11-21): what a dynamically linked program and Node need to
-# start, nothing else. No `/usr/bin` (no shell or tool to run), no `/etc/passwd`, `/etc/hosts`
-# or `/etc/resolv.conf` (no network), no `/proc`. An entry is added only with a recorded need.
-/usr/lib
+# start, nothing else. The library directories only, never all of `/usr/lib` (it also holds
+# tools, package-manager helpers and `/usr/lib/credstore`); no `/usr/bin`, no `/etc/passwd`,
+# `/etc/hosts` or `/etc/resolv.conf` (no network), no `/proc`. An entry is added only with a
+# recorded need; a missing entry is dropped when the list is resolved.
+#
+# Multiarch library directories (Debian, Ubuntu) and the loader's (`/lib64` and `/usr/lib64`
+# hold `ld-linux-*.so` and, on Fedora and its kind, the libraries).
+/usr/lib/x86_64-linux-gnu
+/usr/lib/aarch64-linux-gnu
 /usr/lib64
-/lib
 /lib64
 /etc/ld.so.cache
 /usr/share/zoneinfo

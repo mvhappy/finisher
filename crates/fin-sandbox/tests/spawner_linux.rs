@@ -91,8 +91,9 @@ impl Tree {
     }
 
     fn plugin_req(&self) -> SpawnRequest {
-        let mut system = fin_sandbox::data::plugin_system_resolved(fin_sandbox::Os::Linux);
-        system.push(std::fs::canonicalize(PROBE).unwrap());
+        // The probe stands for the package's binary; the system read roots are the profile's
+        // own (`prepare` adds them, plan 7C Task 16), never the request's.
+        let system = [std::fs::canonicalize(PROBE).unwrap()];
         let mut grants = vec![
             g(
                 &self.sd.join("plugins/store/acme.tool@1.0.0"),

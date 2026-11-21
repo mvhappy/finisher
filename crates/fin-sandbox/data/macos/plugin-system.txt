@@ -1,9 +1,6 @@
 # The system read roots of the `plugin` profile on macOS (spec 8 §16.1 "system libraries and
-# frameworks"; plan 7C Task 16, decision A, 2026-11-21). Starting list, to be measured on the
-# Mac: never all of `/System` (it holds `/System/Volumes/Data`). Each entry is resolved when the
-# policy is built (`/var` is `/private/var`); a missing entry is dropped.
-/usr/lib
-/System/Library
-/System/Cryptexes
-/private/var/db/dyld
-/private/var/db/timezone
+# frameworks"; plan 7C Task 16, decision A, 2026-11-21): none listed. The Seatbelt base gives
+# every profile read-only (not executable) `/` and `/System/Library`, and the system libraries
+# come from the dyld shared cache, so native and Node plugins start with no entry here
+# (measured on macOS 27.0.1, 2026-11-21: the finisherd plugin tests start every plugin with
+# finisherd's grants alone). A path listed here would also be executable (`process-exec*`).
