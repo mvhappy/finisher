@@ -14,7 +14,10 @@ export {
 export { kindNames, kindVersion, validatePrivacy } from "./events.js";
 export { AnalysisCache, analysisArtifactRef } from "./analysis-cache.js";
 export { MEDIA_READ_MAX, MediaCache } from "./media-cache.js";
+export { ModelStore } from "./models.js";
 export { mediaThumbsPlan } from "./media-thumbs.js";
+export { mediaFeedGpu, mediaFeedSize, mediaFramesPlan } from "./media-frames.js";
+export { mediaPreviewFramesPlan } from "./media-preview.js";
 export { mediaPcmPlan, mediaWavePlan } from "./media-pcm.js";
 export { placeContentOnce, probeAsMatte } from "./media-matte.js";
 export { mediaProxyPlan, mediaVersions } from "./media-proxy.js";
@@ -30,7 +33,7 @@ export { checkPrivateDir, createPrivateFile, lockExclusive, makePrivateDir } fro
 export { CommitCancel, commitJobOutput, probe, probeBeneath, stagedBlake3 } from "./probe.js";
 export { testHooks } from "./test-hooks.js";
 
-const HISTORY_CALLS = ["branchCreate", "branchSet", "undo", "redo", "checkpoint", "merge", "cherryPick", "revert", "drop", "recover"];
+const HISTORY_CALLS = ["branchCreate", "branchSet", "undo", "redo", "checkpoint", "merge", "cherryPick", "revert", "drop", "dropMany", "recover"];
 
 export class Engine {
   #native;

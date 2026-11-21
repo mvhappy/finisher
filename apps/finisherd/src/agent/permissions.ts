@@ -21,12 +21,12 @@
 //   not matched at all and is never allowed: denied when a `deny` rule names the tool (its
 //   pattern before `(` matches `tool:<Tool>`), else asked (the `ask` rule that names the tool,
 //   else the server's `tool.oversized`).
-// - **The shell's names** (7D Decision 21; plan 7D/7E auto modes AM-7): Claude Code's `Bash` and
-//   Finisher's brokered `mcp__finisher__shell` are one shell, so a request of either is evaluated
-//   under both tool names: a rule written for `tool:Bash(...)` holds for the brokered shell and
-//   the reverse. Codex's own `shell` is a shell too (`SHELL_TOOLS`) and is evaluated under both of
-//   those names as well, so `tool:Bash(...)` rules hold for it; the reverse (a `tool:shell(...)`
-//   rule for Claude Code's shell) waits on 7D Task 20, which drops the brokered name.
+// - **The shell's names** (plan 7D/7E auto modes AM-7; 7D Task 20, Gitea #175): Claude Code's
+//   `Bash` and Codex's own `shell` are one shell for the rules, so a request of either is
+//   evaluated under both tool names: a rule written for `tool:Bash(...)` holds for Codex's
+//   commands and a `tool:shell(...)` rule for Claude Code's (Finisher's brokered
+//   `mcp__finisher__shell` is gone since 7D Task 20). A remembered allow still lifts only the
+//   request's own most specific name (`harnessLift`), never a crossed alias.
 // - **A CLI harness's request no rule decided asks** (plan 7D/7E auto modes AM-2; owner,
 //   2026-11-18, Q2(a)): where the order below ends in "allow", a request whose `finalAsk` is set
 //   (the runtime sets it for the harnesses of `HARNESS_POLICY`, `provider-requests.ts`) asks a
@@ -53,8 +53,9 @@
 // - **While the `agent` profile is not enforced** (owner Q3a, 2026-11-12; the request's
 //   `unconfined`: its session sandbox runs `direct`, or under a launcher that confines nothing;
 //   `"cli"` when only the CLI process starts `direct`, owner question O5, and then only the
-//   write check below applies, since Finisher's shell is still confined; for a CLI's own shell,
-//   `nativeShell`, the shell is the CLI's child, so `"cli"` reads as unconfined (AM-7), and its
+//   write check below applies; for a CLI's own shell (`nativeShell`: Claude Code's `Bash`,
+//   Codex's `shell`, the only shells since 7D Task 20) the shell is the CLI's child, so `"cli"`
+//   reads as unconfined (AM-7), and its
 //   request asks under the managed rule before any other ask, since nothing could lift it),
 //   a managed-layer rule applies: a write tool's path outside `workspace/<session>/` is denied in
 //   every mode (as `plan` denies it always), and a shell command is asked (`UNCONFINED_SHELL_RULE`,
@@ -100,8 +101,8 @@ import { HARNESS_ASK_RULE, harnessLift, type Layer, NOTHING_RESOLVED, type RuleS
 
 /** The file tools that write (Claude Code's, Codex's patch, the built-in loop's). */
 export const WRITE_TOOLS: ReadonlySet<string> = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit", "apply_patch", "workspace_write"]);
-/** The shell's names (7D Decision 21, AM-7): Claude Code's, Finisher's brokered one and Codex's. */
-export const SHELL_TOOLS: readonly string[] = ["Bash", "mcp__finisher__shell", "shell"];
+/** The shell's names (AM-7, 7D Task 20): Claude Code's `Bash` and Codex's `shell`. */
+export const SHELL_TOOLS: readonly string[] = ["Bash", "shell"];
 /**
  * The shell tools a harness's own CLI runs commands with, by its tool name, whose commands
  * `cli/attribution.ts` matches (inferred attribution): Claude Code's `Bash`; Codex's own `shell`
@@ -173,8 +174,8 @@ function textOf(input: unknown): string {
   return input === undefined || input === null ? "" : canonicalJson(input);
 }
 
-/** The shell names rules are written under (7D Decision 21): every shell request is evaluated under them. */
-const SHELL_RULE_NAMES: readonly string[] = ["Bash", "mcp__finisher__shell"];
+/** The shell names rules are written under (module docs): every shell request is evaluated under both. */
+const SHELL_RULE_NAMES: readonly string[] = SHELL_TOOLS;
 /** The tool names a request of `tool` is evaluated under: its own, then the shell's rule names (module docs), else its own. */
 const aliasesOf = (tool: string): readonly string[] => (SHELL_TOOLS.includes(tool) ? [tool, ...SHELL_RULE_NAMES.filter((t) => t !== tool)] : [tool]);
 

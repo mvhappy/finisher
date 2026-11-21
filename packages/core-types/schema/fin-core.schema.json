@@ -4355,6 +4355,23 @@
       ],
       "type": "string"
     },
+    "DecoderUsed": {
+      "additionalProperties": false,
+      "description": "The backend that decoded the original, and its class.",
+      "properties": {
+        "backend": {
+          "type": "string"
+        },
+        "class": {
+          "$ref": "#/$defs/VendorClass"
+        }
+      },
+      "required": [
+        "backend",
+        "class"
+      ],
+      "type": "object"
+    },
     "DefaultValue": {
       "anyOf": [
         {
@@ -4716,9 +4733,29 @@
       ],
       "type": "object"
     },
-    "DropReq": {
+    "DropManyReport": {
       "additionalProperties": false,
-      "description": "[`Store::drop`](crate::Store::drop)'s request (`history.drop`, plan 5E Decision 5).\n\n- `tx_id`: the idempotency key, the `drop` record's txId;\n- `author`: the record's author;\n- `into`: the branch the rejection binds (a reference; the record is written there);\n- `from`: the source branch (a reference; it may be archived);\n- `drops`, `undrops`: origin-root txIds of records on `from`'s lineage after its common\n  point with `into`, at least one in all; sorted and deduplicated at write;\n- `dry_run`: plan against the local database and keep nothing, on a follower too;\n- `args_hash`: the command input's hash, stored on the record's intent; a retry of the\n  txId with another hash is `IDEM_KEY_REUSED`.",
+      "description": "[`Store::drop_many`]'s answer: the group's `drop` records on the target, in order (planned\nand rolled back for a dry run); a retry answers the stored ones.",
+      "properties": {
+        "committed": {
+          "items": {
+            "$ref": "#/$defs/CommittedTx"
+          },
+          "type": "array"
+        },
+        "groupId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "groupId",
+        "committed"
+      ],
+      "type": "object"
+    },
+    "DropManyReq": {
+      "additionalProperties": false,
+      "description": "[`Store::drop_many`]'s request (finisherd's `dropMany`, internal).\n\n- `tx_id`: the idempotency key, the group id; the records are `<groupId>-<n>` and the\n  store dedupes on `<groupId>-1`;\n- `author`: the records' author;\n- `from`, `into`: branch references, as [`crate::DropReq`]'s;\n- `drops`, `undrops`: origin roots, as [`crate::DropReq`]'s, at most\n  [`MAX_DROP_GROUP_IDS`] together; sorted and deduplicated, drops first, then cut into\n  records of at most `MAX_DROP_IDS` ids;\n- `dry_run`: plan against the local database and keep nothing, on a follower too;\n- `args_hash`: the command input's hash over the whole request (required), stored on\n  every record's intent;\n- `source_generation`: as [`crate::DropReq`]'s, checked once for the whole group.",
       "properties": {
         "argsHash": {
           "type": "string"
@@ -4742,6 +4779,59 @@
         },
         "into": {
           "type": "string"
+        },
+        "sourceGeneration": {
+          "$ref": "#/$defs/Generation"
+        },
+        "txId": {
+          "type": "string"
+        },
+        "undrops": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "txId",
+        "author",
+        "from",
+        "into",
+        "argsHash"
+      ],
+      "type": "object"
+    },
+    "DropReq": {
+      "additionalProperties": false,
+      "description": "[`Store::drop`](crate::Store::drop)'s request (`history.drop`, plan 5E Decision 5).\n\n- `tx_id`: the idempotency key, the `drop` record's txId;\n- `author`: the record's author;\n- `into`: the branch the rejection binds (a reference; the record is written there);\n- `from`: the source branch (a reference; it may be archived);\n- `drops`, `undrops`: origin-root txIds of records on `from`'s lineage after its common\n  point with `into`, at least one in all; sorted and deduplicated at write;\n- `dry_run`: plan against the local database and keep nothing, on a follower too;\n- `args_hash`: the command input's hash, stored on the record's intent; a retry of the\n  txId with another hash is `IDEM_KEY_REUSED`;\n- `source_generation`: the generation of `from` the caller planned at (a review plan's\n  `source.generation`, #355): any rewind of `from` since is `HISTORY_REWOUND` and nothing is\n  written (`history::check` from `u64::MAX`). A retry of a written txId answers from the log\n  whatever it says.",
+      "properties": {
+        "argsHash": {
+          "type": "string"
+        },
+        "author": {
+          "type": "string"
+        },
+        "drops": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "dryRun": {
+          "default": false,
+          "type": "boolean"
+        },
+        "from": {
+          "type": "string"
+        },
+        "into": {
+          "type": "string"
+        },
+        "sourceGeneration": {
+          "$ref": "#/$defs/Generation"
         },
         "txId": {
           "type": "string"
@@ -6711,6 +6801,159 @@
       ],
       "type": "object"
     },
+    "FeedColour": {
+      "additionalProperties": false,
+      "description": "A feed's colour: always Rec.709 primaries, sRGB-encoded, full range (Decision 13).",
+      "properties": {
+        "primaries": {
+          "$ref": "#/$defs/Primaries"
+        },
+        "range": {
+          "$ref": "#/$defs/Range"
+        },
+        "transfer": {
+          "$ref": "#/$defs/Transfer"
+        }
+      },
+      "required": [
+        "primaries",
+        "transfer",
+        "range"
+      ],
+      "type": "object"
+    },
+    "FeedFormat": {
+      "description": "A feed's pixels.",
+      "oneOf": [
+        {
+          "const": "rgb8",
+          "description": "R′, G′, B′ per pixel.",
+          "type": "string"
+        },
+        {
+          "const": "gray8",
+          "description": "BT.709 luma per pixel.",
+          "type": "string"
+        }
+      ]
+    },
+    "FeedGpu": {
+      "additionalProperties": false,
+      "description": "The GPU a feed is computed on (module docs): the adapter's backend, name and PCI ids,\nwhether it is a CPU adapter, and its driver's identity. Software adapters (lavapipe, WARP)\nhave one too.",
+      "properties": {
+        "backend": {
+          "type": "string"
+        },
+        "device": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "driverId": {
+          "description": "16 lower-case hex digits: the compositor's driver identity, or for an adapter without\ndriver strings the digest of its backend, name and OS build (module docs).",
+          "type": "string"
+        },
+        "name": {
+          "description": "The adapter's name as the backend reports it.",
+          "type": "string"
+        },
+        "software": {
+          "type": "boolean"
+        },
+        "vendor": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "backend",
+        "name",
+        "vendor",
+        "device",
+        "software",
+        "driverId"
+      ],
+      "type": "object"
+    },
+    "FeedMeta": {
+      "additionalProperties": false,
+      "description": "`feed.json` (module docs of [`crate::frames`]): the facts of a feed a reader needs.",
+      "properties": {
+        "chunkFrames": {
+          "description": "Frames in every chunk but the last.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "colour": {
+          "$ref": "#/$defs/FeedColour"
+        },
+        "decoder": {
+          "$ref": "#/$defs/DecoderUsed"
+        },
+        "format": {
+          "$ref": "#/$defs/FeedFormat"
+        },
+        "frames": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "gpu": {
+          "$ref": "#/$defs/FeedGpu"
+        },
+        "height": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "outOfRange": {
+          "description": "Requested times not shown from inside the video ([`crate::frames::out_of_range`]).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rotationApplied": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Rotation"
+            }
+          ],
+          "description": "The source's rotation, applied to every frame (frames are upright)."
+        },
+        "toneMapped": {
+          "$ref": "#/$defs/ToneMapped"
+        },
+        "version": {
+          "description": "[`FEED_VERSION`].",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "width": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "width",
+        "height",
+        "format",
+        "colour",
+        "frames",
+        "chunkFrames",
+        "outOfRange",
+        "rotationApplied",
+        "decoder",
+        "gpu"
+      ],
+      "type": "object"
+    },
     "FeedRef": {
       "additionalProperties": false,
       "description": "The audio (or frame) feed the analyzer read: 6C's `pcm16m` key and stage versions\n(media §7.2: stage version `<recipe>.<RENDER_VERSION>.<AUDIO_VERSION>`) and the decoder\nclass that produced the samples. Shared with `fin-plugin-api`'s host calls.",
@@ -7691,6 +7934,410 @@
       },
       "required": [
         "ssim"
+      ],
+      "type": "object"
+    },
+    "FramesParams": {
+      "additionalProperties": false,
+      "description": "`media.frames` v1's params: the feed of `source` the cache knows as `key`.",
+      "properties": {
+        "branch": {
+          "description": "The branch whose head names the asset (`main` when absent). Host only.",
+          "type": "string"
+        },
+        "chunks": {
+          "description": "The chunks the host planned ([`FramesPlan::chunks`]): the job's items, one each. A rate\nthat ends before its planned count (at the video's end) leaves the last ones empty.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "decoderClass": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/VendorClass"
+            }
+          ],
+          "description": "The vendor class the host expects the original's decoder to have (part of the key)."
+        },
+        "display": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Size"
+            }
+          ],
+          "description": "The original's display size (`MediaInfo.video.display`), which the feed's size comes\nfrom ([`feed_size`]); the worker checks it against its source."
+        },
+        "format": {
+          "$ref": "#/$defs/FeedFormat"
+        },
+        "frames": {
+          "description": "The feed frames the host planned ([`sample_count`]); the items follow from it.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "gpu": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/FeedGpu"
+            }
+          ],
+          "description": "The GPU the host keyed the feed for; the worker fails `GPU_UNAVAILABLE {reason:\nadapterChanged, actual}` before writing anything when its own differs."
+        },
+        "key": {
+          "description": "[`frames_key`] of the fields above.",
+          "type": "string"
+        },
+        "maxSide": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "only": {
+          "description": "The chunks still to make (a retry after a crash); all of them when absent.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "projectId": {
+          "description": "The project that asked (host only).",
+          "type": "string"
+        },
+        "range": {
+          "$ref": "#/$defs/FramesRange"
+        },
+        "sample": {
+          "$ref": "#/$defs/FramesSample"
+        },
+        "source": {
+          "$ref": "#/$defs/FramesSource"
+        }
+      },
+      "required": [
+        "source",
+        "sample",
+        "maxSide",
+        "format",
+        "gpu",
+        "decoderClass",
+        "display",
+        "frames",
+        "chunks",
+        "key"
+      ],
+      "type": "object"
+    },
+    "FramesPlan": {
+      "additionalProperties": false,
+      "description": "What the plan answers: the params' planned fields and the job's items.",
+      "properties": {
+        "chunks": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "decoder": {
+          "type": "string"
+        },
+        "decoderClass": {
+          "$ref": "#/$defs/VendorClass"
+        },
+        "format": {
+          "$ref": "#/$defs/FeedFormat"
+        },
+        "frames": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "height": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "items": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "key": {
+          "type": "string"
+        },
+        "maxSide": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "width": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "key",
+        "decoder",
+        "decoderClass",
+        "maxSide",
+        "format",
+        "width",
+        "height",
+        "frames",
+        "chunks",
+        "items"
+      ],
+      "type": "object"
+    },
+    "FramesPlanRequest": {
+      "additionalProperties": false,
+      "description": "What the host plans a `media.frames` job from: the request, the GPU identity of the\ncapability report, and the original's probe.",
+      "properties": {
+        "decoders": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "display": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Size"
+            }
+          ],
+          "description": "`MediaInfo.video.display`, `.frames` and `MediaInfo.duration`."
+        },
+        "duration": {
+          "$ref": "#/$defs/Rational"
+        },
+        "fingerprint": {
+          "type": "string"
+        },
+        "format": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/FeedFormat"
+            }
+          ],
+          "description": "`rgb8` when absent."
+        },
+        "gpu": {
+          "$ref": "#/$defs/FeedGpu"
+        },
+        "maxSide": {
+          "description": "[`DEFAULT_FEED_SIDE`] when absent.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "range": {
+          "$ref": "#/$defs/FramesRange"
+        },
+        "sample": {
+          "$ref": "#/$defs/FramesSample"
+        },
+        "sourceCodec": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/VideoCodec"
+            }
+          ],
+          "description": "The original's video codec and the report's backends for it, in the order tried."
+        },
+        "sourceFrames": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "fingerprint",
+        "sample",
+        "gpu",
+        "sourceCodec",
+        "decoders",
+        "display",
+        "sourceFrames",
+        "duration"
+      ],
+      "type": "object"
+    },
+    "FramesRange": {
+      "additionalProperties": false,
+      "description": "A span of source seconds `[start, end)` (rates only).",
+      "properties": {
+        "end": {
+          "$ref": "#/$defs/Rational"
+        },
+        "start": {
+          "$ref": "#/$defs/Rational"
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "type": "object"
+    },
+    "FramesResult": {
+      "additionalProperties": false,
+      "description": "What `media.frames` v1 answers.",
+      "properties": {
+        "chunks": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "decoder": {
+          "$ref": "#/$defs/DecoderUsed"
+        },
+        "frames": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "gpu": {
+          "$ref": "#/$defs/FeedGpu"
+        },
+        "height": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "key": {
+          "type": "string"
+        },
+        "outOfRange": {
+          "description": "Requested times not shown from inside the video ([`crate::frames::out_of_range`]).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "toneMapped": {
+          "description": "An HDR source was tone-mapped to SDR.",
+          "type": "boolean"
+        },
+        "width": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "key",
+        "width",
+        "height",
+        "frames",
+        "chunks",
+        "outOfRange",
+        "decoder",
+        "gpu",
+        "toneMapped"
+      ],
+      "type": "object"
+    },
+    "FramesSample": {
+      "description": "Which frames a feed holds ([`crate::frames`]' sampling rules).",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "The frame `frame_at` shows at each time (source seconds, ≥ 0, at most 4,096).",
+          "properties": {
+            "times": {
+              "additionalProperties": false,
+              "properties": {
+                "times": {
+                  "items": {
+                    "$ref": "#/$defs/Rational"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "times"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "times"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Every `every_frames`-th presented frame (≥ 1), from the first.",
+          "properties": {
+            "stride": {
+              "additionalProperties": false,
+              "properties": {
+                "everyFrames": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "everyFrames"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "stride"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "`fps` times a second (0 < `fps` ≤ 60), through `frame_at`.",
+          "properties": {
+            "rate": {
+              "additionalProperties": false,
+              "properties": {
+                "fps": {
+                  "$ref": "#/$defs/Rational"
+                }
+              },
+              "required": [
+                "fps"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "rate"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "FramesSource": {
+      "additionalProperties": false,
+      "description": "The original a feed is made of: a project asset through the job's manifest.",
+      "properties": {
+        "asset": {
+          "type": "string"
+        },
+        "fingerprint": {
+          "description": "Its content fingerprint (the manifest's must be this, else `ASSET_CHANGED`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "fingerprint",
+        "asset"
       ],
       "type": "object"
     },
@@ -14048,6 +14695,47 @@
       ],
       "type": "object"
     },
+    "ModelEvent": {
+      "additionalProperties": false,
+      "description": "One `models.watch` event (and fin-node's `ModelStore` status): a model's state and progress.",
+      "properties": {
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "error": {
+          "$ref": "#/$defs/CoreError"
+        },
+        "id": {
+          "type": "string"
+        },
+        "received": {
+          "description": "Bytes downloaded so far (`bytes` once downloaded).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/ModelState"
+        },
+        "verified": {
+          "description": "`ready`, from fin-node only: the files' recorded identities as JSON text, kept unparsed\n(its integers can exceed 2^53). Never sent to clients.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sha256",
+        "id",
+        "state",
+        "received",
+        "bytes"
+      ],
+      "type": "object"
+    },
     "ModelFile": {
       "additionalProperties": false,
       "description": "One file of a model's file set, stored at `name` in the model's directory.",
@@ -14073,6 +14761,70 @@
         "url",
         "sha256",
         "bytes"
+      ],
+      "type": "object"
+    },
+    "ModelInfo": {
+      "additionalProperties": false,
+      "description": "One `models.list` row: a model an enabled plugin's manifest names, with what people are\nshown before and after it downloads (size, licence, attribution).",
+      "properties": {
+        "attribution": {
+          "type": "string"
+        },
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "error": {
+          "$ref": "#/$defs/CoreError"
+        },
+        "id": {
+          "type": "string"
+        },
+        "lastUsedAt": {
+          "description": "When a job last used it (Unix ms).",
+          "format": "int64",
+          "type": "integer"
+        },
+        "licence": {
+          "description": "The model's SPDX licence id.",
+          "type": "string"
+        },
+        "plugins": {
+          "description": "The enabled plugins whose manifests name it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "provenance": {
+          "type": "string"
+        },
+        "received": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "state": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ModelState"
+            }
+          ],
+          "description": "Absent: never fetched on this server."
+        }
+      },
+      "required": [
+        "id",
+        "sha256",
+        "bytes",
+        "licence",
+        "plugins",
+        "received"
       ],
       "type": "object"
     },
@@ -14156,6 +14908,16 @@
         "purpose"
       ],
       "type": "object"
+    },
+    "ModelState": {
+      "description": "Where a model stands: being downloaded, being hashed, usable, or failed (its files deleted,\nfetched again by the next trigger).",
+      "enum": [
+        "fetching",
+        "verifying",
+        "ready",
+        "failed"
+      ],
+      "type": "string"
     },
     "MsRange": {
       "additionalProperties": false,
@@ -18156,6 +18918,254 @@
       ],
       "type": "object"
     },
+    "PreviewFrame": {
+      "description": "One rendered frame of a `media.previewFrames`.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Rational"
+        },
+        "bytes": {
+          "description": "The WebP's size in bytes (6F Owner question 6 (a): bytes and time per frame).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "file": {
+          "description": "The entry's file (lossless WebP).",
+          "type": "string"
+        },
+        "height": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "key": {
+          "description": "The cache entry the frame is in.",
+          "type": "string"
+        },
+        "notices": {
+          "items": {
+            "$ref": "#/$defs/LookNotice"
+          },
+          "type": "array"
+        },
+        "plan": {
+          "description": "The plan's BLAKE3 (lowercase hex).",
+          "type": "string"
+        },
+        "proxyFallbacks": {
+          "items": {
+            "$ref": "#/$defs/LookProxyFallback"
+          },
+          "type": "array"
+        },
+        "renderMicros": {
+          "description": "Decode, composite and readback of this frame, in microseconds (the WebP encode excluded).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "source": {
+          "$ref": "#/$defs/LookSource"
+        },
+        "width": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "at",
+        "key",
+        "file",
+        "width",
+        "height",
+        "plan",
+        "source",
+        "bytes",
+        "renderMicros"
+      ],
+      "type": "object"
+    },
+    "PreviewFramePlan": {
+      "description": "One planned frame: its plan hash, cache key, size and file name.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Rational"
+        },
+        "file": {
+          "description": "The entry's one file.",
+          "type": "string"
+        },
+        "height": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "key": {
+          "type": "string"
+        },
+        "layers": {
+          "description": "The selection, normalised; absent for a full frame.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "plan": {
+          "description": "The plan's BLAKE3 (lowercase hex).",
+          "type": "string"
+        },
+        "width": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "at",
+        "plan",
+        "key",
+        "width",
+        "height",
+        "file"
+      ],
+      "type": "object"
+    },
+    "PreviewFramePlanRequest": {
+      "additionalProperties": false,
+      "description": "What `mediaPreviewFramesPlan` (fin-node) is asked: one frame before its job is submitted.",
+      "properties": {
+        "assets": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The snapshot's assets: id → content fingerprint.",
+          "type": "object"
+        },
+        "at": {
+          "$ref": "#/$defs/Rational"
+        },
+        "layers": {
+          "description": "The selection, as the request gave it (normalised here).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "maxSide": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "planJson": {
+          "description": "The plan at `at` exactly as `eval.frame` answers it (its compact JSON).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "planJson",
+        "assets",
+        "maxSide"
+      ],
+      "type": "object"
+    },
+    "PreviewFramesParams": {
+      "additionalProperties": false,
+      "description": "`media.previewFrames` v1: frames of `timeline` at each time of `at`, each into the cache\nentry `out/<keys[i]>/`.",
+      "properties": {
+        "at": {
+          "description": "Distinct timeline times in seconds (not negative), 1 to [`PREVIEW_MAX_TIMES`] of them.",
+          "items": {
+            "$ref": "#/$defs/Rational"
+          },
+          "type": "array"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "keys": {
+          "description": "The cache key of each frame, in `at` order, as the host planned it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "layers": {
+          "description": "Draw these items alone on transparent black (sorted, distinct, 1 to\n[`PREVIEW_MAX_LAYERS`]); every layer when absent. Top-level layers only: an item inside a\nnested timeline is not selectable (select its group item instead). A video layer's\nstraight-alpha raster clips where its source is out of gamut (RGB above 1.0).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "maxSide": {
+          "description": "The longest side drawn, 1 to [`PREVIEW_MAX_SIDE`]: the timeline's resolution fitted\ninside, never enlarged ([`preview_size`]).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "planSamples": {
+          "default": [],
+          "description": "One sample per time, as `media.look`'s: `prepare` hands them to the worker as\n`extra.planSamples`; a submitter leaves them out.",
+          "items": {
+            "$ref": "#/$defs/PlanSample"
+          },
+          "type": "array"
+        },
+        "projectId": {
+          "description": "The project, branch and rev the host planned from (the kind's `dedupe` and `prepare`).",
+          "type": "string"
+        },
+        "rev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "timeline": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "timeline",
+        "at",
+        "maxSide",
+        "keys"
+      ],
+      "type": "object"
+    },
+    "PreviewFramesResult": {
+      "description": "What `media.previewFrames` v1 answers.",
+      "properties": {
+        "adapter": {
+          "$ref": "#/$defs/GpuAdapter"
+        },
+        "frames": {
+          "description": "In `at` order.",
+          "items": {
+            "$ref": "#/$defs/PreviewFrame"
+          },
+          "type": "array"
+        },
+        "skipped": {
+          "description": "Every frame's, in `at` order (the selected layers' only, for a layer-only render).",
+          "items": {
+            "$ref": "#/$defs/LookSkipped"
+          },
+          "type": "array"
+        },
+        "stats": {
+          "$ref": "#/$defs/LookStats"
+        }
+      },
+      "required": [
+        "frames",
+        "skipped",
+        "adapter",
+        "stats"
+      ],
+      "type": "object"
+    },
     "PreviewStats": {
       "type": "object"
     },
@@ -21166,10 +22176,13 @@
     },
     "ReviewHead": {
       "additionalProperties": false,
-      "description": "A branch head as a review plan saw it: the branch id, its head seq and the `txHash` of the\nrecord there (absent at a root's start), so a rewind to the same seq is told apart (plan 5E\nDecision 9).",
+      "description": "A branch head as a review plan saw it: the branch id, its head seq and the `txHash` of the\nrecord there (absent at a root's start), so a rewind to the same seq is told apart (plan 5E\nDecision 9); `generation`: the branch's generation, read in the plan's own transaction, so\na merge or drop of what the plan listed can pin it (`MergeReq`/`DropReq`\n`sourceGeneration`, #355). Always set by `review_plan`.",
       "properties": {
         "branch": {
           "type": "string"
+        },
+        "generation": {
+          "$ref": "#/$defs/Generation"
         },
         "hash": {
           "type": "string"
@@ -23988,7 +25001,7 @@
       "type": "object"
     },
     "TextLayout": {
-      "description": "A measured layout, all lengths in 1/64 px. `width` is the widest line's ink, `height` the\nlines' total advance. `overflow` is set when a line's ink box reaches outside\n`0..max_width` (on either side) or there are more lines than `max_lines`. `missing` lists the code points no face maps (ascending);\n`faces` the sha256s whose glyphs the layout uses, in request order.",
+      "description": "A measured layout, all lengths in 1/64 px. `width` is the widest line's ink, `height` the\nlines' total advance. `overflow` is set when a line's ink box reaches outside\n`0..max_width` (on either side) or there are more lines than `max_lines`. `missing` lists the code points no face maps (ascending);\n`faces` the sha256s whose glyphs the layout uses, in request order.\n\nA text with more lines than `max_lines` is laid out to `max_lines + 1` lines only: the\nwords after them are not laid out (each a zero box at `x` 0 on line `lines.len()`, one past\nthe last), and `width`, `height`, `missing` and `faces` are those of the lines laid out.",
       "properties": {
         "faces": {
           "items": {

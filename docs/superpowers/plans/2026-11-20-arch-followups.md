@@ -37,3 +37,44 @@ Not in this stream: #331 (changes the `fin` contract; owner question), #337 (Win
 - [ ] **Step 1 (failing test).** In `agent-rules.test.ts`, a `ChainProjects` whose `resolveBranch` counts its calls: `project.list` under `deny * where branch review` and `snapshot.get` without a branch resolve nothing; `allow ** where branch review` alone on a checkpoint resolves nothing; `deny checkpoint where branch review` on `snapshot.get {branch: br2}` resolves nothing; `deny * where branch review` with a branch that does not resolve resolves no reference and allows; on `branch: review` it is still `RULE_DENIED`; a `bytesOver` rule that does not match the name never calls `sizeOf`.
 - [ ] **Step 2.** Implement (a); run the rules tests, `pnpm --filter finisherd typecheck`.
 - [ ] **Step 3.** Design note in the agent spec; full set before landing.
+
+---
+
+## Task 2: a resumed conversation keeps each call's own result (#334)
+
+**Problem.** `historyFromNodes` (`apps/finisherd/src/agent/builtin/loop-history.ts`) kept tool results in a map keyed by the provider call id and wrote tool messages only at the run's next prompt, steer, summary or end. `uniqueIds` makes ids unique within one reply only, so two replies of one run calling `c1` both got the second result in the rebuild while the live conversation had each its own. #324 fixed the same case for frames.
+
+**Files.** `apps/finisherd/src/agent/builtin/loop-history.ts`; test `apps/finisherd/test/agent-builtin-images.test.ts` (`nodesOf` stores call ids as the runtime does; the reused-id describe); agent spec §3 (Resume) design note.
+
+**Open design points** (recommendation first):
+
+1. **How a result finds its call.** (a) *Recommended:* the newest slot with its provider id that has no result and is not locally answered, as frames bind. (b) Key results by (reply ordinal, id): the node does not carry the reply.
+   - Decided (design review, 2026-11-20): a result binds to its call by the stored `callId` (toolCall and toolResult nodes both carry the runtime's per-call ULID, `store.ts` appendNode requires it); when either node lacks one, the newest slot with its provider id in the result's own run that has no result and is not locally answered. The `results` map goes; `Slot` gains `callId?` and `result?`; write uses `content ?? result ?? INTERRUPTED_RESULT`; a result with no slot is dropped. Frames keep "newest slot with the id" (the notice has no callId and follows its result); one shared newest-first slot walker with a predicate serves both. (a) alone is ordering-dependent; (b) needs a reply ordinal the node lacks.
+   - Tests (real loop two replies both `c1` -> rebuild equals live third request; pure nodes with distinct callIds; pure nodes without callId (fallback); first c1 interrupted + later run c1 answered; #324 frames test still passes. `nodesOf` sets callId per toolStarted, reused on toolCompleted.)
+   - Out of scope: renderResult's cut note names only the provider id (ambiguous on reuse; live and rebuild agree).
+
+- [x] **Step 1 (failing test).** The live loop with two replies calling `c1` (the rebuild equals the third request's messages); pure nodes with call ids, an interrupted call before a later run's answered one; the #324 test without call ids also checks each result.
+- [x] **Step 2.** Implement; history, loop and compaction tests pass (85).
+- [ ] **Step 3.** Full set, review, land.
+
+---
+
+## Task 3: plugin data of ended holders, removed at the start only (#336)
+
+**Problem.** Since #310 an ended holder's `pluginData` is refused at once but removed only by the start's sweep (`plugins/host/plugin-data.ts` `sweepHolderData`, from `processes.ts` `sweepOnce`); a server that runs for weeks keeps every ended session tree's and MCP credential's data until it restarts. To decide: a runtime removal, a periodic quiesced sweep, or a size report in `plugin.list`.
+
+**Files.** `apps/finisherd/src/plugins/host/plugin-data.ts` (`sweepHolderData`'s report, `sweepReport`), `processes.ts` (*parked file: one changed call and its import*), tests `apps/finisherd/test/plugins-data.test.ts`, `plugins-authority.test.ts`; plugins spec §5.1.
+
+**Open design points** (recommendation first): (a) runtime removal once every process granted the holder has exited (a per-process grant record); (b) a periodic quiesced sweep; (c) a size report in `plugin.list`; (d) keep start-only removal, accept the cost, log what the start removes.
+
+- Decided (design review, 2026-11-20): (d) keep start-only removal; the cost is accepted and the start logs what its sweep freed (`removed N plugin data directories of ended holders (X MiB)`; Codex review: logged as a warning, since the server's log adapter turns `info` into `debug` and `main.ts` is a parked file at its cap; names counted as raw bytes). (a) is the per-process grant record built and removed in #310's fourth review round; (b) cannot prove no plugin process exists (an abandoned worker, one the watchdog has not killed yet) and needs a dispatch hold in the engine; (c) widens `plugin.list` for an unmeasured cost. Bounded: only plugins granted `fs pluginData`, only session/credential holders; a restart frees it. Reopen only on measured evidence, as a quiesced design with an engine-level proof that no plugin process exists. No escalation (D53 fixes the keying, not the lifetime).
+
+- [x] **Step 1 (failing test).** The sweep reports `(2, 35)` (30 off Linux) for two ended holders' directories of 10 and 20 bytes and, on Linux, 5 bytes under a name that is not UTF-8, not a kept `owner` or live holder, not a linked file outside; nothing removed, or an unknown view, reports nothing; an unremovable holder is not counted; the host's `register` logs the line once and `watch` does not again.
+- [x] **Step 2.** Implement; plugin data, authority and host family tests pass (57).
+- [ ] **Step 3.** Full set, review, land; close #336 as decided.
+
+---
+
+## Task 4: `agent.providers` reports a `managed` basis (#333) — blocked
+
+- Decided (design review, 2026-11-20): defer, no code now. Spec §10 (Design 2026-11-19, #324) already records "a `managed` field in `agent.providers` would be a contracts change, left to the cloud work"; doing it now widens a public contract beyond the spec. Shape stays open until the hosted gateway exists (status is per project, agent.providers server-wide). LocalModelGateway yields only userKey|none, which keySet/projects express. Candidate: `openrouter.basis?: "userKey"|"managed"|"none"` (optional, additive); touch points contracts agent.ts L468-475, agent/admin.ts providers(), agent/console.ts L464-475. Blocked on the cloud work.

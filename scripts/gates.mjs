@@ -8,6 +8,8 @@ export const steps = [
   ["node", ["scripts/check-action-pins.mjs"]],
   // Every workspace member with tests is run by some `cargo test` line of ci.yml (audit XCUT-3).
   ["node", ["scripts/check-ci-tests.mjs"]],
+  // Every fuzz target has its nightly step, lockfile fetch and crash printout (6B-2 Task 8).
+  ["node", ["scripts/check-fuzz-targets.mjs"]],
   ["node", ["scripts/check-js-licenses.mjs"]],
   ["node", ["scripts/check-font-catalog.mjs"]],
   ["node", ["scripts/check-eval-floats.mjs"]],
@@ -16,6 +18,8 @@ export const steps = [
   // Conventional Commits subjects and no `wip` commit in the commits not yet landed (audit XCUT-12, D7).
   ["node", ["scripts/check-commit-messages.mjs"]],
   ["node", ["scripts/check-wasm-deps.mjs"]],
+  // Neither Lottie renderer, nor the T2 corpus, moves without a new T2 run (6F Decision 21).
+  ["node", ["scripts/check-lottie-pair.mjs"]],
   ["node", ["scripts/check-generated-types.mjs"]],
   // The exported command registry (7B Decision 1): regenerated with `fin schema --registry`.
   ["node", ["scripts/check-registry.mjs"]],
@@ -48,6 +52,10 @@ export const steps = [
   // at the upstream commit, nothing unpublished shipped. Ages are check-model-age.mjs (network).
   ["node", ["scripts/check-model-pins.mjs"]],
   ["node", ["scripts/check-crate-deps.mjs"]],
+  // No H.264 or HEVC code in Finisher's Rust (6B-2 OD1); the shipped binaries are check-release-binaries.mjs's (CI).
+  ["node", ["scripts/check-royalty-free.mjs"]],
+  // The trimmed cros-codecs copy is the trim script's output plus the listed patches, with no H.264/HEVC/VP8 (6B-2 Task 2).
+  ["node", ["scripts/check-cros-codecs-trim.mjs"]],
   // No zeno/std in the caption raster's closure, no unlisted SIMD feature in the layer rasters (6D Task 1).
   ["node", ["scripts/check-media-features.mjs"]],
   ["node", ["scripts/check-clippy-config.mjs"]],
@@ -64,6 +72,12 @@ export const steps = [
   ["cargo", ["build", "-q", "-p", "fin-speech", "--target", "wasm32-unknown-unknown"]],
   // The compositor builds for the browser too (spec §5.3); 6A checks it, fin-wasm (6F) links it.
   ["cargo", ["check", "-q", "-p", "fin-compositor", "--features", "reference", "--target", "wasm32-unknown-unknown"]],
+  // The browser's engine (6F Decision 2): the render-worker build and the import-free worklet build.
+  ["cargo", ["build", "-q", "-p", "fin-wasm", "--target", "wasm32-unknown-unknown"]],
+  ["cargo", ["build", "-q", "-p", "fin-wasm", "--target", "wasm32-unknown-unknown", "--no-default-features", "--features", "worklet"]],
+  // Lints for both feature sets (the browser's code is only compiled on wasm32).
+  ["cargo", ["clippy", "-q", "-p", "fin-wasm", "--target", "wasm32-unknown-unknown", "--", "-D", "warnings"]],
+  ["cargo", ["clippy", "-q", "-p", "fin-wasm", "--target", "wasm32-unknown-unknown", "--no-default-features", "--features", "worklet", "--", "-D", "warnings"]],
   // Eval fixtures (7H Task 2): permissive licences with URL and read date, task refs pinned, no media in the tree.
   ["node", ["scripts/check-eval-fixtures.mjs"]],
 ];

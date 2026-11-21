@@ -52,6 +52,8 @@ pub struct Run {
     pub early: Vec<String>,
     /// Each `progress` message's phase, in order.
     pub phases: Vec<Option<String>>,
+    /// Each failed item's whole error, in order (`Ev::ItemFailed` keeps the code).
+    pub item_errors: Vec<(String, JobError)>,
     pub end: End,
 }
 
@@ -175,7 +177,7 @@ impl Proc {
     }
 
     /// The next message other than `alive`, or `None` when the process ended.
-    fn recv(&mut self) -> Option<WorkerMsg> {
+    pub fn recv(&mut self) -> Option<WorkerMsg> {
         loop {
             match self.lines.recv_timeout(WAIT) {
                 Ok(line) => match self.decode(&line) {
@@ -225,6 +227,7 @@ impl Proc {
         let mut events = Vec::new();
         let mut early = Vec::new();
         let mut phases = Vec::new();
+        let mut item_errors = Vec::new();
         let end = loop {
             let Some(msg) = self.recv() else {
                 break End::Died(self.wait());
@@ -234,7 +237,10 @@ impl Proc {
                 WorkerMsg::Item {
                     item, value, error, ..
                 } => events.push(match error {
-                    Some(e) => Ev::ItemFailed(item, e.code),
+                    Some(e) => {
+                        item_errors.push((item.clone(), e.clone()));
+                        Ev::ItemFailed(item, e.code)
+                    }
                     None => Ev::Item(item, value),
                 }),
                 WorkerMsg::Progress(p) => {
@@ -273,6 +279,7 @@ impl Proc {
             events,
             early,
             phases,
+            item_errors,
             end,
         }
     }

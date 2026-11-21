@@ -84,8 +84,11 @@ describe("recordOf reads only READ_NODE_KINDS", () => {
     mkdirSync(dir, { recursive: true });
     const d = new DatabaseSync(join(dir, "control.db"));
     for (const [table, cols] of Object.entries(READ_COLUMNS)) d.exec(`CREATE TABLE ${table} (${cols.map((c) => `"${c}"`).join(", ")})`);
-    const kinds = [...READ_NODE_KINDS, "message", "thinking", "notice", "something-new"];
+    const kinds = [...READ_NODE_KINDS.filter((k) => k !== "notice"), "message", "thinking", "something-new"];
     kinds.forEach((kind, i) => d.prepare("INSERT INTO nodes (sessionId, seq, kind, callId, payload, blobRef) VALUES ('s1', ?, ?, NULL, '{}', NULL)").run(i + 1, kind));
+    // Notices: only Claude Code's refusing `rateLimit` is kept, as its name; its details are not.
+    const notices = [{}, { retry: { code: "PROVIDER_OVERLOADED" } }, { rateLimit: { status: "allowed_warning" } }, { rateLimit: { status: "rejected", window: "five_hour" } }];
+    notices.forEach((p, i) => d.prepare("INSERT INTO nodes (sessionId, seq, kind, callId, payload, blobRef) VALUES ('s1', ?, 'notice', NULL, ?, NULL)").run(100 + i, JSON.stringify(p)));
     d.prepare("INSERT INTO nodes (sessionId, seq, kind, callId, payload, blobRef) VALUES ('s2', 1, 'usage', NULL, '{}', NULL)").run();
     d.close();
     const view: SessionView = {
@@ -94,5 +97,6 @@ describe("recordOf reads only READ_NODE_KINDS", () => {
     };
     const r = recordOf(view, dir);
     expect(r.nodes.map((n) => n.kind)).toEqual([...READ_NODE_KINDS]);
+    expect(r.nodes.at(-1)).toEqual({ seq: 103, kind: "notice", code: "rateLimit" });
   });
 });

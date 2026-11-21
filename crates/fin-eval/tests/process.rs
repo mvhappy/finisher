@@ -1,7 +1,10 @@
 //! Process metrics from the run record (plan 7H Decisions 9, 10, 14, 15): counts and codes read
 //! from what `packages/eval/src/record.ts` takes out of the eval server's `control.db`.
 
-use fin_eval::process::{INFRA_CODES, RunRecord, process, status};
+use fin_eval::process::{
+    CODEX_PLAN_LIMIT_CODE, INFRA_CODES, PLAN_LIMIT_CODES, PLAN_LIMIT_NOTICE, RunRecord, process,
+    status,
+};
 use fin_eval::task::ResultStatus;
 use serde_json::{Value, json};
 
@@ -332,4 +335,51 @@ fn budget_stop_is_a_closed_list_of_cap_codes() {
         );
     }
     assert!(!process(&record(&base()), true).budget_stop);
+}
+
+#[test]
+fn plan_limit_is_infra_and_flagged() {
+    // Task 8: a plan or rate limit stops that CLI; its result is infra, never a task failure.
+    assert_eq!(
+        PLAN_LIMIT_CODES,
+        ["PROVIDER_RATE_LIMITED", CODEX_PLAN_LIMIT_CODE]
+    );
+    for code in PLAN_LIMIT_CODES {
+        let mut v = base();
+        v["runs"][0]["stopReason"] = json!(code);
+        let r = record(&v);
+        assert_eq!(status(&r), ResultStatus::Infra, "{code} as a run's stop");
+        assert!(process(&r, false).plan_limit, "{code} as a run's stop");
+        let mut v = base();
+        v["session"]["status"] = json!("interrupted");
+        v["session"]["statusReason"] = json!(code);
+        let r = record(&v);
+        assert_eq!(
+            status(&r),
+            ResultStatus::Infra,
+            "{code} as the session's reason"
+        );
+        assert!(process(&r, false).plan_limit);
+    }
+    // Claude Code's refusing `rateLimit` notice (`record.ts` keeps only those), whatever the end.
+    let r = with_nodes(json!([
+        { "seq": 1, "kind": "usage" },
+        { "seq": 2, "kind": "notice", "code": PLAN_LIMIT_NOTICE }
+    ]));
+    assert_eq!(status(&r), ResultStatus::Infra);
+    assert!(process(&r, true).plan_limit);
+    // Not a plan limit: a clean end, another notice, a rate limit a run recovered from.
+    let r = with_nodes(json!([{ "seq": 1, "kind": "notice" }]));
+    assert_eq!(status(&r), ResultStatus::Ok);
+    assert!(!process(&r, true).plan_limit);
+    let mut v = base();
+    v["runs"] = json!([
+        { "seq": 1, "trigger": "prompt", "status": "completed", "startedAt": 1_000, "endedAt": 2_000, "stopReason": "PROVIDER_RATE_LIMITED" },
+        { "seq": 2, "trigger": "prompt", "status": "completed", "startedAt": 2_000, "endedAt": 4_000, "stopReason": "endTurn" }
+    ]);
+    assert_eq!(status(&record(&v)), ResultStatus::Ok);
+    assert!(!process(&record(&v), true).plan_limit);
+    // Serialised only when set, so earlier results read the same.
+    let p = serde_json::to_value(process(&record(&base()), true)).unwrap();
+    assert!(p.get("planLimit").is_none());
 }

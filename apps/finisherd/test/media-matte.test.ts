@@ -357,7 +357,7 @@ describe("the job", () => {
 type Project = Awaited<ReturnType<typeof project>>;
 
 /** The kind's `onSucceeded` over a real project, its `out/matte.mp4` the clip (no worker). */
-async function hook(opts: { txId: string; host?: unknown; out?: string; p?: Project; rerun?: boolean; projects?: Partial<Project["registry"]>; credentials?: Pick<Credentials, "isLive">; job?: string; branch?: string; author?: string; source?: string }) {
+async function hook(opts: { txId: string; host?: unknown; out?: string; p?: Project; rerun?: boolean; projects?: Partial<Project["registry"]>; credentials?: Pick<Credentials, "isLive">; job?: string; branch?: string; author?: string; source?: string; open?: () => Promise<unknown> }) {
   const serverData = mkdtempSync(join(work, "sd-"));
   const p = opts.p ?? (await project(serverData));
   const out = opts.out ?? media;
@@ -366,7 +366,7 @@ async function hook(opts: { txId: string; host?: unknown; out?: string; p?: Proj
     job: { id: opts.job ?? "jm1", params: params({ projectId: p.projectId, width: 160, height: 90, txId: opts.txId, branch: opts.branch ?? "main", ...(opts.source === undefined ? {} : { source: opts.source }), ...(opts.author === undefined ? {} : { author: opts.author }) }) },
     attempt: 1,
     host: opts.host === undefined ? host() : opts.host,
-    open: () => open(out, "r"),
+    open: opts.open ?? (() => open(out, "r")),
     result: { frames: FRAMES, width: 160, height: 90, codec: "av1", backend: "svt-av1" },
     items: new Map(),
     rerun: opts.rerun ?? false,
@@ -379,7 +379,7 @@ async function hook(opts: { txId: string; host?: unknown; out?: string; p?: Proj
         Effect.catch((e: FinError) => Effect.succeed({ error: e })),
       ),
     );
-  const path = contentPath(out);
+  const path = existsSync(out) ? contentPath(out) : "";
   return { p, run, path, file: join(p.dir, path), txFile: join(p.dir, "assets", `matte-${opts.txId}.mp4`) };
 }
 
@@ -437,6 +437,59 @@ describe("onSucceeded", () => {
     const bob = await hook({ txId: "txa1", p, author: "bob", out: media2, job: "jm3" });
     expect((await bob.run()).error).toMatchObject({ code: "IDEM_KEY_REUSED", details: { author: "ann", requestedAuthor: "bob" } });
   }, 120_000);
+
+  describe("a matte file in assets/ is never removed on a replay's word alone (#363)", () => {
+    test("a copy that fails part-way removes its temp file", async () => {
+      // A handle whose second read fails: the temp file exists by then.
+      let reads = 0;
+      const failing = async () => ({
+        stat: async () => ({ size: 3 << 20 }),
+        read: async (buf: Buffer, off: number, len: number) => {
+          if (++reads > 1) throw Object.assign(new Error("read failed"), { code: "EIO" });
+          buf.fill(1, off, off + len);
+          return { bytesRead: len, buffer: buf };
+        },
+        close: async () => undefined,
+      });
+      const { p, run } = await hook({ txId: "txf1", open: failing });
+      expect((await run()).error).toBeDefined();
+      expect(reads, "the copy had started").toBe(2);
+      const assets = join(p.dir, "assets");
+      expect(existsSync(assets) ? readdirSync(assets) : [], "no temp file left").toEqual([]);
+    }, 120_000);
+
+    /** The replay never reads `out/` (no re-placement): its file is not looked at. */
+    let opened = 0;
+    const untouched = async () => {
+      opened++;
+      throw new Error("the replay opened out/matte.mp4");
+    };
+
+    test("a replay answered by its own record keeps its file, though the record's add was undone", async () => {
+      const { p, run, file } = await hook({ txId: "txu1", author: "test" });
+      const first = (await run()).value!;
+      await p.engine.undo(JSON.stringify({ txId: "u1", author: "test", branch: "main" }));
+      expect(await mattes(p), "the matte is undone on main").toHaveLength(0);
+      opened = 0;
+      const again = await hook({ txId: "txu1", p, rerun: true, job: "jb", author: "test", open: untouched });
+      expect((await again.run()).value).toMatchObject({ path: first.path, rev: first.rev });
+      expect(opened).toBe(0);
+      expect(existsSync(file), "the record's file stays for a redo").toBe(true);
+    }, 120_000);
+
+    test("a replay refused for another branch keeps the same bytes' file, whose record was undone", async () => {
+      const { p, run, file } = await hook({ txId: "txu2", author: "test" });
+      const first = (await run()).value!;
+      await p.engine.undo(JSON.stringify({ txId: "u2", author: "test", branch: "main" }));
+      expect(await mattes(p), "the matte is undone on main").toHaveLength(0);
+      const feature = (JSON.parse(await p.engine.branchCreate(JSON.stringify({ txId: "b1", author: "test", name: "feature", from: "main" }))) as { branch: { id: string } }).branch.id;
+      opened = 0;
+      const replay = await hook({ txId: "txu2", p, rerun: true, job: "jb", author: "test", branch: feature, open: untouched });
+      expect((await replay.run()).error).toMatchObject({ code: "IDEM_KEY_REUSED", details: { txId: "txu2", rev: first.rev } });
+      expect(opened).toBe(0);
+      expect(existsSync(file)).toBe(true);
+    }, 120_000);
+  });
 
   test("a job without a caller is refused, never committed under an open guard", async () => {
     const { p, run } = await hook({ txId: "txc0", host: null });

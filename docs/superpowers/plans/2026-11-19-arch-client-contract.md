@@ -546,3 +546,134 @@ sub-project 9 plan whether plugin surfaces receive `ClientContext`.
   owner decision; agent-runtime spec (prompt payload rows, the block beside hook context); arch
   §17 note; plugins spec ~562 a pointer.
 - [ ] **4.5 Verify.** Contracts and finisherd agent tests, typecheck, gates, the full set.
+
+## Task 6 (#347, follow-up of #320): the op stream after a rebuild, and a commit's notice lost to the sliding hub
+
+**Today.** The stream loop shared by `ops.subscribe` and `patches.subscribe` (`apps/finisherd/src/op-stream.ts`)
+tracks the generation it accounts for as `known: {incarnation, n?}`. A rebuild's ending produces
+`{incarnation}` without `n` (`hubs.ts` `Ending.produces`), and `sameAs(g, known)` with `n` undefined
+accepts every generation of that incarnation: after the rebuild marker passes, a later rewind whose
+marker is still pending lets a record (or a patch) of the new history through against revs reported
+under the old one. Separately, the hub is a sliding `PubSub` (`Channel`, capacity per hub): older
+items (a retried commit's republished record, a duplicate) can push out the last commit's notice,
+`look` drops the survivors as duplicates (`rev <= last`), and the subscriber waits with that rev in
+the log until another commit. The hub already numbers every publication (`Stamped.n`, `gapless`,
+used by `project.events` to end on a lost item).
+
+### Open design points (recommendations; decided by the design review)
+
+- **R-1 After a rebuild.** (a) When an ending without `n` passes, force a log read (`fillTo` to the
+  head, or a sentinel "read now") and take `n` from that read's generation (`take`: `known.n`
+  undefined and the same incarnation → `known = read.generation`); until then live records of that
+  incarnation are not delivered directly but read from the log (as with a generation not yet
+  accounted for). (b) Have the store's rebuild ending carry the new generation's `n` (fin-node event
+  payload): exact, but touches the engine event and every producer. *Recommend (a)*: confined to
+  the loop.
+- **R-2 A lost notice.** (a) Track publication numbers with `gapless` per subscriber; when an item
+  shows a gap (`lost(item)`), read the log from `last` to the head (a fill with an open target,
+  cleared when a page brings nothing new) instead of trusting the survivors; (b) on a run of only
+  duplicates, read the head. *Recommend (a)*: exact, the counter exists, and a gap is the only way a
+  notice is lost.
+- **R-3 Parity.** Both changes are in the shared loop, so `ops.subscribe` changes too: it reads the log
+  after a rebuild and after a gap where it trusted the hub before. *Recommend*: accept (both are
+  correctness fixes; the extra reads are rare).
+- **R-4 Tests.** Fake hub/engine tests for each (`test/op-stream.test.ts` style): a rebuild then a
+  pending rewind no longer lets a new-history record through; a burst of old duplicates that
+  evicts the last notice still delivers that rev without another commit; both for ops and patches.
+
+### Decisions (design review, 2026-11-20)
+
+- **R-1** Decided (design review, 2026-11-20): (a) as a lazy pin. "Unpinned" is `known.n` absent (only
+  after a rebuild ending passed). While unpinned no record is sent from the hub (`look` only raises
+  `fillTo`), and the first log read of the same incarnation sets `known` to its generation (`take`),
+  even an empty one; a rewind marker pins as before. Nothing is sent while unpinned.
+- **R-2** Decided (design review, 2026-11-20): `gapless` per subscriber (made right after subscribing);
+  an item that shows a gap marks the subscriber `behind`; once its inbox is empty and no page is held,
+  it reads the head (on the engine open now, never reopening) and fills to it when it is past `last`.
+- **R-3** Decided (design review, 2026-11-20): both sources change (`ops.subscribe` too): the same
+  records in the same order; the bug case now ends with `GENERATION` before the wrong record, and a
+  lost rev arrives without another commit.
+- **R-4** Decided (design review, 2026-11-20): tests for both cases on ops and patches, plus guards (a
+  pinned read does not end a healthy subscriber; a gap with nothing new costs no page read).
+
+### Steps
+
+- [x] **6.1 Tests first** (`test/op-stream.test.ts`, `test/patch-stream-loop.test.ts`).
+- [x] **6.2 `op-stream.ts`** only (`hubs.ts` unchanged).
+- [x] **6.3 Spec**: control-plane §9, the #320 design bullet.
+- [ ] **6.4 Verify**: finisherd tests, the full set.
+
+## Task 7 (#366, follow-up of #346): a patch page starts from the previous page's end state
+
+**Today.** `Store::patches_page_at(branch, after, limit, max_bytes)` (`crates/fin-store/src/patches_at.rs`)
+rebuilds its start state with `self.project_at(&id, after)` on every call (rewound from the head's
+state or replayed from the nearest snapshot, up to `SNAPSHOT_EVERY` = 200 replays). A live read
+starts one record behind the head (cheap); a deep catch-up cut by `max_bytes` rebuilds the start
+state again for every page. After the page the loop holds the end state (`project`, `flat`) and drops
+it. The store runs short calls on the libuv pool (`fin-node` `engine.rs` `with_store`, under the
+engine's state mutex), so calls of one engine are serialized but may run on different threads.
+`crates/fin-store/src/lib.rs` (the `Store` struct) is on a parked branch (additive edits only); the
+one construction site is `open.rs` (not parked); `import/mod.rs` destructures `Store`.
+
+### Open design points (recommendations)
+
+- **K-1 Where the end state lives.** (a) A `Store` field `patch_end: RefCell<Option<PageEnd>>`
+  (`PageEnd {branch_id, rev, generation, project, flat}`), set at the end of each non-empty page,
+  read at the start of the next; two additive lines in `lib.rs`, one in `open.rs`, and the
+  `import/mod.rs` destructure; (b) a process-wide `static Mutex<Vec<PageEnd>>` LRU in
+  `patches_at.rs` keyed also by `db_path` (no `lib.rs` edit, but a global cache outliving stores);
+  (c) a `thread_local!` (split across the libuv pool's threads: misses and N copies). *Recommend (a)*.
+- **K-2 When it may be used.** Only when `after == end.rev`, the branch id is the same and the
+  generation read at the start of this call's transaction equals `end.generation` (incarnation and
+  `n`): within one generation the state after a rev of a branch's lineage is fixed (a rewind, an
+  import replacing records or a rebuild bumps it). Otherwise `project_at` as today, and the entry is
+  replaced at the end. *Recommend*; also drop it on any write that bumps the generation (not needed:
+  the generation check covers it) and keep it for one branch only (the subscribed one; several
+  branches' subscribers would thrash: acceptable, or one entry per branch, capped at 4?).
+- **K-3 Memory.** One `Project` (plus its flat map) per store, or per branch with a cap. *Recommend*
+  one per branch, at most 4 (an LRU `Vec`), so two subscribed branches do not evict each other.
+- **K-4 Tests.** A store test: two consecutive pages, the second never calls `project_at` (a counter
+  in a test hook, or a timing-free proof: damage a snapshot row / an inverse the rebuild would need
+  after the first page, and the second page still answers); a page after a rewind (generation bump)
+  rebuilds and equals `between` of `project_at` states; an entry for another branch is not used.
+
+### Decisions (design review, 2026-11-20)
+
+- **K-1** Decided (design review, 2026-11-20): (a), a private `Store` field `patch_ends:
+  RefCell<patches_at::PageEnds>` (a list, not one `Option`): (b) outlives stores and (c) splits
+  across the libuv pool; calls are serialized under the engine's state mutex, so a `RefCell` is
+  enough. `lib.rs` gets the field and its doc, `open.rs` its init; `import/mod.rs` ends its
+  destructure with `..` (no edit), fin-node is unchanged.
+- **K-2** Decided (design review, 2026-11-20): a hit needs the same branch id, `after == end.rev`, the
+  generation read at the start of the call's transaction equal to the entry's, and the txHash at
+  `after` on the lineage equal to the one stored with the entry (a vanished row then misses and
+  `project_at` answers as today; it also guards a path that forgets to bump). A hit takes the entry
+  out (no clone); an entry is stored only for a non-empty page that ends below the head (at the head
+  `project_at` is a clone). Checked: every `DELETE FROM txs` records a rewind; rebuilds and restored
+  backups mint a new incarnation; nothing replaces a record in place. On a hit, damage at or below
+  `after` is not reported for that page (its records are not decoded again; documented).
+- **K-3** Decided (design review, 2026-11-20): at most 4 entries per store across branches, keyed
+  `(branch id, rev)`, oldest evicted (tighter than the issue's "one per open branch": two catch-ups on
+  one branch do not thrash, and the bound does not grow with branches). A page that reaches the head it sees keeps none.
+- **K-4** Decided (design review, 2026-11-20): no test hook; proved by damage below the end rev, which
+  only a rebuild reads: a hit; take-on-hit; a generation bump misses; a changed txHash misses;
+  another branch misses; a `max_bytes` catch-up over ≥ 3 pages equals one uncut page; a page reaching
+  the head stores nothing.
+
+### Steps
+
+- [x] **7.1 Tests first** (`crates/fin-store/tests/patches_at.rs`).
+- [x] **7.2** `patches_at.rs` (`PageEnd`, `PageEnds` with `take`/`put`, the lookup and store),
+  `lib.rs` (the field), `open.rs` (its init).
+- [x] **7.3 Spec**: control-plane §9, the #346 sentence "Start-state reuse across pages is not built".
+- **Review (2026-11-20, Codex, two rounds).** The head is refreshed fallibly (`head_of` answered the
+  cached head on a read error); an end state replayed across a snapshot of the lineage is not kept
+  (a seeded `.fsnap` is trusted where the log's replay may differ, so another reader's first page
+  could start from a state its snapshot never had); that guard was withdrawn after round 3 showed it
+  partial (K-5). Damage at the cursor on a hit: accepted.
+- **K-5** Decided (design review, 2026-11-20): a seed that disagrees with its log is a store `verify`
+  fails (`replay_matches_live`), and there the cold path has no single state per rev either
+  (`state_near_head` flips between rewind and replay as the head moves): kept end states stay the
+  replay's, documented on the method and in the spec; no snapshot-crossing guard (it cost healthy
+  stores an end state at every multiple of 200 and was partial). Seeded-rebuild checking: follow-up issue.
+- [ ] **7.4 Verify**: `cargo test -p fin-store`, clippy, fin-node compile, gates, the full set.

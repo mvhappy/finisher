@@ -59,7 +59,8 @@ impl Fake {
         let mut r = json!({"thread": self.view(rec, with_turns),
             "model": rec["model"], "modelProvider": "openai", "serviceTier": null,
             "cwd": cwd, "instructionSources": self.instruction_sources(&PathBuf::from(cwd)),
-            "approvalPolicy": rec["approvalPolicy"], "approvalsReviewer": rec["approvalsReviewer"],
+            "approvalPolicy": rec["approvalPolicy"],
+            "approvalsReviewer": self.script.force_reviewer.as_ref().map_or_else(|| rec["approvalsReviewer"].clone(), |r| json!(r)),
             "sandbox": threads::sandbox_policy(&rec["sandboxMode"]), "reasoningEffort": null});
         if !with_turns {
             r["disabledPluginIds"] = json!([]);

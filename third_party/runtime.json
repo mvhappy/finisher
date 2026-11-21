@@ -36,7 +36,7 @@
       "files": ["d3d11.dll", "dxgi.dll"],
       "provider": "os",
       "license": "Windows OS component",
-      "note": "The D3D11 device a Media Foundation decoder or encoder gets on the compositor's adapter (6B-1 Task 6, fin-codecs `mf/sys/d3d.rs`) and DXGI's adapter list. Linked through the `windows` crate (part of every Windows 11 edition), never loaded by name."
+      "note": "The D3D11 device a Media Foundation decoder or encoder gets on the compositor's adapter (6B-1 Task 6, fin-codecs `mf/sys/d3d.rs`) and DXGI's adapter list; from 6B-2 also the D3D11 video device of the VP9 and AV1 D3D11VA decoders (fin-codecs `d3d11va`, OD15; no new file: `ID3D11VideoDevice` is part of `d3d11.dll`). Linked through the `windows` crate (part of every Windows 11 edition), never loaded by name."
     },
     {
       "name": "Microsoft MFTs",

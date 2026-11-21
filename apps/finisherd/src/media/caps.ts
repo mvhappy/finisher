@@ -29,10 +29,12 @@
 //   worker spawned with the pin, and a re-pin under the load that made the first answer
 //   provisional is the race re-check SF1 removed. Only while the run has no pin (the first answer
 //   had nothing pinnable, e.g. a software GPU under load) does a re-probe's answer pin, as the
-//   run's first pin (6D merge review S1). Re-probes are the server's own jobs (`system`/`media`).
-//   Unless `FIN_GPU=software`, a look waits for
-//   the first answer before it is submitted (`pinFirst`, 6D review S1). A pin that stays missing
-//   through a media job's retries gets a notice and stays (SF1): never dropped for the run.
+//   run's first pin (6D merge review S1).
+// - Every probe, the first as well as a re-probe, is the server's own job (`system`/`media`),
+//   whoever asks: no caller owns it, and no session's mode refuses it.
+// - Unless `FIN_GPU=software`, a look waits for the first answer before it is submitted
+//   (`pinFirst`, 6D review S1). A pin that stays missing through a media job's retries gets a
+//   notice and stays (SF1): never dropped for the run.
 // - **Export quality** (6E Task 30): given `quality` (`encoder-quality.ts`), each answer kept is
 //   handed to it (it checks the hardware encoders without a current result), and every answer
 //   served carries each hardware encoder's `exportQuality` from the server's data; `requalify`
@@ -49,8 +51,12 @@ import type { MediaRpcDeps } from "./look.ts";
 import { BUDGETS } from "@finisher/contracts/budgets";
 
 const WAIT_MS = BUDGETS.serverWaitMs.capabilities;
-/** Whose a re-probe is: the server's own (review O2), as `proxy.ts`'s `MEDIA_SYSTEM_OWNER`. */
-const REPROBE_OWNER: JobOwner = { kind: "system", id: "media" };
+/**
+ * Whose a probe is: the server's own (review O2), as `proxy.ts`'s `MEDIA_SYSTEM_OWNER`, the first
+ * as well as a re-probe (7G Task 13 review): every concurrent caller shares it, so no caller owns
+ * it (none can cancel it for the others, and a session's mode never refuses it).
+ */
+const PROBE_OWNER: JobOwner = { kind: "system", id: "media" };
 
 /** How long a failed ask is kept: a call within it fails at once with the same error (O-c). */
 export const FAILED_KEEP_MS = 30_000;
@@ -242,11 +248,11 @@ export function mediaCapabilities(deps: {
       return exit;
     });
   /** The probe in flight (its callers share its current wait), else a new one. */
-  const probe = (owner: JobOwner): Promise<Exit.Exit<MediaCapabilities, FinError>> => {
+  const probe = (): Promise<Exit.Exit<MediaCapabilities, FinError>> => {
     if (inflight !== undefined) return inflight.wait;
     const flight: Flight = {
       seq: ++started,
-      wait: Effect.runPromiseExit(deps.engine.submit(owner, { kind: MEDIA_CAPABILITIES, params: {} })).then((submitted) =>
+      wait: Effect.runPromiseExit(deps.engine.submit(PROBE_OWNER, { kind: MEDIA_CAPABILITIES, params: {} })).then((submitted) =>
         Exit.isSuccess(submitted) ? watch(flight, submitted.value.id) : ended(flight, Exit.failCause(submitted.cause)),
       ),
     };
@@ -261,16 +267,16 @@ export function mediaCapabilities(deps: {
     reprobes++;
     cancel = schedule(() => {
       cancel = undefined;
-      if (!disposed) void probe(REPROBE_OWNER);
+      if (!disposed) void probe();
     }, ms);
   };
   const served = (a: MediaCapabilities): MediaCapabilities => (deps.quality === undefined ? a : deps.quality.annotate(a));
-  const raw = (owner: JobOwner): Effect.Effect<MediaCapabilities, FinError> =>
+  const raw = (): Effect.Effect<MediaCapabilities, FinError> =>
     Effect.suspend(() => {
       if (cached !== undefined) return Effect.succeed(cached);
       // Kept whether or not a timed-out job runs on: a call past the keep waits on that job.
       if (failed !== undefined && now() - failed.at < FAILED_KEEP_MS) return Effect.fail(failed.error);
-      return Effect.flatten(Effect.promise(() => probe(owner)));
+      return Effect.flatten(Effect.promise(() => probe()));
     });
   const adapterMissing = (wanted: string): void => {
     const operator = process.env.FIN_GPU_ADAPTER !== undefined;
@@ -287,10 +293,10 @@ export function mediaCapabilities(deps: {
     cancel?.();
     cancel = undefined;
   };
-  const ask = (owner: JobOwner): Effect.Effect<MediaCapabilities, FinError> => Effect.map(raw(owner), served);
-  const requalify = (owner: JobOwner): Effect.Effect<MediaCapabilities & { requalifying?: string }, FinError> =>
+  const ask = (): Effect.Effect<MediaCapabilities, FinError> => Effect.map(raw(), served);
+  const requalify = (): Effect.Effect<MediaCapabilities & { requalifying?: string }, FinError> =>
     Effect.gen(function* () {
-      const answer = yield* raw(owner);
+      const answer = yield* raw();
       const job = deps.quality === undefined ? undefined : yield* deps.quality.requalify(answer);
       return { ...served(answer), ...(job === undefined ? {} : { requalifying: job }) };
     });

@@ -16,8 +16,9 @@ use super::names::NameTable;
 /// (5E Task 4), `history.log` (review batch L), 6B-1's `media.cache.status|gc`,
 /// `asset.reprobe`, `media.proxy`, `media.proxy.status`, `media.thumbs` and `media.url`, 6C's
 /// `media.pcm`, `media.waveform` and `media.listen`, 6D's `media.matte.encode`, 6E's `media.render`
-/// and `media.templates`, and
-/// `agent.hooks.list` (7F Task 2).
+/// and `media.templates`, 6F's `media.previewFrames`, `media.svgVerdict` and `fonts.url`,
+/// `agent.hooks.list` (7F Task 2), 8C's model manager `models.list|fetch|watch|rm`,
+/// `agent.context` (7G Task 6) and `agent.note` (7G Task 7).
 pub static RPC_METHODS: NameTable = NameTable::new(
     "RPC_METHODS",
     &[
@@ -25,6 +26,8 @@ pub static RPC_METHODS: NameTable = NameTable::new(
         "agent.approval.answer",
         "agent.approval.list",
         "agent.approval.wait",
+        "agent.context",
+        "agent.guide",
         "agent.hooks.list",
         "agent.key.list",
         "agent.key.remove",
@@ -33,6 +36,7 @@ pub static RPC_METHODS: NameTable = NameTable::new(
         "agent.local.set",
         "agent.local.show",
         "agent.local.test",
+        "agent.note",
         "agent.project.trust",
         "agent.providers",
         "agent.rules.add",
@@ -95,6 +99,7 @@ pub static RPC_METHODS: NameTable = NameTable::new(
         "fonts.fetch",
         "fonts.plan",
         "fonts.status",
+        "fonts.url",
         "history.checkpoint",
         "history.cherryPick",
         "history.drop",
@@ -127,17 +132,24 @@ pub static RPC_METHODS: NameTable = NameTable::new(
         "media.cache.status",
         "media.capabilities",
         "media.listen",
+        "media.frames",
         "media.look",
         "media.matte.encode",
         "media.pcm",
+        "media.previewFrames",
         "media.probeDeep",
         "media.proxy",
         "media.proxy.status",
         "media.render",
+        "media.svgVerdict",
         "media.templates",
         "media.thumbs",
         "media.url",
         "media.waveform",
+        "models.fetch",
+        "models.list",
+        "models.rm",
+        "models.watch",
         "ops.subscribe",
         "patches.subscribe",
         "plugin.command.run",

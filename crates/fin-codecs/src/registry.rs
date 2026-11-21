@@ -18,6 +18,9 @@ use serde_json::json;
 use crate::config::{AdapterBinding, DecoderConfig, EncoderConfig, StreamDesc};
 use crate::hung::EncoderSession;
 pub use crate::hung::OpenToken;
+use crate::session_decode::{
+    DeadlineRule, DecoderFactory, DecoderHangs, DecoderSession, LocalDecoder, opens_in_session,
+};
 use crate::traits::{VideoDecoder, VideoEncoder};
 
 /// The candidates [`encoder_allowed`] let through, in order: only [`open_encoder`] makes one
@@ -42,6 +45,12 @@ pub trait DecoderBackend: Send + Sync {
     /// Decodes `s` (codec, profile and bit depth) on this machine.
     fn decodes(&self, s: &StreamDesc) -> bool;
     fn open(&self, cfg: &DecoderConfig) -> Result<Box<dyn VideoDecoder>, CoreError>;
+    /// Opens a decoder on a [`DecoderSession`]'s thread (6B-2 Decision 3a): a stateless
+    /// hardware decoder (`d3d11va`) is not `Send` and opens only here. Every other decoder
+    /// opens with [`Self::open`] (a session's fallback after a hang).
+    fn open_local(&self, cfg: &DecoderConfig) -> Result<Box<dyn LocalDecoder>, CoreError> {
+        self.open(cfg).map(|d| Box::new(d) as Box<dyn LocalDecoder>)
+    }
 }
 
 /// An encoder this machine has.
@@ -85,6 +94,9 @@ pub struct ProbeResult {
     avoid: BackendAvoid,
     /// The GPU a session binds to when its config names none ([`ProbeResult::on_adapter`]).
     adapter: Option<AdapterBinding>,
+    /// The decoders that hung in this caps' sessions ([`ProbeResult::decoder_hangs`]), shared
+    /// by every `ProbeResult` derived from this one.
+    hangs: DecoderHangs,
 }
 
 impl std::fmt::Debug for ProbeResult {
@@ -124,6 +136,24 @@ impl ProbeResult {
             prefer: None,
             avoid: BackendAvoid::default(),
             adapter: None,
+            hangs: DecoderHangs::default(),
+        }
+    }
+
+    /// The decoders that hung in the sessions opened from these backends (and every
+    /// `ProbeResult` derived from them: [`Self::preferring`], [`Self::avoiding`],
+    /// [`Self::on_adapter`]). A worker retires after a job in which one hung (6B-2 Decision 9),
+    /// and until then no session decoder that hung is a candidate again.
+    pub fn decoder_hangs(&self) -> &DecoderHangs {
+        &self.hangs
+    }
+
+    /// These backends recording hangs in `hangs` (a worker keeps one record across the
+    /// `ProbeResult`s it makes).
+    pub fn with_decoder_hangs(&self, hangs: DecoderHangs) -> ProbeResult {
+        ProbeResult {
+            hangs,
+            ..self.clone()
         }
     }
 
@@ -220,7 +250,8 @@ impl ProbeResult {
     }
 
     /// The decoders that decode `s` (on `adapter`, when one is named and the decoder is bound
-    /// to a GPU) and are not avoided ([`Self::avoiding`]), in the order they are tried: the
+    /// to a GPU), are not avoided ([`Self::avoiding`]) and are no session decoder that hung
+    /// ([`Self::decoder_hangs`]), in the order they are tried: the
     /// [`Self::preferring`] class first, when there is one; then hardware first (the
     /// compositor's adapter's hardware MFT before Microsoft's software decoder, arch §27.3),
     /// then by class (OS, GPU, software, plugin), then as probed.
@@ -232,6 +263,7 @@ impl ProbeResult {
         let mut v: Vec<_> = (self.decoders.iter())
             .filter(|d| d.decodes(s) && on(d.adapter(), adapter))
             .filter(|d| !self.avoid.decoder(d.entry().name, s.codec))
+            .filter(|d| !(opens_in_session(d.entry().name) && self.hangs.hung(d.entry().name)))
             .cloned()
             .collect();
         let other = |d: &Arc<dyn DecoderBackend>| self.prefer.is_some_and(|c| c != d.entry().class);
@@ -290,7 +322,9 @@ pub(crate) fn codec_name(codec: VideoCodec) -> String {
 
 /// A decoder for `cfg.track`: the first candidate that decodes its codec, profile and bit
 /// depth and opens (one that fails to open gives way to the next); `CODEC_UNAVAILABLE` when
-/// none decodes it, else the last candidate's error.
+/// none decodes it, else the last candidate's error. A `d3d11va` candidate opens inside a
+/// [`DecoderSession`] (6B-2 Decision 9) with the candidates after it as its fallbacks; every
+/// other decoder opens as in 6B-1.
 pub fn open_decoder(
     cfg: &DecoderConfig,
     caps: &ProbeResult,
@@ -305,7 +339,24 @@ pub fn open_decoder(
     let mut cfg = *cfg;
     cfg.adapter = cfg.adapter.or(caps.adapter);
     let mut last = None;
-    for d in caps.decoder_candidates(&s, cfg.adapter) {
+    let candidates = caps.decoder_candidates(&s, cfg.adapter);
+    for (i, d) in candidates.iter().enumerate() {
+        // A stateless hardware decoder opens inside a session, with every candidate after it
+        // as its fallbacks (6B-2 Decision 9): the session tries them all.
+        if opens_in_session(d.entry().name) {
+            let rest = candidates[i..]
+                .iter()
+                .cloned()
+                .map(DecoderFactory::of)
+                .collect();
+            match DecoderSession::spawn(rest, &cfg, DeadlineRule::DECODE, &caps.hangs) {
+                Ok(session) => return Ok(Box::new(session)),
+                Err(e) => {
+                    last = Some(e);
+                    break;
+                }
+            }
+        }
         match d.open(&cfg) {
             Ok(dec) => return Ok(dec),
             Err(e) => last = Some(e),

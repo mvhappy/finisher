@@ -55,7 +55,9 @@ fn recipes_are_named_and_versioned() {
             "strip",
             "pcm48",
             "pcm16m",
-            "wave"
+            "wave",
+            "frames",
+            "preview"
         ]
     );
     assert_eq!(recipe("proxy-540"), Some(PROXY_540));

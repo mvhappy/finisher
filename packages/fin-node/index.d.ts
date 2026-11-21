@@ -151,6 +151,8 @@ export declare class Engine {
   revert(reqJson: string, metaJson?: string): Promise<string>;
   /** `DropReq` JSON (drop or undrop origins of a source branch for a target); resolves to the `CommittedTx` JSON. */
   drop(reqJson: string, metaJson?: string): Promise<string>;
+  /** `DropManyReq` JSON (#375: a review's drops in one transaction, several `drop` records); resolves to the `DropManyReport` JSON. finisherd's review workflow only. */
+  dropMany(reqJson: string, metaJson?: string): Promise<string>;
   /** Long call: lists recoverable groups and, with `create`, makes their branches (`RecoverReq` JSON); resolves to the `RecoverReport` JSON. */
   recover(reqJson: string, metaJson?: string): Promise<string>;
   /** Long call: takes the lease over; resolves to the `ProjectStatus` JSON. */
@@ -505,12 +507,14 @@ export * from "./jobhost.js";
 export * from "./sandbox.js";
 // The library roots, their probes and watches, and `asset.probe` of a catalogued file (`library.js`).
 export * from "./library.js";
-// The analysis cache (`analysis-cache.js`, 8C Task 14).
+// The analysis cache (`analysis-cache.js`, 8C Task 14), the media cache (`media-cache.js`, 6B-1 Task 13) and the model store (`models.js`, 8C Task 13).
 export * from "./analysis-cache.js";
-// The media cache (`media-cache.js`, 6B-1 Task 13).
 export * from "./media-cache.js";
-// Thumbnail and filmstrip plans (`media-thumbs.js`, 6B-1 Task 15).
+export * from "./models.js";
+// Thumbnail and filmstrip plans (`media-thumbs.js`, 6B-1 Task 15); preview frame plans (`media-preview.js`, 6F Task 19).
 export * from "./media-thumbs.js";
+export * from "./media-preview.js";
+export * from "./media-frames.js";
 // PCM feed plans (`media-pcm.js`, 6C Task 18); proxy plans and the build's versions (`media-proxy.js`, 6B-1 Task 14).
 export * from "./media-pcm.js";
 // Matte assets: the matte probe and the write-once placement (`media-matte.js`, 6D Task 17).

@@ -37,6 +37,11 @@ export const RegistryCommandSchema = Schema.Struct({
    * and in order.
    */
   mutates: Schema.Boolean,
+  /**
+   * Plans primitive ops into one transaction with others, so a `fin batch` or `fin apply` line may
+   * hold it (7G Decision 4); `undo`, `merge`, `try` and the like make their own history and cannot.
+   */
+  composable: Schema.Boolean,
   /** Arguments that name a client-side file (`path`). */
   argKinds: Schema.Record(Schema.String, Schema.Literal("path")),
   /** Plugin commands: the name is composed by the server from the plugin host's record. */

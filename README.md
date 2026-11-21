@@ -653,8 +653,10 @@ and Claude Code's shell is a login shell, so both read your shell startup files 
 `.zshrc`, `.profile` and the like): anything you export there, tokens included, is visible to
 every command an agent runs. Do not export secrets you would not give an agent from those files.
 Agents' commands also run with the CLI's own access to its sign-in files. Claude Code's shell runs
-in Claude Code's own sandbox where your version has one (`agents.claudeCode.bashSandbox`, on by
-default); without it, agents' commands run unconfined.
+in Claude Code's own sandbox where your version has one and it can start on this host
+(`agents.claudeCode.bashSandbox`, on by default); without it, agents' commands run unconfined.
+Each session says which (`notice {bashSandbox}`): Finisher reports the sandbox as on only once it
+has proven it confines commands, and until that check exists it reports it as unavailable.
 
 **On Windows, Claude Code's commands are not sandboxed.** Finisher runs each agent CLI on
 Windows the way the plain CLI runs: Codex's commands run in Codex's own Windows sandbox (Finisher

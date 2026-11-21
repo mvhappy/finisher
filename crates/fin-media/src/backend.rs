@@ -207,8 +207,10 @@ pub struct BackendEntry {
 
 use VideoCodec::{Av1, H264, Hevc, ProRes, Vp9};
 
-/// The backends 6B-1 builds. Reserved for later batches, not listed until built: `vaapi`
-/// (`gpu`, 6B-2), `libvpx` (`software`, VP9 on Linux, 6B-2), `nvdec`/`nvenc` (`gpu`, 6G).
+/// The backends built so far. 6B-2 adds `d3d11va` (`gpu`, Windows VP9 and AV1 decode) and
+/// `libvpx` (`software`, VP9 decode on Linux); both are answer-only, the capability probe says
+/// whether this machine has them. Reserved, not listed until built: `vaapi` (`gpu`, Linux
+/// hardware decode, deferred to issue #18), `nvdec`/`nvenc` (`gpu`, 6G).
 pub static BACKENDS: &[BackendEntry] = &[
     BackendEntry {
         name: "videotoolbox",
@@ -229,6 +231,13 @@ pub static BACKENDS: &[BackendEntry] = &[
         decode: &[H264, Hevc, Av1, Vp9],
         encode: &[H264],
     },
+    // Stateless D3D11VA decode (6B-2): VP9 and AV1 only, no encode API in D3D11 (OD1, OD15).
+    BackendEntry {
+        name: "d3d11va",
+        class: VendorClass::Gpu,
+        decode: &[Vp9, Av1],
+        encode: &[],
+    },
     BackendEntry {
         name: "dav1d",
         class: VendorClass::Software,
@@ -240,6 +249,13 @@ pub static BACKENDS: &[BackendEntry] = &[
         class: VendorClass::Software,
         decode: &[],
         encode: &[Av1],
+    },
+    // libvpx's VP9 decoder (Linux, 6B-2 Task 9).
+    BackendEntry {
+        name: "libvpx",
+        class: VendorClass::Software,
+        decode: &[Vp9],
+        encode: &[],
     },
 ];
 
@@ -299,4 +315,38 @@ impl BackendEntry {
 /// The backend called `name`.
 pub fn backend(name: &str) -> Option<&'static BackendEntry> {
     BACKENDS.iter().find(|b| b.name == name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 6B-2 Task 1: the two royalty-free stateless backends are listed, VP9/AV1 only.
+    #[test]
+    fn stateless_backends_listed() {
+        let d3d11va = backend("d3d11va").expect("d3d11va is listed");
+        assert_eq!(d3d11va.class, VendorClass::Gpu);
+        assert_eq!(d3d11va.decode, &[Vp9, Av1]);
+        assert!(d3d11va.encode.is_empty(), "D3D11 has no encode API");
+        let libvpx = backend("libvpx").expect("libvpx is listed");
+        assert_eq!(libvpx.class, VendorClass::Software);
+        assert_eq!(libvpx.decode, &[Vp9]);
+        assert!(libvpx.encode.is_empty());
+        // Answer-only: the capability probe decides, every OS serves nothing without one.
+        for os in Os::ALL {
+            for b in [d3d11va, libvpx] {
+                for c in [Vp9, Av1, H264, Hevc] {
+                    assert!(!b.serves_without_answer(os, Direction::Decode, c));
+                }
+            }
+        }
+        // No H.264 or HEVC from either (OD1).
+        for b in [d3d11va, libvpx] {
+            assert!(
+                !b.decode.iter().any(|c| matches!(c, H264 | Hevc)),
+                "{}",
+                b.name
+            );
+        }
+    }
 }

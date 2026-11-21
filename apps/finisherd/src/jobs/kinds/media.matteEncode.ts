@@ -222,8 +222,9 @@ async function placeMatte(ctx: PrepareCtx<unknown>, dir: string, tmpName: string
   if (!st.isDirectory()) throw finError("IO_ERROR", "the project's assets/ is not a folder", { path: assets });
   const tmp = join(assets, `.${tmpName}.tmp`);
   await rm(tmp, { force: true });
-  await copyHandle(ctx, "out/matte.mp4", tmp, cap);
+  // A copy that fails part-way removes its temp file too (#363).
   try {
+    await copyHandle(ctx, "out/matte.mp4", tmp, cap);
     const placed = await placeContentOnce(tmp, assets, "matte-", ".mp4");
     return { path: `assets/${placed.name}`, created: placed.created };
   } finally {

@@ -58,21 +58,23 @@ describe("the reviews chain", () => {
   test("reviews_chain_migrates_once", async () => {
     const s = control();
     const n = () => s.db.prepare("SELECT COUNT(*) AS n FROM migrations WHERE chain = 'reviews'").get() as { n: number };
-    expect(n().n).toBe(3);
+    expect(n().n).toBe(4);
     const meta = (k: string) => (s.db.prepare("SELECT value FROM meta WHERE key = ?").get(k) as { value: string }).value;
     // 0002 (7B Task 12) adds `review_verdicts.session`, which an older reader ignores; 0003
-    // (#307) adds `reviews.author`, which a format-2 reader would read as a whole-branch item.
-    expect([meta("formatVersion.reviews"), meta("minReaderVersion.reviews")]).toEqual(["3", "3"]);
+    // (#307) adds `reviews.author`, which a format-2 reader would read as a whole-branch item;
+    // 0004 (#367) adds the internal `reviews.sourceArchived`, which a format-3 reader ignores.
+    expect([meta("formatVersion.reviews"), meta("minReaderVersion.reviews")]).toEqual(["4", "3"]);
     const columns = (t: string) => (s.db.prepare(`SELECT name FROM pragma_table_info('${t}')`).all() as Array<{ name: string }>).map((c) => c.name);
     expect(columns("review_verdicts")).toContain("session");
     expect(columns("reviews")).toContain("author");
+    expect(columns("reviews")).toContain("sourceArchived");
     const tables = (s.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((t) => t.name);
     for (const t of ["reviews", "review_decisions", "review_events", "review_comments", "branch_policy", "review_verdicts"]) expect(tables).toContain(t);
     new ReviewStore(s).open(branchReview());
     await s.close();
     stores.pop();
     const again = control();
-    expect((again.db.prepare("SELECT COUNT(*) AS n FROM migrations WHERE chain = 'reviews'").get() as { n: number }).n).toBe(3);
+    expect((again.db.prepare("SELECT COUNT(*) AS n FROM migrations WHERE chain = 'reviews'").get() as { n: number }).n).toBe(4);
     expect(new ReviewStore(again).list(P)).toHaveLength(1);
   });
 
@@ -130,6 +132,41 @@ describe("the reviews chain", () => {
     stores.pop();
     // A format-2 server would merge every author's records for that item: it refuses to start.
     expect(() => control(format2)).toThrow(expect.objectContaining({ code: "CONTROL_DB_TOO_NEW" }));
+  });
+
+  test("reviews 0004 (#367): every merged branchReview is marked sourceArchived, nothing else; a format-3 reader still opens the db", async () => {
+    const reviews = CONTROL_CHAINS.get("reviews")!;
+    const core = CONTROL_CHAINS.get("core")!;
+    const format3 = new ChainRegistry();
+    format3.register("core", core.migrations, core);
+    format3.register("reviews", reviews.migrations.slice(0, 3), { formatVersion: 3, minReaderVersion: 3 });
+    const old = control(format3);
+    const row = old.db.prepare(
+      "INSERT INTO reviews (id, projectId, kind, state, source, target, snapshot, title, requestedBy, createdAt, updatedAt) VALUES (?, ?, ?, ?, 'br1', 'main', ?, 'Old', ?, 1, 1)",
+    );
+    row.run("01oldmerged000000000000000", P, "branchReview", "merged", JSON.stringify(snap(4)), JSON.stringify(by));
+    row.run("01oldopen0000000000000000a", P, "branchReview", "open", JSON.stringify(snap(5)), JSON.stringify(by));
+    row.run("01olddismissed000000000000", P, "branchReview", "dismissed", JSON.stringify(snap(3)), JSON.stringify(by));
+    row.run("01oldconflict0000000000000", P, "mergeConflict", "superseded", null, JSON.stringify(by));
+    await old.close();
+    stores.pop();
+    const s = control();
+    const store = new ReviewStore(s);
+    expect(["01oldmerged000000000000000", "01oldopen0000000000000000a", "01olddismissed000000000000", "01oldconflict0000000000000"].map((id) => store.sourceArchived(id))).toEqual([true, false, false, false]);
+    // Internal: not on the item.
+    expect(store.get("01oldmerged000000000000000")).not.toHaveProperty("sourceArchived");
+    // A later merge is unmarked until an archive of its source is observed.
+    const later = store.open(branchReview({ source: "br2" }));
+    store.setState(later.id, "merged", "console");
+    expect(store.sourceArchived(later.id)).toBe(false);
+    store.markSourceArchived(P, "br2");
+    expect(store.sourceArchived(later.id)).toBe(true);
+    await s.close();
+    stores.pop();
+    // A format-3 server reads and writes it: it ignores the column (minReaderVersion stays 3).
+    const reader = control(format3);
+    const opened = new ReviewStore(reader).open(branchReview({ source: "br3" }));
+    expect(opened.state).toBe("open");
   });
 
   test("one open item per (pair, author) beside the author-less one (#307)", () => {

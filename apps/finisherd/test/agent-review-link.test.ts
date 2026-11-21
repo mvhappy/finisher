@@ -439,7 +439,7 @@ describe("branchReady is reachable only from review.request and a session's end"
     expect(ready.map((r) => r.reviewId)).toEqual(["item-1"]);
   });
 
-  test("only the chain's after stage and the runtime's end reach the link's emitters", () => {
+  test("only the chain's after stage, the runtime's end and a joiner's failed open reach the link's emitters", () => {
     const src = join(import.meta.dirname, "..", "src");
     const files: string[] = [];
     const walk = (d: string) => {
@@ -452,7 +452,8 @@ describe("branchReady is reachable only from review.request and a session's end"
     walk(src);
     const sites = (re: RegExp) => files.filter((f) => re.test(readFileSync(f, "utf8"))).map((f) => relative(src, f).replaceAll("\\", "/")).sort();
     expect(sites(/\.requested\(/)).toEqual(["agent/review-link.ts"]);
-    expect(sites(/\.sessionEnded\(/)).toEqual(["agent/runtime.ts"]);
+    // The runtime's `after` stage, and a joiner's failed open (`SessionCredentials.ended`, #367).
+    expect(sites(/\.sessionEnded\(/)).toEqual(["agent/runtime.ts", "agent/wiring.ts"]);
     // The runtime's notice and the `auto` merge trigger (7B Task 12, wired by `startAgentReviews`).
     expect(sites(/\.onBranchReady\(/)).toEqual(["agent/runtime.ts", "agent/wiring.ts"]);
     expect(sites(/withReviewLink\(/)).toEqual(["agent/review-link.ts", "handlers.ts"]);
