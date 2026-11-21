@@ -483,7 +483,11 @@ fn a_plugin_with_finisherds_grants_starts_native_and_node() {
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["errno"], serde_json::Value::Null, "{v}");
     // Node: `node -e` under the same grants plus Node itself.
-    let Some(node) = which("node") else {
+    // The Node Finisher runs (`FIN_TEST_NODE`, D35's runtime), else the first on `PATH`.
+    let node = std::env::var_os("FIN_TEST_NODE")
+        .and_then(|n| std::fs::canonicalize(n).ok())
+        .or_else(|| which("node"));
+    let Some(node) = node else {
         eprintln!(
             "a_plugin_with_finisherds_grants_starts_native_and_node: skipped node, no node on PATH"
         );

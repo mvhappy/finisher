@@ -369,12 +369,13 @@ fn the_open_files_wrapper_adds_nothing_to_the_plugins_environment() {
         .push(g(Path::new("/usr/bin/env"), FileMode::Read));
     req.program = Program::Path("/usr/bin/env".into());
     req.args = vec![];
-    // `OLDPWD` is one of the names the shell adds: a value the request names is kept.
+    // `OLDPWD` and `_` are names the shell adds: a value the request names is kept.
     let tmp = req.env[0].1.clone();
     req.env = vec![
         (OsString::from("TMPDIR"), tmp.clone()),
         (OsString::from("FIN_X"), OsString::from("a b=c")),
         (OsString::from("OLDPWD"), OsString::from("/given")),
+        (OsString::from("_"), OsString::from("x y=z")),
     ];
     let mut c = cmd(&req);
     c.program = "/usr/bin/env".into();
@@ -398,6 +399,7 @@ fn the_open_files_wrapper_adds_nothing_to_the_plugins_environment() {
     let mut want = vec![
         "FIN_X=a b=c".to_string(),
         "OLDPWD=/given".to_string(),
+        "_=x y=z".to_string(),
         format!("TMPDIR={}", tmp.to_string_lossy()),
     ];
     want.sort();
