@@ -531,23 +531,23 @@ fn literal(f: InterpolationFilter) -> u8 {
 
 #[test]
 fn fixed_interp_filter_is_spec_type() {
-    // `vp90-2-02-size-08x08`'s inter frames use the fixed EIGHTTAP_SMOOTH filter: spec type 1,
-    // coded literal 0 (the pair `literal_to_type` swaps). Revision 5 proved the type on the
-    // bench: the literal broke every fixed-filter inter frame of these vectors.
+    // `vp90-2-02-size-08x08`'s inter frames use the fixed EIGHTTAP (type 0, coded literal 1)
+    // and EIGHTTAP_SMOOTH (type 1, literal 0) filters, the pair `literal_to_type` swaps.
+    // Revision 5 proved the type on the bench: the literal broke every fixed-filter inter frame.
     let pk = packets("vp90-2-02-size-08x08");
     let pictures = vp9_pictures(&pk).unwrap();
     let headers = vp9_headers(&pk);
-    let mut fixed = 0;
+    let (mut fixed, mut seen) = (0, std::collections::BTreeSet::new());
     for (k, (a, h)) in pictures.iter().zip(&headers).enumerate() {
         let p = &vp9_of(a).pic;
         assert_eq!(p.interp_filter, h.interpolation_filter as u8, "frame {k}");
         if p.frame_type && h.interpolation_filter != InterpolationFilter::Switchable {
             fixed += 1;
-            assert_eq!(h.interpolation_filter, InterpolationFilter::EightTapSmooth);
-            assert_eq!(p.interp_filter, 1, "frame {k}: SMOOTH's type");
-            assert_ne!(p.interp_filter, literal(h.interpolation_filter), "frame {k}: not the literal");
+            seen.insert(p.interp_filter);
+            assert_ne!(p.interp_filter, literal(h.interpolation_filter), "frame {k}: the literal");
         }
     }
+    assert_eq!(seen.into_iter().collect::<Vec<_>>(), [0, 1], "EIGHTTAP and SMOOTH");
     assert!(fixed >= 9, "{fixed} fixed-filter inter frames");
     // The filling is the identity on the specification's types.
     for (f, t) in [
