@@ -160,6 +160,7 @@ fn measure_with_fetched_fonts_equals_native() {
     s.set_fonts(fetched);
 
     let mut frames = Vec::new();
+    let mut engine = None;
     let mut measured = 0;
     for t in TIMES.map(r) {
         let want = eval_frame(&project, "tl1", t, Some(&native)).unwrap();
@@ -176,6 +177,7 @@ fn measure_with_fetched_fonts_equals_native() {
         }
         if !captions(&got).is_empty() {
             assert!(got.text_engine.is_some(), "t={t}: the engine is named");
+            engine = got.text_engine.clone();
         }
         frames.push(json!({ "t": t, "blake3": plan_hash(&got) }));
     }
@@ -201,6 +203,7 @@ fn measure_with_fetched_fonts_equals_native() {
         "note": "6F Task 5: written by `FIN_WASM_FONTS_BLESS=1 cargo test -p fin-wasm --test fonts`; the 4C caption case with its pins on generated test fonts (bytes base64) and its measured plan hashes",
         "case": CASE,
         "timeline": "tl1",
+        "textEngine": engine,
         "project": project_json,
         "fonts": files.iter().map(|(sha, b)| json!({ "sha256": sha, "bytes": base64(b) })).collect::<Vec<_>>(),
         "frames": frames,
@@ -217,10 +220,35 @@ fn measure_with_fetched_fonts_equals_native() {
             .expect("tests/golden/fonts.json (FIN_WASM_FONTS_BLESS=1 writes it)"),
     )
     .unwrap();
-    assert_eq!(
-        golden, want,
-        "tests/golden/fonts.json is stale: FIN_WASM_FONTS_BLESS=1 after review"
-    );
+    assert!(golden == want, "{}", stale(&golden, &want));
+}
+
+/// Why the golden is stale: the keys that differ and, when the frames do, whether the text engine
+/// changed (expected after a `FIN_TEXT_REVISION` or shaping-dependency bump: every measured
+/// hash names it) or the plans changed under the same engine.
+fn stale(golden: &Value, want: &Value) -> String {
+    let keys = golden
+        .as_object()
+        .unwrap()
+        .keys()
+        .chain(want.as_object().into_iter().flat_map(|o| o.keys()))
+        .filter(|k| golden.get(k.as_str()) != want.get(k.as_str()))
+        .map(String::as_str)
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut why = format!("tests/golden/fonts.json is stale ({keys:?} differ)");
+    if keys.contains("frames") {
+        let (now, was) = (&golden["textEngine"], &want["textEngine"]);
+        if now == was {
+            why += &format!(
+                "; the text engine is unchanged ({now}), so the plans themselves changed: find the cause before blessing"
+            );
+        } else {
+            why += &format!(
+                "; the text engine changed (was {was}, now {now}): expected after a fin-text revision or shaping-dependency bump"
+            );
+        }
+    }
+    why + ": FIN_WASM_FONTS_BLESS=1 after review"
 }
 
 fn bless() -> bool {
