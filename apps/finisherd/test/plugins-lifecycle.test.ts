@@ -16,6 +16,8 @@ import { Audit, type AuditInput } from "../src/control/audit.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { CONSOLE as CONSOLE_P, LOCAL as LOCAL_P } from "../src/principal.ts";
 import { makePlugins, type MakePluginsOptions } from "../src/plugins/registries.ts";
+import type { ManifestCheck } from "../src/plugins/manifest-check.ts";
+import { finError } from "../src/errors.ts";
 import { pluginHandlers } from "../src/plugins/rpc.ts";
 import { ReviewStore } from "../src/reviews/store.ts";
 import { MAX_SUGGESTIONS, pluginSuggestions } from "../src/reviews/suggestions.ts";
@@ -396,6 +398,23 @@ describe("approval", () => {
     // The same manifest without the unserved id enables.
     writeFileSync(file, JSON.stringify({ ...manifest, requires: ["kind:captionStyles"] }));
     expect((await run(s.h["plugin.enable"]({ id: "@acme/pack" }, as(CONSOLE)))).plugin).toMatchObject({ enabled: true, state: "active" });
+  });
+
+  test("approve_checks_the_placed_manifest_against_this_host", async () => {
+    // #300: a plan made on another build (one that served what the pack requires) and approved
+    // here: the commit checks the placed manifest against this host and installs nothing.
+    let refuse = false;
+    const manifestCheck: ManifestCheck = (row) => (refuse ? Effect.fail(finError("PLUGIN_HOST_API", "this host lacks call:job.submit", { missing: ["call:job.submit"], plugin: row.id })) : Effect.void);
+    const s = await setup({ packages: ["@acme/pack@1.0.0"] }, { manifestCheck });
+    const before = snapshot();
+    const plan = (await run(s.life.plan({ id: "@acme/pack" }, CONSOLE))).plan;
+    refuse = true;
+    const e = await failure(s.life.install({ planId: plan.planId, digest: plan.digest }, CONSOLE));
+    expect(e).toMatchObject({ code: "PLUGIN_HOST_API", details: { missing: ["call:job.submit"] } });
+    expect(snapshot()).toEqual(before);
+    expect(storeDirs("@acme/pack")).toEqual([]);
+    // The plan is spent: approving it again is not found.
+    expect(await codeOf(s.life.install({ planId: plan.planId, digest: plan.digest }, CONSOLE))).toMatch(/^PLAN_/);
   });
 
   test("remove_deletes_the_store_directory_and_refuses_bundled", async () => {

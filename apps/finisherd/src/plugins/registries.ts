@@ -19,7 +19,7 @@ import { Fonts } from "../fonts.ts";
 import { type Installed, type Lifecycle, makeLifecycle } from "./lifecycle.ts";
 import { type Bundled, type BundledStatus, defaultBundledRoot, makeBundled } from "./bundled.ts";
 import { type Content, type ContentProblem, type FontSink, makeContent } from "./content.ts";
-import { makeManifestCheck } from "./manifest-check.ts";
+import { type ManifestCheck, makeManifestCheck } from "./manifest-check.ts";
 import { reconcileStore, type StoreProblem } from "./store-sync.ts";
 import { actorOf, PluginTables, type RegistryRow } from "./tables.ts";
 import type { PluginHostHooks } from "./host/processes.ts";
@@ -97,6 +97,8 @@ export interface MakePluginsOptions {
   readonly host?: PluginHostHooks;
   /** Suggestions as review items (5E Decision 11; `main.ts` passes the server's, which publishes to the hub). */
   readonly suggestions?: PluginSuggestions;
+  /** Tests only: the enable and approval check (default `makeManifestCheck(serverData)`; #300). */
+  readonly manifestCheck?: ManifestCheck;
 }
 
 /** An audit log that records nothing, for services made without one. */
@@ -137,7 +139,7 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
     changed: content.sync(),
     ...(options.testAgentFacing === undefined ? {} : { testAgentFacing: options.testAgentFacing }),
     ...(options.host === undefined ? {} : { host: options.host }),
-    manifestCheck: makeManifestCheck(serverData),
+    manifestCheck: options.manifestCheck ?? makeManifestCheck(serverData),
     suggestions: options.suggestions ?? pluginSuggestions(new ReviewStore(tables.store, clock)),
     refreshOne: (id, by) => Effect.flatMap(refreshOne(id, by), (r) => (r.ok ? Effect.void : Effect.fail(failed(r)!))),
   });

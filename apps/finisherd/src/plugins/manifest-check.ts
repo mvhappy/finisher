@@ -11,8 +11,11 @@ import { attemptJson, finError } from "../errors.ts";
 import { storeDirOf } from "./host/program.ts";
 import type { InstalledFull } from "./tables.ts";
 
-/** Why installed `row` cannot be enabled here, if it cannot. */
-export type ManifestCheck = (row: InstalledFull) => Effect.Effect<void, FinError>;
+/** The parts of a stored plugin the check reads. */
+export type CheckedRow = Pick<InstalledFull, "id" | "source" | "dir" | "kind">;
+
+/** Why stored `row` cannot be enabled here, if it cannot. */
+export type ManifestCheck = (row: CheckedRow) => Effect.Effect<void, FinError>;
 
 /** The check over the store of `serverData` (links resolved). */
 export function makeManifestCheck(serverData: string): ManifestCheck {
