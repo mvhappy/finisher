@@ -84,5 +84,5 @@ Not in this stream: #405, #394 and the second half of #380 (they wait for the ow
 
 - [x] **Step 1 (reproduction).** With `fake-codex` hidden the test fails (`ENOENT … copyfile …/target/debug/fake-codex`), the `withFake` tests skip; with it present, 30/30 loaded runs (8 CPU burners, load ~10) pass.
 - [x] **Step 2.** (a) for both tests. With the fake hidden: 7 pass, none fails; with it hidden and `FIN_REQUIRE_SERVER=1` both pass; with it present the file passes (31).
-- [ ] **Step 3.** Full set, review, land.
+- [x] **Step 3.** Full set, review, land. Full set: `cargo test --workspace` ok; `pnpm test` 388/388 files apart from #397 (asset-url); gates 50/50.
   - Review (Codex, 2026-11-21): no blockers; both tests keep their assertions (`flagsHashOf` leaves out `argv[0]`; the cwd cases are refused before argv is built). The hang note above is marked unverified.
