@@ -8,7 +8,7 @@ An OpenSSH session on Windows is elevated (High integrity) for an account in Adm
 
 ```powershell
 # Once: a task that runs a script in the logged-on user's session, not elevated.
-$a = New-ScheduledTaskAction -Execute "pwsh.exe" `
+$a = New-ScheduledTaskAction -Execute "powershell.exe" `
        -Argument '-NoProfile -ExecutionPolicy Bypass -File <scripts>\run-suites.ps1' `
        -WorkingDirectory '<checkout>'
 $p = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited
@@ -21,6 +21,24 @@ while ((Get-ScheduledTask -TaskName fin-suites).State -eq 'Running') { Start-Sle
 ```
 
 `-LogonType Interactive` needs the user logged on at the console (a locked screen is fine); the task then runs in that session, with its desktop, which the WER and desktop cases of `container_windows.rs` need. The script (kept outside the checkout) runs the suites and writes their output to a log file, since the task has no terminal: for example `cargo test -p fin-sandbox *> suites.log; exit $LASTEXITCODE`. Check the level once from inside it (`whoami /groups`).
+
+A script of that kind, kept outside the checkout (it loads the Visual Studio build environment, which a scheduled task does not inherit, and puts cargo, Node and nasm on `PATH`):
+
+```powershell
+$ErrorActionPreference = "Continue"
+$vc = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+cmd /c "`"$vc\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
+  if ($_ -match '^([^=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($matches[1], $matches[2]) }
+}
+$env:PATH = "<node dir>;<nasm dir>;$env:USERPROFILE\.cargo\bin;$env:PATH"
+$env:CARGO_TARGET_DIR = "<target dir outside the checkout>"
+Set-Location "<checkout>"
+& {
+  whoami /groups | Select-String "Mandatory Label"   # must say Medium
+  cargo test -p fin-sandbox --features test-hooks --test escape_windows 2>&1
+  node scripts/sandbox-suite.mjs 2>&1
+} *> "<log file>"
+```
 
 ## A clone made over SSH
 

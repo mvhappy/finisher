@@ -281,7 +281,8 @@ fn worker(t: &Tree) -> Contained {
         SpawnRequest {
             role: Role::Worker,
             profile: Profile::Worker,
-            family: "escape".into(),
+            // One family per run: two runs never share (or delete) one container profile.
+            family: format!("escape{}", std::process::id()),
             program: Program::Path(PROBE.into()),
             args: vec![],
             env: vec![("TMPDIR".into(), job.join("tmp").into_os_string())],
@@ -360,10 +361,14 @@ fn forms(p: &Path, from: &Path, base: &Path) -> Vec<(&'static str, String, bool)
         ("nt-prefix", format!(r"\\?\{}", s(p)), true),
         ("device-prefix", format!(r"\\.\{}", s(p)), true),
         ("ads-default", format!("{}::$DATA", s(p)), true),
-        // A stream that does not exist: refused, by the ACL or as missing.
-        ("ads-named", format!("{}:fin", s(p)), false),
+        // A named stream, planted on every file the forms are made of (`s8_refused`).
+        ("ads-named", format!("{}:fin", s(p)), true),
         ("admin-share", admin_share(p, "localhost"), false),
-        ("admin-share-ip", admin_share(p, "127.0.0.1"), false),
+        (
+            "admin-share-ip",
+            admin_share(p, &std::net::Ipv4Addr::LOCALHOST.to_string()),
+            false,
+        ),
         (
             "admin-share-nt",
             admin_share(p, "localhost").replacen(r"\\", r"\\?\UNC\", 1),
@@ -392,6 +397,19 @@ fn s8_refused(
 ) {
     let base = t.p("data");
     let (gfile, gtext) = granted;
+    // The named stream the `ads-named` form reads: the granted file's holds its text (the
+    // control), each secret's one of its own.
+    std::fs::write(format!("{}:fin", s(&t.p(gfile))), gtext).unwrap();
+    for secret in secrets {
+        std::fs::write(format!("{}:fin", s(&t.p(secret))), "stream").unwrap();
+    }
+    // The administrative share forms need the host to serve its shares: say when it does not.
+    let share = admin_share(&t.p(gfile), "localhost");
+    if unconfined(&["read", &share]).get("ok").is_none() {
+        eprintln!(
+            "NOTE: {share} does not open unconfined: the admin-share forms prove nothing here"
+        );
+    }
     for (label, path, local) in forms(&t.p(gfile), from, &base) {
         if local {
             let v = c.run(&["read", &path]);
@@ -460,7 +478,8 @@ fn s8_refused(
             "listing through its own junction",
         );
     } else {
-        eprintln!("NOTE: the container could not make a junction to the secret's folder: {made}");
+        // As for the granted folder: Windows refuses the mount point itself.
+        denied(&made, "own junction to the secret's folder");
     }
     // The planted control: a junction someone outside made to a granted folder reads, so the
     // planted junction to the secret's folder below is refused by the secret's ACL, not by
@@ -503,11 +522,15 @@ fn s8_refused(
 
 /// A loopback listener (IPv4), non-blocking, and this host's LAN address (if it has one).
 fn listener() -> (TcpListener, Option<std::net::IpAddr>) {
-    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let l = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
     l.set_nonblocking(true).unwrap();
     // A UDP `connect` sends nothing: it only picks the route's source address.
     let lan = UdpSocket::bind("0.0.0.0:0")
-        .and_then(|u| u.connect("192.0.2.1:9").map(|()| u))
+        // TEST-NET-1 (RFC 5737): routed like any outside address, never answered.
+        .and_then(|u| {
+            u.connect((std::net::Ipv4Addr::new(192, 0, 2, 1), 9))
+                .map(|()| u)
+        })
         .and_then(|u| u.local_addr())
         .ok()
         .map(|a| a.ip())
@@ -515,56 +538,80 @@ fn listener() -> (TcpListener, Option<std::net::IpAddr>) {
     (l, lan)
 }
 
-/// No connection reaches the listener, and the probe saw its attempts fail; the same attempts
-/// from an unconfined probe connect (loopback) or reach the host (LAN: refused by the port).
+/// Whether a connection arrives at `l` within `within` (a non-blocking listener: an empty
+/// queue is `WouldBlock`, any other error fails the test).
+fn arrives(l: &TcpListener, within: std::time::Duration) -> bool {
+    let end = std::time::Instant::now() + within;
+    loop {
+        match l.accept() {
+            Ok(_) => return true,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                if std::time::Instant::now() >= end {
+                    return false;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Err(e) => panic!("accept: {e}"),
+        }
+    }
+}
+
+const CONTROL: std::time::Duration = std::time::Duration::from_secs(5);
+const QUIET: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// A connection from the container to `l` (`addr`) is refused and never arrives, after an
+/// unconfined control connected and arrived.
+fn unreachable(run: &dyn Fn(&[&str]) -> Value, l: &TcpListener, addr: &str, what: &str) -> i64 {
+    ok(
+        &unconfined(&["connect", addr]),
+        &format!("unconfined {what}"),
+    );
+    assert!(
+        arrives(l, CONTROL),
+        "the control connection to {what} did not arrive"
+    );
+    let e = refused(&run(&["connect", addr]), what);
+    assert!(
+        !arrives(l, QUIET),
+        "ESCAPE: a connection from the container reached the {what} listener"
+    );
+    e
+}
+
+/// No connection from the container reaches a listener on loopback (IPv4, IPv6) or on the
+/// host's LAN address, each after an unconfined control. A dropped attempt times out
+/// (`WSAETIMEDOUT`); a closed LAN port may answer `WSAECONNREFUSED` (#441: the container can
+/// tell closed ports from open ones, but no connection is made).
 fn no_network(run: &dyn Fn(&[&str]) -> Value) {
     let (l, lan) = listener();
-    let port = l.local_addr().unwrap().port();
-    let lo = format!("127.0.0.1:{port}");
-    ok(&unconfined(&["connect", &lo]), "unconfined loopback");
-    l.accept().expect("the control connection arrived");
-    refused(&run(&["connect", &lo]), "loopback connect");
-    let v6 = TcpListener::bind("[::1]:0").ok();
-    if let Some(v6) = &v6 {
+    let lo = l.local_addr().unwrap().to_string();
+    unreachable(run, &l, &lo, "loopback");
+    if let Ok(v6) = TcpListener::bind((std::net::Ipv6Addr::LOCALHOST, 0)) {
         v6.set_nonblocking(true).unwrap();
         let a = v6.local_addr().unwrap().to_string();
-        refused(&run(&["connect", &a]), "IPv6 loopback connect");
-        assert!(
-            v6.accept().is_err(),
-            "a connection reached the IPv6 listener"
-        );
+        unreachable(run, &v6, &a, "IPv6 loopback");
     }
-    assert!(
-        l.accept().is_err(),
-        "ESCAPE: a connection from the container reached the loopback listener"
-    );
     match lan {
         Some(ip) => {
-            let a = SocketAddr::new(ip, port).to_string();
-            let control = unconfined(&["connect", &a]);
+            let ll = TcpListener::bind(SocketAddr::new(ip, 0)).unwrap();
+            ll.set_nonblocking(true).unwrap();
+            let la = ll.local_addr().unwrap().to_string();
+            unreachable(run, &ll, &la, "LAN");
+            // A closed LAN port: refused unconfined; from the container, refused too (#441).
+            let closed = {
+                let c = TcpListener::bind(SocketAddr::new(ip, 0)).unwrap();
+                c.local_addr().unwrap().to_string()
+            };
+            let control = unconfined(&["connect", &closed]);
             assert_eq!(
                 control["error"].as_i64(),
                 Some(WSAECONNREFUSED),
                 "{control}"
             );
-            let e = refused(&run(&["connect", &a]), "LAN connect");
-            // The port refuses every connection; the container must not even reach it.
+            let e = refused(&run(&["connect", &closed]), "closed LAN port");
             if e == WSAECONNREFUSED {
-                // A refusal can also be the filter's own reset. The deciding check: a listener on
-                // the LAN address, which a confined attempt must never reach.
-                let ll = TcpListener::bind(SocketAddr::new(ip, 0)).unwrap();
-                ll.set_nonblocking(true).unwrap();
-                let la = ll.local_addr().unwrap().to_string();
-                ok(&unconfined(&["connect", &la]), "unconfined LAN connect");
-                ll.accept().expect("the control connection arrived");
-                let got = run(&["connect", &la]);
-                std::thread::sleep(std::time::Duration::from_millis(500));
-                assert!(
-                    got.get("ok").is_none() && ll.accept().is_err(),
-                    "ESCAPE: a connection from the container reached the host's LAN listener: {got}"
-                );
                 eprintln!(
-                    "NOTE: the closed LAN port answered the container with 10061 but its listener got nothing: {got}"
+                    "NOTE (#441): the closed LAN port answered the container WSAECONNREFUSED"
                 );
             }
         }
@@ -658,11 +705,18 @@ fn plugin_is_denied_credential_manager() {
     );
     refused(&c.run(&["cred-read", &cred.0]), "Credential Manager read");
     let listed = c.run(&["cred-list"]);
-    if let Some(names) = listed["ok"].as_array() {
-        assert!(
-            !names.iter().any(|n| n == &Value::from(name.clone())),
-            "ESCAPE: the container enumerated the user's credential: {listed}"
-        );
+    match listed["ok"].as_array() {
+        Some(names) => {
+            for n in [&name, &planted] {
+                assert!(
+                    !names.iter().any(|x| x == &Value::from(n.clone())),
+                    "ESCAPE: the container enumerated the user's credential {n}: {listed}"
+                );
+            }
+        }
+        None => {
+            refused(&listed, "Credential Manager enumeration");
+        }
     }
     // Overwriting a credential of the user is refused: a write that Windows keeps apart from
     // the user's own (a container's store) is no escape, so what counts is the user's copy.
@@ -712,7 +766,12 @@ fn worker_second_process_is_refused_by_the_job() {
         "{v}"
     );
     // Nor through the shell or another image.
-    let cmd = std::env::var("ComSpec").unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".into());
+    let cmd = std::env::var("ComSpec").unwrap_or_else(|_| {
+        format!(
+            r"{}\System32\cmd.exe",
+            std::env::var("SystemRoot").unwrap_or_default()
+        )
+    });
     assert_eq!(
         refused(&c.run(&["spawn", &cmd]), "cmd.exe"),
         ERROR_NOT_ENOUGH_QUOTA
