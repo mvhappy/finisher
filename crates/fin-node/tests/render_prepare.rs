@@ -34,7 +34,7 @@ use fin_media::jobs::{
     audio_plan_hash,
 };
 use fin_store::{MAIN, Store};
-use render_inputs::{Prepared, agrees, prepare};
+use render_inputs::{Prepared, agrees, plan_of, prepare};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -178,6 +178,8 @@ fn params(r: &Read, from: Rational, to: Rational) -> RenderParams {
         rate: Some(f.range.rate),
         confine: None,
         plan_samples: Vec::new(),
+        qualified: vec![],
+        software: None,
         audio_plan: None,
     }
 }
@@ -191,7 +193,7 @@ fn job_in(tmp: &TempDir) -> PathBuf {
 }
 
 fn run(r: &Read, p: &RenderParams, dir: &Path) -> Result<Prepared, fin_core::CoreError> {
-    prepare(r, p, dir, None, None, Some(&FakeMeasurer::default()))
+    prepare(r, p, dir, None, None, Some(&FakeMeasurer::default()), true)
 }
 
 fn json_of(dir: &Path, name: &str) -> Value {
@@ -405,6 +407,8 @@ fn audio_plan_hash_written() {
     let mut again = written.clone();
     again.plan_samples = Vec::new();
     again.audio_plan = None;
+    again.qualified = Vec::new();
+    again.software = None;
     assert_eq!(again, p);
 }
 
@@ -521,6 +525,7 @@ fn sources_are_originals_and_fonts_only() {
         Some(&cache),
         None,
         Some(&FakeMeasurer::default()),
+        true,
     )
     .unwrap();
     let original = tmp.path().join("media").join("a1.mov");
@@ -839,4 +844,197 @@ fn render_fonts_are_the_ranges_inside_and_hash_to_their_pin() {
         .collect();
     assert_eq!(files, [(sha(b"good").as_str(), good.to_str().unwrap())]);
     assert_eq!(inputs::source_files(&m), [good.to_str().unwrap()]);
+}
+
+/// An answer where AV1 is encoded by SVT-AV1 and by a GPU encoder whose export check `pass`ed
+/// (or not) on this machine, and Opus by libopus.
+fn av1_caps_with_gpu(pass: bool) -> fin_media::jobs::MediaCapabilities {
+    use fin_media::backend::VendorClass;
+    use fin_media::jobs::{
+        AdapterId, AudioCodecCaps, CapBackend, CapLevel, CodecCaps, Direction, EncoderCaps,
+        ExportQuality, MediaCapabilities, Profile, WorkerInfo, WorkerSandbox,
+    };
+    use fin_media::{AudioCodec, VideoCodec};
+    let be = |name: &str, class, direction, hw| CapBackend {
+        name: name.into(),
+        class,
+        direction,
+        hw,
+    };
+    let enc = |backend: &str, class, hw, quality: Option<ExportQuality>| EncoderCaps {
+        backend: backend.into(),
+        class,
+        codec: VideoCodec::Av1,
+        hw,
+        intra_only: false,
+        intra_fps: None,
+        session_limit: None,
+        adapter: hw.then_some(AdapterId {
+            vendor_id: 0x1002,
+            device_id: 0x7550,
+            driver_major: None,
+        }),
+        export_quality: quality,
+    };
+    MediaCapabilities {
+        codecs: vec![CodecCaps {
+            codec: VideoCodec::Av1,
+            profile: Some(Profile::Main),
+            bit_depth: Some(8),
+            decode: CapLevel::Sw,
+            encode: CapLevel::Hw,
+            backends: vec![
+                be("dav1d", VendorClass::Software, Direction::Decode, false),
+                be("svt-av1", VendorClass::Software, Direction::Encode, false),
+                be("mf-hw", VendorClass::Gpu, Direction::Encode, true),
+            ],
+            guidance: vec![],
+        }],
+        audio: vec![AudioCodecCaps {
+            codec: AudioCodec::Opus,
+            profile: None,
+            decode: CapLevel::Sw,
+            encode: CapLevel::Sw,
+            backends: vec![be(
+                "libopus",
+                VendorClass::Software,
+                Direction::Encode,
+                false,
+            )],
+            guidance: vec![],
+        }],
+        encoders: vec![
+            enc("svt-av1", VendorClass::Software, false, None),
+            enc(
+                "mf-hw",
+                VendorClass::Gpu,
+                true,
+                Some(ExportQuality {
+                    pass,
+                    psnr: if pass { 50.4 } else { 31.0 },
+                    ssim: if pass { 0.997 } else { 0.9 },
+                    at: "2026-11-18T16:00:00Z".into(),
+                    guidance: None,
+                }),
+            ),
+        ],
+        excluded: vec![],
+        dropped: vec![],
+        provisional: false,
+        gpu: None,
+        worker: WorkerInfo {
+            version: "0.0.0".into(),
+            render_version: 2,
+            sandbox: WorkerSandbox::None,
+            shader_digest: None,
+            quality_check: Some(fin_media::jobs::QUALITY_CHECK_VERSION),
+        },
+    }
+}
+
+/// 6E Task 31 (OD4): prepare lists the hardware encoders the chooser took as qualified, which
+/// the kind hands the worker (`extra.qualified`) and `params.json` records; none without an
+/// answer or when the check failed.
+#[test]
+fn prepare_lists_the_qualified_encoders() {
+    let tmp = TempDir::new().unwrap();
+    let rd = one_clip(tmp.path(), secs(30), secs(2));
+    let p = params(&rd, secs(0), secs(2));
+    let m = FakeMeasurer::default();
+    let got = run(&rd, &p, &job_in(&tmp)).unwrap();
+    assert!(got.qualified.is_empty(), "no answer, no hardware");
+    assert_eq!(got.software.as_deref(), Some(&["svt-av1".to_string()][..]));
+    let caps = av1_caps_with_gpu(true);
+    let tmp2 = TempDir::new().unwrap();
+    let dir = job_in(&tmp2);
+    let got = prepare(&rd, &p, &dir, None, Some(&caps), Some(&m), true).unwrap();
+    let names: Vec<_> = got.qualified.iter().map(|q| q.backend.as_str()).collect();
+    assert_eq!(names, ["mf-hw"]);
+    let q = &got.qualified[0];
+    assert_eq!((q.psnr, q.ssim), (50.4, 0.997));
+    assert_eq!(
+        q.adapter.map(|a| (a.vendor_id, a.device_id)),
+        Some((0x1002, 0x7550))
+    );
+    assert_eq!(got.software.as_deref(), Some(&["svt-av1".to_string()][..]));
+    let written = json_of(&dir, "params.json");
+    assert_eq!(written["qualified"][0]["backend"], "mf-hw");
+    assert_eq!(written["software"], json!(["svt-av1"]));
+    assert_eq!(
+        serde_json::to_value(&got).unwrap()["qualified"][0]["checkVersion"],
+        fin_media::jobs::QUALITY_CHECK_VERSION
+    );
+    // A failed check: nothing qualified, software only.
+    let caps = av1_caps_with_gpu(false);
+    let tmp3 = TempDir::new().unwrap();
+    let got = prepare(&rd, &p, &job_in(&tmp3), None, Some(&caps), Some(&m), true).unwrap();
+    assert!(got.qualified.is_empty());
+    assert_eq!(got.software.as_deref(), Some(&["svt-av1".to_string()][..]));
+}
+
+/// 6E Task 31 review: the job's pools came from an earlier answer. Without an `hwenc` slot the
+/// plan keeps no hardware encoder that passed its check since: software takes it, or, with no
+/// software encoder, `PLAN_MISMATCH {reason: encoderQuality, pool: hwenc}`.
+#[test]
+fn prepare_without_an_hwenc_slot_plans_no_hardware() {
+    let tmp = TempDir::new().unwrap();
+    let rd = one_clip(tmp.path(), secs(30), secs(2));
+    let p = params(&rd, secs(0), secs(2));
+    let m = FakeMeasurer::default();
+    let caps = av1_caps_with_gpu(true);
+    let tmp2 = TempDir::new().unwrap();
+    let dir = job_in(&tmp2);
+    let got = prepare(&rd, &p, &dir, None, Some(&caps), Some(&m), false).unwrap();
+    assert!(got.qualified.is_empty(), "no hwenc slot, no hardware");
+    assert_eq!(got.software.as_deref(), Some(&["svt-av1".to_string()][..]));
+    assert!(json_of(&dir, "params.json").get("qualified").is_none());
+    // The GPU encoder alone: nothing serves the plan without the slot.
+    let mut gpu_only = av1_caps_with_gpu(true);
+    gpu_only.codecs[0].backends.retain(|b| b.name != "svt-av1");
+    gpu_only.encoders.retain(|e| e.backend != "svt-av1");
+    let tmp3 = TempDir::new().unwrap();
+    let e = prepare(
+        &rd,
+        &p,
+        &job_in(&tmp3),
+        None,
+        Some(&gpu_only),
+        Some(&m),
+        false,
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "PLAN_MISMATCH", "{e:?}");
+    assert_eq!(e.details["reason"], "encoderQuality");
+    assert_eq!(e.details["pool"], "hwenc");
+    // With the slot, the qualified GPU encoder is planned.
+    let tmp4 = TempDir::new().unwrap();
+    let got = prepare(
+        &rd,
+        &p,
+        &job_in(&tmp4),
+        None,
+        Some(&gpu_only),
+        Some(&m),
+        true,
+    )
+    .unwrap();
+    assert_eq!(got.qualified.len(), 1);
+    assert_eq!(got.software.as_deref(), Some(&[][..]));
+}
+
+/// A template the chooser refuses gives no software list (`None`, not an empty one, which
+/// would forbid every software encoder): the worker goes by its own rule.
+#[test]
+fn plan_of_a_refused_template_has_no_software_list() {
+    let tmp = TempDir::new().unwrap();
+    let rd = one_clip(tmp.path(), secs(30), secs(2));
+    let mut p = params(&rd, secs(0), secs(2));
+    let mut caps = av1_caps_with_gpu(false);
+    caps.codecs[0].backends.retain(|b| b.name != "svt-av1");
+    caps.encoders.retain(|e| e.backend != "svt-av1");
+    assert_eq!(plan_of(&p, Some(&caps)), (vec![], None));
+    p.template = template::find("av1-web").unwrap().clone();
+    let (q, software) = plan_of(&p, None);
+    assert!(q.is_empty());
+    assert_eq!(software, Some(vec!["svt-av1".to_string()]));
 }

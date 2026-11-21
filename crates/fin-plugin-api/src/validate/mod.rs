@@ -197,7 +197,7 @@ pub fn validate(
     }
     let mut out = Vec::new();
     kind::check(&manifest, ctx, &mut out);
-    host_api::check(&manifest, &mut out);
+    host_api::check(&manifest, files, &mut out);
     permissions::check(&manifest, &mut out);
     licence(&manifest, ctx, &mut out);
     files::check(&manifest, files, &mut out);

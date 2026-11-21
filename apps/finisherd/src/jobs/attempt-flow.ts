@@ -57,7 +57,9 @@ export async function runDispatched(e: Engine, id: string, resources: ReadonlyAr
       await completeIsolation(e, row, kind);
       return;
     }
-    const outcome = lease === undefined ? await runAttempt(e.env, row, kind, family, plan.params, control) : await lease.run(row, kind, family, plan.params, control);
+    // The pools ride on the row to the hooks (`PrepareCtx.resources`).
+    const held = { ...row, resources };
+    const outcome = lease === undefined ? await runAttempt(e.env, held, kind, family, plan.params, control) : await lease.run(held, kind, family, plan.params, control);
     const stats = e.statsOf(id);
     stats.runMicros += outcome.runMicros;
     stats.helpers += outcome.helpers;
