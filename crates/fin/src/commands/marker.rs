@@ -78,7 +78,7 @@ pub fn plan(b: &mut Builder<'_>, cmd: &MarkerCmd, suffix: &str) -> Result<Value,
                 }
                 None => None,
             };
-            let id = format!("$marker{suffix}");
+            let id = super::builder::suffixed("$marker", suffix);
             b.push(Op::MarkerAdd(MarkerAdd {
                 id,
                 timeline: timeline.clone(),

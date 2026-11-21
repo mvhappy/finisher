@@ -7,7 +7,9 @@
 // - `agent.approval.list`: a session lists only its own cards, whatever it names.
 // - `agent.approval.answer` (a person's: `agent.approve`, human-only, people's kinds): a `budget`
 //   card through `Runtime.approve` with its `add` (`remember` is `INVALID_REQUEST` there), a
-//   `rule` or `provider` card through `Approvals.answer`, with `remember` (`remember.ts`).
+//   `rule` or `provider` card through `Approvals.answer`, with `remember` (`remember.ts`); a card
+//   whose subject says `remember: false` refuses `remember` (`INVALID_REQUEST {reason:
+//   notRememberable}`, plan 7D/7E auto modes AM-2).
 import type { Approval, FinError, Principal, RememberScope } from "@finisher/contracts";
 import { Effect } from "effect";
 import { approvalPending } from "../chain/fixes.ts";

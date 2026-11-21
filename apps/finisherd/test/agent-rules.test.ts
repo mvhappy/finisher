@@ -2,13 +2,13 @@
 // names, every layer combined (a `deny` anywhere wins, then `ask`, then `allow`), `where` on
 // resolved values, and the stage-5 policy for agent principals whatever the transport.
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CredentialFile, Principal, Rule, RuleLayer, Session } from "@finisher/contracts";
 import { RuleCommand, ruleOf } from "@finisher/contracts";
 import { Effect, Schema } from "effect";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { builtinTools } from "../src/agent/builtin/tools.ts";
 import { commandsOf } from "../src/agent/command-of.ts";
 import { globMatch } from "../src/agent/glob.ts";
@@ -199,7 +199,7 @@ describe("units", () => {
   });
 
   test("render_is_named_from_a_render_job: a deny render refuses it", () => {
-    const names = commandsOf("jobs.submit", { kind: "render", project: "01P" });
+    const names = commandsOf("jobs.submit", { kind: "media.render", project: "01P" });
     expect(names).toEqual(["render", "rpc:jobs.submit"]);
     expect(new RuleSet([rule("local", "deny", "render")]).decide(names, SESSION, NOTHING_RESOLVED)).toMatchObject({ effect: "deny", command: "render" });
     expect(new RuleSet([rule("local", "deny", "render")]).decide(commandsOf("jobs.submit", { kind: "media.look" }), SESSION, NOTHING_RESOLVED).effect).toBe("allow");
@@ -209,15 +209,14 @@ describe("units", () => {
     const editor = BUNDLED_ROLES.get("editor")!;
     expect(effect(editor.rules, "plugin.install")).toBe("deny");
     expect(effect(editor.rules, "workspace.gc")).toBe("ask");
-    // `ask asset.add` of an unlicensed download: inert until 7G resolves the condition.
+    // No rule on asset.add (7G OD2 removed `default.asset-add`).
     expect(effect(editor.rules, "asset.add")).toBe("allow");
-    expect(decide(editor.rules, "asset.add", { ...NOTHING_RESOLVED, unlicensedDownload: true }).effect).toBe("ask");
     // `ask render` holds over 10 minutes in draft only.
     const long: Resolved = { ...NOTHING_RESOLVED, minutes: 11 };
     expect(decide(editor.rules, "render", long).effect).toBe("ask");
     expect(decide(editor.rules, "render", { ...NOTHING_RESOLVED, minutes: 10 }).effect).toBe("allow");
     expect(decide(editor.rules, "render", long, { ...SESSION, mode: "auto" }).effect).toBe("allow");
-    // Unknown minutes (no render job kind yet): the condition does not hold.
+    // Unknown minutes: the condition does not hold.
     expect(decide(editor.rules, "render").effect).toBe("allow");
   });
 });
@@ -268,10 +267,10 @@ describe("the policy", () => {
     expect(await outcome([rule("user", "deny", "rpc:snapshot.get", { branch: "main" })], "snapshot.get", { projectId: "01P", branch: "main" })).toMatchObject({ deny: { code: "RULE_DENIED" } });
     // minutesOver on the resolved minutes.
     const long = [rule("role", "ask", "render", { minutesOver: 10, mode: "draft" })];
-    const minutes = (m: number) => ({ minutes: () => m });
-    expect(await outcome(long, "jobs.submit", { kind: "render", project: "01P" }, minutes(11))).toMatchObject({ ask: {} });
-    expect(await outcome(long, "jobs.submit", { kind: "render", project: "01P" }, minutes(9))).toBeUndefined();
-    expect(await outcome(long, "jobs.submit", { kind: "render", project: "01P" })).toBeUndefined();
+    const minutes = (m: number) => ({ minutes: () => Effect.succeed(m) });
+    expect(await outcome(long, "jobs.submit", { kind: "media.render", project: "01P" }, minutes(11))).toMatchObject({ ask: {} });
+    expect(await outcome(long, "jobs.submit", { kind: "media.render", project: "01P" }, minutes(9))).toBeUndefined();
+    expect(await outcome(long, "jobs.submit", { kind: "media.render", project: "01P" })).toBeUndefined();
     // bytesOver on the files an asset.add adds.
     const big = [rule("user", "deny", "asset.add", { bytesOver: 1000 })];
     const sizes = (n: number) => ({ sizeOf: async () => n });
@@ -290,6 +289,59 @@ describe("the policy", () => {
     // mode and preset are the session's.
     expect(await outcome([rule("user", "deny", "checkpoint", { mode: "auto" })], "history.checkpoint", { projectId: "01P", branch: "br1", name: "c" })).toBeUndefined();
     expect(await outcome([rule("user", "deny", "checkpoint", { preset: "openrouter" })], "history.checkpoint", { projectId: "01P", branch: "br1", name: "c" })).toMatchObject({ deny: {} });
+  });
+
+  test("resolves_only_for_deciding_rules (#342): a call no where.branch rule can decide opens no engine", async () => {
+    const asked: string[] = [];
+    const counting: ChainProjects = { ...PROJECTS, resolveBranch: (p, ref) => (asked.push(ref), PROJECTS.resolveBranch(p, ref)) };
+    const run = (rules: readonly Rule[], tag: string, payload: Record<string, unknown>, options = {}) =>
+      Effect.runPromise(commandRules(source(rules), { get: (id) => (id === SESSION.id ? SESSION : undefined) }, options)({ ...policyInput(tag, payload), projects: counting }));
+    const everywhere = [rule("user", "deny", "**", { branch: "review" })];
+    // `project.list` (the session's project, no branch named) and a read naming none resolve nothing.
+    expect(await run(everywhere, "project.list", {})).toBeUndefined();
+    expect(await run(everywhere, "snapshot.get", { projectId: "01P" })).toBeUndefined();
+    expect(asked).toEqual([]);
+    // An allow never decides; a rule whose command does not match the call does not either.
+    expect(await run([rule("user", "allow", "**", { branch: "review" })], "history.checkpoint", { projectId: "01P", branch: "br2", name: "c" })).toBeUndefined();
+    expect(await run([rule("user", "deny", "checkpoint", { branch: "review" })], "snapshot.get", { projectId: "01P", branch: "br2" })).toBeUndefined();
+    expect(asked).toEqual([]);
+    // A branch that does not resolve: no reference is resolved, and nothing holds.
+    expect(await run(everywhere, "history.checkpoint", { projectId: "01P", branch: "gone", name: "c" })).toBeUndefined();
+    expect(asked.length > 0 && asked.every((r) => r === "gone")).toBe(true);
+    // A deciding rule still resolves both and refuses.
+    asked.length = 0;
+    expect(await run(everywhere, "history.checkpoint", { projectId: "01P", branch: "review", name: "c" })).toMatchObject({ deny: { code: "RULE_DENIED" } });
+    expect(new Set(asked)).toEqual(new Set(["review"]));
+    // A size no deciding rule reads is never looked up.
+    let stats = 0;
+    const sizeOf = async () => (stats++, 5000);
+    const add = { projectId: "01P", tx: { branch: "br1", ops: [addAsset()] } };
+    expect(await run([rule("user", "deny", "checkpoint", { bytesOver: 1000 })], "tx.commit", add, { sizeOf })).toBeUndefined();
+    expect(stats).toBe(0);
+    expect(await run([rule("user", "deny", "asset.add", { bytesOver: 1000 })], "tx.commit", add, { sizeOf })).toMatchObject({ deny: { code: "RULE_DENIED" } });
+    expect(stats).toBe(1);
+  });
+
+  test("closed_project_sizes_from_the_index (#342 review): a relative add's size is read from the indexed folder while it names the project", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "finisher-rules-closed-"));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    writeFileSync(join(dir, "finisher.project.json"), JSON.stringify({ id: "01P", name: "p" }));
+    let indexed = dir;
+    // Closed here: no open folder, only the index's.
+    const closed: ChainProjects = { ...PROJECTS, dirOf: () => undefined, indexedDirOf: () => indexed };
+    const seen: string[] = [];
+    const run = (rules: readonly Rule[], payload: Record<string, unknown>) =>
+      Effect.runPromise(commandRules(source(rules), { get: (id) => (id === SESSION.id ? SESSION : undefined) }, { sizeOf: async (p: string) => (seen.push(p), 10) })({ ...policyInput("tx.commit", payload), projects: closed }));
+    const big = [rule("user", "deny", "asset.add", { bytesOver: 1000 })];
+    const relative = { projectId: "01P", tx: { branch: "br1", ops: [{ ...addAsset(), path: "media/a.mov" }] } };
+    expect(await run(big, relative)).toBeUndefined();
+    expect(seen).toEqual([join(realpathSync(dir), "media", "a.mov")]);
+    // A stale index entry (the folder names another project) gives no folder: the size is unknown, fail closed.
+    writeFileSync(join(dir, "finisher.project.json"), JSON.stringify({ id: "01OTHER", name: "p" }));
+    expect(await run(big, relative)).toMatchObject({ deny: { code: "RULE_DENIED" } });
+    indexed = join(dir, "missing");
+    expect(await run(big, relative)).toMatchObject({ deny: { code: "RULE_DENIED" } });
+    expect(seen).toHaveLength(1);
   });
 
   test("dry_run_passes_ask: a dry run keeps nothing, so an ask lets it through; a deny still denies it; only an RPC that takes dryRun", async () => {
@@ -477,7 +529,7 @@ describe("rules on a server", () => {
     const minted = ok<{ file: CredentialFile }>(await confirmed(owner, "auth.credential.mint", { kind: "agent", label: "jobs", scopes: ["jobs.submit", "jobs.read"], projects: [projectId] }));
     const { client, exit } = await server.proveAs(minted.file);
     ok(exit);
-    const render = () => client.call("jobs.submit", { kind: "render", project: projectId, params: {} });
+    const render = () => client.call("jobs.submit", { kind: "media.render", project: projectId, params: {} });
     expect(code(await render())).not.toBe("RULE_DENIED");
     const { rule: added } = ok<{ rule: Rule }>(await confirmed(owner, "agent.rules.add", { effect: "deny", command: "render", projectId }));
     expect(denied(await render())).toEqual({ code: "RULE_DENIED", rule: added.id, layer: "local" });
@@ -502,7 +554,7 @@ describe("rules on a server", () => {
     const { owner, session } = await setUp();
     ok(await confirmed(owner, "agent.rules.add", { effect: "deny", command: "render", sessionId: session.id }));
     const { rules } = ok<{ rules: Array<Rule & { applies: boolean; sessionId?: string }> }>(await owner.call("agent.rules.list", { sessionId: session.id }));
-    expect(rules.filter((r) => r.layer === "role").map((r) => r.id)).toEqual(expect.arrayContaining(["default.plugin-install", "default.asset-add"]));
+    expect(rules.filter((r) => r.layer === "role").map((r) => r.id)).toEqual(expect.arrayContaining(["default.plugin-install", "default.render-long-draft"]));
     expect(rules.find((r) => r.layer === "local")).toMatchObject({ sessionId: session.id, applies: true });
   });
 });

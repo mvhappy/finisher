@@ -187,8 +187,10 @@ describe("the session environment (spec §8.5)", () => {
       // Named as never passed, not merely as unknown (so the list, not the allow-list, holds them).
       if (never.includes(name)) expect(err?.details?.reason, name).toBe("a variable that never passes");
     }
-    // `FIN_CALL` (one tool call's id) and a declared extra (a non-secret `CLAUDE_CODE_*` switch) are fine.
-    expect(() => assertSessionEnv({ ...good, FIN_CALL: "c", CLAUDE_X: "1", CLAUDE_CODE_DISABLE_X: "1" }, SESSION, { extra: ["CLAUDE_X", "CLAUDE_CODE_DISABLE_X"], platform: "linux" })).not.toThrow();
+    // A declared extra (a non-secret `CLAUDE_CODE_*` switch) is fine; `FIN_CALL` is not Claude
+    // Code's since 7D Task 20 (its calls run in its own `Bash`), but stays every other harness's.
+    expect(() => assertSessionEnv({ ...good, CLAUDE_X: "1", CLAUDE_CODE_DISABLE_X: "1" }, SESSION, { extra: ["CLAUDE_X", "CLAUDE_CODE_DISABLE_X"], platform: "linux" })).not.toThrow();
+    expect(() => assertSessionEnv({ ...good, FIN_CALL: "c" }, SESSION, { platform: "linux" })).toThrow(/outside the session's/);
     // Never a key or a never-passed name, declared or not.
     for (const k of ["OPENAI_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "SSH_AUTH_SOCK"]) {
       expect(() => assertSessionEnv({ ...good, [k]: "x" }, SESSION, { extra: [k], platform: "linux" }), k).toThrow(/the session environment is wrong/);
@@ -197,6 +199,7 @@ describe("the session environment (spec §8.5)", () => {
     // A harness without its own home (the fake; Codex has one since plan 7E Decision 5) has no
     // `SHELL` to set; one there is outside its environment.
     const fake = make({ session: { id: SESSION.id, harness: "fake" } });
+    expect(() => assertSessionEnv({ ...fake, FIN_CALL: "c" }, { id: SESSION.id, harness: "fake" }, { platform: "linux" })).not.toThrow();
     expect(() => assertSessionEnv({ ...fake, SHELL: "/bin/sh" }, { id: SESSION.id, harness: "fake" }, { platform: "linux" })).toThrow(/outside the session's/);
     expect(sessionShell((p) => p === "/bin/sh")).toBe("/bin/sh");
     expect(sessionShell(() => false)).toBe("/bin/sh");

@@ -141,7 +141,7 @@ pub fn plan(b: &mut Builder<'_>, cmd: &TrackCmd, suffix: &str) -> Result<Value, 
                 TrackKindArg::Audio => TrackKind::Audio,
                 TrackKindArg::Caption => TrackKind::Caption,
             };
-            let id = format!("$track{suffix}");
+            let id = super::builder::suffixed("$track", suffix);
             let sent = b.timeline.clone().unwrap_or_else(|| timeline.clone());
             b.push(Op::TrackAdd(TrackAdd {
                 id,
@@ -150,7 +150,8 @@ pub fn plan(b: &mut Builder<'_>, cmd: &TrackCmd, suffix: &str) -> Result<Value, 
                 index: a.index,
                 name: a.name.clone(),
             }))?;
-            let (tl, added) = addr::track(&b.work, &b.id(&format!("$track{suffix}")))?;
+            let (tl, added) =
+                addr::track(&b.work, &b.id(&super::builder::suffixed("$track", suffix)))?;
             let index = tl.tracks.iter().position(|t| t.id == added.id);
             Ok(
                 json!({ "timeline": sent, "kind": a.kind.name(), "index": index, "name": added.name }),

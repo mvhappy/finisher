@@ -1,6 +1,13 @@
 //! `output.rs`'s unit tests (kept apart so the module stays under the size limit).
 use super::*;
 
+/// 7G Task 1 reserves two validation codes (exit 3); `output_codes_agent.rs` holds them.
+#[test]
+fn reserved_7g_codes_exit_3() {
+    assert_eq!(exit_code("ASSET_UPDATE_INVALID"), 3);
+    assert_eq!(exit_code("GUIDE_TOPIC_UNKNOWN"), 3);
+}
+
 #[test]
 fn exit_codes_follow_the_contract() {
     assert_eq!(exit_code("USAGE"), 2);
@@ -56,6 +63,8 @@ fn exit_codes_follow_the_contract() {
         "GPU_DEVICE_LOST",
         "GPU_OUT_OF_MEMORY",
         "ENCODER_HUNG",
+        // 6B-2 Decision 9: a hardware decoder hung twice, or with no fallback left.
+        "DECODER_HUNG",
         "CACHE_IO",
         // 6B-1 (plan Task 19): the proxy a consumer needs is being made; 7C's sandbox code.
         "PROXY_UNAVAILABLE",
@@ -222,7 +231,7 @@ fn exit_codes_follow_the_contract() {
     ] {
         assert_eq!(exit_code(code), 3, "{code}");
     }
-    for code in VALIDATION_CODES {
+    for code in VALIDATION_CODES.iter().chain(AGENT_VALIDATION_CODES) {
         assert_eq!(exit_code(code), 3, "{code}");
     }
 }

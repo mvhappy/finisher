@@ -20,6 +20,7 @@ const fn cmd(
         summary,
         write: false,
         mutates: false,
+        composable: false,
         schema,
     }
 }
@@ -219,8 +220,8 @@ pub const AGENT_COMMANDS: &[Command] = &[
     act(
         "agent.spawn",
         "agent",
-        "--role <r> --brief <text|@file> [--mode <m>] [--budget <tokens|usd>] [--model <m>]",
-        "start a child session on a child branch of yours: {session, branch} at once",
+        "--role <r> --brief <text|@file> [--mode <m>] [--budget <tokens|usd>] [--model <m>] [--co-writer]",
+        "start a child session on a child branch of yours, or with --co-writer on your own branch: {session, branch} at once",
         || schema_of::<agent::SpawnArgs>("agent.spawn"),
     ),
     cmd(

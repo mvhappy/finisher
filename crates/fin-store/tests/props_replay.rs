@@ -264,6 +264,7 @@ impl Script {
                     archived: Some(on),
                     dry_run: false,
                     args_hash: None,
+                    expect_head: None,
                 }))
             }
             Act::UndoTo { b } => {
@@ -313,6 +314,7 @@ impl Script {
                     args_hash: None,
                     include: None,
                     source_up_to: None,
+                    source_generation: None,
                 });
                 allowed(r)
             }

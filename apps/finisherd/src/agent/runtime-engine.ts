@@ -29,8 +29,9 @@ import { budgetError, errorShape, harnessUnknown, limitsOf, NO_JOURNAL, parseRef
 import { call, closeLive, closeScope, type Live, openLive, unconfinedEnded, unconfinedSeen } from "./runtime-live.ts";
 import { OutboxDrainer } from "./runtime-outbox.ts";
 import { UsageAccounting } from "./runtime-usage.ts";
+import { harnessDecisionNode, requestContext } from "./engine-harness.ts";
 import { handleRequest } from "./provider-requests.ts";
-import { type SessionSandboxes, unconfinedOf } from "./sandbox.ts";
+import type { SessionSandboxes } from "./sandbox.ts";
 import type { SessionEvent } from "./session.ts";
 import type { AgentStore, Appended, Applied, NewNode } from "./store.ts";
 import { sessionNotFound } from "./store-rows.ts";
@@ -156,9 +157,9 @@ export abstract class RuntimeEngine {
     return b;
   }
 
-  /** The first budget `s` has used up (`Budget.spent`, with this runtime's defaults), or null (7B Task 12). */
-  budgetSpent(s: Session): Reading | null {
-    return (this.#budgets.get(s.id) ?? new Budget(this.store.ledger(), s.id, limitsOf(s.budget, this.deps.defaults ?? DEFAULT_BUDGET), this.clock)).spent();
+  /** `s`'s budget, the live one (with its run's call counts) or a fresh one, which writes the ledger (`setLimit` of unset limits, `tick`): `spent` (7B Task 12), `readings` (7G Task 6). */
+  budgetOf(s: Session): Budget {
+    return this.#budgets.get(s.id) ?? new Budget(this.store.ledger(), s.id, limitsOf(s.budget, this.deps.defaults ?? DEFAULT_BUDGET), this.clock);
   }
 
   protected forgetBudget(sessionId: string): void {
@@ -354,7 +355,8 @@ export abstract class RuntimeEngine {
     if (live === undefined || live.instance !== instance || live.runId === null) {
       // A turn's tail after an interrupt, a stop or a replacement (7D Task 9): charged to its run.
       if (e.type === "usage" && origin.instance === instance) return this.#usage.tail(origin, e);
-      if (e.type === "notice" && e.name === "steerReturned" && origin.instance === instance) return this.#usage.tailNotice(origin, e);
+      // Steers handed back, and a group reaped after the interrupt (`claude/auto.ts`), are recorded on the run.
+      if (e.type === "notice" && (e.name === "steerReturned" || e.name === "reapedAfterInterrupt") && origin.instance === instance) return this.#usage.tailNotice(origin, e);
       if (live !== undefined && live.instance === instance && e.type === "exited") return this.#exited(live, e);
       if (e.type !== "turnStarted") this.dropped++;
       return;
@@ -390,19 +392,12 @@ export abstract class RuntimeEngine {
         return this.#toolStarted(live, runId, e);
       case "toolCompleted":
         return this.#toolCompleted(live, e);
-      case "request":
-        // Through the provider permissions (7B Task 5, `provider-requests.ts`).
-        return handleRequest(this.deps.requests, {
-          session: this.session(sessionId),
-          runId,
-          node: async (payload) => void (await node("approval", payload)),
-          respond: (a) => call(live.provider.respond(e.id, a)),
-          log: (m, d) => this.log(m, { sessionId, ...d }),
-          ...{ unconfined: unconfinedOf(live.sandbox), cliHome: live.sandbox?.cliHome },
-          callId: e.providerId === undefined ? undefined : live.calls.get(e.providerId)?.callId,
-        }, e);
+      case "request": // Through the provider permissions (7B Task 5, `provider-requests.ts`; its context: `engine-harness.ts`).
+        return handleRequest(this.deps.requests, requestContext(live, this.session(sessionId), runId, e, async (payload) => void (await node("approval", payload)), (m, d) => this.log(m, { sessionId, ...d })), e);
       case "requestCancelled":
         return this.deps.requests?.withdraw(sessionId, e.id);
+      case "harnessDecision": // A CLI's own decision: a session node only (`engine-harness.ts`).
+        return void (await node("approval", harnessDecisionNode(e, live.calls.get(e.providerId)?.callId)));
       case "usage":
         return this.#charge(live, runId, e);
       case "turnCompleted":

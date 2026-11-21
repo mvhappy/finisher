@@ -1,6 +1,6 @@
 // Branch and history calls (plan 4B Task 18): which engine call serves each RPC, how a payload
 // becomes the engine's request JSON, and which records of a result are published to which hub.
-import type { BranchCreated, CommittedTx, Generation, HistoryResult, MergeReport, RecoverReport, ReviewPlan } from "@finisher/core-types";
+import type { BranchCreated, CommittedTx, DropManyReport, Generation, HistoryResult, MergeReport, RecoverReport, ReviewPlan } from "@finisher/core-types";
 import { blake3Hex, type Engine } from "@finisher/fin-node";
 import type { Hubs } from "./hubs.ts";
 
@@ -15,6 +15,8 @@ export type HistoryOp =
   | "cherryPick"
   | "revert"
   | "drop"
+  // Internal (#375): a review's drops in one store transaction; no RPC names it.
+  | "dropMany"
   | "recover"
   // A read (5E Decision 7): the change list a merge would make now. Under the commit lock like
   // the writes, so a review never plans against a write half made; it publishes nothing.
@@ -31,6 +33,7 @@ export interface HistoryResults {
   readonly cherryPick: HistoryResult;
   readonly revert: HistoryResult;
   readonly drop: CommittedTx;
+  readonly dropMany: DropManyReport;
   readonly recover: RecoverReport;
   readonly reviewPlan: ReviewPlan;
 }
@@ -100,8 +103,8 @@ const isRecord = (v: unknown): v is CommittedTx =>
 
 /**
  * Every record a result wrote: the bare `CommittedTx` (`branch.set`, `history.checkpoint`), a
- * `BranchCreated`'s `record`, or the `committed` list of a `HistoryResult`, `MergeReport` or
- * `RecoverReport`.
+ * `BranchCreated`'s `record`, or the `committed` list of a `HistoryResult`, `MergeReport`,
+ * `DropManyReport` or `RecoverReport`.
  */
 export function committedOf(result: unknown): ReadonlyArray<CommittedTx> {
   if (isRecord(result)) return [result];

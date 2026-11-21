@@ -43,6 +43,7 @@ pub static JOB_KINDS: NameTable = NameTable::new(
         "media.probeDeep",
         "media.proxy",
         "media.thumbs",
+        "media.frames",
         "media.pcm",
         "media.waveform",
         "media.listen",
@@ -52,6 +53,7 @@ pub static JOB_KINDS: NameTable = NameTable::new(
         "media.matteEncode",
         "media.testMatteProducer",
         "media.render",
+        "media.previewFrames",
     ],
 );
 

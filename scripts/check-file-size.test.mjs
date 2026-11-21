@@ -61,3 +61,10 @@ test("works without a pwd binary on PATH (Windows-like environment)", () => {
   });
   assert.equal(r.status, 0, r.stdout + r.stderr);
 });
+
+test("the vendored cros-codecs copy is upstream's code, not ours: exempt (6B-2 Task 2)", () => {
+  const r = gate(fixtureRoot({ "third_party/cros-codecs/src/codec/av1/parser.rs": lines(4048), "crates/a/src/codec/av1/parser.rs": lines(601) }));
+  assert.equal(r.code, 1);
+  assert.match(r.out, /crates\/a\/src\/codec\/av1\/parser\.rs: 601 lines/);
+  assert.doesNotMatch(r.out, /third_party/);
+});

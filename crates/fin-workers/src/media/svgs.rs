@@ -3,11 +3,12 @@
 //! lists the passing checks of the manifest's SVG assets in `in/svg-checks.json`
 //! (`fin_media::jobs::SvgChecks`), and an asset whose fingerprint is not listed, or whose bytes'
 //! BLAKE3 is not the checked one, is skipped `LAYER_UNAVAILABLE {reason: svgUnchecked}`
-//! (retryable: the host starts the check). The check ran [`prepare`] and [`draw`], the same
-//! functions, on the same bytes with the same faces (see Fonts) at the largest raster any look
-//! can ask for, in a single-use worker that exited; usvg and resvg are deterministic over their
-//! inputs, so this conversion recurses no deeper, and allocates no more than that one did, and a
-//! raster here is never larger on either axis than the checked one (it is clamped to it).
+//! (retryable unless the listed check is of other bytes: the host starts the check). The check
+//! ran [`prepare`] and [`draw`], the same functions, on the same bytes with the same faces (see
+//! Fonts) at the largest raster any look can ask for, in a single-use worker that exited; usvg
+//! and resvg are deterministic over their inputs, so this conversion recurses no deeper, and
+//! allocates no more than that one did, and a raster here is never larger on either axis than the
+//! checked one (it is clamped to it).
 //!
 //! The manifest's file is opened by the no-follow opener (checked against its recorded size and
 //! mtime: a changed file is `ORIGINALS_MISSING {reason: changed}`), **sanitised again** by the
@@ -147,10 +148,15 @@ pub(super) fn draw(
 }
 
 /// `LAYER_UNAVAILABLE {reason: svgUnchecked}`: no passing `media.svgCheck` of these bytes.
+/// `noVerdict` (none listed for the fingerprint) is retryable: the host starts a check for a look
+/// that met one. `otherBytes` (the file is not the bytes a listed pass checked) is not: the host
+/// lists that pass until the asset's fingerprint changes (plan 6D Decision 29), so a retry meets
+/// the same skip, as a template's does (`lotties.rs`).
 fn unchecked(asset: &str, why: &str) -> LayerIssue {
+    let retryable = why == "noVerdict";
     LayerIssue {
         code: "LAYER_UNAVAILABLE".into(),
-        details: json!({ "reason": "svgUnchecked", "asset": asset, "why": why, "retryable": true }),
+        details: json!({ "reason": "svgUnchecked", "asset": asset, "why": why, "retryable": retryable }),
     }
 }
 

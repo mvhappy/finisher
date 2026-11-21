@@ -16,6 +16,12 @@ export interface FinNodeError extends Error {
  */
 export type TickPoint = "import" | "export" | "compactList" | "compactRead" | "compactWrite" | "compactDelete";
 
+/** The JSON `Engine.patchesPageAt` resolves to. */
+export interface PatchesPage {
+  generation: { incarnation: string; n: number };
+  patches: import("@finisher/core-types").PatchRecord[];
+}
+
 /** `Engine`'s media job calls, declared in `media-jobs.d.ts` (merged into the class). */
 export interface Engine extends EngineMediaJobs {}
 
@@ -78,6 +84,15 @@ export declare class Engine {
    */
   opsSinceAt(branch: string, rev: number, limit?: number): Promise<string>;
   /**
+   * Resolves to {@link PatchesPage} JSON, read together (#320): the records on `branch` with
+   * `rev > after`, each as the patch between the states either side of it. At most `limit`
+   * records (default 256) and `maxBytes` of JSON (default 1 MiB; always one record when there
+   * is one); a record whose patch is over 4 MiB is `{ rev, txId, author, branch, kind?, resync:
+   * true }` (read `snapshot` instead). Rejects with `REV_UNAVAILABLE { reason: "folded" }` when
+   * the state after `after` can no longer be rebuilt.
+   */
+  patchesPageAt(branch: string, after: number, limit?: number, maxBytes?: number): Promise<string>;
+  /**
    * Resolves to the `ProjectStatus` JSON (`fin project status`) plus `busy`: `null`, or
    * `{ operation, sinceMs }` while a long call runs (the status is then the one cached after the
    * last tick or long call).
@@ -136,6 +151,8 @@ export declare class Engine {
   revert(reqJson: string, metaJson?: string): Promise<string>;
   /** `DropReq` JSON (drop or undrop origins of a source branch for a target); resolves to the `CommittedTx` JSON. */
   drop(reqJson: string, metaJson?: string): Promise<string>;
+  /** `DropManyReq` JSON (#375: a review's drops in one transaction, several `drop` records); resolves to the `DropManyReport` JSON. finisherd's review workflow only. */
+  dropMany(reqJson: string, metaJson?: string): Promise<string>;
   /** Long call: lists recoverable groups and, with `create`, makes their branches (`RecoverReq` JSON); resolves to the `RecoverReport` JSON. */
   recover(reqJson: string, metaJson?: string): Promise<string>;
   /** Long call: takes the lease over; resolves to the `ProjectStatus` JSON. */
@@ -490,12 +507,14 @@ export * from "./jobhost.js";
 export * from "./sandbox.js";
 // The library roots, their probes and watches, and `asset.probe` of a catalogued file (`library.js`).
 export * from "./library.js";
-// The analysis cache (`analysis-cache.js`, 8C Task 14).
+// The analysis cache (`analysis-cache.js`, 8C Task 14), the media cache (`media-cache.js`, 6B-1 Task 13) and the model store (`models.js`, 8C Task 13).
 export * from "./analysis-cache.js";
-// The media cache (`media-cache.js`, 6B-1 Task 13).
 export * from "./media-cache.js";
-// Thumbnail and filmstrip plans (`media-thumbs.js`, 6B-1 Task 15).
+export * from "./models.js";
+// Thumbnail and filmstrip plans (`media-thumbs.js`, 6B-1 Task 15); preview frame plans (`media-preview.js`, 6F Task 19).
 export * from "./media-thumbs.js";
+export * from "./media-preview.js";
+export * from "./media-frames.js";
 // PCM feed plans (`media-pcm.js`, 6C Task 18); proxy plans and the build's versions (`media-proxy.js`, 6B-1 Task 14).
 export * from "./media-pcm.js";
 // Matte assets: the matte probe and the write-once placement (`media-matte.js`, 6D Task 17).
@@ -561,3 +580,5 @@ export declare const testHooks:
       publishToRegistry(dir: string, keysDir: string, specJson: string): void;
     }
   | undefined;
+// Reading a small file beneath a root (`beneath.js`, arch D52).
+export * from "./beneath.js";

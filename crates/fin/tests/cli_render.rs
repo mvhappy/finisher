@@ -743,6 +743,40 @@ fn render_watch_lagging_rewatches() {
     );
 }
 
+/// Arch D39 (#299): a `jobs.watch` member fin does not know is skipped, not taken for a state
+/// change: an unknown event carrying a failed view neither ends the follow nor is shown.
+#[test]
+fn render_watch_skips_unknown_event_types() {
+    let ev = |kind: &str, v: Value| json!({ "type": kind, "job": v });
+    let fake = Fake::start(
+        vec![Watch::Hold(vec![
+            ev("state", view("running", None)),
+            ev("retried", view("failed", None)),
+            json!({ "type": "heartbeat" }),
+            json!({ "type": "state" }),
+            ev("state", view("succeeded", Some(report()))),
+        ])],
+        json!({}),
+    );
+    let out = fake
+        .cmd(&["render", "--template", "av1-web", "--json"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(out.status.code(), Some(0), "{stdout}{stderr}");
+    let doc: Value = serde_json::from_str(stdout.trim()).unwrap();
+    assert_eq!(doc["frames"], 15, "{doc}");
+    assert!(
+        !stderr.contains("failed"),
+        "the unknown event was shown: {stderr}"
+    );
+    assert!(
+        !stderr.contains("\"?\""),
+        "an event without a job was shown: {stderr}"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn render_second_interrupt_exits() {

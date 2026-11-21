@@ -39,6 +39,7 @@ pub mod names;
 mod newer;
 mod open;
 pub mod orphans;
+mod patches_at;
 mod paths;
 mod project_at;
 pub mod project_file;
@@ -88,6 +89,7 @@ pub use export::FailPoint;
 pub use guard::{WriteGuard, credential_ended, end_credential, live_credential};
 pub use history::Generation;
 pub use history_ops::checkpoint::CheckpointReq;
+pub use history_ops::drop_many::{DropManyReport, DropManyReq, MAX_DROP_GROUP_IDS};
 pub use history_ops::merge::MergeReq;
 pub use history_ops::pick::{CherryPickReq, RevertReq};
 pub use history_ops::review_plan::REVIEW_PLAN_MAX;
@@ -265,6 +267,8 @@ pub struct Store {
     /// The last quarantine summary and the database version it was read at
     /// (`status::warnings::quarantine_summary`): status asks on every poll.
     quarantine_seen: RefCell<Option<((i64, u64), QuarantineSummary)>>,
+    /// The last pages' end states, where the next pages start (`patches_at`, #366).
+    patch_ends: RefCell<patches_at::PageEnds>,
     /// What writes check caption overflow with ([`OpenOptions::measurer`]).
     measurer: Option<std::sync::Arc<dyn fin_core::layout::TextMeasurer>>,
     /// What the last write did ([`Store::take_write_outcome`]).

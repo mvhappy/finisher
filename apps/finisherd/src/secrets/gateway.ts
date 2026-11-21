@@ -1,13 +1,23 @@
-// `ModelGateway` (plan 7A Decision 23; sub-project 7 §10): the only path from a stored key to a
-// model request. It picks the project's OpenRouter key, else the server's default, opens it
-// for one request, and zero-fills the buffer it was opened into when the request settles. A
-// session that is not running gets no key. The first grant per session and every refusal are
-// audited.
+// `ModelGateway` (sub-project 7 §10; arch D52): the built-in loop's only path to a model. The
+// interface owns the model call: the loop asks it for a session's client and streams requests
+// through it, never holding a credential. An implementation meters from the `retry`, `failed`
+// and `done` costs of its own stream, and may refuse an attempt by throwing a `FinError` from
+// `stream` before any byte is sent (the hosted one on managed credits: `PROVIDER_AUTH {reason:
+// "credits"}`); it has no model list (the catalogue is the source; one that offers fewer models
+// refuses others with `MODEL_UNKNOWN {reason: "notOffered"}` from `client`).
+//
+// `LocalModelGateway` is the open core's (plan 7A Decision 23): the `openrouter` preset gets the
+// project's OpenRouter key, else the server's default, opened for one attempt, the buffer it
+// was opened into zero-filled when the attempt settles. A session that is not running gets no
+// key. The first grant per session and every refusal are audited. The `local` preset passes
+// through with no key, no running check and no audit.
 //
 // What zero-filling does and does not do (review L1): `f` receives the key as a JS string,
 // because the HTTP client needs one; strings are immutable and live until the garbage
 // collector reclaims them, so that copy cannot be wiped. Only the store's plaintext buffer is
 // zero-filled. The bound is that the string is made per request and never kept or logged.
+import type { ModelClient, ModelStreamEvent } from "../agent/builtin/compat.ts";
+import type { ModelRequest, Preset } from "../agent/builtin/request.ts";
 import type { Clock } from "../agent/clock.ts";
 import { FinError } from "@finisher/contracts";
 import { finError } from "../errors.ts";
@@ -37,27 +47,72 @@ export interface RunningSessions {
 
 const REDACTED = "[redacted]";
 
-export class ModelGateway {
+/** Whether a built-in session of a project can get a model call, and on what basis. */
+export interface GatewayStatus {
+  readonly ready: boolean;
+  /** `userKey`: a key a person pasted; `managed`: the hosted service's credits; `none`: neither. */
+  readonly basis: "userKey" | "managed" | "none";
+  /** With `userKey`: whether the project's own key or the server's default is used. */
+  readonly scope?: "project" | "server";
+}
+
+export interface GatewayContext {
+  readonly projectId: string;
+  readonly sessionId: string;
+  readonly preset: Preset;
+}
+
+/** One session's model client: `ModelClient.stream` with the credential supplied inside. */
+export interface SessionModelClient {
+  stream(req: ModelRequest, signal?: AbortSignal): AsyncIterable<ModelStreamEvent>;
+}
+
+export interface ModelGateway {
+  /** For the start check (and, under managed credits, what `agent.providers` reports). */
+  status(projectId: string): GatewayStatus;
+  /** The session's client; throws a `FinError` when none can be made (no local endpoint). */
+  client(ctx: GatewayContext): SessionModelClient;
+  /** The session ended: its first grant is forgotten, so the next session with the id is audited again. */
+  forget(sessionId: string): void;
+}
+
+export class LocalModelGateway implements ModelGateway {
   private readonly granted = new Set<string>();
-  private readonly store: SecretStore;
+  private readonly store: SecretStore | undefined;
   private readonly sessions: RunningSessions;
   private readonly audit: AuditSink;
   private readonly clock: Clock;
+  private readonly clients: (preset: Preset) => ModelClient;
 
-  constructor(store: SecretStore, sessions: RunningSessions, audit: AuditSink, clock: Clock) {
+  /** `store` undefined: no key store on this host (every `openrouter` attempt is `PROVIDER_AUTH`). */
+  constructor(store: SecretStore | undefined, sessions: RunningSessions, audit: AuditSink, clock: Clock, clients: (preset: Preset) => ModelClient) {
     this.store = store;
     this.sessions = sessions;
     this.audit = audit;
     this.clock = clock;
+    this.clients = clients;
   }
 
-  /** Whether a key would be found for `projectId` (for `agent.providers` and start checks). */
-  hasKey(projectId: string): boolean {
-    return this.pick(projectId) !== undefined;
+  status(projectId: string): GatewayStatus {
+    // A store that cannot be read is no key here (the start check's `PROVIDER_AUTH`); an attempt
+    // still reports the store's own error.
+    let entry: { scope: "project" | "server" } | undefined;
+    try {
+      entry = this.pick(projectId);
+    } catch {
+      entry = undefined;
+    }
+    return entry === undefined ? { ready: false, basis: "none" } : { ready: true, basis: "userKey", scope: entry.scope };
+  }
+
+  client(ctx: GatewayContext): SessionModelClient {
+    const c = this.clients(ctx.preset);
+    if (ctx.preset === "local") return { stream: (req, signal) => c.stream(req, (f) => f(""), signal) };
+    return { stream: (req, signal) => c.stream(req, (f) => this.withKey(ctx.projectId, ctx.sessionId, f), signal) };
   }
 
   /**
-   * Calls `f` with the OpenRouter key for one request. `PROVIDER_AUTH` when the session is not
+   * Calls `f` with the OpenRouter key for one attempt (the `openrouter` client's key source). `PROVIDER_AUTH` when the session is not
    * running or no key is set. An error from `f` that quotes the key is rethrown with the key
    * replaced.
    */
@@ -77,7 +132,7 @@ export class ModelGateway {
         "a person sets one with `finisherd provider key set openrouter` (the key on stdin)",
       );
     }
-    const buf = this.store.reveal(entry.id);
+    const buf = this.store!.reveal(entry.id);
     try {
       if (!this.granted.has(sessionId)) {
         this.granted.add(sessionId);
@@ -94,12 +149,12 @@ export class ModelGateway {
     }
   }
 
-  /** Forgets a session's first grant (it ended); the next session with the id is audited again. */
   forget(sessionId: string): void {
     this.granted.delete(sessionId);
   }
 
   private pick(projectId: string): { id: string; scope: "project" | "server" } | undefined {
+    if (this.store === undefined) return undefined;
     const keys = this.store.list().filter((m) => m.provider === "openrouter");
     const own = keys.find((m) => m.projectId === projectId);
     if (own) return { id: own.id, scope: "project" };
@@ -138,4 +193,16 @@ function scrubbed(e: unknown, key: string): unknown {
     return new FinError({ code: e.code, message, details: {}, ...(e.fix === undefined ? {} : { fix: e.fix }) });
   }
   return finError("PROVIDER_PROTOCOL", message, {});
+}
+
+/** A gateway over fixed clients and one key (tests, and a host with a single known credential). */
+export function fixedGateway(clients: (preset: Preset) => ModelClient, key = ""): ModelGateway {
+  return {
+    status: () => ({ ready: true, basis: "userKey", scope: "server" }),
+    client: (ctx) => {
+      const c = clients(ctx.preset);
+      return { stream: (req, signal) => c.stream(req, (f) => f(ctx.preset === "local" ? "" : key), signal) };
+    },
+    forget: () => {},
+  };
 }

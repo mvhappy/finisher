@@ -12,15 +12,32 @@
 // - `agents.subagents.maxDepth` (1–8, default 3) and `.maxLive` (1–64, default 8): children per
 //   root session (7B Decision 17); `agents.maxLiveProviders` (1–64, default 4) and
 //   `agents.maxLiveBuiltin` (1–256, default 8): sessions in a run at once (Decision 19);
-// - `agents.claudeCode`: `{path?, enabled, chargePlanMoney?, idleCloseS?}` (idle close 1–86400 s, default 300, Decision 12) (plan 7D Decision 22): the Claude Code CLI to use (an
+// - `agents.claudeCode`: `{path?, enabled, chargePlanMoney?, idleCloseS?, autoMode?, bashSandbox?}` (idle close 1–86400 s, default 300, Decision 12) (plan 7D Decision 22): the Claude Code CLI to use (an
 //   absolute path; else `claude` on the server's `PATH`) and whether sessions may start on it,
 //   **on by default** (owner 2026-11-16 "ship", spec §8.6.4; it replaced "off until counsel");
-//   `agents.codex` likewise (`{enabled, chargePlanMoney?, idleCloseS?}`, on by default). Only an
+//   `agents.codex` likewise (`{enabled, chargePlanMoney?, idleCloseS?, guardian?}`, on by default). Only an
 //   explicit `false` turns a CLI off; an unusable `enabled`, section, `agents` or file reads as
 //   off (fail closed: a mistyped "off" never turns one on). The documented residuals
 //   (`claude/residuals.ts`) only warn;
+// - the CLIs' own modes (plan 7D/7E auto modes, AM-1 and AM-18; owner 2026-11-16 and 2026-11-18):
+//   `agents.claudeCode.autoMode` (Claude Code's auto mode, else manual), `agents.codex.guardian`
+//   (Codex's guardian reviews, else manual) and `agents.claudeCode.bashSandbox` (Claude Code's
+//   own Bash sandbox), each a boolean, **default `true`**, read per use (`claudeAutoMode`,
+//   `codexGuardian`, `claudeBashSandbox`): an instance takes the value at its launch. Only a
+//   `false` is kept on the settings object. Anything but a boolean is one reported problem naming
+//   the key and that it takes a boolean, and fails safe (owner, 2026-11-18, review S3, as
+//   `enabled` does): a bad `autoMode` or `guardian` reads as **manual mode**, a bad `bashSandbox`
+//   as on; it never turns the CLI itself off;
 // - `agents.savedPrompts`: the owner's saved prompts (7B Task 10), a list read as-is here and
 //   decoded one by one by `saved-prompts.ts` (a bad one is reported, never the whole list);
+// - `agents.frames` (#359): `{send?, projects?: {<projectId>: boolean}}`, whether rendered
+//   frames reach the model provider, **default on** (arch D52); a project's entry wins over
+//   `send` either way (ids compared in lower case; one named twice is invalid for it). Hand-edited by the owner, read per use
+//   (`framesPolicy`). It **fails closed** (the owner's rule that a mistyped value never turns a
+//   privacy switch on): an unusable file, `agents`, `agents.frames` or `projects` withholds for
+//   every project, a non-boolean `send` withholds except for a project naming a boolean, a
+//   non-boolean entry withholds for that project; each is a reported problem. *Built-in loop
+//   only* until the CLI follow-up (#365): Claude Code and Codex read the PNG themselves;
 // - `training.closedModelTargets`: the counsel gate, default `pendingCounsel` (an unusable value
 //   reads as the default: it never clears the gate by accident).
 //
@@ -34,6 +51,7 @@ import { cargoProfileDirs } from "../cargo-target.ts";
 import { settingsPath } from "../config.ts";
 import { finError } from "../errors.ts";
 import { patchSection } from "../settings-write.ts";
+import { type FramesPolicy, SEND_FRAMES } from "./builtin/tool-images.ts";
 import { checkBaseUrl } from "./builtin/transport.ts";
 import type { ExtraModel } from "./catalogue/catalogue.ts";
 
@@ -67,6 +85,10 @@ export interface ClaudeCodeSettings {
   readonly chargePlanMoney?: boolean;
   /** Seconds a session's CLI process may sit with no turn before it is closed (plan 7D Decision 12; default 300). */
   readonly idleCloseS?: number;
+  /** `false`: manual mode, every call asked (module docs; absent is auto mode, `claudeAutoMode`). */
+  readonly autoMode?: false;
+  /** `false`: Claude Code's own Bash sandbox off (module docs; absent is on, `claudeBashSandbox`). */
+  readonly bashSandbox?: false;
 }
 
 export const CLAUDE_CODE_DEFAULT: ClaudeCodeSettings = { enabled: true };
@@ -81,9 +103,29 @@ export interface CodexSettings {
   readonly chargePlanMoney?: boolean;
   /** As `ClaudeCodeSettings.idleCloseS` (default 300). */
   readonly idleCloseS?: number;
+  /** `false`: manual mode, `approvalsReviewer: "user"` (module docs; absent is the guardian, `codexGuardian`). */
+  readonly guardian?: false;
 }
 
 export const CODEX_DEFAULT: CodexSettings = { enabled: true };
+
+/** Whether Claude Code runs in its own auto mode (`agents.claudeCode.autoMode`, default `true`). */
+export const claudeAutoMode = (s: ClaudeCodeSettings): boolean => s.autoMode !== false;
+/** Whether Claude Code's own Bash sandbox is on (`agents.claudeCode.bashSandbox`, default `true`). */
+export const claudeBashSandbox = (s: ClaudeCodeSettings): boolean => s.bashSandbox !== false;
+/** Whether Codex's guardian reviews its approvals (`agents.codex.guardian`, default `true`). */
+export const codexGuardian = (s: CodexSettings): boolean => s.guardian !== false;
+
+/**
+ * A mode key (module docs): `{[key]: false}` for `false`, nothing for `true` or absent; anything
+ * else is reported and reads as `safe` (`false`: manual mode; `true`: the default, on).
+ */
+function readFlag<K extends string>(v: Record<string, unknown>, key: K, name: string, safe: boolean, problems: string[]): { [k in K]?: false } {
+  const x = v[key];
+  const bad = x !== undefined && typeof x !== "boolean";
+  if (bad) problems.push(`${name}.${key} must be a boolean (true or false); read as ${safe ? "true" : "false: manual mode"}`);
+  return ((bad ? !safe : x === false) ? { [key]: false } : {}) as { [k in K]?: false };
+}
 
 /** The keys both CLIs share, each checked on its own (`name` is `agents.<key>` in a problem). */
 function readCliKeys(v: Record<string, unknown>, name: string, problems: string[]): { enabled: boolean; chargePlanMoney?: true; idleCloseS?: number } {
@@ -106,7 +148,12 @@ function readClaudeCode(v: unknown, problems: string[]): ClaudeCodeSettings {
   }
   const path = typeof v.path === "string" && v.path !== "" ? v.path : undefined;
   if (v.path !== undefined && path === undefined) problems.push("agents.claudeCode.path must be a path");
-  return { ...(path === undefined ? {} : { path }), ...readCliKeys(v, "agents.claudeCode", problems) };
+  return {
+    ...(path === undefined ? {} : { path }),
+    ...readCliKeys(v, "agents.claudeCode", problems),
+    ...readFlag(v, "autoMode", "agents.claudeCode", false, problems),
+    ...readFlag(v, "bashSandbox", "agents.claudeCode", true, problems),
+  };
 }
 
 /** `agents.codex`, as `readClaudeCode` without a path. */
@@ -116,7 +163,7 @@ function readCodex(v: unknown, problems: string[]): CodexSettings {
     problems.push("agents.codex must be an object");
     return CLI_OFF;
   }
-  return readCliKeys(v, "agents.codex", problems);
+  return { ...readCliKeys(v, "agents.codex", problems), ...readFlag(v, "guardian", "agents.codex", false, problems) };
 }
 
 /** How far sessions spread (7B Decisions 17, 19). */
@@ -206,6 +253,7 @@ export function readAgentSettings(serverData: string): { settings: AgentSettings
   if (agents.savedPrompts !== undefined && savedPrompts === undefined) problems.push("agents.savedPrompts must be a list");
   const claudeCode = readClaudeCode(agents.claudeCode, problems);
   const codex = readCodex(agents.codex, problems);
+  problems.push(...readFrames(agents.frames).problems);
   const settings: AgentSettings = {
     models,
     claudeCode,
@@ -218,6 +266,52 @@ export function readAgentSettings(serverData: string): { settings: AgentSettings
     ...(savedPrompts === undefined ? {} : { savedPrompts }),
   };
   return problems.length === 0 ? { settings } : { settings, error: problems.join("; ") };
+}
+
+const INVALID_FRAMES: FramesPolicy = { send: false, reason: "invalid" };
+const FRAMES_OFF: FramesPolicy = { send: false, reason: "off" };
+const sendOf = (v: unknown): FramesPolicy | undefined => (v === true ? SEND_FRAMES : v === false ? FRAMES_OFF : undefined);
+
+/** `agents.frames` read: the server's policy, the projects' (lower-case ids), and its problems. */
+function readFrames(v: unknown): { send: FramesPolicy; projects: ReadonlyMap<string, FramesPolicy>; problems: string[] } {
+  const projects = new Map<string, FramesPolicy>();
+  if (v === undefined) return { send: SEND_FRAMES, projects, problems: [] };
+  if (!isObject(v)) return { send: INVALID_FRAMES, projects, problems: ["agents.frames must be an object"] };
+  const problems: string[] = [];
+  const send = v.send === undefined ? SEND_FRAMES : (sendOf(v.send) ?? (problems.push("agents.frames.send must be true or false"), INVALID_FRAMES));
+  if (v.projects !== undefined && !isObject(v.projects)) return { send: INVALID_FRAMES, projects, problems: [...problems, "agents.frames.projects must be an object of project ids"] };
+  for (const [id, x] of Object.entries(v.projects ?? {})) {
+    const p = sendOf(x);
+    if (p === undefined) problems.push(`agents.frames.projects.${id} must be true or false`);
+    const key = id.toLowerCase();
+    // Two spellings of one id: neither wins (a later `true` never undoes a `false`).
+    if (projects.has(key)) {
+      problems.push(`agents.frames.projects names ${key} more than once`);
+      projects.set(key, INVALID_FRAMES);
+    } else projects.set(key, p ?? INVALID_FRAMES);
+  }
+  return { send, projects, problems };
+}
+
+/** `agents.frames` of `settings.json` now. */
+function framesNow(serverData: string): ReturnType<typeof readFrames> {
+  const { raw, error } = readRaw(serverData);
+  if (error !== undefined) return { send: INVALID_FRAMES, projects: new Map(), problems: [] };
+  const agents = raw.agents;
+  if (agents !== undefined && !isObject(agents)) return { send: INVALID_FRAMES, projects: new Map(), problems: [] };
+  return readFrames(agents?.frames);
+}
+
+/** Whether rendered frames reach the model provider for `projectId` now (#359; read per use, never logged here). */
+export function framesPolicy(serverData: string, projectId: string): FramesPolicy {
+  const f = framesNow(serverData);
+  return f.projects.get(projectId.toLowerCase()) ?? f.send;
+}
+
+/** Whether any project may have its frames withheld (the start's warning about the CLIs). */
+export function framesOffAnywhere(serverData: string): boolean {
+  const f = framesNow(serverData);
+  return !f.send.send || [...f.projects.values()].some((p) => !p.send);
 }
 
 /** The local endpoint now (re-read at each use: the owner may set it while the server runs). */

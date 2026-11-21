@@ -231,13 +231,14 @@ describe("concurrent asks", () => {
     return { engine, pools, gates, owners, timers, schedule, tick, resized: () => resized };
   }
 
+  // 7G Task 13 review: every probe is the server's own (`system:media`), whoever asked first.
   test("callers of different owners share one probe, and its answer is applied once", async () => {
     const g = gated();
     let answered = 0;
     const caps = mediaCapabilities({ engine: g.engine, schedule: g.schedule, onAnswer: () => answered++ });
     const asks = [caps(OWNER), caps({ kind: "person", id: "p2" }), caps({ kind: "system", id: "s" } as never)].map((e) => Effect.runPromise(e));
     await g.tick();
-    expect(g.owners).toEqual(["p1"]);
+    expect(g.owners).toEqual(["media"]);
     g.gates[0]!(starved);
     const answers = await Promise.all(asks);
     expect(answers.every((a) => (a as unknown) === starved)).toBe(true);
@@ -322,7 +323,7 @@ describe("concurrent asks", () => {
     clock += 1;
     const second = Effect.runPromise(caps({ kind: "person", id: "p2" }));
     await w.tick();
-    expect(w.owners).toEqual(["p1"]);
+    expect(w.owners).toEqual(["media"]);
     expect(w.waits.map((x) => x.id)).toEqual(["j0", "j0"]);
     w.waits[1]!.end({ result: good });
     expect(await second).toBe(good);
@@ -331,7 +332,7 @@ describe("concurrent asks", () => {
     expect(w.resized()).toBe(1);
     expect(w.pools.size("hwenc")).toBe(4);
     expect(await Effect.runPromise(caps(OWNER))).toBe(good);
-    expect(w.owners).toEqual(["p1"]);
+    expect(w.owners).toEqual(["media"]);
     expect(w.waits).toHaveLength(2);
   });
 
@@ -351,7 +352,7 @@ describe("concurrent asks", () => {
     expect(answered).toBe(1);
     expect(w.pools.size("hwenc")).toBe(4);
     expect(await Effect.runPromise(caps({ kind: "person", id: "p2" }))).toBe(good);
-    expect(w.owners).toEqual(["p1"]);
+    expect(w.owners).toEqual(["media"]);
   });
 
   // codex-o re-check (optional): two timeouts, callers of several owners joining, then a
@@ -374,7 +375,7 @@ describe("concurrent asks", () => {
     clock += FAILED_KEEP_MS;
     const late = ["p4", "p5"].map((id) => Effect.runPromise(caps({ kind: "person", id })));
     await w.tick();
-    expect(w.owners).toEqual(["p1"]);
+    expect(w.owners).toEqual(["media"]);
     expect(new Set(w.waits.map((x) => x.id))).toEqual(new Set(["j0"]));
     const provisionalAnswer = { ...(good as object), provisional: true };
     w.waits.at(-1)!.end({ result: provisionalAnswer });
@@ -383,7 +384,7 @@ describe("concurrent asks", () => {
     expect(answered).toBe(1);
     expect(w.resized()).toBe(1);
     expect(timers).toHaveLength(1);
-    expect(w.owners).toEqual(["p1"]);
+    expect(w.owners).toEqual(["media"]);
   });
 
   test("a timed-out job that then fails ends the probe: the next call past the keep submits anew", async () => {
@@ -403,7 +404,7 @@ describe("concurrent asks", () => {
     clock += FAILED_KEEP_MS;
     const again = Effect.runPromise(caps({ kind: "person", id: "p2" }));
     await w.tick();
-    expect(w.owners).toEqual(["p1", "p2"]);
+    expect(w.owners).toEqual(["media", "media"]);
     w.waits[2]!.end({ result: good });
     expect(await again).toBe(good);
   });

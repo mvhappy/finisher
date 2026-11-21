@@ -115,7 +115,7 @@ pub fn plan_cherry_pick(
         tx_id: tx_id.to_string(),
         ..r.intent.clone()
     };
-    let mode = rerun_mode(r);
+    let mode = rerun_mode(r, root_rec.as_ref().map(|h| h.record.kind));
     let absorbs = super::absorbs::of_ops(log, &rec)?;
     let reads = super::source_frame(log, &rec, &tx, mode)?;
     let rebase = Rebase {

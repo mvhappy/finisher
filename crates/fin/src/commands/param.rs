@@ -62,6 +62,22 @@ pub fn parse_sets(
     Ok(out)
 }
 
+/// `path` as the working copy names it: an effect segment an earlier step bound
+/// (`effects.$fx1.radius`) is that effect's working id. The op keeps the path as written; the
+/// commit binds the placeholder (plan 4C Decision 24).
+pub fn working_path(b: &Builder<'_>, path: &str) -> String {
+    let mut op = Op::ParamSet(ParamSet {
+        item: String::new(),
+        path: path.to_string(),
+        value: None,
+    });
+    op.for_each_ref(|r| *r = b.id(r));
+    match op {
+        Op::ParamSet(p) => p.path,
+        _ => path.to_string(),
+    }
+}
+
 pub fn name(cmd: &ParamCmd) -> &'static str {
     match cmd {
         ParamCmd::Set(_) => "param.set",
@@ -71,7 +87,7 @@ pub fn name(cmd: &ParamCmd) -> &'static str {
 pub fn plan(b: &mut Builder<'_>, cmd: &ParamCmd) -> Result<Value, CoreError> {
     let ParamCmd::Set(a) = cmd;
     let item = b.id(&a.target);
-    let (spec, rate) = item_spec(&b.work, &item, &a.path)?;
+    let (spec, rate) = item_spec(&b.work, &item, &working_path(b, &a.path))?;
     let value = match (&a.value, a.reset) {
         (Some(v), false) => Some(values::parse(spec, &a.path, v, rate)?),
         (None, true) => None,

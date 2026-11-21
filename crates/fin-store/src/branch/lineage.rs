@@ -281,6 +281,29 @@ pub(crate) fn records_between(
     Ok(out)
 }
 
+/// [`records_between`]'s window as raw rows, with the branch holding each, in rev order: the
+/// same lineage branches and the same contiguity check, but nothing decoded and no pending
+/// diff filled (a read that only replays the rows, `Store::patches_page_at`).
+pub(crate) fn rows_between(
+    conn: &Connection,
+    branch: &str,
+    after: u64,
+    through: u64,
+) -> Result<Vec<(String, RecordRow)>, StoreError> {
+    let segs = lineage(conn, branch)?;
+    let mut out = vec![];
+    for (seg, lo) in ranges(&segs, after) {
+        if lo >= through {
+            break;
+        }
+        let hi = Some(seg.through.map_or(through, |t| t.min(through)));
+        let rows = db::record_rows_in(conn, &seg.branch, lo, hi)?;
+        check_contiguous(&seg.branch, lo, hi, rows.iter().map(|r| r.0))?;
+        out.extend(rows.into_iter().map(|r| (seg.branch.clone(), r)));
+    }
+    Ok(out)
+}
+
 /// The raw rows of the lineage with `seq > after`, in order, with the branch holding each.
 fn rows_since(
     conn: &Connection,

@@ -1,6 +1,7 @@
 target/
 node_modules/
 dist/
+packages/preview/dist/
 out/
 *.node
 .DS_Store

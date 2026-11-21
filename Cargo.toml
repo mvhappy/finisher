@@ -11,6 +11,8 @@ members = ["crates/*", "examples/plugins/rust-tools"]
 # from `third_party/vo-aacenc`; empty elsewhere; 6D adds `fin-thorvg-sys`, thorvg built with cc
 # as C++17 from `third_party/thorvg`). `fin-codecs`' own fixtures:
 # `cargo test -p fin-codecs --features testing`.
+# `fin-wasm` (6F) is a default member only for its native `core` tests; its real builds are
+# `cargo build -p fin-wasm --target wasm32-unknown-unknown` (scripts/gates.mjs).
 # The plugin SDK, its harness and the example plugins (sub-project 8B) are members outside the
 # defaults, like `fin-plugin-cli`: plugin authors' tooling, not part of the app; `--workspace`
 # builds and tests them.
@@ -48,6 +50,7 @@ default-members = [
     "crates/fin-testfonts",
     "crates/fin-text",
     "crates/fin-thorvg-sys",
+    "crates/fin-wasm",
     "crates/fin-workers",
 ]
 
@@ -67,6 +70,12 @@ objc2-core-video = { version = "0.3", default-features = false, features = ["std
 objc2-video-toolbox = { version = "0.3", default-features = false, features = ["std", "objc2-core-media", "objc2-core-video", "VTBase", "VTSession", "VTErrors", "VTDecompressionSession", "VTDecompressionProperties", "VTCompressionSession", "VTCompressionProperties", "VTPixelTransferSession", "VTPixelTransferProperties", "VTUtilities", "VTVideoEncoderList"] }
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Media_MediaFoundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_LibraryLoader", "Win32_System_Ole", "Win32_System_SystemInformation", "Win32_System_Variant"] }
 
+# The VP9 and AV1 bitstream parsers (6B-2 Task 2, OD1/OD2/OD10): crates.io's cros-codecs 0.0.6
+# (BSD-3-Clause) is replaced below by Finisher's trimmed copy, which has no features, no H.264,
+# HEVC or VP8 module and no backend (third_party/cros-codecs/UPSTREAM.md). No member may enable
+# a feature (scripts/check-crate-deps.mjs).
+cros-codecs = { version = "=0.0.6", default-features = false }
+
 # Audio (sub-project 6C): symphonia reads audio containers and decodes (MPL-2.0, unmodified;
 # `default-features = false`, the members choose features, never `opt-simd*`: the only path to
 # rustfft), `ebur128` measures loudness (MIT). Pinned here; the tasks that use them add them to
@@ -85,6 +94,11 @@ objc2-core-audio-types = { version = "0.3", default-features = false, features =
 # them next to the build); `load-dynamic` loads the pinned library from the path the plugin
 # context names. Only fin-analyze and fin-plugin-sdk's `onnx` feature take it (check-crate-deps).
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-31"] }
+
+# Finisher's trimmed copy replaces crates.io's cros-codecs: its VP9 and AV1 parsers only, no
+# features, `log` without release_max_level_debug (6B-2 Task 2; third_party/cros-codecs/UPSTREAM.md).
+[patch.crates-io]
+cros-codecs = { path = "third_party/cros-codecs" }
 
 [workspace.package]
 edition = "2024"

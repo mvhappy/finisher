@@ -614,7 +614,12 @@ finisherd provider signout claudeCode            # prints the logout command
   project's `CLAUDE.md`, left out. It edits the project through `fin`, on the session's branch.
 - **Every tool call goes through Finisher's rules and approvals**, including reads: an `ask`
   rule puts a card in front of you and the CLI waits. Its own subagents are off (use
-  `fin agent spawn`).
+  `fin agent spawn`). *Planned (2026-11-18), built by plan 7D Task 20:* by default Claude Code
+  runs in its own auto mode and Finisher asks you only about the calls it escalates
+  (`agents.claudeCode.autoMode`, below); in manual mode every call comes to you. On Windows,
+  Claude Code's shell needs Git for Windows (Git Bash); `finisherd agent providers` says when it
+  is missing, and sessions are refused until it is installed or `CLAUDE_CODE_GIT_BASH_PATH` is
+  set for the server.
 - Models come from the CLI itself (`--model default`, `opus`, …). A subscription sign-in shows
   its notional cost and charges tokens only, unless `agents.claudeCode.chargePlanMoney` is on;
   a session with a money budget on any other sign-in also gets the CLI's own `--max-budget-usd`
@@ -629,6 +634,35 @@ finisherd provider signout claudeCode            # prints the logout command
 - Not yet validated on macOS and Windows, or against the CLI's token refresh under the sandbox;
   whether subscription use this way fits Anthropic's terms is open (Gitea issue #91), which is
   why it is off by default.
+
+**The CLIs' auto modes** *(planned 2026-11-18, owner decision 2026-11-16; built by plan 7D
+Task 20 for Claude Code and plan 7E Task 9S for Codex, not yet in this build).*
+`agents.claudeCode.autoMode` (default `true`): Claude Code runs in its own auto mode; its
+classifier decides most tool calls and Finisher asks you about the ones it escalates. Set it to
+`false` for manual mode: Finisher asks you about every call. `agents.codex.guardian` (default
+`true`): Codex's guardian reviews what Codex's sandbox does not allow; `false` sends every
+command and patch approval to you (Codex's own short list of read-only commands still runs
+unasked, and is recorded). In auto mode a call the CLI approves itself is not checked by
+Finisher (owner decision 2026-11-16). A card from a CLI is lifted next time only by your own
+"remember" answer. If auto mode is not available for your sign-in, plan or model, sessions are
+refused until you turn the setting off. A value other than `true` or `false` in either setting
+counts as manual mode, and the server warns about it.
+
+**Agents' commands see your shell's exports.** Codex runs commands with a snapshot of your shell
+and Claude Code's shell is a login shell, so both read your shell startup files (`.bashrc`,
+`.zshrc`, `.profile` and the like): anything you export there, tokens included, is visible to
+every command an agent runs. Do not export secrets you would not give an agent from those files.
+Agents' commands also run with the CLI's own access to its sign-in files. Claude Code's shell runs
+in Claude Code's own sandbox where your version has one and it can start on this host
+(`agents.claudeCode.bashSandbox`, on by default); without it, agents' commands run unconfined.
+Each session says which (`notice {bashSandbox}`): Finisher reports the sandbox as on only once it
+has proven it confines commands, and until that check exists it reports it as unavailable.
+
+**On Windows, Claude Code's commands are not sandboxed.** Finisher runs each agent CLI on
+Windows the way the plain CLI runs: Codex's commands run in Codex's own Windows sandbox (Finisher
+passes on Codex's setup notices), but Claude Code's shell runs through Git Bash with no sandbox,
+as you, with your access to your files. Claude Code's own sandbox covers macOS, Linux and WSL2
+only. In manual mode (`agents.claudeCode.autoMode` off) you still approve each command first.
 
 **Rules, approvals and subagents.** Command rules (`allow`, `ask` or `deny` on a command
 pattern) apply to every agent call the server gets, however it arrives. They come from
@@ -657,7 +691,9 @@ finisherd agent rollback <session> --to-run <seq> # undo the edits of its later 
   `fin approval wait|ls` for their own cards. A command waiting for your answer exits 8 ("wait,
   then repeat"); a denied one exits 7. Children go at most 3 deep, with 8 live per root session
   (`agents.subagents.maxDepth`, `.maxLive`); at most 4 CLI and 8 built-in sessions run at once
-  (`agents.maxLiveProviders`, `agents.maxLiveBuiltin`), and the rest queue.
+  (`agents.maxLiveProviders`, `agents.maxLiveBuiltin`), and the rest queue. A child works on a
+  branch of its own by default; `fin agent spawn --co-writer` makes it a co-writer of the
+  parent's own branch instead (each writer is its own author and rolls back only its own work).
 
 ## Plugins
 
