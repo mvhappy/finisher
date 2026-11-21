@@ -34,7 +34,7 @@ import { type HostCalls, pinOf } from "./calls.ts";
 import { type CommandEntry, type CommandRegistry, parseCommandName } from "./commands.ts";
 import { principalClass } from "./keys.ts";
 import { scrubLogText } from "./log.ts";
-import { type Invoker, requirePermission } from "./rights.ts";
+import { type Invoker, requirePermission, type SessionReach } from "./rights.ts";
 import type { JobRights, Permission } from "@finisher/core-types";
 
 /**
@@ -76,7 +76,7 @@ export type CommitAsInvoker = (projectId: string, tx: unknown, generation: unkno
 export interface CommandRunDeps {
   readonly registry: CommandRegistry;
   readonly host: {
-    rightsOf(invoker: Invoker, grants: ReadonlyArray<Permission>, sessionRoot?: string): JobRights;
+    rightsOf(invoker: Invoker, grants: ReadonlyArray<Permission>, sessionRoot?: SessionReach): JobRights;
     readonly calls: Pick<HostCalls, "hold">;
   };
   readonly engine: Pick<JobEngine, "submit" | "wait" | "cancel">;
@@ -85,8 +85,8 @@ export interface CommandRunDeps {
     snapshot(projectId: string, branch: string): Effect.Effect<{ readonly rev: number; readonly project: unknown; readonly generation?: unknown }, FinError>;
   };
   readonly commit: CommitAsInvoker;
-  /** An agent session's root branch (its rights' branch reach). */
-  readonly sessionRootOf?: (p: Principal) => string | undefined;
+  /** An agent session's reach (`sessionReach`): its rights' branch reach. */
+  readonly sessionRootOf?: (p: Principal) => SessionReach | undefined;
   /** The author the invoker's records carry (the chain stamps a credential's own anyway). */
   readonly authorOf: (p: Principal) => string;
   readonly onRun?: (e: CommandRunEvent) => void;

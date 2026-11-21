@@ -16,6 +16,7 @@ import { pluginCommandKind } from "../../jobs/kinds/plugin.command.ts";
 import type { PluginTables } from "../tables.ts";
 import { withHostCommit } from "./commit-channel.ts";
 import type { PluginHost } from "./processes.ts";
+import type { SessionReach } from "./rights.ts";
 
 export interface PluginCommandsService {
   readonly registry: CommandRegistry;
@@ -36,7 +37,7 @@ export interface CommandHandlerDeps {
   readonly projects: Pick<ProjectRegistryShape, "resolveBranch" | "snapshot">;
   /** The chained handlers (`withChain`'s result), read when a run commits. */
   readonly chained: () => Record<string, Handler>;
-  readonly sessionRootOf?: (p: Principal) => string | undefined;
+  readonly sessionRootOf?: (p: Principal) => SessionReach | undefined;
   readonly authorOf?: (p: Principal) => string | undefined;
   readonly guard: <A>(tag: string, self: Effect.Effect<A, FinError>) => Effect.Effect<A, FinError>;
 }

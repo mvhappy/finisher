@@ -12,7 +12,7 @@
 // no plugin ever holds a human-only scope, `branch.protected`, `review.decide`,
 // `project.admin`, `auth.admin` or `diagnostics.*`.
 import { createHash } from "node:crypto";
-import type { FinError, JobOwner, Principal, Scope } from "@finisher/contracts";
+import type { FinError, JobOwner, Principal, Scope, Session } from "@finisher/contracts";
 import { HUMAN_ONLY, SCOPES } from "@finisher/contracts";
 import type { HostMethod, JobRights, Permission, PluginScope, Reach } from "@finisher/core-types";
 import { finError } from "../../errors.ts";
@@ -113,14 +113,28 @@ export function rightsHash(r: HashedRights): string {
   return createHash("sha256").update(canonical(core, true)).digest("hex").slice(0, 32);
 }
 
+/**
+ * An agent session's branch reach for its plugins: an editing session's root branch (its
+ * subtree), or a `plan` session's base branch alone, read-only (owner decision 2026-11-18,
+ * Gitea #21): its rights carry `branch: {root: base, subtree: false}` and never `project.write`.
+ */
+export type SessionReach = string | { readonly root: string; readonly readOnly: true };
+
+/** `session`'s reach (above); none for a session that has neither (an agent credential that is no session's). */
+export function sessionReach(session: Pick<Session, "mode" | "rootBranch" | "base"> | undefined): SessionReach | undefined {
+  if (session === undefined) return undefined;
+  if (session.rootBranch !== undefined) return session.rootBranch;
+  return session.mode === "plan" ? { root: session.base.branch, readOnly: true } : undefined;
+}
+
 export interface RightsInput {
   readonly invoker: Invoker;
   /** The plugin's permissions as granted for the version the job runs (`plugin_grants`). */
   readonly grants: ReadonlyArray<Permission>;
   /** The process key's principal class (`principalClass`). */
   readonly class: string;
-  /** An agent session's root branch (7A-2): the job's branch reach is its subtree. */
-  readonly sessionRoot?: string | undefined;
+  /** An agent session's reach (`sessionReach`): its root's subtree (7A-2), or a plan session's base read-only (#21). */
+  readonly sessionRoot?: SessionReach | undefined;
   /** The class's policy generation now (`AuthorityGenerations.of`); 0 when omitted. */
   readonly generation?: number | undefined;
 }
@@ -129,19 +143,21 @@ export interface RightsInput {
 export function rightsFor(input: RightsInput): JobRights {
   const granted = new Set(input.grants.map((g) => g.perm));
   const held = new Set<string>(input.invoker.scopes);
+  const reach = input.sessionRoot;
+  const readOnly = typeof reach === "object";
   const scopes = (Object.entries(SCOPE_OF_PERMISSION) as Array<[ScopedPermission, PluginScope]>)
-    .filter(([perm, scope]) => granted.has(perm) && held.has(scope))
+    .filter(([perm, scope]) => granted.has(perm) && held.has(scope) && !(readOnly && scope === "project.write"))
     .map(([, scope]) => scope);
   // An `agent` credential that is no session's (no root branch) reaches no project: an agent's
   // reads are bounded by its session's subtree, and without one there is nothing to bound them.
-  const sessionless = input.invoker.kind === "agent" && input.sessionRoot === undefined;
+  const sessionless = input.invoker.kind === "agent" && reach === undefined;
   // v1 library reach (`library/reach.ts`): `library.read` reaches every library of this server.
   const libraries: Reach = scopes.includes("library.read") && !sessionless ? "all" : [];
   const hashed: HashedRights = {
     class: input.class,
     scopes,
     projects: sessionless ? [] : toReach(input.invoker.projects),
-    ...(input.sessionRoot === undefined ? {} : { branch: { root: input.sessionRoot, subtree: true } }),
+    ...(reach === undefined ? {} : { branch: readOnly ? { root: reach.root, subtree: false } : { root: reach, subtree: true } }),
     libraries,
     grants: input.grants.map((g) => structuredClone(g)),
   };
@@ -165,7 +181,9 @@ export function narrowRights(rights: JobRights, live: Invoker | undefined): JobR
       "Run the command again with a live credential.",
     );
   }
-  const now = rightsFor({ invoker: live, grants: rights.grants, class: rights.class, sessionRoot: rights.branch?.root ?? undefined });
+  // `subtree: false` is only ever a plan session's read-only base (`rightsFor`).
+  const b = rights.branch ?? undefined;
+  const now = rightsFor({ invoker: live, grants: rights.grants, class: rights.class, sessionRoot: b === undefined ? undefined : b.subtree ? b.root : { root: b.root, readOnly: true } });
   const scopes = rights.scopes.filter((s) => now.scopes.includes(s));
   return {
     ...rights,

@@ -21,7 +21,7 @@ import { addAsset, commit, confirmed, insert, type NdjsonClient, ok, tx } from "
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "plugins", "probe");
 const ARGS = {
   type: "object",
-  properties: { op: { type: "string", enum: ["command"] }, out: { type: "string", maxLength: 100000 } },
+  properties: { op: { type: "string", enum: ["command"] }, out: { type: "string", maxLength: 100000 }, read: { type: "boolean" } },
   required: ["op"],
   additionalProperties: false,
 };
@@ -150,19 +150,32 @@ describe("plugin commands on a server", () => {
     expect(code(await run(a, projectId, "plugin:@test/probe/edit", txOut([insert(15, 5)]), { branch: root }))).toBe("RULE_DENIED");
   });
 
-  test("plan_session_command_answers_as_before_7g (7G Task 13 review): the host's plugin.command job passes the mode", async () => {
+  test("plan_session_runs_read_plugin_command (#21): a read-only command reads the plan session's base branch", async () => {
     const { local, projectId } = await setUp();
     const opened = await open(server.core, local, projectId, { mode: "plan" });
     const a = await server.agent(opened.credentialPath);
-    const e = await run(a, projectId, "plugin:@test/probe/look", '{"kind":"data","value":{"n":2}}');
-    // Never the mode's refusal (the host's job carries `via`, admitted as before 7G). As before 7G
-    // it is refused for its rights: a plan session has no root branch, and an agent's job rights
-    // must carry one (`isJobRights`; Gitea #21). The same command from draft runs.
-    expect(code(e)).not.toBe("MODE_FORBIDS");
-    expect(e.ok ? undefined : { code: e.error.code, field: (e.error.details as { field?: string }).field }).toEqual({ code: "INVALID_REQUEST", field: "rights" });
-    const draft = await open(server.core, local, projectId, { mode: "draft" });
-    const d = await server.agent(draft.credentialPath);
-    expect(ok<PluginCommandRunResult>(await run(d, projectId, "plugin:@test/probe/look", '{"kind":"data","value":{"n":2}}'))).toEqual({ outcome: "data", data: { n: 2 } });
+    // The host's plugin.command job passes the mode (`via`), and its rights reach the base read-only.
+    const read = '{"kind":"data","value":{"rev":$REV}}';
+    expect(ok<PluginCommandRunResult>(await run(a, projectId, "plugin:@test/probe/look", read, { read: true }))).toEqual({ outcome: "data", data: { rev: 2 } });
+    // Another branch is out of its reach: the plugin's snapshot read is refused (the probe answers -2).
+    const other = ok<{ branch: { id: string } }>(await local.call("branch.create", { projectId, txId: "b-other", author: "ann", name: "other", from: "main" })).branch.id;
+    expect(ok<PluginCommandRunResult>(await run(a, projectId, "plugin:@test/probe/look", read, { read: true, branch: other }))).toEqual({ outcome: "data", data: { rev: -2 } });
+  });
+
+  test("plan_session_write_plugin_command_refused (#21): a writing command is refused before it runs; nothing is committed", async () => {
+    const { local, projectId } = await setUp();
+    const opened = await open(server.core, local, projectId, { mode: "plan" });
+    const a = await server.agent(opened.credentialPath);
+    const heads = async () => ok<{ branches: Array<{ id: string; head: number }> }>(await local.call("branch.list", { projectId, all: true })).branches.map((b) => [b.id, b.head]);
+    const before = await heads();
+    for (const more of [{}, { dryRun: true }]) {
+      const e = await run(a, projectId, "plugin:@test/probe/edit", txOut([insert(5, 5)]), more);
+      // The plugin has project:write; the plan session's rights do not (spec 8 §3.7: invoker ∩ grants).
+      expect(e.ok ? undefined : { code: e.error.code, details: e.error.details }).toEqual({ code: "PLUGIN_PERMISSION_DENIED", details: { perm: "project:write", missing: "invoker" } });
+    }
+    // A read-only command whose answer is a transaction is refused too.
+    expect(code(await run(a, projectId, "plugin:@test/probe/look", txOut([insert(5, 5)])))).toBe("PLUGIN_TX_INVALID");
+    expect(await heads()).toEqual(before);
   });
 
   test("command_runs_are_journaled: plugin.command with training args, txId and op counts; refusals too; no raw plugin id", async () => {

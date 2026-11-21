@@ -712,15 +712,22 @@ describe("a plugin's failing guard blocks (fail closed)", () => {
     expect(await head(b.local, b.projectId, root)).toBe(before + 1);
   });
 
-  test("plan_session_calls_not_delivered_to_guards (#21): a plan session's call reaches no guard, so no hook job is its", { timeout: 30_000 }, async () => {
-    const b = await boot({ hooks: [{ event: "PreCommand", handler: "guard" }], grants: [observe("PreCommand")] });
+  test("plan_session_calls_reach_guards (#21): a guard receives a plan session's branch.list, under its base branch read-only", { timeout: 30_000 }, async () => {
+    const write: Permission = { perm: "project:write" };
+    const b = await boot({ hooks: [{ event: "PreCommand", handler: "guard" }], grants: [{ perm: "project:read" }, write, observe("PreCommand")] });
     const { session, a } = await started(b, "plan");
     expect(session.mode).toBe("plan");
-    // A `plan` session has no root branch, so the host gives it no project reach (`rightsFor`'s
-    // sessionless agent) and the guard is not delivered its calls (Gitea #21 decides what changes).
-    // That the host's own `plugin.hook` jobs pass a plan session's mode is pinned in `agent-jobs-modes.test.ts`.
     ok(await a.call("branch.list", { projectId: b.projectId }));
-    expect((await hookJobs(b)).filter((j) => j.owner.id === session.id)).toEqual([]);
+    // The owner's decision (2026-11-18): a plan session's rights reach its base branch read-only,
+    // so the guard is delivered its calls. Its job is the session's, with no write right even
+    // though the plugin was granted project:write (plan_session_reach_is_read_only).
+    const mine = await until(async () => {
+      const js = (await hookJobs(b)).filter((j) => j.owner.id === session.id);
+      return js.length > 0 && js.every((j) => j.state === "succeeded") ? js : undefined;
+    }, "the guard's job");
+    expect((mine[0]!.params as { request: HookRequest }).request.event).toBe("PreCommand");
+    expect(mine[0]!.rights).toMatchObject({ principal: { kind: "agent", id: session.id }, projects: [b.projectId], branch: { root: session.base.branch, subtree: false } });
+    expect((mine[0]!.rights as { scopes: string[] }).scopes).toEqual(["project.read"]);
   });
 
   test("draft_session_meets_an_allowing_guard: the guard's job is the session's, through the host", { timeout: 30_000 }, async () => {

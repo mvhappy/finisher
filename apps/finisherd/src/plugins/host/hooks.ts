@@ -48,7 +48,7 @@ import { checkReply, type HookFailure, type HookFailureKind, type HookRun } from
 import type { PluginHookSource } from "../../hooks/wiring.ts";
 import type { InstalledFull, PluginTables } from "../tables.ts";
 import { MANIFEST_FILE, storeDirOf } from "./program.ts";
-import { type Invoker, reaches } from "./rights.ts";
+import { type Invoker, reaches, type SessionReach, sessionReach } from "./rights.ts";
 
 /** A handler's timeout without one in its manifest, and the most it may give (`DEFAULT_HOOK_TIMEOUT_S`, `MAX_HOOK_TIMEOUT_S`). */
 export const DEFAULT_HOOK_TIMEOUT_S = 10;
@@ -68,7 +68,7 @@ export interface PluginHooksDeps {
   readonly serverData: string;
   readonly tables: Pick<PluginTables, "installed" | "installedFull" | "grants">;
   /** `PluginHost.rightsOf`: the invoker ∩ the grants under its class's generation now. */
-  readonly rightsOf: (invoker: Invoker, grants: ReadonlyArray<Permission>, sessionRoot?: string) => JobRights;
+  readonly rightsOf: (invoker: Invoker, grants: ReadonlyArray<Permission>, sessionRoot?: SessionReach) => JobRights;
 }
 
 export interface PluginHooks extends PluginHookSource {
@@ -250,7 +250,7 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
       if (entry === undefined) return notReceived("the plugin does not declare this handler");
       const grants = d.tables.grants(row.id).map((g) => JSON.parse(g) as Permission);
       if (!grants.some((g) => g.perm === "hooks:observe" && g.hooks.includes(h.event))) return notReceived("hooks:observe for the event is not granted");
-      const rights = d.rightsOf(at.principal, grants, at.principal.kind === "agent" ? at.session?.rootBranch : undefined);
+      const rights = d.rightsOf(at.principal, grants, at.principal.kind === "agent" ? sessionReach(at.session) : undefined);
       const refused = receives(row, at, rights);
       if (refused !== undefined) return notReceived(refused);
       // Not active: a handler that would receive the event blocks instead of running (fails closed).
