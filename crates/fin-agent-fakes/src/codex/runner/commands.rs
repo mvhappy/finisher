@@ -168,12 +168,23 @@ impl Fake {
                 buf
             })
         };
-        let out = read(child.stdout.take().map(|o| Box::new(o) as Box<dyn std::io::Read + Send>));
-        let err = read(child.stderr.take().map(|o| Box::new(o) as Box<dyn std::io::Read + Send>));
+        let out = read(
+            child
+                .stdout
+                .take()
+                .map(|o| Box::new(o) as Box<dyn std::io::Read + Send>),
+        );
+        let err = read(
+            child
+                .stderr
+                .take()
+                .map(|o| Box::new(o) as Box<dyn std::io::Read + Send>),
+        );
         loop {
             match child.try_wait() {
                 Ok(Some(status)) => {
-                    let mut text = String::from_utf8_lossy(&out.join().unwrap_or_default()).into_owned();
+                    let mut text =
+                        String::from_utf8_lossy(&out.join().unwrap_or_default()).into_owned();
                     text.push_str(&String::from_utf8_lossy(&err.join().unwrap_or_default()));
                     return Some((status.code().unwrap_or(-1), text));
                 }

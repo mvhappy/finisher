@@ -327,27 +327,49 @@ fn fake_interrupt_kills_a_running_commands_group() {
     let pid_file = dir.0.join("cmd.pid");
     let script = format!("echo $$ > '{}'; sleep 30 & wait", pid_file.display());
     let steps = json!([{"command": {"command": script, "run": true, "itemId": "c_long"}}, {"say": "never"}]);
-    let mut c = Client::start_with(&dir, Some(json!({"turns": [{"steps": steps}]})), &D4_ARGS, &[]);
+    let mut c = Client::start_with(
+        &dir,
+        Some(json!({"turns": [{"steps": steps}]})),
+        &D4_ARGS,
+        &[],
+    );
     c.initialize();
     let t = tid(&c.start_thread(&dir, params(AUTO)));
     let turn = c.start_turn(&t, "go");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while std::fs::read_to_string(&pid_file).map_or(true, |s| s.trim().is_empty()) {
-        assert!(std::time::Instant::now() < deadline, "the command never started");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the command never started"
+        );
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    let pid: i32 = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
-    assert_eq!(c.call("turn/interrupt", json!({"threadId": t, "turnId": turn})), json!({}));
+    let pid: i32 = std::fs::read_to_string(&pid_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    assert_eq!(
+        c.call("turn/interrupt", json!({"threadId": t, "turnId": turn})),
+        json!({})
+    );
     let lines = c.turn_lines();
     let end = lines.last().unwrap();
     assert_eq!(end["params"]["turn"]["status"], "interrupted");
-    assert!(lines.iter().all(|l| l["params"]["item"]["id"] != "c_long" || l["method"] != "item/completed"));
+    assert!(
+        lines
+            .iter()
+            .all(|l| l["params"]["item"]["id"] != "c_long" || l["method"] != "item/completed")
+    );
     assert!(!lines.iter().any(|l| l.to_string().contains("never")));
     // The command's group is gone: its shell, and the `sleep` in it.
     let gone = std::time::Instant::now() + std::time::Duration::from_secs(5);
     // SAFETY: signal 0 only probes for the group.
     while unsafe { libc::kill(-pid, 0) } == 0 {
-        assert!(std::time::Instant::now() < gone, "the command's group outlived the interrupt");
+        assert!(
+            std::time::Instant::now() < gone,
+            "the command's group outlived the interrupt"
+        );
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }
