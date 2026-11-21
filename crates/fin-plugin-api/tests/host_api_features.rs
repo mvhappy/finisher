@@ -227,3 +227,56 @@ fn the_model_vocabulary_is_part_of_the_host_api() {
     assert_eq!(model_schema(&[(4, 7), (6, 8)], 9), Some(8));
     assert_eq!(model_schema(&[(4, 7)], 3), None);
 }
+
+#[test]
+fn pack_template_with_encoder_needs_the_new_host_api() {
+    // 6E Task 32: a template's `video.encoder` (`auto` or `software`) is a field host 1.6 added;
+    // an older host refuses it as an unknown field, so a pack that sets it in any of its
+    // templates declares ^1.6. Leaving it out keeps 1.3 enough.
+    let files = |encoder: Option<&str>| {
+        let mut t = json!({ "name": "reel", "video": { "codec": "h264" } });
+        if let Some(e) = encoder {
+            t["video"]["encoder"] = json!(e);
+        }
+        MemFiles::full()
+            .with("templates/plain.json", br#"{"name": "plain"}"#)
+            .with("templates/reel.json", t.to_string().as_bytes())
+    };
+    let pack = |host: &str| {
+        let v = set(
+            fixture("content-pack"),
+            "/contributes",
+            json!({ "formatTemplates": ["templates/plain.json", "templates/reel.json"] }),
+        );
+        set(v, "/hostApi", json!(host))
+    };
+    let errs = |host: &str, encoder: Option<&str>| {
+        check_with(&pack(host), &files(encoder), &ctx(SourceClass::Registry))
+            .err()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|e| e.code != "PLUGIN_HOST_API")
+            .collect::<Vec<_>>()
+    };
+    for encoder in ["software", "auto"] {
+        for low in ["^1.3", "^1.4", "^1.5", ">=1.3, <2"] {
+            let errs = errs(low, Some(encoder));
+            assert_eq!(errs.len(), 1, "{low} {encoder}: {errs:?}");
+            assert_eq!(errs[0].reason(), Some("hostApiTooLow"), "{low}");
+            assert_eq!(errs[0].details["needs"], json!("1.6.0"), "{low}");
+            assert_eq!(
+                errs[0].details["features"],
+                json!(["formatTemplates[].video.encoder"]),
+                "{low}"
+            );
+        }
+        let ok = errs("^1.6", Some(encoder));
+        assert!(ok.is_empty(), "{encoder}: {ok:?}");
+    }
+    let ok = errs("^1.3", None);
+    assert!(ok.is_empty(), "{ok:?}");
+    assert!(
+        FEATURES.contains(&(6, Feature::Field("formatTemplates[].video.encoder"))),
+        "{FEATURES:?}"
+    );
+}

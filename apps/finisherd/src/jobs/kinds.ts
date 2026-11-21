@@ -135,6 +135,8 @@ export interface PrepareCtx<P> {
   readonly attempt: number;
   /** What the submitter left for the hooks (`SubmitSpec.host`; persisted, never a worker's). */
   readonly host?: unknown;
+  /** The pools this attempt holds (`KindSpec.resources`, resolved when the job was indexed). */
+  readonly resources?: ReadonlyArray<string>;
 }
 
 export interface SucceededCtx<P, R> extends PrepareCtx<P> {

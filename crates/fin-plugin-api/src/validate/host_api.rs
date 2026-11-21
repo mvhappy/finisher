@@ -5,12 +5,24 @@
 
 use semver::{Version, VersionReq};
 
-use super::Invalid;
+use super::{Invalid, PackageFiles};
 use crate::contribution::{FEATURES, Feature};
 use crate::manifest::Manifest;
 
+/// Whether a format template file of `m` sets `video.encoder` (6E Task 32). A file that is
+/// missing or not JSON is reported by `files` and `content`, not here.
+fn template_sets_encoder(m: &Manifest, files: &dyn PackageFiles) -> bool {
+    m.contributes
+        .format_templates
+        .iter()
+        .flatten()
+        .filter_map(|f| files.read(f))
+        .filter_map(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .any(|v| v.pointer("/video/encoder").is_some())
+}
+
 /// The features of [`FEATURES`] `m` uses, with their minors.
-fn used(m: &Manifest) -> Vec<(u64, Feature)> {
+fn used(m: &Manifest, files: &dyn PackageFiles) -> Vec<(u64, Feature)> {
     let kinds = m.contributes.kinds();
     FEATURES
         .iter()
@@ -23,6 +35,7 @@ fn used(m: &Manifest) -> Vec<(u64, Feature)> {
                 .iter()
                 .flatten()
                 .any(|h| h.on_timeout.is_some()),
+            Feature::Field("formatTemplates[].video.encoder") => template_sets_encoder(m, files),
             Feature::Field(other) => unreachable!("no use test for feature {other}"),
         })
         .collect()
@@ -48,8 +61,8 @@ pub(crate) fn lowest_admitted_below(req: &VersionReq, below: u64) -> Option<Vers
     })
 }
 
-pub(super) fn check(m: &Manifest, out: &mut Vec<Invalid>) {
-    let used = used(m);
+pub(super) fn check(m: &Manifest, files: &dyn PackageFiles, out: &mut Vec<Invalid>) {
+    let used = used(m, files);
     let Some(needs) = used.iter().map(|(minor, _)| *minor).max() else {
         return;
     };

@@ -5059,6 +5059,9 @@
         "codec": {
           "$ref": "#/$defs/VideoCodec"
         },
+        "exportQuality": {
+          "$ref": "#/$defs/ExportQuality"
+        },
         "hw": {
           "description": "Runs on hardware (VideoToolbox, a hardware MFT, Microsoft's own hardware MFT); the\n`hwenc` pool and the proxy kind's resources key on it (Tasks 9, 14).",
           "type": "boolean"
@@ -5088,6 +5091,83 @@
         "intraOnly"
       ],
       "type": "object"
+    },
+    "EncoderCheck": {
+      "description": "One encoder's check.",
+      "properties": {
+        "adapter": {
+          "$ref": "#/$defs/AdapterId"
+        },
+        "backend": {
+          "type": "string"
+        },
+        "bytes": {
+          "description": "Stream bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "class": {
+          "$ref": "#/$defs/VendorClass"
+        },
+        "code": {
+          "description": "The error code of an `encode` or `decode` failure.",
+          "type": "string"
+        },
+        "codec": {
+          "$ref": "#/$defs/VideoCodec"
+        },
+        "failure": {
+          "$ref": "#/$defs/QualifyFailure"
+        },
+        "fps": {
+          "description": "Frames encoded a second (encode only).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "frame": {
+          "description": "The first frame at fault, when one is.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "frames": {
+          "description": "Frames that came back.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pass": {
+          "type": "boolean"
+        },
+        "worst": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/QualityWorst"
+            }
+          ],
+          "description": "Absent when no frame came back to measure."
+        }
+      },
+      "required": [
+        "backend",
+        "class",
+        "codec",
+        "pass",
+        "fps",
+        "frames",
+        "bytes"
+      ],
+      "type": "object"
+    },
+    "EncoderChoice": {
+      "description": "`auto`: a hardware encoder that passed this machine's quality check, else software;\n`software`: software encoders only, for when the same encoder on every machine matters more\nthan speed. A class of capability, never a backend (Decision 2); output is still not\nbyte-identical across machines (Decision 14). A pack template that sets it needs host API 1.6.",
+      "enum": [
+        "auto",
+        "software"
+      ],
+      "type": "string"
     },
     "EncoderEntry": {
       "description": "An encoder that encoded the capability probe's test clip (6B-1 plan Decision 19).",
@@ -5129,6 +5209,40 @@
         "codec",
         "hw",
         "intraOnly"
+      ],
+      "type": "object"
+    },
+    "EncoderQualityParams": {
+      "additionalProperties": false,
+      "description": "`media.encoderQuality` params: the encoders to check (`backend`, `codec`); empty checks every\nhardware video encoder the worker's own probe lists.",
+      "properties": {
+        "encoders": {
+          "items": {
+            "$ref": "#/$defs/BackendRef"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "EncoderQualityResult": {
+      "description": "What `media.encoderQuality` answers: one check per encoder, made by `checkVersion`.",
+      "properties": {
+        "checkVersion": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "checks": {
+          "items": {
+            "$ref": "#/$defs/EncoderCheck"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "checkVersion",
+        "checks"
       ],
       "type": "object"
     },
@@ -6522,6 +6636,35 @@
       },
       "required": [
         "lines"
+      ],
+      "type": "object"
+    },
+    "ExportQuality": {
+      "description": "An encoder row's export quality in the capability answer `finisherd` serves (filled from its\nserver data, never by the worker): whether it passed this machine's current check, its worst\nframe and when it ran (RFC 3339). A failure carries `gpuDriver` guidance.",
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "guidance": {
+          "$ref": "#/$defs/Guidance"
+        },
+        "pass": {
+          "type": "boolean"
+        },
+        "psnr": {
+          "format": "double",
+          "type": "number"
+        },
+        "ssim": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "pass",
+        "psnr",
+        "ssim",
+        "at"
       ],
       "type": "object"
     },
@@ -20366,6 +20509,125 @@
       "type": "array",
       "uniqueItems": true
     },
+    "QualifiedAdapter": {
+      "description": "The GPU a qualified encoder's check ran on, by PCI ids.",
+      "properties": {
+        "deviceId": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "vendorId": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "vendorId",
+        "deviceId"
+      ],
+      "type": "object"
+    },
+    "QualifiedEncoder": {
+      "additionalProperties": false,
+      "description": "A hardware encoder the export chooser took because it passed this machine's check (6E\nTask 31): what the host planned with, which the worker holds against its own probe before it\nopens the encoder (the check's version and the adapter; the driver and the OS build stay in\nthe host's data), and the measures the report names.",
+      "properties": {
+        "adapter": {
+          "$ref": "#/$defs/QualifiedAdapter"
+        },
+        "backend": {
+          "type": "string"
+        },
+        "checkVersion": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "codec": {
+          "$ref": "#/$defs/VideoCodec"
+        },
+        "psnr": {
+          "format": "double",
+          "type": "number"
+        },
+        "ssim": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "backend",
+        "codec",
+        "checkVersion",
+        "psnr",
+        "ssim"
+      ],
+      "type": "object"
+    },
+    "QualifyFailure": {
+      "description": "Why a check failed.",
+      "oneOf": [
+        {
+          "const": "psnr",
+          "description": "A frame's PSNR is below [`PSNR_FLOOR`].",
+          "type": "string"
+        },
+        {
+          "const": "ssim",
+          "description": "A frame's SSIM is below [`SSIM_FLOOR`].",
+          "type": "string"
+        },
+        {
+          "const": "frameCount",
+          "description": "More or fewer frames came back than went in.",
+          "type": "string"
+        },
+        {
+          "const": "frameId",
+          "description": "A frame came back with another id, none, or another size.",
+          "type": "string"
+        },
+        {
+          "const": "keyframes",
+          "description": "A keyframe missing where asked, or one where not asked.",
+          "type": "string"
+        },
+        {
+          "const": "size",
+          "description": "The stream is over [`size_cap`].",
+          "type": "string"
+        },
+        {
+          "const": "encode",
+          "description": "The encoder did not open, failed or hung (`code` says which). Not a verdict.",
+          "type": "string"
+        },
+        {
+          "const": "decode",
+          "description": "This machine's decoder could not read the stream back (`code`). Not a verdict.",
+          "type": "string"
+        }
+      ]
+    },
+    "QualityWorst": {
+      "description": "The worst frame's measures (PSNR in dB, capped at [`PSNR_CAP`]; SSIM of luma).",
+      "properties": {
+        "psnr": {
+          "format": "double",
+          "type": "number"
+        },
+        "ssim": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "psnr",
+        "ssim"
+      ],
+      "type": "object"
+    },
     "QuarantineSummary": {
       "description": "Records set aside now (`current` quarantine rows).",
       "properties": {
@@ -21442,6 +21704,13 @@
         "purpose": {
           "$ref": "#/$defs/RenderPurpose"
         },
+        "qualified": {
+          "description": "The hardware video encoders the export chooser took as qualified on this machine (6E\nTask 31, OD4), each with its check; filled as `plan_samples` is (`start.job.extra.qualified`).\nThe worker opens no other hardware encoder (`render_encode::qualified_only`).",
+          "items": {
+            "$ref": "#/$defs/QualifiedEncoder"
+          },
+          "type": "array"
+        },
         "rate": {
           "allOf": [
             {
@@ -21463,6 +21732,13 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "software": {
+          "description": "The video encoders the export chooser took as software (6E Task 31): the probe row's `hw`\nwas false (VideoToolbox gives a software session on a VM), so the worker opens them\nwithout a check; filled as `qualified` is (`start.job.extra.software`). Absent (an older\nhost): the worker goes by each backend's own `hw()`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "template": {
           "allOf": [
@@ -21775,6 +22051,9 @@
         },
         "profile": {
           "$ref": "#/$defs/Profile"
+        },
+        "qualified": {
+          "$ref": "#/$defs/QualityWorst"
         }
       },
       "required": [
@@ -26456,6 +26735,14 @@
           ],
           "description": "Parsed: H.264, AV1, HEVC; produced: H.264 and AV1 (HEVC only with the codec plugin)."
         },
+        "encoder": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/EncoderChoice"
+            }
+          ],
+          "description": "Which class of encoder may take the export (6E Task 32, OD4); absent is `auto`, and\n`auto` is left out when written so a template without it keeps its bytes."
+        },
         "gop": {
           "$ref": "#/$defs/GopRule"
         },
@@ -27007,6 +27294,12 @@
     "WorkerInfo": {
       "description": "The worker binary's versions and confinement (v2).",
       "properties": {
+        "qualityCheck": {
+          "description": "The worker's [`QUALITY_CHECK_VERSION`](super::QUALITY_CHECK_VERSION) (6E Task 30): a kept\nresult of another version is stale. An answer from before it has none.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "renderVersion": {
           "description": "[`RENDER_VERSION`](crate::RENDER_VERSION): part of every cache key (spec §2.5).",
           "format": "uint32",

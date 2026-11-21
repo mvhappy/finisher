@@ -37,7 +37,9 @@
 //   `src/`, outside `#[cfg(test)]` modules and the files they load, and outside `fin-codecs`'
 //   `testing/` fakes) that calls an opener and names `EncodePurpose::Export`, `QaRender` or
 //   `Matte` is one of `DISTRIBUTED_CALLERS`; and a `render_*.rs` file never names
-//   `EncodePurpose::Proxy` (the proxy pipeline, `encode_pipeline.rs`, keeps naming it).
+//   `EncodePurpose::Proxy` (the proxy pipeline, `encode_pipeline.rs`, keeps naming it);
+// - the quality check (6E Task 30): a non-test source file that calls an opener and names
+//   `EncodePurpose::Qualify` is one of `QUALIFY_CALLERS`.
 // Rust sources under `crates/` and `apps/`, comments and (but for `VTCompressionSession*`) string
 // literals ignored. Each finding
 // is `ENCODER_CALL_SITE <path>:<line>: <what>`.
@@ -88,6 +90,9 @@ export const DISTRIBUTED_CALLERS = [
   "crates/fin-workers/src/media/encode_pipeline.rs",
 ];
 const DISTRIBUTED = /\bEncodePurpose\s*::\s*(Export|QaRender|Matte)\b/;
+/** The only non-test file that opens an encoder for the quality check (6E Task 30). */
+export const QUALIFY_CALLERS = ["crates/fin-workers/src/media/encoder_quality.rs"];
+const QUALIFY = /\bEncodePurpose\s*::\s*Qualify\b/;
 const RENDER_FILE = /(^|\/)render_[^/]*\.rs$/;
 const PROXY = /\bEncodePurpose\s*::\s*Proxy\b/;
 // Ways to name a purpose without writing `EncodePurpose::<Variant>`: importing the variants
@@ -215,6 +220,12 @@ export function findings(path, text, testOnly = false) {
     for (const name of OPENERS) {
       const call = live.search(new RegExp(`(?<!fn\\s+)\\b${name}\\s*\\(`));
       if (call !== -1) out.push(`ENCODER_CALL_SITE ${path}:${lineOf(call)}: ${name} for EncodePurpose::${purpose[1]} outside ${DISTRIBUTED_CALLERS.join(", ")}`);
+    }
+  }
+  if (QUALIFY.test(live) && !QUALIFY_CALLERS.includes(path)) {
+    for (const name of OPENERS) {
+      const call = live.search(new RegExp(`(?<!fn\\s+)\\b${name}\\s*\\(`));
+      if (call !== -1) out.push(`ENCODER_CALL_SITE ${path}:${lineOf(call)}: ${name} for EncodePurpose::Qualify outside ${QUALIFY_CALLERS.join(", ")}`);
     }
   }
   return out;

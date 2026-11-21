@@ -907,6 +907,99 @@ describe("review fixes", () => {
     expect(quiet.extra.avoid).toBeUndefined();
   });
 
+  test("render_prepare_hands_the_worker_the_qualified_encoders", async () => {
+    // 6E Task 31 (OD4): the hardware encoders prepare took as qualified reach the worker as
+    // `extra.qualified`, the only ones it may open; none listed is an empty list.
+    const sd = realpathSync(mkdtempSync(join(work, "qualified-")));
+    mkdirSync(join(sd, "jobs", "01QUAL"), { recursive: true });
+    const qualified = [{ backend: "mf-hw", codec: "h264", checkVersion: 1, adapter: { vendorId: 0x1002, deviceId: 0x7550 }, psnr: 50.4, ssim: 0.997 }];
+    const base = { rev: 1, planSamples: [], audioPlan: "0".repeat(64), sources: [clip], sizeCap: 1 << 20 };
+    const job = { id: "01QUAL", params: { projectId: "p1", branch: "main", rev: 1, timeline: "tl1", from: "0", to: "1" } } as never;
+    const run = async (prepared: object) => {
+      const projects = { onBranch: () => Effect.succeed(prepared), dirOf: () => undefined } as never;
+      const k = mediaRenderKind({ serverData: sd, projects }) as Kind;
+      return (await Effect.runPromise((k.prepare as NonNullable<Kind["prepare"]>)({ job, attempt: 1, open: () => Promise.reject(new Error("no")) } as never))) as { extra: Record<string, unknown> };
+    };
+    const withPlan = (await run({ ...base, qualified, software: ["mf-ms"] })).extra;
+    expect(withPlan.qualified).toEqual(qualified);
+    // The chooser's software encoders (by the answer's row `hw`) reach it as `extra.software`.
+    expect(withPlan.software).toEqual(["mf-ms"]);
+    expect((await run(base)).extra.qualified).toEqual([]);
+    expect((await run(base)).extra.software).toBeUndefined();
+  });
+
+  test("render_prepare_plans_no_hardware_without_an_hwenc_slot", async () => {
+    // 6E Task 31 review: the pools came from an earlier answer; every attempt's prepare tells
+    // the engine whether that attempt holds `hwenc`, so a check that passed since (or a retry
+    // whose pools were re-resolved without it) cannot run a hardware encoder without its slot.
+    const sd = realpathSync(mkdtempSync(join(work, "pools-")));
+    mkdirSync(join(sd, "jobs", "01POOL"), { recursive: true });
+    const base = { rev: 1, planSamples: [], audioPlan: "0".repeat(64), sources: [clip], sizeCap: 1 << 20 };
+    const vt = { backend: "videotoolbox", codec: "h264", checkVersion: 1, psnr: 50, ssim: 0.99 };
+    const job = { id: "01POOL", params: { projectId: "p1", branch: "main", rev: 1, timeline: "tl1", from: "0", to: "1", template: { video: { codec: "h264" } } } } as never;
+    const asked: Array<{ hardware?: unknown }> = [];
+    const engine = {
+      prepareRenderJob: (...args: unknown[]) => {
+        const o = args[6] as { hardware?: boolean };
+        asked.push(o);
+        return Promise.resolve(JSON.stringify({ ...base, qualified: o.hardware === true ? [vt] : [], software: [] }));
+      },
+    };
+    const projects = { onBranch: (_p: string, b: string, f: (e: unknown, b: string) => Promise<string>) => Effect.tryPromise({ try: async () => JSON.parse(await f(engine, b)) as unknown, catch: toFinError }), dirOf: () => undefined } as never;
+    const k = mediaRenderKind({ serverData: sd, projects }) as Kind;
+    expect(k.prepareEachAttempt).toBe(true);
+    const prepare = async (attempt: number, resources?: ReadonlyArray<string>) =>
+      ((await Effect.runPromise((k.prepare as NonNullable<Kind["prepare"]>)({ job, attempt, open: () => Promise.reject(new Error("no")), ...(resources === undefined ? {} : { resources }) } as never))) as { extra: Record<string, unknown> }).extra;
+    // Attempt 1 holds hwenc; the retry's pools were re-resolved to cpu: its plan keeps no hardware.
+    expect((await prepare(1, ["gpu", "hwenc"])).qualified).toEqual([vt]);
+    expect((await prepare(2, ["gpu", "cpu"])).qualified).toEqual([]);
+    await prepare(3);
+    expect(asked.map((o) => o.hardware)).toEqual([true, false, false]);
+  });
+
+  test("render_prepare_refusal_names_a_running_check_through_the_hook", async () => {
+    // 6E Task 31 review B1: through the real path (fin-node's rejection → `toFinError` → the
+    // kind → `runHook`), a `notQualified` refusal while the check runs stays a typed error
+    // with `details.checking`, its message and its fix; never `INTERNAL`.
+    const sd = realpathSync(mkdtempSync(join(work, "checking-")));
+    mkdirSync(join(sd, "jobs", "01CHK"), { recursive: true });
+    const job = { id: "01CHK", params: { projectId: "p1", branch: "main", rev: 1, timeline: "tl1", from: "0", to: "1", template: { video: { codec: "h264" } } } } as never;
+    const rejection = Object.assign(new Error("social-9x16-1080p cannot be exported on this machine: no allowed encoder for h264"), {
+      code: "EXPORT_TEMPLATE_UNSUPPORTED",
+      details: { reason: "encoder", template: "social-9x16-1080p", missing: [{ codec: "h264", reason: "notQualified" }] },
+      fix: "install the codec plugin",
+      finNode: true,
+    });
+    const engine = { prepareRenderJob: () => Promise.reject(rejection) };
+    const projects = { onBranch: (_p: string, b: string, f: (e: unknown, b: string) => Promise<string>) => Effect.tryPromise({ try: async () => JSON.parse(await f(engine, b)) as unknown, catch: toFinError }), dirOf: () => undefined } as never;
+    const env = { run: (e: Effect.Effect<unknown, unknown>) => Effect.runFork(e), hooks: new Set() } as unknown as RunnerEnv;
+    const outcome = async (checking: (codec: string) => ReadonlyArray<string>) => {
+      const k = mediaRenderKind({ serverData: sd, projects, checking }) as Kind;
+      return runHook(env, "prepare", Effect.suspend(() => (k.prepare as NonNullable<Kind["prepare"]>)({ job, attempt: 1, open: () => Promise.reject(new Error("no")), resources: ["gpu", "cpu"] } as never)), 10);
+    };
+    const out = await outcome((codec) => (codec === "h264" ? ["videotoolbox"] : []));
+    expect(out.ok).toBe(false);
+    const e = (out as { error: FinError }).error;
+    expect(e.code).toBe("EXPORT_TEMPLATE_UNSUPPORTED");
+    expect(e.message).toBe(rejection.message);
+    expect(e.details).toMatchObject({ checking: true, template: "social-9x16-1080p" });
+    expect(e.fix).toBe("a quality check of videotoolbox is running; retry in a minute, or `fin media caps --requalify`; install the codec plugin");
+    // No check running: the refusal as fin-node gave it.
+    const plain = (await outcome(() => [])) as { error: FinError };
+    expect([plain.error.code, plain.error.fix]).toEqual(["EXPORT_TEMPLATE_UNSUPPORTED", "install the codec plugin"]);
+    expect(plain.error.details).not.toHaveProperty("checking");
+  });
+
+  test("render_params_never_carry_the_encoder_plan", () => {
+    // `qualified` and `software` are prepare's (6E Task 31): a client's are refused.
+    const p = { projectId: "p1", branch: "main", rev: 3, timeline: "tl1", from: "0", to: "5", template: av1Web(), purpose: "export", outName: "export.mp4", factsDigest: "0".repeat(64) };
+    expect(validateJobParams(MEDIA_RENDER, 1, p)).toMatchObject({ ok: true });
+    const q = { backend: "mf-hw", codec: "h264", checkVersion: 1, psnr: 50, ssim: 0.99 };
+    for (const bad of [{ qualified: [q] }, { software: ["svt-av1"] }, { software: [] }]) {
+      expect(validateJobParams(MEDIA_RENDER, 1, { ...p, ...bad }), JSON.stringify(bad)).toMatchObject({ ok: false });
+    }
+  });
+
   test("render_commit_unsupported_fs_typed", { timeout: 600_000 }, async () => {
     const f = await realExport();
     if (f === undefined) return;
