@@ -11,8 +11,7 @@ with 8B Task 16 (#193); Windows on its own branch from win-followups (#188).
 - Issues filed: #424 (worker row), #425 (agent/hook rows).
 
 ## Next step
-- macOS run of 5df78b58 (sandbox:suite, fin-sandbox tests, plugins-host-family).
-- Full set on Linux (cargo test --workspace running; pnpm test, gates), land, keep #189 open.
+- Land as a checkpoint (READY empty; #189 stays open); then #193 on its own branch.
 
 ## Blockers/questions
 - Owner (C): macOS rows need a macOS 26 run (owner 2026-11-18); only macOS 27 here.
@@ -26,6 +25,10 @@ with 8B Task 16 (#193); Windows on its own branch from win-followups (#188).
   profile is enforced; recommended: refuse with a clear fix (fail-closed meanwhile).
 
 ## Last verification
+- Full set (Linux, after merging integration 6a045fe8): cargo test --workspace ok (fin's server
+  tests after a fin-node build); clippy -D warnings ok; gates 50/50; pnpm test: 6 failures are
+  #433 (ENOENT vs EACCES since the host allows user namespaces), 1 is #434 (timing, passes alone).
+- macOS 27 at 60a287df: sandbox:suite 0 failed; fin-sandbox tests and clippy ok.
 - Linux: cargo test -p fin-sandbox --features test-hooks ok; clippy (workspace, -D warnings) ok;
   sandbox:suite 0 failed (agent 2 uncontrolled: links_mounts cases whose unconfined control
   fails now that the host allows user namespaces; namespace_linux 10 ok).
