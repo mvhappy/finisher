@@ -458,7 +458,10 @@ fn a_planned_commit_names_the_ids_the_commit_mints() {
     assert!(claim_files(&e.dir).is_empty(), "a plan claims nothing");
     assert_eq!(a.head(MAIN), 0, "a plan commits nothing");
     assert!(
-        !matches!(a.tx_status("p1").unwrap(), fin_store::TxStatus::Committed(_)),
+        !matches!(
+            a.tx_status("p1").unwrap(),
+            fin_store::TxStatus::Committed(_)
+        ),
         "nor keeps its txId"
     );
     let made = a.commit(tx("p1")).unwrap();
