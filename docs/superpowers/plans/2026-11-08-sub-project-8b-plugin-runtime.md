@@ -392,6 +392,31 @@ fin_plugin_sdk::main!(MyPlugin);   // hello (v 1, the SDK's minor), --warm, the 
 
 - [ ] **Steps:** rebase onto 7C (Tasks 7–9), tests, implementation, three gates and `rtk pnpm e2e` → PASS. **Commit** `feat(plugins): start plugin processes through 7C's plugin profile where it is enforced`.
 
+#### Task 16 execution (plugin-blocker stream P3, 2026-11-21; #193)
+
+**Built on** 7C Task 16's checkpoint (merge `b15301527`: the profile's own system read roots, `plugin-system.txt`). Measured with `FIN_TEST_SANDBOX_READY=plugin` over the finisherd plugin tests on Linux and macOS 27 (17–19 failures, the same classes on both):
+- a `@dev` row's folder is outside the store: `SANDBOX_UNAVAILABLE … no package directory in the plugin store is granted`;
+- warm plugins run cold under a sandbox (`warm-policy.ts` treats only `worker` as warm-capable), so warm-pid, drain, disable and crash-loop tests fail;
+- tests assert `confined: false` (lifecycle, console, e2e `plugin-code` step 2);
+- a probe lists `/proc/self/fd` (denied under Landlock);
+- macOS: `PWD`/`SHLVL` in the plugin's environment (fixed in 7C's checkpoint).
+
+**Decided (design review, 2026-11-21; plan 7C "Task 16 execution" G–K).**
+- *G, dev folders:* finisherd sets `FIN_PLUGIN_PACKAGE=<dir>` on every plugin spawn; `prepare` strips it from the child's environment for every plugin spawn (also where the profile passes), with a test. `plugin_input` takes the `read` grant equal to it as the package: inside `plugins/store/` (at most one store grant), or a dev directory outside server data, not an ancestor of server data or home, not under the sensitive or personal folders. `store_dir` keeps its name (doc comment). finisherd refuses such a dev folder at `loadDevPlugin` with a `USAGE` fix where `profiles.plugin` is enforced. **Owner question** (handoff, report): a `@dev` folder in Documents/Desktop/Downloads cannot run where the profile is enforced; refuse with a clear fix (recommended, built meanwhile) or carve it out.
+- *H:* a plugin whose start the spawner refused (`SANDBOX_UNAVAILABLE`) reports `plugin.exit {reason: sandbox}`; first `jobs/host.ts` maps a plugin spawner refusal (`SANDBOX_UNAVAILABLE:` prefix, one place) to `SANDBOX_UNAVAILABLE {profile: plugin}`; the reason reaches fin-node as a non-payload hint beside the raw plugin id; no new `worker.exit` field or `ExitReason` variant. A seccomp `SIGSYS` kill stays `crash`.
+- *I:* no store re-hash (owner, 7C Decision 21; 8B Decision 16); spec 8 §16.1/§24.4 record that the residual closes on each OS where `plugin` is enforced (store and a `@dev` folder are read-only to the plugin); the user's own unsandboxed processes stay the residual.
+- *J:* plugins stay warm under the profile: `warmSandboxed(…, "plugin")` false always (also the `selfSandboxed` shortcut), `warmConfined` keeps the per-project tag; no OS branch. Fix the `/proc/self/fd` probe instead of granting `/proc`; `confined: false` asserts follow caps.
+- *K:* Windows container per (package, holder data directory), temp through the per-key call capability (as built); the Windows run checks with real attempts and `AccessCheck` that another holder's `pdata` and another key's temp are unreadable, a container with no data directory holds only package grants, a kept data ACL never outlives `readWrite`→`read`, and a dev row's container is named from its package.
+- Rows: `feat(sandbox): enable plugin on linux` in its own commit once the full sets pass with it on, **after** a Landlock ABI 3 run and a Landlock-disabled boot (7C F); macOS waits for the owner (7C C); Windows on its own branch (7C D).
+- Spec 8 §16.1 "As built": refresh the deviations (seccomp is installed on Linux, macOS sets the open-files limit, warm plugins stay warm, container wording); 8B Task 16's "accept one grant under `plugins/data/`/`authdata/`" is superseded by #310 (`pdata`).
+
+**Steps (test-first).**
+1. fin-sandbox: `FIN_PLUGIN_PACKAGE` mapping and stripping (`grants.rs`, `spawner/mod.rs`; tests in `grants_data_tests.rs`, `spawner_linux.rs`).
+2. finisherd: `family.ts` sets it; `dev.ts` refuses a personal-folder dev dir where enforced; `warm-policy.ts` keeps plugins warm; `jobs/host.ts` maps the refusal; the `plugin.exit` hint (`plugins/host/stats.ts` or where `plugin.exit` is recorded; fin-node `PluginExitReason`).
+3. Tests that follow caps; the `/proc/self/fd` probe; `plugins-confinement.test.ts` with Task 16's named tests.
+4. e2e `plugin-code`: the enforced-profile steps (`confined` from caps, no `PLUGINS_UNCONFINED`, a sibling holder's data and another key's temp denied).
+5. Full sets with `FIN_TEST_SANDBOX_READY=plugin` on Linux and macOS; then the Linux row commit (after F).
+
 ### Task 17: Hook handlers (`hooks:observe`, `hooks:modify`) — tier: opus
 
 **Depends on:** **7F's hook engine** (agent §9) and Task 9.
