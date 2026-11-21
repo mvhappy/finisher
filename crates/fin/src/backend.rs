@@ -43,6 +43,13 @@ pub struct Snapshot {
     pub generation: Option<Value>,
 }
 
+/// How a commit is sent, beyond the tx: `expect_rev`, the branch head the edits were written
+/// against (`tx.commit`'s `expectRev`; `fin apply`'s `expect.rev`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CommitOpts {
+    pub expect_rev: Option<u64>,
+}
+
 /// What became of a tx id (`tx.get`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum TxLookup {
@@ -72,9 +79,15 @@ pub trait Backend {
     fn config_scope(&self) -> Result<Option<(PathBuf, String)>, CoreError> {
         Ok(None)
     }
-    /// Commits `tx`; the server rebases it over anything newer than `tx.base_rev`.
-    /// `generation`: the snapshot's (see [`Snapshot`]).
-    fn commit(&self, tx: &Tx, generation: Option<&Value>) -> Result<CommittedTx, CoreError>;
+    /// Commits `tx`; the server rebases it over anything newer than `tx.base_rev`, unless
+    /// `opts.expect_rev` names another head (`CONFLICT {reason: headMoved}`, plan 7G
+    /// Decision 6). `generation`: the snapshot's (see [`Snapshot`]).
+    fn commit(
+        &self,
+        tx: &Tx,
+        generation: Option<&Value>,
+        opts: &CommitOpts,
+    ) -> Result<CommittedTx, CoreError>;
     /// What became of `tx_id`.
     fn tx_get(&self, tx_id: &str) -> Result<TxLookup, CoreError>;
     /// A project-scoped RPC (`project.status`, …): `payload` gains the project's id.
@@ -182,7 +195,7 @@ impl Backend for Offline {
         Ok(self.snapshot.clone())
     }
 
-    fn commit(&self, _tx: &Tx, _generation: Option<&Value>) -> Result<CommittedTx, CoreError> {
+    fn commit(&self, _: &Tx, _: Option<&Value>, _: &CommitOpts) -> Result<CommittedTx, CoreError> {
         Err(offline_only("commit"))
     }
 
@@ -388,7 +401,12 @@ impl Backend for Online {
         Ok(endpoint::server_data().map(|sd| (sd, project_id)))
     }
 
-    fn commit(&self, tx: &Tx, generation: Option<&Value>) -> Result<CommittedTx, CoreError> {
+    fn commit(
+        &self,
+        tx: &Tx,
+        generation: Option<&Value>,
+        opts: &CommitOpts,
+    ) -> Result<CommittedTx, CoreError> {
         let project_id = self.project_ref()?;
         if let Some(gate) = test_hook(COMMIT_GATE_ENV) {
             commit_gate(Path::new(&gate))?;
@@ -397,6 +415,9 @@ impl Backend for Online {
         let mut payload = json!({ "projectId": project_id, "tx": tx });
         if let Some(g) = generation {
             payload["generation"] = g.clone();
+        }
+        if let Some(rev) = opts.expect_rev {
+            payload["expectRev"] = json!(rev);
         }
         let value = self.with_client(|c| c.commit(payload, &tx.tx_id))?;
         serde_json::from_value(value.clone()).map_err(|e| unexpected("tx.commit", e, &value))
@@ -550,42 +571,5 @@ pub fn select(project: Option<&Path>) -> Result<Box<dyn Backend>, CoreError> {
 }
 
 #[cfg(test)]
-mod hook_tests {
-    #[test]
-    fn test_hooks_ignored_without_feature() {
-        // SAFETY: a variable only this test reads.
-        unsafe { std::env::set_var("FIN_TEST_HOOK_PROBE", "x") };
-        assert_eq!(super::read_hook(false, "FIN_TEST_HOOK_PROBE"), None);
-        assert_eq!(
-            super::read_hook(true, "FIN_TEST_HOOK_PROBE"),
-            Some("x".into())
-        );
-        // fin's own tests build with the feature (the self dev-dependency).
-        const { assert!(cfg!(feature = "test-hooks")) };
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// `asset.probe` answers `media` (sub-project 6A Task 8); the `asset.add` built from the
-    /// answer carries the model's fields only.
-    #[test]
-    fn an_asset_add_from_a_probe_never_carries_media() {
-        let answer = json!({
-            "kind": "media",
-            "duration": "2",
-            "video": { "width": 320, "height": 180, "rate": "25" },
-            "media": { "container": "mp4", "duration": "2", "video": { "rotation": 90 } },
-            "fingerprint": "fp1:x",
-            "size": 10,
-        });
-        let probed: Probed = serde_json::from_value(answer).unwrap();
-        let op = serde_json::to_value(Op::AssetAdd(Box::new(probed.into_asset_add("$a".into()))))
-            .unwrap();
-        assert_eq!(op["op"], "asset.add");
-        assert!(op.get("media").is_none(), "{op}");
-        assert_eq!(op["video"]["width"], 320);
-    }
-}
+#[path = "backend_tests.rs"]
+mod tests;

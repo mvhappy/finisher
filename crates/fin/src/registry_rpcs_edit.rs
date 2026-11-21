@@ -133,6 +133,7 @@ pub const EDIT_ROWS: &[Row] = &[
     row!("fonts.repin", op!("font.repin"), TX),
     row!("fonts.unpin", op!("font.unpin"), TX),
     row!("batch", crate::registry_rpcs::rpc!("tx.commit"), TX),
+    row!("apply", crate::registry_rpcs::rpc!("tx.commit"), TX),
 ];
 
 /// The name pattern of a plugin command, exported as the last registry entry. `fin @<id>

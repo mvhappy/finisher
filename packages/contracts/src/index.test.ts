@@ -12,6 +12,9 @@ test("generation_is_required, probe_requires_project_id (protocol 2)", () => {
   const generation = { incarnation: "i", n: 0 };
   expect(decode("tx.commit", { projectId: "p", tx: {} })).toBe("Failure");
   expect(decode("tx.commit", { projectId: "p", tx: {}, generation })).toBe("Success");
+  // 7G Decision 6: `expectRev`, a revision number when given.
+  expect(decode("tx.commit", { projectId: "p", tx: {}, generation, expectRev: 4 })).toBe("Success");
+  for (const bad of [-1, 1.5, "4"]) expect(decode("tx.commit", { projectId: "p", tx: {}, generation, expectRev: bad })).toBe("Failure");
   expect(decode("ops.subscribe", { projectId: "p", branch: "main", fromRev: 0 })).toBe("Failure");
   expect(decode("ops.subscribe", { projectId: "p", branch: "main", fromRev: 0, generation })).toBe("Success");
   expect(decode("asset.probe", { path: "/m/a.mov" })).toBe("Failure");

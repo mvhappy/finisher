@@ -2873,6 +2873,26 @@
       "write": false
     },
     {
+      "argKinds": {
+        "spec": "path"
+      },
+      "composable": false,
+      "group": "batch",
+      "identity": [
+        "projectId",
+        "tx.branch",
+        "tx.ops"
+      ],
+      "mutates": true,
+      "name": "apply",
+      "rpcs": [
+        {
+          "method": "tx.commit"
+        }
+      ],
+      "write": true
+    },
+    {
       "argKinds": {},
       "composable": false,
       "group": "session",

@@ -306,6 +306,7 @@ export const TxCommitPayload = Schema.Struct({
   projectId: Schema.String,
   tx: Schema.Unknown,
   generation: GenerationSchema,
+  expectRev: Schema.optional(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))), // 7G: the head the tx was written against; another is CONFLICT {reason: headMoved}
 });
 /** A committed record, passed through (fin-core validated it), typed as the generated `CommittedTx`. */
 export { CommittedTxSchema };

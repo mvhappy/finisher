@@ -69,6 +69,8 @@ export interface CallMeta {
   readonly actor: { readonly kind: string; readonly session?: string; readonly call?: string };
   /** The chain's write guard (5A Task 5), checked by the store inside the write transaction. */
   readonly guard?: WriteGuard;
+  /** `tx.commit`'s `expectRev` (7G Decision 6): the store refuses another head, `CONFLICT {reason: headMoved}`. */
+  readonly expectRev?: number;
 }
 
 /**
