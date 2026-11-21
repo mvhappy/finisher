@@ -90,6 +90,19 @@ function toEntry(r: Row): AuditEntry {
 
 const COLUMNS = "id, at, kind, principalKind, principalId, credentialKind, outcome, code, remote, count, details";
 
+/** The smallest id of a row at or after a time; `INDEXED BY` so a lost index fails loudly. */
+export const AUDIT_MIN_ID_SQL = "SELECT MIN(id) AS id FROM audit INDEXED BY audit_at WHERE at >= ?";
+const AUDIT_MAX_ID_SQL = "SELECT MAX(id) AS id FROM audit";
+
+/**
+ * A page of `Audit.list`: parameters in this order: the cursor (`id < ?`), the lower id bound
+ * (`id >= ?`, the `since` path), `since` (`at >= ?`), the kind, then the row count.
+ */
+export function auditPageSql(s: { readonly cursor: boolean; readonly lo: boolean; readonly since: boolean; readonly kind: boolean }): string {
+  const where = [s.cursor && "id < ?", s.lo && "id >= ?", s.since && "at >= ?", s.kind && "kind = ?"].filter((w): w is string => w !== false);
+  return `SELECT ${COLUMNS} FROM audit${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY id DESC LIMIT ?`;
+}
+
 export class Audit {
   readonly #store: ControlStore;
   readonly #clock: () => number;
@@ -186,35 +199,53 @@ export class Audit {
     return Number(this.#bump.run(id).changes) === 1;
   }
 
-  /** Newest first; `next` continues the listing. */
+  /**
+   * Newest first; `next` continues the listing. With `since`, the page statement is bounded below
+   * by an id (#407): `id < cursor` alone walks the rowid down until it has a page, which read
+   * the whole log when fewer rows than a page are newer than `since` (or on a listing's last
+   * page). First a window of `4 × (limit + 1)` ids under the cursor (a full page there is the
+   * answer: every match outside it has a smaller id), else the smallest id of any row at or after
+   * `since` (the `at` index), which drops nothing even when `at` does not follow `id`.
+   */
   list(q: AuditListQuery = {}): { entries: AuditEntry[]; next?: string } {
     const limit = Math.max(1, Math.min(MAX_LIMIT, Math.floor(q.limit ?? 100)));
-    const where: string[] = [];
-    const params: Array<string | number> = [];
+    let before: number | undefined;
     if (q.cursor !== undefined) {
-      const before = Number(q.cursor);
+      before = Number(q.cursor);
       if (!Number.isSafeInteger(before)) return { entries: [] };
-      where.push("id < ?");
-      params.push(before);
     }
-    if (q.since !== undefined) {
-      where.push("at >= ?");
-      params.push(q.since);
+    const shape = { cursor: before !== undefined, since: q.since !== undefined, kind: q.kind !== undefined };
+    const page = (lo?: number) =>
+      this.#prepared(auditPageSql({ ...shape, lo: lo !== undefined })).all(
+        ...(before === undefined ? [] : [before]),
+        ...(lo === undefined ? [] : [lo]),
+        ...(q.since === undefined ? [] : [q.since]),
+        ...(q.kind === undefined ? [] : [q.kind]),
+        limit + 1,
+      ) as unknown as Row[];
+    let rows: Row[];
+    if (q.since === undefined) rows = page();
+    else {
+      const hi = before ?? Number((this.#prepared(AUDIT_MAX_ID_SQL).get() as { id: number | null }).id ?? 0) + 1;
+      const window = hi - 4 * (limit + 1);
+      rows = page(window);
+      if (rows.length <= limit) {
+        const lo = (this.#prepared(AUDIT_MIN_ID_SQL).get(q.since) as { id: number | null }).id;
+        if (lo !== null && lo < window) rows = page(lo);
+      }
     }
-    if (q.kind !== undefined) {
-      where.push("kind = ?");
-      params.push(q.kind);
-    }
-    const sql = `SELECT ${COLUMNS} FROM audit${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY id DESC LIMIT ?`;
+    const entries = rows.slice(0, limit).map(toEntry);
+    const last = entries[entries.length - 1];
+    return rows.length > limit && last !== undefined ? { entries, next: String(last.id) } : { entries };
+  }
+
+  #prepared(sql: string): StatementSync {
     let stmt = this.#lists.get(sql);
     if (stmt === undefined) {
       stmt = this.#store.db.prepare(sql);
       this.#lists.set(sql, stmt);
     }
-    const rows = stmt.all(...params, limit + 1) as unknown as Row[];
-    const entries = rows.slice(0, limit).map(toEntry);
-    const last = entries[entries.length - 1];
-    return rows.length > limit && last !== undefined ? { entries, next: String(last.id) } : { entries };
+    return stmt;
   }
 
   /** Deletes entries before `before` (ms), or all of them; succeeds with the count. */
