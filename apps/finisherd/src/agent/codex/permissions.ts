@@ -186,31 +186,35 @@ export function codexPermissions(emit: (e: ProviderEvent) => void, o: CodexPortO
       return reply;
     });
 
+  const serve = (r: ServerRequest): Effect.Effect<ServerReply> => {
+    switch (r.method) {
+      case "item/commandExecution/requestApproval":
+        return command(r);
+      case "item/fileChange/requestApproval":
+        return patch(r);
+      case "execCommandApproval":
+        return at(r.method, { method: r.method, result: { decision: { denied: { rejection: "Finisher answers no legacy approval request" } } } } as const, "legacy");
+      case "applyPatchApproval":
+        return at(r.method, { method: r.method, result: { decision: { denied: { rejection: "Finisher answers no legacy approval request" } } } } as const, "legacy");
+      case "item/tool/call":
+        return at(r.method, { method: r.method, result: { contentItems: [{ type: "inputText", text: "Finisher declares no dynamic tool: this call did not run." }], success: false } } as const, "unexpected");
+      case "item/permissions/requestApproval":
+        return at(r.method, { method: r.method, result: { permissions: {} } } as const, "emptyGrant");
+      case "mcpServer/elicitation/request":
+        return at(r.method, { method: r.method, result: { action: "decline" } } as const, "declined");
+      case "item/tool/requestUserInput":
+        return at(r.method, { method: r.method, result: { answers: {} } } as const, "noUserInput");
+      case "unknown":
+        return at(r.name, { error: { code: -32601, message: "Finisher does not answer this request" } });
+      default:
+        return at(r.method, { error: { code: -32601, message: "Finisher does not answer this request" } });
+    }
+  };
+
   return {
-    request(r: ServerRequest): Effect.Effect<ServerReply> {
-      switch (r.method) {
-        case "item/commandExecution/requestApproval":
-          return command(r);
-        case "item/fileChange/requestApproval":
-          return patch(r);
-        case "execCommandApproval":
-          return at(r.method, { method: r.method, result: { decision: { denied: { rejection: "Finisher answers no legacy approval request" } } } } as const, "legacy");
-        case "applyPatchApproval":
-          return at(r.method, { method: r.method, result: { decision: { denied: { rejection: "Finisher answers no legacy approval request" } } } } as const, "legacy");
-        case "item/tool/call":
-          return at(r.method, { method: r.method, result: { contentItems: [{ type: "inputText", text: "Finisher declares no dynamic tool: this call did not run." }], success: false } } as const, "unexpected");
-        case "item/permissions/requestApproval":
-          return at(r.method, { method: r.method, result: { permissions: {} } } as const, "emptyGrant");
-        case "mcpServer/elicitation/request":
-          return at(r.method, { method: r.method, result: { action: "decline" } } as const, "declined");
-        case "item/tool/requestUserInput":
-          return at(r.method, { method: r.method, result: { answers: {} } } as const, "noUserInput");
-        case "unknown":
-          return at(r.name, { error: { code: -32601, message: "Finisher does not answer this request" } });
-        default:
-          return at(r.method, { error: { code: -32601, message: "Finisher does not answer this request" } });
-      }
-    },
+    // Lazy: nothing is recorded or emitted before the effect runs (the session runs it once the
+    // notifications before the request are handled).
+    request: (r: ServerRequest): Effect.Effect<ServerReply> => Effect.suspend(() => serve(r)),
 
     respond(id: string, a: RuntimeAnswer): FinError | null {
       const w = waiting.get(id);
