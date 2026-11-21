@@ -549,10 +549,24 @@ fn no_network(run: &dyn Fn(&[&str]) -> Value) {
             );
             let e = refused(&run(&["connect", &a]), "LAN connect");
             // The port refuses every connection; the container must not even reach it.
-            assert_ne!(
-                e, WSAECONNREFUSED,
-                "the container reached the host's LAN address"
-            );
+            if e == WSAECONNREFUSED {
+                // A refusal can also be the filter's own reset. The deciding check: a listener on
+                // the LAN address, which a confined attempt must never reach.
+                let ll = TcpListener::bind(SocketAddr::new(ip, 0)).unwrap();
+                ll.set_nonblocking(true).unwrap();
+                let la = ll.local_addr().unwrap().to_string();
+                ok(&unconfined(&["connect", &la]), "unconfined LAN connect");
+                ll.accept().expect("the control connection arrived");
+                let got = run(&["connect", &la]);
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                assert!(
+                    got.get("ok").is_none() && ll.accept().is_err(),
+                    "ESCAPE: a connection from the container reached the host's LAN listener: {got}"
+                );
+                eprintln!(
+                    "NOTE: the closed LAN port answered the container with 10061 but its listener got nothing: {got}"
+                );
+            }
         }
         None => eprintln!("NOTE: no LAN address on this host: the LAN attempt is not made"),
     }
