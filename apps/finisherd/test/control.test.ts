@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { measureControlBudget } from "../scripts/control-budget.ts";
 import { type ControlStore, controlDbPath, openControlStore } from "../src/control/db.ts";
 import { ChainRegistry, CONTROL_CHAINS, type Migration } from "../src/control/migrations.ts";
+import { AUDIT_COUNT_SINCE_SQL, AUDIT_MIN_ID_SQL, Audit, auditCountBelowSql, auditPageSql } from "../src/control/audit.ts";
 import { isUlid } from "../src/control/ulid.ts";
 
 const WIN = process.platform === "win32";
@@ -271,6 +272,62 @@ describe("control store", () => {
     expect(plan("SELECT id FROM audit WHERE at < ? ORDER BY at LIMIT ?", 1, 500)).toMatch(/SEARCH audit USING (COVERING )?INDEX audit_at/);
     expect(plan("SELECT id FROM audit WHERE kind = ? ORDER BY id DESC LIMIT ?", "x", 50)).toMatch(/SEARCH audit USING (COVERING )?INDEX audit_kind/);
     expect(plan("SELECT id FROM audit WHERE id <= ? ORDER BY id LIMIT ?", 1, 500)).not.toMatch(/SCAN audit(?! USING)/);
+    // `auth.audit.list {since}` (#407): every page statement is bounded below by an id, and the
+    // exact bound comes from the `at` index; without that, few rows newer than `since` scanned the log.
+    for (const cursor of [false, true]) {
+      for (const kind of [false, true]) {
+        const args = [...(cursor ? [100] : []), 1, 0, ...(kind ? ["auth.denied"] : []), 51];
+        const lo = auditPageSql({ cursor, bound: "lo", since: true, kind });
+        expect(plan(lo, ...args), lo).not.toMatch(/SCAN audit(?! USING)/);
+        expect(plan(lo, ...args), lo).toMatch(kind ? /SEARCH audit USING (COVERING )?INDEX audit_kind \(kind=\? AND id>\?/ : /SEARCH audit USING INTEGER PRIMARY KEY \(rowid>\?/);
+        const few = auditPageSql({ cursor, bound: "few", since: true, kind });
+        expect(plan(few, ...args), few).not.toMatch(/SCAN audit(?! USING)/);
+        expect(plan(few, ...args), few).toMatch(/LIST SUBQUERY[\s\S]*SEARCH audit USING COVERING INDEX audit_at/);
+        // The outer statement looks each listed id up; it never ranges over the log.
+        expect(plan(few, ...args), few).toMatch(kind ? /INDEX audit_kind \(kind=\? AND id=\?/ : /INTEGER PRIMARY KEY \(rowid=\?/);
+      }
+    }
+    expect(plan(AUDIT_MIN_ID_SQL, 0)).toMatch(/SEARCH audit USING COVERING INDEX audit_at/);
+    expect(plan(AUDIT_COUNT_SINCE_SQL, 0, 204)).toMatch(/SEARCH audit USING COVERING INDEX audit_at/);
+    expect(plan(AUDIT_COUNT_SINCE_SQL, 0, 204)).not.toMatch(/SCAN audit(?! USING)/);
+    expect(plan(auditCountBelowSql(false), 100, 1024)).toMatch(/SEARCH audit USING INTEGER PRIMARY KEY \(rowid<\?/);
+    expect(plan(auditCountBelowSql(true), 100, "auth.denied", 1024)).toMatch(/SEARCH audit USING COVERING INDEX audit_kind \(kind=\? AND id<\?/);
+  });
+
+  test("audit_list_since_is_exact", () => {
+    // The `since` path (#407) answers what the plain filter would: the same rows in the same
+    // order and the same cursors, also when `at` does not follow `id` (a clock that stepped back)
+    // and ids have gaps (a purge).
+    const s = store();
+    const ins = s.db.prepare("INSERT INTO audit (at, kind, principalKind, principalId, outcome, count, details) VALUES (?, ?, 'local', 'local', 'denied', 1, '{}')");
+    const kinds = ["auth.denied", "credential.mint", "consent.change"] as const;
+    s.tx(() => {
+      for (let i = 0; i < 3000; i++) ins.run(i < 2000 ? i * 3 : (i * 7919) % 6000, kinds[i % 7 === 0 ? 1 : i % 2 === 0 ? 0 : 2]);
+    });
+    s.db.prepare("DELETE FROM audit WHERE id BETWEEN 1200 AND 1700 OR id % 13 = 0").run();
+    // A clock that stepped back: the first and the last rows are the newest by time.
+    s.db.prepare("UPDATE audit SET at = 9000 + id WHERE id <= 3 OR id > 2990").run();
+    const all = s.db.prepare("SELECT id, at, kind FROM audit ORDER BY id DESC").all() as Array<{ id: number; at: number; kind: string }>;
+    const audit = new Audit(s, () => 0);
+    for (const since of [0, 1500, 4000, 5990, 5999, 7000, 9000, 9002, 9995, 20_000]) {
+      for (const kind of [undefined, "auth.denied", "credential.mint"] as const) {
+        for (const limit of [1, 7, 50, 1000]) {
+          const want = all.filter((r) => r.at >= since && (kind === undefined || r.kind === kind)).map((r) => r.id);
+          const got: number[] = [];
+          let cursor: string | undefined;
+          for (let pages = 0; pages < 4000; pages++) {
+            const page = audit.list({ since, limit, ...(kind === undefined ? {} : { kind }), ...(cursor === undefined ? {} : { cursor }) });
+            got.push(...page.entries.map((e) => e.id));
+            expect(page.entries.length, `since ${since} kind ${kind} limit ${limit}`).toBeLessThanOrEqual(limit);
+            if (page.next === undefined) break;
+            expect(page.entries.length).toBe(limit);
+            expect(page.next).toBe(String(page.entries.at(-1)!.id));
+            cursor = page.next;
+          }
+          expect(got, `since ${since} kind ${kind} limit ${limit}`).toEqual(want);
+        }
+      }
+    }
   });
 
   test("control_store_budget", { timeout: 120_000 }, async () => {
