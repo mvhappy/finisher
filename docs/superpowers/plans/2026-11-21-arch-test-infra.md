@@ -69,3 +69,23 @@ Not in this stream: #405, #394 and the second half of #380 (they wait for the ow
 - [x] **Step 1 (failing test).** `apps/finisherd/test/fresh-bins.test.ts`: `freshBuilds(repo, env)` → `[{ targetDir, args }]`: nothing built plans nothing; a release `fin` and `fake-claude` under `CARGO_TARGET_DIR` (absolute and relative) plan `build --release -p fin` and `build --release -p fin-agent-fakes --bin fake-claude` there, not the checkout's losing debug copies; release over debug in one root, `fin-eval` and a lone `fake-codex` by their own calls; a `CARGO_TARGET_DIR` without the binary rebuilds the checkout's copy; `CARGO_TARGET_DIR=target` plans each once. The completeness scan (`debugBin`/`findBinary` names in `FRESH_BINS`, no direct `cargoProfileDirs` in tests). Failed before the module existed.
 - [x] **Step 2.** Implemented. Reproduced (2026-11-21): a release `fake-claude` built from a source whose `--version` exits 3, the source then restored: without the setup all 23 `agent-claude-auto` tests fail; with it cargo rebuilds the fake and all 23 pass.
 - [ ] **Step 3.** Full set, review, land.
+
+---
+
+## Task 3: the Codex probe's host-cwd test needs no fake (#406)
+
+**Problem.** `apps/finisherd/test/agent-codex-probe.test.ts` `host_launch_cwd_must_be_the_hosts_own_workspace` failed on a loaded host in a full `pnpm test` and again with its file alone; a later rerun hung past 30 minutes.
+
+**Cause (verified).** It is the one test in the file that calls `install()` (a copy of `fake-codex`) under a plain `test`, not `withFake`, so it fails with `ENOENT … copyfile '<repo>/target/debug/fake-codex'` wherever `fake-codex` is not built (a fresh landing worktree whose `cargo test --workspace` has not run, as on the media-only d6-small landing): deterministic, alone or in the full run, load-independent. Reproduced by hiding the worktree's `fake-codex`: the test fails with that `ENOENT`, every `withFake` test skips. With the fake present it passes, also looped under load (below). The test needs no binary at all: `probeLaunch` → `codexLaunch` only puts the path in `argv[0]` (`agent/codex/launch.ts:414`). The 30-minute hang fits a vitest global setup waiting on a busy cargo lock (the builds there have a 10-minute bound each since #400), not this test.
+
+**Files.** `apps/finisherd/test/agent-codex-probe.test.ts`.
+
+**Open design points** (recommendation first):
+
+1. **The fix.** (a) *Recommended:* pass a path in the test's temp dir (`join(tmp, "codex")`) instead of `install()`: the test checks launch planning only and keeps running without the fake. (b) Guard it with `withFake`: it would then skip where the fake is missing, hiding a check that needs nothing.
+
+- Decided (design review, 2026-11-21): (a). (b) would not even fix it under `FIN_REQUIRE_SERVER=1` (CI), where `withFake` does not skip. `codexLaunch` reads only the vendored `pin.json` and `features.txt`; `openHostSandbox` makes directories and the environment and spawns nothing here. The mirror case `flags_hash_covers_flags_not_session` (`withFake`, but only `probeLaunch`/`flagsHashOf`) becomes a plain test the same way. No other test in the file or in `agent-codex-detect`/`agent-cli-shared` uses the fake unguarded. No escalation.
+
+- [x] **Step 1 (reproduction).** With `fake-codex` hidden the test fails (`ENOENT … copyfile …/target/debug/fake-codex`), the `withFake` tests skip; with it present, 30/30 loaded runs (8 CPU burners, load ~10) pass.
+- [x] **Step 2.** (a) for both tests. With the fake hidden: 7 pass, none fails; with it hidden and `FIN_REQUIRE_SERVER=1` both pass; with it present the file passes (31).
+- [ ] **Step 3.** Full set, review, land.
