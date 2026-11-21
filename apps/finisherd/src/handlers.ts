@@ -1,6 +1,6 @@
 // `FinRpcs` handlers. Every failure reaches the client as `FinError { code, message, details, fix }`.
 import { randomBytes } from "node:crypto";
-import { type FinError, FinRpcs } from "@finisher/contracts";
+import { type FinError, FinRpcs, isDryRunCommit, SERVER_FEATURES } from "@finisher/contracts";
 import { Effect, Option, Stream } from "effect";
 import { SERVER_VERSION } from "./config.ts";
 import { HandshakeTag, revokeSelf } from "./auth/handshake.ts";
@@ -79,8 +79,10 @@ import { principalKey } from "./reviews/workflow.ts";
 import { reviewHandlers } from "./reviews/rpc.ts";
 import { ReviewsTag } from "./reviews/service.ts";
 
-/** Advertised in `server.hello`: the RPC tags this server implements. */
-export const CAPABILITIES: ReadonlyArray<string> = [...FinRpcs.requests.keys()].sort();
+/** The RPC tags this server implements. */
+export const RPC_TAGS: ReadonlyArray<string> = [...FinRpcs.requests.keys()].sort();
+/** Advertised in `server.hello`: the RPC tags and the features (`tx.commit.dryRun`), sorted. */
+export const CAPABILITIES: ReadonlyArray<string> = [...RPC_TAGS, ...SERVER_FEATURES].sort();
 
 /** The audit's word for a purge selector (never the project id or the date). */
 const purgeReason = (selector: unknown): string =>
@@ -406,13 +408,13 @@ export const HandlersLive = FinRpcs.toLayer(
       // (`handlers-asset.ts`).
       "asset.probe": ({ projectId, path, as, branch }, options) =>
         guard("asset.probe", assetProbe({ registry, projects, ...(svgChecks === undefined ? {} : { svgChecks }), ...(templateChecks === undefined ? {} : { templateChecks }), ...(vetted === undefined ? {} : { vetted }) }, chainOf(options)?.principal, projectId, path, as, branch)),
-      // The chain already strips a client's `via`; this is the backstop for a chainless caller.
-      // The plugin host's own commit (sp8b Task 9, `commit-channel.ts`) adds its `via`, or checks
-      // everything and commits nothing for a dry run.
-      "tx.commit": ({ projectId, tx, generation }, options) => {
+      // The chain strips a client's `via` (backstop here); the plugin host's commit (sp8b Task 9) adds its own or, dry, commits
+      // nothing. A client's `dryRun` (`isDryRunCommit`, as the scopes read it): the store's plan, no gate, vet or publishing.
+      "tx.commit": (payload, options) => {
+        const [{ projectId, tx, generation }, plan] = [payload, isDryRunCommit(payload)];
         const sent = txToCommit(tx, options, withoutVia);
-        const vet = (c: CommittedTx) => vetted?.committed(projectId, chainOf(options)?.principal, c, projects.dirOf(projectId)) ?? Effect.void;
-        return guard("tx.commit", withMeta(options, (m) => ("dryRun" in sent ? Effect.succeed(sent as never) : Effect.tap(registry.commit(projectId, sent.tx, generation, m, { principal: chainOf(options)?.principal, projects }), vet))));
+        const vet = (c: CommittedTx) => (plan ? Effect.void : (vetted?.committed(projectId, chainOf(options)?.principal, c, projects.dirOf(projectId)) ?? Effect.void));
+        return guard("tx.commit", withMeta(options, (m) => ("dryRun" in sent ? Effect.succeed(sent as never) : Effect.tap(registry.commit(projectId, sent.tx, generation, m, { principal: chainOf(options)?.principal, projects }, plan), vet))));
       },
       "snapshot.get": ({ projectId, branch }) => guard("snapshot.get", registry.snapshot(projectId, branch)),
       // Errors (unknown project, bad range) travel in the stream's error channel.

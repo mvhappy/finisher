@@ -19,7 +19,13 @@ fn secs(n: i64) -> Rational {
     Rational::from_int(n)
 }
 
-fn insert(id: &str, at: i64, duration: i64) -> Op {
+/// `id` for `t`'s store: `c1` → `c1_<t>` (spec 4 §4.9.1).
+fn id(t: &str, base: &str) -> String {
+    format!("{base}_{t}")
+}
+
+/// A clip of the asset `a1` the store tagged `t` minted.
+fn insert(t: &str, id: &str, at: i64, duration: i64) -> Op {
     fin_core::ItemInsert {
         id: id.into(),
         track: "t1".into(),
@@ -27,7 +33,7 @@ fn insert(id: &str, at: i64, duration: i64) -> Op {
         duration: secs(duration),
         mode: fin_core::InsertMode::Ripple,
         body: fin_core::ItemBody::Clip {
-            asset: "a1".into(),
+            asset: self::id(t, "a1"),
             source_in: secs(0),
             speed: fin_core::Rational::from_int(1),
         },
@@ -35,17 +41,19 @@ fn insert(id: &str, at: i64, duration: i64) -> Op {
     .into()
 }
 
-fn delete(clip: &str) -> Op {
+/// `item.delete` of the clip `clip` the store tagged `t` minted.
+fn delete(t: &str, clip: &str) -> Op {
     fin_core::ItemDelete {
-        item: clip.into(),
+        item: id(t, clip),
         mode: fin_core::DeleteMode::Ripple,
     }
     .into()
 }
 
-fn trim(clip: &str, delta: i64) -> Op {
+/// `item.trim` of the end of the clip `clip` the store tagged `t` minted.
+fn trim(t: &str, clip: &str, delta: i64) -> Op {
     fin_core::ItemTrim {
-        item: clip.into(),
+        item: id(t, clip),
         edge: Edge::End,
         delta: secs(delta),
         mode: fin_core::TrimMode::Ripple,
@@ -128,10 +136,8 @@ fn starts(p: &Project) -> Vec<(String, Rational)> {
         .collect()
 }
 
-fn at(list: &[(&str, i64)]) -> Vec<(String, Rational)> {
-    list.iter()
-        .map(|(c, s)| (c.to_string(), secs(*s)))
-        .collect()
+fn at(t: &str, list: &[(&str, i64)]) -> Vec<(String, Rational)> {
+    list.iter().map(|(c, s)| (id(t, c), secs(*s))).collect()
 }
 
 /// Everything a write could leave behind, for "nothing was written" checks.
@@ -141,7 +147,7 @@ fn rows(s: &Store) -> Vec<String> {
     for q in [
         "SELECT branch || ':' || seq || ':' || tx_id FROM txs ORDER BY branch, seq",
         "SELECT branch || ':' || seq FROM snapshots ORDER BY branch, seq",
-        "SELECT kind || '=' || next FROM ids ORDER BY kind",
+        "SELECT tag || ':' || kind || '=' || next FROM id_counters ORDER BY tag, kind",
         "SELECT tx_id || ':' || kind || ':' || coalesce(name, '') || ':' || coalesce(targets, '')
          FROM record_links ORDER BY tx_id",
         "SELECT id || ':' || merged FROM branches ORDER BY id",
@@ -153,14 +159,16 @@ fn rows(s: &Store) -> Vec<String> {
     out
 }
 
-/// Main at rev 2: the asset `a1`, then `c1` [0,10), `c2` [10,20), `c3` [20,30).
+/// Main at rev 2: the asset `a1`, then `c1` [0,10), `c2` [10,20), `c3` [20,30) (each with the
+/// store's tag).
 fn setup(s: &mut Store) {
     let a = is::asset("/media/a.mov");
     edit(s, MAIN, "s1", "setup", vec![a]);
+    let t = is::tag(s);
     let clips = vec![
-        insert("$x", 0, 10),
-        insert("$y", 10, 10),
-        insert("$z", 20, 10),
+        insert(&t, "$x", 0, 10),
+        insert(&t, "$y", 10, 10),
+        insert(&t, "$z", 20, 10),
     ];
     edit(s, MAIN, "s2", "setup", clips);
 }
@@ -205,7 +213,8 @@ fn branch_state(s: &Store, id: &str) -> BranchState {
 #[test]
 fn checkpoint_record_has_no_ops_and_is_skipped_by_stacks() {
     let Env { _tmp, mut s } = project();
-    edit(&mut s, MAIN, "e1", "alice", vec![delete("c2")]);
+    let t = is::tag(&s);
+    edit(&mut s, MAIN, "e1", "alice", vec![delete(&t, "c2")]);
     let before = (state(&s, MAIN), s.undo_stacks(MAIN, "alice").unwrap());
     let c = checkpoint(&mut s, "k1", MAIN, "v1");
     assert_eq!(c.rev, 4);
@@ -236,7 +245,7 @@ fn checkpoint_record_has_no_ops_and_is_skipped_by_stacks() {
         .unwrap()
         .branch
         .id;
-    edit(&mut s, &br, "f1", "bob", vec![delete("c1")]);
+    edit(&mut s, &br, "f1", "bob", vec![delete(&t, "c1")]);
     let m = MergeReq {
         tx_id: "m".into(),
         author: "carol".into(),
@@ -279,6 +288,7 @@ fn checkpoint_record_has_no_ops_and_is_skipped_by_stacks() {
 #[test]
 fn checkpoint_names_unique_per_branch() {
     let Env { _tmp, mut s } = project();
+    let t = is::tag(&s);
     checkpoint(&mut s, "k1", MAIN, "v1");
     let before = rows(&s);
     for name in ["v1", "V1"] {
@@ -288,8 +298,19 @@ fn checkpoint_names_unique_per_branch() {
         assert_eq!(err.details["seq"], 3);
     }
     assert_eq!(rows(&s), before);
-    // Bad names, before anything else.
-    for bad in ["", "12", "main", "br3", "-x", ".x", "a b", &"x".repeat(65)] {
+    // Bad names, before anything else; a branch id is one tagged or not (spec 4 §4.9.1).
+    let tagged = id(&t, "br3");
+    for bad in [
+        "",
+        "12",
+        "main",
+        "br3",
+        &tagged,
+        "-x",
+        ".x",
+        "a b",
+        &"x".repeat(65),
+    ] {
         let err = code(s.checkpoint(cp_req("k3", MAIN, bad)).unwrap_err());
         assert_eq!(err.code, "INVALID_NAME", "{bad:?}");
     }
@@ -327,10 +348,11 @@ fn checkpoint_names_unique_per_branch() {
 #[test]
 fn branch_from_checkpoint() {
     let Env { _tmp, mut s } = project();
-    edit(&mut s, MAIN, "e1", "alice", vec![delete("c1")]);
+    let t = is::tag(&s);
+    edit(&mut s, MAIN, "e1", "alice", vec![delete(&t, "c1")]);
     let k = checkpoint(&mut s, "k1", MAIN, "v1");
     let at_cp = state(&s, MAIN);
-    edit(&mut s, MAIN, "e2", "alice", vec![delete("c2")]);
+    edit(&mut s, MAIN, "e2", "alice", vec![delete(&t, "c2")]);
     let made = s
         .create_branch(create(
             MAIN,
@@ -348,7 +370,7 @@ fn branch_from_checkpoint() {
     };
     assert_eq!(*fork_seq, k.rev);
     // The branch's first record continues from the checkpoint.
-    let f = edit(&mut s, "from-v1", "f1", "alice", vec![delete("c3")]);
+    let f = edit(&mut s, "from-v1", "f1", "alice", vec![delete(&t, "c3")]);
     assert_eq!(f.rev, k.rev + 1);
     assert_verifies(&s);
 }
@@ -358,9 +380,10 @@ fn branch_from_seq_and_checkpoint_of_another_branch() {
     // `main@v1` reached from br1: v1 lies on main below br1's fork, so br1's lineage holds
     // it, and a branch of br1 forks there (below br1's own fork).
     let Env { _tmp, mut s } = project();
+    let t = is::tag(&s);
     let k = checkpoint(&mut s, "k1", MAIN, "v1");
     let at_v1 = state(&s, MAIN);
-    edit(&mut s, MAIN, "e1", "alice", vec![delete("c1")]);
+    edit(&mut s, MAIN, "e1", "alice", vec![delete(&t, "c1")]);
     let br1 = s
         .create_branch(create(MAIN, None, "feature", "b1"))
         .unwrap()
@@ -368,7 +391,7 @@ fn branch_from_seq_and_checkpoint_of_another_branch() {
     assert!(br1.fork_seq > k.rev);
     // A checkpoint on main after br1's fork is not in br1's history.
     checkpoint(&mut s, "k2", MAIN, "late");
-    edit(&mut s, &br1.id, "f1", "alice", vec![delete("c2")]);
+    edit(&mut s, &br1.id, "f1", "alice", vec![delete(&t, "c2")]);
     assert_eq!(
         s.find_checkpoint(&br1.id, "v1").unwrap(),
         (MAIN.into(), k.rev)
@@ -400,14 +423,15 @@ fn branch_from_seq_and_checkpoint_of_another_branch() {
         .branch;
     assert_eq!((c.parent, c.fork_seq), (b.parent, b.fork_seq));
     assert_eq!(state(&s, &c.id), at_v1);
-    edit(&mut s, &b.id, "g1", "alice", vec![delete("c3")]);
+    edit(&mut s, &b.id, "g1", "alice", vec![delete(&t, "c3")]);
     assert_verifies(&s);
 }
 
 #[test]
 fn unknown_checkpoint_is_not_found() {
     let Env { _tmp, mut s } = project();
-    edit(&mut s, MAIN, "e1", "alice", vec![delete("c1")]);
+    let t = is::tag(&s);
+    edit(&mut s, MAIN, "e1", "alice", vec![delete(&t, "c1")]);
     let before = rows(&s);
     let not_found = |e: StoreError| {
         let e = code(e);
@@ -435,12 +459,13 @@ fn unknown_checkpoint_is_not_found() {
 #[test]
 fn undo_to_checkpoint_one_record_newest_first() {
     let Env { _tmp, mut s } = project();
-    edit(&mut s, MAIN, "e0", "alice", vec![delete("c3")]);
+    let t = is::tag(&s);
+    edit(&mut s, MAIN, "e0", "alice", vec![delete(&t, "c3")]);
     checkpoint(&mut s, "k1", MAIN, "v1");
     let at_cp = state(&s, MAIN);
-    let e1 = edit(&mut s, MAIN, "e1", "alice", vec![delete("c1")]);
-    edit(&mut s, MAIN, "b1", "bob", vec![insert("$w", 0, 5)]);
-    let e2 = edit(&mut s, MAIN, "e2", "alice", vec![trim("c2", -2)]);
+    let e1 = edit(&mut s, MAIN, "e1", "alice", vec![delete(&t, "c1")]);
+    edit(&mut s, MAIN, "b1", "bob", vec![insert(&t, "$w", 0, 5)]);
+    let e2 = edit(&mut s, MAIN, "e2", "alice", vec![trim(&t, "c2", -2)]);
     let head = s.head(MAIN);
     let r = undo_to(&mut s, "ut", MAIN, "v1");
     assert_eq!(r.undone, ["e2", "e1"]);
@@ -460,9 +485,9 @@ fn undo_to_checkpoint_one_record_newest_first() {
     // Bob's clip stays; alice's are as at the checkpoint, after it.
     assert_eq!(
         starts(&state(&s, MAIN)),
-        at(&[("c4", 0), ("c1", 5), ("c2", 15)])
+        at(&t, &[("c4", 0), ("c1", 5), ("c2", 15)])
     );
-    assert_eq!(starts(&at_cp), at(&[("c1", 0), ("c2", 10)]));
+    assert_eq!(starts(&at_cp), at(&t, &[("c1", 0), ("c2", 10)]));
     let stacks = s.undo_stacks(MAIN, "alice").unwrap();
     assert_eq!(stacks.undo.len(), 1, "e0 is before the checkpoint");
     assert_eq!(stacks.redo[0].id, "ut");
@@ -474,10 +499,11 @@ fn undo_to_checkpoint_one_record_newest_first() {
 #[test]
 fn undo_to_includes_redo_units_and_redo_reverses_it_whole() {
     let Env { _tmp, mut s } = project();
+    let t = is::tag(&s);
     checkpoint(&mut s, "k1", MAIN, "v1");
     let at_cp = state(&s, MAIN);
-    edit(&mut s, MAIN, "e1", "alice", vec![delete("c1")]);
-    edit(&mut s, MAIN, "e2", "alice", vec![delete("c2")]);
+    edit(&mut s, MAIN, "e1", "alice", vec![delete(&t, "c1")]);
+    edit(&mut s, MAIN, "e2", "alice", vec![delete(&t, "c2")]);
     s.undo(req("u1", "alice", MAIN, None)).unwrap();
     s.redo(req("r1", "alice", MAIN, None)).unwrap();
     let at_end = state(&s, MAIN);
@@ -497,11 +523,18 @@ fn undo_to_includes_redo_units_and_redo_reverses_it_whole() {
 #[test]
 fn undo_to_conflict_is_all_or_nothing() {
     let Env { _tmp, mut s } = project();
+    let t = is::tag(&s);
     checkpoint(&mut s, "k1", MAIN, "v1");
-    edit(&mut s, MAIN, "e1", "alice", vec![trim("c2", -2)]);
-    edit(&mut s, MAIN, "e2", "alice", vec![trim("c3", -2)]);
-    edit(&mut s, MAIN, "e3", "alice", vec![insert("$w", 0, 5)]);
-    edit(&mut s, MAIN, "b1", "bob", vec![delete("c2"), delete("c3")]);
+    edit(&mut s, MAIN, "e1", "alice", vec![trim(&t, "c2", -2)]);
+    edit(&mut s, MAIN, "e2", "alice", vec![trim(&t, "c3", -2)]);
+    edit(&mut s, MAIN, "e3", "alice", vec![insert(&t, "$w", 0, 5)]);
+    edit(
+        &mut s,
+        MAIN,
+        "b1",
+        "bob",
+        vec![delete(&t, "c2"), delete(&t, "c3")],
+    );
     let before = rows(&s);
     let err = code(s.undo(req("ut", "alice", MAIN, Some("v1"))).unwrap_err());
     assert_eq!(err.code, "CONFLICT");
@@ -540,20 +573,21 @@ fn undo_to_conflict_is_all_or_nothing() {
 #[test]
 fn undo_to_before_fork_undoes_all_own() {
     let Env { _tmp, mut s } = project();
+    let t = is::tag(&s);
     checkpoint(&mut s, "k1", MAIN, "v1");
-    edit(&mut s, MAIN, "e1", "alice", vec![delete("c3")]);
+    edit(&mut s, MAIN, "e1", "alice", vec![delete(&t, "c3")]);
     let br = s
         .create_branch(create(MAIN, None, "feature", "b1"))
         .unwrap()
         .branch;
     let at_fork = state(&s, &br.id);
-    edit(&mut s, &br.id, "f1", "alice", vec![delete("c1")]);
-    edit(&mut s, &br.id, "f2", "alice", vec![delete("c2")]);
+    edit(&mut s, &br.id, "f1", "alice", vec![delete(&t, "c1")]);
+    edit(&mut s, &br.id, "f2", "alice", vec![delete(&t, "c2")]);
     // v1 is main's, below br1's fork: every unit of alice's own on br1 goes, main's e1 stays.
     let r = undo_to(&mut s, "ut", "feature", "v1");
     assert_eq!(r.undone, ["f2", "f1"]);
     assert_eq!(state(&s, &br.id), at_fork);
-    assert_eq!(starts(&state(&s, MAIN)), at(&[("c1", 0), ("c2", 10)]));
+    assert_eq!(starts(&state(&s, MAIN)), at(&t, &[("c1", 0), ("c2", 10)]));
     let err = code(
         s.undo(req("ut2", "alice", "feature", Some("v1")))
             .unwrap_err(),
@@ -566,7 +600,8 @@ fn checkpoint_dry_run() {
     let e = is::env();
     let mut a = e.create("a");
     setup(&mut a);
-    edit(&mut a, MAIN, "e1", "alice", vec![delete("c1")]);
+    let t = is::tag(&a);
+    edit(&mut a, MAIN, "e1", "alice", vec![delete(&t, "c1")]);
     let before = rows(&a);
     let dry = |r: CheckpointReq| CheckpointReq { dry_run: true, ..r };
     let planned = a.checkpoint(dry(cp_req("k1", MAIN, "v1"))).unwrap();
@@ -593,8 +628,8 @@ fn checkpoint_dry_run() {
     assert_eq!(on_f.tx, real.tx);
 
     // `undo --to` dry runs on the follower plan what the leader commits.
-    edit(&mut a, MAIN, "e2", "alice", vec![delete("c2")]);
-    edit(&mut a, MAIN, "e3", "alice", vec![delete("c3")]);
+    edit(&mut a, MAIN, "e2", "alice", vec![delete(&t, "c2")]);
+    edit(&mut a, MAIN, "e3", "alice", vec![delete(&t, "c3")]);
     e.flush(&mut a);
     e.poll(&mut f);
     let before = rows(&f);
@@ -614,6 +649,7 @@ fn checkpoint_dry_run() {
 #[test]
 fn checkpoint_and_undo_to_retry_same_tx_id() {
     let Env { _tmp, mut s } = project();
+    let t = is::tag(&s);
     let h = |c: char| Some(format!("blake3:{}", c.to_string().repeat(64)));
     let first = s
         .checkpoint(CheckpointReq {
@@ -652,12 +688,12 @@ fn checkpoint_and_undo_to_retry_same_tx_id() {
         "INVALID_OP"
     );
     // A key holding another kind of record.
-    edit(&mut s, MAIN, "e1", "alice", vec![delete("c1")]);
+    edit(&mut s, MAIN, "e1", "alice", vec![delete(&t, "c1")]);
     let err = code(s.checkpoint(cp_req("e1", MAIN, "v2")).unwrap_err());
     assert_eq!(err.code, "IDEM_KEY_REUSED");
 
     // `undo --to` retried: the first record, not a second undo.
-    edit(&mut s, MAIN, "e2", "alice", vec![delete("c2")]);
+    edit(&mut s, MAIN, "e2", "alice", vec![delete(&t, "c2")]);
     let r = undo_to(&mut s, "ut", MAIN, "v1");
     let before = rows(&s);
     assert_eq!(undo_to(&mut s, "ut", MAIN, "v1"), r);
@@ -673,7 +709,7 @@ fn checkpoint_and_undo_to_retry_same_tx_id() {
         .unwrap()
         .branch
         .id;
-    edit(&mut s, &br, "f1", "bob", vec![insert("$w", 0, 5)]);
+    edit(&mut s, &br, "f1", "bob", vec![insert(&t, "$w", 0, 5)]);
     s.merge(MergeReq {
         tx_id: "m".into(),
         author: "carol".into(),
@@ -699,17 +735,18 @@ fn checkpoints_follow_and_rebuild() {
     let mut a = e.create("a");
     let mut f = e.open("f");
     setup(&mut a);
+    let t = is::tag(&a);
     checkpoint(&mut a, "k1", MAIN, "v1");
-    edit(&mut a, MAIN, "e1", "alice", vec![delete("c1")]);
-    edit(&mut a, MAIN, "b1", "bob", vec![insert("$w", 0, 5)]);
+    edit(&mut a, MAIN, "e1", "alice", vec![delete(&t, "c1")]);
+    edit(&mut a, MAIN, "b1", "bob", vec![insert(&t, "$w", 0, 5)]);
     let br = a
         .create_branch(create(MAIN, Some(At::Checkpoint("v1".into())), "old", "b2"))
         .unwrap()
         .branch
         .id;
     checkpoint(&mut a, "k2", &br, "v1");
-    edit(&mut a, &br, "f1", "alice", vec![delete("c2")]);
-    edit(&mut a, MAIN, "e2", "alice", vec![delete("c2")]);
+    edit(&mut a, &br, "f1", "alice", vec![delete(&t, "c2")]);
+    edit(&mut a, MAIN, "e2", "alice", vec![delete(&t, "c2")]);
     undo_to(&mut a, "ut", MAIN, "v1");
     e.flush(&mut a);
     e.poll(&mut f);
@@ -743,10 +780,11 @@ fn checkpoints_follow_and_rebuild() {
 #[test]
 fn undo_after_seq_one_record_newest_first() {
     let Env { _tmp, mut s } = project();
-    let e0 = edit(&mut s, MAIN, "e0", "alice", vec![delete("c3")]);
-    edit(&mut s, MAIN, "e1", "alice", vec![delete("c1")]);
-    edit(&mut s, MAIN, "b1", "bob", vec![insert("$w", 0, 5)]);
-    edit(&mut s, MAIN, "e2", "alice", vec![trim("c2", -2)]);
+    let t = is::tag(&s);
+    let e0 = edit(&mut s, MAIN, "e0", "alice", vec![delete(&t, "c3")]);
+    edit(&mut s, MAIN, "e1", "alice", vec![delete(&t, "c1")]);
+    edit(&mut s, MAIN, "b1", "bob", vec![insert(&t, "$w", 0, 5)]);
+    edit(&mut s, MAIN, "e2", "alice", vec![trim(&t, "c2", -2)]);
     let after = |id: &str, seq: u64| HistoryReq {
         after_seq: Some(seq),
         ..req(id, "alice", MAIN, None)
@@ -756,7 +794,7 @@ fn undo_after_seq_one_record_newest_first() {
     assert_eq!(r.committed.len(), 1);
     assert_eq!(
         starts(&state(&s, MAIN)),
-        at(&[("c4", 0), ("c1", 5), ("c2", 15)])
+        at(&t, &[("c4", 0), ("c1", 5), ("c2", 15)])
     );
     // One redo reverses it whole.
     let back = s.redo(req("ra", "alice", MAIN, None)).unwrap();

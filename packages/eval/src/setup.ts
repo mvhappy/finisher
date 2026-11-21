@@ -27,6 +27,18 @@
 //   is not), else `ReplayTaskError`. The key's project, its main branch and its history are not
 //   touched, and the session's credential cannot reach the scratch project, which is closed and
 //   removed once read, or when its replay fails.
+// - **Tagged ids** (spec 4 §4.9.7 question 11; `tag.ts`): a project mints `<kind><n>_<tag>`
+//   (genesis `t1`, `t2`, `tl1` stay bare), the tag random per project, so a task names a minted
+//   id `t3_<tag>`. When `<tag>` appears anywhere in the task, `makeProject` learns the project's
+//   tag right after `project.create` from one `tx.commit {dryRun: true}` (a `track.add` bound to
+//   `$x`, nothing kept): the text after the last `_` of `bindings.$x`; a failed dry run is a
+//   `SetupError`. The key's setup and oracle lines, its prompt and `fin-eval score`'s task are a
+//   resolved copy of the task (`<key>/task.json`, every string value with the key's tag; the task
+//   file is untouched); a replay's lines get the replay project's own tag, and its snapshot is
+//   retagged to the key's (whole strings and keys `<kind><n>_<replay tag>` only) before the id
+//   check and `replays.json`. After setup, a project that minted ids none of which carries the
+//   learnt tag is a `SetupError`; a `<tag>` the substitution cannot reach (an object key) is a
+//   `TagTaskError` (`EVAL_TASK_ERROR`).
 // - A line that exits non-zero, prints no JSON, or a labelled line without a txId is a
 //   `SetupError`: the key is `infra` (Decision 10), retried once. A replay a task cannot have
 //   (its label on other than one line, ids that shift, or a later line that fails without the
@@ -39,6 +51,7 @@ import type { EvalTask } from "./generated/eval-types.ts";
 import { type ResolvedFixture, FixtureError, cacheDirFrom, resolveFixtures } from "./fixtures.ts";
 import { GENERATE, generateMedia } from "./media.ts";
 import { type ServerRef, localCall } from "./server.ts";
+import { learnTag, retag, tagProblem, withTag } from "./tag.ts";
 
 export class SetupError extends Error {
   readonly code = "EVAL_SETUP_FAILED";
@@ -142,16 +155,24 @@ export function taskFixtures(task: EvalTask, opts: { root: string; env: Readonly
 /** The name of a key's project (and of its replays, which must match it). */
 export const projectName = (task: EvalTask): string => `eval ${task.id}`;
 
-/** Makes the key's project at `dir` (as `local`) and copies the fixtures in; answers its id. */
-export async function makeProject(server: ServerRef, dir: string, name: string, fixtures: readonly ResolvedFixture[]): Promise<string> {
+/** Makes the key's project at `dir` (as `local`) and copies the fixtures in; answers its id and, when `withTag`, the tag it mints under. */
+export async function makeProject(server: ServerRef, dir: string, name: string, fixtures: readonly ResolvedFixture[], withTag = false): Promise<{ projectId: string; tag: string | undefined }> {
   const { projectId } = await localCall<{ projectId: string }>(server, "project.create", { dir, name, rate: "30" });
+  let tag: string | undefined;
+  if (withTag) {
+    try {
+      tag = await learnTag(server, projectId);
+    } catch (e) {
+      throw new SetupError(`the project's tag: ${(e as Error).message}`);
+    }
+  }
   for (const f of fixtures) {
     checkAs(f.as);
     const to = join(dir, f.as);
     mkdirSync(dirname(to), { recursive: true });
     copyFileSync(f.path, to);
   }
-  return projectId;
+  return { projectId, tag };
 }
 
 /** A setup line without its leading `--label <name>`, and the name. */
@@ -167,8 +188,8 @@ const txIdOf = (json: unknown): string | undefined => {
   return typeof t === "string" && t !== "" ? t : undefined;
 };
 
-/** Runs every setup line in order (fail-fast) and answers `setup.json`'s content. */
-export async function runSetup(o: { fin: string; server: ServerRef; projectId: string; projectDir: string; lines: readonly (readonly string[])[] }): Promise<SetupInput> {
+/** Runs every setup line in order (fail-fast) and answers `setup.json`'s content; with `tag`, its ids must show it. */
+export async function runSetup(o: { fin: string; server: ServerRef; projectId: string; projectDir: string; lines: readonly (readonly string[])[]; tag?: string | undefined }): Promise<SetupInput> {
   // Null-prototype: a label named `__proto__` is an own key like any other.
   const labels: Record<string, string> = Object.create(null) as Record<string, string>;
   const txIds: string[] = [];
@@ -199,6 +220,8 @@ export async function runSetup(o: { fin: string; server: ServerRef; projectId: s
     }
   }
   const { project } = await localCall<{ project: unknown }>(o.server, "snapshot.get", { projectId: o.projectId, branch: "main" });
+  const problem = o.tag === undefined ? undefined : tagProblem(snapshotIds(project), o.tag, "setup");
+  if (problem !== undefined) throw new SetupError(problem);
   return { snapshot: project, labels, txIds };
 }
 
@@ -245,9 +268,9 @@ export function replayIdProblem(label: string, key: unknown, replay: unknown): s
 /**
  * `replays.json`'s content for the key whose setup ran in `projectDir`, or `undefined` when no
  * check needs one: per label, the setup lines without that line on a scratch project, its main
- * branch read and the project closed.
+ * branch read (retagged to the key's `tag`, when the task names one) and the project closed.
  */
-export async function buildReplays(o: { fin: string; server: ServerRef; task: EvalTask; projectDir: string; setup: unknown }): Promise<{ without: Record<string, unknown> } | undefined> {
+export async function buildReplays(o: { fin: string; server: ServerRef; task: EvalTask; projectDir: string; setup: unknown; tag?: string | undefined }): Promise<{ without: Record<string, unknown> } | undefined> {
   const labels = replayLabels(o.task);
   if (labels.length === 0) return undefined;
   // Null-prototype: a label named `__proto__` is an own key like any other.
@@ -260,12 +283,14 @@ export async function buildReplays(o: { fin: string; server: ServerRef; task: Ev
     let projectId: string | undefined;
     let ok = false;
     try {
-      projectId = await makeProject(o.server, dir, projectName(o.task), []);
+      const made = await makeProject(o.server, dir, projectName(o.task), [], o.tag !== undefined);
+      projectId = made.projectId;
+      const replayTag = made.tag;
       for (const [i, line] of o.task.setup.entries()) {
         if (line[0] === GENERATE) continue;
         const parsed = parseSetupLine(line);
         if (parsed.label === label) continue;
-        const r = runFin(o.fin, o.server, dir, parsed.argv, o.projectDir);
+        const r = runFin(o.fin, o.server, dir, replayTag === undefined ? parsed.argv : withTag(parsed.argv, replayTag), o.projectDir);
         // No answer, a timeout, the server unavailable or an internal error: infra, retried.
         if (r.status === null || r.json === undefined || r.status === EXIT_UNAVAILABLE || r.status === EXIT_INTERNAL) {
           throw new SetupError(`replay without ${label}: setup line ${i + 1} (${parsed.argv.slice(0, 2).join(" ")}) exited ${r.status}: ${r.stderr.split("\n")[0] ?? ""}`);
@@ -273,7 +298,11 @@ export async function buildReplays(o: { fin: string; server: ServerRef; task: Ev
         // Refused, having passed in the full setup: it needs the left-out line (a task error, not infra).
         if (r.status !== 0) throw new ReplayTaskError(`replay without ${label}: setup line ${i + 1} (${parsed.argv.slice(0, 2).join(" ")}) exited ${r.status}: it needs the left-out line`);
       }
-      const { project } = await localCall<{ project: unknown }>(o.server, "snapshot.get", { projectId, branch: "main" });
+      const read = (await localCall<{ project: unknown }>(o.server, "snapshot.get", { projectId, branch: "main" })).project;
+      const tagged = replayTag === undefined ? undefined : tagProblem(snapshotIds(read), replayTag, `replay without ${label}`);
+      if (tagged !== undefined) throw new SetupError(tagged);
+      // The replay's ids under the key's tag, as the key's project names them.
+      const project = replayTag === undefined || o.tag === undefined ? read : retag(read, replayTag, o.tag);
       const problem = replayIdProblem(label, o.setup, project);
       if (problem !== undefined) throw new ReplayTaskError(problem);
       without[label] = project;

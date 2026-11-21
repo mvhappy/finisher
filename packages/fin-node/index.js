@@ -77,6 +77,10 @@ export class Engine {
     return call(this.#native.commit(txJson, generationJson ?? null, metaJson ?? null));
   }
 
+  planCommit(txJson, generationJson, metaJson) {
+    return call(this.#native.planCommit(txJson, generationJson ?? null, metaJson ?? null));
+  }
+
   snapshot(branch) {
     return call(this.#native.snapshot(branch));
   }

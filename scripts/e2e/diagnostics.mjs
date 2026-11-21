@@ -21,6 +21,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname, userInfo } from "node:os";
 import { join } from "node:path";
 import { writeFixture } from "./fixture.mjs";
+import { tagOf, tagged } from "./ids.mjs";
 import { assertEqual, connectWs, consoleCall, fin, finRaw, live, log, removeTmp, scenarioTmp, startServer, stopServer, storedEntries, waitFor } from "./lib.mjs";
 import { contentProblems, exportEntries, filesUnder, keyer, leaks, loadContentFields } from "./diagnostics-lib.mjs";
 
@@ -80,8 +81,9 @@ export async function run() {
     const created = fin(sd, tmp, ["project", "create", project, "--name", "Diag"]);
     const projectId = created.project.projectId;
     await writeFixture(join(project, "clip.mp4"));
-    f(["asset", "add", "clip.mp4"]);
-    const insert = (at, dur = "1s") => f(["clip", "insert", "--no-audio", "--track", "t1", "--at", at, "--asset", "a1", "--dur", dur]);
+    // Ids carry the device tag (spec 4 §4.9.1): learn it from the asset add, then name the rest.
+    const id = tagged(tagOf(f(["asset", "add", "clip.mp4"])));
+    const insert = (at, dur = "1s") => f(["clip", "insert", "--no-audio", "--track", "t1", "--at", at, "--asset", id("a1"), "--dur", dur]);
     insert("0", "2s");
     insert("end");
     f(["marker", "add", "--at", "1s", "--label", `${marker}-off`]);
@@ -121,8 +123,8 @@ export async function run() {
       writes.push({ args, doc, call: lastCall(), raw: ids, ids: ids.map(idRef) });
       return doc;
     };
-    const e1 = write(["clip", "insert", "--no-audio", "--track", "t1", "--at", "end", "--asset", "a1", "--dur", "1s"]);
-    write(["clip", "insert", "--no-audio", "--track", "t1", "--at", "end", "--asset", "a1", "--dur", "1s"]);
+    const e1 = write(["clip", "insert", "--no-audio", "--track", "t1", "--at", "end", "--asset", id("a1"), "--dur", "1s"]);
+    write(["clip", "insert", "--no-audio", "--track", "t1", "--at", "end", "--asset", id("a1"), "--dur", "1s"]);
     write(["marker", "add", "--at", "3s", "--label", `${marker}-on`]);
     const undo = write(["undo"]);
     const retryKey = `${marker}-idem`;
@@ -130,7 +132,7 @@ export async function run() {
     write(["branch", "new", "side"]);
     write(["--branch", "side", "marker", "add", "--at", "5s", "--label", `${marker}-side`]);
     const merge = write(["merge", "side"]);
-    const doomed = write(["clip", "delete", "c1"]);
+    const doomed = write(["clip", "delete", id("c1")]);
     for (const args of [["--help"], ["schema"], ["clip", "insert"]]) raw(args);
 
     const ws = await connectWs(server);
@@ -138,12 +140,12 @@ export async function run() {
     const { rev: head, generation } = await ws.call("snapshot.get", { projectId, branch: "main" });
     const tx = (txId, baseRev, ops) => ({ txId, author: "e2e", branch: "main", baseRev, schemaVersion: 2, ops });
     const stale = tx(`${marker}-stale`, head - 1, [
-      { op: "clip.insert", id: "$c", track: "t1", at: "30", asset: "a1", sourceIn: "0", duration: "1" },
+      { op: "clip.insert", id: "$c", track: "t1", at: "30", asset: id("a1"), sourceIn: "0", duration: "1" },
     ]);
     const rebased = await ws.call("tx.commit", { projectId, tx: stale, generation });
     const retried = (await ws.call("tx.get", { projectId, txId: e1.txId })).tx;
     await ws.call("tx.commit", { projectId, tx: retried, generation });
-    const clash = tx(`${marker}-clash`, doomed.rev - 1, [{ op: "clip.delete", clip: "c1" }]);
+    const clash = tx(`${marker}-clash`, doomed.rev - 1, [{ op: "clip.delete", clip: id("c1") }]);
     const refused = await ws.call("tx.commit", { projectId, tx: clash, generation }).then(
       () => undefined,
       (e) => String(e.message),

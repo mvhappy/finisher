@@ -1,7 +1,8 @@
 // The run driver (plan 7H Task 7; Decisions 10, 13, 14, 16, 18): one eval server per run, and per
 // key `(cli, task, attempt)`:
 //
-//   fresh project (fixtures from the cache; a missing one: `skipped: fixture`) → setup lines
+//   fresh project (fixtures from the cache; a missing one: `skipped: fixture`; its tag learnt and
+//   the task resolved to `<key>/task.json` when it names `<tag>`, `setup.ts`) → setup lines
 //   (`setup.ts`) → the replays its `matchesReplay` checks need (`setup.ts`) → [guard] →
 //   `agent.session.start` → `agent.session.wait`, answering every card that opens (Decision 14)
 //   → `snapshot.get` of the session branch → injected inputs (`inputs.ts`) → word table →
@@ -31,6 +32,7 @@ import { readRecord, type SessionView } from "./record.ts";
 import { appendResult, readResults, type ResultEntry, resultKey } from "./results.ts";
 import { type EvalServer, attachServer, checkRunDir, consoleCall, localCall, portablePath, resolvePortable, startServer, stopServer } from "./server.ts";
 import { FixtureMissing, SetupError, buildReplays, makeProject, projectName, runSetup, taskFixtures } from "./setup.ts";
+import { resolveTask, usesTag } from "./tag.ts";
 
 /**
  * Task 6: the server takes `eval {runId, taskId, variant}` on `agent.session.start` (and records
@@ -139,8 +141,8 @@ class Driver {
   readonly guard: RunGuard;
   readonly log: (line: string) => void;
   server: EvalServer | undefined;
-  /** The fake's opens this boot foresaw (`undefined`: none, as for an attached server), and the opens made. */
-  boot: { queue: string[] | undefined; opens: number } = { queue: undefined, opens: 0 };
+  /** The fake's opens this boot foresaw (`undefined`: none, as for an attached server), their scripts, and the opens made. */
+  boot: { queue: string[] | undefined; scripts: FakeScriptJson[]; opens: number } = { queue: undefined, scripts: [], opens: 0 };
   plans: KeyPlan[];
 
   constructor(o: DriveOptions) {
@@ -155,6 +157,16 @@ class Driver {
 
   get dataDir(): string {
     return join(this.o.runDir, "server");
+  }
+
+  keyDir(key: string): string {
+    return join(this.o.runDir, "keys", key.replaceAll(":", "-"));
+  }
+
+  /** The key's task: the resolved copy its setup wrote (`<key>/task.json`, `setup.ts`), else the task as loaded. */
+  taskOf(key: string, task: EvalTask): EvalTask {
+    const file = join(this.keyDir(key), "task.json");
+    return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as EvalTask) : task;
   }
 
   lines(): AttemptLine[] {
@@ -185,7 +197,8 @@ class Driver {
       const key = resultKey(p.h.cli, p.t.task.id, n);
       if (keyState(lines, key).sessionId !== undefined) return;
       keys.push(key);
-      scripts.push(p.h.fakeScript(p.t.task, this.o.fin));
+      // A key not yet set up has no tag yet: its `<tag>` script is replaced by a boot before its open (`start`).
+      scripts.push(p.h.fakeScript(this.taskOf(key, p.t.task), this.o.fin));
     });
     return { keys, scripts };
   }
@@ -206,7 +219,7 @@ class Driver {
     Object.assign(env, scriptsFile(this.o.runDir, queue.scripts));
     const server = await startServer({ dataDir: this.dataDir, settings: { finPath: this.o.fin, agents }, env });
     this.server = server;
-    this.boot = { queue: queue.keys, opens: 0 };
+    this.boot = { queue: queue.keys, scripts: queue.scripts, opens: 0 };
     for (const h of this.o.harnesses) await h.afterStart?.(server);
     this.log(`eval: server pid ${server.pid} on ${this.o.runId}`);
     return server;
@@ -219,7 +232,7 @@ class Driver {
       const attached = await attachServer(this.dataDir);
       if (attached !== undefined) {
         this.server = attached;
-        this.boot = { queue: undefined, opens: 0 };
+        this.boot = { queue: undefined, scripts: [], opens: 0 };
         for (const h of this.o.harnesses) await h.afterStart?.(attached);
         this.log(`eval: attached to the running server pid ${attached.pid}`);
         return attached;
@@ -306,7 +319,7 @@ class Driver {
       throw e;
     }
     const server = await this.ensureServer(i, attempt);
-    const keyDir = join(this.o.runDir, "keys", key.replaceAll(":", "-"));
+    const keyDir = this.keyDir(key);
     mkdirSync(keyDir, { recursive: true });
     let state = keyState(this.lines(), key);
     try {
@@ -315,11 +328,14 @@ class Driver {
         while (existsSync(join(this.o.runDir, "projects", `${key.replaceAll(":", "-")}-${n}`))) n++;
         const projectDir = join(this.o.runDir, "projects", `${key.replaceAll(":", "-")}-${n}`);
         mkdirSync(join(this.o.runDir, "projects"), { recursive: true });
-        const projectId = await makeProject(server, projectDir, projectName(task), fixtures);
+        const { projectId, tag } = await makeProject(server, projectDir, projectName(task), fixtures, usesTag(task));
         appendAttempt(this.attemptsFile, { type: "project", key, projectId });
-        const setup = await runSetup({ fin: this.o.fin, server, projectId, projectDir, lines: task.setup });
+        // The key's own task (its tag in every string): the setup, the oracle, the prompt and the score's.
+        const resolved = tag === undefined ? task : resolveTask(task, tag);
+        writeJson(keyDir, "task.json", resolved);
+        const setup = await runSetup({ fin: this.o.fin, server, projectId, projectDir, lines: resolved.setup, tag });
         writeJson(keyDir, "setup.json", setup);
-        const replays = await buildReplays({ fin: this.o.fin, server, task, projectDir, setup: setup.snapshot });
+        const replays = await buildReplays({ fin: this.o.fin, server, task, projectDir, setup: setup.snapshot, tag });
         if (replays !== undefined) writeJson(keyDir, "replays.json", replays);
         writeJson(keyDir, "project.json", { projectId, dir: portablePath(projectDir, this.o.runDir) });
         appendAttempt(this.attemptsFile, { type: "setup", key });
@@ -372,12 +388,14 @@ class Driver {
   async start(i: number, p: KeyPlan, attempt: number, projectId: string): Promise<string> {
     const key = resultKey(p.h.cli, p.t.task.id, attempt);
     let server = this.server!;
+    const t = this.taskOf(key, p.t.task);
     if (p.h.fakeScript !== undefined) {
-      if (this.boot.queue?.[this.boot.opens] !== key) server = await this.startServer(this.fakeQueue(i, attempt));
+      // Booted again when this boot did not foresee the open, or foresaw it before the key's tag was known.
+      const foreseen = this.boot.queue?.[this.boot.opens] === key && JSON.stringify(this.boot.scripts[this.boot.opens]) === JSON.stringify(p.h.fakeScript(t, this.o.fin));
+      if (!foreseen) server = await this.startServer(this.fakeQueue(i, attempt));
       this.boot.opens++;
     }
     crashPoint("beforeStart");
-    const t = p.t.task;
     const budget = Object.fromEntries(Object.entries(t.budget).filter(([, v]) => v !== null && v !== undefined));
     const payload = {
       projectId,
@@ -455,7 +473,8 @@ class Driver {
     };
     const words = k.words === undefined ? undefined : writeWords(keyDir, k.words);
     const reference = p.t.task.reference ? join(k.dir, p.t.task.reference) : undefined;
-    const args = ["score", "--task", join(k.dir, "task.json"), "--snapshot", files.snapshot, "--setup", join(keyDir, "setup.json"), "--layouts", files.layouts, "--history", files.history, "--record", files.record];
+    const resolved = join(keyDir, "task.json");
+    const args = ["score", "--task", existsSync(resolved) ? resolved : join(k.dir, "task.json"), "--snapshot", files.snapshot, "--setup", join(keyDir, "setup.json"), "--layouts", files.layouts, "--history", files.history, "--record", files.record];
     if (words !== undefined) args.push("--words", words);
     if (existsSync(join(keyDir, "replays.json"))) args.push("--replays", join(keyDir, "replays.json"));
     if (reference !== undefined) args.push("--reference", reference);

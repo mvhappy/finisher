@@ -46,11 +46,12 @@ fn asset(path: &str) -> Op {
     .into()
 }
 
-fn insert(at: i64) -> Op {
-    insert_as("$c", at)
+/// A clip of asset `a` (a tagged id, `a1_<tag>`).
+fn insert(a: &str, at: i64) -> Op {
+    insert_as(a, "$c", at)
 }
 
-fn insert_as(id: &str, at: i64) -> Op {
+fn insert_as(a: &str, id: &str, at: i64) -> Op {
     fin_core::ItemInsert {
         id: id.into(),
         track: "t1".into(),
@@ -58,7 +59,7 @@ fn insert_as(id: &str, at: i64) -> Op {
         duration: Rational::from_int(1),
         mode: fin_core::InsertMode::Ripple,
         body: fin_core::ItemBody::Clip {
-            asset: "a1".into(),
+            asset: a.into(),
             source_in: Rational::from_int(0),
             speed: fin_core::Rational::from_int(1),
         },
@@ -164,22 +165,27 @@ fn decode(path: &Path) -> segment::Segment {
 fn follower_learns_branch_from_parent_record() {
     let e = is::env();
     let mut a = e.create("a");
+    let a1 = is::tg(&a, "a1");
+    let br1 = is::tg(&a, "br1");
+    let br2 = is::tg(&a, "br2");
+    let br3 = is::tg(&a, "br3");
+    let br4 = is::tg(&a, "br4");
     let mut b = e.open("b");
     commit_on(&mut a, "t1", MAIN, vec![asset("/m/a.mov")]);
-    commit_on(&mut a, "t2", MAIN, vec![insert(0)]);
+    commit_on(&mut a, "t2", MAIN, vec![insert(&a1, 0)]);
     let feature = new_branch(&mut a, "b1", "feature", MAIN);
     assert_eq!(
         (feature.branch.id.as_str(), feature.branch.fork_seq),
-        ("br1", 2)
+        (br1.as_str(), 2)
     );
-    commit_on(&mut a, "c1", "feature", vec![insert(1)]);
+    commit_on(&mut a, "c1", "feature", vec![insert(&a1, 1)]);
     a.create_branch(create_req("b2", "early", MAIN, Some(At::Seq(1))))
         .unwrap();
     a.create_branch(create_req("b3", "zero", MAIN, Some(At::Seq(0))))
         .unwrap();
     commit_on(&mut a, "z1", "zero", vec![asset("/m/z.mov")]);
     new_branch(&mut a, "b4", "deep", "feature");
-    commit_on(&mut a, "d1", "deep", vec![insert(2)]);
+    commit_on(&mut a, "d1", "deep", vec![insert(&a1, 2)]);
     e.flush(&mut a);
 
     let r = e.poll(&mut b);
@@ -187,10 +193,10 @@ fn follower_learns_branch_from_parent_record() {
     for want in [
         ("main", "t1"),
         ("main", "b1"),
-        ("br1", "c1"),
-        ("br3", "z1"),
-        ("br1", "b4"),
-        ("br4", "d1"),
+        (br1.as_str(), "c1"),
+        (br3.as_str(), "z1"),
+        (br1.as_str(), "b4"),
+        (br4.as_str(), "d1"),
     ] {
         assert!(
             got.contains(&(want.0.to_string(), want.1.to_string())),
@@ -202,7 +208,11 @@ fn follower_learns_branch_from_parent_record() {
     let st = b.status();
     assert_eq!(st.branches, a.status().branches);
     assert!(st.unknown_branches.is_empty());
-    let deep = st.branches.iter().find(|s| s.branch == "br4").unwrap();
+    let deep = st
+        .branches
+        .iter()
+        .find(|s| s.branch == br4.as_str())
+        .unwrap();
     assert_eq!(
         (
             deep.name.as_str(),
@@ -210,22 +220,31 @@ fn follower_learns_branch_from_parent_record() {
             deep.fork_seq,
             deep.state
         ),
-        ("deep", Some("br1"), 3, BranchState::Active)
+        ("deep", Some(br1.as_str()), 3, BranchState::Active)
     );
     assert_eq!(
         st.branches
             .iter()
             .map(|s| s.branch.as_str())
             .collect::<Vec<_>>(),
-        ["main", "br1", "br2", "br3", "br4"],
+        [
+            "main",
+            br1.as_str(),
+            br2.as_str(),
+            br3.as_str(),
+            br4.as_str()
+        ],
         "main first, then by numeric id"
     );
 
     // Following: later edits on a branch arrive too.
-    commit_on(&mut a, "c2", "feature", vec![insert(3)]);
+    commit_on(&mut a, "c2", "feature", vec![insert(&a1, 3)]);
     e.flush(&mut a);
     let r = e.poll(&mut b);
-    assert_eq!(applied(&r.events), [("br1".to_string(), "c2".to_string())]);
+    assert_eq!(
+        applied(&r.events),
+        [(br1.as_str().to_string(), "c2".to_string())]
+    );
     assert_eq!(states(&b), states(&a));
 }
 
@@ -233,6 +252,8 @@ fn follower_learns_branch_from_parent_record() {
 fn branch_set_and_rename_follow() {
     let e = is::env();
     let mut a = e.create("a");
+    let br1 = is::tg(&a, "br1");
+    let br2 = is::tg(&a, "br2");
     let mut b = e.open("b");
     commit_on(&mut a, "t1", MAIN, vec![asset("/m/a.mov")]);
     new_branch(&mut a, "b1", "feature", MAIN);
@@ -246,33 +267,48 @@ fn branch_set_and_rename_follow() {
     e.flush(&mut a);
     e.poll(&mut b);
     assert_eq!(b.branches(true).unwrap(), a.branches(true).unwrap());
-    assert_eq!(b.resolve_branch("cut").unwrap(), "br1");
-    assert_eq!(b.resolve_branch("other#br2").unwrap(), "br2");
+    assert_eq!(b.resolve_branch("cut").unwrap(), br1.as_str());
+    assert_eq!(
+        b.resolve_branch(format!("other#{br2}").as_str()).unwrap(),
+        br2.as_str()
+    );
     assert!(
         b.resolve_branch("other").is_err(),
         "archived names resolve by id"
     );
     let st = b.status();
-    let other = st.branches.iter().find(|s| s.branch == "br2").unwrap();
+    let other = st
+        .branches
+        .iter()
+        .find(|s| s.branch == br2.as_str())
+        .unwrap();
     assert_eq!(other.state, BranchState::Archived);
 
     // Restored under a new name.
-    set(&mut a, "s3", "other#br2", Some("back"), Some(false));
+    set(
+        &mut a,
+        "s3",
+        format!("other#{br2}").as_str(),
+        Some("back"),
+        Some(false),
+    );
     e.flush(&mut a);
     e.poll(&mut b);
     assert_eq!(b.branches(true).unwrap(), a.branches(true).unwrap());
-    assert_eq!(b.resolve_branch("back").unwrap(), "br2");
+    assert_eq!(b.resolve_branch("back").unwrap(), br2.as_str());
 }
 
 #[test]
 fn export_writes_parent_before_child() {
     let e = is::env();
     let mut a = e.create("a");
+    let a1 = is::tg(&a, "a1");
+    let br1 = is::tg(&a, "br1");
     let mut b = e.open("b");
     commit_on(&mut a, "t1", MAIN, vec![asset("/m/a.mov")]);
     new_branch(&mut a, "b1", "feature", MAIN);
-    commit_on(&mut a, "c1", "feature", vec![insert(0)]);
-    // "br1" sorts before "main": by name the child would go first. Export stops after the
+    commit_on(&mut a, "c1", "feature", vec![insert(&a1, 0)]);
+    // br1.as_str() sorts before "main": by name the child would go first. Export stops after the
     // first segment it places.
     e.poll(&mut a);
     e.advance(3);
@@ -280,13 +316,13 @@ fn export_writes_parent_before_child() {
     a.poll_now_for_test();
     assert!(a.tick_report(e.clock.now()).is_err());
     assert_eq!(files(&e.dir, MAIN).len(), 1, "the parent's segment first");
-    assert!(files(&e.dir, "br1").is_empty());
+    assert!(files(&e.dir, br1.as_str()).is_empty());
 
     // The follower after the same poll: the branch record is there, nothing waits.
     let r = e.poll(&mut b);
     assert!(b.status().unknown_branches.is_empty());
     assert_eq!(applied(&r.events).len(), 2);
-    assert_eq!(b.head("br1"), 1, "the fork state");
+    assert_eq!(b.head(br1.as_str()), 1, "the fork state");
 
     e.flush(&mut a);
     e.poll(&mut b);
@@ -298,11 +334,13 @@ fn export_writes_parent_before_child() {
 fn export_branch_first_segment_has_no_prev_and_parent_is_fork_hash() {
     let e = is::env();
     let mut a = e.create("a");
+    let a1 = is::tg(&a, "a1");
+    let br1 = is::tg(&a, "br1");
     let t1 = commit_on(&mut a, "t1", MAIN, vec![asset("/m/a.mov")]);
-    commit_on(&mut a, "t2", MAIN, vec![insert(0)]);
+    commit_on(&mut a, "t2", MAIN, vec![insert(&a1, 0)]);
     a.create_branch(create_req("b1", "early", MAIN, Some(At::Seq(1))))
         .unwrap();
-    commit_on(&mut a, "c1", "early", vec![insert(5)]);
+    commit_on(&mut a, "c1", "early", vec![insert(&a1, 5)]);
     e.flush(&mut a);
     assert_eq!(t1.rev, 1);
     let main = files(&e.dir, MAIN);
@@ -310,7 +348,7 @@ fn export_branch_first_segment_has_no_prev_and_parent_is_fork_hash() {
     let main_seg = decode(&main[0]);
     let fork_hash = format!("blake3:{}", blake3::hash(&main_seg.records[0]).to_hex());
 
-    let child = files(&e.dir, "br1");
+    let child = files(&e.dir, br1.as_str());
     assert_eq!(child.len(), 1);
     let seg = decode(&child[0]);
     assert_eq!(seg.header.prev_segment_hash, None);
@@ -320,6 +358,9 @@ fn export_branch_first_segment_has_no_prev_and_parent_is_fork_hash() {
     assert_eq!(first["seq"], 2);
 }
 
+/// Since spec 4 §4.9.1 a follower's counters are its own namespace's: another device's
+/// imported `br1_<a>` leaves it at `br1_<b>`. A clone of the creator (one server id, one tag)
+/// is raised past it: [`imported_branch_record_raises_a_clone_counter`].
 #[test]
 fn ids_counter_raised_by_imported_branch_record() {
     let e = is::env();
@@ -334,7 +375,8 @@ fn ids_counter_raised_by_imported_branch_record() {
     req.dry_run = true;
     let planned = b.create_branch(req).unwrap();
     assert!(planned.dry_run);
-    assert_eq!(planned.branch.id, "br2");
+    assert_ne!(is::tag(&a), is::tag(&b));
+    assert_eq!(planned.branch.id, is::tg(&b, "br1"));
 }
 
 // ---- copies of the creator's DB on the test lease ---------------------------------------
@@ -378,6 +420,22 @@ fn server(t: &T, a: &Store, name: &str) -> Store {
     s
 }
 
+/// [`server`], with the server id of server `of` (copied before it first opens, without
+/// `server-id.origin`, so it is kept: spec 4 §4.9.1's cloned server id). Its first claim finds
+/// `of`'s and adopts it, so both mint the same tagged ids: the collision machinery's case.
+fn twin(t: &T, a: &Store, name: &str, of: &str) -> Store {
+    fs::create_dir_all(t.data(name)).unwrap();
+    fs::copy(t.data(of).join("server-id"), t.data(name).join("server-id")).unwrap();
+    let s = server(t, a, name);
+    assert_eq!(
+        s.server_id(),
+        fs::read_to_string(t.data(of).join("server-id"))
+            .unwrap()
+            .trim()
+    );
+    s
+}
+
 /// Exports everything pending now (the 2 s delay passed).
 fn export(s: &mut Store) -> u32 {
     let at = Instant::now();
@@ -385,6 +443,23 @@ fn export(s: &mut Store) -> u32 {
     let r = s.tick_report(at + Duration::from_secs(3)).unwrap().export;
     assert_eq!(r.error, None);
     r.segments_written
+}
+
+/// Decision 28 with one tag: a clone of the creator plans past the `br1` it imported.
+#[test]
+fn imported_branch_record_raises_a_clone_counter() {
+    let t = tenv();
+    let a = create(&t);
+    let mut x = server(&t, &a, "x");
+    let mut y = twin(&t, &a, "y", "x");
+    x.set_test_lease(1, true);
+    commit_on(&mut x, "t1", MAIN, vec![asset("/m/a.mov")]);
+    new_branch(&mut x, "b1", "feature", MAIN);
+    assert_eq!(export(&mut x), 1);
+    y.import().unwrap();
+    let mut req = create_req("b2", "next", MAIN, None);
+    req.dry_run = true;
+    assert_eq!(y.create_branch(req).unwrap().branch.id, is::tg(&x, "br2"));
 }
 
 /// `(txId, branch, reason, origin, detail, current)` of every quarantine row.
@@ -431,10 +506,12 @@ fn short(bytes: &[u8]) -> String {
 fn child_segments_before_branch_record_wait() {
     let t = tenv();
     let mut a = create(&t);
+    let a1 = is::tg(&a, "a1");
+    let br1 = is::tg(&a, "br1");
     let mut f = server(&t, &a, "f");
     commit_on(&mut a, "t1", MAIN, vec![asset("/m/a.mov")]);
     new_branch(&mut a, "b1", "feature", MAIN);
-    commit_on(&mut a, "c1", "feature", vec![insert(0)]);
+    commit_on(&mut a, "c1", "feature", vec![insert(&a1, 0)]);
     assert_eq!(export(&mut a), 2);
 
     // The parent's segment has not arrived yet: the child's directory waits.
@@ -445,7 +522,7 @@ fn child_segments_before_branch_record_wait() {
         fs::rename(p, hidden.join(p.file_name().unwrap())).unwrap();
     }
     let r = f.import().unwrap();
-    assert_eq!(r.unknown_branches, ["br1"]);
+    assert_eq!(r.unknown_branches, [br1.as_str()]);
     assert!(r.applied.is_empty());
     assert_eq!(r.quarantined, 0);
     assert_eq!(f.read_only(), None, "waiting is never read-only");
@@ -472,12 +549,13 @@ fn set_aside_branch_record_quarantines_child_segments() {
     let mut a = create(&t);
     let mut f = server(&t, &a, "f");
     let mut c = server(&t, &a, "c");
+    let (a1, br1, br2) = (is::tg(&c, "a1"), is::tg(&c, "br1"), is::tg(&c, "br2"));
     c.set_test_lease(1, true);
     commit_on(&mut c, "x1", MAIN, vec![asset("/m/x.mov")]);
     new_branch(&mut c, "xb", "side", MAIN);
-    commit_on(&mut c, "x2", "side", vec![insert(0)]);
+    commit_on(&mut c, "x2", "side", vec![insert(&a1, 0)]);
     new_branch(&mut c, "xg", "deeper", "side");
-    commit_on(&mut c, "x3", "deeper", vec![insert(1)]);
+    commit_on(&mut c, "x3", "deeper", vec![insert(&a1, 1)]);
     assert_eq!(export(&mut c), 3);
     let (xb, xg) = (row_bytes(&c, "xb"), row_bytes(&c, "xg"));
 
@@ -507,10 +585,10 @@ fn set_aside_branch_record_quarantines_child_segments() {
         rows,
         [
             ("x1", "main", "STALE_EPOCH", "folder", true),
-            ("x2", "br1", "STALE_EPOCH", "folder", true),
-            ("x3", "br2", "STALE_EPOCH", "folder", true),
+            ("x2", br1.as_str(), "STALE_EPOCH", "folder", true),
+            ("x3", br2.as_str(), "STALE_EPOCH", "folder", true),
             ("xb", "main", "STALE_EPOCH", "folder", true),
-            ("xg", "br1", "STALE_EPOCH", "folder", true),
+            ("xg", br1.as_str(), "STALE_EPOCH", "folder", true),
         ]
     );
     assert_eq!(q[1].4, side);
@@ -527,36 +605,54 @@ fn set_aside_branch_record_quarantines_child_segments() {
     assert_eq!(quarantine(&f).len(), 5);
 }
 
-/// Decision 28 (B5): ids the set-aside records used are never handed out here.
+/// Decision 28 (B5): ids the set-aside records used are never handed out here. Since spec 4
+/// §4.9.1 a counter is raised only by ids of its own tag, so the set-aside line is written by
+/// `c`, a clone of `f` (one server id, one tag): the case where it still matters. Another
+/// device's set-aside ids move no counter.
 #[test]
 fn ids_counter_raised_past_quarantined_ids() {
     let t = tenv();
     let mut a = create(&t);
     let mut f = server(&t, &a, "f");
-    let mut c = server(&t, &a, "c");
+    let mut c = twin(&t, &a, "c", "f");
+    let a1 = is::tg(&a, "a1");
+    let (c1, br1) = (is::tg(&c, "a1"), is::tg(&c, "br1"));
+    assert_eq!(is::tag(&c), is::tag(&f));
     c.set_test_lease(1, true);
     commit_on(&mut c, "x1", MAIN, vec![asset("/m/x.mov")]);
     commit_on(
         &mut c,
         "x2",
         MAIN,
-        vec![insert_as("$c1", 0), insert_as("$c2", 1)],
+        vec![insert_as(&c1, "$c1", 0), insert_as(&c1, "$c2", 1)],
     );
-    new_branch(&mut c, "xb", "side", MAIN);
+    assert_eq!(new_branch(&mut c, "xb", "side", MAIN).branch.id, br1);
     assert_eq!(export(&mut c), 1);
     a.set_test_lease(2, true);
     commit_on(&mut a, "y1", MAIN, vec![asset("/m/y.mov")]);
     a.import().unwrap();
     export(&mut a);
+    // The new normal: `a` is another device; c's set-aside ids are not in its namespace.
+    let mut planned = create_req("ab", "a-side", MAIN, None);
+    planned.dry_run = true;
+    assert_eq!(
+        a.create_branch(planned).unwrap().branch.id,
+        is::tg(&a, "br1")
+    );
 
     f.import().unwrap();
     assert_eq!(quarantine(&f).len(), 3);
     f.set_test_lease(3, true);
     let made = new_branch(&mut f, "fb", "mine", MAIN);
-    assert_eq!(made.branch.id, "br2", "br1 was used by a set-aside record");
-    let tx = commit_on(&mut f, "f1", MAIN, vec![insert(0)]);
     assert_eq!(
-        tx.bindings["$c"], "c3",
+        made.branch.id,
+        is::tg(&f, "br2"),
+        "br1 was used by a set-aside record"
+    );
+    let tx = commit_on(&mut f, "f1", MAIN, vec![insert(&a1, 0)]);
+    assert_eq!(
+        tx.bindings["$c"],
+        is::tg(&f, "c3"),
         "c1 and c2 were used by a set-aside record"
     );
 }
@@ -564,14 +660,16 @@ fn ids_counter_raised_past_quarantined_ids() {
 /// Plan 4B Decision 8 with the same id made on two servers across a takeover: X (epoch 1)
 /// makes `br1` and edits it, Y (epoch 2) took over before X's files landed and makes its own
 /// `br1` at the same fork point. X's segments under `segments/br1/` belong to X's set-aside
-/// branch, never to Y's.
+/// branch, never to Y's. Since spec 4 §4.9.1 two servers mint different ids, so Y is a clone
+/// of X (one server id, one tag), the case the collision machinery is kept for.
 #[test]
 fn same_branch_id_on_two_servers_across_a_takeover() {
     let t = tenv();
     let a = create(&t);
     let mut x = server(&t, &a, "x");
-    let mut y = server(&t, &a, "y");
+    let mut y = twin(&t, &a, "y", "x");
     let mut f = server(&t, &a, "f");
+    let (a1, br1, br2) = (is::tg(&x, "a1"), is::tg(&x, "br1"), is::tg(&x, "br2"));
     x.set_test_lease(1, true);
     commit_on(&mut x, "r1", MAIN, vec![asset("/m/a.mov")]);
     assert_eq!(export(&mut x), 1);
@@ -580,9 +678,9 @@ fn same_branch_id_on_two_servers_across_a_takeover() {
 
     // Y takes over; X, paused, still holds its own edits.
     y.set_test_lease(2, true);
-    assert_eq!(new_branch(&mut y, "yb", "y-side", MAIN).branch.id, "br1");
-    assert_eq!(new_branch(&mut x, "xb", "x-side", MAIN).branch.id, "br1");
-    commit_on(&mut x, "x2", "x-side", vec![insert(0)]);
+    assert_eq!(new_branch(&mut y, "yb", "y-side", MAIN).branch.id, br1);
+    assert_eq!(new_branch(&mut x, "xb", "x-side", MAIN).branch.id, br1);
+    commit_on(&mut x, "x2", "x-side", vec![insert(&a1, 0)]);
     assert_eq!(export(&mut x), 2, "X's late files land");
     let xb = row_bytes(&x, "xb");
 
@@ -591,21 +689,21 @@ fn same_branch_id_on_two_servers_across_a_takeover() {
     let r = y.import().unwrap();
     assert!(r.applied.is_empty(), "{:?}", r.applied);
     assert_eq!(r.fork, None);
-    assert_eq!(y.head("br1"), 1, "nothing of X's is applied onto Y's br1");
+    assert_eq!(y.head(&br1), 1, "nothing of X's is applied onto Y's br1");
     assert_eq!(y.read_only(), None);
     let q = quarantine(&y);
     let x2 = q.iter().find(|r| r.0 == "x2").unwrap();
     assert_eq!(
         (x2.1.as_str(), x2.2.as_str(), x2.4.clone(), x2.5),
         (
-            "br1",
+            br1.as_str(),
             "STALE_EPOCH",
             format!("branch record {} set aside", short(&xb)),
             true
         )
     );
     assert_eq!(export(&mut y), 1);
-    commit_on(&mut y, "y2", "y-side", vec![insert(3)]);
+    commit_on(&mut y, "y2", "y-side", vec![insert(&a1, 3)]);
     assert_eq!(export(&mut y), 1);
 
     // A follower that sees everything at once agrees.
@@ -629,7 +727,7 @@ fn same_branch_id_on_two_servers_across_a_takeover() {
         ]
     );
     // And Y's next branch id is past both.
-    assert_eq!(new_branch(&mut y, "yc", "y-more", MAIN).branch.id, "br2");
+    assert_eq!(new_branch(&mut y, "yc", "y-more", MAIN).branch.id, br2);
 }
 
 /// A `branch` or `branchSet` record in the folder that does not fit the index (made by hand
@@ -714,10 +812,12 @@ fn unfit_branch_records_are_inert_rows() {
 fn waiting_child_is_listed_in_status_not_read_only() {
     let e = is::env();
     let mut a = e.create("a");
+    let a1 = is::tg(&a, "a1");
+    let br1 = is::tg(&a, "br1");
     let mut b = e.open("b");
     commit_on(&mut a, "t1", MAIN, vec![asset("/m/a.mov")]);
     new_branch(&mut a, "b1", "feature", MAIN);
-    commit_on(&mut a, "c1", "feature", vec![insert(0)]);
+    commit_on(&mut a, "c1", "feature", vec![insert(&a1, 0)]);
     e.flush(&mut a);
     let hidden = e.root.join("hidden");
     fs::create_dir_all(&hidden).unwrap();
@@ -727,10 +827,115 @@ fn waiting_child_is_listed_in_status_not_read_only() {
     }
     e.poll(&mut b);
     let st = b.status();
-    assert_eq!(st.unknown_branches, ["br1"]);
+    assert_eq!(st.unknown_branches, [br1.as_str()]);
     assert_eq!(
         b.read_only(),
         Some(ReadOnlyReason::LeaseHeld),
         "only the lease"
     );
+}
+
+/// Spec 4 §4.9.1 "Ambiguous names are errors": two servers each make a branch named `x`
+/// without seeing the other's (X's on `main`'s log, Y's on `p`'s, so neither line is set
+/// aside). A follower that imports both holds two active `x`: the name is `BRANCH_AMBIGUOUS`
+/// for reads and writes, `x#<id>` names each, listings show both as `x#<id>`, and renaming
+/// one clears it.
+#[test]
+fn branch_ambiguous_after_an_import_of_two_same_named_branches() {
+    let t = tenv();
+    let a = create(&t);
+    let mut x = server(&t, &a, "x");
+    let mut y = server(&t, &a, "y");
+    let mut f = server(&t, &a, "f");
+    x.set_test_lease(1, true);
+    commit_on(&mut x, "t1", MAIN, vec![asset("/m/a.mov")]);
+    let p = new_branch(&mut x, "bp", "p", MAIN).branch.id;
+    assert_eq!(export(&mut x), 1);
+    y.import().unwrap();
+    y.set_test_lease(1, true);
+
+    // Offline from each other: neither imports the other's `x`.
+    let on_y = new_branch(&mut y, "by", "x", "p").branch.id;
+    let on_x = new_branch(&mut x, "bx", "x", MAIN).branch.id;
+    assert_eq!(
+        (on_x.as_str(), on_y.as_str()),
+        (is::tg(&x, "br2").as_str(), is::tg(&y, "br1").as_str())
+    );
+    assert_eq!(export(&mut x), 1);
+    assert_eq!(export(&mut y), 1);
+
+    let r = f.import().unwrap();
+    assert_eq!((r.error, r.quarantined), (None, 0));
+    let parent = |id: &str| {
+        f.branches(false)
+            .unwrap()
+            .into_iter()
+            .find(|b| b.id == id)
+            .unwrap()
+            .parent
+    };
+    assert_eq!(
+        (parent(&on_x), parent(&on_y)),
+        (Some(MAIN.to_string()), Some(p))
+    );
+    let mut want = vec![format!("x#{on_x}"), format!("x#{on_y}")];
+    want.sort();
+    let ambiguous = |e: fin_core::CoreError, name: &str| {
+        assert_eq!(e.code, "BRANCH_AMBIGUOUS", "{e:?}");
+        assert_eq!(e.details["name"], name);
+        let mut got: Vec<String> = serde_json::from_value(e.details["candidates"].clone()).unwrap();
+        got.sort();
+        assert_eq!(got, want);
+        assert!(e.fix.is_some());
+    };
+    for r in ["x", "X"] {
+        ambiguous(f.resolve_branch(r).unwrap_err().into(), r);
+    }
+    // A write by the name is refused, and writes nothing.
+    f.set_test_lease(1, true);
+    let heads = |f: &Store| (f.head(&on_x), f.head(&on_y));
+    let before = heads(&f);
+    let head = before.0;
+    let err = f
+        .commit(Tx {
+            tx_id: "fx".into(),
+            author: "test".into(),
+            branch: "x".into(),
+            base_rev: head,
+            schema_version: SCHEMA_VERSION,
+            args_hash: None,
+            via: None,
+            ops: vec![insert(&is::tg(&x, "a1"), 0)],
+        })
+        .unwrap_err();
+    ambiguous(err.into(), "x");
+    assert_eq!(heads(&f), before);
+
+    // `x#<id>` names each.
+    assert_eq!(f.resolve_branch(&format!("x#{on_x}")).unwrap(), on_x);
+    assert_eq!(f.resolve_branch(&format!("X#{on_y}")).unwrap(), on_y);
+    let shown = |f: &Store| -> Vec<(String, String)> {
+        let mut v: Vec<(String, String)> = f
+            .branches(false)
+            .unwrap()
+            .into_iter()
+            .filter(|b| b.name == "x")
+            .map(|b| (b.id, b.display))
+            .collect();
+        v.sort();
+        v
+    };
+    let mut both = vec![
+        (on_x.clone(), format!("x#{on_x}")),
+        (on_y.clone(), format!("x#{on_y}")),
+    ];
+    both.sort();
+    assert_eq!(shown(&f), both);
+
+    // Renaming one clears it.
+    set(&mut f, "fr", &format!("x#{on_y}"), Some("x-y"), None);
+    assert_eq!(f.resolve_branch("x").unwrap(), on_x);
+    assert_eq!(f.resolve_branch("x-y").unwrap(), on_y);
+    assert_eq!(shown(&f), [(on_x.clone(), "x".to_string())]);
+    commit_on(&mut f, "fx", "x", vec![insert(&is::tg(&x, "a1"), 0)]);
 }

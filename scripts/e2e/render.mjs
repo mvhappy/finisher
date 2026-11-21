@@ -30,6 +30,8 @@ import { trustProject } from "./hooks-lib.mjs";
 import { copyJobAside, finAsync, machineClass, nearestFrame, readPng, vfrPts } from "./look-lib.mjs";
 import { AV_MAX_S, avOffsets, beepOnsets, beepWav, blendPair, blendedLuma, checkRenderGolden, flashFrames, h264ExportEncoders, namesPluginAndAv1Web, platformTemplateMode, psnrRgb, readF32, runsH264Export, t5Failures, t5Worst } from "./render-lib.mjs";
 import { withAgentsOff } from "./cli-guard.mjs";
+import { tagOf, tagged, untag } from "./ids.mjs";
+import { digest, planGolden } from "./reel-lib.mjs";
 
 const HOOK = join(ROOT, "scripts", "e2e", "fixtures", "hooks", "hook.mjs");
 /** The CFR clip's flash frames: timeline frames too (it starts the timeline from its frame 0), clear of the dissolve. */
@@ -37,6 +39,13 @@ const FLASHES = [6, 30, 51];
 /** The timeline: 640×360 at 30 fps, 4 s. */
 const RATE = [30, 1];
 const FRAMES = 120;
+
+/** Frame `k`'s time at `rate` fps, as `fin` takes it: a rational in lowest terms. */
+export function frameTime(k, rate) {
+  const gcd = (a, b) => (b === 0 ? a : gcd(b, a % b));
+  const g = gcd(k, rate);
+  return k % rate === 0 ? String(k / rate) : `${k / g}/${rate / g}`;
+}
 /** Frames whose picture mixes two sources: the dissolve around the cut at frame 60, then the blended clip from 3 s. */
 const DISSOLVE = [54, 66];
 const BLENDED = 90;
@@ -198,25 +207,30 @@ export async function run() {
     const f = (args) => fin(sd, project, args);
     const fr = (args) => finRaw(sd, project, args);
 
+    // Ids carry the device tag (spec 4 §4.9.1), learnt from the first asset in step 1.
+    let id;
     const created = await timed(1, "project: two generated AV1 clips, a beep WAV, a dissolve, a multiply overlay, a blended retimed clip", () => {
       const created = fin(sd, tmp, ["project", "create", project, "--name", "Film"]);
       makeFixtures(project);
       f(["timeline", "set", "tl1", "resolution", "640x360"]);
-      assertEqual(["a.mp4", "b.mp4", "beeps.wav", "c.mp4"].map((n) => f(["asset", "add", n]).resolved.kind), ["media", "media", "media", "media"], "asset kinds");
-      f(["clip", "insert", "--track", "t1", "--asset", "a1", "--at", "0", "--dur", "2s"]);
-      f(["clip", "insert", "--track", "t1", "--asset", "a2", "--at", "2s", "--in", "1s", "--dur", "1s"]);
-      assertEqual(f(["transition", "set", "--between", "c1", "c2", "--kind", "dissolve", "--dur", "0.2s"]).bindings.$transition, "tr1", "the dissolve");
+      const assets = ["a.mp4", "b.mp4", "beeps.wav", "c.mp4"].map((n) => f(["asset", "add", n]));
+      assertEqual(assets.map((a) => a.resolved.kind), ["media", "media", "media", "media"], "asset kinds");
+      id = tagged(tagOf(assets[0].bindings));
+      assertEqual(assets.map((a) => a.bindings.$asset), ["a1", "a2", "a3", "a4"].map(id), "asset ids");
+      f(["clip", "insert", "--track", "t1", "--asset", id("a1"), "--at", "0", "--dur", "2s"]);
+      f(["clip", "insert", "--track", "t1", "--asset", id("a2"), "--at", "2s", "--in", "1s", "--dur", "1s"]);
+      assertEqual(f(["transition", "set", "--between", id("c1"), id("c2"), "--kind", "dissolve", "--dur", "0.2s"]).bindings.$transition, id("tr1"), "the dissolve");
       // 1 s of the grey ramp from its frame 6 (0.2 s) at 2/5 speed, each output frame a blend of the two source frames around it.
-      assertEqual(f(["clip", "insert", "--track", "t1", "--asset", "a4", "--at", "3s", "--in", "0.2s", "--dur", "1s"]).bindings.$clip, "c3", "the blended clip");
-      f(["param", "set", "c3", "speed", "2/5"]);
-      f(["param", "set", "c3", "frameBlend", "blend"]);
+      assertEqual(f(["clip", "insert", "--track", "t1", "--asset", id("a4"), "--at", "3s", "--in", "0.2s", "--dur", "1s"]).bindings.$clip, id("c3"), "the blended clip");
+      f(["param", "set", id("c3"), "speed", "2/5"]);
+      f(["param", "set", id("c3"), "frameBlend", "blend"]);
       const v2 = f(["track", "add", "--kind", "video"]).bindings.$track;
-      const over = f(["clip", "insert", "--track", v2, "--asset", "a2", "--at", "0.5s", "--in", "0", "--dur", "1.5s"]).bindings.$clip;
+      const over = f(["clip", "insert", "--track", v2, "--asset", id("a2"), "--at", "0.5s", "--in", "0", "--dur", "1.5s"]).bindings.$clip;
       f(["param", "set", over, "blend", "multiply"]);
       // Small and centred: clear of the frame-id corners and of most of a flash.
       f(["param", "set", over, "transform.scale", "0.3,0.3"]);
       const a1 = f(["track", "add", "--kind", "audio"]).bindings.$track;
-      f(["clip", "insert", "--track", a1, "--asset", "a3", "--at", "0", "--dur", "4s"]);
+      f(["clip", "insert", "--track", a1, "--asset", id("a3"), "--at", "0", "--dur", "4s"]);
       assertEqual(f(["status"]).timelines.map((tl) => tl.end), ["4"], "timeline length");
       return created;
     });
@@ -237,7 +251,17 @@ export async function run() {
     assertEqual([report.frames, report.verify.frames, report.template.name, report.video.encoder, report.audio.encoder], [FRAMES, FRAMES, "av1-web", "svt-av1", "libopus"], "the report");
     need(report.avOffsetSamples <= 0.5, `avOffsetSamples ${report.avOffsetSamples}`);
     log(`report: ${report.bytes} bytes, verify PSNR ${report.verify.first.psnr?.toFixed(2) ?? "∞"}/${report.verify.last.psnr?.toFixed(2) ?? "∞"} dB, loudness Δ ${report.verify.loudnessLu?.toFixed(4)} LU, mix ${report.digests.mix.slice(0, 12)}…, render ${report.digests.render.slice(0, 12)}…`);
-    checkRenderGolden(report, machineClass(), { note: log });
+    // The report's plan hashes (its samples, `digests.plan`) cover device-tagged ids, random per
+    // run (spec 4 §4.9.1): the goldens pin the plans `fin eval frame` gives with tags as `<tag>`
+    // instead, the samples grouped as the report's hashes, `digests.plan` over every exported frame.
+    assertEqual(report.range, { from: "0", to: "4" }, "the export's range");
+    const evalPlan = (at) => fin(sd, project, ["eval", "frame", "--at", at]).plan;
+    const pinned = {
+      ...report,
+      planSamples: planGolden(evalPlan, report.planSamples.map((s) => s.at), report.planSamples.map((s) => s.blake3)),
+      digests: { ...report.digests, plan: digest(Array.from({ length: FRAMES }, (_, k) => untag(evalPlan(frameTime(k, 30))))) },
+    };
+    checkRenderGolden(pinned, machineClass(), { note: log });
 
     await timed(4, "the file decoded against the CPU reference: T5 per frame, frame ids, A/V offset", () => {
       const audioOut = join(tmp, "left.f32");
@@ -304,7 +328,7 @@ export async function run() {
       need(!existsSync(join(project, ".finisher", "x.mp4")), "a file landed in .finisher/");
     });
 
-    await timed(7, "a long render cancelled with fin job cancel: no file at the destination", () => longCancelled(sd, project, f, fr));
+    await timed(7, "a long render cancelled with fin job cancel: no file at the destination", () => longCancelled(sd, project, f, fr, id("a1")));
 
     await timed(8, "a trusted project PreRender hook that blocks: HOOK_BLOCKED, no job", async () => {
       copyFileSync(HOOK, join(project, "hook.mjs"));
@@ -320,7 +344,8 @@ export async function run() {
     });
 
     await timed(9, "a proxied clip's original moved away: ORIGINALS_MISSING (exit 3) while fin look draws from the proxy", () => {
-      const made = f(["media", "proxy", "a2", "--tier", "1080"]);
+      const a2 = id("a2");
+      const made = f(["media", "proxy", a2, "--tier", "1080"]);
       assertEqual(made.state, "ready", "the proxy of a2");
       // At 2.5 s only c2 (the VFR clip, a2) is in the frame: the look of the original first.
       const online = f(["look", "--at", "2.5s", "--originals", "--out", join(tmp, "look-online")]);
@@ -329,11 +354,11 @@ export async function run() {
       // `--overwrite`: the first export's default destination exists (its refusal would come first).
       for (const args of [["render", "--check", "--template", "av1-web", "--overwrite"], ["render", "--template", "av1-web", "--overwrite"]]) {
         const e = refused(fr(args), 3, "ORIGINALS_MISSING", `fin ${args.join(" ")}`);
-        need(assetsOf(e).includes("a2"), `ORIGINALS_MISSING does not list a2: ${JSON.stringify(e)}`);
+        need(assetsOf(e).includes(a2), `ORIGINALS_MISSING does not list a2: ${JSON.stringify(e)}`);
       }
       const look = f(["look", "--at", "2.5s", "--out", join(tmp, "look-offline")]);
       const notices = look.frames[0].notices ?? [];
-      need(notices.some((n) => n.asset === "a2" && n.reason === "originalOffline"), `fin look did not draw a2 from its proxy: ${JSON.stringify(look.frames[0])}`);
+      need(notices.some((n) => n.asset === a2 && n.reason === "originalOffline"), `fin look did not draw a2 from its proxy: ${JSON.stringify(look.frames[0])}`);
       // The notice is said before the proxy is decoded: the layer must also be drawn, and be the clip.
       assertEqual([look.frames[0].source, look.skipped], ["proxy", []], "the offline look: from the proxy, nothing skipped");
       const psnr = psnrRgb(readPng(look.frames[0].file), readPng(online.frames[0].file));
@@ -346,7 +371,7 @@ export async function run() {
       const later = new Date(Date.now() + 60_000);
       utimesSync(join(project, "b.mp4"), later, later);
       const e = refused(fr(["render", "--check", "--template", "av1-web", "--overwrite"]), 3, "ASSET_CHANGED", "the touched original");
-      need(e.details?.asset === "a2" || assetsOf(e).includes("a2"), `ASSET_CHANGED does not name a2: ${JSON.stringify(e)}`);
+      need(e.details?.asset === id("a2") || assetsOf(e).includes(id("a2")), `ASSET_CHANGED does not name a2: ${JSON.stringify(e)}`);
     });
 
     await timed(11, "the journal: job.done of each render names its encoder; no path anywhere in events/", () => journal(sd, tmp, project, report, h264));
@@ -366,12 +391,12 @@ export async function run() {
  * cancelled once the worker reports 30 video frames. A render that ends before the cancel lands
  * (a fast machine) is tried again, to a new file, up to three times; one never cancelled fails.
  */
-async function longCancelled(sd, project, f, fr) {
+async function longCancelled(sd, project, f, fr, asset) {
   const tl = f(["timeline", "add", "--name", "Long", "--resolution", "1280x720"]).bindings.$timeline;
   const lf = (args) => f(["--timeline", tl, ...args]);
   // A new timeline has no tracks; a track id names its timeline.
   const track = lf(["track", "add", "--kind", "video"]).bindings.$track;
-  for (let k = 0; k < 20; k++) lf(["clip", "insert", "--track", track, "--asset", "a1", "--at", k === 0 ? "0" : "end", "--dur", "3s"]);
+  for (let k = 0; k < 20; k++) lf(["clip", "insert", "--track", track, "--asset", asset, "--at", k === 0 ? "0" : "end", "--dur", "3s"]);
   const exportsDir = join(project, "exports");
   for (let attempt = 1; attempt <= 3; attempt++) {
     const out = `exports/long-${attempt}.mp4`;

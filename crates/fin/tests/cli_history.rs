@@ -1,16 +1,18 @@
 //! Branch and history commands against a real `finisherd` (plan 4B Task 19). Tests that need
 //! the server print `SKIPPED <test>: <reason>` and pass when Node or fin-node is missing.
 
+mod minted;
 mod support;
 
 use std::ffi::OsStr;
 use std::path::PathBuf;
 
+use minted::Tag;
 use serde_json::{Value, json};
 use support::{Run, Server, assert_error, fin, fin_env, media_av, ok};
 
-/// A server and a project `film` holding asset a1 (rev 1).
-fn project(test: &str) -> Option<(Server, PathBuf)> {
+/// A server and a project `film` holding asset a1 (rev 1), with the project's device tag.
+fn project(test: &str) -> Option<(Server, PathBuf, Tag)> {
     let server = Server::start(test)?;
     let dir = server.root.join("film");
     ok(fin(
@@ -21,18 +23,26 @@ fn project(test: &str) -> Option<(Server, PathBuf)> {
     // Video and audio (clips go on both tracks); inserts pass --no-audio to stay one item each.
     media_av(&dir.join("clip.mp4"), 10);
     // Added by another author, so `fin`'s undo stack starts empty.
-    ok(fin_env(
+    let added = ok(fin_env(
         &server.sd,
         &dir,
         &["asset", "add", "clip.mp4"],
         &[("FIN_AUTHOR", OsStr::new("setup"))],
     ));
-    Some((server, dir))
+    let tag = Tag::find(&added, "a");
+    Some((server, dir, tag))
 }
 
-struct T<'a>(&'a Server, &'a PathBuf);
+struct T<'a>(&'a Server, &'a PathBuf, &'a Tag);
 
 impl T<'_> {
+    /// `base` in this project's namespace (`c1` → `c1_<tag>`).
+    fn id(&self, base: &str) -> String {
+        self.2.id(base)
+    }
+    fn ids(&self, bases: &[&str]) -> Vec<String> {
+        self.2.ids(bases)
+    }
     fn raw(&self, args: &[&str]) -> Run {
         fin(&self.0.sd, self.1, args)
     }
@@ -49,6 +59,7 @@ impl T<'_> {
     }
     /// Inserts a 1 s clip at the end of `track`; returns the write document.
     fn insert(&self, extra: &[&str], track: &str) -> Value {
+        let a1 = self.id("a1");
         let mut args = vec![
             "clip",
             "insert",
@@ -57,7 +68,7 @@ impl T<'_> {
             "--at",
             "end",
             "--asset",
-            "a1",
+            &a1,
             "--no-audio",
             "--dur",
             "1s",
@@ -111,10 +122,10 @@ impl T<'_> {
 
 macro_rules! setup {
     ($name:literal) => {{
-        let Some((server, dir)) = project($name) else {
+        let Some((server, dir, tag)) = project($name) else {
             return;
         };
-        (server, dir)
+        (server, dir, tag)
     }};
 }
 
@@ -132,10 +143,10 @@ fn state(status: &Value) -> Value {
 
 #[test]
 fn branch_new_ls_rename_archive() {
-    let (server, dir) = setup!("branch_new_ls_rename_archive");
-    let t = T(&server, &dir);
+    let (server, dir, tag) = setup!("branch_new_ls_rename_archive");
+    let t = T(&server, &dir, &tag);
     let made = t.run(&["branch", "new", "b1"]);
-    assert_eq!(made["branch"]["id"], "br1", "{made}");
+    assert_eq!(made["branch"]["id"], t.id("br1"), "{made}");
     assert_eq!(made["branch"]["name"], "b1");
     assert_eq!(made["branch"]["parent"], "main");
     assert!(made["rev"].is_u64() && made["txId"].is_string(), "{made}");
@@ -162,18 +173,18 @@ fn branch_new_ls_rename_archive() {
 
 #[test]
 fn branch_new_from_seq_and_checkpoint() {
-    let (server, dir) = setup!("branch_new_from_seq_and_checkpoint");
-    let t = T(&server, &dir);
+    let (server, dir, tag) = setup!("branch_new_from_seq_and_checkpoint");
+    let t = T(&server, &dir, &tag);
     t.insert(&[], "t1"); // seq 2
     t.run(&["checkpoint", "cp"]); // seq 3
     t.insert(&[], "t1"); // seq 4
-    assert_eq!(t.clips(&[]), ["c1", "c2"]);
+    assert_eq!(t.clips(&[]), t.ids(&["c1", "c2"]));
     t.run(&["branch", "new", "s", "--from", "main@2"]);
     t.run(&["branch", "new", "c", "--from", "main@cp"]);
     t.run(&["branch", "new", "h", "--from", "main"]);
-    assert_eq!(t.clips(&["--branch", "s"]), ["c1"]);
-    assert_eq!(t.clips(&["--branch", "c"]), ["c1"]);
-    assert_eq!(t.clips(&["--branch", "h"]), ["c1", "c2"]);
+    assert_eq!(t.clips(&["--branch", "s"]), t.ids(&["c1"]));
+    assert_eq!(t.clips(&["--branch", "c"]), t.ids(&["c1"]));
+    assert_eq!(t.clips(&["--branch", "h"]), t.ids(&["c1", "c2"]));
     let forks: Vec<Value> = t
         .branches(false)
         .iter()
@@ -194,27 +205,27 @@ fn branch_new_from_seq_and_checkpoint() {
 
 #[test]
 fn branch_ls_all_shows_archived() {
-    let (server, dir) = setup!("branch_ls_all_shows_archived");
-    let t = T(&server, &dir);
+    let (server, dir, tag) = setup!("branch_ls_all_shows_archived");
+    let t = T(&server, &dir, &tag);
     t.run(&["branch", "new", "old"]);
     t.run(&["branch", "archive", "old"]);
     assert_eq!(t.names(false), ["main"]);
     let all = t.branches(true);
     assert_eq!(all.len(), 2, "{all:?}");
     assert_eq!(all[1]["state"], "archived");
-    assert_eq!(all[1]["display"], "old#br1");
+    assert_eq!(all[1]["display"], format!("old#{}", t.id("br1")));
 }
 
 #[test]
 fn archive_restore_as() {
-    let (server, dir) = setup!("archive_restore_as");
-    let t = T(&server, &dir);
+    let (server, dir, tag) = setup!("archive_restore_as");
+    let t = T(&server, &dir, &tag);
     t.run(&["branch", "new", "x"]);
     t.run(&["branch", "archive", "x"]);
     // An archived branch refuses writes.
     let refused = t.raw(&[
         "--branch",
-        "br1",
+        &t.id("br1"),
         "clip",
         "insert",
         "--track",
@@ -222,14 +233,14 @@ fn archive_restore_as() {
         "--at",
         "0",
         "--asset",
-        "a1",
+        &t.id("a1"),
         "--no-audio",
         "--dur",
         "1s",
     ]);
     assert_error(&refused, 3, "BRANCH_ARCHIVED");
     t.run(&["branch", "new", "x"]);
-    let taken = t.raw(&["branch", "archive", "br1", "--restore"]);
+    let taken = t.raw(&["branch", "archive", &t.id("br1"), "--restore"]);
     assert_error(&taken, 3, "NAME_TAKEN");
     assert!(
         taken.json["error"]["fix"]
@@ -239,10 +250,10 @@ fn archive_restore_as() {
         "{}",
         taken.stdout
     );
-    t.run(&["branch", "archive", "br1", "--restore", "--as", "y"]);
+    t.run(&["branch", "archive", &t.id("br1"), "--restore", "--as", "y"]);
     assert_eq!(t.names(false), ["main", "y", "x"]);
     assert_error(
-        &t.raw(&["branch", "archive", "br1", "--as", "z"]),
+        &t.raw(&["branch", "archive", &t.id("br1"), "--as", "z"]),
         2,
         "USAGE",
     );
@@ -250,8 +261,8 @@ fn archive_restore_as() {
 
 #[test]
 fn global_branch_flag_targets_writes_and_views() {
-    let (server, dir) = setup!("global_branch_flag_targets_writes_and_views");
-    let t = T(&server, &dir);
+    let (server, dir, tag) = setup!("global_branch_flag_targets_writes_and_views");
+    let t = T(&server, &dir, &tag);
     t.run(&["branch", "new", "side"]);
     let wrote = t.run(&[
         "--branch",
@@ -263,16 +274,16 @@ fn global_branch_flag_targets_writes_and_views() {
         "--at",
         "0",
         "--asset",
-        "a1",
+        &t.id("a1"),
         "--no-audio",
         "--dur",
         "2s",
     ]);
-    assert_eq!(wrote["bindings"], json!({ "$clip": "c1" }));
-    assert_eq!(t.clips(&["--branch", "side"]), ["c1"]);
+    assert_eq!(wrote["bindings"], json!({ "$clip": t.id("c1") }));
+    assert_eq!(t.clips(&["--branch", "side"]), t.ids(&["c1"]));
     assert_eq!(t.clips(&[]), Vec::<String>::new());
     assert_eq!(
-        t.run(&["--branch", "br1", "status"])["timelines"][0]["tracks"][0]["items"],
+        t.run(&["--branch", &t.id("br1"), "status"])["timelines"][0]["tracks"][0]["items"],
         1
     );
     assert_eq!(t.run(&["status"])["timelines"][0]["tracks"][0]["items"], 0);
@@ -291,8 +302,8 @@ fn global_branch_flag_targets_writes_and_views() {
 
 #[test]
 fn undo_redo_roundtrip() {
-    let (server, dir) = setup!("undo_redo_roundtrip");
-    let t = T(&server, &dir);
+    let (server, dir, tag) = setup!("undo_redo_roundtrip");
+    let t = T(&server, &dir, &tag);
     let first = t.insert(&[], "t1");
     let undone = t.run(&["undo"]);
     assert_eq!(undone["undone"], json!([first["txId"]]), "{undone}");
@@ -300,7 +311,7 @@ fn undo_redo_roundtrip() {
     assert_eq!(t.clips(&[]), Vec::<String>::new());
     let redone = t.run(&["redo"]);
     assert_eq!(redone["redone"], json!([undone["txId"]]), "{redone}");
-    assert_eq!(t.clips(&[]), ["c1"]);
+    assert_eq!(t.clips(&[]), t.ids(&["c1"]));
     assert_error(&t.raw(&["redo"]), 3, "NOTHING_TO_REDO");
     t.run(&["undo"]);
     assert_error(&t.raw(&["undo"]), 3, "NOTHING_TO_UNDO");
@@ -308,8 +319,8 @@ fn undo_redo_roundtrip() {
 
 #[test]
 fn undo_to_checkpoint() {
-    let (server, dir) = setup!("undo_to_checkpoint");
-    let t = T(&server, &dir);
+    let (server, dir, tag) = setup!("undo_to_checkpoint");
+    let t = T(&server, &dir, &tag);
     t.insert(&[], "t1");
     t.run(&["checkpoint", "cp"]);
     t.insert(&[], "t1");
@@ -317,7 +328,7 @@ fn undo_to_checkpoint() {
     assert_eq!(t.clips(&[]).len(), 3);
     let r = t.run(&["undo", "--to", "cp"]);
     assert_eq!(r["undone"].as_array().unwrap().len(), 2, "{r}");
-    assert_eq!(t.clips(&[]), ["c1"]);
+    assert_eq!(t.clips(&[]), t.ids(&["c1"]));
     assert_error(&t.raw(&["undo", "--to", "nope"]), 3, "NOT_FOUND");
     assert_error(&t.raw(&["checkpoint", "cp"]), 3, "NAME_TAKEN");
     assert_error(&t.raw(&["checkpoint", "123"]), 3, "INVALID_NAME");
@@ -328,7 +339,15 @@ fn undo_to_checkpoint() {
 fn conflicting(t: &T) -> String {
     t.insert(&[], "t1");
     t.run(&["branch", "new", "side"]);
-    let trim = t.run(&["--branch", "side", "clip", "trim", "c1", "--end", "-0.5s"]);
+    let trim = t.run(&[
+        "--branch",
+        "side",
+        "clip",
+        "trim",
+        &t.id("c1"),
+        "--end",
+        "-0.5s",
+    ]);
     t.run(&[
         "--branch",
         "side",
@@ -339,19 +358,19 @@ fn conflicting(t: &T) -> String {
         "--at",
         "0",
         "--asset",
-        "a1",
+        &t.id("a1"),
         "--no-audio",
         "--dur",
         "1s",
     ]);
-    t.run(&["clip", "delete", "c1"]);
+    t.run(&["clip", "delete", &t.id("c1")]);
     trim["txId"].as_str().unwrap().to_string()
 }
 
 #[test]
 fn merge_with_conflict_exit_4_lists_conflicts() {
-    let (server, dir) = setup!("merge_with_conflict_exit_4_lists_conflicts");
-    let t = T(&server, &dir);
+    let (server, dir, tag) = setup!("merge_with_conflict_exit_4_lists_conflicts");
+    let t = T(&server, &dir, &tag);
     conflicting(&t);
     let before = state(&t.run(&["status"]));
     let run = t.raw(&["merge", "side"]);
@@ -370,8 +389,8 @@ fn merge_with_conflict_exit_4_lists_conflicts() {
 
 #[test]
 fn merge_skip_conflicting() {
-    let (server, dir) = setup!("merge_skip_conflicting");
-    let t = T(&server, &dir);
+    let (server, dir, tag) = setup!("merge_skip_conflicting");
+    let t = T(&server, &dir, &tag);
     conflicting(&t);
     let m = t.run(&["merge", "side", "--into", "main", "--skip-conflicting"]);
     assert_eq!(m["merge"]["skipped"].as_array().unwrap().len(), 1, "{m}");
@@ -379,13 +398,13 @@ fn merge_skip_conflicting() {
     assert_eq!(m["merge"]["records"], 1);
     assert!(m["merge"]["rev"].is_u64() && m["merge"]["mergeId"].is_string());
     assert!(m["merge"].get("committed").is_none());
-    assert_eq!(t.clips(&[]), ["c2"]);
+    assert_eq!(t.clips(&[]), t.ids(&["c2"]));
 }
 
 #[test]
 fn cherry_pick_and_revert() {
-    let (server, dir) = setup!("cherry_pick_and_revert");
-    let t = T(&server, &dir);
+    let (server, dir, tag) = setup!("cherry_pick_and_revert");
+    let t = T(&server, &dir, &tag);
     t.run(&["branch", "new", "side"]);
     let a = t.run(&[
         "--branch",
@@ -397,7 +416,7 @@ fn cherry_pick_and_revert() {
         "--at",
         "0",
         "--asset",
-        "a1",
+        &t.id("a1"),
         "--no-audio",
         "--dur",
         "1s",
@@ -412,7 +431,7 @@ fn cherry_pick_and_revert() {
         "--at",
         "0",
         "--asset",
-        "a1",
+        &t.id("a1"),
         "--no-audio",
         "--dur",
         "1s",
@@ -420,7 +439,7 @@ fn cherry_pick_and_revert() {
     let tx = a["txId"].as_str().unwrap();
     let picked = t.run(&["cherry-pick", tx]);
     assert!(picked["rev"].is_u64(), "{picked}");
-    assert_eq!(t.clips(&[]), ["c1"]);
+    assert_eq!(t.clips(&[]), t.ids(&["c1"]));
     let again = t.run(&["cherry-pick", tx, "--into", "main"]);
     assert_eq!(again["noOp"], "ALREADY_PRESENT", "{again}");
     assert_eq!(again["rev"], Value::Null);
@@ -428,32 +447,32 @@ fn cherry_pick_and_revert() {
 
     let merged = t.run(&["--idem-key", "m1", "merge", "side"]);
     assert_eq!(merged["merge"]["mergeId"], "m1", "{merged}");
-    assert_eq!(t.clips(&[]), ["c1", "c2"]);
+    assert_eq!(t.clips(&[]), t.ids(&["c1", "c2"]));
     let reverted = t.run(&["revert", "m1"]);
     assert_eq!(reverted["reverted"], json!(["m1"]), "{reverted}");
-    assert_eq!(t.clips(&[]), ["c1"]);
+    assert_eq!(t.clips(&[]), t.ids(&["c1"]));
     let _ = b;
     assert_error(&t.raw(&["revert", "nope"]), 3, "NOT_FOUND");
 }
 
 #[test]
 fn try_without_name_then_keep() {
-    let (server, dir) = setup!("try_without_name_then_keep");
-    let t = T(&server, &dir);
+    let (server, dir, tag) = setup!("try_without_name_then_keep");
+    let t = T(&server, &dir, &tag);
     let started = t.run(&["try"]);
-    assert_eq!(started["branch"]["name"], "try-1", "{started}");
+    assert_eq!(started["branch"]["name"], t.id("try-1"), "{started}");
     let cfg = t.config();
-    assert_eq!(t.tries(), json!({ "br1": "main" }), "{cfg}");
+    assert_eq!(t.tries(), json!({ t.id("br1"): "main" }), "{cfg}");
     assert!(
         cfg["defaultBranch"]
             .as_object()
             .unwrap()
             .values()
-            .any(|v| v == "br1")
+            .any(|v| *v == t.id("br1"))
     );
     // Edits now land on the try branch; main is untouched.
     t.insert(&[], "t1");
-    assert_eq!(t.clips(&[]), ["c1"]);
+    assert_eq!(t.clips(&[]), t.ids(&["c1"]));
     assert_eq!(t.clips(&["--branch", "main"]), Vec::<String>::new());
     let kept = t.run(&["try", "keep"]);
     assert_eq!(
@@ -462,20 +481,20 @@ fn try_without_name_then_keep() {
         "{kept}"
     );
     assert_eq!(kept["switchedTo"], "main");
-    assert_eq!(t.clips(&["--branch", "main"]), ["c1"]);
+    assert_eq!(t.clips(&["--branch", "main"]), t.ids(&["c1"]));
     assert_eq!(t.run(&["status"])["timelines"][0]["tracks"][0]["items"], 1);
     let cfg = t.config();
     assert_eq!(t.tries(), json!({}), "{cfg}");
     assert_eq!(cfg["defaultBranch"], json!({}), "{cfg}");
     // Named, and from another branch than main.
     t.run(&["try", "scratch"]);
-    assert_eq!(t.tries(), json!({ "br2": "main" }));
+    assert_eq!(t.tries(), json!({ t.id("br2"): "main" }));
 }
 
 #[test]
 fn try_drop_archives() {
-    let (server, dir) = setup!("try_drop_archives");
-    let t = T(&server, &dir);
+    let (server, dir, tag) = setup!("try_drop_archives");
+    let t = T(&server, &dir, &tag);
     t.run(&["try", "scratch"]);
     t.insert(&[], "t1");
     let dropped = t.run(&["try", "drop"]);
@@ -489,8 +508,8 @@ fn try_drop_archives() {
 
 #[test]
 fn try_keep_outside_try_is_usage() {
-    let (server, dir) = setup!("try_keep_outside_try_is_usage");
-    let t = T(&server, &dir);
+    let (server, dir, tag) = setup!("try_keep_outside_try_is_usage");
+    let t = T(&server, &dir, &tag);
     for sub in ["keep", "drop"] {
         let run = t.raw(&["try", sub]);
         assert_error(&run, 2, "USAGE");
@@ -504,8 +523,8 @@ fn try_keep_outside_try_is_usage() {
 
 #[test]
 fn fin_author_env_scopes_undo() {
-    let (server, dir) = setup!("fin_author_env_scopes_undo");
-    let t = T(&server, &dir);
+    let (server, dir, tag) = setup!("fin_author_env_scopes_undo");
+    let t = T(&server, &dir, &tag);
     let by_alice = ok(t.as_author(
         "alice",
         &[
@@ -516,15 +535,15 @@ fn fin_author_env_scopes_undo() {
             "--at",
             "0",
             "--asset",
-            "a1",
+            &t.id("a1"),
             "--no-audio",
             "--dur",
             "1s",
         ],
     ));
-    assert_eq!(by_alice["bindings"]["$clip"], "c1");
+    assert_eq!(by_alice["bindings"]["$clip"], t.id("c1"));
     assert_error(&t.raw(&["undo"]), 3, "NOTHING_TO_UNDO");
-    assert_eq!(t.clips(&[]), ["c1"]);
+    assert_eq!(t.clips(&[]), t.ids(&["c1"]));
     ok(t.as_author("alice", &["undo"]));
     assert_eq!(t.clips(&[]), Vec::<String>::new());
     // Empty means the default author.
@@ -533,8 +552,8 @@ fn fin_author_env_scopes_undo() {
 
 #[test]
 fn recover_lists_groups() {
-    let (server, dir) = setup!("recover_lists_groups");
-    let t = T(&server, &dir);
+    let (server, dir, tag) = setup!("recover_lists_groups");
+    let t = T(&server, &dir, &tag);
     let r = t.run(&["project", "recover"]);
     assert_eq!(r["groups"], json!([]), "{r}");
     assert_eq!(r["created"], json!([]));
@@ -558,8 +577,8 @@ fn recover_lists_groups() {
 
 #[test]
 fn idem_key_retry_merge_returns_first() {
-    let (server, dir) = setup!("idem_key_retry_merge_returns_first");
-    let t = T(&server, &dir);
+    let (server, dir, tag) = setup!("idem_key_retry_merge_returns_first");
+    let t = T(&server, &dir, &tag);
     t.run(&["branch", "new", "side"]);
     t.run(&["branch", "new", "other"]);
     t.run(&[
@@ -572,7 +591,7 @@ fn idem_key_retry_merge_returns_first() {
         "--at",
         "0",
         "--asset",
-        "a1",
+        &t.id("a1"),
         "--no-audio",
         "--dur",
         "1s",
@@ -606,8 +625,8 @@ fn idem_key_retry_merge_returns_first() {
 /// Every write command with `--dry-run`: it answers `dryRun: true` and changes nothing.
 #[test]
 fn dry_run_each_history_command_writes_nothing() {
-    let (server, dir) = setup!("dry_run_each_history_command_writes_nothing");
-    let t = T(&server, &dir);
+    let (server, dir, tag) = setup!("dry_run_each_history_command_writes_nothing");
+    let t = T(&server, &dir, &tag);
     t.insert(&[], "t1");
     t.run(&["branch", "new", "side"]);
     let picked = t.run(&[
@@ -620,7 +639,7 @@ fn dry_run_each_history_command_writes_nothing() {
         "--at",
         "0",
         "--asset",
-        "a1",
+        &t.id("a1"),
         "--no-audio",
         "--dur",
         "1s",
@@ -632,12 +651,13 @@ fn dry_run_each_history_command_writes_nothing() {
     let snapshot = |t: &T| (t.branches(true), t.config(), state(&t.run(&["status"])));
     let before = snapshot(&t);
     let pick = picked["txId"].as_str().unwrap();
+    let arch = format!("arch#{}", t.id("br2"));
     let cases: Vec<Vec<&str>> = vec![
         vec!["branch", "new", "fresh"],
         vec!["branch", "new", "fresh", "--from", "main@1"],
         vec!["branch", "rename", "side", "renamed"],
         vec!["branch", "archive", "side"],
-        vec!["branch", "archive", "arch#br2", "--restore"],
+        vec!["branch", "archive", &arch, "--restore"],
         vec!["checkpoint", "cp"],
         vec!["redo"],
         vec!["merge", "side", "--into", "main"],
@@ -681,10 +701,11 @@ fn dry_run_each_history_command_writes_nothing() {
     }
 }
 
-/// Two projects in one server-data both make `br1`: each keeps its own try and default.
+/// Two projects in one server-data both make their first branch (`br1`, each under its own
+/// project's tag): each keeps its own try and default.
 #[test]
 fn tries_are_per_project() {
-    let (server, dir) = setup!("tries_are_per_project");
+    let (server, dir, tag) = setup!("tries_are_per_project");
     let other = server.root.join("film2");
     ok(fin(
         &server.sd,
@@ -692,8 +713,9 @@ fn tries_are_per_project() {
         &["project", "create", "film2", "--name", "Two"],
     ));
     media_av(&other.join("clip.mp4"), 10);
-    ok(fin(&server.sd, &other, &["asset", "add", "clip.mp4"]));
-    let (a, b) = (T(&server, &dir), T(&server, &other));
+    let added = ok(fin(&server.sd, &other, &["asset", "add", "clip.mp4"]));
+    let other_tag = Tag::find(&added, "a");
+    let (a, b) = (T(&server, &dir, &tag), T(&server, &other, &other_tag));
     a.run(&["try", "a-try"]);
     b.run(&["try", "b-try"]);
     let cfg = a.config();
@@ -711,7 +733,7 @@ fn tries_are_per_project() {
     // A's try record and default survived B's keep, and A keeps its own branch.
     let cfg = a.config();
     assert_eq!(cfg["tries"].as_object().unwrap().len(), 1, "{cfg}");
-    assert_eq!(a.clips(&[]), ["c1"]);
+    assert_eq!(a.clips(&[]), a.ids(&["c1"]));
     assert_eq!(a.clips(&["--branch", "main"]), Vec::<String>::new());
     let kept = a.run(&["try", "keep"]);
     assert_eq!(
@@ -719,8 +741,8 @@ fn tries_are_per_project() {
         1,
         "{kept}"
     );
-    assert_eq!(a.clips(&[]), ["c1"]);
-    assert_eq!(b.clips(&[]), ["c1", "c2"]);
+    assert_eq!(a.clips(&[]), a.ids(&["c1"]));
+    assert_eq!(b.clips(&[]), b.ids(&["c1", "c2"]));
     let cfg = a.config();
     assert!(
         cfg["tries"]
@@ -734,8 +756,8 @@ fn tries_are_per_project() {
 
 #[test]
 fn a_stale_default_names_its_source_and_can_be_cleared() {
-    let (server, dir) = setup!("a_stale_default_names_its_source");
-    let t = T(&server, &dir);
+    let (server, dir, tag) = setup!("a_stale_default_names_its_source");
+    let t = T(&server, &dir, &tag);
     t.run(&["try", "scratch"]);
     // The branch goes away behind the file's back: the default now names br99.
     let mut cfg = t.config();
@@ -749,9 +771,10 @@ fn a_stale_default_names_its_source_and_can_be_cleared() {
     cfg["defaultBranch"][&pid] = json!("br99");
     cfg["tries"][&pid] = json!({ "br99": "main" });
     std::fs::write(server.sd.join("fin-config.json"), cfg.to_string()).unwrap();
+    let c1 = t.id("c1");
     for args in [
         &["view"][..],
-        &["clip", "delete", "c1"],
+        &["clip", "delete", &c1],
         &["undo"],
         &["try", "keep"],
     ] {
@@ -770,13 +793,13 @@ fn a_stale_default_names_its_source_and_can_be_cleared() {
     assert_eq!(t.clips(&[]), Vec::<String>::new());
     // The same through `branch default`.
     t.run(&["branch", "new", "x"]);
-    assert_eq!(t.run(&["branch", "default", "x"])["default"], "br2");
-    assert_eq!(t.run(&["branch", "default"])["default"], "br2");
+    assert_eq!(t.run(&["branch", "default", "x"])["default"], t.id("br2"));
+    assert_eq!(t.run(&["branch", "default"])["default"], t.id("br2"));
     assert_eq!(
         t.run(&["--dry-run", "branch", "default", "--clear"])["dryRun"],
         true
     );
-    assert_eq!(t.run(&["branch", "default"])["default"], "br2");
+    assert_eq!(t.run(&["branch", "default"])["default"], t.id("br2"));
     assert_eq!(
         t.run(&["branch", "default", "--clear"])["default"],
         Value::Null
@@ -791,8 +814,8 @@ fn a_stale_default_names_its_source_and_can_be_cleared() {
 
 #[test]
 fn acknowledge_rewind_resolves_branch_names() {
-    let (server, dir) = setup!("acknowledge_rewind_resolves_branch_names");
-    let t = T(&server, &dir);
+    let (server, dir, tag) = setup!("acknowledge_rewind_resolves_branch_names");
+    let t = T(&server, &dir, &tag);
     t.run(&["branch", "new", "side"]);
     let ack = t.run(&[
         "project",
@@ -819,8 +842,8 @@ fn acknowledge_rewind_resolves_branch_names() {
 
 #[test]
 fn undo_refusals_name_the_author_and_seqs_are_refused() {
-    let (server, dir) = setup!("undo_refusals_name_the_author");
-    let t = T(&server, &dir);
+    let (server, dir, tag) = setup!("undo_refusals_name_the_author");
+    let t = T(&server, &dir, &tag);
     let nothing = t.raw(&["undo"]);
     assert_error(&nothing, 3, "NOTHING_TO_UNDO");
     assert_eq!(nothing.json["error"]["details"]["author"], "fin");
@@ -842,8 +865,8 @@ fn undo_refusals_name_the_author_and_seqs_are_refused() {
 
 #[test]
 fn dry_run_with_a_committed_key_is_not_reported_as_dry() {
-    let (server, dir) = setup!("dry_run_with_a_committed_key");
-    let t = T(&server, &dir);
+    let (server, dir, tag) = setup!("dry_run_with_a_committed_key");
+    let t = T(&server, &dir, &tag);
     let first = t.run(&["--idem-key", "ck", "checkpoint", "one"]);
     let again = t.run(&["--idem-key", "ck", "--dry-run", "checkpoint", "one"]);
     assert_eq!(again["rev"], first["rev"], "{again}");
@@ -854,8 +877,8 @@ fn dry_run_with_a_committed_key_is_not_reported_as_dry() {
 
 #[test]
 fn recover_dismiss_of_an_unknown_group_is_not_found() {
-    let (server, dir) = setup!("recover_dismiss_unknown");
-    let t = T(&server, &dir);
+    let (server, dir, tag) = setup!("recover_dismiss_unknown");
+    let t = T(&server, &dir, &tag);
     assert_error(
         &t.raw(&["project", "recover", "--dismiss", "000000000000"]),
         3,
@@ -865,8 +888,8 @@ fn recover_dismiss_of_an_unknown_group_is_not_found() {
 
 #[test]
 fn cli_merge_include_and_up_to() {
-    let (server, dir) = setup!("cli_merge_include_and_up_to");
-    let t = T(&server, &dir);
+    let (server, dir, tag) = setup!("cli_merge_include_and_up_to");
+    let t = T(&server, &dir, &tag);
     t.run(&["branch", "new", "side"]);
     let side = ["--branch", "side"];
     let a = t.insert(&side, "t1");
@@ -889,7 +912,7 @@ fn cli_merge_include_and_up_to() {
     assert_eq!(m["merge"]["merged"], json!([a]), "{m}");
     assert_eq!(m["merge"]["notIncluded"], json!([b, c]), "{m}");
     assert_eq!(m["merge"]["records"], 1);
-    assert_eq!(t.clips(&[]), ["c1"]);
+    assert_eq!(t.clips(&[]), t.ids(&["c1"]));
     // --include takes one id per flag, so the positional after it stays the source;
     // --up-to bounds the source branch: b merges, c stays.
     let m = t.run(&["merge", "--include", &b, "side", "--up-to", &up_to]);
@@ -908,8 +931,8 @@ fn cli_merge_include_and_up_to() {
 /// nothing; run by the user it goes back at the nearest boundary with a `notice`.
 #[test]
 fn undo_with_both_neighbours_gone_by_agent_and_by_user() {
-    let (server, dir) = setup!("undo_with_both_neighbours_gone_by_agent_and_by_user");
-    let t = T(&server, &dir);
+    let (server, dir, tag) = setup!("undo_with_both_neighbours_gone_by_agent_and_by_user");
+    let t = T(&server, &dir, &tag);
     for _ in 0..3 {
         t.insert(&[], "t1");
     }
@@ -920,11 +943,11 @@ fn undo_with_both_neighbours_gone_by_agent_and_by_user() {
     ok(fin_env(
         &server.sd,
         &dir,
-        &["clip", "delete", "c2"],
+        &["clip", "delete", &t.id("c2")],
         &session,
     ));
-    ok(t.as_author("bob", &["clip", "delete", "c1"]));
-    ok(t.as_author("bob", &["clip", "delete", "c3"]));
+    ok(t.as_author("bob", &["clip", "delete", &t.id("c1")]));
+    ok(t.as_author("bob", &["clip", "delete", &t.id("c3")]));
     let refused = fin_env(&server.sd, &dir, &["undo"], &session);
     assert_error(&refused, 4, "CONFLICT");
     let e = &refused.json["error"];
@@ -941,13 +964,13 @@ fn undo_with_both_neighbours_gone_by_agent_and_by_user() {
         done["notice"]
             .as_str()
             .unwrap()
-            .starts_with("relocated: c2"),
+            .starts_with(&format!("relocated: {}", t.id("c2"))),
         "{done}"
     );
-    assert_eq!(t.clips(&[]), ["c2"]);
+    assert_eq!(t.clips(&[]), t.ids(&["c2"]));
     // A clean undo carries the placements and no notice.
     t.insert(&[], "t1");
-    ok(t.as_author("agent", &["clip", "delete", "c2"]));
+    ok(t.as_author("agent", &["clip", "delete", &t.id("c2")]));
     let clean = ok(t.as_author("agent", &["undo"]));
     assert_eq!(clean["placements"][0]["outcome"], "clean", "{clean}");
     assert!(clean.get("notice").is_none(), "{clean}");

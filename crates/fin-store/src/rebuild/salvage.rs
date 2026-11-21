@@ -205,16 +205,23 @@ pub(super) fn run(src: &Path, new: &Connection, now: i64) -> Result<Outcome, Sto
         .unwrap_or(0);
     }
 
-    let (ids, errs) = rows(&c, "ids", "kind, next", |r| {
-        Ok((r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
+    // The id counters of every namespace (spec 4 §4.9.1): never lowered by a salvage.
+    let (ids, errs) = rows(&c, "id_counters", "tag, kind, next", |r| {
+        Ok((
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, i64>(3)?,
+        ))
     });
-    out.errors
-        .extend(errs.into_iter().map(|e| format!("{name}: ids: {e}")));
-    for (kind, next) in ids {
+    out.errors.extend(
+        errs.into_iter()
+            .map(|e| format!("{name}: id_counters: {e}")),
+    );
+    for (tag, kind, next) in ids {
         new.execute(
-            "INSERT INTO ids (kind, next) VALUES (?1, ?2)
-             ON CONFLICT(kind) DO UPDATE SET next = MAX(next, excluded.next)",
-            params![kind, next],
+            "INSERT INTO id_counters (tag, kind, next) VALUES (?1, ?2, ?3)
+             ON CONFLICT(tag, kind) DO UPDATE SET next = MAX(next, excluded.next)",
+            params![tag, kind, next],
         )?;
     }
 

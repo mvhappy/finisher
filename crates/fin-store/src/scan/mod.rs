@@ -322,11 +322,9 @@ pub(crate) fn refresh_listing(dir: &Path) -> Option<PathBuf> {
     (created && (keep_probe() || fs::remove_file(&path).is_err())).then_some(path)
 }
 
-/// `main` or `br<digits>` (spec §3.3).
+/// `main` or `br<digits>`, optionally `_<tag>` (spec §3.3, §4.9.1).
 pub(crate) fn valid_branch(b: &str) -> bool {
-    b == "main"
-        || b.strip_prefix("br")
-            .is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
+    b == "main" || fin_core::branch::id_number(b).is_some()
 }
 
 /// The directory's entries with their `DirEntry::metadata()` (symlinks are not followed),

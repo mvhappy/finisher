@@ -62,6 +62,7 @@ interface Project {
   readonly dir: string;
   readonly id: string;
   readonly media: string;
+  readonly asset: string;
   /** The model's fingerprint of `a1`. */
   readonly fingerprint: string;
 }
@@ -79,10 +80,10 @@ async function project(serverData: string, o: { size?: [number, number] } = {}):
   const ops: unknown[] = [
     { op: "timeline.set", timeline: "tl1", path: "resolution", value: o.size ?? [160, 90] },
     { op: "asset.add", id: "$a1", path: media, duration: "1/2", video: { width: 160, height: 90, rate: "30" }, fingerprint },
-    { op: "clip.insert", id: "$c1", track: "t1", at: "0", asset: "a1", sourceIn: "0", duration: "1/2" },
+    { op: "clip.insert", id: "$c1", track: "t1", at: "0", asset: "$a1", sourceIn: "0", duration: "1/2" },
   ];
-  await engine.commit(tx("t1", 0, ops));
-  return { engine, dir, id: engine.projectId, media, fingerprint };
+  const added = JSON.parse(await engine.commit(tx("t1", 0, ops))) as { bindings: Record<string, string> };
+  return { engine, dir, id: engine.projectId, media, fingerprint, asset: added.bindings.$a1! };
 }
 
 interface Fired {
@@ -215,7 +216,7 @@ describe("refusals (Decision 9)", () => {
     expect(both.code).toBe("EXPORT_DESTINATION");
     const all = (both.details as { refusals: FinError[] }).refusals;
     expect(all.map((r) => r.code)).toEqual(["EXPORT_DESTINATION", "ORIGINALS_MISSING"]);
-    expect(all[1]!.details).toMatchObject({ assets: [{ asset: "a1", reason: "missing", proxy: true }] });
+    expect(all[1]!.details).toMatchObject({ assets: [{ asset: s.p.asset, reason: "missing", proxy: true }] });
     expect(all[1]!.message).toContain("never uses a proxy");
     // O4: the cache is asked by the fingerprint the model holds at the rev the facts were read at.
     expect(s.asked).toEqual([s.p.fingerprint]);
