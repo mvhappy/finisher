@@ -1,13 +1,17 @@
 //! A scripted DXGI/D3D11 video fake for `d3d11va`'s device logic (6B-2 Task 11), on every OS:
 //! adapters with listed decoder profiles and formats, decoder configs up to a size, WARP's
 //! refusal, an event query that completes, never completes or loses the device, and a staging
-//! texture with a padded pitch filled with [`sample`]'s pattern. Every question asked is logged
-//! ([`Query`]). The device is `Send`, as the `windows` crate's D3D11 interfaces are.
+//! texture with a padded pitch filled with [`sample`]'s pattern; the decoder's calls (Task 12):
+//! `DecoderBeginFrame` answering `E_PENDING` a scripted number of times (or for good),
+//! decoder buffers of a scripted size, a device lost at submission. Every question asked is
+//! logged ([`Query`]), each submission with its bytes. The device is `Send`, as the `windows`
+//! crate's D3D11 interfaces are.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
 use fin_core::CoreError;
 
+use crate::d3d11va::dxva::BufferKind;
 use crate::d3d11va::{
     AdapterInfo, ArrayPlan, DXVA_NO_ENCRYPT, DecoderConfigDesc, DeviceHost, Guid, Mapped,
     VideoDevice, hr_error,
@@ -25,6 +29,13 @@ pub enum Query {
     DropArray(u64),
     CopyOut(u64, u32),
     Map(u64),
+    /// `CreateVideoDecoder`: the plan and the config's index.
+    CreateDecoder(u64, ArrayPlan, u32),
+    /// `DecoderBeginFrame` into a slice (also each `E_PENDING`).
+    BeginFrame(u64, u32),
+    /// `SubmitDecoderBuffers`: each buffer's type and bytes.
+    Submit(u64, Vec<(BufferKind, Vec<u8>)>),
+    EndFrame(u64),
 }
 
 impl Query {
@@ -48,6 +59,12 @@ pub struct FakeAdapter {
     pub refuses_video: bool,
     pub copy_never_done: bool,
     pub removed_on_copy: bool,
+    /// `DecoderBeginFrame` answers `E_PENDING` this many times before it starts a frame
+    /// (`u32::MAX`: for good).
+    pub pending_begins: u32,
+    /// What `GetDecoderBuffer` gives, in bytes, per buffer.
+    pub buffer_size: usize,
+    pub removed_on_submit: bool,
 }
 
 impl FakeAdapter {
@@ -72,6 +89,9 @@ impl FakeAdapter {
             refuses_video: false,
             copy_never_done: false,
             removed_on_copy: false,
+            pending_begins: 0,
+            buffer_size: 4 << 20,
+            removed_on_submit: false,
         }
     }
 
@@ -105,6 +125,21 @@ impl FakeAdapter {
 
     pub fn removed_on_copy(mut self) -> FakeAdapter {
         self.removed_on_copy = true;
+        self
+    }
+
+    pub fn pending_begins(mut self, n: u32) -> FakeAdapter {
+        self.pending_begins = n;
+        self
+    }
+
+    pub fn buffer_size(mut self, bytes: usize) -> FakeAdapter {
+        self.buffer_size = bytes;
+        self
+    }
+
+    pub fn removed_on_submit(mut self) -> FakeAdapter {
+        self.removed_on_submit = true;
         self
     }
 }
@@ -168,6 +203,22 @@ impl FakeHost {
     pub fn live_arrays(&self) -> usize {
         with(&self.state, |s| s.live)
     }
+
+    /// Every submission's buffers, in order.
+    pub fn submissions(&self) -> Vec<Vec<(BufferKind, Vec<u8>)>> {
+        submissions(&self.state)
+    }
+}
+
+fn submissions(s: &Shared) -> Vec<Vec<(BufferKind, Vec<u8>)>> {
+    with(s, |s| {
+        (s.log.iter())
+            .filter_map(|q| match q {
+                Query::Submit(_, b) => Some(b.clone()),
+                _ => None,
+            })
+            .collect()
+    })
 }
 
 impl DeviceHost for FakeHost {
@@ -184,12 +235,8 @@ impl DeviceHost for FakeHost {
     fn open(&self, luid: u64) -> Result<Option<FakeDevice>, CoreError> {
         with(&self.state, |s| s.log.push(Query::Open(luid)));
         let a = self.adapters.iter().find(|a| a.info.luid == luid);
-        Ok(a.filter(|a| !a.refuses_video).map(|a| FakeDevice {
-            adapter: a.clone(),
-            state: self.state.clone(),
-            array: None,
-            polls: 0,
-        }))
+        Ok(a.filter(|a| !a.refuses_video)
+            .map(|a| FakeDevice::on(a.clone(), self.state.clone())))
     }
 }
 
@@ -199,17 +246,33 @@ pub struct FakeDevice {
     state: Shared,
     array: Option<ArrayPlan>,
     polls: u32,
+    decoder: bool,
+    pending: u32,
+    /// A frame is begun.
+    frame: bool,
 }
 
 impl FakeDevice {
-    /// A device outside any host (its own log).
-    pub fn standalone(adapter: FakeAdapter) -> FakeDevice {
+    fn on(adapter: FakeAdapter, state: Shared) -> FakeDevice {
         FakeDevice {
+            pending: adapter.pending_begins,
             adapter,
-            state: Shared::default(),
+            state,
             array: None,
             polls: 0,
+            decoder: false,
+            frame: false,
         }
+    }
+
+    /// A device outside any host (its own log).
+    pub fn standalone(adapter: FakeAdapter) -> FakeDevice {
+        FakeDevice::on(adapter, Shared::default())
+    }
+
+    /// Every submission's buffers on this device's log, in order.
+    pub fn submissions(&self) -> Vec<Vec<(BufferKind, Vec<u8>)>> {
+        submissions(&self.state)
     }
 
     fn luid(&self) -> u64 {
@@ -304,6 +367,7 @@ impl VideoDevice for FakeDevice {
 
     fn drop_array(&mut self) {
         self.log(Query::DropArray(self.luid()));
+        self.decoder = false;
         if self.array.take().is_some() {
             with(&self.state, |s| s.live -= 1);
         }
@@ -347,6 +411,64 @@ impl VideoDevice for FakeDevice {
     fn removed(&mut self) -> Option<CoreError> {
         None
     }
+
+    fn create_decoder(
+        &mut self,
+        plan: &ArrayPlan,
+        config: &DecoderConfigDesc,
+    ) -> Result<(), CoreError> {
+        self.log(Query::CreateDecoder(self.luid(), *plan, config.index));
+        if self.array != Some(*plan) {
+            return Err(fake_error("CreateVideoDecoder without its array"));
+        }
+        self.decoder = true;
+        Ok(())
+    }
+
+    fn begin_frame(&mut self, slice: u32) -> Result<bool, CoreError> {
+        self.log(Query::BeginFrame(self.luid(), slice));
+        let count = self.array.map_or(0, |p| p.count);
+        if !self.decoder || self.frame || slice as usize >= count {
+            return Err(fake_error("DecoderBeginFrame out of order"));
+        }
+        if self.pending > 0 {
+            self.pending = self.pending.saturating_sub(u32::from(self.pending != u32::MAX));
+            return Ok(false);
+        }
+        self.pending = self.adapter.pending_begins;
+        self.frame = true;
+        Ok(true)
+    }
+
+    fn submit_buffers(&mut self, buffers: &[(BufferKind, &[u8])]) -> Result<(), CoreError> {
+        if !self.frame {
+            return Err(fake_error("SubmitDecoderBuffers outside a frame"));
+        }
+        if self.adapter.removed_on_submit {
+            return Err(hr_error(0x887A_0005_u32 as i32, "SubmitDecoderBuffers"));
+        }
+        if let Some((k, b)) = buffers.iter().find(|(_, b)| b.len() > self.adapter.buffer_size) {
+            return Err(fake_error(&format!("{k:?} of {} bytes does not fit", b.len())));
+        }
+        let owned = buffers.iter().map(|(k, b)| (*k, b.to_vec())).collect();
+        self.log(Query::Submit(self.luid(), owned));
+        Ok(())
+    }
+
+    fn end_frame(&mut self) -> Result<(), CoreError> {
+        self.log(Query::EndFrame(self.luid()));
+        if !std::mem::take(&mut self.frame) {
+            return Err(fake_error("DecoderEndFrame without a frame"));
+        }
+        Ok(())
+    }
+}
+
+/// A call the real driver would refuse (E_INVALIDARG).
+fn fake_error(what: &str) -> CoreError {
+    let mut e = hr_error(0x8007_0057_u32 as i32, "fake");
+    e.details["fake"] = serde_json::json!(what);
+    e
 }
 
 impl FakeDevice {

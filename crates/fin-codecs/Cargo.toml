@@ -53,6 +53,9 @@ windows = { workspace = true }
 blake3 = "1"
 # The libvpx test vectors' SHA-1 sums (tests/vp9_vectors.rs; libvpx's own test-data.sha1 is SHA-1).
 sha1 = "0.10"
+# The libvpx vectors' per-frame MD5s, the VP9 T3 reference of the Windows D3D11VA rows
+# (tests/d3d11va_decode/hardware.rs; libvpx's `.md5` files are MD5).
+md-5 = "0.10"
 # Test signals and analysis only: `fin-codecs` never links `fin-audio` (6C Global Constraints).
 fin-audio = { path = "../fin-audio", features = ["testing"] }
 fin-codecs = { path = ".", features = ["testing"] }

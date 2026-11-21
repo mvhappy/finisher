@@ -1,5 +1,6 @@
 //! The DXGI and D3D11 video calls behind `d3d11va`'s [`super::DeviceHost`] and
-//! [`super::VideoDevice`] (Windows only): the only `unsafe` of `d3d11va`
+//! [`super::VideoDevice`] (Windows only), the decoder's calls among them: the only `unsafe` of
+//! `d3d11va`
 //! (`#[allow(unsafe_code)]` on this module in `d3d11va/mod.rs`; every block carries a
 //! `// SAFETY:` comment). Adapters and device creation are 6B-1's (`mf::sys::d3d`), reused
 //! through its `video_device` entry.
@@ -7,6 +8,7 @@
 //! Written against the `windows` 0.62 crate and checked with `cargo check` for Windows; the
 //! Windows GPU bench runs its rows (`tests/d3d11va_device.rs`, `FIN_REQUIRE_D3D11VA=1`).
 
+mod decoder;
 mod device;
 
 pub use device::{SysDevice, SysHost};

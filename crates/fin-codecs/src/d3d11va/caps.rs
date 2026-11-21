@@ -132,8 +132,16 @@ pub(crate) fn format_name<S: serde::Serializer>(
 
 /// What one device decodes, in [`DxvaProfile::ALL`]'s order (8-bit before 10-bit).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct D3d11vaCaps {
     pub rows: Vec<CapsRow>,
+    /// Its VP9 decoder predicts from references of another size (the VP9 machine's
+    /// `Vp9Options::ref_scaling`, Task 12). DXVA VP9 passes every slot's coded size
+    /// (`ref_frame_coded_width/height`) for VP9's normative reference scaling and has no query
+    /// for it, so every device with a VP9 row answers yes (bench-proven on the AMD RDNA4 dGPU
+    /// and iGPU, plan revision 5); a driver that fails it fails the probe's fixtures (Task 13),
+    /// which can clear it.
+    pub vp9_ref_scaling: bool,
 }
 
 /// The rows a profile can give: (bit depth, surface format). VP9 profile 2 decodes to P010
@@ -173,7 +181,11 @@ impl D3d11vaCaps {
                 }
             }
         }
-        Ok(D3d11vaCaps { rows })
+        let vp9_ref_scaling = rows.iter().any(|r| r.codec == VideoCodec::Vp9);
+        Ok(D3d11vaCaps {
+            rows,
+            vp9_ref_scaling,
+        })
     }
 
     /// The profile and surface format `codec` at `bit_depth` would decode through, if any

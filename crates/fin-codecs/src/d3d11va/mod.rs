@@ -1,5 +1,6 @@
 //! D3D11VA, Finisher's stateless hardware decoding on Windows for **VP9 and AV1 only** (6B-2
-//! plan Batch W; OD1, OD15). Task 11: the device, its capabilities and surfaces.
+//! plan Batch W; OD1, OD15). Task 11: the device, its capabilities and surfaces; Task 12: the
+//! decoder.
 //!
 //! - `adapter`: which adapter decodes (Decision 10: the pinned one when it lists the profile,
 //!   else another GPU, noted; the `FIN_D3D11VA_ADAPTER` override; WARP refuses a video device);
@@ -7,6 +8,8 @@
 //!   the unencrypted raw-bitstream config (Decision 5, revision 5);
 //! - `surfaces`: the texture-array pool's bounds and sizes (Decision 8);
 //! - `download`: the staging copy under a deadline shorter than the session's (Decisions 8, 9);
+//! - `dxva` (portable, no `unsafe`): the DXVA VP9 and AV1 buffers filled from `PictureDesc`s;
+//! - `decode`: the `StatelessBackend` over a device and the `d3d11va` `DecoderBackend`;
 //! - `sys` (Windows only, the module's only `unsafe`): DXGI and the D3D11 video device.
 //!
 //! The logic runs over two small traits, [`DeviceHost`] and [`VideoDevice`], so it is compiled
@@ -25,10 +28,13 @@ use serde_json::json;
 use crate::frame::DecodedFrame;
 use crate::session_decode::device_removed;
 use crate::stateless::{SurfaceFormat, SurfaceId};
+use dxva::BufferKind;
 
 mod adapter;
 mod caps;
+mod decode;
 mod download;
+pub mod dxva;
 mod surfaces;
 #[cfg(windows)]
 #[allow(unsafe_code)]
@@ -41,6 +47,7 @@ pub use caps::{
     CapsRow, D3d11vaCaps, DXVA_NO_ENCRYPT, DecoderConfigDesc, DxvaProfile, Guid, PROBE_SIZE,
     choose_config,
 };
+pub use decode::{D3d11vaBackend, D3d11vaDecoderBackend, open_local};
 pub use download::download_deadline;
 pub use surfaces::{ArrayPlan, alignment, max_surfaces, plan};
 #[cfg(windows)]
@@ -110,6 +117,21 @@ pub trait VideoDevice {
     fn read_staging(&mut self, read: &mut dyn FnMut(&Mapped<'_>)) -> Result<(), CoreError>;
     /// The device's removal, typed ([`hr_error`]), or `None` while it is fine.
     fn removed(&mut self) -> Option<CoreError>;
+    /// `CreateVideoDecoder` for `plan`'s profile, format and picture size with `config`, after
+    /// [`Self::create_array`]; [`Self::drop_array`] drops it too.
+    fn create_decoder(
+        &mut self,
+        plan: &ArrayPlan,
+        config: &DecoderConfigDesc,
+    ) -> Result<(), CoreError>;
+    /// `DecoderBeginFrame` into slice `slice`'s output view: `Ok(false)` while the driver
+    /// answers `E_PENDING` (its surfaces busy; the caller retries under its deadline).
+    fn begin_frame(&mut self, slice: u32) -> Result<bool, CoreError>;
+    /// Each buffer through `GetDecoderBuffer` (refused when it does not fit), a copy and
+    /// `ReleaseDecoderBuffer`, then one `SubmitDecoderBuffers` of them all.
+    fn submit_buffers(&mut self, buffers: &[(BufferKind, &[u8])]) -> Result<(), CoreError>;
+    /// `DecoderEndFrame`.
+    fn end_frame(&mut self) -> Result<(), CoreError>;
 }
 
 /// DXGI's device-lost codes (`DXGI_ERROR_DEVICE_REMOVED`, `_HUNG`, `_RESET`,
@@ -224,9 +246,43 @@ impl<D: VideoDevice> D3d11va<D> {
             self.device.drop_array();
         }
         self.device.create_array(&plan)?;
+        if let Err(e) = self.device.create_decoder(&plan, &config) {
+            self.device.drop_array();
+            return Err(e);
+        }
         self.array = Some(plan);
         self.config = Some(config);
         Ok((0..count as u32).map(SurfaceId).collect())
+    }
+
+    /// The array's plan, or `DECODE_FAILED` before any allocation.
+    fn plan(&self) -> Result<ArrayPlan, CoreError> {
+        self.array.ok_or_else(|| {
+            CoreError::new("DECODE_FAILED", "no decoder surfaces")
+                .with_details(json!({ "backend": BACKEND }))
+        })
+    }
+
+    /// Begins a picture into surface `s`, retrying `E_PENDING` until `deadline` (then
+    /// `GPU_UNAVAILABLE {reason: stalled}`, the session's hang path).
+    pub fn begin_frame(&mut self, s: SurfaceId, deadline: Duration) -> Result<(), CoreError> {
+        let plan = self.plan()?;
+        if s.0 as usize >= plan.count {
+            return Err(CoreError::new("DECODE_FAILED", "the surface is not in the array")
+                .with_details(json!({ "backend": BACKEND, "surface": s.0, "count": plan.count })));
+        }
+        download::wait(deadline, || self.device.begin_frame(s.0))
+    }
+
+    /// Submits one picture's buffers.
+    pub fn submit(&mut self, buffers: &[(BufferKind, &[u8])]) -> Result<(), CoreError> {
+        self.plan()?;
+        self.device.submit_buffers(buffers)
+    }
+
+    /// Ends the picture begun.
+    pub fn end_frame(&mut self) -> Result<(), CoreError> {
+        self.device.end_frame()
     }
 
     /// Copies surface `s` out as a picture of `size` under `deadline`, which the caller makes

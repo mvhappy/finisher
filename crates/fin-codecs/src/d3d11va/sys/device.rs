@@ -1,6 +1,6 @@
 //! DXGI's adapters and one D3D11 video device: profiles, formats and configs; the
-//! decoder-bound texture array with its output views; the staging copy, its event query and
-//! the mapping.
+//! decoder-bound texture array with its output views and the decoder made for it
+//! (`decoder.rs`); the staging copy, its event query and the mapping.
 //!
 //! A `SysDevice` is used from one thread (its session's); its device is made without
 //! multithread protection, unlike Media Foundation's.
@@ -12,7 +12,8 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING, D3D11_VDOV_DIMENSION_TEXTURE2D,
     D3D11_VIDEO_DECODER_CONFIG, D3D11_VIDEO_DECODER_DESC, D3D11_VIDEO_DECODER_OUTPUT_VIEW_DESC,
     D3D11_VIDEO_DECODER_OUTPUT_VIEW_DESC_0, ID3D11Device, ID3D11DeviceContext, ID3D11Query,
-    ID3D11Texture2D, ID3D11VideoDecoderOutputView, ID3D11VideoDevice,
+    ID3D11Texture2D, ID3D11VideoContext, ID3D11VideoDecoder, ID3D11VideoDecoderOutputView,
+    ID3D11VideoDevice,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT, DXGI_FORMAT_NV12, DXGI_FORMAT_P010, DXGI_SAMPLE_DESC,
@@ -22,10 +23,12 @@ use windows::core::{BOOL, GUID, Interface};
 
 use fin_core::CoreError;
 
+use super::super::dxva::BufferKind;
 use super::super::{
     AdapterInfo, ArrayPlan, DecoderConfigDesc, DeviceHost, Guid, Mapped, VideoDevice, device_lost,
     hr_error,
 };
+use super::decoder;
 use crate::mf::sys as mfsys;
 use crate::stateless::SurfaceFormat;
 
@@ -77,11 +80,18 @@ impl DeviceHost for SysHost {
             Err(e) if e.code() == E_NOINTERFACE => return Ok(None),
             Err(e) => return Err(err(e, "QueryInterface(ID3D11VideoDevice)")),
         };
+        let video_context: ID3D11VideoContext = match context.cast() {
+            Ok(v) => v,
+            Err(e) if e.code() == E_NOINTERFACE => return Ok(None),
+            Err(e) => return Err(err(e, "QueryInterface(ID3D11VideoContext)")),
+        };
         Ok(Some(SysDevice {
             device,
             context,
             video,
+            video_context,
             array: None,
+            decoder: None,
             query: None,
         }))
     }
@@ -90,8 +100,7 @@ impl DeviceHost for SysHost {
 /// The texture array, a decoder output view per slice, and the one-slice staging texture.
 struct Array {
     texture: ID3D11Texture2D,
-    // Read by Task 12's DecoderBeginFrame (the slice's output view).
-    #[allow(dead_code)]
+    /// `DecoderBeginFrame`'s target per slice.
     views: Vec<ID3D11VideoDecoderOutputView>,
     staging: ID3D11Texture2D,
     plan: ArrayPlan,
@@ -103,7 +112,10 @@ pub struct SysDevice {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
     video: ID3D11VideoDevice,
+    video_context: ID3D11VideoContext,
     array: Option<Array>,
+    /// The decoder made for the array.
+    decoder: Option<ID3D11VideoDecoder>,
     query: Option<ID3D11Query>,
 }
 
@@ -120,8 +132,7 @@ impl SysDevice {
         t.ok_or_else(|| hr_error(windows::Win32::Foundation::E_POINTER.0, call))
     }
 
-    /// The raw config `index` of a decoder described by `desc` (Task 12 makes its decoder with
-    /// it).
+    /// The raw config `index` of a decoder described by `desc` (the decoder is made with it).
     pub(crate) fn decoder_config(
         &self,
         desc: &D3D11_VIDEO_DECODER_DESC,
@@ -267,6 +278,7 @@ impl VideoDevice for SysDevice {
     }
 
     fn create_array(&mut self, plan: &ArrayPlan) -> Result<(), CoreError> {
+        self.decoder = None;
         self.array = None;
         let desc = D3D11_TEXTURE2D_DESC {
             Width: plan.width,
@@ -333,6 +345,7 @@ impl VideoDevice for SysDevice {
     }
 
     fn drop_array(&mut self) {
+        self.decoder = None;
         self.array = None;
     }
 
@@ -418,5 +431,43 @@ impl VideoDevice for SysDevice {
         unsafe { self.device.GetDeviceRemovedReason() }
             .err()
             .map(|e| err(e, "GetDeviceRemovedReason"))
+    }
+
+    fn create_decoder(
+        &mut self,
+        plan: &ArrayPlan,
+        config: &DecoderConfigDesc,
+    ) -> Result<(), CoreError> {
+        self.decoder = None;
+        let desc = D3D11_VIDEO_DECODER_DESC {
+            Guid: GUID::from_u128(plan.profile.guid().0),
+            SampleWidth: plan.visible.0,
+            SampleHeight: plan.visible.1,
+            OutputFormat: dxgi(plan.format),
+        };
+        let raw = self.decoder_config(&desc, config.index)?;
+        self.decoder = Some(decoder::create(&self.video, &desc, &raw)?);
+        Ok(())
+    }
+
+    fn begin_frame(&mut self, slice: u32) -> Result<bool, CoreError> {
+        let (Some(dec), Some(a)) = (self.decoder.as_ref(), self.array.as_ref()) else {
+            return Err(CoreError::new("DECODE_FAILED", "no decoder"));
+        };
+        let view = a
+            .views
+            .get(slice as usize)
+            .ok_or_else(|| CoreError::new("DECODE_FAILED", "the surface is not in the array"))?;
+        decoder::begin(&self.video_context, dec, view)
+    }
+
+    fn submit_buffers(&mut self, buffers: &[(BufferKind, &[u8])]) -> Result<(), CoreError> {
+        let dec = (self.decoder.as_ref()).ok_or_else(|| CoreError::new("DECODE_FAILED", "no decoder"))?;
+        decoder::submit(&self.video_context, dec, buffers)
+    }
+
+    fn end_frame(&mut self) -> Result<(), CoreError> {
+        let dec = (self.decoder.as_ref()).ok_or_else(|| CoreError::new("DECODE_FAILED", "no decoder"))?;
+        decoder::end(&self.video_context, dec)
     }
 }
