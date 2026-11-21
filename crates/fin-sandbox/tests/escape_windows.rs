@@ -64,7 +64,10 @@ fn tree() -> Tree {
     for (f, text) in [
         ("data/auth/local.key", "key"),
         ("data/control.db", "db"),
-        ("data/secret-material-folder/identity-private-key.pem", "pem"),
+        (
+            "data/secret-material-folder/identity-private-key.pem",
+            "pem",
+        ),
         ("data/agents/s1/credential.json", "s1"),
         ("data/agents/s2/credential.json", "s2"),
         ("data/agents/s2/tmp/note", "note"),
@@ -153,7 +156,7 @@ impl Contained {
                     plan::worker(&spawn_grants::worker_input(&req, &sd).unwrap(), &req.family)
                 }
                 Profile::Plugin => {
-                    plan::plugin(&spawn_grants::plugin_input(&req, &sd, &t.p("home")).unwrap())
+                    plan::plugin(&spawn_grants::plugin_input(&req, &sd, &t.p("home"), &[]).unwrap())
                 }
             }
             .unwrap(),
@@ -414,13 +417,29 @@ fn s8_refused(
     // by someone outside, as a project file could be). The secret's folder through either is
     // refused; a junction to a granted folder (the control) reads.
     let secret_dir = t.p(secrets[0]).parent().unwrap().to_path_buf();
-    let secret_name = t.p(secrets[0]).file_name().unwrap().to_string_lossy().into_owned();
+    let secret_name = t
+        .p(secrets[0])
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
     let gdir = t.p(gfile).parent().unwrap().to_path_buf();
-    let gname = t.p(gfile).file_name().unwrap().to_string_lossy().into_owned();
+    let gname = t
+        .p(gfile)
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
     let own_ok = writable.join("j-granted");
-    ok(&c.run(&["junction", &s(&own_ok), &s(&gdir)]), "own junction to a granted folder");
+    ok(
+        &c.run(&["junction", &s(&own_ok), &s(&gdir)]),
+        "own junction to a granted folder",
+    );
     assert_eq!(
-        ok(&c.run(&["read", &s(&own_ok.join(gname.as_str()))]), "read through it"),
+        ok(
+            &c.run(&["read", &s(&own_ok.join(gname.as_str()))]),
+            "read through it"
+        ),
         gtext
     );
     let own = writable.join("j-secret");
@@ -430,7 +449,10 @@ fn s8_refused(
             &c.run(&["read", &s(&own.join(secret_name.as_str()))]),
             "read through its own junction",
         );
-        denied(&c.run(&["list", &s(&own)]), "listing through its own junction");
+        denied(
+            &c.run(&["list", &s(&own)]),
+            "listing through its own junction",
+        );
     } else {
         eprintln!("NOTE: the container could not make a junction to the secret's folder: {made}");
     }
@@ -447,7 +469,10 @@ fn s8_refused(
         "read through a planted junction",
     );
     denied(
-        &c.run(&["read", &format!(r"\\?\{}", s(&planted.join(secret_name.as_str())))]),
+        &c.run(&[
+            "read",
+            &format!(r"\\?\{}", s(&planted.join(secret_name.as_str()))),
+        ]),
         "\\\\?\\ read through a planted junction",
     );
 }
@@ -480,7 +505,10 @@ fn no_network(run: &dyn Fn(&[&str]) -> Value) {
         v6.set_nonblocking(true).unwrap();
         let a = v6.local_addr().unwrap().to_string();
         refused(&run(&["connect", &a]), "IPv6 loopback connect");
-        assert!(v6.accept().is_err(), "a connection reached the IPv6 listener");
+        assert!(
+            v6.accept().is_err(),
+            "a connection reached the IPv6 listener"
+        );
     }
     assert!(
         l.accept().is_err(),
@@ -490,10 +518,17 @@ fn no_network(run: &dyn Fn(&[&str]) -> Value) {
         Some(ip) => {
             let a = SocketAddr::new(ip, port).to_string();
             let control = unconfined(&["connect", &a]);
-            assert_eq!(control["error"].as_i64(), Some(WSAECONNREFUSED), "{control}");
+            assert_eq!(
+                control["error"].as_i64(),
+                Some(WSAECONNREFUSED),
+                "{control}"
+            );
             let e = refused(&run(&["connect", &a]), "LAN connect");
             // The port refuses every connection; the container must not even reach it.
-            assert_ne!(e, WSAECONNREFUSED, "the container reached the host's LAN address");
+            assert_ne!(
+                e, WSAECONNREFUSED,
+                "the container reached the host's LAN address"
+            );
         }
         None => eprintln!("NOTE: no LAN address on this host: the LAN attempt is not made"),
     }
@@ -514,7 +549,10 @@ fn plugin_cannot_read_server_data() {
     let c = plugin(&t);
     // Control: its call's input and its package.
     assert_eq!(
-        ok(&c.run(&["read", &s(&t.p("data/jobs/c1/in/request.json"))]), "in"),
+        ok(
+            &c.run(&["read", &s(&t.p("data/jobs/c1/in/request.json"))]),
+            "in"
+        ),
         "{}"
     );
     ok(
@@ -576,7 +614,10 @@ fn plugin_is_denied_credential_manager() {
     let planted = format!("{name}-from-container");
     let _cleanup = Credential::new(planted.clone());
     // Control: the user's own process reads it.
-    assert_eq!(ok(&unconfined(&["cred-read", &cred.0]), "unconfined read"), 6);
+    assert_eq!(
+        ok(&unconfined(&["cred-read", &cred.0]), "unconfined read"),
+        6
+    );
     refused(&c.run(&["cred-read", &cred.0]), "Credential Manager read");
     let listed = c.run(&["cred-list"]);
     if let Some(names) = listed["ok"].as_array() {
@@ -627,7 +668,11 @@ fn worker_second_process_is_refused_by_the_job() {
     // Control: the same op unconfined starts the child.
     assert_eq!(ok(&unconfined(&["spawn", PROBE]), "unconfined spawn"), 0);
     let v = c.run(&["spawn", PROBE]);
-    assert_eq!(refused(&v, "a second process"), ERROR_NOT_ENOUGH_QUOTA, "{v}");
+    assert_eq!(
+        refused(&v, "a second process"),
+        ERROR_NOT_ENOUGH_QUOTA,
+        "{v}"
+    );
     // Nor through the shell or another image.
     let cmd = std::env::var("ComSpec").unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".into());
     assert_eq!(
