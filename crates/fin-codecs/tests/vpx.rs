@@ -3,8 +3,9 @@
 //! is `DECODE_FAILED`, more threads give the same pictures as one, `FrameReader` seeks, and a
 //! vector re-muxed into MP4 and into WebM by the test decodes in exactly its frame order. The
 //! hostile-input rows (the 6B-2 Batch C review) write their packets with `testing::vp9`: a
-//! picture over `max_pixels` in any frame of a packet, a 12-bit or 4:4:4 frame anywhere in a
-//! superframe, a corrupt superframe index, and a flush that must forget the references.
+//! picture over `max_pixels` in any frame of a packet (an inter frame's too, written out or a
+//! reference's), a 12-bit or 4:4:4 frame anywhere in a superframe, a corrupt superframe index, a
+//! frame after the first with no index, and a flush that must forget the references.
 //! libvpx is built for Linux x86_64 only (aarch64 is gated off until it can be built and tested).
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
@@ -12,8 +13,8 @@ use std::io::Cursor;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use fin_codecs::testing::vp9;
-use fin_codecs::vpx::LibvpxBackend;
+use fin_codecs::testing::vp9::{self, InterSize};
+use fin_codecs::vpx::{LibvpxBackend, VpxDecoder};
 use fin_codecs::{
     DecodeThreads, DecodedFrame, DecoderBackend, DecoderConfig, FrameReader, ProbeResult,
     VideoDecoder, open_decoder,
@@ -204,27 +205,35 @@ fn truncated_frame_is_decode_failed() {
     assert_eq!(dec.send(&[], 9).unwrap_err().code, "DECODE_FAILED");
 }
 
-/// A superframe index whose first size runs past the packet is libvpx's corrupt frame.
+/// A superframe index libvpx refuses (a marker without its twin, a size past the packet) or
+/// one whose sizes reach into the index (which libvpx takes, checking sizes against the whole
+/// packet) is refused before libvpx sees the packet: no frame the header check did not read
+/// decodes.
 #[test]
-fn corrupt_superframe_index_is_decode_failed() {
-    let (track, pk) = packets("vp90-2-03-deltaq.webm");
+fn corrupt_superframe_index_is_refused_before_libvpx() {
+    let (_, pk) = packets("vp90-2-03-deltaq.webm");
     let key = &pk[0];
     assert_ne!(
         key.last().unwrap() & 0xe0,
         0xc0,
         "the keyframe is no superframe"
     );
-    let mut sf = vp9::superframe(&[key, key]);
+    let sf = vp9::superframe(&[key, key]);
     // The index: marker, two 4-byte sizes, marker.
     let n = sf.len();
-    sf[n - 9..n - 5].copy_from_slice(&(2 * n as u32).to_le_bytes());
-    let e = open(&track, DecodeThreads::SINGLE)
-        .send(&sf, 0)
-        .unwrap_err();
-    assert_eq!(e.code, "DECODE_FAILED", "{e:?}");
-    assert_eq!(e.details["name"], "corruptFrame", "{e:?}");
-    let detail = e.details["detail"].as_str().unwrap_or_default();
-    assert!(detail.contains("index"), "{e:?}");
+    let mut past = sf.clone();
+    past[n - 9..n - 5].copy_from_slice(&(2 * n as u32).to_le_bytes());
+    let mut into = sf.clone();
+    into[n - 5..n - 1].copy_from_slice(&(key.len() as u32 + 4).to_le_bytes());
+    let lone = [key.as_slice(), &[0xc0]].concat();
+    for (what, p) in [("past", past), ("into", into), ("lone", lone)] {
+        let mut d = VpxDecoder::new(DecodeThreads::SINGLE, 1 << 20).unwrap();
+        let e = d.send(&p, 0).unwrap_err();
+        assert_eq!(e.code, "DECODE_FAILED", "{what}: {e:?}");
+        assert_eq!(e.details["reason"], "superframeIndex", "{what}: {e:?}");
+        assert_eq!(e.details["backend"], "libvpx", "{what}: {e:?}");
+        assert_eq!(d.libvpx_calls(), 0, "{what}: libvpx saw the packet");
+    }
 }
 
 fn limited(track: &VideoTrack, max_pixels: u32) -> Box<dyn VideoDecoder> {
@@ -294,6 +303,79 @@ fn superframe_second_frame_over_max_pixels_is_refused() {
     let mut dec = limited(&track, max);
     dec.send(key, 0).unwrap();
     assert!(dec.receive().unwrap().is_some());
+}
+
+/// A decoder of `max_pixels` that has decoded `key`, which fills every reference slot.
+fn after_key(key: &[u8], max_pixels: u32) -> VpxDecoder {
+    let mut d = VpxDecoder::new(DecodeThreads::SINGLE, max_pixels).unwrap();
+    d.send(key, 0).unwrap();
+    assert!(d.receive().unwrap().is_some());
+    d
+}
+
+/// An inter frame's size, written out or a reference's, is held to `max_pixels` (and each side
+/// to libvpx's 16384) before libvpx sees the packet: libvpx allocates its mode-info,
+/// loop-filter and motion-vector state for the size before it asks for a frame buffer.
+#[test]
+fn inter_frame_over_max_pixels_is_refused_before_libvpx() {
+    let (_, pk) = packets("vp90-2-03-deltaq.webm");
+    let key = &pk[0]; // 352×240
+    for (max, w, h) in [
+        // 16 times the reference a side, as far as libvpx's scaling check lets a frame grow.
+        (1024 * 1024, 5632, 3840),
+        // Just over 640×480, whose frame buffer the pool's byte bound admits.
+        (640 * 480, 640, 640),
+        // A side over 16384 within the area.
+        (64 << 20, 16385, 16),
+    ] {
+        let inter = vp9::inter(0, 1, [0, 0, 0], InterSize::Coded(w, h));
+        for p in [inter.clone(), vp9::superframe(&[key, &inter])] {
+            let mut d = after_key(key, max);
+            let calls = d.libvpx_calls();
+            let e = d.send(&p, 1).unwrap_err();
+            assert_size_refused(&e, max);
+            assert_eq!(e.details["width"], w, "{e:?}");
+            assert_eq!(e.details["height"], h, "{e:?}");
+            assert_eq!(d.libvpx_calls(), calls, "libvpx saw a {w}×{h} frame");
+        }
+    }
+    // A size from a reference within the limit goes to libvpx, which fails on the rest of the
+    // hand-made frame, not on its size.
+    let mut d = after_key(key, 352 * 240);
+    let calls = d.libvpx_calls();
+    let e = d
+        .send(&vp9::inter(0, 1, [0, 1, 2], InterSize::Ref(1)), 1)
+        .unwrap_err();
+    assert_ne!(e.details["reason"], "size", "{e:?}");
+    assert_eq!(d.libvpx_calls(), calls + 1);
+    // A reference no frame has filled (a new decoder, or one flushed) is refused too.
+    let mut fresh = VpxDecoder::new(DecodeThreads::SINGLE, 1 << 20).unwrap();
+    let mut flushed = after_key(key, 1 << 20);
+    flushed.flush().unwrap();
+    let calls = flushed.libvpx_calls();
+    for (d, before) in [(&mut fresh, 0), (&mut flushed, calls)] {
+        let e = d
+            .send(&vp9::inter(0, 1, [0, 0, 0], InterSize::Ref(0)), 0)
+            .unwrap_err();
+        assert_eq!(e.code, "DECODE_FAILED", "{e:?}");
+        assert_eq!(e.details["reason"], "reference", "{e:?}");
+        assert_eq!(d.libvpx_calls(), before);
+    }
+}
+
+/// libvpx decodes a packet with no superframe index frame after frame to its end; the decoder
+/// sends it as a superframe of the one frame its header check read, so a frame after it is
+/// never decoded.
+#[test]
+fn a_frame_after_the_first_without_an_index_is_not_decoded() {
+    let (track, pk) = packets("vp90-2-03-deltaq.webm");
+    let max = track.coded.width * track.coded.height;
+    let packet = [pk[0].as_slice(), &vp9::intra_only(0, 8, 4096, 4096)].concat();
+    let mut d = limited(&track, max);
+    d.send(&packet, 0).unwrap();
+    let f = d.receive().unwrap().expect("the keyframe");
+    assert_eq!(md5(&f), md5s("vp90-2-03-deltaq.webm")[0]);
+    assert!(d.receive().unwrap().is_none());
 }
 
 /// Every vector decodes with `max_pixels` its largest picture, and one pixel less refuses it:

@@ -95,6 +95,57 @@ pub fn intra_only(profile: u8, bit_depth: u8, width: u32, height: u32) -> Vec<u8
     b.done()
 }
 
+/// Where an inter frame's size comes from: the reference it names first (0 to 2, of `refs`),
+/// or written out.
+#[derive(Debug, Clone, Copy)]
+pub enum InterSize {
+    Ref(usize),
+    Coded(u32, u32),
+}
+
+/// A shown inter frame's header: it refreshes the slots of `refresh`, takes its references
+/// from slots `refs` (0 to 7 each) and its size `from` where it says.
+pub fn inter(profile: u8, refresh: u8, refs: [u8; 3], from: InterSize) -> Vec<u8> {
+    let mut b = Bits::default();
+    start(&mut b, profile);
+    b.put(1, 1); // frame_type: non-key
+    b.put(1, 1); // show_frame
+    b.put(0, 1); // error_resilient_mode
+    b.put(0, 2); // reset_frame_context
+    b.put(u32::from(refresh), 8); // refresh_frame_flags
+    for r in refs {
+        b.put(u32::from(r & 7), 3); // ref_frame_idx
+        b.put(0, 1); // ref_frame_sign_bias
+    }
+    match from {
+        InterSize::Ref(i) => {
+            for k in 0..=i.min(2) {
+                b.put(u32::from(k == i.min(2)), 1); // found_ref
+            }
+            b.put(0, 1); // render_and_frame_size_different
+        }
+        InterSize::Coded(width, height) => {
+            b.put(0, 3); // found_ref, three times
+            size(&mut b, width, height);
+        }
+    }
+    b.done()
+}
+
+/// A header showing the frame in reference slot `slot` (0 to 7) again.
+pub fn existing(profile: u8, slot: u8) -> Vec<u8> {
+    let mut b = Bits::default();
+    b.put(2, 2); // frame_marker
+    b.put(u32::from(profile & 1), 1);
+    b.put(u32::from(profile >> 1), 1);
+    if profile == 3 {
+        b.put(0, 1); // reserved_zero
+    }
+    b.put(1, 1); // show_existing_frame
+    b.put(u32::from(slot & 7), 3); // frame_to_show_map_idx
+    b.done()
+}
+
 /// `frames` as one superframe: the frames, then the index (sizes in 4 bytes each) between two
 /// marker bytes.
 pub fn superframe(frames: &[&[u8]]) -> Vec<u8> {

@@ -59,6 +59,9 @@ pub(crate) struct Picture {
 /// A VP9 decoder; closed on drop.
 pub(crate) struct Decoder {
     d: NonNull<sys::FinVpx>,
+    /// Packets given to libvpx, for tests that check one never reaches it.
+    #[cfg(feature = "testing")]
+    calls: u64,
 }
 
 // SAFETY: a libvpx decoder may move between threads; it is used from one thread at a time
@@ -73,7 +76,11 @@ impl Decoder {
         // SAFETY: `d` is valid to write; the shim fills it on success.
         let r = unsafe { sys::fin_vpx_open(threads.max(1), max_pixels, &mut d) };
         match (r, NonNull::new(d)) {
-            (sys::OK, Some(d)) => Ok(Decoder { d }),
+            (sys::OK, Some(d)) => Ok(Decoder {
+                d,
+                #[cfg(feature = "testing")]
+                calls: 0,
+            }),
             (code, _) => Err(VpxError {
                 code: if code == sys::OK { sys::ERROR } else { code },
                 detail: None,
@@ -102,6 +109,10 @@ impl Decoder {
     /// empty packet as the end of the stream.
     pub fn decode(&mut self, data: &[u8]) -> Result<(), VpxError> {
         debug_assert!(!data.is_empty());
+        #[cfg(feature = "testing")]
+        {
+            self.calls += 1;
+        }
         // SAFETY: the decoder is open; `data` is a live slice of its length.
         let r = unsafe { sys::fin_vpx_decode(self.d.as_ptr(), data.as_ptr(), data.len()) };
         if r == sys::OK {
@@ -122,14 +133,24 @@ impl Decoder {
         })
     }
 
-    /// The next picture of the last [`Decoder::decode`], copied out.
-    pub fn next(&mut self) -> Option<Picture> {
+    /// Packets given to libvpx so far.
+    #[cfg(feature = "testing")]
+    pub fn calls(&self) -> u64 {
+        self.calls
+    }
+
+    /// The next picture of the last [`Decoder::decode`], still libvpx's (until the decoder's
+    /// next call, which the borrow holds off).
+    pub fn next(&mut self) -> Option<Image<'_>> {
         let mut img = sys::FinVpxImage::default();
         // SAFETY: the decoder is open and `img` is valid to write.
         if unsafe { sys::fin_vpx_next(self.d.as_ptr(), &mut img) } != 1 {
             return None;
         }
-        Some(copy(&img))
+        Some(Image {
+            img,
+            _decoder: std::marker::PhantomData,
+        })
     }
 }
 
@@ -137,6 +158,24 @@ impl Drop for Decoder {
     fn drop(&mut self) {
         // SAFETY: the decoder came from fin_vpx_open and is closed once.
         unsafe { sys::fin_vpx_close(self.d.as_ptr()) };
+    }
+}
+
+/// A decoded picture in libvpx's memory: its size, before its planes are copied out.
+pub(crate) struct Image<'a> {
+    img: sys::FinVpxImage,
+    _decoder: std::marker::PhantomData<&'a mut Decoder>,
+}
+
+impl Image<'_> {
+    /// Width and height in pixels.
+    pub fn size(&self) -> (u32, u32) {
+        (self.img.width, self.img.height)
+    }
+
+    /// The planes copied out.
+    pub fn copy(self) -> Picture {
+        copy(&self.img)
     }
 }
 

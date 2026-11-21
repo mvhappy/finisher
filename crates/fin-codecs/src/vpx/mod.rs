@@ -6,12 +6,16 @@
 //! depth: profile 0 (8-bit 4:2:0) and profile 2 (10-bit 4:2:0) decode. Every frame of a packet
 //! (each of a superframe's, `header.rs`) is checked from its header before libvpx sees it:
 //! profiles 1 and 3 (4:2:2, 4:4:0, 4:4:4) are refused `CODEC_UNAVAILABLE {reason: chroma}`, a
-//! 12-bit key or intra-only frame `CODEC_UNAVAILABLE {reason: bitDepth}`, and a key or
-//! intra-only frame over `max_pixels` `DECODE_FAILED {reason: size}` (as dav1d's limit
-//! answers). What a header does not say (an inter frame's size, frames after the first with no
-//! superframe index) is held by the shim's frame-buffer pool, which refuses any buffer larger
-//! than a picture within `max_pixels` needs (`DECODE_FAILED {reason: size}` too), and every
-//! picture out is checked again. The decoder is synchronous (VP9 decoding in libvpx has no frame
+//! 12-bit key or intra-only frame `CODEC_UNAVAILABLE {reason: bitDepth}`, and any frame over
+//! `max_pixels` or 16384 a side `DECODE_FAILED {reason: size}` (as dav1d's limit answers): a key
+//! or intra-only frame's size is in its header, an inter frame's is written out or its
+//! reference's, which the decoder tracks over the 8 reference slots (libvpx allocates its
+//! context state for a size before any frame buffer). A header that does not read (libvpx would
+//! fail it too), a reference no frame has filled and a superframe index whose sizes run past
+//! its frames are refused too (`DECODE_FAILED`), and a packet with no index goes to libvpx as a
+//! superframe of its one frame, so libvpx decodes no frame the check did not read. The shim's
+//! frame-buffer pool still refuses any buffer larger than a picture within `max_pixels` needs,
+//! and every picture out is checked again before it is copied. The decoder is synchronous (VP9 decoding in libvpx has no frame
 //! threading): every packet's shown frame (none for a hidden one) is out as soon as the packet
 //! is in, with that packet's pts. More threads decode rows in parallel (`VP9D_SET_ROW_MT`),
 //! bit-exact with one. `flush` starts libvpx again, so no reference survives a seek.
@@ -36,6 +40,9 @@ use crate::registry::{DecoderBackend, entry};
 use crate::traits::{BackendId, VideoDecoder};
 
 pub(crate) const BACKEND: BackendId = BackendId("libvpx");
+
+/// libvpx's size limit a side (`--size-limit=16384x16384`).
+const DIM_LIMIT: u32 = 16384;
 
 /// The most threads a decoder is given (row multithreading gains little past this).
 const MAX_THREADS: u32 = 16;
@@ -125,6 +132,8 @@ pub struct VpxDecoder {
     dec: ffi::Decoder,
     ready: VecDeque<DecodedFrame>,
     max_pixels: u32,
+    /// The reference slots' sizes as libvpx will have them.
+    refs: header::Refs,
 }
 
 fn not_started(e: &ffi::VpxError) -> CoreError {
@@ -135,8 +144,8 @@ fn not_started(e: &ffi::VpxError) -> CoreError {
 }
 
 impl VpxDecoder {
-    /// A decoder refusing pictures of more than `max_pixels` pixels (libvpx itself refuses
-    /// frames over 16384 × 16384 before allocating).
+    /// A decoder refusing pictures of more than `max_pixels` pixels or 16384 a side (libvpx's
+    /// own size limit).
     pub fn new(threads: DecodeThreads, max_pixels: u32) -> Result<VpxDecoder, CoreError> {
         let dec =
             ffi::Decoder::open(thread_count(threads), max_pixels).map_err(|e| not_started(&e))?;
@@ -144,12 +153,23 @@ impl VpxDecoder {
             dec,
             ready: VecDeque::new(),
             max_pixels,
+            refs: header::Refs::default(),
         })
     }
 
-    /// Refuses a packet from its frame headers, before libvpx decodes any of it.
-    fn check(&self, data: &[u8]) -> Result<(), CoreError> {
-        for frame in header::frames(data) {
+    /// Packets this decoder has given libvpx (feature `testing`, for tests that check a packet
+    /// is refused before libvpx sees it).
+    #[cfg(feature = "testing")]
+    #[doc(hidden)]
+    pub fn libvpx_calls(&self) -> u64 {
+        self.dec.calls()
+    }
+
+    /// Refuses a packet's frames from their headers before libvpx decodes any of them: the
+    /// reference slots after them, when none is refused.
+    fn check(&self, frames: &[&[u8]]) -> Result<header::Refs, CoreError> {
+        let mut refs = self.refs.clone();
+        for frame in frames {
             if let Some(p @ (1 | 3)) = profile(frame) {
                 return Err(unavailable(
                     "chroma",
@@ -158,7 +178,10 @@ impl VpxDecoder {
                 ));
             }
             let Some(h) = header::header(frame) else {
-                continue;
+                return Err(failed(
+                    "a VP9 frame header in this packet is cut short or invalid".into(),
+                    json!({ "reason": "header" }),
+                ));
             };
             if let Some(d @ 12) = h.bit_depth {
                 return Err(unavailable(
@@ -167,20 +190,21 @@ impl VpxDecoder {
                     json!({ "bitDepth": d }),
                 ));
             }
-            if let Some(e) = h.size.and_then(|(w, h)| self.too_big(w, h)) {
+            if h.size == header::FrameSize::Existing {
+                continue;
+            }
+            let Some((w, ht)) = refs.size(&h) else {
+                return Err(failed(
+                    "a VP9 inter frame takes its size from a reference no frame has filled".into(),
+                    json!({ "reason": "reference" }),
+                ));
+            };
+            if let Some(e) = too_big(self.max_pixels, w, ht) {
                 return Err(e);
             }
+            refs.refresh(h.refresh, (w, ht));
         }
-        Ok(())
-    }
-
-    fn too_big(&self, w: u32, h: u32) -> Option<CoreError> {
-        (u64::from(w) * u64::from(h) > u64::from(self.max_pixels)).then(|| {
-            failed(
-                format!("a {w}×{h} picture is over this decoder's limit"),
-                json!({ "reason": "size", "width": w, "height": h, "maxPixels": self.max_pixels }),
-            )
-        })
+        Ok(refs)
     }
 
     fn frame(&self, p: ffi::Picture, pts: i64) -> Result<DecodedFrame, CoreError> {
@@ -202,9 +226,6 @@ impl VpxDecoder {
                 ));
             }
         };
-        if let Some(e) = self.too_big(p.width, p.height) {
-            return Err(e);
-        }
         let [(y, yw, yh), (u, cw, ch), (v, _, _)] = p.planes;
         let plane = |data: Vec<u8>, width: u32, height: u32| Plane {
             data,
@@ -224,13 +245,53 @@ impl VpxDecoder {
     }
 }
 
+/// A `w` × `h` picture over `max_pixels` or 16384 a side, refused as a key frame's is.
+fn too_big(max_pixels: u32, w: u32, h: u32) -> Option<CoreError> {
+    let over =
+        w > DIM_LIMIT || h > DIM_LIMIT || u64::from(w) * u64::from(h) > u64::from(max_pixels);
+    over.then(|| {
+        failed(
+            format!("a {w}×{h} picture is over this decoder's limit"),
+            json!({ "reason": "size", "width": w, "height": h, "maxPixels": max_pixels }),
+        )
+    })
+}
+
 impl VideoDecoder for VpxDecoder {
     fn send(&mut self, data: &[u8], pts: i64) -> Result<(), CoreError> {
         if data.is_empty() {
             return Err(failed("an empty VP9 packet".into(), json!({})));
         }
-        self.check(data)?;
-        self.dec.decode(data).map_err(|e| match e.refused {
+        let (frames, own_index) = match header::packet(data) {
+            header::Packet::Frame(f) => (vec![f], true),
+            header::Packet::Superframe(frames) => (frames, false),
+            header::Packet::BadIndex => {
+                return Err(failed(
+                    "a VP9 superframe index in this packet is corrupt (no twin marker, or a \
+                     frame size past its frames)"
+                        .into(),
+                    json!({ "reason": "superframeIndex" }),
+                ));
+            }
+        };
+        let refs = self.check(&frames)?;
+        let indexed;
+        let packet = if own_index {
+            indexed = header::indexed(data).ok_or_else(|| {
+                failed(
+                    "a VP9 packet over 4 GiB".into(),
+                    json!({ "reason": "size" }),
+                )
+            })?;
+            indexed.as_slice()
+        } else {
+            data
+        };
+        let decoded = self.dec.decode(packet);
+        // libvpx refreshed the slots of the frames it decoded; every size taken here is within
+        // the limit whether or not it got to all of them.
+        self.refs = refs;
+        decoded.map_err(|e| match e.refused {
             Some(bytes) => failed(
                 format!(
                     "a picture in this packet is over this decoder's limit of {} pixels",
@@ -243,7 +304,14 @@ impl VideoDecoder for VpxDecoder {
                 json!({ "error": e.code, "name": e.name(), "detail": e.detail }),
             ),
         })?;
-        while let Some(p) = self.dec.next() {
+        let max = self.max_pixels;
+        while let Some(img) = self.dec.next() {
+            // Before the planes are copied out.
+            let (w, h) = img.size();
+            if let Some(e) = too_big(max, w, h) {
+                return Err(e);
+            }
+            let p = img.copy();
             let f = self.frame(p, pts)?;
             self.ready.push_back(f);
         }
@@ -263,6 +331,7 @@ impl VideoDecoder for VpxDecoder {
     /// references from before it.
     fn flush(&mut self) -> Result<(), CoreError> {
         self.ready.clear();
+        self.refs = header::Refs::default();
         self.dec.reset().map_err(|e| not_started(&e))
     }
 
@@ -284,6 +353,37 @@ mod tests {
         assert_eq!(profile(&[0b1011_0000]), Some(3));
         assert_eq!(profile(&[0b0100_0000]), None);
         assert_eq!(profile(&[]), None);
+    }
+
+    /// An inter frame taking its size from a reference over the limit is refused before libvpx
+    /// (no decoder fills a slot so: every frame is checked first, so the slot is set here).
+    #[cfg(feature = "testing")]
+    #[test]
+    fn a_reference_size_over_the_limit_is_refused() {
+        use crate::testing::vp9::{self, InterSize};
+        let mut d = VpxDecoder::new(DecodeThreads::SINGLE, 1024 * 1024).unwrap();
+        d.refs.set(4, (2048, 2048));
+        let e = d
+            .send(&vp9::inter(0, 1, [3, 4, 5], InterSize::Ref(1)), 0)
+            .unwrap_err();
+        assert_eq!(e.code, "DECODE_FAILED", "{e:?}");
+        assert_eq!(e.details["reason"], "size", "{e:?}");
+        assert_eq!(
+            (e.details["width"].clone(), e.details["height"].clone()),
+            (json!(2048), json!(2048))
+        );
+        assert_eq!(e.details["maxPixels"], 1024 * 1024);
+        assert_eq!(d.libvpx_calls(), 0);
+        // Within the limit it goes to libvpx (which has no such reference and refuses it).
+        d.refs.set(4, (1024, 1024));
+        let e = d
+            .send(&vp9::inter(0, 1, [3, 4, 5], InterSize::Ref(1)), 0)
+            .unwrap_err();
+        assert_ne!(e.details["reason"], "size", "{e:?}");
+        assert_eq!(d.libvpx_calls(), 1);
+        // A flush empties the slots.
+        d.flush().unwrap();
+        assert_eq!(d.refs, header::Refs::default());
     }
 
     #[test]
