@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { measureControlBudget } from "../scripts/control-budget.ts";
 import { type ControlStore, controlDbPath, openControlStore } from "../src/control/db.ts";
 import { ChainRegistry, CONTROL_CHAINS, type Migration } from "../src/control/migrations.ts";
-import { AUDIT_MIN_ID_SQL, Audit, auditPageSql } from "../src/control/audit.ts";
+import { AUDIT_COUNT_SINCE_SQL, AUDIT_MIN_ID_SQL, Audit, auditPageSql } from "../src/control/audit.ts";
 import { isUlid } from "../src/control/ulid.ts";
 
 const WIN = process.platform === "win32";
@@ -276,14 +276,18 @@ describe("control store", () => {
     // exact bound comes from the `at` index; without that, few rows newer than `since` scanned the log.
     for (const cursor of [false, true]) {
       for (const kind of [false, true]) {
-        const sql = auditPageSql({ cursor, lo: true, since: true, kind });
         const args = [...(cursor ? [100] : []), 1, 0, ...(kind ? ["auth.denied"] : []), 51];
-        const got = plan(sql, ...args);
-        expect(got, sql).not.toMatch(/SCAN audit(?! USING)/);
-        expect(got, sql).toMatch(kind ? /SEARCH audit USING (COVERING )?INDEX audit_kind \(kind=\? AND id>\?/ : /SEARCH audit USING INTEGER PRIMARY KEY \(rowid>\?/);
+        const lo = auditPageSql({ cursor, bound: "lo", since: true, kind });
+        expect(plan(lo, ...args), lo).not.toMatch(/SCAN audit(?! USING)/);
+        expect(plan(lo, ...args), lo).toMatch(kind ? /SEARCH audit USING (COVERING )?INDEX audit_kind \(kind=\? AND id>\?/ : /SEARCH audit USING INTEGER PRIMARY KEY \(rowid>\?/);
+        const few = auditPageSql({ cursor, bound: "few", since: true, kind });
+        expect(plan(few, ...args), few).not.toMatch(/SCAN audit(?! USING)/);
+        expect(plan(few, ...args), few).toMatch(/LIST SUBQUERY[\s\S]*SEARCH audit USING COVERING INDEX audit_at/);
       }
     }
     expect(plan(AUDIT_MIN_ID_SQL, 0)).toMatch(/SEARCH audit USING COVERING INDEX audit_at/);
+    expect(plan(AUDIT_COUNT_SINCE_SQL, 0, 204)).toMatch(/SEARCH audit USING COVERING INDEX audit_at/);
+    expect(plan(AUDIT_COUNT_SINCE_SQL, 0, 204)).not.toMatch(/SCAN audit(?! USING)/);
   });
 
   test("audit_list_since_is_exact", () => {
@@ -297,9 +301,11 @@ describe("control store", () => {
       for (let i = 0; i < 3000; i++) ins.run(i < 2000 ? i * 3 : (i * 7919) % 6000, kinds[i % 7 === 0 ? 1 : i % 2 === 0 ? 0 : 2]);
     });
     s.db.prepare("DELETE FROM audit WHERE id BETWEEN 1200 AND 1700 OR id % 13 = 0").run();
+    // A clock that stepped back: the first and the last rows are the newest by time.
+    s.db.prepare("UPDATE audit SET at = 9000 + id WHERE id <= 3 OR id > 2990").run();
     const all = s.db.prepare("SELECT id, at, kind FROM audit ORDER BY id DESC").all() as Array<{ id: number; at: number; kind: string }>;
     const audit = new Audit(s, () => 0);
-    for (const since of [0, 1500, 4000, 5990, 5999, 7000]) {
+    for (const since of [0, 1500, 4000, 5990, 5999, 7000, 9000, 9002, 9995, 20_000]) {
       for (const kind of [undefined, "auth.denied", "credential.mint"] as const) {
         for (const limit of [1, 7, 50, 1000]) {
           const want = all.filter((r) => r.at >= since && (kind === undefined || r.kind === kind)).map((r) => r.id);
@@ -311,6 +317,7 @@ describe("control store", () => {
             expect(page.entries.length, `since ${since} kind ${kind} limit ${limit}`).toBeLessThanOrEqual(limit);
             if (page.next === undefined) break;
             expect(page.entries.length).toBe(limit);
+            expect(page.next).toBe(String(page.entries.at(-1)!.id));
             cursor = page.next;
           }
           expect(got, `since ${since} kind ${kind} limit ${limit}`).toEqual(want);

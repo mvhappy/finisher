@@ -92,14 +92,18 @@ const COLUMNS = "id, at, kind, principalKind, principalId, credentialKind, outco
 
 /** The smallest id of a row at or after a time; `INDEXED BY` so a lost index fails loudly. */
 export const AUDIT_MIN_ID_SQL = "SELECT MIN(id) AS id FROM audit INDEXED BY audit_at WHERE at >= ?";
+/** How many rows are at or after a time, counted up to a bound (the covering `at` index). */
+export const AUDIT_COUNT_SINCE_SQL = "SELECT COUNT(*) AS n FROM (SELECT 1 FROM audit INDEXED BY audit_at WHERE at >= ? LIMIT ?)";
 const AUDIT_MAX_ID_SQL = "SELECT MAX(id) AS id FROM audit";
 
 /**
- * A page of `Audit.list`: parameters in this order: the cursor (`id < ?`), the lower id bound
- * (`id >= ?`, the `since` path), `since` (`at >= ?`), the kind, then the row count.
+ * A page of `Audit.list`. `bound` (the `since` path): `lo` is `id >= ?`, `few` is `id IN` the
+ * rows at or after `?` (the `at` index). Parameters in this order: the cursor (`id < ?`), the
+ * bound's value, `since` (`at >= ?`), the kind, then the row count.
  */
-export function auditPageSql(s: { readonly cursor: boolean; readonly lo: boolean; readonly since: boolean; readonly kind: boolean }): string {
-  const where = [s.cursor && "id < ?", s.lo && "id >= ?", s.since && "at >= ?", s.kind && "kind = ?"].filter((w): w is string => w !== false);
+export function auditPageSql(s: { readonly cursor: boolean; readonly bound?: "lo" | "few"; readonly since: boolean; readonly kind: boolean }): string {
+  const bound = s.bound === "lo" ? "id >= ?" : s.bound === "few" ? "id IN (SELECT id FROM audit INDEXED BY audit_at WHERE at >= ?)" : false;
+  const where = [s.cursor && "id < ?", bound, s.since && "at >= ?", s.kind && "kind = ?"].filter((w): w is string => w !== false);
   return `SELECT ${COLUMNS} FROM audit${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY id DESC LIMIT ?`;
 }
 
@@ -200,12 +204,13 @@ export class Audit {
   }
 
   /**
-   * Newest first; `next` continues the listing. With `since`, the page statement is bounded below
-   * by an id (#407): `id < cursor` alone walks the rowid down until it has a page, which read
-   * the whole log when fewer rows than a page are newer than `since` (or on a listing's last
-   * page). First a window of `4 × (limit + 1)` ids under the cursor (a full page there is the
-   * answer: every match outside it has a smaller id), else the smallest id of any row at or after
-   * `since` (the `at` index), which drops nothing even when `at` does not follow `id`.
+   * Newest first; `next` continues the listing. With `since`, the page statement is bounded by
+   * ids (#407): `id < cursor` alone walks the rowid down until it has a page, which read the
+   * whole log when fewer rows than a page are newer than `since` (or on a listing's last page,
+   * or with a kind few have). First a window of `W = 4 × (limit + 1)` ids under the cursor (a
+   * full page there is the answer: every match outside it has a smaller id). Else, when fewer
+   * than `W` rows are at or after `since` (counted on the `at` index), exactly those rows; else
+   * the smallest id among them. Both drop nothing even when `at` does not follow `id`.
    */
   list(q: AuditListQuery = {}): { entries: AuditEntry[]; next?: string } {
     const limit = Math.max(1, Math.min(MAX_LIMIT, Math.floor(q.limit ?? 100)));
@@ -215,10 +220,10 @@ export class Audit {
       if (!Number.isSafeInteger(before)) return { entries: [] };
     }
     const shape = { cursor: before !== undefined, since: q.since !== undefined, kind: q.kind !== undefined };
-    const page = (lo?: number) =>
-      this.#prepared(auditPageSql({ ...shape, lo: lo !== undefined })).all(
+    const page = (bound?: { kind: "lo" | "few"; value: number }) =>
+      this.#prepared(auditPageSql(bound === undefined ? shape : { ...shape, bound: bound.kind })).all(
         ...(before === undefined ? [] : [before]),
-        ...(lo === undefined ? [] : [lo]),
+        ...(bound === undefined ? [] : [bound.value]),
         ...(q.since === undefined ? [] : [q.since]),
         ...(q.kind === undefined ? [] : [q.kind]),
         limit + 1,
@@ -226,12 +231,16 @@ export class Audit {
     let rows: Row[];
     if (q.since === undefined) rows = page();
     else {
+      const w = 4 * (limit + 1);
       const hi = before ?? Number((this.#prepared(AUDIT_MAX_ID_SQL).get() as { id: number | null }).id ?? 0) + 1;
-      const window = hi - 4 * (limit + 1);
-      rows = page(window);
+      rows = page({ kind: "lo", value: hi - w });
       if (rows.length <= limit) {
-        const lo = (this.#prepared(AUDIT_MIN_ID_SQL).get(q.since) as { id: number | null }).id;
-        if (lo !== null && lo < window) rows = page(lo);
+        const newer = Number((this.#prepared(AUDIT_COUNT_SINCE_SQL).get(q.since, w) as { n: number }).n);
+        if (newer < w) rows = page({ kind: "few", value: q.since });
+        else {
+          const lo = (this.#prepared(AUDIT_MIN_ID_SQL).get(q.since) as { id: number | null }).id;
+          if (lo !== null && lo < hi - w) rows = page({ kind: "lo", value: lo });
+        }
       }
     }
     const entries = rows.slice(0, limit).map(toEntry);
