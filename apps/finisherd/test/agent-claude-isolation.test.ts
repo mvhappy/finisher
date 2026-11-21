@@ -21,20 +21,18 @@ import type { Session } from "@finisher/contracts";
 import { sandboxStatus } from "@finisher/fin-node";
 import { Effect, Exit, Scope } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { cargoProfileDirs } from "../src/cargo-target.ts";
 import { installTreeRead } from "../src/agent/claude/install.ts";
 import { instancePlan, sessionUuid, writeLaunchFiles } from "../src/agent/claude/launch.ts";
 import { openSessionSandbox, type SessionSandbox, type SessionSandboxDeps } from "../src/agent/sandbox.ts";
 import { sessionDirs } from "../src/agent/session-dirs.ts";
 import { resolveSandboxExecPath } from "../src/sandbox/exec.ts";
 import type { SandboxStatus } from "../src/sandbox/status.ts";
+import { debugBin } from "./support/debug-bin.ts";
 
 const WIN = process.platform === "win32";
 const REQUIRE_FAKE = process.env.FIN_REQUIRE_SERVER === "1";
 const REQUIRE_SANDBOX = process.env.FIN_REQUIRE_LANDLOCK === "1" || process.env.FIN_REQUIRE_SANDBOX === "1";
-const FAKE = cargoProfileDirs()
-  .map((d) => join(d, "fake-claude"))
-  .find(existsSync);
+const FAKE = [debugBin("fake-claude")].find(existsSync);
 const NO_FAKE = FAKE === undefined && !REQUIRE_FAKE;
 const needFake = (): string => {
   if (FAKE === undefined) throw new Error("FIN_REQUIRE_SERVER=1 but fake-claude is missing: run `cargo build -p fin-agent-fakes`");
