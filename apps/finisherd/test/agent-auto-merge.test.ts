@@ -23,7 +23,7 @@ import type { FakeScript } from "../src/agent/fake.ts";
 import type { BranchReady } from "../src/agent/review-link.ts";
 import { settingsPath } from "../src/config.ts";
 import { controlDbPath } from "../src/control/db.ts";
-import { CAPABILITIES } from "../src/handlers.ts";
+import { RPC_TAGS } from "../src/handlers.ts";
 import { type JudgedVerdict, tryAutoMerge, type VerdictSource } from "../src/reviews/auto-merge.ts";
 import { entries } from "./support/agent-journal.ts";
 import { AgentServer } from "./support/agent-server.ts";
@@ -870,7 +870,7 @@ describe("no_rpc_reaches_the_trigger", () => {
     await edit(author.client, b.projectId, root);
     const consoleClient = await server.console();
     const LAST = new Set(["server.stop", "auth.revokeSelf", "agent.session.delete", "agent.session.end"]);
-    const tags = CAPABILITIES.filter((t) => !LAST.has(t));
+    const tags = RPC_TAGS.filter((t) => !LAST.has(t));
     const payloadOf = (tag: string) => {
       const sample = JSON.stringify(SAMPLE_PAYLOADS[tag as FinRpcTag] ?? {}).replaceAll("01aaaaaaaaaaaaaaaaaaaaaaaa", b.projectId).replaceAll('"try"', JSON.stringify(root));
       return JSON.parse(sample) as Record<string, unknown>;

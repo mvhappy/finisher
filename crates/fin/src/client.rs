@@ -252,6 +252,8 @@ pub struct Client {
     principal: Option<Value>,
     /// Why the handshake was retried once, when it was (`keyStale` after a server restart).
     retried: Option<&'static str>,
+    /// The proved server's `server.hello` capabilities (RPC tags and features).
+    capabilities: Vec<String>,
 }
 
 impl Client {
@@ -342,12 +344,23 @@ impl Client {
             headers: crate::diag::actor_headers(),
             principal: None,
             retried: None,
+            capabilities: Vec::new(),
         })
     }
 
     pub(crate) fn set_principal(&mut self, principal: Value, retried: Option<&'static str>) {
         self.principal = Some(principal);
         self.retried = retried;
+    }
+
+    /// What the proved server announced in `server.hello` (set only once its proof checked).
+    pub(crate) fn set_capabilities(&mut self, capabilities: Vec<String>) {
+        self.capabilities = capabilities;
+    }
+
+    /// Whether the proved server announced `capability` (`tx.commit.dryRun`, arch D39).
+    pub fn has_capability(&self, capability: &str) -> bool {
+        self.capabilities.iter().any(|c| c == capability)
     }
 
     /// The principal the server bound to this connection; `None` when fin had no credential.

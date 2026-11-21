@@ -364,6 +364,25 @@ fn batch_dry_run_delta() {
     assert_eq!(real["bindings"], dry["bindings"], "{real}");
 }
 
+/// A single command's `--dry-run` with a server names the ids its commit mints (spec 4 §4.9.7
+/// question 10: the server's plan, `tx.commit {dryRun: true}`), and commits nothing.
+#[test]
+fn single_dry_run_names_the_minted_ids() {
+    let Some(server) = Server::start("single_dry_run_names_the_minted_ids") else {
+        return;
+    };
+    let (dir, t) = project(&server);
+    let sd = &server.sd;
+    let head = rev(sd, &dir);
+    let args = ["track", "add", "--kind", "audio"];
+    let dry = ok(fin(sd, &dir, &[&["--dry-run"][..], &args].concat()));
+    assert_eq!(dry["bindings"]["$track"], json!(t.id("t3")), "{dry}");
+    assert_eq!(rev(sd, &dir), head);
+    let real = ok(fin(sd, &dir, &args));
+    assert_eq!(real["bindings"], dry["bindings"], "{real}");
+    assert_eq!(real["diff"], dry["diff"], "{real}");
+}
+
 /// 4C edits in one input (caption import and text, an effect and its parameter, a trim): one
 /// commit, the fonts the captions need planned once for it.
 #[test]

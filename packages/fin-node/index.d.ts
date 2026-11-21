@@ -74,6 +74,14 @@ export declare class Engine {
    * `result`, and the generation of each branch it holds records on, read with the write.
    */
   commit(txJson: string, generationJson?: string, metaJson?: string): Promise<string>;
+  /**
+   * The plan of `commit` (`tx.commit {dryRun: true}`, spec 4 §4.9.7 question 10): the same
+   * arguments and answer (with `generations: true`, the same `{ result, generations }`), the
+   * `CommittedTx` the commit would make, under the namespace the device's claim would take;
+   * nothing kept, claimed or published, no read-only or lease check, the write guard still
+   * applied. Its `log.commit` entry's outcome is `dryRun`.
+   */
+  planCommit(txJson: string, generationJson?: string, metaJson?: string): Promise<string>;
   /** Resolves to `{ rev, project, generation: { incarnation, n } }` JSON, read together. */
   snapshot(branch: string): Promise<string>;
   /** Resolves to the `CommittedTx[]` JSON with `rev > rev`. */

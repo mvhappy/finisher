@@ -405,3 +405,32 @@ fn a_dry_run_plans_under_the_namespace_the_claim_will_take() {
     assert_eq!(planned, made);
     assert_eq!(made, format!("br1_{}", tag(&a, 1)));
 }
+
+/// `plan_commit_at_generation` (`tx.commit {dryRun}`, spec 4 §4.9.7 question 10): the commit
+/// as it would be made, under the namespace the claim will take, with nothing kept or claimed.
+#[test]
+fn a_planned_commit_names_the_ids_the_commit_mints() {
+    let e = env();
+    let mut a = e.create("a");
+    let tx = |id: &str| fin_core::Tx {
+        tx_id: id.into(),
+        author: "test".into(),
+        branch: fin_store::MAIN.into(),
+        base_rev: 0,
+        schema_version: fin_core::SCHEMA_VERSION,
+        args_hash: None,
+        via: None,
+        ops: vec![asset("/m/a.mov")],
+    };
+    let planned = a.plan_commit_at_generation(tx("p1"), None).unwrap();
+    assert!(claim_files(&e.dir).is_empty(), "a plan claims nothing");
+    assert_eq!(a.head(MAIN), 0, "a plan commits nothing");
+    assert!(
+        !matches!(a.tx_status("p1").unwrap(), fin_store::TxStatus::Committed(_)),
+        "nor keeps its txId"
+    );
+    let made = a.commit(tx("p1")).unwrap();
+    assert_eq!(planned.bindings, made.bindings);
+    assert_eq!(planned.diff, made.diff);
+    assert_eq!(made.bindings["$a"], format!("a1_{}", tag(&a, 0)));
+}
