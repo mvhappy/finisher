@@ -5,7 +5,7 @@
 import type { HostMsg, JobGroupSpec, JobHostEvent, JobSpawnRequest, TestWarmResult } from "@finisher/core-types";
 import type { JobView } from "@finisher/contracts";
 import { Effect } from "effect";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { Engine } from "../../src/jobs/engine.ts";
 import type { JobHostFactory } from "../../src/jobs/host.ts";
 import { makeKindRegistry } from "../../src/jobs/kinds.ts";
@@ -13,6 +13,18 @@ import { makePools } from "../../src/jobs/pools.ts";
 import { QueueIndex, type QueuedJob, schedule } from "../../src/jobs/schedule.ts";
 import { FakeHost } from "../support/fake-host.ts";
 import { closeTestEngines, failure, hostOf, OWNER, run, type TestEngine, testClock, testEngine, until } from "../support/jobs.ts";
+
+// The `testplugin` family runs fin-workers' test program under the `plugin` profile with the
+// test family's grants, which are no plugin's (no package in the store): the pool's rules are
+// tested here with the profile off; confined plugins are the plugin family's tests
+// (`plugins-*.test.ts`, sp8b Task 16).
+const savedReady = process.env.FIN_TEST_SANDBOX_READY;
+beforeAll(() => {
+  delete process.env.FIN_TEST_SANDBOX_READY;
+});
+afterAll(() => {
+  if (savedReady !== undefined) process.env.FIN_TEST_SANDBOX_READY = savedReady;
+});
 
 /** A plugin family's job names its plugin and carries rights for its owner (sp8b Task 6). */
 const PLUGIN_JOB = { via: { plugin: "@test/plugin@1.0.0" }, rights: { principal: OWNER, class: "person", scopes: [], projects: "all", libraries: [], grants: [], rightsHash: "0".repeat(32), generation: 0 } } as const;
