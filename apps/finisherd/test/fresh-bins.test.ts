@@ -78,8 +78,10 @@ function tsFiles(dir: string): string[] {
 const names = (files: readonly string[], call: string) =>
   files.flatMap((f) => [...readFileSync(f, "utf8").matchAll(new RegExp(`\\b${call}\\(\\s*"([^"]+)"`, "g"))].map((m) => m[1]!));
 
+// A guard for the call shapes it checks (a literal name; an aliased import or a computed name
+// is not seen), across every package's tests.
 describe("FRESH_BINS covers every binary the tests resolve from a cargo target dir", () => {
-  const tests = tsFiles(join(REPO_ROOT, "apps")).filter((f) => f.split(/[\\/]/).includes("test"));
+  const tests = [join(REPO_ROOT, "apps"), join(REPO_ROOT, "packages")].flatMap(tsFiles).filter((f) => f.split(/[\\/]/).includes("test"));
   const evalSrc = tsFiles(join(REPO_ROOT, "packages", "eval", "src"));
 
   test("debugBin and findBinary names, and resolveFinPath's fin", () => {

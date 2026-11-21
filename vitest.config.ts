@@ -24,7 +24,8 @@ export default defineConfig({
     testTimeout: strict ? 5_000 : 30_000,
     hookTimeout: strict ? 10_000 : 60_000,
     include: ["packages/*/src/**/*.test.ts", "packages/*/test/**/*.test.ts", "apps/*/test/**/*.test.ts"],
-    globalSetup: ["packages/fin-node/test/build.ts", "apps/finisherd/test/support/fresh-bins.ts", "apps/finisherd/test/support/cli-homes.ts"],
+    // cli-homes first: its cleanup is registered even when a build in the setups after it fails.
+    globalSetup: ["apps/finisherd/test/support/cli-homes.ts", "packages/fin-node/test/build.ts", "apps/finisherd/test/support/fresh-bins.ts"],
     env: {
       // fin-node tests load the `test-hooks` build, never the production binary.
       FIN_NODE_BINARY_DIR: fileURLToPath(new URL("packages/fin-node/test/native/", import.meta.url)),
