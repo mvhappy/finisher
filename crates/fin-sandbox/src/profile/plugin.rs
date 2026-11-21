@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{finish, inside, not_under, path, paths, personal_folders, sensitive_home};
+use super::{finish, inside, not_over, not_under, path, paths, personal_folders, sensitive_home};
 use crate::error::PolicyError;
 use crate::inputs::PluginInput;
 use crate::policy::{Limits, Net, Os, Profile, ReadPolicy, SandboxPolicy, under};
@@ -72,6 +72,12 @@ pub fn plugin_on(os: Os, i: &PluginInput) -> Result<SandboxPolicy, PolicyError> 
     not_under("runtime", &i.runtime, &deny)?;
     not_under("system", &i.system, &deny)?;
     not_under("onnxRuntime", &i.onnx_runtime, &deny)?;
+    // Nor does a read root hold home or server data (a grant of `/` would undo the denials
+    // beneath it; plan 7C Task 16, decision A).
+    let guarded = [i.home.clone(), i.server_data.clone()];
+    not_over("runtime", &i.runtime, &guarded)?;
+    not_over("system", &i.system, &guarded)?;
+    not_over("onnxRuntime", &i.onnx_runtime, &guarded)?;
     not_under("models", &i.models, &home_deny)?;
     not_under("callDir", [&i.call_dir], &home_deny)?;
     not_under("tmp", [&i.tmp], &home_deny)?;

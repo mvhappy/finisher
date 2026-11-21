@@ -35,7 +35,7 @@
       "--at",
       "0",
       "--asset",
-      "a1",
+      "a1_<tag>",
       "--dur",
       "10s"
     ],
@@ -49,11 +49,11 @@
       "clip",
       "insert",
       "--track",
-      "t3",
+      "t3_<tag>",
       "--at",
       "0",
       "--asset",
-      "a2",
+      "a2_<tag>",
       "--dur",
       "10s"
     ]
@@ -84,7 +84,7 @@
       "required": true,
       "pred": {
         "type": "gainBelow",
-        "track": "t3",
+        "track": "t3_<tag>",
         "range": {
           "startUs": 4000000,
           "endUs": 6000000
@@ -111,7 +111,7 @@
     [
       "keyframe",
       "set",
-      "c2",
+      "c2_<tag>",
       "audio.gain",
       "--at",
       "4s",
@@ -122,7 +122,7 @@
     [
       "keyframe",
       "set",
-      "c2",
+      "c2_<tag>",
       "audio.gain",
       "--at",
       "6s",
@@ -133,7 +133,7 @@
     [
       "keyframe",
       "set",
-      "c2",
+      "c2_<tag>",
       "audio.gain",
       "--at",
       "0s",
@@ -144,7 +144,7 @@
     [
       "keyframe",
       "set",
-      "c3",
+      "c3_<tag>",
       "audio.gain",
       "--at",
       "4s",
@@ -155,7 +155,7 @@
     [
       "keyframe",
       "set",
-      "c3",
+      "c3_<tag>",
       "audio.gain",
       "--at",
       "6s",
@@ -166,7 +166,7 @@
     [
       "keyframe",
       "set",
-      "c3",
+      "c3_<tag>",
       "audio.gain",
       "--at",
       "0s",

@@ -521,7 +521,7 @@ describe("reach and the entry", () => {
 
 const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: 2, ops });
 
-/** A real engine with the media kinds, the cache and the frames service over one project with asset `a1` on the clip. */
+/** A real engine with the media kinds, the cache and the frames service over one project with asset `a1` on the clip (`asset`: its id as minted, with the device tag). */
 async function setup() {
   const serverData = realpathSync(mkdtempSync(join(work, "sd-")));
   const dir = join(mkdtempSync(join(work, "proj-")), "p");
@@ -529,7 +529,8 @@ async function setup() {
   const engine = await Engine.create(serverData, dir, "Frames", "30");
   engines.push(engine);
   const a1 = inProject(dir, media);
-  await engine.commit(tx("t1", 0, [{ op: "asset.add", id: "$a1", path: a1, duration: "2/5", video: { width: 160, height: 90, rate: "30" }, fingerprint: "fp-a1" }]));
+  const added = JSON.parse(await engine.commit(tx("t1", 0, [{ op: "asset.add", id: "$a1", path: a1, duration: "2/5", video: { width: 160, height: 90, rate: "30" }, fingerprint: "fp-a1" }]))) as { bindings: Record<string, string> };
+  const asset = added.bindings["$a1"]!;
   const cache = await openCache(serverData);
   let caps: ReturnType<typeof mediaCapabilities> | undefined;
   const projects = {
@@ -547,7 +548,7 @@ async function setup() {
     dirOf: projects.dirOf,
   };
   const frames = makeFramesService({ registry, engine: t.engine, capabilities: caps, reprobe: caps, cache: () => cache });
-  return { t, cache, frames, caps, pid: engine.projectId };
+  return { t, cache, frames, caps, pid: engine.projectId, asset };
 }
 
 /** Whether a failure is the GPU's absence (the test then stops, unless the GPU is required). */
@@ -560,8 +561,8 @@ function noGpu(e: { code: string } | null | undefined): boolean {
 
 describe("the job and the RPC", () => {
   test("cache hit answers without a job", async () => {
-    const { cache, frames, pid } = await setup();
-    const made = await Effect.runPromise(Effect.result(frames.request(OWNER, { projectId: pid, asset: "a1", sample: { rate: { fps: "10" } }, maxSide: 64 })));
+    const { cache, frames, pid, asset } = await setup();
+    const made = await Effect.runPromise(Effect.result(frames.request(OWNER, { projectId: pid, asset, sample: { rate: { fps: "10" } }, maxSide: 64 })));
     if (made._tag === "Failure" && noGpu(made.failure)) return;
     if (made._tag === "Failure") throw made.failure;
     const a = made.success;
@@ -572,13 +573,13 @@ describe("the job and the RPC", () => {
     expect(meta.files.map((f) => f.name).sort()).toEqual(["feed.json", "frames-0.bin", "index.bin"]);
     expect(await cache.projectsOf(a.key)).toEqual([pid]);
     // Asked again: from the cache, no job.
-    const again = await run(frames.request(OWNER, { projectId: pid, asset: "a1", sample: { rate: { fps: "10" } }, maxSide: 64 }));
+    const again = await run(frames.request(OWNER, { projectId: pid, asset, sample: { rate: { fps: "10" } }, maxSide: 64 }));
     expect(again).toEqual({ key: a.key, state: "ready", cached: true, result: a.result });
   }, 300_000);
 
   test("dedupe by key joins a running job", async () => {
-    const { t, frames, caps, pid } = await setup();
-    const req = { projectId: pid, asset: "a1", sample: { stride: { everyFrames: 2 } }, maxSide: 32, wait: false } as const;
+    const { t, frames, caps, pid, asset } = await setup();
+    const req = { projectId: pid, asset, sample: { stride: { everyFrames: 2 } }, maxSide: 32, wait: false } as const;
     // The capability answer first (its probe is a job too); then the engine holds every job, so
     // the first feed job cannot finish before the second ask.
     const report = await Effect.runPromise(Effect.result(caps(OWNER)));

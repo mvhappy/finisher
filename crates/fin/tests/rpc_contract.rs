@@ -1,8 +1,11 @@
 //! Contract test: replays every captured request fixture (`tests/fixtures/rpc/*.request.ndjson`,
 //! from `pnpm --filter finisherd capture-rpc-fixtures`) against a live `finisherd` and checks
 //! that its answers have the captured `_tag` structure and `exit` shape. Values that differ by
-//! run (project id, temp dir, fiber ids) are compared by type only.
+//! run (project id, temp dir, fiber ids) are compared by type only. The capture writes the
+//! project's device tag (spec 4 §4.9.1, random per project and server) as `fxtg`; requests get
+//! this run's tag in its place.
 
+mod minted;
 mod support;
 
 use std::io::{BufRead, BufReader, Write};
@@ -10,6 +13,7 @@ use std::time::Duration;
 
 use interprocess::local_socket::prelude::*;
 use interprocess::local_socket::{GenericFilePath, Stream};
+use minted::Tag;
 use serde_json::{Map, Value, json};
 use support::Server;
 
@@ -17,6 +21,8 @@ const FIXTURE_PROJECT: &str = "01fixtureproject0000000000";
 const FIXTURE_INCARNATION: &str = "01fixtureincarnation000000";
 /// The console's typed code in the confirmed fixtures (replaced with this connection's own).
 const FIXTURE_CHALLENGE: &str = "0FIXTURECHALLENGE0";
+/// The device tag in the captured frames (`a1_fxtg`), replaced with this run's project's tag.
+const FIXTURE_TAG: &str = "fxtg";
 
 fn fixture(name: &str) -> Vec<String> {
     let path = format!("{}/tests/fixtures/rpc/{name}", env!("CARGO_MANIFEST_DIR"));
@@ -145,13 +151,25 @@ impl Conn {
             let got = self.frame();
             let want: Value = serde_json::from_str(want).unwrap();
             assert_eq!(
-                shape_to(&got, depth),
+                shape_to(&self.as_captured(&got), depth),
                 shape_to(&want, depth),
                 "{name}: got {got}"
             );
             last = got;
         }
         last
+    }
+
+    /// `frame` with this run's device tag written back as the capture's `fxtg`, as the capture
+    /// normalized it: ids are values (compared by type) but also keys (`assets`), kept as is.
+    fn as_captured(&self, frame: &Value) -> Value {
+        let mut text = frame.to_string();
+        for (from, to) in &self.subst {
+            if from.contains(FIXTURE_TAG) {
+                text = text.replace(to, from);
+            }
+        }
+        serde_json::from_str(&text).unwrap()
     }
 }
 
@@ -213,20 +231,28 @@ fn captured_frames_replay_against_a_live_server() {
         "{retried}"
     );
     let committed = Conn::open(&server, &subst).replay("tx-commit");
+    // The first id the project mints names its tag; the captured requests carry `fxtg`.
+    let tag = Tag::find(&committed["exit"]["value"]["bindings"], "a");
     assert_eq!(
         committed["exit"]["value"]["bindings"],
-        json!({ "$a": "a1" })
+        json!({ "$a": tag.id("a1") })
     );
+    subst.push((format!("_{FIXTURE_TAG}"), format!("_{}", tag.0)));
+    subst.push((format!("\"{FIXTURE_TAG}\""), format!("\"{}\"", tag.0)));
 
     // The capture script's setup between scenarios: insert c1, then delete it (revs 2 and 3).
     let mut setup = Conn::open(&server, &subst);
-    let insert = json!({ "op": "clip.insert", "id": "$c", "track": "t1", "at": "0", "asset": "a1", "sourceIn": "0", "duration": "5" });
+    let insert = json!({ "op": "clip.insert", "id": "$c", "track": "t1", "at": "0", "asset": tag.id("a1"), "sourceIn": "0", "duration": "5" });
     commit(&mut setup, "1", &project_id, tx("tx-2", 1, json!([insert])));
     commit(
         &mut setup,
         "2",
         &project_id,
-        tx("tx-3", 2, json!([{ "op": "clip.delete", "clip": "c1" }])),
+        tx(
+            "tx-3",
+            2,
+            json!([{ "op": "clip.delete", "clip": tag.id("c1") }]),
+        ),
     );
 
     let conflict = Conn::open(&server, &subst).replay("conflict");
@@ -237,14 +263,14 @@ fn captured_frames_replay_against_a_live_server() {
 
     replay_subscribe(&server, &subst, &project_id);
     Conn::open(&server, &subst).replay("subscribe-error");
-    replay_storage(&server, &subst, &project_id);
+    replay_storage(&server, &subst, &project_id, &tag);
 }
 
 /// Frame → exit → value → the value's keys: what a storage report's shape is checked to.
 const REPORT_KEYS: usize = 4;
 
 /// The storage RPCs (plan 4A Task 15), in the capture script's order.
-fn replay_storage(server: &Server, subst: &[(String, String)], project_id: &str) {
+fn replay_storage(server: &Server, subst: &[(String, String)], project_id: &str, tag: &Tag) {
     let snap = Conn::open(server, subst).replay("snapshot-get");
     assert_eq!(snap["exit"]["value"]["generation"]["n"], 0, "{snap}");
     let status = Conn::open(server, subst).replay_to("project-status", REPORT_KEYS);
@@ -287,7 +313,7 @@ fn replay_storage(server: &Server, subst: &[(String, String)], project_id: &str)
         .replay("project-open-relocate");
     assert_eq!(relocated["exit"]["value"]["rev"], 4, "{relocated}");
     replay_events(server, subst);
-    replay_history(server, subst, project_id);
+    replay_history(server, subst, project_id, tag);
     replay_diagnostics(server, subst, project_id);
     let rebuilt = Conn::open(server, subst).replay_to("project-rebuild", REPORT_KEYS);
     assert_eq!(rebuilt["exit"]["value"]["reason"], "manual", "{rebuilt}");
@@ -326,15 +352,16 @@ fn replay_fonts(server: &Server, subst: &[(String, String)]) {
 
 /// The branch and history RPCs (plan 4B Task 18), in the capture script's order, with its
 /// setup between scenarios (main is at rev 4 here).
-fn replay_history(server: &Server, subst: &[(String, String)], project_id: &str) {
+fn replay_history(server: &Server, subst: &[(String, String)], project_id: &str, tag: &Tag) {
     let mut setup = Conn::open(server, subst);
     let on_branch = |id: &str, branch: &str, base: u64, ops: Value| {
         let mut t = tx(id, base, ops);
         t["branch"] = json!(branch);
         t
     };
-    let clip = |at: u64| json!({ "op": "clip.insert", "id": "$c", "track": "t1", "at": at.to_string(), "asset": "a1", "sourceIn": "0", "duration": "5" });
-    let delete = json!({ "op": "clip.delete", "clip": "c2" });
+    let clip = |at: u64| json!({ "op": "clip.insert", "id": "$c", "track": "t1", "at": at.to_string(), "asset": tag.id("a1"), "sourceIn": "0", "duration": "5" });
+    let delete = json!({ "op": "clip.delete", "clip": tag.id("c2") });
+    let (br1, br2) = (tag.id("br1"), tag.id("br2"));
     let who = "fixture";
     commit(
         &mut setup,
@@ -343,7 +370,7 @@ fn replay_history(server: &Server, subst: &[(String, String)], project_id: &str)
         tx("fx-m0", 4, json!([clip(0)])),
     );
     let created = Conn::open(server, subst).replay("branch-create");
-    assert_eq!(created["exit"]["value"]["branch"]["id"], "br1", "{created}");
+    assert_eq!(created["exit"]["value"]["branch"]["id"], br1, "{created}");
     let listed = Conn::open(server, subst).replay("branch-list");
     assert_eq!(
         listed["exit"]["value"]["branches"]
@@ -356,13 +383,13 @@ fn replay_history(server: &Server, subst: &[(String, String)], project_id: &str)
         &mut setup,
         "2",
         project_id,
-        on_branch("fx-e1", "br1", 5, json!([delete])),
+        on_branch("fx-e1", &br1, 5, json!([delete])),
     );
     commit(
         &mut setup,
         "3",
         project_id,
-        on_branch("fx-e2", "br1", 6, json!([clip(20)])),
+        on_branch("fx-e2", &br1, 6, json!([clip(20)])),
     );
     commit(&mut setup, "4", project_id, tx("fx-m1", 6, json!([delete])));
     let conflict = Conn::open(server, subst).replay("history-merge-conflict");
@@ -400,7 +427,7 @@ fn replay_history(server: &Server, subst: &[(String, String)], project_id: &str)
         &mut setup,
         "5",
         project_id,
-        on_branch("fx-p1", "br2", 11, json!([clip(40)])),
+        on_branch("fx-p1", &br2, 11, json!([clip(40)])),
     );
     let pick = Conn::open(server, subst).replay("history-cherry-pick");
     assert_eq!(
@@ -485,7 +512,11 @@ fn replay_events(server: &Server, subst: &[(String, String)]) {
     c.send_line(&requests[0]);
     let first = c.frame();
     // Chunk → values → item → its keys.
-    assert_eq!(shape_to(&first, 4), shape_to(&expected[0], 4), "{first}");
+    assert_eq!(
+        shape_to(&c.as_captured(&first), 4),
+        shape_to(&expected[0], 4),
+        "{first}"
+    );
     assert_eq!(first["values"][0]["type"], "status");
     assert_eq!(first["values"][0]["status"]["lease"]["state"], "held");
     c.send_line(&requests[1]);
@@ -516,7 +547,16 @@ fn replay_subscribe(server: &Server, subst: &[(String, String)], project_id: &st
         .iter()
         .map(|r| r["_tag"].as_str().unwrap())
         .collect();
-    assert_eq!(tags, ["Request", "Ack", "Ack", "Ack", "Interrupt"]);
+    // The request, an Ack per chunk the capture got (the server may batch the backlog), the
+    // interrupt.
+    let (first, rest) = tags.split_first().unwrap();
+    let (last, acks) = rest.split_last().unwrap();
+    assert_eq!((*first, *last), ("Request", "Interrupt"), "{tags:?}");
+    assert!(
+        !acks.is_empty() && acks.iter().all(|t| *t == "Ack"),
+        "{tags:?}"
+    );
+    let interrupt = requests.last().unwrap();
     let envelope = |chunk: &Value| {
         shape(&json!({ "_tag": chunk["_tag"], "requestId": chunk["requestId"], "values": [] }))
     };
@@ -550,7 +590,7 @@ fn replay_subscribe(server: &Server, subst: &[(String, String)], project_id: &st
                 .find(|(r, _)| *r == rev)
                 .unwrap_or_else(|| panic!("unexpected rev {rev}"))
                 .1;
-            assert_eq!(&shape(v), want, "rev {rev}: {v}");
+            assert_eq!(&shape(&c.as_captured(v)), want, "rev {rev}: {v}");
             revs.push(rev);
         }
         c.send(&requests[1]);
@@ -563,7 +603,7 @@ fn replay_subscribe(server: &Server, subst: &[(String, String)], project_id: &st
         }
         if revs.contains(&4) {
             std::thread::sleep(Duration::from_millis(50));
-            c.send(&requests[4]);
+            c.send(interrupt);
         }
     };
     assert_eq!(revs, [2, 3, 4]);

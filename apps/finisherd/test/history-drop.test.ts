@@ -7,7 +7,7 @@ import { join } from "node:path";
 import type { BranchCreated, CommittedTx, MergeReport } from "@finisher/core-types";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { dropPayload } from "../src/history.ts";
-import { addAsset, commit, connectProved, insert, type NdjsonClient, ok, type RunningServer, startServer, tx } from "./support/ndjson-client.ts";
+import { addAsset, commit, connectProved, insert, minted, type NdjsonClient, ok, type RunningServer, startServer, tx } from "./support/ndjson-client.ts";
 
 let tmp: string;
 let server: RunningServer;
@@ -30,11 +30,11 @@ async function connect(name: "local" | "console"): Promise<NdjsonClient> {
 /** A project whose branch `feature` holds two commits main lacks: `f1` and `f2`. */
 async function setup(local: NdjsonClient) {
   const { projectId } = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "p"), name: "Demo", rate: "30" }));
-  ok(await commit(local, projectId, tx("t-asset", 0, [addAsset()])));
+  const asset = minted(await commit(local, projectId, tx("t-asset", 0, [addAsset()])));
   const made = ok<BranchCreated>(await local.call("branch.create", { projectId, txId: "b1", author: "ann", name: "feature", from: "main" }));
   const branch = made.branch.id;
-  const f1 = ok<CommittedTx>(await commit(local, projectId, { ...tx("f1", 1, [insert(0, 5)]), branch }));
-  ok(await commit(local, projectId, { ...tx("f2", f1.rev, [insert(5, 5)]), branch }));
+  const f1 = ok<CommittedTx>(await commit(local, projectId, { ...tx("f1", 1, [insert(0, 5, asset)]), branch }));
+  ok(await commit(local, projectId, { ...tx("f2", f1.rev, [insert(5, 5, asset)]), branch }));
   return { projectId, branch };
 }
 

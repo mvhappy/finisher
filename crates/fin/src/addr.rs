@@ -12,6 +12,8 @@ pub const ALTERNATIVES_CAP: usize = 10;
 /// counts every id, and the fix names the command that lists them all.
 pub fn not_found(kind: &str, id: &str, alternatives: Vec<String>) -> CoreError {
     let total = alternatives.len();
+    // Spec 4 §4.9.1: the same prefix and number under another tag, or bare.
+    let near = fin_core::ids::did_you_mean(id, alternatives.iter().map(String::as_str));
     let lister = crate::follow::cmd(match kind {
         "track" => "track ls",
         "timeline" => "status",
@@ -25,11 +27,15 @@ pub fn not_found(kind: &str, id: &str, alternatives: Vec<String>) -> CoreError {
     } else {
         details["alternatives"] = json!(alternatives);
     }
+    let fix = if near.is_empty() {
+        format!("use the id of an existing {kind}; `{lister}` lists them")
+    } else {
+        details["didYouMean"] = json!(near);
+        "ids carry their device tag; copy the whole id".to_string()
+    };
     CoreError::new("NOT_FOUND", format!("{kind} {id} does not exist"))
         .with_details(details)
-        .with_fix(format!(
-            "use the id of an existing {kind}; `{lister}` lists them"
-        ))
+        .with_fix(fix)
 }
 
 /// The [`ALTERNATIVES_CAP`] of `ids` closest to `id`.
@@ -271,6 +277,23 @@ mod tests {
         assert!(few.details.get("alternativesTotal").is_none());
         assert!(few.fix.unwrap().contains("`fin track ls`"));
         assert_eq!(distance("kitten", "sitting"), 3);
+    }
+
+    /// Spec 4 §4.9.1: a literal that names nothing suggests the same id under another tag.
+    #[test]
+    fn not_found_suggests_the_whole_tagged_id() {
+        let e = not_found(
+            "item",
+            "c12",
+            vec!["c12_7kq3".into(), "c1_7kq3".into(), "c12_zzzz".into()],
+        );
+        assert_eq!(e.details["didYouMean"], json!(["c12_7kq3", "c12_zzzz"]));
+        assert_eq!(
+            e.fix.as_deref(),
+            Some("ids carry their device tag; copy the whole id")
+        );
+        let e = not_found("item", "c9", vec!["c12_7kq3".into()]);
+        assert!(e.details.get("didYouMean").is_none());
     }
 
     fn r(s: &str) -> Rational {

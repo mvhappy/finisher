@@ -1,10 +1,10 @@
 {
   "range": "0..30s",
-  "sha256": "f316acc06588b626f2b7956891627d5a825f0229f82f0a5e8490c780a52d88af",
+  "sha256": "885ea0941d4e11ac063fad146581372756906209e0d04e80dc0925b1b808c0a7",
   "items": [
-    "c2 t2 0..21/2 x1 0dB crossOut@19/2",
-    "c4 t2 19/2..16 x3/2 0dB crossIn@19/2",
-    "c6 t2 16..30 x1 0dB",
-    "c7 t3 0..30 x1 -6dB fadeIn@0"
+    "c2_<tag> t2 0..21/2 x1 0dB crossOut@19/2",
+    "c4_<tag> t2 19/2..16 x3/2 0dB crossIn@19/2",
+    "c6_<tag> t2 16..30 x1 0dB",
+    "c7_<tag> t3_<tag> 0..30 x1 -6dB fadeIn@0"
   ]
 }
