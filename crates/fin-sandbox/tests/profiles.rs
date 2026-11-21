@@ -432,6 +432,44 @@ fn plugin_input() -> PluginInput {
 }
 
 #[test]
+fn a_plugin_read_root_that_holds_home_or_server_data_is_refused() {
+    // plan 7C Task 16, decision A: a read grant of `/`, of the home directory or of a parent of
+    // server data would undo the denials beneath it.
+    for (field, i) in [
+        (
+            "system",
+            PluginInput {
+                system: vec![abs("")],
+                ..plugin_input()
+            },
+        ),
+        (
+            "system",
+            PluginInput {
+                system: vec![abs("home")],
+                ..plugin_input()
+            },
+        ),
+        (
+            "runtime",
+            PluginInput {
+                runtime: vec![abs("home/u")],
+                ..plugin_input()
+            },
+        ),
+        (
+            "onnxRuntime",
+            PluginInput {
+                onnx_runtime: Some(abs("")),
+                ..plugin_input()
+            },
+        ),
+    ] {
+        input_error(plugin(&i), field);
+    }
+}
+
+#[test]
 fn plugin_matches_sp8_16_1() {
     let p = plugin(&plugin_input()).unwrap();
     // (path, readable, writable): every row of sp8 §16.1's files and network lists.

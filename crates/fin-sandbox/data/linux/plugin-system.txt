@@ -1,0 +1,14 @@
+# The system read roots of the `plugin` profile on Linux (spec 8 §16.1 "system libraries";
+# plan 7C Task 16, decision A, 2026-11-21): what a dynamically linked program and Node need to
+# start, nothing else. No `/usr/bin` (no shell or tool to run), no `/etc/passwd`, `/etc/hosts`
+# or `/etc/resolv.conf` (no network), no `/proc`. An entry is added only with a recorded need.
+/usr/lib
+/usr/lib64
+/lib
+/lib64
+/etc/ld.so.cache
+/usr/share/zoneinfo
+/etc/localtime
+# Node reads OpenSSL's configuration at start and exits without it (measured 2026-11-21:
+# `OpenSSL configuration error … fopen(/etc/ssl/openssl.cnf)`); the file only, no certificates.
+/etc/ssl/openssl.cnf

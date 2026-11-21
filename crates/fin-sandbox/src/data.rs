@@ -7,6 +7,9 @@ use crate::policy::{Os, Profile};
 const TOOLCHAIN_LINUX: &str = include_str!("../data/linux/toolchain-base.txt");
 const TOOLCHAIN_MACOS: &str = include_str!("../data/macos/toolchain-base.txt");
 const TOOLCHAIN_WINDOWS: &str = include_str!("../data/windows/toolchain-base.txt");
+const PLUGIN_SYSTEM_LINUX: &str = include_str!("../data/linux/plugin-system.txt");
+const PLUGIN_SYSTEM_MACOS: &str = include_str!("../data/macos/plugin-system.txt");
+const PLUGIN_SYSTEM_WINDOWS: &str = include_str!("../data/windows/plugin-system.txt");
 const CLAUDE_LINUX: &str = include_str!("../data/linux/toolchain-claudeCode.txt");
 const CLAUDE_MACOS: &str = include_str!("../data/macos/toolchain-claudeCode.txt");
 const CLAUDE_WINDOWS: &str = include_str!("../data/windows/toolchain-claudeCode.txt");
@@ -116,8 +119,37 @@ fn expand_windows(entry: &str, var: &dyn Fn(&str) -> Option<String>) -> Option<S
 /// is also kept as itself.
 #[cfg(unix)]
 pub fn toolchain_base_resolved(os: Os) -> Vec<std::path::PathBuf> {
+    resolved(os, toolchain_base(os))
+}
+
+/// The system read roots of the `plugin` profile on `os` (spec 8 §16.1 "system libraries";
+/// plan 7C Task 16, decision A): `data/<os>/plugin-system.txt`, one absolute path per line.
+/// Narrower than [`toolchain_base`]: libraries and the loader's files, no tools.
+pub fn plugin_system(os: Os) -> Vec<&'static str> {
+    let text = match os {
+        Os::Linux => PLUGIN_SYSTEM_LINUX,
+        Os::Macos => PLUGIN_SYSTEM_MACOS,
+        Os::Windows => PLUGIN_SYSTEM_WINDOWS,
+    };
+    entries(text).collect()
+}
+
+/// [`plugin_system`] resolved as [`toolchain_base_resolved`] resolves its list; empty on
+/// Windows (the container reads `%SystemRoot%` by its default ACLs).
+pub fn plugin_system_resolved(os: Os) -> Vec<std::path::PathBuf> {
+    #[cfg(unix)]
+    return resolved(os, plugin_system(os));
+    #[cfg(not(unix))]
+    {
+        let _ = os;
+        Vec::new()
+    }
+}
+
+#[cfg(unix)]
+fn resolved(os: Os, list: Vec<&'static str>) -> Vec<std::path::PathBuf> {
     let mut out: Vec<std::path::PathBuf> = Vec::new();
-    for p in toolchain_base(os) {
+    for p in list {
         let Ok(real) = std::fs::canonicalize(p) else {
             continue;
         };
@@ -142,10 +174,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_plugin_system_list_holds_libraries_not_tools() {
+        for os in [Os::Linux, Os::Macos] {
+            let list = plugin_system(os);
+            assert!(!list.is_empty(), "{os:?}");
+            for p in &list {
+                assert!(
+                    !p.ends_with("/bin") && *p != "/System" && !p.starts_with("/proc"),
+                    "{os:?}: {p}"
+                );
+                assert!(
+                    !["/etc/passwd", "/etc/hosts", "/etc/resolv.conf"].contains(p),
+                    "{os:?}: {p}"
+                );
+            }
+        }
+        assert!(plugin_system(Os::Windows).is_empty());
+    }
+
+    #[test]
     fn every_entry_is_absolute_for_its_os() {
         for p in toolchain_base(Os::Linux)
             .into_iter()
             .chain(toolchain_base(Os::Macos))
+            .chain(plugin_system(Os::Linux))
+            .chain(plugin_system(Os::Macos))
         {
             assert!(
                 p.starts_with('/') && !p.ends_with('/') && !p.contains("//") && !p.contains("/."),

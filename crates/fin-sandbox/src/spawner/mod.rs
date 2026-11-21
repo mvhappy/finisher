@@ -154,7 +154,8 @@ impl SandboxSpawner {
             }
             _ => {
                 let home = self.home.as_deref().ok_or_else(|| fail("no HOME".into()))?;
-                let input = grants::plugin_input(req, server_data, home).map_err(fail)?;
+                let input =
+                    grants::plugin_input(req, server_data, home, &plugin_system()).map_err(fail)?;
                 crate::windows::job_grants::plugin(&input, program).map_err(fail)
             }
         }
@@ -244,7 +245,8 @@ impl Spawner for SandboxSpawner {
             }
             _ => {
                 let home = self.home.as_deref().ok_or_else(|| fail("no HOME".into()))?;
-                let input = grants::plugin_input(req, server_data, home).map_err(fail)?;
+                let input =
+                    grants::plugin_input(req, server_data, home, &plugin_system()).map_err(fail)?;
                 let policy = crate::profile::plugin(&input).map_err(|e| fail(e.to_string()))?;
                 // Processes: the leaf's limit where it is enforced (`caps().leafLimits`);
                 // memory stays the group's limit of 5C (Decision 4a).
@@ -259,6 +261,11 @@ impl Spawner for SandboxSpawner {
             }
         }
     }
+}
+
+/// The `plugin` profile's system read roots on this host (plan 7C Task 16, decision A).
+fn plugin_system() -> Vec<PathBuf> {
+    crate::data::plugin_system_resolved(crate::policy::Os::current())
 }
 
 fn profile_name(p: Profile) -> &'static str {

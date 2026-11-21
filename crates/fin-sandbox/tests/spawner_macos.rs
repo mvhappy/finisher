@@ -62,7 +62,7 @@ impl Tree {
     }
 
     fn plugin_req(&self) -> SpawnRequest {
-        let mut system = fin_sandbox::data::toolchain_base_resolved(fin_sandbox::Os::Macos);
+        let mut system = fin_sandbox::data::plugin_system_resolved(fin_sandbox::Os::Macos);
         system.push(std::fs::canonicalize(PROBE).unwrap());
         let mut grants = vec![
             g(

@@ -155,7 +155,12 @@ impl Tree {
         PluginInput {
             store_dir: self.p("data/plugins/store/acme.x/1.0.0"),
             runtime: vec![],
-            system: Tree::toolchains(&[]),
+            // The profile's own list (plan 7C Task 16: controls use the production shape).
+            system: {
+                let mut v = fin_sandbox::data::plugin_system_resolved(Os::Macos);
+                v.push(std::fs::canonicalize(PROBE).unwrap());
+                v
+            },
             onnx_runtime: None,
             models: vec![],
             call_dir: self.p("data/plugins/calls/c1"),

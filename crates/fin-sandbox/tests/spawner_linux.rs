@@ -91,7 +91,7 @@ impl Tree {
     }
 
     fn plugin_req(&self) -> SpawnRequest {
-        let mut system = fin_sandbox::data::toolchain_base_resolved(fin_sandbox::Os::Linux);
+        let mut system = fin_sandbox::data::plugin_system_resolved(fin_sandbox::Os::Linux);
         system.push(std::fs::canonicalize(PROBE).unwrap());
         let mut grants = vec![
             g(
@@ -407,4 +407,100 @@ fn the_plugin_steps_limit_open_files() {
     let mut b = [0u8; 8];
     std::io::Read::read_exact(&mut &r, &mut b).unwrap();
     assert_eq!(u64::from_ne_bytes(b), 1024);
+}
+
+/// The grants `finisherd`'s plugin family sends (`apps/finisherd/src/plugins/host/family.ts`
+/// `pluginProgram`): the key's private temp (also `cwd` and `TMPDIR`), the one package in the
+/// store and, for a `node` plugin, Node itself. No system library is granted: the profile
+/// supplies them (plan 7C Task 16, decision A). A dynamically linked program must start.
+fn finisherds_plugin_req(t: &Tree, node: Option<&Path>) -> (SpawnRequest, PathBuf) {
+    let tmp = t.sd.join("plugins/tmp/k1");
+    let pkg = t.sd.join("plugins/store/@acme/tool/1.0.0");
+    std::fs::create_dir_all(&tmp).unwrap();
+    std::fs::create_dir_all(pkg.join("bin")).unwrap();
+    let exe = pkg.join("bin/probe");
+    std::fs::copy(PROBE, &exe).unwrap();
+    let mut grants = vec![g(&tmp, FileMode::ReadWrite), g(&pkg, FileMode::Read)];
+    grants.extend(node.map(|n| g(n, FileMode::Read)));
+    let req = SpawnRequest {
+        role: Role::Worker,
+        profile: Profile::Plugin,
+        family: "plugin".into(),
+        program: Program::Path(node.unwrap_or(&exe).into()),
+        args: vec![],
+        env: vec![(OsString::from("TMPDIR"), tmp.clone().into_os_string())],
+        cwd: tmp,
+        grants,
+        qos: Qos::Normal,
+        label: "t".into(),
+        limits: Default::default(),
+    };
+    (req, exe)
+}
+
+/// Runs `program args` with the prepared steps in the child; its exit status and stdout.
+fn run_prepared(c: PlatformCommand, program: &Path, args: &[&str]) -> std::process::Output {
+    let steps = c.pre_exec;
+    let mut cmd = Command::new(program);
+    cmd.args(args).env_clear().current_dir(&c.cwd);
+    // SAFETY: the steps are async-signal-safe (checked by the other tests' armed allocator).
+    unsafe {
+        cmd.pre_exec(move || {
+            for s in &steps {
+                s()?;
+            }
+            Ok(())
+        });
+    }
+    // The copied binary can be `ETXTBSY` for a moment: another test's child, forked between
+    // the copy's open and close, holds its write descriptor until it `exec`s.
+    for _ in 0..50 {
+        match cmd.output() {
+            Err(e) if e.raw_os_error() == Some(libc::ETXTBSY) => {
+                std::thread::sleep(std::time::Duration::from_millis(20))
+            }
+            r => return r.unwrap(),
+        }
+    }
+    panic!("{} stayed busy", program.display())
+}
+
+#[test]
+fn a_plugin_with_finisherds_grants_starts_native_and_node() {
+    let Some(_) = landlock_or_skip("a_plugin_with_finisherds_grants_starts_native_and_node") else {
+        return;
+    };
+    let t = Tree::new();
+    let s = t.spawner(Decision::Pass, Decision::Apply);
+    // Native: the package's own (dynamically linked) binary reads a file of its package.
+    let (req, exe) = finisherds_plugin_req(&t, None);
+    let mut c = cmd(&req);
+    s.prepare(&req, &mut c).unwrap();
+    let own = exe.to_string_lossy().into_owned();
+    let out = run_prepared(c, &exe, &["--none", "read", &own]);
+    assert!(out.status.success(), "native plugin: {out:?}");
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["errno"], serde_json::Value::Null, "{v}");
+    // Node: `node -e` under the same grants plus Node itself.
+    let Some(node) = which("node") else {
+        eprintln!(
+            "a_plugin_with_finisherds_grants_starts_native_and_node: skipped node, no node on PATH"
+        );
+        return;
+    };
+    let (req, _) = finisherds_plugin_req(&t, Some(&node));
+    let mut c = cmd(&req);
+    s.prepare(&req, &mut c).unwrap();
+    let out = run_prepared(c, &node, &["-e", "process.stdout.write('up')"]);
+    assert!(out.status.success(), "node plugin: {out:?}");
+    assert_eq!(out.stdout, b"up");
+}
+
+fn which(name: &str) -> Option<PathBuf> {
+    std::env::var_os("PATH").and_then(|p| {
+        std::env::split_paths(&p)
+            .map(|d| d.join(name))
+            .find(|c| c.is_file())
+            .and_then(|c| std::fs::canonicalize(c).ok())
+    })
 }

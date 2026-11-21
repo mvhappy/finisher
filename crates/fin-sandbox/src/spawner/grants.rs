@@ -202,10 +202,14 @@ fn gpu_devices() -> Vec<DeviceRule> {
 /// The `plugin` input of a request (sp8 §16.1; sp8b Task 16's grants): `cwd` is the call's or
 /// job's directory, the one `read` grant inside `<serverData>/plugins/store/` the package, and
 /// at most one plugin data directory (one of [`PLUGIN_DATA_ROOTS`], read or read-write).
+/// `system` is the profile's own system read roots ([`crate::data::plugin_system_resolved`],
+/// passed in so the mapping stays pure): finisherd grants no system library (plan 7C Task 16,
+/// decision A); the request's other `read` grants outside server data are added to it.
 pub fn plugin_input(
     req: &SpawnRequest,
     server_data: &Path,
     home: &Path,
+    system: &[PathBuf],
 ) -> Result<PluginInput, String> {
     let call_dir = &req.cwd;
     let jobs = under(server_data, "jobs");
@@ -220,7 +224,7 @@ pub fn plugin_input(
     let models_dir = under(server_data, MODELS_DIR);
     let mut store_dir = None;
     let mut models = Vec::new();
-    let mut system = Vec::new();
+    let mut system = system.to_vec();
     let mut gpu = Vec::new();
     let mut plugin_data = None;
     for g in &req.grants {
@@ -521,7 +525,7 @@ mod tests {
                 g("/home/u/p/.finisher/plugins/acme.tool", FileMode::ReadWrite),
             ],
         );
-        let i = plugin_input(&r, Path::new(SD), Path::new("/home/u")).unwrap();
+        let i = plugin_input(&r, Path::new(SD), Path::new("/home/u"), &[]).unwrap();
         assert_eq!(
             i.store_dir,
             Path::new("/srv/fin/plugins/store/acme.tool@1.0.0")
@@ -561,7 +565,7 @@ mod tests {
             gs.extend(extra.clone());
             let r = req("x", "/srv/fin/jobs/c1", "/srv/fin/jobs/c1/tmp", gs);
             assert!(
-                plugin_input(&r, Path::new(SD), Path::new("/home/u")).is_err(),
+                plugin_input(&r, Path::new(SD), Path::new("/home/u"), &[]).is_err(),
                 "{extra:?}"
             );
         }
@@ -569,7 +573,7 @@ mod tests {
         for cwd in ["/home/u/x", "/srv/fin", "/srv/fin/jobs"] {
             let r = req("x", cwd, "/srv/fin/jobs/c1/tmp", r.grants.clone());
             assert!(
-                plugin_input(&r, Path::new(SD), Path::new("/home/u")).is_err(),
+                plugin_input(&r, Path::new(SD), Path::new("/home/u"), &[]).is_err(),
                 "{cwd}"
             );
         }
