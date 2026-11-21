@@ -13,14 +13,16 @@ Plan `docs/superpowers/plans/2026-11-14-sub-project-6e-export.md` Batch J: Task 
 - Gaps filed: #391, #392, #393; Windows test notes on #146. Audio GPU policy unchanged (OD4).
 
 ## Next step
-- Full set on the lavapipe host after the integration merge; Codex review of the fixes; land.
-  Then Tasks 33 (Windows, #146), 34 (macOS, #147).
+- Land into sp4c-edit-breadth. Then Tasks 33 (Windows, #146), 34 (macOS, #147).
 
 ## Blockers/questions
-- Worker1's three failures: `--requalify` added to CLI_FLAGS; fonts golden fixed on
-  integration (#409); render-prepare.test.ts now expects the chooser's `software` list.
+- None.
 
 ## Last verification
+- 2026-11-21 lavapipe host, after the integration merge and the three fixes: cargo test
+  --workspace, clippy -D warnings, gates 50/50, e2e all green; pnpm test 2 load flakes that pass
+  alone (#426, #427); e2e render/proxy/look PASS on lavapipe (layers needs FIN_FONT_CACHE);
+  media-render* and media-encoder-quality vitest 103/103 on lavapipe. Codex review: no blockers.
 - 2026-11-20: Mac run on 5604ca741 (before the fixes): Task 20 rows, vt_hang,
   media_render_platform 3/3 ok; the iPhone fixture row skipped (no FIN_MEDIA_FIXTURES).
 - Fixes: vitest media-encoder-quality 15/15; fin-workers bins 39, media_render* green,

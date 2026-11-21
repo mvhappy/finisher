@@ -232,7 +232,7 @@ Where the auxiliary data comes from decides whether the effect travels, and an a
 |---|---|---|---|---|---|
 | `fontCatalogs` | content | `fin-fonts` | merged into the server catalog; cannot shadow (pl §4.2) | low | **built**, 1.0 (8A) |
 | `captionStyles` | content | `fin-core::captions` | `plugin.content.get`, `fin style add --from @pub/pack:<name>`, copied into the project | low | **built**, 1.0 (8A) |
-| `formatTemplates` | content | `fin-media` `FormatTemplate` (`export/template.rs`, 6E plan Decision 2) | `plugin.content.get {kind: formatTemplate}`, `fin render --template @pub/pack:<name>`; resolved and **copied into the render's params** | low | **decided for 6E** (owner, 2026-11-15: a host API minor bump) |
+| `formatTemplates` | content | `fin-media` `FormatTemplate` (`export/template.rs`, 6E plan Decision 2) | `plugin.content.get {kind: formatTemplate}`, `fin render --template @pub/pack:<name>`; resolved and **copied into the render's params** | low | **built**, host API 1.3 (6E Task 2b); a template that sets `video.encoder` needs 1.6 (6E Task 32) |
 | `lottieTemplates` | content | `fin-core` slot schema (core §5.7) | added to a project as an asset; `media.templateCheck` (media §11.1) | low | **designed**, 6D and sub-project 11 |
 | `exportPresets` | content | new, on `FormatTemplate` | a named `{template, range rule, file-name pattern, loudness override}` for `fin render --preset`; no path, no destination outside `workspace/` | low | **designed** by name only (pl §4.2); shape **new**, sub-project 11 |
 | `qaProfiles` | content | sub-project 10 | the QA gate's thresholds (arch §11) | **medium: gating content** (§4.7), since D14's `auto` merge needs the gate to pass | **designed**, sub-project 10 |
