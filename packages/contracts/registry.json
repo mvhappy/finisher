@@ -2887,6 +2887,11 @@
       "name": "apply",
       "rpcs": [
         {
+          "match": {
+            "expectRev": {
+              "present": true
+            }
+          },
           "method": "tx.commit"
         }
       ],

@@ -95,6 +95,9 @@ describe("commandOf", () => {
     // No row singles the transaction out: it is a `batch`.
     expect(commandOf("tx.commit", tx({ op: "weird.op" }))).toBe("batch");
     expect(commandsOf("tx.commit", tx({ op: "weird.op" }))).toEqual(["batch", "rpc:tx.commit"]);
+    // 7G Task 4: an `apply` with `expect` sends `expectRev`; without, it is a batch's request.
+    expect(commandsOf("tx.commit", { ...tx({ op: "weird.op" }), expectRev: 3 })).toEqual(["apply", "rpc:tx.commit"]);
+    expect(commandsOf("tx.commit", { ...tx({ op: "a.b" }, { op: "c.d" }), expectRev: 3 })).toEqual(["apply", "batch", "rpc:tx.commit"]);
     // One known op is not a batch.
     expect(commandsOf("tx.commit", tx({ op: "item.split" }))).toEqual(["item.split", "rpc:tx.commit"]);
     // An update's plan is `plugin.update`; any other plan (and the approval step) `plugin.install`.
