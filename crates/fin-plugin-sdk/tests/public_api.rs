@@ -287,8 +287,10 @@ fn host_table() -> BTreeSet<String> {
 /// The history rule over `all` for a host at `host` with the feature ids `table`: an error
 /// naming the first breach. A later entry names a feature id of the host's table that no
 /// earlier entry names (arch D39, #300: the host API's version no longer moves for additive
-/// steps), or a higher major; host APIs never decrease. Only the newest entry's feature is checked
-/// against the current table (an older one was checked when it landed).
+/// steps), or a higher major; host APIs never decrease. Every entry at the host's major is held
+/// to the current table, so two entries appended on one branch are both checked; an entry of an
+/// older major is exempt, since a feature leaves the table only at a higher major (arch D39) and
+/// such an entry has landed (entries are never rewritten, `scripts/check-sdk-surface.mjs`).
 fn check_history(
     all: &[Value],
     host: (u64, u64, u64),
@@ -308,10 +310,10 @@ fn check_history(
         let named_before = all[..=i]
             .iter()
             .any(|e| feature.is_some() && e["feature"].as_str() == feature);
-        // Only the newest entry is held to the current table: a landed entry naming a feature a
-        // later major removed stays valid (entries are never rewritten).
-        let newest = i + 2 == all.len();
-        let in_table = feature.is_some_and(|f| !newest || table.contains(f));
+        // Within a major the table only grows, so an entry at the host's major names a feature
+        // still in it; one of an older major may name a feature that major's end removed.
+        let current = b.0 == host.0;
+        let in_table = feature.is_some_and(|f| !current || table.contains(f));
         let new_feature = in_table && !named_before;
         if b.0 == a.0 && !new_feature {
             return Err(format!(
@@ -386,6 +388,13 @@ fn the_history_rule() {
         e("1.6.0", &["a", "b"], None, Some("call:log")),
         e("1.6.0", &["a", "b", "c"], None, Some("call:log"))
     ]));
+    // Two entries appended on one branch: the first's feature is held to the table too, not
+    // only the newest's.
+    assert!(!ok(&[
+        e("1.4.0", &["a"], None, None),
+        e("1.6.0", &["a", "b"], None, Some("call:media.frames")),
+        e("1.6.0", &["a", "b", "c"], None, Some("call:log"))
+    ]));
     // Host APIs never decrease, and the last is at most the host's.
     assert!(!ok(&[
         e("1.6.0", &["a"], None, None),
@@ -404,8 +413,8 @@ fn the_history_rule() {
         e("1.4.0", &["a", "b"], None, None),
         e("1.6.0", &["a"], Some("b moved"), Some("call:log"))
     ]));
-    // A landed 1.x entry naming a feature a later 2.0 removes stays valid: only the newest
-    // entry's feature must be in the current table.
+    // A landed 1.x entry naming a feature a later 2.0 removes stays valid: only entries at the
+    // host's major are held to the current table.
     let table2: BTreeSet<String> = ["call:log"].map(String::from).into();
     assert!(
         check_history(
