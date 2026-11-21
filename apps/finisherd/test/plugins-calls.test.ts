@@ -2,7 +2,7 @@
 // the generated types, rights narrowed by the live invoker and checked with reach, the
 // authority key taken from the call's own job, snapshots paged from one pinned rev, the
 // screenplay view, `log` and stderr scrubbed, rate-limited and never journaled, the reserved
-// methods naming their batch, and the `PluginContext` of a job. The engine runs the test-only
+// methods naming their feature id, and the `PluginContext` of a job. The engine runs the test-only
 // probe (`fixtures/plugins/probe`) under the real plugin host; unit cases call `onCall` directly.
 import { createHash } from "node:crypto";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import type { JobOwner, JobView } from "@finisher/contracts";
 import { SCOPES } from "@finisher/contracts";
 import type { Permission } from "@finisher/core-types";
-import { Engine } from "@finisher/fin-node";
+import { Engine, pluginHostFeatures } from "@finisher/fin-node";
 import { Effect, Layer } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
 import { type ControlStore, ControlStoreTag, openControlStore } from "../src/control/db.ts";
@@ -26,7 +26,7 @@ import { bareKey, keyTmpDir, principalClass, sessionRoots } from "../src/plugins
 import { LOG_PER_SECOND, makePluginLog, scrubLogText } from "../src/plugins/host/log.ts";
 import { makePluginHost, type PluginHost, PLUGIN_HOST_API } from "../src/plugins/host/processes.ts";
 import type { Invoker } from "../src/plugins/host/rights.ts";
-import { rightsFor } from "../src/plugins/host/rights.ts";
+import { PENDING_METHODS, rightsFor } from "../src/plugins/host/rights.ts";
 import { PluginTables } from "../src/plugins/tables.ts";
 import { LOCAL } from "../src/principal.ts";
 import { run } from "./support/jobs.ts";
@@ -240,14 +240,18 @@ describe("host calls", () => {
     expect(got[5]?.value).toEqual({});
   });
 
-  test("reserved_methods_name_their_batch; unknown methods are refused", async () => {
+  test("reserved_methods_name_their_feature; unknown methods are refused", async () => {
+    // Arch D39 (#300): a method this host does not serve answers the feature id it arrives
+    // under, never a batch label; the 8C methods typed but not served yet answer the same.
     const r = await rig();
     const job = r.jobOf();
-    const want: Record<string, string> = { "analysis.get": "8C", "analysis.find": "8C", "media.pcm": "8C", "media.frames": "8D", "job.submit": "8C", "media.file": "8H", "secret.grant": "8G" };
-    for (const [method, batch] of Object.entries(want)) {
+    for (const method of ["analysis.get", "analysis.find", "media.pcm", "media.frames", "job.submit", "media.file", "secret.grant"]) {
       const e = await direct(r, job, method, {});
       expect(e._tag).toBe("Left");
-      if (e._tag === "Left") expect([e.left.code, (e.left.details as Record<string, unknown>).availableFrom]).toEqual(["INVALID_REQUEST", batch]);
+      if (e._tag === "Left") {
+        expect(e.left.code).toBe("INVALID_REQUEST");
+        expect(e.left.details).toEqual({ method, feature: `call:${method}`, reason: "featureMissing" });
+      }
     }
     const unknown = await direct(r, job, "fs.read", {});
     expect(unknown._tag === "Left" && (unknown.left.details as Record<string, unknown>).reason).toBe("unknownMethod");
@@ -402,5 +406,19 @@ describe("host calls", () => {
     expect(c.dirs.data).toBe(r.host.dataDirOf(job)?.path);
     expect(c.dirs.tmp).toBe(keyTmpDir(r.serverData, r.host.warmKeyOf(job)));
     expect(r.host.contextOf(r.jobOf({ grants: [READ] }), { timeoutS: 10, locale: "de" })).not.toHaveProperty("dirs.data");
+  });
+
+  test("plugin_context_announces_features: the Rust host table, less the methods not served yet", async () => {
+    // Arch D39 (#300): `features` is fin-plugin-api's host table through fin-node, sorted; the
+    // 8C methods this host does not serve yet are not announced; no model schema is (D45).
+    const r = await rig();
+    const c = r.host.contextOf(r.jobOf(), { timeoutS: 10 });
+    const pending = new Set(PENDING_METHODS.map((m) => `call:${m}`));
+    expect(c.features).toEqual(pluginHostFeatures().filter((f) => !pending.has(f)));
+    expect([...(c.features ?? [])].sort()).toEqual(c.features);
+    expect(c.features).toEqual(expect.arrayContaining(["kind:commands", "kind:hooks", "field:hooks[].onTimeout", "call:project.snapshot", "call:log", "model:asset.update"]));
+    expect(c.features).not.toContain("call:media.pcm");
+    expect(pluginHostFeatures()).toContain("call:media.pcm");
+    expect(c).not.toHaveProperty("modelSchema");
   });
 });

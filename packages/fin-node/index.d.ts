@@ -307,13 +307,19 @@ export declare function permissionRisks(permissions: ReadonlyArray<unknown>): Ar
 
 /**
  * A plugin host call's params decoded by its `fin-plugin-api` type (unknown fields refused):
- * `{ok: true, params}` (canonical), `{ok: false, reserved}` (the batch a later method arrives
- * in), `{ok: false, unknown: true}` or `{ok: false, error}` (sp8b Task 7).
+ * `{ok: true, params}` (canonical), `{ok: false, feature}` (a reserved method: the `call:` feature
+ * id it arrives under, arch D39), `{ok: false, unknown: true}` or `{ok: false, error}` (sp8b Task 7).
  */
 export declare function decodePluginCall(
   method: string,
   params: unknown,
-): { ok: true; params: unknown } | { ok: false; reserved: string } | { ok: false; unknown: true } | { ok: false; error: string };
+): { ok: true; params: unknown } | { ok: false; feature: string } | { ok: false; unknown: true } | { ok: false; error: string };
+
+/**
+ * The host-API feature ids this host has (`fin_plugin_api::features::HOST_FEATURES`), sorted
+ * (arch D39, #300): what `PluginContext.features` announces.
+ */
+export declare function pluginHostFeatures(): string[];
 
 /**
  * `fin view`'s screenplay of `projectJson` (a snapshot's project) without font file states:
