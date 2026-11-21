@@ -19,6 +19,8 @@ fin-dav1d-sys = { path = "../fin-dav1d-sys" }
 # libopus 1.6.1 (Opus decode and encode, 6C Decision 11) and the shim, built once (no features)
 # from the pinned submodule `third_party/opus` with cc: float, no dnn, intrinsics or assembly.
 fin-opus-sys = { path = "../fin-opus-sys" }
+# The VP9 and AV1 bitstream parsers: Finisher's trimmed copy (workspace [patch.crates-io]).
+cros-codecs = { workspace = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Audio containers and codecs (6C Decision 9 and the tech stack): MPL-2.0, unmodified, no
@@ -40,12 +42,17 @@ objc2-core-foundation = { workspace = true }
 objc2-core-media = { workspace = true }
 objc2-core-video = { workspace = true }
 objc2-video-toolbox = { workspace = true }
+# AudioToolbox (6C Task 15): AAC decode and AAC-LC encode with the OS codec.
+objc2-audio-toolbox = { workspace = true }
+objc2-core-audio-types = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true }
 
 [dev-dependencies]
 blake3 = "1"
+# The libvpx test vectors' SHA-1 sums (tests/vp9_vectors.rs; libvpx's own test-data.sha1 is SHA-1).
+sha1 = "0.10"
 # Test signals and analysis only: `fin-codecs` never links `fin-audio` (6C Global Constraints).
 fin-audio = { path = "../fin-audio", features = ["testing"] }
 fin-codecs = { path = ".", features = ["testing"] }
@@ -58,4 +65,12 @@ testing = ["fin-media/testing", "fin-container/testing"]
 
 [[example]]
 name = "make_fixture"
+required-features = ["testing"]
+
+[[example]]
+name = "make_audio_fixture"
+required-features = ["testing"]
+
+[[example]]
+name = "fuzz_seeds"
 required-features = ["testing"]

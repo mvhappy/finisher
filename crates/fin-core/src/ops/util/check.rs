@@ -101,6 +101,30 @@ pub(crate) fn check_effect_domains<'a>(
     Ok(())
 }
 
+/// Policy (plan 6D): an item carrying a mask (the caller checks) is not on an audio track: a matte shapes pixels,
+/// and an audio item has none (mask its linked video item). Shared by `mask.set` and by the ops
+/// that put an item already masked on a track: `item.move`, `item.restore` and track restores.
+/// Skipped on replay.
+pub(crate) fn check_mask_domain(
+    track: &Track,
+    item: &str,
+    bindings: &Bindings,
+) -> Result<(), CoreError> {
+    if !bindings.policy() || track.kind != TrackKind::Audio {
+        return Ok(());
+    }
+    let shown = kind_name(track.kind);
+    Err(CoreError::new(
+        "TRACK_KIND_MISMATCH",
+        format!(
+            "a mask applies to pictures; item {item} is on {shown} track {}",
+            track.id
+        ),
+    )
+    .with_details(json!({ "item": item, "track": track.id, "trackKind": shown }))
+    .with_fix("mask the item on the video track (its linked video item)"))
+}
+
 /// The wire name of a track kind.
 pub(crate) fn kind_name(kind: TrackKind) -> &'static str {
     match kind {

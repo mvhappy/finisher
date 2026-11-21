@@ -145,8 +145,9 @@ fn tree(raw: Option<&RawValue>, key: &str) -> Result<Option<Value>, String> {
 }
 
 /// An exact rate for `fr`: whole numbers as they are, NTSC rates as `n×1000/1001`
-/// ([`fin_core::ntsc_rate`]), others to a thousandth.
-pub(crate) fn rate(fr: f64) -> Option<Rational> {
+/// ([`fin_core::ntsc_rate`]), others to a thousandth; `None` outside (0, 1000]. The probe's
+/// rate, and the worker's when it draws the template (6D Decision 16).
+pub fn rate(fr: f64) -> Option<Rational> {
     if !(fr > 0.0 && fr <= 1000.0) {
         return None;
     }
@@ -350,33 +351,69 @@ fn info(bytes: &[u8], name: &str) -> Result<LottieInfo, String> {
     })
 }
 
+/// The first animation's member name and bytes, each member read within its limits.
+fn animation<R: Read + Seek>(file: &mut R, size: u64) -> Result<(String, Vec<u8>), String> {
+    let mut archive =
+        zip::ZipArchive::new(file).map_err(|e| format!("not a dotLottie archive: {e}"))?;
+    let bytes = member(&mut archive, size, "manifest.json", MANIFEST_LIMIT)?;
+    // The manifest's text and tree are dropped before the (up to 32 MiB) animation is read.
+    let name = {
+        let manifest: Value = serde_json::from_slice(&bytes)
+            .map_err(|e| format!("malformed JSON in manifest.json: {e}"))?;
+        format!(
+            "{}/{}.json",
+            animation_dir(&manifest)?,
+            first_animation(&manifest)?
+        )
+    };
+    drop(bytes);
+    let anim = member(&mut archive, size, &name, ANIMATION_LIMIT)?;
+    Ok((name, anim))
+}
+
+/// The first animation's JSON of the dotLottie archive `file` (`size` bytes), read exactly as
+/// the probe reads it: `manifest.json`, then the animation, each member bounded by its own
+/// limit (1 MiB, 32 MiB) and by [`RATIO_LIMIT`] times its compressed size, so memory follows
+/// the archive's bytes. For the worker that renders the template (6D Task 23); the JSON itself
+/// is not checked here (the probe checked it at add; thorvg's shim checks it again).
+/// `UNSUPPORTED_CONTAINER {reason}`, as the probe's.
+pub fn read_animation<R: Read + Seek>(
+    file: &mut R,
+    size: u64,
+    path: &Path,
+) -> Result<Vec<u8>, CoreError> {
+    animation(file, size)
+        .map(|(_, bytes)| bytes)
+        .map_err(|why| unsupported(path, &why))
+}
+
 pub(crate) fn probe<R: Read + Seek>(
     file: &mut R,
     size: u64,
     path: &Path,
 ) -> Result<Probe, CoreError> {
-    let parsed = (|| {
-        let mut archive =
-            zip::ZipArchive::new(file).map_err(|e| format!("not a dotLottie archive: {e}"))?;
-        let bytes = member(&mut archive, size, "manifest.json", MANIFEST_LIMIT)?;
-        // The manifest's text and tree are dropped before the (up to 32 MiB) animation is read.
-        let name = {
-            let manifest: Value = serde_json::from_slice(&bytes)
-                .map_err(|e| format!("malformed JSON in manifest.json: {e}"))?;
-            format!(
-                "{}/{}.json",
-                animation_dir(&manifest)?,
-                first_animation(&manifest)?
-            )
-        };
-        drop(bytes);
-        let anim = member(&mut archive, size, &name, ANIMATION_LIMIT)?;
-        info(&anim, &name)
-    })();
+    let parsed = animation(file, size).and_then(|(name, anim)| info(&anim, &name));
     let lottie = parsed.map_err(|why| unsupported(path, &why))?;
     Ok(Probe {
         duration: Some(lottie.duration),
         lottie: Some(lottie),
         ..Probe::of(AssetKind::LottieTemplate)
     })
+}
+
+/// [`probe`], then a template's whole file copied to `stage` from the handle the fingerprint
+/// read, for `media.templateCheck` (6D Task 24): the check loads the bytes the probe accepted.
+pub(crate) fn probe_staged<R: Read + Seek>(
+    file: &mut R,
+    size: u64,
+    path: &Path,
+    stage: crate::svg::Stage<'_>,
+) -> Result<Probe, CoreError> {
+    let probed = probe(file, size, path)?;
+    if let Some(w) = stage {
+        file.seek(std::io::SeekFrom::Start(0))
+            .and_then(|_| std::io::copy(&mut file.take(size), w))
+            .map_err(|e| crate::io_error(path, &e))?;
+    }
+    Ok(probed)
 }

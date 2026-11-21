@@ -146,7 +146,8 @@ describe("the handshake on a real server", () => {
     expect(details.map(({ peer: _, ...rest }) => JSON.stringify(rest)).join()).not.toMatch(/[A-Za-z0-9_-]{43}/);
     for (const d of details) {
       if (WIN) expect(d.peer).toEqual({ pid: process.pid, sid: expect.stringMatching(/^S-1-5-21(-\d+)+$/) });
-      else expect(d.peer).toBeUndefined();
+      // A Unix socket client's `peer` is its pid (AM-Q6: the socket's peer credentials).
+      else expect(d.peer).toEqual({ pid: process.pid });
     }
   });
 
@@ -223,6 +224,7 @@ describe("the handshake on a real server", () => {
 // The protocol in-process, over a test group, with a 1 KiB frame cap.
 const Echo = RpcGroup.make(
   Rpc.make("test.echo", { payload: Schema.Struct({ n: Schema.Number }), success: Schema.Unknown }),
+  Rpc.make("test.closeAfter", { payload: Schema.Struct({ holdMs: Schema.Number }), success: Schema.Unknown }),
 );
 
 describe("the protocol in-process", () => {
@@ -243,6 +245,13 @@ describe("the protocol in-process", () => {
           echoed.push(n);
           return { n, client: client.id, headers: Object.keys(headers).sort() };
         }),
+      // Closes its connection once its own reply is written (as a deferred listener restart
+      // does), after holding long enough for another request's reply to go first.
+      "test.closeAfter": ({ holdMs }, { client, requestId }) =>
+        Effect.andThen(
+          Effect.sync(() => connections.link(client.id)?.afterReply?.(() => connections.link(client.id)?.close(), String(requestId))),
+          Effect.as(Effect.sleep(holdMs), { closing: true }),
+        ),
     });
     const layer = RpcServer.layer(Echo).pipe(
       Layer.provide(handlers),
@@ -331,6 +340,16 @@ describe("the protocol in-process", () => {
       expect(connections.principalOf(id)).toBe(ANONYMOUS);
       expect(connections.has(id)).toBe(false);
     }
+  });
+
+  test("an after-reply hook waits for its own request's reply, not another's (review of CTRL-3)", async () => {
+    const c = await NdjsonClient.connect(path);
+    const late = c.call("test.closeAfter", { holdMs: 150 });
+    await new Promise((r) => setTimeout(r, 30));
+    // Another request on the same connection answers while the first still holds.
+    expect(ok<{ n: number }>(await c.call("test.echo", { n: 6 })).n).toBe(6);
+    expect(ok<{ closing: boolean }>(await late)).toEqual({ closing: true });
+    await c.closed();
   });
 
   test("terminate answers open requests, then closes", async () => {

@@ -8,6 +8,7 @@ use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
+use std::sync::LazyLock;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
@@ -16,45 +17,26 @@ use serde_json::{Value, json};
 pub const BIN: &str = env!("CARGO_BIN_EXE_fake-codex");
 pub const LINE_WAIT: Duration = Duration::from_secs(10);
 
-/// Decision 4's argv, as `launch.ts` builds it (abridged to keys the fake knows).
-pub const D4_ARGS: &[&str] = &[
-    "app-server",
-    "--listen",
-    "stdio://",
-    "--strict-config",
-    "-c",
-    "cli_auth_credentials_store=\"file\"",
-    "-c",
-    "project_doc_max_bytes=0",
-    "-c",
-    "project_doc_fallback_filenames=[]",
-    "-c",
-    "check_for_update_on_startup=false",
-    "-c",
-    "analytics.enabled=false",
-    "-c",
-    "history.persistence=\"none\"",
-    "-c",
-    "web_search=\"disabled\"",
-    "-c",
-    "shell_environment_policy.inherit=\"none\"",
-    "-c",
-    "shell_environment_policy.set={PATH=\"/usr/bin:/bin\"}",
-    "-c",
-    "skills.bundled.enabled=false",
-    "-c",
-    "mcp_servers={}",
-    "--disable",
-    "hooks",
-    "--disable",
-    "multi_agent",
-    "--disable",
-    "shell_tool",
-    "--disable",
-    "unified_exec",
-    "--disable",
-    "plugins",
-];
+/// `codex-argv.json`: the argv `launch.ts` builds, without the binary, kept equal to it by
+/// `agent-codex-launch.test.ts` (`FIN_UPDATE_FIXTURES=1` rewrites it). The session environment
+/// table of `shell_environment_policy.set` is a one-entry stand-in.
+static ARGV: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../fixtures/codex-argv.json")).expect("codex-argv.json")
+});
+
+fn argv_of(key: &str) -> Vec<&'static str> {
+    ARGV[key]
+        .as_array()
+        .expect("an argv array")
+        .iter()
+        .map(|a| a.as_str().expect("an argv string"))
+        .collect()
+}
+
+/// A session's app server (Decision 4 as amended): no `--strict-config`, the user's own config.
+pub static D4_ARGS: LazyLock<Vec<&'static str>> = LazyLock::new(|| argv_of("session"));
+/// The capability probe's (a throwaway home): the session's flags plus `--strict-config`.
+pub static D4_PROBE_ARGS: LazyLock<Vec<&'static str>> = LazyLock::new(|| argv_of("probe"));
 
 pub struct Dir(pub PathBuf);
 
@@ -100,6 +82,9 @@ pub fn command(dir: &Dir, script: Option<&Value>, args: &[&str], envs: &[(&str, 
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("CODEX_HOME", dir.home())
         .env("HOME", dir.path("home"))
+        .env("USERPROFILE", dir.path("home"))
+        // The fake reads nothing above the test's own directory (`fixture.rs`).
+        .env("FAKE_CODEX_ROOT", &dir.0)
         .env("FAKE_CODEX_OBSERVED", dir.path("observed.json"));
     if let Some(s) = script {
         cmd.env(
@@ -150,7 +135,7 @@ pub struct Client {
 
 impl Client {
     pub fn start(dir: &Dir, script: Option<Value>) -> Client {
-        Client::start_with(dir, script, D4_ARGS, &[])
+        Client::start_with(dir, script, &D4_ARGS, &[])
     }
 
     pub fn start_with(

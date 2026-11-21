@@ -443,3 +443,260 @@ fn audio_ranges_cut_segments() {
     }
     assert!(cases_with_audio > 0);
 }
+
+/// Whether a case's project holds a caption item (on any timeline).
+fn has_captions(p: &Project) -> bool {
+    items(p).any(|(_, i)| matches!(i.body, ItemBody::Caption { .. }))
+}
+
+/// BLAKE3 of the `key hash` lines of `rows` whose case is in `cases`, in order.
+fn digest<'a>(rows: impl Iterator<Item = &'a Entry>, cases: &BTreeSet<String>) -> String {
+    let mut text = String::new();
+    for e in rows.filter(|e| cases.contains(&e.case)) {
+        text.push_str(&format!("{} {}\n", e.key(), e.blake3));
+    }
+    blake3::hash(text.as_bytes()).to_hex().to_string()
+}
+
+/// The plan rows of every case without captions, as they were before plan 6D Task 7 grew the
+/// caption plan: those plans hold no caption, so their bytes must not move. Re-pinned by audit
+/// RENDER-3, whose `preRoll` moved the audio plans of ranges that clip an item's start (and
+/// those items' effect segments, now planned from the pre-roll); no frame plan moved.
+const NON_CAPTION_DIGEST: &str = "ca33f360108cecf94369592a816f8113da5d3a8f844fc98b90595e0b22bac978";
+
+/// The cases [`NON_CAPTION_DIGEST`] covers: every case without captions when it was taken.
+/// Cases added since are pinned by `corpus_plans_match_expected` and left out of it, as is
+/// `03-bezier-mask`, whose plans moved on purpose in plan 6D Task 16 (each mask gained its
+/// matte time, `MaskPlan.time`, and its mattes became `matte` assets): the digest is the other
+/// 18 cases' rows, unchanged.
+const NON_CAPTION_CASES: [&str; 18] = [
+    "01-bezier-transform",
+    "02-bezier-crop-opacity",
+    "04-bezier-color-adjust",
+    "05-bezier-lut-blur",
+    "06-graphic-slots",
+    "07-colour-keyframes",
+    "08-audio-params-keyed",
+    "09-transition-linear",
+    "10-transition-equal-power",
+    "11-speed-half",
+    "12-speed-three-halves",
+    "13-speed-ntsc",
+    "14-nested-two-deep",
+    "15-adjustment-layer",
+    "16-blend-stack",
+    "18-audio-fades-crossfades",
+    "19-audio-mute-solo-nested",
+    "21-audio-effects",
+];
+
+/// Plan 6D Task 7: caption paint and animation change caption plans only. The non-caption
+/// cases' rows, both committed and computed, digest to what they were before the change.
+#[test]
+fn non_caption_plans_unchanged() {
+    let all = cases();
+    let plain: BTreeSet<String> = NON_CAPTION_CASES.iter().map(|&c| c.to_owned()).collect();
+    for id in &plain {
+        let (.., p) = all
+            .iter()
+            .find(|(case, ..)| case == id)
+            .unwrap_or_else(|| panic!("{id}: a pinned case is gone"));
+        assert!(!has_captions(p), "{id}: a pinned case grew captions");
+    }
+    let expected: Vec<Entry> = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(DIR).join("expected.json")).unwrap(),
+    )
+    .unwrap();
+    let plans = computed();
+    let committed = digest(expected.iter(), &plain);
+    let now = digest(plans.iter().map(|(e, _)| e), &plain);
+    assert_eq!(
+        (committed.as_str(), now.as_str()),
+        (NON_CAPTION_DIGEST, NON_CAPTION_DIGEST)
+    );
+}
+
+/// Plan 6D Task 7: the caption animation case is pinned (its rows are in `expected.json`, one
+/// per frame, compared by [`corpus_plans_match_expected`], natively and on wasm32) and its
+/// plans carry what it is for: each preset's word fields at its edges, and the origins of the
+/// three anchors.
+#[test]
+fn corpus_22_hash() {
+    const CASE: &str = "22-caption-animation";
+    let (_, case, project) = cases()
+        .into_iter()
+        .find(|(id, ..)| id == CASE)
+        .expect("the caption animation corpus case");
+    let expected: Vec<Entry> = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(DIR).join("expected.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        expected.iter().filter(|e| e.case == CASE).count(),
+        case.frames.len()
+    );
+    let at = |t: &str| -> BTreeMap<String, fin_core::eval::CaptionPlan> {
+        let plan = eval_frame(&project, &case.timeline, t.parse().unwrap(), Some(&FAKE)).unwrap();
+        plan.layers
+            .iter()
+            .filter_map(|l| Some((l.item.clone(), l.caption.clone()?)))
+            .collect()
+    };
+    let first = at("3/40");
+    let w0 = |c: &str| first[c].words[0].clone();
+    assert!(first.values().all(|c| c.layout.is_some()));
+    // cap1 none, cap2 pop, cap3 karaoke, cap4 fade (top), cap5 slideUp (punch, middle).
+    assert!(
+        w0("cap1")
+            == fin_core::eval::WordPlan::still(
+                "one".into(),
+                Rational::zero(),
+                Rational::from_int(1),
+                true
+            )
+    );
+    assert!(w0("cap2").scale > 1.14);
+    assert!(w0("cap3").color.is_some() && first["cap3"].words[1].opacity < 1.0);
+    assert!(w0("cap4").opacity > 0.0 && w0("cap4").opacity < 1.0);
+    assert!(w0("cap5").offset[1] > 0.0);
+    let edge = at("1/5");
+    assert_eq!(edge["cap4"].words[0].opacity, 1.0);
+    assert_eq!(edge["cap5"].words[0].offset, [0.0; 2]);
+    assert_eq!(edge["cap2"].words[0].scale, 1.0);
+    let y = |c: &str| first[c].paint.origin[1];
+    assert!(
+        y("cap4") < y("cap5") && y("cap5") < y("cap1"),
+        "top, middle, bottom"
+    );
+}
+
+/// The plan rows of cases 01 to 23 but [`MOVED_IN_6D_TASK_16`], as they were before plan 6D
+/// Task 4b added `frameBlend`. Re-pinned by audit RENDER-3 (audio plans only, as
+/// [`NON_CAPTION_DIGEST`]).
+const PRE_FRAME_BLEND_DIGEST: &str =
+    "1a7ee86dbc2dc4b1660e3e27849d4aeeba3f67c1da3d12cf794b851eda7f0ed1";
+
+/// The case whose plans plan 6D Task 16 moved on purpose (each mask's matte time,
+/// `MaskPlan.time`); the digests below leave it out and it stays pinned row by row.
+const MOVED_IN_6D_TASK_16: &str = "03-bezier-mask";
+
+/// Plan 6D Task 4b (Decision 26): `frameBlend` is skipped at `none` in the model and the plan,
+/// so every case older than it keeps its bytes: no project file or plan names it, and their
+/// rows, committed and computed, digest to what they were before the field existed (the model
+/// side is [`corpus_projects_round_trip`]'s).
+#[test]
+fn frame_blend_absent_bytes_unchanged() {
+    let older: BTreeSet<String> = cases()
+        .into_iter()
+        .map(|(id, ..)| id)
+        .filter(|id| id.as_str() < "24" && id.as_str() != MOVED_IN_6D_TASK_16)
+        .collect();
+    assert_eq!(older.len(), 22, "{older:?}");
+    for (id, _, project) in cases().iter().filter(|(id, ..)| older.contains(id)) {
+        // The parsed model re-serialised, so a field written at its default would show.
+        let text = serde_json::to_string(project).unwrap();
+        assert!(
+            !text.contains("frameBlend"),
+            "{id}: the project names frameBlend"
+        );
+    }
+    let expected: Vec<Entry> = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(DIR).join("expected.json")).unwrap(),
+    )
+    .unwrap();
+    let plans = computed();
+    for (e, json) in plans.iter().filter(|(e, _)| older.contains(&e.case)) {
+        assert!(
+            !json.contains("frameBlend"),
+            "{}: the plan names frameBlend",
+            e.key()
+        );
+    }
+    let committed = digest(expected.iter(), &older);
+    let now = digest(plans.iter().map(|(e, _)| e), &older);
+    assert_eq!(
+        (committed.as_str(), now.as_str()),
+        (PRE_FRAME_BLEND_DIGEST, PRE_FRAME_BLEND_DIGEST)
+    );
+}
+
+/// Plan 6D Task 4b: the frame-blend case is pinned (one row per frame in `expected.json`,
+/// compared by [`corpus_plans_match_expected`]) and its plans carry what it is for: `blend` on
+/// the clips that set it, nested ones included, and nothing on the others or the image; the
+/// blended clips' source range, `source.in` (`sourceIn`) and `source.out` (their out-point),
+/// and neither anywhere else.
+#[test]
+fn corpus_24_rows() {
+    const CASE: &str = "24-frame-blend";
+    let (_, case, project) = cases()
+        .into_iter()
+        .find(|(id, ..)| id == CASE)
+        .expect("the frame-blend corpus case");
+    let expected: Vec<Entry> = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(DIR).join("expected.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        expected.iter().filter(|e| e.case == CASE).count(),
+        case.frames.len()
+    );
+    let mut seen = BTreeSet::new();
+    for &t in &case.frames {
+        let plan = eval_frame(&project, &case.timeline, t, None).unwrap();
+        let json = serde_json::to_value(&plan).unwrap();
+        let mut flat = Vec::new();
+        fn walk<'a>(ls: &'a [Value], out: &mut Vec<&'a Value>) {
+            for l in ls {
+                out.push(l);
+                walk(l["children"].as_array().map_or(&[], Vec::as_slice), out);
+            }
+        }
+        walk(json["layers"].as_array().unwrap(), &mut flat);
+        for l in flat {
+            let item = l["item"].as_str().unwrap();
+            let blends = matches!(item, "c2" | "c3" | "c4");
+            let want = if blends {
+                Value::from("blend")
+            } else {
+                Value::Null
+            };
+            assert_eq!(
+                l.get("frameBlend").cloned().unwrap_or(Value::Null),
+                want,
+                "t={t} {item}"
+            );
+            // The blended clips carry their source range, `sourceIn` to `sourceIn + duration ×
+            // speed` (Decision 26, owner amendment 2026-11-15 and Owner question 14); nothing
+            // else does.
+            let range = match item {
+                "c2" => [Value::from("0"), Value::from("2")],
+                "c3" => [Value::from("1"), Value::from("3/2")],
+                "c4" => [Value::from("1/3"), Value::from("7/3")],
+                _ => [Value::Null, Value::Null],
+            };
+            let bound = |k: &str| {
+                l.get("source")
+                    .and_then(|s| s.get(k))
+                    .cloned()
+                    .unwrap_or(Value::Null)
+            };
+            assert_eq!(
+                [bound("in"), bound("out")],
+                range,
+                "t={t} {item}: source range"
+            );
+            seen.insert(item.to_owned());
+        }
+        for l in layers(&plan) {
+            let blend = matches!(l.item.as_str(), "c2" | "c3" | "c4");
+            assert_eq!(
+                l.frame_blend == fin_core::FrameBlend::Blend,
+                blend,
+                "t={t} {}",
+                l.item
+            );
+        }
+    }
+    let all = ["c1", "c2", "c3", "c4", "i1", "n1"].map(String::from);
+    assert_eq!(seen, BTreeSet::from(all));
+}

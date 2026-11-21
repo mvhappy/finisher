@@ -18,7 +18,7 @@ import { AttemptBase, type AttemptSpec, type KillReason, type Outcome, stopped }
 import { type JobDirs, jobDirs, PREPARED_MARKER } from "./files.ts";
 import { heldFiles } from "./held-files.ts";
 import { exitVerdict, type JobHostExitInfo, type ProcEvent } from "./host.ts";
-import { type FamilySpec, type KindSpec, resolveOrFn } from "./kinds.ts";
+import { type FamilySpec, hostMemoryRule, type KindSpec, resolveOrFn } from "./kinds.ts";
 import type { RunControl } from "./run-control.ts";
 import { type AttemptOutcome, attemptWith, EXIT_GRACE_MS, type RunnerEnv } from "./runner.ts";
 import type { JobRow } from "./store.ts";
@@ -203,7 +203,7 @@ class WarmAttempt extends AttemptBase {
     this.unbind = control.bind((reason, graceMs) => this.stop(reason, graceMs));
     if (helpers.length > 0) {
       const rule = kind.memory === undefined ? undefined : resolveOrFn(kind.memory, row.params as never);
-      const memoryBytes = rule === undefined ? undefined : resolveMemoryRule(rule, env.totalMem);
+      const memoryBytes = rule === undefined ? undefined : resolveMemoryRule(hostMemoryRule(rule, env.host.caps().cgroupMemory), env.totalMem);
       this.#helperGroup = env.host.openGroup({ label: `${kind.kind} ${row.id} helpers`, qos: "normal", ...(memoryBytes === undefined ? {} : { memoryBytes }) });
     }
     let grants: HelperGrant[];
@@ -336,7 +336,7 @@ class WarmAttempt extends AttemptBase {
       this.cancelKill?.();
       if (info.reason === "abandoned") env.abandoned(this.#link.proc, row.id);
       await this.calls.close();
-      const verdict = exitVerdict(info, this.answer !== undefined);
+      const verdict = exitVerdict(info, this.answer !== undefined, env.host.caps().cgroupMemory);
       if (this.answer !== undefined && "value" in this.answer) await this.helpers.shutdown();
       await this.#endHelpers();
       outcome = this.outcomeOf(info, verdict.error);

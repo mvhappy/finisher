@@ -19,7 +19,7 @@ import {
   type Snapshot,
   WRITE_RPCS,
 } from "@finisher/contracts";
-import type { BranchView, ReviewPlan } from "@finisher/core-types";
+import type { BranchView, CommittedTx, ReviewPlan } from "@finisher/core-types";
 import { Engine } from "@finisher/fin-node";
 import { Effect, Fiber } from "effect";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -74,7 +74,7 @@ const json = <A>(f: () => Promise<string>): Effect.Effect<A, FinError> => Effect
 /** The workflow's engine port over a fin-node `Engine` (one project). */
 function engineOf(e: Engine): ReviewEngine {
   return {
-    records: (_p, branch) => json(() => e.opsSince(branch, 0)),
+    drops: (_p, branch) => Effect.map(json<CommittedTx[]>(() => e.opsSince(branch, 0)), (rs) => rs.filter((r) => r.link?.kind === "drop")),
     resolveBranch: (_p, ref) => json(() => e.resolveBranch(ref)),
     branches: () => json<BranchView[]>(() => e.branches(true)),
     plan: (_p, from, into) => json(() => e.reviewPlan(JSON.stringify({ from, into }))),

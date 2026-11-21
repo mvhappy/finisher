@@ -373,3 +373,149 @@ fn batch_line_with_an_unknown_mode_commits_nothing() {
     assert_error(&run, 2, "USAGE");
     assert_eq!(t.rev("main"), before, "nothing committed");
 }
+
+/// D3 (review of NODE-7): a key is bound to the branch it committed to. A keyed edit with no
+/// `--branch` (the default is not hashed), retried after the default branch moved, is
+/// `IDEM_KEY_REUSED` through fin's own `tx.get` replay, not the other branch's commit as a
+/// success; nothing lands on the new default. Back on the first branch it replays.
+#[test]
+fn a_keyed_retry_after_the_default_moved_is_idem_key_reused() {
+    let (server, dir) = setup!("a_keyed_retry_after_the_default_moved_is_idem_key_reused");
+    let t = T(&server, &dir);
+    let side = t.run(&["branch", "new", "side"])["branch"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let edit = [
+        "--idem-key",
+        "kb",
+        "marker",
+        "add",
+        "--at",
+        "0",
+        "--label",
+        "x",
+    ];
+    let first = t.run(&edit);
+    t.run(&["branch", "default", "side"]);
+    let side_rev = t.rev("side");
+    let again = t.raw(&edit);
+    assert_error(&again, 3, "IDEM_KEY_REUSED");
+    assert_eq!(
+        again.json["error"]["details"],
+        json!({ "txId": "kb", "rev": first["rev"], "branch": "main", "requestedBranch": side }),
+        "{}",
+        again.stdout
+    );
+    assert_eq!(t.rev("side"), side_rev, "nothing landed on the new default");
+    t.run(&["branch", "default", "--clear"]);
+    let replay = t.run(&edit);
+    assert_eq!(
+        (&replay["rev"], &replay["txId"]),
+        (&first["rev"], &json!("kb"))
+    );
+}
+
+/// D3 (#305): a key is bound to its author. A retry by another `$FIN_AUTHOR` is
+/// `IDEM_KEY_REUSED` naming both, for a dry run too, and nothing is committed; the key's own
+/// author still gets its commit back.
+#[test]
+fn a_key_is_bound_to_its_author() {
+    let (server, dir) = setup!("a_key_is_bound_to_its_author");
+    let as_author = |who: &str, args: &[&str]| {
+        support::fin_env(
+            &server.sd,
+            &dir,
+            args,
+            &[("FIN_AUTHOR", std::ffi::OsStr::new(who))],
+        )
+    };
+    let add = ["--idem-key", "a1", "timeline", "add", "--name", "B"];
+    let first = ok(as_author("ann", &add));
+    let t = T(&server, &dir);
+    let rev = t.rev("main");
+    let dry = [
+        "--dry-run",
+        "--idem-key",
+        "a1",
+        "timeline",
+        "add",
+        "--name",
+        "B",
+    ];
+    for args in [&add[..], &dry[..]] {
+        let run = as_author("bob", args);
+        assert_error(&run, 3, "IDEM_KEY_REUSED");
+        let details = &run.json["error"]["details"];
+        assert_eq!(details["author"], "ann", "{}", run.stdout);
+        assert_eq!(details["requestedAuthor"], "bob", "{}", run.stdout);
+    }
+    assert_eq!(t.rev("main"), rev, "nothing committed");
+    let again = ok(as_author("ann", &add));
+    assert_eq!(again["rev"], first["rev"], "{again}");
+}
+
+/// #339: under an MCP credential the server stamps the author (`mcp:<id>`); fin learns it from
+/// `auth.whoami`, so a key another author committed is refused (dry run too), never answered
+/// from that author's record, and its own key still answers its record.
+#[test]
+fn a_credentials_key_is_bound_to_its_stamped_author() {
+    let (server, dir) = setup!("a_credentials_key_is_bound_to_its_stamped_author");
+    let t = T(&server, &dir);
+    let add = |key: &'static str| ["--idem-key", key, "timeline", "add", "--name", "M"];
+    ok(support::fin_env(
+        &server.sd,
+        &dir,
+        &add("m1"),
+        &[("FIN_AUTHOR", std::ffi::OsStr::new("ann"))],
+    ));
+    let mut console = support::console::Console::open(&server);
+    let minted = console.confirmed_ok(
+        "auth.credential.mint",
+        json!({ "kind": "mcp", "label": "m" }),
+    );
+    let id = minted["credential"]["id"].as_str().unwrap().to_string();
+    let creds = tempfile::tempdir().unwrap();
+    let file = creds.path().join("mcp.json");
+    std::fs::write(&file, minted["file"].to_string()).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let socket = PathBuf::from(&server.socket);
+    let env = [
+        ("FIN_CREDENTIAL", file.as_os_str()),
+        ("FIN_SERVER", socket.as_os_str()),
+    ];
+    let as_mcp = |args: &[&str]| support::fin_env(&server.sd, &dir, args, &env);
+    let rev = t.rev("main");
+    for dry in [false, true] {
+        let mut args = vec![];
+        if dry {
+            args.push("--dry-run");
+        }
+        args.extend(add("m1"));
+        let run = as_mcp(&args);
+        assert_error(&run, 3, "IDEM_KEY_REUSED");
+        let details = &run.json["error"]["details"];
+        assert_eq!(details["author"], "ann", "{}", run.stdout);
+        assert_eq!(
+            details["requestedAuthor"],
+            format!("mcp:{id}"),
+            "{}",
+            run.stdout
+        );
+    }
+    assert_eq!(t.rev("main"), rev, "nothing committed");
+    // Its own key, on a branch it may write (main is protected): answered from its record.
+    ok(support::fin(&server.sd, &dir, &["branch", "new", "side"]));
+    let own: Vec<&str> = ["--branch", "side"].into_iter().chain(add("m2")).collect();
+    let first = ok(as_mcp(&own));
+    assert_eq!(ok(as_mcp(&own))["rev"], first["rev"]);
+    let dry: Vec<&str> = ["--dry-run"]
+        .into_iter()
+        .chain(own.iter().copied())
+        .collect();
+    assert_eq!(ok(as_mcp(&dry))["rev"], first["rev"]);
+}

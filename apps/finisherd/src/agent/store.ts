@@ -12,7 +12,6 @@
 //   a session is interrupted once, and what the outbox still holds is redone at each start.
 import type { StatementSync } from "node:sqlite";
 import type { Approval, ApprovalDecision, Node, Run, Session, Usage } from "@finisher/contracts";
-import { Effect } from "effect";
 import type { ControlStore } from "../control/db.ts";
 import { registerChain } from "../control/migrations.ts";
 import { AGENT_MIGRATIONS } from "../control/migrations/agent/index.ts";
@@ -25,6 +24,8 @@ import { initialState, next, type SessionEffect, type SessionEvent, type Session
 import type { Appended, ApprovalRow, NewApproval, NewNode, NewSession, NodeRow, OutboxEffect, OutboxItem, Recovery, RunRow, RunStart, SessionQuery, SessionRow } from "./store-rows.ts";
 import { type Applied, addUsage, approvalExpired, INLINE_MAX, invalid, outboxOf, SYNTHETIC_RESULT, STORE_SQL, sessionNotFound, stateOf } from "./store-rows.ts";
 import { sessionInsertArgs, sessionListQuery, toApproval, toNode, toRun, toSession, ZERO_USAGE } from "./store-rows.ts";
+import { outboxItems, purgeTxRows, removeSessionRows } from "./store-ledger.ts";
+import { SessionNotes } from "./notes.ts";
 import { SessionTxOutcomes } from "./store-outcomes.ts";
 import { SessionRollbacks } from "./store-rollback.ts";
 import { DbLedger, type SessionBranchState, SessionReviews, type SessionTx, SessionStates, SessionTree, SessionTxs, type TxOutcome } from "./store-tables.ts";
@@ -57,6 +58,7 @@ export class AgentStore {
   readonly tree: SessionTree; // parents, children, live counts (7B Task 6)
   readonly rollbacks: SessionRollbacks; // rolled-back runs' nodes (7B Task 8)
   readonly reviews: SessionReviews; // the review items each session asked for (7B Task 11)
+  readonly notes: SessionNotes; // `fin note`'s nodes (7G Task 7)
   #closed = 0; // synthetic results written since the store opened
   readonly root: string; // `<server-data>/agents`
 
@@ -72,6 +74,7 @@ export class AgentStore {
     this.tree = new SessionTree(control);
     this.rollbacks = new SessionRollbacks(control);
     this.reviews = new SessionReviews(control);
+    this.notes = new SessionNotes(control);
     this.#s = Object.fromEntries(Object.entries(STORE_SQL).map(([k, sql]) => [k, control.db.prepare(sql)]));
   }
 
@@ -330,13 +333,13 @@ export class AgentStore {
   /**
    * Answers an open approval (`by`: `kind:id` of the principal, or `policy`); else
    * `INVALID_REQUEST`. One past its `expiresAt` is expired (and leaves the session's open list)
-   * instead, and the answer is `APPROVAL_EXPIRED`.
+   * instead, and the answer is `APPROVAL_EXPIRED`; never a budget card its session waits on.
    */
   answerApproval(id: string, decision: ApprovalDecision, by: string): { approval: Approval; session: Session } {
     const answered = this.#cs.tx(() => {
       const a = this.approval(id) ?? invalid("no such approval", { id });
       const now = this.#clock.now();
-      if (a.status === "open" && a.expiresAt <= now) {
+      if (a.status === "open" && a.expiresAt <= now && this.#s.heldBudget!.get(id) === undefined) {
         this.#expireIn(a.id, a.sessionId);
         return null;
       }
@@ -429,24 +432,9 @@ export class AgentStore {
     return this.#txs.setOutcome(txId, outcome);
   }
 
-  /**
-   * Removes `session_txs` rows (owner decision: they outlive their session, so the outcome
-   * tracker can attribute late merges): every row of a project that is removed, or of one
-   * session by an explicit admin purge. Neither a session's delete nor its retention sweep does.
-   * Answers how many rows went.
-   */
-  async purgeTxs(of: { readonly projectId: string } | { readonly sessionId: string }): Promise<number> {
-    const [column, value] = "projectId" in of ? ["projectId", of.projectId] : ["sessionId", of.sessionId];
-    // Their outcomes first, while the rows still name them.
-    await Effect.runPromise(
-      this.#cs.deleteInBatches(
-        `DELETE FROM session_tx_outcomes WHERE seq IN (SELECT o.seq FROM session_tx_outcomes o JOIN session_txs t USING (txId) WHERE t.${column} = ? LIMIT ?)`,
-        [value],
-      ),
-    );
-    return Effect.runPromise(
-      this.#cs.deleteInBatches(`DELETE FROM session_txs WHERE txId IN (SELECT txId FROM session_txs WHERE ${column} = ? LIMIT ?)`, [value]),
-    );
+  /** Removes `session_txs` rows of a removed project or, by an admin purge, of one session (`purgeTxRows`). */
+  purgeTxs(of: { readonly projectId: string } | { readonly sessionId: string }): Promise<number> {
+    return purgeTxRows(this.#cs, of);
   }
 
   state(sessionId: string): SessionBranchState {
@@ -484,13 +472,7 @@ export class AgentStore {
 
   /** Effects still owed outside `control.db`, oldest first (all sessions, or one). */
   outbox(sessionId?: string): OutboxItem[] {
-    const rows = (sessionId === undefined ? this.#s.outboxAll!.all() : this.#s.outboxOf!.all(sessionId)) as unknown as Array<{
-      id: number;
-      sessionId: string;
-      effect: string;
-      at: number;
-    }>;
-    return rows.map((r) => ({ id: r.id, sessionId: r.sessionId, effect: JSON.parse(r.effect) as OutboxEffect, at: r.at }));
+    return outboxItems((sessionId === undefined ? this.#s.outboxAll!.all() : this.#s.outboxOf!.all(sessionId)) as unknown as Parameters<typeof outboxItems>[0]);
   }
 
   /** The effect is done: it is not redone at the next start. */
@@ -586,15 +568,7 @@ export class AgentStore {
   }
 
   /** A session's product state; its `session_txs` rows stay (`purgeTxs`). */
-  async #removeRows(sessionId: string): Promise<void> {
-    await Effect.runPromise(
-      this.#cs.deleteInBatches("DELETE FROM nodes WHERE id IN (SELECT id FROM nodes WHERE sessionId = ? LIMIT ?)", [sessionId]),
-    );
-    this.#cs.tx(() => {
-      const db = this.#cs.db;
-      db.prepare("DELETE FROM nodes WHERE sessionId = ?").run(sessionId);
-      for (const t of ["runs", "approvals", "budgets", "budget_carves", "session_state", "agent_rules", "agent_remembered"]) db.prepare(`DELETE FROM ${t} WHERE sessionId = ?`).run(sessionId);
-      db.prepare("DELETE FROM sessions WHERE id = ?").run(sessionId);
-    });
+  #removeRows(sessionId: string): Promise<void> {
+    return removeSessionRows(this.#cs, sessionId);
   }
 }

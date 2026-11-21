@@ -25,7 +25,7 @@
 //!     fn command(&mut self, host: &Host, call: CommandCall) -> Result<CommandOut, PluginError> {
 //!         match call.name.as_str() {
 //!             "count-timelines" => {
-//!                 let project = host.snapshot()?;
+//!                 let project = host.snapshot()?.into_project()?;
 //!                 Ok(CommandOut::Data { value: json!(project.timelines.len()) })
 //!             }
 //!             _ => Err(call.unknown()),
@@ -48,8 +48,10 @@ pub mod files;
 pub mod hook;
 pub mod host;
 mod macros;
+pub mod model;
 pub mod prelude;
 pub mod runtime;
+pub mod snapshot;
 
 pub use command::{CommandCall, Plugin};
 pub use fin_plugin_api::protocol::calls::{Header, HttpMethod, HttpRequest, LogLevel as Level};
@@ -59,9 +61,10 @@ pub use fin_plugin_api::protocol::{
 };
 pub use hook::HookCall;
 pub use host::{Host, HttpResponse, http_get};
+pub use snapshot::{SetAside, Snapshot};
 
-/// Re-exported so a plugin builds ops and reads snapshots without its own dependency.
-pub use fin_core;
+/// The `fin-core` types a plugin builds ops and reads snapshots with are [`model`]'s, named one
+/// by one (arch D45); these crates are re-exported whole.
 pub use fin_plugin_api;
 pub use serde_json;
 

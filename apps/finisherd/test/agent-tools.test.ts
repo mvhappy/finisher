@@ -3,15 +3,16 @@
 // when it is built, and the workspace file tools.
 import { existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, closeSync, realpathSync, rmSync, symlinkSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { basename, join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { FinIndex, pathValues, runFinTool, type SessionEnv, STDOUT_MAX } from "../src/agent/builtin/fin-tool.ts";
 import { builtinEnvironment } from "../src/agent/builtin/environment.ts";
 import { builtinTools, isWrite, systemHash } from "../src/agent/builtin/tools.ts";
+import { pathFree } from "../src/agent/builtin/path-free.ts";
 import { confine, workspaceTool } from "../src/agent/builtin/workspace-tools.ts";
 import { childEnv } from "../src/env.ts";
+import { debugBin, needBin, skipWithoutBin } from "./support/debug-bin.ts";
 
 let tmp: string;
 let ws: string;
@@ -109,8 +110,8 @@ describe.skipIf(!posix)("fin tool", () => {
     }
   });
 
-  test.skipIf(!existsSync(fileURLToPath(new URL("../../../target/debug/fin", import.meta.url))))("argv_reaches_the_real_fin_verbatim", async () => {
-    const real = fileURLToPath(new URL("../../../target/debug/fin", import.meta.url));
+  test.skipIf(skipWithoutBin(debugBin("fin")))("argv_reaches_the_real_fin_verbatim", async () => {
+    const real = needBin(debugBin("fin"));
     const r = await runFinTool({ callId: CALL, argv: ["view", "; rm -rf x"] }, env(real));
     expect(r.ok).toBe(false);
     expect(r.output).toMatchObject({ exit: 2, stdout: { error: { code: "USAGE" } } });
@@ -420,16 +421,58 @@ describe("workspace tools", () => {
     expect(existsSync(join(ws, "x")) || existsSync(join(ws, "y"))).toBe(false);
   });
 
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("fs_error_names_no_host_path: an unmapped error is INTERNAL with its code only", async () => {
+    writeFileSync(join(ws, "locked.txt"), "x");
+    chmodSync(join(ws, "locked.txt"), 0o000);
+    try {
+      const e = await workspaceTool("workspace_read", { path: "locked.txt" }, ws).then(
+        () => undefined,
+        (x: unknown) => x as FinError,
+      );
+      expect({ code: e?.code, details: e?.details }).toEqual({ code: "INTERNAL", details: { cause: "EACCES", syscall: "open" } });
+      expect(JSON.stringify([e!.message, e!.details])).not.toContain(basename(tmp));
+    } finally {
+      chmodSync(join(ws, "locked.txt"), 0o600);
+    }
+  });
+
   test("write_is_temp_then_rename", async () => {
     expect(await workspaceTool("workspace_write", { path: "notes/a.md", content: "one" }, ws)).toEqual({ ok: true, output: { path: "notes/a.md", size: 3, mode: "create" } });
     expect(await code(workspaceTool("workspace_write", { path: "notes/a.md", content: "two" }, ws))).toBe("ALREADY_EXISTS");
-    // A reader holding the old file still reads the old bytes: the new file replaced it whole.
-    const fd = openSync(join(ws, "notes", "a.md"), "r");
-    await workspaceTool("workspace_write", { path: "notes/a.md", content: "replaced", mode: "overwrite" }, ws);
-    const buf = Buffer.alloc(16);
-    const n = readSync(fd, buf, 0, 16, 0);
-    closeSync(fd);
-    expect(buf.subarray(0, n).toString()).toBe("one");
+    if (process.platform === "win32") {
+      // Windows cannot rename over a file another handle holds open (MoveFileEx): the write is
+      // refused as a conflict to retry, naming only the workspace path, and leaves no temp file.
+      const fd = openSync(join(ws, "notes", "a.md"), "r");
+      try {
+        const e = await workspaceTool("workspace_write", { path: "notes/a.md", content: "replaced", mode: "overwrite" }, ws).then(
+          () => undefined,
+          (x: unknown) => x as FinError,
+        );
+        expect(e).toBeDefined();
+        expect({ code: e!.code, details: e!.details }).toEqual({ code: "CONFLICT", details: { reason: "fileInUse", path: "notes/a.md" } });
+        expect(e!.fix).toBeDefined();
+        // No host path: the test's own (unique) temp folder name appears nowhere.
+        expect(JSON.stringify([e!.message, e!.details, e!.fix]).toLowerCase()).not.toContain(basename(tmp).toLowerCase());
+        expect(readdirSync(join(ws, "notes"))).toEqual(["a.md"]);
+      } finally {
+        closeSync(fd);
+      }
+      // A read-only file is replaced, as a POSIX rename replaces it.
+      chmodSync(join(ws, "notes", "a.md"), 0o444);
+      await workspaceTool("workspace_write", { path: "notes/a.md", content: "read-only", mode: "overwrite" }, ws);
+      expect(readFileSync(join(ws, "notes", "a.md"), "utf8")).toBe("read-only");
+      expect(readdirSync(join(ws, "notes"))).toEqual(["a.md"]);
+      await workspaceTool("workspace_write", { path: "notes/a.md", content: "replaced", mode: "overwrite" }, ws);
+    } else {
+      // A reader holding the old file still reads the old bytes: the new file replaced it whole.
+      const fd = openSync(join(ws, "notes", "a.md"), "r");
+      await workspaceTool("workspace_write", { path: "notes/a.md", content: "replaced", mode: "overwrite" }, ws);
+      const buf = Buffer.alloc(16);
+      const n = readSync(fd, buf, 0, 16, 0);
+      closeSync(fd);
+      expect(buf.subarray(0, n).toString()).toBe("one");
+    }
+    expect(readFileSync(join(ws, "notes", "a.md"), "utf8")).toBe("replaced");
     await workspaceTool("workspace_write", { path: "notes/a.md", content: "+more", mode: "append" }, ws);
     expect(readFileSync(join(ws, "notes", "a.md"), "utf8")).toBe("replaced+more");
     // No temp file is left behind.
@@ -438,5 +481,26 @@ describe("workspace tools", () => {
     expect(listed.output).toEqual({ path: ".", entries: [{ name: "notes", kind: "dir" }] });
     expect((await workspaceTool("workspace_list", { path: "notes" }, ws)).output).toEqual({ path: "notes", entries: [{ name: "a.md", kind: "file", size: 13 }] });
     expect(await code(workspaceTool("workspace_read", { path: "nope.md" }, ws))).toBe("NOT_FOUND");
+  });
+});
+
+describe("errors the model sees name no host path (Windows follow-up 2026-11-14)", () => {
+  const base = () => ({ sessionId: "S1", projectId: "P1", runId: "R1", callId: CALL, providerId: "p", cwd: ws, env: { PATH: process.env.PATH ?? "" } });
+
+  test("a fin the tool cannot run is PROVIDER_UNAVAILABLE by its code, without its path", async () => {
+    const missing = join(tmp, "no-such", process.platform === "win32" ? "fin.exe" : "fin");
+    const e = (await builtinTools({ finPath: missing, projectDirOf: () => project }).run({ ...base(), tool: "fin", input: { argv: ["status"] } }, new AbortController().signal).then(
+      () => undefined,
+      (x: FinError) => x,
+    )) as FinError;
+    expect(e).toMatchObject({ code: "PROVIDER_UNAVAILABLE", message: "the fin tool cannot read fin's command index", details: { cause: "ENOENT" }, fix: "check agents.finPath" });
+    expect(JSON.stringify({ message: e.message, details: e.details, fix: e.fix })).not.toContain(tmp);
+  });
+
+  test("pathFree keeps a FinError and reduces anything else to its code", () => {
+    const err = Object.assign(new Error(`EPERM: operation not permitted, rename '${join(tmp, "a")}' -> '${join(tmp, "b")}'`), { code: "EPERM", syscall: "rename" });
+    expect(pathFree("workspace_write", err)).toMatchObject({ code: "INTERNAL", message: "workspace_write failed: EPERM (rename)", details: { cause: "EPERM", syscall: "rename" } });
+    expect(pathFree("the turn", new TypeError(`bad ${tmp}`))).toMatchObject({ code: "INTERNAL", message: "the turn failed: unknown", details: { cause: "unknown", name: "TypeError" } });
+    expect(JSON.stringify(pathFree("x", err).details)).not.toContain(tmp);
   });
 });

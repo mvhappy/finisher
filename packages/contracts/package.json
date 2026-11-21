@@ -6,7 +6,9 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./registry": "./src/registry.ts"
+    "./registry": "./src/registry.ts",
+    "./budgets": "./src/budgets.ts",
+    "./images": "./src/images.ts"
   },
   "dependencies": {
     "@finisher/core-types": "workspace:*",

@@ -3,6 +3,7 @@
 // Usage: node apps/finisherd/src/main.ts [serve] [--server-data <dir>] [--plugin-dir <dir>]
 //        node apps/finisherd/src/main.ts <command> …   (the owner's console, `console/main.ts`)
 // Serving logs to stderr only; stdout stays empty. Console commands answer on stdout.
+import "./threadpool.ts"; // First: sizes the libuv pool before anything uses it (NODE-3).
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { runMain } from "@effect/platform-node/NodeRuntime";
@@ -40,6 +41,7 @@ import { journalVerdicts, OutcomeTracker } from "./agent/outcomes.ts";
 import { ReviewLink } from "./agent/review-link.ts";
 import { AgentJournal } from "./agent/journal.ts";
 import { SessionCredentials } from "./agent/credentials.ts";
+import { agentJobPolicy } from "./agent/job-policy.ts";
 import { BranchLineage } from "./agent/reach.ts";
 import { sweepHostSandboxes } from "./agent/session-dirs.ts";
 import { layerFonts } from "./fonts.ts";
@@ -61,12 +63,14 @@ import { CapTokensTag } from "./media/cap-tokens.ts";
 import { layerPlugins } from "./plugins/registries.ts";
 import { makePluginHost } from "./plugins/host/processes.ts";
 import { PluginCommandsTag, serverPluginCommands } from "./plugins/host/command-rpc.ts";
+import { SvgChecksTag } from "./media/svg-check.ts";
+import { TemplateChecksTag } from "./media/template-check.ts";
 import { pluginCallDeps } from "./plugins/host/serve.ts";
 import { PluginTables } from "./plugins/tables.ts";
 import { devPluginForRun } from "./plugins/host/dev.ts";
 import { approveDevPlugin, devRefused } from "./console/dev-plugin.ts";
 import { layerProjectRegistry, ProjectRegistry } from "./projects.ts";
-import { registerMediaKinds } from "./jobs/kinds/media.look.ts";
+import { LookedProjects, registerMediaKinds, retireClosedLooks } from "./jobs/kinds/media.look.ts";
 import { MAX_FRAME } from "./protocol.ts";
 import { claimSocketPath, makeLocalServer, serveRpc } from "./transport.ts";
 import { makeTicketedWebSocketServer, makeUpgradeCheck, WebSocketSlots } from "./upgrade.ts";
@@ -107,7 +111,7 @@ export const serve = ({
   remote: remoteOptions,
   onRemote,
   dev,
-  plugins: pluginOptions,
+  plugins: pluginOptions, previewHarness,
 }: ServeOptions) =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -163,6 +167,9 @@ export const serve = ({
       });
       // The media cache (6B-1 Task 13) before the registry: an open project pins its entries (a failed open is logged, CACHE_IO).
       const mediaCache = yield* makeMediaCache(serverData, { log: (m) => logSink("warning", m) });
+      // Agent and MCP credentials (5A Task 9; before the job engine, whose matte hooks check them, 6D Task 17 B3): proved through the handshake while live;
+      // every request re-checks; expired ones are ended by the sweep, revoked ones at once.
+      const credentials = new Credentials(Context.get(control, ControlStoreTag), keys.credentialMaster, Context.get(control, AuditTag), credentialOptions?.clock, (key) => writeKeyFile(join(authDir(serverData), KEY_FILES.credentialMaster), key));
       // The job engine (5C-1) after the control store and the journal, so it closes before them
       // (its `close` stops every worker); `<server-data>/jobs/` is made private. Its events go
       // to the journal (D34).
@@ -175,9 +182,11 @@ export const serve = ({
       // confined warm media worker (Decision 19). Bound once the service runs.
       let libraryRoots: () => ReadonlyArray<string> = () => [];
       let onOpened: ((projectId: string) => void) | undefined; // re-derived reviews (5E Decision 22), bound with the reviews
-      const media = mediaWiring(mediaCache, tickets, (m) => logSink("warning", m)); // proxies, media URLs (6B-1 Tasks 14, 17)
+      const looked = new LookedProjects(); // the projects that ran a look: their close retires the warm media workers
+      let retireWarm: ((projectId: string) => void) | undefined; // bound with the engine (retireClosedLooks)
+      const media = mediaWiring(mediaCache, tickets, (m) => logSink("warning", m), realpathSync(serverData), controlStore.db, previewHarness); // proxies, media URLs (6B-1 Tasks 14, 17), vetted originals (6E Task 25)
       const registryContext = yield* Layer.build(
-        layerProjectRegistry(serverData, { ...registry, libraryUse: (paths, projectId) => releaseAll([libraryHold?.(paths), mediaCache.holdProject(projectId)]), onOpened: (id) => (onOpened?.(id), media.onOpened(id)), onCommitted: media.onCommitted }),
+        layerProjectRegistry(serverData, { ...registry, libraryUse: (paths, projectId) => releaseAll([libraryHold?.(paths), mediaCache.holdProject(projectId), { release: () => retireWarm?.(projectId) }]), onOpened: (id) => (onOpened?.(id), media.onOpened(id)), onCommitted: media.onCommitted, commitGate: media.commitGate }),
       );
       const projects = Context.get(registryContext, ProjectRegistry);
       // The code plugins' processes (sp8b Tasks 4, 5): the `plugin` family is registered with
@@ -186,12 +195,12 @@ export const serve = ({
       const pluginTables = new PluginTables(controlStore);
       // Developer mode: an earlier run's `@dev` row goes; this run's, if any, until it stops.
       yield* devPluginForRun(pluginTables, dev, (m) => logSink("warning", m), Context.get(control, AuditTag));
-      const pluginHost = makePluginHost({ serverData: realpathSync(serverData), control: controlStore, tables: pluginTables, audit: Context.get(control, AuditTag), journal: diagnostics.journal, log: (l, m) => logSink(l === "warning" || l === "error" ? "warning" : "debug", m), ...(pluginOptions?.egress === undefined ? {} : { egressHooks: pluginOptions.egress }) });
+      const pluginHost = makePluginHost({ serverData: realpathSync(serverData), control: controlStore, tables: pluginTables, credentials, audit: Context.get(control, AuditTag), journal: diagnostics.journal, log: (l, m) => logSink(l === "warning" || l === "error" ? "warning" : "debug", m), ...(pluginOptions?.egress === undefined ? {} : { egressHooks: pluginOptions.egress }) });
       const pluginCommands = serverPluginCommands({ serverData: realpathSync(serverData), tables: pluginTables, host: pluginHost });
       const register = (r: Parameters<typeof libraries.register>[0]) => {
         pluginHost.register(r);
         r.registerKind(pluginCommands.kind);
-        registerMediaKinds(r, { serverData, projects, libraryRoots: () => libraryRoots(), proxy: media.kindDeps });
+        registerMediaKinds(r, { serverData, projects, credentials, libraryRoots: () => libraryRoots(), proxy: media.kindDeps, looked, svgChecks: media.svgChecks, templateChecks: media.templateChecks, renderHooks: media.renderHooks, exportsSwept: media.exportsSwept, ...(media.shaderCache === undefined ? {} : { shaderCache: media.shaderCache }) });
         jobOptions?.register?.(r);
         libraries.register(r);
       };
@@ -202,19 +211,20 @@ export const serve = ({
         ),
       );
       const engine = Context.get(jobsContext, JobEngineTag);
+      retireWarm = (id) => retireClosedLooks(engine, looked, id, (m) => logSink("warning", m));
       pluginHost.bind(engine);
       const caps = engine.workers().caps;
       yield* Effect.logInfo(
         `finisherd job engine: killTree=${caps.killTree} watchdog=${caps.watchdog} cgroupMemory=${caps.cgroupMemory} leafLimits=${caps.leafLimits} sandbox=${caps.sandbox} sandboxed=${caps.sandboxed}`,
       );
-
       const library = yield* Effect.acquireRelease(
         Effect.tryPromise({ try: () => libraries.start(engine), catch: startFailure }),
         (s) => Effect.sync(() => s.close()),
       );
       libraryHold = (paths) => library.use(librariesHolding(library.registry, paths));
       libraryRoots = () => library.registry.list().map((l) => l.root);
-      const mediaProxy = media.start(engine, library, projects);
+      // The capability cache's pending re-probe of a provisional answer ends with the server.
+      const mediaProxy = yield* Effect.acquireRelease(Effect.sync(() => media.start(engine, library, projects)), (m) => Effect.sync(() => m.capabilities.dispose()));
 
       const audit = Context.get(control, AuditTag);
       // Windows: the native pipe listener (Task 11); a client of another user is refused
@@ -270,11 +280,6 @@ export const serve = ({
         // The remote listener's WebSockets (5B Task 10), when it runs.
         wss: everyConnection.add(new Connections("wss", () => remote.info()?.endpoint ?? "")),
       };
-      // Agent and MCP credentials (5A Task 9): proved through the handshake while live; every
-      // request re-checks; expired ones are ended by the sweep, revoked ones at once.
-      const credentials = new Credentials(Context.get(control, ControlStoreTag), keys.credentialMaster, audit, credentialOptions?.clock, (key) =>
-        writeKeyFile(join(authDir(serverData), KEY_FILES.credentialMaster), key),
-      );
       everyConnection.useLiveness((p) => credentials.isLive(p));
       // Plugin authority keys (sp8 spec §3.3, Decision 28): a credential minted or ended, or a
       // device revoked, moves its class's policy generation and retires its plugin processes.
@@ -351,12 +356,9 @@ export const serve = ({
       const agentClock = credentialOptions?.clock === undefined ? systemClock : { now: credentialOptions.clock };
       const agentIds = systemIds(agentClock);
       const agentStore = new AgentStore(Context.get(control, ControlStoreTag), serverData, agentClock, agentIds);
-      const sessionCredentials = new SessionCredentials({
-        store: agentStore,
-        credentials,
-        revoke: { ...revokeDeps, revoke: (ref) => credentials.markEnded(ref, "owner") },
-      });
+      const sessionCredentials = new SessionCredentials({ store: agentStore, credentials, revoke: { ...revokeDeps, revoke: (ref) => credentials.markEnded(ref, "owner") } });
       sessionCredentials.drain();
+      engine.admit(agentJobPolicy(agentStore)); // 7G Task 13: a plan session's jobs only read
       // A revocation lost before it was written (a busy store, then a crash) is done now.
       sessionCredentials.reconcile();
       // Owner decision F2 (plan 7C Decision 23): a profile not enforced on this host runs,
@@ -422,7 +424,7 @@ export const serve = ({
         },
       });
       onAgentRuntime?.(agentRuntime);
-      const started = startAgentReviews({ control: controlStore, projects, audit, journal: diagnostics.journal, core: agentCore, runtime: agentRuntime.runtime, hooks: agentRuntime.hookWiring, jobs: engine, ...(agentOptions?.autoMerge === undefined ? {} : { autoMerge: agentOptions.autoMerge }) });
+      const started = startAgentReviews({ control: controlStore, projects, audit, journal: diagnostics.journal, core: agentCore, runtime: agentRuntime.runtime, hooks: agentRuntime.hookWiring, jobs: engine, renderHooks: media.renderHooks, ...(agentOptions?.autoMerge === undefined ? {} : { autoMerge: agentOptions.autoMerge }) });
       onOpened = started.opened;
       // One font layer for the handlers and the plugins, which feed it the packs' catalogs.
       const fontsLayer = layerFonts(serverData, fonts);
@@ -454,6 +456,7 @@ export const serve = ({
           Layer.succeedContext(control),
           Layer.succeedContext(jobsContext),
           Layer.succeed(PluginCommandsTag, pluginCommands.service(engine)),
+          Layer.succeed(SvgChecksTag, media.svgChecks), Layer.succeed(TemplateChecksTag, media.templateChecks),
           Layer.succeed(LibrariesTag, library),
           Layer.succeed(LibraryServiceTag, library),
           Layer.succeed(MediaCacheTag, mediaCache),
@@ -565,7 +568,7 @@ function main(argv: ReadonlyArray<string>): void {
   }
   // Developer mode: the person approves the plugin's permissions here before anything starts.
   void approveDevPlugin(args.pluginDir, args.serverData).then(
-    (dev) => start(serve({ serverData: args.serverData, ...(dev === undefined ? {} : { dev }) })),
+    (dev) => start(serve({ serverData: args.serverData, ...(args.previewHarness === undefined ? {} : { previewHarness: args.previewHarness }), ...(dev === undefined ? {} : { dev }) })),
     (e: unknown) => void (process.exitCode = devRefused(e)),
   );
 }

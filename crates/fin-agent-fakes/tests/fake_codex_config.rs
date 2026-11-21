@@ -326,9 +326,22 @@ fn fake_bundled_skills_unless_disabled() {
         "the bundled skills are written under CODEX_HOME, as 0.167.0 does"
     );
     drop(c);
-    // Decision 4 switches them off: nothing listed, nothing written.
-    let dir = Dir::new("bundledoff");
+    // A session's argv leaves them to the user (Decision 4 as amended): listed.
+    let dir = Dir::new("bundledsession");
     let mut c = Client::start(&dir, None);
+    c.initialize();
+    let r = c.call("skills/list", json!({"cwds": [dir.work()]}));
+    let n = r["data"][0]["skills"].as_array().unwrap().len();
+    assert_eq!(n, 5, "{r}");
+    drop(c);
+    // `skills.bundled.enabled=false` switches them off: nothing listed, nothing written.
+    let dir = Dir::new("bundledoff");
+    let mut c = Client::start_with(
+        &dir,
+        None,
+        &["app-server", "-c", "skills.bundled.enabled=false"],
+        &[],
+    );
     c.initialize();
     let r = c.call("skills/list", json!({"cwds": [dir.work()]}));
     assert_eq!(r["data"][0]["skills"], json!([]));
@@ -348,6 +361,7 @@ fn fake_skills_discovery_stops_at_the_project_root() {
             .as_array()
             .unwrap()
             .iter()
+            .filter(|s| s["scope"] != "system")
             .map(|s| s["name"].as_str().unwrap().to_string())
             .collect()
     };
@@ -360,6 +374,118 @@ fn fake_skills_discovery_stops_at_the_project_root() {
     );
     std::fs::create_dir_all(dir.work().join(".git")).unwrap();
     assert_eq!(names(&mut c), ["x"], "the `.git` directory ends the walk");
+}
+
+#[test]
+fn fake_discovery_never_leaves_the_fixture_root() {
+    // The fixture is `<dir>/fixture`; `<dir>` stands for what lies around a test's temp root (on
+    // Windows `%TEMP%` is under the user's profile): a skill in a parent of the fixture and a
+    // "real" HOME outside it, with its own skills. The fake lists neither.
+    let dir = Dir::new("fixtureroot");
+    let skill = |n: &str| format!("---\nname: {n}\ndescription: planted {n}\n---\n");
+    dir.write(".agents/skills/parent/SKILL.md", &skill("parent"));
+    dir.write("realhome/.agents/skills/real/SKILL.md", &skill("real"));
+    dir.write(
+        "realhome/.codex/skills/realcodex/SKILL.md",
+        &skill("realcodex"),
+    );
+    dir.write("fixture/.agents/skills/root/SKILL.md", &skill("root"));
+    dir.write("fixture/work/.agents/skills/x/SKILL.md", &skill("x"));
+    let fixture = dir.path("fixture");
+    let work = fixture.join("work");
+    let (root, real) = (fixture.to_str().unwrap(), dir.path("realhome"));
+    let names = |c: &mut Client| -> Vec<String> {
+        let r = c.call("skills/list", json!({"cwds": [&work]}));
+        r["data"][0]["skills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| s["scope"] != "system")
+            .map(|s| s["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let codex_home = fixture.join("codex-home");
+    let mut cmd = command(&dir, None, &D4_ARGS, &[("FAKE_CODEX_ROOT", root)]);
+    cmd.env("HOME", &real)
+        .env("USERPROFILE", &real)
+        .env("CODEX_HOME", &codex_home)
+        .current_dir(&work);
+    let mut c = Client::spawn(cmd);
+    c.initialize();
+    assert_eq!(
+        names(&mut c),
+        ["x", "root"],
+        "up to the fixture root, no HOME outside it"
+    );
+    drop(c);
+    // A HOME inside the fixture is read, as the real binary reads `$HOME/.agents/skills`.
+    dir.write("fixture/home/.agents/skills/y/SKILL.md", &skill("y"));
+    let mut cmd = command(&dir, None, &D4_ARGS, &[("FAKE_CODEX_ROOT", root)]);
+    cmd.env("HOME", fixture.join("home"))
+        .env("CODEX_HOME", &codex_home)
+        .current_dir(&work);
+    let mut c = Client::spawn(cmd);
+    c.initialize();
+    assert_eq!(names(&mut c), ["x", "root", "y"]);
+    drop(c);
+    // A link under the fixture that leads out of it is out (review: judged where it resolves).
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&real, fixture.join("homelink")).unwrap();
+        let mut cmd = command(&dir, None, &D4_ARGS, &[("FAKE_CODEX_ROOT", root)]);
+        cmd.env("HOME", fixture.join("homelink"))
+            .env("CODEX_HOME", &codex_home)
+            .current_dir(&work);
+        let mut c = Client::spawn(cmd);
+        c.initialize();
+        assert_eq!(
+            names(&mut c),
+            ["x", "root"],
+            "a HOME linked out of the fixture"
+        );
+        drop(c);
+    }
+    // A CODEX_HOME outside the fixture (here the "real" home's `.codex`, as an unset CODEX_HOME
+    // would give) is refused rather than read.
+    for codex in [Some(real.join(".codex")), None] {
+        let mut cmd = command(&dir, None, &D4_ARGS, &[("FAKE_CODEX_ROOT", root)]);
+        cmd.env("HOME", &real).current_dir(&work);
+        match &codex {
+            Some(p) => cmd.env("CODEX_HOME", p),
+            None => cmd.env_remove("CODEX_HOME"),
+        };
+        let out = cmd.stdin(std::process::Stdio::null()).output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{codex:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("outside the fixture root"),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    // No fixture root (none given, or a sidecar out of a sandbox's reach): the workspace itself,
+    // no parent and no HOME; and `CODEX_HOME` must be set.
+    let mut cmd = command(&dir, None, &D4_ARGS, &[]);
+    cmd.env_remove("FAKE_CODEX_ROOT")
+        .env("HOME", &real)
+        .env("CODEX_HOME", &codex_home)
+        .current_dir(&work);
+    let mut c = Client::spawn(cmd);
+    c.initialize();
+    assert_eq!(names(&mut c), ["x"], "no root: the workspace alone");
+    drop(c);
+    let mut cmd = command(&dir, None, &D4_ARGS, &[]);
+    cmd.env_remove("FAKE_CODEX_ROOT")
+        .env("HOME", &real)
+        .env_remove("CODEX_HOME")
+        .current_dir(&work);
+    let out = cmd.stdin(std::process::Stdio::null()).output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&out.stderr)
+            .contains("CODEX_HOME is not set and there is no fixture root"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 #[test]

@@ -1,7 +1,9 @@
 //! The `media` family's diagnostics (spec §15, 6A plan Task 14, 6B-1 plan Task 19): the `media`
 //! object of `job.done` (carried in `LookStats.media`, and in the result's `media` for
-//! `media.proxy`, `media.thumbs` and `media.probeDeep`; read by `finisherd` when the job ends),
-//! the `media.capabilities` v2 event and `render.stats` (`encode` rows from proxies). Everything here is built only when the
+//! `media.proxy`, `media.thumbs`, `media.probeDeep` and `media.render`; read by `finisherd` when
+//! the job ends),
+//! the `media.capabilities` v2 event and `render.stats` (`encode` rows from proxies and exports;
+//! an export's seven stages, 6E Task 16). Everything here is built only when the
 //! job's `start.diagnostics` is on; with it off, nothing is measured into a payload, nothing
 //! is built and nothing is sent.
 //!
@@ -9,17 +11,17 @@
 //! names from `fin-core`'s tables, the GPU is its PCI ids and the driver's major version.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use fin_codecs::Support;
 use fin_core::Rational;
 use fin_core::events::names_media::{MEDIA_AUDIO_CODECS, MEDIA_PROFILES};
 use fin_core::events::names_media::{MEDIA_BACKENDS, MEDIA_CODECS, backend_class};
 use fin_core::events::payloads::{
     AdapterIds, AdapterType, AudioCodecEntry, BackendEntry, CodecDirection, CodecEntry, CopyPath,
     EncoderEntry, GapCode as EventGuidance, GpuEntry, GuidanceBatch, GuidanceEntry, Histogram,
-    JobMedia, MediaCapabilitiesEvent, RenderPhase, RenderStats, ResolutionBucket, Sandbox,
-    SupportClass,
+    JobEncoder, JobMedia, MediaCapabilitiesEvent, RenderPhase, RenderStats, ResolutionBucket,
+    Sandbox, SupportClass,
 };
 use fin_jobs::worker::JobCtx;
 use fin_media::jobs::{
@@ -31,19 +33,46 @@ use fin_media::{AudioCodec, VideoCodec};
 /// A `render.stats` window: one minute.
 pub const WINDOW_MS: u64 = 60_000;
 
+/// A book's clock: ms since the epoch.
+pub type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
+
 /// The stage samples a warm worker has measured since its last flush, by minute, phase and
 /// backend.
 #[derive(Default)]
 pub struct RenderBook {
     cells: BTreeMap<(u64, RenderPhase, String), Histogram>,
+    /// The system clock when `None`; tests give their own ([`Self::with_clock`]).
+    clock: Option<Clock>,
 }
 
 impl RenderBook {
-    /// Adds one sample taken now.
+    /// An empty book on `clock` instead of the system clock (tests: a window boundary on demand).
+    #[cfg(test)]
+    pub fn with_clock(clock: Clock) -> RenderBook {
+        RenderBook {
+            cells: BTreeMap::new(),
+            clock: Some(clock),
+        }
+    }
+
+    /// An empty book on this one's clock, for samples recorded elsewhere (another thread, a
+    /// pass that holds what would otherwise borrow this one) and [`merge`](Self::merge)d back.
+    pub fn sibling(&self) -> RenderBook {
+        RenderBook {
+            cells: BTreeMap::new(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    /// Adds one sample taken now: it lands in the window of the moment it is recorded, so a
+    /// sample is recorded as its stage ends, never buffered.
     pub fn record(&mut self, phase: RenderPhase, backend: &str, micros: u64) {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0));
+        let now = match &self.clock {
+            Some(c) => c(),
+            None => SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0)),
+        };
         self.record_at(now, phase, backend, micros);
     }
 
@@ -69,6 +98,25 @@ impl RenderBook {
 
     pub fn is_empty(&self) -> bool {
         self.cells.is_empty()
+    }
+
+    /// Adds what `other` recorded (another thread's book: an export's encode thread).
+    pub fn merge(&mut self, other: RenderBook) {
+        for (key, h) in other.cells {
+            let mine = self.cells.entry(key).or_insert_with(|| Histogram {
+                start: h.start,
+                window_ms: h.window_ms,
+                ..Histogram::default()
+            });
+            mine.count += h.count;
+            mine.max_micros = mine.max_micros.max(h.max_micros);
+            if mine.buckets.len() < h.buckets.len() {
+                mine.buckets.resize(h.buckets.len(), 0);
+            }
+            for (m, n) in mine.buckets.iter_mut().zip(&h.buckets) {
+                *m += n;
+            }
+        }
     }
 
     /// Everything recorded, oldest window first; the book is empty afterwards.
@@ -193,13 +241,121 @@ pub fn run_media(f: &RunFacts) -> JobMedia {
         rt_factor_milli: f.rt_factor_milli,
         cache_hit: false,
         copy_path: CopyPath::Copy,
+        encoder: None,
     }
 }
 
-/// Whether the machine decodes `codec` in hardware.
-pub fn decodes_in_hardware(caps: &fin_codecs::Capabilities, codec: VideoCodec) -> bool {
-    caps.get(codec)
-        .is_some_and(|c| c.decode == Support::Hardware)
+/// `job.done.media.encoder` (owner answer 6, 2026-11-14): the video encoder that made a
+/// job's output; `hw` is the session's own answer (`EncoderBackend::hw`), as
+/// `media.capabilities` reports the same encoder.
+pub fn job_encoder(codec: VideoCodec, backend: &str, hw: bool) -> JobEncoder {
+    JobEncoder {
+        codec: MEDIA_CODECS.get_or_other(codec_name(codec)),
+        backend: MEDIA_BACKENDS.get_or_other(backend),
+        hw,
+    }
+}
+
+/// What a finished export (`media.render`, 6E Task 16) knows about itself.
+#[derive(Debug, Clone, Copy)]
+pub struct RenderFacts {
+    /// The first source decoded: its codec and the decoder's backend.
+    pub decode: Option<(VideoCodec, &'static str)>,
+    /// That decoder ran on hardware.
+    pub hw: bool,
+    /// The template's frame.
+    pub frame: (u32, u32),
+    /// `N`.
+    pub frames: u64,
+    /// The timeline's rate.
+    pub rate: Rational,
+    /// The whole job, audio and verification included, in micros.
+    pub wall_micros: u64,
+    /// The video encoder that made the file.
+    pub encoder: JobEncoder,
+}
+
+/// The `media` object of an export's `job.done`: a cold job (never a cache hit) whose
+/// `rtFactorMilli` is the output's seconds over the whole job's wall seconds.
+pub fn render_media(f: &RenderFacts) -> JobMedia {
+    JobMedia {
+        encoder: Some(f.encoder),
+        ..run_media(&RunFacts {
+            decode: f.decode,
+            hw: f.hw,
+            largest: Some(f.frame),
+            frames: u32::try_from(f.frames).unwrap_or(u32::MAX),
+            rt_factor_milli: rt_factor_milli(f.frames, Some(f.rate), f.wall_micros),
+        })
+    }
+}
+
+/// What an audio job (`media.pcm`, `media.waveform`, `media.listen`) knows about itself.
+pub struct AudioFacts<'a> {
+    /// The source's codec (`MEDIA_AUDIO_CODECS`; `pcm` for a feed read back from the cache).
+    pub codec: &'a str,
+    /// The decoder's backend (`MEDIA_BACKENDS`; `none` when nothing was decoded).
+    pub backend: &'a str,
+    /// Samples per channel the job produced or measured.
+    pub samples: u64,
+    /// Their rate.
+    pub rate: u32,
+    /// Decode + mix + measure (or write), in micros.
+    pub wall_micros: u64,
+    /// Every source was read from a cache entry.
+    pub cache_hit: bool,
+}
+
+/// The `media` object of an audio job's `job.done` (6C Task 22): `frames` is samples ÷ 1,024
+/// (the canonical block), `hw` is always false (no audio hardware path), the resolution `sd`
+/// (there is no picture) and `rtFactorMilli` the media seconds over the wall seconds.
+pub fn audio_media(f: &AudioFacts<'_>) -> JobMedia {
+    let rt_factor_milli = if f.wall_micros > 0 && f.rate > 0 {
+        let media_s = f.samples as f64 / f64::from(f.rate);
+        (media_s / (f.wall_micros as f64 / 1e6) * 1000.0)
+            .round()
+            .clamp(0.0, f64::from(u32::MAX)) as u32
+    } else {
+        0
+    };
+    JobMedia {
+        codec: MEDIA_AUDIO_CODECS.get_or_other(f.codec),
+        backend: MEDIA_BACKENDS.get_or_other(f.backend),
+        hw: false,
+        resolution: ResolutionBucket::Sd,
+        frames: u32::try_from(f.samples / 1024).unwrap_or(u32::MAX),
+        rt_factor_milli,
+        cache_hit: f.cache_hit,
+        copy_path: CopyPath::Copy,
+        encoder: None,
+    }
+}
+
+/// `AudioCodec`'s name in `MEDIA_AUDIO_CODECS` (`other`: the table's fallback).
+pub fn audio_codec_name(codec: AudioCodec) -> &'static str {
+    match codec {
+        AudioCodec::Aac => "aac",
+        AudioCodec::Opus => "opus",
+        AudioCodec::Mp3 => "mp3",
+        AudioCodec::Flac => "flac",
+        AudioCodec::Alac => "alac",
+        AudioCodec::Pcm => "pcm",
+        AudioCodec::Ac3 => "ac3",
+        AudioCodec::Eac3 => "eac3",
+        AudioCodec::Vorbis => "vorbis",
+        AudioCodec::Other => "other",
+    }
+}
+
+/// Whether the decoder an 8-bit 4:2:0 `codec` stream opens first decodes in hardware.
+pub fn decodes_in_hardware(backends: &fin_codecs::ProbeResult, codec: VideoCodec) -> bool {
+    let s = fin_codecs::StreamDesc {
+        codec,
+        profile: None,
+        bit_depth: 8,
+        chroma: fin_media::Chroma::Yuv420,
+    };
+    (backends.decoder_candidates(&s, None).first()).is_some_and(|d| d.hw())
 }
 
 fn support(s: CapLevel) -> SupportClass {
@@ -254,10 +410,6 @@ fn guidance_entry(g: &Guidance) -> GuidanceEntry {
     }
 }
 
-fn audio_name(c: AudioCodec) -> String {
-    wire_name(&c)
-}
-
 /// The GPU as `media.capabilities` and `render.stats` name it: numeric ids, no name strings.
 pub fn gpu_entry(a: &GpuAdapter) -> GpuEntry {
     GpuEntry {
@@ -267,6 +419,10 @@ pub fn gpu_entry(a: &GpuAdapter) -> GpuEntry {
         device_id: a.device,
         driver_major: a.driver_major,
         software: a.software,
+        adapters_seen: a.adapters_seen,
+        pick: a.pick,
+        pinned: a.pinned,
+        pin_source: a.pin_source,
     }
 }
 
@@ -294,7 +450,10 @@ pub fn capabilities_event(caps: &MediaCapabilities) -> MediaCapabilitiesEvent {
             .audio
             .iter()
             .map(|a| AudioCodecEntry {
-                codec: MEDIA_AUDIO_CODECS.get_or_other(&audio_name(a.codec)),
+                codec: MEDIA_AUDIO_CODECS.get_or_other(audio_codec_name(a.codec)),
+                profile: a
+                    .profile
+                    .map(|p| MEDIA_PROFILES.get_or_other(&wire_name(&p))),
                 decode: support(a.decode),
                 encode: support(a.encode),
                 backends: a.backends.iter().map(backend_entry).collect(),
@@ -332,79 +491,5 @@ pub fn capabilities_event(caps: &MediaCapabilities) -> MediaCapabilitiesEvent {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn samples_land_in_their_minute_phase_and_backend() {
-        let mut book = RenderBook::default();
-        let minute = 7 * WINDOW_MS;
-        book.record_at(minute + 5, RenderPhase::Decode, "dav1d", 0);
-        book.record_at(minute + 59_999, RenderPhase::Decode, "dav1d", 1_000);
-        book.record_at(minute + 60_000, RenderPhase::Decode, "dav1d", 1_000);
-        book.record_at(minute, RenderPhase::Composite, "vulkan", 3);
-        book.record_at(minute, RenderPhase::Decode, "not a backend", 3);
-        let out = book.take();
-        assert!(book.is_empty());
-        assert_eq!(out.len(), 4);
-        let first = out
-            .iter()
-            .find(|s| s.phase == RenderPhase::Decode && s.backend.as_str() == "dav1d")
-            .unwrap();
-        assert_eq!(first.histogram.start, minute);
-        assert_eq!(first.histogram.window_ms, WINDOW_MS);
-        assert_eq!(first.histogram.count, 2);
-        assert_eq!(first.histogram.max_micros, 1_000);
-        // 0 µs is bucket 0; 1,000 µs is 2⁹ ≤ 1000 < 2¹⁰, bucket 9; trailing buckets are not kept.
-        assert_eq!(first.histogram.buckets.len(), 10);
-        assert_eq!(
-            (first.histogram.buckets[0], first.histogram.buckets[9]),
-            (1, 1)
-        );
-        assert!(out.iter().any(|s| s.backend.as_str() == "other"));
-        assert!(out.iter().any(|s| s.histogram.start == minute + WINDOW_MS));
-    }
-
-    #[test]
-    fn rt_factor_is_media_seconds_over_wall_seconds() {
-        let frame = |w, h| LookFrame {
-            at: Rational::new(0, 1).unwrap(),
-            file: "x".into(),
-            width: w,
-            height: h,
-            plan: String::new(),
-            source: fin_media::jobs::LookSource::Original,
-            proxy_fallbacks: Vec::new(),
-        };
-        let frames = [frame(1920, 1080), frame(640, 360)];
-        let facts = JobFacts {
-            frames: &frames,
-            decode: Some((VideoCodec::Av1, "dav1d")),
-            hw: false,
-            rate: Some(Rational::new(30, 1).unwrap()),
-            render_micros: 10_000,
-            sources_opened: 0,
-            sources_reused: 2,
-        };
-        let m = job_media(&facts);
-        // 2 frames at 30 fps = 1/15 s of media in 10 ms of wall time.
-        assert_eq!(m.rt_factor_milli, 6_667);
-        assert_eq!((m.codec.as_str(), m.backend.as_str()), ("av1", "dav1d"));
-        assert_eq!(
-            (m.resolution, m.frames, m.cache_hit),
-            (ResolutionBucket::Hd1080, 2, true)
-        );
-        let none = job_media(&JobFacts {
-            decode: None,
-            render_micros: 0,
-            sources_reused: 0,
-            ..facts
-        });
-        assert_eq!(none.rt_factor_milli, 0);
-        assert_eq!(
-            (none.codec.as_str(), none.backend.as_str()),
-            ("none", "none")
-        );
-        assert!(!none.cache_hit);
-    }
-}
+#[path = "diag_test.rs"]
+mod tests;

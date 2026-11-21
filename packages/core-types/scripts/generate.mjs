@@ -21,7 +21,8 @@ const out = i === -1 ? pkg : resolve(process.argv[i + 1]);
  * The RPC results contracts validate with generated Effect schemas (with what they reference),
  * and the definitions passed through unvalidated: `CommittedTx` (the record, its `Tx`, ops and
  * diff: ~100 fin-core model definitions that fin-core has validated on commit; the contracts
- * never decode one) stays `Schema.Unknown`, typed as the generated `CommittedTx`.
+ * never decode one) stays `Schema.Unknown`, typed as the generated `CommittedTx`, and so does
+ * `PatchRecord` (#320: `patches.subscribe`'s element, the model's values fin-core produced).
  */
 const ROOTS = [
   "ProjectStatus",
@@ -41,8 +42,10 @@ const ROOTS = [
   "HookEvent",
   "HookReply",
   "HookRequest",
+  // #320: `patches.subscribe`'s element (opaque, below).
+  "PatchRecord",
 ];
-const OPAQUE = ["CommittedTx"];
+const OPAQUE = ["CommittedTx", "PatchRecord"];
 
 const cargo = spawnSync("cargo", ["run", "-q", "-p", "fin-store", "--example", "export_schema"], {
   cwd: repo,
@@ -57,12 +60,16 @@ if (cargo.status !== 0) {
 const banner =
   "/* eslint-disable */\n/**\n * Generated from schema/fin-core.schema.json by scripts/generate.mjs.\n * Do not edit by hand: change the Rust types and run `pnpm --filter @finisher/core-types generate`.\n */";
 const schema = JSON.parse(cargo.stdout);
-const ts = await compile(forTypeScript(schema), "FinCore", {
-  bannerComment: banner,
-  unreachableDefinitions: true,
-  additionalProperties: false,
-  cwd: pkg,
-});
+const version = schema["x-schemaVersion"];
+if (!Number.isInteger(version)) throw new Error("the schema names no x-schemaVersion");
+const ts =
+  (await compile(forTypeScript(schema), "FinCore", {
+    bannerComment: banner,
+    unreachableDefinitions: true,
+    additionalProperties: false,
+    cwd: pkg,
+  })) +
+  `\n/**\n * The schema version of the model and ops (fin-core's \`SCHEMA_VERSION\`): a client's \`Tx.schemaVersion\`.\n */\nexport const SCHEMA_VERSION = ${version};\n`;
 const effect = effectSchemas(schema, {
   roots: ROOTS,
   opaque: OPAQUE,

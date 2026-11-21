@@ -43,7 +43,7 @@ import { withoutClientVia } from "./client-via.ts";
 import { type HostCommit, hostCommitOf } from "../plugins/host/commit-channel.ts";
 import type { ChainHooks } from "./hooks.ts";
 import { approvalRequired, outOfReach } from "./fixes.ts";
-import { type Ask, authorOf, branchLimited, DEFAULT_POLICIES, type PolicyInput, type PolicyRule, runPolicies, stampsAuthor } from "./policy.ts";
+import { type Ask, branchLimited, DEFAULT_POLICIES, type PolicyInput, type PolicyRule, runPolicies, stampedAuthor } from "./policy.ts";
 import { type ChainJobs, type ChainPluginCommands, type ChainProjects, type ChainReviews, resolve } from "./resolve.ts";
 import type { PolicyGate } from "../reviews/gate.ts";
 
@@ -257,7 +257,8 @@ export function withChain<H extends object>(handlers: H, deps: ChainDeps): H {
       if (refused !== undefined) return yield* Effect.fail(refused);
       if (credentialOf(principal) !== undefined) deps.touch?.(principal);
       const resolved = yield* resolve(rule, payload, deps.projects, { principal, jobs: deps.jobs, reviews: deps.reviews, pluginCommands: deps.pluginCommands });
-      yield* authorize(tag, principal, payload, resolved, deps.projects, hooks);
+      // A person's principal from an agent's own process is refused human-only scopes (AM-Q6).
+      yield* authorize(tag, principal, payload, resolved, deps.projects, hooks, () => deps.connections.agentOriginOf(clientId));
       // The policy gate, held until the call is answered (the scope `withChain` closes).
       const gated = (resolved.payload as { projectId?: unknown } | null)?.projectId;
       if (deps.gate !== undefined && (rule.writes !== undefined || rule.targets !== undefined) && typeof gated === "string") {
@@ -298,9 +299,8 @@ export function withChain<H extends object>(handlers: H, deps: ChainDeps): H {
       // A credential's writes carry its own author, whatever it sent (M4; review of Tasks 8–9,
       // M1: whatever its branch limits, or it could plant an `own` branch for another; 7A
       // Decision 14d: its records too, so `FIN_AUTHOR` cannot speak for someone else).
-      const stamped = stampsAuthor(principal)
-        ? stampAuthor(tag, rule, resolved.payload, hooks.authorOf?.(principal) ?? authorOf(principal))
-        : resolved.payload;
+      const author = stampedAuthor(principal, hooks);
+      const stamped = author === undefined ? resolved.payload : stampAuthor(tag, rule, resolved.payload, author);
       const credential = credentialOf(principal);
       const guard: WriteGuard = credential === undefined ? outcome.guard : { ...outcome.guard, credential };
       return { payload: stamped, guard, principal, facts: resolved.facts, openedProject: resolved.openedProject, projects: resolved.projects, undo: outcome.undo };

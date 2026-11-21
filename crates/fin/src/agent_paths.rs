@@ -30,7 +30,23 @@ pub const PATH_ARGS: &[(&str, &str)] = &[
     ("project.recover", "import"),
     ("registry.add", "dir"),
     ("registry.add", "root"),
+    // 6E Task 15: the export's destination (sent as given; the server joins a relative one to
+    // the project folder and confines it again): see [`PROJECT_BASED`].
+    ("render", "out"),
 ];
+
+/// The [`PATH_ARGS`] that are sent as given and that the server resolves against the project
+/// folder, not `fin`'s working directory: a relative value is checked from the project folder
+/// (the runtime's `FIN_PROJECT_DIR`), the base the server uses. Every other path argument is
+/// resolved here against the working directory (`look --out` is sent absolute), so it is
+/// checked from there.
+pub const PROJECT_BASED: &[(&str, &str)] = &[("render", "out")];
+
+fn project_based(command: &str, arg: &str) -> bool {
+    PROJECT_BASED
+        .iter()
+        .any(|(c, a)| *c == command && *a == arg)
+}
 
 /// The path arguments of `command`.
 pub fn path_args(command: &str) -> impl Iterator<Item = &'static str> + '_ {
@@ -170,6 +186,10 @@ pub fn check_project(explicit: Option<&Path>) -> Result<(), CoreError> {
 /// folder, both from the runtime (`FIN_PROJECT_DIR`), never from `--project` or the working
 /// directory. `None` without an agent credential.
 pub fn roots(project: Option<&Path>) -> Result<Option<(PathBuf, PathBuf)>, CoreError> {
+    #[cfg(test)]
+    if let Some(r) = TEST_ROOTS.with(|r| r.borrow().clone()) {
+        return Ok(Some(r));
+    }
     let Some(session) = crate::agent_session::session_id() else {
         return Ok(None);
     };
@@ -211,6 +231,14 @@ pub fn check(path: &str, project: Option<&Path>) -> Result<(), CoreError> {
     Ok(())
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Unit tests: `(workspace, project folder)` as an agent session's credential would give
+    /// them (this thread only; the process environment stays a person's).
+    pub static TEST_ROOTS: std::cell::RefCell<Option<(PathBuf, PathBuf)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// Every [`PATH_ARGS`] value of the parsed command, confined (an agent credential only).
 pub fn check_matches(
     matches: &ArgMatches,
@@ -237,6 +265,11 @@ pub fn check_matches(
         };
         for v in values {
             let p = crate::paths::expand_home(Path::new(v));
+            let p = if p.is_relative() && project_based(command, name) {
+                dir.join(p)
+            } else {
+                p
+            };
             confine(&p, &workspace, &dir)?;
         }
     }

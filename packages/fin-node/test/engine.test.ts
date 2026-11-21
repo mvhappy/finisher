@@ -114,6 +114,9 @@ describe("Engine", () => {
     expect(noncanonical.details.canonical).toBe("600");
     expect(noncanonical.details.path).toBe("/ops/0/duration");
     expect(noncanonical.fix).toContain('"600"');
+    // A key nothing decodes is named, not dropped (CORE-2).
+    const typo = await rejection(engine.commit(tx("tx-typo", 0, [{ ...addAsset, binn: "b1" }])));
+    expect([typo.code, typo.details.path]).toEqual(["INVALID_OP", "/ops/0/binn"]);
     for (const rev of [-1, 1.5, Number.NaN]) {
       const err = await rejection(engine.opsSince("main", rev));
       expect(err.code, String(rev)).toBe("INVALID_RANGE");
@@ -168,6 +171,8 @@ describe("panics", () => {
     expect(err.code).toBe("INTERNAL");
     expect(err.message).toBe("internal error in fin-node");
     expect(err.details.panic).toBe("fin-node test panic");
+    // NODE-1: the marker finisherd evicts on (any other INTERNAL keeps the engine).
+    expect(err.details.panicked).toBe(true);
 
     const dead = await rejection(engine.head("main"));
     expect(dead.code).toBe("ENGINE_CLOSED");
@@ -234,8 +239,9 @@ describe("probe", () => {
       expect(p.image).toEqual({ width: 64, height: 48 });
       expect(p).not.toHaveProperty("duration");
     }
+    // An SVG is only sniffed (6D Decision 13): its size is `media.svgCheck`'s answer.
     const svg = await probed("svg");
-    expect([svg.kind, svg.image]).toEqual(["svg", { width: 640, height: 360 }]);
+    expect([svg.kind, svg.image]).toEqual(["svg", undefined]);
 
     const lottie = await probed("dotlottie");
     expect(lottie.kind).toBe("lottieTemplate");

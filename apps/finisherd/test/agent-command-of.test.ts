@@ -183,8 +183,9 @@ describe("commandOf", () => {
 
   test("a_render_job_is_render", () => {
     // Server-side naming until a `fin` render command exists.
-    expect(commandsOf("jobs.submit", { kind: "render", params: {} })).toEqual(["render", "rpc:jobs.submit"]);
-    expect(commandOf("jobs.submit", { kind: "render", params: {} })).toBe("render");
+    expect(commandsOf("jobs.submit", { kind: "media.render", params: {} })).toEqual(["render", "rpc:jobs.submit"]);
+    expect(commandOf("jobs.submit", { kind: "media.render", params: {} })).toBe("render");
+    expect(commandsOf("jobs.submit", { kind: "render", params: {} })).toEqual(["rpc:jobs.submit"]);
     expect(commandsOf("jobs.submit", { kind: "proxy", params: {} })).toEqual(["rpc:jobs.submit"]);
   });
 

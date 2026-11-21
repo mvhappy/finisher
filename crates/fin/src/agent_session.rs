@@ -75,12 +75,8 @@ pub fn state(backend: &dyn Backend) -> Result<SelfState, CoreError> {
         return Ok(known);
     }
     let v = backend.server_call("agent.self", json!({}))?;
-    let state: SelfState = serde_json::from_value(v.clone()).map_err(|e| {
-        crate::output::internal(
-            format!("agent.self answered something fin cannot read: {e}"),
-            json!({ "answer": v }),
-        )
-    })?;
+    let state: SelfState = serde_json::from_value(v.clone())
+        .map_err(|e| crate::error_bounds::undecodable("agent.self", e, &v))?;
     Ok(remember(state))
 }
 
@@ -107,12 +103,8 @@ fn try_call(backend: &dyn Backend, action: &str, branch: &str) -> Result<SelfSta
         "agent.self.try",
         json!({ "action": action, "branch": branch }),
     )?;
-    let state: SelfState = serde_json::from_value(v.clone()).map_err(|e| {
-        crate::output::internal(
-            format!("agent.self.try answered something fin cannot read: {e}"),
-            json!({ "answer": v }),
-        )
-    })?;
+    let state: SelfState = serde_json::from_value(v.clone())
+        .map_err(|e| crate::error_bounds::undecodable("agent.self.try", e, &v))?;
     Ok(remember(state))
 }
 

@@ -17,7 +17,8 @@
 // - **Closing:** `Protocol.end` is a no-op for sockets and `RpcServer.disconnect` only
 //   interrupts fibers; closing the socket ends the protocol's per-socket scope, so the link
 //   `protocol.ts` registers here closes it.
-import type { FinError } from "@finisher/contracts";
+import type { AgentMatch, Lineage, UnverifiedPeer } from "./agent/cli-lineage.ts";
+import type { FinError, ProtocolRange } from "@finisher/contracts";
 import { Context } from "effect";
 import { ANONYMOUS, isProved, type Principal } from "./principal.ts";
 
@@ -61,14 +62,29 @@ export interface Connection {
   readonly openedAt: number;
   principal: Principal;
   hello?: Hello | undefined;
+  /** Set by a hello whose protocol range did not meet the server's: the next prove fails (arch D39). */
+  mismatch?: { readonly serverRange: ProtocolRange; readonly clientRange: ProtocolRange } | undefined;
   failures: number;
+  /** As the audit shows it (`pid`, `sid`): its start is kept apart, in `peerStart`. */
   peer?: Peer;
+  /** The peer's start pinned at accept (`Peer.start`); `null` when none could be read then. */
+  peerStart?: string | null;
+  /** The session the peer process was last matched to (`agentOriginOf`). */
+  agentMatch?: AgentMatch | undefined;
 }
 
-/** Who is at the other end, as the OS reports it (the native pipe listener, Task 11). */
+/** Where a request came from, as `agentOriginOf` tells (AM-Q6): a session's CLI's process, or a peer it cannot clear. */
+export type AgentOrigin = { readonly session: string } | UnverifiedPeer;
+
+/** The transports whose connections have a peer process (a WebSocket's ticket is checked at the mint). */
+const LOCAL = new Set<string>(["socket", "pipe"]);
+
+/** Who is at the other end, as the OS reports it (the native pipe listener, Task 11; the Unix socket's peer credentials, AM-Q6). */
 export interface Peer {
   readonly pid?: number;
   readonly sid?: string;
+  /** When the peer process started, read at accept (fin-node's `processStartTime`; AM-Q6). */
+  readonly start?: string;
 }
 
 /** What the protocol lets this module do to a live connection. */
@@ -79,8 +95,12 @@ export interface Link {
   closeAfterReply(): void;
   /** Answers every open request with `error`, then closes. */
   terminate(error: FinError): void;
-  /** Runs `f` once the reply being written now has been sent (`server.stop`). */
-  afterReply?(f: () => void): void;
+  /**
+   * Runs `f` once a reply has been sent: the next one of any request (`server.stop`), or with
+   * `requestId` only that request's own (review of CTRL-3: another request's reply on the same
+   * connection must not run it early).
+   */
+  afterReply?(f: () => void, requestId?: string): void;
 }
 
 /** `<kind>:<id>` of a principal (revocation is by credential). */
@@ -94,6 +114,8 @@ export class Connections {
   readonly #timers = new Map<number, unknown>();
   /** Whether a principal's credential was revoked (`ConnectionRegistry.add` sets it). */
   #revoked: (p: Principal) => boolean = () => false;
+  /** Which sessions' CLI processes a peer descends from (AM-Q6). */
+  #lineage: Lineage | undefined;
 
   /** `initial`: the principal a new connection carries unless `attach` names one (`anonymous`). */
   readonly transport: Transport;
@@ -132,7 +154,9 @@ export class Connections {
    * already proved before its first frame (a WebSocket's ticket, `upgrade.ts`).
    */
   attach(clientId: number, link: Link, principal: Principal = this.initial, peer?: Peer): Connection {
-    const c: Connection = { clientId, transport: this.transport, openedAt: this.now(), principal, failures: 0, ...(peer === undefined ? {} : { peer }) };
+    const { start, ...shown } = peer ?? {};
+    const pinned = peer === undefined ? {} : { peer: shown, peerStart: start ?? null };
+    const c: Connection = { clientId, transport: this.transport, openedAt: this.now(), principal, failures: 0, ...pinned };
     const rules = this.rules;
     const full =
       rules === undefined
@@ -180,6 +204,29 @@ export class Connections {
   /** Sets how this transport learns of revoked credentials (`ConnectionRegistry`). */
   useRevocations(revoked: (p: Principal) => boolean): void {
     this.#revoked = revoked;
+  }
+
+  /** Sets how this transport tells an agent's process (`ConnectionRegistry.useLineage`). */
+  useLineage(l: Lineage | undefined): void {
+    this.#lineage = l;
+  }
+
+  /**
+   * Where this connection's requests come from (Task AM-Q6): the session whose CLI process its
+   * peer process descends from (one parent walk, the match kept on the connection while the
+   * session's record lives), or a peer that cannot be cleared: gone or replaced since accept,
+   * a walk that ran out (review B1, B2), or no peer at all on a local transport (should-fix 2).
+   * A WebSocket has no peer process (its ticket was refused at the mint): none.
+   */
+  agentOriginOf(clientId: number): AgentOrigin | undefined {
+    const c = this.#byId.get(clientId);
+    if (c === undefined || this.#lineage === undefined) return undefined;
+    const pid = c.peer?.pid;
+    if (pid === undefined) return LOCAL.has(this.transport) ? { unverified: "noPeer" } : undefined;
+    if (c.agentMatch !== undefined && this.#lineage.lives(c.agentMatch)) return { session: c.agentMatch.session };
+    const v = this.#lineage.match(pid, c.peerStart ?? null);
+    c.agentMatch = v !== undefined && "session" in v ? v : undefined;
+    return v === undefined ? undefined : "session" in v ? { session: v.session } : v;
   }
 
   /** Whether the connection proved a credential that has since been revoked. */
@@ -244,8 +291,10 @@ export class ConnectionRegistry {
   readonly #revoked = new Set<string>();
   /** Whether an `agent`/`mcp` credential is still live in the store (Task 9: not expired). */
   #live: (p: Principal) => boolean = () => true;
+  #lineage: Lineage | undefined;
 
   add(c: Connections): Connections {
+    c.useLineage(this.#lineage);
     c.useRevocations(
       (p) =>
         (p.kind === "agent" || p.kind === "mcp" || p.kind === "device") &&
@@ -261,6 +310,12 @@ export class ConnectionRegistry {
    */
   useLiveness(live: (p: Principal) => boolean): void {
     this.#live = live;
+  }
+
+  /** Sets how every transport tells an agent's process (`agent/cli-lineage.ts`, Task AM-Q6). */
+  useLineage(l: Lineage): void {
+    this.#lineage = l;
+    for (const c of this.#all) c.useLineage(l);
   }
 
   /** Marks a credential revoked for every transport, before its live connections are ended. */
@@ -282,7 +337,7 @@ export class ConnectionRegistry {
 /** Every transport's connections (revocation reaches them all). */
 export class ConnectionRegistryTag extends Context.Service<ConnectionRegistryTag, ConnectionRegistry>()("finisherd/ConnectionRegistry") {}
 
-/** The peer of the connection being set up (provided per pipe connection, `pipe.ts`). */
+/** The peer of the connection being set up (provided per pipe connection, `pipe.ts`, and per Unix socket connection, `transport.ts`). */
 export class ConnectionPeer extends Context.Service<ConnectionPeer, Peer>()("finisherd/ConnectionPeer") {}
 
 /** The connections of the transport a handler serves (provided per transport, `transport.ts`). */

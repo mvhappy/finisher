@@ -19,7 +19,7 @@ use fin_media::jobs::{
     ProbeDeepParams, ProbeDeepResult, RenderManifest,
 };
 use fin_media::{ColourTags, PixelFormat, Rotation, Size, VideoCodec};
-use media_support::{CLIP_SIZE, Fixture};
+use media_support::{CLIP_SIZE, Fixture, av1_decoder};
 use serde_json::Value;
 use support::{Job, Proc, Run, expect_of, no_calls, spawn_with};
 
@@ -72,6 +72,7 @@ fn job_for(asset: &str, fp: &str, path: &std::path::Path) -> Job {
             fingerprint: fp.into(),
             original: Some(original(path)),
             proxies: Vec::new(),
+            refused: None,
         }],
         fonts: ManifestFonts::default(),
         pcm: Default::default(),
@@ -94,16 +95,22 @@ fn probe_deep_reports_backend_and_class() {
     assert_eq!(r.fingerprint, "fp-av1");
     assert_eq!(r.codec, VideoCodec::Av1);
     assert!(r.decodable, "{:?}", r.failure);
-    // 6A's software pair until 6B-1 Task 8's probe: dav1d, a `software` backend.
-    assert_eq!(r.backend.as_deref(), Some("dav1d"));
-    assert_eq!(r.class, Some(VendorClass::Software));
-    assert_eq!(r.hw, Some(false));
+    // The worker's first AV1 decoder (6B-1 Task 8): VideoToolbox on an M3 or later, else dav1d.
+    let (name, class, hw) = av1_decoder();
+    assert_eq!(r.backend.as_deref(), Some(name));
+    assert_eq!(r.class, Some(class));
+    assert_eq!(r.hw, Some(hw));
     assert_eq!(
         r.first_frame,
         Some(FirstFrame {
             width: CLIP_SIZE.width,
             height: CLIP_SIZE.height,
-            format: PixelFormat::I420,
+            // VideoToolbox gives NV12, dav1d I420.
+            format: if class == VendorClass::Os {
+                PixelFormat::Nv12
+            } else {
+                PixelFormat::I420
+            },
         })
     );
     assert_eq!((r.hdr, r.hdr_source, r.failure), (None, None, None));
@@ -196,4 +203,53 @@ fn an_asset_not_in_the_manifest_or_missing_is_typed() {
     let e = run.error();
     assert_eq!(e.code, "ORIGINALS_MISSING");
     assert_eq!(e.details["reason"], "changed");
+}
+
+#[test]
+fn an_original_the_host_refused_reports_its_reason() {
+    // The host lists no original and says why (6E Task 7b re-check): a link inside the project,
+    // an absolute original whose fingerprint is not the model's. The error says that reason,
+    // never `notFound`.
+    let fx = Fixture::new();
+    let job = fx.job(None);
+    let path = job.path("in/manifest.json");
+    let mut m: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    for a in m["assets"].as_array_mut().unwrap() {
+        a["original"] = serde_json::Value::Null;
+        a["refused"] = "link".into();
+    }
+    std::fs::write(&path, serde_json::to_vec(&m).unwrap()).unwrap();
+    let run = probe(&job, &params(&fx.av1_id, "fp-av1"));
+    let e = run.error();
+    assert_eq!(e.code, "ORIGINALS_MISSING");
+    assert_eq!(e.details["reason"], "link");
+    assert!(!e.message.contains("not on this machine"), "{}", e.message);
+}
+
+#[test]
+fn a_changed_original_says_how_to_get_it_back() {
+    // An absolute original whose fingerprint moved since it was added: the error says the way
+    // back (re-add the asset, or restore the file) in `details.fix`, which finisherd lifts.
+    let fx = Fixture::new();
+    let job = fx.job(None);
+    let path = job.path("in/manifest.json");
+    let mut m: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    for a in m["assets"].as_array_mut().unwrap() {
+        a["original"] = serde_json::Value::Null;
+        a["refused"] = "changed".into();
+    }
+    std::fs::write(&path, serde_json::to_vec(&m).unwrap()).unwrap();
+    let run = probe(&job, &params(&fx.av1_id, "fp-av1"));
+    let e = run.error();
+    assert_eq!(e.details["reason"], "changed");
+    let fix = e.details["fix"].as_str().unwrap_or_default();
+    assert!(
+        fix.contains("re-add the asset") && fix.contains("restore the file"),
+        "{fix}"
+    );
+    assert!(
+        e.message.contains("changed since it was added"),
+        "{}",
+        e.message
+    );
 }

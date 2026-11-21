@@ -1,5 +1,6 @@
 //! Finisher edit domain: model, operations, evaluation, branches.
 
+pub mod analysis;
 pub mod apply;
 pub mod branch;
 pub mod captions;
@@ -13,10 +14,12 @@ pub mod layout;
 pub mod model;
 pub mod ops;
 pub mod params;
+pub mod patch;
 pub mod rebase;
 pub mod record;
 pub mod replay;
 pub mod schema;
+pub mod strict;
 pub mod time;
 pub mod tx;
 pub mod upgrade;
@@ -30,11 +33,11 @@ pub use ids::{ID_KINDS, IdAlloc, IdKind, MemIds};
 pub use layout::{FaceRef, Measured, TextLayout, TextMeasurer, TextRequest, TextStyle};
 pub use model::*;
 pub use ops::{
-    AssetAdd, AssetMove, AssetReprobe, BinAdd, BinMove, BinRemove, DeleteMode, Edge, InsertMode,
-    ItemDelete, ItemInsert, ItemLink, ItemMove, ItemRemove, ItemRestore, ItemSlide, ItemSlip,
-    ItemSplit, ItemTrim, ItemUnlink, MarkerAdd, MarkerRemove, MarkerSet, Op, ParamSet, SlideSides,
-    TimelineAdd, TimelineRemove, TimelineRestore, TimelineSet, TrackAdd, TrackMove, TrackRemove,
-    TrackRestore, TrackSet, TransitionRemove, TransitionSet, TrimMode, normalize,
+    AssetAdd, AssetMove, AssetReprobe, AssetUpdate, BinAdd, BinMove, BinRemove, DeleteMode, Edge,
+    InsertMode, ItemDelete, ItemInsert, ItemLink, ItemMove, ItemRemove, ItemRestore, ItemSlide,
+    ItemSlip, ItemSplit, ItemTrim, ItemUnlink, MarkerAdd, MarkerRemove, MarkerSet, Op, ParamSet,
+    SlideSides, TimelineAdd, TimelineRemove, TimelineRestore, TimelineSet, TrackAdd, TrackMove,
+    TrackRemove, TrackRestore, TrackSet, TransitionRemove, TransitionSet, TrimMode, normalize,
 };
 pub use ops::{
     CaptionMerge, CaptionSetStyle, CaptionSetText, CaptionSetWords, CaptionSplit, FontPinOp,
@@ -42,7 +45,7 @@ pub use ops::{
 };
 pub use ops::{
     EffectAdd, EffectMove, EffectRemove, EffectRestore, KeyframeRemove, KeyframeRestore,
-    KeyframeSet,
+    KeyframeSet, MaskRemove, MaskSet,
 };
 pub use rebase::{Conflict, Conflicts, rebase_tx, rebase_tx_env};
 pub use record::{
@@ -51,6 +54,7 @@ pub use record::{
 };
 pub use replay::{BoundIds, apply_committed};
 pub use schema::{json_schema, json_schema_with};
+pub use strict::{check_op_fields, check_ops_fields, check_tx_fields};
 pub use time::{Rational, check_canonical_times, frame_duration, ntsc_rate, parse_time};
 pub use tx::*;
 pub use upgrade::{upcast_diff, upcast_record, upcast_snapshot};

@@ -3,6 +3,11 @@
 
 #![allow(dead_code)]
 
+pub mod chains;
+pub mod corpus;
+pub mod pictures;
+pub mod transitions;
+
 use std::collections::{BTreeMap, HashMap};
 
 use fin_compositor::{LayerIssue, SourceFrame, SourceProvider};
@@ -119,6 +124,7 @@ impl SourceProvider for Patterns<'_> {
             hdr: spec.hdr,
             rotation: spec.rotation,
             pixel_aspect: Rational::from_int(1),
+            display: None,
         })
     }
 }

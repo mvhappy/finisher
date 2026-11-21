@@ -1,20 +1,40 @@
 //! Codecs (sub-project 6 spec §6, §18): `VideoDecoder`/`VideoEncoder` traits, the software AV1
 //! backend (dav1d decode, SVT-AV1 encode) in 6A, platform backends from 6B, backend choice
 //! under the encoder policy (`registry`), encoder sessions with `ENCODER_HUNG` (`hung`), the
-//! capability probe and `FrameReader` (random access by presentation index). Linked only by
-//! `fin-workers`. `unsafe` lives only in `av1/dav1d_ffi.rs`, `av1/svt_ffi.rs` and
-//! `audio/opus.rs`.
+//! capability probe and `FrameReader` (random access by presentation index); 6B-2's stateless
+//! decoder core (`stateless`, no `unsafe`) and hardware decoder sessions with `DECODER_HUNG`
+//! (`session_decode`). Linked only by
+//! `fin-workers`. `unsafe` lives only in `av1/dav1d_ffi.rs`, `av1/svt_ffi.rs`,
+//! `audio/opus.rs`, `audio/aac_linux.rs` (Linux), `apple/sys.rs` with its submodules
+//! (macOS) and `mf/sys.rs` with its submodules (Windows), each module marked
+//! `#[allow(unsafe_code)]`: `unsafe_code` is denied elsewhere, and every `unsafe` block
+//! carries a `// SAFETY:` comment (`clippy::undocumented_unsafe_blocks`).
 
+#![deny(unsafe_code)]
+#![deny(clippy::undocumented_unsafe_blocks)]
+
+#[cfg(target_os = "macos")]
+pub mod apple;
 pub mod audio;
 pub mod av1;
-mod caps;
 mod config;
 #[cfg(feature = "testing")]
 pub mod fixture;
 mod frame;
 mod hung;
+#[cfg(windows)]
+pub mod mf;
+pub mod probe;
 mod reader;
 mod registry;
+mod session_decode;
+// The stateless decoders (6B-2 Tasks 5–7): used by `d3d11va` (Task 12) and, later, `vaapi`
+// (#18); public to tests only.
+#[cfg(feature = "testing")]
+pub mod stateless;
+#[cfg(not(feature = "testing"))]
+#[allow(dead_code, unused_imports)]
+mod stateless;
 #[cfg(feature = "testing")]
 pub mod testing;
 mod traits;
@@ -24,12 +44,17 @@ pub use audio::{
     DecodedAudio, EncodedLength, open_audio_decoder, open_audio_encoder,
 };
 pub use av1::{DEFAULT_PRESET, DecodeThreads};
-pub use caps::{Capabilities, CodecSupport, Support, capabilities};
-pub use config::{AdapterBinding, DecoderConfig, EncoderConfig, Gop, RateControl, StreamDesc};
+pub use config::{
+    AdapterBinding, DecoderConfig, EXPORT_HANG_FLOOR, EncoderConfig, Gop, RateControl, StreamDesc,
+};
 pub use frame::{DecodedFrame, EncodedPacket, Plane, RawFrame};
 pub use hung::{EncoderSession, FallbackNote, FallbackReason, Fed, HUNG_FRAMES, Output};
 pub use reader::FrameReader;
 pub use registry::{
     DecoderBackend, EncoderBackend, OpenToken, ProbeResult, open_decoder, open_encoder,
+};
+pub use session_decode::{
+    DeadlineRule, DecoderFactory, DecoderHangs, DecoderSession, LocalDecoder, OpenLocal,
+    device_removed, is_device_removed, opens_in_session,
 };
 pub use traits::{BackendId, VideoDecoder, VideoEncoder};

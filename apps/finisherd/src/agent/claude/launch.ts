@@ -6,21 +6,34 @@
 // - **Files, not argv,** carry the prompt and the settings: no prompt text in `ps`, and the
 //   Windows command-line limit. `settings/` is a protected root of the `agent` profile, so the
 //   CLI reads these files and cannot change them.
+// - **The user's own home** (owner decision 2026-11-14, plan 7D Task 19, spec §8.6): the CLI runs
+//   on `~/.claude` (or `finisherd`'s `CLAUDE_CONFIG_DIR`) with the user's hooks, MCP servers,
+//   skills, `CLAUDE.md`, plugins and model settings, as the plain CLI; the adapter's spawn sets
+//   `SpawnOptions.cliHome`. What still keeps the agent's own writing out is
+//   `--setting-sources user`: verified on 2.1.321 (Task 19 Step 0) that it alone keeps the
+//   workspace's `.claude/settings*.json`, `.mcp.json` (also under `enableAllProjectMcpServers`),
+//   `CLAUDE.md` and `CLAUDE.local.md` out, so neither `--strict-mcp-config` nor
+//   `CLAUDE_CODE_DISABLE_CLAUDE_MDS` is passed.
 // - **`--tools` is the role's allow-set** intersected with the CLI tools Finisher maps (Decision
-//   2): a tool a newer CLI adds stays off. `--disallowedTools` is a second layer naming the
-//   agentic tools; it never holds an `mcp__*` wildcard (deny beats allow: it would also remove
-//   Finisher's own `finisher` server's tools; `--strict-mcp-config` already admits only that).
+//   2), plus `Skill` for every session (the user's skills, asked like every tool): a tool a newer
+//   CLI adds stays off. `--disallowedTools` is a second layer naming the agentic tools (native
+//   subagents, workflows, cron, worktrees: they bypass Finisher's subagents, budgets and runs);
+//   it never holds an `mcp__*` wildcard (deny beats allow: it would also remove Finisher's own
+//   `finisher` server's tools and the user's).
 // - **The settings file is written from a typed schema** (Task 0: one wrongly typed known key
-//   makes `-p` drop the whole file silently, `disableAllHooks` and the `ask` list with it).
-// - **A CLI reaches `fin` through its shell**: `fin` in the allow-set enables `Bash` (Decision 2);
-//   every call still asks, and 7B's `permissions.ts` decides it.
-// - **Windows** (Decision 21, owner Q2(a)): the brokered shell (Task 13: no `Bash`; the
-//   `finisher` SDK MCP server's `shell` tool, which `finisherd` serves through the session
-//   sandbox, `mcp-host.ts` and `shell-tool.ts`) is on where `ProbeResult.brokeredShell` is,
-//   which nothing sets yet: until 7C Task 16's Windows validation, Windows sessions run `direct`
-//   and use the CLI's own `Bash`, as on Linux and macOS. `LaunchContext.brokeredShell` turns the
-//   shape on for any OS (tests, so it runs on Linux with `sh`). The server is declared on every
-//   OS: the MCP permission fallback (Decision 10) and 7G's tools are served by it too.
+//   makes `-p` drop the whole file silently, the `ask` list with it). Flag settings outrank the
+//   user's, so a user `allow` never lifts Finisher's `ask`.
+// - **The mode** (plan 7D Task 20; auto-modes plan AM-1, owner D2a 2026-11-16):
+//   `agents.claudeCode.autoMode` (default on) launches `--permission-mode auto` and the settings'
+//   `defaultMode: "auto"` with **no `ask` list** (an `ask` rule would skip the classifier for its
+//   tool: no hybrid rules; `checkSettings` refuses one); off, `--permission-mode manual` and an
+//   `ask` list naming every `--tools` tool, so every call reaches Finisher.
+// - **The shell is Claude Code's own `Bash`** (owner Q1(b), 2026-11-18, AM-13): in `--tools` when
+//   the role names `Bash` or `fin`; Finisher's brokered shell is gone (Q-C). `Bash` runs as the
+//   CLI's child with the CLI's environment and grant. The `finisher` SDK MCP server is declared
+//   for the documented `mcp__finisher__approve` permission-prompt fallback (Decision 10) only.
+// - **Claude Code's own Bash sandbox** (AM-18, owner Q-B): `bash-sandbox.ts` decides the
+//   `sandbox` keys an instance's settings carry (none on Windows, Q-W).
 // - **Paths come from the sandbox**: `settings/` and `CLAUDE_CODE_TMPDIR` are derived from the
 //   session environment's `TMPDIR`, so they name the directories the sandbox protects and grants.
 // - **The session id** is the session ULID's 128 bits written as a UUID (Decision 12), so a
@@ -34,7 +47,12 @@ import { finError } from "../../errors.ts";
 import type { SessionSpec } from "../adapter.ts";
 import { assertSpawnEnv } from "../sandbox-env.ts";
 import { type SessionDirs, sessionDirs } from "../session-dirs.ts";
+import type { SandboxSettings } from "./bash-sandbox.ts";
+import { GIT_BASH_ENV } from "./git-bash.ts";
 import { CANARY_STYLE, type ProbeResult } from "./probe-types.ts";
+
+/** The instance's permission mode (`agents.claudeCode.autoMode`, AM-1): the CLI's classifier, or every call to Finisher. */
+export type ClaudeMode = "auto" | "manual";
 
 /** What one instance is started with: `argv` through the sandbox, `files` written first, `env` added. */
 export interface LaunchPlan {
@@ -45,6 +63,10 @@ export interface LaunchPlan {
   readonly tools: readonly string[];
   /** The `finisher` SDK MCP server's tools this instance is served (`mcp__finisher__*`). */
   readonly mcpTools: readonly string[];
+  /** `--permission-mode`: `auto` or `manual` (AM-1). */
+  readonly mode: ClaudeMode;
+  /** The tools the settings' `ask` list routes to Finisher (every `--tools` tool in manual mode; none in auto). */
+  readonly asked: readonly string[];
   /** Role tool names no CLI tool maps to: never passed; the caller records a notice. */
   readonly dropped: readonly string[];
 }
@@ -53,8 +75,6 @@ export interface LaunchPlan {
 export interface LaunchContext {
   /** The detected CLI, absolute (`agents.claudeCode.path` or `PATH`, resolved). */
   readonly binary: string;
-  /** `agents.retentionDays`: the CLI keeps its transcripts as long (`cleanupPeriodDays`). */
-  readonly retentionDays: number;
   /** The money left in the session's budget, in micros, at this (re)start; null without a money limit. */
   readonly remainingMoneyMicros: number | null;
   /** The sign-in is a subscription plan: its money is shown, not charged, so no backstop (Decision 15). */
@@ -66,14 +86,18 @@ export interface LaunchContext {
    * exit (then the adapter sets this), restarted after a kill (then 0).
    */
   readonly restoredCostMicros?: number;
-  /** The brokered shell on any OS (tests: `FIN_TEST_BROKERED_SHELL`); else Windows with `ProbeResult.brokeredShell`. */
-  readonly brokeredShell?: boolean;
+  /** The permission mode (`agents.claudeCode.autoMode`, read per open; default `auto`). */
+  readonly mode?: ClaudeMode;
+  /** Claude Code's own Bash sandbox keys for this instance (`bash-sandbox.ts`), when it gets them. */
+  readonly sandbox?: SandboxSettings;
 }
 
-/** The CLI tools Finisher maps, in `--tools` order (Decision 2). */
-export const CLI_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep", "Bash", "WebFetch", "WebSearch"] as const;
+/** The CLI tools Finisher maps, in `--tools` order (Decision 2; `Bash` again since 7D Task 20, AM-13). */
+export const CLI_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep", "WebFetch", "WebSearch", "Bash"] as const;
 
-/** The built-in agent's tool names: not CLI tools (a CLI reaches `fin` through its shell). */
+/** The CLI tool every session has whatever its role (plan 7D Task 19): the user's skills. */
+export const SKILL_TOOL = "Skill";
+/** The built-in agent's tool names: not CLI tools (`fin` is reached through `Bash`, AM-13). */
 const BUILTIN_ONLY: ReadonlySet<string> = new Set(["fin", "workspace_read", "workspace_write", "workspace_list"]);
 
 /** The second layer (Decision 2, with Task 0's additions from the 2.1.321 default set). */
@@ -82,7 +106,6 @@ export const DISALLOWED_TOOLS = [
   "Agent",
   "Workflow",
   "SendMessage",
-  "Skill",
   "Cron*",
   "ScheduleWakeup",
   "Monitor",
@@ -100,25 +123,39 @@ export const DISALLOWED_TOOLS = [
 
 /** Finisher's SDK MCP server (Decision 21) and its tools as the CLI names them. */
 export const MCP_SERVER = "finisher";
-export const SHELL_TOOL = `mcp__${MCP_SERVER}__shell`;
 export const APPROVE_TOOL = `mcp__${MCP_SERVER}__approve`;
 
 const SETTINGS_FILE = "claude.json";
 const MCP_FILE = "mcp.json";
 const ROLE_FILE = "role.md";
 
-// The session settings (Decision 4): every key typed to the one value a session may have.
+// The session settings (Decision 4 as plan 7D Task 19 amended it): every key typed to the one
+// value a session may have. No `disableAllHooks`, `autoMemoryEnabled`, `attribution` or
+// `cleanupPeriodDays`: the user's own hooks, memory, attribution and transcript retention apply.
 const ClaudeSettings = Schema.Struct({
-  disableAllHooks: Schema.Literal(true),
-  autoMemoryEnabled: Schema.Literal(false),
   crossSessionInbound: Schema.Literal("refuse"),
-  attribution: Schema.Struct({ commit: Schema.Literal(""), pr: Schema.Literal("") }),
-  cleanupPeriodDays: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1)),
   permissions: Schema.Struct({
-    defaultMode: Schema.Literal("default"),
+    defaultMode: Schema.Literals(["default", "auto"]),
     blockWritesOutsideWorkingDirectories: Schema.Literal(true),
-    ask: Schema.Array(Schema.String.check(Schema.isMinLength(1))),
+    // Manual mode only: absent in auto mode (module docs; `checkSettings`).
+    ask: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isMinLength(1)))),
   }),
+  // Claude Code's own Bash sandbox (AM-18; keys from the 2.1.322 bundle, TODO(7D Task 18) on
+  // 2.1.321): on, no per-call escape, no auto-allow, and only the allowance `fin` needs.
+  sandbox: Schema.optionalKey(
+    Schema.Struct({
+      enabled: Schema.Literal(true),
+      autoAllowBashIfSandboxed: Schema.Literal(false),
+      allowUnsandboxedCommands: Schema.Literal(false),
+      network: Schema.optionalKey(
+        Schema.Struct({
+          allowAllUnixSockets: Schema.optionalKey(Schema.Literal(true)),
+          allowUnixSockets: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isMinLength(1)))),
+          allowedDomains: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isMinLength(1)))),
+        }),
+      ),
+    }),
+  ),
   // Exactly `{}`: a settings `env` would reach the CLI's tools past the sandbox's environment.
   env: Schema.Record(Schema.String, Schema.Never),
   /** The probe's canary only (Decision 4): an applied file shows it in `system/init`. */
@@ -134,25 +171,28 @@ const decodeSettings = Schema.decodeUnknownResult(ClaudeSettings);
  */
 export function checkSettings(body: unknown): ClaudeSettings {
   const r = decodeSettings(body, { onExcessProperty: "error" });
-  if (r._tag === "Success") return r.success;
+  if (r._tag === "Success") {
+    // No hybrid rules (AM-2, D2a): an `ask` rule in auto mode would skip the classifier for its tool.
+    if (r.success.permissions.defaultMode === "auto" && r.success.permissions.ask !== undefined) {
+      throw finError("INTERNAL", "the Claude Code session settings name ask rules in auto mode", { issue: "askInAuto" });
+    }
+    return r.success;
+  }
   throw finError("INTERNAL", "the Claude Code session settings do not match their schema", { issue: String(r.failure) });
 }
 
 /**
- * The session settings for an instance whose `--tools` are `tools` and whose `finisher` server
- * serves `mcpTools` (Decision 4): every enabled tool asks; of the server's, only `shell` does
- * (`approve` is how asking happens).
+ * The session settings for an instance whose `--tools` are `tools` in `mode` (Decision 4, AM-1):
+ * in manual mode every enabled tool asks; in auto mode none does (the classifier decides), and
+ * `sandbox` turns on Claude Code's own Bash sandbox (AM-18).
  */
-export function sessionSettings(tools: readonly string[], mcpTools: readonly string[], retentionDays: number, canary = false): ClaudeSettings {
+export function sessionSettings(tools: readonly string[], mode: ClaudeMode, sandbox?: SandboxSettings, canary = false): ClaudeSettings {
   return checkSettings({
-    disableAllHooks: true,
-    autoMemoryEnabled: false,
     crossSessionInbound: "refuse",
-    attribution: { commit: "", pr: "" },
-    cleanupPeriodDays: retentionDays,
     // No `deny`/`allow` path rules: deny beats allow, and a single-`/` path is relative to the
     // settings file. The `ask` list makes every call of every enabled tool a `can_use_tool`.
-    permissions: { defaultMode: "default", blockWritesOutsideWorkingDirectories: true, ask: [...tools, ...mcpTools.filter((t) => t === SHELL_TOOL)] },
+    permissions: { defaultMode: mode === "auto" ? "auto" : "default", blockWritesOutsideWorkingDirectories: true, ...(mode === "auto" ? {} : { ask: [...tools] }) },
+    ...(sandbox === undefined ? {} : { sandbox }),
     env: {},
     ...(canary ? { outputStyle: CANARY_STYLE } : {}),
   });
@@ -164,30 +204,33 @@ export function mcpConfig(): { mcpServers: Record<string, { type: "sdk"; name: s
 }
 
 /**
- * The role's allow-set as `--tools` (Decision 2): the mapped CLI tools it names, in `CLI_TOOLS`
- * order, with `Bash` when it names `Bash` or `fin` (a CLI reaches `fin` through its shell). With
- * the brokered shell (Decision 21, Windows only) that shell is `mcp__finisher__shell`, not
- * `Bash`. Names that map to nothing are `dropped`.
+ * The role's allow-set as `--tools` (Decision 2 as plan 7D Tasks 19 and 20 amended it): the
+ * mapped CLI tools it names, in `CLI_TOOLS` order (`Bash` when it names `Bash` or `fin`, AM-13),
+ * then `Skill`. Names that map to nothing are `dropped`.
  */
-export function cliTools(allow: readonly string[] | undefined, brokered: boolean): { tools: string[]; shell: boolean; dropped: string[] } {
+export function cliTools(allow: readonly string[] | undefined): { tools: string[]; dropped: string[] } {
   const named = new Set(allow ?? []);
-  const shell = named.has("Bash") || named.has("fin");
-  const tools = CLI_TOOLS.filter((t) => (t === "Bash" ? shell && !brokered : named.has(t)));
-  const known = new Set<string>(CLI_TOOLS);
+  if (named.has("fin")) named.add("Bash");
+  const tools = [...CLI_TOOLS.filter((t) => named.has(t)), SKILL_TOOL];
+  const known = new Set<string>([...CLI_TOOLS, SKILL_TOOL]);
   const dropped = [...named].filter((t) => !known.has(t) && !BUILTIN_ONLY.has(t));
-  return { tools, shell: shell && brokered, dropped };
+  return { tools, dropped };
 }
 
-/** The extra environment of every instance (Decision 5): non-secret switches, never a token. */
-export function launchEnv(tmp: string): Record<string, string> {
+/**
+ * The extra environment of every instance (Decision 5 as plan 7D Task 19 amended it):
+ * non-secret switches, never a token. Telemetry, auto memory and `CLAUDE.md` are the user's
+ * choice, as in the plain CLI; background tasks stay off (no turn outside a run) and the
+ * auto-updater too (the probed version is the one that runs).
+ */
+export function launchEnv(tmp: string, os: NodeJS.Platform = process.platform, parent: Readonly<Record<string, string | undefined>> = process.env): Record<string, string> {
+  // Windows: the Git Bash `finisherd` was told of reaches the CLI (`git-bash.ts`, AM-14).
+  const gitBash = os === "win32" ? parent[GIT_BASH_ENV] : undefined;
   return {
     CLAUDE_CODE_TMPDIR: tmp,
     DISABLE_AUTOUPDATER: "1",
-    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-    CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
-    CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
     CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
-    BASH_DEFAULT_TIMEOUT_MS: "120000",
+    ...(gitBash === undefined || gitBash === "" ? {} : { [GIT_BASH_ENV]: gitBash }),
   };
 }
 
@@ -235,9 +278,9 @@ export function launchPlan(s: Session, spec: SessionSpec, probe: ProbeResult, os
   if (ref !== null && (ref.kind !== "claudeCode" || ref.id !== uuid)) {
     throw finError("PROVIDER_PROTOCOL", "the session's provider reference is not its Claude Code session", { sessionId: s.id, kind: ref.kind });
   }
-  const { tools, shell, dropped } = cliTools(spec.tools, ctx.brokeredShell === true || (os === "win32" && probe.brokeredShell === true));
+  const { tools, dropped } = cliTools(spec.tools);
   const budget = ctx.remainingMoneyMicros !== null && !ctx.planSignIn ? maxBudgetUsd(s, ctx.remainingMoneyMicros, ref === null ? 0 : (ctx.restoredCostMicros ?? 0)) : null;
-  const plan = instancePlan({ binary: ctx.binary, dirs, os, uuid, resume: ref !== null, tools, shell, probe, model: spec.model, system: spec.system, retentionDays: ctx.retentionDays, budgetUsd: budget });
+  const plan = instancePlan({ binary: ctx.binary, dirs, os, uuid, resume: ref !== null, tools, mode: ctx.mode ?? "auto", ...(ctx.sandbox === undefined ? {} : { sandbox: ctx.sandbox }), probe, model: spec.model, system: spec.system, budgetUsd: budget });
   // The CLI's temporary directory is the sandbox's own (`assertSessionEnv` holds it to `TMPDIR`).
   assertSpawnEnv(plan.env, s, os);
   return { ...plan, dropped };
@@ -254,12 +297,13 @@ export interface InstanceArgs {
   readonly resume: boolean;
   /** The `--tools` set (`cliTools`). */
   readonly tools: readonly string[];
-  /** The brokered shell is served (`cliTools`' `shell`). */
-  readonly shell: boolean;
+  /** `--permission-mode` (AM-1). */
+  readonly mode: ClaudeMode;
+  /** Claude Code's own Bash sandbox keys (`bash-sandbox.ts`), when the instance gets them. */
+  readonly sandbox?: SandboxSettings;
   readonly probe: Pick<ProbeResult, "permissionPath" | "restricted">;
   readonly model: string;
   readonly system: string;
-  readonly retentionDays: number;
   /** `--max-budget-usd`'s value, or null for none. */
   readonly budgetUsd: string | null;
   /** The probe's settings canary (Decision 4): `outputStyle` the init must show. */
@@ -270,9 +314,9 @@ export interface InstanceArgs {
 export function instancePlan(a: InstanceArgs): Omit<LaunchPlan, "dropped"> {
   const at = (name: string) => (a.os === "win32" ? win32 : posix).join(a.dirs.settings, name);
   const tools = [...a.tools];
-  const mcpTools = [...(a.shell ? [SHELL_TOOL] : []), ...(a.probe.permissionPath === "mcp" ? [APPROVE_TOOL] : [])];
+  const mcpTools = a.probe.permissionPath === "mcp" ? [APPROVE_TOOL] : [];
   const files = [
-    { path: at(SETTINGS_FILE), body: `${JSON.stringify(sessionSettings(tools, mcpTools, a.retentionDays, a.canary === true), null, 2)}\n` },
+    { path: at(SETTINGS_FILE), body: `${JSON.stringify(sessionSettings(tools, a.mode, a.sandbox, a.canary === true), null, 2)}\n` },
     { path: at(MCP_FILE), body: `${JSON.stringify(mcpConfig(), null, 2)}\n` },
     { path: at(ROLE_FILE), body: a.system },
   ];
@@ -280,16 +324,16 @@ export function instancePlan(a: InstanceArgs): Omit<LaunchPlan, "dropped"> {
     a.binary,
     "-p",
     ...["--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages"],
-    ...["--permission-mode", "manual", "--permission-prompts", "host"],
+    ...["--permission-mode", a.mode, "--permission-prompts", "host"],
     ...["--permission-prompt-tool", a.probe.permissionPath === "mcp" ? APPROVE_TOOL : "stdio"],
     ...(a.probe.restricted === true ? ["--restricted"] : ["--setting-sources", "user"]),
-    ...["--settings", at(SETTINGS_FILE), "--strict-mcp-config", "--mcp-config", at(MCP_FILE)],
-    ...["--tools", tools.join(","), "--disallowedTools", DISALLOWED_TOOLS.join(","), "--disable-slash-commands"],
+    ...["--settings", at(SETTINGS_FILE), "--mcp-config", at(MCP_FILE)],
+    ...["--tools", tools.join(","), "--disallowedTools", DISALLOWED_TOOLS.join(",")],
     ...["--append-system-prompt-file", at(ROLE_FILE), "--model", a.model],
     ...(a.resume ? [`--resume=${a.uuid}`] : ["--session-id", a.uuid]),
     ...(a.budgetUsd === null ? [] : ["--max-budget-usd", a.budgetUsd]),
   ];
-  return { argv, files, env: launchEnv(a.dirs.tmp), tools, mcpTools };
+  return { argv, files, env: launchEnv(a.dirs.tmp, a.os), tools, mcpTools, mode: a.mode, asked: a.mode === "auto" ? [] : tools };
 }
 
 /**

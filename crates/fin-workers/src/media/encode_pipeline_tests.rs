@@ -64,6 +64,7 @@ fn cfg(codec: VideoCodec, purpose: EncodePurpose) -> EncoderConfig {
             key_every_frames: 7,
             closed: true,
             intra_only: false,
+            b_frames: false,
         },
         rc: RateControl::Crf(30),
         purpose,
@@ -74,10 +75,11 @@ fn cfg(codec: VideoCodec, purpose: EncodePurpose) -> EncoderConfig {
     }
 }
 
-const TRACK: Track = Track {
+const TRACK: Track<'static> = Track {
     timescale: 30_000,
     tick: 1000,
     colour: ColourTags::BT709,
+    table: None,
 };
 
 fn probe(encoders: Vec<Arc<dyn EncoderBackend>>) -> ProbeResult {

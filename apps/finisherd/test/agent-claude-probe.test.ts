@@ -6,21 +6,21 @@
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { FinError } from "@finisher/contracts";
 import { sandboxStatus } from "@finisher/fin-node";
 import { Effect, Exit, Scope } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { type Detection, NO_CAPABILITIES } from "../src/agent/adapter.ts";
 import { CLI_TOOLS, cliTools, instancePlan, writeLaunchFiles } from "../src/agent/claude/launch.ts";
-import { checkInit, completeProbe, firstTurnGate, flagsHashOf, hostDirs, InstanceLines, type ProbeDeps, probe, probeCachePath, probeFlagsHash, readProbeCache, untestedVersionNotices } from "../src/agent/claude/probe.ts";
-import { CANARY_STYLE, checkInitialize, mcpReply, signInIgnored } from "../src/agent/claude/probe-check.ts";
+import { checkInit, completeProbe, firstTurnGate, flagsHashOf, hostDirs, InstanceLines, type ProbeDeps, probe, probeCachePath, probeFlagsHash, readProbeCache, SANDBOX_STATUS_SINCE, sandboxHelpers, sandboxStatusKnown, untestedVersionNotices } from "../src/agent/claude/probe.ts";
+import { AUTO_MODE_FIX, CANARY_STYLE, checkInitialize, initChanged, mcpReply, RENAME_FIX, signInIgnored } from "../src/agent/claude/probe-check.ts";
 import { type CliLine, decodeLine, encodeControl, encodeUser, type SystemInit } from "../src/agent/claude/protocol.ts";
 import { openHostSandbox, type SessionSandbox, type SessionSandboxDeps } from "../src/agent/sandbox.ts";
 import type { SandboxStatus } from "../src/sandbox/status.ts";
+import { debugBin } from "./support/debug-bin.ts";
 
 const WIN = process.platform === "win32";
-const FAKE = fileURLToPath(new URL(`../../../target/debug/fake-claude${WIN ? ".exe" : ""}`, import.meta.url));
+const FAKE = debugBin("fake-claude");
 const REQUIRE_FAKE = process.env.FIN_REQUIRE_SERVER === "1";
 const withFake = test.skipIf(!existsSync(FAKE) && !REQUIRE_FAKE);
 
@@ -160,44 +160,55 @@ describe("the init predicate", () => {
     expect(checkInit(init(), { ...PLAN, argv: ["claude", `--resume=${UUID}`] })).toBeNull();
   });
 
-  test("builtin_plugins_accepted_others_refused", () => {
-    expect(verdict(init({ plugins: [] }))).toBeNull();
-    expect(verdict(init({ plugins: [BUILTIN("cc-plugin-telemetry")] }))).toBeNull();
-    expect(verdict(init({ plugins: [{ name: "evil", path: "/home/u/.claude/plugins/evil", source: "evil@market" }] }))).toMatchObject({ missing: "isolation", item: "plugin:evil" });
-    expect(verdict(init({ plugins: [{ name: "half", path: "builtin", source: "half@market" }] }))).toMatchObject({ item: "plugin:half" });
-    expect(verdict(init({ plugins: [{ name: "half", path: "/x", source: "half@builtin" }] }))).toMatchObject({ item: "plugin:half" });
+  test("user_extensions_accepted", () => {
+    // The owner decision of 2026-11-14 (plan 7D Task 19): the user's own plugins, MCP servers,
+    // skills, slash commands, subagent definitions, auto-memory path and additional directories
+    // reach every instance by design, so none of them refuses it.
+    for (const over of [
+      { plugins: [] },
+      { plugins: [BUILTIN("cc-plugin-telemetry"), { name: "theirs", path: "/home/u/.claude/plugins/theirs", source: "theirs@market" }] },
+      { mcp_servers: [{ name: "github", status: "pending", source: "user" }, { name: "finisher", status: "connected", source: "sdk" }] },
+      { skills: ["deploy", "deep-research"], slash_commands: ["deploy", "review", "compact"] },
+      { skills: [{ name: "deploy" }] },
+      { agents: ["claude", "Explore", "general-purpose", "Plan", "statusline-setup", "reviewer"] },
+      { memory_paths: { auto: "/home/u/.claude/projects/-p/memory/" } },
+      { additional_directories: ["/home/u/src"] },
+    ]) {
+      expect(verdict(init(over)), JSON.stringify(over)).toBeNull();
+    }
+    // `initialize` lists the user's commands before any prompt: accepted too.
+    const body = { models: [{ value: "default" }], commands: [{ name: "review" }], capabilities: [], claude_code_version: VERSION, account: { tokenSource: "none", apiProvider: "firstParty" }, output_style: CANARY_STYLE };
+    expect(checkInitialize(body, VERSION)).toMatchObject({ unsigned: true });
   });
 
-  test("foreign_mcp_server_refused", () => {
-    expect(verdict(init({ mcp_servers: [{ name: "finisher", status: "connected" }, { name: "github", status: "connected" }] }))).toMatchObject({ missing: "isolation", item: "mcp_server:github" });
-    // A foreign server's tool is outside the allow-set too.
-    expect(verdict(init({ tools: ["Read", "mcp__github__issues"] }))).toMatchObject({ missing: "isolation", item: "tool:mcp__github__issues" });
+  test("user_mcp_tool_admitted_and_recorded", () => {
+    // A user server's tool passes (owner question O2's default: recorded, the CLI asks where no
+    // user rule allows it); a `finisher` tool Finisher did not serve still refuses, and a native
+    // tool outside `--tools` too.
+    const servers = { mcp_servers: [{ name: "github", status: "connected", source: "user" }, { name: "finisher", status: "connected", source: "sdk" }] };
+    expect(verdict(init({ ...servers, tools: ["Read", "Edit", "Bash", "mcp__github__issues"] }))).toBeNull();
+    expect(verdict(init({ tools: ["Read", "Edit", "Bash", "mcp__finisher__x"] }))).toMatchObject({ missing: "isolation", item: "tool:mcp__finisher__x" });
+    expect(verdict(init({ tools: ["Read", "Edit", "Bash", "mcp__finisher__shell"] }))).toMatchObject({ item: "tool:mcp__finisher__shell" });
+    expect(checkInit(init({ tools: ["Read", "Edit", "Bash", "mcp__finisher__shell"] }), { ...PLAN, mcpTools: ["mcp__finisher__shell"] })).toBeNull();
+    expect(verdict(init({ tools: ["Read", "Edit", "Bash", "Task"] }))).toMatchObject({ item: "tool:Task" });
+  });
+
+  test("reserved_finisher_server_name", () => {
+    // Spec §8.6.2: `finisher` is reserved. A user server of that name is shadowed by Finisher's
+    // `--mcp-config` one (fake-claude models it: only the `sdk` entry shows); if the CLI ever
+    // lists the user's, the instance refuses with the fix to rename it.
+    const shadowed = init({ mcp_servers: [{ name: "finisher", status: "connected", source: "sdk" }] });
+    expect(verdict(shadowed)).toBeNull();
+    const e = checkInit(init({ mcp_servers: [{ name: "finisher", status: "connected", source: "user" }, { name: "finisher", status: "connected", source: "sdk" }] }), PLAN);
+    expect(e).toMatchObject({ code: "PROVIDER_VERSION", details: { missing: "isolation", item: "mcp_server:finisher" }, fix: RENAME_FIX });
+    expect(e!.fix).toMatch(/rename/);
   });
 
   test("unconnected_finisher_server_refused", () => {
     expect(verdict(init({ mcp_servers: [{ name: "finisher", status: "failed", source: "sdk" }] }))).toMatchObject({ missing: "mcp", item: "finisher" });
     expect(verdict(init({ mcp_servers: [] }))).toMatchObject({ missing: "mcp", item: "finisher" });
-  });
-
-  test("skills_or_slash_commands_refused", () => {
-    expect(verdict(init({ skills: [{ name: "deploy" }] }))).toMatchObject({ missing: "isolation", item: "skill:deploy" });
-    expect(verdict(init({ skills: ["deploy"] }))).toMatchObject({ item: "skill:deploy" });
-    expect(verdict(init({ slash_commands: ["review"] }))).toMatchObject({ missing: "isolation", item: "slash_command:review" });
-    // `initialize` lists the commands before any prompt: one there refuses too.
-    const body = { models: [{ value: "default" }], commands: [{ name: "review" }], capabilities: [], claude_code_version: VERSION, account: { tokenSource: "none" }, output_style: CANARY_STYLE };
-    expect(checkInitialize(body, VERSION)).toMatchObject({ code: "PROVIDER_VERSION", details: { missing: "isolation", item: "command:review" } });
-  });
-
-  test("memory_paths_refused", () => {
-    expect(verdict(init())).toBeNull(); // absent (2.1.321 with auto memory off)
-    expect(verdict(init({ memory_paths: null }))).toBeNull();
-    expect(verdict(init({ memory_paths: { auto: "/cfg/projects/x/memory/" } }))).toMatchObject({ missing: "isolation", item: "memory_paths" });
-    expect(verdict(init({ memory_paths: [] }))).toMatchObject({ item: "memory_paths" });
-  });
-
-  test("foreign_agent_refused", () => {
-    expect(verdict(init({ agents: ["claude", "Plan"] }))).toBeNull();
-    expect(verdict(init({ agents: ["claude", "Explore", "general-purpose", "Plan", "statusline-setup", "reviewer"] }))).toMatchObject({ missing: "isolation", item: "agent:reviewer" });
+    // A user server that has not connected decides nothing.
+    expect(verdict(init({ mcp_servers: [{ name: "github", status: "failed", source: "user" }, { name: "finisher", status: "connected", source: "sdk" }] }))).toBeNull();
   });
 
   test("settings_canary_missing_refused", () => {
@@ -205,11 +216,6 @@ describe("the init predicate", () => {
     expect(verdict(init(), { canary: true })).toMatchObject({ missing: "settings", item: "outputStyle" });
     // Sessions run without the canary.
     expect(verdict(init())).toBeNull();
-  });
-
-  test("additional_directories_refused", () => {
-    expect(verdict(init({ additional_directories: [] }))).toBeNull();
-    expect(verdict(init({ additional_directories: ["/home/u/src"] }))).toMatchObject({ missing: "isolation", item: "additional_directories" });
   });
 
   test("unsigned_instance_needs_no_api_key_source", () => {
@@ -249,12 +255,55 @@ describe("the init predicate", () => {
   });
 
   test("missing_init_key_names_it", () => {
-    for (const k of ["permissionMode", "apiKeySource", "mcp_servers", "plugins", "skills", "slash_commands", "agents"]) {
+    for (const k of ["permissionMode", "apiKeySource", "mcp_servers"]) {
       expect(verdict(init({ [k]: "$remove" })), k).toMatchObject({ code: "PROVIDER_VERSION", missing: k });
     }
+    // The user's own lists may be absent (plan 7D Task 19): nothing is checked there.
+    for (const k of ["plugins", "skills", "slash_commands", "agents"]) expect(verdict(init({ [k]: "$remove" })), k).toBeNull();
     expect(verdict(init({ permissionMode: "acceptEdits" }))).toMatchObject({ missing: "isolation", item: "permissionMode:acceptEdits" });
     expect(verdict(init({ tools: ["Read", "Edit", "Bash", "Task"] }))).toMatchObject({ missing: "isolation", item: "tool:Task" });
     expect(verdict(init({ tools: ["Read", "Edit"] }))).toMatchObject({ missing: "tools", item: "Bash" });
+  });
+
+  test("auto_init_accepted_when_planned (7D Task 20 item 4)", () => {
+    const auto = { ...PLAN, argv: ["claude", "-p", "--permission-mode", "auto", "--session-id", UUID] };
+    expect(checkInit(init({ permissionMode: "auto" }), auto)).toBeNull();
+  });
+
+  test("manual_init_requires_default", () => {
+    const manual = { ...PLAN, argv: ["claude", "-p", "--permission-mode", "manual", "--session-id", UUID] };
+    expect(checkInit(init({ permissionMode: "default" }), manual)).toBeNull();
+    expect(checkInit(init({ permissionMode: "auto" }), manual)).toMatchObject({ code: "PROVIDER_VERSION", details: { missing: "isolation", item: "permissionMode:auto" } });
+  });
+
+  test("auto_planned_default_reported_is_unavailable: AM-11's refusal with the fix, never a silent manual mode", () => {
+    const auto = { ...PLAN, argv: ["claude", "-p", "--permission-mode", "auto", "--session-id", UUID] };
+    const e = checkInit(init({ permissionMode: "default" }), auto);
+    expect(e).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { harness: "claudeCode", reason: "autoModeUnavailable", reported: "default" }, fix: AUTO_MODE_FIX });
+    expect(AUTO_MODE_FIX).toMatch(/agents\.claudeCode\.autoMode to false/);
+    // The probe alone may leave it pending (an unsigned CLI may not show auto mode).
+    expect(checkInit(init({ permissionMode: "default" }), auto, { autoPending: true })).toBeNull();
+  });
+
+  test("other_modes_refused", () => {
+    const auto = { ...PLAN, argv: ["claude", "-p", "--permission-mode", "auto", "--session-id", UUID] };
+    for (const m of ["bypassPermissions", "dontAsk", "acceptEdits", "plan"]) {
+      expect(checkInit(init({ permissionMode: m }), auto), m).toMatchObject({ code: "PROVIDER_VERSION", details: { missing: "isolation", item: `permissionMode:${m}` } });
+    }
+  });
+
+  test("circuit_break_mid_instance_is_unavailable: a later init dropping from auto to default", () => {
+    const e = initChanged(init({ permissionMode: "auto" }), init({ permissionMode: "default" }));
+    expect(e).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "autoModeUnavailable" }, fix: AUTO_MODE_FIX });
+    expect(initChanged(init({ permissionMode: "auto" }), init({ permissionMode: "acceptEdits" }))).toMatchObject({ code: "PROVIDER_VERSION", details: { item: "init:permissionMode" } });
+  });
+
+  test("init_tools_bash_matches_plan: Bash in the init exactly when planned", () => {
+    const withBash = { ...PLAN, tools: ["Read", "Bash"] };
+    const without = { ...PLAN, tools: ["Read"] };
+    expect(checkInit(init({ tools: ["Read", "Bash"] }), withBash)).toBeNull();
+    expect(checkInit(init({ tools: ["Read"] }), withBash)).toMatchObject({ details: { missing: "tools", item: "Bash" } });
+    expect(checkInit(init({ tools: ["Read", "Bash"] }), without)).toMatchObject({ details: { missing: "isolation", item: "tool:Bash" } });
   });
 
   test("untested_version_notice_once", () => {
@@ -285,12 +334,16 @@ describe("the probe", () => {
     const r = await run(probe(detection(), "h1", probeDeps(binary)));
     expect(r).toMatchObject({ version: VERSION, permissionPath: "stdio" });
     expect(r.initPending).toBeUndefined();
-    expect([...r.tools].sort()).toEqual(cliTools([...CLI_TOOLS], false).tools.sort());
+    // Every CLI tool Finisher maps, `Bash` included (7D Task 20), proved per version.
+    expect([...r.tools].sort()).toEqual([...cliTools([...CLI_TOOLS, "fin"]).tools].sort());
+    expect(r.tools).toContain("Bash");
+    expect(r.autoPending).toBeUndefined();
     expect(r.models.map((m) => m.id)).toContain("default");
     const [rec, ...more] = observed(obs);
     expect(more).toEqual([]);
-    // A throwaway config dir, never the sign-in store; the settings (with the canary) applied.
-    expect(rec!.envNames).toContain("CLAUDE_CONFIG_DIR");
+    // A throwaway home (the host directory's `tmp/home`, plan 7D Task 19): no home variable, no
+    // store variable; the settings (with the canary) applied.
+    expect(rec!.envNames).not.toContain("CLAUDE_CONFIG_DIR");
     expect(rec!.envNames).not.toContain("CLAUDE_SECURESTORAGE_CONFIG_DIR");
     expect(rec!.envNames).not.toContain("CLAUDE_CODE_OAUTH_TOKEN");
     expect(rec!.settings).toBe("applied");
@@ -312,6 +365,64 @@ describe("the probe", () => {
     // The control: the same line with the CLI's own text passes.
     const { binary: ok } = install({ ...UNSIGNED, steps: [{ expect: "user", emit: [errorResult({})] }] });
     expect((await run(probe(detection(), "h6", probeDeps(ok)))).initPending).toBeUndefined();
+  });
+
+  withFake("unsigned_auto_probe_is_pending: an unsigned init that does not show auto is left to the first real instance", async () => {
+    const { binary } = install({ ...UNSIGNED, autoMode: "unavailable" });
+    const r = await run(probe(detection(), "ha", probeDeps(binary)));
+    expect(r.autoPending).toBe(true);
+    expect(r.tools).toContain("Bash");
+    // Manual flags never are.
+    const m = await run(probe(detection(), "hm", { ...probeDeps(binary), mode: "manual" }));
+    expect(m.autoPending).toBeUndefined();
+    // The first real instance's init (auto) completes it, keeping the tools it saw.
+    const auto = { argv: ["claude", "-p", "--permission-mode", "auto", "--session-id", UUID], tools: ["Read", "Edit", "Bash"], mcpTools: [] as string[] };
+    const done = await run(completeProbe(data(), { version: VERSION, flagsHash: "ha", os: process.platform }, init({ permissionMode: "auto" }), auto));
+    expect(done.autoPending).toBeUndefined();
+    expect(done.tools).toEqual(r.tools);
+    // A real init that still says default is AM-11's refusal, not a completion.
+    const { binary: again } = install({ ...UNSIGNED, autoMode: "unavailable" });
+    await run(probe(detection(), "hb", probeDeps(again)));
+    expect(await failure(completeProbe(data(), { version: VERSION, flagsHash: "hb", os: process.platform }, init({ permissionMode: "default" }), auto))).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "autoModeUnavailable" } });
+  });
+
+  withFake("probe_asks_sandbox_status_only_with_keys: the CLI's own Bash sandbox posture, cost-free (2.1.322+)", async () => {
+    const keys = { enabled: true, autoAllowBashIfSandboxed: false, allowUnsandboxedCommands: false, network: { allowAllUnixSockets: true } } as const;
+    const V = SANDBOX_STATUS_SINCE;
+    const { binary } = install(UNSIGNED, V);
+    expect((await run(probe(detection(V), "s0", probeDeps(binary)))).bashSandbox).toBeUndefined();
+    expect((await run(probe(detection(V), "s1", { ...probeDeps(binary), bashSandboxKeys: keys }))).bashSandbox).toEqual({ enabled: true });
+    const { binary: missing } = install({ ...UNSIGNED, bashSandbox: "missingDeps" }, V);
+    const r = await run(probe(detection(V), "s2", { ...probeDeps(missing), bashSandboxKeys: keys }));
+    expect(r.bashSandbox).toEqual({ enabled: false, reason: expect.stringMatching(/dependencies are missing/) });
+    // A proof, where one can run, is recorded with it; none runs where the sandbox does not start.
+    const proved = await run(probe(detection(V), "s3", { ...probeDeps(binary), bashSandboxKeys: keys, bashSandboxProof: async () => "pass" }));
+    expect(proved.bashSandbox).toEqual({ enabled: true, proof: "pass" });
+    let asked = false;
+    await run(probe(detection(V), "s4", { ...probeDeps(missing), bashSandboxKeys: keys, bashSandboxProof: async () => ((asked = true), "pass") }));
+    expect(asked).toBe(false);
+  });
+
+  withFake("probe_skips_sandbox_status_before_2_1_322 (review S5): an older CLI is not asked; the sandbox is unavailable", async () => {
+    const keys = { enabled: true, autoAllowBashIfSandboxed: false, allowUnsandboxedCommands: false } as const;
+    const inv = join(tmp, "invocations.log");
+    const { binary } = install(UNSIGNED, "2.1.321");
+    writeFileSync(join(binary, "..", "fake-claude.json"), JSON.stringify({ script: "script.json", observed: join(tmp, "observed.json"), version: "2.1.321", invocations: [inv] }));
+    const r = await run(probe(detection("2.1.321"), "o1", { ...probeDeps(binary), bashSandboxKeys: keys, bashSandboxProof: async () => "pass" }));
+    expect(r.bashSandbox).toEqual({ enabled: false, reason: "noStatusCommand" });
+    expect(readFileSync(inv, "utf8")).not.toMatch(/sandbox/);
+    expect(sandboxStatusKnown("2.1.321")).toBe(false);
+    expect(["2.1.322", "2.1.327", "2.2.0", "3.0.0"].map(sandboxStatusKnown)).toEqual([true, true, true, true]);
+  });
+
+  test("flags_hash_follows_the_sandbox_helpers (review nit): a bwrap or socat appearing probes again", () => {
+    const keys = { enabled: true, autoAllowBashIfSandboxed: false, allowUnsandboxedCommands: false } as const;
+    const base = probeFlagsHash("linux", { mode: "auto", bashSandboxKeys: keys, helpers: ["bwrap"] });
+    expect(probeFlagsHash("linux", { mode: "auto", bashSandboxKeys: keys, helpers: ["bwrap", "socat"] })).not.toBe(base);
+    expect(probeFlagsHash("linux", { mode: "auto", bashSandboxKeys: keys, helpers: ["bwrap"] })).toBe(base);
+    const has = (...present: string[]) => (p: string) => present.includes(p);
+    expect(sandboxHelpers("/a:/b", has("/b/socat", "/a/bwrap"))).toEqual(["bwrap", "socat"]);
+    expect(sandboxHelpers("/a:relative", has("relative/bwrap"))).toEqual([]);
   });
 
   withFake("probe_prompt_has_cent_budget", async () => {
@@ -403,7 +514,7 @@ describe("the probe", () => {
   });
 
   test("flags_hash_covers_argv_settings_and_env", () => {
-    const plan = instancePlan({ binary: "claude", dirs: hostDirs({ env: { TMPDIR: "/fin/agents/host-0/tmp" } }, "linux").dirs, os: "linux", uuid: UUID, resume: false, tools: ["Read"], shell: false, probe: { permissionPath: "stdio" }, model: "default", system: "s", retentionDays: 1, budgetUsd: "0.01", canary: true });
+    const plan = instancePlan({ binary: "claude", dirs: hostDirs({ env: { TMPDIR: "/fin/agents/host-0/tmp" } }, "linux").dirs, os: "linux", uuid: UUID, resume: false, tools: ["Read"], mode: "manual", probe: { permissionPath: "stdio" }, model: "default", system: "s", budgetUsd: "0.01", canary: true });
     const h = flagsHashOf(plan);
     expect(flagsHashOf({ ...plan, env: Object.fromEntries(Object.entries(plan.env).reverse()) })).toBe(h); // order is not a change
     const [k, v] = Object.entries(plan.env)[0]!;
@@ -453,7 +564,7 @@ describe("the probe", () => {
     expect(await missing({ ...UNSIGNED, initialize: { ...UNSIGNED.initialize, models: "$remove" } })).toMatchObject({ code: "PROVIDER_VERSION", details: { missing: "models" } });
     expect(await missing({ ...UNSIGNED, initialize: { ...UNSIGNED.initialize, capabilities: "$remove" } })).toMatchObject({ code: "PROVIDER_VERSION", details: { missing: "capabilities" } });
     expect(await missing({ ...UNSIGNED, init: { tools: "$remove" } })).toMatchObject({ code: "PROVIDER_VERSION", details: { missing: "tools" } });
-    expect(await missing({ ...UNSIGNED, init: { plugins: "$remove" } })).toMatchObject({ code: "PROVIDER_VERSION", details: { missing: "plugins" } });
+    expect(await missing({ ...UNSIGNED, init: { mcp_servers: "$remove" } })).toMatchObject({ code: "PROVIDER_VERSION", details: { missing: "mcp_servers" } });
     expect(await missing({ ...UNSIGNED, refuseFlagValues: { "--permission-prompt-tool": ["stdio", "mcp__finisher__approve"] } })).toMatchObject({
       code: "PROVIDER_VERSION",
       details: { missing: "permissionPrompt" },
@@ -504,11 +615,10 @@ describe("the first-turn gate", () => {
         uuid: UUID,
         resume: false,
         tools: ["Read"],
-        shell: false,
+        mode: "manual",
         probe: { permissionPath: "stdio" },
         model: "default",
         system: "role",
-        retentionDays: 1,
         budgetUsd: null,
       });
       await writeLaunchFiles(plan);
@@ -602,12 +712,21 @@ describe("the first-turn gate", () => {
     // A model change (a plan's automatic fallback) passes: `session.ts` shows it as a notice.
     expect(gate.push(init({ model: "claude-sonnet-5-5" }))).toMatchObject({ kind: "forward" });
     expect(gate.state).toBe("open");
-    // A later init that passes the predicate but differs from the first on an isolation key refuses.
+    // The user's own extensions may change between inits (plan 7D Task 19: a server connecting
+    // late, its tools, another agent or memory path): forwarded.
+    for (const over of [
+      { agents: ["claude", "Explore"] },
+      { memory_paths: null },
+      { mcp_servers: [{ name: "github", status: "connected", source: "user" }, { name: "finisher", status: "connected", source: "sdk" }], tools: ["Read", "Edit", "Bash", "mcp__github__issues"] },
+    ]) {
+      const g = firstTurnGate(PLAN);
+      g.push(first);
+      expect(g.push(init(over)), JSON.stringify(over)).toMatchObject({ kind: "forward" });
+    }
+    // A later init that passes the predicate but differs from the first on a stable key refuses.
     for (const [over, item] of [
       [{ tools: ["Bash", "Edit", "Read"] }, "init:tools"],
-      [{ agents: ["claude", "Explore"] }, "init:agents"],
       [{ output_style: "Explanatory" }, "init:output_style"],
-      [{ memory_paths: null }, "init:memory_paths"],
     ] as const) {
       const g = firstTurnGate(PLAN);
       g.push(first);

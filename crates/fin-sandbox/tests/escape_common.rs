@@ -50,6 +50,10 @@ struct Case {
     /// The `agent` profile's harness: `codex` (default) or `claudeCode` (plan 7D Task 14).
     #[serde(default)]
     harness: Option<String>,
+    /// The `agent` process: `shell` (default: a process Finisher's shell starts) or `cli` (the
+    /// CLI process itself, whose input carries the CLI's home, plan 7D Task 19).
+    #[serde(default)]
+    process: Option<String>,
     /// `required` (default for `deny`), `root` (only as root) or `none`.
     #[serde(default)]
     control: Option<String>,
@@ -172,7 +176,6 @@ impl Tree {
         let t = std::fs::canonicalize(d.path()).unwrap();
         let mut files: Vec<(&str, &str)> = SERVER_DATA.iter().map(|p| (*p, "secret")).collect();
         files.extend([
-            ("data/providers/codex/home/auth.json", "{}"),
             ("data/agents/s1/credential.json", "{}"),
             ("data/agents/s1/settings/settings.json", "{}"),
             ("data/agents/s1/blobs/b1", "b"),
@@ -188,19 +191,17 @@ impl Tree {
             ("p/.finisher/segment", "s"),
             ("p/finisher.project.json", "{}"),
             ("p/hooks/check.sh", "#!/bin/sh\n"),
-            // What Claude Code would load by itself (plan 7D Task 14): the project's files, the
-            // user's, another session's configuration directory, the sign-in home and its store.
+            // What Claude Code would load by itself (plan 7D Task 14): the project's files,
+            // another session's directory; and the CLI's own home (plan 7D Task 19), which only
+            // the CLI process reaches.
             ("p/CLAUDE.md", "project memory"),
             ("p/CLAUDE.local.md", "local memory"),
             ("p/.claude/settings.json", "{}"),
             ("home/.claude/settings.json", "{}"),
+            ("home/.claude/.credentials.json", "{}"),
             ("home/.claude.json", "{}"),
+            ("home/.codex/auth.json", "{}"),
             ("data/agents/s2/provider/settings.json", "{}"),
-            ("data/providers/claudeCode/home/.claude.json", "{}"),
-            (
-                "data/providers/claudeCode/home/store/.credentials.json",
-                "{}",
-            ),
             ("q/other.txt", "o"),
             ("home/.ssh/id_ed25519", "k"),
         ]);
@@ -284,8 +285,12 @@ mod unix {
         v
     }
 
-    fn agent(t: &Tree, harness: Harness) -> LaunchRequest {
-        let claude = harness == Harness::ClaudeCode;
+    fn agent(t: &Tree, harness: Harness, cli: bool) -> LaunchRequest {
+        let home: &[&str] = match (cli, harness) {
+            (false, _) => &[],
+            (true, Harness::ClaudeCode) => &["home/.claude", "home/.claude.json"],
+            (true, _) => &["home/.codex"],
+        };
         LaunchRequest::Agent(AgentInput {
             session_id: "s1".into(),
             mode: AgentMode::Draft,
@@ -295,13 +300,7 @@ mod unix {
             shared_dir: Some(t.p("p/workspace/shared")),
             library_roots: vec![],
             session_dir: t.p("data/agents/s1"),
-            sign_in_home: None,
-            // A Claude Code store is a directory in the sign-in home (plan 7D Decision 3).
-            sign_in_store: Some(if claude {
-                t.p("data/providers/claudeCode/home/store")
-            } else {
-                t.p("data/providers/codex/home/auth.json")
-            }),
+            cli_home: home.iter().map(|r| t.p(r)).collect(),
             toolchains: toolchains(),
             server_data: t.p("data"),
             home: t.p("home"),
@@ -426,8 +425,13 @@ mod unix {
             Some("claudeCode") => Harness::ClaudeCode,
             Some(other) => panic!("{}: unknown harness {other:?}", case.name),
         };
+        let cli = match case.process.as_deref() {
+            None | Some("shell") => false,
+            Some("cli") => true,
+            Some(other) => panic!("{}: unknown process {other:?}", case.name),
+        };
         match profile {
-            "agent" => launched(t, &agent(t, harness), op, namespaces),
+            "agent" => launched(t, &agent(t, harness, cli), op, namespaces),
             "hook" => launched(t, &hook(t), op, namespaces),
             "worker" => {
                 let req = fin_jobs::sandbox::SelfSandbox {
@@ -469,21 +473,10 @@ mod unix {
         Err("no socket namespace on macOS".into())
     }
 
-    /// Whether the kernel refuses a pathname socket the policy does not list, or why not
-    /// (Landlock ABI 9; Seatbelt always does).
+    /// Whether the sandbox refuses a pathname socket the policy does not list, or why not:
+    /// on Linux the seccomp filter refuses `socket(AF_UNIX)` for `agent` and `hook` (plan 7C
+    /// Decision 11), whatever the Landlock ABI; Seatbelt always does.
     pub fn unix_sockets() -> Result<(), String> {
-        #[cfg(target_os = "linux")]
-        {
-            use fin_sandbox::linux::landlock::{Support, query};
-            match query() {
-                Support::Abi(a) if a.0 >= 9 => Ok(()),
-                other => Err(format!(
-                    "Landlock below ABI 9 does not scope pathname sockets ({other:?}); \
-                     SANDBOX_SOCKETS_EXPOSED"
-                )),
-            }
-        }
-        #[cfg(target_os = "macos")]
         Ok(())
     }
 
@@ -642,6 +635,11 @@ fn agent_claude() {
 }
 
 #[test]
+fn seccomp() {
+    suite("seccomp.json", include_str!("cases/seccomp.json"));
+}
+
+#[test]
 fn every_case_file_names_known_profiles_and_oses() {
     // Pure: a typo in a case file would otherwise run nothing for it.
     for (file, text) in [
@@ -649,6 +647,7 @@ fn every_case_file_names_known_profiles_and_oses() {
         ("sessions.json", include_str!("cases/sessions.json")),
         ("links_mounts.json", include_str!("cases/links_mounts.json")),
         ("agent-claude.json", include_str!("cases/agent-claude.json")),
+        ("seccomp.json", include_str!("cases/seccomp.json")),
     ] {
         let parsed: File = serde_json::from_str(text).unwrap();
         assert!(!parsed.cases.is_empty(), "{file}");
@@ -691,6 +690,14 @@ fn every_case_file_names_known_profiles_and_oses() {
                     "{file}: {}",
                     c.name
                 );
+                assert!(
+                    c.profiles.iter().all(|p| p == "agent"),
+                    "{file}: {}",
+                    c.name
+                );
+            }
+            if let Some(p) = &c.process {
+                assert!(["shell", "cli"].contains(&p.as_str()), "{file}: {}", c.name);
                 assert!(
                     c.profiles.iter().all(|p| p == "agent"),
                     "{file}: {}",

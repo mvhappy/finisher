@@ -11,6 +11,7 @@ import { join } from "node:path";
 import type { Session } from "@finisher/contracts";
 import { childEnv } from "../../env.ts";
 import { finError } from "../../errors.ts";
+import { causeOf, pathFree } from "./path-free.ts";
 import type { OpenEnvironment, SessionEnvironment } from "../runtime-deps.ts";
 
 export interface BuiltinEnvironmentDeps {
@@ -22,7 +23,7 @@ export interface BuiltinEnvironmentDeps {
    */
   readonly server: string;
   readonly projectDirOf: (projectId: string) => string | undefined;
-  /** The role's prompt (its skills included). */
+  /** The role's prompt (its topic list included, `guide.ts`). */
   readonly rolePrompt: (role: string) => string;
 }
 
@@ -52,9 +53,12 @@ export function builtinEnvironment(deps: BuiltinEnvironmentDeps): SessionEnviron
       const dir = deps.projectDirOf(s.projectId);
       if (dir === undefined) throw finError("PROJECT_NOT_FOUND", "the session's project is not open on this server", { projectId: s.projectId });
       const cwd = join(dir, "workspace", s.id);
-      await mkdir(cwd, { recursive: true, mode: 0o700 });
+      // Whoever drives the session sees these: by their code only (`path-free.ts`).
+      await mkdir(cwd, { recursive: true, mode: 0o700 }).catch((e: unknown) => {
+        throw pathFree("making the session's workspace", e);
+      });
       const map = await finMap(deps.finPath).catch((e: unknown) => {
-        throw finError("PROVIDER_UNAVAILABLE", `cannot run fin for its map: ${e instanceof Error ? e.message : String(e)}`, { finPath: deps.finPath }, "check agents.finPath");
+        throw finError("PROVIDER_UNAVAILABLE", "cannot run fin for its map", causeOf(e), "check agents.finPath");
       });
       return { system: systemPrompt(deps.rolePrompt(s.role), map), cwd, env: childEnv({ FIN_SERVER: deps.server, FIN_SESSION: s.id, FIN_PROJECT_DIR: dir }) };
     },

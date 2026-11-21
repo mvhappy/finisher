@@ -3,12 +3,14 @@
 // marked `rederived`; human, archived, merged and already reviewed branches do not; at most 64
 // per load; after a restart, after `control.db` was reset, and idempotent.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ReviewItem } from "@finisher/contracts";
 import type { BranchView } from "@finisher/core-types";
 import { Effect, Fiber } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { controlDbPath } from "../src/control/db.ts";
 import { serve, StderrLogger } from "../src/main.ts";
 import { addAsset, commit, connectProved, type NdjsonClient, ok, type ServerInfo, tx } from "./support/ndjson-client.ts";
 
@@ -179,4 +181,94 @@ describe("re-derivation", () => {
     expect((await reload(projectId, "close")).map((i) => i.id)).toEqual([first[0]!.id]);
     expect((await items(projectId, "open"))).toEqual([]);
   });
+});
+
+describe("re-derivation and per-author items (arch D42, #307)", () => {
+  const A = "agent:editor:01sessa000000000000000000a";
+  const B = "agent:fixer:01sessb000000000000000000b";
+  let rows = 0;
+  /** A review item written behind the server's back (as a session's request would have left it). */
+  function item(projectId: string, source: string, state: string, author: string | null): string {
+    const id = `01item${String(++rows).padStart(20, "0")}`;
+    const db = new DatabaseSync(controlDbPath(serverData));
+    try {
+      db.prepare(
+        "INSERT INTO reviews (id, projectId, kind, state, source, target, snapshot, title, requestedBy, createdAt, updatedAt, author) VALUES (?, ?, 'branchReview', ?, ?, 'main', ?, 'Mine', ?, 1, 1, ?)",
+      ).run(id, projectId, state, source, JSON.stringify({ sourceSeq: 1, targetSeq: 1, plannedAt: 1 }), JSON.stringify({ principal: "agent:x" }), author);
+    } finally {
+      db.close();
+    }
+    return id;
+  }
+  /** `AGENT`'s branch with one commit per `[txId, author]`. */
+  async function shared(projectId: string, records: ReadonlyArray<[string, string]>): Promise<string> {
+    const made = await call<{ branch: BranchView }>("branch.create", { projectId, txId: "b-shared", author: AGENT, name: "shared", from: "main" });
+    let base = made.branch.head;
+    for (const [t, author] of records) {
+      ok(await commit(local, projectId, { ...tx(t, base, [edit(t)]), branch: made.branch.id, author }));
+      base++;
+    }
+    return made.branch.id;
+  }
+  const rederived = async (projectId: string) => (await items(projectId)).filter((i) => i.rederived);
+
+  test("an open author item that covers every open record: nothing, load after load", async () => {
+    const projectId = await project();
+    // A sole writer's item covers a person's record too.
+    const b = await shared(projectId, [["a1", A], ["p1", "ann"]]);
+    item(projectId, b, "open", A);
+    await reload(projectId, "restart");
+    expect(await rederived(projectId)).toEqual([]);
+    await reload(projectId, "close");
+    expect(await rederived(projectId)).toEqual([]);
+  });
+
+  test("another session's records no author item covers get one author-less item", async () => {
+    const projectId = await project();
+    const b = await shared(projectId, [["a1", A], ["b1", B]]);
+    item(projectId, b, "open", A);
+    const made = (await reload(projectId, "restart")).filter((i) => i.rederived);
+    expect(made).toMatchObject([{ source: b, target: "main", state: "open" }]);
+    expect(made[0]!.author).toBeUndefined();
+    // Not doubled by the next load.
+    await reload(projectId, "close");
+    expect((await rederived(projectId)).map((i) => i.id)).toEqual([made[0]!.id]);
+  });
+
+  test("one author item per writer covers the branch", async () => {
+    const projectId = await project();
+    const b = await shared(projectId, [["a1", A], ["b1", B]]);
+    item(projectId, b, "open", A);
+    item(projectId, b, "changesRequested", B);
+    await reload(projectId, "restart");
+    expect(await rederived(projectId)).toEqual([]);
+  });
+
+  test("a dismissed author-less item blocks, whatever the author items cover", async () => {
+    const blocked = await project();
+    const b = await shared(blocked, [["a1", A], ["b1", B]]);
+    item(blocked, b, "open", A);
+    item(blocked, b, "dismissed", null);
+    await reload(blocked, "restart");
+    expect(await rederived(blocked)).toEqual([]);
+  });
+
+  test("a dismissed author item covers; a merged one does not", async () => {
+    const projectId = await project();
+    const b = await shared(projectId, [["a1", A]]);
+    item(projectId, b, "dismissed", A);
+    await reload(projectId, "restart");
+    expect(await rederived(projectId)).toEqual([]);
+    const other = await project2();
+    item(other.projectId, other.branch, "merged", A);
+    await reload(other.projectId, "close");
+    expect((await rederived(other.projectId)).map((i) => i.source)).toEqual([other.branch]);
+  });
+
+  /** A second project with `AGENT`'s branch holding A's record. */
+  async function project2(): Promise<{ projectId: string; branch: string }> {
+    const { projectId } = await call<{ projectId: string }>("project.create", { dir: join(tmp, "p2"), name: "Second", rate: "30" });
+    ok(await commit(local, projectId, tx("m2-asset", 0, [addAsset()])));
+    return { projectId, branch: await shared(projectId, [["x1", A]]) };
+  }
 });

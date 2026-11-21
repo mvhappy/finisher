@@ -1,0 +1,81 @@
+[package]
+name = "fin-wasm"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The browser's engine (6F): the evaluator, compositor, captions, rasters and mixer built for wasm32-unknown-unknown, as a render-worker module and an audio-worklet module."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["main"]
+# The render-worker build (`wasm-bindgen --target web`): the evaluator, the compositor on
+# WebGPU (fin-compositor enables wgpu's `webgpu` backend on wasm32 itself), captions and the
+# image and SVG rasters, and the JS bindings.
+main = ["dep:fin-compositor", "dep:fin-container", "dep:fin-text", "dep:sha2", "dep:fin-captions", "dep:fin-graphics", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys"]
+# The audio-worklet build (`--no-default-features --features worklet`): `extern "C"` functions
+# over a bump arena that import nothing (an AudioWorkletGlobalScope has no TextDecoder or fetch).
+worklet = []
+# The CPU reference compositor, for the parity runs against the GPU path.
+parity = ["main", "fin-compositor/reference"]
+
+[dependencies]
+fin-core = { path = "../fin-core" }
+fin-media = { path = "../fin-media" }
+fin-audio = { path = "../fin-audio" }
+fin-compositor = { path = "../fin-compositor", optional = true }
+fin-container = { path = "../fin-container", optional = true }
+fin-text = { path = "../fin-text", optional = true }
+fin-captions = { path = "../fin-captions", optional = true }
+# Image and SVG rasters only: never `lottie` (thorvg is C++ and native only; the browser's
+# Lottie is dotlottie-web, Decision 21).
+fin-graphics = { path = "../fin-graphics", optional = true, default-features = false, features = ["image", "svg"] }
+# The session's plan and state hashes: BLAKE3 of the compact JSON, as `fin look` (plan 6A
+# Decision 4) and the 4C corpus hash them.
+blake3 = "1"
+serde = { version = "1", features = ["derive"] }
+# Error details (`CoreError.details` is a `serde_json::Value`); already in the tree through
+# fin-core, the same version. Not optional: the worklet build links none of it.
+# Also the SVG verdict's BLAKE3 and the rasters' JSON answers (Task 10), and the worklet's plan,
+# which arrives as JSON (`fin_mix_new`).
+serde_json = "1"
+# Task 5: the SHA-256 a fetched font file must hash to (its pin's); already in the tree through
+# fin-text's tests and fin-fonts, the same version.
+sha2 = { version = "0.11", optional = true }
+
+# The JS bindings exist on wasm32 only; native builds (the `core` tests) carry none of them.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = { version = "=0.2.129", optional = true }
+wasm-bindgen-futures = { version = "=0.4.79", optional = true }
+js-sys = { version = "=0.3.106", optional = true }
+web-sys = { version = "=0.3.106", optional = true }
+
+[dev-dependencies]
+# The image fixture writers (PNG, lossless WebP, the test JPEG) of the raster corpus (Task 10).
+fin-graphics = { path = "../fin-graphics", default-features = false, features = ["image", "svg", "testing"] }
+# The A0 corpus's generated sources and the master stage, for the worklet's corpus runs.
+fin-audio = { path = "../fin-audio", features = ["testing"] }
+
+# Test-only and native-only: the server's own replay (fin-store) stands in for `snapshot.get` and
+# `ops.subscribe`; dev edges are free under check-crate-deps, and none reaches a wasm build.
+# Test fixtures only (dev-dependencies are free under check-crate-deps): SVT-AV1 pattern
+# clips, dav1d to decode them back and libopus for the recipe v2 audio. Native only: fin-codecs
+# builds C libraries and never reaches a wasm build.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+fin-codecs = { path = "../fin-codecs", features = ["testing"] }
+fin-core = { path = "../fin-core", features = ["test-measurer"] }
+fin-store = { path = "../fin-store" }
+# Task 5: the server's font cache (`fin-text` over it natively, as fin-node reads it) and the
+# generated test fonts the caption case is measured with. Both are in the tree through fin-store.
+fin-fonts = { path = "../fin-fonts", default-features = false }
+fin-testfonts = { path = "../fin-testfonts" }
+tempfile = "3"
+
+[[example]]
+# Writes the A0 corpus's plans and sources for the Node run of the worklet module, and checks
+# its output against the committed A0 hashes (`tests/node/a0.mjs`).
+name = "a0_corpus"
+required-features = ["worklet"]

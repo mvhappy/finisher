@@ -7,8 +7,9 @@
 //!    manifest and 6A's no-follow opener (`ORIGINALS_MISSING {reason}`). A proxy that cannot be read is replaced by the original
 //!    and the run says why (`proxyFailed`: the refusal's reason).
 //! 2. **The key** (Decision 11) is recomputed from the original's decoder class (the decoder
-//!    opened, or the one a proxy's `meta.json` records): another class than the host expected
-//!    is `PLAN_MISMATCH {reason: cacheKey}`; a filmstrip's sprite count is checked against the
+//!    opened, the planned class's first when it has one, `ProbeResult::preferring`; or the one
+//!    a proxy's `meta.json` records): another class than the host expected is
+//!    `PLAN_MISMATCH {reason: cacheKey}`; a filmstrip's sprite count is checked against the
 //!    source's duration (`reason: sprites`). Either fails every item before anything is written.
 //! 3. **Each item** in order: `begin`, the frame (`frame_at` on the original's table), the GPU
 //!    scale to the display size (tone-mapped like a proxy), stood upright, the PNG in
@@ -79,7 +80,7 @@ fn open(
         }
     }
     let file = open_asset(ctx, dir, warm, &p.asset, &p.fingerprint)?;
-    Ok((Source::original(file, warm)?, proxy_failed))
+    Ok((Source::original(file, warm, p.decoder_class)?, proxy_failed))
 }
 
 /// What this run needs to make one picture.
@@ -120,6 +121,7 @@ fn make(
 ) -> Result<ThumbsRun, Fail> {
     let dir = inputs::job_dir(ctx).map_err(Fail::Job)?;
     inputs::out_dir(ctx, &dir).map_err(Fail::Job)?;
+    bind_gpu(warm);
     let (src, proxy_failed) = open(p, ctx, &dir, warm)?;
     test_crash(&p.fingerprint);
     let key = thumbs_key(&p.fingerprint, &p.mode, src.decoder_class);
@@ -262,8 +264,7 @@ impl Maker<'_> {
                 .record(RenderPhase::Decode, decoder, micros_since(started));
         }
         self.decode_hw.get_or_insert(f.hw);
-        let colour = scale::colour_of(f, &self.src.ingest);
-        if let Some(t) = scale::tone_mapped(&colour, &self.src.ingest) {
+        if let Some(t) = scale::tone_mapped(f, &self.src.ingest) {
             self.src.tone_mapped = Some(t);
         }
         let g = look::gpu(warm).map_err(|e| CoreError {
@@ -466,3 +467,10 @@ fn test_crash_after(fp: &str, first_run: bool, made: u32) {
 
 #[cfg(not(feature = "test-hooks"))]
 fn test_crash_after(_: &str, _: bool, _: u32) {}
+
+/// Opens the worker's GPU (when it has one) before any decoder, so a platform decoder is bound
+/// to the compositor's adapter (plan 6B-1 Task 6, `Warm::bind_adapter`): a cold job's decoder
+/// is opened before its first picture needs the GPU. No GPU here is the scaling step's error.
+pub(super) fn bind_gpu(warm: &mut Warm) {
+    let _ = look::gpu(warm);
+}

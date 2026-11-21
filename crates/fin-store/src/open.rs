@@ -152,7 +152,13 @@ impl Store {
         // The folder names this id: a create mark left by a crash after its commit point goes.
         crate::orphans::unmark(db_path.parent().unwrap_or(server_data));
         crate::orphans::sweep_once(server_data);
-        let kind = storage_kind::resolve(project_dir, file.storage_override.as_ref());
+        let detected = storage_kind::detect(project_dir, None);
+        let recorded = file.storage.as_deref();
+        let kind = storage_kind::combine(detected, recorded, file.storage_override.as_ref());
+        // What `storage` should hold: the sync marker, or the detected kind for a file that
+        // records none. Never the override (§3.5).
+        let marker = storage_kind::sync_marker(detected, recorded)
+            .or_else(|| recorded.is_none().then_some(detected));
         let plan = rebuild::Plan {
             db_path: &db_path,
             project_dir,
@@ -200,6 +206,7 @@ impl Store {
             &opts,
         );
         store.file_newer = file.is_newer();
+        store.sync_marker = marker;
         store.collect = crate::collect::policy_of(&file);
         store.rebuilt = rebuilt;
         store.db_lock = Some(db_lock);
@@ -241,6 +248,7 @@ impl Store {
             ctl,
             follow: status::Follow::default(),
             file_newer: false,
+            sync_marker: None,
             collect: crate::collect::CollectPolicy::Default,
             heads: RefCell::new(heads),
             rebuilt: None,
@@ -249,6 +257,7 @@ impl Store {
             db_lock: None,
             damage: RefCell::new(crate::verify::DamageSeen::default()),
             quarantine_seen: RefCell::new(None),
+            patch_ends: RefCell::default(),
             compact: crate::compact::CompactState::default(),
             measurer: opts.measurer.clone(),
             write_outcome: None,
@@ -276,7 +285,7 @@ impl Store {
         }
         self.import_pass()?;
         if let Some(file) = file
-            && file.genesis.is_none()
+            && (file.genesis.is_none() || self.sync_marker.is_some())
             && !file.is_newer()
             && self.export.lease.quick_check().is_ok()
         {
@@ -285,19 +294,27 @@ impl Store {
         Ok(())
     }
 
-    /// Writes the genesis of a sub-project 2 project into its file (module docs, step 8).
-    /// A failure is not fatal: the next open by the holder tries again.
+    /// Writes the genesis of a sub-project 2 project into its file (module docs, step 8), and
+    /// `storage`: a sync kind detected here into a file that records none (D1, SYNC-4;
+    /// [`storage_kind::sync_marker`]), or the detected kind into a file with no `storage`. A failure is not fatal: the next open by the holder
+    /// tries again.
     fn backfill_genesis(&mut self, mut file: ProjectFile) -> Result<(), StoreError> {
-        let Some(rev0) = db::snapshot_at(&self.conn, MAIN, 0)? else {
-            return Ok(());
-        };
-        let Some(genesis) = project_file::genesis_from(&self.project_id, &rev0) else {
-            return Ok(());
-        };
-        file.genesis = Some(genesis);
-        file.format_version = Some(project_file::FORMAT_VERSION);
-        file.min_reader_version = Some(project_file::MIN_READER_VERSION);
-        file.storage = Some(self.storage_kind().to_string());
+        if file.genesis.is_none() {
+            let Some(rev0) = db::snapshot_at(&self.conn, MAIN, 0)? else {
+                return Ok(());
+            };
+            let Some(genesis) = project_file::genesis_from(&self.project_id, &rev0) else {
+                return Ok(());
+            };
+            file.genesis = Some(genesis);
+            file.format_version = Some(project_file::FORMAT_VERSION);
+            file.min_reader_version = Some(project_file::MIN_READER_VERSION);
+        }
+        // The marker (a detected sync kind, or the detected kind where the file had none), else
+        // what the file records. Never `storageOverride` (§3.5).
+        if let Some(k) = self.sync_marker {
+            file.storage = Some(k.to_string());
+        }
         let _ = pf::write(&self.project_dir, &file);
         Ok(())
     }

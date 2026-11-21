@@ -21,8 +21,14 @@ doctest = false
 [features]
 # The `test`, `testbad` and `testplugin` families and the test helper. fin-workers' own tests
 # enable it through the self dev-dependency below, and fin-node's `build:test` builds the
-# binary with it; release builds never do (`scripts/check-test-hooks.mjs`).
-test-hooks = ["fin-jobs/test-hooks", "fin-library/test-hooks", "fin-sandbox/test-hooks", "dep:windows-sys"]
+# binary with it; release builds never do (`scripts/check-test-hooks.mjs`). `fin-codecs/testing`:
+# the fake decoder `FIN_TEST_FAKE_DECODER` puts first (`src/media/backends.rs`). It also adds
+# `media.testMatteProducer` (6D Task 17), whose frames are `fin-media`'s test patterns, and
+# `--replay --reference` (6D Task 25), which draws a look with the (test-only) CPU reference.
+test-hooks = ["fin-compositor/reference", "fin-jobs/test-hooks", "fin-library/test-hooks", "fin-sandbox/test-hooks", "fin-codecs/testing", "fin-media/testing", "dep:windows-sys"]
+# The name the export suites' command line uses (6E plan Task 17: `--features testing --test
+# media_render_t5 --test media_render_a1`); the same as `test-hooks`, never in a release build.
+testing = ["test-hooks"]
 
 [dependencies]
 fin-jobs = { path = "../fin-jobs" }
@@ -40,10 +46,20 @@ fin-compositor = { path = "../fin-compositor" }
 fin-container = { path = "../fin-container" }
 fin-core = { path = "../fin-core" }
 fin-fonts = { path = "../fin-fonts", default-features = false }
+# Layer rasters (6D): images (Task 13: PNG, JPEG and WebP decoding), SVG (Task 14) and Lottie
+# templates through thorvg (Task 23).
+fin-graphics = { path = "../fin-graphics", features = ["lottie"] }
+# Caption layers' rasters (6D Task 20: `src/media/captions_src.rs`); Lottie text slots are
+# drawn by the same raster (6D Decision 16).
+fin-captions = { path = "../fin-captions" }
+# The dotLottie archive's bounded reader (6D Task 23).
+fin-probe = { path = "../fin-probe" }
 fin-media = { path = "../fin-media" }
 fin-shm = { path = "../fin-shm" }
 fin-text = { path = "../fin-text" }
 png = "0.18"
+# `media.previewFrames`' lossless WebP (6F Task 19; the version `fin-graphics` already locks).
+image-webp = "0.2.4"
 # The `library` family: the walker, the safe opener, probe and hash (plan 5D Decision 1).
 fin-library = { path = "../fin-library" }
 serde = "1"
@@ -86,6 +102,8 @@ windows-sys = { version = "0.61", features = [
 # CPU reference the GPU frames are compared with.
 fin-codecs = { path = "../fin-codecs", features = ["testing"] }
 fin-compositor = { path = "../fin-compositor", features = ["reference"] }
+# Image fixtures written in code (6D Task 13).
+fin-graphics = { path = "../fin-graphics", features = ["testing"] }
 # Test signals and their analysis for the proxy's audio (6C plan Task 20).
 fin-audio = { path = "../fin-audio", features = ["testing"] }
 fin-media = { path = "../fin-media", features = ["testing"] }

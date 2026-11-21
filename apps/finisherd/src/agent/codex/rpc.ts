@@ -6,7 +6,8 @@
 //   skipped, bytes buffered so a split UTF-8 sequence survives).
 // - **Requests:** numeric ids from 1, a pending map keyed by id (responses may come in any
 //   order), each result decoded with its method's generated schema. **Only `ALLOWED_METHODS`
-//   is ever sent**: any other method of the generated `ClientRequest` union (the logins, logout,
+//   is ever sent** (plus `PROBE_METHODS` by the capability probe's client alone, `{probe: true}`:
+//   Task 9S's sandbox proof, `command/exec`): any other method of the generated `ClientRequest` union (the logins, logout,
 //   OAuth, config writes, `fs/*`, `command/exec*`, `thread/fork`, … and whatever a re-pin adds) is
 //   refused at `request` before anything is written. An error response fails its request only:
 //   `PROVIDER_PROTOCOL {method, reason: "rpcError", rpcError: {code, message}}`, which the adapter
@@ -85,11 +86,17 @@ export const ALLOWED_METHODS: ReadonlySet<P.ClientMethod> = new Set<P.ClientMeth
   "configRequirements/read",
   "skills/list",
   "hooks/list",
-  "plugin/installed",
-  "mcpServerStatus/list",
-  "app/installed",
   "experimentalFeature/list",
 ]);
+
+/**
+ * The client requests only the capability probe's host instance sends (plan 7E Task 9S item 4:
+ * `command/exec`, the sandbox proof): a client made with `{probe: true}` may send them, every
+ * other refuses them at `request` (`methodNotAllowed`). Exactly the generator's `PROBE_METHODS`
+ * (`scripts/check-codex-protocol.mjs` checks). Never `command/exec/write|terminate|resize`, the
+ * guardian overrides, `thread/shellCommand` or a Windows sandbox setup (AM-12, Q-W).
+ */
+export const PROBE_METHODS: ReadonlySet<P.ClientMethod> = new Set<P.ClientMethod>(["command/exec"]);
 
 // ---- types ----
 
@@ -251,8 +258,8 @@ interface Pending {
 }
 
 /** Starts reading `io.stdout` at once; nothing is written until a call. */
-export function codexRpc(io: RpcIo, o: { readonly maxLineBytes?: number } = {}): CodexRpc {
-  return new Rpc(io, o.maxLineBytes ?? MAX_LINE_BYTES);
+export function codexRpc(io: RpcIo, o: { readonly maxLineBytes?: number; readonly probe?: true } = {}): CodexRpc {
+  return new Rpc(io, o.maxLineBytes ?? MAX_LINE_BYTES, o.probe === true);
 }
 
 const exited = (method: string, reason: "eof" | "stdinClosed") =>
@@ -273,8 +280,12 @@ class Rpc implements CodexRpc {
   #stopped: "eof" | FinError | null = null;
   #stdinEnded = false;
 
-  constructor(io: RpcIo, maxLineBytes: number) {
+  /** The probe's host instance: `PROBE_METHODS` may be sent too (Task 9S). */
+  readonly #probe: boolean;
+
+  constructor(io: RpcIo, maxLineBytes: number, probe = false) {
     this.#io = io;
+    this.#probe = probe;
     this.#queue = Effect.runSync(Queue.unbounded<ServerNotification, FinError | Cause.Done>());
     this.notifications = Stream.fromQueue(this.#queue);
     const framer = lineFramer(maxLineBytes, "codex");
@@ -306,7 +317,7 @@ class Rpc implements CodexRpc {
 
   #call<M extends ClientMethod>(m: M, p: ParamsOf<M>, raw: boolean): Effect.Effect<unknown, FinError> {
     return Effect.suspend(() => {
-      if (!ALLOWED_METHODS.has(m) || !Object.hasOwn(P.CLIENT_REQUESTS, m))
+      if (!(ALLOWED_METHODS.has(m) || (this.#probe && PROBE_METHODS.has(m))) || !Object.hasOwn(P.CLIENT_REQUESTS, m))
         return Effect.fail(protocol(`Finisher never sends ${JSON.stringify(name64(String(m)))} to Codex`, { method: name64(String(m)), reason: "methodNotAllowed" }));
       const method = m as AllowedMethod;
       const stopped = this.#stopped;

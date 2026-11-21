@@ -2,21 +2,35 @@
 //! plays over a range, as plans. Pure and deterministic: rational times, and `f64` limited to
 //! `+ − × ÷ sqrt`, comparisons, `abs`, `min`/`max`/`clamp`, `floor` and conversions from
 //! integers (plan 4C Global Constraints, gated by Task 17), so plans hash the same on every
-//! platform and on wasm32. A plan never holds NaN or ∞ (`INTERNAL` if it would).
+//! platform and on wasm32. A plan never holds NaN or ∞ (`INTERNAL` if it would). The one
+//! exception is the caption animation curves (`caption_animate`, plan 6D Decision 19), a
+//! render-float module: `libm::` for its sine.
 
 mod audio;
 mod audio_effects;
+mod audio_nested;
+mod audio_preroll;
 mod caption;
+mod caption_animate;
+mod caption_paint;
 mod frame;
 mod interp;
 mod plan;
+pub mod range;
 mod resolve;
 mod segments;
 mod source;
 mod transition;
 
-pub use audio::{AudioItem, AudioPlan, GainSegment, PanSegment, Shape, ShapeKind, eval_audio};
+pub use audio::{
+    AudioItem, AudioPlan, CurveTerm, GainSegment, PanSegment, Shape, ShapeKind, eval_audio,
+};
 pub use audio_effects::{AudioEffectPlan, ParamSegment};
+pub use audio_preroll::{PRE_ROLL_GRID_SAMPLES, PRE_ROLL_SAMPLES, PreRoll, pre_roll_from};
+pub use caption_paint::{
+    CaptionPaint, PaintBox, PaintStroke, caption_origin, caption_paint, layout_width,
+};
+pub(crate) use frame::nested_cycle;
 pub use frame::{MAX_NESTED_LAYERS, MAX_NESTING, eval_frame};
 pub use interp::{PRESETS, ValueType, bezier_y, colour_hex, interpolate, parse_colour};
 pub use plan::{
@@ -24,6 +38,7 @@ pub use plan::{
     PlanCrop, PlanTransform, PlanValue, Role, SourceRef, TransitionState, Unmeasured,
     UnmeasuredReason, WordPlan,
 };
+pub use range::{RangeItem, RangeRefs, UnmeasuredCaption, references};
 
 use serde_json::json;
 
@@ -68,6 +83,29 @@ fn check_value(path: &str, v: &PlanValue) -> Result<(), CoreError> {
     }
 }
 
+/// A caption's paint and its words' animation state.
+fn check_caption(at: &str, c: &CaptionPlan) -> Result<(), CoreError> {
+    let paint = &c.paint;
+    let mut xs: Vec<f64> = paint.color.to_vec();
+    xs.extend(paint.origin);
+    xs.extend(paint.highlight.unwrap_or_default());
+    if let Some(s) = &paint.stroke {
+        xs.extend(s.color);
+        xs.push(s.width);
+    }
+    if let Some(b) = &paint.background {
+        xs.extend(b.color);
+        xs.extend([b.padding, b.radius]);
+    }
+    finite(&format!("{at}/paint"), &xs)?;
+    for (i, w) in c.words.iter().enumerate() {
+        let mut xs = vec![w.scale, w.offset[0], w.offset[1], w.opacity];
+        xs.extend(w.color.unwrap_or_default());
+        finite(&format!("{at}/words/{i}"), &xs)?;
+    }
+    Ok(())
+}
+
 fn check_layers(at: &str, layers: &[Layer]) -> Result<(), CoreError> {
     for (i, l) in layers.iter().enumerate() {
         let p = format!("{at}/{i}");
@@ -93,6 +131,9 @@ fn check_layers(at: &str, layers: &[Layer]) -> Result<(), CoreError> {
         }
         if let Some(tr) = &l.transition {
             finite(&format!("{p}/transition/progress"), &[tr.progress])?;
+        }
+        if let Some(c) = &l.caption {
+            check_caption(&format!("{p}/caption"), c)?;
         }
         if let Some(g) = &l.graphic {
             for (k, v) in &g.slots {
@@ -127,9 +168,16 @@ pub(crate) fn check_audio(plan: &AudioPlan) -> Result<(), CoreError> {
             for sh in &s.shapes {
                 finite(&p, &sh.p)?;
             }
+            for t in &s.add {
+                check_segment(&p, t.v, t.u, &t.interp)?;
+            }
         }
         for (j, s) in item.pan.iter().enumerate() {
-            check_segment(&format!("/items/{i}/pan/{j}"), s.pan, s.u, &s.interp)?;
+            let p = format!("/items/{i}/pan/{j}");
+            check_segment(&p, s.pan, s.u, &s.interp)?;
+            for t in &s.add {
+                check_segment(&p, t.v, t.u, &t.interp)?;
+            }
         }
         for (j, e) in item.effects.iter().enumerate() {
             let p = format!("/items/{i}/effects/{j}");

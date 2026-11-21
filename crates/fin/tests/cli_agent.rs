@@ -350,7 +350,7 @@ fn map_lists_agent_and_stays_under_budget() {
         .unwrap();
     assert_eq!(
         line,
-        "agent: spawn wait ls send stop rollback resume interrupt"
+        "agent: agent spawn, agent wait, agent ls, agent send, agent stop, agent rollback, agent resume, agent interrupt, guide"
     );
     let help = support::fin(&tmp.path().join("sd"), tmp.path(), &["help", "agent"]);
     assert_eq!(help.code, 0, "{}", help.stdout);

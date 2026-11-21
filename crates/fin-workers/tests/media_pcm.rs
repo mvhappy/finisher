@@ -16,12 +16,19 @@ use fin_audio::{Resampler, resampled_len};
 use fin_codecs::audio::testing::wav::{WavFormat, wav};
 use fin_codecs::audio::{AudioLimits, AudioReader};
 use fin_jobs::HostMsg;
+#[cfg(target_os = "macos")]
+use fin_media::AudioCodec;
 use fin_media::backend::VendorClass;
 use fin_media::cache::{EntryMeta, META_FILE};
+#[cfg(target_os = "macos")]
+use fin_media::jobs::pcm_plan_key;
 use fin_media::jobs::{
     MANIFEST_VERSION, ManifestAsset, ManifestFonts, OriginalFile, PcmLayout, PcmParams, PcmRecipe,
     PcmResult, ProxyLibraryFile, RenderManifest, chunk_name, pcm_key,
 };
+// The HE-AAC v2 CAF case plans from the probe (macOS only: its fixture is AudioToolbox's).
+#[cfg(target_os = "macos")]
+use fin_media::jobs::pcm_plan_key;
 use media_support::worker_env;
 use serde_json::{Value, json};
 use support::{End, Job, Proc, Run, expect_of, no_calls, rel, spawn_with};
@@ -69,6 +76,7 @@ fn job_for(fp: &str, path: Option<&Path>) -> Job {
             fingerprint: fp.into(),
             original: path.map(original),
             proxies: Vec::new(),
+            refused: None,
         }],
         fonts: ManifestFonts::default(),
         pcm: Default::default(),
@@ -279,6 +287,39 @@ fn mono_source_stays_one_channel() {
         samples(&job, &p.key, &m),
         reference(&s.path, PcmRecipe::Pcm48)
     );
+}
+
+/// HE-AAC v2 in a CAF from macOS's own `afconvert -d aacp` (its `desc` states a 24 kHz mono
+/// core; AudioToolbox decodes 48 kHz stereo): the host plans from the probe as
+/// `mediaPcmPlan` does, and the worker opens the same layout (no `PLAN_MISMATCH`).
+#[cfg(target_os = "macos")]
+#[test]
+fn he_aac_v2_caf_plans_from_the_probe() {
+    let s = source(48_000, 48_000, 2);
+    let caf = s.path.with_file_name("sound.caf");
+    let status = std::process::Command::new("/usr/bin/afconvert")
+        .args(["-f", "caff", "-d", "aacp"])
+        .arg(&s.path)
+        .arg(&caf)
+        .status();
+    if !matches!(status, Ok(st) if st.success()) {
+        assert!(
+            std::env::var("FIN_REQUIRE_PLATFORM_CODECS").as_deref() != Ok("1"),
+            "FIN_REQUIRE_PLATFORM_CODECS=1 but afconvert failed: {status:?}"
+        );
+        return eprintln!("notice: afconvert is not usable here ({status:?}); skipped");
+    }
+    let probed = fin_probe::probe(&caf).unwrap().audio.unwrap();
+    let recipe = PcmRecipe::Pcm48;
+    let plan = pcm_plan_key("fp", recipe, Some(AudioCodec::Aac), probed.channels).unwrap();
+    let p = PcmParams {
+        decoder_class: plan.decoder_class,
+        key: plan.key.to_string(),
+        ..params("fp", recipe, plan.layout)
+    };
+    let job = job_for("fp", Some(&caf));
+    let r = outcome(&run(&job, &p), "fp").unwrap();
+    assert_eq!((r.layout, r.frames), (PcmLayout::Stereo, 48_000));
 }
 
 #[test]

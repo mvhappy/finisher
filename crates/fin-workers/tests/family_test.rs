@@ -28,15 +28,15 @@ struct Proc {
 }
 
 fn spawn(args: &[&str]) -> Proc {
-    let mut child = Command::new(BIN)
-        .args(args)
+    let mut cmd = Command::new(BIN);
+    cmd.args(args)
         .env_clear()
         .env("FIN_TEST_MARKER", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
+        .stderr(Stdio::null());
+    only_stdio(&mut cmd);
+    let mut child = cmd.spawn().unwrap();
     let stdout = child.stdout.take().unwrap();
     let (tx, lines) = mpsc::channel();
     std::thread::spawn(move || {
@@ -130,6 +130,41 @@ impl Drop for Proc {
         let _ = self.child.wait();
     }
 }
+
+/// Passes the worker only stdio, as the job host does (`fin-jobhost` marks every descriptor
+/// from 3 close-on-exec before exec): this process may have inherited descriptors without
+/// close-on-exec from whatever started it, such as the lock a `flock` wrapper holds as fd 3
+/// (#348), and `test.echo`'s `fds` report would name them.
+#[cfg(unix)]
+fn only_stdio(cmd: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: the closure makes plain syscalls on the child's descriptor table and allocates
+    // nothing (async-signal-safe between fork and exec).
+    unsafe {
+        cmd.pre_exec(|| {
+            #[cfg(target_os = "linux")]
+            let done = libc::syscall(
+                libc::SYS_close_range,
+                3 as libc::c_uint,
+                libc::c_uint::MAX,
+                libc::CLOSE_RANGE_CLOEXEC,
+            ) == 0;
+            #[cfg(not(target_os = "linux"))]
+            let done = false;
+            if !done {
+                // Every fd `test.echo` reports (below 4096), whatever the soft limit says:
+                // a descriptor opened before the limit was lowered can sit above it.
+                for fd in 3..4096 {
+                    libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+                }
+            }
+            Ok(())
+        });
+    }
+}
+
+#[cfg(not(unix))]
+fn only_stdio(_: &mut Command) {}
 
 fn dirs(job: &Path) -> Dirs {
     Dirs {
@@ -275,6 +310,23 @@ fn sleep_echo_and_flood() {
         assert_eq!(pr.done, i as f64);
     }
     assert_eq!(p.result(), json!({ "sent": 2000 }));
+}
+
+/// #348: a descriptor this process holds without close-on-exec (as a `flock` wrapper's lock,
+/// fd 3, reaches every test it runs) never reaches the worker, which sees only stdio.
+#[cfg(unix)]
+#[test]
+fn only_stdio_reaches_the_worker_whatever_this_process_inherited() {
+    use std::os::fd::{FromRawFd as _, OwnedFd};
+    // SAFETY: dup of stdin, without close-on-exec; owned, so closed even if the test panics.
+    // Every spawn in this file goes through `only_stdio`, so no other test's worker gets it.
+    let extra = unsafe { OwnedFd::from_raw_fd(libc::dup(0)) };
+    let fd = std::os::fd::AsRawFd::as_raw_fd(&extra);
+    assert!(fd > 2 && fd < 4096, "within test.echo's scan: {fd}");
+    let mut p = run("test.echo", json!({ "value": 1, "report": ["fds"] }));
+    let v = p.result();
+    drop(extra);
+    assert_eq!(v["fds"], json!([0, 1, 2]), "only stdio is open");
 }
 
 #[test]
@@ -703,7 +755,10 @@ fn helper_exit_early_exits_nonzero() {
 
 #[test]
 fn version_prints_the_envelope_id() {
-    let out = Command::new(BIN).arg("--version").output().unwrap();
+    let mut cmd = Command::new(BIN);
+    cmd.arg("--version");
+    only_stdio(&mut cmd);
+    let out = cmd.output().unwrap();
     assert!(out.status.success());
     assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), envelope_id());
 }
@@ -717,12 +772,36 @@ fn unknown_family_exits_2() {
         &["--helper", "test:nope"],
         &["test", "--cold"],
     ] {
+        let mut cmd = Command::new(BIN);
+        cmd.args(args).stdin(Stdio::null());
+        only_stdio(&mut cmd);
+        let out = cmd.output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+    }
+}
+
+/// The binary's usage names every flag `media --replay` takes (#271), as the replay's own does.
+#[test]
+fn usage_lists_the_replay_flags() {
+    let usage = |args: &[&str]| {
         let out = Command::new(BIN)
             .args(args)
             .stdin(Stdio::null())
             .output()
             .unwrap();
         assert_eq!(out.status.code(), Some(2), "{args:?}");
-        assert!(out.stdout.is_empty(), "{args:?}");
+        String::from_utf8(out.stderr).unwrap()
+    };
+    let top = usage(&[]);
+    let replay = usage(&["media", "--replay"]);
+    for flag in [
+        "--params <file>",
+        "--originals-anywhere",
+        "--trust-checks",
+        "--reference",
+    ] {
+        assert!(top.contains(flag), "{flag} missing from {top}");
+        assert!(replay.contains(flag), "{flag} missing from {replay}");
     }
 }

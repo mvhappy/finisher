@@ -1,3 +1,5 @@
+import type { EngineMediaJobs } from "./media-jobs.js";
+
 /** A rejected fin-node call: `message` is the core message; `code` is a stable SCREAMING_SNAKE code. */
 export interface FinNodeError extends Error {
   code: string;
@@ -7,14 +9,6 @@ export interface FinNodeError extends Error {
   finNode: true;
 }
 
-/** The optional inputs of `Engine.prepareMediaJob`. */
-export interface PrepareMediaOptions {
-  /** The server's font cache root, recorded in the manifest. */
-  fontCache?: string | null;
-  /** The job's `LookParams` as JSON: `params.json` is these with `planSamples` filled in. */
-  paramsJson?: string | null;
-}
-
 /**
  * @internal Where a test tick stops or panics in its folder I/O: an import's read, an export's
  * write, or the automatic compaction step's `compaction/` listing, fresh read, pack write or
@@ -22,14 +16,23 @@ export interface PrepareMediaOptions {
  */
 export type TickPoint = "import" | "export" | "compactList" | "compactRead" | "compactWrite" | "compactDelete";
 
+/** The JSON `Engine.patchesPageAt` resolves to. */
+export interface PatchesPage {
+  generation: { incarnation: string; n: number };
+  patches: import("@finisher/core-types").PatchRecord[];
+}
+
+/** `Engine`'s media job calls, declared in `media-jobs.d.ts` (merged into the class). */
+export interface Engine extends EngineMediaJobs {}
+
 /**
  * One project's op log. Short calls run on the libuv thread pool; long calls (`create`,
  * `open`, `takeover`, `verify`, `rebuild`, `compact`, `close`) run one at a time, in call
  * order, on the engine's own worker thread. Automatic maintenance never holds the store that
  * way: once the engine has been quiet for 30 s, the daily backup runs off the store (calls go
  * on; a long call cancels it) and compaction one short step at a time. While a
- * long call runs, a short call waits up to 250 ms and then rejects with `ENGINE_BUSY`
- * (`details: { operation, sinceMs }`, transient); `status()` answers at once from a cached
+ * long call runs, a short call rejects with `ENGINE_BUSY` at once, parking no pool thread
+ * (`details: { operation, sinceMs }`, transient: the caller retries); `status()` answers at once from a cached
  * status with `busy` set. Every method rejects with a
  * `FinNodeError`. JSON payloads follow the fin-core schema (`@finisher/core-types`) and the
  * fin-store `ProjectStatus` / report shapes (camelCase).
@@ -66,15 +69,29 @@ export declare class Engine {
    * `{denyBranches?, allowBranches?}`) is checked by the store inside the write transaction
    * against the branch the call changes (`BRANCH_PROTECTED`, `BRANCH_NOT_ALLOWED`). A
    * `metaJson` or `guard` that does not decode is `INVALID_OP`. Every writing branch and
-   * history call (and `recover`) takes it too.
+   * history call (and `recover`) takes it too. With `generations: true` in it (NODE-6) the
+   * answer is `{ result, generations: { [branchId]: { incarnation, n } } }`: the usual JSON as
+   * `result`, and the generation of each branch it holds records on, read with the write.
    */
   commit(txJson: string, generationJson?: string, metaJson?: string): Promise<string>;
   /** Resolves to `{ rev, project, generation: { incarnation, n } }` JSON, read together. */
   snapshot(branch: string): Promise<string>;
   /** Resolves to the `CommittedTx[]` JSON with `rev > rev`. */
   opsSince(branch: string, rev: number): Promise<string>;
-  /** Resolves to `{ generation: { incarnation, n }, ops: CommittedTx[] }` JSON, read together. */
-  opsSinceAt(branch: string, rev: number): Promise<string>;
+  /**
+   * Resolves to `{ generation: { incarnation, n }, ops: CommittedTx[] }` JSON, read together.
+   * `limit`: at most that many records, revs `rev + 1 ..= rev + limit` (a page; NODE-2).
+   */
+  opsSinceAt(branch: string, rev: number, limit?: number): Promise<string>;
+  /**
+   * Resolves to {@link PatchesPage} JSON, read together (#320): the records on `branch` with
+   * `rev > after`, each as the patch between the states either side of it. At most `limit`
+   * records (default 256) and `maxBytes` of JSON (default 1 MiB; always one record when there
+   * is one); a record whose patch is over 4 MiB is `{ rev, txId, author, branch, kind?, resync:
+   * true }` (read `snapshot` instead). Rejects with `REV_UNAVAILABLE { reason: "folded" }` when
+   * the state after `after` can no longer be rebuilt.
+   */
+  patchesPageAt(branch: string, after: number, limit?: number, maxBytes?: number): Promise<string>;
   /**
    * Resolves to the `ProjectStatus` JSON (`fin project status`) plus `busy`: `null`, or
    * `{ operation, sinceMs }` while a long call runs (the status is then the one cached after the
@@ -134,6 +151,8 @@ export declare class Engine {
   revert(reqJson: string, metaJson?: string): Promise<string>;
   /** `DropReq` JSON (drop or undrop origins of a source branch for a target); resolves to the `CommittedTx` JSON. */
   drop(reqJson: string, metaJson?: string): Promise<string>;
+  /** `DropManyReq` JSON (#375: a review's drops in one transaction, several `drop` records); resolves to the `DropManyReport` JSON. finisherd's review workflow only. */
+  dropMany(reqJson: string, metaJson?: string): Promise<string>;
   /** Long call: lists recoverable groups and, with `create`, makes their branches (`RecoverReq` JSON); resolves to the `RecoverReport` JSON. */
   recover(reqJson: string, metaJson?: string): Promise<string>;
   /** Long call: takes the lease over; resolves to the `ProjectStatus` JSON. */
@@ -174,42 +193,6 @@ export declare class Engine {
    * another timeline. Missing at `rev` (or with no `rev`): `NOT_FOUND`.
    */
   evalFrame(branch: string, timeline: string | null | undefined, at: string, rev?: number | null): Promise<string>;
-  /**
-   * Prepares a `media.look` job's inputs (plan 6A Task 12): evaluates the plan of `timeline` on
-   * `branch`'s head at every time of `at` (rational seconds), and writes `snapshot.json`
-   * (`JobSnapshot`), `manifest.json` (`RenderManifest`: the assets the plans reference, once
-   * each, with the facts the worker's opener checks, or `original: null` for a file that is
-   * missing; the font cache root `options.fontCache` and the project's font asset files) and,
-   * given `options.paramsJson` (the job's `LookParams`), `params.json` (the same with `planSamples` filled)
-   * into `inputDir` (the job's `in/` directory, which must exist). Resolves to
-   * `{ rev, planSamples: [{ at, blake3 }] }` as JSON: the rev snapshotted and the BLAKE3 of the
-   * plan's compact JSON (what `evalFrame` returns) at each time. Rejects as `evalFrame` does
-   * (`INVALID_RANGE` past the timeline's end, `NOT_FOUND` for an unknown timeline).
-   */
-  prepareMediaJob(
-    branch: string,
-    timeline: string,
-    at: string[],
-    inputDir: string,
-    options?: PrepareMediaOptions | null,
-  ): Promise<string>;
-  /**
-   * Prepares a job about one asset (plan 6B-1 Task 11: `media.probeDeep`): writes
-   * `manifest.json` (`RenderManifest` naming only `asset` of `branch`'s head, `original: null`
-   * when its file is missing) into `inputDir` (the job's existing `in/`). Resolves to
-   * `{ rev, fingerprint, sources }` as JSON: the rev read, the asset's fingerprint there and the
-   * original's path (none when missing). Rejects `ASSET_NOT_FOUND`, and `ASSET_TYPE_UNSUPPORTED`
-   * for an asset that is not `media`.
-   */
-  prepareAssetJob(branch: string, asset: string, inputDir: string): Promise<string>;
-  /**
-   * Prepares a `media.listen` (6C Task 21): writes `snapshot.json`, `manifest.json` (the assets
-   * the audio plan of `[from, to)` references) and, with `paramsJson` (the job's `ListenParams`),
-   * `params.json` with the plan samples filled into `inputDir` (the job's existing `in/`).
-   * Resolves to `{ rev, planSamples, sources }` as JSON: one sample per 10 s window of the range.
-   * `INVALID_RANGE` past the timeline's end or over a day; `rev` is the one the caller read.
-   */
-  prepareListenJob(branch: string, timeline: string, from: string, to: string, inputDir: string, paramsJson?: string | null, rev?: number | null): Promise<string>;
   /**
    * Resolves to the `AudioPlan` JSON of `timeline` on `branch` over `[from, to)`. `rev` as
    * `evalFrame`'s.
@@ -448,6 +431,34 @@ export declare function createPrivateFile(path: string): PrivateFile;
  */
 export declare function endCredential(credential: string): void;
 
+/** How `commitJobOutput` commits beside `copy` (6E Task 13). */
+export interface CommitJobOptions {
+  /** Refuse an existing destination atomically (`SHM_REFUSED {reason: exists}`) instead of replacing it. */
+  noReplace?: boolean | null;
+  /**
+   * Confine the commit to this folder (absolute: the project's real root; an agent's export, 6E
+   * Task 14 review): the destination's folder is walked from its handle without following a link
+   * (missing folders made there) and the file moved relative to the folder walked;
+   * `SHM_REFUSED {reason: escapes}` otherwise.
+   */
+  confineRoot?: string | null;
+  /** With `confineRoot`: its identity when checked, `"<dev>:<ino>"` (`stat` with `bigint`); another folder there is `escapes`. */
+  confineRootId?: string | null;
+  /** The file lands `0644 & !umask` (Windows: the destination folder's ACL) instead of 0600. */
+  publicMode?: boolean | null;
+}
+
+/**
+ * A commit's cancel flag (6E Decision 16): passed to `commitJobOutput`, set by `cancel()` when the
+ * hook that started the commit is interrupted. A copy stops at its next check (every 8 MiB),
+ * removes its temporary and renames nothing; the commit rejects `SHM_REFUSED {reason: cancelled}`.
+ */
+export declare class CommitCancel {
+  constructor();
+  cancel(): void;
+  readonly cancelled: boolean;
+}
+
 /**
  * Moves the finished file `from` (inside a job directory, absolute) to `to` (absolute; its
  * directory must exist), replacing it, with `maxBytes` as the cap. By default
@@ -455,92 +466,68 @@ export declare function endCredential(credential: string): void;
  * only once the worker has exited); with `copy`, `fin_shm::commit_output_copy`: the bytes of
  * the checked handle go into a temporary file the host creates beside `to` (`O_EXCL`, synced)
  * and that is renamed over it, so a worker that is still alive (warm) never holds the
- * destination. Rejects with `SHM_REFUSED` (`details.file` is absolute, `details.reason`:
- * `link`, `notRegular`, `hardLinked`, `overCap`, `changed`, `busy`, …) when `from` is not a
- * plain file of the job or the arrival is not the file that was checked.
+ * destination. `options` (6E Task 13): `noReplace`, `publicMode`; `cancel` stops a copy. Rejects
+ * with `SHM_REFUSED` (`details.file` is absolute, `details.reason`: `link`, `notRegular`,
+ * `hardLinked`, `overCap`, `changed`, `busy`, `exists`, `noSpace`, `cancelled`, …) when `from` is
+ * not a plain file of the job, the arrival is not the file that was checked, or the final step
+ * cannot be made.
  */
-export declare function commitJobOutput(from: string, to: string, maxBytes: number, copy?: boolean | undefined | null): Promise<void>;
+export declare function commitJobOutput(from: string, to: string, maxBytes: number, copy?: boolean | undefined | null, options?: CommitJobOptions | null, cancel?: CommitCancel | null): Promise<void>;
 
 /**
  * Probes a media file (MP4/MOV/M4A/WAV), image (PNG/JPEG/WebP), SVG, dotLottie, font
  * (TTF/OTF/TTC) or `.cube` LUT; resolves to `Probe` JSON (`{ kind, duration?, video?, audio?,
  * image?, lottie?, font?, lut?, fingerprint, size }`). Never blocks: anything but a regular file
  * (a folder, FIFO, socket or device) rejects with `ASSET_UNREADABLE`, `details.reason: "NotAFile"`.
+ * An SVG is only sniffed (6D Decision 13: markup first, `<svg` in the first 64 KiB; fin-node
+ * parses no SVG, so no size): with `stage`, its exact bytes are copied to that path from the
+ * probe's own handle (`media.svgCheck`'s input); nothing is written for another kind.
  */
-export declare function probe(path: string): Promise<string>;
+export declare function probe(path: string, stage?: string): Promise<string>;
+
+/**
+ * The BLAKE3 (64 hex digits) of the file at `stage` (a probe's copy under the server's data; looks
+ * also hash an SVG's original, only to skip bytes with a kept refusal): the key of the
+ * `media.svgCheck` and `media.templateCheck` verdicts (6D Decision 29, owner 2026-11-17: the whole
+ * file's hash, not the sampled fingerprint). Streamed on the libuv pool; opened without following a link.
+ */
+export declare function stagedBlake3(stage: string): Promise<string>;
 
 /**
  * `probe` of a file that must be inside `root` (a canonical folder): `path` is `root` joined
  * with plain components, none of them a symlink, decided on the open file (Linux `openat2`
  * `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS`; elsewhere one no-follow open per component, or on
  * Windows no reparse point and a final path inside the root). Otherwise rejects with
- * `PATH_NOT_ALLOWED` (`details.reason`: `outsideRoot` or `symlink`).
+ * `PATH_NOT_ALLOWED` (`details.reason`: `outsideRoot` or `symlink`). `stage` as `probe`'s.
  */
-export declare function probeBeneath(root: string, path: string): Promise<string>;
-
-/**
- * Resolves a library root for `library.add` (plan 5D Decision 3), on a thread of its own:
- * resolves to `{ root, rootKey, identity, storage }` JSON: the canonical absolute path (links
- * resolved), its lookup key (NFC, `/` separators, lower-cased on a case-insensitive volume),
- * the `VolumeIdentity` (`@finisher/core-types`) and the detected storage kind (`local`,
- * `network`, `sync:<provider>`). Rejects `LIBRARY_ROOT_INVALID` (`details.reason`: `relative`,
- * `notFound`, `notDirectory`, `notUtf8`, `serverData`: the root holds or lies inside
- * `serverData`) or `LIBRARY_ROOT_UNREADABLE` (`details.code`; `TIMEOUT` past `timeoutMs`,
- * default 60 s). Opens no file under the root.
- */
-export declare function libraryCanonicalRoot(path: string, serverData: string, timeoutMs?: number): Promise<string>;
-
-/**
- * A library root's state now against its stored `VolumeIdentity` JSON: resolves to the
- * `RootState` JSON of `@finisher/core-types`. Never runs on the libuv pool or the JS thread.
- * One stat per root is in flight (`fin_library::root_state` is single-flight): a call while one
- * is pending waits on it. Past `timeoutMs` (default 60 s) it resolves `{ state: "timeout" }`
- * and the stat thread is left to finish (that root counts in `libraryProbeStatus().stuckProbes`
- * until a later probe of it answers anything else).
- */
-export declare function libraryProbeRoot(root: string, identityJson: string, timeoutMs?: number): Promise<string>;
-
-/** What the root probes are doing: `stuckProbes` roots whose latest probe timed out. */
-export declare function libraryProbeStatus(): { stuckProbes: number };
-
-/** `fin_probe::PROBE_VERSION`: the probe version the catalog stores per file (a file probed at an older one is probed again). */
-export declare function libraryProbeVersion(): number;
-
-/** A running watch of one library root (`libraryWatchStart`). */
-export interface LibraryWatch {
-  /** Stops the watch (idempotent): no message is delivered after it returns. */
-  close(): void;
-}
-
-/**
- * Linux only (other systems throw `WATCH_UNSUPPORTED`): watches a local library root with one
- * inotify watch per directory, on the root's mount only (nested mounts and automount points
- * are not descended into, nothing is triggered), never a dot-directory, at most `maxWatches`
- * directories, on a thread of its own. `callback` gets JSON strings on the calling thread:
- * `{ ready: number }` after the first walk, `{ dirs: RawRel[] }` (directories whose entries
- * changed), `{ all: true }` (events were lost: poll everything), `{ failed: code }` (the watch
- * stopped: `WATCH_LIMIT`, `ENOSPC`, `EACCES`, `WATCH_ROOT_GONE`, …). Opens no file.
- */
-export declare function libraryWatchStart(root: string, maxWatches: number, callback: (json: string) => void): LibraryWatch;
+export declare function probeBeneath(root: string, path: string, stage?: string): Promise<string>;
 // The job host and the job params helpers (`jobhost.js`).
 export * from "./jobhost.js";
 // The sandbox status (`sandbox.js`).
 export * from "./sandbox.js";
-// `asset.probe` of a catalogued library file (`library.js`).
+// The library roots, their probes and watches, and `asset.probe` of a catalogued file (`library.js`).
 export * from "./library.js";
-// The media cache (`media-cache.js`, 6B-1 Task 13).
+// The analysis cache (`analysis-cache.js`, 8C Task 14), the media cache (`media-cache.js`, 6B-1 Task 13) and the model store (`models.js`, 8C Task 13).
+export * from "./analysis-cache.js";
 export * from "./media-cache.js";
-// Thumbnail and filmstrip plans (`media-thumbs.js`, 6B-1 Task 15).
+export * from "./models.js";
+// Thumbnail and filmstrip plans (`media-thumbs.js`, 6B-1 Task 15); preview frame plans (`media-preview.js`, 6F Task 19).
 export * from "./media-thumbs.js";
-// PCM feed plans (`media-pcm.js`, 6C Task 18).
+export * from "./media-preview.js";
+export * from "./media-frames.js";
+// PCM feed plans (`media-pcm.js`, 6C Task 18); proxy plans and the build's versions (`media-proxy.js`, 6B-1 Task 14).
 export * from "./media-pcm.js";
-// Proxy plans and the build's versions (`media-proxy.js`, 6B-1 Task 14).
+// Matte assets: the matte probe and the write-once placement (`media-matte.js`, 6D Task 17).
+export * from "./media-matte.js";
 export * from "./media-proxy.js";
+// The export preflight and the first-party templates (`media-export.js`, 6E Task 8a).
+export * from "./media-export.js";
+// The media job inputs `Engine` prepares (`media-jobs.d.ts`: types only).
+export type * from "./media-jobs.js";
 // The native Windows pipe listener (`pipe.js`).
 export * from "./pipe.js";
-// The vault and the identity key (`vault.js`, 5B).
+// The vault and the identity key (`vault.js`, 5B); self-signed certificates and QR codes (`tls.js`, 5B).
 export * from "./vault.js";
-// Self-signed certificates and QR codes (`tls.js`, 5B).
 export * from "./tls.js";
 // The plugin store and registries (`registry.js`).
 export { Registry } from "./registry.js";
@@ -564,10 +551,11 @@ export declare const testHooks:
       libraryProbeStarted(root: string): number;
       /** Writes a small `png`/`jpeg`/`webp` (64x48), `svg` (640x360), `dotlottie`, `cube`
        * (4³), `wav` (1 s, 48 kHz stereo; `wav:<seconds>`, 1–600, for longer), `m4a` (2 s,
-       * 48 kHz stereo) or `mp4-r90` (a portrait clip: 320x180 coded, a 90° `tkhd` matrix)
-       * fixture. */
+       * 48 kHz stereo), `mp4-r90` (a portrait clip: 320x180 coded, a 90° `tkhd` matrix), or an
+       * audio container: `flac`, `aiff`, `caf` (2 s, 48 kHz stereo), `ogg` (Vorbis silence,
+       * 12,800 frames at 48 kHz) or `mp3` (200 frames at 48 kHz behind a Xing frame) fixture. */
       writeFixture(
-        kind: "png" | "jpeg" | "webp" | "svg" | "dotlottie" | "cube" | "wav" | `wav:${number}` | "m4a" | "mp4-r90",
+        kind: "png" | "jpeg" | "webp" | "svg" | "dotlottie" | "cube" | "wav" | `wav:${number}` | "m4a" | "mp4-r90" | "flac" | "aiff" | "caf" | "ogg" | "mp3",
         path: string,
       ): void;
       /** Packs an unpacked plugin into a `.finpkg`; returns the archive's SHA-256. */
@@ -581,8 +569,16 @@ export declare const testHooks:
        */
       /** The tree hash of the files under `dir`: what `build.rs` puts in `BUNDLED_PLUGINS`. */
       treeHash(dir: string): string;
+      /** Every commit copy moves at most `bytesPerSecond` (0: no limit), process-wide (6E Task 13). */
+      commitThrottle(bytesPerSecond: number): void;
+      /** Every commit copy's writes fail with OS error `errno` (0: none), process-wide: a full disk (6E Task 13). */
+      commitFail(errno: number): void;
+      /** Every no-replace rename and hard link fails, process-wide, as on a volume with neither (6E Task 13 review). */
+      commitNoLinks(on: boolean): void;
       buildRegistry(dir: string, keysDir: string, specJson: string): string;
       /** Publishes more packages, yanks and advisories (the same spec) to a built registry. */
       publishToRegistry(dir: string, keysDir: string, specJson: string): void;
     }
   | undefined;
+// Reading a small file beneath a root (`beneath.js`, arch D52).
+export * from "./beneath.js";

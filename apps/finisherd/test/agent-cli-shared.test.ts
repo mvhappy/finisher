@@ -5,10 +5,9 @@
 // at a fixed clock over the fixture's `account.key`, a test key): the lifted code must read them,
 // hash, refuse, confirm and expire exactly as before, and write the same bytes.
 import { createHmac } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import type { FinError, ProviderEvent } from "@finisher/contracts";
 import { Effect, Exit } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -24,6 +23,7 @@ import { finError } from "../src/errors.ts";
 import { AgentServer } from "./support/agent-server.ts";
 import { ok } from "./support/ndjson-client.ts";
 import { person } from "./support/person.ts";
+import { FAKE_CODEX, installFakeCodex as copyFakeCodex } from "./support/fake-codex.ts";
 
 const FIXTURES = join(import.meta.dirname, "fixtures", "cli-account");
 const HASHES = JSON.parse(readFileSync(join(FIXTURES, "hashes.json"), "utf8")) as { a: string; b: string };
@@ -287,22 +287,19 @@ describe("the account record", () => {
   });
 });
 
-const FAKE_CODEX = fileURLToPath(new URL(`../../../target/debug/fake-codex${process.platform === "win32" ? ".exe" : ""}`, import.meta.url));
 const NO_FAKE_CODEX = !existsSync(FAKE_CODEX) && process.env.FIN_REQUIRE_SERVER !== "1";
-const SAVED_ENV = { FIN_RESOURCES_DIR: process.env.FIN_RESOURCES_DIR, FIN_TEST_HOOKS: process.env.FIN_TEST_HOOKS, FIN_TEST_SANDBOX_READY: process.env.FIN_TEST_SANDBOX_READY };
+const SAVED_ENV = { CODEX_HOME: process.env.CODEX_HOME, FIN_RESOURCES_DIR: process.env.FIN_RESOURCES_DIR, FIN_TEST_HOOKS: process.env.FIN_TEST_HOOKS, FIN_TEST_SANDBOX_READY: process.env.FIN_TEST_SANDBOX_READY };
 
 /** `fake-codex` as the bundled Codex (`FIN_RESOURCES_DIR`, a checkout's), signed in to `account`. */
 function installFakeCodex(data: string, account: Record<string, unknown>): void {
   const res = join(tmp, "resources");
-  const dir = join(res, "codex", `${process.platform}-${process.arch}`);
-  mkdirSync(dir, { recursive: true });
-  const bin = join(dir, process.platform === "win32" ? "codex.exe" : "codex");
-  copyFileSync(FAKE_CODEX, bin);
-  chmodSync(bin, 0o755);
-  writeFileSync(join(dir, "fake-codex.json"), JSON.stringify({ observed: join(tmp, "observed.json"), version: pinnedCodexVersion() }));
-  const home = join(data, "providers", "codex", "home");
+  copyFakeCodex(join(res, "codex", `${process.platform}-${process.arch}`), tmp, { observed: join(tmp, "observed.json"), version: pinnedCodexVersion() });
+  // The user's own Codex home (plan 7D Task 19), the test's: `CODEX_HOME` under the fixture root.
+  void data;
+  const home = join(tmp, "codex-home");
   mkdirSync(home, { recursive: true, mode: 0o700 });
   writeFileSync(join(home, "auth.json"), JSON.stringify({ account, tokens: { access_token: "TOKEN" } }));
+  process.env.CODEX_HOME = home;
   writeFileSync(join(data, "settings.json"), JSON.stringify({ agents: { codex: { enabled: true } } }));
   process.env.FIN_RESOURCES_DIR = res;
   process.env.FIN_TEST_HOOKS = "1";

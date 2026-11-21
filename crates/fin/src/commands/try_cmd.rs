@@ -156,9 +156,28 @@ fn check_typed(g: &Globals, view: &Value) -> Result<(), CoreError> {
     .with_fix("use a new --idem-key for a different command"))
 }
 
+/// The parent a `fin try` retried with `--idem-key` forked, from its committed record (the
+/// `branch` record is on the parent's log): its first attempt made the try the default, and the
+/// key is bound to the branch it forked (D3), so the retry forks from that one again rather
+/// than from the default it resolves now (review #27). `None` without a key, offline, with an
+/// explicit `--branch` (hashed: another one is `IDEM_KEY_REUSED`) or when the key committed
+/// nothing of the kind.
+fn retried_parent(backend: &dyn Backend, g: &Globals) -> Result<Option<String>, CoreError> {
+    if g.idem_key.is_none() || g.branch.is_some() || backend.dry_run_only() {
+        return Ok(None);
+    }
+    Ok(match lookup(backend, &key(g)?)? {
+        Some(c) if matches!(c.link.as_deref(), Some(Link::Branch { .. })) => Some(c.tx.branch),
+        _ => None,
+    })
+}
+
 fn start(backend: &dyn Backend, g: &Globals, name: Option<&str>) -> Result<Value, CoreError> {
     let (sd, project_id) = scope(backend)?;
-    let from = target_branch(backend, g)?;
+    let from = match retried_parent(backend, g)? {
+        Some(parent) => parent,
+        None => target_branch(backend, g)?,
+    };
     let r = create_try(backend, g, name, &from)?;
     let dry = r["dryRun"] == json!(true);
     let view = r["branch"].clone();
@@ -267,7 +286,10 @@ fn session_start(
     g: &Globals,
     name: Option<&str>,
 ) -> Result<Value, CoreError> {
-    let from = target_branch(backend, g)?;
+    let from = match retried_parent(backend, g)? {
+        Some(parent) => parent,
+        None => target_branch(backend, g)?,
+    };
     let r = create_try(backend, g, name, &from)?;
     let dry = r["dryRun"] == json!(true);
     let view = r["branch"].clone();
@@ -343,12 +365,12 @@ fn session_finish(backend: &dyn Backend, g: &Globals, keep: bool) -> Result<Valu
 
 /// A branch view's id; an empty one would be written to `fin-config.json`, whose check then
 /// refuses the file.
-fn branch_id(view: &Value) -> Result<&str, CoreError> {
+pub(super) fn branch_id(view: &Value) -> Result<&str, CoreError> {
     match view["id"].as_str() {
         Some(id) if !id.is_empty() => Ok(id),
         _ => Err(crate::output::internal(
             "the server answered a branch without an id",
-            json!({ "branch": view }),
+            json!({ "branch": crate::error_bounds::describe(view) }),
         )
         .with_fix("report this as a bug in finisherd")),
     }

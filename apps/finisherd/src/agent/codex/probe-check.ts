@@ -1,49 +1,63 @@
-// The Codex capability predicate (plan 7E Decision 8, Task 8; Review Focus 1 and 6), apart from
-// the probe's process code: what an instance's `initialize`, `config/read {includeLayers: true}`,
-// `configRequirements/read`, five lists and `thread/start` answer must hold, and the gate that
-// holds its events until they did. The probe (`probe.ts`) runs it step by step on a throwaway
-// home; **every real instance re-runs all of it** (`checkInstance`) before its first event reaches
-// the runtime (`instanceGate`, on `cli/gate.ts`).
+// The Codex capability predicate (plan 7E Decision 8, Task 8, reworked by Task 9R for the owner
+// decision of 2026-11-14; Review Focus 1 and 6), apart from the probe's process code: what an
+// instance's `initialize`, `config/read {includeLayers: true}`, `configRequirements/read`,
+// `skills/list`, `hooks/list` and `thread/start` answer must hold, and the gate that holds its
+// events until they did. The probe (`probe.ts`) runs it step by step on a throwaway home; **every
+// real instance re-runs all of it** (`checkInstance`) on the user's own home before its first
+// event reaches the runtime (`instanceGate`, on `cli/gate.ts`).
+//
+// The user's configuration applies (spec §8.6.1): their `config.toml`, `/etc/codex`, a trusted
+// project's `.codex/`, their skills, hooks, plugins, apps, MCP servers and `~/.codex/AGENTS.md`
+// pass. What is checked is what Finisher's design needs: its own flags, the `off` features, and
+// **nothing the agent could have written** (the session workspace and `workspace/shared/`, the
+// agent-writable roots: what loads from there would run in the app server's sandbox with its
+// grant on the home, past Finisher's checks; spec §8.6.2).
 //
 // Drift fails closed: a key the predicate reads that is absent is a failure naming it, never a
 // pass. What each check reads (0.167.0, Task 0 and Task 7 on the real binary, unsigned):
 //
 // - **Version**: `initialize.userAgent` is `<originator>/<codex version> (…)`; another version than
-//   the pin is `PROVIDER_VERSION {version, pinned}`. `codexHome` is the instance's own `provider/`.
+//   the pin is `PROVIDER_VERSION {version, pinned}`. `codexHome` is the instance's Codex home (the
+//   user's own for a session, resolved once, as written or resolved; the probe's throwaway).
 // - **Decision 4's keys**: the *effective* `config` value of each (`expectedConfig`; `web_search`
 //   per role; `shell_environment_policy.set` equal to the argv's table) **and** every scalar's
-//   origin `sessionFlags`. `forced_login_method` never set.
-// - **Decision 6's features**: for each `--disable F` of the plan, the effective
-//   `config.features.F` is `false` (`sleep_tool` is `{enabled: false}`-shaped in its origin:
-//   `features.sleep_tool.enabled`) **and** its origin is `sessionFlags`; and no `features` entry is
-//   on unless `ALLOWED_FEATURES` names it. **`experimentalFeature/list` is not read**: on 0.167.0 it
-//   still reports `unified_exec` (and six removed rows) `enabled` under `--disable` while
-//   `config/read` reports `false` (Task 7), so neither list alone proves a feature off and the
-//   list cannot be a predicate the real binary passes. `config/read` effective value plus origin
-//   is what Finisher can check unsigned; whether the model is still offered `unified_exec` is
-//   TODO(7E Task 0 Step 3) (signed in: list the model's tools with `shell_tool` and `unified_exec`
-//   off; if it is offered, a session must refuse the pin).
-// - **Origins and layers**: every origin is `sessionFlags` (nothing from a file); the layers are
-//   `sessionFlags`, `user` (exactly `<codexHome>/config.toml`, empty) and `system` (empty: a
-//   `/etc/codex/config.toml` with content is refused); a layer of any other type (project, MDM,
-//   managed, packaged defaults, one this pin does not know) is refused unless it is disabled
-//   (`disabledReason`), since a disabled layer contributes nothing (Task 0: an untrusted project
-//   `.codex/` is not even listed).
+//   origin `sessionFlags`. Other keys may come from the user's files (`forced_login_method` too).
+// - **Decision 6's features**: for each `--disable F` of the plan (the `off` rows of
+//   `FEATURE_POLICY`, and the `role`/`reviewer` rows the role and mode turn off, Task 9S), the
+//   effective `config.features.F` is `false` (`sleep_tool` is `{enabled: false}`-shaped in its
+//   origin: `features.sleep_tool.enabled`) **and** its origin is `sessionFlags`. A `default` row
+//   is the user's; so is a `role` row the role keeps on. A `reviewer` row in auto mode must be on
+//   (AM-10: the guardian the thread's `auto_review` relies on; the user's `config.toml` turning
+//   it off would leave the reviewer's fallback unverified on the pin). **`experimentalFeature/list` is not read**: on
+//   0.167.0 it still reports `unified_exec` (and six removed rows) `enabled` under `--disable`
+//   while `config/read` reports `false` (Task 7), so neither list alone proves a feature off.
+//   Whether the model is still offered `unified_exec` is TODO(7E Task 0 Step 3).
+// - **Layers**: every layer type the pin knows is accepted, except a `project` layer whose
+//   `.codex` folder lies in an agent-writable root (`agentLayer`); a disabled layer contributes
+//   nothing (Task 0: an untrusted project `.codex/` is not even listed); a type this pin does not
+//   know is refused.
 // - **Managed requirements** (`configRequirements/read`, read as sent): `null`, or only keys that
 //   restrict and still admit Finisher's settings (`requirementProblem`); anything that turns an
-//   approval off, a feature or a capability on, injects instructions, or is not known is
-//   `PROVIDER_VERSION {missing: "managedConfig", item}`.
-// - **Lists**: `skills/list`, `hooks/list`, `plugin/installed` and `app/installed` empty,
-//   `mcpServerStatus/list` ⊆ Finisher's servers (none today): else `isolation` naming the item.
+//   approval off, opens the sandbox, turns web search on against the role, turns an `off` feature
+//   on, injects instructions, or is not known is `PROVIDER_VERSION {missing: "managedConfig", item}`.
+// - **Skills and hooks** (`checkAgentRoots`): an entry whose path lies in an agent-writable root is
+//   `PROVIDER_VERSION {missing: "isolation", item: "agentLayer"}`; the user's own pass. 0.167.0
+//   loads skills from the workspace's `.agents/skills` even in an untrusted project, with no key
+//   to stop it (Task 0), and a workspace `.codex/hooks.json` may load under a trusted parent
+//   without showing as a layer (review B1).
 // - **Thread**: `thread/start`'s `approvalPolicy`, `approvalsReviewer`, `sandbox` and `cwd` are the
-//   plan's, and `instructionSources` is present and empty (`$CODEX_HOME/AGENTS.md` and the
-//   workspace's are sources otherwise).
+//   plan's (AM-8 per mode; a reviewer that is not the requested one is AM-11's refusal, with the
+//   fix naming `agents.codex.guardian`), and `modelProvider` is `openai` (Decision 11 as amended:
+//   the user's `model_provider` applies, and Codex reports tokens only).
 import type { FinError } from "@finisher/contracts";
+import { realpathSync } from "node:fs";
 import { posix, win32 } from "node:path";
 import { Effect } from "effect";
 import { finError } from "../../errors.ts";
 import { type EventGate, eventGate } from "../cli/gate.ts";
-import { ALLOWED_FEATURES, type CodexLaunch, codexPinFacts } from "./launch.ts";
+import { realCwd, within } from "../cli-paths.ts";
+import { type CodexLaunch, codexPinFacts, FEATURE_POLICY, featureOffFor, REVIEWER } from "./launch.ts";
+import { UnknownMember } from "./generated/protocol.ts";
 import type { CodexRpc, ResultOf } from "./rpc.ts";
 
 /** What one instance answered: the checked facts. `config` and `requirements` are as sent. */
@@ -53,22 +67,25 @@ export interface InstanceFacts {
   readonly config: unknown;
   /** `configRequirements/read` as sent (an unknown requirement must be seen to be refused). */
   readonly requirements: unknown;
+  /** `skills/list {cwds: [workspace], forceReload: true}`. */
   readonly skills: ResultOf<"skills/list">;
   readonly hooks: ResultOf<"hooks/list">;
-  readonly plugins: ResultOf<"plugin/installed">;
-  readonly mcpServers: ResultOf<"mcpServerStatus/list">;
-  readonly apps: ResultOf<"app/installed">;
   readonly thread: ResultOf<"thread/start">;
   /**
-   * The instance's `CODEX_HOME` (its `provider/`, from the sandbox environment); `initialize.codexHome`
-   * must be it, and the user config layer `<codexHome>/config.toml`. Compared as plain strings:
-   * a canonicalised path (macOS `/private/var/…`) would refuse falsely (Task 20 checks it).
+   * The instance's Codex home: a session's is the user's own (`finisherd`'s `CODEX_HOME`, else
+   * `$HOME/.codex`), resolved once (`cli-home.ts` `resolveCliHome`), and may be given as its
+   * spellings (`codexHomeSpellings`: as written and resolved); the probe's is the throwaway
+   * `$HOME/.codex` of its host directory. `initialize.codexHome` must be one of them, so the grant
+   * covers the home the binary uses. Compared as plain strings (Task 20 checks macOS's
+   * `/private/var/…` form).
    */
-  readonly codexHome: string;
+  readonly codexHome: string | readonly string[];
 }
 
-/** The MCP servers Finisher configures for Codex: none (`-c mcp_servers={}`, Decision 6). */
-export const FINISHER_MCP_SERVERS: ReadonlySet<string> = new Set();
+/** The spellings `initialize.codexHome` may take for a resolved home: as written, and resolved. */
+export function codexHomeSpellings(home: { readonly dir: string; readonly real: readonly string[] }): readonly string[] {
+  return [...new Set([home.dir, ...home.real.slice(0, 1)])];
+}
 
 /** `PROVIDER_VERSION {harness: codex, missing, …}`. */
 export function versionError(missing: string, message: string, extra: Record<string, unknown> = {}): FinError {
@@ -95,30 +112,25 @@ export function jsonEqual(a: unknown, b: unknown): boolean {
 /** `<originator>/<x.y.z…> (…)`: the Codex version `userAgent` names. */
 const USER_AGENT = /^[^/\s]+\/(\d+\.\d+\.\d+[^\s]*)\s/;
 
-/** The version and `CODEX_HOME` an `initialize` answer names. */
-export function checkInitialize(r: ResultOf<"initialize">, pinned: string, codexHome: string): FinError | null {
+/** The version and `CODEX_HOME` an `initialize` answer names (`codexHome`: the home's spellings). */
+export function checkInitialize(r: ResultOf<"initialize">, pinned: string, codexHome: string | readonly string[]): FinError | null {
   const m = USER_AGENT.exec(r.userAgent);
   if (m === null) return versionError("userAgent", "Codex's initialize names no version", { userAgent: label(r.userAgent) });
   if (m[1] !== pinned) return finError("PROVIDER_VERSION", `Codex ${m[1]} is not the pinned ${pinned}`, { harness: "codex", version: m[1], pinned }, "reinstall Finisher");
-  if (r.codexHome !== codexHome) return isolation("codexHome", "it runs on another CODEX_HOME than its own");
+  const homes: readonly string[] = typeof codexHome === "string" ? [codexHome] : codexHome;
+  if (!homes.includes(r.codexHome)) return isolation("codexHome", "it runs on another CODEX_HOME than its own");
   return null;
 }
 
 // ---- config/read ----
 
-/** Decision 4's `-c` keys and the effective value each must have (`web_search` is the role's). */
+/** Decision 4's `-c` keys (as amended) and the effective value each must have (`web_search` is the role's). */
 export function expectedConfig(plan: Pick<CodexLaunch, "tools">): ReadonlyArray<readonly [string, unknown]> {
   return [
-    ["cli_auth_credentials_store", "file"],
-    ["project_doc_max_bytes", 0],
-    ["project_doc_fallback_filenames", []],
     ["check_for_update_on_startup", false],
-    ["analytics.enabled", false],
-    ["history.persistence", "none"],
+    ["project_doc_max_bytes", 0],
     ["web_search", plan.tools.webSearch ? "live" : "disabled"],
     ["shell_environment_policy.inherit", "none"],
-    ["skills.bundled.enabled", false],
-    ["mcp_servers", {}],
     ["agents.enabled", false],
   ];
 }
@@ -153,11 +165,12 @@ const sessionFlags = (o: unknown): boolean => plain(o) && plain(o.name) && o.nam
 
 /** A feature's effective value is off: `false`, or a table with `enabled: false`. */
 const featureOff = (v: unknown): boolean => v === false || (plain(v) && v.enabled === false);
-/** Unset (`null`): the pin's default, which is off for every feature not in `ALLOWED_FEATURES` and not disabled (a disabled one is checked `false` above). */
-const featureUnset = (v: unknown): boolean => v === null;
+
+/** The config layer types 0.167.0 knows (`ConfigLayerSource`); another is refused (drift). */
+const LAYER_TYPES: ReadonlySet<string> = new Set(["packagedDefaults", "mdm", "system", "enterpriseManaged", "user", "project", "sessionFlags", "legacyManagedConfigTomlFromFile", "legacyManagedConfigTomlFromMdm"]);
 
 /** `config/read {includeLayers: true}` (as sent) against the plan. */
-export function checkConfig(raw: unknown, plan: Pick<CodexLaunch, "argv" | "tools" | "disabledFeatures">, codexHome: string): FinError | null {
+export function checkConfig(raw: unknown, plan: Pick<CodexLaunch, "argv" | "tools" | "disabledFeatures" | "startParams" | "mode">): FinError | null {
   if (!plain(raw) || !plain(raw.config)) return versionError("config", "Codex's config/read has no config");
   const { config } = raw;
   const origins = raw.origins;
@@ -174,36 +187,32 @@ export function checkConfig(raw: unknown, plan: Pick<CodexLaunch, "argv" | "tool
   const gotSet = at(config, "shell_environment_policy.set");
   if (set === undefined) return versionError("shellEnvironment", "the launch plan has no shell_environment_policy.set");
   if (!jsonEqual(gotSet, set)) return isolation("config:shell_environment_policy.set", "the shell environment is not the session's");
-  const forced = config.forced_login_method;
-  if (forced !== undefined && forced !== null) return isolation("config:forced_login_method", `forced_login_method is ${label(forced)}`);
-  // Decision 6: every `--disable F` off, from Finisher's flags; nothing on that Finisher did not name.
+  // Decision 6: every `--disable F` off, from Finisher's flags. A `default` row is the user's.
   const features = config.features;
   if (!plain(features)) return versionError("config.features", "Codex's config/read has no features");
   for (const f of plan.disabledFeatures) {
     if (!Object.hasOwn(features, f) || !featureOff(features[f])) return isolation(`feature:${f}`, `feature ${f} is not off`);
     if (!sessionFlags(origins[`features.${f}`]) && !sessionFlags(origins[`features.${f}.enabled`])) return isolation(`feature:${f}`, `feature ${f} is not off by Finisher's flags`);
   }
-  for (const [f, v] of Object.entries(features)) {
-    if (!featureOff(v) && !featureUnset(v) && !ALLOWED_FEATURES.has(f)) return isolation(`feature:${f}`, `feature ${f} is ${label(v)}, not off`);
+  // AM-10: in auto mode the guardian's rows stay on, whoever would turn them off.
+  if (plan.mode === "auto") {
+    for (const [f, policy] of Object.entries(FEATURE_POLICY)) {
+      if (policy === "reviewer" && Object.hasOwn(features, f) && featureOffFor(policy, { commands: plan.tools.commands, mode: plan.mode }) === false && featureOff(features[f])) {
+        return finError("PROVIDER_VERSION", `the Codex instance is not isolated: feature ${f} is off, which the guardian needs`, { harness: "codex", missing: "isolation", item: `feature:${f}` }, "remove the configuration that turns the guardian off, or set agents.codex.guardian to false to run Codex in manual mode");
+      }
+    }
   }
-  // Nothing from a file: every origin is a flag, the user layer is the empty throwaway one.
-  for (const [key, o] of Object.entries(origins)) {
-    if (!sessionFlags(o)) return isolation(`configOrigin:${key}`, `${key} comes from ${label(plain(o) && plain(o.name) ? o.name.type : o)}`);
-  }
-  const path = posix.isAbsolute(codexHome) ? posix : win32;
+  // The user's, the system's and a trusted project's layers apply; nothing the agent wrote does.
+  const roots = agentRoots(plan);
   for (const layer of raw.layers as unknown[]) {
     if (!plain(layer) || !plain(layer.name)) return versionError("configLayers", "a Codex config layer has no name");
     const type = layer.name.type;
-    const empty = plain(layer.config) && Object.keys(layer.config).length === 0;
-    if (type === "sessionFlags") continue;
     if (typeof layer.disabledReason === "string" && layer.disabledReason !== "") continue;
-    if (type === "user") {
-      if (layer.name.file !== path.join(codexHome, "config.toml")) return isolation("configLayer:user", `the user config is ${label(layer.name.file)}`);
-      if (!empty) return isolation("configLayer:user", "the user config is not empty");
-      continue;
-    }
-    if (type === "system" && empty) continue;
-    return isolation(`configLayer:${label(type)}`, `a ${label(type)} config layer${typeof layer.name.file === "string" ? ` (${label(layer.name.file)})` : ""} applies`);
+    if (typeof type !== "string" || !LAYER_TYPES.has(type)) return isolation(`configLayer:${label(type)}`, `a ${label(type)} config layer applies`);
+    if (type !== "project") continue;
+    const folder = layer.name.dotCodexFolder;
+    if (typeof folder !== "string") return versionError("configLayers", "a Codex project layer names no folder");
+    if (inAgentRoot(folder, roots)) return agentLayer("configLayer", folder, "a project configuration in the agent's own folders applies");
   }
   return null;
 }
@@ -211,9 +220,18 @@ export function checkConfig(raw: unknown, plan: Pick<CodexLaunch, "argv" | "tool
 // ---- configRequirements/read ----
 
 /** Requirement keys that only restrict: accepted while they still admit Finisher's setting. */
-type Rule = (v: unknown, plan: Pick<CodexLaunch, "startParams" | "tools">) => boolean;
-const admits = (want: (plan: Pick<CodexLaunch, "startParams" | "tools">) => unknown): Rule => (v, plan) => Array.isArray(v) && v.some((x) => jsonEqual(x, want(plan)));
+type Planned = Pick<CodexLaunch, "startParams" | "tools" | "mode">;
+type Rule = (v: unknown, plan: Planned) => boolean;
+const admits = (want: (plan: Planned) => unknown): Rule => (v, plan) => Array.isArray(v) && v.some((x) => jsonEqual(x, want(plan)));
+const strings = (v: unknown): boolean => v === null || v === undefined || (Array.isArray(v) && v.every((x) => typeof x === "string"));
+/** A switch on of `f` is the session's own when the row is on for this role and mode. */
+const keptOn = (f: string, plan: Planned): boolean => {
+  const policy = Object.hasOwn(FEATURE_POLICY, f) ? FEATURE_POLICY[f] : undefined;
+  return policy !== undefined && policy !== "off" && !featureOffFor(policy, { commands: plan.tools.commands, mode: plan.mode });
+};
 const offOnly: Rule = (v) => v === false;
+/** `CliAuthCredentialsStoreMode` of the 0.167.0 schema. */
+const CREDENTIAL_STORES: ReadonlySet<string> = new Set(["file", "keyring", "auto", "ephemeral"]);
 const REQUIREMENT_RULES: Readonly<Record<string, Rule>> = {
   allowedApprovalPolicies: admits((p) => p.startParams.approvalPolicy),
   allowedSandboxModes: admits((p) => p.startParams.sandbox),
@@ -222,25 +240,32 @@ const REQUIREMENT_RULES: Readonly<Record<string, Rule>> = {
   allowedLoginMethods: (v) => Array.isArray(v),
   allowedWindowsSandboxImplementations: (v) => Array.isArray(v),
   // Only switching a feature off; a required `true` is allowed only for one Finisher keeps on.
-  featureRequirements: (v) => plain(v) && Object.entries(v).every(([f, on]) => on === false || (on === true && ALLOWED_FEATURES.has(f))),
-  cliAuthCredentialsStore: (v) => v === "file",
+  // Switching a feature off, or on one the session keeps on anyway (a `default` row, a `role` or
+  // `reviewer` row its role and mode keep on); never one Finisher turns off.
+  featureRequirements: (v, plan) => plain(v) && Object.entries(v).every(([f, on]) => on === false || (on === true && keptOn(f, plan))),
+  // The guardian's managed rules (§3.1): admitted when they agree with the session's reviewer;
+  // `requiredOnModels` would force `auto_review` onto a manual session.
+  autoReview: (v, plan) => plain(v) && Object.keys(v).every((k) => k === "requiredOnModels" || k === "ignoreRules") && strings(v.requiredOnModels) && strings(v.ignoreRules) && (plan.mode === "auto" || !Array.isArray(v.requiredOnModels) || v.requiredOnModels.length === 0),
+  // The sign-in store is the user's (or their admin's) choice: Finisher names none. A store this
+  // pin does not know is drift (review 9R #3).
+  cliAuthCredentialsStore: (v) => typeof v === "string" && CREDENTIAL_STORES.has(v),
   checkForUpdateOnStartup: offOnly,
   allowLoginShell: offOnly,
   allowRemoteControl: offOnly,
   allowAppshots: offOnly,
   allowBrowserAndComputerUse: offOnly,
-  // `true` keeps managed hooks only: there are managed hooks to run.
-  allowManagedHooksOnly: offOnly,
+  // Keeps the user's own hooks out, leaving managed ones: hooks are the user's configuration now.
+  allowManagedHooksOnly: () => true,
 };
 
 /**
  * `configRequirements/read` (as sent): `null` when no requirement conflicts, else
  * `PROVIDER_VERSION {missing: "managedConfig", item}`. Every key not in `REQUIREMENT_RULES`
  * (`additionalDeveloperInstructions`, `models`, `modelProvider(s)`, `chatgptBaseUrl`,
- * `defaultPermissions`, `computerUse`, `browserUse`, `autoReview`, `otel`, `logDir`,
- * `sqliteHome`, … and any a re-pin adds) is refused when set: it adds or redirects something.
+ * `defaultPermissions`, `computerUse`, `browserUse`, `otel`, `logDir`, `sqliteHome`, … and any a
+ * re-pin adds) is refused when set: it adds or redirects something.
  */
-export function checkRequirements(raw: unknown, plan: Pick<CodexLaunch, "startParams" | "tools">): FinError | null {
+export function checkRequirements(raw: unknown, plan: Planned): FinError | null {
   if (!plain(raw)) return versionError("configRequirements", "Codex's configRequirements/read is not an object");
   const req = raw.requirements;
   if (req === null || req === undefined) return null;
@@ -254,73 +279,145 @@ export function checkRequirements(raw: unknown, plan: Pick<CodexLaunch, "startPa
   return null;
 }
 
-// ---- the lists ----
+// ---- the agent's own folders ----
 
-/** The five lists: nothing loaded that Finisher did not configure. */
-export function checkLists(f: Pick<InstanceFacts, "skills" | "hooks" | "plugins" | "mcpServers" | "apps">, mcp: ReadonlySet<string> = FINISHER_MCP_SERVERS): FinError | null {
-  const skill = f.skills.data.flatMap((e) => e.skills)[0];
-  if (skill !== undefined) return isolation(`skill:${skill.name}`, `the skill ${label(skill.name)} loads (${label(skill.path)})`);
-  const hook = f.hooks.data.flatMap((e) => e.hooks)[0] as { eventName?: unknown; sourcePath?: unknown } | undefined;
-  if (hook !== undefined) return isolation(`hook:${label(hook.eventName)}`, `a ${label(hook.eventName)} hook is installed (${label(hook.sourcePath)})`);
-  const market = f.plugins.marketplaces[0];
-  if (market !== undefined) {
-    const p = market.plugins[0];
-    return isolation(p === undefined ? `marketplace:${market.name}` : `plugin:${p.id}`, p === undefined ? `the plugin marketplace ${label(market.name)} is configured` : `the plugin ${label(p.id)} is installed`);
+/**
+ * The agent-writable roots of a plan (spec §8.6.2): the session workspace (`startParams.cwd`) and
+ * `workspace/shared/` beside it, each as written and resolved (the sandbox starts the CLI in the
+ * real path, macOS `/private/var/…`). The probe's host workspace has no `shared/`; naming it is
+ * harmless.
+ */
+export function agentRoots(plan: Pick<CodexLaunch, "startParams">): readonly string[] {
+  const cwd = plan.startParams.cwd;
+  if (typeof cwd !== "string" || cwd === "") return [];
+  const path = posix.isAbsolute(cwd) ? posix : win32;
+  const shared = path.join(path.dirname(cwd), "shared");
+  return [...new Set([cwd, shared, realCwd(cwd), realCwd(shared)])];
+}
+
+/**
+ * `p` lies in one of `roots`, as written or where it resolves (review 9R #1: a link outside the
+ * roots that leads into one is the agent's). A path that is not absolute cannot be placed, and one
+ * that cannot be resolved for another reason than being missing (nothing there loads) fails
+ * closed: both count as inside. Only `realpath` is called (allowed by the credential spy).
+ */
+function inAgentRoot(p: string, roots: readonly string[]): boolean {
+  if (!posix.isAbsolute(p) && !win32.isAbsolute(p)) return true;
+  if (roots.some((r) => within(p, r))) return true;
+  let real: string;
+  try {
+    real = realpathSync.native(p);
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code !== "ENOENT";
   }
-  const server = f.mcpServers.data.find((s) => !mcp.has(s.name));
-  if (server !== undefined) return isolation(`mcpServer:${server.name}`, `the MCP server ${label(server.name)} is configured`);
-  if (f.mcpServers.nextCursor !== undefined && f.mcpServers.nextCursor !== null) return isolation("mcpServer:more", "Codex lists more MCP servers");
-  const app = f.apps.apps[0];
-  if (app !== undefined) return isolation(`app:${app.id}`, `the app ${label(app.id)} is installed`);
+  return roots.some((r) => within(real, r));
+}
+
+const agentLayer = (kind: "skill" | "hook" | "configLayer", path: string, why: string, name?: string): FinError =>
+  versionError("isolation", `the Codex instance is not isolated: ${why} (${label(path)})`, { item: "agentLayer", kind, path: path.slice(0, 200), ...(name === undefined ? {} : { name: name.slice(0, 80) }) });
+
+/**
+ * `skills/list` and `hooks/list` against the agent-writable roots: an entry whose path lies in
+ * one is `PROVIDER_VERSION {missing: "isolation", item: "agentLayer", kind, path}`; the user's own
+ * skills and hooks (`~/.codex`, `~/.agents/skills`, `/etc/codex`, plugins) pass.
+ */
+export function checkAgentRoots(skills: Pick<ResultOf<"skills/list">, "data">, hooks: Pick<ResultOf<"hooks/list">, "data">, roots: readonly string[]): FinError | null {
+  for (const s of skills.data.flatMap((e) => e.skills)) {
+    if (inAgentRoot(s.path, roots)) return agentLayer("skill", s.path, `the skill ${label(s.name)} is in the agent's own folders`, s.name);
+  }
+  for (const h of hooks.data.flatMap((e) => e.hooks)) {
+    // A hook of a kind this pin does not know names no path that can be checked: fail closed.
+    if (h instanceof UnknownMember) return isolation(`hook:${h.name}`, `Codex lists a ${label(h.name)} hook this version does not describe`);
+    if (inAgentRoot(h.sourcePath, roots)) return agentLayer("hook", h.sourcePath, `a ${label(h.eventName)} hook is in the agent's own folders`);
+  }
   return null;
 }
 
 // ---- thread/start ----
 
-/** The sandbox policy `thread/start` answers for the plan's sandbox mode (Task 0: camelCase `readOnly`). */
-const sandboxMatches = (got: unknown, mode: unknown): boolean => {
+/**
+ * The sandbox policy `thread/start` answers for the plan's sandbox mode (Task 0: camelCase
+ * `readOnly`): the network off, and for `workspaceWrite` no writable root but the workspace
+ * itself (review B1: never `fin`'s socket folder).
+ */
+const sandboxMatches = (got: unknown, mode: unknown, roots: readonly string[]): boolean => {
   if (!plain(got)) return false;
   if (mode === "read-only") return got.type === "readOnly" && got.networkAccess !== true;
+  if (mode === "workspace-write") {
+    const listed = Array.isArray(got.writableRoots) ? got.writableRoots : [];
+    return got.type === "workspaceWrite" && got.networkAccess !== true && listed.every((r) => typeof r === "string" && roots.includes(r));
+  }
   if (mode === "danger-full-access") return got.type === "dangerFullAccess";
   return false;
 };
 
 /** `thread/start`'s answer against the plan's parameters. */
-export function checkThread(r: ResultOf<"thread/start">, plan: Pick<CodexLaunch, "startParams">): FinError | null {
+export function checkThread(r: ResultOf<"thread/start">, plan: Pick<CodexLaunch, "startParams" | "mode" | "codexSandbox">): FinError | null {
   const s = plan.startParams;
   const fallback = checkSandboxPlan(plan);
   if (fallback !== null) return fallback;
   const wrong = (field: string, got: unknown) => versionError(field, `Codex's thread runs with ${field} ${label(got)}, not Finisher's`, { item: field });
   if (!jsonEqual(r.approvalPolicy, s.approvalPolicy)) return wrong("approvalPolicy", r.approvalPolicy);
-  if (r.approvalsReviewer !== s.approvalsReviewer) return wrong("approvalsReviewer", r.approvalsReviewer);
-  if (!sandboxMatches(r.sandbox, s.sandbox)) return wrong("sandbox", r.sandbox);
+  if (r.approvalsReviewer !== s.approvalsReviewer) {
+    // AM-11 (Q3(a), owner, 2026-11-18): refused, never silently another mode.
+    const fix =
+      s.approvalsReviewer === "auto_review"
+        ? "Codex's automatic review is not available for this sign-in or configuration; set agents.codex.guardian to false to run Codex in manual mode"
+        : "remove the configuration that routes Codex's approvals to its automatic review";
+    return finError("PROVIDER_VERSION", `Codex's thread reviews approvals with ${label(r.approvalsReviewer)}, not ${label(s.approvalsReviewer)}`, { harness: "codex", missing: "isolation", item: "approvalsReviewer" }, fix);
+  }
+  // The workspace itself may be listed among the writable roots (it is one anyway).
+  if (!sandboxMatches(r.sandbox, s.sandbox, typeof s.cwd === "string" ? [s.cwd] : [])) return wrong("sandbox", r.sandbox);
   if (r.cwd !== s.cwd) return wrong("cwd", r.cwd);
-  if (r.instructionSources === undefined) return versionError("instructionSources", "Codex's thread/start names no instruction sources");
-  const source = r.instructionSources[0];
-  if (source !== undefined) return isolation(`instructions:${source}`, `${label(source)} is an instruction source`);
+  // TODO(owner O1): `instructionSources` is not checked: the user's `~/.codex/AGENTS.md` loads,
+  // the project's stays out through `project_doc_max_bytes=0` (checked in `checkConfig`).
+  if (r.modelProvider !== "openai") {
+    return finError(
+      "PROVIDER_AUTH",
+      "Codex is configured for a model provider other than OpenAI, which Finisher cannot price",
+      { harness: "codex", reason: "unsupportedProvider", provider: label(r.modelProvider) },
+      "remove model_provider from your Codex config.toml, or set it to openai",
+    );
+  }
   return null;
 }
 
 /**
- * Only `read-only` with `on-request` is accepted (Task 7 review): nothing unsigned proves Codex's
- * own exec tool off (`experimentalFeature/list` reports `unified_exec` enabled under `--disable`,
- * `config/read` reports it `false`), and under Decision 7's fallback (`danger-full-access` with a
- * granular policy) a command Codex ran itself would not be confined by Codex's sandbox.
- * TODO(7E Task 0 Step 3): once a signed-in run shows the model is not offered Codex's exec tool
- * (and patches still ask under the fallback), admit the fallback here.
+ * The service tier an instance's turns run on (Decision 11 as amended; priced in Task 13): the
+ * thread's `serviceTier`, else the effective `service_tier` of `config/read`, else `null` (the
+ * default). Finisher does not override the user's tier.
  */
-export function checkSandboxPlan(plan: Pick<CodexLaunch, "startParams">): FinError | null {
-  const s = plan.startParams;
-  if (s.sandbox === "read-only" && s.approvalPolicy === "on-request") return null;
-  return versionError("patchApproval", "Codex's fallback sandbox is not accepted: Finisher cannot yet prove Codex runs no command of its own", { reason: "unverifiedExec", sandbox: label(s.sandbox), approvalPolicy: label(s.approvalPolicy) });
+export function effectiveServiceTier(facts: Pick<InstanceFacts, "thread" | "config">): string | null {
+  if (typeof facts.thread.serviceTier === "string") return facts.thread.serviceTier;
+  const c = plain(facts.config) ? facts.config.config : undefined;
+  const tier = plain(c) ? c.service_tier : undefined;
+  return typeof tier === "string" ? tier : null;
 }
 
-/** A refused `thread/start`: `dynamicTools` when the pin does not take them (Decision 9). */
+/**
+ * The plan's reviewer, sandbox and approval policy are one of AM-8's (Task 9S, §3.1): the mode's
+ * own (`workspace-write` + `on-request` + `auto_review`; `read-only` + `untrusted` + `user`), or
+ * the fallback (`danger-full-access` + `untrusted`, the mode's reviewer) only where the probe
+ * recorded that Codex's own sandbox does not start or blocks `fin` (`plan.codexSandbox`). Anything
+ * else (`on-request` with full access lets every patch through unasked; `never` asks nobody) is
+ * `PROVIDER_VERSION {missing: "sandboxPlan"}`.
+ */
+export function checkSandboxPlan(plan: Pick<CodexLaunch, "startParams" | "mode" | "codexSandbox">): FinError | null {
+  const s = plan.startParams;
+  const reviewer = REVIEWER[plan.mode];
+  const own = plan.mode === "auto" ? s.sandbox === "workspace-write" && s.approvalPolicy === "on-request" : s.sandbox === "read-only" && s.approvalPolicy === "untrusted";
+  const fallback = s.sandbox === "danger-full-access" && s.approvalPolicy === "untrusted";
+  const proven = plan.codexSandbox === "unavailable" || plan.codexSandbox === "blocksFin";
+  if (s.approvalsReviewer === reviewer && (own || (fallback && proven))) return null;
+  const reason = fallback && !proven ? "unprovenFallback" : "notAm8";
+  return versionError("sandboxPlan", "Codex's thread parameters are not the ones Finisher plans for this mode", { reason, mode: plan.mode, sandbox: label(s.sandbox), approvalPolicy: label(s.approvalPolicy), approvalsReviewer: label(s.approvalsReviewer) });
+}
+
+/** A refused `thread/start` (Decision 9 as amended: no dynamic tool is declared since D2b). */
 export function threadStartRefused(e: FinError): FinError {
   const d = e.details as { reason?: unknown; rpcError?: { message?: unknown } } | null;
   if (e.code !== "PROVIDER_PROTOCOL" || d?.reason !== "rpcError") return e;
   const message = String(d.rpcError?.message ?? "");
-  if (/dynamic_?tools/i.test(message)) return versionError("dynamicTools", "this Codex does not take Finisher's shell tool (dynamic tools)", { rpcError: message.slice(0, 200) });
   return versionError("threadStart", "Codex refused Finisher's thread parameters", { rpcError: message.slice(0, 200) });
 }
 
@@ -334,9 +431,9 @@ export function checkInstance(facts: InstanceFacts, plan: CodexLaunch): FinError
   const pinned = codexPinFacts().version;
   return (
     checkInitialize(facts.initialize, pinned, facts.codexHome) ??
-    checkConfig(facts.config, plan, facts.codexHome) ??
+    checkConfig(facts.config, plan) ??
     checkRequirements(facts.requirements, plan) ??
-    checkLists(facts) ??
+    checkAgentRoots(facts.skills, facts.hooks, agentRoots(plan)) ??
     checkThread(facts.thread, plan)
   );
 }
@@ -345,40 +442,67 @@ export function checkInstance(facts: InstanceFacts, plan: CodexLaunch): FinError
 export type InstanceItem<E> = { readonly kind: "event"; readonly event: E } | { readonly kind: "facts"; readonly facts: InstanceFacts };
 
 /**
+ * One instance's gate (`cli/gate.ts`) with the mid-instance skills recheck: `recheckDue` is set by
+ * `skills/changed`, and `recheck` (TODO(7E Task 10): the session runs it before every
+ * `turn/start`, and as soon as `recheckDue` turns true) re-runs the agent-root check; a failure
+ * refuses the gate (later events drop; the caller kills the group).
+ */
+export interface CodexInstanceGate<E> extends EventGate<InstanceItem<E>> {
+  /** A `skills/changed` arrived since the last recheck. */
+  readonly recheckDue: boolean;
+  recheck(rpc: Pick<CodexRpc, "request">): Effect.Effect<void, FinError>;
+}
+
+/**
  * The gate of one instance: `push` each event (`{kind: "event"}`), `verify` the facts once
  * collected; nothing is forwarded before `checkInstance` passed, and a failure refuses (kill).
  */
-export function instanceGate<E extends { readonly method: string; readonly name?: string }>(plan: CodexLaunch): EventGate<InstanceItem<E>> {
+export function instanceGate<E extends { readonly method: string; readonly name?: string }>(plan: CodexLaunch): CodexInstanceGate<E> {
   const gate = eventGate<InstanceItem<E>>((item) => (item.kind === "facts" ? checkInstance(item.facts, plan) : versionError("instanceFacts", "an event was checked in place of the instance's facts")));
+  const roots = agentRoots(plan);
+  const cwds = typeof plan.startParams.cwd === "string" ? [plan.startParams.cwd] : [];
+  let due = false;
   return {
     get state() {
       return gate.state;
     },
-    // A skill planted mid-instance under `$CODEX_HOME/skills`: the pin announces it with
-    // `skills/changed` (not decoded: it arrives as `unknown`), so the checked `skills/list == []`
-    // no longer holds: refuse. A skill planted in the workspace's `.agents/skills` raises **no**
-    // notification on 0.167.0 (review, real binary: none within 4 s, `skills/list` stays cached
-    // at 0, `{forceReload: true}` lists it): `recheckSkills` before each turn covers that.
-    push: (item) => (item.kind === "event" && skillsChanged(item.event) ? gate.refuse(isolation("skills:changed", "a skill appeared while it ran")) : gate.push(item)),
+    get recheckDue() {
+      return due;
+    },
+    // A skill appeared or changed mid-instance (the user's own, or one the agent planted under a
+    // root the pin watches): the agent-root check runs again before the next turn. A skill
+    // planted in the workspace's `.agents/skills` raises **no** notification on 0.167.0 (review,
+    // real binary: none within 4 s, `skills/list` stays cached, `{forceReload: true}` lists it),
+    // so the recheck runs before every turn anyway.
+    push: (item) => {
+      if (item.kind === "event" && skillsChanged(item.event)) due = true;
+      return gate.push(item);
+    },
     verify: (item) => gate.verify(item),
     refuse: (e) => gate.refuse(e),
     withdraw: (m) => gate.withdraw(m),
     discard: () => gate.discard(),
+    recheck: (rpc) =>
+      Effect.suspend(() => {
+        due = false;
+        return recheckSkills(rpc, cwds, roots);
+      }).pipe(Effect.tapError((e) => Effect.sync(() => void gate.refuse(e)))),
   };
 }
 
 /**
- * Before each turn of an instance (TODO(7E Task 10): the session calls it ahead of every
- * `turn/start` and refuses the turn, killing the group, on a failure): `skills/list {cwds,
- * forceReload: true}` must still be empty, else `PROVIDER_VERSION {missing: "isolation", item:
- * "skill:<name>"}`. `forceReload` because the pin caches the list and a workspace skill planted
- * mid-instance raises no `skills/changed`. TODO(7E Task 0 Step 3): whether a later turn of the
- * same instance actually offers such a skill to the model (if never, this is defence in depth).
+ * The agent-root check of `skills/list {cwds, forceReload: true}` and `hooks/list {cwds}` (review
+ * 9R #2: a workspace hook may load under a trusted parent): an entry in an agent-writable root is
+ * `PROVIDER_VERSION {missing: "isolation", item: "agentLayer", kind}`. `forceReload` because the
+ * pin caches the list and a workspace skill planted mid-instance raises no `skills/changed`. TODO(7E Task 0 Step 3): whether a later turn of the same instance actually
+ * offers such a skill to the model (if never, this is defence in depth).
  */
-export function recheckSkills(rpc: Pick<CodexRpc, "request">, cwds: readonly string[]): Effect.Effect<void, FinError> {
-  return Effect.flatMap(rpc.request("skills/list", { cwds: [...cwds], forceReload: true }), (skills) => {
-    const skill = skills.data.flatMap((e) => e.skills)[0];
-    return skill === undefined ? Effect.void : Effect.fail(isolation(`skill:${skill.name}`, `the skill ${label(skill.name)} appeared (${label(skill.path)})`));
+export function recheckSkills(rpc: Pick<CodexRpc, "request">, cwds: readonly string[], roots: readonly string[]): Effect.Effect<void, FinError> {
+  return Effect.gen(function* () {
+    const skills = yield* rpc.request("skills/list", { cwds: [...cwds], forceReload: true });
+    const hooks = yield* rpc.request("hooks/list", { cwds: [...cwds] });
+    const e = checkAgentRoots(skills, hooks, roots);
+    if (e !== null) return yield* Effect.fail(e);
   });
 }
 

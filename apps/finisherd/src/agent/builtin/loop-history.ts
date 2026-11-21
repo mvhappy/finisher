@@ -18,10 +18,19 @@
 // its trigger: a prompt, an idle steer, held steers); later ones in the run are steers. Hooks'
 // context (7F Decision 16) is joined back: the `hookContext` notices of a run before its first
 // `userMessage`, as the block after its text, and a steer of context (`trigger: "hook"`) as a steer.
-import type { Node } from "@finisher/contracts";
-import { hookContextBlock } from "../hook-context.ts";
+import type { ClientContext, Node } from "@finisher/contracts";
+import { clientContextBlock } from "../client-context.ts";
+import { type HookContextItem, hookContextBlock } from "../hook-context.ts";
 import { summaryMessage } from "./compact.ts";
-import type { ModelMessage, ToolCall } from "./request.ts";
+import type { ImageRef, ModelMessage, ToolCall, ToolImages } from "./request.ts";
+
+/** A `hookContext` notice's item as written (`texts` kept only when it is a list of strings). */
+function contextItem(v: unknown): HookContextItem | undefined {
+  const h = v as { event?: unknown; hooks?: unknown; text?: unknown; texts?: unknown } | undefined;
+  if (typeof h?.text !== "string") return undefined;
+  const strings = (x: unknown): x is string[] => Array.isArray(x) && x.every((y) => typeof y === "string");
+  return { event: (typeof h.event === "string" ? h.event : "") as HookContextItem["event"], hooks: strings(h.hooks) ? h.hooks : [], text: h.text, ...(strings(h.texts) ? { texts: h.texts } : {}) };
+}
 
 export interface CutLimits {
   readonly resultBytes: number;
@@ -52,7 +61,11 @@ export function boundOutput(output: unknown, max: number): unknown {
   return { truncated: true, bytes, head: Buffer.from(text, "utf8").subarray(0, max).toString("utf8") };
 }
 
-type Slot = { readonly call: ToolCall; readonly index?: number; readonly content?: string };
+/**
+ * One call of a reply: `content` when the loop answered it itself, else `result` once its
+ * `toolResult` is read (#334: bound to this call, by its stored `callId`, not by provider id).
+ */
+type Slot = { readonly call: ToolCall; readonly callId?: string; readonly index?: number; readonly content?: string; result?: string; images?: ToolImages };
 interface Reply {
   /** The run whose model call this is. */
   readonly run: string;
@@ -61,8 +74,24 @@ interface Reply {
   reasoning?: unknown[];
 }
 
-/** The conversation of a session's nodes (user prompts, replies, tool calls and results). */
-export function historyFromNodes(nodes: ReadonlyArray<Node>, limits: CutLimits): ModelMessage[] {
+/** A `toolImages` notice's frames as written (arch D52), or undefined when it is not one. */
+function imagesOf(v: unknown): { providerId: string; images: ToolImages } | undefined {
+  const t = v as { providerId?: unknown; label?: unknown; images?: unknown } | undefined;
+  if (typeof t?.providerId !== "string" || typeof t.label !== "string" || !Array.isArray(t.images)) return undefined;
+  const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : 0);
+  const refs: ImageRef[] = t.images.flatMap((r) => {
+    const i = r as Record<string, unknown> | null;
+    return i !== null && typeof i.file === "string" && typeof i.hash === "string" ? [{ n: num(i.n), file: i.file, width: num(i.width), height: num(i.height), bytes: num(i.bytes), hash: i.hash }] : [];
+  });
+  return { providerId: t.providerId, images: { label: t.label, refs } };
+}
+
+/**
+ * The conversation of a session's nodes (user prompts, replies, tool calls and results). With
+ * `images` (a model that takes them), a result's frames come back from its `toolImages` notice
+ * as references; without, results are text only.
+ */
+export function historyFromNodes(nodes: ReadonlyArray<Node>, limits: CutLimits, opts: { readonly images?: boolean } = {}): ModelMessage[] {
   const out: ModelMessage[] = [];
   /** The run of each message of `out` (`""`: a summary, of no run). */
   const runs: string[] = [];
@@ -71,10 +100,9 @@ export function historyFromNodes(nodes: ReadonlyArray<Node>, limits: CutLimits):
     runs.push(run);
   };
   let run = "";
-  const results = new Map<string, string>();
   const steers: string[] = [];
   /** `hookContext` texts of the run whose first message is still to come. */
-  const context: { run: string; text: string }[] = [];
+  const context: { run: string; item: HookContextItem }[] = [];
   /** Runs whose first `userMessage` (the turn's text) was read. */
   const opened = new Set<string>();
   let reply: Reply | null = null;
@@ -98,6 +126,14 @@ export function historyFromNodes(nodes: ReadonlyArray<Node>, limits: CutLimits):
     const r = reply as Reply | null;
     return r !== null && (r.text !== undefined || r.slots.length > 0);
   };
+  /** The newest slot of the reply being read, then of the replies still to be written, that `match` takes. */
+  const newest = (match: (s: Slot, r: Reply) => boolean): Slot | undefined => {
+    for (const r of [reply as Reply | null, ...[...pending].reverse()]) {
+      if (r === null) continue;
+      for (let i = r.slots.length - 1; i >= 0; i--) if (match(r.slots[i]!, r)) return r.slots[i];
+    }
+    return undefined;
+  };
   const write = () => {
     for (const r of pending) {
       // The calls in reply order: the locally answered at their index, the announced around them.
@@ -116,7 +152,9 @@ export function historyFromNodes(nodes: ReadonlyArray<Node>, limits: CutLimits):
         ...(calls.length === 0 ? {} : { toolCalls: calls.map((s) => s.call) }),
         ...(r.reasoning === undefined ? {} : { reasoning: r.reasoning }),
       }, r.run);
-      for (const s of calls) put({ role: "tool", toolCallId: s.call.id, content: s.content ?? results.get(s.call.id) ?? INTERRUPTED_RESULT }, r.run);
+      for (const s of calls) {
+        put({ role: "tool", toolCallId: s.call.id, content: s.content ?? s.result ?? INTERRUPTED_RESULT, ...(s.images === undefined ? {} : { images: s.images }) }, r.run);
+      }
     }
     pending = [];
   };
@@ -126,7 +164,9 @@ export function historyFromNodes(nodes: ReadonlyArray<Node>, limits: CutLimits):
     const p = (n.payload ?? {}) as Record<string, unknown>;
     switch (n.kind) {
       case "userMessage": {
-        const text = typeof p.text === "string" ? p.text : "";
+        // The editor's state the message was sent with (#319), right after its text, as the provider got it.
+        const client = clientContextBlock(p.clientContext as ClientContext | undefined);
+        const text = (typeof p.text === "string" ? p.text : "") + (client === "" ? "" : `\n\n${client}`);
         if (opened.has(run) && (p.trigger === "steer" || p.trigger === "hook")) {
           // A steer enters the conversation where the loop took it (`steersTaken`).
           steers.push(text);
@@ -135,7 +175,8 @@ export function historyFromNodes(nodes: ReadonlyArray<Node>, limits: CutLimits):
         flush();
         write();
         opened.add(run);
-        const own = context.splice(0).filter((c) => c.run === run).map((c) => c.text);
+        const own = context.splice(0).filter((c) => c.run === run).map((c) => c.item);
+        // Then hooks' context, as the provider got it.
         const suffix = own.length === 0 ? "" : `\n\n${hookContextBlock(own)}`;
         put({ role: "user", content: [{ type: "text", text: text + suffix }] }, run);
         break;
@@ -144,8 +185,14 @@ export function historyFromNodes(nodes: ReadonlyArray<Node>, limits: CutLimits):
         flush();
         break;
       case "notice": {
-        const hook = p.hookContext as { text?: unknown } | undefined;
-        if (typeof hook?.text === "string") context.push({ run, text: hook.text });
+        // A result's frames belong to its own call: the newest one with the id (a later reply may reuse it).
+        const shown = opts.images === true ? imagesOf(p.toolImages) : undefined;
+        if (shown !== undefined) {
+          const slot = newest((x) => x.call.id === shown.providerId);
+          if (slot !== undefined) slot.images = shown.images;
+        }
+        const item = contextItem(p.hookContext);
+        if (item !== undefined) context.push({ run, item });
         const taken = (p.steersTaken as { count?: unknown } | undefined)?.count;
         if (typeof taken === "number" && taken > 0) {
           flush();
@@ -171,12 +218,19 @@ export function historyFromNodes(nodes: ReadonlyArray<Node>, limits: CutLimits):
       }
       case "toolCall":
         if (n.providerId === undefined) break;
-        open().slots.push({ call: { id: n.providerId, name: typeof p.tool === "string" ? p.tool : "fin", arguments: p.input === undefined ? "{}" : (JSON.stringify(p.input) ?? "null") } });
+        open().slots.push({ call: { id: n.providerId, name: typeof p.tool === "string" ? p.tool : "fin", arguments: p.input === undefined ? "{}" : (JSON.stringify(p.input) ?? "null") }, ...(n.callId === undefined ? {} : { callId: n.callId }) });
         break;
       case "toolResult": {
         if (n.providerId === undefined) break;
         const body = n.payload === undefined ? `[the result is stored as ${n.blobRef ?? "a blob"}]` : renderResult(n.providerId, { ok: p.ok !== false, output: p.output }, limits);
-        results.set(n.providerId, body);
+        // Its own call: the one stored with its call id; without one (either side), the newest
+        // unanswered call of the id in its run. A result no call takes is left out.
+        const id = n.providerId;
+        const callId = n.callId;
+        const slot =
+          (callId === undefined ? undefined : newest((x) => x.callId === callId)) ??
+          newest((x, r) => x.call.id === id && r.run === n.runId && x.content === undefined && x.result === undefined && (callId === undefined || x.callId === undefined));
+        if (slot !== undefined) slot.result = body;
         break;
       }
       case "summary": {

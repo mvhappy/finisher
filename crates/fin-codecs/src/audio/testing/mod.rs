@@ -36,3 +36,14 @@ pub(crate) fn int_be(x: f32, bits: u32, out: &mut Vec<u8>) {
     let v = to_int(x, bits).to_be_bytes();
     out.extend_from_slice(&v[4 - bits as usize / 8..]);
 }
+
+/// An HE-AAC (SBR) encoder from AudioToolbox (macOS), for decode fixtures only: Finisher
+/// encodes AAC-LC alone, so this never goes through `open_audio_encoder` (6C Task 15's
+/// `toolbox_he_aac_decodes`). Its packets hold 2,048 samples at `cfg.rate`.
+#[cfg(target_os = "macos")]
+pub fn toolbox_he_aac(
+    cfg: &crate::audio::AudioEncoderConfig,
+) -> Result<Box<dyn crate::audio::AudioEncoder>, fin_core::CoreError> {
+    use crate::audio::os::toolbox::{Object, ToolboxAacEncoder};
+    Ok(Box::new(ToolboxAacEncoder::open(cfg, Object::He)?))
+}

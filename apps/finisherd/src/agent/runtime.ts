@@ -23,15 +23,18 @@
 //   Task 10's (`RuntimeJournal`); the built-in tools are 8b's (`ToolExecutor`).
 // - Hooks (7F Task 6, `hooks/session.ts`, `hook-context.ts`): `UserPrompt`, `SessionStart`, `SessionEnd`, context.
 import type { AgentWarning, Approval, ApprovalDecision, ChildResult, FinError, Principal, Run, RunTrigger, Session, WatchItem } from "@finisher/contracts";
-import { Cause, Effect, Exit, Option, type Stream } from "effect";
+import { Effect, Exit, type Stream } from "effect";
 import type { CallMeta } from "../diagnostics.ts";
 import { finError, toFinError } from "../errors.ts";
 import { DEFAULT_BUDGET } from "./budget.ts";
+import { cardRefusal, raiseWithRoom } from "./budget-card.ts";
 import { childCarve } from "./carve.ts";
 import { interruptReason, resumeDenied, resumePrompt } from "./child-resume.ts";
 import { CommandOrder, HookContexts, type HookContextItem, type Prompted } from "./hook-context.ts";
 import { AgentCoreTag } from "./core.ts";
 import { openSession, registryBranchOps } from "./credentials.ts";
+import { attempt, type BudgetRaise, exitOf, principalRef } from "./runtime-util.ts";
+import { approvalNode, reviewNotice, sandboxViolationNotice, sandboxWarningNotice, steerNode, userMessageNode } from "./runtime-nodes.ts";
 import { type RuntimeDeps, RuntimeEngine, STOP_GRACE_MS } from "./runtime-engine.ts";
 import { budgetError, harnessUnknown, pricingUnknown, type StartRequest } from "./runtime-deps.ts";
 import { call, closeLive, type Live } from "./runtime-live.ts";
@@ -42,32 +45,14 @@ import { DEFAULT_LIMITS } from "./settings.ts";
 import type { Appended, Applied, NewNode, Recovery } from "./store.ts";
 import { type ChildOpen, Subagents } from "./subagents.ts";
 import { conversationOps, type RollbackResult, type Rollbacks } from "./rollback.ts";
-import { agentWarnings } from "./warnings.ts";
+import { sessionWarnings } from "./warnings.ts";
 
 export type { RuntimeDeps } from "./runtime-engine.ts";
-
-/** What an `allow` on a `budget` approval adds (Decision 21). */
-export interface BudgetRaise {
-  readonly tokens?: number;
-  readonly moneyMicros?: number;
-  readonly wallMs?: number;
-}
+export type { BudgetRaise } from "./runtime-util.ts";
 
 const HOUR_MS = 3_600_000;
 /** How often the wall-clock budget of a running session is checked. */
 const BUDGET_CHECK_MS = 5_000;
-
-const attempt = <A>(f: () => Promise<A>): Effect.Effect<A, FinError> => Effect.tryPromise({ try: f, catch: toFinError });
-
-const principalRef = (p: Principal) => `${p.kind}:${p.id}`;
-
-/** Runs `e`, rejecting with its `FinError` (not a fiber failure). */
-async function exitOf<A>(e: Effect.Effect<A, FinError>): Promise<A> {
-  const exit = await Effect.runPromiseExit(e);
-  if (Exit.isSuccess(exit)) return exit.value;
-  const err = Cause.findErrorOption(exit.cause);
-  throw Option.isSome(err) ? err.value : Cause.squash(exit.cause);
-}
 
 /** The runtime over the server's `AgentCore` (Task 12 builds it in `main.ts`, after the core). */
 /** The runtime's deps: the engine's, and the rollbacks (7B Task 8, `rollback.ts`). */
@@ -130,7 +115,7 @@ export class Runtime extends RuntimeEngine {
     // A session's review request is a `notice` in its active run (7B Task 11); the run goes on.
     this.core.reviewLink.onBranchReady(({ sessionId, branch, headSeq, reviewId }) => {
       const runId = reviewId === undefined ? null : this.store.activeRun(sessionId);
-      if (runId !== null) this.background(sessionId, "a review notice", () => this.append({ sessionId, runId, kind: "notice", payload: { review: { itemId: reviewId, branch, headSeq } } }).then(() => {}));
+      if (runId !== null) this.background(sessionId, "a review notice", () => this.append(reviewNotice(sessionId, runId, { itemId: reviewId, branch, headSeq })).then(() => {}));
     });
   }
 
@@ -234,7 +219,7 @@ export class Runtime extends RuntimeEngine {
     return attempt(async () => {
       this.#guard();
       const plan = await this.deps.planner.plan(req, by, parent);
-      const child: ChildOpen | undefined = parent === undefined ? undefined : this.subagents.childOf(parent);
+      const child: ChildOpen | undefined = parent === undefined ? undefined : this.subagents.childOf(parent, { coWriter: req.coWriter === true, mode: plan.mode });
       // A child's budget is carved from its parent's remaining (7B Decision 22, `carve.ts`); the
       // parent's `Budget` puts its limits in the ledger first. Re-checked as the child is recorded.
       if (parent !== undefined) this.budget(parent);
@@ -254,6 +239,7 @@ export class Runtime extends RuntimeEngine {
       const ops = registryBranchOps(this.deps.registry, meta, {
         archived: (p, b) => link.archived(p, b, principalRef(by)),
         underReview: (p, b) => link.underReview(p, b),
+        underPolicy: (p, f) => link.underPolicy(p, f),
         reviewedHead: (p, b) => link.reviewedHead(p, b),
       });
       const opened = await exitOf(
@@ -292,7 +278,7 @@ export class Runtime extends RuntimeEngine {
         if (child !== undefined) await this.subagents.adopt(child.parent, id);
         await this.deps.hooks?.sessionStart(this.session(id), by, pre);
         const run = req.prompt === undefined ? undefined : await this.promptIn(id, req.prompt, "prompt", req.attachments);
-        return { session: this.session(id), ...(run === undefined ? {} : { run }), warnings: agentWarnings() };
+        return { session: this.session(id), ...(run === undefined ? {} : { run }), warnings: [...sessionWarnings(this.lives.get(id)?.sandbox), ...(this.deps.startWarnings?.(plan.harness) ?? [])] };
       });
     });
   }
@@ -333,16 +319,14 @@ export class Runtime extends RuntimeEngine {
 
   protected async promptIn(sessionId: string, text: string, trigger: RunTrigger & ("prompt" | "steer"), attachments?: ReadonlyArray<unknown>, context?: HookContextItem): Promise<Run> {
     const s = this.session(sessionId);
-    const b = this.budget(s);
-    if (s.status === "idle") {
-      const { stop } = b.check();
-      if (stop) throw budgetError(stop);
-    }
+    const stop = s.status === "idle" ? this.budget(s).check().stop : null;
+    const refused = cardRefusal(s, this.store, this.budget(s), this.hub, this.clock.now()) ?? (stop === null ? null : budgetError(stop));
+    if (refused !== null) throw refused;
     const head = await this.#head(s.projectId, s.rootBranch ?? s.base.branch);
     const { run } = this.store.startRun(sessionId, { trigger, ...(head === undefined ? {} : { headAtStart: head }) });
     this.publishStatus(this.session(sessionId), run.id);
     const suffix = await this.#contexts.open(sessionId, run.id, context);
-    await this.append({ sessionId, runId: run.id, kind: "userMessage", payload: { text, trigger, ...(attachments?.length ? { attachments } : {}) } });
+    await this.append(userMessageNode(sessionId, run.id, text, trigger, attachments));
     // Its turn, or over the server's live limit a wait for a slot (7B Decision 19, `live-limits.ts`).
     await this.#limits.enter(s, run.id, text + suffix);
     return this.store.run(run.id)!;
@@ -352,20 +336,20 @@ export class Runtime extends RuntimeEngine {
     return this.deps.sandboxes?.open(s, (v) =>
       this.background(v.sessionId, "a sandbox violation", async () => {
         const runId = this.store.activeRun(v.sessionId);
-        if (runId !== null) await this.append({ sessionId: v.sessionId, runId, kind: "notice", payload: { sandboxViolation: { op: v.op, profile: v.profile, rootKind: v.rootKind } } });
+        if (runId !== null) await this.append(sandboxViolationNotice(v.sessionId, runId, v));
       }),
     );
   }
 
   /**
    * Once per opened instance of a sandboxed session: a `notice` per persistent warning of the
-   * `agent` profile (F2: `SANDBOX_DISABLED`, spec §8.9), so a person sees it on the session.
+   * `agent` profile (F2, spec §8.9) and of its own sandbox (O5), so a person sees it on the session.
    */
   async #sandboxNotices(live: Live, runId: string): Promise<void> {
     if (live.sandbox === undefined || live.noticed) return;
     live.noticed = true;
-    for (const w of agentWarnings()) {
-      await this.append({ sessionId: live.sessionId, runId, kind: "notice", payload: { sandbox: { code: w.code, ...w.details } } });
+    for (const w of sessionWarnings(live.sandbox)) {
+      await this.append(sandboxWarningNotice(live.sessionId, runId, w));
     }
   }
 
@@ -400,7 +384,7 @@ export class Runtime extends RuntimeEngine {
             live.held.push(text);
             return this.#contexts.deliverThen(sessionId, context, { queued: true });
           }
-          const { node } = await this.append({ sessionId, runId: live.runId, kind: "userMessage", payload: { text, trigger: "steer" } });
+          const { node } = await this.append(steerNode(sessionId, live.runId, text));
           const err = await call(live.provider.steer({ text, nodeId: node.id, at: node.createdAt }));
           if (err) throw err;
           return this.#contexts.deliverThen(sessionId, context, { queued: false });
@@ -449,7 +433,7 @@ export class Runtime extends RuntimeEngine {
    * `agent.session.resume`: `interrupted` → `idle` with the credential's expiry refreshed; the
    * provider reopens with its resume reference at the next run, which `prompt` starts at once
    * (`resendReturned`: the texts the last run handed back). An agent resumes only a child it
-   * interrupted itself (`child-resume.ts`, checked again here under the session's lock).
+   * interrupted itself (`child-resume.ts`, checked again here under the lock); none past an open budget card (`budget-card.ts`).
    */
   resume(sessionId: string, by: Principal, given?: string, resendReturned = false): Effect.Effect<{ session: Session; run?: Run }, FinError> {
     return attempt(() => {
@@ -461,7 +445,8 @@ export class Runtime extends RuntimeEngine {
         return prompt === undefined ? undefined : { by, text: prompt, origin: "prompt" as const };
       };
       return this.#command(sessionId, async (context) => {
-        const denied = resumeDenied(this.session(sessionId), by);
+        const s = this.session(sessionId);
+        const denied = resumeDenied(s, by) ?? cardRefusal(s, this.store, this.budget(s), this.hub, this.clock.now());
         if (denied !== null) throw denied;
         await this.#refresh(this.session(sessionId));
         await this.apply(sessionId, { kind: "resumed" });
@@ -510,7 +495,7 @@ export class Runtime extends RuntimeEngine {
 
   /**
    * `agent.approval.answer` (Decision 21; console `agent approve`), by kind: a `budget` `allow`
-   * raises the limits by `add`, marks the approval used and resumes the session; a `provider`
+   * raises the limits by `add` (refused when that leaves no room), marks it used and resumes; a `provider`
    * answer goes back to the waiting request; a `rule` answer is recorded (its grant, 7B).
    */
   approve(approvalId: string, decision: ApprovalDecision, add: BudgetRaise, by: Principal): Effect.Effect<{ approval: Approval; session: Session }, FinError> {
@@ -535,7 +520,7 @@ export class Runtime extends RuntimeEngine {
             throw e;
           }
           if (b !== undefined) {
-            b.raiseAll({ tokens: add.tokens, money: add.moneyMicros, wallMs: add.wallMs });
+            raiseWithRoom(found, b, add, this.clock.now());
             this.store.consumeApproval(approvalId);
           }
           return { answered };
@@ -563,7 +548,7 @@ export class Runtime extends RuntimeEngine {
   /** A card the chain opened (7B Task 4, `approvals.ts`): its `approval` node in the active run, then the watchers. */
   async approvalOpened(s: Session, a: Approval, node: Record<string, unknown>): Promise<void> {
     const runId = this.store.activeRun(s.id);
-    if (runId !== null) await this.append({ sessionId: s.id, runId, kind: "approval", payload: node });
+    if (runId !== null) await this.append(approvalNode(s.id, runId, node));
     this.publish(s.id, { type: "approvalOpened", approval: a });
     this.publishStatus(s, runId);
   }
@@ -586,6 +571,11 @@ export class Runtime extends RuntimeEngine {
   /** Every node: a `steerReturned` notice without its hook context, held again (`HookContexts.returned`). */
   protected override append(n: NewNode): Promise<Appended> {
     return super.append(this.#contexts.returned(n));
+  }
+
+  /** `fin note` (7G Task 7): a node stored and published to `agent.watch` like the others. */
+  appendNote(n: NewNode): Promise<Appended> {
+    return this.append(n);
   }
 
   /** `agent.watch`: the stored nodes from `fromSeq`, the status, then live items until `ended`. */

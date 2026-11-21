@@ -68,7 +68,7 @@ impl Backend for Rejecting {
 fn landed(tx_id: &str) -> CommittedTx {
     serde_json::from_value(json!({
         "rev": 2,
-        "tx": { "txId": tx_id, "author": "fin", "branch": "main", "baseRev": 1, "schemaVersion": 2,
+        "tx": { "txId": tx_id, "author": author(), "branch": "main", "baseRev": 1, "schemaVersion": 2,
                 "ops": [{ "op": "item.delete", "item": "c9", "mode": "ripple" }] },
         "bindings": {},
         "diff": { "changes": [], "shifts": [] },
@@ -163,6 +163,82 @@ fn a_retry_with_an_idem_key_is_answered_by_tx_get() {
     assert_eq!(
         *backend.sent.borrow(),
         Some(json!({ "incarnation": "g1", "n": 0 }))
+    );
+}
+
+/// `tx.get` finds the key on `b2` ("feature"); the default moved back to main since.
+struct Moved(Rejecting);
+
+impl Backend for Moved {
+    fn snapshot(&self, branch: &str) -> Result<Snapshot, CoreError> {
+        self.0.snapshot(branch)
+    }
+    fn commit(&self, tx: &Tx, generation: Option<&Value>) -> Result<CommittedTx, CoreError> {
+        self.0.commit(tx, generation)
+    }
+    fn tx_get(&self, tx_id: &str) -> Result<TxLookup, CoreError> {
+        let mut c = landed(tx_id);
+        c.tx.branch = "b2".into();
+        Ok(TxLookup::Committed(Box::new(c)))
+    }
+    fn project_call(&self, tag: &str, _payload: Value) -> Result<Value, CoreError> {
+        assert_eq!(tag, "branch.list");
+        Ok(json!({ "branches": [
+            { "id": "main", "name": "main", "display": "main", "state": "live" },
+            { "id": "b2", "name": "feature", "display": "feature", "state": "live" },
+        ] }))
+    }
+    fn rebuild(&self) -> Result<(Value, bool), CoreError> {
+        self.0.rebuild()
+    }
+    fn probe(&self, path: &Path) -> Result<Probed, CoreError> {
+        self.0.probe(path)
+    }
+    fn create_project(
+        &self,
+        d: &Path,
+        n: &str,
+        r: Rational,
+        k: Option<&str>,
+    ) -> Result<Value, CoreError> {
+        self.0.create_project(d, n, r, k)
+    }
+    fn open_project(&self, d: &Path, relocate: bool) -> Result<Value, CoreError> {
+        self.0.open_project(d, relocate)
+    }
+}
+
+/// D3 (NODE-7 review): a key committed on another branch (the default moved; it is not
+/// hashed) is `IDEM_KEY_REUSED`, as in the store; nothing is sent.
+#[test]
+fn a_keyed_retry_on_another_branch_is_idem_key_reused() {
+    let backend = Moved(rejecting(CoreError::new("CONFLICT", "unused")));
+    let globals = Globals {
+        idem_key: Some("k".into()),
+        ..Globals::default()
+    };
+    let step = || {
+        Write::ClipDelete(clip::DeleteArgs {
+            clip: "c9".into(),
+            mode: None,
+        })
+    };
+    let e = write(&backend, &globals, step()).unwrap_err();
+    assert_eq!(e.code, "IDEM_KEY_REUSED", "{e:?}");
+    assert_eq!(
+        e.details,
+        json!({ "txId": "k", "rev": 2, "branch": "b2", "requestedBranch": "main" })
+    );
+    assert!(e.fix.unwrap().contains("new --idem-key"));
+    assert!(backend.0.sent.borrow().is_none(), "never sent");
+    let on_feature = Globals {
+        branch: Some("feature".into()),
+        ..globals.clone()
+    };
+    let doc = write(&backend, &on_feature, step()).unwrap();
+    assert_eq!(
+        (doc["rev"].clone(), doc["txId"].clone()),
+        (json!(2), json!("k"))
     );
 }
 
@@ -336,6 +412,7 @@ fn args_hash_uses_the_canonical_media_path() {
     let add = |p: &Path| {
         input(&Write::AssetAdd(asset::AddArgs {
             path: p.display().to_string(),
+            matte: false,
         }))
     };
     let direct = add(&media.join("a.mov"));
@@ -356,7 +433,18 @@ fn args_hash_uses_the_canonical_media_path() {
     }
     // A missing file still hashes (by its absolute path).
     let missing = add(&media.join("gone.mov"));
-    assert_ne!(args_hash(&[direct]), args_hash(&[missing]));
+    assert_ne!(
+        args_hash(std::slice::from_ref(&direct)),
+        args_hash(&[missing])
+    );
+    // `--matte` (plan 6D Task 4) is another command input; without it the input is as before.
+    let matte = input(&Write::AssetAdd(asset::AddArgs {
+        path: media.join("a.mov").display().to_string(),
+        matte: true,
+    }));
+    assert_eq!(matte["args"]["matte"], true);
+    assert!(direct["args"].get("matte").is_none());
+    assert_ne!(args_hash(&[direct]), args_hash(&[matte]));
 }
 
 /// Decision 7: the `argsHash` of a 4B `fin clip insert|trim|delete` is unchanged, so a retry
@@ -370,8 +458,8 @@ fn args_hash_of_4b_inputs_is_unchanged() {
     let pinned = expected["argsHashes"].as_array().unwrap();
     assert_eq!(pinned.len(), 3);
     for case in pinned {
-        let args = case["args"].clone();
-        let step = batch_step(case["cmd"].as_str().unwrap(), args).unwrap();
+        let cmd = case["cmd"].as_str().unwrap();
+        let step = lines::parse(1, cmd, &case["args"], None).unwrap().step;
         assert_eq!(
             input(&step),
             json!({ "cmd": case["cmd"], "args": case["args"] })
@@ -431,12 +519,8 @@ fn committed_echo_finds_the_clip_by_placeholder() {
     };
     let mut single = json!({ "at": "0", "in": "1", "duration": "2", "out": "3" });
     let clip = json!({ "cmd": "clip.insert", "args": { "noAudio": true } });
-    echo::from_commit(
-        &mut single,
-        std::slice::from_ref(&clip),
-        &committed(&ops),
-        None,
-    );
+    let (inputs, all) = (std::slice::from_ref(&clip), [Some(0); 4]);
+    echo::from_commit(&mut single, inputs, &committed(&ops), None, &all);
     assert_eq!(
         single,
         json!({ "at": "7", "in": "1", "duration": "2", "out": "3",
@@ -454,7 +538,8 @@ fn committed_echo_finds_the_clip_by_placeholder() {
     ]);
     let asset = json!({ "cmd": "asset.add", "args": {} });
     let inputs = [asset, clip.clone(), clip];
-    echo::from_commit(&mut batch, &inputs, &committed(&ops), None);
+    let owner = super::echo_owner::derive(&ops, &inputs);
+    echo::from_commit(&mut batch, &inputs, &committed(&ops), None, &owner);
     assert_eq!(batch[0]["resolved"], planned);
     assert_eq!(
         batch[1]["resolved"],
@@ -493,4 +578,20 @@ fn args_hash_of_4c_keyframe_inputs_is_unchanged() {
         assert_eq!(input(&step), json!({ "cmd": cmd, "args": args }));
         assert_eq!(args_hash(&[input(&step)]), hash, "{cmd}");
     }
+}
+
+/// 6D Task 14 review S1: `asset.probe` names the branch the asset is added on, so an SVG's
+/// fonts are checked against that branch's pins; without one (a plain probe) none is sent.
+#[test]
+fn asset_probe_payload_names_the_add_branch() {
+    let p = crate::probed::probe_payload("p1", "/m/a.svg", None, Some("try-1"));
+    assert_eq!(
+        p,
+        json!({ "projectId": "p1", "path": "/m/a.svg", "branch": "try-1" })
+    );
+    let m = crate::probed::probe_payload("p1", "/m/a.mp4", Some("matte"), None);
+    assert_eq!(
+        m,
+        json!({ "projectId": "p1", "path": "/m/a.mp4", "as": "matte" })
+    );
 }

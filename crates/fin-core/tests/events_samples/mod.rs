@@ -326,6 +326,7 @@ pub fn job_media() -> JobMedia {
         rt_factor_milli: 4_200,
         cache_hit: true,
         copy_path: CopyPath::Copy,
+        encoder: None,
     }
 }
 
@@ -370,13 +371,24 @@ pub fn media_capabilities() -> MediaCapabilitiesEvent {
                 ],
             },
         ],
-        audio: vec![AudioCodecEntry {
-            codec: MEDIA_AUDIO_CODECS.get("aac").unwrap(),
-            decode: SupportClass::None,
-            encode: SupportClass::None,
-            backends: Vec::new(),
-            guidance: vec![later(GuidanceBatch::B6c)],
-        }],
+        audio: vec![
+            AudioCodecEntry {
+                codec: MEDIA_AUDIO_CODECS.get("aac").unwrap(),
+                profile: None,
+                decode: SupportClass::None,
+                encode: SupportClass::None,
+                backends: Vec::new(),
+                guidance: vec![later(GuidanceBatch::B6c)],
+            },
+            AudioCodecEntry {
+                codec: MEDIA_AUDIO_CODECS.get("aac").unwrap(),
+                profile: Some(MEDIA_PROFILES.get("heAac").unwrap()),
+                decode: SupportClass::Sw,
+                encode: SupportClass::None,
+                backends: vec![backend("audiotoolbox", CodecDirection::Decode, false)],
+                guidance: Vec::new(),
+            },
+        ],
         encoders: vec![EncoderEntry {
             backend: MEDIA_BACKENDS.get("mf-hw").unwrap(),
             class: backend_class("mf-hw"),
@@ -398,6 +410,10 @@ pub fn media_capabilities() -> MediaCapabilitiesEvent {
             device_id: 0,
             driver_major: Some(25),
             software: true,
+            adapters_seen: 2,
+            pick: AdapterPick::Software,
+            pinned: false,
+            pin_source: AdapterPinSource::None,
         }),
         copy_path: CopyPath::Copy,
         sandbox: Sandbox::Landlock,

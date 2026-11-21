@@ -12,7 +12,7 @@ import type { EntryMeta, PcmParams, PcmResult } from "@finisher/core-types";
 import { Engine, MediaCache, mediaPcmPlan, mediaVersions, validateJobParams } from "@finisher/fin-node";
 import { Effect, Exit, Scope } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
-import { toFinError } from "../src/errors.ts";
+import { finError, toFinError } from "../src/errors.ts";
 import { makeKindRegistry } from "../src/jobs/kinds.ts";
 import { MEDIA_CAPABILITIES } from "../src/jobs/kinds/media.capabilities.ts";
 import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
@@ -20,10 +20,13 @@ import { MEDIA_PCM, mediaPcmKind, pcmDedupe } from "../src/jobs/kinds/media.pcm.
 import type { StageFile, StageSpec } from "../src/library/api.ts";
 import type { MediaCacheService } from "../src/media/cache.ts";
 import { BATCH_MEMORY } from "../src/media/memory.ts";
-import { PCM16M_STAGE, audioAssetsOf, makePcmService, pcm16mStage } from "../src/media/pcm.ts";
+import { PCM16M_STAGE, PCM_WAIT_MS, audioAssetsOf, makePcmService, pcm16mStage } from "../src/media/pcm.ts";
 import { MEDIA_SYSTEM_OWNER } from "../src/media/proxy.ts";
 import { mediaWiring } from "../src/media/wiring.ts";
 import { makeProjectRegistry } from "../src/projects.ts";
+import { libraryExpect } from "./support/library-expect.ts";
+import { inProject } from "./support/media.ts";
+import { closeCaches, openCache } from "./support/media-caches.ts";
 import { closeTestEngines, testEngine, until } from "./support/jobs.ts";
 
 const OWNER = { kind: "local", id: "local" } as const;
@@ -72,6 +75,7 @@ beforeAll(() => {
 afterEach(async () => {
   await closeTestEngines();
   for (const e of engines.splice(0)) await e.close();
+  await closeCaches();
 });
 
 afterAll(() => rmSync(work, { recursive: true, force: true }));
@@ -152,24 +156,29 @@ describe("the kind and the plan", () => {
 const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: 2, ops });
 
 /** A project with asset `a1` (fingerprint `fp`) on `path`. */
+/** Each project's folder by id: its asset's stored path is relative to it. */
+const dirs = new Map<string, string>();
+
 async function project(serverData: string, fp: string, path = stereo, duration = "50"): Promise<Engine> {
   const dir = join(mkdtempSync(join(work, "proj-")), "p");
   const engine = await Engine.create(serverData, dir, "Pcm", "30");
   engines.push(engine);
-  await engine.commit(tx("t1", 0, [{ op: "asset.add", id: "$a1", path, duration, audio: { sampleRate: 48000, channels: 2 }, fingerprint: fp }]));
+  dirs.set(engine.projectId, dir);
+  // Inside the project folder: granted whatever its made-up (or `test-*`) fingerprint.
+  await engine.commit(tx("t1", 0, [{ op: "asset.add", id: "$a1", path: inProject(dir, path), duration, audio: { sampleRate: 48000, channels: 2 }, fingerprint: fp }]));
   return engine;
 }
 
 /** A real engine with the media kinds, the cache and the PCM service over one project. */
 async function setup(fp = "fp-a1", serverData = realpathSync(mkdtempSync(join(work, "sd-"))), cache?: MediaCache, duration = "50") {
   const engine = await project(serverData, fp, stereo, duration);
-  const c = cache ?? (await MediaCache.open(serverData));
+  const c = cache ?? (await openCache(serverData));
   const t = await engineOver(serverData, engine, c);
   const registry = {
     ensure: () => Effect.void,
     resolveBranch: (_: string, b: string) => Effect.succeed(b),
-    snapshot: (_: string, b: string) => Effect.tryPromise({ try: async () => JSON.parse(await engine.snapshot(b)) as { rev: number; project: unknown }, catch: toFinError }),
-    dirOf: () => work,
+    snapshot: (_: string, b: string) => Effect.tryPromise({ try: async () => JSON.parse(await engine.snapshot(b)) as { rev: number; project: unknown; generation: { incarnation: string; n: number } }, catch: toFinError }),
+    dirOf: (id: string) => dirs.get(id) ?? work,
   };
   const pcm = makePcmService({ registry, engine: t.engine, cache: () => c });
   // The id the project gave asset `$a1`.
@@ -182,7 +191,7 @@ async function engineOver(serverData: string, engine: Engine, cache: MediaCache)
     onBranch: <A>(projectId: string, branch: string, f: (e: Engine, b: string) => Promise<string>) =>
       projectId !== engine.projectId ? Effect.fail(toFinError(new Error("unknown project"))) : Effect.tryPromise({ try: async () => JSON.parse(await f(engine, branch)) as A, catch: toFinError }),
     prepareMediaJob: () => Effect.die("unused"),
-    dirOf: () => work,
+    dirOf: (id: string) => dirs.get(id) ?? work,
   };
   return testEngine({ serverData, register: (r) => registerMediaKinds(r, { serverData, projects, proxy: { cache: () => cache, report: () => undefined } }) });
 }
@@ -232,7 +241,7 @@ describe("the job and the RPC", () => {
     const wantMeta = (await clean.cache.lookup(want.key)) as EntryMeta;
 
     const sd = realpathSync(mkdtempSync(join(work, "sd-")));
-    const cache = await MediaCache.open(sd);
+    const cache = await openCache(sd);
     const first = await setup(fp, sd, cache);
     const p = params({ fingerprint: fp, asset: first.asset, projectId: first.pid, branch: "main" });
     expect(p.key).toBe(want.key);
@@ -319,17 +328,16 @@ describe("sources past the limit", () => {
 
 /** A WAV as a library catalogue would hand it to the stage. */
 function stageFile(path: string, probe: unknown): StageFile {
-  const s = statSync(path, { bigint: true });
   return {
     library: "l1",
     fileId: 1,
     root: dirname(path),
     rel: { components: [Buffer.from(basename(path)).toString("base64")] },
     display: basename(path),
-    expect: { size: Number(s.size), mtimeNs: s.mtimeNs.toString(), fileId: Buffer.from(new BigUint64Array([s.ino]).buffer).reverse().toString("base64") },
+    expect: libraryExpect(path),
     hydrate: false,
     fp: "fp-lib",
-    size: Number(s.size),
+    size: statSync(path).size,
     kind: "media",
     probe,
     storage: "local",
@@ -426,4 +434,143 @@ describe("first use", () => {
       await Effect.runPromise(Scope.close(scope, Exit.void));
     }
   }, 60_000);
+});
+
+describe("a client request while the first use makes the feed", () => {
+  /** Puts asset `asset` on a new audio track of `main`. */
+  async function onAudioTrack(engine: Engine, asset: string): Promise<void> {
+    const snap = JSON.parse(await engine.snapshot("main")) as { rev: number; project: { timelines: Array<{ id: string }> } };
+    await engine.commit(
+      tx("t2", snap.rev, [
+        { op: "track.add", id: "$tr", timeline: snap.project.timelines[0]!.id, kind: "audio" },
+        { op: "item.insert", id: "$i1", track: "$tr", at: "0", duration: "1", mode: "overwrite", kind: "clip", asset, sourceIn: "0" },
+      ]),
+    );
+  }
+
+  test("joins the background job: one job, one decode", async () => {
+    // Test builds of the worker wait 300 ms after each chunk for a fingerprint `test-slow-…`.
+    const { t, cache, engine, pcm, pid, asset } = await setup("test-slow-join");
+    await onAudioTrack(engine, asset);
+    await pcm.used(pid);
+    const jobs = () => t.engine.list({}).jobs.filter((j) => j.kind === MEDIA_PCM);
+    expect(jobs().map((j) => j.owner)).toEqual([MEDIA_SYSTEM_OWNER]);
+    // A running job is joined (a queued one would be taken over at normal priority).
+    await until(() => jobs()[0]!.state === "running", 60_000);
+    const key = plan("test-slow-join").key;
+    // Still being made by the server's own job: no job of the caller's is submitted.
+    expect(await run(pcm.request(OWNER, { projectId: pid, asset, wait: false }))).toEqual({ asset, recipe: "pcm48", key, state: "making" });
+    const a = await run(pcm.request(OWNER, { projectId: pid, asset }));
+    expect(a).toMatchObject({ asset, key, state: "ready", result: { key, frames: 2_400_000 } });
+    expect(jobs()).toHaveLength(1);
+    expect(jobs()[0]!.state).toBe("succeeded");
+    expect(await cache.projectsOf(key)).toEqual([pid]);
+  }, 180_000);
+
+  /** A PCM service over fakes: asset `a1` on an audio track; the server's job's state is `state()` when looked up. */
+  function faked(onGet: (id: string) => JobView["state"], over: { failQueued?: (id: string) => JobView["state"]; waitTimesOut?: boolean; busy?: number } = {}) {
+    const p = plan("fp-f");
+    const held = new Set<string>();
+    const states = new Map<string, JobView["state"]>();
+    const submitted: Array<{ owner: unknown; id: string; priority?: string }> = [];
+    const failedQueued: string[] = [];
+    const after: Array<[string, string | undefined]> = [];
+    const view = (id: string): JobView => ({ id, state: states.get(id), result: { items: { "fp-f": { key: p.key, frames: 48_000 } } } }) as unknown as JobView;
+    const engine = {
+      submit: (owner: unknown, req: { priority?: string }) =>
+        Effect.sync(() => {
+          const id = `j${submitted.length + 1}`;
+          submitted.push({ owner, id, ...(req.priority === undefined ? {} : { priority: req.priority }) });
+          states.set(id, "queued");
+          return view(id);
+        }),
+      get: (id: string) =>
+        Effect.sync(() => {
+          const s = onGet(id);
+          states.set(id, s);
+          if (s === "succeeded") held.add(p.key);
+          return view(id);
+        }),
+      // A queued or running job succeeds once waited for.
+      wait: (ids: string[], o: { timeoutMs: number }) =>
+        over.waitTimesOut === true
+          ? Effect.fail(finError("WAIT_TIMEOUT", `the jobs did not finish within ${o.timeoutMs} ms`, { jobs: ids, timeoutMs: o.timeoutMs }, "the jobs keep running"))
+          : Effect.sync(() => {
+              if (states.get(ids[0]!) === "queued" || states.get(ids[0]!) === "running") (states.set(ids[0]!, "succeeded"), held.add(p.key));
+              return [view(ids[0]!)];
+            }),
+      failQueued: (id: string) =>
+        Effect.sync(() => {
+          failedQueued.push(id);
+          states.set(id, over.failQueued?.(id) ?? "failed");
+          return view(id);
+        }),
+    };
+    const cache = { lookup: async (k: string) => (held.has(k) ? ({ key: k } as unknown) : null), serve: async () => undefined } as unknown as MediaCache;
+    const project = {
+      assets: { a1: { kind: "media", path: "/a.wav", fingerprint: "fp-f", duration: "1", audio: { channels: 2 } } },
+      timelines: [{ tracks: [{ kind: "audio", items: [{ id: "i1", asset: "a1" }] }] }],
+    };
+    const branches: string[] = [];
+    // `busy`: that many snapshots answer ENGINE_BUSY first (a long call has the project).
+    let busy = over.busy ?? 0;
+    const registry = { ensure: () => Effect.void, resolveBranch: (_: string, b: string) => Effect.succeed(b), snapshot: (_: string, b: string) => Effect.suspend(() => (busy > 0 ? (busy--, Effect.fail(finError("ENGINE_BUSY", "a long call has the project"))) : Effect.sync(() => (branches.push(b), { rev: 1, project })))), dirOf: () => undefined };
+    const pcm = makePcmService({ registry: registry as never, engine: engine as never, cache: () => cache, probe: async () => "{}", afterPcm48: (q, job) => void after.push([q.key, job]) });
+    return { pcm, submitted, failedQueued, after, key: p.key, branches };
+  }
+
+  test("a first-use snapshot answered ENGINE_BUSY once is read again (NODE-3 review)", async () => {
+    const f = faked(() => "running", { busy: 1 });
+    await f.pcm.used("p1", ["i1"], "br7");
+    expect(f.branches).toEqual(["br7"]);
+    expect(f.submitted.map((s) => s.owner)).toEqual([MEDIA_SYSTEM_OWNER]);
+  });
+
+  test("a commit's items are looked up on the branch it wrote on (NODE-4)", async () => {
+    const f = faked(() => "running");
+    await f.pcm.used("p1", ["i1"], "br7");
+    expect(f.branches).toEqual(["br7"]);
+    expect(f.submitted.map((s) => s.owner)).toEqual([MEDIA_SYSTEM_OWNER]);
+  });
+
+  test("the background job ending between the cache lookup and the join: succeeded is the entry", async () => {
+    const f = faked(() => "succeeded");
+    await f.pcm.used("p1");
+    expect(await run(f.pcm.request(OWNER, { projectId: "p1", asset: "a1" }))).toMatchObject({ key: f.key, state: "ready", result: { frames: 48_000 } });
+    expect(f.submitted.map((s) => s.owner)).toEqual([MEDIA_SYSTEM_OWNER]);
+  });
+
+  test("a background job that failed: the caller's own job makes the feed", async () => {
+    const f = faked((id) => (id === "j1" ? "failed" : "running"));
+    await f.pcm.used("p1");
+    expect(await run(f.pcm.request(OWNER, { projectId: "p1", asset: "a1" }))).toMatchObject({ key: f.key, state: "ready", job: "j2" });
+    expect(f.submitted.map((s) => s.owner)).toEqual([MEDIA_SYSTEM_OWNER, OWNER]);
+  });
+
+  test("a background job still queued is taken over: the caller's job runs at normal, and the waveform follows it", async () => {
+    const f = faked(() => "queued");
+    await f.pcm.used("p1");
+    expect(await run(f.pcm.request(OWNER, { projectId: "p1", asset: "a1" }))).toMatchObject({ key: f.key, state: "ready", job: "j2" });
+    expect(f.failedQueued).toEqual(["j1"]);
+    expect(f.submitted).toEqual([{ owner: MEDIA_SYSTEM_OWNER, id: "j1" }, { owner: OWNER, id: "j2", priority: "normal" }]);
+    expect(f.after).toEqual([[f.key, "j1"], [f.key, "j2"]]);
+  });
+
+  test("a queued background job that starts before it is taken over is joined", async () => {
+    const f = faked(() => "queued", { failQueued: () => "running" });
+    await f.pcm.used("p1");
+    expect(await run(f.pcm.request(OWNER, { projectId: "p1", asset: "a1" }))).toMatchObject({ key: f.key, state: "ready", result: { frames: 48_000 } });
+    expect(f.submitted.map((s) => s.owner)).toEqual([MEDIA_SYSTEM_OWNER]);
+    expect(f.after).toEqual([[f.key, "j1"]]);
+  });
+
+  test("a joined job that outlasts the wait: WAIT_TIMEOUT naming no job, ask again", async () => {
+    const f = faked(() => "running", { waitTimesOut: true });
+    await f.pcm.used("p1");
+    const e = await Effect.runPromise(Effect.flip(f.pcm.request(OWNER, { projectId: "p1", asset: "a1" })));
+    expect(e).toMatchObject({ code: "WAIT_TIMEOUT", details: { timeoutMs: PCM_WAIT_MS }, fix: "the feed is still being made: ask for it again" });
+    expect(e.details).not.toHaveProperty("job");
+    expect(e.details).not.toHaveProperty("jobs");
+    expect(f.submitted).toHaveLength(1);
+  });
 });

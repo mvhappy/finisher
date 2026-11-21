@@ -7,11 +7,13 @@
 //! Each layout has its own fetch prefix (`ingest_*.wgsl`) in front of the shared body, so every
 //! format reaches the conversion as code values, in the reference's order of operations.
 
-use fin_media::colour::convert::{IDENTITY, luma_coefficients};
+use fin_core::CoreError;
+use fin_media::colour::convert::{IDENTITY, gamut_to_709, luma_coefficients};
 use fin_media::colour::tonemap::{Conversion, Eetf, Hdr};
-use fin_media::{ChromaSiting, PixelFormat, Range};
+use fin_media::{ChromaSiting, PixelFormat, Primaries, Range};
 
 use crate::gpu::Stage;
+use crate::picture::{RgbaColour, RgbaPicture, rgba_len};
 use crate::pool::{Key, Pool};
 use crate::source::SourceFrame;
 
@@ -152,7 +154,7 @@ pub(crate) fn upload(
     queue: &wgpu::Queue,
     pool: &mut Pool,
     src: &SourceFrame,
-) -> Vec<wgpu::Texture> {
+) -> Result<Vec<wgpu::Texture>, CoreError> {
     let (w, h) = (src.size.width, src.size.height);
     let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
     layout(src.format)
@@ -168,8 +170,9 @@ pub(crate) fn upload(
                     format,
                     usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                     mips: 1,
+                    depth: 1,
                 },
-            );
+            )?;
             let stride = src.strides[k];
             let len = stride * (ph as usize - 1) + (pw * texel) as usize;
             queue.write_texture(
@@ -191,9 +194,84 @@ pub(crate) fn upload(
                     depth_or_array_layers: 1,
                 },
             );
-            t
+            Ok(t)
         })
         .collect()
+}
+
+/// The `RgbaIngest` uniform block of `rgba_ingest.wgsl`: the mode and, for Display P3, the
+/// video path's matrix and compression.
+pub(crate) fn rgba_uniforms(pic: &RgbaPicture) -> [f32; 20] {
+    let (mode, g) = match pic.colour {
+        RgbaColour::Rec709Encoded => (0.0, IDENTITY),
+        RgbaColour::DisplayP3Encoded => {
+            (1.0, gamut_to_709(Primaries::DisplayP3).unwrap_or(IDENTITY))
+        }
+    };
+    let (m, c) = (g.matrix, g.compression);
+    [
+        mode,
+        0.0,
+        0.0,
+        0.0,
+        m[0][0],
+        m[0][1],
+        m[0][2],
+        c.threshold[0],
+        m[1][0],
+        m[1][1],
+        m[1][2],
+        c.threshold[1],
+        m[2][0],
+        m[2][1],
+        m[2][2],
+        c.threshold[2],
+        c.scale[0],
+        c.scale[1],
+        c.scale[2],
+        0.0,
+    ]
+}
+
+/// Copies a raster into a pooled `rgba8unorm` texture (`picture_readable` has checked its size).
+pub(crate) fn upload_rgba(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    pool: &mut Pool,
+    pic: &RgbaPicture,
+) -> Result<wgpu::Texture, CoreError> {
+    let (w, h) = (pic.size.width, pic.size.height);
+    let t = pool.acquire(
+        device,
+        Key {
+            width: w,
+            height: h,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            mips: 1,
+            depth: 1,
+        },
+    )?;
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &t,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        &pic.data[..rgba_len(pic.size).expect("picture_readable checked the size")],
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(4 * w),
+            rows_per_image: Some(h),
+        },
+        wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+    );
+    Ok(t)
 }
 
 /// The source texture key for a level of `width × height`.
@@ -204,5 +282,6 @@ pub(crate) fn level_key(width: u32, height: u32) -> Key {
         format: SOURCE_FORMAT,
         usage: SOURCE_USAGE,
         mips: 1,
+        depth: 1,
     }
 }

@@ -29,6 +29,7 @@ fn gain(from: Rational, to: Rational, db: [f64; 2], shapes: Vec<Shape>) -> GainS
         interp: Interp::Linear,
         u: [0.0, 1.0],
         shapes,
+        add: vec![],
     }
 }
 
@@ -39,6 +40,7 @@ fn pan(from: Rational, to: Rational, p: [f64; 2]) -> PanSegment {
         pan: p,
         interp: Interp::Linear,
         u: [0.0, 1.0],
+        add: vec![],
     }
 }
 
@@ -64,6 +66,7 @@ fn item(id: &str, asset: &str, from: Rational, to: Rational) -> AudioItem {
         gain: vec![gain(from, to, [0.0, 0.0], vec![])],
         pan: vec![pan(from, to, [0.0, 0.0])],
         effects: vec![],
+        pre_roll: None,
     }
 }
 
@@ -536,6 +539,7 @@ fn busy_plan() -> (AudioPlan, Vec<(&'static str, Canonical)>) {
             },
             u: [0.1, 0.9],
             shapes: vec![shape(ShapeKind::FadeIn, Curve::EqualPower)],
+            add: vec![],
         },
         GainSegment {
             from: r(4, 5),
@@ -544,6 +548,7 @@ fn busy_plan() -> (AudioPlan, Vec<(&'static str, Canonical)>) {
             interp: Interp::Hold,
             u: [0.0, 1.0],
             shapes: vec![],
+            add: vec![],
         },
         gain(
             r(2, 1),
@@ -727,6 +732,7 @@ fn bezier_gain_matches_oracle() {
         },
         u: [0.0, 1.0],
         shapes: vec![],
+        add: vec![],
     });
     let want = |x: f64| 10f64.powf((-20.0 + 20.0 * bezier_oracle(c, x)) / 20.0);
     check_oracle(&out, want, 0.001, 1e-5);
@@ -744,6 +750,7 @@ fn clipped_progress_range_matches_oracle() {
         interp: Interp::Linear,
         u: [0.25, 0.75],
         shapes: vec![],
+        add: vec![],
     });
     let want = |x: f64| 10f64.powf((-20.0 + 20.0 * (0.25 + 0.5 * x)) / 20.0);
     check_oracle(&out, want, 0.001, 1e-5);
@@ -778,6 +785,7 @@ fn hold_segment_holds_its_first_value() {
         interp: Interp::Hold,
         u: [0.0, 1.0],
         shapes: vec![],
+        add: vec![],
     });
     let want = libm::powf(10.0, -1.0);
     assert!(out.iter().all(|&v| v == want), "hold moved");

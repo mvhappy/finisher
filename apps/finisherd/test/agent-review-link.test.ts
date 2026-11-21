@@ -11,7 +11,6 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { fileURLToPath } from "node:url";
 import { FinRpcs, type FinRpcTag, type Principal, type ReviewItem, type ReviewView, type Session } from "@finisher/contracts";
 import type { BranchView } from "@finisher/core-types";
 import { kindVersion } from "@finisher/fin-node";
@@ -22,16 +21,18 @@ import { credentialPath, MODE_SCOPES, NEVER_SESSION_SCOPES, openSession, registr
 import { BranchReach } from "../src/agent/reach.ts";
 import { LOCAL } from "../src/principal.ts";
 import type { FakeScript } from "../src/agent/fake.ts";
-import { type BranchReady, withReviewLink } from "../src/agent/review-link.ts";
+import { type BranchReady, ReviewLink, type ReviewPort, withReviewLink } from "../src/agent/review-link.ts";
+import type { AgentStore } from "../src/agent/store.ts";
 import { settingsPath } from "../src/config.ts";
 import { controlDbPath } from "../src/control/db.ts";
 import { childEnv } from "../src/env.ts";
-import { toFinError } from "../src/errors.ts";
+import { finError, toFinError } from "../src/errors.ts";
 import { entries } from "./support/agent-journal.ts";
 import { AgentServer, code, rpcBranchOps } from "./support/agent-server.ts";
 import { addAsset, commit, confirmed, type Exit, insert, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
+import { debugBin } from "./support/debug-bin.ts";
 
-const FIN = fileURLToPath(new URL("../../../target/debug/fin", import.meta.url));
+const FIN = debugBin("fin");
 /** CI (`FIN_REQUIRE_SERVER=1`, as `fin`'s own server tests): a missing `fin` fails instead of skipping. */
 const REQUIRE_FIN = process.env.FIN_REQUIRE_SERVER === "1";
 
@@ -438,7 +439,7 @@ describe("branchReady is reachable only from review.request and a session's end"
     expect(ready.map((r) => r.reviewId)).toEqual(["item-1"]);
   });
 
-  test("only the chain's after stage and the runtime's end reach the link's emitters", () => {
+  test("only the chain's after stage, the runtime's end and a joiner's failed open reach the link's emitters", () => {
     const src = join(import.meta.dirname, "..", "src");
     const files: string[] = [];
     const walk = (d: string) => {
@@ -451,10 +452,63 @@ describe("branchReady is reachable only from review.request and a session's end"
     walk(src);
     const sites = (re: RegExp) => files.filter((f) => re.test(readFileSync(f, "utf8"))).map((f) => relative(src, f).replaceAll("\\", "/")).sort();
     expect(sites(/\.requested\(/)).toEqual(["agent/review-link.ts"]);
-    expect(sites(/\.sessionEnded\(/)).toEqual(["agent/runtime.ts"]);
+    // The runtime's `after` stage, and a joiner's failed open (`SessionCredentials.ended`, #367).
+    expect(sites(/\.sessionEnded\(/)).toEqual(["agent/runtime.ts", "agent/wiring.ts"]);
     // The runtime's notice and the `auto` merge trigger (7B Task 12, wired by `startAgentReviews`).
     expect(sites(/\.onBranchReady\(/)).toEqual(["agent/runtime.ts", "agent/wiring.ts"]);
     expect(sites(/withReviewLink\(/)).toEqual(["agent/review-link.ts", "handlers.ts"]);
+  });
+});
+
+describe("the end's two checks, each on its own (#352)", () => {
+  /** A link over a store double (no review recorded, one commit) and a port whose `plan` or archive may fail. */
+  function linkWith(fail: { plan?: boolean; archive?: boolean }) {
+    const warned: string[] = [];
+    const archives: Array<[string, string, string]> = [];
+    const store = { reviews: { of: () => [] }, txsOfSession: () => [{ txId: "t1" }] } as unknown as AgentStore;
+    const link = new ReviewLink({ store, warn: (m) => void warned.push(m) });
+    const refused = finError("INTERNAL", "refused", {});
+    const root: BranchView = { id: "br1", name: "agent.editor-1", display: "agent.editor-1", createdBy: "agent:editor:s1", forkSeq: 1, head: 2, parent: "main", state: "active" };
+    const port: ReviewPort = {
+      resolveBranch: (_p, ref) => Effect.succeed(ref),
+      branches: () => Effect.succeed([root]),
+      underReview: () => false,
+      reviewTarget: () => undefined,
+      sourceOf: () => undefined,
+      plan: () => (fail.plan === true ? Effect.fail(refused) : Effect.succeed({ conflicts: [], truncated: false, source: { branch: "br1", seq: 2 }, target: { branch: "main", seq: 1 }, entries: [{ origin: "t1", txId: "t1", branch: "br1", seq: 2, kind: "edit", author: "agent:editor:s1", status: "willMerge" }] } as never)),
+      archived: () => Effect.void,
+      archiveFinished: (p, b, id) => (archives.push([p, b, id]), fail.archive === true ? Effect.fail(refused) : Effect.succeed(false)),
+    };
+    link.bind(port);
+    const ready: BranchReady[] = [];
+    link.onBranchReady((ev) => void ready.push(ev));
+    const session = (statusReason: string) => ({ id: "s1", projectId: "p1", rootBranch: "br1", role: "editor", statusReason }) as unknown as Session;
+    return { link, warned, archives, ready, session };
+  }
+
+  test("a branchReady plan that fails still runs the archive check; a failing archive still emits branchReady", async () => {
+    const a = linkWith({ plan: true });
+    a.link.sessionEnded(a.session("briefDone"));
+    await a.link.settled();
+    expect(a.archives).toEqual([["p1", "br1", "s1"]]);
+    expect(a.ready).toEqual([]);
+    expect(a.warned).toHaveLength(1);
+    expect(a.warned[0]).toContain("cannot check session s1's branch at its end");
+    const b = linkWith({ archive: true });
+    b.link.sessionEnded(b.session("briefDone"));
+    await b.link.settled();
+    expect(b.ready).toMatchObject([{ sessionId: "s1", branch: "br1" }]);
+    expect(b.warned).toHaveLength(1);
+    expect(b.warned[0]).toContain("cannot archive session s1's root at its end");
+  });
+
+  test("a deleted end skips branchReady but runs the archive check", async () => {
+    const a = linkWith({});
+    a.link.sessionEnded(a.session("deleted"));
+    await a.link.settled();
+    expect(a.ready).toEqual([]);
+    expect(a.archives).toEqual([["p1", "br1", "s1"]]);
+    expect(a.warned).toEqual([]);
   });
 });
 

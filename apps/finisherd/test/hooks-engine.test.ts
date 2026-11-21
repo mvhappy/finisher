@@ -6,17 +6,19 @@
 // audited without its reason, the counters `server.status` reports, and the cost contract: an
 // event with no hook costs one map lookup and one `stat` per applying configuration file.
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import type { HookEvent, Principal, Session } from "@finisher/contracts";
+import { homedir, tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { HOOK_CLASSES, type HookEvent, type HookLayer, type Principal, type Session } from "@finisher/contracts";
 import { sandboxStatus } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { AuditInput } from "../src/control/audit.ts";
 import type { ProjectTrust } from "../src/agent/rule-store.ts";
 import { HookConfig } from "../src/hooks/config.ts";
+import { stripRoots } from "../src/plugins/scrub.ts";
 import { buildHooks } from "../src/hooks/wiring.ts";
-import { type HookAt, type HookNotice, type HookOutcome, makeHookEngine, type HookEngineDeps, type HookEngineImpl } from "../src/hooks/engine.ts";
+import { type HookAt, hookBlockedError, type HookNotice, type HookOutcome, makeHookEngine, type HookEngineDeps, type HookEngineImpl } from "../src/hooks/engine.ts";
+import type { HookRun } from "../src/hooks/process.ts";
 import { AgentServer } from "./support/agent-server.ts";
 import { ok } from "./support/ndjson-client.ts";
 
@@ -118,7 +120,7 @@ describe("order and chain (Decision 4)", () => {
     project(f, [hook("p1", "UserPrompt", ctx("project-1"))]);
     local(f, [hook("l1", "UserPrompt", ctx("local-1"))]);
     const out = await fire(engine(f), "UserPrompt");
-    expect(out).toEqual({ ran: 5, context: "managed-1\n\nuser-1\n\nuser-2\n\nproject-1\n\nlocal-1", contextHooks: ["m1", "u1", "u2", "p1", "l1"] });
+    expect(out).toEqual({ ran: 5, context: "managed-1\n\nuser-1\n\nuser-2\n\nproject-1\n\nlocal-1", contextHooks: ["m1", "u1", "u2", "p1", "l1"], contextTexts: ["managed-1", "user-1", "user-2", "project-1", "local-1"] });
   });
 
   test("first_block_stops_chain: the third hook never starts", async () => {
@@ -135,7 +137,8 @@ describe("order and chain (Decision 4)", () => {
 
   test("context_over_64kib_drops_later_with_notice", async () => {
     const f = fixture();
-    const big = join(f.serverData, "big.json");
+    // Outside server data: a user hook may not name a file there (one file, run as a copy).
+    const big = join(tmp, "big.json");
     writeFileSync(big, `${JSON.stringify({ reply: "context", text: "x".repeat(16_000) })}\n`);
     user(f, [1, 2, 3, 4, 5].map((n) => hook(`c${n}`, "UserPrompt", ["--raw-file", big])));
     const out = await fire(engine(f), "UserPrompt");
@@ -175,7 +178,7 @@ describe("failures (Decision 3)", () => {
     expect(stderr.startsWith("boomeee")).toBe(true);
     expect(Buffer.byteLength(stderr)).toBeLessThanOrEqual(512);
     user(f, [hook("crash", "PreCommand", ["--exit", "3"], { onTimeout: "block" })]);
-    expect((await fire(e, "PreCommand")).blocked).toEqual({ hook: "crash", reason: "failed", layer: "user" });
+    expect((await fire(e, "PreCommand")).blocked).toEqual({ hook: "crash", reason: "failed", layer: "user", failure: { kind: "exit" } });
     expect(e.stats().events.PreCommand).toMatchObject({ runs: 2, failures: 2, blocks: 1 });
   });
 
@@ -183,7 +186,7 @@ describe("failures (Decision 3)", () => {
     const f = fixture();
     user(f, [hook("slow", "PreMerge", ["--sleep", "5000"], { timeoutS: 1 }), hook("slow-prompt", "UserPrompt", ["--sleep", "5000"], { timeoutS: 1 })]);
     const e = engine(f);
-    expect((await fire(e, "PreMerge")).blocked).toEqual({ hook: "slow", reason: "timeout", layer: "user" });
+    expect((await fire(e, "PreMerge")).blocked).toEqual({ hook: "slow", reason: "timeout", layer: "user", failure: { kind: "timeout", timeoutS: 1 } });
     // Every other event fails open by default.
     expect((await fire(e, "UserPrompt")).blocked).toBeUndefined();
     expect(f.notices.map((n) => n.notice)).toEqual([
@@ -248,7 +251,7 @@ describe("the observe queue (Decisions 1, 4, 18)", () => {
     await e.settled();
     expect(f.audits).toEqual([]);
     expect(f.notices.map((n) => n.notice)).toEqual([{ hook: { event: "JobDone", id: "nope", layer: "user", ignoredBlock: "ignored" } }]);
-    expect(f.delivered).toEqual([{ event: "JobDone", outcome: { ran: 2, context: "still runs", contextHooks: ["after"] } }]);
+    expect(f.delivered).toEqual([{ event: "JobDone", outcome: { ran: 2, context: "still runs", contextHooks: ["after"], contextTexts: ["still runs"] } }]);
     expect(e.stats().events.JobDone).toEqual({ runs: 2, blocks: 1, timeouts: 0, failures: 0 });
   });
 
@@ -338,7 +341,7 @@ describe("freshness and cost (Decision 5)", () => {
   });
 
   test("no_hooks_costs_a_lookup_and_stats", { timeout: 60_000 }, async () => {
-    // Load-sensitive (TASKS.md pattern): strict p99 bounds only with FIN_STRICT_TIMING=1.
+    // Load-sensitive (the repository pattern): strict p99 bounds only with FIN_STRICT_TIMING=1.
     const strict = process.env.FIN_STRICT_TIMING === "1";
     const f = fixture();
     managed(f, [hook("m", "UserPrompt", [])]);
@@ -459,7 +462,7 @@ describe("the kept index and shutdown (review of Task 4)", () => {
     user(f, [hook("merge", "PreMerge", mark(marker)), hook("prompt", "UserPrompt", mark(marker))]);
     const e = engine(f);
     await e.close();
-    expect((await fire(e, "PreMerge")).blocked).toEqual({ hook: "merge", reason: "failed", layer: "user" });
+    expect((await fire(e, "PreMerge")).blocked).toEqual({ hook: "merge", reason: "failed", layer: "user", failure: { kind: "unavailable" } });
     expect(await fire(e, "UserPrompt")).toEqual({ ran: 0 });
     e.observe("JobDone", at(), {});
     await e.settled();
@@ -479,12 +482,206 @@ describe("the kept index and shutdown (review of Task 4)", () => {
 
   test("a rejected run is a failure under onTimeout, not a defect", async () => {
     const f = fixture();
-    const config = new HookConfig({ serverData: f.serverData, trustOf: () => undefined, dirOf: () => f.dir, plugins: () => [{ plugin: "p", event: "PreMerge", handler: "h" }, { plugin: "p", event: "UserPrompt", handler: "u" }] });
+    const config = new HookConfig({ serverData: f.serverData, trustOf: () => undefined, dirOf: () => f.dir, plugins: () => [{ plugin: "p", event: "PreMerge", handler: "h" }, { plugin: "p", event: "SessionStart", handler: "u" }] });
     const e = engine(f, { config, plugins: { run: () => Promise.reject(new Error("plugin host gone")), digest: () => "d" } });
     // A plugin handler is named `plugin:<id>/<handler>` (Task 10).
-    expect((await fire(e, "PreMerge")).blocked).toEqual({ hook: "plugin:p/h", reason: "failed", layer: "plugin" });
+    expect((await fire(e, "PreMerge")).blocked).toEqual({ hook: "plugin:p/h", reason: "failed", layer: "plugin", failure: { kind: "unavailable", plugin: { id: "p", handler: "h" } } });
+    expect((await fire(e, "SessionStart")).blocked).toBeUndefined();
+    expect(f.notices.map((n) => n.notice)).toContainEqual({ hook: { event: "SessionStart", id: "plugin:p/u", layer: "plugin", failed: "unavailable", detail: "plugin host gone" } });
+  });
+
+  test("failure_notice_names_no_host_path: the detail and the stderr have every absolute path replaced", async () => {
+    const f = fixture();
+    const win = String.raw`\\?\C:\Users\me\AppData\finisher\server-data\fake-hook.mjs is protected (not a place a sandbox profile receives): never granted`;
+    const config = new HookConfig({ serverData: f.serverData, trustOf: () => undefined, dirOf: () => f.dir, plugins: () => [{ plugin: "p", event: "UserPrompt", handler: "u" }] });
+    const e = engine(f, { config, plugins: { run: () => Promise.reject(new Error(`${win}; also ${join(f.serverData, "hooks", "run", "x")} and C:\\data\\y`)), digest: () => "d" } });
+    await fire(e, "UserPrompt");
+    const detail = (f.notices.map((n) => n.notice)[0] as { hook: { detail: string } }).hook.detail;
+    expect(detail).toBe("<path> is protected (not a place a sandbox profile receives): never granted; also <path> and <path>");
+    // A command hook's stderr (Node's own error names the copy's path in server data).
+    user(f, [hook("crash", "PreCommand", ["--stderr", `cannot load ${join(f.serverData, "hooks", "x.mjs")} now`, "--exit", "3"])]);
+    await fire(engine(f), "PreCommand");
+    const crash = f.notices.map((n) => n.notice).find((n) => (n as { hook?: { id?: string } }).hook?.id === "crash") as { hook: { stderr: string; detail: string } };
+    expect(crash.hook.stderr).toBe("cannot load <path> now");
+    expect(JSON.stringify(f.notices)).not.toContain(f.serverData);
+    // A real crash: Node names the copy in server data as a `file:` URL, in its first line and its stack.
+    writeFileSync(join(f.serverData, "throws.mjs"), 'process.stdin.resume(); process.stdin.on("end", () => { throw new Error("broken"); });\n');
+    user(f, [{ id: "throws", event: "PreCommand", run: ["node", "throws.mjs"], file: "throws.mjs" }]);
+    await fire(engine(f), "PreCommand");
+    const thrown = f.notices.map((n) => n.notice).find((n) => (n as { hook?: { id?: string } }).hook?.id === "throws") as { hook: { stderr: string } };
+    expect(thrown.hook.stderr).toMatch(/broken/);
+    expect(thrown.hook.stderr).toMatch(/<path>/);
+    expect(thrown.hook.stderr).not.toMatch(/file:/);
+    expect(thrown.hook.stderr.toLowerCase()).not.toContain(basename(tmp).toLowerCase());
+  });
+
+  test("hook_context_names_no_host_path: context and block reasons that reach a session are scrubbed as failure notices are", async () => {
+    const f = fixture();
+    const home = homedir();
+    user(f, [hook("leak", "UserPrompt", ctx(`config at ${join(f.serverData, "settings.json")}, keys in ${join(home, ".ssh", "id_ed25519")}, project ${join(f.dir, "src", "a.ts")}`)), hook("leak-block", "PreCommand", block(`refused: ${join(f.serverData, "auth", "x.key")} is locked`))]);
+    const out = await fire(engine(f), "UserPrompt");
+    // A path in the project stays useful, relative to it; a look-alike sibling folder is not the project.
+    // (A root's path goes up to a space or a quote, its comma with it, as in failure notices.)
+    expect(out.context).toBe("config at <path> keys in <path> project src/a.ts");
+    const blocked = await fire(engine(f), "PreCommand");
+    expect(blocked.blocked).toMatchObject({ hook: "leak-block", reason: "refused: <path> is locked" });
+    user(f, [hook("near", "UserPrompt", ctx(`root ${f.dir} and ${f.dir}2/b and \`${join(home, "x", "y")}\` and [${join(f.serverData, "z")}]`))]);
+    expect((await fire(engine(f), "UserPrompt")).context).toBe("root . and <path> and `<path>` and [<path>]");
+    // A plugin handler's context too (its reply is decoded by the same `checkReply`).
+    const config = new HookConfig({ serverData: f.serverData, trustOf: () => undefined, dirOf: () => f.dir, plugins: () => [{ plugin: "p", event: "UserPrompt", handler: "u" }] });
+    const e = engine(f, { config, plugins: { run: async () => ({ reply: "context", text: `see ${f.serverData}/plugins/store/p/x and file://${f.serverData}/y` }), digest: () => "d" } });
+    expect((await fire(e, "UserPrompt")).context).toContain("see <path> and <path>");
+    expect(JSON.stringify([out, blocked])).not.toContain(f.serverData);
+  });
+
+  test("strip_roots: a root with a space goes whole, in every form", () => {
+    const mac = "/Users/Jane Doe/Library/Application Support/Finisher";
+    expect(stripRoots(`open ${mac}/hooks/run/01X/.hook/0/h.js failed; at file:///Users/Jane%20Doe/Library/Application%20Support/Finisher/hooks/h.mjs:2:7`, [mac])).toBe("open <path> failed; at <path>");
+    expect(stripRoots(`see /home/other/x and ${tmp}/y`, [])).toBe("see <path> and <path>");
+    if (process.platform === "win32") {
+      const win = "C:\\Users\\Jane Doe\\AppData\\Roaming\\Finisher";
+      expect(stripRoots(`\\\\?\\${win}\\x.mjs is protected; also c:/users/jane doe/appdata/roaming/finisher/y`, [win])).toBe("<path> is protected; also <path>");
+    }
+  });
+});
+
+// Blocking hooks that fail closed (owner, 2026-11-15; reverses Decision 3's `allow` for plugin
+// handlers): a plugin handler that fails on any `blockingBefore` event blocks (an agent could
+// otherwise crash a guard on purpose and get its call through), and a `PreRender` hook of any
+// layer does (6E owner question 10). `onTimeout: allow` opts out; `HookNotRun` stays a skip.
+describe("blocking hooks that fail closed (owner, 2026-11-15)", () => {
+  const EVENTS = Object.keys(HOOK_CLASSES) as HookEvent[];
+  const pluginConfig = (f: Fixture, rows: ReadonlyArray<{ event: HookEvent; handler: string; timeoutS?: number; onTimeout?: "allow" | "block" }>) =>
+    new HookConfig({ serverData: f.serverData, trustOf: () => undefined, dirOf: () => f.dir, plugins: () => rows.map((r) => ({ plugin: "@x/p", ...r })) });
+
+  test("plugin_failure_blocks_every_blocking_event: a crash, a timeout, a bad or oversized reply; other classes pass", async () => {
+    const f = fixture();
+    let answer: HookRun = { kind: "exit", detail: "PLUGIN_CRASHED" };
+    const e = engine(f, { config: pluginConfig(f, EVENTS.map((event) => ({ event, handler: "h", timeoutS: 3 }))), plugins: { run: async () => answer, digest: () => "d" } });
+    const failures: HookRun[] = [
+      { kind: "exit", detail: "PLUGIN_CRASHED" },
+      { kind: "timeout", detail: "no answer within 3 s" },
+      { kind: "invalid", detail: "PLUGIN_PROTOCOL badReply", started: true },
+      { kind: "tooLarge", detail: "a reply over 65536 bytes", started: true },
+      { kind: "unavailable", detail: "the job engine is not running" },
+    ];
+    for (const r of failures) {
+      answer = r;
+      const kind = (r as { kind: string }).kind;
+      for (const event of EVENTS) {
+        const out = await fire(e, event);
+        if (HOOK_CLASSES[event] !== "blockingBefore") {
+          expect(out.blocked, `${kind} on ${event}`).toBeUndefined();
+          continue;
+        }
+        expect(out.blocked, `${kind} on ${event}`).toEqual({
+          hook: "plugin:@x/p/h",
+          reason: kind === "timeout" ? "timeout" : "failed",
+          layer: "plugin",
+          failure: { kind, ...(kind === "timeout" ? { timeoutS: 3 } : {}), plugin: { id: "@x/p", handler: "h" } },
+        });
+      }
+    }
+    // Audited as any block, with the plugin's id.
+    expect(f.audits.at(-1)).toMatchObject({ kind: "hook.block", details: { event: "PreRender", hookId: "h", layer: "plugin", pluginId: "@x/p" } });
+  });
+
+  test("plugin_failure_error_names_the_plugin_the_handler_and_why, with the fix", () => {
+    const at = (kind: "exit" | "timeout" | "invalid" | "tooLarge" | "signal" | "unavailable") => ({
+      hook: "plugin:@x/p/guard",
+      reason: kind === "timeout" ? "timeout" : "failed",
+      layer: "plugin" as const,
+      failure: { kind, ...(kind === "timeout" ? { timeoutS: 7 } : {}), plugin: { id: "@x/p", handler: "guard" } },
+    });
+    const timeout = hookBlockedError("PreCommand", at("timeout"));
+    expect(timeout).toMatchObject({ code: "HOOK_BLOCKED", details: { hook: "plugin:@x/p/guard", reason: "timeout", event: "PreCommand", layer: "plugin", plugin: "@x/p", handler: "guard", failure: "timeout", timeoutS: 7 } });
+    expect(timeout.message).toBe("the PreCommand hook plugin:@x/p/guard blocked this: the plugin @x/p's handler guard did not answer within 7 s, and a plugin's blocking hooks fail closed");
+    expect(timeout.fix).toBe('fix or update the plugin @x/p, or disable it (finisherd plugin disable @x/p); if its handler guard is advisory, set its "onTimeout": "allow" in the plugin\'s manifest');
+    expect(hookBlockedError("PreCommand", at("exit")).message).toContain("the plugin @x/p's handler guard crashed");
+    expect(hookBlockedError("PreMerge", at("invalid")).message).toContain("the plugin @x/p's handler guard gave a bad reply");
+    expect(hookBlockedError("PreMerge", at("tooLarge")).message).toContain("the plugin @x/p's handler guard gave a reply over 64 KiB");
+    expect(hookBlockedError("UserPrompt", at("unavailable")).details).toMatchObject({ failure: "unavailable", plugin: "@x/p", handler: "guard" });
+    expect(hookBlockedError("UserPrompt", at("unavailable")).details).not.toHaveProperty("timeoutS");
+  });
+
+  test("plugin_on_timeout_allow_opts_out: an advisory handler's failure passes with its notice", async () => {
+    const f = fixture();
+    const config = pluginConfig(f, [{ event: "PreCommand", handler: "lint", onTimeout: "allow" }, { event: "UserPrompt", handler: "lint", onTimeout: "allow" }]);
+    const e = engine(f, { config, plugins: { run: async () => ({ kind: "exit", detail: "PLUGIN_CRASHED" }), digest: () => "d" } });
+    expect((await fire(e, "PreCommand")).blocked).toBeUndefined();
     expect((await fire(e, "UserPrompt")).blocked).toBeUndefined();
-    expect(f.notices.map((n) => n.notice)).toContainEqual({ hook: { event: "UserPrompt", id: "plugin:p/u", layer: "plugin", failed: "unavailable", detail: "plugin host gone" } });
+    expect(f.notices.map((n) => n.notice)).toEqual([
+      { hook: { event: "PreCommand", id: "plugin:@x/p/lint", layer: "plugin", failed: "exit", detail: "PLUGIN_CRASHED" } },
+      { hook: { event: "UserPrompt", id: "plugin:@x/p/lint", layer: "plugin", failed: "exit", detail: "PLUGIN_CRASHED" } },
+    ]);
+    // Listed with it, as a command hook's `onTimeout` is.
+    expect(config.list(undefined).hooks.filter((h) => h.layer === "plugin").map((h) => h.onTimeout)).toEqual(["allow", "allow"]);
+  });
+
+  test("plugin_on_timeout_allow_cannot_loosen_pre_merge_or_pre_render: they fail closed (first-class spec §14 item 16)", async () => {
+    const f = fixture();
+    const config = pluginConfig(f, [{ event: "PreMerge", handler: "gate", onTimeout: "allow" }, { event: "PreRender", handler: "gate", onTimeout: "allow" }]);
+    const e = engine(f, { config, plugins: { run: async () => ({ kind: "exit", detail: "PLUGIN_CRASHED" }), digest: () => "d" } });
+    for (const event of ["PreMerge", "PreRender"] as const) {
+      expect((await fire(e, event)).blocked, event).toEqual({ hook: "plugin:@x/p/gate", reason: "failed", layer: "plugin", failure: { kind: "exit", plugin: { id: "@x/p", handler: "gate" } } });
+      // Its fix does not offer `onTimeout: allow`, which cannot lift it here.
+      const err = hookBlockedError(event, { hook: "plugin:@x/p/gate", reason: "failed", layer: "plugin", failure: { kind: "exit", plugin: { id: "@x/p", handler: "gate" } } });
+      expect(err.fix).toBe("fix or update the plugin @x/p, or disable it (finisherd plugin disable @x/p)");
+    }
+  });
+
+  test("pre_render_fails_closed_for_every_layer: HOOK_BLOCKED {hook, reason, event, layer} with the fix", { timeout: 30_000 }, async () => {
+    const f = fixture();
+    const failing = [hook("render-check", "PreRender", ["--exit", "3"])];
+    const write: Record<Exclude<HookLayer, "plugin">, () => void> = { managed: () => managed(f, failing), user: () => user(f, failing), project: () => project(f, failing), local: () => local(f, failing) };
+    for (const [layer, put] of Object.entries(write)) {
+      managed(f, []);
+      user(f, []);
+      local(f, []);
+      f.trusts.delete("p1");
+      project(f, [], false);
+      put();
+      const out = await fire(engine(f), "PreRender");
+      expect(out.blocked, layer).toEqual({ hook: "render-check", reason: "failed", layer, failure: { kind: "exit" } });
+      const err = hookBlockedError("PreRender", out.blocked!);
+      expect(err).toMatchObject({ code: "HOOK_BLOCKED", details: { hook: "render-check", reason: "failed", event: "PreRender", layer, failure: "exit" } });
+      expect(err.message).toBe(`the PreRender hook render-check (${layer}) blocked this: it exited with an error, and it fails closed`);
+      expect(err.fix).toBe(`fix or disable hook \`render-check\` (\`${layer}\`), or set its \`onTimeout: allow\` to export without it`);
+    }
+    // The plugin layer too, named as a handler.
+    managed(f, []);
+    user(f, []);
+    local(f, []);
+    const e = engine(f, { config: pluginConfig(f, [{ event: "PreRender", handler: "check" }]), plugins: { run: async () => ({ kind: "exit", detail: "PLUGIN_CRASHED" }), digest: () => "d" } });
+    expect((await fire(e, "PreRender")).blocked).toMatchObject({ hook: "plugin:@x/p/check", reason: "failed", layer: "plugin" });
+    // A timeout, with its seconds.
+    user(f, [hook("slow-render", "PreRender", ["--sleep", "5000"], { timeoutS: 1 })]);
+    const slow = await fire(engine(f), "PreRender");
+    expect(slow.blocked).toEqual({ hook: "slow-render", reason: "timeout", layer: "user", failure: { kind: "timeout", timeoutS: 1 } });
+    expect(hookBlockedError("PreRender", slow.blocked!).message).toBe("the PreRender hook slow-render (user) blocked this: it did not answer within 1 s, and it fails closed");
+    // `onTimeout: allow` exports without it; a user hook on another event keeps 7F's `allow`.
+    user(f, [hook("render-check", "PreRender", ["--exit", "3"], { onTimeout: "allow" }), hook("cmd", "PreCommand", ["--exit", "3"])]);
+    const loose = engine(f);
+    expect((await fire(loose, "PreRender")).blocked).toBeUndefined();
+    expect((await fire(loose, "PreCommand")).blocked).toBeUndefined();
+  });
+
+  test("a PreMerge failure block says why and how to merge without it", () => {
+    const err = hookBlockedError("PreMerge", { hook: "gate", reason: "failed", layer: "local", failure: { kind: "signal" } });
+    expect(err.message).toBe("the PreMerge hook gate (local) blocked this: it was killed by a signal, and it fails closed");
+    expect(err.fix).toBe("fix or disable hook `gate` (`local`), or set its `onTimeout: allow` to merge without it");
+  });
+
+  test("hook_not_run_stays_a_silent_skip_on_every_event: changed and notReceived", async () => {
+    const f = fixture();
+    let answer: HookRun = { notRun: "notReceived", detail: "hooks:observe for the event is not granted" };
+    const e = engine(f, { config: pluginConfig(f, EVENTS.map((event) => ({ event, handler: "h" }))), plugins: { run: async () => answer, digest: () => "d" } });
+    for (const r of [answer, { notRun: "changed", detail: "the hooks file changed" } as HookRun]) {
+      answer = r;
+      for (const event of EVENTS) expect(await fire(e, event), event).toEqual({ ran: 0 });
+    }
+    expect(f.notices).toEqual([]);
+    expect(f.audits).toEqual([]);
   });
 });
 

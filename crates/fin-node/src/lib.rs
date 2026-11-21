@@ -38,7 +38,7 @@
 
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use fin_core::CoreError;
 use napi::bindgen_prelude::*;
@@ -46,13 +46,16 @@ use napi_derive::napi;
 use serde_json::json;
 
 mod acl_broker;
+mod analysis;
 mod auto;
 mod bundled;
 mod cert;
 mod commit_log;
+mod create_beneath;
 mod engine;
 mod eval;
 mod fonts;
+mod generations;
 mod hash;
 mod history;
 mod identity;
@@ -62,6 +65,10 @@ mod kinds;
 mod library;
 mod maintenance;
 mod media;
+mod models;
+mod mounts;
+mod peer;
+mod pipe_client;
 #[cfg(windows)]
 mod pipe_loop;
 #[cfg(windows)]
@@ -73,10 +80,12 @@ mod plugin_calls;
 mod private_dir;
 mod private_file;
 mod qr;
+mod read_beneath;
 mod registry;
 mod sandbox;
 mod sandbox_acl;
 mod server_lock;
+mod svg_stage;
 mod tasks;
 #[cfg(feature = "test-hooks")]
 mod test_hooks;
@@ -86,6 +95,8 @@ mod tls;
 mod vault;
 mod worker;
 
+pub use analysis::{AnalysisCache, analysis_artifact_ref, analysis_cache_open};
+pub use create_beneath::{CreateBeneathTask, create_beneath};
 pub use engine::Engine;
 pub use fonts::napi::FontManager;
 pub use jobhost::{
@@ -101,12 +112,18 @@ pub use library::{
 pub use library::{library_probe_hang_for_test, library_probe_started_for_test};
 pub use media::cache::{MediaCache, media_cache_open};
 pub use media::commit_job_output;
+pub use media::frames::{media_feed_gpu, media_feed_size, media_frames_plan};
+pub use media::matte_job::place_content_once;
 pub use media::pcm::{media_pcm_plan, media_wave_plan};
+pub use media::preview::media_preview_frames_plan;
 pub use media::proxy::{media_proxy_plan, media_versions};
 pub use media::thumbs::media_thumbs_plan;
+pub use models::ModelStore;
+pub use pipe_client::{PipeClient, PipeOpenFlags, pipe_client_open_flags};
 pub use pipe_server::{PipeOptions, PipeServer};
 pub use private_dir::{PrivateDirReport, check_private_dir, make_private_dir};
 pub use private_file::{PrivateFile, create_private_file};
+pub use read_beneath::{ReadBeneathTask, read_beneath};
 pub use registry::{Registry, validate_manifest};
 pub use server_lock::{
     ServerIdentityReport, ServerLock, lock_exclusive, server_id, server_identity,
@@ -148,9 +165,11 @@ fn panic_error(payload: &(dyn Any + Send)) -> CoreError {
         .downcast_ref::<&str>()
         .map(|s| s.to_string())
         .or_else(|| payload.downcast_ref::<String>().cloned());
+    // `panicked`: the marker finisherd evicts an engine on (NODE-1); any other `INTERNAL`
+    // (a bad argument, an answer that does not encode) leaves the engine and its streams be.
     let details = match text {
-        Some(t) => json!({ "panic": t }),
-        None => json!({}),
+        Some(t) => json!({ "panic": t, "panicked": true }),
+        None => json!({ "panicked": true }),
     };
     CoreError::new("INTERNAL", "internal error in fin-node").with_details(details)
 }
@@ -188,28 +207,54 @@ pub fn end_credential(credential: String) -> Result<()> {
 }
 
 /// Probes a file of any asset kind; resolves to `Probe` JSON (`{kind, duration?, video?,
-/// audio?, image?, lottie?, font?, lut?, fingerprint, size}`). Never blocks on a FIFO.
+/// audio?, image?, lottie?, font?, lut?, fingerprint, size}`). Never blocks on a FIFO. An SVG is
+/// only sniffed (markup first and `<svg` in the first 64 KiB; no size: fin-node parses no SVG,
+/// 6D Decision 13). With `stage`,
+/// an SVG's or a Lottie template's bytes are copied there (`svg_stage.rs`: `media.svgCheck`'s and
+/// `media.templateCheck`'s input); nothing is kept for another kind.
 #[napi(catch_unwind)]
-pub fn probe(path: String) -> AsyncTask<ProbeTask> {
+pub fn probe(path: String, stage: Option<String>) -> AsyncTask<ProbeTask> {
     AsyncTask::new(ProbeTask {
         root: None,
         path: path.into(),
+        stage: stage.map(PathBuf::from),
     })
 }
 
 /// [`probe`] of a file that must be inside `root` (canonical), reached without a symlink
-/// (`fin_probe::probe_beneath`): otherwise `PATH_NOT_ALLOWED`.
+/// (`fin_probe::probe_beneath`): otherwise `PATH_NOT_ALLOWED`. `stage` as [`probe`]'s.
 #[napi(catch_unwind)]
-pub fn probe_beneath(root: String, path: String) -> AsyncTask<ProbeTask> {
+pub fn probe_beneath(root: String, path: String, stage: Option<String>) -> AsyncTask<ProbeTask> {
     AsyncTask::new(ProbeTask {
         root: Some(root.into()),
         path: path.into(),
+        stage: stage.map(PathBuf::from),
     })
+}
+
+/// A `probe` answer (`Probe` JSON) of the file at `path` as a `matte` asset
+/// (`fin_probe::Probe::matte`, plan 6D Decision 22): `UNSUPPORTED_CONTAINER` for a file with no
+/// video stream.
+#[napi(catch_unwind)]
+pub fn probe_as_matte(probe: String, path: String) -> Result<String> {
+    guarded(
+        || {
+            let p: fin_probe::Probe = serde_json::from_str(&probe).map_err(|e| {
+                reject(fin_core::CoreError::new(
+                    "INVALID_OP",
+                    format!("not a probe: {e}"),
+                ))
+            })?;
+            encode(&p.matte(Path::new(&path)).map_err(reject)?)
+        },
+        || {},
+    )
 }
 
 pub struct ProbeTask {
     root: Option<PathBuf>,
     path: PathBuf,
+    stage: Option<PathBuf>,
 }
 
 impl Task for ProbeTask {
@@ -217,15 +262,20 @@ impl Task for ProbeTask {
     type JsValue = String;
 
     fn compute(&mut self) -> Result<String> {
-        let (root, path) = (self.root.as_deref(), &self.path);
+        let (root, path, stage) = (self.root.as_deref(), &self.path, self.stage.as_deref());
         guarded(
             // `Probe`'s serde form: the `Probe` type of `@finisher/core-types`.
             || {
-                let probed = match root {
-                    Some(root) => fin_probe::probe_beneath(root, path),
-                    None => fin_probe::probe(path),
-                };
-                encode(&probed.map_err(reject)?)
+                let mut staging = stage
+                    .map(svg_stage::Staging::open)
+                    .transpose()
+                    .map_err(reject)?;
+                let probed = fin_probe::probe_svg(root, path, staging.as_mut().map(|s| s.writer()));
+                let probed = probed.map_err(reject)?;
+                if let Some(s) = staging {
+                    s.keep(svg_stage::stages(probed.kind)).map_err(reject)?;
+                }
+                encode(&probed)
             },
             || {},
         )
@@ -234,4 +284,42 @@ impl Task for ProbeTask {
     fn resolve(&mut self, _env: Env, output: String) -> Result<String> {
         Ok(output)
     }
+}
+
+/// A live process's parent and start time (`peer::process_info`; plan 7D/7E auto modes, Task
+/// AM-Q6). `start` is decimal (Windows' 100 ns units since 1601 pass 2^53); starts compare only
+/// within one OS.
+#[napi(object)]
+pub struct ProcessFacts {
+    pub ppid: u32,
+    pub start: String,
+}
+
+/// The pid of the process that connected the accepted Unix socket `fd` (`SO_PEERCRED` on Linux,
+/// `LOCAL_PEERPID` on macOS); an error elsewhere and for an fd that is not a connected socket.
+#[napi]
+pub fn unix_peer_pid(fd: i32) -> Result<u32> {
+    peer::unix_peer_pid(fd).map_err(|e| {
+        Error::new(
+            Status::GenericFailure,
+            format!("the socket's peer cannot be read: {e}"),
+        )
+    })
+}
+
+/// `process_info(pid).start` alone, while `pid` runs (Windows: the creation time without a process
+/// snapshot, for the orphan sweep and the start pinned at accept).
+#[napi]
+pub fn process_start_time(pid: u32) -> Option<String> {
+    peer::process_start(pid).map(|s| s.to_string())
+}
+
+/// [`ProcessFacts`] of process `pid` while it runs; `null` for one gone, a zombie, or one this
+/// user cannot read.
+#[napi]
+pub fn process_info(pid: u32) -> Option<ProcessFacts> {
+    peer::process_info(pid).map(|p| ProcessFacts {
+        ppid: p.ppid,
+        start: p.start.to_string(),
+    })
 }

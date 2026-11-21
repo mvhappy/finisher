@@ -17,8 +17,8 @@ use fin_core::CoreError;
 use fin_core::events::payloads::CommitRecord;
 use fin_journal::Journal;
 use fin_store::{
-    BranchCreate, BranchSet, CheckpointReq, CherryPickReq, DropReq, HistoryReq, MergeReq,
-    RecoverReq, RevertReq, Store,
+    BranchCreate, BranchSet, CheckpointReq, CherryPickReq, DropManyReq, DropReq, HistoryReq,
+    MergeReq, RecoverReq, RevertReq, Store,
 };
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
@@ -52,12 +52,15 @@ fn req(j: &Journal, tx_id: &str, author: &str, branch: Option<&str>) -> Option<R
     })
 }
 
-/// `reviewPlan`'s request: the source and target branch references.
+/// `reviewPlan`'s request: the source and target branch references, and the origin roots a
+/// per-author review's merge would name (`include`, arch D42 #307; absent: no limit).
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ReviewPlanReq {
     from: String,
     into: String,
+    #[serde(default)]
+    include: Option<Vec<String>>,
 }
 
 /// The short history calls (called from [`crate::tasks`]). Every one that writes is logged
@@ -65,13 +68,16 @@ struct ReviewPlanReq {
 pub(crate) fn run(store: &Shared, call: Call) -> Result<Reply> {
     with_store(store, |s| {
         let j = &store.diag;
+        let meta = call.meta_json().map(str::to_owned);
         let json = match call {
             Call::Branches { all } => {
                 return Ok(Reply::Json(encode(&s.branches(all).map_err(reject)?)?));
             }
             Call::ReviewPlan { req_json } => {
                 let r = parse::<ReviewPlanReq>("review plan", &req_json)?;
-                let plan = s.review_plan(&r.from, &r.into).map_err(reject)?;
+                let plan = s
+                    .review_plan_including(&r.from, &r.into, r.include.as_deref())
+                    .map_err(reject)?;
                 return Ok(Reply::Json(encode(&plan)?));
             }
             Call::ResolveBranch { name } => {
@@ -180,12 +186,27 @@ pub(crate) fn run(store: &Shared, call: Call) -> Result<Reply> {
                     s.drop(r)
                 })
             }
+            Call::DropMany {
+                req_json,
+                meta_json,
+            } => {
+                let r = parse::<DropManyReq>("drop group", &req_json)?;
+                // The group's first record, `<id>-1`, on every path (as a merge's).
+                let q = req(j, &format!("{}-1", r.tx_id), &r.author, Some(&r.into));
+                commit_log::history(s, j, CommitRecord::Drop, meta_json.as_deref(), q, |s| {
+                    s.drop_many(r)
+                })
+            }
             _ => unreachable!("not a history call"),
         }
         .map_err(reject)?;
         // A branch or history write may change any branch's pins (Decision 34).
         store.fonts.rescan_all(s);
-        Ok(Reply::Json(json))
+        Ok(Reply::Json(crate::generations::answer(
+            s,
+            meta.as_deref(),
+            json,
+        )?))
     })
 }
 
@@ -197,11 +218,14 @@ fn recover(s: &mut Store, j: &Journal, req_json: &str, meta: Option<&str>) -> Re
         // A listing, an import or a dry run with them: under the guard too (a dry run plans
         // through `Store::write`).
         let guard = crate::journal::ctx::guard_of_meta(meta).map_err(reject)?;
-        return encode(&s.with_guard(guard, |s| s.recover(r)).map_err(reject)?);
+        let json = encode(&s.with_guard(guard, |s| s.recover(r)).map_err(reject)?)?;
+        return crate::generations::answer(s, meta, json);
     }
     // The recovery's first record, `<id>-1`, on every path (what `fin` reports).
     let q = req(j, &format!("{}-1", r.tx_id), &r.author, None);
-    commit_log::history(s, j, CommitRecord::Recover, meta, q, |s| s.recover(r)).map_err(reject)
+    let json = commit_log::history(s, j, CommitRecord::Recover, meta, q, |s| s.recover(r))
+        .map_err(reject)?;
+    crate::generations::answer(s, meta, json)
 }
 
 #[napi]
@@ -307,9 +331,20 @@ impl Engine {
         })
     }
 
-    /// What a merge of `from` into `into` would do at their heads now (`{from, into}` JSON,
-    /// branch references); resolves to the `ReviewPlan` JSON. A read: it writes nothing and
-    /// works on a follower.
+    /// Drops (and undrops) more origins than one `drop` record names, in one transaction
+    /// (`DropManyReq` JSON, #375); resolves to the `DropManyReport` JSON. finisherd's review
+    /// workflow only: no RPC calls it.
+    #[napi(catch_unwind)]
+    pub fn drop_many(&self, req_json: String, meta_json: Option<String>) -> AsyncTask<StoreTask> {
+        self.task(Call::DropMany {
+            req_json,
+            meta_json,
+        })
+    }
+
+    /// What a merge of `from` into `into` would do at their heads now (`{from, into, include?}`
+    /// JSON, branch references; `include` limits it to those origin roots); resolves to the
+    /// `ReviewPlan` JSON. A read: it writes nothing and works on a follower.
     #[napi(catch_unwind)]
     pub fn review_plan(&self, req_json: String) -> AsyncTask<StoreTask> {
         self.task(Call::ReviewPlan { req_json })

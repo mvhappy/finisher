@@ -62,6 +62,7 @@ fn req(id: &str, from: &str, into: &str, drops: &[&str], undrops: &[&str]) -> Dr
         undrops: ids(undrops),
         dry_run: false,
         args_hash: None,
+        source_generation: None,
     }
 }
 
@@ -76,6 +77,7 @@ fn merge_req(id: &str, from: &str, into: &str) -> MergeReq {
         args_hash: None,
         include: None,
         source_up_to: None,
+        source_generation: None,
     }
 }
 
@@ -283,6 +285,7 @@ fn drop_only_of_unmerged_origins() {
         archived: Some(true),
         dry_run: false,
         args_hash: None,
+        expect_head: None,
     })
     .unwrap();
     let again = code(s.drop(req("d", "br1", MAIN, &["e2"], &[])));
@@ -779,6 +782,58 @@ fn shuffle<T>(v: &mut [T], mut seed: u64) {
     }
 }
 
+/// A follower that imports the writer's segments in `seed`'s order: the branch index and the
+/// dropped origins it derives (the body of `prop_writer_and_follower_agree`).
+fn follower_agrees(acts: &[Act], seed: u64) -> Result<(), TestCaseError> {
+    let Run {
+        e, mut a, branches, ..
+    } = run(acts)?;
+    e.flush(&mut a);
+    let mut files = segment_files(&e.dir);
+    shuffle(&mut files, seed);
+    let dir = e.root.join("order");
+    is::copy_dir(&e.dir, &dir);
+    for p in all_segments(&dir) {
+        fs::remove_file(p).unwrap();
+    }
+    let root = e.dir.join(".finisher").join("segments");
+    let mut x = e.try_open_at("x", &dir).unwrap();
+    for rel in &files {
+        let to = dir.join(".finisher").join("segments").join(rel);
+        fs::create_dir_all(to.parent().unwrap()).unwrap();
+        fs::copy(root.join(rel), to).unwrap();
+        e.poll(&mut x);
+    }
+    prop_assert_eq!(x.branches(true).unwrap(), a.branches(true).unwrap());
+    for b in &branches {
+        prop_assert_eq!(x.dropped(b).unwrap(), a.dropped(b).unwrap(), "{}", b);
+    }
+    let v = x.verify();
+    prop_assert!(v.ok, "{:?}", v);
+    prop_assert!(a.verify().ok);
+    Ok(())
+}
+
+/// SYNC-10: the case `prop_writer_and_follower_agree` found (seed 5535039191328300863): `br1`
+/// is merged into `main`, `main` gains an edit and is merged back into `br1`. The writer and a
+/// follower that imported the segments in the shuffled order must agree on `br1`'s state.
+#[test]
+fn follower_agrees_after_merge_back_sync10() {
+    let acts = [
+        Act::Branch { from: 0 },
+        Act::Edit { b: 1 },
+        Act::Merge { from: 5, into: 2 },
+        Act::Sync,
+        Act::Edit { b: 2 },
+        Act::Merge { from: 0, into: 1 },
+    ];
+    for seed in [5_535_039_191_328_300_863, 0, 1, 2, 3, 7, 42, u64::MAX] {
+        if let Err(e) = follower_agrees(&acts, seed) {
+            panic!("seed {seed}: {e}");
+        }
+    }
+}
+
 proptest! {
     #![proptest_config(config(64))]
 
@@ -815,29 +870,6 @@ proptest! {
         acts in prop::collection::vec(act(), 1..20),
         seed in any::<u64>(),
     ) {
-        let Run { e, mut a, branches, .. } = run(&acts)?;
-        e.flush(&mut a);
-        let mut files = segment_files(&e.dir);
-        shuffle(&mut files, seed);
-        let dir = e.root.join("order");
-        is::copy_dir(&e.dir, &dir);
-        for p in all_segments(&dir) {
-            fs::remove_file(p).unwrap();
-        }
-        let root = e.dir.join(".finisher").join("segments");
-        let mut x = e.try_open_at("x", &dir).unwrap();
-        for rel in &files {
-            let to = dir.join(".finisher").join("segments").join(rel);
-            fs::create_dir_all(to.parent().unwrap()).unwrap();
-            fs::copy(root.join(rel), to).unwrap();
-            e.poll(&mut x);
-        }
-        prop_assert_eq!(x.branches(true).unwrap(), a.branches(true).unwrap());
-        for b in &branches {
-            prop_assert_eq!(x.dropped(b).unwrap(), a.dropped(b).unwrap(), "{}", b);
-        }
-        let v = x.verify();
-        prop_assert!(v.ok, "{:?}", v);
-        prop_assert!(a.verify().ok);
+        follower_agrees(&acts, seed)?;
     }
 }

@@ -30,10 +30,11 @@ pub struct AddArgs {
     pub item: String,
     #[arg(value_name = "kind")]
     pub kind: String,
-    /// Place in the item's effect list (default: last).
+    /// Place in the item's effect list, from 0 (default: last). `--index`, as `track add`'s
+    /// (it was `--at`, which every other command reads as a time; CLI-8).
     #[arg(long, value_name = "n")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub at: Option<u32>,
+    pub index: Option<u32>,
     /// `param=value`, typed by the kind's spec.
     #[arg(long = "set", value_name = "p=v", allow_hyphen_values = true)]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -58,8 +59,10 @@ pub struct MoveArgs {
     pub item: String,
     #[arg(value_name = "fxN")]
     pub effect: String,
+    /// The new place in the item's effect list, from 0 (`--index`, as `track move`'s; it was
+    /// `--to`, which other commands read as a time; CLI-8).
     #[arg(long, value_name = "n")]
-    pub to: u32,
+    pub index: u32,
 }
 
 pub fn name(cmd: &EffectCmd) -> &'static str {
@@ -79,16 +82,16 @@ pub fn plan(b: &mut Builder<'_>, cmd: &EffectCmd, suffix: &str) -> Result<Value,
             let (tl, _, _) = addr::item(&b.work, &item)?;
             let rate = tl.rate;
             let params = parse_sets(&ScopeOf::Effect { kind: &a.kind }, &a.set, rate)?;
-            let id = format!("$fx{suffix}");
+            let id = super::builder::suffixed("$fx", suffix);
             b.push(Op::EffectAdd(EffectAdd {
                 item: a.item.clone(),
                 id: id.clone(),
                 kind: a.kind.clone(),
-                at: a.at,
+                at: a.index,
                 params: params.clone(),
             }))?;
             Ok(
-                json!({ "item": a.item, "kind": a.kind, "effect": id, "at": a.at, "params": params }),
+                json!({ "item": a.item, "kind": a.kind, "effect": id, "index": a.index, "params": params }),
             )
         }
         EffectCmd::Remove(a) => {
@@ -102,9 +105,9 @@ pub fn plan(b: &mut Builder<'_>, cmd: &EffectCmd, suffix: &str) -> Result<Value,
             b.push(Op::EffectMove(EffectMove {
                 item: a.item.clone(),
                 effect: a.effect.clone(),
-                to: a.to,
+                to: a.index,
             }))?;
-            Ok(json!({ "item": a.item, "effect": a.effect, "to": a.to }))
+            Ok(json!({ "item": a.item, "effect": a.effect, "index": a.index }))
         }
     }
 }

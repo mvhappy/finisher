@@ -31,7 +31,7 @@ test("item ops carry their payload and tag (plan 4C Task 7)", () => {
   }
   expect(block("ItemRestore")).toMatch(/item: Item;/);
   expect(block("ItemRestore")).toMatch(/mode: DeleteMode;/);
-  expect(block("AssetAdd")).toMatch(/kind\?: (AssetKind|"media" \| "image" \| "svg" \| "lottieTemplate" \| "font" \| "lut");/);
+  expect(block("AssetAdd")).toMatch(/kind\?: (AssetKind|"media" \| "image" \| "svg" \| "lottieTemplate" \| "font" \| "lut" \| "matte");/);
   // 4C adds kinds task by task (`effect`, ...) after these.
   expect(ts).toMatch(/export type EntityKind =\s*"asset" \| "track" \| "timeline" \| "item" \| "transition"( \| "\w+")*;/);
   // The clip.* aliases stay accepted from clients.
@@ -109,4 +109,11 @@ test("the Rational schema pattern matches the parser's shape (no `0/5`, no `3/1`
   for (const ok of ["0", "5", "-5", "10", "1/2", "-7/3", "62/5", "30000/1001", "1/10", "7/19", "3/20"]) expect(re.test(ok), ok).toBe(true);
   // What it rejects as non-canonical or malformed.
   for (const bad of ["", "0/5", "-0", "-0/5", "3/1", "-3/1", "1/0", "1/01", "01", "+1", "1/-2", "2/-3", "1.5", "1/", "/2"]) expect(re.test(bad), bad).toBe(false);
+});
+
+test("SCHEMA_VERSION is exported from the schema's own version (CORE-3)", async () => {
+  const schema = JSON.parse(readFileSync(new URL("../schema/fin-core.schema.json", import.meta.url), "utf8"));
+  const { SCHEMA_VERSION } = await import("./index.ts");
+  expect(Number.isInteger(SCHEMA_VERSION)).toBe(true);
+  expect(SCHEMA_VERSION).toBe(schema["x-schemaVersion"]);
 });

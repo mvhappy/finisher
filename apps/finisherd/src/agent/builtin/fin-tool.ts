@@ -21,9 +21,11 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { NEVER_PASSED } from "../../env.ts";
 import { finError } from "../../errors.ts";
+import { causeOf } from "./path-free.ts";
 import type { ToolOutcome } from "../runtime-deps.ts";
+import { BUDGETS } from "@finisher/contracts/budgets";
 
-export const TOOL_TIMEOUT_MS = 120_000;
+export const TOOL_TIMEOUT_MS = BUDGETS.agentToolTimeoutMs;
 const STDERR_TAIL = 1024;
 /** The most stdout kept (a larger answer is cut and marked): what the loop can use and store. */
 export const STDOUT_MAX = 1024 * 1024;
@@ -62,7 +64,10 @@ export interface FinFlag {
 /** One command of `fin schema commands`. */
 export interface FinCommand {
   readonly name: string;
+  /** A project write: `--dry-run` makes it a read. */
   readonly write: boolean;
+  /** Changes anything (CLI-4, D4); absent (an older `fin`): `write`. */
+  readonly mutates?: boolean;
   readonly paths: ReadonlyArray<{ readonly arg: string; readonly flag?: string; readonly position?: number | null }>;
   /** Its flags, the global ones included (an older `fin` gives none: a call with path arguments is then refused). */
   readonly flags?: ReadonlyArray<FinFlag>;
@@ -340,7 +345,7 @@ export async function runFinTool(call: { callId: string; argv: string[]; stdin?:
   }
   if (env.roots !== undefined) {
     // Never run a call unchecked: without the index there is nothing to check it with.
-    if (env.index === undefined) throw finError("PROVIDER_UNAVAILABLE", "the fin tool has no command index (`fin schema commands` failed)", { finPath: env.finPath }, "check agents.finPath; the next call tries again");
+    if (env.index === undefined) throw finError("PROVIDER_UNAVAILABLE", "the fin tool has no command index (`fin schema commands` failed)", {}, "check agents.finPath; the next call tries again");
     const fold = env.fold ?? (process.platform === "win32" || process.platform === "darwin");
     const parsed = env.index.parse(argv);
     await checkProject(parsed.project, env.cwd, env.roots[1], fold);
@@ -396,7 +401,7 @@ export async function runFinTool(call: { callId: string; argv: string[]; stdin?:
     child.on("error", (e) => {
       clearTimeout(timer);
       env.signal?.removeEventListener("abort", onAbort);
-      fail(finError("PROVIDER_UNAVAILABLE", `cannot run fin: ${e.message}`, { finPath: env.finPath }, "check agents.finPath"));
+      fail(finError("PROVIDER_UNAVAILABLE", "cannot run fin", causeOf(e), "check agents.finPath"));
     });
     child.on("close", (code, signal) => {
       clearTimeout(timer);
@@ -405,7 +410,7 @@ export async function runFinTool(call: { callId: string; argv: string[]; stdin?:
       const tail = stderr === "" ? {} : { stderrTail: stderr };
       if (timedOut || aborted) {
         const e = timedOut
-          ? finError("TOOL_TIMEOUT", `fin ran longer than ${Math.round(timeoutMs / 1000)} s and was stopped`, { timeoutMs }, "split the work into smaller commands")
+          ? finError("TOOL_TIMEOUT", `fin ran longer than ${Math.round(timeoutMs / 1000)} s and was stopped`, { timeoutMs }, "fin may still have been working: start long work with --no-wait (fin look, listen, media, render) and follow it with fin wait <job>; split other work into smaller commands")
           : finError("SESSION_INTERRUPTED", "the fin call was stopped", {});
         return done({ ok: false, output: { exit: code, signal, error: { code: e.code, message: e.message, details: e.details, ...(e.fix ? { fix: e.fix } : {}) }, ...tail } });
       }

@@ -113,12 +113,6 @@ export const ApplyPatchApprovalResponse = Schema.Struct({ decision: ReviewDecisi
 export type ApplyPatchApprovalResponse = typeof ApplyPatchApprovalResponse.Type;
 export const ApprovalsReviewer = openEnum(["user", "auto_review", "guardian_subagent"]);
 export type ApprovalsReviewer = typeof ApprovalsReviewer.Type;
-export const AppsInstalledParams = Schema.Struct({ forceRefresh: Schema.optionalKey(Schema.Boolean), threadId: Schema.optionalKey(Schema.NullOr(Schema.String)) });
-export type AppsInstalledParams = typeof AppsInstalledParams.Type;
-export const InstalledApp = Schema.Struct({ callable: Schema.Boolean, enabled: Schema.Boolean, id: Schema.String, runtimeName: Schema.optionalKey(Schema.NullOr(Schema.String)) });
-export type InstalledApp = typeof InstalledApp.Type;
-export const AppsInstalledResponse = Schema.Struct({ apps: Schema.Array(InstalledApp) });
-export type AppsInstalledResponse = typeof AppsInstalledResponse.Type;
 export const AskForApproval = openExternal(["untrusted", "on-request", "never"], ["granular"], [Schema.Literals(["untrusted", "on-request", "never"]), Schema.Struct({ granular: Schema.Struct({ mcp_elicitations: Schema.Boolean, request_permissions: Schema.optionalKey(Schema.Boolean), rules: Schema.Boolean, sandbox_approval: Schema.Boolean, skill_approval: Schema.optionalKey(Schema.Boolean) }) })]);
 export type AskForApproval = typeof AskForApproval.Type;
 export const AsyncUserInputQuestion = Schema.Struct({ options: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))), title: Schema.String });
@@ -129,6 +123,8 @@ export const AttestationGenerateResponse = Schema.Struct({ token: Schema.String 
 export type AttestationGenerateResponse = typeof AttestationGenerateResponse.Type;
 export const AutoCompactTokenLimitScope = openEnum(["total", "body_after_prefix"]);
 export type AutoCompactTokenLimitScope = typeof AutoCompactTokenLimitScope.Type;
+export const AutoReviewDecisionSource = Schema.Literal("agent");
+export type AutoReviewDecisionSource = typeof AutoReviewDecisionSource.Type;
 export const AutoReviewRequirements = Schema.Struct({ ignoreRules: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))), requiredOnModels: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))) });
 export type AutoReviewRequirements = typeof AutoReviewRequirements.Type;
 export const BrowserUseAccessApprovalLifetime = openEnum(["turn", "thread"]);
@@ -181,6 +177,20 @@ export const CollaborationMode = Schema.Struct({ mode: ModeKind, settings: Setti
 export type CollaborationMode = typeof CollaborationMode.Type;
 export const CommandAction = openTagged("type", ["read", "listFiles", "search", "unknown"], [Schema.Struct({ command: Schema.String, name: Schema.String, path: LegacyAppPathString, type: Schema.Literal("read") }), Schema.Struct({ command: Schema.String, path: Schema.optionalKey(Schema.NullOr(Schema.String)), type: Schema.Literal("listFiles") }), Schema.Struct({ command: Schema.String, path: Schema.optionalKey(Schema.NullOr(Schema.String)), query: Schema.optionalKey(Schema.NullOr(Schema.String)), type: Schema.Literal("search") }), Schema.Struct({ command: Schema.String, type: Schema.Literal("unknown") })]);
 export type CommandAction = typeof CommandAction.Type;
+export const CommandExecOutputStream = openEnum(["stdout", "stderr"]);
+export type CommandExecOutputStream = typeof CommandExecOutputStream.Type;
+export const CommandExecOutputDeltaNotification = Schema.Struct({ capReached: Schema.Boolean, deltaBase64: Schema.String, processId: Schema.String, stream: CommandExecOutputStream });
+export type CommandExecOutputDeltaNotification = typeof CommandExecOutputDeltaNotification.Type;
+export const CommandExecTerminalSize = Schema.Struct({ cols: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), rows: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) });
+export type CommandExecTerminalSize = typeof CommandExecTerminalSize.Type;
+export const NetworkAccess = openEnum(["restricted", "enabled"]);
+export type NetworkAccess = typeof NetworkAccess.Type;
+export const SandboxPolicy = openTagged("type", ["dangerFullAccess", "readOnly", "externalSandbox", "workspaceWrite"], [Schema.Struct({ type: Schema.Literal("dangerFullAccess") }), Schema.Struct({ networkAccess: Schema.optionalKey(Schema.Boolean), type: Schema.Literal("readOnly") }), Schema.Struct({ networkAccess: Schema.optionalKey(NetworkAccess), type: Schema.Literal("externalSandbox") }), Schema.Struct({ excludeSlashTmp: Schema.optionalKey(Schema.Boolean), excludeTmpdirEnvVar: Schema.optionalKey(Schema.Boolean), networkAccess: Schema.optionalKey(Schema.Boolean), type: Schema.Literal("workspaceWrite"), writableRoots: Schema.optionalKey(Schema.Array(AbsolutePathBuf)) })]);
+export type SandboxPolicy = typeof SandboxPolicy.Type;
+export const CommandExecParams = Schema.Struct({ command: Schema.Array(Schema.String), cwd: Schema.optionalKey(Schema.NullOr(Schema.String)), disableOutputCap: Schema.optionalKey(Schema.Boolean), disableTimeout: Schema.optionalKey(Schema.Boolean), env: Schema.optionalKey(Schema.NullOr(Schema.Record(Schema.String, Schema.NullOr(Schema.String)))), outputBytesCap: Schema.optionalKey(Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)))), processId: Schema.optionalKey(Schema.NullOr(Schema.String)), sandboxPolicy: Schema.optionalKey(Schema.NullOr(SandboxPolicy)), size: Schema.optionalKey(Schema.NullOr(CommandExecTerminalSize)), streamStdin: Schema.optionalKey(Schema.Boolean), streamStdoutStderr: Schema.optionalKey(Schema.Boolean), timeoutMs: Schema.optionalKey(Schema.NullOr(Schema.Int)), tty: Schema.optionalKey(Schema.Boolean) });
+export type CommandExecParams = typeof CommandExecParams.Type;
+export const CommandExecResponse = Schema.Struct({ exitCode: Schema.Int, stderr: Schema.String, stdout: Schema.String });
+export type CommandExecResponse = typeof CommandExecResponse.Type;
 export const CommandExecutionApprovalDecision = openExternal(["accept", "acceptForSession", "decline", "cancel"], ["acceptWithExecpolicyAmendment", "applyNetworkPolicyAmendment"], [Schema.Literals(["accept", "acceptForSession", "decline", "cancel"]), Schema.Struct({ acceptWithExecpolicyAmendment: Schema.Struct({ execpolicy_amendment: Schema.Array(Schema.String) }) }), Schema.Struct({ applyNetworkPolicyAmendment: Schema.Struct({ network_policy_amendment: NetworkPolicyAmendment }) })]);
 export type CommandExecutionApprovalDecision = typeof CommandExecutionApprovalDecision.Type;
 export const CommandExecutionApprovalKind = openEnum(["command", "writeStdin", "humanCommand"]);
@@ -349,6 +359,22 @@ export const GitInfo = Schema.Struct({ branch: Schema.optionalKey(Schema.NullOr(
 export type GitInfo = typeof GitInfo.Type;
 export const GrantedPermissionProfile = Schema.Struct({ fileSystem: Schema.optionalKey(Schema.NullOr(AdditionalFileSystemPermissions)), network: Schema.optionalKey(Schema.NullOr(AdditionalNetworkPermissions)) });
 export type GrantedPermissionProfile = typeof GrantedPermissionProfile.Type;
+export const GuardianApprovalReviewStatus = openEnum(["inProgress", "approved", "denied", "timedOut", "aborted"]);
+export type GuardianApprovalReviewStatus = typeof GuardianApprovalReviewStatus.Type;
+export const GuardianRiskLevel = openEnum(["low", "medium", "high", "critical"]);
+export type GuardianRiskLevel = typeof GuardianRiskLevel.Type;
+export const GuardianUserAuthorization = openEnum(["unknown", "low", "medium", "high"]);
+export type GuardianUserAuthorization = typeof GuardianUserAuthorization.Type;
+export const GuardianApprovalReview = Schema.Struct({ rationale: Schema.optionalKey(Schema.NullOr(Schema.String)), riskLevel: Schema.optionalKey(Schema.NullOr(GuardianRiskLevel)), status: GuardianApprovalReviewStatus, userAuthorization: Schema.optionalKey(Schema.NullOr(GuardianUserAuthorization)) });
+export type GuardianApprovalReview = typeof GuardianApprovalReview.Type;
+export const GuardianCommandSource = openEnum(["shell", "unifiedExec"]);
+export type GuardianCommandSource = typeof GuardianCommandSource.Type;
+export const RequestPermissionProfile = Schema.Struct({ fileSystem: Schema.optionalKey(Schema.NullOr(AdditionalFileSystemPermissions)), network: Schema.optionalKey(Schema.NullOr(AdditionalNetworkPermissions)) });
+export type RequestPermissionProfile = typeof RequestPermissionProfile.Type;
+export const GuardianApprovalReviewAction = openTagged("type", ["command", "execve", "writeStdin", "applyPatch", "networkAccess", "mcpToolCall", "requestPermissions"], [Schema.Struct({ command: Schema.String, cwd: LegacyAppPathString, source: GuardianCommandSource, type: Schema.Literal("command") }), Schema.Struct({ argv: Schema.Array(Schema.String), cwd: AbsolutePathBuf, program: Schema.String, source: GuardianCommandSource, type: Schema.Literal("execve") }), Schema.Struct({ approvalId: Schema.String, cwd: LegacyAppPathString, processId: Schema.String, stdin: Schema.String, type: Schema.Literal("writeStdin") }), Schema.Struct({ cwd: LegacyAppPathString, files: Schema.Array(LegacyAppPathString), type: Schema.Literal("applyPatch") }), Schema.Struct({ host: Schema.String, port: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), protocol: NetworkApprovalProtocol, target: Schema.String, type: Schema.Literal("networkAccess") }), Schema.Struct({ connectorId: Schema.optionalKey(Schema.NullOr(Schema.String)), connectorName: Schema.optionalKey(Schema.NullOr(Schema.String)), server: Schema.String, toolName: Schema.String, toolTitle: Schema.optionalKey(Schema.NullOr(Schema.String)), type: Schema.Literal("mcpToolCall") }), Schema.Struct({ permissions: RequestPermissionProfile, reason: Schema.optionalKey(Schema.NullOr(Schema.String)), type: Schema.Literal("requestPermissions") })]);
+export type GuardianApprovalReviewAction = typeof GuardianApprovalReviewAction.Type;
+export const GuardianWarningNotification = Schema.Struct({ message: Schema.String, threadId: Schema.String });
+export type GuardianWarningNotification = typeof GuardianWarningNotification.Type;
 export const HookErrorInfo = Schema.Struct({ message: Schema.String, path: Schema.String });
 export type HookErrorInfo = typeof HookErrorInfo.Type;
 export const HookEventName = openEnum(["preModelRequest", "postModelRequest", "preToolUse", "permissionRequest", "postToolUse", "preCompact", "postCompact", "sessionStart", "sessionEnd", "userPromptSubmit", "subagentStart", "subagentStop", "stop", "interrupt"]);
@@ -411,32 +437,12 @@ export const ThreadItem = openTagged("type", ["userMessage", "hookPrompt", "agen
 export type ThreadItem = typeof ThreadItem.Type;
 export const ItemCompletedNotification = Schema.Struct({ completedAtMs: Schema.Int, item: ThreadItem, threadId: Schema.String, turnId: Schema.String });
 export type ItemCompletedNotification = typeof ItemCompletedNotification.Type;
+export const ItemGuardianApprovalReviewCompletedNotification = Schema.Struct({ action: GuardianApprovalReviewAction, completedAtMs: Schema.Int, decisionSource: AutoReviewDecisionSource, review: GuardianApprovalReview, reviewId: Schema.String, startedAtMs: Schema.Int, targetItemId: Schema.optionalKey(Schema.NullOr(Schema.String)), threadId: Schema.String, turnId: Schema.String });
+export type ItemGuardianApprovalReviewCompletedNotification = typeof ItemGuardianApprovalReviewCompletedNotification.Type;
+export const ItemGuardianApprovalReviewStartedNotification = Schema.Struct({ action: GuardianApprovalReviewAction, review: GuardianApprovalReview, reviewId: Schema.String, startedAtMs: Schema.Int, targetItemId: Schema.optionalKey(Schema.NullOr(Schema.String)), threadId: Schema.String, turnId: Schema.String });
+export type ItemGuardianApprovalReviewStartedNotification = typeof ItemGuardianApprovalReviewStartedNotification.Type;
 export const ItemStartedNotification = Schema.Struct({ item: ThreadItem, startedAtMs: Schema.Int, threadId: Schema.String, turnId: Schema.String });
 export type ItemStartedNotification = typeof ItemStartedNotification.Type;
-export const McpServerStatusDetail = openEnum(["full", "toolsAndAuthOnly"]);
-export type McpServerStatusDetail = typeof McpServerStatusDetail.Type;
-export const ListMcpServerStatusParams = Schema.Struct({ cursor: Schema.optionalKey(Schema.NullOr(Schema.String)), detail: Schema.optionalKey(Schema.NullOr(McpServerStatusDetail)), limit: Schema.optionalKey(Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)))), serverName: Schema.optionalKey(Schema.NullOr(Schema.String)), threadId: Schema.optionalKey(Schema.NullOr(Schema.String)) });
-export type ListMcpServerStatusParams = typeof ListMcpServerStatusParams.Type;
-export const McpAuthStatus = openEnum(["unknown", "unsupported", "notLoggedIn", "bearerToken", "oAuth"]);
-export type McpAuthStatus = typeof McpAuthStatus.Type;
-export const McpServerConnectionStatus = openEnum(["notStarted", "starting", "connected", "authenticationRequired", "failed", "cancelled", "disabled"]);
-export type McpServerConnectionStatus = typeof McpServerConnectionStatus.Type;
-export const McpServerInfo = Schema.Struct({ description: Schema.optionalKey(Schema.NullOr(Schema.String)), icons: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.Unknown))), name: Schema.String, title: Schema.optionalKey(Schema.NullOr(Schema.String)), version: Schema.String, websiteUrl: Schema.optionalKey(Schema.NullOr(Schema.String)) });
-export type McpServerInfo = typeof McpServerInfo.Type;
-export const Resource = Schema.Struct({ _meta: Schema.optionalKey(Schema.Unknown), annotations: Schema.optionalKey(Schema.Unknown), description: Schema.optionalKey(Schema.NullOr(Schema.String)), icons: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.Unknown))), mimeType: Schema.optionalKey(Schema.NullOr(Schema.String)), name: Schema.String, size: Schema.optionalKey(Schema.NullOr(Schema.Int)), title: Schema.optionalKey(Schema.NullOr(Schema.String)), uri: Schema.String });
-export type Resource = typeof Resource.Type;
-export const ResourceTemplate = Schema.Struct({ annotations: Schema.optionalKey(Schema.Unknown), description: Schema.optionalKey(Schema.NullOr(Schema.String)), mimeType: Schema.optionalKey(Schema.NullOr(Schema.String)), name: Schema.String, title: Schema.optionalKey(Schema.NullOr(Schema.String)), uriTemplate: Schema.String });
-export type ResourceTemplate = typeof ResourceTemplate.Type;
-export const Tool = Schema.Struct({ _meta: Schema.optionalKey(Schema.Unknown), annotations: Schema.optionalKey(Schema.Unknown), description: Schema.optionalKey(Schema.NullOr(Schema.String)), icons: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.Unknown))), inputSchema: Schema.Unknown, name: Schema.String, outputSchema: Schema.optionalKey(Schema.Unknown), title: Schema.optionalKey(Schema.NullOr(Schema.String)) });
-export type Tool = typeof Tool.Type;
-export const McpServerStatus = Schema.Struct({ authStatus: McpAuthStatus, httpOrigin: Schema.optionalKey(Schema.NullOr(Schema.String)), name: Schema.String, pluginId: Schema.optionalKey(Schema.NullOr(Schema.String)), resourceTemplates: Schema.Array(ResourceTemplate), resources: Schema.Array(Resource), runtimeStatus: Schema.optionalKey(Schema.NullOr(McpServerConnectionStatus)), serverCapabilities: Schema.optionalKey(Schema.Unknown), serverInfo: Schema.optionalKey(Schema.NullOr(McpServerInfo)), toolListMeta: Schema.optionalKey(Schema.Unknown), tools: Schema.Record(Schema.String, Tool), toolsError: Schema.optionalKey(Schema.NullOr(Schema.String)) });
-export type McpServerStatus = typeof McpServerStatus.Type;
-export const ListMcpServerStatusResponse = Schema.Struct({ data: Schema.Array(McpServerStatus), nextCursor: Schema.optionalKey(Schema.NullOr(Schema.String)) });
-export type ListMcpServerStatusResponse = typeof ListMcpServerStatusResponse.Type;
-export const MarketplaceInterface = Schema.Struct({ displayName: Schema.optionalKey(Schema.NullOr(Schema.String)) });
-export type MarketplaceInterface = typeof MarketplaceInterface.Type;
-export const MarketplaceLoadErrorInfo = Schema.Struct({ marketplacePath: AbsolutePathBuf, message: Schema.String });
-export type MarketplaceLoadErrorInfo = typeof MarketplaceLoadErrorInfo.Type;
 export const McpElicitationArrayType = Schema.Literal("array");
 export type McpElicitationArrayType = typeof McpElicitationArrayType.Type;
 export const McpElicitationBooleanType = Schema.Literal("boolean");
@@ -513,12 +519,8 @@ export const ModelReroutedNotification = Schema.Struct({ fromModel: Schema.Strin
 export type ModelReroutedNotification = typeof ModelReroutedNotification.Type;
 export const MultiAgentMode = openExternal(["explicitRequestOnly", "proactive"], ["custom"], [Schema.Literals(["explicitRequestOnly", "proactive"]), Schema.Struct({ custom: Schema.String })]);
 export type MultiAgentMode = typeof MultiAgentMode.Type;
-export const NetworkAccess = openEnum(["restricted", "enabled"]);
-export type NetworkAccess = typeof NetworkAccess.Type;
 export const PermissionGrantScope = openEnum(["turn", "session"]);
 export type PermissionGrantScope = typeof PermissionGrantScope.Type;
-export const RequestPermissionProfile = Schema.Struct({ fileSystem: Schema.optionalKey(Schema.NullOr(AdditionalFileSystemPermissions)), network: Schema.optionalKey(Schema.NullOr(AdditionalNetworkPermissions)) });
-export type RequestPermissionProfile = typeof RequestPermissionProfile.Type;
 export const PermissionsRequestApprovalParams = Schema.Struct({ cwd: LegacyAppPathString, environmentId: Schema.optionalKey(Schema.NullOr(Schema.String)), itemId: Schema.String, permissions: RequestPermissionProfile, reason: Schema.optionalKey(Schema.NullOr(Schema.String)), startedAtMs: Schema.Int, threadId: Schema.String, turnId: Schema.String });
 export type PermissionsRequestApprovalParams = typeof PermissionsRequestApprovalParams.Type;
 export const PermissionsRequestApprovalResponse = Schema.Struct({ permissions: GrantedPermissionProfile, scope: Schema.optionalKey(PermissionGrantScope), strictAutoReview: Schema.optionalKey(Schema.NullOr(Schema.Boolean)) });
@@ -527,38 +529,6 @@ export const Personality = openEnum(["none", "friendly", "pragmatic"]);
 export type Personality = typeof Personality.Type;
 export const PlanDeltaNotification = Schema.Struct({ delta: Schema.String, itemId: Schema.String, threadId: Schema.String, turnId: Schema.String });
 export type PlanDeltaNotification = typeof PlanDeltaNotification.Type;
-export const PluginAuthPolicy = openEnum(["ON_INSTALL", "ON_USE"]);
-export type PluginAuthPolicy = typeof PluginAuthPolicy.Type;
-export const PluginAvailability = openEnum(["DISABLED_BY_ADMIN", "AVAILABLE"]);
-export type PluginAvailability = typeof PluginAvailability.Type;
-export const PluginDisabledReason = openEnum(["disabled_by_admin", "plan_not_eligible", "required_app_unavailable", "unknown"]);
-export type PluginDisabledReason = typeof PluginDisabledReason.Type;
-export const PluginInstallPolicy = openEnum(["NOT_AVAILABLE", "AVAILABLE", "INSTALLED_BY_DEFAULT"]);
-export type PluginInstallPolicy = typeof PluginInstallPolicy.Type;
-export const PluginInstallPolicySource = openEnum(["WORKSPACE_SETTING", "IMPLICIT_CANONICAL_APP"]);
-export type PluginInstallPolicySource = typeof PluginInstallPolicySource.Type;
-export const PluginInstalledParams = Schema.Struct({ cwds: Schema.optionalKey(Schema.NullOr(Schema.Array(AbsolutePathBuf))), installSuggestionPluginNames: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))) });
-export type PluginInstalledParams = typeof PluginInstalledParams.Type;
-export const PluginInterface = Schema.Struct({ brandColor: Schema.optionalKey(Schema.NullOr(Schema.String)), capabilities: Schema.Array(Schema.String), category: Schema.optionalKey(Schema.NullOr(Schema.String)), composerIcon: Schema.optionalKey(Schema.NullOr(AbsolutePathBuf)), composerIconUrl: Schema.optionalKey(Schema.NullOr(Schema.String)), defaultPrompt: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))), developerName: Schema.optionalKey(Schema.NullOr(Schema.String)), displayName: Schema.optionalKey(Schema.NullOr(Schema.String)), logo: Schema.optionalKey(Schema.NullOr(AbsolutePathBuf)), logoDark: Schema.optionalKey(Schema.NullOr(AbsolutePathBuf)), logoUrl: Schema.optionalKey(Schema.NullOr(Schema.String)), logoUrlDark: Schema.optionalKey(Schema.NullOr(Schema.String)), longDescription: Schema.optionalKey(Schema.NullOr(Schema.String)), privacyPolicyUrl: Schema.optionalKey(Schema.NullOr(Schema.String)), screenshotUrls: Schema.Array(Schema.String), screenshots: Schema.Array(AbsolutePathBuf), shortDescription: Schema.optionalKey(Schema.NullOr(Schema.String)), termsOfServiceUrl: Schema.optionalKey(Schema.NullOr(Schema.String)), websiteUrl: Schema.optionalKey(Schema.NullOr(Schema.String)) });
-export type PluginInterface = typeof PluginInterface.Type;
-export const PluginShareDiscoverability = openEnum(["LISTED", "UNLISTED", "PRIVATE"]);
-export type PluginShareDiscoverability = typeof PluginShareDiscoverability.Type;
-export const PluginSharePrincipalRole = openEnum(["reader", "editor", "owner"]);
-export type PluginSharePrincipalRole = typeof PluginSharePrincipalRole.Type;
-export const PluginSharePrincipalType = openEnum(["user", "group", "workspace"]);
-export type PluginSharePrincipalType = typeof PluginSharePrincipalType.Type;
-export const PluginSharePrincipal = Schema.Struct({ name: Schema.String, principalId: Schema.String, principalType: PluginSharePrincipalType, role: PluginSharePrincipalRole });
-export type PluginSharePrincipal = typeof PluginSharePrincipal.Type;
-export const PluginShareContext = Schema.Struct({ canPublishToWorkspace: Schema.optionalKey(Schema.NullOr(Schema.Boolean)), creatorAccountUserId: Schema.optionalKey(Schema.NullOr(Schema.String)), creatorName: Schema.optionalKey(Schema.NullOr(Schema.String)), discoverability: Schema.optionalKey(Schema.NullOr(PluginShareDiscoverability)), remotePluginId: Schema.String, remoteVersion: Schema.optionalKey(Schema.NullOr(Schema.String)), sharePrincipals: Schema.optionalKey(Schema.NullOr(Schema.Array(PluginSharePrincipal))), shareUrl: Schema.optionalKey(Schema.NullOr(Schema.String)) });
-export type PluginShareContext = typeof PluginShareContext.Type;
-export const PluginSource = openTagged("type", ["local", "git", "npm", "remote"], [Schema.Struct({ path: AbsolutePathBuf, type: Schema.Literal("local") }), Schema.Struct({ path: Schema.optionalKey(Schema.NullOr(Schema.String)), refName: Schema.optionalKey(Schema.NullOr(Schema.String)), sha: Schema.optionalKey(Schema.NullOr(Schema.String)), type: Schema.Literal("git"), url: Schema.String }), Schema.Struct({ package: Schema.String, registry: Schema.optionalKey(Schema.NullOr(Schema.String)), type: Schema.Literal("npm"), version: Schema.optionalKey(Schema.NullOr(Schema.String)) }), Schema.Struct({ type: Schema.Literal("remote") })]);
-export type PluginSource = typeof PluginSource.Type;
-export const PluginSummary = Schema.Struct({ authPolicy: PluginAuthPolicy, availability: Schema.optionalKey(PluginAvailability), disabledReason: Schema.optionalKey(Schema.NullOr(PluginDisabledReason)), eligiblePlanTypes: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))), enabled: Schema.Boolean, id: Schema.String, installPolicy: PluginInstallPolicy, installPolicySource: Schema.optionalKey(Schema.NullOr(PluginInstallPolicySource)), installed: Schema.Boolean, installedAt: Schema.optionalKey(Schema.NullOr(Schema.Int)), interface: Schema.optionalKey(Schema.NullOr(PluginInterface)), keywords: Schema.optionalKey(Schema.Array(Schema.String)), localVersion: Schema.optionalKey(Schema.NullOr(Schema.String)), mustShowInstallationInterstitial: Schema.optionalKey(Schema.NullOr(Schema.Boolean)), name: Schema.String, remotePluginId: Schema.optionalKey(Schema.NullOr(Schema.String)), shareContext: Schema.optionalKey(Schema.NullOr(PluginShareContext)), source: PluginSource, version: Schema.optionalKey(Schema.NullOr(Schema.String)) });
-export type PluginSummary = typeof PluginSummary.Type;
-export const PluginMarketplaceEntry = Schema.Struct({ interface: Schema.optionalKey(Schema.NullOr(MarketplaceInterface)), name: Schema.String, path: Schema.optionalKey(Schema.NullOr(AbsolutePathBuf)), plugins: Schema.Array(PluginSummary) });
-export type PluginMarketplaceEntry = typeof PluginMarketplaceEntry.Type;
-export const PluginInstalledResponse = Schema.Struct({ marketplaceLoadErrors: Schema.optionalKey(Schema.Array(MarketplaceLoadErrorInfo)), marketplaces: Schema.Array(PluginMarketplaceEntry) });
-export type PluginInstalledResponse = typeof PluginInstalledResponse.Type;
 export const ReasoningSummaryPartAddedNotification = Schema.Struct({ itemId: Schema.String, summaryIndex: Schema.Int, threadId: Schema.String, turnId: Schema.String });
 export type ReasoningSummaryPartAddedNotification = typeof ReasoningSummaryPartAddedNotification.Type;
 export const ReasoningSummaryTextDeltaNotification = Schema.Struct({ delta: Schema.String, itemId: Schema.String, summaryIndex: Schema.Int, threadId: Schema.String, turnId: Schema.String });
@@ -571,8 +541,6 @@ export const RemoteControlStatusChangedNotification = Schema.Struct({ environmen
 export type RemoteControlStatusChangedNotification = typeof RemoteControlStatusChangedNotification.Type;
 export const RequestId = Schema.Union([Schema.String, Schema.Int]);
 export type RequestId = typeof RequestId.Type;
-export const SandboxPolicy = openTagged("type", ["dangerFullAccess", "readOnly", "externalSandbox", "workspaceWrite"], [Schema.Struct({ type: Schema.Literal("dangerFullAccess") }), Schema.Struct({ networkAccess: Schema.optionalKey(Schema.Boolean), type: Schema.Literal("readOnly") }), Schema.Struct({ networkAccess: Schema.optionalKey(NetworkAccess), type: Schema.Literal("externalSandbox") }), Schema.Struct({ excludeSlashTmp: Schema.optionalKey(Schema.Boolean), excludeTmpdirEnvVar: Schema.optionalKey(Schema.Boolean), networkAccess: Schema.optionalKey(Schema.Boolean), type: Schema.Literal("workspaceWrite"), writableRoots: Schema.optionalKey(Schema.Array(AbsolutePathBuf)) })]);
-export type SandboxPolicy = typeof SandboxPolicy.Type;
 export const SelectedCapabilityRoot = Schema.Struct({ id: Schema.String, location: CapabilityRootLocation });
 export type SelectedCapabilityRoot = typeof SelectedCapabilityRoot.Type;
 export const ServerRequestResolvedNotification = Schema.Struct({ requestId: RequestId, threadId: Schema.String });
@@ -599,6 +567,8 @@ export const SkillsListParams = Schema.Struct({ cwds: Schema.optionalKey(Schema.
 export type SkillsListParams = typeof SkillsListParams.Type;
 export const SkillsListResponse = Schema.Struct({ data: Schema.Array(SkillsListEntry) });
 export type SkillsListResponse = typeof SkillsListResponse.Type;
+export const StrictReviewRequiredNotification = Schema.Struct({ startedAtMs: Schema.Int, threadId: Schema.String, turnId: Schema.String });
+export type StrictReviewRequiredNotification = typeof StrictReviewRequiredNotification.Type;
 export const TerminalInteractionNotification = Schema.Struct({ itemId: Schema.String, processId: Schema.String, stdin: Schema.String, threadId: Schema.String, turnId: Schema.String });
 export type TerminalInteractionNotification = typeof TerminalInteractionNotification.Type;
 export const ThreadHistoryMode = openEnum(["legacy", "paginated"]);
@@ -703,6 +673,12 @@ export const TurnSteerResponse = Schema.Struct({ turnId: Schema.String });
 export type TurnSteerResponse = typeof TurnSteerResponse.Type;
 export const WarningNotification = Schema.Struct({ message: Schema.String, threadId: Schema.optionalKey(Schema.NullOr(Schema.String)) });
 export type WarningNotification = typeof WarningNotification.Type;
+export const WindowsSandboxSetupMode = openEnum(["elevated", "unelevated"]);
+export type WindowsSandboxSetupMode = typeof WindowsSandboxSetupMode.Type;
+export const WindowsSandboxSetupCompletedNotification = Schema.Struct({ error: Schema.optionalKey(Schema.NullOr(Schema.String)), mode: WindowsSandboxSetupMode, success: Schema.Boolean });
+export type WindowsSandboxSetupCompletedNotification = typeof WindowsSandboxSetupCompletedNotification.Type;
+export const WindowsWorldWritableWarningNotification = Schema.Struct({ extraCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), failedScan: Schema.Boolean, samplePaths: Schema.Array(Schema.String) });
+export type WindowsWorldWritableWarningNotification = typeof WindowsWorldWritableWarningNotification.Type;
 
 // ---- methods ----
 
@@ -891,7 +867,10 @@ export const CLIENT_REQUEST_METHODS = [
 ] as const;
 export type ClientMethod = (typeof CLIENT_REQUEST_METHODS)[number];
 
-/** The client requests the adapter sends: params (`undefined`: none) and result. */
+/** The client requests only the probe's host instance sends (Task 9S item 4). */
+export const PROBE_REQUEST_METHODS = ["command/exec"] as const;
+
+/** The client requests the adapter sends (a session's and the probe's): params (`undefined`: none) and result. */
 export const CLIENT_REQUESTS = {
   "initialize": { params: InitializeParams, result: InitializeResponse },
   "thread/start": { params: ThreadStartParams, result: ThreadStartResponse },
@@ -907,10 +886,8 @@ export const CLIENT_REQUESTS = {
   "configRequirements/read": { params: undefined, result: ConfigRequirementsReadResponse },
   "skills/list": { params: SkillsListParams, result: SkillsListResponse },
   "hooks/list": { params: HooksListParams, result: HooksListResponse },
-  "plugin/installed": { params: PluginInstalledParams, result: PluginInstalledResponse },
-  "mcpServerStatus/list": { params: ListMcpServerStatusParams, result: ListMcpServerStatusResponse },
-  "app/installed": { params: AppsInstalledParams, result: AppsInstalledResponse },
   "experimentalFeature/list": { params: ExperimentalFeatureListParams, result: ExperimentalFeatureListResponse },
+  "command/exec": { params: CommandExecParams, result: CommandExecResponse },
 } as const;
 
 export const CLIENT_NOTIFICATIONS = ["initialized"] as const;
@@ -1041,6 +1018,13 @@ export const SERVER_NOTIFICATIONS = {
   "serverRequest/resolved": ServerRequestResolvedNotification,
   "account/updated": AccountUpdatedNotification,
   "remoteControl/status/changed": RemoteControlStatusChangedNotification,
+  "item/autoApprovalReview/started": ItemGuardianApprovalReviewStartedNotification,
+  "item/autoApprovalReview/completed": ItemGuardianApprovalReviewCompletedNotification,
+  "autoApprovalReview/strictReviewRequired": StrictReviewRequiredNotification,
+  "guardianWarning": GuardianWarningNotification,
+  "windowsSandbox/setupCompleted": WindowsSandboxSetupCompletedNotification,
+  "windows/worldWritableWarning": WindowsWorldWritableWarningNotification,
+  "command/exec/outputDelta": CommandExecOutputDeltaNotification,
 } as const;
 
 /** The server requests: params and the answer's result. */

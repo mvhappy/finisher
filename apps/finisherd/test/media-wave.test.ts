@@ -17,6 +17,8 @@ import { MEDIA_WAVEFORM, mediaWaveformKind, waveDedupe } from "../src/jobs/kinds
 import { BATCH_MEMORY } from "../src/media/memory.ts";
 import { makePcmService } from "../src/media/pcm.ts";
 import { makeWaveService } from "../src/media/wave.ts";
+import { inProject } from "./support/media.ts";
+import { closeCaches, openCache } from "./support/media-caches.ts";
 import { closeTestEngines, testEngine } from "./support/jobs.ts";
 
 const OWNER = { kind: "local", id: "local" } as const;
@@ -61,6 +63,7 @@ beforeAll(() => {
 afterEach(async () => {
   await closeTestEngines();
   for (const e of engines.splice(0)) await e.close();
+  await closeCaches();
 });
 
 afterAll(() => rmSync(work, { recursive: true, force: true }));
@@ -123,11 +126,16 @@ describe("the kind and the plan", () => {
 const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: 2, ops });
 
 /** A project with asset `a1` (fingerprint `fp`) on the stereo WAV, optionally with an audio track using it. */
+/** Each project's folder by id: its asset's stored path is relative to it. */
+const dirs = new Map<string, string>();
+
 async function project(serverData: string, fp: string, onTrack: boolean): Promise<Engine> {
   const dir = join(mkdtempSync(join(work, "proj-")), "p");
   const engine = await Engine.create(serverData, dir, "Wave", "30");
   engines.push(engine);
-  await engine.commit(tx("t1", 0, [{ op: "asset.add", id: "$a1", path: stereo, duration: "3", audio: { sampleRate: 44100, channels: 2 }, fingerprint: fp }]));
+  dirs.set(engine.projectId, dir);
+  // Inside the project folder: granted whatever its made-up (or `test-*`) fingerprint.
+  await engine.commit(tx("t1", 0, [{ op: "asset.add", id: "$a1", path: inProject(dir, stereo), duration: "3", audio: { sampleRate: 44100, channels: 2 }, fingerprint: fp }]));
   if (onTrack) {
     const snap = JSON.parse(await engine.snapshot("main")) as { rev: number; project: { timelines: Array<{ id: string }>; assets: object } };
     const asset = Object.keys(snap.project.assets)[0]!;
@@ -145,19 +153,19 @@ async function project(serverData: string, fp: string, onTrack: boolean): Promis
 async function setup(onTrack = false, fp = "fp-a1") {
   const serverData = realpathSync(mkdtempSync(join(work, "sd-")));
   const engine = await project(serverData, fp, onTrack);
-  const cache = await MediaCache.open(serverData);
+  const cache = await openCache(serverData);
   const projects = {
     onBranch: <A>(projectId: string, branch: string, f: (e: Engine, b: string) => Promise<string>) =>
       projectId !== engine.projectId ? Effect.fail(toFinError(new Error("unknown project"))) : Effect.tryPromise({ try: async () => JSON.parse(await f(engine, branch)) as A, catch: toFinError }),
     prepareMediaJob: () => Effect.die("unused"),
-    dirOf: () => work,
+    dirOf: (id: string) => dirs.get(id) ?? work,
   };
   const t = await testEngine({ serverData, register: (r) => registerMediaKinds(r, { serverData, projects, proxy: { cache: () => cache, report: () => undefined } }) });
   const registry = {
     ensure: () => Effect.void,
     resolveBranch: (_: string, b: string) => Effect.succeed(b),
-    snapshot: (_: string, b: string) => Effect.tryPromise({ try: async () => JSON.parse(await engine.snapshot(b)) as { rev: number; project: unknown }, catch: toFinError }),
-    dirOf: () => work,
+    snapshot: (_: string, b: string) => Effect.tryPromise({ try: async () => JSON.parse(await engine.snapshot(b)) as { rev: number; project: unknown; generation: { incarnation: string; n: number } }, catch: toFinError }),
+    dirOf: (id: string) => dirs.get(id) ?? work,
   };
   let wave: ReturnType<typeof makeWaveService> | undefined;
   const pcm = makePcmService({ registry, engine: t.engine, cache: () => cache, afterPcm48: (p, job) => wave?.afterPcm48(p, job) });
@@ -287,4 +295,52 @@ describe("after the pcm48 commit", () => {
     expect(await run(wave.request(OWNER, { projectId: pid, asset }))).toMatchObject({ key: w.key, state: "ready", cached: true });
     expect(t.engine.list({}).jobs.filter((j) => j.kind === MEDIA_WAVEFORM)).toHaveLength(1);
   }, 240_000);
+});
+
+describe("a request while the background waveform is being made", () => {
+  /** A waveform service over fakes whose background job is `state` once submitted. */
+  function faked(state: "queued" | "running") {
+    const pcmPlanned = { ...pcmPlan("fp-j"), fingerprint: "fp-j", asset: "a1", projectId: "p1", branch: "main" } as unknown as Parameters<ReturnType<typeof makeWaveService>["afterPcm48"]>[0];
+    const w = wavePlan("fp-j");
+    const held = new Set([pcmPlanned.key]);
+    const states = new Map<string, string>();
+    const submitted: Array<{ owner: unknown; params: WaveParams; priority?: string }> = [];
+    const failedQueued: string[] = [];
+    const view = (id: string) => ({ id, state: states.get(id), result: { items: { "fp-j": { key: w.key, levels: 5 } } } }) as unknown as JobView;
+    const engine = {
+      submit: (owner: unknown, req: { params: WaveParams; priority?: string }) =>
+        Effect.sync(() => {
+          submitted.push({ owner, params: req.params, ...(req.priority === undefined ? {} : { priority: req.priority }) });
+          states.set(`w${submitted.length}`, submitted.length === 1 ? state : "queued");
+          return view(`w${submitted.length}`);
+        }),
+      get: (id: string) => Effect.sync(() => view(id)),
+      failQueued: (id: string) => Effect.sync(() => (failedQueued.push(id), states.get(id) === "queued" && states.set(id, "failed"), view(id))),
+      // The job waited for commits its entry and succeeds.
+      wait: (ids: string[]) => Effect.sync(() => (states.set(ids[0]!, "succeeded"), held.add(w.key), [view(ids[0]!)])),
+    };
+    const cache = { lookup: async (k: string) => (held.has(k) ? ({ key: k } as unknown) : null), serve: async () => undefined } as unknown as MediaCache;
+    const registry = { ensure: () => Effect.void, resolveBranch: (_: string, b: string) => Effect.succeed(b) };
+    const wave = makeWaveService({ registry: registry as never, pcm: { planFeed: () => Effect.succeed(pcmPlanned as never) }, engine: engine as never, cache: () => cache });
+    return { wave, submitted, failedQueued, pcmPlanned, w };
+  }
+
+  test("joins a running job: no job of the caller's", async () => {
+    const { wave, submitted, pcmPlanned, w } = faked("running");
+    wave.afterPcm48(pcmPlanned);
+    await vi.waitFor(() => expect(submitted).toHaveLength(1), { timeout: 10_000 });
+    expect(submitted[0]!.owner).toEqual({ kind: "system", id: "media" });
+    expect(await run(wave.request(OWNER, { projectId: "p1", asset: "a1", wait: false }))).toEqual({ asset: "a1", key: w.key, levels: w.levels, state: "making" });
+    expect(await run(wave.request(OWNER, { projectId: "p1", asset: "a1" }))).toMatchObject({ key: w.key, state: "ready", result: { levels: 5 } });
+    expect(submitted).toHaveLength(1);
+  });
+
+  test("takes a queued one over: the caller's job runs at normal priority", async () => {
+    const { wave, submitted, failedQueued, pcmPlanned, w } = faked("queued");
+    wave.afterPcm48(pcmPlanned);
+    await vi.waitFor(() => expect(submitted).toHaveLength(1), { timeout: 10_000 });
+    expect(await run(wave.request(OWNER, { projectId: "p1", asset: "a1" }))).toMatchObject({ key: w.key, state: "ready", job: "w2" });
+    expect(failedQueued).toEqual(["w1"]);
+    expect(submitted.map((s) => [s.owner, s.priority])).toEqual([[{ kind: "system", id: "media" }, undefined], [OWNER, "normal"]]);
+  });
 });

@@ -264,7 +264,9 @@ pub fn write_fixture_mp4_for_test(
 /// Writes a small fixture of `kind` to `path`: `png`, `jpeg` and `webp` (64x48), `svg`
 /// (640x360), `dotlottie` (the fixtures' sample template), `cube` (an identity 4³ LUT), `wav`
 /// (1 s of 48 kHz stereo PCM; `wav:<seconds>` for longer), `m4a` (2 s of 48 kHz stereo AAC,
-/// no video) or `mp4-r90` (a portrait clip: 320x180 coded, rotated 90°).
+/// no video), `mp4-r90` (a portrait clip: 320x180 coded, rotated 90°), or one of the audio
+/// containers `flac`, `aiff`, `caf` (2 s of 48 kHz stereo 16-bit), `ogg` (Vorbis silence,
+/// 12,800 frames at 48 kHz) and `mp3` (200 silent 48 kHz frames behind a Xing frame).
 #[napi(catch_unwind)]
 pub fn write_fixture_for_test(kind: String, path: String) -> Result<()> {
     let path = Path::new(&path);
@@ -300,6 +302,25 @@ pub fn write_fixture_for_test(kind: String, path: String) -> Result<()> {
                         sample_rate: 48_000,
                     },
                 ),
+                "flac" | "aiff" | "caf" | "ogg" | "mp3" => {
+                    use fixtures::audio::{aiff, caf, flac, mp3, ogg};
+                    let pcm: Vec<f32> = (0..2 * 96_000)
+                        .map(|i| (0.25 * (i as f64 * 0.05).sin()) as f32)
+                        .collect();
+                    let bytes = match kind.as_str() {
+                        "flac" => flac::flac(&pcm, 2, 48_000, 16, 4096),
+                        "aiff" => aiff::aiff(&pcm, 2, 48_000, 16),
+                        "caf" => caf::caf(&pcm, 2, 48_000, caf::CafFormat::I16Be),
+                        "ogg" => ogg::vorbis_silence(2, 48_000, 101),
+                        _ => mp3::mp3(2, 200, true),
+                    };
+                    std::fs::write(path, bytes).map_err(|e| {
+                        reject(CoreError::new(
+                            "INTERNAL",
+                            format!("writing the fixture: {e}"),
+                        ))
+                    })?;
+                }
                 other => {
                     return Err(reject(CoreError::new(
                         "INTERNAL",

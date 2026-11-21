@@ -1,10 +1,14 @@
 // The `media.*` RPCs of `FinRpcs`, spread into it (`rpc.ts`) so that file stays small; their
-// rules are in `scopes.ts`, their payloads in `media.ts` (6C's audio ones in `audio.ts`).
+// rules are in `scopes.ts`, their payloads in `media.ts` (6C's audio ones in `audio.ts`, 6E's
+// render in `render.ts`).
 import { Rpc } from "effect/rpc";
 import { Schema } from "effect";
 import { MediaListenPayload, MediaListenSuccess, MediaPcmPayload, MediaPcmSuccess, MediaWaveformPayload, MediaWaveformSuccess } from "./audio.ts";
 import { FinError } from "./errors.ts";
-import { AssetReprobePayload, AssetReprobeSuccess, MediaCacheGcPayload, MediaCacheGcSuccess, MediaCacheStatusSuccess, MediaCapabilitiesSuccess, MediaLookPayload, MediaLookSuccess, MediaProbeDeepPayload, MediaProbeDeepSuccess, MediaProxyPayload, MediaProxyStatusPayload, MediaProxyStatusSuccess, MediaProxySuccess, MediaThumbsPayload, MediaThumbsSuccess, MediaUrlPayload, MediaUrlSuccess } from "./media.ts";
+import { MediaFramesPayload, MediaFramesSuccess } from "./media-frames.ts";
+import { MediaRenderPayload, MediaRenderSuccess, MediaTemplatesPayload, MediaTemplatesSuccess } from "./render.ts";
+import { AssetReprobePayload, AssetReprobeSuccess, MediaCacheGcPayload, MediaCacheGcSuccess, MediaCacheStatusSuccess, MediaCapabilitiesSuccess, MediaLookPayload, MediaLookSuccess, MediaMatteEncodePayload, MediaMatteEncodeSuccess, MediaPreviewFramesPayload, MediaPreviewFramesSuccess, MediaProbeDeepPayload, MediaProbeDeepSuccess, MediaProxyPayload, MediaProxyStatusPayload, MediaProxyStatusSuccess, MediaProxySuccess, MediaThumbsPayload, MediaThumbsSuccess, MediaUrlPayload, MediaUrlSuccess } from "./media.ts";
+import { FontsUrlPayload, MediaSvgVerdictPayload, MediaSvgVerdictSuccess } from "./media.ts";
 
 export const MEDIA_RPCS = [
   /** Plan 6A Task 13: looks at a timeline, and what this machine's media worker can do. */
@@ -24,10 +28,24 @@ export const MEDIA_RPCS = [
   Rpc.make("media.proxy.status", { payload: MediaProxyStatusPayload, success: MediaProxyStatusSuccess, error: FinError }),
   /** 6B-1 Task 15: thumbnails at source times, or the filmstrip, of a video asset. */
   Rpc.make("media.thumbs", { payload: MediaThumbsPayload, success: MediaThumbsSuccess, error: FinError }),
+  /** 6B-2 Task 16: an analysis frame feed of a video asset's original, computed on this machine's GPU (payloads in `media-frames.ts`). */
+  Rpc.make("media.frames", { payload: MediaFramesPayload, success: MediaFramesSuccess, error: FinError }),
   /** 6C Task 18: an asset's `pcm48` or `pcm16m` feed (payloads in `audio.ts`). */
   Rpc.make("media.pcm", { payload: MediaPcmPayload, success: MediaPcmSuccess, error: FinError }),
   /** 6C Task 19: an asset's waveform peaks (payloads in `audio.ts`). */
   Rpc.make("media.waveform", { payload: MediaWaveformPayload, success: MediaWaveformSuccess, error: FinError }),
   /** 6C Task 21: `fin listen`'s measurements of a range, per track and for the mix. */
   Rpc.make("media.listen", { payload: MediaListenPayload, success: MediaListenSuccess, error: FinError }),
+  /** 6E Task 14: an export (or a QA render) of a range, after its preflight and `PreRender` (payloads in `render.ts`). */
+  Rpc.make("media.render", { payload: MediaRenderPayload, success: MediaRenderSuccess, error: FinError }),
+  /** 6E Task 15: the format templates and whether this machine can produce each (`fin render --list-templates`). */
+  Rpc.make("media.templates", { payload: MediaTemplatesPayload, success: MediaTemplatesSuccess, error: FinError }),
+  /** 6D Task 17: a `matte` asset made for a video asset (a producer, `media.matteEncode`, one `asset.add`). */
+  Rpc.make("media.matte.encode", { payload: MediaMatteEncodePayload, success: MediaMatteEncodeSuccess, error: FinError }),
+  /** 6F Task 19: server-rendered preview frames, each a cache entry `media.url` fetches. */
+  Rpc.make("media.previewFrames", { payload: MediaPreviewFramesPayload, success: MediaPreviewFramesSuccess, error: FinError }),
+  /** 6F Task 10: the `media.svgCheck` verdict of an SVG asset's current bytes, for a client that rasterises SVG itself (a miss starts a check). */
+  Rpc.make("media.svgVerdict", { payload: MediaSvgVerdictPayload, success: MediaSvgVerdictSuccess, error: FinError }),
+  /** 6F Task 5: a capability URL for a font file the project pins, from the server's font cache (`project.read`, reach). */
+  Rpc.make("fonts.url", { payload: FontsUrlPayload, success: MediaUrlSuccess, error: FinError }),
 ] as const;

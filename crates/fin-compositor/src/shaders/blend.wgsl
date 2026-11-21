@@ -1,19 +1,25 @@
-// Shader blends (spec §5.1 step 6, step 8): `multiply`, `overlay`, `darken`, `lighten`, and
-// any mode under a dissolve, read the accumulation and the layer's scratch target (premultiplied)
-// and write the other ping-pong target. Over the opaque frame: cb·(1 − a) + a·B(cb, cs), `add`
-// as cb + a·cs; a dissolve then mixes with the backdrop in linear light. `fs_output` converts
-// the accumulation for the 8-bit output target.
+// Shader blends (spec §5.1 step 6; 6D Decision 4, `accum.rs`): `multiply`, `overlay`, `darken`
+// and `lighten` (every mode under `set_shader_blends`) read the accumulation and the layer's
+// scratch target (both premultiplied RGBA) and write the other ping-pong target. Over an opaque
+// backdrop: cb·(1 − a) + a·B(cb, cs), `add` as cb + a·cs, alpha 1; otherwise the W3C general
+// formula a·(1 − ab)·cs + a·ab·B(Cb, cs) + (1 − a)·cb (`add`: a·cs + cb), alpha a + ab·(1 − a).
+// `fs_mix` closes a transition (spec §5.1 step 8, `transition.rs`): the lower side's composite
+// (`acc`) and the upper side's (`layer`), both over the same backdrop, mixed by the upper
+// side's weight, display-encoded under a crossfade and in premultiplied linear light under a
+// dissolve: L = (1 − w)·αlo·lin(Clo) + w·αup·lin(Cup), αm = mix(αlo, αup, w), the texel
+// from_linear(L / αm)·αm (0 where αm is 0). `fs_output` converts the accumulation
+// for the 8-bit output target.
 
 // The blend mode, per pipeline: 0 normal, 1 multiply, 2 screen, 3 overlay, 4 add, 5 darken,
 // 6 lighten.
 override MODE: u32 = 0u;
 
-struct Blend {
-    // The dissolve weight, and 1 under a dissolve.
+struct Mix {
+    // The upper side's weight, and 1 under a dissolve.
     params: vec4f,
 }
 
-@group(0) @binding(0) var<uniform> u: Blend;
+@group(0) @binding(0) var<uniform> u: Mix;
 @group(0) @binding(1) var acc: texture_2d<f32>;
 @group(0) @binding(2) var layer: texture_2d<f32>;
 
@@ -47,33 +53,74 @@ fn mix_linear(d: f32, b: f32, w: f32) -> f32 {
     return from_linear(dl + w * (to_linear(b) - dl));
 }
 
+// Straight colour of a premultiplied value (0 where alpha is 0: an explicit branch, no NaN).
+fn straight(p: vec4f) -> vec3f {
+    if p.a > 0.0 {
+        return p.rgb / p.a;
+    }
+    return vec3f(0.0);
+}
+
 @fragment
 fn fs_blend(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let ip = vec2i(floor(pos.xy));
-    let dst = textureLoad(acc, ip, 0).rgb;
+    let dst = textureLoad(acc, ip, 0);
     let l = textureLoad(layer, ip, 0);
     let a = l.a;
     // Nothing of the layer here; also the guard of the un-premultiplying division.
     if a <= 0.0 {
-        return vec4f(dst, 1.0);
+        return dst;
     }
     let cs = l.rgb / a;
-    var out: vec3f;
-    if MODE == 4u {
-        out = dst + a * cs;
+    let ab = dst.a;
+    var out: vec4f;
+    if ab >= 1.0 {
+        var rgb: vec3f;
+        if MODE == 4u {
+            rgb = dst.rgb + a * cs;
+        } else {
+            let b = vec3f(mode_of(dst.r, cs.r), mode_of(dst.g, cs.g), mode_of(dst.b, cs.b));
+            rgb = dst.rgb * (1.0 - a) + a * b;
+        }
+        out = vec4f(rgb, 1.0);
     } else {
-        let b = vec3f(mode_of(dst.r, cs.r), mode_of(dst.g, cs.g), mode_of(dst.b, cs.b));
-        out = dst * (1.0 - a) + a * b;
+        var rgb: vec3f;
+        if MODE == 4u {
+            rgb = a * cs + dst.rgb;
+        } else {
+            let cb = straight(dst);
+            let b = vec3f(mode_of(cb.r, cs.r), mode_of(cb.g, cs.g), mode_of(cb.b, cs.b));
+            rgb = a * (1.0 - ab) * cs + a * ab * b + (1.0 - a) * dst.rgb;
+        }
+        out = vec4f(rgb, a + ab * (1.0 - a));
     }
+    return out;
+}
+
+@fragment
+fn fs_mix(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+    let ip = vec2i(floor(pos.xy));
+    let lo = textureLoad(acc, ip, 0);
+    let up = textureLoad(layer, ip, 0);
+    let w = u.params.x;
     if u.params.y > 0.5 {
-        let w = u.params.x;
-        out = vec3f(mix_linear(dst.r, out.r, w), mix_linear(dst.g, out.g, w), mix_linear(dst.b, out.b, w));
+        // Premultiplied linear light (`accum::mix_linear`, RENDER-5): the straight linear
+        // colours lerped by `w·αup / αm`, so each side weighs by its alpha.
+        let am = lo.a + w * (up.a - lo.a);
+        if am <= 0.0 {
+            return vec4f(0.0);
+        }
+        let wc = select(w * up.a / am, w, lo.a == up.a);
+        let d = straight(lo);
+        let o = straight(up);
+        let c = vec3f(mix_linear(d.r, o.r, wc), mix_linear(d.g, o.g, wc), mix_linear(d.b, o.b, wc));
+        return vec4f(c * am, am);
     }
-    return vec4f(out, 1.0);
+    return lo + w * (up - lo);
 }
 
 @fragment
 fn fs_output(@builtin(position) pos: vec4f) -> @location(0) vec4f {
-    let c = textureLoad(acc, vec2i(floor(pos.xy)), 0).rgb;
-    return vec4f(clamp(c, vec3f(0.0), vec3f(1.0)), 1.0);
+    let c = textureLoad(acc, vec2i(floor(pos.xy)), 0);
+    return clamp(c, vec4f(0.0), vec4f(1.0));
 }

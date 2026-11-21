@@ -83,6 +83,79 @@ impl Tree {
     }
 }
 
+/// One ACE of a DACL, its SID in the `S-1-…` form whatever alias SDDL would print for it
+/// (`LA` for the built-in Administrator, RID 500, which CI runners run as).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DaclEntry {
+    /// An `ACCESS_ALLOWED_ACE_TYPE` ACE (an `ACCESS_DENIED_ACE_TYPE` one, or any other type, is not).
+    pub allow: bool,
+    pub flags: u8,
+    pub mask: u32,
+    pub sid: String,
+}
+
+impl DaclEntry {
+    pub fn inherited(&self) -> bool {
+        u32::from(self.flags) & windows_sys::Win32::Security::INHERITED_ACE != 0
+    }
+}
+
+/// The ACEs of `path`'s DACL, in order; the mask and SID are read for allow and deny ACEs
+/// only (other types keep `mask` 0 and an empty `sid`).
+pub fn dacl_entries(path: &Path) -> Vec<DaclEntry> {
+    use windows_sys::Win32::Foundation::{ERROR_SUCCESS, HLOCAL, LocalFree};
+    use windows_sys::Win32::Security::Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT};
+    use windows_sys::Win32::Security::{ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, GetAce, PSID};
+    let p = wide(path);
+    let mut dacl: *mut ACL = null_mut();
+    let mut sd: PSECURITY_DESCRIPTOR = null_mut();
+    // SAFETY: a NUL-terminated path and valid out-pointers; `sd` is LocalAlloc'ed.
+    let e = unsafe {
+        GetNamedSecurityInfoW(
+            p.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            null_mut(),
+            null_mut(),
+            &mut dacl,
+            null_mut(),
+            &mut sd,
+        )
+    };
+    assert_eq!(e, ERROR_SUCCESS, "the DACL of {}", path.display());
+    let mut out = Vec::new();
+    // SAFETY: `dacl` is the ACL inside `sd`, alive until it is freed below; each ACE is read
+    // in bounds, and allow and deny ACEs share one layout (header, mask, SID).
+    unsafe {
+        if !dacl.is_null() {
+            for i in 0..u32::from((*dacl).AceCount) {
+                let mut ace = null_mut();
+                assert!(GetAce(dacl, i, &mut ace) != 0, "ACE {i}");
+                let h = ace.cast::<ACE_HEADER>();
+                let kind = (*h).AceType;
+                let (mask, sid) = if kind <= 1 {
+                    let body = ace.cast::<ACCESS_ALLOWED_ACE>();
+                    let sid = (&raw mut (*body).SidStart).cast::<c_void>() as PSID;
+                    (
+                        (*body).Mask,
+                        fin_sandbox::windows::sid::string_of(sid).unwrap(),
+                    )
+                } else {
+                    (0, String::new())
+                };
+                out.push(DaclEntry {
+                    allow: kind == 0,
+                    flags: (*h).AceFlags,
+                    mask,
+                    sid,
+                });
+            }
+        }
+        LocalFree(sd as HLOCAL);
+    }
+    out
+}
+
 /// Grants `name`'s capability SID (or a SID string) `mask` on `path`, inheritable, as the
 /// broker does.
 pub fn grant(path: &Path, sid: &str, mask: u32) {

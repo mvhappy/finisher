@@ -3,7 +3,7 @@
 // `direct` mode (the `agent` profile not ready) and, where Landlock enforces it, in `launcher`
 // mode. Adapter-level cases (the interrupt's order, a replaced instance, the spawn's options)
 // wrap the sandbox's `spawn` to see every signal and option.
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,8 +15,9 @@ import type { CallGate, ProviderSession, SessionSpec } from "../src/agent/adapte
 import { ClaudeCodeAdapter, sessionUuid } from "../src/agent/claude/adapter.ts";
 import { accountCheck, accountKey, CliAccounts } from "../src/agent/cli/account.ts";
 import { CLAUDE_FLOOR } from "../src/agent/claude/detect.ts";
+import type { ClaudeCodeResidual } from "../src/agent/claude/residuals.ts";
 import { ClaudeModelCache } from "../src/agent/claude/models.ts";
-import { readProbeCache } from "../src/agent/claude/probe.ts";
+import { readProbeCache, SANDBOX_STATUS_SINCE } from "../src/agent/claude/probe.ts";
 import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import type { KeyFs } from "../src/auth/keys.ts";
@@ -27,10 +28,11 @@ import { resolveFinPath } from "../src/agent/settings.ts";
 import { type SandboxStatus, setSandboxStatusSource } from "../src/sandbox/status.ts";
 import { AgentServer } from "./support/agent-server.ts";
 import { addAsset, commit, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
-import { signInClaude } from "./support/claude-sign-in.ts";
+import { claudeHomeOf, signInClaude } from "./support/claude-sign-in.ts";
+import { debugBin } from "./support/debug-bin.ts";
 
 const WIN = process.platform === "win32";
-const FAKE = fileURLToPath(new URL(`../../../target/debug/fake-claude${WIN ? ".exe" : ""}`, import.meta.url));
+const FAKE = debugBin("fake-claude");
 const FIN = resolveFinPath({ models: [] } as unknown as Parameters<typeof resolveFinPath>[0]);
 const REQUIRE = process.env.FIN_REQUIRE_SERVER === "1";
 const withFake = test.skipIf(WIN || (!existsSync(FAKE) && !REQUIRE));
@@ -84,20 +86,23 @@ const UUID_VAR = "$session_id";
 /** The fake installed as a CLI of its own, in the native layout (`…/claude/versions/<v>`, the
  * only one whose directory a session reads: `install.ts`): the binary, its sidecar and script;
  * the observations in the session's config dir. */
-function install(script: Record<string, unknown>, observedAt = "@config/observed.json", account = ACCOUNT): string {
+function install(script: Record<string, unknown>, observedAt = "@config/observed.json", account = ACCOUNT, version = VERSION): string {
   const dir = join(mkdtempSync(join(tmp, "cli-")), "claude", "versions");
   mkdirSync(dir, { recursive: true });
-  const binary = join(dir, VERSION);
+  const binary = join(dir, version);
   copyFileSync(FAKE, binary);
   writeFileSync(join(dir, "script.json"), JSON.stringify(script));
-  writeFileSync(join(dir, "fake-claude.json"), JSON.stringify({ script: "script.json", observed: observedAt, version: VERSION, account }));
+  writeFileSync(join(dir, "fake-claude.json"), JSON.stringify({ script: "script.json", observed: observedAt, version, account }));
   return binary;
 }
 
 type Observed = { argv: string[]; controlRequests?: { subtype: string }[]; userLines?: unknown[] }[];
 const observed = (serverData: string, sessionId: string): Observed => {
-  const p = join(serverData, "agents", sessionId, "provider", "observed.json");
-  return existsSync(p) ? (JSON.parse(readFileSync(p, "utf8")) as Observed) : [];
+  // `@config/` is the CLI's own home (plan 7D Task 19): the test's, `claudeHomeOf`.
+  void sessionId;
+  const p = join(claudeHomeOf(serverData), "observed.json");
+  // The home is shared with detection's `auth status`: only the session processes (`-p`).
+  return existsSync(p) ? (JSON.parse(readFileSync(p, "utf8")) as Observed).filter((o) => o.argv.includes("-p")) : [];
 };
 
 const assistant = (content: unknown[], parent: string | null = null) => ({ type: "assistant", session_id: UUID_VAR, parent_tool_use_id: parent, message: { id: "msg_1", model: "claude-opus-5-5", role: "assistant", content } });
@@ -114,15 +119,15 @@ interface Running {
   readonly projectDir: string;
 }
 
-async function claudeServer(script: Record<string, unknown>, opts: { status?: () => SandboxStatus; enabled?: boolean; path?: string } = {}): Promise<Running> {
+async function claudeServer(script: Record<string, unknown>, opts: { status?: () => SandboxStatus; enabled?: boolean; path?: string; residuals?: readonly ClaudeCodeResidual[]; autoMode?: boolean } = {}): Promise<Running> {
   const previous = setSandboxStatusSource(opts.status ?? NOT_READY);
   restore ??= previous;
   const serverData = join(tmp, "server-data");
   mkdirSync(serverData, { recursive: true, mode: 0o700 });
   const binary = opts.path ?? install(script);
-  writeFileSync(join(serverData, "settings.json"), JSON.stringify({ agents: { claudeCode: { enabled: opts.enabled ?? true, path: binary } } }));
+  writeFileSync(join(serverData, "settings.json"), JSON.stringify({ agents: { claudeCode: { enabled: opts.enabled ?? true, path: binary, ...(opts.autoMode === undefined ? {} : { autoMode: opts.autoMode }) } } }));
   signInClaude(serverData);
-  server = new AgentServer(serverData, { timers: false });
+  server = new AgentServer(serverData, { timers: false, ...(opts.residuals === undefined ? {} : { claudeResiduals: opts.residuals }) });
   await server.start();
   const local = await server.local();
   const projectDir = join(tmp, "P");
@@ -169,7 +174,9 @@ describe("a turn through the runtime", () => {
           assistant([
             { type: "thinking", thinking: "Look first.", signature: "c2ln" },
             { type: "text", text: "Hello" },
-            { type: "tool_use", id: "toolu_1", name: "Read", input: { file_path: "cuts.txt" } },
+            // A user's own MCP tool (recorded only, owner question O2): an asked native tool without
+            // an approved `can_use_tool` would stop the instance (Task 19's backstop).
+            { type: "tool_use", id: "toolu_1", name: "mcp__usersrv__search", input: { query: "cuts" } },
           ]),
           toolResult("toolu_1", "00:01 00:04"),
           { type: "system", subtype: "api_retry", attempt: 1, retry_delay_ms: 800, error_status: 529, error: "overloaded_error", session_id: UUID_VAR },
@@ -187,11 +194,14 @@ describe("a turn through the runtime", () => {
     const done = await settle(r, s.id);
     expect(done.status, JSON.stringify(errors(nodes(s.id)))).toBe("idle");
     const ns = nodes(s.id);
-    const content = ns.filter((n) => n.kind !== "notice");
+    // In auto mode (the default, 7D Task 20) the user's MCP tool ran with no prompt: the CLI's
+    // own allow is an approval node `by: "harness"` before its result (AM-3).
+    expect(ns.filter((n) => n.kind === "approval").map((n) => n.payload)).toEqual([expect.objectContaining({ kind: "harness", providerId: "toolu_1", decision: "allow", by: "harness" })]);
+    const content = ns.filter((n) => n.kind !== "notice" && n.kind !== "approval");
     expect(kinds(content)).toEqual(["userMessage", "reasoning", "assistantMessage", "toolCall", "toolResult", "assistantMessage", "usage"]);
     expect(content[1]!.payload).toEqual({ text: "Look first.", encrypted: { signature: "c2ln" } });
     expect(content[2]!.payload).toEqual({ role: "assistant", blocks: [{ type: "text", text: "Hello" }] });
-    expect(content[3]!.payload).toEqual({ tool: "Read", input: { file_path: "cuts.txt" } });
+    expect(content[3]!.payload).toEqual({ tool: "mcp__usersrv__search", input: { query: "cuts" } });
     expect(content[4]).toMatchObject({ callId: content[3]!.callId, payload: { ok: true, output: "00:01 00:04" } });
     // The fake's sign-in is a plan (`claude.ai`): its money shown, not charged (Task 9).
     expect(content[6]!.payload).toMatchObject({ input: 30, output: 7, cacheRead: 100, moneyMicros: 4200, costBasis: "subscription" });
@@ -218,9 +228,60 @@ describe("a turn through the runtime", () => {
     await promptToNodes(withAgent(sandboxStatus().agent));
   });
 
+  withFake("o5_session_warns: on the default home the CLI's own process runs unconfined, and the session says so (review 7D-2 S-a)", async () => {
+    if (!enforced()) return;
+    const prev = { HOME: process.env.HOME, CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR };
+    try {
+      const r = await claudeServer({ steps: [{ expect: "user", cumulativeUsage: { inputTokens: 1, outputTokens: 1 } }] }, { status: withAgent(sandboxStatus().agent) });
+      // `~/.claude` with `~/.claude.json` under a temporary `HOME`, never the user's own.
+      const home = join(tmp, "home");
+      const signed = signInClaude(r.serverData, undefined, join(home, ".claude"));
+      renameSync(join(signed, ".claude.json"), join(home, ".claude.json"));
+      delete process.env.CLAUDE_CONFIG_DIR;
+      process.env.HOME = home;
+      const answer = ok<{ session: Session; warnings: { code: string; details: Record<string, unknown> }[] }>(
+        await r.local.call("agent.session.start", { projectId: r.projectId, harness: "claudeCode", prompt: "go" }),
+      );
+      expect((await settle(r, answer.session.id)).status).toBe("idle");
+      const o5 = expect.objectContaining({ reason: "cliHomeNotGranted", question: "O5" });
+      expect(answer.warnings).toContainEqual(expect.objectContaining({ code: "SANDBOX_DISABLED", details: o5 }));
+      expect(notices(nodes(answer.session.id), "sandbox")).toContainEqual(o5);
+    } finally {
+      for (const [k, v] of Object.entries(prev)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  });
+
   // Verified on 2.1.321 (7D Task 0, s1b/s1d): a steer never joins the running turn, whose
   // `result` has `queued_turn_count: 0` (as the fake's now). The session holds the steer and
   // writes it at that `result` as the next CLI turn of the same run.
+  withFake("residuals_warn_at_session_start: listed residuals are on the start's answer and the providers line, never an off switch (owner 2026-11-16)", async () => {
+    const residual: ClaudeCodeResidual = { id: "codexo-17-A1", class: "A", summary: "a probe still let through", spec: "§8.6.4" };
+    const r = await claudeServer({ steps: [{ expect: "user", cumulativeUsage: { inputTokens: 1, outputTokens: 1 } }] }, { residuals: [residual] });
+    // No `enabled` in settings.json: on by default, whatever the list says.
+    writeFileSync(join(r.serverData, "settings.json"), JSON.stringify({ agents: { claudeCode: { path: r.binary } } }));
+    const answer = ok<{ session: Session; warnings?: { code: string; message: string; details: Record<string, unknown> }[] }>(
+      await r.local.call("agent.session.start", { projectId: r.projectId, harness: "claudeCode", prompt: "go" }),
+    );
+    expect((await settle(r, answer.session.id)).status).toBe("idle");
+    const warned = (answer.warnings ?? []).filter((w) => w.code === "claudeCodeResiduals");
+    expect(warned).toHaveLength(1);
+    expect(warned[0]!.message).toContain("codexo-17-A1 (class A): a probe still let through");
+    const providers = ok<{ providers: { harness: string; enabled?: boolean; warnings?: { code: string }[] }[] }>(await r.local.call("agent.providers", {}));
+    const line = providers.providers.find((p) => p.harness === "claudeCode")!;
+    expect(line.enabled).toBe(true);
+    expect(line.warnings?.map((w) => w.code)).toContain("claudeCodeResiduals");
+  });
+
+  withFake("residuals_empty_no_start_warning: an empty list leaves the start's answer as it was", async () => {
+    const r = await claudeServer({ steps: [{ expect: "user", cumulativeUsage: { inputTokens: 1, outputTokens: 1 } }] }, { residuals: [] });
+    const answer = ok<{ session: Session; warnings?: { code: string }[] }>(await r.local.call("agent.session.start", { projectId: r.projectId, harness: "claudeCode", prompt: "go" }));
+    expect((await settle(r, answer.session.id)).status).toBe("idle");
+    expect((answer.warnings ?? []).map((w) => w.code)).not.toContain("claudeCodeResiduals");
+  });
+
   withFake("steer_stays_in_run: two results, one Finisher run", async () => {
     const r = await claudeServer({
       steps: [
@@ -356,7 +417,7 @@ describe("a turn through the runtime", () => {
     const s = await start(r);
     expect((await settle(r, s.id)).status).toBe("interrupted");
     const ns = nodes(s.id);
-    expect(errors(ns)).toEqual([expect.objectContaining({ code: "PROVIDER_AUTH", fix: "finisherd provider signin claudeCode" })]);
+    expect(errors(ns)).toEqual([expect.objectContaining({ code: "PROVIDER_AUTH", fix: "claude auth login" })]);
     // The CLI's synthetic error message is not the agent's.
     expect(ns.some((n) => n.kind === "assistantMessage")).toBe(false);
   });
@@ -368,6 +429,38 @@ describe("a turn through the runtime", () => {
     const ns = nodes(s.id);
     expect(kinds(ns.filter((n) => n.kind !== "notice" || notices([n], "sandbox").length === 0))).toEqual(["userMessage", "error"]);
     expect(errors(ns)[0]).toMatchObject({ code: "PROVIDER_VERSION", details: { missing: "isolation", item: "tool:Task" } });
+  });
+
+  withFake("file_tool_without_answered_approval_kills_instance: a user hook's own allow stops the session (spec §7.4, O3)", async () => {
+    // A `tool_result` for `Edit` that no `can_use_tool` Finisher answered (a user's `PreToolUse`
+    // hook allowed it): `notice {unapprovedTool}`, the turn failed, the process group killed.
+    const r = await claudeServer({
+      steps: [
+        {
+          expect: "user",
+          emit: [assistant([{ type: "tool_use", id: "toolu_e", name: "Edit", input: { file_path: "cuts.txt", old_string: "a", new_string: "b" } }]), toolResult("toolu_e", "edited"), assistant([{ type: "text", text: "never" }])],
+        },
+        { sleep: 30_000 },
+      ],
+    }, { autoMode: false });
+    const s = await start(r);
+    expect((await settle(r, s.id)).status).toBe("interrupted");
+    const ns = nodes(s.id);
+    // Manual mode (7D Task 20, AM-4 (iii)): every routed tool's completion needs Finisher's allow.
+    expect(notices(ns, "unapprovedTool")).toEqual([{ harness: "claudeCode", tool: "Edit", toolUseId: "toolu_e", why: "unapproved" }]);
+    expect(errors(ns)[0]).toMatchObject({ code: "PROVIDER_PROTOCOL", details: { reason: "unapprovedTool", tool: "Edit" } });
+    // Nothing after it reached the runtime, the completion included (the call gets the runtime's
+    // own synthetic result for a turn that failed, never the CLI's).
+    expect(JSON.stringify(ns.filter((n) => n.kind === "toolResult"))).not.toContain("edited");
+    expect(JSON.stringify(ns)).not.toContain("never");
+  });
+
+  withFake("file_tool_without_answered_approval_kills_instance: a refusal (`is_error`) is no completion", async () => {
+    // The CLI refused it itself (`permission_denials`): the session goes on.
+    const refused = await claudeServer({ steps: [{ expect: "user", emit: [assistant([{ type: "tool_use", id: "toolu_w", name: "Write", input: { file_path: "/outside" } }]), toolResult("toolu_w", "blocked", true)], cumulativeUsage: { inputTokens: 1, outputTokens: 1 } }] });
+    const s2 = await start(refused);
+    expect((await settle(refused, s2.id)).status).toBe("idle");
+    expect(notices(nodes(s2.id), "unapprovedTool")).toEqual([]);
   });
 
   withFake("fin_inside_reaches_server: the fake's shell reaches the agent listener and writes the session's root branch", async () => {
@@ -462,17 +555,36 @@ interface WatchOptions {
   readonly gate?: CallGate;
   /** How long the `initialize` answer may take. */
   readonly initializeTimeoutMs?: number;
+  /**
+   * The child is handed on only once its exit was seen (and 100 ms more): the CLI is gone before
+   * the adapter reads a line, as on a loaded server where the adapter's steps yield to the loop.
+   */
+  readonly readAfterExit?: boolean;
+  /** `agents.claudeCode.autoMode` (default off here: these cases test the session's mechanics in manual mode). */
+  readonly autoMode?: boolean;
+  /** `agents.claudeCode.bashSandbox` (default off here: no `sandbox status` spawn). */
+  readonly bashSandbox?: boolean;
+  /** The applicable `tool:*` deny/ask rules (`rulesAdvisory`). */
+  readonly toolRules?: number;
+  /** The adapter's OS (default this host's). */
+  readonly os?: NodeJS.Platform;
+  /** The CLI's version (default `VERSION`). */
+  readonly version?: string;
+  /** Detection's Git Bash (Windows: null is none). */
+  readonly gitBash?: { path: string; source: "env" | "git" } | null;
 }
 
 /** `openWatched` whose open may fail: then its error and what was spawned. */
 async function openWatched(script: Record<string, unknown>, opts: WatchOptions & { mayFail: true }): Promise<{ failure?: { code: string; details: Record<string, unknown> }; spawns: Watched["spawns"]; w?: Watched }>;
 async function openWatched(script: Record<string, unknown>, opts?: WatchOptions): Promise<Watched>;
 async function openWatched(script: Record<string, unknown>, opts: WatchOptions & { mayFail?: true } = {}): Promise<Watched | { failure?: { code: string; details: Record<string, unknown> }; spawns: Watched["spawns"]; w?: Watched }> {
-  const binary = install(script, undefined, opts.account);
+  const binary = install(script, undefined, opts.account, opts.version);
   const serverData = join(tmp, "data");
   const projectDir = join(tmp, "P");
   mkdirSync(serverData, { recursive: true, mode: 0o700 });
   mkdirSync(projectDir, { recursive: true });
+  // The CLI runs on its own home (plan 7D Task 19): the test's, signed in.
+  signInClaude(serverData);
   const sandboxDeps: SessionSandboxDeps = { serverData, projectDirOf: () => projectDir, finPath: "/bin/sh", localEndpoint: join(serverData, "run", "fin.sock"), status: NOT_READY, killGraceMs: 2000, hostRoot: join(tmp, "hosts") };
   mkdirSync(join(tmp, "hosts"), { recursive: true });
   opts.before?.(serverData);
@@ -483,10 +595,11 @@ async function openWatched(script: Record<string, unknown>, opts: WatchOptions &
   const scope = await Effect.runPromise(Scope.make());
   cleanups.push(() => Effect.runPromise(Scope.close(boxScope, Exit.void)));
   const box = await Effect.runPromise(Scope.provide(boxScope)(openSessionSandbox(s, "claudeCode", sandboxDeps)));
+  const late = (c: SandboxedChild) => (opts.readAfterExit === true ? Effect.promise(() => c.exited.then(() => new Promise((r) => setTimeout(r, 100))).then(() => c)) : Effect.succeed(c));
   const watched: SessionSandbox = {
     ...box,
     spawn: (argv, o) =>
-      Effect.map(box.spawn(argv, o), (child): SandboxedChild => {
+      Effect.map(Effect.flatMap(box.spawn(argv, o), late), (child): SandboxedChild => {
         const spawn: Watched["spawns"][number] = { argv, opts: o, pid: child.pid, at: Date.now() };
         spawns.push(spawn);
         // The bytes go to the CLI, but a user line's write reports failure (the stream stays usable).
@@ -536,8 +649,12 @@ async function openWatched(script: Record<string, unknown>, opts: WatchOptions &
     ...(opts.processStart === undefined ? {} : { processStart: opts.processStart }),
     ...(opts.nodes === undefined ? {} : { nodes: () => opts.nodes! }),
     enabled: () => opts.enabled ?? true,
+    autoMode: () => opts.autoMode ?? false,
+    bashSandbox: () => opts.bashSandbox ?? false,
+    ...(opts.toolRules === undefined ? {} : { toolRules: () => opts.toolRules! }),
+    ...(opts.os === undefined ? {} : { os: opts.os }),
     ...(opts.initializeTimeoutMs === undefined ? {} : { initializeTimeoutMs: opts.initializeTimeoutMs }),
-    detect: () => Effect.succeed({ path: binary, version: VERSION, floor: CLAUDE_FLOOR, signedIn: opts.signedIn ?? true, ...(opts.accountHash === undefined ? {} : { accountHash: opts.accountHash }), ...(opts.authMethod === undefined ? {} : { authMethod: opts.authMethod }) }),
+    detect: () => Effect.succeed({ path: binary, version: opts.version ?? VERSION, floor: CLAUDE_FLOOR, signedIn: opts.signedIn ?? true, ...(opts.accountHash === undefined ? {} : { accountHash: opts.accountHash }), ...(opts.authMethod === undefined ? {} : { authMethod: opts.authMethod }), ...(opts.gitBash === undefined ? {} : { gitBash: opts.gitBash }) }),
   });
   const ref = opts.resume === true ? { kind: "claudeCode", id: sessionUuid(s.id) } : null;
   const spec: SessionSpec = { sessionId: s.id, projectId: s.projectId, model: "default", role: "editor", mode: "draft", system: "You edit.", cwd: box.workspace, env: box.env, providerRef: ref, tools: opts.tools ?? ["Read", "Bash"], sandbox: watched, ...(opts.gate === undefined ? {} : { gate: opts.gate }) };
@@ -584,7 +701,8 @@ describe("the interrupt (Decision 16)", () => {
 
   withFake("an answered interrupt sends no signal: the turn ends interrupted, never failed", async () => {
     // Verified on 2.1.321 (7D Task 0, s1b): the interrupt's own `aborted_tools` result (Decision 14).
-    const w = await openWatched(TOOL_THEN_WAIT({}), { interruptWaitMs: 5000 });
+    // Auto mode: the unprompted call is the CLI's own allow (in manual mode its group is reaped, below).
+    const w = await openWatched(TOOL_THEN_WAIT({}), { interruptWaitMs: 5000, autoMode: true });
     await run(w.provider.startTurn({ runId: "r1", text: "go" }));
     await waitFor(w, "toolStarted");
     await run(w.provider.interrupt());
@@ -594,12 +712,84 @@ describe("the interrupt (Decision 16)", () => {
     expect(w.events.some((e) => e.type === "turnFailed")).toBe(false);
   });
 
+  withFake("a stray completion while an interrupt is in flight kills: the backstop is fed no interrupt flag", async () => {
+    // The CLI ignores the interrupt; a hook ran the call, which finishes unmarked meanwhile.
+    const go = join(tmp, "go");
+    const command = `i=0; while [ ! -e '${go}' ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i+1)); done; echo ran`;
+    const w = await openWatched({ onInterrupt: "ignore", steps: [{ expect: "user", ask: { tool: "Bash", bash: true, toolUseId: "h1", input: { command }, hookAnswersFirst: true } }, { sleep: 60_000 }] }, { interruptWaitMs: 5000 });
+    await run(w.provider.startTurn({ runId: "r1", text: "go" }));
+    await waitFor(w, "request");
+    const interrupted = run(w.provider.interrupt());
+    await until(() => (observed(w.serverData, SESSION_ID).at(-1)?.controlRequests?.some((c) => c.subtype === "interrupt") ? true : undefined));
+    writeFileSync(go, "");
+    await interrupted;
+    await waitFor(w, "turnFailed");
+    expect(w.events).toContainEqual({ type: "notice", name: "unapprovedTool", details: { harness: "claudeCode", tool: "Bash", toolUseId: "h1", why: "notAllowed" } });
+    expect(w.kills.map((k) => k.signal)).toEqual(["SIGKILL"]);
+  });
+
   withFake("SIGINT ends a turn the request did not: no group kill", async () => {
-    const w = await openWatched(TOOL_THEN_WAIT({ onInterrupt: "ignore" }), { interruptWaitMs: 300, sigintGraceMs: 5000 });
+    const w = await openWatched(TOOL_THEN_WAIT({ onInterrupt: "ignore" }), { interruptWaitMs: 300, sigintGraceMs: 5000, autoMode: true });
     await run(w.provider.startTurn({ runId: "r1", text: "go" }));
     await waitFor(w, "toolStarted");
     await run(w.provider.interrupt());
     expect(w.kills.map((k) => k.signal)).toEqual(["SIGINT"]);
+  });
+});
+
+describe("an interrupted call that was not allowed: its group is reaped (owner 2026-11-20)", () => {
+  // The instance stays open after the interrupt (the runtime's own close is not modelled here),
+  // so what the stopped command left in the background lives on unless the group is reaped.
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const pids: number[] = [];
+  afterEach(() => {
+    for (const p of pids.splice(0)) if (alive(p)) process.kill(p, "SIGKILL");
+  });
+  /** A Bash call leaving a background child (its pid in `child.pid`), then running on in the foreground. */
+  const spawning = (extra: Record<string, unknown> = {}) => ({
+    steps: [{ expect: "user", ask: { tool: "Bash", bash: true, toolUseId: "r1", input: { command: `sleep 300 >/dev/null 2>&1 & echo $! > '${join(tmp, "child.pid")}'; sleep 300` }, ...extra } }, { sleep: 60_000 }],
+  });
+  const child = async () => {
+    const p = join(tmp, "child.pid");
+    const pid = await until(() => (existsSync(p) && /^\d+\n/.test(readFileSync(p, "utf8")) ? Number(readFileSync(p, "utf8").trim()) : undefined));
+    pids.push(pid);
+    return pid;
+  };
+
+  withFake("a hook ran the call, the interrupt stopped it mid-run: the background child is reaped at the turn's end, the turn not failed", async () => {
+    const w = await openWatched(spawning({ hookAnswersFirst: true }), { interruptWaitMs: 5000 });
+    await run(w.provider.startTurn({ runId: "r1", text: "go" }));
+    const pid = await child();
+    expect(alive(pid)).toBe(true);
+    await run(w.provider.interrupt());
+    await waitFor(w, "turnCompleted");
+    await until(() => (alive(pid) ? undefined : true), 10_000);
+    expect(w.events.find((e) => e.type === "turnCompleted")).toEqual({ type: "turnCompleted", stopReason: "interrupted" });
+    expect(w.events).toContainEqual({ type: "notice", name: "reapedAfterInterrupt", details: { harness: "claudeCode", toolUseId: "r1" } });
+    expect(w.events.some((e) => e.type === "turnFailed" || (e.type === "notice" && e.name === "unapprovedTool"))).toBe(false);
+    expect(w.kills.map((k) => k.signal)).toEqual(["SIGKILL"]);
+  });
+
+  withFake("an allowed call stopped mid-run is not reaped: its background child lives on", async () => {
+    const w = await openWatched(spawning(), { interruptWaitMs: 5000 });
+    await run(w.provider.startTurn({ runId: "r1", text: "go" }));
+    await waitFor(w, "request");
+    const req = w.events.find((e) => e.type === "request") as { id: string };
+    await run(w.provider.respond(req.id, { kind: "approval", allow: true }));
+    const pid = await child();
+    await run(w.provider.interrupt());
+    await waitFor(w, "turnCompleted");
+    await new Promise((r) => setTimeout(r, 1_000));
+    expect(alive(pid)).toBe(true);
+    expect(w.events.some((e) => e.type === "notice" && e.name === "reapedAfterInterrupt")).toBe(false);
+    expect(w.kills).toEqual([]);
   });
 });
 
@@ -652,9 +842,9 @@ describe("the instance", () => {
     await run(w.provider.startTurn({ runId: "r1", text: "go" }));
     await waitFor(w, "turnCompleted");
     await until(async () => ((await readProbeCache(w.serverData))[0]?.result.initPending === undefined ? true : undefined));
-    // The gate held `turnStarted` back until the init passed, then released it first; the
-    // result's per-model split is a notice (Task 9).
-    expect(w.events.map((e) => e.type)).toEqual(["turnStarted", "usage", "notice", "turnCompleted"]);
+    // The gate held the instance's own events back until the init passed, then released them
+    // first (the start notices, then `turnStarted`); the result's per-model split is a notice (Task 9).
+    expect(w.events.map((e) => e.type)).toEqual(["notice", "notice", "turnStarted", "usage", "notice", "turnCompleted"]);
   });
 });
 
@@ -712,7 +902,7 @@ describe("steers held host-side (Decision 13 as 7D Task 0 amended it)", () => {
   });
 
   withFake("an interrupt hands the held steers back, in order, with their nodes; nothing more is written", async () => {
-    const w = await openWatched(TOOL_THEN_WAIT({}), { interruptWaitMs: 5000 });
+    const w = await openWatched(TOOL_THEN_WAIT({}), { interruptWaitMs: 5000, autoMode: true });
     await run(w.provider.startTurn({ runId: "r1", text: "go" }));
     await waitFor(w, "toolStarted");
     await run(w.provider.steer({ text: "x", nodeId: "01N0000000000000000000000X", at: 1_700_000_000_001 }));
@@ -814,7 +1004,8 @@ describe("review of Task 7", () => {
   withFake("a claude.ai sign-in (apiKeySource none, a signed-in account) passes the gate and completes the probe", async () => {
     // As 2.1.321 reports it on a first start (7D Task 0, s1a): `initialize.account
     // {subscriptionType, apiProvider}`, no e-mail yet, `apiKeySource: "none"`.
-    const w = await openWatched({ ...TURN, init: { apiKeySource: "none" }, initialize: { account: { email: "$remove" } } }, { authMethod: "claude.ai" });
+    // Detection on the CLI's own home names the account (plan 7D Task 19).
+    const w = await openWatched({ ...TURN, init: { apiKeySource: "none" }, initialize: { account: { email: "$remove" } } }, { authMethod: "claude.ai", accountHash: accountCheck({ signedIn: true, label: ACCOUNT }, Buffer.alloc(32), null).hash });
     await run(w.provider.startTurn({ runId: "r1", text: "go" }));
     await waitFor(w, "turnCompleted");
     expect(w.events.some((e) => e.type === "turnFailed")).toBe(false);
@@ -843,8 +1034,10 @@ describe("review of Task 7", () => {
     const w = await openWatched({
       steps: [
         { expect: "user", cumulativeUsage: usage },
-        { expect: "user", cumulativeUsage: usage },
-        { expect: "user", init: { agents: ["claude", "Explore"] }, emit: [assistant([{ type: "text", text: "never" }])], cumulativeUsage: usage },
+        // The user's own extensions may change between inits (plan 7D Task 19): a user MCP
+        // server connecting late, its tool, another agent list. Only the stable keys must hold.
+        { expect: "user", init: { agents: ["claude", "Explore", "reviewer"], mcp_servers: [{ name: "usersrv", status: "connected", source: "user" }, { name: "finisher", status: "connected", source: "sdk" }] }, cumulativeUsage: usage },
+        { expect: "user", init: { output_style: "Explanatory" }, emit: [assistant([{ type: "text", text: "never" }])], cumulativeUsage: usage },
       ],
     });
     const completed = (n: number) => until(() => (w.events.filter((e) => e.type === "turnCompleted").length === n ? true : undefined));
@@ -853,11 +1046,12 @@ describe("review of Task 7", () => {
     await run(w.provider.startTurn({ runId: "r2", text: "two" }));
     await completed(2);
     // Nothing held or released twice: each turn's events once (2.1.321 is tested: no untested notice).
-    expect(w.events.map((e) => e.type)).toEqual(["turnStarted", "usage", "notice", "turnCompleted", "turnStarted", "usage", "notice", "turnCompleted"]);
+    // The instance's start notices (`permissionMode`, `bashSandbox`: 7D Task 20) come first, once.
+    expect(w.events.map((e) => e.type)).toEqual(["notice", "notice", "turnStarted", "usage", "notice", "turnCompleted", "turnStarted", "usage", "notice", "turnCompleted"]);
     await run(w.provider.startTurn({ runId: "r3", text: "three" }));
     await waitFor(w, "exited");
-    expect(w.events.slice(8).map((e) => e.type)).toEqual(["turnStarted", "turnFailed", "exited"]);
-    expect(w.events[9]).toMatchObject({ error: { code: "PROVIDER_VERSION", details: { missing: "isolation", item: "init:agents" } } });
+    expect(w.events.slice(10).map((e) => e.type)).toEqual(["turnStarted", "turnFailed", "exited"]);
+    expect(w.events[11]).toMatchObject({ error: { code: "PROVIDER_VERSION", details: { missing: "isolation", item: "init:output_style" } } });
     expect(JSON.stringify(w.events)).not.toContain("never");
   });
 
@@ -939,18 +1133,16 @@ describe("review of Task 7", () => {
     expect(refused.failure).toMatchObject({ code: "PROVIDER_ACCOUNT_CHANGED", details: { accountHash: waiting } });
   });
 
-  withFake("account: a first start naming no account opens and records nothing; the resumed process records it", async () => {
-    // 2.1.321 (7D Task 0): a fresh config dir's first `initialize` often lacks `email`, and
-    // detection's `auth status` names none (no hash): no refusal, nothing recorded.
-    const first = await openWatched({ ...TURN, initialize: { account: { email: "$remove" } } }, { authMethod: "claude.ai" });
-    await run(first.provider.startTurn({ runId: "r1", text: "go" }));
-    await waitFor(first, "turnCompleted");
-    await first.close();
-    expect(new CliAccounts(first.serverData, { harness: "claudeCode" }).state()).toEqual({ v: 1 });
-    // The CLI holds the profile by its next process: `initialize.account.email` names it.
+  withFake("account: a first start naming no account is refused on every OS; a running session's later process is not", async () => {
+    // Plan 7D Task 19 (Decision 19 fails closed): neither detection nor the instance names the
+    // account, so a new session cannot be told apart from another account's and is refused ...
+    const first = await openWatched({ ...TURN, initialize: { account: { email: "$remove" } } }, { authMethod: "claude.ai", mayFail: true });
+    expect(first.failure).toMatchObject({ code: "PROVIDER_AUTH", details: { reason: "noAccount" } });
+    expect(first.spawns.length).toBeLessThanOrEqual(1);
+    // ... while a resumed process (no new session) opens and records what it names.
     const resumed = await openWatched(TURN, { resume: true, authMethod: "claude.ai" });
     await resumed.close();
-    expect(new CliAccounts(first.serverData, { harness: "claudeCode" }).state().current?.hash).toBe(accountCheck({ signedIn: true, label: ACCOUNT }, accountKey(first.serverData), null).hash);
+    expect(new CliAccounts(resumed.serverData, { harness: "claudeCode" }).state().current?.hash).toBe(accountCheck({ signedIn: true, label: ACCOUNT }, accountKey(resumed.serverData), null).hash);
   });
 
   withFake("account: naming no account, a new session is still refused while a change waits", async () => {
@@ -1057,6 +1249,16 @@ describe("review of Task 10", () => {
     expect(lines[0]!.content.map((b) => b.text ?? "").join("\n")).toContain("toolu_X (Bash): SESSION_INTERRUPTED");
   });
 
+  withFake("a lost transcript is refused as such when the CLI is gone before its lines are read", async () => {
+    // A resume the CLI cannot find exits at once (Task 0) with its `No conversation found`
+    // result; here the adapter reads only after that exit was seen. Node drains a child's stdout
+    // nobody listens to at its exit (`child_process` `flushStdio`), so unless the sandbox keeps
+    // the lines from the spawn on, the result is lost and the open reads as an exit, not as a
+    // lost transcript (the `agent-claude-resume` flake under load).
+    const failed = await openWatched(TURN, { mayFail: true, resume: true, readAfterExit: true });
+    expect(failed.failure).toMatchObject({ code: "PROVIDER_EXITED", details: { reason: "transcriptLost", detail: expect.stringContaining("No conversation found") } });
+  });
+
   withFake("third review: a process whose start time cannot be read is killed and the open fails", async () => {
     const failed = await openWatched(TURN, { mayFail: true, processStart: () => null });
     expect(failed.failure).toMatchObject({ code: "INTERNAL", details: { reason: "processNotRecorded" } });
@@ -1133,5 +1335,68 @@ describe("review of Task 10", () => {
     expect(w.spawns).toHaveLength(2);
     await until(() => (turns(w) === 2 ? true : undefined));
     killGroup(w.spawns[1]!.pid);
+  });
+});
+
+describe("auto mode's start notices and Windows' Git Bash (7D Task 20)", () => {
+  const oneTurn = { steps: [{ expect: "user", cumulativeUsage: { inputTokens: 1, outputTokens: 1 } }] };
+  const named = (w: Watched, name: string) => w.events.flatMap((e) => (e.type === "notice" && e.name === name ? [e.details] : []));
+
+  withFake("permission_mode_notice_per_instance: each instance says which regime decides its calls", async () => {
+    for (const autoMode of [true, false]) {
+      const w = await openWatched(oneTurn, { autoMode });
+      await run(w.provider.startTurn({ runId: "r1", text: "go" }));
+      await waitFor(w, "turnCompleted");
+      expect(named(w, "permissionMode")).toEqual([{ harness: "claudeCode", permissionMode: autoMode ? "auto" : "manual" }]);
+      expect(w.spawns.at(-1)!.argv).toContain(autoMode ? "auto" : "manual");
+      await w.close();
+    }
+  });
+
+  withFake("bash_sandbox_notice_per_instance: the sandbox starts here (sandbox status) but is unproven: unavailable, with the residual", async () => {
+    const w = await openWatched(oneTurn, { autoMode: true, bashSandbox: true, version: SANDBOX_STATUS_SINCE });
+    await run(w.provider.startTurn({ runId: "r1", text: "go" }));
+    await waitFor(w, "turnCompleted");
+    expect(named(w, "bashSandbox")).toEqual([{ harness: "claudeCode", state: "unavailable", reason: "unproven", unconfined: true, residual: "am-qb-bash-unconfined" }]);
+    // The keys are written (the CLI's own sandbox confines where it starts), escape off.
+    const settings = JSON.parse(readFileSync(w.spawns.at(-1)!.argv[w.spawns.at(-1)!.argv.indexOf("--settings") + 1]!, "utf8")) as { sandbox?: Record<string, unknown> };
+    expect(settings.sandbox).toMatchObject({ enabled: true, allowUnsandboxedCommands: false, autoAllowBashIfSandboxed: false });
+    expect((await readProbeCache(w.serverData))[0]?.result.bashSandbox).toEqual({ enabled: true });
+  });
+
+  withFake("bash_sandbox_start_error: dependencies missing on this host: no keys, unavailable with the CLI's reason", async () => {
+    const w = await openWatched({ ...oneTurn, bashSandbox: "missingDeps" }, { autoMode: true, bashSandbox: true, version: SANDBOX_STATUS_SINCE });
+    await run(w.provider.startTurn({ runId: "r1", text: "go" }));
+    await waitFor(w, "turnCompleted");
+    expect(named(w, "bashSandbox")).toEqual([expect.objectContaining({ state: "unavailable", reason: "notStarting", detail: expect.stringMatching(/dependencies are missing/) })]);
+    const argv = w.spawns.at(-1)!.argv;
+    expect(JSON.parse(readFileSync(argv[argv.indexOf("--settings") + 1]!, "utf8")).sandbox).toBeUndefined();
+  });
+
+  withFake("bash_sandbox_status_skipped_before_2_1_322 (review S5): no keys, unavailable, the reason named", async () => {
+    const w = await openWatched(oneTurn, { autoMode: true, bashSandbox: true });
+    await run(w.provider.startTurn({ runId: "r1", text: "go" }));
+    await waitFor(w, "turnCompleted");
+    expect(named(w, "bashSandbox")).toEqual([expect.objectContaining({ state: "unavailable", reason: "notStarting", detail: "noStatusCommand" })]);
+    const argv = w.spawns.at(-1)!.argv;
+    expect(JSON.parse(readFileSync(argv[argv.indexOf("--settings") + 1]!, "utf8")).sandbox).toBeUndefined();
+  });
+
+  withFake("rules_advisory_notice_once: in auto mode tool rules apply only to escalated calls", async () => {
+    const w = await openWatched({ steps: [{ expect: "user", cumulativeUsage: { inputTokens: 1, outputTokens: 1 } }, { expect: "user", cumulativeUsage: { inputTokens: 1, outputTokens: 1 } }] }, { autoMode: true, toolRules: 2 });
+    await run(w.provider.startTurn({ runId: "r1", text: "go" }));
+    await waitFor(w, "turnCompleted");
+    expect(named(w, "rulesAdvisory")).toEqual([{ harness: "claudeCode", count: 2, message: "in auto mode, tool rules apply only to calls Claude Code escalates" }]);
+    await w.close();
+    const manual = await openWatched(oneTurn, { autoMode: false, toolRules: 2 });
+    await run(manual.provider.startTurn({ runId: "r1", text: "go" }));
+    await waitFor(manual, "turnCompleted");
+    expect(named(manual, "rulesAdvisory")).toEqual([]);
+  });
+
+  withFake("windows_session_refused_without_git_bash: no process starts, the fix names Git for Windows", async () => {
+    const got = await openWatched(oneTurn, { os: "win32", gitBash: null, mayFail: true });
+    expect(got.failure).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { harness: "claudeCode", reason: "gitBashMissing" } });
+    expect(got.spawns).toHaveLength(0);
   });
 });

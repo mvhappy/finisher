@@ -27,12 +27,30 @@ pub struct PluginDirs {
     /// The installed package (read-only).
     pub plugin: String,
     /// The caller's `pluginData` directory, only when `fs pluginData` is granted (spec §5.1):
-    /// `plugins/data/@pub/name/<projectId|_>/` for uniform `person`/`system` rights, else
-    /// `plugins/authdata/@pub/name/<projectId|_>/<authorityKey>/`.
+    /// `plugins/pdata/@pub/name/<projectId|_>/<holder>/`, the holder being the server's owner
+    /// (people and host work), the caller's agent session tree, or its credential (arch D53).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<String>,
     /// The process's private temporary directory.
     pub tmp: String,
+    /// A cold job's `in/` (read-only): host-written inputs such as `media.pcm` copies (8C).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<String>,
+    /// A cold job's `out/`: the files its result names, copied and validated by the host after
+    /// the process exits (8C).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+}
+
+/// The host's ONNX Runtime (plan 8C Decision 12): one pinned shared library, granted read-only
+/// to any job of a plugin whose manifest declares `models`, loaded by absolute path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct OnnxRuntime {
+    /// The library's absolute path.
+    pub lib: String,
+    /// Its version (part of every recipe's runtime class).
+    pub version: String,
 }
 
 /// The limits of this job's calls and results.
@@ -61,4 +79,7 @@ pub struct PluginContext {
     /// The invoker's locale (a BCP 47 tag) for plugin-facing text.
     pub locale: String,
     pub limits: CallLimits,
+    /// The host's ONNX Runtime, for a plugin that declares `models` (8C).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub onnx: Option<OnnxRuntime>,
 }

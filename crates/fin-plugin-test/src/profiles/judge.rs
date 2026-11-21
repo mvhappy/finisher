@@ -105,10 +105,12 @@ impl Judge<'_> {
                     );
                 }
                 Ok(CommandOut::Data { .. }) => summary.outcome = "data",
-                Ok(CommandOut::Tx { ops }) => {
+                Ok(CommandOut::Tx { ops, .. }) => {
                     summary.outcome = "tx";
                     summary.ops = Some(ops.len());
-                    if let Some((code, message, details)) = self.tx_problem(command, writes, ops) {
+                    if let Some((code, message, details)) =
+                        self.tx_problem(command, writes, &v["ops"], ops)
+                    {
                         let check = if code == "PLUGIN_PERMISSION_DENIED" {
                             "permission"
                         } else {
@@ -180,6 +182,7 @@ impl Judge<'_> {
         &self,
         command: &str,
         writes: bool,
+        sent: &Value,
         ops: Vec<fin_core::Op>,
     ) -> Option<(&'static str, String, Value)> {
         if !writes {
@@ -201,6 +204,14 @@ impl Judge<'_> {
                 "PLUGIN_PERMISSION_DENIED",
                 format!("{command} returned a transaction without project:write"),
                 json!({ "perm": "project:write", "missing": "grant" }),
+            ));
+        }
+        // As the host: a key fin-core's decoding ignored is refused (CORE-2).
+        if let Err(e) = fin_core::check_ops_fields(sent, &ops) {
+            return Some((
+                "PLUGIN_TX_INVALID",
+                format!("fin-core refuses {command}'s transaction: {}", e.message),
+                json!({ "problems": [e] }),
             ));
         }
         let tx = Tx {
@@ -285,6 +296,41 @@ mod tests {
         assert_eq!(
             answer_error(&fin_jobs::JobError::cancelled()).code,
             "JOB_CANCELLED"
+        );
+    }
+    #[test]
+    fn an_unread_op_key_is_tx_invalid() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/broken");
+        let manifest: fin_plugin_api::Manifest =
+            serde_json::from_slice(&std::fs::read(dir.join("finisher-plugin.json")).unwrap())
+                .unwrap();
+        let plugin = Plugin {
+            manifest,
+            dir: dir.clone(),
+            program: Program::Native { exe: dir },
+        };
+        let snapshot = Snapshot::builtin();
+        let judge = Judge {
+            plugin: &plugin,
+            snapshot: &snapshot,
+        };
+        let ops = json!([{ "op": "item.delete", "item": "adj1", "mode": "lift", "ripple": true }]);
+        let ended = Ended::Result(json!({ "kind": "tx", "ops": ops }));
+        let run = JobRun {
+            ended,
+            ms: 1,
+            after_cancel_ms: None,
+            cancel_ignored: false,
+        };
+        let mut out = Vec::new();
+        judge.run("typo", true, 10, "warm", &run, &mut out);
+        assert_eq!(
+            (out[0].check, out[0].code.as_str()),
+            ("ops", "PLUGIN_TX_INVALID")
+        );
+        assert_eq!(
+            out[0].details["problems"][0]["details"]["path"],
+            "/ops/0/ripple"
         );
     }
 }

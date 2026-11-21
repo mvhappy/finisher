@@ -10,6 +10,7 @@ mod common;
 use std::collections::HashMap;
 
 use common::{Case, Patterns, cases};
+#[cfg(not(target_os = "wasi"))]
 use fin_compositor::compare::{passes, t1};
 use fin_compositor::{LayerIssue, SourceFrame, SourceProvider, reference};
 use fin_core::Rational;
@@ -121,6 +122,7 @@ impl SourceProvider for Converted<'_> {
             hdr,
             rotation,
             pixel_aspect,
+            display: None,
         })
     }
 }
@@ -212,6 +214,7 @@ impl SourceProvider for Fixed {
             hdr: None,
             rotation: Rotation::R0,
             pixel_aspect: Rational::from_int(1),
+            display: None,
         })
     }
 }

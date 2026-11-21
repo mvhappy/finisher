@@ -7,7 +7,7 @@ use fin_media::jobs::Profile;
 use serde_json::json;
 
 use super::decode::Dav1dDecoder;
-use super::svt::{Av1EncoderConfig, open_av1_encoder};
+use super::svt::{Av1EncoderConfig, Av1Rc, open_av1_encoder};
 use crate::config::{DecoderConfig, EncoderConfig, RateControl, StreamDesc};
 use crate::registry::{DecoderBackend, EncoderBackend, OpenToken, entry};
 use crate::traits::{VideoDecoder, VideoEncoder};
@@ -36,8 +36,9 @@ impl DecoderBackend for Dav1dBackend {
     }
 }
 
-/// SVT-AV1: 8-bit 4:2:0 (Main) at a constant quality; closed GOPs (SVT-AV1's default
-/// keyframe refresh), keyframes every `gop.interval()` frames.
+/// SVT-AV1: 8-bit 4:2:0 (Main) at a constant quality (proxies, fixtures) or a one-pass
+/// variable bitrate (exports, plan 6E Task 4); closed GOPs (SVT-AV1's default keyframe
+/// refresh), keyframes every `gop.interval()` frames. `Cqp` is refused.
 pub struct SvtBackend;
 
 /// The SVT-AV1 preset when the config names none (spec §7.1's proxy setting).
@@ -57,18 +58,26 @@ impl EncoderBackend for SvtBackend {
     }
 
     fn open(&self, cfg: &EncoderConfig, _: OpenToken) -> Result<Box<dyn VideoEncoder>, CoreError> {
-        let RateControl::Crf(crf) = cfg.rc else {
-            return Err(CoreError::new(
-                "ENCODE_FAILED",
-                "SVT-AV1 encodes at a constant quality (Crf) only",
-            )
-            .with_details(json!({ "backend": "svt-av1", "reason": "rateControl" })));
+        let refuse = |message: &str| {
+            Err(CoreError::new("ENCODE_FAILED", message.to_string())
+                .with_details(json!({ "backend": "svt-av1", "reason": "rateControl" })))
+        };
+        let rc = match cfg.rc {
+            RateControl::Crf(crf) => Av1Rc::Crf(crf),
+            // SVT-AV1 takes `tbr` in kb/s; at least 1.
+            RateControl::Vbr { bps } if bps >= 1000 => Av1Rc::Vbr {
+                kbps: bps.saturating_add(500) / 1000,
+            },
+            RateControl::Vbr { .. } => return refuse("SVT-AV1 needs a bitrate of at least 1 kb/s"),
+            RateControl::Cqp(_) => {
+                return refuse("SVT-AV1 encodes at a constant quality (Crf) or a bitrate (Vbr)");
+            }
         };
         open_av1_encoder(&Av1EncoderConfig {
             size: cfg.size,
             rate: cfg.rate,
             preset: cfg.preset.unwrap_or(DEFAULT_PRESET),
-            crf,
+            rc,
             keyint: cfg.gop.interval(),
             threads: cfg.threads,
             colour: cfg.colour,

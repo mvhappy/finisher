@@ -8,6 +8,11 @@ use serde_json::json;
 use crate::engine::{Shared, State, lock, with_store};
 use crate::{encode, guarded, reject};
 
+/// `patchesPageAt`'s page bounds when the caller gives none: an op batch's (256 records,
+/// 1 MiB).
+pub(crate) const PATCH_PAGE_RECORDS: u64 = 256;
+pub(crate) const PATCH_PAGE_BYTES: u64 = 1 << 20;
+
 pub(crate) enum Call {
     Head {
         branch: String,
@@ -24,9 +29,19 @@ pub(crate) enum Call {
         branch: String,
         after: f64,
     },
+    /// `limit`: at most that many records (a page; NODE-2), else every one.
     OpsSinceAt {
         branch: String,
         after: f64,
+        limit: Option<f64>,
+    },
+    /// A page of records as patches (`patchesPageAt`, #320): at most `limit` records and
+    /// `max_bytes` of JSON (defaults [`PATCH_PAGE_RECORDS`], [`PATCH_PAGE_BYTES`]).
+    PatchesPageAt {
+        branch: String,
+        after: f64,
+        limit: Option<f64>,
+        max_bytes: Option<f64>,
     },
     /// `at`: with the last event number the status covers (`statusAt`).
     Status {
@@ -95,6 +110,11 @@ pub(crate) enum Call {
         req_json: String,
         meta_json: Option<String>,
     },
+    // finisherd's review workflow only (#375): no RPC of its own.
+    DropMany {
+        req_json: String,
+        meta_json: Option<String>,
+    },
     ReviewPlan {
         req_json: String,
     },
@@ -148,8 +168,9 @@ impl StoreTask {
     }
 }
 
-/// A client's tx. Decoding normalises rationals (stored data is read leniently), so times
-/// not in canonical form are refused here: `INVALID_TIME` naming the canonical form.
+/// A client's tx. Decoding normalises rationals and ignores unknown keys (stored data is read
+/// leniently), so times not in canonical form are refused here (`INVALID_TIME` naming the
+/// canonical form), and so are keys nothing decodes (`INVALID_OP` naming the path).
 fn parse_tx(json: &str) -> Result<Tx> {
     let bad = |e: serde_json::Error| {
         reject(
@@ -163,6 +184,8 @@ fn parse_tx(json: &str) -> Result<Tx> {
     let tx: Tx = serde_json::from_value(input.clone()).map_err(bad)?;
     let decoded = serde_json::to_value(&tx).map_err(bad)?;
     fin_core::check_canonical_times(&input, &decoded).map_err(reject)?;
+    // A key decoding ignored (a typo) is refused, not dropped (CORE-2).
+    fin_core::check_tx_fields(&input, &decoded).map_err(reject)?;
     Ok(tx)
 }
 
@@ -335,7 +358,12 @@ fn run(store: &Shared, call: Call) -> Result<Reply> {
                     |s, c| store.fonts.committed(s, c),
                 )
                 .map_err(reject)?;
-                Ok(Reply::Json(json))
+                // NODE-6: with its branch's generation when finisherd asks.
+                Ok(Reply::Json(crate::generations::answer(
+                    s,
+                    meta_json.as_deref(),
+                    json,
+                )?))
             })
         }
         Call::Snapshot { branch } => with_store(store, |s| {
@@ -353,12 +381,40 @@ fn run(store: &Shared, call: Call) -> Result<Reply> {
                 )?))
             })
         }
-        Call::OpsSinceAt { branch, after } => {
+        Call::OpsSinceAt {
+            branch,
+            after,
+            limit,
+        } => {
             let after = parse_count("rev", after)?;
+            let limit = limit.map(|l| parse_count("limit", l)).transpose()?;
             with_store(store, |s| {
-                let (generation, ops) = s.ops_since_at(&branch, after).map_err(reject)?;
+                let (generation, ops) = match limit {
+                    Some(limit) => s.ops_page_at(&branch, after, limit),
+                    None => s.ops_since_at(&branch, after),
+                }
+                .map_err(reject)?;
                 Ok(Reply::Json(encode(
                     &json!({ "generation": generation, "ops": ops }),
+                )?))
+            })
+        }
+        Call::PatchesPageAt {
+            branch,
+            after,
+            limit,
+            max_bytes,
+        } => {
+            let after = parse_count("rev", after)?;
+            let limit = limit.map_or(Ok(PATCH_PAGE_RECORDS), |l| parse_count("limit", l))?;
+            let max_bytes =
+                max_bytes.map_or(Ok(PATCH_PAGE_BYTES), |b| parse_count("maxBytes", b))?;
+            with_store(store, |s| {
+                let (generation, patches) = s
+                    .patches_page_at(&branch, after, limit, max_bytes)
+                    .map_err(reject)?;
+                Ok(Reply::Json(encode(
+                    &json!({ "generation": generation, "patches": patches }),
                 )?))
             })
         }
@@ -411,6 +467,7 @@ fn run(store: &Shared, call: Call) -> Result<Reply> {
         | Call::CherryPick { .. }
         | Call::Revert { .. }
         | Call::Drop { .. }
+        | Call::DropMany { .. }
         | Call::ReviewPlan { .. }) => crate::history::run(store, call),
         call @ (Call::EvalFrame { .. } | Call::EvalAudio { .. } | Call::FontsPlan { .. }) => {
             crate::eval::run(store, call)
@@ -424,12 +481,30 @@ fn run(store: &Shared, call: Call) -> Result<Reply> {
 }
 
 impl Call {
+    /// The `metaJson` of a branch or history write (`None` for any other call).
+    pub(crate) fn meta_json(&self) -> Option<&str> {
+        match self {
+            Call::BranchCreate { meta_json, .. }
+            | Call::BranchSet { meta_json, .. }
+            | Call::Undo { meta_json, .. }
+            | Call::Redo { meta_json, .. }
+            | Call::Checkpoint { meta_json, .. }
+            | Call::Merge { meta_json, .. }
+            | Call::CherryPick { meta_json, .. }
+            | Call::Revert { meta_json, .. }
+            | Call::Drop { meta_json, .. }
+            | Call::DropMany { meta_json, .. } => meta_json.as_deref(),
+            _ => None,
+        }
+    }
+
     /// The RPC method this call serves (`error.internal.call`; `other` for none).
     fn rpc(&self) -> &'static str {
         match self {
             Call::Commit { .. } => "tx.commit",
             Call::Snapshot { .. } => "snapshot.get",
             Call::OpsSince { .. } | Call::OpsSinceAt { .. } => "ops.subscribe",
+            Call::PatchesPageAt { .. } => "patches.subscribe",
             Call::Status { .. } => "project.status",
             Call::TxGet { .. } => "tx.get",
             Call::Log { .. } => "history.log",
@@ -444,7 +519,8 @@ impl Call {
             Call::Merge { .. } => "history.merge",
             Call::CherryPick { .. } => "history.cherryPick",
             Call::Revert { .. } => "history.revert",
-            Call::Drop { .. } => "history.drop",
+            // A review's rejection: counted with the drops (`RPC_METHODS` has no other key).
+            Call::Drop { .. } | Call::DropMany { .. } => "history.drop",
             Call::EvalFrame { .. } => "eval.frame",
             Call::EvalAudio { .. } => "eval.audio",
             Call::FontsPlan { .. } => "fonts.plan",

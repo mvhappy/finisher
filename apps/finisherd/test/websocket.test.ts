@@ -74,6 +74,12 @@ describe("the ticketed WebSocket", () => {
       expect(await con.call("auth.whoami", {})).toMatchObject({ exit: { value: { principal: { kind: "console", human: true } } } });
     } finally {
       con.close();
+    }    // A range offered (arch D39, #299): the 101 names the highest version the server speaks.
+    const ranged = await openWs(s.info.wsPort, ["finisher.v3", "finisher.v2", `finisher.ticket.${await mintTicket(s)}`]);
+    try {
+      expect(ranged.protocol).toBe("finisher.v2");
+    } finally {
+      ranged.close();
     }
   });
 
@@ -105,8 +111,11 @@ describe("the ticketed WebSocket", () => {
     try {
       const rows = db.prepare("SELECT kind, credentialKind, count, details FROM audit WHERE kind IN ('auth.fail', 'auth.ticket')").all();
       const fails = rows.filter((r) => r.kind === "auth.fail");
-      expect(fails.map((r) => r.credentialKind)).toEqual(["ticket"]);
-      expect(Number(fails[0]!.count)).toBeGreaterThanOrEqual(5);
+      // One row per closed reason word within the minute (CTRL-8), each a ticket failure.
+      expect(new Set(fails.map((r) => r.credentialKind))).toEqual(new Set(["ticket"]));
+      const reasons = fails.map((r) => (JSON.parse(String(r.details)) as { reason?: string }).reason);
+      expect(new Set(reasons).size).toBe(reasons.length);
+      expect(fails.reduce((n, r) => n + Number(r.count), 0)).toBeGreaterThanOrEqual(5);
       expect(rows.some((r) => r.kind === "auth.ticket")).toBe(true);
       expect(JSON.stringify(rows)).not.toContain(ticket);
     } finally {

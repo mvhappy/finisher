@@ -14,7 +14,7 @@ use fin_core::{
 use serde_json::json;
 
 use super::{index, lineage};
-use crate::commit::{check_args_hash, same_args_hash};
+use crate::commit::{check_args_hash, same_author, same_scope};
 use crate::db::{self, Counters};
 use crate::write::{Draft, WriteCtx, writable};
 use crate::{BranchCreated, BranchView, Store, StoreError};
@@ -67,6 +67,10 @@ pub struct BranchSet {
     pub dry_run: bool,
     /// As [`BranchCreate::args_hash`].
     pub args_hash: Option<String>,
+    /// The branch's own head seq the caller planned at (a `branchSet` record goes on the
+    /// parent's log, so it never moves it): another is `CONFLICT {reason: headMoved}`.
+    #[serde(default)]
+    pub expect_head: Option<u64>,
 }
 
 impl Store {
@@ -110,7 +114,12 @@ impl Store {
             }
             // Deduped; gone again (an import rewound it since): the create runs again.
             if let Some(existing) = db::find_tx(&self.conn, &r.tx_id)? {
-                return self.created(same_args_hash(r.args_hash.as_deref(), existing)?);
+                // Bound to the parent it forked (the record is on the parent's log).
+                let parent = existing.tx.branch.clone();
+                let args = r.args_hash.as_deref();
+                return self.created(same_scope(
+                    &self.conn, &r.author, args, &r.from, &parent, existing,
+                )?);
             }
         }
     }
@@ -121,7 +130,8 @@ impl Store {
     /// Errors, in order: `INVALID_OP` (empty txId, nothing to set), `INVALID_NAME`; then as a
     /// commit (dedupe, `PROJECT_READ_ONLY`); `BRANCH_NOT_FOUND`; `INVALID_OP` for `main` (it
     /// is never renamed or archived, Decision 13), and when nothing would change (a restore of
-    /// an active branch, an archive of an archived one, a rename to its own name); `NAME_TAKEN` when the branch would be
+    /// an active branch, an archive of an archived one, a rename to its own name), after
+    /// `CONFLICT {reason: headMoved}` for an `expect_head` that is not the branch's head; `NAME_TAKEN` when the branch would be
     /// active under a name another non-archived branch holds (restoring one: `fix` names
     /// `--restore --as <new>`).
     pub fn set_branch(&mut self, r: BranchSet) -> Result<CommittedTx, StoreError> {
@@ -141,9 +151,20 @@ impl Store {
                 return Ok(c);
             }
             if let Some(existing) = db::find_tx(&self.conn, &r.tx_id)? {
+                // The author first (D3, #305): another principal's record is never described further.
+                let existing = same_author(&r.author, existing)?;
                 return match existing.link.as_deref() {
-                    Some(Link::BranchSet { .. }) => {
-                        same_args_hash(r.args_hash.as_deref(), existing)
+                    Some(Link::BranchSet { branch_id, .. }) => {
+                        // Bound to the branch it set (the record is on its parent's log).
+                        let set = branch_id.clone();
+                        same_scope(
+                            &self.conn,
+                            &r.author,
+                            r.args_hash.as_deref(),
+                            &r.branch,
+                            &set,
+                            existing,
+                        )
                     }
                     _ => Err(key_reused(&existing)),
                 };
@@ -353,6 +374,18 @@ fn plan_set(ctx: &mut WriteCtx<'_>, r: &BranchSet) -> Result<CommittedTx, StoreE
         .with_fix("make a branch from it instead (fin branch new <name>)")
         .into());
     };
+    if let Some(expect) = r.expect_head {
+        let head = ctx.head(&info.id)?.rev;
+        if head != expect {
+            return Err(CoreError::new(
+                "CONFLICT",
+                format!("branch {} moved since it was read", info.id),
+            )
+            .with_details(json!({ "reason": "headMoved", "branch": info.id, "expectHead": expect, "head": head }))
+            .with_fix("read the branch again")
+            .into());
+        }
+    }
     let archived = r.archived.unwrap_or(info.archived);
     let name = r.name.as_deref().unwrap_or(&info.name);
     if name == info.name && archived == info.archived {

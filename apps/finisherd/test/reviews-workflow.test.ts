@@ -7,9 +7,9 @@ import { join } from "node:path";
 import type { CredentialFile, ReviewItem, ReviewView, Snapshot } from "@finisher/contracts";
 import type { BranchView, CommittedTx, MergeReport, ReviewPlan } from "@finisher/core-types";
 import { Effect, Fiber } from "effect";
-import { afterEach, beforeEach, describe, expect, onTestFinished, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { b64u, canonicalEndpoint, proveMac } from "../src/auth/crypto.ts";
-import { openControlStore } from "../src/control/db.ts";
+import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { serve, StderrLogger } from "../src/main.ts";
 import { LOCAL } from "../src/principal.ts";
 import { mergeReview } from "../src/reviews/merge.ts";
@@ -35,8 +35,13 @@ beforeEach(async () => {
   local = await connect("local");
 });
 
+/** Control stores the fake-engine tests open: closed before the folder goes (`onTestFinished`
+ * runs after `afterEach`, and Windows cannot delete an open `control.db`). */
+const controls: ControlStore[] = [];
+
 afterEach(async () => {
   await Promise.all(clients.splice(0).map((c) => c.close().catch(() => undefined)));
+  for (const c of controls.splice(0)) await c.close();
   if (running !== undefined) await Effect.runPromise(Fiber.interrupt(running.fiber));
   running = undefined;
   rmSync(tmp, { recursive: true, force: true });
@@ -165,7 +170,7 @@ describe("request, get, refresh", () => {
       resolveBranch: (_, r) => Effect.succeed(r),
       branches: () => Effect.succeed([]),
       plan: () => Effect.succeed(plan(hash)),
-      records: () => Effect.succeed([]),
+      drops: () => Effect.succeed([]),
       write: () => Effect.die("no writes"),
     };
     const item = {
@@ -598,17 +603,17 @@ describe("the workflow on a fake engine", () => {
   function setup(plan: ReviewPlan, failDecisions = false) {
     mkdirSync(join(tmp, "control"), { recursive: true, mode: 0o700 });
     const control = openControlStore(join(tmp, "control"), { serverId: "sid-1", checkpoint: false });
-    onTestFinished(() => control.close());
+    controls.push(control);
     const store = new ReviewStore(control);
     const writes: string[] = [];
     const engine: ReviewEngine = {
       resolveBranch: (_, r) => Effect.succeed(r),
       branches: () => Effect.succeed([]),
       plan: () => Effect.succeed(plan),
-      records: () => Effect.succeed([]),
+      drops: () => Effect.succeed([]),
       write: (_, op) => {
         writes.push(op);
-        return Effect.succeed({ rev: 3, tx: { txId: "d", branch: "main" }, bindings: {} });
+        return Effect.succeed({ groupId: "d", committed: [{ rev: 3, tx: { txId: "d-1", branch: "main" }, bindings: {} }] });
       },
     };
     if (failDecisions) {
@@ -668,7 +673,7 @@ describe("the workflow on a fake engine", () => {
     const plan: ReviewPlan = { source: { branch: "s", seq: 4, hash: "h1" }, target: { branch: "main", seq: 2, hash: "t" }, entries: [{ ...entry("f1", 3), status: "dropped" }], conflicts: [], truncated: false };
     const { w, item, writes } = setup(plan);
     const dropRecord = { rev: 2, tx: { txId: "bob-1", author: "agent:01jc0000000000000000000bob", branch: "main" }, link: { kind: "drop", from: "s", drops: ["f1"] }, bindings: {} };
-    (w.engine as { records: ReviewEngine["records"] }).records = () => Effect.succeed([dropRecord as never]);
+    (w.engine as { drops: ReviewEngine["drops"] }).drops = () => Effect.succeed([dropRecord as never]);
     const reviewer = { ...LOCAL, kind: "agent" as const, id: "01jc0000000000000000000rev", scopes: [...LOCAL.scopes] };
     for (const guard of [{ denyBranches: [], allowBranches: ["s"] }, { denyBranches: ["main"] }]) {
       const caller = callerOf(reviewer, { actor: { kind: "agent" }, guard }, "pipe");
@@ -691,7 +696,7 @@ describe("the workflow on a fake engine", () => {
     const exit = await Effect.runPromiseExit(w.decide(caller, { itemId: item.id, expect: snapshot, decisions: [{ txId: "f1", decision: "reject" }] }));
     expect(exit._tag).toBe("Failure");
     // The drop record was written; the item's decisions, which failed after it, are not.
-    expect(writes).toEqual(["drop"]);
+    expect(writes).toEqual(["dropMany"]);
     expect(w.store.decisions(item.id).size).toBe(0);
   });
 });

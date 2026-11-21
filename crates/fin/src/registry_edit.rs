@@ -1,7 +1,7 @@
-//! The 4C edit commands' registry entries (plan 4C Task 23), listed after `clip.*` in
-//! [`crate::registry::commands`].
+//! The composable commands' registry entries: `asset.add`, `clip.*` (4B) and the 4C edits (plan
+//! 4C Task 23), listed after the `try` commands in [`crate::registry::commands`].
 
-use crate::commands::{asset, bin, item, marker, media, timeline, track, transition};
+use crate::commands::{asset, bin, clip, item, marker, media, timeline, track, transition};
 use crate::registry::{Command, one_of, schema_of};
 
 const fn write(
@@ -17,11 +17,41 @@ const fn write(
         args,
         summary,
         write: true,
+        mutates: true,
+        composable: true,
         schema,
     }
 }
 
 pub const EDIT_COMMANDS: &[Command] = &[
+    write(
+        "asset.add",
+        "asset",
+        "<path> [--matte]",
+        "probe a file (media, image, SVG, dotLottie, font, LUT; a video as a matte) and add it; binds $asset",
+        || schema_of::<asset::AddArgs>("asset.add"),
+    ),
+    write(
+        "clip.insert",
+        "clip",
+        "--track <t> --at <time|after:cN|end> --asset <aN> [--in <time>] (--dur <time>|--out <time>) [--mode ripple|overwrite] [--no-audio] [--audio-track <t>]",
+        "insert a clip (ripple by default) with its linked audio; binds $clip ($audio, $link)",
+        || one_of(schema_of::<clip::InsertArgs>("clip.insert"), "dur", "out"),
+    ),
+    write(
+        "clip.trim",
+        "clip",
+        "<cN> (--start <±time>|--end <±time>) [--mode ripple|roll|overwrite]",
+        "move one edge by a signed delta (ripple by default); echoes edgeAt",
+        || one_of(schema_of::<clip::TrimArgs>("clip.trim"), "start", "end"),
+    ),
+    write(
+        "clip.delete",
+        "clip",
+        "<cN> [--mode ripple|lift]",
+        "delete a clip (ripple closes the gap, lift leaves it)",
+        || schema_of::<clip::DeleteArgs>("clip.delete"),
+    ),
     write(
         "image.insert",
         "image",
@@ -35,6 +65,13 @@ pub const EDIT_COMMANDS: &[Command] = &[
         "--track <t> --at <time|after:i|end> --template <aN> [--dur <time>] [--slot id=value]... [--mode]",
         "place a Lottie template with slot values; binds $graphic",
         || schema_of::<media::GraphicArgs>("graphic.insert"),
+    ),
+    write(
+        "item.insert",
+        "item",
+        "--track <t> --at <time|after:i|end> --nested <tl> [--source-in <time, frames at the nested rate>] [--dur <time, frames at the track rate>] [--mode]",
+        "place a nested timeline on a video track (overwrite by default); binds $nested",
+        || schema_of::<item::InsertArgs>("item.insert"),
     ),
     write(
         "item.move",
@@ -209,11 +246,15 @@ pub const EDIT_COMMANDS: &[Command] = &[
         "remove an unused asset (ASSET_IN_USE lists its users)",
         || schema_of::<asset::RemoveArgs>("asset.remove"),
     ),
-    write(
-        "asset.reprobe",
-        "asset",
-        "<aN> [--deep]",
-        "probe a media asset's unchanged file again and record its display size, rotation and pixel aspect (server only)",
-        || schema_of::<asset::ReprobeArgs>("asset.reprobe"),
-    ),
+    // The server probes and commits it: no `Write` holds it, so a line cannot.
+    Command {
+        composable: false,
+        ..write(
+            "asset.reprobe",
+            "asset",
+            "<aN> [--deep]",
+            "probe a media asset's unchanged file again and record its display size, rotation and pixel aspect (server only)",
+            || schema_of::<asset::ReprobeArgs>("asset.reprobe"),
+        )
+    },
 ];

@@ -133,13 +133,30 @@ fn media_caps_reports_codecs_gpu_and_versions() {
         return;
     }
     let doc: Value = ok(caps);
-    let video = doc["codecs"]["video"].as_array().unwrap();
-    let av1 = video.iter().find(|c| c["codec"] == "av1").unwrap();
-    assert_eq!(
-        (av1["decode"].clone(), av1["encode"].clone()),
-        (json!("software"), json!("software"))
+    // v2 (6B-1 Task 8): rows per codec, profile and bit depth, and a guidance line per gap.
+    let rows = doc["codecs"].as_array().unwrap();
+    let av1 = rows.iter().find(|c| c["codec"] == "av1").unwrap();
+    assert_ne!(av1["decode"], "none", "{doc}");
+    assert_eq!(av1["encode"], "sw", "{doc}");
+    let lines = doc["guidance"].as_array().unwrap();
+    // No built-in HEVC encoder anywhere: the codec plugin's line.
+    assert!(
+        lines.iter().any(|l| l
+            .as_str()
+            .unwrap()
+            .starts_with("hevc main 8-bit: codecPlugin: ")),
+        "{doc}"
     );
-    assert_eq!(doc["worker"]["renderVersion"], 2);
+    if cfg!(target_os = "linux") {
+        assert!(
+            lines.iter().any(|l| l
+                .as_str()
+                .unwrap()
+                .starts_with("h264 high 8-bit: laterBatch 6B-2: ")),
+            "{doc}"
+        );
+    }
+    assert_eq!(doc["worker"]["renderVersion"], 4);
     assert!(
         doc["gpu"].is_null() || doc["gpu"]["vendor"].is_number(),
         "{doc}"
@@ -175,6 +192,13 @@ fn media_probe_reports_the_decoder_and_commits_nothing() {
             "{doc}"
         );
         assert!(doc["firstFrame"]["width"].is_number(), "{doc}");
+    } else if cfg!(target_os = "macos") {
+        // VideoToolbox reads the stub's one-sample H.264 (6B-1 Task 8) and refuses its record.
+        assert_eq!(doc["failure"]["code"], "MEDIA_CORRUPT", "{doc}");
+        assert_eq!(
+            doc["failure"]["details"]["backend"], "videotoolbox",
+            "{doc}"
+        );
     } else {
         // No H.264 decoder here (Linux until 6B-2): an answer, not an error.
         assert_eq!(doc["failure"]["code"], "CODEC_UNAVAILABLE", "{doc}");
@@ -401,8 +425,13 @@ fn media_proxy_waits_past_the_call_timeout() {
     let r = fin_env(sd, &dir, &["media", "proxy", "a1"], &short);
     let code = r.json["error"]["code"].as_str().unwrap_or("");
     assert_ne!(code, "SERVER_TIMEOUT", "{}", r.stdout);
-    // The server's own answer: a proxy (a decoder for H.264 here), or none to plan (Linux).
-    assert!(r.code == 0 || code == "CODEC_UNAVAILABLE", "{}", r.stdout);
+    // The server's own answer: a proxy, none to plan (Linux), or the stub refused by the OS
+    // decoder that reads it (VideoToolbox: `MEDIA_CORRUPT`, 6B-1 Task 8).
+    assert!(
+        r.code == 0 || code == "CODEC_UNAVAILABLE" || code == "MEDIA_CORRUPT",
+        "{}",
+        r.stdout
+    );
 }
 
 #[test]

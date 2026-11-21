@@ -1,0 +1,107 @@
+// Blocking hooks that fail closed, and the `HOOK_BLOCKED` each raises.
+//
+// A plugin's guard hooks fail closed while the plugin is not active (security review 2026-11-15;
+// as `<layer>.unreadable` does for a layer, 7F Decision 8). An agent can crash a plugin on
+// purpose (three `PLUGIN_CRASHED` job ends in ten minutes, `plugins/host/crash-loop.ts`, through
+// the plugin's own commands with crafted arguments); if a crash loop removed its hooks, that
+// would switch off a `PreMerge` or `PreCommand` guard. So while a code plugin is **enabled** but
+// its state is `crashLoop` or `revoked` (or its manifest cannot be read: `unreadable`), each of its handlers on a `blockingBefore` event that
+// would receive the event (declared, `hooks:observe` granted, in reach: `plugins/host/hooks.ts`)
+// blocks with `HOOK_BLOCKED {reason: <state>, plugin, pluginState}` and the fix below; no job
+// runs. Observe-only, awaited and `PostCommand` handlers lapse. Only a person's disable or removal
+// (or the owner's enable, which ends the crash loop) lifts them.
+//
+// A **failure** that blocks (owner, 2026-11-15; `failsClosed` in `engine.ts`): a plugin handler's
+// on every `blockingBefore` event (an agent could otherwise crash a plugin's `PreCommand` guard
+// with crafted input and get its call through), and any layer's on `PreMerge` and `PreRender`
+// (or with `onTimeout: block`). Its error names the hook (for a plugin: the plugin and the
+// handler) and why (`failureBlockedError`), with what lifts it: fixing or disabling the hook, or
+// `onTimeout: allow` for an advisory one, except a plugin handler on `PreMerge` or `PreRender`,
+// which `allow` never loosens (`PLUGIN_ALWAYS_CLOSED`).
+import type { FinError, HookEvent } from "@finisher/contracts";
+import { finError } from "../errors.ts";
+import type { HookFailureKind } from "./process.ts";
+
+export type PluginBlockState = "crashLoop" | "revoked" | "unreadable";
+
+const WHY: Readonly<Record<PluginBlockState, string>> = {
+  crashLoop: "is in a crash loop (it crashed three times within ten minutes)",
+  revoked: "was revoked",
+  unreadable: "has a manifest the server cannot read",
+};
+
+/** The fix a person is given: what lifts the blocker. */
+export function pluginBlockedFix(id: string, state: PluginBlockState): string {
+  const back =
+    state === "crashLoop"
+      ? `fix the plugin's crash and re-enable it (finisherd plugin enable ${id})`
+      : state === "revoked"
+        ? "install a version its revocation does not name (a bundled plugin: reinstall Finisher)"
+        : "restore its store folder (reinstall it)";
+  return `the plugin ${id} ${WHY[state]}, so its blocking hooks fail closed: a person may ${back}, or disable it (finisherd plugin disable ${id}) or remove it to lift them`;
+}
+
+/** `HOOK_BLOCKED` for a handler of a plugin that is not active. */
+export function pluginBlockedError(event: HookEvent, b: { readonly hook: string; readonly reason: string; readonly layer: string }, p: { readonly id: string; readonly state: PluginBlockState }): FinError {
+  return finError(
+    "HOOK_BLOCKED",
+    `the ${event} hook ${b.hook} blocked this: the plugin ${p.id} ${WHY[p.state]}, and its blocking hooks fail closed`,
+    { hook: b.hook, reason: b.reason, event, layer: b.layer, plugin: p.id, pluginState: p.state },
+    pluginBlockedFix(p.id, p.state),
+  );
+}
+
+/** What failed, for a failure that blocked (`HookBlock.failure`). */
+export interface HookBlockFailure {
+  readonly kind: HookFailureKind;
+  /** A timeout's seconds. */
+  readonly timeoutS?: number;
+  /** A plugin handler's plugin and handler. */
+  readonly plugin?: { readonly id: string; readonly handler: string };
+}
+
+/** Why it blocked, as a person reads it after "it" (a plugin handler's `exit` is its process crashing). */
+function failedWhy(f: HookBlockFailure): string {
+  switch (f.kind) {
+    case "timeout":
+      return `did not answer within ${f.timeoutS ?? "its"} s`;
+    case "exit":
+      return f.plugin === undefined ? "exited with an error" : "crashed";
+    case "signal":
+      return "was killed by a signal";
+    case "invalid":
+      return "gave a bad reply";
+    case "tooLarge":
+      return "gave a reply over 64 KiB";
+    case "unavailable":
+      return "could not run";
+  }
+}
+
+const WITHOUT: Partial<Record<HookEvent, string>> = { PreRender: "export", PreMerge: "merge" };
+
+/** The events on which a plugin handler fails closed whatever its `onTimeout` (first-class spec §14 item 16). */
+export const PLUGIN_ALWAYS_CLOSED: ReadonlySet<HookEvent> = new Set<HookEvent>(["PreMerge", "PreRender"]);
+
+/** `HOOK_BLOCKED` for a hook whose failure blocked: the hook, why, and what lifts it. */
+export function failureBlockedError(event: HookEvent, b: { readonly hook: string; readonly reason: string; readonly layer: string }, f: HookBlockFailure): FinError {
+  const base = { hook: b.hook, reason: b.reason, event, layer: b.layer };
+  const timeoutS = f.timeoutS === undefined ? {} : { timeoutS: f.timeoutS };
+  const p = f.plugin;
+  if (p !== undefined) {
+    return finError(
+      "HOOK_BLOCKED",
+      `the ${event} hook ${b.hook} blocked this: the plugin ${p.id}'s handler ${p.handler} ${failedWhy(f)}, and a plugin's blocking hooks fail closed`,
+      { ...base, plugin: p.id, handler: p.handler, failure: f.kind, ...timeoutS },
+      PLUGIN_ALWAYS_CLOSED.has(event)
+        ? `fix or update the plugin ${p.id}, or disable it (finisherd plugin disable ${p.id})`
+        : `fix or update the plugin ${p.id}, or disable it (finisherd plugin disable ${p.id}); if its handler ${p.handler} is advisory, set its "onTimeout": "allow" in the plugin's manifest`,
+    );
+  }
+  return finError(
+    "HOOK_BLOCKED",
+    `the ${event} hook ${b.hook} (${b.layer}) blocked this: it ${failedWhy(f)}, and it fails closed`,
+    { ...base, failure: f.kind, ...timeoutS },
+    `fix or disable hook \`${b.hook}\` (\`${b.layer}\`), or set its \`onTimeout: allow\` to ${WITHOUT[event] ?? "go on"} without it`,
+  );
+}

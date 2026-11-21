@@ -4,9 +4,11 @@
 //! role may spawn; the parent composes by `fin merge <child branch>` into its own branch.
 //!
 //! - `fin agent spawn --role <r> --brief <text|@file> [--mode <m>] [--budget <tokens|usd>]
-//!   [--model <m>]` → `{session, branch}` at once (the brief runs as the child's first run). A
-//!   `@file` brief is read here, confined to the session's workspace and project folder under
-//!   an agent credential. `--budget 50000` is tokens, `--budget 2usd` (or `$2`) money.
+//!   [--model <m>] [--co-writer]` → `{session, branch}` at once (the brief runs as the child's
+//!   first run). A `@file` brief is read here, confined to the session's workspace and project
+//!   folder under an agent credential. `--budget 50000` is tokens, `--budget 2usd` (or `$2`)
+//!   money. `--co-writer` (arch D42): the child joins this session's own branch as a co-writer
+//!   (`branch` is that branch) instead of forking one; not in `plan` mode.
 //! - `fin agent wait <id>… [--any] [--timeout <s>]` (default and most: 90 s, a longer one is
 //!   capped) → `{children: [{child, status, reason?, branch?, summary?}]}` once every child (or,
 //!   with `--any`, one) is done; `WAIT_TIMEOUT` (exit 5) when none is, so wait again.
@@ -44,17 +46,13 @@ use crate::client::Client;
 use crate::endpoint;
 use crate::output::{unavailable, usage};
 
-/// `fin agent wait`'s default and longest wait, in seconds.
-pub const AGENT_WAIT_MAX_S: u64 = 90;
-/// What `fin agent wait` gives the server beyond the wait itself to answer.
-const WAIT_SLACK: Duration = Duration::from_secs(15);
 const MODES: &[&str] = &["plan", "draft", "auto"];
 /// The longest brief read from a file, in bytes (the server takes 200,000 characters).
 const BRIEF_FILE_MAX: u64 = 800_000;
 
 #[derive(Debug, Clone, Subcommand)]
 pub enum AgentCmd {
-    /// Starts a child session on a child branch of this session's branch.
+    /// Starts a child session on a child branch of this session's branch (or, with --co-writer, on it).
     Spawn(SpawnArgs),
     /// Waits at most 90 s for children to be done.
     Wait(WaitArgs),
@@ -93,6 +91,12 @@ pub struct SpawnArgs {
     #[arg(long, value_name = "m")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// Join this session's own branch as a co-writer instead of a child branch: for work on the
+    /// same edit (each writer is its own author and rolls back only its own). Without it the
+    /// child forks a branch of its own, for an independent variant you merge or drop.
+    #[arg(long = "co-writer")]
+    #[serde(default, rename = "coWriter")]
+    pub co_writer: bool,
 }
 
 #[derive(Debug, Clone, Args, Deserialize, Serialize, JsonSchema)]
@@ -108,7 +112,7 @@ pub struct WaitArgs {
     /// Seconds to wait (default and most: 90).
     #[arg(long, value_name = "s")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub timeout: Option<u64>,
+    pub timeout: Option<String>,
 }
 
 #[derive(Debug, Clone, Args, Deserialize, Serialize, JsonSchema)]
@@ -251,17 +255,21 @@ pub fn spawn_payload(a: &SpawnArgs, brief: String) -> Result<Value, CoreError> {
     if let Some(m) = &a.model {
         p["model"] = json!(m);
     }
+    if a.co_writer {
+        p["coWriter"] = json!(true);
+    }
     Ok(p)
 }
 
-/// The `agent.session.wait` payload: the wait in ms, capped at 90 s.
-pub fn wait_payload(a: &WaitArgs) -> Value {
-    let secs = a.timeout.unwrap_or(AGENT_WAIT_MAX_S).min(AGENT_WAIT_MAX_S);
-    let mut p = json!({ "ids": a.ids, "timeoutMs": secs * 1000 });
+/// The `agent.session.wait` payload: the wait in ms, 1 s to 90 s (the budget table).
+pub fn wait_payload(a: &WaitArgs) -> Result<Value, CoreError> {
+    let max = crate::budget::agent_wait();
+    let wait = crate::durations::timeout(a.timeout.as_deref(), max, max)?;
+    let mut p = json!({ "ids": a.ids, "timeoutMs": wait.as_millis() as u64 });
     if a.any {
         p["any"] = json!(true);
     }
-    p
+    Ok(p)
 }
 
 /// A session as `fin agent` shows it: what a parent needs, no budgets or usage.
@@ -312,11 +320,11 @@ pub fn run(
             Ok(out)
         }
         AgentCmd::Wait(a) => {
-            let payload = wait_payload(a);
+            let payload = wait_payload(a)?;
             let wait = Duration::from_millis(payload["timeoutMs"].as_u64().unwrap_or(0));
             // A long call with its own timeout: outside the overall deadline, as `fin wait` is.
-            let mut client =
-                Client::connect(&endpoint::resolve()?, wait + WAIT_SLACK)?.without_deadline();
+            let mut client = Client::connect(&endpoint::resolve()?, wait + crate::budget::slack())?
+                .without_deadline();
             client.call("agent.session.wait", payload)
         }
         AgentCmd::Ls(_) => {
@@ -388,19 +396,18 @@ mod tests {
     }
 
     #[test]
-    fn wait_caps_at_90s() {
-        let at = |timeout: Option<u64>| {
+    fn wait_takes_the_time_grammar_up_to_90s() {
+        let at = |timeout: Option<&str>| {
             wait_payload(&WaitArgs {
                 ids: vec!["s1".into()],
                 any: false,
-                timeout,
-            })["timeoutMs"]
-                .as_u64()
-                .unwrap()
+                timeout: timeout.map(String::from),
+            })
+            .map(|p| p["timeoutMs"].as_u64().unwrap())
         };
-        assert_eq!(at(None), 90_000);
-        assert_eq!(at(Some(5)), 5_000);
-        assert_eq!(at(Some(600)), 90_000);
+        assert_eq!(at(None).unwrap(), 90_000);
+        assert_eq!(at(Some("5s")).unwrap(), 5_000);
+        assert_eq!(at(Some("600")).unwrap_err().code, "USAGE");
     }
 
     #[test]
@@ -411,6 +418,7 @@ mod tests {
             mode: Some("wild".into()),
             budget: None,
             model: None,
+            co_writer: false,
         };
         assert_eq!(spawn_payload(&a, "x".into()).unwrap_err().code, "USAGE");
         a.mode = Some("draft".into());
@@ -418,6 +426,41 @@ mod tests {
         assert_eq!(
             spawn_payload(&a, "fix it".into()).unwrap(),
             json!({ "role": "fixer", "prompt": "fix it", "mode": "draft", "budget": { "tokens": 1000 } })
+        );
+    }
+
+    #[test]
+    fn spawn_co_writer_joins_the_parents_branch() {
+        use clap::Parser;
+        #[derive(Parser)]
+        struct Cli {
+            #[command(subcommand)]
+            agent: AgentCmd,
+        }
+        let parsed = |argv: &[&str]| match Cli::try_parse_from(argv).unwrap().agent {
+            AgentCmd::Spawn(a) => a,
+            _ => unreachable!(),
+        };
+        let a = parsed(&[
+            "fin",
+            "spawn",
+            "--role",
+            "fixer",
+            "--brief",
+            "b",
+            "--co-writer",
+        ]);
+        assert!(a.co_writer);
+        assert_eq!(
+            spawn_payload(&a, "b".into()).unwrap(),
+            json!({ "role": "fixer", "prompt": "b", "coWriter": true })
+        );
+        // Without the flag: a fork, and the payload names no coWriter.
+        let a = parsed(&["fin", "spawn", "--role", "fixer", "--brief", "b"]);
+        assert!(!a.co_writer);
+        assert_eq!(
+            spawn_payload(&a, "b".into()).unwrap(),
+            json!({ "role": "fixer", "prompt": "b" })
         );
     }
 

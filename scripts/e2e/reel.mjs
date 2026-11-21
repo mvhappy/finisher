@@ -13,6 +13,7 @@ import { catalogJson, startFontServer } from "./fontserver.mjs";
 import { failure } from "./history-lib.mjs";
 import { audioSummary, checkGolden, cubicBezier, digest, engineProblem, frameGolden, hashTree, withoutEngine } from "./reel-lib.mjs";
 import { realFonts } from "./reel-real.mjs";
+import { withAgentsOff } from "./cli-guard.mjs";
 
 const step = (n, text) => log(`step ${n}: ${text}`);
 
@@ -99,7 +100,7 @@ export async function run() {
     // so the same server goes online in step 5.
     mkdirSync(sd, { recursive: true });
     const settings = join(sd, "settings.json");
-    writeFileSync(settings, JSON.stringify({ fonts: { autoFetch: false } }));
+    writeFileSync(settings, JSON.stringify(withAgentsOff({ fonts: { autoFetch: false } })));
     server = await startServer(sd, { FIN_NODE_BINARY_DIR: TEST_NATIVE_DIR, FIN_FONT_CATALOG: catalog, FIN_FONTS_TEST_BACKOFF_MS: "0", FIN_FONTS_TEST_NO_PROXY: "1" });
     const f = (args) => fin(sd, project, args);
     const raw = (args) => finRaw(sd, project, args);
@@ -173,7 +174,7 @@ export async function run() {
     if (Object.keys(recordsBefore).length === 0) throw new Error("no exported records in the project folder");
 
     step(5, "online: the pinned fonts fetch by themselves, eval lays captions out, records unchanged");
-    writeFileSync(settings, JSON.stringify({ fonts: { autoFetch: true } }));
+    writeFileSync(settings, JSON.stringify(withAgentsOff({ fonts: { autoFetch: true } })));
     const cached = await poll("both pinned fonts cached", () => {
       const st = f(["fonts", "status"]);
       return st.autoFetch && st.files.every((file) => file.state.state === "cached") ? st : undefined;

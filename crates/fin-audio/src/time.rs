@@ -4,13 +4,15 @@ use fin_core::{CoreError, Rational};
 
 use crate::RATE;
 
+// The mix and the export's range arithmetic share one sample rule and one rate.
+const _: () = assert!(RATE as i64 == fin_media::jobs::render::RENDER_AUDIO_RATE);
+
 /// `round_half_up(t × 48000)`, exact (never through a float): `floor((2·n·48000 + d) / 2d)`
-/// for `t = n/d`. `TIME_OVERFLOW` when the index does not fit an `i64`.
+/// for `t = n/d`. `TIME_OVERFLOW` when the index does not fit an `i64`. The rule is
+/// `fin_media::jobs::render::audio_sample_at`, so the mix and an export's range agree by
+/// construction.
 pub fn sample_at(t: Rational) -> Result<i64, CoreError> {
-    let n = i128::from(t.num()) * i128::from(RATE);
-    let d = i128::from(t.den());
-    let rounded = (2 * n + d).div_euclid(2 * d);
-    i64::try_from(rounded).map_err(|_| time_overflow())
+    fin_media::jobs::render::audio_sample_at(t)
 }
 
 /// `TIME_OVERFLOW`: a sample index (or an exclusive end of a sample range) past `i64`.

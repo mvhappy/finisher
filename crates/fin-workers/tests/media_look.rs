@@ -39,8 +39,24 @@ fn look(p: &mut Proc, job: &Job, params: &fin_media::jobs::LookParams) -> Run {
     p.drive(no_calls)
 }
 
+/// The look's result. Each one prints its adapter (`--nocapture`): the Windows validation of
+/// the adapter pin reads the device, `adaptersSeen` and `pinned` of every look from it, and
+/// counts the lines per test (libtest names each test's thread after it).
 fn result(run: &Run) -> LookResult {
-    serde_json::from_value(run.result().clone()).unwrap()
+    let res: LookResult = serde_json::from_value(run.result().clone()).unwrap();
+    let a = &res.adapter;
+    eprintln!(
+        "look adapter: backend={} device=0x{:x} vendor=0x{:x} adaptersSeen={} pick={:?} pinned={} pinSource={:?} test={}",
+        a.backend,
+        a.device,
+        a.vendor,
+        a.adapters_seen,
+        a.pick,
+        a.pinned,
+        a.pin_source,
+        std::thread::current().name().unwrap_or("?")
+    );
+    res
 }
 
 #[test]
@@ -60,9 +76,18 @@ fn hello_lists_the_media_kinds() {
             "media.probeDeep",
             "media.proxy",
             "media.thumbs",
+            "media.frames",
             "media.pcm",
             "media.waveform",
-            "media.listen"
+            "media.listen",
+            "media.shaderCache",
+            "media.svgCheck",
+            "media.templateCheck",
+            "media.matteEncode",
+            // Test-hooks builds only (these tests' self dev-dependency enables the feature).
+            "media.testMatteProducer",
+            "media.render",
+            "media.previewFrames"
         ]
     );
     assert!(WORKER_FAMILIES.get("media").is_some());
@@ -225,7 +250,21 @@ fn an_h264_asset_is_skipped_as_codec_unavailable() {
     assert_eq!(res.frames.len(), 1);
     assert_eq!(res.skipped.len(), 1, "{:?}", res.skipped);
     let s = &res.skipped[0];
-    assert_eq!((s.code.as_str(), s.at), ("CODEC_UNAVAILABLE", r("5/2")));
+    // Where the OS decodes H.264 (VideoToolbox, 6B-1 Task 8) the fixture's one-sample stub is
+    // read and refused as corrupt; elsewhere no decoder reads it.
+    let h264 = fin_codecs::StreamDesc {
+        codec: fin_media::VideoCodec::H264,
+        profile: None,
+        bit_depth: 8,
+        chroma: fin_media::Chroma::Yuv420,
+    };
+    let decodes = !(fin_codecs::probe::backends().decoder_candidates(&h264, None)).is_empty();
+    let want = if decodes {
+        "MEDIA_CORRUPT"
+    } else {
+        "CODEC_UNAVAILABLE"
+    };
+    assert_eq!((s.code.as_str(), s.at), (want, r("5/2")));
     assert_eq!(s.details["asset"], fx.h264_id.as_str());
 }
 
@@ -401,6 +440,111 @@ fn bad_inputs_are_typed_errors() {
     let start = job.start("media.look", params, &["in/snapshot.json", "out/"]);
     p.send(&HostMsg::Start(start));
     assert_eq!(p.drive(no_calls).error().code, "JOB_INPUT_INVALID");
+}
+
+/// The worker environment with `FIN_GPU` and `FIN_GPU_ADAPTER` replaced.
+fn pinned_env(gpu: &str, pin: &str) -> Vec<(&'static str, String)> {
+    let mut env: Vec<_> = worker_env()
+        .into_iter()
+        .filter(|(k, _)| *k != "FIN_GPU" && *k != "FIN_GPU_ADAPTER")
+        .collect();
+    env.push(("FIN_GPU", gpu.into()));
+    env.push(("FIN_GPU_ADAPTER", pin.into()));
+    env
+}
+
+/// `FIN_GPU_ADAPTER` names the adapter a look draws on: the run's own pin, else the one the
+/// capability probe chooses here, pinned by its identity, is drawn on and reported `pinned`.
+#[test]
+fn a_pinned_adapter_is_drawn_on() {
+    if !gpu_or_skip("a_pinned_adapter_is_drawn_on") {
+        return;
+    }
+    let found = fin_compositor::Gpu::from_env(true).unwrap().info();
+    let pin = format!("{}:{:x}:{:x}", found.backend, found.vendor, found.device);
+    let fx = Fixture::new();
+    let job = fx.job(None);
+    // `software` ignores a pin: name the backend instead.
+    let mut p = spawn_with(&["media", "--warm"], &pinned_env(&found.backend, &pin));
+    p.hello();
+    let res = result(&look(&mut p, &job, &fx.params(&[r("1")])));
+    let a = &res.adapter;
+    assert_eq!(
+        (a.backend.as_str(), a.vendor, a.device),
+        (found.backend.as_str(), found.vendor, found.device)
+    );
+    assert!(a.pinned, "{a:?}");
+    assert_eq!(
+        a.pin_source,
+        fin_core::events::payloads::AdapterPinSource::Env
+    );
+    assert_eq!(a.pick, fin_core::events::payloads::AdapterPick::Pinned);
+}
+
+/// A pinned adapter that is not there (after 100, 200, 400 and 800 ms) fails the look
+/// `GPU_UNAVAILABLE {reason: adapterMissing}`, retried on a fresh worker like a lost device;
+/// it never draws on another adapter. Runs without any GPU (the enumeration is just empty).
+#[test]
+fn a_missing_pinned_adapter_fails_and_is_retried_fresh() {
+    let fx = Fixture::new();
+    let job = fx.job(None);
+    let mut p = spawn_with(
+        &["media", "--warm"],
+        &pinned_env("vulkan", "vulkan:dead:beef"),
+    );
+    p.hello();
+    let run = look(&mut p, &job, &fx.params(&[r("1")]));
+    let e = run.error();
+    assert_eq!(e.code, "GPU_UNAVAILABLE", "{e:?}");
+    assert_eq!(e.details["reason"], "adapterMissing");
+    assert_eq!(e.details["wanted"], "vulkan:dead:beef");
+    assert_eq!(e.details["attempts"], 5);
+    assert!(e.details["seen"].is_array(), "{e:?}");
+    assert_eq!(e.retry, fin_jobs::Retry::Fresh);
+    // Capabilities refuse too: no `gpu: null` that would hide the missing adapter.
+    let start = job.start("media.capabilities", serde_json::json!({}), &[]);
+    p.send(&HostMsg::Start(start));
+    assert_eq!(
+        p.drive(no_calls).error().details["reason"],
+        "adapterMissing"
+    );
+}
+
+/// Starts a `media.shaderCache` warm-up on a cold worker with `env`.
+fn shader_cache(fx: &Fixture, env: &[(&'static str, String)]) -> Run {
+    let job = fx.job(None);
+    let mut p = spawn_with(&["media"], env);
+    p.hello();
+    let start = job.start("media.shaderCache", serde_json::json!({}), &["out/"]);
+    p.send(&HostMsg::Start(start));
+    p.drive(no_calls)
+}
+
+/// `media.shaderCache` opens its own fresh adapter (never the warm worker's), and that one
+/// honours the pin too: a missing pinned adapter fails it the same way, and a present one is
+/// the one it warms (and reports `pinned`), so the published cache is the pinned GPU's.
+#[test]
+fn the_shader_cache_warm_up_opens_the_pinned_adapter() {
+    let fx = Fixture::new();
+    let run = shader_cache(&fx, &pinned_env("vulkan", "vulkan:dead:beef"));
+    let e = run.error();
+    assert_eq!(e.code, "GPU_UNAVAILABLE", "{e:?}");
+    assert_eq!(e.details["reason"], "adapterMissing", "{e:?}");
+    assert_eq!(e.retry, fin_jobs::Retry::Fresh);
+    if !gpu_or_skip("the_shader_cache_warm_up_opens_the_pinned_adapter") {
+        return;
+    }
+    let found = fin_compositor::Gpu::from_env(true).unwrap().info();
+    let pin = format!("{}:{:x}:{:x}", found.backend, found.vendor, found.device);
+    let run = shader_cache(&fx, &pinned_env(&found.backend, &pin));
+    let a = &run.result()["adapter"];
+    assert_eq!(
+        (a["vendor"].as_u64(), a["device"].as_u64()),
+        (Some(found.vendor.into()), Some(found.device.into())),
+        "{a}"
+    );
+    assert_eq!(a["pinned"], true, "{a}");
+    assert_eq!(a["pinSource"], "env", "{a}");
 }
 
 /// Every `.rs` file below `dir`.
@@ -716,26 +860,27 @@ fn look_from_proxy_same_frame_ids() {
     for (i, f) in res.frames.iter().enumerate() {
         assert_eq!(f.source, LookSource::Proxy, "frame {i}");
         assert!(f.proxy_fallbacks.is_empty());
+        // The original is there: no notice.
+        assert!(f.notices.is_empty(), "frame {i}: {:?}", f.notices);
         assert_eq!(frame_id(&pixels[i]), Some(expected[i]), "frame id at {i}");
     }
 }
 
 /// T5 (spec §13.2) is exact frame ids, PSNR ≥ 38 dB and SSIM ≥ 0.97 for an export "at the
-/// template bitrate". A `1080` proxy of this fixture (a hard-edged id pattern, the worst case for
-/// a lossy codec) does not reach 38 dB at any CRF: measured on Linux x86_64 (lavapipe), the
-/// lowest frame's PSNR / mean luma SSIM against the original's look is 35.48 dB / 0.9927 at the
-/// tier's CRF 32 (107 KB), 35.67 / 0.9934 at 28, 35.91 / 0.9938 at 24, 36.06 / 0.9946 at 20,
-/// 37.03 / 0.9954 at 8 (2.2× the size) and 37.60 / 0.9967 at 1 (6.1×). The gap barely closes as
-/// the CRF falls: it comes from re-encoding the decoded original (a second 4:2:0 pass over hard
-/// edges), not from the tier's quality. So the proxy keeps
-/// CRF 32 and is held to T5's SSIM and to a PSNR floor half a dB under the lowest measured
-/// frame (the owner's question, a proxy-specific tolerance below T5, is in TASKS.md).
-const PROXY_FLOOR_DB: f64 = 35.0;
-const PROXY_FLOOR_SSIM: f64 = 0.97;
+/// template bitrate". A proxy-read look is held to its own floor instead (owner answer 1,
+/// 2026-11-14, spec 6 §26.7): exact frame ids, PSNR ≥ 32 dB and SSIM ≥ 0.90; an export keeps
+/// T5. A `1080` proxy of this fixture (a hard-edged id pattern, the worst case for a lossy
+/// codec) measured on Linux x86_64 (lavapipe), lowest frame's PSNR / mean luma SSIM against
+/// the original's look: 35.48 dB / 0.9927 at the tier's CRF 32 (107 KB), 35.67 / 0.9934 at
+/// 28, 35.91 / 0.9938 at 24, 36.06 / 0.9946 at 20, 37.03 / 0.9954 at 8 (2.2× the size) and
+/// 37.60 / 0.9967 at 1 (6.1×): the gap to T5 is the re-encode of the decoded original, not the
+/// tier's quality. Per-pixel noise at the `540` tier measured 36.2 dB / 0.913 (§26.5.1).
+const PROXY_FLOOR_DB: f64 = 32.0;
+const PROXY_FLOOR_SSIM: f64 = 0.90;
 
 #[test]
-fn look_from_proxy_within_t5_of_original() {
-    if !gpu_or_skip("look_from_proxy_within_t5_of_original") {
+fn look_from_proxy_within_the_proxy_floor_of_original() {
+    if !gpu_or_skip("look_from_proxy_within_the_proxy_floor_of_original") {
         return;
     }
     let fx = Fixture::new();
@@ -753,7 +898,7 @@ fn look_from_proxy_within_t5_of_original() {
             (LookSource::Proxy, LookSource::Original)
         );
         // The same plan, so the same frame ids (T5: frame ids exact), and the pictures agree
-        // within T5's SSIM and the proxy's PSNR floor.
+        // within the proxy floor (PSNR and SSIM).
         assert_eq!(pf.plan, of.plan);
         assert_eq!(frame_id(&a[i]), frame_id(&b[i]), "frame {i}");
         let db = psnr_rgb(&a[i], &b[i]);
@@ -848,6 +993,59 @@ fn a_proxy_that_does_not_belong_falls_back_with_its_reason() {
     assert_eq!(res.frames[0].proxy_fallbacks[0].reason, "invalid");
 }
 
+/// Sets `fit` and `scale` on every item of the fixture's timeline.
+fn fit_all(fx: &mut Fixture, fit: fin_core::Fit, scale: f64) {
+    for track in &mut fx.project.timelines[0].tracks {
+        for item in &mut track.items {
+            item.common.fit = fit;
+            item.common.transform.scale = [scale, scale];
+        }
+    }
+}
+
+/// `fit: none` is one display pixel of the original per frame pixel, also from a proxy: the
+/// proxy's base box is the entry's original display size (its `meta.json` media), not the
+/// decoded proxy's. The entry here says the original shows at 640 × 360 (twice the 320 × 180
+/// the proxy decodes at), so the proxy look matches the original's 320 × 180 picture drawn at
+/// scale 2 (within the proxy's T5 floors), not at scale 1.
+#[test]
+fn fit_none_from_a_proxy_is_the_originals_size() {
+    if !gpu_or_skip("fit_none_from_a_proxy_is_the_originals_size") {
+        return;
+    }
+    let mut fx = Fixture::new();
+    let proxy = make_proxy(&fx);
+    let meta_path = proxy.dir.join("meta.json");
+    let mut meta: Value = serde_json::from_slice(&std::fs::read(&meta_path).unwrap()).unwrap();
+    let display = &mut meta["media"]["video"]["display"];
+    assert_eq!(*display, serde_json::json!({ "width": 320, "height": 180 }));
+    *display = serde_json::json!({ "width": 640, "height": 360 });
+    std::fs::write(&meta_path, serde_json::to_vec(&meta).unwrap()).unwrap();
+    let at = [fin_core::Rational::zero()];
+    fit_all(&mut fx, fin_core::Fit::None, 1.0);
+    let (from_proxy, a) = look_at(&fx, &fx.manifest_with(&proxy), false, &at);
+    assert_eq!(from_proxy.frames[0].source, LookSource::Proxy);
+    assert!(from_proxy.skipped.is_empty(), "{:?}", from_proxy.skipped);
+    fit_all(&mut fx, fin_core::Fit::None, 2.0);
+    let (from_original, b) = look_at(&fx, &fx.manifest(), false, &at);
+    assert_eq!(from_original.frames[0].source, LookSource::Original);
+    let db = psnr_rgb(&a[0], &b[0]);
+    let ssim = ssim_luma(&a[0], &b[0], OUT.width);
+    assert!(
+        db >= PROXY_FLOOR_DB && ssim >= PROXY_FLOOR_SSIM,
+        "{db:.2} dB, SSIM {ssim:.4}"
+    );
+}
+
+/// The notice a frame carries for each asset a proxy stood in for (owner answer 4, spec §26.7).
+fn offline_notice(asset: &str) -> serde_json::Value {
+    serde_json::json!([{
+        "asset": asset,
+        "reason": "originalOffline",
+        "message": "original offline, using proxy",
+    }])
+}
+
 #[test]
 fn a_listed_proxy_serves_a_layer_whose_original_is_gone() {
     if !gpu_or_skip("a_listed_proxy_serves_a_layer_whose_original_is_gone") {
@@ -855,16 +1053,132 @@ fn a_listed_proxy_serves_a_layer_whose_original_is_gone() {
     }
     let fx = Fixture::new();
     let proxy = make_proxy(&fx);
-    let mut manifest = fx.manifest_with(&proxy);
-    manifest.assets[0].original = None;
-    // The proxy and its table are enough: the look still draws the clip.
-    let (res, pixels) = look_with(&fx, &manifest, false);
+    let expected: Vec<u32> = times().iter().map(|&t| fx.expected_frame(t)).collect();
+    // Gone when the host wrote the manifest (`original: null`), and gone after it (the file
+    // deleted once the proxy was made, the manifest still naming it): the worker plans from the
+    // proxy's table alone, never opening the original.
+    let mut unlisted = fx.manifest_with(&proxy);
+    unlisted.assets[0].original = None;
+    let listed = fx.manifest_with(&proxy);
+    std::fs::remove_file(&fx.av1).unwrap();
+    for (what, manifest) in [("unlisted", &unlisted), ("deleted", &listed)] {
+        let (res, pixels) = look_with(&fx, manifest, false);
+        assert!(res.skipped.is_empty(), "{what}: {:?}", res.skipped);
+        for (i, f) in res.frames.iter().enumerate() {
+            assert_eq!(f.source, LookSource::Proxy, "{what} {i}");
+            assert!(f.proxy_fallbacks.is_empty(), "{what} {i}");
+            // Proxy frame i is original frame i: the ids are exact.
+            assert_eq!(frame_id(&pixels[i]), Some(expected[i]), "{what} {i}");
+            assert_eq!(
+                serde_json::to_value(&f.notices).unwrap(),
+                offline_notice(&fx.av1_id),
+                "{what} {i}"
+            );
+        }
+        let text = serde_json::to_string(&res).unwrap();
+        assert!(!text.contains(fx.av1.to_str().unwrap()), "{what}: {text}");
+    }
+    // `--originals`: the same manifests (each still listing the valid proxy) read originals
+    // only, and there is none to read: the layer is skipped as before, with no notice.
+    for manifest in [&unlisted, &listed] {
+        let (res, _) = look_with(&fx, manifest, true);
+        assert!(
+            res.skipped.iter().any(|s| s.code == "ORIGINALS_MISSING"),
+            "{:?}",
+            res.skipped
+        );
+        assert!(res.frames.iter().all(|f| f.source == LookSource::Original));
+        assert!(res.frames.iter().all(|f| f.notices.is_empty()));
+    }
+}
+
+#[test]
+fn a_changed_original_is_not_drawn_from_its_proxy() {
+    if !gpu_or_skip("a_changed_original_is_not_drawn_from_its_proxy") {
+        return;
+    }
+    let fx = Fixture::new();
+    let proxy = make_proxy(&fx);
+    let at = [r("1/2")];
+    // The file changed after the manifest was written (its size is not the listed one): the
+    // proxy is of the content the model names, not of this file, so neither is drawn.
+    let mut changed = fx.manifest_with(&proxy);
+    changed.assets[0].original.as_mut().unwrap().size += 1;
+    let (res, _) = look_at(&fx, &changed, false, &at);
+    let f = &res.frames[0];
+    assert_eq!(f.source, LookSource::Original);
+    assert!(f.notices.is_empty(), "{:?}", f.notices);
+    assert_eq!(res.skipped[0].code, "ORIGINALS_MISSING");
+    assert_eq!(res.skipped[0].details["reason"], "changed");
+    // The fingerprint moved (the asset is other content now) and the file is gone: the listed
+    // entry is of the old content and stands in for nothing.
+    let mut moved = fx.manifest_with(&proxy);
+    moved.assets[0].fingerprint = "fp-av1-new".into();
+    moved.assets[0].original = None;
+    let (res, _) = look_at(&fx, &moved, false, &at);
+    let f = &res.frames[0];
+    assert_eq!(f.source, LookSource::Original);
+    assert!(f.notices.is_empty(), "{:?}", f.notices);
+    assert_eq!(f.proxy_fallbacks[0].reason, "invalid");
+    assert_eq!(res.skipped[0].code, "ORIGINALS_MISSING");
+    assert_eq!(res.skipped[0].details["reason"], "missing");
+}
+
+/// The opener's answer for the original decides (owner answer 4, spec §26.7): only an original
+/// not on this machine (not found, or a cloud stub in its place) lets the proxy stand in; an
+/// unreadable one or a link is skipped with its own reason, the proxy not tried.
+#[cfg(unix)]
+#[test]
+fn only_a_missing_or_cloud_only_original_lets_its_proxy_stand_in() {
+    use std::os::unix::fs::PermissionsExt;
+    if !gpu_or_skip("only_a_missing_or_cloud_only_original_lets_its_proxy_stand_in") {
+        return;
+    }
+    let fx = Fixture::new();
+    let proxy = make_proxy(&fx);
+    let manifest = fx.manifest_with(&proxy);
+    let at = [r("1/2")];
+    let skipped_for = |what: &str, reason: &str| {
+        let (res, _) = look_at(&fx, &manifest, false, &at);
+        let f = &res.frames[0];
+        assert_eq!(f.source, LookSource::Original, "{what}");
+        assert!(f.notices.is_empty(), "{what}: {:?}", f.notices);
+        assert!(
+            f.proxy_fallbacks.is_empty(),
+            "{what}: {:?}",
+            f.proxy_fallbacks
+        );
+        assert_eq!(res.skipped[0].code, "ORIGINALS_MISSING", "{what}");
+        assert_eq!(res.skipped[0].details["reason"], reason, "{what}");
+    };
+    // Unreadable (`EACCES`, as a save by rename under per-inode grants answers): `io`.
+    let mode = |m| std::fs::set_permissions(&fx.av1, std::fs::Permissions::from_mode(m));
+    mode(0o000).unwrap();
+    if std::fs::File::open(&fx.av1).is_ok() {
+        eprintln!("skipped the unreadable case: this user reads a mode-000 file (root)");
+    } else {
+        skipped_for("unreadable", "io");
+    }
+    mode(0o644).unwrap();
+    // Cloud-only: a Nextcloud stub in place of the file. The proxy stands in, with the notice.
+    let expected = fx.expected_frame(at[0]);
+    let copy = fx.dir.path().join("elsewhere.mp4");
+    std::fs::rename(&fx.av1, &copy).unwrap();
+    let stub = format!("{}.nextcloud", fx.av1.display());
+    std::fs::write(&stub, b"").unwrap();
+    let (res, pixels) = look_at(&fx, &manifest, false, &at);
     assert!(res.skipped.is_empty(), "{:?}", res.skipped);
-    assert_eq!(frame_id(&pixels[3]), Some(4));
-    assert!(res.frames.iter().all(|f| f.source == LookSource::Proxy));
-    // `--originals` has nothing to read: the layer is skipped as before.
-    let (res, _) = look_with(&fx, &manifest, true);
-    assert!(res.skipped.iter().any(|s| s.code == "ORIGINALS_MISSING"));
+    let f = &res.frames[0];
+    assert_eq!(f.source, LookSource::Proxy);
+    assert_eq!(frame_id(&pixels[0]), Some(expected));
+    assert_eq!(
+        serde_json::to_value(&f.notices).unwrap(),
+        offline_notice(&fx.av1_id)
+    );
+    std::fs::remove_file(&stub).unwrap();
+    // A link to the same bytes in its place: `link`, not served from the proxy.
+    std::os::unix::fs::symlink(&copy, &fx.av1).unwrap();
+    skipped_for("link", "link");
 }
 
 #[test]
@@ -1096,4 +1410,32 @@ fn a_warm_worker_revalidates_a_changed_proxy_entry() {
         assert_eq!(third.frames[0].source, LookSource::Original, "{name}");
         assert_eq!(third.frames[0].proxy_fallbacks[0].reason, reason, "{name}");
     }
+}
+
+/// 6B-2 Decision 9: a warm worker in which a decoder hung serves its job on the fallback
+/// (dav1d, after the hardware fake's `DECODER_HUNG` deadline) and then exits instead of sending
+/// `ready`, so the next job gets a fresh process.
+#[test]
+fn warm_worker_retired_after_decoder_hang() {
+    if !gpu_or_skip("warm_worker_retired_after_decoder_hang") {
+        return;
+    }
+    let fx = Fixture::new();
+    let params = fx.params(&[r("1/3")]);
+    let mut env = worker_env();
+    env.push(("FIN_TEST_FAKE_DECODER", "d3d11va:av1:hang".into()));
+    let mut p = spawn_with(&["media", "--warm"], &env);
+    assert!(p.hello().warm);
+    let job = fx.job(None);
+    let res = result(&look(&mut p, &job, &params));
+    assert!(res.skipped.is_empty(), "{:?}", res.skipped);
+    assert_eq!(res.frames.len(), 1);
+    let (size, rgba) = read_png(&job.out().join(&res.frames[0].file));
+    assert_eq!(size, OUT);
+    assert!(rgba.iter().any(|&b| b != 0), "a decoded picture");
+    assert!(
+        p.recv().is_none(),
+        "no `ready`: the worker retires after its job"
+    );
+    assert!(p.wait().success(), "and exits 0");
 }

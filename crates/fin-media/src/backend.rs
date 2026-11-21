@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::format::VideoCodec;
+use crate::jobs::Direction;
 
 /// Who provides a backend (spec §6.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -90,7 +91,9 @@ impl EncodePurpose {
         )
     }
 
-    fn test_fixture(self) -> bool {
+    /// A test fixture (always false without the `testing` feature): what alone may also use
+    /// B-frames (`fin-codecs`' `open_encoder`, plan 6B-1 Decision 8).
+    pub fn test_fixture(self) -> bool {
         #[cfg(feature = "testing")]
         {
             self == EncodePurpose::TestFixture
@@ -193,8 +196,10 @@ pub struct BackendEntry {
 
 use VideoCodec::{Av1, H264, Hevc, ProRes, Vp9};
 
-/// The backends 6B-1 builds. Reserved for later batches, not listed until built: `vaapi`
-/// (`gpu`, 6B-2), `libvpx` (`software`, VP9 on Linux, 6B-2), `nvdec`/`nvenc` (`gpu`, 6G).
+/// The backends built so far. 6B-2 adds `d3d11va` (`gpu`, Windows VP9 and AV1 decode) and
+/// `libvpx` (`software`, VP9 decode on Linux); both are answer-only, the capability probe says
+/// whether this machine has them. Reserved, not listed until built: `vaapi` (`gpu`, Linux
+/// hardware decode, deferred to issue #18), `nvdec`/`nvenc` (`gpu`, 6G).
 pub static BACKENDS: &[BackendEntry] = &[
     BackendEntry {
         name: "videotoolbox",
@@ -215,6 +220,13 @@ pub static BACKENDS: &[BackendEntry] = &[
         decode: &[H264, Hevc, Av1, Vp9],
         encode: &[H264],
     },
+    // Stateless D3D11VA decode (6B-2): VP9 and AV1 only, no encode API in D3D11 (OD1, OD15).
+    BackendEntry {
+        name: "d3d11va",
+        class: VendorClass::Gpu,
+        decode: &[Vp9, Av1],
+        encode: &[],
+    },
     BackendEntry {
         name: "dav1d",
         class: VendorClass::Software,
@@ -227,9 +239,103 @@ pub static BACKENDS: &[BackendEntry] = &[
         decode: &[],
         encode: &[Av1],
     },
+    // libvpx's VP9 decoder (Linux, 6B-2 Task 9).
+    BackendEntry {
+        name: "libvpx",
+        class: VendorClass::Software,
+        decode: &[Vp9],
+        encode: &[],
+    },
 ];
+
+/// An OS a build targets: what a build has code for differs by OS (6E plan Task 3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+pub enum Os {
+    #[serde(rename = "linux")]
+    Linux,
+    #[serde(rename = "macos")]
+    MacOs,
+    #[serde(rename = "windows")]
+    Windows,
+}
+
+impl Os {
+    pub const ALL: [Os; 3] = [Os::Linux, Os::MacOs, Os::Windows];
+
+    /// The OS this build targets (any other target counts as Linux).
+    pub fn current() -> Os {
+        if cfg!(target_os = "macos") {
+            Os::MacOs
+        } else if cfg!(windows) {
+            Os::Windows
+        } else {
+            Os::Linux
+        }
+    }
+}
+
+impl BackendEntry {
+    /// Whether every build for `os` serves `codec` in `direction` through this backend, without
+    /// asking the machine: what the export's encoder choice and the preflight assume with no
+    /// capability answer (`CapsView::Static`). The software pair everywhere. VideoToolbox
+    /// (6B-1 Tasks 4–5) **decodes** H.264, HEVC and ProRes on every Mac (VP9 and AV1 depend on
+    /// the hardware); its encoder is answer-only, since the probe's test clip decides whether
+    /// it is used, so no answer refuses H.264 export on macOS. Media Foundation (Windows, 6B-1
+    /// Tasks 6–8) is answer-only too: its codecs depend on the edition (N, LTSC) and the Store
+    /// extensions installed.
+    pub fn serves_without_answer(&self, os: Os, direction: Direction, codec: VideoCodec) -> bool {
+        let listed = match direction {
+            Direction::Decode => self.decode.contains(&codec),
+            Direction::Encode => self.encode.contains(&codec),
+        };
+        listed
+            && match self.name {
+                "dav1d" | "svt-av1" => true,
+                "videotoolbox" => {
+                    os == Os::MacOs
+                        && direction == Direction::Decode
+                        && matches!(codec, H264 | Hevc | ProRes)
+                }
+                _ => false,
+            }
+    }
+}
 
 /// The backend called `name`.
 pub fn backend(name: &str) -> Option<&'static BackendEntry> {
     BACKENDS.iter().find(|b| b.name == name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 6B-2 Task 1: the two royalty-free stateless backends are listed, VP9/AV1 only.
+    #[test]
+    fn stateless_backends_listed() {
+        let d3d11va = backend("d3d11va").expect("d3d11va is listed");
+        assert_eq!(d3d11va.class, VendorClass::Gpu);
+        assert_eq!(d3d11va.decode, &[Vp9, Av1]);
+        assert!(d3d11va.encode.is_empty(), "D3D11 has no encode API");
+        let libvpx = backend("libvpx").expect("libvpx is listed");
+        assert_eq!(libvpx.class, VendorClass::Software);
+        assert_eq!(libvpx.decode, &[Vp9]);
+        assert!(libvpx.encode.is_empty());
+        // Answer-only: the capability probe decides, every OS serves nothing without one.
+        for os in Os::ALL {
+            for b in [d3d11va, libvpx] {
+                for c in [Vp9, Av1, H264, Hevc] {
+                    assert!(!b.serves_without_answer(os, Direction::Decode, c));
+                }
+            }
+        }
+        // No H.264 or HEVC from either (OD1).
+        for b in [d3d11va, libvpx] {
+            assert!(
+                !b.decode.iter().any(|c| matches!(c, H264 | Hevc)),
+                "{}",
+                b.name
+            );
+        }
+    }
 }

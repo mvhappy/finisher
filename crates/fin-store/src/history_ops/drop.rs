@@ -19,8 +19,9 @@ use fin_core::{CommittedTx, CoreError, Link};
 use super::SqlLog;
 use crate::branch::create::{check_key, key_reused, metadata_draft};
 use crate::branch::index;
-use crate::commit::{check_args_hash, same_args_hash};
+use crate::commit::{check_args_hash, same_author, same_scope};
 use crate::db;
+use crate::history;
 use crate::write::WriteCtx;
 use crate::{DropReq, Store, StoreError};
 
@@ -33,7 +34,8 @@ impl Store {
     /// (`IDEM_KEY_REUSED` when it holds another kind or another `argsHash`);
     /// `PROJECT_READ_ONLY`; `IDEM_KEY_REUSED` when the txId is a merge group's id;
     /// `BRANCH_NOT_FOUND`; `BRANCH_ARCHIVED` (the target); the guard's `BRANCH_PROTECTED`,
-    /// `BRANCH_NOT_ALLOWED`; `INVALID_OP {reason, txId, from, into}` for a drop of an id that is
+    /// `BRANCH_NOT_ALLOWED`; `HISTORY_REWOUND` (any rewind of `from` since `source_generation`,
+    /// or another database's); `INVALID_OP {reason, txId, from, into}` for a drop of an id that is
     /// not an origin root `from` would bring into `into` (`notOnSource`) or one already merged
     /// there (`alreadyPresent`), or an undrop of one not dropped for `into` (`notDropped`). A dry run plans it against the local
     /// database and keeps nothing, on a follower too.
@@ -48,8 +50,20 @@ impl Store {
             }
             // Deduped; gone again (an import rewound it since): the drop runs again.
             if let Some(existing) = db::find_tx(&self.conn, &r.tx_id)? {
+                // The author first (D3, #305): another principal's record is never described further.
+                let existing = same_author(&r.author, existing)?;
                 return match existing.link.as_deref() {
-                    Some(Link::Drop { .. }) => same_args_hash(r.args_hash.as_deref(), existing),
+                    Some(Link::Drop { .. }) => {
+                        let into = existing.tx.branch.clone();
+                        same_scope(
+                            &self.conn,
+                            &r.author,
+                            r.args_hash.as_deref(),
+                            &r.into,
+                            &into,
+                            existing,
+                        )
+                    }
                     _ => Err(key_reused(&existing)),
                 };
             }
@@ -70,6 +84,10 @@ fn plan(ctx: &mut WriteCtx<'_>, r: &DropReq) -> Result<CommittedTx, StoreError> 
     super::merge_id_taken(txn, &r.tx_id)?;
     let into = ctx.target(&r.into)?.id;
     let from = index::resolve(txn, &r.from)?.id;
+    // Inside the write's transaction: any rewind of the source since the caller planned (#355).
+    if let Some(g) = &r.source_generation {
+        history::check(txn, &from, g, u64::MAX)?;
+    }
     let link = Link::new_drop(from.clone(), r.drops.clone(), r.undrops.clone())?;
     let Link::Drop { drops, undrops, .. } = &link else {
         unreachable!("new_drop makes a drop link");

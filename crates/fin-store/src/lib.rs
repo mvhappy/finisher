@@ -39,7 +39,9 @@ pub mod names;
 mod newer;
 mod open;
 pub mod orphans;
+mod patches_at;
 mod paths;
+mod project_at;
 pub mod project_file;
 mod rebuild;
 mod recover;
@@ -87,6 +89,7 @@ pub use export::FailPoint;
 pub use guard::{WriteGuard, credential_ended, end_credential, live_credential};
 pub use history::Generation;
 pub use history_ops::checkpoint::CheckpointReq;
+pub use history_ops::drop_many::{DropManyReport, DropManyReq, MAX_DROP_GROUP_IDS};
 pub use history_ops::merge::MergeReq;
 pub use history_ops::pick::{CherryPickReq, RevertReq};
 pub use history_ops::review_plan::REVIEW_PLAN_MAX;
@@ -238,6 +241,10 @@ pub struct Store {
     follow: status::Follow,
     /// `finisher.project.json` needs a newer Finisher (`NEWER_FORMAT`).
     file_newer: bool,
+    /// The detected kind the holder writes into the project file's `storage`: a sync kind the
+    /// file does not record yet (`storage_kind::sync_marker`, D1, SYNC-4), or the detected kind
+    /// where the file has no `storage`. Never the override.
+    sync_marker: Option<storage_kind::StorageKind>,
     /// Its `collect` flag as last read (`collect.rs`).
     collect: collect::CollectPolicy,
     /// Branch heads, cached. Another `Store` (or process) on the same database may commit, so
@@ -260,6 +267,8 @@ pub struct Store {
     /// The last quarantine summary and the database version it was read at
     /// (`status::warnings::quarantine_summary`): status asks on every poll.
     quarantine_seen: RefCell<Option<((i64, u64), QuarantineSummary)>>,
+    /// The last pages' end states, where the next pages start (`patches_at`, #366).
+    patch_ends: RefCell<patches_at::PageEnds>,
     /// What writes check caption overflow with ([`OpenOptions::measurer`]).
     measurer: Option<std::sync::Arc<dyn fin_core::layout::TextMeasurer>>,
     /// What the last write did ([`Store::take_write_outcome`]).
@@ -392,6 +401,32 @@ impl Store {
         let txn = self.conn.unchecked_transaction()?;
         let id = self.resolve_branch(branch)?;
         let ops = self.ops_since(&id, after)?;
+        let generation = history::generation(&txn, &id)?;
+        txn.commit()?;
+        Ok((generation, ops))
+    }
+
+    /// [`Store::ops_since_at`] a page at a time (NODE-2): at most `limit` committed txs on
+    /// `branch` with `rev > after` (revs `after + 1 ..= after + limit`; a lineage's revs are
+    /// contiguous), with the branch's generation, read together. An empty page: nothing above
+    /// `after`.
+    pub fn ops_page_at(
+        &self,
+        branch: &str,
+        after: u64,
+        limit: u64,
+    ) -> Result<(Generation, Vec<CommittedTx>), StoreError> {
+        let txn = self.conn.unchecked_transaction()?;
+        let id = self.resolve_branch(branch)?;
+        if db::latest_rev(&self.conn, &id)?.is_none() {
+            return Err(branch_not_found(branch).into());
+        }
+        let through = after.saturating_add(limit.max(1)).min(self.head_of(&id));
+        let ops = if through > after {
+            branch::lineage::records_between(&self.conn, &id, after, through)?
+        } else {
+            vec![]
+        };
         let generation = history::generation(&txn, &id)?;
         txn.commit()?;
         Ok((generation, ops))

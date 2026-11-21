@@ -12,12 +12,22 @@
 //   block, audited `{after: true}`, its reason a notice and handed to `SessionNotices.deliver`
 //   (the command stands); `awaited` and `observe` ignore a block with an `ignoredBlock` notice,
 //   counted, and go on. `context` texts join with a blank line, at most 64 KiB in all; a later
-//   one that does not fit is dropped with a `contextDropped` notice.
-// - **Failures** (Decision 3): a timeout or any other failure follows the hook's `onTimeout`
-//   (default `allow`, `block` for `PreMerge`): `block` answers `reason: "timeout" | "failed"`.
+//   one that does not fit is dropped with a `contextDropped` notice. Each text (and each block
+//   reason) has its host paths replaced by `<path>` as a failure's notice does (`#scrub`), and is
+//   kept per hook (`contextTexts`) so the session labels it with its source.
+// - **A plugin that is not active** (enabled, `crashLoop` or `revoked`): its `blockingBefore`
+//   handlers answer `closed` and block with the state as reason (`plugin-closed.ts`).
+// - **Failures** (Decision 3, owner 2026-11-15): a timeout or any other failure follows the
+//   hook's `onTimeout` (a plugin handler's from its manifest); absent, `block` for `PreMerge`,
+//   for `PreRender` in every layer, and for a plugin handler on every `blockingBefore` event,
+//   else `allow` (`failsClosed`); a plugin handler's `allow` never loosens `PreMerge` or
+//   `PreRender` (`PLUGIN_ALWAYS_CLOSED`). `block` answers `reason: "timeout" | "failed"` with the
+//   failure (`HookBlock.failure`: its error names the hook and why, `plugin-closed.ts`).
 //   A timeout writes a `HOOK_TIMEOUT` notice, any other failure a `failed` notice with the
 //   failure's kind, detail and the start of its stderr (at most 512 bytes, `process.ts`,
-//   control characters stripped: a person reads it in the session). A hook that no longer
+//   control characters stripped: a person reads it in the session), server data, the home and
+//   every other absolute path in both replaced by `<path>` (`stripRoots`): no host path
+//   reaches a session. A hook that no longer
 //   applies when its process would start (`HookNotRun`, the `applies` re-check) is skipped,
 //   not a failure. An unreadable layer's synthetic hook (Decision 8) blocks with `reason:
 //   "unreadable"`. An event in a project this server does not know fails each command hook
@@ -48,20 +58,22 @@
 //   `PluginHookPort` as a `plugin.hook` job (`plugins/host/hooks.ts`), named
 //   `plugin:<id>/<handler>` in `HOOK_BLOCKED`, notices and `contextHooks`; its `hook.block` row
 //   keeps `hookId: <handler>` with `layer: plugin` and `pluginId`. It has no `spec`: `principals`
-//   is `agent`, no `match`, the manifest's `timeoutS`, the event's default `onTimeout` (a plugin
-//   cannot loosen `PreMerge`). A handler that does not receive the event (`notReceived`) is
+//   is `agent`, no `match`, the manifest's `timeoutS` and `onTimeout` (absent: blocking events
+//   fail closed). A handler that does not receive the event (`notReceived`) is
 //   skipped like a hook that no longer applies.
 // - **Sandbox warning:** a hook that runs unconfined (`direct`) is logged once per server start
 //   (`server.status` lists the `hook` profile's warning all along).
 // - **Closing** (`close`, at server stop): the queue is dropped, running processes are killed
 //   (their group, as at a deadline) and waited for, so their temps are removed; afterwards
 //   nothing starts and each hook a dispatch finds is an `unavailable` failure under its
-//   `onTimeout` (`PreMerge` blocks, the rest pass). `buildHooks` sweeps temps a crash left.
+//   `onTimeout` (`failsClosed`: `PreMerge`, `PreRender` and a plugin's blocking handlers
+//   block). `buildHooks` sweeps temps a crash left.
 // - **Stats** (Decision 21): per event `runs` (hooks that started: a process, or a plugin
 //   handler that answered; not a slot timeout, a missing program or a refused start), `blocks` (every block reply,
 //   ignored ones included, and failures resolved to a block), `timeouts`, `failures`; `dropped`;
 //   `unreadable` layers.
-import { statSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { type FinError, HOOK_CLASSES, HOOK_LIMITS, type HookEvent, type HookLayer, type Session } from "@finisher/contracts";
 import type { HookRequest, HookSession } from "@finisher/core-types";
 import { Effect } from "effect";
@@ -70,8 +82,10 @@ import { globMatch } from "../agent/glob.ts";
 import type { AuditInput } from "../control/audit.ts";
 import { finError } from "../errors.ts";
 import type { Invoker } from "../plugins/host/rights.ts";
+import { stripRoots } from "../plugins/scrub.ts";
 import type { ConfiguredHook, HookConfig } from "./config.ts";
 import type { HookCredentialPort } from "./credential.ts";
+import { failureBlockedError, type HookBlockFailure, PLUGIN_ALWAYS_CLOSED, type PluginBlockState, pluginBlockedError } from "./plugin-closed.ts";
 import { type HookFailure, type HookFailureKind, type HookProcessDeps, type HookRun, HookSlots, isCommandHook, isNotRun, runCommandHook } from "./process.ts";
 
 /**
@@ -95,6 +109,10 @@ export interface HookBlock {
   readonly hook: string;
   readonly reason: string;
   readonly layer: HookLayer;
+  /** A plugin's handler that stands as a blocker because the plugin is not active (`reason` is its state). */
+  readonly plugin?: { readonly id: string; readonly state: PluginBlockState };
+  /** A failure resolved to a block (`reason` is `timeout` or `failed`): what failed. */
+  readonly failure?: HookBlockFailure;
 }
 
 export interface HookOutcome {
@@ -102,6 +120,8 @@ export interface HookOutcome {
   readonly context?: string;
   /** The hooks whose context is in `context`, in order. */
   readonly contextHooks?: readonly string[];
+  /** Each of those hooks' own text, parallel to `contextHooks` (`context` joins them). */
+  readonly contextTexts?: readonly string[];
   /** Hooks that started (`HookStats.runs`). */
   readonly ran: number;
 }
@@ -199,11 +219,37 @@ const MEMO_MAX = 1024;
 
 /** `HOOK_BLOCKED {hook, reason}` (exit 7) for a block that refuses the action. */
 export function hookBlockedError(event: HookEvent, b: HookBlock): FinError {
+  if (b.plugin !== undefined) return pluginBlockedError(event, b, b.plugin);
+  if (b.failure !== undefined) return failureBlockedError(event, b, b.failure);
   return finError("HOOK_BLOCKED", `the ${event} hook ${b.hook} blocked this: ${b.reason}`, { hook: b.hook, reason: b.reason, event, layer: b.layer }, "see the hook's reason; a person changes or removes the hook");
 }
 
-/** Whether a failure answers `block` (Decision 3): the hook's `onTimeout`, else `PreMerge`'s default. */
-const failsClosed = (h: ConfiguredHook, event: HookEvent) => (h.spec?.onTimeout ?? (event === "PreMerge" ? "block" : "allow")) === "block";
+/**
+ * Whether a failure answers `block` (Decision 3, owner 2026-11-15): the hook's `onTimeout`, else
+ * `block` for `PreMerge`, for `PreRender` in every layer, and for a plugin handler on every
+ * `blockingBefore` event (an agent must not get a call through by crashing a plugin's guard).
+ * A plugin handler's `onTimeout: allow` never loosens `PreMerge` or `PreRender` (first-class
+ * spec §14 item 16; coordinator decision 2026-11-17 on audit PLUG-5).
+ */
+const failsClosed = (h: ConfiguredHook, event: HookEvent) =>
+  (h.plugin !== undefined && PLUGIN_ALWAYS_CLOSED.has(event)) ||
+  (h.spec?.onTimeout ?? h.onTimeout ?? (event === "PreMerge" || event === "PreRender" || (h.plugin !== undefined && HOOK_CLASSES[event] === "blockingBefore") ? "block" : "allow")) === "block";
+
+/** A hook's timeout in seconds, as configured (a plugin handler's from its manifest). */
+const timeoutOf = (h: ConfiguredHook): number => h.spec?.timeoutS ?? h.timeoutS ?? HOOK_LIMITS.timeoutS.default;
+
+/** `t` with `dir` and the paths below it (either separator) relative to it: a lint hook's file names stay useful. */
+const relativeTo = (t: string, dir: string): string => {
+  let out = t;
+  for (const d of new Set([dir, dir.replaceAll("\\", "/")])) {
+    if (d.length < 2) continue;
+    const e = d.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    // A separator after it: `/`, and on Windows a `\` that does not escape a quote (`\"` in JSON text).
+    const sep = process.platform === "win32" ? `(?:/|\\\\(?!["']))` : "/";
+    out = out.replace(new RegExp(`${e}${sep}`, "g"), "").replace(new RegExp(`${e}(?![\\w.@~+-])`, "g"), ".");
+  }
+  return out;
+};
 
 const sessionOf = (s: Session): HookSession => ({ id: s.id, role: s.role, mode: s.mode, harness: s.harness, ...(s.rootBranch === undefined ? {} : { rootBranch: s.rootBranch }) });
 
@@ -376,11 +422,13 @@ class Engine implements HookEngineImpl {
     const outcome = (blocked?: HookBlock): HookOutcome => ({
       ran,
       ...(blocked === undefined ? {} : { blocked }),
-      ...(texts.length === 0 ? {} : { context: texts.join("\n\n"), contextHooks: [...ids] }),
+      ...(texts.length === 0 ? {} : { context: texts.join("\n\n"), contextHooks: [...ids], contextTexts: [...texts] }),
     });
     for (const h of hooks) {
       const tag = { event, id: hookName(h), layer: h.layer };
       let reason: string;
+      let plugin: HookBlock["plugin"];
+      let failure: HookBlockFailure | undefined;
       if (h.unreadable === true) {
         reason = "unreadable";
       } else {
@@ -390,23 +438,30 @@ class Engine implements HookEngineImpl {
           ran += 1;
           counters.runs += 1;
         }
-        if ("kind" in r) {
-          this.#failed(h, at, r, tag);
+        if ("kind" in r && r.closed !== undefined && cls === "blockingBefore" && h.plugin !== undefined) {
+          // A plugin that is not active: its blocking handler stands as a blocker (`plugin-closed.ts`).
+          reason = r.closed;
+          plugin = { id: h.plugin, state: r.closed };
+        } else if ("kind" in r) {
+          this.#failed(h, at, r, tag, dir);
           if (!failsClosed(h, event)) continue;
           reason = r.kind === "timeout" ? "timeout" : "failed";
+          failure = { kind: r.kind, ...(r.kind === "timeout" ? { timeoutS: timeoutOf(h) } : {}), ...(h.plugin === undefined ? {} : { plugin: { id: h.plugin, handler: h.id } }) };
         } else if (r.reply === "context") {
-          const size = Buffer.byteLength(r.text);
+          // No host path reaches the model (as a failure's notice, `#failed`).
+          const text = this.#scrub(r.text, dir);
+          const size = Buffer.byteLength(text);
           const sep = texts.length === 0 ? 0 : 2;
           if (bytes + sep + size > HOOK_LIMITS.contextBytes) {
             this.#d.notices?.notice(at, { hook: { ...tag, contextDropped: size } });
             continue;
           }
           bytes += sep + size;
-          texts.push(r.text);
+          texts.push(text);
           ids.push(tag.id);
           continue;
         } else if (r.reply === "block") {
-          reason = r.reason;
+          reason = this.#scrub(r.reason, dir);
         } else {
           continue;
         }
@@ -418,7 +473,7 @@ class Engine implements HookEngineImpl {
       }
       this.#audit(h, at, event, cls === "blockingAfter");
       if (cls === "blockingAfter") this.#d.notices?.notice(at, { hook: { ...tag, blocked: reason } });
-      return outcome({ hook: tag.id, reason, layer: h.layer });
+      return outcome({ hook: tag.id, reason, layer: h.layer, ...(plugin === undefined ? {} : { plugin }), ...(failure === undefined ? {} : { failure }) });
     }
     return outcome();
   }
@@ -463,16 +518,34 @@ class Engine implements HookEngineImpl {
     );
   }
 
-  #failed(h: ConfiguredHook, at: HookAt, r: HookFailure, tag: { event: HookEvent; id: string; layer: HookLayer }): void {
+  #failed(h: ConfiguredHook, at: HookAt, r: HookFailure, tag: { event: HookEvent; id: string; layer: HookLayer }, dir?: string): void {
     const counters = this.#counters[tag.event];
     if (r.kind === "timeout") {
       counters.timeouts += 1;
-      this.#d.notices?.notice(at, { code: "HOOK_TIMEOUT", hook: tag.id, event: tag.event, layer: h.layer, timeoutS: h.spec?.timeoutS ?? h.timeoutS ?? HOOK_LIMITS.timeoutS.default });
+      this.#d.notices?.notice(at, { code: "HOOK_TIMEOUT", hook: tag.id, event: tag.event, layer: h.layer, timeoutS: timeoutOf(h) });
       return;
     }
     counters.failures += 1;
-    const stderr = r.stderr === undefined ? "" : Buffer.from(r.stderr.replace(CONTROL, "")).subarray(0, STDERR_BYTES).toString("utf8").replace(/�$/, "");
-    this.#d.notices?.notice(at, { hook: { ...tag, failed: r.kind, detail: r.detail, ...(stderr === "" ? {} : { stderr }) } });
+    // No host path reaches the session (arch §21.1 `scrubbed`): server data, the home and every other absolute path are `<path>`.
+    const scrub = (t: string) => this.#scrub(t, dir);
+    const stderr = r.stderr === undefined ? "" : Buffer.from(scrub(r.stderr.replace(CONTROL, ""))).subarray(0, STDERR_BYTES).toString("utf8").replace(/�$/, "");
+    this.#d.notices?.notice(at, { hook: { ...tag, failed: r.kind, detail: scrub(r.detail), ...(stderr === "" ? {} : { stderr }) } });
+  }
+
+  /** `t` with paths in the project's folder (`dir`) made relative to it, then server data, the home and every other absolute path as `<path>`. */
+  #scrub(t: string, dir?: string): string {
+    return stripRoots(dir === undefined ? t : relativeTo(t, dir), this.#roots());
+  }
+
+  /** The folders a notice never names: server data (as given and resolved) and the home. */
+  #roots(): string[] {
+    let real = this.#d.serverData;
+    try {
+      real = realpathSync(this.#d.serverData);
+    } catch {
+      // Not there (yet): as given.
+    }
+    return [this.#d.serverData, real, homedir()];
   }
 
   /** `hook.block` as the caller's: never the reason (the session's notice holds it); a plugin handler's names its plugin. */

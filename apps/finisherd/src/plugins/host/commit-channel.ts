@@ -12,6 +12,12 @@ export interface HostCommit {
   readonly via: { readonly plugin: string; readonly command: string };
   /** Check everything, commit nothing (`{dryRun: true}`). */
   readonly dryRun: boolean;
+  /**
+   * The transaction has no ops (a no-op, spec 8 §24.4): every stage applies as to a commit
+   * (`dryRun` stays as asked, so 7B's `ask` still asks), then nothing reaches the store, which
+   * would refuse it `INVALID_OP {field: ops}`; the answer is a dry run's, `{dryRun: true}`.
+   */
+  readonly empty?: boolean;
 }
 
 /** The plugin host's commit options of a `tx.commit` call, if it is one. */
@@ -26,11 +32,11 @@ export function withHostCommit<O extends object>(options: O, commit: HostCommit)
 
 /**
  * What `tx.commit` sends to the store for `tx`: a client's without any `via`; the plugin
- * host's with its `via`; or, for the host's dry run, nothing (`{dryRun: true}`).
+ * host's with its `via`; or, for the host's dry run or empty transaction, nothing (`{dryRun: true}`).
  */
 export function txToCommit(tx: unknown, options: object, stripVia: (tx: unknown) => unknown): { readonly dryRun: true } | { readonly tx: unknown } {
   const host = hostCommitOf(options);
-  if (host?.dryRun === true) return { dryRun: true };
+  if (host?.dryRun === true || host?.empty === true) return { dryRun: true };
   const clean = stripVia(tx);
   if (host === undefined || clean === null || typeof clean !== "object" || Array.isArray(clean)) return { tx: clean };
   return { tx: { ...(clean as Record<string, unknown>), via: { plugin: host.via.plugin, command: host.via.command } } };

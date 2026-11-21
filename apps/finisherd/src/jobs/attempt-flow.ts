@@ -7,7 +7,7 @@ import { pausedAfterRun } from "./control.ts";
 import { data, type Engine, finished } from "./engine.ts";
 import type { FamilySpec, KindSpec } from "./kinds.ts";
 import { interruptRow } from "./restart.ts";
-import { afterFailure, afterSuccess, completeIsolation, runPlan } from "./retry.ts";
+import { afterFailure, afterSuccess, cancelled, completeIsolation, runPlan } from "./retry.ts";
 import type { RunControl } from "./run-control.ts";
 import { type AttemptOutcome, runAttempt } from "./runner.ts";
 import type { JobRow } from "./store.ts";
@@ -73,36 +73,24 @@ export async function runDispatched(e: Engine, id: string, resources: ReadonlyAr
       await e.end(id, "failed", { error: data(finError("INTERNAL", `the job's runner failed: ${toFinError(err).message}`)) });
     }
   } finally {
-    e.runs.delete(id);
+    // A run the policy dispatched again in this turn (an isolation run, an at-once retry) has
+    // its own control by now: only this run's goes (readiness audit CTRL-J1).
+    if (e.runs.get(id) === control) e.runs.delete(id);
     e.wakeWaiters(id);
   }
 }
 
 async function afterAttempt(e: Engine, id: string, row: JobRow, kind: KindSpec, outcome: AttemptOutcome, control: RunControl, items: ReadonlyArray<string>): Promise<void> {
-  if (outcome.ok) {
-    await afterSuccess(e, row, kind, outcome, items);
-    return keepPause(e, id, control);
-  }
-  if (control.requested === "cancel") {
-    await e.end(id, "cancelled", { error: data(finError("JOB_CANCELLED", "the job was cancelled")) });
-    return;
-  }
+  if (outcome.ok) return afterSuccess(e, row, kind, outcome, items, control);
+  if (control.requested === "cancel") return cancelled(e, id);
   // A pause or close takes over only a run it stopped; a definitive outcome (the worker's own
-  // error, a crash before the stop reached it) follows the policy (9b review M1).
+  // error, a crash before the stop reached it) follows the policy (9b review M1), whose re-queue
+  // still honours a cancel or pause asked meanwhile (`requeue`).
   if (control.requested !== undefined && stoppedRun(outcome)) {
-    if (control.pauseRequested) pausedAfterRun(e, id); // a pause asked before a close holds (9b review M2)
-    else await interruptRow(e, e.d.store.row(id) ?? row, kind, true);
+    // Only what the run spent is refunded: an isolation run spent nothing (readiness audit CTRL-J7).
+    if (control.pauseRequested) pausedAfterRun(e, id, control.spent); // a pause asked before a close holds (9b review M2)
+    else await interruptRow(e, e.d.store.row(id) ?? row, kind, { refund: control.spent });
     return;
   }
-  await afterFailure(e, row, kind, outcome, items);
-  keepPause(e, id, control);
-}
-
-/** A pause asked during a run the policy re-queued (a retry, the next isolation run) still pauses the job. */
-function keepPause(e: Engine, id: string, control: RunControl): void {
-  if (!control.pauseRequested || control.requested === "cancel" || e.closing || e.d.store.row(id)?.state !== "queued") return;
-  e.queue.remove(id);
-  e.held.get(id)?.();
-  e.held.delete(id);
-  e.publish({ type: "state", job: e.transition(id, "paused", { pausedFrom: "queued" }) });
+  await afterFailure(e, row, kind, outcome, items, control);
 }

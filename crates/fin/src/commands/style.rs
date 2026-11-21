@@ -84,7 +84,7 @@ pub fn plan(b: &mut Builder<'_>, cmd: &StyleCmd, suffix: &str) -> Result<Value, 
                 other => (other.map(|f| b.id(f)), BTreeMap::new(), None),
             };
             set.extend(own);
-            let id = format!("$style{suffix}");
+            let id = super::builder::suffixed("$style", suffix);
             b.push(Op::StyleAdd(StyleAdd {
                 id: id.clone(),
                 name: a.name.clone(),
@@ -129,13 +129,16 @@ fn pack_style(
     backend: &dyn Backend,
     from: &str,
 ) -> Result<(BTreeMap<String, ParamValue>, Value), CoreError> {
-    let Some((id, name)) = from.split_once(':').filter(|(_, n)| !n.is_empty()) else {
-        return Err(usage(
-            format!("--from {from:?} names no style of a pack"),
-            json!({ "from": from }),
+    // The one `@pub/pack:name` grammar (`fin_plugin_api::ContentRef`), shared with the server.
+    let r = fin_plugin_api::content_ref::ContentRef::parse(from).map_err(|e| {
+        usage(
+            format!("--from {from:?} names no style of a pack: {e}"),
+            json!({ "from": from, "reason": e.reason() }),
             "write a pack's style as --from @publisher/pack:<name> (fin plugin info <id> lists them)",
-        ));
-    };
+        )
+    })?;
+    let (id, name) = (r.id.to_string(), r.name);
+    let (id, name) = (id.as_str(), name.as_str());
     let answer = backend.server_call(
         "plugin.content.get",
         json!({ "id": id, "kind": "captionStyle", "name": name }),

@@ -7,7 +7,7 @@ use crate::output::usage;
 use crate::registry::{commands, find, groups, names};
 
 fn entry(c: &crate::registry::Command) -> Value {
-    let mut e = json!({ "name": c.name, "usage": c.usage(), "summary": c.summary, "write": c.write, "input": (c.schema)() });
+    let mut e = json!({ "name": c.name, "usage": c.usage(), "summary": c.summary, "write": c.write, "mutates": c.mutates, "input": (c.schema)() });
     let kinds = arg_kinds(c.name);
     if !kinds.is_empty() {
         e["argKinds"] = Value::Object(kinds);
@@ -82,12 +82,11 @@ pub fn index(cli: &clap::Command) -> Value {
                 })
                 .collect();
             let flags = cmd.map(flags).unwrap_or_default();
-            // The positionals' ids in order: one that shares a global flag's id (`timeline
-            // remove <timeline>`) also reads as that flag in a parse (`diag::describe`).
+            // The positionals' ids in order (`diag::describe` maps a parse's values to them).
             let positionals: Vec<&str> = cmd
                 .map(|x| x.get_positionals().map(|a| a.get_id().as_str()).collect())
                 .unwrap_or_default();
-            json!({ "name": c.name, "write": c.write, "paths": paths, "flags": flags, "positionals": positionals })
+            json!({ "name": c.name, "write": c.write, "mutates": c.mutates, "paths": paths, "flags": flags, "positionals": positionals })
         })
         .collect();
     json!({ "commands": list, "globals": flags(&built) })

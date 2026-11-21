@@ -49,6 +49,8 @@ fn entry(c: &Command) -> Value {
         "rpcs": rpcs,
         "identity": identity,
         "write": c.write,
+        "mutates": c.mutates,
+        "composable": c.composable,
         "argKinds": kinds,
     })
 }
@@ -63,6 +65,8 @@ fn plugin_entry() -> Value {
         "rpcs": PLUGIN_COMMAND_RPCS.iter().map(rpc).collect::<Vec<_>>(),
         "identity": ["projectId", "branch", "name", "args"],
         "write": true,
+        "mutates": true,
+        "composable": false,
         "argKinds": {},
         "dynamic": true,
     })
@@ -142,9 +146,20 @@ mod tests {
             "timeline.restore",
             "track.restore",
         ];
+        // Client ops whose command lands in a later task: `asset.update` (fin-core, plan 7G
+        // Task 9) gets its `fin asset update` row in Task 10, which empties this list.
+        const PENDING: &[&str] = &["asset.update"];
         let named = named_ops();
         for op in fin_core::Op::NAMES {
-            if !INTERNAL.contains(op) {
+            if INTERNAL.contains(op) {
+                continue;
+            }
+            if PENDING.contains(op) {
+                assert!(
+                    !named.contains(op),
+                    "{op} has its row now: drop it from PENDING"
+                );
+            } else {
                 assert!(named.contains(op), "no row names the op {op}");
             }
         }

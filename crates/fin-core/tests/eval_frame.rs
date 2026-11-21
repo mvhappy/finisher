@@ -27,6 +27,8 @@ fn source(asset: &str, t: &str) -> Option<SourceRef> {
     Some(SourceRef {
         asset: asset.into(),
         time: r(t),
+        r#in: None,
+        out: None,
     })
 }
 
@@ -298,6 +300,38 @@ fn nested_cycle_is_refused() {
     assert_eq!(frame(&p, "9")[0].item, "c1");
 }
 
+/// An adjustment layer is mixed by opacity alone, never blended (6D Decision 10): eval resets
+/// its `blend` to normal, as it resets its transform and crop, so a model `blend` on it cannot
+/// silently render as something it is not.
+#[test]
+fn adjustment_layer_blend_reset() {
+    let mut adj = Item::new("adj1", secs(0), secs(10), ItemBody::Adjustment {});
+    adj.common.blend = BlendMode::Multiply;
+    let mut img = Item::new(
+        "img1",
+        secs(0),
+        secs(10),
+        ItemBody::Image { asset: "a2".into() },
+    );
+    img.common.blend = BlendMode::Multiply;
+    let p = project_with(vec![timeline(
+        "tl1",
+        vec![
+            track("t1", TrackKind::Video, vec![img]),
+            track("t2", TrackKind::Video, vec![adj]),
+        ],
+    )]);
+    let layers = frame(&p, "1");
+    let blends: Vec<(ItemKind, BlendMode)> = layers.iter().map(|l| (l.kind, l.blend)).collect();
+    assert_eq!(
+        blends,
+        [
+            (ItemKind::Image, BlendMode::Multiply),
+            (ItemKind::Adjustment, BlendMode::Normal)
+        ]
+    );
+}
+
 #[test]
 fn adjustment_layer_has_effects_only() {
     let mut adj = Item::new("adj1", secs(0), secs(10), ItemBody::Adjustment {});
@@ -395,7 +429,8 @@ fn mask_values_resolved() {
             matte: "art1".into(),
             feather: 5.0,
             choke: 0.5,
-            invert: true
+            invert: true,
+            time: r("1"),
         }
     );
     assert_eq!(mask("9").feather, 10.0);
@@ -409,6 +444,60 @@ fn mask_values_resolved() {
         )],
     )]);
     assert!(one(&bare, "0").mask.is_none());
+}
+
+/// The matte time per layer kind (plan 6D Decision 9, `MaskPlan.time`): a clip at half speed
+/// reads its matte at its source time (`sourceIn + local × ½`), an image and an adjustment
+/// layer at their `local` time, so the image's matte advances although its source time stays 0.
+#[test]
+fn matte_time_per_kind() {
+    let mask = || Mask {
+        matte: "m1".into(),
+        feather: 0.0,
+        choke: 0.0,
+        invert: false,
+    };
+    let mut c = with_speed(clip("c1", secs(2), secs(10), secs(8)), r("1/2"));
+    c.common.mask = Some(mask());
+    let mut img = Item::new(
+        "img1",
+        secs(1),
+        secs(9),
+        ItemBody::Image { asset: "a2".into() },
+    );
+    img.common.mask = Some(mask());
+    let mut adj = Item::new("adj1", secs(0), secs(10), ItemBody::Adjustment {});
+    adj.common.mask = Some(mask());
+    let p = project_with(vec![timeline(
+        "tl1",
+        vec![
+            track("t1", TrackKind::Video, vec![c]),
+            track("t2", TrackKind::Video, vec![img]),
+            track("t3", TrackKind::Video, vec![adj]),
+        ],
+    )]);
+    let time = |l: &Layer| serde_json::to_value(l.mask.as_ref().unwrap()).unwrap()["time"].clone();
+    for (t, clip_time, image_local, adj_local) in [
+        ("3", "21/2", "2", "3"),
+        ("31/10", "211/20", "21/10", "31/10"),
+        ("6", "12", "5", "6"),
+    ] {
+        let layers = frame(&p, t);
+        let by = |id: &str| layers.iter().find(|l| l.item == id).unwrap();
+        assert_eq!(by("c1").source, source("a1", clip_time), "at {t}");
+        assert_eq!(time(by("c1")), serde_json::json!(clip_time), "clip at {t}");
+        assert_eq!(by("img1").source, source("a2", "0"));
+        assert_eq!(
+            time(by("img1")),
+            serde_json::json!(image_local),
+            "image at {t}"
+        );
+        assert_eq!(
+            time(by("adj1")),
+            serde_json::json!(adj_local),
+            "adjustment at {t}"
+        );
+    }
 }
 
 #[test]
@@ -986,9 +1075,10 @@ fn nested_layer_total_is_capped() {
     );
 }
 
-/// S7: keyframed mask feather and choke never go below 0.
+/// S7: a keyframed mask feather never goes below 0; a choke keeps its sign (owner,
+/// 2026-11-15, plan 6D Owner question 12: a negative choke grows the mask edge).
 #[test]
-fn mask_feather_and_choke_clamp_at_zero() {
+fn mask_feather_clamps_at_zero_choke_keeps_its_sign() {
     let mut c = clip("c1", secs(0), secs(0), secs(4));
     c.common.mask = Some(Mask {
         matte: "c2".into(),
@@ -1007,7 +1097,78 @@ fn mask_feather_and_choke_clamp_at_zero() {
         vec![track("t1", TrackKind::Video, vec![c])],
     )]);
     let m = frame(&p, "1")[0].mask.clone().unwrap();
-    assert_eq!((m.feather, m.choke), (0.0, 0.0));
+    assert_eq!((m.feather, m.choke), (0.0, -1.0));
+}
+
+/// A negative `mask.choke` resolves as itself (−5 is −5 in the plan), the domain's edge −1000
+/// too, and a bézier overshoot past the domain clamps to −1000…1000; a positive or zero choke
+/// keeps its plan bytes (the plan's mask is serialized as before).
+#[test]
+fn negative_mask_choke_resolves() {
+    let masked = |choke: f64, keys: Vec<fin_core::Keyframe>| {
+        let mut c = clip("c1", secs(0), secs(0), secs(10));
+        c.common.mask = Some(Mask {
+            matte: "m1".into(),
+            feather: 0.0,
+            choke,
+            invert: false,
+        });
+        let c = if keys.is_empty() {
+            c
+        } else {
+            keyed(c, "mask.choke", keys)
+        };
+        project_with(vec![timeline(
+            "tl1",
+            vec![track("t1", TrackKind::Video, vec![c])],
+        )])
+    };
+    let choke = |p: &Project, t| one(p, t).mask.unwrap().choke;
+    assert_eq!(choke(&masked(-5.0, vec![]), "1"), -5.0);
+    assert_eq!(choke(&masked(-1000.0, vec![]), "1"), -1000.0);
+    let keys = vec![
+        kf(secs(0), num(-5.0), Interp::Linear),
+        kf(secs(2), num(5.0), Interp::Linear),
+    ];
+    let p = masked(0.0, keys);
+    assert_eq!(
+        [
+            choke(&p, "0"),
+            choke(&p, "1/2"),
+            choke(&p, "1"),
+            choke(&p, "2")
+        ],
+        [-5.0, -2.5, 0.0, 5.0]
+    );
+    // An ease that overshoots below −1000 and above 1000 stays in the domain.
+    let over = Interp::Bezier {
+        x1: 0.5,
+        y1: -2.0,
+        x2: 0.5,
+        y2: 3.0,
+    };
+    let p = masked(
+        0.0,
+        vec![
+            kf(secs(0), num(-1000.0), over),
+            kf(secs(4), num(1000.0), Interp::Linear),
+        ],
+    );
+    let samples: Vec<f64> = ["1/4", "1/2", "7/2", "15/4"]
+        .iter()
+        .map(|t| choke(&p, t))
+        .collect();
+    assert!(samples.contains(&-1000.0), "{samples:?}");
+    assert!(samples.contains(&1000.0), "{samples:?}");
+    assert!(samples.iter().all(|c| (-1000.0..=1000.0).contains(c)));
+    // The plan's mask bytes for a positive or zero choke are what they were.
+    for (c, want) in [(0.0, "0.0"), (2.5, "2.5")] {
+        let m = one(&masked(c, vec![]), "1").mask.unwrap();
+        assert_eq!(
+            serde_json::to_string(&m).unwrap(),
+            format!(r#"{{"matte":"m1","feather":0.0,"choke":{want},"invert":false,"time":"1"}}"#)
+        );
+    }
 }
 
 /// External review of 2026-11-09, #17: an opacity keyed at `(M−1)/M` and `M/(M−1)` evaluates
@@ -1033,4 +1194,108 @@ fn keyframes_with_near_max_denominators_evaluate() {
     )]);
     let o = one(&p, "1").opacity;
     assert!((o - 0.5).abs() < 1e-12, "{o}");
+}
+
+/// Plan 6D Task 8: `Layer.fit` is skipped when `contain`, so plans of items without a fit keep
+/// their bytes (and hashes); a cover or none item writes it.
+#[test]
+fn fit_absent_hash_unchanged() {
+    let mut cover = clip("c2", secs(0), secs(0), secs(4));
+    cover.common.fit = fin_core::Fit::Cover;
+    let mut none = clip("c3", secs(0), secs(0), secs(4));
+    none.common.fit = fin_core::Fit::None;
+    let p = project_with(vec![timeline(
+        "tl1",
+        vec![
+            track(
+                "t1",
+                TrackKind::Video,
+                vec![clip("c1", secs(0), secs(0), secs(4))],
+            ),
+            track("t2", TrackKind::Video, vec![cover]),
+            track("t3", TrackKind::Video, vec![none]),
+        ],
+    )]);
+    let plan = eval_frame(&p, "tl1", r("1"), None).unwrap();
+    let json = serde_json::to_value(&plan).unwrap();
+    let layers = json["layers"].as_array().unwrap();
+    assert!(layers[0].get("fit").is_none(), "{}", layers[0]);
+    assert_eq!(layers[1]["fit"], "cover");
+    assert_eq!(layers[2]["fit"], "none");
+    assert_eq!(plan.layers[0].fit, fin_core::Fit::Contain);
+    assert_eq!(plan.layers[1].fit, fin_core::Fit::Cover);
+    // A plan written before `fit` existed reads as contain.
+    let mut old = layers[0].clone();
+    old.as_object_mut().unwrap().remove("fit");
+    let l: Layer = serde_json::from_value(old).unwrap();
+    assert_eq!(l.fit, fin_core::Fit::Contain);
+}
+
+/// Plan 6D Task 8: an adjustment or caption layer has no picture to fit, so its plan's `fit`
+/// is reset to `contain` (left out of its bytes) as its transform and crop are; clips keep
+/// theirs.
+#[test]
+fn fit_reset_on_adjustment_and_caption_layers() {
+    let mut p = busy();
+    for tl in &mut p.timelines {
+        for t in &mut tl.tracks {
+            for i in &mut t.items {
+                i.common.fit = fin_core::Fit::Cover;
+            }
+        }
+    }
+    let plan = eval_frame(&p, "tl1", secs(4), None).unwrap();
+    let json = serde_json::to_value(&plan).unwrap();
+    let kinds: Vec<ItemKind> = plan.layers.iter().map(|l| l.kind).collect();
+    for kind in [ItemKind::Clip, ItemKind::Adjustment, ItemKind::Caption] {
+        assert!(kinds.contains(&kind), "{kinds:?}");
+    }
+    for (l, j) in plan.layers.iter().zip(json["layers"].as_array().unwrap()) {
+        if matches!(l.kind, ItemKind::Adjustment | ItemKind::Caption) {
+            assert_eq!(l.fit, fin_core::Fit::Contain, "{}", l.item);
+            assert!(j.get("fit").is_none(), "{j}");
+        } else if l.kind == ItemKind::Clip {
+            assert_eq!(l.fit, fin_core::Fit::Cover, "{}", l.item);
+        }
+    }
+}
+
+/// Plan 6D Task 4b (Decision 26): `Layer.frameBlend` is skipped at `none`, filled for clips
+/// only (a model `frameBlend` on another kind, which the registry never writes, stays out of
+/// the plan), and a plan without it reads as `none`.
+#[test]
+fn frame_blend_in_plan_for_clips_only() {
+    let mut blend = clip("c2", secs(0), secs(0), secs(4));
+    blend.common.frame_blend = fin_core::FrameBlend::Blend;
+    let mut img = Item::new(
+        "img1",
+        secs(0),
+        secs(4),
+        ItemBody::Image { asset: "a2".into() },
+    );
+    img.common.frame_blend = fin_core::FrameBlend::Blend;
+    let p = project_with(vec![timeline(
+        "tl1",
+        vec![
+            track(
+                "t1",
+                TrackKind::Video,
+                vec![clip("c1", secs(0), secs(0), secs(4))],
+            ),
+            track("t2", TrackKind::Video, vec![blend]),
+            track("t3", TrackKind::Video, vec![img]),
+        ],
+    )]);
+    let plan = eval_frame(&p, "tl1", r("1"), None).unwrap();
+    let json = serde_json::to_value(&plan).unwrap();
+    let layers = json["layers"].as_array().unwrap();
+    assert!(layers[0].get("frameBlend").is_none(), "{}", layers[0]);
+    assert_eq!(layers[1]["frameBlend"], "blend");
+    assert!(layers[2].get("frameBlend").is_none(), "{}", layers[2]);
+    assert_eq!(plan.layers[1].frame_blend, fin_core::FrameBlend::Blend);
+    assert_eq!(plan.layers[2].frame_blend, fin_core::FrameBlend::None);
+    let mut old = layers[1].clone();
+    old.as_object_mut().unwrap().remove("frameBlend");
+    let l: Layer = serde_json::from_value(old).unwrap();
+    assert_eq!(l.frame_blend, fin_core::FrameBlend::None);
 }

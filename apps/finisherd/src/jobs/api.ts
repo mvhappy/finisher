@@ -15,6 +15,9 @@ import type { Timers } from "./timers.ts";
 import type { JobEvent } from "./view.ts";
 import type { WarmWorkerInfo } from "./warm.ts";
 
+/** A refusal of `owner`'s job at submit, or none (`agent/job-policy.ts`): its kind, and the plugin host's `via` when the host submitted it. */
+export type JobAdmission = (owner: JobOwner, job: { readonly kind: string; readonly via?: JobVia }) => FinError | undefined;
+
 export interface SubmitSpec {
   readonly kind: string;
   readonly params: unknown;
@@ -25,6 +28,12 @@ export interface SubmitSpec {
   readonly parent?: string;
   readonly via?: JobVia;
   readonly rights?: unknown;
+  /**
+   * The submitter's own state for the kind's hooks (`SucceededCtx.host`), persisted with the
+   * job: never in a view, never sent to a worker, never taken from a client (`jobs.submit`
+   * does not pass it). A matte job carries its caller's actor and write guard here.
+   */
+  readonly host?: unknown;
   readonly maxAttempts?: number;
 }
 
@@ -42,6 +51,8 @@ export interface WorkersView {
 export interface JobEngine {
   readonly kinds: KindRegistry;
   submit(owner: JobOwner, spec: SubmitSpec): Effect.Effect<JobView, FinError>;
+  /** The admission check every submit asks (7G Task 13: `agentJobPolicy`); replaces the one before. */
+  admit(policy: JobAdmission | undefined): void;
   get(id: string): Effect.Effect<JobView, FinError>;
   list(q: JobQuery): { readonly jobs: JobView[]; readonly next?: string };
   wait(ids: ReadonlyArray<string>, opts: { readonly any?: boolean; readonly timeoutMs: number }): Effect.Effect<ReadonlyArray<JobView>, FinError>;

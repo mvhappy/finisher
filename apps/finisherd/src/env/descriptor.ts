@@ -13,9 +13,10 @@
 // promote them (`secrets/vault.ts`): a crash leaves the old state or the new one.
 // - `rotateIdentity(reason)`: a new identity key with the same `envId`; every device revoked
 //   (they pair again); audited `identity.rotate {reason, count}`.
-// Each change notifies `onChange` (the certificate is remade, the descriptor sent).
+// Each change notifies `onChange` (the certificate is remade, the descriptor sent); a reset or
+// rotation first notifies `onReset` once it committed (pairing ends its offers and requests,
+// CTRL-5).
 import type { EnvState, Environment as EnvironmentView, WellKnown } from "@finisher/contracts";
-import { PROTOCOL_VERSION } from "@finisher/contracts";
 import { Context } from "effect";
 import { generateIdentityKey, type IdentityKey } from "@finisher/fin-node";
 import { ulid } from "../control/ulid.ts";
@@ -24,11 +25,10 @@ import { checkedName } from "../auth/devices.ts";
 import type { Audit } from "../control/audit.ts";
 import type { ControlStore } from "../control/db.ts";
 import { finError } from "../errors.ts";
+import { SERVER_PROTOCOL } from "../protocol-range.ts";
 import type { Routes } from "../net/routes.ts";
 import { type ServerSecrets, writeIdentitySpki } from "../secrets/vault.ts";
 
-/** The oldest protocol a device may speak (protocol 2: 5A's handshake). */
-export const PROTOCOL_MIN = 2;
 export const DEFAULT_ENV_NAME = "Finisher";
 export const ENV_NAME_META = "envName";
 export const ENV_STATE_META = "envState";
@@ -77,6 +77,7 @@ const noIdentity = () =>
 export class Environment {
   readonly #d: EnvironmentDeps;
   readonly #listeners = new Set<() => void>();
+  readonly #resetListeners = new Set<(cause: "reset" | "rotation") => void>();
 
   constructor(deps: EnvironmentDeps) {
     this.#d = deps;
@@ -108,7 +109,7 @@ export class Environment {
       name: meta(this.#d.store, ENV_NAME_META) ?? DEFAULT_ENV_NAME,
       spki: this.spki(),
       serverIds: [...this.serverIds()],
-      protocol: { min: PROTOCOL_MIN, max: PROTOCOL_VERSION },
+      protocol: SERVER_PROTOCOL,
       routes: [...this.#d.routes.current()],
       capabilities: [...this.#d.capabilities],
       state: this.state(),
@@ -117,12 +118,28 @@ export class Environment {
 
   /** `GET /.well-known/finisher` (anonymous): never the name, the routes or the server ids. */
   wellKnown(): WellKnown {
-    return { envId: this.#d.store.envId, protocol: { min: PROTOCOL_MIN, max: PROTOCOL_VERSION }, spki: this.spki() };
+    return { envId: this.#d.store.envId, protocol: SERVER_PROTOCOL, spki: this.spki() };
   }
 
   onChange(f: () => void): () => void {
     this.#listeners.add(f);
     return () => void this.#listeners.delete(f);
+  }
+
+  /** Called after a reset or a rotation committed, before `onChange`'s listeners. */
+  onReset(f: (cause: "reset" | "rotation") => void): () => void {
+    this.#resetListeners.add(f);
+    return () => void this.#resetListeners.delete(f);
+  }
+
+  #resetDone(cause: "reset" | "rotation"): void {
+    for (const f of [...this.#resetListeners]) {
+      try {
+        f(cause);
+      } catch (e) {
+        process.stderr.write(`finisherd: warning: an environment reset listener failed: ${String(e)}\n`);
+      }
+    }
   }
 
   #changed(): void {
@@ -178,6 +195,7 @@ export class Environment {
       this.#d.audit.append({ kind: "identity.rotate", principal: by, outcome: "ok", details: { reason, count: ended } });
     });
     this.#d.secrets.promoteIdentity(fresh);
+    this.#resetDone("rotation");
     this.#changed();
     return { spki: fresh.spki, revoked: ended };
   }
@@ -205,6 +223,7 @@ export class Environment {
     this.#d.store.useEnvId(envId);
     this.#d.secrets.promoteEnv(next, fresh);
     this.#d.rewriteInfo();
+    this.#resetDone("reset");
     this.#changed();
     return { envId, devices, credentials };
   }

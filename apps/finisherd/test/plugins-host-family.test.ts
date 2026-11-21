@@ -415,12 +415,33 @@ describe("the plugin family's configuration", () => {
       limits: { processes: 8, openFiles: 1024 },
     });
     // 7C's rules: `cwd` one directory of server data, not the jobs root; exactly one read
-    // grant in `plugins/store/`; reads elsewhere outside server data; no data directory yet.
+    // grant in `plugins/store/`; reads elsewhere outside server data; no data directory
+    // without `fs pluginData` (the next test).
     const inData = (p: string) => p.startsWith(`${sd}/`) || p.startsWith(`${sd}\\`);
     expect(inData(tmp) && !tmp.startsWith(join(sd, "jobs"))).toBe(true);
     expect(own!.grants.filter((g) => g.mode === "read" && g.path.startsWith(join(sd, "plugins", "store")))).toHaveLength(1);
     expect(own!.grants.filter((g) => g.mode === "read" && inData(g.path) && !g.path.startsWith(join(sd, "plugins", "store")))).toEqual([]);
     expect(own!.grants.filter((g) => g.mode === "readWrite")).toEqual([{ path: tmp, mode: "readWrite" }]);
+  });
+
+  test("an fs pluginData grant adds the data directory's grant in its mode (audit PLUG-2)", () => {
+    const sd = tempData();
+    placeProbe(sd, "1.0.0");
+    const withData = (owner: JobOwner, access: "read" | "readWrite"): JobView => {
+      const j = job(owner, "p1");
+      const rights = rightsFor({ invoker: { ...owner, scopes: [], projects: "*" }, grants: [{ perm: "fs", scope: "pluginData", access }], class: principalClass(owner), sessionRoot: owner.kind === "agent" ? "br1" : undefined });
+      return { ...j, rights } as JobView;
+    };
+    for (const access of ["read", "readWrite"] as const) {
+      const program = pluginProgram(deps(sd), withData(PERSON, access));
+      const grants = "path" in program ? (program.process?.grants ?? []) : [];
+      const dir = join(sd, "plugins", "pdata", "@test", "probe", "p1", "owner");
+      expect(grants.filter((g) => g.path.startsWith(join(sd, "plugins", "pdata")))).toEqual([{ path: dir, mode: access }]);
+    }
+    // An agent's directory is its session tree's (arch D53, #310).
+    const agent = pluginProgram(deps(sd), withData({ kind: "agent", id: "s1" }, "readWrite"));
+    const grants = "path" in agent ? (agent.process?.grants ?? []) : [];
+    expect(grants.filter((g) => g.path.startsWith(join(sd, "plugins", "pdata")))).toEqual([{ path: join(sd, "plugins", "pdata", "@test", "probe", "p1", "session-s1"), mode: "readWrite" }]);
   });
 
   test("native runs the platform's executable with no arguments", () => {

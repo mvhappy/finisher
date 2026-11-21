@@ -24,12 +24,12 @@ use fin_media::cache::{EntryMeta, META_FILE};
 use fin_media::colour::{ChromaSiting, Matrix, Primaries, Range, Transfer};
 use fin_media::jobs::{
     MANIFEST_VERSION, ManifestAsset, ManifestFonts, OriginalFile, ProxyCodec, ProxyLibraryFile,
-    ProxyParams, ProxyResult, ProxySourceAudio, ProxyTier, RenderManifest, ToneMapped, proxy_key,
+    ProxyParams, ProxyResult, ProxySourceAudio, ProxyTier, RenderManifest, proxy_key,
 };
 use fin_media::table_bin::{self, TABLE_FILE};
 use fin_media::testing::read_id_y;
 use fin_media::{ColourTags, Rotation, Size};
-use media_support::{gpu_or_skip, worker_env};
+use media_support::{av1_decoder, gpu_or_skip, hdr_mapping, worker_env};
 use serde_json::{Value, json};
 use support::{End, Job, Proc, Run, expect_of, no_calls, rel, spawn_with};
 
@@ -69,6 +69,7 @@ fn job_for(fp: &str, path: &Path) -> Job {
             fingerprint: fp.into(),
             original: Some(original(path)),
             proxies: Vec::new(),
+            refused: None,
         }],
         fonts: ManifestFonts::default(),
         pcm: Default::default(),
@@ -95,9 +96,9 @@ fn params_with(fp: &str, tier: ProxyTier, audio: ProxySourceAudio) -> ProxyParam
         fingerprint: fp.into(),
         tier,
         codec: ProxyCodec::Av1,
-        decoder_class: VendorClass::Software,
+        decoder_class: av1_decoder().1,
         audio,
-        key: proxy_key(fp, tier, ProxyCodec::Av1, VendorClass::Software, audio).to_string(),
+        key: proxy_key(fp, tier, ProxyCodec::Av1, av1_decoder().1, audio).to_string(),
         asset: Some("a1".into()),
         file: None,
         project_id: None,
@@ -317,9 +318,9 @@ fn hdr_source_gives_sdr_proxy() {
         ..spec(6, Size::new(320, 180))
     };
     let (c, job, r) = made(&s, ProxyTier::Scrub);
-    assert_eq!(r.tone_mapped, Some(ToneMapped::Shader));
+    assert_eq!(r.tone_mapped, Some(hdr_mapping()));
     let m = meta(&job, &r.key);
-    assert_eq!(m.tone_mapped, Some(ToneMapped::Shader));
+    assert_eq!(m.tone_mapped, Some(hdr_mapping()));
     // The original's HDR tags are kept in the entry; the proxy is BT.709 SDR.
     assert_eq!(
         m.media.unwrap().video.unwrap().colour.transfer,
@@ -364,14 +365,14 @@ fn rotation_not_baked() {
 fn cache_key_mismatch_is_plan_mismatch() {
     let c = clip(&spec(2, Size::new(320, 180)));
     let job = job_for("fp", &c.path);
-    // The host expected an OS decoder; dav1d (software) decodes it here.
+    // The host expected a GPU vendor's decoder; none decodes AV1 here (dav1d or VideoToolbox).
     let mut p = params("fp", ProxyTier::Scrub);
-    p.decoder_class = VendorClass::Os;
+    p.decoder_class = VendorClass::Gpu;
     p.key = proxy_key(
         "fp",
         ProxyTier::Scrub,
         ProxyCodec::Av1,
-        VendorClass::Os,
+        VendorClass::Gpu,
         NO_AUDIO,
     )
     .to_string();
@@ -389,6 +390,38 @@ fn cache_key_mismatch_is_plan_mismatch() {
     assert_eq!(outcome(&run(&job, &p), "fp").unwrap_err(), "PLAN_MISMATCH");
     // Nothing was written for either.
     assert_eq!(std::fs::read_dir(job.out()).unwrap().count(), 0);
+}
+
+#[test]
+fn the_planned_decoder_class_is_the_one_opened() {
+    // The host plans the key from the capability report's first decoder of the codec. When the
+    // probe dropped a platform AV1 decoder (its fixture failed or timed out), that is dav1d, so
+    // the key says `software`: the worker opens dav1d for it, never the dropped decoder (6B-1
+    // Task 8 review S1). On a machine whose first AV1 decoder is dav1d this is the usual plan.
+    if !gpu_or_skip("the_planned_decoder_class_is_the_one_opened") {
+        return;
+    }
+    if av1_decoder().1 == VendorClass::Software {
+        eprintln!("NOTICE: dav1d is the first AV1 decoder here: the usual plan");
+    }
+    let c = clip(&spec(2, Size::new(320, 180)));
+    let job = job_for("fp", &c.path);
+    let mut p = params("fp", ProxyTier::Scrub);
+    p.decoder_class = VendorClass::Software;
+    p.key = proxy_key(
+        "fp",
+        ProxyTier::Scrub,
+        ProxyCodec::Av1,
+        VendorClass::Software,
+        NO_AUDIO,
+    )
+    .to_string();
+    let r = outcome(&run(&job, &p), "fp").expect("a proxy decoded by dav1d");
+    assert_eq!(
+        (r.key.as_str(), r.decoder.as_str()),
+        (p.key.as_str(), "dav1d")
+    );
+    assert_eq!(meta(&job, &p.key).decoder_class, VendorClass::Software);
 }
 
 #[test]
@@ -779,7 +812,7 @@ fn proxy_v2_has_opus_audio() {
         assert_eq!(best_lag(&got, gch, &want, wch, 96), 0, "{name}: lag");
         let m = meta(&job, &r.key);
         m.check().unwrap();
-        assert_eq!(m.recipe_version, 2, "{name}");
+        assert_eq!(m.recipe_version, PROXY_540.version, "{name}");
         assert_eq!(
             m.params["audio"],
             json!({ "decoded": "software" }),
@@ -913,24 +946,28 @@ fn the_audio_pass_reports_progress() {
 
 #[test]
 fn proxy_v1_keys_invalidated() {
-    // Recipe v2 carries audio, so a v1 (video-only) entry of the same source is another key.
-    assert_eq!((PROXY_540.version, PROXY_1080.version), (2, 2));
+    // Recipe v2 carries audio, so a v1 (video-only) entry of the same source is another key;
+    // v3 places the audio by its edit list (MEDIAIO-1), so a v2 entry is another key too; v4
+    // trims Apple AAC by its iTunSMPB and decodes AAC in CAF, so a v3 entry is another key.
+    assert_eq!((PROXY_540.version, PROXY_1080.version), (4, 4));
     for tier in ProxyTier::ALL {
-        let v2 = proxy_key("fp", tier, ProxyCodec::Av1, VendorClass::Software, NO_AUDIO);
-        let mut v1: KeyInput = fin_media::jobs::key_input(
+        let now = proxy_key("fp", tier, ProxyCodec::Av1, VendorClass::Software, NO_AUDIO);
+        let mut old: KeyInput = fin_media::jobs::key_input(
             "fp",
             tier,
             ProxyCodec::Av1,
             VendorClass::Software,
             NO_AUDIO,
         );
-        assert_eq!(v1.recipe_version, 2, "{tier:?}");
-        v1.recipe_version = 1;
-        assert_ne!(
-            fin_media::cache::CacheKey::compute(&v1),
-            v2,
-            "{tier:?}: same source, new key"
-        );
+        assert_eq!(old.recipe_version, 4, "{tier:?}");
+        for v in [1, 2, 3] {
+            old.recipe_version = v;
+            assert_ne!(
+                fin_media::cache::CacheKey::compute(&old),
+                now,
+                "{tier:?}: same source, new key over v{v}"
+            );
+        }
     }
 }
 

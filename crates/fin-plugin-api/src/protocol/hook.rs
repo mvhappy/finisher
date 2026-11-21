@@ -120,11 +120,30 @@ impl HookEvent {
         }
     }
 
-    /// Whether a timeout or other failure blocks when the hook names no `onTimeout`
-    /// (Decision 3): only `PreMerge` fails closed by default.
+    /// Whether a command hook's timeout or other failure blocks when it names no `onTimeout`
+    /// (Decision 3): `PreMerge`, and `PreRender` (owner, 2026-11-15; 6E owner question 10).
     pub fn default_on_timeout_blocks(self) -> bool {
-        self == HookEvent::PreMerge
+        matches!(self, HookEvent::PreMerge | HookEvent::PreRender)
     }
+
+    /// Whether a plugin handler's failure blocks when its manifest names no `onTimeout` (owner,
+    /// 2026-11-15): on every [`HookClass::BlockingBefore`] event, so an agent cannot crash a
+    /// plugin's guard to get its call through.
+    pub fn plugin_default_on_timeout_blocks(self) -> bool {
+        self.class() == HookClass::BlockingBefore
+    }
+}
+
+/// What a hook's timeout or other failure answers (Decision 3; `HookSpec.onTimeout` in
+/// `@finisher/contracts` for a command hook, `HookContribution.onTimeout` for a
+/// plugin handler).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum HookOnTimeout {
+    /// The action goes on; the failure is a notice.
+    Allow,
+    /// The failure blocks as a `block` reply would.
+    Block,
 }
 
 /// A hook's answer (Decision 2): one JSON object on stdout, or a `plugin.hook` job's result.
@@ -192,6 +211,36 @@ impl HookReply {
 /// What a `plugin.hook` v1 job returns.
 pub type HookOut = HookReply;
 
+/// The session's harness as the hook protocol carries it: one this build knows, or a newer
+/// host's kept as sent (review of audit PLUG-1: a new harness must not fail an older plugin's
+/// decode, which would fail its blocking hooks closed). fin-core's [`Harness`] stays closed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum HookHarness {
+    Known(Harness),
+    Other(String),
+}
+
+/// The session's mode as the hook protocol carries it: as [`HookHarness`], for [`AgentMode`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum HookMode {
+    Known(AgentMode),
+    Other(String),
+}
+
+impl From<Harness> for HookHarness {
+    fn from(h: Harness) -> Self {
+        HookHarness::Known(h)
+    }
+}
+
+impl From<AgentMode> for HookMode {
+    fn from(m: AgentMode) -> Self {
+        HookMode::Known(m)
+    }
+}
+
 /// The session an event belongs to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -199,8 +248,8 @@ pub struct HookSession {
     pub id: String,
     /// The session's role name.
     pub role: String,
-    pub mode: AgentMode,
-    pub harness: Harness,
+    pub mode: HookMode,
+    pub harness: HookHarness,
     /// The branch the session's root works on, when it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub root_branch: Option<String>,

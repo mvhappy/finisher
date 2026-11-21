@@ -351,6 +351,10 @@ impl AudioEncoder for OpusEncoder {
     fn frame_size(&self) -> u32 {
         FRAME as u32
     }
+
+    fn backend(&self) -> BackendId {
+        BackendId(BACKEND)
+    }
 }
 
 /// libopus in the audio encoder registry.

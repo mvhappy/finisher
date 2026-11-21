@@ -1,6 +1,8 @@
 //! AAC-LC on Linux (6C plan Task 14, Decisions 9, 12 and 22): vo-aacenc → MP4 → symphonia
 //! round trips, the gapless length contract through the muxer and the reader, HE-AAC refused
-//! with the codec plugin as the fix, and typed failures. Lossy tolerances are stated per test.
+//! with the codec plugin as the fix, and typed failures; AAC in CAF (symphonia's CAF reader
+//! feeding the same decoder, trimmed by the `pakt` chunk) reads as the same track in MP4 does,
+//! and HE-AAC in CAF is refused the same way. Lossy tolerances are stated per test.
 //! Linux only: Finisher's own AAC code is in no other build (`aac_only_on_linux` is the
 //! `scripts/check-crate-deps.test.mjs` case over the real workspace).
 #![cfg(target_os = "linux")]
@@ -8,6 +10,7 @@
 use std::io::Cursor;
 
 use fin_audio::testing::{analyse, signals};
+use fin_codecs::audio::testing::caf::{PacketTable, caf_aac};
 use fin_codecs::{
     AudioConfig, AudioEncoderConfig, AudioLimits, AudioReader, EncodedLength, EncodedPacket,
     open_audio_decoder, open_audio_encoder,
@@ -68,6 +71,7 @@ fn info(channels: u16) -> AudioTrackInfo {
         channels,
         priming: 0,
         padding: 0,
+        start: 0,
     }
 }
 
@@ -159,10 +163,10 @@ fn corr(a: &[f32], b: &[f32], lag: i64) -> f64 {
 #[test]
 fn aac_lc_round_trip() {
     // 1 kHz at −6 dBFS, 192 kb/s stereo (6E's template rate): level ±0.3 dB, the residual after
-    // aligning by `priming` (1,024) at most −20 dB.
+    // aligning by `priming` (1,600) at most −20 dB.
     let src = stereo_sine(1000.0, -6.0, RATE as usize);
     let enc = encode(&src, 2, 192_000);
-    assert_eq!(enc.len.priming, 1024);
+    assert_eq!(enc.len.priming, 1600);
     assert_eq!(enc.len.valid, RATE as u64);
     let CodecConfig::Aac { .. } = &enc.config else {
         panic!("an esds record")
@@ -215,6 +219,29 @@ fn aac_mono_round_trip() {
     assert!(level.abs() <= 0.3, "mono level {level:.3} dB");
 }
 
+/// The priming is the encoder's whole delay for broadband content too (6E Task 9): an impulse
+/// train decodes, aligned by `priming`, with every impulse at its input sample. (A 1 kHz sine
+/// repeats every 48 samples, so it cannot tell a delay of 576 from none.)
+#[test]
+fn aac_priming_is_the_whole_delay_for_impulses() {
+    let n = RATE as usize;
+    let src: Vec<f32> = (0..n)
+        .flat_map(|i| {
+            let v = if i % 4_800 == 2_000 { 0.5 } else { 0.0 };
+            [v, v]
+        })
+        .collect();
+    let enc = encode(&src, 2, 192_000);
+    let out = aligned(&enc, 2);
+    let left = channel(&out, 2, 0);
+    for (w, win) in left.chunks(4_800).enumerate() {
+        let peak = (0..win.len())
+            .max_by(|&a, &b| win[a].abs().total_cmp(&win[b].abs()))
+            .unwrap();
+        assert_eq!(peak, 2_000, "impulse {w}");
+    }
+}
+
 #[test]
 fn aac_gapless_lengths() {
     for n in [1usize, 1_023, 1_024, 1_025, 48_000, 48_001] {
@@ -226,7 +253,7 @@ fn aac_gapless_lengths() {
             padding,
         } = enc.len;
         assert_eq!(valid, n as u64, "valid is the samples sent");
-        assert_eq!(priming, 1024, "{n}");
+        assert_eq!(priming, 1600, "{n}");
         assert!(padding < FRAME, "{n}: {:?}", enc.len);
         let (all, _) = decode_all(&enc, 2);
         assert_eq!(
@@ -239,7 +266,7 @@ fn aac_gapless_lengths() {
         let a = d.info().audio.clone().unwrap();
         assert_eq!(
             (a.priming, a.padding),
-            (1024, padding),
+            (1600, padding),
             "{n}: the edit's media time and the demuxer's padding"
         );
         let (_, pcm, _) = read(bytes).unwrap();
@@ -291,6 +318,24 @@ fn he_aac_refused_with_plugin_fix() {
     }
     // Plain LC at the same rate opens.
     assert!(open_esds(&[0x11, 0x90]).is_ok());
+}
+
+/// Apple's HE-AAC M4A (`afconvert -d aach`: the entry at the 24 kHz core, the config signalling
+/// SBR at 48 kHz): the reader refuses it typed before any decode, as the decoder does.
+#[test]
+fn apple_he_aac_m4a_refused_with_plugin_fix() {
+    use fin_container::testing::apple::{AppleM4a, m4a, smpb};
+    let aach = [0x13, 0x10, 0x56, 0xE5, 0x98];
+    let mut spec = AppleM4a::new(&aach, 26, Some(&smpb(2112, 512, 24_000)));
+    spec.rate = 24_000;
+    let r = AudioReader::open(Cursor::new(m4a(&spec)), &AudioLimits::default());
+    let Err(e) = r else {
+        panic!("HE-AAC is refused")
+    };
+    assert_eq!(e.code, "CODEC_UNAVAILABLE");
+    assert_eq!(e.details["profile"], "he-aac");
+    assert_eq!(e.details["os"], "linux");
+    assert_eq!(e.details["fix"], "codecPlugin");
 }
 
 #[test]
@@ -410,5 +455,85 @@ fn aac_encoder_refuses_what_it_cannot_encode() {
         EncodePurpose::Proxy,
     ] {
         assert!(open_audio_encoder(&cfg(2, 192_000), p).is_ok(), "{p:?}");
+    }
+}
+
+/// A CAF of `enc` (its `esds` body less version and flags as the cookie), its `pakt` the
+/// encode's three counts.
+fn caf_of(enc: &Encoded, channels: u16) -> Vec<u8> {
+    let CodecConfig::Aac { esds } = &enc.config else {
+        panic!("an esds record")
+    };
+    let packets: Vec<Vec<u8>> = enc.packets.iter().map(|p| p.data.clone()).collect();
+    let table = PacketTable {
+        valid: enc.len.valid as i64,
+        priming: enc.len.priming as i32,
+        remainder: enc.len.padding as i32,
+    };
+    caf_aac(&packets, &esds[4..], RATE, channels, enc.frame_size, table)
+}
+
+/// AAC in CAF goes to the same decoder as AAC in MP4 and is trimmed by its `pakt`: exactly the
+/// samples sent, bit for bit what the same packets in MP4 read as (symphonia's CAF reader sets
+/// no packet trims, and its AAC decoder would ignore them).
+#[test]
+fn caf_aac_reads_like_mp4() {
+    for (channels, bitrate) in [(2u16, 192_000), (1, 96_000)] {
+        for n in [1usize, 1_023, 1_024, 1_025, 48_001] {
+            let src = match channels {
+                2 => stereo_sine(1000.0, -6.0, n),
+                _ => channel(&stereo_sine(1000.0, -6.0, n), 2, 0),
+            };
+            let enc = encode(&src, channels, bitrate);
+            let (r, pcm, layout) = read(caf_of(&enc, channels))
+                .unwrap_or_else(|e| panic!("{channels} ch, {n}: {e:?}"));
+            assert_eq!(r.info().codec, AudioCodec::Aac);
+            assert_eq!(r.info().priming, enc.len.priming, "{n}: the pakt's priming");
+            assert_eq!(
+                r.declared_frames(),
+                Some(n as u64),
+                "{n}: the stated length"
+            );
+            assert_eq!(layout.channels(), channels as usize);
+            assert_eq!(
+                pcm.len(),
+                n * channels as usize,
+                "{channels} ch, {n} frames"
+            );
+            let (_, mp4_pcm, mp4_layout) = read(mp4(&enc, channels)).unwrap();
+            assert_eq!(layout, mp4_layout);
+            assert!(
+                pcm.len() == mp4_pcm.len()
+                    && pcm
+                        .iter()
+                        .zip(&mp4_pcm)
+                        .all(|(a, b)| a.to_bits() == b.to_bits()),
+                "{channels} ch, {n}: as MP4 reads"
+            );
+        }
+    }
+}
+
+/// HE-AAC in CAF is refused at open as in MP4: `CODEC_UNAVAILABLE` with the codec plugin as the
+/// fix, never symphonia decoding the core alone.
+#[test]
+fn he_aac_in_caf_refused_with_plugin_fix() {
+    let packets = vec![vec![0x21; 300]; 4];
+    for asc in [
+        &[0x2B, 0x11, 0x88, 0x00][..],
+        &[0x13, 0x10, 0x56, 0xE5, 0x98],
+    ] {
+        // The `desc` and `pakt` count the 24 kHz core's 1,024 frames a packet.
+        let table = PacketTable {
+            valid: 3 * 1024,
+            priming: 1024,
+            remainder: 0,
+        };
+        let bytes = caf_aac(&packets, &esds(asc)[4..], 24_000, 2, 1024, table);
+        let e = read(bytes).expect_err("HE-AAC is refused");
+        assert_eq!(e.code, "CODEC_UNAVAILABLE", "{asc:02x?}: {e:?}");
+        assert_eq!(e.details["profile"], "he-aac");
+        assert_eq!(e.details["os"], "linux");
+        assert_eq!(e.details["fix"], "codecPlugin");
     }
 }

@@ -58,6 +58,7 @@ export async function cancelJob(e: Engine, id: string): Promise<JobView> {
 export async function pauseJobs(e: Engine, target: { readonly job: string } | { readonly all: true }): Promise<void> {
   if ("all" in target) {
     e.pausedAll = true;
+    e.d.store.engineState.setPausedAll(true);
     const waits: Promise<void>[] = [];
     for (const id of [...e.runs.keys()]) waits.push(pauseRunning(e, id));
     await Promise.all(waits);
@@ -83,19 +84,23 @@ async function pauseRunning(e: Engine, id: string): Promise<void> {
   await e.settled(id);
 }
 
-/** A paused run ended: the job is `paused`; the stopped run is not counted as an attempt. */
-export function pausedAfterRun(e: Engine, id: string): void {
+/** A paused run ended: the job is `paused`; the stopped run is not counted (`refund`: it spent an attempt). */
+export function pausedAfterRun(e: Engine, id: string, refund: boolean): void {
   const row = e.d.store.row(id);
   if (row === undefined) return;
   e.dropProgress(id);
-  e.publish({ type: "state", job: e.transition(id, "paused", { pausedFrom: "running", attempts: Math.max(0, row.attempts - 1), error: null }) });
+  const attempts = refund ? Math.max(0, row.attempts - 1) : row.attempts;
+  e.publish({ type: "state", job: e.transition(id, "paused", { pausedFrom: "running", attempts, error: null }) });
 }
 
 /** Resume: a paused job is `queued` again with its original `createdAt`; `{all}` also restarts dispatch. */
 export function resumeJobs(e: Engine, target: { readonly job: string } | { readonly all: true }): void {
   const ids = "all" in target ? e.d.store.paused().map((j) => j.id) : [target.job];
   if (!("all" in target) && e.d.store.row(target.job) === undefined) throw jobNotFound(target.job);
-  if ("all" in target) e.pausedAll = false;
+  if ("all" in target) {
+    e.pausedAll = false;
+    e.d.store.engineState.setPausedAll(false);
+  }
   for (const id of ids) {
     const row = e.d.store.row(id);
     const kind = row === undefined ? undefined : e.kinds.kind(row.kind);

@@ -2,6 +2,7 @@
 // `(version, flags hash, OS)`, as the launch plan (Task 4) reads it. Kept apart from `probe.ts`
 // so the launch plan does not depend on the probe's process code; `probe.ts` re-exports it.
 import type { CliModel } from "../catalogue/cli-models.ts";
+import type { SandboxProbe } from "./bash-sandbox.ts";
 
 /** The probe's settings canary (Decision 4): `outputStyle` in its settings, `output_style` in `initialize` and init. */
 export const CANARY_STYLE = "Explanatory";
@@ -31,11 +32,18 @@ export interface ProbeResult {
    */
   readonly restricted?: boolean;
   /**
-   * Windows only (Decision 21): the shell is the `finisher` SDK MCP server's `shell` tool, not
-   * the CLI's `Bash`. Off until Task 13 builds the brokered shell and sets it (owner Q2(a),
-   * 2026-11-12): Windows sessions run `direct` and use the CLI's own `Bash` until then.
+   * Claude Code's own Bash sandbox on this host for this flags hash (`bash-sandbox.ts`): whether
+   * `sandbox status` says it starts, and the confinement proof when one ran. Absent where the
+   * flags write no sandbox keys (the setting off, Windows, the CLI under Finisher's profile).
    */
-  readonly brokeredShell?: boolean;
+  readonly bashSandbox?: SandboxProbe;
+  /**
+   * The unsigned probe launched `--permission-mode auto` and its init said `default` (an unsigned
+   * CLI may not show auto mode): the first real instance's init completes it (7D Task 20 item 4,
+   * Decision 8's `initPending` pattern). TODO(7D Task 18): the unsigned and signed-in init's
+   * `permissionMode` under `--permission-mode auto`.
+   */
+  readonly autoPending?: true;
   /**
    * Step 2 is pending the first instance (Decision 8): `initialize` showed an account other than
    * exactly the unsigned one, so the probe sent no prompt; the first real instance's init must

@@ -1,6 +1,6 @@
 // Branch and history calls (plan 4B Task 18): which engine call serves each RPC, how a payload
 // becomes the engine's request JSON, and which records of a result are published to which hub.
-import type { BranchCreated, CommittedTx, HistoryResult, MergeReport, RecoverReport, ReviewPlan } from "@finisher/core-types";
+import type { BranchCreated, CommittedTx, DropManyReport, Generation, HistoryResult, MergeReport, RecoverReport, ReviewPlan } from "@finisher/core-types";
 import { blake3Hex, type Engine } from "@finisher/fin-node";
 import type { Hubs } from "./hubs.ts";
 
@@ -15,6 +15,8 @@ export type HistoryOp =
   | "cherryPick"
   | "revert"
   | "drop"
+  // Internal (#375): a review's drops in one store transaction; no RPC names it.
+  | "dropMany"
   | "recover"
   // A read (5E Decision 7): the change list a merge would make now. Under the commit lock like
   // the writes, so a review never plans against a write half made; it publishes nothing.
@@ -31,6 +33,7 @@ export interface HistoryResults {
   readonly cherryPick: HistoryResult;
   readonly revert: HistoryResult;
   readonly drop: CommittedTx;
+  readonly dropMany: DropManyReport;
   readonly recover: RecoverReport;
   readonly reviewPlan: ReviewPlan;
 }
@@ -51,6 +54,20 @@ export function requestJson(payload: object): string {
 /** A call's actor (`actorFor(principal, headers)`) as the engine's `metaJson`: its `log.commit` actor. */
 export function metaJson(meta: { readonly actor: object } | undefined): string | undefined {
   return meta === undefined ? undefined : JSON.stringify(meta);
+}
+
+/**
+ * A registry write's `metaJson`: the call's meta, and `generations: true`, so the engine answers
+ * `Written` (NODE-6): its usual answer with the generation of each branch it wrote on.
+ */
+export function writeMetaJson(meta: { readonly actor: object } | undefined): string {
+  return JSON.stringify({ ...meta, generations: true });
+}
+
+/** A write's answer as the engine gives it with `writeMetaJson`. */
+export interface Written<A> {
+  readonly result: A;
+  readonly generations: Readonly<Record<string, Generation>>;
 }
 
 /**
@@ -75,9 +92,10 @@ export function dropPayload<P extends { readonly argsHash?: string | undefined }
   return { ...payload, argsHash: `blake3:${blake3Hex(Buffer.from(JSON.stringify(args)))}` };
 }
 
-export function callEngine(engine: Engine, op: HistoryOp, payload: object, meta?: string): Promise<string> {
-  if (op === "reviewPlan") return engine.reviewPlan(requestJson(payload));
-  return engine[op](requestJson(payload), meta);
+/** A history call; resolves to `Written` JSON (`reviewPlan`, a read, with no generations). */
+export async function callEngine(engine: Engine, op: HistoryOp, payload: object, meta: { readonly actor: object } | undefined): Promise<string> {
+  if (op === "reviewPlan") return `{"result":${await engine.reviewPlan(requestJson(payload))},"generations":{}}`;
+  return engine[op](requestJson(payload), writeMetaJson(meta));
 }
 
 const isRecord = (v: unknown): v is CommittedTx =>
@@ -85,8 +103,8 @@ const isRecord = (v: unknown): v is CommittedTx =>
 
 /**
  * Every record a result wrote: the bare `CommittedTx` (`branch.set`, `history.checkpoint`), a
- * `BranchCreated`'s `record`, or the `committed` list of a `HistoryResult`, `MergeReport` or
- * `RecoverReport`.
+ * `BranchCreated`'s `record`, or the `committed` list of a `HistoryResult`, `MergeReport`,
+ * `DropManyReport` or `RecoverReport`.
  */
 export function committedOf(result: unknown): ReadonlyArray<CommittedTx> {
   if (isRecord(result)) return [result];
@@ -97,14 +115,25 @@ export function committedOf(result: unknown): ReadonlyArray<CommittedTx> {
 }
 
 /**
- * Publishes a result's records, each to its own branch's hub, in rev order (a recovery writes
- * `branch` records on several parents and copies on the new branches; per branch the order is
- * what matters). A dry run wrote nothing: the result says so (`dryRun`), or, for a bare
- * record, the request did.
+ * Publishes a write's records, each to its own branch's hub with that branch's generation
+ * (NODE-6), in rev order (a recovery writes `branch` records on several parents and copies on
+ * the new branches; per branch the order is what matters), and hands each to `onPublished` (the
+ * registry's `onCommitted`: a merge's or cherry-pick's records get proxies and pcm48 as a
+ * commit's do, NODE-4). A dry run wrote nothing: the result says so (`dryRun`), or, for a bare
+ * record, the request did. Resolves to the write's own answer.
  */
-export function publishResult(hubs: Hubs, projectId: string, result: unknown, requestedDry: boolean): void {
+export function publishResult<A>(
+  hubs: Hubs,
+  projectId: string,
+  written: Written<A>,
+  requestedDry: boolean,
+  onPublished?: (committed: CommittedTx) => void,
+): A {
+  const { result, generations } = written;
   const dry = (result as { dryRun?: unknown } | null)?.dryRun;
-  if (dry === true || (dry === undefined && requestedDry)) return;
+  if (dry === true || (dry === undefined && requestedDry)) return result;
   const records = [...committedOf(result)].sort((a, b) => a.rev - b.rev);
-  for (const c of records) hubs.publishTx(projectId, c);
+  for (const c of records) hubs.publishTx(projectId, c, Object.hasOwn(generations, c.tx.branch) ? generations[c.tx.branch] : undefined);
+  for (const c of records) onPublished?.(c);
+  return result;
 }

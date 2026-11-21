@@ -14,6 +14,7 @@ import { data, type Engine } from "./engine.ts";
 import { sweep, sweepLeftovers } from "./files.ts";
 import { awaitFiber } from "./hooks.ts";
 import type { KindSpec } from "./kinds.ts";
+import { memoOf } from "./retry.ts";
 import type { JobRow, JobStore } from "./store.ts";
 
 export const RETENTION_EVERY_MS = 60 * 60_000;
@@ -21,6 +22,12 @@ export const RETENTION_EVERY_MS = 60 * 60_000;
 export const CLOSE_GRACE_MS = 2000;
 const SHUTDOWN_GRACE_MS = 2000;
 const CRASH_WAIT_MS = 5000;
+/**
+ * How long after a start a queued row whose kind is not registered waits for it (a plugin's
+ * kind registered late) before it fails `JOB_KIND_UNKNOWN` (readiness audit CTRL-J6). Counted
+ * from the start, on the engine's clock.
+ */
+export const UNKNOWN_KIND_GRACE_MS = 5 * 60_000;
 
 /** A batch kind's items not yet acknowledged in `job_items`. */
 function itemsLeft(store: JobStore, row: JobRow, kind: KindSpec): ReadonlyArray<string> | undefined {
@@ -37,24 +44,28 @@ export function isResumable(store: JobStore, row: JobRow, kind: KindSpec): boole
 }
 
 /**
- * A `running` row in `phase: run` whose run is over without an outcome: `interrupted`; back to
- * `queued` when resumable with attempts left, else it stays `interrupted` with
- * `JOB_INTERRUPTED`. After a crash (`graceful` false: the next start found the row) the
- * interrupted run counts as an attempt; after a graceful `close` it does not, as for a pause
- * (9b review L6, owner decision).
+ * A `running` row in `phase: run` whose run is over without an outcome: straight back to
+ * `queued` when resumable with attempts left, else `interrupted` with
+ * `JOB_INTERRUPTED`. After a crash (`graceful` undefined: the next start found the row) the
+ * interrupted run counts as an attempt: an isolation run, whose dispatch counted none
+ * (readiness audit CTRL-J7), is counted now (audit-p review B1), so crashes under isolation
+ * end too. After a graceful `close` it does not, as for a pause (9b review L6, owner
+ * decision): `graceful.refund` is what the stopped run spent, nothing for an isolation run.
  */
-export async function interruptRow(e: Engine, row: JobRow, kind: KindSpec | undefined, graceful = false): Promise<void> {
+export async function interruptRow(e: Engine, row: JobRow, kind: KindSpec | undefined, graceful?: { readonly refund: boolean }): Promise<void> {
   const error = data(finError("JOB_INTERRUPTED", "the job was interrupted by a server stop", {}, "submit it again"));
-  const attempts = graceful ? Math.max(0, row.attempts - 1) : row.attempts;
+  const isolationRun = memoOf(row).isolation !== undefined;
+  const attempts = graceful === undefined ? row.attempts + (isolationRun ? 1 : 0) : graceful.refund ? Math.max(0, row.attempts - 1) : row.attempts;
   if (kind !== undefined && attempts < row.maxAttempts && isResumable(e.d.store, row, kind)) {
-    e.transition(row.id, "interrupted", { error, attempts });
-    const view = e.transition(row.id, "queued", { error: null });
+    // `running → queued` in one write: a crash between an `interrupted` write and a `queued`
+    // one would leave the row terminal, never announced nor resumed (readiness audit CTRL-J5).
+    const view = e.transition(row.id, "queued", { error: null, attempts });
     e.dropProgress(row.id);
     e.publish({ type: "state", job: view });
     if (!e.closing) e.enqueue(view, kind);
     return;
   }
-  await e.end(row.id, "interrupted", { error });
+  await e.end(row.id, "interrupted", { error, attempts });
 }
 
 /** Start-up recovery (Decision 28) and the first retention pass. */
@@ -77,15 +88,34 @@ export async function recover(e: Engine): Promise<void> {
     }
     await interruptRow(e, row, kind);
   }
+  let unknown = 0;
   for (const j of store.queued()) {
     const kind = e.kinds.kind(j.kind);
     if (kind === undefined) {
-      log("warning", `job ${j.id}: its kind ${j.kind} is not registered; it stays queued`);
+      unknown++;
+      log("warning", `job ${j.id}: its kind ${j.kind} is not registered; it fails in ${UNKNOWN_KIND_GRACE_MS / 1000} s unless the kind registers`);
       continue;
     }
     e.enqueue(j, kind);
   }
+  if (unknown > 0) e.stopKindGrace = e.d.timers.after(UNKNOWN_KIND_GRACE_MS, () => settleUnknownKinds(e));
   retention(e, false);
+}
+
+/**
+ * `UNKNOWN_KIND_GRACE_MS` after the start: each queued row the engine never indexed is queued
+ * now when its kind has registered since, else fails `JOB_KIND_UNKNOWN`.
+ */
+function settleUnknownKinds(e: Engine): void {
+  e.stopKindGrace = undefined;
+  if (e.closing || e.crashed) return;
+  for (const j of e.d.store.queued()) {
+    if (e.resources.has(j.id)) continue; // indexed (or held) already
+    const kind = e.kinds.kind(j.kind);
+    if (kind !== undefined) e.enqueue(j, kind);
+    else e.track(e.end(j.id, "failed", { error: data(finError("JOB_KIND_UNKNOWN", `no kind ${j.kind}`, { kind: j.kind })) }));
+  }
+  e.pump();
 }
 
 /**
@@ -113,6 +143,8 @@ function retention(e: Engine, leftovers: boolean): void {
 function stopTimers(e: Engine): void {
   e.closing = true;
   e.stopRetention?.();
+  e.stopKindGrace?.();
+  e.held.stop();
   e.cancelWake();
 }
 

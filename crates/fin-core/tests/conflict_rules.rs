@@ -602,8 +602,30 @@ fn every_op_has_a_footprint() {
             .into(),
             vec![],
         ),
+        (
+            lib.clone(),
+            fin_core::AssetUpdate {
+                id: "a1".into(),
+                kind: fin_core::AssetKind::Media,
+                path: "/media/v2.mov".into(),
+                fingerprint: "fp2".into(),
+                duration: lib.assets["a1"].duration,
+                video: lib.assets["a1"].video.clone(),
+                audio: lib.assets["a1"].audio.clone(),
+                image: None,
+                lottie: None,
+                font: None,
+                lut: None,
+                pins: std::collections::BTreeMap::new(),
+            }
+            .into(),
+            vec![],
+        ),
     ];
-    let styles_fonts = styles_and_fonts(&p).into_iter().chain(caption_edits(&p));
+    let styles_fonts = styles_and_fonts(&p)
+        .into_iter()
+        .chain(caption_edits(&p))
+        .chain(mask_ops(&p));
     let mut seen = BTreeSet::new();
     for (at, op, tracks) in cases
         .into_iter()
@@ -754,6 +776,14 @@ fn every_op_has_a_footprint() {
                     ]
                     && f.uses.is_empty()
             }
+            Op::AssetUpdate(u) => {
+                let params = ["path", "fingerprint", "duration", "video", "audio"];
+                f.touches
+                    == params
+                        .map(|p| (u.id.clone(), Touch::Param(p.into())))
+                        .to_vec()
+                    && f.uses.is_empty()
+            }
             Op::ParamSet(s) => f.touches == [(s.item.clone(), Touch::Param(s.path.clone()))],
             Op::EffectAdd(a) => {
                 f.creates == [format!("c2/{}", a.id)]
@@ -857,6 +887,11 @@ fn every_op_has_a_footprint() {
                 f.touches == [(s.item.clone(), Touch::Param("caption.style".into()))]
                     && f.uses.is_empty()
             }
+            // The item's mask group and each of its params (plan 6D Task 5).
+            Op::MaskSet(s) => {
+                f.touches == mask_touches(&s.item) && f.uses == [s.mask.matte.clone()]
+            }
+            Op::MaskRemove(r) => f.touches == mask_touches(&r.item) && f.uses.is_empty(),
         };
         assert!(want, "{}: {f:?}", op.name());
         assert!(
@@ -864,7 +899,51 @@ fn every_op_has_a_footprint() {
             "{f:?}"
         );
     }
-    assert_eq!(seen.len(), 51);
+    assert_eq!(seen.len(), 54);
+}
+
+/// What a mask op touches on `item`: its `mask` group, then each mask path.
+fn mask_touches(item: &str) -> Vec<(String, Touch)> {
+    [
+        "mask",
+        "mask.matte",
+        "mask.feather",
+        "mask.choke",
+        "mask.invert",
+    ]
+    .into_iter()
+    .map(|p| (item.to_string(), Touch::Param(p.into())))
+    .collect()
+}
+
+/// `mask.set` and `mask.remove` (plan 6D Task 5) on `c2`, with matte `a2`; both on `t1`.
+fn mask_ops(p: &Project) -> Vec<(Project, Op, Vec<&'static str>)> {
+    let matte = fin_core::AssetAdd {
+        kind: fin_core::AssetKind::Matte,
+        ..fin_core::AssetAdd::media(
+            "$m",
+            "/m/matte.mp4",
+            secs(10),
+            Some(fin_core::VideoInfo::coded(1920, 1080, secs(30))),
+            None,
+            "fp-m",
+        )
+    };
+    let set: Op = fin_core::MaskSet {
+        item: "c2".into(),
+        mask: fin_core::Mask {
+            matte: "a2".into(),
+            feather: 0.0,
+            choke: 0.0,
+            invert: false,
+        },
+        keyframes: Default::default(),
+    }
+    .into();
+    let with_matte = apply(p, vec![matte.into()]).project;
+    let masked = apply(&with_matte, vec![set.clone()]).project;
+    let remove: Op = fin_core::MaskRemove { item: "c2".into() }.into();
+    vec![(with_matte, set, vec!["t1"]), (masked, remove, vec!["t1"])]
 }
 
 /// The style and font ops (plan 4C Task 18), each at a project where it applies; none is on

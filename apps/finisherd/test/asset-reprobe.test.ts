@@ -93,10 +93,10 @@ describe("asset.reprobe", () => {
     const want = { width: 320, height: 180, rate: "25", display: { width: 180, height: 320 }, rotation: 90, pixelAspect: "1" };
     expect(r.video).toEqual(want);
     expect((await asset("a1")).video).toEqual(want);
-    // One record, of the one op, at the current schema (6: the audio effect kinds).
+    // One record, of the one op, at the current schema (8: the asset.update bump).
     const records = JSON.parse(await engine.opsSince("main", r0)) as { tx: { schemaVersion: number; ops: { op: string }[] } }[];
     expect(records).toHaveLength(1);
-    expect(records[0]!.tx.schemaVersion).toBe(6);
+    expect(records[0]!.tx.schemaVersion).toBe(8);
     expect(records[0]!.tx.ops.map((o) => o.op)).toEqual(["asset.reprobe"]);
   }, 60_000);
 
@@ -109,6 +109,26 @@ describe("asset.reprobe", () => {
     const again = (await run({ deep: true })) as { rev: number; txId: string; video: unknown };
     expect(again).toMatchObject({ rev: first.rev, txId: "01reprobe0000000000000001", video: first.video });
     expect(jobs.submitted).toHaveLength(1);
+    expect(await rev()).toBe(first.rev);
+  }, 60_000);
+
+  test("another author's key is IDEM_KEY_REUSED naming both authors, not their answer (D3, #305)", async () => {
+    const { rev, run, fail } = await setup();
+    const first = (await run({ author: "ann" })) as { rev: number };
+    const e = await fail({ author: "bob", txId: "01reprobe0000000000000001" });
+    expect(e.code).toBe("IDEM_KEY_REUSED");
+    expect(e.details).toMatchObject({ txId: "01reprobe0000000000000001", author: "ann", requestedAuthor: "bob" });
+    expect(await rev()).toBe(first.rev);
+    // Its own author: the answer from the log.
+    expect(await run({ author: "ann" })).toMatchObject({ rev: first.rev });
+  }, 60_000);
+
+  test("the key's branch: the same key on another branch is IDEM_KEY_REUSED (D3, #340)", async () => {
+    const { rev, run, fail } = await setup();
+    const first = (await run()) as { rev: number };
+    const e = await fail({ branch: "other", txId: "01reprobe0000000000000001" });
+    expect(e.code).toBe("IDEM_KEY_REUSED");
+    expect(e.details).toMatchObject({ txId: "01reprobe0000000000000001", branch: "main", requestedBranch: "other" });
     expect(await rev()).toBe(first.rev);
   }, 60_000);
 

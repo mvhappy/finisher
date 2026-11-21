@@ -4,7 +4,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSyn
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { TEST_NATIVE_DIR } from "./fixture.mjs";
+import { testHooksFinNode } from "./fixture.mjs";
 import { ROOT, finRaw } from "./lib.mjs";
 
 /** `fin diagnostics export [args]` as entries; throws on a non-zero exit. */
@@ -90,8 +90,7 @@ export function leaks(files, needles) {
  * live server's journal is never opened twice. Returns `{ idRef(raw), close() }`.
  */
 export async function keyer(serverData, scratch) {
-  process.env.FIN_NODE_BINARY_DIR = TEST_NATIVE_DIR;
-  const { Journal } = await import(pathToFileURL(join(ROOT, "packages", "fin-node", "index.js")).href);
+  const { Journal } = await testHooksFinNode();
   mkdirSync(join(scratch, "events"), { recursive: true, mode: 0o700 });
   copyFileSync(join(serverData, "events", "key"), join(scratch, "events", "key"));
   const j = Journal.open(scratch, JSON.stringify({ diagnostics: "on" }), hostname());

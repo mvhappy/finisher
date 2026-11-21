@@ -11,9 +11,11 @@ import { fileURLToPath } from "node:url";
 import type { FinError, JobView, Principal } from "@finisher/contracts";
 import { defaultScopes } from "@finisher/contracts";
 import type { CommittedTx, PluginCommandList, PluginCommandRunResult } from "@finisher/core-types";
+import { SCHEMA_VERSION } from "@finisher/core-types";
 import { Effect, Exit, Fiber } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
 import { commandsOf } from "../src/agent/command-of.ts";
+import { commandRunOf } from "../src/plugins/host/command-journal.ts";
 import { keyTmpDir } from "../src/plugins/host/keys.ts";
 import { LOCAL } from "../src/principal.ts";
 import { addAsset, insert, tx } from "./support/ndjson-client.ts";
@@ -130,6 +132,8 @@ describe("plugin commands", () => {
     r.as(mcp());
     const head = await r.head();
     expect(errorOf(await r.runCommand("edit", { out: txOut([insert(10, 5)]) }))).toMatchObject({ code: "BRANCH_PROTECTED", details: { tag: "tx.commit", branch: "main" } });
+    // A transaction with no ops is refused alike (spec 8 §24.4: only the write is skipped).
+    expect(errorOf(await r.runCommand("edit", { out: txOut([]) }))).toMatchObject({ code: "BRANCH_PROTECTED", details: { tag: "tx.commit", branch: "main" } });
     expect(await r.head()).toBe(head);
     // A person keeps `branch.protected`: the same command commits.
     r.as(LOCAL);
@@ -185,6 +189,30 @@ describe("plugin commands", () => {
     expect(r.runs.at(-1)).toMatchObject({ outcome: "conflict" });
   });
 
+  test("ops_carry_the_plugins_model_schema: older identity schemas commit, a newer one is SCHEMA_VERSION (PLUG-1)", async () => {
+    const r = await rig();
+    const at = (schemaVersion: number, start: number): string => JSON.stringify({ kind: "tx", ops: [insert(start, 1)], schemaVersion });
+    expect(value(await r.runCommand("edit", { out: at(SCHEMA_VERSION, 5) }))).toMatchObject({ outcome: "accepted" });
+    // A plugin built against schema 6 (whose step up is an identity for client ops) is read as such.
+    expect(value(await r.runCommand("edit", { out: at(6, 6) }))).toMatchObject({ outcome: "accepted" });
+    const head = await r.head();
+    const newer = errorOf(await r.runCommand("edit", { out: at(SCHEMA_VERSION + 1, 7) }));
+    expect(newer?.code).toBe("PLUGIN_TX_INVALID");
+    expect((newer?.details as { problems: Array<{ code: string; details: unknown }> }).problems[0]).toMatchObject({ code: "SCHEMA_VERSION", details: { expected: SCHEMA_VERSION, actual: SCHEMA_VERSION + 1 } });
+    // A plugin at a newer schema whose ops this host cannot even decode (a new op, or a new
+    // value in a known one) gets the same answer, not PLUGIN_PROTOCOL.
+    for (const op of [{ op: "hologram.add", id: "$h" }, { op: "item.delete", item: "c1", mode: "warp" }]) {
+      const e = errorOf(await r.runCommand("edit", { out: JSON.stringify({ kind: "tx", ops: [op], schemaVersion: SCHEMA_VERSION + 1 }) }));
+      expect(e?.code).toBe("PLUGIN_TX_INVALID");
+      const problem = (e?.details as { problems: Array<{ code: string; details: unknown; fix?: string }> }).problems[0];
+      expect(problem).toMatchObject({ code: "SCHEMA_VERSION", details: { expected: SCHEMA_VERSION, actual: SCHEMA_VERSION + 1 } });
+      expect(problem?.fix).toMatch(/rebuild/);
+    }
+    // Schema 1 predates plugins and its step up is not an identity.
+    expect((errorOf(await r.runCommand("edit", { out: at(1, 8) }))?.details as { problems: Array<{ code: string }> }).problems[0]?.code).toBe("SCHEMA_VERSION");
+    expect(await r.head()).toBe(head);
+  });
+
   test("invalid_ops_are_plugin_tx_invalid (and an undecodable result is PLUGIN_PROTOCOL)", async () => {
     const r = await rig();
     const head = await r.head();
@@ -193,8 +221,12 @@ describe("plugin commands", () => {
     expect((bad?.details as { problems: Array<{ code: string }> }).problems[0]?.code).toBeTruthy();
     expect(errorOf(await r.runCommand("edit", { out: '{"kind":"tx","ops":[{"op":"no.such"}]}' }))?.code).toBe("PLUGIN_PROTOCOL");
     expect(errorOf(await r.runCommand("edit", { out: '{"nonsense":true}' }))?.code).toBe("PLUGIN_PROTOCOL");
+    // A key fin-core would ignore (a typo) is refused, not dropped (CORE-2).
+    const typo = errorOf(await r.runCommand("edit", { out: txOut([{ op: "clip.delete", clip: "c1", clipp: "c2" }]) }));
+    expect(typo?.code).toBe("PLUGIN_TX_INVALID");
+    expect((typo?.details as { problems: Array<{ code: string; details: { path: string } }> }).problems[0]).toMatchObject({ code: "INVALID_OP", details: { path: "/ops/0/clipp" } });
     expect(await r.head()).toBe(head);
-    expect(r.runs.map((x) => x.code)).toEqual(["PLUGIN_TX_INVALID", "PLUGIN_PROTOCOL", "PLUGIN_PROTOCOL"]);
+    expect(r.runs.map((x) => x.code)).toEqual(["PLUGIN_TX_INVALID", "PLUGIN_PROTOCOL", "PLUGIN_PROTOCOL", "PLUGIN_TX_INVALID"]);
     // A failed run lets its snapshot go.
     expect(r.host.calls.heldSnapshots()).toBe(0);
   });
@@ -250,6 +282,40 @@ describe("plugin commands", () => {
     r.as(LOCAL);
     expect(errorOf(await r.runCommand("edit", { out: txOut([{ op: "clip.delete", clip: "c99" }]) }, { dryRun: true }))?.code).toBe("PLUGIN_TX_INVALID");
     expect(await r.head()).toBe(head);
+  });
+
+  test("empty_tx_is_a_no_op: a transaction with no ops succeeds, commits nothing and claims no commit (spec 8 §24.4)", async () => {
+    const r = await rig();
+    const head = await r.head();
+    const log = () => Effect.runPromise(r.projects.historyLog(r.projectId, "main", undefined, 100));
+    const before = await log();
+    // Not `INVALID_OP {field: ops}`: the revision the plugin saw, no `txId`, nothing proposed.
+    expect(value(await r.runCommand("edit", { out: txOut([]) }))).toEqual({ outcome: "data", rev: head, ops: [] });
+    expect(await r.head()).toBe(head);
+    expect(await log()).toEqual(before);
+    // The run's event claims no commit (outcome `data`, no `txId`, no op counts), nor does its
+    // journal entry (`plugin.command` `data`, not `accepted`).
+    const ran = r.runs.at(-1)!;
+    expect(ran).toMatchObject({ outcome: "data", dryRun: false, ops: {} });
+    expect(ran.txId).toBeUndefined();
+    const entry = commandRunOf(ran);
+    expect(entry.outcome).toBe("data");
+    expect(entry).not.toHaveProperty("txId");
+    expect(entry).not.toHaveProperty("ops");
+    // A dry run of it answers the same, as a dry run.
+    expect(value(await r.runCommand("edit", { out: txOut([]) }, { dryRun: true }))).toEqual({ outcome: "data", dryRun: true, rev: head, ops: [] });
+    // Every check of the commit still applies, only the write is skipped: a credential limited
+    // to another branch is refused as for any transaction, dry run or not.
+    r.as(mcp({ branches: ["feature"] }));
+    expect(errorOf(await r.runCommand("edit", { out: txOut([]) }))?.code).toBe("BRANCH_NOT_ALLOWED");
+    expect(errorOf(await r.runCommand("edit", { out: txOut([]) }, { dryRun: true }))?.code).toBe("BRANCH_NOT_ALLOWED");
+    expect(r.runs.at(-1)).toMatchObject({ outcome: "error", code: "BRANCH_NOT_ALLOWED" });
+    // The rule is the plugin command's only: a client's own empty `tx.commit` is still refused.
+    r.as(LOCAL);
+    expect(errorOf(await r.call("tx.commit", { projectId: r.projectId, tx: tx("t-empty", head, []) }))).toMatchObject({ code: "INVALID_OP", details: { field: "ops" } });
+    expect(await r.head()).toBe(head);
+    expect(await log()).toEqual(before);
+    expect(r.host.calls.heldSnapshots()).toBe(0);
   });
 
   test("timeout_at_declared_limit", async () => {

@@ -6,6 +6,7 @@ import { blake3Hex } from "@finisher/fin-node";
 import { finError } from "../../errors.ts";
 import type { ToolCall, ToolExecutor, ToolOutcome } from "../runtime-deps.ts";
 import { type FinIndex, finIndex, PROJECT_DIR_ENV, runFinTool } from "./fin-tool.ts";
+import { causeOf, pathFree } from "./path-free.ts";
 import type { ToolDef } from "./request.ts";
 import { WORKSPACE_TOOLS, type WorkspaceToolName, workspaceTool } from "./workspace-tools.ts";
 
@@ -70,9 +71,10 @@ export const TOOL_NAMES: ReadonlySet<string> = new Set(TOOL_DEFS.map((t) => t.na
 
 /**
  * Whether a call changes something, so runs alone and in order (spec §4.4): `workspace_write`,
- * and a `fin` command the index marks as a write, does not know or cannot read. `--dry-run`
- * makes a read only as a flag (`FinIndex.parse`: not a value, not after `--`). Reads may run
- * in parallel.
+ * and a `fin` command the index marks as mutating (the registry's `mutates`, not `write`: job
+ * cancel or render change things without a project write, CLI-4), does not know or cannot
+ * read. `--dry-run` makes a project write a read, only as a flag (`FinIndex.parse`: not a
+ * value, not after `--`). Reads may run in parallel.
  */
 export function isWrite(tool: string, input: unknown, index: FinIndex | undefined): boolean {
   if (tool === "workspace_read" || tool === "workspace_list") return false;
@@ -87,7 +89,8 @@ export function isWrite(tool: string, input: unknown, index: FinIndex | undefine
     return true;
   }
   if (parsed.command === undefined) return argv.length > 0;
-  return parsed.command.write && !parsed.dryRun;
+  const c = parsed.command;
+  return (c.mutates ?? c.write) && !(c.write && parsed.dryRun);
 }
 
 export interface BuiltinToolsDeps {
@@ -123,11 +126,14 @@ function abortable<A>(start: () => Promise<A>, signal: AbortSignal): Promise<A> 
 /**
  * The executor the runtime runs the built-in loop's calls with (`RuntimeDeps.tools.builtin`). It
  * honours the call's abort signal: `fin` is killed with its process tree (`runFinTool`), and
- * every call answers `SESSION_INTERRUPTED` at once.
+ * every call answers `SESSION_INTERRUPTED` at once. An error that is not a `FinError` reaches the
+ * model by its code only (`pathFree`: its message names host paths).
  */
 export function builtinTools(deps: BuiltinToolsDeps): ToolExecutor {
   return {
-    run: (call: ToolCall, signal: AbortSignal) => abortable(() => runOne(deps, call, signal), signal),
+    run: (call: ToolCall, signal: AbortSignal) => abortable(() => runOne(deps, call, signal), signal).catch((e: unknown) => {
+      throw pathFree(call.tool, e);
+    }),
   };
 }
 
@@ -142,7 +148,8 @@ async function runOne(deps: BuiltinToolsDeps, call: ToolCall, signal: AbortSigna
     // Fail closed: a call is never run without the index its paths are checked with (a failed
     // `fin schema commands` is tried again by the next call).
     const index = await finIndex(deps.finPath).catch((e: unknown) => {
-      throw finError("PROVIDER_UNAVAILABLE", `the fin tool cannot read fin's command index: ${e instanceof Error ? e.message : String(e)}`, { finPath: deps.finPath }, "check agents.finPath");
+      // The model sees this: its cause by code, never the message (it names `fin`'s host path).
+      throw finError("PROVIDER_UNAVAILABLE", "the fin tool cannot read fin's command index", causeOf(e), "check agents.finPath");
     });
     // The project folder `fin` trusts comes from the runtime, never from the call.
     const env: Record<string, string> = { ...call.env };

@@ -104,8 +104,10 @@ interface Client {
   /** Requests sent and not yet answered (their `Exit` not written). */
   readonly open: Set<string>;
   closing: boolean;
-  /** Run once the next reply has been written (`Link.afterReply`). */
+  /** Run once the next reply has been written (`Link.afterReply` without a request id). */
   readonly after: Array<() => void>;
+  /** Run once the reply to that request has been written (`Link.afterReply(f, requestId)`). */
+  readonly afterById: Map<string, Array<() => void>>;
 }
 
 export interface FinProtocolOptions {
@@ -201,11 +203,13 @@ export const makeFinProtocol = <R extends Rpc.Any>(group: RpcGroup.RpcGroup<R>, 
           open: new Set(),
           closing: false,
           after: [],
+          afterById: new Map(),
         };
         const close = () => Deferred.doneUnsafe(closed, Exit.void);
         // A WebSocket carries its ticket's principal (`upgrade.ts`); a socket starts anonymous.
         const ticketed = Option.getOrUndefined(yield* Effect.serviceOption(UpgradePrincipal));
-        // A pipe connection carries its client's pid and token SID (`pipe.ts`).
+        // A local connection carries its peer: a pipe client's pid and token SID (`pipe.ts`), a
+        // Unix socket client's pid (`transport.ts`), each with its start pinned at accept (AM-Q6).
         const peer = Option.getOrUndefined(yield* Effect.serviceOption(ConnectionPeer));
         clients.set(clientId, client);
         connections.attach(clientId, {
@@ -213,7 +217,12 @@ export const makeFinProtocol = <R extends Rpc.Any>(group: RpcGroup.RpcGroup<R>, 
           closeAfterReply: () => {
             client.closing = true;
           },
-          afterReply: (f) => void client.after.push(f),
+          afterReply: (f, requestId) => {
+            if (requestId === undefined) return void client.after.push(f);
+            const list = client.afterById.get(requestId) ?? [];
+            list.push(f);
+            client.afterById.set(requestId, list);
+          },
           terminate: (error) =>
             Effect.runFork(
               Effect.ensuring(
@@ -272,8 +281,10 @@ export const makeFinProtocol = <R extends Rpc.Any>(group: RpcGroup.RpcGroup<R>, 
           const client = clients.get(clientId);
           if (client === undefined) return Effect.void;
           if (response._tag !== "Exit") return client.write(response);
-          client.open.delete(String(response.requestId));
-          const after = client.after.splice(0);
+          const id = String(response.requestId);
+          client.open.delete(id);
+          const after = [...client.after.splice(0), ...(client.afterById.get(id) ?? [])];
+          client.afterById.delete(id);
           const written = client.write(response);
           const sent = after.length === 0 ? written : Effect.ensuring(written, Effect.sync(() => after.forEach((f) => f())));
           return client.closing ? Effect.ensuring(sent, Effect.sync(() => Deferred.doneUnsafe(client.closed, Exit.void))) : sent;

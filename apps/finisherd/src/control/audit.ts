@@ -6,7 +6,7 @@
 //
 // - `append` never throws: a failed write is logged to stderr and counted (`failures()`,
 //   reported by `server.status`); the request it records still gets its answer.
-// - `auth.fail` rows aggregate per `(credentialKind, remote)` and `auth.denied` rows per
+// - `auth.fail` rows aggregate per `(credentialKind, code, reason, remote)` and `auth.denied` rows per
 //   `(principal, code, rpc)`, per minute, into one row with a `count`, so a flood of
 //   connections or refused requests cannot flood the log (review of Task 5, M5).
 // - Retention: 180 days or 100,000 rows, swept at start and hourly (`layerAudit`), in batches
@@ -304,9 +304,11 @@ function failKey(e: AuditInput): string {
     const card = typeof approval === "string" ? `|${approval}` : "";
     return `${e.kind}|${e.principal.kind}:${e.principal.id}|${e.code ?? ""}|${typeof rpc === "string" ? rpc : ""}${card}`;
   }
-  // `auth.fail`: per credential kind and remote address (5B Decision 13; 5A's rows name none).
-  const address = (e.details as { address?: unknown } | undefined)?.address;
-  return `${e.kind}|${e.credentialKind ?? ""}|${typeof address === "string" ? address : ""}`;
+  // `auth.fail`: per credential kind, code, closed reason word and remote address (5B Decision
+  // 13; 5A's rows name none), so a revoked or expired credential's failure never folds into an
+  // unrelated one's row (CTRL-8). Codes and reasons are closed sets: the rows stay bounded.
+  const { address, reason } = (e.details ?? {}) as { address?: unknown; reason?: unknown };
+  return `${e.kind}|${e.credentialKind ?? ""}|${e.code ?? ""}|${typeof reason === "string" ? reason : ""}|${typeof address === "string" ? address : ""}`;
 }
 
 export class AuditTag extends Context.Service<AuditTag, Audit>()("finisherd/Audit") {}

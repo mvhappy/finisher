@@ -15,7 +15,7 @@
     "crossfade-0.0": "f3d83619726ddb244751f6cf8fef93e377c8737877cac9a77c6ee097b53a8613",
     "crossfade-0.5": "5806d10ea5be0590f6b7e712182ad0aa03f3e15aa1fc7d77868dc0d1647702ab",
     "crossfade-1.0": "ddf5d6db4a138cae913ae6f2fd680bd83f469914c1e22602eb768e3ea60066ca",
-    "crossfade-equal-power": "5806d10ea5be0590f6b7e712182ad0aa03f3e15aa1fc7d77868dc0d1647702ab",
+    "crossfade-equal-power": "020c8efca37c86eb099945a290342c9425ed6930865987f9e38b85fe5beae06f",
     "dissolve-0.0": "f3d83619726ddb244751f6cf8fef93e377c8737877cac9a77c6ee097b53a8613",
     "dissolve-0.5": "f2cb7791918b7829d6de328b6852ff97c4130aadd6160cc4f8b3dd4885b53bd7",
     "dissolve-1.0": "ddf5d6db4a138cae913ae6f2fd680bd83f469914c1e22602eb768e3ea60066ca",
@@ -41,5 +41,5 @@
     "skips-non-clip-and-effects": "f3d83619726ddb244751f6cf8fef93e377c8737877cac9a77c6ee097b53a8613",
     "two-tracks": "b1f7823c2382756114c052707040c286669e7fa966ceceaeb9eafc7cf04d2126"
   },
-  "renderVersion": 2
+  "renderVersion": 4
 }

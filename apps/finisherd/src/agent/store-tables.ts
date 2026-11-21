@@ -286,6 +286,7 @@ export class DbLedger implements LedgerStore {
     this.#cs = cs;
     this.#carves = new DbCarves(cs);
     this.#s = prepare(cs, {
+      status: "SELECT status FROM sessions WHERE id = ?",
       clearReserved: "UPDATE budgets SET reserved = 0 WHERE reserved != 0",
       clearDailyReserved: "UPDATE budget_days SET reserved = 0 WHERE reserved != 0",
       read: 'SELECT "limit" AS "limit", used, reserved FROM budgets WHERE sessionId = ? AND kind = ?',
@@ -326,7 +327,15 @@ export class DbLedger implements LedgerStore {
     return { used: r.used, reserved: r.reserved };
   }
   carve(parentId: string, sessionId: string, carve: Carve): void {
-    this.#cs.tx(() => carveIn(this, this.#carves, parentId, sessionId, carve));
+    this.#cs.tx(() => {
+      // A parent that ended (or is gone) settled its carves already: one recorded now would be
+      // reserved on a ledger nobody settles again (#349). Interrupted and idle parents are live.
+      const parent = this.#s.status!.get(parentId) as { status: string } | undefined;
+      if (parent === undefined || parent.status === "ended") {
+        throw finError("SESSION_ENDED", "the parent session ended before its child was recorded", { sessionId: parentId }, "start a new session");
+      }
+      carveIn(this, this.#carves, parentId, sessionId, carve);
+    });
   }
 
   settleCarve(sessionId: string): void {
@@ -373,6 +382,7 @@ export class SessionTree {
       liveBelowIds: "SELECT id FROM sessions WHERE rootSession = ? AND id != ? AND status != 'ended' ORDER BY depth DESC, id",
       liveRoots: "SELECT id, rootBranch FROM sessions WHERE projectId = ? AND status != 'ended' AND rootBranch IS NOT NULL",
       active: "SELECT id, harness FROM sessions WHERE status IN ('running', 'waitingApproval')",
+      live: "SELECT id, projectId FROM sessions WHERE status != 'ended'",
       lastAssistant: "SELECT seq FROM nodes WHERE sessionId = ? AND kind = 'assistantMessage' ORDER BY seq DESC LIMIT 1",
     };
     this.#s = Object.fromEntries(Object.entries(sql).map(([k, q]) => [k, store.db.prepare(q)]));
@@ -405,6 +415,11 @@ export class SessionTree {
   /** The root branches of `projectId`'s sessions that have not ended (Decision 18). */
   liveRoots(projectId: string): Array<{ readonly id: string; readonly rootBranch: string }> {
     return this.#s.liveRoots!.all(projectId) as Array<{ id: string; rootBranch: string }>;
+  }
+
+  /** Every session that has not ended and its project (the session folders an agent can write: review 7D codexo-15 S2). */
+  live(): Array<{ readonly id: string; readonly projectId: string }> {
+    return this.#s.live!.all() as Array<{ id: string; projectId: string }>;
   }
 
   /** The sessions in a run (`running`, `waitingApproval`) and their harnesses (Decision 19). */

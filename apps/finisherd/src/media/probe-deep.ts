@@ -9,10 +9,13 @@ import type { ProbeDeepParams } from "@finisher/core-types";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
 import { MEDIA_PROBE_DEEP } from "../jobs/kinds/media.probeDeep.ts";
+import { type Deadline, deadlineIn, waitLeft, within } from "./deadline.ts";
 import type { MediaRpcDeps } from "./look.ts";
+import { BUDGETS } from "@finisher/contracts/budgets";
 
-/** How long the RPC waits for the job. */
-export const PROBE_WAIT_MS = 120_000;
+/** How long the RPC is held, the capability answer it needs and the job together (the budget
+ * table, D4: under the agent tool timeout; one deadline, `deadline.ts`). */
+export const PROBE_WAIT_MS = BUDGETS.serverWaitMs.probeDeep;
 
 export interface ProbeDeepRequest {
   readonly projectId: string;
@@ -23,6 +26,10 @@ export interface ProbeDeepRequest {
 export interface ProbeDeepDeps extends MediaRpcDeps {
   /** The cached `media.capabilities` answer (`media/caps.ts`). */
   readonly capabilities: (owner: JobOwner) => Effect.Effect<unknown, FinError>;
+  /** The deadline's length (tests); default [`PROBE_WAIT_MS`]. */
+  readonly waitMs?: number;
+  /** A deadline the caller started (`asset.reprobe --deep`, whose own probe comes first). */
+  readonly deadline?: Deadline;
 }
 
 interface AssetJson {
@@ -31,9 +38,16 @@ interface AssetJson {
   readonly video?: { readonly width?: number; readonly height?: number } | null;
 }
 
-/** SHA-256 of the report's JSON: equal reports, equal digests (the worker answers it the same way each run). */
+/**
+ * SHA-256 of the report's JSON without the encoders' `intraFps`: the probe times it on every run
+ * (it varies run to run and says nothing of what decodes), so an unchanged machine digests the
+ * same from one server run to the next; every other change of the report (a decoder dropped, an
+ * encoder left out, another session limit, a new worker) is another digest.
+ */
 export function capsDigest(report: unknown): string {
-  return createHash("sha256").update(JSON.stringify(report)).digest("hex");
+  // `intraFps` is a field of `encoders[]` only (`EncoderCaps`).
+  const stable = JSON.stringify(report, (key, value: unknown) => (key === "intraFps" ? undefined : value));
+  return createHash("sha256").update(stable).digest("hex");
 }
 
 function renderVersionOf(report: unknown): number | undefined {
@@ -69,7 +83,12 @@ export function probeDeep(deps: ProbeDeepDeps, owner: JobOwner, req: ProbeDeepRe
     if (a.kind !== "media" || typeof a.fingerprint !== "string") {
       return yield* Effect.fail(finError("ASSET_TYPE_UNSUPPORTED", `asset ${req.asset} is not a media asset`, { asset: req.asset, kind: a.kind ?? null }, "probe a video asset"));
     }
-    const report = yield* deps.capabilities(owner);
+    // One deadline for the capability answer the probe needs and the job (D4): together they
+    // end within the table's wait, which fin reads the call with (plus slack).
+    const deadline = deps.deadline ?? deadlineIn(deps.waitMs ?? PROBE_WAIT_MS);
+    const report = yield* within(deps.capabilities(owner), deadline, () =>
+      Effect.fail(finError("WAIT_TIMEOUT", "the capability answer the probe needs did not come in time", { timeoutMs: deps.waitMs ?? PROBE_WAIT_MS }, "probe again: the capability check keeps running")),
+    );
     const renderVersion = renderVersionOf(report);
     const { width, height } = a.video ?? {};
     const params: ProbeDeepParams = {
@@ -81,7 +100,7 @@ export function probeDeep(deps: ProbeDeepDeps, owner: JobOwner, req: ProbeDeepRe
       ...(renderVersion === undefined ? {} : { renderVersion, capsDigest: capsDigest(report) }),
     };
     const job = yield* deps.engine.submit(owner, { kind: MEDIA_PROBE_DEEP, params, project: req.projectId });
-    const [done] = yield* deps.engine.wait([job.id], { timeoutMs: PROBE_WAIT_MS }).pipe(
+    const [done] = yield* deps.engine.wait([job.id], { timeoutMs: waitLeft(deadline) }).pipe(
       Effect.mapError((e) => (e.code === "WAIT_TIMEOUT" ? finError(e.code, e.message, { ...(e.details as object), job: job.id }, "the probe keeps running: ask for its result with its job id") : e)),
     );
     return yield* resultOf(done as JobView);

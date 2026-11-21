@@ -1,0 +1,115 @@
+{
+  "what": "fit on clips and images: absent (contain), cover and none, and a crop on a cover image",
+  "timeline": "tl1",
+  "frames": [
+    "0",
+    "1",
+    "2",
+    "7/2"
+  ],
+  "audio": [],
+  "project": {
+    "id": "p1",
+    "name": "Corpus",
+    "schemaVersion": 8,
+    "rate": "30",
+    "timelines": [
+      {
+        "id": "tl1",
+        "name": "tl1",
+        "rate": "30",
+        "resolution": {
+          "width": 1080,
+          "height": 1920
+        },
+        "tracks": [
+          {
+            "id": "t1",
+            "kind": "video",
+            "name": "T1",
+            "items": [
+              {
+                "id": "c1",
+                "start": "0",
+                "duration": "4",
+                "kind": "clip",
+                "asset": "a1",
+                "sourceIn": "0"
+              }
+            ]
+          },
+          {
+            "id": "t2",
+            "kind": "video",
+            "name": "T2",
+            "items": [
+              {
+                "id": "c2",
+                "start": "0",
+                "duration": "4",
+                "kind": "clip",
+                "asset": "a1",
+                "sourceIn": "0",
+                "fit": "cover"
+              }
+            ]
+          },
+          {
+            "id": "t3",
+            "kind": "video",
+            "name": "T3",
+            "items": [
+              {
+                "id": "i1",
+                "start": "1",
+                "duration": "2",
+                "kind": "image",
+                "asset": "a2",
+                "fit": "none"
+              },
+              {
+                "id": "i2",
+                "start": "3",
+                "duration": "1",
+                "kind": "image",
+                "asset": "a2",
+                "fit": "cover",
+                "crop": {
+                  "left": 0.25
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "assets": {
+      "a1": {
+        "id": "a1",
+        "kind": "media",
+        "path": "a1.bin",
+        "fingerprint": "fp-a1",
+        "duration": "600",
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "rate": "30"
+        },
+        "audio": {
+          "sampleRate": 48000,
+          "channels": 2
+        }
+      },
+      "a2": {
+        "id": "a2",
+        "kind": "image",
+        "path": "a2.bin",
+        "fingerprint": "fp-a2",
+        "image": {
+          "width": 800,
+          "height": 600
+        }
+      }
+    }
+  }
+}

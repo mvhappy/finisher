@@ -6,7 +6,7 @@
 // through the `fin` binary, and asserts the subscriber saw every committed rev in order and
 // that its last rev equals `snapshot.get`'s. The server and the temp dir are always cleaned up.
 //
-// Usage: node scripts/e2e.mjs [--skip-build] [basic|storage|history|reel|diagnostics|plugins|plugin-code|auth|look|agent|library|sandbox|remote|review|subagents|hooks|claude|proxy ...]  (default: every scenario)
+// Usage: node scripts/e2e.mjs [--skip-build] [basic|storage|history|reel|diagnostics|plugins|plugin-code|auth|look|listen|agent|library|sandbox|remote|review|subagents|hooks|claude|proxy|render|layers ...]  (default: every scenario)
 //
 // Builds go to `CARGO_TARGET_DIR` when it is set (else `target/`), and so does the run's
 // `fin` and `fin-plugin`. Scenario temp dirs fall back to `/tmp` when `TMPDIR` is so deep that the
@@ -59,6 +59,14 @@
 // per fixture set), `fin-workers media --replay`, `skipped`, and a worker killed mid-job and
 // retried (`E2E_LOOK_BLESS=1` rewrites the goldens, refused under CI). It needs a GPU adapter
 // (`FIN_GPU=software` on lavapipe) and is skipped without one unless `FIN_REQUIRE_GPU=1`.
+//
+// The "listen" scenario (scripts/e2e/listen*.mjs) puts a WAV (two tones around a silence) and an MP4
+// with Opus audio (on Linux also AAC-LC) on two audio tracks with an EQ, a compressor and a fade,
+// makes their `media.pcm` and `media.waveform` entries (`fin cache status`), checks `fin listen
+// --json` against `listen-golden/listen.json` (±0.2 LU, ±0.2 dB, silence edges exact at the
+// detector's 10 ms), `fin view`, the audio `media` of the journal's `job.done`, the audio phases of
+// `render.stats` and that no payload names a path (`E2E_LISTEN_BLESS=1` rewrites the golden,
+// refused under CI; plan 6C Task 22).
 //
 // The "agent" scenario (scripts/e2e/agent*.mjs) runs a built-in agent session against a scripted model
 // server on loopback (the local preset, no key, no network): from the prompt to the merged verdict
@@ -125,12 +133,34 @@
 // media entries. H.264: proxied from the OS encoder's clip where the report names one (macOS,
 // Windows), `CODEC_UNAVAILABLE` with `laterBatch` guidance on Linux. Needs a GPU adapter, as "look".
 //
+// The "render" scenario (scripts/e2e/render*.mjs) exports a project of generated AV1 clips (flash
+// frames, a VFR clip tagged 90°), a beep WAV, a dissolve, a multiply overlay and a blended retimed
+// clip with `fin render` through the real media worker (6E Task 18): the report against
+// `render-golden/` (`E2E_RENDER_BLESS=1` rewrites it, refused under CI), T5, frame ids and the A/V
+// offset by `reference_render --export`, the H.264 template on this OS, `--out` into `.finisher/`,
+// a blocking `PreRender` hook, a cancelled long render, `ORIGINALS_MISSING` while `fin look` draws
+// from the proxy, `ASSET_CHANGED`, and the journal's `job.done` and leak grep. Needs a GPU adapter.
+//
+// The "layers" scenario (scripts/e2e/layers*.mjs) draws every layer kind 6D renders (6D Task 25):
+// generated AV1 clips and an AV1 matte, a PNG, an SVG, a `.cube` LUT and a dotLottie template; a
+// graded clip under a dissolve, a blurred `fit cover` image, a nested timeline of the SVG and the
+// Lottie graphic, a masked clip, an adjustment layer and popping captions. `fin look` at five times
+// skips nothing; plan hashes against `layers-golden/plans.json`; every PNG within T1 of the CPU
+// reference that `fin-workers media --replay --reference` (the test-hooks worker) draws over the
+// same job directory, whose T0 hashes equal `layers-golden/t0.json`'s entry for the fixtures on
+// this machine class (`E2E_LAYERS_BLESS=1` rewrites them, refused under CI). Needs a GPU adapter
+// and the warmed font cache (`FIN_FONT_CACHE`), as "look"'s drawn captions.
+//
 // After the builds, each scenario has a deadline (E2E_DEADLINE_MS, default 180 s): when it passes,
 // the server is killed and the script exits non-zero. Test hooks (scripts/e2e.test.mjs):
 // E2E_SERVER_CMD (a JSON array, `{serverData}` substituted) replaces the finisherd command,
 // and E2E_START_TIMEOUT_MS bounds the wait for its `finisherd.json` (default 30 s).
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { assertNoTestHooks, build, live, removeTmp } from "./e2e/lib.mjs";
+import { cliTripwire } from "./e2e/cli-guard.mjs";
 import { checkRevs, run as runBasic } from "./e2e/basic.mjs";
 import { run as runStorage } from "./e2e/storage.mjs";
 import { run as runHistory } from "./e2e/history.mjs";
@@ -140,6 +170,7 @@ import { run as runPlugins } from "./e2e/plugins.mjs";
 import { run as runPluginCode } from "./e2e/plugin-code.mjs";
 import { run as runAuth } from "./e2e/auth.mjs";
 import { run as runLook } from "./e2e/look.mjs";
+import { run as runListen } from "./e2e/listen.mjs";
 import { run as runAgent } from "./e2e/agent.mjs";
 import { run as runLibrary } from "./e2e/library.mjs";
 import { run as runSandbox } from "./e2e/sandbox.mjs";
@@ -149,15 +180,32 @@ import { run as runSubagents } from "./e2e/subagents.mjs";
 import { run as runHooks } from "./e2e/hooks.mjs";
 import { run as runClaude } from "./e2e/claude.mjs";
 import { run as runProxy } from "./e2e/proxy.mjs";
+import { run as runRender } from "./e2e/render.mjs";
+import { run as runLayers } from "./e2e/layers.mjs";
 
 // The servers of every scenario keep their secrets in files, never in the OS keychain (5B Decision 4).
 process.env.FIN_SECRETS ??= "file";
+
+// Both agent CLIs are on by default (owner 2026-11-16 "ship"), so a scenario's `agent.providers`
+// runs a `claude` or `codex` it finds. Each scenario gets fresh CLI homes of its own, as the unit
+// tests do (`vitest.config.ts`): never the user's `~/.claude`, `~/.claude.json` or `~/.codex`.
+const cliHomes = mkdtempSync(join(tmpdir(), "fin-e2e-cli-homes-"));
+process.on("exit", () => rmSync(cliHomes, { recursive: true, force: true }));
+// Settings alone keep a scenario from running a CLI (`e2e/cli-guard.mjs`); a tripwire first on
+// `PATH` shadows any real `claude` or `codex` there, and a scenario that ran either fails.
+const tripwire = cliTripwire(join(cliHomes, "tripwire"));
+function freshCliHomes(name) {
+  for (const [key, dir] of [["CLAUDE_CONFIG_DIR", "claude"], ["CODEX_HOME", "codex"]]) {
+    process.env[key] = join(cliHomes, name, dir);
+    mkdirSync(process.env[key], { recursive: true, mode: 0o700 });
+  }
+}
 
 export { parseFrames } from "./e2e/lib.mjs";
 export { checkRevs };
 
 const DEADLINE_MS = Number(process.env.E2E_DEADLINE_MS ?? 180_000);
-const SCENARIOS = { basic: runBasic, storage: runStorage, history: runHistory, reel: runReel, diagnostics: runDiagnostics, plugins: runPlugins, "plugin-code": runPluginCode, auth: runAuth, look: runLook, agent: runAgent, library: runLibrary, sandbox: runSandbox, remote: runRemote, review: runReview, subagents: runSubagents, hooks: runHooks, claude: runClaude, proxy: runProxy };
+const SCENARIOS = { basic: runBasic, storage: runStorage, history: runHistory, reel: runReel, diagnostics: runDiagnostics, plugins: runPlugins, "plugin-code": runPluginCode, auth: runAuth, look: runLook, listen: runListen, agent: runAgent, library: runLibrary, sandbox: runSandbox, remote: runRemote, review: runReview, subagents: runSubagents, hooks: runHooks, claude: runClaude, proxy: runProxy, render: runRender, layers: runLayers };
 
 async function main(argv) {
   const names = argv.filter((a) => !a.startsWith("--"));
@@ -169,7 +217,9 @@ async function main(argv) {
     build("pnpm", ["--filter", "@finisher/fin-node", "build:test"]);
     // The fake Claude Code CLI the claude scenario runs as `agents.claudeCode.path`.
     if (names.length === 0 || names.includes("claude")) build("cargo", ["build", "--release", "-p", "fin-agent-fakes", "--bin", "fake-claude"]);
-    if (names.length === 0 || names.includes("look") || names.includes("sandbox") || names.includes("proxy")) {
+    // The listen scenario's Opus (and, on Linux, AAC-LC) MP4 writer.
+    if (names.length === 0 || names.includes("listen")) build("cargo", ["build", "--release", "-p", "fin-codecs", "--features", "testing", "--example", "make_audio_fixture"]);
+    if (names.length === 0 || names.includes("look") || names.includes("sandbox") || names.includes("proxy") || names.includes("render") || names.includes("layers")) {
       // The look scenario's fixture writer and CPU oracle (it runs them with `cargo run`, which finds them built); the sandbox and proxy scenarios' AV1 clips.
       build("cargo", ["build", "--release", "-p", "fin-codecs", "--features", "testing", "--example", "make_fixture"]);
       build("cargo", ["build", "--release", "-p", "fin-workers", "--example", "reference_render"]);
@@ -182,10 +232,15 @@ async function main(argv) {
   const unknown = names.filter((n) => !(n in SCENARIOS));
   if (unknown.length > 0) throw new Error(`unknown scenario ${unknown.join(", ")}; known: ${Object.keys(SCENARIOS).join(", ")}`);
   // The deadline is per scenario: the sum of the scenarios outgrew one budget (review made it 12).
+  if (tripwire.binDir !== undefined) process.env.PATH = `${tripwire.binDir}${delimiter}${process.env.PATH ?? ""}`;
   for (const name of names.length > 0 ? names : Object.keys(SCENARIOS)) {
     process.stdout.write(`e2e: scenario ${name}\n`);
+    freshCliHomes(name);
     // The claude scenario runs twice (direct, then under the launcher): twice the budget.
+    const before = tripwire.runs().length;
     await withDeadline(SCENARIOS[name](), name === "claude" ? 2 * DEADLINE_MS : DEADLINE_MS);
+    const ran = tripwire.runs().slice(before);
+    if (ran.length > 0) throw new Error(`scenario ${name} ran an agent CLI from PATH (${ran.join("; ")}): the run must never execute a real one`);
   }
 }
 

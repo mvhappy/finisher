@@ -214,6 +214,52 @@ fn every_asset_kind_is_probed_and_added() {
     assert_eq!(ok(fin(&server.sd, &dir, &["status"]))["rev"], files.len());
 }
 
+/// 6D Decision 22 (Owner question 4 (a)): `fin asset add --matte` adds a matte made elsewhere (a
+/// video file with audio, which is ignored) as a `matte` asset, which `fin mask set --matte` takes;
+/// the same file added plainly is `media`, which a mask refuses.
+#[test]
+fn asset_add_matte_then_mask_set() {
+    let Some((server, dir)) = project("asset_add_matte_then_mask_set") else {
+        return;
+    };
+    let run = |args: &[&str]| ok(fin(&server.sd, &dir, args));
+    run(&["asset", "add", "clip.mp4"]);
+    support::media_av(&dir.join("matte.mp4"), 10);
+    let added = run(&["asset", "add", "--matte", "matte.mp4"]);
+    assert_eq!(added["bindings"], json!({ "$asset": "a2" }));
+    assert_eq!(
+        added["resolved"],
+        json!({ "path": s(&dir.join("matte.mp4")), "kind": "matte", "duration": "10" })
+    );
+    let plain = run(&["asset", "add", "matte.mp4"]);
+    assert_eq!(plain["resolved"]["kind"], "media");
+    run(&[
+        "clip", "insert", "--track", "t1", "--at", "0", "--asset", "a1", "--dur", "4s",
+    ]);
+    let masked = run(&["mask", "set", "c1", "--matte", "a2", "--feather", "2"]);
+    assert_eq!(masked["rev"], 5);
+    let refused = fin(&server.sd, &dir, &["mask", "set", "c1", "--matte", "a3"]);
+    assert_error(&refused, 3, "INVALID_OP");
+    assert_eq!(ok(fin(&server.sd, &dir, &["status"]))["rev"], 5);
+}
+
+/// 6D Decisions 17 and 27: `fin asset add` of a Lottie template thorvg refuses (a composition
+/// past the shim's 100,000 px) is refused by `asset.probe`'s `media.templateCheck`, exit 3 with
+/// `TEMPLATE_INVALID {reason: loadFailed}`, and nothing commits.
+#[test]
+fn probe_refuses_invalid_template() {
+    let Some((server, dir)) = project("probe_refuses_invalid_template") else {
+        return;
+    };
+    let mut bad = fin_probe::fixtures::sample_lottie();
+    bad["w"] = json!(200_000);
+    fin_probe::fixtures::write_dotlottie(&dir.join("bad.lottie"), &bad, true);
+    let run = fin(&server.sd, &dir, &["asset", "add", "bad.lottie"]);
+    assert_error(&run, 3, "TEMPLATE_INVALID");
+    assert_eq!(run.json["error"]["details"]["reason"], "loadFailed");
+    assert_eq!(ok(fin(&server.sd, &dir, &["status"]))["rev"], 0);
+}
+
 #[test]
 fn missing_media_is_asset_not_found_with_the_resolved_path() {
     let Some((server, dir)) = project("missing_media_is_asset_not_found_with_the_resolved_path")

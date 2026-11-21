@@ -144,7 +144,7 @@ describe("branches", () => {
 
 describe("history", () => {
   test("history calls are named, non-enumerable methods", () => {
-    for (const name of ["drop", "merge", "undo", "branchCreate"] as const) {
+    for (const name of ["drop", "dropMany", "merge", "undo", "branchCreate"] as const) {
       const d = Object.getOwnPropertyDescriptor(Engine.prototype, name);
       expect(d?.enumerable, name).toBe(false);
       expect((d?.value as { name: string }).name).toBe(name);
@@ -177,6 +177,32 @@ describe("history", () => {
     await e.drop(req({ txId: "d3", into: "main", from: "feature", undrops: ["t-b2"] }));
     const again = await json(e.merge(req({ txId: "m2", from: "feature", into: "main" })));
     expect(again.merged).toEqual(["t-b2"]);
+  });
+
+  test("dropMany: a group of drop records in one transaction (#375)", async () => {
+    const e = await project();
+    await e.branchCreate(req({ txId: "b1", name: "feature", from: "main" }));
+    await e.commit(tx("t-b1", "br1", 2, [insert(10)]));
+    await e.commit(tx("t-b2", "br1", 3, [insert(20)]));
+
+    const group = { txId: "g", into: "main", from: "feature", drops: ["t-b2", "t-b1"], argsHash: `blake3:${"ab".repeat(32)}` };
+    const planned = await json(e.dropMany(req({ ...group, dryRun: true })));
+    expect(planned.groupId).toBe("g");
+    expect(planned.committed.map((c: { tx: { txId: string } }) => c.tx.txId)).toEqual(["g-1"]);
+    const head = (await json(e.branches(false)))[0].head;
+    const written = await json(e.dropMany(req(group)));
+    expect(written.committed).toHaveLength(1);
+    expect(written.committed[0]).toMatchObject({ rev: head + 1, link: { kind: "drop", from: "br1", drops: ["t-b1", "t-b2"] } });
+    expect(await json(e.dropMany(req(group)))).toEqual(written);
+    // The group's id is taken: a merge under it is refused.
+    expect((await rejection(e.merge(req({ txId: "g", from: "feature", into: "main" })))).code).toBe("IDEM_KEY_REUSED");
+    const unknown = await rejection(e.dropMany(req({ ...group, txId: "h", extra: 1 })));
+    expect(unknown.code).toBe("INVALID_OP");
+    // A group always carries an argsHash: the request does not decode without one.
+    const { argsHash: _argsHash, ...unhashed } = group;
+    const noHash = await rejection(e.dropMany(req({ ...unhashed, txId: "h" })));
+    expect(noHash.code).toBe("INVALID_OP");
+    expect(String((noHash.details as { reason?: unknown }).reason)).toContain("argsHash");
   });
 
   test("a merge limited by include and sourceUpTo; the review plan (plan 5E Task 3)", async () => {
@@ -349,4 +375,36 @@ describe("history", () => {
     const real = await rejection(follower.undo(req({ txId: "u-real", branch: "main" })));
     expect(real.code).toBe("PROJECT_READ_ONLY");
   }, 60_000);
+});
+
+describe("generations (NODE-6)", () => {
+  // `crates/fin-node` has no native unit tests (`[lib] test = false`: napi symbols resolve only
+  // inside Node), so the answer's shapes are checked here, on the engine itself.
+  const G = JSON.stringify({ generations: true });
+
+  test("a write that asks answers {result, generations} with each written branch's generation, read with it", async () => {
+    const e = await project();
+    // A bare record (`tx.commit`).
+    const committed = await json(e.commit(tx("t-g1", "main", 2, [insert(20)]), undefined, G));
+    expect(committed.result.rev).toBe(3);
+    expect(committed.generations).toEqual({ main: (await json(e.snapshot("main"))).generation });
+    // Not asked: the usual answer.
+    expect((await json(e.commit(tx("t-g2", "main", 3, [insert(30)])))).rev).toBe(4);
+    // A `BranchCreated`: its record is on the parent.
+    const made = await json(e.branchCreate(req({ txId: "b1", name: "feature", from: "main" }), G));
+    expect(made.result.branch.id).toBe("br1");
+    expect(Object.keys(made.generations)).toEqual(["main"]);
+    await e.commit(tx("t-b1", "br1", 4, [insert(40)]));
+    // A `committed` list (a merge's records, on `into`).
+    const merged = await json(e.merge(req({ txId: "m1", from: "feature", into: "main" }), G));
+    expect(merged.result.merged).toEqual(["t-b1"]);
+    expect(merged.result.committed.length).toBeGreaterThan(0);
+    expect(merged.generations).toEqual({ main: (await json(e.snapshot("main"))).generation });
+    // A dry run wrote nothing (finisherd publishes none of it); its planned records' branch reads unchanged.
+    const before = (await json(e.snapshot("main"))).generation;
+    await e.commit(tx("t-b2", "br1", 5, [insert(50)]));
+    const dry = await json(e.merge(req({ txId: "m2", from: "feature", into: "main", dryRun: true }), G));
+    expect(dry.result.dryRun).toBe(true);
+    expect(dry.generations).toEqual({ main: before });
+  });
 });

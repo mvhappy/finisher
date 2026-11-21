@@ -1,18 +1,18 @@
 // `media.look` and `media.capabilities` (6A plan Task 13): the handlers over a real project
 // engine and a real job engine with a real `fin-workers media` (lavapipe with
-// `FIN_GPU=software`; without an adapter the rendering tests skip unless `FIN_REQUIRE_GPU=1`).
+// `FIN_GPU=software` on Linux, the OS adapter elsewhere; without one the rendering tests skip unless `FIN_REQUIRE_GPU=1`).
 import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { FinError, JobView } from "@finisher/contracts";
 // v1 until the worker answers v2 (6B-1 Task 8).
-import type { LookResult, LegacyMediaCapabilities as MediaCapabilities } from "@finisher/core-types";
+import type { LookResult, MediaCapabilities } from "@finisher/core-types";
 import type { Engine } from "@finisher/fin-node";
 import { Effect, Exit } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { toFinError } from "../src/errors.ts";
 import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
-import { mediaCapabilities } from "../src/media/caps.ts";
+import { FAILED_KEEP_MS, mediaCapabilities } from "../src/media/caps.ts";
 import { LOOK_MAX_SIDE, look, type LookRequest, type MediaRpcDeps } from "../src/media/look.ts";
 import type { JobEngineOptions } from "../src/jobs/layer.ts";
 import { closeTestEngines, OWNER, type TestEngine, testEngine, until } from "./support/jobs.ts";
@@ -24,7 +24,7 @@ let media: string;
 const engines: Engine[] = [];
 
 beforeAll(() => {
-  process.env.FIN_GPU ??= "software";
+  if (process.platform === "linux") process.env.FIN_GPU ??= "software";
   work = mkdtempSync(join(tmpdir(), "fin-media-rpc-"));
   media = join(work, "clip.mp4");
   makeAv1Fixture(media);
@@ -182,6 +182,13 @@ describe("media.look", () => {
   });
 });
 
+/** The decoder the worker opens first for an 8-bit AV1 stream, by the report. */
+function av1Decoder(c: MediaCapabilities): { name: string; hw: boolean } {
+  const row = c.codecs.find((v) => v.codec === "av1" && v.bitDepth === 8);
+  const d = row?.backends.find((b) => b.direction === "decode");
+  return { name: d?.name ?? "dav1d", hw: d?.hw ?? false };
+}
+
 describe("media.capabilities", () => {
   test("the worker answers codecs, the GPU and its versions; the answer is kept", async () => {
     const s = await setup();
@@ -192,17 +199,43 @@ describe("media.capabilities", () => {
     });
     if (first === undefined) return;
     const c: MediaCapabilities = first;
-    expect(c.codecs.video.find((v) => v.codec === "av1")).toMatchObject({ decode: "software", encode: "software", backends: ["dav1d", "svt-av1"] });
-    expect(c.codecs.video.find((v) => v.codec === "hevc")).toMatchObject({ decode: "none", encode: "none" });
+    // v2 (6B-1 Task 8): rows per codec, profile and bit depth, measured by the probe.
+    const av1 = c.codecs.filter((v) => v.codec === "av1");
+    expect(av1).toHaveLength(2);
+    for (const row of av1) {
+      expect(row.decode).not.toBe("none");
+      expect(row.encode).toBe("sw");
+      expect(row.backends.map((b) => b.name)).toEqual(expect.arrayContaining(["dav1d", "svt-av1"]));
+    }
+    // No built-in HEVC encoder anywhere: the codec plugin's guidance.
+    expect(c.codecs.find((v) => v.codec === "hevc")).toMatchObject({ encode: "none", guidance: expect.arrayContaining([expect.objectContaining({ code: "codecPlugin" })]) });
+    if (process.platform === "linux") {
+      // Each line names its direction: decode waits for 6B-2, encode is the codec plugin's.
+      expect(c.codecs.find((v) => v.codec === "h264")).toMatchObject({
+        decode: "none",
+        encode: "none",
+        guidance: [
+          { code: "laterBatch", batch: "6B-2", direction: "decode", fix: expect.any(String) },
+          { code: "codecPlugin", direction: "encode", fix: expect.stringContaining("codec plugin exports H.264") },
+        ],
+      });
+      expect(c.encoders).toEqual([expect.objectContaining({ backend: "svt-av1", hw: false })]);
+    }
+    if (process.platform === "darwin") {
+      expect(c.codecs.find((v) => v.codec === "h264")).toMatchObject({ decode: "hw", encode: "hw" });
+      const vt = c.encoders.find((e) => e.backend === "videotoolbox" && e.codec === "h264");
+      expect(vt).toMatchObject({ hw: true, class: "os" });
+      expect(vt?.sessionLimit).toBeGreaterThanOrEqual(1);
+    }
     // No profile is applied here (the worker profile is not ready by default): `none` (6B-1 Task 18).
-    expect(c.worker).toEqual({ version: expect.stringMatching(/^\d+\.\d+\.\d+/), renderVersion: 2, sandbox: "none" });
+    expect(c.worker).toEqual({ version: expect.stringMatching(/^\d+\.\d+\.\d+/), renderVersion: 4, sandbox: "none", shaderDigest: expect.stringMatching(/^[0-9a-f]{16}$/) });
     expect(c.gpu === null || typeof c.gpu?.vendor === "number").toBe(true);
     const jobs = s.t.engine.list({}).jobs.filter((j) => j.kind === "media.capabilities").length;
     expect(await Effect.runPromise(caps(OWNER))).toEqual(first);
     expect(s.t.engine.list({}).jobs.filter((j) => j.kind === "media.capabilities").length).toBe(jobs);
   });
 
-  test("a failed ask is not kept", async () => {
+  test("a failed ask is kept for a while, then asked again", async () => {
     let calls = 0;
     const failing = {
       submit: () => {
@@ -211,8 +244,13 @@ describe("media.capabilities", () => {
       },
       wait: () => Effect.die("unreachable"),
     };
-    const caps = mediaCapabilities({ engine: failing });
+    let clock = 0;
+    const caps = mediaCapabilities({ engine: failing, now: () => clock });
     expect((await failure(caps(OWNER))).code).toBe("JOB_QUEUE_FULL");
+    // Within the keep (6D re-check O-c) the failure is answered at once.
+    expect((await failure(caps(OWNER))).code).toBe("JOB_QUEUE_FULL");
+    expect(calls).toBe(1);
+    clock += FAILED_KEEP_MS;
     expect((await failure(caps(OWNER))).code).toBe("JOB_QUEUE_FULL");
     expect(calls).toBe(2);
   });
@@ -225,7 +263,9 @@ describe("media diagnostics (Task 14)", () => {
     if (r === undefined) return;
     const done = await until(() => s.t.sink.done.find((d) => d.kind === "media.look"));
     const m = done.extra?.["media"] as Record<string, unknown>;
-    expect(m).toMatchObject({ codec: "av1", backend: "dav1d", hw: false, resolution: "sd", frames: 2, copyPath: "copy" });
+    // The worker's first AV1 decoder (VideoToolbox on an M3 or later, else dav1d; 6B-1 Task 8).
+    const decoder = av1Decoder(await Effect.runPromise(mediaCapabilities(s.deps)(OWNER)));
+    expect(m).toMatchObject({ codec: "av1", backend: decoder.name, hw: decoder.hw, resolution: "sd", frames: 2, copyPath: "copy" });
     expect(typeof m["rtFactorMilli"]).toBe("number");
     expect(typeof m["cacheHit"]).toBe("boolean");
     const stats = await until(() => (s.t.sink.forwarded.some((f) => f.kind === "render.stats") ? s.t.sink.forwarded.filter((f) => f.kind === "render.stats") : undefined));
@@ -253,9 +293,10 @@ describe("media diagnostics (Task 14)", () => {
     expect(event).toMatchObject({ sandbox: "none", copyPath: "copy" });
     // v2 (6B-1 Task 19): rows per codec, profile and bit depth; the encoders; the audio rows.
     expect(event).toMatchObject({
-      codecs: expect.arrayContaining([expect.objectContaining({ codec: "av1", profile: "main", bitDepth: 10, decode: "sw" })]),
-      encoders: [expect.objectContaining({ backend: "svt-av1", class: "software", codec: "av1" })],
-      audio: [expect.objectContaining({ codec: "aac", decode: "none" })],
+      codecs: expect.arrayContaining([expect.objectContaining({ codec: "av1", profile: "main", bitDepth: 10, decode: expect.stringMatching(/^(sw|hw)$/) })]),
+      encoders: expect.arrayContaining([expect.objectContaining({ backend: "svt-av1", class: "software", codec: "av1" })]),
+      // AAC-LC: Linux's own (6C), AudioToolbox on macOS (6C Task 15); Windows waits for 6C Task 16.
+      audio: expect.arrayContaining([expect.objectContaining({ codec: "aac", decode: process.platform === "win32" ? "none" : "sw" })]),
     });
     const gpu = first.gpu;
     if (gpu != null) {

@@ -6,16 +6,14 @@
 use std::cell::{OnceCell, RefCell};
 use std::path::{Path, PathBuf};
 
-use fin_core::{
-    AssetKind, AudioInfo, CommittedTx, CoreError, FontFile, ImageInfo, LottieInfo, LutInfo, Op,
-    Project, Rational, Tx, VideoInfo,
-};
+use fin_core::{CommittedTx, CoreError, Op, Project, Rational, Tx};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::client::Client;
 use crate::output::{internal, unavailable};
+pub use crate::probed::Probed;
 use crate::{endpoint, paths};
 
 pub const SNAPSHOT_ENV: &str = "FIN_OFFLINE_SNAPSHOT";
@@ -52,52 +50,6 @@ pub enum TxLookup {
     /// Set aside in quarantine: `{txId, branch, reason, origin}`.
     SetAside(Value),
     Unknown,
-}
-
-/// What the server's probe reports about a file: its kind and that kind's `asset.add`
-/// fields (`fin-probe`'s `Probe`, less its size).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Probed {
-    /// Absolute path as the server resolved it.
-    #[serde(default)]
-    pub path: String,
-    pub kind: AssetKind,
-    #[serde(default)]
-    pub duration: Option<Rational>,
-    #[serde(default)]
-    pub video: Option<VideoInfo>,
-    #[serde(default)]
-    pub audio: Option<AudioInfo>,
-    #[serde(default)]
-    pub image: Option<ImageInfo>,
-    #[serde(default)]
-    pub lottie: Option<LottieInfo>,
-    #[serde(default)]
-    pub font: Option<FontFile>,
-    #[serde(default)]
-    pub lut: Option<LutInfo>,
-    pub fingerprint: String,
-}
-
-impl Probed {
-    /// The `asset.add` that registers the probed file as `id`.
-    pub fn into_asset_add(self, id: String) -> fin_core::AssetAdd {
-        fin_core::AssetAdd {
-            id,
-            kind: self.kind,
-            path: self.path,
-            fingerprint: self.fingerprint,
-            duration: self.duration,
-            video: self.video,
-            audio: self.audio,
-            image: self.image,
-            lottie: self.lottie,
-            font: self.font,
-            lut: self.lut,
-            bin: None,
-        }
-    }
 }
 
 /// What `fonts.plan` answers (plan 4C Decision 35): `font.pin` ops for the faces and scripts a
@@ -137,6 +89,22 @@ pub trait Backend {
     fn rebuild(&self) -> Result<(Value, bool), CoreError>;
     /// Probes a media file for `asset add`.
     fn probe(&self, path: &Path) -> Result<Probed, CoreError>;
+    /// Probes a video file as a `matte` asset for `asset add --matte` (`asset.probe {as:
+    /// matte}`, plan 6D Decision 22). Only the server probes mattes.
+    fn probe_matte(&self, _path: &Path) -> Result<Probed, CoreError> {
+        Err(offline_only("probe"))
+    }
+    /// [`probe`](Backend::probe) (or with `matte` [`probe_matte`](Backend::probe_matte)) for
+    /// an add on `branch`: the server checks an SVG's font families against that branch's pins
+    /// (6D Task 14). Backends without a server ignore the branch.
+    fn probe_on(&self, path: &Path, matte: bool, branch: &str) -> Result<Probed, CoreError> {
+        let _ = branch;
+        if matte {
+            self.probe_matte(path)
+        } else {
+            self.probe(path)
+        }
+    }
     /// Creates a project folder; returns the server's description of it. `idem`: a retry
     /// with the same key returns the project that create made.
     fn create_project(
@@ -161,6 +129,11 @@ pub trait Backend {
     /// `SERVER_UNAVAILABLE` (plan 4C Decision 40: eval and fonts run on the server).
     fn server_call(&self, tag: &str, _payload: Value) -> Result<Value, CoreError> {
         Err(offline_only(tag))
+    }
+    /// The author the server stamps on this caller's records (`auth.whoami`'s `author`, D3,
+    /// #339), asked once per run; `None` when it names none (an older server).
+    fn stamped_author(&self) -> Result<Option<String>, CoreError> {
+        Ok(None)
     }
     /// The project's id on the server (`fonts.fetch {pinned}`).
     fn project_id(&self) -> Result<String, CoreError> {
@@ -263,11 +236,7 @@ fn no_project() -> CoreError {
 }
 
 fn unexpected(tag: &str, e: impl std::fmt::Display, value: &Value) -> CoreError {
-    internal(
-        format!("finisherd answered {tag} with an unexpected shape: {e}"),
-        json!({ "tag": tag, "value": value }),
-    )
-    .with_fix("use fin and finisherd from the same Finisher release")
+    crate::error_bounds::undecodable(tag, e, value)
 }
 
 /// Test hook: `FIN_TEST_COMMIT_GATE=<file>` makes `commit` create `<file>.ready.<pid>` and wait
@@ -298,6 +267,7 @@ pub struct Online {
     project: Option<PathBuf>,
     client: RefCell<Option<Client>>,
     project_id: OnceCell<String>,
+    author: OnceCell<Option<String>>,
 }
 
 impl Online {
@@ -306,6 +276,7 @@ impl Online {
             project,
             client: RefCell::new(None),
             project_id: OnceCell::new(),
+            author: OnceCell::new(),
         }
     }
 
@@ -331,8 +302,9 @@ impl Online {
         result
     }
 
+    /// A read-only call retries a brief `ENGINE_BUSY` (`crate::busy_retry`); a write never.
     fn call(&self, tag: &str, payload: Value) -> Result<Value, CoreError> {
-        self.with_client(|c| c.call(tag, payload))
+        crate::busy_retry::retry_busy(tag, || self.with_client(|c| c.call(tag, payload.clone())))
     }
 
     fn call_as<T: DeserializeOwned>(&self, tag: &str, payload: Value) -> Result<T, CoreError> {
@@ -354,6 +326,32 @@ impl Online {
         let opened: ProjectRef = self.call_as("project.open", json!({ "dir": dir }))?;
         crate::diag::note_project(&opened.project_id);
         Ok(self.project_id.get_or_init(|| opened.project_id).clone())
+    }
+
+    /// `asset.probe` of `path`, `as` a kind (`matte`) when given, for an add on `branch` when
+    /// given.
+    fn probe_as(
+        &self,
+        path: &Path,
+        as_kind: Option<&str>,
+        branch: Option<&str>,
+    ) -> Result<Probed, CoreError> {
+        let Some(text) = path.to_str() else {
+            return Err(
+                CoreError::new("ASSET_UNREADABLE", "media path is not valid UTF-8")
+                    .with_details(json!({ "path": path.to_string_lossy() }))
+                    .with_fix("rename the file to a UTF-8 name"),
+            );
+        };
+        // `asset.probe` answers without a path: the path is the one fin sent. Protocol 2: the
+        // probe is for this project (a principal with roots probes only inside its folder).
+        let project_id = self.project_ref()?;
+        let payload = crate::probed::probe_payload(&project_id, text, as_kind, branch);
+        let p: Probed = self.call_as("asset.probe", payload)?;
+        Ok(Probed {
+            path: text.to_string(),
+            ..p
+        })
     }
 }
 
@@ -448,24 +446,15 @@ impl Backend for Online {
     }
 
     fn probe(&self, path: &Path) -> Result<Probed, CoreError> {
-        let Some(text) = path.to_str() else {
-            return Err(
-                CoreError::new("ASSET_UNREADABLE", "media path is not valid UTF-8")
-                    .with_details(json!({ "path": path.to_string_lossy() }))
-                    .with_fix("rename the file to a UTF-8 name"),
-            );
-        };
-        // `asset.probe` answers without a path: the path is the one fin sent. Protocol 2: the
-        // probe is for this project (a principal with roots probes only inside its folder).
-        let project_id = self.project_ref()?;
-        let p: Probed = self.call_as(
-            "asset.probe",
-            json!({ "projectId": project_id, "path": text }),
-        )?;
-        Ok(Probed {
-            path: text.to_string(),
-            ..p
-        })
+        self.probe_as(path, None, None)
+    }
+
+    fn probe_matte(&self, path: &Path) -> Result<Probed, CoreError> {
+        self.probe_as(path, Some("matte"), None)
+    }
+
+    fn probe_on(&self, path: &Path, matte: bool, branch: &str) -> Result<Probed, CoreError> {
+        self.probe_as(path, matte.then_some("matte"), Some(branch))
     }
 
     fn create_project(
@@ -497,6 +486,10 @@ impl Backend for Online {
 
     fn server_call(&self, tag: &str, payload: Value) -> Result<Value, CoreError> {
         self.call(tag, payload)
+    }
+
+    fn stamped_author(&self) -> Result<Option<String>, CoreError> {
+        crate::commands::stamped_author_once(&self.author, || self.call("auth.whoami", json!({})))
     }
 
     fn project_id(&self) -> Result<String, CoreError> {

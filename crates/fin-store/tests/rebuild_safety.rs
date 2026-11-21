@@ -565,6 +565,60 @@ fn a_backup_is_a_new_incarnation() {
     assert_ne!(inc, a.incarnation());
 }
 
+/// Gitea #47, spec §3.8 "Backups": a backup restored by hand (copied over `project.fdb`)
+/// carries the incarnation its copy was given, so restoring the same backup twice would
+/// give two databases one incarnation. The documented step, deleting the copy's
+/// `incarnation` row before the first open, makes that open mint a fresh one each time.
+#[test]
+fn a_restored_backup_without_its_incarnation_row_gets_a_new_one_at_open() {
+    let e = env();
+    let mut a = e.create("a");
+    commit(&mut a, "t1", vec![asset("/m/a.mov")]);
+    let backup: PathBuf = a.daily_backup(1_793_793_600_000).unwrap().unwrap();
+    let db = a.db_path().to_path_buf();
+    let live = a.incarnation();
+    a.close().unwrap();
+    let inc_of = |p: &Path| -> String {
+        Connection::open(p)
+            .unwrap()
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'incarnation'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    let backup_inc = inc_of(&backup);
+    let restore = |drop_row: bool| -> String {
+        for side in ["-wal", "-shm"] {
+            let _ = fs::remove_file(format!("{}{side}", db.display()));
+        }
+        fs::copy(&backup, &db).unwrap();
+        if drop_row {
+            Connection::open(&db)
+                .unwrap()
+                .execute("DELETE FROM meta WHERE key = 'incarnation'", [])
+                .unwrap();
+        }
+        let s = e.open("a");
+        assert_eq!(s.head(MAIN), 1);
+        let inc = s.incarnation();
+        s.close().unwrap();
+        inc
+    };
+    // Copied as is: the backup's own incarnation, the same at every restore.
+    assert_eq!(restore(false), backup_inc);
+    assert_eq!(restore(false), backup_inc);
+    // With the row deleted: a fresh one at each restore.
+    let first = restore(true);
+    let second = restore(true);
+    for inc in [&first, &second] {
+        assert!(!inc.is_empty());
+        assert!(*inc != backup_inc && *inc != live, "{inc}");
+    }
+    assert_ne!(first, second);
+}
+
 #[test]
 fn segments_bind_the_genesis_and_a_rebuild_refuses_another() {
     let e = env();
@@ -624,4 +678,85 @@ fn salvage_keeps_the_healthy_row_after_an_undecodable_one() {
             a.tx_status(id)
         );
     }
+}
+
+/// SYNC-7: an automatic (corrupt) rebuild whose own import pass failed would swap in a
+/// history cut short where the folder could not be read. It is deferred instead
+/// (`REBUILD_DEFERRED`, nothing swapped), and goes ahead once the folder reads again.
+#[cfg(unix)]
+#[test]
+fn a_corrupt_rebuild_is_deferred_while_its_import_fails() {
+    use std::os::unix::fs::PermissionsExt;
+    let e = env();
+    let mut a = e.create("a");
+    for (i, id) in ["t1", "t2"].into_iter().enumerate() {
+        commit(&mut a, id, vec![asset(&format!("/m/{i}.mov"))]);
+        e.flush(&mut a);
+    }
+    let db = a.db_path().to_path_buf();
+    drop(a);
+    damage_segments_table(&db);
+    let damaged = fs::read(&db).unwrap();
+    let segs = seg_dir(&e.dir);
+    fs::set_permissions(&segs, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read_dir(&segs).is_ok() {
+        // Running as root: permissions do not stop the scan.
+        fs::set_permissions(&segs, fs::Permissions::from_mode(0o755)).unwrap();
+        return;
+    }
+    let err = e.try_open_at("a", &e.dir);
+    fs::set_permissions(&segs, fs::Permissions::from_mode(0o755)).unwrap();
+    let Err(err) = err else {
+        panic!("the rebuild is deferred")
+    };
+    assert_eq!(err.code, "REBUILD_DEFERRED", "{err:?}");
+    assert!(err.details["importError"]["code"].is_string(), "{err:?}");
+    assert!(err.details["problem"].is_string(), "{err:?}");
+    assert!(err.fix.is_some());
+    let dir = db.parent().unwrap();
+    assert_eq!(
+        fs::read(&db).unwrap(),
+        damaged,
+        "the old database stays in place"
+    );
+    assert!(names(dir, "project.fdb.corrupt-").is_empty());
+    assert!(names(dir, "project.fdb.rebuild-").is_empty());
+    // The folder reads again: the rebuild goes ahead, and loses nothing.
+    let a = e.open("a");
+    let r = a.last_rebuild().unwrap();
+    assert_eq!(
+        (r.reason.as_str(), r.import_error.as_ref()),
+        ("corrupt", None)
+    );
+    assert_eq!(a.head(MAIN), 2);
+    assert_eq!(r.missing_from_folder, 0);
+}
+
+/// SYNC-7: a database SQLite cannot open for a reason other than damage (here `-wal` is not a
+/// file: `SQLITE_CANTOPEN`) is an error the open reports, never a rebuild over it.
+#[cfg(unix)]
+#[test]
+fn a_database_that_cannot_be_opened_is_not_damaged() {
+    let e = env();
+    let mut a = e.create("a");
+    commit(&mut a, "t1", vec![asset("/m/a.mov")]);
+    e.flush(&mut a);
+    let db = a.db_path().to_path_buf();
+    a.close().unwrap();
+    checkpoint(&db);
+    let wal = format!("{}-wal", db.display());
+    fs::create_dir(&wal).unwrap();
+    let Err(err) = e.try_open_at("a", &e.dir) else {
+        panic!("the open fails")
+    };
+    assert_eq!(err.code, "DB_ERROR", "{err:?}");
+    fs::remove_dir(&wal).unwrap();
+    let dir = db.parent().unwrap();
+    assert!(
+        names(dir, "project.fdb.corrupt-").is_empty(),
+        "nothing rebuilt"
+    );
+    let a = e.open("a");
+    assert!(a.last_rebuild().is_none());
+    assert_eq!(a.head(MAIN), 1);
 }

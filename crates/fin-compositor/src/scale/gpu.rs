@@ -2,7 +2,10 @@
 //! `rgba16float` level 0 (the layer path's ingest stage), the box levels down to `⌊L⌋` are built
 //! by the mip stage, `fs_scale` (`scale.wgsl`) samples that level bilinearly into an
 //! `rgba32float` picture of the output size, `fs_luma` and `fs_chroma` write its NV12 planes
-//! (`r8unorm`, `rg8unorm`), and both are read back. Runs inside the compositor's error scopes.
+//! (`r8unorm`, `rg8unorm`), and both are read back. A frame feed (`scale_feed_coded`, 6B-2
+//! Task 15) instead runs `fs_feed_rgb` (`rgba8unorm`, alpha dropped on readback) or
+//! `fs_feed_gray` (`r8unorm`) on the same scaled picture. Runs inside the compositor's error
+//! scopes.
 
 use fin_core::CoreError;
 use fin_media::Size;
@@ -18,16 +21,24 @@ use crate::pool::Key;
 use crate::readback;
 use crate::scale::{code8, scale_level};
 use crate::source::{SourceFrame, readable};
+use fin_media::jobs::FeedFormat;
 
-/// The scaled picture before NV12: full `f32`, so the planes are made from what the reference
-/// keeps.
 /// What `encode_scale` reads back.
+#[derive(Clone, Copy)]
 enum Planes {
     Nv12,
     Rgba,
+    /// A frame feed's `rgb8` (`fs_feed_rgb`, four bytes a texel, alpha unused).
+    Rgb8,
+    /// A frame feed's `gray8` (`fs_feed_gray`).
+    Gray8,
 }
 
+/// The scaled picture before NV12: full `f32`, so the planes are made from what the reference
+/// keeps.
 pub(crate) const SCALED: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
+/// A frame feed's `rgb8` target (the readback drops its alpha byte).
+pub(crate) const FEED_RGB: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 pub(crate) const LUMA: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
 pub(crate) const CHROMA: wgpu::TextureFormat = wgpu::TextureFormat::Rg8Unorm;
 
@@ -38,6 +49,7 @@ fn key(width: u32, height: u32, format: wgpu::TextureFormat, usage: wgpu::Textur
         format,
         usage,
         mips: 1,
+        depth: 1,
     }
 }
 
@@ -52,7 +64,7 @@ impl Compositor {
         out: Size,
     ) -> Result<Nv12Frame, CoreError> {
         self.check_scale(gpu, src, out)?;
-        let buffers = self.scoped(gpu, |c| c.encode_scale(gpu, src, out, Planes::Nv12))?;
+        let buffers = self.scoped(gpu, out, |c| c.encode_scale(gpu, src, out, Planes::Nv12))?;
         let (cw, ch) = (out.width.div_ceil(2), out.height.div_ceil(2));
         let y = readback::read_bytes(gpu, &buffers[0], out.width, out.height, 1)?;
         let uv = readback::read_bytes(gpu, &buffers[1], cw, ch, 2)?;
@@ -70,7 +82,7 @@ impl Compositor {
         out: Size,
     ) -> Result<Vec<u8>, CoreError> {
         self.check_scale(gpu, src, out)?;
-        let buffers = self.scoped(gpu, |c| c.encode_scale(gpu, src, out, Planes::Rgba))?;
+        let buffers = self.scoped(gpu, out, |c| c.encode_scale(gpu, src, out, Planes::Rgba))?;
         let raw = readback::read_bytes(gpu, &buffers[0], out.width, out.height, 16)?;
         Ok(raw
             .as_chunks::<4>()
@@ -80,6 +92,36 @@ impl Compositor {
             .enumerate()
             .map(|(i, v)| if i % 4 == 3 { 255 } else { code8(v) })
             .collect())
+    }
+
+    /// `src` scaled to `coded` (coded orientation) as a frame feed of `format`, tight rows
+    /// (`scale/feed.rs` applies the rotation). The same errors as [`Compositor::scale_nv12`].
+    pub(crate) fn scale_feed_coded(
+        &mut self,
+        gpu: &Gpu,
+        src: &SourceFrame,
+        coded: Size,
+        format: FeedFormat,
+    ) -> Result<Vec<u8>, CoreError> {
+        self.check_scale(gpu, src, coded)?;
+        let planes = match format {
+            FeedFormat::Rgb8 => Planes::Rgb8,
+            FeedFormat::Gray8 => Planes::Gray8,
+        };
+        let buffers = self.scoped(gpu, coded, |c| c.encode_scale(gpu, src, coded, planes))?;
+        Ok(match format {
+            FeedFormat::Rgb8 => {
+                let raw = readback::read_bytes(gpu, &buffers[0], coded.width, coded.height, 4)?;
+                raw.as_chunks::<4>()
+                    .0
+                    .iter()
+                    .flat_map(|t| [t[0], t[1], t[2]])
+                    .collect()
+            }
+            FeedFormat::Gray8 => {
+                readback::read_bytes(gpu, &buffers[0], coded.width, coded.height, 1)?
+            }
+        })
     }
 
     fn check_scale(&mut self, gpu: &Gpu, src: &SourceFrame, out: Size) -> Result<(), CoreError> {
@@ -119,13 +161,13 @@ impl Compositor {
         let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let clear = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
         // Ingest into level 0, then the box levels down to ⌊L⌋.
-        let planes = ingest::upload(device, queue, &mut self.pool, src);
+        let planes = ingest::upload(device, queue, &mut self.pool, src)?;
         let level = scale_level(src.size, out).floor();
         let sizes = chain_sizes(src.size.width, src.size.height, level);
         let levels: Vec<wgpu::Texture> = sizes
             .iter()
             .map(|&(w, h)| self.pool.acquire(device, level_key(w, h)))
-            .collect();
+            .collect::<Result<_, _>>()?;
         let pi = self.pipelines.get(device, ingest::stage(src.format));
         let ub = uniform(gpu, &ingest::uniforms(src));
         let pv: Vec<_> = planes.iter().map(view).collect();
@@ -161,7 +203,7 @@ impl Compositor {
                 SCALED,
                 target | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
             ),
-        );
+        )?;
         let ps = self.pipelines.get(device, Stage::Scale);
         let ub = uniform(
             gpu,
@@ -183,20 +225,39 @@ impl Compositor {
         );
         pass(&mut enc, &scaled, clear, &ps, &g, None);
 
-        if let Planes::Rgba = planes_out {
-            let b = readback::staging(device, out.width, out.height, 16);
-            readback::copy_bytes(&mut enc, &scaled, &b, out.width, out.height, 16);
+        let copy = target | wgpu::TextureUsages::COPY_SRC;
+        let feed = match planes_out {
+            Planes::Nv12 => None,
+            Planes::Rgba => {
+                let b = readback::staging(device, out.width, out.height, 16);
+                readback::copy_bytes(&mut enc, &scaled, &b, out.width, out.height, 16);
+                queue.submit([enc.finish()]);
+                return Ok(vec![b]);
+            }
+            Planes::Rgb8 => Some((Stage::FeedRgb, FEED_RGB, 4)),
+            Planes::Gray8 => Some((Stage::FeedGray, LUMA, 1)),
+        };
+        if let Some((stage, format, bpp)) = feed {
+            let t = self
+                .pool
+                .acquire(device, key(out.width, out.height, format, copy))?;
+            let p = self.pipelines.get(device, stage);
+            let sv = view(&scaled);
+            let g =
+                crate::gpu::bind_from(device, &p, 2, vec![wgpu::BindingResource::TextureView(&sv)]);
+            pass(&mut enc, &t, clear, &p, &g, None);
+            let b = readback::staging(device, out.width, out.height, bpp);
+            readback::copy_bytes(&mut enc, &t, &b, out.width, out.height, bpp);
             queue.submit([enc.finish()]);
             return Ok(vec![b]);
         }
 
         // The NV12 planes.
         let (cw, ch) = (out.width.div_ceil(2), out.height.div_ceil(2));
-        let copy = target | wgpu::TextureUsages::COPY_SRC;
         let luma = self
             .pool
-            .acquire(device, key(out.width, out.height, LUMA, copy));
-        let chroma = self.pool.acquire(device, key(cw, ch, CHROMA, copy));
+            .acquire(device, key(out.width, out.height, LUMA, copy))?;
+        let chroma = self.pool.acquire(device, key(cw, ch, CHROMA, copy))?;
         let sv = view(&scaled);
         for (stage, plane) in [(Stage::Luma, &luma), (Stage::Chroma, &chroma)] {
             let p = self.pipelines.get(device, stage);

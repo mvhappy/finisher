@@ -1,0 +1,6 @@
+{
+  "hashes": {
+    "pop-peak-reference": "6341d10238070b10321a631ea080fd3a1ca0733b376daee5f6e7e47babd47748"
+  },
+  "note": "BLAKE3 of the CPU reference frame of tests/media_captions.rs: the pop-animated caption alone (Inter Bold from the catalog, its word quad at scale 1.15) at 640 x 360. T0 on every architecture (no decoded video in it). Re-bless with FIN_CAPTIONS_BLESS=1 only when RENDER_VERSION moves."
+}

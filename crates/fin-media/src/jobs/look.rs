@@ -1,7 +1,7 @@
 //! `media.look` v1 (plan 6A Task 11): params, frames, the adapter and the reuse counts.
 
 use fin_core::eval::ItemKind;
-use fin_core::events::payloads::JobMedia;
+use fin_core::events::payloads::{AdapterPick, AdapterPinSource, JobMedia};
 use fin_core::{CoreError, Rational};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -157,6 +157,41 @@ pub struct LookProxyFallback {
     pub reason: String,
 }
 
+/// The text of an [`LookNoticeReason::OriginalOffline`] notice.
+pub const ORIGINAL_OFFLINE: &str = "original offline, using proxy";
+
+/// Why a frame carries a [`LookNotice`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum LookNoticeReason {
+    /// The asset's original is gone (not at its path, or its bytes are not on this machine) and
+    /// its listed proxy drew the layer in its place (owner answer 4, spec §26.7). An export
+    /// never does this: it reads originals only.
+    OriginalOffline,
+}
+
+/// Something a frame's reader wants said that is not a fallback or a skipped layer: one per
+/// asset and reason.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LookNotice {
+    pub asset: String,
+    pub reason: LookNoticeReason,
+    /// For people: [`ORIGINAL_OFFLINE`] for `originalOffline`.
+    pub message: String,
+}
+
+impl LookNotice {
+    /// `asset`'s proxy stood in for its original, which is gone.
+    pub fn original_offline(asset: &str) -> LookNotice {
+        LookNotice {
+            asset: asset.to_owned(),
+            reason: LookNoticeReason::OriginalOffline,
+            message: ORIGINAL_OFFLINE.to_owned(),
+        }
+    }
+}
+
 /// One rendered frame of a `media.look`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -175,6 +210,10 @@ pub struct LookFrame {
     /// read the original); absent when none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub proxy_fallbacks: Vec<LookProxyFallback>,
+    /// One per asset whose proxy stood in for an original that is gone
+    /// ([`LookNoticeReason::OriginalOffline`]); absent when none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notices: Vec<LookNotice>,
 }
 
 /// A layer, or an effect or mask of a drawn one, that a frame left out (spec §2.7).
@@ -188,6 +227,16 @@ pub struct LookSkipped {
     pub code: String,
     #[schemars(with = "Value")]
     pub details: Value,
+    /// Whether the layer itself is in the frame: `true` for every part a drawn layer is drawn
+    /// without (an effect or mask not drawn yet, `LUT_INVALID`, `MATTE_MISSING`,
+    /// `COLOUR_PROFILE_UNSUPPORTED`, …); absent (`false`) when the layer is missing from the
+    /// frame.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub drawn: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// The GPU adapter frames were composited on (numeric ids, spec §21 decision 7).
@@ -206,6 +255,22 @@ pub struct GpuAdapter {
     pub driver_major: Option<u32>,
     /// A CPU adapter (lavapipe, WARP).
     pub software: bool,
+    /// The adapters the compositor enumerated (the backend sets read until one had a GPU, or
+    /// the pinned backend's).
+    pub adapters_seen: u32,
+    // Why this adapter was chosen, and where its identity came from (a doc comment here
+    // would make the generator copy the enums).
+    pub pick: AdapterPick,
+    /// Opened by identity: `FIN_GPU_ADAPTER` (`pinSource: env`) or the capability probe
+    /// (`probe`).
+    pub pinned: bool,
+    pub pin_source: AdapterPinSource,
+    /// The driver's identity: 16 hex digits of a digest of its name and full version text, so
+    /// a driver update shows (the GPU shader cache's key, sp6 §26.7 answer 8) without the text.
+    /// An answer from before it has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub driver_id: Option<String>,
 }
 
 /// What a warm worker reused (spec §3.2 item 1: caches keyed by content).

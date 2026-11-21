@@ -111,7 +111,11 @@ fn file_args_confined() {
         &host,
         &s,
         &ws,
-        &format!("{{\"cmd\":\"asset.add\",\"args\":{{\"path\":\"{key_text}\"}}}}\n"),
+        // Built as JSON, not by hand: a Windows path's backslashes must be escaped.
+        &format!(
+            "{}\n",
+            serde_json::json!({"cmd": "asset.add", "args": {"path": key_text}})
+        ),
     );
     refused(&run);
     // Before the file is opened: an unreadable file outside is refused as outside, not as
@@ -149,6 +153,67 @@ fn file_args_confined() {
         "{}",
         person.stdout
     );
+}
+
+/// 6E Task 24 (pin): `fin asset add` of an absolute file outside the session's roots exits 7
+/// `PATH_NOT_ALLOWED` before the file is opened (an unreadable file is refused as `outside`,
+/// not as unreadable), and no asset names it.
+#[test]
+fn agent_fin_asset_add_absolute_refused_before_open() {
+    let Some(host) = AgentHost::start("agent_fin_asset_add_absolute_refused_before_open") else {
+        return;
+    };
+    let (dir, project) = host.project();
+    let s = host.open(&project, "draft");
+    let ws = host.workspace(&dir, &s);
+    let outside = host.server.root.join("outside.mp4");
+    support::media(&outside, 2);
+    let run = host.agent(&s, &ws, &["asset", "add", &outside.display().to_string()]);
+    refused(&run);
+    assert_eq!(run.json["error"]["details"]["reason"], "outside");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let closed = host.server.root.join("closed.mp4");
+        std::fs::write(&closed, "x").unwrap();
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let run = host.agent(&s, &ws, &["asset", "add", &closed.display().to_string()]);
+        refused(&run);
+        assert_eq!(run.json["error"]["details"]["reason"], "outside");
+    }
+    let view = ok(host.fin(&dir, &["view", "--branch", s.root.as_ref().unwrap()]));
+    assert!(!view.to_string().contains("outside.mp4"), "{view}");
+    assert!(!view.to_string().contains("closed.mp4"), "{view}");
+}
+
+/// 6E Task 24 (pin): a `fin batch` `asset.add` line naming a path outside the session's roots
+/// is refused under an agent credential, as a typed one is; the same line inside is not.
+#[test]
+fn batch_line_confined() {
+    let Some(host) = AgentHost::start("batch_line_confined") else {
+        return;
+    };
+    let (dir, project) = host.project();
+    let s = host.open(&project, "draft");
+    let ws = host.workspace(&dir, &s);
+    let outside = host.server.root.join("outside.mp4");
+    support::media(&outside, 2);
+    let line = |path: &str| {
+        format!(
+            "{}\n",
+            serde_json::json!({"cmd": "asset.add", "args": {"path": path}})
+        )
+    };
+    refused(&batch(
+        &host,
+        &s,
+        &ws,
+        &line(&outside.display().to_string()),
+    ));
+    support::media(&ws.join("take.mp4"), 2);
+    ok(batch(&host, &s, &ws, &line("take.mp4")));
+    let view = ok(host.fin(&dir, &["view", "--branch", s.root.as_ref().unwrap()]));
+    assert!(!view.to_string().contains("outside.mp4"), "{view}");
 }
 
 /// Review B1: the roots come from the runtime (`FIN_PROJECT_DIR`), never from the model's
@@ -368,6 +433,41 @@ fn project_dir_must_name_the_sessions_project() {
         "{}",
         run.stdout
     );
+}
+
+/// `render --out` is resolved by the server against the project folder, so the agent check uses
+/// the same base: a relative destination works from a working directory outside the project, and
+/// one that leaves the project from there is refused even when it stays inside from the
+/// working directory (review of f47a2485, 3). `look --out` is resolved here against the working
+/// directory and sent absolute, so its check keeps that base (`file_args_confined`).
+#[test]
+fn render_out_is_relative_to_the_project() {
+    let Some(host) = AgentHost::start("render_out_is_relative_to_the_project") else {
+        return;
+    };
+    let (dir, project) = host.project();
+    let s = host.open(&project, "draft");
+    let ws = host.workspace(&dir, &s);
+    let elsewhere = host.server.root.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let dir_text = dir.display().to_string();
+    let render = |cwd: &Path, out: &str| {
+        host.agent(
+            &s,
+            cwd,
+            &["--project", &dir_text, "render", "--out", out, "--check"],
+        )
+    };
+    let inside = render(&elsewhere, "result.mp4");
+    assert_ne!(
+        inside.json["error"]["code"], "PATH_NOT_ALLOWED",
+        "{}",
+        inside.stdout
+    );
+    // Inside the workspace from the working directory, outside the project from its folder.
+    refused(&render(&ws, "../outside.mp4"));
+    refused(&render(&elsewhere, "../result.mp4"));
+    refused(&render(&ws, "/tmp/result.mp4"));
 }
 
 #[test]

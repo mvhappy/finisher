@@ -19,7 +19,23 @@ const fn cmd(
         args,
         summary,
         write: false,
+        mutates: false,
+        composable: false,
         schema,
+    }
+}
+
+/// A command that is no project write but changes something (`mutates`, D4).
+const fn act(
+    name: &'static str,
+    group: &'static str,
+    args: &'static str,
+    summary: &'static str,
+    schema: fn() -> serde_json::Value,
+) -> Command {
+    Command {
+        mutates: true,
+        ..cmd(name, group, args, summary, schema)
     }
 }
 
@@ -45,42 +61,42 @@ pub const PLUGIN_COMMANDS: &[Command] = &[
         "installed plugins, bundled ones, problems; REGISTRY_STALE warnings",
         || schema_of::<project::NoArgs>("plugin.ls"),
     ),
-    cmd(
+    act(
         "plugin.suggest",
         "plugin",
         "<id> --reason <text>",
         "suggest a plugin to the owner for this project (never an approval)",
         || schema_of::<plugin::SuggestArgs>("plugin.suggest"),
     ),
-    cmd(
+    act(
         "plugin.install",
         "plugin",
         "<id>[@<v>] [--registry <r>]",
         "human-only: the server refuses fin (HUMAN_ONLY, exit 7)",
         || schema_of::<plugin::InstallArgs>("plugin.install"),
     ),
-    cmd(
+    act(
         "plugin.update",
         "plugin",
         "<id>[@<v>] [--registry <r>]",
         "human-only: the server refuses fin (HUMAN_ONLY, exit 7)",
         || schema_of::<plugin::InstallArgs>("plugin.update"),
     ),
-    cmd(
+    act(
         "plugin.rm",
         "plugin",
         "<id> [--purge-data]",
         "human-only: the server refuses fin (HUMAN_ONLY, exit 7)",
         || schema_of::<plugin::RmArgs>("plugin.rm"),
     ),
-    cmd(
+    act(
         "plugin.enable",
         "plugin",
         "<id>",
         "human-only: the server refuses fin (HUMAN_ONLY, exit 7)",
         || schema_of::<plugin::IdArgs>("plugin.enable"),
     ),
-    cmd(
+    act(
         "plugin.disable",
         "plugin",
         "<id>",
@@ -108,28 +124,28 @@ pub const PLUGIN_COMMANDS: &[Command] = &[
         "one registry: trusted versions, expiry, staleness, last refresh",
         || schema_of::<plugin::RegistryIdArgs>("registry.status"),
     ),
-    cmd(
+    act(
         "registry.refresh",
         "registry",
         "[<id>]",
         "refresh one registry or all (installs nothing for fin)",
         || schema_of::<plugin::RefreshArgs>("registry.refresh"),
     ),
-    cmd(
+    act(
         "registry.add",
         "registry",
         "<id> --dir <path> (--root <file>|--root-sha256 <hex>)",
         "human-only: the server refuses fin (HUMAN_ONLY, exit 7)",
         || schema_of::<plugin::AddArgs>("registry.add"),
     ),
-    cmd(
+    act(
         "registry.rm",
         "registry",
         "<id>",
         "human-only: the server refuses fin (HUMAN_ONLY, exit 7)",
         || schema_of::<plugin::RegistryIdArgs>("registry.rm"),
     ),
-    cmd(
+    act(
         "registry.forget",
         "registry",
         "--root <sha256>",
@@ -153,21 +169,21 @@ pub const JOB_COMMANDS: &[Command] = &[
         "one job's view (another owner's or out of reach: JOB_NOT_FOUND)",
         || schema_of::<job::IdArgs>("job.show"),
     ),
-    cmd(
+    act(
         "job.cancel",
         "job",
         "<id>",
         "cancel a job; its view once the run ended",
         || schema_of::<job::IdArgs>("job.cancel"),
     ),
-    cmd(
+    act(
         "job.pause",
         "job",
         "(<id>|--all)",
         "pause a job, or dispatch and every job (--all: jobs.control)",
         || schema_of::<job::TargetArgs>("job.pause"),
     ),
-    cmd(
+    act(
         "job.resume",
         "job",
         "(<id>|--all)",
@@ -201,11 +217,11 @@ pub const APPROVAL_COMMANDS: &[Command] = &[
 ];
 
 pub const AGENT_COMMANDS: &[Command] = &[
-    cmd(
+    act(
         "agent.spawn",
         "agent",
-        "--role <r> --brief <text|@file> [--mode <m>] [--budget <tokens|usd>] [--model <m>]",
-        "start a child session on a child branch of yours: {session, branch} at once",
+        "--role <r> --brief <text|@file> [--mode <m>] [--budget <tokens|usd>] [--model <m>] [--co-writer]",
+        "start a child session on a child branch of yours, or with --co-writer on your own branch: {session, branch} at once",
         || schema_of::<agent::SpawnArgs>("agent.spawn"),
     ),
     cmd(
@@ -218,35 +234,35 @@ pub const AGENT_COMMANDS: &[Command] = &[
     cmd("agent.ls", "agent", "", "your children", || {
         schema_of::<agent::LsArgs>("agent.ls")
     }),
-    cmd(
+    act(
         "agent.send",
         "agent",
         "<id> <text>",
         "prompt an idle child, steer a running one",
         || schema_of::<agent::SendArgs>("agent.send"),
     ),
-    cmd(
+    act(
         "agent.stop",
         "agent",
         "<id>",
         "end a child (its branch stays: fin merge <branch> into yours)",
         || schema_of::<agent::StopArgs>("agent.stop"),
     ),
-    cmd(
+    act(
         "agent.rollback",
         "agent",
         "<id> --to-run <seq>",
         "undo a child's runs after <seq>, all or nothing (CONFLICT: nothing changed)",
         || schema_of::<agent::RollbackArgs>("agent.rollback"),
     ),
-    cmd(
+    act(
         "agent.resume",
         "agent",
         "<id> [text...] [--resend-returned]",
         "resume a child you interrupted, with text or the steers it handed back (else ask a person)",
         || schema_of::<agent::ResumeArgs>("agent.resume"),
     ),
-    cmd(
+    act(
         "agent.interrupt",
         "agent",
         "<id>",

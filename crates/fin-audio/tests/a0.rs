@@ -6,7 +6,7 @@
 //! read through the snapshot upcaster), the `range` of `timeline` it renders, the generated
 //! `sources` its assets play (signals from `fin_audio::testing::signals` with fixed seeds,
 //! summed per channel, `secs` long, from source frame 0; a source with a `rate` other than
-//! 48,000 is generated at that rate and converted by [`Resampler`] fed in chunks of the render's
+//! 48,000 is generated at that rate and converted by `Resampler` fed in chunks of the render's
 //! block length, as `fin-workers`' `DecodedSource` does), an optional `master` stage (the
 //! true-peak limiter after the mix, and whether the output's waveform peaks are hashed) and
 //! `plan`: the `fin_core::eval::eval_audio` output for that project and range. The plan is the
@@ -44,12 +44,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use fin_audio::channels::Canonical;
-use fin_audio::testing::signals::{db_to_amp, noise, pink, sine, sweep, tone_burst};
+use fin_audio::testing::a0;
 use fin_audio::testing::source::MemSource;
-use fin_audio::{
-    AUDIO_VERSION, Limiter, Mixer, PcmSource, RATE, Resampler, Stereo, peaks, sample_at,
-};
+use fin_audio::{AUDIO_VERSION, Limiter, Mixer, PcmSource, RATE, Stereo, peaks, sample_at};
 use fin_core::eval::{AudioPlan, eval_audio};
 use fin_core::{Rational, upcast_snapshot};
 use serde_json::{Map, Value, json};
@@ -120,84 +117,11 @@ fn cases() -> Vec<Case> {
         .collect()
 }
 
-fn num(v: &Value, key: &str) -> f64 {
-    v[key]
-        .as_f64()
-        .unwrap_or_else(|| panic!("signal {v}: no number `{key}`"))
-}
-
-/// One signal component, `secs` long at `rate`.
-fn component(c: &Value, secs: f64, rate: u32) -> Vec<f32> {
-    let db = num(c, "db");
-    let scaled = |x: Vec<f32>| -> Vec<f32> {
-        let a = db_to_amp(db) as f32;
-        x.into_iter().map(|v| v * a).collect()
-    };
-    let seed = || c["seed"].as_u64().expect("a noise seed");
-    match c["kind"].as_str() {
-        Some("sine") => sine(num(c, "hz"), db, secs, rate),
-        Some("sweep") => scaled(sweep(num(c, "from"), num(c, "to"), secs, rate)),
-        Some("noise") => scaled(noise(seed(), secs, rate)),
-        Some("pink") => scaled(pink(seed(), secs, rate)),
-        Some("burst") => tone_burst(
-            num(c, "hz"),
-            db,
-            num(c, "start"),
-            num(c, "burst"),
-            secs,
-            rate,
-        ),
-        _ => panic!("unknown signal component {c}"),
-    }
-}
-
-/// The components of one channel, summed in order.
-fn channel(list: &Value, secs: f64, rate: u32) -> Vec<f32> {
-    let mut out: Vec<f32> = Vec::new();
-    for c in list.as_array().expect("a list of signal components") {
-        let x = component(c, secs, rate);
-        if out.is_empty() {
-            out = x;
-        } else {
-            for (o, v) in out.iter_mut().zip(x) {
-                *o += v;
-            }
-        }
-    }
-    out
-}
-
-/// `x` at `rate` converted to 48 kHz, fed to the resampler `block` frames at a time.
-fn to_48k(x: Vec<f32>, rate: u32, block: usize) -> Vec<f32> {
-    if rate == RATE {
-        return x;
-    }
-    let mut rs = Resampler::new(rate, RATE).unwrap();
-    let mut out = Vec::new();
-    for part in x.chunks(block) {
-        rs.process(part, &mut out);
-    }
-    rs.finish(&mut out);
-    out
-}
-
 /// The plan's sources; one at another rate is resampled in chunks of `block` frames.
 fn sources(spec: &Value, block: usize) -> BTreeMap<String, Box<dyn PcmSource>> {
-    let spec = spec.as_object().expect("`sources` maps assets to signals");
-    spec.iter()
-        .map(|(asset, s)| {
-            let secs = num(s, "secs");
-            let rate = s["rate"].as_u64().map_or(RATE, |r| r as u32);
-            let ch = |list: &Value| to_48k(channel(list, secs, rate), rate, block);
-            let c = match s.get("mono") {
-                Some(m) => Canonical::Mono(ch(m)),
-                None => Canonical::Stereo(Stereo {
-                    l: ch(&s["l"]),
-                    r: ch(&s["r"]),
-                }),
-            };
-            (asset.clone(), MemSource::boxed(c))
-        })
+    a0::sources(spec, block)
+        .into_iter()
+        .map(|(asset, c)| (asset, MemSource::boxed(c)))
         .collect()
 }
 
@@ -463,7 +387,7 @@ fn mismatch(c: &Case, o: &Output, want: &Value) -> Option<String> {
 /// The cross-machine check: every plan's output (and peaks) hash equals the committed one.
 fn corpus_matches_expected() {
     let all = computed();
-    assert_eq!(all.len(), 11, "the A0 corpus has 11 plans");
+    assert_eq!(all.len(), 12, "the A0 corpus has 12 plans");
     if env_is("FIN_A0_BLESS") {
         bless(all);
         return;
@@ -575,11 +499,38 @@ fn plans_follow_their_projects() {
     }
 }
 
-/// Mixer throughput, informational (the gate is Task 23's): 16 stereo items, each with an EQ
-/// and a compressor, 10 s. `cargo test --release -p fin-audio --test a0 -- --ignored perf`.
+/// Mixer throughput (spec §14, plan 6C Task 23 item 3): 16 stereo items, each with an EQ and a
+/// compressor, 10 s, must mix at ≥ [`PERF_MIN_X`]× real time in a release build on the
+/// reference machines (the median of [`PERF_RUNS`] renders, each with a fresh mixer, so one
+/// descheduled run does not decide). It measures the mixer alone, as the spec row does: the
+/// sources are the test `MemSource` (buffers reused, one copy per read), and gain, pan and effect
+/// parameters are constant, so automated items and the worker's decoded sources cost more. Ignored by default (a debug build and a shared CI runner
+/// are not the reference): `cargo test --release -p fin-audio --test a0 -- --ignored perf
+/// --nocapture`.
 #[test]
 #[ignore]
 fn perf() {
+    let mut runs: Vec<f64> = (0..PERF_RUNS).map(|_| perf_run()).collect();
+    runs.sort_by(f64::total_cmp);
+    let median = runs[PERF_RUNS / 2];
+    println!(
+        "A0 perf: 16 stereo items × (EQ + compressor): median {median:.1}× real time \
+         (runs {:?})",
+        runs.iter().map(|x| format!("{x:.1}")).collect::<Vec<_>>()
+    );
+    assert!(
+        median >= PERF_MIN_X,
+        "mixer throughput {median:.1}× real time, below the {PERF_MIN_X}× of spec §14"
+    );
+}
+
+/// The throughput spec §14 asks of the reference machines.
+const PERF_MIN_X: f64 = 100.0;
+/// Renders per `perf` run (odd: the median is one of them).
+const PERF_RUNS: usize = 5;
+
+/// One `perf` render: its speed in × real time.
+fn perf_run() -> f64 {
     const ITEMS: usize = 16;
     const SECS: i64 = 10;
     let eq = json!({"id": "fx1", "kind": "eq", "params": {
@@ -625,19 +576,13 @@ fn perf() {
     let total = SECS as usize * RATE as usize;
     let start = std::time::Instant::now();
     let mut done = 0;
+    // One output block reused, as a streaming caller does.
+    let mut b = Stereo::default();
     while done < total {
         let n = 1_024.min(total - done);
-        let mut b = Stereo {
-            l: vec![0.0; n],
-            r: Vec::new(),
-        };
+        b.l.resize(n, 0.0);
         mixer.render(&mut b).unwrap();
         done += n;
     }
-    let wall = start.elapsed().as_secs_f64();
-    println!(
-        "A0 perf: {ITEMS} stereo items × (EQ + compressor), {SECS} s mixed in {wall:.3} s = \
-         {:.1}× real time",
-        SECS as f64 / wall
-    );
+    SECS as f64 / start.elapsed().as_secs_f64()
 }

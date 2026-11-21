@@ -3,7 +3,10 @@
 //! A plan segment `[from, to)` becomes a piece over samples `[sample_at(from), sample_at(to))`
 //! (each edge from its own rational, so edges never drift). Its value at sample `c` takes the
 //! progress `x = (c − start)/(end − start)` (`0` at the first sample, `1` at the end edge) and
-//! reads it like the plan says: `lerp(v0, v1, ease(lerp(u0, u1, x)))`. A piece that rounds to
+//! reads it like the plan says: `lerp(v0, v1, ease(lerp(u0, u1, x)))`, plus each of the
+//! segment's `add` terms read the same way at the same `x`, in plan order (a nested item's
+//! keyframed gain or pan; none on other segments, which then read exactly as before; the sum
+//! of a pan is clamped once). A piece that rounds to
 //! no samples is dropped; samples of the item no piece covers are a gap (silence for gain,
 //! centre for pan).
 //!
@@ -14,7 +17,7 @@
 //! block length. All of it is scalar `f32`/`f64` in a fixed order with `libm` for `powf` and
 //! `sqrtf`; `bezier_y` is `fin-core`'s (`+ − × ÷` only).
 
-use fin_core::eval::{GainSegment, PanSegment, Shape, ShapeKind, bezier_y};
+use fin_core::eval::{CurveTerm, GainSegment, PanSegment, Shape, ShapeKind, bezier_y};
 use fin_core::{CoreError, Curve, Interp, Rational};
 
 use crate::sample_at;
@@ -65,14 +68,30 @@ impl<T> Piece<T> {
         })
     }
 
+    /// The values at the piece's two ends (`v0`, `v1`).
+    pub fn ends(&self) -> [f64; 2] {
+        self.v
+    }
+
     /// The progress of control point `c` through the piece, in `[0, 1]`.
     pub fn progress(&self, c: i64) -> f64 {
+        // The differences in `i64` when they fit (always, but for items near the i64 range's
+        // ends), else in `i128`: either way the same integers, rounded once to `f64`.
+        if let (Some(num), Some(den)) =
+            (c.checked_sub(self.start), self.end.checked_sub(self.start))
+        {
+            return (num as f64 / den as f64).clamp(0.0, 1.0);
+        }
         let (c, start, end) = (i128::from(c), i128::from(self.start), i128::from(self.end));
         ((c - start) as f64 / (end - start) as f64).clamp(0.0, 1.0)
     }
 
     /// The plan value at control point `c`.
     pub fn value(&self, c: i64) -> f64 {
+        if self.v[0] == self.v[1] {
+            // What `lerp` answers for equal ends, whatever the progress.
+            return self.v[0];
+        }
         let x = self.progress(c);
         lerp(
             self.v[0],
@@ -103,6 +122,11 @@ impl<T> Piecewise<T> {
         pieces.retain(|p| p.start < p.end);
         pieces.sort_by_key(|p| p.start);
         Piecewise { pieces, start, end }
+    }
+
+    /// The pieces, in order.
+    pub fn pieces(&self) -> &[Piece<T>] {
+        &self.pieces
     }
 
     /// The piece holding sample `n`, else the nearest one before it, else the first (`None`
@@ -139,15 +163,28 @@ impl<T> Piecewise<T> {
     }
 }
 
+/// A gain piece's shapes and added terms.
+#[derive(Debug, Clone)]
+pub(crate) struct GainExtra {
+    shapes: Vec<Shape>,
+    add: Vec<CurveTerm>,
+}
+
 /// The gain curve: dB plus the fade and crossfade shapes, as an amplitude.
-pub(crate) type Gain = Piecewise<Vec<Shape>>;
-/// The pan curve, clamped to `[−1, 1]`.
-pub(crate) type Pan = Piecewise<()>;
+pub(crate) type Gain = Piecewise<GainExtra>;
+/// The pan curve (with its added terms), clamped to `[−1, 1]`.
+pub(crate) type Pan = Piecewise<Vec<CurveTerm>>;
 
 pub(crate) fn gain_curve(segs: &[GainSegment], start: i64, end: i64) -> Result<Gain, CoreError> {
     let pieces = segs
         .iter()
-        .map(|s| Piece::new(s.from, s.to, s.db, s.interp, s.u, s.shapes.clone()))
+        .map(|s| {
+            let extra = GainExtra {
+                shapes: s.shapes.clone(),
+                add: s.add.clone(),
+            };
+            Piece::new(s.from, s.to, s.db, s.interp, s.u, extra)
+        })
         .collect::<Result<Vec<_>, _>>()?;
     Ok(Piecewise::new(pieces, start, end))
 }
@@ -155,9 +192,22 @@ pub(crate) fn gain_curve(segs: &[GainSegment], start: i64, end: i64) -> Result<G
 pub(crate) fn pan_curve(segs: &[PanSegment], start: i64, end: i64) -> Result<Pan, CoreError> {
     let pieces = segs
         .iter()
-        .map(|s| Piece::new(s.from, s.to, s.pan, s.interp, s.u, ()))
+        .map(|s| Piece::new(s.from, s.to, s.pan, s.interp, s.u, s.add.clone()))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(Piecewise::new(pieces, start, end))
+}
+
+/// A piece's value at control point `c` plus its added terms at the same progress, in order
+/// (the value alone, with no addition, when there are none).
+fn with_terms<T>(p: &Piece<T>, add: &[CurveTerm], c: i64) -> f64 {
+    let mut v = p.value(c);
+    if !add.is_empty() {
+        let x = p.progress(c);
+        for t in add {
+            v += lerp(t.v[0], t.v[1], ease(&t.interp, lerp(t.u[0], t.u[1], x)));
+        }
+    }
+    v
 }
 
 /// A shape's amplitude factor at progress `p` through the whole fade: `curve(p)` in,
@@ -176,22 +226,28 @@ fn shape_factor(s: &Shape, x: f64) -> f32 {
 
 /// The gain amplitude at control point `c`: `10^(dB/20)` (`libm::powf`) times each shape's
 /// factor in plan order; 0 in a gap.
-pub(crate) fn gain_at(at: &Located<'_, Vec<Shape>>, c: i64) -> f32 {
+/// `memo` holds the last `(dB/20, 10^(dB/20))` this caller computed, so a constant gain pays
+/// for one `powf` per call site rather than one per control point (the same value either way).
+pub(crate) fn gain_at(at: &Located<'_, GainExtra>, c: i64, memo: &mut (f32, f32)) -> f32 {
     let Some(p) = at.piece else { return 0.0 };
-    let db = p.value(c);
-    let mut a = libm::powf(10.0, (db / 20.0) as f32);
-    if !p.extra.is_empty() {
+    let e = (with_terms(p, &p.extra.add, c) / 20.0) as f32;
+    if e.to_bits() != memo.0.to_bits() {
+        *memo = (e, libm::powf(10.0, e));
+    }
+    let mut a = memo.1;
+    if !p.extra.shapes.is_empty() {
         let x = p.progress(c);
-        for s in &p.extra {
+        for s in &p.extra.shapes {
             a *= shape_factor(s, x);
         }
     }
     a
 }
 
-/// The pan at control point `c`, clamped to `[−1, 1]`; centre in a gap.
-pub(crate) fn pan_at(at: &Located<'_, ()>, c: i64) -> f32 {
-    at.piece.map_or(0.0, |p| p.value(c).clamp(-1.0, 1.0) as f32)
+/// The pan at control point `c` (with its added terms), clamped to `[−1, 1]`; centre in a gap.
+pub(crate) fn pan_at(at: &Located<'_, Vec<CurveTerm>>, c: i64) -> f32 {
+    at.piece
+        .map_or(0.0, |p| with_terms(p, &p.extra, c).clamp(-1.0, 1.0) as f32)
 }
 
 /// One control interval `[c0, c1)` and the per-side amplitudes at its two ends.
@@ -216,7 +272,7 @@ impl Control {
 
 /// The control interval holding sample `n`: the grid cell, cut at every gain and pan piece
 /// (or gap) edge.
-pub(crate) fn interval(n: i64, g: &Located<'_, Vec<Shape>>, p: &Located<'_, ()>) -> (i64, i64) {
+pub(crate) fn interval<G, P>(n: i64, g: &Located<'_, G>, p: &Located<'_, P>) -> (i64, i64) {
     let cell = n.div_euclid(CONTROL) * CONTROL;
     let c0 = cell.max(g.lo).max(p.lo);
     let c1 = cell.saturating_add(CONTROL).min(g.hi).min(p.hi);

@@ -1,5 +1,6 @@
 //! Frames and packets.
 
+use fin_media::jobs::ToneMapped;
 use fin_media::{ColourTags, PixelFormat, Size};
 
 /// One plane: `height` rows of `stride` bytes, the first `width` samples of each in use
@@ -32,10 +33,17 @@ pub struct DecodedFrame {
     pub colour: ColourTags,
     /// Decoded on hardware.
     pub hw: bool,
+    /// An HDR source already brought to SDR by the decoder (VideoToolbox's pixel transfer,
+    /// `Os`): `colour` is then BT.709 SDR and is what a reader uses, over the container's tags,
+    /// so the compositor does not tone-map it again (spec §10.1, §26.6). `None` for every frame
+    /// as decoded.
+    pub tone_mapped: Option<ToneMapped>,
 }
 
 /// A picture for an encoder: 8-bit 4:2:0 as `I420` (three planes) or `Nv12` (Y, then
-/// interleaved UV; the third plane empty). Hardware encoders take NV12; SVT-AV1 takes both.
+/// interleaved UV; the third plane empty), or 10-bit 4:2:0 as `P010` (NV12's layout with
+/// 16-bit little-endian samples, the value in the top 10 bits). Hardware encoders take NV12
+/// and P010 (VideoToolbox converts I420 itself); SVT-AV1 takes I420 and NV12.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RawFrame {
     pub format: PixelFormat,
@@ -101,13 +109,28 @@ impl RawFrame {
             ],
         }
     }
+
+    /// Tight P010 planes: `y` is `width × height` samples of 2 bytes, `uv` `⌈width/2⌉ ×
+    /// ⌈height/2⌉` pairs of them.
+    pub fn p010(size: Size, y: Vec<u8>, uv: Vec<u8>) -> RawFrame {
+        let mut f = RawFrame::nv12(size, y, uv);
+        f.format = PixelFormat::P010;
+        f.planes[0].stride *= 2;
+        f.planes[1].stride *= 2;
+        f
+    }
 }
 
 /// One encoded access unit (an AV1 temporal unit).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EncodedPacket {
     pub data: Vec<u8>,
+    /// The pts its frame was sent with.
     pub pts: i64,
+    /// Its decode time, in `pts`'s units: equal to `pts` from every encoder that does not
+    /// reorder (all but test fixtures, Decision 8). VideoToolbox and Media Foundation with
+    /// B-frames (test fixtures) count it in frames back from `pts`, right only when `pts` counts
+    /// frames (0, 1, 2 …).
     pub dts: i64,
     pub keyframe: bool,
 }

@@ -453,4 +453,46 @@ fn video_track_params_name_codec_profile_and_depth() {
         (prores.codec, prores.fourcc, prores.profile),
         (VideoCodec::ProRes, *b"apch", None)
     );
+    // ProRes has no record: its family sets the depth and chroma (the 422 family is 10-bit
+    // 4:2:2, 4444 and 4444 XQ are 12-bit 4:4:4), so a decoder keeps 10 bits (spec §10.1).
+    for (fourcc, depth, chroma) in [
+        (*b"apco", 10, fin_media::Chroma::Yuv422),
+        (*b"apcs", 10, fin_media::Chroma::Yuv422),
+        (*b"apcn", 10, fin_media::Chroma::Yuv422),
+        (*b"apch", 10, fin_media::Chroma::Yuv422),
+        (*b"ap4h", 12, fin_media::Chroma::Yuv444),
+        (*b"ap4x", 12, fin_media::Chroma::Yuv444),
+    ] {
+        let p = one(CodecConfig::Other { fourcc });
+        assert_eq!((p.bit_depth, p.chroma), (depth, chroma), "{fourcc:?}");
+    }
+}
+
+/// MEDIAIO-3: with VFR and B-frames a sample's decode duration is not its composition length.
+/// Frame C (composition 2000) lasts 4000 ticks in decode order, but the next frame in
+/// composition order (B) starts at 5000. An edit from 5500 must present B and D only. It read
+/// C as ending at 6000, presented it at 0 beside B, and called the valid file MEDIA_CORRUPT.
+#[test]
+fn vfr_b_frames_edit_ends_frames_at_the_next_composition_time() {
+    // (pts, dts, duration, key) in decode order: A, B, C, D; composition order A C B D.
+    let frames = [
+        (1000, 0, 1000, true),
+        (5000, 1000, 1000, false),
+        (2000, 2000, 4000, false),
+        (6000, 6000, 1000, false),
+    ];
+    let knobs = TrackKnobs {
+        edits: Some(vec![(1500, Some(5500))]),
+        ..Default::default()
+    };
+    let bytes = write(video(Rotation::R0), knobs, FileKnobs::default(), &frames);
+    let d =
+        Demuxer::open(Cursor::new(bytes), &Limits::default()).unwrap_or_else(|e| panic!("{e:?}"));
+    let t = &d.video().unwrap().table;
+    let got: Vec<(i64, u32, u32)> = t
+        .frames()
+        .iter()
+        .map(|f| (f.pts, f.duration, f.decode_index))
+        .collect();
+    assert_eq!(got, [(0, 500, 1), (500, 1000, 3)]);
 }

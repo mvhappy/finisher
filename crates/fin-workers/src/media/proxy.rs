@@ -6,9 +6,9 @@
 //!    asked for: `ASSET_CHANGED`) and 6A's no-follow opener (`ORIGINALS_MISSING {reason}`), or a
 //!    library file through `fin-library`'s opener with the catalogue's raw chain and `Expect`
 //!    (`FILE_CHANGED`, `FILE_NOT_FOUND`, `FILE_CLOUD_ONLY`: the stage rescans it).
-//! 2. **The key** (Decision 11) is recomputed from the decoder `open_decoder` picked: another
-//!    class than the host expected is `PLAN_MISMATCH {reason: cacheKey}`, before anything is
-//!    written.
+//! 2. **The key** (Decision 11) is recomputed from the decoder opened, the planned class's first
+//!    (`ProbeResult::preferring`): another class is `PLAN_MISMATCH {reason: cacheKey}`, before
+//!    anything is written.
 //! 3. **Every presented frame** in presentation order (`FrameReader`, so edit lists and VFR are
 //!    the original's table), scaled and tone-mapped on the GPU into NV12 (`scale.rs`), encoded
 //!    under `EncodePurpose::Proxy` with Decision 8's GOP (`encode_pipeline.rs`), muxed CFR at
@@ -52,7 +52,7 @@ use serde_json::{Value, json};
 use super::diag::{self, RunFacts};
 use super::encode_pipeline::{self, Frames, Track};
 use super::inputs::{self, MANIFEST_CAP};
-use super::open_cache::{WORKER_MAX_PIXELS, open_original_in};
+use super::open_cache::{WORKER_MAX_PIXELS, absent, open_original_in};
 use super::sources::micros_since;
 use super::{Warm, job_error, look, proxy_audio, scale};
 
@@ -152,8 +152,7 @@ fn open_source(p: &ProxyParams, ctx: &JobCtx<'_>, dir: &JobDir, warm: &Warm) -> 
     )
 }
 
-/// The manifest's entry for `asset`, whose fingerprint must be `fingerprint` (else
-/// `ASSET_CHANGED`).
+/// The manifest's entry for `asset`; its fingerprint must be `fingerprint` (else `ASSET_CHANGED`).
 pub(super) fn manifest_asset(
     ctx: &JobCtx<'_>,
     dir: &JobDir,
@@ -207,10 +206,8 @@ pub(super) fn open_asset(
         )
     };
     let original = a.original.as_ref().ok_or_else(|| {
-        missing(
-            "notFound",
-            format!("asset {asset}'s file is not on this machine"),
-        )
+        let (message, details) = absent(&a);
+        item("ORIGINALS_MISSING", message, details)
     })?;
     open_original_in(original, warm.sources.confined()).map_err(|r| missing(r.reason, r.message))
 }
@@ -234,12 +231,13 @@ fn make(
 ) -> Result<(ProxyResult, Option<JobMedia>), Fail> {
     let dir = inputs::job_dir(ctx).map_err(Fail::Job)?;
     inputs::out_dir(ctx, &dir).map_err(Fail::Job)?;
+    super::thumbs::bind_gpu(warm);
     let file = open_source(p, ctx, &dir, warm)?;
     test_crash(&p.fingerprint);
     let mut reader = FrameReader::open_with_limit(
         file,
         &Limits::default(),
-        &warm.probe,
+        &warm.backends.preferring(p.decoder_class),
         DecodeThreads::default(),
         WORKER_MAX_PIXELS,
     )?;
@@ -247,6 +245,16 @@ fn make(
     let decoder_class = backend(decoder)
         .map(|b| b.class)
         .ok_or_else(|| CoreError::new("INTERNAL", format!("{decoder} is not a known backend")))?;
+    // Before the key: DV 5 is refused whichever decoder took it (VideoToolbox refuses it first).
+    let info: MediaInfo = reader.info().clone();
+    let video: VideoTrackInfo = info.video.clone().ok_or_else(|| {
+        item(
+            "NOT_FOUND",
+            "the file has no video track".into(),
+            json!({ "kind": "videoTrack" }),
+        )
+    })?;
+    refuse_dolby_vision_5(&video)?;
     // What this build reads of the audio is in the key too (Task 20 review), from the file.
     let audio_key = source_audio(
         reader.info().container,
@@ -263,15 +271,6 @@ fn make(
             }),
         ));
     }
-    let info: MediaInfo = reader.info().clone();
-    let video: VideoTrackInfo = info.video.clone().ok_or_else(|| {
-        item(
-            "NOT_FOUND",
-            "the file has no video track".into(),
-            json!({ "kind": "videoTrack" }),
-        )
-    })?;
-    refuse_dolby_vision_5(&video)?;
     let table = reader.table().clone();
     let frames = table.len() as u64;
     // A source that presents no frame has nothing to proxy: typed, never an empty proxy.
@@ -290,7 +289,15 @@ fn make(
         ProxySourceAudio::Decoded(class) => {
             let file = open_source(p, ctx, &dir, warm)?;
             let scratch = dir.output().join(format!("{key}.audio"));
-            match proxy_audio::encode(file, class, &dir, &scratch, audio_progress(ctx, frames))? {
+            let encoding = std::time::Instant::now();
+            let outcome =
+                proxy_audio::encode(file, class, &dir, &scratch, audio_progress(ctx, frames))?;
+            if matches!(outcome, proxy_audio::Outcome::Track(_)) && ctx.diagnostics() {
+                let micros = u64::try_from(encoding.elapsed().as_micros()).unwrap_or(u64::MAX);
+                warm.render_stats
+                    .record(RenderPhase::EncodeAudio, "libopus", micros);
+            }
+            match outcome {
                 proxy_audio::Outcome::Track(a) => (Some(a), None),
                 proxy_audio::Outcome::Skipped(code) => (None, Some(code)),
                 proxy_audio::Outcome::Empty => (None, None),
@@ -314,6 +321,7 @@ fn make(
             key_every_frames: every,
             closed: true,
             intra_only,
+            b_frames: false,
         },
         rc: RateControl::Crf(match p.tier {
             fin_media::jobs::ProxyTier::Scrub => CRF_540,
@@ -330,7 +338,7 @@ fn make(
     fin_shm::create_output_dir(&out)
         .map_err(|e| inputs::relative_refusal(&dir, e))
         .map_err(Fail::Job)?;
-    let caps = warm.probe.clone();
+    let caps = warm.backends.clone();
     let mut tone_mapped = None;
     let diagnostics = ctx.diagnostics();
     let mut decode_hw = None;
@@ -357,13 +365,16 @@ fn make(
             timescale,
             tick,
             colour: ColourTags::BT709,
+            table: None,
         },
         frames,
         &mut src,
         audio.as_ref(),
     )?;
-    let media = diagnostics.then(|| {
-        diag::run_media(&RunFacts {
+    let encoder = diag::job_encoder(p.codec.video(), encoded.entry.name, encoded.hw);
+    let media = diagnostics.then(|| JobMedia {
+        encoder: Some(encoder),
+        ..diag::run_media(&RunFacts {
             decode: Some((video.codec, decoder)),
             hw: decode_hw.unwrap_or(false),
             largest: Some((size.width, size.height)),
@@ -415,7 +426,7 @@ fn make(
         tone_mapped,
         fell_back: encoded.fell_back,
         audio: audio.map(|a| {
-            let r = a.result.clone();
+            let r = a.proxy_result();
             a.remove();
             r
         }),
@@ -540,8 +551,7 @@ impl Frames for Source<'_, '_> {
                 .record(RenderPhase::Decode, decoder, micros_since(started));
         }
         self.decode_hw.get_or_insert(f.hw);
-        let colour = scale::colour_of(f, self.video);
-        if let Some(t) = scale::tone_mapped(&colour, self.video) {
+        if let Some(t) = scale::tone_mapped(f, self.video) {
             *self.tone_mapped = Some(t);
         }
         let g = look::gpu(self.warm).map_err(|e| CoreError {

@@ -1,18 +1,21 @@
 //! A write's `resolved` echo when its answer is a commit this attempt did not plan exactly
 //! (review #48): a keyed retry answered from the log (its plan applied the command a second
-//! time, to the state the commit made), a lost answer found by `tx.get`, or a commit the server
-//! rebased over concurrent ones. Such a plan's values are speculative, so every value that
-//! depends on state comes from the commit instead: from its ops (positions, deltas, modes,
-//! splits, new tracks), its diff (what a delete took) or the state right after it (an edge, a
-//! source in), which is known only when the head of the commit's branch is that commit. A
-//! value the commit cannot tell is `null`, never the speculative one; so is every value of a
-//! command this module has no rule for, unless it is the input as given.
+//! time, to the state the commit made, and only shapes the echo), a lost answer found by
+//! `tx.get`, or a commit the server rebased over concurrent ones. Such a plan's values are
+//! speculative, so every value that depends on state comes from the commit instead: from the
+//! ops the step owns (`echo_owner`: provably its own, never another line's), its diff (what a
+//! delete took) or the state right after it (an edge, a source in), which is known only when
+//! the head of the commit's branch is that commit. A step with an owned insert, split, new
+//! track or key echoes it in full even when the retry could not plan it; one with neither a
+//! plan nor an owned op echoes `null`. A value the commit cannot tell is `null`, never the
+//! speculative one; so is every value of a command this module has no rule for, unless it is
+//! the input as given.
 
 use fin_core::layout::style_key;
 use fin_core::{ChangeKind, CommittedTx, Edge, EntityKind, ItemBody, Op, Project};
 use serde_json::{Map, Value, json};
 
-use super::builder::suffixed;
+use super::echo_owner::root;
 use super::item::edge_at;
 use crate::addr;
 
@@ -38,6 +41,8 @@ const INPUT_ONLY: &[&str] = &[
     "marker.add",
     "marker.set",
     "marker.remove",
+    "mask.set",
+    "mask.remove",
     "param.set",
     "timeline.add",
     "timeline.set",
@@ -61,8 +66,11 @@ pub(super) fn from_commit(
     inputs: &[Value],
     committed: &CommittedTx,
     after: Option<&Project>,
+    owner: &[Option<usize>],
 ) {
     let mut ctx = Ctx {
+        owner,
+        step: 0,
         committed,
         ops: committed
             .tx
@@ -76,16 +84,16 @@ pub(super) fn from_commit(
     };
     match resolved {
         Value::Array(lines) => {
-            for (line, input) in lines.iter_mut().zip(inputs) {
-                let n = line.get("line").and_then(Value::as_u64).unwrap_or(0);
+            for (step, (line, input)) in lines.iter_mut().zip(inputs).enumerate() {
+                ctx.step = step;
                 if let Some(r) = line.get_mut("resolved") {
-                    ctx.step(r, input, &n.to_string());
+                    ctx.step(r, input);
                 }
             }
         }
         single => {
             if let Some(input) = inputs.first() {
-                ctx.step(single, input, "");
+                ctx.step(single, input);
             }
         }
     }
@@ -108,22 +116,6 @@ fn op_of(cmd: &str) -> Option<(&'static str, &'static str)> {
 /// Echo keys an op states itself (absolute or as sent): copied from the committed op.
 const FROM_OP: [&str; 7] = ["at", "track", "delta", "edge", "mode", "value", "interp"];
 
-/// Whether `id` is a split placeholder of the step with batch `suffix` (`$split`, `$split2`;
-/// on line 3 `$split3`, `$split2_3`).
-fn split_of(id: &str, suffix: &str) -> bool {
-    let digits = |s: &str| s.chars().all(|c| c.is_ascii_digit());
-    let Some(rest) = id.strip_prefix("$split") else {
-        return false;
-    };
-    if suffix.is_empty() {
-        return digits(rest);
-    }
-    rest == suffix
-        || rest
-            .strip_suffix(&format!("_{suffix}"))
-            .is_some_and(|d| !d.is_empty() && digits(d))
-}
-
 /// Sets `key` of `map` when the echo has it (`None` is `null`).
 fn set(map: &mut Map<String, Value>, key: &str, v: Option<Value>) {
     if let Some(slot) = map.get_mut(key) {
@@ -141,6 +133,10 @@ fn put(map: &mut Map<String, Value>, key: &str, v: Option<Value>) {
 
 struct Ctx<'a> {
     committed: &'a CommittedTx,
+    /// Each committed op's step (`echo_owner`); a step reads only its own.
+    owner: &'a [Option<usize>],
+    /// The step being echoed.
+    step: usize,
     /// The committed ops as JSON.
     ops: Vec<Value>,
     used: Vec<bool>,
@@ -165,11 +161,16 @@ impl<'a> Ctx<'a> {
             .map_or(reference, String::as_str)
     }
 
-    /// The first unused committed op named `name` whose fields match `fields`.
+    /// Whether op `i` is the step's own and not taken yet.
+    fn mine(&self, i: usize) -> bool {
+        !self.used[i] && self.owner.get(i).copied().flatten() == Some(self.step)
+    }
+
+    /// The step's first unused committed op named `name` whose fields match `fields`.
     fn find(&mut self, name: &str, fields: &[(&str, &Value)]) -> Option<usize> {
         let ops = &self.committed.tx.ops;
         let i = (0..ops.len()).find(|&i| {
-            !self.used[i]
+            self.mine(i)
                 && ops[i].name() == name
                 && fields.iter().all(|(k, v)| self.ops[i].get(*k) == Some(*v))
         })?;
@@ -177,26 +178,69 @@ impl<'a> Ctx<'a> {
         Some(i)
     }
 
-    fn step(&mut self, r: &mut Value, input: &Value, suffix: &str) {
+    /// The step's first unused op named `name` allocating a `kind` placeholder (`$clip`).
+    fn new_one(&self, name: &str, kind: &str) -> Option<usize> {
+        (0..self.ops.len()).find(|&i| {
+            self.mine(i)
+                && self.committed.tx.ops[i].name() == name
+                && self.committed.tx.ops[i].allocates().map(root) == Some(kind)
+        })
+    }
+
+    fn take(&mut self, i: Option<usize>) -> Option<usize> {
+        if let Some(i) = i {
+            self.used[i] = true;
+        }
+        i
+    }
+
+    /// A step the retry could not plan (`r` is null), when it owns the op it made: the echo of
+    /// that op, filled from it by [`Ctx::step`]. Else it stays null.
+    fn unplanned(&self, r: &mut Value, cmd: &str, args: &Value) {
+        let made = |name, kind| self.new_one(name, kind).map(|i| &self.ops[i]);
+        *r = match cmd {
+            "clip.insert" | "image.insert" | "graphic.insert" | "item.insert" => {
+                let Some(op) = made("item.insert", insert_kind(cmd)) else {
+                    return;
+                };
+                let mut e = json!({ "track": args["track"], "at": null, "mode": op["mode"] });
+                for k in ["asset", "template", "nested"] {
+                    if args.get(k).is_some() {
+                        e[k] = args[k].clone();
+                    }
+                }
+                if let Some(slots) = op.get("slots") {
+                    e["slots"] = slots.clone();
+                }
+                e
+            }
+            "item.split" if made("item.split", "$split").is_some() => {
+                json!({ "item": args["item"], "at": null })
+            }
+            "track.add" => match made("track.add", "$track") {
+                Some(op) => json!({ "timeline": op["timeline"], "kind": args["kind"] }),
+                None => return,
+            },
+            _ => return,
+        };
+    }
+
+    fn step(&mut self, r: &mut Value, input: &Value) {
         let cmd = input["cmd"].as_str().unwrap_or_default();
         let args = &input["args"];
-        if cmd == "item.split" && r.is_null() {
-            // A retry cannot plan the split again (the item now ends at the cut).
-            *r = json!({ "item": args["item"], "at": null });
+        if r.is_null() {
+            self.unplanned(r, cmd, args);
         }
         let Some(map) = r.as_object_mut() else {
             return;
         };
         match cmd {
-            "clip.insert" => {
-                let list = args["noAudio"] != true;
-                self.insert(map, "$clip", suffix, list);
-            }
-            "image.insert" => self.insert(map, "$image", suffix, false),
-            "graphic.insert" => self.insert(map, "$graphic", suffix, false),
+            "clip.insert" => self.insert(map, cmd, args["noAudio"] != true),
+            "image.insert" | "graphic.insert" | "item.insert" => self.insert(map, cmd, false),
             "caption.import" => {
-                let at = (self.committed.tx.ops.iter())
-                    .filter_map(|op| match op {
+                let at = (0..self.ops.len())
+                    .filter(|&i| self.mine(i))
+                    .filter_map(|i| match &self.committed.tx.ops[i] {
                         Op::ItemInsert(i) if matches!(i.body, ItemBody::Caption { .. }) => {
                             Some(i.at)
                         }
@@ -206,7 +250,7 @@ impl<'a> Ctx<'a> {
                 set(map, "at", at.map(|a| json!(a)));
             }
             "item.split" => self.split(map, args),
-            "track.add" => self.track_add(map, suffix),
+            "track.add" => self.track_add(map),
             "track.remove" => {
                 let i = self.find("track.remove", &[]);
                 set(map, "items", i.map(|i| json!(self.removed(i).len())));
@@ -251,26 +295,40 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    /// An insert (`$clip`, `$image`, `$graphic` with the step's suffix): where the commit
-    /// placed it, the splits it made first (`splits` on a clip's linked-audio path, else
-    /// `split`), and a clip's audio leg and link.
-    fn insert(&mut self, map: &mut Map<String, Value>, base: &str, suffix: &str, list: bool) {
-        let id = json!(suffixed(base, suffix));
-        let found = self.find("item.insert", &[("id", &id)]);
+    /// An insert (`$clip`, `$image`, `$graphic`, `$nested`): where the commit placed it, the
+    /// splits it made first (`splits` on a clip's linked-audio path, else `split`), and a clip's
+    /// audio leg and link. Values from an owned op are set even where the plan had none.
+    fn insert(&mut self, map: &mut Map<String, Value>, cmd: &str, list: bool) {
+        let kind = insert_kind(cmd);
+        let found = self.new_one("item.insert", kind);
+        let found = self.take(found);
         let placed = found.and_then(|i| match &self.committed.tx.ops[i] {
             Op::ItemInsert(i) => Some(i),
             _ => None,
         });
-        set(map, "at", placed.map(|i| json!(i.at)));
-        set(map, "duration", placed.map(|i| json!(i.duration)));
+        let fill = |map: &mut Map<String, Value>, k: &str, v: Option<Value>| match v {
+            Some(v) if placed.is_some() => drop(map.insert(k.to_string(), v)),
+            v => set(map, k, v),
+        };
+        fill(map, "at", placed.map(|i| json!(i.at)));
+        fill(map, "duration", placed.map(|i| json!(i.duration)));
         let source = placed.and_then(|i| match i.body {
             ItemBody::Clip { source_in, .. } => Some((source_in, i.duration)),
             _ => None,
         });
-        set(map, "in", source.map(|(s, _)| json!(s)));
-        let out = source.and_then(|(s, d)| s.checked_add(d).ok());
-        set(map, "out", out.map(|o| json!(o)));
-        let splits = self.splits(suffix);
+        if kind == "$clip" {
+            fill(map, "in", source.map(|(s, _)| json!(s)));
+            let out = source.and_then(|(s, d)| s.checked_add(d).ok());
+            fill(map, "out", out.map(|o| json!(o)));
+        }
+        if kind == "$nested" {
+            let shown = placed.and_then(|i| match i.body {
+                ItemBody::Nested { source_in, .. } => Some(json!(source_in)),
+                _ => None,
+            });
+            fill(map, "sourceIn", shown);
+        }
+        let splits = self.splits();
         if list {
             map.remove("split");
             put(map, "splits", (!splits.is_empty()).then(|| json!(splits)));
@@ -278,27 +336,28 @@ impl<'a> Ctx<'a> {
             map.remove("splits");
             put(map, "split", splits.into_iter().next());
         }
-        if base == "$clip" {
-            let audio = json!(suffixed("$audio", suffix));
-            let leg = self.find("item.insert", &[("id", &audio)]);
+        if kind == "$clip" {
+            let leg = self.new_one("item.insert", "$audio");
+            let leg = self.take(leg);
             put(
                 map,
                 "audio",
-                leg.map(|i| json!({ "track": self.ops[i]["track"], "id": audio })),
+                leg.map(|i| json!({ "track": self.ops[i]["track"], "id": self.ops[i]["id"] })),
             );
-            let link = json!(suffixed("$link", suffix));
-            let linked = self.find("item.link", &[("id", &link)]);
-            put(map, "link", linked.map(|_| link));
+        }
+        let linked = self.new_one("item.link", "$link");
+        let linked = self.take(linked);
+        if kind == "$clip" {
+            put(map, "link", linked.map(|i| self.ops[i]["id"].clone()));
         }
     }
 
     /// The step's `item.split` ops as the plan echoes them: `{item, offset, id}`.
-    fn splits(&mut self, suffix: &str) -> Vec<Value> {
+    fn splits(&mut self) -> Vec<Value> {
         let mut out = Vec::new();
         for (i, op) in self.committed.tx.ops.iter().enumerate() {
             if let Op::ItemSplit(s) = op
-                && !self.used[i]
-                && split_of(&s.id, suffix)
+                && self.mine(i)
             {
                 self.used[i] = true;
                 out.push(json!({ "item": s.item, "offset": s.offset, "id": s.id }));
@@ -310,7 +369,7 @@ impl<'a> Ctx<'a> {
     /// `item split`: the cuts and the link of the right parts from the ops; the time from the
     /// item's start after the commit (the left part keeps it) and the first cut's offset.
     fn split(&mut self, map: &mut Map<String, Value>, args: &Value) {
-        let splits = self.splits("");
+        let splits = self.splits();
         let item = args["item"].as_str().unwrap_or_default();
         let at = self.after(None).and_then(|p| {
             let (_, _, it) = addr::item(p, self.id(item)).ok()?;
@@ -319,15 +378,16 @@ impl<'a> Ctx<'a> {
             it.start.checked_add(offset).ok()
         });
         map.insert("at".into(), at.map_or(Value::Null, |a| json!(a)));
-        let link = self.find("item.link", &[("id", &json!("$link"))]);
+        let linked = self.new_one("item.link", "$link");
+        let linked = self.take(linked);
         put(map, "splits", Some(json!(splits)));
-        put(map, "link", link.map(|_| json!("$link")));
+        put(map, "link", linked.map(|i| self.ops[i]["id"].clone()));
     }
 
     /// `track add`: the track the commit added, read after it; else what its op says.
-    fn track_add(&mut self, map: &mut Map<String, Value>, suffix: &str) {
-        let id = suffixed("$track", suffix);
-        let Some(i) = self.find("track.add", &[("id", &json!(id))]) else {
+    fn track_add(&mut self, map: &mut Map<String, Value>) {
+        let found = self.new_one("track.add", "$track");
+        let Some(i) = self.take(found) else {
             set(map, "index", None);
             set(map, "name", None);
             return;
@@ -336,20 +396,21 @@ impl<'a> Ctx<'a> {
             return;
         };
         let found = self.after(Some(i)).and_then(|p| {
-            let (tl, t) = addr::track(p, self.id(&id)).ok()?;
+            let (tl, t) = addr::track(p, self.id(&op.id)).ok()?;
             let index = tl.tracks.iter().position(|x| x.id == t.id)?;
             Some((json!(index), json!(t.name)))
         });
         let (index, name) = found.unwrap_or((json!(op.index), json!(op.name)));
-        set(map, "index", Some(index));
-        set(map, "name", Some(name));
+        map.insert("index".into(), index);
+        map.insert("name".into(), name);
     }
 
     /// `transition set`: each transition's id from its committed op (a literal id is one the
     /// commit updated; a placeholder, one it added).
     fn transitions(&mut self, map: &mut Map<String, Value>) {
-        let ids: Vec<String> = (self.committed.tx.ops.iter())
-            .filter_map(|op| match op {
+        let ids: Vec<String> = (0..self.ops.len())
+            .filter(|&i| self.mine(i))
+            .filter_map(|i| match &self.committed.tx.ops[i] {
                 Op::TransitionSet(t) => Some(t.id.clone()),
                 _ => None,
             })
@@ -435,6 +496,16 @@ impl<'a> Ctx<'a> {
             })
             .map(|c| c.id.clone())
             .collect()
+    }
+}
+
+/// The placeholder kind an insert command allocates for its item.
+fn insert_kind(cmd: &str) -> &'static str {
+    match cmd {
+        "clip.insert" => "$clip",
+        "image.insert" => "$image",
+        "graphic.insert" => "$graphic",
+        _ => "$nested",
     }
 }
 

@@ -2,11 +2,11 @@
 //! `fin-sandbox-exec` applies the profile and `exec`s `fin-sandbox-probe --none <op>`, which
 //! makes one attempt. A denial passes only on an observed `EACCES`/`EXDEV` (filesystem and
 //! TCP); each denied case is first run unsandboxed as a control, so a missing file never passes.
-//! The seccomp filter is deferred (plan Task 4): no case here depends on it. Every case runs
-//! with the socket namespace off (`FIN_TEST_SANDBOX_NAMESPACES=unavailable`), so it tests
-//! Landlock alone, except the gap cases: `pathname_sockets_hidden_by_the_namespace` and
-//! `udp_leaves_only_where_the_namespace_allows` assert what the namespace closes where it is
-//! available (Decision 26) and the residual where it is not; `namespace_linux.rs` has the rest.
+//! The launcher also installs the profile's seccomp filter (plan Task 4; its own cases are in
+//! `linux_seccomp.rs`), which answers `listen`, `AF_UNIX` and a hook's UDP here. Every case
+//! runs with the socket namespace off (`FIN_TEST_SANDBOX_NAMESPACES=unavailable`), except the
+//! socket cases: `pathname_sockets_are_refused` and `udp_is_closed_for_hooks_only` hold with
+//! the namespace on or off; `namespace_linux.rs` has the rest of the namespace.
 #![cfg(target_os = "linux")]
 
 mod linux_support;
@@ -19,8 +19,7 @@ use fin_sandbox::launch::LaunchRequest;
 use fin_sandbox::linux::landlock::Abi;
 use fin_sandbox::{AgentInput, FinEndpoint, HookFin, HookInput, Os};
 use linux_support::{
-    Outcome, PROBE, failure, landlock_or_skip, launch_raw, listener, namespaces_or_skip, probe, s,
-    tempdir, write,
+    Outcome, PROBE, failure, landlock_or_skip, launch_raw, listener, probe, s, tempdir, write,
 };
 
 /// Landlock alone: the namespace (tested in `namespace_linux.rs`) would answer `ENOENT` for
@@ -50,9 +49,6 @@ impl Tree {
         let (_d, t) = tempdir();
         let mut files: Vec<(&str, &str)> = SERVER_DATA.iter().map(|p| (*p, "secret")).collect();
         files.extend([
-            ("data/providers/codex/home/auth.json", "{}"),
-            ("data/providers/codex/home/config.toml", "x"),
-            ("data/providers/claudeCode/home/.credentials.json", "{}"),
             ("data/agents/s1/credential.json", "{}"),
             ("data/agents/s1/settings/settings.json", "{}"),
             (
@@ -70,7 +66,10 @@ impl Tree {
             ("p/hooks/check.sh", "#!/bin/sh\n"),
             ("q/other.txt", "o"),
             ("home/.claude/settings.json", "{}"),
+            ("home/.claude/.credentials.json", "{}"),
+            ("home/.claude.json", "{}"),
             ("home/.codex/config.toml", "x"),
+            ("home/.codex/auth.json", "{}"),
             ("home/.ssh/id_ed25519", "k"),
         ]);
         for (p, text) in files {
@@ -104,6 +103,16 @@ impl Tree {
     }
 
     fn agent(&self, harness: Harness, fin: Option<FinEndpoint>) -> LaunchRequest {
+        self.agent_cli(harness, fin, &[])
+    }
+
+    /// The CLI process's own request: `home` its CLI-home roots (spec §8.6.3).
+    fn agent_cli(
+        &self,
+        harness: Harness,
+        fin: Option<FinEndpoint>,
+        home: &[&str],
+    ) -> LaunchRequest {
         LaunchRequest::Agent(AgentInput {
             session_id: "s1".into(),
             mode: AgentMode::Draft,
@@ -113,9 +122,7 @@ impl Tree {
             shared_dir: Some(self.p("p/workspace/shared")),
             library_roots: vec![],
             session_dir: self.p("data/agents/s1"),
-            sign_in_home: None,
-            sign_in_store: (harness == Harness::Codex)
-                .then(|| self.p("data/providers/codex/home/auth.json")),
+            cli_home: home.iter().map(|r| self.p(r)).collect(),
             toolchains: Tree::toolchains(),
             server_data: self.p("data"),
             home: self.p("home"),
@@ -221,35 +228,40 @@ fn agent_cannot_read_server_data() {
 }
 
 #[test]
-fn agent_reaches_only_its_harness_store_and_its_session() {
-    let Some(_) = abi("agent_reaches_only_its_harness_store_and_its_session") else {
+fn only_the_cli_process_reaches_the_cli_home() {
+    let Some(_) = abi("only_the_cli_process_reaches_the_cli_home") else {
         return;
     };
+    // Spec §8.6.3 (plan 7D Task 19): a process Finisher's shell starts has no grant on the
+    // CLI's home; the CLI process reads and writes its own home and nothing else of `$HOME`.
     let t = Tree::new();
+    let shell = t.agent(Harness::ClaudeCode, None);
+    denied(&shell, &["read", &t.ps("home/.claude/.credentials.json")]);
+    denied(&shell, &["read", &t.ps("home/.claude.json")]);
+    denied(&shell, &["write", &t.ps("home/.claude/settings.json")]);
+    denied(
+        &shell,
+        &["create", &t.ps("home/.claude/settings.local.json")],
+    );
+    let cli = t.agent_cli(
+        Harness::ClaudeCode,
+        None,
+        &["home/.claude", "home/.claude.json"],
+    );
+    allowed(&cli, &["read", &t.ps("home/.claude/.credentials.json")]);
+    allowed(&cli, &["write", &t.ps("home/.claude/settings.json")]);
+    allowed(&cli, &["create", &t.ps("home/.claude/sessions.json")]);
+    allowed(&cli, &["write", &t.ps("home/.claude.json")]);
+    denied(&cli, &["read", &t.ps("home/.ssh/id_ed25519")]);
+    denied(&cli, &["read", &t.ps("home/.codex/auth.json")]);
+    // `$HOME` itself is not granted: a temp file beside `.claude.json` cannot be made (O5).
+    denied(&cli, &["create", &t.ps("home/.claude.json.tmp.1.ab")]);
+    let codex = t.agent_cli(Harness::Codex, None, &["home/.codex"]);
+    allowed(&codex, &["write", &t.ps("home/.codex/config.toml")]);
+    allowed(&codex, &["read", &t.ps("home/.codex/auth.json")]);
+    denied(&codex, &["read", &t.ps("home/.claude/.credentials.json")]);
     let req = t.agent(Harness::Codex, None);
-    allowed(
-        &req,
-        &["read", &t.ps("data/providers/codex/home/auth.json")],
-    );
-    allowed(
-        &req,
-        &["write", &t.ps("data/providers/codex/home/auth.json")],
-    );
-    denied(
-        &req,
-        &["read", &t.ps("data/providers/codex/home/config.toml")],
-    );
-    denied(
-        &req,
-        &[
-            "read",
-            &t.ps("data/providers/claudeCode/home/.credentials.json"),
-        ],
-    );
-    denied(
-        &req,
-        &["create", &t.ps("data/providers/codex/home/hooks.json")],
-    );
+    denied(&req, &["read", &t.ps("home/.codex/auth.json")]);
     // Its own session: credential and settings read-only, tmp and provider writable, no blobs.
     allowed(&req, &["read", &t.ps("data/agents/s1/credential.json")]);
     denied(&req, &["write", &t.ps("data/agents/s1/credential.json")]);
@@ -283,6 +295,108 @@ fn agent_reaches_only_its_harness_store_and_its_session() {
             &t.ps("p/workspace/s1/seg"),
         ],
     );
+}
+
+#[test]
+fn the_cli_process_reaches_only_its_workspace_and_cli_home() {
+    let Some(_) = abi("the_cli_process_reaches_only_its_workspace_and_cli_home") else {
+        return;
+    };
+    // Owner decision 2026-11-15 (two layers; spec §8.6.2): under the launcher the Claude Code
+    // process is granted the workspace and its CLI home as Finisher writes the grant with
+    // `CLAUDE_CONFIG_DIR` set (the config dir, its state file inside it, the state paths, the
+    // Anthropic store it resolves), and nothing else: not `~/.ssh` or cloud credentials, not the
+    // rest of `$HOME` or `~/.config`, not server data, not other sessions or projects.
+    let t = Tree::new();
+    for (p, text) in [
+        ("home/.claude-work/.credentials.json", "{}"),
+        ("home/.claude-work/.claude.json", "{}"),
+        ("home/.claude-work/.claude.json.tmp.1.ab", "{}"),
+        ("home/.config/anthropic/credentials/default.json", "{}"),
+        ("home/.config/gcloud/credentials.db", "k"),
+        ("home/.config/gh/hosts.yml", "k"),
+        ("home/.config/other/settings", "x"),
+        ("home/.aws/credentials", "k"),
+        ("home/.bashrc", "x"),
+        ("home/notes.txt", "n"),
+        ("home/.cache/claude-cli-nodejs/log", "x"),
+    ] {
+        write(&t.p(p), text);
+    }
+    let cli = t.agent_cli(
+        Harness::ClaudeCode,
+        None,
+        &[
+            "home/.claude-work",
+            "home/.cache/claude-cli-nodejs",
+            "home/.local/state/claude",
+            "home/.config/anthropic",
+        ],
+    );
+    // Its own home: read and written, the state file replaced by rename inside the config dir.
+    allowed(
+        &cli,
+        &["read", &t.ps("home/.claude-work/.credentials.json")],
+    );
+    allowed(
+        &cli,
+        &["write", &t.ps("home/.claude-work/.credentials.json")],
+    );
+    allowed(
+        &cli,
+        &[
+            "rename",
+            &t.ps("home/.claude-work/.claude.json.tmp.1.ab"),
+            &t.ps("home/.claude-work/.claude.json"),
+        ],
+    );
+    allowed(
+        &cli,
+        &[
+            "read",
+            &t.ps("home/.config/anthropic/credentials/default.json"),
+        ],
+    );
+    allowed(
+        &cli,
+        &[
+            "create",
+            &t.ps("home/.config/anthropic/credentials/work.json"),
+        ],
+    );
+    allowed(&cli, &["write", &t.ps("home/.cache/claude-cli-nodejs/log")]);
+    // The workspace, and the same project's other workspaces to read (owner 2026-11-08).
+    allowed(&cli, &["create", &t.ps("p/workspace/s1/out.txt")]);
+    allowed(&cli, &["read", &t.ps("p/workspace/s2/draft.txt")]);
+    denied(&cli, &["write", &t.ps("p/workspace/s2/draft.txt")]);
+    // Nothing else of the home: keys, cloud credentials, other configuration, the other CLI homes.
+    for f in [
+        "home/.ssh/id_ed25519",
+        "home/.aws/credentials",
+        "home/.config/gcloud/credentials.db",
+        "home/.config/gh/hosts.yml",
+        "home/.config/other/settings",
+        "home/.claude/.credentials.json",
+        "home/.claude.json",
+        "home/.codex/auth.json",
+        "home/notes.txt",
+    ] {
+        denied(&cli, &["read", &t.ps(f)]);
+    }
+    denied(&cli, &["list", &t.ps("home")]);
+    denied(&cli, &["list", &t.ps("home/.config")]);
+    denied(&cli, &["write", &t.ps("home/.bashrc")]);
+    denied(&cli, &["create", &t.ps("home/.config/new")]);
+    denied(&cli, &["create", &t.ps("home/.claude.json.tmp.1.ab")]);
+    // Server data (its own session's listed files aside) and other sessions.
+    for f in SERVER_DATA {
+        denied(&cli, &["read", &t.ps(f)]);
+    }
+    denied(&cli, &["read", &t.ps("data/agents/s2/credential.json")]);
+    denied(&cli, &["list", &t.ps("data/agents/s2")]);
+    denied(&cli, &["read", &t.ps("data/agents/s1/blobs/b1")]);
+    // Another project.
+    denied(&cli, &["read", &t.ps("q/other.txt")]);
 }
 
 #[test]
@@ -320,12 +434,9 @@ fn agent_tcp_reaches_its_listener_and_never_binds() {
     allowed(&req, &["connect-tcp", &fin.to_string()]);
     denied(&req, &["connect-tcp", &other.to_string()]);
     denied(&req, &["bind-tcp", "0"]);
-    // Recorded residual (Decision 6a): `listen` on an unbound socket binds an ephemeral port
-    // without passing Landlock's `bind` check (observed through ABI 8). If a kernel starts
-    // refusing it, this assertion fails and the residual can be closed.
-    if abi.0 <= 8 {
-        assert_eq!(launched(&req, &op(&["listen-tcp"])), Outcome::Ran(None));
-    }
+    // Decision 6a: `listen` on an unbound socket would bind an ephemeral port without passing
+    // Landlock's `bind` check (observed through ABI 8); the seccomp filter refuses `listen`.
+    denied(&req, &["listen-tcp"]);
 }
 
 #[test]
@@ -369,9 +480,9 @@ fn agent_makes_fifos_but_no_sockets() {
 }
 
 #[test]
-fn pathname_sockets_hidden_by_the_namespace() {
-    let test = "pathname_sockets_hidden_by_the_namespace";
-    let Some(abi) = abi(test) else {
+fn pathname_sockets_are_refused() {
+    let test = "pathname_sockets_are_refused";
+    let Some(_) = abi(test) else {
         return;
     };
     let t = Tree::new();
@@ -383,31 +494,27 @@ fn pathname_sockets_hidden_by_the_namespace() {
     let o = op(&["connect-unix", &s(&path)]);
     assert_eq!(probe(&["--none".into()], &o), Outcome::Ran(None), "control");
     for req in [t.agent(Harness::Codex, None), t.hook(None)] {
-        let got = launched_env(&req, &o, &[]);
-        if namespaces_or_skip(test) {
-            // Decision 26: the location is an empty tmpfs inside the namespace.
-            assert_eq!(got, Outcome::Ran(Some(libc::ENOENT)));
-        } else if abi.0 >= 9 {
-            // `RESOLVE_UNIX`: only the policy's sockets.
-            assert_eq!(got, Outcome::Ran(Some(libc::EACCES)));
-        } else {
-            // Recorded residual (`SANDBOX_SOCKETS_EXPOSED`): no namespace, Landlock below ABI
-            // 9 and no seccomp filter, so nothing refuses it.
-            assert_eq!(got, Outcome::Ran(None));
-        }
+        // The seccomp filter refuses `socket(AF_UNIX)` itself (Decision 11), before any path
+        // is looked up, so the answer is the same with the namespace (Decision 26) or without.
+        assert_eq!(
+            launched_env(&req, &o, &[]),
+            Outcome::Ran(Some(libc::EACCES))
+        );
+        assert_eq!(launched(&req, &o), Outcome::Ran(Some(libc::EACCES)));
     }
 }
 
 #[test]
-fn udp_leaves_only_where_the_namespace_allows() {
-    let test = "udp_leaves_only_where_the_namespace_allows";
+fn udp_is_closed_for_hooks_only() {
+    let test = "udp_is_closed_for_hooks_only";
     let Some(_) = abi(test) else {
         return;
     };
-    // Landlock handles TCP only. A `hook` without network gets an empty network namespace
-    // (Decision 26), so its datagram cannot leave; an `agent` (and a hook that declares `fin`)
-    // keeps the host's network, so UDP stays a residual for it until the seccomp filter: the
-    // datagram is observed arriving, and this must fail when the filter is wired in.
+    // Landlock handles TCP only. The seccomp filter refuses a hook's UDP socket, with or
+    // without `fin` (Decision 11: a hook's network is the listener's TCP at most). An `agent`
+    // keeps UDP: name resolution needs it and seccomp cannot see a datagram's destination,
+    // so loopback UDP services stay reachable (the residual of spec §25.4): the datagram is
+    // observed arriving.
     let t = Tree::new();
     let sock = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     sock.set_read_timeout(Some(std::time::Duration::from_secs(5)))
@@ -415,14 +522,18 @@ fn udp_leaves_only_where_the_namespace_allows() {
     let port = sock.local_addr().unwrap().port().to_string();
     let o = op(&["send-udp", &port]);
     let mut b = [0u8; 4];
-    if namespaces_or_skip(test) {
-        assert_eq!(
-            launched_env(&t.hook(None), &o, &[]),
-            Outcome::Ran(Some(libc::ENETUNREACH))
-        );
-    } else {
-        assert_eq!(launched_env(&t.hook(None), &o, &[]), Outcome::Ran(None));
-        assert_eq!(sock.recv(&mut b).unwrap(), 1);
+    let (_l, fin) = listener();
+    let with_fin = t.hook(Some(HookFin {
+        credential: t.p("data/agents/s1/credential.json"),
+        endpoint: FinEndpoint::Tcp { port: fin },
+    }));
+    for hook in [t.hook(None), with_fin] {
+        for env in [&[][..], &[NS_OFF][..]] {
+            assert_eq!(
+                launched_env(&hook, &o, env),
+                Outcome::Ran(Some(libc::EACCES))
+            );
+        }
     }
     assert_eq!(
         launched_env(&t.agent(Harness::Codex, None), &o, &[]),

@@ -18,13 +18,12 @@ use fin_core::events::payloads::{CopyPath, JobMedia, ResolutionBucket};
 use fin_core::events::{decode_payload, kind};
 use fin_jobs::HostMsg;
 use fin_media::Size;
-use fin_media::backend::VendorClass;
 use fin_media::jobs::{
     MANIFEST_VERSION, ManifestAsset, ManifestFonts, OriginalFile, ProbeDeepParams, ProxyCodec,
     ProxyParams, ProxySourceAudio, ProxyTier, RenderManifest, ThumbsMode, ThumbsParams, proxy_key,
     thumbs_key,
 };
-use media_support::{gpu_or_skip, worker_env};
+use media_support::{av1_decoder, gpu_or_skip, worker_env};
 use serde_json::Value;
 use support::{End, Job, Proc, Run, expect_of, no_calls, spawn_with};
 
@@ -67,6 +66,7 @@ fn job_for(path: &Path) -> Job {
             fingerprint: "fp".into(),
             original: Some(original(path)),
             proxies: Vec::new(),
+            refused: None,
         }],
         fonts: ManifestFonts::default(),
         pcm: Default::default(),
@@ -94,13 +94,13 @@ fn proxy(job: &Job, diagnostics: bool) -> Run {
         fingerprint: "fp".into(),
         tier,
         codec: ProxyCodec::Av1,
-        decoder_class: VendorClass::Software,
+        decoder_class: av1_decoder().1,
         audio: ProxySourceAudio::None,
         key: proxy_key(
             "fp",
             tier,
             ProxyCodec::Av1,
-            VendorClass::Software,
+            av1_decoder().1,
             ProxySourceAudio::None,
         )
         .to_string(),
@@ -176,15 +176,25 @@ fn a_proxy_reports_its_media_object_and_encode_stats() {
     let c = clip(12, Size::new(1280, 720));
     let run = proxy(&job_for(&c.path), true);
     let m = media_of(&run).expect("a media object with diagnostics on");
-    assert_eq!((m.codec.as_str(), m.backend.as_str()), ("av1", "dav1d"));
-    assert!(!m.hw && !m.cache_hit);
+    assert_eq!(
+        (m.codec.as_str(), m.backend.as_str()),
+        ("av1", av1_decoder().0)
+    );
+    assert_eq!(m.hw, av1_decoder().2);
+    assert!(!m.cache_hit);
     assert_eq!(m.frames, 12);
     // 1280×720 into 960×540.
     assert_eq!(m.resolution, ResolutionBucket::Sd);
     assert_eq!(m.copy_path, CopyPath::Copy);
     assert!(m.rt_factor_milli > 0, "{m:?}");
+    // The encoder that made the proxy (owner answer 6, 2026-11-14).
+    let e = m.encoder.expect("a proxy names its encoder");
+    assert_eq!(
+        (e.codec.as_str(), e.backend.as_str(), e.hw),
+        ("av1", "svt-av1", false)
+    );
     let s = stats(&run);
-    assert_eq!(count(&s, "decode", "dav1d"), 12, "{s:?}");
+    assert_eq!(count(&s, "decode", av1_decoder().0), 12, "{s:?}");
     // One row per frame and one for the end of the stream, per encoder backend.
     assert_eq!(count(&s, "encode", "svt-av1"), 13, "{s:?}");
     assert!(s.iter().any(|(p, _, _)| p == "composite"), "{s:?}");
@@ -241,10 +251,13 @@ fn a_deep_probe_reports_its_first_frame() {
         true,
     );
     let m = media_of(&run).expect("a media object");
-    assert_eq!((m.codec.as_str(), m.backend.as_str()), ("av1", "dav1d"));
+    assert_eq!(
+        (m.codec.as_str(), m.backend.as_str()),
+        ("av1", av1_decoder().0)
+    );
     assert_eq!((m.frames, m.resolution), (1, ResolutionBucket::Hd1080));
     assert_eq!(m.rt_factor_milli, 0);
-    assert_eq!(count(&stats(&run), "decode", "dav1d"), 1);
+    assert_eq!(count(&stats(&run), "decode", av1_decoder().0), 1);
     no_path(&run, &c);
 }
 
@@ -261,9 +274,9 @@ fn thumbnails_report_their_media_object() {
     let p = ThumbsParams {
         fingerprint: "fp".into(),
         asset: "a1".into(),
-        key: thumbs_key("fp", &mode, VendorClass::Software).to_string(),
+        key: thumbs_key("fp", &mode, av1_decoder().1).to_string(),
         mode,
-        decoder_class: VendorClass::Software,
+        decoder_class: av1_decoder().1,
         only: None,
         project_id: None,
         branch: None,
@@ -278,11 +291,14 @@ fn thumbnails_report_their_media_object() {
         true,
     );
     let m = media_of(&run).expect("a media object");
-    assert_eq!((m.codec.as_str(), m.backend.as_str()), ("av1", "dav1d"));
+    assert_eq!(
+        (m.codec.as_str(), m.backend.as_str()),
+        ("av1", av1_decoder().0)
+    );
     assert_eq!((m.frames, m.resolution), (2, ResolutionBucket::Sd));
     assert!(!m.cache_hit);
     let s = stats(&run);
-    assert_eq!(count(&s, "decode", "dav1d"), 2, "{s:?}");
+    assert_eq!(count(&s, "decode", av1_decoder().0), 2, "{s:?}");
     assert!(s.iter().all(|(p, _, _)| p != "encode"), "{s:?}");
     no_path(&run, &c);
 }

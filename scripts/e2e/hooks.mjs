@@ -19,6 +19,7 @@ import { getSession, nodesOf, startWatch, waitSession } from "./agent-lib.mjs";
 import { TEST_NATIVE_DIR, writeFixture } from "./fixture.mjs";
 import { auditOf, branchState, childrenOf, contextsOf, hookStats, projectHooks, script, STEPS, trustProject, userHooks } from "./hooks-lib.mjs";
 import { FIN, ROOT, assertEqual, connectWs, consoleRpc, fin, finRaw, live, log, removeTmp, scenarioTmp, startServer, stopServer } from "./lib.mjs";
+import { withAgentsOff } from "./cli-guard.mjs";
 
 export { STEPS };
 
@@ -43,7 +44,7 @@ export async function run() {
   try {
     mkdirSync(sd, { recursive: true, mode: 0o700 });
     copyFileSync(HOOK, join(sd, "hook.mjs"));
-    writeFileSync(join(sd, "settings.json"), `${JSON.stringify({ agents: { finPath: FIN }, fonts: { autoFetch: false }, hooks: userHooks({ project, probe: linux }) })}\n`);
+    writeFileSync(join(sd, "settings.json"), `${JSON.stringify(withAgentsOff({ agents: { finPath: FIN }, fonts: { autoFetch: false }, hooks: userHooks({ project, probe: linux }) }))}\n`);
     const scripts = join(tmp, "fake-scripts.json");
     writeFileSync(scripts, JSON.stringify(script(4)));
     server = await startServer(sd, {
@@ -54,11 +55,13 @@ export async function run() {
     });
     // The launcher: enforced unless the host cannot (Landlock disabled or too old).
     const warnings = ((await consoleRpc(server, "server.status", {}, { confirm: false })).warnings ?? []).filter((w) => w.details?.profile === "hook");
-    // SANDBOX_SOCKETS_EXPOSED only says the sockets are not hidden: Landlock still confines the files.
-    const unenforced = warnings.filter((w) => w.code !== "SANDBOX_SOCKETS_EXPOSED");
+    const unenforced = warnings;
     // Only a host limit excuses the launcher checks; any other disabled state (`profileNotReady`
-    // with the profile made ready by FIN_TEST_SANDBOX_READY) is a regression.
-    const hostLimit = (w) => w.code === "SANDBOX_UNAVAILABLE" || w.details?.reason === "landlockDisabled";
+    // with the profile made ready by FIN_TEST_SANDBOX_READY) is a regression. Off Linux the
+    // profile is not made ready, so `profileNotReady` is what it says there. That holds while
+    // fin-sandbox's `READY` (status.rs) names no hook row off Linux: when it does, set
+    // FIN_TEST_SANDBOX_READY there too and drop this exception.
+    const hostLimit = (w) => w.code === "SANDBOX_UNAVAILABLE" || w.details?.reason === "landlockDisabled" || (!linux && w.details?.reason === "profileNotReady");
     const regressions = unenforced.filter((w) => !hostLimit(w));
     need(regressions.length === 0, `the hook profile is not enforced for a reason other than the host: ${JSON.stringify(regressions)}`);
     const enforced = linux && unenforced.length === 0;

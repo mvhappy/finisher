@@ -4,6 +4,9 @@
 // left out) for `Library::new(`/`::open(` (libloading, aliased imports too), `dlopen(`,
 // `LoadLibrary…(` and `process.dlopen(`;
 // the library argument (the first; `process.dlopen`'s second) must be a string literal naming a listed library (RUNTIME_LIB_UNLISTED).
+// ONNX Runtime (8C Decision 12) is the one library loaded by a path from the plugin context, not
+// by a literal name: `ort`'s `init_from(`, under any name it is imported as, appears only in the
+// SDK's `onnx` module and in `fin-analyze` (RUNTIME_LIB_ORT).
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -68,11 +71,27 @@ export function loaderUsers(doc, crates) {
   return [...new Set(out)];
 }
 
+/** Where `ort::init_from` may be called: the SDK's onnx module and the analyzer binary. */
+export const ORT_LOADERS = [/^crates\/fin-plugin-sdk\/src\/onnx(\.rs|\/)/, /^crates\/fin-analyze\//];
+
+/** `init_from(` call sites in a blanked Rust source: the bare name, `ort::` paths and aliases. */
+function ortLoads(blanked) {
+  const names = ["init_from"];
+  for (const m of blanked.matchAll(/use\s+ort(?:::[\w:]*)?::\{?([^;]*)\}?\s*;/g))
+    for (const a of m[1].matchAll(/\binit_from\s+as\s+(\w+)/g)) names.push(a[1]);
+  return [...blanked.matchAll(new RegExp(`\\b(?:${names.join("|")})\\s*\\(`, "g"))];
+}
+
 /** Violations in one file's source against the listed names. */
 export function violations(path, src, names) {
   const text = blank(src);
   const out = [];
   const blanked = blank(src, true);
+  if (path.endsWith(".rs") && !ORT_LOADERS.some((r) => r.test(path)))
+    for (const m of ortLoads(blanked)) {
+      const line = text.slice(0, m.index).split("\n").length;
+      out.push(`RUNTIME_LIB_ORT: ${path}:${line}: loads ONNX Runtime (ort::init_from); only fin-plugin-sdk's onnx module and fin-analyze load it, by the path the plugin context names`);
+    }
   for (const m of blanked.matchAll(calls(blanked))) {
     const line = text.slice(0, m.index).split("\n").length;
     // `process.dlopen(module, filename)` names the library second.

@@ -35,7 +35,7 @@ pub struct RegistryStatus {
     pub path: String,
     /// The root this registry is trusted through (also the name of its trust directory).
     pub root_sha256: String,
-    /// `relaxed` for local folders.
+    /// `trust.freshness`: `relaxed` for local folders unless set to `strict`.
     pub freshness: String,
     pub trusted: TrustedVersions,
     /// Plugins listed (with at least one version), yanked-only ones included.
@@ -83,7 +83,7 @@ impl Registry {
             kind: "local".into(),
             path: cfg.path.to_string_lossy().into_owned(),
             root_sha256: cfg.root_sha256.clone(),
-            freshness: "relaxed".into(),
+            freshness: self.freshness_name().into(),
             trusted: TrustedVersions {
                 root,
                 timestamp,

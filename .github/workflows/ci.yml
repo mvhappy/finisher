@@ -2,7 +2,9 @@ name: ci
 
 on:
   push:
-    branches: [main, bootstrap, spike]
+    # sp4c-edit-breadth is the integration branch every sub-project merges into (readiness
+    # audit XCUT-1); `main` stays until it is fast-forwarded to integration (owner decision D7).
+    branches: [main, bootstrap, spike, sp4c-edit-breadth]
   pull_request:
 
 permissions:
@@ -76,6 +78,26 @@ jobs:
           "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Build fin-node (finisherd needs it for the fin online tests)
         run: pnpm --filter @finisher/fin-node build
+      - name: Release binaries (no H.264 or HEVC symbol, no libva, 6B-2 OD1/OD10)
+        # The shipped artifacts, checked where the step above built them and before `build:test`
+        # below overwrites target/release with the test-hooks build: the media worker and the 7C
+        # launcher (copy-workers.mjs builds each with `-p` alone) and the napi library. The `fin`
+        # CLI links no codec crate, so it is not checked. Fails when an artifact is missing, its
+        # symbol listing is empty or holds a `cros_codecs::codec::h264`/`h265` symbol (`nm -C`;
+        # `llvm-pdbutil dump -publics` over the Windows PDB) or, on Linux, it needs libva, libgbm
+        # or libdrm. llvm-pdbutil comes with the Windows runner's LLVM: PATH first.
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Windows)
+              pdbutil=llvm-pdbutil
+              command -v llvm-pdbutil >/dev/null 2>&1 || pdbutil="C:/Program Files/LLVM/bin/llvm-pdbutil.exe"
+              node scripts/check-release-binaries.mjs --pdbutil "$pdbutil" --artifact target/release/fin-workers.exe --artifact target/release/fin-sandbox-exec.exe --artifact target/release/fin_node.dll ;;
+            macOS) node scripts/check-release-binaries.mjs --artifact target/release/fin-workers --artifact target/release/fin-sandbox-exec --artifact target/release/libfin_node.dylib ;;
+            *) node scripts/check-release-binaries.mjs --artifact target/release/fin-workers --artifact target/release/fin-sandbox-exec --artifact target/release/libfin_node.so ;;
+          esac
+      - name: Build fin-node with test hooks (the fin online tests and the finisherd suites that drive fakes load test/native)
+        run: pnpm --filter @finisher/fin-node build:test
       - name: Restore the warmed font cache (keyed by the font catalog)
         id: font-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -88,7 +110,7 @@ jobs:
         run: cargo run --release -p fin-fonts --example warm_cache -- "${{ runner.temp }}/fin-font-cache"
       - name: Clippy (the whole workspace, tests and examples included; warnings fail)
         # Linux only: that is where the workspace is verified clean; the macOS and Windows
-        # `cfg` code has not been linted yet (TASKS.md).
+        # `cfg` code has not been linted yet.
         if: runner.os == 'Linux'
         run: |
           cargo clippy --workspace --all-targets -- -D warnings
@@ -112,17 +134,27 @@ jobs:
           # The real-font tests read the warmed cache and fail rather than skip without it.
           FIN_FONT_CACHE: ${{ runner.temp }}/fin-font-cache
           FIN_REQUIRE_FONTS: "1"
+      - name: fin-node's test-hooks native tests (export facts over the library's test overlay)
+        # Alone, as the fin-node clippy line above: `test-hooks` must not unify into the default
+        # members' build. The overlay marks real files and directories as placeholders, so the
+        # export facts' "never opened" checks run on every OS (6E Task 7a).
+        run: cargo test --release -p fin-node --features test-hooks --test render_facts
+      - name: fin-fetch's tests (loopback HTTPS through its test hooks)
+        # Alone, as fin-node's test-hooks line: its tests turn on its own `test-hooks` (a
+        # dev-dependency on itself), which must not unify into the default members' build.
+        run: cargo test --release -p fin-fetch
       - name: Plugin conformance (both example plugins through `fin-plugin test --profile command`; the harness's tests)
         # The plugin tooling and the examples are outside the default members, so they are tested
         # here: the Rust example runs from its build output (`--exec`), the TypeScript one from
         # its bundle (`dist/` is git-ignored) on the runner's Node. A finding fails the step
         # (PLUGIN_TEST_FAILED, exit 3, the findings on stderr).
         shell: bash
-        # One cargo invocation for the three packages (one feature resolution); it also builds
+        # One cargo invocation for the four packages (one feature resolution; fin-plugin-sdk's own
+        # tests too, which no other line runs: scripts/check-ci-tests.mjs); it also builds
         # the `fin-plugin` and `rust-tools` binaries the two runs after it use.
         run: |
           node examples/plugins/ts-tools/build.mjs
-          cargo test --release -p fin-plugin-test -p fin-plugin-cli -p example-rust-tools
+          cargo test --release -p fin-plugin-test -p fin-plugin-cli -p example-rust-tools -p fin-plugin-sdk
           exe=""
           if [ "$RUNNER_OS" = "Windows" ]; then exe=".exe"; fi
           target/release/fin-plugin$exe test examples/plugins/rust-tools --profile command --exec target/release/rust-tools$exe
@@ -132,6 +164,9 @@ jobs:
         # only on their OS; with FIN_REQUIRE_PLATFORM_CODECS=0 (the matrix above) a missing OS
         # feature skips its rows with a notice. `--nocapture` keeps those notices in the log.
         run: cargo test --release -p fin-codecs --features testing -- --nocapture
+      - name: Audio codecs (libopus built from source with cc, run by name on all three OSes)
+        # Part of the step above too; named here so a libopus failure shows by its own name.
+        run: cargo test --release -p fin-codecs --features testing --test audio_opus
       - name: Encode golden of this machine class (informational, prints whether SVT-AV1's bytes match and the entry to record)
         # The test asserts only with FIN_ENCODE_GOLDEN=1. A class without an entry in
         # crates/fin-codecs/tests/golden/encode.json (Windows, until one is recorded from this
@@ -149,33 +184,73 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           rustup target add wasm32-wasip1
-          cargo test -p fin-core --target wasm32-wasip1 --test eval_corpus
-          cargo test -p fin-text --target wasm32-wasip1 --test measure --test corpus_real
-          cargo test -p fin-compositor --target wasm32-wasip1 --test reference --test geometry
+          cargo test -p fin-core --target wasm32-wasip1 --test eval_corpus --test eval_range
+          cargo test -p fin-text --target wasm32-wasip1 --test measure --test corpus_real --test shape
+          cargo test -p fin-compositor --target wasm32-wasip1 --test reference --test geometry --test adjust --test group --test mask --test frame_blend --test caption --test corpus_layers
           cargo test -p fin-audio --features testing --target wasm32-wasip1 --test a0 -- --nocapture
+          cargo test -p fin-speech --target wasm32-wasip1 --test a0 -- --nocapture
+          # The 6D layer rasters: the caption raster (its T0 goldens, `fin-captions/tests/golden/captions.json`,
+          # real-font and emoji cases included), and the pure `image` and `svg` paths of fin-graphics (never `lottie`).
+          cargo test -p fin-captions --target wasm32-wasip1 --lib --test raster --test limits --test emoji --test animate
+          cargo test -p fin-graphics --no-default-features --features image,svg --target wasm32-wasip1
         env:
           # `--dir .` gives the tests their corpus files (cargo runs them in the package
           # directory); the second `--dir` and the `--env`s give corpus_real the warmed cache.
           CARGO_TARGET_WASM32_WASIP1_RUNNER: wasmtime --dir . --dir ${{ runner.temp }}/fin-font-cache --env FIN_FONT_CACHE --env FIN_REQUIRE_FONTS
           FIN_FONT_CACHE: ${{ runner.temp }}/fin-font-cache
           FIN_REQUIRE_FONTS: "1"
+      - name: Preview wasm builds and their checks (6F; the artifact tests must not skip)
+        if: runner.os == 'Linux'
+        run: |
+          cargo install wasm-bindgen-cli --version "=$(node -e 'import("./scripts/build-wasm.mjs").then(m => console.log(m.lockedVersion(".", "wasm-bindgen")))')" --locked --root "$RUNNER_TEMP/fin-tools"
+          WASM_BINDGEN="$RUNNER_TEMP/fin-tools/bin/wasm-bindgen" node scripts/build-wasm.mjs
+          FIN_REQUIRE_WASM=1 node --test scripts/build-wasm.test.mjs
+          FIN_REQUIRE_WASM=1 pnpm --filter @finisher/preview test
       - name: Cross-host harness builds (alone)
         run: cargo build --release -p fin-store-xhost
+      - name: Restore the pinned Codex download (keyed by the pin)
+        # Only the tarballs: codex-pin re-checks a cached one's sha512 before it uses it, and
+        # fetches it again on a mismatch, so a stale or tampered cache cannot slip through.
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/codex/downloads
+          key: codex-pin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('vendor/codex/pin.json') }}
+      - name: Fetch the pinned Codex (its real-binary probe test) and check its committed schema snapshot
+        # Into the git-ignored .cache/codex/; the sha512 integrity is checked before anything is
+        # extracted (scripts/codex-pin.mjs). With FIN_REQUIRE_SERVER=1 below a missing one fails.
+        run: pnpm codex:pin --check
       - name: TypeScript tests
         run: pnpm test
+        env:
+          # The fake-claude, fake-codex and fin tests find the `--release` builds of the Rust tests
+          # step above (test/support/debug-bin.ts) and fail rather than skip without them (XCUT-2).
+          FIN_REQUIRE_SERVER: "1"
       - name: Gate tests
         run: pnpm test:gates
-      - name: End-to-end (fin → finisherd → WebSocket subscriber; the look scenario renders on FIN_GPU)
+      - name: End-to-end (fin → finisherd → WebSocket subscriber; the look, layers and render scenarios render on FIN_GPU)
         run: pnpm e2e
         env:
-          # The reel scenario's real-font pass seeds its server's cache from the warmed one.
+          # The reel scenario's real-font pass, the look scenario's drawn captions and the layers
+          # scenario's popping captions seed their servers' caches from the warmed one.
           FIN_FONT_CACHE: ${{ runner.temp }}/fin-font-cache
           FIN_REQUIRE_FONTS: "1"
+      - name: cros-codecs trim is reproducible (MANIFEST equals the pinned tarball's trim)
+        # The offline gate compares the tree with MANIFEST, which vouches for itself; this
+        # downloads the pinned crates.io tarball (SHA-256 checked) and compares MANIFEST with the
+        # trim script's output. One OS: the result does not depend on it.
+        if: runner.os == 'Linux'
+        run: node scripts/trim-cros-codecs.mjs --verify
       - name: Install cargo-deny
         if: runner.os != 'Windows'
         run: cargo install cargo-deny --locked --version 0.20.2
       - name: Gates
         run: pnpm gates
+        env:
+          # The commit-message gate's range (scripts/check-commit-messages.mjs, audit XCUT-12): the
+          # commits this push or PR adds. A PR's checkout HEAD is GitHub's synthetic merge, so the
+          # PR's own head is named; a new branch's push (before = zeros) uses the default bases.
+          FIN_GATE_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          FIN_GATE_HEAD: ${{ github.event.pull_request.head.sha }}
 
   # The escape suites as one runner (plan 7C Task 13): every profile's cases on each OS, as
   # the runner's own non-root user. Linux runs with FIN_REQUIRE_LANDLOCK=1 (set by the script),
@@ -229,3 +304,33 @@ jobs:
           sudo apparmor_parser -r /etc/apparmor.d/finisher-sandbox-exec
       - name: Escape suites with the namespace required
         run: pnpm sandbox:suite --require-namespaces
+
+  # Compile-only check of the crates a phone runs (readiness audit SYNC-5, owner decision D1;
+  # mobile decisions note §2 "Builds"): fin-core, fin-store and fin-journal for iOS and
+  # Android. Nothing links or runs; SQLite's bundled C is compiled with each target's
+  # toolchain (Xcode's iOS SDK; the runner image's Android NDK, API 24).
+  mobile-check:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            target: aarch64-apple-ios
+          - os: ubuntu-24.04
+            target: aarch64-linux-android
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Rust toolchain from rust-toolchain.toml, and the target
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add ${{ matrix.target }}
+      - name: Point cc at the NDK (Android)
+        if: matrix.target == 'aarch64-linux-android'
+        run: |
+          bin="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          test -x "$bin/aarch64-linux-android24-clang"
+          echo "CC_aarch64_linux_android=$bin/aarch64-linux-android24-clang" >> "$GITHUB_ENV"
+          echo "AR_aarch64_linux_android=$bin/llvm-ar" >> "$GITHUB_ENV"
+      - name: cargo check
+        run: cargo check --locked --target ${{ matrix.target }} -p fin-core -p fin-store -p fin-journal

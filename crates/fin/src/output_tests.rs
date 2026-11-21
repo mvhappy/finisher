@@ -1,6 +1,13 @@
 //! `output.rs`'s unit tests (kept apart so the module stays under the size limit).
 use super::*;
 
+/// 7G Task 1 reserves two validation codes (exit 3); `output_codes_agent.rs` holds them.
+#[test]
+fn reserved_7g_codes_exit_3() {
+    assert_eq!(exit_code("ASSET_UPDATE_INVALID"), 3);
+    assert_eq!(exit_code("GUIDE_TOPIC_UNKNOWN"), 3);
+}
+
 #[test]
 fn exit_codes_follow_the_contract() {
     assert_eq!(exit_code("USAGE"), 2);
@@ -41,6 +48,7 @@ fn exit_codes_follow_the_contract() {
     }
     assert_eq!(exit_code("VERIFY_FAILED"), 3);
     assert_eq!(exit_code("DB_IN_USE"), 5);
+    assert_eq!(exit_code("REBUILD_DEFERRED"), 5);
     assert_eq!(exit_code("CONTROL_DB_BUSY"), 5);
     assert_eq!(exit_code("CONSENT_UI_ONLY"), 2);
     assert_eq!(exit_code("JOURNAL_UNAVAILABLE"), 5);
@@ -55,15 +63,44 @@ fn exit_codes_follow_the_contract() {
         "GPU_DEVICE_LOST",
         "GPU_OUT_OF_MEMORY",
         "ENCODER_HUNG",
+        // 6B-2 Decision 9: a hardware decoder hung twice, or with no fallback left.
+        "DECODER_HUNG",
         "CACHE_IO",
         // 6B-1 (plan Task 19): the proxy a consumer needs is being made; 7C's sandbox code.
         "PROXY_UNAVAILABLE",
         "SANDBOX_UNAVAILABLE",
+        // 6D Task 17: `media.matte.encode` on a server with no matte producer.
+        "MATTE_PRODUCER_UNAVAILABLE",
+        // audit-p review S3: no container-parse permit freed in time.
+        "MEDIA_BUSY",
     ] {
         assert_eq!(exit_code(code), 5, "{code}");
     }
     // An original's content changed under a request (6B-1).
     assert_eq!(exit_code("ASSET_CHANGED"), 3);
+    // 6E Task 14: the export's refusals (validation) and what the machine could not do.
+    for code in [
+        "ORIGINALS_MISSING",
+        "CAPTIONS_UNMEASURED",
+        "MATTE_MISSING",
+        "LUT_INVALID",
+        "TEMPLATE_INVALID",
+        "LAYER_UNAVAILABLE",
+        "REV_UNAVAILABLE",
+        "FORMAT_TEMPLATE_INVALID",
+        "AUDIO_EFFECT_UNAVAILABLE",
+    ] {
+        assert_eq!(exit_code(code), 3, "{code}");
+    }
+    for code in [
+        "EXPORT_TEMPLATE_UNSUPPORTED",
+        "ENCODE_FAILED",
+        "CODEC_UNAVAILABLE",
+        // 6D Task 24: a template check that could not run (retryable).
+        "TEMPLATE_UNCHECKED",
+    ] {
+        assert_eq!(exit_code(code), 5, "{code}");
+    }
     assert_eq!(exit_code("FONTS_DAMAGED"), 5);
     assert_eq!(exit_code("SHM_REFUSED"), 5);
     // Registries (8A Task 9a, spec §13): 3 for what is not there or malformed, 4 for a
@@ -194,7 +231,7 @@ fn exit_codes_follow_the_contract() {
     ] {
         assert_eq!(exit_code(code), 3, "{code}");
     }
-    for code in VALIDATION_CODES {
+    for code in VALIDATION_CODES.iter().chain(AGENT_VALIDATION_CODES) {
         assert_eq!(exit_code(code), 3, "{code}");
     }
 }

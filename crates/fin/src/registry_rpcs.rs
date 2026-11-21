@@ -103,6 +103,20 @@ pub const ROWS: &[Row] = &[
         rpc!("media.listen"),
         &["projectId", "branch", "timeline", "from", "to"]
     ),
+    // 6E Task 15: an export (`media.render`) and `--list-templates` (`media.templates`).
+    row!(
+        "render",
+        rpc!("media.render", "media.templates"),
+        &[
+            "projectId",
+            "branch",
+            "timeline",
+            "from",
+            "to",
+            "template",
+            "out"
+        ]
+    ),
     row!("view", rpc!(), PB),
     row!(
         "branch.new",
@@ -359,6 +373,21 @@ pub const ROWS: &[Row] = &[
         rpc!("agent.session.interrupt"),
         &["sessionId"]
     ),
+    // 7G Task 6: one server view; `budget` asks for its part only.
+    row!(
+        "context",
+        rpc_if!("agent.context", "only" => Match::Present(false)),
+        NONE
+    ),
+    row!(
+        "budget",
+        rpc_if!("agent.context", "only" => Match::Eq("budget")),
+        NONE
+    ),
+    // 7G Task 7: a session's own note.
+    row!("note", rpc!("agent.note"), NONE),
+    // 7G Task 8: the bundled skill topics.
+    row!("guide", rpc!("agent.guide"), &["topic"]),
     row!("help", rpc!(), NONE),
     row!("whoami", rpc!(), NONE),
     row!("schema", rpc!(), NONE),

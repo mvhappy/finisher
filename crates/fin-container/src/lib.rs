@@ -3,6 +3,7 @@
 //! demuxer (EBML, clusters, cues; 6B-1 Task 12). Pure: no I/O beyond
 //! the `Read + Seek` / `Write + Seek` it is given; builds for `wasm32-unknown-unknown`.
 
+pub mod caf;
 pub mod demux;
 pub mod error;
 mod limits;
@@ -10,7 +11,7 @@ pub mod mux;
 #[cfg(feature = "testing")]
 pub mod testing;
 
-pub use demux::{AudioTrack, CodecParams, Demuxer, SampleInfo, VideoTrack};
+pub use demux::{AudioRun, AudioTrack, CodecParams, Demuxer, SampleInfo, VideoTrack};
 pub use limits::Limits;
 pub use mux::{
     AudioTrackConfig, Brands, CodecConfig, Mp4Options, Mp4Writer, TrackRef, VideoTrackConfig,

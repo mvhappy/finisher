@@ -12,7 +12,7 @@ use serde_json::json;
 use super::{SqlLog, targets};
 use crate::branch::create::{check_key, key_reused};
 use crate::branch::index;
-use crate::commit::{check_args_hash, same_args_hash};
+use crate::commit::{check_args_hash, same_author, same_scope};
 use crate::db::{self, Counters};
 use crate::write::{Draft, WriteCtx};
 use crate::{HistoryResult, Store, StoreError};
@@ -132,11 +132,19 @@ impl Store {
             }
             // Deduped; gone again (an import rewound it since): the operation runs again.
             if let Some(existing) = db::find_tx(&self.conn, &r.tx_id)? {
+                // The author first (D3, #305): another principal's record is never described further.
+                let existing = same_author(&r.author, existing)?;
                 let out = match (which, existing.link.as_deref()) {
                     (Which::Undo, Some(Link::Undo { .. }))
                     | (Which::Redo, Some(Link::Redo { .. })) => result(
                         (
-                            same_args_hash(r.args_hash.as_deref(), existing)?,
+                            {
+                                let bound = existing.tx.branch.clone();
+                                let args = r.args_hash.as_deref();
+                                same_scope(
+                                    &self.conn, &r.author, args, &r.branch, &bound, existing,
+                                )?
+                            },
                             db::placements_of(&self.conn, &r.tx_id)?,
                         ),
                         false,

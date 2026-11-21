@@ -1,16 +1,25 @@
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { listedCrates } from "./check-clippy-config.mjs";
 
-const steps = [
+export const steps = [
   ["node", ["scripts/check-file-size.mjs"]],
   ["node", ["scripts/check-cloud-imports.mjs"]],
   ["node", ["scripts/check-action-pins.mjs"]],
+  // Every workspace member with tests is run by some `cargo test` line of ci.yml (audit XCUT-3).
+  ["node", ["scripts/check-ci-tests.mjs"]],
+  // Every fuzz target has its nightly step, lockfile fetch and crash printout (6B-2 Task 8).
+  ["node", ["scripts/check-fuzz-targets.mjs"]],
   ["node", ["scripts/check-js-licenses.mjs"]],
   ["node", ["scripts/check-font-catalog.mjs"]],
   ["node", ["scripts/check-eval-floats.mjs"]],
   // An A0 hash never moves without an AUDIO_VERSION bump (6C Task 11), over the whole history.
   ["node", ["scripts/check-a0-history.mjs"]],
+  // Conventional Commits subjects and no `wip` commit in the commits not yet landed (audit XCUT-12, D7).
+  ["node", ["scripts/check-commit-messages.mjs"]],
   ["node", ["scripts/check-wasm-deps.mjs"]],
+  // Neither Lottie renderer, nor the T2 corpus, moves without a new T2 run (6F Decision 21).
+  ["node", ["scripts/check-lottie-pair.mjs"]],
   ["node", ["scripts/check-generated-types.mjs"]],
   // The exported command registry (7B Decision 1): regenerated with `fin schema --registry`.
   ["node", ["scripts/check-registry.mjs"]],
@@ -20,6 +29,8 @@ const steps = [
   // The fin-node tarball carries the runtime files, not its tests or the test-hooks binaries.
   ["node", ["scripts/check-pack-files.mjs"]],
   ["node", ["scripts/check-strip-types.mjs"]],
+  // The Rust SDK's recorded public set only grows by new entries (arch D45, #311).
+  ["node", ["scripts/check-sdk-surface.mjs"]],
   ["node", ["scripts/check-rust-fmt.mjs"]],
   ["node", ["scripts/check-test-hooks.mjs"]],
   // Workers never start processes (5C-1 plan Decision 24).
@@ -37,7 +48,16 @@ const steps = [
   ["node", ["scripts/check-native-deps.mjs"]],
   ["node", ["scripts/check-notices.mjs"]],
   ["node", ["scripts/check-runtime-libs.mjs"]],
+  // Model locks, the ONNX Runtime pin and the corpus list (8C Task 1): commit-pinned, licence read
+  // at the upstream commit, nothing unpublished shipped. Ages are check-model-age.mjs (network).
+  ["node", ["scripts/check-model-pins.mjs"]],
   ["node", ["scripts/check-crate-deps.mjs"]],
+  // No H.264 or HEVC code in Finisher's Rust (6B-2 OD1); the shipped binaries are check-release-binaries.mjs's (CI).
+  ["node", ["scripts/check-royalty-free.mjs"]],
+  // The trimmed cros-codecs copy is the trim script's output plus the listed patches, with no H.264/HEVC/VP8 (6B-2 Task 2).
+  ["node", ["scripts/check-cros-codecs-trim.mjs"]],
+  // No zeno/std in the caption raster's closure, no unlisted SIMD feature in the layer rasters (6D Task 1).
+  ["node", ["scripts/check-media-features.mjs"]],
   ["node", ["scripts/check-clippy-config.mjs"]],
   // The library-reader gate (plan 5D Decision 21): the crates that handle library paths, with
   // `disallowed-methods` denied (the unlisted `allow`s are check-clippy-config's).
@@ -48,23 +68,56 @@ const steps = [
   ["cargo", ["build", "-q", "-p", "fin-media", "-p", "fin-container", "--target", "wasm32-unknown-unknown"]],
   // The audio crate: mixer, resampler, effects and limiter build for the browser too (6C).
   ["cargo", ["build", "-q", "-p", "fin-audio", "--target", "wasm32-unknown-unknown"]],
+  // The speech stages are pure and wasm32-clean (8C Task 5): A0 runs them on wasm32-wasip1.
+  ["cargo", ["build", "-q", "-p", "fin-speech", "--target", "wasm32-unknown-unknown"]],
   // The compositor builds for the browser too (spec §5.3); 6A checks it, fin-wasm (6F) links it.
   ["cargo", ["check", "-q", "-p", "fin-compositor", "--features", "reference", "--target", "wasm32-unknown-unknown"]],
+  // The browser's engine (6F Decision 2): the render-worker build and the import-free worklet build.
+  ["cargo", ["build", "-q", "-p", "fin-wasm", "--target", "wasm32-unknown-unknown"]],
+  ["cargo", ["build", "-q", "-p", "fin-wasm", "--target", "wasm32-unknown-unknown", "--no-default-features", "--features", "worklet"]],
+  // Lints for both feature sets (the browser's code is only compiled on wasm32).
+  ["cargo", ["clippy", "-q", "-p", "fin-wasm", "--target", "wasm32-unknown-unknown", "--", "-D", "warnings"]],
+  ["cargo", ["clippy", "-q", "-p", "fin-wasm", "--target", "wasm32-unknown-unknown", "--no-default-features", "--features", "worklet", "--", "-D", "warnings"]],
+  // Eval fixtures (7H Task 2): permissive licences with URL and read date, task refs pinned, no media in the tree.
+  ["node", ["scripts/check-eval-fixtures.mjs"]],
 ];
-const hasCargoDeny = spawnSync("cargo", ["deny", "--version"], { stdio: "ignore" }).status === 0;
-// Advisories (review #46) need the RustSec database: fetched (or updated) into
+// The licence, advisory, source and ban gate (cargo-deny). Off Windows a missing cargo-deny fails
+// the gates (audit XCUT-14) unless FIN_SKIP_DENY=1 skips it on purpose; a skip is named in the
+// summary either way. Advisories (review #46) need the RustSec database: fetched (or updated) into
 // ~/.cargo/advisory-dbs, or with FIN_DENY_OFFLINE=1 (`--offline`) only the cached copy is used.
-const denyOffline = process.env.FIN_DENY_OFFLINE === "1" ? ["--offline"] : [];
-if (process.platform !== "win32" && hasCargoDeny)
-  steps.push(["cargo", ["deny", ...denyOffline, "check", "advisories", "licenses", "sources", "bans"]]);
-else console.log("gates: skipping cargo deny (not installed or Windows)");
+export function denyPlan({ platform = process.platform, env = process.env, installed }) {
+  if (platform === "win32") return { skip: "cargo deny (Windows: run on macOS and Linux)" };
+  if (env.FIN_SKIP_DENY === "1") return { skip: "cargo deny (FIN_SKIP_DENY=1)" };
+  if (!installed()) return { fail: "cargo deny is not installed: `cargo install cargo-deny --locked`, or FIN_SKIP_DENY=1 to skip it" };
+  const offline = env.FIN_DENY_OFFLINE === "1" ? ["--offline"] : [];
+  return { step: ["cargo", ["deny", ...offline, "check", "advisories", "licenses", "sources", "bans"]] };
+}
 
-let failed = 0;
-for (const [cmd, args] of steps) {
-  const { status } = spawnSync(cmd, args, { stdio: "inherit" });
-  if (status !== 0) {
-    console.log(`gates: ${cmd} ${args.join(" ")} failed`);
+/** The closing line: how many steps failed, and every gate that did not run. */
+export function summary(failed, total, skipped) {
+  const head = failed ? `gates: ${failed} of ${total} failed` : `gates: all ${total} passed`;
+  return skipped.length ? `${head}; skipped: ${skipped.join(", ")}` : head;
+}
+
+function main() {
+  const skipped = [];
+  let failed = 0;
+  const plan = denyPlan({ installed: () => spawnSync("cargo", ["deny", "--version"], { stdio: "ignore" }).status === 0 });
+  if (plan.step) steps.push(plan.step);
+  if (plan.skip) skipped.push(plan.skip);
+  if (plan.fail) {
+    console.log(`gates: ${plan.fail}`);
     failed++;
   }
+  for (const [cmd, args] of steps) {
+    const { status } = spawnSync(cmd, args, { stdio: "inherit" });
+    if (status !== 0) {
+      console.log(`gates: ${cmd} ${args.join(" ")} failed`);
+      failed++;
+    }
+  }
+  console.log(summary(failed, steps.length + (plan.fail ? 1 : 0), skipped));
+  process.exitCode = failed ? 1 : 0;
 }
-process.exitCode = failed ? 1 : 0;
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) main();

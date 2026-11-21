@@ -9,7 +9,7 @@
       "dialogue-clarity"
     ]
   },
-  "modeCeiling": "draft",
+  "modeCeiling": "auto",
   "defaultMode": "draft",
   "models": {
     "builtin": "anthropic/claude-sonnet-5.5",
@@ -28,14 +28,6 @@
       "where": {
         "minutesOver": 10,
         "mode": "draft"
-      }
-    },
-    {
-      "id": "default.asset-add",
-      "effect": "ask",
-      "command": "asset.add",
-      "where": {
-        "unlicensedDownload": true
       }
     },
     {

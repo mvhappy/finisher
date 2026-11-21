@@ -116,8 +116,9 @@ pub struct Transition {
     pub curve: Curve,
 }
 
-/// How a transition mixes its two items (sub-project 6 spec §4.3): both mix by
-/// `curve(progress)`; they differ in the space they mix in.
+/// How a transition mixes its two items (sub-project 6 spec §4.3): video mixes by an ease of
+/// `progress` (`linear`: `p`, `equalPower`: `3p² − 2p³`), audio by `curve(progress)`; the two
+/// kinds differ in the space they mix in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum TransitionKind {

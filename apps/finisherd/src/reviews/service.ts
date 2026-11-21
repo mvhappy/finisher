@@ -6,6 +6,7 @@ import type { ControlStore } from "../control/db.ts";
 import { Context, Effect } from "effect";
 import { finError } from "../errors.ts";
 import { rederive } from "./rederive.ts";
+import { sweepArchives } from "./sweep.ts";
 import { type PluginSuggestions, pluginSuggestions } from "./suggestions.ts";
 import { PolicyGate } from "./gate.ts";
 import { ReviewHub } from "./hub.ts";
@@ -37,13 +38,16 @@ export interface ReviewsOptions {
 }
 
 const noEngine = (): Effect.Effect<never, ReturnType<typeof finError>> => Effect.fail(finError("INTERNAL", "the reviews service has no project registry", { reason: "noEngine" }));
-const NO_ENGINE: ReviewEngine = { resolveBranch: noEngine, branches: noEngine, plan: noEngine, records: noEngine, write: noEngine };
+const NO_ENGINE: ReviewEngine = { resolveBranch: noEngine, branches: noEngine, plan: noEngine, drops: noEngine, write: noEngine };
 
 export function makeReviews(control: ControlStore, options: ReviewsOptions = {}): Reviews {
   const hub = new ReviewHub();
   const store = new ReviewStore(control, options.clock, (item) => hub.publish(item));
-  const workflow = new ReviewWorkflow({ store, engine: options.engine ?? NO_ENGINE, audit: options.audit, verdicts: options.verdicts, clock: options.clock });
-  return { store, hub, gate: new PolicyGate(), chain: { item: (id) => store.get(id), protectedBranches: (projectId) => store.policy(projectId).protected }, workflow };
+  const gate = new PolicyGate();
+  // The system's archives read the protected list and write under the gate (#367).
+  const underPolicy = <A, E>(projectId: string, e: Effect.Effect<A, E>) => gate.shared(projectId, e);
+  const workflow = new ReviewWorkflow({ store, engine: options.engine ?? NO_ENGINE, audit: options.audit, verdicts: options.verdicts, clock: options.clock, underPolicy });
+  return { store, hub, gate, chain: { item: (id) => store.get(id), protectedBranches: (projectId) => store.policy(projectId).protected }, workflow };
 }
 
 export { registryEngine } from "./plan.ts";
@@ -51,9 +55,10 @@ export { journalReviewVerdicts } from "./verdicts.ts";
 
 /**
  * The reviews at server start (5E Task 8): `suggestions` is what the plugin lifecycle writes
- * through, and `opened` re-derives a loaded project's reviews (Decision 22) in the background.
+ * through, and `opened` re-derives a loaded project's reviews (Decision 22), then runs its archive
+ * sweep (#367, `sweep.ts`), in the background.
  */
 export function startReviews(control: ControlStore, options: ReviewsOptions = {}): { reviews: Reviews; suggestions: PluginSuggestions; opened: (projectId: string) => void } {
   const reviews = makeReviews(control, options);
-  return { reviews, suggestions: pluginSuggestions(reviews.store), opened: (id) => void Effect.runPromise(rederive(reviews.workflow, id)) };
+  return { reviews, suggestions: pluginSuggestions(reviews.store), opened: (id) => void Effect.runPromise(Effect.andThen(rederive(reviews.workflow, id), sweepArchives(reviews.workflow, id))).catch(() => undefined) };
 }

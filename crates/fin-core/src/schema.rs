@@ -36,6 +36,8 @@ pub fn json_schema_with(extra: impl Fn(&mut SchemaGenerator)) -> Value {
     json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "FinCore",
+        // The model's schema version, which TypeScript exports as `SCHEMA_VERSION` (CORE-3).
+        "x-schemaVersion": crate::model::SCHEMA_VERSION,
         "$defs": defs,
     })
 }
@@ -55,6 +57,7 @@ fn definitions(
     generator.subschema_for::<crate::params::ParamSpec>();
     generator.subschema_for::<FramePlan>();
     generator.subschema_for::<AudioPlan>();
+    generator.subschema_for::<crate::patch::PatchRecord>();
     extra(&mut generator);
     generator.take_definitions(true)
 }

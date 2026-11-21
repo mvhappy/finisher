@@ -4,7 +4,8 @@ import { DEVICE_RPCS } from "./device-rpcs.ts";
 import { STREAM_RPCS } from "./diagnostics.ts";
 import { REVIEW_RPCS } from "./review-rpcs.ts";
 import { FinRpcs } from "./rpc.ts";
-import { HUMAN_ONLY, needsConfirmation, RPC_SCOPES, requiredScopes, type ResolverName, ruleOf, SCOPES, WRITE_RPCS } from "./scopes.ts";
+import { needsConfirmation, requiredScopes, ruleOf, WRITE_RPCS } from "./scope-checks.ts";
+import { HUMAN_ONLY, RPC_SCOPES, type ResolverName, SCOPES } from "./scopes.ts";
 
 /** The rules that opt out of the typed confirmation, and why. */
 const OPTED_OUT: Record<string, "readOnly" | "service"> = {
@@ -48,7 +49,9 @@ test("rpc_scopes_cover_every_rpc", () => {
     const rpc = FinRpcs.requests.get(tag) as unknown as { payloadSchema: { fields?: Record<string, unknown> } };
     const fields = Object.keys(rpc.payloadSchema.fields ?? {});
     for (const f of fields) {
-      const need = f === "dir" ? (tag === "project.create" ? "createDir" : "openDir") : NEEDS[f];
+      // An export's `out` is a file, maybe relative to the project's folder (6E Task 14).
+      // `project.open`'s `projectId` is its folder by id (`openDir`, #318).
+      const need = f === "dir" || (f === "projectId" && tag === "project.open") ? (tag === "project.create" ? "createDir" : "openDir") : f === "out" && tag === "media.render" ? "outFile" : NEEDS[f];
       // `library.file`'s `path` and `library.files`' `dir` are relative to a library root, not a filesystem path to resolve;
       // `settings.write`'s `path` names a settings section (5B Decision 27).
       const notAFile = (tag.startsWith("library.") && (f === "path" || f === "dir")) || (tag === "settings.write" && f === "path");
@@ -87,6 +90,10 @@ test("media_look_needs_project_write_only_to_name_a_folder (6A Tasks 11-12 revie
   expect(requiredScopes("media.cache.gc", { toGiB: 1 })).toEqual(["settings.admin"]);
   // 6B-1 Task 17: a capability URL takes `project.read` (reach over the entry's projects is the handler's).
   expect(requiredScopes("media.url", { key: "k", file: "proxy.mp4" })).toEqual(["project.read"]);
+  // 6F Decision 17: the asset form, its project resolved for reach.
+  expect(requiredScopes("media.url", { projectId: "01jp", asset: "as1", branch: "main" })).toEqual(["project.read"]);
+  // 6F Task 5 (Decision 18): a pinned font file's URL, its project resolved for reach.
+  expect(requiredScopes("fonts.url", { projectId: "01jp", sha256: "a".repeat(64) })).toEqual(["project.read"]);
 });
 
 test("diagnostics_admin_guards_consent_purge_project_default_and_content (5A Task 7)", () => {
@@ -159,7 +166,10 @@ test("job_rpcs_need_jobs_scopes_by_ownership (5C-2 Decision 5)", () => {
   expect(requiredScopes("jobs.workers", {})).toEqual(["jobs.control"]);
   // Review M2: `{all}` and `jobs.workers` act on every project, and are the only rules that do.
   const all = (Object.keys(RPC_SCOPES) as Array<keyof typeof RPC_SCOPES>).filter((t) => ruleOf(t).allProjects !== undefined).sort();
-  expect(all).toEqual(["jobs.pause", "jobs.resume", "jobs.workers"]);
+  // `project.create` without a folder (#318): placed in the server's project folder, no project of the caller's.
+  expect(all).toEqual(["jobs.pause", "jobs.resume", "jobs.workers", "project.create"]);
+  expect(ruleOf("project.create").allProjects?.({ name: "n", rate: "30" } as never)).toBe(true);
+  expect(ruleOf("project.create").allProjects?.({ dir: "/p", name: "n", rate: "30" } as never)).toBe(false);
   for (const t of ["jobs.pause", "jobs.resume"] as const) {
     expect(ruleOf(t).allProjects?.({ all: true } as never), t).toBe(true);
     expect(ruleOf(t).allProjects?.({ job: "j" } as never), t).toBe(false);
@@ -186,6 +196,7 @@ test("writes_required_on_writing_rules: exactly the RPCs whose handlers write th
       "history.redo",
       "history.revert",
       "history.undo",
+      "media.matte.encode",
       "project.recover",
       "review.close",
       "review.decide",

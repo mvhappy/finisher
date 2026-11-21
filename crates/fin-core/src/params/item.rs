@@ -16,6 +16,8 @@ const ALL: &[&str] = &[
     "nested",
 ];
 const SOURCED: &[&str] = &["clip", "nested"];
+/// The kinds with a picture of their own to fit into the frame (plan 6D Decision 21).
+const PICTURED: &[&str] = &["clip", "graphic", "image", "nested"];
 const GRAPHIC: &[&str] = &["graphic"];
 
 const fn spec(
@@ -39,6 +41,9 @@ const fn spec(
 }
 
 const POSITION: f64 = 100_000.0;
+/// `mask.choke`'s domain, `−MASK_CHOKE…MASK_CHOKE` timeline px: positive shrinks the mask's
+/// edge, negative grows it (owner, 2026-11-15); eval clamps a keyframed value into it.
+pub(crate) const MASK_CHOKE: f64 = 1000.0;
 const CROP: ParamType = ParamType::Number { min: 0.0, max: 1.0 };
 const CROP_FIX: &str = "use a crop from {min} to {max} (a fraction of the item's size)";
 const FADE: ParamType = ParamType::Time { min: Some("0") };
@@ -151,6 +156,28 @@ pub(super) const SPECS: &[ParamSpec] = &[
         "use a blend mode: normal, multiply, screen, overlay, add, darken or lighten",
     ),
     spec(
+        "fit",
+        PICTURED,
+        ParamType::Enum {
+            values: &["contain", "cover", "none"],
+        },
+        false,
+        DefaultValue::Text("contain"),
+        None,
+        "use contain (fit whole), cover (fill the frame) or none (one source pixel per frame pixel)",
+    ),
+    spec(
+        "frameBlend",
+        &["clip"],
+        ParamType::Enum {
+            values: &["none", "blend"],
+        },
+        false,
+        DefaultValue::Text("none"),
+        None,
+        "use none (the nearest source frame) or blend (mix the two frames around the source time)",
+    ),
+    spec(
         "audio.gain",
         SOURCED,
         ParamType::Number {
@@ -226,8 +253,8 @@ pub(super) const SPECS: &[ParamSpec] = &[
         "mask.choke",
         ALL,
         ParamType::Number {
-            min: -1000.0,
-            max: 1000.0,
+            min: -MASK_CHOKE,
+            max: MASK_CHOKE,
         },
         true,
         DefaultValue::Number(0.0),
@@ -378,7 +405,7 @@ pub(super) fn find(
         return Err(
             CoreError::new("PARAM_UNKNOWN", format!("item {} has no mask", item.id))
                 .with_details(json!({ "path": path, "item": item.id, "alternatives": [] }))
-                .with_fix("mask edits arrive in sub-project 6"),
+                .with_fix("give it a mask first (mask.set)"),
         );
     }
     let applies =

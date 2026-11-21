@@ -1,9 +1,9 @@
 // The session sandbox (spec §8; plan 7C Task 11): the only way the agent runtime starts a
 // provider CLI or anything else for a session (a gate, `scripts/check-agent-spawn.mjs`, keeps
 // `child_process` out of `agent/` but here and our own `fin`). Opening it makes the session's
-// directories (`session-dirs.ts`), links the sign-in store in place, builds the session
-// environment of §8.5 (`sandbox-env.ts`) and decides how processes start, from the one status
-// source (`sandbox/status.ts`, Decision 23):
+// directories (`session-dirs.ts`), resolves the CLI's own home (`cli-home.ts`, plan 7D Task 19),
+// builds the session environment of §8.5 (`sandbox-env.ts`) and decides how processes start,
+// from the one status source (`sandbox/status.ts`, Decision 23):
 // - **launcher**, where the `agent` profile is enforced, or Landlock is disabled (F2: the
 //   launcher then runs the program unconfined but still strips the socket variables): each
 //   process starts as `fin-sandbox-exec --policy-fd 3 -- <argv>`, its typed `AgentInput` on
@@ -13,6 +13,16 @@
 // - **direct**, where the profile is not ready on this OS (Decision 5): the process starts
 //   with the session environment and no sandbox, and the persistent warning says so;
 // - **refused** where the mechanism is unavailable: `SANDBOX_UNAVAILABLE`, nothing starts.
+// **The CLI's own home** (spec §8.6.3): only the process spawned with `SpawnOptions.cliHome` (the
+// CLI itself) gets `finisherd`'s `HOME`, `SHELL` and home variable and, under the launcher, the
+// grant on the home (`AgentInput.cliHome`); every other process keeps `HOME` = `tmp/home` and
+// the home denied. Where the grant cannot be written the CLI runs without it, with
+// `SANDBOX_DISABLED` (`details: {reason: "cliHomeNotGranted", cliHome: "notGranted", question}`):
+// on Windows (owner question O10) the whole sandbox opens `direct`; for Claude Code on
+// `~/.claude.json` off Windows (O5) only the CLI process starts `direct` (`cliUnconfined`), and
+// every other process, Finisher's shell among them, stays under the launcher with the home
+// denied (review 7D-1 S1). The status stays the mechanism's. The sandbox carries the instance's `cliHome` rule
+// (`SessionSandbox.cliHome`, `permissions.ts`), its roots resolved once here.
 // Every process starts in a process group of its own and the whole group is killed when its
 // leader exits or the scope closes (session end, or the instance replaced). On Linux and
 // macOS the launcher stays the program's parent (plan 7C Decision 3 as amended): it forwards
@@ -39,11 +49,12 @@
 // (`allowPipe`).
 // A **host sandbox** (`openHostSandbox`, plan 7D Task 3b) starts a CLI without a session, for
 // detection and the capability probe, under the same mode rules: a throwaway directory, no
-// project, no credential; the sign-in store for detection only. Non-spawning parts live in
-// `sandbox-input.ts`.
+// project, no credential; the CLI's home for detection only (its spawn is the CLI's), never for
+// the probe. Non-spawning parts live in `sandbox-input.ts`.
 import { mkdir, rm } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough, type Readable } from "node:stream";
 import type { FinError, Harness, Session } from "@finisher/contracts";
 import type { AgentInput } from "@finisher/core-types";
 import { sandboxAgentGrants, sandboxContainerSid, sandboxProjectContainer, sandboxToolchainBase } from "@finisher/fin-node";
@@ -52,7 +63,11 @@ import { finError, toFinError } from "../errors.ts";
 import { grantTable, sessionOwner } from "../sandbox/broker.ts";
 import { resolveSandboxExecPath } from "../sandbox/exec.ts";
 import { killAll, startProcess } from "../sandbox/launch.ts";
-import { currentSandboxStatus, profileWarning } from "../sandbox/status.ts";
+import { currentSandboxStatus, profileWarning, type SandboxWarning } from "../sandbox/status.ts";
+import { type CliHome, cliEnv, cliHomeRule, ownHome, resolveCliHome, type Unconfinable } from "./cli-home.ts";
+import { unconfinedGuard } from "./cli-unconfined.ts";
+import { bothSpellings, refuseWritableInventory, serverWideRoots } from "./cli-overlap.ts";
+import { hostEnv as guardFs } from "./cli-paths.ts";
 import { assertSessionEnv, assertSpawnEnv, harnessExtra, hostEnv, sessionEnv } from "./sandbox-env.ts";
 import {
   canonical,
@@ -68,7 +83,7 @@ import {
   type SandboxViolation,
   within,
 } from "./sandbox-input.ts";
-import { ensureHostDirs, ensureHostProject, ensureSessionDirs, linkSignInStore, newHostId, removeHostDirs } from "./session-dirs.ts";
+import { ensureHostDirs, ensureHostProject, ensureSessionDirs, newHostId, removeHostDirs } from "./session-dirs.ts";
 
 export { assertSessionEnv, sessionEnv } from "./sandbox-env.ts";
 export {
@@ -83,6 +98,7 @@ export {
   type SessionSandbox,
   type SessionSandboxDeps,
   type SpawnOptions,
+  unconfinedOf,
 } from "./sandbox-input.ts";
 
 /** What opening a sandbox prepared: its environment, working roots and profile input. */
@@ -94,10 +110,6 @@ interface Prepared {
   readonly input: AgentInput;
   /** Under the launcher, after the input's check and before the grants (Windows: the pipe). */
   readonly beforeGrant?: () => void;
-  /** The environment names the sign-in store (`AssertOptions.store`; default: a session's does). */
-  readonly store?: boolean;
-  /** The CLI's configuration directory is the sign-in home (`AssertOptions.signInHome`: detection's). */
-  readonly signInHome?: boolean;
 }
 
 /** One sandbox: `prepare` makes its directories and input; `cleanup` runs when it is gone. */
@@ -106,15 +118,17 @@ interface BoxSpec {
   readonly harness: Harness;
   /** A host sandbox (no session): its environment is checked as `hostEnv`'s. */
   readonly host: boolean;
+  /** Its CLI process runs on the CLI's own home (a session's, detection's; never the probe's). */
+  readonly cliHome: boolean;
   readonly prepare: (mode: SandboxMode, os: string) => Promise<Prepared>;
   readonly cleanup?: () => Promise<void>;
 }
 
 /**
- * Opens `s`'s sandbox in the current scope (spec §8.5, §8.6): its directories, the sign-in
- * store link, the environment and the profile input, checked by `fin-sandbox` now so a bad
- * input fails here rather than at each process. Closing the scope kills every process it
- * started (their whole groups).
+ * Opens `s`'s sandbox in the current scope (spec §8.5, §8.6): its directories, the CLI's home
+ * (resolved, never touched), the environment and the profile input, checked by `fin-sandbox`
+ * now so a bad input fails here rather than at each process. Closing the scope kills every
+ * process it started (their whole groups).
  */
 export function openSessionSandbox(s: Session, harness: Harness, deps: SessionSandboxDeps): Effect.Effect<SessionSandbox, FinError, Scope.Scope> {
   const platform = deps.platform ?? process.platform;
@@ -123,6 +137,7 @@ export function openSessionSandbox(s: Session, harness: Harness, deps: SessionSa
       id: s.id,
       harness,
       host: false,
+      cliHome: true,
       prepare: async (mode, os) => {
         const dir = deps.projectDirOf(s.projectId);
         if (dir === undefined) throw finError("PROJECT_NOT_FOUND", "the session's project is not open on this server", { projectId: s.projectId });
@@ -133,9 +148,8 @@ export function openSessionSandbox(s: Session, harness: Harness, deps: SessionSa
         const workspace = await canonical(join(projectDir, "workspace", s.id));
         const shared = await canonical(join(projectDir, "workspace", "shared"));
         const dirs = await ensureSessionDirs(join(deps.serverData, "agents"), s.id, { platform });
-        const store = await linkSignInStore(harness, deps.serverData, dirs, { platform, ...(deps.symlink === undefined ? {} : { symlink: deps.symlink }) });
         const server = mode === "launcher" ? await launcherServer(deps, platform) : { env: deps.localEndpoint, fin: undefined };
-        const env = sessionEnv({ session: { id: s.id, harness }, server: server.env, projectDir, dirs, store, platform, ...(deps.parent === undefined ? {} : { parent: deps.parent }) });
+        const env = sessionEnv({ session: { id: s.id, harness }, server: server.env, projectDir, dirs, platform, ...(deps.parent === undefined ? {} : { parent: deps.parent }) });
         const libraries = await Promise.all((await (deps.libraryRoots?.(s.projectId) ?? Promise.resolve([]))).map(canonical));
         const input: AgentInput = {
           sessionId: s.id,
@@ -146,10 +160,9 @@ export function openSessionSandbox(s: Session, harness: Harness, deps: SessionSa
           sharedDir: shared,
           libraryRoots: libraries,
           sessionDir: dirs.dir,
-          ...(store === undefined ? {} : { signInStore: store.grant }),
           toolchains: [...sandboxToolchainBase(), await canonical(deps.finPath)],
           serverData: deps.serverData,
-          home: await canonical(homedir()),
+          home: await canonical(ownHome(platform, deps.parent ?? process.env)),
           ...(server.fin === undefined ? {} : { fin: server.fin }),
         };
         // The project's container reaches `fin` over the pipe (spec §8.11): its SID is allowed
@@ -170,18 +183,16 @@ export function openSessionSandbox(s: Session, harness: Harness, deps: SessionSa
 /**
  * Opens a host sandbox in the current scope (plan 7D Task 3b, Decisions 8 and 22): a CLI started
  * without a session, for `detect` (its version, its sign-in status) or `probe` (its flags and
- * first lines). Its directory `agents/host-<ulid>/` is the CLI's throwaway provider configuration
- * directory, temporary directory and `HOME` (`tmp/home`, never the server's); its workspace is `workspace/host-<ulid>/` of the server's
- * one host project folder outside server data (`ensureHostProject`: `fin-sandbox`'s `agent`
- * input needs a project folder, and that one holds nothing). No project, no credential, no `fin`
- * endpoint. The sign-in store follows the purpose alone, never an option: `detect` has it
- * (`auth status --json` reads the CLI's own store: the store variable or link, and its grant),
- * `probe` never (Decision 8: the probe runs unsigned). Off Windows, `detect` of a store-folder
- * harness (Claude Code) reads the sign-in home (`signInHome`, read only; it writes only the
- * store) and names it as the CLI's configuration directory instead of its own `provider/`
- * (Decision 19 as 7D Task 0 amended it: `auth status` names the account from the profile there);
- * finisherd still opens nothing under `providers/`. The same mode rules as a session's;
- * closing the scope kills every process it started, then removes the directory and workspace.
+ * first lines). Its directory `agents/host-<ulid>/` is the CLI's temporary directory and the
+ * throwaway `HOME` (`tmp/home`, never the server's) of every process but detection's CLI; its
+ * workspace is `workspace/host-<ulid>/` of the server's one host project folder outside server
+ * data (`ensureHostProject`: `fin-sandbox`'s `agent` input needs a project folder, and that one
+ * holds nothing). No project, no credential, no `fin` endpoint. The CLI's home follows the
+ * purpose alone, never an option (plan 7D Task 19): `detect` has it (`auth status --json` runs
+ * on the user's own home: its spawn sets `SpawnOptions.cliHome`, which grants the home to that
+ * process), `probe` never (Decision 8: the probe runs unsigned, on the throwaway home). The same
+ * mode rules as a session's; closing the scope kills every process it started, then removes the
+ * directory and workspace.
  */
 export function openHostSandbox(purpose: "detect" | "probe", harness: Harness, deps: SessionSandboxDeps): Effect.Effect<SessionSandbox, FinError, Scope.Scope> {
   const platform = deps.platform ?? process.platform;
@@ -195,20 +206,17 @@ export function openHostSandbox(purpose: "detect" | "probe", harness: Harness, d
         id,
         harness,
         host: true,
+        cliHome: purpose === "detect",
         prepare: async () => {
           const { dirs } = await ensureHostDirs(agents, { platform, id });
-          // Decision 19: detection's CLI reads the account from the sign-in home (`home`, off Windows).
-          const store = purpose === "detect" ? await linkSignInStore(harness, deps.serverData, dirs, { platform, home: true, ...(deps.symlink === undefined ? {} : { symlink: deps.symlink }) }) : undefined;
           const project = await ensureHostProject(deps.hostRoot ?? tmpdir(), deps.serverData, { platform });
           workspace = join(project, "workspace", id);
           await mkdir(join(project, "workspace"), { mode: 0o700 }).catch((e: NodeJS.ErrnoException) => {
             if (e.code !== "EEXIST") throw e;
           });
           await mkdir(workspace, { mode: 0o700 });
-          const env = hostEnv({ harness, dirs, store, platform, ...(deps.parent === undefined ? {} : { parent: deps.parent }) });
-          const withStore = store?.env !== undefined;
-          const signInHome = store?.configDir !== undefined;
-          assertSessionEnv(env, { id, harness }, { host: true, store: withStore, signInHome, expect: env, platform });
+          const env = hostEnv({ harness, dirs, platform, ...(deps.parent === undefined ? {} : { parent: deps.parent }) });
+          assertSessionEnv(env, { id, harness }, { host: true, expect: env, platform });
           const input: AgentInput = {
             sessionId: id,
             mode: "plan",
@@ -217,13 +225,11 @@ export function openHostSandbox(purpose: "detect" | "probe", harness: Harness, d
             workspaceDir: workspace,
             libraryRoots: [],
             sessionDir: dirs.dir,
-            ...(store === undefined ? {} : { signInStore: store.grant }),
-            ...(store?.configDir === undefined ? {} : { signInHome: store.configDir }),
             toolchains: sandboxToolchainBase(),
             serverData: deps.serverData,
-            home: await canonical(homedir()),
+            home: await canonical(ownHome(platform, deps.parent ?? process.env)),
           };
-          return { env, workspace, roots: [workspace], input, store: withStore, signInHome };
+          return { env, workspace, roots: [workspace], input };
         },
         cleanup: async () => {
           if (workspace !== undefined) await rm(workspace, { recursive: true, force: true, maxRetries: 3 }).catch(() => 0);
@@ -233,6 +239,42 @@ export function openHostSandbox(purpose: "detect" | "probe", harness: Harness, d
       deps,
     );
   });
+}
+
+/**
+ * The child's output kept from its spawn on, until the caller reads it. Node drains a child's
+ * stdout and stderr that nobody listens to at its exit (`child_process` `flushStdio`), and a
+ * caller's first listener comes after its own async steps: a CLI that exits at once (Claude
+ * Code on an unknown `--resume`) could be gone by then, its lines with it (the lost transcript
+ * read as an exit, on a loaded server). Piped here, in the spawn's own turn, nothing is lost.
+ * While the child runs the pipe's backpressure holds it; once it has exited the rest is taken
+ * in whole, so a child nobody reads still reaches its end and its pipe closes. What is left is
+ * bounded only where nothing else can still write to the pipe: off Windows the group is killed
+ * at the leader's exit (`startProcess`), and a Windows launcher start runs in a job killed with
+ * the launcher. A Windows direct start kills the child alone: a grandchild that inherited its
+ * stdout or stderr keeps the pipe open and is forwarded without backpressure, unbounded
+ * (TODO(7E Task 15): kill the tree there, or cap the forward after exit). Each side's early
+ * close tears the other down (by hand, not `pipeline`: its premature-close error would reach
+ * readers with no error listener).
+ */
+function keepOutput(child: SandboxedChild): SandboxedChild {
+  const keep = (from: Readable) => {
+    const to = new PassThrough();
+    from.on("error", (e) => to.destroy(e));
+    from.once("close", () => {
+      if (!from.readableEnded) to.destroy();
+    });
+    to.once("close", () => from.destroy());
+    void child.exited.then(() => {
+      if (from.readableEnded || to.destroyed) return;
+      from.unpipe(to);
+      from.on("data", (b: Buffer) => void to.write(b));
+      from.once("end", () => to.end());
+      from.resume();
+    });
+    return from.pipe(to);
+  };
+  return { ...child, stdout: keep(child.stdout), stderr: keep(child.stderr) };
 }
 
 /** The sandbox of `b` in the current scope: the mode, the grants, `spawn` and the kill at close. */
@@ -262,11 +304,19 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
     await leave();
     await b.cleanup?.();
   };
+  const parent = deps.parent ?? process.env;
   const open = Effect.tryPromise({
     try: async (): Promise<SessionSandbox> => {
       const status = (deps.status ?? currentSandboxStatus)();
-      const mode = sandboxMode(status.agent, status.os);
-      if (typeof mode !== "string") throw mode;
+      const first = sandboxMode(status.agent, status.os);
+      if (typeof first !== "string") throw first;
+      // The CLI's home, each root resolved once (`realpath` only, never anything under it).
+      const home: CliHome | undefined = b.cliHome ? await resolveCliHome(b.harness, platform, parent) : undefined;
+      // Where the CLI's home cannot be granted to the CLI alone (module docs): on Windows (O10)
+      // the session runs `direct`; under O5 only the CLI process does (`cliDirect`).
+      const unconfinable = first === "launcher" && home?.unconfinable !== undefined ? home.unconfinable : undefined;
+      const mode: SandboxMode = unconfinable === "O10" ? "direct" : first;
+      const cliDirect = unconfinable === "O5";
       const p = await b.prepare(mode, status.os);
       const { env, workspace, input: base } = p;
       if (mode === "launcher") {
@@ -282,13 +332,29 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
         await grant(base);
       }
       const launcher = mode === "launcher" ? (deps.launcher ?? resolveSandboxExecPath)() : "";
-      const warning = profileWarning("agent", status.os, status.agent);
+      // A profile that confines nothing anyway keeps its own warning (it says more).
+      const warning = unconfinable !== undefined && status.agent.kind === "enforced" ? cliHomeWarning(status.os, unconfinable) : profileWarning("agent", status.os, status.agent);
+      // Refused besides while the session is unconfined (O5, direct, Windows): the profile's own
+      // deny-read list, resolved, less the session's own folders (`cli-unconfined.ts`).
+      const built = home === undefined ? undefined : cliHomeRule(home, workspace, platform, await unconfinedGuard(base, status.os, home, platform, deps.agentDenyRead));
+      // No inventory source may lie where a session can write (reviews 7D codexo-12 C, codexo-13):
+      // this session's own roots and the server-wide ones (`cli-overlap.ts`), at the start (a clear
+      // refusal) and at every check (`CliHomeRule.writable`). A host sandbox runs no agent: no check.
+      // The server-wide roots are read afresh (the known projects, their sessions): review 7D codexo-14.
+      const writableNow = () =>
+        built === undefined || home === undefined
+          ? []
+          : bothSpellings([...p.roots, join(base.sessionDir, "tmp"), join(base.sessionDir, "provider"), ...built.write, ...serverWideRoots(deps.serverData, home, deps.projectDirs?.() ?? [], guardFs(platform), deps.sessionRoots?.())], guardFs(platform));
+      if (built !== undefined && !b.host) refuseWritableInventory(built, writableNow(), b.harness, guardFs(platform));
+      const rule = built === undefined || b.host ? built : { ...built, writableNow };
       return {
         env,
         status: status.agent,
         mode,
+        ...(cliDirect ? { cliUnconfined: unconfinable } : {}),
         ...(warning === undefined ? {} : { warning }),
         workspace,
+        ...(rule === undefined ? {} : { cliHome: rule }),
         spawn: (argv, opts) =>
           Effect.tryPromise({
             try: async () => {
@@ -297,35 +363,48 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
               if (!p.roots.some((r) => within(cwd, r))) {
                 throw finError("USAGE", "a session's process starts in its workspace", { sessionId: b.id, reason: "cwdOutsideWorkspace" });
               }
+              if (opts.cliHome === true && home === undefined) {
+                throw finError("USAGE", "this sandbox runs no CLI on its own home", { sessionId: b.id, reason: "noCliHome" });
+              }
               // The process's own names, over the sandbox's and held to its contract, before anything starts.
+              const s = { id: b.id, harness: b.harness };
+              if (opts.env !== undefined) assertSpawnEnv(opts.env, s, platform);
+              // The CLI process: `finisherd`'s own home names over the session's (`cliEnv`).
+              const cli = opts.cliHome === true ? cliEnv(b.harness, platform, parent) : undefined;
               let childEnv = env;
-              if (opts.env !== undefined) {
-                const s = { id: b.id, harness: b.harness };
-                assertSpawnEnv(opts.env, s, platform);
-                childEnv = { ...env, ...opts.env };
-                assertSessionEnv(childEnv, s, { expect: env, extra: harnessExtra(b.harness), host: b.host, store: p.store ?? !b.host, signInHome: p.signInHome === true, platform });
+              if (opts.env !== undefined || cli !== undefined) {
+                childEnv = { ...env, ...opts.env, ...cli };
+                assertSessionEnv(childEnv, s, { expect: env, extra: harnessExtra(b.harness), host: b.host, platform, ...(cli === undefined ? {} : { cli }) });
               }
               let input = base;
+              // The CLI process without a grant it can have (O5) starts `direct`, it alone.
+              const launched = mode === "launcher" && !(cli !== undefined && cliDirect);
+              // Its grant on the home, under the launcher only, never on Windows (O10).
+              if (cli !== undefined && home !== undefined && launched && platform !== "win32") {
+                input = { ...input, cliHome: [...home.grant] };
+                checkInput(input, status.os);
+              }
               if (opts.extraRead !== undefined && opts.extraRead.length > 0) {
                 const extra = await Promise.all(opts.extraRead.map(canonical));
-                input = { ...base, toolchains: [...base.toolchains!, ...extra] };
-                if (mode === "launcher") {
+                input = { ...input, toolchains: [...input.toolchains!, ...extra] };
+                if (launched) {
                   checkInput(input, status.os);
                   // The session's own (revoked with it), never static toolchain grants.
                   await grant(input, extra);
                 }
               }
               if (closed.v) throw finError("SESSION_INTERRUPTED", "the session's sandbox is closed", { sessionId: b.id });
-              const child = await startProcess(mode === "launcher" ? { launcher, request: { profile: "agent", input } } : undefined, argv, cwd, childEnv, platform, (exit, launcherFailed) => {
+              const child = await startProcess(launched ? { launcher, request: { profile: "agent", input } } : undefined, argv, cwd, childEnv, platform, (exit, launcherFailed) => {
                 if (launcherFailed && exit.code === LAUNCHER_UNAVAILABLE) deps.onViolation?.({ sessionId: b.id, op: "apply", profile: "agent", rootKind: "none" });
               });
-              children.add(child);
-              void child.exited.then(() => children.delete(child));
+              const kept = keepOutput(child);
+              children.add(kept);
+              void kept.exited.then(() => children.delete(kept));
               if (closed.v) {
-                child.kill("SIGKILL");
+                kept.kill("SIGKILL");
                 throw finError("SESSION_INTERRUPTED", "the session's sandbox closed while the process started", { sessionId: b.id });
               }
-              return child;
+              return kept;
             },
             catch: toFinError,
           }),
@@ -341,6 +420,23 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
       await gone();
     }),
   );
+}
+
+/** The warning of a sandbox opened `direct` because the CLI's home cannot be granted (module docs). */
+function cliHomeWarning(os: string, q: Unconfinable): SandboxWarning {
+  const base = profileWarning("agent", os, { kind: "disabled", reason: "profileNotReady" })!;
+  // Neither text presumes the owner's answer (review 7D-1 nit).
+  const [message, fix] =
+    q === "O10"
+      ? [
+          "the agent sandbox is off for CLI sessions on Windows: the CLI's own home cannot be granted to the CLI alone yet",
+          "This stays so until owner question O10 is answered (spec §8.6.5).",
+        ]
+      : [
+          "Claude Code itself runs outside the agent sandbox on its default home (~/.claude with ~/.claude.json); Finisher's shell stays in it",
+          "This stays so until owner question O5 is answered (spec §8.6.5). A home named by CLAUDE_CONFIG_DIR is granted to the CLI instead.",
+        ];
+  return { ...base, message, details: { ...base.details, reason: "cliHomeNotGranted", cliHome: "notGranted", question: q }, fix };
 }
 
 /** The runtime's view of session sandboxes (one per server; `wiring.ts` builds it). */

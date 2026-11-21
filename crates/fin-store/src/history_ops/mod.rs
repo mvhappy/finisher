@@ -5,13 +5,15 @@
 //! - [`undo`]: `Store::undo` (also `undo --to <checkpoint>`), `Store::redo`,
 //!   `Store::undo_stacks`.
 //! - [`checkpoint`]: `Store::checkpoint`, `Store::find_checkpoint`.
-//! - [`drop`]: `Store::drop` (durable rejections, plan 5E Decision 5), `Store::dropped`.
+//! - [`drop`]: `Store::drop` (durable rejections, plan 5E Decision 5), `Store::dropped`;
+//!   [`drop_many`]: `Store::drop_many`, one rejection in several `drop` records (#375).
 //! - [`merge`] holds `Store::merge`; [`review_plan`] `Store::review_plan` (plan 5E Decision 7).
 //! - [`pick`]: `Store::cherry_pick`, `Store::revert`.
 //! - [`origins`]: what a result's records stand for (`origins`, 7A Decision 27).
 
 pub(crate) mod checkpoint;
 pub(crate) mod drop;
+pub(crate) mod drop_many;
 pub(crate) mod merge;
 pub(crate) mod origins;
 pub(crate) mod pick;
@@ -21,6 +23,10 @@ pub(crate) mod undo;
 #[cfg(test)]
 #[path = "stack_rows_tests.rs"]
 mod stack_rows_tests;
+
+#[cfg(test)]
+#[path = "generation_tests.rs"]
+mod generation_tests;
 
 use std::collections::{HashMap, HashSet};
 

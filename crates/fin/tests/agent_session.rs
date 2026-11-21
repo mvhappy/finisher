@@ -289,6 +289,71 @@ fn author_cannot_be_overridden() {
     assert_eq!(txs.len(), 2, "the commit and its undo: {txs:?}");
 }
 
+/// D3 (#305): a key is bound to its principal. The session's keyed retry is answered from the
+/// log; a key a person used on the session's root is `IDEM_KEY_REUSED` for the session when
+/// the write reaches the store (a history write always does), nothing written.
+#[test]
+fn a_keyed_write_is_bound_to_its_principal() {
+    let Some(host) = AgentHost::start("a_keyed_write_is_bound_to_its_principal") else {
+        return;
+    };
+    let (dir, project) = host.project();
+    let s = host.open(&project, "draft");
+    let ws = host.workspace(&dir, &s);
+    let root = s.root.clone().unwrap();
+    let mut keyed = vec!["--idem-key", "e1"];
+    keyed.extend(INSERT);
+    let first = ok(host.agent(&s, &ws, &keyed));
+    let again = ok(host.agent(&s, &ws, &keyed));
+    assert_eq!(again["rev"], first["rev"], "{again}");
+    assert_eq!(again["txId"], "e1");
+    assert_eq!(items_on(&host, &dir, &root), 1);
+    // A person's checkpoint key on the root, then the session's checkpoint under it.
+    ok(host.fin(
+        &dir,
+        &["--idem-key", "p1", "--branch", &root, "checkpoint", "v1"],
+    ));
+    let run = host.agent(&s, &ws, &["--idem-key", "p1", "checkpoint", "v1"]);
+    assert_error(&run, 3, "IDEM_KEY_REUSED");
+    let details = &run.json["error"]["details"];
+    assert_eq!(details["author"], "fin", "{}", run.stdout);
+    assert!(
+        details["requestedAuthor"]
+            .as_str()
+            .is_some_and(|a| a.starts_with("agent:") && a.ends_with(&s.id)),
+        "{}",
+        run.stdout
+    );
+    // Its own key again as a dry run: answered from the record, as before.
+    let mut dry = vec!["--dry-run"];
+    dry.extend(&keyed);
+    assert_eq!(ok(host.agent(&s, &ws, &dry))["rev"], first["rev"]);
+    // A person's edit key on the root, retried by the session (#339: fin learns the author the
+    // server stamps through `auth.whoami`): refused before anything is sent, dry run too.
+    let mut person = vec!["--idem-key", "p2", "--branch", &root];
+    person.extend(INSERT);
+    ok(host.fin(&dir, &person));
+    let items = items_on(&host, &dir, &root);
+    let mut theirs = vec!["--idem-key", "p2"];
+    theirs.extend(INSERT);
+    let mut dry_theirs = vec!["--dry-run"];
+    dry_theirs.extend(&theirs);
+    for args in [&theirs, &dry_theirs] {
+        let run = host.agent(&s, &ws, args);
+        assert_error(&run, 3, "IDEM_KEY_REUSED");
+        let details = &run.json["error"]["details"];
+        assert_eq!(details["author"], "fin", "{}", run.stdout);
+        assert!(
+            details["requestedAuthor"]
+                .as_str()
+                .is_some_and(|a| a.starts_with("agent:") && a.ends_with(&s.id)),
+            "{}",
+            run.stdout
+        );
+    }
+    assert_eq!(items_on(&host, &dir, &root), items, "nothing committed");
+}
+
 #[test]
 fn server_tests_ran_or_explicitly_skipped() {
     support::server_tests_ran_or_explicitly_skipped();

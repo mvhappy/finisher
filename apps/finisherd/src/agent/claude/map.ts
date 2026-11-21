@@ -23,11 +23,21 @@
 //   is not read).
 // - `rate_limit_event` → nothing while its `status` is `allowed*`, else `notice {rateLimit}`.
 // - `system/api_retry` → `notice {retry: {attempt, code, delayMs}}` (`code` as the built-in agent's); `system/compact_boundary` → `notice {compacted}`;
-//   `system/status`, `system/ui_invalidate`, `system/permission_denied` → nothing; `system/init`
+//   `system/status`, `system/ui_invalidate`, `system/permission_check_status` → nothing;
+//   `system/permission_denied` → a classifier's `harnessDecision` (`auto.ts`); `system/init`
 //   → nothing (the gate checked it); a background task's line → `notice {unsolicitedTurn}`
 //   (Decision 5 turns them off); any other type or subtype → `unknown`, once per name.
+// - **The backstop** (spec §7.4, owner question O3; reworked for auto mode by plan 7D Task 20,
+//   AM-4): `unapproved` names a stray call (`auto.ts`: one Finisher was asked about and did not
+//   allow, one outside the launch's tool set, or in manual mode one no allow of Finisher's
+//   preceded); the session stops the instance (`session.ts`). In auto mode a call Finisher was
+//   never asked about is the CLI's own allow, a `harnessDecision` before its `toolCompleted`. A
+//   refusal (`is_error`, a `permission_denials` entry) is no completion.
 import type { FinError, ProviderEvent } from "@finisher/contracts";
 import { finError } from "../../errors.ts";
+import { AutoCalls, type Stray } from "./auto.ts";
+export { reapedNotices } from "./auto.ts";
+import { CLI_TOOLS, type LaunchPlan, SKILL_TOOL } from "./launch.ts";
 import type { AssistantMsg, CliLine, RateLimit, ResultMsg, UserMsg } from "./protocol.ts";
 import { ClaudeUsage, type UsageSource } from "./usage.ts";
 
@@ -38,7 +48,7 @@ type Event = ProviderEvent;
 /** `system` subtypes that occur on every start and turn and carry nothing the record needs. */
 // Verified on 2.1.321 (7D Task 0): `thinking_tokens {estimated_tokens, estimated_tokens_delta}`
 // comes with every thinking block (s2a, s2c, s3A, s3C, s3D); its estimate is not usage.
-const SILENT_SYSTEM: ReadonlySet<string> = new Set(["status", "ui_invalidate", "permission_denied", "thinking_tokens"]);
+const SILENT_SYSTEM: ReadonlySet<string> = new Set(["status", "ui_invalidate", "thinking_tokens"]);
 
 /**
  * Verified on 2.1.321 (7D Task 0, s3E): the `system` lines of a background task, which starts a
@@ -57,14 +67,24 @@ export interface Denial {
 }
 
 /** What the mapper asks the instance's permission prompts (`RequestPort`). */
+/** The backstop's fix (module docs): a user hook answered a call Finisher must decide. */
+export const UNAPPROVED_FIX = "a hook or skill in your Claude Code configuration answered a tool call itself, or Claude Code ran a call Finisher refused or did not launch it with; remove that allow decision from your configuration, then resume the session";
+
 export interface PromptMemory {
   /** Whether a prompt of this turn named the call (else its denial is the CLI's own). */
   asked(d: Denial): boolean;
+  /** Whether Finisher allowed a permission prompt for this call (the backstop; absent: never); `tool`/`input` match an id-less prompt. */
+  approved?(toolUseId: string, tool?: string, input?: unknown): boolean;
+  /** Whether a prompt of this turn named this call (the backstop; absent: never). */
+  prompted?(toolUseId: string, tool?: string, input?: unknown): boolean;
   /** A `result` ended the turn: the turn's prompts are forgotten; the events of the prompts it withdrew. */
   turnEnded(): readonly Event[] | void;
 }
 
 const NO_PROMPTS: PromptMemory = { asked: () => false, turnEnded: () => {} };
+
+/** A manual-mode instance of every mapped tool: `LineMapper`'s default launch. */
+const MANUAL_ALL = { mode: "manual" as const, tools: [...CLI_TOOLS, SKILL_TOOL], mcpTools: [], asked: [...CLI_TOOLS, SKILL_TOOL] };
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -77,7 +97,8 @@ function denialOf(v: unknown): Denial | null {
 /** The "Not logged in" turn's `result` text (Task 0, 2.1.321: "Not logged in · Please run /login"). */
 const NOT_LOGGED_IN = /^Not logged in\b/;
 
-export const SIGNIN_FIX = "finisherd provider signin claudeCode";
+/** The plain CLI's own sign-in (plan 7D Task 19): `claude auth login` on its own home. */
+export const SIGNIN_FIX = "claude auth login";
 
 /** The runtime's stop reasons for the API's. */
 const STOP_REASONS: Readonly<Record<string, string>> = { end_turn: "endTurn", max_tokens: "maxTokens", stop_sequence: "stopSequence", tool_use: "toolUse", refusal: "refusal", pause_turn: "pauseTurn" };
@@ -134,11 +155,20 @@ export class LineMapper {
   readonly #usage: UsageSource;
   readonly #prompts: PromptMemory;
   readonly #noticed = new Set<string>();
+  /** The backstop's and auto mode's memory of the instance's calls (`auto.ts`). */
+  readonly #calls: AutoCalls;
+  readonly #announce: ((providerId: string, tool: string, input: unknown) => void) | undefined;
 
-  /** `prompts`: what this instance's permission prompts named (`RequestPort.asked`). */
-  constructor(usage: UsageSource = new ClaudeUsage(), prompts: PromptMemory = NO_PROMPTS) {
+  /**
+   * `prompts`: what this instance's permission prompts named (`RequestPort.asked`); `plan`: the
+   * instance's launch (default: a manual-mode instance of every mapped tool); `announce`: each
+   * `tool_use` as it is decoded (a shell call's attribution window, AM-5).
+   */
+  constructor(usage: UsageSource = new ClaudeUsage(), prompts: PromptMemory = NO_PROMPTS, plan: Pick<LaunchPlan, "mode" | "tools" | "mcpTools" | "asked"> = MANUAL_ALL, announce?: (providerId: string, tool: string, input: unknown) => void) {
     this.#usage = usage;
+    this.#announce = announce;
     this.#prompts = prompts;
+    this.#calls = new AutoCalls(plan, { prompted: (id, t, i) => prompts.prompted?.(id, t, i) === true, approved: (id, t, i) => prompts.approved?.(id, t, i) === true });
   }
 
   /** `unknown {name}` the first time `name` is seen on this instance, else nothing. */
@@ -180,6 +210,11 @@ export class LineMapper {
         return [{ type: "notice", name: "retry", details: { attempt: line.attempt, code: retryCode(line.error_status ?? null), delayMs: line.retry_delay_ms } }];
       case "compactBoundary":
         return [{ type: "notice", name: "compacted", details: { trigger: line.compact_metadata?.trigger ?? null, preTokens: line.compact_metadata?.pre_tokens ?? null } }];
+      case "permissionDenied":
+        return this.#calls.denied(line);
+      case "permissionCheckStatus":
+        // The classifier is still deciding (offset 285821438): nothing is recorded.
+        return [];
       case "system":
         if (SILENT_SYSTEM.has(line.subtype)) return [];
         if (BACKGROUND_SYSTEM.has(line.subtype)) return [{ type: "notice", name: "unsolicitedTurn", details: { harness: "claudeCode", line: `system/${line.subtype}` } }];
@@ -224,6 +259,8 @@ export class LineMapper {
           break;
         case "tool_use":
           flush();
+          this.#calls.announced(b.id, b.name, b.input);
+          this.#announce?.(b.id, b.name, b.input);
           out.push({ type: "toolStarted", providerId: b.id, tool: b.name, input: b.input });
           break;
         case "unknown":
@@ -236,13 +273,27 @@ export class LineMapper {
     return out;
   }
 
+  /** The backstop (module docs): the first stray call `line` completes, else null. Feed it each `user` line before `map`. */
+  unapproved(line: CliLine): Stray | null {
+    return line.kind === "user" ? this.#calls.stray(line) : null;
+  }
+
+  /** The calls `line` marks `user-rejected` that were not allowed (`auto.ts`): the group is reaped at the turn's end. */
+  reaped(line: CliLine): readonly string[] {
+    return line.kind === "user" ? this.#calls.reaped(line) : [];
+  }
+
   #user(l: UserMsg): Event[] {
     const sub = this.#subagent(l.parent_tool_use_id);
     if (sub !== null) return sub;
     if (typeof l.message.content === "string") return [];
     const out: Event[] = [];
     for (const b of l.message.content) {
-      if (b.type === "tool_result") out.push({ type: "toolCompleted", providerId: b.tool_use_id, ok: b.is_error !== true, output: b.content ?? null });
+      if (b.type === "tool_result") {
+        // Auto mode: the CLI's own allow first (AM-3), so the call's node shows who decided it.
+        out.push(...this.#calls.allowed(l, b.tool_use_id, b.is_error === true));
+        out.push({ type: "toolCompleted", providerId: b.tool_use_id, ok: b.is_error !== true, output: b.content ?? null });
+      }
       else if (b.type === "unknown") out.push(...this.#unknown(`user/${b.name}`));
     }
     return out;
@@ -269,8 +320,11 @@ export class LineMapper {
         continue;
       }
       if (this.#prompts.asked(d)) continue;
+      // A classifier's denial is already its `harnessDecision` (item 5).
+      const type = this.#calls.denialType(d.tool_use_id);
+      if (type === "classifier") continue;
       const path = PATH_KEYS.map((k) => d.tool_input?.[k]).find((v): v is string => typeof v === "string");
-      out.push({ type: "notice", name: "cliDenied", details: { harness: "claudeCode", tool: d.tool_name.slice(0, 64), toolUseId: d.tool_use_id?.slice(0, 128) ?? null, ...(path === undefined ? {} : { path: path.slice(0, 1024) }) } });
+      out.push({ type: "notice", name: "cliDenied", details: { harness: "claudeCode", tool: d.tool_name.slice(0, 64), toolUseId: d.tool_use_id?.slice(0, 128) ?? null, ...(path === undefined ? {} : { path: path.slice(0, 1024) }), ...(type === undefined ? {} : { type: type.slice(0, 64) }) } });
     }
     if (malformed > 0) out.push({ type: "notice", name: "malformedDenials", details: { harness: "claudeCode", count: malformed } });
     out.push(...(this.#prompts.turnEnded() ?? []));

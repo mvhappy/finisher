@@ -11,6 +11,7 @@ import type { FinError, Principal, RpcRule, RuleFacts, Scope } from "@finisher/c
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
 import type { CataloguedFile } from "../library/reach.ts";
+import { resolveThroughLinks } from "../fs-links.ts";
 import { requireAbsolute, requireAbsoluteOpt } from "../paths.ts";
 
 export { libraryReach } from "../library/reach.ts";
@@ -87,6 +88,8 @@ export interface Resolved {
    * principals with roots are checked by the project it names (a folder is reach by its id).
    */
   readonly openDir?: string;
+  /** By id (#318): the recorded folder, shown in a refusal instead of `openDir` (where a link in its place leads). */
+  readonly openDirShown?: string;
 }
 
 const field = (payload: unknown, path: string): unknown =>
@@ -127,6 +130,11 @@ const NO_FOLLOW = (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
  * flood (review of Task 5, M3).
  */
 export async function projectIdIn(dir: string): Promise<string | undefined> {
+  return (await projectFileIn(dir))?.id;
+}
+
+/** The id and name `<dir>/finisher.project.json` names, read as `projectIdIn` reads it (`project.list`, #318). */
+export async function projectFileIn(dir: string): Promise<{ id: string; name?: string } | undefined> {
   let handle;
   try {
     handle = await open(join(dir, "finisher.project.json"), constants.O_RDONLY | NO_FOLLOW);
@@ -139,8 +147,10 @@ export async function projectIdIn(dir: string): Promise<string | undefined> {
     const buf = Buffer.alloc(PROJECT_FILE_MAX + 1);
     const { bytesRead } = await handle.read(buf, 0, buf.length, 0);
     if (bytesRead > PROJECT_FILE_MAX) return undefined;
-    const id = (JSON.parse(buf.toString("utf8", 0, bytesRead)) as { id?: unknown } | null)?.id;
-    return typeof id === "string" && id.length > 0 ? id : undefined;
+    const file = JSON.parse(buf.toString("utf8", 0, bytesRead)) as { id?: unknown; name?: unknown } | null;
+    const id = file?.id;
+    if (typeof id !== "string" || id.length === 0) return undefined;
+    return typeof file?.name === "string" ? { id, name: file.name } : { id };
   } catch {
     return undefined;
   } finally {
@@ -168,6 +178,7 @@ export function resolve(
     let facts: RuleFacts = {};
     let openedProject: string | undefined;
     let openDir: string | undefined;
+    let openDirShown: string | undefined;
     if (want.has("project")) {
       for (const k of ["projectId", "pinned"]) {
         const v = field(payload, k);
@@ -223,14 +234,33 @@ export function resolve(
     }
     // The handler gets the canonical folder, so it opens what was checked (review H2).
     if (want.has("openDir")) {
-      const dir = yield* Effect.flatMap(requireAbsolute("dir", String(out.dir)), canonical);
-      out = { ...out, dir };
-      openDir = dir;
-      openedProject = yield* Effect.promise(() => projectIdIn(dir));
-      if (openedProject !== undefined) projects.push(openedProject);
-      facts = { ...facts, attached: openedProject !== undefined && deps.isOpen(openedProject) };
+      // By folder or by id (arch D50, #318), exactly one. By id the folder is the recorded one.
+      // This stage runs before the scope check, so it never fails on an id: for a caller without
+      // the rule's scopes or the id in reach nothing is even looked up (neither the answer nor its
+      // timing tells it which ids exist); an unknown or moved id resolves no project, so the
+      // authoriser answers a limited caller as for one out of reach, a device's roots are still
+      // checked on the folder, and the handler refuses the rest (a stale recorded path is none).
+      const byId = typeof out.projectId === "string" ? out.projectId : undefined;
+      if ((byId === undefined) === (out.dir === undefined) || (byId !== undefined && out.relocate !== undefined)) {
+        return yield* Effect.fail(finError("INVALID_REQUEST", "project.open takes a folder (dir) or a project id, one of them, and a relocation only a folder", {}, "Send dir or projectId."));
+      }
+      const p = job?.principal;
+      const reaches = byId !== undefined && p !== undefined && rule.scopes.every((s) => p.scopes.includes(s)) && (p.projects === "*" || p.projects.includes(byId));
+      const found = reaches ? (deps.dirOf(byId) ?? deps.indexedDirOf?.(byId)) : undefined;
+      const recorded = found === undefined ? undefined : yield* Effect.option(requireAbsolute("dir", found));
+      if (byId === undefined || recorded?._tag === "Some") {
+        const dir = yield* Effect.flatMap(byId === undefined ? requireAbsolute("dir", String(out.dir)) : Effect.succeed(found!), canonical);
+        out = { ...out, dir };
+        openDir = dir;
+        if (byId !== undefined) openDirShown = found;
+        const named = yield* Effect.promise(() => projectIdIn(dir));
+        openedProject = byId === undefined || named === byId ? named : undefined;
+        if (openedProject !== undefined) projects.push(openedProject);
+        facts = { ...facts, attached: openedProject !== undefined && deps.isOpen(openedProject) };
+      }
     }
-    if (want.has("createDir")) {
+    // Without `dir` (#318) the handler places the project in the server's project folder: no path named, none checked.
+    if (want.has("createDir") && out.dir !== undefined) {
       const dir = yield* Effect.flatMap(requireAbsolute("dir", String(out.dir)), canonical);
       paths.push(dir);
       out = { ...out, dir };
@@ -261,6 +291,49 @@ export function resolve(
         paths.push(real);
         out = { ...out, out: real };
         if (typeof out.projectId === "string") pathsIn = out.projectId;
+      }
+    }
+    if (want.has("outFile")) {
+      // An export's `out` (6E Task 14): a file, absolute or relative to its project's folder, that
+      // need not exist yet. Its canonical path is checked for reach (an agent or MCP principal:
+      // inside the project's folder; a device: the allowed roots); the handler gets it as sent,
+      // and the destination rules (`media/destination.ts`) resolve and report it themselves.
+      const file = out.out;
+      if (typeof file === "string") {
+        const pid = typeof out.projectId === "string" ? out.projectId : undefined;
+        const dir = pid === undefined ? undefined : (deps.dirOf(pid) ?? deps.indexedDirOf?.(pid));
+        if (!isAbsolute(file) && dir === undefined) {
+          return yield* Effect.fail(finError("INVALID_PATH", "out is relative to the project's folder, which is not known here", { field: "out", path: file }, "send an absolute path, or open the project first"));
+        }
+        // Resolved as the writer resolves it: a dangling link counts as its target (review addendum).
+        const target = isAbsolute(file) ? file : join(dir as string, file);
+        // A loop or too many links: the writer could not write there either; refused, never guessed.
+        const real = yield* Effect.tryPromise({ try: () => resolveThroughLinks(target), catch: () => finError("INVALID_PATH", "out cannot be resolved: a loop or too many links", { field: "out", path: file }, "name a folder of the project") });
+        paths.push(real);
+        if (pid !== undefined) pathsIn = pid;
+      }
+    }
+    // A commit's file paths (readiness audit CTRL-9; 6E Task 24, the precondition of refreshing
+    // a vetted original): each `PATH_OPS` op's `path`, reached as a probe's path is, inside the
+    // committing project's folder, a library root its project references (`extraRoots`) or a
+    // library row the principal reaches; checked and never rewritten (the model keeps the path
+    // as sent). A relative path is the project folder's, followed through `..` and links; one
+    // whose folder is not known is inside no root. An unrestricted principal has no roots:
+    // nothing is resolved for it.
+    if (want.has("txPaths")) {
+      const p = job?.principal;
+      const restricted = p === undefined || p.kind === "device" || p.projects !== "*";
+      const added = restricted ? opPaths(field(out, "tx.ops")) : [];
+      if (added.length > 0) {
+        const pid = typeof out.projectId === "string" ? out.projectId : undefined;
+        const dir = pid === undefined ? undefined : (deps.dirOf(pid) ?? deps.indexedDirOf?.(pid));
+        for (const path of added) {
+          const abs = isAbsolute(path) ? path : dir === undefined ? undefined : join(dir, path);
+          const real = abs === undefined ? path : yield* canonical(abs);
+          paths.push(real);
+          probePaths.push(real);
+        }
+        if (pid !== undefined) pathsIn = pid;
       }
     }
     // `library.add`'s root is checked, never rewritten: the library canonicalises it natively
@@ -302,6 +375,7 @@ export function resolve(
       ...(openedProject === undefined ? {} : { openedProject }),
       ...(pathsIn === undefined ? {} : { pathsIn }),
       ...(openDir === undefined ? {} : { openDir }),
+      ...(openDirShown === undefined ? {} : { openDirShown }),
     };
   });
 }
@@ -314,9 +388,36 @@ export function resolveWrites(rule: RpcRule, payload: unknown, deps: ChainProjec
   return Effect.forEach(refs, (ref) => deps.resolveBranch(projectId, ref));
 }
 
+/**
+ * The ops whose `path` names a file the model records as an asset's: a principal with roots may
+ * commit one only for a file inside them (`txPaths`). 7G Task 9's `asset.update` is listed
+ * ahead of the op, so its landing cannot reopen the hole.
+ */
+export const PATH_OPS: ReadonlySet<string> = new Set(["asset.add", "asset.update"]);
+
+/** The file paths a tx's `ops` name: each [`PATH_OPS`] op's `path`. */
+export function opPaths(ops: unknown): string[] {
+  if (!Array.isArray(ops)) return [];
+  return ops.flatMap((o) => {
+    const op = field(o, "op");
+    const path = field(o, "path");
+    return typeof op === "string" && PATH_OPS.has(op) && typeof path === "string" ? [path] : [];
+  });
+}
+
 /** Whether `path` is `root` or inside it. */
 export function inside(path: string, root: string): boolean {
   return path === root || path.startsWith(root.endsWith(sep) ? root : root + sep);
+}
+
+/**
+ * The folder the index records for a project that is not open, canonical, and only while it still
+ * names the project (an index entry is stale once the project moved); never opens it.
+ */
+export function indexedProjectDir(deps: ChainProjects, id: string): Effect.Effect<string | undefined> {
+  const indexed = deps.indexedDirOf?.(id);
+  if (indexed === undefined) return Effect.succeed(undefined);
+  return Effect.flatMap(canonical(indexed), (d) => Effect.map(Effect.promise(() => projectIdIn(d)), (named) => (named === id ? d : undefined)));
 }
 
 /**
@@ -346,9 +447,7 @@ export function rootsOf(principal: Principal, deps: ChainProjects, only?: string
     Effect.forEach(ids, (id) => {
       const open = deps.dirOf(id);
       if (open !== undefined) return Effect.map(canonical(open), (d): string | undefined => d);
-      const indexed = deps.indexedDirOf?.(id);
-      if (indexed === undefined) return Effect.succeed(undefined);
-      return Effect.flatMap(canonical(indexed), (d) => Effect.map(Effect.promise(() => projectIdIn(d)), (named) => (named === id ? d : undefined)));
+      return indexedProjectDir(deps, id);
     }),
     (dirs) => dirs.filter((d): d is string => d !== undefined),
   );

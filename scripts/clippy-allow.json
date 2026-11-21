@@ -4,12 +4,20 @@
     "reason": "The test overlay reads its own .fin-fake.json and appends to its open log by path (test-hooks builds only; never a library file)."
   },
   {
+    "path": "crates/fin-media/src/frames/gpu.rs",
+    "reason": "Reads macOS's /System/Library/CoreServices/SystemVersion.plist (the OS build a frame feed's GPU identity carries), never a library or project path."
+  },
+  {
     "path": "crates/fin-library/src/volume/linux.rs",
     "reason": "Reads /proc/self/mountinfo, which is never under a library root."
   },
   {
     "path": "crates/fin-library/tests",
     "reason": "Tests build and inspect temporary trees by path; none is a library reader."
+  },
+  {
+    "path": "crates/fin-node/src/media/export_check.rs",
+    "reason": "Hashes an export's destination (the project's workspace or --out, the host's own folder) for the commit's idempotence check, never a library path."
   },
   {
     "path": "crates/fin-node/src/fonts/mod.rs",
@@ -48,6 +56,10 @@
     "reason": "Opens the job's own in/*.ndjson grants, paths the host handed the process; never a library path."
   },
   {
+    "path": "crates/fin-node/src/svg_stage.rs",
+    "reason": "Writes the SVG or template bytes a probe read to a staging file under the server's own data (finisherd's tmp/svg-check/, tmp/template-check/) and hashes that file (stagedBlake3), never a library path."
+  },
+  {
     "path": "crates/fin-node/src/test_hooks.rs",
     "reason": "Reads a test plugin's manifest to pack it (test-hooks builds only)."
   },
@@ -68,8 +80,8 @@
     "reason": "The test families read and write the job's own files and process reports by path (test-hooks builds only)."
   },
   {
-    "path": "crates/fin-workers/examples/reference_render.rs",
-    "reason": "A developer tool: reads a kept job directory and its originals by path (the e2e look scenario's CPU oracle); never a library reader."
+    "path": "crates/fin-workers/examples/reference_render",
+    "reason": "A developer tool: reads a kept job directory, its originals and an exported file by path (the e2e look and render scenarios' CPU oracle); never a library reader."
   },
   {
     "path": "crates/fin-workers/tests",
@@ -100,8 +112,24 @@
     "reason": "Unit tests write fixture clips and stat them by path; the module itself opens originals only through fin-library's no-follow opener."
   },
   {
+    "path": "crates/fin-workers/src/media/pairs.rs",
+    "reason": "Unit tests write a fixture clip and open it by path; the module decodes through readers the open cache opened."
+  },
+  {
     "path": "crates/fin-node/tests/media_inputs.rs",
     "reason": "Tests build and inspect temporary trees by path; none is a library reader."
+  },
+  {
+    "path": "crates/fin-node/tests/media_matte_stage.rs",
+    "reason": "Tests build and inspect temporary trees by path; none is a library reader."
+  },
+  {
+    "path": "crates/fin-node/tests/render_prepare.rs",
+    "reason": "Tests build and inspect temporary trees and job input folders by path; prepareRenderJob opens originals only through fin-library's no-follow opener."
+  },
+  {
+    "path": "crates/fin-node/tests/render_facts.rs",
+    "reason": "Tests build and inspect temporary trees by path; the facts under test open originals only through fin-library's no-follow opener."
   },
   {
     "path": "crates/fin-node/src/vault/file.rs",
@@ -120,6 +148,10 @@
     "reason": "Canonicalises the server data directory to key the one ACL broker per server (plan 7C Task 10)."
   },
   {
+    "path": "crates/fin-node/src/peer.rs",
+    "reason": "Reads /proc/<pid>/stat for a process's parent and start time (the agent-process check, Task AM-Q6); never a library path."
+  },
+  {
     "path": "crates/fin-node/tests/acl_broker.rs",
     "reason": "Tests build and inspect temporary trees and the broker's log by path; none is a library reader."
   },
@@ -128,12 +160,28 @@
     "reason": "The media cache lists, moves and removes its own entry directories under server data (cache/media/); never a library path. Entry files are opened through fin-shm's checked open."
   },
   {
+    "path": "crates/fin-node/src/media/locate.rs",
+    "reason": "Resolves an absolute media or font original (the user's file wherever it is, host links such as macOS /var included); the file is then opened through fin_library::open_for_read and its fingerprint or SHA-256 checked through that handle. Never a library path."
+  },
+  {
     "path": "crates/fin-node/tests/media_cache.rs",
     "reason": "Tests build and inspect temporary cache trees by path; none is a library reader."
   },
   {
+    "path": "crates/fin-node/src/analysis",
+    "reason": "The analysis cache lists, stages, renames and removes its own files under server data (cache/analysis/); never a library path. Job outputs and its own files are opened through fin-shm's checked open."
+  },
+  {
+    "path": "crates/fin-node/tests/analysis_cache.rs",
+    "reason": "Tests build and inspect temporary cache and job trees by path; none is a library reader."
+  },
+  {
     "path": "crates/fin-audio/tests/a0.rs",
     "reason": "The A0 corpus reads its committed plan and expected files (and optional debug dumps) under the package directory; none is a library reader."
+  },
+  {
+    "path": "crates/fin-speech/tests/a0.rs",
+    "reason": "The A0 corpus reads and (under FIN_A0_BLESS) writes its committed expected.json under the package directory; it is not a library reader."
   },
   {
     "path": "crates/fin-node/tests/media_cache_proxies.rs",
@@ -156,7 +204,27 @@
     "reason": "Tests build and inspect temporary cache trees by path; none is a library reader."
   },
   {
+    "path": "crates/fin-node/src/models",
+    "reason": "The model store's own directories under server data (plugins/models/), never a library path."
+  },
+  {
+    "path": "crates/fin-node/tests/models.rs",
+    "reason": "Tests build and inspect temporary trees by path; none is a library reader."
+  },
+  {
     "path": "crates/fin-workers/src/media/listen_tests.rs",
     "reason": "Unit tests write a fixture WAV into a temporary directory and stat it by path; never a library path."
+  },
+  {
+    "path": "crates/fin-workers/src/media/render_audio_test.rs",
+    "reason": "Unit tests write fixture originals and a pcm48 entry into temporary directories, stat and remove them by path, and check the export's scratch file; never a library path."
+  },
+  {
+    "path": "crates/fin-workers/src/media/render_encode_test.rs",
+    "reason": "Unit tests read the export's MP4 back from a temporary job directory by path; never a library path."
+  },
+  {
+    "path": "crates/fin-workers/src/media/render_verify_test.rs",
+    "reason": "Unit tests write an export into a temporary job directory, read it back and overwrite it by path; never a library path."
   }
 ]

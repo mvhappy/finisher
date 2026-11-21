@@ -8,7 +8,10 @@ use super::*;
 use fin_codecs::audio::testing::wav::{WavFormat, wav};
 use fin_core::Interp;
 use fin_core::eval::{GainSegment, PanSegment};
+use fin_media::jobs::OriginalFile;
 use fin_media::jobs::{ManifestAsset, ManifestFonts, ManifestPcm};
+use std::path::Path;
+use std::rc::Rc;
 
 fn s(n: i64) -> Rational {
     Rational::from_int(n)
@@ -58,6 +61,7 @@ fn manifest(o: OriginalFile, pcm: Option<ManifestPcm>) -> RenderManifest {
             fingerprint: "fp".into(),
             original: Some(o),
             proxies: Vec::new(),
+            refused: None,
         }],
         fonts: ManifestFonts::default(),
         pcm: pcm.into_iter().map(|p| ("a1".to_string(), p)).collect(),
@@ -88,6 +92,7 @@ fn cuts(n: i64, len: Rational) -> AudioPlan {
                     interp: Interp::Linear,
                     u: [0.0, 1.0],
                     shapes: vec![],
+                    add: vec![],
                 }],
                 pan: vec![PanSegment {
                     from,
@@ -95,8 +100,10 @@ fn cuts(n: i64, len: Rational) -> AudioPlan {
                     pan: [0.0, 0.0],
                     interp: Interp::Linear,
                     u: [0.0, 1.0],
+                    add: vec![],
                 }],
                 effects: vec![],
+                pre_roll: None,
             }
         })
         .collect();
@@ -109,7 +116,7 @@ fn cuts(n: i64, len: Rational) -> AudioPlan {
 }
 
 fn run_pass(opener: &mut Opener<'_>, plan: &AudioPlan) -> fin_media::jobs::ListenStats {
-    let (plan, sources) = opener.sources(plan);
+    let (plan, sources) = opener.sources(plan).unwrap();
     let mut pass = Pass::new(&plan, sources).unwrap();
     let (start, end) = range(&plan).unwrap();
     let mut at = start;
@@ -128,8 +135,10 @@ fn cuts_of_one_original_at_increasing_offsets_decode_it_about_once() {
     let mut opener = Opener {
         manifest: &m,
         confine: None,
+        mode: Mode::Listen,
         verdicts: BTreeMap::new(),
         counters: Rc::default(),
+        decoded_via: None,
     };
     // 25 cuts of 0.7 s: 17.5 s of the original.
     let st = run_pass(&mut opener, &cuts(25, Rational::new(7, 10).unwrap()));
@@ -167,12 +176,44 @@ fn a_cached_entry_that_fails_to_open_falls_back_to_the_decode() {
     let mut opener = Opener {
         manifest: &m,
         confine: None,
+        mode: Mode::Listen,
         verdicts: BTreeMap::from([("a1".to_string(), Verdict::Cached)]),
         counters: Rc::default(),
+        decoded_via: None,
     };
     let st = run_pass(&mut opener, &cuts(3, s(1)));
     assert!(st.integrated.is_some(), "the asset played silent");
     assert!(st.silences.is_empty(), "{:?}", st.silences);
     assert_eq!((opener.count(true), opener.count(false)), (0, 1));
     assert!(opener.missing().is_empty());
+}
+
+/// RENDER-2: NaN and ±inf samples are heard as silence and noted once per asset, the pooled
+/// decoders' keys (`<asset>\0<k>`) folded into their asset.
+#[test]
+fn non_finite_samples_are_one_note_per_asset() {
+    use fin_audio::channels::Canonical;
+    use fin_audio::testing::source::MemSource;
+    let mut plan = cuts(2, s(1));
+    let mut sources: BTreeMap<String, Box<dyn fin_audio::PcmSource>> = BTreeMap::new();
+    for (k, it) in plan.items.iter_mut().enumerate() {
+        it.asset = format!("a1\0{k}");
+        let mut x = vec![0.25f32; 96_000];
+        x[48_000 * k + 10] = f32::NAN;
+        sources.insert(it.asset.clone(), MemSource::boxed(Canonical::Mono(x)));
+    }
+    let mut pass = Pass::new(&plan, sources).unwrap();
+    pass.render(96_000).unwrap();
+    let notes = notes_of(&plan, &pass, &BTreeMap::new());
+    assert_eq!(
+        notes,
+        [ListenNote::NonFinite {
+            asset: "a1".into(),
+            samples: 2
+        }]
+    );
+    assert_eq!(
+        serde_json::to_value(&notes[0]).unwrap(),
+        json!({ "code": "nonFinite", "asset": "a1", "samples": 2 })
+    );
 }

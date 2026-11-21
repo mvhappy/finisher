@@ -18,6 +18,8 @@ const fn read(
         args,
         summary,
         write: false,
+        mutates: false,
+        composable: false,
         schema,
     }
 }

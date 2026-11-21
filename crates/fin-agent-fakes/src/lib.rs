@@ -20,13 +20,15 @@
 //! `FAKE_CLAUDE_OBSERVED` and `FAKE_CLAUDE_VERSION` win over the sidecar (the crate's own
 //! tests use them). Without a script the fake answers `initialize`, emits `system/init`, and
 //! ends every user turn with a plain `result`. The version defaults to the script's
-//! `version`, else `2.1.321`. `CLAUDE_CONFIG_DIR` is where transcripts live
-//! (`projects/<cwd>/<uuid>.jsonl`); unset, none is kept and `--resume` finds nothing.
+//! `version`, else `2.1.321`. The CLI's home is `CLAUDE_CONFIG_DIR`, else `$HOME/.claude`
+//! (plan 7D Task 19, `claude/home.rs`): transcripts live there (`projects/<cwd>/<uuid>.jsonl`;
+//! with neither variable, none is kept and `--resume` finds nothing), and its skills, agents,
+//! MCP servers (`.claude.json`) and plugins reach `system/init` as the real CLI lists them.
 //!
 //! ## Observed file
 //!
 //! `observed` (else the script's `observed`) is an absolute path, or `@config/<name>` for
-//! `<$CLAUDE_CONFIG_DIR>/<name>` (writable inside the sandbox). The file is a JSON array with
+//! `<the CLI's home>/<name>` (writable by the CLI process inside the sandbox). The file is a JSON array with
 //! one record per process, appended in start order and never removed (a resume test counts
 //! them): `{"id", "pid", "argv", "flags": {"--permission-mode": "manual", "--verbose": true,
 //! "--add-dir": [..], ...}, "envNames": [sorted names, never values], "settings":
@@ -42,17 +44,17 @@
 //! `{"version", "model", "auth", "initialize", "init", "observed", "onInterrupt",
 //! "onSigint", "mcpTimeoutMs", "refuseFlagValues", "steps": [...]}`:
 //!
-//! - `auth` is merged over what `auth status` prints (signed in by default; with
-//!   `"loggedIn": false`, or `CLAUDE_SECURESTORAGE_CONFIG_DIR` naming no folder, the CLI's
-//!   signed-out fields, exit 1). Signed in, `email`/`orgId`/
-//!   `orgName` come from `$CLAUDE_CONFIG_DIR/.claude.json`'s `oauthAccount` (`emailAddress`,
-//!   `organizationUuid`, `organizationName`; the sign-in home's, Decision 19), else `null`.
+//! - `auth` is merged over what `auth status` prints (signed in when the home holds
+//!   `.credentials.json`; with `"loggedIn": false`, or no such file, the CLI's signed-out
+//!   fields, exit 1). Signed in, `email`/`orgId`/`orgName` come from the home's `.claude.json`
+//!   (`$CLAUDE_CONFIG_DIR/.claude.json`, else `$HOME/.claude.json`) `oauthAccount`
+//!   (`emailAddress`, `organizationUuid`, `organizationName`; Decision 19), else `null`.
 //! - `initialize` and `init` are shallow-merged over the `initialize` response and the
 //!   `system/init` line; a value of `"$remove"` deletes that key. Defaults copy the real
 //!   CLI: five built-in `agents`, `capabilities`, the five models (`--model` resolves through
-//!   them, `default` → `claude-opus-5-5`), `memory_paths` absent (present only when
-//!   `--settings` turns `autoMemoryEnabled` on and `CLAUDE_CODE_DISABLE_AUTO_MEMORY` is not
-//!   `1`), `output_style` from `--settings`' `outputStyle`, `tools` from `--tools` (the
+//!   them, `default` → `claude-opus-5-5`), `memory_paths` present (`<home>/projects/<git root,
+//!   else cwd>/memory/`) unless `--settings` or the user's settings turn `autoMemoryEnabled`
+//!   off or `CLAUDE_CODE_DISABLE_AUTO_MEMORY` is `1`, `output_style` from `--settings`' `outputStyle`, `tools` from `--tools` (the
 //!   Linux default set; `--restricted` drops the command tools) less `--disallowedTools`
 //!   (bare names and trailing `*`), plus each connected SDK server's `mcp__<server>__<tool>`.
 //!   A `--settings` file in which a known key has the wrong type is ignored whole.
@@ -100,16 +102,25 @@
 //!    tool (the answer's text content is the `{behavior, ...}` JSON). Then `onAllow` or
 //!    `onDeny` (an `error` answer is a deny): a list of lines, or `{writeFile?, spawn?,
 //!    emit}` (so a `spawn` runs only when allowed). Unanswered after `cancelAfterMs`, the
-//!    request is withdrawn with `control_cancel_request` and neither branch runs.
+//!    request is withdrawn with `control_cancel_request` and neither branch runs. Whether the
+//!    call is prompted at all is decided as 2.1.321 decides it (`claude/runner/auto.rs`, plan
+//!    2026-11-18-sub-project-7e-auto-modes §2.2): a settings `deny` rule refuses it, an `ask`
+//!    rule prompts, then in `default` mode reads inside the cwd run unprompted and the rest
+//!    prompts; in `auto` mode the read-only allowlist and in-cwd edits run unprompted and every
+//!    other call needs the step's `classifier` (`allow | block | ask | unavailable`), with
+//!    `reasonType`, `reason`, `slowMs`, `hookAnswersFirst` and `commitBeforeResultAck` beside it.
+//!    The script's `autoMode` (`available`, `unavailable`, `{circuitBreakAfterTurn}`) sets what
+//!    the init reports; `bashSandbox` (`works`, `missingDeps`) what `sandbox status` reports.
 //!    `toolUseId` names the call (default `toolu_fake_<n>`). `bash: true` plays the CLI's `Bash`
 //!    tool as 2.1.321 does: an `assistant` `tool_use` before the prompt (whose fields are the
 //!    CLI's Bash request's); once answered, an allowed `input.command` runs with `/bin/sh -c`
 //!    and the call's `tool_result` is written (an error one when denied), recorded under
-//!    `spawned`. `input.run_in_background: true` is refused before any prompt under
+//!    `spawned`; an interrupt while it runs kills the shell alone (what it started in the
+//!    background keeps running) and the call's result is the interrupt's `user-rejected` one. `input.run_in_background: true` is refused before any prompt under
 //!    `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`; without it the process is not waited for.
-//!    `mcp: true` plays a tool of an SDK MCP server (`tool` = `mcp__<server>__<tool>`, e.g.
-//!    Finisher's brokered `mcp__finisher__shell`, plan 7D Task 13): announced like `bash`, refused
-//!    before any prompt when no connected server listed it; once allowed, an `mcp_message`
+//!    `mcp: true` plays a tool of an SDK MCP server (`tool` = `mcp__<server>__<tool>`; 7D Task
+//!    20 removed Finisher's brokered shell, so no Finisher tool is served this way today):
+//!    announced like `bash`, refused before any prompt when no connected server listed it; once allowed, an `mcp_message`
 //!    `tools/call {name, arguments: input, _meta: {"claudecode/toolUseId"}}` to that server, and
 //!    the call's `tool_result` is the answer's `content` (`is_error` from `isError` or a JSON-RPC
 //!    error), recorded under `mcpCalls`. An interrupt while it waits ends the turn and sends
@@ -135,7 +146,7 @@
 //! schema (`vendor/codex/0.167.0/schema/`) by `tests/fake_codex*.rs`. Every behaviour the real
 //! binary was not seen doing is marked `UNOBSERVED(7E Task 0 Step 3)` in the source.
 //!
-//! **Argv** (Decision 4): `app-server --listen stdio:// --strict-config -c k=v ... --enable F
+//! **Argv** (Decision 4): `app-server --listen stdio:// [--strict-config] -c k=v ... --enable F
 //! ... --disable F ...`, plus `--version` (`codex-cli <version>`). An unknown flag or a missing
 //! subcommand is a usage error (stderr, exit 2). An unknown feature (the rows of the committed
 //! `features.txt`) exits 1 `Unknown feature flag: F`. A `-c` value of the wrong type for a key
@@ -146,10 +157,17 @@
 //! unknown configuration field `k` ``.
 //!
 //! **Configuration**: the sidecar `<directory of the executable>/fake-codex.json`, `{"script",
-//! "observed", "version"}` (a relative `script` is relative to that directory), or the variables
-//! `FAKE_CODEX_SCRIPT`, `FAKE_CODEX_OBSERVED`, `FAKE_CODEX_VERSION`, which win. TS tests run
-//! `target/debug/fake-codex[.exe]` (built by `cargo build -p fin-agent-fakes`), as for
-//! `fake-claude`. `CODEX_HOME` (else `$HOME/.codex`) is where it keeps threads
+//! "observed", "version", "root"}` (a relative `script` or `root` is relative to that
+//! directory), or the variables `FAKE_CODEX_SCRIPT`, `FAKE_CODEX_OBSERVED`,
+//! `FAKE_CODEX_VERSION`, `FAKE_CODEX_ROOT`, which win. TS tests run
+//! `target/debug/fake-codex[.exe]` (built by `cargo build -p fin-agent-fakes`; under
+//! `CARGO_TARGET_DIR` when set), as for `fake-claude`. **The fixture root** (`codex::fixture`):
+//! a test's own directory; the fake reads discovery files only inside it (the walk up from the
+//! cwd stops there, where the real binary goes on to `/`; a `HOME` outside it is not read), a
+//! `CODEX_HOME` outside it (an unset one giving `~/.codex` included) exits 1; without a root (none
+//! given, or the sidecar out of an enforced sandbox's reach) it reads the workspace but no parent
+//! and no `HOME`, and needs `CODEX_HOME` set. So no test ever sees the real user's home.
+//! `CODEX_HOME` (else `$HOME/.codex`) is where it keeps threads
 //! (`sessions/rollout-<id>.json`, so a resume in a new process finds them), reads `config.toml`
 //! (the `user` layer) and looks for `auth.json`, `skills/`, `hooks.json`, `AGENTS.md`. Unless
 //! `skills.bundled.enabled = false`, it writes the five bundled skills under
@@ -165,8 +183,8 @@
 //! `$CODEX_HOME/config.toml`, `system`; merged table by table, so `-c mcp_servers={}` keeps a
 //! user's server; origins per leaf, a table feature's as `features.F.enabled`),
 //! `configRequirements/read`, `skills/list` (planted `SKILL.md`s under the cwd's and each
-//! parent's `.agents/skills` up to the project root (`project_root_markers`, `.git`),
-//! `$HOME/.agents/skills`, `$CODEX_HOME/skills`, then the bundled `system` ones), `hooks/list`
+//! parent's `.agents/skills` up to the project root (`project_root_markers`, `.git`) or the
+//! fixture root, `$HOME/.agents/skills`, `$CODEX_HOME/skills`, then the bundled `system` ones), `hooks/list`
 //! (`$CODEX_HOME/hooks.json`, unless the `hooks` feature is off), `plugin/installed`,
 //! `mcpServerStatus/list` (the effective `mcp_servers`; the fake runs none, so an enabled one
 //! failed to start), `app/installed` (empty), `experimentalFeature/list`, `account/read`

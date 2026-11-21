@@ -9,9 +9,10 @@
 // interrupts before anything resumes it: a recorded process still alive **with the recorded start
 // time** has its group killed (a recycled pid, another start time, is left alone), and a resume
 // never runs two processes on one transcript: one still alive after `SWEEP_WAIT_MS` keeps its
-// record and the adapter refuses to start another beside it (`aliveProcesses`). Outside Windows
-// a process whose start time cannot be read is never recorded (the adapter kills it). Synchronous:
-// recovery runs at start, before the transports listen.
+// record and the adapter refuses to start another beside it (`aliveProcesses`). A process whose
+// start time cannot be read is never recorded (the adapter kills it); on Windows the start is the
+// creation time (Task AM-Q6: the agent-process check matches records by it, `cli-lineage.ts`).
+// Synchronous: recovery runs at start, before the transports listen.
 //
 // The record also keeps how the session's last process ended (`last`): `clean` (it exited by
 // itself, e.g. at stdin's end), `killed` (a signal, or the sweep), `unseen` (it was gone by the
@@ -32,8 +33,8 @@
 //
 // Every write is durable (`writePrivateFile`: temp file, fsync, rename, directory fsync), and a
 // process is recorded before its instance takes any work (the adapter kills it otherwise).
-import { lstatSync, readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { type Dirent, lstatSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { basename, join } from "node:path";
 import { type KeyFs, writePrivateFile } from "../auth/keys.ts";
 import { processStart } from "../sandbox/process-start.ts";
 
@@ -46,7 +47,7 @@ export interface ProviderProcess {
   readonly instance: string;
   /** The process the sandbox started (the launcher under `launcher` mode); its group has the same id. */
   readonly pid: number;
-  /** `processStart(pid)` when it started; null where the OS gives none (Windows). */
+  /** `processStart(pid)` when it started; null only in a record written before Windows had one (AM-Q6). */
   readonly start: string | null;
   /** The CLI's accounting at the process's last `result` a server saw (`noteResult`). */
   readonly baseline?: CliBaseline;
@@ -121,13 +122,14 @@ export interface RecordOptions {
 
 /**
  * Records a process the session's instance started (its start time read now). It throws when
- * the record cannot be written, or (outside Windows) when the start time cannot be read: a
- * record without one is never swept. The caller kills the process before it takes any work.
+ * the record cannot be written, or when the start time cannot be read: a record without one is
+ * never swept, nor matched by the agent-process check (AM-Q6). The caller kills the process
+ * before it takes any work.
  */
 export function recordProcess(sessionDir: string, instance: string, pid: number, o: RecordOptions = {}): void {
   const platform = o.platform ?? process.platform;
   const start = (o.start ?? ((p: number) => processStart(p, platform)))(pid);
-  if (start === null && platform !== "win32") throw new Error(`the start time of process ${pid} could not be read`);
+  if (start === null) throw new Error(`the start time of process ${pid} could not be read`);
   write(sessionDir, [...read(sessionDir).filter((p) => p.pid !== pid), { instance, pid, start }], undefined, o.io);
 }
 
@@ -244,4 +246,36 @@ function removeSocket(path: string): void {
   } catch {
     // None there.
   }
+}
+
+/** A session's recorded process, as `liveRecords` lists it (Task AM-Q6). */
+export interface LiveRecord {
+  /** The session directory's name (its id). */
+  readonly session: string;
+  readonly pid: number;
+  readonly start: string | null;
+}
+
+const startOf = (p: ProviderProcess): string | null => (typeof p.start === "string" ? p.start : null);
+
+/**
+ * Every session's recorded processes under `agentsRoot` (`<server-data>/agents`), for the
+ * agent-process check (`cli-lineage.ts`, plan 7D/7E auto modes Task AM-Q6). A record leaves when
+ * its process ends (`forgetProcess`) or is swept, so what is listed is the live sessions' CLIs
+ * (each still checked against its start time before it is matched).
+ */
+export function liveRecords(agentsRoot: string): LiveRecord[] {
+  let entries: Dirent[];
+  try {
+    entries = readdirSync(agentsRoot, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  return entries.filter((d) => d.isDirectory()).flatMap((d) => read(join(agentsRoot, d.name)).map((p) => ({ session: d.name, pid: p.pid, start: startOf(p) })));
+}
+
+/** Whether session `m.session` still records process `m.pid` with start `m.start`. */
+export function recordLives(agentsRoot: string, m: { readonly session: string; readonly pid: number; readonly start: string }): boolean {
+  if (m.session !== basename(m.session) || m.session === "." || m.session === "..") return false;
+  return read(join(agentsRoot, m.session)).some((p) => p.pid === m.pid && startOf(p) === m.start);
 }

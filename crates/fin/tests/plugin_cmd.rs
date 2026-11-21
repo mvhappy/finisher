@@ -110,6 +110,19 @@ fn style_from_pack_copies_into_project() {
         2,
         "USAGE",
     );
+    // The shared `@pub/pack:name` grammar refuses a bad name before any call.
+    assert_error(
+        &run(&[
+            "style",
+            "add",
+            "--name",
+            "X",
+            "--from",
+            &format!("{PACK}:Reel"),
+        ]),
+        2,
+        "USAGE",
+    );
     // Nothing was added by the refusals.
     assert_eq!(
         ok(run(&["style", "ls"]))["styles"]

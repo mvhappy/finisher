@@ -20,7 +20,7 @@ import { attempt, finError } from "../errors.ts";
 import type { JobEngine } from "../jobs/api.ts";
 import { MEDIA_THUMBS } from "../jobs/kinds/media.thumbs.ts";
 import { decodersOf } from "../jobs/kinds/media.proxy.ts";
-import type { CapabilitiesCache } from "./caps.ts";
+import { beforeGpuJob, type CapabilitiesCache } from "./caps.ts";
 import { PROXY_WAIT_MS, type ProxyService } from "./proxy.ts";
 
 /** The most thumbnails one request asks for (fin-media's `MAX_THUMBS`). */
@@ -118,11 +118,13 @@ export function makeThumbsService(deps: ThumbsServiceDeps): ThumbsService {
         branch: src.branch,
         ...(src.display === undefined ? {} : { display: src.display }),
       };
+      // Drawn on the pinned adapter (6D review S1), even when a proxy spared the report above.
+      yield* beforeGpuJob(deps.capabilities, owner);
       const job = yield* deps.engine.submit(owner, { kind: MEDIA_THUMBS, params, project: req.projectId, priority: "normal" });
       if (!MAKING.has(job.state) && job.state !== "succeeded") return yield* Effect.fail(errorOf(job));
       if (req.wait === false) return { ...base, state: "making", job: job.id };
       const [done] = yield* deps.engine.wait([job.id], { timeoutMs: PROXY_WAIT_MS }).pipe(
-        Effect.mapError((e) => (e.code === "WAIT_TIMEOUT" ? finError(e.code, e.message, { ...(e.details as object), job: job.id }, "the thumbnails are still being made: fin job wait <job>") : e)),
+        Effect.mapError((e) => (e.code === "WAIT_TIMEOUT" ? finError(e.code, e.message, { ...(e.details as object), job: job.id }, "the thumbnails are still being made: fin wait <job>") : e)),
       );
       const view = done as JobView;
       if (view.state !== "succeeded") return yield* Effect.fail(errorOf(view));

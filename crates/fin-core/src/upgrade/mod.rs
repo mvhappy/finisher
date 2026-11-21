@@ -12,24 +12,33 @@
 //! and pixel aspect, and `asset.reprobe`; sub-project 6 spec §6.3) has [`snapshot_v4`] and
 //! [`record_v4`], frozen identities on the same terms (absent means unknown). Version 6 (the
 //! audio effect kinds; plan 6C Task 5) has [`snapshot_v5`] and [`record_v5`], frozen
-//! identities: the registry grows, the model's shape does not. Adding version
+//! identities: the registry grows, the model's shape does not. Version 7 (`matte` assets, the
+//! `fit` item parameter, `CaptionStyle.animation`; plan 6D Task 4) has [`snapshot_v6`] and
+//! [`record_v6`], frozen identities: each new field is absent at its default. Version 8 (the
+//! `asset.update` op; plan 7G Task 9) has [`snapshot_v7`] and [`record_v7`], frozen identities:
+//! a new op kind, and no model field. Adding version
 //! `n + 1` means bumping `SCHEMA_VERSION` and appending a `Step { from: n, .. }` to each
 //! table, with a golden test (frozen old shape in, expected new shape out).
 //!
 //! Stored diffs (`txs.diff`) are not versioned themselves: [`upcast_diff`] reads their shape
 //! (plan 4C Decision 5, [`diff_v1`]).
 
+pub mod client_ops;
 mod diff_v1;
 mod record_v1;
 mod record_v2;
 mod record_v3;
 mod record_v4;
 mod record_v5;
+mod record_v6;
+mod record_v7;
 mod snapshot_v1;
 mod snapshot_v2;
 mod snapshot_v3;
 mod snapshot_v4;
 mod snapshot_v5;
+mod snapshot_v6;
+mod snapshot_v7;
 
 use serde_json::{Value, json};
 
@@ -65,6 +74,14 @@ const RECORD_STEPS: &[Step] = &[
         from: 5,
         run: record_v5::run,
     },
+    Step {
+        from: 6,
+        run: record_v6::run,
+    },
+    Step {
+        from: 7,
+        run: record_v7::run,
+    },
 ];
 const SNAPSHOT_STEPS: &[Step] = &[
     Step {
@@ -87,7 +104,32 @@ const SNAPSHOT_STEPS: &[Step] = &[
         from: 5,
         run: snapshot_v5::run,
     },
+    Step {
+        from: 6,
+        run: snapshot_v6::run,
+    },
+    Step {
+        from: 7,
+        run: snapshot_v7::run,
+    },
 ];
+
+/// The schema versions `n` whose step to `n + 1` is an identity for a *client* transaction:
+/// every client tx valid at `n` is valid, with the same meaning, at `n + 1` (CORE-3). 1 → 2 is
+/// not (`ops::normalize` upgrades it); 2 → 3 is, for clients (a client's keyframe ops keep
+/// their time form, spec §5.12), though the stored record step is not; 3 → 4 through 7 → 8 are
+/// identities for records and snapshots too (the module docs). A bump adds its `from` here, or
+/// leaves it out when the step changes what a client tx means (then such a tx is
+/// `SCHEMA_VERSION`, as is any version above the current one).
+const CLIENT_TX_IDENTITY_FROM: &[u32] = &[2, 3, 4, 5, 6, 7];
+
+/// Whether a client tx at `version` is accepted as one at `SCHEMA_VERSION`: it is older and
+/// every step from it up is declared an identity ([`CLIENT_TX_IDENTITY_FROM`]). A plugin's ops
+/// stamped with an older schema are accepted by the same rule (audit PLUG-1).
+pub fn client_tx_upgrades(version: u32) -> bool {
+    version < SCHEMA_VERSION
+        && (version..SCHEMA_VERSION).all(|v| CLIENT_TX_IDENTITY_FROM.contains(&v))
+}
 
 /// A record value of any known schema version, upgraded to `SCHEMA_VERSION`. Upgrading also
 /// stamps `intent.schemaVersion`, which follows the record's. Above `SCHEMA_VERSION`, or an
@@ -200,6 +242,19 @@ fn stamp(v: &mut Value, version: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A schema bump decides whether its step is an identity for client txs: the table names
+    /// every step from 2 up but the new one, which fails here until it is added (or this test
+    /// is changed to leave it out on purpose).
+    #[test]
+    fn client_identity_table_decides_every_step() {
+        assert_eq!(
+            CLIENT_TX_IDENTITY_FROM,
+            (2..SCHEMA_VERSION).collect::<Vec<_>>().as_slice()
+        );
+        assert!(!client_tx_upgrades(1) && !client_tx_upgrades(SCHEMA_VERSION));
+        assert!(!client_tx_upgrades(SCHEMA_VERSION + 1) && client_tx_upgrades(2));
+    }
 
     /// Synthetic v0 → v1: v0 called `author` `actor` and stored `committedAt` in seconds.
     fn v0_to_v1(mut v: Value) -> Result<Value, CoreError> {
@@ -337,13 +392,65 @@ mod tests {
         v["resolved"] = ops;
         v.as_object_mut().unwrap().remove("actor");
         let record = upcast_record(v.clone()).unwrap();
-        assert_eq!(SCHEMA_VERSION, 6);
-        assert_eq!(record.schema_version, 6);
+        assert_eq!(record.schema_version, SCHEMA_VERSION);
         assert_eq!(record.resolved[0].name(), "effect.add");
         let e = upcast(v, RECORD_STEPS, 5, "record").unwrap_err();
         assert_eq!(
             (e.code.as_str(), &e.details["schemaVersion"]),
-            ("NEWER_FORMAT", &json!(6))
+            ("NEWER_FORMAT", &json!(SCHEMA_VERSION))
+        );
+    }
+
+    /// Plan 6D Task 4: a record setting `fit` (a path schema 6 does not have) and a style's
+    /// `animation` is stamped schema 7, and a schema-6 reader (the same runner with target 6,
+    /// as 6C shipped it) refuses it with `NEWER_FORMAT` instead of reading it.
+    #[test]
+    fn newer_format_refused_by_older_reader() {
+        let ops = json!([
+            { "op": "param.set", "item": "c1", "path": "fit", "value": "cover" },
+            { "op": "style.set", "style": "st1", "path": "animation", "value": "pop" },
+            { "op": "param.set", "item": "c1", "path": "frameBlend", "value": "blend" }
+        ]);
+        let mut v = golden_v0();
+        v["schemaVersion"] = json!(SCHEMA_VERSION);
+        v["author"] = json!("fixture");
+        v["committedAt"] = json!(1_700_000_000_000_i64);
+        v["intent"]["schemaVersion"] = json!(SCHEMA_VERSION);
+        v["intent"]["ops"] = ops.clone();
+        v["resolved"] = ops;
+        v.as_object_mut().unwrap().remove("actor");
+        let record = upcast_record(v.clone()).unwrap();
+        assert_eq!(record.schema_version, SCHEMA_VERSION);
+        let e = upcast(v, RECORD_STEPS, 6, "record").unwrap_err();
+        assert_eq!(
+            (e.code.as_str(), &e.details["schemaVersion"]),
+            ("NEWER_FORMAT", &json!(SCHEMA_VERSION))
+        );
+    }
+
+    /// Plan 7G Task 9: a record holding `asset.update` is stamped schema 8 (or later), and a
+    /// schema-7 reader (the same runner with target 7, as 6D shipped it) refuses it with
+    /// `NEWER_FORMAT` instead of failing on an unknown op.
+    #[test]
+    fn older_reader_refuses_asset_update() {
+        let ops = json!([{ "op": "asset.update", "id": "a1", "kind": "media", "path": "media/v2.mov",
+                           "fingerprint": "fp2", "duration": "10",
+                           "video": { "width": 1280, "height": 720, "rate": "25" } }]);
+        let mut v = golden_v0();
+        v["schemaVersion"] = json!(SCHEMA_VERSION);
+        v["author"] = json!("fixture");
+        v["committedAt"] = json!(1_700_000_000_000_i64);
+        v["intent"]["schemaVersion"] = json!(SCHEMA_VERSION);
+        v["intent"]["ops"] = ops.clone();
+        v["resolved"] = ops;
+        v.as_object_mut().unwrap().remove("actor");
+        let record = upcast_record(v.clone()).unwrap();
+        assert_eq!(SCHEMA_VERSION, 8);
+        assert_eq!(record.resolved[0].name(), "asset.update");
+        let e = upcast(v, RECORD_STEPS, 7, "record").unwrap_err();
+        assert_eq!(
+            (e.code.as_str(), &e.details["schemaVersion"]),
+            ("NEWER_FORMAT", &json!(8))
         );
     }
 

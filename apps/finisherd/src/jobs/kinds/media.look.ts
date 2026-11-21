@@ -2,7 +2,8 @@
 // The worker is `fin-workers media` (Task 11). Around it:
 // - `prepare` makes the job's `in/`, then asks the project's engine to write `snapshot.json`,
 //   `manifest.json` and `params.json` there (`Engine.prepareMediaJob`), and passes the plan
-//   hashes it computed to the worker as `extra.planSamples`;
+//   hashes it computed to the worker as `extra.planSamples`, and the backends the capability
+//   report left out as `extra.avoid` (`media/avoid.ts`);
 // - `onSucceeded` puts each `out/<outName>-<i>.png` in its final place with `commitJobOutput`
 //   (`fin-shm::commit_output_copy`) one file at a time, before 5C deletes the job directory.
 //   The worker is warm: it has answered and is idle, but it is alive and may hold the file
@@ -12,28 +13,44 @@
 //   samples (`p.at[i]`, `extra.planSamples[i]`), never from what the worker's answer says
 //   (review B2).
 import { realpathSync } from "node:fs";
-import { mkdir, realpath, stat } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { FinError, type JobView } from "@finisher/contracts";
+import { realpath, stat } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import type { FinError, JobView } from "@finisher/contracts";
 import type { LookFrame, LookParams, LookResult, LookSource } from "@finisher/core-types";
-import { commitJobOutput } from "@finisher/fin-node";
+import { commitJobOutput, testHooks } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError, toFinError } from "../../errors.ts";
+import type { JobEngine } from "../api.ts";
 import type { ProjectRegistryShape } from "../../projects.ts";
 import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
 import { type KindRegistry, type KindSpec, type MemoryRule, projectOfJob } from "../kinds.ts";
+import { inside, lookDestination } from "../../media/destination.ts";
+import { avoidExtra } from "../../media/avoid.ts";
+import { type ShaderCache, mediaShaderCacheKind } from "../../media/shader-cache.ts";
+import { type SvgChecks, writeLookSvgChecks } from "../../media/svg-check.ts";
+import { type TemplateChecks, writeLookTemplateChecks } from "../../media/template-check.ts";
 import { mediaCapabilitiesKind } from "./media.capabilities.ts";
-import { mediaObject } from "./media.journal.ts";
+import { mediaJournal } from "./media.journal.ts";
 import { mediaListenKind } from "./media.listen.ts";
+import { type MatteKindDeps, mediaMatteEncodeKind, mediaTestMatteProducerKind } from "./media.matteEncode.ts";
+import { type SvgCheckKindDeps, mediaSvgCheckKind } from "./media.svgCheck.ts";
+import { type TemplateCheckKindDeps, mediaTemplateCheckKind } from "./media.templateCheck.ts";
 import { mediaPcmKind } from "./media.pcm.ts";
+import { mediaPreviewFramesKind } from "./media.previewFrames.ts";
 import { mediaProbeDeepKind } from "./media.probeDeep.ts";
+import { mediaRenderKind } from "./media.render.ts";
+import type { RenderHooks } from "../../media/render-hooks.ts";
 import { type ProxyKindDeps, mediaProxyKind } from "./media.proxy.ts";
+import { mediaFramesKind } from "./media.frames.ts";
 import { mediaThumbsKind } from "./media.thumbs.ts";
 import { mediaWaveformKind } from "./media.waveform.ts";
 
 export const MEDIA_FAMILY = "media";
 export const MEDIA_LOOK = "media.look";
+
+// Moved to `media/destination.ts` (6E Task 8b, shared with exports); kept here for importers.
+export { LOOK_DIR, lookDestination } from "../../media/destination.ts";
 
 /**
  * The `interactive:media` group's limit (kept by 6B-1, Decision 18: a deviation from
@@ -49,23 +66,35 @@ export const LOOK_MAX_SIDE = 8192;
 /** The largest PNG `onSucceeded` moves: 8192 × 8192 RGBA8, uncompressed. */
 export const MAX_FRAME_BYTES = LOOK_MAX_SIDE * LOOK_MAX_SIDE * 4 + (1 << 20);
 
-/** Where a look's frames go when the request names no directory (Decision 7). */
-export const LOOK_DIR = ["workspace", "shared", "look"] as const;
-
-/** Directories of a project folder that no look or export may write into (spec §17). */
-const PROTECTED_DIRS = [".finisher", "assets"] as const;
-
 export interface MediaKindDeps {
+  /** Notes each project a look was prepared for (`retireClosedLooks`). */
+  readonly looked?: LookedProjects;
   /** `<server-data>`: the jobs root and the font cache are below it. */
   readonly serverData: string;
   /** The project registry's reads: the engine call and the folder a project lives in. */
-  readonly projects: Pick<ProjectRegistryShape, "prepareMediaJob" | "dirOf"> & Partial<Pick<ProjectRegistryShape, "onBranch">>;
+  readonly projects: Pick<ProjectRegistryShape, "prepareMediaJob" | "dirOf"> & Partial<Pick<ProjectRegistryShape, "onBranch" | "snapshot" | "commit" | "txGet" | "branches" | "ensure" | "resolveBranch">>;
+  /** The durable auth store `media.matteEncode` checks its caller's credential against. */
+  readonly credentials?: MatteKindDeps["credentials"];
   /** `<server-data>/jobs` (default: `join(serverData, "jobs")`, which `ensureJobsRoot` makes). */
   readonly jobsRoot?: string;
   /** The libraries' roots (5D; every library in v1): what a confined warm media worker may read beside its project's `sources/`. */
   readonly libraryRoots?: () => ReadonlyArray<string>;
   /** `media.proxy`'s cache and capability report (6B-1 Task 14); absent: the kind is not registered. */
   readonly proxy?: Pick<ProxyKindDeps, "cache" | "report">;
+  /** The GPU shader cache media workers read (spec 6 §26.7 answer 8); absent: none, and no `media.shaderCache`. */
+  readonly shaderCache?: ShaderCache;
+  /** `media.svgCheck`'s verdicts (6D Decision 13); absent: no `media.svgCheck`, and a look draws no SVG. */
+  readonly svgChecks?: Pick<SvgChecks, "staged" | "passing" | "ensure">;
+  /** Tests shorten `media.svgCheck`'s limits. */
+  readonly svgCheckLimits?: Pick<SvgCheckKindDeps, "timeoutS" | "memory">;
+  /** `media.templateCheck`'s verdicts (6D Decisions 17, 27 and 29); absent: no `media.templateCheck`, and a look loads no template. */
+  readonly templateChecks?: Pick<TemplateChecks, "staged" | "passing" | "ensure">;
+  /** Tests shorten `media.templateCheck`'s limits. */
+  readonly templateCheckLimits?: Pick<TemplateCheckKindDeps, "timeoutS" | "memory">;
+  /** `media.render`'s `PostRender` binder (6E Task 13); absent: no hooks fire. */
+  readonly renderHooks?: RenderHooks;
+  /** The start-up sweep of export commit temporaries, which every export commit waits for. */
+  readonly exportsSwept?: Promise<unknown> | undefined;
 }
 
 /** The job's params as the kind reads them: `LookParams`, whose pins the submitter must set. */
@@ -97,97 +126,6 @@ export function finalName(timeline: string, at: string, size: { readonly width: 
   const [n, d] = at.split("/");
   const safe = timeline.replace(/[^A-Za-z0-9_-]/g, "_");
   return `${safe}-${n}_${d ?? "1"}-${size.width}x${size.height}-${plan.slice(0, 8)}${source === "proxy" ? "-proxy" : ""}.png`;
-}
-
-const FOLD = process.platform === "win32" || process.platform === "darwin";
-const fold = (p: string): string => (FOLD ? p.toLowerCase() : p);
-
-/** Whether `path` is `dir` or below it (both absolute, the same spelling of the volume). */
-function inside(path: string, dir: string): boolean {
-  const rel = relative(fold(dir), fold(path));
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
-}
-
-const exportDestination = (dir: string, why: string): FinError =>
-  finError("EXPORT_DESTINATION", `cannot write frames to ${dir}: ${why}`, { dir, reason: why }, "name a folder of the project's workspace, outside .finisher/ and assets/");
-
-/** The deepest ancestor of `path` that exists, resolved through links, with the rest appended. */
-async function resolveThroughLinks(path: string): Promise<string> {
-  const rest: string[] = [];
-  let cur = path;
-  for (;;) {
-    try {
-      return join(await realpath(cur), ...rest.reverse());
-    } catch (e) {
-      const parent = resolve(cur, "..");
-      if ((e as { code?: unknown }).code !== "ENOENT" || parent === cur) throw e;
-      rest.push(basename(cur));
-      cur = parent;
-    }
-  }
-}
-
-/** `dev:ino` of `path` (not following a final link), or `undefined` when it does not exist. */
-async function identity(path: string): Promise<string | undefined> {
-  try {
-    const st = await stat(path, { bigint: true });
-    return `${st.dev}:${st.ino}`;
-  } catch (e) {
-    if ((e as { code?: unknown }).code === "ENOENT" || (e as { code?: unknown }).code === "ENOTDIR") return undefined;
-    throw e;
-  }
-}
-
-/** `dir` and every directory above it, nearest first. */
-function ancestors(dir: string): string[] {
-  const out: string[] = [];
-  for (let cur = dir; ; cur = resolve(cur, "..")) {
-    out.push(cur);
-    if (resolve(cur, "..") === cur) return out;
-  }
-}
-
-/**
- * Where a look's frames go: `outDir` (absolute, or relative to the project folder), else
- * `workspace/shared/look/`; created if need be. Refused (`EXPORT_DESTINATION`) when:
- * - it lies inside `.finisher/` or `assets/` of the project, spelled or resolved through links
- *   (compared by name, and by `(dev, ino)` against the protected folders and **every ancestor** of
- *   the resolved destination, so a case-folded name on a case-insensitive volume, an 8.3 name, a
- *   junction or a bind mount cannot get around the names);
- * - any ancestor of the resolved destination is named `.finisher` (case-folded, whatever the
- *   volume), or is one of `protect` (the server's data);
- * - it cannot be made (review M1).
- */
-export async function lookDestination(projectDir: string, outDir: string | null | undefined, protect: ReadonlyArray<string> = []): Promise<string> {
-  const base = outDir == null ? join(projectDir, ...LOOK_DIR) : resolve(projectDir, outDir);
-  const check = async (): Promise<string> => {
-    const root = await realpath(projectDir);
-    const real = await resolveThroughLinks(base);
-    for (const name of PROTECTED_DIRS) {
-      if (inside(base, join(projectDir, name)) || inside(real, join(root, name))) throw exportDestination(base, `inside ${name}/`);
-    }
-    const guarded = new Map<string, string>();
-    for (const [what, dir] of [...PROTECTED_DIRS.map((n) => [`${n}/`, join(root, n)] as const), ...protect.map((p) => ["the server's data", p] as const)]) {
-      const id = await identity(dir);
-      if (id !== undefined) guarded.set(id, what);
-    }
-    for (const a of ancestors(real)) {
-      if (basename(a).toLowerCase() === ".finisher") throw exportDestination(base, "inside a .finisher folder");
-      const id = await identity(a);
-      const what = id === undefined ? undefined : guarded.get(id);
-      if (what !== undefined) throw exportDestination(base, `inside ${what}`);
-    }
-    return real;
-  };
-  try {
-    await check();
-    await mkdir(base, { recursive: true });
-    return await check();
-  } catch (e) {
-    if (e instanceof FinError) throw e;
-    const cause = (e as { code?: unknown }).code;
-    throw exportDestination(base, typeof cause === "string" ? cause : "not writable");
-  }
 }
 
 /** A file `fin-shm` refused, with the job directory's absolute path made job-relative. */
@@ -224,18 +162,59 @@ export function mediaWarmReads(deps: Pick<MediaKindDeps, "projects" | "libraryRo
   });
 }
 
+/**
+ * The warm keys of the `media` family's workers that may hold `projectId`'s sources open, which
+ * a project's close retires (`retireClosedLooks`): its own (a confined worker's key is
+ * `<project>/…`) and the shared unconfined one (key `""`). Without it a warm `media.look` worker
+ * keeps the closed project's proxy files open until it idles out (`WARM_IDLE_S`), and on
+ * Windows the cache cannot move a held entry's folder to its trash, so gc keeps the entry.
+ */
+export const mediaWarmOf =
+  (projectId: string) =>
+  (key: string): boolean =>
+    key === "" || key.startsWith(`${projectId}/`);
+
+/**
+ * The projects a `media.look` job was prepared for since their last close (`media.look` is the
+ * one warm media kind that opens a project's sources): a close of a project that ran no look
+ * leaves the shared warm worker alone.
+ */
+export class LookedProjects {
+  readonly #ids = new Set<string>();
+  note(projectId: string): void {
+    this.#ids.add(projectId);
+  }
+  /** Whether `projectId` ran a look since it was last taken; forgets it. */
+  take(projectId: string): boolean {
+    return this.#ids.delete(projectId);
+  }
+}
+
+/** On `projectId`'s close: its look workers retire (`mediaWarmOf`), if it ran a look. Never throws. */
+export function retireClosedLooks(engine: Pick<JobEngine, "retireWarm">, looked: LookedProjects, projectId: string, log: (message: string) => void): void {
+  try {
+    if (looked.take(projectId)) engine.retireWarm(MEDIA_FAMILY, mediaWarmOf(projectId));
+  } catch (e) {
+    log(`finisherd: the warm media workers of closed project ${projectId} did not retire: ${toFinError(e).message}`);
+  }
+}
+
 /** The `media` family (`fin-workers media`; `--warm` is appended by the engine). */
-export function registerMediaFamily(registry: KindRegistry, deps?: Pick<MediaKindDeps, "projects" | "libraryRoots" | "serverData">): void {
+export function registerMediaFamily(registry: KindRegistry, deps?: Pick<MediaKindDeps, "projects" | "libraryRoots" | "serverData" | "shaderCache">): void {
+  const shaders = deps?.shaderCache;
   registry.registerFamily({
     family: MEDIA_FAMILY,
     profile: "worker",
     ...(deps === undefined ? {} : { warmReads: (job: JobView) => mediaWarmReads(deps, job) }),
+    // The shared shader cache's files and Mesa's variables (spec 6 §26.7 answer 8).
+    ...(shaders === undefined ? {} : { spawnExtras: (tmp: string) => shaders.spawn(tmp) }),
     program: { binary: "fin-workers", args: [MEDIA_FAMILY] },
     memory: { interactive: MEDIA_MEMORY, batch: MEDIA_MEMORY },
-    // 5C clears a worker's environment; `FIN_GPU` picks the adapter (`software` for CI), and the
-    // Vulkan loader's ICD variables the driver (a host with only a user-space one, 6B-1 Task 14;
-    // the worker profile grants the files they name).
-    env: ["FIN_GPU", "VK_ICD_FILENAMES", "VK_DRIVER_FILES", "VK_ADD_DRIVER_FILES"],
+    // 5C clears a worker's environment; `FIN_GPU` picks the backend family (`software` for CI),
+    // `FIN_GPU_ADAPTER` the adapter by identity (6D: set from the first capability answer unless
+    // the operator set it), and the Vulkan loader's ICD variables the driver (a host with only a
+    // user-space one, 6B-1 Task 14; the worker profile grants the files they name).
+    env: ["FIN_GPU", "FIN_GPU_ADAPTER", "VK_ICD_FILENAMES", "VK_DRIVER_FILES", "VK_ADD_DRIVER_FILES"],
     // The kinds the worker may send as `diag` (Task 14); the journal sink records them.
     diagKinds: ["media.capabilities", "render.stats"],
   });
@@ -259,10 +238,12 @@ export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, Look
     files: [
       { name: "in/snapshot.json", mode: "read" },
       { name: "in/manifest.json", mode: "read" },
+      { name: "in/svg-checks.json", mode: "read" },
+      { name: "in/template-checks.json", mode: "read" },
       { name: "out/", mode: "write" },
     ],
     dedupe: lookDedupe,
-    journal: lookJournal,
+    journal: mediaJournal,
     prepare: (ctx) =>
       Effect.gen(function* () {
         const p = ctx.job.params;
@@ -270,6 +251,7 @@ export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, Look
         if (p.branch == null) return yield* Effect.fail(invalid("branch", "required"));
         const dirs = jobDirs(root, ctx.job.id);
         yield* Effect.tryPromise({ try: () => mkdirSafe(dirs.job, "in"), catch: toFinError });
+        deps.looked?.note(p.projectId);
         const { planSamples: _, ...request } = p;
         const done = yield* deps.projects.prepareMediaJob(
           p.projectId,
@@ -280,6 +262,10 @@ export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, Look
           join(deps.serverData, "fonts"),
           JSON.stringify(request),
         );
+        // The SVGs a look may draw: those with a passing `media.svgCheck` (6D Decision 13).
+        yield* Effect.tryPromise({ try: () => writeLookSvgChecks(join(dirs.job, "in"), deps.svgChecks), catch: toFinError });
+        // The templates it may load: those with a passing `media.templateCheck` of their bytes.
+        yield* Effect.tryPromise({ try: () => writeLookTemplateChecks(join(dirs.job, "in"), deps.templateChecks), catch: toFinError });
         // The proxies the cache holds for the manifest's assets (6B-1 Task 16), pinned for this
         // job's life (released when it ends: `releaseLookPins`) and serving the project (a hit:
         // it reaches them and pins them while open), and the files the worker reads from them.
@@ -288,7 +274,9 @@ export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, Look
         const cache = p.originals === true ? undefined : deps.proxy?.cache();
         const proxyFiles = cache === undefined ? [] : yield* Effect.tryPromise({ try: () => cache.attachProxies(join(dirs.job, "in"), `job:${ctx.job.id}`, [projectId]), catch: toFinError });
         const reads = yield* Effect.promise(() => canonicalReads([...(done.sources ?? []), ...proxyFiles, join(deps.serverData, "fonts")]));
-        return { extra: { planSamples: done.planSamples, rev: done.rev, reads } };
+        // What the capability report left out, which the worker must not open (6B-1 Task 8
+        // review round 2): for originals and proxies alike.
+        return { extra: { planSamples: done.planSamples, rev: done.rev, reads, ...avoidExtra(deps.proxy?.report()) } };
       }),
     // The sources and the font cache, granted to the worker per file (plan 7C Task 7).
     reads: readsOf,
@@ -337,16 +325,6 @@ export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, Look
   };
 }
 
-/**
- * `job.done`'s `media` object (Task 14): the worker's account of the job, `stats.media` of its
- * result (present only when diagnostics were on at the worker). It is passed on as it came; the
- * journal decodes it against the registered `job.done` kind, which has `meta` fields only, so
- * nothing else can reach an entry.
- */
-export function lookJournal(job: JobView): Readonly<Record<string, unknown>> {
-  return mediaObject((job.result as { stats?: { media?: unknown } } | null | undefined)?.stats?.media);
-}
-
 /** The plan hashes `prepare` computed, in `at` order (`extra.planSamples`). */
 /** Each existing path resolved (a missing one is left out: the worker reports it missing). */
 async function canonicalReads(paths: ReadonlyArray<string>): Promise<string[]> {
@@ -374,20 +352,39 @@ function planSamplesOf(extra: unknown): ReadonlyArray<string> {
 }
 
 /**
- * Registers the family and its kinds (`media.look`, `media.capabilities`; `media.probeDeep` given
- * `projects.onBranch`; `media.proxy` and `media.thumbs` given that and `proxy`, 6B-1 Tasks 14 and 15;
+ * Registers the family and its kinds (`media.look`, `media.capabilities`; `media.shaderCache`
+ * given `shaderCache`, spec 6 §26.7 answer 8; `media.svgCheck` given `svgChecks`, 6D Decision 13; `media.probeDeep` given
+ * `projects.onBranch`; `media.proxy` and `media.thumbs` given that and `proxy`, 6B-1 Tasks 14 and 15
+ * (`media.frames` likewise, 6B-2 Task 16);
  * `media.pcm` likewise, 6C Task 18; `media.waveform` likewise, 6C Task 19; `media.listen` likewise,
- * 6C Task 21).
+ * 6C Task 21; `media.render` given `projects.onBranch`, 6E Task 13; `media.previewFrames` given `proxy`, 6F Task 19).
  */
 export function registerMediaKinds(registry: KindRegistry, deps: MediaKindDeps): void {
   registerMediaFamily(registry, deps);
   registry.registerKind(mediaLookKind(deps));
   registry.registerKind(mediaCapabilitiesKind());
+  if (deps.shaderCache !== undefined) registry.registerKind(mediaShaderCacheKind(deps.shaderCache, deps.jobsRoot ?? join(deps.serverData, "jobs")));
+  if (deps.svgChecks !== undefined) registry.registerKind(mediaSvgCheckKind({ staged: deps.svgChecks.staged, ...deps.svgCheckLimits }));
+  if (deps.templateChecks !== undefined) registry.registerKind(mediaTemplateCheckKind({ staged: deps.templateChecks.staged, ...deps.templateCheckLimits }));
   const { onBranch } = deps.projects;
-  if (onBranch !== undefined) registry.registerKind(mediaProbeDeepKind({ ...deps, projects: { onBranch } }));
+  const report = deps.proxy === undefined ? {} : { report: deps.proxy.report };
+  if (onBranch !== undefined) registry.registerKind(mediaProbeDeepKind({ ...deps, ...report, projects: { onBranch } }));
   if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaProxyKind({ ...deps, ...deps.proxy, projects: { onBranch } }));
-  if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaThumbsKind({ ...deps, cache: deps.proxy.cache, projects: { onBranch } }));
+  if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaThumbsKind({ ...deps, ...report, cache: deps.proxy.cache, projects: { onBranch } }));
+  if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaFramesKind({ ...deps, ...report, cache: deps.proxy.cache, projects: { onBranch } }));
+  if (deps.proxy !== undefined) registry.registerKind(mediaPreviewFramesKind({ ...deps, ...report, cache: deps.proxy.cache })); // 6F Task 19
   if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaPcmKind({ ...deps, cache: deps.proxy.cache, projects: { onBranch } }));
   if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaWaveformKind({ ...deps, cache: deps.proxy.cache, projects: { onBranch } }));
   if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaListenKind({ ...deps, cache: deps.proxy.cache, projects: { onBranch } }));
+  if (onBranch !== undefined) {
+    const { renderHooks, exportsSwept } = deps;
+    const render = { ...report, ...(renderHooks === undefined ? {} : { hooks: renderHooks }), ...(exportsSwept === undefined ? {} : { swept: exportsSwept }) };
+    registry.registerKind(mediaRenderKind({ serverData: deps.serverData, ...(deps.jobsRoot === undefined ? {} : { jobsRoot: deps.jobsRoot }), ...render, projects: { onBranch, dirOf: deps.projects.dirOf } }));
+  }
+  // 6D Task 17: mattes, with the test-hooks producer only in test builds.
+  const { snapshot, commit, txGet, dirOf, branches, ensure, resolveBranch } = deps.projects;
+  if (onBranch !== undefined && snapshot !== undefined && commit !== undefined && txGet !== undefined && branches !== undefined && ensure !== undefined && resolveBranch !== undefined) {
+    registry.registerKind(mediaMatteEncodeKind({ ...deps, projects: { ensure, onBranch, snapshot, commit, txGet, dirOf, branches, resolveBranch } }));
+  }
+  if (testHooks !== undefined) registry.registerKind(mediaTestMatteProducerKind(deps));
 }

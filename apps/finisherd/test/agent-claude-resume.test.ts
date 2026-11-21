@@ -7,7 +7,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import type { Node, Session } from "@finisher/contracts";
@@ -25,11 +25,12 @@ import { processStart } from "../src/sandbox/process-start.ts";
 import { type SandboxStatus, setSandboxStatusSource } from "../src/sandbox/status.ts";
 import { AgentServer } from "./support/agent-server.ts";
 import { addAsset, commit, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
-import { signInClaude } from "./support/claude-sign-in.ts";
+import { claudeHomeOf, signInClaude } from "./support/claude-sign-in.ts";
+import { debugBin } from "./support/debug-bin.ts";
 
 const WIN = process.platform === "win32";
 const LINUX = process.platform === "linux";
-const FAKE = fileURLToPath(new URL(`../../../target/debug/fake-claude${WIN ? ".exe" : ""}`, import.meta.url));
+const FAKE = debugBin("fake-claude");
 const FIN = resolveFinPath({ models: [] } as unknown as Parameters<typeof resolveFinPath>[0]);
 const REQUIRE = process.env.FIN_REQUIRE_SERVER === "1";
 const withFake = test.skipIf(WIN || (!existsSync(FAKE) && !REQUIRE));
@@ -81,6 +82,8 @@ const assistant = (content: unknown[]) => ({ type: "assistant", session_id: UUID
 const toolUse = (id: string, command: string) => assistant([{ type: "tool_use", id, name: "Bash", input: { command } }]);
 const toolResult = (id: string, content: unknown) => ({ type: "user", session_id: UUID_VAR, parent_tool_use_id: null, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content, is_error: false }] } });
 const PLAIN = { steps: [{ expect: "user", cumulativeUsage: { inputTokens: 1, outputTokens: 1 } }] };
+/** A shell's wait (at most 30 s) for `crashAt`'s `killed`: what it does next, it does with no server. */
+const AFTER_KILL = "for i in $(seq 600); do [ -e killed ] && break; sleep 0.05; done";
 
 /** The fake installed as `<tmp>/cli/claude` with its sidecar and script; the observations in the session's config dir. */
 function install(script: Record<string, unknown>): string {
@@ -97,8 +100,11 @@ const rescript = (binary: string, script: Record<string, unknown>) => writeFileS
 
 type Observed = { pid: number; argv: string[]; resume?: { found: boolean; dangling?: string[] }; userLines?: { content: { type: string; text?: string }[] }[]; reran?: string[]; rerunDenied?: string[] }[];
 const observed = (serverData: string, sessionId: string): Observed => {
-  const p = join(serverData, "agents", sessionId, "provider", "observed.json");
-  return existsSync(p) ? (JSON.parse(readFileSync(p, "utf8")) as Observed) : [];
+  // `@config/` is the CLI's own home (plan 7D Task 19): one file for every process; this session's
+  // name its own `agents/<id>/` settings in their argv.
+  const p = join(claudeHomeOf(serverData), "observed.json");
+  const mine = (o: { argv: string[] }) => o.argv.some((a) => a.includes(`${sep}agents${sep}${sessionId}${sep}`));
+  return existsSync(p) ? (JSON.parse(readFileSync(p, "utf8")) as Observed).filter(mine) : [];
 };
 
 interface Running {
@@ -111,7 +117,8 @@ interface Running {
 
 function settings(serverData: string, binary: string, extra: Record<string, unknown> = {}): void {
   mkdirSync(serverData, { recursive: true, mode: 0o700 });
-  writeFileSync(join(serverData, "settings.json"), JSON.stringify({ agents: { claudeCode: { enabled: true, path: binary, ...extra } } }));
+  // Manual mode (7D Task 20): the crash points sit on calls Finisher is asked about.
+  writeFileSync(join(serverData, "settings.json"), JSON.stringify({ agents: { claudeCode: { enabled: true, path: binary, autoMode: false, ...extra } } }));
   signInClaude(serverData);
 }
 
@@ -281,14 +288,17 @@ describe("the provider.pid record and its sweep", () => {
     expect(lastBaseline(dir)).toBeUndefined();
   });
 
-  test("third review: no record without a start time outside Windows; a sweep that cannot kill keeps the record; the last result's baseline survives an unseen end", () => {
+  test("third review: no record without a start time (Windows too since AM-Q6); a sweep that cannot kill keeps the record; the last result's baseline survives an unseen end", () => {
     const dir = join(tmp, "t3");
     mkdirSync(dir);
     // S2: a live process whose start time cannot be read is never recorded (the adapter kills it).
     expect(() => recordProcess(dir, "01A", process.pid, { platform: "linux", start: () => null })).toThrow(/start time/);
     expect(existsSync(join(dir, PROVIDER_PID))).toBe(false);
-    recordProcess(dir, "01W", process.pid, { platform: "win32", start: () => null });
-    expect(JSON.parse(readFileSync(join(dir, PROVIDER_PID), "utf8")).processes).toEqual([{ instance: "01W", pid: process.pid, start: null }]);
+    // Windows too (AM-Q6): the creation time, which the agent-process check matches records by.
+    expect(() => recordProcess(dir, "01W", process.pid, { platform: "win32", start: () => null })).toThrow(/start time/);
+    expect(existsSync(join(dir, PROVIDER_PID))).toBe(false);
+    recordProcess(dir, "01W", process.pid, { platform: "win32", start: () => "win32:133456789012345678" });
+    expect(JSON.parse(readFileSync(join(dir, PROVIDER_PID), "utf8")).processes).toEqual([{ instance: "01W", pid: process.pid, start: "win32:133456789012345678" }]);
     rmSync(join(dir, PROVIDER_PID));
     // O1: a process still alive after the wait is not counted killed, and its record is kept.
     const t = (costMicros: number) => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costMicros });
@@ -337,13 +347,17 @@ interface Crashed {
   readonly sessionId: string;
 }
 
-/** `finisherd` in a child process runs `script`'s session to `point`, then is SIGKILLed. */
-async function crashAt(script: Record<string, unknown>, point: string): Promise<Crashed> {
+/**
+ * `finisherd` in a child process runs `script`'s session to `point`, then is SIGKILLed; then
+ * `killed` is written in the session's workspace (a shell that waits for it runs on after the
+ * server). `slowCallMs`: the child stores each `toolCall` node that much later (a loaded server).
+ */
+async function crashAt(script: Record<string, unknown>, point: string, slowCallMs = 0, extra: Record<string, unknown> = {}): Promise<Crashed> {
   const binary = install(script);
   const serverData = join(tmp, "server-data");
-  settings(serverData, binary);
+  settings(serverData, binary, extra);
   const projectDir = join(tmp, "P");
-  const child = spawn(process.execPath, [CHILD, serverData, projectDir, point], { cwd: dirname(CHILD), env: { ...process.env, FIN_TEST_HOOKS: "1" }, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(process.execPath, [CHILD, serverData, projectDir, point, String(slowCallMs)], { cwd: dirname(CHILD), env: { ...process.env, FIN_TEST_HOOKS: "1" }, stdio: ["ignore", "pipe", "pipe"] });
   children.push(child);
   let stderr = "";
   child.stderr!.on("data", (b: Buffer) => void (stderr = (stderr + b.toString()).slice(-4000)));
@@ -356,6 +370,7 @@ async function crashAt(script: Record<string, unknown>, point: string): Promise<
   const gone = new Promise((r) => child.once("exit", r));
   child.kill("SIGKILL");
   await gone;
+  writeFileSync(join(projectDir, "workspace", sessionId, "killed"), "");
   return { serverData, projectDir, binary, sessionId };
 }
 
@@ -405,10 +420,14 @@ describe("crash and resume", () => {
     result: { steps: [{ expect: "user", emit: [toolUse("toolu_A", "fin bin add")] }, { spawn: { argv: ["/bin/sh", "-c", `'${FIN}' bin add --name crash > bin.json`] }, emit: [toolResult("toolu_A", "ok")] }, { sleep: 60_000 }] },
   } as const;
   const WAIT = { announce: "toolCall", started: "started", commit: "tx", result: "toolResult" } as const;
+  // The child stores the call late, as a loaded server may: the shell's file or its commit can
+  // come before the `toolCall` node, so a point is reached only once both are there.
+  const SLOW_CALL_MS = 1500;
 
   test.each(["announce", "started", "commit", "result"] as const)("server_killed_mid_tool_no_rerun (%s)", async (point) => {
     if (WIN || (!existsSync(FAKE) && !REQUIRE)) return;
-    const c = await crashAt(POINTS[point], WAIT[point]);
+    // Auto mode: the CLI runs the call with no prompt, its own allow (7D Task 20, AM-3).
+    const c = await crashAt(POINTS[point], WAIT[point], SLOW_CALL_MS, { autoMode: true });
     // The resumed CLI asks again for the call its transcript left without a result (modelled), and is refused.
     rescript(c.binary, { ...PLAIN, onResumeDangling: "reask" });
     const r = await restart(c);
@@ -445,6 +464,35 @@ describe("crash and resume", () => {
       expect(notices(nodes(c.sessionId), "rerunRefused")).toEqual([{ harness: "claudeCode", toolUseId: "toolu_A", tool: "Bash" }]);
     }
   }, 120_000);
+
+  // The instant before those points: the CLI announced the call and asks for it (verified
+  // 2.1.321, Task 0 s2a: under Decision 4 every call sends `can_use_tool` first), and the server
+  // dies before it stored the `toolCall` node. The prompt is handled after the node (the
+  // session's order), so no answer was sent and nothing ran: Finisher has no call to close or
+  // tell of, and nothing is run again.
+  withFake("server_killed_before_the_call_was_stored: nothing ran, nothing to tell, no re-run", async () => {
+    const ask = { tool: "Bash", input: { command: `'${FIN}' bin add --name crash` }, toolUseId: "toolu_A", bash: true };
+    const c = await crashAt({ steps: [{ expect: "user", ask }, { sleep: 60_000 }] }, "callRead", 60_000);
+    rescript(c.binary, { ...PLAIN, onResumeDangling: "reask" });
+    const r = await restart(c);
+    expect(nodes(c.sessionId).filter((n) => n.kind === "toolCall" || n.kind === "toolResult")).toEqual([]);
+    expect((await get(r, c.sessionId)).status).toBe("interrupted");
+    await resumeWith(r, c.sessionId, "continue");
+    expect((await settle(r, c.sessionId)).status).toBe("idle");
+    expect(server!.core.store.txsOfSession(c.sessionId)).toEqual([]);
+    const obs = observed(c.serverData, c.sessionId) as (Observed[number] & { spawned?: unknown[]; answers?: unknown[] })[];
+    expect(obs).toHaveLength(2);
+    // No answer reached the dead server's CLI; the fake models a prompt whose stdin closed as
+    // refused (its transcript holds the denial), so the call never ran and is not dangling.
+    expect(obs[0]!.answers ?? []).toEqual([]);
+    expect(obs.map((o) => o.spawned ?? [])).toEqual([[], []]);
+    expect(obs[1]!.resume?.dangling).toEqual([]);
+    expect(obs[1]!.reran ?? []).toEqual([]);
+    expect(obs[1]!.userLines![0]!.content.map((b) => b.text ?? "").join("\n")).not.toContain("toolu_A");
+    const ns = nodes(c.sessionId);
+    expect(notices(ns, "interruptedDelivered")).toEqual([]);
+    expect(notices(ns, "rerunRefused")).toEqual([]);
+  }, 120_000);
 });
 
 describe("a tail nobody saw", () => {
@@ -456,10 +504,11 @@ describe("a tail nobody saw", () => {
         steps: [
           { expect: "user", emit: [toolUse("toolu_A", "fin bin add")] },
           // The shell runs on after the server died: its `fin` reaches no server.
-          { spawn: { argv: ["/bin/sh", "-c", `touch started; sleep 1; '${FIN}' bin add --name late > late.json 2>&1`] }, emit: [toolResult("toolu_A", "failed"), assistant([{ type: "text", text: "done anyway" }])], cumulativeUsage: { inputTokens: 40, outputTokens: 4, costUsd: 0.04 } },
+          { spawn: { argv: ["/bin/sh", "-c", `touch started; ${AFTER_KILL}; '${FIN}' bin add --name late > late.json 2>&1`] }, emit: [toolResult("toolu_A", "failed"), assistant([{ type: "text", text: "done anyway" }])], cumulativeUsage: { inputTokens: 40, outputTokens: 4, costUsd: 0.04 } },
         ],
       },
       "started",
+      1500,
     );
     const orphan = fakePid(c);
     await until(() => (alive(orphan) ? undefined : true), 20_000);
@@ -542,7 +591,8 @@ describe("the resumed instance", () => {
     const s = await start(r);
     expect((await settle(r, s.id)).status).toBe("idle");
     ok(await r.local.call("agent.session.interrupt", { sessionId: s.id }));
-    rmSync(join(r.serverData, "agents", s.id, "provider", "projects"), { recursive: true, force: true });
+    // The transcript is in the CLI's own home (plan 7D Task 19): the user removed it.
+    rmSync(join(claudeHomeOf(r.serverData), "projects"), { recursive: true, force: true });
     ok(await r.local.call("agent.session.resume", { sessionId: s.id }));
     const e = await r.local.call("agent.session.prompt", { sessionId: s.id, text: "again" });
     expect(e.ok ? undefined : e.error).toMatchObject({ code: "PROVIDER_EXITED", details: { reason: "transcriptLost" } });

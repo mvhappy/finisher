@@ -1,5 +1,6 @@
 // Rate limits of the HTTP front (5B Decision 13): token buckets keyed by remote address,
 // device or the whole server. Pairing redeems 10/min per address and 30/min per server
+// (`PAIRING_RATE_LIMITED`), status polls 30/min per pending request and 60/min per address
 // (`PAIRING_RATE_LIMITED`), token and ticket requests 30/min per device and 120/min per server
 // (`TOKEN_RATE_LIMITED`); at most 4,096 buckets, the least recently used dropped first.
 
@@ -13,6 +14,9 @@ export interface Rate {
 export const MAX_BUCKETS = 4096;
 export const PAIR_PER_ADDRESS: Rate = { perMinute: 10, burst: 10 };
 export const PAIR_PER_SERVER: Rate = { perMinute: 30, burst: 30 };
+/** `POST /pair/status` (CTRL-1): a poll every 2 s per request; 60 a minute per address. */
+export const PAIR_STATUS_PER_REQUEST: Rate = { perMinute: 30, burst: 30 };
+export const PAIR_STATUS_PER_ADDRESS: Rate = { perMinute: 60, burst: 60 };
 export const TOKEN_PER_DEVICE: Rate = { perMinute: 30, burst: 30 };
 export const TOKEN_PER_SERVER: Rate = { perMinute: 120, burst: 120 };
 
