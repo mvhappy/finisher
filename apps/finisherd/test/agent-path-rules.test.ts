@@ -375,7 +375,8 @@ describe("Batch M review: Windows, Codex patches, cards, cost", () => {
     for (let i = 0; i < 500; i++) entries[`/data/r${i}/f`] = "file";
     const base = virtualFs("linux", entries);
     let calls = 0;
-    const env: PathEnv = { ...base, realpath: (p) => (calls++, base.realpath(p)) };
+    let ruleFolders = 0;
+    const env: PathEnv = { ...base, realpath: (p) => (calls++, p.startsWith("/data/") && ruleFolders++, base.realpath(p)) };
     const rules = Array.from({ length: 500 }, (_, i) => rule(`r${i}`, "deny", `tool:Read(/data/r${i}/*)`));
     const pp = providerPermissions({ rules: source(rules), dirOf: () => "/p", home, platform: env });
     const run = (file_path: string) => Effect.runPromise(pp.decideProviderRequest(session(), { tool: "Read", input: { file_path } }));
@@ -383,7 +384,7 @@ describe("Batch M review: Windows, Codex patches, cards, cost", () => {
     // The first decision a path rule takes resolves every rule's folder (`//`: the text rule does not decide first).
     expect(await run("/data//r499/f")).toBe("deny");
     expect(calls).toBeGreaterThanOrEqual(500);
-    calls = 0;
+    [calls, ruleFolders] = [0, 0];
     const times: number[] = [];
     for (let i = 0; i < 21; i++) {
       const t0 = performance.now();
@@ -392,6 +393,7 @@ describe("Batch M review: Windows, Codex patches, cards, cost", () => {
     }
     // Only the request's own spelling touches the file system now (a few calls per decision).
     expect(calls / 21).toBeLessThan(5);
+    expect(ruleFolders).toBe(0);
     const median = times.sort((a, b) => a - b)[10]!;
     console.log(`500 path rules, warm: median ${median.toFixed(2)} ms per decision`);
     // The test's claim is the call count above. The time (about 2 ms idle) is bounded only with
