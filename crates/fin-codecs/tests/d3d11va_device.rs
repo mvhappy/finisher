@@ -14,7 +14,7 @@ use fin_codecs::d3d11va::{
 };
 use fin_codecs::stateless::{MAX_SURFACES, MAX_SURFACES_LARGE, SurfaceFormat, SurfaceId};
 use fin_codecs::testing::d3d11va_fake::{FakeAdapter, FakeDevice, FakeHost, Query, sample};
-use fin_codecs::{DeadlineRule, is_device_removed};
+use fin_codecs::{DeadlineRule, is_device_removed, is_gpu_hang};
 use fin_media::{ColourTags, PixelFormat, VideoCodec};
 
 const VP9_0: Guid = DxvaProfile::Vp9Profile0.guid();
@@ -444,8 +444,8 @@ fn download_deadline_shorter_than_session() {
         let d = download_deadline(session);
         assert!(d < session && d > Duration::ZERO, "{session:?} → {d:?}");
     }
-    // A copy the GPU never finishes ends at the download deadline, typed as a removed device
-    // (the session's hang path), well before the session's own deadline would fire.
+    // A copy the GPU never finishes ends at the download deadline, typed as a stall (the
+    // session's hang path), well before the session's own deadline would fire.
     let session = Duration::from_millis(400);
     let host = FakeHost::new(vec![full(DGPU, 0x7550).copy_never_done()]);
     let c = choose(&host, Some(DGPU), None, VideoCodec::Vp9, 8)
@@ -463,7 +463,8 @@ fn download_deadline_shorter_than_session() {
         )
         .unwrap_err();
     let took = t.elapsed();
-    assert!(is_device_removed(&e), "{e:?}");
+    assert!(is_gpu_hang(&e) && !is_device_removed(&e), "{e:?}");
+    assert_eq!(e.details["reason"], "stalled");
     assert_eq!(e.details["backend"], "d3d11va");
     assert!(took >= download_deadline(session), "{took:?}");
     assert!(took < session, "{took:?}");

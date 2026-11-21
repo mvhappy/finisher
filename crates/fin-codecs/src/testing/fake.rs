@@ -39,6 +39,9 @@ pub enum DecodeBehaviour {
     /// `send` of packet `n` (0-based, per session) fails `GPU_UNAVAILABLE {reason:
     /// deviceRemoved}` (6B-2 Decision 9).
     RemovedAfter(u32),
+    /// `send` of packet `n` (0-based, per session) fails `GPU_UNAVAILABLE {reason: stalled}`
+    /// (the backend's own wait on the GPU ran out, 6B-2 Task 12).
+    StalledAfter(u32),
 }
 
 /// A decoder backend named after a `BACKENDS` entry.
@@ -139,6 +142,10 @@ impl VideoDecoder for FakeDecoder {
             DecodeBehaviour::HangAfter(k) if n >= k => block_forever(),
             DecodeBehaviour::RemovedAfter(k) if n >= k => {
                 return Err(crate::session_decode::device_removed(self.name));
+            }
+            DecodeBehaviour::StalledAfter(k) if n >= k => {
+                let waited = Duration::from_millis(1000);
+                return Err(crate::session_decode::stalled(self.name, waited));
             }
             DecodeBehaviour::Corrupt => {
                 return Err(CoreError::new("DECODE_FAILED", "corrupt sample")

@@ -8,8 +8,9 @@
 //! P010's low 6 bits are cleared (P010 is MSB-aligned: the value is in the top 10 bits).
 //!
 //! The download deadline is shorter than the session's ([`download_deadline`]), so a GPU that
-//! never finishes is answered here, typed as a removed device (the session's hang path:
-//! fallback and replay), while the session thread is still its own.
+//! never finishes is answered here, `GPU_UNAVAILABLE {reason: stalled}` (the session's hang
+//! path: fallback and replay, `session_decode::is_gpu_hang`), while the session thread is
+//! still its own.
 
 use std::time::{Duration, Instant};
 
@@ -19,7 +20,7 @@ use serde_json::json;
 
 use super::{BACKEND, Mapped, VideoDevice};
 use crate::frame::{DecodedFrame, Plane};
-use crate::session_decode::device_removed;
+use crate::session_decode::stalled;
 use crate::stateless::SurfaceFormat;
 
 /// The deadline of one download under a session whose calls have `session`: half of it, so a
@@ -42,10 +43,7 @@ pub(crate) fn wait(
         }
         let waited = start.elapsed();
         if waited >= deadline {
-            let mut e = device_removed(BACKEND);
-            e.message = "the GPU did not finish decoding in time".into();
-            e.details["stalledMs"] = json!(waited.as_millis() as u64);
-            return Err(e);
+            return Err(stalled(BACKEND, waited));
         }
         polls += 1;
         if polls < 64 {

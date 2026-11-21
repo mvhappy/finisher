@@ -63,6 +63,6 @@ pub use registry::{
 };
 pub use session_decode::{
     DeadlineRule, DecoderFactory, DecoderHangs, DecoderSession, LocalDecoder, OpenLocal,
-    device_removed, is_device_removed, opens_in_session,
+    device_removed, is_device_removed, is_gpu_hang, opens_in_session, stalled,
 };
 pub use traits::{BackendId, VideoDecoder, VideoEncoder};
