@@ -476,7 +476,7 @@ fn refs_by_surface_index() {
         "vp90-2-10-show-existing-frame",
         "vp90-2-21-resize_inter_320x180_5_1-2",
     ] {
-        let pk = packets(&name);
+        let pk = packets(name);
         let pictures = vp9_pictures(&pk).unwrap();
         let headers = vp9_headers(&pk);
         assert_eq!(pictures.len(), headers.len(), "{name}");
