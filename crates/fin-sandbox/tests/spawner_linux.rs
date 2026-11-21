@@ -509,3 +509,31 @@ fn which(name: &str) -> Option<PathBuf> {
             .and_then(|c| std::fs::canonicalize(c).ok())
     })
 }
+
+#[test]
+fn the_package_marker_never_reaches_the_plugin() {
+    // `FIN_PLUGIN_PACKAGE` names the package to the mapping and is removed from the child's
+    // environment, applied or passed through (sp8b Task 16, decision G).
+    let t = Tree::new();
+    let (mut req, _) = finisherds_plugin_req(&t, None);
+    let pkg = t.sd.join("plugins/store/@acme/tool/1.0.0");
+    req.env.push((
+        OsString::from(fin_sandbox::spawner::grants::PACKAGE_ENV),
+        pkg.into_os_string(),
+    ));
+    for d in [Decision::Pass, Decision::Apply] {
+        let mut c = cmd(&req);
+        let applied = d == Decision::Apply;
+        let s = t.spawner(Decision::Pass, d);
+        s.prepare(&req, &mut c).unwrap();
+        assert_eq!(c.pre_exec.len(), usize::from(applied));
+        assert!(
+            !c.env
+                .iter()
+                .any(|(k, _)| k == fin_sandbox::spawner::grants::PACKAGE_ENV),
+            "{:?}",
+            c.env
+        );
+        assert!(c.env.iter().any(|(k, _)| k == "TMPDIR"));
+    }
+}

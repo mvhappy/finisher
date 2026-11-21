@@ -432,6 +432,34 @@ fn plugin_input() -> PluginInput {
 }
 
 #[test]
+fn a_dev_rows_package_is_outside_server_data_and_personal_folders() {
+    // sp8b Task 16, decision G: a `@dev` row runs from its own folder, read-only.
+    let dev = abs("work/acme-tool");
+    let p = plugin(&PluginInput {
+        store_dir: dev.clone(),
+        ..plugin_input()
+    })
+    .unwrap();
+    assert!(p.readable(&dev.join("main.mjs")) && !p.writable(&dev.join("main.mjs")));
+    for bad in [
+        abs("data/jobs/x"),
+        abs("data"),
+        abs(""),
+        abs("home"),
+        abs("home/u/Documents/acme-tool"),
+        abs("home/u/.ssh/acme-tool"),
+    ] {
+        input_error(
+            plugin(&PluginInput {
+                store_dir: bad.clone(),
+                ..plugin_input()
+            }),
+            "storeDir",
+        );
+    }
+}
+
+#[test]
 fn a_plugin_read_root_that_holds_home_or_server_data_is_refused() {
     // plan 7C Task 16, decision A: a read grant of `/`, of the home directory or of a parent of
     // server data would undo the denials beneath it.

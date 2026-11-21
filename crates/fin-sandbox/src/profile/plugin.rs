@@ -61,7 +61,19 @@ pub fn plugin_on(os: Os, i: &PluginInput) -> Result<SandboxPolicy, PolicyError> 
     }
 
     let store = under(&i.server_data, "plugins/store");
-    inside("storeDir", &i.store_dir, &store)?;
+    // The package: in the store, or a `@dev` row's own folder (sp8b Task 16, decision G),
+    // which is outside server data, holds neither it nor home, and is no personal or sensitive
+    // folder (it is read-only to the plugin as the store is).
+    if !i.store_dir.starts_with(&store) {
+        if i.store_dir.starts_with(&i.server_data) {
+            inside("storeDir", &i.store_dir, &store)?;
+        }
+        not_over(
+            "storeDir",
+            [&i.store_dir],
+            &[i.home.clone(), i.server_data.clone()],
+        )?;
+    }
     let mut home_deny = sensitive_home(os, &i.home);
     home_deny.extend(personal_folders(os, &i.home));
     let mut deny = vec![i.server_data.clone()];
@@ -79,6 +91,7 @@ pub fn plugin_on(os: Os, i: &PluginInput) -> Result<SandboxPolicy, PolicyError> 
     not_over("system", &i.system, &guarded)?;
     not_over("onnxRuntime", &i.onnx_runtime, &guarded)?;
     not_under("models", &i.models, &home_deny)?;
+    not_under("storeDir", [&i.store_dir], &home_deny)?;
     not_under("callDir", [&i.call_dir], &home_deny)?;
     not_under("tmp", [&i.tmp], &home_deny)?;
     not_under(

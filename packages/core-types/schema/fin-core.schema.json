@@ -18479,7 +18479,7 @@
           "type": "string"
         },
         "storeDir": {
-          "description": "The plugin's package directory inside `<serverData>/plugins/store/` (read-only).",
+          "description": "The plugin's package directory (read-only): inside `<serverData>/plugins/store/`, or a\n`@dev` row's own folder outside server data (sp8b Task 16).",
           "type": "string"
         },
         "system": {

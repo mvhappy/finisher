@@ -199,6 +199,11 @@ impl Spawner for SandboxSpawner {
             HostProfile::Worker => (Profile::Worker, &self.worker),
             HostProfile::Plugin => (Profile::Plugin, &self.plugin),
         };
+        // The package marker is the spawner's, never the plugin's, whatever the decision
+        // (sp8b Task 16, decision G).
+        if req.profile == HostProfile::Plugin {
+            cmd.env.retain(|(k, _)| k != grants::PACKAGE_ENV);
+        }
         match decision {
             Decision::Pass => return Ok(()),
             Decision::Refuse(need) => {

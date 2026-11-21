@@ -11594,7 +11594,8 @@ export interface PluginInput {
   runtime?: string[];
   serverData: string;
   /**
-   * The plugin's package directory inside `<serverData>/plugins/store/` (read-only).
+   * The plugin's package directory (read-only): inside `<serverData>/plugins/store/`, or a
+   * `@dev` row's own folder outside server data (sp8b Task 16).
    */
   storeDir: string;
   /**

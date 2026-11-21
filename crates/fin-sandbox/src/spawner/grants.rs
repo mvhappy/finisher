@@ -203,7 +203,7 @@ fn gpu_devices() -> Vec<DeviceRule> {
 
 /// The `plugin` input of a request: [`plugin::plugin_input`].
 mod plugin;
-pub use plugin::plugin_input;
+pub use plugin::{PACKAGE_ENV, plugin_input};
 
 #[cfg(all(test, unix))]
 #[path = "grants_data_tests.rs"]
