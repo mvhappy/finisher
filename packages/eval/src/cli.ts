@@ -12,7 +12,7 @@ import { evalClean, evalPlan, evalResume, evalRun, type Terminal } from "./run.t
 /** Each command, what it does and the plan 7H task that builds it (`null`: built). */
 export const COMMANDS = {
   plan: { about: "print what a run would do: tasks x CLIs, skipped tasks, sign-in checks, removed variables, sessions left today", task: null },
-  run: { about: "run the tasks after the plan and Proceed? [y/N] (--cli fake[:null]|local:<model>, --only, --tasks, --fin, --run-id, --max-sessions, --yes …)", task: null },
+  run: { about: "run the tasks after the plan and Proceed? [y/N] (--cli fake[:null]|local:<model>|claude[:<model>], --model, --claude-path, --only, --tasks, --fin, --run-id, --max-sessions, --yes …)", task: null },
   resume: { about: "continue a run without re-running scored work: resume <runId> [--abandon-running]", task: null },
   report: { about: "write the per-task report of a run: report <runId> [--against <runId>]", task: null },
   check: { about: "validate tasks: schema, fixtures, oracle and null solution (--task <id>)", task: null },

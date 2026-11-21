@@ -44,7 +44,9 @@ describe("pnpm eval run and resume", () => {
   it("refuse bad options as usage errors", () => {
     for (const [args, want] of [
       [["run"], "name at least one --cli"],
-      [["run", "--cli", "claude"], "not built yet (plan 7H Task 9)"],
+      [["run", "--cli", "claude:"], "claude:<model>"],
+      [["run", "--cli", "claude:bad model"], "is not a model name"],
+      [["run", "--cli", "fake", "--model", "sonnet"], "--model names the model of a bare --cli claude"],
       [["run", "--cli", "codex"], "not built yet (plan 7H Task 10)"],
       [["run", "--cli", "local"], "local:<model>"],
       [["run", "--cli", "fake:maybe"], "oracle or null"],

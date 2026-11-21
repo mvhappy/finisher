@@ -86,6 +86,8 @@ export interface SignInCheck {
   readonly accountHash?: string;
   /** Why it is refused (`EVAL_NOT_SUBSCRIPTION`). */
   readonly reason?: string;
+  /** Why the CLI was not asked (another refusal stops the run first): not ok, and no refusal of its own. */
+  readonly notChecked?: string;
 }
 
 const WORD = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/;
@@ -348,6 +350,10 @@ export function preflight(p: PreflightInput): Preflight {
     const c = p.signIns.find((x) => x.harness === h.harness);
     if (c === undefined) {
       lines.push(`  sign-in ${h.cli}: none needed (${h.harness}, free)`);
+      continue;
+    }
+    if (c.notChecked !== undefined) {
+      lines.push(`  sign-in ${h.cli}: not checked (${c.notChecked})`);
       continue;
     }
     const facts = [`authMethod ${c.authMethod ?? "missing"}`, ...(c.planType ? [`planType ${c.planType}`] : []), ...(c.accountHash ? [`accountHash ${c.accountHash}`] : [])].join(", ");
