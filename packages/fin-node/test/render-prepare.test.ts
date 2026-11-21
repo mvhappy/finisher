@@ -116,7 +116,13 @@ test("prepare at the checked rev writes snapshot, manifest and params; refusals 
   // Originals only: no asset lists a proxy (empty lists are omitted), and no cache entry.
   expect(manifest.assets.every((a: { proxies?: unknown[] }) => (a.proxies ?? []).length === 0)).toBe(true);
   expect(manifest.pcm ?? {}).toEqual({});
-  expect(read("params.json")).toEqual({ ...params, planSamples: done.planSamples, audioPlan: done.audioPlan });
+  // The chooser's plan (6E Task 31): AV1 takes software here; no qualified hardware (empty is omitted).
+  expect(read("params.json")).toEqual({
+    ...params,
+    planSamples: done.planSamples,
+    audioPlan: done.audioPlan,
+    software: ["svt-av1"],
+  });
 
   // A rev the store cannot reconstruct, over the wire; an argument that is not the params'.
   const empty = join(tmp, "jobs", "j2", "in");
