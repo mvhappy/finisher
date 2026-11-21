@@ -287,7 +287,8 @@ fn host_table() -> BTreeSet<String> {
 /// The history rule over `all` for a host at `host` with the feature ids `table`: an error
 /// naming the first breach. A later entry names a feature id of the host's table that no
 /// earlier entry names (arch D39, #300: the host API's version no longer moves for additive
-/// steps), or a higher major; host APIs never decrease.
+/// steps), or a higher major; host APIs never decrease. Only the newest entry's feature is checked
+/// against the current table (an older one was checked when it landed).
 fn check_history(
     all: &[Value],
     host: (u64, u64, u64),
@@ -307,7 +308,11 @@ fn check_history(
         let named_before = all[..=i]
             .iter()
             .any(|e| feature.is_some() && e["feature"].as_str() == feature);
-        let new_feature = feature.is_some_and(|f| table.contains(f)) && !named_before;
+        // Only the newest entry is held to the current table: a landed entry naming a feature a
+        // later major removed stays valid (entries are never rewritten).
+        let newest = i + 2 == all.len();
+        let in_table = feature.is_some_and(|f| !newest || table.contains(f));
+        let new_feature = in_table && !named_before;
         if b.0 == a.0 && !new_feature {
             return Err(format!(
                 "entry {} (host API {b:?}) names no feature id of the host table that no earlier \
@@ -399,6 +404,33 @@ fn the_history_rule() {
         e("1.4.0", &["a", "b"], None, None),
         e("1.6.0", &["a"], Some("b moved"), Some("call:log"))
     ]));
+    // A landed 1.x entry naming a feature a later 2.0 removes stays valid: only the newest
+    // entry's feature must be in the current table.
+    let table2: BTreeSet<String> = ["call:log"].map(String::from).into();
+    assert!(
+        check_history(
+            &[
+                e("1.4.0", &["a"], None, None),
+                e("1.6.0", &["a", "b"], None, Some("model:asset.update")),
+                e("2.0.0", &["a"], Some("b went"), None),
+            ],
+            (2, 0, 0),
+            &table2
+        )
+        .is_ok()
+    );
+    assert!(
+        check_history(
+            &[
+                e("1.4.0", &["a"], None, None),
+                e("2.0.0", &["a"], None, None),
+                e("2.0.0", &["a", "b"], None, Some("model:asset.update")),
+            ],
+            (2, 0, 0),
+            &table2
+        )
+        .is_err()
+    );
     assert!(
         check_history(
             &[
