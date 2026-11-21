@@ -2,7 +2,7 @@
 // approval of a person's plan, updates (automatic only for a person's refresh of content that
 // widens nothing), enable, disable, remove, advisories, suggestions and the audit log, over
 // fin-node's `Registry` and the `plugins` chain of `control.db`.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type FinError, type Principal, requiredScopes, SCOPES, type Scope } from "@finisher/contracts";
@@ -79,7 +79,7 @@ const codeOf = async (e: Effect.Effect<unknown, FinError>) => (await failure(e))
 function service(options: MakePluginsOptions = {}) {
   const native = Registry.open(serverData);
   const tables = new PluginTables(control);
-  const plugins = makePlugins(native, tables, () => now, options);
+  const plugins = makePlugins(serverData, native, tables, () => now, options);
   const audit = new Audit(control, () => now);
   const h = pluginHandlers({ plugins, audit, guard: (_tag, self) => self });
   const rows = () =>
@@ -373,6 +373,29 @@ describe("approval", () => {
       ["plugin.enable", "ok", null],
       ["plugin.enable", "failed", "PLUGIN_NOT_INSTALLED"],
     ]);
+  });
+
+  test("enable_content_pack_validates_its_required_features", async () => {
+    // A pack an older or other build installed, whose stored manifest requires an id this host
+    // does not serve (`call:job.submit` is typed but pending), re-enables nowhere: not even on a
+    // server without a code-plugin host.
+    const s = await setup({ packages: ["@acme/pack@1.0.0"] });
+    await install(s, "@acme/pack");
+    await run(s.h["plugin.disable"]({ id: "@acme/pack" }, as(CONSOLE)));
+    const [dir] = storeDirs("@acme/pack");
+    const file = join(serverData, "plugins", "store", "@acme", "pack", dir!, "finisher-plugin.json");
+    const manifest = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    // The store is read-only as installed.
+    chmodSync(file, 0o644);
+    writeFileSync(file, JSON.stringify({ ...manifest, requires: ["kind:captionStyles", "call:job.submit"] }));
+    const e = await failure(s.h["plugin.enable"]({ id: "@acme/pack" }, as(CONSOLE)));
+    expect(e?.code).toBe("PLUGIN_HOST_API");
+    expect(e?.details).toMatchObject({ missing: ["call:job.submit"], plugin: "@acme/pack" });
+    expect(s.tables.installedOne("@acme/pack")).toMatchObject({ enabled: false, state: "disabled" });
+    expect(s.rows().filter((r) => r.kind === "plugin.enable").map((r) => [r.kind, r.outcome, r.code])).toEqual([["plugin.enable", "failed", "PLUGIN_HOST_API"]]);
+    // The same manifest without the unserved id enables.
+    writeFileSync(file, JSON.stringify({ ...manifest, requires: ["kind:captionStyles"] }));
+    expect((await run(s.h["plugin.enable"]({ id: "@acme/pack" }, as(CONSOLE)))).plugin).toMatchObject({ enabled: true, state: "active" });
   });
 
   test("remove_deletes_the_store_directory_and_refuses_bundled", async () => {

@@ -24,20 +24,19 @@
 // this host's handlers (`hooks.ts`, bound to the engine at `bind`) for the hook engine.
 import { rmSync } from "node:fs";
 import { type FinError, isJobRights, type JobState, type JobView } from "@finisher/contracts";
-import { type Journal, pluginHostFeatures, validateManifest } from "@finisher/fin-node";
-import type { ValidationReport } from "@finisher/core-types";
+import { type Journal, pluginHostFeatures } from "@finisher/fin-node";
 import { Effect, Fiber } from "effect";
 import type { CredentialChange } from "../../auth/credentials.ts";
 import type { DeviceEvent } from "../../auth/devices.ts";
 import type { Audit } from "../../control/audit.ts";
 import type { ControlStore } from "../../control/db.ts";
-import { attemptJson, finError } from "../../errors.ts";
+import { finError } from "../../errors.ts";
 import type { JobEngine } from "../../jobs/api.ts";
 import type { KindRegistry } from "../../jobs/kinds.ts";
 import { pluginHookKind } from "../../jobs/kinds/plugin.hook.ts";
 import { makePluginHooks } from "./hooks.ts";
 import { RETIRE_GRACE_MS } from "../../jobs/warm-worker.ts";
-import type { InstalledFull, PluginTables } from "../tables.ts";
+import type { PluginTables } from "../tables.ts";
 import { makeCrashLoop } from "./crash-loop.ts";
 import { PLUGIN_FAMILY, registerPluginFamily } from "./family.ts";
 import { type Authority, type AuthorityGenerations, authorityOfWarmKey, classSlug, jobAuthority, storedGenerations } from "./authority.ts";
@@ -73,8 +72,6 @@ export interface PluginHostHooks {
   enabled(id: string): void;
   /** Whether plugin processes start under 7C's `plugin` profile on this host. */
   confined(): boolean;
-  /** Why code plugin `row` cannot be enabled here (platform, host API, Node, `models`), if it cannot. */
-  enableCheck(row: InstalledFull): Effect.Effect<void, FinError>;
 }
 
 /** The `<id>@<version>|…` part of a warm key (a confined key is `<project>/<key>`). */
@@ -343,18 +340,6 @@ export function makePluginHost(d: PluginHostDeps) {
     stop: (id) => void Effect.runFork(stop(id, { fail: finError("PLUGIN_CRASH_LOOP", `${id} kept crashing and is stopped until its owner enables it`, { plugin: id }) })),
   });
 
-  const enableCheck: PluginHostHooks["enableCheck"] = (row) =>
-    Effect.gen(function* () {
-      const report = yield* attemptJson<ValidationReport>(() => validateManifest(storeDirOf(d.serverData, row), row.source));
-      // The host-dependent refusals first (platform, host API, Node); then anything else.
-      const errors = report.errors ?? [];
-      const first = errors.find((x) => x.code !== "PLUGIN_MANIFEST_INVALID") ?? errors[0];
-      if (!report.ok && first !== undefined) return yield* Effect.fail(finError(first.code, first.message, { ...first.details, plugin: row.id }));
-      // `models` enable when the model licence gate passes: validation above refused a bundled
-      // manifest with an off-list model (`MODEL_LICENCE_REFUSED`) and any non-commercial one
-      // (`licenceNonCommercial`); a registry or dev one is off-list only as an install-plan warning.
-    });
-
   const host = {
     /**
      * Registers the `plugin` family and the `plugin.hook` kind (before the engine starts) and
@@ -493,7 +478,7 @@ export function makePluginHost(d: PluginHostDeps) {
         cursor = l.next;
       }
     },
-    hooks: { stop, enabled: (id: string) => crashLoop.clear(id), confined: () => engine?.workers().caps.profiles.plugin === "enforced", enableCheck } satisfies PluginHostHooks,
+    hooks: { stop, enabled: (id: string) => crashLoop.clear(id), confined: () => engine?.workers().caps.profiles.plugin === "enforced" } satisfies PluginHostHooks,
   };
   return host;
 }

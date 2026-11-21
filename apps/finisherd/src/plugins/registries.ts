@@ -19,6 +19,7 @@ import { Fonts } from "../fonts.ts";
 import { type Installed, type Lifecycle, makeLifecycle } from "./lifecycle.ts";
 import { type Bundled, type BundledStatus, defaultBundledRoot, makeBundled } from "./bundled.ts";
 import { type Content, type ContentProblem, type FontSink, makeContent } from "./content.ts";
+import { makeManifestCheck } from "./manifest-check.ts";
 import { reconcileStore, type StoreProblem } from "./store-sync.ts";
 import { actorOf, PluginTables, type RegistryRow } from "./tables.ts";
 import type { PluginHostHooks } from "./host/processes.ts";
@@ -101,7 +102,8 @@ export interface MakePluginsOptions {
 /** An audit log that records nothing, for services made without one. */
 const NO_AUDIT = { append: () => undefined } as unknown as Audit;
 
-export function makePlugins(native: Registry, tables: PluginTables, clock: () => number = Date.now, options: MakePluginsOptions = {}): PluginsShape {
+/** The plugins of the server whose data is `serverData` (`native` is its `Registry`). */
+export function makePlugins(serverData: string, native: Registry, tables: PluginTables, clock: () => number = Date.now, options: MakePluginsOptions = {}): PluginsShape {
   const list = () => attemptJson<RegistryList>(() => native.registryList());
   const row = (id: string) => tables.registry(id);
 
@@ -135,6 +137,7 @@ export function makePlugins(native: Registry, tables: PluginTables, clock: () =>
     changed: content.sync(),
     ...(options.testAgentFacing === undefined ? {} : { testAgentFacing: options.testAgentFacing }),
     ...(options.host === undefined ? {} : { host: options.host }),
+    manifestCheck: makeManifestCheck(serverData),
     suggestions: options.suggestions ?? pluginSuggestions(new ReviewStore(tables.store, clock)),
     refreshOne: (id, by) => Effect.flatMap(refreshOne(id, by), (r) => (r.ok ? Effect.void : Effect.fail(failed(r)!))),
   });
@@ -252,7 +255,7 @@ export const layerPlugins = (serverData: string, { clock = Date.now, sweepMs = 6
       yield* reconcile(native, tables, clock);
       const audit = yield* AuditTag;
       const fonts = yield* Fonts;
-      const plugins = makePlugins(native, tables, clock, { audit, fonts: fonts.setExtraCatalogs, ...(bundledRoot === undefined ? {} : { bundledRoot }), ...(host === undefined ? {} : { host }), ...(suggestions === undefined ? {} : { suggestions }) });
+      const plugins = makePlugins(serverData, native, tables, clock, { audit, fonts: fonts.setExtraCatalogs, ...(bundledRoot === undefined ? {} : { bundledRoot }), ...(host === undefined ? {} : { host }), ...(suggestions === undefined ? {} : { suggestions }) });
       yield* plugins.reconcileStore();
       // The plugins that come with the app: installed, updated or revoked before anything is served.
       yield* Effect.catch(plugins.syncBundled(), (e) => Effect.logWarning(`finisherd: bundled plugins could not be checked: ${e.code}`));

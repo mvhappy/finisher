@@ -27,6 +27,7 @@ import { autoUpdatable, baseOf, canonical, installedPlugin, type PlanDeps, prech
 import { actorOf, type Asker } from "./registries.ts";
 import type { PlanRow } from "./tables.ts";
 import type { PluginHostHooks } from "./host/processes.ts";
+import type { ManifestCheck } from "./manifest-check.ts";
 import type { PluginSuggestions } from "../reviews/suggestions.ts";
 
 /** A version a refresh revoked. */
@@ -56,6 +57,11 @@ export interface LifecycleDeps extends PlanDeps {
    * plugins cannot be enabled (`PLUGIN_RUNTIME_UNAVAILABLE`).
    */
   readonly host?: PluginHostHooks;
+  /**
+   * Why an installed plugin cannot be enabled here (`makeManifestCheck`): asked on every enable,
+   * content packs included, with or without a code-plugin host (#300).
+   */
+  readonly manifestCheck: ManifestCheck;
   /** Where suggestions live (5E Decision 11): review items. */
   readonly suggestions: PluginSuggestions;
 }
@@ -241,16 +247,15 @@ export function makeLifecycle(deps: LifecycleDeps) {
         if (row.state === "revoked") {
           return yield* Effect.fail(finError("PLUGIN_REVOKED", `${id} ${row.version} was revoked by a signed advisory`, { id, version: row.version }, "Install a version the advisory does not name."));
         }
-        // There is no sandbox gate (owner decision 1); the host checks platform, host API,
-        // Node and `models` (sp8b Task 5, Decision 18). Without a host there is no runtime.
-        if (row.kind === "code") {
-          if (deps.host === undefined) {
-            return yield* Effect.fail(
-              finError("PLUGIN_RUNTIME_UNAVAILABLE", `${id} is a code plugin, and this server runs no code plugins`, { id, kind: "code" }, "Keep it installed: a later Finisher update can run it."),
-            );
-          }
-          yield* deps.host.enableCheck(tables.installedFull(id)!);
+        // There is no sandbox gate (owner decision 1). Without a host a code plugin has no
+        // runtime; every plugin's stored manifest is checked against this host (platform, host
+        // API and its `requires` ids, Node, `models`: sp8b Task 5, Decision 18, #300).
+        if (row.kind === "code" && deps.host === undefined) {
+          return yield* Effect.fail(
+            finError("PLUGIN_RUNTIME_UNAVAILABLE", `${id} is a code plugin, and this server runs no code plugins`, { id, kind: "code" }, "Keep it installed: a later Finisher update can run it."),
+          );
         }
+        yield* deps.manifestCheck(tables.installedFull(id)!);
         // The owner's enable also clears a crash loop and its count.
         tables.store.tx(() => {
           tables.setState(id, true, "active", clock());
