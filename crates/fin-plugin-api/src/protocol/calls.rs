@@ -2,8 +2,8 @@
 //! spec §3.6). Each call's params decode with these types before the host checks rights and
 //! reach; a malformed call is `PLUGIN_PROTOCOL`. 8C's methods (`media.pcm`, `analysis.get`,
 //! `analysis.find`, `job.submit`) take their types from [`super::calls_analysis`]. Methods of
-//! later batches ([`RESERVED_METHODS`]) are not here: the host answers them
-//! `INVALID_REQUEST {method, availableFrom}`.
+//! later steps ([`RESERVED_METHODS`]) are not here: the host answers them
+//! `INVALID_REQUEST {method, feature, reason: featureMissing}` (arch D39).
 
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::calls_analysis::{AnalysisFind, AnalysisGet, JobSubmit, MediaPcm};
+use crate::features::FeatureId;
 
 /// The host methods: host API 1.1's and 8C's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -211,21 +212,18 @@ pub struct Log {
     pub msg: String,
 }
 
-/// Methods of later host APIs, each with the batch that brings it: the host answers them
-/// `INVALID_REQUEST {method, availableFrom}` (sp8b Task 7; `secret.grant` is 8B Decision 10's;
-/// `media.frames` waits for the first frame analyzer, 8C Decision 17).
-pub const RESERVED_METHODS: &[(&str, &str)] = &[
-    ("media.frames", "8D"),
-    ("media.file", "8H"),
-    ("secret.grant", "8G"),
-];
+/// Methods of later steps, typed by none of [`HostMethod`]: the host answers them
+/// `INVALID_REQUEST {method, feature: "call:<method>", reason: featureMissing}` (arch D39, #300;
+/// `secret.grant` is 8B Decision 10's, `media.file` 8H's, `media.frames` waits for the first
+/// frame analyzer, 8C Decision 17). Each arrives under its `call:` id, added to
+/// [`crate::features::HOST_FEATURES`] in the commit that serves it.
+pub const RESERVED_METHODS: &[&str] = &["media.frames", "media.file", "secret.grant"];
 
-/// The batch a reserved method arrives in, if `method` is one.
-pub fn reserved_method(method: &str) -> Option<&'static str> {
+/// The feature id a reserved method arrives under, if `method` is one.
+pub fn reserved_method(method: &str) -> Option<FeatureId> {
     RESERVED_METHODS
-        .iter()
-        .find(|(m, _)| *m == method)
-        .map(|(_, b)| *b)
+        .contains(&method)
+        .then(|| FeatureId::call(method))
 }
 
 fn roundtrip<T: Serialize + DeserializeOwned>(params: &Value) -> Result<Value, String> {
@@ -276,9 +274,12 @@ mod tests {
 
     #[test]
     fn reserved_methods_are_not_host_methods() {
-        for (m, batch) in RESERVED_METHODS {
+        for m in RESERVED_METHODS {
             assert!(HostMethod::from_name(m).is_none(), "{m}");
-            assert_eq!(reserved_method(m), Some(*batch));
+            assert_eq!(
+                reserved_method(m).map(|f| f.to_string()),
+                Some(format!("call:{m}"))
+            );
         }
         assert_eq!(reserved_method("log"), None);
     }

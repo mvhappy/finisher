@@ -8,6 +8,7 @@ use schemars::JsonSchema;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 
+use crate::features::FeatureId;
 use crate::manifest::PluginId;
 use crate::permission::Permission;
 
@@ -82,4 +83,15 @@ pub struct PluginContext {
     /// The host's ONNX Runtime, for a plugin that declares `models` (8C).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub onnx: Option<OnnxRuntime>,
+    /// The host-API feature ids this host has (arch D39, #300), sorted; none from a host built
+    /// before them. A plugin asks with the SDKs' `has_feature` / `hasFeature`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<FeatureId>,
+}
+
+impl PluginContext {
+    /// Whether the host announced feature `id` (`call:media.pcm`); never for an older host.
+    pub fn has_feature(&self, id: &str) -> bool {
+        self.features.iter().any(|f| f == id)
+    }
 }

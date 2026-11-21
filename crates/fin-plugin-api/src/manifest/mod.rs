@@ -21,6 +21,7 @@ pub use contributes::{
 pub use id::{DEV_PUBLISHER, IdError, PluginId, RESERVED_DEVICE_NAMES, RESERVED_PUBLISHERS};
 pub use runtime::{Platform, Runtime};
 
+use crate::features::FeatureId;
 use crate::permission::Permission;
 
 /// The manifest's file name at the package root.
@@ -93,6 +94,14 @@ pub struct Manifest {
     /// The host API range this plugin works with (`^1.0`).
     #[schemars(with = "String")]
     pub host_api: VersionReq,
+    /// The host-API feature ids this plugin requires (arch D39, #300): every contribution kind it
+    /// contributes and every later field it sets (`kind:captionStyles`,
+    /// `field:hooks[].onTimeout`), plus any host method, model or wire feature it relies on
+    /// (`call:media.pcm`). Absent: a legacy 1.x manifest, checked by `hostApi` alone; present,
+    /// even empty: checked by ids, and refused by a host that lacks one (`PLUGIN_HOST_API
+    /// {missing}`). Hosts built before this key refuse it as an unknown field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requires: Option<Vec<FeatureId>>,
     /// An SPDX expression.
     pub license: String,
     pub publisher: Publisher,

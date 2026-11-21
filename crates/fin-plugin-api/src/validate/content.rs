@@ -1,5 +1,5 @@
 //! Contributions: a kind this host does not consume is `PLUGIN_CONTRIBUTION_UNSUPPORTED
-//! {kind, hostApi}` (8A Decision 4); font catalogs and caption styles are checked through the
+//! {kind, hostApi, feature}` (8A Decision 4; `feature` its `kind:` id, arch D39); font catalogs and caption styles are checked through the
 //! injected [`ContentChecks`]; commands' names, timeouts and argument schemas here (8B
 //! Task 2); hooks' handler names, timeouts, duplicates and `hooks:observe` (7F Task 9); format
 //! templates' size cap, the injected check and unique names (6E Task 2b).
@@ -21,7 +21,7 @@ fn unsupported(kind: &str, ctx: &ValidateCtx) -> Invalid {
             "host API {} does not consume `{kind}` contributions",
             ctx.host_api
         ),
-        json!({ "kind": kind, "hostApi": ctx.host_api.to_string() }),
+        json!({ "kind": kind, "hostApi": ctx.host_api.to_string(), "feature": format!("kind:{kind}") }),
     )
 }
 
@@ -36,7 +36,7 @@ pub(super) fn check(
     ctx: &ValidateCtx,
     out: &mut Vec<Invalid>,
 ) {
-    let eaten = consumable(&ctx.host_api);
+    let eaten = consumable(&ctx.features);
     for key in m.contributes.unsupported() {
         out.push(unsupported(key, ctx));
     }

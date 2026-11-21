@@ -144,6 +144,7 @@ impl<'a> FakeHost<'a> {
                 page_bytes: PAGE_BYTES as u32,
             },
             onnx: None,
+            features: crate::calls::announced_features(),
         }
     }
 

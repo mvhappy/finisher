@@ -3,6 +3,7 @@
 mod support;
 
 use fin_core::analysis::ArtifactKind;
+use fin_plugin_api::features::legacy_features;
 use fin_plugin_api::manifest::{AnalyzerInputs, MediaKind};
 use fin_plugin_api::{ContributionKind, Invalid, Manifest, SourceClass, ValidateCtx, consumable};
 use semver::Version;
@@ -233,17 +234,16 @@ fn content_pack_with_analyzers_refused() {
 fn analyzers_still_unconsumable_at_1_2() {
     // Every minor before the one that consumes analyzers refuses them (`consumable.rs` pins the
     // table; this is the manifest-level consequence).
-    let first = fin_plugin_api::contribution::FEATURES
+    let first = fin_plugin_api::features::LEGACY_MINORS
         .iter()
-        .find(|(_, f)| {
-            *f == fin_plugin_api::contribution::Feature::Kind(ContributionKind::Analyzers)
-        })
+        .find(|(_, f)| *f == fin_plugin_api::features::Feature::Kind(ContributionKind::Analyzers))
         .map(|(m, _)| *m)
-        .expect("a FEATURES row for analyzers");
+        .expect("a legacy row for analyzers");
     for minor in 0..first {
-        assert!(!consumable(&Version::new(1, minor, 0)).contains(&ContributionKind::Analyzers));
+        assert!(!consumable(&legacy_features(minor)).contains(&ContributionKind::Analyzers));
         let c = ValidateCtx {
             host_api: Version::new(1, minor, 0),
+            features: legacy_features(minor),
             ..ctx(SourceClass::Bundled)
         };
         let v = set(speech(), "/hostApi", json!("^1.0"));

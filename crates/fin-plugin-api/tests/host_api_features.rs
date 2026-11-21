@@ -1,12 +1,22 @@
-//! A manifest's `hostApi` admits no host older than the features it uses (audit PLUG-4): each
-//! contribution kind and field a later minor added is in `FEATURES`, and a range that admits a
-//! host below the highest minor used is `PLUGIN_MANIFEST_INVALID {reason: hostApiTooLow}`.
+//! Host-API feature ids (arch D39, #300): every catalogue row the host has built and every host
+//! method it serves has one id (`<area>:<name>`); a manifest with `requires` declares the
+//! derivable features it uses and is refused `PLUGIN_HOST_API {range, host, missing}` by a host
+//! that lacks one it requires; a manifest without `requires` is a legacy 1.x manifest, checked as
+//! before: its `hostApi` admits no host older than the features it uses (audit PLUG-4,
+//! `PLUGIN_MANIFEST_INVALID {reason: hostApiTooLow}` over the frozen [`LEGACY_MINORS`]).
 
 mod support;
 
-use fin_plugin_api::contribution::{FEATURES, Feature, consumable};
+use std::collections::BTreeSet;
+
+use fin_plugin_api::contribution::consumable;
+use fin_plugin_api::features::{
+    Feature, FeatureId, HOST_FEATURES, LEGACY_MINORS, MAX_FEATURE_ID_BYTES, host_features,
+    legacy_features,
+};
+use fin_plugin_api::protocol::HostMethod;
+use fin_plugin_api::protocol::calls::{RESERVED_METHODS, reserved_method};
 use fin_plugin_api::{ContributionKind, SourceClass};
-use semver::Version;
 use serde_json::{Value, json};
 use support::{MemFiles, check, check_with, ctx, fixture, reasons, set};
 
@@ -58,6 +68,473 @@ fn run(v: &Value) -> Vec<String> {
     reasons(check_with(v, &files(), &ctx(SourceClass::Registry)))
 }
 
+fn id(s: &str) -> FeatureId {
+    FeatureId::parse(s).unwrap_or_else(|e| panic!("{s}: {e}"))
+}
+
+fn ids(list: &[&str]) -> BTreeSet<FeatureId> {
+    list.iter().map(|s| id(s)).collect()
+}
+
+// --- The table -------------------------------------------------------------------------------
+
+#[test]
+fn feature_ids_follow_the_grammar() {
+    for ok in [
+        "kind:commands",
+        "kind:ui.panels",
+        "field:hooks[].onTimeout",
+        "field:formatTemplates[].video.encoder",
+        "call:media.pcm",
+        "call:log",
+        "model:asset.update",
+        "wire:ringNotify",
+        // An area this host does not know parses (a newer pack on an older host).
+        "future:thing",
+    ] {
+        assert_eq!(id(ok).as_str(), ok);
+    }
+    let long = format!("kind:a{}", "b".repeat(MAX_FEATURE_ID_BYTES - 6));
+    assert_eq!(long.len(), MAX_FEATURE_ID_BYTES);
+    assert!(FeatureId::parse(&long).is_ok());
+    for bad in [
+        "",
+        "kind",
+        "kind:",
+        ":commands",
+        "Kind:commands",
+        "k1nd:commands",
+        "kind:Commands",
+        "kind:1st",
+        "kind:a-b",
+        "kind:a b",
+        "kind:a:b",
+        "kind:é",
+        &format!("{long}c"),
+    ] {
+        assert!(FeatureId::parse(bad).is_err(), "{bad:?}");
+    }
+    assert_eq!(id("call:media.pcm").area(), "call");
+    assert_eq!(id("call:media.pcm").name(), "media.pcm");
+}
+
+#[test]
+fn every_consumed_kind_and_served_method_has_one_id() {
+    let host = host_features();
+    let rows: Vec<FeatureId> = HOST_FEATURES.iter().map(|f| f.id()).collect();
+    // Unique, and each one in the grammar.
+    assert_eq!(
+        rows.iter().collect::<BTreeSet<_>>().len(),
+        rows.len(),
+        "{rows:?}"
+    );
+    for r in &rows {
+        assert!(FeatureId::parse(r.as_str()).is_ok(), "{r}");
+    }
+    assert_eq!(rows.iter().cloned().collect::<BTreeSet<_>>(), host);
+    // `kind:` and `call:` ids derive from the key or the method's name.
+    for kind in consumable(&host) {
+        let n = HOST_FEATURES
+            .iter()
+            .filter(|f| **f == Feature::Kind(kind))
+            .count();
+        assert_eq!(n, 1, "{kind:?}");
+        assert_eq!(
+            Feature::Kind(kind).id().as_str(),
+            format!("kind:{}", kind.key())
+        );
+    }
+    for m in HostMethod::ALL {
+        let n = HOST_FEATURES
+            .iter()
+            .filter(|f| **f == Feature::Call(m))
+            .count();
+        assert_eq!(n, 1, "{m:?}");
+        assert_eq!(Feature::Call(m).id().as_str(), format!("call:{}", m.name()));
+    }
+    // A kind the host does not consume has no id yet (its batch adds it).
+    for kind in ContributionKind::ALL {
+        let consumed = consumable(&host).contains(&kind);
+        assert_eq!(
+            host.contains(&Feature::Kind(kind).id()),
+            consumed,
+            "{kind:?}"
+        );
+    }
+}
+
+#[test]
+fn the_host_announces_the_built_rows() {
+    // Six kinds, two fields, nine methods and the model bump 1.5 was taken for (7G Task 9).
+    assert_eq!(
+        host_features(),
+        ids(&[
+            "kind:fontCatalogs",
+            "kind:captionStyles",
+            "kind:commands",
+            "kind:hooks",
+            "kind:formatTemplates",
+            "kind:analyzers",
+            "field:hooks[].onTimeout",
+            "field:formatTemplates[].video.encoder",
+            "call:project.snapshot",
+            "call:project.view",
+            "call:net.fetch",
+            "call:net.read",
+            "call:log",
+            "call:media.pcm",
+            "call:analysis.get",
+            "call:analysis.find",
+            "call:job.submit",
+            "model:asset.update",
+        ])
+    );
+}
+
+#[test]
+fn host_features_equal_the_legacy_baseline() {
+    // The kinds and fields this host has are those of the legacy 1.6 baseline: nothing was added
+    // or dropped by giving them ids. The legacy table has no call or model rows.
+    let host = host_features();
+    let kinds_and_fields: BTreeSet<FeatureId> = host
+        .iter()
+        .filter(|f| matches!(f.area(), "kind" | "field"))
+        .cloned()
+        .collect();
+    assert_eq!(
+        kinds_and_fields,
+        legacy_features(fin_plugin_api::HOST_API.1)
+    );
+    assert!(
+        LEGACY_MINORS
+            .iter()
+            .all(|(_, f)| matches!(f, Feature::Kind(_) | Feature::Field(_)))
+    );
+    // 1.0's kinds, then one minor at a time, frozen (no row ever lands here again).
+    assert_eq!(
+        legacy_features(0),
+        ids(&["kind:fontCatalogs", "kind:captionStyles"])
+    );
+    assert_eq!(
+        legacy_features(3),
+        ids(&[
+            "kind:fontCatalogs",
+            "kind:captionStyles",
+            "kind:commands",
+            "kind:hooks",
+            "kind:formatTemplates",
+            "field:hooks[].onTimeout",
+        ])
+    );
+    assert_eq!(legacy_features(4), legacy_features(5));
+    assert!(LEGACY_MINORS.iter().all(|(m, _)| *m <= 6));
+}
+
+#[test]
+fn reserved_methods_name_their_future_ids() {
+    for m in RESERVED_METHODS {
+        assert!(HostMethod::from_name(m).is_none(), "{m}");
+        let f = reserved_method(m).expect("reserved");
+        assert_eq!(f.as_str(), format!("call:{m}"));
+        assert!(!host_features().contains(&f), "{f}");
+    }
+    assert_eq!(reserved_method("log"), None);
+    assert_eq!(reserved_method("nope"), None);
+}
+
+#[test]
+fn consumable_answers_from_the_feature_set() {
+    use ContributionKind as K;
+    assert_eq!(
+        consumable(&legacy_features(0)),
+        [K::FontCatalogs, K::CaptionStyles]
+    );
+    assert_eq!(
+        consumable(&legacy_features(1)),
+        [K::FontCatalogs, K::CaptionStyles, K::Commands]
+    );
+    assert_eq!(
+        consumable(&host_features()),
+        [
+            K::FontCatalogs,
+            K::CaptionStyles,
+            K::Commands,
+            K::Hooks,
+            K::Analyzers,
+            K::FormatTemplates
+        ]
+    );
+    // Calls, fields and unknown ids consume nothing.
+    assert!(consumable(&ids(&["call:log", "field:hooks[].onTimeout", "kind:nope"])).is_empty());
+    assert_eq!(consumable(&ids(&["kind:skills"])), [K::Skills]);
+}
+
+// --- Manifests with `requires` -----------------------------------------------------------------
+
+/// `v` declaring `requires`.
+fn requiring(v: Value, list: &[&str]) -> Value {
+    set(v, "/requires", json!(list))
+}
+
+#[test]
+fn a_used_feature_missing_from_requires_is_undeclared() {
+    // Every derivable feature, the 1.0 kinds included, is listed; the error names all missing,
+    // sorted, at `/requires`.
+    let v = requiring(fixture("content-pack"), &["kind:captionStyles"]);
+    let errs = check(&v).unwrap_err();
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!(errs[0].code, "PLUGIN_MANIFEST_INVALID");
+    assert_eq!(errs[0].reason(), Some("featureUndeclared"));
+    assert_eq!(errs[0].path(), Some("/requires"));
+    assert_eq!(errs[0].details["features"], json!(["kind:fontCatalogs"]));
+    let v = requiring(fixture("content-pack"), &[]);
+    let errs = check(&v).unwrap_err();
+    assert_eq!(
+        errs[0].details["features"],
+        json!(["kind:captionStyles", "kind:fontCatalogs"])
+    );
+    // Listed in any order: valid.
+    let v = requiring(
+        fixture("content-pack"),
+        &["kind:fontCatalogs", "kind:captionStyles"],
+    );
+    assert_eq!(reasons(check(&v)), Vec::<String>::new());
+    // Fields: `hooks[].onTimeout`.
+    let v = requiring(hooks(Some("allow")), &["kind:hooks"]);
+    let errs = check_with(&v, &files(), &ctx(SourceClass::Registry)).unwrap_err();
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!(
+        errs[0].details["features"],
+        json!(["field:hooks[].onTimeout"])
+    );
+    let v = requiring(
+        hooks(Some("allow")),
+        &["kind:hooks", "field:hooks[].onTimeout"],
+    );
+    assert_eq!(run(&v), Vec::<String>::new());
+    // Commands.
+    let v = requiring(commands(), &[]);
+    assert_eq!(run(&v), ["featureUndeclared"]);
+    assert_eq!(
+        run(&requiring(commands(), &["kind:commands"])),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn requires_skips_the_legacy_range_rule() {
+    // A pack with `requires` is checked by ids and its range: `^1.0` with hooks and `onTimeout`
+    // listed is valid (a legacy one would be `hostApiTooLow`).
+    let v = set(hooks(Some("block")), "/hostApi", json!("^1.0"));
+    assert_eq!(run(&v), ["hostApiTooLow"]);
+    let v = requiring(v, &["kind:hooks", "field:hooks[].onTimeout"]);
+    assert_eq!(run(&v), Vec::<String>::new());
+    let v = requiring(
+        set(templates(), "/hostApi", json!("*")),
+        &["kind:formatTemplates"],
+    );
+    assert_eq!(run(&v), Vec::<String>::new());
+}
+
+#[test]
+fn a_template_encoder_must_be_declared() {
+    let files = MemFiles::full().with(
+        "templates/reel.json",
+        br#"{"name": "reel", "video": {"codec": "h264", "encoder": "software"}}"#,
+    );
+    let v = requiring(templates(), &["kind:formatTemplates"]);
+    let errs = check_with(&v, &files, &ctx(SourceClass::Registry)).unwrap_err();
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!(errs[0].reason(), Some("featureUndeclared"));
+    assert_eq!(
+        errs[0].details["features"],
+        json!(["field:formatTemplates[].video.encoder"])
+    );
+    let v = requiring(
+        templates(),
+        &[
+            "kind:formatTemplates",
+            "field:formatTemplates[].video.encoder",
+        ],
+    );
+    assert!(check_with(&v, &files, &ctx(SourceClass::Registry)).is_ok());
+}
+
+#[test]
+fn calls_wire_and_model_ids_are_voluntary() {
+    // Not derivable: a code plugin need not list the methods it calls, and may list them.
+    let v = requiring(commands(), &["kind:commands"]);
+    assert_eq!(run(&v), Vec::<String>::new());
+    let v = requiring(
+        commands(),
+        &[
+            "kind:commands",
+            "call:project.snapshot",
+            "call:log",
+            "model:asset.update",
+        ],
+    );
+    assert_eq!(run(&v), Vec::<String>::new());
+}
+
+#[test]
+fn a_required_feature_the_host_lacks_is_host_api() {
+    // A made-up later method: missing, as is an id of an area the host has never heard of.
+    let v = requiring(
+        commands(),
+        &["kind:commands", "call:media.frames", "future:thing"],
+    );
+    let errs = check_with(&v, &files(), &ctx(SourceClass::Registry)).unwrap_err();
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    let e = &errs[0];
+    assert_eq!(e.code, "PLUGIN_HOST_API");
+    assert_eq!(e.details["range"], json!("^1.0"));
+    assert_eq!(
+        e.details["host"],
+        json!(fin_plugin_api::host_api().to_string())
+    );
+    assert_eq!(
+        e.details["missing"],
+        json!(["call:media.frames", "future:thing"])
+    );
+    // An older host (announcing the 1.2 baseline) lacks `onTimeout`.
+    let c = fin_plugin_api::ValidateCtx {
+        features: legacy_features(2),
+        ..ctx(SourceClass::Registry)
+    };
+    let v = requiring(
+        hooks(Some("allow")),
+        &["kind:hooks", "field:hooks[].onTimeout"],
+    );
+    let errs = check_with(&v, &files(), &c).unwrap_err();
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!(
+        errs[0].details["missing"],
+        json!(["field:hooks[].onTimeout"])
+    );
+}
+
+#[test]
+fn a_range_outside_the_host_is_host_api_with_and_without_missing() {
+    let v = requiring(
+        set(commands(), "/hostApi", json!("^2.0")),
+        &["kind:commands"],
+    );
+    let errs = check_with(&v, &files(), &ctx(SourceClass::Registry)).unwrap_err();
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!(errs[0].code, "PLUGIN_HOST_API");
+    assert_eq!(
+        errs[0].details,
+        json!({ "range": "^2.0", "host": fin_plugin_api::host_api().to_string() })
+            .as_object()
+            .unwrap()
+            .clone()
+    );
+    // The full semver match stays: `^1.7` and `=1.3.0` leave a 1.6 host out.
+    for r in ["^1.7", "=1.3.0"] {
+        let v = requiring(set(commands(), "/hostApi", json!(r)), &["kind:commands"]);
+        let errs = check_with(&v, &files(), &ctx(SourceClass::Registry)).unwrap_err();
+        assert_eq!(
+            errs.iter().map(|e| e.code.as_str()).collect::<Vec<_>>(),
+            ["PLUGIN_HOST_API"],
+            "{r}"
+        );
+    }
+    // Both: one error with both.
+    let v = requiring(
+        set(commands(), "/hostApi", json!("^2.0")),
+        &["kind:commands", "call:media.frames"],
+    );
+    let errs = check_with(&v, &files(), &ctx(SourceClass::Registry)).unwrap_err();
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!(errs[0].details["range"], json!("^2.0"));
+    assert_eq!(errs[0].details["missing"], json!(["call:media.frames"]));
+}
+
+#[test]
+fn requires_entries_are_checked() {
+    // Grammar at `/requires/<i>` (`featureId`), a repeat at its second index (`duplicateFeature`).
+    let v = requiring(
+        commands(),
+        &["kind:commands", "Kind:Bad", "call:log", "call:log"],
+    );
+    let errs = check_with(&v, &files(), &ctx(SourceClass::Registry)).unwrap_err();
+    let got: Vec<_> = errs
+        .iter()
+        .map(|e| {
+            (
+                e.reason().unwrap_or(&e.code).to_string(),
+                e.path().map(str::to_string),
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("featureId".to_string(), Some("/requires/1".to_string())),
+            (
+                "duplicateFeature".to_string(),
+                Some("/requires/3".to_string())
+            ),
+        ],
+        "{errs:?}"
+    );
+    // Not a string: a schema error.
+    let v = set(commands(), "/requires", json!([1]));
+    assert_eq!(run(&v), ["schema"]);
+    // Absent and present-empty differ: absent is legacy.
+    let m = check(&fixture("content-pack")).unwrap();
+    assert_eq!(m.requires, None);
+    let v = requiring(
+        fixture("content-pack"),
+        &["kind:captionStyles", "kind:fontCatalogs"],
+    );
+    let m = check(&v).unwrap();
+    assert_eq!(m.requires.as_deref().map(<[FeatureId]>::len), Some(2));
+    // It round-trips as written (order kept).
+    assert_eq!(
+        serde_json::to_value(&m).unwrap()["requires"],
+        json!(["kind:captionStyles", "kind:fontCatalogs"])
+    );
+}
+
+#[test]
+fn an_unconsumed_kind_names_its_feature() {
+    // `skills` is not consumed: `PLUGIN_CONTRIBUTION_UNSUPPORTED {kind, hostApi, feature}`, and
+    // a pack requiring its id is missing it.
+    let v = set(fixture("content-pack"), "/contributes/skills", json!([]));
+    let errs = check(&v).unwrap_err();
+    let e = errs
+        .iter()
+        .find(|e| e.code == "PLUGIN_CONTRIBUTION_UNSUPPORTED")
+        .expect("unsupported");
+    assert_eq!(e.details["feature"], json!("kind:skills"));
+    let v = requiring(
+        v,
+        &["kind:fontCatalogs", "kind:captionStyles", "kind:skills"],
+    );
+    let mut codes: Vec<_> = check(&v)
+        .unwrap_err()
+        .into_iter()
+        .map(|e| (e.code, e.details.get("missing").cloned()))
+        .collect();
+    codes.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        codes,
+        [
+            ("PLUGIN_CONTRIBUTION_UNSUPPORTED".to_string(), None),
+            ("PLUGIN_HOST_API".to_string(), Some(json!(["kind:skills"]))),
+        ]
+    );
+    // Not listed: undeclared besides.
+    let v = set(fixture("content-pack"), "/contributes/skills", json!([]));
+    let v = requiring(v, &["kind:fontCatalogs", "kind:captionStyles"]);
+    let r = reasons(check(&v));
+    assert!(r.contains(&"featureUndeclared".to_string()), "{r:?}");
+}
+
+// --- Legacy manifests (no `requires`): as before ------------------------------------------------
+
 #[test]
 fn a_range_admitting_a_host_below_a_used_feature_is_too_low() {
     for (v, minor, feature) in [
@@ -85,7 +562,7 @@ fn a_range_admitting_a_host_below_a_used_feature_is_too_low() {
         }) {
             let v = set(v.clone(), "/hostApi", json!(low));
             let errs = check_with(&v, &files(), &ctx(SourceClass::Registry)).unwrap_err();
-            // A range that also leaves this (1.3) host out is `PLUGIN_HOST_API` besides.
+            // A range that also leaves this host out is `PLUGIN_HOST_API` besides.
             let errs: Vec<_> = errs
                 .iter()
                 .filter(|e| e.code != "PLUGIN_HOST_API")
@@ -118,6 +595,34 @@ fn a_range_admitting_a_host_below_a_used_feature_is_too_low() {
 }
 
 #[test]
+fn legacy_host_api_outcomes() {
+    // Today's `PLUGIN_HOST_API` outcomes of a legacy manifest, as a table: `(range, refused)`.
+    for (range, refused) in [
+        ("^1.0", false),
+        ("^1.6", false),
+        (">=1.0, <2", false),
+        ("*", false),
+        ("^1.7", true),
+        ("=1.3.0", true),
+        ("^2.0", true),
+        ("<1.0", true),
+    ] {
+        let v = set(fixture("content-pack"), "/hostApi", json!(range));
+        let errs = check(&v).err().unwrap_or_default();
+        let host: Vec<_> = errs
+            .iter()
+            .filter(|e| e.code == "PLUGIN_HOST_API")
+            .collect();
+        assert_eq!(host.len(), usize::from(refused), "{range}: {errs:?}");
+        if let Some(e) = host.first() {
+            // `{range, host}` only: a legacy manifest requires no ids.
+            assert_eq!(e.details.len(), 2, "{range}: {e:?}");
+            assert_eq!(e.details["range"], json!(range));
+        }
+    }
+}
+
+#[test]
 fn the_highest_minor_used_decides() {
     // Hooks (1.2) with `onTimeout` (1.3) and commands (1.1): 1.3 is needed; at `^1.2` the
     // error names only what 1.2 lacks.
@@ -134,104 +639,56 @@ fn the_highest_minor_used_decides() {
 }
 
 #[test]
-fn the_feature_table_matches_consumable() {
-    // Every kind `consumable` adds after 1.0 is in the table at the minor that adds it, and
-    // every kind in the table is consumed from that minor and not before.
-    let latest = consumable(&fin_plugin_api::host_api());
+fn the_legacy_table_matches_consumable() {
+    // Every kind the legacy baseline adds after 1.0 is in the table at the minor that adds it,
+    // and every kind in the table is consumed from that minor and not before.
+    let host = fin_plugin_api::HOST_API.1;
     for kind in ContributionKind::ALL {
-        let first = (0..=fin_plugin_api::HOST_API.1)
-            .find(|m| consumable(&Version::new(1, *m, 0)).contains(&kind));
-        let listed = FEATURES.iter().find_map(|(m, f)| match f {
+        let first = (0..=host).find(|m| consumable(&legacy_features(*m)).contains(&kind));
+        let listed = LEGACY_MINORS.iter().find_map(|(m, f)| match f {
             Feature::Kind(k) if *k == kind => Some(*m),
             _ => None,
         });
-        match first {
-            Some(0) | None => assert_eq!(listed, None, "{kind:?}"),
-            Some(m) => assert_eq!(listed, Some(m), "{kind:?}"),
-        }
-        assert_eq!(latest.contains(&kind), first.is_some());
+        assert_eq!(listed, first, "{kind:?}");
+        assert_eq!(
+            consumable(&host_features()).contains(&kind),
+            first.is_some()
+        );
     }
-    // No feature is newer than this host.
-    assert!(
-        FEATURES
-            .iter()
-            .all(|(m, _)| *m <= fin_plugin_api::HOST_API.1)
-    );
 }
 
 #[test]
 fn every_built_in_effect_kind_is_reserved() {
-    // Audit PLUG-7: each of `fin-core`'s built-in kinds has a row at a minor this host serves, so
-    // a new built-in cannot land without one; the row's minor is the one that adds it, never
-    // backdated (an older pack is not bound by it: `a_later_reservation_does_not_bind_an_older_range`).
+    // Audit PLUG-7: each of `fin-core`'s built-in kinds has a row, so a new built-in cannot land
+    // without one; today's rows bind every pack (no feature), a later built-in's binds only a
+    // manifest that requires the feature adding it.
     use fin_plugin_api::effect_kinds::{RESERVED_EFFECT_KINDS, reserved_by};
-    let host: semver::VersionReq = format!("^1.{}", fin_plugin_api::HOST_API.1)
-        .parse()
-        .unwrap();
     for kind in fin_core::params::effect_kinds() {
         let row = RESERVED_EFFECT_KINDS.iter().find(|(_, k)| k == kind);
         assert!(
-            row.is_some_and(|(m, _)| *m <= fin_plugin_api::HOST_API.1),
-            "built-in effect kind {kind} has no RESERVED_EFFECT_KINDS row at or below this host's minor"
+            row.is_some(),
+            "built-in effect kind {kind} has no RESERVED_EFFECT_KINDS row"
         );
-        assert!(reserved_by(&host, kind), "{kind}");
+        assert!(reserved_by(&[], kind), "{kind}");
+        assert!(reserved_by(&[id("kind:commands")], kind), "{kind}");
     }
     assert_eq!(
         RESERVED_EFFECT_KINDS.len(),
         fin_core::params::effect_kinds().len()
     );
-    assert!(!reserved_by(&host, "glow"));
-}
-
-#[test]
-fn a_later_reservation_does_not_bind_an_older_range() {
-    // Each row binds the ranges whose lowest host has its minor, and none below it.
-    use fin_plugin_api::effect_kinds::{RESERVED_EFFECT_KINDS, reserved_by};
-    for (minor, kind) in RESERVED_EFFECT_KINDS {
-        let at: semver::VersionReq = format!("^1.{minor}").parse().unwrap();
-        assert!(reserved_by(&at, kind), "{kind} at ^1.{minor}");
-        for older in 0..*minor {
-            let below: semver::VersionReq = format!(">=1.{older}.0, <1.{minor}.0").parse().unwrap();
-            assert!(!reserved_by(&below, kind), "{kind} bound {below}");
+    // Every feature a row names is one this host has.
+    for (f, k) in RESERVED_EFFECT_KINDS {
+        if let Some(f) = f {
+            assert!(host_features().contains(&id(f)), "{k}: {f}");
         }
     }
-}
-
-#[test]
-fn the_model_vocabulary_is_part_of_the_host_api() {
-    // Owner decision D5 (audit PLUG-1): a row of MODEL_SCHEMAS is the minor where a model schema
-    // began. A later minor without a schema bump serves the schema of the row before it, so the
-    // newest row is at or below this host's minor and names this fin-core's schema.
-    use fin_plugin_api::contribution::{MODEL_SCHEMAS, model_schema};
-    let last = MODEL_SCHEMAS.last().unwrap();
-    assert!(last.0 <= fin_plugin_api::HOST_API.1, "{last:?}");
-    assert_eq!(
-        last.1,
-        fin_core::model::SCHEMA_VERSION,
-        "a model schema bump takes the next host-API minor and a row in MODEL_SCHEMAS"
-    );
-    assert!(
-        MODEL_SCHEMAS
-            .windows(2)
-            .all(|w| w[0].0 < w[1].0 && w[0].1 < w[1].1)
-    );
-    assert_eq!(
-        model_schema(MODEL_SCHEMAS, fin_plugin_api::HOST_API.1),
-        Some(fin_core::model::SCHEMA_VERSION)
-    );
-    // A later minor with no schema bump (1.5 adds a kind only) still serves 7; a bump at 1.6
-    // serves 8 from there; below the first row the table says nothing.
-    assert_eq!(model_schema(&[(4, 7)], 5), Some(7));
-    assert_eq!(model_schema(&[(4, 7), (6, 8)], 5), Some(7));
-    assert_eq!(model_schema(&[(4, 7), (6, 8)], 6), Some(8));
-    assert_eq!(model_schema(&[(4, 7), (6, 8)], 9), Some(8));
-    assert_eq!(model_schema(&[(4, 7)], 3), None);
+    assert!(!reserved_by(&[], "glow"));
 }
 
 #[test]
 fn pack_template_with_encoder_needs_the_new_host_api() {
     // 6E Task 32: a template's `video.encoder` (`auto` or `software`) is a field host 1.6 added;
-    // an older host refuses it as an unknown field, so a pack that sets it in any of its
+    // an older host refuses it as an unknown field, so a legacy pack that sets it in any of its
     // templates declares ^1.6. Leaving it out keeps 1.3 enough.
     let files = |encoder: Option<&str>| {
         let mut t = json!({ "name": "reel", "video": { "codec": "h264" } });
@@ -276,7 +733,7 @@ fn pack_template_with_encoder_needs_the_new_host_api() {
     let ok = errs("^1.3", None);
     assert!(ok.is_empty(), "{ok:?}");
     assert!(
-        FEATURES.contains(&(6, Feature::Field("formatTemplates[].video.encoder"))),
-        "{FEATURES:?}"
+        LEGACY_MINORS.contains(&(6, Feature::Field("formatTemplates[].video.encoder"))),
+        "{LEGACY_MINORS:?}"
     );
 }
