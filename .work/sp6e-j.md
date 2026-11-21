@@ -16,7 +16,10 @@ Plan `docs/superpowers/plans/2026-11-14-sub-project-6e-export.md` Batch J: Task 
 - Merge integration; full set with `pnpm e2e render` on lavapipe; land. Then Tasks 33 (Windows, #146), 34 (macOS, #147).
 
 ## Blockers/questions
-- None.
+- Full set on worker1 at 216e189f3 (after the 6F/6B-2/6D merge): fix before landing:
+  `fin` diag::tests::registry_names_are_in_core_tables (`--requalify` not in CLI_FLAGS);
+  fin-wasm fonts golden stale (#409); fin-node render-prepare.test.ts expects no `software`
+  in params.json. Everything else green (clippy, gates 50/50, e2e all incl. render).
 
 ## Last verification
 - 2026-11-20: Mac run on 5604ca741 (before the fixes): Task 20 rows, vt_hang,
