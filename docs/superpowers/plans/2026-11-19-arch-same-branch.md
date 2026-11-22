@@ -1376,8 +1376,8 @@ spec sub-project 8 (8C Decision 10, the model store's identity).
   that never passes; none), and as a smoke test a 50-run store-level loop recording an identity
   and rewriting the file at once (fails without the fix: `after_job` answered Ok); the flaky test
   passes 30 of 30 in a `--release` loop.
-- [ ] The fix (decision 1).
-- [ ] Spec note "Design (2026-11-20, #338)".
+- [x] The fix (decision 1).
+- [x] Spec note "Design (2026-11-20, #338)".
 
 **Open design points.**
 1. *How a racy identity is avoided.* (a) Before recording a file's identity, wait until the clock is
@@ -1413,3 +1413,8 @@ spec sub-project 8 (8C Decision 10, the model store's identity).
 7. `settle_with` takes the stamp as a closure so the tests do not depend on the filesystem's
    granularity; the filesystem loop stays as a smoke test. The spec claim is qualified ("for a
    write completed before the check") with the residuals.
+8. Review (2026-11-22, Codex): the fallback also waits 2 s of monotonic time (a wall clock ahead
+   of the filesystem's ended it early), within the one deadline, which is checked before each
+   probe; a probe that never passes uses the whole budget and the identity is recorded unsettled
+   (the residual above). The store holds its settle as a field so a store-level test sees it run
+   before the hash.
