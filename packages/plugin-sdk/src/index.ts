@@ -1,11 +1,14 @@
 // `@finisher/plugin-sdk`: the TypeScript SDK for Finisher code plugins (sub-project 8 spec §3,
 // §7.2; plan 8B Task 13). A plugin process is a worker of 5C's `plugin` family and speaks the
-// `fin-jobs` envelope on stdin and stdout (plan 8B Decision 2): `hello` with `v` 1, the job loop,
-// `ready` after each job under a trailing `--warm`, and typed host calls over `call`/`reply`.
+// `fin-jobs` envelope on stdin and stdout (plan 8B Decision 2) as plugin protocol 1.0 (arch D46):
+// `hello` with `v` 1 and `plugin.protocol` "1.0", the job loop, `ready` after each job under a
+// trailing `--warm`, typed host calls over `call`/`reply`, and files by named handle
+// (`host.open`, `host.list`, `host.remove`; no host path reaches the plugin's code).
 // Protocol types are generated into `@finisher/core-types`, never written here.
 export { ENVELOPE_VERSION, EXIT_HOST_GONE, EXIT_PROTOCOL, MAX_LINE_BYTES, SDK_MINOR } from "./envelope.ts";
 export { codes, PluginError, toPluginError } from "./errors.ts";
-export { InputFile, OutputFile, openGrant } from "./files.ts";
+export type { InputFile, OutputFile } from "./files.ts";
+export { type DirEntry, type HandleFile, isHandle, MAX_PATH_BYTES, type PathRefusal, PLUGIN_PROTOCOL, pathRefusal, rootEnvName } from "./roots.ts";
 export { type FetchOptions, Host, type HttpResponse, MAX_BODY_BYTES, PAGE_BYTES } from "./host.ts";
 export {
   ALIVE_MS,
@@ -25,4 +28,4 @@ export {
   toCommandOut,
   toHookOut,
 } from "./runtime.ts";
-export type { HookReply, HookRequest } from "@finisher/core-types";
+export type { HandleInfo, HookReply, HookRequest, PluginFile } from "@finisher/core-types";

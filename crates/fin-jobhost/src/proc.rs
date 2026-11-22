@@ -128,6 +128,7 @@ impl Proc {
         pid: u32,
         leader: bool,
         self_sandbox: Option<String>,
+        plugin: bool,
         sink: EventSink,
     ) -> Proc {
         let started = Instant::now();
@@ -138,7 +139,7 @@ impl Proc {
             leader,
             started,
             self_sandbox,
-            writer: Writer::default(),
+            writer: Writer::new(plugin),
             out: Gauge::new(started),
             err: Gauge::new(started),
             state: Mutex::new(ProcState {

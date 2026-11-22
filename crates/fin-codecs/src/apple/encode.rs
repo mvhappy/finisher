@@ -10,6 +10,8 @@
 //! - Hardware is asked for, not required: [`VideoToolboxEncoderBackend::hw`] is that preference
 //!   (candidate order), and the session reports what it got (`UsingHardwareAcceleratedVideo
 //!   Encoder`, read after the primer) through `VideoEncoder::hardware` to `EncoderSession::hw`.
+//!   Its software-held variant (`EncoderBackend::software`, for an export planned as software)
+//!   disables hardware and refuses a session that is not software (`hardwareSession`).
 //! - No frame reordering (B-frames) unless the GOP asks (`open_encoder` refuses that outside
 //!   test fixtures, Decision 8); real time off; keyframes at most every `gop.interval()` frames
 //!   and its duration; intra-only by a keyframe interval of 1 with temporal compression off
@@ -37,6 +39,7 @@
 //!   session's (`hung.rs`).
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 
 use fin_container::CodecConfig;
 use fin_core::CoreError;
@@ -82,7 +85,34 @@ impl EncoderBackend for VideoToolboxEncoderBackend {
     }
 
     fn open(&self, cfg: &EncoderConfig, _: OpenToken) -> Result<Box<dyn VideoEncoder>, CoreError> {
-        Ok(Box::new(VtEncoder::open(cfg)?))
+        Ok(Box::new(VtEncoder::open(cfg, true)?))
+    }
+
+    fn software(&self) -> Option<Arc<dyn EncoderBackend>> {
+        Some(Arc::new(VtSoftware))
+    }
+}
+
+/// VideoToolbox held to software (an export the plan takes as software, 6E Batch J review):
+/// hardware disabled, and a session that still reports hardware (or nothing) after its primer
+/// is `ENCODE_FAILED {reason: hardwareSession}`, on every open and restart.
+struct VtSoftware;
+
+impl EncoderBackend for VtSoftware {
+    fn entry(&self) -> &'static BackendEntry {
+        entry("videotoolbox")
+    }
+
+    fn hw(&self) -> bool {
+        false
+    }
+
+    fn encodes(&self, codec: VideoCodec, profile: Option<Profile>) -> bool {
+        VideoToolboxEncoderBackend.encodes(codec, profile)
+    }
+
+    fn open(&self, cfg: &EncoderConfig, _: OpenToken) -> Result<Box<dyn VideoEncoder>, CoreError> {
+        Ok(Box::new(VtEncoder::open(cfg, false)?))
     }
 }
 
@@ -194,7 +224,7 @@ struct VtEncoder {
 }
 
 impl VtEncoder {
-    fn open(cfg: &EncoderConfig) -> Result<VtEncoder, CoreError> {
+    fn open(cfg: &EncoderConfig, hardware: bool) -> Result<VtEncoder, CoreError> {
         let codec = codec_name(cfg.codec);
         let export = export_limits(cfg)?;
         let (fourcc, level) = match (cfg.codec, cfg.profile) {
@@ -230,6 +260,7 @@ impl VtEncoder {
             h as usize,
             u32::from_be_bytes(fourcc),
             pixel_format,
+            hardware,
         )
         .map_err(|status| {
             if NO_ENCODER.contains(&status) {
@@ -293,6 +324,12 @@ impl VtEncoder {
         enc.prime(cfg.codec)?;
         // After a frame: the encoder is chosen by then.
         enc.hw = enc.c.hardware();
+        if !hardware && enc.hw != Some(false) {
+            return Err(refused(
+                "gave a hardware session where software was asked for",
+                "hardwareSession",
+            ));
+        }
         Ok(enc)
     }
 

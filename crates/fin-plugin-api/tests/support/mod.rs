@@ -81,6 +81,7 @@ pub fn ctx(source: SourceClass) -> ValidateCtx<'static> {
 pub fn ctx_with(source: SourceClass, checks: &dyn ContentChecks) -> ValidateCtx<'_> {
     ValidateCtx {
         host_api: host_api(),
+        features: fin_plugin_api::host_features(),
         platform: None,
         source,
         node: None,

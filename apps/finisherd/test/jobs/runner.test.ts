@@ -3,6 +3,7 @@
 import { afterEach, describe, expect, test } from "vitest";
 import { exitVerdict, type JobHostExitInfo } from "../../src/jobs/host.ts";
 import { memoryRule } from "../../src/jobs/runner.ts";
+import { mapPluginError } from "../../src/plugins/host/family.ts";
 import { closeTestEngines, testEngine } from "../support/jobs.ts";
 
 afterEach(closeTestEngines);
@@ -83,11 +84,16 @@ describe("exit verdicts", () => {
       [info({ reason: "protocolError", what: "seq" } as never), false, "protocolError", "WORKER_CRASHED"],
       [info({ reason: "spawnFailed", what: "selfSandbox" } as never), false, "spawnFailed", "SANDBOX_UNAVAILABLE"],
       [info({ reason: "protocolMismatch", expected: "v1", got: "v2" } as never), false, "protocolError", "WORKER_PROTOCOL_MISMATCH"],
+      [info({ reason: "pluginProtocol", host: "1.0", plugin: "prerelease" } as never), false, "protocolError", "WORKER_PROTOCOL_MISMATCH"],
     ];
     for (const [i, ended, reason, code] of rows) {
       const v = exitVerdict(i, ended);
       expect([i.reason, v.reason, v.error.code]).toEqual([i.reason, reason, code]);
     }
+    // A plugin of another plugin protocol (arch D46): both versions reach `PLUGIN_PROTOCOL`.
+    const plugin = exitVerdict(info({ reason: "pluginProtocol", host: "1.0", plugin: "2.0" } as never), false).error;
+    expect(plugin.details).toEqual({ host: "1.0", plugin: "2.0" });
+    expect(mapPluginError({ code: plugin.code, message: plugin.message, details: plugin.details })).toMatchObject({ code: "PLUGIN_PROTOCOL", details: { host: "1.0", plugin: "2.0", cause: "WORKER_PROTOCOL_MISMATCH" } });
     expect(exitVerdict(info({ reason: "resourceFault" }), false).error.details).toMatchObject({ resourceFault: true });
     expect(exitVerdict(info({ reason: "exited", signal: "bus" }), false).error.details).toMatchObject({ resourceFault: true, signal: "bus" });
     expect(exitVerdict(info({ reason: "exited", code: -1073741818 }), false).error.details).toMatchObject({ resourceFault: true });

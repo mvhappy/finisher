@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use super::auto::Gate;
 use super::{Ev, Runner};
 use crate::claude::script::Ask;
 
@@ -15,8 +16,12 @@ pub(super) enum Outcome {
     /// Withdrawn by `cancelAfterMs` (`control_cancel_request`); neither branch runs.
     Cancelled,
     Interrupted,
-    /// Refused by the CLI itself before any prompt (`bash.rs`: a write outside the cwd).
+    /// Refused by the CLI itself before any prompt (`auto.rs`: a deny rule, a write outside the
+    /// cwd, a classifier block): its error result is written, neither branch runs.
     Refused,
+    /// A user hook answered first (`hookAnswersFirst`): the call runs while its prompt (this
+    /// request id) waits, then the prompt is withdrawn.
+    HookRan(String),
 }
 
 /// The MCP tool `--permission-prompt-tool` names, as `(server, tool)`.
@@ -66,15 +71,26 @@ impl Runner {
                 return (Outcome::Cancelled, tool_use_id);
             }
         }
-        if self.refuse_outside_write(ask, &tool_use_id) {
-            // The id is taken: the next call gets its own.
-            self.req_n += 1;
-            return (Outcome::Refused, tool_use_id);
-        }
+        let extra = match self.gate(ask, &tool_use_id) {
+            Gate::Refused => {
+                // The id is taken: the next call gets its own.
+                self.req_n += 1;
+                return (Outcome::Refused, tool_use_id);
+            }
+            Gate::Run => {
+                self.req_n += 1;
+                self.run_unprompted(ask);
+                if ask.run && ask.tool == "Bash" {
+                    self.run_bash(ask, &tool_use_id);
+                }
+                return (Outcome::Allowed, tool_use_id);
+            }
+            Gate::Prompt(extra) => extra,
+        };
         let rid = match &via {
             None => {
                 let rid = self.next_rid();
-                let request = if ask.bash {
+                let mut request = if ask.bash {
                     // The request 2.1.321 sent for every Bash call (verified 2.1.321, Task 0).
                     let description = ask.input["description"].clone();
                     json!({
@@ -90,6 +106,9 @@ impl Runner {
                         "tool_use_id": tool_use_id,
                     })
                 };
+                if let (Value::Object(r), Value::Object(x)) = (&mut request, &extra) {
+                    r.extend(x.clone());
+                }
                 self.emit(
                     &json!({"type": "control_request", "request_id": rid, "request": request}),
                 );
@@ -109,6 +128,11 @@ impl Runner {
         // Listed as refused until it is allowed: an interrupt's `result` (written before this
         // wait ends) lists the withdrawn prompt too (verified on 2.1.321, 7D Task 0, s2b).
         self.deny(ask, &tool_use_id);
+        if ask.hook_answers_first {
+            // The hook's allow wins the race (offset 312590400): no answer is awaited.
+            self.denials.pop();
+            return (Outcome::HookRan(rid), tool_use_id);
+        }
         let deadline = ask
             .cancel_after_ms
             .map(|ms| Instant::now() + Duration::from_millis(ms));

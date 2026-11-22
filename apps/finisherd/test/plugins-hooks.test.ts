@@ -127,6 +127,9 @@ interface Booted {
   readonly projectId: string;
 }
 
+/** The whole id of each project's asset (minted ids carry a device tag; a bare `a1` names nothing). */
+const assetOf = new Map<string, string>();
+
 /** A server whose user layer holds `userHooks`, the probe installed, a project with an asset on `main`. */
 async function boot(probe: ProbeSpec, userHooks: unknown[] = [], plugin = PLUGIN): Promise<Booted> {
   writeFileSync(join(serverData, "settings.json"), JSON.stringify({ hooks: userHooks }));
@@ -136,7 +139,7 @@ async function boot(probe: ProbeSpec, userHooks: unknown[] = [], plugin = PLUGIN
   const local = await server.local();
   srvLocal = local;
   const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
-  ok(await commit(local, projectId, tx(id(), 0, [addAsset()])));
+  assetOf.set(projectId, ok<{ bindings: Record<string, string> }>(await commit(local, projectId, tx(id(), 0, [addAsset()]))).bindings["$a"]!);
   return { local, projectId };
 }
 
@@ -170,7 +173,7 @@ const head = async (c: NdjsonClient, projectId: string, branch: string) => (awai
 /** A clip on `on`, as `c`: one `tx.commit` (its history generation read as the person, so the call is the agent's only one). */
 const edit = async (c: NdjsonClient, projectId: string, on: string, at = 0) => {
   const generation = await generationOf(srvLocal!, projectId, on);
-  return c.call("tx.commit", { projectId, tx: { ...tx(id(), 1, [insert(at)]), branch: on }, generation });
+  return c.call("tx.commit", { projectId, tx: { ...tx(id(), 1, [insert(at, 1, assetOf.get(projectId))]), branch: on }, generation });
 };
 const details = (e: Exit) => (e.ok ? undefined : (e.error.details as Record<string, unknown>));
 const hookJobs = async (b: Booted) => ok<{ jobs: JobView[] }>(await b.local.call("jobs.list", { kind: "plugin.hook" })).jobs.sort((x, y) => (x.id < y.id ? -1 : 1));
@@ -638,7 +641,7 @@ describe("a plugin's failing guard blocks (fail closed)", () => {
   /** The agent's commit whose author is the text that crashes the guard. */
   const crafted = async (c: NdjsonClient, projectId: string, on: string) => {
     const generation = await generationOf(srvLocal!, projectId, on);
-    return c.call("tx.commit", { projectId, tx: { ...tx(id(), 1, [insert(0)]), author: CRAFTED, branch: on }, generation });
+    return c.call("tx.commit", { projectId, tx: { ...tx(id(), 1, [insert(0, 1, assetOf.get(projectId))]), author: CRAFTED, branch: on }, generation });
   };
   const state = () => withTables((t) => t.installedOne(PLUGIN)?.state);
 

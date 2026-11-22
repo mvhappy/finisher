@@ -5,7 +5,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::GpuAdapter;
+use super::{ExportQuality, GpuAdapter};
 use crate::backend::VendorClass;
 pub use crate::backend_audio::AudioProfile;
 use crate::format::{AudioCodec, Chroma, VideoCodec};
@@ -233,6 +233,12 @@ pub struct EncoderCaps {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "AdapterId")]
     pub adapter: Option<AdapterId>,
+    // A hardware encoder's result of this machine's current quality check (6E Task 30): filled
+    // by `finisherd` from its server data, never by the worker; absent until it ran (a doc
+    // comment here would make the generator copy `ExportQuality`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "ExportQuality")]
+    pub export_quality: Option<ExportQuality>,
 }
 
 /// The OS confinement the worker applied to itself (spec §3.5.1).
@@ -262,6 +268,11 @@ pub struct WorkerInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String")]
     pub shader_digest: Option<String>,
+    /// The worker's [`QUALITY_CHECK_VERSION`](super::QUALITY_CHECK_VERSION) (6E Task 30): a kept
+    /// result of another version is stale. An answer from before it has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "u32")]
+    pub quality_check: Option<u32>,
 }
 
 /// One audio codec (and profile, when the row is about one: HE-AAC) on this machine: the

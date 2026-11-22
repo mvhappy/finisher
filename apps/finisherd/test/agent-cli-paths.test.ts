@@ -266,6 +266,10 @@ function visits(start: string): { readonly rel: string; readonly id: string; rea
   // Above the tree only the tree can hold the home: walk from the tree's root, named relative to `start`.
   const at = path.resolve(l.at);
   const from = fold(root).startsWith(fold(at.endsWith(path.sep) ? at : `${at}${path.sep}`)) ? root : at;
+  // Beside the tree (`/dev` from `/dev/fd/3/*/../..`): every home file is inside the tree and a
+  // walk follows no link, so it visits none; it is not walked either, as other processes' files
+  // there come and go (#372: `/dev/shm` entries vanished between `readdir` and `lstat`).
+  if (from === at && !under(at, root)) return [];
   const base = from === root ? path.relative(at, root).replaceAll("\\", "/") : "";
   const walk = (dir: string, rel: string) => {
     let es: Dirent[];
@@ -517,6 +521,21 @@ describe("the CLI-home guard as a property (spec §7.4)", () => {
     const note = `links not made here (no symlink privilege), their spellings and cases skipped: ${missing.join(", ")}`;
     console.log(`agent-cli-paths (${OS}): ${note}`);
     ctx.skip(note);
+  });
+
+  test("the oracle walks nothing beside the tree (#372)", () => {
+    const beside = realpathSync(mkdtempSync(join(tmpdir(), "agent-cli-paths-beside-")));
+    try {
+      writeFileSync(join(beside, ".credentials.json"), "{}");
+      expect(visits(beside)).toEqual([]);
+      // Above the tree it walks the tree only, home files included.
+      const above = visits(path.dirname(root));
+      expect(above.some((v) => v.rel.includes("agent-cli-paths-beside-"))).toBe(false);
+      const claudeJson = `${path.basename(root)}/${path.basename(HOME)}/.claude.json`.normalize("NFC");
+      expect(above.some((v) => v.rel.normalize("NFC") === claudeJson)).toBe(true);
+    } finally {
+      rmSync(beside, { recursive: true, force: true });
+    }
   });
 
   test("every reviewed bypass reaches the home by the oracle, and the guard denies it", () => {

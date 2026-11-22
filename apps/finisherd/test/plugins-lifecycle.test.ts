@@ -2,7 +2,7 @@
 // approval of a person's plan, updates (automatic only for a person's refresh of content that
 // widens nothing), enable, disable, remove, advisories, suggestions and the audit log, over
 // fin-node's `Registry` and the `plugins` chain of `control.db`.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type FinError, type Principal, requiredScopes, SCOPES, type Scope } from "@finisher/contracts";
@@ -16,11 +16,18 @@ import { Audit, type AuditInput } from "../src/control/audit.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { CONSOLE as CONSOLE_P, LOCAL as LOCAL_P } from "../src/principal.ts";
 import { makePlugins, type MakePluginsOptions } from "../src/plugins/registries.ts";
+import { type ManifestCheck, refusalOf } from "../src/plugins/manifest-check.ts";
+import type { ValidationReport } from "@finisher/core-types";
+import { finError } from "../src/errors.ts";
 import { pluginHandlers } from "../src/plugins/rpc.ts";
 import { ReviewStore } from "../src/reviews/store.ts";
 import { MAX_SUGGESTIONS, pluginSuggestions } from "../src/reviews/suggestions.ts";
 import { PluginTables } from "../src/plugins/tables.ts";
 import { SAMPLE_PAYLOADS } from "./support/payloads.ts";
+import { currentSandboxStatus } from "../src/sandbox/status.ts";
+
+/** Whether this host confines plugins (7C's `plugin` profile in `READY` and enforced, sp8b Task 16). */
+const CONFINED = currentSandboxStatus().plugin.kind === "enforced";
 
 const hooks = testHooks!;
 const CONSOLE = { kind: "console", id: "console", human: true } as const;
@@ -47,7 +54,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   await control.close();
-  rmSync(tmp, { recursive: true, force: true });
+  rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 interface Built {
@@ -79,7 +86,7 @@ const codeOf = async (e: Effect.Effect<unknown, FinError>) => (await failure(e))
 function service(options: MakePluginsOptions = {}) {
   const native = Registry.open(serverData);
   const tables = new PluginTables(control);
-  const plugins = makePlugins(native, tables, () => now, options);
+  const plugins = makePlugins(serverData, native, tables, () => now, options);
   const audit = new Audit(control, () => now);
   const h = pluginHandlers({ plugins, audit, guard: (_tag, self) => self });
   const rows = () =>
@@ -332,7 +339,7 @@ describe("approval", () => {
     const s = await setup({ packages: [code("@acme/tool", "1.0.0")] });
     const plan = await run(s.h["plugin.plan"]({ id: "@acme/tool" }, as(CONSOLE)));
     expect(plan.risk).toBe("high");
-    expect(plan.warnings?.[0]).toEqual({ code: "thirdPartyCode", details: { confined: false } });
+    expect(plan.warnings?.[0]).toEqual({ code: "thirdPartyCode", details: { confined: CONFINED } });
     for (const accept of [undefined, {}, { copyleft: true }, { thirdPartyCode: false }]) {
       const e = await failure(s.h["plugin.install"]({ planId: plan.planId, digest: plan.digest, ...(accept === undefined ? {} : { accept }) }, as(CONSOLE)));
       expect(e?.code).toBe("THIRD_PARTY_CODE_NOT_ACCEPTED");
@@ -342,7 +349,7 @@ describe("approval", () => {
     expect(done).toMatchObject({ action: "install", plugin: { id: "@acme/tool", kind: "code" } });
     const installs = s.rows().filter((r) => r.kind === "plugin.install");
     expect(installs.map((r) => [r.outcome, r.code])).toEqual([...Array(4).fill(["denied", "THIRD_PARTY_CODE_NOT_ACCEPTED"]), ["ok", null]]);
-    expect(installs.at(-1)?.details).toEqual({ pluginId: "@acme/tool", version: "1.0.0", registryId: "team", permissionsAdded: 1, risk: "high", thirdPartyCode: { accepted: true, confined: false } });
+    expect(installs.at(-1)?.details).toEqual({ pluginId: "@acme/tool", version: "1.0.0", registryId: "team", permissionsAdded: 1, risk: "high", thirdPartyCode: { accepted: true, confined: CONFINED } });
     expect(s.rows().find((r) => r.kind === "plugin.grant")?.details).toEqual({ pluginId: "@acme/tool", version: "1.0.0", registryId: "team", permissionsAdded: 1 });
   });
 
@@ -373,6 +380,67 @@ describe("approval", () => {
       ["plugin.enable", "ok", null],
       ["plugin.enable", "failed", "PLUGIN_NOT_INSTALLED"],
     ]);
+  });
+
+  test("enable_content_pack_validates_its_required_features", async () => {
+    // A pack an older or other build installed, whose stored manifest requires an id this host
+    // does not serve (`call:job.submit` is typed but pending), re-enables nowhere: not even on a
+    // server without a code-plugin host.
+    const s = await setup({ packages: ["@acme/pack@1.0.0"] });
+    await install(s, "@acme/pack");
+    await run(s.h["plugin.disable"]({ id: "@acme/pack" }, as(CONSOLE)));
+    const [dir] = storeDirs("@acme/pack");
+    const file = join(serverData, "plugins", "store", "@acme", "pack", dir!, "finisher-plugin.json");
+    const manifest = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    // The store is read-only as installed.
+    chmodSync(file, 0o644);
+    writeFileSync(file, JSON.stringify({ ...manifest, requires: ["kind:captionStyles", "call:job.submit"] }));
+    const e = await failure(s.h["plugin.enable"]({ id: "@acme/pack" }, as(CONSOLE)));
+    expect(e?.code).toBe("PLUGIN_HOST_API");
+    expect(e?.details).toMatchObject({ missing: ["call:job.submit"], plugin: "@acme/pack" });
+    expect(s.tables.installedOne("@acme/pack")).toMatchObject({ enabled: false, state: "disabled" });
+    // A manifest this host cannot read (a newer `manifestVersion`) is refused too.
+    writeFileSync(file, JSON.stringify({ ...manifest, manifestVersion: 2 }));
+    expect(await failure(s.h["plugin.enable"]({ id: "@acme/pack" }, as(CONSOLE)))).toMatchObject({ code: "PLUGIN_MANIFEST_INVALID" });
+    expect(s.tables.installedOne("@acme/pack")).toMatchObject({ enabled: false, state: "disabled" });
+    expect(s.rows().filter((r) => r.kind === "plugin.enable").map((r) => [r.kind, r.outcome, r.code])).toEqual([
+      ["plugin.enable", "failed", "PLUGIN_HOST_API"],
+      ["plugin.enable", "failed", "PLUGIN_MANIFEST_INVALID"],
+    ]);
+    // The same manifest without the unserved id enables.
+    writeFileSync(file, JSON.stringify({ ...manifest, requires: ["kind:captionStyles"] }));
+    expect((await run(s.h["plugin.enable"]({ id: "@acme/pack" }, as(CONSOLE)))).plugin).toMatchObject({ enabled: true, state: "active" });
+  });
+
+  test("any_validation_problem_refuses_an_enable_what_the_host_lacks_named_first", () => {
+    const report = (code: string, reason?: string) => ({ ok: false, errors: [{ code, message: code, details: reason === undefined ? {} : { reason } }] }) as unknown as ValidationReport;
+    // A newer key or `manifestVersion`, a bad `requires` id, an unreadable manifest, a damaged
+    // contribution file: every problem refuses, for content packs and code plugins alike.
+    for (const reason of ["schema", "manifestVersion", "featureId", "duplicateFeature", "utf8", "missing", "captionStyle", "fileMissing", "duplicateTemplate"]) {
+      expect(refusalOf(report("PLUGIN_MANIFEST_INVALID", reason))?.code).toBe("PLUGIN_MANIFEST_INVALID");
+    }
+    expect(refusalOf(report("MANIFEST_TOO_LARGE"))?.code).toBe("MANIFEST_TOO_LARGE");
+    // What this host lacks is the error named, whatever else is wrong.
+    const both = { ok: false, errors: [{ code: "PLUGIN_MANIFEST_INVALID", message: "x", details: { reason: "captionStyle" } }, { code: "PLUGIN_HOST_API", message: "y", details: { missing: ["call:job.submit"] } }] } as unknown as ValidationReport;
+    expect(refusalOf(both)?.code).toBe("PLUGIN_HOST_API");
+    expect(refusalOf({ ok: true } as ValidationReport)).toBeUndefined();
+  });
+
+  test("approve_checks_the_placed_manifest_against_this_host", async () => {
+    // #300: a plan made on another build (one that served what the pack requires) and approved
+    // here: the commit checks the placed manifest against this host and installs nothing.
+    let refuse = false;
+    const manifestCheck: ManifestCheck = (row) => (refuse ? Effect.fail(finError("PLUGIN_HOST_API", "this host lacks call:job.submit", { missing: ["call:job.submit"], plugin: row.id })) : Effect.void);
+    const s = await setup({ packages: ["@acme/pack@1.0.0"] }, { manifestCheck });
+    const before = snapshot();
+    const plan = (await run(s.life.plan({ id: "@acme/pack" }, CONSOLE))).plan;
+    refuse = true;
+    const e = await failure(s.life.install({ planId: plan.planId, digest: plan.digest }, CONSOLE));
+    expect(e).toMatchObject({ code: "PLUGIN_HOST_API", details: { missing: ["call:job.submit"] } });
+    expect(snapshot()).toEqual(before);
+    expect(storeDirs("@acme/pack")).toEqual([]);
+    // The plan is spent: approving it again is not found.
+    expect(await failure(s.life.install({ planId: plan.planId, digest: plan.digest }, CONSOLE))).toMatchObject({ code: "PLAN_EXPIRED", details: { reason: "missing" } });
   });
 
   test("remove_deletes_the_store_directory_and_refuses_bundled", async () => {
@@ -413,7 +481,7 @@ describe("updates", () => {
     expect(s.tables.grants("@acme/tool").sort()).toEqual(['{"origins":["https://api.example.org"],"perm":"net"}', '{"perm":"project:read"}']);
     expect(storeDirs("@acme/tool").map((d) => d.split("-")[0])).toEqual(["1.1.0"]);
     const update = s.rows().find((r) => r.kind === "plugin.update");
-    expect(update?.details).toMatchObject({ pluginId: "@acme/tool", version: "1.1.0", permissionsAdded: 1, thirdPartyCode: { accepted: true, confined: false } });
+    expect(update?.details).toMatchObject({ pluginId: "@acme/tool", version: "1.1.0", permissionsAdded: 1, thirdPartyCode: { accepted: true, confined: CONFINED } });
   });
 
   test("third_party_code_update_needs_acceptance_again", async () => {

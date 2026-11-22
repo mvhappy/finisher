@@ -171,6 +171,17 @@ pub struct RenderParams {
     /// The audio plan's hash over the range (`audio_plan_hash`), filled as `plan_samples` is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio_plan: Option<String>,
+    /// The hardware video encoders the export chooser took as qualified on this machine (6E
+    /// Task 31, OD4), each with its check; filled as `plan_samples` is (`start.job.extra.qualified`).
+    /// The worker opens no other hardware encoder (`render_encode::qualified_only`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub qualified: Vec<super::QualifiedEncoder>,
+    /// The video encoders the export chooser took as software (6E Task 31): the probe row's `hw`
+    /// was false (VideoToolbox gives a software session on a VM), so the worker opens them
+    /// without a check; filled as `qualified` is (`start.job.extra.software`). Absent (an older
+    /// host): the worker goes by each backend's own `hw()`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub software: Option<Vec<String>>,
 }
 
 /// The longest side a named timeline resolution may have.

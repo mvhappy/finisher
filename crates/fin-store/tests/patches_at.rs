@@ -58,7 +58,18 @@ fn asset() -> Op {
     .into()
 }
 
-fn insert(id: &str, at: i64) -> Op {
+/// `id` as `s` mints it (spec 4 §4.9.1): `a1` → `a1_<tag>`, the tag of `s`'s namespace or of
+/// the one its first claim takes.
+fn tg(s: &Store, id: &str) -> String {
+    let tag = s.namespace().map_or_else(
+        || fin_core::ids::device_tag(s.project_id(), s.server_id(), 0),
+        |(_, t)| t,
+    );
+    format!("{id}_{tag}")
+}
+
+/// A clip of `asset` (the store's tagged `a1`).
+fn insert(asset: &str, id: &str, at: i64) -> Op {
     fin_core::ItemInsert {
         id: id.into(),
         track: "t1".into(),
@@ -66,7 +77,7 @@ fn insert(id: &str, at: i64) -> Op {
         duration: secs(2),
         mode: fin_core::InsertMode::Ripple,
         body: fin_core::ItemBody::Clip {
-            asset: "a1".into(),
+            asset: asset.into(),
             source_in: secs(0),
             speed: secs(1),
         },
@@ -100,8 +111,14 @@ fn commit(s: &mut Store, branch: &str, id: &str, ops: Vec<Op>) {
 fn store(e: &Env) -> Store {
     let mut s = Store::create(&e.data, &e.dir, "Demo", secs(30), None).unwrap();
     commit(&mut s, MAIN, "m1", vec![asset()]);
+    let a1 = tg(&s, "a1");
     for (i, id) in ["$x", "$y", "$z"].iter().enumerate() {
-        commit(&mut s, MAIN, &format!("m{}", i + 2), vec![insert(id, 0)]);
+        commit(
+            &mut s,
+            MAIN,
+            &format!("m{}", i + 2),
+            vec![insert(&a1, id, 0)],
+        );
     }
     commit(&mut s, MAIN, "m5", vec![marker("intro")]);
     s.undo(HistoryReq {
@@ -150,7 +167,7 @@ fn page_is_between_consecutive_states() {
     let (_, page) = s.patches_page_at(MAIN, 0, ALL, ALL).unwrap();
     // A ripple insert at the start upserts the clips it shifted.
     let ids: Vec<&str> = page[3].upserts.iter().map(|u| u.id()).collect();
-    assert_eq!(ids, ["t1", "c1", "c2", "c3"]);
+    assert_eq!(ids, ["t1", &tg(&s, "c1"), &tg(&s, "c2"), &tg(&s, "c3")]);
     // The undo is an `undo` record that takes the marker out of the timeline again.
     let undo = &page[5];
     assert_eq!(
@@ -193,10 +210,11 @@ fn page_across_a_fork_reads_the_ancestors_records() {
         })
         .unwrap();
     let br = created.branch.id.clone();
-    commit(&mut s, &br, "f1", vec![insert("$f", 4)]);
+    let a1 = tg(&s, "a1");
+    commit(&mut s, &br, "f1", vec![insert(&a1, "$f", 4)]);
     commit(&mut s, &br, "f2", vec![marker("feature")]);
     // Main moves on; the branch does not see it.
-    commit(&mut s, MAIN, "m9", vec![insert("$late", 0)]);
+    commit(&mut s, MAIN, "m9", vec![insert(&a1, "$late", 0)]);
     let head = s.head(&br);
     let (_, page) = s.patches_page_at(&br, 0, ALL, ALL).unwrap();
     assert_eq!(page.len() as u64, head);
@@ -271,7 +289,7 @@ fn a_patch_over_4_mib_is_a_resync_record() {
     assert!(!page[2].resync);
     assert_eq!(
         page[2].upserts.iter().map(|u| u.id()).collect::<Vec<_>>(),
-        ["a2"]
+        [tg(&s, "a2")]
     );
 }
 
@@ -391,4 +409,188 @@ fn a_records_kind_is_its_ops_page_links() {
     assert!(kinds.contains(&Some(RecordKind::Undo)), "{kinds:?}");
     assert!(kinds.contains(&Some(RecordKind::Branch)), "{kinds:?}");
     assert!(kinds.contains(&None));
+}
+
+// A page starts from the previous page's end state (#366). Each test damages a row below that
+// state's rev after the first page: only a rebuild of the start state reads it.
+
+/// Sets a meta value of the store's database through a second connection.
+fn set_meta(s: &Store, key: &str, value: &str) {
+    let conn = Connection::open(s.db_path()).unwrap();
+    conn.execute(
+        "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
+        params![key, value],
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_page_starts_from_the_previous_pages_end() {
+    let e = env();
+    let s = store(&e);
+    let (_, rest) = s.patches_page_at(MAIN, 2, ALL, ALL).unwrap();
+    let (_, first) = s.patches_page_at(MAIN, 0, 2, ALL).unwrap();
+    assert_eq!(first.iter().map(|r| r.rev).collect::<Vec<_>>(), [1, 2]);
+    damage(&s, 1);
+    // The control: the store can no longer rebuild the state after rev 2.
+    assert!(s.project_at(MAIN, 2).is_err());
+    let (_, page) = s.patches_page_at(MAIN, 2, ALL, ALL).unwrap();
+    assert_eq!(page, rest);
+}
+
+#[test]
+fn an_end_state_is_used_once() {
+    let e = env();
+    let s = store(&e);
+    let (_, all) = s.patches_page_at(MAIN, 0, ALL, ALL).unwrap();
+    s.patches_page_at(MAIN, 0, 2, ALL).unwrap();
+    damage(&s, 1);
+    let (_, page) = s.patches_page_at(MAIN, 2, 1, ALL).unwrap();
+    assert_eq!(page, all[2..3]);
+    // Taken by that page: the same read again rebuilds the start state and meets the damage.
+    assert_damaged(&s, 2, 1, 1);
+    // The page that read it left its own end, at rev 3.
+    let (_, page) = s.patches_page_at(MAIN, 3, ALL, ALL).unwrap();
+    assert_eq!(page, all[3..]);
+}
+
+#[test]
+fn an_end_state_of_another_generation_is_not_used() {
+    let e = env();
+    let s = store(&e);
+    s.patches_page_at(MAIN, 0, 2, ALL).unwrap();
+    set_meta(&s, &format!("generation.{MAIN}"), "1");
+    let (generation, page) = s.patches_page_at(MAIN, 2, ALL, ALL).unwrap();
+    assert_eq!(generation.n, 1);
+    assert_page_matches(&s, MAIN, 2, &page);
+    s.patches_page_at(MAIN, 0, 2, ALL).unwrap();
+    set_meta(&s, &format!("generation.{MAIN}"), "2");
+    damage(&s, 1);
+    assert_damaged(&s, 2, ALL, 1);
+}
+
+#[test]
+fn an_end_state_whose_record_changed_is_not_used() {
+    let e = env();
+    let s = store(&e);
+    s.patches_page_at(MAIN, 0, 2, ALL).unwrap();
+    let conn = Connection::open(s.db_path()).unwrap();
+    let n = conn
+        .execute(
+            "UPDATE txs SET tx_hash = 'other' WHERE branch = ?1 AND seq = 2",
+            params![MAIN],
+        )
+        .unwrap();
+    assert_eq!(n, 1);
+    drop(conn);
+    damage(&s, 1);
+    assert_damaged(&s, 2, ALL, 1);
+}
+
+#[test]
+fn an_end_state_is_its_branchs_only() {
+    let e = env();
+    let mut s = store(&e);
+    let created = s
+        .create_branch(BranchCreate {
+            tx_id: "b1".into(),
+            author: "ann".into(),
+            name: Some("feature".into()),
+            from: MAIN.into(),
+            at: None,
+            dry_run: false,
+            args_hash: None,
+        })
+        .unwrap();
+    let br = created.branch.id.clone();
+    commit(&mut s, &br, "f1", vec![marker("feature")]);
+    let (_, rest) = s.patches_page_at(MAIN, 2, ALL, ALL).unwrap();
+    s.patches_page_at(MAIN, 0, 2, ALL).unwrap();
+    damage(&s, 1);
+    // The branch's records below its fork are main's, but main's end state is not the branch's.
+    let err = s.patches_page_at(&br, 2, ALL, ALL).unwrap_err();
+    let err = fin_core::CoreError::from(err);
+    assert_eq!(
+        (err.code.as_str(), &err.details["seq"]),
+        ("INVALID_FORMAT", &serde_json::json!(1))
+    );
+    // Main's page still has it.
+    let (_, page) = s.patches_page_at(MAIN, 2, ALL, ALL).unwrap();
+    assert_eq!(page, rest);
+}
+
+#[test]
+fn a_catch_up_cut_by_max_bytes_equals_one_page() {
+    let e = env();
+    let s = store(&e);
+    let (_, all) = s.patches_page_at(MAIN, 0, ALL, ALL).unwrap();
+    let (_, mut got) = s
+        .patches_page_at(MAIN, 0, ALL, json_len(&all[0]) + json_len(&all[1]))
+        .unwrap();
+    assert_eq!(got.len(), 2);
+    damage(&s, 1);
+    let mut pages = 1;
+    loop {
+        let after = got.last().unwrap().rev;
+        if after as usize == all.len() {
+            break;
+        }
+        let (_, page) = s
+            .patches_page_at(MAIN, after, ALL, json_len(&all[after as usize]))
+            .unwrap();
+        assert!(!page.is_empty(), "no record after {after}");
+        got.extend(page);
+        pages += 1;
+    }
+    assert!(pages >= 3, "{pages}");
+    assert_eq!(got, all);
+}
+
+#[test]
+fn a_head_the_store_cannot_catch_up_with_is_the_pages_error() {
+    let e = env();
+    let s = store(&e);
+    s.patches_page_at(MAIN, 0, 2, ALL).unwrap();
+    // The head row is replaced by one the store cannot read, as another writer's broken commit.
+    let conn = Connection::open(s.db_path()).unwrap();
+    conn.execute(
+        "UPDATE txs SET record_bytes = X'7B6E6F74206A736F6E', tx_hash = 'other' WHERE branch = ?1 AND seq = 6",
+        params![MAIN],
+    )
+    .unwrap();
+    drop(conn);
+    assert!(s.project_at(MAIN, 2).is_err());
+    let err = fin_core::CoreError::from(s.patches_page_at(MAIN, 2, 1, ALL).unwrap_err());
+    assert_eq!(
+        (err.code.as_str(), &err.details["seq"]),
+        ("INVALID_FORMAT", &serde_json::json!(6))
+    );
+}
+
+#[test]
+fn an_end_state_is_kept_across_a_snapshot() {
+    let e = env();
+    let s = store(&e);
+    // A snapshot row at rev 2 that holds the replay's state (a consistent store).
+    let at2 = s.project_at(MAIN, 2).unwrap();
+    let conn = Connection::open(s.db_path()).unwrap();
+    conn.execute(
+        "INSERT OR REPLACE INTO snapshots (branch, seq, json) VALUES (?1, 2, ?2)",
+        params![MAIN, serde_json::to_string(&at2).unwrap()],
+    )
+    .unwrap();
+    drop(conn);
+    let (_, rest) = s.patches_page_at(MAIN, 3, ALL, ALL).unwrap();
+    // Across it, ending at rev 3; then the rebuild of rev 3 would read row 3 (from the snapshot).
+    s.patches_page_at(MAIN, 1, 2, ALL).unwrap();
+    let conn = Connection::open(s.db_path()).unwrap();
+    conn.execute(
+        "UPDATE txs SET record_bytes = X'7B6E6F74206A736F6E' WHERE branch = ?1 AND seq = 3",
+        params![MAIN],
+    )
+    .unwrap();
+    drop(conn);
+    assert!(s.project_at(MAIN, 3).is_err());
+    let (_, page) = s.patches_page_at(MAIN, 3, ALL, ALL).unwrap();
+    assert_eq!(page, rest);
 }

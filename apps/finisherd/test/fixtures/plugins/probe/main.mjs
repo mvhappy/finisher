@@ -22,7 +22,10 @@ if (existsSync(HOOKS)) kinds.push({ kind: "plugin.hook", version: 1 });
 try {
   kinds = JSON.parse(readFileSync(new URL("./kinds.json", import.meta.url), "utf8"));
 } catch {}
-send({ t: "hello", minor: 0, role: "worker", family: "plugin", kinds, warm, pid: process.pid });
+// Plugin protocol 1.0 (arch D46): the host refuses a plugin hello without it.
+send({ t: "hello", minor: 0, role: "worker", family: "plugin", kinds, warm, pid: process.pid, plugin: { protocol: "1.0" } });
+/** The raw `start` line of the job running now (the `startLine` op answers it). */
+let startLine;
 const alive = setInterval(() => send({ t: "alive" }), 500);
 let served = 0;
 /** Open host calls by id (`call` → `reply`). */
@@ -94,6 +97,26 @@ async function run(job) {
       });
       return out;
     }
+    case "peek": {
+      // Reads each of `read` (another caller's files, sp8b Task 16): what each attempt gave.
+      const fs = await import("node:fs");
+      const value = {};
+      for (const p of v.read ?? []) value[p] = await attempt(() => fs.readFileSync(p));
+      return { kind: "data", value };
+    }
+    case "connect": {
+      // A TCP connection to `port` on loopback (sp8b Task 16): Node's permission model has no
+      // network control, so only the OS sandbox refuses it.
+      const net = await import("node:net");
+      return await new Promise((resolve) => {
+        const s = net.connect(v.port, "127.0.0.1");
+        s.on("connect", () => {
+          s.destroy();
+          resolve({ connected: true });
+        });
+        s.on("error", (e) => resolve({ connected: false, error: e.code }));
+      });
+    }
     case "calls": {
       // Each `{method, params}` in turn (after `pauseMs` from the one before); the replies.
       const out = [];
@@ -122,7 +145,10 @@ async function run(job) {
       if (v.waitFor) {
         const { existsSync } = await import("node:fs");
         const { join } = await import("node:path");
-        while (!existsSync(join(process.env.TMPDIR, v.waitFor))) await new Promise((r) => setTimeout(r, 20));
+        // The key's temp, the `tmp` handle's root (arch D46; in a Windows container `TMPDIR` is
+        // its `AC\Temp` below it, #444), else `TMPDIR`.
+        const dir = process.env.FIN_PLUGIN_ROOT_TMP ?? process.env.TMPDIR;
+        while (!existsSync(join(dir, v.waitFor))) await new Promise((r) => setTimeout(r, 20));
       }
       let rev = -1;
       if (v.read) rev = (await call("project.snapshot", {})).value?.rev ?? -2;
@@ -131,14 +157,18 @@ async function run(job) {
       if (v.fail) return { [FAIL]: JSON.parse(v.fail) };
       return JSON.parse((v.out ?? '{"kind":"data","value":null}').replaceAll("$REV", String(rev)));
     }
+    case "startLine":
+      // The `start` line as this process read it (arch D46: it holds no server-data path).
+      return { kind: "data", value: { line: startLine } };
     case "marker": {
       // Authority isolation (Task 18): what this caller's process sees of a marker in memory, in
-      // its temp directory (`TMPDIR`) and in its `pluginData` (`PluginContext.dirs.data`), then,
+      // its temp directory (`TMPDIR`) and in its `pluginData` (the `data` handle, listed in
+      // `PluginContext.handles`, its root `FIN_PLUGIN_ROOT_DATA`), then,
       // with `set`, stores `set` in all three. `say`: stderr lines first. No path is answered.
       const { existsSync, readFileSync, writeFileSync } = await import("node:fs");
       const { join } = await import("node:path");
       for (const l of v.say ?? []) process.stderr.write(`${l}\n`);
-      const data = job.extra?.dirs?.data;
+      const data = job.extra?.handles?.data === undefined ? undefined : process.env.FIN_PLUGIN_ROOT_DATA;
       const files = { tmp: join(process.env.TMPDIR, "marker"), ...(data === undefined ? {} : { data: join(data, "marker") }) };
       const read = (f) => (f !== undefined && existsSync(f) ? readFileSync(f, "utf8") : null);
       const seen = { pid: process.pid, memory: memoryMarker ?? null, tmp: read(files.tmp), data: read(files.data), hasData: data !== undefined };
@@ -182,6 +212,7 @@ rl.on("line", async (line) => {
     return;
   }
   if (m.t !== "start") return;
+  startLine = line;
   const value = await run(m.job);
   if (value?.[FAIL] !== undefined) send({ t: "error", job: m.job.id, error: value[FAIL] });
   else send({ t: "result", job: m.job.id, value });

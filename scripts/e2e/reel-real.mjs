@@ -9,6 +9,7 @@ import { isDeepStrictEqual } from "node:util";
 import { assertEqual, fin, log, startServer, stopServer, waitFor } from "./lib.mjs";
 import { TEST_NATIVE_DIR } from "./fixture.mjs";
 import { checkGolden, engineProblem, frameGolden } from "./reel-lib.mjs";
+import { untag } from "./ids.mjs";
 
 /** One caption block per script: Latin (the face), then Arabic, CJK and emoji (fallbacks). */
 export const REAL_WORDS = [
@@ -68,9 +69,11 @@ export async function realFonts(tmp) {
   try {
     const f = (args) => fin(sd, project, args);
     fin(sd, tmp, ["project", "create", project, "--name", "Reel real fonts"]);
-    f(["track", "add", "--kind", "caption"]);
+    // This server mints with its own device tag: take the track id from its output.
+    const track = f(["track", "add", "--kind", "caption"]).bindings.$track;
+    assertEqual(untag(track), "t3_<tag>", "caption track id");
     writeFileSync(join(project, "words.json"), JSON.stringify(REAL_WORDS));
-    const imported = f(["caption", "import", "--track", "t3", "--words", "words.json", "--style", "preset:bold"]);
+    const imported = f(["caption", "import", "--track", track, "--words", "words.json", "--style", "preset:bold"]);
     assertEqual(imported.resolved.fonts.planned.map((p) => [p.key, p.source.entry]), REAL_PINS, "real pins");
     // Every catalog file is listed; a pinned one names its keys on the row of its style (Inter's
     // variable file serves 400 and 700 from one file).

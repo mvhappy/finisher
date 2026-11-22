@@ -32,11 +32,13 @@ import { registerChain } from "../control/migrations.ts";
 import { reviews0001 } from "../control/migrations/reviews/0001.ts";
 import { reviews0002 } from "../control/migrations/reviews/0002.ts";
 import { reviews0003 } from "../control/migrations/reviews/0003.ts";
+import { reviews0004 } from "../control/migrations/reviews/0004.ts";
 import { ulid } from "../control/ulid.ts";
 import { finError } from "../errors.ts";
 
-// 0003's author items would be whole-branch items to a format-2 reader (#307): it must not read them.
-registerChain("reviews", [reviews0001, reviews0002, reviews0003], { formatVersion: 3, minReaderVersion: 3 });
+// 0003's author items would be whole-branch items to a format-2 reader (#307): it must not read
+// them. 0004's internal `sourceArchived` (#367) is ignored by a format-3 reader: it stays a reader.
+registerChain("reviews", [reviews0001, reviews0002, reviews0003, reviews0004], { formatVersion: 4, minReaderVersion: 3 });
 
 /** A new item. `snapshot` is a `branchReview`'s; `subject` a conflict list or `{pluginId}`. */
 export interface NewItem {
@@ -299,20 +301,13 @@ export class ReviewStore {
   }
 
   /**
-   * Records `dropTxs`, drop records the review wrote before a later one of the same call was
-   * refused (#355 round 2), as a `decided` event deciding nothing, so `reviewDrops` counts them
-   * as the review's own. The item is unchanged.
-   */
-  recordOwnDrops(id: string, by: string, dropTxs: ReadonlyArray<string>): void {
-    this.#event(id, "decided", by, { accepted: 0, rejected: 0, pending: 0, dropTxs: [...dropTxs], reason: "partialDrops" });
-  }
-
-  /**
    * Moves an item to `state` (an open one to any state; `open` ↔ `changesRequested`; a closed
    * one is `REVIEW_CLOSED`). `extra.snapshot` replaces the snapshot (a refresh); `extra.mergeId`
-   * records a merge. A terminal state stamps `closedAt` and `closedBy`.
+   * records a merge; `extra.dropTxs`, the drop records a rejection wrote, joins a terminal
+   * state's event (#375), so `reviewDrops` counts them as the review's own. A terminal state
+   * stamps `closedAt` and `closedBy`.
    */
-  setState(id: string, state: ReviewState, by: string, extra: { readonly mergeId?: string; readonly snapshot?: Snapshot } = {}): ReviewItem {
+  setState(id: string, state: ReviewState, by: string, extra: { readonly mergeId?: string; readonly snapshot?: Snapshot; readonly dropTxs?: ReadonlyArray<string> } = {}): ReviewItem {
     this.#store.tx(() => {
       const item = this.#writable(id);
       const now = this.#clock();
@@ -322,7 +317,8 @@ export class ReviewStore {
       ).run(state, now, terminal ? now : null, terminal ? by : null, extra.mergeId ?? null, extra.snapshot === undefined ? null : json(extra.snapshot), id);
       const kind: ReviewEventKind =
         state === "merged" ? "merged" : state === "changesRequested" ? "changesRequested" : state === "superseded" ? "superseded" : terminal ? "closed" : item.state === "changesRequested" ? "reopened" : "refreshed";
-      this.#event(id, kind, by, terminal ? { state } : {});
+      const own = extra.dropTxs === undefined || extra.dropTxs.length === 0 ? {} : { dropTxs: [...extra.dropTxs] };
+      this.#event(id, kind, by, terminal ? { state, ...own } : {});
     });
     return this.#changed(id);
   }
@@ -358,6 +354,21 @@ export class ReviewStore {
       return "adopted";
     });
     return found === "adopted" ? this.#changed(id) : found;
+  }
+
+  /**
+   * The source was archived (#367, reviews 0004): its `merged` `branchReview` items (or only
+   * `itemId`) are marked `sourceArchived`, internal (no event, not published, `updatedAt` unchanged).
+   */
+  markSourceArchived(projectId: string, source: string, itemId?: string): void {
+    const sql = "UPDATE reviews SET sourceArchived = 1 WHERE projectId = ? AND kind = 'branchReview' AND source = ? AND state = 'merged'";
+    if (itemId === undefined) this.#stmt(sql).run(projectId, source);
+    else this.#stmt(`${sql} AND id = ?`).run(projectId, source, itemId);
+  }
+
+  /** Whether the item is marked `sourceArchived` (`markSourceArchived`); false for an unknown one. */
+  sourceArchived(id: string): boolean {
+    return (this.#stmt("SELECT sourceArchived FROM reviews WHERE id = ?").get(id) as { sourceArchived: number } | undefined)?.sourceArchived === 1;
   }
 
   /** Replaces an open item's `subject` (a `mergeConflict`'s conflict list) and touches it. */

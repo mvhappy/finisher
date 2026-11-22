@@ -333,17 +333,18 @@ fn result_then_immediate_exit_is_success() {
     let mut done = 0;
     while done < runs {
         let n = batch.min(runs - done);
-        let procs: Vec<ProcId> = (0..n)
+        let procs: Vec<(GroupId, ProcId)> = (0..n)
             .map(|_| {
                 let g = h.group();
-                h.worker(g)
+                (g, h.worker(g))
             })
             .collect();
-        for &p in &procs {
-            h.hello(p);
+        let mut pids = Vec::new();
+        for &(_, p) in &procs {
+            pids.push(h.hello(p).pid);
             h.start(p, "test.exitAfterResult", json!({}));
         }
-        for &p in &procs {
+        for &(_, p) in &procs {
             match h.next_of(p) {
                 HostEvent::Message {
                     msg: WorkerMsg::Result { .. },
@@ -359,6 +360,24 @@ fn result_then_immediate_exit_is_success() {
             );
             done += 1;
         }
+        // Each group closed once empty, as finisherd closes a job's (#381): a leader stays a
+        // zombie with its waiter thread until its group is closed (Decision 17), so 1000 groups
+        // left open held ~2000 tasks of the user's `RLIMIT_NPROC`, shared by every process of
+        // the user, and a spawn failed with EAGAIN on a busy host. A batch is reaped before
+        // the next starts.
+        for &(g, _) in &procs {
+            h.group_empty(g);
+            h.host.close_group(g);
+        }
+        #[cfg(unix)]
+        for pid in &pids {
+            assert!(
+                wait_reaped(*pid),
+                "run {done}: pid {pid} not reaped after close_group"
+            );
+        }
+        #[cfg(not(unix))]
+        let _ = pids;
     }
 }
 

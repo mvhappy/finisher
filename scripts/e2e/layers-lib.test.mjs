@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { crc32, inflateSync } from "node:zlib";
+import { crc32, deflateSync, inflateSync } from "node:zlib";
 import { gradeCube, pngBytes, templateLottie, zipBytes, zlibStored } from "./layers-lib.mjs";
 import { readPng } from "./look-lib.mjs";
 
@@ -19,6 +19,43 @@ test("a PNG written here reads back pixel for pixel", () => {
     const { width, height, rgba } = readPng(path);
     assert.deepEqual([width, height], [5, 3]);
     for (let y = 0; y < 3; y++) for (let x = 0; x < 5; x++) assert.deepEqual([...rgba.subarray((y * 5 + x) * 4, (y * 5 + x) * 4 + 4)], px(x, y));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/** An 8-bit PNG of colour type `colour` (2 or 6) from filtered rows `[filter, ...bytes]`. */
+function filteredPng(width, height, colour, rows) {
+  const chunk = (type, data) => {
+    const head = Buffer.alloc(8);
+    head.writeUInt32BE(data.length, 0);
+    head.write(type, 4, "latin1");
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])) >>> 0, 0);
+    return Buffer.concat([head, data, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr.set([8, colour, 0, 0, 0], 8);
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  return Buffer.concat([sig, chunk("IHDR", ihdr), chunk("IDAT", deflateSync(Buffer.from(rows.flat()))), chunk("IEND", Buffer.alloc(0))]);
+}
+
+test("an opaque frame written as RGB reads as the same RGBA pixels (#362)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "look-lib-"));
+  try {
+    // 2 × 2: row 0 unfiltered, row 1 Sub (each byte minus the one 3 bytes left, mod 256).
+    const px = [[10, 20, 30], [200, 100, 50], [7, 8, 9], [1, 255, 128]];
+    const rgb = [[0, ...px[0], ...px[1]], [1, ...px[2], ...px[3].map((v, i) => (v - px[2][i] + 256) % 256)]];
+    const rgba = [[0, ...px[0], 255, ...px[1], 255], [0, ...px[2], 255, ...px[3], 255]];
+    writeFileSync(join(dir, "rgb.png"), filteredPng(2, 2, 2, rgb));
+    writeFileSync(join(dir, "rgba.png"), filteredPng(2, 2, 6, rgba));
+    const a = readPng(join(dir, "rgb.png"));
+    const b = readPng(join(dir, "rgba.png"));
+    assert.deepEqual([a.width, a.height], [2, 2]);
+    assert.deepEqual([...a.rgba], [...b.rgba]);
+    assert.deepEqual([...a.rgba], px.flatMap((p) => [...p, 255]));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

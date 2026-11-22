@@ -2,9 +2,10 @@
 //! decision D5; plugins first-class spec §3.14).
 //!
 //! The model's closed enums (asset kinds, item kinds, blend modes, interpolations, …) gain
-//! values as the model schema moves on, and each schema bump takes a host-API minor
-//! (`fin_plugin_api::contribution::MODEL_SCHEMAS`). A plugin built against schema N may run on a
-//! host serving N+1, so a snapshot can carry a value this build's fin-core cannot decode.
+//! values as the model schema moves on; a bump that adds an op or a member a plugin may need adds
+//! a `model:` feature id, never a host-API minor (arch D39, #300). A plugin built against schema
+//! N may run on a host serving N+1, so a snapshot can carry a value this build's fin-core cannot
+//! decode.
 //!
 //! Such a snapshot is read by **whole model entities**: each timeline, track, item, asset, bin
 //! and caption style is decoded on its own, innermost first, and one that does not decode is set

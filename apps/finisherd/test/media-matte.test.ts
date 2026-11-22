@@ -137,7 +137,8 @@ async function project(serverData: string, journal = false) {
   engines.push(engine);
   const p = JSON.parse(await probe(media)) as { fingerprint: string; duration: string; video: unknown };
   const op = { op: "asset.add", id: "$a1", path: media, kind: "media", fingerprint: p.fingerprint, duration: p.duration, video: p.video };
-  await engine.commit(JSON.stringify({ txId: "t0", author: "test", branch: "main", baseRev: 0, schemaVersion: 7, ops: [op] }));
+  const added = JSON.parse(await engine.commit(JSON.stringify({ txId: "t0", author: "test", branch: "main", baseRev: 0, schemaVersion: 7, ops: [op] }))) as { bindings: Record<string, string> };
+  const source = added.bindings.$a1!;
   const on = <A>(f: () => Promise<string | null>) => Effect.tryPromise({ try: async () => JSON.parse((await f()) ?? "null") as A, catch: toFinError });
   const registry = {
     ensure: () => Effect.void,
@@ -149,7 +150,7 @@ async function project(serverData: string, journal = false) {
     txGet: (_: string, txId: string) => on<never>(() => engine.txGet(txId)),
     branches: (_: string, all: boolean) => on<BranchView[]>(() => engine.branches(all)).pipe(Effect.map((branches) => ({ branches }))),
   };
-  return { engine, dir, registry, projectId: engine.projectId };
+  return { engine, dir, registry, projectId: engine.projectId, source };
 }
 
 /** Adds `file` to `p` as another video source on main; its asset id. */
@@ -169,7 +170,7 @@ async function setup(opts: { serverData?: string; journal?: boolean; commit?: (p
   const st = matteStagings(t.engine, serverData);
   stagings.push(st);
   const deps = { registry: p.registry, engine: opts.engine?.(t.engine) ?? t.engine, stagings: st };
-  const encode = (txId: string, hasProducer = true, meta: CallMeta = caller(), author = "test", branch = "main", source = "a1") =>
+  const encode = (txId: string, hasProducer = true, meta: CallMeta = caller(), author = "test", branch = "main", source = p.source) =>
     Effect.runPromise(matteEncode(deps as never, OWNER, meta, { projectId: p.projectId, source, branch, txId, author }, hasProducer));
   return { p, t, serverData, encode };
 }
@@ -269,7 +270,7 @@ describe("the job", () => {
     type Req = { branch?: string; author?: string; source?: string };
     const pair = async (txId: string, reqs: [Req, Req]) => {
       submitted = 0;
-      return Promise.allSettled(reqs.map((r) => encode(txId, true, caller(), r.author ?? "test", r.branch ?? "main", r.source ?? "a1")));
+      return Promise.allSettled(reqs.map((r) => encode(txId, true, caller(), r.author ?? "test", r.branch ?? "main", r.source ?? p.source)));
     };
     /** One fulfilled, one refused; the refusal's details and the winner's answer. */
     const split = async (txId: string, reqs: [Req, Req]) => {
@@ -289,7 +290,7 @@ describe("the job", () => {
     expect(b).toEqual(a);
     expect(mattesOf("txw1"), "the same scope shares the running job").toHaveLength(1);
     const logged = JSON.parse((await p.engine.txGet("txw1")) ?? "null") as { tx: { argsHash?: string } };
-    expect(logged.tx.argsHash, "the commit carries the command's args hash").toBe(matteArgsHash("a1"));
+    expect(logged.tx.argsHash, "the commit carries the command's args hash").toBe(matteArgsHash(p.source));
 
     const names = ["main", feature];
     const br = await split("txw2", [{}, { branch: feature }]);
@@ -331,7 +332,7 @@ describe("the job", () => {
     expect(readdirSync(staged)).toEqual(["alpha-000000.bin", "alpha-000001.bin"]);
     const last = join(staged, "alpha-000001.bin");
     truncateSync(last, statSync(last).size - 5);
-    const v = await t.runJob(MEDIA_MATTE_ENCODE, params({ projectId: p.projectId, width: 160, height: 90, producer: produced.id, txId: "txm4", branch: "main" }), { project: p.projectId, host: host() });
+    const v = await t.runJob(MEDIA_MATTE_ENCODE, params({ projectId: p.projectId, source: p.source, width: 160, height: 90, producer: produced.id, txId: "txm4", branch: "main" }), { project: p.projectId, host: host() });
     expect(v.state).toBe("failed");
     // Named as staged (it never reached `in/`), with its producer (review O2).
     expect(v.error).toMatchObject({ code: "SHM_REFUSED", details: { reason: "truncated", file: "staged/alpha-000001.bin", producer: produced.id } });
@@ -347,7 +348,7 @@ describe("the job", () => {
     // A valid staging beside the mattes' folder, named through `..`.
     const outside = join(serverData, "media", "outside");
     renameSync(matteStaging(serverData, produced.id), outside);
-    const v = await t.runJob(MEDIA_MATTE_ENCODE, params({ projectId: p.projectId, width: 160, height: 90, producer: "../outside", txId: "txm5", branch: "main" }), { project: p.projectId });
+    const v = await t.runJob(MEDIA_MATTE_ENCODE, params({ projectId: p.projectId, source: p.source, width: 160, height: 90, producer: "../outside", txId: "txm5", branch: "main" }), { project: p.projectId });
     expect(v.state).toBe("failed");
     expect(v.error).toMatchObject({ code: "JOB_PARAMS_INVALID", details: { field: "producer" } });
     expect(readdirSync(outside)).toEqual(["alpha-000000.bin", "alpha-000001.bin"]);
@@ -363,7 +364,7 @@ async function hook(opts: { txId: string; host?: unknown; out?: string; p?: Proj
   const out = opts.out ?? media;
   const kind = mediaMatteEncodeKind({ serverData, projects: { ...p.registry, ...opts.projects }, credentials: opts.credentials ?? LIVE } as MatteKindDeps);
   const ctx = {
-    job: { id: opts.job ?? "jm1", params: params({ projectId: p.projectId, width: 160, height: 90, txId: opts.txId, branch: opts.branch ?? "main", ...(opts.source === undefined ? {} : { source: opts.source }), ...(opts.author === undefined ? {} : { author: opts.author }) }) },
+    job: { id: opts.job ?? "jm1", params: params({ projectId: p.projectId, source: opts.source ?? p.source, width: 160, height: 90, txId: opts.txId, branch: opts.branch ?? "main", ...(opts.author === undefined ? {} : { author: opts.author }) }) },
     attempt: 1,
     host: opts.host === undefined ? host() : opts.host,
     open: opts.open ?? (() => open(out, "r")),

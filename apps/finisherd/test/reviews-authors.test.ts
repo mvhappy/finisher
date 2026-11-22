@@ -77,8 +77,10 @@ interface Fixture {
   restarted(): Reviews;
   /** The shared branch's id (`shared`, made by A's session credential). */
   readonly shared: string;
+  /** The asset `main` holds, as minted (ids carry the device tag). */
+  readonly asset: string;
   /** A commit on `branch` by `author`: an asset, or `ops`. */
-  commitAs(author: string, txId: string, ops?: unknown[], branch?: string): Promise<void>;
+  commitAs(author: string, txId: string, ops?: unknown[], branch?: string): Promise<CommittedTx>;
 }
 
 /** A project whose `main` holds an asset and whose `shared` branch A's session made. */
@@ -88,17 +90,18 @@ async function fixture(wrap: (e: ReviewEngine, raw: Engine) => ReviewEngine = (x
   mkdirSync(join(root, "control"));
   const e = await Engine.create(join(root, "sd"), join(root, "p"), "Demo", "30");
   engines.push(e);
-  await e.commit(JSON.stringify({ txId: "m0", author: "u", branch: "main", baseRev: 0, schemaVersion: 2, ops: [addAsset()] }));
+  const m0 = JSON.parse(await e.commit(JSON.stringify({ txId: "m0", author: "u", branch: "main", baseRev: 0, schemaVersion: 2, ops: [addAsset()] }))) as CommittedTx;
+  const assetId = m0.bindings["$a"]!;
   const created = JSON.parse(await e.branchCreate(JSON.stringify({ txId: "b-shared", author: A, name: "shared", from: "main" }))) as { branch: BranchView };
   const shared = created.branch.id;
   const commitAs = async (author: string, txId: string, ops: unknown[] = [asset(txId)], branch = shared) => {
-    await e.commit(JSON.stringify({ txId, author, branch, baseRev: await e.head(branch), schemaVersion: 2, ops }));
+    return JSON.parse(await e.commit(JSON.stringify({ txId, author, branch, baseRev: await e.head(branch), schemaVersion: 2, ops }))) as CommittedTx;
   };
   const control = openControlStore(join(root, "control"), { serverId: "sid-1", checkpoint: false });
   controls.push(control);
   const reviews = makeReviews(control, { engine: wrap(engineOf(e), e), ...(clock === undefined ? {} : { clock }) });
   const restarted = () => makeReviews(control, { engine: wrap(engineOf(e), e) });
-  return { e, reviews, w: reviews.workflow, shared, commitAs, restarted };
+  return { e, reviews, w: reviews.workflow, shared, asset: assetId, commitAs, restarted };
 }
 
 /** A person (`local`). */
@@ -216,8 +219,8 @@ describe("per-author items", () => {
 
   test("get: another author's records are excluded, a dependency on one dependsOnSkipped; decide on one is notInSnapshot", async () => {
     const f = await fixture();
-    await f.commitAs(A, "a1", [{ op: "clip.insert", id: "$c", track: "t1", at: "0", asset: "a1", sourceIn: "0", duration: "5" }]);
-    await f.commitAs(B, "b1", [{ op: "clip.delete", clip: "c1" }]);
+    const inserted = await f.commitAs(A, "a1", [{ op: "clip.insert", id: "$c", track: "t1", at: "0", asset: f.asset, sourceIn: "0", duration: "5" }]);
+    await f.commitAs(B, "b1", [{ op: "clip.delete", clip: inserted.bindings["$c"] }]);
     await f.commitAs(A, "a2");
     const a = (await request(f, session(A, f.shared))).item;
     const b = (await request(f, session(B, f.shared))).item;
@@ -518,7 +521,7 @@ describe("archive at the last writer's end (#352)", () => {
     f.w.bindWriters(() => []);
     const observed: Array<string | undefined> = [];
     const observe = f.w.observeArchived.bind(f.w);
-    f.w.observeArchived = (p, b, by) => (observed.push(by), observe(p, b, by));
+    f.w.observeArchived = (p, b, by, confirmed) => (observed.push(by), observe(p, b, by, confirmed));
     /** Gate `k`: resolves `reached` when it is hit, holds the call until `release` (`"fail"` fails it). */
     const pause = (k: keyof Gates) => {
       let reached!: () => void;
@@ -535,7 +538,9 @@ describe("archive at the last writer's end (#352)", () => {
 
   test("a commit to the root after the end's plan: fin-store refuses the archive (headMoved), nothing to undo", async () => {
     const { f, gates, observed } = await gated();
-    gates.afterPlan = () => f.commitAs(A, "a2");
+    gates.afterPlan = async () => {
+      await f.commitAs(A, "a2");
+    };
     expect(await end(f)).toBe(false);
     expect(await state(f, f.shared)).not.toBe("archived");
     expect(await branchSets(f)).toEqual([]);
@@ -640,19 +645,25 @@ describe("archive at the last writer's end (#352)", () => {
     expect(f.w.marks.held(P, f.shared)).toBe(false);
   });
 
-  test("a failed or interrupted request releases its mark: a later end archives", async () => {
+  test("a failed or interrupted request releases its mark: the root's sweep then archives it (#367)", async () => {
+    const swept = async (f: Fixture) => {
+      await f.w.sweeps.settled();
+      expect(f.w.marks.held(P, f.shared)).toBe(false);
+      expect(await state(f, f.shared)).toBe("archived");
+      const merged = f.reviews.store.list(P, { state: "merged" })[0]!;
+      expect(await branchSets(f)).toEqual([[`${merged.id}.sweep.archive`, "system:finisherd"]]);
+    };
     const failed = await gated();
     failed.gates.beforePlan = async () => "fail";
     expect((await fail(failed.f.w.request(person, { projectId: P, source: failed.f.shared, title: "Please look" }))).message).toBe("gated beforePlan");
-    expect(await end(failed.f)).toBe(true);
+    await swept(failed.f);
     const cut = await gated();
     const gate = cut.pause("beforePlan");
     const fiber = Effect.runFork(cut.f.w.request(person, { projectId: P, source: cut.f.shared, title: "Please look" }));
     await gate.reached;
     expect(cut.f.w.marks.held(P, cut.f.shared)).toBe(true);
     await Effect.runPromise(Fiber.interrupt(fiber));
-    expect(cut.f.w.marks.held(P, cut.f.shared)).toBe(false);
-    expect(await end(cut.f)).toBe(true);
+    await swept(cut.f);
   });
 
   test("two ends that both pass the plan before either writes archive it once", async () => {
@@ -690,7 +701,7 @@ describe("archive at the last writer's end (#352)", () => {
     f.w.bindWriters(() => []);
     const observed: Array<string | undefined> = [];
     const observe = f.w.observeArchived.bind(f.w);
-    f.w.observeArchived = (p, b, by) => (observed.push(by), observe(p, b, by));
+    f.w.observeArchived = (p, b, by, confirmed) => (observed.push(by), observe(p, b, by, confirmed));
     expect(await run(f.w.archiveFinished(P, f.shared, SA))).toBe(false);
     expect(observed).toEqual([]);
     expect(await branchSets(f)).toEqual([["ann-archive", "ann"]]);
@@ -949,7 +960,7 @@ describe("a decision whose final read cannot be planned (#307 review)", () => {
             ),
       write: (p, op, payload, meta) => {
         // From the drop on, the source keeps moving.
-        if (op === "drop") (drops++, (moves = Number.POSITIVE_INFINITY));
+        if (op === "dropMany") (drops++, (moves = Number.POSITIVE_INFINITY));
         return engine.write(p, op, payload, meta);
       },
     }));
@@ -1306,8 +1317,11 @@ describe("adoption races (#354 review)", () => {
     const g1 = pause();
     const g2 = pause();
     const first = run(f.w.request(a, { projectId: P, source: f.shared, title: "t" }));
+    // The gates go to the plans in the order they are reached, so the second request starts
+    // once the first holds `g1` (#380: started together, either could reach its plan first).
+    await g1.reached;
     const second = run(f.w.request(a, { projectId: P, source: f.shared, title: "t" }));
-    await Promise.all([g1.reached, g2.reached]);
+    await g2.reached;
     g1.release();
     const made = await first;
     expect(made).toMatchObject({ existing: false, item: { author: A } });

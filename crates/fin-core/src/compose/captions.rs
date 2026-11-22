@@ -25,29 +25,33 @@ pub fn caption_import(
     words: &[Word],
     style: &str,
 ) -> Result<Composed, CoreError> {
-    track_index(project, track)?;
-    let drafts = blocks(words, find_style(project, style)?)?;
-    let mut ops = Vec::with_capacity(drafts.len());
-    for (n, b) in drafts.into_iter().enumerate() {
-        ops.push(
-            ItemInsert {
-                id: format!("$cap{}", n + 1),
-                track: track.to_string(),
-                at: at.checked_add(b.start)?,
-                duration: b.end.checked_sub(b.start)?,
-                mode: InsertMode::Overwrite,
-                body: ItemBody::Caption {
-                    block: CaptionBlock {
-                        words: b.words,
-                        style: style.to_string(),
-                        overrides: Default::default(),
-                        source: None,
+    // A literal naming nothing gets `didYouMean` (spec 4 §4.9.1).
+    let run = || -> Result<Composed, CoreError> {
+        track_index(project, track)?;
+        let drafts = blocks(words, find_style(project, style)?)?;
+        let mut ops = Vec::with_capacity(drafts.len());
+        for (n, b) in drafts.into_iter().enumerate() {
+            ops.push(
+                ItemInsert {
+                    id: format!("$cap{}", n + 1),
+                    track: track.to_string(),
+                    at: at.checked_add(b.start)?,
+                    duration: b.end.checked_sub(b.start)?,
+                    mode: InsertMode::Overwrite,
+                    body: ItemBody::Caption {
+                        block: CaptionBlock {
+                            words: b.words,
+                            style: style.to_string(),
+                            overrides: Default::default(),
+                            source: None,
+                        },
                     },
-                },
-            }
-            .into(),
-        );
-    }
-    let echo = json!({ "mode": "overwrite", "style": style, "blocks": ops.len() });
-    Ok(Composed { ops, echo })
+                }
+                .into(),
+            );
+        }
+        let echo = json!({ "mode": "overwrite", "style": style, "blocks": ops.len() });
+        Ok(Composed { ops, echo })
+    };
+    run().map_err(|e| crate::apply::hint_not_found(e, project))
 }

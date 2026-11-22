@@ -128,13 +128,16 @@ pub fn worker_container(family: &str) -> Result<String, String> {
     bounded(format!("finisher-worker-{family}"), MAX_CONTAINER_NAME)
 }
 
-/// The container of one plugin in one project: its store directory and its per-project data
-/// directory (absent: the plugin keeps no project data, and one container serves it).
-pub fn plugin_container(store_dir: &Path, plugin_data: Option<&Path>) -> String {
+/// The container of one plugin in one project: its store directory and its per-holder data
+/// directory with its access (absent: the plugin keeps no data, and one container serves it).
+/// The access is part of the name (#444 review): the data directory's grant to a container is
+/// static, so a read launch must never run as the container a read-write one was granted to.
+pub fn plugin_container(store_dir: &Path, plugin_data: Option<(&Path, bool)>) -> String {
     let mut key = store_dir.to_string_lossy().to_lowercase();
     key.push('\0');
-    if let Some(d) = plugin_data {
+    if let Some((d, write)) = plugin_data {
         key.push_str(&d.to_string_lossy().to_lowercase());
+        key.push_str(if write { "\0rw" } else { "\0ro" });
     }
     format!("finisher-plugin-{}", short_hash(key.as_bytes(), 24))
 }
@@ -203,9 +206,16 @@ mod tests {
             project_container(Path::new("c:\\projects\\a")),
             "paths compare without case"
         );
+        let d = Path::new("C:\\d");
+        let s = Path::new("C:\\s\\p");
         assert_ne!(
-            plugin_container(Path::new("C:\\s\\p"), None),
-            plugin_container(Path::new("C:\\s\\p"), Some(Path::new("C:\\d")))
+            plugin_container(s, None),
+            plugin_container(s, Some((d, false)))
+        );
+        assert_ne!(
+            plugin_container(s, Some((d, false))),
+            plugin_container(s, Some((d, true))),
+            "a read launch never runs as the read-write one's container"
         );
     }
 }

@@ -43,6 +43,23 @@ test("a widened allow-list fails", () => {
   }
 });
 
+test("a widened probe list fails, and so does a probe method in the session list", () => {
+  // Task 9S: `command/exec` is the probe's alone; `PROBE_METHODS` is exactly the generator's.
+  for (const [edit, want] of [
+    [(t) => t.replace('new Set<P.ClientMethod>(["command/exec"])', 'new Set<P.ClientMethod>(["command/exec", "command/exec/write"])'), "PROBE_METHODS (command/exec, command/exec/write)"],
+    [(t) => t.replace('"initialize",', '"initialize",\n  "command/exec",'), "command/exec is in both"],
+    [(t) => t.replace('export const PROBE_METHODS', 'export const PROBE_METHOD_LIST'), "has no PROBE_METHODS list"],
+  ]) {
+    const tmp = copyRoot([RPC, edit]);
+    try {
+      const f = findings(tmp);
+      assert.ok(f.some((x) => x.startsWith("CODEX_PROTOCOL_METHODS") && x.includes(want)), f.join("\n"));
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+});
+
 test("an edited generated file fails", () => {
   const tmp = copyRoot([OUT, (t) => t.replace('openEnum(["completed", "interrupted", "failed", "inProgress"])', 'Schema.Literals(["completed", "interrupted", "failed", "inProgress"])')]);
   try {

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { childResults, children, script } from "./sandbox.mjs";
 
-const kids = children({ serverData: "/s d", project: "/p's", outside: "/o.txt", track: "t3" });
+const kids = children({ serverData: "/s d", project: "/p's", outside: "/o.txt", ids: "/p's/e2e-ids.sh" });
 
 test("each child is one sandboxed spawn, then the turn ends", () => {
   const [s] = script(kids);
@@ -15,7 +15,8 @@ test("each child is one sandboxed spawn, then the turn ends", () => {
 test("paths are quoted for the shell", () => {
   assert.match(kids.key, /^cat '\/s d\/auth\/local\.key'$/);
   assert.match(kids.project, /'\/p'\\''s\/planted\.txt'$/);
-  assert.match(kids.hosts, /--track t3 --words \/etc\/hosts/);
+  assert.match(kids.hosts, /--track "\$\(\. '\/p'\\''s\/e2e-ids\.sh'; echo "\$TRACK"\)" --words \/etc\/hosts/);
+  assert.match(kids.trim, / item trim "\$\(\. '\/p'\\''s\/e2e-ids\.sh'; echo "\$CLIP"\)" --end -0\.5s$/);
 });
 
 test("child notices are matched to their children, and a missing one fails", () => {

@@ -29,8 +29,8 @@ export const READ_COLUMNS = {
   approvals: ["id", "sessionId", "kind", "status", "decision", "by", "requestedAt"],
 } as const satisfies Record<string, readonly string[]>;
 
-/** The node kinds the metrics count: model calls, tool calls and results, errors. */
-export const READ_NODE_KINDS = ["usage", "toolCall", "toolResult", "error"] as const;
+/** The node kinds the metrics count: model calls, tool calls and results, errors, and the plan-limit notice. */
+export const READ_NODE_KINDS = ["usage", "toolCall", "toolResult", "error", "notice"] as const;
 
 /** The parts of `agent.session.get`'s answer the record reads. */
 export interface SessionView {
@@ -110,8 +110,8 @@ export function recordOf(view: SessionView, serverData: string, options: RecordO
     v: RECORD_VERSION,
     session: sessionOf(view.session),
     runs: [...view.runs].sort((a, b) => a.seq - b.seq).map(runOf),
-    nodes: (db.prepare(`SELECT seq, kind, callId, payload, blobRef FROM nodes WHERE sessionId = ? AND kind IN (${READ_NODE_KINDS.map(() => "?").join(", ")}) ORDER BY seq`).all(id, ...READ_NODE_KINDS) as unknown as NodeRow[]).map((n) =>
-      nodeOf(n, () => payloadOf(serverData, id, n), key),
+    nodes: (db.prepare(`SELECT seq, kind, callId, payload, blobRef FROM nodes WHERE sessionId = ? AND kind IN (${READ_NODE_KINDS.map(() => "?").join(", ")}) ORDER BY seq`).all(id, ...READ_NODE_KINDS) as unknown as NodeRow[]).flatMap((n) =>
+      nodeOf(n, () => payloadOf(serverData, id, n), key) ?? [],
     ),
     txs: (db.prepare("SELECT callId, attribution FROM session_txs WHERE sessionId = ? ORDER BY at, txId").all(id) as Array<{ callId: string | null; attribution: string }>).map(
       (t): RecordTx => ({ ...opt("callId", t.callId === null ? undefined : name(t.callId)), attribution: name(t.attribution) ?? "other" }),
@@ -200,7 +200,7 @@ function payloadOf(serverData: string, sessionId: string, n: NodeRow): unknown {
   }
 }
 
-function nodeOf(n: NodeRow, payload: () => unknown, key: Uint8Array): RecordNode {
+function nodeOf(n: NodeRow, payload: () => unknown, key: Uint8Array): RecordNode | undefined {
   const base: RecordNode = { seq: count(n.seq), kind: name(n.kind) ?? "other", ...opt("callId", n.callId === null ? undefined : name(n.callId)) };
   if (n.kind === "toolCall") {
     const p = obj(payload());
@@ -222,6 +222,12 @@ function nodeOf(n: NodeRow, payload: () => unknown, key: Uint8Array): RecordNode
   if (n.kind === "error") {
     const code = obj(payload())?.code;
     return { ...base, ...opt("code", typeof code === "string" ? (CODE.test(code) ? code : "OTHER") : undefined) };
+  }
+  if (n.kind === "notice") {
+    // Only Claude Code's `rateLimit` notice whose status does not start with `allowed` (a plan
+    // limit, `process.rs` `PLAN_LIMIT_NOTICE`), and only its name: every other notice is left out.
+    const status = obj(obj(payload())?.rateLimit)?.status;
+    return typeof status === "string" && !status.startsWith("allowed") ? { ...base, code: "rateLimit" } : undefined;
   }
   return base;
 }

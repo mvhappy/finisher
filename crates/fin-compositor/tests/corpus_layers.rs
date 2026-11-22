@@ -1,10 +1,14 @@
 //! Every eval corpus project (`fin-core/tests/eval_corpus/projects`), at each of its frames,
-//! rendered by the CPU reference through the corpus provider (`common::corpus`): no layer is
-//! `LAYER_UNAVAILABLE {reason: notYet}` (6D Task 25). After 6D the compositor draws every
-//! layer kind, effect and mask the plan describes; the caption cases are evaluated with
-//! `fin-core`'s fixed-advance measurer, as the eval corpus itself is.
+//! rendered by the CPU reference through the corpus provider (`common::corpus`): each project
+//! skips exactly the layers [`EXPECTED_SKIPS`] lists for it, by item, code and reason, and no
+//! other (6D Task 25; #274), so a new skip of any code fails, not only `LAYER_UNAVAILABLE
+//! {reason: notYet}`. After 6D the compositor draws every layer kind, effect and mask the plan
+//! describes; the caption cases are evaluated with `fin-core`'s fixed-advance measurer, as the
+//! eval corpus itself is.
 
 mod common;
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use common::corpus::Corpus;
 use fin_compositor::reference;
@@ -60,11 +64,48 @@ fn out_of(width: u32, height: u32) -> Size {
     Size::new(width.div_ceil(10).max(1), height.div_ceil(10).max(1))
 }
 
+/// The layers each project skips, at any of its frames: `(item, code, reason)` (`""` for a skip
+/// without a reason). A project not listed skips nothing. Today only captions: the corpus
+/// provider has no source for a caption layer's raster (it has no faces to shape with), so each
+/// is its `ORIGINALS_MISSING`.
+const EXPECTED_SKIPS: &[(&str, &[Listed])] = &[
+    (
+        "17-captions.json",
+        &[
+            ("cap1", "ORIGINALS_MISSING", ""),
+            ("cap2", "ORIGINALS_MISSING", ""),
+        ],
+    ),
+    (
+        "20-mixed-reel.json",
+        &[
+            ("cap1", "ORIGINALS_MISSING", ""),
+            ("cap2", "ORIGINALS_MISSING", ""),
+        ],
+    ),
+    (
+        "22-caption-animation.json",
+        &[
+            ("cap1", "ORIGINALS_MISSING", ""),
+            ("cap2", "ORIGINALS_MISSING", ""),
+            ("cap3", "ORIGINALS_MISSING", ""),
+            ("cap4", "ORIGINALS_MISSING", ""),
+            ("cap5", "ORIGINALS_MISSING", ""),
+        ],
+    ),
+];
+
+/// A skip as [`EXPECTED_SKIPS`] lists it: `(item, code, reason)`.
+type Listed = (&'static str, &'static str, &'static str);
+
+/// A skip as a render reports it.
+type Skip = (String, String, String);
+
 #[test]
-fn no_layer_unavailable_in_corpus() {
+fn corpus_skips_exactly_the_expected_layers() {
     let mut frames = 0;
     let mut layers = 0;
-    let mut not_yet = Vec::new();
+    let mut got: BTreeMap<&str, BTreeSet<Skip>> = BTreeMap::new();
     for (name, text) in PROJECTS {
         let case: Value = serde_json::from_str(text).unwrap();
         let project = upcast_snapshot(case["project"].clone()).unwrap();
@@ -73,6 +114,7 @@ fn no_layer_unavailable_in_corpus() {
             case["measurer"].as_bool().unwrap_or(false).then_some(&FAKE);
         let times: Vec<Rational> = serde_json::from_value(case["frames"].clone()).unwrap();
         assert!(!times.is_empty(), "{name}: no frames");
+        let skips = got.entry(name).or_default();
         for t in times {
             let plan = eval_frame(&project, timeline, t, measurer)
                 .unwrap_or_else(|e| panic!("{name}@{t}: {e}"));
@@ -80,21 +122,32 @@ fn no_layer_unavailable_in_corpus() {
             let r = reference::render(&plan, &mut Corpus::new(&project), out);
             frames += 1;
             layers += plan.layers.len();
-            not_yet.extend(
-                r.skipped
-                    .iter()
-                    .filter(|s| s.code == "LAYER_UNAVAILABLE" && s.details["reason"] == "notYet")
-                    .map(|s| format!("{name}@{t}: {} ({:?}) {}", s.item, s.kind, s.details)),
-            );
+            skips.extend(r.skipped.iter().map(|s| {
+                let reason = s.details["reason"].as_str().unwrap_or_default();
+                (s.item.clone(), s.code.clone(), reason.to_string())
+            }));
         }
     }
     assert!(frames >= 150, "the corpus shrank: {frames} frames");
     assert!(layers >= 300, "the corpus lost layers: {layers}");
-    assert!(
-        not_yet.is_empty(),
-        "layers the reference does not draw yet:\n{}",
-        not_yet.join("\n")
-    );
+    for (name, _) in EXPECTED_SKIPS {
+        assert!(got.contains_key(name), "{name} is not a corpus project");
+    }
+    let want: BTreeMap<&str, BTreeSet<Skip>> = PROJECTS
+        .iter()
+        .map(|(name, _)| {
+            let listed = EXPECTED_SKIPS
+                .iter()
+                .find(|(n, _)| n == name)
+                .map_or(&[][..], |(_, s)| s);
+            let set = listed
+                .iter()
+                .map(|(i, c, r)| (i.to_string(), c.to_string(), r.to_string()))
+                .collect();
+            (*name, set)
+        })
+        .collect();
+    assert_eq!(got, want, "the corpus's skips are not the expected ones");
 }
 
 /// The list above is the whole corpus directory: a new project cannot be left out.

@@ -63,15 +63,18 @@ pub const PROXY_1080: Recipe = Recipe {
     name: "proxy-1080",
     version: 4,
 };
-/// Thumbnails at requested times (Decision 17).
+/// Thumbnails at requested times (Decision 17). v2 writes an opaque thumbnail as an RGB PNG
+/// (#362): the same pixels in other bytes, so v1 entries (RGBA) are other keys and a key never
+/// names two encodings (an encoding-only change bumps the recipe, not `RENDER_VERSION`).
 pub const THUMBS: Recipe = Recipe {
     name: "thumbs",
-    version: 1,
+    version: 2,
 };
-/// Filmstrip sprites with their `strip.json` index (Decision 17).
+/// Filmstrip sprites with their `strip.json` index (Decision 17). v2: RGB when opaque, as
+/// `thumbs`.
 pub const STRIP: Recipe = Recipe {
     name: "strip",
-    version: 1,
+    version: 2,
 };
 
 /// 48 kHz `f32` in the source's canonical layout (6C plan Decision 7; `jobs::pcm`).
@@ -91,12 +94,19 @@ pub const WAVE: Recipe = Recipe {
     version: 1,
 };
 
+/// Analysis frame feeds, `rgb8` or `gray8` at `maxSide`, keyed by the GPU's identity (6B-2
+/// plan Decision 16; `jobs::frames`, `crate::frames`).
+pub const FRAMES: Recipe = Recipe {
+    name: "frames",
+    version: 1,
+};
+
 /// Server-rendered preview frames (6F Decision 22; `jobs::preview_frames`).
 pub use crate::jobs::PREVIEW;
 
 /// Every recipe this build makes.
 pub const RECIPES: &[Recipe] = &[
-    PROXY_540, PROXY_1080, THUMBS, STRIP, PCM48, PCM16M, WAVE, PREVIEW,
+    PROXY_540, PROXY_1080, THUMBS, STRIP, PCM48, PCM16M, WAVE, FRAMES, PREVIEW,
 ];
 
 /// The recipe of this build named `name`.

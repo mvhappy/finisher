@@ -1,10 +1,10 @@
 [
   {
     "t": "0.2s",
-    "sha256": "4b22fff7e22c4a5dd06a3634a59ae118e995c4485c02a41980161f16cc2fc31a",
+    "sha256": "11d1b7e2e5730163a4050fa48b76d340063fdb9092e28098d09861193f17dc5a",
     "captions": [
       {
-        "item": "cap1",
+        "item": "cap1_<tag>",
         "lines": 1,
         "faces": [
           "4989b125924991b90d05b2d16e0e388c48f7d5bb8b30539bbf9c755278d0ccaf"
@@ -16,15 +16,15 @@
       }
     ],
     "layers": [
-      "cap1 caption t3 1 lines, 1 faces, 24792x5530/64 px"
+      "cap1_<tag> caption t3_<tag> 1 lines, 1 faces, 24792x5530/64 px"
     ]
   },
   {
     "t": "1.8s",
-    "sha256": "34f862173eff2cdf5622f8e951eba964eac579826d3542eae2545fe9e1e7b26c",
+    "sha256": "e1c7297807f073153d4a94e5a2384b72601ade842208c0fdcd59ff9731ca6006",
     "captions": [
       {
-        "item": "cap2",
+        "item": "cap2_<tag>",
         "lines": 1,
         "faces": [
           "4989b125924991b90d05b2d16e0e388c48f7d5bb8b30539bbf9c755278d0ccaf",
@@ -37,15 +37,15 @@
       }
     ],
     "layers": [
-      "cap2 caption t3 1 lines, 2 faces, 21772x5530/64 px"
+      "cap2_<tag> caption t3_<tag> 1 lines, 2 faces, 21772x5530/64 px"
     ]
   },
   {
     "t": "3.2s",
-    "sha256": "dc833ce006a30c7e8495ea71425f95309a518caf7344709e371fd1871da4166a",
+    "sha256": "55c3b4fd1a346d1ee987765155505f789dfeb1defa8cc84e2f4e535d9911a0b9",
     "captions": [
       {
-        "item": "cap3",
+        "item": "cap3_<tag>",
         "lines": 1,
         "faces": [
           "4989b125924991b90d05b2d16e0e388c48f7d5bb8b30539bbf9c755278d0ccaf",
@@ -58,15 +58,15 @@
       }
     ],
     "layers": [
-      "cap3 caption t3 1 lines, 2 faces, 19275x5530/64 px"
+      "cap3_<tag> caption t3_<tag> 1 lines, 2 faces, 19275x5530/64 px"
     ]
   },
   {
     "t": "4.8s",
-    "sha256": "79619e13c80b8c2a530dea8c1276170d60ba31e632e5e81a8734f390dda11569",
+    "sha256": "e51ee76b10de211e8ab4e12052ff16adc863a51e4d18f2418ced43990e985e7d",
     "captions": [
       {
-        "item": "cap4",
+        "item": "cap4_<tag>",
         "lines": 1,
         "faces": [
           "4989b125924991b90d05b2d16e0e388c48f7d5bb8b30539bbf9c755278d0ccaf",
@@ -79,7 +79,7 @@
       }
     ],
     "layers": [
-      "cap4 caption t3 1 lines, 2 faces, 12566x5530/64 px"
+      "cap4_<tag> caption t3_<tag> 1 lines, 2 faces, 12566x5530/64 px"
     ]
   }
 ]

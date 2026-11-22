@@ -681,6 +681,16 @@ Royalty-free codecs and the encoders the OS or the GPU driver provides only; **n
 
 **Acceptance:** `rtk cargo test -p fin-media -p fin-workers --features testing` → PASS. **Commit** `feat(media): exports take a qualified hardware encoder, else software`.
 
+**As decided in review (coordinator, 2026-11-19):** no export waits for a quality check. While the check of an export's only (hardware) encoders is running or not yet started, the `notQualified` refusal says so (`details.checking: true`, fix "a quality check of <encoder> is running; retry in a minute, or `fin media caps --requalify`") and a check is submitted if none runs; a check that judged nothing (an open, encode, hang or decode error) stores no verdict and is not retried until the next server run or a requalify. Hardware is the probe row's `hw` for the chooser, the check and the worker alike: `RenderParams.software` carries the chooser's software list to the worker. `prepare` keeps no hardware encoder when the job's pools hold no `hwenc` slot.
+
+**Design (2026-11-20, Windows dual GPU):** a quality result is kept only under a capability row whose adapter equals the adapter the check reports; the check worker and the cold render bind the compositor GPU before they probe or select an encoder; the worker's backstop requires the planned adapter to equal its own. No LUID in the request or result, no schema change.
+
+**Design (2026-11-20, VideoToolbox session mode):** a backend that prefers hardware but is planned as software is opened through a software-held variant (VideoToolbox with EnableHardwareAcceleratedVideoEncoder = false, confirmed by UsingHardwareAcceleratedVideoEncoder after the primer, on every open and restart); the quality check keeps no verdict from a session that is not hardware; an export whose session is hardware on an unqualified backend fails. A qualified row stays "hardware preferred"; no RequireHardware key. *Measured on macOS arm64 (2026-11-20):* with hardware disabled VideoToolbox still gives a hardware H.264 session for an export, so the hold refuses it (`ENCODE_FAILED {reason: hardwareSession}`): on such a Mac an unqualified or software-template H.264 export is refused until Task 34 adds a real software row (#147).
+
+**Design (2026-11-20, mf-hw held back):** `finisherd`'s encoder-quality rows leave out `mf-hw` (no check, no `exportQuality`) until 6E Task 33 (#146) lands: Media Foundation's encoder has no H.264 level or peak-rate handling yet and render verification does not check the level, so Windows exports stay on `mf-ms` as before OD4.
+
+**As built (re-review, 2026-11-20):** qualifying needs the session's own `UsingHardwareAcceleratedVideoEncoder` answer (`EncoderSession::hw_reported` `Some(true)`; an unknown mode is `ENCODER_NOT_HARDWARE`, no verdict), `vouch` takes an unknown mode on an OS or GPU backend as hardware and runs before every encode pass (a restart's too), and `QUALITY_CHECK_VERSION` is 2, so v1 verdicts are stale.
+
 ### Task 32: The template's software opt-out — tier: sonnet — J (parallel with 30)
 
 **Depends on:** nothing.

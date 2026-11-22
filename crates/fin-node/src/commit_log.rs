@@ -31,8 +31,8 @@ use fin_core::events::{BranchId, Code, Ctx, Name, Source};
 use fin_core::{CommittedTx, CoreError, Link, Op, Tx};
 use fin_journal::Journal;
 use fin_store::{
-    BranchCreated, Generation, HistoryResult, MergeReport, RecoverReport, Store, StoreError,
-    WriteOutcome,
+    BranchCreated, DropManyReport, Generation, HistoryResult, MergeReport, RecoverReport, Store,
+    StoreError, WriteOutcome,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -170,6 +170,16 @@ impl Logged for MergeReport {
     }
     fn conflicts(&self) -> Vec<&str> {
         self.skipped.iter().map(|c| c.reason.as_str()).collect()
+    }
+}
+
+/// A drop group (#375): its records, as a merge's.
+impl Logged for DropManyReport {
+    fn records(&self) -> &[CommittedTx] {
+        &self.committed
+    }
+    fn into_records(self) -> Vec<CommittedTx> {
+        self.committed
     }
 }
 
@@ -441,17 +451,26 @@ pub(crate) fn commit(
     tx: Tx,
     generation: Option<&Generation>,
     meta: Option<&str>,
+    plan: bool,
     after: impl FnOnce(&Store, &CommittedTx),
 ) -> Result<String, CoreError> {
     let guard = guard_of_meta(meta)?;
     let attempt = Attempt::edit(j, s.project_id(), &tx, meta);
     let _ = s.take_write_outcome();
-    let r = s.with_guard(guard, |s| s.commit_at_generation(tx, generation));
+    let r = s.with_guard(guard, |s| {
+        if plan {
+            s.plan_commit_at_generation(tx, generation)
+        } else {
+            s.commit_at_generation(tx, generation)
+        }
+    });
     let note = s.take_write_outcome();
     let micros = attempt.as_ref().map_or(0, Attempt::micros);
     match r {
         Ok(c) => {
-            after(s, &c);
+            if !plan {
+                after(s, &c);
+            }
             let json = encode(&c)?;
             if let Some(a) = attempt {
                 a.committed(note, micros, c);

@@ -119,8 +119,8 @@ async function promptsOf(role: Role, fin: string, project: string): Promise<Arra
     } else if (harness === "codex") {
       const parent = { PATH: "/usr/bin:/bin", LANG: "C.UTF-8", HOME: "/home/u", SHELL: "/bin/zsh" };
       const cenv = sessionEnv({ session: s, server: "/run/fin.sock", projectDir: PROJECT, dirs: sessionDirs(ROOT, SID, "linux"), parent, platform: "linux" });
-      const probe: CodexProbe = { version: "0.167.0", sandbox: "read-only", approval: "on-request", models: [{ id: "m", displayName: "M", isDefault: true }] };
-      out.push([harness, codexLaunch(s, { ...spec, env: cenv }, probe, "linux", { binary: "/opt/codex" }).startParams.developerInstructions as string]);
+      const probe: CodexProbe = { version: "0.167.0", mode: "auto", finServer: "socket", codexSandbox: "ok", models: [{ id: "m", displayName: "M", isDefault: true }] };
+      out.push([harness, codexLaunch(s, { ...spec, env: cenv }, probe, "linux", { binary: "/opt/codex", mode: "auto" }).startParams.developerInstructions as string]);
     } else {
       out.push([harness, system]);
     }
