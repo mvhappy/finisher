@@ -354,8 +354,9 @@ describe("the probe", () => {
     expect(await readCodexProbeCache(data())).toEqual([]);
   });
 
-  withFake("flags_hash_covers_flags_not_session", async () => {
-    const { binary } = install();
+  // Launch planning only puts the binary in argv[0]: these need no fake (#406).
+  test("flags_hash_covers_flags_not_session", async () => {
+    const binary = join(tmp, "codex");
     await withBox(sandboxDeps(), async (box) => {
       const l = probeLaunch(box, OS, "auto", binary);
       const h = flagsHashOf(l);
@@ -382,7 +383,7 @@ describe("the probe", () => {
   });
 
   test("host_launch_cwd_must_be_the_hosts_own_workspace", async () => {
-    const { binary } = install();
+    const binary = join(tmp, "codex");
     await withBox(sandboxDeps(), async (box) => {
       const other = join(box.workspace, "..", "host-00000000000000000000000000");
       expect(() => probeLaunch({ env: box.env, workspace: other }, OS, "auto", binary)).toThrow(/working directory is not its own workspace|session environment is wrong/);

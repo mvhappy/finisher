@@ -1,22 +1,22 @@
 [
   {
     "at": "19/40",
-    "blake3": "501661aa1a5cf7c3fafad78b7a84da0da86c751a80465b43e0036e3b75359bc8"
+    "sha256": "e784c3a228a3da99d72ced80c8a36f6dca62643d67eb02bb414e567f8d738abd"
   },
   {
     "at": "1.25s",
-    "blake3": "cc388a03329d20741bbdd75881f9948a0bded1df0ffe60c183abb8f2e146ab9b"
+    "sha256": "00b81cc5efacd7070e1c36a07cbed5b59a1c5c4eca1d4b86aebfed06e3ce328f"
   },
   {
     "at": "2s",
-    "blake3": "2b8cca6d6a349cfa3b49c773af4c9270fbbf82d58ea8bc9c37443335cc496ae6"
+    "sha256": "381a4db1a3b488923d7c4024bdb86d938967b741792af0ee6eea9711f9af7833"
   },
   {
     "at": "2.6s",
-    "blake3": "5893d78ce9a5036f6a5ed4f20fa1689d273a52be13acaee981c23bb6470d7a61"
+    "sha256": "6d8753fd0fe1f3484dc8027759afae5ad46a56d98f135d6f5babd2effaf2604e"
   },
   {
     "at": "3.5s",
-    "blake3": "9de6576883b6c71895db7c72aa87f83a8eea0193edbf8cb79aed40e471635ad3"
+    "sha256": "4a6bac3770e40442eda46606234f06a0531fe3b790f3335202c797ebe5c6c049"
   }
 ]

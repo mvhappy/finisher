@@ -13,7 +13,7 @@ use integration_support::*;
 fn takeover_after_writer_stops() {
     let e = env();
     let mut a = e.create("a");
-    commit(&mut a, "t1", vec![asset("/m/a.mov")]);
+    let a1 = commit(&mut a, "t1", vec![asset("/m/a.mov")]).bindings["$a"].clone();
     e.flush(&mut a);
     let mut b = e.open("b");
     drop(a); // the writer stops without a clean close (a crash): nothing is released
@@ -40,7 +40,7 @@ fn takeover_after_writer_stops() {
     e.advance(10);
     e.poll(&mut b);
     assert_eq!(b.read_only(), None);
-    let c = commit(&mut b, "b1", vec![insert(0, "a1")]);
+    let c = commit(&mut b, "b1", vec![insert(0, &a1)]);
     assert_eq!(c.rev, 2);
     e.flush(&mut b);
     assert_eq!(segments(&e.dir).last().unwrap().1.epoch(), 2);
@@ -52,7 +52,7 @@ fn takeover_after_writer_stops() {
 fn a_clean_close_releases_the_lease_to_another_server_at_once() {
     let e = env();
     let mut a = e.create("a");
-    commit(&mut a, "t1", vec![asset("/m/a.mov")]);
+    let a1 = commit(&mut a, "t1", vec![asset("/m/a.mov")]).bindings["$a"].clone();
     e.flush(&mut a);
     let mut b = e.open("b");
     assert_eq!(b.read_only(), Some(ReadOnlyReason::LeaseHeld));
@@ -66,7 +66,7 @@ fn a_clean_close_releases_the_lease_to_another_server_at_once() {
         "a non-holder releases nothing"
     );
     // The holder's close releases: B takes the lease on its next poll, no staleness wait.
-    commit(&mut a, "t2", vec![insert(0, "a1")]);
+    commit(&mut a, "t2", vec![insert(0, &a1)]);
     a.close().unwrap();
     assert!(String::from_utf8_lossy(&fs::read(&lease).unwrap()).contains("\"released\":true"));
     e.poll(&mut b);
@@ -81,7 +81,7 @@ fn a_clean_close_releases_the_lease_to_another_server_at_once() {
         ["t1", "t2"],
         "the close flushed t2 first"
     );
-    let c = commit(&mut b, "b1", vec![insert(1, "a1")]);
+    let c = commit(&mut b, "b1", vec![insert(1, &a1)]);
     assert_eq!(c.rev, 3);
 }
 
@@ -89,10 +89,10 @@ fn a_clean_close_releases_the_lease_to_another_server_at_once() {
 fn a_close_with_records_left_unexported_releases_nothing() {
     let e = env();
     let mut a = e.create("a");
-    commit(&mut a, "t1", vec![asset("/m/a.mov")]);
+    let a1 = commit(&mut a, "t1", vec![asset("/m/a.mov")]).bindings["$a"].clone();
     e.flush(&mut a);
     let mut b = e.open("b");
-    commit(&mut a, "t2", vec![insert(0, "a1")]);
+    commit(&mut a, "t2", vec![insert(0, &a1)]);
     a.fail_next_export_at(fin_store::FailPoint::AfterTempWrite);
     assert!(a.close().is_err());
     e.poll(&mut b);
@@ -131,19 +131,19 @@ fn ordering_rule_imports_before_writing_after_an_acquisition() {
     // imports: t1 is set aside and t2 goes on top of u2.
     let e = env();
     let mut a = e.create("a");
-    commit(&mut a, "t0", vec![asset("/m/a.mov")]);
+    let a1 = commit(&mut a, "t0", vec![asset("/m/a.mov")]).bindings["$a"].clone();
     e.flush(&mut a);
     let mut b = e.open("b");
-    commit(&mut a, "t1", vec![insert(0, "a1")]);
+    commit(&mut a, "t1", vec![insert(0, &a1)]);
     freeze(&a);
 
     let waited = poll_until_held(&e, &mut b, 80);
     assert!(waited >= 46, "never early: {waited} s");
     e.advance(10);
     e.poll(&mut b);
-    commit(&mut b, "u1", vec![insert(5, "a1")]);
+    commit(&mut b, "u1", vec![insert(5, &a1)]);
     e.flush(&mut b);
-    commit(&mut b, "u2", vec![insert(6, "a1")]);
+    commit(&mut b, "u2", vec![insert(6, &a1)]);
     e.flush(&mut b);
     let segs = segments(&e.dir);
     assert_eq!(segs.len(), 3);
@@ -175,7 +175,7 @@ fn ordering_rule_imports_before_writing_after_an_acquisition() {
     e.advance(2);
     e.poll(&mut a);
     assert_eq!(a.read_only(), None);
-    let t2 = commit(&mut a, "t2", vec![insert(7, "a1")]);
+    let t2 = commit(&mut a, "t2", vec![insert(7, &a1)]);
     assert_eq!(t2.rev, 4);
     e.flush(&mut a);
     assert_eq!(folder_tx_ids(&e.dir), ["t0", "u1", "u2", "t2"]);
@@ -203,12 +203,12 @@ fn reacquiring_our_own_lease_needs_no_wait() {
     // Only another server's writes can be hidden by our directory cache.
     let e = env();
     let mut a = e.create("a");
-    commit(&mut a, "t1", vec![asset("/m/a.mov")]);
+    let a1 = commit(&mut a, "t1", vec![asset("/m/a.mov")]).bindings["$a"].clone();
     drop(a);
     let mut a = e.open("a");
     assert_eq!(held_epoch(&a), Some(2));
     assert_eq!(a.read_only(), None, "writable as open returns");
-    commit(&mut a, "t2", vec![insert(0, "a1")]);
+    commit(&mut a, "t2", vec![insert(0, &a1)]);
     e.flush(&mut a);
 }
 
@@ -217,7 +217,7 @@ fn folder_vanishes_then_returns() {
     // Review Focus 2: the folder disappears mid-session (unmounted, renamed).
     let e = env();
     let mut a = e.create("a");
-    commit(&mut a, "t1", vec![asset("/m/a.mov")]);
+    let a1 = commit(&mut a, "t1", vec![asset("/m/a.mov")]).bindings["$a"].clone();
     e.flush(&mut a);
     let away = e.root.join("away");
     fs::rename(&e.dir, &away).unwrap();
@@ -240,7 +240,7 @@ fn folder_vanishes_then_returns() {
     e.poll(&mut a);
     assert_eq!(held_epoch(&a), Some(2), "re-acquired at a new epoch");
     assert_eq!(a.read_only(), None);
-    commit(&mut a, "t2", vec![insert(0, "a1")]);
+    commit(&mut a, "t2", vec![insert(0, &a1)]);
     e.flush(&mut a);
     let segs = segments(&e.dir);
     assert_eq!(segs.iter().map(|s| s.1.epoch()).collect::<Vec<_>>(), [1, 2]);
@@ -254,7 +254,7 @@ fn takeover_on_a_sync_folder_needs_confirmation() {
         f.insert("storageOverride".into(), "sync:dropbox".into());
     });
     let mut a = e.open("a");
-    commit(&mut a, "t1", vec![asset("/m/a.mov")]);
+    let a1 = commit(&mut a, "t1", vec![asset("/m/a.mov")]).bindings["$a"].clone();
     e.flush(&mut a);
     let mut b = e.open("b");
     drop(a);
@@ -282,7 +282,7 @@ fn takeover_on_a_sync_folder_needs_confirmation() {
     e.advance(10);
     e.poll(&mut b);
     assert_eq!(b.read_only(), None);
-    commit(&mut b, "b1", vec![insert(0, "a1")]);
+    commit(&mut b, "b1", vec![insert(0, &a1)]);
 }
 
 // ---- Review of 546b7f6: a restarted process re-takes its own lease (server-data lock) ----
@@ -297,13 +297,13 @@ fn restart(e: &Env) {
 fn a_restarted_server_retakes_its_own_lease_at_once() {
     let e = env();
     let mut a = e.create("a");
-    commit(&mut a, "t1", vec![asset("/m/a.mov")]);
+    let a1 = commit(&mut a, "t1", vec![asset("/m/a.mov")]).bindings["$a"].clone();
     a.close().unwrap();
     restart(&e);
     let mut a = e.open("a");
     assert_eq!(held_epoch(&a), Some(2), "{:?}", a.lease_state());
     assert_eq!(a.read_only(), None);
-    commit(&mut a, "t2", vec![insert(0, "a1")]);
+    commit(&mut a, "t2", vec![insert(0, &a1)]);
 }
 
 #[test]
@@ -413,7 +413,7 @@ fn a_cloned_server_data_is_another_server_and_follows() {
     // must not take the lease as "its own" and ping-pong it with the original.
     let e = env();
     let mut a = e.create("a");
-    commit(&mut a, "t1", vec![asset("/m/a.mov")]);
+    let a1 = commit(&mut a, "t1", vec![asset("/m/a.mov")]).bindings["$a"].clone();
     copy_dir(&e.data("a"), &e.data("clone"));
     let mut c = e.open("clone");
     assert_ne!(
@@ -441,7 +441,7 @@ fn a_cloned_server_data_is_another_server_and_follows() {
         e.poll(&mut c);
     }
     assert_eq!((held_epoch(&a), held_epoch(&c)), (Some(1), None));
-    commit(&mut a, "t2", vec![insert(0, "a1")]);
+    commit(&mut a, "t2", vec![insert(0, &a1)]);
     // The original keeps its id across reopens.
     let id = a.server_id().to_string();
     drop(a);

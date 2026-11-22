@@ -51,7 +51,9 @@ async function setup() {
   engines.push(engine);
   const add = { op: "asset.add", id: "$a", kind: "media", path: clip, fingerprint: p.fingerprint, duration: p.duration, video: { width, height, rate }, audio: p.audio };
   const still = { op: "asset.add", id: "$i", kind: "image", path: png, fingerprint: i.fingerprint, image: i.image };
-  await engine.commit(tx("t-add", 0, [add, still]));
+  const { bindings } = JSON.parse(await engine.commit(tx("t-add", 0, [add, still]))) as { bindings: Record<string, string> };
+  // The whole ids the store minted (`a1_7kq3`): a bare `a1` names nothing.
+  const ids = { a1: bindings["$a"]!, a2: bindings["$i"]! };
   const jobs = { submitted: [] as unknown[], result: { decodable: true, codec: "h264" } as unknown };
   const projects = { isOpen: () => true, dirOf: () => dir, resolveBranch: (_: string, b: string) => Effect.succeed(b), branches: () => Effect.succeed([]) } as ChainProjects;
   const deps: ReprobeDeps = {
@@ -76,23 +78,23 @@ async function setup() {
   const asset = async (id: string): Promise<Asset> => (JSON.parse(await engine.snapshot("main")).project.assets as Record<string, Asset>)[id]!;
   const rev = async (): Promise<number> => JSON.parse(await engine.snapshot("main")).rev;
   const run = (over: Partial<ReprobeRequest> = {}) =>
-    Effect.runPromise(reprobe(deps, LOCAL, OWNER, META, { projectId: engine.projectId, asset: "a1", branch: "main", txId: "01reprobe0000000000000001", author: "test", ...over }));
+    Effect.runPromise(reprobe(deps, LOCAL, OWNER, META, { projectId: engine.projectId, asset: ids.a1, branch: "main", txId: "01reprobe0000000000000001", author: "test", ...over }));
   const fail = (over: Partial<ReprobeRequest> = {}) =>
-    Effect.runPromise(Effect.flip(reprobe(deps, LOCAL, OWNER, META, { projectId: engine.projectId, asset: "a1", branch: "main", txId: "01reprobe0000000000000002", author: "test", ...over }))) as Promise<FinError>;
-  return { engine, clip, jobs, asset, rev, run, fail };
+    Effect.runPromise(Effect.flip(reprobe(deps, LOCAL, OWNER, META, { projectId: engine.projectId, asset: ids.a1, branch: "main", txId: "01reprobe0000000000000002", author: "test", ...over }))) as Promise<FinError>;
+  return { engine, clip, jobs, asset, rev, run, fail, ids };
 }
 
 describe("asset.reprobe", () => {
   test("reprobe_fills_rotation_of_portrait_clip", async () => {
-    const { engine, asset, rev, run } = await setup();
-    const before = await asset("a1");
+    const { engine, asset, rev, run, ids } = await setup();
+    const before = await asset(ids.a1);
     expect(before.video).toEqual({ width: 320, height: 180, rate: "25" });
     const r0 = await rev();
     const r = (await run()) as { asset: string; video: Asset["video"]; rev: number; txId: string };
-    expect(r).toMatchObject({ asset: "a1", rev: r0 + 1, txId: "01reprobe0000000000000001" });
+    expect(r).toMatchObject({ asset: ids.a1, rev: r0 + 1, txId: "01reprobe0000000000000001" });
     const want = { width: 320, height: 180, rate: "25", display: { width: 180, height: 320 }, rotation: 90, pixelAspect: "1" };
     expect(r.video).toEqual(want);
-    expect((await asset("a1")).video).toEqual(want);
+    expect((await asset(ids.a1)).video).toEqual(want);
     // One record, of the one op, at the current schema (8: the asset.update bump).
     const records = JSON.parse(await engine.opsSince("main", r0)) as { tx: { schemaVersion: number; ops: { op: string }[] } }[];
     expect(records).toHaveLength(1);
@@ -142,20 +144,20 @@ describe("asset.reprobe", () => {
   }, 60_000);
 
   test("a changed file is ASSET_CHANGED and commits nothing", async () => {
-    const { clip, rev, fail } = await setup();
+    const { clip, rev, fail, ids } = await setup();
     const r0 = await rev();
     testHooks!.writeFixtureMp4(clip, { seconds: 3 });
     const e = await fail();
-    expect(e).toMatchObject({ code: "ASSET_CHANGED", details: { asset: "a1", reason: "fingerprint" } });
+    expect(e).toMatchObject({ code: "ASSET_CHANGED", details: { asset: ids.a1, reason: "fingerprint" } });
     expect(await rev()).toBe(r0);
   }, 60_000);
 
   test("deep: an undecodable asset is CODEC_UNAVAILABLE; a decodable one commits with the answer", async () => {
-    const { jobs, rev, run, fail } = await setup();
+    const { jobs, rev, run, fail, ids } = await setup();
     const r0 = await rev();
     jobs.result = { decodable: false, codec: "h264", failure: { code: "CODEC_UNAVAILABLE", message: "no decoder" } };
     const e = await fail({ deep: true });
-    expect(e).toMatchObject({ code: "CODEC_UNAVAILABLE", details: { asset: "a1", codec: "h264", direction: "decode" } });
+    expect(e).toMatchObject({ code: "CODEC_UNAVAILABLE", details: { asset: ids.a1, codec: "h264", direction: "decode" } });
     expect(await rev()).toBe(r0);
     expect(jobs.submitted).toHaveLength(1);
     jobs.result = { decodable: true, codec: "h264", backend: "x" };
@@ -165,15 +167,15 @@ describe("asset.reprobe", () => {
   }, 60_000);
 
   test("an unknown or non-media asset is refused, and a dry run commits nothing", async () => {
-    const { asset, rev, run, fail } = await setup();
+    const { asset, rev, run, fail, ids } = await setup();
     const r0 = await rev();
     expect((await fail({ asset: "a9" })).code).toBe("ASSET_NOT_FOUND");
-    expect((await fail({ asset: "a2" })).code).toBe("ASSET_TYPE_UNSUPPORTED");
+    expect((await fail({ asset: ids.a2 })).code).toBe("ASSET_TYPE_UNSUPPORTED");
     expect((await fail({ asset: "constructor" })).code).toBe("ASSET_NOT_FOUND");
     const dry = (await run({ dryRun: true })) as { dryRun: boolean; video: Asset["video"] };
     expect(dry.dryRun).toBe(true);
     expect(dry.video?.rotation).toBe(90);
     expect(await rev()).toBe(r0);
-    expect((await asset("a1")).video?.rotation).toBeUndefined();
+    expect((await asset(ids.a1)).video?.rotation).toBeUndefined();
   }, 60_000);
 });

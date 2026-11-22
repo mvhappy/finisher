@@ -201,7 +201,16 @@ struct History {
     states: Vec<Project>,
 }
 
-fn clip(id: &str, at: i64, dur: i64, from: i64) -> Op {
+/// The tag `s` mints under (spec 4 §4.9.1): its namespace's, or the one its first claim takes.
+fn tag(s: &Store) -> String {
+    s.namespace().map_or_else(
+        || fin_core::ids::device_tag(s.project_id(), s.server_id(), 0),
+        |(_, t)| t,
+    )
+}
+
+/// A clip of `asset` (the store's tagged `a1`).
+fn clip(asset: &str, id: &str, at: i64, dur: i64, from: i64) -> Op {
     ItemInsert {
         id: id.into(),
         track: "t1".into(),
@@ -209,7 +218,7 @@ fn clip(id: &str, at: i64, dur: i64, from: i64) -> Op {
         duration: secs(dur),
         mode: InsertMode::Ripple,
         body: ItemBody::Clip {
-            asset: "a1".into(),
+            asset: asset.into(),
             source_in: secs(from),
             speed: secs(1),
         },
@@ -278,12 +287,16 @@ fn history() -> History {
     let video = VideoInfo::coded(1920, 1080, secs(30));
     let asset = AssetAdd::media("$a", "/media/a.mov", secs(600), Some(video), None, "fp");
     commit(&mut h, "x01", vec![asset.into()]);
-    commit(&mut h, "x02", vec![clip("$c", 0, 4, 0)]);
-    commit(&mut h, "x03", vec![clip("$c", 4, 3, 10)]);
+    // Minted ids carry the store's device tag: `c1` here is `c1_<tag>`.
+    let tag = tag(&h.store);
+    let id = |base: &str| format!("{base}_{tag}");
+    let a1 = id("a1");
+    commit(&mut h, "x02", vec![clip(&a1, "$c", 0, 4, 0)]);
+    commit(&mut h, "x03", vec![clip(&a1, "$c", 4, 3, 10)]);
     commit(
         &mut h,
         "x04",
-        vec![clip("$c", 7, 5, 20), clip("$d", 12, 2, 30)],
+        vec![clip(&a1, "$c", 7, 5, 20), clip(&a1, "$d", 12, 2, 30)],
     );
     let trim = |item: &str, edge, by| -> Op {
         ItemTrim {
@@ -295,10 +308,10 @@ fn history() -> History {
         }
         .into()
     };
-    commit(&mut h, "x05", vec![trim("c2", Edge::End, -1)]);
-    commit(&mut h, "x06", vec![trim("c1", Edge::Start, 1)]);
+    commit(&mut h, "x05", vec![trim(&id("c2"), Edge::End, -1)]);
+    commit(&mut h, "x06", vec![trim(&id("c1"), Edge::Start, 1)]);
     let split = ItemSplit {
-        item: "c3".into(),
+        item: id("c3"),
         offset: secs(2),
         id: "$s".into(),
     };
@@ -313,14 +326,14 @@ fn history() -> History {
     };
     commit(&mut h, "x08", vec![marker.into()]);
     let opacity = ParamSet {
-        item: "c1".into(),
+        item: id("c1"),
         path: "opacity".into(),
         value: Some(ParamValue::Number(0.5)),
     };
     commit(&mut h, "x09", vec![opacity.into()]);
     let key = |at: &str, v: f64| -> Op {
         KeyframeSet::timed(
-            "c2",
+            id("c2"),
             "opacity",
             r(at),
             ParamValue::Number(v),
@@ -332,24 +345,24 @@ fn history() -> History {
     history_op(&mut h, "x11", false); // undo x10
     history_op(&mut h, "x12", true); // redo it
     let delete = ItemDelete {
-        item: "c4".into(),
+        item: id("c4"),
         mode: DeleteMode::Ripple,
     };
     commit(&mut h, "x13", vec![delete.into()]);
     let mv = ItemMove {
-        item: "c2".into(),
+        item: id("c2"),
         track: "t1".into(),
         at: secs(20),
         mode: InsertMode::Overwrite,
     };
     commit(&mut h, "x14", vec![mv.into()]);
-    commit(&mut h, "x15", vec![clip("$c", 0, 1, 40)]);
-    commit(&mut h, "x16", vec![trim("c3", Edge::End, 2)]);
+    commit(&mut h, "x15", vec![clip(&a1, "$c", 0, 1, 40)]);
+    commit(&mut h, "x16", vec![trim(&id("c3"), Edge::End, 2)]);
     commit(&mut h, "x17", vec![key("1/2", 0.25)]);
     history_op(&mut h, "x18", false); // undo x17
-    commit(&mut h, "x19", vec![clip("$c", 30, 2, 50)]);
+    commit(&mut h, "x19", vec![clip(&a1, "$c", 30, 2, 50)]);
     let scale = ParamSet {
-        item: "c1".into(),
+        item: id("c1"),
         path: "transform.scale".into(),
         value: Some(ParamValue::Vec2([1.5, 1.5])),
     };

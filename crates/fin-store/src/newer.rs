@@ -1,7 +1,9 @@
 //! A project that needs a newer Finisher (`NEWER_FORMAT`) is followed, never led: this server
 //! does not take, renew or take over the lease while the project file
 //! ([`crate::ProjectFile::is_newer`]) or the last import pass (a newer segment or record)
-//! says so. A lease held when that turns true is let go at once. Otherwise a machine running
+//! says so. A lease held when that turns true is let go at once. A project file in an older
+//! layout (`OLD_LAYOUT`, [`crate::ProjectFile::is_old`], spec §4.9.5) is followed the same
+//! way: it is read, never converted or written. Otherwise a machine running
 //! the older Finisher would hold the lease it cannot write under and lock out the machine that
 //! can (it would wait out the staleness, or need a confirmed takeover on a sync folder).
 //!
@@ -14,12 +16,15 @@
 use fin_core::CoreError;
 use serde_json::json;
 
+use crate::ReadOnlyReason;
 use crate::export::StoreLease;
 use crate::lease::LeaseState;
 use crate::tick::Gate;
 use crate::{Store, StoreError};
 
 const WHY: &str = "the project needs a newer Finisher: this server follows it without the lease";
+const WHY_OLD: &str =
+    "the project folder is in an older layout: this server follows it without the lease";
 
 impl Store {
     /// Whether the project file or the last import pass says the project needs a newer
@@ -28,12 +33,24 @@ impl Store {
         self.file_newer || self.import.newer()
     }
 
-    /// While [`Store::newer_format`]: lets go of a held lease (module docs) and reports why
-    /// there is none. Returns whether the project is newer.
-    pub(crate) fn follow_if_newer(&mut self) -> bool {
-        if !self.newer_format() {
-            return false;
+    /// Why this server follows the project without the lease, if it does: `NewerFormat`
+    /// (which wins) or `OldLayout`.
+    fn follow_only(&self) -> Option<ReadOnlyReason> {
+        if self.newer_format() {
+            Some(ReadOnlyReason::NewerFormat)
+        } else if self.file_old {
+            Some(ReadOnlyReason::OldLayout)
+        } else {
+            None
         }
+    }
+
+    /// While [`Store::newer_format`] or the project file is old: lets go of a held lease
+    /// (module docs) and reports why there is none. Returns whether it is either.
+    pub(crate) fn follow_if_newer(&mut self) -> bool {
+        let Some(why) = self.follow_only() else {
+            return false;
+        };
         if matches!(self.export.lease, StoreLease::Lease(_)) {
             // Dropping the lease stops and joins its heartbeat thread.
             self.export.lease = StoreLease::NotHeld;
@@ -42,21 +59,31 @@ impl Store {
             self.ctl.check_error = None;
         }
         if matches!(self.export.lease, StoreLease::NotHeld) {
+            let reason = if why == ReadOnlyReason::OldLayout {
+                WHY_OLD
+            } else {
+                WHY
+            };
             self.ctl.seen = LeaseState::Lost {
-                reason: WHY.to_string(),
+                reason: reason.to_string(),
             };
         }
         true
     }
 
-    /// `LEASE_TAKEOVER_REFUSED` (`NEWER_FORMAT`) for a takeover of a newer project.
+    /// `LEASE_TAKEOVER_REFUSED` (`NEWER_FORMAT` or `OLD_LAYOUT`) for a takeover of a project
+    /// this server only follows.
     pub(crate) fn newer_takeover_refused(&self) -> StoreError {
-        CoreError::new(
-            "LEASE_TAKEOVER_REFUSED",
-            "lease takeover refused: the project needs a newer Finisher",
-        )
-        .with_details(json!({ "reason": "NEWER_FORMAT", "projectId": self.project_id }))
-        .with_fix("update Finisher to edit this project")
-        .into()
+        let why = self.follow_only().unwrap_or(ReadOnlyReason::NewerFormat);
+        let message = match why {
+            ReadOnlyReason::OldLayout => {
+                "lease takeover refused: the project folder is in an older layout"
+            }
+            _ => "lease takeover refused: the project needs a newer Finisher",
+        };
+        CoreError::new("LEASE_TAKEOVER_REFUSED", message)
+            .with_details(json!({ "reason": why, "projectId": self.project_id }))
+            .with_fix(why.fix())
+            .into()
     }
 }

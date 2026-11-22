@@ -39,6 +39,12 @@ export declare function sandboxAgentDenyRead(os: string, input: AgentInput): str
 /** `null` when `fin-sandbox` builds an `agent` policy from `input`, else why not. Plan 7C Task 11. */
 export declare function sandboxAgentCheck(input: AgentInput): string | null;
 
+/**
+ * `null` when a `@dev` plugin folder can be a confined plugin's package next to `serverData`,
+ * else why not (sp8b Task 16, decision G).
+ */
+export declare function sandboxPluginPackageCheck(dir: string, serverData: string): string | null;
+
 /** `null` when `fin-sandbox` builds a `hook` policy from `input`, else why not. 7F plan Task 3. */
 export declare function sandboxHookCheck(input: HookInput): string | null;
 

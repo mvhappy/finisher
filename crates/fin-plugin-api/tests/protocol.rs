@@ -8,13 +8,14 @@ mod support;
 use std::fmt::Debug;
 
 use fin_plugin_api::content_ref::{ContentRef, ContentRefError};
+use fin_plugin_api::features::{host_features, legacy_features};
 use fin_plugin_api::protocol::{
     CallLimits, CommandOut, CommandRun, HookEvent, HookOnTimeout, HostMethod, JobRights,
     PluginContext, PluginDirs, PluginError, PluginRefFull, PluginScope, Reach, calls,
 };
 use fin_plugin_api::{
     CommandContribution, ContributionKind, HOST_API, HookContribution, IdError, SourceClass,
-    consumable, host_api,
+    consumable,
 };
 use semver::Version;
 use serde::Serialize;
@@ -78,6 +79,32 @@ fn plugin_context_round_trips() {
     // A bad plugin id is refused.
     let v = set(context_json(), "/plugin/id", json!("acme/tools"));
     assert!(serde_json::from_value::<PluginContext>(v).is_err());
+}
+
+#[test]
+fn plugin_context_announces_features() {
+    // Arch D39 (#300): the host announces its feature ids; a context from an older host (none)
+    // decodes, announces nothing and writes back without the key.
+    let c: PluginContext = round(context_json());
+    assert!(c.features.is_empty());
+    assert!(!c.has_feature("call:log"));
+    let mut v = context_json();
+    v["features"] = json!(["call:log", "kind:commands", "future:thing"]);
+    let c: PluginContext = round(v);
+    assert_eq!(c.features.len(), 3);
+    assert!(c.has_feature("call:log"));
+    assert!(c.has_feature("future:thing"));
+    assert!(!c.has_feature("call:media.frames"));
+    // No model schema is announced (the snapshot carries its own, D45).
+    let mut v = context_json();
+    v["modelSchema"] = json!(8);
+    let c: PluginContext = serde_json::from_value(v).unwrap();
+    assert!(
+        serde_json::to_value(&c)
+            .unwrap()
+            .get("modelSchema")
+            .is_none()
+    );
 }
 
 #[test]
@@ -280,7 +307,7 @@ fn contributions_round_trip() {
 #[test]
 fn host_api_consumes_commands_from_1_1() {
     assert_eq!(
-        consumable(&Version::new(1, 1, 0)),
+        consumable(&legacy_features(1)),
         [
             ContributionKind::FontCatalogs,
             ContributionKind::CaptionStyles,
@@ -288,7 +315,7 @@ fn host_api_consumes_commands_from_1_1() {
         ]
     );
     // A 1.0 host does not consume commands.
-    assert!(!consumable(&Version::new(1, 0, 0)).contains(&ContributionKind::Commands));
+    assert!(!consumable(&legacy_features(0)).contains(&ContributionKind::Commands));
     // A code plugin with a command validates and keeps it.
     let m = check_with(
         &with_commands(json!([command("trim-silence")])),
@@ -307,6 +334,7 @@ fn host_api_consumes_commands_from_1_1() {
     // A 1.0 host refuses it.
     let mut c = ctx(SourceClass::Registry);
     c.host_api = Version::new(1, 0, 0);
+    c.features = legacy_features(0);
     let errs = check_with(&with_commands(json!([command("x")])), &files(), &c).unwrap_err();
     let e = only(&errs, "PLUGIN_CONTRIBUTION_UNSUPPORTED");
     assert_eq!(e.details["kind"], json!("commands"));
@@ -345,7 +373,7 @@ fn hooks_consumable_from_new_minor() {
     // the one that added hooks.
     assert!(HOST_API >= (1, 2, 0));
     assert_eq!(
-        consumable(&Version::new(1, 2, 0)),
+        consumable(&legacy_features(2)),
         [
             ContributionKind::FontCatalogs,
             ContributionKind::CaptionStyles,
@@ -353,8 +381,8 @@ fn hooks_consumable_from_new_minor() {
             ContributionKind::Hooks
         ]
     );
-    assert!(consumable(&host_api()).contains(&ContributionKind::Hooks));
-    assert!(!consumable(&Version::new(1, 1, 0)).contains(&ContributionKind::Hooks));
+    assert!(consumable(&host_features()).contains(&ContributionKind::Hooks));
+    assert!(!consumable(&legacy_features(1)).contains(&ContributionKind::Hooks));
     let hooks = json!([
         { "event": "PostCommand", "handler": "on-post" },
         { "event": "PreCommand", "handler": "guard", "timeoutS": 30 }
@@ -373,6 +401,7 @@ fn hooks_consumable_from_new_minor() {
     // Still refused below the new minor.
     let mut c = ctx(SourceClass::Registry);
     c.host_api = Version::new(1, 1, 0);
+    c.features = legacy_features(1);
     let errs = check_with(&with_hooks(hooks), &MemFiles::full(), &c).unwrap_err();
     let e = only(&errs, "PLUGIN_CONTRIBUTION_UNSUPPORTED");
     assert_eq!(e.details["kind"], json!("hooks"));
@@ -709,7 +738,7 @@ fn format_templates_consumable_from_1_3() {
     // The host API has moved on since (`tests/consumable.rs` pins every minor's set).
     assert!(HOST_API >= (1, 3, 0));
     assert_eq!(
-        consumable(&Version::new(1, 3, 0)),
+        consumable(&legacy_features(3)),
         [
             ContributionKind::FontCatalogs,
             ContributionKind::CaptionStyles,
@@ -718,8 +747,8 @@ fn format_templates_consumable_from_1_3() {
             ContributionKind::FormatTemplates
         ]
     );
-    assert!(!consumable(&Version::new(1, 2, 0)).contains(&ContributionKind::FormatTemplates));
-    assert!(consumable(&host_api()).contains(&ContributionKind::FormatTemplates));
+    assert!(!consumable(&legacy_features(2)).contains(&ContributionKind::FormatTemplates));
+    assert!(consumable(&host_features()).contains(&ContributionKind::FormatTemplates));
     let files = MemFiles::full().with("templates/reel.json", br#"{"name": "reel"}"#);
     let m = check_with(
         &with_templates(json!(["templates/reel.json"])),
@@ -740,6 +769,7 @@ fn format_templates_consumable_from_1_3() {
     // Refused below the new minor, as before 6E, even when the list is empty.
     let mut c = ctx(SourceClass::Registry);
     c.host_api = Version::new(1, 2, 0);
+    c.features = legacy_features(2);
     for list in [json!(["templates/reel.json"]), json!([])] {
         let errs = check_with(&with_templates(list), &files, &c).unwrap_err();
         let e = only(&errs, "PLUGIN_CONTRIBUTION_UNSUPPORTED");

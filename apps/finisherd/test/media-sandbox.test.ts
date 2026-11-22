@@ -118,7 +118,7 @@ async function setup(opts: { status?: "disabled"; proxyReads?: (extra: unknown) 
   const lookParams: LookParams = { timeline: "tl1", at: ["0", "1/10"] as never, size: { width: 80, height: 45 }, outName: "look", projectId: pid, branch: "main", rev: 1 };
   /** The spawn of a cold job (its `cwd` is the job's directory). */
   const spawnOf = (v: JobView) => reqs.find((r) => basename(r.cwd) === v.id);
-  return { t, reqs, cache, proxies, serverData, dir, clip, pid, lookParams, spawnOf };
+  return { t, reqs, cache, proxies, serverData, dir, clip, pid, lookParams, spawnOf, asset: p.ids.a1 };
 }
 
 /** Whether the profile is enforced here; else skip (or fail under `FIN_REQUIRE_LANDLOCK=1`). */
@@ -185,17 +185,17 @@ describe.runIf(LINUX)("media workers under the worker profile", () => {
     expect(look.warm).toBe(true);
     // A proxy of the asset reads its source and nothing else (besides its job's in/, out/, tmp/).
     const job = (v: JobView) => join(s.serverData, "jobs", v.id);
-    const proxied = await Effect.runPromise(Effect.result(s.proxies.request(OWNER, { projectId: s.pid, asset: "a1" })));
+    const proxied = await Effect.runPromise(Effect.result(s.proxies.request(OWNER, { projectId: s.pid, asset: s.asset })));
     if (proxied._tag === "Failure") throw proxied.failure;
     const proxyJob = s.reqs.find((r) => (r.grants ?? []).some((g) => g.path === join(r.cwd, "in", "manifest.json")) && readsOf(r).includes(s.clip));
     expect(readsOf(proxyJob).sort()).toEqual([join(proxyJob!.cwd, "in", "manifest.json"), s.clip].sort());
     // Thumbnails and the deep probe: the same.
     const planned = mediaThumbsPlan({ fingerprint: "fp-a1", mode: { thumbs: { times: ["0", "1/10"], maxSide: 64 } }, sourceCodec: "av1", decoders: ["dav1d"] });
-    const thumbs: ThumbsParams = { fingerprint: "fp-a1", asset: "a1", mode: planned.mode, decoderClass: planned.decoderClass, key: planned.key, projectId: s.pid, branch: "main" };
+    const thumbs: ThumbsParams = { fingerprint: "fp-a1", asset: s.asset, mode: planned.mode, decoderClass: planned.decoderClass, key: planned.key, projectId: s.pid, branch: "main" };
     const th = await s.t.runJob("media.thumbs", thumbs, project);
     if (!ok(th, "media.thumbs")) return;
     expect(readsOf(s.spawnOf(th))).toEqual([join(job(th), "in", "manifest.json"), s.clip]);
-    const deep = await s.t.runJob("media.probeDeep", { asset: "a1", fingerprint: "fp-a1", projectId: s.pid, branch: "main" }, project);
+    const deep = await s.t.runJob("media.probeDeep", { asset: s.asset, fingerprint: "fp-a1", projectId: s.pid, branch: "main" }, project);
     expect(deep.state, JSON.stringify(deep.error)).toBe("succeeded");
     expect(readsOf(s.spawnOf(deep))).toEqual([join(job(deep), "in", "manifest.json"), s.clip]);
     // Every spawn under the profile.
@@ -215,7 +215,7 @@ describe.runIf(LINUX)("media workers under the worker profile", () => {
   test("a_look_listing_a_proxy_runs_cold_with_the_entry_s_files", async () => {
     const s = await setup();
     if (!enforced(s, "a_look_listing_a_proxy_runs_cold_with_the_entry_s_files")) return;
-    const made = await Effect.runPromise(Effect.result(s.proxies.request(OWNER, { projectId: s.pid, asset: "a1", tier: "1080" })));
+    const made = await Effect.runPromise(Effect.result(s.proxies.request(OWNER, { projectId: s.pid, asset: s.asset, tier: "1080" })));
     if (made._tag === "Failure") {
       if ((made.failure as FinError).code === "GPU_UNAVAILABLE" && !GPU_REQUIRED) return;
       throw made.failure;

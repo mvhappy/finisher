@@ -266,6 +266,7 @@ describe("caption styles", () => {
     // A damaged sibling does not matter to a style that is fine …
     const dir = join(f.serverData, "plugins", s.tables.installedFull("@acme/captions")!.dir);
     chmodSync(join(dir, "styles", "calm.json"), 0o644);
+    const calm = readFileSync(join(dir, "styles", "calm.json"));
     writeFileSync(join(dir, "styles", "calm.json"), "{ not json");
     const first = await run(content(s, "@acme/captions", "punchy"));
     expect(first.name).toBe("punchy");
@@ -280,6 +281,10 @@ describe("caption styles", () => {
     // The enabled state is checked on every call, cached or not.
     await run(s.life.disable("@acme/captions"));
     expect(await codeOf(content(s, "@acme/captions", "punchy"))).toBe("PLUGIN_DISABLED");
+    // A pack whose stored files do not validate is not turned on again (#300) …
+    expect(await codeOf(s.life.enable("@acme/captions"))).toBe("PLUGIN_MANIFEST_INVALID");
+    // … until they are repaired.
+    writeFileSync(join(dir, "styles", "calm.json"), calm);
     await run(s.life.enable("@acme/captions"));
     expect((await run(content(s, "@acme/captions", "punchy"))).name).toBe("punchy");
     expect(style).toHaveBeenCalledTimes(3);

@@ -147,6 +147,15 @@ describe("the envelope", () => {
     expect(out.t).toBe("result");
   });
 
+  test("hasFeature reads the context's announced features (arch D39, #300)", async () => {
+    const h = host(probe);
+    const out = await h.run(commandJob("features", {}, 7, { ...context(), features: ["call:log", "kind:commands"] }));
+    expect(out).toMatchObject({ t: "result", value: { kind: "data", value: { log: true, frames: false } } });
+    // An older host announces none: every id reads as missing.
+    const older = host(probe);
+    expect(await older.run(commandJob("features"))).toMatchObject({ t: "result", value: { kind: "data", value: { log: false, frames: false } } });
+  });
+
   test("CRLF host lines are read", async () => {
     const h = host(probe);
     await h.next();

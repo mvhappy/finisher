@@ -4,6 +4,7 @@ import { cpSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { assertEqual, connectWs, fin, log, startServer, waitFor } from "./lib.mjs";
 import { clipsOf, failure, watch } from "./history-lib.mjs";
+import { tagOf, tagged } from "./ids.mjs";
 
 const step = (n, text) => log(`step ${n}: ${text}`);
 const settle = () => new Promise((r) => setTimeout(r, 300));
@@ -71,8 +72,9 @@ export async function recover({ tmp, sd, server, servers, sockets, writeFixture 
   const created = fin(sd, tmp, ["project", "create", a, "--name", "Recover"]);
   const projectId = created.project.projectId;
   await writeFixture(join(a, "clip.mp4"));
-  fa(["asset", "add", "clip.mp4"]);
-  fa(["clip", "insert", "--no-audio", "--track", "t1", "--at", "0", "--asset", "a1", "--dur", "4s"]);
+  // Ids carry A's device tag; the copy opened by B mints its own, but still names A's asset.
+  const id = tagged(tagOf(fa(["asset", "add", "clip.mp4"])));
+  fa(["clip", "insert", "--no-audio", "--track", "t1", "--at", "0", "--asset", id("a1"), "--dur", "4s"]);
   await exported(sd, a);
   cpSync(a, b, { recursive: true });
   for (const name of readdirSync(join(b, ".finisher"))) if (name.startsWith("lease.")) rmSync(join(b, ".finisher", name));
@@ -81,11 +83,11 @@ export async function recover({ tmp, sd, server, servers, sockets, writeFixture 
   fb(["project", "open", b]);
   await waitFor("server B to take its own lease", () => !fb(["project", "status"]).status.readOnly, 40_000);
   const bTail = [
-    fb(["clip", "insert", "--no-audio", "--track", "t1", "--at", "end", "--asset", "a1", "--dur", "2s"]),
-    fb(["clip", "insert", "--no-audio", "--track", "t1", "--at", "end", "--asset", "a1", "--dur", "1s"]),
+    fb(["clip", "insert", "--no-audio", "--track", "t1", "--at", "end", "--asset", id("a1"), "--dur", "2s"]),
+    fb(["clip", "insert", "--no-audio", "--track", "t1", "--at", "end", "--asset", id("a1"), "--dur", "1s"]),
   ];
   await exported(sdB, b);
-  fa(["clip", "insert", "--no-audio", "--track", "t1", "--at", "end", "--asset", "a1", "--dur", "3s"]);
+  fa(["clip", "insert", "--no-audio", "--track", "t1", "--at", "end", "--asset", id("a1"), "--dur", "3s"]);
   const moved = join(tmp, "moved-segments");
   cpSync(join(b, ".finisher", "segments"), moved, { recursive: true });
 

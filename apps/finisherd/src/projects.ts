@@ -49,8 +49,11 @@ export interface ProjectRegistryShape {
    * an engine open here already answers (the caller was not checked for loading one).
    */
   readonly open: (dir: string, relocate?: boolean, expect?: OpenExpect) => Effect.Effect<ProjectRef, FinError>;
-  /** `generation`: `HISTORY_REWOUND` if the branch moved. `reach`: who commits, for `commitGate` (none: the server). */
-  readonly commit: (projectId: string, tx: unknown, generation?: Generation, meta?: CallMeta, reach?: CommitReach) => Effect.Effect<CommittedTx, FinError>;
+  /**
+   * `generation`: `HISTORY_REWOUND` if the branch moved. `reach`: who commits, for `commitGate` (none: the server).
+   * `dryRun` (`tx.commit {dryRun: true}`): the engine's `planCommit`, no gate, nothing published.
+   */
+  readonly commit: (projectId: string, tx: unknown, generation?: Generation, meta?: CallMeta, reach?: CommitReach, dryRun?: boolean) => Effect.Effect<CommittedTx, FinError>;
   /** `branch`: an id, a name or `<name>#<id>`; resolved to the id first. */
   readonly snapshot: (
     projectId: string,
@@ -521,15 +524,15 @@ export function makeProjectRegistry(
           return Effect.flatMap(attempt(() => openDir(resolve(dir), relocate, expect.projectId)), ref);
         }),
 
-      commit: (projectId, tx, generation, meta, reach) =>
+      commit: (projectId, tx, generation, meta, reach, dryRun = false) =>
         withOpen(projectId, (p) =>
-          using(p, Effect.andThen(commitGate?.(projectId, p.dir, tx, reach) ?? Effect.void, p.commitLock.withPermits(1)(
+          using(p, Effect.andThen((dryRun ? undefined : commitGate?.(projectId, p.dir, tx, reach)) ?? Effect.void, p.commitLock.withPermits(1)(
             Effect.uninterruptible(
               Effect.map(
                 call<Written<CommittedTx>>(p, (e) =>
-                  e.commit(JSON.stringify(tx), generation === undefined ? undefined : JSON.stringify(generation), writeMetaJson(meta)),
+                  (dryRun ? e.planCommit : e.commit).call(e, JSON.stringify(tx), generation === undefined ? undefined : JSON.stringify(generation), writeMetaJson(meta)),
                 ),
-                (written) => publishResult(hubs, projectId, written, false, (c) => onCommitted?.(projectId, c)),
+                (written) => publishResult(hubs, projectId, written, dryRun, (c) => onCommitted?.(projectId, c)),
               ),
             ),
           ))),

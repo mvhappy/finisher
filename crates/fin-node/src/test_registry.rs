@@ -121,17 +121,18 @@ fn full(p: &PackageSpec) -> Result<FullPackage> {
 /// A font catalog of copies of the built-in catalog's first entry, one per id, each with a
 /// family and a file of its own (a pack may not reuse the built-in catalog's families, review H1).
 /// The lowest `hostApi` range that admits every feature `contributes` uses
-/// (`fin_plugin_api::contribution::FEATURES`; `hostApiTooLow` otherwise, audit PLUG-4).
+/// (`fin_plugin_api::features::LEGACY_MINORS`: the test packages are legacy manifests, without
+/// `requires`; `hostApiTooLow` otherwise, audit PLUG-4).
 fn host_api_for(contributes: &Value) -> String {
-    use fin_plugin_api::contribution::{FEATURES, Feature};
+    use fin_plugin_api::features::{Feature, HOOK_ON_TIMEOUT, LEGACY_MINORS};
     let on_timeout = contributes["hooks"]
         .as_array()
         .is_some_and(|h| h.iter().any(|h| h.get("onTimeout").is_some()));
-    let minor = FEATURES
+    let minor = LEGACY_MINORS
         .iter()
         .filter(|(_, f)| match f {
             Feature::Kind(k) => contributes.get(k.key()).is_some(),
-            Feature::Field(f) => *f == "hooks[].onTimeout" && on_timeout,
+            f => *f == HOOK_ON_TIMEOUT && on_timeout,
         })
         .map(|(m, _)| *m)
         .max()
