@@ -333,6 +333,17 @@ fn a_malformed_custom_is_invalid_at_fetch_not_absent() {
         "2.0.0",
         json!({ "hostApi": "not a range" }),
     );
+    // A `requires` that is not a list of strings does not parse strictly; it is still eligible
+    // for resolution, so the fetch says why (review of #428).
+    forge(&mut r, &acme, "nulls", "1.0.0", json!({}));
+    forge(&mut r, &acme, "nulls", "2.0.0", json!({ "requires": null }));
+    forge(
+        &mut r,
+        &acme,
+        "nonlist",
+        "1.0.0",
+        json!({ "requires": [1, 2] }),
+    );
     let reg = added(&r);
     let all = reg.search(&SearchQuery::default(), &this_host());
     assert!(
@@ -359,6 +370,11 @@ fn a_malformed_custom_is_invalid_at_fetch_not_absent() {
     // The newest is still the one an unversioned install picks, as before #428.
     invalid("@acme/legacy", None);
     invalid("@acme/legacy", Some("2.0.0"));
+    invalid("@acme/nulls", None);
+    invalid("@acme/nulls", Some("2.0.0"));
+    invalid("@acme/nonlist", Some("1.0.0"));
+    assert!(all.iter().all(|l| l.id != "@acme/nonlist"));
+    assert_eq!(by_id(&all, "@acme/nulls").latest, "1.0.0");
     assert!(
         reg.verified_target(
             &PluginId::parse("@acme/legacy").unwrap(),

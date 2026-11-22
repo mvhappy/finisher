@@ -56,11 +56,11 @@ impl TargetCustom {
     }
 
     /// The metadata in a target's `custom` map, when it is valid package metadata: it parses
-    /// ([`TargetCustom::parse_map`]), `hostApi` is a semver range, and `requires`, when present,
+    /// (a `requires` key holding a list), `hostApi` is a semver range, and `requires`, when present,
     /// holds ids in the grammar, sorted and once each (#428). Search, `info` and the fetch read
     /// it through this.
     pub fn from_map(m: &serde_json::Map<String, serde_json::Value>) -> Option<TargetCustom> {
-        let c = Self::parse_map(m)?;
+        let c: TargetCustom = serde_json::from_value(serde_json::Value::Object(m.clone())).ok()?;
         let requires_ok = c
             .requires
             .as_deref()
@@ -71,8 +71,17 @@ impl TargetCustom {
     /// The metadata in a target's `custom` map when it only parses (the shape, not the values):
     /// what picks the version an install fetches, so a malformed newest version is fetched and
     /// refused `REGISTRY_INVALID {reason: custom}` rather than skipped (review of #428).
+    /// A `requires` that is not a list of strings (`null`, a number, a list of numbers) is
+    /// read as absent here, so the version stays eligible and its fetch says why.
     pub fn parse_map(m: &serde_json::Map<String, serde_json::Value>) -> Option<TargetCustom> {
-        serde_json::from_value(serde_json::Value::Object(m.clone())).ok()
+        let mut m = m.clone();
+        if m.get("requires").is_some_and(|r| {
+            !r.as_array()
+                .is_some_and(|a| a.iter().all(serde_json::Value::is_string))
+        }) {
+            m.remove("requires");
+        }
+        serde_json::from_value(serde_json::Value::Object(m)).ok()
     }
 }
 
