@@ -54,7 +54,7 @@ async function projectJson(): Promise<unknown> {
   const e = await Engine.create(sd, dir, "Calls", "30");
   realProject = JSON.parse(await e.snapshot("main")).project;
   await e.close();
-  rmSync(sd, { recursive: true, force: true });
+  rmSync(sd, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   return realProject;
 }
 
@@ -108,7 +108,7 @@ async function rig(): Promise<Rig> {
     await Effect.runPromise(host.close());
     await run(engine.close());
     await control.close();
-    rmSync(serverData, { recursive: true, force: true });
+    rmSync(serverData, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
   const dir = `store/@test/probe/1.0.0-t`;
   const full = join(serverData, "plugins", ...dir.split("/"));

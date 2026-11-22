@@ -86,7 +86,7 @@ async function rig(opts: { drainMs?: number } = {}): Promise<Rig> {
     creds.dispose();
     await run(engine.close());
     await control.close();
-    rmSync(serverData, { recursive: true, force: true });
+    rmSync(serverData, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
   // The probe, installed by hand.
   const dir = `store/@test/probe/1.0.0-t`;
@@ -185,7 +185,7 @@ describe("authority keys", () => {
 
   test("generations persist in control.db", async () => {
     const sd = realpathSync(mkdtempSync(join(tmpdir(), "fin-plugin-gen-")));
-    cleanups.push(() => rmSync(sd, { recursive: true, force: true }));
+    cleanups.push(() => rmSync(sd, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
     let control = openControlStore(sd, { serverId: "sid-test", checkpoint: false });
     const gens = storedGenerations(control);
     expect(gens.of("agent:R")).toBe(0);
@@ -429,7 +429,7 @@ describe("authority drains (review of f25e589e)", () => {
     const control = openControlStore(sd, { serverId: "sid-test", checkpoint: false });
     cleanups.push(async () => {
       await control.close();
-      rmSync(sd, { recursive: true, force: true });
+      rmSync(sd, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     });
     const old = join(sd, ...LEGACY_DATA, "@test", "probe", "p1");
     mkdirSync(old, { recursive: true });
@@ -447,7 +447,7 @@ describe("authority drains (review of f25e589e)", () => {
     const control = openControlStore(sd, { serverId: "sid-test", checkpoint: false });
     cleanups.push(async () => {
       await control.close();
-      rmSync(sd, { recursive: true, force: true });
+      rmSync(sd, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     });
     const dir = (h: string) => join(sd, ...PLUGIN_DATA, "@test", "probe", "p1", h);
     for (const h of ["owner", "session-GONE", "cred-mcp-LIVE"]) mkdirSync(dir(h), { recursive: true });
@@ -465,7 +465,7 @@ describe("authority drains (review of f25e589e)", () => {
     const control = openControlStore(sd, { serverId: "sid-test", checkpoint: false });
     cleanups.push(async () => {
       await control.close();
-      rmSync(sd, { recursive: true, force: true });
+      rmSync(sd, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     });
     const host = makePluginHost({ serverData: sd, control, tables: new PluginTables(control) });
     const owner: JobOwner = { kind: "mcp", id: "m1" };
@@ -489,7 +489,7 @@ describe("holder liveness (review of #310)", () => {
     const control = openControlStore(sd, { serverId: "sid-test", checkpoint: false });
     cleanups.push(async () => {
       await control.close();
-      rmSync(sd, { recursive: true, force: true });
+      rmSync(sd, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     });
     const host = makePluginHost({ serverData: sd, control, tables: new PluginTables(control), ...(creds === undefined ? {} : { credentials: creds }), ...(drainMs === undefined ? {} : { drainMs }) });
     const dir = (h: string) => join(sd, ...PLUGIN_DATA, "@test", "probe", "p1", h);
@@ -646,7 +646,7 @@ describe("holder liveness (review of #310)", () => {
     const control = openControlStore(sd, { serverId: "sid-test", checkpoint: false });
     cleanups.push(async () => {
       await control.close();
-      rmSync(sd, { recursive: true, force: true });
+      rmSync(sd, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     });
     const host = makePluginHost({ serverData: sd, control, tables: new PluginTables(control), credentials: creds, clock: () => now });
     expect(host.dataDirOf(mcpJob("M"))).toBeDefined();
@@ -686,7 +686,7 @@ describe("holder liveness (review of #310)", () => {
     const control = openControlStore(sd, { serverId: "sid-test", checkpoint: false });
     cleanups.push(async () => {
       await control.close();
-      rmSync(sd, { recursive: true, force: true });
+      rmSync(sd, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     });
     const host = makePluginHost({ serverData: sd, control, tables: new PluginTables(control), credentials: creds, clock: () => now });
     // The clock ran ahead: nothing is live, and that view is cached.

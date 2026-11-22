@@ -37,7 +37,7 @@ const ECHO: KindSpec = { kind: "test.echo", version: 1, family: "plugin", scopes
 const dirs: string[] = [];
 afterEach(async () => {
   await closeTestEngines();
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 const tempData = (): string => {
