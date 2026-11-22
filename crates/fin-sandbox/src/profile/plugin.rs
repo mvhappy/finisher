@@ -164,10 +164,18 @@ pub fn dev_package_check(
     }
     let mut denied = sensitive_home(os, home);
     denied.extend(personal_folders(os, home));
-    let real: Vec<PathBuf> = denied
-        .iter()
-        .filter_map(|d| std::fs::canonicalize(d).ok())
-        .collect();
-    let pkg = std::fs::canonicalize(store_dir).unwrap_or_else(|_| store_dir.to_owned());
+    let real: Vec<PathBuf> = denied.iter().filter_map(|d| resolved(d)).collect();
+    let pkg = resolved(store_dir).unwrap_or_else(|| store_dir.to_owned());
     not_under("storeDir", [&pkg], &real)
+}
+
+/// `p` with its links resolved, in the plain spelling the profile's paths use (Windows'
+/// `canonicalize` answers `\\?\C:\…`, which would compare unequal to `C:\…`).
+fn resolved(p: &Path) -> Option<PathBuf> {
+    let r = std::fs::canonicalize(p).ok()?;
+    let s = r.to_string_lossy();
+    match s.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => Some(PathBuf::from(rest)),
+        _ => Some(r),
+    }
 }
