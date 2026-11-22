@@ -461,6 +461,25 @@ Each row on **macOS arm64**, **Windows 11 x64** and **Linux x64** (kernel ≥ 6.
 
 **8B is done** when every row passes or has an accepted, recorded exception. **Commit** (records only) `docs: 8B validation results`.
 
+#### Task 19 execution (plugin-blocker stream P3, 2026-11-22; #194)
+
+**Already measured** (7C Task 16 / 8B Task 16 runs, merges `b15301527`, `40842ba01`, `1461151ed`):
+- *Row 1:* Linux full set green but #433 (ENOENT vs EACCES on a host that allows user namespaces); macOS 27 fin-sandbox, plugin tests and e2e `plugin-code` green; Windows 11 (non-elevated): fin-sandbox suites green, plugin tests 1 failure (#445, predates 8B Task 16); no full Windows or macOS `pnpm test`/`e2e` run in this round.
+- *Rows 3, 4, 7:* covered by the plugin suites on all three OSes (`plugins-host-family`: the allow-listed environment, `only_stdio_inherited` and the open-files limit, Node's denied flags; `plugins-runtime-lifecycle`: crash loop, disable, update while running) — green on Linux, macOS and (row off) Windows.
+- *Row 8:* `READY` holds no plugin row on any OS, so "where enforced" is the test-hooks row: the plugin escape suite and `plugins-confinement` pass on Linux and macOS with it; Windows waits for #444.
+
+**Steps.**
+1. Row 2: measure cold start (Node, native) and the warm round trip (p50/p95/p99 over 200 runs, the 5C hand-off apart from the commit) on Linux, macOS 27 and Windows 11 (open point A), with the plugin row off and on (Linux, macOS).
+2. Row 5: the broker's private-address matrix with the system resolver (open point B).
+3. Rows 6 and 9 (open point C).
+4. Record the numbers in `archive/sp8/8b-validation.md` (by role), the durable results in spec 8 §24.4 (Task 20), tick what passed, and fix the `756 KiB` comments (#194's second part: `fin-plugin-api::protocol::calls` docs and `packages/plugin-sdk/src/host.ts:24`, regenerating `packages/core-types`).
+
+**Open points (recommendations first).**
+- **A. How the budgets are measured.** (1, recommended) a committed opt-in test, `apps/finisherd/test/plugins-budgets.test.ts`, skipped unless `FIN_PLUGIN_BUDGETS=1`: the plugin family with the Node probe and the Rust example (`example-rust-tools`, as `plugins-sdk-e2e` builds it), cold start = submit of a job on a fresh warm key to its answer (spawn, `hello`, the job), the warm round trip = 200 echo jobs on one warm process, reporting p50/p95/p99 and asserting nothing but a sanity bound (so a loaded host never fails it); each host runs the same commit; (2) a scratch script in `archive/` (not reviewable, not rerunnable by the next stream); (3) assert the §15.4 budgets as gates (flaky on shared hosts).
+- **B. Row 5 (broker, system resolver).** (1, recommended) a test-hooks-free run of `plugins-egress`' private-address cases against the host's own addresses through the real resolver (`localhost`, the host's LAN address by name where it has one) on each OS, recorded; IPv6-only origin and proxy-in-environment: unit-level as built, recorded as such; (2) skip row 5 as an exception.
+- **C. Rows 6 and 9.** Row 6 (a TCC prompt) needs a person at the Mac and the packaged app (sub-project 9), and row 9 needs CI, which this round does not run (owner: no CI runs). (1, recommended) record both as accepted exceptions with their reason in §24.4, and the packaged-Electron condition of every row as not yet available; (2) hold 8B open for them.
+- **D. "8B is done".** (1, recommended) tick Task 19 with the exceptions above recorded (A–C) and Task 20's measured results written, but leave #194 open only if a row fails its budget; (2) leave Task 19 open until Windows passes the plugin row (#444).
+
 ### Task 20: Spec as built, architecture pointer, notices and tracker — tier: sonnet
 
 **Depends on:** Task 19.
