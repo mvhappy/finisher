@@ -131,7 +131,10 @@ fn limits_before_probe() {
             json!({ "path": file.display().to_string(), "size": max + 1, "max": max, "kind": kind })
         );
         // Offline (no server to ask): the same answer from fin's own pre-check.
-        let off = offline(&support::scripted::empty_snapshot(), &["asset", "add", &file.display().to_string()]);
+        let off = offline(
+            &support::scripted::empty_snapshot(),
+            &["asset", "add", &file.display().to_string()],
+        );
         assert_error(&off, 3, "ASSET_TOO_LARGE");
         assert_eq!(off.json["error"], online.json["error"]);
     }
@@ -238,11 +241,7 @@ fn asset_update_links_project_file() {
 fn refused(server: &Server, dir: &Path, id: &str, file: &str) -> Value {
     let run = fin(&server.sd, dir, &["asset", "update", id, file]);
     assert_error(&run, 3, "ASSET_UPDATE_INVALID");
-    assert_eq!(
-        run.json["error"]["details"]["asset"], id,
-        "{}",
-        run.stdout
-    );
+    assert_eq!(run.json["error"]["details"]["asset"], id, "{}", run.stdout);
     run.json["error"]["details"].clone()
 }
 
@@ -275,8 +274,14 @@ fn asset_update_refusal_codes() {
         ..Default::default()
     };
     fixtures::write_png(&dir.join("still.png"), 8, 8);
-    assert_eq!(refused(&server, &dir, &id, "still.png")["reason"], "kindChanged");
-    assert_eq!(refused(&server, &dir, &id, "a.mp4")["reason"], "sameContent");
+    assert_eq!(
+        refused(&server, &dir, &id, "still.png")["reason"],
+        "kindChanged"
+    );
+    assert_eq!(
+        refused(&server, &dir, &id, "a.mp4")["reason"],
+        "sameContent"
+    );
     let short = refused(
         &server,
         &dir,

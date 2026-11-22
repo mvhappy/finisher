@@ -1040,7 +1040,11 @@ fn batch_line_asset_update() {
     media(&dir.join("v2.mp4"), 12);
     let lines = [
         tline(&t, "marker.add", json!({ "at": "1s", "label": "swap" })),
-        tline(&t, "asset.update", json!({ "asset": "a2", "path": "v2.mp4" })),
+        tline(
+            &t,
+            "asset.update",
+            json!({ "asset": "a2", "path": "v2.mp4" }),
+        ),
         tline(&t, "clip.trim", json!({ "clip": "c2", "end": "+2s" })),
     ];
     let r = ok(batch_in(sd, &dir, &[], None, &jsonl(&lines)));
