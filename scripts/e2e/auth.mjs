@@ -400,8 +400,6 @@ export async function run() {
     const hits = secretHits(sources, needles);
     assertEqual(hits, [], "secrets found in logs, the journal or the audit export");
     log(`leak grep: ${needles.size} needles over ${sources.length} sources, no hit`);
-    // A job still in flight (the media capability probe, slow under load) records its end after
-    // the purge, which covers only what was recorded before it (#358): wait the jobs out first.
     // Read back on a connection proved before the purge, so no timing of a call made after it
     // (whose window could roll before the export's flush) is in what is read (#358 review).
     const lastReader = await proveConnection(server, "console");

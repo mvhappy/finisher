@@ -346,8 +346,9 @@ fn purge_all_zeroes_the_unreported_drops() {
     let dropped = j.status_now().dropped;
     std::thread::scope(|s| {
         let purge = s.spawn(|| j.purge(PurgeSelector::All).unwrap());
-        // The purge's control message is queued before the writer goes on; were it not, the
-        // drops would still wait out the interval and be reported after the purge.
+        // Time for the purge's control message to be queued before the writer goes on. Were
+        // the purge to come after the report interval, the drops would be reported before it
+        // and purged with it: the test would then pass without checking the reset.
         std::thread::sleep(Duration::from_millis(200));
         j.resume_writer();
         purge.join().unwrap();
