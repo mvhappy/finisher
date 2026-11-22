@@ -329,9 +329,9 @@ describe("host calls", () => {
     const confined = pluginProgram(deps, job, `p1/${key}`);
     const plain = pluginProgram(deps, job, key);
     const ctx = r.host.contextOf(job, { timeoutS: 10 });
-    expect("path" in confined && confined.process?.env.TMPDIR).toBe(ctx.dirs.tmp);
-    expect("path" in plain && plain.process?.env.TMPDIR).toBe(ctx.dirs.tmp);
-    expect(ctx.dirs.tmp).toBe(keyTmpDir(r.serverData, key));
+    expect("path" in confined && confined.process?.env.TMPDIR).toBe(keyTmpDir(r.serverData, key));
+    expect("path" in plain && plain.process?.env.TMPDIR).toBe(keyTmpDir(r.serverData, key));
+    expect(ctx.handles["tmp"]).toEqual({ kind: "dir", access: "readWrite" });
     expect(bareKey(`p1/${key}`)).toBe(key);
   });
 
@@ -402,10 +402,11 @@ describe("host calls", () => {
     const job = r.jobOf();
     const c = r.host.contextOf(job, { timeoutS: 10 });
     expect(c).toMatchObject({ hostApi: PLUGIN_HOST_API, plugin: { id: ID, version: "1.0.0" }, grants: [READ, DATA_RW], locale: "en", limits: { timeoutS: 10, messageBytes: 1 << 20, pageBytes: PAGE_BYTES } });
-    expect(c.dirs.plugin).toBe(join(r.serverData, "plugins", "store", "@test", "probe", "1.0.0-t"));
-    expect(c.dirs.data).toBe(r.host.dataDirOf(job)?.path);
-    expect(c.dirs.tmp).toBe(keyTmpDir(r.serverData, r.host.warmKeyOf(job)));
-    expect(r.host.contextOf(r.jobOf({ grants: [READ] }), { timeoutS: 10, locale: "de" })).not.toHaveProperty("dirs.data");
+    // Handles, no paths (arch D46): their roots reach the process at spawn.
+    expect(c.handles).toEqual({ pkg: { kind: "dir", access: "read" }, tmp: { kind: "dir", access: "readWrite" }, data: { kind: "dir", access: "readWrite" } });
+    expect(c).not.toHaveProperty("dirs");
+    expect(r.host.dataDirOf(job)).toBeDefined();
+    expect(r.host.contextOf(r.jobOf({ grants: [READ] }), { timeoutS: 10, locale: "de" })).not.toHaveProperty("handles.data");
   });
 
   test("plugin_context_announces_features: exactly the Rust host table", async () => {

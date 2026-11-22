@@ -424,5 +424,12 @@ export function exitVerdict(info: JobHostExitInfo, ended: boolean, kernelMemory?
         reason: "protocolError",
         error: finError("WORKER_PROTOCOL_MISMATCH", "the worker speaks another protocol version", { expected: info.expected, got: info.got }),
       };
+    case "pluginProtocol":
+      // A plugin process of another plugin protocol major, or a pre-release one without
+      // `hello.plugin.protocol` (arch D46, #312): the plugin family maps it to `PLUGIN_PROTOCOL`.
+      return {
+        reason: "protocolError",
+        error: finError("WORKER_PROTOCOL_MISMATCH", `the plugin speaks plugin protocol ${info.plugin}, the host ${info.host}`, { host: info.host, plugin: info.plugin }),
+      };
   }
 }
