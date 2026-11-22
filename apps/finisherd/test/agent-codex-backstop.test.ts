@@ -94,6 +94,12 @@ describe("the guardian's reviews", () => {
     c.reviewed(review("c11", "deny"));
     expect(c.completed(cmd("c11"))).toEqual({ events: [] });
   });
+
+  test("only the guardian's decision is a review: another harnessDecision is not", () => {
+    const b = make("auto");
+    b.reviewed({ type: "harnessDecision", providerId: "c12", decision: "deny", by: "harness" });
+    expect(b.completed(cmd("c12"))).toEqual(harness("c12"));
+  });
 });
 
 describe("known-safe commands in manual mode (AM-17, Q4(a))", () => {

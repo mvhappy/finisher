@@ -151,6 +151,14 @@ describe("manual mode's approvals reach the runtime", () => {
     expect(s.events.map((e) => (e.type === "notice" ? (e.details as { reason?: unknown }).reason : e.type))).toEqual(["unannouncedItem", "grantRoot"]);
   });
 
+  test("a patch whose item started with no changes is declined: there is nothing to judge", async () => {
+    const s = setup();
+    started(s.items, { type: "fileChange", id: "fc5", status: "inProgress", changes: [] });
+    expect(await s.reply(s.ask(patchReq(18, "fc5")))).toEqual({ method: "item/fileChange/requestApproval", result: { decision: "decline" } });
+    expect(s.requests()).toEqual([]);
+    expect(s.events.map((e) => (e.type === "notice" ? (e.details as { reason?: unknown }).reason : e.type))).toEqual(["unannouncedItem"]);
+  });
+
   test("read_only_role_patch_declined: a role that writes no file gets no card", async () => {
     const s = setup({ patches: false });
     started(s.items, { type: "fileChange", id: "fc4", status: "inProgress", changes: [{ path: "a.txt", kind: { type: "add" }, diff: "" }] });
@@ -165,6 +173,12 @@ describe("manual mode's approvals reach the runtime", () => {
     const s = setup({ rerun: (id) => id === "old1" });
     expect(await s.reply(s.ask(cmdReq(16, "old1")))).toEqual({ method: "item/commandExecution/requestApproval", result: { decision: "decline" } });
     expect(s.events).toEqual([{ type: "notice", name: "rerunRefused", details: { harness: "codex", itemId: "old1" } }]);
+    // A patch too, though its item started in this process.
+    started(s.items, { type: "fileChange", id: "old1", status: "inProgress", changes: [{ path: "a.txt", kind: { type: "add" }, diff: "" }] });
+    expect(await s.reply(s.ask(patchReq(19, "old1")))).toEqual({ method: "item/fileChange/requestApproval", result: { decision: "decline" } });
+    expect(s.requests()).toEqual([]);
+    expect(s.events.at(-1)).toEqual({ type: "notice", name: "rerunRefused", details: { harness: "codex", itemId: "old1" } });
+    expect(s.port.asked("old1")).toBe(true);
   });
 
   test("resolved_withdraws_card: Codex settling a request itself withdraws it, with no answer", async () => {

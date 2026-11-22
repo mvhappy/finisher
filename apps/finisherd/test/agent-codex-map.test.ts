@@ -323,6 +323,12 @@ describe("commands and the guardian", () => {
     expect(Object.getPrototypeOf((events[0] as { input: { changes: object[] } }).input.changes[1])).toBe(Object.prototype);
   });
 
+  test("a change kind this pin does not know is still {type} by its name", () => {
+    const changes = [{ path: "a.txt", kind: { type: "rename", to: "b.txt" }, diff: "" }];
+    const { events } = all(new CodexMapper(), [item("started", { type: "fileChange", id: "fc10", status: "inProgress", changes })]);
+    expect(events).toEqual([{ type: "toolStarted", providerId: "fc10", tool: "apply_patch", input: { changes: [{ path: "a.txt", kind: { type: "rename" }, diff: "" }] } }]);
+  });
+
   const review = (status: string, extra: Record<string, unknown> = {}) =>
     note("item/autoApprovalReview/completed", {
       threadId: T,
