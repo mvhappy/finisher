@@ -9,7 +9,10 @@
 //   vpx_config.asm (x86_64: nasm's view of vpx_config.h), vpx_dsp_rtcd.h,
 //   vp9_rtcd.h, vpx_scale_rtcd.h, and `sources.txt` (`make libvpx_srcs.txt`: the C, nasm and
 //   `.S` files of the configured library, one a line, sorted; headers and make files left out),
-// and the shared `crates/fin-vpx-sys/config/vpx_version.h` (from the tag, as version.sh does).
+// and the shared `crates/fin-vpx-sys/config/vpx_version.h` (from the tag, as version.sh does);
+// last `crates/fin-vpx-sys/config/SHA256SUMS`, every generated file's SHA-256 (`sha256sum`'s
+// format), which `gen-vpx-config.test.mjs` checks the committed files against, so a hand edit to
+// a generated header shows (#404).
 // `build.rs` compiles exactly `sources.txt`, so the source lists are libvpx's own for the
 // pinned release; `build.rs` refuses any other release until this script is re-run and the
 // result reviewed.
@@ -22,7 +25,8 @@
 // result does not depend on what the stand-in accepts: Neon only, which every aarch64 Linux
 // target has (configure enables Neon when the compiler takes `-march=armv8-a`).
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -104,6 +108,30 @@ export function changelogVersion(text) {
   return m ? m[1] : null;
 }
 
+/** The file under `OUT` that holds every generated file's SHA-256. */
+export const SUMS = "SHA256SUMS";
+
+/** Every file under `dir` but `SUMS`, as `/`-separated paths relative to it, sorted. */
+export function generatedFiles(dir) {
+  const out = [];
+  const walk = (rel) => {
+    for (const name of readdirSync(join(dir, rel)).sort()) {
+      const path = rel ? `${rel}/${name}` : name;
+      if (statSync(join(dir, path)).isDirectory()) walk(path);
+      else if (path !== SUMS) out.push(path);
+    }
+  };
+  walk("");
+  return out.sort();
+}
+
+/** `SUMS`' text for the files under `dir`: `<sha256>  <path>` a line, sorted by path. */
+export function sums(dir) {
+  return generatedFiles(dir)
+    .map((f) => `${createHash("sha256").update(readFileSync(join(dir, f))).digest("hex")}  ${f}\n`)
+    .join("");
+}
+
 function onPath(tool) {
   return spawnSync("sh", ["-c", `command -v ${tool}`], { stdio: "ignore" }).status === 0;
 }
@@ -158,6 +186,7 @@ function main(argv) {
   for (const t of targets.length ? targets : Object.keys(TARGETS)) generate(t);
   mkdirSync(join(ROOT, OUT), { recursive: true });
   writeFileSync(join(ROOT, OUT, "vpx_version.h"), versionHeader(VERSION));
+  writeFileSync(join(ROOT, OUT, SUMS), sums(join(ROOT, OUT)));
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) main(process.argv.slice(2));

@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { OPTIONS, OUT, TARGETS, VERSION, changelogVersion, compiledSources, versionHeader } from "./gen-vpx-config.mjs";
+import { OPTIONS, OUT, SUMS, TARGETS, VERSION, changelogVersion, compiledSources, generatedFiles, sums, versionHeader } from "./gen-vpx-config.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -39,5 +40,28 @@ test("the committed configuration matches the script: every target's files, its 
     assert.deepEqual(sources, compiledSources(sources.join("\n")), triple);
     // No absolute path or host name leaks from the generation.
     for (const f of ["vpx_config.h", "vpx_config.c", "sources.txt"]) assert.doesNotMatch(readFileSync(join(dir, f), "utf8"), /\/home\/|\/tmp\/|\/Users\//, `${triple}/${f}`);
+  }
+});
+
+test("every committed generated file has the SHA-256 the generator recorded (#404)", () => {
+  const out = join(ROOT, OUT);
+  // Every file is listed (a file added by hand is not), with the hash of its committed bytes.
+  assert.equal(readFileSync(join(out, SUMS), "utf8"), sums(out));
+  for (const triple of Object.keys(TARGETS)) assert.ok(generatedFiles(out).includes(`${triple}/vpx_dsp_rtcd.h`), triple);
+});
+
+test("a hand edit to a generated header changes its recorded hash", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "vpx-config-"));
+  try {
+    cpSync(join(ROOT, OUT), tmp, { recursive: true });
+    const recorded = readFileSync(join(tmp, SUMS), "utf8");
+    assert.equal(sums(tmp), recorded);
+    const h = join(tmp, "x86_64-unknown-linux-gnu", "vpx_dsp_rtcd.h");
+    writeFileSync(h, readFileSync(h, "utf8").replace("_sse2", "_c"));
+    assert.notEqual(sums(tmp), recorded);
+    writeFileSync(join(tmp, "extra.h"), "");
+    assert.match(sums(tmp), /  extra\.h\n/);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
   }
 });
