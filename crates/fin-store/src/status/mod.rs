@@ -312,15 +312,23 @@ impl Store {
     /// Why the project is read-only, if it is (precedence in [`ReadOnlyReason`]).
     pub fn read_only(&self) -> Option<ReadOnlyReason> {
         if let Some(r) = self.import.read_only() {
-            // `ChainFork` and `ConflictCopy` outrank a newer project file.
-            if matches!(r, ReadOnlyReason::ChainFork | ReadOnlyReason::ConflictCopy)
-                || !self.file_newer
+            // `ChainFork` and `ConflictCopy` outrank the project file's reasons, and a newer
+            // segment or record (`NewerFormat`) an old project file.
+            if matches!(
+                r,
+                ReadOnlyReason::ChainFork
+                    | ReadOnlyReason::ConflictCopy
+                    | ReadOnlyReason::NewerFormat
+            ) || !(self.file_newer || self.file_old)
             {
                 return Some(r);
             }
         }
         if self.file_newer {
             return Some(ReadOnlyReason::NewerFormat);
+        }
+        if self.file_old {
+            return Some(ReadOnlyReason::OldLayout);
         }
         if self.holding() {
             return match self.ctl.gate {

@@ -90,6 +90,16 @@ pub trait Backend {
     ) -> Result<CommittedTx, CoreError>;
     /// What became of `tx_id`.
     fn tx_get(&self, tx_id: &str) -> Result<TxLookup, CoreError>;
+    /// The server's plan of `tx` (`tx.commit {dryRun: true}`, spec 4 §4.9.7 question 10): the
+    /// commit it would make, with the ids it would mint. `None` when no server plans (offline,
+    /// or one that does not announce `tx.commit.dryRun`): the caller plans locally.
+    fn plan_commit(
+        &self,
+        _tx: &Tx,
+        _generation: Option<&Value>,
+    ) -> Result<Option<CommittedTx>, CoreError> {
+        Ok(None)
+    }
     /// A project-scoped RPC (`project.status`, …): `payload` gains the project's id.
     fn project_call(&self, tag: &str, payload: Value) -> Result<Value, CoreError>;
     /// [`Backend::project_call`] for a write keyed by `tx_id`: a reply lost after the request
@@ -233,6 +243,10 @@ impl Backend for Offline {
         true
     }
 }
+
+/// The `server.hello` feature of a server that plans `tx.commit {dryRun: true}`
+/// (`@finisher/contracts` `TX_COMMIT_DRY_RUN_CAPABILITY`).
+pub const DRY_RUN_CAPABILITY: &str = "tx.commit.dryRun";
 
 fn no_project() -> CoreError {
     let cwd = std::env::current_dir()
@@ -421,6 +435,27 @@ impl Backend for Online {
         }
         let value = self.with_client(|c| c.commit(payload, &tx.tx_id))?;
         serde_json::from_value(value.clone()).map_err(|e| unexpected("tx.commit", e, &value))
+    }
+
+    fn plan_commit(
+        &self,
+        tx: &Tx,
+        generation: Option<&Value>,
+    ) -> Result<Option<CommittedTx>, CoreError> {
+        let project_id = self.project_ref()?;
+        let mut payload = json!({ "projectId": project_id, "tx": tx, "dryRun": true });
+        if let Some(g) = generation {
+            payload["generation"] = g.clone();
+        }
+        // Sent only to a server that announces it: an older one would commit for real.
+        let value = self.with_client(|c| {
+            (c.has_capability(DRY_RUN_CAPABILITY))
+                .then(|| c.call("tx.commit", payload))
+                .transpose()
+        })?;
+        value
+            .map(|v| serde_json::from_value(v.clone()).map_err(|e| unexpected("tx.commit", e, &v)))
+            .transpose()
     }
 
     fn tx_get(&self, tx_id: &str) -> Result<TxLookup, CoreError> {

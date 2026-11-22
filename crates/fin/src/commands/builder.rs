@@ -12,6 +12,9 @@ use super::{
 use crate::backend::{Backend, CommitOpts, Snapshot};
 use crate::output::{USAGE, VALIDATION, exit_code, usage};
 
+#[path = "dry_plan.rs"]
+mod dry_plan;
+
 /// Accumulates ops for one transaction while tracking the state they produce.
 pub struct Builder<'a> {
     pub backend: &'a dyn Backend,
@@ -460,20 +463,7 @@ impl<'a> Builder<'a> {
             if let Some(expected) = opts.expect_rev.filter(|r| *r != self.base.rev) {
                 return Err(super::apply::head_moved(&tx, expected, self.base.rev));
             }
-            let applied = apply_tx(
-                &self.base.project,
-                &tx,
-                &mut MemIds::after(&self.base.project),
-            )?;
-            let mut doc = json!({
-                "dryRun": true,
-                "txId": tx.tx_id,
-                "bindings": applied.bindings,
-                "diff": applied.diff,
-                "resolved": resolved,
-            });
-            batch_fonts(&mut doc, fonts);
-            return Ok(doc);
+            return self.dry_answer(&tx, pins, resolved, fonts);
         }
         let generation = self.base.generation.as_ref();
         // Whether the answer is the commit this attempt just sent (so on its branch).

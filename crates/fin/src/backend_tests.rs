@@ -1,4 +1,4 @@
-//! `backend.rs`'s unit tests.
+//! `backend`'s unit tests: the test-hook switch and probe answers.
 
 use super::*;
 

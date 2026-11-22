@@ -351,9 +351,11 @@ describe("the policy", () => {
     expect(await outcome(asks, "history.checkpoint", { ...cp, dryRun: true })).toBeUndefined();
     expect(await outcome(asks, "history.checkpoint", { ...cp, dryRun: false })).toMatchObject({ ask: {} });
     expect(await outcome([...asks, rule("user", "deny", "checkpoint")], "history.checkpoint", { ...cp, dryRun: true })).toMatchObject({ deny: { code: "RULE_DENIED" } });
-    // `tx.commit` takes no `dryRun` (`fin --dry-run` of an edit never sends one): one sent anyway is a real write and still asks.
+    // `tx.commit {dryRun: true}` (spec 4 §4.9.7 question 10) is the store's plan: it passes an ask too; the real commit asks.
     const add = { projectId: "01P", tx: { branch: "br1", ops: [addAsset()] }, dryRun: true };
-    expect(await outcome([rule("local", "ask", "asset.add")], "tx.commit", add)).toMatchObject({ ask: {} });
+    expect(await outcome([rule("local", "ask", "asset.add")], "tx.commit", add)).toBeUndefined();
+    expect(await outcome([rule("local", "ask", "asset.add")], "tx.commit", { ...add, dryRun: false })).toMatchObject({ ask: {} });
+    expect(await outcome([rule("local", "deny", "asset.add")], "tx.commit", add)).toMatchObject({ deny: { code: "RULE_DENIED" } });
   });
 
   test("rules apply to agent principals only", async () => {

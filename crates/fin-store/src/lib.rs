@@ -21,6 +21,7 @@ mod create;
 mod db;
 mod dblock;
 mod derived;
+pub mod devices;
 mod diffs;
 mod drops_index;
 mod export;
@@ -124,6 +125,13 @@ pub use wire::{
     RecoverReport, ReviewHead, ReviewPlan, SetAside, SkippedFile, TxSetAside,
 };
 pub use write::WriteOutcome;
+
+/// Wall-clock unix ms, for the device warnings' 24 h window.
+pub(crate) fn devices_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
 
 /// The root branch, which every project has.
 pub const MAIN: &str = fin_core::branch::MAIN;
@@ -242,6 +250,8 @@ pub struct Store {
     follow: status::Follow,
     /// `finisher.project.json` needs a newer Finisher (`NEWER_FORMAT`).
     file_newer: bool,
+    /// `finisher.project.json` is in an older layout (`OLD_LAYOUT`, `crate::newer`).
+    file_old: bool,
     /// The detected kind the holder writes into the project file's `storage`: a sync kind the
     /// file does not record yet (`storage_kind::sync_marker`, D1, SYNC-4), or the detected kind
     /// where the file has no `storage`. Never the override.
@@ -256,8 +266,7 @@ pub struct Store {
     /// The local date of the last daily backup taken or found, or `(date, ms)` of the last
     /// failed attempt (retried after [`tick::BACKUP_RETRY_MS`]).
     daily: tick::DailyState,
-    /// Heavy work a tick found due but left to [`Store::run_due_backup`] /
-    /// [`Store::run_due_compaction_step_phased`] ([`TickOptions`]).
+    /// Heavy work a tick left to `run_due_backup` / `run_due_compaction_step_phased`.
     due: tick::DueWork,
     /// The shared `db.lock` this store holds while it has the database open (`dblock`).
     db_lock: Option<std::fs::File>,
@@ -265,8 +274,7 @@ pub struct Store {
     damage: RefCell<verify::DamageSeen>,
     /// Compaction manifests seen and their grace periods.
     compact: compact::CompactState,
-    /// The last quarantine summary and the database version it was read at
-    /// (`status::warnings::quarantine_summary`): status asks on every poll.
+    /// The last quarantine summary and the database version it was read at (status polls).
     quarantine_seen: RefCell<Option<((i64, u64), QuarantineSummary)>>,
     /// The last pages' end states, where the next pages start (`patches_at`, #366).
     patch_ends: RefCell<patches_at::PageEnds>,
@@ -274,6 +282,8 @@ pub struct Store {
     measurer: Option<std::sync::Arc<dyn fin_core::layout::TextMeasurer>>,
     /// What the last write did ([`Store::take_write_outcome`]).
     write_outcome: Option<WriteOutcome>,
+    /// The id namespace this device claimed, once a real write needed it ([`devices`]).
+    namespace: Option<devices::Namespace>,
     /// What writes check their target branch against ([`Store::with_guard`]).
     guard: WriteGuard,
     /// What history writes do with an item whose neighbours are both gone
@@ -330,6 +340,38 @@ impl Store {
     /// This server's id, the `writerId` of the segments it exports.
     pub fn server_id(&self) -> &str {
         &self.server_id
+    }
+
+    /// This device's current id namespace `(n, tag)` (spec 4 §4.9.1), once this store has
+    /// claimed it or `meta` caches it; `None` before the first write.
+    pub fn namespace(&self) -> Option<(u32, String)> {
+        self.namespace
+            .clone()
+            .or_else(|| devices::cached(&self.conn, &self.project_id, &self.server_id))
+            .map(|ns| (ns.n, ns.tag))
+    }
+
+    /// Who this store is as a device ([`devices`]).
+    pub(crate) fn device(&self) -> devices::Device<'_> {
+        devices::Device {
+            project_dir: &self.project_dir,
+            project_id: &self.project_id,
+            server_id: &self.server_id,
+            now: devices_now(),
+            server_data: self
+                .db_path
+                .parent()
+                .and_then(Path::parent)
+                .and_then(Path::parent)
+                .unwrap_or(&self.db_path),
+        }
+    }
+
+    /// Claims (or re-checks) this device's namespace in the folder ([`devices::ensure`]).
+    pub(crate) fn ensure_namespace(&mut self) -> Result<devices::Namespace, StoreError> {
+        let ns = devices::ensure(&self.conn, &self.device())?;
+        self.namespace = Some(ns.clone());
+        Ok(ns)
     }
 
     /// The id a branch reference names ([`Store::resolve_branch`]), else `r` itself (for

@@ -1,15 +1,15 @@
-//! The scrubbed 4B fixture opens and holds the states and stacks it was generated with (the
-//! states in model v2: `expected_v2.json`).
+//! The scrubbed 4B fixture opens read-only `OLD_LAYOUT` (spec §4.9.5) and holds the states
+//! and stacks it was generated with (the states in model v2: `expected_v2.json`).
 
 mod integration_support;
 
 use std::path::{Path, PathBuf};
 
-use fin_core::{
-    InsertMode, ItemBody, ItemInsert, Op, Project, Rational, SCHEMA_VERSION, Tx, apply_committed,
-    upcast_snapshot,
+use fin_core::{Op, Project, apply_committed, upcast_snapshot};
+use fin_store::{
+    CherryPickReq, HistoryReq, MAIN, MergeReq, OpenOptions, ReadOnlyReason, Store,
+    read_project_file,
 };
-use fin_store::{CherryPickReq, HistoryReq, MAIN, MergeReq, OpenOptions, Store, read_project_file};
 use integration_support::{copy_dir, fixture_4a, fixture_4b};
 
 #[test]
@@ -20,7 +20,14 @@ fn fixture_4b_opens_with_relocate() {
         relocate: true,
         ..OpenOptions::default()
     };
+    let file = std::fs::read(folder.join("finisher.project.json")).unwrap();
     let store = Store::open_with(&data, &folder, opts).unwrap();
+    assert_eq!(store.read_only(), Some(ReadOnlyReason::OldLayout));
+    assert_eq!(
+        std::fs::read(folder.join("finisher.project.json")).unwrap(),
+        file,
+        "never rewritten"
+    );
     let expected: serde_json::Value = serde_json::from_slice(
         &std::fs::read(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -283,153 +290,143 @@ fn replay_to(store: &Store, db: &Path, branch: &str, rev: u64) -> Project {
     project
 }
 
-/// The 4B fixture, open for writing (a fixed lease past its records' epoch 1), and its DB.
-fn writable_4b(tmp: &Path) -> (Store, PathBuf) {
+/// The 4B fixture, open read-only `OLD_LAYOUT` (spec §4.9.5), and its DB. Its records still
+/// plan: undo, merge and cherry-pick dry runs read them (upcast) without the read-only check,
+/// while the same writes are refused.
+fn old_4b(tmp: &Path) -> (Store, PathBuf) {
     let (data, folder) = fixture_4b(tmp);
     let opts = OpenOptions {
         relocate: true,
         ..OpenOptions::default()
     };
-    let mut store = Store::open_with(&data, &folder, opts).unwrap();
-    store.set_test_lease(2, true);
+    let store = Store::open_with(&data, &folder, opts).unwrap();
+    assert_eq!(store.read_only(), Some(ReadOnlyReason::OldLayout));
     let db = fin_store::db_path(&data, &read_project_file(&folder).unwrap().id);
     (store, db)
 }
 
-fn assert_verifies(store: &Store) {
-    let report = store.verify();
-    assert!(report.ok, "{report:?}");
+fn refused_old_layout<T: std::fmt::Debug>(r: Result<T, fin_store::StoreError>) {
+    let e = fin_core::CoreError::from(r.unwrap_err());
+    assert_eq!(e.code, "PROJECT_READ_ONLY", "{e:?}");
+    assert_eq!(e.details["reason"], "OLD_LAYOUT");
+}
+
+/// `project` with `records` applied in order.
+fn apply_all(mut project: Project, records: &[fin_core::CommittedTx]) -> Project {
+    for c in records {
+        project = apply_committed(&project, &c.tx, &c.bindings)
+            .unwrap()
+            .project;
+    }
+    project
 }
 
 fn no_alias(ops: &[Op]) {
     assert!(ops.iter().all(|o| !o.is_alias()), "{ops:?}");
 }
 
-/// Plan 4C Task 7: 4B's records undo after the upgrade. The fixture's last two `main` units
-/// (its cherry-pick, then the redo of its undone merge) undo as `item.*` inverses, to the
-/// state of `main` before them; a redo brings the pick back.
+/// Plan 4C Task 7, re-blessed for U2 stage 1 (an old folder is read-only `OLD_LAYOUT`, so
+/// its records are never undone for real): 4B's last two `main` units (its cherry-pick, then
+/// the redo of its undone merge) plan as `item.*` inverses back to the state of `main` before
+/// them; the real undo is refused.
 #[test]
 fn undo_of_4b_record_after_upgrade() {
     let tmp = tempfile::tempdir().unwrap();
-    let (mut s, db) = writable_4b(tmp.path());
+    let (mut s, db) = old_4b(tmp.path());
     let head = s.snapshot(MAIN).unwrap().1;
-    let req = |id: &str| HistoryReq {
+    let req = |id: &str, dry_run: bool, after_seq: Option<u64>| HistoryReq {
         tx_id: id.into(),
         author: "fixture".into(),
         branch: MAIN.into(),
-        dry_run: false,
+        dry_run,
         args_hash: None,
         to: None,
-        after_seq: None,
+        after_seq,
     };
-    let u1 = s.undo(req("u-4c-1")).unwrap();
+    let u1 = s.undo(req("u-4c-1", true, None)).unwrap();
     assert_eq!(u1.undone, ["01JC0000000000000000000018"], "the cherry-pick");
     no_alias(&u1.committed[0].tx.ops);
-    assert_eq!(s.snapshot(MAIN).unwrap().1, replay_to(&s, &db, MAIN, 15));
-    let u2 = s.undo(req("u-4c-2")).unwrap();
-    assert_eq!(u2.undone, ["01JC0000000000000000000016"], "4B's redo");
-    let names: Vec<&str> = u2.committed[0].tx.ops.iter().map(Op::name).collect();
-    assert_eq!(names, ["item.remove", "item.remove"]);
-    assert_eq!(s.snapshot(MAIN).unwrap().1, replay_to(&s, &db, MAIN, 11));
-    s.redo(req("r-4c-1")).unwrap();
-    s.redo(req("r-4c-2")).unwrap();
-    assert_eq!(s.snapshot(MAIN).unwrap().1, head);
-    assert_verifies(&s);
+    assert_eq!(
+        apply_all(head.clone(), &u1.committed),
+        replay_to(&s, &db, MAIN, 15)
+    );
+    // Both units at once (the original undid them one by one, which needs the first undo
+    // written): every unit after seq 11, in one record.
+    let u2 = s.undo(req("u-4c-2", true, Some(11))).unwrap();
+    assert_eq!(
+        u2.undone,
+        ["01JC0000000000000000000018", "01JC0000000000000000000016"],
+        "the cherry-pick, then 4B's redo"
+    );
+    for c in &u2.committed {
+        no_alias(&c.tx.ops);
+    }
+    assert_eq!(
+        apply_all(head.clone(), &u2.committed),
+        replay_to(&s, &db, MAIN, 11)
+    );
+    refused_old_layout(s.undo(req("u-4c-3", false, None)));
+    assert_eq!(s.snapshot(MAIN).unwrap().1, head, "nothing written");
+    assert!(s.verify().ok);
 }
 
-/// Plan 4C Task 7: a 4B branch merges after the upgrade, with a 4C edit on top of its 4B
-/// records.
+/// Plan 4C Task 7, re-blessed for U2 stage 1: the 4B branch's merge into `main` plans over
+/// its 4B records (no aliases), to `main` holding the branch's items; the real merge is
+/// refused. (The 4C edit the original test committed on `br1` first cannot be written into
+/// an old layout; merges of current records are `merge.rs`'s.)
 #[test]
 fn merge_of_4b_branch_after_upgrade() {
     let tmp = tempfile::tempdir().unwrap();
-    let (mut s, _) = writable_4b(tmp.path());
-    let br1 = s.snapshot("br1").unwrap().1;
-    let end = br1.timelines[0].tracks[0]
-        .items
-        .iter()
-        .map(|i| i.end().unwrap())
-        .max()
-        .unwrap();
-    let insert = Op::from(ItemInsert {
-        id: "$c".into(),
-        track: "t1".into(),
-        at: end,
-        duration: Rational::from_int(1),
-        mode: InsertMode::Ripple,
-        body: ItemBody::Clip {
-            asset: "a1".into(),
-            source_in: Rational::zero(),
-            speed: Rational::from_int(1),
-        },
-    });
-    let c = s
-        .commit(Tx {
-            tx_id: "e-4c".into(),
-            author: "fixture".into(),
-            branch: "br1".into(),
-            base_rev: s.head("br1"),
-            schema_version: SCHEMA_VERSION,
-            args_hash: None,
-            via: None,
-            ops: vec![insert],
-        })
-        .unwrap();
-    let new_id = c.bindings["$c"].clone();
-    let m = s
-        .merge(MergeReq {
-            tx_id: "m-4c".into(),
-            author: "fixture".into(),
-            from: "br1".into(),
-            into: MAIN.into(),
-            skip_conflicting: false,
-            dry_run: false,
-            args_hash: None,
-            include: None,
-            source_up_to: None,
-            source_generation: None,
-        })
-        .unwrap();
+    let (mut s, _) = old_4b(tmp.path());
+    let req = |id: &str, dry_run: bool| MergeReq {
+        tx_id: id.into(),
+        author: "fixture".into(),
+        from: "br1".into(),
+        into: MAIN.into(),
+        skip_conflicting: false,
+        dry_run,
+        args_hash: None,
+        include: None,
+        source_up_to: None,
+        source_generation: None,
+    };
+    let m = s.merge(req("m-4c", true)).unwrap();
     assert!(m.skipped.is_empty(), "{m:?}");
-    assert!(m.merged.contains(&"e-4c".to_string()), "{m:?}");
     for c in &m.committed {
         no_alias(&c.tx.ops);
     }
-    let main = s.snapshot(MAIN).unwrap().1;
-    assert!(
-        main.timelines[0].tracks[0]
-            .items
-            .iter()
-            .any(|i| i.id == new_id)
-    );
-    assert_verifies(&s);
+    refused_old_layout(s.merge(req("m-4c-2", false)));
+    assert!(s.verify().ok);
 }
 
-/// Plan 4C Task 7: a 4B record cherry-picks after the upgrade: `main`'s insert after the
-/// fork, onto `br1`.
+/// Plan 4C Task 7, re-blessed for U2 stage 1: a 4B record (`main`'s insert after the fork)
+/// plans as a cherry-pick onto `br1`; the real pick is refused.
 #[test]
 fn cherry_pick_of_4b_record_after_upgrade() {
     let tmp = tempfile::tempdir().unwrap();
-    let (mut s, _) = writable_4b(tmp.path());
-    let count = |s: &Store| -> usize {
-        let p = s.snapshot("br1").unwrap().1;
-        p.timelines[0].tracks.iter().map(|t| t.items.len()).sum()
+    let (mut s, _) = old_4b(tmp.path());
+    let count =
+        |p: &Project| -> usize { p.timelines[0].tracks.iter().map(|t| t.items.len()).sum() };
+    let br1 = s.snapshot("br1").unwrap().1;
+    let req = |id: &str, dry_run: bool| CherryPickReq {
+        tx_id: id.into(),
+        author: "fixture".into(),
+        origin: "01JC0000000000000000000013".into(),
+        into: "br1".into(),
+        dry_run,
+        args_hash: None,
     };
-    let before = count(&s);
-    let r = s
-        .cherry_pick(CherryPickReq {
-            tx_id: "p-4c".into(),
-            author: "fixture".into(),
-            origin: "01JC0000000000000000000013".into(),
-            into: "br1".into(),
-            dry_run: false,
-            args_hash: None,
-        })
-        .unwrap();
+    let r = s.cherry_pick(req("p-4c", true)).unwrap();
     assert_eq!(r.committed.len(), 1);
     let names: Vec<&str> = r.committed[0].tx.ops.iter().map(Op::name).collect();
     assert_eq!(names, ["item.insert"]);
-    assert_eq!(count(&s), before + 1);
-    assert_verifies(&s);
+    assert_eq!(
+        count(&apply_all(br1.clone(), &r.committed)),
+        count(&br1) + 1
+    );
+    refused_old_layout(s.cherry_pick(req("p-4c-2", false)));
+    assert_eq!(s.snapshot("br1").unwrap().1, br1, "nothing written");
+    assert!(s.verify().ok);
 }
 
 /// Plan 4C Task 7: every pre-4C fixture's records, upcast and replayed from rev 0, give the

@@ -35,6 +35,8 @@ export interface ListedTemplate {
   readonly version: number;
   readonly video: string;
   readonly audio: string;
+  /** `software` when the template forces a software encoder (6E Task 32); absent for `auto`. */
+  readonly encoder?: "software";
   readonly pack?: { readonly id: string; readonly version: string };
   readonly supported: boolean;
   readonly note?: string;
@@ -56,6 +58,7 @@ function listed(t: FormatTemplate, purpose: RenderPurpose, caps: MediaCapabiliti
     version: t.version,
     video: t.video.codec,
     audio: t.audio.codec,
+    ...(t.video.encoder === "software" ? { encoder: "software" as const } : {}),
     ...(pack === undefined ? {} : { pack }),
     supported: refusal === null,
     ...(refusal === null ? {} : { note: noteOf(refusal), unsupported: refusal }),

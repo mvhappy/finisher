@@ -86,6 +86,13 @@ impl Host {
         &self.context
     }
 
+    /// Whether the host announced the host-API feature `id` (`call:media.pcm`,
+    /// `kind:analyzers`; arch D39): a plugin that can do without a feature asks before relying
+    /// on it. A host built before feature ids announces none.
+    pub fn has_feature(&self, id: &str) -> bool {
+        self.context.has_feature(id)
+    }
+
     /// Whether the host cancelled the job. A command checks it between steps and returns
     /// [`crate::command::cancelled`].
     pub fn cancelled(&self) -> bool {

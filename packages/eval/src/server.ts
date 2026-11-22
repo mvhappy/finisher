@@ -53,6 +53,7 @@ interface E2eLib {
   serverCommand(serverData: string): [string, string[]];
   waitFor<T>(what: string, predicate: () => T | undefined, timeoutMs: number, onTimeout?: () => string): Promise<T>;
   socketCall(server: ServerRef, tag: string, payload: unknown, credential?: string, options?: { confirm?: boolean }): Promise<unknown>;
+  socketSession<T>(server: ServerRef, credential: string, f: (s: Session) => Promise<T>): Promise<T>;
   consoleRpc(server: ServerRef, tag: string, payload: unknown, options?: { confirm?: boolean }): Promise<unknown>;
   START_TIMEOUT_MS: number;
 }
@@ -444,6 +445,17 @@ export async function stopServer(s: EvalServer): Promise<void> {
 /** A call as the server's console; `confirm` (the default) for a mutation. */
 export async function consoleCall<T = unknown>(s: ServerRef, tag: string, payload: unknown, confirm = true): Promise<T> {
   return (await (await e2e()).lib.consoleRpc(s, tag, payload, { confirm })) as T;
+}
+
+/** One proved connection: what its `server.hello` announced, and its calls. */
+export interface Session {
+  readonly capabilities: readonly string[];
+  call<T = unknown>(tag: string, payload: unknown): Promise<T>;
+}
+
+/** `f` on one connection proved as the server's `local` principal, closed after. */
+export async function localSession<T>(s: ServerRef, f: (session: Session) => Promise<T>): Promise<T> {
+  return (await e2e()).lib.socketSession(s, "local", f);
 }
 
 /** A call as the server's `local` principal (what `fin` runs as). */

@@ -300,14 +300,10 @@ export const GenerationSchema = Schema.Struct({
  * `generation`: the generation the client read the branch at (from `snapshot.get`). With it
  * the commit is refused with `HISTORY_REWOUND` when that history was rewound or the database
  * rebuilt since, instead of being rebased over a history the client never saw. Required since
- * protocol 2 (spec §3.6).
+ * protocol 2 (spec §3.6). `dryRun` (`isDryRunCommit`, `tx-commit.ts`): see `tx.commit`.
  */
-export const TxCommitPayload = Schema.Struct({
-  projectId: Schema.String,
-  tx: Schema.Unknown,
-  generation: GenerationSchema,
-  expectRev: Schema.optional(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))), // 7G: the head the tx was written against; another is CONFLICT {reason: headMoved}
-});
+const ExpectRev = Schema.optional(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))); // 7G: the head the tx was written against; another is CONFLICT {reason: headMoved}
+export const TxCommitPayload = Schema.Struct({ projectId: Schema.String, tx: Schema.Unknown, generation: GenerationSchema, expectRev: ExpectRev, dryRun: Schema.optional(Schema.Boolean) });
 /** A committed record, passed through (fin-core validated it), typed as the generated `CommittedTx`. */
 export { CommittedTxSchema };
 
@@ -442,7 +438,10 @@ export const FinRpcs = RpcGroup.make(
    * fingerprint, reason: crashed|hung|memory|loadFailed|slots|renderFailed}` (exit 3), one that
    * cannot run `TEMPLATE_UNCHECKED {asset, fingerprint, reason}` (exit 5, retryable), a file that is
    * not the template the op names `ASSET_CHANGED`; nothing commits. Records arriving by sync or
-   * import are not gated.
+   * import are not gated. `dryRun: true` (spec 4 §4.9.7 question 10; `server.hello` announces
+   * `tx.commit.dryRun`): the `CommittedTx` the commit would make (its minted bindings under the
+   * project's tag), nothing kept, claimed or published, the write guard still checked, the
+   * template gate not run; it needs only `project.read`. Errors are the commit's.
    */
   Rpc.make("tx.commit", {
     payload: TxCommitPayload,

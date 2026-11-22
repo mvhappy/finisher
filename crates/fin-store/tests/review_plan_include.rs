@@ -32,7 +32,18 @@ fn asset() -> Op {
     .into()
 }
 
-fn insert(id: &str, at: i64, duration: i64) -> Op {
+/// `id` as `s` mints it (spec 4 §4.9.1): `a1` → `a1_<tag>`, the tag of `s`'s namespace or of
+/// the one its first claim takes.
+fn tg(s: &Store, id: &str) -> String {
+    let tag = s.namespace().map_or_else(
+        || fin_core::ids::device_tag(s.project_id(), s.server_id(), 0),
+        |(_, t)| t,
+    );
+    format!("{id}_{tag}")
+}
+
+/// A clip of `asset` (the store's tagged `a1`).
+fn insert(asset: &str, id: &str, at: i64, duration: i64) -> Op {
     fin_core::ItemInsert {
         id: id.into(),
         track: "t1".into(),
@@ -40,7 +51,7 @@ fn insert(id: &str, at: i64, duration: i64) -> Op {
         duration: secs(duration),
         mode: fin_core::InsertMode::Ripple,
         body: fin_core::ItemBody::Clip {
-            asset: "a1".into(),
+            asset: asset.into(),
             source_in: secs(0),
             speed: fin_core::Rational::from_int(1),
         },
@@ -90,10 +101,11 @@ fn project() -> (TempDir, Store) {
     )
     .unwrap();
     edit(&mut s, MAIN, "s1", "setup", vec![asset()]);
+    let a1 = tg(&s, "a1");
     let clips = vec![
-        insert("$x", 0, 10),
-        insert("$y", 10, 10),
-        insert("$z", 20, 10),
+        insert(&a1, "$x", 0, 10),
+        insert(&a1, "$y", 10, 10),
+        insert(&a1, "$z", 20, 10),
     ];
     edit(&mut s, MAIN, "s2", "setup", clips);
     s.create_branch(BranchCreate {
@@ -110,11 +122,25 @@ fn project() -> (TempDir, Store) {
 }
 
 /// br1: `a1` (author A, a new clip `c4`), `bb1` (author B, trims `c4`: depends on `a1`), `a2`
-/// (author A, a new clip of its own).
-fn two_authors(s: &mut Store) {
-    edit(s, "br1", "a1", "agent:editor:A", vec![insert("$p", 30, 2)]);
-    edit(s, "br1", "bb1", "agent:fixer:B", vec![trim("c4", -1)]);
-    edit(s, "br1", "a2", "agent:editor:A", vec![insert("$q", 32, 2)]);
+/// (author A, a new clip of its own). Returns br1's (tagged) id.
+fn two_authors(s: &mut Store) -> String {
+    let (br1, asset, c4) = (tg(s, "br1"), tg(s, "a1"), tg(s, "c4"));
+    edit(
+        s,
+        &br1,
+        "a1",
+        "agent:editor:A",
+        vec![insert(&asset, "$p", 30, 2)],
+    );
+    edit(s, &br1, "bb1", "agent:fixer:B", vec![trim(&c4, -1)]);
+    edit(
+        s,
+        &br1,
+        "a2",
+        "agent:editor:A",
+        vec![insert(&asset, "$q", 32, 2)],
+    );
+    br1
 }
 
 fn ids(include: &[&str]) -> Vec<String> {
@@ -131,9 +157,9 @@ fn statuses(plan: &ReviewPlan) -> Vec<(&str, EntryStatus, Option<&str>)> {
 #[test]
 fn no_include_is_todays_plan() {
     let (_tmp, mut s) = project();
-    two_authors(&mut s);
-    let plain = s.review_plan("br1", MAIN).unwrap();
-    assert_eq!(s.review_plan_including("br1", MAIN, None).unwrap(), plain);
+    let br1 = two_authors(&mut s);
+    let plain = s.review_plan(&br1, MAIN).unwrap();
+    assert_eq!(s.review_plan_including(&br1, MAIN, None).unwrap(), plain);
     assert!(
         plain
             .entries
@@ -145,10 +171,10 @@ fn no_include_is_todays_plan() {
 #[test]
 fn a_subset_marks_the_rest_not_included() {
     let (_tmp, mut s) = project();
-    two_authors(&mut s);
+    let br1 = two_authors(&mut s);
     // B's item: its own record only. It depends on A's `a1`, which the merge would not copy.
     let b = s
-        .review_plan_including("br1", MAIN, Some(&ids(&["bb1"])))
+        .review_plan_including(&br1, MAIN, Some(&ids(&["bb1"])))
         .unwrap();
     assert_eq!(
         statuses(&b),
@@ -172,7 +198,7 @@ fn a_subset_marks_the_rest_not_included() {
         s.merge(MergeReq {
             tx_id: "m1".into(),
             author: "carol".into(),
-            from: "br1".into(),
+            from: br1.clone(),
             into: MAIN.into(),
             skip_conflicting: false,
             dry_run: false,
@@ -202,7 +228,7 @@ fn a_subset_marks_the_rest_not_included() {
     assert_eq!(s.head(MAIN), before);
     // A's item: its own records merge; B's is left out, not a conflict.
     let a = s
-        .review_plan_including("br1", MAIN, Some(&ids(&["a1", "a2"])))
+        .review_plan_including(&br1, MAIN, Some(&ids(&["a1", "a2"])))
         .unwrap();
     assert_eq!(
         statuses(&a),
@@ -214,15 +240,15 @@ fn a_subset_marks_the_rest_not_included() {
     );
     assert!(a.conflicts.is_empty());
     // The heads are the plain plan's.
-    let plain = s.review_plan("br1", MAIN).unwrap();
+    let plain = s.review_plan(&br1, MAIN).unwrap();
     assert_eq!((a.source, a.target), (plain.source, plain.target));
 }
 
 #[test]
 fn an_empty_include_excludes_all() {
     let (_tmp, mut s) = project();
-    two_authors(&mut s);
-    let none = s.review_plan_including("br1", MAIN, Some(&[])).unwrap();
+    let br1 = two_authors(&mut s);
+    let none = s.review_plan_including(&br1, MAIN, Some(&[])).unwrap();
     assert!(
         none.entries
             .iter()
@@ -237,10 +263,10 @@ fn an_empty_include_excludes_all() {
 #[test]
 fn over_max_include_is_invalid_op() {
     let (_tmp, mut s) = project();
-    two_authors(&mut s);
+    let br1 = two_authors(&mut s);
     let many: Vec<String> = (0..=MAX_INCLUDE).map(|n| format!("t{n}")).collect();
     let err = code(
-        s.review_plan_including("br1", MAIN, Some(&many))
+        s.review_plan_including(&br1, MAIN, Some(&many))
             .unwrap_err(),
     );
     assert_eq!(
@@ -249,5 +275,5 @@ fn over_max_include_is_invalid_op() {
     );
     // At the limit is planned.
     let at_max: Vec<String> = (0..MAX_INCLUDE).map(|n| format!("t{n}")).collect();
-    assert!(s.review_plan_including("br1", MAIN, Some(&at_max)).is_ok());
+    assert!(s.review_plan_including(&br1, MAIN, Some(&at_max)).is_ok());
 }

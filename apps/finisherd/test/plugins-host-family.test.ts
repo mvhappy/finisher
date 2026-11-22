@@ -12,7 +12,7 @@ import { afterEach, describe, expect, test } from "vitest";
 import { exitPluginId, type KindSpec, makeKindRegistry, MAX_PLUGIN_WARM_SLOTS } from "../src/jobs/kinds.ts";
 import { warmOverrun } from "../src/jobs/schedule.ts";
 import { mapPluginError, PLUGIN_LIMITS, pluginFamily, type PluginFamilyDeps, pluginProgram, registerPluginFamily } from "../src/plugins/host/family.ts";
-import { keyTmpDir, pluginWarmKey, principalClass, type RootSessionOf, sessionRoots } from "../src/plugins/host/keys.ts";
+import { bareKey, keyTmpDir, pluginWarmKey, principalClass, type RootSessionOf, sessionRoots } from "../src/plugins/host/keys.ts";
 import { rightsFor } from "../src/plugins/host/rights.ts";
 import { type AuthorityGenerations, authorityOfWarmKey, memoryGenerations } from "../src/plugins/host/authority.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
@@ -273,7 +273,7 @@ describe("the plugin family's process", () => {
     // Each key's next job goes to its own process, never another key's.
     for (const [i, c] of cases.entries()) expect((await env(c)).pid).toBe(first[i]!.pid);
     const warm = p.t.engine.workers().warm.filter((w) => w.family === "plugin");
-    expect(warm.map((w) => w.key).sort()).toEqual(cases.map((c) => p.keyOf(c)).sort());
+    expect(warm.map((w) => bareKey(w.key)).sort()).toEqual(cases.map((c) => p.keyOf(c)).sort());
     // Each process's temp is its own key's, as the engine tagged it.
     for (const [i, c] of cases.entries()) expect(first[i]!.env.TMPDIR).toBe(keyTmpDir(p.serverData, p.keyOf(c)));
     // One caller across a generation bump: a new key, process and temp (retiring the old

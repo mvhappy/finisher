@@ -29,6 +29,10 @@ impl Plugin for TestPlugin {
                 "locale": host.context().locale,
                 "plugin": host.context().plugin.id.to_string(),
             }),
+            "features" => json!({
+                "log": host.has_feature("call:log"),
+                "frames": host.has_feature("call:media.frames"),
+            }),
             "snapshot" => {
                 let p = host.snapshot()?.into_project()?;
                 json!({ "name": p.name, "items": p.timelines[0].tracks[0].items.len() })
@@ -710,6 +714,31 @@ fn cancel_ends_the_job_cancelled() {
     assert_eq!(error(host.recv()).code, "JOB_CANCELLED");
     assert_eq!(host.recv(), WorkerMsg::Ready {});
     host.close();
+    run.join().unwrap();
+}
+
+#[test]
+fn has_feature_reads_the_context() {
+    // Arch D39 (#300): the host announces its feature ids in the context; an older host's
+    // context has none, so every id reads as missing.
+    let announce = |s: &mut fin_jobs::Start| {
+        s.job.extra.as_mut().unwrap()["features"] = json!(["call:log", "kind:commands"]);
+    };
+    let (mut host, run) = start(false);
+    host.hello();
+    host.send(&command_with("j1", "features", json!({}), 1, announce));
+    assert_eq!(
+        result(host.recv())["value"],
+        json!({ "log": true, "frames": false })
+    );
+    run.join().unwrap();
+    let (mut host, run) = start(false);
+    host.hello();
+    host.send(&command("j1", "features", json!({}), 1));
+    assert_eq!(
+        result(host.recv())["value"],
+        json!({ "log": false, "frames": false })
+    );
     run.join().unwrap();
 }
 

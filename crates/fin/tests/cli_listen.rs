@@ -2,6 +2,7 @@
 //! tone on an audio track, measured for the mix and per track (`--json` and the summary lines),
 //! the range resolved and echoed, a range past the end refused, and `--no-wait`.
 
+mod minted;
 mod support;
 
 use std::path::Path;
@@ -50,9 +51,10 @@ fn fin_listen_text_and_json() {
     let dir = root.join("film");
     wav(&dir.join("tone.wav"), 4, 0.1414);
     let run = |args: &[&str]| ok(fin(sd, &dir, args));
-    run(&["asset", "add", "tone.wav"]);
+    let added = run(&["asset", "add", "tone.wav"]);
+    let a1 = minted::Tag::find(&added, "a").id("a1");
     run(&[
-        "clip", "insert", "--track", "t2", "--at", "0", "--asset", "a1", "--dur", "3s",
+        "clip", "insert", "--track", "t2", "--at", "0", "--asset", &a1, "--dur", "3s",
     ]);
 
     // The whole timeline, as JSON: the mix and the track, a silence-free 3 s tone.

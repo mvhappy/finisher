@@ -1,7 +1,8 @@
 //! `Store::commit_expecting` (plan 7G Decision 6): a commit sent with `expectRev` is refused
 //! with `CONFLICT {reason: headMoved, expected, head}` when the branch head is not that rev,
 //! instead of being rebased; at the head, or without `expectRev`, it commits as any commit does;
-//! a keyed retry of a commit that already landed answers that commit, however the head moved.
+//! a keyed retry of a commit that already landed answers that commit, however the head moved;
+//! a dry run (`Store::plan_commit_expecting`) refuses as the commit would.
 
 use std::path::PathBuf;
 
@@ -139,4 +140,26 @@ fn commit_expect_rev_keyed_retry_answers_landed() {
         .unwrap();
     assert_eq!(again.rev, landed.rev);
     assert_eq!(again.tx.tx_id, "key");
+}
+
+/// A dry run (`tx.commit {dryRun: true, expectRev}`) refuses a moved head as the commit would,
+/// and at the head plans the commit without keeping it.
+#[test]
+fn plan_expect_rev_refuses_moved_head() {
+    let e = env();
+    let mut s = create(&e);
+    let base = s.head(MAIN);
+    s.commit(tx("person", base)).unwrap();
+    let head = s.head(MAIN);
+    let err = CoreError::from(
+        s.plan_commit_expecting(tx("agent", base), None, &expecting(base))
+            .unwrap_err(),
+    );
+    assert_eq!(err.code, "CONFLICT", "{err:?}");
+    assert_eq!(err.details["reason"], "headMoved", "{err:?}");
+    let planned = s
+        .plan_commit_expecting(tx("agent", head), None, &expecting(head))
+        .unwrap();
+    assert_eq!(planned.rev, head + 1);
+    assert_eq!(s.head(MAIN), head, "a plan keeps nothing");
 }

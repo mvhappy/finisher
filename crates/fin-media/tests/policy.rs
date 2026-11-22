@@ -25,21 +25,25 @@ const TABLE: &[(VendorClass, EncodePurpose, &str)] = &[
     (VendorClass::Os,       EncodePurpose::Matte,       "..H...."),
     (VendorClass::Os,       EncodePurpose::Proxy,       "..H...."),
     (VendorClass::Os,       EncodePurpose::TestFixture, "......."),
+    (VendorClass::Os,       EncodePurpose::Qualify,     "..H...."),
     (VendorClass::Software, EncodePurpose::Export,      "..H...."),
     (VendorClass::Software, EncodePurpose::QaRender,    "..H...."),
     (VendorClass::Software, EncodePurpose::Matte,       "..H...."),
     (VendorClass::Software, EncodePurpose::Proxy,       "..H...."),
     (VendorClass::Software, EncodePurpose::TestFixture, "......."),
+    (VendorClass::Software, EncodePurpose::Qualify,     "..H...."),
     (VendorClass::Plugin,   EncodePurpose::Export,      "......."),
     (VendorClass::Plugin,   EncodePurpose::QaRender,    "......."),
     (VendorClass::Plugin,   EncodePurpose::Matte,       "......."),
     (VendorClass::Plugin,   EncodePurpose::Proxy,       "......."),
     (VendorClass::Plugin,   EncodePurpose::TestFixture, "......."),
-    (VendorClass::Gpu,      EncodePurpose::Export,      "GGGGGGG"),
-    (VendorClass::Gpu,      EncodePurpose::QaRender,    "GGGGGGG"),
+    (VendorClass::Plugin,   EncodePurpose::Qualify,     "......."),
+    (VendorClass::Gpu,      EncodePurpose::Export,      "..H...."),
+    (VendorClass::Gpu,      EncodePurpose::QaRender,    "..H...."),
     (VendorClass::Gpu,      EncodePurpose::Matte,       "GGGGGGG"),
     (VendorClass::Gpu,      EncodePurpose::Proxy,       "..H...."),
     (VendorClass::Gpu,      EncodePurpose::TestFixture, "......."),
+    (VendorClass::Gpu,      EncodePurpose::Qualify,     "..H...."),
 ];
 
 fn outcome(class: VendorClass, codec: VideoCodec, purpose: EncodePurpose) -> char {
@@ -71,21 +75,54 @@ fn policy_matrix() {
     }
 }
 
+/// OD4 (6E Task 31): a GPU vendor's encoder may take an export or a QA render; whether it does
+/// is the export chooser's (a passing quality check on this machine), not the policy's.
 #[test]
-fn gpu_never_for_export_qa_matte() {
-    for purpose in [
-        EncodePurpose::Export,
-        EncodePurpose::QaRender,
-        EncodePurpose::Matte,
-    ] {
+fn gpu_allowed_for_export_by_policy() {
+    for purpose in [EncodePurpose::Export, EncodePurpose::QaRender] {
         assert!(purpose.distributed());
-        for codec in CODECS {
-            let r = encoder_allowed(VendorClass::Gpu, codec, purpose).unwrap_err();
-            assert_eq!(r.reason, PolicyReason::GpuForDistributed);
-        }
+        assert!(encoder_allowed(VendorClass::Gpu, VideoCodec::H264, purpose).is_ok());
+        assert!(encoder_allowed(VendorClass::Gpu, VideoCodec::Av1, purpose).is_ok());
     }
     assert!(!EncodePurpose::Proxy.distributed());
     assert!(encoder_allowed(VendorClass::Gpu, VideoCodec::H264, EncodePurpose::Proxy).is_ok());
+}
+
+/// OD4 names exports: a matte keeps the old rule.
+#[test]
+fn matte_still_refuses_gpu() {
+    assert!(EncodePurpose::Matte.distributed());
+    for codec in CODECS {
+        let r = encoder_allowed(VendorClass::Gpu, codec, EncodePurpose::Matte).unwrap_err();
+        assert_eq!(r.reason, PolicyReason::GpuForDistributed);
+    }
+}
+
+/// HEVC stays the codec plugin's for an export whatever the class (owner decision 9).
+#[test]
+fn hevc_still_refused() {
+    for purpose in [EncodePurpose::Export, EncodePurpose::QaRender] {
+        for class in [VendorClass::Gpu, VendorClass::Os, VendorClass::Software] {
+            let r = encoder_allowed(class, VideoCodec::Hevc, purpose).unwrap_err();
+            assert_eq!(r.reason, PolicyReason::HevcBuiltIn, "{class:?} {purpose:?}");
+        }
+        assert!(encoder_allowed(VendorClass::Plugin, VideoCodec::Hevc, purpose).is_ok());
+    }
+}
+
+#[test]
+fn qualify_takes_every_class_and_is_never_distributed() {
+    // 6E Task 30: the per-machine quality check encodes a pattern that never leaves the machine;
+    // any class may run it, and HEVC's rule holds.
+    assert!(!EncodePurpose::Qualify.distributed());
+    assert!(!EncodePurpose::Qualify.test_fixture());
+    assert!(EncodePurpose::ALL.contains(&EncodePurpose::Qualify));
+    for class in VendorClass::ALL {
+        assert!(encoder_allowed(class, VideoCodec::H264, EncodePurpose::Qualify).is_ok());
+    }
+    let r =
+        encoder_allowed(VendorClass::Gpu, VideoCodec::Hevc, EncodePurpose::Qualify).unwrap_err();
+    assert_eq!(r.reason, PolicyReason::HevcBuiltIn);
 }
 
 #[test]
@@ -101,17 +138,17 @@ fn hevc_encode_only_plugin_or_test_fixture() {
 
 #[test]
 fn a_refusal_is_a_typed_error() {
-    let r = encoder_allowed(VendorClass::Gpu, VideoCodec::H264, EncodePurpose::Export).unwrap_err();
+    let r = encoder_allowed(VendorClass::Gpu, VideoCodec::H264, EncodePurpose::Matte).unwrap_err();
     let e = r.to_error("mf-hw");
     assert_eq!(e.code, "CODEC_UNAVAILABLE");
     assert_eq!(e.details["direction"], "encode");
     assert_eq!(e.details["reason"], "gpuForDistributed");
     assert_eq!(e.details["backend"], "mf-hw");
-    assert_eq!(e.details["purpose"], "export");
+    assert_eq!(e.details["purpose"], "matte");
     assert_eq!(e.details["codec"], "h264");
     assert_eq!(
         e.message,
-        "mf-hw may not encode h264 for export (gpuForDistributed)"
+        "mf-hw may not encode h264 for matte (gpuForDistributed)"
     );
 }
 

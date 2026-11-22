@@ -25,7 +25,7 @@
       "--at",
       "0",
       "--asset",
-      "a1",
+      "a1_<tag>",
       "--in",
       "1s",
       "--dur",
@@ -39,7 +39,7 @@
       "--at",
       "end",
       "--asset",
-      "a1",
+      "a1_<tag>",
       "--in",
       "6s",
       "--dur",
@@ -53,7 +53,7 @@
       "--at",
       "end",
       "--asset",
-      "a1",
+      "a1_<tag>",
       "--in",
       "12s",
       "--dur",
@@ -64,19 +64,19 @@
       "bad",
       "clip",
       "delete",
-      "c3"
+      "c3_<tag>"
     ],
     [
       "clip",
       "trim",
-      "c1",
+      "c1_<tag>",
       "--end",
       "-1s"
     ],
     [
       "clip",
       "trim",
-      "c5",
+      "c5_<tag>",
       "--start",
       "+0.5s"
     ]
@@ -116,9 +116,9 @@
       "--track",
       "t1",
       "--at",
-      "after:c1",
+      "after:c1_<tag>",
       "--asset",
-      "a1",
+      "a1_<tag>",
       "--in",
       "6s",
       "--dur",

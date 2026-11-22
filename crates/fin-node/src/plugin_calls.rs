@@ -18,16 +18,27 @@ use serde_json::{Value, json};
 
 use crate::{encode, guarded, reject};
 
-/// `decodePluginCall`: `{ok: true, params}` (canonical), `{ok: false, reserved: <batch>}` for a
-/// later batch's method, `{ok: false, unknown: true}` for any other name, or
-/// `{ok: false, error}` when the params do not decode (the host answers `PLUGIN_PROTOCOL`).
+/// `pluginHostFeatures`: the host-API feature ids of `fin_plugin_api::features::HOST_FEATURES`,
+/// sorted (arch D39, #300): the one table the TypeScript host announces in `PluginContext`.
+#[napi]
+pub fn plugin_host_features() -> Vec<String> {
+    fin_plugin_api::host_features()
+        .into_iter()
+        .map(|f| f.to_string())
+        .collect()
+}
+
+/// `decodePluginCall`: `{ok: true, params}` (canonical), `{ok: false, feature: "call:<method>"}`
+/// for a reserved method (the feature id it arrives under, arch D39), `{ok: false, unknown:
+/// true}` for any other name, or `{ok: false, error}` when the params do not decode (the host
+/// answers `PLUGIN_PROTOCOL`).
 #[napi(catch_unwind)]
 pub fn decode_plugin_call(method: String, params_json: String) -> Result<String> {
     guarded(
         || {
             let out = match HostMethod::from_name(&method) {
                 None => match reserved_method(&method) {
-                    Some(batch) => json!({ "ok": false, "reserved": batch }),
+                    Some(feature) => json!({ "ok": false, "feature": feature }),
                     None => json!({ "ok": false, "unknown": true }),
                 },
                 Some(m) => match serde_json::from_str::<Value>(&params_json) {

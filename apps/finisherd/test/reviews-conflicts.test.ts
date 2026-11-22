@@ -10,7 +10,7 @@ import type { BranchView } from "@finisher/core-types";
 import { Effect, Fiber } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { serve, StderrLogger } from "../src/main.ts";
-import { addAsset, commit, connectProved, type Exit, type NdjsonClient, ok, type ServerInfo, tx } from "./support/ndjson-client.ts";
+import { addAsset, commit, connectProved, type Exit, minted, type NdjsonClient, ok, type ServerInfo, tx } from "./support/ndjson-client.ts";
 
 let tmp: string;
 let serverData: string;
@@ -40,13 +40,15 @@ afterEach(async () => {
 const code = (e: Exit): string | undefined => (e.ok ? undefined : e.error.code);
 const call = async <A>(tag: string, payload: object): Promise<A> => ok<A>(await local.call(tag, payload));
 const edit = (txId: string) => ({ ...addAsset(`$${txId}`), path: `/media/${txId}.mov`, fingerprint: txId });
-const del = { op: "clip.delete", clip: "c1" };
+/** The clip `project()` inserted, as minted (ids carry the device tag). */
+let clip = "";
+const del = () => ({ op: "clip.delete", clip });
 
-/** A project whose `main` holds asset `a1` and clip `c1`. */
+/** A project whose `main` holds an asset and the clip `clip`. */
 async function project(): Promise<string> {
   const { projectId } = await call<{ projectId: string }>("project.create", { dir: join(tmp, "p"), name: "Demo", rate: "30" });
-  ok(await commit(local, projectId, tx("m-asset", 0, [addAsset()])));
-  ok(await commit(local, projectId, tx("m-clip", 1, [{ op: "clip.insert", id: "$c", track: "t1", at: "0", asset: "a1", sourceIn: "0", duration: "5" }])));
+  const asset = minted(await commit(local, projectId, tx("m-asset", 0, [addAsset()])));
+  clip = minted(await commit(local, projectId, tx("m-clip", 1, [{ op: "clip.insert", id: "$c", track: "t1", at: "0", asset, sourceIn: "0", duration: "5" }])), "$c");
   return projectId;
 }
 const branches = async (projectId: string) => (await call<{ branches: BranchView[] }>("branch.list", { projectId, all: true })).branches;
@@ -56,13 +58,13 @@ async function commitOn(projectId: string, branchId: string, txId: string, ops: 
   return commit(local, projectId, { ...tx(txId, await head(projectId, branchId), ops), branch: branchId });
 }
 
-/** `feature` (by `ann`) deletes `c1`, and so does `main`: merging `feature` conflicts. */
+/** `feature` (by `ann`) deletes `clip`, and so does `main`: merging `feature` conflicts. */
 async function conflicting(): Promise<{ projectId: string; feature: string }> {
   const projectId = await project();
   const made = await call<{ branch: BranchView }>("branch.create", { projectId, txId: "b-feature", author: "ann", name: "feature", from: "main" });
   const feature = made.branch.id;
-  ok(await commitOn(projectId, feature, "f1", [del]));
-  ok(await commitOn(projectId, "main", "m2", [del]));
+  ok(await commitOn(projectId, feature, "f1", [del()]));
+  ok(await commitOn(projectId, "main", "m2", [del()]));
   return { projectId, feature };
 }
 
@@ -88,7 +90,7 @@ describe("merge conflicts", () => {
     const { projectId, feature } = await conflicting();
     await merge(projectId);
     const [first] = await conflictItems(projectId);
-    ok(await commitOn(projectId, feature, "f2", [{ op: "clip.delete", clip: "c1" }]).then((e) => (e.ok ? e : commitOn(projectId, feature, "f2b", [edit("f2b")]))));
+    ok(await commitOn(projectId, feature, "f2", [del()]).then((e) => (e.ok ? e : commitOn(projectId, feature, "f2b", [edit("f2b")]))));
     expect(code(await merge(projectId))).toBe("CONFLICT");
     const items = await conflictItems(projectId);
     expect(items).toHaveLength(1);
@@ -121,8 +123,8 @@ describe("merge conflicts", () => {
     const old = (await call<{ branch: BranchView }>("branch.create", { projectId, txId: "b-old", author: "ann", name: "feature", from: "main" })).branch.id;
     ok(await local.call("branch.set", { projectId, txId: "arch-old", author: "ann", branch: old, archived: true }));
     const live = (await call<{ branch: BranchView }>("branch.create", { projectId, txId: "b-live", author: "ann", name: "feature", from: "main" })).branch.id;
-    ok(await commitOn(projectId, live, "f1", [del]));
-    ok(await commitOn(projectId, "main", "m2", [del]));
+    ok(await commitOn(projectId, live, "f1", [del()]));
+    ok(await commitOn(projectId, "main", "m2", [del()]));
     await merge(projectId);
     const [item] = await conflictItems(projectId);
     expect(item).toMatchObject({ source: live, state: "open" });
@@ -137,8 +139,8 @@ describe("merge conflicts", () => {
     ok(await commit(local, projectId, { ...tx("w1", made.branch.head, [edit("w1")]), branch: work, author: "agent:01jc0000000000000000000agt" }));
     // A conflict item for the pair (work -> other) that the review merge's archive must end.
     const other = (await call<{ branch: BranchView }>("branch.create", { projectId, txId: "b-other", author: "ann", name: "other", from: "main" })).branch.id;
-    ok(await commitOn(projectId, other, "o1", [del]));
-    ok(await commitOn(projectId, work, "w2", [del]));
+    ok(await commitOn(projectId, other, "o1", [del()]));
+    ok(await commitOn(projectId, work, "w2", [del()]));
     // `w2` is on `work` before the review: leave it out by rejecting it, so nothing is left to merge.
     expect(code(await local.call("history.merge", { projectId, txId: "mc", author: "ann", from: work, into: other }))).toBe("CONFLICT");
     expect(await conflictItems(projectId)).toMatchObject([{ source: work, target: other, state: "open" }]);
@@ -163,9 +165,9 @@ describe("merge conflicts", () => {
   test("tx_commit_rebase_conflict_opens_nothing", async () => {
     const projectId = await project();
     const base = await head(projectId, "main");
-    ok(await commit(local, projectId, tx("m2", base, [del])));
+    ok(await commit(local, projectId, tx("m2", base, [del()])));
     // A commit based on an older head that deletes the same clip cannot rebase.
-    const stale = await commit(local, projectId, tx("m3", base, [del]));
+    const stale = await commit(local, projectId, tx("m3", base, [del()]));
     expect(stale.ok).toBe(false);
     expect(await conflictItems(projectId)).toEqual([]);
   });

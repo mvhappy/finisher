@@ -336,6 +336,7 @@ pub static CLI_FLAGS: NameTable = NameTable::new(
         "reject",
         "rejected",
         "relocate",
+        "requalify",
         "request-changes",
         "resend-returned",
         "reset",

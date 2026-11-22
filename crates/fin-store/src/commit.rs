@@ -94,6 +94,31 @@ impl Store {
         self.commit_with(tx, generation, opts, false)
     }
 
+    /// The plan of [`Store::commit_at_generation`] (`tx.commit {dryRun: true}`, spec 4 §4.9.7
+    /// question 10): the `CommittedTx` the commit would make, under the namespace the device's
+    /// claim would take, against the local database and rolled back. Nothing is kept, claimed
+    /// or cached, and the read-only, lease and fence checks are skipped (a follower plans too).
+    /// A txId already committed answers that commit.
+    pub fn plan_commit_at_generation(
+        &mut self,
+        tx: Tx,
+        generation: Option<&Generation>,
+    ) -> Result<CommittedTx, StoreError> {
+        self.plan_commit_expecting(tx, generation, &CommitOpts::default())
+    }
+
+    /// [`Store::plan_commit_at_generation`] with [`CommitOpts`]: a dry run of
+    /// [`Store::commit_expecting`], so with `expect_rev` another head is refused as the commit
+    /// would be (`CONFLICT {reason: headMoved}`).
+    pub fn plan_commit_expecting(
+        &mut self,
+        tx: Tx,
+        generation: Option<&Generation>,
+        opts: &CommitOpts,
+    ) -> Result<CommittedTx, StoreError> {
+        self.commit_with(tx, generation, opts, true)
+    }
+
     /// [`Store::commit_at_generation`], or with `dry_run` its plan: the commit as it would be
     /// made, against the local database, rolled back, with no read-only or lease check (so on
     /// a follower too; Decision 26).

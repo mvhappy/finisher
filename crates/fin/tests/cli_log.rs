@@ -3,6 +3,7 @@
 //! listed 20 at a time with the exact dry-run that shows the next page. Tests print
 //! `SKIPPED <test>: <reason>` and pass when Node or fin-node is missing.
 
+mod minted;
 mod support;
 
 use std::path::{Path, PathBuf};
@@ -126,15 +127,16 @@ fn refused_merge_lists_conflicts_a_page_at_a_time() {
     let Some((s, dir)) = project("refused_merge_lists_conflicts_a_page_at_a_time") else {
         return;
     };
-    run(&s, &dir, &["marker", "add", "--at", "0", "--label", "Here"]);
+    let added = run(&s, &dir, &["marker", "add", "--at", "0", "--label", "Here"]);
+    let m1 = minted::Tag::find(&added, "m").id("m1");
     run(&s, &dir, &["branch", "new", "work"]);
-    run(&s, &dir, &["marker", "set", "m1", "label", "Main"]);
+    run(&s, &dir, &["marker", "set", &m1, "label", "Main"]);
     for i in 0..45 {
         let label = format!("Other {i}");
         run(
             &s,
             &dir,
-            &["--branch", "work", "marker", "set", "m1", "label", &label],
+            &["--branch", "work", "marker", "set", &m1, "label", &label],
         );
     }
     let r = raw(&s, &dir, &["--dry-run", "merge", "work"]);
@@ -197,11 +199,15 @@ fn log_record_caps_bindings() {
         return;
     };
     support::media(&dir.join("clip.mp4"), 4);
-    run(&s, &dir, &["asset", "add", "clip.mp4"]);
+    let added = run(&s, &dir, &["asset", "add", "clip.mp4"]);
+    let a1 = minted::Tag::find(&added, "a").id("a1");
     let lines: Vec<String> = (0..25)
         .map(|_| {
-            r#"{"cmd":"clip.insert","args":{"asset":"a1","track":"t1","at":"end","dur":"1s"}}"#
-                .to_string()
+            serde_json::json!({
+                "cmd": "clip.insert",
+                "args": {"asset": a1, "track": "t1", "at": "end", "dur": "1s"}
+            })
+            .to_string()
         })
         .collect();
     let mut cmd = support::fin_cmd(&s.sd, &dir, &["--idem-key", "many", "batch"]);

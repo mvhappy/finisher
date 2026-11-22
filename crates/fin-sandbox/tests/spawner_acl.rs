@@ -83,7 +83,13 @@ fn an_applied_plugin_profile_answers_the_calls_table() {
     let got = spawner(Decision::Pass, Decision::Apply)
         .acl_grants(&req, &exe)
         .unwrap();
-    let input = grants::plugin_input(&req, &sd, &root().join("home")).unwrap();
+    let input = grants::plugin_input(
+        &req,
+        &sd,
+        &root().join("home"),
+        &fin_sandbox::data::plugin_system_resolved(fin_sandbox::Os::current()),
+    )
+    .unwrap();
     assert_eq!(got, job_grants::plugin(&input, &exe).unwrap());
     assert!(got.iter().any(|a| a.path == input.store_dir));
 }

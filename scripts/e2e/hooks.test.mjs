@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { childrenOf, contextsOf, projectHooks, script, STEPS, userHooks } from "./hooks-lib.mjs";
+import { childrenOf, contextsOf, projectHooks, script, STEPS, TRIM, userHooks } from "./hooks-lib.mjs";
 
 test("the scenario has the plan's seven steps, in order", () => {
   assert.equal(STEPS.length, 7);
@@ -23,10 +23,12 @@ test("the user layer has PreMerge, and the probe only on request", () => {
   assert.deepEqual(probe.run.slice(-2), ["--write", join("/p", "planted.txt")]);
 });
 
-test("the session script runs one trim per turn", () => {
-  const [s] = script(3);
+test("the session script runs one trim per turn, of the clip the file names", () => {
+  const [s] = script(3, "/p/clip.txt");
   assert.equal(s.turns.length, 3);
-  assert.deepEqual(s.turns[0][0].spawn.slice(1), ["item", "trim", "c1", "--end", "-0.5s"]);
+  assert.deepEqual(s.turns[0][0].spawn.slice(1, 3), ["-e", TRIM]);
+  assert.equal(s.turns[0][0].spawn.at(-1), "/p/clip.txt");
+  assert.match(TRIM, /\["item", "trim", clip, "--end", "-0\.5s"\]/);
   assert.deepEqual(s.turns[2].at(-1), { emit: [{ type: "turnCompleted", stopReason: "endTurn" }] });
 });
 
