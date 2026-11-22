@@ -5,20 +5,17 @@ Workspace files placed into `assets/<stem>-<blake3:16>.<ext>` via `asset.probe {
 linked; limits before probing (`limits.json`); commit refuses workspace paths; `fin asset update`.
 
 ## Status
-- Code and tests written (fin-probe `place.rs`, fin-node `asset_place.rs`, fin-store
-  `place_content_named`, fin-text `face_metrics`, finisherd `agent/workspace/*`, agent 0013,
-  fin `limits.rs`, `asset_update.rs`, registry rows). Compiles; clippy clean on the changed crates.
-- Paused (owner order 2026-11-21): checkpoint committed by the coordinator; a detached test job
-  was still running in the worktree at pause time (its results are not recorded here).
+- Implemented, merged with sp4c-edit-breadth, tests green, mutants killed, *As built* note written.
+- Merge rule (needs owner/reviewer confirmation): a `tx.commit {dryRun}` naming a workspace path is
+  refused like a real commit; a dry run never sets a placement's `committedAt`.
 
 ## Next step
-- Rerun unit tests (fin-probe, fin-store, fin-text, fin), build fin-node `build:test`, run
-  asset-place, agent-store, asset-probe, agent-trust tests and fin's `cli_asset_add`/`cli_batch`; fix.
-- Regenerate `registry.json`; mutants; *As built* note; full set.
+- Run `rtk pnpm e2e` (plan's Step 3), then review and merge into the integration branch.
 
 ## Blockers/questions
-- none
+- Windows-only `placed_by_copy_not_link` has not run (no Windows host used).
 
 ## Last verification
-- 2026-11-21: `tsc -p apps/finisherd` clean; clippy (changed crates) clean; fin unit tests 234/238
-  (4 failures fixed since: missing `asset update` sample line, probe payload `place: true`), not rerun.
+- 2026-11-22: unit fin-probe 13, fin-store 148, fin-text 11, fin bins 242; vitest asset-place,
+  agent-store, asset-probe, agent-trust, tx-dry-run 51/51; cli_asset_add 7/7, cli_batch 22/22;
+  clippy -D warnings (changed crates), tsc finisherd, check-file-size clean; `node scripts/gates.mjs` all 50 passed.
