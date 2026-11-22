@@ -7,6 +7,8 @@
 //! ends `JOB_CANCELLED` whatever the command returns, and a result or error is checked
 //! against the 1 MiB line before `fin_jobs` sends it (`PLUGIN_PROTOCOL {reason: tooLarge}`).
 
+use std::sync::Arc;
+
 use fin_jobs::codec::{self, CodecError};
 use fin_jobs::worker::{Channel, Family, JobCtx};
 use fin_jobs::{JobError, KindVersion, StartJob, WorkerMsg};
@@ -20,6 +22,7 @@ use serde_json::Value;
 use crate::command::{CommandCall, Plugin, cancelled, error_to_job, protocol};
 use crate::hook::HookCall;
 use crate::host::Host;
+use crate::roots::Roots;
 
 /// The family every plugin process names in `hello` (Decision 3: one family for all plugins).
 pub const FAMILY: &str = "plugin";
@@ -38,27 +41,37 @@ pub fn warm_from_args(args: impl IntoIterator<Item = String>) -> bool {
     args.into_iter().last().as_deref() == Some(WARM_ARG)
 }
 
-/// Runs `P` over stdin and stdout and exits ([`crate::main!`]).
+/// Runs `P` over stdin and stdout and exits ([`crate::main!`]). The handles' roots are read
+/// from the environment once, here ([`Roots::from_process_env`]).
 pub fn run<P: Plugin + Send>() -> ! {
     let warm = warm_from_args(std::env::args().skip(1));
-    fin_jobs::worker::run_plugin(PluginFamily::<P>::new(warm), crate::MINOR)
+    let family = PluginFamily::<P>::new(warm, Roots::from_process_env());
+    fin_jobs::worker::run_plugin(family, crate::MINOR)
 }
 
-/// Runs `P` over `chan` and returns the exit code (in-memory tests).
+/// Runs `P` over `chan` and returns the exit code (in-memory tests); the roots are this
+/// process's environment's.
 pub fn run_on<P: Plugin + Send>(chan: Channel, warm: bool) -> i32 {
-    fin_jobs::worker::run_plugin_on(PluginFamily::<P>::new(warm), chan, crate::MINOR)
+    run_on_with::<P>(chan, warm, Roots::from_process_env())
+}
+
+/// [`run_on`] with the handles' roots `roots` (in-memory tests).
+pub fn run_on_with<P: Plugin + Send>(chan: Channel, warm: bool, roots: Roots) -> i32 {
+    fin_jobs::worker::run_plugin_on(PluginFamily::<P>::new(warm, roots), chan, crate::MINOR)
 }
 
 struct PluginFamily<P> {
     plugin: P,
     warm: bool,
+    roots: Arc<Roots>,
 }
 
 impl<P: Plugin> PluginFamily<P> {
-    fn new(warm: bool) -> PluginFamily<P> {
+    fn new(warm: bool, roots: Roots) -> PluginFamily<P> {
         PluginFamily {
             plugin: P::default(),
             warm,
+            roots: Arc::new(roots),
         }
     }
 }
@@ -92,10 +105,14 @@ impl<P: Plugin> PluginFamily<P> {
             Call::Command(c) => Some(c.rev),
             Call::Hook(_) => None,
         };
-        #[allow(unused_mut)]
-        let mut host = Host::new(ctx.reporter(), ctx.cancel_token(), context, rev);
-        #[cfg(feature = "files")]
-        host.files.extend_from_slice(ctx.files());
+        let host = Host::new(
+            ctx.reporter(),
+            ctx.cancel_token(),
+            context,
+            rev,
+            Arc::clone(&self.roots),
+            ctx.plugin_files().to_vec(),
+        );
         if host.cancelled() {
             return Err(error_to_job(cancelled()));
         }

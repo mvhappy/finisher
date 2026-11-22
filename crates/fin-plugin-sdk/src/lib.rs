@@ -15,6 +15,12 @@
 //! its body read through `net.read`, `log`) are [`Host`]'s methods. Plugins propose
 //! transactions of fin-core ops; the host validates and commits them under the invoker.
 //!
+//! **Files** are named by handle and a relative path, never by a host path (plugin protocol
+//! 1.0, arch D46): [`Host::open`], [`Host::list`] and [`Host::remove`] under the handles the
+//! job's [`PluginContext::handles`] lists, their roots read from the spawn environment once
+//! ([`roots`]); a cold job's own files are [`Host::input`] and [`Host::output`] (feature
+//! `files`).
+//!
 //! ```no_run
 //! use fin_plugin_sdk::prelude::*;
 //!
@@ -50,6 +56,7 @@ pub mod host;
 mod macros;
 pub mod model;
 pub mod prelude;
+pub mod roots;
 pub mod runtime;
 pub mod snapshot;
 
@@ -61,6 +68,7 @@ pub use fin_plugin_api::protocol::{
 };
 pub use hook::HookCall;
 pub use host::{Host, HttpResponse, http_get};
+pub use roots::{DirEntry, EntryKind, FileMode, HandleFile};
 pub use snapshot::{SetAside, Snapshot};
 
 /// The `fin-core` types a plugin builds ops and reads snapshots with are [`model`]'s, named one
