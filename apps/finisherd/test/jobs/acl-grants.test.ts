@@ -11,6 +11,7 @@ import type { AclGrant, HostMsg, JobSpawnRequest } from "@finisher/core-types";
 import type { AclBrokerGrant } from "@finisher/fin-node";
 import { afterEach, describe, expect, test } from "vitest";
 import { finError } from "../../src/errors.ts";
+import { EngineHost } from "../../src/jobs/host.ts";
 import type { AclBroker } from "../../src/sandbox/broker.ts";
 import { FakeHost } from "../support/fake-host.ts";
 import { closeTestEngines, testEngine, until } from "../support/jobs.ts";
@@ -225,5 +226,33 @@ describe("the job host's grants (plan 7C Decision 18)", () => {
     const v = await t.runJob("test.warm", { value: 1 }, { project: "A" });
     expect([v.state, v.warm]).toEqual(["succeeded", true]);
     expect(ops.filter((o) => o.includes("job:"))).toEqual([]);
+  });
+
+  test("plugin_processes_of_one_key_share_one_owner_granted_once_and_revoked_with_the_last", async () => {
+    // #444: a key's table (its temp, its call capability) is the same for each of its processes,
+    // and the broker holds one owner per (path, SID); a second owner of the same pair is refused.
+    const { acl, ops, owners: all } = recordingBroker();
+    const fake = new FakeHost(() => {});
+    Object.assign(fake, { aclGrants: TABLE });
+    const h = await EngineHost.start({ binaryDir: "/nowhere" }, () => 0, () => {}, fake.factory, acl);
+    const group = h.openGroup({ label: "g" });
+    const req = (cwd: string): JobSpawnRequest => ({ role: "worker", family: "plugin", profile: "plugin", program: { bundled: "fin-workers" }, cwd });
+    const [a, b] = await Promise.all([h.spawn(group, req("/tmp/keys/k1"), () => {}), h.spawn(group, req("/tmp/keys/k1"), () => {})]);
+    const other = await h.spawn(group, req("/tmp/keys/k2"), () => {});
+    const owners = all.filter((o) => o.startsWith("key:"));
+    expect(owners).toHaveLength(2);
+    expect(owners[0]).toMatch(/^key:[0-9a-f]{8}-k1$/);
+    expect(ops.filter((o) => o.includes("/tmp/keys/k1"))).toEqual([`grant ${owners[0]} /tmp/keys/k1`]);
+    fake.exit(a, { reason: "exited", code: 0 });
+    fake.exit(other, { reason: "exited", code: 0 });
+    await until(() => (ops.includes(`revoke ${owners[1]}`) ? true : undefined));
+    // k1 is still held by its other process.
+    expect(ops.filter((o) => o.startsWith("revoke key:"))).toEqual([`revoke ${owners[1]}`]);
+    fake.exit(b, { reason: "exited", code: 0 });
+    await until(() => (ops.includes(`revoke ${owners[0]}`) ? true : undefined));
+    // The next process of k1 is granted again.
+    await h.spawn(group, req("/tmp/keys/k1"), () => {});
+    expect(ops.filter((o) => o === `grant ${owners[0]} /tmp/keys/k1`)).toHaveLength(2);
+    await h.shutdown(0);
   });
 });
