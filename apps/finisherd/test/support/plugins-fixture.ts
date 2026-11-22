@@ -96,7 +96,7 @@ export function plugins() {
   });
   afterEach(async () => {
     await f.control.close();
-    rmSync(f.tmp, { recursive: true, force: true });
+    rmSync(f.tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
   return f;
 }

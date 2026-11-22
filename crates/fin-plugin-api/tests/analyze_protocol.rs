@@ -3,7 +3,7 @@
 
 use std::fmt::Debug;
 
-use fin_core::analysis::{ArtifactKind, ArtifactRef};
+use fin_core::analysis::{ArtifactRef, BuiltinArtifactKind};
 use fin_plugin_api::protocol::calls::{
     self, HostMethod, RESERVED_METHODS, decode_params, reserved_method,
 };
@@ -48,7 +48,7 @@ fn run_json() -> Value {
         },
         "input": { "fingerprint": "fp1", "durationMs": 61_000, "language": "en" },
         "params": { "endRule": "rawCtc" },
-        "models": [{ "id": "silero-vad", "sha256": SHA, "dir": "/data/plugins/models/x", "files": ["silero_vad.onnx"] }]
+        "models": [{ "id": "silero-vad", "sha256": SHA, "files": ["silero_vad.onnx"] }]
     })
 }
 
@@ -58,7 +58,7 @@ fn analyze_run_round_trip() {
     let r: AnalyzeRun = round(run_json());
     assert_eq!(
         r.artifact,
-        ArtifactRef::new(ArtifactKind::Transcript, "0123456789abcdef").unwrap()
+        ArtifactRef::new(BuiltinArtifactKind::Transcript, "0123456789abcdef").unwrap()
     );
     assert_eq!(r.input.duration_ms, 61_000);
     assert_eq!(r.input.language.as_deref(), Some("en"));
@@ -85,7 +85,7 @@ fn analyze_run_round_trip() {
     // The result: one artifact by a plain name in this job's `out/`.
     let res = json!({ "artifacts": [{ "kind": "transcript", "file": "artifact.json", "bytes": 1234, "contentBlake3": "a".repeat(64) }] });
     let got: AnalyzeResult = round(res.clone());
-    assert_eq!(got.artifacts[0].kind, ArtifactKind::Transcript);
+    assert_eq!(got.artifacts[0].kind, BuiltinArtifactKind::Transcript);
     assert!(got.check().is_ok());
     assert!(serde_json::from_value::<AnalyzeResult>(with_extra(res.clone())).is_err());
     let extra = calls_set(res.clone(), "/artifacts/0/path", json!("/x"));
@@ -174,7 +174,7 @@ fn analysis_calls_decode() {
     ));
     let find = json!({ "fingerprint": "fp1", "kind": "transcript" });
     let f: AnalysisFind = round(find.clone());
-    assert_eq!(f.kind, ArtifactKind::Transcript);
+    assert_eq!(f.kind, BuiltinArtifactKind::Transcript);
     assert!(serde_json::from_value::<AnalysisFind>(with_extra(find)).is_err());
     let none: AnalysisFindReply = round(json!({}));
     assert_eq!(none.r#ref, None);
@@ -188,32 +188,31 @@ fn analysis_calls_decode() {
 
 #[test]
 fn context_new_fields_optional() {
-    // An 8B-shaped context still parses, and writes back without the new fields.
+    // A command job's context: no cold halves, no models, no runtimes.
     let old = json!({
         "hostApi": "1.2.0",
         "plugin": { "id": "@finisher/speech", "version": "0.1.0" },
         "grants": [{ "perm": "media:read" }],
-        "dirs": { "plugin": "/store/speech", "tmp": "/tmp/p" },
+        "handles": { "pkg": { "kind": "dir", "access": "read" }, "tmp": { "kind": "dir", "access": "readWrite" } },
         "locale": "en",
         "limits": { "timeoutS": 14400, "messageBytes": 1048576, "pageBytes": 768000 }
     });
     let c: PluginContext = round(old.clone());
-    assert_eq!(
-        (c.dirs.input.as_deref(), c.dirs.output.as_deref()),
-        (None, None)
-    );
-    assert!(c.onnx.is_none());
-    // A cold job's context names `in/`, `out/` and the host's ONNX Runtime.
+    assert!(!c.handles.contains_key("in") && !c.handles.contains_key("out"));
+    assert!(c.runtimes.is_empty());
+    // A cold analyze job's context names `in`, `out`, its models and the host's ONNX Runtime
+    // as handles (arch D46): no path.
     let mut new = old;
-    new["dirs"]["input"] = json!("/jobs/j1/in");
-    new["dirs"]["output"] = json!("/jobs/j1/out");
-    new["onnx"] = json!({ "lib": "/app/native/onnxruntime/linux-x64/libonnxruntime.so", "version": "1.22.0" });
+    new["handles"]["in"] = json!({ "kind": "dir", "access": "read" });
+    new["handles"]["out"] = json!({ "kind": "dir", "access": "readWrite" });
+    new["handles"]["model:silero-vad"] = json!({ "kind": "dir", "access": "read" });
+    new["handles"]["runtime:onnxruntime"] = json!({ "kind": "dir", "access": "read" });
+    new["runtimes"] = json!({ "onnxruntime": { "version": "1.22.0" } });
     let c: PluginContext = round(new.clone());
-    assert_eq!(c.dirs.input.as_deref(), Some("/jobs/j1/in"));
-    assert_eq!(c.dirs.output.as_deref(), Some("/jobs/j1/out"));
-    assert_eq!(c.onnx.as_ref().unwrap().version, "1.22.0");
-    // Host → plugin: a newer host's field inside `onnx` is ignored.
-    new["onnx"]["future"] = json!(1);
+    assert_eq!(c.handles.len(), 6);
+    assert_eq!(c.runtimes["onnxruntime"].version, "1.22.0");
+    // Host → plugin: a newer host's field inside `runtimes` is ignored.
+    new["runtimes"]["onnxruntime"]["future"] = json!(1);
     assert!(serde_json::from_value::<PluginContext>(new).is_ok());
 }
 

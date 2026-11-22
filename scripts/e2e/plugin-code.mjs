@@ -33,7 +33,7 @@ import { filesUnder, leaks } from "./diagnostics-lib.mjs";
 import { auditRows, makeRegistry } from "./plugins-lib.mjs";
 import { finAsync } from "./auth-lib.mjs";
 import { waitSession } from "./agent-lib.mjs";
-import { TEST_NATIVE_DIR, writeFixture } from "./fixture.mjs";
+import { TEST_NATIVE_DIR, testHooksFinNode, writeFixture } from "./fixture.mjs";
 import { API, PLATFORM, TITLE, alive, examplesRunHere, filesHolding, stageExamples, stageProbe, startOrigin } from "./plugin-code-lib.mjs";
 import { withAgentsOff } from "./cli-guard.mjs";
 
@@ -64,6 +64,14 @@ async function until(what, predicate, ms) {
 export async function run() {
   if (!examplesRunHere()) {
     log(`SKIP plugin-code: the example plugins do not list ${PLATFORM}`);
+    return;
+  }
+  // The server's fin-node build, under this run's environment: where the plugin profile is ready
+  // but its mechanism is missing, every plugin start is refused (finisherd's plugin tests cover
+  // that refusal), so nothing below can run.
+  const profile = (await testHooksFinNode()).sandboxStatus().plugin;
+  if (profile.kind === "unavailable") {
+    log(`SKIP plugin-code: the plugin profile is unavailable on this host (needs ${profile.need})`);
     return;
   }
   const started = Date.now();

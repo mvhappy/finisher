@@ -125,7 +125,7 @@ describe("on a server", () => {
   afterEach(async () => {
     await Promise.all(clients.splice(0).map((c) => c.close().catch(() => undefined)));
     await server.stop();
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
   const connect = async (credential: "local" | "console") => {
     const c = await connectProved(server, credential);
