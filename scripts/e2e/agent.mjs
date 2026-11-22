@@ -82,8 +82,8 @@ export async function run() {
     const created = person(["project", "create", project, "--name", "Film One"], tmp);
     const projectId = created.project.projectId;
     await writeFixture(join(project, "clip.mp4"));
-    person(["asset", "add", "clip.mp4"]);
-    for (const at of ["0", "end"]) person(["clip", "insert", "--no-audio", "--track", "t1", "--at", at, "--asset", "a1", "--dur", "4s"]);
+    const asset = person(["asset", "add", "clip.mp4"]).bindings.$asset;
+    const [clip1, clip2] = ["0", "end"].map((at) => person(["clip", "insert", "--no-audio", "--track", "t1", "--at", at, "--asset", asset, "--dur", "4s"]).bindings.$clip);
     const captionTrack = person(["track", "add", "--kind", "caption"]);
     const track = Object.values(captionTrack.bindings ?? {})[0] ?? "t2";
     writeFileSync(ctx.words, wordsJson(6));
@@ -95,7 +95,7 @@ export async function run() {
     const mainContent = async () => JSON.stringify((await mainSnapshot()).project);
     const mainBefore = await mainContent();
 
-    models = await startModelServer({ model: MODEL, respond: scripted({ clip: "c2", words: ctx.words, srt: ctx.srt, track }) });
+    models = await startModelServer({ model: MODEL, respond: scripted({ clip: clip2, words: ctx.words, srt: ctx.srt, track }) });
     const restart = async (env) => {
       await stopServer(server);
       server = await startServer(sd, env);
@@ -153,7 +153,7 @@ export async function run() {
     assertEqual([whoami.status, whoami.json?.principal?.kind, whoami.json?.principal?.branches], [0, "agent", [root]], "whoami of the session");
     const self = await socketCall(server, "agent.self", {}, JSON.parse(readFileSync(credential(A.id), "utf8")));
     assertEqual([self.defaultBranch, self.tries], [root, []], "the session's default branch after a person's fin try");
-    const manual = agentFin(A.id, ["item", "trim", "c1", "--end", "-1s"]);
+    const manual = agentFin(A.id, ["item", "trim", clip1, "--end", "-1s"]);
     assertEqual(manual.status, 0, `a write with no --branch (${manual.text})`);
     const landed = (await ws.call("tx.get", { projectId, txId: manual.json.txId })).tx;
     assertEqual([landed.branch, landed.author], [root, `agent:editor:${A.id}`], "the unbranched write lands on the session's branch");
@@ -272,8 +272,9 @@ export async function run() {
     if (process.platform !== "win32") mkdirSync(join(sd2, "secrets.json"));
     finOk(sd2, tmp, ["project", "create", project2, "--name", "Film Two"], {});
     await writeFixture(join(project2, "clip.mp4"));
-    finOk(sd2, project2, ["asset", "add", "clip.mp4"]);
-    finOk(sd2, project2, ["clip", "insert", "--no-audio", "--track", "t1", "--at", "0", "--asset", "a1", "--dur", "3s"]);
+    // The second server mints with its own device tag: its asset id comes from its own output.
+    const asset2 = finOk(sd2, project2, ["asset", "add", "clip.mp4"]).bindings.$asset;
+    finOk(sd2, project2, ["clip", "insert", "--no-audio", "--track", "t1", "--at", "0", "--asset", asset2, "--dur", "3s"]);
     await consoleRpc(s2, "agent.local.set", { endpoint: models.baseUrl });
     const second = consoleCli(sd2, ["agent", "start", "--project", project2, "--provider", "local", "--model", MODEL, "--mode", "draft", "--prompt", PROMPTS.local, "--json"]);
     assertEqual(second.status, 0, `agent start on the second server (${second.stderr})`);

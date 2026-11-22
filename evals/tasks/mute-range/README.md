@@ -7,11 +7,11 @@
 **Brief:** the user's constraint is stated (every clip keeps its place and its full length; only
 4–6 s goes silent), but not how to meet it.
 
-**Setup** (generated media): a 10 s clip `a1` on `t1` with its linked audio `c2` on `t2` (the
-"speech"), and a 10 s tone `a2` as `c3` on a second audio track `t3`.
+**Setup** (generated media): a 10 s clip `a1_<tag>` on `t1` with its linked audio `c2_<tag>` on `t2` (the
+"speech"), and a 10 s tone `a2_<tag>` as `c3_<tag>` on a second audio track `t3_<tag>`.
 
 **Checks** (all required). The silence floor is `words::SILENCE_DB`, −60 dB, strictly below.
-- `speech-silent` (`gainBelow t2, 4–6 s, < −60 dB`) and `tone-silent` (`gainBelow t3, ...`): one per
+- `speech-silent` (`gainBelow t2, 4–6 s, < −60 dB`) and `tone-silent` (`gainBelow t3_<tag>, ...`): one per
   audio track, because silencing only one of the two leaves sound in the range.
 - `nothing-else` (`unchangedExcept {kinds: [gain], range: 4–6 s}`): the only change is gain, and
   only where it is heard inside the range. Lowering a whole clip, a track's own gain, or any other

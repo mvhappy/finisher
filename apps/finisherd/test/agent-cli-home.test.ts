@@ -268,11 +268,14 @@ describe("the cliHome rule (spec §7.4)", () => {
       expect((await Effect.runPromise(perms.explain(session("draft"), { tool: "Write", input: { file_path, content: "x" }, unconfined: true }))).decision, file_path).toBe("deny");
     }
     // Only the CLI process unconfined (O5, review 7D-1 S1): its file tools' writes are held to the
-    // workspace as Q3a holds them, while Finisher's shell, still under the launcher, is not asked.
-    const cliOnly = (tool: string, input: unknown) => Effect.runPromise(perms.explain(session("draft"), { tool, input, unconfined: "cli" }));
+    // workspace as Q3a holds them; a shell that is the CLI's own child (`nativeShell`, the runtime
+    // sets it for Claude Code's `Bash` since 7D Task 20, AM-7) is unconfined with it and asks.
+    const cliOnly = (tool: string, input: unknown, nativeShell?: true) => Effect.runPromise(perms.explain(session("draft"), { tool, input, unconfined: "cli", ...(nativeShell === undefined ? {} : { nativeShell }) }));
     expect(await cliOnly("Write", { file_path: join(tmp, "elsewhere", "x"), content: "x" })).toMatchObject({ decision: "deny", reason: "unconfined" });
-    expect(await cliOnly("mcp__finisher__shell", { command: "ls" })).toMatchObject({ decision: "allow" });
-    expect(await Effect.runPromise(perms.explain(session("draft"), { tool: "mcp__finisher__shell", input: { command: "ls" }, unconfined: true }))).toMatchObject({ decision: "ask", reason: "unconfined" });
+    expect(await cliOnly("Bash", { command: "ls" }, true)).toMatchObject({ decision: "ask", reason: "unconfined" });
+    expect(await Effect.runPromise(perms.explain(session("draft"), { tool: "Bash", input: { command: "ls" }, unconfined: true }))).toMatchObject({ decision: "ask", reason: "unconfined" });
+    // The brokered shell's name is gone (7D Task 20): it is no shell any more.
+    expect(await Effect.runPromise(perms.explain(session("draft"), { tool: "mcp__finisher__shell", input: { command: "ls" }, unconfined: true }))).toMatchObject({ decision: "allow" });
     // A folder named `~` written as `./~` is the workspace's.
     expect((await decide("plan", "Write", { file_path: "./~/notes.md", content: "x" })).decision).toBe("allow");
     // The CLI's home known, `~` is expanded in the write check too (review 7D-2 nit): outside.
@@ -666,14 +669,14 @@ describe("the backstop (spec §7.4, owner question O3)", () => {
     const port = claudePermissions();
     const m = new LineMapper(undefined, { asked: () => false, approved: (id) => port.approved?.(id) === true, turnEnded: () => undefined });
     m.map(use("t1", "Edit"));
-    expect(m.unapproved(result("t1"))).toEqual({ tool: "Edit", toolUseId: "t1" });
+    expect(m.unapproved(result("t1"))).toEqual({ tool: "Edit", toolUseId: "t1", why: "unapproved" });
     // A refusal is no completion.
     expect(m.unapproved(result("t1", true))).toBeNull();
     // Every native tool of `--tools` that the settings' `ask` list routes is the backstop's
     // (review 7D-1 S2): a hook's allow must not skip a `deny tool:WebFetch(*)` either.
     for (const [id, tool] of [["t2", "WebFetch"], ["t2s", "WebSearch"], ["t2k", "Skill"]] as const) {
       m.map(use(id, tool));
-      expect(m.unapproved(result(id)), tool).toEqual({ tool, toolUseId: id });
+      expect(m.unapproved(result(id)), tool).toEqual({ tool, toolUseId: id, why: "unapproved" });
     }
     // A user's own MCP tool is recorded only (owner question O2): not the backstop's.
     m.map(use("t2m", "mcp__usersrv__lookup"));
@@ -688,7 +691,7 @@ describe("the backstop (spec §7.4, owner question O3)", () => {
     // A denied one does not.
     m.map(use("t4", "Read"));
     port.respond("r4#2", { kind: "approval", allow: false });
-    expect(m.unapproved(result("t4"))).toEqual({ tool: "Read", toolUseId: "t4" });
+    expect(m.unapproved(result("t4"))).toEqual({ tool: "Read", toolUseId: "t4", why: "unapproved" });
   });
 });
 

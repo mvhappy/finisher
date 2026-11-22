@@ -951,6 +951,8 @@ fn render_params(fx: &Fixture) -> Value {
                 }
             })
             .collect(),
+        qualified: vec![],
+        software: None,
         audio_plan: Some(audio_plan_hash(
             &fin_core::eval::eval_audio(&fx.project, "tl1", from, to).unwrap(),
         )),

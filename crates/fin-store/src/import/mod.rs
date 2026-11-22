@@ -432,6 +432,11 @@ impl Store {
         } else {
             None
         };
+        if !report.applied.is_empty() || report.quarantined > 0 {
+            // Another device wrote: its claim may collide with ours (spec 4 §4.9.1), so the
+            // next write lists `devices/` again before it allocates.
+            self.namespace = None;
+        }
         Ok(Some(report))
     }
 

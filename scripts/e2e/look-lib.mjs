@@ -274,10 +274,15 @@ export async function copyJobAside(jobsRoot, dest, stop, files = ["snapshot.json
           // File by file: Node's native recursive `cpSync` aborts the whole process (an uncaught
           // C++ filesystem_error) when the directory goes away mid-copy.
           mkdirSync(join(dest, "in"), { recursive: true });
+          const copied = [];
           for (const e of readdirSync(inDir, { withFileTypes: true })) {
-            if (e.isFile()) copyFileSync(join(inDir, e.name), join(dest, "in", e.name));
+            if (!e.isFile()) continue;
+            copyFileSync(join(inDir, e.name), join(dest, "in", e.name));
+            copied.push(e.name);
           }
-          // The host's writes are not atomic: a JSON file copied mid-write is taken again.
+          // The host's writes are not atomic: a JSON file copied mid-write is taken again. Only
+          // this pass's files are judged: one a vanished job left in the shared `dest/in` (and
+          // this job lacks) must not hold the loop until `stop()` (#282).
           const whole = (f) => {
             if (!f.endsWith(".json")) return true;
             try {
@@ -287,7 +292,7 @@ export async function copyJobAside(jobsRoot, dest, stop, files = ["snapshot.json
               return false;
             }
           };
-          if (files.every((f) => existsSync(join(dest, "in", f))) && readdirSync(join(dest, "in")).every(whole)) return join(jobsRoot, name);
+          if (files.every((f) => copied.includes(f)) && copied.every(whole)) return join(jobsRoot, name);
         } catch {
           // The job finished and its directory went away mid-copy: the caller runs the look again.
         }

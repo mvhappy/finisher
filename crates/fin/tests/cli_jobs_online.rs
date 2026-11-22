@@ -58,9 +58,10 @@ fn look_no_wait_then_fin_wait_and_the_job_commands() {
     let dir = root.join("film");
     media(&dir.join("clip.mp4"), 2);
     let run = |args: &[&str]| fin(sd, &dir, args);
-    ok(run(&["asset", "add", "clip.mp4"]));
+    let added = ok(run(&["asset", "add", "clip.mp4"]));
+    let a1 = added["bindings"]["$asset"].as_str().unwrap();
     ok(run(&[
-        "clip", "insert", "--track", "t1", "--at", "0", "--asset", "a1", "--dur", "1s",
+        "clip", "insert", "--track", "t1", "--at", "0", "--asset", a1, "--dur", "1s",
     ]));
 
     // `fin look --no-wait`, then `fin wait` on its job (6A-2 Task 13 left this to 5C-2).

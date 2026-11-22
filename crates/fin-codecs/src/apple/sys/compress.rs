@@ -327,12 +327,14 @@ fn time(value: i64, timescale: i32) -> CMTime {
 
 impl VtCompressor {
     /// A session encoding `codec` (a `CMVideoCodecType`) at `width × height` from
-    /// `pixel_format` pictures, hardware preferred.
+    /// `pixel_format` pictures: hardware preferred when `hardware`, else hardware disabled
+    /// (`EnableHardwareAcceleratedVideoEncoder` false, VideoToolbox's software encoder).
     pub(crate) fn new(
         width: usize,
         height: usize,
         codec: u32,
         pixel_format: u32,
+        hardware: bool,
     ) -> Result<VtCompressor, Status> {
         let (w, h) = (
             i32::try_from(width).map_err(|_| -12902)?,
@@ -348,7 +350,7 @@ impl VtCompressor {
                 kCVPixelBufferIOSurfacePropertiesKey,
             )
         };
-        let spec = dict(&[(hw, boolean(true))]);
+        let spec = dict(&[(hw, boolean(hardware))]);
         let attrs = dict(&[
             (pf, &number(pixel_format as i64)),
             (wk, &number(w as i64)),

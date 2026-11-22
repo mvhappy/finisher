@@ -29,6 +29,9 @@ pub struct PrepareRenderOptions {
     /// The cached `media.capabilities` answer (v2) the preflight checked against; the
     /// static tables when absent.
     pub caps_json: Option<String>,
+    /// Whether the job holds an `hwenc` slot (`renderResources`); absent: it does. Without
+    /// one the plan keeps no hardware encoder (6E Task 31).
+    pub hardware: Option<bool>,
 }
 
 pub struct PrepareRenderTask {
@@ -42,6 +45,7 @@ pub struct PrepareRenderTask {
     font_cache: Option<PathBuf>,
     params_json: String,
     caps_json: Option<String>,
+    hardware: bool,
 }
 
 fn time(field: &str, s: &str) -> std::result::Result<Rational, CoreError> {
@@ -120,6 +124,7 @@ impl PrepareRenderTask {
             self.font_cache.as_deref(),
             caps.as_ref(),
             Some(&*measurer),
+            self.hardware,
         )
         .map_err(reject)?;
         encode(&out)
@@ -146,7 +151,7 @@ impl Engine {
     /// `params.json` (`options.paramsJson`, the job's `RenderParams`, with `planSamples` and
     /// `audioPlan` filled) into `inputDir` (the job's `in/`, which must exist), after reading the
     /// facts again at `rev`, running the preflight over them and checking them against
-    /// `params.factsDigest`. Resolves to `{rev, planSamples, audioPlan, sources, sizeCap}` JSON. Rejects
+    /// `params.factsDigest`. Resolves to `{rev, planSamples, audioPlan, sources, sizeCap, qualified}` JSON. Rejects
     /// `JOB_PARAMS_INVALID {field}` (an argument that is not the params'), `REV_UNAVAILABLE`, the
     /// preflight's first refusal (`EXPORT_TEMPLATE_UNSUPPORTED`, `ORIGINALS_MISSING`,
     /// `ASSET_CHANGED`, `CODEC_UNAVAILABLE`, `CAPTIONS_UNMEASURED`, …), `PLAN_MISMATCH {reason:
@@ -175,6 +180,7 @@ impl Engine {
             font_cache: options.font_cache.map(PathBuf::from),
             params_json: options.params_json,
             caps_json: options.caps_json,
+            hardware: options.hardware.unwrap_or(true),
         })
     }
 }

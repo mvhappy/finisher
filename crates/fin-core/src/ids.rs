@@ -1,5 +1,14 @@
 //! Entity id allocation. The store allocates durable ids at commit time; `MemIds` is the
 //! in-memory allocator for tests, WASM and dry runs.
+//!
+//! # Id grammar (spec 4 §4.9.1)
+//!
+//! An id is `<kind prefix><digits>`, optionally followed by `_<tag>`: every id the store
+//! mints carries its device's tag (`c12_7kq3`, `br3_7kq3`), so two devices never mint the same
+//! id. Bare ids are the genesis entities' (`t1`, `t2`, `tl1`) and `MemIds`' (tests, WASM and
+//! the planners' scratch frames); a `MemIds` id never reaches a committed record. A tag is
+//! four lower-case Crockford base-32 characters ([`device_tag`], [`is_tag`]). Ids order by
+//! (number, tag), bare first ([`id_order`]).
 
 use crate::model::{ItemBody, Project};
 
@@ -132,13 +141,94 @@ impl Default for MemIds {
     }
 }
 
-/// Numeric suffix of `id` when it is exactly `prefix` followed by digits.
-pub(crate) fn suffix(id: &str, prefix: &str) -> Option<u64> {
-    let digits = id.strip_prefix(prefix)?;
+/// Crockford base-32 in lower case: no `i`, `l`, `o` or `u`.
+const CROCKFORD: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
+
+/// Whether `s` is a device tag: four lower-case Crockford base-32 characters.
+pub fn is_tag(s: &str) -> bool {
+    s.len() == 4 && s.bytes().all(|b| CROCKFORD.contains(&b))
+}
+
+/// The tag of namespace `n` of server `server_id` in project `project_id` (spec 4 §4.9.1):
+/// the first four Crockford base-32 characters (20 bits) of
+/// `blake3("fin-device\0" ‖ projectId ‖ "\0" ‖ serverId ‖ "\0" ‖ n)`, `n` in decimal.
+/// Derived, so it needs no coordination; per project, so it links no device across projects.
+pub fn device_tag(project_id: &str, server_id: &str, n: u32) -> String {
+    let mut h = blake3::Hasher::new();
+    h.update(b"fin-device\0");
+    h.update(project_id.as_bytes());
+    h.update(b"\0");
+    h.update(server_id.as_bytes());
+    h.update(b"\0");
+    h.update(n.to_string().as_bytes());
+    let b = h.finalize();
+    let b = b.as_bytes();
+    let bits = (u32::from(b[0]) << 12) | (u32::from(b[1]) << 4) | (u32::from(b[2]) >> 4);
+    (0..4)
+        .map(|i| char::from(CROCKFORD[((bits >> (15 - 5 * i)) & 31) as usize]))
+        .collect()
+}
+
+/// `(number, tag)` of `id` when it is `prefix`, digits and optionally `_<tag>`.
+pub fn parse_id<'a>(id: &'a str, prefix: &str) -> Option<(u64, Option<&'a str>)> {
+    let rest = id.strip_prefix(prefix)?;
+    let (digits, tag) = match rest.split_once('_') {
+        Some((d, t)) => (d, Some(t)),
+        None => (rest, None),
+    };
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    digits.parse().ok()
+    if tag.is_some_and(|t| !is_tag(t)) {
+        return None;
+    }
+    Some((digits.parse().ok()?, tag))
+}
+
+/// The tag of `id` (`c12_7kq3` → `7kq3`), whatever its kind; `None` for a bare id.
+pub fn tag_of(id: &str) -> Option<&str> {
+    let (head, tag) = id.rsplit_once('_')?;
+    (is_tag(tag) && head.ends_with(|c: char| c.is_ascii_digit())).then_some(tag)
+}
+
+/// Numeric suffix of `id` when it is `prefix` followed by digits, tagged or not.
+pub(crate) fn suffix(id: &str, prefix: &str) -> Option<u64> {
+    parse_id(id, prefix).map(|(n, _)| n)
+}
+
+/// `(prefix, number, tag)` of an id of any kind.
+fn split_any(id: &str) -> Option<(&str, u64, Option<&str>)> {
+    let start = id.find(|c: char| c.is_ascii_digit())?;
+    let prefix = &id[..start];
+    let (n, tag) = parse_id(id, prefix)?;
+    Some((prefix, n, tag))
+}
+
+/// The order of ids: by prefix, then (number, tag) with the bare id first; anything that is
+/// no id after every id, by text.
+pub fn id_order(a: &str, b: &str) -> std::cmp::Ordering {
+    match (split_any(a), split_any(b)) {
+        (Some(x), Some(y)) => x.cmp(&y).then_with(|| a.cmp(b)),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => a.cmp(b),
+    }
+}
+
+/// Up to five ids of `ids` with the prefix and number of `id` under another tag, or bare
+/// (the `NOT_FOUND` hint `details.didYouMean`, spec 4 §4.9.1), in [`id_order`].
+pub fn did_you_mean<'a>(id: &str, ids: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let Some((prefix, n, _)) = split_any(id) else {
+        return Vec::new();
+    };
+    let mut out: Vec<&str> = ids
+        .into_iter()
+        .filter(|c| *c != id && split_any(c).is_some_and(|(p, m, _)| p == prefix && m == n))
+        .collect();
+    out.sort_by(|a, b| id_order(a, b));
+    out.dedup();
+    out.truncate(5);
+    out.into_iter().map(String::from).collect()
 }
 
 impl MemIds {

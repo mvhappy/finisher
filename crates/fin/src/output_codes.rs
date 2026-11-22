@@ -89,6 +89,8 @@ pub(super) const VALIDATION_CODES: &[&str] = &[
     "PROJECT_EXISTS",
     "PROJECT_INVALID",
     "BRANCH_NOT_FOUND",
+    // A branch name two active branches hold, after an import (spec 4 §4.9.1).
+    "BRANCH_AMBIGUOUS",
     "PROJECT_DB_MISSING",
     "PROJECT_DB_MISMATCH",
     "SERVER_DATA_UNSAFE",
@@ -284,7 +286,8 @@ pub(super) const VALIDATION_CODES: &[&str] = &[
 /// `SEGMENT_COLLISION`: the project folder holds another file under the name this server's
 /// export needs (the folder changed under it); the export retries under another name.
 /// `PROJECT_READ_ONLY`: the project cannot take edits now (`details.reason`: `CHAIN_FORK`,
-/// `CONFLICT_COPY`, `NEWER_FORMAT`, `IMPORT_ERROR`, `LEASE_LOST`, `LEASE_HELD`, `CATCHING_UP`).
+/// `CONFLICT_COPY`, `NEWER_FORMAT`, `OLD_LAYOUT`, `IMPORT_ERROR`, `LEASE_LOST`, `LEASE_HELD`,
+/// `CATCHING_UP`).
 /// `LEASE_TAKEOVER_REFUSED`: `fin project takeover` found a live holder, a sync folder without
 /// `--confirm`, or a holder not yet confirmed stopped (`details.reason`).
 /// `LEASE_LOST`: this server's lease failed its fencing check (writes surface it as
@@ -299,6 +302,9 @@ pub(super) const CONFLICT_CODES: &[&str] = &[
     "BASE_REV_AHEAD",
     "SEGMENT_COLLISION",
     "PROJECT_READ_ONLY",
+    // Another live server uses this server's id: nothing is allocated until the next open
+    // renews it (spec 4 §4.9.1).
+    "SERVER_ID_SHARED",
     "LEASE_TAKEOVER_REFUSED",
     "LEASE_LOST",
     "HISTORY_REWOUND",

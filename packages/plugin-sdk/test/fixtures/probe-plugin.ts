@@ -8,6 +8,7 @@ const never = new Promise<never>(() => {});
 definePlugin({
   commands: {
     echo: (args, host) => ({ data: { args, run: host.run, context: host.context, pid: process.pid } }),
+    features: (_args, host) => ({ data: { log: host.hasFeature("call:log"), frames: host.hasFeature("call:media.frames") } }),
     snapshot: async (_args, host) => ({ data: await host.snapshot() }),
     view: async (args, host) => ({ data: await host.view(args) }),
     fetch: async (args, host) => {
@@ -19,6 +20,20 @@ definePlugin({
       return undefined;
     },
     ops: () => ({ tx: [{ op: "marker.remove", marker: "mk1" }] }),
+    // Files by handle (plugin protocol 1.0): writes `text` under `tmp`, reads it back, lists.
+    files: (args, host) => {
+      const w = host.open("tmp", "sub/note.txt", "write");
+      w.write(0, Buffer.from(args.text));
+      w.close();
+      const r = host.open("tmp", "sub/note.txt");
+      const text = Buffer.from(r.readAll()).toString("utf8");
+      r.close();
+      return { data: { text, list: host.list("tmp", "sub"), pkg: host.list("pkg").map((e) => e.name), files: host.files } };
+    },
+    open: (args, host) => {
+      host.open(args.handle, args.path, args.mode).close();
+      return undefined;
+    },
     "fail-plugin": () => {
       throw new PluginError("PROBE_FAILED", "the probe failed", { at: 1 }, "try again");
     },

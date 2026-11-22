@@ -150,6 +150,34 @@ describe("a run on the fake harness and the local preset", () => {
     expect(r.score.checks.find((c) => c.id === "fits")).toMatchObject({ pass: false, reason: expect.stringMatching(/unmeasured/i) });
   }, 120_000);
 
+  it("a task naming t3_<tag> runs on the key's tag: setup, oracle, prompt and score from the resolved task", async () => {
+    const tagged: EvalTask = {
+      ...FORMAT,
+      id: "tiny-tagged",
+      catches: "a track renamed by its tagged id",
+      brief: "Rename the track t3_<tag> to Voice.",
+      setup: [["track", "add", "--kind", "audio"], ["track", "set", "t3_<tag>", "name", "Music"]],
+      // Unresolved, `fin-eval` finds no track `t3_<tag>` and the check fails.
+      checks: [{ id: "empty", required: true, pred: { type: "itemCount", kind: "clip", track: "t3_<tag>", op: "eq", n: 0 } }],
+      oracle: [["track", "set", "t3_<tag>", "name", "Voice"]],
+    };
+    const { runDir, results } = await runOf([tagged, FORMAT], [fakeHarness()]);
+    expect(results.map((r) => [r.task, r.score.status, r.score.success])).toEqual([
+      ["tiny-tagged", "ok", true],
+      ["tiny-format", "ok", true],
+    ]);
+    const dir = keyDir(runDir, "fake:tiny-tagged:1");
+    const resolved = json(join(dir, "task.json")) as unknown as EvalTask;
+    const tag = /^Rename the track t3_([a-z0-9]+) to Voice\.$/.exec(resolved.brief)![1]!;
+    expect(JSON.stringify(resolved)).not.toContain("<tag>");
+    expect(resolved.oracle).toEqual([["track", "set", `t3_${tag}`, "name", "Voice"]]);
+    // The oracle renamed the key's t3 (the fake's script was booted again once its tag was known).
+    const track = JSON.stringify(json(join(dir, "snapshot.json")));
+    expect(track).toMatch(new RegExp(`"id":"t3_${tag}"[^}]*"name":"Voice"|"name":"Voice"[^}]*"id":"t3_${tag}"`));
+    // A task without <tag> gets a copy as it is.
+    expect(json(join(keyDir(runDir, "fake:tiny-format:1"), "task.json"))).toEqual(FORMAT);
+  }, 180_000);
+
   it("the eval tag stays off the start payload until Task 6", () => {
     // Task 6: flip EVAL_TAG_SUPPORTED and assert the session's `eval` tag and `trigger: eval` here.
     expect(EVAL_TAG_SUPPORTED).toBe(false);

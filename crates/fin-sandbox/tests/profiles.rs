@@ -432,6 +432,73 @@ fn plugin_input() -> PluginInput {
 }
 
 #[test]
+fn a_dev_rows_package_is_outside_server_data_and_personal_folders() {
+    // sp8b Task 16, decision G: a `@dev` row runs from its own folder, read-only.
+    let dev = abs("work/acme-tool");
+    let p = plugin(&PluginInput {
+        store_dir: dev.clone(),
+        ..plugin_input()
+    })
+    .unwrap();
+    assert!(p.readable(&dev.join("main.mjs")) && !p.writable(&dev.join("main.mjs")));
+    for bad in [
+        abs("data/plugins/store"),
+        abs("data/jobs/x"),
+        abs("data"),
+        abs(""),
+        abs("home"),
+        abs("home/u/Documents/acme-tool"),
+        abs("home/u/.ssh/acme-tool"),
+    ] {
+        input_error(
+            plugin(&PluginInput {
+                store_dir: bad.clone(),
+                ..plugin_input()
+            }),
+            "storeDir",
+        );
+    }
+}
+
+#[test]
+fn a_plugin_read_root_that_holds_home_or_server_data_is_refused() {
+    // plan 7C Task 16, decision A: a read grant of `/`, of the home directory or of a parent of
+    // server data would undo the denials beneath it.
+    for (field, i) in [
+        (
+            "system",
+            PluginInput {
+                system: vec![abs("")],
+                ..plugin_input()
+            },
+        ),
+        (
+            "system",
+            PluginInput {
+                system: vec![abs("home")],
+                ..plugin_input()
+            },
+        ),
+        (
+            "runtime",
+            PluginInput {
+                runtime: vec![abs("home/u")],
+                ..plugin_input()
+            },
+        ),
+        (
+            "onnxRuntime",
+            PluginInput {
+                onnx_runtime: Some(abs("")),
+                ..plugin_input()
+            },
+        ),
+    ] {
+        input_error(plugin(&i), field);
+    }
+}
+
+#[test]
 fn plugin_matches_sp8_16_1() {
     let p = plugin(&plugin_input()).unwrap();
     // (path, readable, writable): every row of sp8 §16.1's files and network lists.
@@ -896,4 +963,44 @@ fn codex_etc_codex_reach_per_os() {
     // macOS lists `/private/etc` whole (`/etc` is its link): `/etc/codex` is readable there.
     let mac = for_os::agent(Os::Macos, &with_base(Os::Macos)).unwrap();
     assert!(mac.readable(&PathBuf::from("/private/etc/codex/config.toml")));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_dev_package_behind_a_linked_documents_folder_is_refused() {
+    // The review of sp8b Task 16: `Documents` a link to a folder elsewhere; a package there
+    // passes the lexical check, so the resolved one refuses it.
+    let d = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(d.path()).unwrap();
+    let (home, elsewhere, sd) = (root.join("home"), root.join("vol/docs"), root.join("data"));
+    for p in [&home, &elsewhere, &sd] {
+        std::fs::create_dir_all(p).unwrap();
+    }
+    std::os::unix::fs::symlink(&elsewhere, home.join("Documents")).unwrap();
+    let pkg = elsewhere.join("acme-tool");
+    std::fs::create_dir_all(&pkg).unwrap();
+    let os = fin_sandbox::Os::current();
+    let e = fin_sandbox::profile::dev_package_check(os, &pkg, &sd, &home).unwrap_err();
+    assert!(e.to_string().contains("storeDir"), "{e}");
+    // A package that holds the folder `Documents` links to is refused too.
+    let holder = root.join("work/acme-tool");
+    std::fs::create_dir_all(holder.join("personal")).unwrap();
+    let home2 = root.join("home2");
+    std::fs::create_dir_all(&home2).unwrap();
+    std::os::unix::fs::symlink(holder.join("personal"), home2.join("Documents")).unwrap();
+    let e = fin_sandbox::profile::dev_package_check(os, &holder, &sd, &home2).unwrap_err();
+    assert!(e.to_string().contains("storeDir"), "{e}");
+    // A folder of its own elsewhere, and a package in the store, pass.
+    let own = root.join("src/acme-tool");
+    std::fs::create_dir_all(&own).unwrap();
+    fin_sandbox::profile::dev_package_check(os, &own, &sd, &home).unwrap();
+    let store = sd.join("plugins/store/@acme/tool/1.0.0");
+    fin_sandbox::profile::dev_package_check(os, &store, &sd, &home).unwrap();
+    // A dangling `Documents` link is an entry that exists: it refuses, it is not skipped.
+    let home3 = root.join("home3");
+    std::fs::create_dir_all(&home3).unwrap();
+    std::os::unix::fs::symlink(root.join("nowhere"), home3.join("Documents")).unwrap();
+    assert!(fin_sandbox::profile::dev_package_check(os, &own, &sd, &home3).is_err());
+    // A package that cannot be resolved (it does not exist) is refused.
+    assert!(fin_sandbox::profile::dev_package_check(os, &root.join("gone"), &sd, &home).is_err());
 }

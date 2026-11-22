@@ -27,7 +27,7 @@ import type { ChainProjects } from "../src/chain/resolve.ts";
 import type { AuditInput } from "../src/control/audit.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { toFinError } from "../src/errors.ts";
-import { CAPABILITIES } from "../src/handlers.ts";
+import { RPC_TAGS } from "../src/handlers.ts";
 import { serve, StderrLogger } from "../src/main.ts";
 import { CONSOLE, LOCAL } from "../src/principal.ts";
 import { type JudgedVerdict, judge, policyGuard, storedVerdicts, tryAutoMerge, type VerdictSource } from "../src/reviews/auto-merge.ts";
@@ -703,7 +703,7 @@ describe("no_rpc_reaches_auto_merge", () => {
     const h = chainHarness(principals, { projects: chainProjects, reviews: f.reviews.chain, gate: f.reviews.gate }, ({ audit }) =>
       reviewHandlers({ guard: (_t, self) => self, reviews: f.reviews, projects: chainProjects, audit, transport: "socket" }),
     );
-    const tags = [...new Set([...WRITE_RPCS, ...CAPABILITIES.filter((t) => t.startsWith("review."))])].filter((t) => !STREAM_RPCS.includes(t));
+    const tags = [...new Set([...WRITE_RPCS, ...RPC_TAGS.filter((t) => t.startsWith("review."))])].filter((t) => !STREAM_RPCS.includes(t));
     let reached = 0;
     for (const client of Object.keys(principals).map(Number)) {
       for (const tag of tags) {
@@ -743,7 +743,7 @@ describe("no_rpc_reaches_auto_merge", () => {
       const callers: ReadonlyArray<[string, NdjsonClient]> = [["local", local]];
       // Closing the item would leave `review.merge` nothing to merge: it goes after the merge.
       const LAST = new Set(["review.close", "server.stop", "auth.revokeSelf"]);
-      const tags = CAPABILITIES.filter((t) => !LAST.has(t));
+      const tags = RPC_TAGS.filter((t) => !LAST.has(t));
       const sweep = async (c: NdjsonClient, tag: string) => {
         const now = await Promise.race([local.call("review.get", { itemId: item.id }), new Promise<undefined>((r) => setTimeout(r, 2_000))]);
         const snapshot = now?.ok === true ? (now.value as { item: ReviewItem }).item.snapshot! : item.snapshot!;

@@ -1,7 +1,7 @@
 //! Shared by the Windows suites (plan 7C Task 9): an owner-only tree, the launcher run with a
 //! request on an inherited pipe, and the effective access of a container token computed with
-//! Windows' own `AccessCheck` (owner decision 2026-11-08: the suites never try to reach what a
-//! container was not granted; they compute that it cannot).
+//! Windows' own `AccessCheck` (the configuration suites compute what a container cannot reach;
+//! `escape_windows.rs` attempts it, plan 7C Decision 27).
 
 #![allow(dead_code)]
 

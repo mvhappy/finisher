@@ -11,7 +11,7 @@ import { Effect, Exit, Fiber, Scope, Stream } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { PATCH_SOURCE, patchStream } from "../src/patch-stream.ts";
 import { makeProjectRegistry, type ProjectRegistryShape } from "../src/projects.ts";
-import { addAsset, connectProved, insert, ok, type RunningServer, startServer, tx } from "./support/ndjson-client.ts";
+import { addAsset, connectProved, insert, minted, ok, type RunningServer, startServer, tx } from "./support/ndjson-client.ts";
 
 let tmp: string;
 let scope: Scope.Closeable | undefined;
@@ -89,11 +89,15 @@ describe("patches.subscribe", () => {
     const { projectId } = await run(r.create(join(tmp, "p"), "Demo", "30"));
     const start = await run(r.snapshot(projectId, "main"));
     const client = flatten(start.project as Json);
+    // The asset as minted (ids carry the device tag), read back from the first write.
+    let asset = "";
     const writes: Array<() => Promise<unknown>> = [
-      () => run(r.commit(projectId, tx("tx-1", 0, [addAsset()]))),
-      () => run(r.commit(projectId, tx("tx-2", 1, [insert(0, 2)]))),
+      async () => {
+        asset = (await run(r.commit(projectId, tx("tx-1", 0, [addAsset()])))).bindings["$a"]!;
+      },
+      () => run(r.commit(projectId, tx("tx-2", 1, [insert(0, 2, asset)]))),
       // A second clip at 0 moves the first one (a ripple: items the diff does not name).
-      () => run(r.commit(projectId, tx("tx-3", 2, [insert(0, 1)]))),
+      () => run(r.commit(projectId, tx("tx-3", 2, [insert(0, 1, asset)]))),
       () => run(r.history(projectId, "undo", { projectId, txId: "u-1", author: "test", branch: "main" })),
     ];
     const fiber = Effect.runFork(Stream.runCollect(Stream.take(r.subscribe(projectId, "main", start.rev, start.generation, PATCH_SOURCE), writes.length)));
@@ -161,10 +165,11 @@ describe("patches.subscribe on a real server", () => {
     const snap = ok<{ rev: number; generation: Generation }>(await c.call("snapshot.get", { projectId, branch: "main" }));
     const got: PatchRecord[] = [];
     const live = c.stream("patches.subscribe", { projectId, branch: "main", fromRev: snap.rev, generation: snap.generation }, (v) => got.push(v as PatchRecord));
-    ok(await c.call("tx.commit", { projectId, tx: tx("tx-1", 0, [addAsset()]), generation: snap.generation }));
+    const asset = minted(await c.call("tx.commit", { projectId, tx: tx("tx-1", 0, [addAsset()]), generation: snap.generation }));
     for (let i = 0; i < 200 && got.length === 0; i++) await new Promise((res) => setTimeout(res, 50));
     expect(got).toHaveLength(1);
-    expect(got[0]).toMatchObject({ rev: 1, txId: "tx-1", author: "test", branch: "main", upserts: [{ kind: "asset", id: "a1" }] });
+    expect(asset).toMatch(/^a1_[0-9a-hjkmnp-tv-z]{4}$/);
+    expect(got[0]).toMatchObject({ rev: 1, txId: "tx-1", author: "test", branch: "main", upserts: [{ kind: "asset", id: asset }] });
     c.interrupt(live.id);
     await live.done;
     await c.close();

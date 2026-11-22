@@ -1,6 +1,7 @@
 //! `fin drop` against a real `finisherd` (5E plan Task 5, spec §8.3). Tests that need the server
 //! print `SKIPPED <test>: <reason>` and pass when Node or fin-node is missing.
 
+mod minted;
 mod support;
 
 use std::ffi::OsStr;
@@ -9,8 +10,8 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 use support::{Run, Server, assert_error, fin, fin_env, media_av, ok};
 
-/// A server and a project `film` holding asset a1.
-fn project(test: &str) -> Option<(Server, PathBuf)> {
+/// A server and a project `film` holding asset a1; returns its id (`a1_<tag>`).
+fn project(test: &str) -> Option<(Server, PathBuf, String)> {
     let server = Server::start(test)?;
     let dir = server.root.join("film");
     ok(fin(
@@ -19,16 +20,18 @@ fn project(test: &str) -> Option<(Server, PathBuf)> {
         &["project", "create", "film", "--name", "Film"],
     ));
     media_av(&dir.join("clip.mp4"), 10);
-    ok(fin_env(
+    let added = ok(fin_env(
         &server.sd,
         &dir,
         &["asset", "add", "clip.mp4"],
         &[("FIN_AUTHOR", OsStr::new("setup"))],
     ));
-    Some((server, dir))
+    let a1 = minted::Tag::find(&added, "a").id("a1");
+    Some((server, dir, a1))
 }
 
-struct T<'a>(&'a Server, &'a PathBuf);
+/// The server, the project folder and asset a1's id.
+struct T<'a>(&'a Server, &'a PathBuf, &'a str);
 
 impl T<'_> {
     fn raw(&self, args: &[&str]) -> Run {
@@ -47,7 +50,7 @@ impl T<'_> {
             "--at",
             "end",
             "--asset",
-            "a1",
+            self.2,
             "--no-audio",
             "--dur",
             "1s",
@@ -66,17 +69,17 @@ impl T<'_> {
 
 macro_rules! setup {
     ($name:literal) => {{
-        let Some((server, dir)) = project($name) else {
+        let Some((server, dir, a1)) = project($name) else {
             return;
         };
-        (server, dir)
+        (server, dir, a1)
     }};
 }
 
 #[test]
 fn cli_drop_and_undo() {
-    let (server, dir) = setup!("cli_drop_and_undo");
-    let t = T(&server, &dir);
+    let (server, dir, a1) = setup!("cli_drop_and_undo");
+    let t = T(&server, &dir, &a1);
     t.run(&["branch", "new", "side"]);
     let (a, b) = (t.insert("t1"), t.insert("t2"));
 
@@ -121,8 +124,8 @@ fn cli_drop_and_undo() {
 
 #[test]
 fn cli_drop_refusals() {
-    let (server, dir) = setup!("cli_drop_refusals");
-    let t = T(&server, &dir);
+    let (server, dir, a1) = setup!("cli_drop_refusals");
+    let t = T(&server, &dir, &a1);
     t.run(&["branch", "new", "side"]);
     let a = t.insert("t1");
     let b = t.insert("t2");

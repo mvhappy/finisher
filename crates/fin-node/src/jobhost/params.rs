@@ -4,9 +4,10 @@
 use fin_jobs::KindParams;
 use fin_jobs::kinds::{find, schema_as, validate_as};
 use fin_media::jobs::{
-    CapabilitiesParams, FramesParams, ListenParams, LookParams, MatteEncodeParams, PcmParams,
-    PreviewFramesParams, ProbeDeepParams, ProxyParams, RenderParams, ShaderCacheParams,
-    SvgCheckParams, TemplateCheckParams, TestMatteProducerParams, ThumbsParams, WaveParams,
+    CapabilitiesParams, EncoderQualityParams, FramesParams, ListenParams, LookParams,
+    MatteEncodeParams, PcmParams, PreviewFramesParams, ProbeDeepParams, ProxyParams, RenderParams,
+    ShaderCacheParams, SvgCheckParams, TemplateCheckParams, TestMatteProducerParams, ThumbsParams,
+    WaveParams,
 };
 use napi_derive::napi;
 use serde_json::{Value, json};
@@ -115,6 +116,12 @@ static MEDIA: &[KindParams] = &[
         schema: schema_as::<TemplateCheckParams>,
     },
     KindParams {
+        kind: "media.encoderQuality",
+        version: 1,
+        validate: validate_as::<EncoderQualityParams>,
+        schema: schema_as::<EncoderQualityParams>,
+    },
+    KindParams {
         kind: "media.render",
         version: 1,
         validate: validate_render,
@@ -148,9 +155,13 @@ fn validate_render(params: &Value) -> Result<Value, Vec<String>> {
     let p: RenderParams =
         serde_json::from_value(filled.clone()).map_err(|e| vec![e.to_string()])?;
     p.check().map_err(|e| vec![e.message])?;
-    if !p.plan_samples.is_empty() || p.audio_plan.is_some() {
+    if !p.plan_samples.is_empty()
+        || p.audio_plan.is_some()
+        || !p.qualified.is_empty()
+        || p.software.is_some()
+    {
         return Err(vec![
-            "params.planSamples, params.audioPlan: computed by the kind's prepare; leave them out"
+            "params.planSamples, params.audioPlan, params.qualified, params.software: computed by the kind's prepare; leave them out"
                 .to_string(),
         ]);
     }

@@ -1662,6 +1662,23 @@ export type ExclusionReason = "openFailed" | "failed" | "hung";
  */
 export type EffectDomain = "visual" | "audio";
 /**
+ * Why a check failed.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "QualifyFailure".
+ */
+export type QualifyFailure = "psnr" | "ssim" | "frameCount" | "frameId" | "keyframes" | "size" | "encode" | "decode";
+/**
+ * `auto`: a hardware encoder that passed this machine's quality check, else software;
+ * `software`: software encoders only, for when the same encoder on every machine matters more
+ * than speed. A class of capability, never a backend (Decision 2); output is still not
+ * byte-identical across machines (Decision 14). A pack template that sets it needs host API 1.6.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "EncoderChoice".
+ */
+export type EncoderChoice = "auto" | "software";
+/**
  * One engine event (`Engine.onEvent`), tagged by `type`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -1730,8 +1747,9 @@ export type LeaseState =
     };
 /**
  * Why the project is read-only (spec §3.7). Import sets `ChainFork`, `ConflictCopy`,
- * `NewerFormat` and `ImportError`; the lease sets `LeaseHeld`, `LeaseLost` and
- * `CatchingUp` (`Store::read_only` combines them).
+ * `NewerFormat` and `ImportError`; the project file sets `NewerFormat` and `OldLayout`
+ * (spec §4.9.5: a folder below this code's format, never converted); the lease sets
+ * `LeaseHeld`, `LeaseLost` and `CatchingUp` (`Store::read_only` combines them).
  *
  * Not in the spec's table (Task 20 adds them):
  * - `ImportError`: a record on the resolved chain cannot be applied
@@ -1743,15 +1761,23 @@ export type LeaseState =
  *   window when another server wrote before). Until then a commit or an export could extend
  *   a line the folder has already moved past (plan Task 11, ordering rule).
  *
- * Precedence, highest first: `ChainFork`, `ConflictCopy`, `NewerFormat`, `ImportError`
- * (the folder's content: a person or an update must act, whoever holds the lease), then
+ * Precedence, highest first: `ChainFork`, `ConflictCopy`, `NewerFormat`, `OldLayout`,
+ * `ImportError` (the folder's content: a person or an update must act, whoever holds the
+ * lease; neither `NewerFormat` nor `OldLayout` ever takes the lease), then
  * `LeaseLost`, `LeaseHeld`, `CatchingUp` (the lease: resolved by waiting or a takeover).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ReadOnlyReason".
  */
 export type ReadOnlyReason =
-  "LEASE_HELD" | "LEASE_LOST" | "CHAIN_FORK" | "CONFLICT_COPY" | "NEWER_FORMAT" | "IMPORT_ERROR" | "CATCHING_UP";
+  | "LEASE_HELD"
+  | "LEASE_LOST"
+  | "CHAIN_FORK"
+  | "CONFLICT_COPY"
+  | "NEWER_FORMAT"
+  | "OLD_LAYOUT"
+  | "IMPORT_ERROR"
+  | "CATCHING_UP";
 /**
  * The project folder's storage kind: `local`, `network` or `sync:<provider>`.
  *
@@ -2005,12 +2031,27 @@ export type ExportConfine = "project";
  */
 export type RenderPurpose = "export" | "qaRender";
 /**
+ * A host-API feature id, `<area>:<name>` (`kind:commands`, `call:media.pcm`). It decodes from
+ * any string so a manifest's `requires` reports a bad entry at its index
+ * (`PLUGIN_MANIFEST_INVALID {path: /requires/<i>, reason: featureId}`); `FeatureId::parse` and
+ * `is_valid` check the grammar.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FeatureId".
+ */
+export type FeatureId = string;
+/**
  * A feed's pixels.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "FeedFormat".
  */
 export type FeedFormat = "rgb8" | "gray8";
+/**
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Handle".
+ */
+export type Handle = string;
 /**
  * A catalog file's state in this server (Decision 34).
  *
@@ -2126,6 +2167,20 @@ export type FsAccess = "read" | "readWrite";
  * via the `definition` "FsScope".
  */
 export type FsScope = "pluginData";
+/**
+ * What a job may do under a handle.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "HandleAccess".
+ */
+export type HandleAccess = "read" | "readWrite";
+/**
+ * What a handle is: a directory or a single file.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "HandleKind".
+ */
+export type HandleKind = "dir" | "file";
 /**
  * Where [`ProbeDeepResult::hdr`] came from.
  *
@@ -2513,6 +2568,11 @@ export type JobHostExitInfo1 =
       expected: string;
       got: string;
       reason: "protocolMismatch";
+    }
+  | {
+      host: string;
+      plugin: string;
+      reason: "pluginProtocol";
     }
   | {
       reason: "noHello";
@@ -3699,18 +3759,15 @@ export interface AnalyzeRun {
 }
 /**
  * One model the job may read: one directory per model, the graph and its external data side
- * by side under their manifest names (Decision 10), granted read-only.
+ * by side under their manifest names (Decision 10), granted read-only as the handle
+ * `model:<id>` (arch D46).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ModelPath".
  */
 export interface ModelPath {
   /**
-   * The verified model directory (absolute).
-   */
-  dir: string;
-  /**
-   * The file names in `dir`.
+   * The file names under the handle `model:<id>`.
    */
   files: string[];
   /**
@@ -6564,6 +6621,10 @@ export interface CaptionPlan {
  * `0..max_width` (on either side) or there are more lines than `max_lines`. `missing` lists the code points no face maps (ascending);
  * `faces` the sha256s whose glyphs the layout uses, in request order.
  *
+ * A text with more lines than `max_lines` is laid out to `max_lines + 1` lines only: the
+ * words after them are not laid out (each a zero box at `x` 0 on line `lines.len()`, one past
+ * the last), and `width`, `height`, `missing` and `faces` are those of the lines laid out.
+ *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "TextLayout".
  */
@@ -7444,6 +7505,7 @@ export interface EncoderCaps {
   backend: string;
   class: VendorClass;
   codec: VideoCodec;
+  exportQuality?: ExportQuality;
   /**
    * Runs on hardware (VideoToolbox, a hardware MFT, Microsoft's own hardware MFT); the
    * `hwenc` pool and the proxy kind's resources key on it (Tasks 9, 14).
@@ -7461,6 +7523,89 @@ export interface EncoderCaps {
    * Concurrent sessions that opened, up to 4; absent when not counted.
    */
   sessionLimit?: number;
+}
+/**
+ * An encoder row's export quality in the capability answer `finisherd` serves (filled from its
+ * server data, never by the worker): whether it passed this machine's current check, its worst
+ * frame and when it ran (RFC 3339). A failure carries `gpuDriver` guidance.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ExportQuality".
+ */
+export interface ExportQuality {
+  at: string;
+  guidance?: Guidance;
+  pass: boolean;
+  psnr: number;
+  ssim: number;
+}
+/**
+ * One encoder's check.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "EncoderCheck".
+ */
+export interface EncoderCheck {
+  adapter?: AdapterId;
+  backend: string;
+  /**
+   * Stream bytes.
+   */
+  bytes: number;
+  class: VendorClass;
+  /**
+   * The error code of an `encode` or `decode` failure.
+   */
+  code?: string;
+  codec: VideoCodec;
+  failure?: QualifyFailure;
+  /**
+   * Frames encoded a second (encode only).
+   */
+  fps: number;
+  /**
+   * The first frame at fault, when one is.
+   */
+  frame?: number;
+  /**
+   * Frames that came back.
+   */
+  frames: number;
+  pass: boolean;
+  /**
+   * Absent when no frame came back to measure.
+   */
+  worst?: QualityWorst;
+}
+/**
+ * The worst frame's measures (PSNR in dB, capped at [`PSNR_CAP`]; SSIM of luma).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "QualityWorst".
+ */
+export interface QualityWorst {
+  psnr: number;
+  ssim: number;
+}
+/**
+ * `media.encoderQuality` params: the encoders to check (`backend`, `codec`); empty checks every
+ * hardware video encoder the worker's own probe lists.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "EncoderQualityParams".
+ */
+export interface EncoderQualityParams {
+  encoders?: BackendRef[];
+}
+/**
+ * What `media.encoderQuality` answers: one check per encoder, made by `checkVersion`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "EncoderQualityResult".
+ */
+export interface EncoderQualityResult {
+  checkVersion: number;
+  checks: EncoderCheck[];
 }
 /**
  * A project's status as fin-node serves it (`status()`, `takeover()` and the `status` event:
@@ -8157,6 +8302,7 @@ export interface ReportVideo {
    */
   level?: number;
   profile: Profile;
+  qualified?: QualityWorst;
 }
 /**
  * A feed's colour: always Rec.709 primaries, sRGB-encoded, full range (Decision 13).
@@ -8223,6 +8369,17 @@ export interface FeedMeta {
    */
   version: number;
   width: number;
+}
+/**
+ * A file under a handle: `path` relative to its root (the relative-path rule,
+ * [`relative_path_ok`]).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FileRef".
+ */
+export interface FileRef {
+  handle: Handle;
+  path: string;
 }
 /**
  * Which entries to read. Empty fields match everything.
@@ -8410,6 +8567,11 @@ export interface VideoSpec {
    * Parsed: H.264, AV1, HEVC; produced: H.264 and AV1 (HEVC only with the codec plugin).
    */
   codec: VideoCodec;
+  /**
+   * Which class of encoder may take the export (6E Task 32, OD4); absent is `auto`, and
+   * `auto` is left out when written so a template without it keeps its bytes.
+   */
+  encoder?: EncoderChoice;
   gop: GopRule;
   /**
    * The encoder's speed preset where it has one (SVT-AV1: 0–13; `av1-web` runs at 8).
@@ -8848,6 +9010,16 @@ export interface GpuAdapter {
   vendor: number;
 }
 /**
+ * One handle a job may use (`PluginContext.handles`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "HandleInfo".
+ */
+export interface HandleInfo {
+  access: HandleAccess;
+  kind: HandleKind;
+}
+/**
  * What the `library.hash` kind reports for one file; `hash` is `blake3:<hex>`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -8892,6 +9064,11 @@ export interface Hello {
    */
   minor: number;
   pid: number;
+  /**
+   * The plugin protocol a plugin process speaks (arch D46; plugin processes only, which
+   * the host refuses without it).
+   */
+  plugin?: HelloPlugin;
   role: HelloRole;
   selfSandbox?: string;
   /**
@@ -8909,6 +9086,18 @@ export interface Hello {
 export interface KindVersion {
   kind: string;
   version: number;
+}
+/**
+ * `hello.plugin`: the plugin protocol a plugin process speaks.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "HelloPlugin".
+ */
+export interface HelloPlugin {
+  /**
+   * `major.minor` ([`PLUGIN_PROTOCOL`]).
+   */
+  protocol: string;
 }
 /**
  * A helper started beside the worker: its id, kind and the names of the files it sees.
@@ -9186,7 +9375,8 @@ export interface JobError {
  */
 export interface HttpRequest {
   /**
-   * At most 756 KiB (`PAGE_BYTES`) before base64.
+   * Before base64, at most the host's request-body cap (768,000 bytes on finisherd; a larger
+   * body is `EGRESS_TOO_LARGE`).
    */
   bodyB64?: string;
   headers?: Header[];
@@ -10468,6 +10658,17 @@ export interface Manifest {
   platforms?: Platform[];
   publisher: Publisher;
   /**
+   * The host-API feature ids this plugin requires (arch D39, #300): every contribution kind it
+   * contributes and every later field it sets (`kind:captionStyles`,
+   * `field:hooks[].onTimeout`), plus any host method, model or wire feature it relies on
+   * (`call:media.pcm`). Absent: a legacy 1.x manifest, checked by `hostApi` alone; present,
+   * even empty: checked by ids, and refused by a host that lacks one (`PLUGIN_HOST_API
+   * {missing}`). Hosts built before this key refuse it as an unknown field.
+   * An explicit `null` is refused (a schema error), never read as absent: that would pick
+   * legacy validation silently.
+   */
+  requires?: FeatureId[];
+  /**
    * Code plugins only.
    */
   runtime?: Runtime;
@@ -10727,6 +10928,11 @@ export interface MediaCapabilities {
  */
 export interface WorkerInfo {
   /**
+   * The worker's [`QUALITY_CHECK_VERSION`](super::QUALITY_CHECK_VERSION) (6E Task 30): a kept
+   * result of another version is stale. An answer from before it has none.
+   */
+  qualityCheck?: number;
+  /**
    * [`RENDER_VERSION`](crate::RENDER_VERSION): part of every cache key (spec §2.5).
    */
   renderVersion: number;
@@ -10928,7 +11134,7 @@ export interface NetFetchReply {
 export interface NetRead {
   handle: string;
   /**
-   * At most 756 KiB (`PAGE_BYTES`).
+   * At most the context's `pageBytes` (768,000 from finisherd; never above `PAGE_BYTES`).
    */
   length: number;
   offset: number;
@@ -10943,23 +11149,6 @@ export interface NetReadPage {
    * Whether the page reaches the end of the body.
    */
   eof: boolean;
-}
-/**
- * The host's ONNX Runtime (plan 8C Decision 12): one pinned shared library, granted read-only
- * to any job of a plugin whose manifest declares `models`, loaded by absolute path.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "OnnxRuntime".
- */
-export interface OnnxRuntime {
-  /**
-   * The library's absolute path.
-   */
-  lib: string;
-  /**
-   * Its version (part of every recipe's runtime class).
-   */
-  version: string;
 }
 /**
  * One original of the range.
@@ -11280,12 +11469,24 @@ export interface PluginCommandRunResult {
  * via the `definition` "PluginContext".
  */
 export interface PluginContext {
-  dirs: PluginDirs;
+  /**
+   * The host-API feature ids this host has (arch D39, #300), sorted; none from a host built
+   * before them. A plugin asks with the SDKs' `has_feature` / `hasFeature`.
+   */
+  features?: FeatureId[];
   /**
    * The permissions granted to this plugin (the job's rights are the invoker's
    * intersected with these, checked by the host on every call).
    */
   grants: Permission[];
+  /**
+   * The handles this job may use (a subset of the process's roots), by their text
+   * (`pkg`, `tmp`, `data` with `fs pluginData`, `model:<id>`, …): arch D46, #312. A file is
+   * `{handle, path}`; no host path reaches a plugin.
+   */
+  handles: {
+    [k: string]: HandleInfo;
+  };
   /**
    * The host API the running host implements.
    */
@@ -11295,42 +11496,14 @@ export interface PluginContext {
    * The invoker's locale (a BCP 47 tag) for plugin-facing text.
    */
   locale: string;
-  /**
-   * The host's ONNX Runtime, for a plugin that declares `models` (8C).
-   */
-  onnx?: OnnxRuntime;
   plugin: PluginRefFull;
-}
-/**
- * Directories the plugin may use, as absolute paths on the host.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "PluginDirs".
- */
-export interface PluginDirs {
   /**
-   * The caller's `pluginData` directory, only when `fs pluginData` is granted (spec §5.1):
-   * `plugins/pdata/@pub/name/<projectId|_>/<holder>/`, the holder being the server's owner
-   * (people and host work), the caller's agent session tree, or its credential (arch D53).
+   * The host runtimes this job may load, by name (`onnxruntime`); none until 8C serves
+   * analyzers.
    */
-  data?: string;
-  /**
-   * A cold job's `in/` (read-only): host-written inputs such as `media.pcm` copies (8C).
-   */
-  input?: string;
-  /**
-   * A cold job's `out/`: the files its result names, copied and validated by the host after
-   * the process exits (8C).
-   */
-  output?: string;
-  /**
-   * The installed package (read-only).
-   */
-  plugin: string;
-  /**
-   * The process's private temporary directory.
-   */
-  tmp: string;
+  runtimes?: {
+    [k: string]: RuntimeInfo;
+  };
 }
 /**
  * A plugin at one version.
@@ -11340,6 +11513,19 @@ export interface PluginDirs {
  */
 export interface PluginRefFull {
   id: PluginId;
+  version: string;
+}
+/**
+ * A host runtime a job may load (`PluginContext.runtimes`; its root is the handle
+ * `runtime:<name>`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RuntimeInfo".
+ */
+export interface RuntimeInfo {
+  /**
+   * Its version (part of every recipe's runtime class for ONNX Runtime).
+   */
   version: string;
 }
 /**
@@ -11364,6 +11550,25 @@ export interface PluginError {
   };
   fix?: string;
   message: string;
+}
+/**
+ * One file of a plugin job: its envelope `name`, the handle it lives under (`in` or `out`)
+ * and its path relative to that handle's root (empty for a directory grant of the whole
+ * root).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginFile".
+ */
+export interface PluginFile {
+  /**
+   * The size the host created it at; absent for a file written by `prepare` and for
+   * directories.
+   */
+  bytes?: number;
+  handle: string;
+  mode: FileMode;
+  name: string;
+  path: string;
 }
 /**
  * Everything a registry signs about one plugin.
@@ -11469,7 +11674,8 @@ export interface PluginInput {
   runtime?: string[];
   serverData: string;
   /**
-   * The plugin's package directory inside `<serverData>/plugins/store/` (read-only).
+   * The plugin's package directory (read-only): inside `<serverData>/plugins/store/`, or a
+   * `@dev` row's own folder outside server data (sp8b Task 16).
    */
   storeDir: string;
   /**
@@ -11480,6 +11686,18 @@ export interface PluginInput {
    * A private temporary directory.
    */
   tmp: string;
+}
+/**
+ * The plugin-facing `start`: the job (its `extra` the plugin context, opaque here), its
+ * limits and its files by handle. Decodes leniently (a newer host's field is ignored).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginStart".
+ */
+export interface PluginStart {
+  files?: PluginFile[];
+  job: StartJob;
+  limits: Limits;
 }
 /**
  * What the preflight decides from (Decision 9).
@@ -11882,7 +12100,8 @@ export interface ProjectSnapshot {
  */
 export interface ProjectSnapshotPage {
   /**
-   * At most 756 KiB (`PAGE_BYTES`) before base64.
+   * At most the context's `pageBytes` before base64 (768,000 from finisherd; never above
+   * `PAGE_BYTES`).
    */
   bytesB64: string;
   page: number;
@@ -11944,7 +12163,8 @@ export interface ProjectStatus {
   warnings: StatusWarning[];
 }
 /**
- * `project.view`: the `fin view` text of the call's branch, capped at 756 KiB (`PAGE_BYTES`).
+ * `project.view`: the `fin view` text of the call's branch, cut by the host to fit one envelope
+ * line (786,432 JSON-encoded bytes on finisherd); not paged.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ProjectView".
@@ -12152,6 +12372,33 @@ export interface PurgeReport {
    * Entries.
    */
   removed: number;
+}
+/**
+ * The GPU a qualified encoder's check ran on, by PCI ids.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "QualifiedAdapter".
+ */
+export interface QualifiedAdapter {
+  deviceId: number;
+  vendorId: number;
+}
+/**
+ * A hardware encoder the export chooser took because it passed this machine's check (6E
+ * Task 31): what the host planned with, which the worker holds against its own probe before it
+ * opens the encoder (the check's version and the adapter; the driver and the OS build stay in
+ * the host's data), and the measures the report names.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "QualifiedEncoder".
+ */
+export interface QualifiedEncoder {
+  adapter?: QualifiedAdapter;
+  backend: string;
+  checkVersion: number;
+  codec: VideoCodec;
+  psnr: number;
+  ssim: number;
 }
 /**
  * What a rebuild did.
@@ -12515,6 +12762,12 @@ export interface RenderParams {
   projectId: string;
   purpose: RenderPurpose;
   /**
+   * The hardware video encoders the export chooser took as qualified on this machine (6E
+   * Task 31, OD4), each with its check; filled as `plan_samples` is (`start.job.extra.qualified`).
+   * The worker opens no other hardware encoder (`render_encode::qualified_only`).
+   */
+  qualified?: QualifiedEncoder[];
+  /**
    * The timeline's rate at `rev` (the preflight facts' `range.rate`), when the submitter names
    * it: the commit hook's bound counts the range's frames at it (`preflight::commit_bound`),
    * so it holds below 1 fps; `prepare` refuses one that is not the timeline's, and params
@@ -12531,6 +12784,13 @@ export interface RenderParams {
    * The rev preflight checked; the kind's `prepare` snapshots the branch at it (Decision 9).
    */
   rev: number;
+  /**
+   * The video encoders the export chooser took as software (6E Task 31): the probe row's `hw`
+   * was false (VideoToolbox gives a software session on a VM), so the worker opens them
+   * without a check; filled as `qualified` is (`start.job.extra.software`). Absent (an older
+   * host): the worker goes by each backend's own `hw()`.
+   */
+  software?: string[];
   /**
    * The resolved template, copied in.
    */

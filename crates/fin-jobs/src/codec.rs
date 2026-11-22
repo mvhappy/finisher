@@ -12,6 +12,7 @@ use serde_json::{Map, Value};
 use crate::PROTOCOL;
 use crate::msg_host::HostMsg;
 use crate::msg_worker::WorkerMsg;
+use crate::plugin_wire::{PluginHostMsg, PluginStart};
 
 /// The longest line, without its newline.
 pub const MAX_LINE: usize = 1 << 20;
@@ -190,6 +191,29 @@ pub fn decode_host_lenient(line: &[u8], expect_seq: u64) -> Result<Decoded<HostM
     }
     serde_json::from_value(Value::Object(map))
         .map(Decoded::Msg)
+        .map_err(|e| CodecError::Json(e.to_string()))
+}
+
+/// Decodes a host's line for a plugin process (plugin protocol 1.0, arch D46): `start` is the
+/// plugin-facing [`PluginStart`], any other type of the protocol the envelope's [`HostMsg`], and
+/// any other type (unknown, or an envelope type 1.0 does not have, `attach`) is
+/// [`Decoded::Unknown`] before its payload is decoded, as in [`decode_host_lenient`].
+pub fn decode_plugin_host(
+    line: &[u8],
+    expect_seq: u64,
+) -> Result<Decoded<PluginHostMsg>, CodecError> {
+    let (map, t) = frame(line, expect_seq)?;
+    if !HostMsg::TYPES.contains(&t.as_str()) || t == "attach" {
+        let id = map.get("id").and_then(Value::as_u64);
+        return Ok(Decoded::Unknown { t, id });
+    }
+    let value = Value::Object(map);
+    let msg = if t == "start" {
+        serde_json::from_value::<PluginStart>(value).map(PluginHostMsg::Start)
+    } else {
+        serde_json::from_value::<HostMsg>(value).map(PluginHostMsg::Host)
+    };
+    msg.map(Decoded::Msg)
         .map_err(|e| CodecError::Json(e.to_string()))
 }
 

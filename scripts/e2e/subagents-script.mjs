@@ -48,13 +48,13 @@ export function finResult(content) {
 const fin = (...argv) => ({ tool: "fin", args: { argv } });
 const spawn = (brief) => fin("agent", "spawn", "--role", "clip-finder", "--brief", brief, "--model", MODEL);
 
-/** The steps of a run: each gets the parsed results of the steps before it. */
-function steps(prompt) {
+/** The steps of a run: each gets the parsed results of the steps before it. `one`/`two` are the clips' ids. */
+function steps(prompt, [one, two]) {
   if (prompt.includes(PROMPTS.mark)) return [() => fin("marker", "add", "--at", "1s", "--label", "first"), () => fin("marker", "add", "--at", "1s", "--label", "first")];
   if (prompt.includes(PROMPTS.spawn)) {
     return [
-      () => spawn(`${PROMPTS.findOne}: trim c1`),
-      () => spawn(`${PROMPTS.findTwo}: trim c2`),
+      () => spawn(`${PROMPTS.findOne}: trim ${one}`),
+      () => spawn(`${PROMPTS.findTwo}: trim ${two}`),
       ([a, b]) => fin("agent", "wait", a.stdout.session, b.stdout.session, "--any", "--timeout", "60"),
       ([a, b, first]) => {
         const done = first.stdout.children.find((c) => c.status === "ended" || c.status === "idle").child;
@@ -62,8 +62,8 @@ function steps(prompt) {
       },
     ];
   }
-  if (prompt.includes(PROMPTS.findOne)) return [() => fin("item", "trim", "c1", "--end", "-0.5s")];
-  if (prompt.includes(PROMPTS.findTwo)) return [() => fin("item", "trim", "c2", "--end", "-0.5s")];
+  if (prompt.includes(PROMPTS.findOne)) return [() => fin("item", "trim", one, "--end", "-0.5s")];
+  if (prompt.includes(PROMPTS.findTwo)) return [() => fin("item", "trim", two, "--end", "-0.5s")];
   const merge = new RegExp(`${PROMPTS.merge} (\\S+)`).exec(prompt);
   if (merge !== null) return [() => fin("merge", merge[1])];
   const chain = new RegExp(`${PROMPTS.chain} (\\d+)`).exec(prompt);
@@ -73,23 +73,26 @@ function steps(prompt) {
   }
   // Run 2 of the compaction session: the first call reports most of the window as its input.
   if (prompt.includes(PROMPTS.compactTwo)) return [() => ({ ...fin("view", "--budget", "2000"), in: 25_000 })];
-  if (prompt.includes(PROMPTS.review)) return [() => fin("item", "trim", "c2", "--end", "-1s"), () => fin("review", "request", "--title", "Trim the second clip")];
+  if (prompt.includes(PROMPTS.review)) return [() => fin("item", "trim", two, "--end", "-1s"), () => fin("review", "request", "--title", "Trim the second clip")];
   return [];
 }
 
-/** `respond` for `startModelServer`: a tool call per step, then the run's closing text. */
-export function scripted({ body }) {
+/**
+ * `respond` for `startModelServer`: a tool call per step, then the run's closing text. `clips` are
+ * the project's two clip ids (they carry the server's device tag, so the scenario passes them in).
+ */
+export const scripted = (clips) => ({ body }) => {
   const messages = body.messages ?? [];
   const last = messages.at(-1);
   if (last?.role === "user" && textOf(last.content).startsWith(COMPACTION)) return { text: SUMMARY, in: 3_000, out: 40 };
   const at = messages.findLastIndex((m) => m.role === "user");
   const prompt = textOf(messages[at]?.content);
   const results = messages.slice(at + 1).filter((m) => m.role === "tool").map((m) => finResult(textOf(m.content)));
-  const plan = steps(prompt);
+  const plan = steps(prompt, clips);
   const next = results.length < plan.length ? plan[results.length](results) : undefined;
   if (next !== undefined) return next;
-  if (prompt.includes(PROMPTS.findOne)) return { text: "Clip one: c1 trimmed by half a second." };
-  if (prompt.includes(PROMPTS.findTwo)) return { text: "Clip two: c2 trimmed by half a second." };
+  if (prompt.includes(PROMPTS.findOne)) return { text: `Clip one: ${clips[0]} trimmed by half a second.` };
+  if (prompt.includes(PROMPTS.findTwo)) return { text: `Clip two: ${clips[1]} trimmed by half a second.` };
   if (prompt.includes(PROMPTS.compactTwo)) return { text: "Second run done.", in: 1_000 };
   return { text: "Done." };
-}
+};

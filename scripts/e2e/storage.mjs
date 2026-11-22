@@ -4,6 +4,7 @@ import { existsSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { assertEqual, connectWs, fin, finRaw, live, log, removeTmp, scenarioTmp, startServer, stopServer, waitFor } from "./lib.mjs";
 import { writeFixture } from "./fixture.mjs";
+import { tagOf, tagged } from "./ids.mjs";
 
 /** The model of a `snapshot.get` answer: without the generation and incarnation, which a rebuild changes. */
 function model(snapshot) {
@@ -30,14 +31,16 @@ export async function run() {
 
     step(1, "five writes, then wait for the export to catch up");
     await writeFixture(join(project, "clip.mp4"));
+    // Ids carry server A's device tag (spec 4 §4.9.1): learn it from the asset add, then name the rest.
+    const added = fin(dataA, project, ["asset", "add", "clip.mp4"]);
+    const id = tagged(tagOf(added));
     const writes = [
-      ["asset", "add", "clip.mp4"],
-      ["clip", "insert", "--track", "t1", "--at", "0", "--asset", "a1", "--dur", "4s"],
-      ["clip", "insert", "--track", "t1", "--at", "end", "--asset", "a1", "--in", "4s", "--dur", "3s"],
-      ["clip", "trim", "c1", "--end", "-1s"],
-      ["clip", "delete", "c1"],
+      ["clip", "insert", "--track", "t1", "--at", "0", "--asset", id("a1"), "--dur", "4s"],
+      ["clip", "insert", "--track", "t1", "--at", "end", "--asset", id("a1"), "--in", "4s", "--dur", "3s"],
+      ["clip", "trim", id("c1"), "--end", "-1s"],
+      ["clip", "delete", id("c1")],
     ];
-    const committed = writes.map((args) => fin(dataA, project, args));
+    const committed = [added, ...writes.map((args) => fin(dataA, project, args))];
     const head = committed.at(-1).rev;
     const mainBranch = (st) => st.branches.find((b) => b.branch === "main");
     const exported = await pollStatus(dataA, project, (st) => mainBranch(st).exportedThrough === mainBranch(st).head, 10_000);
@@ -79,7 +82,7 @@ export async function run() {
     fin(dataB, project, ["project", "open", project]);
     const follower = fin(dataB, project, ["project", "status"]).status;
     assertEqual(follower.readOnly?.reason, "LEASE_HELD", "second server readOnly.reason");
-    const refused = finRaw(dataB, project, ["clip", "insert", "--track", "t2", "--at", "0", "--asset", "a1", "--dur", "1s"]);
+    const refused = finRaw(dataB, project, ["clip", "insert", "--track", "t2", "--at", "0", "--asset", id("a1"), "--dur", "1s"]);
     assertEqual(refused.status, 4, "commit through the read-only server exits 4");
 
     const wsB = await connectWs(b);
@@ -90,7 +93,7 @@ export async function run() {
     const sub = wsB.subscribe({ projectId, branch: "main", fromRev: snapB.rev, generation: snapB.generation }, (tx) => seen.push(tx));
     let subExit;
     sub.done.then((exit) => (subExit = exit));
-    const edit = fin(dataA, project, ["clip", "insert", "--track", "t1", "--at", "end", "--asset", "a1", "--dur", "2s"]);
+    const edit = fin(dataA, project, ["clip", "insert", "--track", "t1", "--at", "end", "--asset", id("a1"), "--dur", "2s"]);
     await waitFor(
       "the follower to stream the edit made through the first server",
       () => {

@@ -1,7 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { descendantsOf, findProcs, mediaWorkers, MEDIA_WORKER } from "./look-lib.mjs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { copyJobAside, descendantsOf, findProcs, mediaWorkers, MEDIA_WORKER } from "./look-lib.mjs";
 
 // The look scenario SIGKILLs the warm media worker: it must only ever find the workers of the
 // finisherd it started, never another run's (other checkouts' tests share the machine).
@@ -39,5 +42,26 @@ test("findProcs below a root sees that root's children only", { skip: process.pl
   } finally {
     child.kill("SIGKILL");
     other.kill("SIGKILL");
+  }
+});
+
+// #282: `dest/in` is shared by the jobs a scenario copies aside; a truncated JSON file an earlier,
+// vanished job left there (and this job lacks) must not hold the copy until `stop()`.
+test("copyJobAside judges only the files it copied this pass", async () => {
+  const root = mkdtempSync(join(tmpdir(), "fin-look-lib-"));
+  try {
+    const jobs = join(root, "jobs");
+    const inDir = join(jobs, "j1", "in");
+    mkdirSync(inDir, { recursive: true });
+    for (const f of ["snapshot.json", "manifest.json", "params.json"]) writeFileSync(join(inDir, f), JSON.stringify({ f }));
+    const dest = join(root, "aside");
+    mkdirSync(join(dest, "in"), { recursive: true });
+    writeFileSync(join(dest, "in", "svg-checks.json"), '{"version": 1, "che');
+    const deadline = Date.now() + 5_000;
+    const found = await copyJobAside(jobs, dest, () => Date.now() > deadline);
+    assert.equal(found, join(jobs, "j1"));
+    assert.deepEqual(JSON.parse(readFileSync(join(dest, "in", "params.json"), "utf8")), { f: "params.json" });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });
