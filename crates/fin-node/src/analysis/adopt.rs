@@ -12,7 +12,7 @@ use std::io::Read;
 use std::path::Path;
 
 use fin_core::CoreError;
-use fin_core::analysis::{ArtifactKind, ArtifactRef};
+use fin_core::analysis::{ArtifactKind, ArtifactRef, BuiltinArtifactKind};
 use serde::Serialize;
 
 use super::commit::{MAX_ARTIFACT_BYTES, META_CAP, Meta};
@@ -55,7 +55,7 @@ impl Cache {
         }
         let now = self.now();
         for (name, is_dir) in names {
-            let Some(kind) = ArtifactKind::from_name(&name) else {
+            let Some(kind) = BuiltinArtifactKind::from_name(&name).map(ArtifactKind::from) else {
                 continue;
             };
             let dir = self.root.join(&name);
@@ -81,7 +81,7 @@ impl Cache {
                 }
             }
             for stem in groups {
-                let Ok(r) = ArtifactRef::new(kind, stem) else {
+                let Ok(r) = ArtifactRef::new(kind.clone(), stem) else {
                     continue;
                 };
                 if self.index.contains(&r.to_string())? {
@@ -91,7 +91,7 @@ impl Cache {
                     Some(meta) => {
                         let entry = Entry {
                             artifact: r.clone(),
-                            kind,
+                            kind: kind.clone(),
                             fingerprint: meta.recipe.input.fingerprint.clone(),
                             recipe: meta.recipe,
                             bytes: meta.bytes,
@@ -126,7 +126,7 @@ impl Cache {
         if meta.artifact != r.to_string() || meta.recipe.check().is_err() {
             return None;
         }
-        if &meta.recipe.artifact_ref(r.kind) != r || meta.bytes > MAX_ARTIFACT_BYTES {
+        if &meta.recipe.artifact_ref(r.kind.clone()) != r || meta.bytes > MAX_ARTIFACT_BYTES {
             return None;
         }
         let file = fin_shm::checked_open(&self.file_of(r), meta.bytes).ok()?;

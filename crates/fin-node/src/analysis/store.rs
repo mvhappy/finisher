@@ -32,7 +32,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use fin_core::CoreError;
-use fin_core::analysis::{ArtifactKind, ArtifactRef, RuntimeClass};
+use fin_core::analysis::{ArtifactKind, ArtifactRef, BuiltinArtifactKind, RuntimeClass};
 use serde_json::json;
 
 use super::adopt::Adopted;
@@ -180,13 +180,13 @@ impl Cache {
     /// The artifact file of `artifact` (whether or not it exists).
     pub fn file_of(&self, artifact: &ArtifactRef) -> PathBuf {
         self.root
-            .join(artifact.kind.as_str())
+            .join(&*artifact.kind.as_str())
             .join(format!("{}.json", artifact.hex16))
     }
 
     pub(super) fn meta_of(&self, artifact: &ArtifactRef) -> PathBuf {
         self.root
-            .join(artifact.kind.as_str())
+            .join(&*artifact.kind.as_str())
             .join(format!("{}.meta.json", artifact.hex16))
     }
 
@@ -221,7 +221,7 @@ impl Cache {
         let now = self.now();
         let entry = Entry {
             artifact: a.artifact.clone(),
-            kind: a.artifact.kind,
+            kind: a.artifact.kind.clone(),
             fingerprint: a.recipe.input.fingerprint.clone(),
             recipe: a.recipe.clone(),
             bytes: bytes.len() as u64,
@@ -239,7 +239,7 @@ impl Cache {
             created_at: now,
         };
         let meta_bytes = serde_json::to_vec(&meta).map_err(|e| io(e.to_string()))?;
-        let dir = self.root.join(a.artifact.kind.as_str());
+        let dir = self.root.join(&*a.artifact.kind.as_str());
         std::fs::create_dir_all(&dir)
             .map_err(|e| io(format!("cannot make {}: {e}", dir.display())))?;
         let staged_meta = self.stage(&a.artifact, "meta.json", &meta_bytes)?;
@@ -342,7 +342,7 @@ impl Cache {
         runtime: Option<&RuntimeClass>,
         project: Option<&str>,
     ) -> Result<Option<Entry>, CoreError> {
-        for mut e in self.index.of_fingerprint(fingerprint, kind)? {
+        for mut e in self.index.of_fingerprint(fingerprint, &kind)? {
             if runtime.is_some_and(|rt| &e.recipe.runtime != rt) {
                 continue;
             }
@@ -405,8 +405,8 @@ impl Cache {
     pub fn status(&self) -> Result<Status, CoreError> {
         let (entries, bytes, pinned) = self.index.usage()?;
         let mut by_kind = BTreeMap::new();
-        for kind in ArtifactKind::ALL {
-            let n = self.index.count_kind(kind)?;
+        for kind in BuiltinArtifactKind::ALL {
+            let n = self.index.count_kind(&kind.into())?;
             if n > 0 {
                 by_kind.insert(kind.as_str().to_string(), n);
             }

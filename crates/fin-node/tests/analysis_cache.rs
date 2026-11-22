@@ -29,7 +29,8 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use commit::CommitArgs;
 use fin_core::CoreError;
 use fin_core::analysis::{
-    ArtifactKind, ArtifactRef, FeedRef, Provider, Recipe, RecipeInput, RecipeSpec, RuntimeClass,
+    ArtifactRef, BuiltinArtifactKind, FeedRef, Provider, Recipe, RecipeInput, RecipeSpec,
+    RuntimeClass,
 };
 use serde_json::json;
 use store::{Cache, Clock};
@@ -98,7 +99,7 @@ fn args(out_dir: PathBuf, recipe: &Recipe, bytes: &[u8]) -> CommitArgs {
         file: "artifact.json".into(),
         bytes: bytes.len() as u64,
         content_blake3: blake3::hash(bytes).to_hex().to_string(),
-        artifact: recipe.artifact_ref(ArtifactKind::Transcript),
+        artifact: recipe.artifact_ref(BuiltinArtifactKind::Transcript),
         recipe: recipe.clone(),
         duration_ms: DURATION_MS,
         projects: Vec::new(),
@@ -193,7 +194,7 @@ fn commit_places_the_checked_copy_and_its_row() {
     a.projects = vec!["p1".into()];
     let done = cache.commit(&a).unwrap();
     assert!(!done.existed);
-    let id = r.artifact_ref(ArtifactKind::Transcript);
+    let id = r.artifact_ref(BuiltinArtifactKind::Transcript);
     assert_eq!(done.entry.artifact, id);
     assert_eq!(done.entry.fingerprint, "fp:1");
     assert_eq!(done.entry.bytes, bytes.len() as u64);
@@ -398,7 +399,7 @@ fn a_failed_second_rename_leaves_nothing() {
     let (mut cache, _) = fx.open(None);
     let r = recipe("fp:1", 1);
     let a = fx.job("j1", &r, &transcript_bytes(2));
-    let id = r.artifact_ref(ArtifactKind::Transcript);
+    let id = r.artifact_ref(BuiltinArtifactKind::Transcript);
     // A non-empty directory where the artifact goes: a file cannot be renamed over it.
     let blocker = cache.file_of(&id);
     fs::create_dir_all(blocker.join("inside")).unwrap();
@@ -478,7 +479,7 @@ fn commit_refuses_hash_mismatch() {
     assert_empty(&fx, &cache);
     // A ref that is not the recipe's: the host's own mistake, refused before anything is read.
     let mut a = fx.job("j2", &r, &bytes);
-    a.artifact = ArtifactRef::new(ArtifactKind::Transcript, "0123456789abcdef").unwrap();
+    a.artifact = ArtifactRef::new(BuiltinArtifactKind::Transcript, "0123456789abcdef").unwrap();
     let e = cache.commit(&a).unwrap_err();
     assert_eq!(e.code, "INVALID_REQUEST");
     assert_empty(&fx, &cache);
@@ -582,7 +583,12 @@ fn entry_projects_gate_serve() {
     assert!(cache.get(&id, Some("p1")).unwrap().is_none());
     assert!(
         cache
-            .find("fp:1", ArtifactKind::Transcript, None, Some("p1"))
+            .find(
+                "fp:1",
+                BuiltinArtifactKind::Transcript.into(),
+                None,
+                Some("p1")
+            )
             .unwrap()
             .is_none()
     );
@@ -627,7 +633,7 @@ fn find_answers_the_newest_for_this_runtime() {
         .to_string();
     let cpu = recipe("fp:1", 0).runtime;
     let found = |c: &mut Cache, rt: Option<&RuntimeClass>| {
-        c.find("fp:1", ArtifactKind::Transcript, rt, None)
+        c.find("fp:1", BuiltinArtifactKind::Transcript.into(), rt, None)
             .unwrap()
             .map(|e| e.artifact.to_string())
     };
@@ -636,13 +642,13 @@ fn find_answers_the_newest_for_this_runtime() {
     assert_ne!(old, new);
     assert!(
         cache
-            .find("fp:2", ArtifactKind::Transcript, None, None)
+            .find("fp:2", BuiltinArtifactKind::Transcript.into(), None, None)
             .unwrap()
             .is_none()
     );
     assert!(
         cache
-            .find("fp:1", ArtifactKind::Scenes, None, None)
+            .find("fp:1", BuiltinArtifactKind::Scenes.into(), None, None)
             .unwrap()
             .is_none()
     );

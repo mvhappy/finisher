@@ -23,7 +23,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use fin_core::CoreError;
-use fin_core::analysis::{ArtifactKind, ArtifactRef, Recipe, RuntimeClass};
+use fin_core::analysis::{ArtifactKind, ArtifactRef, BuiltinArtifactKind, Recipe, RuntimeClass};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 use serde_json::json;
@@ -106,13 +106,15 @@ impl AnalysisCache {
 }
 
 fn kind_arg(kind: &str) -> std::result::Result<ArtifactKind, CoreError> {
-    ArtifactKind::from_name(kind).ok_or_else(|| {
-        CoreError::new(
-            "INVALID_REQUEST",
-            format!("{kind:?} is not an artifact kind"),
-        )
-        .with_details(json!({ "field": "kind", "reason": "analysisCache" }))
-    })
+    BuiltinArtifactKind::from_name(kind)
+        .map(ArtifactKind::from)
+        .ok_or_else(|| {
+            CoreError::new(
+                "INVALID_REQUEST",
+                format!("{kind:?} is not an artifact kind"),
+            )
+            .with_details(json!({ "field": "kind", "reason": "analysisCache" }))
+        })
 }
 
 /// `ar:<kind>:<hex16>` of `recipeJson` (fin-core's canonical JSON and BLAKE3: the one
@@ -202,7 +204,7 @@ impl AnalysisCache {
     pub fn file_of(&self, artifact: String) -> Option<String> {
         ArtifactRef::parse(&artifact).ok().map(|r| {
             self.root
-                .join(r.kind.as_str())
+                .join(&*r.kind.as_str())
                 .join(format!("{}.json", r.hex16))
                 .to_string_lossy()
                 .into_owned()

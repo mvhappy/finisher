@@ -3,7 +3,7 @@
 
 use std::fmt::Debug;
 
-use fin_core::analysis::{ArtifactKind, ArtifactRef};
+use fin_core::analysis::{ArtifactRef, BuiltinArtifactKind};
 use fin_plugin_api::protocol::calls::{
     self, HostMethod, RESERVED_METHODS, decode_params, reserved_method,
 };
@@ -58,7 +58,7 @@ fn analyze_run_round_trip() {
     let r: AnalyzeRun = round(run_json());
     assert_eq!(
         r.artifact,
-        ArtifactRef::new(ArtifactKind::Transcript, "0123456789abcdef").unwrap()
+        ArtifactRef::new(BuiltinArtifactKind::Transcript, "0123456789abcdef").unwrap()
     );
     assert_eq!(r.input.duration_ms, 61_000);
     assert_eq!(r.input.language.as_deref(), Some("en"));
@@ -85,7 +85,7 @@ fn analyze_run_round_trip() {
     // The result: one artifact by a plain name in this job's `out/`.
     let res = json!({ "artifacts": [{ "kind": "transcript", "file": "artifact.json", "bytes": 1234, "contentBlake3": "a".repeat(64) }] });
     let got: AnalyzeResult = round(res.clone());
-    assert_eq!(got.artifacts[0].kind, ArtifactKind::Transcript);
+    assert_eq!(got.artifacts[0].kind, BuiltinArtifactKind::Transcript);
     assert!(got.check().is_ok());
     assert!(serde_json::from_value::<AnalyzeResult>(with_extra(res.clone())).is_err());
     let extra = calls_set(res.clone(), "/artifacts/0/path", json!("/x"));
@@ -174,7 +174,7 @@ fn analysis_calls_decode() {
     ));
     let find = json!({ "fingerprint": "fp1", "kind": "transcript" });
     let f: AnalysisFind = round(find.clone());
-    assert_eq!(f.kind, ArtifactKind::Transcript);
+    assert_eq!(f.kind, BuiltinArtifactKind::Transcript);
     assert!(serde_json::from_value::<AnalysisFind>(with_extra(find)).is_err());
     let none: AnalysisFindReply = round(json!({}));
     assert_eq!(none.r#ref, None);

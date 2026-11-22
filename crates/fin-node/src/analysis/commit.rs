@@ -39,7 +39,9 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use fin_core::CoreError;
-use fin_core::analysis::{ArtifactKind, ArtifactRef, MAX_JSON_BYTES, Recipe, Transcript};
+use fin_core::analysis::{
+    ArtifactKind, ArtifactRef, BuiltinArtifactKind, MAX_JSON_BYTES, Recipe, Transcript,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -228,13 +230,12 @@ pub fn read_output(
 
 /// Parses and validates the **copy** with the fin-core type of `kind` (only `transcript` is made
 /// in 8C; the reserved kinds are refused before a job runs, so here they are `schema`).
-pub fn parse_content(kind: ArtifactKind, bytes: &[u8], duration_ms: u64) -> Result<(), CoreError> {
-    match kind {
-        ArtifactKind::Transcript => Transcript::from_json(bytes, duration_ms).map(drop),
-        other => Err(invalid(
-            "schema",
-            format!("no {other} artifact is made yet"),
-        )),
+pub fn parse_content(kind: &ArtifactKind, bytes: &[u8], duration_ms: u64) -> Result<(), CoreError> {
+    match kind.builtin() {
+        Some(BuiltinArtifactKind::Transcript) => {
+            Transcript::from_json(bytes, duration_ms).map(drop)
+        }
+        _ => Err(invalid("schema", format!("no {kind} artifact is made yet"))),
     }
 }
 
@@ -242,7 +243,7 @@ pub fn parse_content(kind: ArtifactKind, bytes: &[u8], duration_ms: u64) -> Resu
 /// recipe is well formed and makes `artifact` (the id is the host's, Decision 1).
 pub fn check_args(a: &CommitArgs) -> Result<(), CoreError> {
     a.recipe.check()?;
-    if a.recipe.artifact_ref(a.artifact.kind) != a.artifact {
+    if a.recipe.artifact_ref(a.artifact.kind.clone()) != a.artifact {
         return Err(bad_request(
             "recipe",
             format!("{} is not the id of the recipe given with it", a.artifact),
@@ -274,6 +275,6 @@ pub fn checked_copy(
         e.details["rule"] = json!("contentBlake3");
         return Err(e);
     }
-    parse_content(a.artifact.kind, &bytes, a.duration_ms)?;
+    parse_content(&a.artifact.kind, &bytes, a.duration_ms)?;
     Ok(bytes)
 }
