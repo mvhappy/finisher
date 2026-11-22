@@ -184,7 +184,9 @@ const errorCode = async (p: Promise<unknown>): Promise<string | undefined> =>
 /** A server run's developer-mode step (`serve`'s), held open until the returned close. */
 async function startRun(r: Rig, dev: DevPlugin | undefined, log: string[] = [], audits: AuditInput[] = []): Promise<() => Promise<void>> {
   const scope = Effect.runSync(Scope.make());
-  await Effect.runPromise(Scope.provide(scope)(devPluginForRun(r.tables, dev, (m) => void log.push(m), { append: (e) => void audits.push(e) })));
+  // Approved as loaded: activation loads it again and finds it unchanged (#437).
+  const approved = dev === undefined ? undefined : { ...dev, serverData: r.serverData, reapprove: () => Promise.reject(new Error("asked again")) };
+  await Effect.runPromise(Scope.provide(scope)(devPluginForRun(r.tables, approved, (m) => void log.push(m), { append: (e) => void audits.push(e) })));
   return () => Effect.runPromise(Scope.close(scope, Exit.void));
 }
 
