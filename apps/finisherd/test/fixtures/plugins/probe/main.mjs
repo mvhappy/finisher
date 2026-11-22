@@ -145,9 +145,9 @@ async function run(job) {
       if (v.waitFor) {
         const { existsSync } = await import("node:fs");
         const { join } = await import("node:path");
-        // The context's `dirs.tmp` (the key's temp; in a Windows container `TMPDIR` is its
-        // `AC\Temp` below it, #444), else `TMPDIR`.
-        const dir = job.extra?.dirs?.tmp ?? process.env.TMPDIR;
+        // The key's temp, the `tmp` handle's root (arch D46; in a Windows container `TMPDIR` is
+        // its `AC\Temp` below it, #444), else `TMPDIR`.
+        const dir = process.env.FIN_PLUGIN_ROOT_TMP ?? process.env.TMPDIR;
         while (!existsSync(join(dir, v.waitFor))) await new Promise((r) => setTimeout(r, 20));
       }
       let rev = -1;
