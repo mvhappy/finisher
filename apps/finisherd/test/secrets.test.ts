@@ -7,11 +7,12 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { manualClock, ulidAt } from "../src/agent/clock.ts";
 import { identityBox, type Sealed, type SecretBox, sealedBytes } from "../src/secrets/box.ts";
-import type { KeySource, ModelClient } from "../src/agent/builtin/compat.ts";
+import { type KeySource, type ModelClient, openAICompatibleClient } from "../src/agent/builtin/compat.ts";
 import type { ModelRequest, Preset } from "../src/agent/builtin/request.ts";
 import { auditDetailsValid } from "@finisher/contracts";
 import { type GrantAudit, grantAuditRow, LocalModelGateway, type ModelGateway } from "../src/secrets/gateway.ts";
 import { FileSecretStore } from "../src/secrets/store.ts";
+import { sse, startFakeModelServer } from "./support/fake-model-server.ts";
 
 const KEY = "sk-or-v1-0123456789abcdef0123456789abcdef";
 const OTHER = "sk-or-v1-fedcba9876543210fedcba9876543210";
@@ -291,6 +292,33 @@ describe("ModelGateway", () => {
     gw.forget("not-running");
     await drain(gw.client({ projectId: P1, sessionId: "not-running", preset: "local" }).stream(REQ));
     expect(audit).toHaveLength(2);
+  });
+
+  it("a local session's first use is audited when its request is sent over the real transport, not when its key is asked (#332 review)", async () => {
+    const server = await startFakeModelServer([{ sse: sse("local") }, { sse: sse("local") }]);
+    try {
+      const audit: GrantAudit[] = [];
+      const ctl = new AbortController();
+      let abortInKey = true;
+      // The real local client; the first call is cancelled once its key was given, before the
+      // SDK sends it (the window between the key and the send).
+      const clients = (p: Preset): ModelClient => {
+        const c = openAICompatibleClient({ preset: p, baseUrl: server.baseUrl, maxAttempts: 1, clock: manualClock() });
+        const late: (k: KeySource) => KeySource = (k) => (f) => k((key) => (abortInKey && ctl.abort(), f(key)));
+        return { ...c, stream: (req, key, signal, onSend) => c.stream(req, late(key), signal, onSend) };
+      };
+      const gw = new LocalModelGateway(undefined, { isRunning: () => false }, { record: (e) => audit.push(e) }, manualClock(), clients);
+      const ctx = { projectId: P1, sessionId: "s-local", preset: "local" as const };
+      await drain(gw.client(ctx).stream(REQ, ctl.signal)).catch(() => undefined);
+      expect([server.requests().length, audit.length]).toEqual([0, 0]);
+      abortInKey = false;
+      await drain(gw.client(ctx).stream(REQ));
+      await drain(gw.client(ctx).stream(REQ));
+      expect([server.requests().length, audit.length]).toEqual([2, 1]);
+      expect(audit[0]).toMatchObject({ provider: "local", sessionId: "s-local", outcome: "granted" });
+    } finally {
+      await server.close();
+    }
   });
 
   it("a local grant's audit row names `local`, never an address, and its details are valid (#332)", () => {
