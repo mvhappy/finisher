@@ -238,9 +238,10 @@ function keyClient(preset: Preset, seen: string[]): ModelClient {
     preset,
     warnings: [],
     wireBody: () => ({}),
-    stream: (_req: ModelRequest, key: KeySource) =>
+    // Sent (`onSend`) unless cancelled first, as the real transport does.
+    stream: (_req: ModelRequest, key: KeySource, signal?: AbortSignal, onSend?: () => void) =>
       (async function* () {
-        await key(async (k) => seen.push(k));
+        await key(async (k) => (seen.push(k), signal?.aborted === true ? undefined : onSend?.()));
       })(),
   };
 }

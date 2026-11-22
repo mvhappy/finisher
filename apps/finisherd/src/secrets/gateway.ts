@@ -17,7 +17,7 @@
 // because the HTTP client needs one; strings are immutable and live until the garbage
 // collector reclaims them, so that copy cannot be wiped. Only the store's plaintext buffer is
 // zero-filled. The bound is that the string is made per request and never kept or logged.
-import type { ModelClient, ModelStreamEvent } from "../agent/builtin/compat.ts";
+import { type ModelClient, type ModelStreamEvent, noKey } from "../agent/builtin/compat.ts";
 import type { ModelRequest, Preset } from "../agent/builtin/request.ts";
 import type { Clock } from "../agent/clock.ts";
 import { FinError } from "@finisher/contracts";
@@ -124,8 +124,8 @@ export class LocalModelGateway implements ModelGateway {
 
   client(ctx: GatewayContext): SessionModelClient {
     const c = this.clients(ctx.preset);
-    // A request cancelled before it is sent is no use (the transport still asks for its key).
-    if (ctx.preset === "local") return { stream: (req, signal) => c.stream(req, (f) => (signal?.aborted === true ? undefined : this.localUse(ctx), f("")), signal) };
+    // A use is a request sent: one cancelled before it reaches the transport is none (#332 review).
+    if (ctx.preset === "local") return { stream: (req, signal) => c.stream(req, noKey, signal, () => this.localUse(ctx)) };
     return { stream: (req, signal) => c.stream(req, (f) => this.withKey(ctx.projectId, ctx.sessionId, f), signal) };
   }
 
