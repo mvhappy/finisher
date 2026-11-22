@@ -1331,9 +1331,11 @@ under load; `journal.dropped`. These give 1–2 entries and depend on load.
 
 **Steps.**
 - [x] The e2e names what is left (kind, source, time, what it is about) and the purge's time.
-- [ ] Reproduce under load (the auth scenario in a loop beside a loaded workspace run) until a
-  failure names the entries; then fix the cause, test first.
-- [ ] Separately, `purge(All)` drops the open stats window and the drop count, and the server does
+- [x] Reproduce under load: 1 failure in 36 runs (6 at once, load ~9), at step 1's `before`
+  purge, not step 7: 11 entries, the size of a stats window rolled after the purge (one
+  `rpc.stats` per RPC tag, written with later times, which `before` keeps by design). The e2e
+  now checks that purge by entry time and names what it keeps; 36 more runs left nothing.
+- [x] Separately, `purge(All)` drops the open stats window and the drop count, and the server does
   not time `diagnostics.purge` (as `fin` does not record it): what §21.1 promises ("leaves
   nothing behind"), with fin-journal tests.
 
