@@ -9316,7 +9316,8 @@ export interface JobError {
  */
 export interface HttpRequest {
   /**
-   * At most 756 KiB (`PAGE_BYTES`) before base64.
+   * Before base64, at most the host's request-body cap (768,000 bytes on finisherd; a larger
+   * body is `EGRESS_TOO_LARGE`).
    */
   bodyB64?: string;
   headers?: Header[];
@@ -11074,7 +11075,7 @@ export interface NetFetchReply {
 export interface NetRead {
   handle: string;
   /**
-   * At most 756 KiB (`PAGE_BYTES`).
+   * At most the context's `pageBytes` (768,000 from finisherd; never above `PAGE_BYTES`).
    */
   length: number;
   offset: number;
@@ -12034,7 +12035,8 @@ export interface ProjectSnapshot {
  */
 export interface ProjectSnapshotPage {
   /**
-   * At most 756 KiB (`PAGE_BYTES`) before base64.
+   * At most the context's `pageBytes` before base64 (768,000 from finisherd; never above
+   * `PAGE_BYTES`).
    */
   bytesB64: string;
   page: number;
@@ -12096,7 +12098,8 @@ export interface ProjectStatus {
   warnings: StatusWarning[];
 }
 /**
- * `project.view`: the `fin view` text of the call's branch, capped at 756 KiB (`PAGE_BYTES`).
+ * `project.view`: the `fin view` text of the call's branch, cut by the host to fit one envelope
+ * line (786,432 JSON-encoded bytes on finisherd); not paged.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ProjectView".
