@@ -456,6 +456,33 @@ mod tests {
         assert_eq!(sniff(&[0xFF, 0xFD, 0x90, 0x44]), None);
     }
 
+    /// The bounded handle ends at the captured length: reads clamp there, seeks resolve against
+    /// it (from the end, from the current position, past it and back), and a seek before the
+    /// start or past `u64::MAX` is refused.
+    #[test]
+    fn bounded_ends_at_the_captured_length() {
+        let mut raw = io::Cursor::new((0u8..20).collect::<Vec<u8>>());
+        let mut b = Bounded::new(&mut raw, 10).unwrap();
+        let mut buf = [0u8; 8];
+        assert_eq!(b.read(&mut buf).unwrap(), 8);
+        assert_eq!(b.read(&mut buf).unwrap(), 2);
+        assert_eq!(&buf[..2], &[8, 9]);
+        assert_eq!(b.read(&mut buf).unwrap(), 0);
+        assert_eq!(b.seek(SeekFrom::End(-3)).unwrap(), 7);
+        let mut all = Vec::new();
+        b.read_to_end(&mut all).unwrap();
+        assert_eq!(all, [7, 8, 9]);
+        assert_eq!(b.seek(SeekFrom::Start(15)).unwrap(), 15);
+        assert_eq!(b.read(&mut buf).unwrap(), 0);
+        assert_eq!(b.seek(SeekFrom::Current(-10)).unwrap(), 5);
+        assert_eq!(b.read(&mut buf[..1]).unwrap(), 1);
+        assert_eq!(buf[0], 5);
+        assert!(b.seek(SeekFrom::End(-11)).is_err());
+        assert!(b.seek(SeekFrom::Current(-7)).is_err());
+        b.seek(SeekFrom::Start(u64::MAX)).unwrap();
+        assert!(b.seek(SeekFrom::Current(1)).is_err());
+    }
+
     #[test]
     fn frame_lengths() {
         // 128 kb/s at 44.1 kHz: 417 bytes (418 padded), 1,152 samples.
