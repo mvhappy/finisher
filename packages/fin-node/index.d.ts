@@ -595,7 +595,6 @@ export declare const testHooks:
       publishToRegistry(dir: string, keysDir: string, specJson: string): void;
     }
   | undefined;
-// Reading a small file beneath a root (`beneath.js`, arch D52).
+// Reading a small file beneath a root (`beneath.js`, arch D52); asset limits and placing (`asset-place.js`, 7G Task 10).
 export * from "./beneath.js";
-// Asset limits and placing a workspace file (`asset-place.js`, 7G Task 10).
 export * from "./asset-place.js";
