@@ -263,3 +263,15 @@ fn plugin_start_schema_has_no_host_path() {
     }
     assert_eq!(out, Vec::<String>::new());
 }
+
+#[test]
+fn a_plugin_reads_attach_as_unknown_whatever_its_payload() {
+    use fin_jobs::codec::{Decoded, decode_plugin_host};
+    // Plugin protocol 1.0 has no `attach`: dropped before its payload is decoded, so a frame
+    // that would not decode as the envelope's `Attach` does not end the plugin.
+    let line = json!({"v": fin_jobs::PROTOCOL, "seq": 1, "t": "attach", "id": 7}).to_string();
+    match decode_plugin_host(line.as_bytes(), 1) {
+        Ok(Decoded::Unknown { t, id }) => assert_eq!((t.as_str(), id), ("attach", Some(7))),
+        other => panic!("{other:?}"),
+    }
+}

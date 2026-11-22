@@ -195,14 +195,15 @@ pub fn decode_host_lenient(line: &[u8], expect_seq: u64) -> Result<Decoded<HostM
 }
 
 /// Decodes a host's line for a plugin process (plugin protocol 1.0, arch D46): `start` is the
-/// plugin-facing [`PluginStart`], any other known type the envelope's [`HostMsg`], and an
-/// unknown type is [`Decoded::Unknown`] as in [`decode_host_lenient`].
+/// plugin-facing [`PluginStart`], any other type of the protocol the envelope's [`HostMsg`], and
+/// any other type (unknown, or an envelope type 1.0 does not have, `attach`) is
+/// [`Decoded::Unknown`] before its payload is decoded, as in [`decode_host_lenient`].
 pub fn decode_plugin_host(
     line: &[u8],
     expect_seq: u64,
 ) -> Result<Decoded<PluginHostMsg>, CodecError> {
     let (map, t) = frame(line, expect_seq)?;
-    if !HostMsg::TYPES.contains(&t.as_str()) {
+    if !HostMsg::TYPES.contains(&t.as_str()) || t == "attach" {
         let id = map.get("id").and_then(Value::as_u64);
         return Ok(Decoded::Unknown { t, id });
     }
