@@ -157,6 +157,13 @@ pub fn main() {
         "errormode" => json!({ "op": op, "errorMode": unsafe { GetErrorMode() } }),
         "job" => job(),
         "desktop" => desktop(),
+        // Where it runs, read from inside (#442): its token, its innermost Job and its desktop.
+        "placement" => json!({
+            "op": op,
+            "token": token()["token"],
+            "job": job(),
+            "desktop": desktop()["desktop"],
+        }),
         "env" => {
             json!({ "op": op, "value": std::env::var_os(a(1)).map(|v| v.to_string_lossy().into_owned()) })
         }
@@ -188,8 +195,12 @@ pub fn main() {
         _ => escape::run(op, &|i| a(i).to_owned())
             .unwrap_or_else(|| usage(&format!("unknown op {op:?}"))),
     };
-    println!("{line}");
-    if let Some(out) = std::env::var_os("FIN_PROBE_OUT") {
-        let _ = std::fs::write(out, format!("{line}\n"));
+    // With `FIN_PROBE_OUT` the answer goes only to that file: a job host reads a stdout line
+    // that is not a hello as a protocol error and ends the group (#442).
+    match std::env::var_os("FIN_PROBE_OUT") {
+        Some(out) => {
+            let _ = std::fs::write(out, format!("{line}\n"));
+        }
+        None => println!("{line}"),
     }
 }
