@@ -51,7 +51,8 @@ export function stageProbe(work) {
   const args = {
     type: "object",
     properties: {
-      op: { type: "string", enum: ["marker", "command"] },
+      op: { type: "string", enum: ["marker", "command", "peek"] },
+      read: { type: "array", items: { type: "string", maxLength: 1024 }, maxItems: 4 },
       set: { type: "string", pattern: "^[a-z0-9-]+$", maxLength: 64 },
       say: { type: "array", items: { type: "string", maxLength: 200 }, maxItems: 4 },
       sleepMs: { type: "integer", minimum: 0, maximum: 60000 },

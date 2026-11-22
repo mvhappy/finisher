@@ -5,7 +5,11 @@ import type { JobDone, WorkerExit } from "@finisher/core-types";
 import { Context, Layer } from "effect";
 
 export type JobDoneEvent = JobDone & { readonly extra?: Readonly<Record<string, unknown>> };
-export type WorkerExitEvent = Omit<WorkerExit, "plugin"> & { readonly pluginId?: string };
+/**
+ * `pluginId`: the raw plugin id fin-node names; `cause: "sandbox"`: the sandbox refused to start
+ * the process (its `plugin.exit` says `reason: sandbox`, sp8b Task 16). Neither is a payload field.
+ */
+export type WorkerExitEvent = Omit<WorkerExit, "plugin"> & { readonly pluginId?: string; readonly cause?: "sandbox" };
 
 /** A process's lifetime in whole seconds (`worker.exit`'s `lifetimeS` is a `u64`). */
 export const lifetimeSeconds = (ms: number): number => (Number.isFinite(ms) && ms > 0 ? Math.floor(ms / 1000) : 0);

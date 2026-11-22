@@ -143,7 +143,8 @@ pub enum PluginExitReason {
 impl PluginExitReason {
     /// The plugin reason of a process exit: `done` and `recycled` are `ok`, `idleExpired`
     /// `idle`, `hung` and `stalled` `timeout`, `cancelled`, `killed` and `abandoned` `killed`,
-    /// `crashed` and `spawnFailed` `crash`. `sandbox` is 7C's (no exit reason maps to it yet).
+    /// `crashed` and `spawnFailed` `crash`. `sandbox` (a start the sandbox refused, sp8b Task 16)
+    /// is set by fin-node's `recordPlugin` from finisherd's hint, never from an exit reason.
     pub fn of(r: ExitReason) -> PluginExitReason {
         match r {
             ExitReason::Done | ExitReason::Recycled => PluginExitReason::Ok,

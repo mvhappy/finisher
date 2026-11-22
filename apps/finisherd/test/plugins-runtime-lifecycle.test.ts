@@ -16,11 +16,15 @@ import { JobEventSinkTag, memorySink } from "../src/jobs/events.ts";
 import type { KindSpec } from "../src/jobs/kinds.ts";
 import { buildJobEngine } from "../src/jobs/layer.ts";
 import { CRASH_LOOP_WINDOW_MS, makeCrashLoop } from "../src/plugins/host/crash-loop.ts";
-import { keyTmpDir } from "../src/plugins/host/keys.ts";
+import { bareKey, keyTmpDir } from "../src/plugins/host/keys.ts";
 import { makePluginHost, type PluginHost } from "../src/plugins/host/processes.ts";
 import { PluginTables } from "../src/plugins/tables.ts";
 import { advisory, as, code, CONSOLE, codeOf, NET, plugins, run } from "./support/plugins-fixture.ts";
 import { rightsFor } from "../src/plugins/host/rights.ts";
+import { currentSandboxStatus } from "../src/sandbox/status.ts";
+
+/** Whether this host confines plugins (7C's `plugin` profile in `READY` and enforced, sp8b Task 16). */
+const CONFINED = currentSandboxStatus().plugin.kind === "enforced";
 
 const PROBE = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "fixtures", "plugins", "probe", "main.mjs"), "utf8");
 const ID = "@acme/tool";
@@ -131,9 +135,9 @@ describe("enable and disable", () => {
     const enabled = await run(r.s.h["plugin.enable"]({ id: ID }, as(CONSOLE)));
     expect(enabled.plugin).toMatchObject({ enabled: true, state: "active" });
     expect((await r.echo({ op: "pid" })).pid).toBeGreaterThan(0);
-    // `plugin.list` says it runs unconfined (7C's `plugin` profile is not enforced yet).
+    // `plugin.list` says whether it runs confined (7C's `plugin` profile where it is enforced).
     const list = await run(r.s.h["plugin.list"]());
-    expect(list.plugins.find((p) => p.id === ID)).toMatchObject({ kind: "code", confined: false });
+    expect(list.plugins.find((p) => p.id === ID)).toMatchObject({ kind: "code", confined: CONFINED });
     expect(list.plugins.find((p) => p.id === ID)?.problem).toBeUndefined();
     // Enabling stays the owner's (8A, unchanged).
     expect(r.s.rows().filter((x) => x.kind === "plugin.enable").map((x) => [x.principalKind, x.outcome])).toEqual([["console", "ok"]]);
@@ -163,7 +167,7 @@ describe("enable and disable", () => {
     // The running job is cancelled, every process of the plugin is gone, and so is its key's temp.
     const [ended] = await run(r.engine.wait([running.id], { timeoutMs: 10_000 }));
     expect(ended?.state).toBe("cancelled");
-    expect(plugin(r).filter((w) => w.key.startsWith(`${ID}@`))).toEqual([]);
+    expect(plugin(r).filter((w) => bareKey(w.key).startsWith(`${ID}@`))).toEqual([]);
     expect(await alive(idle)).toBe(false);
     expect(existsSync(tmp)).toBe(false);
     // A job after the disable fails without a process.
@@ -183,7 +187,7 @@ describe("enable and disable", () => {
     await run(r.s.life.disable(ID));
     expect(await alive(mine)).toBe(false);
     expect(exists(theirs)).toBe(true);
-    expect(plugin(r).map((w) => w.key)).toEqual([personKey(r, OTHER)]);
+    expect(plugin(r).map((w) => bareKey(w.key))).toEqual([personKey(r, OTHER)]);
     expect((await r.echo({ op: "pid" }, { id: OTHER })).pid).toBe(theirs);
   });
 
@@ -245,7 +249,7 @@ describe("crash loop", () => {
     // The idle process of another key of the plugin is stopped too.
     expect(await alive(other)).toBe(false);
     // A retiring process leaves the table once it has exited, which takes a while on Windows.
-    const mine = () => plugin(r).filter((w) => w.key.startsWith(`${ID}@`));
+    const mine = () => plugin(r).filter((w) => bareKey(w.key).startsWith(`${ID}@`));
     for (let i = 0; process.platform === "win32" && i < 100 && mine().length > 0; i++) await new Promise((x) => setTimeout(x, 20));
     expect(mine()).toEqual([]);
     await run(r.engine.cancel(holder.id));
@@ -293,7 +297,7 @@ describe("updates", () => {
     // A person approves: the row switches, stays enabled, the old key's process stops.
     await r.install({ update: true });
     expect(r.s.tables.installedOne(ID)).toMatchObject({ version: "1.1.0", enabled: true, state: "active" });
-    expect(plugin(r).filter((w) => w.key.startsWith(`${ID}@1.0.0|`))).toEqual([]);
+    expect(plugin(r).filter((w) => bareKey(w.key).startsWith(`${ID}@1.0.0|`))).toEqual([]);
     expect(await alive(old)).toBe(false);
     const next = (await r.echo({ op: "pid" }, { version: "1.1.0" })).pid;
     expect(next).not.toBe(old);

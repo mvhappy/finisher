@@ -25,7 +25,7 @@ import type { KindSpec } from "../src/jobs/kinds.ts";
 import { buildJobEngine } from "../src/jobs/layer.ts";
 import { authorityOfWarmKey, classSlug, memoryGenerations, parseAuthorityKey, storedGenerations } from "../src/plugins/host/authority.ts";
 import { holderView, LEGACY_AUTHDATA, LEGACY_DATA, PLUGIN_DATA, sweepHolderData } from "../src/plugins/host/plugin-data.ts";
-import { keyTmpDir, principalClass, sessionRoots, sessionRootsStrict } from "../src/plugins/host/keys.ts";
+import { bareKey, keyTmpDir, principalClass, sessionRoots, sessionRootsStrict } from "../src/plugins/host/keys.ts";
 import { makePluginHost, type PluginHost } from "../src/plugins/host/processes.ts";
 import { rightsFor, rightsHash } from "../src/plugins/host/rights.ts";
 import { PluginTables } from "../src/plugins/tables.ts";
@@ -261,7 +261,7 @@ describe("authority-keyed processes", () => {
     // The child's credential (minted with its session's id) belongs to the root's class.
     r.creds.mintWithId({ kind: "agent", id: tree.root, scopes: [], projects: ["p1"], branches: ["br1"], human: false }, tree.child, { kind: "agent", label: "child", scopes: ["project.read"], projects: ["p1"], branches: ["br2"] });
     expect(r.host.generations.of(`agent:${tree.root}`)).toBe(2);
-    await until(() => !plugin(r).some((w) => w.key === rootKey) && !existsSync(keyTmpDir(r.serverData, rootKey)));
+    await until(() => !plugin(r).some((w) => bareKey(w.key) === rootKey) && !existsSync(keyTmpDir(r.serverData, rootKey)));
     expect((await r.echo({ op: "pid" }, root)).pid).not.toBe(rootPid);
     // The bump retired the process and its temp, never the tree's data: root and child read it.
     expect(readFileSync(join(rootData, "note"), "utf8")).toBe("kept");
@@ -271,7 +271,7 @@ describe("authority-keyed processes", () => {
     const personKey = r.host.warmKeyOf(r.jobOf(person));
     const personPid = (await r.echo({ op: "pid" }, person)).pid as number;
     r.revokeDevice("d1");
-    await until(() => !plugin(r).some((w) => w.key === personKey));
+    await until(() => !plugin(r).some((w) => bareKey(w.key) === personKey));
     expect(r.host.generations.of("person")).toBe(1);
     expect((await r.echo({ op: "pid" }, person)).pid).not.toBe(personPid);
   });
@@ -365,7 +365,7 @@ describe("authority drains (review of f25e589e)", () => {
     await run(r.engine.wait([slow], { timeoutMs: 20_000 }));
     expect(existsSync(keyTmpDir(r.serverData, key))).toBe(true);
     expect(existsSync(data)).toBe(true);
-    expect(plugin(r).some((w) => w.key === key)).toBe(true);
+    expect(plugin(r).some((w) => bareKey(w.key) === key)).toBe(true);
   });
 
   test("drain_timeout_removes_nothing: a job still running keeps its temp and data for the start sweep", async () => {
@@ -419,7 +419,7 @@ describe("authority drains (review of f25e589e)", () => {
     expect(authorityOfWarmKey(newKey)?.generation).toBe(2);
     const env = (await r.echo({ op: "env" }, o, before)) as { env: Record<string, string> };
     expect(env.env.TMPDIR).toBe(keyTmpDir(r.serverData, newKey));
-    expect(plugin(r).some((w) => w.key === oldKey)).toBe(false);
+    expect(plugin(r).some((w) => bareKey(w.key) === oldKey)).toBe(false);
     expect(existsSync(keyTmpDir(r.serverData, oldKey))).toBe(false);
   });
 
