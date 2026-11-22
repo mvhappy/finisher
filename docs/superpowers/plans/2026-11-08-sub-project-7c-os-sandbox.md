@@ -725,7 +725,7 @@ The `/usr/bin` developer shims (`git` and friends) are a trap. With a fresh `HOM
 - *F:* #256 item 2 does not touch `plugin` and stays owed. **A Landlock ABI 3 run (kernel 6.2–6.6) and a Landlock-disabled boot are preconditions of the Linux `plugin` row** (mandatory down to D31's 6.2 floor), in a throwaway local VM: `pnpm sandbox:suite` and the finisherd plugin tests with `FIN_TEST_SANDBOX_READY=plugin`. #210 and #208 go with D.
 - *L:* this branch lands as a checkpoint (measurements, A's fix, records; `READY` still empty); Task 16's boxes and #189 stay open until the plugin rows are in on all three OSes and E's issues are filed.
 - Step 1's "macOS (14 and the newest)" reads macOS 26 (D31) and the newest.
-- **Owner (2026-11-22, #189), superseding C and F:** macOS 27 results qualify a macOS row (no macOS 26 run), the kernel 7.0 host's qualify a Linux row (no kernel 6.2–6.6 or Landlock-disabled run), and a `@dev` folder in a personal or sensitive home folder stays refused at load (G). `plugin` entered `READY` on Linux and macOS (`feat(sandbox): enable plugin on linux` / `… on macos`); Windows waits for #444.
+- **Owner (2026-11-22, #189), superseding C and F:** macOS 27 results qualify a macOS row (no macOS 26 run), the kernel 7.0 host's qualify a Linux row (no kernel 6.2–6.6 or Landlock-disabled run), and a `@dev` folder in a personal or sensitive home folder stays refused at load (G). `plugin` entered `READY` on Linux and macOS (`feat(sandbox): enable plugin on linux` / `… on macos`); Windows followed once #444 was fixed (2026-11-22, `feat(sandbox): enable plugin on windows`).
 
 ## Questions for the owner
 

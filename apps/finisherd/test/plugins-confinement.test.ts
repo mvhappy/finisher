@@ -34,7 +34,7 @@ const servers: Server[] = [];
 afterEach(async () => {
   await closeTestEngines();
   for (const s of servers.splice(0)) s.close();
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   for (const k of HOOKS) {
     if (saved[k] === undefined) delete process.env[k];
     else process.env[k] = saved[k];

@@ -171,6 +171,8 @@ impl Tree {
             "run",
             "jobs/j1",
             "plugins/store/p1",
+            "plugins/tmp/k1",
+            "plugins/pdata/@acme/tool/proj-1/owner",
         ] {
             std::fs::create_dir_all(data.join(d)).unwrap();
         }
@@ -510,6 +512,20 @@ fn protected_roots_are_refused_before_the_log() {
             grant(&d.join("plugins/store/p1"), SID_A, MODIFY, "call:c1"),
             "PATH_NOT_ALLOWED",
         ),
+        // The plugin roots themselves, and a level above a holder's data directory (#444).
+        (
+            grant(&d.join("plugins/tmp"), SID_A, MODIFY, "call:c1"),
+            "PATH_NOT_ALLOWED",
+        ),
+        (
+            grant(
+                &d.join("plugins/pdata/@acme/tool/proj-1"),
+                SID_A,
+                MODIFY,
+                "call:c1",
+            ),
+            "PATH_NOT_ALLOWED",
+        ),
         (
             grant(&t.project, SID_A, MODIFY, "session:s1"),
             "PATH_NOT_ALLOWED",
@@ -594,6 +610,14 @@ fn protected_roots_are_refused_before_the_log() {
         ),
         grant(&d.join("jobs/j1"), SID_A, MODIFY, "job:j1"),
         grant(&d.join("plugins/store/p1"), SID_A, READ_EXECUTE, "call:c1"),
+        // A plugin's key temp and its holder's data directory (sp8 §16.1; #444).
+        grant(&d.join("plugins/tmp/k1"), SID_A, MODIFY, "call:c1"),
+        grant(
+            &d.join("plugins/pdata/@acme/tool/proj-1/owner"),
+            SID_A,
+            MODIFY,
+            STATIC_OWNER,
+        ),
         grant(&t.project, SID_B, READ_EXECUTE, STATIC_OWNER),
         grant(&t.project.join("workspace/s1"), SID_A, MODIFY, "session:s1"),
         grant(&t.project.join("sources"), SID_A, READ, "session:s1"),
@@ -601,6 +625,94 @@ fn protected_roots_are_refused_before_the_log() {
         b.grant(&g)
             .unwrap_or_else(|e| panic!("{}: {e}", g.path.display()));
     }
+}
+
+/// A link under server data moves no grant (#444 review): a process granted a key's temp could
+/// plant one where finisherd later grants `in/` or `out/`, aimed outside or at another allowed place.
+#[cfg(unix)]
+#[test]
+fn a_link_inside_server_data_is_refused_wherever_it_lands() {
+    let t = Tree::new();
+    let d = &t.data;
+    let elsewhere = t.root.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let key = d.join("plugins/tmp/k1");
+    std::os::unix::fs::symlink(&elsewhere, key.join("out")).unwrap();
+    std::os::unix::fs::symlink(d.join("jobs/j1"), key.join("in")).unwrap();
+    let b = t.open(t.fake(), &[]);
+    for link in ["out", "in"] {
+        let e = b
+            .grant(&grant(&key.join(link), SID_A, MODIFY, "call:c1"))
+            .expect_err(link);
+        assert!(
+            e.to_string().contains("a link inside server data"),
+            "{link}: {e}"
+        );
+    }
+    assert!(b.grants().is_empty());
+    // The places themselves, spelled as they are, are granted.
+    b.grant(&grant(&elsewhere, SID_A, MODIFY, "call:c1"))
+        .unwrap();
+    b.grant(&grant(&d.join("jobs/j1"), SID_A, MODIFY, "job:j1"))
+        .unwrap();
+}
+
+/// The same where the broker was opened through an alias of server data and the request is
+/// spelled under its resolved path (finisherd's plugin host uses `realpath`), and the reverse.
+#[cfg(unix)]
+#[test]
+fn a_link_inside_server_data_is_refused_under_either_spelling_of_it() {
+    let t = Tree::new();
+    let alias = t.root.join("alias");
+    std::os::unix::fs::symlink(&t.data, &alias).unwrap();
+    let elsewhere = t.root.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, t.data.join("plugins/tmp/k1/out")).unwrap();
+    let b = open_retrying(&alias, t.fake(), Options::default(), &|_| false).unwrap();
+    for spelled in [&t.data, &alias] {
+        let e = b
+            .grant(&grant(
+                &spelled.join("plugins/tmp/k1/out"),
+                SID_A,
+                MODIFY,
+                "call:c1",
+            ))
+            .expect_err("a link");
+        assert!(e.to_string().contains("a link inside server data"), "{e}");
+        b.grant(&grant(
+            &spelled.join("plugins/tmp/k1"),
+            SID_A,
+            MODIFY,
+            "call:c1",
+        ))
+        .unwrap_or_else(|e| panic!("{}: {e}", spelled.display()));
+    }
+}
+
+/// Windows: a junction planted under a key's temp moves no grant either.
+#[cfg(windows)]
+#[test]
+fn a_junction_inside_server_data_is_refused() {
+    let t = Tree::new();
+    let elsewhere = t.root.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let link = t.data.join("plugins").join("tmp").join("k1").join("out");
+    let made = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(&link)
+        .arg(&elsewhere)
+        .output()
+        .unwrap();
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
+    let b = t.open(t.fake(), &[]);
+    let e = b
+        .grant(&grant(&link, SID_A, MODIFY, "call:c1"))
+        .expect_err("a junction");
+    assert!(e.to_string().contains("a link inside server data"), "{e}");
 }
 
 #[test]
