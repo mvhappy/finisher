@@ -54,12 +54,11 @@ describe("manual mode's approvals reach the runtime", () => {
     const f = s.ask(cmdReq(3, "c1"));
     await settle();
     expect(s.requests()).toEqual([{ type: "request", id: expect.stringMatching(/^3#/), kind: "approval", tool: "shell", input: { command: "rm -rf build", cwd: "/w" }, providerId: "c1" }]);
-    expect(s.port.asked("c1")).toBe(true);
-    expect(s.port.allowed("c1")).toBe(false);
+    expect(s.port.callbacks("c1")).toEqual([{ approvalId: null, kind: "command", allowed: false }]);
     expect(f.pollUnsafe()).toBeUndefined();
     expect(s.port.respond(s.requests()[0]!.id, { kind: "approval", allow: true })).toBeNull();
     expect(await s.reply(f)).toEqual({ method: "item/commandExecution/requestApproval", result: { decision: "accept" } });
-    expect(s.port.allowed("c1")).toBe(true);
+    expect(s.port.callbacks("c1")).toEqual([{ approvalId: null, kind: "command", allowed: true }]);
     // Answered once: a second answer finds nothing.
     expect(s.port.respond(s.requests()[0]!.id, { kind: "approval", allow: true })).toMatchObject({ code: "INVALID_REQUEST" });
   });
@@ -70,8 +69,7 @@ describe("manual mode's approvals reach the runtime", () => {
     await settle();
     expect(s.port.respond(s.requests()[0]!.id, { kind: "approval", allow: false, message: "no" })).toBeNull();
     expect(await s.reply(f)).toEqual({ method: "item/commandExecution/requestApproval", result: { decision: "decline" } });
-    expect(s.port.asked("c2")).toBe(true);
-    expect(s.port.allowed("c2")).toBe(false);
+    expect(s.port.callbacks("c2")).toEqual([{ approvalId: null, kind: "command", allowed: false }]);
   });
 
   test("never an exec-policy or network amendment, never acceptForSession: answers are accept or decline only", async () => {
@@ -112,6 +110,40 @@ describe("manual mode's approvals reach the runtime", () => {
     s.port.respond(ra!.id, { kind: "approval", allow: true });
     expect((await s.reply(a)) as unknown).toMatchObject({ result: { decision: "accept" } });
     expect((await s.reply(b)) as unknown).toMatchObject({ result: { decision: "decline" } });
+    // Each callback keeps its own decision (the backstop judges each, AM-4).
+    expect(s.port.callbacks("c5")).toEqual([
+      { approvalId: "ap1", kind: "command", allowed: true },
+      { approvalId: "ap2", kind: "command", allowed: false },
+    ]);
+  });
+
+  test("a start allowed and a stdin write declined stay two callbacks of one item", async () => {
+    const s = setup();
+    const a = s.ask(cmdReq(30, "c20"));
+    await settle();
+    s.port.respond(s.requests()[0]!.id, { kind: "approval", allow: true });
+    await s.reply(a);
+    const b = s.ask(cmdReq(31, "c20", { kind: "writeStdin", approvalId: "w1" }));
+    await settle();
+    s.port.respond(s.requests()[1]!.id, { kind: "approval", allow: false });
+    await s.reply(b);
+    expect(s.port.callbacks("c20")).toEqual([
+      { approvalId: null, kind: "command", allowed: true },
+      { approvalId: "w1", kind: "writeStdin", allowed: false },
+    ]);
+  });
+
+  test("Codex's reason is the request's escalation, for the card (a command and a patch)", async () => {
+    const s = setup();
+    s.ask(cmdReq(32, "c21", { reason: "the sandbox blocked it; run unsandboxed?" }));
+    started(s.items, { type: "fileChange", id: "fc21", status: "inProgress", changes: [{ path: "a.txt", kind: { type: "add" }, diff: "" }] });
+    s.ask(patchReq(33, "fc21", { reason: "x".repeat(5000) }));
+    s.ask(cmdReq(34, "c22", { reason: "" }));
+    await settle();
+    const [c, p, none] = s.requests();
+    expect(c!.escalation).toEqual({ type: "codexReason", reason: "the sandbox blocked it; run unsandboxed?" });
+    expect(p!.escalation).toEqual({ type: "codexReason", reason: "x".repeat(1024) });
+    expect(none).not.toHaveProperty("escalation");
   });
 
   test("human_command_declined, a kind this pin does not know too, and no command at all", async () => {
@@ -142,6 +174,35 @@ describe("manual mode's approvals reach the runtime", () => {
     expect(await s.reply(f)).toEqual({ method: "item/fileChange/requestApproval", result: { decision: "accept" } });
   });
 
+  test("a patch's changes grown by patchUpdated are all on the card: every path the item named", async () => {
+    const s = setup();
+    started(s.items, { type: "fileChange", id: "fc30", status: "inProgress", changes: [{ path: "a.txt", kind: { type: "add" }, diff: "a" }] });
+    s.items.updated("fc30", [
+      { path: "a.txt", kind: { type: "add" }, diff: "a2" },
+      { path: "b.txt", kind: { type: "update", move_path: "../c.txt" }, diff: "" },
+    ]);
+    s.ask(patchReq(35, "fc30"));
+    await settle();
+    expect(s.requests()[0]!.input).toEqual({
+      changes: [
+        { path: "a.txt", kind: { type: "add" }, diff: "a2" },
+        { path: "b.txt", kind: { type: "update", move_path: "../c.txt" }, diff: "" },
+      ],
+    });
+    // A later update that drops a path keeps it: the card and the backstop judge the union.
+    s.items.updated("fc30", [{ path: "d.txt", kind: { type: "delete" }, diff: "" }]);
+    expect(s.items.paths("fc30")).toEqual(["a.txt", "b.txt", "../c.txt", "d.txt"]);
+    expect(s.port.callbacks("fc30")).toEqual([{ approvalId: null, kind: "patch", allowed: false, paths: ["a.txt", "b.txt", "../c.txt"] }]);
+  });
+
+  test("a patch with a change kind this pin does not know is declined (fail closed)", async () => {
+    const s = setup();
+    started(s.items, { type: "fileChange", id: "fc31", status: "inProgress", changes: [{ path: "a.txt", kind: { type: "symlink" }, diff: "" }] });
+    expect(await s.reply(s.ask(patchReq(36, "fc31")))).toEqual({ method: "item/fileChange/requestApproval", result: { decision: "decline" } });
+    expect(s.requests()).toEqual([]);
+    expect(s.events).toEqual([{ type: "notice", name: "providerRequestRefused", details: { harness: "codex", method: "item/fileChange/requestApproval", reason: "unknownChangeKind", kind: "symlink" } }]);
+  });
+
   test("a patch Finisher never saw start, or one asking for a write root, is declined", async () => {
     const s = setup();
     started(s.items, { type: "fileChange", id: "fc3", status: "inProgress", changes: [{ path: "a.txt", kind: { type: "add" }, diff: "" }] });
@@ -165,8 +226,7 @@ describe("manual mode's approvals reach the runtime", () => {
     expect(await s.reply(s.ask(patchReq(15, "fc4")))).toEqual({ method: "item/fileChange/requestApproval", result: { decision: "decline" } });
     expect(s.requests()).toEqual([]);
     expect(s.events).toEqual([{ type: "notice", name: "toolNotAllowed", details: { harness: "codex", tool: "apply_patch" } }]);
-    expect(s.port.asked("fc4")).toBe(true);
-    expect(s.port.allowed("fc4")).toBe(false);
+    expect(s.port.callbacks("fc4")).toEqual([{ approvalId: null, kind: "patch", allowed: false }]);
   });
 
   test("a request for a call an earlier process announced is declined (no re-run)", async () => {
@@ -178,7 +238,7 @@ describe("manual mode's approvals reach the runtime", () => {
     expect(await s.reply(s.ask(patchReq(19, "old1")))).toEqual({ method: "item/fileChange/requestApproval", result: { decision: "decline" } });
     expect(s.requests()).toEqual([]);
     expect(s.events.at(-1)).toEqual({ type: "notice", name: "rerunRefused", details: { harness: "codex", itemId: "old1" } });
-    expect(s.port.asked("old1")).toBe(true);
+    expect(s.port.callbacks("old1").map((c) => [c.kind, c.allowed])).toEqual([["command", false], ["patch", false]]);
   });
 
   test("resolved_withdraws_card: Codex settling a request itself withdraws it, with no answer", async () => {
@@ -189,7 +249,7 @@ describe("manual mode's approvals reach the runtime", () => {
     await Effect.runPromise(Fiber.interrupt(f));
     expect(s.events.at(-1)).toEqual({ type: "requestCancelled", id });
     expect(s.port.respond(id, { kind: "approval", allow: true })).toMatchObject({ code: "INVALID_REQUEST" });
-    expect(s.port.allowed("c9")).toBe(false);
+    expect(s.port.callbacks("c9")).toEqual([{ approvalId: null, kind: "command", allowed: false }]);
   });
 
   test("interrupting declines every open request; closed answers nothing more", async () => {

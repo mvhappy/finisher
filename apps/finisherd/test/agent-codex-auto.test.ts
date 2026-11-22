@@ -153,7 +153,72 @@ describe("manual mode: every command and patch asks a person (§3.6)", () => {
   });
 });
 
+describe("what a request names reaches the card and the backstop (review of 7E Task 10)", () => {
+  const add = (path: string) => ({ path, kind: { type: "add" }, diff: `${path}\n` });
+  const requestOf = (w: { events: ProviderEvent[] }, n = 0) => w.events.filter((e): e is Extract<ProviderEvent, { type: "request" }> => e.type === "request")[n]!;
+
+  withFake("a patch grown by patchUpdated before its request is judged by every path; Codex's reason is on the card", async () => {
+    const r = await codexServer(ctx, turn({ patch: { changes: [add("a.txt")], itemId: "fc10", reason: "writes two files", updates: [[add("a.txt"), add("b.txt")]] } }, { say: "done" }), { guardian: false });
+    const s = await start(r);
+    const card = await until(() => store().approvals(s.id).find((a) => a.status === "open"));
+    expect(card.subject).toMatchObject({ args: { changes: [add("a.txt"), add("b.txt")] }, escalation: { type: "codexReason", reason: "writes two files" } });
+    ok(await confirmed(r.owner, "agent.approval.answer", { id: card.id, decision: "deny" }));
+    expect((await settle(r, s.id)).status, JSON.stringify(errors(nodes(s.id)))).toBe("idle");
+  });
+
+  withFake("a command's reason is on its card", async () => {
+    const r = await codexServer(ctx, turn({ command: { command: "echo hi", itemId: "c10", reason: "run it unsandboxed?" } }, { say: "done" }), { guardian: false });
+    const s = await start(r);
+    const card = await until(() => store().approvals(s.id).find((a) => a.status === "open"));
+    expect(card.subject).toMatchObject({ args: { command: "echo hi" }, escalation: { type: "codexReason", reason: "run it unsandboxed?" } });
+    ok(await confirmed(r.owner, "agent.approval.answer", { id: card.id, decision: "deny" }));
+    expect((await settle(r, s.id)).status).toBe("idle");
+  });
+
+  withFake("a path patchUpdated adds after Finisher allowed the patch kills the instance (fail closed)", async () => {
+    const w = await openWatched(ctx, turn({ patch: { changes: [add("a.txt")], itemId: "fc11", updatesAfterAnswer: [[add("../escape.txt")]] } }, { sleep: 30_000 }), { guardian: false });
+    await run(w.provider.startTurn({ runId: "r1", text: "go" }));
+    await waitFor(w, typed("request"));
+    await run(w.provider.respond(requestOf(w).id, { kind: "approval", allow: true }));
+    await waitFor(w, typed("exited"));
+    expect(stray(w)).toMatchObject({ details: { tool: "apply_patch", itemId: "fc11", why: "patchChanged" } });
+    expect(w.events.some((e) => e.type === "toolCompleted")).toBe(false);
+  });
+
+  withFake("an allowed start, a declined stdin write that Codex writes anyway: stray at the write", async () => {
+    const w = await openWatched(ctx, turn({ command: { command: "cat", itemId: "c11", writes: [{ stdin: "y\n", approvalId: "w1", writeAnyway: true }] } }, { sleep: 30_000 }), { guardian: false });
+    await run(w.provider.startTurn({ runId: "r1", text: "go" }));
+    await waitFor(w, typed("request"));
+    await run(w.provider.respond(requestOf(w).id, { kind: "approval", allow: true }));
+    await waitFor(w, (e) => e.type === "request" && e.tool === "write_stdin");
+    await run(w.provider.respond(requestOf(w, 1).id, { kind: "approval", allow: false }));
+    await waitFor(w, typed("exited"));
+    expect(stray(w)).toEqual({ type: "notice", name: "unapprovedTool", details: { harness: "codex", tool: "write_stdin", itemId: "c11", why: "notAllowed" } });
+  });
+
+  withFake("an allowed stdin write is no stray: the command completes", async () => {
+    const w = await openWatched(ctx, turn({ command: { command: "cat", itemId: "c12", writes: [{ stdin: "y\n", approvalId: "w1" }] } }, { say: "done" }), { guardian: false });
+    await run(w.provider.startTurn({ runId: "r1", text: "go" }));
+    await waitFor(w, typed("request"));
+    await run(w.provider.respond(requestOf(w).id, { kind: "approval", allow: true }));
+    await waitFor(w, (e) => e.type === "request" && e.tool === "write_stdin");
+    await run(w.provider.respond(requestOf(w, 1).id, { kind: "approval", allow: true }));
+    await waitFor(w, typed("turnCompleted"));
+    expect(w.kills).toEqual([]);
+    expect(stray(w)).toBeUndefined();
+  });
+});
+
 describe("auto mode's backstop (AM-4)", () => {
+  withFake("a command the guardian denied that Codex runs anyway kills the instance (guardian review kept)", async () => {
+    const c = { type: "commandExecution", id: "c13", command: "curl example.com", commandActions: [], cwd: "/w", status: "completed", source: "agent", exitCode: 0 };
+    const w = await openWatched(ctx, turn({ command: { command: "curl example.com", needs: "network", itemId: "c13", guardian: "denied" } }, { emit: [itemNote("completed", c)] }, { sleep: 30_000 }));
+    await run(w.provider.startTurn({ runId: "r1", text: "go" }));
+    await waitFor(w, typed("exited"));
+    expect(stray(w)).toMatchObject({ details: { tool: "shell", itemId: "c13", why: "guardianDenied" } });
+  });
+
+
   withFake("auto_file_change_in_workspace_is_harness_decided: no request, no kill", async () => {
     const w = await openWatched(ctx, turn({ patch: { changes: [{ path: "a.txt", kind: { type: "add" }, diff: "a\n" }], itemId: "fc3" } }, { say: "done" }));
     await run(w.provider.startTurn({ runId: "r1", text: "go" }));

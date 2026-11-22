@@ -9,12 +9,15 @@
 // - **Server requests** go to one `CodexRequestPort` (`permissions.ts`: approvals through the
 //   runtime), each served only once the instance has handled every notification read before it
 //   (`rpc.observe` counts them), so a request's item has started (its call node and the item's
-//   changes are known) before the runtime sees the request.
+//   changes are known) before the runtime sees the request. One served after `CATCH_UP_MS`
+//   without that is `notice {requestCatchUpTimeout}` (its item may be judged on less).
 // - **The backstop** (AM-3, AM-4; `backstop.ts`): each completed item is judged before it is
 //   mapped. A stray call is `notice {unapprovedTool}`, the turn failed `PROVIDER_PROTOCOL
 //   {reason: "unapprovedTool"}` and the group killed (its `toolCompleted` never sent); the CLI's
 //   own allow (auto mode, or a known-safe command in manual mode) is a `harnessDecision` before
-//   it. The guardian's reviews (`harnessDecision {by: "guardian"}`) are recorded with it.
+//   it. The guardian's reviews (`harnessDecision {by: "guardian"}`) are recorded with it. A
+//   non-empty stdin write (`item/commandExecution/terminalInteraction`) is judged when it
+//   arrives; `item/fileChange/patchUpdated` adds to the item's changes (`CodexItems`).
 // - **Turns** (Decision 13): `startTurn` emits `turnStarted` and sends `turn/start {threadId,
 //   input: [facts?, text]}`; the turn ends at `turn/completed` for one of the run's turn ids
 //   (`map.ts` `turnEnd`). The budget gate is asked once per Codex turn (7D Task 9).
@@ -191,7 +194,7 @@ export class CodexInstance implements CliInstance {
     if (step.kind !== "forward") return this.#gone() ?? finError("INTERNAL", "the Codex instance gate is closed", {});
     const port = this.#o.requests((e) => this.notice(e), this.#items);
     this.#port = port;
-    this.#backstop = new CodexBackstop({ mode: this.#o.mode, tools: this.#o.tools, asked: port, ...(this.#o.knownSafe === undefined ? {} : { knownSafe: this.#o.knownSafe }) });
+    this.#backstop = new CodexBackstop({ mode: this.#o.mode, tools: this.#o.tools, asked: port, items: this.#items, ...(this.#o.knownSafe === undefined ? {} : { knownSafe: this.#o.knownSafe }) });
     this.#flush();
     for (const item of step.lines) if (item.kind === "event") void this.#forwarded(item.event);
     this.#o.rpc.serve({
@@ -199,7 +202,11 @@ export class CodexInstance implements CliInstance {
         // Every notification read before the request is handled first (module docs).
         const before = this.#received;
         return Effect.andThen(
-          Effect.promise(() => this.#until(() => this.#handled >= before || this.#gone() !== null, CATCH_UP_MS)),
+          Effect.promise(async () => {
+            const caught = await this.#until(() => this.#handled >= before || this.#gone() !== null, CATCH_UP_MS);
+            const method = r.method === "unknown" ? r.name : r.method;
+            if (!caught) this.notice({ type: "notice", name: "requestCatchUpTimeout", details: { harness: "codex", method: method.slice(0, 64) } });
+          }),
           port.request(r),
         );
       },
@@ -316,8 +323,14 @@ export class CodexInstance implements CliInstance {
     }
     if (n.method === "turn/completed") return this.#turnCompleted(n.params.turn);
     if (n.method === "item/started" || n.method === "item/completed") this.#items.see(n.params.item);
-    // The backstop (AM-4): a stray call stops the instance before its completion is mapped.
-    const verdict = n.method === "item/completed" ? this.#backstop?.completed(n.params.item) : undefined;
+    if (n.method === "item/fileChange/patchUpdated") this.#items.updated(n.params.itemId, n.params.changes);
+    // The backstop (AM-4): a stray call stops the instance before its completion (or write) is mapped.
+    const verdict =
+      n.method === "item/completed"
+        ? this.#backstop?.completed(n.params.item)
+        : n.method === "item/commandExecution/terminalInteraction" && n.params.stdin !== ""
+          ? (this.#backstop?.wrote(n.params.itemId) ?? undefined)
+          : undefined;
     if (verdict !== undefined && "stray" in verdict) {
       const { tool, itemId, why } = verdict.stray;
       this.#deliver([{ type: "notice", name: "unapprovedTool", details: { harness: "codex", tool, itemId: itemId.slice(0, 64), why } }]);
