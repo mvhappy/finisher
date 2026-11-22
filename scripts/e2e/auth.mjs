@@ -400,6 +400,14 @@ export async function run() {
     const hits = secretHits(sources, needles);
     assertEqual(hits, [], "secrets found in logs, the journal or the audit export");
     log(`leak grep: ${needles.size} needles over ${sources.length} sources, no hit`);
+    // A job still in flight (the media capability probe, slow under load) records its end after
+    // the purge, which covers only what was recorded before it (#358): wait the jobs out first.
+    const busy = async () => (await socketCall(server, "jobs.list", { state: ["queued", "running"] })).jobs;
+    const waited = (await busy()).map((j) => j.kind);
+    for (const end = Date.now() + 60_000; (await busy()).length > 0; await sleep(50)) {
+      if (Date.now() > end) throw new Error(`jobs still in flight before purge --all: ${JSON.stringify((await busy()).map((j) => j.kind))}`);
+    }
+    if (waited.length > 0) log(`waited for ${JSON.stringify(waited)} before purge --all`);
     const purgedAt = Date.now();
     const all = await consoleRpc(server, "diagnostics.purge", { selector: "all" });
     // What is left, named (#358): its kind, source, time and what it is about. Only the timings
