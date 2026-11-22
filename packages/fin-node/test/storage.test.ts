@@ -218,13 +218,14 @@ describe("storage", () => {
 
   test("patchesPageAt answers records as patches, with the generation", async () => {
     const engine = keep(await Engine.create(serverData, projectDir, "Demo", "30"));
-    await engine.commit(tx("tx-1", 0, [addAsset]));
+    // Minted ids carry the device tag (spec 4 §4.9.1): taken from the commits' bindings.
+    const a1 = (JSON.parse(await engine.commit(tx("tx-1", 0, [addAsset]))) as { bindings: Record<string, string> }).bindings["$a"];
     const marker = { op: "marker.add", id: "$m", timeline: "tl1", at: "1", label: "intro" };
-    await engine.commit(tx("tx-2", 1, [marker]));
+    const m1 = (JSON.parse(await engine.commit(tx("tx-2", 1, [marker]))) as { bindings: Record<string, string> }).bindings["$m"];
     const page = JSON.parse(await engine.patchesPageAt("main", 0)) as PatchesPage;
     expect(page.generation).toEqual(JSON.parse(await engine.opsSinceAt("main", 0)).generation);
     expect(page.patches.map((p) => p.rev)).toEqual([1, 2]);
-    expect(page.patches[0]).toMatchObject({ rev: 1, txId: "tx-1", upserts: [{ kind: "asset", id: "a1" }] });
+    expect(page.patches[0]).toMatchObject({ rev: 1, txId: "tx-1", upserts: [{ kind: "asset", id: a1 }] });
     expect(page.patches[1]).toEqual({
       rev: 2,
       txId: "tx-2",
@@ -239,7 +240,7 @@ describe("storage", () => {
             name: "Timeline 1",
             rate: "30",
             resolution: { width: 1080, height: 1920 },
-            markers: [{ id: "m1", at: "1", label: "intro" }],
+            markers: [{ id: m1, at: "1", label: "intro" }],
           },
           tracks: ["t1", "t2"],
         },

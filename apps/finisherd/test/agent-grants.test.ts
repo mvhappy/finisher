@@ -25,8 +25,10 @@ import { exitCodeOf } from "../src/console/exit-codes.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { finError } from "../src/errors.ts";
 import { AgentServer, code, open } from "./support/agent-server.ts";
-import { addAsset, commit, confirmed, type Exit as WireExit, insert, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
+import { addAsset, commit, confirmed, type Exit as WireExit, insert, minted, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 
+/** The asset the test project got, as minted (ids carry the device tag). */
+let asset = "";
 let dir: string;
 
 beforeEach(() => {
@@ -351,7 +353,7 @@ describe("on a server", () => {
     const local = await server.local();
     const projectDir = join(dir, "P");
     const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: projectDir, name: "P", rate: "30" })).projectId;
-    ok(await commit(local, projectId, tx(id(), 0, [addAsset()])));
+    asset = minted(await commit(local, projectId, tx(id(), 0, [addAsset()])));
     const opened = await open(server.core, local, projectId);
     const owner = await server.console();
     const { rule } = ok<{ rule: Rule }>(await confirmed(owner, "agent.rules.add", { effect: "ask", command: "checkpoint", sessionId: opened.session.id }));
@@ -400,7 +402,7 @@ describe("on a server", () => {
     const { local, owner, projectId, session, a } = await setUp();
     const root = session.rootBranch!;
     ok(await confirmed(owner, "agent.rules.add", { effect: "ask", command: "rpc:tx.commit", sessionId: session.id }));
-    const at = async (base: number) => commit(a, projectId, { ...tx(id(), base, [insert(0)]), branch: root });
+    const at = async (base: number) => commit(a, projectId, { ...tx(id(), base, [insert(0, 1, asset)]), branch: root });
     const base = await head(local, projectId, root);
     const first = await at(base);
     expect(code(first)).toBe("APPROVAL_PENDING");

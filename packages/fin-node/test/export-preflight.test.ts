@@ -47,14 +47,16 @@ test("renderFacts into exportPreflight: every missing original listed, a proxy n
   const sd = join(tmp, "sd");
   const dir = join(tmp, "p");
   const e = (engine = await Engine.create(sd, dir, "Preflight", "30"));
-  await e.commit(
+  const committed = await e.commit(
     tx("t1", 0, [
       { op: "asset.add", id: "$a1", path: join(tmp, "gone1.mov"), duration: "10", video, fingerprint: "fp1:x" },
       { op: "asset.add", id: "$a2", path: join(tmp, "gone2.mov"), duration: "10", video, fingerprint: "fp1:y" },
-      clip("$c1", "a1", "0"),
-      clip("$c2", "a2", "5"),
+      clip("$c1", "$a1", "0"),
+      clip("$c2", "$a2", "5"),
     ]),
   );
+  // Minted ids carry the device tag (spec 4 §4.9.1): `a1_<tag>`, `a2_<tag>`.
+  const { $a1: a1, $a2: a2 } = JSON.parse(committed).bindings as Record<string, string>;
   const render = JSON.parse(await e.renderFacts("main", "tl1")) as RenderFacts;
   expect(render.resolution).toEqual({ width: expect.any(Number), height: expect.any(Number) });
   const template = templateFind("av1-web");
@@ -64,14 +66,14 @@ test("renderFacts into exportPreflight: every missing original listed, a proxy n
     purpose: "export",
     render,
     destination: { file: { external: false, path: "workspace/shared/exports/tl1-av1-web.mp4" }, freeBytes: 1e12, serverDataFreeBytes: 1e12 },
-    proxies: ["a1"],
+    proxies: [a1!],
   };
   const report = exportPreflight(facts);
   expect(report.refusals.map((r) => r.code)).toEqual(["ORIGINALS_MISSING"]);
   expect(report.refusals[0]?.details).toEqual({
     assets: [
-      { asset: "a1", reason: "missing", proxy: true },
-      { asset: "a2", reason: "missing" },
+      { asset: a1, reason: "missing", proxy: true },
+      { asset: a2, reason: "missing" },
     ],
   });
   // The same facts again: the same report (pure).

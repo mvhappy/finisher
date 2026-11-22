@@ -14,7 +14,7 @@ import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { settingsPath } from "../src/config.ts";
 import { actorFor, locationOf, makeDiagnostics, TokenBucket } from "../src/diagnostics.ts";
-import { CAPABILITIES } from "../src/handlers.ts";
+import { RPC_TAGS } from "../src/handlers.ts";
 import { CONSOLE, LOCAL } from "../src/principal.ts";
 import { confirmed, connectProved, NdjsonClient, ok, type RunningServer, startServer } from "./support/ndjson-client.ts";
 
@@ -356,8 +356,8 @@ describe("rpc timing", () => {
   });
 
   test("rpc_methods_table_matches_capabilities", () => {
-    expect(rpcMethods().filter((m) => m !== "other").sort()).toEqual([...CAPABILITIES].sort());
-    expect([...FinRpcs.requests.keys()].sort()).toEqual([...CAPABILITIES].sort());
+    expect(rpcMethods().filter((m) => m !== "other").sort()).toEqual([...RPC_TAGS].sort());
+    expect([...FinRpcs.requests.keys()].sort()).toEqual([...RPC_TAGS].sort());
   });
 });
 

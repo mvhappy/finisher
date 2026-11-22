@@ -89,4 +89,4 @@ rl.on("line", (line) => {
 });
 rl.on("close", () => process.exit(70));
 
-send("hello", { pid: process.pid, minor: 0, role: "worker", family: "plugin", kinds: [{ kind: "plugin.command", version: 1 }], ...(warm ? { warm: true } : {}) });
+send("hello", { pid: process.pid, minor: 0, role: "worker", family: "plugin", plugin: { protocol: "1.0" }, kinds: [{ kind: "plugin.command", version: 1 }], ...(warm ? { warm: true } : {}) });

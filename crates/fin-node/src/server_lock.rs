@@ -136,7 +136,7 @@ pub fn check_server_data_local(path: String) -> Result<()> {
 
 /// This server data's identity as `finisherd` reads it at start (5B Decision 31): the id, and
 /// when it was just renewed (the server data is a copy, or moved machines or directories) why,
-/// as a closed word (`otherMachine`, `otherDirectory`).
+/// as a closed word (`otherMachine`, `otherInstance`, `otherDirectory`, `sharedId`).
 #[napi(object)]
 pub struct ServerIdentityReport {
     pub id: String,

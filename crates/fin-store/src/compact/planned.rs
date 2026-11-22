@@ -42,6 +42,12 @@ impl Planned {
         if !self.fence.is_current(&store.export.lease) {
             return Fence::Lost("the lease in force changed".into());
         }
+        // A twin found since the run began (spec 4 §4.9.1) deletes nothing more.
+        if crate::devices::shared_here(&store.conn, &store.device()) {
+            return Fence::Lost(
+                "this server's id is shared with a live twin (SERVER_ID_SHARED)".into(),
+            );
+        }
         fence_at(store.export.lease.quick_check(), min_epoch)
     }
 

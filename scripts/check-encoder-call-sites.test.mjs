@@ -345,6 +345,26 @@ test("matte_caller_listed", async () => {
   assert.equal(elsewhere.code, 1, elsewhere.out);
 });
 
+// 6E Task 30: the per-machine quality check opens hardware encoders for `Qualify` (never
+// distributed, any class); only `encoder_quality.rs` may open for it.
+test("qualify_caller_listed", async () => {
+  const { QUALIFY_CALLERS } = await import("./check-encoder-call-sites.mjs");
+  assert.deepEqual(QUALIFY_CALLERS, [`${MEDIA}encoder_quality.rs`]);
+  assert.equal(gate(fixtureRoot({ [`${MEDIA}encoder_quality.rs`]: openFor("Qualify") })).code, 0);
+  const elsewhere = gate(fixtureRoot({ [`${MEDIA}proxy.rs`]: openFor("Qualify"), "crates/fin-codecs/src/probe/clip.rs": openFor("Qualify") }));
+  assert.equal(elsewhere.code, 1, elsewhere.out);
+  assert.match(elsewhere.out, /media\/proxy\.rs:2: open_encoder for EncodePurpose::Qualify outside /);
+  assert.match(elsewhere.out, /probe\/clip\.rs:2: open_encoder for EncodePurpose::Qualify outside /);
+  // Naming it without opening (the policy's tables) and in tests is not a call site.
+  const named = gate(
+    fixtureRoot({
+      "crates/fin-media/src/backend.rs": "const P: [EncodePurpose; 1] = [EncodePurpose::Qualify];\n",
+      "crates/fin-workers/tests/q.rs": openFor("Qualify"),
+    }),
+  );
+  assert.equal(named.code, 0, named.out);
+});
+
 test("passes on the real tree", () => {
   const r = gate(repo);
   assert.equal(r.code, 0, r.out);

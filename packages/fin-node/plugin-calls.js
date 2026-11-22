@@ -6,6 +6,11 @@ export function decodePluginCall(method, params) {
   return JSON.parse(sync(() => native.decodePluginCall(method, JSON.stringify(params === undefined ? null : params))));
 }
 
+/** The host-API feature ids this host has, sorted (arch D39; `fin_plugin_api::features`). */
+export function pluginHostFeatures() {
+  return sync(() => native.pluginHostFeatures());
+}
+
 /** Each permission's risk within the set, in order (sp8b Task 11). */
 export function permissionRisks(permissions) {
   return sync(() => native.permissionRisks(JSON.stringify(permissions)));

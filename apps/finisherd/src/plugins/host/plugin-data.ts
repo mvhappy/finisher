@@ -155,7 +155,7 @@ export function pluginDataPath(serverData: string, plugin: string, project: stri
 }
 
 /**
- * `PluginContext.dirs.data` for `job` as `holder`: created (0700) on this first use;
+ * The `data` handle's root (`FIN_PLUGIN_ROOT_DATA`) for `job` as `holder`: created (0700) on this first use;
  * `undefined` unless the job's grants hold `fs pluginData`, and when `refuse` holds for the
  * holder or the path (an ended holder, a destination the start could not move into).
  */

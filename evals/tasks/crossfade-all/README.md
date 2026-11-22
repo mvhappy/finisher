@@ -4,8 +4,8 @@
 
 **Catches:** applying one edit to every match instead of only the first one.
 
-**Setup** (generated media): five 2 s clips cut from one 20 s clip `a1`, end to end on `t1`, each
-with its linked audio on `t2` (`c2`, `c4`, `c6`, `c8`, `c10`), so there are four cuts. Every clip
+**Setup** (generated media): five 2 s clips cut from one 20 s clip `a1_<tag>`, end to end on `t1`, each
+with its linked audio on `t2` (`c2_<tag>`, `c4_<tag>`, `c6_<tag>`, `c8_<tag>`, `c10_<tag>`), so there are four cuts. Every clip
 has media to spare on both sides, so a centred transition fits at each cut.
 
 **Why audio:** fin-core puts a `crossfade` only on audio tracks and a `dissolve` only on video

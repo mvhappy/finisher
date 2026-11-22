@@ -108,7 +108,9 @@ export async function runWarmAttempt(
     // Windows: the moved directory keeps its own access, so the broker grants it to the worker
     // for the attempt (Decision 19).
     try {
-      unvisit = await env.host.visit(link.dir, here.job, row.id);
+      // Only the `worker` profile confines a warm worker per job; a plugin's grants are its
+      // authority key's (sp8b Task 16), so its container is granted nothing per visit.
+      unvisit = family.profile === "worker" ? await env.host.visit(link.dir, here.job, row.id) : async () => {};
     } catch (e) {
       return { ok: false, error: finError("SANDBOX_UNAVAILABLE", `the job directory could not be granted to its warm worker: ${toFinError(e).message}`, { profile: family.profile, step: "visit" }), cause: "files" };
     }

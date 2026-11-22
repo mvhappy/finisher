@@ -166,14 +166,15 @@ async function classify(dir: string, paths: readonly string[]): Promise<{ worksp
  * `asset.add` or `asset.update` naming a file under `workspace/` is refused before anything is
  * sent; one naming a placement runs under the workspace lock and marks the placement committed
  * once the commit lands (a failed mark is logged, never the commit's failure: it has landed).
+ * A `plan` (`tx.commit {dryRun}`) is refused the same way but marks nothing: it keeps nothing.
  */
-export function placingCommit<A, R>(deps: PlaceDeps, projectId: string, tx: unknown, commit: Effect.Effect<A, FinError, R>, log: (line: string) => void = () => {}): Effect.Effect<A, FinError, R> {
+export function placingCommit<A, R>(deps: PlaceDeps, projectId: string, tx: unknown, commit: Effect.Effect<A, FinError, R>, { plan = false, log = () => {} }: { readonly plan?: boolean; readonly log?: (line: string) => void } = {}): Effect.Effect<A, FinError, R> {
   const dir = deps.dirOf(projectId);
   const paths = opPaths((tx as { ops?: unknown } | null)?.ops);
   if (dir === undefined || paths.length === 0) return commit;
   return Effect.flatMap(Effect.promise(() => classify(dir, paths.map((p) => (isAbsolute(p) ? p : join(dir, p))))), ({ workspace, placed }) => {
     if (workspace !== undefined) return Effect.fail(workspaceAsset(workspace));
-    if (placed.length === 0) return commit;
+    if (placed.length === 0 || plan) return commit;
     const mark = Effect.sync(() => {
       try {
         deps.placements.committed(projectId, placed, deps.now());

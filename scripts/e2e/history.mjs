@@ -5,6 +5,7 @@
 import { join } from "node:path";
 import { assertEqual, connectWs, fin, finRaw, live, log, removeTmp, scenarioTmp, startServer, stopServer } from "./lib.mjs";
 import { writeFixture } from "./fixture.mjs";
+import { tagOf, tagged } from "./ids.mjs";
 import { clipsOf, failure, watch } from "./history-lib.mjs";
 import { dryRuns, recover } from "./history-extra.mjs";
 
@@ -30,15 +31,16 @@ export async function run() {
     sockets.push(ws);
     const snap = (branch) => ws.call("snapshot.get", { projectId, branch });
     const heads = () => Object.fromEntries(f(["branch", "ls", "--all"]).branches.map((b) => [b.display, b.head]));
+    let id; // names ids with the device tag (spec 4 §4.9.1), learnt from the asset add in step 1
     const insertT1 = (extra = [], dur = "1s") =>
-      f([...extra, "clip", "insert", "--no-audio", "--track", "t1", "--at", "end", "--asset", "a1", "--dur", dur]);
+      f([...extra, "clip", "insert", "--no-audio", "--track", "t1", "--at", "end", "--asset", id("a1"), "--dur", dur]);
 
     step(1, "asset, two clips on t1");
     await writeFixture(join(project, "clip.mp4"));
     // Another author adds the asset, so `fin`'s own undo stack starts at its clips.
-    f(["asset", "add", "clip.mp4"], { FIN_AUTHOR: "setup" });
-    f(["clip", "insert", "--no-audio", "--track", "t1", "--at", "0", "--asset", "a1", "--dur", "4s"]);
-    f(["clip", "insert", "--no-audio", "--track", "t1", "--at", "end", "--asset", "a1", "--in", "4s", "--dur", "3s"]);
+    id = tagged(tagOf(f(["asset", "add", "clip.mp4"], { FIN_AUTHOR: "setup" })));
+    f(["clip", "insert", "--no-audio", "--track", "t1", "--at", "0", "--asset", id("a1"), "--dur", "4s"]);
+    f(["clip", "insert", "--no-audio", "--track", "t1", "--at", "end", "--asset", id("a1"), "--in", "4s", "--dur", "3s"]);
 
     step(2, "branch new feature; on it: insert on t2 (audio), trim c1 +1s");
     const feature = f(["branch", "new", "feature"]);
@@ -47,18 +49,18 @@ export async function run() {
     const fSnap0 = await snap("feature");
     const featureWatch = watch(ws, projectId, "feature", fSnap0.rev, fSnap0.generation);
     const onFeature = ["--branch", "feature"];
-    const t2 = f([...onFeature, "clip", "insert", "--no-audio", "--track", "t2", "--at", "0", "--asset", "a1", "--dur", "2s"]);
-    const featureTrim = f([...onFeature, "clip", "trim", "c1", "--end", "+1s"]);
+    const t2 = f([...onFeature, "clip", "insert", "--no-audio", "--track", "t2", "--at", "0", "--asset", id("a1"), "--dur", "2s"]);
+    const featureTrim = f([...onFeature, "clip", "trim", id("c1"), "--end", "+1s"]);
     await featureWatch.waitFor("both feature edits", (s) => s.length >= 2);
     assertEqual(featureWatch.txIds(), [t2.txId, featureTrim.txId], "feature subscriber txIds");
     assertEqual(featureWatch.branches(), [featureId], "feature records are published to the feature branch only");
-    assertEqual(clipsOf(await snap("feature")), { t1: ["c1:0+5", "c2:5+3"], t2: ["c3:0+2"] }, "feature clips");
+    assertEqual(clipsOf(await snap("feature")), { t1: [`${id("c1")}:0+5`, `${id("c2")}:5+3`], t2: [`${id("c3")}:0+2`] }, "feature clips");
 
     step(3, "on main: trim c1 -1s, insert at the end of t1");
-    const mainTrim = f(["clip", "trim", "c1", "--end", "-1s"]);
+    const mainTrim = f(["clip", "trim", id("c1"), "--end", "-1s"]);
     const mainInsert = insertT1();
     const afterStep3 = await snap("main");
-    assertEqual(clipsOf(afterStep3), { t1: ["c1:0+3", "c2:3+3", "c4:6+1"], t2: [] }, "main clips after step 3");
+    assertEqual(clipsOf(afterStep3), { t1: [`${id("c1")}:0+3`, `${id("c2")}:3+3`, `${id("c4")}:6+1`], t2: [] }, "main clips after step 3");
     assertEqual(featureWatch.seen.length, 2, "main edits do not reach the feature subscriber");
 
     const mainWatch = watch(ws, projectId, "main", afterStep3.rev, afterStep3.generation);
@@ -128,7 +130,7 @@ export async function run() {
     f(["branch", "archive", "feat"]);
     assertEqual(f(["branch", "ls"]).branches.map((b) => b.display), ["main"], "archived branch is hidden");
     assertEqual(f(["branch", "ls", "--all"]).branches.find((b) => b.id === featureId).state, "archived", "ls --all shows it archived");
-    const refused = raw(["--branch", featureId, "clip", "insert", "--no-audio", "--track", "t1", "--at", "end", "--asset", "a1", "--dur", "1s"]);
+    const refused = raw(["--branch", featureId, "clip", "insert", "--no-audio", "--track", "t1", "--at", "end", "--asset", id("a1"), "--dur", "1s"]);
     failure(refused, "BRANCH_ARCHIVED", 3, "write to an archived branch");
     f(["branch", "archive", featureId, "--restore"]);
     assertEqual(f(["branch", "ls"]).branches.map((b) => b.display), ["main", "feat"], "restored");

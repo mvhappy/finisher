@@ -311,7 +311,7 @@ impl ModelStore {
         encode(&grants)
     }
 
-    /// Where a job finds a model (`{id, sha256, dir, files}` JSON).
+    /// What a job is told of a model (`{id, sha256, files}` JSON; no directory, arch D46).
     #[napi(catch_unwind)]
     pub fn paths(&self, spec: String) -> Result<String> {
         let spec: ModelSpec = parse("spec", &spec)?;

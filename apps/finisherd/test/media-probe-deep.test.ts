@@ -136,12 +136,12 @@ describe("the job", () => {
 
   test("probe_deep_reports_backend_and_class", async () => {
     const { p, t } = await setup();
-    const v = await t.runJob(MEDIA_PROBE_DEEP, params({ projectId: p.engine.projectId, renderVersion: 1, capsDigest: "c" }), { project: p.engine.projectId });
+    const v = await t.runJob(MEDIA_PROBE_DEEP, params({ projectId: p.engine.projectId, asset: p.ids.a1, renderVersion: 1, capsDigest: "c" }), { project: p.engine.projectId });
     expect(v.state, JSON.stringify(v.error)).toBe("succeeded");
     const r = v.result as ProbeDeepResult;
     // The worker's first AV1 decoder (6B-1 Task 8): VideoToolbox (NV12) on a Mac that decodes
     // AV1, else dav1d (I420).
-    expect(r).toMatchObject({ asset: "a1", fingerprint: "fp-a1", codec: "av1", decodable: true });
+    expect(r).toMatchObject({ asset: p.ids.a1, fingerprint: "fp-a1", codec: "av1", decodable: true });
     const vt = r.backend === "videotoolbox";
     expect(r).toMatchObject(vt ? { class: "os", hw: true } : { backend: "dav1d", class: "software", hw: false });
     if (vt) expect(process.platform).toBe("darwin");
@@ -154,31 +154,31 @@ describe("the job", () => {
     const jobsRoot = join(serverData, "jobs");
     mkdirSync(join(jobsRoot, "j1"), { recursive: true });
     const k = mediaProbeDeepKind({ serverData, jobsRoot, projects: projectsOf(p) });
-    const job = { id: "j1", params: params({ projectId: p.engine.projectId }) };
+    const job = { id: "j1", params: params({ projectId: p.engine.projectId, asset: p.ids.a1 }) };
     const out = (await Effect.runPromise(k.prepare!({ job, attempt: 1, open: () => Effect.die(0) } as never) as Effect.Effect<{ extra: unknown }, FinError>)).extra;
     expect(out).toEqual({ rev: 1, reads: [clip] });
     expect(k.reads!(out, job.params)).toEqual([clip]);
     const m = JSON.parse(readFileSync(join(jobsRoot, "j1", "in", "manifest.json"), "utf8")) as RenderManifest;
     expect(m.assets).toHaveLength(1);
-    expect(m.assets[0]).toMatchObject({ asset: "a1", kind: "media", fingerprint: "fp-a1", original: { path: clip } });
+    expect(m.assets[0]).toMatchObject({ asset: p.ids.a1, kind: "media", fingerprint: "fp-a1", original: { path: clip } });
   }, 60_000);
 
   test("a fingerprint that changed is ASSET_CHANGED, before any worker runs", async () => {
     const { p, t, serverData } = await setup();
-    const v = await t.runJob(MEDIA_PROBE_DEEP, params({ projectId: p.engine.projectId, fingerprint: "fp-old" }), { project: p.engine.projectId });
+    const v = await t.runJob(MEDIA_PROBE_DEEP, params({ projectId: p.engine.projectId, asset: p.ids.a1, fingerprint: "fp-old" }), { project: p.engine.projectId });
     expect(v.state).toBe("failed");
-    expect(v.error).toMatchObject({ code: "ASSET_CHANGED", details: { asset: "a1", reason: "fingerprint" } });
+    expect(v.error).toMatchObject({ code: "ASSET_CHANGED", details: { asset: p.ids.a1, reason: "fingerprint" } });
     // `prepare` wrote the one-asset manifest it compared against.
     const m = JSON.parse(readFileSync(join(serverData, "jobs", v.id, "in", "manifest.json"), "utf8")) as RenderManifest;
-    expect(m.assets.map((a) => [a.asset, a.fingerprint])).toEqual([["a1", "fp-a1"]]);
+    expect(m.assets.map((a) => [a.asset, a.fingerprint])).toEqual([[p.ids.a1, "fp-a1"]]);
   }, 60_000);
 
   test("an unknown asset is ASSET_NOT_FOUND; a missing file is ORIGINALS_MISSING", async () => {
     const { p, t } = await setup();
     const unknown = await t.runJob(MEDIA_PROBE_DEEP, params({ projectId: p.engine.projectId, asset: "a404" }), { project: p.engine.projectId });
     expect(unknown.error?.code).toBe("ASSET_NOT_FOUND");
-    const gone = await t.runJob(MEDIA_PROBE_DEEP, params({ projectId: p.engine.projectId, asset: "a2", fingerprint: "fp-a2" }), { project: p.engine.projectId });
-    expect(gone.error).toMatchObject({ code: "ORIGINALS_MISSING", details: { asset: "a2", reason: "notFound" } });
+    const gone = await t.runJob(MEDIA_PROBE_DEEP, params({ projectId: p.engine.projectId, asset: p.ids.a2, fingerprint: "fp-a2" }), { project: p.engine.projectId });
+    expect(gone.error).toMatchObject({ code: "ORIGINALS_MISSING", details: { asset: p.ids.a2, reason: "notFound" } });
   }, 120_000);
 });
 

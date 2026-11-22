@@ -62,8 +62,9 @@ impl Tree {
     }
 
     fn plugin_req(&self) -> SpawnRequest {
-        let mut system = fin_sandbox::data::toolchain_base_resolved(fin_sandbox::Os::Macos);
-        system.push(std::fs::canonicalize(PROBE).unwrap());
+        // The probe stands for the package's binary; the system read roots are the profile's
+        // own (`prepare` adds them, plan 7C Task 16), never the request's.
+        let system = [std::fs::canonicalize(PROBE).unwrap()];
         let mut grants = vec![
             g(
                 &self.sd.join("plugins/store/acme.tool@1.0.0"),
@@ -224,6 +225,14 @@ fn a_plugin_runs_under_sandbox_exec() {
 fn a_plugin_gets_its_open_files_limit() {
     let t = Tree::new();
     let mut req = t.plugin_req();
+    // `/bin/sh` stands for the plugin's program here, so it and what it reads (macOS's `sh`
+    // picks its shell through `/private/var/select/sh`) are granted as a package would be:
+    // the profile's system roots hold no tool (plan 7C Task 16).
+    req.grants.extend(
+        fin_sandbox::data::toolchain_base_resolved(fin_sandbox::Os::Macos)
+            .iter()
+            .map(|p| g(p, FileMode::Read)),
+    );
     req.program = Program::Path("/bin/sh".into());
     req.args = vec!["-c".into(), "ulimit -Sn; ulimit -Hn".into()];
     let mut c = cmd(&req);
@@ -348,4 +357,51 @@ fn a_plugins_setsid_child_goes_with_its_group() {
         unsafe { libc::kill(g, libc::SIGKILL) };
     }
     assert!(!left, "the setsid child {g} outlived its group's kill");
+}
+
+#[test]
+fn the_open_files_wrapper_adds_nothing_to_the_plugins_environment() {
+    // The `/bin/sh` that sets the limit exports `PWD` and `SHLVL` to what it `exec`s; the
+    // plugin's environment is finisherd's allow-list alone (sp8b Task 4).
+    let t = Tree::new();
+    let mut req = t.plugin_req();
+    req.grants
+        .push(g(Path::new("/usr/bin/env"), FileMode::Read));
+    req.program = Program::Path("/usr/bin/env".into());
+    req.args = vec![];
+    // `OLDPWD` and `_` are names the shell adds: a value the request names is kept.
+    let tmp = req.env[0].1.clone();
+    req.env = vec![
+        (OsString::from("TMPDIR"), tmp.clone()),
+        (OsString::from("FIN_X"), OsString::from("a b=c")),
+        (OsString::from("OLDPWD"), OsString::from("/given")),
+        (OsString::from("_"), OsString::from("x y=z")),
+    ];
+    let mut c = cmd(&req);
+    c.program = "/usr/bin/env".into();
+    t.spawner(Decision::Pass, Decision::Apply)
+        .prepare(&req, &mut c)
+        .unwrap();
+    let _guard = Guard(c.seatbelt_mark.clone());
+    let out = Command::new(&c.program)
+        .args(&c.args)
+        .env_clear()
+        .envs(c.env.iter().map(|(k, v)| (k, v)))
+        .current_dir(&c.cwd)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let mut got: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    got.sort();
+    let mut want = vec![
+        "FIN_X=a b=c".to_string(),
+        "OLDPWD=/given".to_string(),
+        "_=x y=z".to_string(),
+        format!("TMPDIR={}", tmp.to_string_lossy()),
+    ];
+    want.sort();
+    assert_eq!(got, want, "{out:?}");
 }

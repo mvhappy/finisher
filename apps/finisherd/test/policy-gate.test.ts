@@ -361,16 +361,16 @@ describe("through the server", () => {
     const console = await connectProved(server, "console");
     clients.push(local, console);
     const { projectId } = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "p"), name: "Demo", rate: "30" }));
-    ok(await local.call("branch.create", { projectId, txId: "b1", author: "ann", name: "release", from: "main" }));
+    const release = ok<{ branch: { id: string } }>(await local.call("branch.create", { projectId, txId: "b1", author: "ann", name: "release", from: "main" })).branch.id;
     expect(ok<{ policy: unknown }>(await local.call("review.policy.get", { projectId })).policy).toEqual(DEFAULT_BRANCH_POLICY);
     expect((await local.call("review.policy", { projectId, protected: ["release"] })).ok).toBe(false);
     const set = ok<{ policy: { protected: string[] } }>(await confirmed(console, "review.policy", { projectId, protected: ["main", "release"] }));
-    expect(set.policy.protected).toEqual(["main", "br1"]);
+    expect(set.policy.protected).toEqual(["main", release]);
     expect(ok<{ policy: unknown }>(await local.call("review.policy.get", { projectId })).policy).toEqual(set.policy);
     // `local` keeps `branch.protected` (owner decision 5).
     ok(await commit(local, projectId, { ...tx("t0", 0, [addAsset()]), branch: "release" }));
     const rows = ok<{ entries: Array<{ details: Record<string, unknown> }> }>(await console.call("auth.audit.list", { kind: "review.policy" }));
     expect(rows.entries).toHaveLength(1);
-    expect(rows.entries[0]!.details).toMatchObject({ old: { protected: ["main"] }, new: { protected: ["main", "br1"], requireReview: false, autoMerge: false } });
+    expect(rows.entries[0]!.details).toMatchObject({ old: { protected: ["main"] }, new: { protected: ["main", release], requireReview: false, autoMerge: false } });
   });
 });

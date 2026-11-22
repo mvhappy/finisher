@@ -41,75 +41,79 @@ pub fn clip_with_audio(
     mode: InsertMode,
     audio_track: Option<&str>,
 ) -> Result<Composed, CoreError> {
-    let ti = track_index(project, track)?;
-    let a = asset(project, asset_id)?;
-    let kind = ti.get(project).kind;
-    let with_audio = kind == TrackKind::Video && a.audio.is_some();
-    if let Some(named) = audio_track
-        && !with_audio
-    {
-        let why = if kind == TrackKind::Video {
-            format!("asset {asset_id} has no audio")
-        } else {
-            format!(
-                "track {track} is a {} track (only a clip on a video track brings its audio)",
-                kind_name(kind)
+    // A literal naming nothing gets `didYouMean` (spec 4 §4.9.1).
+    let run = || -> Result<Composed, CoreError> {
+        let ti = track_index(project, track)?;
+        let a = asset(project, asset_id)?;
+        let kind = ti.get(project).kind;
+        let with_audio = kind == TrackKind::Video && a.audio.is_some();
+        if let Some(named) = audio_track
+            && !with_audio
+        {
+            let why = if kind == TrackKind::Video {
+                format!("asset {asset_id} has no audio")
+            } else {
+                format!(
+                    "track {track} is a {} track (only a clip on a video track brings its audio)",
+                    kind_name(kind)
+                )
+            };
+            return Err(CoreError::new(
+                "USAGE",
+                format!("--audio-track {named} places no audio: {why}"),
             )
-        };
-        return Err(CoreError::new(
-            "USAGE",
-            format!("--audio-track {named} places no audio: {why}"),
-        )
-        .with_details(json!({ "audioTrack": named, "track": track, "asset": asset_id }))
-        .with_fix("drop --audio-track"));
-    }
-    let audio = if with_audio {
-        Some(audio_track_for(project, ti.timeline, audio_track)?)
-    } else {
-        None
-    };
-    let body = ItemBody::Clip {
-        asset: asset_id.to_string(),
-        source_in,
-        speed,
-    };
-    let mut ops = Vec::new();
-    let mut splits = Vec::new();
-    let mut place = |track: &str, id: &str, right: &str| -> Result<(), CoreError> {
-        let (more, split) = clip(project, track, at, duration, body.clone(), mode, id, right)?;
-        ops.extend(more);
-        splits.extend(split);
-        Ok(())
-    };
-    place(track, CLIP, "$split")?;
-    if let Some(audio) = &audio {
-        if mode == InsertMode::Ripple {
-            check_room(project, audio, at)?;
+            .with_details(json!({ "audioTrack": named, "track": track, "asset": asset_id }))
+            .with_fix("drop --audio-track"));
         }
-        place(audio, AUDIO, "$split2")?;
-    }
-    if audio.is_some() {
-        ops.push(
-            ItemLink {
-                items: vec![CLIP.to_string(), AUDIO.to_string()],
-                id: LINK.to_string(),
+        let audio = if with_audio {
+            Some(audio_track_for(project, ti.timeline, audio_track)?)
+        } else {
+            None
+        };
+        let body = ItemBody::Clip {
+            asset: asset_id.to_string(),
+            source_in,
+            speed,
+        };
+        let mut ops = Vec::new();
+        let mut splits = Vec::new();
+        let mut place = |track: &str, id: &str, right: &str| -> Result<(), CoreError> {
+            let (more, split) = clip(project, track, at, duration, body.clone(), mode, id, right)?;
+            ops.extend(more);
+            splits.extend(split);
+            Ok(())
+        };
+        place(track, CLIP, "$split")?;
+        if let Some(audio) = &audio {
+            if mode == InsertMode::Ripple {
+                check_room(project, audio, at)?;
             }
-            .into(),
-        );
-    }
-    let mode_name = match mode {
-        InsertMode::Ripple => "ripple",
-        InsertMode::Overwrite => "overwrite",
+            place(audio, AUDIO, "$split2")?;
+        }
+        if audio.is_some() {
+            ops.push(
+                ItemLink {
+                    items: vec![CLIP.to_string(), AUDIO.to_string()],
+                    id: LINK.to_string(),
+                }
+                .into(),
+            );
+        }
+        let mode_name = match mode {
+            InsertMode::Ripple => "ripple",
+            InsertMode::Overwrite => "overwrite",
+        };
+        Ok(Composed {
+            ops,
+            echo: json!({
+                "mode": mode_name,
+                "audio": audio.as_ref().map(|t| json!({ "track": t, "id": AUDIO })),
+                "link": audio.as_ref().map(|_| LINK),
+                "splits": splits,
+            }),
+        })
     };
-    Ok(Composed {
-        ops,
-        echo: json!({
-            "mode": mode_name,
-            "audio": audio.as_ref().map(|t| json!({ "track": t, "id": AUDIO })),
-            "link": audio.as_ref().map(|_| LINK),
-            "splits": splits,
-        }),
-    })
+    run().map_err(|e| crate::apply::hint_not_found(e, project))
 }
 
 /// The ops placing one clip, and the split an overwrite sends first (if any).

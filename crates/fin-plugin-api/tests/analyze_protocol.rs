@@ -48,7 +48,7 @@ fn run_json() -> Value {
         },
         "input": { "fingerprint": "fp1", "durationMs": 61_000, "language": "en" },
         "params": { "endRule": "rawCtc" },
-        "models": [{ "id": "silero-vad", "sha256": SHA, "dir": "/data/plugins/models/x", "files": ["silero_vad.onnx"] }]
+        "models": [{ "id": "silero-vad", "sha256": SHA, "files": ["silero_vad.onnx"] }]
     })
 }
 
@@ -188,40 +188,47 @@ fn analysis_calls_decode() {
 
 #[test]
 fn context_new_fields_optional() {
-    // An 8B-shaped context still parses, and writes back without the new fields.
+    // A command job's context: no cold halves, no models, no runtimes.
     let old = json!({
         "hostApi": "1.2.0",
         "plugin": { "id": "@finisher/speech", "version": "0.1.0" },
         "grants": [{ "perm": "media:read" }],
-        "dirs": { "plugin": "/store/speech", "tmp": "/tmp/p" },
+        "handles": { "pkg": { "kind": "dir", "access": "read" }, "tmp": { "kind": "dir", "access": "readWrite" } },
         "locale": "en",
         "limits": { "timeoutS": 14400, "messageBytes": 1048576, "pageBytes": 768000 }
     });
     let c: PluginContext = round(old.clone());
-    assert_eq!(
-        (c.dirs.input.as_deref(), c.dirs.output.as_deref()),
-        (None, None)
-    );
-    assert!(c.onnx.is_none());
-    // A cold job's context names `in/`, `out/` and the host's ONNX Runtime.
+    assert!(!c.handles.contains_key("in") && !c.handles.contains_key("out"));
+    assert!(c.runtimes.is_empty());
+    // A cold analyze job's context names `in`, `out`, its models and the host's ONNX Runtime
+    // as handles (arch D46): no path.
     let mut new = old;
-    new["dirs"]["input"] = json!("/jobs/j1/in");
-    new["dirs"]["output"] = json!("/jobs/j1/out");
-    new["onnx"] = json!({ "lib": "/app/native/onnxruntime/linux-x64/libonnxruntime.so", "version": "1.22.0" });
+    new["handles"]["in"] = json!({ "kind": "dir", "access": "read" });
+    new["handles"]["out"] = json!({ "kind": "dir", "access": "readWrite" });
+    new["handles"]["model:silero-vad"] = json!({ "kind": "dir", "access": "read" });
+    new["handles"]["runtime:onnxruntime"] = json!({ "kind": "dir", "access": "read" });
+    new["runtimes"] = json!({ "onnxruntime": { "version": "1.22.0" } });
     let c: PluginContext = round(new.clone());
-    assert_eq!(c.dirs.input.as_deref(), Some("/jobs/j1/in"));
-    assert_eq!(c.dirs.output.as_deref(), Some("/jobs/j1/out"));
-    assert_eq!(c.onnx.as_ref().unwrap().version, "1.22.0");
-    // Host → plugin: a newer host's field inside `onnx` is ignored.
-    new["onnx"]["future"] = json!(1);
+    assert_eq!(c.handles.len(), 6);
+    assert_eq!(c.runtimes["onnxruntime"].version, "1.22.0");
+    // Host → plugin: a newer host's field inside `runtimes` is ignored.
+    new["runtimes"]["onnxruntime"]["future"] = json!(1);
     assert!(serde_json::from_value::<PluginContext>(new).is_ok());
 }
 
 #[test]
 fn reserved_methods_moved() {
-    assert_eq!(reserved_method("media.frames"), Some("8D"));
-    assert_eq!(reserved_method("media.file"), Some("8H"));
-    assert_eq!(reserved_method("secret.grant"), Some("8G"));
+    // Each reserved method answers the feature id it will arrive under (arch D39, #300).
+    assert_eq!(
+        RESERVED_METHODS,
+        ["media.frames", "media.file", "secret.grant"]
+    );
+    for m in RESERVED_METHODS {
+        assert_eq!(
+            reserved_method(m).map(|f| f.to_string()),
+            Some(format!("call:{m}"))
+        );
+    }
     for (name, m) in [
         ("media.pcm", HostMethod::MediaPcm),
         ("analysis.get", HostMethod::AnalysisGet),
@@ -232,7 +239,6 @@ fn reserved_methods_moved() {
         assert_eq!(HostMethod::from_name(name), Some(m));
         assert_eq!(m.name(), name);
     }
-    assert!(RESERVED_METHODS.iter().all(|(_, batch)| *batch != "8C"));
     assert_eq!(calls::HostMethod::ALL.len(), 9);
 }
 

@@ -17,6 +17,7 @@ import type { FormatTemplate, ItemKind, LayerFact, MediaCapabilities, PreflightF
 import { exportPreflight, templateFind } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { dirname } from "node:path";
+import { explainChecking } from "./encoder-quality.ts";
 import { attempt, finError, toFinError } from "../errors.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import { type ExportDestination, exportDestination } from "./destination.ts";
@@ -90,6 +91,8 @@ export interface ExportPreflightDeps {
   readonly projects: Pick<ProjectRegistryShape, "onBranch" | "dirOf">;
   /** The capability answer cached so far (`CapabilitiesCache.current`); never asked for here. */
   readonly caps?: () => MediaCapabilities | undefined;
+  /** The encoders of a codec whose check is running or about to, when only hardware ones encode it (`CapabilitiesCache.checking`): a `notQualified` refusal says so. */
+  readonly checking?: (codec: string) => ReadonlyArray<string>;
   /** Free bytes on a path's volume (`space.ts` `freeBytes`; tests stub it). */
   readonly freeBytes?: (path: string) => Promise<number>;
   /** Which of `assets` (of `projectId` on `branch`) have a proxy in the media cache; absent: none known. */
@@ -167,7 +170,9 @@ export function exportPreflightOf(deps: ExportPreflightDeps, req: ExportPrefligh
       ...(proxies.length === 0 ? {} : { proxies: [...new Set(proxies)].sort() }),
       ...(layers.length === 0 ? {} : { layers }),
     };
-    const report = yield* Effect.try({ try: () => exportPreflight(facts), catch: toFinError });
+    const raw = yield* Effect.try({ try: () => exportPreflight(facts), catch: toFinError });
+    const checking = deps.checking;
+    const report = checking === undefined ? raw : { ...raw, refusals: raw.refusals.map((r) => explainChecking(r, checking)) };
     return { facts, report, destination };
   });
 }

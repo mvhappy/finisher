@@ -14,6 +14,9 @@
 //! its errors carry the JSON pointer of the field at fault (`details.path`, also at the head of
 //! the message), or the line and column for a document that is not a template's shape.
 //!
+//! `video.encoder` is `"auto"` (absent) or `"software"` (6E Task 32, OD4): a class of encoder,
+//! never a backend; the encoder choice (`export/choose.rs`) honours it.
+//!
 //! Field spellings follow the types (camelCase): `size` is `{"fixed": {"width", "height"}}` or
 //! `"timeline"`; `rc` is `{"vbr": {"bps"}}` or `{"vbrPerPixel": {"bppMilli", "minBps",
 //! "maxBps"}}`; `gop` is `{"secondsMilli", "closed"}`. Bits a pixel and GOP seconds are in
@@ -74,6 +77,28 @@ pub struct VideoSpec {
     /// The encoder's speed preset where it has one (SVT-AV1: 0–13; `av1-web` runs at 8).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preset: Option<u8>,
+    /// Which class of encoder may take the export (6E Task 32, OD4); absent is `auto`, and
+    /// `auto` is left out when written so a template without it keeps its bytes.
+    #[serde(default, skip_serializing_if = "EncoderChoice::is_auto")]
+    pub encoder: EncoderChoice,
+}
+
+/// `auto`: a hardware encoder that passed this machine's quality check, else software;
+/// `software`: software encoders only, for when the same encoder on every machine matters more
+/// than speed. A class of capability, never a backend (Decision 2); output is still not
+/// byte-identical across machines (Decision 14). A pack template that sets it needs host API 1.6.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum EncoderChoice {
+    #[default]
+    Auto,
+    Software,
+}
+
+impl EncoderChoice {
+    pub fn is_auto(&self) -> bool {
+        *self == EncoderChoice::Auto
+    }
 }
 
 /// The template frame: a fixed even size (64–8192 each way), or the timeline's resolution
@@ -239,6 +264,20 @@ pub fn parse(json: &str) -> Result<FormatTemplate, CoreError> {
             &at,
             "shape",
             "an array is not allowed here: write an object with named fields".into(),
+        ));
+    }
+    // `video.encoder` checked on the value so a wrong one names its field (serde would only
+    // say the document is not a template).
+    if let Some(e) = raw.pointer("/video/encoder")
+        && !matches!(e.as_str(), Some("auto" | "software"))
+    {
+        return Err(invalid(
+            "/video/encoder",
+            "encoder",
+            format!(
+                "{} is not an encoder choice: \"auto\" (or leave it out) or \"software\"",
+                short(&e.to_string())
+            ),
         ));
     }
     if raw.as_object().is_some_and(|o| !o.contains_key("loudness")) {

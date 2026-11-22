@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use fin_core::model::new_project;
 use fin_core::{Item, ItemBody, Rational};
+use fin_jobs::plugin_wire;
 use fin_jobs::worker::Channel;
 use fin_jobs::{HostMsg, JobError, KindVersion, Retry, Role, WorkerMsg};
 use fin_plugin_sdk::command::{error_from_job, error_to_job};
@@ -28,6 +29,10 @@ impl Plugin for TestPlugin {
             "context" => json!({
                 "locale": host.context().locale,
                 "plugin": host.context().plugin.id.to_string(),
+            }),
+            "features" => json!({
+                "log": host.has_feature("call:log"),
+                "frames": host.has_feature("call:media.frames"),
             }),
             "snapshot" => {
                 let p = host.snapshot()?.into_project()?;
@@ -227,7 +232,17 @@ fn sdk_speaks_the_envelope() {
     let h = host.hello();
     assert_eq!(
         (h.v, h.minor, h.role, h.pid),
-        (1, fin_plugin_sdk::MINOR, Role::Worker, 7)
+        (1, plugin_wire::PLUGIN_WIRE_MINOR, Role::Worker, 7)
+    );
+    // The plugin protocol's own version (arch D46), not the envelope's minor: an envelope
+    // bump leaves a rebuilt plugin at "1.0".
+    assert_eq!(
+        h.plugin.as_ref().map(|p| p.protocol.as_str()),
+        Some(plugin_wire::PLUGIN_PROTOCOL)
+    );
+    assert_eq!(
+        fin_plugin_sdk::PROTOCOL_MINOR,
+        plugin_wire::PLUGIN_PROTOCOL_MINOR
     );
     assert_eq!(h.family, "plugin");
     assert_eq!(h.kinds, [KindVersion::new("plugin.command", 1)]);
@@ -305,6 +320,36 @@ fn cancel_reaches_command() {
     assert!(calls.is_empty());
     host.close();
     run.join().unwrap();
+}
+
+/// `attach` is no plugin protocol 1.0 message: a plugin process ignores it, so one arriving
+/// while a job runs leaves that job's cancel in place (it once took the cancel's slot).
+#[test]
+fn attach_is_ignored_and_keeps_the_running_jobs_cancel() {
+    let (done, got) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut host, run) = start(true);
+        host.hello();
+        host.send(&command("j1", "wait-cancel", json!({}), 1));
+        std::thread::sleep(Duration::from_millis(20));
+        host.send_type(
+            "attach",
+            json!({ "job": "j0", "dirs": { "job": "/j", "tmp": "/j/t" } }),
+        );
+        std::thread::sleep(Duration::from_millis(20));
+        host.send(&HostMsg::Cancel {
+            job: "j1".into(),
+            reason: fin_jobs::CancelReason::Cancel,
+        });
+        let code = error(host.recv()).code;
+        assert_eq!(host.recv(), WorkerMsg::Ready {});
+        host.send(&HostMsg::Shutdown {});
+        let _ = done.send((code, run.join().unwrap()));
+    });
+    let (code, exit) = got
+        .recv_timeout(Duration::from_secs(20))
+        .expect("the cancel never reached the job");
+    assert_eq!((code.as_str(), exit), ("JOB_CANCELLED", 0));
 }
 
 fn project_bytes(items: usize) -> Vec<u8> {
@@ -714,13 +759,38 @@ fn cancel_ends_the_job_cancelled() {
 }
 
 #[test]
+fn has_feature_reads_the_context() {
+    // Arch D39 (#300): the host announces its feature ids in the context; an older host's
+    // context has none, so every id reads as missing.
+    let announce = |s: &mut fin_jobs::Start| {
+        s.job.extra.as_mut().unwrap()["features"] = json!(["call:log", "kind:commands"]);
+    };
+    let (mut host, run) = start(false);
+    host.hello();
+    host.send(&command_with("j1", "features", json!({}), 1, announce));
+    assert_eq!(
+        result(host.recv())["value"],
+        json!({ "log": true, "frames": false })
+    );
+    run.join().unwrap();
+    let (mut host, run) = start(false);
+    host.hello();
+    host.send(&command("j1", "features", json!({}), 1));
+    assert_eq!(
+        result(host.recv())["value"],
+        json!({ "log": false, "frames": false })
+    );
+    run.join().unwrap();
+}
+
+#[test]
 fn newer_host_fields_are_ignored() {
     // A context, and replies, with a field this SDK does not know.
     let future = |s: &mut fin_jobs::Start| {
         let extra = s.job.extra.as_mut().unwrap();
         extra["future"] = json!(1);
         extra["limits"]["future"] = json!(1);
-        extra["dirs"]["future"] = json!(1);
+        extra["handles"]["pkg"]["future"] = json!(1);
         extra["plugin"]["future"] = json!(1);
         s.job.params["future"] = json!(1);
     };

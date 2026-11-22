@@ -4,8 +4,8 @@
 
 **Catches:** creating a graphic item at an exact time and setting its text exactly.
 
-**Setup** (generated media, nothing committed): a 10 s clip `a1` on `t1` with its linked audio on
-`t2`, and the fixtures' sample Lottie template `a2` (3 s, one text slot `title`) in the project.
+**Setup** (generated media, nothing committed): a 10 s clip `a1_<tag>` on `t1` with its linked audio on
+`t2`, and the fixtures' sample Lottie template `a2_<tag>` (3 s, one text slot `title`) in the project.
 
 **Checks** (all required):
 - `card-at-start` (`itemAt graphic 0–3 s, ±1 frame`): a graphic sits over the first three seconds.

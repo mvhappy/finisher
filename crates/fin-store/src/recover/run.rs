@@ -105,7 +105,7 @@ impl<'a, 'c, 'w> Runner<'a, 'c, 'w> {
             key,
             args_hash: None,
             n: 0,
-            ids: Counters::load(conn)?,
+            ids: Counters::load(conn).unwrap_or_else(|_| Counters::unclaimed("")),
             bound: Bound::new(conn),
             root_ids: RootIds::default(),
             pos_of: HashMap::new(),

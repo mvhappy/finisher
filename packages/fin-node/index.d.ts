@@ -74,6 +74,14 @@ export declare class Engine {
    * `result`, and the generation of each branch it holds records on, read with the write.
    */
   commit(txJson: string, generationJson?: string, metaJson?: string): Promise<string>;
+  /**
+   * The plan of `commit` (`tx.commit {dryRun: true}`, spec 4 §4.9.7 question 10): the same
+   * arguments and answer (with `generations: true`, the same `{ result, generations }`), the
+   * `CommittedTx` the commit would make, under the namespace the device's claim would take;
+   * nothing kept, claimed or published, no read-only or lease check, the write guard still
+   * applied. Its `log.commit` entry's outcome is `dryRun`.
+   */
+  planCommit(txJson: string, generationJson?: string, metaJson?: string): Promise<string>;
   /** Resolves to `{ rev, project, generation: { incarnation, n } }` JSON, read together. */
   snapshot(branch: string): Promise<string>;
   /** Resolves to the `CommittedTx[]` JSON with `rev > rev`. */
@@ -306,14 +314,16 @@ export declare function validateManifest(dir: string, source?: "registry" | "bun
 export declare function permissionRisks(permissions: ReadonlyArray<unknown>): Array<"low" | "medium" | "high">;
 
 /**
- * A plugin host call's params decoded by its `fin-plugin-api` type (unknown fields refused):
- * `{ok: true, params}` (canonical), `{ok: false, reserved}` (the batch a later method arrives
- * in), `{ok: false, unknown: true}` or `{ok: false, error}` (sp8b Task 7).
+ * A plugin host call's params decoded by its `fin-plugin-api` type (unknown fields refused): `{ok: true, params}`
+ * (canonical), `{ok: false, feature}` (a reserved method's `call:` id, arch D39), `{ok: false, unknown: true}` or `{ok: false, error}`.
  */
 export declare function decodePluginCall(
   method: string,
   params: unknown,
-): { ok: true; params: unknown } | { ok: false; reserved: string } | { ok: false; unknown: true } | { ok: false; error: string };
+): { ok: true; params: unknown } | { ok: false; feature: string } | { ok: false; unknown: true } | { ok: false; error: string };
+
+/** The host-API feature ids this host has (`features::HOST_FEATURES`, sorted; arch D39): what `PluginContext.features` announces. */
+export declare function pluginHostFeatures(): string[];
 
 /**
  * `fin view`'s screenplay of `projectJson` (a snapshot's project) without font file states:
@@ -369,9 +379,14 @@ export declare function serverId(serverData: string): string;
 
 /**
  * `serverId` with why it was just renewed (5B): `otherMachine` (a copy from another machine, a
- * cloned machine) or `otherDirectory` (copied or moved to another place); absent otherwise.
+ * cloned machine), `otherInstance` (another container or VM instance, spec 4 §4.9.1),
+ * `otherDirectory` (copied or moved to another place) or `sharedId` (another live server was
+ * found using this id); absent otherwise.
  */
-export declare function serverIdentity(serverData: string): { id: string; renewed?: "otherMachine" | "otherDirectory" };
+export declare function serverIdentity(serverData: string): {
+  id: string;
+  renewed?: "otherMachine" | "otherInstance" | "otherDirectory" | "sharedId";
+};
 
 /**
  * Review #4: throws `SERVER_DATA_NOT_LOCAL` (details `{path, resolved, filesystem, override}`)
