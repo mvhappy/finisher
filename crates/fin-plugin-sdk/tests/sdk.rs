@@ -322,6 +322,36 @@ fn cancel_reaches_command() {
     run.join().unwrap();
 }
 
+/// `attach` is no plugin protocol 1.0 message: a plugin process ignores it, so one arriving
+/// while a job runs leaves that job's cancel in place (it once took the cancel's slot).
+#[test]
+fn attach_is_ignored_and_keeps_the_running_jobs_cancel() {
+    let (done, got) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut host, run) = start(true);
+        host.hello();
+        host.send(&command("j1", "wait-cancel", json!({}), 1));
+        std::thread::sleep(Duration::from_millis(20));
+        host.send_type(
+            "attach",
+            json!({ "job": "j0", "dirs": { "job": "/j", "tmp": "/j/t" } }),
+        );
+        std::thread::sleep(Duration::from_millis(20));
+        host.send(&HostMsg::Cancel {
+            job: "j1".into(),
+            reason: fin_jobs::CancelReason::Cancel,
+        });
+        let code = error(host.recv()).code;
+        assert_eq!(host.recv(), WorkerMsg::Ready {});
+        host.send(&HostMsg::Shutdown {});
+        let _ = done.send((code, run.join().unwrap()));
+    });
+    let (code, exit) = got
+        .recv_timeout(Duration::from_secs(20))
+        .expect("the cancel never reached the job");
+    assert_eq!((code.as_str(), exit), ("JOB_CANCELLED", 0));
+}
+
 fn project_bytes(items: usize) -> Vec<u8> {
     let mut p = new_project("p1".into(), "Talk".into(), Rational::from_int(25)).unwrap();
     for i in 0..items {

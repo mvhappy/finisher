@@ -32,6 +32,10 @@ pub const PLUGIN_PROTOCOL: &str = "1.0";
 pub const PLUGIN_PROTOCOL_MAJOR: u32 = 1;
 /// [`PLUGIN_PROTOCOL`]'s minor.
 pub const PLUGIN_PROTOCOL_MINOR: u32 = 0;
+/// The longest path under a handle, in UTF-8 bytes: the SDKs' relative-path rule
+/// (`fin_plugin_api::protocol::handles::MAX_PATH_BYTES`, which this crate may not depend on;
+/// `fin-plugin-sdk`'s tests hold the two equal).
+pub const PLUGIN_MAX_PATH_BYTES: usize = 1024;
 /// The envelope `v` every plugin 1.x process sends in `hello` (frozen: an envelope bump keeps
 /// plugins on this through an adapter).
 pub const PLUGIN_WIRE_V: u32 = 1;
@@ -107,8 +111,8 @@ impl fmt::Display for ProjectError {
 impl std::error::Error for ProjectError {}
 
 /// `name`'s handle and path: `in/<rest>` → (`in`, rest), `out/<rest>` → (`out`, rest), a
-/// directory grant's trailing `/` dropped. The rest has no empty, `.` or `..` segment and no
-/// `\`, `:` or control character.
+/// directory grant's trailing `/` dropped. The rest is at most [`PLUGIN_MAX_PATH_BYTES`] and
+/// has no empty, `.` or `..` segment and no `\`, `:` or control character.
 fn split(name: &str) -> Option<(&'static str, &str)> {
     let (handle, rest) = match name.strip_prefix("in/") {
         Some(rest) => ("in", rest),
@@ -118,9 +122,10 @@ fn split(name: &str) -> Option<(&'static str, &str)> {
     if path.is_empty() {
         return (rest.is_empty()).then_some((handle, path));
     }
-    let plain = !path
-        .chars()
-        .any(|c| c == '\\' || c == ':' || c.is_control())
+    let plain = path.len() <= PLUGIN_MAX_PATH_BYTES
+        && !path
+            .chars()
+            .any(|c| c == '\\' || c == ':' || c.is_control())
         && path.split('/').all(|s| !matches!(s, "" | "." | ".."));
     plain.then_some((handle, path))
 }

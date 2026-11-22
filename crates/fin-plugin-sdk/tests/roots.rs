@@ -152,6 +152,16 @@ fn env(pairs: &[(&str, &Path)]) -> Roots {
     Roots::from_env(pairs.iter().map(|(k, v)| (k.to_string(), v.to_path_buf())))
 }
 
+/// The job host's projection (`fin-jobs`, which may not depend on `fin-plugin-api`) holds a
+/// file's path to the SDKs' relative-path limit: one value, checked here where both are seen.
+#[test]
+fn the_projection_path_limit_matches_the_rule() {
+    assert_eq!(
+        fin_jobs::plugin_wire::PLUGIN_MAX_PATH_BYTES,
+        fin_plugin_api::protocol::handles::MAX_PATH_BYTES
+    );
+}
+
 #[test]
 fn roots_come_from_the_spawn_environment() {
     let roots = Roots::from_env([

@@ -5,8 +5,8 @@
 use std::path::PathBuf;
 
 use fin_jobs::plugin_wire::{
-    HelloPlugin, PLUGIN_PROTOCOL, PLUGIN_WIRE_MINOR, PLUGIN_WIRE_V, PluginFile, PluginStart,
-    ProjectError, encode_start, parse_protocol,
+    HelloPlugin, PLUGIN_MAX_PATH_BYTES, PLUGIN_PROTOCOL, PLUGIN_WIRE_MINOR, PLUGIN_WIRE_V,
+    PluginFile, PluginStart, ProjectError, encode_start, parse_protocol,
 };
 use fin_jobs::{
     Dirs, FileGrant, FileMode, Hello, HelperGrant, HelperKind, Limits, Role, Start, StartJob,
@@ -180,6 +180,18 @@ fn projection_refuses_files_outside_in_and_out() {
         let e: ProjectError = PluginStart::project(&s).expect_err(name);
         assert_eq!(e.name, name);
         assert!(e.to_string().contains(&format!("{name:?}")), "{e}");
+    }
+    // The path under the handle is at most PLUGIN_MAX_PATH_BYTES (the SDKs' relative-path
+    // rule): one byte more is refused, a multi-byte character counted in UTF-8 bytes.
+    let at_limit = format!("in/{}", "a".repeat(PLUGIN_MAX_PATH_BYTES));
+    let s = envelope_start(vec![grant(&at_limit, "/abs/x", FileMode::Read, None)]);
+    assert!(PluginStart::project(&s).is_ok());
+    for name in [
+        format!("in/{}", "a".repeat(PLUGIN_MAX_PATH_BYTES + 1)),
+        format!("out/{}é", "a".repeat(PLUGIN_MAX_PATH_BYTES - 1)),
+    ] {
+        let s = envelope_start(vec![grant(&name, "/abs/x", FileMode::Read, None)]);
+        assert_eq!(PluginStart::project(&s).expect_err(&name).name, name);
     }
     // No files: nothing to refuse.
     assert!(PluginStart::project(&envelope_start(vec![])).is_ok());

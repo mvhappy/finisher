@@ -1,7 +1,7 @@
 //! A process's stdin: a bounded queue (256 messages or 4 MiB, Decision 11) drained by its own
 //! thread. Enqueueing never blocks; a full queue means the process is not reading. A `plugin`
 //! process's `start` is written as plugin protocol 1.0's `PluginStart` (arch D46): no
-//! directories, helpers or host paths.
+//! directories, helpers or host paths; an `attach` to one is a refused send.
 
 use std::collections::VecDeque;
 use std::io::Write;
@@ -45,12 +45,24 @@ impl Writer {
 
     /// Frames `msg` with the next `seq` and enqueues it. A plugin's `start` is projected first;
     /// one a plugin cannot take (a file outside `in/` and `out/`) is `Encode`, nothing queued.
+    /// A plugin process takes plugin protocol 1.0's host messages only (`start`, `cancel`,
+    /// `reply`, `shutdown`): any other (`attach`, a helper's) is `Encode` too.
     pub fn send(&self, msg: &HostMsg) -> Result<(), SendError> {
         let projected = match msg {
             HostMsg::Start(s) if self.plugin => {
                 Some(PluginStart::project(s).map_err(|e| SendError::Encode(e.to_string()))?)
             }
-            _ => None,
+            HostMsg::Attach(_) if self.plugin => {
+                return Err(SendError::Encode(format!(
+                    "a plugin process takes no `{}` (plugin protocol 1.0)",
+                    msg.type_name()
+                )));
+            }
+            HostMsg::Start(_)
+            | HostMsg::Attach(_)
+            | HostMsg::Cancel { .. }
+            | HostMsg::Reply { .. }
+            | HostMsg::Shutdown {} => None,
         };
         let (lock, cv) = &*self.q;
         let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -239,6 +251,49 @@ mod tests {
         let text = written(&w);
         assert_eq!(text.lines().count(), 1);
         assert!(text.contains(r#""seq":1"#));
+    }
+
+    #[test]
+    fn a_plugin_process_gets_only_the_plugin_protocol_messages() {
+        let attach = HostMsg::Attach(fin_jobs::Attach {
+            job: "j1".into(),
+            files: vec![grant("in/pcm.raw")],
+            dirs: fin_jobs::Dirs {
+                job: "/srv/fin/jobs/j1".into(),
+                tmp: "/srv/fin/jobs/j1/tmp".into(),
+            },
+        });
+        let w = Writer::new(true);
+        assert!(matches!(
+            w.send(&attach),
+            Err(SendError::Encode(e)) if e.contains("attach")
+        ));
+        // `start`, `cancel`, `reply` and `shutdown` go; nothing of the refused one, no `seq`.
+        w.send(&start(vec![grant("in/pcm.raw")])).unwrap();
+        w.send(&HostMsg::Cancel {
+            job: "j1".into(),
+            reason: fin_jobs::CancelReason::Cancel,
+        })
+        .unwrap();
+        w.send(&HostMsg::Reply {
+            id: 1,
+            value: Some(serde_json::json!(1)),
+            error: None,
+        })
+        .unwrap();
+        w.send(&HostMsg::Shutdown {}).unwrap();
+        let text = written(&w);
+        let types: Vec<String> = text
+            .lines()
+            .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()["t"].to_string())
+            .collect();
+        assert_eq!(
+            types,
+            [r#""start""#, r#""cancel""#, r#""reply""#, r#""shutdown""#]
+        );
+        assert!(text.lines().next().unwrap().contains(r#""seq":1"#));
+        // Another process takes `attach` (a helper's).
+        assert!(Writer::default().send(&attach).is_ok());
     }
 
     #[test]

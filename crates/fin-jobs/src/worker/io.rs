@@ -370,6 +370,14 @@ fn read_loop(input: Box<dyn Read + Send>, shared: &Shared, tx: &Sender<Inbound>)
                 };
                 Inbound::Start(Box::new(started), token)
             }
+            // No plugin protocol 1.0 message (the TS SDK drops it too): dropped before it can
+            // take the running job's cancel slot.
+            HostMsg::Attach(_) if shared.plugin.load(Ordering::Relaxed) => {
+                if dropped.insert("attach".to_owned()) {
+                    eprintln!("fin-jobs: a plugin process got `attach`; ignored");
+                }
+                continue;
+            }
             HostMsg::Attach(a) => {
                 let token = shared.register(&a.job);
                 Inbound::Attach(a, token)
