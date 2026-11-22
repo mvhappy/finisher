@@ -4,21 +4,23 @@
 //!
 //! libvpx v1.17.0's VP9 decoder, built from the pinned submodule by `fin-vpx-sys` with high bit
 //! depth: profile 0 (8-bit 4:2:0) and profile 2 (10-bit 4:2:0) decode. Every frame of a packet
-//! (each of a superframe's, `header.rs`) is checked from its header before libvpx sees it:
-//! profiles 1 and 3 (4:2:2, 4:4:0, 4:4:4) are refused `CODEC_UNAVAILABLE {reason: chroma}`, a
-//! 12-bit key or intra-only frame `CODEC_UNAVAILABLE {reason: bitDepth}`, and any frame over
-//! `max_pixels` or 16384 a side `DECODE_FAILED {reason: size}` (as dav1d's limit answers): a key
-//! or intra-only frame's size is in its header, an inter frame's is written out or its
-//! reference's, which the decoder tracks over the 8 reference slots (libvpx allocates its
-//! context state for a size before any frame buffer). A header that does not read (libvpx would
-//! fail it too), a reference no frame has filled and a superframe index whose sizes run past
-//! its frames are refused too (`DECODE_FAILED`), and a packet with no index goes to libvpx as a
-//! superframe of its one frame, so libvpx decodes no frame the check did not read. The shim's
-//! frame-buffer pool still refuses any buffer larger than a picture within `max_pixels` needs,
-//! and every picture out is checked again before it is copied. The decoder is synchronous (VP9 decoding in libvpx has no frame
-//! threading): every packet's shown frame (none for a hidden one) is out as soon as the packet
-//! is in, with that packet's pts. More threads decode rows in parallel (`VP9D_SET_ROW_MT`),
-//! bit-exact with one. `flush` starts libvpx again, so no reference survives a seek.
+//! (each of a superframe's, `header.rs`) is checked from its header before libvpx sees it: profiles
+//! 1 and 3 (4:2:2, 4:4:0, 4:4:4) are refused `CODEC_UNAVAILABLE {reason: chroma}`, a 12-bit key or
+//! intra-only frame `CODEC_UNAVAILABLE {reason: bitDepth}`, and any frame over `max_pixels` or
+//! 16384 a side `DECODE_FAILED {reason: size}` (the code dav1d's limit answers too): a key or
+//! intra-only frame's size is in its header, an inter frame's is written out or its reference's,
+//! which the decoder tracks over the 8 reference slots (libvpx allocates its context state for a
+//! size before any frame buffer). A header that does not read (libvpx would fail it too), a
+//! reference no frame has filled and a superframe index whose sizes run past its frames are refused
+//! too (`DECODE_FAILED`), and a packet with no index goes to libvpx as a superframe of its one
+//! frame, so libvpx decodes no frame the check did not read. The shim's frame-buffer pool still
+//! refuses any buffer larger than a picture within `max_pixels` needs at the depth the check says
+//! that frame decodes at (a key or intra-only frame's own, an inter frame's from the frame before
+//! it: never its profile bit, which libvpx ignores there), and every picture out is checked again
+//! before it is copied. The decoder is synchronous (VP9 decoding in libvpx has no frame threading):
+//! every packet's shown frame (none for a hidden one) is out as soon as the packet is in, with that
+//! packet's pts. More threads decode rows in parallel (`VP9D_SET_ROW_MT`), bit-exact with one.
+//! `flush` starts libvpx again, so no reference survives a seek.
 
 #[allow(unsafe_code)]
 mod ffi;
@@ -166,9 +168,11 @@ impl VpxDecoder {
     }
 
     /// Refuses a packet's frames from their headers before libvpx decodes any of them: the
-    /// reference slots after them, when none is refused.
-    fn check(&self, frames: &[&[u8]]) -> Result<header::Refs, CoreError> {
+    /// reference slots after them, and for each frame that asks libvpx for a frame buffer (all
+    /// but a shown existing one) whether it decodes at high bit depth, when none is refused.
+    fn check(&self, frames: &[&[u8]]) -> Result<(header::Refs, Vec<bool>), CoreError> {
         let mut refs = self.refs.clone();
+        let mut high = Vec::with_capacity(frames.len());
         for frame in frames {
             if let Some(p @ (1 | 3)) = profile(frame) {
                 return Err(unavailable(
@@ -202,9 +206,11 @@ impl VpxDecoder {
             if let Some(e) = too_big(self.max_pixels, w, ht) {
                 return Err(e);
             }
-            refs.refresh(h.refresh, (w, ht));
+            // No depth yet: libvpx refuses the frame before it asks for a buffer.
+            high.push(refs.depth(&h).is_some_and(|d| d > 8));
+            refs.decoded(&h, (w, ht));
         }
-        Ok(refs)
+        Ok((refs, high))
     }
 
     fn frame(&self, p: ffi::Picture, pts: i64) -> Result<DecodedFrame, CoreError> {
@@ -274,7 +280,7 @@ impl VideoDecoder for VpxDecoder {
                 ));
             }
         };
-        let refs = self.check(&frames)?;
+        let (refs, high) = self.check(&frames)?;
         let indexed;
         let packet = if own_index {
             indexed = header::indexed(data).ok_or_else(|| {
@@ -287,10 +293,13 @@ impl VideoDecoder for VpxDecoder {
         } else {
             data
         };
-        let decoded = self.dec.decode(packet);
+        let decoded = self.dec.decode(packet, &high);
         // libvpx refreshed the slots of the frames it decoded; every size taken here is within
         // the limit whether or not it got to all of them.
         self.refs = refs;
+        if decoded.is_err() {
+            self.refs.failed();
+        }
         decoded.map_err(|e| match e.refused {
             Some(bytes) => failed(
                 format!(
@@ -384,6 +393,35 @@ mod tests {
         // A flush empties the slots.
         d.flush().unwrap();
         assert_eq!(d.refs, header::Refs::default());
+    }
+
+    /// The check gives each frame that asks for a buffer the depth libvpx decodes it at: a key
+    /// or intra-only frame its own, an inter frame the last one's whatever its profile bit says
+    /// (#418), none for a shown existing frame; after a failed packet, the 8-bit limit until a
+    /// key or intra-only frame.
+    #[cfg(feature = "testing")]
+    #[test]
+    fn each_frame_is_checked_at_its_own_depth() {
+        use crate::testing::vp9::{self, InterSize};
+        let mut d = VpxDecoder::new(DecodeThreads::SINGLE, 1 << 22).unwrap();
+        let key8 = vp9::keyframe(0, 8, 64, 64);
+        let key10 = vp9::keyframe(2, 10, 64, 64);
+        let spoofed = vp9::inter(2, 1, [0, 0, 0], InterSize::Coded(64, 64));
+        let plain = vp9::inter(0, 1, [0, 0, 0], InterSize::Ref(0));
+        let existing = vp9::existing(0, 0);
+        let (_, high) = d
+            .check(&[&key8, &spoofed, &existing, &key10, &plain])
+            .unwrap();
+        assert_eq!(high, [false, false, true, true]);
+        // The depth carries into the next packet.
+        d.refs = d.check(&[&key10]).unwrap().0;
+        assert_eq!(d.check(&[&spoofed]).unwrap().1, [true]);
+        d.refs = d.check(&[&key8]).unwrap().0;
+        assert_eq!(d.check(&[&spoofed]).unwrap().1, [false]);
+        // A packet libvpx fails (the hand-made keyframe's body) leaves no depth.
+        d.refs = d.check(&[&key10]).unwrap().0;
+        assert!(d.send(&key10, 0).is_err());
+        assert_eq!(d.check(&[&spoofed]).unwrap().1, [false]);
     }
 
     #[test]

@@ -106,15 +106,27 @@ impl Decoder {
     }
 
     /// Decodes one packet (a frame or a superframe). `data` must not be empty: libvpx takes an
-    /// empty packet as the end of the stream.
-    pub fn decode(&mut self, data: &[u8]) -> Result<(), VpxError> {
+    /// empty packet as the end of the stream. `high` holds, for each frame of the packet that
+    /// decodes (none for a shown existing frame), in order, whether it decodes at high bit depth:
+    /// its frame buffer is held to that depth's limit, and a frame past the list gets none.
+    pub fn decode(&mut self, data: &[u8], high: &[bool]) -> Result<(), VpxError> {
         debug_assert!(!data.is_empty());
         #[cfg(feature = "testing")]
         {
             self.calls += 1;
         }
-        // SAFETY: the decoder is open; `data` is a live slice of its length.
-        let r = unsafe { sys::fin_vpx_decode(self.d.as_ptr(), data.as_ptr(), data.len()) };
+        let high: Vec<u8> = high.iter().map(|&h| u8::from(h)).collect();
+        // SAFETY: the decoder is open; `data` and `high` are live slices of their lengths, which
+        // the shim reads only during this call.
+        let r = unsafe {
+            sys::fin_vpx_decode(
+                self.d.as_ptr(),
+                data.as_ptr(),
+                data.len(),
+                high.as_ptr(),
+                high.len(),
+            )
+        };
         if r == sys::OK {
             return Ok(());
         }
@@ -137,6 +149,13 @@ impl Decoder {
     #[cfg(feature = "testing")]
     pub fn calls(&self) -> u64 {
         self.calls
+    }
+
+    /// The largest frame buffer (bytes) a frame at 8 bits (`high` false) or above may take.
+    #[cfg(all(test, feature = "testing"))]
+    pub fn max_buffer(&self, high: bool) -> u64 {
+        // SAFETY: the decoder is open.
+        unsafe { sys::fin_vpx_max_buffer(self.d.as_ptr(), i32::from(high)) as u64 }
     }
 
     /// The next picture of the last [`Decoder::decode`], still libvpx's (until the decoder's
@@ -240,7 +259,7 @@ mod tests {
     #[test]
     fn garbage_is_an_error_with_libvpx_name() {
         let mut d = Decoder::open(1, 0).unwrap();
-        let e = d.decode(&[0x00, 0x01, 0x02]).unwrap_err();
+        let e = d.decode(&[0x00, 0x01, 0x02], &[]).unwrap_err();
         assert_ne!(e.code, sys::OK);
         assert_ne!(e.name(), "unknown");
         assert_eq!(e.refused, None);
@@ -263,25 +282,89 @@ mod tests {
             vp9::keyframe(0, 8, 16384, 512),
         ] {
             let mut d = Decoder::open(1, max).unwrap();
-            let e = d.decode(&frame).unwrap_err();
+            let e = d.decode(&frame, &[frame[0] & 0x10 != 0]).unwrap_err();
             assert_eq!(e.code, sys::MEM_ERROR, "{e:?}");
             assert!(e.refused.is_some_and(|b| b > u64::from(max)), "{e:?}");
         }
         // Within the limit the buffer is taken; libvpx fails later, on the missing rest.
         let mut d = Decoder::open(1, max).unwrap();
-        let e = d.decode(&vp9::intra_only(0, 8, 640, 480)).unwrap_err();
+        let e = d
+            .decode(&vp9::intra_only(0, 8, 640, 480), &[false])
+            .unwrap_err();
         assert_eq!(e.refused, None, "{e:?}");
         // The second frame of a superframe, after a keyframe libvpx decodes.
         let key = first_packet("vp90-2-03-deltaq.webm");
         let big = vp9::intra_only(0, 8, 4096, 4096);
         let mut d = Decoder::open(1, max).unwrap();
-        d.decode(&key).unwrap();
+        d.decode(&key, &[false]).unwrap();
         assert!(d.next().is_some());
-        let e = d.decode(&vp9::superframe(&[&key, &big])).unwrap_err();
+        let e = d
+            .decode(&vp9::superframe(&[&key, &big]), &[false, false])
+            .unwrap_err();
         assert!(e.refused.is_some(), "{e:?}");
         // After a reset the decoder takes a packet again.
         d.reset().unwrap();
-        let e = d.decode(&big).unwrap_err();
+        let e = d.decode(&big, &[false]).unwrap_err();
         assert!(e.refused.is_some(), "{e:?}");
+    }
+
+    /// libvpx's `vpx_realloc_frame_buffer` for a 4:2:0 `w` × `h` frame (as `fin-vpx-sys`'s
+    /// tests have it).
+    #[cfg(feature = "testing")]
+    fn need(w: u64, h: u64, high: u64) -> u64 {
+        let (aw, ah) = ((w + 7) & !7, (h + 7) & !7);
+        let ys = (aw + 64 + 31) & !31;
+        (1 + high) * ((ah + 64) * ys + 2 * ((ah / 2 + 32) * (ys / 2))) + 31
+    }
+
+    /// Each buffer is held to the limit of its own frame's bit depth, as the header check
+    /// gives it (#412, #418), never to the first frame's profile bit.
+    #[cfg(feature = "testing")]
+    #[test]
+    fn each_buffer_is_held_to_its_own_frames_depth() {
+        use crate::testing::vp9;
+        let key = first_packet("vp90-2-03-deltaq.webm"); // 8-bit, 352×240
+        // #412: an 8-bit keyframe, then a 10-bit one of `max_pixels`: both buffers fit.
+        let max = 1920 * 1080;
+        let ten = vp9::keyframe(2, 10, 1920, 1080);
+        let mut d = Decoder::open(1, max).unwrap();
+        assert!(
+            need(1920, 1080, 1) > d.max_buffer(false),
+            "the 8-bit cap is short of it"
+        );
+        let e = d
+            .decode(&vp9::superframe(&[&key, &ten]), &[false, true])
+            .unwrap_err();
+        assert_eq!(e.refused, None, "{e:?}");
+        // #418: an inter frame on the 8-bit stream that sets the profile-2 bit is held to the
+        // 8-bit cap. Its width is 16 times the reference's, as far as libvpx's scaling allows,
+        // and its height the least whose 8-bit buffer is over the 8-bit cap.
+        let max = 352 * 240;
+        let mut d = Decoder::open(1, max).unwrap();
+        let (low, high) = (d.max_buffer(false), d.max_buffer(true));
+        let w = 16 * 352;
+        let h = (120..=16 * 240)
+            .step_by(8)
+            .find(|&h| need(w, h, 0) > low)
+            .unwrap();
+        assert!(need(w, h, 0) <= high, "{w}x{h} must fit the high cap");
+        let spoofed = vp9::inter(2, 1, [0, 0, 0], vp9::InterSize::Coded(w as u32, h as u32));
+        d.decode(&key, &[false]).unwrap();
+        while d.next().is_some() {}
+        let e = d.decode(&spoofed, &[false]).unwrap_err();
+        assert_eq!(e.code, sys::MEM_ERROR, "{e:?}");
+        assert_eq!(e.refused, Some(need(w, h, 0)), "{e:?}");
+        // At high depth the same request fits (the flag, not the byte, picks the cap).
+        let mut d = Decoder::open(1, max).unwrap();
+        d.decode(&key, &[false]).unwrap();
+        while d.next().is_some() {}
+        let e = d.decode(&spoofed, &[true]).unwrap_err();
+        assert_eq!(e.refused, None, "{e:?}");
+        // A frame the header check did not list gets no buffer.
+        let mut d = Decoder::open(1, max).unwrap();
+        let e = d.decode(&key, &[]).unwrap_err();
+        assert_eq!(e.code, sys::MEM_ERROR, "{e:?}");
+        assert_eq!(e.refused, None, "{e:?}");
+        assert!(e.detail.is_some_and(|s| s.contains("header check")));
     }
 }

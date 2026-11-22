@@ -305,6 +305,21 @@ fn superframe_second_frame_over_max_pixels_is_refused() {
     assert!(dec.receive().unwrap().is_some());
 }
 
+/// A packet of an 8-bit keyframe then a 10-bit one of `max_pixels` gets both frame buffers
+/// (#412): each is held to its own frame's depth, not to the first frame's.
+#[test]
+fn a_ten_bit_frame_after_an_eight_bit_one_is_held_to_its_own_depth() {
+    let (track, pk) = packets("vp90-2-03-deltaq.webm");
+    let max = 1920 * 1080;
+    let ten = vp9::keyframe(2, 10, 1920, 1080);
+    let e = limited(&track, max)
+        .send(&vp9::superframe(&[&pk[0], &ten]), 0)
+        .unwrap_err();
+    // libvpx fails on the hand-made frame's missing rest, after it took its buffer.
+    assert_eq!(e.code, "DECODE_FAILED", "{e:?}");
+    assert_ne!(e.details["reason"], "size", "{e:?}");
+}
+
 /// A decoder of `max_pixels` that has decoded `key`, which fills every reference slot.
 fn after_key(key: &[u8], max_pixels: u32) -> VpxDecoder {
     let mut d = VpxDecoder::new(DecodeThreads::SINGLE, max_pixels).unwrap();
@@ -329,7 +344,15 @@ fn inter_frame_over_max_pixels_is_refused_before_libvpx() {
         (64 << 20, 16385, 16),
     ] {
         let inter = vp9::inter(0, 1, [0, 0, 0], InterSize::Coded(w, h));
-        for p in [inter.clone(), vp9::superframe(&[key, &inter])] {
+        // An inter frame setting the profile-2 bit on this 8-bit stream (#418): libvpx ignores
+        // the bit there, and so does the check.
+        let spoofed = vp9::inter(2, 1, [0, 0, 0], InterSize::Coded(w, h));
+        for p in [
+            inter.clone(),
+            vp9::superframe(&[key, &inter]),
+            spoofed.clone(),
+            vp9::superframe(&[key, &spoofed]),
+        ] {
             let mut d = after_key(key, max);
             let calls = d.libvpx_calls();
             let e = d.send(&p, 1).unwrap_err();
@@ -460,13 +483,24 @@ fn flush_forgets_the_references() {
         "vp90-2-20-big_superframe-01.webm",
     ] {
         let (track, pk) = packets(name);
-        for k in [1, pk.len() / 2] {
-            let fresh = per_packet(open(&track, DecodeThreads::SINGLE).as_mut(), &pk[k..]);
-            let mut dec = open(&track, DecodeThreads::SINGLE);
-            decode_all(dec.as_mut(), &pk).unwrap();
-            dec.flush().unwrap();
-            let after = per_packet(dec.as_mut(), &pk[k..]);
-            assert_eq!(after, fresh, "{name} from packet {k}");
+        // Row multithreading too: the reset must not leave a worker's state behind.
+        let four = DecodeThreads {
+            threads: 4,
+            frame_delay: 0,
+        };
+        for threads in [DecodeThreads::SINGLE, four] {
+            for k in [1, pk.len() / 2] {
+                let fresh = per_packet(open(&track, threads).as_mut(), &pk[k..]);
+                let mut dec = open(&track, threads);
+                decode_all(dec.as_mut(), &pk).unwrap();
+                dec.flush().unwrap();
+                let after = per_packet(dec.as_mut(), &pk[k..]);
+                assert_eq!(
+                    after, fresh,
+                    "{name} from packet {k}, {} threads",
+                    threads.threads
+                );
+            }
         }
     }
     // An inter frame with no keyframe before it does not decode.

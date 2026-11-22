@@ -30,8 +30,13 @@ struct FinVpx {
   unsigned threads;
   /* The largest buffer a decode may take: for 8-bit frames, and for high bit depth ones. */
   uint64_t max_bytes[2];
-  /* The packet being decoded is profile 2 or 3 (high bit depth). */
-  int high;
+  /* During a decode: for each frame of the packet that asks for a buffer, in order, whether it
+   * decodes at high bit depth (the caller's header check knows; the profile bit of an inter
+   * frame does not, libvpx keeps the depth of the last key or intra-only frame), the number of
+   * them and how many have asked. */
+  const uint8_t *high;
+  size_t frames;
+  size_t asked;
   /* The buffer size refused in this decode, or 0. */
   size_t refused;
   /* The shim's own detail for its last error, or NULL for libvpx's. */
@@ -77,7 +82,13 @@ static int get_fb(void *priv, size_t min_size, vpx_codec_frame_buffer_t *fb) {
   FinVpx *d = (FinVpx *)priv;
   FinVpxBuf *b = NULL;
   int i;
-  if ((uint64_t)min_size > d->max_bytes[d->high]) {
+  /* libvpx asks once for each frame it decodes (setup_frame_size and
+   * setup_frame_size_with_refs in vp9_decodeframe.c), in the packet's order. */
+  if (d->asked >= d->frames) {
+    d->detail = "libvpx asked for a frame buffer for a frame the header check did not list";
+    return -1;
+  }
+  if ((uint64_t)min_size > d->max_bytes[d->high[d->asked++] ? 1 : 0]) {
     d->refused = min_size;
     return -1;
   }
@@ -165,7 +176,9 @@ int fin_vpx_open(unsigned threads, uint32_t max_pixels, FinVpx **out) {
   return VPX_CODEC_OK;
 }
 
-int fin_vpx_decode(FinVpx *d, const uint8_t *data, size_t len) {
+int fin_vpx_decode(FinVpx *d, const uint8_t *data, size_t len, const uint8_t *high,
+                   size_t frames) {
+  int e;
   d->iter = NULL;
   d->refused = 0;
   d->detail = NULL;
@@ -177,9 +190,13 @@ int fin_vpx_decode(FinVpx *d, const uint8_t *data, size_t len) {
     d->detail = "the packet is over 4 GiB, more than libvpx takes in one call";
     return VPX_CODEC_INVALID_PARAM;
   }
-  /* The first frame's profile_high_bit (profile 2 or 3: high bit depth) sets the limit. */
-  d->high = len > 0 && (data[0] & 0x10) != 0;
-  return vpx_codec_decode(&d->ctx, data, (unsigned int)len, NULL, 0);
+  d->high = high;
+  d->frames = high ? frames : 0;
+  d->asked = 0;
+  e = vpx_codec_decode(&d->ctx, data, (unsigned int)len, NULL, 0);
+  d->high = NULL;
+  d->frames = 0;
+  return e;
 }
 
 int fin_vpx_next(FinVpx *d, FinVpxImage *out) {

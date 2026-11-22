@@ -94,7 +94,16 @@ mod linux {
         /// Frame buffers come from the shim's pool, which refuses one larger than any 4:2:0
         /// picture of at most `max_pixels` pixels needs (0: libvpx's own limit only).
         pub fn fin_vpx_open(threads: u32, max_pixels: u32, out: *mut *mut FinVpx) -> i32;
-        pub fn fin_vpx_decode(d: *mut FinVpx, data: *const u8, len: usize) -> i32;
+        /// `high[k]` (`frames` of them) is non-zero when the packet's k-th frame that asks for
+        /// a frame buffer decodes at high bit depth: its buffer is held to that depth's limit; a
+        /// frame past the list gets none.
+        pub fn fin_vpx_decode(
+            d: *mut FinVpx,
+            data: *const u8,
+            len: usize,
+            high: *const u8,
+            frames: usize,
+        ) -> i32;
         pub fn fin_vpx_next(d: *mut FinVpx, out: *mut FinVpxImage) -> i32;
         pub fn fin_vpx_error_detail(d: *mut FinVpx) -> *const c_char;
         /// The buffer size the last decode was refused for being over `max_pixels`, or 0.
@@ -142,7 +151,7 @@ mod linux {
             let d = open(2, 0);
             let junk = [0x00u8, 0x01, 0x02];
             // SAFETY: the decoder is open; `junk` is a live slice.
-            let r = unsafe { fin_vpx_decode(d, junk.as_ptr(), junk.len()) };
+            let r = unsafe { fin_vpx_decode(d, junk.as_ptr(), junk.len(), std::ptr::null(), 0) };
             assert_ne!(r, OK);
             let mut img = FinVpxImage::default();
             // SAFETY: as above; `img` is valid to write.
@@ -150,7 +159,10 @@ mod linux {
             // SAFETY: the decoder is open; a reset keeps it usable.
             assert_eq!(unsafe { fin_vpx_reset(d) }, OK);
             // SAFETY: as above.
-            assert_ne!(unsafe { fin_vpx_decode(d, junk.as_ptr(), junk.len()) }, OK);
+            assert_ne!(
+                unsafe { fin_vpx_decode(d, junk.as_ptr(), junk.len(), std::ptr::null(), 0) },
+                OK
+            );
             // SAFETY: as above.
             assert_eq!(unsafe { fin_vpx_refused(d) }, 0);
             // SAFETY: closed once.
@@ -165,13 +177,24 @@ mod linux {
             let one = [0x82u8];
             // SAFETY: the decoder is open; the shim refuses the length before reading anything
             // from `one` (Rust makes no slice of that length).
-            let r = unsafe { fin_vpx_decode(d, one.as_ptr(), (u32::MAX as usize) + 1) };
+            let r = unsafe {
+                fin_vpx_decode(
+                    d,
+                    one.as_ptr(),
+                    (u32::MAX as usize) + 1,
+                    std::ptr::null(),
+                    0,
+                )
+            };
             assert_eq!(r, INVALID_PARAM);
             // SAFETY: the decoder is open; the detail is a static NUL-terminated string.
             let detail = unsafe { CStr::from_ptr(fin_vpx_error_detail(d)) };
             assert!(detail.to_str().unwrap().contains("4 GiB"), "{detail:?}");
             // SAFETY: the decoder is open; `one` is a live slice.
-            assert_ne!(unsafe { fin_vpx_decode(d, one.as_ptr(), one.len()) }, OK);
+            assert_ne!(
+                unsafe { fin_vpx_decode(d, one.as_ptr(), one.len(), std::ptr::null(), 0) },
+                OK
+            );
             // SAFETY: as above.
             let after = unsafe { fin_vpx_error_detail(d) };
             if !after.is_null() {

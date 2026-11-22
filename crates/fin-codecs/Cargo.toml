@@ -33,8 +33,9 @@ symphonia = { workspace = true, features = ["wav", "aiff", "flac", "ogg", "vorbi
 [target.'cfg(target_os = "linux")'.dependencies]
 symphonia = { workspace = true, features = ["aac"] }
 fin-aacenc-sys = { path = "../fin-aacenc-sys" }
-# libvpx's VP9 decoder (6B-2 Task 9), Linux only (OD11: no libvpx on Windows; macOS decodes VP9
-# with VideoToolbox), built from the pinned submodule `third_party/libvpx` with cc.
+# libvpx's VP9 decoder (6B-2 Task 9), built on Linux x86_64 only (OD11: no libvpx on Windows;
+# macOS decodes VP9 with VideoToolbox; on Linux aarch64 the crate is empty, #376), from the
+# pinned submodule `third_party/libvpx` with cc.
 fin-vpx-sys = { path = "../fin-vpx-sys" }
 
 # Platform codecs (6B-1), target-gated (scripts/check-crate-deps.mjs): VideoToolbox on macOS

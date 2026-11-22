@@ -33,8 +33,12 @@ const char *fin_vpx_build_config(void);
  * `max_pixels` pixels needs (0: libvpx's own 16384 x 16384 limit only) is refused, which fails
  * that decode with VPX_CODEC_MEM_ERROR and fin_vpx_refused set. 0 or a vpx_codec_err_t. */
 int fin_vpx_open(unsigned threads, uint32_t max_pixels, FinVpx **out);
-/* Decodes one packet (a frame or a superframe); 0 or a vpx_codec_err_t. */
-int fin_vpx_decode(FinVpx *d, const uint8_t *data, size_t len);
+/* Decodes one packet (a frame or a superframe); 0 or a vpx_codec_err_t. `high[k]` (`frames` of
+ * them, read during the call only) is non-zero when the packet's k-th frame that asks for a frame
+ * buffer (each but a shown existing frame) decodes at high bit depth: its buffer is held to that
+ * depth's limit. A frame past the list gets no buffer (VPX_CODEC_MEM_ERROR, with a detail). */
+int fin_vpx_decode(FinVpx *d, const uint8_t *data, size_t len, const uint8_t *high,
+                   size_t frames);
 /* The next picture of the last decode: 1 with `out` filled, 0 when none is left. */
 int fin_vpx_next(FinVpx *d, FinVpxImage *out);
 /* The decoder's detail for its last error (NULL when it has none). */

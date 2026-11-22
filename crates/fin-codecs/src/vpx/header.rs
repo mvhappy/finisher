@@ -90,13 +90,19 @@ pub(crate) struct FrameHeader {
     pub refresh: u8,
 }
 
-/// The size of the frame in each of the 8 reference slots, as libvpx will have them: every
-/// slot empty in a new or reset decoder, filled by each frame's `refresh`. Every size here was
-/// held to the limit before its frame reached libvpx, so a slot libvpx filled otherwise (a
-/// packet that failed part way, its later frames' refreshes taken here) holds a size within it
-/// too.
+/// The size of the frame in each of the 8 reference slots, and the bit depth frames decode at,
+/// as libvpx will have them: every slot empty and no depth in a new or reset decoder, the slots
+/// filled by each frame's `refresh`, the depth set by each key or intra-only frame (an inter
+/// frame decodes at the depth before it, whatever its profile bit says: libvpx does not read
+/// it). Every size here was held to the limit before its frame reached libvpx, so a slot libvpx
+/// filled otherwise (a packet that failed part way, its later frames' refreshes taken here)
+/// holds a size within it too; after a failed packet libvpx decodes no inter frame until a key
+/// or intra-only frame sets the depth again.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct Refs([Option<(u32, u32)>; 8]);
+pub(crate) struct Refs {
+    slots: [Option<(u32, u32)>; 8],
+    depth: Option<u8>,
+}
 
 impl Refs {
     /// The size `h` decodes at; `None` for a shown existing frame, or a reference no frame has
@@ -104,23 +110,36 @@ impl Refs {
     pub fn size(&self, h: &FrameHeader) -> Option<(u32, u32)> {
         match h.size {
             FrameSize::Coded(w, ht) => Some((w, ht)),
-            FrameSize::Ref(slot) => self.0[slot],
+            FrameSize::Ref(slot) => self.slots[slot],
             FrameSize::Existing => None,
         }
     }
 
-    /// The slots after a frame of `size` refreshing `refresh`.
-    pub fn refresh(&mut self, refresh: u8, size: (u32, u32)) {
-        for (i, slot) in self.0.iter_mut().enumerate() {
-            if refresh >> i & 1 == 1 {
+    /// The bit depth `h` decodes at: its own (a key or intra-only frame), or the last such
+    /// frame's; `None` before any (libvpx refuses an inter frame then).
+    pub fn depth(&self, h: &FrameHeader) -> Option<u8> {
+        h.bit_depth.or(self.depth)
+    }
+
+    /// The state after `h`, of `size`, decodes.
+    pub fn decoded(&mut self, h: &FrameHeader, size: (u32, u32)) {
+        self.depth = self.depth(h);
+        for (i, slot) in self.slots.iter_mut().enumerate() {
+            if h.refresh >> i & 1 == 1 {
                 *slot = Some(size);
             }
         }
     }
 
+    /// After a packet libvpx failed: it decodes no inter frame until a key or intra-only frame,
+    /// which brings its own depth.
+    pub fn failed(&mut self) {
+        self.depth = None;
+    }
+
     #[cfg(test)]
     pub fn set(&mut self, slot: usize, size: (u32, u32)) {
-        self.0[slot] = Some(size);
+        self.slots[slot] = Some(size);
     }
 }
 
@@ -321,10 +340,11 @@ mod tests {
             size: FrameSize::Ref(slot),
             refresh: 0,
         };
+        let refreshing = |refresh| FrameHeader { refresh, ..from(0) };
         assert_eq!(refs.size(&from(0)), None, "a new decoder has no reference");
-        refs.refresh(0xff, (64, 48)); // a keyframe
-        refs.refresh(0b0000_0110, (32, 16)); // an intra-only or inter frame
-        refs.refresh(0, (8, 8)); // a frame refreshing none
+        refs.decoded(&refreshing(0xff), (64, 48)); // a keyframe
+        refs.decoded(&refreshing(0b0000_0110), (32, 16)); // an intra-only or inter frame
+        refs.decoded(&refreshing(0), (8, 8)); // a frame refreshing none
         let sizes: Vec<_> = (0..8).map(|s| refs.size(&from(s))).collect();
         let mut want = vec![Some((64, 48)); 8];
         want[1] = Some((32, 16));
@@ -335,6 +355,39 @@ mod tests {
             ..from(0)
         };
         assert_eq!(refs.size(&existing), None);
+    }
+
+    /// Key and intra-only frames set the depth; an inter frame takes it whatever its profile bit
+    /// says (#418); a failed packet forgets it.
+    #[test]
+    fn the_depth_is_the_last_key_or_intra_only_frames() {
+        let mut refs = Refs::default();
+        let spoofed = header(&vp9::inter(2, 1, [0, 0, 0], InterSize::Coded(64, 64))).unwrap();
+        assert_eq!(refs.depth(&spoofed), None, "no depth before a keyframe");
+        let key8 = header(&vp9::keyframe(0, 8, 64, 64)).unwrap();
+        refs.decoded(&key8, (64, 64));
+        assert_eq!(refs.depth(&spoofed), Some(8));
+        refs.decoded(&spoofed, (64, 64));
+        assert_eq!(
+            refs.depth(&spoofed),
+            Some(8),
+            "an inter frame keeps the depth"
+        );
+        let intra10 = header(&vp9::intra_only(2, 10, 64, 64)).unwrap();
+        assert_eq!(refs.depth(&intra10), Some(10));
+        refs.decoded(&intra10, (64, 64));
+        let plain = header(&vp9::inter(0, 1, [0, 0, 0], InterSize::Ref(0))).unwrap();
+        assert_eq!(refs.depth(&plain), Some(10));
+        let intra8 = header(&vp9::intra_only(0, 8, 64, 64)).unwrap();
+        refs.decoded(&intra8, (64, 64));
+        assert_eq!(
+            refs.depth(&plain),
+            Some(8),
+            "a profile 0 intra-only frame is 8-bit"
+        );
+        refs.failed();
+        assert_eq!(refs.depth(&plain), None);
+        assert_eq!(refs.size(&plain), Some((64, 64)), "the slots stay");
     }
 
     #[test]
