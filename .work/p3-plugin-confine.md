@@ -11,8 +11,8 @@ after an ABI 3 and a Landlock-disabled run; PLUGINS_UNCONFINED gone where enforc
 - Plugin tests pass on Linux with FIN_TEST_SANDBOX_READY=plugin on and off.
 
 ## Next step
-- e2e plugin-code on/off (running); Mac run; Codex review; full set; land without the row.
-- The Linux row: after the ABI 3 + Landlock-disabled runs (owner: VM); macOS row: owner (26).
+- Land without a row. The Linux row: after the ABI 3 + Landlock-disabled runs (owner: VM)
+  and #443; macOS row: owner (macOS 26); Windows row: #444, #443.
 
 ## Blockers/questions
 - Owner (G): a @dev folder in Documents/Desktop/Downloads can't run where enforced; built as
@@ -21,5 +21,10 @@ after an ABI 3 and a Landlock-disabled run; PLUGINS_UNCONFINED gone where enforc
 - Windows: runs over SSH (Tailscale) through a non-elevated scheduled task; plugin tests owed.
 
 ## Last verification
-- Linux: fin-sandbox tests + clippy ok; plugin tests (22 files + warm + confinement +
-  diagnostics) pass with the plugin row on and off.
+- Linux (merged integration b15301527): clippy -D warnings ok; cargo test --workspace ok;
+  gates 50/50; pnpm test: only the #433 cases fail (6); pnpm e2e: every scenario but
+  sandbox (#433) passes; plugin tests and e2e plugin-code pass with the row on and off.
+- macOS 27 (9ce9816e): fin-sandbox tests, plugin tests on/off, e2e plugin-code on/off pass.
+- Windows 11 (1ea0662c3): row off 1 failure (warm memory_limit, under check), row on 73
+  (#444: a confined Node plugin cannot read its package); no Windows row is added.
+- Four Codex reviews answered; pre-activation items #443, #444.

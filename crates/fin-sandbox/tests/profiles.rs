@@ -996,6 +996,11 @@ fn a_dev_package_behind_a_linked_documents_folder_is_refused() {
     fin_sandbox::profile::dev_package_check(os, &own, &sd, &home).unwrap();
     let store = sd.join("plugins/store/@acme/tool/1.0.0");
     fin_sandbox::profile::dev_package_check(os, &store, &sd, &home).unwrap();
+    // A dangling `Documents` link is an entry that exists: it refuses, it is not skipped.
+    let home3 = root.join("home3");
+    std::fs::create_dir_all(&home3).unwrap();
+    std::os::unix::fs::symlink(root.join("nowhere"), home3.join("Documents")).unwrap();
+    assert!(fin_sandbox::profile::dev_package_check(os, &own, &sd, &home3).is_err());
     // A package that cannot be resolved (it does not exist) is refused.
     assert!(fin_sandbox::profile::dev_package_check(os, &root.join("gone"), &sd, &home).is_err());
 }

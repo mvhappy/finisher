@@ -170,7 +170,10 @@ pub fn dev_package_check(
     for d in &denied {
         match resolved(d) {
             Ok(r) => real.push(r),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            // Absent, not merely unresolvable: a dangling link is an entry that exists.
+            Err(e)
+                if e.kind() == std::io::ErrorKind::NotFound
+                    && std::fs::symlink_metadata(d).is_err() => {}
             Err(e) => {
                 return Err(PolicyError::input(
                     "storeDir",

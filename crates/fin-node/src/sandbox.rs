@@ -111,7 +111,10 @@ pub fn mount_points() -> Result<Vec<String>> {
 #[napi]
 pub fn sandbox_plugin_package_check(dir: String, server_data: String) -> Option<String> {
     // As the spawner resolves it (links resolved on Unix), so the two checks agree.
-    let home = fin_sandbox::spawner::home_dir()?;
+    let Some(home) = fin_sandbox::spawner::home_dir() else {
+        // The spawner refuses a confined plugin without one; say so at load.
+        return Some("no home directory (HOME or USERPROFILE) to check the folder against".into());
+    };
     let sd = std::path::PathBuf::from(server_data);
     let tmp = sd.join("plugins").join("tmp").join("package-check");
     let input = fin_sandbox::PluginInput {
