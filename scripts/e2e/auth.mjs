@@ -129,9 +129,13 @@ export async function run() {
     assertEqual([noTty.status, noTty.code], [7, "CONSOLE_NEEDS_TTY"], "a purge without a terminal");
     assertEqual((await storedEntries(server)).length > 0, true, "the journal holds entries before the purge");
     // Entries up to now (the install key stays: step 5 reads the journal by it; `all` ends the scenario).
-    const purged = await consoleRpc(server, "diagnostics.purge", { selector: { before: Date.now() + 1 } });
+    const purgeBefore = Date.now() + 1;
+    const purged = await consoleRpc(server, "diagnostics.purge", { selector: { before: purgeBefore } });
     log(`console purge with a challenge code: ${JSON.stringify(purged)}`);
-    assertEqual((await storedEntries(server)).length, 0, "the journal after the purge");
+    // A purge `before` selects by entry time (#358): what was written later stays, named here.
+    const kept = (await storedEntries(server)).map((e) => ({ kind: e.kind, source: e.source, ts: e.ts, about: e.payload?.key ?? e.payload?.command ?? e.payload?.kind }));
+    log(`kept after the purge: ${JSON.stringify(kept)}`);
+    assertEqual(kept.filter((e) => e.ts < purgeBefore), [], `the journal before ${purgeBefore} after the purge`);
     const denials = JSON.parse(consoleCli(sd, ["audit", "--json", "--kind", "auth.denied"]).stdout).entries;
     assertEqual(
       denials.filter((e) => e.code === "HUMAN_ONLY" && e.principalKind === "local").length >= 3,
