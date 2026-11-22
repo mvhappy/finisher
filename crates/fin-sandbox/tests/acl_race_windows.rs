@@ -73,7 +73,8 @@ fn racing_grants_lose_no_entry() {
                 .unwrap()
         })
         .collect();
-    let start = Arc::new(Barrier::new(THREADS + 1));
+    // The hammering threads, the parent-directory thread and this one.
+    let start = Arc::new(Barrier::new(THREADS + 2));
     let mut threads: Vec<_> = (0..THREADS)
         .map(|t| {
             let (file, start) = (file.clone(), start.clone());
