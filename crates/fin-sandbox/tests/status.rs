@@ -101,7 +101,7 @@ fn ready_holds_the_rows_whose_suites_passed() {
     // (#189). Windows waits for #444; `agent`, `hook` and `worker` for #424 and #425.
     assert_eq!(
         READY,
-        &[(Profile::Plugin, Os::Linux)],
+        &[(Profile::Plugin, Os::Linux), (Profile::Plugin, Os::Macos)],
         "{READY:?}"
     );
 }
