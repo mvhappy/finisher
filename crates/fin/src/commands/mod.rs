@@ -3,6 +3,7 @@
 //! transaction — or, for `--dry-run` and the offline hook, applied locally with `MemIds`.
 
 pub mod agent;
+pub mod apply;
 pub mod approval;
 pub mod asset;
 pub mod bin;

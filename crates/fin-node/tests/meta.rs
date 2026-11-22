@@ -7,8 +7,8 @@
 #[path = "../src/journal/ctx.rs"]
 mod ctx;
 
-use ctx::{actor_of_meta, guard_of_meta};
-use fin_store::WriteGuard;
+use ctx::{actor_of_meta, commit_opts_of_meta, guard_of_meta};
+use fin_store::{CommitOpts, WriteGuard};
 
 #[test]
 fn no_meta_or_no_guard_is_the_default_guard() {
@@ -52,5 +52,30 @@ fn malformed_guard_is_refused() {
         assert_eq!(e.code, "INVALID_OP", "{meta}");
         assert_eq!(e.details["field"], "metaJson.guard", "{meta}");
         assert!(e.fix.is_some(), "{meta}");
+    }
+}
+
+/// 7G Decision 6: `tx.commit`'s `expectRev`, copied into the call's meta by `finisherd`, is the
+/// commit's `expect_rev`; absent is none, anything but a revision number `INVALID_OP`.
+#[test]
+fn expect_rev_of_meta() {
+    let opts = |m: Option<&str>| commit_opts_of_meta(m).unwrap();
+    assert_eq!(opts(None), CommitOpts::default());
+    assert_eq!(
+        opts(Some(r#"{"actor":{"kind":"user"}}"#)),
+        CommitOpts::default()
+    );
+    let want = CommitOpts {
+        expect_rev: Some(12),
+    };
+    assert_eq!(opts(Some(r#"{"expectRev":12,"generations":true}"#)), want);
+    for meta in [
+        r#"{"expectRev":-1}"#,
+        r#"{"expectRev":"12"}"#,
+        r#"{"expectRev":1.5}"#,
+    ] {
+        let e = commit_opts_of_meta(Some(meta)).expect_err(meta);
+        assert_eq!(e.code, "INVALID_OP", "{meta}");
+        assert_eq!(e.details["field"], "expectRev", "{meta}");
     }
 }

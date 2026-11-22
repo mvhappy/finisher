@@ -9,6 +9,17 @@ use crate::commands::{context, note};
 use crate::registry::{Command, schema_of};
 
 pub const AGENT7G_COMMANDS: &[Command] = &[
+    // Task 4: a declarative edit list, planned like a batch, committed as one tx.
+    Command {
+        name: "apply",
+        group: "batch",
+        args: "<spec.json>|-",
+        summary: "{version:1, edits:[{cmd,args}], expect?:{rev}} as one tx; edit i binds $clip<i>; expect.rev refuses a moved head",
+        write: true,
+        mutates: true,
+        composable: false,
+        schema: crate::commands::apply::spec_schema,
+    },
     // Task 6: reads of the server's `agent.context` view.
     Command {
         name: "context",

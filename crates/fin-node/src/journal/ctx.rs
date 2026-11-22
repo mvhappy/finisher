@@ -96,6 +96,30 @@ pub(crate) fn guard_of_meta(meta_json: Option<&str>) -> Result<WriteGuard, CoreE
     }
 }
 
+/// The commit options of a `tx.commit` call's `metaJson` (`expectRev`, plan 7G Decision 6:
+/// the head the tx was written against; `finisherd` copies the payload's field there).
+/// Absent: none. Not a non-negative integer: `INVALID_OP`, and nothing is written.
+pub(crate) fn commit_opts_of_meta(
+    meta_json: Option<&str>,
+) -> Result<fin_store::CommitOpts, CoreError> {
+    let Some(m) = meta_json else {
+        return Ok(fin_store::CommitOpts::default());
+    };
+    let meta = serde_json::from_str::<serde_json::Map<String, Value>>(m).map_err(|e| {
+        CoreError::new("INVALID_OP", format!("metaJson is not a JSON object: {e}"))
+            .with_details(json!({ "field": "metaJson" }))
+    })?;
+    let expect_rev = match meta.get("expectRev") {
+        None => None,
+        Some(v) => Some(v.as_u64().ok_or_else(|| {
+            CoreError::new("INVALID_OP", "expectRev is not a revision number")
+                .with_details(json!({ "field": "expectRev" }))
+                .with_fix("send expectRev as the branch head's rev (a non-negative integer)")
+        })?),
+    };
+    Ok(fin_store::CommitOpts { expect_rev })
+}
+
 pub(crate) fn event_invalid(m: impl Into<String>) -> CoreError {
     CoreError::new("EVENT_INVALID", m)
 }
