@@ -241,36 +241,28 @@ fn the_hosts_runtime_goes_to_the_shared_toolchain_never_a_container() {
         on(&got, &node),
         vec![g(node.clone(), sid(TOOLCHAIN), READ_EXECUTE, Scope::Static)]
     );
-    // Spelled with another case on Windows' case-insensitive paths, it is still the runtime.
+    // Another spelling is not the runtime: on a case-sensitive folder it can be another file,
+    // so it keeps its container's grant and nothing becomes readable by every toolchain holder.
     let upper = PathBuf::from(node.to_string_lossy().to_uppercase());
+    let container = Trustee::Container(capability::plugin_container(&i.store_dir, None));
     let got = plugin_in(&i, &upper, Some(&node), &Empty).unwrap();
     assert_eq!(
         on(&got, &upper),
-        vec![g(
-            upper.clone(),
-            sid(TOOLCHAIN),
-            READ_EXECUTE,
-            Scope::Static
-        )]
+        vec![g(upper.clone(), container, READ_EXECUTE, Scope::Static)]
     );
 }
 
 #[test]
-fn a_program_in_the_package_is_read_through_the_package_grant_alone() {
+fn a_program_in_the_package_keeps_its_containers_own_grant() {
+    // Its DACL may be protected from the package's inherited entry (#454 review), so the
+    // container is granted the program itself, as before.
     let r = root();
     let i = node_plugin(&r);
     let exe = i.store_dir.join("bin").join("tool.exe");
-    let got = plugin_in(&i, &exe, Some(&r.join("app").join("node.exe")), &Empty).unwrap();
-    assert_eq!(on(&got, &exe), vec![]);
     let container = Trustee::Container(capability::plugin_container(&i.store_dir, None));
-    assert!(got.contains(&g(
-        i.store_dir.clone(),
-        container,
-        READ_EXECUTE,
-        Scope::Static
-    )));
-    // A sibling whose name only starts with the package's is not inside it.
-    let sibling = PathBuf::from(format!("{}-x", i.store_dir.display())).join("t.exe");
-    let got = plugin_in(&i, &sibling, None, &Empty).unwrap();
-    assert_eq!(on(&got, &sibling).len(), 1);
+    let got = plugin_in(&i, &exe, Some(&r.join("app").join("node.exe")), &Empty).unwrap();
+    assert_eq!(
+        on(&got, &exe),
+        vec![g(exe.clone(), container, READ_EXECUTE, Scope::Static)]
+    );
 }

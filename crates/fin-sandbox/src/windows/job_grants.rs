@@ -21,9 +21,9 @@
 //!   names becomes readable by every holder of the shared capability. The program: a `node`
 //!   plugin's is the host's own runtime (finisherd's `node.exe` or the Electron binary), granted
 //!   to the toolchain capability, so its DACL holds one entry however many containers run it
-//!   (#454: a DACL holds about 1,300 container entries); a `native` one inside the package is
-//!   read through the package's grant; any other (the test kinds' `fin-workers`) is the
-//!   container's, kept.
+//!   (#454: a DACL holds about 1,300 container entries), when it is spelled exactly as the
+//!   server's own executable; any other (a `native` plugin's, inside its package, whose DACL
+//!   may not inherit; the test kinds' `fin-workers`) is the container's, kept.
 //!
 //! Each group is enumerated against the profile's policy, as for agents and hooks.
 
@@ -114,9 +114,11 @@ pub fn plugin_in(
     let mut runtime = i.runtime.clone();
     runtime.extend(i.onnx_runtime.iter().cloned());
     let mut groups = vec![toolchains(&runtime)];
-    if host_runtime.is_some_and(|r| same_path(program, r)) {
+    // Only the runtime's own spelling: another (a case variant on a case-sensitive folder, a
+    // program inside the package whose DACL may not inherit) keeps the container's grant.
+    if host_runtime == Some(program) {
         groups.push(toolchains(&[program.to_owned()]));
-    } else if !within(program, &i.store_dir) {
+    } else {
         groups.push(group(
             vec![program.to_owned()],
             &container,
@@ -146,31 +148,6 @@ pub fn plugin_in(
         groups.push(group(vec![d.dir.clone()], &container, mask, Scope::Static));
     }
     expand(&policy, groups, tree)
-}
-
-/// Whether `a` and `b` name one path, component by component and ignoring ASCII case (Windows'
-/// paths; a miss only falls back to a per-container grant).
-fn same_path(a: &Path, b: &Path) -> bool {
-    let (mut a, mut b) = (a.components(), b.components());
-    loop {
-        match (a.next(), b.next()) {
-            (None, None) => return true,
-            (Some(x), Some(y))
-                if x.as_os_str()
-                    .to_string_lossy()
-                    .eq_ignore_ascii_case(&y.as_os_str().to_string_lossy()) => {}
-            _ => return false,
-        }
-    }
-}
-
-/// Whether `p` lies strictly inside `dir`, by [`same_path`]'s comparison.
-fn within(p: &Path, dir: &Path) -> bool {
-    let n = dir.components().count();
-    p.components().count() > n
-        && p.ancestors()
-            .nth(p.components().count() - n)
-            .is_some_and(|a| same_path(a, dir))
 }
 
 /// The grant of a job visiting a warm worker (Decision 19): its directory, moved into the
