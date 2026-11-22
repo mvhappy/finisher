@@ -127,7 +127,10 @@ function spell(kind: string, target: string, pick: number): Spelled | undefined 
     case "procRoot":
       return HOST === "linux" ? { path: `/proc/self/root${target}`, env, kind, refusedByForm: true } : undefined;
     case "procCwd":
-      return HOST === "linux" ? { path: join("/proc/self/cwd", relative(process.cwd(), target)), env, kind, refusedByForm: true } : undefined;
+      // Concatenated, not `join`ed: `join` folds the `..` lexically, so from a working directory
+      // deeper than `/proc/self/cwd` it walks past `/` and names nothing (or the target itself).
+      // The kernel resolves each `..` after following the magic link, from the real cwd.
+      return HOST === "linux" ? { path: `/proc/self/cwd/${relative(process.cwd(), target)}`, env, kind, refusedByForm: true } : undefined;
     case "case": {
       if (HOST !== "darwin" && HOST !== "win32") return undefined;
       const flipped = [...target].map((c, i) => ((i + pick) % 2 === 0 ? c.toUpperCase() : c.toLowerCase())).join("");
@@ -238,11 +241,15 @@ for (const mode of [false, true]) {
         if (!mode && !confinedScope(target)) return;
         const s = spell(kind, target, pick);
         if (s === undefined) return;
+        // Only a spelling that names a folder (`readdir` answers null for one that names nothing).
+        let listed;
         try {
-          s.env.readdir(s.path);
+          listed = s.env.readdir(s.path);
         } catch {
           return;
         }
+        if (listed === null) return;
+        void [...listed]; // drained: closes the directory handle
         checked++;
         expect(cliHomeVerdict(r, ws, "Grep", { pattern: "DUMMY", path: s.path }, s.env), `Grep ${kind} ${s.path}`).not.toBe(false);
         expect(cliHomeVerdict(r, ws, "Glob", { pattern: "**/*", path: s.path }, s.env), `Glob ${kind} ${s.path}`).not.toBe(false);

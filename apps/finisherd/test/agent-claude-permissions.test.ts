@@ -294,6 +294,20 @@ describe("the managed rule while the agent profile is not enforced (owner Q3a)",
       }
     });
 
+    test("Codex's apply_patch, unconfined or in plan: every path and move_path must lie inside (#175)", async () => {
+      const patch = (mode: Session["mode"], changes: unknown) =>
+        Effect.runPromise(providerPermissions({ rules: source([]), dirOf: () => join(root, "P") }).explain(s(mode), { tool: "apply_patch", input: { changes }, unconfined: true }));
+      const add = (path: string) => ({ path, kind: { type: "add" }, diff: "x\n" });
+      for (const mode of ["plan", "draft", "auto"] as const) {
+        expect((await patch(mode, [add("notes.txt"), add(join(ws, "sub", "new.txt"))])).decision, mode).toBe("allow");
+        expect((await patch(mode, [{ path: "real.txt", kind: { type: "update", move_path: "sub/moved.txt" }, diff: "" }])).decision, mode).toBe("allow");
+        expect((await patch(mode, [add("notes.txt"), add("link.txt")])).decision, mode).toBe("deny");
+        expect((await patch(mode, [{ path: "real.txt", kind: { type: "update", move_path: "../../../outside/x.txt" }, diff: "" }])).decision, mode).toBe("deny");
+        expect((await patch(mode, [])).decision, mode).toBe("deny");
+        expect((await patch(mode, [{ kind: { type: "add" }, diff: "" }])).decision, mode).toBe("deny");
+      }
+    });
+
     test("fails closed: no workspace on disk denies", async () => {
       rmSync(join(root, "P"), { recursive: true, force: true });
       expect((await at("new.txt")).decision).toBe("deny");

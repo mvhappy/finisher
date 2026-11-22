@@ -23,6 +23,7 @@
 // person, the CLI's own `login` with no variable or directory (Decision 21 as amended).
 import { homeOverlapProblem } from "../cli-overlap.ts";
 import { realpathSync, statSync } from "node:fs";
+import { dirname } from "node:path";
 import type { FinError, ProviderInfo } from "@finisher/contracts";
 import { Cause, Effect, Exit } from "effect";
 import { safe } from "../../console/safe.ts";
@@ -243,7 +244,8 @@ function probe(deps: CodexDetectDeps, real: string, key: string | undefined, pin
   const accountKeyOf = key === undefined ? undefined : `${deps.sandbox.serverData}\0${key}`;
   // `account/read` runs on the user's own Codex home (`cliHome`, plan 7D Task 19); `--version` not.
   // TODO(owner O6): the pinned Codex on a home the user's own (maybe newer) Codex also uses.
-  const spawn = (box: SessionSandbox, args: readonly string[], cliHome = false) => box.spawn([real, ...args], { cwd: box.workspace, stdio: "pipe", extraRead: [real], ...(cliHome ? { cliHome: true as const } : {}) });
+  // The bundled directory is read, as for a session (`adapter.ts`): it holds only the pin's kept files.
+  const spawn = (box: SessionSandbox, args: readonly string[], cliHome = false) => box.spawn([real, ...args], { cwd: box.workspace, stdio: "pipe", extraRead: [dirname(real)], ...(cliHome ? { cliHome: true as const } : {}) });
   return Effect.scoped(
     Effect.gen(function* () {
       const gen = generation;
