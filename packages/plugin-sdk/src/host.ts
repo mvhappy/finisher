@@ -1,21 +1,27 @@
 // Typed host calls of host API 1.1 (plan 8B Decision 2: `call {id, method, params}` →
 // `reply`): `project.snapshot` (paged, joined here), `project.view`, `net.fetch` (+ `net.read`
-// pages until `eof`, Decision 11) and `log`. A `Host` serves one job: its calls are refused
-// once the job is cancelled or has ended, and `signal` fires on the host's `cancel`.
+// pages until `eof`, Decision 11) and `log`; and files by named handle (plugin protocol 1.0,
+// arch D46: `open`, `list`, `remove`, the job files `input`/`output`; `roots.ts`). A `Host`
+// serves one job: its calls are refused once the job is cancelled or has ended, and `signal`
+// fires on the host's `cancel`.
 import type {
   CommandRun,
+  FileMode,
   HostMethod,
   HttpRequest,
   LogLevel,
   NetFetchReply,
   NetReadPage,
   PluginContext,
+  PluginFile,
   Project,
   ProjectSnapshotPage,
   ProjectView,
   ProjectViewText,
 } from "@finisher/core-types";
 import { protocolError } from "./errors.ts";
+import type { InputFile, OutputFile } from "./files.ts";
+import { type DirEntry, type HandleFile, JobFiles } from "./roots.ts";
 
 /** Sends one call and resolves to its reply's `value` (rejects with a `PluginError`). */
 export type CallFn = (method: HostMethod, params: unknown) => Promise<unknown>;
@@ -46,7 +52,7 @@ export interface FetchOptions {
 const b64 = (s: string): Buffer => Buffer.from(s, "base64");
 
 export class Host {
-  /** The job's context (`start.job.extra`): host API, plugin, grants, dirs, locale, limits. */
+  /** The job's context (`start.job.extra`): host API, plugin, grants, handles, locale, limits. */
   readonly context: PluginContext;
   /** The command run: `command`, `args`, `project`, `branch` and the pinned `rev`; none in a hook job. */
   readonly run: CommandRun | undefined;
@@ -56,12 +62,49 @@ export class Host {
    */
   readonly signal: AbortSignal;
   readonly #call: CallFn;
+  readonly #files: JobFiles;
 
-  constructor(context: PluginContext, run: CommandRun | undefined, signal: AbortSignal, call: CallFn) {
+  /** @internal Built by the runtime for each job. */
+  constructor(context: PluginContext, run: CommandRun | undefined, signal: AbortSignal, call: CallFn, files?: JobFiles) {
     this.context = context;
     this.run = run;
     this.signal = signal;
     this.#call = call;
+    this.#files = files ?? new JobFiles(new Map(), context.handles, []);
+  }
+
+  /**
+   * Opens `path` (relative, `/`-separated) under `handle` (`pkg`, `tmp`, `data`, … as
+   * `context.handles` lists them): `read`; `write` creates or truncates it, its parent
+   * directories made; `readWrite` opens it for both, created when missing.
+   */
+  open(handle: string, path: string, mode: FileMode = "read"): HandleFile {
+    return this.#files.open(handle, path, mode);
+  }
+
+  /** The entries of the directory `path` under `handle` (`""`: the handle's root), sorted by name. */
+  list(handle: string, path = ""): DirEntry[] {
+    return this.#files.list(handle, path);
+  }
+
+  /** Removes `path` under `handle` (a directory with all it holds); needs `readWrite`. */
+  remove(handle: string, path: string): void {
+    this.#files.remove(handle, path);
+  }
+
+  /** The job's files (a cold job's `in`/`out`, 8C onward) by name, handle and relative path. */
+  get files(): ReadonlyArray<PluginFile> {
+    return this.#files.files;
+  }
+
+  /** The job file `name` as an input, read by position. */
+  input(name: string): InputFile {
+    return this.#files.jobFile(name, "input");
+  }
+
+  /** The job file `name` as an output of its declared size. */
+  output(name: string): OutputFile {
+    return this.#files.jobFile(name, "output");
   }
 
   /**

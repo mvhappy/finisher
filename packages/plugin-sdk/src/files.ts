@@ -1,5 +1,7 @@
 // A cold kind's job files (8C onward; plan 8B Decision 5, spec §3.5): 5C maps `in/` and `out/`
-// files of the job directory into `start.files`. A Node plugin reads inputs only by position
+// files of the job directory into `start.files`, which reach a plugin by handle (`in`, `out`)
+// and a path relative to its root (plugin protocol 1.0, `host.input(name)` and
+// `host.output(name)`; `roots.ts` joins the path, never exported). A Node plugin reads inputs only by position
 // (`fs.readSync` at an offset: no mapping, no rings) and writes outputs only inside the size
 // 5C created them at, never growing or truncating them; the host validates a copy of what it
 // reads back. Files are opened without following a final symlink where the OS can refuse one,
@@ -12,8 +14,15 @@
 // `PLUGIN_PROTOCOL {reason}` (the host's); an I/O failure is `PLUGIN_COMMAND_FAILED {reason:
 // io, nodeCode}`. Details name the grant (`file`), never its path.
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, writeSync } from "node:fs";
-import type { FileGrant } from "@finisher/core-types";
 import { codes, PluginError, toPluginError } from "./errors.ts";
+
+/** A job file with its joined path: built by `roots.ts`, never public (no path reaches a plugin's code). */
+export interface Grant {
+  readonly name: string;
+  readonly path: string;
+  readonly mode: "read" | "write" | "readWrite";
+  readonly bytes?: number;
+}
 
 /** `O_NOFOLLOW` where the OS has it; Windows has none (`refuseLink` stands in there). */
 const NOFOLLOW: number | undefined = constants.O_NOFOLLOW;
@@ -53,7 +62,7 @@ export function refuseLink(path: string, side: Side, file: string): void {
   if (isLink) throw fileError(side, file, "link", `${file} is a link`);
 }
 
-function openChecked(grant: FileGrant, flags: number, side: Side): { readonly fd: number; readonly size: number } {
+function openChecked(grant: Grant, flags: number, side: Side): { readonly fd: number; readonly size: number } {
   if (NOFOLLOW === undefined) refuseLink(grant.path, side, grant.name);
   let fd: number;
   try {
@@ -78,7 +87,7 @@ export class InputFile {
   readonly size: number;
   #fd: number | undefined;
 
-  constructor(grant: FileGrant) {
+  constructor(grant: Grant) {
     if (grant.mode === "write") throw modeError(grant.name, "read");
     const { fd, size } = openChecked(grant, constants.O_RDONLY, "input");
     this.name = grant.name;
@@ -123,7 +132,7 @@ export class OutputFile {
   readonly size: number;
   #fd: number | undefined;
 
-  constructor(grant: FileGrant) {
+  constructor(grant: Grant) {
     if (grant.mode === "read") throw modeError(grant.name, "write");
     if (grant.bytes === undefined) throw fileError("output", grant.name, "size", `${grant.name} has no declared size`);
     const { fd, size } = openChecked(grant, constants.O_WRONLY, "output");
@@ -161,13 +170,4 @@ export class OutputFile {
     }
     if (size !== this.size) throw fileError("output", this.name, "truncated", `${this.name} is no longer its declared size`, { declared: this.size, got: size });
   }
-}
-
-/** The grant named `name` in a start's `files`, opened for its mode. */
-export function openGrant(files: ReadonlyArray<FileGrant> | undefined, name: string, as: "input"): InputFile;
-export function openGrant(files: ReadonlyArray<FileGrant> | undefined, name: string, as: "output"): OutputFile;
-export function openGrant(files: ReadonlyArray<FileGrant> | undefined, name: string, as: "input" | "output"): InputFile | OutputFile {
-  const g = files?.find((f) => f.name === name);
-  if (g === undefined) throw new PluginError(codes.PLUGIN_PROTOCOL, `the job has no file ${JSON.stringify(name)}`, { reason: "noFile", file: name });
-  return as === "input" ? new InputFile(g) : new OutputFile(g);
 }
