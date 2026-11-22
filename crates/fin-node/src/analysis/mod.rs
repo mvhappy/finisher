@@ -23,7 +23,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use fin_core::CoreError;
-use fin_core::analysis::{ArtifactKind, ArtifactRef, Recipe, RuntimeClass};
+use fin_core::analysis::{ArtifactRef, Recipe, RuntimeClass};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 use serde_json::json;
@@ -31,7 +31,7 @@ use serde_json::json;
 use crate::worker::Worker;
 use crate::{guarded, reject};
 use commit::CommitArgs;
-use store::Cache;
+use store::{Cache, kind_arg};
 
 /// The server's analysis cache (module docs).
 #[napi]
@@ -105,19 +105,10 @@ impl AnalysisCache {
     }
 }
 
-fn kind_arg(kind: &str) -> std::result::Result<ArtifactKind, CoreError> {
-    ArtifactKind::from_name(kind).ok_or_else(|| {
-        CoreError::new(
-            "INVALID_REQUEST",
-            format!("{kind:?} is not an artifact kind"),
-        )
-        .with_details(json!({ "field": "kind", "reason": "analysisCache" }))
-    })
-}
-
 /// `ar:<kind>:<hex16>` of `recipeJson` (fin-core's canonical JSON and BLAKE3: the one
 /// implementation, so finisherd never re-implements it; Decision 1). `INVALID_REQUEST` for a
-/// recipe the canonical form refuses or an unknown kind.
+/// recipe the canonical form refuses or a name that is not a kind (a built-in's or a pack's
+/// `@<publisher>/<name>:<kind>`, #313).
 #[napi(catch_unwind)]
 pub fn analysis_artifact_ref(recipe_json: String, kind: String) -> Result<String> {
     let recipe: Recipe = parse("recipe", &recipe_json).map_err(reject)?;
@@ -201,9 +192,7 @@ impl AnalysisCache {
     #[napi(catch_unwind)]
     pub fn file_of(&self, artifact: String) -> Option<String> {
         ArtifactRef::parse(&artifact).ok().map(|r| {
-            self.root
-                .join(r.kind.as_str())
-                .join(format!("{}.json", r.hex16))
+            store::artifact_file(&self.root, &r)
                 .to_string_lossy()
                 .into_owned()
         })

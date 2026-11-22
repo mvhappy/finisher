@@ -66,6 +66,7 @@ pub static CLI_COMMANDS: NameTable = NameTable::new(
         "agent.spawn",
         "agent.stop",
         "agent.wait",
+        "apply",
         "approval.ls",
         "approval.wait",
         "asset.add",

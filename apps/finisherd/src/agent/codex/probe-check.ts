@@ -56,7 +56,7 @@ import { Effect } from "effect";
 import { finError } from "../../errors.ts";
 import { type EventGate, eventGate } from "../cli/gate.ts";
 import { realCwd, within } from "../cli-paths.ts";
-import { type CodexLaunch, codexPinFacts, FEATURE_POLICY, featureOffFor, REVIEWER } from "./launch.ts";
+import { type CodexLaunch, codexPinFacts, EXCLUDE_SLASH_TMP, EXCLUDE_TMPDIR, FEATURE_POLICY, featureOffFor, REVIEWER } from "./launch.ts";
 import { UnknownMember } from "./generated/protocol.ts";
 import type { CodexRpc, ResultOf } from "./rpc.ts";
 
@@ -338,21 +338,23 @@ export function checkAgentRoots(skills: Pick<ResultOf<"skills/list">, "data">, h
 /**
  * The sandbox policy `thread/start` answers for the plan's sandbox mode (Task 0: camelCase
  * `readOnly`): the network off, and for `workspaceWrite` no writable root but the workspace
- * itself (review B1: never `fin`'s socket folder).
+ * itself (review B1: never `fin`'s socket folder), and `/tmp` or `$TMPDIR` excluded where the
+ * launch asked for it (`tmpExclusions`, #294).
  */
-const sandboxMatches = (got: unknown, mode: unknown, roots: readonly string[]): boolean => {
+const sandboxMatches = (got: unknown, mode: unknown, roots: readonly string[], argv: readonly string[]): boolean => {
   if (!plain(got)) return false;
   if (mode === "read-only") return got.type === "readOnly" && got.networkAccess !== true;
   if (mode === "workspace-write") {
     const listed = Array.isArray(got.writableRoots) ? got.writableRoots : [];
-    return got.type === "workspaceWrite" && got.networkAccess !== true && listed.every((r) => typeof r === "string" && roots.includes(r));
+    const excluded = (!argv.includes(EXCLUDE_SLASH_TMP) || got.excludeSlashTmp === true) && (!argv.includes(EXCLUDE_TMPDIR) || got.excludeTmpdirEnvVar === true);
+    return got.type === "workspaceWrite" && got.networkAccess !== true && excluded && listed.every((r) => typeof r === "string" && roots.includes(r));
   }
   if (mode === "danger-full-access") return got.type === "dangerFullAccess";
   return false;
 };
 
 /** `thread/start`'s answer against the plan's parameters. */
-export function checkThread(r: ResultOf<"thread/start">, plan: Pick<CodexLaunch, "startParams" | "mode" | "codexSandbox">): FinError | null {
+export function checkThread(r: ResultOf<"thread/start">, plan: Pick<CodexLaunch, "startParams" | "mode" | "codexSandbox"> & Partial<Pick<CodexLaunch, "argv">>): FinError | null {
   const s = plan.startParams;
   const fallback = checkSandboxPlan(plan);
   if (fallback !== null) return fallback;
@@ -367,7 +369,7 @@ export function checkThread(r: ResultOf<"thread/start">, plan: Pick<CodexLaunch,
     return finError("PROVIDER_VERSION", `Codex's thread reviews approvals with ${label(r.approvalsReviewer)}, not ${label(s.approvalsReviewer)}`, { harness: "codex", missing: "isolation", item: "approvalsReviewer" }, fix);
   }
   // The workspace itself may be listed among the writable roots (it is one anyway).
-  if (!sandboxMatches(r.sandbox, s.sandbox, typeof s.cwd === "string" ? [s.cwd] : [])) return wrong("sandbox", r.sandbox);
+  if (!sandboxMatches(r.sandbox, s.sandbox, typeof s.cwd === "string" ? [s.cwd] : [], plan.argv ?? [])) return wrong("sandbox", r.sandbox);
   if (r.cwd !== s.cwd) return wrong("cwd", r.cwd);
   // TODO(owner O1): `instructionSources` is not checked: the user's `~/.codex/AGENTS.md` loads,
   // the project's stays out through `project_doc_max_bytes=0` (checked in `checkConfig`).

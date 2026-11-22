@@ -981,6 +981,14 @@ Codex adapter in `wiring.ts` with AM-0's `attribution` deps field. Changes to it
 - Dropped: `resume_refused_for_shell_role_without_pin_fact`, `shell_free_role_resumes_without_pin_fact`.
 - Mutants added: a command item killed as unexpected; guardian review dropped; the fileChange
   backstop applied in auto mode; a known-safe command killed in manual mode.
+- *As built (review residuals, accepted):* a patch's allow covers the changes its card showed
+  (path, move path, kind, diff): one that changes while its card is open is declined, one that
+  changes after is stray `patchChanged`; in manual mode a stdin write no allowed callback covers
+  is stray `unapproved`. Left open, each fail-closed or invisible only: (N1) any allowed start
+  covers the whole item, so a declined escalation retry of the same item that runs anyway is not
+  seen at completion; (N2) stdin-write allowances are counted per item, not matched by
+  `approvalId`; (N3) a guardian review of a stdin write under the command's `targetItemId` can
+  become the item's last review (a denial there fails the start closed).
 
 **Task 11 (permissions): changed.** `codex/permissions.ts` now has three live request kinds in manual
 mode (§3.2's table). Step 1 changes: `command_approval_declined_and_noticed` → **`command_approval_reaches_runtime`**

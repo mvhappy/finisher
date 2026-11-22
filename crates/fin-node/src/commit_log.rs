@@ -455,13 +455,14 @@ pub(crate) fn commit(
     after: impl FnOnce(&Store, &CommittedTx),
 ) -> Result<String, CoreError> {
     let guard = guard_of_meta(meta)?;
+    let opts = crate::journal::ctx::commit_opts_of_meta(meta)?;
     let attempt = Attempt::edit(j, s.project_id(), &tx, meta);
     let _ = s.take_write_outcome();
     let r = s.with_guard(guard, |s| {
         if plan {
-            s.plan_commit_at_generation(tx, generation)
+            s.plan_commit_expecting(tx, generation, &opts)
         } else {
-            s.commit_at_generation(tx, generation)
+            s.commit_expecting(tx, generation, &opts)
         }
     });
     let note = s.take_write_outcome();

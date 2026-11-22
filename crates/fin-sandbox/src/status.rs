@@ -84,7 +84,13 @@ pub struct LauncherProbe {
 ///   (2026-11-22, #189).
 /// - `plugin` on macOS: the same on macOS 27, which the owner accepted in place of the macOS 26
 ///   minimum (2026-11-22, #189).
-pub const READY: &[(Profile, Os)] = &[(Profile::Plugin, Os::Linux), (Profile::Plugin, Os::Macos)];
+/// - `plugin` on Windows 11: the escape suite and finisherd's plugin set pass with it, through the
+///   ACL broker (2026-11-22, #444, #189).
+pub const READY: &[(Profile, Os)] = &[
+    (Profile::Plugin, Os::Linux),
+    (Profile::Plugin, Os::Macos),
+    (Profile::Plugin, Os::Windows),
+];
 
 /// The variable of the test hook (`test-hooks` builds only).
 pub const TEST_ENV: &str = "FIN_TEST_SANDBOX_STATUS";

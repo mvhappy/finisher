@@ -10,6 +10,17 @@ use crate::commands::{context, note};
 use crate::registry::{Command, schema_of};
 
 pub const AGENT7G_COMMANDS: &[Command] = &[
+    // Task 4: a declarative edit list, planned like a batch, committed as one tx.
+    Command {
+        name: "apply",
+        group: "batch",
+        args: "<spec.json>|-",
+        summary: "{version:1, edits:[{cmd,args}], expect?:{rev}} as one tx; edit i binds $clip<i>; expect.rev refuses a moved head",
+        write: true,
+        mutates: true,
+        composable: false,
+        schema: crate::commands::apply::spec_schema,
+    },
     // Task 10: a project write a batch or apply line may hold (Decision 11, OD3).
     Command {
         name: "asset.update",

@@ -116,6 +116,28 @@ describe("AnalysisCache over napi", () => {
     expect(() => analysisArtifactRef(float, "transcript")).toThrow(expect.objectContaining({ code: "INVALID_REQUEST" }));
   });
 
+  test("a pack's publisher-qualified kind (#313): its ref, its directory, find and byKind", async () => {
+    const r = recipe("fp1", 1);
+    const kind = "@acme/vision:faces";
+    const ref = analysisArtifactRef(r, kind);
+    expect(ref).toBe(`ar:${kind}:${analysisArtifactRef(r, "transcript").slice("ar:transcript:".length)}`);
+    for (const bad of ["@acme/vision", "faces", "@acme/vision:Faces"]) {
+      expect(() => analysisArtifactRef(r, bad), bad).toThrow(expect.objectContaining({ code: "INVALID_REQUEST" }));
+    }
+    const cache = await open();
+    const text = JSON.stringify({ faces: [] });
+    const args = { ...job(r, text), artifact: ref };
+    expect(await cache.commit(args)).toMatchObject({ existed: false, entry: { artifact: ref, kind } });
+    const file = cache.fileOf(ref)!;
+    expect(file).toBe(join(realpathSync(join(serverData, "cache", "analysis")), "@acme", "vision", "faces", `${ref.slice(-16)}.json`));
+    expect(readFileSync(file, "utf8")).toBe(text);
+    expect(await cache.find("fp1", kind)).toMatchObject({ artifact: ref });
+    await expect(cache.find("fp1", "nonsense")).rejects.toMatchObject({ code: "INVALID_REQUEST" });
+    expect(await cache.status()).toMatchObject({ entries: 1, byKind: { [kind]: 1 } });
+    const array = { ...job(recipe("fp1", 2), "[1]"), artifact: analysisArtifactRef(recipe("fp1", 2), kind) };
+    await expect(cache.commit(array)).rejects.toMatchObject({ code: "PLUGIN_OUTPUT_INVALID", details: { reason: "schema", rule: "object" } });
+  });
+
   test("a commit is checked, copied and indexed; reach is by serve; the default cap is 2 GiB", async () => {
     const cache = await open();
     expect(cache.openReport()).toEqual({ adopted: 0, deleted: 0, dropped: 0, indexReplaced: false, warnings: [] });

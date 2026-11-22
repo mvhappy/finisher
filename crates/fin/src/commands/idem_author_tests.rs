@@ -80,7 +80,12 @@ impl Backend for Scripted {
             generation: None,
         })
     }
-    fn commit(&self, tx: &Tx, _generation: Option<&Value>) -> Result<CommittedTx, CoreError> {
+    fn commit(
+        &self,
+        tx: &Tx,
+        _generation: Option<&Value>,
+        _opts: &crate::backend::CommitOpts,
+    ) -> Result<CommittedTx, CoreError> {
         self.sent.borrow_mut().push(tx.clone());
         self.answers.borrow_mut().remove(0)
     }

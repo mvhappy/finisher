@@ -24,6 +24,7 @@ import {
   tomlTable,
 } from "../src/agent/codex/launch.ts";
 import { probeLaunch } from "../src/agent/codex/probe.ts";
+import { checkThread } from "../src/agent/codex/probe-check.ts";
 import type { CodexProbe } from "../src/agent/codex/probe-types.ts";
 import { ThreadResumeParams, ThreadStartParams } from "../src/agent/codex/generated/protocol.ts";
 import { assertSessionEnv, harnessExtra, hostEnv, sessionEnv, sessionShell } from "../src/agent/sandbox-env.ts";
@@ -543,4 +544,45 @@ test("the fake's argv fixture is what codexLaunch builds now (FIN_UPDATE_FIXTURE
   const text = `${JSON.stringify(fixture, null, 2)}\n`;
   if (process.env.FIN_UPDATE_FIXTURES === "1") writeFileSync(ARGV_FIXTURE, text);
   expect(readFileSync(ARGV_FIXTURE, "utf8")).toBe(text);
+});
+
+// Gitea #294 (9S re-check): Codex's `workspace-write` keeps `/tmp` and `$TMPDIR` writable; a
+// `FIN_SERVER` socket there could be replaced by an unreviewed command (review B1, #292).
+describe("fin's socket under a writable temp folder (Task 10)", () => {
+  const SLASH = "sandbox_workspace_write.exclude_slash_tmp=true";
+  const ENV_VAR = "sandbox_workspace_write.exclude_tmpdir_env_var=true";
+  const keysOf = (l: CodexLaunch) => l.argv.filter((a) => a === SLASH || a === ENV_VAR);
+
+  test("a socket under /tmp keeps /tmp out of the writable roots in auto mode", () => {
+    for (const server of ["/tmp/fin/run/fin.sock", "/private/tmp/fin/run/fin.sock"]) {
+      const l = launch("linux", { env: { ...envOf("linux"), FIN_SERVER: server } });
+      expect(keysOf(l), server).toEqual([SLASH]);
+      expect(l.argv[l.argv.indexOf(SLASH) - 1]).toBe("-c");
+    }
+  });
+
+  test("a socket under the session's TMPDIR keeps it out too", () => {
+    const env = envOf("linux");
+    const l = launch("linux", { env: { ...env, FIN_SERVER: `${env.TMPDIR}/fin.sock` } });
+    expect(keysOf(l)).toEqual([ENV_VAR]);
+  });
+
+  test("the thread must answer the exclusion the launch asked for", () => {
+    const l = launch("linux", { env: { ...envOf("linux"), FIN_SERVER: "/tmp/fin/run/fin.sock" } });
+    const thread = (sandbox: Record<string, unknown>) =>
+      ({ approvalPolicy: "on-request", approvalsReviewer: "auto_review", cwd: l.startParams.cwd, modelProvider: "openai", sandbox: { type: "workspaceWrite", networkAccess: false, writableRoots: [], excludeTmpdirEnvVar: false, ...sandbox } }) as unknown as Parameters<typeof checkThread>[0];
+    expect(checkThread(thread({ excludeSlashTmp: true }), l)).toBeNull();
+    expect(checkThread(thread({ excludeSlashTmp: false }), l)).toMatchObject({ code: "PROVIDER_VERSION", details: { missing: "sandbox" } });
+    // Without the key, Codex's default is not checked.
+    expect(checkThread(thread({ excludeSlashTmp: false }), launch("linux"))).toBeNull();
+  });
+
+  test("elsewhere, in manual mode, on the fallback, over TCP or on Windows: Codex's defaults", () => {
+    expect(keysOf(launch("linux"))).toEqual([]);
+    expect(keysOf(launch("linux", { env: { ...envOf("linux"), FIN_SERVER: "/tmpfoo/fin.sock" } }))).toEqual([]);
+    expect(keysOf(manual("linux", { env: { ...envOf("linux"), FIN_SERVER: "/tmp/fin.sock" } }))).toEqual([]);
+    expect(keysOf(launch("linux", { env: { ...envOf("linux"), FIN_SERVER: "/tmp/fin.sock" } }, { codexSandbox: "unavailable" }))).toEqual([]);
+    expect(keysOf(launch("linux", { env: { ...envOf("linux"), FIN_SERVER: "tcp:127.0.0.1:4000" } }, { finServer: "tcp" }))).toEqual([]);
+    expect(keysOf(launch("win32"))).toEqual([]);
+  });
 });

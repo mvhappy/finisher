@@ -152,6 +152,7 @@ agent stop 01s
 agent rollback 01s --to-run 1
 agent resume 01s go on
 agent interrupt 01s
+apply -
 asset update a1 v2.mp4
 context
 budget

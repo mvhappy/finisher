@@ -2874,6 +2874,31 @@
     },
     {
       "argKinds": {
+        "spec": "path"
+      },
+      "composable": false,
+      "group": "batch",
+      "identity": [
+        "projectId",
+        "tx.branch",
+        "tx.ops"
+      ],
+      "mutates": true,
+      "name": "apply",
+      "rpcs": [
+        {
+          "match": {
+            "expectRev": {
+              "present": true
+            }
+          },
+          "method": "tx.commit"
+        }
+      ],
+      "write": true
+    },
+    {
+      "argKinds": {
         "path": "path"
       },
       "composable": true,
