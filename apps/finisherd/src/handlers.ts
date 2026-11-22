@@ -132,7 +132,7 @@ export const HandlersLive = FinRpcs.toLayer(
     // `media.svgCheck`'s verdicts (6D Decision 13): served where the job engine runs media checks.
     const svgChecks = Option.getOrUndefined(yield* Effect.serviceOption(SvgChecksTag));
     const templateChecks = Option.getOrUndefined(yield* Effect.serviceOption(TemplateChecksTag)); // 6D Decision 17
-    const placing: PlaceDeps = { placements: agents.store.placements, dirOf: (id) => registry.dirOf(id), now: agents.clock.now, lock: agents.store.placements.lock }; // 7G Task 10
+    const placing: PlaceDeps = { placements: agents.store.placements, ensure: registry.ensure, dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id), isSession: (p, s) => agents.store.get(s)?.projectId === p, now: agents.clock.now, lock: agents.store.placements.lock, log: (m) => void process.stderr.write(`finisherd: ${m}\n`) }; // 7G Task 10
     const admin: AdminDeps = {
       control: yield* ServerControlTag,
       audit,

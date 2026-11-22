@@ -15,6 +15,7 @@
 // 5. the placement is recorded (`asset_placements`) and the answer carries `placed`, its path
 //    relative to the project folder (`assets/…`, the path the asset records).
 //
+// The placed name's extension is the content's (`ext.ts`), not only the agent's word for it.
 // The workspace original is never moved or changed. Placing holds the project's workspace lock,
 // which the commit handler also takes when a commit names a placement (to set its
 // `committedAt`) and `workspace gc` takes to delete (Task 11). A commit whose `asset.add` or
@@ -29,6 +30,7 @@ import { Effect } from "effect";
 import { inside, opPaths } from "../../chain/resolve.ts";
 import { attempt, finError } from "../../errors.ts";
 import { mkdirSafe } from "../../jobs/fsafe.ts";
+import { placedExt } from "./ext.ts";
 import type { WorkspaceLock } from "./lock.ts";
 import type { Placements } from "./placements.ts";
 
@@ -37,10 +39,16 @@ export const STAGING_DIR = ".finisher/tmp/place";
 
 export interface PlaceDeps {
   readonly placements: Pick<Placements, "record" | "committed">;
-  /** The open project's folder (the registry's). */
+  /** Fails with `PROJECT_NOT_FOUND` unless the project is known, reopening it when it is not open (the registry's). */
+  readonly ensure: (projectId: string) => Effect.Effect<void, FinError>;
+  /** The project's folder, once `ensure` has passed (the registry's, else the index's). */
   readonly dirOf: (projectId: string) => string | undefined;
+  /** Whether `sessionId` (a folder under `workspace/`) is one of the project's agent sessions. */
+  readonly isSession: (projectId: string, sessionId: string) => boolean;
   readonly now: () => number;
   readonly lock: WorkspaceLock;
+  /** Where a commit's failed placement mark is reported (the server's log). */
+  readonly log?: (line: string) => void;
 }
 
 /** Where a workspace file lies: the canonical workspace folder, the file beneath it, its session. */
@@ -94,12 +102,6 @@ export function stemOf(path: string): string {
   return plain === "" ? "asset" : plain;
 }
 
-/** A plain, lower-case extension for a placed name, or none. */
-export function extOf(path: string): string {
-  const ext = extname(path).slice(1).toLowerCase();
-  return /^[a-z0-9]{1,10}$/.test(ext) ? ext : "";
-}
-
 /** `e` with the staging file's path in its details renamed to the workspace file's. */
 function renamed(e: FinError, staged: string, path: string): FinError {
   const d = e.details as Record<string, unknown> | null;
@@ -138,28 +140,40 @@ export function placeWorkspaceFile(
       const work = Effect.gen(function* () {
         const copied = yield* attempt(() => assetStage(target.root, target.path, staged));
         const probed = yield* Effect.mapError(probeStaged(staged), (e) => renamed(e, staged, target.path));
-        const placed = yield* attempt(() => assetPlace(staged, assets, stemOf(target.path), extOf(target.path)));
+        const ext = yield* attempt(() => placedExt(staged, probed.kind, target.path));
+        const placed = yield* attempt(() => assetPlace(staged, assets, stemOf(target.path), ext));
         const path = `${ASSETS_DIR}/${placed.name}`;
-        deps.placements.record({ projectId, path, blake3: copied.blake3, ...(target.sessionId === undefined ? {} : { sessionId: target.sessionId }), at: deps.now() });
+        // A folder under `workspace/` that is none of the project's sessions records none.
+        const session = target.sessionId !== undefined && deps.isSession(projectId, target.sessionId) ? target.sessionId : undefined;
+        deps.placements.record({ projectId, path, blake3: copied.blake3, ...(session === undefined ? {} : { sessionId: session }), at: deps.now() });
         return { ...probed, fingerprint: placed.fingerprint, placed: { path, blake3: copied.blake3, copied: placed.created } };
       });
+      // An interrupt while the native stage copies removes the staging file here, but the native
+      // task runs on to its end (the copy is bounded by the kind's limit) and may leave the file
+      // again: `.finisher/tmp/place/` is server-owned scratch for `workspace gc` (Task 11) to clear.
       return yield* Effect.ensuring(work, Effect.promise(() => rm(staged, { force: true }).catch(() => undefined)));
     }),
   );
 }
 
-/** What a tx's asset paths are: the first under `workspace/` (refused), and the `assets/…` paths it names. */
+/** What a tx's asset paths are: the first under `workspace/` (refused), and the `assets/…` paths it names (by any spelling, through links too). */
 async function classify(dir: string, paths: readonly string[]): Promise<{ workspace?: string; placed: string[] }> {
   const placed = new Set<string>();
   const assetForms = [...new Set([join(dir, ASSETS_DIR), join((await realOr(dir)) ?? dir, ASSETS_DIR)])];
   for (const p of paths) {
     if ((await workspaceTarget(dir, p)) !== undefined) return { workspace: p, placed: [] };
     const abs = resolve(dir, p);
-    const form = assetForms.find((f) => inside(abs, f) && abs !== f);
-    if (form !== undefined) placed.add(`${ASSETS_DIR}/${relative(form, abs).split(sep).join("/")}`);
+    const real = await realOr(abs);
+    for (const candidate of real === undefined || real === abs ? [abs] : [abs, real]) {
+      const form = assetForms.find((f) => inside(candidate, f) && candidate !== f);
+      if (form !== undefined) placed.add(`${ASSETS_DIR}/${relative(form, candidate).split(sep).join("/")}`);
+    }
   }
   return { placed: [...placed] };
 }
+
+const unknownFolder = (projectId: string): FinError =>
+  finError("PROJECT_NOT_FOUND", `the folder of project ${projectId} is not known here`, { projectId }, "open the project by its folder, then commit again");
 
 /**
  * `commit` (a client's `tx.commit` of `tx` for `projectId`) behind the workspace rule: an
@@ -167,21 +181,32 @@ async function classify(dir: string, paths: readonly string[]): Promise<{ worksp
  * sent; one naming a placement runs under the workspace lock and marks the placement committed
  * once the commit lands (a failed mark is logged, never the commit's failure: it has landed).
  * A `plan` (`tx.commit {dryRun}`) is refused the same way but marks nothing: it keeps nothing.
+ * The folder is read once the project is ensured (a project not open here, after a restart or
+ * an eviction, is reopened as the commit would reopen it); one still unknown fails the commit:
+ * the check is never skipped.
+ *
+ * The mark follows the commit: a crash between the two leaves a committed placement unmarked,
+ * so `workspace gc` (Task 11) must also check the project's asset paths before deleting one.
+ * (Marking first would leave a commit that then fails marked, and the copy kept for ever.)
  */
-export function placingCommit<A, R>(deps: PlaceDeps, projectId: string, tx: unknown, commit: Effect.Effect<A, FinError, R>, { plan = false, log = () => {} }: { readonly plan?: boolean; readonly log?: (line: string) => void } = {}): Effect.Effect<A, FinError, R> {
-  const dir = deps.dirOf(projectId);
+export function placingCommit<A, R>(deps: PlaceDeps, projectId: string, tx: unknown, commit: Effect.Effect<A, FinError, R>, { plan = false }: { readonly plan?: boolean } = {}): Effect.Effect<A, FinError, R> {
   const paths = opPaths((tx as { ops?: unknown } | null)?.ops);
-  if (dir === undefined || paths.length === 0) return commit;
-  return Effect.flatMap(Effect.promise(() => classify(dir, paths.map((p) => (isAbsolute(p) ? p : join(dir, p))))), ({ workspace, placed }) => {
-    if (workspace !== undefined) return Effect.fail(workspaceAsset(workspace));
-    if (placed.length === 0 || plan) return commit;
-    const mark = Effect.sync(() => {
-      try {
-        deps.placements.committed(projectId, placed, deps.now());
-      } catch (e) {
-        log(`workspace: a placement's committedAt was not set: ${e instanceof Error ? e.message : String(e)}`);
-      }
+  if (paths.length === 0) return commit;
+  const log = deps.log ?? (() => {});
+  return Effect.flatMap(deps.ensure(projectId), () => {
+    const dir = deps.dirOf(projectId);
+    if (dir === undefined) return Effect.fail(unknownFolder(projectId));
+    return Effect.flatMap(Effect.promise(() => classify(dir, paths.map((p) => (isAbsolute(p) ? p : join(dir, p))))), ({ workspace, placed }) => {
+      if (workspace !== undefined) return Effect.fail(workspaceAsset(workspace));
+      if (placed.length === 0 || plan) return commit;
+      const mark = Effect.sync(() => {
+        try {
+          deps.placements.committed(projectId, placed, deps.now());
+        } catch (e) {
+          log(`workspace: a placement's committedAt was not set: ${e instanceof Error ? e.message : String(e)}`);
+        }
+      });
+      return deps.lock.with(projectId, Effect.tap(commit, () => mark));
     });
-    return deps.lock.with(projectId, Effect.tap(commit, () => mark));
   });
 }

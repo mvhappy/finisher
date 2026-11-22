@@ -11,12 +11,12 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AssetProbeAnswer, FinError, Principal } from "@finisher/contracts";
-import { assetStageRewriteForTest, blake3Hex, probe as fileProbe } from "@finisher/fin-node";
+import { assetPlace, assetStageRewriteForTest, blake3Hex, probe as fileProbe } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { AgentStore } from "../src/agent/store.ts";
-import { type PlaceDeps, STAGING_DIR } from "../src/agent/workspace/place.ts";
+import { type PlaceDeps, placingCommit, STAGING_DIR } from "../src/agent/workspace/place.ts";
 import type { ChainProjects } from "../src/chain/resolve.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { type AssetProbeDeps, assetProbe } from "../src/handlers-asset.ts";
@@ -56,7 +56,8 @@ let probes: string[];
 let checked: number;
 
 const projects = { isOpen: () => true, dirOf: () => projectDir, resolveBranch: (_: string, b: string) => Effect.succeed(b), branches: () => Effect.succeed([]) } as unknown as ChainProjects;
-const placing = (): PlaceDeps => ({ placements: store.placements, dirOf: () => projectDir, now: () => 1_000, lock: store.placements.lock });
+/** `s1`..`s4` are the project's sessions; any other folder under `workspace/` is none. */
+const placing = (): PlaceDeps => ({ placements: store.placements, ensure: () => Effect.void, dirOf: () => projectDir, isSession: (p, s) => p === "p1" && /^s[1-4]$/.test(s), now: () => 1_000, lock: store.placements.lock });
 
 /** `assetProbe`'s deps: the real probe, counted, and checks that count their calls (`checks` replaces them). */
 function deps(over: Partial<AssetProbeDeps> = {}): AssetProbeDeps {
@@ -213,6 +214,71 @@ describe("placing a workspace file", () => {
   });
 });
 
+describe("placing: names, sessions, races", () => {
+  test("placed_ext_is_the_contents", async () => {
+    // The extension is what the bytes are, never only what the agent named the file.
+    const bytes = png(8, 8, 3);
+    const h = blake3(bytes).slice(0, 16);
+    expect((await run(write(ws("s1", "photo.jpg"), bytes))).placed?.path).toBe(`assets/photo-${h}.png`);
+    expect((await run(write(ws("s1", "photo"), bytes))).placed?.path).toBe(`assets/photo-${h}.png`);
+    expect((await run(write(ws("s1", "photo.svg"), bytes))).placed?.path).toBe(`assets/photo-${h}.png`);
+    expect(assets()).toEqual([`photo-${h}.png`]);
+  });
+
+  test("a_folder_that_is_no_session_records_none", async () => {
+    const a = await run(write(ws("not-a-session", "x.png"), png(2, 2)));
+    expect(store.placements.get("p1", a.placed!.path)?.sessionId).toBeUndefined();
+    const b = await run(write(ws("s2", "y.png"), png(3, 2)));
+    expect(store.placements.get("p1", b.placed!.path)?.sessionId).toBe("s2");
+  });
+
+  test("concurrent_placements_of_the_same_bytes", async () => {
+    const bytes = png(8, 8, 20);
+    const srcs = ["s1", "s2", "s3", "s4", "shared"].map((s) => write(ws(s, "logo.png"), bytes));
+    const all = await Promise.all(srcs.map((p) => run(p)));
+    expect(new Set(all.map((a) => a.placed!.path)).size).toBe(1);
+    expect(all.filter((a) => a.placed!.copied)).toHaveLength(1);
+    expect(new Set(all.map((a) => a.fingerprint)).size).toBe(1);
+    expect([assets().length, staging()]).toEqual([1, []]);
+  });
+
+  test("place_once_race_without_the_lock", async () => {
+    // fin-store's no-replace chain on its own (two servers, or the lock bypassed): one copy wins,
+    // the others find the same bytes there and agree on its name.
+    const bytes = png(8, 8, 30);
+    const dir = join(projectDir, STAGING_DIR);
+    mkdirSync(dir, { recursive: true });
+    mkdirSync(join(projectDir, "assets"));
+    const staged = [0, 1, 2, 3, 4, 5].map((i) => write(join(dir, `race-${i}`), bytes));
+    const placed = await Promise.all(staged.map((p) => assetPlace(p, join(projectDir, "assets"), "logo", "png")));
+    expect(new Set(placed.map((p) => p.name))).toEqual(new Set([`logo-${blake3(bytes).slice(0, 16)}.png`]));
+    expect(placed.filter((p) => p.created)).toHaveLength(1);
+    expect(readFileSync(join(projectDir, "assets", placed[0]!.name))).toEqual(bytes);
+  });
+});
+
+describe("placingCommit", () => {
+  const ops = (path: string) => ({ ops: [{ op: "asset.add", id: "$a", kind: "image", path, fingerprint: "fp", image: { width: 1, height: 1 } }] });
+  test("a_project_whose_folder_is_unknown_fails_closed", async () => {
+    let ran = false;
+    const deps: PlaceDeps = { ...placing(), dirOf: () => undefined };
+    const e = await Effect.runPromise(Effect.flip(placingCommit(deps, "p1", ops("assets/x.png"), Effect.sync(() => (ran = true)))));
+    expect([e.code, ran]).toEqual(["PROJECT_NOT_FOUND", false]);
+  });
+
+  test("the_folder_is_read_after_the_project_is_ensured", async () => {
+    // A project not open here (a restart, an eviction): the registry knows its folder only once `ensure` reopened it.
+    let open = false;
+    const deps: PlaceDeps = { ...placing(), ensure: () => Effect.sync(() => void (open = true)), dirOf: () => (open ? projectDir : undefined) };
+    const e = await Effect.runPromise(Effect.flip(placingCommit(deps, "p1", ops("workspace/s1/x.png"), Effect.void)));
+    expect((e.details as { reason?: string }).reason).toBe("workspaceAsset");
+    const a = await run(write(ws("s1", "m.png"), png(2, 2)));
+    open = false;
+    await Effect.runPromise(placingCommit(deps, "p1", ops(a.placed!.path), Effect.void));
+    expect(store.placements.get("p1", a.placed!.path)?.committedAt).toBe(1_000);
+  });
+});
+
 describe("linking a file the user owns", () => {
   test("project_media_linked_not_copied", async () => {
     const media = write(join(projectDir, "media", "clip.png"), png(32, 32));
@@ -354,8 +420,50 @@ describe("the commit handler", () => {
     expect(placements.get(projectId, at)?.committedAt).toBeUndefined();
     ok(await commit(local, projectId, tx("01WSC00000000000000000000A", 0, [{ op: "asset.add", id: "$a", kind: "image", path: at, fingerprint: probed.fingerprint, image: probed.image }])));
     expect(placements.get(projectId, at)?.committedAt).toBeTypeOf("number");
-    expect(placements.get(projectId, at)?.sessionId).toBe("s1");
+    // `s1` is a folder, not one of this server's sessions: no session is recorded.
+    expect(placements.get(projectId, at)?.sessionId).toBeUndefined();
   });
+
+  test("a placement named through an alias of the project folder is marked", async () => {
+    writeFileSync(join(dir, "workspace", "s1", "logo.png"), png(4, 4));
+    const probed = ok<AssetProbeAnswer>(await local.call("asset.probe", { projectId, path: join(dir, "workspace", "s1", "logo.png"), place: true }));
+    const alias = join(tmp, "alias");
+    symlinkSync(dir, alias);
+    const at = probed.placed!.path;
+    ok(await commit(local, projectId, tx("01WSF00000000000000000000A", 0, [{ op: "asset.add", id: "$a", kind: "image", path: join(alias, at), fingerprint: probed.fingerprint, image: probed.image }])));
+    expect(server.core.store.placements.get(projectId, at)?.committedAt).toBeTypeOf("number");
+  });
+
+  test("a placement concurrent with a commit naming it", async () => {
+    writeFileSync(join(dir, "workspace", "s1", "logo.png"), png(4, 4));
+    const probe = () => local.call("asset.probe", { projectId, path: join(dir, "workspace", "s1", "logo.png"), place: true });
+    const probed = ok<AssetProbeAnswer>(await probe());
+    const at = probed.placed!.path;
+    const add = { op: "asset.add", id: "$a", kind: "image", path: at, fingerprint: probed.fingerprint, image: probed.image };
+    const [committed, again] = await Promise.all([commit(local, projectId, tx("01WSG00000000000000000000A", 0, [add])), probe(), probe()]);
+    ok(committed);
+    expect(ok<AssetProbeAnswer>(again).placed).toEqual({ ...probed.placed, copied: false });
+    expect(server.core.store.placements.get(projectId, at)?.committedAt).toBeTypeOf("number");
+    expect(readdirSync(join(dir, "assets"))).toEqual([at.slice("assets/".length)]);
+  });
+
+  test("a project not open here (a restart) is checked too", async () => {
+    writeFileSync(join(dir, "workspace", "s1", "logo.png"), png(4, 4));
+    const probed = ok<AssetProbeAnswer>(await local.call("asset.probe", { projectId, path: join(dir, "workspace", "s1", "logo.png"), place: true }));
+    const at = probed.placed!.path;
+    const generation = await generationOf(local, projectId);
+    // After a restart nothing is open: the commit (sent straight away, no read first) reopens the project from `app.db`.
+    const restarted = async (t: Record<string, unknown>) => {
+      await server.stop();
+      await server.start();
+      local = await server.local();
+      return local.call("tx.commit", { projectId, tx: t, generation });
+    };
+    const e = refusal(await restarted(tx("01WSE00000000000000000000A", 0, [image("$a", "workspace/s1/logo.png")])));
+    expect([e?.code, (e?.details as { reason?: string })?.reason]).toEqual(["PATH_NOT_ALLOWED", "workspaceAsset"]);
+    ok(await restarted(tx("01WSE00000000000000000000B", 0, [{ op: "asset.add", id: "$a", kind: "image", path: at, fingerprint: probed.fingerprint, image: probed.image }])));
+    expect(server.core.store.placements.get(projectId, at)?.committedAt).toBeTypeOf("number");
+  }, 120_000); // two restarts
 
   test("dry_run_refuses_workspace_path_and_marks_nothing", async () => {
     const abs = join(dir, "workspace", "s1", "x.png");
