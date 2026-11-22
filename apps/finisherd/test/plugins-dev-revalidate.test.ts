@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { Effect, Exit, Scope } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
 import { ConsoleError } from "../src/console/client.ts";
-import { approveDevPlugin, devRefused } from "../src/console/dev-plugin.ts";
+import { approveDevPlugin, devRefused, devRefusedAtStart } from "../src/console/dev-plugin.ts";
 import type { Prompt } from "../src/console/prompt.ts";
 import type { AuditInput } from "../src/control/audit.ts";
 import { openControlStore } from "../src/control/db.ts";
@@ -174,6 +174,26 @@ describe("developer mode revalidates the manifest (#437)", () => {
     expect(t.grants(ID).map((g) => JSON.parse(g) as unknown)).toEqual([READ, WRITE]);
   });
 
+  test("activation: a change to a high-risk permission asks for the id typed back, not y", async () => {
+    const { tables: t, serverData } = tables();
+    const dir = devFolder();
+    const p = prompt(["y", "y", ID]);
+    const dev = (await approveDevPlugin(dir, serverData, p))!;
+    edit(dir, { permissions: [READ, { perm: "net", origins: ["https://api.example.org"] }] });
+    const { exit } = await activate(t, dev);
+    expect(Exit.isSuccess(exit)).toBe(true);
+    expect(p.screens.join("\n")).toContain(`To confirm, type the plugin's id: ${ID}`);
+    expect(t.grants(ID)).toHaveLength(2);
+    // Answered y only: refused.
+    const dir2 = devFolder();
+    const q = prompt(["y", "y"]);
+    const dev2 = (await approveDevPlugin(dir2, temp("fin-dev-reval-data-"), q))!;
+    edit(dir2, { permissions: [READ, { perm: "net", origins: ["https://api.example.org"] }] });
+    const t2 = tables();
+    expect(codeOf(refusalOf((await activate(t2.tables, { ...dev2, serverData: t2.serverData })).exit))).toBe("CONFIRMATION_REQUIRED");
+    expect(t2.tables.installedOne(ID)).toBeUndefined();
+  });
+
   test("activation: a manifest made invalid after approval fails the start with the validator's code, nothing installed", async () => {
     const { tables: t, serverData } = tables();
     const dir = devFolder();
@@ -224,7 +244,11 @@ describe("developer mode revalidates the manifest (#437)", () => {
     expect(written[0]).toMatch(/^finisherd: PLUGIN_MANIFEST_INVALID: |^finisherd: PLUGIN_HOST_API: /);
     expect(written.join("")).not.toMatch(/\u001b/);
     expect(code).not.toBe(1);
-    // `start` reports the wrapped refusal the same way.
-    expect(devRefused(new DevRefusal(refusal), () => {})).toBe(code);
+    // `start` reports the wrapped refusal the same way, and any other failure is not its.
+    const atStart: string[] = [];
+    expect(devRefusedAtStart(new DevRefusal(refusal), (s) => void atStart.push(s))).toBe(code);
+    expect(atStart).toEqual(written);
+    expect(devRefusedAtStart(refusal, () => {})).toBeUndefined();
+    expect(devRefusedAtStart(new Error("other"), () => {})).toBeUndefined();
   });
 });

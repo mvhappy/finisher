@@ -101,6 +101,11 @@ export async function approveDevPlugin(pluginDir: string | undefined, serverData
   return { ...dev, serverData, reapprove: (changed) => confirm(() => loadDevPlugin(changed.dir, serverData), changed, true) };
 }
 
+/** `start`'s report of a failed server start, when developer mode's activation refused it (#437): its exit code. */
+export function devRefusedAtStart(e: unknown, write?: (text: string) => void): number | undefined {
+  return e instanceof DevRefusal ? devRefused(e, write) : undefined;
+}
+
 /** Writes why the start was refused (`finisherd: CODE: message`, its fix) and answers the exit code; a `DevRefusal` (activation's) alike. */
 export function devRefused(e: unknown, write: (text: string) => void = (t) => void process.stderr.write(t)): number {
   if (e instanceof DevRefusal) return devRefused(e.refusal, write);

@@ -67,8 +67,8 @@ import { SvgChecksTag } from "./media/svg-check.ts";
 import { TemplateChecksTag } from "./media/template-check.ts";
 import { pluginCallDeps } from "./plugins/host/serve.ts";
 import { PluginTables } from "./plugins/tables.ts";
-import { DevRefusal, devPluginForRun } from "./plugins/host/dev.ts";
-import { approveDevPlugin, devRefused } from "./console/dev-plugin.ts";
+import { devPluginForRun } from "./plugins/host/dev.ts";
+import { approveDevPlugin, devRefused, devRefusedAtStart } from "./console/dev-plugin.ts";
 import { layerProjectRegistry, ProjectRegistry } from "./projects.ts";
 import { LookedProjects, registerMediaKinds, retireClosedLooks } from "./jobs/kinds/media.look.ts";
 import { MAX_FRAME } from "./protocol.ts";
@@ -578,9 +578,9 @@ export function start(server: ReturnType<typeof serve>): void {
     Effect.catchCause((cause) =>
       Effect.sync(() => {
         if (Cause.hasInterruptsOnly(cause)) return;
-        const squashed = Cause.squash(cause); // developer mode's activation refusal: as the console reports it (#437)
-        if (squashed instanceof DevRefusal) return void (process.exitCode = devRefused(squashed));
-        const error = startFailure(squashed);
+        const refused = devRefusedAtStart(Cause.squash(cause)); // developer mode's activation refusal, as the console reports it (#437)
+        if (refused !== undefined) return void (process.exitCode = refused);
+        const error = startFailure(Cause.squash(cause));
         const details = Object.keys(error.details).length > 0 ? ` ${JSON.stringify(error.details)}` : "";
         process.stderr.write(`finisherd: ${error.code}: ${error.message}${details}\n`);
         if (error.fix !== undefined) process.stderr.write(`finisherd: fix: ${error.fix}\n`);
