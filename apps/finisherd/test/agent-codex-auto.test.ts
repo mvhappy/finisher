@@ -87,7 +87,7 @@ describe("manual mode: every command and patch asks a person (§3.6)", () => {
     const r = await codexServer(ctx, turn({ command: { command: "echo yes", run: true, itemId: "c4" } }, { command: { command: "echo no", run: true, itemId: "c5" } }, { say: "done" }), { guardian: false });
     const s = await start(r);
     const first = await until(() => store().approvals(s.id).find((a) => a.status === "open"));
-    expect(first.subject).toMatchObject({ tool: "shell" });
+    expect(first.subject).toMatchObject({ command: "tool:shell", args: { command: "echo yes" } });
     ok(await confirmed(r.owner, "agent.approval.answer", { id: first.id, decision: "allow" }));
     const second = await until(() => store().approvals(s.id).find((a) => a.status === "open" && a.id !== first.id));
     ok(await confirmed(r.owner, "agent.approval.answer", { id: second.id, decision: "deny" }));
@@ -104,7 +104,7 @@ describe("manual mode: every command and patch asks a person (§3.6)", () => {
     const r = await codexServer(ctx, turn({ patch: { changes, itemId: "fc1" } }, { say: "done" }), { guardian: false });
     const s = await start(r);
     const card = await until(() => store().approvals(s.id).find((a) => a.status === "open"));
-    expect(card.subject).toMatchObject({ tool: "apply_patch", input: { changes } });
+    expect(card.subject).toMatchObject({ command: `tool:apply_patch(${join(ctx.tmp, "P", "workspace", s.id, "notes.txt")})`, args: { changes } });
     ok(await confirmed(r.owner, "agent.approval.answer", { id: card.id, decision: "allow" }));
     expect((await settle(r, s.id)).status, JSON.stringify(errors(nodes(s.id)))).toBe("idle");
     expect(nodes(s.id).find((n) => n.kind === "toolResult")?.payload).toMatchObject({ ok: true });
@@ -196,9 +196,10 @@ describe("start notices (AM-1, AM-8)", () => {
 
 describe("the interrupt ends Codex's command", () => {
   async function interruptEnds(status?: () => ReturnType<typeof sandboxStatus>) {
-    const pidFile = join(ctx.tmp, "cmd.pid");
-    const r = await codexServer(ctx, turn({ command: { command: `echo $$ > '${pidFile}'; sleep 30 & wait`, run: true, itemId: "c9" } }), status === undefined ? {} : { status });
+    // The pid file is in the workspace (the command's cwd): under the launcher nothing else is written.
+    const r = await codexServer(ctx, turn({ command: { command: "echo $$ > cmd.pid; sleep 30 & wait", run: true, itemId: "c9" } }), status === undefined ? {} : { status });
     const s = await start(r);
+    const pidFile = join(ctx.tmp, "P", "workspace", s.id, "cmd.pid");
     await until(() => (existsSync(pidFile) && readFileSync(pidFile, "utf8").trim() !== "" ? true : undefined));
     ok(await r.local.call("agent.session.interrupt", { sessionId: s.id }));
     expect(["interrupted", "idle"]).toContain((await settle(r, s.id)).status);

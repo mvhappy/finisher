@@ -126,7 +126,10 @@ describe("a turn through the runtime", () => {
     // A patch is a tool pair; in auto mode one in the workspace runs with no request (Codex's
     // sandbox permits it), recorded as the CLI's own decision (AM-3) before its result.
     expect(content(ns)[3]!.payload).toEqual({ tool: "apply_patch", input: { changes: CHANGE } });
-    expect(content(ns)[4]!.payload).toMatchObject({ kind: "harness", providerId: "fc_1", callId: content(ns)[3]!.callId, decision: "allow", by: "harness", reviewer: "harness" });
+    // Where the probe found Codex's own sandbox unusable (AM-8's fallback: `untrusted`, as under
+    // the launcher here), the patch asked and the guardian allowed it.
+    const reviewer = notices(ns, "codexSandbox").length > 0 ? "guardian" : "harness";
+    expect(content(ns)[4]!.payload).toMatchObject({ kind: "harness", providerId: "fc_1", callId: content(ns)[3]!.callId, decision: "allow", by: "harness", reviewer });
     expect(content(ns)[5]).toMatchObject({ callId: content(ns)[3]!.callId, payload: { ok: true, output: { status: "completed" } } });
     expect(content(ns)[7]!.payload).toMatchObject({ input: 800, cacheRead: 400, output: 80, reasoning: 16 });
     // permission_mode_notice_per_instance (AM-1): the mode the instance ran in.
