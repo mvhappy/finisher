@@ -21,6 +21,9 @@ after an ABI 3 and a Landlock-disabled run; PLUGINS_UNCONFINED gone where enforc
 - Windows: runs over SSH (Tailscale) through a non-elevated scheduled task; plugin tests owed.
 
 ## Last verification
+- Linux, after merging integration b0643f447 (#300): clippy ok; cargo test --workspace ok
+  but reaper_linux's signal case (load; passes alone, flake filed); pnpm test only #433;
+  gates 50/50; e2e plugins + plugin-code (row off and on) pass.
 - Linux (merged integration b15301527): clippy -D warnings ok; cargo test --workspace ok;
   gates 50/50; pnpm test: only the #433 cases fail (6); pnpm e2e: every scenario but
   sandbox (#433) passes; plugin tests and e2e plugin-code pass with the row on and off.
