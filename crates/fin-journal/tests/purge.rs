@@ -8,8 +8,9 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use fin_core::events::names::RPC_METHODS;
 use fin_core::events::{CollectPolicy, Source};
-use fin_journal::{Clock, Journal, JournalOptions, PurgeSelector};
+use fin_journal::{Clock, Journal, JournalOptions, Metric, PurgeSelector};
 use support::purge_child::{AT_RENAME, ENV, parked, run};
 use support::*;
 
@@ -285,4 +286,71 @@ fn purge_project_rewrites_files_atomically() {
         .map(|p| p.file_name().unwrap().to_str().unwrap().to_owned())
         .collect();
     assert!(names.iter().all(|n| !n.ends_with(".tmp")), "{names:?}");
+}
+
+/// A purge of all leaves nothing behind (spec §21.1, #358): the open stats window goes with
+/// it, so no `rpc.stats` of samples taken before the purge is written after it; a sample after
+/// the purge opens a window of its own.
+#[test]
+fn purge_all_drops_the_open_stats_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = clock();
+    let j = Journal::open(&events(&dir), diagnostics(), opts(&c));
+    let open = RPC_METHODS.get_or_other("project.open");
+    j.observe(Metric::Rpc, open, 5, None);
+    j.flush().unwrap();
+    j.purge(PurgeSelector::All).unwrap();
+    c.advance(Duration::from_secs(60));
+    j.flush().unwrap();
+    assert!(read_all(&j).is_empty(), "{:?}", read_all(&j));
+    j.observe(Metric::Rpc, open, 7, None);
+    c.advance(Duration::from_secs(60));
+    j.flush().unwrap();
+    let rpc = read_all(&j);
+    let rpc = of_kind(&rpc, "rpc.stats");
+    assert_eq!(rpc.len(), 1);
+    assert_eq!(rpc[0].payload["histogram"]["count"], 1);
+    assert_eq!(rpc[0].payload["histogram"]["maxMicros"], 7);
+    // Nor does a close write it.
+    j.close();
+    let j = Journal::open(&events(&dir), fin_journal::Consent::OFF, opts(&c));
+    assert_eq!(of_kind(&read_all(&j), "rpc.stats").len(), 1);
+}
+
+/// A purge of all zeroes the drops not yet reported, so no `journal.dropped` about entries
+/// from before the purge is written after it; the process's total stays (`status().dropped`).
+#[test]
+fn purge_all_zeroes_the_unreported_drops() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = clock();
+    let every = Duration::from_secs(2);
+    let o = JournalOptions {
+        channel: 16,
+        flush_every: every,
+        ..opts(&c)
+    };
+    let j = Journal::open(&events(&dir), diagnostics(), o);
+    let overflow = || {
+        assert!(j.pause_writer());
+        for i in 0..40 {
+            j.record(Source::FinNode, None, commit(i));
+        }
+    };
+    // The first drops are reported at once; the next wait out the report's interval.
+    overflow();
+    j.resume_writer();
+    assert_eq!(of_kind(&read_all(&j), "journal.dropped").len(), 1);
+    overflow();
+    let dropped = j.status().dropped;
+    std::thread::scope(|s| {
+        let purge = s.spawn(|| j.purge(PurgeSelector::All).unwrap());
+        // The purge's control message is queued behind the data before the writer goes on.
+        std::thread::sleep(Duration::from_millis(200));
+        j.resume_writer();
+        purge.join().unwrap();
+    });
+    std::thread::sleep(every + Duration::from_millis(100));
+    assert_eq!(read_all(&j), vec![]);
+    assert!(dropped >= 48, "{dropped}");
+    assert_eq!(j.status().dropped, dropped);
 }
